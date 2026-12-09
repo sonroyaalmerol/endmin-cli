@@ -1,0 +1,498 @@
+package acp
+
+import (
+	"encoding/json"
+)
+
+const ProtocolVersion = 1
+
+const (
+	MethodInitialize        = "initialize"
+	MethodAuthenticate      = "authenticate"
+	MethodSessionNew        = "session/new"
+	MethodSessionLoad       = "session/load"
+	MethodSessionPrompt     = "session/prompt"
+	MethodSessionCancel     = "session/cancel"
+	MethodSessionSetMode    = "session/set_mode"
+	MethodSessionSetModel   = "session/set_model"
+	MethodSessionSetConfig  = "session/set_config_option"
+	MethodSessionClose      = "session/close"
+	MethodSessionUpdate     = "session/update"
+	MethodRequestPermission = "session/request_permission"
+	MethodReadTextFile      = "fs/read_text_file"
+	MethodWriteTextFile     = "fs/write_text_file"
+)
+
+type StopReason string
+
+const (
+	StopEndTurn         StopReason = "end_turn"
+	StopMaxTokens       StopReason = "max_tokens"
+	StopMaxTurnRequests StopReason = "max_turn_requests"
+	StopRefusal         StopReason = "refusal"
+	StopCancelled       StopReason = "cancelled"
+)
+
+type FileSystemCapabilities struct {
+	ReadTextFile  bool `json:"readTextFile"`
+	WriteTextFile bool `json:"writeTextFile"`
+}
+
+type ClientCapabilities struct {
+	FS       *FileSystemCapabilities `json:"fs,omitempty"`
+	Terminal bool                    `json:"terminal"`
+}
+
+type InitializeParams struct {
+	ProtocolVersion    int                `json:"protocolVersion"`
+	ClientCapabilities ClientCapabilities `json:"clientCapabilities"`
+}
+
+type Implementation struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+type PromptCapabilities struct {
+	Image           bool `json:"image"`
+	Audio           bool `json:"audio"`
+	EmbeddedContext bool `json:"embeddedContext"`
+}
+
+type SessionCapabilities struct {
+	Resume                json.RawMessage `json:"resume,omitempty"`
+	Close                 json.RawMessage `json:"close,omitempty"`
+	Load                  json.RawMessage `json:"load,omitempty"`
+	List                  json.RawMessage `json:"list,omitempty"`
+	AdditionalDirectories json.RawMessage `json:"additionalDirectories,omitempty"`
+}
+
+type AgentCapabilities struct {
+	LoadSession         bool                `json:"loadSession"`
+	PromptCapabilities  PromptCapabilities  `json:"promptCapabilities"`
+	SessionCapabilities SessionCapabilities `json:"sessionCapabilities"`
+}
+
+type AuthMethod struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+type InitializeResult struct {
+	ProtocolVersion   int               `json:"protocolVersion"`
+	AgentCapabilities AgentCapabilities `json:"agentCapabilities"`
+	AgentInfo         Implementation    `json:"agentInfo"`
+	AuthMethods       []AuthMethod      `json:"authMethods"`
+}
+
+type AuthenticateParams struct {
+	MethodID string `json:"methodId"`
+}
+
+type EnvVar struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type McpServer struct {
+	Name    string   `json:"name"`
+	Command string   `json:"command,omitempty"`
+	Args    []string `json:"args,omitempty"`
+	Env     []EnvVar `json:"env,omitempty"`
+	URL     string   `json:"url,omitempty"`
+	Headers []EnvVar `json:"headers,omitempty"`
+}
+
+type NewSessionParams struct {
+	Cwd                   string      `json:"cwd"`
+	AdditionalDirectories []string    `json:"additionalDirectories,omitempty"`
+	McpServers            []McpServer `json:"mcpServers"`
+	SystemPrompt          string      `json:"systemPrompt,omitempty"`
+}
+
+type SessionModel struct {
+	ModelID     string `json:"modelId"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+type SessionModels struct {
+	AvailableModels []SessionModel `json:"availableModels"`
+	CurrentModelID  string         `json:"currentModelId,omitempty"`
+}
+
+type SessionMode struct {
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+type SessionModes struct {
+	CurrentModeID  string        `json:"currentModeId,omitempty"`
+	AvailableModes []SessionMode `json:"availableModes"`
+}
+
+type ConfigOptionValue struct {
+	Value       string `json:"value"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+type ConfigOption struct {
+	ID           string              `json:"id"`
+	Name         string              `json:"name,omitempty"`
+	Category     string              `json:"category,omitempty"`
+	Type         string              `json:"type,omitempty"`
+	CurrentValue string              `json:"currentValue,omitempty"`
+	Options      []ConfigOptionValue `json:"options,omitempty"`
+}
+
+type NewSessionResult struct {
+	SessionID     string          `json:"sessionId"`
+	Models        *SessionModels  `json:"models,omitempty"`
+	Modes         *SessionModes   `json:"modes,omitempty"`
+	ConfigOptions []ConfigOption  `json:"configOptions,omitempty"`
+	Meta          json.RawMessage `json:"_meta,omitempty"`
+}
+
+type LoadSessionParams struct {
+	SessionID             string      `json:"sessionId"`
+	Cwd                   string      `json:"cwd"`
+	AdditionalDirectories []string    `json:"additionalDirectories,omitempty"`
+	McpServers            []McpServer `json:"mcpServers"`
+}
+
+type LoadSessionResult struct {
+	Models        *SessionModels `json:"models,omitempty"`
+	Modes         *SessionModes  `json:"modes,omitempty"`
+	ConfigOptions []ConfigOption `json:"configOptions,omitempty"`
+}
+
+type EmbeddedResource struct {
+	URI      string `json:"uri"`
+	MimeType string `json:"mimeType,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Blob     string `json:"blob,omitempty"`
+}
+
+type ContentBlock struct {
+	Type     string            `json:"type"`
+	Text     string            `json:"text,omitempty"`
+	Data     string            `json:"data,omitempty"`
+	MimeType string            `json:"mimeType,omitempty"`
+	URI      string            `json:"uri,omitempty"`
+	Name     string            `json:"name,omitempty"`
+	Resource *EmbeddedResource `json:"resource,omitempty"`
+}
+
+func TextBlock(text string) ContentBlock {
+	return ContentBlock{Type: "text", Text: text}
+}
+
+type PromptParams struct {
+	SessionID string         `json:"sessionId"`
+	Prompt    []ContentBlock `json:"prompt"`
+}
+
+type PromptResult struct {
+	StopReason StopReason `json:"stopReason"`
+}
+
+type CancelParams struct {
+	SessionID string `json:"sessionId"`
+}
+
+type SetModeParams struct {
+	SessionID string `json:"sessionId"`
+	ModeID    string `json:"modeId"`
+}
+
+type SetModelParams struct {
+	SessionID string `json:"sessionId"`
+	ModelID   string `json:"modelId"`
+}
+
+type SetConfigOptionParams struct {
+	SessionID string `json:"sessionId"`
+	ConfigID  string `json:"configId"`
+	Value     string `json:"value"`
+}
+
+type SetConfigOptionResult struct {
+	ConfigOptions []ConfigOption `json:"configOptions,omitempty"`
+}
+
+type CloseSessionParams struct {
+	SessionID string `json:"sessionId"`
+}
+
+type ToolCallLocation struct {
+	Path string `json:"path"`
+	Line *int   `json:"line,omitempty"`
+}
+
+type ToolCallContent struct {
+	Type    string        `json:"type"`
+	Content *ContentBlock `json:"content,omitempty"`
+	Path    string        `json:"path,omitempty"`
+	OldText *string       `json:"oldText,omitempty"`
+	NewText string        `json:"newText,omitempty"`
+}
+
+type ToolCall struct {
+	ToolCallID string             `json:"toolCallId"`
+	Title      string             `json:"title,omitempty"`
+	Name       string             `json:"name,omitempty"`
+	Kind       string             `json:"kind,omitempty"`
+	Status     string             `json:"status,omitempty"`
+	Content    []ToolCallContent  `json:"content,omitempty"`
+	Locations  []ToolCallLocation `json:"locations,omitempty"`
+	RawInput   json.RawMessage    `json:"rawInput,omitempty"`
+	RawOutput  json.RawMessage    `json:"rawOutput,omitempty"`
+}
+
+type ToolCallUpdate struct {
+	ToolCallID string             `json:"toolCallId"`
+	Title      string             `json:"title,omitempty"`
+	Name       string             `json:"name,omitempty"`
+	Kind       string             `json:"kind,omitempty"`
+	Status     string             `json:"status,omitempty"`
+	Content    []ToolCallContent  `json:"content,omitempty"`
+	Locations  []ToolCallLocation `json:"locations,omitempty"`
+	RawInput   json.RawMessage    `json:"rawInput,omitempty"`
+	RawOutput  json.RawMessage    `json:"rawOutput,omitempty"`
+}
+
+const (
+	ToolKindRead       = "read"
+	ToolKindEdit       = "edit"
+	ToolKindDelete     = "delete"
+	ToolKindMove       = "move"
+	ToolKindSearch     = "search"
+	ToolKindExecute    = "execute"
+	ToolKindThink      = "think"
+	ToolKindFetch      = "fetch"
+	ToolKindSwitchMode = "switch_mode"
+	ToolKindOther      = "other"
+)
+
+const (
+	ToolStatusPending    = "pending"
+	ToolStatusInProgress = "in_progress"
+	ToolStatusCompleted  = "completed"
+	ToolStatusFailed     = "failed"
+)
+
+type PlanEntry struct {
+	Content  string `json:"content"`
+	Priority string `json:"priority,omitempty"`
+	Status   string `json:"status,omitempty"`
+}
+
+type Plan struct {
+	Entries []PlanEntry `json:"entries"`
+}
+
+type AvailableCommand struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+type SessionUpdateEnvelope struct {
+	SessionID string        `json:"sessionId"`
+	Update    SessionUpdate `json:"update"`
+}
+
+type SessionUpdate struct {
+	Kind string
+	Raw  json.RawMessage
+}
+
+func (u *SessionUpdate) UnmarshalJSON(data []byte) error {
+	var head struct {
+		SessionUpdate string `json:"sessionUpdate"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return err
+	}
+	u.Kind = head.SessionUpdate
+	u.Raw = append(u.Raw[:0], data...)
+	return nil
+}
+
+func (u SessionUpdate) MarshalJSON() ([]byte, error) {
+	if len(u.Raw) == 0 {
+		return []byte("{}"), nil
+	}
+	return u.Raw, nil
+}
+
+func (u SessionUpdate) Decode(v any) error {
+	return json.Unmarshal(u.Raw, v)
+}
+
+type MessageChunk struct {
+	Content ContentBlock `json:"content"`
+}
+
+type CurrentModeUpdate struct {
+	CurrentModeID string `json:"currentModeId"`
+}
+
+type AvailableCommandsUpdate struct {
+	AvailableCommands []AvailableCommand `json:"availableCommands"`
+}
+
+type UsageUpdate struct {
+	Used int64 `json:"used"`
+	Size int64 `json:"size"`
+}
+
+type SessionInfoUpdate struct {
+	Title string `json:"title,omitempty"`
+}
+
+type ConfigOptionUpdate struct {
+	ConfigOptions []ConfigOption `json:"configOptions"`
+}
+
+const (
+	UpdateAgentMessageChunk = "agent_message_chunk"
+	UpdateAgentThoughtChunk = "agent_thought_chunk"
+	UpdateUserMessageChunk  = "user_message_chunk"
+	UpdateToolCall          = "tool_call"
+	UpdateToolCallUpdate    = "tool_call_update"
+	UpdatePlan              = "plan"
+	UpdateCurrentMode       = "current_mode_update"
+	UpdateAvailableCommands = "available_commands_update"
+	UpdateUsage             = "usage_update"
+	UpdateSessionInfo       = "session_info_update"
+	UpdateConfigOption      = "config_option_update"
+)
+
+func (u SessionUpdate) AgentMessageChunk() (MessageChunk, bool) {
+	return decodeWhen[MessageChunk](u, UpdateAgentMessageChunk)
+}
+
+func (u SessionUpdate) AgentThoughtChunk() (MessageChunk, bool) {
+	return decodeWhen[MessageChunk](u, UpdateAgentThoughtChunk)
+}
+
+func (u SessionUpdate) UserMessageChunk() (MessageChunk, bool) {
+	return decodeWhen[MessageChunk](u, UpdateUserMessageChunk)
+}
+
+func (u SessionUpdate) ToolCallStarted() (ToolCall, bool) {
+	return decodeWhen[ToolCall](u, UpdateToolCall)
+}
+
+func (u SessionUpdate) ToolCallChanged() (ToolCallUpdate, bool) {
+	return decodeWhen[ToolCallUpdate](u, UpdateToolCallUpdate)
+}
+
+func (u SessionUpdate) PlanDetail() (Plan, bool) {
+	return decodeWhen[Plan](u, UpdatePlan)
+}
+
+func (u SessionUpdate) Mode() (CurrentModeUpdate, bool) {
+	return decodeWhen[CurrentModeUpdate](u, UpdateCurrentMode)
+}
+
+func (u SessionUpdate) Commands() (AvailableCommandsUpdate, bool) {
+	return decodeWhen[AvailableCommandsUpdate](u, UpdateAvailableCommands)
+}
+
+func (u SessionUpdate) Usage() (UsageUpdate, bool) {
+	return decodeWhen[UsageUpdate](u, UpdateUsage)
+}
+
+func (u SessionUpdate) Info() (SessionInfoUpdate, bool) {
+	return decodeWhen[SessionInfoUpdate](u, UpdateSessionInfo)
+}
+
+func (u SessionUpdate) Config() (ConfigOptionUpdate, bool) {
+	return decodeWhen[ConfigOptionUpdate](u, UpdateConfigOption)
+}
+
+func decodeWhen[T any](u SessionUpdate, kind string) (T, bool) {
+	var zero T
+	if u.Kind != kind || len(u.Raw) == 0 {
+		return zero, false
+	}
+	if err := json.Unmarshal(u.Raw, &zero); err != nil {
+		return zero, false
+	}
+	return zero, true
+}
+
+type PermissionOption struct {
+	OptionID string `json:"optionId"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+}
+
+const (
+	PermissionAllowOnce    = "allow_once"
+	PermissionAllowAlways  = "allow_always"
+	PermissionRejectOnce   = "reject_once"
+	PermissionRejectAlways = "reject_always"
+)
+
+type PermissionRequest struct {
+	SessionID string             `json:"sessionId"`
+	ToolCall  ToolCallUpdate     `json:"toolCall"`
+	Options   []PermissionOption `json:"options"`
+}
+
+type PermissionOutcome struct {
+	Outcome  string `json:"outcome"`
+	OptionID string `json:"optionId,omitempty"`
+}
+
+func Selected(optionID string) PermissionOutcome {
+	return PermissionOutcome{Outcome: "selected", OptionID: optionID}
+}
+
+func Cancelled() PermissionOutcome {
+	return PermissionOutcome{Outcome: "cancelled"}
+}
+
+type PermissionResponse struct {
+	Outcome PermissionOutcome `json:"outcome"`
+}
+
+func (p PermissionRequest) RejectOption() (PermissionOption, bool) {
+	for _, option := range p.Options {
+		if option.Kind == PermissionRejectOnce || option.Kind == PermissionRejectAlways {
+			return option, true
+		}
+	}
+	return PermissionOption{}, false
+}
+
+func (p PermissionRequest) Option(id string) (PermissionOption, bool) {
+	for _, option := range p.Options {
+		if option.OptionID == id {
+			return option, true
+		}
+	}
+	return PermissionOption{}, false
+}
+
+type ReadTextFileParams struct {
+	SessionID string `json:"sessionId"`
+	Path      string `json:"path"`
+	Line      *int   `json:"line,omitempty"`
+	Limit     *int   `json:"limit,omitempty"`
+}
+
+type ReadTextFileResult struct {
+	Content string `json:"content"`
+}
+
+type WriteTextFileParams struct {
+	SessionID string `json:"sessionId"`
+	Path      string `json:"path"`
+	Content   string `json:"content"`
+}

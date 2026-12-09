@@ -1,0 +1,354 @@
+package acptest
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/sonroyaalmerol/snry-agy/acp"
+)
+
+type Script struct {
+	StopReason    acp.StopReason
+	MessageChunks []string
+	ThoughtChunks []string
+	Permission    *acp.PermissionRequest
+	ToolCalls     []acp.ToolCall
+	PlanEntries   []acp.PlanEntry
+	IgnoreCancel  bool
+	Delay         time.Duration
+}
+
+type Fake struct {
+	conn *acp.Conn
+
+	mu           sync.Mutex
+	script       Script
+	calls        []string
+	prompts      []acp.PromptParams
+	newSessions  []acp.NewSessionParams
+	modeCalls    []acp.SetModeParams
+	modelCalls   []acp.SetModelParams
+	configCalls  []acp.SetConfigOptionParams
+	outcomes     []acp.PermissionOutcome
+	permissions  int
+	active       int
+	cancels      int
+	sessionSeq   int
+	cancel       chan struct{}
+	closed       []string
+	initializeIn acp.InitializeParams
+}
+
+func NewPair() (*acp.Conn, *Fake) {
+	clientToAgentR, clientToAgentW := io.Pipe()
+	agentToClientR, agentToClientW := io.Pipe()
+	client := acp.NewConn(agentToClientR, clientToAgentW)
+	fake := New(acp.NewConn(clientToAgentR, agentToClientW))
+	return client, fake
+}
+
+func New(conn *acp.Conn) *Fake {
+	fake := &Fake{conn: conn, cancel: make(chan struct{})}
+	conn.SetRequestHandler(fake.handleRequest)
+	conn.SetNotificationHandler(fake.handleNotification)
+	return fake
+}
+
+func (f *Fake) Call(ctx context.Context, method string, params, result any) error {
+	return f.conn.Call(ctx, method, params, result)
+}
+
+func (f *Fake) SetScript(s Script) {
+	f.mu.Lock()
+	f.script = s
+	f.mu.Unlock()
+}
+
+func (f *Fake) Calls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+func (f *Fake) Prompts() []acp.PromptParams {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]acp.PromptParams(nil), f.prompts...)
+}
+
+func (f *Fake) NewSessions() []acp.NewSessionParams {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]acp.NewSessionParams(nil), f.newSessions...)
+}
+
+func (f *Fake) ModeCalls() []acp.SetModeParams {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]acp.SetModeParams(nil), f.modeCalls...)
+}
+
+func (f *Fake) ModelCalls() []acp.SetModelParams {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]acp.SetModelParams(nil), f.modelCalls...)
+}
+
+func (f *Fake) ConfigCalls() []acp.SetConfigOptionParams {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]acp.SetConfigOptionParams(nil), f.configCalls...)
+}
+
+func (f *Fake) Outcomes() []acp.PermissionOutcome {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]acp.PermissionOutcome(nil), f.outcomes...)
+}
+
+func (f *Fake) PermissionCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.permissions
+}
+
+func (f *Fake) ActivePrompts() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.active
+}
+
+func (f *Fake) CancelCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cancels
+}
+
+func (f *Fake) InitializeParams() acp.InitializeParams {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.initializeIn
+}
+
+func (f *Fake) HasCall(method string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, call := range f.calls {
+		if call == method {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *Fake) record(method string) {
+	f.mu.Lock()
+	f.calls = append(f.calls, method)
+	f.mu.Unlock()
+}
+
+func (f *Fake) handleNotification(_ context.Context, method string, params json.RawMessage) {
+	f.record(method)
+	if method != acp.MethodSessionCancel {
+		return
+	}
+	f.mu.Lock()
+	f.cancels++
+	close(f.cancel)
+	f.cancel = make(chan struct{})
+	f.mu.Unlock()
+}
+
+func (f *Fake) handleRequest(ctx context.Context, method string, params json.RawMessage) (any, *acp.RPCError) {
+	f.record(method)
+	switch method {
+	case acp.MethodInitialize:
+		var p acp.InitializeParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: err.Error()}
+		}
+		f.mu.Lock()
+		f.initializeIn = p
+		f.mu.Unlock()
+		return acp.InitializeResult{
+			ProtocolVersion: acp.ProtocolVersion,
+			AgentCapabilities: acp.AgentCapabilities{
+				LoadSession:        true,
+				PromptCapabilities: acp.PromptCapabilities{Image: true, EmbeddedContext: true},
+			},
+			AgentInfo:   acp.Implementation{Name: "acptest", Version: "1"},
+			AuthMethods: []acp.AuthMethod{{ID: "oauth-personal", Name: "Log in with Google"}},
+		}, nil
+	case acp.MethodSessionNew:
+		var p acp.NewSessionParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: err.Error()}
+		}
+		f.mu.Lock()
+		f.sessionSeq++
+		id := fmt.Sprintf("session-%d", f.sessionSeq)
+		f.newSessions = append(f.newSessions, p)
+		f.mu.Unlock()
+		return acp.NewSessionResult{
+			SessionID: id,
+			Models: &acp.SessionModels{
+				AvailableModels: []acp.SessionModel{{ModelID: "gemini-4-neon-high", Name: "Gemini 4 Neon (High)"}, {ModelID: "gemini-4-neon-low", Name: "Gemini 4 Neon (Low)"}},
+				CurrentModelID:  "gemini-4-neon-high",
+			},
+			Modes: &acp.SessionModes{
+				CurrentModeID:  "default",
+				AvailableModes: []acp.SessionMode{{ID: "default", Name: "Default"}, {ID: "plan", Name: "Plan"}, {ID: "accept-edits", Name: "Accept edits"}},
+			},
+			ConfigOptions: []acp.ConfigOption{
+				{ID: "model", Category: "model", Type: "select", CurrentValue: "gemini-4-neon-high"},
+				{ID: "thought_level", Category: "thought_level", Type: "select", CurrentValue: "high"},
+				{ID: "mode", Category: "mode", Type: "select", CurrentValue: "default"},
+			},
+		}, nil
+	case acp.MethodSessionLoad:
+		return acp.LoadSessionResult{Modes: &acp.SessionModes{CurrentModeID: "default"}}, nil
+	case acp.MethodSessionSetMode:
+		var p acp.SetModeParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: err.Error()}
+		}
+		f.mu.Lock()
+		f.modeCalls = append(f.modeCalls, p)
+		f.mu.Unlock()
+		return struct{}{}, nil
+	case acp.MethodSessionSetModel:
+		var p acp.SetModelParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: err.Error()}
+		}
+		f.mu.Lock()
+		f.modelCalls = append(f.modelCalls, p)
+		f.mu.Unlock()
+		return struct{}{}, nil
+	case acp.MethodSessionSetConfig:
+		var p acp.SetConfigOptionParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: err.Error()}
+		}
+		f.mu.Lock()
+		f.configCalls = append(f.configCalls, p)
+		f.mu.Unlock()
+		return acp.SetConfigOptionResult{ConfigOptions: []acp.ConfigOption{{ID: p.ConfigID, CurrentValue: p.Value}}}, nil
+	case acp.MethodSessionClose:
+		var p acp.CloseSessionParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: err.Error()}
+		}
+		f.mu.Lock()
+		f.closed = append(f.closed, p.SessionID)
+		f.mu.Unlock()
+		return struct{}{}, nil
+	case acp.MethodSessionPrompt:
+		var p acp.PromptParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: err.Error()}
+		}
+		f.mu.Lock()
+		f.prompts = append(f.prompts, p)
+		f.mu.Unlock()
+		result, err := f.prompt(ctx, p)
+		if err != nil {
+			return nil, &acp.RPCError{Code: acp.CodeInternalError, Message: err.Error()}
+		}
+		return result, nil
+	default:
+		return nil, &acp.RPCError{Code: acp.CodeMethodNotFound, Message: "method not found: " + method}
+	}
+}
+
+func (f *Fake) prompt(ctx context.Context, p acp.PromptParams) (acp.PromptResult, error) {
+	f.mu.Lock()
+	f.active++
+	script := f.script
+	cancel := f.cancel
+	f.mu.Unlock()
+	defer func() {
+		f.mu.Lock()
+		f.active--
+		f.mu.Unlock()
+	}()
+	for _, text := range script.MessageChunks {
+		f.emit(p.SessionID, map[string]any{"sessionUpdate": acp.UpdateAgentMessageChunk, "content": acp.ContentBlock{Type: "text", Text: text}})
+	}
+	for _, text := range script.ThoughtChunks {
+		f.emit(p.SessionID, map[string]any{"sessionUpdate": acp.UpdateAgentThoughtChunk, "content": acp.ContentBlock{Type: "text", Text: text}})
+	}
+	for _, call := range script.ToolCalls {
+		update := map[string]any{"sessionUpdate": acp.UpdateToolCall}
+		raw, err := json.Marshal(call)
+		if err != nil {
+			continue
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			continue
+		}
+		for key, value := range fields {
+			update[key] = value
+		}
+		f.emit(p.SessionID, update)
+	}
+	if len(script.PlanEntries) > 0 {
+		f.emit(p.SessionID, map[string]any{"sessionUpdate": acp.UpdatePlan, "entries": script.PlanEntries})
+	}
+	if script.Permission != nil {
+		req := *script.Permission
+		req.SessionID = p.SessionID
+		if len(req.Options) == 0 {
+			req.Options = []acp.PermissionOption{
+				{OptionID: "allow-once", Name: "Allow once", Kind: acp.PermissionAllowOnce},
+				{OptionID: "reject-once", Name: "Reject once", Kind: acp.PermissionRejectOnce},
+			}
+		}
+		f.mu.Lock()
+		f.permissions++
+		f.mu.Unlock()
+		var response acp.PermissionResponse
+		if err := f.conn.Call(ctx, acp.MethodRequestPermission, req, &response); err != nil {
+			return acp.PromptResult{}, err
+		}
+		f.mu.Lock()
+		f.outcomes = append(f.outcomes, response.Outcome)
+		f.mu.Unlock()
+	}
+	stop := script.StopReason
+	if stop == "" {
+		stop = acp.StopEndTurn
+	}
+	if script.IgnoreCancel {
+		select {
+		case <-time.After(nonNegative(script.Delay)):
+		case <-f.conn.Done():
+		}
+		return acp.PromptResult{StopReason: stop}, nil
+	}
+	select {
+	case <-cancel:
+		return acp.PromptResult{StopReason: acp.StopCancelled}, nil
+	case <-time.After(script.Delay):
+		return acp.PromptResult{StopReason: stop}, nil
+	case <-f.conn.Done():
+		return acp.PromptResult{}, acp.ErrClosed
+	}
+}
+
+func (f *Fake) emit(sessionID string, update map[string]any) {
+	envelope := map[string]any{"sessionId": sessionID, "update": update}
+	f.conn.Notify(acp.MethodSessionUpdate, envelope)
+}
+
+func nonNegative(d time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return time.Millisecond
+}

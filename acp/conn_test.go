@@ -1,0 +1,221 @@
+package acp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"sync"
+	"testing"
+	"time"
+)
+
+type nopWriteCloser struct{}
+
+func (nopWriteCloser) Write(p []byte) (int, error) { return len(p), nil }
+
+func (nopWriteCloser) Close() error { return nil }
+
+func pair(t *testing.T) (*Conn, *Conn) {
+	t.Helper()
+	aR, aW := io.Pipe()
+	bR, bW := io.Pipe()
+	first := NewConn(aR, bW)
+	second := NewConn(bR, aW)
+	t.Cleanup(func() {
+		first.Close()
+		second.Close()
+	})
+	return first, second
+}
+
+func TestConcurrentCallsCorrelated(t *testing.T) {
+	client, server := pair(t)
+	server.SetRequestHandler(func(_ context.Context, _ string, params json.RawMessage) (any, *RPCError) {
+		return json.RawMessage(params), nil
+	})
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	errs := make(chan error, 32)
+	for i := 0; i < 24; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var got map[string]int
+			if err := client.Call(ctx, "echo", map[string]int{"n": i}, &got); err != nil {
+				errs <- err
+				return
+			}
+			if got["n"] != i {
+				t.Errorf("call %d got %d", i, got["n"])
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("call failed: %v", err)
+	}
+}
+
+func TestAgentRequestDuringPendingPrompt(t *testing.T) {
+	client, agent := pair(t)
+	agent.SetRequestHandler(func(ctx context.Context, method string, _ json.RawMessage) (any, *RPCError) {
+		if method != "session/prompt" {
+			return struct{}{}, nil
+		}
+		var response PermissionResponse
+		if err := agent.Call(ctx, MethodRequestPermission, PermissionRequest{SessionID: "s1"}, &response); err != nil {
+			return nil, errorf(CodeInternalError, "%s", err.Error())
+		}
+		return PromptResult{StopReason: StopEndTurn}, nil
+	})
+	client.SetRequestHandler(func(_ context.Context, method string, _ json.RawMessage) (any, *RPCError) {
+		if method != MethodRequestPermission {
+			return nil, errorf(CodeMethodNotFound, "unexpected %s", method)
+		}
+		return PermissionResponse{Outcome: Selected("allow-once")}, nil
+	})
+	var result PromptResult
+	if err := client.Call(context.Background(), "session/prompt", PromptParams{SessionID: "s1"}, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.StopReason != StopEndTurn {
+		t.Fatalf("stop reason = %q", result.StopReason)
+	}
+}
+
+func TestMalformedLineSurvives(t *testing.T) {
+	pr, pw := io.Pipe()
+	conn := NewConn(pr, nopWriteCloser{})
+	t.Cleanup(func() {
+		conn.Close()
+		pw.Close()
+	})
+	errs := make(chan error, 4)
+	conn.OnError(func(err error) {
+		errs <- err
+	})
+	notes := make(chan json.RawMessage, 1)
+	conn.SetNotificationHandler(func(_ context.Context, method string, params json.RawMessage) {
+		if method == "note" {
+			notes <- params
+		}
+	})
+	go func() {
+		pw.Write([]byte("this is not json\n"))
+		pw.Write([]byte(`{"jsonrpc":"2.0","method":"note","params":{"a":1}}` + "\n"))
+	}()
+	select {
+	case err := <-errs:
+		if err == nil {
+			t.Fatal("expected parse error")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no error reported")
+	}
+	select {
+	case params := <-notes:
+		if string(params) != `{"a":1}` {
+			t.Fatalf("params = %s", params)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("notification not delivered after malformed line")
+	}
+}
+
+func TestEOFClosesPendingCalls(t *testing.T) {
+	client, agent := pair(t)
+	agent.SetRequestHandler(func(ctx context.Context, _ string, _ json.RawMessage) (any, *RPCError) {
+		<-ctx.Done()
+		return struct{}{}, nil
+	})
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- client.Call(context.Background(), "slow", nil, nil)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	agent.Close()
+	select {
+	case err := <-errCh:
+		if !errors.Is(err, ErrClosed) {
+			t.Fatalf("error = %v, want ErrClosed", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("pending call not failed on EOF")
+	}
+}
+
+func TestContextCancelRemovesPending(t *testing.T) {
+	client, server := pair(t)
+	release := make(chan struct{})
+	server.SetRequestHandler(func(context.Context, string, json.RawMessage) (any, *RPCError) {
+		<-release
+		return struct{}{}, nil
+	})
+	t.Cleanup(func() { close(release) })
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- client.Call(ctx, "wait", nil, nil)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	if err := <-errCh; !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		client.mu.Lock()
+		n := len(client.pending)
+		client.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pending entries remain: %d", n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestUnknownSessionUpdatePreserved(t *testing.T) {
+	raw := []byte(`{"sessionUpdate":"future_update","payload":{"x":1}}`)
+	var update SessionUpdate
+	if err := json.Unmarshal(raw, &update); err != nil {
+		t.Fatal(err)
+	}
+	if update.Kind != "future_update" {
+		t.Fatalf("kind = %q", update.Kind)
+	}
+	if string(update.Raw) != string(raw) {
+		t.Fatalf("raw = %s", update.Raw)
+	}
+	if _, ok := update.AgentMessageChunk(); ok {
+		t.Fatal("unknown update decoded as message chunk")
+	}
+	var message SessionUpdate
+	if err := json.Unmarshal([]byte(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}`), &message); err != nil {
+		t.Fatal(err)
+	}
+	chunk, ok := message.AgentMessageChunk()
+	if !ok || chunk.Content.Text != "hi" {
+		t.Fatalf("chunk = %+v ok=%v", chunk, ok)
+	}
+}
+
+func TestRPCErrorResponse(t *testing.T) {
+	client, server := pair(t)
+	server.SetRequestHandler(func(context.Context, string, json.RawMessage) (any, *RPCError) {
+		return nil, errorf(CodeInvalidParams, "bad %s", "value")
+	})
+	err := client.Call(context.Background(), "x", nil, nil)
+	var rpcErr *RPCError
+	if !errors.As(err, &rpcErr) {
+		t.Fatalf("error = %v", err)
+	}
+	if rpcErr.Code != CodeInvalidParams || rpcErr.Message != "bad value" {
+		t.Fatalf("rpc error = %+v", rpcErr)
+	}
+}
