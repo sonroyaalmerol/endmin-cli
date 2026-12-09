@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/core"
+	"github.com/sonroyaalmerol/snry-agy/internal/errs"
 	"github.com/sonroyaalmerol/snry-agy/rpc"
 	"github.com/sonroyaalmerol/snry-agy/workflow"
 )
@@ -32,7 +33,9 @@ func (s *stringList) Set(value string) error {
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		if _, writeErr := fmt.Fprintln(os.Stderr, err); writeErr != nil {
+			os.Exit(2)
+		}
 		os.Exit(1)
 	}
 }
@@ -43,23 +46,25 @@ func run(args []string) error {
 		case "mcp-bridge":
 			return runBridge(args[1:])
 		case "version":
-			fmt.Println("snry-agy " + version)
-			return nil
+			return printVersion()
 		case "help", "-h", "--help":
-			usage()
-			return nil
+			return usage()
 		}
 	}
 	return runServe(args)
 }
 
-func usage() {
-	fmt.Fprintln(os.Stderr, "usage: snry-agy [flags]")
-	fmt.Fprintln(os.Stderr, "       snry-agy mcp-bridge --socket <path>")
-	fmt.Fprintln(os.Stderr, "       snry-agy version")
+func printVersion() error {
+	_, err := fmt.Fprintln(os.Stdout, "snry-agy "+version)
+	return err
 }
 
-func runServe(args []string) error {
+func usage() error {
+	_, err := fmt.Fprintln(os.Stderr, "usage: snry-agy [flags]\n       snry-agy mcp-bridge --socket <path>\n       snry-agy version")
+	return err
+}
+
+func runServe(args []string) (err error) {
 	flags := flag.NewFlagSet("snry-agy", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	agyPath := flags.String("agy", "", "path to the agy binary")
@@ -106,12 +111,6 @@ func runServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	closeCore := func() {
-		if closeErr := c.Close(context.Background()); closeErr != nil {
-			logger.Warn("snry-agy: close core", "error", closeErr)
-		}
-	}
-	defer closeCore()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)
@@ -119,17 +118,21 @@ func runServe(args []string) error {
 		done <- rpc.Serve(ctx, os.Stdin, os.Stdout, c)
 	}()
 	select {
-	case err := <-done:
-		return err
+	case err = <-done:
 	case <-ctx.Done():
-		closeCore()
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
 		select {
-		case err := <-done:
-			return err
-		case <-time.After(2 * time.Second):
-			return nil
+		case err = <-done:
+		case <-timer.C:
 		}
 	}
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer shutdownCancel()
+	defer errs.Join(&err, func() error {
+		return c.Close(shutdownCtx)
+	})
+	return err
 }
 
 func runBridge(args []string) error {
