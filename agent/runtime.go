@@ -18,6 +18,7 @@ const (
 	DefaultCancelGrace       = 10 * time.Second
 	DefaultPermissionTimeout = 5 * time.Minute
 	DefaultInitTimeout       = 60 * time.Second
+	closeTimeout             = 5 * time.Second
 )
 
 var (
@@ -61,12 +62,15 @@ type Runtime struct {
 	policy      atomic.Pointer[PermissionPolicy]
 	perms       *permissionBroker
 
+	wg   sync.WaitGroup
+	done chan struct{}
+
 	mu       sync.Mutex
 	sessions map[string]*Session
 	closed   bool
 }
 
-func New(opts Options) (*Runtime, error) {
+func New(ctx context.Context, opts Options) (*Runtime, error) {
 	if opts.CancelGrace <= 0 {
 		opts.CancelGrace = DefaultCancelGrace
 	}
@@ -76,13 +80,14 @@ func New(opts Options) (*Runtime, error) {
 	if opts.InitTimeout <= 0 {
 		opts.InitTimeout = DefaultInitTimeout
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	r := &Runtime{
 		bus:         pubsub.New[Event](opts.Buffer),
 		cancelGrace: opts.CancelGrace,
 		logger:      opts.Logger,
 		ctx:         ctx,
 		cancel:      cancel,
+		done:        make(chan struct{}),
 		sessions:    make(map[string]*Session),
 	}
 	r.perms = newPermissionBroker(opts.PermissionTimeout, ctx.Done(), r.emit)
@@ -120,15 +125,18 @@ func New(opts Options) (*Runtime, error) {
 		Terminal: false,
 	}
 	if _, err := proc.Agent.Initialize(initCtx, acp.InitializeParams{ClientCapabilities: capabilities}); err != nil {
-		closeErr := proc.Close(ctx)
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+		defer cleanupCancel()
+		closeErr := proc.Close(cleanupCtx)
 		cancel()
 		return nil, errors.Join(err, closeErr)
 	}
-	go r.watch()
+	r.wg.Go(r.watch)
 	return r, nil
 }
 
 func (r *Runtime) watch() {
+	defer close(r.done)
 	r.onExit(r.proc.Wait(r.ctx))
 }
 
@@ -191,7 +199,7 @@ func (r *Runtime) Sessions() []*Session {
 	return sessions
 }
 
-func (r *Runtime) Close() error {
+func (r *Runtime) Close(ctx context.Context) error {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -208,8 +216,13 @@ func (r *Runtime) Close() error {
 		session.release()
 	}
 	r.cancel()
-	err := r.proc.Close(context.WithoutCancel(r.ctx))
+	err := r.proc.Close(ctx)
 	r.bus.Close()
+	select {
+	case <-r.done:
+	case <-ctx.Done():
+		err = errors.Join(err, ctx.Err())
+	}
 	return err
 }
 
@@ -220,11 +233,11 @@ func (r *Runtime) emit(ev Event) {
 	r.bus.Publish(ev)
 }
 
-func (r *Runtime) log(level slog.Level, msg string, args ...any) {
+func (r *Runtime) log(ctx context.Context, level slog.Level, msg string, args ...any) {
 	if r.logger == nil {
 		return
 	}
-	r.logger.Log(context.Background(), level, msg, args...)
+	r.logger.Log(ctx, level, msg, args...)
 }
 
 func (r *Runtime) handleUpdate(_ context.Context, envelope acp.SessionUpdateEnvelope) {

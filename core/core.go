@@ -203,7 +203,7 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Ta
 	if effort == "" {
 		effort = c.opts.effort
 	}
-	rt, err := c.newRuntime(cwd, addDirs)
+	rt, err := c.newRuntime(ctx, cwd, addDirs)
 	if err != nil {
 		return nil, err
 	}
@@ -221,8 +221,8 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Ta
 	return run, nil
 }
 
-func (c *Core) newRuntime(cwd string, addDirs []string) (*agent.Runtime, error) {
-	return agent.New(agent.Options{
+func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string) (*agent.Runtime, error) {
+	return agent.New(ctx, agent.Options{
 		Path:              c.opts.agyPath,
 		Dir:               cwd,
 		AddDirs:           addDirs,
@@ -301,11 +301,11 @@ func (c *Core) probeModels(ctx context.Context) ([]Model, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	rt, err := c.newRuntime(dir, nil)
+	rt, err := c.newRuntime(ctx, dir, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer rt.Close()
+	defer rt.Close(ctx)
 	session, err := rt.NewSession(ctx, agent.SessionOptions{Cwd: dir})
 	if err != nil {
 		return nil, err
@@ -454,7 +454,7 @@ func (r *Run) Close(ctx context.Context) error {
 		_ = r.host.Close()
 	}
 	if r.rt != nil {
-		_ = r.rt.Close()
+		_ = r.rt.Close(ctx)
 	}
 	r.bus.Close()
 	r.core.remove(r.id)

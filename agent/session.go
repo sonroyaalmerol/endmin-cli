@@ -3,12 +3,15 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
+	"github.com/sonroyaalmerol/snry-agy/internal/errs"
 	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
 )
 
@@ -249,17 +252,23 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock) (acp.St
 		Data:      TurnStart{Cwd: s.cwd, Mode: mode, Model: model},
 	})
 	results := make(chan promptResult, 1)
-	go func() {
+	s.rt.wg.Go(func() {
 		result, err := s.rt.proc.Agent.Prompt(s.rt.ctx, acp.PromptParams{SessionID: s.id, Prompt: blocks})
 		close(done)
 		results <- promptResult{result: result, err: err}
-	}()
+	})
 	var out promptResult
 	select {
 	case out = <-results:
 	case <-ctx.Done():
-		_ = s.Cancel(context.WithoutCancel(ctx))
-		out = <-results
+		if err := s.Cancel(context.WithoutCancel(ctx)); err != nil {
+			s.rt.log(ctx, slog.LevelWarn, "cancel after prompt timeout", "session", s.id, "error", err)
+		}
+		select {
+		case out = <-results:
+		case <-s.rt.ctx.Done():
+			out = promptResult{err: errors.Join(ErrClosed, s.rt.ctx.Err())}
+		}
 	}
 	return s.finish(out)
 }
@@ -311,10 +320,10 @@ func (s *Session) Cancel(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-timer.C:
-		_ = s.rt.proc.Agent.Cancel(s.id)
-		_ = s.rt.proc.Kill()
+		cancelErr := s.rt.proc.Agent.Cancel(s.id)
+		killErr := s.rt.proc.Kill()
 		s.fail(ErrCancelTimeout)
-		return ErrCancelTimeout
+		return errors.Join(ErrCancelTimeout, cancelErr, errs.IgnoreClosed(killErr))
 	case <-ctx.Done():
 		return ctx.Err()
 	}

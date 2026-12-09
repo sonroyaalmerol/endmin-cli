@@ -23,11 +23,17 @@ type hostFixture struct {
 func newFixture(t *testing.T, mutate func(*Options)) *hostFixture {
 	t.Helper()
 	fakeHost := acptest.NewHost()
-	rt, err := agent.New(agent.Options{Starter: fakeHost.Starter(), CancelGrace: 500 * time.Millisecond})
+	rt, err := agent.New(t.Context(), agent.Options{Starter: fakeHost.Starter(), CancelGrace: 500 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { rt.Close() })
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := rt.Close(closeCtx); err != nil {
+			t.Error(err)
+		}
+	})
 	opts := Options{AgentDir: t.TempDir(), Cwd: acptest.GitRepo(t)}
 	if mutate != nil {
 		mutate(&opts)

@@ -18,11 +18,17 @@ func newRuntime(t *testing.T, mutate func(*agent.Options)) (*agent.Runtime, *acp
 	if mutate != nil {
 		mutate(&opts)
 	}
-	rt, err := agent.New(opts)
+	rt, err := agent.New(t.Context(), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { rt.Close() })
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := rt.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
 	fake := host.Fake()
 	if fake == nil {
 		t.Fatal("fake agent not started")
