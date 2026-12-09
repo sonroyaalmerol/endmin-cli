@@ -381,8 +381,9 @@ func nonNegative(d time.Duration) time.Duration {
 }
 
 type Host struct {
-	mu   sync.Mutex
-	fake *Fake
+	mu     sync.Mutex
+	fake   *Fake
+	script *Script
 }
 
 func NewHost() *Host {
@@ -395,6 +396,16 @@ func (h *Host) Fake() *Fake {
 	return h.fake
 }
 
+func (h *Host) SetScript(s Script) {
+	h.mu.Lock()
+	h.script = &s
+	fake := h.fake
+	h.mu.Unlock()
+	if fake != nil {
+		fake.SetScript(s)
+	}
+}
+
 func (h *Host) Starter() acp.Starter {
 	return func(_ context.Context, _ acp.Config, _ []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
 		clientToAgentR, clientToAgentW := io.Pipe()
@@ -403,7 +414,11 @@ func (h *Host) Starter() acp.Starter {
 		fake := New(conn)
 		h.mu.Lock()
 		h.fake = fake
+		script := h.script
 		h.mu.Unlock()
+		if script != nil {
+			fake.SetScript(*script)
+		}
 		command := newHostCommand(func() { agentToClientW.Close() })
 		go func() {
 			<-conn.Done()

@@ -103,3 +103,32 @@ func (h *Host) refreshModel() {
 		h.emit("model_update", session.ID(), map[string]any{"model": models.CurrentModelID})
 	}
 }
+
+type Runner = mwp.Runner
+
+type Doer = mwp.Doer
+
+type Model struct {
+	ID   string
+	Name string
+}
+
+func (h *Host) AvailableModels(ctx context.Context) ([]Model, error) {
+	available, err := h.Models().Available(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Model, 0, len(available))
+	for _, model := range available {
+		out = append(out, Model{ID: model.ID, Name: model.Name})
+	}
+	return out, nil
+}
+
+func (h *Host) SetModelID(model string) bool {
+	return h.SetModel(mwp.ModelRef{Provider: mwp.AntigravityProvider, ID: model})
+}
+
+func (h *Host) SetEffortLevel(level string) {
+	h.SetThinking(level)
+}
