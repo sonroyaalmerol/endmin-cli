@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/mwp"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
+	"github.com/sonroyaalmerol/snry-agy/internal/errs"
 	"github.com/sonroyaalmerol/snry-agy/internal/idgen"
 )
 
@@ -29,6 +30,7 @@ type bridge struct {
 	token string
 	ln    net.Listener
 	once  sync.Once
+	wg    sync.WaitGroup
 }
 
 func newBridge(ctx context.Context, host *Host) (*bridge, error) {
@@ -37,22 +39,21 @@ func newBridge(ctx context.Context, host *Host) (*bridge, error) {
 		return nil, err
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
-		os.RemoveAll(dir)
-		return nil, err
+		return nil, errors.Join(err, os.RemoveAll(dir))
 	}
 	token, err := idgen.RandomHex(16)
 	if err != nil {
-		os.RemoveAll(dir)
-		return nil, err
+		return nil, errors.Join(err, os.RemoveAll(dir))
 	}
 	path := filepath.Join(dir, "bridge.sock")
 	ln, err := net.Listen("unix", path)
 	if err != nil {
-		os.RemoveAll(dir)
-		return nil, err
+		return nil, errors.Join(err, os.RemoveAll(dir))
 	}
 	b := &bridge{host: host, dir: dir, path: path, token: token, ln: ln}
-	go b.serve(ctx)
+	b.wg.Go(func() {
+		b.serve(ctx)
+	})
 	return b, nil
 }
 
@@ -60,17 +61,33 @@ func (b *bridge) serve(ctx context.Context) {
 	for {
 		conn, err := b.ln.Accept()
 		if err != nil {
+			if acceptErr := errs.IgnoreClosed(err); acceptErr != nil {
+				b.host.log.Debug("workflow: bridge accept", "error", acceptErr)
+			}
 			return
 		}
-		go b.handle(ctx, conn)
+		b.wg.Go(func() {
+			b.handle(ctx, conn)
+		})
 	}
 }
 
 func (b *bridge) handle(ctx context.Context, conn net.Conn) {
-	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() {
+		if err := errs.IgnoreClosed(conn.Close()); err != nil {
+			b.host.log.Debug("workflow: bridge", "error", err)
+		}
+	})
+	defer stop()
+	defer func() {
+		if err := errs.IgnoreClosed(conn.Close()); err != nil {
+			b.host.log.Debug("workflow: bridge", "error", err)
+		}
+	}()
 	reader := bufio.NewReaderSize(conn, 64*1024)
 	line, err := reader.ReadString('\n')
 	if err != nil {
+		b.host.log.Debug("workflow: bridge", "error", err)
 		return
 	}
 	if strings.TrimSpace(line) != b.token {
@@ -98,13 +115,25 @@ func (b *bridge) server() acp.McpServer {
 	return acp.McpServer{Name: BridgeServerURL, Command: command.Path, Args: args, Env: env}
 }
 
-func (b *bridge) close() {
+func (b *bridge) close(ctx context.Context) error {
+	var err error
 	b.once.Do(func() {
 		if b.ln != nil {
-			_ = b.ln.Close()
+			err = errors.Join(err, errs.IgnoreClosed(b.ln.Close()))
 		}
-		_ = os.RemoveAll(b.dir)
+		err = errors.Join(err, os.RemoveAll(b.dir))
+		done := make(chan struct{})
+		go func() {
+			b.wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			err = errors.Join(err, ctx.Err())
+		}
 	})
+	return err
 }
 
 type bridgeHandler struct {
@@ -159,41 +188,55 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 	}
 	if result.Terminate {
 		b.host.queue.setTerminate()
-		go b.host.cancelTurn()
+		b.host.wg.Go(b.host.cancelTurn)
 	}
 	return mwp.MCPResult{Text: result.Text, IsError: result.IsError}, nil
 }
 
-func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, stdout io.Writer) error {
+func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, stdout io.Writer) (err error) {
 	if ctx == nil {
-		ctx = context.Background()
+		return ErrNilContext
 	}
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "unix", socketPath)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer errs.Join(&err, func() error {
+		return errs.IgnoreClosed(conn.Close())
+	})
 	if _, err := fmt.Fprintf(conn, "%s\n", token); err != nil {
 		return err
 	}
+	copyErrCh := make(chan error, 1)
 	go func() {
-		_, _ = io.Copy(conn, stdin)
+		_, copyErr := io.Copy(conn, stdin)
+		var closeWriteErr error
 		if closer, ok := conn.(interface{ CloseWrite() error }); ok {
-			_ = closer.CloseWrite()
+			closeWriteErr = closer.CloseWrite()
 		}
+		copyErrCh <- errors.Join(copyErr, closeWriteErr)
 	}()
+	var wg sync.WaitGroup
 	done := make(chan error, 1)
-	go func() {
+	wg.Go(func() {
 		_, copyErr := io.Copy(stdout, conn)
 		done <- copyErr
-	}()
+	})
 	select {
 	case copyErr := <-done:
-		return copyErr
+		err = copyErr
 	case <-ctx.Done():
-		_ = conn.Close()
-		<-done
-		return ctx.Err()
+		err = ctx.Err()
+		if closeErr := errs.IgnoreClosed(conn.Close()); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+		wg.Wait()
 	}
+	select {
+	case copyErr := <-copyErrCh:
+		err = errors.Join(err, errs.IgnoreClosed(copyErr))
+	default:
+	}
+	return err
 }

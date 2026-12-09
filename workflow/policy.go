@@ -96,7 +96,10 @@ var bridgePrefixes = []string{"mcp__mwp__", "mcp_mwp_", "mwp/", "mwp.", "mwp_"}
 var bridgeInputKeys = []string{"tool", "name", "toolName", "tool_name"}
 
 func bridgeCall(call acp.ToolCallUpdate) (string, bool) {
-	input, _ := decodeInput(call.RawInput)
+	input, err := decodeInput(call.RawInput)
+	if err != nil {
+		input = map[string]any{}
+	}
 	if server, ok := input["server"].(string); ok && server == BridgeServerURL {
 		for _, key := range bridgeInputKeys {
 			if value, ok := input[key].(string); ok {

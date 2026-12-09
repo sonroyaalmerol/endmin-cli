@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
@@ -47,6 +48,7 @@ var (
 	ErrInactiveTool  = errors.New("workflow: tool is not active in the current stage")
 	ErrPolicyReject  = errors.New("workflow: the stage policy rejected the call")
 	ErrSessionAbsent = errors.New("workflow: no agent session is open")
+	ErrNilContext    = errors.New("workflow: nil context")
 )
 
 var commandNames = map[string]bool{
@@ -140,6 +142,7 @@ type Host struct {
 
 	bridge *bridge
 	now    func() time.Time
+	wg     sync.WaitGroup
 }
 
 var (
@@ -161,7 +164,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		return nil, ErrNoAgentDir
 	}
 	if ctx == nil {
-		ctx = context.Background()
+		return nil, ErrNilContext
 	}
 	cwd, err := pathguard.Cwd(opts.Cwd)
 	if err != nil {
@@ -209,7 +212,10 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		now:          time.Now,
 	}
 	if host.systemPrompt == "" {
-		if data, err := fs.ReadFile(snrymwp.Files(), SystemPromptAsset); err == nil {
+		data, err := fs.ReadFile(snrymwp.Files(), SystemPromptAsset)
+		if err != nil {
+			host.log.Warn("workflow: system prompt", "error", err)
+		} else {
 			host.systemPrompt = string(data)
 		}
 	}
@@ -229,13 +235,16 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	})
 	rt.SetPolicy(agent.NewChain(append([]agent.PermissionPolicy{&StagePolicy{host: host}}, opts.Policies...)...))
 	if _, err := host.NewSession(ctx, mwp.NewSessionSpec{}); err != nil {
-		host.bridge.close()
-		return nil, err
+		return nil, errors.Join(err, host.bridge.close(ctx))
 	}
 	host.sub = rt.Subscribe()
 	host.driverCtx, host.driverCancel = context.WithCancel(ctx)
-	go host.watch(host.sub)
-	go host.drive(host.driverCtx)
+	host.wg.Go(func() {
+		host.watch(host.sub)
+	})
+	host.wg.Go(func() {
+		host.drive(host.driverCtx)
+	})
 	return host, nil
 }
 
@@ -300,11 +309,14 @@ func (h *Host) Start(task string) error {
 	return nil
 }
 
-func (h *Host) Input(text, deliverAs string) error {
+func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
+	if ctx == nil {
+		return ErrNilContext
+	}
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	res := h.engine.OnInput(context.Background(), mwp.InputEvent{Text: text, Source: "rpc"})
+	res := h.engine.OnInput(ctx, mwp.InputEvent{Text: text, Source: "rpc"})
 	switch res.Action {
 	case mwp.InputHandled:
 		if res.SendAfter != nil {
@@ -323,12 +335,12 @@ func (h *Host) Input(text, deliverAs string) error {
 }
 
 func (h *Host) Abort(ctx context.Context) error {
+	if ctx == nil {
+		return ErrNilContext
+	}
 	session, prompting := h.queue.abort()
 	if !prompting || session == nil {
 		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	return session.Cancel(ctx)
 }
@@ -352,24 +364,47 @@ func (h *Host) State() State {
 	return state
 }
 
-func (h *Host) Close() error {
+func (h *Host) Close(ctx context.Context) error {
+	if ctx == nil {
+		return ErrNilContext
+	}
 	if !h.queue.close() {
 		return nil
 	}
+	var err error
 	if h.driverCancel != nil {
 		h.driverCancel()
 	}
 	if h.sub != nil {
 		h.sub.Unsubscribe()
 	}
-	if h.bridge != nil {
-		h.bridge.close()
-	}
+	driverTimer := time.NewTimer(defaultTimeout)
+	defer driverTimer.Stop()
 	select {
 	case <-h.driverDone:
-	case <-time.After(defaultTimeout):
+	case <-ctx.Done():
+		err = errors.Join(err, ctx.Err())
+	case <-driverTimer.C:
+		err = errors.Join(err, context.DeadlineExceeded)
 	}
-	return nil
+	if h.bridge != nil {
+		err = errors.Join(err, h.bridge.close(ctx))
+	}
+	done := make(chan struct{})
+	go func() {
+		h.wg.Wait()
+		close(done)
+	}()
+	wgTimer := time.NewTimer(defaultTimeout)
+	defer wgTimer.Stop()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		err = errors.Join(err, ctx.Err())
+	case <-wgTimer.C:
+		err = errors.Join(err, context.DeadlineExceeded)
+	}
+	return err
 }
 
 func (h *Host) enqueue(item queueItem) {
@@ -456,7 +491,7 @@ func (h *Host) cancelActive() error {
 	if !prompting || session == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(h.driverCtx), defaultTimeout)
 	defer cancel()
 	return session.Cancel(ctx)
 }

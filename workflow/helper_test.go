@@ -42,7 +42,13 @@ func newFixture(t *testing.T, mutate func(*Options)) *hostFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { host.Close() })
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := host.Close(closeCtx); err != nil {
+			t.Error(err)
+		}
+	})
 	fake := fakeHost.Fake()
 	if fake == nil {
 		t.Fatal("fake agent not started")

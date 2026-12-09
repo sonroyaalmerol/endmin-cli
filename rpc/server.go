@@ -228,21 +228,15 @@ func (s *Server) abort(cmd command) {
 }
 
 func (s *Server) input(cmd command, steer bool) {
-	s.withRun(cmd, func(run *core.Run) (any, error) {
+	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run *core.Run) error {
 		text := strings.TrimSpace(cmd.text())
 		if text == "" {
-			return nil, ErrEmptyMessage
+			return ErrEmptyMessage
 		}
-		var err error
 		if steer {
-			err = run.Steer(text)
-		} else {
-			err = run.FollowUp(text)
+			return run.Steer(ctx, text)
 		}
-		if err != nil {
-			return nil, err
-		}
-		return runData{RunID: run.ID()}, nil
+		return run.FollowUp(ctx, text)
 	})
 }
 

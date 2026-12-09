@@ -54,6 +54,7 @@ func (h *Host) LastAssistantStop() string {
 func (h *Host) AppendEntry(customType string, data any) {
 	raw, err := json.Marshal(data)
 	if err != nil {
+		h.log.Warn("workflow: append entry", "error", err)
 		raw = []byte("null")
 	}
 	h.sess.appendEntry(mwp.Entry{Type: customType, Data: raw})
@@ -66,7 +67,7 @@ func (h *Host) SendUserMessage(text string, opts mwp.SendOpts) {
 
 func (h *Host) NewSession(ctx context.Context, spec mwp.NewSessionSpec) (bool, error) {
 	if ctx == nil {
-		ctx = context.Background()
+		return false, ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -91,7 +92,9 @@ func (h *Host) NewSession(ctx context.Context, spec mwp.NewSessionSpec) (bool, e
 	h.setEntries(entries)
 	if previous != nil {
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTimeout)
-		_ = previous.Close(closeCtx)
+		if err := previous.Close(closeCtx); err != nil {
+			h.log.Warn("workflow: close session", "error", err)
+		}
 		cancel()
 	}
 	if spec.Setup != nil {

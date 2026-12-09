@@ -369,12 +369,12 @@ func (r *Run) Subscribe() *Subscription {
 	return r.bus.Subscribe()
 }
 
-func (r *Run) Steer(text string) error {
-	return r.host.Input(text, DeliverAsSteer)
+func (r *Run) Steer(ctx context.Context, text string) error {
+	return r.host.Input(ctx, text, DeliverAsSteer)
 }
 
-func (r *Run) FollowUp(text string) error {
-	return r.host.Input(text, DeliverAsFollowUp)
+func (r *Run) FollowUp(ctx context.Context, text string) error {
+	return r.host.Input(ctx, text, DeliverAsFollowUp)
 }
 
 func (r *Run) Abort(ctx context.Context) error {
@@ -451,7 +451,7 @@ func (r *Run) Close(ctx context.Context) error {
 		r.agent.Unsubscribe()
 	}
 	if r.host != nil {
-		_ = r.host.Close()
+		_ = r.host.Close(ctx)
 	}
 	if r.rt != nil {
 		_ = r.rt.Close(ctx)
