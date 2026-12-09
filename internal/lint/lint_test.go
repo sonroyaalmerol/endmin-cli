@@ -1,0 +1,730 @@
+package lint
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+const modulePath = "github.com/sonroyaalmerol/snry-agy"
+
+var allow = map[string]string{
+	"acp/conn.go:Conn.Wait:R6":           "bounded by the conn read and write loops",
+	"cmd/snry-agy/main.go:runServe:R6":   "Serve blocks on stdin; the process exits after",
+	"core/core.go:Run.Close:R6":          "done closer bounded by the run wg",
+	"rpc/server.go:Server.stop:R6":       "done closer bounded by the handler wg",
+	"workflow/bridge.go:RunBridge:R6":    "os.Stdin cannot be unblocked; the result is drained on return",
+	"workflow/bridge.go:bridge.close:R6": "done closer bounded by the bridge wg",
+	"workflow/workflow.go:Host.Close:R6": "done closer bounded by the host wg",
+}
+
+type violation struct {
+	pos  token.Position
+	fn   string
+	rule string
+}
+
+type analyzer struct {
+	fset     *token.FileSet
+	info     *types.Info
+	errType  types.Type
+	errIface *types.Interface
+	buffered map[types.Object]bool
+}
+
+func newAnalyzer(fset *token.FileSet, info *types.Info) *analyzer {
+	errType := types.Universe.Lookup("error").Type()
+	iface, ok := errType.Underlying().(*types.Interface)
+	if !ok {
+		panic("error is not an interface type")
+	}
+	return &analyzer{fset: fset, info: info, errType: errType, errIface: iface}
+}
+
+type inspector struct {
+	stack []ast.Node
+	fn    func(ast.Node, []ast.Node)
+}
+
+func (i *inspector) Visit(n ast.Node) ast.Visitor {
+	if n == nil {
+		i.stack = i.stack[:len(i.stack)-1]
+		return nil
+	}
+	i.fn(n, i.stack)
+	i.stack = append(i.stack, n)
+	return i
+}
+
+func (a *analyzer) scanFile(file *ast.File, rel string) []violation {
+	var out []violation
+	isMain := file.Name != nil && file.Name.Name == "main"
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			a.buffered = a.bufferedChannels(d)
+			a.scan(d, funcName(d), isMain, &out)
+		case *ast.GenDecl:
+			a.buffered = nil
+			a.scan(d, "", isMain, &out)
+		}
+	}
+	return out
+}
+
+func (a *analyzer) scan(root ast.Node, fn string, isMain bool, out *[]violation) {
+	report := func(n ast.Node, rule string) {
+		*out = append(*out, violation{pos: a.fset.Position(n.Pos()), fn: fn, rule: rule})
+	}
+	walk := &inspector{fn: func(n ast.Node, stack []ast.Node) {
+		switch s := n.(type) {
+		case *ast.AssignStmt:
+			a.checkAssign(s, report)
+		case *ast.ExprStmt:
+			a.checkCallResult(s.X, report)
+		case *ast.DeferStmt:
+			a.checkCallResult(s.Call, report)
+		case *ast.GoStmt:
+			a.checkCallResult(s.Call, report)
+			if !a.tracked(s, stack) {
+				report(s, "R6")
+			}
+		case *ast.SelectorExpr:
+			if !isMain && a.isContextGlobal(s) {
+				report(s, "R3")
+			}
+		case *ast.CallExpr:
+			a.checkTimeCall(s, stack, report)
+		case *ast.SendStmt:
+			a.checkSend(s, stack, report)
+		case *ast.UnaryExpr:
+			a.checkReceive(s, stack, report)
+		}
+	}}
+	ast.Walk(walk, root)
+}
+
+func (a *analyzer) checkAssign(s *ast.AssignStmt, report func(ast.Node, string)) {
+	blanks := 0
+	for _, lhs := range s.Lhs {
+		if id, ok := lhs.(*ast.Ident); ok && id.Name == "_" {
+			blanks++
+		}
+	}
+	if blanks == 0 {
+		return
+	}
+	if blanks == len(s.Lhs) && containsCall(s.Rhs) {
+		report(s, "R1")
+		return
+	}
+	for i, lhs := range s.Lhs {
+		id, ok := lhs.(*ast.Ident)
+		if !ok || id.Name != "_" {
+			continue
+		}
+		if a.rhsIsError(s, i) {
+			report(lhs, "R1")
+			return
+		}
+	}
+}
+
+func containsCall(exprs []ast.Expr) bool {
+	found := false
+	for _, expr := range exprs {
+		ast.Inspect(expr, func(n ast.Node) bool {
+			if _, ok := n.(*ast.CallExpr); ok {
+				found = true
+			}
+			return !found
+		})
+	}
+	return found
+}
+
+func (a *analyzer) rhsIsError(s *ast.AssignStmt, i int) bool {
+	if len(s.Rhs) == 1 {
+		tv, ok := a.info.Types[s.Rhs[0]]
+		if !ok {
+			return false
+		}
+		if tuple, ok := tv.Type.(*types.Tuple); ok {
+			if i >= tuple.Len() {
+				return false
+			}
+			return a.isError(tuple.At(i).Type())
+		}
+		if i != 0 {
+			return false
+		}
+		return a.isError(tv.Type)
+	}
+	if i >= len(s.Rhs) {
+		return false
+	}
+	return a.isError(a.info.Types[s.Rhs[i]].Type)
+}
+
+func (a *analyzer) checkCallResult(x ast.Expr, report func(ast.Node, string)) {
+	call, ok := x.(*ast.CallExpr)
+	if !ok {
+		return
+	}
+	tv, ok := a.info.Types[call]
+	if !ok {
+		return
+	}
+	if tuple, ok := tv.Type.(*types.Tuple); ok {
+		for i := 0; i < tuple.Len(); i++ {
+			if a.isError(tuple.At(i).Type()) {
+				report(call, "R2")
+				return
+			}
+		}
+		return
+	}
+	if a.isError(tv.Type) {
+		report(call, "R2")
+	}
+}
+
+func (a *analyzer) isContextGlobal(sel *ast.SelectorExpr) bool {
+	if sel.Sel.Name != "Background" && sel.Sel.Name != "TODO" {
+		return false
+	}
+	fn, ok := a.info.Uses[sel.Sel].(*types.Func)
+	if !ok {
+		return false
+	}
+	if fn.Pkg() == nil || fn.Pkg().Path() != "context" {
+		return false
+	}
+	return fn.Name() == sel.Sel.Name
+}
+
+func (a *analyzer) checkTimeCall(call *ast.CallExpr, stack []ast.Node, report func(ast.Node, string)) {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || a.packagePath(sel.X) != "time" {
+		return
+	}
+	switch sel.Sel.Name {
+	case "Sleep":
+		report(call, "R4")
+	case "After", "Tick":
+		if !a.guardedByDone(stack) {
+			report(call, "R4")
+		}
+	}
+}
+
+func (a *analyzer) packagePath(x ast.Expr) string {
+	id, ok := x.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	pkg, ok := a.info.Uses[id].(*types.PkgName)
+	if !ok {
+		return ""
+	}
+	return pkg.Imported().Path()
+}
+
+func (a *analyzer) guardedByDone(stack []ast.Node) bool {
+	for i := len(stack) - 1; i >= 0; i-- {
+		clause, ok := stack[i].(*ast.CommClause)
+		if !ok {
+			continue
+		}
+		sel := enclosingSelect(stack[:i])
+		if sel == nil {
+			return false
+		}
+		for _, other := range sel.Body.List {
+			other, ok := other.(*ast.CommClause)
+			if !ok || other == clause {
+				continue
+			}
+			if receivesDone(other) {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+func enclosingSelect(stack []ast.Node) *ast.SelectStmt {
+	for i := len(stack) - 1; i >= 0; i-- {
+		if sel, ok := stack[i].(*ast.SelectStmt); ok {
+			return sel
+		}
+	}
+	return nil
+}
+
+func receivesDone(clause *ast.CommClause) bool {
+	expr, ok := clause.Comm.(*ast.ExprStmt)
+	if !ok {
+		return false
+	}
+	unary, ok := expr.X.(*ast.UnaryExpr)
+	if !ok || unary.Op != token.ARROW {
+		return false
+	}
+	return isDoneCall(unary.X)
+}
+
+func isDoneCall(x ast.Expr) bool {
+	call, ok := x.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "Done"
+}
+
+func (a *analyzer) checkSend(s *ast.SendStmt, stack []ast.Node, report func(ast.Node, string)) {
+	if inCommClause(stack) || a.isBuffered(s.Chan) {
+		return
+	}
+	report(s, "R5")
+}
+
+func (a *analyzer) checkReceive(u *ast.UnaryExpr, stack []ast.Node, report func(ast.Node, string)) {
+	if u.Op != token.ARROW || !a.isReceiveStatement(u, stack) {
+		return
+	}
+	if isDoneCall(u.X) || inCommClause(stack) || a.isBuffered(u.X) {
+		return
+	}
+	report(u, "R5")
+}
+
+func (a *analyzer) isReceiveStatement(u *ast.UnaryExpr, stack []ast.Node) bool {
+	if len(stack) == 0 {
+		return false
+	}
+	switch parent := stack[len(stack)-1].(type) {
+	case *ast.ExprStmt:
+		return parent.X == u
+	case *ast.AssignStmt:
+		for _, rhs := range parent.Rhs {
+			if rhs == u {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func inCommClause(stack []ast.Node) bool {
+	for i := len(stack) - 1; i >= 0; i-- {
+		if _, ok := stack[i].(*ast.CommClause); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *analyzer) isBuffered(x ast.Expr) bool {
+	switch e := x.(type) {
+	case *ast.Ident:
+		obj := a.info.Uses[e]
+		if obj == nil {
+			obj = a.info.Defs[e]
+		}
+		return a.buffered[obj]
+	case *ast.ParenExpr:
+		return a.isBuffered(e.X)
+	}
+	return false
+}
+
+func (a *analyzer) bufferedChannels(fd *ast.FuncDecl) map[types.Object]bool {
+	out := map[types.Object]bool{}
+	if fd == nil || fd.Body == nil {
+		return out
+	}
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		var lhs []ast.Expr
+		var rhs []ast.Expr
+		switch s := n.(type) {
+		case *ast.AssignStmt:
+			lhs, rhs = s.Lhs, s.Rhs
+		case *ast.ValueSpec:
+			for _, name := range s.Names {
+				lhs = append(lhs, name)
+			}
+			rhs = s.Values
+		default:
+			return true
+		}
+		if len(lhs) != len(rhs) {
+			return true
+		}
+		for i, expr := range rhs {
+			if !a.isBufferedMake(expr) {
+				continue
+			}
+			id, ok := lhs[i].(*ast.Ident)
+			if !ok {
+				continue
+			}
+			obj := a.info.Defs[id]
+			if obj == nil {
+				obj = a.info.Uses[id]
+			}
+			if obj != nil {
+				out[obj] = true
+			}
+		}
+		return true
+	})
+	return out
+}
+
+func (a *analyzer) isBufferedMake(expr ast.Expr) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	id, ok := call.Fun.(*ast.Ident)
+	if !ok || id.Name != "make" || len(call.Args) != 2 {
+		return false
+	}
+	if _, ok := a.info.Uses[id].(*types.Builtin); !ok {
+		return false
+	}
+	if _, ok := call.Args[0].(*ast.ChanType); !ok {
+		return false
+	}
+	lit, ok := call.Args[1].(*ast.BasicLit)
+	if !ok || lit.Kind != token.INT {
+		return false
+	}
+	size, err := strconv.Atoi(lit.Value)
+	if err != nil {
+		return false
+	}
+	return size > 0
+}
+
+func (a *analyzer) tracked(g *ast.GoStmt, stack []ast.Node) bool {
+	if lit, ok := g.Call.Fun.(*ast.FuncLit); ok && lit.Body != nil {
+		if a.hasTracking(lit.Body, token.NoPos) {
+			return true
+		}
+	}
+	fd := enclosingFunc(stack)
+	if fd == nil || fd.Body == nil {
+		return false
+	}
+	return a.hasTracking(fd.Body, g.Pos())
+}
+
+func enclosingFunc(stack []ast.Node) *ast.FuncDecl {
+	for i := len(stack) - 1; i >= 0; i-- {
+		if fd, ok := stack[i].(*ast.FuncDecl); ok {
+			return fd
+		}
+	}
+	return nil
+}
+
+func (a *analyzer) hasTracking(root ast.Node, before token.Pos) bool {
+	found := false
+	ast.Inspect(root, func(n ast.Node) bool {
+		if n == nil || found {
+			return false
+		}
+		if before != token.NoPos && n.Pos() >= before {
+			return false
+		}
+		switch s := n.(type) {
+		case *ast.CallExpr:
+			sel, ok := s.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if sel.Sel.Name == "Go" || (sel.Sel.Name == "Add" && a.isWaitGroup(sel.X)) {
+				found = true
+			}
+		case *ast.DeferStmt:
+			sel, ok := s.Call.Fun.(*ast.SelectorExpr)
+			if ok && sel.Sel.Name == "Done" {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+func (a *analyzer) isWaitGroup(x ast.Expr) bool {
+	tv, ok := a.info.Types[x]
+	if !ok {
+		return false
+	}
+	t := tv.Type
+	if ptr, ok := t.(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	named, ok := t.(*types.Named)
+	if !ok {
+		return false
+	}
+	obj := named.Obj()
+	if obj.Pkg() == nil || obj.Pkg().Path() != "sync" {
+		return false
+	}
+	return obj.Name() == "WaitGroup"
+}
+
+func (a *analyzer) isError(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	if types.Identical(t, a.errType) {
+		return true
+	}
+	if types.Implements(t, a.errIface) {
+		return true
+	}
+	if _, ok := t.Underlying().(*types.Interface); ok {
+		return false
+	}
+	return types.Implements(types.NewPointer(t), a.errIface)
+}
+
+func funcName(fd *ast.FuncDecl) string {
+	if fd.Recv == nil || len(fd.Recv.List) == 0 {
+		return fd.Name.Name
+	}
+	return receiverName(fd.Recv.List[0].Type) + "." + fd.Name.Name
+}
+
+func receiverName(expr ast.Expr) string {
+	switch e := expr.(type) {
+	case *ast.StarExpr:
+		return receiverName(e.X)
+	case *ast.IndexExpr:
+		return receiverName(e.X)
+	case *ast.IndexListExpr:
+		return receiverName(e.X)
+	case *ast.Ident:
+		return e.Name
+	}
+	return ""
+}
+
+type listedPackage struct {
+	ImportPath string
+	Dir        string
+	GoFiles    []string
+	Export     string
+	Module     *struct {
+		Path string
+	}
+}
+
+type scan struct {
+	analyzer *analyzer
+	files    []*ast.File
+	names    map[*ast.File]string
+}
+
+func moduleRoot(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command("go", "env", "GOMOD").Output()
+	if err != nil {
+		t.Fatalf("go env GOMOD: %v", err)
+	}
+	gomod := strings.TrimSpace(string(out))
+	if gomod == "" || gomod == os.DevNull {
+		t.Fatalf("go env GOMOD returned %q", gomod)
+	}
+	return filepath.Dir(gomod)
+}
+
+func excluded(rel string) bool {
+	switch {
+	case rel == "e2e", strings.HasPrefix(rel, "e2e/"):
+		return true
+	case rel == "internal/acptest", strings.HasPrefix(rel, "internal/acptest/"):
+		return true
+	case rel == "internal/lint", strings.HasPrefix(rel, "internal/lint/"):
+		return true
+	}
+	return false
+}
+
+func loadModule(t *testing.T, root string) []*scan {
+	t.Helper()
+	cmd := exec.Command("go", "list", "-export", "-deps", "-json", "./...")
+	cmd.Dir = root
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list: %v: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	exports := map[string]string{}
+	var ours []listedPackage
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var pkg listedPackage
+		err := dec.Decode(&pkg)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("decode go list output: %v", err)
+		}
+		if pkg.Export != "" {
+			exports[pkg.ImportPath] = pkg.Export
+		}
+		if pkg.Module != nil && pkg.Module.Path == modulePath {
+			ours = append(ours, pkg)
+		}
+	}
+	if len(ours) == 0 {
+		t.Fatalf("go list found no packages of %s under %s", modulePath, root)
+	}
+	fset := token.NewFileSet()
+	imp := importer.ForCompiler(fset, "gc", func(name string) (io.ReadCloser, error) {
+		file, ok := exports[name]
+		if !ok {
+			return nil, fmt.Errorf("no export data for %s", name)
+		}
+		return os.Open(file)
+	})
+	var scans []*scan
+	for _, pkg := range ours {
+		rel, err := filepath.Rel(root, pkg.Dir)
+		if err != nil {
+			t.Fatalf("rel %s: %v", pkg.Dir, err)
+		}
+		rel = filepath.ToSlash(rel)
+		if excluded(rel) {
+			continue
+		}
+		var files []*ast.File
+		names := map[*ast.File]string{}
+		for _, name := range pkg.GoFiles {
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			file, err := parser.ParseFile(fset, filepath.Join(pkg.Dir, name), nil, 0)
+			if err != nil {
+				t.Fatalf("parse %s: %v", name, err)
+			}
+			files = append(files, file)
+			names[file] = path.Join(rel, name)
+		}
+		if len(files) == 0 {
+			continue
+		}
+		info := &types.Info{
+			Types:      map[ast.Expr]types.TypeAndValue{},
+			Uses:       map[*ast.Ident]types.Object{},
+			Defs:       map[*ast.Ident]types.Object{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+		}
+		conf := types.Config{Importer: imp}
+		if _, err := conf.Check(pkg.ImportPath, fset, files, info); err != nil {
+			t.Fatalf("type-check %s: %v", pkg.ImportPath, err)
+		}
+		scans = append(scans, &scan{analyzer: newAnalyzer(fset, info), files: files, names: names})
+	}
+	if len(scans) == 0 {
+		t.Fatalf("no packages of %s were parsed under %s", modulePath, root)
+	}
+	return scans
+}
+
+func TestRulesAreEnforced(t *testing.T) {
+	root := moduleRoot(t)
+	scans := loadModule(t, root)
+	used := map[string]bool{}
+	var failures []string
+	for _, loaded := range scans {
+		for _, file := range loaded.files {
+			rel := loaded.names[file]
+			for _, v := range loaded.analyzer.scanFile(file, rel) {
+				key := fmt.Sprintf("%s:%s:%s", rel, v.fn, v.rule)
+				reason, ok := allow[key]
+				if ok {
+					if strings.TrimSpace(reason) == "" {
+						t.Errorf("allowlist entry %s has no reason", key)
+					}
+					used[key] = true
+					continue
+				}
+				failures = append(failures, fmt.Sprintf("%s:%d %s %s", rel, v.pos.Line, v.rule, v.fn))
+			}
+		}
+	}
+	sort.Strings(failures)
+	for _, failure := range failures {
+		t.Errorf("violation %s", failure)
+	}
+	for key := range allow {
+		if !used[key] {
+			t.Errorf("stale allowlist entry %s", key)
+		}
+	}
+}
+
+func TestCheckerCatchesFixture(t *testing.T) {
+	fset, file, info := parseFixture(t, "testdata/bad/bad.go")
+	got := map[string]int{}
+	for _, v := range newAnalyzer(fset, info).scanFile(file, "testdata/bad/bad.go") {
+		got[v.rule]++
+	}
+	want := map[string]int{"R1": 2, "R2": 2, "R3": 1, "R4": 3, "R5": 3, "R6": 1}
+	for rule, count := range want {
+		if got[rule] != count {
+			t.Errorf("%s violations = %d, want %d", rule, got[rule], count)
+		}
+	}
+	for rule, count := range got {
+		if want[rule] != count {
+			t.Errorf("unexpected %s violations = %d", rule, count)
+		}
+	}
+}
+
+func parseFixture(t *testing.T, name string) (*token.FileSet, *ast.File, *types.Info) {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, name, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", name, err)
+	}
+	info := &types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Defs:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+	conf := types.Config{Importer: importer.Default()}
+	if _, err := conf.Check("bad", fset, []*ast.File{file}, info); err != nil {
+		t.Fatalf("type-check %s: %v", name, err)
+	}
+	return fset, file, info
+}

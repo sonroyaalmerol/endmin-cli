@@ -1,0 +1,89 @@
+package bad
+
+import (
+	"context"
+	"os"
+	"sync"
+	"time"
+)
+
+func discard() {
+	_ = os.Remove("x")
+}
+
+func discardTuple() {
+	_, _ = os.Stdout.Write([]byte("x"))
+}
+
+func unchecked(f *os.File) {
+	f.Close()
+}
+
+func uncheckedDefer(f *os.File) {
+	defer f.Close()
+}
+
+func background() context.Context {
+	return context.Background()
+}
+
+func sleeping() {
+	time.Sleep(time.Millisecond)
+}
+
+func delayed() <-chan time.Time {
+	return time.After(time.Millisecond)
+}
+
+func ticking() <-chan time.Time {
+	return time.Tick(time.Millisecond)
+}
+
+func sending(ch chan int) {
+	ch <- 1
+}
+
+func receiving(ch chan int) {
+	<-ch
+}
+
+func receivingAssign(ch chan int) int {
+	value := <-ch
+	return value
+}
+
+func untracked() {
+	go func() {
+		println("x")
+	}()
+}
+
+func handled() error {
+	if err := os.Remove("x"); err != nil {
+		return err
+	}
+	return nil
+}
+
+func selected(ctx context.Context, ch chan int) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Millisecond):
+	case ch <- 1:
+	}
+}
+
+func buffered() {
+	ch := make(chan int, 1)
+	ch <- 1
+	value := <-ch
+	println(value)
+}
+
+func tracked(wg *sync.WaitGroup) {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		println("x")
+	}()
+}
