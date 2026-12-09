@@ -298,7 +298,7 @@ func (s *Session) Cancel(ctx context.Context) error {
 	s.state = StateCancelling
 	done := s.turnDone
 	s.mu.Unlock()
-	s.rt.resolveSessionPermissions(s.id)
+	s.rt.perms.resolveSession(s.id)
 	if err := s.rt.proc.Agent.Cancel(s.id); err != nil {
 		return err
 	}
@@ -405,7 +405,7 @@ func (s *Session) Close(ctx context.Context) error {
 	s.state = StateClosed
 	s.mu.Unlock()
 	s.rt.releaseSession(s.id)
-	s.rt.resolveSessionPermissions(s.id)
+	s.rt.perms.resolveSession(s.id)
 	return s.rt.proc.Agent.CloseSession(ctx, s.id)
 }
 

@@ -83,7 +83,7 @@ func (s *Session) writeRequest(path string) PermissionRequest {
 		Request: acp.PermissionRequest{
 			SessionID: s.id,
 			ToolCall: acp.ToolCallUpdate{
-				ToolCallID: fmt.Sprintf("fs-write-%d", s.rt.seq.Add(1)),
+				ToolCallID: fmt.Sprintf("fs-write-%d", s.rt.perms.nextID()),
 				Title:      "Write " + path,
 				Kind:       acp.ToolKindEdit,
 				Status:     acp.ToolStatusPending,

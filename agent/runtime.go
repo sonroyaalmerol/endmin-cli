@@ -54,25 +54,16 @@ type Runtime struct {
 	proc *acp.Process
 	bus  *pubsub.Bus[Event]
 
-	policy            PermissionPolicy
-	cancelGrace       time.Duration
-	permissionTimeout time.Duration
-	logger            *slog.Logger
-	ctx               context.Context
-	cancel            context.CancelFunc
-	seq               atomic.Uint64
+	cancelGrace time.Duration
+	logger      *slog.Logger
+	ctx         context.Context
+	cancel      context.CancelFunc
+	policy      atomic.Pointer[PermissionPolicy]
+	perms       *permissionBroker
 
 	mu       sync.Mutex
 	sessions map[string]*Session
-	pending  map[string]*pendingPermission
 	closed   bool
-}
-
-type pendingPermission struct {
-	id        string
-	sessionID string
-	options   []acp.PermissionOption
-	ch        chan acp.PermissionOutcome
 }
 
 func New(opts Options) (*Runtime, error) {
@@ -87,16 +78,15 @@ func New(opts Options) (*Runtime, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Runtime{
-		bus:               pubsub.New[Event](opts.Buffer),
-		policy:            opts.Policy,
-		cancelGrace:       opts.CancelGrace,
-		permissionTimeout: opts.PermissionTimeout,
-		logger:            opts.Logger,
-		ctx:               ctx,
-		cancel:            cancel,
-		sessions:          make(map[string]*Session),
-		pending:           make(map[string]*pendingPermission),
+		bus:         pubsub.New[Event](opts.Buffer),
+		cancelGrace: opts.CancelGrace,
+		logger:      opts.Logger,
+		ctx:         ctx,
+		cancel:      cancel,
+		sessions:    make(map[string]*Session),
 	}
+	r.perms = newPermissionBroker(opts.PermissionTimeout, ctx.Done(), r.emit)
+	r.SetPolicy(opts.Policy)
 	handlers := acp.ClientHandlers{
 		Permission: r.handlePermission,
 		Update:     r.handleUpdate,
@@ -167,15 +157,14 @@ func (r *Runtime) Info() acp.InitializeResult {
 }
 
 func (r *Runtime) SetPolicy(policy PermissionPolicy) {
-	r.mu.Lock()
-	r.policy = policy
-	r.mu.Unlock()
+	r.policy.Store(&policy)
 }
 
 func (r *Runtime) currentPolicy() PermissionPolicy {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.policy
+	if policy := r.policy.Load(); policy != nil {
+		return *policy
+	}
+	return nil
 }
 
 func (r *Runtime) Subscribe() *Subscription {
@@ -213,12 +202,8 @@ func (r *Runtime) Close() error {
 	for _, session := range r.sessions {
 		sessions = append(sessions, session)
 	}
-	pending := r.pending
-	r.pending = make(map[string]*pendingPermission)
 	r.mu.Unlock()
-	for _, p := range pending {
-		r.resolve(p, acp.Cancelled())
-	}
+	r.perms.close()
 	for _, session := range sessions {
 		session.release()
 	}
@@ -283,7 +268,7 @@ func (r *Runtime) approve(ctx context.Context, req PermissionRequest) (acp.Permi
 	if len(req.Request.Options) == 0 {
 		return acp.Cancelled(), nil
 	}
-	requestID := fmt.Sprintf("perm-%d", r.seq.Add(1))
+	requestID := r.perms.requestID()
 	decision := Decision{Verdict: VerdictDefer}
 	if policy := r.currentPolicy(); policy != nil {
 		resolved, err := policy.Decide(ctx, req)
@@ -294,7 +279,7 @@ func (r *Runtime) approve(ctx context.Context, req PermissionRequest) (acp.Permi
 	}
 	switch decision.Verdict {
 	case VerdictDefer:
-		return r.askFrontend(ctx, requestID, req)
+		return r.perms.ask(ctx, requestID, req)
 	case VerdictAllow, VerdictReject:
 		option, err := selectOption(req, decision)
 		if err != nil {
@@ -316,112 +301,6 @@ func (r *Runtime) approve(ctx context.Context, req PermissionRequest) (acp.Permi
 	}
 }
 
-func (r *Runtime) askFrontend(ctx context.Context, requestID string, req PermissionRequest) (acp.PermissionOutcome, error) {
-	pending := &pendingPermission{
-		id:        requestID,
-		sessionID: req.SessionID,
-		options:   req.Request.Options,
-		ch:        make(chan acp.PermissionOutcome, 1),
-	}
-	r.mu.Lock()
-	if r.closed {
-		r.mu.Unlock()
-		return acp.Cancelled(), ErrClosed
-	}
-	r.pending[requestID] = pending
-	r.mu.Unlock()
-	r.emit(Event{
-		Type:      EventPermissionRequest,
-		SessionID: req.SessionID,
-		Data: PermissionPrompt{
-			RequestID: requestID,
-			SessionID: req.SessionID,
-			ToolCall:  req.Request.ToolCall,
-			Options:   req.Request.Options,
-		},
-	})
-	timer := time.NewTimer(r.permissionTimeout)
-	defer timer.Stop()
-	select {
-	case outcome := <-pending.ch:
-		return outcome, nil
-	case <-timer.C:
-		r.forgetPermission(requestID)
-		option, ok := req.Request.RejectOption()
-		if !ok {
-			r.resolve(pending, acp.Cancelled())
-			return acp.Cancelled(), nil
-		}
-		outcome := acp.Selected(option.OptionID)
-		r.resolve(pending, outcome)
-		return outcome, nil
-	case <-ctx.Done():
-		r.forgetPermission(requestID)
-		return acp.Cancelled(), ctx.Err()
-	case <-r.ctx.Done():
-		r.forgetPermission(requestID)
-		return acp.Cancelled(), ErrClosed
-	}
-}
-
 func (r *Runtime) RespondPermission(requestID, optionID string) error {
-	r.mu.Lock()
-	pending := r.pending[requestID]
-	if pending == nil {
-		r.mu.Unlock()
-		return fmt.Errorf("%w: permission request %s", ErrNotFound, requestID)
-	}
-	if optionID != "" {
-		if _, ok := acp.FindOption(pending.options, optionID); !ok {
-			r.mu.Unlock()
-			return fmt.Errorf("%w: %s", ErrInvalidOption, optionID)
-		}
-	}
-	delete(r.pending, requestID)
-	r.mu.Unlock()
-	outcome := acp.Cancelled()
-	if optionID != "" {
-		outcome = acp.Selected(optionID)
-	}
-	r.resolve(pending, outcome)
-	return nil
-}
-
-func (r *Runtime) forgetPermission(requestID string) {
-	r.mu.Lock()
-	delete(r.pending, requestID)
-	r.mu.Unlock()
-}
-
-func (r *Runtime) resolveSessionPermissions(sessionID string) {
-	r.mu.Lock()
-	var resolved []*pendingPermission
-	for id, pending := range r.pending {
-		if pending.sessionID != sessionID {
-			continue
-		}
-		delete(r.pending, id)
-		resolved = append(resolved, pending)
-	}
-	r.mu.Unlock()
-	for _, pending := range resolved {
-		r.resolve(pending, acp.Cancelled())
-	}
-}
-
-func (r *Runtime) resolve(pending *pendingPermission, outcome acp.PermissionOutcome) {
-	data := PermissionResolved{
-		RequestID: pending.id,
-		SessionID: pending.sessionID,
-		OptionID:  outcome.OptionID,
-		Cancelled: outcome.OptionID == "",
-	}
-	if option, ok := acp.FindOption(pending.options, outcome.OptionID); ok {
-		data.Kind = option.Kind
-	}
-	r.emit(Event{Type: EventPermissionResolved, SessionID: pending.sessionID, Data: data})
-	select {
-	case pending.ch <- outcome:
-	default:
-	}
+	return r.perms.respond(requestID, optionID)
 }
