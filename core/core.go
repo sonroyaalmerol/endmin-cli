@@ -390,13 +390,8 @@ func (r *Run) RespondUI(id, value string, ok bool) error {
 }
 
 func (r *Run) SetModel(ctx context.Context, model string) error {
-	if strings.TrimSpace(model) == "" {
-		return fmt.Errorf("%w: empty model", ErrInvalidOption)
-	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	if err := validateOption(ctx, "model", model); err != nil {
+		return err
 	}
 	if !r.host.SetModelID(model) {
 		return fmt.Errorf("%w: model %s", ErrInvalidOption, model)
@@ -405,15 +400,22 @@ func (r *Run) SetModel(ctx context.Context, model string) error {
 }
 
 func (r *Run) SetEffort(ctx context.Context, effort string) error {
-	if strings.TrimSpace(effort) == "" {
-		return fmt.Errorf("%w: empty effort", ErrInvalidOption)
+	if err := validateOption(ctx, "effort", effort); err != nil {
+		return err
+	}
+	r.host.SetEffortLevel(effort)
+	return nil
+}
+
+func validateOption(ctx context.Context, name, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return fmt.Errorf("%w: empty %s", ErrInvalidOption, name)
 	}
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 	}
-	r.host.SetEffortLevel(effort)
 	return nil
 }
 
@@ -460,7 +462,7 @@ func (r *Run) Close(ctx context.Context) error {
 }
 
 func (r *Run) workflowEvent(event workflow.Event) {
-	r.publish(Event{Type: string(event.Type), SessionID: event.SessionID, Time: event.Time, Data: event.Data})
+	r.publishEvent(event.Type, event.SessionID, event.Time, event.Data)
 }
 
 func (r *Run) forward(ctx context.Context) {
@@ -470,11 +472,15 @@ func (r *Run) forward(ctx context.Context) {
 			if !ok {
 				return
 			}
-			r.publish(Event{Type: string(event.Type), SessionID: event.SessionID, Time: event.Time, Data: event.Data})
+			r.publishEvent(event.Type, event.SessionID, event.Time, event.Data)
 		case <-ctx.Done():
 			return
 		}
 	}
+}
+
+func (r *Run) publishEvent(kind agent.EventType, sessionID string, at time.Time, data any) {
+	r.publish(Event{Type: string(kind), SessionID: sessionID, Time: at, Data: data})
 }
 
 func (r *Run) publish(event Event) {

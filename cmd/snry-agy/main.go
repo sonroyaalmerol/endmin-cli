@@ -80,26 +80,24 @@ func runServe(args []string) error {
 		return err
 	}
 	options := []core.Option{core.WithLogger(logger)}
-	if *agyPath != "" {
-		options = append(options, core.WithAgyPath(*agyPath))
+	stringOption := func(value string, apply func(string) core.Option) {
+		if value != "" {
+			options = append(options, apply(value))
+		}
 	}
-	if *agentDir != "" {
-		options = append(options, core.WithAgentDir(*agentDir))
+	durationOption := func(value time.Duration, apply func(time.Duration) core.Option) {
+		if value > 0 {
+			options = append(options, apply(value))
+		}
 	}
-	if *model != "" {
-		options = append(options, core.WithModel(*model))
-	}
-	if *effort != "" {
-		options = append(options, core.WithEffort(*effort))
-	}
+	stringOption(*agyPath, core.WithAgyPath)
+	stringOption(*agentDir, core.WithAgentDir)
+	stringOption(*model, core.WithModel)
+	stringOption(*effort, core.WithEffort)
+	durationOption(*permissionTimeout, core.WithPermissionTimeout)
+	durationOption(*cancelGrace, core.WithCancelGrace)
 	if len(addDirs) > 0 {
 		options = append(options, core.WithAddDirs(addDirs...))
-	}
-	if *permissionTimeout > 0 {
-		options = append(options, core.WithPermissionTimeout(*permissionTimeout))
-	}
-	if *cancelGrace > 0 {
-		options = append(options, core.WithCancelGrace(*cancelGrace))
 	}
 	if *fileSystem {
 		options = append(options, core.WithFileSystem(true))
