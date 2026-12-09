@@ -120,16 +120,16 @@ func New(opts Options) (*Runtime, error) {
 		Terminal: false,
 	}
 	if _, err := proc.Agent.Initialize(initCtx, acp.InitializeParams{ClientCapabilities: capabilities}); err != nil {
-		proc.Close()
+		closeErr := proc.Close(ctx)
 		cancel()
-		return nil, err
+		return nil, errors.Join(err, closeErr)
 	}
 	go r.watch()
 	return r, nil
 }
 
 func (r *Runtime) watch() {
-	r.onExit(r.proc.Wait())
+	r.onExit(r.proc.Wait(r.ctx))
 }
 
 func (r *Runtime) onExit(err error) {
@@ -208,7 +208,7 @@ func (r *Runtime) Close() error {
 		session.release()
 	}
 	r.cancel()
-	err := r.proc.Close()
+	err := r.proc.Close(context.WithoutCancel(r.ctx))
 	r.bus.Close()
 	return err
 }

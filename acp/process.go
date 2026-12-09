@@ -2,12 +2,15 @@ package acp
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/errs"
 )
 
 const (
@@ -86,6 +89,8 @@ type Process struct {
 	stdin     io.WriteCloser
 	waitCh    chan struct{}
 	closeOnce sync.Once
+	closeErr  error
+	wg        sync.WaitGroup
 	mu        sync.Mutex
 	waitErr   error
 }
@@ -110,7 +115,7 @@ func Spawn(ctx context.Context, cfg Config) (*Process, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn := NewConn(stdout, stdin)
+	conn := NewConn(ctx, stdout, stdin)
 	process := &Process{
 		Agent:   NewAgent(conn, cfg.Handler),
 		Conn:    conn,
@@ -119,54 +124,92 @@ func Spawn(ctx context.Context, cfg Config) (*Process, error) {
 		stdin:   stdin,
 		waitCh:  make(chan struct{}),
 	}
-	go func() {
+	process.wg.Go(func() {
 		err := command.Wait()
 		process.mu.Lock()
 		process.waitErr = err
 		process.mu.Unlock()
 		close(process.waitCh)
-	}()
+	})
 	return process, nil
 }
 
-func (p *Process) Wait() error {
-	<-p.waitCh
+func (p *Process) Wait(ctx context.Context) error {
+	select {
+	case <-p.waitCh:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.waitErr
 }
 
-func (p *Process) Close() error {
-	var err error
+func (p *Process) Close(ctx context.Context) error {
 	p.closeOnce.Do(func() {
-		if p.stdin != nil {
-			p.stdin.Close()
-		}
-		select {
-		case <-p.waitCh:
-		case <-time.After(closeStdinWait):
-			p.signal(syscall.SIGTERM)
-			select {
-			case <-p.waitCh:
-			case <-time.After(termWait):
-				p.signal(syscall.SIGKILL)
-				<-p.waitCh
+		p.closeErr = p.close(ctx)
+	})
+	return p.closeErr
+}
+
+func (p *Process) close(ctx context.Context) error {
+	var err error
+	if p.stdin != nil {
+		err = errors.Join(err, errs.IgnoreClosed(p.stdin.Close()))
+	}
+	exited, waitErr := p.waitExit(ctx, closeStdinWait)
+	if !exited {
+		if waitErr != nil {
+			err = errors.Join(err, p.signal(syscall.SIGKILL), waitErr)
+			p.waitKill(ctx)
+		} else {
+			err = errors.Join(err, p.signal(syscall.SIGTERM))
+			exited, waitErr = p.waitExit(ctx, termWait)
+			if !exited {
+				err = errors.Join(err, p.signal(syscall.SIGKILL), waitErr)
+				p.waitKill(ctx)
 			}
 		}
-		p.Conn.Close()
-	})
+	}
+	err = errors.Join(err, errs.IgnoreClosed(p.Conn.Close()))
+	if waitErr := p.Conn.Wait(ctx); !errors.Is(waitErr, ctx.Err()) {
+		err = errors.Join(err, waitErr)
+	}
 	return err
 }
 
-func (p *Process) signal(sig os.Signal) {
+func (p *Process) waitExit(ctx context.Context, d time.Duration) (bool, error) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-p.waitCh:
+		return true, nil
+	case <-t.C:
+		return false, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func (p *Process) waitKill(ctx context.Context) {
+	select {
+	case <-p.waitCh:
+	case <-ctx.Done():
+	}
+}
+
+func (p *Process) signal(sig os.Signal) error {
 	if p.command == nil {
-		return
+		return nil
 	}
-	if err := p.command.Signal(sig); err != nil {
-		if sig == syscall.SIGKILL {
-			p.command.Kill()
-		}
+	err := errs.IgnoreClosed(p.command.Signal(sig))
+	if err == nil {
+		return nil
 	}
+	if sig == syscall.SIGKILL {
+		return errors.Join(err, errs.IgnoreClosed(p.command.Kill()))
+	}
+	return err
 }
 
 func (p *Process) Kill() error {
@@ -206,21 +249,16 @@ func ExecStarter(ctx context.Context, cfg Config, args []string) (io.ReadCloser,
 	}
 	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
-		stdoutR.Close()
-		stdoutW.Close()
-		return nil, nil, nil, err
+		return nil, nil, nil, errors.Join(err, stdoutR.Close(), stdoutW.Close())
 	}
 	cmd.Stdout = stdoutW
 	cmd.Stdin = stdinR
 	if err := cmd.Start(); err != nil {
-		stdoutR.Close()
-		stdoutW.Close()
-		stdinR.Close()
-		stdinW.Close()
-		return nil, nil, nil, err
+		return nil, nil, nil, errors.Join(err, stdoutR.Close(), stdoutW.Close(), stdinR.Close(), stdinW.Close())
 	}
-	stdoutW.Close()
-	stdinR.Close()
+	if err := errors.Join(stdoutW.Close(), stdinR.Close()); err != nil {
+		return nil, nil, nil, errors.Join(err, stdoutR.Close(), stdinW.Close(), errs.IgnoreClosed(cmd.Process.Kill()), errs.IgnoreClosed(cmd.Wait()))
+	}
 	return stdoutR, stdinW, execCommand{cmd: cmd}, nil
 }
 

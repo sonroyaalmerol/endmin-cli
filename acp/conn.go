@@ -9,6 +9,8 @@ import (
 	"io"
 	"strconv"
 	"sync"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/errs"
 )
 
 type RequestHandler func(ctx context.Context, method string, params json.RawMessage) (any, *RPCError)
@@ -37,6 +39,9 @@ type Conn struct {
 	closeOnce sync.Once
 	ctx       context.Context
 	cancel    context.CancelFunc
+	wg        sync.WaitGroup
+	waitOnce  sync.Once
+	waited    chan struct{}
 
 	mu       sync.Mutex
 	nextID   int64
@@ -46,20 +51,36 @@ type Conn struct {
 	onError  func(error)
 }
 
-func NewConn(r io.Reader, w io.WriteCloser) *Conn {
-	ctx, cancel := context.WithCancel(context.Background())
+func NewConn(ctx context.Context, r io.Reader, w io.WriteCloser) *Conn {
+	connCtx, cancel := context.WithCancel(ctx)
 	c := &Conn{
 		r:       r,
 		w:       w,
 		writeCh: make(chan []byte, 64),
 		done:    make(chan struct{}),
-		ctx:     ctx,
+		ctx:     connCtx,
 		cancel:  cancel,
 		pending: make(map[int64]chan callResult),
+		waited:  make(chan struct{}),
 	}
-	go c.readLoop()
-	go c.writeLoop()
+	c.wg.Go(c.readLoop)
+	c.wg.Go(c.writeLoop)
 	return c
+}
+
+func (c *Conn) Wait(ctx context.Context) error {
+	c.waitOnce.Do(func() {
+		go func() {
+			c.wg.Wait()
+			close(c.waited)
+		}()
+	})
+	select {
+	case <-c.waited:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (c *Conn) SetRequestHandler(h RequestHandler) {
@@ -203,7 +224,9 @@ func (c *Conn) writeLoop() {
 		case line := <-c.writeCh:
 			if _, err := c.w.Write(line); err != nil {
 				c.report(err)
-				c.Close()
+				if closeErr := errs.IgnoreClosed(c.Close()); closeErr != nil {
+					c.report(closeErr)
+				}
 				return
 			}
 		}
@@ -211,7 +234,11 @@ func (c *Conn) writeLoop() {
 }
 
 func (c *Conn) readLoop() {
-	defer c.Close()
+	defer func() {
+		if err := errs.IgnoreClosed(c.Close()); err != nil {
+			c.report(err)
+		}
+	}()
 	reader := bufio.NewReader(c.r)
 	for {
 		line, err := reader.ReadBytes('\n')
@@ -239,7 +266,11 @@ func (c *Conn) handleLine(line []byte) {
 	if env.Method != "" {
 		if env.ID != nil {
 			id := append(json.RawMessage(nil), (*env.ID)...)
-			go c.serveRequest(id, env.Method, env.Params)
+			method := env.Method
+			params := env.Params
+			c.wg.Go(func() {
+				c.serveRequest(id, method, params)
+			})
 			return
 		}
 		c.mu.Lock()
@@ -267,10 +298,16 @@ func (c *Conn) handleLine(line []byte) {
 		return
 	}
 	if env.Error != nil {
-		ch <- callResult{err: env.Error}
+		select {
+		case ch <- callResult{err: env.Error}:
+		case <-c.done:
+		}
 		return
 	}
-	ch <- callResult{result: env.Result}
+	select {
+	case ch <- callResult{result: env.Result}:
+	case <-c.done:
+	}
 }
 
 func (c *Conn) serveRequest(id json.RawMessage, method string, params json.RawMessage) {

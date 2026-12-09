@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -18,11 +19,11 @@ import (
 
 func TestSpawnUsesACPArgsAndStarter(t *testing.T) {
 	var gotArgs []string
-	starter := func(_ context.Context, _ acp.Config, args []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
+	starter := func(ctx context.Context, _ acp.Config, args []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
 		gotArgs = append([]string(nil), args...)
 		clientToAgentR, clientToAgentW := io.Pipe()
 		agentToClientR, agentToClientW := io.Pipe()
-		acptest.New(acp.NewConn(clientToAgentR, agentToClientW))
+		acptest.New(acp.NewConn(ctx, clientToAgentR, agentToClientW))
 		return agentToClientR, clientToAgentW, acptest.NewCommand(nil), nil
 	}
 	process, err := acp.Spawn(context.Background(), acp.Config{
@@ -44,7 +45,7 @@ func TestSpawnUsesACPArgsAndStarter(t *testing.T) {
 	if info.AgentInfo.Name != "acptest" {
 		t.Fatalf("agent info = %+v", info.AgentInfo)
 	}
-	if err := process.Close(); err != nil {
+	if err := process.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -85,7 +86,7 @@ func TestExecStarterDeliversOutputBeforeDone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn := acp.NewConn(stdout, stdin)
+	conn := acp.NewConn(t.Context(), stdout, stdin)
 	t.Cleanup(func() { conn.Close() })
 	var mu sync.Mutex
 	var received []string
@@ -138,7 +139,34 @@ func TestSpawnTeesStderrIntoRingAndWriter(t *testing.T) {
 	if process.Stderr.String() != "boom" {
 		t.Fatalf("ring stderr = %q", process.Stderr.String())
 	}
-	if err := process.Close(); err != nil {
+	if err := process.Close(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type stuckCommand struct {
+	done chan struct{}
+}
+
+func (c stuckCommand) Wait() error { <-c.done; return nil }
+
+func (c stuckCommand) Kill() error { return nil }
+
+func (c stuckCommand) Signal(os.Signal) error { return nil }
+
+func TestProcessCloseHonoursContext(t *testing.T) {
+	command := stuckCommand{done: make(chan struct{})}
+	defer close(command.done)
+	starter := func(context.Context, acp.Config, []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
+		return io.NopCloser(strings.NewReader("")), acptest.NopWriteCloser{}, command, nil
+	}
+	process, err := acp.Spawn(t.Context(), acp.Config{Starter: starter})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := process.Close(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Close error = %v, want deadline exceeded", err)
 	}
 }

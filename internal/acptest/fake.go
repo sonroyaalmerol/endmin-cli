@@ -46,11 +46,11 @@ type Fake struct {
 	initializeIn acp.InitializeParams
 }
 
-func NewPair() (*acp.Conn, *Fake) {
+func NewPair(ctx context.Context) (*acp.Conn, *Fake) {
 	clientToAgentR, clientToAgentW := io.Pipe()
 	agentToClientR, agentToClientW := io.Pipe()
-	client := acp.NewConn(agentToClientR, clientToAgentW)
-	fake := New(acp.NewConn(clientToAgentR, agentToClientW))
+	client := acp.NewConn(ctx, agentToClientR, clientToAgentW)
+	fake := New(acp.NewConn(ctx, clientToAgentR, agentToClientW))
 	return client, fake
 }
 
@@ -407,10 +407,10 @@ func (h *Host) SetScript(s Script) {
 }
 
 func (h *Host) Starter() acp.Starter {
-	return func(_ context.Context, _ acp.Config, _ []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
+	return func(ctx context.Context, _ acp.Config, _ []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
 		clientToAgentR, clientToAgentW := io.Pipe()
 		agentToClientR, agentToClientW := io.Pipe()
-		conn := acp.NewConn(clientToAgentR, agentToClientW)
+		conn := acp.NewConn(ctx, clientToAgentR, agentToClientW)
 		fake := New(conn)
 		h.mu.Lock()
 		h.fake = fake

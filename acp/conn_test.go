@@ -20,8 +20,8 @@ func pair(t *testing.T) (*Conn, *Conn) {
 	t.Helper()
 	aR, aW := io.Pipe()
 	bR, bW := io.Pipe()
-	first := NewConn(aR, bW)
-	second := NewConn(bR, aW)
+	first := NewConn(t.Context(), aR, bW)
+	second := NewConn(t.Context(), bR, aW)
 	t.Cleanup(func() {
 		first.Close()
 		second.Close()
@@ -88,7 +88,7 @@ func TestAgentRequestDuringPendingPrompt(t *testing.T) {
 
 func TestMalformedLineSurvives(t *testing.T) {
 	pr, pw := io.Pipe()
-	conn := NewConn(pr, nopWriteCloser{})
+	conn := NewConn(t.Context(), pr, nopWriteCloser{})
 	t.Cleanup(func() {
 		conn.Close()
 		pw.Close()
@@ -217,5 +217,24 @@ func TestRPCErrorResponse(t *testing.T) {
 	}
 	if rpcErr.Code != CodeInvalidParams || rpcErr.Message != "bad value" {
 		t.Fatalf("rpc error = %+v", rpcErr)
+	}
+}
+
+func TestConnWaitHonoursContext(t *testing.T) {
+	pr, pw := io.Pipe()
+	conn := NewConn(t.Context(), pr, nopWriteCloser{})
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := conn.Wait(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Wait error = %v, want deadline exceeded", err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := pw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Wait(t.Context()); err != nil {
+		t.Fatalf("Wait after close = %v", err)
 	}
 }
