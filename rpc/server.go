@@ -198,13 +198,7 @@ func (s *Server) startRun(cmd command) {
 	}
 	s.runs[run.ID()] = handle
 	s.mu.Unlock()
-	s.respond(response{
-		ID:      cmd.ID,
-		Type:    responseType,
-		Command: cmd.Type,
-		Success: true,
-		Data:    runData{RunID: run.ID()},
-	})
+	s.respondOK(cmd, runData{RunID: run.ID()})
 	s.wg.Add(1)
 	go s.forward(handle)
 }
@@ -228,76 +222,53 @@ func (s *Server) forward(handle *runHandle) {
 }
 
 func (s *Server) abort(cmd command) {
-	run, err := s.lookup(cmd)
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	ctx, cancel := context.WithTimeout(s.ctx, abortTimeout)
-	defer cancel()
-	if err := run.Abort(ctx); err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.respondOK(cmd, runData{RunID: run.ID()})
+	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run *core.Run) error {
+		return run.Abort(ctx)
+	})
 }
 
 func (s *Server) input(cmd command, steer bool) {
-	run, err := s.lookup(cmd)
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	text := strings.TrimSpace(cmd.text())
-	if text == "" {
-		s.respondError(cmd, ErrEmptyMessage)
-		return
-	}
-	if steer {
-		err = run.Steer(text)
-	} else {
-		err = run.FollowUp(text)
-	}
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.respondOK(cmd, runData{RunID: run.ID()})
+	s.withRun(cmd, func(run *core.Run) (any, error) {
+		text := strings.TrimSpace(cmd.text())
+		if text == "" {
+			return nil, ErrEmptyMessage
+		}
+		var err error
+		if steer {
+			err = run.Steer(text)
+		} else {
+			err = run.FollowUp(text)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return runData{RunID: run.ID()}, nil
+	})
 }
 
 func (s *Server) permission(cmd command) {
-	run, err := s.lookup(cmd)
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	if cmd.RequestID == "" {
-		s.respondError(cmd, ErrNoRequestID)
-		return
-	}
-	if err := run.RespondPermission(cmd.RequestID, cmd.OptionID); err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.respondOK(cmd, runData{RunID: run.ID()})
+	s.withRun(cmd, func(run *core.Run) (any, error) {
+		if cmd.RequestID == "" {
+			return nil, ErrNoRequestID
+		}
+		if err := run.RespondPermission(cmd.RequestID, cmd.OptionID); err != nil {
+			return nil, err
+		}
+		return runData{RunID: run.ID()}, nil
+	})
 }
 
 func (s *Server) ui(cmd command) {
-	run, err := s.lookup(cmd)
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	id := cmd.idString()
-	if id == "" {
-		s.respondError(cmd, ErrNoUIID)
-		return
-	}
-	if err := run.RespondUI(id, cmd.Value, cmd.ok()); err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.respondOK(cmd, runData{RunID: run.ID()})
+	s.withRun(cmd, func(run *core.Run) (any, error) {
+		id := cmd.idString()
+		if id == "" {
+			return nil, ErrNoUIID
+		}
+		if err := run.RespondUI(id, cmd.Value, cmd.ok()); err != nil {
+			return nil, err
+		}
+		return runData{RunID: run.ID()}, nil
+	})
 }
 
 func (s *Server) state(cmd command) {
@@ -305,12 +276,9 @@ func (s *Server) state(cmd command) {
 		s.runsState(cmd)
 		return
 	}
-	run, err := s.lookup(cmd)
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.respondOK(cmd, run.State())
+	s.withRun(cmd, func(run *core.Run) (any, error) {
+		return run.State(), nil
+	})
 }
 
 func (s *Server) runsState(cmd command) {
@@ -323,33 +291,15 @@ func (s *Server) runsState(cmd command) {
 }
 
 func (s *Server) setModel(cmd command) {
-	run, err := s.lookup(cmd)
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	ctx, cancel := context.WithTimeout(s.ctx, abortTimeout)
-	defer cancel()
-	if err := run.SetModel(ctx, cmd.Model); err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.respondOK(cmd, runData{RunID: run.ID()})
+	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run *core.Run) error {
+		return run.SetModel(ctx, cmd.Model)
+	})
 }
 
 func (s *Server) setEffort(cmd command) {
-	run, err := s.lookup(cmd)
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	ctx, cancel := context.WithTimeout(s.ctx, abortTimeout)
-	defer cancel()
-	if err := run.SetEffort(ctx, cmd.Effort); err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.respondOK(cmd, runData{RunID: run.ID()})
+	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run *core.Run) error {
+		return run.SetEffort(ctx, cmd.Effort)
+	})
 }
 
 func (s *Server) models(cmd command) {
@@ -364,19 +314,15 @@ func (s *Server) models(cmd command) {
 }
 
 func (s *Server) closeRun(cmd command) {
-	run, err := s.lookup(cmd)
-	if err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.mu.Lock()
-	delete(s.runs, run.ID())
-	s.mu.Unlock()
-	if err := run.Close(context.Background()); err != nil {
-		s.respondError(cmd, err)
-		return
-	}
-	s.respondOK(cmd, runData{RunID: run.ID()})
+	s.withRun(cmd, func(run *core.Run) (any, error) {
+		s.mu.Lock()
+		delete(s.runs, run.ID())
+		s.mu.Unlock()
+		if err := run.Close(context.Background()); err != nil {
+			return nil, err
+		}
+		return runData{RunID: run.ID()}, nil
+	})
 }
 
 func (s *Server) lookup(cmd command) (*core.Run, error) {
@@ -384,6 +330,31 @@ func (s *Server) lookup(cmd command) (*core.Run, error) {
 		return nil, ErrNoRunID
 	}
 	return s.core.Run(cmd.RunID)
+}
+
+func (s *Server) withRun(cmd command, fn func(*core.Run) (any, error)) {
+	run, err := s.lookup(cmd)
+	if err != nil {
+		s.respondError(cmd, err)
+		return
+	}
+	data, err := fn(run)
+	if err != nil {
+		s.respondError(cmd, err)
+		return
+	}
+	s.respondOK(cmd, data)
+}
+
+func (s *Server) withRunTimeout(cmd command, timeout time.Duration, fn func(context.Context, *core.Run) error) {
+	s.withRun(cmd, func(run *core.Run) (any, error) {
+		ctx, cancel := context.WithTimeout(s.ctx, timeout)
+		defer cancel()
+		if err := fn(ctx, run); err != nil {
+			return nil, err
+		}
+		return runData{RunID: run.ID()}, nil
+	})
 }
 
 func (s *Server) respondOK(cmd command, data any) {
