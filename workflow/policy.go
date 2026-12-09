@@ -237,15 +237,9 @@ func (h *Host) pathAllowed(path string) bool {
 	if err != nil {
 		return false
 	}
-	resolved, err := pathguard.ResolveExisting(absolute)
-	if err != nil {
-		resolved = absolute
-	}
+	resolved := pathguard.ResolveLenient(absolute)
 	for _, root := range append([]string{cwd}, dirs...) {
-		rootResolved, err := pathguard.ResolveExisting(root)
-		if err != nil {
-			rootResolved = root
-		}
+		rootResolved := pathguard.ResolveLenient(root)
 		if pathguard.Within(rootResolved, resolved) {
 			return true
 		}

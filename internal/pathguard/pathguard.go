@@ -9,6 +9,15 @@ import (
 )
 
 func ResolveExisting(path string) (string, error) {
+	return resolve(path, false)
+}
+
+func ResolveLenient(path string) string {
+	resolved, _ := resolve(path, true)
+	return resolved
+}
+
+func resolve(path string, lenient bool) (string, error) {
 	suffix := ""
 	current := path
 	for {
@@ -19,7 +28,7 @@ func ResolveExisting(path string) (string, error) {
 			}
 			return filepath.Join(resolved, suffix), nil
 		}
-		if !errors.Is(err, fs.ErrNotExist) {
+		if !lenient && !errors.Is(err, fs.ErrNotExist) {
 			return "", err
 		}
 		parent := filepath.Dir(current)

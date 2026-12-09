@@ -61,6 +61,41 @@ func TestResolveExistingKeepsUnresolvableRoot(t *testing.T) {
 	}
 }
 
+func TestResolveLenientWalksUpOnNonNotExistErrors(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "file.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nested := filepath.Join(file, "child")
+	if _, err := pathguard.ResolveExisting(nested); err == nil {
+		t.Fatal("ResolveExisting resolved a path through a regular file")
+	}
+	resolvedFile, err := filepath.EvalSymlinks(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := pathguard.ResolveLenient(nested), filepath.Join(resolvedFile, "child"); got != want {
+		t.Fatalf("lenient = %q, want %q", got, want)
+	}
+}
+
+func TestResolveLenientMatchesResolveExisting(t *testing.T) {
+	root := t.TempDir()
+	missing := filepath.Join(root, "a", "b.txt")
+	resolved, err := pathguard.ResolveExisting(missing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pathguard.ResolveLenient(missing); got != resolved {
+		t.Fatalf("lenient = %q, want %q", got, resolved)
+	}
+	unresolvable := string(filepath.Separator) + "snry-agy-pathguard-missing"
+	if got := pathguard.ResolveLenient(unresolvable); got != unresolvable {
+		t.Fatalf("lenient = %q, want %q", got, unresolvable)
+	}
+}
+
 func TestWithin(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "root")
 	tests := []struct {
