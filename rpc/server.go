@@ -19,6 +19,7 @@ const (
 	shutdownTimeout = 10 * time.Second
 	abortTimeout    = 30 * time.Second
 	modelsTimeout   = 60 * time.Second
+	closeTimeout    = 5 * time.Second
 )
 
 type encoder struct {
@@ -64,9 +65,10 @@ type Server struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	mu      sync.Mutex
-	runs    map[string]*runHandle
-	stopped bool
+	mu       sync.Mutex
+	runs     map[string]*runHandle
+	stopped  bool
+	stopErrs error
 }
 
 func Serve(ctx context.Context, r io.Reader, w io.Writer, c *core.Core) error {
@@ -74,7 +76,7 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, c *core.Core) error {
 		return ErrNoCore
 	}
 	if ctx == nil {
-		ctx = context.Background()
+		return ErrNilContext
 	}
 	serverCtx, cancel := context.WithCancel(ctx)
 	s := &Server{
@@ -85,9 +87,13 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, c *core.Core) error {
 		runs:   make(map[string]*runHandle),
 	}
 	err := s.read(bufio.NewReader(r))
-	s.stop()
-	if readErr := s.out.failure(); readErr != nil && err == nil {
-		err = readErr
+	stopErr := s.stop(ctx)
+	return errors.Join(filterClosed(err), s.out.failure(), filterClosed(stopErr))
+}
+
+func filterClosed(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, core.ErrClosed) {
+		return nil
 	}
 	return err
 }
@@ -192,7 +198,12 @@ func (s *Server) startRun(cmd command) {
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
-		_ = run.Close(context.Background())
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), closeTimeout)
+		closeErr := run.Close(closeCtx)
+		cancel()
+		s.mu.Lock()
+		s.stopErrs = errors.Join(s.stopErrs, closeErr)
+		s.mu.Unlock()
 		s.respondError(cmd, core.ErrClosed)
 		return
 	}
@@ -312,7 +323,9 @@ func (s *Server) closeRun(cmd command) {
 		s.mu.Lock()
 		delete(s.runs, run.ID())
 		s.mu.Unlock()
-		if err := run.Close(context.Background()); err != nil {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(s.ctx), closeTimeout)
+		defer cancel()
+		if err := run.Close(closeCtx); err != nil {
 			return nil, err
 		}
 		return runData{RunID: run.ID()}, nil
@@ -372,14 +385,16 @@ func (s *Server) respondError(cmd command, err error) {
 }
 
 func (s *Server) respond(resp response) {
-	_ = s.out.write(resp)
+	if err := s.out.write(resp); err != nil {
+		s.cancel()
+	}
 }
 
-func (s *Server) stop() {
+func (s *Server) stop(ctx context.Context) error {
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
-		return
+		return nil
 	}
 	s.stopped = true
 	handles := make([]*runHandle, 0, len(s.runs))
@@ -389,16 +404,29 @@ func (s *Server) stop() {
 	}
 	s.mu.Unlock()
 	s.cancel()
+	var err error
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+	defer cancel()
 	for _, handle := range handles {
-		_ = handle.run.Close(context.Background())
+		err = errors.Join(err, handle.run.Close(closeCtx))
 	}
 	done := make(chan struct{})
 	go func() {
 		s.wg.Wait()
 		close(done)
 	}()
+	timer := time.NewTimer(shutdownTimeout)
+	defer timer.Stop()
 	select {
 	case <-done:
-	case <-time.After(shutdownTimeout):
+	case <-ctx.Done():
+		err = errors.Join(err, ctx.Err())
+	case <-timer.C:
+		err = errors.Join(err, context.DeadlineExceeded)
 	}
+	s.mu.Lock()
+	stopErrs := s.stopErrs
+	s.stopErrs = nil
+	s.mu.Unlock()
+	return errors.Join(stopErrs, err)
 }

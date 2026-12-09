@@ -4,6 +4,7 @@ import "errors"
 
 var (
 	ErrNoCore       = errors.New("rpc: core is required")
+	ErrNilContext   = errors.New("rpc: nil context")
 	ErrNoRunID      = errors.New("runId is required")
 	ErrNoRequestID  = errors.New("requestId is required")
 	ErrNoUIID       = errors.New("id is required")
