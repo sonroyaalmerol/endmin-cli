@@ -58,3 +58,9 @@ func (h *Host) toolActive(name string) bool {
 	defer h.toolsMu.Unlock()
 	return slices.Contains(h.activeTools, name)
 }
+
+func (h *Host) toolKnown(name string) bool {
+	h.toolsMu.Lock()
+	defer h.toolsMu.Unlock()
+	return slices.Contains(h.all, name)
+}

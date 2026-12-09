@@ -88,6 +88,7 @@ type Options struct {
 	BypassToolGuard bool
 	Logger          *slog.Logger
 	Events          EventSink
+	Policies        []agent.PermissionPolicy
 	Runner          mwp.Runner
 	Doer            mwp.Doer
 	Endpoints       mwp.Endpoints
@@ -107,10 +108,11 @@ type State struct {
 }
 
 type queueItem struct {
-	command string
-	args    string
-	text    string
-	steer   bool
+	command    string
+	args       string
+	text       string
+	steer      bool
+	governance bool
 }
 
 type uiAnswer struct {
@@ -133,17 +135,20 @@ type Host struct {
 	driverDone   chan struct{}
 	wake         chan struct{}
 
-	mu        sync.Mutex
-	queue     []queueItem
-	prompting bool
-	idle      chan struct{}
-	closed    bool
-	aborted   bool
-	terminate bool
-	violation bool
-	lastStop  string
-	sent      []string
-	active    *agent.Session
+	mu         sync.Mutex
+	queue      []queueItem
+	prompting  bool
+	idle       chan struct{}
+	closed     bool
+	aborted    bool
+	terminate  bool
+	violation  bool
+	lastStop   string
+	sent       []string
+	governance []string
+	notice     string
+	guardHits  int
+	active     *agent.Session
 
 	sessMu  sync.Mutex
 	sess    *agent.Session
@@ -263,7 +268,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		Endpoints: opts.Endpoints,
 		Models:    opts.Models,
 	})
-	rt.SetPolicy(&StagePolicy{host: host})
+	rt.SetPolicy(agent.NewChain(append([]agent.PermissionPolicy{&StagePolicy{host: host}}, opts.Policies...)...))
 	if _, err := host.NewSession(ctx, mwp.NewSessionSpec{}); err != nil {
 		host.bridge.close()
 		return nil, err
@@ -388,11 +393,13 @@ func (h *Host) Input(text, deliverAs string) error {
 }
 
 func (h *Host) Abort(ctx context.Context) error {
-	h.dropQueue()
 	h.mu.Lock()
-	h.aborted = true
+	h.queue = nil
 	session := h.active
 	prompting := h.prompting
+	if prompting {
+		h.aborted = true
+	}
 	h.mu.Unlock()
 	if !prompting || session == nil {
 		return nil
@@ -470,10 +477,10 @@ func (h *Host) enqueue(item queueItem) {
 		h.mu.Unlock()
 		return
 	}
-	if item.steer {
-		h.queue = append([]queueItem{item}, h.queue...)
-	} else {
+	if !item.governance && !item.steer {
 		h.queue = append(h.queue, item)
+	} else {
+		h.queue = append([]queueItem{item}, h.queue...)
 	}
 	h.mu.Unlock()
 	select {
@@ -552,6 +559,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	terminate := h.takeFlag(&h.terminate)
 	violation := h.takeFlag(&h.violation)
 	aborted := h.takeFlag(&h.aborted)
+	h.reviewGuard(violation)
 	message := session.ErrorMessage()
 	reason := mapStop(stop, promptErr, message, terminate, violation)
 	h.setLastStop(reason)
@@ -559,7 +567,8 @@ func (h *Host) turn(ctx context.Context, text string) error {
 		message = promptErr.Error()
 	}
 	h.engine.OnAgentEnd(ctx, mwp.AgentEndEvent{LastAssistant: mwp.AssistantMessage{StopReason: reason, ErrorMessage: message}})
-	if ctx.Err() == nil {
+	h.enqueueNotice(ctx)
+	if ctx.Err() == nil && !h.hasPendingPrompt() {
 		h.engine.OnAgentSettled(ctx, mwp.SettledEvent{Aborted: aborted})
 	}
 	return nil

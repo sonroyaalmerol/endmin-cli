@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/agent"
@@ -29,7 +31,14 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 		return agent.Decision{Verdict: agent.VerdictAllow}
 	}
 	name, input := canonicalCall(call)
-	if !p.host.toolActive(name) {
+	if _, bridge := bridgeCall(call); bridge {
+		return agent.Decision{Verdict: agent.VerdictAllow, Reason: name}
+	}
+	if p.host.toolKnown(name) {
+		if !p.host.toolActive(name) {
+			return rejectDecision(fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name))
+		}
+	} else if p.host.strictStage() {
 		return rejectDecision(fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name))
 	}
 	if p.host.stageForbids(call.Kind) {
@@ -79,6 +88,52 @@ func requestPaths(call acp.ToolCallUpdate, resolved []string) []string {
 		}
 	}
 	return paths
+}
+
+var bridgePrefixes = []string{"mcp__mwp__", "mcp_mwp_", "mwp/", "mwp.", "mwp_"}
+
+var bridgeInputKeys = []string{"tool", "name", "toolName", "tool_name"}
+
+func bridgeCall(call acp.ToolCallUpdate) (string, bool) {
+	input, _ := decodeInput(call.RawInput)
+	if server, ok := input["server"].(string); ok && server == BridgeServerURL {
+		for _, key := range bridgeInputKeys {
+			if value, ok := input[key].(string); ok {
+				if tool, matched := bridgeToolName(value); matched {
+					return tool, true
+				}
+			}
+		}
+		return "", true
+	}
+	for _, candidate := range []string{call.Name, call.Title} {
+		if tool, ok := bridgeToolName(candidate); ok {
+			return tool, true
+		}
+	}
+	return "", false
+}
+
+func bridgeToolName(value string) (string, bool) {
+	name := strings.TrimSpace(value)
+	if name == "" {
+		return "", false
+	}
+	exposed := mwp.ExposedToolNames()
+	if slices.Contains(exposed, name) {
+		return name, true
+	}
+	lower := strings.ToLower(name)
+	for _, prefix := range bridgePrefixes {
+		if !strings.HasPrefix(lower, prefix) {
+			continue
+		}
+		trimmed := name[len(prefix):]
+		if slices.Contains(exposed, trimmed) {
+			return trimmed, true
+		}
+	}
+	return "", false
 }
 
 func canonicalCall(call acp.ToolCallUpdate) (string, map[string]any) {
@@ -149,6 +204,12 @@ func writeKind(kind string) bool {
 		return true
 	}
 	return false
+}
+
+func (h *Host) strictStage() bool {
+	h.sessMu.Lock()
+	defer h.sessMu.Unlock()
+	return h.live && h.stage < mwp.StageExecute
 }
 
 func (h *Host) stageForbids(kind string) bool {
