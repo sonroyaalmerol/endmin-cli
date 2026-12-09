@@ -111,7 +111,7 @@ func (h *Host) NewSession(ctx context.Context, spec mwp.NewSessionSpec) (bool, e
 	h.refreshModel()
 	h.setEntries(entries)
 	if previous != nil {
-		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultTimeout)
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTimeout)
 		_ = previous.Close(closeCtx)
 		cancel()
 	}

@@ -24,8 +24,8 @@ import (
 )
 
 const (
-	DefaultUITimeout = 5 * time.Minute
-	DefaultTimeout   = 30 * time.Second
+	defaultUITimeout = 5 * time.Minute
+	defaultTimeout   = 30 * time.Second
 
 	BridgeTokenEnv   = "SNRY_AGY_BRIDGE_TOKEN"
 	BridgeServerURL  = "mwp"
@@ -206,7 +206,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	}
 	opts.AgentDir = agentDir
 	if opts.UITimeout <= 0 {
-		opts.UITimeout = DefaultUITimeout
+		opts.UITimeout = defaultUITimeout
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
@@ -325,10 +325,6 @@ func (h *Host) Models() mwp.Models   { return h }
 func (h *Host) Tools() mwp.Tools     { return h }
 func (h *Host) Env() mwp.Env         { return h }
 
-func (h *Host) Engine() *mwp.Engine {
-	return h.engine
-}
-
 func (h *Host) Start(task string) error {
 	text := strings.TrimSpace(task)
 	if text == "" {
@@ -434,7 +430,7 @@ func (h *Host) Close() error {
 	}
 	select {
 	case <-h.driverDone:
-	case <-time.After(DefaultTimeout):
+	case <-time.After(defaultTimeout):
 	}
 	return nil
 }
@@ -594,7 +590,7 @@ func (h *Host) cancelActive() error {
 	if !prompting || session == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 	defer cancel()
 	return session.Cancel(ctx)
 }

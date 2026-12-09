@@ -48,20 +48,20 @@ func (c Config) argv() []string {
 	return append(args, c.Args...)
 }
 
-type RingBuffer struct {
+type ringBuffer struct {
 	mu  sync.Mutex
 	buf []byte
 	max int
 }
 
-func NewRingBuffer(max int) *RingBuffer {
+func newRingBuffer(max int) *ringBuffer {
 	if max <= 0 {
 		max = stderrLimit
 	}
-	return &RingBuffer{max: max}
+	return &ringBuffer{max: max}
 }
 
-func (r *RingBuffer) Write(p []byte) (int, error) {
+func (r *ringBuffer) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.buf = append(r.buf, p...)
@@ -71,7 +71,7 @@ func (r *RingBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (r *RingBuffer) String() string {
+func (r *ringBuffer) String() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return string(r.buf)
@@ -80,7 +80,7 @@ func (r *RingBuffer) String() string {
 type Process struct {
 	Agent  *Agent
 	Conn   *Conn
-	Stderr *RingBuffer
+	Stderr *ringBuffer
 
 	command   Command
 	stdin     io.WriteCloser
@@ -96,7 +96,7 @@ func Spawn(ctx context.Context, cfg Config) (*Process, error) {
 		path = "agy"
 	}
 	cfg.Path = path
-	stderr := NewRingBuffer(stderrLimit)
+	stderr := newRingBuffer(stderrLimit)
 	if cfg.Stderr != nil {
 		cfg.Stderr = io.MultiWriter(stderr, cfg.Stderr)
 	} else {

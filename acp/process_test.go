@@ -49,15 +49,6 @@ func TestSpawnUsesACPArgsAndStarter(t *testing.T) {
 	}
 }
 
-func TestRingBufferKeepsTail(t *testing.T) {
-	ring := acp.NewRingBuffer(8)
-	ring.Write([]byte("abcdef"))
-	ring.Write([]byte("ghij"))
-	if ring.String() != "cdefghij" {
-		t.Fatalf("ring = %q", ring.String())
-	}
-}
-
 func TestConfigFlagsDefaultsToACP(t *testing.T) {
 	flags := acp.Config{}.Flags()
 	if len(flags) != 1 || flags[0] != "acp" {

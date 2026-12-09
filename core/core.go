@@ -452,9 +452,7 @@ func (r *Run) Close(ctx context.Context) error {
 		_ = r.rt.Close()
 	}
 	r.bus.Close()
-	if r.core != nil {
-		r.core.remove(r.id)
-	}
+	r.core.remove(r.id)
 	return nil
 }
 

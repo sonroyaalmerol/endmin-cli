@@ -29,7 +29,7 @@ func (h *Host) SetModel(model mwp.ModelRef) bool {
 	session := h.sess
 	h.sessMu.Unlock()
 	if session != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 		if err := session.SetModel(ctx, model.ID); err != nil {
 			h.log.Debug("workflow: set model", "model", model.ID, "error", err)
 		}
@@ -48,7 +48,7 @@ func (h *Host) SetThinking(level string) {
 	session := h.sess
 	h.sessMu.Unlock()
 	if session != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), DefaultTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 		if err := session.SetEffort(ctx, level); err != nil {
 			h.log.Debug("workflow: set effort", "effort", level, "error", err)
 		}
