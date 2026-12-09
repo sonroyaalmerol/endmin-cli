@@ -554,7 +554,6 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	}
 	h.beginPrompt(session)
 	stop, promptErr := session.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(text)})
-	h.endPrompt()
 
 	terminate := h.takeFlag(&h.terminate)
 	violation := h.takeFlag(&h.violation)
@@ -563,12 +562,13 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	message := session.ErrorMessage()
 	reason := mapStop(stop, promptErr, message, terminate, violation)
 	h.setLastStop(reason)
+	h.endPrompt()
 	if promptErr != nil {
 		message = promptErr.Error()
 	}
 	h.engine.OnAgentEnd(ctx, mwp.AgentEndEvent{LastAssistant: mwp.AssistantMessage{StopReason: reason, ErrorMessage: message}})
 	h.enqueueNotice(ctx)
-	if ctx.Err() == nil && !h.hasPendingPrompt() {
+	if ctx.Err() == nil {
 		h.engine.OnAgentSettled(ctx, mwp.SettledEvent{Aborted: aborted})
 	}
 	return nil

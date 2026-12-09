@@ -111,17 +111,6 @@ func (h *Host) enqueueNotice(ctx context.Context) {
 	h.enqueue(queueItem{text: notice, governance: true})
 }
 
-func (h *Host) hasPendingPrompt() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for _, item := range h.queue {
-		if item.command == "" {
-			return true
-		}
-	}
-	return false
-}
-
 func (h *Host) governanceNotices() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
