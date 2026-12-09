@@ -52,7 +52,7 @@ func (h *Host) observe(event agent.Event) {
 		return
 	}
 	policy := &StagePolicy{host: h}
-	decision := policy.check(context.Background(), call, nil, nil)
+	decision := policy.check(h.driverCtx, call, nil, nil)
 	if decision.Verdict != agent.VerdictReject {
 		return
 	}
