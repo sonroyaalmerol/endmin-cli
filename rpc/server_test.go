@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os/exec"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -55,23 +53,10 @@ func (h *harness) sendRaw(line string) {
 
 func (h *harness) wait(timeout time.Duration, what string, match func(map[string]any) bool) map[string]any {
 	h.t.Helper()
-	deadline := time.After(timeout)
-	var seen []string
-	for {
-		select {
-		case frame, ok := <-h.frames:
-			if !ok {
-				h.t.Fatalf("rpc output closed while waiting for %s; seen %v", what, seen)
-			}
-			kind, _ := frame["type"].(string)
-			seen = append(seen, kind)
-			if match(frame) {
-				return frame
-			}
-		case <-deadline:
-			h.t.Fatalf("timed out waiting for %s; seen %v", what, seen)
-		}
-	}
+	return acptest.WaitEvent(h.t, h.frames, timeout, what, func(frame map[string]any) string {
+		kind, _ := frame["type"].(string)
+		return kind
+	}, match)
 }
 
 func frameType(kind string) func(map[string]any) bool {
@@ -98,120 +83,12 @@ func dataOf(t *testing.T, frame map[string]any) map[string]any {
 	return data
 }
 
-func gitRepo(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	git(t, dir, "init", "-q")
-	git(t, dir, "-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-q", "--allow-empty", "-m", "init")
-	return dir
-}
-
-func git(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v: %s", args, err, out)
-	}
-}
-
-func bridgeFrom(sessions []acp.NewSessionParams) (string, string, bool) {
-	if len(sessions) == 0 {
-		return "", "", false
-	}
-	params := sessions[len(sessions)-1]
-	for _, server := range params.McpServers {
-		if server.Name != "mwp" {
-			continue
-		}
-		path := ""
-		for i, arg := range server.Args {
-			if arg == "--socket" && i+1 < len(server.Args) {
-				path = server.Args[i+1]
-			}
-		}
-		token := ""
-		for _, env := range server.Env {
-			if env.Name == "SNRY_AGY_BRIDGE_TOKEN" {
-				token = env.Value
-			}
-		}
-		return path, token, path != "" && token != ""
-	}
-	return "", "", false
-}
-
-type hookErrors struct {
-	mu     sync.Mutex
-	errors []error
-}
-
-func (h *hookErrors) add(err error) {
-	if err == nil {
-		return
-	}
-	h.mu.Lock()
-	h.errors = append(h.errors, err)
-	h.mu.Unlock()
-}
-
-func (h *hookErrors) first() error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if len(h.errors) == 0 {
-		return nil
-	}
-	return h.errors[0]
-}
-
-func promptText(p acp.PromptParams) string {
-	var parts []string
-	for _, block := range p.Prompt {
-		if block.Type == "text" {
-			parts = append(parts, block.Text)
-		}
-	}
-	return strings.Join(parts, "\n")
-}
-
-func permissionScript(starter *acptest.Host) (acptest.Script, *hookErrors) {
-	errs := &hookErrors{}
-	script := acptest.Script{
-		Delay: 2 * time.Second,
-		Permission: &acp.PermissionRequest{
-			ToolCall: acp.ToolCallUpdate{ToolCallID: "call-edit", Name: "custom_tool", Kind: acp.ToolKindOther},
-		},
-	}
-	script.PromptHook = func(ctx context.Context, prompt acp.PromptParams) {
-		if !strings.Contains(promptText(prompt), "MWP Research (") {
-			return
-		}
-		fake := starter.Fake()
-		if fake == nil {
-			return
-		}
-		path, token, ok := bridgeFrom(fake.NewSessions())
-		if !ok {
-			return
-		}
-		result, err := acptest.CallBridge(ctx, path, token, "mwp_control", map[string]any{"stage": "execute", "brief": "permission probe"})
-		if err != nil {
-			errs.add(err)
-			return
-		}
-		if result.IsError {
-			errs.add(fmt.Errorf("bridge: %s", result.Text))
-		}
-	}
-	return script, errs
-}
-
 func TestScriptedRun(t *testing.T) {
 	starter := acptest.NewHost()
-	script, errs := permissionScript(starter)
+	script, errs := acptest.ProbeScript(2*time.Second, "call-edit", starter)
 	starter.SetScript(script)
 	h := newHarnessWithStarter(t, starter)
-	h.send(map[string]any{"id": "1", "type": "start_run", "message": "Ship the parser rewrite", "cwd": gitRepo(t)})
+	h.send(map[string]any{"id": "1", "type": "start_run", "message": "Ship the parser rewrite", "cwd": acptest.GitRepo(t)})
 
 	start := h.wait(10*time.Second, "the start_run response", response("start_run"))
 	if start["id"] != "1" {
@@ -243,7 +120,7 @@ func TestScriptedRun(t *testing.T) {
 	if requestID == "" {
 		t.Fatalf("permission data = %v", permissionData)
 	}
-	if err := errs.first(); err != nil {
+	if err := errs.First(); err != nil {
 		t.Fatal(err)
 	}
 	h.send(map[string]any{"id": "4", "type": "permission_response", "runId": runID, "requestId": requestID, "optionId": "allow-once"})

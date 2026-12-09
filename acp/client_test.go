@@ -31,17 +31,6 @@ func handlerWith(u *updates) acp.ClientHandlers {
 	return acp.ClientHandlers{Update: u.SessionUpdate}
 }
 
-func waitFor(t *testing.T, what string, fn func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for !fn() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-}
-
 func newAgent(t *testing.T, handler acp.ClientHandler) (*acp.Agent, *acptest.Fake) {
 	t.Helper()
 	conn, fake := acptest.NewPair()
@@ -91,11 +80,11 @@ func TestAgentInitializeSessionAndPrompt(t *testing.T) {
 	if prompted.StopReason != acp.StopEndTurn {
 		t.Fatalf("stop reason = %q", prompted.StopReason)
 	}
-	waitFor(t, "update notifications", func() bool {
+	acptest.WaitFor(t, 3*time.Second, func() bool {
 		u.mu.Lock()
 		defer u.mu.Unlock()
 		return len(u.texts) == 2
-	})
+	}, "update notifications")
 	if strings.Join(u.texts, "") != "hello world" {
 		t.Fatalf("texts = %v", u.texts)
 	}
@@ -161,7 +150,7 @@ func TestCancelResolvesPromptAsCancelled(t *testing.T) {
 		resultCh <- result
 		errCh <- err
 	}()
-	waitFor(t, "active prompt", func() bool { return fake.ActivePrompts() == 1 })
+	acptest.WaitFor(t, 3*time.Second, func() bool { return fake.ActivePrompts() == 1 }, "active prompt")
 	if err := agent.Cancel(session.SessionID); err != nil {
 		t.Fatal(err)
 	}

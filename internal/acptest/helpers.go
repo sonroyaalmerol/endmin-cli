@@ -1,0 +1,175 @@
+package acptest
+
+import (
+	"context"
+	"fmt"
+	"os/exec"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sonroyaalmerol/snry-agy/acp"
+)
+
+const (
+	bridgeServerName = "mwp"
+	bridgeSocketArg  = "--socket"
+	bridgeTokenEnv   = "SNRY_AGY_BRIDGE_TOKEN"
+
+	researchMarker = "MWP Research ("
+)
+
+func GitRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	git(t, dir, "-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-q", "--allow-empty", "-m", "init")
+	return dir
+}
+
+func git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+}
+
+func BridgeFrom(sessions []acp.NewSessionParams) (string, string, bool) {
+	if len(sessions) == 0 {
+		return "", "", false
+	}
+	params := sessions[len(sessions)-1]
+	for _, server := range params.McpServers {
+		if server.Name != bridgeServerName {
+			continue
+		}
+		path := ""
+		for i, arg := range server.Args {
+			if arg == bridgeSocketArg && i+1 < len(server.Args) {
+				path = server.Args[i+1]
+			}
+		}
+		token := ""
+		for _, env := range server.Env {
+			if env.Name == bridgeTokenEnv {
+				token = env.Value
+			}
+		}
+		return path, token, path != "" && token != ""
+	}
+	return "", "", false
+}
+
+func PromptText(p acp.PromptParams) string {
+	var parts []string
+	for _, block := range p.Prompt {
+		if block.Type == "text" {
+			parts = append(parts, block.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func PromptTexts(prompts []acp.PromptParams) []string {
+	out := make([]string, 0, len(prompts))
+	for _, prompt := range prompts {
+		out = append(out, PromptText(prompt))
+	}
+	return out
+}
+
+func WaitFor(t *testing.T, timeout time.Duration, cond func() bool, what string) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func WaitEvent[T any](t *testing.T, events <-chan T, timeout time.Duration, what string, label func(T) string, match func(T) bool) T {
+	t.Helper()
+	deadline := time.After(timeout)
+	var seen []string
+	for {
+		select {
+		case event, ok := <-events:
+			if !ok {
+				t.Fatalf("event stream closed while waiting for %s; seen %v", what, seen)
+			}
+			seen = append(seen, label(event))
+			if match(event) {
+				return event
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for %s; seen %v", what, seen)
+		}
+	}
+}
+
+type Errors struct {
+	mu     sync.Mutex
+	errors []error
+}
+
+func (e *Errors) Add(err error) {
+	if err == nil {
+		return
+	}
+	e.mu.Lock()
+	e.errors = append(e.errors, err)
+	e.mu.Unlock()
+}
+
+func (e *Errors) First() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.errors) == 0 {
+		return nil
+	}
+	return e.errors[0]
+}
+
+func ProbeScript(delay time.Duration, toolCallID string, starter *Host) (Script, *Errors) {
+	errs := &Errors{}
+	script := Script{
+		Delay: delay,
+		Permission: &acp.PermissionRequest{
+			ToolCall: acp.ToolCallUpdate{ToolCallID: toolCallID, Name: "custom_tool", Kind: acp.ToolKindOther},
+		},
+	}
+	script.PromptHook = func(ctx context.Context, prompt acp.PromptParams) {
+		if !strings.Contains(PromptText(prompt), researchMarker) {
+			return
+		}
+		fake := starter.Fake()
+		if fake == nil {
+			return
+		}
+		path, token, ok := BridgeFrom(fake.NewSessions())
+		if !ok {
+			return
+		}
+		result, err := CallBridge(ctx, path, token, "mwp_control", map[string]any{"stage": "execute", "brief": "permission probe"})
+		if err != nil {
+			errs.Add(err)
+			return
+		}
+		if result.IsError {
+			errs.Add(fmt.Errorf("bridge: %s", result.Text))
+		}
+	}
+	return script, errs
+}
+
+type NopWriteCloser struct{}
+
+func (NopWriteCloser) Write(p []byte) (int, error) { return len(p), nil }
+
+func (NopWriteCloser) Close() error { return nil }

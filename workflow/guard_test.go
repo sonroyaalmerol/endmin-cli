@@ -163,10 +163,10 @@ func TestGuardRecovery(t *testing.T) {
 	if err := host.Start("Ship the parser rewrite"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 10*time.Second, func() bool {
+	acptest.WaitFor(t, 10*time.Second, func() bool {
 		return len(host.governanceNotices()) >= maxGuardNotices && host.IsIdle()
 	}, "the governance notices and a settled run")
-	waitFor(t, 5*time.Second, func() bool {
+	acptest.WaitFor(t, 5*time.Second, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return errors > 0
@@ -180,7 +180,7 @@ func TestGuardRecovery(t *testing.T) {
 			t.Fatalf("notice = %q", notice)
 		}
 	}
-	prompts := promptTexts(f.fake.Prompts())
+	prompts := acptest.PromptTexts(f.fake.Prompts())
 	if len(prompts) != maxGuardNotices+1 {
 		t.Fatalf("prompts = %d, want %d", len(prompts), maxGuardNotices+1)
 	}

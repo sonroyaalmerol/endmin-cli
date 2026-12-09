@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/core"
+	"github.com/sonroyaalmerol/snry-agy/internal/acptest"
 	"github.com/sonroyaalmerol/snry-agy/workflow"
 )
 
@@ -30,9 +31,7 @@ func TestAgyResearchTurn(t *testing.T) {
 		t.Fatalf("build snry-agy: %v: %s", err, out)
 	}
 
-	cwd := t.TempDir()
-	git(t, cwd, "init", "-q")
-	git(t, cwd, "-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-q", "--allow-empty", "-m", "init")
+	cwd := acptest.GitRepo(t)
 
 	c, err := core.New(
 		core.WithAgentDir(t.TempDir()),
@@ -64,14 +63,5 @@ func TestAgyResearchTurn(t *testing.T) {
 		case <-deadline:
 			t.Fatal("timed out waiting for the research turn_end")
 		}
-	}
-}
-
-func git(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v: %s", args, err, out)
 	}
 }

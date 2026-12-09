@@ -23,13 +23,13 @@ func TestCommandInterception(t *testing.T) {
 	if err := f.host.Start("Write a design doc for the parser"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
-	for _, prompt := range promptTexts(f.fake.Prompts()) {
+	acptest.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
+	for _, prompt := range acptest.PromptTexts(f.fake.Prompts()) {
 		if strings.Contains(prompt, "/mwp-begin") || strings.Contains(prompt, "/mwp-next") || strings.Contains(prompt, "/mwp ") {
 			t.Fatalf("command reached the agent as a prompt: %q", prompt)
 		}
 	}
-	first := promptTexts(f.fake.Prompts())[0]
+	first := acptest.PromptTexts(f.fake.Prompts())[0]
 	if !strings.Contains(first, "MWP Research (") {
 		t.Fatalf("first prompt = %q, want the research kickoff", first)
 	}
@@ -43,8 +43,8 @@ func TestCommandInterception(t *testing.T) {
 	if !containsString(modes, ModePlan) {
 		t.Fatalf("modes = %v, want plan for the research stage", modes)
 	}
-	if f.err() != nil {
-		t.Fatal(f.err())
+	if f.errs.First() != nil {
+		t.Fatal(f.errs.First())
 	}
 }
 
@@ -72,22 +72,22 @@ func TestFullRunStageOrder(t *testing.T) {
 	socket := host.bridge.path
 	token := host.bridge.token
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
-		text := promptText(prompt)
+		text := acptest.PromptText(prompt)
 		switch {
 		case strings.Contains(text, "MWP Research ("):
-			f.record(appendReceipt(host, "discover"))
-			f.record(handoff(socket, token, "advance"))
+			f.errs.Add(appendReceipt(host, "discover"))
+			f.errs.Add(handoff(socket, token, "advance"))
 		case strings.Contains(text, "MWP Design ("), strings.Contains(text, "MWP Plan ("):
-			f.record(handoff(socket, token, "advance"))
+			f.errs.Add(handoff(socket, token, "advance"))
 		case strings.Contains(text, "MWP Execute ("):
-			f.record(appendReceipt(host, "implement"))
-			f.record(handoff(socket, token, "done"))
+			f.errs.Add(appendReceipt(host, "implement"))
+			f.errs.Add(handoff(socket, token, "done"))
 		}
 	}})
 	if err := host.Start("Ship the parser rewrite"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 20*time.Second, func() bool {
+	acptest.WaitFor(t, 20*time.Second, func() bool {
 		mu.Lock()
 		reached := false
 		for _, stage := range stages {
@@ -98,7 +98,7 @@ func TestFullRunStageOrder(t *testing.T) {
 		mu.Unlock()
 		return reached && len(f.fake.NewSessions()) >= 5 && host.IsIdle()
 	}, "all four stage sessions")
-	if err := f.err(); err != nil {
+	if err := f.errs.First(); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -120,7 +120,7 @@ func TestFullRunStageOrder(t *testing.T) {
 		t.Fatalf("modes = %v, want %v", modes, wantModes)
 	}
 	sent := host.lastSent()
-	for _, prompt := range promptTexts(f.fake.Prompts()) {
+	for _, prompt := range acptest.PromptTexts(f.fake.Prompts()) {
 		if !containsString(sent, prompt) {
 			t.Fatalf("prompt %q was not produced by the engine", prompt)
 		}
@@ -128,12 +128,12 @@ func TestFullRunStageOrder(t *testing.T) {
 }
 
 func handoff(socketPath, token, outcome string) error {
-	result, err := callToolErr(socketPath, token, "mwp_handoff", map[string]any{"markdown": "stage findings", "outcome": outcome})
+	result, err := acptest.CallBridge(context.Background(), socketPath, token, "mwp_handoff", map[string]any{"markdown": "stage findings", "outcome": outcome})
 	if err != nil {
 		return err
 	}
 	if result.IsError {
-		return fmt.Errorf("mwp_handoff %s: %s", outcome, result.text())
+		return fmt.Errorf("mwp_handoff %s: %s", outcome, result.Text)
 	}
 	return nil
 }
@@ -144,13 +144,13 @@ func TestAbortCancelsAndDropsQueue(t *testing.T) {
 	if err := f.host.Start("Ship the parser rewrite"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 5*time.Second, func() bool { return f.fake.ActivePrompts() == 1 }, "the research prompt")
+	acptest.WaitFor(t, 5*time.Second, func() bool { return f.fake.ActivePrompts() == 1 }, "the research prompt")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := f.host.Abort(ctx); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 5*time.Second, func() bool { return f.host.IsIdle() }, "the aborted turn")
+	acptest.WaitFor(t, 5*time.Second, func() bool { return f.host.IsIdle() }, "the aborted turn")
 	if got := f.host.LastAssistantStop(); got != mwp.StopReasonAborted {
 		t.Fatalf("stop reason = %q, want %q", got, mwp.StopReasonAborted)
 	}
@@ -229,12 +229,15 @@ func TestBridgeRejectsInactiveToolAndBadToken(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
 	host.SetActive([]string{"read"})
-	result := callTool(t, host.bridge.path, host.bridge.token, "mwp_handoff", map[string]any{"markdown": "x", "outcome": "advance"})
+	result, err := acptest.CallBridge(context.Background(), host.bridge.path, host.bridge.token, "mwp_handoff", map[string]any{"markdown": "x", "outcome": "advance"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !result.IsError {
 		t.Fatalf("inactive tool result = %+v, want an error", result)
 	}
-	if !strings.Contains(result.text(), "not active") {
-		t.Fatalf("inactive tool text = %q", result.text())
+	if !strings.Contains(result.Text, "not active") {
+		t.Fatalf("inactive tool text = %q", result.Text)
 	}
 	conn, err := net.Dial("unix", host.bridge.path)
 	if err != nil {

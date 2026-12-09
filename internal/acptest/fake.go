@@ -419,7 +419,7 @@ func (h *Host) Starter() acp.Starter {
 		if script != nil {
 			fake.SetScript(*script)
 		}
-		command := newHostCommand(func() { agentToClientW.Close() })
+		command := NewCommand(func() { agentToClientW.Close() })
 		go func() {
 			<-conn.Done()
 			command.stop()
@@ -428,34 +428,36 @@ func (h *Host) Starter() acp.Starter {
 	}
 }
 
-type hostCommand struct {
+type Command struct {
 	once   sync.Once
 	done   chan struct{}
 	onExit func()
 }
 
-func newHostCommand(onExit func()) *hostCommand {
-	return &hostCommand{done: make(chan struct{}), onExit: onExit}
+func NewCommand(onExit func()) *Command {
+	return &Command{done: make(chan struct{}), onExit: onExit}
 }
 
-func (c *hostCommand) Wait() error {
+func (c *Command) Wait() error {
 	<-c.done
 	return nil
 }
 
-func (c *hostCommand) Kill() error {
+func (c *Command) Kill() error {
 	c.stop()
 	return nil
 }
 
-func (c *hostCommand) Signal(os.Signal) error {
+func (c *Command) Signal(os.Signal) error {
 	c.stop()
 	return nil
 }
 
-func (c *hostCommand) stop() {
+func (c *Command) stop() {
 	c.once.Do(func() {
-		c.onExit()
+		if c.onExit != nil {
+			c.onExit()
+		}
 		close(c.done)
 	})
 }

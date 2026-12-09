@@ -16,36 +16,6 @@ import (
 	"github.com/sonroyaalmerol/snry-agy/internal/acptest"
 )
 
-type discardWriteCloser struct{}
-
-func (discardWriteCloser) Write(p []byte) (int, error) { return len(p), nil }
-
-func (discardWriteCloser) Close() error { return nil }
-
-type fakeCommand struct {
-	once sync.Once
-	done chan struct{}
-}
-
-func newFakeCommand() *fakeCommand {
-	return &fakeCommand{done: make(chan struct{})}
-}
-
-func (c *fakeCommand) Wait() error {
-	<-c.done
-	return nil
-}
-
-func (c *fakeCommand) Kill() error {
-	c.once.Do(func() { close(c.done) })
-	return nil
-}
-
-func (c *fakeCommand) Signal(os.Signal) error {
-	c.once.Do(func() { close(c.done) })
-	return nil
-}
-
 func TestSpawnUsesACPArgsAndStarter(t *testing.T) {
 	var gotArgs []string
 	starter := func(_ context.Context, _ acp.Config, args []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
@@ -53,7 +23,7 @@ func TestSpawnUsesACPArgsAndStarter(t *testing.T) {
 		clientToAgentR, clientToAgentW := io.Pipe()
 		agentToClientR, agentToClientW := io.Pipe()
 		acptest.New(acp.NewConn(clientToAgentR, agentToClientW))
-		return agentToClientR, clientToAgentW, newFakeCommand(), nil
+		return agentToClientR, clientToAgentW, acptest.NewCommand(nil), nil
 	}
 	process, err := acp.Spawn(context.Background(), acp.Config{
 		Starter: starter,
@@ -165,7 +135,7 @@ func TestSpawnTeesStderrIntoRingAndWriter(t *testing.T) {
 		if cfg.Stderr != nil {
 			cfg.Stderr.Write([]byte("boom"))
 		}
-		return io.NopCloser(strings.NewReader("")), discardWriteCloser{}, newFakeCommand(), nil
+		return io.NopCloser(strings.NewReader("")), acptest.NopWriteCloser{}, acptest.NewCommand(nil), nil
 	}
 	process, err := acp.Spawn(context.Background(), acp.Config{Starter: starter, Stderr: &user})
 	if err != nil {
