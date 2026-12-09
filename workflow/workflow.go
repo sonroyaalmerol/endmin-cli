@@ -12,8 +12,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
@@ -133,42 +131,12 @@ type Host struct {
 	driverCtx    context.Context
 	driverCancel context.CancelFunc
 	driverDone   chan struct{}
-	wake         chan struct{}
 
-	mu         sync.Mutex
-	queue      []queueItem
-	prompting  bool
-	idle       chan struct{}
-	closed     bool
-	aborted    bool
-	terminate  bool
-	violation  bool
-	lastStop   string
-	sent       []string
-	governance []string
-	notice     string
-	guardHits  int
-	active     *agent.Session
-
-	sessMu  sync.Mutex
-	sess    *agent.Session
-	entries []mwp.Entry
-	stage   int
-	live    bool
-	mode    string
-	model   string
-	effort  string
-
-	toolsMu     sync.Mutex
-	all         []string
-	activeTools []string
-
-	uiMu   sync.Mutex
-	uiSeq  atomic.Uint64
-	uiWait map[string]chan uiAnswer
-
-	permMu   sync.Mutex
-	permSeen map[string]struct{}
+	queue *runQueue
+	sess  *sessionState
+	tools *toolState
+	ui    *uiWaiters
+	perms *permSeen
 
 	bridge *bridge
 	now    func() time.Time
@@ -232,15 +200,13 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		log:          opts.Logger,
 		addDirs:      pathguard.NormalizeDirs(append(append([]string{}, opts.AddDirs...), opts.AgentDir)),
 		systemPrompt: opts.SystemPrompt,
-		wake:         make(chan struct{}, 1),
 		driverDone:   make(chan struct{}),
-		idle:         closedChannel(),
-		uiWait:       map[string]chan uiAnswer{},
-		permSeen:     map[string]struct{}{},
+		queue:        &runQueue{wake: make(chan struct{}, 1), idle: closedChannel()},
+		sess:         &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort},
+		tools:        &toolState{},
+		ui:           &uiWaiters{wait: map[string]chan uiAnswer{}},
+		perms:        &permSeen{callIDs: map[string]struct{}{}},
 		now:          time.Now,
-		model:        opts.Model,
-		effort:       opts.Effort,
-		mode:         ModeDefault,
 	}
 	if host.systemPrompt == "" {
 		if data, err := fs.ReadFile(snrymwp.Files(), SystemPromptAsset); err == nil {
@@ -251,7 +217,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		host.log.Warn("workflow: install contracts", "error", err)
 	}
 	desc := mwp.Describe(opts.Models)
-	host.all, host.activeTools = toolSets(desc)
+	host.tools.known, host.tools.active = toolSets(desc)
 	host.bridge, err = newBridge(ctx, host)
 	if err != nil {
 		return nil, err
@@ -357,14 +323,7 @@ func (h *Host) Input(text, deliverAs string) error {
 }
 
 func (h *Host) Abort(ctx context.Context) error {
-	h.mu.Lock()
-	h.queue = nil
-	session := h.active
-	prompting := h.prompting
-	if prompting {
-		h.aborted = true
-	}
-	h.mu.Unlock()
+	session, prompting := h.queue.abort()
 	if !prompting || session == nil {
 		return nil
 	}
@@ -375,10 +334,7 @@ func (h *Host) Abort(ctx context.Context) error {
 }
 
 func (h *Host) RespondUI(id, value string, ok bool) error {
-	h.uiMu.Lock()
-	waiter := h.uiWait[id]
-	delete(h.uiWait, id)
-	h.uiMu.Unlock()
+	waiter := h.ui.take(id)
 	if waiter == nil {
 		return fmt.Errorf("%w: %s", ErrUIRequest, id)
 	}
@@ -390,35 +346,16 @@ func (h *Host) RespondUI(id, value string, ok bool) error {
 }
 
 func (h *Host) State() State {
-	h.sessMu.Lock()
-	state := State{
-		Stage:  h.stage,
-		Live:   h.live,
-		Mode:   h.mode,
-		Model:  h.model,
-		Effort: h.effort,
-	}
-	if h.sess != nil {
-		state.SessionID = h.sess.ID()
-	}
-	state.StageName = stageLabel(h.stage, h.live)
-	h.sessMu.Unlock()
-	h.mu.Lock()
-	state.Idle = !h.prompting
-	state.Queue = len(h.queue)
-	h.mu.Unlock()
+	state := h.sess.state()
+	state.Idle = h.queue.isIdle()
+	state.Queue = h.queue.pending()
 	return state
 }
 
 func (h *Host) Close() error {
-	h.mu.Lock()
-	if h.closed {
-		h.mu.Unlock()
+	if !h.queue.close() {
 		return nil
 	}
-	h.closed = true
-	h.queue = nil
-	h.mu.Unlock()
 	if h.driverCancel != nil {
 		h.driverCancel()
 	}
@@ -436,48 +373,16 @@ func (h *Host) Close() error {
 }
 
 func (h *Host) enqueue(item queueItem) {
-	h.mu.Lock()
-	if h.closed {
-		h.mu.Unlock()
-		return
-	}
-	if !item.governance && !item.steer {
-		h.queue = append(h.queue, item)
-	} else {
-		h.queue = append([]queueItem{item}, h.queue...)
-	}
-	h.mu.Unlock()
-	select {
-	case h.wake <- struct{}{}:
-	default:
-	}
-}
-
-func (h *Host) dropQueue() {
-	h.mu.Lock()
-	h.queue = nil
-	h.mu.Unlock()
-}
-
-func (h *Host) next() (queueItem, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if len(h.queue) == 0 {
-		return queueItem{}, false
-	}
-	item := h.queue[0]
-	h.queue[0] = queueItem{}
-	h.queue = h.queue[1:]
-	return item, true
+	h.queue.push(item)
 }
 
 func (h *Host) drive(ctx context.Context) {
 	defer close(h.driverDone)
 	for {
-		item, ok := h.next()
+		item, ok := h.queue.next()
 		if !ok {
 			select {
-			case <-h.wake:
+			case <-h.queue.wake:
 				continue
 			case <-ctx.Done():
 				return
@@ -512,20 +417,20 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 }
 
 func (h *Host) turn(ctx context.Context, text string) error {
-	session, err := h.currentSession()
+	session, err := h.sess.currentSession()
 	if err != nil {
 		return err
 	}
 	h.beginPrompt(session)
 	stop, promptErr := session.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(text)})
 
-	terminate := h.takeFlag(&h.terminate)
-	violation := h.takeFlag(&h.violation)
-	aborted := h.takeFlag(&h.aborted)
+	terminate := h.queue.takeTerminate()
+	violation := h.queue.takeViolation()
+	aborted := h.queue.takeAborted()
 	h.reviewGuard(violation)
 	message := session.ErrorMessage()
 	reason := mapStop(stop, promptErr, message, terminate, violation)
-	h.setLastStop(reason)
+	h.queue.setLastStop(reason)
 	h.endPrompt()
 	if promptErr != nil {
 		message = promptErr.Error()
@@ -539,54 +444,15 @@ func (h *Host) turn(ctx context.Context, text string) error {
 }
 
 func (h *Host) beginPrompt(session *agent.Session) {
-	h.mu.Lock()
-	h.prompting = true
-	h.active = session
-	h.idle = make(chan struct{})
-	h.mu.Unlock()
+	h.queue.beginPrompt(session)
 }
 
 func (h *Host) endPrompt() {
-	h.mu.Lock()
-	if h.prompting {
-		close(h.idle)
-	}
-	h.prompting = false
-	h.active = nil
-	h.mu.Unlock()
-}
-
-func (h *Host) takeFlag(flag *bool) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	value := *flag
-	*flag = false
-	return value
-}
-
-func (h *Host) setViolation() {
-	h.mu.Lock()
-	h.violation = true
-	h.mu.Unlock()
-}
-
-func (h *Host) setTerminate() {
-	h.mu.Lock()
-	h.terminate = true
-	h.mu.Unlock()
-}
-
-func (h *Host) setLastStop(reason string) {
-	h.mu.Lock()
-	h.lastStop = reason
-	h.mu.Unlock()
+	h.queue.endPrompt()
 }
 
 func (h *Host) cancelActive() error {
-	h.mu.Lock()
-	session := h.active
-	prompting := h.prompting
-	h.mu.Unlock()
+	session, prompting := h.queue.activeState()
 	if !prompting || session == nil {
 		return nil
 	}
@@ -620,50 +486,9 @@ func mapStop(stop acp.StopReason, err error, message string, terminate, violatio
 
 func (h *Host) setEntries(entries []mwp.Entry) (int, bool) {
 	stage, live := stageOf(entries)
-	h.sessMu.Lock()
-	h.entries = slices.Clone(entries)
-	h.stage = stage
-	h.live = live
-	h.mode = modeForStage(stage, live)
-	h.sessMu.Unlock()
+	h.sess.store(entries, stage, live)
 	h.emit(EventStageUpdate, h.SessionID(), map[string]any{"stage": stage, "name": stageLabel(stage, live), "live": live})
 	return stage, live
-}
-
-func (h *Host) swapSession(session *agent.Session) *agent.Session {
-	h.sessMu.Lock()
-	prev := h.sess
-	h.sess = session
-	if session != nil {
-		if models := session.Models(); models != nil && models.CurrentModelID != "" {
-			h.model = models.CurrentModelID
-		}
-		h.mode = session.Mode()
-	}
-	h.sessMu.Unlock()
-	return prev
-}
-
-func (h *Host) currentSession() (*agent.Session, error) {
-	h.sessMu.Lock()
-	session := h.sess
-	h.sessMu.Unlock()
-	if session == nil {
-		return nil, ErrSessionAbsent
-	}
-	return session, nil
-}
-
-func (h *Host) desiredModel() string {
-	h.sessMu.Lock()
-	defer h.sessMu.Unlock()
-	return h.model
-}
-
-func (h *Host) desiredEffort() string {
-	h.sessMu.Lock()
-	defer h.sessMu.Unlock()
-	return h.effort
 }
 
 func (h *Host) paths() (string, []string) {
@@ -674,16 +499,11 @@ func (h *Host) markPermission(callID string) {
 	if callID == "" {
 		return
 	}
-	h.permMu.Lock()
-	h.permSeen[callID] = struct{}{}
-	h.permMu.Unlock()
+	h.perms.mark(callID)
 }
 
 func (h *Host) permissionSeen(callID string) bool {
-	h.permMu.Lock()
-	defer h.permMu.Unlock()
-	_, ok := h.permSeen[callID]
-	return ok
+	return h.perms.has(callID)
 }
 
 func decodeInput(raw json.RawMessage) (map[string]any, error) {

@@ -114,30 +114,30 @@ func TestGuardTimingAndScope(t *testing.T) {
 
 	edit := acp.ToolCallUpdate{ToolCallID: "call-edit", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress}
 	host.observe(agent.Event{Type: agent.EventToolCallUpdate, SessionID: session, Data: edit})
-	if !host.takeFlag(&host.violation) {
+	if !host.queue.takeViolation() {
 		t.Fatal("an executing edit in research did not violate the stage policy")
 	}
 	host.observe(agent.Event{Type: agent.EventToolCall, SessionID: session, Data: acp.ToolCall{ToolCallID: "call-pending", Kind: acp.ToolKindEdit, Status: acp.ToolStatusPending}})
-	if host.takeFlag(&host.violation) {
+	if host.queue.takeViolation() {
 		t.Fatal("a pending edit was treated as an executing call")
 	}
 
 	foreign := acp.ToolCallUpdate{ToolCallID: "call-foreign", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress}
 	host.observe(agent.Event{Type: agent.EventToolCallUpdate, SessionID: "other-session", Data: foreign})
-	if host.takeFlag(&host.violation) {
+	if host.queue.takeViolation() {
 		t.Fatal("a foreign session call was guarded")
 	}
 
 	bridge := acp.ToolCallUpdate{ToolCallID: "call-bridge", Name: "mcp__mwp__mwp_handoff", Kind: acp.ToolKindOther, Status: acp.ToolStatusInProgress}
 	host.observe(agent.Event{Type: agent.EventToolCallUpdate, SessionID: session, Data: bridge})
-	if host.takeFlag(&host.violation) {
+	if host.queue.takeViolation() {
 		t.Fatal("a bridge tool call was guarded")
 	}
 
 	host.markPermission("call-seen")
 	seen := acp.ToolCallUpdate{ToolCallID: "call-seen", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress}
 	host.observe(agent.Event{Type: agent.EventToolCallUpdate, SessionID: session, Data: seen})
-	if host.takeFlag(&host.violation) {
+	if host.queue.takeViolation() {
 		t.Fatal("a call that went through the permission request was guarded")
 	}
 }
@@ -200,10 +200,7 @@ func TestAbortWithoutPromptKeepsFlagClear(t *testing.T) {
 	if err := host.Abort(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	host.mu.Lock()
-	aborted := host.aborted
-	host.mu.Unlock()
-	if aborted {
+	if host.queue.wasAborted() {
 		t.Fatal("abort without an active prompt set the aborted flag")
 	}
 }

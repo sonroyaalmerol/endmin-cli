@@ -7,9 +7,8 @@ import (
 )
 
 func (h *Host) Current() *mwp.Current {
-	h.sessMu.Lock()
-	defer h.sessMu.Unlock()
-	current := mwp.Current{Provider: mwp.AntigravityProvider, ID: h.model, Thinking: h.effort}
+	model, effort := h.sess.settings()
+	current := mwp.Current{Provider: mwp.AntigravityProvider, ID: model, Thinking: effort}
 	return &current
 }
 
@@ -24,10 +23,7 @@ func (h *Host) SetModel(model mwp.ModelRef) bool {
 	if model.ID == "" || model.Provider != mwp.AntigravityProvider {
 		return false
 	}
-	h.sessMu.Lock()
-	h.model = model.ID
-	session := h.sess
-	h.sessMu.Unlock()
+	session := h.sess.setModel(model.ID)
 	if session != nil {
 		ctx, cancel := context.WithTimeout(h.driverCtx, defaultTimeout)
 		if err := session.SetModel(ctx, model.ID); err != nil {
@@ -43,10 +39,7 @@ func (h *Host) SetThinking(level string) {
 	if level == "" {
 		return
 	}
-	h.sessMu.Lock()
-	h.effort = level
-	session := h.sess
-	h.sessMu.Unlock()
+	session := h.sess.setEffort(level)
 	if session != nil {
 		ctx, cancel := context.WithTimeout(h.driverCtx, defaultTimeout)
 		if err := session.SetEffort(ctx, level); err != nil {
@@ -66,7 +59,7 @@ func (h *Host) Complete(context.Context, mwp.CompleteRequest) (mwp.CompleteRespo
 }
 
 func (h *Host) Available(context.Context) ([]mwp.Model, error) {
-	session, err := h.currentSession()
+	session, err := h.sess.currentSession()
 	if err != nil {
 		return nil, nil
 	}
@@ -87,7 +80,7 @@ func (h *Host) Available(context.Context) ([]mwp.Model, error) {
 }
 
 func (h *Host) refreshModel() {
-	session, err := h.currentSession()
+	session, err := h.sess.currentSession()
 	if err != nil {
 		return
 	}
@@ -95,11 +88,7 @@ func (h *Host) refreshModel() {
 	if models == nil || models.CurrentModelID == "" {
 		return
 	}
-	h.sessMu.Lock()
-	previous := h.model
-	h.model = models.CurrentModelID
-	h.sessMu.Unlock()
-	if previous != models.CurrentModelID {
+	if _, changed := h.sess.updateModel(models.CurrentModelID); changed {
 		h.emit(EventModelUpdate, session.ID(), map[string]any{"model": models.CurrentModelID})
 	}
 }

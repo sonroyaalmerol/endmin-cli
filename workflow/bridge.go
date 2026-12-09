@@ -158,7 +158,7 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 		return mwp.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
 	if result.Terminate {
-		b.host.setTerminate()
+		b.host.queue.setTerminate()
 		go b.host.cancelTurn()
 	}
 	return mwp.MCPResult{Text: result.Text, IsError: result.IsError}, nil

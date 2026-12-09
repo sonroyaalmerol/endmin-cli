@@ -18,12 +18,7 @@ type stageData struct {
 }
 
 func (h *Host) SessionID() string {
-	h.sessMu.Lock()
-	defer h.sessMu.Unlock()
-	if h.sess == nil {
-		return ""
-	}
-	return h.sess.ID()
+	return h.sess.id()
 }
 
 func (h *Host) Cwd() string {
@@ -31,17 +26,12 @@ func (h *Host) Cwd() string {
 }
 
 func (h *Host) IsIdle() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return !h.prompting
+	return h.queue.isIdle()
 }
 
 func (h *Host) WaitForIdle(ctx context.Context) error {
 	for {
-		h.mu.Lock()
-		prompting := h.prompting
-		idle := h.idle
-		h.mu.Unlock()
+		prompting, idle := h.queue.idleState()
 		if !prompting {
 			return nil
 		}
@@ -54,18 +44,11 @@ func (h *Host) WaitForIdle(ctx context.Context) error {
 }
 
 func (h *Host) CustomEntries(customType string) []json.RawMessage {
-	h.sessMu.Lock()
-	defer h.sessMu.Unlock()
-	return entrySet(h.entries).CustomEntries(customType)
+	return entrySet(h.sess.entriesCopy()).CustomEntries(customType)
 }
 
 func (h *Host) LastAssistantStop() string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.lastStop == "" {
-		return "stop"
-	}
-	return h.lastStop
+	return h.queue.lastStopValue()
 }
 
 func (h *Host) AppendEntry(customType string, data any) {
@@ -73,15 +56,11 @@ func (h *Host) AppendEntry(customType string, data any) {
 	if err != nil {
 		raw = []byte("null")
 	}
-	h.sessMu.Lock()
-	h.entries = append(h.entries, mwp.Entry{Type: customType, Data: raw})
-	h.sessMu.Unlock()
+	h.sess.appendEntry(mwp.Entry{Type: customType, Data: raw})
 }
 
 func (h *Host) SendUserMessage(text string, opts mwp.SendOpts) {
-	h.mu.Lock()
-	h.sent = append(h.sent, text)
-	h.mu.Unlock()
+	h.queue.recordSent(text)
 	h.enqueue(queueItem{text: text, steer: opts.DeliverAs == mwp.DeliverAsSteer})
 }
 
@@ -100,14 +79,14 @@ func (h *Host) NewSession(ctx context.Context, spec mwp.NewSessionSpec) (bool, e
 		McpServers:   []acp.McpServer{h.bridge.server()},
 		SystemPrompt: h.systemPrompt,
 		Mode:         modeForStage(stage, live),
-		Model:        h.desiredModel(),
-		Effort:       h.desiredEffort(),
+		Model:        h.sess.desiredModel(),
+		Effort:       h.sess.desiredEffort(),
 	}
 	session, err := h.rt.NewSession(ctx, options)
 	if err != nil {
 		return false, err
 	}
-	previous := h.swapSession(session)
+	previous := h.sess.swap(session)
 	h.refreshModel()
 	h.setEntries(entries)
 	if previous != nil {
@@ -140,15 +119,11 @@ func parseCommand(text string) (string, string, bool) {
 }
 
 func (h *Host) pending() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return len(h.queue)
+	return h.queue.pending()
 }
 
 func (h *Host) lastSent() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return slices.Clone(h.sent)
+	return h.queue.sentTexts()
 }
 
 func (h *Host) cancelTurn() {

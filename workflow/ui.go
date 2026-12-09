@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"context"
-	"fmt"
 	"time"
 )
 
@@ -68,11 +67,8 @@ func (h *Host) Editor(ctx context.Context, title, content string) {
 }
 
 func (h *Host) requestUI(ctx context.Context, kind string, build func(id string) uiRequest) (uiAnswer, bool) {
-	id := fmt.Sprintf("ui-%d", h.uiSeq.Add(1))
 	waiter := make(chan uiAnswer, 1)
-	h.uiMu.Lock()
-	h.uiWait[id] = waiter
-	h.uiMu.Unlock()
+	id := h.ui.add(waiter)
 	h.emit(EventUIRequest, h.SessionID(), build(id))
 	timer := time.NewTimer(h.opts.UITimeout)
 	defer timer.Stop()
@@ -90,7 +86,5 @@ func (h *Host) requestUI(ctx context.Context, kind string, build func(id string)
 }
 
 func (h *Host) forgetUI(id string) {
-	h.uiMu.Lock()
-	delete(h.uiWait, id)
-	h.uiMu.Unlock()
+	h.ui.forget(id)
 }

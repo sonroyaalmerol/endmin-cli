@@ -35,32 +35,22 @@ func toolSets(desc mwp.Description) ([]string, []string) {
 }
 
 func (h *Host) All() []string {
-	h.toolsMu.Lock()
-	defer h.toolsMu.Unlock()
-	return append([]string(nil), h.all...)
+	return h.tools.all()
 }
 
 func (h *Host) Active() []string {
-	h.toolsMu.Lock()
-	defer h.toolsMu.Unlock()
-	return append([]string(nil), h.activeTools...)
+	return h.tools.enabled()
 }
 
 func (h *Host) SetActive(names []string) {
-	h.toolsMu.Lock()
-	h.activeTools = append([]string(nil), names...)
-	h.toolsMu.Unlock()
+	h.tools.setEnabled(names)
 	h.emit(EventToolsUpdate, h.SessionID(), map[string]any{"tools": append([]string(nil), names...)})
 }
 
 func (h *Host) toolActive(name string) bool {
-	h.toolsMu.Lock()
-	defer h.toolsMu.Unlock()
-	return slices.Contains(h.activeTools, name)
+	return h.tools.isEnabled(name)
 }
 
 func (h *Host) toolKnown(name string) bool {
-	h.toolsMu.Lock()
-	defer h.toolsMu.Unlock()
-	return slices.Contains(h.all, name)
+	return h.tools.isKnown(name)
 }

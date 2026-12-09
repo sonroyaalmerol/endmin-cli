@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/agent"
@@ -61,45 +60,27 @@ func (h *Host) observe(event agent.Event) {
 	if h.opts.BypassToolGuard {
 		return
 	}
-	h.setViolation()
+	h.queue.setViolation()
 	h.blockNotice(event.SessionID, name, decision.Reason)
 	go h.cancelTurn()
 }
 
 func (h *Host) blockNotice(sessionID, tool, reason string) {
 	notice := fmt.Sprintf(governancePrefix, tool, reason)
-	h.mu.Lock()
-	h.guardHits++
-	over := h.guardHits > maxGuardNotices
-	if !over {
-		h.notice = notice
-	}
-	h.mu.Unlock()
-	if over {
+	if over := h.queue.guardBlocked(notice); over {
 		h.emitError(sessionID, fmt.Sprintf("workflow: tool guard stopped re-prompting after %d blocked calls", maxGuardNotices))
 	}
 }
 
 func (h *Host) reviewGuard(violation bool) {
-	h.mu.Lock()
-	if !violation {
-		h.guardHits = 0
-		h.notice = ""
-	}
-	h.mu.Unlock()
+	h.queue.reviewGuard(violation)
 }
 
 func (h *Host) enqueueNotice(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	h.mu.Lock()
-	notice := h.notice
-	h.notice = ""
-	if notice != "" {
-		h.governance = append(h.governance, notice)
-	}
-	h.mu.Unlock()
+	notice := h.queue.takeNotice()
 	if notice == "" {
 		return
 	}
@@ -107,18 +88,9 @@ func (h *Host) enqueueNotice(ctx context.Context) {
 }
 
 func (h *Host) hasPendingPrompt() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for _, item := range h.queue {
-		if item.command == "" {
-			return true
-		}
-	}
-	return false
+	return h.queue.hasPendingPrompt()
 }
 
 func (h *Host) governanceNotices() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return slices.Clone(h.governance)
+	return h.queue.notices()
 }

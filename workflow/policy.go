@@ -208,20 +208,11 @@ func writeKind(kind string) bool {
 }
 
 func (h *Host) strictStage() bool {
-	h.sessMu.Lock()
-	defer h.sessMu.Unlock()
-	return h.live && h.stage < mwp.StageExecute
+	return h.sess.strict()
 }
 
 func (h *Host) stageForbids(kind string) bool {
-	h.sessMu.Lock()
-	live := h.live
-	stage := h.stage
-	h.sessMu.Unlock()
-	if !live || stage >= mwp.StageExecute {
-		return false
-	}
-	return writeKind(kind)
+	return h.sess.forbids(kind)
 }
 
 func (h *Host) pathAllowed(path string) bool {
