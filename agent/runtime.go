@@ -166,6 +166,18 @@ func (r *Runtime) Info() acp.InitializeResult {
 	return r.proc.Agent.Info()
 }
 
+func (r *Runtime) SetPolicy(policy PermissionPolicy) {
+	r.mu.Lock()
+	r.policy = policy
+	r.mu.Unlock()
+}
+
+func (r *Runtime) currentPolicy() PermissionPolicy {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.policy
+}
+
 func (r *Runtime) Subscribe() *Subscription {
 	return r.bus.Subscribe()
 }
@@ -273,8 +285,8 @@ func (r *Runtime) approve(ctx context.Context, req PermissionRequest) (acp.Permi
 	}
 	requestID := fmt.Sprintf("perm-%d", r.seq.Add(1))
 	decision := Decision{Verdict: VerdictDefer}
-	if r.policy != nil {
-		resolved, err := r.policy.Decide(ctx, req)
+	if policy := r.currentPolicy(); policy != nil {
+		resolved, err := policy.Decide(ctx, req)
 		if err != nil {
 			return acp.Cancelled(), err
 		}
