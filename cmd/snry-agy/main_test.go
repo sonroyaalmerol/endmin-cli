@@ -1,0 +1,118 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func buildBinary(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "snry-agy")
+	cmd := exec.Command("go", "build", "-o", bin, ".")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v: %s", err, out)
+	}
+	return bin
+}
+
+func TestBinary(t *testing.T) {
+	bin := buildBinary(t)
+	t.Run("version", func(t *testing.T) {
+		out, err := exec.Command(bin, "version").CombinedOutput()
+		if err != nil {
+			t.Fatalf("version: %v: %s", err, out)
+		}
+		if !strings.HasPrefix(strings.TrimSpace(string(out)), "snry-agy ") {
+			t.Fatalf("version output = %q", out)
+		}
+	})
+	t.Run("mcp-bridge", func(t *testing.T) {
+		socket := filepath.Join(t.TempDir(), "bridge.sock")
+		listener, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		const token = "test-token"
+		serverErr := make(chan error, 1)
+		go func() {
+			conn, err := listener.Accept()
+			if err != nil {
+				serverErr <- err
+				return
+			}
+			defer conn.Close()
+			if err := conn.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+				serverErr <- err
+				return
+			}
+			reader := bufio.NewReader(conn)
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				serverErr <- fmt.Errorf("read token: %w", err)
+				return
+			}
+			if strings.TrimSpace(line) != token {
+				serverErr <- fmt.Errorf("token = %q", strings.TrimSpace(line))
+				return
+			}
+			payload, err := reader.ReadString('\n')
+			if err != nil {
+				serverErr <- fmt.Errorf("read payload: %w", err)
+				return
+			}
+			if _, err := fmt.Fprintf(conn, "echo: %s", payload); err != nil {
+				serverErr <- err
+				return
+			}
+			serverErr <- nil
+		}()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, bin, "mcp-bridge", "--socket", socket)
+		cmd.Env = append(os.Environ(), "SNRY_AGY_BRIDGE_TOKEN="+token)
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(stdin, "hello\n"); err != nil {
+			t.Fatal(err)
+		}
+		if err := stdin.Close(); err != nil {
+			t.Fatal(err)
+		}
+		output, err := bufio.NewReader(stdout).ReadString('\n')
+		if err != nil {
+			t.Fatalf("read stdout: %v: %s", err, stderr.String())
+		}
+		if output != "echo: hello\n" {
+			t.Fatalf("output = %q", output)
+		}
+		if err := cmd.Wait(); err != nil {
+			t.Fatalf("wait: %v: %s", err, stderr.String())
+		}
+		if err := <-serverErr; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
