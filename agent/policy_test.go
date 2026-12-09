@@ -78,7 +78,7 @@ func TestPolicyAllowSelectsFirstAllowOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	outcomes := fake.Outcomes()
-	if len(outcomes) != 1 || outcomes[0].Outcome != "selected" || outcomes[0].OptionID != "allow-once" {
+	if len(outcomes) != 1 || outcomes[0].Outcome != acp.PermissionSelected || outcomes[0].OptionID != "allow-once" {
 		t.Fatalf("outcomes = %+v", outcomes)
 	}
 	event := waitEvent(t, sub, agent.EventPermissionResolved, time.Second)

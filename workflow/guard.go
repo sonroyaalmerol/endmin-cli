@@ -32,13 +32,7 @@ func (h *Host) observe(event agent.Event) {
 	}
 	var call acp.ToolCallUpdate
 	switch event.Type {
-	case agent.EventToolCall:
-		value, ok := event.Data.(acp.ToolCall)
-		if !ok {
-			return
-		}
-		call = acp.ToolCallUpdate(value)
-	case agent.EventToolCallUpdate:
+	case agent.EventToolCall, agent.EventToolCallUpdate:
 		value, ok := event.Data.(acp.ToolCallUpdate)
 		if !ok {
 			return

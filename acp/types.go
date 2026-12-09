@@ -240,18 +240,6 @@ type ToolCallContent struct {
 	NewText string        `json:"newText,omitempty"`
 }
 
-type ToolCall struct {
-	ToolCallID string             `json:"toolCallId"`
-	Title      string             `json:"title,omitempty"`
-	Name       string             `json:"name,omitempty"`
-	Kind       string             `json:"kind,omitempty"`
-	Status     string             `json:"status,omitempty"`
-	Content    []ToolCallContent  `json:"content,omitempty"`
-	Locations  []ToolCallLocation `json:"locations,omitempty"`
-	RawInput   json.RawMessage    `json:"rawInput,omitempty"`
-	RawOutput  json.RawMessage    `json:"rawOutput,omitempty"`
-}
-
 type ToolCallUpdate struct {
 	ToolCallID string             `json:"toolCallId"`
 	Title      string             `json:"title,omitempty"`
@@ -263,6 +251,8 @@ type ToolCallUpdate struct {
 	RawInput   json.RawMessage    `json:"rawInput,omitempty"`
 	RawOutput  json.RawMessage    `json:"rawOutput,omitempty"`
 }
+
+type ToolCall = ToolCallUpdate
 
 const (
 	ToolKindRead       = "read"
@@ -439,6 +429,31 @@ const (
 	PermissionRejectAlways = "reject_always"
 )
 
+const (
+	PermissionSelected  = "selected"
+	PermissionCancelled = "cancelled"
+)
+
+func IsAllowKind(kind string) bool {
+	return kind == PermissionAllowOnce || kind == PermissionAllowAlways
+}
+
+func IsRejectKind(kind string) bool {
+	return kind == PermissionRejectOnce || kind == PermissionRejectAlways
+}
+
+func FindOption(options []PermissionOption, id string) (PermissionOption, bool) {
+	if id == "" {
+		return PermissionOption{}, false
+	}
+	for _, option := range options {
+		if option.OptionID == id {
+			return option, true
+		}
+	}
+	return PermissionOption{}, false
+}
+
 type PermissionRequest struct {
 	SessionID string             `json:"sessionId"`
 	ToolCall  ToolCallUpdate     `json:"toolCall"`
@@ -451,11 +466,11 @@ type PermissionOutcome struct {
 }
 
 func Selected(optionID string) PermissionOutcome {
-	return PermissionOutcome{Outcome: "selected", OptionID: optionID}
+	return PermissionOutcome{Outcome: PermissionSelected, OptionID: optionID}
 }
 
 func Cancelled() PermissionOutcome {
-	return PermissionOutcome{Outcome: "cancelled"}
+	return PermissionOutcome{Outcome: PermissionCancelled}
 }
 
 type PermissionResponse struct {
@@ -464,7 +479,7 @@ type PermissionResponse struct {
 
 func (p PermissionRequest) RejectOption() (PermissionOption, bool) {
 	for _, option := range p.Options {
-		if option.Kind == PermissionRejectOnce || option.Kind == PermissionRejectAlways {
+		if IsRejectKind(option.Kind) {
 			return option, true
 		}
 	}
@@ -472,12 +487,7 @@ func (p PermissionRequest) RejectOption() (PermissionOption, bool) {
 }
 
 func (p PermissionRequest) Option(id string) (PermissionOption, bool) {
-	for _, option := range p.Options {
-		if option.OptionID == id {
-			return option, true
-		}
-	}
-	return PermissionOption{}, false
+	return FindOption(p.Options, id)
 }
 
 type ReadTextFileParams struct {

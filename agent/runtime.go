@@ -370,7 +370,7 @@ func (r *Runtime) RespondPermission(requestID, optionID string) error {
 		return fmt.Errorf("%w: permission request %s", ErrNotFound, requestID)
 	}
 	if optionID != "" {
-		if _, ok := findOption(pending.options, optionID); !ok {
+		if _, ok := acp.FindOption(pending.options, optionID); !ok {
 			r.mu.Unlock()
 			return fmt.Errorf("%w: %s", ErrInvalidOption, optionID)
 		}
@@ -414,7 +414,7 @@ func (r *Runtime) resolve(pending *pendingPermission, outcome acp.PermissionOutc
 		OptionID:  outcome.OptionID,
 		Cancelled: outcome.OptionID == "",
 	}
-	if option, ok := findOption(pending.options, outcome.OptionID); ok {
+	if option, ok := acp.FindOption(pending.options, outcome.OptionID); ok {
 		data.Kind = option.Kind
 	}
 	r.emit(Event{Type: EventPermissionResolved, SessionID: pending.sessionID, Data: data})
@@ -422,16 +422,4 @@ func (r *Runtime) resolve(pending *pendingPermission, outcome acp.PermissionOutc
 	case pending.ch <- outcome:
 	default:
 	}
-}
-
-func findOption(options []acp.PermissionOption, optionID string) (acp.PermissionOption, bool) {
-	if optionID == "" {
-		return acp.PermissionOption{}, false
-	}
-	for _, option := range options {
-		if option.OptionID == optionID {
-			return option, true
-		}
-	}
-	return acp.PermissionOption{}, false
 }

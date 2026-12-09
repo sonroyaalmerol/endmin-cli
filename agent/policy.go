@@ -81,10 +81,10 @@ func selectOption(req PermissionRequest, decision Decision) (acp.PermissionOptio
 		if !ok {
 			return acp.PermissionOption{}, fmt.Errorf("%w: %s", ErrInvalidOption, decision.OptionID)
 		}
-		if decision.Verdict == VerdictAllow && !allowKind(option.Kind) {
+		if decision.Verdict == VerdictAllow && !acp.IsAllowKind(option.Kind) {
 			return acp.PermissionOption{}, fmt.Errorf("%w: %s is not an allow option", ErrInvalidOption, decision.OptionID)
 		}
-		if decision.Verdict == VerdictReject && !rejectKind(option.Kind) {
+		if decision.Verdict == VerdictReject && !acp.IsRejectKind(option.Kind) {
 			return acp.PermissionOption{}, fmt.Errorf("%w: %s is not a reject option", ErrInvalidOption, decision.OptionID)
 		}
 		return option, nil
@@ -101,12 +101,4 @@ func selectOption(req PermissionRequest, decision Decision) (acp.PermissionOptio
 		return option, nil
 	}
 	return acp.PermissionOption{}, fmt.Errorf("%w: no reject option offered", ErrNoOption)
-}
-
-func allowKind(kind string) bool {
-	return kind == acp.PermissionAllowOnce || kind == acp.PermissionAllowAlways
-}
-
-func rejectKind(kind string) bool {
-	return kind == acp.PermissionRejectOnce || kind == acp.PermissionRejectAlways
 }

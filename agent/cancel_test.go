@@ -42,7 +42,7 @@ func TestCancelResolvesPendingPermission(t *testing.T) {
 		t.Fatalf("stop reason = %q", out.stop)
 	}
 	outcomes := fake.Outcomes()
-	if len(outcomes) != 1 || outcomes[0].Outcome != "cancelled" {
+	if len(outcomes) != 1 || outcomes[0].Outcome != acp.PermissionCancelled {
 		t.Fatalf("outcomes = %+v", outcomes)
 	}
 	waitState(t, session, agent.StateIdle)

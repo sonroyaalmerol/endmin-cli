@@ -137,7 +137,7 @@ func TestPermissionRequestAnswered(t *testing.T) {
 		t.Fatalf("permission count = %d", fake.PermissionCount())
 	}
 	outcomes := fake.Outcomes()
-	if len(outcomes) != 1 || outcomes[0].Outcome != "selected" || outcomes[0].OptionID != "allow-once" {
+	if len(outcomes) != 1 || outcomes[0].Outcome != acp.PermissionSelected || outcomes[0].OptionID != "allow-once" {
 		t.Fatalf("outcomes = %+v", outcomes)
 	}
 }

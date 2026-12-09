@@ -323,7 +323,7 @@ func TestPermissionRoundTrip(t *testing.T) {
 	waitFor(t, 5*time.Second, func() bool { return len(fake.Outcomes()) > 0 }, "the permission outcome")
 	waitFor(t, 5*time.Second, func() bool {
 		for _, outcome := range fake.Outcomes() {
-			if outcome.Outcome == "selected" && outcome.OptionID == "allow-once" {
+			if outcome.Outcome == acp.PermissionSelected && outcome.OptionID == "allow-once" {
 				return true
 			}
 		}

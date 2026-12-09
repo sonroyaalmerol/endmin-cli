@@ -56,11 +56,11 @@ func (r *Runtime) writeTextFile(ctx context.Context, req acp.WriteTextFileParams
 	if err != nil {
 		return err
 	}
-	if outcome.Outcome != "selected" {
+	if outcome.Outcome != acp.PermissionSelected {
 		return fmt.Errorf("%w: %s", ErrPermissionDenied, path)
 	}
-	option, ok := findOption(session.writeOptions(), outcome.OptionID)
-	if !ok || !allowKind(option.Kind) {
+	option, ok := acp.FindOption(session.writeOptions(), outcome.OptionID)
+	if !ok || !acp.IsAllowKind(option.Kind) {
 		return fmt.Errorf("%w: %s", ErrPermissionDenied, path)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
