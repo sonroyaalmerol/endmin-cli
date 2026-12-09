@@ -160,21 +160,17 @@ func (p *Process) close(ctx context.Context) error {
 	exited, waitErr := p.waitExit(ctx, closeStdinWait)
 	if !exited {
 		if waitErr != nil {
-			err = errors.Join(err, p.signal(syscall.SIGKILL), waitErr)
-			p.waitKill(ctx)
+			err = errors.Join(err, p.signal(syscall.SIGKILL), waitErr, p.waitKill(ctx))
 		} else {
 			err = errors.Join(err, p.signal(syscall.SIGTERM))
 			exited, waitErr = p.waitExit(ctx, termWait)
 			if !exited {
-				err = errors.Join(err, p.signal(syscall.SIGKILL), waitErr)
-				p.waitKill(ctx)
+				err = errors.Join(err, p.signal(syscall.SIGKILL), waitErr, p.waitKill(ctx))
 			}
 		}
 	}
 	err = errors.Join(err, errs.IgnoreClosed(p.Conn.Close()))
-	if waitErr := p.Conn.Wait(ctx); !errors.Is(waitErr, ctx.Err()) {
-		err = errors.Join(err, waitErr)
-	}
+	err = errors.Join(err, p.Conn.Wait(ctx))
 	return err
 }
 
@@ -191,10 +187,12 @@ func (p *Process) waitExit(ctx context.Context, d time.Duration) (bool, error) {
 	}
 }
 
-func (p *Process) waitKill(ctx context.Context) {
+func (p *Process) waitKill(ctx context.Context) error {
 	select {
 	case <-p.waitCh:
+		return nil
 	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
