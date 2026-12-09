@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 )
@@ -51,7 +52,7 @@ type Chain struct {
 }
 
 func NewChain(policies ...PermissionPolicy) *Chain {
-	return &Chain{policies: append([]PermissionPolicy(nil), policies...)}
+	return &Chain{policies: slices.Clone(policies)}
 }
 
 func (c *Chain) Decide(ctx context.Context, req PermissionRequest) (Decision, error) {

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/mwp"
 )
@@ -53,7 +54,7 @@ func (e entrySet) CustomEntries(customType string) []json.RawMessage {
 	var out []json.RawMessage
 	for _, entry := range e {
 		if entry.Type == customType {
-			out = append(out, entry.Data)
+			out = append(out, slices.Clone(entry.Data))
 		}
 	}
 	return out

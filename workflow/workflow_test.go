@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -40,7 +41,7 @@ func TestCommandInterception(t *testing.T) {
 		t.Fatal("the previous ACP session was not closed")
 	}
 	modes := modeIDs(f.fake.ModeCalls())
-	if !containsString(modes, ModePlan) {
+	if !slices.Contains(modes, ModePlan) {
 		t.Fatalf("modes = %v, want plan for the research stage", modes)
 	}
 	if f.errs.First() != nil {
@@ -121,7 +122,7 @@ func TestFullRunStageOrder(t *testing.T) {
 	}
 	sent := host.lastSent()
 	for _, prompt := range acptest.PromptTexts(f.fake.Prompts()) {
-		if !containsString(sent, prompt) {
+		if !slices.Contains(sent, prompt) {
 			t.Fatalf("prompt %q was not produced by the engine", prompt)
 		}
 	}
@@ -255,13 +256,4 @@ func TestBridgeRejectsInactiveToolAndBadToken(t *testing.T) {
 	if _, err := reader.ReadString('\n'); err == nil {
 		t.Fatal("the bridge answered a connection with a bad token")
 	}
-}
-
-func containsString(list []string, value string) bool {
-	for _, item := range list {
-		if item == value {
-			return true
-		}
-	}
-	return false
 }

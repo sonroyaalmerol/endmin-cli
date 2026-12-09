@@ -3,16 +3,13 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/agent"
 	"github.com/sonroyaalmerol/snry-ai-logic/mwp"
 )
-
-type errorData struct {
-	Message string `json:"message"`
-}
 
 type stageData struct {
 	Stage int    `json:"stage"`
@@ -59,13 +56,7 @@ func (h *Host) WaitForIdle(ctx context.Context) error {
 func (h *Host) CustomEntries(customType string) []json.RawMessage {
 	h.sessMu.Lock()
 	defer h.sessMu.Unlock()
-	var out []json.RawMessage
-	for _, entry := range h.entries {
-		if entry.Type == customType {
-			out = append(out, append(json.RawMessage(nil), entry.Data...))
-		}
-	}
-	return out
+	return entrySet(h.entries).CustomEntries(customType)
 }
 
 func (h *Host) LastAssistantStop() string {
@@ -101,11 +92,11 @@ func (h *Host) NewSession(ctx context.Context, spec mwp.NewSessionSpec) (bool, e
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	entries := append([]mwp.Entry(nil), spec.Entries...)
+	entries := slices.Clone(spec.Entries)
 	stage, live := stageOf(entries)
 	options := agent.SessionOptions{
 		Cwd:          h.opts.Cwd,
-		AddDirs:      append([]string(nil), h.addDirs...),
+		AddDirs:      slices.Clone(h.addDirs),
 		McpServers:   []acp.McpServer{h.bridge.server()},
 		SystemPrompt: h.systemPrompt,
 		Mode:         modeForStage(stage, live),
@@ -157,11 +148,11 @@ func (h *Host) pending() int {
 func (h *Host) lastSent() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]string(nil), h.sent...)
+	return slices.Clone(h.sent)
 }
 
 func (h *Host) cancelTurn() {
 	if err := h.cancelActive(); err != nil {
-		h.emit(EventError, h.SessionID(), errorData{Message: err.Error()})
+		h.emitError(h.SessionID(), err.Error())
 	}
 }

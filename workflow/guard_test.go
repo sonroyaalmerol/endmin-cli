@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -186,7 +187,7 @@ func TestGuardRecovery(t *testing.T) {
 	}
 	sent := host.lastSent()
 	for _, prompt := range prompts {
-		if containsString(sent, prompt) || containsString(notices, prompt) {
+		if slices.Contains(sent, prompt) || slices.Contains(notices, prompt) {
 			continue
 		}
 		t.Fatalf("prompt %q was neither engine-originated nor a governance notice", prompt)

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -115,7 +116,7 @@ func (b *bridgeHandler) Tools() []mwp.MCPTool {
 	exposed := mwp.ExposedToolNames()
 	tools := make([]mwp.MCPTool, 0, len(desc.Tools))
 	for _, spec := range desc.Tools {
-		if !contains(exposed, spec.Name) || !b.host.toolActive(spec.Name) {
+		if !slices.Contains(exposed, spec.Name) || !b.host.toolActive(spec.Name) {
 			continue
 		}
 		tools = append(tools, mwp.MCPTool{Name: spec.Name, Description: spec.Description, InputSchema: spec.Parameters})
@@ -124,7 +125,7 @@ func (b *bridgeHandler) Tools() []mwp.MCPTool {
 }
 
 func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (mwp.MCPResult, error) {
-	if !contains(mwp.ExposedToolNames(), name) {
+	if !slices.Contains(mwp.ExposedToolNames(), name) {
 		return mwp.MCPResult{}, fmt.Errorf("%w: %s", ErrUnknownTool, name)
 	}
 	if !b.host.toolActive(name) {
@@ -195,13 +196,4 @@ func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, s
 		<-done
 		return ctx.Err()
 	}
-}
-
-func contains(list []string, value string) bool {
-	for _, item := range list {
-		if item == value {
-			return true
-		}
-	}
-	return false
 }

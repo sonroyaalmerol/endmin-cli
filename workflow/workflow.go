@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -310,6 +311,10 @@ func (h *Host) emit(kind EventType, sessionID string, data any) {
 	h.opts.Events(Event{Type: kind, SessionID: sessionID, Time: h.now(), Data: data})
 }
 
+func (h *Host) emitError(sessionID, message string) {
+	h.emit(EventError, sessionID, agent.ErrorData{Message: message})
+}
+
 func (h *Host) describe() mwp.Description {
 	return h.engine.Describe()
 }
@@ -484,7 +489,7 @@ func (h *Host) drive(ctx context.Context) {
 		}
 		if err := h.run(ctx, item); err != nil {
 			h.log.Debug("workflow: driver", "error", err)
-			h.emit(EventError, h.SessionID(), map[string]any{"message": err.Error()})
+			h.emitError(h.SessionID(), err.Error())
 		}
 		if ctx.Err() != nil {
 			return
@@ -620,7 +625,7 @@ func mapStop(stop acp.StopReason, err error, message string, terminate, violatio
 func (h *Host) setEntries(entries []mwp.Entry) (int, bool) {
 	stage, live := stageOf(entries)
 	h.sessMu.Lock()
-	h.entries = append([]mwp.Entry(nil), entries...)
+	h.entries = slices.Clone(entries)
 	h.stage = stage
 	h.live = live
 	h.mode = modeForStage(stage, live)
@@ -666,7 +671,7 @@ func (h *Host) desiredEffort() string {
 }
 
 func (h *Host) paths() (string, []string) {
-	return h.opts.Cwd, append([]string(nil), h.addDirs...)
+	return h.opts.Cwd, slices.Clone(h.addDirs)
 }
 
 func (h *Host) markPermission(callID string) {

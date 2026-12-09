@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/agent"
@@ -75,7 +76,7 @@ func (h *Host) blockNotice(sessionID, tool, reason string) {
 	}
 	h.mu.Unlock()
 	if over {
-		h.emit(EventError, sessionID, errorData{Message: fmt.Sprintf("workflow: tool guard stopped re-prompting after %d blocked calls", maxGuardNotices)})
+		h.emitError(sessionID, fmt.Sprintf("workflow: tool guard stopped re-prompting after %d blocked calls", maxGuardNotices))
 	}
 }
 
@@ -119,5 +120,5 @@ func (h *Host) hasPendingPrompt() bool {
 func (h *Host) governanceNotices() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]string(nil), h.governance...)
+	return slices.Clone(h.governance)
 }

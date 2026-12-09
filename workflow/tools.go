@@ -9,8 +9,8 @@ import (
 var nativeTools = []string{"read", "edit", "write", "bash", "ls", "grep", "find"}
 
 func toolSets(desc mwp.Description) ([]string, []string) {
-	all := append([]string(nil), nativeTools...)
-	active := append([]string(nil), nativeTools...)
+	all := slices.Clone(nativeTools)
+	active := slices.Clone(nativeTools)
 	for _, spec := range desc.Tools {
 		if !slices.Contains(all, spec.Name) {
 			all = append(all, spec.Name)
