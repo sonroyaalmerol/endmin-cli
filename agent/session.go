@@ -322,6 +322,7 @@ func (s *Session) Cancel(ctx context.Context) error {
 	case <-timer.C:
 		_ = s.rt.proc.Agent.Cancel(s.id)
 		_ = s.rt.proc.Kill()
+		s.fail(ErrCancelTimeout)
 		return ErrCancelTimeout
 	case <-ctx.Done():
 		return ctx.Err()
