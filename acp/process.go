@@ -97,7 +97,9 @@ func Spawn(ctx context.Context, cfg Config) (*Process, error) {
 	}
 	cfg.Path = path
 	stderr := NewRingBuffer(stderrLimit)
-	if cfg.Stderr == nil {
+	if cfg.Stderr != nil {
+		cfg.Stderr = io.MultiWriter(stderr, cfg.Stderr)
+	} else {
 		cfg.Stderr = stderr
 	}
 	starter := cfg.Starter
@@ -167,6 +169,13 @@ func (p *Process) signal(sig os.Signal) {
 	}
 }
 
+func (p *Process) Kill() error {
+	if p.command == nil {
+		return nil
+	}
+	return p.command.Kill()
+}
+
 func (p *Process) ExitErr() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -184,18 +193,35 @@ func ExecStarter(ctx context.Context, cfg Config, args []string) (io.ReadCloser,
 	if cfg.Stderr != nil {
 		cmd.Stderr = cfg.Stderr
 	}
-	stdout, err := cmd.StdoutPipe()
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return cmd.Process.Signal(syscall.SIGTERM)
+	}
+	cmd.WaitDelay = termWait
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	stdin, err := cmd.StdinPipe()
+	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
+		stdoutR.Close()
+		stdoutW.Close()
 		return nil, nil, nil, err
 	}
+	cmd.Stdout = stdoutW
+	cmd.Stdin = stdinR
 	if err := cmd.Start(); err != nil {
+		stdoutR.Close()
+		stdoutW.Close()
+		stdinR.Close()
+		stdinW.Close()
 		return nil, nil, nil, err
 	}
-	return stdout, stdin, execCommand{cmd: cmd}, nil
+	stdoutW.Close()
+	stdinR.Close()
+	return stdoutR, stdinW, execCommand{cmd: cmd}, nil
 }
 
 type execCommand struct {
