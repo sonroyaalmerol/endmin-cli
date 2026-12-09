@@ -34,6 +34,70 @@ Workflow stage contracts and run artifacts keep the layout from `snry-ai-logic`:
 
 The tool guard only acts on executing calls (`in_progress`/`completed`) that never passed through a permission request. Calls that target the `mwp` bridge are left to the bridge handler. After a guarded cancel the driver queues a governance notice at the front so the stage continues, and stops re-prompting after three consecutive notices.
 
+## RPC mode
+
+`snry-agy` with no subcommand serves JSONL on stdio: one complete JSON object per `\n`-terminated line. stdout carries only protocol records; logs go to stderr. Every command accepts an optional `id` that the response repeats, and each command runs concurrently except `shutdown`.
+
+Commands:
+
+| Command | Fields | Data |
+|---|---|---|
+| `start_run` | `text` or `message`, `cwd?`, `addDirs?`, `model?`, `effort?` | `{runId}` |
+| `abort` | `runId` | `{runId}` |
+| `steer` | `runId`, `message` | `{runId}` |
+| `follow_up` | `runId`, `message` | `{runId}` |
+| `permission_response` | `runId`, `requestId`, `optionId?` | `{runId}` |
+| `ui_response` | `runId`, `id` or `requestId`, `value?`, `ok?` | `{runId}` |
+| `get_state` | `runId?` | one state, or `{runs}` for all |
+| `get_runs` | – | `{runs}` |
+| `set_model` | `runId`, `model` | `{runId}` |
+| `set_effort` | `runId`, `effort` | `{runId}` |
+| `get_models` | – | `{models}` |
+| `close_run` | `runId` | `{runId}` |
+| `shutdown` | – | `{status}` |
+
+`prompt` is rejected with `success:false`: there is no raw-prompt path. Malformed JSON yields a `parse` error response without an id and the server keeps serving. EOF on stdin closes all runs and exits.
+
+Responses:
+
+```json
+{"id":"1","type":"response","command":"start_run","success":true,"data":{"runId":"…"}}
+{"type":"response","command":"parse","success":false,"error":"Failed to parse command: …"}
+```
+
+Events are the `core.Event` shape, with `runId` on every record:
+
+```json
+{"type":"turn_start","runId":"…","time":"…","data":{…}}
+```
+
+Agent event types: `turn_start`, `turn_end`, `message_chunk`, `thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `mode_update`, `usage`, `permission_request`, `permission_resolved`, `error`, `session_update`. Workflow event types add `stage_update`, `session_start`, `model_update`, `effort_update`, `tools_update`, `policy_violation`, `ui_notify`, `ui_status`, `ui_widget`, `ui_request` and `bridge_reject`.
+
+`cmd/snry-agy mcp-bridge --socket <path>` is the bridge helper the workflow host advertises to `agy`; the token comes from `SNRY_AGY_BRIDGE_TOKEN`. `cmd/snry-agy version` prints the build version.
+
+## Governance
+
+- Prompts originate only from the MWP engine. Frontends can start runs, steer, follow up, abort and answer permissions, but cannot inject prompt text.
+- `steer` and `follow_up` route through the engine's operator-input API. Because `agy acp` has no mid-turn steer, steering is queued at the front and delivered when the current turn settles; follow-ups are queued at the back.
+- `abort` sends ACP `session/cancel`, resolves pending permissions as cancelled and waits for `stopReason:"cancelled"` (then kills the process if the cancel grace expires).
+- Permission chain order: `StagePolicy` → extension policies → `WithPolicy` → frontend `RespondPermission`. A frontend that does not answer within the permission timeout is treated as a reject; cancellation always wins.
+- `StagePolicy` rejects writes, deletes, moves and command execution outside Execute, rejects tools inactive in the stage, rejects paths outside the working directory plus additional directories, and applies the engine's own tool gate first.
+- The tool guard cancels turns whose executing tool calls bypassed a permission request, queues one governance notice, and stops re-prompting after three consecutive violations.
+
+## End-to-end test
+
+The real-`agy` test is opt-in and skipped by default:
+
+```
+SNRY_AGY_E2E=1 go test ./e2e -run TestAgyResearchTurn -v
+```
+
+It builds `cmd/snry-agy`, creates a temporary git repository, starts a run and waits up to five minutes for the first Research `turn_end`. It consumes real `agy` quota, so do not run it in CI without a dedicated account.
+
+## Known risk
+
+Gate G2 is still open: no live `session/request_permission` was observed because the test account had no model quota. The permission request and response shapes, and the permission option kinds, follow the public ACP v1 schema and are exercised against the scripted fake agent in tests. The first live run with quota should re-check the wire shape (`docs/ref/agy-acp.md`, `/tmp/acpprobe`) and adjust `acp/types.go` and the fake if agy differs.
+
 ## Library API
 
 `core.New` owns configuration. `StartRun` spawns one long-lived `agy acp` process per run, builds the workflow host and merges agent and workflow events into one `Event` stream, ordered per source. `Run` exposes `Events`/`Subscribe`, `Steer`, `FollowUp`, `Abort`, `RespondPermission`, `RespondUI`, `SetModel`, `SetEffort`, `State` and `Close`. `Core` exposes `Run`, `Runs`, `Models` and `Close`. There is no method that sends a raw prompt.
