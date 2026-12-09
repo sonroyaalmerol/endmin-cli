@@ -568,7 +568,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	}
 	h.engine.OnAgentEnd(ctx, mwp.AgentEndEvent{LastAssistant: mwp.AssistantMessage{StopReason: reason, ErrorMessage: message}})
 	h.enqueueNotice(ctx)
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && !h.hasPendingPrompt() {
 		h.engine.OnAgentSettled(ctx, mwp.SettledEvent{Aborted: aborted})
 	}
 	return nil

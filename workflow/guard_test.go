@@ -206,3 +206,16 @@ func TestAbortWithoutPromptKeepsFlagClear(t *testing.T) {
 		t.Fatal("abort without an active prompt set the aborted flag")
 	}
 }
+
+func TestHasPendingPromptSkipsCommands(t *testing.T) {
+	f := newFixture(t, nil)
+	host := f.host
+	host.enqueue(queueItem{command: mwp.CmdMWPNext})
+	if host.hasPendingPrompt() {
+		t.Fatal("a queued command counts as a pending prompt")
+	}
+	host.enqueue(queueItem{text: "operator note"})
+	if !host.hasPendingPrompt() {
+		t.Fatal("a queued text prompt was not detected")
+	}
+}
