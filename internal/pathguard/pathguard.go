@@ -13,7 +13,10 @@ func ResolveExisting(path string) (string, error) {
 }
 
 func ResolveLenient(path string) string {
-	resolved, _ := resolve(path, true)
+	resolved, err := resolve(path, true)
+	if err != nil {
+		return path
+	}
 	return resolved
 }
 
