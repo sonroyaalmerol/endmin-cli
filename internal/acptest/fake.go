@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"time"
 
@@ -36,6 +37,7 @@ type Fake struct {
 	outcomes     []acp.PermissionOutcome
 	permissions  int
 	active       int
+	rejectConfig []string
 	cancels      int
 	sessionSeq   int
 	cancel       chan struct{}
@@ -65,6 +67,12 @@ func (f *Fake) Call(ctx context.Context, method string, params, result any) erro
 func (f *Fake) SetScript(s Script) {
 	f.mu.Lock()
 	f.script = s
+	f.mu.Unlock()
+}
+
+func (f *Fake) SetRejectConfigs(ids ...string) {
+	f.mu.Lock()
+	f.rejectConfig = append([]string(nil), ids...)
 	f.mu.Unlock()
 }
 
@@ -236,7 +244,16 @@ func (f *Fake) handleRequest(ctx context.Context, method string, params json.Raw
 		}
 		f.mu.Lock()
 		f.configCalls = append(f.configCalls, p)
+		rejected := false
+		for _, id := range f.rejectConfig {
+			if id == p.ConfigID {
+				rejected = true
+			}
+		}
 		f.mu.Unlock()
+		if rejected {
+			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: "unknown config option: " + p.ConfigID}
+		}
 		return acp.SetConfigOptionResult{ConfigOptions: []acp.ConfigOption{{ID: p.ConfigID, CurrentValue: p.Value}}}, nil
 	case acp.MethodSessionClose:
 		var p acp.CloseSessionParams
@@ -351,4 +368,69 @@ func nonNegative(d time.Duration) time.Duration {
 		return d
 	}
 	return time.Millisecond
+}
+
+type Host struct {
+	mu   sync.Mutex
+	fake *Fake
+}
+
+func NewHost() *Host {
+	return &Host{}
+}
+
+func (h *Host) Fake() *Fake {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.fake
+}
+
+func (h *Host) Starter() acp.Starter {
+	return func(_ context.Context, _ acp.Config, _ []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
+		clientToAgentR, clientToAgentW := io.Pipe()
+		agentToClientR, agentToClientW := io.Pipe()
+		conn := acp.NewConn(clientToAgentR, agentToClientW)
+		fake := New(conn)
+		h.mu.Lock()
+		h.fake = fake
+		h.mu.Unlock()
+		command := newHostCommand(func() { agentToClientW.Close() })
+		go func() {
+			<-conn.Done()
+			command.stop()
+		}()
+		return agentToClientR, clientToAgentW, command, nil
+	}
+}
+
+type hostCommand struct {
+	once   sync.Once
+	done   chan struct{}
+	onExit func()
+}
+
+func newHostCommand(onExit func()) *hostCommand {
+	return &hostCommand{done: make(chan struct{}), onExit: onExit}
+}
+
+func (c *hostCommand) Wait() error {
+	<-c.done
+	return nil
+}
+
+func (c *hostCommand) Kill() error {
+	c.stop()
+	return nil
+}
+
+func (c *hostCommand) Signal(os.Signal) error {
+	c.stop()
+	return nil
+}
+
+func (c *hostCommand) stop() {
+	c.once.Do(func() {
+		c.onExit()
+		close(c.done)
+	})
 }

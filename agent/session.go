@@ -1,0 +1,553 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sonroyaalmerol/snry-agy/acp"
+)
+
+type State int
+
+const (
+	StateIdle State = iota + 1
+	StateRunning
+	StateCancelling
+	StateClosed
+	StateFailed
+)
+
+func (s State) String() string {
+	switch s {
+	case StateIdle:
+		return "idle"
+	case StateRunning:
+		return "running"
+	case StateCancelling:
+		return "cancelling"
+	case StateClosed:
+		return "closed"
+	case StateFailed:
+		return "failed"
+	default:
+		return "unknown"
+	}
+}
+
+type SessionOptions struct {
+	Cwd          string
+	AddDirs      []string
+	McpServers   []acp.McpServer
+	SystemPrompt string
+	Mode         string
+	Model        string
+	Effort       string
+}
+
+type Session struct {
+	rt      *Runtime
+	id      string
+	cwd     string
+	addDirs []string
+
+	mu           sync.Mutex
+	state        State
+	models       *acp.SessionModels
+	modes        *acp.SessionModes
+	configs      []acp.ConfigOption
+	mode         string
+	model        string
+	effort       string
+	lastStop     acp.StopReason
+	errorMessage string
+	assistant    strings.Builder
+	turnDone     chan struct{}
+}
+
+type promptResult struct {
+	result acp.PromptResult
+	err    error
+}
+
+func (r *Runtime) NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
+	cwd := opts.Cwd
+	if cwd == "" {
+		dir, err := os.Getwd()
+		if err != nil {
+			return nil, err
+		}
+		cwd = dir
+	}
+	cwd, err := filepath.Abs(cwd)
+	if err != nil {
+		return nil, err
+	}
+	result, err := r.proc.Agent.NewSession(ctx, acp.NewSessionParams{
+		Cwd:                   cwd,
+		AdditionalDirectories: opts.AddDirs,
+		McpServers:            opts.McpServers,
+		SystemPrompt:          opts.SystemPrompt,
+	})
+	if err != nil {
+		return nil, err
+	}
+	session := &Session{
+		rt:      r,
+		id:      result.SessionID,
+		cwd:     cwd,
+		addDirs: append([]string(nil), opts.AddDirs...),
+		state:   StateIdle,
+		models:  result.Models,
+		modes:   result.Modes,
+		configs: result.ConfigOptions,
+		mode:    currentMode(result.Modes),
+		model:   currentModel(result.Models),
+	}
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil, ErrClosed
+	}
+	r.sessions[session.id] = session
+	r.mu.Unlock()
+	if opts.Mode != "" {
+		if err := session.SetMode(ctx, opts.Mode); err != nil {
+			session.release()
+			return nil, err
+		}
+	}
+	if opts.Model != "" {
+		if err := session.SetModel(ctx, opts.Model); err != nil {
+			session.release()
+			return nil, err
+		}
+	}
+	if opts.Effort != "" {
+		if err := session.SetEffort(ctx, opts.Effort); err != nil {
+			session.release()
+			return nil, err
+		}
+	}
+	return session, nil
+}
+
+func currentMode(modes *acp.SessionModes) string {
+	if modes == nil {
+		return ""
+	}
+	return modes.CurrentModeID
+}
+
+func currentModel(models *acp.SessionModels) string {
+	if models == nil {
+		return ""
+	}
+	return models.CurrentModelID
+}
+
+func (s *Session) ID() string {
+	return s.id
+}
+
+func (s *Session) Cwd() string {
+	return s.cwd
+}
+
+func (s *Session) AddDirs() []string {
+	return append([]string(nil), s.addDirs...)
+}
+
+func (s *Session) State() State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state
+}
+
+func (s *Session) Mode() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.mode
+}
+
+func (s *Session) Model() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.model
+}
+
+func (s *Session) Effort() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.effort
+}
+
+func (s *Session) Models() *acp.SessionModels {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.models == nil {
+		return nil
+	}
+	models := *s.models
+	models.AvailableModels = append([]acp.SessionModel(nil), s.models.AvailableModels...)
+	return &models
+}
+
+func (s *Session) Modes() *acp.SessionModes {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.modes == nil {
+		return nil
+	}
+	modes := *s.modes
+	modes.AvailableModes = append([]acp.SessionMode(nil), s.modes.AvailableModes...)
+	return &modes
+}
+
+func (s *Session) ConfigOptions() []acp.ConfigOption {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]acp.ConfigOption(nil), s.configs...)
+}
+
+func (s *Session) LastStopReason() acp.StopReason {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastStop
+}
+
+func (s *Session) ErrorMessage() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.errorMessage
+}
+
+func (s *Session) LastAssistantText() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.assistant.String()
+}
+
+func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock) (acp.StopReason, error) {
+	s.mu.Lock()
+	switch s.state {
+	case StateClosed, StateFailed:
+		s.mu.Unlock()
+		return "", ErrClosed
+	case StateRunning, StateCancelling:
+		s.mu.Unlock()
+		return "", ErrBusy
+	}
+	s.state = StateRunning
+	done := make(chan struct{})
+	s.turnDone = done
+	s.assistant.Reset()
+	s.errorMessage = ""
+	s.lastStop = ""
+	mode := s.mode
+	model := s.model
+	s.mu.Unlock()
+	s.rt.emit(Event{
+		Type:      EventTurnStart,
+		SessionID: s.id,
+		Data:      TurnStart{Cwd: s.cwd, Mode: mode, Model: model},
+	})
+	results := make(chan promptResult, 1)
+	go func() {
+		result, err := s.rt.proc.Agent.Prompt(s.rt.ctx, acp.PromptParams{SessionID: s.id, Prompt: blocks})
+		close(done)
+		results <- promptResult{result: result, err: err}
+	}()
+	var out promptResult
+	select {
+	case out = <-results:
+	case <-ctx.Done():
+		_ = s.Cancel(context.WithoutCancel(ctx))
+		out = <-results
+	}
+	return s.finish(out)
+}
+
+func (s *Session) finish(out promptResult) (acp.StopReason, error) {
+	s.mu.Lock()
+	if out.err == nil {
+		s.lastStop = out.result.StopReason
+		s.errorMessage = detectProviderError(s.assistant.String())
+	}
+	if s.state != StateClosed && s.state != StateFailed {
+		s.state = StateIdle
+	}
+	stop := s.lastStop
+	errorMessage := s.errorMessage
+	s.turnDone = nil
+	s.mu.Unlock()
+	if out.err != nil {
+		errorMessage = out.err.Error()
+		s.rt.emit(Event{Type: EventError, SessionID: s.id, Data: ErrorData{Message: errorMessage}})
+	}
+	s.rt.emit(Event{
+		Type:      EventTurnEnd,
+		SessionID: s.id,
+		Data:      TurnEnd{StopReason: stop, ErrorMessage: errorMessage},
+	})
+	return stop, out.err
+}
+
+func (s *Session) Cancel(ctx context.Context) error {
+	s.mu.Lock()
+	if s.state != StateRunning && s.state != StateCancelling {
+		s.mu.Unlock()
+		return nil
+	}
+	s.state = StateCancelling
+	done := s.turnDone
+	s.mu.Unlock()
+	s.rt.resolveSessionPermissions(s.id)
+	if err := s.rt.proc.Agent.Cancel(s.id); err != nil {
+		return err
+	}
+	if done == nil {
+		return nil
+	}
+	timer := time.NewTimer(s.rt.cancelGrace)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return nil
+	case <-timer.C:
+		_ = s.rt.proc.Agent.Cancel(s.id)
+		_ = s.rt.proc.Kill()
+		return ErrCancelTimeout
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *Session) SetMode(ctx context.Context, mode string) error {
+	if err := s.rt.proc.Agent.SetMode(ctx, s.id, mode); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.mode = mode
+	if s.modes != nil {
+		s.modes.CurrentModeID = mode
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Session) SetModel(ctx context.Context, model string) error {
+	result, err := s.rt.proc.Agent.SetConfigOption(ctx, s.id, "model", model)
+	if err != nil {
+		if err := s.rt.proc.Agent.SetModel(ctx, s.id, model); err != nil {
+			return err
+		}
+	} else {
+		s.setConfigs(result.ConfigOptions)
+	}
+	s.mu.Lock()
+	s.model = model
+	if s.models != nil {
+		s.models.CurrentModelID = model
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Session) SetEffort(ctx context.Context, effort string) error {
+	result, err := s.rt.proc.Agent.SetConfigOption(ctx, s.id, "thought_level", effort)
+	if err != nil {
+		return err
+	}
+	s.setConfigs(result.ConfigOptions)
+	s.mu.Lock()
+	s.effort = effort
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Session) setConfigs(options []acp.ConfigOption) {
+	if len(options) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, update := range options {
+		found := false
+		for i := range s.configs {
+			if s.configs[i].ID != update.ID {
+				continue
+			}
+			s.configs[i] = update
+			found = true
+		}
+		if !found {
+			s.configs = append(s.configs, update)
+		}
+		if update.ID == "model" && update.CurrentValue != "" {
+			s.model = update.CurrentValue
+		}
+		if update.ID == "thought_level" && update.CurrentValue != "" {
+			s.effort = update.CurrentValue
+		}
+		if update.ID == "mode" && update.CurrentValue != "" {
+			s.mode = update.CurrentValue
+			if s.modes != nil {
+				s.modes.CurrentModeID = update.CurrentValue
+			}
+		}
+	}
+}
+
+func (s *Session) Close(ctx context.Context) error {
+	s.mu.Lock()
+	if s.state == StateClosed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.state = StateClosed
+	s.mu.Unlock()
+	s.rt.releaseSession(s.id)
+	s.rt.resolveSessionPermissions(s.id)
+	return s.rt.proc.Agent.CloseSession(ctx, s.id)
+}
+
+func (s *Session) release() {
+	s.mu.Lock()
+	s.state = StateClosed
+	s.mu.Unlock()
+	s.rt.releaseSession(s.id)
+}
+
+func (r *Runtime) releaseSession(id string) {
+	r.mu.Lock()
+	delete(r.sessions, id)
+	r.mu.Unlock()
+}
+
+func (s *Session) fail(err error) {
+	s.mu.Lock()
+	if s.state == StateClosed || s.state == StateFailed {
+		s.mu.Unlock()
+		return
+	}
+	s.state = StateFailed
+	s.errorMessage = err.Error()
+	s.mu.Unlock()
+	s.rt.emit(Event{Type: EventError, SessionID: s.id, Data: ErrorData{Message: err.Error()}})
+}
+
+func (s *Session) applyUpdate(update acp.SessionUpdate) {
+	switch update.Kind {
+	case acp.UpdateAgentMessageChunk:
+		chunk, ok := update.AgentMessageChunk()
+		if !ok {
+			s.emitRaw(update)
+			return
+		}
+		s.mu.Lock()
+		s.assistant.WriteString(chunk.Content.Text)
+		s.mu.Unlock()
+		s.rt.emit(Event{Type: EventMessageChunk, SessionID: s.id, Data: TextChunk{Content: chunk.Content}})
+	case acp.UpdateAgentThoughtChunk:
+		chunk, ok := update.AgentThoughtChunk()
+		if !ok {
+			s.emitRaw(update)
+			return
+		}
+		s.rt.emit(Event{Type: EventThoughtChunk, SessionID: s.id, Data: TextChunk{Content: chunk.Content}})
+	case acp.UpdateToolCall:
+		call, ok := update.ToolCallStarted()
+		if !ok {
+			s.emitRaw(update)
+			return
+		}
+		s.rt.emit(Event{Type: EventToolCall, SessionID: s.id, Data: call})
+	case acp.UpdateToolCallUpdate:
+		call, ok := update.ToolCallChanged()
+		if !ok {
+			s.emitRaw(update)
+			return
+		}
+		s.rt.emit(Event{Type: EventToolCallUpdate, SessionID: s.id, Data: call})
+	case acp.UpdatePlan:
+		plan, ok := update.PlanDetail()
+		if !ok {
+			s.emitRaw(update)
+			return
+		}
+		s.rt.emit(Event{Type: EventPlan, SessionID: s.id, Data: plan})
+	case acp.UpdateCurrentMode:
+		mode, ok := update.Mode()
+		if !ok {
+			s.emitRaw(update)
+			return
+		}
+		s.mu.Lock()
+		s.mode = mode.CurrentModeID
+		if s.modes != nil {
+			s.modes.CurrentModeID = mode.CurrentModeID
+		}
+		s.mu.Unlock()
+		s.rt.emit(Event{Type: EventModeUpdate, SessionID: s.id, Data: ModeUpdate{ModeID: mode.CurrentModeID}})
+	case acp.UpdateUsage:
+		usage, ok := update.Usage()
+		if !ok {
+			s.emitRaw(update)
+			return
+		}
+		s.rt.emit(Event{Type: EventUsage, SessionID: s.id, Data: usage})
+	case acp.UpdateConfigOption:
+		options, ok := update.Config()
+		if !ok {
+			s.emitRaw(update)
+			return
+		}
+		s.setConfigs(options.ConfigOptions)
+		s.emitRaw(update)
+	default:
+		s.emitRaw(update)
+	}
+}
+
+func (s *Session) emitRaw(update acp.SessionUpdate) {
+	raw := update.Raw
+	if len(raw) == 0 {
+		raw = json.RawMessage("{}")
+	}
+	s.rt.emit(Event{
+		Type:      EventSessionUpdate,
+		SessionID: s.id,
+		Data:      SessionUpdateData{Kind: update.Kind, Update: raw},
+	})
+}
+
+var providerErrorMarkers = []string{
+	"resource_exhausted",
+	"quota reached",
+	"quota exceeded",
+	"(429)",
+}
+
+func detectProviderError(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	for _, marker := range providerErrorMarkers {
+		if strings.Contains(lower, marker) {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func (s *Session) String() string {
+	return fmt.Sprintf("session %s (%s)", s.id, s.State())
+}
