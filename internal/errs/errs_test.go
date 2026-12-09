@@ -1,0 +1,80 @@
+package errs_test
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"testing"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/errs"
+)
+
+func TestIgnoreClosed(t *testing.T) {
+	unrelated := errors.New("unrelated")
+	tests := []struct {
+		name    string
+		in      error
+		wantNil bool
+	}{
+		{name: "nil", in: nil, wantNil: true},
+		{name: "os.ErrClosed", in: os.ErrClosed, wantNil: true},
+		{name: "wrapped os.ErrClosed", in: fmt.Errorf("close: %w", os.ErrClosed), wantNil: true},
+		{name: "net.ErrClosed", in: net.ErrClosed, wantNil: true},
+		{name: "wrapped net.ErrClosed", in: fmt.Errorf("close: %w", net.ErrClosed), wantNil: true},
+		{name: "io.ErrClosedPipe", in: io.ErrClosedPipe, wantNil: true},
+		{name: "wrapped io.ErrClosedPipe", in: fmt.Errorf("close: %w", io.ErrClosedPipe), wantNil: true},
+		{name: "os.ErrProcessDone", in: os.ErrProcessDone, wantNil: true},
+		{name: "wrapped os.ErrProcessDone", in: fmt.Errorf("signal: %w", os.ErrProcessDone), wantNil: true},
+		{name: "unrelated", in: unrelated},
+		{name: "wrapped unrelated", in: fmt.Errorf("do: %w", unrelated)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := errs.IgnoreClosed(tt.in)
+			if tt.wantNil {
+				if got != nil {
+					t.Fatalf("IgnoreClosed(%v) = %v, want nil", tt.in, got)
+				}
+				return
+			}
+			if !errors.Is(got, tt.in) {
+				t.Fatalf("IgnoreClosed(%v) = %v, want the same error", tt.in, got)
+			}
+		})
+	}
+}
+
+func TestJoin(t *testing.T) {
+	prior := errors.New("prior")
+	next := errors.New("next")
+	tests := []struct {
+		name  string
+		prior error
+		fnErr error
+		want  []error
+	}{
+		{name: "both nil", prior: nil, fnErr: nil},
+		{name: "prior only", prior: prior, fnErr: nil, want: []error{prior}},
+		{name: "fn only", prior: nil, fnErr: next, want: []error{next}},
+		{name: "both", prior: prior, fnErr: next, want: []error{prior, next}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.prior
+			errs.Join(&err, func() error { return tt.fnErr })
+			if len(tt.want) == 0 {
+				if err != nil {
+					t.Fatalf("Join = %v, want nil", err)
+				}
+				return
+			}
+			for _, want := range tt.want {
+				if !errors.Is(err, want) {
+					t.Fatalf("Join = %v, want it to contain %v", err, want)
+				}
+			}
+		})
+	}
+}
