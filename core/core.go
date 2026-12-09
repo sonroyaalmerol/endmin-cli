@@ -158,11 +158,14 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		return nil, err
 	}
 	addDirs := mergeDirs(c.opts.addDirs, task.AddDirs)
-	run, err := c.newRun(cwd, addDirs, task)
+	runCtx, runCancel := context.WithCancel(context.WithoutCancel(ctx))
+	run, err := c.newRun(runCtx, cwd, addDirs, task)
 	if err != nil {
+		runCancel()
 		return nil, err
 	}
-	host, err := workflow.New(ctx, run.rt, workflow.Options{
+	run.stop = runCancel
+	host, err := workflow.New(runCtx, run.rt, workflow.Options{
 		AgentDir:      c.opts.agentDir,
 		Cwd:           cwd,
 		AddDirs:       addDirs,
@@ -180,7 +183,6 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		return nil, err
 	}
 	run.host = host
-	run.attachAgent()
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -197,7 +199,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 	return run, nil
 }
 
-func (c *Core) newRun(cwd string, addDirs []string, task Task) (*Run, error) {
+func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Task) (*Run, error) {
 	id, err := randomID()
 	if err != nil {
 		return nil, err
@@ -223,14 +225,9 @@ func (c *Core) newRun(cwd string, addDirs []string, task Task) (*Run, error) {
 		effort: effort,
 	}
 	run.sub = run.bus.Subscribe()
+	run.agent = rt.Subscribe()
+	go run.forward(ctx)
 	return run, nil
-}
-
-func (r *Run) attachAgent() {
-	r.agent = r.rt.Subscribe()
-	ctx, cancel := context.WithCancel(context.Background())
-	r.stop = cancel
-	go r.forward(ctx)
 }
 
 func (c *Core) newRuntime(cwd string, addDirs []string) (*agent.Runtime, error) {

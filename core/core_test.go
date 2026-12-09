@@ -237,6 +237,26 @@ func TestLifecycle(t *testing.T) {
 	}
 }
 
+func TestStartRunSurvivesRequestContext(t *testing.T) {
+	starter := acptest.NewHost()
+	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	c := newCore(t, starter)
+	ctx, cancel := context.WithCancel(context.Background())
+	run, err := c.StartRun(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: gitRepo(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	turnEnd := waitEvent(t, run, 5*time.Second, "turn_end", eventType("turn_end"))
+	data, ok := turnEnd.Data.(agent.TurnEnd)
+	if !ok {
+		t.Fatalf("turn_end data = %T", turnEnd.Data)
+	}
+	if data.StopReason != acp.StopEndTurn {
+		t.Fatalf("stop reason = %q, want end_turn", data.StopReason)
+	}
+}
+
 func TestAbortCancelsTurn(t *testing.T) {
 	starter := acptest.NewHost()
 	starter.SetScript(acptest.Script{Delay: 2 * time.Second})
