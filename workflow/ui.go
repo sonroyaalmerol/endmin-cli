@@ -30,15 +30,15 @@ type uiRequest struct {
 }
 
 func (h *Host) Notify(level, message string) {
-	h.emit("ui_notify", h.SessionID(), uiNotify{Level: level, Message: message})
+	h.emit(EventUINotify, h.SessionID(), uiNotify{Level: level, Message: message})
 }
 
 func (h *Host) SetStatus(key, text string) {
-	h.emit("ui_status", h.SessionID(), uiStatus{Key: key, Text: text})
+	h.emit(EventUIStatus, h.SessionID(), uiStatus{Key: key, Text: text})
 }
 
 func (h *Host) SetWidget(key string, lines []string) {
-	h.emit("ui_widget", h.SessionID(), uiWidget{Key: key, Lines: append([]string(nil), lines...)})
+	h.emit(EventUIWidget, h.SessionID(), uiWidget{Key: key, Lines: append([]string(nil), lines...)})
 }
 
 func (h *Host) HasUI() bool {
@@ -73,7 +73,7 @@ func (h *Host) requestUI(ctx context.Context, kind string, build func(id string)
 	h.uiMu.Lock()
 	h.uiWait[id] = waiter
 	h.uiMu.Unlock()
-	h.emit("ui_request", h.SessionID(), build(id))
+	h.emit(EventUIRequest, h.SessionID(), build(id))
 	timer := time.NewTimer(h.opts.UITimeout)
 	defer timer.Stop()
 	select {

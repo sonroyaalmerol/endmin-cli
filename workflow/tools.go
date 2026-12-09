@@ -50,7 +50,7 @@ func (h *Host) SetActive(names []string) {
 	h.toolsMu.Lock()
 	h.activeTools = append([]string(nil), names...)
 	h.toolsMu.Unlock()
-	h.emit("tools_update", h.SessionID(), map[string]any{"tools": append([]string(nil), names...)})
+	h.emit(EventToolsUpdate, h.SessionID(), map[string]any{"tools": append([]string(nil), names...)})
 }
 
 func (h *Host) toolActive(name string) bool {

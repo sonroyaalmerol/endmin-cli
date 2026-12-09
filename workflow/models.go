@@ -35,7 +35,7 @@ func (h *Host) SetModel(model mwp.ModelRef) bool {
 		}
 		cancel()
 	}
-	h.emit("model_update", h.SessionID(), map[string]any{"model": model.ID})
+	h.emit(EventModelUpdate, h.SessionID(), map[string]any{"model": model.ID})
 	return true
 }
 
@@ -54,7 +54,7 @@ func (h *Host) SetThinking(level string) {
 		}
 		cancel()
 	}
-	h.emit("effort_update", h.SessionID(), map[string]any{"effort": level})
+	h.emit(EventEffortUpdate, h.SessionID(), map[string]any{"effort": level})
 }
 
 func (h *Host) APIKey(context.Context, string) (string, error) {
@@ -100,7 +100,7 @@ func (h *Host) refreshModel() {
 	h.model = models.CurrentModelID
 	h.sessMu.Unlock()
 	if previous != models.CurrentModelID {
-		h.emit("model_update", session.ID(), map[string]any{"model": models.CurrentModelID})
+		h.emit(EventModelUpdate, session.ID(), map[string]any{"model": models.CurrentModelID})
 	}
 }
 

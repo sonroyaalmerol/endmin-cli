@@ -73,7 +73,7 @@ func (b *bridge) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	if strings.TrimSpace(line) != b.token {
-		b.host.emit("bridge_reject", "", map[string]any{"reason": ErrBridgeToken.Error()})
+		b.host.emit(EventBridgeReject, "", map[string]any{"reason": ErrBridgeToken.Error()})
 		return
 	}
 	handler := &bridgeHandler{host: b.host}

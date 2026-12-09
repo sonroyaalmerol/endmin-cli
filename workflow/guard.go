@@ -56,7 +56,7 @@ func (h *Host) observe(event agent.Event) {
 		return
 	}
 	name, _ := canonicalCall(call)
-	h.emit("policy_violation", event.SessionID, PolicyViolation{ToolCall: call, Reason: decision.Reason})
+	h.emit(EventPolicyViolation, event.SessionID, PolicyViolation{ToolCall: call, Reason: decision.Reason})
 	if h.opts.BypassToolGuard {
 		return
 	}
@@ -75,7 +75,7 @@ func (h *Host) blockNotice(sessionID, tool, reason string) {
 	}
 	h.mu.Unlock()
 	if over {
-		h.emit("error", sessionID, errorData{Message: fmt.Sprintf("workflow: tool guard stopped re-prompting after %d blocked calls", maxGuardNotices)})
+		h.emit(EventError, sessionID, errorData{Message: fmt.Sprintf("workflow: tool guard stopped re-prompting after %d blocked calls", maxGuardNotices)})
 	}
 }
 

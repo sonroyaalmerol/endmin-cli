@@ -132,7 +132,7 @@ func (h *Host) NewSession(ctx context.Context, spec mwp.NewSessionSpec) (bool, e
 	if spec.Send != nil {
 		h.SendUserMessage(spec.Send.Text, spec.Send.Opts)
 	}
-	h.emit("session_start", session.ID(), stageData{Stage: stage, Name: stageLabel(stage, live), Live: live})
+	h.emit(EventSessionStart, session.ID(), stageData{Stage: stage, Name: stageLabel(stage, live), Live: live})
 	return false, nil
 }
 
@@ -162,6 +162,6 @@ func (h *Host) lastSent() []string {
 
 func (h *Host) cancelTurn() {
 	if err := h.cancelActive(); err != nil {
-		h.emit("error", h.SessionID(), errorData{Message: err.Error()})
+		h.emit(EventError, h.SessionID(), errorData{Message: err.Error()})
 	}
 }

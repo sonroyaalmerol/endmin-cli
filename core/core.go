@@ -459,7 +459,7 @@ func (r *Run) Close(ctx context.Context) error {
 }
 
 func (r *Run) workflowEvent(event workflow.Event) {
-	r.publish(Event{Type: event.Type, SessionID: event.SessionID, Time: event.Time, Data: event.Data})
+	r.publish(Event{Type: string(event.Type), SessionID: event.SessionID, Time: event.Time, Data: event.Data})
 }
 
 func (r *Run) forward(ctx context.Context) {

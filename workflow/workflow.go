@@ -66,7 +66,7 @@ type BridgeCommand struct {
 }
 
 type Event struct {
-	Type      string    `json:"type"`
+	Type      EventType `json:"type"`
 	SessionID string    `json:"sessionId,omitempty"`
 	Time      time.Time `json:"time"`
 	Data      any       `json:"data,omitempty"`
@@ -303,7 +303,7 @@ func installContracts(agentDir string) error {
 	})
 }
 
-func (h *Host) emit(kind, sessionID string, data any) {
+func (h *Host) emit(kind EventType, sessionID string, data any) {
 	if h.opts.Events == nil {
 		return
 	}
@@ -484,7 +484,7 @@ func (h *Host) drive(ctx context.Context) {
 		}
 		if err := h.run(ctx, item); err != nil {
 			h.log.Debug("workflow: driver", "error", err)
-			h.emit("error", h.SessionID(), map[string]any{"message": err.Error()})
+			h.emit(EventError, h.SessionID(), map[string]any{"message": err.Error()})
 		}
 		if ctx.Err() != nil {
 			return
@@ -625,7 +625,7 @@ func (h *Host) setEntries(entries []mwp.Entry) (int, bool) {
 	h.live = live
 	h.mode = modeForStage(stage, live)
 	h.sessMu.Unlock()
-	h.emit("stage_update", h.SessionID(), map[string]any{"stage": stage, "name": stageLabel(stage, live), "live": live})
+	h.emit(EventStageUpdate, h.SessionID(), map[string]any{"stage": stage, "name": stageLabel(stage, live), "live": live})
 	return stage, live
 }
 
