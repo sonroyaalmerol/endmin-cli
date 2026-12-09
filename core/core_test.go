@@ -27,7 +27,7 @@ func newCore(t *testing.T, starter *acptest.Host, opts ...core.Option) *core.Cor
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = c.Close() })
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
 	return c
 }
 

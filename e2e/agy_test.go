@@ -42,7 +42,7 @@ func TestAgyResearchTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = c.Close() })
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
 	run, err := c.StartRun(context.Background(), core.Task{Text: "Create a file named research.md with one sentence about the weather.", Cwd: cwd})
 	if err != nil {
 		t.Fatal(err)

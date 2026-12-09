@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/snry-agy/internal/errs"
 	"github.com/sonroyaalmerol/snry-agy/internal/idgen"
 	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
 	"github.com/sonroyaalmerol/snry-agy/internal/pubsub"
@@ -28,6 +30,8 @@ const (
 	StatusClosed  = "closed"
 	StatusFailed  = "failed"
 )
+
+const closeTimeout = 5 * time.Second
 
 type Task struct {
 	Text    string   `json:"text"`
@@ -69,6 +73,8 @@ type Run struct {
 	stop   context.CancelFunc
 	model  string
 	effort string
+
+	wg sync.WaitGroup
 
 	mu     sync.Mutex
 	closed bool
@@ -133,7 +139,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		return nil, workflow.ErrEmptyTask
 	}
 	if ctx == nil {
-		ctx = context.Background()
+		return nil, ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -156,6 +162,11 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		return nil, err
 	}
 	run.stop = runCancel
+	cleanup := func(cause error) error {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+		defer cancel()
+		return errors.Join(cause, run.Close(cleanupCtx))
+	}
 	host, err := workflow.New(runCtx, run.rt, workflow.Options{
 		AgentDir:      c.opts.agentDir,
 		Cwd:           cwd,
@@ -170,22 +181,19 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Doer:          c.opts.doer,
 	})
 	if err != nil {
-		run.Close(context.Background())
-		return nil, err
+		return nil, cleanup(err)
 	}
 	run.host = host
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		run.Close(context.Background())
-		return nil, ErrClosed
+		return nil, cleanup(ErrClosed)
 	}
 	c.runs[run.id] = run
 	c.order = append(c.order, run.id)
 	c.mu.Unlock()
 	if err := host.Start(task.Text); err != nil {
-		run.Close(context.Background())
-		return nil, err
+		return nil, cleanup(err)
 	}
 	return run, nil
 }
@@ -217,7 +225,9 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Ta
 	}
 	run.sub = run.bus.Subscribe()
 	run.agent = rt.Subscribe()
-	go run.forward(ctx)
+	run.wg.Go(func() {
+		run.forward(ctx)
+	})
 	return run, nil
 }
 
@@ -275,7 +285,7 @@ func (c *Core) Runs() []*Run {
 
 func (c *Core) Models(ctx context.Context) ([]Model, error) {
 	if ctx == nil {
-		ctx = context.Background()
+		return nil, ErrNilContext
 	}
 	c.mu.Lock()
 	runs := make([]*Run, 0, len(c.order))
@@ -295,17 +305,23 @@ func (c *Core) Models(ctx context.Context) ([]Model, error) {
 	return c.probeModels(ctx)
 }
 
-func (c *Core) probeModels(ctx context.Context) ([]Model, error) {
+func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
 	dir, err := os.MkdirTemp("", "snry-agy-models-")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer errs.Join(&err, func() error {
+		return os.RemoveAll(dir)
+	})
 	rt, err := c.newRuntime(ctx, dir, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer rt.Close(ctx)
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+	defer cancel()
+	defer errs.Join(&err, func() error {
+		return rt.Close(closeCtx)
+	})
 	session, err := rt.NewSession(ctx, agent.SessionOptions{Cwd: dir})
 	if err != nil {
 		return nil, err
@@ -325,7 +341,10 @@ func sessionModels(session *agent.Session) []Model {
 	return out
 }
 
-func (c *Core) Close() error {
+func (c *Core) Close(ctx context.Context) error {
+	if ctx == nil {
+		return ErrNilContext
+	}
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -339,10 +358,11 @@ func (c *Core) Close() error {
 	c.runs = make(map[string]*Run)
 	c.order = nil
 	c.mu.Unlock()
+	var err error
 	for _, run := range runs {
-		_ = run.Close(context.Background())
+		err = errors.Join(err, run.Close(ctx))
 	}
-	return nil
+	return err
 }
 
 func (c *Core) remove(id string) {
@@ -408,13 +428,14 @@ func (r *Run) SetEffort(ctx context.Context, effort string) error {
 }
 
 func validateOption(ctx context.Context, name, value string) error {
+	if ctx == nil {
+		return ErrNilContext
+	}
 	if strings.TrimSpace(value) == "" {
 		return fmt.Errorf("%w: empty %s", ErrInvalidOption, name)
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return nil
 }
@@ -437,6 +458,9 @@ func (r *Run) State() State {
 }
 
 func (r *Run) Close(ctx context.Context) error {
+	if ctx == nil {
+		return ErrNilContext
+	}
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -450,15 +474,26 @@ func (r *Run) Close(ctx context.Context) error {
 	if r.agent != nil {
 		r.agent.Unsubscribe()
 	}
+	var err error
 	if r.host != nil {
-		_ = r.host.Close(ctx)
+		err = errors.Join(err, r.host.Close(ctx))
 	}
 	if r.rt != nil {
-		_ = r.rt.Close(ctx)
+		err = errors.Join(err, r.rt.Close(ctx))
+	}
+	done := make(chan struct{})
+	go func() {
+		r.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		err = errors.Join(err, ctx.Err())
 	}
 	r.bus.Close()
 	r.core.remove(r.id)
-	return nil
+	return err
 }
 
 func (r *Run) workflowEvent(event workflow.Event) {

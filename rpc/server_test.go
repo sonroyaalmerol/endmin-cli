@@ -198,7 +198,7 @@ func newHarnessWithStarter(t *testing.T, starter *acptest.Host) *harness {
 			t.Error("rpc server did not stop")
 		}
 		cancel()
-		_ = c.Close()
+		_ = c.Close(context.Background())
 	})
 	return h
 }

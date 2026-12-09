@@ -106,7 +106,12 @@ func runServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	defer c.Close()
+	closeCore := func() {
+		if closeErr := c.Close(context.Background()); closeErr != nil {
+			logger.Warn("snry-agy: close core", "error", closeErr)
+		}
+	}
+	defer closeCore()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)
@@ -117,7 +122,7 @@ func runServe(args []string) error {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
-		_ = c.Close()
+		closeCore()
 		select {
 		case err := <-done:
 			return err
