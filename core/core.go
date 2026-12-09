@@ -165,7 +165,11 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 	cleanup := func(cause error) error {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 		defer cancel()
-		return errors.Join(cause, run.Close(cleanupCtx))
+		closeErr := run.Close(cleanupCtx)
+		if closeErr == nil {
+			return cause
+		}
+		return errors.Join(cause, closeErr)
 	}
 	host, err := workflow.New(runCtx, run.rt, workflow.Options{
 		AgentDir:      c.opts.agentDir,

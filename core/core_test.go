@@ -185,6 +185,24 @@ func TestUnknownRun(t *testing.T) {
 	}
 }
 
+func TestStartRunAfterClose(t *testing.T) {
+	starter := acptest.NewHost()
+	starter.SetScript(acptest.Script{Delay: time.Millisecond})
+	c := newCore(t, starter)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := c.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run, err := c.StartRun(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)})
+	if run != nil {
+		t.Fatalf("run = %v, want nil", run)
+	}
+	if err != core.ErrClosed {
+		t.Fatalf("error = %v, want ErrClosed", err)
+	}
+}
+
 func TestModels(t *testing.T) {
 	starter := acptest.NewHost()
 	starter.SetScript(acptest.Script{Delay: time.Millisecond})
