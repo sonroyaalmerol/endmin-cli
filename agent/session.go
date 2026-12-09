@@ -452,7 +452,11 @@ func (s *Session) applyUpdate(update acp.SessionUpdate) {
 			return
 		}
 		s.mu.Lock()
-		s.assistant.WriteString(chunk.Content.Text)
+		if _, writeErr := s.assistant.WriteString(chunk.Content.Text); writeErr != nil {
+			s.mu.Unlock()
+			s.fail(writeErr)
+			return
+		}
 		s.mu.Unlock()
 		s.rt.emit(Event{Type: EventMessageChunk, SessionID: s.id, Data: TextChunk{Content: chunk.Content}})
 	case acp.UpdateAgentThoughtChunk:
