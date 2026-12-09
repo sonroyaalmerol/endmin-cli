@@ -9,6 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
 	"github.com/sonroyaalmerol/snry-ai-logic/mwp"
 )
 
@@ -236,41 +237,20 @@ func (h *Host) pathAllowed(path string) bool {
 	if err != nil {
 		return false
 	}
-	resolved := resolveExisting(absolute)
+	resolved, err := pathguard.ResolveExisting(absolute)
+	if err != nil {
+		resolved = absolute
+	}
 	for _, root := range append([]string{cwd}, dirs...) {
-		rootResolved := resolveExisting(root)
-		relative, err := filepath.Rel(rootResolved, resolved)
+		rootResolved, err := pathguard.ResolveExisting(root)
 		if err != nil {
-			continue
+			rootResolved = root
 		}
-		if relative == ".." {
-			continue
+		if pathguard.Within(rootResolved, resolved) {
+			return true
 		}
-		if len(relative) >= 3 && relative[:3] == ".."+string(filepath.Separator) {
-			continue
-		}
-		return true
 	}
 	return false
-}
-
-func resolveExisting(path string) string {
-	current := path
-	suffix := ""
-	for {
-		if resolved, err := filepath.EvalSymlinks(current); err == nil {
-			if suffix == "" {
-				return resolved
-			}
-			return filepath.Join(resolved, suffix)
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			return path
-		}
-		suffix = filepath.Join(filepath.Base(current), suffix)
-		current = parent
-	}
 }
 
 func (h *Host) policy() agent.PermissionPolicy {

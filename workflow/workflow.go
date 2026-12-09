@@ -19,6 +19,7 @@ import (
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
 	snrymwp "github.com/sonroyaalmerol/snry-ai-logic"
 	"github.com/sonroyaalmerol/snry-ai-logic/mwp"
 )
@@ -195,14 +196,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if opts.Cwd == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return nil, err
-		}
-		opts.Cwd = cwd
-	}
-	cwd, err := filepath.Abs(opts.Cwd)
+	cwd, err := pathguard.Cwd(opts.Cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +231,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		rt:           rt,
 		opts:         opts,
 		log:          opts.Logger,
-		addDirs:      normalizeDirs(append(append([]string{}, opts.AddDirs...), opts.AgentDir)),
+		addDirs:      pathguard.NormalizeDirs(append(append([]string{}, opts.AddDirs...), opts.AgentDir)),
 		systemPrompt: opts.SystemPrompt,
 		wake:         make(chan struct{}, 1),
 		driverDone:   make(chan struct{}),
@@ -284,27 +278,6 @@ func closedChannel() chan struct{} {
 	ch := make(chan struct{})
 	close(ch)
 	return ch
-}
-
-func normalizeDirs(dirs []string) []string {
-	seen := map[string]bool{}
-	out := make([]string, 0, len(dirs))
-	for _, dir := range dirs {
-		trimmed := strings.TrimSpace(dir)
-		if trimmed == "" {
-			continue
-		}
-		abs, err := filepath.Abs(trimmed)
-		if err != nil {
-			continue
-		}
-		if seen[abs] {
-			continue
-		}
-		seen[abs] = true
-		out = append(out, abs)
-	}
-	return out
 }
 
 func installContracts(agentDir string) error {

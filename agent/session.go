@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
+	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
 )
 
 type State int
@@ -76,15 +75,7 @@ type promptResult struct {
 }
 
 func (r *Runtime) NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
-	cwd := opts.Cwd
-	if cwd == "" {
-		dir, err := os.Getwd()
-		if err != nil {
-			return nil, err
-		}
-		cwd = dir
-	}
-	cwd, err := filepath.Abs(cwd)
+	cwd, err := pathguard.Cwd(opts.Cwd)
 	if err != nil {
 		return nil, err
 	}

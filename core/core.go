@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
 	"github.com/sonroyaalmerol/snry-agy/internal/pubsub"
 	"github.com/sonroyaalmerol/snry-agy/workflow"
 )
@@ -144,19 +145,11 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		return nil, ErrClosed
 	}
 	c.mu.Unlock()
-	cwd := task.Cwd
-	if cwd == "" {
-		dir, err := os.Getwd()
-		if err != nil {
-			return nil, err
-		}
-		cwd = dir
-	}
-	cwd, err := filepath.Abs(cwd)
+	cwd, err := pathguard.Cwd(task.Cwd)
 	if err != nil {
 		return nil, err
 	}
-	addDirs := mergeDirs(c.opts.addDirs, task.AddDirs)
+	addDirs := pathguard.NormalizeDirs(c.opts.addDirs, task.AddDirs)
 	runCtx, runCancel := context.WithCancel(context.WithoutCancel(ctx))
 	run, err := c.newRun(runCtx, cwd, addDirs, task)
 	if err != nil {
@@ -510,29 +503,6 @@ func convertModels(models []workflow.Model) []Model {
 	out := make([]Model, 0, len(models))
 	for _, model := range models {
 		out = append(out, Model{ID: model.ID, Name: model.Name})
-	}
-	return out
-}
-
-func mergeDirs(base, extra []string) []string {
-	seen := make(map[string]bool, len(base)+len(extra))
-	out := make([]string, 0, len(base)+len(extra))
-	for _, group := range [][]string{base, extra} {
-		for _, dir := range group {
-			trimmed := strings.TrimSpace(dir)
-			if trimmed == "" {
-				continue
-			}
-			abs, err := filepath.Abs(trimmed)
-			if err != nil {
-				continue
-			}
-			if seen[abs] {
-				continue
-			}
-			seen[abs] = true
-			out = append(out, abs)
-		}
 	}
 	return out
 }

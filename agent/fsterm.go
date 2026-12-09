@@ -2,14 +2,13 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
+	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
 )
 
 func (r *Runtime) readTextFile(_ context.Context, req acp.ReadTextFileParams) (acp.ReadTextFileResult, error) {
@@ -107,51 +106,22 @@ func (s *Session) resolvePath(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	resolved, err := resolveExisting(absolute)
+	resolved, err := pathguard.ResolveExisting(absolute)
 	if err != nil {
 		return "", err
 	}
-	roots := append([]string{s.cwd}, s.addDirs...)
-	for _, root := range roots {
+	for _, root := range append([]string{s.cwd}, s.addDirs...) {
 		rootAbsolute, err := filepath.Abs(root)
 		if err != nil {
 			continue
 		}
-		rootResolved, err := resolveExisting(rootAbsolute)
+		rootResolved, err := pathguard.ResolveExisting(rootAbsolute)
 		if err != nil {
 			continue
 		}
-		relative, err := filepath.Rel(rootResolved, resolved)
-		if err != nil {
-			continue
+		if pathguard.Within(rootResolved, resolved) {
+			return resolved, nil
 		}
-		if relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			continue
-		}
-		return resolved, nil
 	}
 	return "", fmt.Errorf("%w: %s", ErrPathDenied, path)
-}
-
-func resolveExisting(path string) (string, error) {
-	suffix := ""
-	current := path
-	for {
-		resolved, err := filepath.EvalSymlinks(current)
-		if err == nil {
-			if suffix == "" {
-				return resolved, nil
-			}
-			return filepath.Join(resolved, suffix), nil
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			return path, nil
-		}
-		suffix = filepath.Join(filepath.Base(current), suffix)
-		current = parent
-	}
 }
