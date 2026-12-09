@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/snry-agy/agent"
 	"github.com/sonroyaalmerol/snry-agy/core"
 	"github.com/sonroyaalmerol/snry-agy/internal/acptest"
+	"github.com/sonroyaalmerol/snry-agy/workflow"
 )
 
 func newCore(t *testing.T, starter *acptest.Host, opts ...core.Option) *core.Core {
@@ -149,6 +150,28 @@ func TestAbortCancelsTurn(t *testing.T) {
 	}
 	if data.StopReason != acp.StopCancelled {
 		t.Fatalf("stop reason = %q, want cancelled", data.StopReason)
+	}
+}
+
+func TestWorkflowErrorKeepsRunActive(t *testing.T) {
+	starter := acptest.NewHost()
+	starter.SetScript(acptest.Script{
+		Delay: 5 * time.Millisecond,
+		ToolCalls: []acp.ToolCall{
+			{ToolCallID: "call-edit", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress, Locations: []acp.ToolCallLocation{{Path: "main.go"}}},
+		},
+	})
+	c := newCore(t, starter)
+	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := waitEvent(t, run, 10*time.Second, "workflow error", eventType("error"))
+	if got := run.State().Status; got == core.StatusFailed {
+		t.Fatalf("status = %q, want a workflow error to leave the run active", got)
+	}
+	if _, ok := event.Data.(workflow.ErrorData); !ok {
+		t.Fatalf("error data = %T, want workflow.ErrorData", event.Data)
 	}
 }
 

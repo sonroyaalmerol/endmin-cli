@@ -312,7 +312,7 @@ func (h *Host) emit(kind EventType, sessionID string, data any) {
 }
 
 func (h *Host) emitError(sessionID, message string) {
-	h.emit(EventError, sessionID, agent.ErrorData{Message: message})
+	h.emit(EventError, sessionID, ErrorData{Message: message})
 }
 
 func (h *Host) describe() mwp.Description {

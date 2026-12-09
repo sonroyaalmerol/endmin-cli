@@ -4,6 +4,10 @@ import "github.com/sonroyaalmerol/snry-agy/agent"
 
 type EventType = agent.EventType
 
+type ErrorData struct {
+	Message string `json:"message"`
+}
+
 const (
 	EventError           EventType = "error"
 	EventStageUpdate     EventType = "stage_update"
