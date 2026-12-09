@@ -92,10 +92,23 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, c *core.Core) error {
 }
 
 func filterClosed(err error) error {
-	if errors.Is(err, context.Canceled) || errors.Is(err, core.ErrClosed) {
+	if err == nil {
 		return nil
 	}
-	return err
+	if !errors.Is(err, context.Canceled) && !errors.Is(err, core.ErrClosed) {
+		return err
+	}
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return nil
+	}
+	var rest []error
+	for _, part := range joined.Unwrap() {
+		if filtered := filterClosed(part); filtered != nil {
+			rest = append(rest, filtered)
+		}
+	}
+	return errors.Join(rest...)
 }
 
 func (s *Server) read(reader *bufio.Reader) error {
