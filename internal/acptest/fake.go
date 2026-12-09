@@ -21,6 +21,7 @@ type Script struct {
 	PlanEntries   []acp.PlanEntry
 	IgnoreCancel  bool
 	Delay         time.Duration
+	PromptHook    func(ctx context.Context, p acp.PromptParams)
 }
 
 type Fake struct {
@@ -134,6 +135,12 @@ func (f *Fake) CancelCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.cancels
+}
+
+func (f *Fake) ClosedSessions() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.closed...)
 }
 
 func (f *Fake) InitializeParams() acp.InitializeParams {
@@ -293,6 +300,9 @@ func (f *Fake) prompt(ctx context.Context, p acp.PromptParams) (acp.PromptResult
 		f.active--
 		f.mu.Unlock()
 	}()
+	if script.PromptHook != nil {
+		script.PromptHook(ctx, p)
+	}
 	for _, text := range script.MessageChunks {
 		f.emit(p.SessionID, map[string]any{"sessionUpdate": acp.UpdateAgentMessageChunk, "content": acp.ContentBlock{Type: "text", Text: text}})
 	}
