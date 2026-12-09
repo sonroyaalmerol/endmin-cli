@@ -419,22 +419,20 @@ func (s *Server) stop(ctx context.Context) error {
 	s.cancel()
 	var err error
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
-	defer cancel()
 	for _, handle := range handles {
 		err = errors.Join(err, handle.run.Close(closeCtx))
 	}
+	cancel()
 	done := make(chan struct{})
 	go func() {
 		s.wg.Wait()
 		close(done)
 	}()
-	timer := time.NewTimer(shutdownTimeout)
-	defer timer.Stop()
+	waitCtx, stopWait := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer stopWait()
 	select {
 	case <-done:
-	case <-ctx.Done():
-		err = errors.Join(err, ctx.Err())
-	case <-timer.C:
+	case <-waitCtx.Done():
 		err = errors.Join(err, context.DeadlineExceeded)
 	}
 	s.mu.Lock()
