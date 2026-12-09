@@ -445,6 +445,9 @@ func (r *Run) Close(ctx context.Context) error {
 	if r.stop != nil {
 		r.stop()
 	}
+	if r.agent != nil {
+		r.agent.Unsubscribe()
+	}
 	if r.host != nil {
 		_ = r.host.Close()
 	}
