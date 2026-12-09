@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/mwp"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
+	"github.com/sonroyaalmerol/snry-agy/internal/idgen"
 )
 
 const bridgeDirPattern = "snry-agy-bridge-"
@@ -38,7 +39,7 @@ func newBridge(ctx context.Context, host *Host) (*bridge, error) {
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	token, err := randomToken()
+	token, err := idgen.RandomHex(16)
 	if err != nil {
 		os.RemoveAll(dir)
 		return nil, err

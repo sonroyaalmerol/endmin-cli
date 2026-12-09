@@ -2,8 +2,6 @@ package core
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"os"
@@ -13,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/snry-agy/internal/idgen"
 	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
 	"github.com/sonroyaalmerol/snry-agy/internal/pubsub"
 	"github.com/sonroyaalmerol/snry-agy/workflow"
@@ -192,7 +191,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 }
 
 func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Task) (*Run, error) {
-	id, err := randomID()
+	id, err := idgen.RandomHex(8)
 	if err != nil {
 		return nil, err
 	}
@@ -505,12 +504,4 @@ func convertModels(models []workflow.Model) []Model {
 		out = append(out, Model{ID: model.ID, Name: model.Name})
 	}
 	return out
-}
-
-func randomID() (string, error) {
-	var raw [8]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(raw[:]), nil
 }

@@ -2,8 +2,6 @@ package workflow
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -303,14 +301,6 @@ func installContracts(agentDir string) error {
 		}
 		return os.WriteFile(target, data, 0o644)
 	})
-}
-
-func randomToken() (string, error) {
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(raw[:]), nil
 }
 
 func (h *Host) emit(kind, sessionID string, data any) {
