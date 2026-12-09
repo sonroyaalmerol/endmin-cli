@@ -70,7 +70,7 @@ func (c *Chain) Decide(ctx context.Context, req PermissionRequest) (Decision, er
 		case VerdictAllow, VerdictReject:
 			return decision, nil
 		default:
-			return Decision{}, fmt.Errorf("agent: invalid verdict %d", decision.Verdict)
+			return Decision{}, fmt.Errorf("%w %d", ErrInvalidVerdict, decision.Verdict)
 		}
 	}
 	return Decision{Verdict: VerdictDefer}, nil

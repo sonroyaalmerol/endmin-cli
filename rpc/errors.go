@@ -1,0 +1,13 @@
+package rpc
+
+import "errors"
+
+var (
+	ErrNoCore       = errors.New("rpc: core is required")
+	ErrNoRunID      = errors.New("runId is required")
+	ErrNoRequestID  = errors.New("requestId is required")
+	ErrNoUIID       = errors.New("id is required")
+	ErrEmptyTask    = errors.New("the task must not be empty")
+	ErrEmptyMessage = errors.New("the message must not be empty")
+	ErrRawPrompt    = errors.New("raw prompts are not supported; the workflow engine owns prompt text")
+)

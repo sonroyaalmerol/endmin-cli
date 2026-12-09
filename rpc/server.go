@@ -71,7 +71,7 @@ type Server struct {
 
 func Serve(ctx context.Context, r io.Reader, w io.Writer, c *core.Core) error {
 	if c == nil {
-		return errors.New("rpc: core is required")
+		return ErrNoCore
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -165,7 +165,7 @@ func (s *Server) handle(cmd command) {
 	case CommandCloseRun:
 		s.closeRun(cmd)
 	case CommandPrompt:
-		s.respondError(cmd, errors.New("raw prompts are not supported; the workflow engine owns prompt text"))
+		s.respondError(cmd, ErrRawPrompt)
 	default:
 		s.respondError(cmd, fmt.Errorf("unknown command: %s", cmd.Type))
 	}
@@ -174,7 +174,7 @@ func (s *Server) handle(cmd command) {
 func (s *Server) startRun(cmd command) {
 	text := strings.TrimSpace(cmd.text())
 	if text == "" {
-		s.respondError(cmd, errors.New("the task must not be empty"))
+		s.respondError(cmd, ErrEmptyTask)
 		return
 	}
 	run, err := s.core.StartRun(s.ctx, core.Task{
@@ -250,7 +250,7 @@ func (s *Server) input(cmd command, steer bool) {
 	}
 	text := strings.TrimSpace(cmd.text())
 	if text == "" {
-		s.respondError(cmd, errors.New("the message must not be empty"))
+		s.respondError(cmd, ErrEmptyMessage)
 		return
 	}
 	if steer {
@@ -272,7 +272,7 @@ func (s *Server) permission(cmd command) {
 		return
 	}
 	if cmd.RequestID == "" {
-		s.respondError(cmd, errors.New("requestId is required"))
+		s.respondError(cmd, ErrNoRequestID)
 		return
 	}
 	if err := run.RespondPermission(cmd.RequestID, cmd.OptionID); err != nil {
@@ -290,7 +290,7 @@ func (s *Server) ui(cmd command) {
 	}
 	id := cmd.idString()
 	if id == "" {
-		s.respondError(cmd, errors.New("id is required"))
+		s.respondError(cmd, ErrNoUIID)
 		return
 	}
 	if err := run.RespondUI(id, cmd.Value, cmd.ok()); err != nil {
@@ -381,7 +381,7 @@ func (s *Server) closeRun(cmd command) {
 
 func (s *Server) lookup(cmd command) (*core.Run, error) {
 	if strings.TrimSpace(cmd.RunID) == "" {
-		return nil, errors.New("runId is required")
+		return nil, ErrNoRunID
 	}
 	return s.core.Run(cmd.RunID)
 }

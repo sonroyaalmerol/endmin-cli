@@ -29,6 +29,8 @@ var (
 	ErrNoOption         = errors.New("agent: no matching permission option")
 	ErrPermissionDenied = errors.New("agent: permission denied")
 	ErrCancelTimeout    = errors.New("agent: cancel timed out")
+	ErrProcessExited    = errors.New("agent: process exited")
+	ErrInvalidVerdict   = errors.New("agent: invalid verdict")
 )
 
 type Options struct {
@@ -152,7 +154,7 @@ func (r *Runtime) onExit(err error) {
 	}
 	r.mu.Unlock()
 	if err == nil {
-		err = fmt.Errorf("agent: process exited")
+		err = ErrProcessExited
 	}
 	for _, s := range sessions {
 		s.fail(err)
@@ -310,7 +312,7 @@ func (r *Runtime) approve(ctx context.Context, req PermissionRequest) (acp.Permi
 		})
 		return acp.Selected(option.OptionID), nil
 	default:
-		return acp.Cancelled(), fmt.Errorf("agent: invalid verdict %d", decision.Verdict)
+		return acp.Cancelled(), fmt.Errorf("%w %d", ErrInvalidVerdict, decision.Verdict)
 	}
 }
 
