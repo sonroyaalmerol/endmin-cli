@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
+	"github.com/sonroyaalmerol/snry-agy/internal/pubsub"
 )
 
 const (
@@ -49,7 +50,7 @@ type Options struct {
 
 type Runtime struct {
 	proc *acp.Process
-	bus  *Bus
+	bus  *pubsub.Bus[Event]
 
 	policy            PermissionPolicy
 	cancelGrace       time.Duration
@@ -82,12 +83,9 @@ func New(opts Options) (*Runtime, error) {
 	if opts.InitTimeout <= 0 {
 		opts.InitTimeout = DefaultInitTimeout
 	}
-	if opts.Buffer <= 0 {
-		opts.Buffer = DefaultBuffer
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Runtime{
-		bus:               NewBus(opts.Buffer),
+		bus:               pubsub.New[Event](opts.Buffer),
 		policy:            opts.Policy,
 		cancelGrace:       opts.CancelGrace,
 		permissionTimeout: opts.PermissionTimeout,

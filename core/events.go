@@ -1,6 +1,12 @@
 package core
 
-import "time"
+import (
+	"time"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/pubsub"
+)
+
+type Subscription = pubsub.Subscription[Event]
 
 type Event struct {
 	RunID     string    `json:"runId"`

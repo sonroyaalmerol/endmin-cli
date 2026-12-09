@@ -1,4 +1,4 @@
-package agent
+package pubsub
 
 import (
 	"sync"
@@ -7,31 +7,31 @@ import (
 
 const DefaultBuffer = 256
 
-type Bus struct {
+type Bus[T any] struct {
 	mu     sync.Mutex
-	subs   map[*Subscription]struct{}
+	subs   map[*Subscription[T]]struct{}
 	buffer int
 	closed bool
 }
 
-type Subscription struct {
-	bus     *Bus
-	ch      chan Event
+type Subscription[T any] struct {
+	bus     *Bus[T]
+	ch      chan T
 	dropped atomic.Int64
 	closed  atomic.Bool
 }
 
-func NewBus(buffer int) *Bus {
+func New[T any](buffer int) *Bus[T] {
 	if buffer <= 0 {
 		buffer = DefaultBuffer
 	}
-	return &Bus{subs: make(map[*Subscription]struct{}), buffer: buffer}
+	return &Bus[T]{subs: make(map[*Subscription[T]]struct{}), buffer: buffer}
 }
 
-func (b *Bus) Subscribe() *Subscription {
+func (b *Bus[T]) Subscribe() *Subscription[T] {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	sub := &Subscription{bus: b, ch: make(chan Event, b.buffer)}
+	sub := &Subscription[T]{bus: b, ch: make(chan T, b.buffer)}
 	if b.closed {
 		sub.closed.Store(true)
 		close(sub.ch)
@@ -41,7 +41,7 @@ func (b *Bus) Subscribe() *Subscription {
 	return sub
 }
 
-func (b *Bus) Publish(ev Event) {
+func (b *Bus[T]) Publish(value T) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -49,14 +49,14 @@ func (b *Bus) Publish(ev Event) {
 	}
 	for sub := range b.subs {
 		select {
-		case sub.ch <- ev:
+		case sub.ch <- value:
 		default:
 			sub.dropped.Add(1)
 		}
 	}
 }
 
-func (b *Bus) Close() {
+func (b *Bus[T]) Close() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -67,18 +67,18 @@ func (b *Bus) Close() {
 		sub.closed.Store(true)
 		close(sub.ch)
 	}
-	b.subs = make(map[*Subscription]struct{})
+	b.subs = make(map[*Subscription[T]]struct{})
 }
 
-func (s *Subscription) Events() <-chan Event {
+func (s *Subscription[T]) Events() <-chan T {
 	return s.ch
 }
 
-func (s *Subscription) Dropped() int64 {
+func (s *Subscription[T]) Dropped() int64 {
 	return s.dropped.Load()
 }
 
-func (s *Subscription) Unsubscribe() {
+func (s *Subscription[T]) Unsubscribe() {
 	s.bus.mu.Lock()
 	defer s.bus.mu.Unlock()
 	if s.closed.Load() {

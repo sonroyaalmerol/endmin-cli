@@ -13,10 +13,9 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/snry-agy/internal/pubsub"
 	"github.com/sonroyaalmerol/snry-agy/workflow"
 )
-
-const DefaultBuffer = 256
 
 const (
 	DeliverAsSteer    = "steer"
@@ -64,7 +63,7 @@ type Run struct {
 	core   *Core
 	host   *workflow.Host
 	rt     *agent.Runtime
-	bus    *Bus
+	bus    *pubsub.Bus[Event]
 	sub    *Subscription
 	agent  *agent.Subscription
 	stop   context.CancelFunc
@@ -220,7 +219,7 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Ta
 		id:     id,
 		core:   c,
 		rt:     rt,
-		bus:    NewBus(DefaultBuffer),
+		bus:    pubsub.New[Event](pubsub.DefaultBuffer),
 		model:  model,
 		effort: effort,
 	}

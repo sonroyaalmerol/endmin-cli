@@ -5,7 +5,10 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
+	"github.com/sonroyaalmerol/snry-agy/internal/pubsub"
 )
+
+type Subscription = pubsub.Subscription[Event]
 
 type EventType string
 
