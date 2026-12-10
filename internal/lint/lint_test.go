@@ -618,9 +618,6 @@ func (a *analyzer) bufferedMake(expr ast.Expr) (bufInfo, bool) {
 }
 
 func (a *analyzer) tracked(g *ast.GoStmt, stack []ast.Node) bool {
-	if a.goTrackedByWaitGroup(g, stack) {
-		return true
-	}
 	inLit := false
 	if lit, ok := g.Call.Fun.(*ast.FuncLit); ok && lit.Body != nil {
 		inLit = a.hasTracking(lit.Body, token.NoPos)
@@ -638,26 +635,6 @@ func (a *analyzer) tracked(g *ast.GoStmt, stack []ast.Node) bool {
 		}
 	}
 	return true
-}
-
-func (a *analyzer) goTrackedByWaitGroup(g *ast.GoStmt, stack []ast.Node) bool {
-	sel, ok := g.Call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Go" || !a.isWaitGroup(sel.X) {
-		return false
-	}
-	id, ok := sel.X.(*ast.Ident)
-	if !ok {
-		return false
-	}
-	obj := a.info.Uses[id]
-	if obj == nil {
-		return false
-	}
-	fd := enclosingFunc(stack)
-	if fd == nil || fd.Body == nil {
-		return false
-	}
-	return a.waited(fd.Body, obj, g)
 }
 
 func (a *analyzer) localTrackers(fd *ast.FuncDecl, before token.Pos) []types.Object {
