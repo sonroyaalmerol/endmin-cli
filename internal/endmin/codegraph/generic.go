@@ -111,7 +111,7 @@ func indexGeneric(ctx context.Context, root string, prev map[string]genericFile)
 		if lang, ok := languageFor(rel); ok {
 			file.lang = lang.name
 			if result, parseErr := parseSource(ctx, lang, rel, data); parseErr == nil {
-				file.decls = declsFromTS(rel, result.decls)
+				file.decls = declsFromTS(rel, lang.name, result.decls)
 				file.refs = result.refs
 				out[rel] = file
 				return nil
@@ -152,7 +152,7 @@ func indexRegexFile(rel string, data []byte) []Decl {
 				File:    rel,
 				Line:    number,
 				EndLine: number,
-				Test:    strings.HasPrefix(match[1], "Test"),
+				Test:    isTestDecl(rel, match[1], "", false),
 			})
 			break
 		}

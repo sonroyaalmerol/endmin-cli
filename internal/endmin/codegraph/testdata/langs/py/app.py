@@ -20,3 +20,7 @@ def run_all():
     greeting = Helper.build()
     other = format_name("a")
     return greeting, other, helper("b")
+
+
+def testx():
+    return helper("c")

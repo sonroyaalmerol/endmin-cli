@@ -26,3 +26,8 @@ fn main() {
     let other = Engine::new().start();
     let _ = (speed, other);
 }
+
+#[test]
+fn checks_run() {
+    helper();
+}

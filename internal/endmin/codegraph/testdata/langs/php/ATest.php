@@ -4,7 +4,7 @@ namespace Demo;
 
 class WidgetCases
 {
-    public function testRender()
+    public function testFoo()
     {
         return 1;
     }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,6 +54,7 @@ type tsDecl struct {
 	startLine int
 	startCol  int
 	endLine   int
+	marked    bool
 }
 
 type declKey struct {
@@ -250,6 +252,7 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 		var kind string
 		var name string
 		var node *gotreesitter.Node
+		nameRow := 0
 		for _, capture := range match.Captures {
 			switch {
 			case strings.HasPrefix(capture.Name, "definition."):
@@ -257,6 +260,7 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 				node = capture.Node
 			case capture.Name == "name":
 				name = strings.TrimSpace(capture.Node.Text(src))
+				nameRow = int(capture.Node.StartPoint().Row) + 1
 			case capture.Name == "reference.call":
 				text := strings.TrimSpace(capture.Node.Text(src))
 				if text == "" {
@@ -303,6 +307,9 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 			startLine: start,
 			startCol:  col,
 			endLine:   int(node.EndPoint().Row) + 1,
+		}
+		if declKind == KindFunc || declKind == KindMethod {
+			decl.marked = testMarked(lang.family, headerText(src, start, nameRow))
 		}
 		decls = append(decls, decl)
 	}
@@ -471,19 +478,73 @@ func packageName(name, text string) string {
 	return fields[0]
 }
 
-func isTestDecl(rel, name string) bool {
-	if strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "test_") {
+func isTestDecl(rel, name, lang string, marked bool) bool {
+	if marked || strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "test_") {
 		return true
 	}
 	ext := strings.ToLower(filepath.Ext(rel))
-	if !tsTestExtensions[ext] {
-		return false
+	if tsTestExtensions[ext] {
+		base := strings.ToLower(filepath.Base(rel))
+		if strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") {
+			return true
+		}
 	}
-	base := strings.ToLower(filepath.Base(rel))
-	return strings.Contains(base, ".test.") || strings.Contains(base, ".spec.")
+	switch lang {
+	case "python":
+		return strings.HasPrefix(name, "test") || strings.HasPrefix(name, "Test")
+	case "ruby":
+		return strings.HasSuffix(rel, "_spec.rb") || strings.HasSuffix(rel, "_test.rb")
+	case "php":
+		if strings.HasPrefix(name, "test") {
+			return true
+		}
+		return strings.HasSuffix(rel, "Test.php")
+	}
+	return false
 }
 
-func declsFromTS(rel string, decls []tsDecl) []Decl {
+var testMarkPatterns = map[string]*regexp.Regexp{
+	"jvm":     regexp.MustCompile(`@(Test|ParameterizedTest|RepeatedTest|TestFactory)\b`),
+	"c_sharp": regexp.MustCompile(`\[(?:[\w.]*\.)?(Test|Fact|Theory|TestMethod|TestCase)\b`),
+	"rust":    regexp.MustCompile(`#\[(?:[\w:]*::)?test\]`),
+	"php":     regexp.MustCompile(`#\[Test\]|@test\b`),
+}
+
+func testMarked(family, header string) bool {
+	pattern, ok := testMarkPatterns[family]
+	if !ok {
+		return false
+	}
+	return pattern.MatchString(header)
+}
+
+func headerText(src []byte, startRow, nameRow int) string {
+	lines := strings.Split(string(src), "\n")
+	if startRow < 1 {
+		startRow = 1
+	}
+	if nameRow < startRow {
+		nameRow = startRow
+	}
+	first := startRow - 1
+	for first > 0 {
+		text := strings.TrimSpace(lines[first-1])
+		if !strings.HasPrefix(text, "@") && !strings.HasPrefix(text, "[") && !strings.HasPrefix(text, "#[") {
+			break
+		}
+		first--
+	}
+	last := nameRow - 1
+	if last >= len(lines) {
+		last = len(lines) - 1
+	}
+	if first > last {
+		return ""
+	}
+	return strings.Join(lines[first:last+1], "\n")
+}
+
+func declsFromTS(rel, lang string, decls []tsDecl) []Decl {
 	dir := filepath.ToSlash(filepath.Dir(rel))
 	if dir == "." {
 		dir = ""
@@ -507,7 +568,7 @@ func declsFromTS(rel string, decls []tsDecl) []Decl {
 			File:    rel,
 			Line:    decl.startLine,
 			EndLine: decl.endLine,
-			Test:    isTestDecl(rel, decl.name),
+			Test:    isTestDecl(rel, decl.name, lang, decl.marked),
 		})
 	}
 	return out

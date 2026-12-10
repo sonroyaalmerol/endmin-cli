@@ -177,7 +177,7 @@ func TestTreeSitterSameLineDecls(t *testing.T) {
 	if len(result.decls) != 2 {
 		t.Fatalf("decls = %+v, want 2", result.decls)
 	}
-	decls := declsFromTS("f.ts", result.decls)
+	decls := declsFromTS("f.ts", "typescript", result.decls)
 	if decls[0].Name != "a" || decls[1].Name != "b" {
 		t.Fatalf("decls = %+v", decls)
 	}
@@ -529,6 +529,46 @@ func TestTreeSitterFallback(t *testing.T) {
 	page := indexRegexFile("ui/page.templ", []byte("templ Page() {\n}\n"))
 	if len(page) != 1 || page[0].Name != "Page" {
 		t.Fatalf("regex decls = %+v", page)
+	}
+}
+
+func TestTreeSitterTestDetection(t *testing.T) {
+	t.Parallel()
+	graph, err := Build(context.Background(), "testdata/langs", Options{})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	cases := []struct {
+		file string
+		name string
+		test bool
+	}{
+		{"java/A.java", "checksRun", true},
+		{"java/A.java", "run", false},
+		{"cs/A.cs", "ChecksRender", true},
+		{"cs/A.cs", "Render", false},
+		{"kt/A.kt", "checksRender", true},
+		{"kt/A.kt", "render", false},
+		{"rs/a.rs", "checks_run", true},
+		{"rs/a.rs", "helper", false},
+		{"rb/a_spec.rb", "renders", true},
+		{"rb/a.rb", "build", false},
+		{"py/app.py", "testx", true},
+		{"py/app.py", "helper", false},
+		{"php/ATest.php", "testFoo", true},
+		{"php/A.php", "build", false},
+	}
+	for _, tc := range cases {
+		decl := declIn(t, graph, tc.file, tc.name)
+		if decl.Test != tc.test {
+			t.Fatalf("%s in %s Test = %t, want %t", tc.name, tc.file, decl.Test, tc.test)
+		}
+	}
+	if !isTestDecl("php/a.php", "render", "php", true) {
+		t.Fatal("php marker was not detected")
+	}
+	if isTestDecl("php/a.php", "render", "php", false) {
+		t.Fatal("php helper was marked as a test")
 	}
 }
 

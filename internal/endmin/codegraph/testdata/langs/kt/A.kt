@@ -9,6 +9,11 @@ class Widget {
     fun paint(): Int {
         return 1
     }
+
+    @Test
+    fun checksRender(): Int {
+        return render()
+    }
 }
 
 object Factory {
