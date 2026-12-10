@@ -109,9 +109,7 @@ func (j *Judge) candidateKeys(ctx context.Context) []string {
 	if listed, err := j.Models.Available(ctx); err == nil {
 		keys = ports.Keys(listed)
 	}
-	if len(keys) == 0 {
-		keys = j.configuredKeys()
-	}
+	keys = append(keys, j.configuredKeys()...)
 	seen := make(map[string]bool, len(keys))
 	out := make([]string, 0, len(keys))
 	for _, key := range keys {

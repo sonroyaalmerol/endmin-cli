@@ -26,6 +26,7 @@ type (
 	CompleteRequest    = ports.CompleteRequest
 	CompleteResponse   = ports.CompleteResponse
 	ContentBlock       = ports.ContentBlock
+	ToolCall           = ports.ToolCall
 	ModelInfo          = ports.ModelInfo
 	ModelInfoer        = ports.ModelInfoer
 	ModelClassifier    = ports.ModelClassifier

@@ -2,8 +2,10 @@ package workflow
 
 import (
 	"context"
+	"strings"
 
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
 )
 
 func (h *Host) Current() *mwp.Current {
@@ -13,7 +15,13 @@ func (h *Host) Current() *mwp.Current {
 }
 
 func (h *Host) Find(provider, id string) (mwp.ModelRef, bool) {
-	if id == "" || provider != mwp.DriverProvider {
+	if id == "" {
+		return mwp.ModelRef{}, false
+	}
+	if provider == mwp.DriverProvider {
+		return mwp.ModelRef{Provider: provider, ID: id}, true
+	}
+	if _, ok := h.opts.Models.Provider(provider); !ok {
 		return mwp.ModelRef{}, false
 	}
 	return mwp.ModelRef{Provider: provider, ID: id}, true
@@ -50,12 +58,87 @@ func (h *Host) SetThinking(level string) {
 	h.emit(EventEffortUpdate, h.SessionID(), map[string]any{"effort": level})
 }
 
-func (h *Host) APIKey(context.Context, string) (string, error) {
-	return "", ErrUnsupported
+func (h *Host) keys() llm.KeyResolver {
+	return llm.KeyResolver{Providers: h.opts.Models.Providers, AgentDir: h.opts.AgentDir}
 }
 
-func (h *Host) Complete(context.Context, mwp.CompleteRequest) (mwp.CompleteResponse, error) {
-	return mwp.CompleteResponse{}, ErrUnsupported
+func (h *Host) client() *llm.Client {
+	return llm.NewClient(h.opts.Models, h.keys(), h.opts.Doer)
+}
+
+func (h *Host) APIKey(ctx context.Context, provider string) (string, error) {
+	if provider == "" || provider == mwp.DriverProvider {
+		return "", ErrUnsupported
+	}
+	return h.keys().APIKey(ctx, provider)
+}
+
+func (h *Host) Complete(ctx context.Context, req mwp.CompleteRequest) (mwp.CompleteResponse, error) {
+	if req.Model.Provider == mwp.DriverProvider {
+		return mwp.CompleteResponse{}, ErrUnsupported
+	}
+	chat := llm.ChatRequest{
+		Provider:  req.Model.Provider,
+		Model:     req.Model.ID,
+		MaxTokens: req.MaxTokens,
+	}
+	if strings.TrimSpace(req.SystemPrompt) != "" {
+		chat.Messages = append(chat.Messages, llm.Message{Role: "system", Content: req.SystemPrompt})
+	}
+	for _, message := range req.Messages {
+		chat.Messages = append(chat.Messages, llm.Message{Role: message.Role, Content: message.Content})
+	}
+	for _, tool := range req.Tools {
+		chat.Tools = append(chat.Tools, llm.ToolSpec{Name: tool.Name, Description: tool.Description, Parameters: tool.Parameters})
+	}
+	if req.ToolChoice != nil {
+		chat.ToolChoice = &llm.ToolChoice{Type: req.ToolChoice.Type, Name: req.ToolChoice.Name}
+	}
+	if req.ResponseFormat != nil {
+		chat.ResponseFormat = &llm.ResponseFormat{
+			Type:   req.ResponseFormat.Type,
+			Name:   req.ResponseFormat.Name,
+			Schema: req.ResponseFormat.Schema,
+			Strict: req.ResponseFormat.Strict,
+		}
+	}
+	response, err := h.client().Complete(ctx, chat)
+	if err != nil {
+		return mwp.CompleteResponse{}, err
+	}
+	return completionResponse(response), nil
+}
+
+func completionResponse(response llm.ChatResponse) mwp.CompleteResponse {
+	out := mwp.CompleteResponse{StopReason: completionStopReason(response), Usage: response.Usage}
+	if response.Content != "" {
+		out.Content = []mwp.ContentBlock{{Type: "text", Text: response.Content}}
+	}
+	for _, call := range response.ToolCalls {
+		out.ToolCalls = append(out.ToolCalls, mwp.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments})
+	}
+	if response.FinishReason == "content_filter" {
+		out.StopReason = mwp.StopReasonError
+		out.ErrorMessage = "the provider filtered the completion"
+	}
+	if out.StopReason == mwp.StopReasonError && out.ErrorMessage == "" {
+		out.ErrorMessage = "the provider returned no content"
+	}
+	return out
+}
+
+func completionStopReason(response llm.ChatResponse) string {
+	switch response.FinishReason {
+	case "":
+		if response.Content == "" && len(response.ToolCalls) == 0 {
+			return mwp.StopReasonError
+		}
+		return "stop"
+	case "content_filter":
+		return mwp.StopReasonError
+	default:
+		return response.FinishReason
+	}
 }
 
 func (h *Host) Available(context.Context) ([]mwp.Model, error) {

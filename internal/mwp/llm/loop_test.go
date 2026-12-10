@@ -1,0 +1,369 @@
+package llm_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+)
+
+type script struct {
+	mu       sync.Mutex
+	requests []map[string]any
+	handler  func(index int, request map[string]any) string
+}
+
+func newScript(t *testing.T, handler func(index int, request map[string]any) string) (*script, *httptest.Server) {
+	t.Helper()
+	s := &script{handler: handler}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+			return
+		}
+		var request map[string]any
+		if err := json.Unmarshal(body, &request); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		s.mu.Lock()
+		index := len(s.requests)
+		s.requests = append(s.requests, request)
+		s.mu.Unlock()
+		reply := s.handler(index, request)
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := io.WriteString(w, reply); err != nil {
+			t.Errorf("write reply: %v", err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return s, srv
+}
+
+func (s *script) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.requests)
+}
+
+func (s *script) request(index int) map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.requests[index]
+}
+
+func toolReply(id, name, arguments string) string {
+	return fmt.Sprintf(`{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":%q,"type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`, id, name, arguments)
+}
+
+func textReply(text string) string {
+	encoded, err := json.Marshal(text)
+	if err != nil {
+		return `{"choices":[]}`
+	}
+	return fmt.Sprintf(`{"choices":[{"message":{"role":"assistant","content":%s},"finish_reason":"stop"}]}`, encoded)
+}
+
+func submitReply(markdown, outcome string) string {
+	args, err := json.Marshal(map[string]string{"markdown": markdown, "outcome": outcome})
+	if err != nil {
+		return `{"choices":[]}`
+	}
+	return toolReply("submit", llm.SubmitToolName, string(args))
+}
+
+func discoverMarkdown() string {
+	return "## Findings\nThe cache is cold.\n\n## Paths\ninternal/cache.go\n"
+}
+
+func executeMarkdown() string {
+	return "## Changes\nAdded the cache.\n\n## Checks\ngo test ./...\n\n## Deviations\nNone.\n\n## Remaining risks\nNone.\n"
+}
+
+func testLoop(t *testing.T, url, workspace string, stage pipeline.StageID, mutate func(*llm.Loop)) *llm.Loop {
+	t.Helper()
+	client := &llm.Client{
+		Providers: map[string]modelconfig.Provider{"test": {BaseURL: url, Tools: true, JSONSchema: true}},
+		Keys:      keys{"test": testKey},
+	}
+	loop := &llm.Loop{
+		Client:       client,
+		Model:        ports.ModelRef{Provider: "test", ID: "test-model"},
+		Stage:        stage,
+		SystemPrompt: "You are a worker.",
+		Prompt:       "Do the stage.",
+		Workspace:    workspace,
+		MaxTurns:     8,
+	}
+	if mutate != nil {
+		mutate(loop)
+	}
+	return loop
+}
+
+func toolMessages(t *testing.T, request map[string]any) []string {
+	t.Helper()
+	raw, ok := request["messages"].([]any)
+	if !ok {
+		t.Fatalf("messages = %v", request["messages"])
+	}
+	var out []string
+	for _, item := range raw {
+		message, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("message = %v", item)
+		}
+		if message["role"] == "tool" {
+			content, _ := message["content"].(string)
+			out = append(out, content)
+		}
+	}
+	return out
+}
+
+func TestLoopSubmitsAnAcceptedOutput(t *testing.T) {
+	srv, hts := newScript(t, func(int, map[string]any) string {
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	workspace := t.TempDir()
+	output, err := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, nil).Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output.Stage != pipeline.StageDiscover || output.Outcome != pipeline.OutcomeAdvance || output.Markdown != discoverMarkdown() {
+		t.Fatalf("output = %+v", output)
+	}
+	if srv.count() != 1 {
+		t.Fatalf("requests = %d, want 1", srv.count())
+	}
+	request := srv.request(0)
+	tools, ok := request["tools"].([]any)
+	if !ok || len(tools) == 0 {
+		t.Fatalf("tools = %v", request["tools"])
+	}
+	var submit map[string]any
+	for _, item := range tools {
+		tool, _ := item.(map[string]any)
+		function, _ := tool["function"].(map[string]any)
+		if function["name"] == llm.SubmitToolName {
+			submit, _ = function["parameters"].(map[string]any)
+		}
+	}
+	if submit == nil {
+		t.Fatal("the submit_output tool is missing")
+	}
+	properties, _ := submit["properties"].(map[string]any)
+	outcome, _ := properties["outcome"].(map[string]any)
+	enum, _ := outcome["enum"].([]any)
+	schema, ok := pipeline.Lookup(pipeline.StageDiscover)
+	if !ok {
+		t.Fatal("the discover schema is missing")
+	}
+	want := schema.OutcomeEnum()
+	if len(enum) != len(want) {
+		t.Fatalf("outcome enum = %v, want %v", enum, want)
+	}
+	for i, value := range enum {
+		if value != want[i] {
+			t.Fatalf("outcome enum = %v, want %v", enum, want)
+		}
+	}
+}
+
+func TestLoopStopsAtMaxTurns(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv, hts := newScript(t, func(int, map[string]any) string {
+		return toolReply("read", llm.ReadToolName, `{"path":"a.txt"}`)
+	})
+	loop := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, func(l *llm.Loop) { l.MaxTurns = 3 })
+	_, err := loop.Run(context.Background())
+	if !errors.Is(err, llm.ErrMaxTurns) {
+		t.Fatalf("err = %v, want ErrMaxTurns", err)
+	}
+	if srv.count() != 3 {
+		t.Fatalf("requests = %d, want 3", srv.count())
+	}
+}
+
+func TestLoopRejectsPathsOutsideTheWorkspace(t *testing.T) {
+	workspace := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("secret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(workspace, "link.txt")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+		switch index {
+		case 0:
+			return toolReply("escape", llm.ReadToolName, `{"path":"../secret.txt"}`)
+		case 1:
+			return toolReply("link", llm.ReadToolName, `{"path":"link.txt"}`)
+		default:
+			return submitReply(discoverMarkdown(), "advance")
+		}
+	})
+	if _, err := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, nil).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	results := toolMessages(t, srv.request(2))
+	if len(results) != 2 {
+		t.Fatalf("tool results = %v", results)
+	}
+	for _, result := range results {
+		if !strings.Contains(result, llm.ErrPathEscape.Error()) {
+			t.Fatalf("tool result = %q, want a path denial", result)
+		}
+	}
+}
+
+func TestLoopReturnsGateDenialsToTheModel(t *testing.T) {
+	workspace := t.TempDir()
+	var gated []string
+	gate := func(_ context.Context, call llm.ToolCall) error {
+		gated = append(gated, call.Name)
+		return errors.New("writes are refused outside execute")
+	}
+	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+		if index == 0 {
+			return toolReply("write", llm.WriteToolName, `{"path":"notes.txt","content":"x"}`)
+		}
+		return submitReply(executeMarkdown(), "done")
+	})
+	loop := testLoop(t, hts.URL, workspace, pipeline.StageExecute, func(l *llm.Loop) { l.Gate = gate })
+	output, err := loop.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output.Outcome != pipeline.OutcomeDone {
+		t.Fatalf("output = %+v", output)
+	}
+	if len(gated) != 1 || gated[0] != llm.WriteToolName {
+		t.Fatalf("gated calls = %v", gated)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "notes.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the gate did not stop the write: %v", err)
+	}
+	results := toolMessages(t, srv.request(1))
+	if len(results) != 1 || !strings.Contains(results[0], "writes are refused") {
+		t.Fatalf("tool results = %v", results)
+	}
+}
+
+func TestLoopKillsTheProcessGroupOnTimeout(t *testing.T) {
+	workspace := t.TempDir()
+	pid := 0
+	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+		if index == 0 {
+			return toolReply("sleep", llm.BashToolName, `{"command":"sleep 30 & echo $!; wait","timeoutMs":300}`)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	if _, err := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, nil).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	result := toolMessages(t, srv.request(1))
+	if len(result) != 1 || !strings.Contains(result[0], "command killed: timeout") {
+		t.Fatalf("bash result = %v", result)
+	}
+	for _, field := range strings.Fields(result[0]) {
+		value, err := strconv.Atoi(field)
+		if err == nil && value > 1 {
+			pid = value
+			break
+		}
+	}
+	if pid == 0 {
+		t.Fatalf("the bash result holds no pid: %v", result)
+	}
+	if !processStopped(t, pid) {
+		t.Fatalf("the background child %d still runs after the timeout", pid)
+	}
+}
+
+func processStopped(t *testing.T, pid int) bool {
+	t.Helper()
+	path := fmt.Sprintf("/proc/%d/stat", pid)
+	for range 100 {
+		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+		fields := strings.Fields(string(data))
+		if len(fields) >= 3 {
+			state := fields[2]
+			if state == "Z" || state == "X" || state == "x" {
+				return true
+			}
+		}
+		timer := time.NewTimer(20 * time.Millisecond)
+		<-timer.C
+	}
+	return false
+}
+
+func TestLoopTruncatesToolOutput(t *testing.T) {
+	workspace := t.TempDir()
+	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+		if index == 0 {
+			return toolReply("big", llm.BashToolName, `{"command":"head -c 200000 /dev/zero | tr '\\0' x"}`)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	if _, err := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, nil).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	results := toolMessages(t, srv.request(1))
+	if len(results) != 1 {
+		t.Fatalf("tool results = %d", len(results))
+	}
+	if len(results[0]) > (64<<10)+128 {
+		t.Fatalf("tool result is %d bytes, want at most 64 KiB", len(results[0]))
+	}
+	if !strings.Contains(results[0], "truncated") {
+		t.Fatalf("the result holds no truncation marker")
+	}
+}
+
+func TestLoopRejectsUnknownStages(t *testing.T) {
+	_, hts := newScript(t, func(int, map[string]any) string {
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), pipeline.StageID("nonsense"), nil)
+	if _, err := loop.Run(context.Background()); !errors.Is(err, llm.ErrUnknownStage) {
+		t.Fatalf("err = %v, want ErrUnknownStage", err)
+	}
+}
+
+func TestLoopMissingWorkspace(t *testing.T) {
+	_, hts := newScript(t, func(int, map[string]any) string {
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, filepath.Join(t.TempDir(), "missing"), pipeline.StageDiscover, nil)
+	if _, err := loop.Run(context.Background()); err == nil {
+		t.Fatal("Run accepted a missing workspace")
+	}
+}

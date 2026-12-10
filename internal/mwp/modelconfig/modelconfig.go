@@ -34,31 +34,33 @@ var (
 )
 
 type Config struct {
-	MaxTokens        map[string]int `json:"maxTokens,omitempty"`
-	Presets          []Preset       `json:"presets,omitempty"`
-	Scouts           []string       `json:"scouts"`
-	Implementers     []string       `json:"implementers"`
-	Antigravity      []string       `json:"antigravity"`
-	Reviewer         []string       `json:"reviewer"`
-	Compaction       []string       `json:"compaction"`
-	Preferences      []string       `json:"preferences"`
-	ExcludeProviders []string       `json:"excludeProviders,omitempty"`
-	Router           *Router        `json:"router,omitempty"`
-	Skills           *Skills        `json:"skills,omitempty"`
+	MaxTokens        map[string]int      `json:"maxTokens,omitempty"`
+	Presets          []Preset            `json:"presets,omitempty"`
+	Scouts           []string            `json:"scouts"`
+	Implementers     []string            `json:"implementers"`
+	Antigravity      []string            `json:"antigravity"`
+	Reviewer         []string            `json:"reviewer"`
+	Compaction       []string            `json:"compaction"`
+	Preferences      []string            `json:"preferences"`
+	ExcludeProviders []string            `json:"excludeProviders,omitempty"`
+	Providers        map[string]Provider `json:"providers,omitempty"`
+	Router           *Router             `json:"router,omitempty"`
+	Skills           *Skills             `json:"skills,omitempty"`
 }
 
 type layer struct {
-	MaxTokens        *map[string]int  `json:"maxTokens"`
-	Presets          *json.RawMessage `json:"presets"`
-	Scouts           *[]string        `json:"scouts"`
-	Implementers     *[]string        `json:"implementers"`
-	Antigravity      *[]string        `json:"antigravity"`
-	Reviewer         *[]string        `json:"reviewer"`
-	Compaction       *[]string        `json:"compaction"`
-	Preferences      *[]string        `json:"preferences"`
-	ExcludeProviders *[]string        `json:"excludeProviders"`
-	Router           *Router          `json:"router"`
-	Skills           *Skills          `json:"skills"`
+	MaxTokens        *map[string]int      `json:"maxTokens"`
+	Presets          *json.RawMessage     `json:"presets"`
+	Scouts           *[]string            `json:"scouts"`
+	Implementers     *[]string            `json:"implementers"`
+	Antigravity      *[]string            `json:"antigravity"`
+	Reviewer         *[]string            `json:"reviewer"`
+	Compaction       *[]string            `json:"compaction"`
+	Preferences      *[]string            `json:"preferences"`
+	ExcludeProviders *[]string            `json:"excludeProviders"`
+	Providers        *map[string]Provider `json:"providers"`
+	Router           *Router              `json:"router"`
+	Skills           *Skills              `json:"skills"`
 }
 
 type Skills struct {
@@ -156,6 +158,9 @@ func (c *Config) apply(raw []byte, subject string) error {
 	if l.ExcludeProviders != nil {
 		c.ExcludeProviders = *l.ExcludeProviders
 	}
+	if l.Providers != nil {
+		c.Providers = *l.Providers
+	}
 	if l.Presets != nil {
 		var presets []Preset
 		dec := json.NewDecoder(bytes.NewReader(*l.Presets))
@@ -235,6 +240,9 @@ func (c Config) Validate() error {
 		}
 	}
 	if err := validatePresets(c.Presets); err != nil {
+		return err
+	}
+	if err := validateProviders(c.Providers); err != nil {
 		return err
 	}
 	if c.Router != nil {
