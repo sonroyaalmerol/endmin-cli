@@ -67,6 +67,7 @@ type env struct {
 	llmScript       func(index int, request map[string]any) string
 	llmRequests     []map[string]any
 	selects         []selectCall
+	events          []eventRecord
 	onAgy           context.CancelFunc
 }
 
@@ -117,7 +118,7 @@ func newEnvWith(t *testing.T, models modelconfig.Config, contracts bool) *env {
 	}
 	e.runner = &workertest.Runner{}
 	e.runner.Handler = e.route
-	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: agentDir, Endpoints: e.endpoints, Models: e.withLLM(models)})
+	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: agentDir, Endpoints: e.endpoints, Models: e.withLLM(models), Events: e.captureEvent})
 	return e
 }
 
@@ -241,6 +242,27 @@ func (e *env) startLLMServer() {
 	}))
 	e.t.Cleanup(srv.Close)
 	e.llmURL = srv.URL
+}
+
+type eventRecord struct {
+	Kind string
+	Data any
+}
+
+func (e *env) captureEvent(kind string, data any) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.events = append(e.events, eventRecord{Kind: kind, Data: data})
+}
+
+func (e *env) eventKinds() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	kinds := make([]string, 0, len(e.events))
+	for _, event := range e.events {
+		kinds = append(kinds, event.Kind)
+	}
+	return kinds
 }
 
 func (e *env) set(fn func()) {

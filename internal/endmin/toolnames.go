@@ -8,9 +8,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 )
 
-var exposedToolNames = []string{engine.ToolWorkflowStart, engine.ToolWorkflowControl, engine.ToolWorkflowHandoff, engine.ToolWorkflowRead, engine.ToolWorkflowLs, engine.ToolWorkflowGrep, engine.ToolWorkflowKnowledgeSearch, engine.ToolCodeSymbols, engine.ToolCodeDefinition, engine.ToolCodeCallers, engine.ToolCodeCallees, engine.ToolCodeImpact, worker.ToolAgyWorkerName, worker.ToolImplementWorkerName}
+var exposedToolNames = []string{engine.ToolWorkflowStart, engine.ToolWorkflowControl, engine.ToolWorkflowHandoff, engine.ToolWorkflowRead, engine.ToolWorkflowLs, engine.ToolWorkflowGrep, engine.ToolWorkflowKnowledgeSearch, engine.ToolWorkflowCheck, engine.ToolWorkflowEvidence, engine.ToolCodeSymbols, engine.ToolCodeDefinition, engine.ToolCodeCallers, engine.ToolCodeCallees, engine.ToolCodeImpact, worker.ToolAgyWorkerName, worker.ToolImplementWorkerName}
 
-var ownToolNames = []string{"implement_worker", "workflow_handoff", "workflow_control", "workflow_read", "workflow_ls", "workflow_grep", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", "agy_worker", "workflow_start"}
+var ownToolNames = []string{"implement_worker", "workflow_handoff", "workflow_control", "workflow_read", "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", "agy_worker", "workflow_start"}
 
 var nativeToolNames = map[string]string{
 	"read_file":                  "read",

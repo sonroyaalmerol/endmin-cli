@@ -70,6 +70,27 @@ func TestStagePolicyBridgeCallsAreAllowed(t *testing.T) {
 	}
 }
 
+func TestStagePolicyEvidenceAndCodeCallsAreAllowed(t *testing.T) {
+	f := newFixture(t, nil)
+	host := f.host
+	for stage := endmin.StageResearch; stage <= endmin.StageExecute; stage++ {
+		host.setEntries(stageEntries(stage))
+		host.SetActive([]string{"read"})
+		for _, name := range []string{"mcp_workflow_code_symbols", "mcp_workflow_workflow_check", "mcp_workflow_workflow_evidence"} {
+			decision, err := host.policy().Decide(context.Background(), agent.PermissionRequest{
+				SessionID: host.SessionID(),
+				Request:   acp.PermissionRequest{SessionID: host.SessionID(), ToolCall: acp.ToolCallUpdate{Name: name, Kind: acp.ToolKindOther}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if decision.Verdict != agent.VerdictAllow {
+				t.Fatalf("stage %d %s = %d (%s), want allow", stage, name, decision.Verdict, decision.Reason)
+			}
+		}
+	}
+}
+
 func TestStagePolicyUnknownTools(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host

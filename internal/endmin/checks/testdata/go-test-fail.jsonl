@@ -1,0 +1,15 @@
+{"Time":"2025-01-01T00:00:00Z","Action":"start","Package":"fix/a"}
+{"Time":"2025-01-01T00:00:00Z","Action":"run","Package":"fix/a","Test":"TestPass"}
+{"Time":"2025-01-01T00:00:00Z","Action":"output","Package":"fix/a","Test":"TestPass","Output":"=== RUN   TestPass\n"}
+{"Time":"2025-01-01T00:00:00Z","Action":"output","Package":"fix/a","Test":"TestPass","Output":"--- PASS: TestPass (0.00s)\n"}
+{"Time":"2025-01-01T00:00:00Z","Action":"pass","Package":"fix/a","Test":"TestPass","Elapsed":0}
+{"Time":"2025-01-01T00:00:00Z","Action":"run","Package":"fix/a","Test":"TestFail"}
+{"Time":"2025-01-01T00:00:00Z","Action":"output","Package":"fix/a","Test":"TestFail","Output":"=== RUN   TestFail\n"}
+{"Time":"2025-01-01T00:00:00Z","Action":"output","Package":"fix/a","Test":"TestFail","Output":"    a_test.go:12: boom\n"}
+{"Time":"2025-01-01T00:00:00Z","Action":"output","Package":"fix/a","Test":"TestFail","Output":"panic: boom [recovered]\n"}
+{"Time":"2025-01-01T00:00:00Z","Action":"output","Package":"fix/a","Test":"TestFail","Output":"\t/workspace/internal/a/a.go:40 +0x1\n"}
+{"Time":"2025-01-01T00:00:00Z","Action":"output","Package":"fix/a","Test":"TestFail","Output":"--- FAIL: TestFail (0.01s)\n"}
+{"Time":"2025-01-01T00:00:00Z","Action":"fail","Package":"fix/a","Test":"TestFail","Elapsed":0.01}
+{"Time":"2025-01-01T00:00:00Z","Action":"run","Package":"fix/a","Test":"TestSkip"}
+{"Time":"2025-01-01T00:00:00Z","Action":"skip","Package":"fix/a","Test":"TestSkip","Elapsed":0}
+{"Time":"2025-01-01T00:00:00Z","Action":"fail","Package":"fix/a","Elapsed":0.01}

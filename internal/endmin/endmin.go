@@ -49,6 +49,9 @@ type (
 
 	KnowledgeIndexedData = engine.KnowledgeIndexedData
 	KnowledgeFailedData  = engine.KnowledgeFailedData
+	CheckStartedData     = engine.CheckStartedData
+	CheckFinishedData    = engine.CheckFinishedData
+	EvidenceReportData   = engine.EvidenceReportData
 )
 
 const (
@@ -63,6 +66,9 @@ const (
 
 	EventKnowledgeIndexed = engine.EventKnowledgeIndexed
 	EventKnowledgeFailed  = engine.EventKnowledgeFailed
+	EventCheckStarted     = engine.EventCheckStarted
+	EventCheckFinished    = engine.EventCheckFinished
+	EventEvidenceReport   = engine.EventEvidence
 
 	VerdictReasonUnavailable = engine.VerdictReasonUnavailable
 

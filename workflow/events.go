@@ -38,6 +38,9 @@ const (
 
 	EventKnowledgeIndexed EventType = endmin.EventKnowledgeIndexed
 	EventKnowledgeFailed  EventType = endmin.EventKnowledgeFailed
+	EventCheckStarted     EventType = endmin.EventCheckStarted
+	EventCheckFinished    EventType = endmin.EventCheckFinished
+	EventEvidenceReport   EventType = endmin.EventEvidenceReport
 )
 
 type (
@@ -47,4 +50,7 @@ type (
 
 	KnowledgeIndexedData = endmin.KnowledgeIndexedData
 	KnowledgeFailedData  = endmin.KnowledgeFailedData
+	CheckStartedData     = endmin.CheckStartedData
+	CheckFinishedData    = endmin.CheckFinishedData
+	EvidenceReportData   = endmin.EvidenceReportData
 )

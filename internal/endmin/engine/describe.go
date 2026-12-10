@@ -56,6 +56,8 @@ const (
 	schemaCodeSymbol        = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300}}}`
 	schemaCodeGraph         = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5}}}`
 	schemaCodeImpact        = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"symbols":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"diff":{"type":"boolean"}}}`
+	schemaWorkflowCheck     = `{"type":"object","additionalProperties":false,"properties":{"checks":{"type":"array","items":{"type":"string","minLength":1,"maxLength":80},"maxItems":16},"scope":{"type":"string","enum":["impacted","all"]},"coverage":{"type":"boolean"}}}`
+	schemaWorkflowEvidence  = `{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","minLength":1,"maxLength":80}}}`
 )
 
 func jsonString(text string) string {
@@ -158,6 +160,20 @@ func toolSpecs(models modelconfig.Config) []ToolSpec {
 			Description:   ToolWorkflowKnowledgeSearchDesc,
 			DefaultActive: inactive(),
 			Parameters:    json.RawMessage(schemaWorkflowKnowledge),
+		},
+		{
+			Name:          ToolWorkflowCheck,
+			Label:         ToolWorkflowCheckLabel,
+			Description:   ToolWorkflowCheckDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaWorkflowCheck),
+		},
+		{
+			Name:          ToolWorkflowEvidence,
+			Label:         ToolWorkflowEvidenceLabel,
+			Description:   ToolWorkflowEvidenceDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaWorkflowEvidence),
 		},
 		{
 			Name:          ToolCodeSymbols,

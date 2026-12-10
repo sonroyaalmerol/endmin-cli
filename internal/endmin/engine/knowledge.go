@@ -18,7 +18,8 @@ const (
 	EventKnowledgeIndexed = "knowledge_indexed"
 	EventKnowledgeFailed  = "knowledge_failed"
 
-	knowledgeSnippetMax = 400
+	knowledgeSnippetMax    = 400
+	knowledgeEvidenceStage = "evidence"
 )
 
 type KnowledgeIndexedData struct {
@@ -84,6 +85,10 @@ func (e *Engine) knowledgeDocs(id string) ([]knowledge.Doc, error) {
 	if err == nil && strings.TrimSpace(string(task)) != "" {
 		docs = append(docs, knowledge.Doc{Stage: "task", File: "task.md", Markdown: string(task)})
 	}
+	docs, err = e.appendEvidenceDocs(id, docs)
+	if err != nil {
+		return nil, err
+	}
 	stage := workflow.Stages[workflow.StageResearch]
 	output := e.store.StageOutput(id, workflow.StageResearch)
 	entries, err := e.store.ReadDir(output)
@@ -111,6 +116,33 @@ func (e *Engine) knowledgeDocs(id string) ([]knowledge.Doc, error) {
 			File:     stage.Folder + "/output/" + name,
 			Markdown: string(data),
 		})
+	}
+	return docs, nil
+}
+
+func (e *Engine) appendEvidenceDocs(id string, docs []knowledge.Doc) ([]knowledge.Doc, error) {
+	dir := e.evidenceDir(id)
+	entries, err := e.store.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return docs, nil
+		}
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		names = append(names, entry.Name())
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		data, err := e.store.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, knowledge.Doc{Stage: knowledgeEvidenceStage, File: evidenceDirRel + "/" + name, Markdown: string(data)})
 	}
 	return docs, nil
 }

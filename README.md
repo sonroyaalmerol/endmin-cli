@@ -92,6 +92,19 @@ After a Research, Discover or scout handoff is accepted, the engine indexes the 
 - `workflow_knowledge_search` runs brute-force cosine over the current run (`scope: "run"`, the default) or over every run with the same `cwd.txt` (`scope: "project"`). Hits carry the run, stage, file, heading and text.
 - The map is exposed as a virtual overlay at `runs/<id>/knowledge/index.md`, `entities/<slug>.md` and `chunks/<n>.md`. From Design onward the kickoff points the model at it.
 - Success emits `knowledge_indexed{run, chunks, entities}`; a failure emits `knowledge_failed{run, error}` and never blocks the handoff.
+- Evidence summaries under `runs/<id>/evidence/*.md` are indexed too, with the stage `evidence`. Each record carries `ev-<n>`, the tree state, the commands, the pass/fail counts, failing tests and `path:line` diagnostics, so `workflow_knowledge_search` can cite `ev-<n>` directly.
+
+## Evidence
+
+`workflow_check` turns the repository's own tooling into ground truth. It is activated in every stage and never accepts free-form commands.
+
+- Auto-detection reads `go.mod` (`go build ./...`, `go vet ./...`, `go test -json -count=1 ./...`), `package.json` scripts (`build`, `test`, `lint`, `typecheck` via `npm run`), `Cargo.toml` (`cargo build`, `cargo test`), and `Makefile` or `Taskfile.yml` targets named `build`, `test` or `lint`.
+- `<cwd>/.endmin/checks.json` replaces the detected set with an array of `{name, argv[], kind: "build"|"test"|"lint"|"trace", timeoutMs}`. An invalid file is reported instead of run. Project checks need one operator approval per run and are refused outside Execute when no UI can ask.
+- `scope: "impacted"` narrows Go tests to the test functions reached by the pending `git diff HEAD` through the static code graph; `scope: "all"` runs everything. `coverage: true` appends a Go coverage profile to test checks.
+- Outside Execute the checks run in a detached `git worktree` at HEAD under `<agentDir>/workflow-worktrees/`, so the working tree is never modified. The result is cached by working directory and HEAD, and reused across stages and runs.
+- In Execute the checks run in the working tree and are compared with the cached baseline: `new`, `pre-existing`, `fixed` and `flaky` failures. A confirmed `new` Go test failure is re-run once with `-run '^Name$'` before it is reported.
+- Every run is stored as `runs/<id>/evidence/<seq>-<kind>.json` (256 KiB cap) plus `<seq>-<kind>.md` (4 KiB summary) with kind `baseline`, `check` or `trace`. `workflow_evidence {id?}` lists the records or returns one by `ev-<n>`.
+- Events: `check_started{run, stage, checks, scope}` and `check_finished{id, passed, failed, new, fixed, flaky}`.
 
 ## Worker configuration
 
@@ -141,7 +154,7 @@ Behaviour:
 - Native agy tools map to the bridge: `read_file` → `read`, `write_file` → `write`, `edit_file` → `edit`, `run_command` → `bash`, `search_web` → `web_search`, `ask_question` → `ask_user`, and `update_steps` or `manage_task` → `todo`. Subagents and `swarm` are left out because the workflow uses `agy_worker` and `implement_worker`; `schedule`, `send_message` and `run_workflow` are left out because the engine owns the flow; `generate_image` is left out because there is no stdlib backend. A direct `manage_task` call is still tolerated as a residual tool and is not routed to `todo`; the model is told to use `todo` instead.
 - The harness system prompt is sent as `_meta.antigravity.systemPrompt.append`; agy ignores the top-level `session/new.systemPrompt` field. The harness warns once when the agent does not advertise that capability.
 - If agy logs `Agent "endmin" not found, falling back to default`, the next session fails with `agyagent.ErrAgentFallback` and emits `agent_fallback`. A run whose log file never appears emits `agent_unverified` once and continues. An identified native tool call stops the run with `agent_fallback`; unrecognised calls, think steps and the residual `manage_task`, `list_resources` and `read_resource` tools do not.
-- The bridge also exposes `workflow_read`, `workflow_ls`, `workflow_grep` and `workflow_knowledge_search`, all reading the store. Output caps match the `llm` tools: 2000 lines per read and 200 grep matches. The ACP `fs/read_text_file` hook and the `llm` read-only mount serve the same bytes.
+- The bridge also exposes `workflow_read`, `workflow_ls`, `workflow_grep` and `workflow_knowledge_search` (all reading the store) plus `workflow_check` and `workflow_evidence`. The check tool runs only the commands detected in the workspace or listed in `.endmin/checks.json`; in Execute it executes them in the working tree, which is why `OnToolCall` allows it without a per-call path check. Output caps match the `llm` tools: 2000 lines per read and 200 grep matches. The ACP `fs/read_text_file` hook and the `llm` read-only mount serve the same bytes.
 - Virtual paths are gated like disk paths: `StageReadProblem` and `StageListProblem` clean the path, reject escapes and other runs, apply the research restrictions, and allow `knowledge/index.md`, `knowledge/entities/*.md` and `knowledge/chunks/*.md`. Native `read` and `write` calls on a store path are denied with `workflow.ErrNativeVirtual`, which names `workflow_read`.
 - `workflow_handoff` and `workflow_start` end the current turn: the bridge cancels the ACP turn and the driver applies the engine transition when the turn settles. A handoff is only accepted when the stage schema accepts it.
 - The engine reports `output_rejected` (`stage`, `violations`), `output_accepted` (`stage`, `path`, `outcome`) and `verdict` (`stage`, `verdict`, `reason`) through the host, and `workflow` re-emits them as workflow events.
@@ -189,7 +202,7 @@ Events are the `core.Event` shape, with `runId` on every record:
 {"type":"turn_start","runId":"…","time":"…","data":{…}}
 ```
 
-Agent event types: `turn_start`, `turn_end`, `message_chunk`, `thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `mode_update`, `usage`, `permission_request`, `permission_resolved`, `error`, `session_update`. Workflow event types add `stage_update`, `session_start`, `model_update`, `effort_update`, `tools_update`, `policy_violation`, `agent_fallback`, `agent_unverified`, `ui_notify`, `ui_status`, `ui_widget`, `ui_request`, `bridge_reject`, `output_rejected`, `output_accepted`, `verdict`, `knowledge_indexed` and `knowledge_failed`.
+Agent event types: `turn_start`, `turn_end`, `message_chunk`, `thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `mode_update`, `usage`, `permission_request`, `permission_resolved`, `error`, `session_update`. Workflow event types add `stage_update`, `session_start`, `model_update`, `effort_update`, `tools_update`, `policy_violation`, `agent_fallback`, `agent_unverified`, `ui_notify`, `ui_status`, `ui_widget`, `ui_request`, `bridge_reject`, `output_rejected`, `output_accepted`, `verdict`, `knowledge_indexed`, `knowledge_failed`, `check_started`, `check_finished` and `evidence_report`.
 
 `cmd/endmin-cli mcp-bridge --socket <path>` is the bridge helper the workflow host advertises to `agy`; the token comes from `ENDMIN_BRIDGE_TOKEN`. `cmd/endmin-cli version` prints the build version. `cmd/endmin-cli workflow ls`, `workflow cat` and `workflow export` inspect and export the embedded store without starting a run.
 

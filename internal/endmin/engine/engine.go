@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/checks"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/knowledge"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
@@ -109,6 +110,7 @@ type Engine struct {
 	baseTools      []string
 	failure        *modelFailure
 	adhoc          map[string]struct{}
+	baselines      map[string]checks.Report
 }
 
 func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Config) *Engine {
@@ -147,6 +149,7 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		impl:           worker.NewImplementWorker(deps),
 		retry:          deps.Escalator,
 		handoffRejects: map[string]int{},
+		baselines:      map[string]checks.Report{},
 	}
 }
 
@@ -190,6 +193,10 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return e.workflowGrep(ctx, params)
 	case ToolWorkflowKnowledgeSearch:
 		return e.workflowKnowledgeSearch(ctx, params)
+	case ToolWorkflowCheck:
+		return e.workflowCheck(ctx, params)
+	case ToolWorkflowEvidence:
+		return e.workflowEvidence(ctx, params)
 	case ToolCodeSymbols:
 		return e.codeSymbols(ctx, params)
 	case ToolCodeDefinition:

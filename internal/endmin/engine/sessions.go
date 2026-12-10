@@ -62,6 +62,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 	}
 	switch ev.ToolName {
 	case ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowKnowledgeSearch,
+		ToolWorkflowCheck, ToolWorkflowEvidence,
 		ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact:
 		return nil, nil
 	}
@@ -401,6 +402,7 @@ func (e *Engine) activateStage(marker ports.Marker) {
 		wanted = append(wanted, ToolWorkflowKnowledgeSearch)
 	}
 	wanted = append(wanted, codeTools...)
+	wanted = append(wanted, ToolWorkflowCheck, ToolWorkflowEvidence)
 	available := host.All()
 	next := uniqueTools(append(wanted, ToolWorkflowHandoff, ToolWorkflowControl))
 	next = slices.DeleteFunc(next, func(name string) bool { return !slices.Contains(available, name) })
