@@ -12,11 +12,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/pipeline"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 )
 
 type chatServer struct {
@@ -78,8 +78,8 @@ func chatReply(content string, toolCall bool) string {
 	return `{"choices":[{"message":{"role":"assistant","content":` + string(encoded) + `,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a.go\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"total_tokens":7}}`
 }
 
-func workerConfig(url string) mwp.ModelConfig {
-	return mwp.ModelConfig{
+func workerConfig(url string) endmin.ModelConfig {
+	return endmin.ModelConfig{
 		Providers: map[string]modelconfig.Provider{
 			"test": {BaseURL: url, Tools: true, JSONSchema: true},
 		},
@@ -103,13 +103,13 @@ func TestHostCompleteRoundTrip(t *testing.T) {
 	if key != "env-secret" {
 		t.Fatalf("key = %q", key)
 	}
-	if _, err := fx.host.APIKey(context.Background(), mwp.DriverProvider); !errors.Is(err, ErrUnsupported) {
+	if _, err := fx.host.APIKey(context.Background(), endmin.DriverProvider); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("driver key err = %v, want ErrUnsupported", err)
 	}
-	response, err := fx.host.Complete(context.Background(), mwp.CompleteRequest{
-		Model:        mwp.ModelRef{Provider: "test", ID: "worker-model"},
+	response, err := fx.host.Complete(context.Background(), endmin.CompleteRequest{
+		Model:        endmin.ModelRef{Provider: "test", ID: "worker-model"},
 		SystemPrompt: "be brief",
-		Messages:     []mwp.Message{{Role: "user", Content: "hello"}},
+		Messages:     []endmin.Message{{Role: "user", Content: "hello"}},
 		MaxTokens:    256,
 		Tools:        []ports.ToolSpec{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
 		ToolChoice:   &ports.ToolChoice{Type: "function", Name: "read"},
@@ -144,7 +144,7 @@ func TestHostCompleteRoundTrip(t *testing.T) {
 	if choice["type"] != "function" {
 		t.Fatalf("tool_choice = %v", request["tool_choice"])
 	}
-	if _, err := fx.host.Complete(context.Background(), mwp.CompleteRequest{Model: mwp.ModelRef{Provider: mwp.DriverProvider, ID: "x"}}); !errors.Is(err, ErrUnsupported) {
+	if _, err := fx.host.Complete(context.Background(), endmin.CompleteRequest{Model: endmin.ModelRef{Provider: endmin.DriverProvider, ID: "x"}}); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("driver completion err = %v, want ErrUnsupported", err)
 	}
 }
@@ -158,11 +158,11 @@ func TestHostCompleteMapsAnEmptyReplyToAnError(t *testing.T) {
 		opts.AgentDir = t.TempDir()
 		opts.Models = workerConfig(srv.URL)
 	})
-	response, err := fx.host.Complete(context.Background(), mwp.CompleteRequest{Model: mwp.ModelRef{Provider: "test", ID: "worker-model"}})
+	response, err := fx.host.Complete(context.Background(), endmin.CompleteRequest{Model: endmin.ModelRef{Provider: "test", ID: "worker-model"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.StopReason != mwp.StopReasonError || response.ErrorMessage == "" {
+	if response.StopReason != endmin.StopReasonError || response.ErrorMessage == "" {
 		t.Fatalf("response = %+v", response)
 	}
 }
@@ -205,7 +205,7 @@ func TestJudgeUsesAConfiguredWorkerModel(t *testing.T) {
 		opts.AgentDir = t.TempDir()
 		opts.Models = workerConfig(srv.URL)
 	})
-	judge := mwp.NewJudge(fx.host.opts.Models, fx.host, fx.host.opts.AgentDir)
+	judge := endmin.NewJudge(fx.host.opts.Models, fx.host, fx.host.opts.AgentDir)
 	verdict, reason, err := judge.Judge(context.Background(), "Refactor the scheduler", pipeline.Output{
 		Stage:    pipeline.StageDesign,
 		Outcome:  pipeline.OutcomeAdvance,

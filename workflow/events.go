@@ -2,7 +2,7 @@ package workflow
 
 import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 type EventType = agent.EventType
@@ -32,19 +32,19 @@ const (
 	EventUIStatus        EventType = "ui_status"
 	EventUIWidget        EventType = "ui_widget"
 	EventUIRequest       EventType = "ui_request"
-	EventOutputRejected  EventType = mwp.EventOutputRejected
-	EventOutputAccepted  EventType = mwp.EventOutputAccepted
-	EventVerdict         EventType = mwp.EventVerdict
+	EventOutputRejected  EventType = endmin.EventOutputRejected
+	EventOutputAccepted  EventType = endmin.EventOutputAccepted
+	EventVerdict         EventType = endmin.EventVerdict
 
-	EventKnowledgeIndexed EventType = mwp.EventKnowledgeIndexed
-	EventKnowledgeFailed  EventType = mwp.EventKnowledgeFailed
+	EventKnowledgeIndexed EventType = endmin.EventKnowledgeIndexed
+	EventKnowledgeFailed  EventType = endmin.EventKnowledgeFailed
 )
 
 type (
-	OutputRejectedData = mwp.OutputRejectedData
-	OutputAcceptedData = mwp.OutputAcceptedData
-	VerdictData        = mwp.VerdictData
+	OutputRejectedData = endmin.OutputRejectedData
+	OutputAcceptedData = endmin.OutputAcceptedData
+	VerdictData        = endmin.VerdictData
 
-	KnowledgeIndexedData = mwp.KnowledgeIndexedData
-	KnowledgeFailedData  = mwp.KnowledgeFailedData
+	KnowledgeIndexedData = endmin.KnowledgeIndexedData
+	KnowledgeFailedData  = endmin.KnowledgeFailedData
 )

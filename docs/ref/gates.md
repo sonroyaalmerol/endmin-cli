@@ -1,7 +1,7 @@
 # Gate assertions (Step 0d)
 
 Run: `run-A1eIsI`, recovery pass 1, 2026-12-09. Evidence lived in the survey of the
-external MWP module (since ported into `internal/mwp`, so the survey is gone),
+external workflow module (since ported into `internal/endmin`, so the survey is gone),
 `docs/ref/agy-acp.md`, `docs/ref/pi-rpc.md` and the probe artifacts under `/tmp/acpprobe`,
 `/tmp/acp-*.log` (outside the repository).
 
@@ -10,7 +10,7 @@ external MWP module (since ported into `internal/mwp`, so the survey is gone),
 | G1 — ACP over newline JSON-RPC 2.0 with `initialize`, `session/new`, `session/prompt`, `session/cancel`, `session/update`, `session/request_permission` | **PASS** (all but `session/request_permission` exercised live; that method is defined by the public schema and referenced by the binary — see G2) |
 | G2 — a permission request was observed in a non-bypass mode | **FAIL** (unobservable: account model quota is 0 for every model; no turn reached a tool call) |
 | G3 — the engine can be driven in-process with a caller-supplied worker, or agyhost can be swapped | **PASS** (`ports.Host` + `worker.Runner` seams) |
-| G4 — the promotion closure is pure moves and the baseline is green | **PASS with fallback** (baseline green; closure is 11 packages, so the public `mwp/` facade is used instead of moves) |
+| G4 — the promotion closure is pure moves and the baseline is green | **PASS with fallback** (baseline green; closure is 11 packages, so the public `endmin/` facade is used instead of moves) |
 | G5 — a toolchain exists for `go 1.27` | **PASS** (`go1.27.5`, `GOTOOLCHAIN=auto`) |
 
 ## G1 — ACP transport: PASS
@@ -69,7 +69,7 @@ and `--dangerously-skip-permissions` was never passed.
 (after 2026-12-12 / 2026-12-13) or the operator supplies another authenticated account or a
 key. Re-running the probe then is a single `session/prompt` in an untrusted temp dir and
 takes seconds; `/tmp/acpprobe` is the harness to reuse. Under the plan's rule
-("Any FAIL → `mwp_handoff blocked` with the evidence") this gate alone blocks the
+("Any FAIL → `workflow_handoff blocked` with the evidence") this gate alone blocks the
 downstream steps that depend on it, unless the orchestrator explicitly accepts the
 schema-derived shape.
 
@@ -82,7 +82,7 @@ either behaviour, and `terminal` can stay `false`.
 
 ## G3 — embedding seam: PASS
 
-The MWP engine is already host-agnostic and runs in-process:
+The workflow engine is already host-agnostic and runs in-process:
 
 - `engine.New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg engine.Config) *engine.Engine`
   (`internal/engine/engine.go:107`).
@@ -91,7 +91,7 @@ The MWP engine is already host-agnostic and runs in-process:
   `LastAssistantStop`, `SessionID`, `Cwd`): `sessions.go:423`, `:493`, `:532`, `:268`,
   `:236`, `:249`, `:697`, `:188`, `:227`, `:331`.
 - Stage prompts are engine-produced: `workflow.Store.Kickoff` (`workflow/kickoff.go:9`) fed to
-  `Session.SendUserMessage`; outcomes come back as the `mwp_handoff` tool result.
+  `Session.SendUserMessage`; outcomes come back as the `workflow_handoff` tool result.
 - Subagents (`agy_worker`, `implement_worker`, scout, availability) go through the injected
   `worker.Runner` (`internal/worker/runner.go:40`): `orchestrate.go:465`,
   `implement.go:142`, `scout.go:110/146/181/326`, `availability/agy.go:103`,
@@ -105,7 +105,7 @@ alternative B (wrapping the engine binary as a subprocess adapter). Both remain 
 later pass finds `ports.Host` insufficient. Consequence for the design: endmin-cli supplies
 `ports.Host` (session → ACP) and may leave `worker.Runner` as `worker.ExecRunner` or replace
 it with an ACP-backed runner for the subagent tools. The engine now lives in-tree at
-`internal/mwp`, so no external adapter binary or extension is involved.
+`internal/endmin`, so no external adapter binary or extension is involved.
 
 ## G4 — promotion: PASS with facade fallback
 
@@ -121,7 +121,7 @@ internal/skills      internal/worker        internal/workflow
 ```
 
 That is more than the plan's 6-package limit for pure moves, so the fallback applies:
-**one public facade `mwp/`** in the MWP module (now `internal/mwp/mwp.go`) exporting type aliases and function vars for
+**one public facade `endmin/`** in the workflow module (now `internal/endmin/endmin.go`) exporting type aliases and function vars for
 the six packages an embedder names — `ports`, `engine`, `workflow`, `worker`,
 `availability`, `modelconfig` — while `router`, `inventory`, `skills`, `atomicfile` and
 `filelock` stay internal and are reached through those aliases.
@@ -143,12 +143,12 @@ the same directive can be used in endmin-cli without a download.
 
 ## Virtual-path gating and the native redirect
 
-Run files no longer live at `<agentDir>/workflows/mwp`. They are keys in
-`<agentDir>/mwp-store.db`, presented by `workflow.Store.FS` (`internal/mwp/vfs`) as a
+Run files no longer live at `<agentDir>/workflows/endmin`. They are keys in
+`<agentDir>/workflow-store.db`, presented by `workflow.Store.FS` (`internal/endmin/vfs`) as a
 filesystem rooted at that path. Gating therefore has two branches, and the virtual branch
 runs first.
 
-- `mwp_read`, `mwp_ls`, `mwp_grep`, `mwp_knowledge_search`, the ACP `fs/read_text_file`
+- `workflow_read`, `workflow_ls`, `workflow_grep`, `workflow_knowledge_search`, the ACP `fs/read_text_file`
   hook and the `llm` mount all resolve a request with `Store.FS.Contains`/`Rel`.
   `workflow.StageReadProblem` and `StageListProblem` clean the path, reject escapes outside
   the root, match run files with `runFilePattern` (which includes `knowledge/index.md`,
@@ -158,14 +158,14 @@ runs first.
   working directory plus additional directories. Outside files remain readable; `../`
   escapes and sibling prefixes are rejected.
 - The ACP read hook serves store bytes with `offset`/`limit` slicing and its write hook
-  rejects virtual paths. `mwp_read` windows the same bytes and caps at 2000 lines;
-  `mwp_grep` caps at 200 matches. `llm` read, ls, grep and find serve the mount; edit and
+  rejects virtual paths. `workflow_read` windows the same bytes and caps at 2000 lines;
+  `workflow_grep` caps at 200 matches. `llm` read, ls, grep and find serve the mount; edit and
   write return `ErrMountReadOnly`.
 - Native `read`, `write`, `edit`, `ls`, `grep` and `find` calls that resolve under
   `Store.Workspace()` are denied by the engine's `OnToolCall` gate with
   `workflow.ErrNativeVirtual`:
-  `This is an MWP virtual file. Use mwp_read / mwp_ls / mwp_grep with the same path.`
+  `This is a workflow virtual file. Use workflow_read / workflow_ls / workflow_grep with the same path.`
   The agent file-system hooks deny virtual writes with `agent.ErrVirtualWrite`. bash cannot
   see virtual files by design.
-- `endmin-cli mwp ls`, `mwp cat` and `mwp export` use the same `Rel`/`Contains` resolution,
+- `endmin-cli workflow ls`, `workflow cat` and `workflow export` use the same `Rel`/`Contains` resolution,
   so an absolute path outside the root and a `..` key both fail before touching the store.

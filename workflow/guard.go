@@ -11,7 +11,7 @@ import (
 
 const maxGuardNotices = 3
 
-const governancePrefix = "The %s call was blocked by the MWP workflow: %s. Continue the current stage within its rules."
+const governancePrefix = "The %s call was blocked by the Endmin workflow: %s. Continue the current stage within its rules."
 
 func (h *Host) watch(sub *agent.Subscription) {
 	for {

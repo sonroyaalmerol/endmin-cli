@@ -10,14 +10,14 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 const (
-	agentDescription = "MWP harness agent restricted to the mwp bridge tools."
-	agentBody        = "The MWP harness drives this session. Only the `mcp_mwp_*` tools exist. Workspace tools: read, ls, grep, find, edit, write and bash operate inside the workspace. Passthrough tools: web_search and fetch_content reach the web, ask_user asks the operator, and todo tracks the visible step list. The remaining tools drive the workflow. Map native names to the bridge: read_file to read, write_file to write, edit_file to edit, run_command to bash, search_web to web_search, ask_question to ask_user, and update_steps or manage_task to todo. Subagents, scheduling, messaging, workflows and image generation are unavailable, and native tools are unavailable."
+	agentDescription = "Endmin harness agent restricted to the workflow bridge tools."
+	agentBody        = "The Endmin harness drives this session. Only the `mcp_workflow_*` tools exist. Workspace tools: read, ls, grep, find, edit, write and bash operate inside the workspace. Passthrough tools: web_search and fetch_content reach the web, ask_user asks the operator, and todo tracks the visible step list. The remaining tools drive the workflow. Map native names to the bridge: read_file to read, write_file to write, edit_file to edit, run_command to bash, search_web to web_search, ask_question to ask_user, and update_steps or manage_task to todo. Subagents, scheduling, messaging, workflows and image generation are unavailable, and native tools are unavailable."
 )
 
 var WorkspaceToolNames = []string{
@@ -31,7 +31,7 @@ var WorkspaceToolNames = []string{
 }
 
 func BridgeToolNames() []string {
-	names := append(mwp.ExposedToolNames(), WorkspaceToolNames...)
+	names := append(endmin.ExposedToolNames(), WorkspaceToolNames...)
 	names = append(names, PassthroughToolNames...)
 	slices.Sort(names)
 	return slices.Compact(names)
@@ -111,7 +111,7 @@ func (h *Host) workspaceFor(input map[string]any) (workspaceSet, error) {
 	}
 	resolved := pathguard.ResolveLenient(absolute)
 	if h.agentRoot != "" && pathguard.Within(h.agentRoot, resolved) {
-		return workspaceSet{}, fmt.Errorf("%w: %s; use mwp_read", ErrAgentDirPath, path)
+		return workspaceSet{}, fmt.Errorf("%w: %s; use workflow_read", ErrAgentDirPath, path)
 	}
 	for _, candidate := range h.workspaces {
 		if pathguard.Within(candidate.root, resolved) {
@@ -156,53 +156,53 @@ func workspaceCanonical(name string) string {
 	return name
 }
 
-func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args json.RawMessage) (mwp.MCPResult, error) {
+func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args json.RawMessage) (endmin.MCPResult, error) {
 	host := b.host
 	if !host.toolActive(workspaceCanonical(name)) {
-		return mwp.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name)}, nil
+		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name)}, nil
 	}
 	kind := workspaceKind(name)
 	if host.stageForbids(kind) {
-		return mwp.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), kind)}, nil
+		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), kind)}, nil
 	}
 	input, err := decodeInput(args)
 	if err != nil {
-		return mwp.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+		return endmin.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
-	block, rewritten := host.engine.OnToolCall(ctx, mwp.ToolCallEvent{ToolName: workspaceCanonical(name), Input: input})
+	block, rewritten := host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: workspaceCanonical(name), Input: input})
 	if block != nil && block.Block {
-		return mwp.MCPResult{IsError: true, Text: block.Reason}, nil
+		return endmin.MCPResult{IsError: true, Text: block.Reason}, nil
 	}
 	if rewritten != nil {
 		input = rewritten
 	}
 	base, ok := host.cwdWorkspace()
 	if !ok {
-		return mwp.MCPResult{IsError: true, Text: llm.ErrNoWorkspace.Error()}, nil
+		return endmin.MCPResult{IsError: true, Text: llm.ErrNoWorkspace.Error()}, nil
 	}
 	set, err := host.workspaceFor(input)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return mwp.MCPResult{}, ctxErr
+			return endmin.MCPResult{}, ctxErr
 		}
-		return mwp.MCPResult{IsError: true, Text: err.Error()}, nil
+		return endmin.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
 	tool, ok := set.index[name]
 	if !ok {
-		return mwp.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
+		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
 	}
 	params, err := json.Marshal(workspaceParams(input, base.root))
 	if err != nil {
-		return mwp.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+		return endmin.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
 	text, err := tool.Run(ctx, params)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return mwp.MCPResult{}, ctxErr
+			return endmin.MCPResult{}, ctxErr
 		}
-		return mwp.MCPResult{IsError: true, Text: err.Error()}, nil
+		return endmin.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
-	return mwp.MCPResult{Text: text}, nil
+	return endmin.MCPResult{Text: text}, nil
 }
 
 func (h *Host) checkToolCollision() error {

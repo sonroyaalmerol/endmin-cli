@@ -4,31 +4,31 @@ import (
 	"context"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 )
 
-func (h *Host) Current() *mwp.Current {
+func (h *Host) Current() *endmin.Current {
 	model, effort := h.sess.settings()
-	current := mwp.Current{Provider: mwp.DriverProvider, ID: model, Thinking: effort}
+	current := endmin.Current{Provider: endmin.DriverProvider, ID: model, Thinking: effort}
 	return &current
 }
 
-func (h *Host) Find(provider, id string) (mwp.ModelRef, bool) {
+func (h *Host) Find(provider, id string) (endmin.ModelRef, bool) {
 	if id == "" {
-		return mwp.ModelRef{}, false
+		return endmin.ModelRef{}, false
 	}
-	if provider == mwp.DriverProvider {
-		return mwp.ModelRef{Provider: provider, ID: id}, true
+	if provider == endmin.DriverProvider {
+		return endmin.ModelRef{Provider: provider, ID: id}, true
 	}
 	if _, ok := h.opts.Models.Provider(provider); !ok {
-		return mwp.ModelRef{}, false
+		return endmin.ModelRef{}, false
 	}
-	return mwp.ModelRef{Provider: provider, ID: id}, true
+	return endmin.ModelRef{Provider: provider, ID: id}, true
 }
 
-func (h *Host) SetModel(model mwp.ModelRef) bool {
-	if model.ID == "" || model.Provider != mwp.DriverProvider {
+func (h *Host) SetModel(model endmin.ModelRef) bool {
+	if model.ID == "" || model.Provider != endmin.DriverProvider {
 		return false
 	}
 	session := h.sess.setModel(model.ID)
@@ -67,15 +67,15 @@ func (h *Host) client() *llm.Client {
 }
 
 func (h *Host) APIKey(ctx context.Context, provider string) (string, error) {
-	if provider == "" || provider == mwp.DriverProvider {
+	if provider == "" || provider == endmin.DriverProvider {
 		return "", ErrUnsupported
 	}
 	return h.keys().APIKey(ctx, provider)
 }
 
-func (h *Host) Complete(ctx context.Context, req mwp.CompleteRequest) (mwp.CompleteResponse, error) {
-	if req.Model.Provider == mwp.DriverProvider {
-		return mwp.CompleteResponse{}, ErrUnsupported
+func (h *Host) Complete(ctx context.Context, req endmin.CompleteRequest) (endmin.CompleteResponse, error) {
+	if req.Model.Provider == endmin.DriverProvider {
+		return endmin.CompleteResponse{}, ErrUnsupported
 	}
 	chat := llm.ChatRequest{
 		Provider:  req.Model.Provider,
@@ -104,24 +104,24 @@ func (h *Host) Complete(ctx context.Context, req mwp.CompleteRequest) (mwp.Compl
 	}
 	response, err := h.client().Complete(ctx, chat)
 	if err != nil {
-		return mwp.CompleteResponse{}, err
+		return endmin.CompleteResponse{}, err
 	}
 	return completionResponse(response), nil
 }
 
-func completionResponse(response llm.ChatResponse) mwp.CompleteResponse {
-	out := mwp.CompleteResponse{StopReason: completionStopReason(response), Usage: response.Usage}
+func completionResponse(response llm.ChatResponse) endmin.CompleteResponse {
+	out := endmin.CompleteResponse{StopReason: completionStopReason(response), Usage: response.Usage}
 	if response.Content != "" {
-		out.Content = []mwp.ContentBlock{{Type: "text", Text: response.Content}}
+		out.Content = []endmin.ContentBlock{{Type: "text", Text: response.Content}}
 	}
 	for _, call := range response.ToolCalls {
-		out.ToolCalls = append(out.ToolCalls, mwp.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments})
+		out.ToolCalls = append(out.ToolCalls, endmin.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments})
 	}
 	if response.FinishReason == "content_filter" {
-		out.StopReason = mwp.StopReasonError
+		out.StopReason = endmin.StopReasonError
 		out.ErrorMessage = "the provider filtered the completion"
 	}
-	if out.StopReason == mwp.StopReasonError && out.ErrorMessage == "" {
+	if out.StopReason == endmin.StopReasonError && out.ErrorMessage == "" {
 		out.ErrorMessage = "the provider returned no content"
 	}
 	return out
@@ -131,17 +131,17 @@ func completionStopReason(response llm.ChatResponse) string {
 	switch response.FinishReason {
 	case "":
 		if response.Content == "" && len(response.ToolCalls) == 0 {
-			return mwp.StopReasonError
+			return endmin.StopReasonError
 		}
 		return "stop"
 	case "content_filter":
-		return mwp.StopReasonError
+		return endmin.StopReasonError
 	default:
 		return response.FinishReason
 	}
 }
 
-func (h *Host) Available(context.Context) ([]mwp.Model, error) {
+func (h *Host) Available(context.Context) ([]endmin.Model, error) {
 	session, err := h.sess.currentSession()
 	if err != nil {
 		return nil, nil
@@ -150,10 +150,10 @@ func (h *Host) Available(context.Context) ([]mwp.Model, error) {
 	if models == nil {
 		return nil, nil
 	}
-	out := make([]mwp.Model, 0, len(models.AvailableModels))
+	out := make([]endmin.Model, 0, len(models.AvailableModels))
 	for _, model := range models.AvailableModels {
-		out = append(out, mwp.Model{
-			Provider:     mwp.DriverProvider,
+		out = append(out, endmin.Model{
+			Provider:     endmin.DriverProvider,
 			ID:           model.ModelID,
 			Name:         model.Name,
 			ProviderName: ProviderName,
@@ -176,9 +176,9 @@ func (h *Host) refreshModel() {
 	}
 }
 
-type Runner = mwp.Runner
+type Runner = endmin.Runner
 
-type Doer = mwp.Doer
+type Doer = endmin.Doer
 
 type Model struct {
 	ID   string
@@ -198,7 +198,7 @@ func (h *Host) AvailableModels(ctx context.Context) ([]Model, error) {
 }
 
 func (h *Host) SetModelID(model string) bool {
-	return h.SetModel(mwp.ModelRef{Provider: mwp.DriverProvider, ID: model})
+	return h.SetModel(endmin.ModelRef{Provider: endmin.DriverProvider, ID: model})
 }
 
 func (h *Host) SetEffortLevel(level string) {

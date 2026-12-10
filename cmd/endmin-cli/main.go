@@ -45,8 +45,8 @@ func run(args []string) error {
 		switch args[0] {
 		case "mcp-bridge":
 			return runBridge(args[1:])
-		case "mwp":
-			return runMWP(args[1:])
+		case "workflow":
+			return runWorkflow(args[1:])
 		case "version":
 			return printVersion()
 		case "help", "-h", "--help":
@@ -62,7 +62,7 @@ func printVersion() error {
 }
 
 func usage() error {
-	_, err := fmt.Fprintln(os.Stderr, "usage: endmin-cli [flags]\n       endmin-cli mcp-bridge --socket <path>\n       endmin-cli mwp export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>\n       endmin-cli mwp ls [--agent-dir <path>] <vpath>\n       endmin-cli mwp cat [--agent-dir <path>] <vpath>\n       endmin-cli version")
+	_, err := fmt.Fprintln(os.Stderr, "usage: endmin-cli [flags]\n       endmin-cli mcp-bridge --socket <path>\n       endmin-cli workflow export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>\n       endmin-cli workflow ls [--agent-dir <path>] <vpath>\n       endmin-cli workflow cat [--agent-dir <path>] <vpath>\n       endmin-cli version")
 	return err
 }
 

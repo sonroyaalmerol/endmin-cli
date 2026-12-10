@@ -1,0 +1,308 @@
+package engine_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+)
+
+func TestHandoffRejectsInvalidOutput(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+	res, err := e.execute("workflow_handoff", `{"markdown":"# Findings","outcome":"advance"}`)
+	must(t, err)
+	if !res.IsError || res.Terminate {
+		t.Fatalf("invalid handoff = %+v, want an error result that keeps the turn open", res)
+	}
+	for _, want := range []string{
+		`missing heading "Evidence"`,
+		"Required ## headings: Findings, Evidence, Open questions",
+		"Allowed outcomes: advance, done, blocked",
+	} {
+		if !strings.Contains(res.Text, want) {
+			t.Fatalf("rejection text = %q, want %q", res.Text, want)
+		}
+	}
+	if _, err := e.store.Stat(e.store.ArtifactPath(id, 0)); !os.IsNotExist(err) {
+		t.Fatalf("a rejected handoff must not write the output: %v", err)
+	}
+	if st := e.readState(id); st.Outcome != "" {
+		t.Fatalf("a rejected handoff must not record an outcome: %+v", st)
+	}
+}
+
+func TestHandoffAcceptsValidOutput(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+	doc := handoffMarkdown(t, workflow.StageResearch, "# Findings")
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"advance"}`, doc))
+	must(t, err)
+	if res.IsError || !res.Terminate {
+		t.Fatalf("valid handoff = %+v, want a terminating success", res)
+	}
+	path := e.store.ArtifactPath(id, 0)
+	if got := e.readFile(path); got != doc+"\n" {
+		t.Fatalf("research.md = %q", got)
+	}
+	if got := e.readFile(path + ".outcome"); got != "advance\n" {
+		t.Fatalf("research.md.outcome = %q", got)
+	}
+	if st := e.readState(id); st.Outcome != workflow.OutcomeAdvance {
+		t.Fatalf("state = %+v", st)
+	}
+}
+
+func TestHandoffRejectBudget(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+	for attempt := 1; attempt <= 5; attempt++ {
+		res, err := e.execute("workflow_handoff", `{"markdown":"# Findings","outcome":"advance"}`)
+		if attempt < 5 {
+			must(t, err)
+			if !res.IsError {
+				t.Fatalf("attempt %d = %+v, want a rejection", attempt, res)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), workflow.ErrHandoffBudget) {
+			t.Fatalf("fifth rejection error = %v, want the handoff budget", err)
+		}
+	}
+}
+
+func TestHandoffRepairThenRecovery(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	base := len(e.messages())
+	e.settle()
+	e.expectMessage(e.repairMessage(), false)
+	e.settle()
+	e.expectMessage(e.repairMessage(), false)
+	e.settle()
+	e.expectMessage("/workflow-next --auto", true)
+	if got := len(e.messages()) - base; got != 3 {
+		t.Fatalf("repair messages = %d, want 2 repairs and the advance", got)
+	}
+	st := e.readState(id)
+	if st.Outcome != workflow.OutcomeBlocked {
+		t.Fatalf("state = %+v, want a synthetic blocked handoff", st)
+	}
+	body := e.readFile(e.store.ArtifactPath(id, 0))
+	if !strings.Contains(body, engine.SyntheticBlockedBody) {
+		t.Fatalf("research.md = %q", body)
+	}
+	must(t, e.engine.RunCommand(e.ctx, "workflow-next", "--auto"))
+	e.expectNotify("info", "Research was blocked. Starting recovery pass 1 in Research.")
+	if st := e.readState(id); st.Stage != workflow.StageResearch || st.Recoveries != 1 {
+		t.Fatalf("state after recovery = %+v", st)
+	}
+	e.beginStage()
+	for range 2 {
+		e.settle()
+		e.expectMessage(e.repairMessage(), false)
+	}
+	quiet := len(e.messages())
+	e.settle()
+	if len(e.messages()) != quiet {
+		t.Fatalf("a failed recovery pass must not start another stage: %+v", e.messages()[quiet:])
+	}
+	st = e.readState(id)
+	if !st.Escalated {
+		t.Fatalf("a failed recovery pass must halt the run: %+v", st)
+	}
+	if st.Stage != workflow.StageResearch || st.Recoveries != 1 {
+		t.Fatalf("halted state = %+v", st)
+	}
+	e.expectStatus("Endmin " + id + ": needs operator guidance")
+	e.expectNotify("warning", fmt.Sprintf(workflow.NotifyHaltWithoutHandoffFmt, e.store.ArtifactPath(id, 0)))
+}
+
+func TestHandoffRepairsAreScopedToTheStageAttempt(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.settle()
+	e.expectMessage(e.repairMessage(), false)
+	e.settle()
+	e.expectMessage(e.repairMessage(), false)
+	e.settle()
+	if st := e.readState(id); st.Outcome != workflow.OutcomeBlocked {
+		t.Fatalf("state = %+v, want a synthetic blocked handoff", st)
+	}
+	e.nextAuto()
+	e.expectNotify("info", "Research was blocked. Starting recovery pass 1 in Research.")
+	e.beginStage()
+	saved := e.readState(id)
+	for range 3 {
+		e.fake.AppendEntry(workflow.HandoffRepairType, map[string]any{"id": id, "stage": saved.Stage, "attempt": saved.Attempt - 1})
+	}
+	e.fake.AppendEntry(workflow.HandoffRepairType, map[string]any{"id": id, "stage": saved.Stage})
+	for range 2 {
+		e.settle()
+		e.expectMessage(e.repairMessage(), false)
+	}
+	quiet := len(e.messages())
+	e.settle()
+	if len(e.messages()) != quiet {
+		t.Fatalf("old repairs must not consume the new attempt's budget: %+v", e.messages()[quiet:])
+	}
+	if st := e.readState(id); !st.Escalated {
+		t.Fatalf("state after the exhausted attempt = %+v, want the halt", st)
+	}
+}
+
+func TestAdvanceRequiresAcceptedOutput(t *testing.T) {
+	t.Run("missing file", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		e.advanceWithReceipt("advance")
+		if err := e.store.Remove(e.store.ArtifactPath(id, 0)); err != nil {
+			t.Fatal(err)
+		}
+		e.nextAuto()
+		e.expectNotify("warning", "Cannot advance the workflow: pipeline: no accepted output: research")
+		if st := e.readState(id); st.Outcome != "" || st.Stage != workflow.StageResearch {
+			t.Fatalf("state after a refused advance = %+v", st)
+		}
+		e.expectMessage(e.repairMessage(), false)
+	})
+	t.Run("corrupt file", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		e.advanceWithReceipt("advance")
+		if err := e.store.WriteFile(e.store.ArtifactPath(id, 0), []byte("no headings here\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e.nextAuto()
+		if got := e.lastNotify(); got.Level != "warning" || !strings.Contains(got.Message, "Cannot advance the workflow: pipeline: invalid output: research") {
+			t.Fatalf("notify = %+v", got)
+		}
+		if st := e.readState(id); st.Outcome != "" {
+			t.Fatalf("state = %+v, want the stage re-opened", st)
+		}
+		e.expectMessage(e.repairMessage(), false)
+	})
+}
+
+func TestJumpBrief(t *testing.T) {
+	t.Run("forward jump without brief", func(t *testing.T) {
+		e := newEnv(t)
+		e.startResearch(startPrompt)
+		_, err := e.execute("workflow_control", `{"action":"jump","stage":"plan"}`)
+		expectError(t, err, workflow.JumpNeedsBriefText(workflow.StagePlan))
+	})
+	t.Run("backward jump without brief", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		e.advanceTo(workflow.StagePlan)
+		res, err := e.execute("workflow_control", `{"action":"jump","stage":"research"}`)
+		must(t, err)
+		if !res.Terminate {
+			t.Fatalf("backward jump = %+v", res)
+		}
+		if st := e.readState(id); st.Jump == nil || *st.Jump != workflow.StageResearch {
+			t.Fatalf("state = %+v, want the jump", st)
+		}
+	})
+	t.Run("forward jump stores the brief", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		_, err := e.execute("workflow_control", `{"action":"jump","stage":"plan","brief":"Findings: use approach B"}`)
+		must(t, err)
+		path := filepath.Join(e.store.RunDir(id), "00_brief", "output", "brief.md")
+		if got := e.readFile(path); got != "Findings: use approach B\n" {
+			t.Fatalf("brief.md = %q", got)
+		}
+		if got := e.readFile(path + ".outcome"); got != "advance\n" {
+			t.Fatalf("brief.md.outcome = %q", got)
+		}
+	})
+}
+
+func TestStartAtLaterStageStoresBrief(t *testing.T) {
+	e := newEnv(t)
+	_, err := e.execute("workflow_start", `{"task":"Fix it","stage":"design","context":"   "}`)
+	expectError(t, err, fmt.Sprintf(engine.NeedsContextFmt, workflow.Stages[workflow.StageDesign].Label))
+	res, err := e.execute("workflow_start", `{"task":"Fix it","stage":"design","context":"  Findings from audit  "}`)
+	must(t, err)
+	if !res.Terminate {
+		t.Fatalf("workflow_start = %+v", res)
+	}
+	e.settle()
+	must(t, e.engine.RunCommand(e.ctx, "workflow", ""))
+	id := e.runID()
+	path := filepath.Join(e.store.RunDir(id), "00_brief", "output", "brief.md")
+	if got := e.readFile(path); got != "Findings from audit\n" {
+		t.Fatalf("brief.md = %q", got)
+	}
+}
+
+func TestDescribeNarrowsHandoffOutcomes(t *testing.T) {
+	e := newEnv(t)
+	e.startResearch(startPrompt)
+	if got := handoffEnum(t, e.engine.Describe()); !equalStrings(got, []string{"advance", "done", "blocked"}) {
+		t.Fatalf("research outcome enum = %v", got)
+	}
+	e.advanceTo(workflow.StageDesign)
+	if got := handoffEnum(t, e.engine.Describe()); !equalStrings(got, []string{"advance", "blocked"}) {
+		t.Fatalf("design outcome enum = %v", got)
+	}
+}
+
+func TestHandoffEmitsEvents(t *testing.T) {
+	e := newEnv(t)
+	var mu sync.Mutex
+	var kinds []string
+	sink := func(kind string, data any) {
+		mu.Lock()
+		kinds = append(kinds, kind)
+		mu.Unlock()
+	}
+	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{
+		AgentDir: e.agentDir,
+		Models:   testPrefs(),
+		Events:   sink,
+	})
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+	res, err := e.execute("workflow_handoff", `{"markdown":"# Findings","outcome":"advance"}`)
+	must(t, err)
+	if !res.IsError {
+		t.Fatalf("invalid handoff = %+v", res)
+	}
+	e.handoff("# Findings", "advance")
+	e.nextAuto()
+	mu.Lock()
+	got := append([]string(nil), kinds...)
+	mu.Unlock()
+	want := []string{engine.EventOutputRejected, engine.EventOutputAccepted, engine.EventKnowledgeIndexed, engine.EventVerdict}
+	if !equalStrings(got, want) {
+		t.Fatalf("events = %v, want %v", got, want)
+	}
+}
+
+func handoffEnum(t *testing.T, desc engine.Description) []string {
+	t.Helper()
+	for _, spec := range desc.Tools {
+		if spec.Name != "workflow_handoff" {
+			continue
+		}
+		parsed := parseSchema(t, spec.Parameters)
+		return parsed.Properties["outcome"].Enum
+	}
+	t.Fatal("workflow_handoff missing from the description")
+	return nil
+}
+
+func equalStrings(a, b []string) bool {
+	return strings.Join(a, ",") == strings.Join(b, ",")
+}

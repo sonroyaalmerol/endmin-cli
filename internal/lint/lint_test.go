@@ -23,15 +23,15 @@ import (
 const modulePath = "github.com/sonroyaalmerol/endmin-cli"
 
 var allow = map[string]string{
-	"acp/conn.go:Conn.Wait:R6":                       "bounded by the conn read and write loops",
-	"cmd/endmin-cli/main.go:runServe:R6":             "Serve blocks on stdin; the process exits after",
-	"core/core.go:Run.Close:R6":                      "done closer bounded by the run wg",
-	"internal/mcp/server.go:Serve:R6":                "the reader blocks on stdin and drains through the buffered channel after Serve returns",
-	"internal/mwp/worker/askpass.go:StartAskpass:R6": "the accept loop and the handlers end when stop closes the listener and the connection deadline",
-	"rpc/server.go:Server.stop:R6":                   "done closer bounded by the handler wg",
-	"workflow/bridge.go:RunBridge:R6":                "os.Stdin cannot be unblocked; the result is drained on return",
-	"workflow/bridge.go:bridge.close:R6":             "done closer bounded by the bridge wg",
-	"workflow/workflow.go:Host.Close:R6":             "done closer bounded by the host wg",
+	"acp/conn.go:Conn.Wait:R6":                          "bounded by the conn read and write loops",
+	"cmd/endmin-cli/main.go:runServe:R6":                "Serve blocks on stdin; the process exits after",
+	"core/core.go:Run.Close:R6":                         "done closer bounded by the run wg",
+	"internal/mcp/server.go:Serve:R6":                   "the reader blocks on stdin and drains through the buffered channel after Serve returns",
+	"internal/endmin/worker/askpass.go:StartAskpass:R6": "the accept loop and the handlers end when stop closes the listener and the connection deadline",
+	"rpc/server.go:Server.stop:R6":                      "done closer bounded by the handler wg",
+	"workflow/bridge.go:RunBridge:R6":                   "os.Stdin cannot be unblocked; the result is drained on return",
+	"workflow/bridge.go:bridge.close:R6":                "done closer bounded by the bridge wg",
+	"workflow/workflow.go:Host.Close:R6":                "done closer bounded by the host wg",
 }
 
 type violation struct {

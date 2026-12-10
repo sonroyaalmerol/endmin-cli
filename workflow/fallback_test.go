@@ -14,7 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 type eventLog struct {
@@ -115,7 +115,7 @@ func TestNewSessionEmitsAgentUnverified(t *testing.T) {
 	if !ok || payload.Agent != agyagent.AgentName || payload.LogFile != logFile {
 		t.Fatalf("agent_unverified payload = %+v", event.Data)
 	}
-	if _, err := f.host.NewSession(context.Background(), mwp.NewSessionSpec{}); err != nil {
+	if _, err := f.host.NewSession(context.Background(), endmin.NewSessionSpec{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := events.count(EventAgentUnverified); got != 1 {

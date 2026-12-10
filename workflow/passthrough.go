@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/web"
 )
 
@@ -144,43 +144,43 @@ func todoTool(h *Host) llm.Tool {
 	}
 }
 
-func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args json.RawMessage) (mwp.MCPResult, error) {
+func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args json.RawMessage) (endmin.MCPResult, error) {
 	host := b.host
 	if host.toolKnown(name) && !host.toolActive(name) {
-		return mwp.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name)}, nil
+		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name)}, nil
 	}
 	kind := passthroughKind(name)
 	if host.stageForbids(kind) {
-		return mwp.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), kind)}, nil
+		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), kind)}, nil
 	}
 	input, err := decodeInput(args)
 	if err != nil {
-		return mwp.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+		return endmin.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
-	block, rewritten := host.engine.OnToolCall(ctx, mwp.ToolCallEvent{ToolName: name, Input: input})
+	block, rewritten := host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: name, Input: input})
 	if block != nil && block.Block {
-		return mwp.MCPResult{IsError: true, Text: block.Reason}, nil
+		return endmin.MCPResult{IsError: true, Text: block.Reason}, nil
 	}
 	params := args
 	if rewritten != nil {
 		encoded, err := json.Marshal(rewritten)
 		if err != nil {
-			return mwp.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+			return endmin.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 		}
 		params = encoded
 	}
 	tool, ok := host.passthrough[name]
 	if !ok {
-		return mwp.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
+		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
 	}
 	text, err := tool.Run(ctx, params)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return mwp.MCPResult{}, ctxErr
+			return endmin.MCPResult{}, ctxErr
 		}
-		return mwp.MCPResult{IsError: true, Text: err.Error()}, nil
+		return endmin.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
-	return mwp.MCPResult{Text: text}, nil
+	return endmin.MCPResult{Text: text}, nil
 }
 
 func decodeToolArgs(args json.RawMessage, target any) error {

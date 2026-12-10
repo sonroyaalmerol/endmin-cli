@@ -101,7 +101,7 @@ func TestStartRunInstallsCustomAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "mwp_read: {eager: true}") || !strings.Contains(string(data), "tools: []") {
+	if !strings.Contains(string(data), "workflow_read: {eager: true}") || !strings.Contains(string(data), "tools: []") {
 		t.Fatalf("agent.md = %s", data)
 	}
 	link := filepath.Join(wantGemini, "antigravity-cli")

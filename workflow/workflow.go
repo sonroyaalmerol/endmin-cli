@@ -18,9 +18,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/assets"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/assets"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/web"
 )
@@ -30,11 +30,11 @@ const (
 	defaultTimeout   = 30 * time.Second
 
 	BridgeTokenEnv   = "ENDMIN_BRIDGE_TOKEN"
-	BridgeServerURL  = "mwp"
+	BridgeServerURL  = "workflow"
 	BridgeSocketArg  = "--socket"
 	BridgeSubcommand = "mcp-bridge"
 
-	SystemPromptAsset = "adapters/agy/rules/mwp.md"
+	SystemPromptAsset = "adapters/agy/rules/endmin.md"
 
 	ProviderName = "Antigravity"
 )
@@ -56,12 +56,12 @@ var (
 )
 
 var commandNames = map[string]bool{
-	mwp.CmdMWP:         true,
-	mwp.CmdMWPBegin:    true,
-	mwp.CmdMWPNext:     true,
-	mwp.CmdMWPPause:    true,
-	mwp.CmdMWPContinue: true,
-	mwp.CmdMWPOverride: true,
+	endmin.CmdWorkflow:         true,
+	endmin.CmdWorkflowBegin:    true,
+	endmin.CmdWorkflowNext:     true,
+	endmin.CmdWorkflowPause:    true,
+	endmin.CmdWorkflowContinue: true,
+	endmin.CmdWorkflowOverride: true,
 }
 
 type BridgeCommand struct {
@@ -94,10 +94,10 @@ type Options struct {
 	Logger          *slog.Logger
 	Events          EventSink
 	Policies        []agent.PermissionPolicy
-	Runner          mwp.Runner
-	Doer            mwp.Doer
-	Endpoints       mwp.Endpoints
-	Models          mwp.ModelConfig
+	Runner          endmin.Runner
+	Doer            endmin.Doer
+	Endpoints       endmin.Endpoints
+	Models          endmin.ModelConfig
 	Web             *web.Client
 }
 
@@ -128,7 +128,7 @@ type uiAnswer struct {
 
 type Host struct {
 	rt     *agent.Runtime
-	engine *mwp.Engine
+	engine *endmin.Engine
 	opts   Options
 	log    *slog.Logger
 	sub    *agent.Subscription
@@ -162,7 +162,7 @@ type Host struct {
 }
 
 var (
-	_ mwp.Host               = (*Host)(nil)
+	_ endmin.Host            = (*Host)(nil)
 	_ agent.PermissionPolicy = (*StagePolicy)(nil)
 )
 
@@ -193,8 +193,8 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	if reflect.DeepEqual(opts.Models, mwp.ModelConfig{}) {
-		models, err := mwp.Load(opts.AgentDir, nil)
+	if reflect.DeepEqual(opts.Models, endmin.ModelConfig{}) {
+		models, err := endmin.Load(opts.AgentDir, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -242,17 +242,17 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 			host.systemPrompt = string(data)
 		}
 	}
-	desc := mwp.Describe(opts.Models)
-	host.tools.known, host.tools.active = mwp.ToolSets(desc)
+	desc := endmin.Describe(opts.Models)
+	host.tools.known, host.tools.active = endmin.ToolSets(desc)
 	host.bridge, err = newBridge(ctx, host)
 	if err != nil {
 		return nil, err
 	}
-	host.engine = mwp.New(host, opts.Runner, opts.Doer, mwp.Config{
+	host.engine = endmin.New(host, opts.Runner, opts.Doer, endmin.Config{
 		AgentDir:   opts.AgentDir,
 		Endpoints:  opts.Endpoints,
 		Models:     opts.Models,
-		Classifier: mwp.NewJudge(opts.Models, host, opts.AgentDir),
+		Classifier: endmin.NewJudge(opts.Models, host, opts.AgentDir),
 		Events: func(kind string, data any) {
 			host.emit(EventType(kind), host.SessionID(), data)
 		},
@@ -262,7 +262,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	}
 	rt.SetPolicy(agent.NewChain(append([]agent.PermissionPolicy{&StagePolicy{host: host}}, opts.Policies...)...))
 	rt.SetVirtualFS(host)
-	if _, err := host.NewSession(ctx, mwp.NewSessionSpec{}); err != nil {
+	if _, err := host.NewSession(ctx, endmin.NewSessionSpec{}); err != nil {
 		return nil, errors.Join(err, host.bridge.close(ctx))
 	}
 	host.sub = rt.Subscribe()
@@ -307,7 +307,7 @@ func (h *Host) ReadFile(path string) ([]byte, error) {
 	return h.engine.ReadVirtual(path)
 }
 
-func (h *Host) describe() mwp.Description {
+func (h *Host) describe() endmin.Description {
 	return h.engine.Describe()
 }
 
@@ -316,7 +316,7 @@ func (h *Host) Start(task string) error {
 	if text == "" {
 		return ErrEmptyTask
 	}
-	h.enqueue(queueItem{command: mwp.CmdMWP, args: text})
+	h.enqueue(queueItem{command: endmin.CmdWorkflow, args: text})
 	return nil
 }
 
@@ -327,20 +327,20 @@ func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	res := h.engine.OnInput(ctx, mwp.InputEvent{Text: text, Source: "rpc"})
+	res := h.engine.OnInput(ctx, endmin.InputEvent{Text: text, Source: "rpc"})
 	switch res.Action {
-	case mwp.InputHandled:
+	case endmin.InputHandled:
 		if res.SendAfter != nil {
 			h.SendUserMessage(res.SendAfter.Text, res.SendAfter.Opts)
 		}
-	case mwp.InputTransform:
-		opts := mwp.SendOpts{DeliverAs: deliverAs}
+	case endmin.InputTransform:
+		opts := endmin.SendOpts{DeliverAs: deliverAs}
 		if res.SendAfter != nil {
 			opts = res.SendAfter.Opts
 		}
 		h.SendUserMessage(res.Text, opts)
 	default:
-		h.SendUserMessage(text, mwp.SendOpts{DeliverAs: deliverAs})
+		h.SendUserMessage(text, endmin.SendOpts{DeliverAs: deliverAs})
 	}
 	return nil
 }
@@ -497,10 +497,10 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	if promptErr != nil {
 		message = promptErr.Error()
 	}
-	h.engine.OnAgentEnd(ctx, mwp.AgentEndEvent{LastAssistant: mwp.AssistantMessage{StopReason: reason, ErrorMessage: message}})
+	h.engine.OnAgentEnd(ctx, endmin.AgentEndEvent{LastAssistant: endmin.AssistantMessage{StopReason: reason, ErrorMessage: message}})
 	h.enqueueNotice(ctx)
 	if ctx.Err() == nil && !h.hasPendingPrompt() {
-		h.engine.OnAgentSettled(ctx, mwp.SettledEvent{Aborted: aborted})
+		h.engine.OnAgentSettled(ctx, endmin.SettledEvent{Aborted: aborted})
 	}
 	return nil
 }
@@ -526,27 +526,27 @@ func (h *Host) cancelActive() error {
 func mapStop(stop acp.StopReason, err error, message string, terminate, violation bool) string {
 	switch {
 	case err != nil:
-		return mwp.StopReasonError
+		return endmin.StopReasonError
 	case violation:
-		return mwp.StopReasonError
+		return endmin.StopReasonError
 	case message != "":
-		return mwp.StopReasonError
+		return endmin.StopReasonError
 	}
 	switch stop {
 	case acp.StopCancelled:
 		if terminate {
 			return "stop"
 		}
-		return mwp.StopReasonAborted
+		return endmin.StopReasonAborted
 	case acp.StopMaxTokens, acp.StopMaxTurnRequests:
 		return "length"
 	case acp.StopRefusal:
-		return mwp.StopReasonError
+		return endmin.StopReasonError
 	}
 	return "stop"
 }
 
-func (h *Host) setEntries(entries []mwp.Entry) (int, bool) {
+func (h *Host) setEntries(entries []endmin.Entry) (int, bool) {
 	stage, live := stageOf(entries)
 	h.sess.store(entries, stage, live)
 	h.emit(EventStageUpdate, h.SessionID(), map[string]any{"stage": stage, "name": stageLabel(stage, live), "live": live})

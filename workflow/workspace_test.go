@@ -13,8 +13,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 )
 
 func TestBridgeToolSurface(t *testing.T) {
@@ -25,7 +25,7 @@ func TestBridgeToolSurface(t *testing.T) {
 			t.Fatalf("bridge tools %v lack the workspace tool %q", want, name)
 		}
 	}
-	for _, name := range mwp.ExposedToolNames() {
+	for _, name := range endmin.ExposedToolNames() {
 		if !slices.Contains(want, name) {
 			t.Fatalf("bridge tools %v lack the engine tool %q", want, name)
 		}
@@ -44,7 +44,7 @@ func TestBridgeToolSurface(t *testing.T) {
 	if got := names(); !slices.Equal(got, want) {
 		t.Fatalf("tools/list = %v, want %v", got, want)
 	}
-	f.host.setEntries(stageEntries(mwp.StageResearch))
+	f.host.setEntries(stageEntries(endmin.StageResearch))
 	f.host.SetActive([]string{llm.ReadToolName})
 	if got := names(); !slices.Equal(got, want) {
 		t.Fatalf("tools/list in a strict stage = %v, want %v", got, want)
@@ -70,13 +70,13 @@ func TestBridgeToolNameRecognition(t *testing.T) {
 		want string
 		ok   bool
 	}{
-		{"workspace prefix", "mcp_mwp_read", llm.ReadToolName, true},
-		{"workspace bash", "mcp_mwp_bash", llm.BashToolName, true},
+		{"workspace prefix", "mcp_workflow_read", llm.ReadToolName, true},
+		{"workspace bash", "mcp_workflow_bash", llm.BashToolName, true},
 		{"native read", llm.ReadToolName, "", false},
 		{"native bash", llm.BashToolName, "", false},
-		{"engine tool", "mwp_read", "mwp_read", true},
-		{"engine prefix", "mcp_mwp_mwp_read", "mwp_read", true},
-		{"engine double prefix", "mcp__mwp__mwp_handoff", "mwp_handoff", true},
+		{"engine tool", "workflow_read", "workflow_read", true},
+		{"engine prefix", "mcp_workflow_workflow_read", "workflow_read", true},
+		{"engine double prefix", "mcp__workflow__workflow_handoff", "workflow_handoff", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -126,8 +126,8 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 	if text, isErr := call(llm.ReadToolName, map[string]any{"path": "../outside.txt"}); !isErr || !strings.Contains(text, llm.ErrPathEscape.Error()) {
 		t.Fatalf("read escaping the workspace = %q (error %v)", text, isErr)
 	}
-	storePath := filepath.Join(host.opts.AgentDir, "mwp-store.db")
-	if text, isErr := call(llm.ReadToolName, map[string]any{"path": storePath}); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) || !strings.Contains(text, "mwp_read") {
+	storePath := filepath.Join(host.opts.AgentDir, "workflow-store.db")
+	if text, isErr := call(llm.ReadToolName, map[string]any{"path": storePath}); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) || !strings.Contains(text, "workflow_read") {
 		t.Fatalf("read inside the agent dir = %q (error %v)", text, isErr)
 	}
 	if text, isErr := call(llm.WriteToolName, map[string]any{"path": "written.txt", "content": "hi"}); isErr {
@@ -142,7 +142,7 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 func TestWorkspaceBridgeStageGating(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	host.setEntries(stageEntries(mwp.StageResearch))
+	host.setEntries(stageEntries(endmin.StageResearch))
 	call := func(tool string, args map[string]any) (string, bool) {
 		t.Helper()
 		result, err := callBridgeTool(t, host, tool, args)
@@ -160,7 +160,7 @@ func TestWorkspaceBridgeStageGating(t *testing.T) {
 	if text, isErr := call(llm.BashToolName, map[string]any{"command": "true"}); !isErr || !strings.Contains(text, ErrPolicyReject.Error()) {
 		t.Fatalf("bash in research = %q (error %v)", text, isErr)
 	}
-	host.setEntries(stageEntries(mwp.StageExecute))
+	host.setEntries(stageEntries(endmin.StageExecute))
 	if text, isErr := call(llm.BashToolName, map[string]any{"command": "printf bridge"}); isErr || !strings.Contains(text, "bridge") {
 		t.Fatalf("bash in execute = %q (error %v)", text, isErr)
 	}

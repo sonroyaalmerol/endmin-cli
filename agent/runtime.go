@@ -35,7 +35,7 @@ var (
 	ErrCancelTimeout    = errors.New("agent: cancel timed out")
 	ErrProcessExited    = errors.New("agent: process exited")
 	ErrInvalidVerdict   = errors.New("agent: invalid verdict")
-	ErrVirtualWrite     = errors.New("agent: the path is an MWP virtual file; use mwp_handoff to save run files and mwp_read to read them")
+	ErrVirtualWrite     = errors.New("agent: the path is a workflow virtual file; use workflow_handoff to save run files and workflow_read to read them")
 )
 
 type VirtualFS interface {

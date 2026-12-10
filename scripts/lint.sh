@@ -31,10 +31,10 @@ if [ -n "$deps" ]; then
 	exit 1
 fi
 
-pipeline=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./internal/mwp/pipeline |
-	grep -v '^$' | grep -v '^github.com/sonroyaalmerol/endmin-cli/internal/mwp/pipeline$' || true)
+pipeline=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./internal/endmin/pipeline |
+	grep -v '^$' | grep -v '^github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline$' || true)
 if [ -n "$pipeline" ]; then
-	printf 'forbidden dependencies in internal/mwp/pipeline:\n%s\n' "$pipeline" >&2
+	printf 'forbidden dependencies in internal/endmin/pipeline:\n%s\n' "$pipeline" >&2
 	exit 1
 fi
 

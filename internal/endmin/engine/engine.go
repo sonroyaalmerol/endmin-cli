@@ -1,0 +1,302 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/knowledge"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+)
+
+type Config struct {
+	AgentDir   string
+	Endpoints  availability.Endpoints
+	Models     modelconfig.Config
+	Events     func(kind string, data any)
+	Classifier Classifier
+	Knowledge  Indexer
+}
+
+type Classifier interface {
+	Judge(ctx context.Context, task string, o pipeline.Output) (pipeline.Verdict, string, error)
+}
+
+type Update = worker.Update
+
+type InputAction string
+
+const (
+	InputContinue  InputAction = "continue"
+	InputHandled   InputAction = "handled"
+	InputTransform InputAction = "transform"
+)
+
+type InputEvent struct {
+	Text      string
+	Source    string
+	HasImages bool
+}
+
+type InputResult struct {
+	Action    InputAction     `json:"action,omitempty"`
+	Text      string          `json:"text,omitempty"`
+	SendAfter *ports.SendSpec `json:"sendAfter,omitempty"`
+}
+
+type ToolCallEvent struct {
+	ToolName string
+	Input    map[string]any
+}
+
+type AssistantMessage struct {
+	StopReason   string
+	ErrorMessage string
+}
+
+type AgentEndEvent struct {
+	LastAssistant AssistantMessage
+}
+
+type SettledEvent struct {
+	Aborted bool
+}
+
+type ToolResult struct {
+	Text      string         `json:"text"`
+	Details   map[string]any `json:"details,omitempty"`
+	IsError   bool           `json:"isError,omitempty"`
+	Terminate bool           `json:"terminate,omitempty"`
+}
+
+type modelFailure struct {
+	Model  string
+	Reason string
+}
+
+type queuedTask struct {
+	Task      string
+	SessionID string
+	Prior     *workflow.PriorRef
+	Stage     int
+	Context   *string
+}
+
+type Engine struct {
+	host     ports.Host
+	runner   worker.Runner
+	doer     availability.Doer
+	cfg      Config
+	agentDir string
+	store    workflow.Store
+	agy      *worker.AgyWorker
+	impl     *worker.ImplementWorker
+	retry    *router.Escalator
+
+	mu             sync.Mutex
+	queued         *queuedTask
+	handoffReady   string
+	handoffRejects map[string]int
+	baseTools      []string
+	failure        *modelFailure
+	adhoc          map[string]struct{}
+}
+
+func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Config) *Engine {
+	agentDir := cfg.AgentDir
+	if agentDir == "" && host != nil {
+		agentDir = host.AgentDir()
+	}
+	if runner == nil {
+		runner = worker.ExecRunner{}
+	}
+	if doer == nil {
+		doer = availability.DefaultDoer()
+	}
+	deps := worker.Deps{
+		Host:      host,
+		Runner:    runner,
+		Doer:      doer,
+		Endpoints: cfg.Endpoints,
+		Store:     workflow.New(agentDir),
+		Config:    worker.Config{Models: cfg.Models},
+		Agy:       worker.NewAgyCatalog(runner),
+		Escalator: router.NewEscalator(),
+		Loop:      worker.NewReviewLoop(),
+	}
+	if cfg.Knowledge == nil {
+		cfg.Knowledge = knowledge.NewIndexer(deps.Store.DB())
+	}
+	return &Engine{
+		host:           host,
+		runner:         runner,
+		doer:           doer,
+		cfg:            cfg,
+		agentDir:       agentDir,
+		store:          deps.Store,
+		agy:            worker.NewAgyWorker(deps),
+		impl:           worker.NewImplementWorker(deps),
+		retry:          deps.Escalator,
+		handoffRejects: map[string]int{},
+	}
+}
+
+func Describe(models modelconfig.Config) Description {
+	return Description{Tools: toolSpecs(models), Commands: commandSpecs()}
+}
+
+func (e *Engine) Describe() Description {
+	desc := Describe(e.cfg.Models)
+	marker, live := e.liveMarker()
+	if !live {
+		return desc
+	}
+	schema, ok := pipeline.Lookup(stageID(marker.Stage))
+	if !ok {
+		return desc
+	}
+	desc.Tools = slices.Clone(desc.Tools)
+	for i, spec := range desc.Tools {
+		if spec.Name != ToolWorkflowHandoff {
+			continue
+		}
+		desc.Tools[i].Parameters = handoffSchema(schema.OutcomeEnum())
+	}
+	return desc
+}
+
+func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate Update) (ToolResult, error) {
+	switch tool {
+	case ToolWorkflowStart:
+		return e.workflowStart(ctx, params)
+	case ToolWorkflowControl:
+		return e.workflowControl(params)
+	case ToolWorkflowHandoff:
+		return e.workflowHandoff(ctx, params)
+	case ToolWorkflowRead:
+		return e.workflowRead(params)
+	case ToolWorkflowLs:
+		return e.workflowLs(params)
+	case ToolWorkflowGrep:
+		return e.workflowGrep(ctx, params)
+	case ToolWorkflowKnowledgeSearch:
+		return e.workflowKnowledgeSearch(ctx, params)
+	case worker.ToolAgyWorkerName:
+		var p worker.AgyParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return ToolResult{}, err
+		}
+		res, err := e.agy.Execute(ctx, p, onUpdate)
+		if err == nil && !res.IsError && p.Stage == worker.StageDiscover && p.RunID != "" {
+			e.indexKnowledge(ctx, p.RunID)
+		}
+		return adapt(res, err)
+	case worker.ToolImplementWorkerName:
+		var p worker.ImplementParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return ToolResult{}, err
+		}
+		return adapt(e.impl.Execute(ctx, p, onUpdate))
+	}
+	return ToolResult{}, fmt.Errorf(ErrUnknownToolFmt, tool)
+}
+
+func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
+	switch name {
+	case CmdWorkflow:
+		return e.cmdWorkflow(ctx, args)
+	case CmdWorkflowBegin:
+		return e.cmdWorkflowBegin(ctx, args)
+	case CmdWorkflowNext:
+		return e.cmdWorkflowNext(ctx, args)
+	case CmdWorkflowPause:
+		return e.cmdWorkflowPause()
+	case CmdWorkflowContinue:
+		return e.cmdWorkflowContinue(ctx)
+	case CmdWorkflowOverride:
+		return e.cmdWorkflowOverride(args)
+	case CmdModelReplacementClear:
+		return e.cmdReplacementClear(args)
+	case CmdWorkflowWorkers:
+		return e.agy.BrowseLogs(ctx)
+	}
+	return fmt.Errorf(ErrUnknownCommandFmt, name)
+}
+
+func adapt(res worker.ToolResult, err error) (ToolResult, error) {
+	if err != nil {
+		return ToolResult{}, err
+	}
+	return ToolResult{Text: res.Text, Details: res.Details, IsError: res.IsError}, nil
+}
+
+func (e *Engine) inGit(ctx context.Context, cwd string) bool {
+	result, err := e.runner.Run(ctx, "git", []string{"rev-parse", "--verify", "HEAD"}, worker.RunOpts{Cwd: cwd, Timeout: gitProbeTimeout, MaxBuffer: gitProbeBuffer}, nil)
+	return err == nil && result.Code == 0
+}
+
+func (e *Engine) currentKey() string {
+	cur := e.host.Current()
+	if cur == nil {
+		return ""
+	}
+	return cur.Key()
+}
+
+func (e *Engine) queuedFor(sessionID string) *queuedTask {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.queued == nil || e.queued.SessionID != sessionID {
+		return nil
+	}
+	task := *e.queued
+	return &task
+}
+
+func (e *Engine) hasQueued() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.queued != nil
+}
+
+func (e *Engine) setQueued(task *queuedTask) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.queued = task
+}
+
+func (e *Engine) clearQueued() {
+	e.setQueued(nil)
+}
+
+func (e *Engine) takeHandoffReady(sessionID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handoffReady != sessionID {
+		return false
+	}
+	e.handoffReady = ""
+	return true
+}
+
+func (e *Engine) setHandoffReady(sessionID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.handoffReady = sessionID
+}
+
+func (e *Engine) takeFailure() *modelFailure {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	failure := e.failure
+	e.failure = nil
+	return failure
+}

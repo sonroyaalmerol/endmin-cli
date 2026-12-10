@@ -13,7 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 type hostFixture struct {
@@ -76,11 +76,11 @@ func writeLine(conn net.Conn, value any) error {
 }
 
 func appendReceipt(host *Host, stage string) error {
-	marker, ok := mwp.StageMarker(host)
+	marker, ok := endmin.StageMarker(host)
 	if !ok {
 		return fmt.Errorf("no stage marker")
 	}
-	host.AppendEntry(mwp.WorkerReceiptType, map[string]any{
+	host.AppendEntry(endmin.WorkerReceiptType, map[string]any{
 		"runId":    marker.ID,
 		"stage":    stage,
 		"artifact": marker.ID + "-" + stage + ".md",
@@ -100,7 +100,7 @@ func holdResearchPrompt(t *testing.T, fake *acptest.Fake) *promptGate {
 	gate := &promptGate{release: make(chan struct{}), session: make(chan string, 1)}
 	t.Cleanup(gate.open)
 	fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
-		if !strings.Contains(acptest.PromptText(prompt), "MWP Research (") {
+		if !strings.Contains(acptest.PromptText(prompt), "Endmin Research (") {
 			return
 		}
 		select {

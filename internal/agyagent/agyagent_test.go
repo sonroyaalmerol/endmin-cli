@@ -14,10 +14,10 @@ import (
 func testSpec() agyagent.Spec {
 	return agyagent.Spec{
 		Name:        agyagent.AgentName,
-		Description: "MWP harness driver.",
-		Server:      "mwp",
-		Tools:       []string{"mwp_read", "mwp_bash", "read"},
-		Body:        "Only the mcp_mwp_* tools are available.",
+		Description: "Endmin harness driver.",
+		Server:      "workflow",
+		Tools:       []string{"workflow_read", "workflow_bash", "read"},
+		Body:        "Only the mcp_workflow_* tools are available.",
 	}
 }
 
@@ -28,22 +28,22 @@ func TestRenderGolden(t *testing.T) {
 	}
 	want := `---
 name: endmin
-description: "MWP harness driver."
+description: "Endmin harness driver."
 mainAgent: true
 subagent: false
 tools: []
 skills: []
 inheritCustomizations: false
 mcpServers:
-  - name: mwp
+  - name: workflow
     tools:
-      mwp_bash: {eager: true}
-      mwp_read: {eager: true}
       read: {eager: true}
+      workflow_bash: {eager: true}
+      workflow_read: {eager: true}
 ---
 # endmin
 
-Only the mcp_mwp_* tools are available.
+Only the mcp_workflow_* tools are available.
 `
 	if string(got) != want {
 		t.Fatalf("render =\n%s\nwant\n%s", got, want)
@@ -57,9 +57,9 @@ func TestRenderRejectsInvalidSpecs(t *testing.T) {
 	}{
 		{"empty name", func(s *agyagent.Spec) { s.Name = "" }},
 		{"name with space", func(s *agyagent.Spec) { s.Name = "endmin cli" }},
-		{"server with slash", func(s *agyagent.Spec) { s.Server = "mwp/tools" }},
+		{"server with slash", func(s *agyagent.Spec) { s.Server = "workflow/tools" }},
 		{"empty tool", func(s *agyagent.Spec) { s.Tools = []string{""} }},
-		{"tool with colon", func(s *agyagent.Spec) { s.Tools = []string{"mwp:read"} }},
+		{"tool with colon", func(s *agyagent.Spec) { s.Tools = []string{"workflow:read"} }},
 		{"empty description", func(s *agyagent.Spec) { s.Description = "  " }},
 		{"multiline description", func(s *agyagent.Spec) { s.Description = "two\nlines" }},
 	}

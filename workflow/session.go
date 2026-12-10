@@ -13,7 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 type stageData struct {
@@ -62,15 +62,15 @@ func (h *Host) AppendEntry(customType string, data any) {
 		h.log.Warn("workflow: append entry", "error", err)
 		raw = []byte("null")
 	}
-	h.sess.appendEntry(mwp.Entry{Type: customType, Data: raw})
+	h.sess.appendEntry(endmin.Entry{Type: customType, Data: raw})
 }
 
-func (h *Host) SendUserMessage(text string, opts mwp.SendOpts) {
+func (h *Host) SendUserMessage(text string, opts endmin.SendOpts) {
 	h.queue.recordSent(text)
-	h.enqueue(queueItem{text: text, steer: opts.DeliverAs == mwp.DeliverAsSteer})
+	h.enqueue(queueItem{text: text, steer: opts.DeliverAs == endmin.DeliverAsSteer})
 }
 
-func (h *Host) NewSession(ctx context.Context, spec mwp.NewSessionSpec) (bool, error) {
+func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool, error) {
 	if ctx == nil {
 		return false, ErrNilContext
 	}

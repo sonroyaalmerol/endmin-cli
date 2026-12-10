@@ -1,0 +1,171 @@
+package workflow
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+)
+
+const (
+	MarkerType        = "workflow-stage"
+	StageStartedType  = "workflow-stage-started"
+	WorkerReceiptType = "workflow-worker-receipt"
+	HandoffRepairType = "workflow-handoff-repair"
+
+	HandoffBytes  = 16384
+	MaxRecoveries = 2
+	MaxNudges     = 2
+
+	StageResearch = 0
+	StageDesign   = 1
+	StagePlan     = 2
+	StageExecute  = 3
+)
+
+type StageSpec struct {
+	Name     string
+	Label    string
+	Folder   string
+	Artifact string
+}
+
+var Stages = [4]StageSpec{
+	{Name: "research", Label: "Research", Folder: "01_research", Artifact: "research.md"},
+	{Name: "design", Label: "Design", Folder: "02_design", Artifact: "design.md"},
+	{Name: "plan", Label: "Plan", Folder: "03_plan", Artifact: "plan.md"},
+	{Name: "execute", Label: "Execute", Folder: "04_execute", Artifact: "execution.md"},
+}
+
+var StageNames = []string{"research", "design", "plan", "execute"}
+
+var runIDPattern = regexp.MustCompile(`^run-[A-Za-z0-9]{6}$`)
+
+type Outcome string
+
+const (
+	OutcomeAdvance Outcome = "advance"
+	OutcomeDone    Outcome = "done"
+	OutcomeBlocked Outcome = "blocked"
+)
+
+func NormalizeEnum(s string, lenient bool) string {
+	if !lenient {
+		return s
+	}
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && strings.ContainsRune("\"'`", rune(s[0])) && s[0] == s[len(s)-1] {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	return strings.ToLower(s)
+}
+
+func ParseOutcome(s string, lenient bool) (Outcome, bool) {
+	switch outcome := Outcome(NormalizeEnum(s, lenient)); outcome {
+	case OutcomeAdvance, OutcomeDone, OutcomeBlocked:
+		return outcome, true
+	}
+	return "", false
+}
+
+type TransitionKind string
+
+const (
+	TransitionAdvance  TransitionKind = "advance"
+	TransitionFinish   TransitionKind = "finish"
+	TransitionRecover  TransitionKind = "recover"
+	TransitionEscalate TransitionKind = "escalate"
+)
+
+type Transition struct {
+	Kind  TransitionKind
+	Stage int
+}
+
+type WorkerParams struct {
+	Prompt      string   `json:"prompt,omitempty"`
+	Model       *string  `json:"model,omitempty"`
+	Stage       *string  `json:"stage,omitempty"`
+	RunID       *string  `json:"runId,omitempty"`
+	ReviewPaths []string `json:"reviewPaths,omitempty"`
+}
+
+type Block struct {
+	Block  bool   `json:"block"`
+	Reason string `json:"reason"`
+}
+
+func ValidStage(stage int) bool {
+	return stage >= 0 && stage < len(Stages)
+}
+
+func StageIndex(name string) (int, bool) {
+	idx := slices.Index(StageNames, name)
+	return idx, idx >= 0
+}
+
+func ValidRunID(id string) bool {
+	return runIDPattern.MatchString(id)
+}
+
+func PlanTransition(stage int, outcome Outcome, recoveries int, override bool) Transition {
+	if outcome == OutcomeBlocked {
+		if recoveries < MaxRecoveries || override {
+			return Transition{Kind: TransitionRecover}
+		}
+		return Transition{Kind: TransitionEscalate}
+	}
+	if outcome == OutcomeDone || stage+1 < 0 || stage+1 >= len(Stages) {
+		return Transition{Kind: TransitionFinish}
+	}
+	return Transition{Kind: TransitionAdvance, Stage: stage + 1}
+}
+
+func HandoffProblem(stage int, outcome Outcome, discover, implement bool) string {
+	if stage == StageExecute && outcome != OutcomeBlocked && !implement {
+		return ErrExecuteNeedsImplement
+	}
+	if stage == StageResearch && !discover {
+		return ErrResearchNeedsDiscover
+	}
+	if (stage == StageDesign || stage == StagePlan) && outcome == OutcomeDone {
+		return ErrMidStageCannotEnd
+	}
+	return ""
+}
+
+func JumpProblem(cur, target int, brief *string) string {
+	if !ValidStage(target) {
+		return ErrJumpNeedsTarget
+	}
+	if target == cur {
+		return ErrJumpCurrentStage
+	}
+	if target > cur && (brief == nil || strings.TrimSpace(*brief) == "") {
+		return JumpNeedsBriefText(target)
+	}
+	return ""
+}
+
+func BindStageWorker(marker ports.Marker, params *WorkerParams) *Block {
+	if marker.Stage == StageExecute {
+		if params.Stage != nil || params.ReviewPaths != nil || (params.Model != nil && modelconfig.IsAntigravity(*params.Model)) {
+			return &Block{Block: true, Reason: ErrExecuteWorkerReview}
+		}
+		params.RunID = nil
+		return nil
+	}
+	if marker.Stage != StageResearch {
+		return &Block{Block: true, Reason: ErrWorkerResearchOnly}
+	}
+	discover := "discover"
+	if (params.Stage != nil && *params.Stage != discover) || (params.RunID != nil && *params.RunID != marker.ID) {
+		return &Block{Block: true, Reason: ErrWorkerResearchOnly}
+	}
+	id := marker.ID
+	params.Stage = &discover
+	params.RunID = &id
+	return nil
+}

@@ -22,12 +22,12 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/pipeline"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
-	mwpworkflow "github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 const validHandoff = `## Findings
@@ -66,12 +66,12 @@ func TestCommandInterception(t *testing.T) {
 	}
 	acptest.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
 	for _, prompt := range acptest.PromptTexts(f.fake.Prompts()) {
-		if strings.HasPrefix(strings.TrimSpace(prompt), "/mwp") {
+		if strings.HasPrefix(strings.TrimSpace(prompt), "/workflow") {
 			t.Fatalf("command reached the agent as a prompt: %q", prompt)
 		}
 	}
 	first := acptest.PromptTexts(f.fake.Prompts())[0]
-	if !strings.Contains(first, "MWP Research (") {
+	if !strings.Contains(first, "Endmin Research (") {
 		t.Fatalf("first prompt = %q, want the research kickoff", first)
 	}
 	if got := len(f.fake.NewSessions()); got < 2 {
@@ -92,7 +92,7 @@ func TestCommandInterception(t *testing.T) {
 func TestHostKeepsRunFilesInStore(t *testing.T) {
 	f := newFixture(t, nil)
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, PromptHook: func(_ context.Context, prompt acp.PromptParams) {
-		if !strings.Contains(acptest.PromptText(prompt), "MWP Research (") {
+		if !strings.Contains(acptest.PromptText(prompt), "Endmin Research (") {
 			return
 		}
 		f.errs.Add(appendReceipt(f.host, "discover"))
@@ -106,10 +106,10 @@ func TestHostKeepsRunFilesInStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	agentDir := f.host.opts.AgentDir
-	if _, err := os.Stat(filepath.Join(agentDir, "workflows", "mwp")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(agentDir, "workflows", "workflow")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("workspace projected to disk: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(agentDir, "mwp-store.db")); err != nil {
+	if _, err := os.Stat(filepath.Join(agentDir, "workflow-store.db")); err != nil {
 		t.Fatalf("store database: %v", err)
 	}
 }
@@ -140,12 +140,12 @@ func TestFullRunStageOrder(t *testing.T) {
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
 		text := acptest.PromptText(prompt)
 		switch {
-		case strings.Contains(text, "MWP Research ("):
+		case strings.Contains(text, "Endmin Research ("):
 			f.errs.Add(appendReceipt(host, "discover"))
 			f.errs.Add(handoff(socket, token, "advance"))
-		case strings.Contains(text, "MWP Design ("), strings.Contains(text, "MWP Plan ("):
+		case strings.Contains(text, "Endmin Design ("), strings.Contains(text, "Endmin Plan ("):
 			f.errs.Add(handoff(socket, token, "advance"))
-		case strings.Contains(text, "MWP Execute ("):
+		case strings.Contains(text, "Endmin Execute ("):
 			f.errs.Add(appendReceipt(host, "implement"))
 			f.errs.Add(handoff(socket, token, "done"))
 		}
@@ -157,7 +157,7 @@ func TestFullRunStageOrder(t *testing.T) {
 		mu.Lock()
 		reached := false
 		for _, stage := range stages {
-			if stage == mwp.StageExecute {
+			if stage == endmin.StageExecute {
 				reached = true
 			}
 		}
@@ -176,7 +176,7 @@ func TestFullRunStageOrder(t *testing.T) {
 			order = append(order, stage)
 		}
 	}
-	want := []int{mwp.StageResearch, mwp.StageDesign, mwp.StagePlan, mwp.StageExecute}
+	want := []int{endmin.StageResearch, endmin.StageDesign, endmin.StagePlan, endmin.StageExecute}
 	if fmt.Sprint(order) != fmt.Sprint(want) {
 		t.Fatalf("stage order = %v, want %v", order, want)
 	}
@@ -213,11 +213,11 @@ func TestHandoffEvents(t *testing.T) {
 	socket := host.bridge.path
 	token := host.bridge.token
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, PromptHook: func(_ context.Context, prompt acp.PromptParams) {
-		if !strings.Contains(acptest.PromptText(prompt), "MWP Research (") {
+		if !strings.Contains(acptest.PromptText(prompt), "Endmin Research (") {
 			return
 		}
 		f.errs.Add(appendReceipt(host, "discover"))
-		invalid, err := acptest.CallBridge(context.Background(), socket, token, "mwp_handoff", map[string]any{"markdown": "# Findings", "outcome": "advance"})
+		invalid, err := acptest.CallBridge(context.Background(), socket, token, "workflow_handoff", map[string]any{"markdown": "# Findings", "outcome": "advance"})
 		if err != nil {
 			f.errs.Add(err)
 			return
@@ -248,27 +248,27 @@ func TestHandoffEvents(t *testing.T) {
 			t.Fatalf("event %d = %q, want %q", i, event.kind, want[i])
 		}
 	}
-	rejected, ok := events[0].data.(mwp.OutputRejectedData)
+	rejected, ok := events[0].data.(endmin.OutputRejectedData)
 	if !ok || rejected.Stage != "research" || len(rejected.Violations) == 0 {
 		t.Fatalf("rejected event = %+v", events[0].data)
 	}
-	accepted, ok := events[1].data.(mwp.OutputAcceptedData)
+	accepted, ok := events[1].data.(endmin.OutputAcceptedData)
 	if !ok || accepted.Stage != "research" || accepted.Outcome != "advance" || !strings.HasSuffix(accepted.Path, "research.md") {
 		t.Fatalf("accepted event = %+v", events[1].data)
 	}
-	verdict, ok := events[2].data.(mwp.VerdictData)
-	if !ok || verdict.Stage != "research" || verdict.Verdict != "accept" || verdict.Reason != mwp.VerdictReasonUnavailable {
+	verdict, ok := events[2].data.(endmin.VerdictData)
+	if !ok || verdict.Stage != "research" || verdict.Verdict != "accept" || verdict.Reason != endmin.VerdictReasonUnavailable {
 		t.Fatalf("verdict event = %+v", events[2].data)
 	}
 }
 
 func handoff(socketPath, token, outcome string) error {
-	result, err := acptest.CallBridge(context.Background(), socketPath, token, "mwp_handoff", map[string]any{"markdown": validHandoff, "outcome": outcome})
+	result, err := acptest.CallBridge(context.Background(), socketPath, token, "workflow_handoff", map[string]any{"markdown": validHandoff, "outcome": outcome})
 	if err != nil {
 		return err
 	}
 	if result.IsError {
-		return fmt.Errorf("mwp_handoff %s: %s", outcome, result.Text)
+		return fmt.Errorf("workflow_handoff %s: %s", outcome, result.Text)
 	}
 	return nil
 }
@@ -286,8 +286,8 @@ func TestAbortCancelsAndDropsQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	acptest.WaitFor(t, 5*time.Second, func() bool { return f.host.IsIdle() }, "the aborted turn")
-	if got := f.host.LastAssistantStop(); got != mwp.StopReasonAborted {
-		t.Fatalf("stop reason = %q, want %q", got, mwp.StopReasonAborted)
+	if got := f.host.LastAssistantStop(); got != endmin.StopReasonAborted {
+		t.Fatalf("stop reason = %q, want %q", got, endmin.StopReasonAborted)
 	}
 	if got := f.host.pending(); got != 0 {
 		t.Fatalf("queued messages = %d, want 0", got)
@@ -300,7 +300,7 @@ func TestAbortCancelsAndDropsQueue(t *testing.T) {
 func TestStagePolicyMatrix(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	_, baseActive := mwp.ToolSets(mwp.Describe(mwp.ModelConfig{}))
+	_, baseActive := endmin.ToolSets(endmin.Describe(endmin.ModelConfig{}))
 	t.Cleanup(func() { host.SetActive(baseActive) })
 	cwd := host.Cwd()
 	cases := []struct {
@@ -311,18 +311,18 @@ func TestStagePolicyMatrix(t *testing.T) {
 		active []string
 		want   agent.Verdict
 	}{
-		{"research read", mwp.StageResearch, acp.ToolKindRead, "main.go", nil, agent.VerdictAllow},
-		{"research search", mwp.StageResearch, acp.ToolKindSearch, "", nil, agent.VerdictAllow},
-		{"research edit", mwp.StageResearch, acp.ToolKindEdit, "main.go", nil, agent.VerdictReject},
-		{"design execute", mwp.StageDesign, acp.ToolKindExecute, "", nil, agent.VerdictReject},
-		{"plan delete", mwp.StagePlan, acp.ToolKindDelete, "main.go", nil, agent.VerdictReject},
-		{"execute execute", mwp.StageExecute, acp.ToolKindExecute, "", nil, agent.VerdictDefer},
-		{"execute edit", mwp.StageExecute, acp.ToolKindEdit, "main.go", nil, agent.VerdictDefer},
-		{"execute read", mwp.StageExecute, acp.ToolKindRead, "main.go", nil, agent.VerdictAllow},
-		{"outside read", mwp.StageExecute, acp.ToolKindRead, "/etc/passwd", nil, agent.VerdictReject},
-		{"outside write", mwp.StageExecute, acp.ToolKindEdit, "/tmp/escape.txt", nil, agent.VerdictReject},
-		{"inactive tool", mwp.StageExecute, acp.ToolKindExecute, "", []string{"read"}, agent.VerdictReject},
-		{"think", mwp.StageResearch, acp.ToolKindThink, "", []string{}, agent.VerdictAllow},
+		{"research read", endmin.StageResearch, acp.ToolKindRead, "main.go", nil, agent.VerdictAllow},
+		{"research search", endmin.StageResearch, acp.ToolKindSearch, "", nil, agent.VerdictAllow},
+		{"research edit", endmin.StageResearch, acp.ToolKindEdit, "main.go", nil, agent.VerdictReject},
+		{"design execute", endmin.StageDesign, acp.ToolKindExecute, "", nil, agent.VerdictReject},
+		{"plan delete", endmin.StagePlan, acp.ToolKindDelete, "main.go", nil, agent.VerdictReject},
+		{"execute execute", endmin.StageExecute, acp.ToolKindExecute, "", nil, agent.VerdictDefer},
+		{"execute edit", endmin.StageExecute, acp.ToolKindEdit, "main.go", nil, agent.VerdictDefer},
+		{"execute read", endmin.StageExecute, acp.ToolKindRead, "main.go", nil, agent.VerdictAllow},
+		{"outside read", endmin.StageExecute, acp.ToolKindRead, "/etc/passwd", nil, agent.VerdictReject},
+		{"outside write", endmin.StageExecute, acp.ToolKindEdit, "/tmp/escape.txt", nil, agent.VerdictReject},
+		{"inactive tool", endmin.StageExecute, acp.ToolKindExecute, "", []string{"read"}, agent.VerdictReject},
+		{"think", endmin.StageResearch, acp.ToolKindThink, "", []string{}, agent.VerdictAllow},
 	}
 	inside := baseActive
 	for _, tc := range cases {
@@ -355,16 +355,16 @@ func TestStagePolicyMatrix(t *testing.T) {
 	}
 }
 
-func stageEntries(stage int) []mwp.Entry {
-	raw, _ := json.Marshal(mwp.Marker{ID: "run-AbCdEf", Stage: stage})
-	return []mwp.Entry{{Type: mwp.MarkerType, Data: raw}}
+func stageEntries(stage int) []endmin.Entry {
+	raw, _ := json.Marshal(endmin.Marker{ID: "run-AbCdEf", Stage: stage})
+	return []endmin.Entry{{Type: endmin.MarkerType, Data: raw}}
 }
 
 func TestBridgeRejectsInactiveToolAndBadToken(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
 	host.SetActive([]string{"read"})
-	result, err := acptest.CallBridge(context.Background(), host.bridge.path, host.bridge.token, "mwp_handoff", map[string]any{"markdown": "x", "outcome": "advance"})
+	result, err := acptest.CallBridge(context.Background(), host.bridge.path, host.bridge.token, "workflow_handoff", map[string]any{"markdown": "x", "outcome": "advance"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,11 +443,11 @@ func TestHostServesTheVirtualStore(t *testing.T) {
 	}
 	gate.wait(t)
 	defer gate.open()
-	marker, ok := mwp.StageMarker(f.host)
+	marker, ok := endmin.StageMarker(f.host)
 	if !ok {
 		t.Fatal("no stage marker after the kickoff")
 	}
-	workspace := filepath.Join(f.host.opts.AgentDir, "workflows", "mwp")
+	workspace := filepath.Join(f.host.opts.AgentDir, "workflows", "workflow")
 	taskPath := filepath.Join(workspace, "runs", marker.ID, "task.md")
 	if !f.host.Contains(taskPath) {
 		t.Fatalf("%s is not a virtual path", taskPath)
@@ -484,11 +484,11 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 	}
 	session := gate.wait(t)
 	defer gate.open()
-	marker, ok := mwp.StageMarker(f.host)
+	marker, ok := endmin.StageMarker(f.host)
 	if !ok {
 		t.Fatal("no stage marker after the kickoff")
 	}
-	store, err := mwpworkflow.Open(f.host.opts.AgentDir)
+	store, err := endminworkflow.Open(f.host.opts.AgentDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,12 +519,12 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 	mounted := mountedReads(t, f.host.Cwd(), llm.WithMount(store.RunDir(marker.ID), sub), runFiles)
 	for index, path := range paths {
 		want := wants[index]
-		bridge, err := acptest.CallBridge(context.Background(), f.host.bridge.path, f.host.bridge.token, "mwp_read", map[string]any{"path": path})
+		bridge, err := acptest.CallBridge(context.Background(), f.host.bridge.path, f.host.bridge.token, "workflow_read", map[string]any{"path": path})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if bridge.IsError || bridge.Text != want {
-			t.Fatalf("mcp mwp_read(%s) = %q (error %v), want %d bytes", path, bridge.Text, bridge.IsError, len(want))
+			t.Fatalf("mcp workflow_read(%s) = %q (error %v), want %d bytes", path, bridge.Text, bridge.IsError, len(want))
 		}
 		var read acp.ReadTextFileResult
 		if err := f.fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session, Path: path}, &read); err != nil {
@@ -533,9 +533,9 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 		if read.Content != want {
 			t.Fatalf("acp read(%s) = %d bytes, want %d bytes", path, len(read.Content), len(want))
 		}
-		block, _ := f.host.engine.OnToolCall(context.Background(), mwp.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": path}})
-		if block == nil || !block.Block || !strings.Contains(block.Reason, "mwp_read") {
-			t.Fatalf("native read(%s) = %+v, want a block naming mwp_read", path, block)
+		block, _ := f.host.engine.OnToolCall(context.Background(), endmin.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": path}})
+		if block == nil || !block.Block || !strings.Contains(block.Reason, "workflow_read") {
+			t.Fatalf("native read(%s) = %+v, want a block naming workflow_read", path, block)
 		}
 	}
 	for index, path := range runFiles {
@@ -554,7 +554,7 @@ func indexOf(paths []string, want string) int {
 	return -1
 }
 
-func kickoffFiles(t *testing.T, store mwpworkflow.Store, marker ports.Marker) []string {
+func kickoffFiles(t *testing.T, store endminworkflow.Store, marker ports.Marker) []string {
 	t.Helper()
 	kickoff, err := store.Kickoff(marker.ID, marker.Stage, nil)
 	if err != nil {

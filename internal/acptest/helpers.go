@@ -13,11 +13,11 @@ import (
 )
 
 const (
-	bridgeServerName = "mwp"
+	bridgeServerName = "workflow"
 	bridgeSocketArg  = "--socket"
 	bridgeTokenEnv   = "ENDMIN_BRIDGE_TOKEN"
 
-	researchMarker = "MWP Research ("
+	researchMarker = "Endmin Research ("
 )
 
 func Close(t *testing.T, conns ...*acp.Conn) {
@@ -179,7 +179,7 @@ func ProbeScript(delay time.Duration, toolCallID string, starter *Host) (Script,
 		if !ok {
 			return
 		}
-		result, err := CallBridge(ctx, path, token, "mwp_control", map[string]any{"stage": "execute", "brief": "permission probe"})
+		result, err := CallBridge(ctx, path, token, "workflow_control", map[string]any{"stage": "execute", "brief": "permission probe"})
 		if err != nil {
 			errs.Add(err)
 			return

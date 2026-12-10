@@ -14,7 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 func TestBridgeCallDetection(t *testing.T) {
@@ -24,15 +24,15 @@ func TestBridgeCallDetection(t *testing.T) {
 		want string
 		ok   bool
 	}{
-		{"bare name", acp.ToolCallUpdate{Name: "mwp_handoff"}, "mwp_handoff", true},
-		{"mcp prefix", acp.ToolCallUpdate{Name: "mcp__mwp__mwp_handoff"}, "mwp_handoff", true},
-		{"slash prefix", acp.ToolCallUpdate{Name: "mwp/mwp_handoff"}, "mwp_handoff", true},
-		{"dot prefix", acp.ToolCallUpdate{Name: "mwp.mwp_handoff"}, "mwp_handoff", true},
-		{"underscore prefix", acp.ToolCallUpdate{Name: "mwp_mwp_handoff"}, "mwp_handoff", true},
-		{"title", acp.ToolCallUpdate{Title: "mcp__mwp__mwp_start"}, "mwp_start", true},
-		{"raw server", acp.ToolCallUpdate{RawInput: []byte(`{"server":"mwp","tool":"mwp_control"}`)}, "mwp_control", true},
-		{"raw server bare", acp.ToolCallUpdate{RawInput: []byte(`{"server":"mwp"}`)}, "", true},
-		{"call mcp tool", acp.ToolCallUpdate{RawInput: []byte(`{"ServerName":"mwp","ToolName":"mwp_handoff","Arguments":{}}`)}, "mwp_handoff", true},
+		{"bare name", acp.ToolCallUpdate{Name: "workflow_handoff"}, "workflow_handoff", true},
+		{"mcp prefix", acp.ToolCallUpdate{Name: "mcp__workflow__workflow_handoff"}, "workflow_handoff", true},
+		{"slash prefix", acp.ToolCallUpdate{Name: "workflow/workflow_handoff"}, "workflow_handoff", true},
+		{"dot prefix", acp.ToolCallUpdate{Name: "workflow.workflow_handoff"}, "workflow_handoff", true},
+		{"underscore prefix", acp.ToolCallUpdate{Name: "workflow_workflow_handoff"}, "workflow_handoff", true},
+		{"title", acp.ToolCallUpdate{Title: "mcp__workflow__workflow_start"}, "workflow_start", true},
+		{"raw server", acp.ToolCallUpdate{RawInput: []byte(`{"server":"workflow","tool":"workflow_control"}`)}, "workflow_control", true},
+		{"raw server bare", acp.ToolCallUpdate{RawInput: []byte(`{"server":"workflow"}`)}, "", true},
+		{"call mcp tool", acp.ToolCallUpdate{RawInput: []byte(`{"ServerName":"workflow","ToolName":"workflow_handoff","Arguments":{}}`)}, "workflow_handoff", true},
 		{"native", acp.ToolCallUpdate{Name: "edit"}, "", false},
 		{"unrelated", acp.ToolCallUpdate{Name: "custom_tool"}, "", false},
 	}
@@ -49,13 +49,13 @@ func TestBridgeCallDetection(t *testing.T) {
 func TestStagePolicyBridgeCallsAreAllowed(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	host.setEntries(stageEntries(mwp.StageResearch))
+	host.setEntries(stageEntries(endmin.StageResearch))
 	host.SetActive([]string{"read"})
 	for _, call := range []acp.ToolCallUpdate{
-		{Name: "mcp__mwp__mwp_handoff", Kind: acp.ToolKindOther},
-		{Name: "mwp/mwp_handoff", Kind: acp.ToolKindOther},
-		{Title: "mwp_handoff", Kind: acp.ToolKindOther},
-		{RawInput: []byte(`{"server":"mwp","tool":"mwp_handoff"}`), Kind: acp.ToolKindOther},
+		{Name: "mcp__workflow__workflow_handoff", Kind: acp.ToolKindOther},
+		{Name: "workflow/workflow_handoff", Kind: acp.ToolKindOther},
+		{Title: "workflow_handoff", Kind: acp.ToolKindOther},
+		{RawInput: []byte(`{"server":"workflow","tool":"workflow_handoff"}`), Kind: acp.ToolKindOther},
 	} {
 		decision, err := host.policy().Decide(context.Background(), agent.PermissionRequest{
 			SessionID: host.SessionID(),
@@ -73,7 +73,7 @@ func TestStagePolicyBridgeCallsAreAllowed(t *testing.T) {
 func TestStagePolicyUnknownTools(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	_, baseActive := mwp.ToolSets(mwp.Describe(mwp.ModelConfig{}))
+	_, baseActive := endmin.ToolSets(endmin.Describe(endmin.ModelConfig{}))
 	host.SetActive(baseActive)
 	cases := []struct {
 		name  string
@@ -83,9 +83,9 @@ func TestStagePolicyUnknownTools(t *testing.T) {
 		tool  string
 		want  agent.Verdict
 	}{
-		{"research unknown", mwp.StageResearch, true, acp.ToolKindOther, "custom_tool", agent.VerdictReject},
-		{"plan unknown", mwp.StagePlan, true, acp.ToolKindOther, "custom_tool", agent.VerdictReject},
-		{"execute unknown", mwp.StageExecute, true, acp.ToolKindOther, "custom_tool", agent.VerdictDefer},
+		{"research unknown", endmin.StageResearch, true, acp.ToolKindOther, "custom_tool", agent.VerdictReject},
+		{"plan unknown", endmin.StagePlan, true, acp.ToolKindOther, "custom_tool", agent.VerdictReject},
+		{"execute unknown", endmin.StageExecute, true, acp.ToolKindOther, "custom_tool", agent.VerdictDefer},
 		{"no marker unknown", 0, false, acp.ToolKindOther, "custom_tool", agent.VerdictDefer},
 	}
 	for _, tc := range cases {
@@ -113,7 +113,7 @@ func TestStagePolicyUnknownTools(t *testing.T) {
 func TestGuardTimingAndScope(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	host.setEntries(stageEntries(mwp.StageResearch))
+	host.setEntries(stageEntries(endmin.StageResearch))
 	session := host.SessionID()
 
 	edit := acp.ToolCallUpdate{ToolCallID: "call-edit", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress}
@@ -132,7 +132,7 @@ func TestGuardTimingAndScope(t *testing.T) {
 		t.Fatal("a foreign session call was guarded")
 	}
 
-	bridge := acp.ToolCallUpdate{ToolCallID: "call-bridge", Name: "mcp__mwp__mwp_handoff", Kind: acp.ToolKindOther, Status: acp.ToolStatusInProgress}
+	bridge := acp.ToolCallUpdate{ToolCallID: "call-bridge", Name: "mcp__workflow__workflow_handoff", Kind: acp.ToolKindOther, Status: acp.ToolStatusInProgress}
 	host.observe(agent.Event{Type: agent.EventToolCallUpdate, SessionID: session, Data: bridge})
 	if host.queue.takeViolation() {
 		t.Fatal("a bridge tool call was guarded")
@@ -181,7 +181,7 @@ func TestGuardRecovery(t *testing.T) {
 		t.Fatalf("governance notices = %d, want %d", len(notices), maxGuardNotices)
 	}
 	for _, notice := range notices {
-		if !strings.Contains(notice, "blocked by the MWP workflow") {
+		if !strings.Contains(notice, "blocked by the Endmin workflow") {
 			t.Fatalf("notice = %q", notice)
 		}
 	}
@@ -212,7 +212,7 @@ func TestAbortWithoutPromptKeepsFlagClear(t *testing.T) {
 func TestHasPendingPromptSkipsCommands(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	host.enqueue(queueItem{command: mwp.CmdMWPNext})
+	host.enqueue(queueItem{command: endmin.CmdWorkflowNext})
 	if host.hasPendingPrompt() {
 		t.Fatal("a queued command counts as a pending prompt")
 	}
@@ -291,7 +291,7 @@ func TestStagePolicyAgentProfileTools(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var events eventLog
 			f := newProfileFixture(t, &events)
-			f.host.setEntries(stageEntries(mwp.StageResearch))
+			f.host.setEntries(stageEntries(endmin.StageResearch))
 			decision := (&StagePolicy{host: f.host}).check(context.Background(), tc.call, nil, nil)
 			if decision.Verdict != tc.want {
 				t.Fatalf("verdict = %d (%s), want %d", decision.Verdict, decision.Reason, tc.want)

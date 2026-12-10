@@ -15,8 +15,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
-	mwpworkflow "github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/web"
 )
 
@@ -86,7 +86,7 @@ func (l *uiLog) entries(t *testing.T) []string {
 func TestPassthroughBridgeSurface(t *testing.T) {
 	f := newFixture(t, nil)
 	names := BridgeToolNames()
-	specs := make(map[string]mwp.MCPTool)
+	specs := make(map[string]endmin.MCPTool)
 	for _, spec := range (&bridgeHandler{host: f.host}).Tools() {
 		specs[spec.Name] = spec
 	}
@@ -128,7 +128,7 @@ func TestPassthroughNamesAreDisjoint(t *testing.T) {
 		if slices.Contains(WorkspaceToolNames, name) {
 			t.Fatalf("passthrough %q collides with a workspace tool", name)
 		}
-		if slices.Contains(mwp.ExposedToolNames(), name) {
+		if slices.Contains(endmin.ExposedToolNames(), name) {
 			t.Fatalf("passthrough %q collides with an engine tool", name)
 		}
 	}
@@ -313,7 +313,7 @@ func TestPassthroughHonoursEngineBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.IsError || !strings.Contains(result.Text, mwpworkflow.ErrPreExecuteToolBlocked) {
+	if !result.IsError || !strings.Contains(result.Text, endminworkflow.ErrPreExecuteToolBlocked) {
 		t.Fatalf("blocked ask_user = %q (error %v)", result.Text, result.IsError)
 	}
 }
@@ -324,7 +324,7 @@ func TestPrefixedPassthroughCallsAreAllowed(t *testing.T) {
 		opts.Events = events.sink
 		opts.AgentProfile = &agyagent.Profile{Name: agyagent.AgentName}
 	})
-	for _, name := range []string{"mcp_mwp_web_search", "mcp_mwp_ask_user", "mcp_mwp_todo", "mcp_mwp_fetch_content"} {
+	for _, name := range []string{"mcp_workflow_web_search", "mcp_workflow_ask_user", "mcp_workflow_todo", "mcp_workflow_fetch_content"} {
 		decision, err := f.host.policy().Decide(context.Background(), agent.PermissionRequest{
 			SessionID: f.host.SessionID(),
 			Request:   acp.PermissionRequest{SessionID: f.host.SessionID(), ToolCall: acp.ToolCallUpdate{Title: name, Kind: acp.ToolKindOther}},

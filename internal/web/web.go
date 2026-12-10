@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
 )
 
 const (

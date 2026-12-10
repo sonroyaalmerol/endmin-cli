@@ -25,20 +25,20 @@ Verified frontmatter:
 
 ```yaml
 ---
-name: mwp
-description: MWP harness driver.
+name: endmin
+description: Endmin harness driver.
 mainAgent: true
 subagent: false
 tools: []
 skills: []
 inheritCustomizations: false
 mcpServers:
-  - name: mwp
+  - name: workflow
     tools:
-      mwp_read: {eager: true}
-      mwp_bash: {eager: true}
+      workflow_read: {eager: true}
+      workflow_bash: {eager: true}
 ---
-# mwp
+# endmin
 <system instructions>
 ```
 
@@ -53,13 +53,13 @@ The body is injected as `<name>…</name>` in the system instruction.
 | custom agent, `tools` omitted | `send_message read_file search_web schedule generate_image manage_task` |
 | custom agent, `tools: []` | `manage_task` |
 | `tools: []` + ACP server, no `mcpServers` entry | `list_resources read_resource manage_task` (MCP tools dropped; `inheritMcp` true or false makes no difference) |
-| `tools: []` + `mcpServers: [{name: mwp}]` | `call_mcp_tool list_resources read_resource manage_task`; tools listed as `Lazy` in `<mcp_servers>` |
-| `tools: []` + per-tool `eager: true` | `mcp_mwp_mwp_read mcp_mwp_mwp_bash list_resources read_resource manage_task` |
+| `tools: []` + `mcpServers: [{name: workflow}]` | `call_mcp_tool list_resources read_resource manage_task`; tools listed as `Lazy` in `<mcp_servers>` |
+| `tools: []` + per-tool `eager: true` | `mcp_workflow_workflow_read mcp_workflow_workflow_bash list_resources read_resource manage_task` |
 
 - `tools` entries are native component names checked against a registry. Anything else
   fails the turn with `failed to construct executor: failed to resolve components: unknown
   component: tool "<x>" not found in registry` (tried `mcp`, `call_mcp_tool`,
-  `tool_search`, `mwp_read`, `mcp_mwp_mwp_read`, `"mcp(mwp/*)"`, `"mwp/*"`).
+  `tool_search`, `workflow_read`, `mcp_workflow_workflow_read`, `"mcp(workflow/*)"`, `"workflow/*"`).
 - `mcpServers` in agent frontmatter is a list of objects that selects servers by `name`; it
   does not start servers. `command`/`args` there are ignored, and the map and string-list
   forms fail to parse (agent falls back to default).
@@ -83,7 +83,7 @@ agents. The working form is
 
 ## Not verified
 
-- Whether `mcp_mwp_*` calls produce `session/request_permission` or `tool_call` updates.
+- Whether `mcp_workflow_*` calls produce `session/request_permission` or `tool_call` updates.
 - Whether the model, with no quota, actually follows the restricted surface; the
   declarations prove it cannot call a native tool by name.
 - `hidden`, `commandExecutionPolicy`, `preloadSkills`, `excludeDefaultComponents` fields.

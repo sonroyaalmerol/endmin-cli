@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func TestRuntimeAgentDirMatchesDefault(t *testing.T) {

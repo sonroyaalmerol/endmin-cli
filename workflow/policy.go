@@ -10,7 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
@@ -67,7 +67,7 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 		}
 	}
 	if p.host.engine != nil {
-		block, _ := p.host.engine.OnToolCall(ctx, mwp.ToolCallEvent{ToolName: name, Input: input})
+		block, _ := p.host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: name, Input: input})
 		if block != nil && block.Block {
 			return rejectDecision(block.Reason)
 		}
@@ -104,7 +104,7 @@ func requestPaths(call acp.ToolCallUpdate, resolved []string) []string {
 	return paths
 }
 
-var bridgePrefixes = []string{"mcp__mwp__", "mcp_mwp_", "mwp/", "mwp.", "mwp_"}
+var bridgePrefixes = []string{"mcp__workflow__", "mcp_workflow_", "workflow/", "workflow.", "workflow_"}
 
 var bridgeInputKeys = []string{"tool", "name", "toolName", "ToolName", "tool_name"}
 
@@ -142,7 +142,7 @@ func bridgeToolName(value string) (string, bool) {
 	if name == "" {
 		return "", false
 	}
-	if slices.Contains(mwp.ExposedToolNames(), name) {
+	if slices.Contains(endmin.ExposedToolNames(), name) {
 		return name, true
 	}
 	lower := strings.ToLower(name)
@@ -210,7 +210,7 @@ func canonicalCall(call acp.ToolCallUpdate) (string, map[string]any) {
 	}
 	name := ""
 	if call.Name != "" {
-		name = mwp.CanonicalToolName(call.Name)
+		name = endmin.CanonicalToolName(call.Name)
 	}
 	if name == "" {
 		name = kindTool(call.Kind)

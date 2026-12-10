@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/mcp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/engine"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
 )
 
 var info = mcp.ServerInfo{Name: "endmin", Version: "1.2.3"}

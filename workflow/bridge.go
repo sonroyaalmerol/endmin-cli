@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
@@ -95,7 +95,7 @@ func (b *bridge) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	handler := &bridgeHandler{host: b.host}
-	if err := mwp.MCPServe(ctx, reader, conn, handler, mwp.MCPServerInfo{Name: "endmin-cli", Version: "1"}); err != nil && !errors.Is(err, io.EOF) {
+	if err := endmin.MCPServe(ctx, reader, conn, handler, endmin.MCPServerInfo{Name: "endmin-cli", Version: "1"}); err != nil && !errors.Is(err, io.EOF) {
 		b.host.log.Debug("workflow: bridge", "error", err)
 	}
 }
@@ -140,26 +140,26 @@ type bridgeHandler struct {
 	host *Host
 }
 
-func (b *bridgeHandler) Tools() []mwp.MCPTool {
+func (b *bridgeHandler) Tools() []endmin.MCPTool {
 	desc := b.host.describe()
-	exposed := mwp.ExposedToolNames()
-	specs := make(map[string]mwp.MCPTool, len(desc.Tools)+len(WorkspaceToolNames)+len(PassthroughToolNames))
+	exposed := endmin.ExposedToolNames()
+	specs := make(map[string]endmin.MCPTool, len(desc.Tools)+len(WorkspaceToolNames)+len(PassthroughToolNames))
 	for _, spec := range desc.Tools {
 		if !slices.Contains(exposed, spec.Name) {
 			continue
 		}
-		specs[spec.Name] = mwp.MCPTool{Name: spec.Name, Description: spec.Description, InputSchema: spec.Parameters}
+		specs[spec.Name] = endmin.MCPTool{Name: spec.Name, Description: spec.Description, InputSchema: spec.Parameters}
 	}
 	if set, ok := b.host.cwdWorkspace(); ok {
 		for _, tool := range set.tools {
-			specs[tool.Name] = mwp.MCPTool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Parameters}
+			specs[tool.Name] = endmin.MCPTool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Parameters}
 		}
 	}
 	for name, tool := range b.host.passthrough {
-		specs[name] = mwp.MCPTool{Name: name, Description: tool.Description, InputSchema: tool.Parameters}
+		specs[name] = endmin.MCPTool{Name: name, Description: tool.Description, InputSchema: tool.Parameters}
 	}
 	names := BridgeToolNames()
-	tools := make([]mwp.MCPTool, 0, len(names))
+	tools := make([]endmin.MCPTool, 0, len(names))
 	for _, name := range names {
 		if spec, ok := specs[name]; ok {
 			tools = append(tools, spec)
@@ -168,32 +168,32 @@ func (b *bridgeHandler) Tools() []mwp.MCPTool {
 	return tools
 }
 
-func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (mwp.MCPResult, error) {
+func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (endmin.MCPResult, error) {
 	if slices.Contains(WorkspaceToolNames, name) {
 		return b.callWorkspace(ctx, name, args)
 	}
 	if slices.Contains(PassthroughToolNames, name) {
 		return b.callPassthrough(ctx, name, args)
 	}
-	if !slices.Contains(mwp.ExposedToolNames(), name) {
-		return mwp.MCPResult{}, fmt.Errorf("%w: %s", ErrUnknownTool, name)
+	if !slices.Contains(endmin.ExposedToolNames(), name) {
+		return endmin.MCPResult{}, fmt.Errorf("%w: %s", ErrUnknownTool, name)
 	}
 	if !b.host.toolActive(name) {
-		return mwp.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name)}, nil
+		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name)}, nil
 	}
 	input, err := decodeInput(args)
 	if err != nil {
-		return mwp.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+		return endmin.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
-	block, rewritten := b.host.engine.OnToolCall(ctx, mwp.ToolCallEvent{ToolName: name, Input: input})
+	block, rewritten := b.host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: name, Input: input})
 	if block != nil && block.Block {
-		return mwp.MCPResult{IsError: true, Text: block.Reason}, nil
+		return endmin.MCPResult{IsError: true, Text: block.Reason}, nil
 	}
 	params := args
 	if rewritten != nil {
 		encoded, err := json.Marshal(rewritten)
 		if err != nil {
-			return mwp.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+			return endmin.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 		}
 		params = encoded
 	}
@@ -203,15 +203,15 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 	result, err := b.host.engine.Execute(ctx, name, b.host.NewID(), params, progress)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return mwp.MCPResult{}, ctxErr
+			return endmin.MCPResult{}, ctxErr
 		}
-		return mwp.MCPResult{IsError: true, Text: err.Error()}, nil
+		return endmin.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
 	if result.Terminate {
 		b.host.queue.setTerminate()
 		b.host.spawn(b.host.cancelTurn)
 	}
-	return mwp.MCPResult{Text: result.Text, IsError: result.IsError}, nil
+	return endmin.MCPResult{Text: result.Text, IsError: result.IsError}, nil
 }
 
 func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, stdout io.Writer) (err error) {

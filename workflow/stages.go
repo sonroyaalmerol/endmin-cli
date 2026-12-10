@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 const (
@@ -17,14 +17,14 @@ func modeForStage(stage int, live bool) string {
 	if !live {
 		return ModeDefault
 	}
-	if stage < mwp.StageExecute {
+	if stage < endmin.StageExecute {
 		return ModePlan
 	}
 	return ModeDefault
 }
 
-func stageOf(entries []mwp.Entry) (int, bool) {
-	marker, ok := mwp.StageMarker(entrySet(entries))
+func stageOf(entries []endmin.Entry) (int, bool) {
+	marker, ok := endmin.StageMarker(entrySet(entries))
 	if !ok {
 		return 0, false
 	}
@@ -36,19 +36,19 @@ func stageLabel(stage int, live bool) string {
 		return ""
 	}
 	switch stage {
-	case mwp.StageResearch:
+	case endmin.StageResearch:
 		return "research"
-	case mwp.StageDesign:
+	case endmin.StageDesign:
 		return "design"
-	case mwp.StagePlan:
+	case endmin.StagePlan:
 		return "plan"
-	case mwp.StageExecute:
+	case endmin.StageExecute:
 		return "execute"
 	}
 	return ""
 }
 
-type entrySet []mwp.Entry
+type entrySet []endmin.Entry
 
 func (e entrySet) CustomEntries(customType string) []json.RawMessage {
 	var out []json.RawMessage

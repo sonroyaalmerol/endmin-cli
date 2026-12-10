@@ -31,7 +31,7 @@ func TestVirtualFSReadAndWrite(t *testing.T) {
 	runtime := &Runtime{sessions: map[string]*Session{}}
 	session := &Session{rt: runtime, id: "s1", cwd: "/work"}
 	runtime.sessions["s1"] = session
-	path := "/agent/workflows/mwp/runs/run-abc123/task.md"
+	path := "/agent/workflows/endmin/runs/run-abc123/task.md"
 	runtime.SetVirtualFS(fakeVirtual{files: map[string][]byte{path: []byte("one\ntwo\nthree\n")}})
 
 	full, err := runtime.readTextFile(context.Background(), acp.ReadTextFileParams{SessionID: "s1", Path: path})
@@ -51,10 +51,10 @@ func TestVirtualFSReadAndWrite(t *testing.T) {
 	}
 
 	err = runtime.writeTextFile(context.Background(), acp.WriteTextFileParams{SessionID: "s1", Path: path, Content: "changed"})
-	if err == nil || !errors.Is(err, ErrVirtualWrite) || !strings.Contains(err.Error(), "mwp_read") {
-		t.Fatalf("virtual write = %v, want ErrVirtualWrite naming mwp_read", err)
+	if err == nil || !errors.Is(err, ErrVirtualWrite) || !strings.Contains(err.Error(), "workflow_read") {
+		t.Fatalf("virtual write = %v, want ErrVirtualWrite naming workflow_read", err)
 	}
-	if _, err := runtime.readTextFile(context.Background(), acp.ReadTextFileParams{SessionID: "s1", Path: "/agent/workflows/mwp/missing.md"}); err == nil {
+	if _, err := runtime.readTextFile(context.Background(), acp.ReadTextFileParams{SessionID: "s1", Path: "/agent/workflows/endmin/missing.md"}); err == nil {
 		t.Fatal("a missing virtual file must not fall through to the disk read")
 	}
 }
