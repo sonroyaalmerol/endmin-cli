@@ -26,11 +26,9 @@ type bashArgs struct {
 
 func bashTool(w workspace) Tool {
 	return Tool{
-		ToolSpec: ToolSpec{
-			Name:        BashToolName,
-			Description: "Run a bash command in the workspace root. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The workflow store mount is not visible to bash.",
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1}}}`),
-		},
+		Name:        BashToolName,
+		Description: "Run a bash command in the workspace root. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The workflow store mount is not visible to bash.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed bashArgs
 			if err := decodeArgs(args, &parsed); err != nil {
@@ -67,8 +65,7 @@ func (w workspace) bash(ctx context.Context, args bashArgs) (string, error) {
 	runErr := cmd.Run()
 	code := 0
 	if runErr != nil {
-		var exitError *exec.ExitError
-		if errors.As(runErr, &exitError) {
+		if exitError, ok := errors.AsType[*exec.ExitError](runErr); ok {
 			code = exitError.ExitCode()
 		} else {
 			return "", runErr

@@ -343,3 +343,28 @@ func TestCompleteSendsReasoningEffort(t *testing.T) {
 		t.Fatalf("an empty reasoning_effort must be omitted: %v", call.Body["reasoning_effort"])
 	}
 }
+
+func TestCompleteAlwaysSendsMessageContent(t *testing.T) {
+	srv, hts := newServer(t)
+	client, _ := testClient(t, hts.URL, nil)
+	req := llm.ChatRequest{Provider: "test", Model: "m", Messages: []llm.Message{
+		{Role: "user", Content: "go"},
+		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "c1", Name: "grep", Arguments: "{}"}}},
+		{Role: "tool", ToolCallID: "c1"},
+	}}
+	if _, err := client.Complete(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	messages, ok := srv.call(0).Body["messages"].([]any)
+	if !ok || len(messages) != 3 {
+		t.Fatalf("messages = %v", srv.call(0).Body["messages"])
+	}
+	for i, raw := range messages {
+		message, _ := raw.(map[string]any)
+		if content, ok := message["content"].(string); !ok {
+			t.Fatalf("message %d content = %#v, want a string", i, message["content"])
+		} else if i > 0 && content != "" {
+			t.Fatalf("message %d content = %q", i, content)
+		}
+	}
+}

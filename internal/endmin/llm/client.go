@@ -283,16 +283,13 @@ func retryAfter(resp *http.Response) (time.Duration, bool) {
 	if err != nil || seconds < 0 {
 		return 0, false
 	}
-	delay := time.Duration(seconds) * time.Second
-	if delay > maxRetryAfter {
-		delay = maxRetryAfter
-	}
+	delay := min(time.Duration(seconds)*time.Second, maxRetryAfter)
 	return delay, true
 }
 
 type wireMessage struct {
 	Role       string         `json:"role"`
-	Content    string         `json:"content,omitempty"`
+	Content    string         `json:"content"`
 	ToolCalls  []wireToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string         `json:"tool_call_id,omitempty"`
 	Name       string         `json:"name,omitempty"`

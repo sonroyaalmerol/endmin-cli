@@ -33,11 +33,9 @@ func (e *ViolationError) Error() string {
 
 func submitTool(schema pipeline.Schema) Tool {
 	return Tool{
-		ToolSpec: ToolSpec{
-			Name:        SubmitToolName,
-			Description: submitDescription(schema),
-			Parameters:  submitParameters(schema),
-		},
+		Name:        SubmitToolName,
+		Description: submitDescription(schema),
+		Parameters:  submitParameters(schema),
 	}
 }
 

@@ -168,11 +168,9 @@ type readArgs struct {
 
 func readTool(w workspace) Tool {
 	return Tool{
-		ToolSpec: ToolSpec{
-			Name:        ReadToolName,
-			Description: "Read a UTF-8 text file inside the workspace, optionally a window of lines. Output is truncated to 64 KiB.",
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`),
-		},
+		Name:        ReadToolName,
+		Description: "Read a UTF-8 text file inside the workspace, optionally a window of lines. Output is truncated to 64 KiB.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
@@ -255,11 +253,9 @@ type listArgs struct {
 
 func listTool(w workspace) Tool {
 	return Tool{
-		ToolSpec: ToolSpec{
-			Name:        ListToolName,
-			Description: "List a directory inside the workspace. Directories carry a trailing slash.",
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"}}}`),
-		},
+		Name:        ListToolName,
+		Description: "List a directory inside the workspace. Directories carry a trailing slash.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
@@ -318,11 +314,9 @@ type grepArgs struct {
 
 func grepTool(w workspace) Tool {
 	return Tool{
-		ToolSpec: ToolSpec{
-			Name:        GrepToolName,
-			Description: "Search the workspace with a regular expression and return path:line: text matches. .git is skipped; at most 200 matches.",
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"path":{"type":"string"},"ignoreCase":{"type":"boolean"}}}`),
-		},
+		Name:        GrepToolName,
+		Description: "Search the workspace with a regular expression and return path:line: text matches. .git is skipped; at most 200 matches.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"path":{"type":"string"},"ignoreCase":{"type":"boolean"}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed grepArgs
 			if err := decodeArgs(args, &parsed); err != nil {
@@ -485,11 +479,9 @@ type findArgs struct {
 
 func findTool(w workspace) Tool {
 	return Tool{
-		ToolSpec: ToolSpec{
-			Name:        FindToolName,
-			Description: "Find files inside the workspace whose base name matches a shell glob. .git is skipped.",
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"pattern":{"type":"string"},"path":{"type":"string"}}}`),
-		},
+		Name:        FindToolName,
+		Description: "Find files inside the workspace whose base name matches a shell glob. .git is skipped.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"pattern":{"type":"string"},"path":{"type":"string"}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed findArgs
 			if err := decodeArgs(args, &parsed); err != nil {
@@ -554,11 +546,9 @@ type editArgs struct {
 
 func editTool(w workspace) Tool {
 	return Tool{
-		ToolSpec: ToolSpec{
-			Name:        EditToolName,
-			Description: "Replace an exact, unique string in a workspace file. Set replaceAll to replace every occurrence.",
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"replaceAll":{"type":"boolean"}}}`),
-		},
+		Name:        EditToolName,
+		Description: "Replace an exact, unique string in a workspace file. Set replaceAll to replace every occurrence.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"replaceAll":{"type":"boolean"}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
@@ -611,11 +601,9 @@ type writeArgs struct {
 
 func writeTool(w workspace) Tool {
 	return Tool{
-		ToolSpec: ToolSpec{
-			Name:        WriteToolName,
-			Description: "Write a file inside the workspace, creating parent directories. The content replaces the file.",
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","content"],"properties":{"path":{"type":"string"},"content":{"type":"string"}}}`),
-		},
+		Name:        WriteToolName,
+		Description: "Write a file inside the workspace, creating parent directories. The content replaces the file.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","content"],"properties":{"path":{"type":"string"},"content":{"type":"string"}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err

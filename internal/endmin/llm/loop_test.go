@@ -286,7 +286,7 @@ func TestLoopKillsTheProcessGroupOnTimeout(t *testing.T) {
 	if len(result) != 1 || !strings.Contains(result[0], "command killed: timeout") {
 		t.Fatalf("bash result = %v", result)
 	}
-	for _, field := range strings.Fields(result[0]) {
+	for field := range strings.FieldsSeq(result[0]) {
 		value, err := strconv.Atoi(field)
 		if err == nil && value > 1 {
 			pid = value
