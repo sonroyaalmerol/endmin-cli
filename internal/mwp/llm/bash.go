@@ -28,7 +28,7 @@ func bashTool(w workspace) Tool {
 	return Tool{
 		ToolSpec: ToolSpec{
 			Name:        BashToolName,
-			Description: "Run a bash command in the workspace root. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB.",
+			Description: "Run a bash command in the workspace root. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The MWP store mount is not visible to bash.",
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		},
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {

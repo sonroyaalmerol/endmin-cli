@@ -226,6 +226,7 @@ type ScoutParams struct {
 	Diff    string
 	Review  bool
 	Feed    *Feed
+	Mount   *llm.Mount
 	MaxTurn int
 }
 
@@ -259,6 +260,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams
 		SystemPrompt: ScoutSystemPrompt,
 		Prompt:       params.Task,
 		Workspace:    cwd,
+		Mount:        params.Mount,
 		Tools:        tools,
 		Builtins:     []string{},
 		MaxTurns:     params.MaxTurn,

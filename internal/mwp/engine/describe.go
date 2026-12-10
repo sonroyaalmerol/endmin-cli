@@ -48,6 +48,9 @@ const (
 	schemaMWPHandoff      = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":%s,"description":%s}}}`
 	schemaAgyWorker       = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":8000,"description":%s},"model":{"type":"string","minLength":1,"maxLength":200,"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s}},"additionalProperties":false}`
 	schemaImplementWorker = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":16384,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
+	schemaMWPRead         = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
+	schemaMWPLs           = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1}}}`
+	schemaMWPGrep         = `{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string","minLength":1},"path":{"type":"string"}}}`
 )
 
 func jsonString(text string) string {
@@ -122,6 +125,27 @@ func toolSpecs(models modelconfig.Config) []ToolSpec {
 			PromptSnippet: worker.ToolImplementWorkerSnippet,
 			DefaultActive: inactive(),
 			Parameters:    schema(schemaImplementWorker, worker.ParamImplementPromptDesc, worker.ParamImplementRunIDDesc),
+		},
+		{
+			Name:          ToolMWPRead,
+			Label:         ToolMWPReadLabel,
+			Description:   ToolMWPReadDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaMWPRead),
+		},
+		{
+			Name:          ToolMWPLs,
+			Label:         ToolMWPLsLabel,
+			Description:   ToolMWPLsDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaMWPLs),
+		},
+		{
+			Name:          ToolMWPGrep,
+			Label:         ToolMWPGrepLabel,
+			Description:   ToolMWPGrepDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaMWPGrep),
 		},
 	}
 }

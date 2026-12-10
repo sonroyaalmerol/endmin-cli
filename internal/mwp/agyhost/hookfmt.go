@@ -56,7 +56,7 @@ var hookToolNames = map[string]string{
 	"shell":                      "bash",
 }
 
-var ownToolNames = []string{"implement_worker", "mwp_handoff", "mwp_control", "agy_worker", "mwp_start"}
+var ownToolNames = []string{"implement_worker", "mwp_handoff", "mwp_control", "mwp_read", "mwp_ls", "mwp_grep", "agy_worker", "mwp_start"}
 
 var hookCallNameKeys = []string{"name", "toolName", "tool_name"}
 var hookCallArgsKeys = []string{"args", "arguments", "input", "toolArgs", "parameters"}

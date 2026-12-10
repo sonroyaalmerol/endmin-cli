@@ -176,6 +176,12 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return e.mwpControl(params)
 	case ToolMWPHandoff:
 		return e.mwpHandoff(params)
+	case ToolMWPRead:
+		return e.mwpRead(params)
+	case ToolMWPLs:
+		return e.mwpLs(params)
+	case ToolMWPGrep:
+		return e.mwpGrep(ctx, params)
 	case worker.ToolAgyWorkerName:
 		var p worker.AgyParams
 		if err := json.Unmarshal(params, &p); err != nil {

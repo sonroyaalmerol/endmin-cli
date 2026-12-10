@@ -33,7 +33,13 @@ var (
 	ErrCancelTimeout    = errors.New("agent: cancel timed out")
 	ErrProcessExited    = errors.New("agent: process exited")
 	ErrInvalidVerdict   = errors.New("agent: invalid verdict")
+	ErrVirtualWrite     = errors.New("agent: the path is an MWP virtual file; use mwp_handoff to save run files and mwp_read to read them")
 )
+
+type VirtualFS interface {
+	Contains(path string) bool
+	ReadFile(path string) ([]byte, error)
+}
 
 type Options struct {
 	Path              string
@@ -69,6 +75,21 @@ type Runtime struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
 	closed   bool
+
+	virtualMu sync.RWMutex
+	virtual   VirtualFS
+}
+
+func (r *Runtime) SetVirtualFS(v VirtualFS) {
+	r.virtualMu.Lock()
+	defer r.virtualMu.Unlock()
+	r.virtual = v
+}
+
+func (r *Runtime) virtualFS() VirtualFS {
+	r.virtualMu.RLock()
+	defer r.virtualMu.RUnlock()
+	return r.virtual
 }
 
 func New(ctx context.Context, opts Options) (*Runtime, error) {

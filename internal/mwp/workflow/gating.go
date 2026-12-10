@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	runFilePattern   = regexp.MustCompile(`^(?:0[1-4]_[a-z]+/output/[^/]+\.md|task\.md|prior\.md|overrides\.md|recovery-\d+\.md)$`)
+	runFilePattern   = regexp.MustCompile(`^(?:0[1-4]_[a-z]+/output/[^/]+\.md|knowledge/(?:index\.md|entities/[^/]+\.md|chunks/[^/]+\.md)|task\.md|prior\.md|overrides\.md|recovery-\d+\.md)$`)
 	scoutFilePattern = regexp.MustCompile(`^scout(?:-[0-9a-f-]{36})?\.md$`)
 )
 
@@ -56,7 +56,7 @@ func (s Store) StageListProblem(cwd string, marker ports.Marker, tool, input str
 	}
 	target = ResolveInput(cwd, target)
 	if s.virtual(target) {
-		return s.virtualListProblem(target)
+		return s.virtualListProblem(marker, target)
 	}
 	resolved, err := filepath.EvalSymlinks(target)
 	if err != nil {
@@ -77,6 +77,18 @@ func (s Store) StageListProblem(cwd string, marker ports.Marker, tool, input str
 		}
 	}
 	return ""
+}
+
+func (s Store) VirtualReadProblem(cwd string, marker ports.Marker, path string) string {
+	if err := s.ready(); err != nil {
+		return err.Error()
+	}
+	raw := strings.TrimPrefix(strings.TrimSpace(path), "@")
+	candidate := ResolveInput(cwd, raw)
+	if !s.virtual(candidate) {
+		return ErrReadNotExist
+	}
+	return s.virtualReadProblem(marker, candidate)
 }
 
 func (s Store) virtual(candidate string) bool {
@@ -105,7 +117,7 @@ func (s Store) virtualReadProblem(marker ports.Marker, candidate string) string 
 	return ErrReadStageBlocked
 }
 
-func (s Store) virtualListProblem(candidate string) string {
+func (s Store) virtualListProblem(marker ports.Marker, candidate string) string {
 	key, ok := s.virtualRel(candidate)
 	if !ok {
 		return ErrReadNotExist
@@ -113,7 +125,25 @@ func (s Store) virtualListProblem(candidate string) string {
 	if _, err := s.virtualStat(key); err != nil {
 		return ErrReadNotExist
 	}
-	return ErrListResearchBlocked
+	if s.virtualRunKey(marker.ID, key) || s.virtualStagesKey(key) {
+		return ""
+	}
+	if marker.Stage == StageResearch {
+		return ErrListResearchBlocked
+	}
+	return ErrReadStageBlocked
+}
+
+func (s Store) virtualStagesKey(key string) bool {
+	return key == "stages" || strings.HasPrefix(key, "stages/")
+}
+
+func (s Store) virtualRunKey(id, key string) bool {
+	if !ValidRunID(id) {
+		return false
+	}
+	root := "runs/" + id
+	return key == root || strings.HasPrefix(key, root+"/")
 }
 
 func (s Store) virtualStat(key string) (fs.FileInfo, error) {

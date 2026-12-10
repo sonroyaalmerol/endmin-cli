@@ -132,6 +132,7 @@ const (
 	ErrReadResearchBlocked = "Research reads repository source through agy_worker; directly readable are the task, run notes, scout results, research.md, and files outside the repository."
 	ErrReadStageBlocked    = "Readable here: the task, run notes, earlier stage handoffs, project files (read-only), and files outside the repository."
 	ErrListResearchBlocked = "grep, find, and ls in Research only work on paths outside the repository and its parent directories; repository source goes through agy_worker."
+	ErrNativeVirtual       = "This is an MWP virtual file. Use mwp_read / mwp_ls / mwp_grep with the same path."
 
 	FollowUpNoteFmt = "\nFollow-up to %s. Its final handoff is in prior.md; resolve references such as \"it\" or \"those\" against it.\n"
 
@@ -140,6 +141,7 @@ const (
 	KickoffRecoveryFmt     = "Recovery pass: earlier attempts were blocked. Read %s and find a different safe approach that resolves those blockers; do not repeat a rejected approach."
 	KickoffPriorRunFmt     = "This continues an earlier run; its findings are in %s."
 	KickoffOverridesFmt    = "Operator overrides take precedence over contract defaults: read %s."
+	KickoffStoreFmt        = "Run files under %s live in the MWP store; read them with mwp_read / mwp_ls / mwp_grep."
 	KickoffTail            = "Work autonomously; never wait for the operator. Answer operator questions directly and keep going. If the operator asks to change course (skip ahead, go back, redo a stage, pause, resume, or stop the workflow), call mwp_control. Complete only this stage, then call mwp_handoff with its outcome and stop."
 )
 

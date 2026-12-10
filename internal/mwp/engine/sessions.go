@@ -56,6 +56,13 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 	if !live {
 		return e.adhocGate(ev), nil
 	}
+	if reason := e.nativeVirtual(ev); reason != "" {
+		return &workflow.Block{Block: true, Reason: reason}, nil
+	}
+	switch ev.ToolName {
+	case ToolMWPRead, ToolMWPLs, ToolMWPGrep:
+		return nil, nil
+	}
 	switch ev.ToolName {
 	case "agy_worker":
 		return bindStageWorker(marker, ev.Input)
@@ -144,6 +151,19 @@ func cloneInput(input map[string]any) map[string]any {
 	out := make(map[string]any, len(input)+1)
 	maps.Copy(out, input)
 	return out
+}
+
+func (e *Engine) nativeVirtual(ev ToolCallEvent) string {
+	switch ev.ToolName {
+	case "read", "ls", "grep", "find", "edit", "write":
+	default:
+		return ""
+	}
+	path, ok := ev.Input["path"].(string)
+	if !ok {
+		return ""
+	}
+	return e.nativeVirtualProblem(path)
 }
 
 func bindStageWorker(marker ports.Marker, input map[string]any) (*workflow.Block, map[string]any) {
@@ -329,12 +349,12 @@ func (e *Engine) activateStage(marker ports.Marker) {
 	var wanted []string
 	switch marker.Stage {
 	case workflow.StageExecute:
-		wanted = append(slices.DeleteFunc(slices.Clone(active), func(name string) bool { return name == ToolMWPStart }), worker.ToolImplementWorkerName)
+		wanted = append(slices.DeleteFunc(slices.Clone(active), func(name string) bool { return name == ToolMWPStart }), ToolMWPRead, ToolMWPLs, ToolMWPGrep, worker.ToolImplementWorkerName)
 	case workflow.StageResearch:
-		wanted = append([]string{"read", worker.ToolAgyWorkerName}, ResearchListTools...)
+		wanted = append([]string{"read", worker.ToolAgyWorkerName, ToolMWPRead, ToolMWPLs, ToolMWPGrep}, ResearchListTools...)
 		wanted = append(wanted, ResearchWebTools...)
 	default:
-		wanted = []string{"read"}
+		wanted = []string{"read", ToolMWPRead, ToolMWPLs, ToolMWPGrep}
 	}
 	available := host.All()
 	next := uniqueTools(append(wanted, ToolMWPHandoff, ToolMWPControl))

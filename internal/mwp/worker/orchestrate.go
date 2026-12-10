@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -87,6 +88,17 @@ func (d Deps) withDefaults() Deps {
 		d.Loop = NewReviewLoop()
 	}
 	return d
+}
+
+func (d Deps) mount(runID string) *llm.Mount {
+	if d.Store.FS == nil || !workflow.ValidRunID(runID) {
+		return nil
+	}
+	sub, err := fs.Sub(d.Store.FS, "runs/"+runID)
+	if err != nil {
+		return nil
+	}
+	return llm.WithMount(d.Store.RunDir(runID), sub)
 }
 
 func (d Deps) client() *llm.Client {
@@ -462,6 +474,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 			Diff:   diff,
 			Review: !discovery,
 			Feed:   feed,
+			Mount:  w.deps.mount(runID),
 		})
 		handoff = scoutOutput
 	} else {

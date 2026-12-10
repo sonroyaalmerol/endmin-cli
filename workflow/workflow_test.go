@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +23,11 @@ import (
 	"github.com/sonroyaalmerol/snry-agy/agent"
 	"github.com/sonroyaalmerol/snry-agy/internal/acptest"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	mwpworkflow "github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
 )
 
 const validHandoff = `## Findings
@@ -58,7 +66,7 @@ func TestCommandInterception(t *testing.T) {
 	}
 	acptest.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
 	for _, prompt := range acptest.PromptTexts(f.fake.Prompts()) {
-		if strings.Contains(prompt, "/mwp-begin") || strings.Contains(prompt, "/mwp-next") || strings.Contains(prompt, "/mwp ") {
+		if strings.HasPrefix(strings.TrimSpace(prompt), "/mwp") {
 			t.Fatalf("command reached the agent as a prompt: %q", prompt)
 		}
 	}
@@ -425,4 +433,212 @@ func TestSpawnRacesClose(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+}
+
+func TestHostServesTheVirtualStore(t *testing.T) {
+	f := newFixture(t, nil)
+	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
+		t.Fatal(err)
+	}
+	acptest.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
+	marker, ok := mwp.StageMarker(f.host)
+	if !ok {
+		t.Fatal("no stage marker after the kickoff")
+	}
+	workspace := filepath.Join(f.host.opts.AgentDir, "workflows", "mwp")
+	taskPath := filepath.Join(workspace, "runs", marker.ID, "task.md")
+	if !f.host.Contains(taskPath) {
+		t.Fatalf("%s is not a virtual path", taskPath)
+	}
+	data, err := f.host.ReadFile(taskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "Refactor the scheduler to inject a clock.\n" {
+		t.Fatalf("virtual task = %q", data)
+	}
+	contract, err := f.host.ReadFile(filepath.Join(workspace, "stages", "01_research", "CONTEXT.md"))
+	if err != nil || len(contract) == 0 {
+		t.Fatalf("virtual contract = %d bytes, %v", len(contract), err)
+	}
+	other := filepath.Join(workspace, "runs", "run-other1", "task.md")
+	if _, err := f.host.ReadFile(other); err == nil {
+		t.Fatal("another run's file must not be readable")
+	}
+	if _, err := os.Stat(workspace); !os.IsNotExist(err) {
+		t.Fatalf("the virtual workspace must not exist on disk: %v", err)
+	}
+}
+
+type channelKeys struct{}
+
+func (channelKeys) APIKey(context.Context, string) (string, error) { return "test-key", nil }
+
+func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
+	f := newFixture(t, nil)
+	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
+		t.Fatal(err)
+	}
+	acptest.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
+	marker, ok := mwp.StageMarker(f.host)
+	if !ok {
+		t.Fatal("no stage marker after the kickoff")
+	}
+	store, err := mwpworkflow.Open(f.host.opts.AgentDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	paths := kickoffFiles(t, store, marker)
+	if len(paths) < 2 {
+		t.Fatalf("kickoff files = %v, want the contract and the task", paths)
+	}
+	wants := make([]string, len(paths))
+	runFiles := make([]string, 0, len(paths))
+	for index, path := range paths {
+		data, err := store.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wants[index] = string(data)
+		if strings.HasPrefix(path, store.RunDir(marker.ID)+string(filepath.Separator)) {
+			runFiles = append(runFiles, path)
+		}
+	}
+	if len(runFiles) == 0 {
+		t.Fatalf("kickoff files = %v, want at least the task", paths)
+	}
+	sub, err := fs.Sub(store.FS, "runs/"+marker.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mounted := mountedReads(t, f.host.Cwd(), llm.WithMount(store.RunDir(marker.ID), sub), runFiles)
+	session := f.host.SessionID()
+	for index, path := range paths {
+		want := wants[index]
+		bridge, err := acptest.CallBridge(context.Background(), f.host.bridge.path, f.host.bridge.token, "mwp_read", map[string]any{"path": path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bridge.IsError || bridge.Text != want {
+			t.Fatalf("mcp mwp_read(%s) = %q (error %v), want %d bytes", path, bridge.Text, bridge.IsError, len(want))
+		}
+		var read acp.ReadTextFileResult
+		if err := f.fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session, Path: path}, &read); err != nil {
+			t.Fatalf("acp read(%s): %v", path, err)
+		}
+		if read.Content != want {
+			t.Fatalf("acp read(%s) = %d bytes, want %d bytes", path, len(read.Content), len(want))
+		}
+		block, _ := f.host.engine.OnToolCall(context.Background(), mwp.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": path}})
+		if block == nil || !block.Block || !strings.Contains(block.Reason, "mwp_read") {
+			t.Fatalf("native read(%s) = %+v, want a block naming mwp_read", path, block)
+		}
+	}
+	for index, path := range runFiles {
+		if mounted[index] != wants[indexOf(paths, path)] {
+			t.Fatalf("llm mount read(%s) = %q, want the store bytes", path, mounted[index])
+		}
+	}
+}
+
+func indexOf(paths []string, want string) int {
+	for index, path := range paths {
+		if path == want {
+			return index
+		}
+	}
+	return -1
+}
+
+func kickoffFiles(t *testing.T, store mwpworkflow.Store, marker ports.Marker) []string {
+	t.Helper()
+	kickoff, err := store.Kickoff(marker.ID, marker.Stage, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, field := range strings.Fields(kickoff) {
+		candidate := strings.Trim(strings.TrimPrefix(field, "@"), ".,;:()")
+		if !store.FS.Contains(candidate) || seen[candidate] {
+			continue
+		}
+		info, err := store.FS.Stat(candidate)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		seen[candidate] = true
+		out = append(out, candidate)
+	}
+	return out
+}
+
+func mountedReads(t *testing.T, project string, mount *llm.Mount, paths []string) []string {
+	t.Helper()
+	requests := make([]map[string]any, 0, len(paths)+1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read body: %v", err)
+			return
+		}
+		var request map[string]any
+		if err := json.Unmarshal(body, &request); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		index := len(requests)
+		requests = append(requests, request)
+		w.Header().Set("Content-Type", "application/json")
+		if index < len(paths) {
+			args, err := json.Marshal(map[string]string{"path": paths[index]})
+			if err != nil {
+				t.Errorf("encode read args: %v", err)
+				return
+			}
+			fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c%d","type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`, index, llm.ReadToolName, string(args))
+			return
+		}
+		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"submit","type":"function","function":{"name":"submit_output","arguments":"{\"markdown\":\"## Findings\\nthe scheduler is fixed\\n\\n## Paths\\ninternal/cache.go\\n\",\"outcome\":\"advance\"}"}}]},"finish_reason":"tool_calls"}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	loop := &llm.Loop{
+		Client: &llm.Client{
+			Providers: map[string]modelconfig.Provider{"test": {BaseURL: srv.URL, Tools: true, JSONSchema: true}},
+			Keys:      channelKeys{},
+		},
+		Model:        ports.ModelRef{Provider: "test", ID: "test-model"},
+		Stage:        pipeline.StageDiscover,
+		SystemPrompt: "You are a worker.",
+		Prompt:       "Read the run files.",
+		Workspace:    project,
+		Mount:        mount,
+		Builtins:     []string{llm.ReadToolName},
+		Gate:         llm.AllowAll,
+		MaxTurns:     len(paths) + 4,
+	}
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(requests) < len(paths)+1 {
+		t.Fatalf("llm requests = %d, want %d", len(requests), len(paths)+1)
+	}
+	var out []string
+	messages, _ := requests[len(paths)]["messages"].([]any)
+	for _, item := range messages {
+		message, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if message["role"] == "tool" {
+			content, _ := message["content"].(string)
+			out = append(out, content)
+		}
+	}
+	if len(out) != len(paths) {
+		t.Fatalf("llm tool results = %d, want %d", len(out), len(paths))
+	}
+	return out
 }

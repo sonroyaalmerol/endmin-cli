@@ -11,6 +11,16 @@ const (
 	ToolMWPStart   = "mwp_start"
 	ToolMWPControl = "mwp_control"
 	ToolMWPHandoff = "mwp_handoff"
+	ToolMWPRead    = "mwp_read"
+	ToolMWPLs      = "mwp_ls"
+	ToolMWPGrep    = "mwp_grep"
+
+	ToolMWPReadLabel = "Read MWP run file"
+	ToolMWPReadDesc  = "Read an MWP run file or stage contract by path, optionally a window of lines. Output is capped at 2000 lines."
+	ToolMWPLsLabel   = "List MWP run files"
+	ToolMWPLsDesc    = "List an MWP run directory. Directories carry a trailing slash."
+	ToolMWPGrepLabel = "Search MWP run files"
+	ToolMWPGrepDesc  = "Search MWP run files with a regular expression and return key:line: text. At most 200 matches."
 
 	CmdMWP                   = "mwp"
 	CmdMWPBegin              = "mwp-begin"
@@ -35,6 +45,12 @@ const (
 	gitProbeTimeout = 2500 * time.Millisecond
 	gitProbeBuffer  = 4096
 	adhocFileBudget = 3
+)
+
+const (
+	maxMWPLines   = 2000
+	maxMWPGrep    = 200
+	maxMWPGrepLen = 1 << 20
 )
 
 const (

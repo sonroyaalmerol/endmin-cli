@@ -75,7 +75,7 @@ func TestGuardrails_MWPStart(t *testing.T) {
 	e.beginStage()
 	e.expectStatus("MWP " + id + ": Research")
 	e.expectActive("read", "agy_worker", "mwp_handoff", "mwp_control")
-	kickoff := fmt.Sprintf("MWP Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(root, "task.md"), workflow.KickoffTail)
+	kickoff := fmt.Sprintf("MWP Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(root, "task.md"), fmt.Sprintf(workflow.KickoffStoreFmt, e.store.Workspace())+" "+workflow.KickoffTail)
 	e.expectMessage(kickoff+" "+strings.Join(testPrefs().PresetFor("zai", "glm-5.4").KickoffExtra, " "), false)
 	started := e.fake.CustomEntries(workflow.StageStartedType)
 	if len(started) != 1 || string(started[0]) != fmt.Sprintf(`{"id":%q,"stage":0}`, id) {
@@ -120,7 +120,7 @@ func TestGuardrails_MWPStartEntryStageAndUsage(t *testing.T) {
 	e.expectStatus("MWP " + id + ": Design")
 	e.expectActive("read", "mwp_handoff", "mwp_control")
 	last := e.lastMessage()
-	kickoff := fmt.Sprintf("MWP Design (%s). Read this stage contract: %s. Task: %s; previous handoff: %s. %s", id, e.store.ContractPath(1), filepath.Join(e.store.RunDir(id), "task.md"), e.store.ArtifactPath(id, 0), workflow.KickoffTail)
+	kickoff := fmt.Sprintf("MWP Design (%s). Read this stage contract: %s. Task: %s; previous handoff: %s. %s", id, e.store.ContractPath(1), filepath.Join(e.store.RunDir(id), "task.md"), e.store.ArtifactPath(id, 0), fmt.Sprintf(workflow.KickoffStoreFmt, e.store.Workspace())+" "+workflow.KickoffTail)
 	if last.Text != kickoff {
 		t.Fatalf("kickoff = %q\nwant %q", last.Text, kickoff)
 	}
@@ -763,11 +763,11 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	}
 
 	expectBlock("read", map[string]any{"path": "retry.go"}, workflow.ErrReadResearchBlocked)
-	expectPass("read", map[string]any{"path": researchFile})
-	expectPass("read", map[string]any{"path": "@" + researchFile})
-	expectPass("read", map[string]any{"path": e.store.ContractPath(0)})
+	expectBlock("read", map[string]any{"path": researchFile}, workflow.ErrNativeVirtual)
+	expectBlock("read", map[string]any{"path": "@" + researchFile}, workflow.ErrNativeVirtual)
+	expectBlock("read", map[string]any{"path": e.store.ContractPath(0)}, workflow.ErrNativeVirtual)
 	expectBlock("read", map[string]any{"path": filepath.Join(e.project, ".git", "config")}, workflow.ErrReadResearchBlocked)
-	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, workflow.ErrReadResearchBlocked)
+	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, workflow.ErrNativeVirtual)
 	outsideDir := t.TempDir()
 	outsideFile := filepath.Join(outsideDir, "notes.md")
 	must(t, os.WriteFile(outsideFile, []byte("notes\n"), 0o600))
@@ -804,9 +804,9 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	e.beginStage()
 	expectPass("read", map[string]any{"path": "retry.go"})
 	expectPass("read", map[string]any{"path": filepath.Join(e.project, "retry.go")})
-	expectPass("read", map[string]any{"path": researchFile})
+	expectBlock("read", map[string]any{"path": researchFile}, workflow.ErrNativeVirtual)
 	expectBlock("read", map[string]any{"path": ".git/config"}, workflow.ErrReadStageBlocked)
-	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, workflow.ErrReadStageBlocked)
+	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, workflow.ErrNativeVirtual)
 	expectBlock("read", map[string]any{"path": filepath.Join(e.agentDir, "auth.json")}, workflow.ErrReadNotExist)
 	expectBlock("read", map[string]any{"path": 5}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("read", map[string]any{}, workflow.ErrPreExecuteToolBlocked)
@@ -828,8 +828,8 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	if blk != nil || !equalJSON(mutated, map[string]any{"prompt": "x", "extra": true, "runId": id}) {
 		t.Fatalf("implement_worker binding = %+v %v", blk, mutated)
 	}
-	expectPass("edit", map[string]any{"path": filepath.Join(runDir, "04_execute", "output", "execution.md")})
-	expectPass("write", map[string]any{"path": "@" + researchFile})
+	expectBlock("edit", map[string]any{"path": filepath.Join(runDir, "04_execute", "output", "execution.md")}, workflow.ErrNativeVirtual)
+	expectBlock("write", map[string]any{"path": "@" + researchFile}, workflow.ErrNativeVirtual)
 	expectBlock("edit", map[string]any{"path": filepath.Join(e.project, "retry.go")}, workflow.ErrExecuteDirectWrite)
 	expectBlock("edit", map[string]any{"path": "../escape.go"}, workflow.ErrExecuteDirectWrite)
 	expectBlock("edit", map[string]any{}, workflow.ErrExecuteDirectWrite)
@@ -1008,7 +1008,7 @@ func TestGuardrails_MWPBeginInherit(t *testing.T) {
 	if got := e.lastMarkerEntry(); got != fmt.Sprintf(`{"id":%q,"stage":0,"primary":{"provider":"zai","id":"glm-5.4","thinking":"high"}}`, id) {
 		t.Fatalf("stage marker entry = %s", got)
 	}
-	e.expectMessage(fmt.Sprintf("MWP Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(e.store.RunDir(id), "task.md"), workflow.KickoffTail+" "+strings.Join(testPrefs().PresetFor("zai", "glm-5.4").KickoffExtra, " ")), false)
+	e.expectMessage(fmt.Sprintf("MWP Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(e.store.RunDir(id), "task.md"), fmt.Sprintf(workflow.KickoffStoreFmt, e.store.Workspace())+" "+workflow.KickoffTail+" "+strings.Join(testPrefs().PresetFor("zai", "glm-5.4").KickoffExtra, " ")), false)
 
 	must(t, e.engine.RunCommand(e.ctx, "mwp-begin", "--inherit"))
 	if len(e.fake.SetModels) != 1 {

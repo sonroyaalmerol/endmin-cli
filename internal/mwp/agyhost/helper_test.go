@@ -166,7 +166,7 @@ func (f *fixture) kickoff(id string, stage int) string {
 		filepath.Join(f.stateDir, "workflows", "mwp", "stages", paths[stage]),
 		filepath.Join(f.store.RunDir(id), "task.md"),
 		prior,
-		workflow.KickoffTail+" "+strings.Join(modelconfig.Config{}.PresetFor("antigravity", "gemini").KickoffExtra, " "),
+		fmt.Sprintf(workflow.KickoffStoreFmt, filepath.Join(f.stateDir, "workflows", "mwp"))+" "+workflow.KickoffTail+" "+strings.Join(modelconfig.Config{}.PresetFor("antigravity", "gemini").KickoffExtra, " "),
 	)
 }
 

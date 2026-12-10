@@ -18,6 +18,19 @@ func (r *Runtime) readTextFile(_ context.Context, req acp.ReadTextFileParams) (a
 	if err != nil {
 		return acp.ReadTextFileResult{}, err
 	}
+	if fsys := r.virtualFS(); fsys != nil {
+		if target, ok := virtualTarget(session, fsys, req.Path); ok {
+			data, err := fsys.ReadFile(target)
+			if err != nil {
+				return acp.ReadTextFileResult{}, err
+			}
+			content := string(data)
+			if req.Line != nil || req.Limit != nil {
+				content = sliceLines(content, req.Line, req.Limit)
+			}
+			return acp.ReadTextFileResult{Content: content}, nil
+		}
+	}
 	path, err := session.resolvePath(req.Path)
 	if err != nil {
 		return acp.ReadTextFileResult{}, err
@@ -80,6 +93,11 @@ func (r *Runtime) writeTextFile(ctx context.Context, req acp.WriteTextFileParams
 	if err != nil {
 		return err
 	}
+	if fsys := r.virtualFS(); fsys != nil {
+		if target, ok := virtualTarget(session, fsys, req.Path); ok {
+			return fmt.Errorf("%w: %s", ErrVirtualWrite, target)
+		}
+	}
 	path, err := session.resolvePath(req.Path)
 	if err != nil {
 		return err
@@ -134,6 +152,24 @@ func (s *Session) writeRequest(path string) PermissionRequest {
 		},
 		Paths: []string{path},
 	}
+}
+
+func virtualTarget(session *Session, fsys VirtualFS, raw string) (string, bool) {
+	if raw == "" {
+		return "", false
+	}
+	target := raw
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(session.cwd, target)
+	}
+	absolute, err := filepath.Abs(target)
+	if err != nil {
+		return "", false
+	}
+	if !fsys.Contains(absolute) {
+		return "", false
+	}
+	return absolute, true
 }
 
 func (s *Session) resolvePath(path string) (string, error) {

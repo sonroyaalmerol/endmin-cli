@@ -48,6 +48,7 @@ type Loop struct {
 	SystemPrompt string
 	Prompt       string
 	Workspace    string
+	Mount        *Mount
 	Tools        []Tool
 	Builtins     []string
 	Gate         Gate
@@ -78,6 +79,7 @@ func (l *Loop) Run(ctx context.Context) (pipeline.Output, error) {
 	if err != nil {
 		return pipeline.Output{}, err
 	}
+	workspace = workspace.withMount(l.Mount)
 	if l.Deadline > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, l.Deadline)

@@ -231,6 +231,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		},
 	})
 	rt.SetPolicy(agent.NewChain(append([]agent.PermissionPolicy{&StagePolicy{host: host}}, opts.Policies...)...))
+	rt.SetVirtualFS(host)
 	if _, err := host.NewSession(ctx, mwp.NewSessionSpec{}); err != nil {
 		return nil, errors.Join(err, host.bridge.close(ctx))
 	}
@@ -260,6 +261,20 @@ func (h *Host) emit(kind EventType, sessionID string, data any) {
 
 func (h *Host) emitError(sessionID, message string) {
 	h.emit(EventError, sessionID, ErrorData{Message: message})
+}
+
+func (h *Host) Contains(path string) bool {
+	if h.engine == nil {
+		return false
+	}
+	return h.engine.ContainsVirtual(path)
+}
+
+func (h *Host) ReadFile(path string) ([]byte, error) {
+	if h.engine == nil {
+		return nil, ErrNoRuntime
+	}
+	return h.engine.ReadVirtual(path)
 }
 
 func (h *Host) describe() mwp.Description {

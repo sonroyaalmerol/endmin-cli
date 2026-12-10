@@ -58,6 +58,7 @@ type ImplementInput struct {
 	Prompt string
 	Cwd    string
 	Feed   *Feed
+	Mount  *llm.Mount
 }
 
 func RunImplementer(ctx context.Context, runner Runner, cfg Config, client *llm.Client, in ImplementInput) (ImplementResult, error) {
@@ -68,7 +69,7 @@ func RunImplementer(ctx context.Context, runner Runner, cfg Config, client *llm.
 	if err != nil {
 		return ImplementResult{}, err
 	}
-	return runLLMImplementer(ctx, client, ref, in.Prompt, in.Cwd, in.Feed)
+	return runLLMImplementer(ctx, client, ref, in.Prompt, in.Cwd, in.Feed, in.Mount)
 }
 
 func modelRef(key string) (ports.ModelRef, error) {
@@ -188,7 +189,7 @@ func runAntigravityImplementer(ctx context.Context, runner Runner, id, prompt, c
 	return out, nil
 }
 
-func runLLMImplementer(ctx context.Context, client *llm.Client, ref ports.ModelRef, prompt, cwd string, feed *Feed) (ImplementResult, error) {
+func runLLMImplementer(ctx context.Context, client *llm.Client, ref ports.ModelRef, prompt, cwd string, feed *Feed, mount *llm.Mount) (ImplementResult, error) {
 	if client == nil {
 		return ImplementResult{}, llm.ErrNoClient
 	}
@@ -200,6 +201,7 @@ func runLLMImplementer(ctx context.Context, client *llm.Client, ref ports.ModelR
 		SystemPrompt: ImplementerSystemPrompt,
 		Prompt:       prompt,
 		Workspace:    cwd,
+		Mount:        mount,
 		Builtins:     ImplementerBuiltins,
 		Gate:         llm.AllowAll,
 		MaxTurns:     llm.DefaultMaxTurns,
@@ -423,7 +425,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			}
 		}
 		var runErr error
-		result, runErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: model, Prompt: prompt, Cwd: cwd, Feed: feed})
+		result, runErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: model, Prompt: prompt, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID)})
 		feed.Finish(FeedDone)
 		if runErr != nil {
 			failures = append(failures, implementerFailure{model: model, err: runErr.Error()})

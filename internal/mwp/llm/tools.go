@@ -33,8 +33,67 @@ const (
 	searchSkipDir    = ".git"
 )
 
+var ErrMountReadOnly = errors.New("llm: the MWP store is read-only for this tool; use mwp_read / mwp_ls / mwp_grep")
+
+type Mount struct {
+	Prefix string
+	FS     fs.FS
+}
+
+func WithMount(prefix string, fsys fs.FS) *Mount {
+	if fsys == nil {
+		return nil
+	}
+	return &Mount{Prefix: filepath.Clean(prefix), FS: fsys}
+}
+
 type workspace struct {
-	root string
+	root  string
+	mount *Mount
+}
+
+func (w workspace) withMount(mount *Mount) workspace {
+	if mount == nil || mount.FS == nil {
+		return w
+	}
+	w.mount = mount
+	return w
+}
+
+func (w workspace) mountKey(arg string) (string, fs.FS, bool) {
+	if w.mount == nil || w.mount.FS == nil {
+		return "", nil, false
+	}
+	target := strings.TrimSpace(arg)
+	if target == "" {
+		target = "."
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(w.root, target)
+	}
+	absolute, err := filepath.Abs(target)
+	if err != nil {
+		return "", nil, false
+	}
+	cleaned := filepath.Clean(absolute)
+	if rel, ok := w.mount.FS.(interface{ Rel(string) (string, bool) }); ok {
+		if key, ok := rel.Rel(cleaned); ok {
+			return key, w.mount.FS, true
+		}
+		return "", nil, false
+	}
+	rel, err := filepath.Rel(w.mount.Prefix, cleaned)
+	if err != nil {
+		return "", nil, false
+	}
+	key := filepath.ToSlash(rel)
+	switch {
+	case key == ".":
+		return ".", w.mount.FS, true
+	case key == "..", strings.HasPrefix(key, "../"):
+		return "", nil, false
+	}
+	return key, w.mount.FS, true
 }
 
 func newWorkspace(dir string) (workspace, error) {
@@ -122,6 +181,24 @@ func readTool(w workspace) Tool {
 			if err := decodeArgs(args, &parsed); err != nil {
 				return "", err
 			}
+			if key, fsys, ok := w.mountKey(parsed.Path); ok {
+				info, err := fs.Stat(fsys, key)
+				if err != nil {
+					return "", err
+				}
+				if info.IsDir() {
+					return "", fmt.Errorf("%s is a directory; use %s", parsed.Path, ListToolName)
+				}
+				data, err := fs.ReadFile(fsys, key)
+				if err != nil {
+					return "", err
+				}
+				truncated := len(data) > maxReadBytes
+				if truncated {
+					data = data[:maxReadBytes]
+				}
+				return windowLines(string(data), parsed.Offset, parsed.Limit, truncated), nil
+			}
 			resolved, err := w.resolve(parsed.Path, true)
 			if err != nil {
 				return "", err
@@ -191,6 +268,24 @@ func listTool(w workspace) Tool {
 			if err := decodeArgs(args, &parsed); err != nil {
 				return "", err
 			}
+			if key, fsys, ok := w.mountKey(parsed.Path); ok {
+				entries, err := fs.ReadDir(fsys, key)
+				if err != nil {
+					return "", err
+				}
+				names := make([]string, 0, len(entries))
+				for _, entry := range entries {
+					name := entry.Name()
+					if entry.IsDir() {
+						name += "/"
+					}
+					names = append(names, name)
+					if len(names) >= maxListingLines {
+						break
+					}
+				}
+				return strings.Join(names, "\n"), nil
+			}
 			resolved, err := w.resolve(parsed.Path, true)
 			if err != nil {
 				return "", err
@@ -240,6 +335,13 @@ func grepTool(w workspace) Tool {
 			matcher, err := regexp.Compile(expression)
 			if err != nil {
 				return "", fmt.Errorf("the pattern is not a regular expression: %w", err)
+			}
+			if key, fsys, ok := w.mountKey(parsed.Path); ok {
+				matches, err := mountGrep(ctx, fsys, key, matcher)
+				if err != nil {
+					return "", err
+				}
+				return strings.Join(matches, "\n"), nil
 			}
 			resolved, err := w.resolve(parsed.Path, true)
 			if err != nil {
@@ -301,6 +403,81 @@ func (w workspace) grep(ctx context.Context, root string, matcher *regexp.Regexp
 	return matches, err
 }
 
+func mountGrep(ctx context.Context, fsys fs.FS, root string, matcher *regexp.Regexp) ([]string, error) {
+	matches := make([]string, 0, 32)
+	err := fs.WalkDir(fsys, root, func(name string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if entry != nil && entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if entry.IsDir() || !entry.Type().IsRegular() {
+			return nil
+		}
+		if len(matches) >= maxGrepMatches {
+			return fs.SkipAll
+		}
+		info, err := entry.Info()
+		if err != nil || info.Size() > maxGrepFileBytes {
+			return nil
+		}
+		data, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return nil
+		}
+		for index, line := range strings.Split(string(data), "\n") {
+			if !matcher.MatchString(line) {
+				continue
+			}
+			matches = append(matches, fmt.Sprintf("%s:%d: %s", name, index+1, strings.TrimSpace(line)))
+			if len(matches) >= maxGrepMatches {
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+	return matches, err
+}
+
+func mountFind(fsys fs.FS, root, pattern string) (string, error) {
+	if pattern == "" {
+		pattern = "*"
+	}
+	found := make([]string, 0, 32)
+	err := fs.WalkDir(fsys, root, func(name string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if entry != nil && entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		matched, err := filepath.Match(pattern, entry.Name())
+		if err != nil {
+			return fmt.Errorf("the pattern is not a glob: %w", err)
+		}
+		if !matched {
+			return nil
+		}
+		found = append(found, name)
+		if len(found) >= maxFindResults {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	slices.Sort(found)
+	return strings.Join(found, "\n"), nil
+}
+
 type findArgs struct {
 	Pattern string `json:"pattern,omitempty"`
 	Path    string `json:"path,omitempty"`
@@ -317,6 +494,9 @@ func findTool(w workspace) Tool {
 			var parsed findArgs
 			if err := decodeArgs(args, &parsed); err != nil {
 				return "", err
+			}
+			if key, fsys, ok := w.mountKey(parsed.Path); ok {
+				return mountFind(fsys, key, parsed.Pattern)
 			}
 			resolved, err := w.resolve(parsed.Path, true)
 			if err != nil {
@@ -390,6 +570,9 @@ func editTool(w workspace) Tool {
 			if parsed.Old == "" {
 				return "", errors.New("the old string is empty")
 			}
+			if _, _, ok := w.mountKey(parsed.Path); ok {
+				return "", fmt.Errorf("%w: %s", ErrMountReadOnly, parsed.Path)
+			}
 			resolved, err := w.resolve(parsed.Path, false)
 			if err != nil {
 				return "", err
@@ -440,6 +623,9 @@ func writeTool(w workspace) Tool {
 			var parsed writeArgs
 			if err := decodeArgs(args, &parsed); err != nil {
 				return "", err
+			}
+			if _, _, ok := w.mountKey(parsed.Path); ok {
+				return "", fmt.Errorf("%w: %s", ErrMountReadOnly, parsed.Path)
 			}
 			resolved, err := w.resolve(parsed.Path, false)
 			if err != nil {

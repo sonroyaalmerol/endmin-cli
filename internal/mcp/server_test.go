@@ -279,7 +279,7 @@ func TestToolsList(t *testing.T) {
 
 func TestToolsListFromEngineDescribe(t *testing.T) {
 	desc := engine.Describe(modelconfig.Config{})
-	if len(desc.Tools) != 5 {
+	if len(desc.Tools) != 8 {
 		t.Fatalf("engine describes %d tools", len(desc.Tools))
 	}
 	h := &fakeHandler{tools: toolsOf(t, desc)}
@@ -291,8 +291,8 @@ func TestToolsListFromEngineDescribe(t *testing.T) {
 		Tools []mcp.Tool `json:"tools"`
 	}
 	decode(t, list[1].Result, &got)
-	if len(got.Tools) != 5 {
-		t.Fatalf("tools = %d, want 5", len(got.Tools))
+	if len(got.Tools) != 8 {
+		t.Fatalf("tools = %d, want 8", len(got.Tools))
 	}
 	for i, spec := range desc.Tools {
 		if got.Tools[i].Name != spec.Name || got.Tools[i].Description != spec.Description || !jsonEqual(t, got.Tools[i].InputSchema, spec.Parameters) {

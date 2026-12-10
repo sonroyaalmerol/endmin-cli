@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,6 +36,9 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	if !strings.Contains(plain, "never wait for the operator") {
 		t.Fatalf("missing autonomous tail in kickoff: %q", plain)
 	}
+	if !strings.Contains(plain, fmt.Sprintf(KickoffStoreFmt, store.Workspace())) {
+		t.Fatalf("missing the store sentence in kickoff: %q", plain)
+	}
 	if strings.Contains(plain, "Recovery pass") || strings.Contains(plain, "overrides") {
 		t.Fatalf("unexpected recovery or overrides in plain kickoff: %q", plain)
 	}
@@ -42,7 +46,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 		filepath.Join(agentDir, "workflows", "mwp", "stages", "03_plan", "CONTEXT.md") +
 		". Task: " + filepath.Join(kickRun, "task.md") +
 		"; previous handoff: " + filepath.Join(kickRun, "02_design", "output", "design.md") +
-		". " + KickoffTail
+		". " + fmt.Sprintf(KickoffStoreFmt, store.Workspace()) + " " + KickoffTail
 	if plain != wantPlain {
 		t.Fatalf("plain kickoff mismatch:\ngot:  %q\nwant: %q", plain, wantPlain)
 	}
@@ -86,7 +90,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 		"Recovery pass: earlier attempts were blocked. Read " + filepath.Join(kickRun, "recovery-1.md") + " and find a different safe approach that resolves those blockers; do not repeat a rejected approach. " +
 		"This continues an earlier run; its findings are in " + filepath.Join(kickRun, "prior.md") + ". " +
 		"Operator overrides take precedence over contract defaults: read " + filepath.Join(kickRun, "overrides.md") + ". " +
-		KickoffTail
+		fmt.Sprintf(KickoffStoreFmt, store.Workspace()) + " " + KickoffTail
 	if withPrior != wantFull {
 		t.Fatalf("full kickoff mismatch:\ngot:  %q\nwant: %q", withPrior, wantFull)
 	}
@@ -198,6 +202,105 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 	}
 }
 
+func TestGuardrails_VirtualPaths(t *testing.T) {
+	agentDir := t.TempDir()
+	project := t.TempDir()
+	store := New(agentDir)
+	id := "run-virt01"
+	other := "run-virt02"
+	root := store.RunDir(id)
+	paths := map[string]string{
+		filepath.Join(root, "cwd.txt"):                                project,
+		filepath.Join(root, "state.json"):                             "{}\n",
+		filepath.Join(root, "task.md"):                                "task\n",
+		filepath.Join(root, "01_research", "output", "research.md"):   "findings\n",
+		filepath.Join(root, "02_design", "output", "design.md"):       "design\n",
+		filepath.Join(root, "knowledge", "index.md"):                  "map\n",
+		filepath.Join(root, "knowledge", "entities", "file-store.md"): "entity\n",
+		filepath.Join(root, "knowledge", "chunks", "1.md"):            "chunk\n",
+		filepath.Join(store.RunDir(other), "task.md"):                 "other\n",
+	}
+	for path, body := range paths {
+		if err := store.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	planMarker := ports.Marker{ID: id, Stage: StagePlan}
+	researchMarker := ports.Marker{ID: id, Stage: StageResearch}
+
+	for _, allowed := range []string{
+		filepath.Join(root, "task.md"),
+		"@" + filepath.Join(root, "task.md"),
+		filepath.Join(root, "01_research", "output", "research.md"),
+		filepath.Join(root, "02_design", "output", "design.md"),
+		filepath.Join(root, "knowledge", "index.md"),
+		filepath.Join(root, "knowledge", "entities", "file-store.md"),
+		filepath.Join(root, "knowledge", "chunks", "1.md"),
+		store.ContractPath(StagePlan),
+	} {
+		if got := store.StageReadProblem(project, planMarker, allowed); got != "" {
+			t.Fatalf("Plan StageReadProblem(%q) = %q, want empty", allowed, got)
+		}
+		if got := store.VirtualReadProblem(project, planMarker, allowed); got != "" {
+			t.Fatalf("VirtualReadProblem(%q) = %q, want empty", allowed, got)
+		}
+	}
+	for _, blocked := range []string{
+		filepath.Join(root, "cwd.txt"),
+		filepath.Join(root, "state.json"),
+		filepath.Join(store.RunDir(other), "task.md"),
+	} {
+		if got := store.VirtualReadProblem(project, planMarker, blocked); got != ErrReadStageBlocked {
+			t.Fatalf("VirtualReadProblem(%q) = %q, want %q", blocked, got, ErrReadStageBlocked)
+		}
+	}
+	for _, researchBlocked := range []string{
+		filepath.Join(root, "cwd.txt"),
+		filepath.Join(root, "state.json"),
+		filepath.Join(store.RunDir(other), "task.md"),
+	} {
+		if got := store.VirtualReadProblem(project, researchMarker, researchBlocked); got != ErrReadResearchBlocked {
+			t.Fatalf("research VirtualReadProblem(%q) = %q, want %q", researchBlocked, got, ErrReadResearchBlocked)
+		}
+	}
+	if got := store.StageReadProblem(project, researchMarker, filepath.Join(root, "01_research", "output", "research.md")); got != "" {
+		t.Fatalf("research StageReadProblem(research.md) = %q, want empty", got)
+	}
+
+	escape := filepath.Join(store.Workspace(), "..", "mwp2", "task.md")
+	if got := store.StageReadProblem(project, planMarker, escape); got != ErrReadNotExist {
+		t.Fatalf("StageReadProblem(escape) = %q, want %q", got, ErrReadNotExist)
+	}
+	if got := store.VirtualReadProblem(project, planMarker, escape); got != ErrReadNotExist {
+		t.Fatalf("VirtualReadProblem(escape) = %q, want %q", got, ErrReadNotExist)
+	}
+	if got := store.VirtualReadProblem(project, planMarker, filepath.Join(project, "task.md")); got != ErrReadNotExist {
+		t.Fatalf("VirtualReadProblem(disk path) = %q, want %q", got, ErrReadNotExist)
+	}
+	if got := store.VirtualReadProblem(project, planMarker, filepath.Join(root, "missing.md")); got != ErrReadNotExist {
+		t.Fatalf("VirtualReadProblem(missing) = %q, want %q", got, ErrReadNotExist)
+	}
+
+	for _, allowed := range []string{root, filepath.Join(root, "knowledge"), filepath.Join(store.Workspace(), "stages"), filepath.Join(store.Workspace(), "stages", "03_plan")} {
+		if got := store.StageListProblem(project, planMarker, "ls", allowed); got != "" {
+			t.Fatalf("StageListProblem(%q) = %q, want empty", allowed, got)
+		}
+	}
+	for _, blocked := range []string{store.Workspace(), store.RunsDir(), store.RunDir(other)} {
+		if got := store.StageListProblem(project, planMarker, "ls", blocked); got != ErrReadStageBlocked {
+			t.Fatalf("StageListProblem(%q) = %q, want %q", blocked, got, ErrReadStageBlocked)
+		}
+	}
+	for _, blocked := range []string{store.Workspace(), store.RunsDir()} {
+		if got := store.StageListProblem(project, researchMarker, "grep", blocked); got != ErrListResearchBlocked {
+			t.Fatalf("research StageListProblem(%q) = %q, want %q", blocked, got, ErrListResearchBlocked)
+		}
+	}
+	if got := store.StageListProblem(project, planMarker, "ls", filepath.Join(store.Workspace(), "stages", "missing")); got != ErrReadNotExist {
+		t.Fatalf("StageListProblem(missing) = %q, want %q", got, ErrReadNotExist)
+	}
+}
+
 func TestGuardrails_StageListProblem(t *testing.T) {
 	agentDir := t.TempDir()
 	project := t.TempDir()
@@ -236,6 +339,8 @@ func TestGuardrails_StageListProblem(t *testing.T) {
 		{name: "ls ancestor of project", tool: "ls", input: root},
 		{name: "grep workspace", tool: "grep", input: store.Workspace(), want: ErrListResearchBlocked},
 		{name: "ls workspace", tool: "ls", input: store.Workspace(), want: ErrListResearchBlocked},
+		{name: "grep runs", tool: "grep", input: store.RunsDir(), want: ErrListResearchBlocked},
+		{name: "ls runs", tool: "ls", input: store.RunsDir(), want: ErrListResearchBlocked},
 		{name: "missing path", tool: "ls", input: filepath.Join(outside, "missing"), want: ErrReadNotExist},
 	}
 	for _, tt := range tests {
