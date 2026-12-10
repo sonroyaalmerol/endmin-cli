@@ -24,6 +24,7 @@ type options struct {
 	effort            string
 	addDirs           []string
 	fileSystem        bool
+	withoutScratch    bool
 	starter           acp.Starter
 	runner            workflow.Runner
 	doer              workflow.Doer
@@ -101,6 +102,10 @@ func WithAddDirs(dirs ...string) Option {
 
 func WithFileSystem(enabled bool) Option {
 	return func(o *options) { o.fileSystem = enabled }
+}
+
+func WithoutScratch() Option {
+	return func(o *options) { o.withoutScratch = true }
 }
 
 func WithStarter(starter acp.Starter) Option {

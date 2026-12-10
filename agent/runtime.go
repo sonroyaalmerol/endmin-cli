@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/borrowcheck"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pubsub"
+	"github.com/sonroyaalmerol/endmin-cli/internal/scratch"
 )
 
 const (
@@ -49,6 +52,7 @@ type Options struct {
 	RawArgs           bool
 	Dir               string
 	Env               []string
+	ScratchDir        string
 	AddDirs           []string
 	Agent             string
 	GeminiDir         string
@@ -85,6 +89,8 @@ type Runtime struct {
 
 	virtualMu sync.RWMutex
 	virtual   VirtualFS
+
+	scratch *scratch.Dir
 }
 
 func (r *Runtime) SetVirtualFS(v VirtualFS) {
@@ -97,6 +103,40 @@ func (r *Runtime) virtualFS() VirtualFS {
 	r.virtualMu.RLock()
 	defer r.virtualMu.RUnlock()
 	return r.virtual
+}
+
+func (r *Runtime) ScratchDir() string {
+	if r.scratch == nil {
+		return ""
+	}
+	return r.scratch.Path()
+}
+
+func (r *Runtime) closeScratch() error {
+	if r.scratch == nil {
+		return nil
+	}
+	return r.scratch.Close()
+}
+
+func scratchEnv(env []string, dir string) []string {
+	base := env
+	if len(base) == 0 {
+		base = os.Environ()
+	}
+	keys := map[string]bool{"TMPDIR": true, "TMP": true, "TEMP": true}
+	out := make([]string, 0, len(base)+len(keys))
+	for _, entry := range base {
+		key := entry
+		if index := strings.IndexByte(entry, '='); index >= 0 {
+			key = entry[:index]
+		}
+		if keys[key] {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, "TMPDIR="+dir, "TMP="+dir, "TEMP="+dir)
 }
 
 func New(ctx context.Context, opts Options) (*Runtime, error) {
@@ -121,6 +161,16 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 	}
 	r.perms = newPermissionBroker(opts.PermissionTimeout, ctx.Done(), r.emit)
 	r.SetPolicy(opts.Policy)
+	env := opts.Env
+	if opts.ScratchDir != "" {
+		dir, err := scratch.New(opts.ScratchDir)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		r.scratch = dir
+		env = scratchEnv(env, dir.Path())
+	}
 	handlers := acp.ClientHandlers{
 		Permission: r.handlePermission,
 		Update:     r.handleUpdate,
@@ -134,7 +184,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		Args:      opts.Args,
 		RawArgs:   opts.RawArgs,
 		Dir:       opts.Dir,
-		Env:       opts.Env,
+		Env:       env,
 		AddDirs:   opts.AddDirs,
 		Agent:     opts.Agent,
 		GeminiDir: opts.GeminiDir,
@@ -145,7 +195,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 	})
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, errors.Join(err, r.closeScratch())
 	}
 	r.proc = proc
 	initCtx, initCancel := context.WithTimeout(ctx, opts.InitTimeout)
@@ -163,7 +213,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		defer cleanupCancel()
 		closeErr := proc.Close(cleanupCtx)
 		cancel()
-		return nil, errors.Join(err, closeErr)
+		return nil, errors.Join(err, closeErr, r.closeScratch())
 	}
 	if !info.AgentCapabilities.SystemPromptAppend() {
 		r.log(ctx, slog.LevelWarn, "agent: the system prompt append is not advertised; the prompt may be ignored", "agent", info.AgentInfo.Name, "version", info.AgentInfo.Version)
@@ -198,6 +248,9 @@ func (r *Runtime) onExit(err error) {
 		s.fail(err)
 	}
 	r.emit(Event{Type: EventError, Data: ErrorData{Message: err.Error()}})
+	if scratchErr := r.closeScratch(); scratchErr != nil {
+		r.log(r.ctx, slog.LevelWarn, "agent: scratch cleanup failed", "error", scratchErr)
+	}
 }
 
 func (r *Runtime) Info() acp.InitializeResult {
@@ -263,7 +316,7 @@ func (r *Runtime) Close(ctx context.Context) error {
 	case <-ctx.Done():
 		err = errors.Join(err, ctx.Err())
 	}
-	return err
+	return errors.Join(err, r.closeScratch())
 }
 
 func (r *Runtime) emit(ev Event) {

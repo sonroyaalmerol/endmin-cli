@@ -31,6 +31,19 @@ func (r *Runtime) readTextFile(_ context.Context, req acp.ReadTextFileParams) (a
 			return acp.ReadTextFileResult{Content: content}, nil
 		}
 	}
+	if path, ok, err := r.scratchTarget(session, req.Path); err != nil {
+		return acp.ReadTextFileResult{}, err
+	} else if ok {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return acp.ReadTextFileResult{}, err
+		}
+		content := string(data)
+		if req.Line != nil || req.Limit != nil {
+			content = sliceLines(content, req.Line, req.Limit)
+		}
+		return acp.ReadTextFileResult{Content: content}, nil
+	}
 	path, err := session.resolvePath(req.Path)
 	if err != nil {
 		return acp.ReadTextFileResult{}, err
@@ -97,6 +110,14 @@ func (r *Runtime) writeTextFile(ctx context.Context, req acp.WriteTextFileParams
 		if target, ok := virtualTarget(session, fsys, req.Path); ok {
 			return fmt.Errorf("%w: %s", ErrVirtualWrite, target)
 		}
+	}
+	if path, ok, err := r.scratchTarget(session, req.Path); err != nil {
+		return err
+	} else if ok {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(path, []byte(req.Content), 0o600)
 	}
 	path, err := session.resolvePath(req.Path)
 	if err != nil {
@@ -170,6 +191,64 @@ func virtualTarget(session *Session, fsys VirtualFS, raw string) (string, bool) 
 		return "", false
 	}
 	return absolute, true
+}
+
+func (r *Runtime) scratchTarget(session *Session, raw string) (string, bool, error) {
+	if r.scratch == nil || raw == "" {
+		return "", false, nil
+	}
+	target := raw
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(session.cwd, target)
+	}
+	absolute, err := filepath.Abs(target)
+	if err != nil {
+		return "", false, err
+	}
+	if session.withinWorkspace(absolute) {
+		return "", false, nil
+	}
+	mapped, ok := r.scratch.Map(absolute)
+	if !ok {
+		return "", false, nil
+	}
+	resolved, err := pathguard.ResolveExisting(mapped)
+	if err != nil {
+		return "", false, err
+	}
+	root, err := pathguard.ResolveExisting(r.scratch.Path())
+	if err != nil {
+		return "", false, err
+	}
+	if !pathguard.Within(root, resolved) {
+		return "", false, fmt.Errorf("%w: %s", ErrPathDenied, raw)
+	}
+	return resolved, true, nil
+}
+
+func (s *Session) withinWorkspace(path string) bool {
+	resolved, err := pathguard.ResolveExisting(path)
+	if err != nil {
+		return false
+	}
+	for i := -1; i < len(s.addDirs); i++ {
+		root := s.cwd
+		if i >= 0 {
+			root = s.addDirs[i]
+		}
+		rootAbsolute, err := filepath.Abs(root)
+		if err != nil {
+			continue
+		}
+		rootResolved, err := pathguard.ResolveExisting(rootAbsolute)
+		if err != nil {
+			continue
+		}
+		if pathguard.Within(rootResolved, resolved) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Session) resolvePath(path string) (string, error) {

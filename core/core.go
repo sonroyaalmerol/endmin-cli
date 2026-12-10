@@ -283,12 +283,17 @@ func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string, cfg
 	if c.opts.starter != nil {
 		starter = c.opts.starter
 	}
+	scratchDir := filepath.Join(c.opts.agentDir, "tmp")
+	if c.opts.withoutScratch {
+		scratchDir = ""
+	}
 	return agent.New(ctx, agent.Options{
 		Path:              cfg.Path,
 		Args:              cfg.Args,
 		RawArgs:           cfg.RawArgs,
 		Dir:               cwd,
 		Env:               cfg.Env,
+		ScratchDir:        scratchDir,
 		AddDirs:           addDirs,
 		Agent:             cfg.Agent,
 		GeminiDir:         cfg.GeminiDir,
