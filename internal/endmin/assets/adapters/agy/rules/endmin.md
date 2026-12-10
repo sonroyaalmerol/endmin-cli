@@ -44,6 +44,9 @@ error to retry.
   headings and the allowed outcomes; fix the markdown and call `workflow_handoff` again.
   The workflow advances by itself; the next stage's instructions arrive in the same
   result.
+- For file work, use the workspace tools `read_file`, `ls`, `glob_files`, `grep_search`,
+  `edit_file` and `write`, and use `get_symbols` for outlines. Keep `bash` for builds,
+  tests and git; the shell guard flags shell reads, searches and in-place edits.
 - A denied tool call names the rule it broke (Research reads source through
   `agy_worker`; Execute edits only inside the run directory). Change course instead of
   retrying.

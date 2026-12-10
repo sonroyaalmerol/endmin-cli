@@ -70,7 +70,13 @@ excludes file.
 
 `bash` runs a configurable shell guard. `shellGuard.mode` in `workflow-models.json` is
 `off`, `warn` (the default) or `strict`: `warn` prepends one notice per flagged segment and
-still runs the command, while `strict` refuses the command without starting it.
+still runs the command, while `strict` refuses the command without starting it. The guard
+follows nested `bash -c`/`sh -c`, `eval`, `xargs` and `timeout`/`nice`/`stdbuf` wrappers up
+to a bounded depth; aliases and shell functions are not inspected.
+
+A bare `read_file`, `edit_file`, `glob_files` or `grep_search` call whose arguments match the
+bridge schema is checked against the active stage, the workspace paths and the engine gate
+before it is allowed.
 
 ## Layout
 
