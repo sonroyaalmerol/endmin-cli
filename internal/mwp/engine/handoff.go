@@ -1,13 +1,17 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/router"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
 )
 
@@ -19,7 +23,9 @@ const (
 	EventOutputAccepted = "output_accepted"
 	EventVerdict        = "verdict"
 
-	VerdictReasonOutcome = "outcome route"
+	VerdictReasonOutcome     = "outcome route"
+	NotifyCannotJudgeFmt     = "MWP could not read the task for the classifier: %v"
+	VerdictReasonUnavailable = router.VerdictReasonUnavailable
 
 	SyntheticBlockedBody = "Stage ended without a valid handoff."
 )
@@ -225,16 +231,66 @@ func outcomeEnumJSON(enum []string) json.RawMessage {
 	return json.RawMessage("[" + strings.Join(quoted, ",") + "]")
 }
 
-func (e *Engine) gate(marker ports.Marker) error {
-	run := e.run(marker.ID)
-	if _, err := run.Advance(stageID(marker.Stage), pipeline.VerdictAccept); err != nil {
+func (e *Engine) judge(ctx context.Context, marker ports.Marker, saved workflow.State, o pipeline.Output) (pipeline.Verdict, string) {
+	if e.cfg.Classifier == nil || saved.Outcome == workflow.OutcomeBlocked {
+		return pipeline.VerdictAccept, VerdictReasonOutcome
+	}
+	task, err := e.taskText(marker.ID)
+	if err != nil {
+		e.host.UI().Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotJudgeFmt, err))
+		return pipeline.VerdictAccept, VerdictReasonUnavailable
+	}
+	verdict, reason, err := e.cfg.Classifier.Judge(ctx, task, o)
+	if err != nil {
+		return pipeline.VerdictAccept, VerdictReasonUnavailable
+	}
+	if _, err := pipeline.ParseVerdict(string(verdict)); err != nil {
+		return pipeline.VerdictAccept, VerdictReasonUnavailable
+	}
+	return verdict, reason
+}
+
+func (e *Engine) taskText(id string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(e.store.RunDir(id), "task.md"))
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+func (e *Engine) reviseStage(marker ports.Marker, reason string) error {
+	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
+		st.Outcome = ""
+		st.Attempt++
+		st.Revises++
+	}); err != nil {
 		return err
 	}
-	e.emit(EventVerdict, VerdictData{
-		Stage:   stageName(marker.Stage),
-		Verdict: string(pipeline.VerdictAccept),
-		Reason:  VerdictReasonOutcome,
-	})
+	if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(workflow.ReviseNoteFmt, workflow.Stages[marker.Stage].Label, reason)); err != nil {
+		return err
+	}
+	e.host.Session().SendUserMessage(e.reviseText(marker, reason), ports.SendOpts{})
+	return nil
+}
+
+func (e *Engine) reviseText(marker ports.Marker, reason string) string {
+	parts := []string{
+		fmt.Sprintf(workflow.ReviseHeadFmt, workflow.Stages[marker.Stage].Label, reason),
+		e.repairText(marker),
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func (e *Engine) haltWorkflow(marker ports.Marker, reason string) error {
+	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
+		st.Completed = true
+		st.Escalated = false
+	}); err != nil {
+		return err
+	}
+	ui := e.host.UI()
+	ui.SetStatus(workflow.StatusKey, workflow.StatusComplete(marker.ID))
+	ui.Notify(ports.LevelWarning, fmt.Sprintf(workflow.NotifyVerdictHaltFmt, reason))
 	return nil
 }
 

@@ -95,13 +95,40 @@ type Message struct {
 }
 
 type CompleteRequest struct {
-	Model          ModelRef  `json:"model"`
-	SystemPrompt   string    `json:"systemPrompt"`
-	Messages       []Message `json:"messages"`
-	MaxTokens      int       `json:"maxTokens,omitempty"`
-	Reasoning      string    `json:"reasoning,omitempty"`
-	CacheRetention string    `json:"cacheRetention,omitempty"`
-	SessionID      string    `json:"sessionId,omitempty"`
+	Model          ModelRef        `json:"model"`
+	SystemPrompt   string          `json:"systemPrompt"`
+	Messages       []Message       `json:"messages"`
+	MaxTokens      int             `json:"maxTokens,omitempty"`
+	Reasoning      string          `json:"reasoning,omitempty"`
+	CacheRetention string          `json:"cacheRetention,omitempty"`
+	SessionID      string          `json:"sessionId,omitempty"`
+	ResponseFormat *ResponseFormat `json:"responseFormat,omitempty"`
+	Tools          []ToolSpec      `json:"tools,omitempty"`
+	ToolChoice     *ToolChoice     `json:"toolChoice,omitempty"`
+}
+
+type ResponseFormat struct {
+	Type   string          `json:"type"`
+	Name   string          `json:"name,omitempty"`
+	Schema json.RawMessage `json:"schema,omitempty"`
+	Strict bool            `json:"strict,omitempty"`
+}
+
+type ToolSpec struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Parameters  json.RawMessage `json:"parameters,omitempty"`
+}
+
+type ToolChoice struct {
+	Type string `json:"type"`
+	Name string `json:"name,omitempty"`
+}
+
+type ToolCall struct {
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments,omitempty"`
 }
 
 type ContentBlock struct {
@@ -113,6 +140,7 @@ type CompleteResponse struct {
 	StopReason   string          `json:"stopReason"`
 	ErrorMessage string          `json:"errorMessage,omitempty"`
 	Content      []ContentBlock  `json:"content,omitempty"`
+	ToolCalls    []ToolCall      `json:"toolCalls,omitempty"`
 	Usage        json.RawMessage `json:"usage,omitempty"`
 }
 

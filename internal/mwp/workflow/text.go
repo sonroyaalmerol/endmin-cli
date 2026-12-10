@@ -46,12 +46,16 @@ const (
 	NotifyTurnInterrupted       = "Autonomous MWP stopped because the turn was interrupted. Use /mwp-continue to proceed."
 	NotifyHaltWithoutHandoffFmt = "MWP halted after a recovery pass without an accepted handoff: %s. Add guidance with /mwp-override <instruction>, then /mwp-continue."
 	NotifyAutoStartResearch     = "Opening a fresh MWP Research session."
+	NotifyVerdictHaltFmt        = "MWP halted on the classifier verdict: %s"
 	NotifyOverrideRecorded      = "Override recorded; it applies to this and every later stage."
 	NotifyNoStageInSession      = "No MWP stage in this session."
 	NotifyNoPrimaryModel        = "No primary model is selected. Choose a model with /model, then run /mwp-begin."
 	NotifyStageStillRunning     = "This stage is still running. Use /mwp-override to steer it, or start the new task after it finishes."
 	NotifyUsageMWP              = "Usage: /mwp <task> (up to 16 KiB)"
 	NotifyUsageOverride         = "Usage (inside an MWP stage): /mwp-override <instruction>"
+
+	ReviseHeadFmt = "The %s stage output needs revision: %s"
+	ReviseNoteFmt = "- (revise %s) %s\n"
 
 	CmdMWPDesc         = "Start a durable workflow in a fresh Research session"
 	CmdMWPBeginDesc    = "Start a pending stage with the inherited primary model"

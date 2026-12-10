@@ -25,6 +25,11 @@ type Config struct {
 	Endpoints       availability.Endpoints
 	Models          modelconfig.Config
 	Events          func(kind string, data any)
+	Classifier      Classifier
+}
+
+type Classifier interface {
+	Judge(ctx context.Context, task string, o pipeline.Output) (pipeline.Verdict, string, error)
 }
 
 type Update = worker.Update

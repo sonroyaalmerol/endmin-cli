@@ -7,6 +7,7 @@ import (
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/engine"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/router"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
 )
@@ -35,6 +36,7 @@ type (
 	ModelClassifier    = ports.ModelClassifier
 	ClassifyRequest    = ports.ClassifyRequest
 	ClassifyResult     = ports.ClassifyResult
+	Classifier         = engine.Classifier
 	Engine             = engine.Engine
 	Config             = engine.Config
 	Description        = engine.Description
@@ -88,6 +90,9 @@ const (
 	EventOutputAccepted = engine.EventOutputAccepted
 	EventVerdict        = engine.EventVerdict
 
+	VerdictReasonUnavailable = engine.VerdictReasonUnavailable
+	VerdictReasonOutcome     = engine.VerdictReasonOutcome
+
 	CmdMWP         = engine.CmdMWP
 	CmdMWPBegin    = engine.CmdMWPBegin
 	CmdMWPNext     = engine.CmdMWPNext
@@ -134,3 +139,7 @@ var (
 	ResearchListTools    = workflow.ResearchListTools
 	ResearchWebTools     = workflow.ResearchWebTools
 )
+
+func NewJudge(cfg ModelConfig, models Models, agentDir string) Classifier {
+	return router.NewJudge(cfg, models, agentDir)
+}

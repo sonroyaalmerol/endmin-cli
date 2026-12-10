@@ -13,6 +13,7 @@ import (
 
 	"github.com/sonroyaalmerol/snry-agy/internal/atomicfile"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
@@ -605,7 +606,32 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyPausedFmt, workflow.Stages[marker.Stage].Label))
 		return nil
 	}
-	if err := e.gate(marker); err != nil {
+	run := e.run(marker.ID)
+	output, err := run.Load(stageID(marker.Stage))
+	if err != nil {
+		return e.reopenStage(marker, err)
+	}
+	verdict, reason := e.judge(ctx, marker, saved, output)
+	e.emit(EventVerdict, VerdictData{
+		Stage:   stageName(marker.Stage),
+		Verdict: string(verdict),
+		Reason:  reason,
+	})
+	switch verdict {
+	case pipeline.VerdictHalt:
+		return e.haltWorkflow(marker, reason)
+	case pipeline.VerdictRevise:
+		if saved.Revises < pipeline.ReviseCap {
+			return e.reviseStage(marker, reason)
+		}
+	case pipeline.VerdictRecover:
+		recovered, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = workflow.OutcomeBlocked })
+		if err != nil {
+			return err
+		}
+		saved = recovered
+	}
+	if _, err := run.Advance(stageID(marker.Stage), pipeline.VerdictAccept); err != nil {
 		return e.reopenStage(marker, err)
 	}
 	path, _, err := e.store.ReadHandoff(marker.ID, marker.Stage)

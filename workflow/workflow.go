@@ -231,9 +231,10 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		return nil, err
 	}
 	host.engine = mwp.New(host, opts.Runner, opts.Doer, mwp.Config{
-		AgentDir:  opts.AgentDir,
-		Endpoints: opts.Endpoints,
-		Models:    opts.Models,
+		AgentDir:   opts.AgentDir,
+		Endpoints:  opts.Endpoints,
+		Models:     opts.Models,
+		Classifier: mwp.NewJudge(opts.Models, host, opts.AgentDir),
 		Events: func(kind string, data any) {
 			host.emit(EventType(kind), host.SessionID(), data)
 		},

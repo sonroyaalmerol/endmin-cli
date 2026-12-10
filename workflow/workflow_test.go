@@ -220,7 +220,7 @@ func TestHandoffEvents(t *testing.T) {
 		t.Fatalf("accepted event = %+v", events[1].data)
 	}
 	verdict, ok := events[2].data.(mwp.VerdictData)
-	if !ok || verdict.Stage != "research" || verdict.Verdict != "accept" || verdict.Reason != "outcome route" {
+	if !ok || verdict.Stage != "research" || verdict.Verdict != "accept" || verdict.Reason != mwp.VerdictReasonUnavailable {
 		t.Fatalf("verdict event = %+v", events[2].data)
 	}
 }
