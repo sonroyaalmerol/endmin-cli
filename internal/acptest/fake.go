@@ -65,6 +65,10 @@ func (f *Fake) Call(ctx context.Context, method string, params, result any) erro
 	return f.conn.Call(ctx, method, params, result)
 }
 
+func (f *Fake) Notify(method string, params any) error {
+	return f.conn.Notify(method, params)
+}
+
 func (f *Fake) SetScript(s Script) {
 	f.mu.Lock()
 	f.script = s

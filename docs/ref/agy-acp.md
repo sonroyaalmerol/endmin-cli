@@ -340,3 +340,17 @@ of scope for grounding and would not prove normal behaviour.
 - Handle unknown `sessionUpdate` kinds by preserving the raw JSON.
 - `end_turn` also covers provider failures (quota/429): a turn can "succeed" with an error
   message chunk, so error detection must look at content, not only the stop reason.
+
+## 8. Buffer ownership
+
+The inbound line read by `acp.Conn` is borrowed, not copied: `params`, `result` and the
+`sessionUpdate` `Raw` bytes handed to a `RequestHandler`, a `NotificationHandler`, a
+`ClientHandler.SessionUpdate`, or an agent event `SessionUpdateData.Update` are slices of
+that line's backing array. They stay valid indefinitely (a line is never reused) but they
+are read-only. Any caller that needs to keep or mutate the bytes must copy them first.
+
+`SessionUpdate.UnmarshalJSON` copies because decoders outside the connection (for example a
+caller unmarshalling its own JSON) may reuse their input buffers. `acp/borrow.go` probes at
+startup whether `encoding/json` still passes subslices of the input to `UnmarshalJSON`; if a
+future toolchain stops aliasing, the borrowed fields fall back to copying and the fast path
+is disabled rather than reading released memory.
