@@ -572,6 +572,45 @@ func TestTreeSitterTestDetection(t *testing.T) {
 	}
 }
 
+func TestIndexedExtensions(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	files := map[string]string{
+		"a.md":    "# Notes\n\n```\ndef foo():\n    return 1\n```\n",
+		"a.css":   "body { color: red; }\n",
+		"a.html":  "<html><body></body></html>\n",
+		"a.sql":   "create table t (id integer);\n",
+		"a.proto": "message Foo {\n  rpc Bar(Request) returns (Response);\n}\n",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	result, parsed := indexGeneric(context.Background(), dir, nil)
+	if parsed != 1 {
+		t.Fatalf("parsed = %d, want 1", parsed)
+	}
+	for _, name := range []string{"a.md", "a.css", "a.html", "a.sql"} {
+		if _, ok := result[name]; ok {
+			t.Fatalf("%s was indexed", name)
+		}
+	}
+	kinds := map[string]string{}
+	for _, decl := range result["a.proto"].decls {
+		kinds[decl.Name] = decl.Kind
+	}
+	if kinds["Foo"] != KindType || kinds["Bar"] != KindFunc {
+		t.Fatalf("proto decls = %+v", kinds)
+	}
+	if !graphInput("a.go") || !graphInput("go.mod") || !graphInput("a.templ") || !graphInput("a.proto") {
+		t.Fatal("graph input was rejected")
+	}
+	if graphInput("a.md") || graphInput("a.css") || graphInput("a.html") || graphInput("a.sql") {
+		t.Fatal("non-source input was accepted")
+	}
+}
+
 func TestTreeSitterQueries(t *testing.T) {
 	t.Parallel()
 	for _, lang := range tsLanguages {

@@ -137,7 +137,7 @@ func walkSignature(root string) string {
 			}
 			return nil
 		}
-		if !IsSourceFile(entry.Name()) {
+		if !graphInput(entry.Name()) {
 			return nil
 		}
 		info, infoErr := entry.Info()

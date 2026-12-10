@@ -22,6 +22,10 @@ var genericExtensions = map[string]bool{
 	".svelte": true, ".swift": true, ".templ": true, ".ts": true, ".tsx": true, ".vue": true,
 }
 
+var regexExtensions = map[string]bool{
+	".proto": true, ".svelte": true, ".swift": true, ".templ": true, ".vue": true,
+}
+
 var genericPatterns = []struct {
 	kind string
 	re   *regexp.Regexp
@@ -34,9 +38,11 @@ var genericPatterns = []struct {
 	{KindFunc, regexp.MustCompile(`^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)`)},
 	{KindType, regexp.MustCompile(`^(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait)\s+(\w+)`)},
 	{KindFunc, regexp.MustCompile(`^(?:export\s+)?(?:func|fun)\s+(\w+)`)},
-	{KindType, regexp.MustCompile(`^(?:export\s+)?(?:struct|interface|class)\s+(\w+)`)},
+	{KindType, regexp.MustCompile(`^(?:export\s+)?(?:struct|interface|class|protocol)\s+(\w+)`)},
 	{KindFunc, regexp.MustCompile(`^(?:function\s+)?(\w+)\s*\(\)\s*\{`)},
 	{KindFunc, regexp.MustCompile(`^templ\s+(\w+)`)},
+	{KindType, regexp.MustCompile(`^(?:message|service|enum)\s+(\w+)`)},
+	{KindFunc, regexp.MustCompile(`^rpc\s+(\w+)`)},
 }
 
 type genericFile struct {
@@ -56,6 +62,21 @@ func IsSourceFile(name string) bool {
 		return true
 	}
 	return false
+}
+
+func indexedFile(rel string) bool {
+	ext := filepath.Ext(rel)
+	if tsExtensions[ext] != nil {
+		return true
+	}
+	return regexExtensions[ext]
+}
+
+func graphInput(name string) bool {
+	if strings.HasSuffix(name, ".go") || name == "go.mod" {
+		return true
+	}
+	return indexedFile(name)
 }
 
 func indexGeneric(ctx context.Context, root string, prev map[string]genericFile) (map[string]genericFile, int) {
@@ -80,7 +101,7 @@ func indexGeneric(ctx context.Context, root string, prev map[string]genericFile)
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
-		if !genericExtensions[filepath.Ext(rel)] {
+		if !indexedFile(rel) {
 			return nil
 		}
 		if count >= maxGenericFiles {
