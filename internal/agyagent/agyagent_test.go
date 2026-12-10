@@ -1,0 +1,305 @@
+package agyagent_test
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/agyagent"
+)
+
+func testSpec() agyagent.Spec {
+	return agyagent.Spec{
+		Name:        agyagent.AgentName,
+		Description: "MWP harness driver.",
+		Server:      "mwp",
+		Tools:       []string{"mwp_read", "mwp_bash", "read"},
+		Body:        "Only the mcp_mwp_* tools are available.",
+	}
+}
+
+func TestRenderGolden(t *testing.T) {
+	got, err := agyagent.Render(testSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `---
+name: snry-mwp
+description: "MWP harness driver."
+mainAgent: true
+subagent: false
+tools: []
+skills: []
+inheritCustomizations: false
+mcpServers:
+  - name: mwp
+    tools:
+      mwp_bash: {eager: true}
+      mwp_read: {eager: true}
+      read: {eager: true}
+---
+# snry-mwp
+
+Only the mcp_mwp_* tools are available.
+`
+	if string(got) != want {
+		t.Fatalf("render =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestRenderRejectsInvalidSpecs(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*agyagent.Spec)
+	}{
+		{"empty name", func(s *agyagent.Spec) { s.Name = "" }},
+		{"name with space", func(s *agyagent.Spec) { s.Name = "snry mwp" }},
+		{"server with slash", func(s *agyagent.Spec) { s.Server = "mwp/tools" }},
+		{"empty tool", func(s *agyagent.Spec) { s.Tools = []string{""} }},
+		{"tool with colon", func(s *agyagent.Spec) { s.Tools = []string{"mwp:read"} }},
+		{"empty description", func(s *agyagent.Spec) { s.Description = "  " }},
+		{"multiline description", func(s *agyagent.Spec) { s.Description = "two\nlines" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec := testSpec()
+			tt.mutate(&spec)
+			if _, err := agyagent.Render(spec); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+}
+
+func TestRenderDeduplicatesTools(t *testing.T) {
+	spec := testSpec()
+	spec.Tools = []string{"read", "read", "bash"}
+	out, err := agyagent.Render(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(out), "read: {eager: true}") != 1 {
+		t.Fatalf("render =\n%s", out)
+	}
+}
+
+func TestInstallWritesAgentAndLinksAppData(t *testing.T) {
+	agentDir := t.TempDir()
+	home := t.TempDir()
+	target := filepath.Join(home, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := agyagent.Install(agentDir, home, testSpec(), "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAgent := filepath.Join(agentDir, "agy", "gemini", "config", "agents", "snry-mwp", "agent.md")
+	if profile.AgentFile != wantAgent {
+		t.Fatalf("agent file = %q, want %q", profile.AgentFile, wantAgent)
+	}
+	if profile.GeminiDir != filepath.Join(agentDir, "agy", "gemini") {
+		t.Fatalf("gemini dir = %q", profile.GeminiDir)
+	}
+	if profile.LogFile != filepath.Join(agentDir, "agy", "logs", "acp-run-1.log") {
+		t.Fatalf("log file = %q", profile.LogFile)
+	}
+	if len(profile.Warnings) != 0 {
+		t.Fatalf("warnings = %v", profile.Warnings)
+	}
+	rendered, err := agyagent.Render(testSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed, err := os.ReadFile(profile.AgentFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(installed) != string(rendered) {
+		t.Fatalf("installed =\n%s\nwant\n%s", installed, rendered)
+	}
+	info, err := os.Stat(profile.AgentFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("agent file mode = %v", info.Mode().Perm())
+	}
+	info, err = os.Stat(filepath.Dir(profile.AgentFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("agent dir mode = %v", info.Mode().Perm())
+	}
+	link := filepath.Join(profile.GeminiDir, "antigravity-cli")
+	current, err := os.Readlink(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current != target {
+		t.Fatalf("symlink = %q, want %q", current, target)
+	}
+}
+
+func TestInstallReplacesStaleSymlink(t *testing.T) {
+	agentDir := t.TempDir()
+	home := t.TempDir()
+	target := filepath.Join(home, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(agentDir, "agy", "gemini", "antigravity-cli")
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(home, "elsewhere"), link); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := agyagent.Install(agentDir, home, testSpec(), "run-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.Readlink(filepath.Join(profile.GeminiDir, "antigravity-cli"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current != target {
+		t.Fatalf("symlink = %q, want %q", current, target)
+	}
+}
+
+func TestInstallRejectsRealPath(t *testing.T) {
+	agentDir := t.TempDir()
+	home := t.TempDir()
+	link := filepath.Join(agentDir, "agy", "gemini", "antigravity-cli")
+	if err := os.MkdirAll(link, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agyagent.Install(agentDir, home, testSpec(), "run-3"); err == nil {
+		t.Fatal("expected an error")
+	}
+}
+
+func TestInstallAllowsDanglingSymlink(t *testing.T) {
+	agentDir := t.TempDir()
+	home := t.TempDir()
+	profile, err := agyagent.Install(agentDir, home, testSpec(), "run-4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(profile.Warnings) != 1 || !strings.Contains(profile.Warnings[0], "antigravity-cli") {
+		t.Fatalf("warnings = %v", profile.Warnings)
+	}
+}
+
+func TestInstallRejectsInvalidRunID(t *testing.T) {
+	if _, err := agyagent.Install(t.TempDir(), t.TempDir(), testSpec(), "../escape"); err == nil {
+		t.Fatal("expected an error")
+	}
+}
+
+func TestProfileArgs(t *testing.T) {
+	profile := agyagent.Profile{
+		Name:      agyagent.AgentName,
+		GeminiDir: "/tmp/agent/gemini",
+		LogFile:   "/tmp/agent/logs/acp-run.log",
+	}
+	got := strings.Join(profile.Args(), " ")
+	want := "--agent snry-mwp --gemini-dir /tmp/agent/gemini --log-file /tmp/agent/logs/acp-run.log"
+	if got != want {
+		t.Fatalf("args = %q, want %q", got, want)
+	}
+	if args := (agyagent.Profile{}).Args(); len(args) != 0 {
+		t.Fatalf("empty profile args = %v", args)
+	}
+}
+
+func TestFallbackSince(t *testing.T) {
+	const line = "some log\nAgent \"snry-mwp\" not found, falling back to default\nmore\n"
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "acp.log")
+	if err := os.WriteFile(logFile, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fell, next, err := agyagent.FallbackSince(logFile, agyagent.AgentName, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fell {
+		t.Fatal("fallback not detected")
+	}
+	if next != int64(len(line)) {
+		t.Fatalf("next = %d, want %d", next, len(line))
+	}
+	if err := os.WriteFile(logFile, []byte("Agent \"other\" not found, falling back to default\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fell, _, err = agyagent.FallbackSince(logFile, agyagent.AgentName, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fell {
+		t.Fatal("unexpected fallback")
+	}
+}
+
+func TestFallbackSinceHonoursOffset(t *testing.T) {
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "acp.log")
+	first := "Agent \"snry-mwp\" not found, falling back to default\n"
+	if err := os.WriteFile(logFile, []byte(first), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	offset := int64(len(first))
+	if _, next, err := agyagent.FallbackSince(logFile, agyagent.AgentName, 0); err != nil || next != offset {
+		t.Fatalf("next = %d, err = %v", next, err)
+	}
+	fell, next, err := agyagent.FallbackSince(logFile, agyagent.AgentName, offset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fell {
+		t.Fatal("offset did not skip the earlier match")
+	}
+	if next != offset {
+		t.Fatalf("next = %d, want %d", next, offset)
+	}
+	file, err := os.OpenFile(logFile, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fell, next, err = agyagent.FallbackSince(logFile, agyagent.AgentName, offset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fell {
+		t.Fatal("appended fallback not detected")
+	}
+	if next != 2*offset {
+		t.Fatalf("next = %d, want %d", next, 2*offset)
+	}
+}
+
+func TestFallbackSinceMissingFile(t *testing.T) {
+	logFile := filepath.Join(t.TempDir(), "missing.log")
+	fell, next, err := agyagent.FallbackSince(logFile, agyagent.AgentName, 7)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("error = %v", err)
+	}
+	if fell || next != 7 {
+		t.Fatalf("fell = %v, next = %d", fell, next)
+	}
+}
