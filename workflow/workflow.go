@@ -149,8 +149,6 @@ type Host struct {
 	perms *permSeen
 
 	passthrough map[string]llm.Tool
-	todoMu      sync.Mutex
-	todoItems   []todoItem
 
 	bridge *bridge
 	now    func() time.Time

@@ -135,9 +135,6 @@ func todoTool(h *Host) llm.Tool {
 				}
 				lines = append(lines, "["+marker+"] "+title)
 			}
-			h.todoMu.Lock()
-			h.todoItems = append([]todoItem(nil), input.Items...)
-			h.todoMu.Unlock()
 			h.SetWidget(TodoToolName, lines)
 			if len(lines) == 0 {
 				return "todo list cleared", nil
