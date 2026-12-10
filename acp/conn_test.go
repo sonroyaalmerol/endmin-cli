@@ -107,12 +107,14 @@ func TestMalformedLineSurvives(t *testing.T) {
 		pw.Write([]byte("this is not json\n"))
 		pw.Write([]byte(`{"jsonrpc":"2.0","method":"note","params":{"a":1}}` + "\n"))
 	}()
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
 	select {
 	case err := <-errs:
 		if err == nil {
 			t.Fatal("expected parse error")
 		}
-	case <-time.After(2 * time.Second):
+	case <-timer.C:
 		t.Fatal("no error reported")
 	}
 	select {
@@ -120,7 +122,7 @@ func TestMalformedLineSurvives(t *testing.T) {
 		if string(params) != `{"a":1}` {
 			t.Fatalf("params = %s", params)
 		}
-	case <-time.After(2 * time.Second):
+	case <-timer.C:
 		t.Fatal("notification not delivered after malformed line")
 	}
 }
@@ -137,12 +139,14 @@ func TestEOFClosesPendingCalls(t *testing.T) {
 	}()
 	time.Sleep(20 * time.Millisecond)
 	agent.Close()
+	closeTimer := time.NewTimer(2 * time.Second)
+	defer closeTimer.Stop()
 	select {
 	case err := <-errCh:
 		if !errors.Is(err, ErrClosed) {
 			t.Fatalf("error = %v, want ErrClosed", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-closeTimer.C:
 		t.Fatal("pending call not failed on EOF")
 	}
 }

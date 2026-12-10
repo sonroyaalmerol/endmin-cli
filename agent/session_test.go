@@ -174,11 +174,13 @@ func TestPromptStreamsEventsAndTracksText(t *testing.T) {
 		t.Fatalf("prompts = %+v", prompts)
 	}
 	var kinds []agent.EventType
+	eventsTimer := time.NewTimer(2 * time.Second)
+	defer eventsTimer.Stop()
 	for len(kinds) < 7 {
 		select {
 		case event := <-sub.Events():
 			kinds = append(kinds, event.Type)
-		case <-time.After(2 * time.Second):
+		case <-eventsTimer.C:
 			t.Fatalf("events = %v", kinds)
 		}
 	}

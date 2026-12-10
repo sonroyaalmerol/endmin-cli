@@ -192,9 +192,11 @@ func newHarnessWithStarter(t *testing.T, starter *acptest.Host) *harness {
 	h := &harness{t: t, core: c, in: inW, frames: frames, done: done, cancel: cancel}
 	t.Cleanup(func() {
 		_ = inW.Close()
+		stopTimer := time.NewTimer(15 * time.Second)
+		defer stopTimer.Stop()
 		select {
 		case <-done:
-		case <-time.After(15 * time.Second):
+		case <-stopTimer.C:
 			t.Error("rpc server did not stop")
 		}
 		cancel()

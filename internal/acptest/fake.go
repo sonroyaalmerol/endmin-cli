@@ -360,16 +360,20 @@ func (f *Fake) prompt(ctx context.Context, p acp.PromptParams) (acp.PromptResult
 		stop = acp.StopEndTurn
 	}
 	if script.IgnoreCancel {
+		ignoreTimer := time.NewTimer(nonNegative(script.Delay))
+		defer ignoreTimer.Stop()
 		select {
-		case <-time.After(nonNegative(script.Delay)):
+		case <-ignoreTimer.C:
 		case <-f.conn.Done():
 		}
 		return acp.PromptResult{StopReason: stop}, nil
 	}
+	scriptTimer := time.NewTimer(script.Delay)
+	defer scriptTimer.Stop()
 	select {
 	case <-cancel:
 		return acp.PromptResult{StopReason: acp.StopCancelled}, nil
-	case <-time.After(script.Delay):
+	case <-scriptTimer.C:
 		return acp.PromptResult{StopReason: stop}, nil
 	case <-f.conn.Done():
 		return acp.PromptResult{}, acp.ErrClosed

@@ -3,6 +3,11 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
+if git grep -n -e 'context\.TODO(' -e '<-time\.After(' -- '*.go' ':(exclude)**/testdata/**'; then
+	echo "forbidden pattern: context.TODO or <-time.After outside testdata" >&2
+	exit 1
+fi
+
 go vet ./...
 go test -count=1 -run 'TestRulesAreEnforced|TestCheckerCatchesFixture' ./internal/lint
 

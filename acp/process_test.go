@@ -109,9 +109,11 @@ func TestExecStarterDeliversOutputBeforeDone(t *testing.T) {
 	if err := command.Wait(); err != nil {
 		t.Fatal(err)
 	}
+	doneTimer := time.NewTimer(5 * time.Second)
+	defer doneTimer.Stop()
 	select {
 	case <-conn.Done():
-	case <-time.After(5 * time.Second):
+	case <-doneTimer.C:
 		t.Fatal("connection did not close after process exit")
 	}
 	mu.Lock()
