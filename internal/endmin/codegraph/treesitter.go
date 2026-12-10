@@ -69,8 +69,9 @@ type scope struct {
 }
 
 type tsRef struct {
-	name string
-	line int
+	name     string
+	receiver string
+	line     int
 }
 
 type tsResult struct {
@@ -122,7 +123,7 @@ var tsLanguages = []*language{
 		containers: map[string]bool{"class_specifier": true, "struct_specifier": true},
 		functions:  map[string]bool{"function_definition": true, "lambda_expression": true}},
 	{name: "ruby", family: "ruby", queryFile: "ruby", load: ruby.Language,
-		containers: map[string]bool{"class": true},
+		containers: map[string]bool{"class": true, "module": true},
 		functions:  map[string]bool{"method": true, "singleton_method": true, "block": true, "lambda": true}},
 	{name: "php", family: "php", queryFile: "php", load: php.Language,
 		containers: map[string]bool{"class_declaration": true, "interface_declaration": true, "trait_declaration": true},
@@ -261,7 +262,11 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 				if text == "" {
 					continue
 				}
-				refs = append(refs, tsRef{name: text, line: int(capture.Node.StartPoint().Row) + 1})
+				refs = append(refs, tsRef{
+					name:     text,
+					receiver: callReceiver(binding, capture.Node, src),
+					line:     int(capture.Node.StartPoint().Row) + 1,
+				})
 			}
 		}
 		if node == nil || kind == "" {
@@ -331,6 +336,73 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 		return decls[i].startCol < decls[j].startCol
 	})
 	return tsResult{decls: decls, refs: refs}, nil
+}
+
+var receiverFields = []string{"object", "value", "receiver", "scope", "path", "argument", "expression", "operand"}
+
+func callReceiver(binding *gotreesitter.Language, ref *gotreesitter.Node, src []byte) string {
+	parent := ref.Parent()
+	if parent == nil {
+		return ""
+	}
+	if receiver := receiverInNode(binding, parent, ref, src); receiver != "" {
+		return receiver
+	}
+	if !strings.HasSuffix(parent.Type(binding), "_suffix") {
+		return ""
+	}
+	grand := parent.Parent()
+	if grand == nil {
+		return ""
+	}
+	return receiverInNode(binding, grand, parent, src)
+}
+
+func receiverInNode(binding *gotreesitter.Language, node, ref *gotreesitter.Node, src []byte) string {
+	for _, field := range receiverFields {
+		child := node.ChildByFieldName(field, binding)
+		if child == nil || sameSpan(child, ref) {
+			continue
+		}
+		if text := normalizeReceiver(child.Text(src)); text != "" {
+			return text
+		}
+	}
+	candidate := ""
+	for i := 0; i < node.ChildCount(); i++ {
+		child := node.Child(i)
+		if child == nil {
+			continue
+		}
+		if sameSpan(child, ref) {
+			break
+		}
+		if text := normalizeReceiver(child.Text(src)); text != "" && hasIdentifierChar(text) {
+			candidate = text
+		}
+	}
+	return candidate
+}
+
+func sameSpan(left, right *gotreesitter.Node) bool {
+	return left.StartPoint() == right.StartPoint() && left.EndPoint() == right.EndPoint()
+}
+
+func normalizeReceiver(text string) string {
+	text = strings.TrimSpace(text)
+	text = strings.ReplaceAll(text, "::", ".")
+	text = strings.ReplaceAll(text, "->", ".")
+	text = strings.ReplaceAll(text, "\\", ".")
+	return text
+}
+
+func hasIdentifierChar(text string) bool {
+	for _, r := range text {
+		if r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			return true
+		}
+	}
+	return false
 }
 
 func classify(lang *language, binding *gotreesitter.Language, node *gotreesitter.Node, kind string, src []byte) (string, string) {

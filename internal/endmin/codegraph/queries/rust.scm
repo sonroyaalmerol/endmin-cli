@@ -6,3 +6,5 @@
 (type_item name: (type_identifier) @name) @definition.type
 (mod_item name: (identifier) @name) @definition.module
 (call_expression function: (identifier) @reference.call)
+(call_expression function: (field_expression field: (field_identifier) @reference.call))
+(call_expression function: (scoped_identifier name: (identifier) @reference.call))
