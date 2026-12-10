@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
@@ -32,6 +33,27 @@ type CommandSpec struct {
 }
 
 var defaultHandoffOutcomes = []string{"advance", "done", "blocked"}
+
+var handoffOutcomePhrases = map[string]string{
+	"advance": "continue to the next stage",
+	"done":    "the run is complete (Research for audit-only tasks, or Execute after review)",
+	"blocked": "the approach cannot work; record the evidence so a recovery pass can find another safe approach",
+}
+
+func handoffOutcomeDesc(enum []string) string {
+	parts := make([]string, 0, len(enum))
+	for _, outcome := range enum {
+		phrase, ok := handoffOutcomePhrases[outcome]
+		if !ok {
+			continue
+		}
+		parts = append(parts, outcome+": "+phrase+".")
+	}
+	if len(parts) == 0 {
+		return ParamHandoffOutcomeDesc
+	}
+	return strings.Join(parts, " ")
+}
 
 const (
 	ParamStartStageDesc     = "Entry stage; defaults to research."

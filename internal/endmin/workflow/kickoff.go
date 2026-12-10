@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 )
 
 func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
@@ -58,6 +60,9 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 		}
 	}
 	parts = append(parts, fmt.Sprintf(KickoffStoreFmt, s.Workspace()))
+	if stageSchema, ok := pipeline.Lookup(pipeline.StageID(Stages[stage].Name)); ok {
+		parts = append(parts, fmt.Sprintf(KickoffOutcomesFmt, strings.Join(stageSchema.OutcomeEnum(), ", ")))
+	}
 	parts = append(parts, KickoffTail)
 	for _, line := range extra {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {

@@ -33,9 +33,11 @@ error to retry.
 - When a result contains "Next stage instructions", follow them now, in this
   conversation: they are the kickoff of the stage that just opened.
 - End the stage with `workflow_handoff`: `markdown` is the handoff document the contract
-  asks for and `outcome` is `advance` when the stage is complete, `blocked` when the
-  approach cannot work (record the evidence so a recovery pass can find another one),
-  or `done` when the run is complete (an audit-only Research or a reviewed Execute).
+  asks for and `outcome` depends on the stage: Research allows `advance`, `done`
+  (audit-only), or `blocked`; Design and Plan allow `advance` or `blocked`; Execute
+  allows `done` or `blocked` only, never `advance`. Use `blocked` when the approach
+  cannot work (record the evidence so a recovery pass can find another one), or `done`
+  when the run is complete (an audit-only Research or a reviewed Execute).
   The handoff is validated against the stage's `## Output` section before it is
   saved: every listed `##` heading must be present with real content, and `outcome`
   must be one of the listed outcomes. A rejection names each problem, the required

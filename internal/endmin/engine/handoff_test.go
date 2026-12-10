@@ -257,6 +257,17 @@ func TestDescribeNarrowsHandoffOutcomes(t *testing.T) {
 	if got := handoffEnum(t, e.engine.Describe()); !equalStrings(got, []string{"advance", "blocked"}) {
 		t.Fatalf("design outcome enum = %v", got)
 	}
+	e.advanceTo(workflow.StageExecute)
+	outcome := handoffOutcome(t, e.engine.Describe())
+	if !equalStrings(outcome.Enum, []string{"done", "blocked"}) {
+		t.Fatalf("execute outcome enum = %v", outcome.Enum)
+	}
+	if strings.Contains(outcome.Description, "advance") {
+		t.Fatalf("execute outcome description = %q", outcome.Description)
+	}
+	if !strings.Contains(outcome.Description, "done") || !strings.Contains(outcome.Description, "blocked") {
+		t.Fatalf("execute outcome description = %q", outcome.Description)
+	}
 }
 
 func TestHandoffEmitsEvents(t *testing.T) {
@@ -291,17 +302,21 @@ func TestHandoffEmitsEvents(t *testing.T) {
 	}
 }
 
-func handoffEnum(t *testing.T, desc engine.Description) []string {
+func handoffOutcome(t *testing.T, desc engine.Description) schema {
 	t.Helper()
 	for _, spec := range desc.Tools {
 		if spec.Name != "workflow_handoff" {
 			continue
 		}
-		parsed := parseSchema(t, spec.Parameters)
-		return parsed.Properties["outcome"].Enum
+		return parseSchema(t, spec.Parameters).Properties["outcome"]
 	}
 	t.Fatal("workflow_handoff missing from the description")
-	return nil
+	return schema{}
+}
+
+func handoffEnum(t *testing.T, desc engine.Description) []string {
+	t.Helper()
+	return handoffOutcome(t, desc).Enum
 }
 
 func equalStrings(a, b []string) bool {

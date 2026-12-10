@@ -46,7 +46,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 		filepath.Join(agentDir, "workflows", "workflow", "stages", "03_plan", "CONTEXT.md") +
 		". Task: " + filepath.Join(kickRun, "task.md") +
 		"; previous handoff: " + filepath.Join(kickRun, "02_design", "output", "design.md") +
-		". " + fmt.Sprintf(KickoffStoreFmt, store.Workspace()) + " " + KickoffTail
+		". " + fmt.Sprintf(KickoffStoreFmt, store.Workspace()) + " " + fmt.Sprintf(KickoffOutcomesFmt, "advance, blocked") + " " + KickoffTail
 	if plain != wantPlain {
 		t.Fatalf("plain kickoff mismatch:\ngot:  %q\nwant: %q", plain, wantPlain)
 	}
@@ -90,7 +90,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 		"Recovery pass: earlier attempts were blocked. Read " + filepath.Join(kickRun, "recovery-1.md") + " and find a different safe approach that resolves those blockers; do not repeat a rejected approach. " +
 		"This continues an earlier run; its findings are in " + filepath.Join(kickRun, "prior.md") + ". " +
 		"Operator overrides take precedence over contract defaults: read " + filepath.Join(kickRun, "overrides.md") + ". " +
-		fmt.Sprintf(KickoffStoreFmt, store.Workspace()) + " " + KickoffTail
+		fmt.Sprintf(KickoffStoreFmt, store.Workspace()) + " " + fmt.Sprintf(KickoffOutcomesFmt, "advance, done, blocked") + " " + KickoffTail
 	if withPrior != wantFull {
 		t.Fatalf("full kickoff mismatch:\ngot:  %q\nwant: %q", withPrior, wantFull)
 	}

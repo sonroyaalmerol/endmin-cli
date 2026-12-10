@@ -243,7 +243,7 @@ func (e *Engine) finalizeMissingHandoff(ctx context.Context, marker ports.Marker
 }
 
 func handoffSchema(enum []string) json.RawMessage {
-	return schema(schemaWorkflowHandoff, outcomeEnumJSON(enum), ParamHandoffOutcomeDesc)
+	return schema(schemaWorkflowHandoff, outcomeEnumJSON(enum), handoffOutcomeDesc(enum))
 }
 
 func outcomeEnumJSON(enum []string) json.RawMessage {
