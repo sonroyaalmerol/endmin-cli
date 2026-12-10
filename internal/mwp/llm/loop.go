@@ -19,13 +19,15 @@ const (
 )
 
 var (
-	ErrNoClient     = errors.New("llm: the loop has no client")
-	ErrUnknownStage = errors.New("llm: unknown pipeline stage")
-	ErrUnknownTool  = errors.New("llm: the model called an unknown tool")
-	ErrNoSubmission = errors.New("llm: the model returned no submission")
-	ErrMaxTurns     = errors.New("llm: the model used every turn without a submission")
-	ErrPathEscape   = errors.New("llm: the path escapes the workspace")
-	ErrNoWorkspace  = errors.New("llm: the workspace directory does not exist")
+	ErrNoClient         = errors.New("llm: the loop has no client")
+	ErrUnknownStage     = errors.New("llm: unknown pipeline stage")
+	ErrUnknownTool      = errors.New("llm: the model called an unknown tool")
+	ErrNoSubmission     = errors.New("llm: the model returned no submission")
+	ErrMaxTurns         = errors.New("llm: the model used every turn without a submission")
+	ErrPathEscape       = errors.New("llm: the path escapes the workspace")
+	ErrNoWorkspace      = errors.New("llm: the workspace directory does not exist")
+	ErrUnknownBuiltin   = errors.New("llm: unknown built-in tool")
+	ErrToolNotPermitted = errors.New("tool not permitted in this stage")
 )
 
 type Tool struct {
@@ -35,6 +37,10 @@ type Tool struct {
 
 type Gate func(ctx context.Context, call ToolCall) error
 
+func AllowAll(context.Context, ToolCall) error {
+	return nil
+}
+
 type Loop struct {
 	Client       *Client
 	Model        ports.ModelRef
@@ -43,7 +49,9 @@ type Loop struct {
 	Prompt       string
 	Workspace    string
 	Tools        []Tool
+	Builtins     []string
 	Gate         Gate
+	OnTool       func(name, arguments string)
 	MaxTurns     int
 	MaxTokens    int
 	Deadline     time.Duration
@@ -75,7 +83,10 @@ func (l *Loop) Run(ctx context.Context) (pipeline.Output, error) {
 		ctx, cancel = context.WithTimeout(ctx, l.Deadline)
 		defer cancel()
 	}
-	tools := append(slices.Clone(l.Tools), builtinTools(workspace)...)
+	tools, err := l.assemble(workspace)
+	if err != nil {
+		return pipeline.Output{}, err
+	}
 	tools = append(tools, submitTool(schema))
 	index := make(map[string]Tool, len(tools))
 	specs := make([]ToolSpec, 0, len(tools))
@@ -126,6 +137,26 @@ func (l *Loop) Run(ctx context.Context) (pipeline.Output, error) {
 	return pipeline.Output{}, ErrMaxTurns
 }
 
+func (l *Loop) assemble(workspace workspace) ([]Tool, error) {
+	tools := slices.Clone(l.Tools)
+	if l.Builtins == nil {
+		return append(tools, builtinTools(workspace)...), nil
+	}
+	available := builtinTools(workspace)
+	index := make(map[string]Tool, len(available))
+	for _, tool := range available {
+		index[tool.Name] = tool
+	}
+	for _, name := range l.Builtins {
+		tool, ok := index[name]
+		if !ok {
+			return nil, fmt.Errorf("%w: %q", ErrUnknownBuiltin, name)
+		}
+		tools = append(tools, tool)
+	}
+	return tools, nil
+}
+
 func (l *Loop) call(ctx context.Context, messages []Message, specs []ToolSpec, choice *ToolChoice) (ChatResponse, error) {
 	if choice == nil {
 		choice = &ToolChoice{Type: "auto"}
@@ -148,7 +179,13 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema pipeli
 	if !ok {
 		return pipeline.Output{}, false, toolText(fmt.Errorf("%w: %s", ErrUnknownTool, call.Name)), nil
 	}
-	if gatedTool(call.Name) && l.Gate != nil {
+	if l.OnTool != nil {
+		l.OnTool(call.Name, call.Arguments)
+	}
+	if gatedTool(call.Name) {
+		if l.Gate == nil {
+			return pipeline.Output{}, false, toolText(ErrToolNotPermitted), nil
+		}
 		if err := l.Gate(ctx, call); err != nil {
 			return pipeline.Output{}, false, toolText(err), nil
 		}

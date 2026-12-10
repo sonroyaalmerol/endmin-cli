@@ -279,7 +279,7 @@ func TestLoopKillsTheProcessGroupOnTimeout(t *testing.T) {
 		}
 		return submitReply(discoverMarkdown(), "advance")
 	})
-	if _, err := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, nil).Run(context.Background()); err != nil {
+	if _, err := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, func(l *llm.Loop) { l.Gate = llm.AllowAll }).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	result := toolMessages(t, srv.request(1))
@@ -333,7 +333,7 @@ func TestLoopTruncatesToolOutput(t *testing.T) {
 		}
 		return submitReply(discoverMarkdown(), "advance")
 	})
-	if _, err := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, nil).Run(context.Background()); err != nil {
+	if _, err := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, func(l *llm.Loop) { l.Gate = llm.AllowAll }).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	results := toolMessages(t, srv.request(1))
@@ -366,4 +366,73 @@ func TestLoopMissingWorkspace(t *testing.T) {
 	if _, err := loop.Run(context.Background()); err == nil {
 		t.Fatal("Run accepted a missing workspace")
 	}
+}
+
+func TestLoopFailsClosedWithoutAGate(t *testing.T) {
+	workspace := t.TempDir()
+	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+		if index == 0 {
+			return toolReply("write", llm.WriteToolName, `{"path":"notes.txt","content":"x"}`)
+		}
+		return submitReply(executeMarkdown(), "done")
+	})
+	if _, err := testLoop(t, hts.URL, workspace, pipeline.StageExecute, nil).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "notes.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a gated tool ran without a gate: %v", err)
+	}
+	results := toolMessages(t, srv.request(1))
+	if len(results) != 1 || !strings.Contains(results[0], llm.ErrToolNotPermitted.Error()) {
+		t.Fatalf("tool results = %v", results)
+	}
+}
+
+func TestLoopBuiltinsAllowlist(t *testing.T) {
+	workspace := t.TempDir()
+	srv, hts := newScript(t, func(int, map[string]any) string {
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, func(l *llm.Loop) {
+		l.Builtins = []string{llm.ReadToolName, llm.GrepToolName}
+	})
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	names := toolNames(t, srv.request(0))
+	for _, want := range []string{llm.ReadToolName, llm.GrepToolName, llm.SubmitToolName} {
+		if !names[want] {
+			t.Fatalf("tool %q is missing from %v", want, names)
+		}
+	}
+	for _, unwanted := range []string{llm.WriteToolName, llm.EditToolName, llm.BashToolName, llm.ListToolName, llm.FindToolName} {
+		if names[unwanted] {
+			t.Fatalf("tool %q is present in %v", unwanted, names)
+		}
+	}
+}
+
+func TestLoopRejectsUnknownBuiltins(t *testing.T) {
+	_, hts := newScript(t, func(int, map[string]any) string {
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), pipeline.StageDiscover, func(l *llm.Loop) {
+		l.Builtins = []string{"nonsense"}
+	})
+	if _, err := loop.Run(context.Background()); !errors.Is(err, llm.ErrUnknownBuiltin) {
+		t.Fatalf("err = %v, want ErrUnknownBuiltin", err)
+	}
+}
+
+func toolNames(t *testing.T, request map[string]any) map[string]bool {
+	t.Helper()
+	out := map[string]bool{}
+	items, _ := request["tools"].([]any)
+	for _, item := range items {
+		tool, _ := item.(map[string]any)
+		function, _ := tool["function"].(map[string]any)
+		name, _ := function["name"].(string)
+		out[name] = true
+	}
+	return out
 }

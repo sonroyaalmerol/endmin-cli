@@ -31,7 +31,7 @@ func TestLoopRunsTheBuiltinTools(t *testing.T) {
 		}
 		return submitReply(discoverMarkdown(), "advance")
 	})
-	loop := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, nil)
+	loop := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, func(l *llm.Loop) { l.Gate = llm.AllowAll })
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestLoopRejectsAnAmbiguousEdit(t *testing.T) {
 		}
 		return submitReply(discoverMarkdown(), "advance")
 	})
-	loop := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, nil)
+	loop := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, func(l *llm.Loop) { l.Gate = llm.AllowAll })
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
