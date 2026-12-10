@@ -26,6 +26,8 @@ const (
 	baseBackoff       = 250 * time.Millisecond
 	maxBackoff        = 8 * time.Second
 	maxRetryAfter     = 10 * time.Second
+
+	CompletionTimeout = 10 * time.Minute
 )
 
 var (
@@ -220,7 +222,9 @@ func backoff(attempt int) time.Duration {
 }
 
 func (c *Client) attempt(ctx context.Context, doer Doer, endpoint, key string, body []byte) (ChatResponse, bool, time.Duration, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	attemptCtx, cancel := context.WithTimeout(ctx, CompletionTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return ChatResponse{}, false, 0, fmt.Errorf("llm: build the request: %w", err)
 	}
