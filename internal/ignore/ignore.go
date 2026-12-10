@@ -247,7 +247,7 @@ func matchGlob(pattern, rel string) bool {
 		part := patternParts[pi]
 		if part == "**" {
 			if pi == len(patternParts)-1 {
-				return true
+				return ri < len(relParts)
 			}
 			for i := ri; i <= len(relParts); i++ {
 				if walk(pi+1, i) {

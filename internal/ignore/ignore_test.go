@@ -72,9 +72,18 @@ func TestMatcherConformance(t *testing.T) {
 			name:  "trailing double star",
 			files: map[string]string{".gitignore": "abc/**\n"},
 			checks: []check{
-				{"abc", true, true},
+				{"abc", true, false},
 				{"abc/x", false, true},
 				{"x/abc", false, false},
+			},
+		},
+		{
+			name:  "trailing double star re-includes contents",
+			files: map[string]string{".gitignore": "abc/**\n!abc/keep\n"},
+			checks: []check{
+				{"abc", true, false},
+				{"abc/keep", false, false},
+				{"abc/other", false, true},
 			},
 		},
 		{
@@ -229,6 +238,10 @@ func TestMatch(t *testing.T) {
 		{"**/foo", "a/b/foo", true},
 		{"a/**/b", "a/x/y/b", true},
 		{"abc/**", "abc/x/y", true},
+		{"abc/**", "abc", false},
+		{"abc/**", "abc/x", true},
+		{"**/abc/**", "abc", false},
+		{"**/abc/**", "abc/x", true},
 		{"[!a].txt", "b.txt", true},
 		{"[!a].txt", "a.txt", false},
 		{"[", "x", false},
