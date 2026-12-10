@@ -58,6 +58,20 @@ The MCP server (`endmin-cli mcp`) and the hooks
 installer writes the value into `mcp_config.json` and `hooks.json`, so agy needs
 nothing in its own environment.
 
+## Workspace tools
+
+The bridge also exposes the workspace tools `read_file`, `ls`, `glob_files`, `grep_search`,
+`edit_file`, `write` and `bash` as `mcp_endmin_workflow_<tool>`. Use them instead of shell
+commands for file work: `read_file` replaces shell file reads, `glob_files` replaces
+recursive path listing, `grep_search` replaces shell text search, and `edit_file` replaces
+in-place text rewriting. `glob_files` and `grep_search` honour `.gitignore` and
+`.git/info/exclude` with case-sensitive matching, always skip `.git`, and read no global
+excludes file.
+
+`bash` runs a configurable shell guard. `shellGuard.mode` in `workflow-models.json` is
+`off`, `warn` (the default) or `strict`: `warn` prepends one notice per flagged segment and
+still runs the command, while `strict` refuses the command without starting it.
+
 ## Layout
 
 ```
