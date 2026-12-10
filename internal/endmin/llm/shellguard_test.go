@@ -62,6 +62,64 @@ func TestShellGuardTable(t *testing.T) {
 	}
 }
 
+func TestShellGuardInnerCommands(t *testing.T) {
+	cases := []struct {
+		command string
+		tool    string
+	}{
+		{"bash -c 'sed -i s/a/b/ f'", "edit_file"},
+		{`sh -lc "cat foo.go"`, "read_file"},
+		{`eval "rg foo"`, "grep_search"},
+		{"timeout 5 rg x", "grep_search"},
+		{"xargs sed -i s/a/b/", "edit_file"},
+		{"nice -n 2 sed -i s/a/b/ f", "edit_file"},
+		{"stdbuf -oL cat foo.go", "read_file"},
+		{"bash -c 'go test ./...'", ""},
+		{"eval echo hi", ""},
+		{"go test ./... | xargs grep foo", ""},
+	}
+	for _, tc := range cases {
+		for _, mode := range []string{llm.ShellGuardWarn, llm.ShellGuardStrict} {
+			notices, deny := llm.ShellGuardCheck(mode, tc.command)
+			want := tc.tool != "" && mode == llm.ShellGuardStrict
+			if deny != want {
+				t.Errorf("%s %q denied = %v, want %v", mode, tc.command, deny, want)
+			}
+			if tc.tool == "" {
+				if len(notices) != 0 {
+					t.Errorf("%s %q notices = %v, want none", mode, tc.command, notices)
+				}
+				continue
+			}
+			if len(notices) != 1 || !strings.Contains(notices[0], "use "+tc.tool+" instead") {
+				t.Errorf("%s %q notices = %v, want %s", mode, tc.command, notices, tc.tool)
+			}
+		}
+	}
+}
+
+func TestShellGuardNestingDepthBound(t *testing.T) {
+	if notices, deny := llm.ShellGuardCheck(llm.ShellGuardStrict, `bash -c "bash -c 'cat f'"`); len(notices) != 1 || !deny {
+		t.Fatalf("two levels = %v, %v", notices, deny)
+	}
+	nested := "rg x"
+	for range 3 {
+		nested = "timeout 5 " + nested
+	}
+	if notices, deny := llm.ShellGuardCheck(llm.ShellGuardStrict, nested); len(notices) != 1 || !deny {
+		t.Fatalf("three wrappers = %v, %v", notices, deny)
+	}
+	for range 9 {
+		nested = "timeout 5 " + nested
+	}
+	if notices, deny := llm.ShellGuardCheck(llm.ShellGuardStrict, nested); len(notices) != 0 || deny {
+		t.Fatalf("twelve wrappers = %v, %v", notices, deny)
+	}
+	if notices, deny := llm.ShellGuardCheck(llm.ShellGuardStrict, nested); len(notices) != 0 || deny {
+		t.Fatalf("twelve levels = %v, %v", notices, deny)
+	}
+}
+
 func TestShellGuardModes(t *testing.T) {
 	if notices, deny := llm.ShellGuardCheck(llm.ShellGuardOff, "cat f"); len(notices) != 0 || deny {
 		t.Fatalf("off = %v, %v", notices, deny)

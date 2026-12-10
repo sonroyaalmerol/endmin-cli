@@ -12,6 +12,7 @@ const (
 
 	maxShellGuardNotices = 3
 	maxShellGuardSegment = 80
+	maxShellGuardDepth   = 4
 )
 
 type shellSegment struct {
@@ -38,17 +39,24 @@ func ShellGuardCheck(mode, command string) ([]string, bool) {
 
 func shellGuardNotices(command string) []string {
 	notices := make([]string, 0, maxShellGuardNotices)
-	for _, segment := range splitShellSegments(command) {
-		tool, ok := shellGuardTool(segment)
-		if !ok {
+	collectShellGuardNotices(splitShellSegments(command), 0, &notices)
+	return notices
+}
+
+func collectShellGuardNotices(segments []shellSegment, depth int, notices *[]string) {
+	for _, segment := range segments {
+		if len(*notices) >= maxShellGuardNotices {
+			return
+		}
+		if tool, ok := shellGuardTool(segment); ok {
+			*notices = append(*notices, "[shell-guard] `"+clipShellSegment(segment.text)+"`: use "+tool+" instead")
 			continue
 		}
-		notices = append(notices, "[shell-guard] `"+clipShellSegment(segment.text)+"`: use "+tool+" instead")
-		if len(notices) >= maxShellGuardNotices {
-			break
+		if depth >= maxShellGuardDepth {
+			continue
 		}
+		collectShellGuardNotices(shellGuardInner(segment), depth+1, notices)
 	}
-	return notices
 }
 
 func clipShellSegment(text string) string {
@@ -295,6 +303,172 @@ func shellGuardTool(segment shellSegment) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func shellGuardInner(segment shellSegment) []shellSegment {
+	fields := shellFields(segment.text)
+	index := 0
+	for index < len(fields) {
+		token := fields[index]
+		if isShellAssignment(token) {
+			index++
+			continue
+		}
+		switch path.Base(token) {
+		case "sudo", "env", "command", "time", "nohup", "exec":
+			index++
+			continue
+		}
+		break
+	}
+	if index >= len(fields) {
+		return nil
+	}
+	argv0 := path.Base(fields[index])
+	args := fields[index+1:]
+	switch argv0 {
+	case "eval":
+		if len(args) == 0 {
+			return nil
+		}
+		return wrapShellSegments(strings.Join(args, " "), segment.piped)
+	case "bash", "sh", "zsh", "dash", "ksh":
+		flags := leadingShellFlags(args)
+		if !hasShellShortFlag(flags, 'c') && !hasShellFlag(flags, "--command") {
+			return nil
+		}
+		rest := args[len(flags):]
+		if len(rest) == 0 {
+			return nil
+		}
+		return wrapShellSegments(rest[0], segment.piped)
+	case "xargs":
+		rest := shellXargsCommand(args)
+		if len(rest) == 0 {
+			return nil
+		}
+		return wrapShellSegments(strings.Join(rest, " "), true)
+	case "timeout":
+		rest := shellTimeoutCommand(args)
+		if len(rest) == 0 {
+			return nil
+		}
+		return wrapShellSegments(strings.Join(rest, " "), segment.piped)
+	case "nice":
+		rest := shellNiceCommand(args)
+		if len(rest) == 0 {
+			return nil
+		}
+		return wrapShellSegments(strings.Join(rest, " "), segment.piped)
+	case "stdbuf":
+		rest := skipShellFlags(args)
+		if len(rest) == 0 {
+			return nil
+		}
+		return wrapShellSegments(strings.Join(rest, " "), segment.piped)
+	}
+	return nil
+}
+
+func wrapShellSegments(command string, piped bool) []shellSegment {
+	segments := splitShellSegments(command)
+	if !piped {
+		return segments
+	}
+	for index := range segments {
+		segments[index].piped = true
+	}
+	return segments
+}
+
+func skipShellFlags(args []string) []string {
+	index := 0
+	for index < len(args) {
+		arg := args[index]
+		if arg == "--" {
+			index++
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			break
+		}
+		index++
+	}
+	if index >= len(args) {
+		return nil
+	}
+	return args[index:]
+}
+
+func shellNiceCommand(args []string) []string {
+	index := 0
+	for index < len(args) {
+		arg := args[index]
+		if arg == "--" {
+			index++
+			break
+		}
+		if arg == "-n" {
+			index += 2
+			continue
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			break
+		}
+		index++
+	}
+	if index >= len(args) {
+		return nil
+	}
+	return args[index:]
+}
+
+func shellTimeoutCommand(args []string) []string {
+	index := 0
+	for index < len(args) {
+		arg := args[index]
+		if arg == "--" {
+			index++
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			break
+		}
+		switch arg {
+		case "-s", "--signal", "-k", "--kill-after":
+			index += 2
+		default:
+			index++
+		}
+	}
+	index++
+	if index >= len(args) {
+		return nil
+	}
+	return args[index:]
+}
+
+func shellXargsCommand(args []string) []string {
+	index := 0
+	for index < len(args) {
+		arg := args[index]
+		if arg == "--" {
+			index++
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			break
+		}
+		if len(arg) == 2 && strings.ContainsRune("nIPLsdaEe", rune(arg[1])) {
+			index += 2
+			continue
+		}
+		index++
+	}
+	if index >= len(args) {
+		return nil
+	}
+	return args[index:]
 }
 
 func shellFields(text string) []string {

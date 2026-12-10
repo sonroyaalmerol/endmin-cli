@@ -123,7 +123,7 @@ Built-in base URLs: `openai` → `https://api.openai.com/v1`, `zai` → `https:/
 
 A key is resolved in this order: the provider's `apiKeyEnv`, then `<PROVIDER>_API_KEY` (upper-cased, non-alphanumerics replaced with `_`), then `<agentDir>/keys/<provider>`, which must be a regular file with mode 0600.
 
-The `shellGuard` block controls the `bash` shell guard for in-process workers and the bridge. `mode` is `off`, `warn` (the default) or `strict`: `off` skips detection, `warn` prepends one `[shell-guard]` notice per flagged command segment to the output and still runs the command, and `strict` refuses the command without starting it. At most three notices are reported, and each names the typed tool to use instead (`read_file`, `write`, `grep_search`, `glob_files` or `edit_file`). Any other mode is a load error.
+The `shellGuard` block controls the `bash` shell guard for in-process workers and the bridge. `mode` is `off`, `warn` (the default) or `strict`: `off` skips detection, `warn` prepends one `[shell-guard]` notice per flagged command segment to the output and still runs the command, and `strict` refuses the command without starting it. At most three notices are reported, and each names the typed tool to use instead (`read_file`, `write`, `grep_search`, `glob_files` or `edit_file`). The guard follows nested `bash -c`/`sh -c`, `eval`, `xargs` and `timeout`/`nice`/`stdbuf` wrappers up to a bounded depth. Aliases and shell functions are not inspected, so a command hidden behind them passes the guard. Any other mode is a load error.
 
 Replacement state is kept in `<agentDir>/workflow-<role>-replacement.json`.
 
