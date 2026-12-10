@@ -212,6 +212,14 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema pipeli
 	if l.OnTool != nil {
 		l.OnTool(call.Name, call.Arguments)
 	}
+	if call.Name == BashToolName {
+		var parsed bashArgs
+		if err := DecodeArgs(json.RawMessage(call.Arguments), &parsed); err == nil && strings.TrimSpace(parsed.Command) != "" {
+			if notices, deny := ShellGuardCheck(l.ShellGuard, parsed.Command); deny {
+				return pipeline.Output{}, false, toolText(errors.New(strings.Join(notices, "\n"))), nil
+			}
+		}
+	}
 	if gatedTool(call.Name) {
 		if l.Gate == nil {
 			return pipeline.Output{}, false, toolText(ErrToolNotPermitted), nil

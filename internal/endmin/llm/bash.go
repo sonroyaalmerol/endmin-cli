@@ -34,7 +34,18 @@ func bashTool(w workspace) Tool {
 			if strings.TrimSpace(parsed.Command) == "" {
 				return "", errors.New("the command is empty")
 			}
-			return w.bash(ctx, parsed)
+			notices, deny := ShellGuardCheck(w.guard, parsed.Command)
+			if deny {
+				return "", errors.New(strings.Join(notices, "\n"))
+			}
+			output, err := w.bash(ctx, parsed)
+			if err != nil {
+				return "", err
+			}
+			if len(notices) > 0 {
+				return ClipToolText(strings.Join(notices, "\n") + "\n" + output), nil
+			}
+			return output, nil
 		},
 	}
 }
