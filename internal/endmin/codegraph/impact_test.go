@@ -3,6 +3,7 @@ package codegraph
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -59,6 +60,30 @@ func TestDiffImpactEmpty(t *testing.T) {
 	}
 	if result := graph.DiffImpact("+++ b/missing.go\n@@ -1,1 +1,1 @@\n"); len(result.Decls) != 0 {
 		t.Fatalf("missing file impact = %v", names(result.Decls))
+	}
+}
+
+func TestImpactNamespaces(t *testing.T) {
+	t.Parallel()
+	graph := polyglotGraph(t)
+	result := graph.Impact(nil, []string{"demo.app.Main.run"})
+	if !slices.Contains(names(result.Decls), "run") {
+		t.Fatalf("impact decls = %v", names(result.Decls))
+	}
+	if !slices.Contains(result.Namespaces, "demo.app") {
+		t.Fatalf("impact namespaces = %v", result.Namespaces)
+	}
+	if formatted := FormatImpact(result); !strings.Contains(formatted, "namespaces: demo.app") {
+		t.Fatalf("formatted impact = %q", formatted)
+	}
+
+	goGraph := buildFixture(t)
+	goResult := goGraph.Impact(nil, []string{"fixmod/a.Run"})
+	if len(goResult.Namespaces) != 0 {
+		t.Fatalf("go namespaces = %v", goResult.Namespaces)
+	}
+	if formatted := FormatImpact(goResult); strings.Contains(formatted, "namespaces:") {
+		t.Fatalf("go formatted impact = %q", formatted)
 	}
 }
 

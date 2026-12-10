@@ -8,9 +8,10 @@ import (
 )
 
 type ImpactResult struct {
-	Decls    []Decl
-	Packages []string
-	Tests    []Decl
+	Decls      []Decl
+	Packages   []string
+	Namespaces []string
+	Tests      []Decl
 }
 
 func (g *Graph) Symbols(query string, limit int) []Decl {
@@ -158,10 +159,14 @@ func (g *Graph) Impact(files, syms []string) ImpactResult {
 	sort.Ints(indices)
 	result := ImpactResult{}
 	pkgs := map[string]bool{}
+	namespaces := map[string]bool{}
 	for _, idx := range indices {
 		decl := g.Decls[idx]
 		result.Decls = append(result.Decls, decl)
 		pkgs[decl.Pkg] = true
+		if decl.PkgName != "" && !strings.HasSuffix(decl.File, ".go") {
+			namespaces[decl.PkgName] = true
+		}
 		if decl.Test {
 			result.Tests = append(result.Tests, decl)
 		}
@@ -170,6 +175,10 @@ func (g *Graph) Impact(files, syms []string) ImpactResult {
 		result.Packages = append(result.Packages, name)
 	}
 	sort.Strings(result.Packages)
+	for name := range namespaces {
+		result.Namespaces = append(result.Namespaces, name)
+	}
+	sort.Strings(result.Namespaces)
 	return result
 }
 
@@ -286,6 +295,9 @@ func FormatImpact(result ImpactResult) string {
 	lines := []string{fmt.Sprintf("affected decls=%d packages=%d tests=%d", len(result.Decls), len(result.Packages), len(result.Tests))}
 	if len(result.Packages) > 0 {
 		lines = append(lines, "packages: "+strings.Join(result.Packages, ", "))
+	}
+	if len(result.Namespaces) > 0 {
+		lines = append(lines, "namespaces: "+strings.Join(result.Namespaces, ", "))
 	}
 	for _, decl := range result.Tests {
 		lines = append(lines, "test "+FormatDecl(decl))
