@@ -40,9 +40,17 @@ type Run struct {
 	Dir     string
 	Schemas Schemas
 	Graph   Graph
+	Files   Files
 
 	mu        sync.Mutex
 	revisions map[StageID]int
+}
+
+func (r *Run) files() Files {
+	if r.Files != nil {
+		return r.Files
+	}
+	return OSFiles{}
 }
 
 func (r *Run) Accept(o Output) ([]Violation, string, error) {
@@ -57,15 +65,12 @@ func (r *Run) Accept(o Output) ([]Violation, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	if err := os.MkdirAll(dir, runDirPerm); err != nil {
-		return nil, "", err
-	}
 	path := filepath.Join(dir, schema.File)
-	if err := writeAtomic(path, []byte(strings.TrimSpace(o.Markdown)+"\n"), stageOutputFilePerm); err != nil {
+	if err := r.files().WriteFile(path, []byte(strings.TrimSpace(o.Markdown)+"\n"), stageOutputFilePerm); err != nil {
 		return nil, "", err
 	}
 	sidecar := filepath.Join(dir, schema.File+outcomeFileSuffix)
-	if err := writeAtomic(sidecar, []byte(string(o.Outcome)+"\n"), stageOutputFilePerm); err != nil {
+	if err := r.files().WriteFile(sidecar, []byte(string(o.Outcome)+"\n"), stageOutputFilePerm); err != nil {
 		return nil, "", err
 	}
 	return nil, path, nil
@@ -81,14 +86,14 @@ func (r *Run) Load(stage StageID) (Output, error) {
 		return Output{}, err
 	}
 	path := filepath.Join(dir, schema.File)
-	data, err := os.ReadFile(path)
+	data, err := r.files().ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return Output{}, fmt.Errorf("%w: %s", ErrMissingOutput, stage)
 		}
 		return Output{}, err
 	}
-	outcomeData, err := os.ReadFile(filepath.Join(dir, schema.File+outcomeFileSuffix))
+	outcomeData, err := r.files().ReadFile(filepath.Join(dir, schema.File+outcomeFileSuffix))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return Output{}, fmt.Errorf("%w: %s has no stored outcome", ErrInvalidOutput, stage)
