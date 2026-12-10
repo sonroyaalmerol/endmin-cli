@@ -35,6 +35,17 @@ func TestBridgeCallWorkspaceClassification(t *testing.T) {
 		{"bare edit_file mixed args", acp.ToolCallUpdate{Name: llm.EditFileToolName, RawInput: []byte(`{"path":"a.go","CodeEdit":"x"}`)}, "", false, true},
 		{"bare glob_files", acp.ToolCallUpdate{Name: llm.GlobFilesToolName, RawInput: []byte(`{"pattern":"*.go"}`)}, llm.GlobFilesToolName, true, false},
 		{"bare grep_search", acp.ToolCallUpdate{Name: llm.GrepSearchToolName, RawInput: []byte(`{"pattern":"x"}`)}, llm.GrepSearchToolName, true, false},
+		{"bare grep_search bridge args", acp.ToolCallUpdate{Name: llm.GrepSearchToolName, RawInput: []byte(`{"pattern":"x","path":"."}`)}, llm.GrepSearchToolName, true, false},
+		{"bare grep_search native args", acp.ToolCallUpdate{Name: llm.GrepSearchToolName, RawInput: []byte(`{"Query":"x","SearchPath":"."}`)}, "", false, false},
+		{"bare glob_files native args", acp.ToolCallUpdate{Name: llm.GlobFilesToolName, RawInput: []byte(`{"Pattern":"*.go","SearchDirectory":"."}`)}, "", false, false},
+		{"bare edit_file missing new", acp.ToolCallUpdate{Name: llm.EditFileToolName, RawInput: []byte(`{"path":"a.go","old":"a"}`)}, "", false, true},
+		{"bare bash", acp.ToolCallUpdate{Name: llm.BashToolName, RawInput: []byte(`{"command":"cat f"}`)}, "", false, false},
+		{"bare write", acp.ToolCallUpdate{Name: llm.WriteToolName, RawInput: []byte(`{"path":"a.go","content":"x"}`)}, "", false, false},
+		{"bare ls", acp.ToolCallUpdate{Name: llm.ListToolName, RawInput: []byte(`{"path":"."}`)}, "", false, false},
+		{"bare legacy read", acp.ToolCallUpdate{Name: llm.ReadToolName, RawInput: []byte(`{"path":"a.go"}`)}, "", false, false},
+		{"bare read_file invalid input", acp.ToolCallUpdate{Name: llm.ReadFileToolName, RawInput: []byte(`[1]`)}, "", false, true},
+		{"bare glob_files non-object", acp.ToolCallUpdate{Name: llm.GlobFilesToolName, RawInput: []byte(`"x"`)}, "", false, false},
+		{"bare edit_file null input", acp.ToolCallUpdate{Name: llm.EditFileToolName, RawInput: []byte(`null`)}, "", false, true},
 		{"server key", acp.ToolCallUpdate{RawInput: []byte(`{"server":"workflow","tool":"edit_file"}`)}, llm.EditFileToolName, true, false},
 	}
 	for _, tc := range cases {
@@ -56,9 +67,15 @@ func TestBareWorkspaceCallTitles(t *testing.T) {
 	if got, ok := bareWorkspaceCall(call); !ok || got != llm.EditFileToolName {
 		t.Fatalf("bareWorkspaceCall = (%q, %v), want %q", got, ok, llm.EditFileToolName)
 	}
-	plain := acp.ToolCallUpdate{Name: llm.GlobFilesToolName}
+	plain := acp.ToolCallUpdate{Name: llm.GlobFilesToolName, RawInput: []byte(`{"pattern":"*.go"}`)}
 	if got, ok := bareWorkspaceCall(plain); !ok || got != llm.GlobFilesToolName {
 		t.Fatalf("bareWorkspaceCall = (%q, %v), want %q", got, ok, llm.GlobFilesToolName)
+	}
+	for _, name := range []string{llm.BashToolName, llm.WriteToolName, llm.ListToolName, llm.ReadToolName, llm.GrepToolName, llm.FindToolName, llm.EditToolName} {
+		call := acp.ToolCallUpdate{Name: name, RawInput: []byte(`{"path":"a.go","command":"ls","content":"x"}`)}
+		if got, ok := bareWorkspaceCall(call); ok || got != "" {
+			t.Fatalf("bareWorkspaceCall(%q) = (%q, %v), want no bridge call", name, got, ok)
+		}
 	}
 	legacy := acp.ToolCallUpdate{Name: llm.ReadToolName}
 	if got, ok := bareWorkspaceCall(legacy); ok || got != "" {
@@ -92,6 +109,39 @@ func TestStagePolicyBareWorkspaceCalls(t *testing.T) {
 	glob := acp.ToolCallUpdate{ToolCallID: "call-glob", Name: llm.GlobFilesToolName, RawInput: []byte(`{"pattern":"*.go"}`)}
 	if decision := decide(glob); decision.Verdict != agent.VerdictAllow {
 		t.Fatalf("bare glob_files = %d (%s), want allow", decision.Verdict, decision.Reason)
+	}
+}
+
+func TestStagePolicyBareWorkspaceNamesAreNotBridge(t *testing.T) {
+	f := newFixture(t, nil)
+	host := f.host
+	host.setEntries(stageEntries(endmin.StageExecute))
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{llm.BashToolName, `{"command":"cat f"}`},
+		{llm.WriteToolName, `{"path":"main.go","content":"x"}`},
+		{llm.ListToolName, `{"path":"."}`},
+		{llm.ReadToolName, `{"path":"main.go"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			call := acp.ToolCallUpdate{ToolCallID: "call-" + tc.name, Name: tc.name, Kind: acp.ToolKindExecute, RawInput: []byte(tc.input)}
+			if _, bridge := bridgeCall(call); bridge {
+				t.Fatalf("bare %s was classified as a bridge call", tc.name)
+			}
+			decision, err := host.policy().Decide(context.Background(), agent.PermissionRequest{
+				SessionID: host.SessionID(),
+				Request:   acp.PermissionRequest{SessionID: host.SessionID(), ToolCall: call},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if decision.Verdict == agent.VerdictAllow && decision.Reason == tc.name {
+				t.Fatalf("bare %s short-circuited to an allow", tc.name)
+			}
+		})
 	}
 }
 

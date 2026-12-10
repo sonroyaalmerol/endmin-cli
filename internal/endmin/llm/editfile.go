@@ -18,6 +18,8 @@ const (
 
 var EditFileArgKeys = []string{"path", "old", "new", "replaceAll", "expectedCount"}
 
+var EditFileRequiredKeys = []string{"path", "old", "new"}
+
 type editFileArgs struct {
 	Path          string `json:"path"`
 	Old           string `json:"old"`

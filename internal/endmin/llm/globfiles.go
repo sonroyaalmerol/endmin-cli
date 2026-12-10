@@ -19,6 +19,10 @@ const (
 	defaultGlobFilesLimit = 200
 )
 
+var GlobFilesArgKeys = []string{"pattern", "path", "includeIgnored", "limit"}
+
+var GlobFilesRequiredKeys = []string{"pattern"}
+
 type globFilesArgs struct {
 	Pattern        string `json:"pattern"`
 	Path           string `json:"path,omitempty"`

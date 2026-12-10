@@ -20,6 +20,10 @@ const (
 	maxGrepSearchLine      = 300
 )
 
+var GrepSearchArgKeys = []string{"pattern", "literal", "path", "include", "exclude", "ignoreCase", "context", "limit", "includeIgnored"}
+
+var GrepSearchRequiredKeys = []string{"pattern"}
+
 type grepSearchArgs struct {
 	Pattern        string   `json:"pattern"`
 	Literal        bool     `json:"literal,omitempty"`

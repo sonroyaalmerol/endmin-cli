@@ -25,6 +25,8 @@ const (
 
 var ReadFileArgKeys = []string{"path", "offset", "limit"}
 
+var ReadFileRequiredKeys = []string{"path"}
+
 type readFileArgs struct {
 	Path   string `json:"path"`
 	Offset int    `json:"offset,omitempty"`

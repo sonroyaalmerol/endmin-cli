@@ -144,15 +144,12 @@ func bridgeCall(call acp.ToolCallUpdate) (string, bool) {
 func bareWorkspaceCall(call acp.ToolCallUpdate) (string, bool) {
 	input, err := decodeInput(call.RawInput)
 	if err != nil {
-		input = map[string]any{}
+		return "", false
 	}
 	for _, candidate := range []string{call.Name, call.Title} {
 		name := strings.TrimSpace(candidate)
-		if !slices.Contains(WorkspaceToolNames, name) {
+		if workspaceArgKeys(name) == nil {
 			continue
-		}
-		if !slices.Contains(agyNativeTools, name) {
-			return name, true
 		}
 		if workspaceInputMatches(name, input) {
 			return name, true
@@ -166,8 +163,10 @@ func workspaceInputMatches(name string, input map[string]any) bool {
 	if keys == nil {
 		return false
 	}
-	if _, ok := input["path"]; !ok {
-		return false
+	for _, key := range workspaceRequiredKeys(name) {
+		if _, ok := input[key]; !ok {
+			return false
+		}
 	}
 	for key := range input {
 		if !slices.Contains(keys, key) {
@@ -183,6 +182,24 @@ func workspaceArgKeys(name string) []string {
 		return llm.ReadFileArgKeys
 	case llm.EditFileToolName:
 		return llm.EditFileArgKeys
+	case llm.GlobFilesToolName:
+		return llm.GlobFilesArgKeys
+	case llm.GrepSearchToolName:
+		return llm.GrepSearchArgKeys
+	}
+	return nil
+}
+
+func workspaceRequiredKeys(name string) []string {
+	switch name {
+	case llm.ReadFileToolName:
+		return llm.ReadFileRequiredKeys
+	case llm.EditFileToolName:
+		return llm.EditFileRequiredKeys
+	case llm.GlobFilesToolName:
+		return llm.GlobFilesRequiredKeys
+	case llm.GrepSearchToolName:
+		return llm.GrepSearchRequiredKeys
 	}
 	return nil
 }
