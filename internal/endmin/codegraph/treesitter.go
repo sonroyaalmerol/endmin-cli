@@ -242,6 +242,7 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 	var decls []tsDecl
 	var refs []tsRef
 	var scopes []scope
+	var lines []string
 	seen := map[declKey]bool{}
 	cursor := query.Exec(tree.RootNode(), binding, src)
 	for {
@@ -309,7 +310,10 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 			endLine:   int(node.EndPoint().Row) + 1,
 		}
 		if declKind == KindFunc || declKind == KindMethod {
-			decl.marked = testMarked(lang.family, headerText(src, start, nameRow))
+			if lines == nil {
+				lines = strings.Split(string(src), "\n")
+			}
+			decl.marked = testMarked(lang.family, headerText(lines, start, nameRow))
 		}
 		decls = append(decls, decl)
 	}
@@ -518,8 +522,7 @@ func testMarked(family, header string) bool {
 	return pattern.MatchString(header)
 }
 
-func headerText(src []byte, startRow, nameRow int) string {
-	lines := strings.Split(string(src), "\n")
+func headerText(lines []string, startRow, nameRow int) string {
 	if startRow < 1 {
 		startRow = 1
 	}
