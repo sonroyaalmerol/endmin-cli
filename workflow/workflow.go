@@ -149,6 +149,10 @@ type Host struct {
 	wg     sync.WaitGroup
 	goMu   sync.Mutex
 	goDone bool
+
+	fallbackWait   time.Duration
+	unverifiedOnce sync.Once
+	fallbackOnce   sync.Once
 }
 
 var (

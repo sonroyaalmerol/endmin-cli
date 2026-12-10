@@ -9,6 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/snry-agy/internal/agyagent"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
 	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
 )
@@ -34,6 +35,10 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 	name, input := canonicalCall(call)
 	if _, bridge := bridgeCall(call); bridge {
 		return agent.Decision{Verdict: agent.VerdictAllow, Reason: name}
+	}
+	if p.host.opts.AgentProfile != nil {
+		p.host.failFallback(p.host.SessionID(), name)
+		return rejectDecision(fmt.Sprintf("%s: native tool %s", agyagent.ErrAgentFallback.Error(), name))
 	}
 	if p.host.toolKnown(name) {
 		if !p.host.toolActive(name) {

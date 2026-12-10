@@ -3,11 +3,16 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/snry-agy/internal/agyagent"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
 )
 
@@ -83,9 +88,25 @@ func (h *Host) NewSession(ctx context.Context, spec mwp.NewSessionSpec) (bool, e
 		Model:        h.sess.desiredModel(),
 		Effort:       h.sess.desiredEffort(),
 	}
+	profile := h.opts.AgentProfile
+	var logOffset int64
+	if profile != nil {
+		logOffset = h.logSize(profile.LogFile)
+	}
 	session, err := h.rt.NewSession(ctx, options)
 	if err != nil {
 		return false, err
+	}
+	if profile != nil {
+		if err := h.checkFallback(ctx, profile, logOffset); err != nil {
+			closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTimeout)
+			closeErr := session.Close(closeCtx)
+			cancel()
+			if closeErr != nil {
+				h.log.Warn("workflow: close session", "error", closeErr)
+			}
+			return false, err
+		}
 	}
 	previous := h.sess.swap(session)
 	h.refreshModel()
@@ -133,4 +154,70 @@ func (h *Host) cancelTurn() {
 	if err := h.cancelActive(); err != nil {
 		h.emitError(h.SessionID(), err.Error())
 	}
+}
+
+const (
+	defaultFallbackWait = 50 * time.Millisecond
+	fallbackPolls       = 10
+)
+
+func (h *Host) logSize(path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
+func (h *Host) checkFallback(ctx context.Context, profile *agyagent.Profile, offset int64) error {
+	fell, err := h.pollFallback(ctx, profile, offset)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			h.unverifiedOnce.Do(func() {
+				h.emit(EventAgentUnverified, h.SessionID(), AgentFallback{Agent: profile.Name, LogFile: profile.LogFile, Reason: "the agy log is missing; the custom agent is unverified"})
+			})
+			return nil
+		}
+		h.log.Debug("workflow: fallback check", "error", err)
+		return nil
+	}
+	if !fell {
+		return nil
+	}
+	h.emit(EventAgentFallback, h.SessionID(), AgentFallback{Agent: profile.Name, LogFile: profile.LogFile, Reason: "agy fell back to the default agent"})
+	h.emitError(h.SessionID(), agyagent.ErrAgentFallback.Error())
+	return agyagent.ErrAgentFallback
+}
+
+func (h *Host) pollFallback(ctx context.Context, profile *agyagent.Profile, offset int64) (bool, error) {
+	wait := h.fallbackWait
+	if wait <= 0 {
+		wait = defaultFallbackWait
+	}
+	var lastErr error
+	for attempt := 0; attempt < fallbackPolls; attempt++ {
+		fell, _, err := agyagent.FallbackSince(profile.LogFile, profile.Name, offset)
+		switch {
+		case err != nil:
+			lastErr = err
+		case fell:
+			return true, nil
+		default:
+			lastErr = nil
+		}
+		if attempt == fallbackPolls-1 {
+			break
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return false, ctx.Err()
+		}
+	}
+	return false, lastErr
 }

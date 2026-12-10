@@ -6,6 +6,7 @@ import (
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/snry-agy/internal/agyagent"
 )
 
 const maxGuardNotices = 3
@@ -50,6 +51,11 @@ func (h *Host) observe(event agent.Event) {
 	if _, bridge := bridgeCall(call); bridge {
 		return
 	}
+	if h.opts.AgentProfile != nil {
+		name, _ := canonicalCall(call)
+		h.failFallback(event.SessionID, name)
+		return
+	}
 	policy := &StagePolicy{host: h}
 	decision := policy.check(h.driverCtx, call, nil, nil)
 	if decision.Verdict != agent.VerdictReject {
@@ -63,6 +69,22 @@ func (h *Host) observe(event agent.Event) {
 	h.queue.setViolation()
 	h.blockNotice(event.SessionID, name, decision.Reason)
 	h.spawn(h.cancelTurn)
+}
+
+func (h *Host) failFallback(sessionID, tool string) {
+	profile := h.opts.AgentProfile
+	if profile == nil {
+		return
+	}
+	reason := "native tool " + tool
+	h.fallbackOnce.Do(func() {
+		h.emit(EventAgentFallback, sessionID, AgentFallback{Agent: profile.Name, LogFile: profile.LogFile, Reason: reason})
+		h.emitError(sessionID, fmt.Sprintf("%s: %s", agyagent.ErrAgentFallback.Error(), reason))
+		h.spawn(h.cancelTurn)
+		if h.driverCancel != nil {
+			h.driverCancel()
+		}
+	})
 }
 
 func (h *Host) blockNotice(sessionID, tool, reason string) {
