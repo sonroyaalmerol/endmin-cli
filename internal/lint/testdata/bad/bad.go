@@ -124,3 +124,31 @@ func localWaitGroupNeverWaited() {
 		println("x")
 	}()
 }
+
+func localWaitBeforeGo() {
+	var wg sync.WaitGroup
+	wg.Wait()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		println("x")
+	}()
+}
+
+func localDeferWait() {
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+	}()
+}
+
+func localWaitAfterGo() {
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+	}()
+	wg.Wait()
+}

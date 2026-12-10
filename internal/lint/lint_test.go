@@ -469,7 +469,7 @@ func (a *analyzer) tracked(g *ast.GoStmt, stack []ast.Node) bool {
 		return false
 	}
 	for _, obj := range a.localTrackers(fd, g.Pos()) {
-		if !a.waited(fd.Body, obj) {
+		if !a.waited(fd.Body, obj, g) {
 			return false
 		}
 	}
@@ -506,27 +506,30 @@ func (a *analyzer) localTrackers(fd *ast.FuncDecl, before token.Pos) []types.Obj
 	return out
 }
 
-func (a *analyzer) waited(root ast.Node, obj types.Object) bool {
+func (a *analyzer) waited(root ast.Node, obj types.Object, g *ast.GoStmt) bool {
 	found := false
 	ast.Inspect(root, func(n ast.Node) bool {
 		if n == nil || found {
 			return false
 		}
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Wait" {
-			return true
-		}
-		id, ok := sel.X.(*ast.Ident)
-		if ok && a.info.Uses[id] == obj {
-			found = true
+		switch s := n.(type) {
+		case *ast.DeferStmt:
+			found = a.waitsOn(s.Call, obj)
+		case *ast.CallExpr:
+			found = s.Pos() > g.End() && a.waitsOn(s, obj)
 		}
 		return !found
 	})
 	return found
+}
+
+func (a *analyzer) waitsOn(call *ast.CallExpr, obj types.Object) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Wait" {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && a.info.Uses[id] == obj
 }
 
 func (a *analyzer) localTo(obj types.Object, fd *ast.FuncDecl) bool {
@@ -806,7 +809,7 @@ func TestCheckerCatchesFixture(t *testing.T) {
 	for _, v := range newAnalyzer(fset, info).scanFile(file, "testdata/bad/bad.go") {
 		got[v.rule]++
 	}
-	want := map[string]int{"R1": 2, "R2": 2, "R3": 1, "R4": 3, "R5": 8, "R6": 2}
+	want := map[string]int{"R1": 2, "R2": 2, "R3": 1, "R4": 3, "R5": 8, "R6": 3}
 	for rule, count := range want {
 		if got[rule] != count {
 			t.Errorf("%s violations = %d, want %d", rule, got[rule], count)
