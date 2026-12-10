@@ -11,6 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
@@ -134,7 +135,56 @@ func bridgeCall(call acp.ToolCallUpdate) (string, bool) {
 			return tool, true
 		}
 	}
+	if tool, ok := bareWorkspaceCall(call); ok {
+		return tool, true
+	}
 	return "", false
+}
+
+func bareWorkspaceCall(call acp.ToolCallUpdate) (string, bool) {
+	input, err := decodeInput(call.RawInput)
+	if err != nil {
+		input = map[string]any{}
+	}
+	for _, candidate := range []string{call.Name, call.Title} {
+		name := strings.TrimSpace(candidate)
+		if !slices.Contains(WorkspaceToolNames, name) {
+			continue
+		}
+		if !slices.Contains(agyNativeTools, name) {
+			return name, true
+		}
+		if workspaceInputMatches(name, input) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func workspaceInputMatches(name string, input map[string]any) bool {
+	keys := workspaceArgKeys(name)
+	if keys == nil {
+		return false
+	}
+	if _, ok := input["path"]; !ok {
+		return false
+	}
+	for key := range input {
+		if !slices.Contains(keys, key) {
+			return false
+		}
+	}
+	return true
+}
+
+func workspaceArgKeys(name string) []string {
+	switch name {
+	case llm.ReadFileToolName:
+		return llm.ReadFileArgKeys
+	case llm.EditFileToolName:
+		return llm.EditFileArgKeys
+	}
+	return nil
 }
 
 func bridgeServerTool(value string) (string, bool) {
@@ -142,7 +192,7 @@ func bridgeServerTool(value string) (string, bool) {
 		return tool, true
 	}
 	name := strings.TrimSpace(value)
-	if slices.Contains(BridgeToolNames(), name) {
+	if slices.Contains(BridgeToolNames(), name) || slices.Contains(legacyWorkspaceNames, name) {
 		return name, true
 	}
 	return "", false
@@ -163,7 +213,7 @@ func bridgeToolName(value string) (string, bool) {
 			continue
 		}
 		trimmed := name[len(prefix):]
-		if slices.Contains(bridge, trimmed) {
+		if slices.Contains(bridge, trimmed) || slices.Contains(legacyWorkspaceNames, trimmed) {
 			return trimmed, true
 		}
 	}

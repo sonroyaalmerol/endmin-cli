@@ -120,7 +120,10 @@ func TestPassthroughNamesAreDisjoint(t *testing.T) {
 	reserved := append([]string(nil), agyNativeTools...)
 	reserved = append(reserved, agyResidualTools...)
 	for _, name := range BridgeToolNames() {
-		if slices.Contains(reserved, name) {
+		if !slices.Contains(reserved, name) {
+			continue
+		}
+		if workspaceArgKeys(name) == nil {
 			t.Fatalf("bridge tool %q collides with an agy native or residual tool", name)
 		}
 	}

@@ -17,17 +17,28 @@ import (
 
 const (
 	agentDescription = "Endmin harness agent restricted to the workflow bridge tools."
-	agentBody        = "The Endmin harness drives this session. Only the `mcp_workflow_*` tools exist. Workspace tools: read, ls, grep, find, edit, write and bash operate inside the workspace. Passthrough tools: web_search and fetch_content reach the web, ask_user asks the operator, and todo tracks the visible step list. The remaining tools drive the workflow. Map native names to the bridge: read_file to read, write_file to write, edit_file to edit, run_command to bash, search_web to web_search, ask_question to ask_user, and update_steps or manage_task to todo. Subagents, scheduling, messaging, workflows and image generation are unavailable, and native tools are unavailable."
+	agentBody        = "The Endmin harness drives this session. Only the `mcp_workflow_*` tools exist. Workspace tools: read_file, ls, glob_files, grep_search, edit_file, write and bash operate inside the workspace. Prefer read_file over cat, head and tail, glob_files over find and ls -R, grep_search over grep and rg, and edit_file over sed -i and python rewrites. Passthrough tools: web_search and fetch_content reach the web, ask_user asks the operator, and todo tracks the visible step list. The remaining tools drive the workflow. Map native names to the bridge: view_file to read_file, list_dir to ls, find_by_name to glob_files, grep_search to grep_search, replace_file_content to edit_file, write_file to write, run_command to bash, search_web to web_search, ask_question to ask_user, and update_steps or manage_task to todo. Subagents, scheduling, messaging, workflows and image generation are unavailable, and native tools are unavailable."
 )
 
 var WorkspaceToolNames = []string{
-	llm.ReadToolName,
+	llm.ReadFileToolName,
 	llm.ListToolName,
+	llm.GlobFilesToolName,
+	llm.GrepSearchToolName,
+	llm.EditFileToolName,
+	llm.WriteToolName,
+	llm.BashToolName,
+}
+
+var legacyWorkspaceNames = []string{
+	llm.ReadToolName,
 	llm.GrepToolName,
 	llm.FindToolName,
 	llm.EditToolName,
-	llm.WriteToolName,
-	llm.BashToolName,
+}
+
+func workspaceCallable(name string) bool {
+	return slices.Contains(WorkspaceToolNames, name) || slices.Contains(legacyWorkspaceNames, name)
 }
 
 func BridgeToolNames() []string {
@@ -138,11 +149,11 @@ func workspaceParams(input map[string]any, root string) map[string]any {
 
 func workspaceKind(name string) string {
 	switch name {
-	case llm.EditToolName, llm.WriteToolName:
+	case llm.EditToolName, llm.EditFileToolName, llm.WriteToolName:
 		return acp.ToolKindEdit
 	case llm.BashToolName:
 		return acp.ToolKindExecute
-	case llm.GrepToolName:
+	case llm.GrepToolName, llm.GrepSearchToolName:
 		return acp.ToolKindSearch
 	}
 	return acp.ToolKindRead
@@ -150,8 +161,10 @@ func workspaceKind(name string) string {
 
 func workspaceCanonical(name string) string {
 	switch name {
-	case llm.ListToolName, llm.GrepToolName, llm.FindToolName:
+	case llm.ListToolName, llm.GrepToolName, llm.FindToolName, llm.ReadFileToolName, llm.GlobFilesToolName, llm.GrepSearchToolName:
 		return llm.ReadToolName
+	case llm.EditFileToolName:
+		return llm.EditToolName
 	}
 	return name
 }

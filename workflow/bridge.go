@@ -169,7 +169,7 @@ func (b *bridgeHandler) Tools() []endmin.MCPTool {
 }
 
 func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (endmin.MCPResult, error) {
-	if slices.Contains(WorkspaceToolNames, name) {
+	if workspaceCallable(name) {
 		return b.callWorkspace(ctx, name, args)
 	}
 	if slices.Contains(PassthroughToolNames, name) {

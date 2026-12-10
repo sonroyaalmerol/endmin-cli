@@ -72,9 +72,14 @@ func TestBridgeToolNameRecognition(t *testing.T) {
 		ok   bool
 	}{
 		{"workspace prefix", "mcp_workflow_read", llm.ReadToolName, true},
+		{"legacy workspace prefix", "mcp_workflow_grep", llm.GrepToolName, true},
+		{"typed read prefix", "mcp_workflow_read_file", llm.ReadFileToolName, true},
+		{"typed edit prefix", "mcp__workflow__edit_file", llm.EditFileToolName, true},
+		{"typed grep prefix", "workflow_grep_search", llm.GrepSearchToolName, true},
 		{"workspace bash", "mcp_workflow_bash", llm.BashToolName, true},
 		{"native read", llm.ReadToolName, "", false},
 		{"native bash", llm.BashToolName, "", false},
+		{"native read_file", llm.ReadFileToolName, "", false},
 		{"engine tool", "workflow_read", "workflow_read", true},
 		{"engine prefix", "mcp_workflow_workflow_read", "workflow_read", true},
 		{"engine double prefix", "mcp__workflow__workflow_handoff", "workflow_handoff", true},
@@ -110,6 +115,15 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 	}
 	if text, isErr := call(llm.ReadToolName, map[string]any{"path": "main.go"}); isErr || text != "package main\n" {
 		t.Fatalf("read main.go = %q (error %v)", text, isErr)
+	}
+	if text, isErr := call(llm.ReadFileToolName, map[string]any{"path": "main.go"}); isErr || !strings.Contains(text, "package main") {
+		t.Fatalf("read_file main.go = %q (error %v)", text, isErr)
+	}
+	if text, isErr := call(llm.GrepSearchToolName, map[string]any{"pattern": "package", "path": "."}); isErr || !strings.Contains(text, "main.go:1:") {
+		t.Fatalf("grep_search main.go = %q (error %v)", text, isErr)
+	}
+	if text, isErr := call(llm.GlobFilesToolName, map[string]any{"pattern": "*.go"}); isErr || !strings.Contains(text, "main.go") {
+		t.Fatalf("glob_files main.go = %q (error %v)", text, isErr)
 	}
 	if text, isErr := call(llm.ReadToolName, map[string]any{"path": filepath.Join(extra, "add.txt")}); isErr || text != "add-dir\n" {
 		t.Fatalf("read in an add dir = %q (error %v)", text, isErr)
