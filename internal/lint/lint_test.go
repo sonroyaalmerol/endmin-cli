@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/importer"
 	"go/parser"
 	"go/token"
@@ -15,7 +16,6 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -299,7 +299,10 @@ func isDoneCall(x ast.Expr) bool {
 }
 
 func (a *analyzer) checkSend(s *ast.SendStmt, stack []ast.Node, report func(ast.Node, string)) {
-	if inCommClause(stack) || a.isBuffered(s.Chan) {
+	if inCommClause(stack) {
+		return
+	}
+	if a.isBuffered(s.Chan) && !inLoopBody(stack) {
 		return
 	}
 	report(s, "R5")
@@ -309,10 +312,20 @@ func (a *analyzer) checkReceive(u *ast.UnaryExpr, stack []ast.Node, report func(
 	if u.Op != token.ARROW || !a.isReceiveStatement(u, stack) {
 		return
 	}
-	if isDoneCall(u.X) || inCommClause(stack) || a.isBuffered(u.X) {
+	if isDoneCall(u.X) || inCommClause(stack) {
 		return
 	}
 	report(u, "R5")
+}
+
+func inLoopBody(stack []ast.Node) bool {
+	for i := len(stack) - 1; i >= 0; i-- {
+		switch stack[i].(type) {
+		case *ast.ForStmt, *ast.RangeStmt:
+			return true
+		}
+	}
+	return false
 }
 
 func (a *analyzer) isReceiveStatement(u *ast.UnaryExpr, stack []ast.Node) bool {
@@ -413,15 +426,15 @@ func (a *analyzer) isBufferedMake(expr ast.Expr) bool {
 	if _, ok := call.Args[0].(*ast.ChanType); !ok {
 		return false
 	}
-	lit, ok := call.Args[1].(*ast.BasicLit)
-	if !ok || lit.Kind != token.INT {
+	tv, ok := a.info.Types[call.Args[1]]
+	if !ok || tv.Value == nil {
 		return false
 	}
-	size, err := strconv.Atoi(lit.Value)
-	if err != nil {
+	size, ok := constant.Int64Val(constant.ToInt(tv.Value))
+	if !ok {
 		return false
 	}
-	return size > 0
+	return size >= 1
 }
 
 func (a *analyzer) tracked(g *ast.GoStmt, stack []ast.Node) bool {
@@ -696,7 +709,7 @@ func TestCheckerCatchesFixture(t *testing.T) {
 	for _, v := range newAnalyzer(fset, info).scanFile(file, "testdata/bad/bad.go") {
 		got[v.rule]++
 	}
-	want := map[string]int{"R1": 2, "R2": 2, "R3": 1, "R4": 3, "R5": 3, "R6": 1}
+	want := map[string]int{"R1": 2, "R2": 2, "R3": 1, "R4": 3, "R5": 6, "R6": 1}
 	for rule, count := range want {
 		if got[rule] != count {
 			t.Errorf("%s violations = %d, want %d", rule, got[rule], count)

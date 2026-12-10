@@ -73,11 +73,27 @@ func selected(ctx context.Context, ch chan int) {
 	}
 }
 
-func buffered() {
+func bufferedSend() {
 	ch := make(chan int, 1)
 	ch <- 1
+}
+
+func bufferedReceive() {
+	ch := make(chan int, 1)
 	value := <-ch
 	println(value)
+}
+
+func bufferedSendLoop() {
+	ch := make(chan int, 1)
+	for i := 0; i < 3; i++ {
+		ch <- i
+	}
+}
+
+func bufferedSendDynamic(n int) {
+	ch := make(chan int, n)
+	ch <- 1
 }
 
 func tracked(wg *sync.WaitGroup) {
