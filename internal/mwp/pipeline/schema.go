@@ -1,0 +1,198 @@
+package pipeline
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+)
+
+type Schema struct {
+	Name     string
+	File     string
+	MaxBytes int
+	Headings []string
+	Outcomes []Outcome
+}
+
+func (s Schema) Validate(o Output) []Violation {
+	markdown := o.Markdown
+	if strings.TrimSpace(markdown) == "" {
+		return []Violation{{Code: ViolationEmpty, Detail: "output is empty"}}
+	}
+	var violations []Violation
+	if !utf8.ValidString(markdown) {
+		violations = append(violations, Violation{
+			Code:   ViolationUTF8,
+			Detail: "output is not valid UTF-8",
+		})
+	}
+	if s.MaxBytes > 0 && len(markdown) > s.MaxBytes {
+		violations = append(violations, Violation{
+			Code:   ViolationOversize,
+			Detail: fmt.Sprintf("output is %d bytes; the limit is %d", len(markdown), s.MaxBytes),
+		})
+	}
+	sections := parseSections(markdown)
+	var bodies []string
+	for _, heading := range s.Headings {
+		body, ok := sections[normalizeHeading(heading)]
+		if !ok {
+			violations = append(violations, Violation{
+				Code:   ViolationMissingHeading,
+				Detail: fmt.Sprintf("missing heading %q", heading),
+			})
+			continue
+		}
+		if strings.TrimSpace(body) == "" {
+			violations = append(violations, Violation{
+				Code:   ViolationEmptySection,
+				Detail: fmt.Sprintf("section %q is empty", heading),
+			})
+			continue
+		}
+		bodies = append(bodies, body)
+	}
+	if !slices.Contains(s.Outcomes, o.Outcome) {
+		violations = append(violations, Violation{
+			Code:   ViolationOutcome,
+			Detail: fmt.Sprintf("outcome %q not allowed in %s (allowed: %s)", o.Outcome, s.Name, strings.Join(s.OutcomeEnum(), ", ")),
+		})
+	}
+	if len(s.Headings) > 0 && len(bodies) == len(s.Headings) && transcriptsOnly(bodies) {
+		violations = append(violations, Violation{
+			Code:   ViolationTranscript,
+			Detail: "output contains only tool transcripts",
+		})
+	}
+	return violations
+}
+
+func (s Schema) OutcomeEnum() []string {
+	enum := make([]string, len(s.Outcomes))
+	for i, outcome := range s.Outcomes {
+		enum[i] = string(outcome)
+	}
+	return enum
+}
+
+func normalizeHeading(heading string) string {
+	return strings.ToLower(strings.TrimSpace(heading))
+}
+
+func parseSections(markdown string) map[string]string {
+	sections := make(map[string]string)
+	lines := strings.Split(markdown, "\n")
+	var body []string
+	current := ""
+	inFence := false
+	flush := func() {
+		if current == "" {
+			body = nil
+			return
+		}
+		if _, exists := sections[current]; !exists {
+			sections[current] = strings.Join(body, "\n")
+		}
+		body = nil
+	}
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			inFence = !inFence
+			if current != "" {
+				body = append(body, line)
+			}
+			continue
+		}
+		if !inFence {
+			if heading, ok := headingText(trimmed); ok {
+				flush()
+				current = heading
+				continue
+			}
+		}
+		if current != "" {
+			body = append(body, line)
+		}
+	}
+	flush()
+	return sections
+}
+
+func headingText(line string) (string, bool) {
+	if !strings.HasPrefix(line, "##") {
+		return "", false
+	}
+	rest := line[2:]
+	if rest == "" || (rest[0] != ' ' && rest[0] != '\t') {
+		return "", false
+	}
+	text := strings.TrimSpace(rest)
+	if text == "" {
+		return "", false
+	}
+	return normalizeHeading(text), true
+}
+
+func transcriptsOnly(bodies []string) bool {
+	for _, body := range bodies {
+		if !isTranscript(body) {
+			return false
+		}
+	}
+	return true
+}
+
+func isTranscript(body string) bool {
+	var lines []string
+	for _, line := range strings.Split(body, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			lines = append(lines, trimmed)
+		}
+	}
+	if len(lines) == 0 {
+		return false
+	}
+	allJSON := true
+	for _, line := range lines {
+		if !isToolJSON(line) {
+			allJSON = false
+			break
+		}
+	}
+	if allJSON {
+		return true
+	}
+	return fencesOnly(lines)
+}
+
+func isToolJSON(line string) bool {
+	if !strings.HasPrefix(line, "{") {
+		return false
+	}
+	var object map[string]any
+	if err := json.Unmarshal([]byte(line), &object); err != nil {
+		return false
+	}
+	_, hasTool := object["tool"]
+	_, hasName := object["name"]
+	return hasTool || hasName
+}
+
+func fencesOnly(lines []string) bool {
+	seenFence := false
+	inFence := false
+	for _, line := range lines {
+		if strings.HasPrefix(line, "```") {
+			seenFence = true
+			inFence = !inFence
+			continue
+		}
+		if !inFence {
+			return false
+		}
+	}
+	return seenFence
+}

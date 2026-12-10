@@ -12,3 +12,8 @@ You orchestrate and review; the implementation worker writes the code. Pi blocks
 Do not commit unless the task or an override asks for it.
 
 Finish with `mwp_handoff` (at most 16 KiB): behavior changed, exact files, checks and results, your review findings and how each was resolved, deviations, and remaining risks. Outcome: `done` after an implemented, reviewed, verified change. `blocked` when the approach cannot be implemented safely or no implementation model is available: have the worker undo its partial edits, and record the evidence and what a different approach must solve. Pi starts a recovery pass automatically.
+
+## Output
+
+- Headings: Changes, Checks, Deviations, Remaining risks
+- Outcomes: done, blocked

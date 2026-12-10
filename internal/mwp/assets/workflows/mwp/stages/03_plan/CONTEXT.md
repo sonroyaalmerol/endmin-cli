@@ -5,3 +5,8 @@
 Turn the design into ordered, file-specific changes and focused verification commands. Record dependencies and non-goals. For each fact Execute must confirm, give a fallback path so Execute can adapt instead of stopping. No project edits.
 
 Save `plan.md` (at most 16 KiB) with the ordered work, paths, acceptance criteria, and checks. Reference files and symbols instead of pasting code; if it runs long, merge repetitive per-package steps into one step with a list of packages. Outcome: `advance`; `blocked` only when the design cannot be planned, with the reason.
+
+## Output
+
+- Headings: Steps, Verification, Risks
+- Outcomes: advance, blocked
