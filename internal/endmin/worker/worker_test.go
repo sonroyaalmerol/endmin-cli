@@ -324,6 +324,36 @@ func TestRunScoutLoopsInProcess(t *testing.T) {
 	}
 }
 
+func TestRunImplementerShellGuardMode(t *testing.T) {
+	e := newEnv(t)
+	repo := initRepo(t)
+	marker := filepath.Join(repo, "shell-guard-marker")
+	script := func(index int, _ map[string]any) string {
+		if index == 0 {
+			return endmintest.LLMToolCall("call_bash", "bash", `{"command":"python3 -c \"open('shell-guard-marker','w').write('x')\""}`)
+		}
+		return endmintest.LLMSubmit("## Changes\nNone.\n\n## Checks\nnone\n", "done")
+	}
+	strict := worker.Config{Models: modelconfig.Config{ShellGuard: &modelconfig.ShellGuard{Mode: modelconfig.GateStrict}}}
+	e.llmScript = script
+	result, err := worker.RunImplementer(context.Background(), e.runner, strict, e.client(), worker.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo})
+	must(t, err)
+	if !result.OK {
+		t.Fatalf("result = %+v", result)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the strict guard ran the denied command: %v", err)
+	}
+	e.resetLLM()
+	e.llmScript = script
+	if _, err := worker.RunImplementer(context.Background(), e.runner, worker.Config{}, e.client(), worker.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the default warn mode did not run the command: %v", err)
+	}
+}
+
 func TestRunImplementerLoopsInProcess(t *testing.T) {
 	e := newEnv(t)
 	repo := initRepo(t)

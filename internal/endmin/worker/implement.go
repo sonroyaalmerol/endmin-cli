@@ -70,7 +70,7 @@ func RunImplementer(ctx context.Context, runner Runner, cfg Config, client *llm.
 	if err != nil {
 		return ImplementResult{}, err
 	}
-	return runLLMImplementer(ctx, client, ref, in.Prompt, in.Cwd, in.Feed, in.Mount)
+	return runLLMImplementer(ctx, client, ref, in.Prompt, in.Cwd, in.Feed, in.Mount, cfg.Models.ShellGuardConfig().Mode)
 }
 
 func modelRef(key string) (ports.ModelRef, error) {
@@ -190,7 +190,7 @@ func runAntigravityImplementer(ctx context.Context, runner Runner, id, prompt, c
 	return out, nil
 }
 
-func runLLMImplementer(ctx context.Context, client *llm.Client, ref ports.ModelRef, prompt, cwd string, feed *Feed, mount *llm.Mount) (ImplementResult, error) {
+func runLLMImplementer(ctx context.Context, client *llm.Client, ref ports.ModelRef, prompt, cwd string, feed *Feed, mount *llm.Mount, guard string) (ImplementResult, error) {
 	if client == nil {
 		return ImplementResult{}, llm.ErrNoClient
 	}
@@ -205,6 +205,7 @@ func runLLMImplementer(ctx context.Context, client *llm.Client, ref ports.ModelR
 		Mount:        mount,
 		Builtins:     ImplementerBuiltins,
 		Gate:         llm.AllowAll,
+		ShellGuard:   guard,
 		MaxTurns:     llm.DefaultMaxTurns,
 		Deadline:     implementerTimeout,
 		OnTool: func(name, arguments string) {

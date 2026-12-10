@@ -53,7 +53,7 @@ type workspaceSet struct {
 	index map[string]llm.Tool
 }
 
-func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string) []workspaceSet {
+func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, guard string) []workspaceSet {
 	agentRoot := pathguard.ResolveLenient(agentDir)
 	roots := append([]string{cwd}, pathguard.NormalizeDirs(addDirs)...)
 	seen := make(map[string]bool, len(roots))
@@ -68,7 +68,7 @@ func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string) 
 			log.Debug("workflow: skipping a workspace root inside the agent directory", "root", root)
 			continue
 		}
-		tools, err := llm.WorkspaceTools(resolved)
+		tools, err := llm.WorkspaceTools(resolved, llm.WithShellGuard(guard))
 		if err != nil {
 			log.Warn("workflow: workspace tools", "root", root, "error", err)
 			continue

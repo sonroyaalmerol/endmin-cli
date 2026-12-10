@@ -15,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 )
 
 func TestBridgeToolSurface(t *testing.T) {
@@ -172,6 +173,42 @@ func TestWorkspaceBridgeStageGating(t *testing.T) {
 func callBridgeTool(t *testing.T, host *Host, tool string, args map[string]any) (acptest.BridgeResult, error) {
 	t.Helper()
 	return acptest.CallBridge(t.Context(), host.bridge.path, host.bridge.token, tool, args)
+}
+
+func TestBridgeShellGuardMode(t *testing.T) {
+	cases := []struct {
+		name   string
+		mode   string
+		isErr  bool
+		output string
+	}{
+		{"strict", modelconfig.GateStrict, true, ""},
+		{"warn", modelconfig.GateWarn, false, "package main"},
+		{"off", modelconfig.GateOff, false, "package main"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, func(opts *Options) {
+				opts.Models = modelconfig.Config{ShellGuard: &modelconfig.ShellGuard{Mode: tc.mode}}
+			})
+			if err := os.WriteFile(filepath.Join(f.host.Cwd(), "main.go"), []byte("package main\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			result, err := callBridgeTool(t, f.host, llm.BashToolName, map[string]any{"command": "cat main.go"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.IsError != tc.isErr {
+				t.Fatalf("bash error = %v, text = %q", result.IsError, result.Text)
+			}
+			if tc.isErr && !strings.Contains(result.Text, "[shell-guard]") {
+				t.Fatalf("bash error text = %q", result.Text)
+			}
+			if !tc.isErr && !strings.Contains(result.Text, tc.output) {
+				t.Fatalf("bash text = %q, want %q", result.Text, tc.output)
+			}
+		})
+	}
 }
 
 func TestWorkspaceBridgeRelativePathsResolveAgainstCwd(t *testing.T) {
