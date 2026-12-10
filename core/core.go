@@ -50,6 +50,7 @@ type Model struct {
 
 type State struct {
 	RunID    string         `json:"runId"`
+	Driver   string         `json:"driver,omitempty"`
 	Status   string         `json:"status"`
 	Workflow workflow.State `json:"workflow"`
 }
@@ -64,17 +65,19 @@ type Core struct {
 }
 
 type Run struct {
-	id      string
-	core    *Core
-	host    *workflow.Host
-	rt      *agent.Runtime
-	bus     *pubsub.Bus[Event]
-	sub     *Subscription
-	agent   *agent.Subscription
-	stop    context.CancelFunc
-	profile *agyagent.Profile
-	model   string
-	effort  string
+	id       string
+	core     *Core
+	host     *workflow.Host
+	rt       *agent.Runtime
+	bus      *pubsub.Bus[Event]
+	sub      *Subscription
+	agent    *agent.Subscription
+	stop     context.CancelFunc
+	profile  *agyagent.Profile
+	driver   string
+	provider string
+	model    string
+	effort   string
 
 	wg sync.WaitGroup
 
@@ -92,6 +95,9 @@ func New(opts ...Option) (*Core, error) {
 		if opt != nil {
 			opt(&cfg)
 		}
+	}
+	if cfg.driver == nil {
+		cfg.driver = AgyDriver(cfg.agyPath)
 	}
 	if cfg.logger == nil {
 		cfg.logger = slog.New(slog.DiscardHandler)
@@ -193,6 +199,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Effort:        run.effort,
 		BridgeCommand: c.opts.bridge,
 		AgentProfile:  run.profile,
+		ProviderName:  run.provider,
 		Logger:        c.opts.logger,
 		Events:        run.workflowEvent,
 		Policies:      c.policies(),
@@ -222,13 +229,6 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Ta
 	if err != nil {
 		return nil, err
 	}
-	profile, err := agyagent.Install(c.opts.agentDir, c.opts.home, workflow.AgentSpec(), id)
-	if err != nil {
-		return nil, err
-	}
-	for _, warning := range profile.Warnings {
-		c.opts.logger.Warn("core: agent profile", "warning", warning)
-	}
 	model := task.Model
 	if model == "" {
 		model = c.opts.model
@@ -237,18 +237,25 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Ta
 	if effort == "" {
 		effort = c.opts.effort
 	}
-	rt, err := c.newRuntime(ctx, cwd, addDirs, &profile)
+	driver := c.opts.driver
+	cfg, err := driver.Prepare(ctx, c.driverEnv(id, cwd, addDirs, model))
+	if err != nil {
+		return nil, err
+	}
+	rt, err := c.newRuntime(ctx, cwd, addDirs, cfg)
 	if err != nil {
 		return nil, err
 	}
 	run := &Run{
-		id:      id,
-		core:    c,
-		rt:      rt,
-		bus:     pubsub.New[Event](pubsub.DefaultBuffer),
-		profile: &profile,
-		model:   model,
-		effort:  effort,
+		id:       id,
+		core:     c,
+		rt:       rt,
+		bus:      pubsub.New[Event](pubsub.DefaultBuffer),
+		profile:  cfg.profile,
+		driver:   driver.Name(),
+		provider: cfg.ProviderName,
+		model:    model,
+		effort:   effort,
 	}
 	run.sub = run.bus.Subscribe()
 	run.agent = rt.Subscribe()
@@ -258,23 +265,41 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Ta
 	return run, nil
 }
 
-func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string, profile *agyagent.Profile) (*agent.Runtime, error) {
-	opts := agent.Options{
-		Path:              c.opts.agyPath,
+func (c *Core) driverEnv(runID, cwd string, addDirs []string, model string) DriverEnv {
+	return DriverEnv{
+		RunID:    runID,
+		AgentDir: c.opts.agentDir,
+		Home:     c.opts.home,
+		Cwd:      cwd,
+		AddDirs:  addDirs,
+		Model:    model,
+		Logger:   c.opts.logger,
+		Doer:     c.opts.doer,
+	}
+}
+
+func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string, cfg DriverConfig) (*agent.Runtime, error) {
+	starter := cfg.Starter
+	if c.opts.starter != nil {
+		starter = c.opts.starter
+	}
+	return agent.New(ctx, agent.Options{
+		Path:              cfg.Path,
+		Args:              cfg.Args,
+		RawArgs:           cfg.RawArgs,
 		Dir:               cwd,
+		Env:               cfg.Env,
 		AddDirs:           addDirs,
-		Starter:           c.opts.starter,
+		Agent:             cfg.Agent,
+		GeminiDir:         cfg.GeminiDir,
+		LogFile:           cfg.LogFile,
+		ExpectVersion:     cfg.ExpectVersion,
+		Starter:           starter,
 		FileSystem:        c.opts.fileSystem,
 		CancelGrace:       c.opts.cancelGrace,
 		PermissionTimeout: c.opts.permissionTimeout,
 		Logger:            c.opts.logger,
-	}
-	if profile != nil {
-		opts.Agent = profile.Name
-		opts.GeminiDir = profile.GeminiDir
-		opts.LogFile = profile.LogFile
-	}
-	return agent.New(ctx, opts)
+	})
 }
 
 func (c *Core) policies() []agent.PermissionPolicy {
@@ -316,6 +341,10 @@ func (c *Core) Runs() []*Run {
 	return out
 }
 
+func (c *Core) Driver() string {
+	return c.opts.driver.Name()
+}
+
 func (c *Core) Models(ctx context.Context) ([]Model, error) {
 	if ctx == nil {
 		return nil, ErrNilContext
@@ -346,7 +375,11 @@ func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
 	defer errs.Join(&err, func() error {
 		return os.RemoveAll(dir)
 	})
-	rt, err := c.newRuntime(ctx, dir, nil, nil)
+	probe, err := c.opts.driver.Prepare(ctx, c.driverEnv("", dir, nil, c.opts.model))
+	if err != nil {
+		return nil, err
+	}
+	rt, err := c.newRuntime(ctx, dir, nil, probe)
 	if err != nil {
 		return nil, err
 	}
@@ -487,7 +520,7 @@ func (r *Run) State() State {
 	case workflowState.Idle:
 		status = StatusIdle
 	}
-	return State{RunID: r.id, Status: status, Workflow: workflowState}
+	return State{RunID: r.id, Driver: r.driver, Status: status, Workflow: workflowState}
 }
 
 func (r *Run) Close(ctx context.Context) error {

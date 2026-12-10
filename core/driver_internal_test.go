@@ -1,0 +1,147 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/workflow"
+)
+
+func TestACPDriverRunsRawArgvWithoutAgyProfile(t *testing.T) {
+	starter := acptest.NewHost()
+	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	recorder := &argvRecorder{}
+	agentDir := t.TempDir()
+	c, err := New(
+		WithAgentDir(agentDir),
+		WithStarter(recorder.starter(starter.Starter())),
+		withHome(t.TempDir()),
+		WithLogger(slog.New(slog.DiscardHandler)),
+		WithCancelGrace(500*time.Millisecond),
+		WithDriver(ACPDriver("/usr/local/bin/other-agent", "--stdio", "--profile", "fast")),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := c.Close(closeCtx); err != nil {
+			t.Error(err)
+		}
+	})
+	if got := c.Driver(); got != "acp" {
+		t.Fatalf("Driver() = %q, want acp", got)
+	}
+	run, err := c.StartRun(context.Background(), Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := recorder.first(t)
+	if want := []string{"--stdio", "--profile", "fast"}; !slices.Equal(args, want) {
+		t.Fatalf("argv = %v, want %v", args, want)
+	}
+	if _, err := os.Stat(filepath.Join(agentDir, "agy", "gemini")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the acp driver must not install an agy profile, stat err = %v", err)
+	}
+	if run.profile != nil {
+		t.Fatalf("the acp driver must not carry a profile, got %+v", run.profile)
+	}
+	if got := run.State().Driver; got != "acp" {
+		t.Fatalf("state driver = %q, want acp", got)
+	}
+	if got := run.provider; got != "ACP" {
+		t.Fatalf("provider name = %q, want ACP", got)
+	}
+}
+
+func TestACPDriverRequiresACommand(t *testing.T) {
+	for _, path := range []string{"", "   "} {
+		if _, err := ACPDriver(path).Prepare(context.Background(), DriverEnv{}); !errors.Is(err, ErrDriverCommand) {
+			t.Fatalf("ACPDriver(%q) err = %v, want ErrDriverCommand", path, err)
+		}
+	}
+	cfg, err := ACPDriver("/usr/local/bin/other-agent").Prepare(context.Background(), DriverEnv{RunID: "abc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.RawArgs || cfg.Path != "/usr/local/bin/other-agent" || cfg.profile != nil || len(cfg.Args) != 0 {
+		t.Fatalf("config = %+v", cfg)
+	}
+}
+
+func TestAgyDriverPreparesTheDefaultProvider(t *testing.T) {
+	cfg, err := AgyDriver("").Prepare(context.Background(), DriverEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Path != "" || cfg.RawArgs || cfg.profile != nil {
+		t.Fatalf("probe config = %+v", cfg)
+	}
+	if cfg.ExpectVersion != agent.VerifiedAgyVersion || cfg.ProviderName != workflow.ProviderName {
+		t.Fatalf("probe config = %+v", cfg)
+	}
+	if got := AgyDriver("").Name(); got != "agy" {
+		t.Fatalf("Name() = %q, want agy", got)
+	}
+}
+
+func TestDefaultDriverIsAgy(t *testing.T) {
+	c, err := New(WithAgentDir(t.TempDir()), WithAgyPath("/usr/local/bin/agy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := c.Close(closeCtx); err != nil {
+			t.Error(err)
+		}
+	})
+	if got := c.Driver(); got != "agy" {
+		t.Fatalf("Driver() = %q, want agy", got)
+	}
+	if got := c.opts.driver.(agyDriver).path; got != "/usr/local/bin/agy" {
+		t.Fatalf("driver path = %q, want the WithAgyPath value", got)
+	}
+}
+
+func TestAPIDriverRequiresAPrimaryModel(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := APIDriver(APIOptions{}).Prepare(context.Background(), DriverEnv{AgentDir: dir})
+	if !errors.Is(err, ErrNoPrimaryModel) {
+		t.Fatalf("err = %v, want ErrNoPrimaryModel", err)
+	}
+	if cfg.Path != "" {
+		t.Fatalf("config = %+v", cfg)
+	}
+	if got := APIDriver(APIOptions{}).Name(); got != "api" {
+		t.Fatalf("Name() = %q, want api", got)
+	}
+}
+
+func TestAPIDriverPrefersTheEnvironmentModel(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "workflow-models.json")
+	if err := os.WriteFile(path, []byte(`{"primary":["openai/gpt-5"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := APIDriver(APIOptions{MaxTurns: 3}).Prepare(context.Background(), DriverEnv{AgentDir: dir, Model: "zai/glm-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Path != "endmin-api" || cfg.ProviderName != "API" || cfg.ExpectVersion != "" || cfg.profile != nil {
+		t.Fatalf("config = %+v", cfg)
+	}
+	if cfg.Starter == nil {
+		t.Fatal("the api driver must provide a starter")
+	}
+}

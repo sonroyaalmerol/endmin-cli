@@ -91,6 +91,7 @@ type Options struct {
 	UITimeout       time.Duration
 	BypassToolGuard bool
 	AgentProfile    *agyagent.Profile
+	ProviderName    string
 	Logger          *slog.Logger
 	Events          EventSink
 	Policies        []agent.PermissionPolicy
@@ -173,6 +174,9 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	opts.AgentDir = strings.TrimSpace(opts.AgentDir)
 	if opts.AgentDir == "" {
 		return nil, ErrNoAgentDir
+	}
+	if opts.ProviderName == "" {
+		opts.ProviderName = ProviderName
 	}
 	if ctx == nil {
 		return nil, ErrNilContext

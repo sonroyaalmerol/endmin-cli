@@ -156,7 +156,7 @@ func (h *Host) Available(context.Context) ([]endmin.Model, error) {
 			Provider:     endmin.DriverProvider,
 			ID:           model.ModelID,
 			Name:         model.Name,
-			ProviderName: ProviderName,
+			ProviderName: h.opts.ProviderName,
 		})
 	}
 	return out, nil

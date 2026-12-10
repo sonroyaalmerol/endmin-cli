@@ -96,13 +96,14 @@ type Message struct {
 }
 
 type ChatRequest struct {
-	Provider       string
-	Model          string
-	Messages       []Message
-	Tools          []ToolSpec
-	ToolChoice     *ToolChoice
-	ResponseFormat *ResponseFormat
-	MaxTokens      int
+	Provider        string
+	Model           string
+	Messages        []Message
+	Tools           []ToolSpec
+	ToolChoice      *ToolChoice
+	ResponseFormat  *ResponseFormat
+	MaxTokens       int
+	ReasoningEffort string
 }
 
 type ChatResponse struct {
@@ -331,12 +332,13 @@ type wireJSONSchema struct {
 }
 
 type wireRequest struct {
-	Model          string              `json:"model"`
-	Messages       []wireMessage       `json:"messages"`
-	Tools          []wireTool          `json:"tools,omitempty"`
-	ToolChoice     any                 `json:"tool_choice,omitempty"`
-	ResponseFormat *wireResponseFormat `json:"response_format,omitempty"`
-	MaxTokens      int                 `json:"max_tokens,omitempty"`
+	Model           string              `json:"model"`
+	Messages        []wireMessage       `json:"messages"`
+	Tools           []wireTool          `json:"tools,omitempty"`
+	ToolChoice      any                 `json:"tool_choice,omitempty"`
+	ResponseFormat  *wireResponseFormat `json:"response_format,omitempty"`
+	MaxTokens       int                 `json:"max_tokens,omitempty"`
+	ReasoningEffort string              `json:"reasoning_effort,omitempty"`
 }
 
 type wireResponse struct {
@@ -352,7 +354,7 @@ type wireResponse struct {
 }
 
 func wireRequestFrom(req ChatRequest) wireRequest {
-	out := wireRequest{Model: req.Model, MaxTokens: req.MaxTokens}
+	out := wireRequest{Model: req.Model, MaxTokens: req.MaxTokens, ReasoningEffort: req.ReasoningEffort}
 	for _, message := range req.Messages {
 		wire := wireMessage{
 			Role:       message.Role,

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
@@ -62,14 +63,67 @@ func printVersion() error {
 }
 
 func usage() error {
-	_, err := fmt.Fprintln(os.Stderr, "usage: endmin-cli [flags]\n       endmin-cli mcp-bridge --socket <path>\n       endmin-cli workflow export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>\n       endmin-cli workflow ls [--agent-dir <path>] <vpath>\n       endmin-cli workflow cat [--agent-dir <path>] <vpath>\n       endmin-cli version")
+	_, err := fmt.Fprintln(os.Stderr, "usage: endmin-cli [flags]\n       endmin-cli mcp-bridge --socket <path>\n       endmin-cli workflow export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>\n       endmin-cli workflow ls [--agent-dir <path>] <vpath>\n       endmin-cli workflow cat [--agent-dir <path>] <vpath>\n       endmin-cli version\n\nflags:\n  --driver agy|acp|api     primary driver (default: $ENDMIN_DRIVER, the workflow-models.json driver, then agy)\n  --driver-command <cmd>   command the acp driver runs (default: $ENDMIN_DRIVER_COMMAND)")
 	return err
+}
+
+const (
+	driverAgy = "agy"
+	driverACP = "acp"
+	driverAPI = "api"
+
+	driverEnv        = "ENDMIN_DRIVER"
+	driverCommandEnv = "ENDMIN_DRIVER_COMMAND"
+)
+
+func resolveDriver(flagValue string, lookup func(string) string, configDriver string) string {
+	if value := strings.TrimSpace(flagValue); value != "" {
+		return value
+	}
+	if lookup != nil {
+		if value := strings.TrimSpace(lookup(driverEnv)); value != "" {
+			return value
+		}
+	}
+	if value := strings.TrimSpace(configDriver); value != "" {
+		return value
+	}
+	return driverAgy
+}
+
+func resolveDriverCommand(flagValue string, lookup func(string) string) string {
+	if value := strings.TrimSpace(flagValue); value != "" {
+		return value
+	}
+	if lookup != nil {
+		return strings.TrimSpace(lookup(driverCommandEnv))
+	}
+	return ""
+}
+
+func driverOption(name, command, agyPath string) (core.Option, error) {
+	switch name {
+	case driverAgy:
+		return core.WithDriver(core.AgyDriver(agyPath)), nil
+	case driverACP:
+		fields := strings.Fields(command)
+		if len(fields) == 0 {
+			return nil, errors.New("driver acp: --driver-command is required")
+		}
+		return core.WithDriver(core.ACPDriver(fields[0], fields[1:]...)), nil
+	case driverAPI:
+		return core.WithDriver(core.APIDriver(core.APIOptions{})), nil
+	default:
+		return nil, fmt.Errorf("driver %q: unknown; use %s, %s or %s", name, driverAgy, driverACP, driverAPI)
+	}
 }
 
 func runServe(args []string) (err error) {
 	flags := flag.NewFlagSet("endmin-cli", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	agyPath := flags.String("agy", "", "path to the agy binary")
+	driverName := flags.String("driver", "", "primary driver: agy, acp or api")
+	driverCommand := flags.String("driver-command", "", "command the acp driver runs")
 	agentDir := flags.String("agent-dir", "", "agent state directory")
 	model := flags.String("model", "", "default model")
 	effort := flags.String("effort", "", "default effort level")
@@ -86,7 +140,26 @@ func runServe(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	options := []core.Option{core.WithLogger(logger)}
+	agentDirPath := strings.TrimSpace(*agentDir)
+	if agentDirPath == "" {
+		agentDirPath, err = core.DefaultAgentDir()
+		if err != nil {
+			return err
+		}
+	}
+	configDriver := ""
+	if strings.TrimSpace(*driverName) == "" && strings.TrimSpace(os.Getenv(driverEnv)) == "" {
+		models, err := modelconfig.Load(agentDirPath, nil)
+		if err != nil {
+			return err
+		}
+		configDriver = models.Driver
+	}
+	driver, err := driverOption(resolveDriver(*driverName, os.Getenv, configDriver), resolveDriverCommand(*driverCommand, os.Getenv), *agyPath)
+	if err != nil {
+		return err
+	}
+	options := []core.Option{core.WithLogger(logger), driver}
 	stringOption := func(value string, apply func(string) core.Option) {
 		if value != "" {
 			options = append(options, apply(value))

@@ -4,17 +4,30 @@ A headless Go core for running Antigravity's `agy` CLI inside an agent harness. 
 
 ## Architecture
 
-The harness owns one long-lived `agy acp` process per session and speaks ACP (JSON-RPC 2.0 over newline-delimited stdio) to it. ACP sessions map to Endmin workflow stages, so permission requests, tool calls, cancellation and per-stage mode/model selection stay under harness control.
+The harness owns one long-lived primary agent per session and speaks ACP (JSON-RPC 2.0 over newline-delimited stdio) to it; by default that agent is an `agy acp` process. ACP sessions map to Endmin workflow stages, so permission requests, tool calls, cancellation and per-stage mode/model selection stay under harness control.
 
 - `acp` — ACP transport, types, client handlers and process hosting. Standard library only.
 - `agent` — per-session runtime: prompt lifecycle, event bus, permission policy chain, file access confinement.
 - `workflow` — binding for the in-tree workflow engine: stage settings, stage policy, run lifecycle.
 - `internal/agyagent` — renders and installs the harness-owned `endmin` custom agent, builds the isolated `--gemini-dir` with the `antigravity-cli` symlink, and detects the silent fallback in the agy log.
+- `internal/apiagent` — in-process ACP agent for the `api` driver: serves OpenAI-compatible providers as the primary model and proxies ACP tool calls to MCP servers.
 - `internal/endmin` — the workflow engine itself: `pipeline` (stage kernel), `engine` (tools, commands, transitions, handoff gate), `router` (model routing and the stage-output judge), `worker` (discovery, implementation, review), `llm` (in-process OpenAI-compatible worker), `workflow` (run store and contracts), `modelconfig`, `availability`, `inventory`, `skills`, `agyhost`, `ports`, `assets` and the `endmin` facade.
 - `internal/{atomicfile,filelock,mcp,workflowdb}` — small shared primitives used by the engine. `workflowdb` is the embedded store behind the workflow workspace.
 - `core` — public embeddable API (runs, events, steering, follow-ups, permissions, extensions).
 - `rpc` — JSON-RPC stdio server modelled on Pi's RPC mode.
 - `cmd/endmin-cli` — thin binary that serves the RPC API.
+
+## Drivers
+
+The primary model comes from a driver. `agy` is the default and first-class path; `acp` and `api` reuse the same agent runtime, workflow host, stage policy, MCP bridge and tool guard.
+
+- `agy` runs `agy acp`, installs the harness-owned `endmin` custom agent, verifies the binary version and watches for agent fallback.
+- `acp` runs any ACP agent command with its arguments passed through unchanged. Select it with `--driver acp --driver-command "other-agent --stdio"`, or set `ENDMIN_DRIVER=acp` and `ENDMIN_DRIVER_COMMAND`.
+- `api` runs an in-process ACP agent (`internal/apiagent`) over the OpenAI-compatible providers in `workflow-models.json`, without an agy CLI. Model ids are `provider/model`; the list comes from the `APIDriver` options, else `primary`, else `--model`. The default is `--model`, else the first listed model. Keys resolve exactly as for workers: the provider `apiKeyEnv`, then `<PROVIDER>_API_KEY`, then `<agentDir>/keys/<provider>`.
+
+Selection order: `--driver` > `ENDMIN_DRIVER` > `driver` in `<agentDir>/workflow-models.json` > `agy`.
+
+The custom agent profile, agy fallback detection, the native-agy-tool guard and the agy version check apply only to the `agy` driver. Stage modes, effort, the MCP bridge, the stage policy and the general tool guard apply to all three.
 
 ## Dependency direction
 
@@ -83,7 +96,7 @@ After a Research, Discover or scout handoff is accepted, the engine indexes the 
 
 ## Worker configuration
 
-Non-driver models come from `<agentDir>/workflow-models.json`. The role lists are `scouts`, `implementers`, `reviewer`, `antigravity`, `compaction` and `preferences`, plus `maxTokens`, `presets`, `excludeProviders`, `router` and `skills`. The `providers` map overrides or adds a provider:
+Non-driver models come from `<agentDir>/workflow-models.json`. The role lists are `scouts`, `implementers`, `reviewer`, `antigravity`, `compaction` and `preferences`, plus `maxTokens`, `presets`, `excludeProviders`, `router` and `skills`. The `driver` field selects `agy`, `acp` or `api`, and `primary` lists the `provider/model` ids the `api` driver uses. The `providers` map overrides or adds a provider:
 
 | Field | Meaning |
 |---|---|
@@ -185,6 +198,6 @@ Gate G2 is still open: no live `session/request_permission` was observed because
 
 ## Library API
 
-`core.New` owns configuration. `StartRun` spawns one long-lived `agy acp` process per run, builds the workflow host and merges agent and workflow events into one `Event` stream, ordered per source. `Run` exposes `Events`/`Subscribe`, `Steer`, `FollowUp`, `Abort`, `RespondPermission`, `RespondUI`, `SetModel`, `SetEffort`, `State` and `Close`. `Core` exposes `Run`, `Runs`, `Models` and `Close`. There is no method that sends a raw prompt.
+`core.New` owns configuration. `WithDriver` selects the primary driver: `AgyDriver` (the default), `ACPDriver` for an external ACP command, or `APIDriver` for the in-process OpenAI-compatible agent. `StartRun` spawns one long-lived primary agent per run, builds the workflow host and merges agent and workflow events into one `Event` stream, ordered per source. `Run` exposes `Events`/`Subscribe`, `Steer`, `FollowUp`, `Abort`, `RespondPermission`, `RespondUI`, `SetModel`, `SetEffort`, `State` and `Close`. `Core` exposes `Run`, `Runs`, `Models` and `Close`. There is no method that sends a raw prompt.
 
 Permission decisions follow a chain: the stage policy first, then extension policies, then the `WithPolicy` policy, then the frontend through `RespondPermission`. `Extension` (and the optional `PolicyExtension`) contribute event hooks and policies. Prompt rewriting is not offered because the engine owns prompt text.

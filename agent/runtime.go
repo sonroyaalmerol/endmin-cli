@@ -46,6 +46,7 @@ type VirtualFS interface {
 type Options struct {
 	Path              string
 	Args              []string
+	RawArgs           bool
 	Dir               string
 	Env               []string
 	AddDirs           []string
@@ -60,6 +61,7 @@ type Options struct {
 	CancelGrace       time.Duration
 	PermissionTimeout time.Duration
 	InitTimeout       time.Duration
+	ExpectVersion     string
 	Logger            *slog.Logger
 }
 
@@ -130,6 +132,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 	proc, err := acp.Spawn(ctx, acp.Config{
 		Path:      opts.Path,
 		Args:      opts.Args,
+		RawArgs:   opts.RawArgs,
 		Dir:       opts.Dir,
 		Env:       opts.Env,
 		AddDirs:   opts.AddDirs,
@@ -165,8 +168,8 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 	if !info.AgentCapabilities.SystemPromptAppend() {
 		r.log(ctx, slog.LevelWarn, "agent: the system prompt append is not advertised; the prompt may be ignored", "agent", info.AgentInfo.Name, "version", info.AgentInfo.Version)
 	}
-	if info.AgentInfo.Version != VerifiedAgyVersion {
-		r.log(ctx, slog.LevelWarn, "agent: the agy version is unverified", "version", info.AgentInfo.Version, "verified", VerifiedAgyVersion)
+	if opts.ExpectVersion != "" && info.AgentInfo.Version != opts.ExpectVersion {
+		r.log(ctx, slog.LevelWarn, "agent: the agy version is unverified", "version", info.AgentInfo.Version, "verified", opts.ExpectVersion)
 	}
 	r.wg.Go(r.watch)
 	return r, nil

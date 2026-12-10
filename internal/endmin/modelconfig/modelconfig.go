@@ -46,6 +46,8 @@ type Config struct {
 	Providers        map[string]Provider `json:"providers,omitempty"`
 	Router           *Router             `json:"router,omitempty"`
 	Skills           *Skills             `json:"skills,omitempty"`
+	Driver           string              `json:"driver,omitempty"`
+	Primary          []string            `json:"primary,omitempty"`
 }
 
 type layer struct {
@@ -61,6 +63,8 @@ type layer struct {
 	Providers        *map[string]Provider `json:"providers"`
 	Router           *Router              `json:"router"`
 	Skills           *Skills              `json:"skills"`
+	Driver           *string              `json:"driver"`
+	Primary          *[]string            `json:"primary"`
 }
 
 type Skills struct {
@@ -175,6 +179,12 @@ func (c *Config) apply(raw []byte, subject string) error {
 	}
 	if l.Skills != nil {
 		c.Skills = l.Skills
+	}
+	if l.Driver != nil {
+		c.Driver = *l.Driver
+	}
+	if l.Primary != nil {
+		c.Primary = *l.Primary
 	}
 	return nil
 }

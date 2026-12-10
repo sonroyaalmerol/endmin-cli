@@ -11,6 +11,7 @@ import (
 
 type options struct {
 	agyPath           string
+	driver            Driver
 	agentDir          string
 	home              string
 	bridge            workflow.BridgeCommand
@@ -32,6 +33,14 @@ type Option func(*options)
 
 func WithAgyPath(path string) Option {
 	return func(o *options) { o.agyPath = path }
+}
+
+func WithDriver(d Driver) Option {
+	return func(o *options) {
+		if d != nil {
+			o.driver = d
+		}
+	}
 }
 
 func WithAgentDir(dir string) Option {

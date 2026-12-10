@@ -11,7 +11,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
@@ -223,5 +225,39 @@ func TestJudgeUsesAConfiguredWorkerModel(t *testing.T) {
 	providerRequest := server.request(0)
 	if providerRequest["model"] != "judge-model" {
 		t.Fatalf("model = %v", providerRequest["model"])
+	}
+}
+
+func TestAvailableNamesTheConfiguredProvider(t *testing.T) {
+	f := newFixture(t, func(opts *Options) { opts.ProviderName = "ACP" })
+	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	if err := f.host.Start("Ship the parser rewrite"); err != nil {
+		t.Fatal(err)
+	}
+	acptest.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.NewSessions()) > 0 }, "the research session")
+	models, err := f.host.Available(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) == 0 {
+		t.Fatal("the host advertised no models")
+	}
+	for _, model := range models {
+		if model.ProviderName != "ACP" {
+			t.Fatalf("provider name = %q, want ACP", model.ProviderName)
+		}
+	}
+	defaults := newFixture(t, nil)
+	defaults.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	if err := defaults.host.Start("Ship the parser rewrite"); err != nil {
+		t.Fatal(err)
+	}
+	acptest.WaitFor(t, 10*time.Second, func() bool { return len(defaults.fake.NewSessions()) > 0 }, "the default research session")
+	models, err = defaults.host.Available(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) == 0 || models[0].ProviderName != ProviderName {
+		t.Fatalf("default provider name = %+v, want %s", models, ProviderName)
 	}
 }

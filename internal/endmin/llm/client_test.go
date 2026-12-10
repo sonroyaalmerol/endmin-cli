@@ -324,3 +324,22 @@ func TestCompleteWithoutKey(t *testing.T) {
 		t.Fatalf("err = %v, want ErrNoKey", err)
 	}
 }
+
+func TestCompleteSendsReasoningEffort(t *testing.T) {
+	srv, hts := newServer(t)
+	client, _ := testClient(t, hts.URL, nil)
+	if _, err := client.Complete(context.Background(), llm.ChatRequest{Provider: "test", Model: "m", ReasoningEffort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	call := srv.call(0)
+	if call.Body["reasoning_effort"] != "high" {
+		t.Fatalf("reasoning_effort = %v", call.Body["reasoning_effort"])
+	}
+	if _, err := client.Complete(context.Background(), llm.ChatRequest{Provider: "test", Model: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	call = srv.call(1)
+	if _, ok := call.Body["reasoning_effort"]; ok {
+		t.Fatalf("an empty reasoning_effort must be omitted: %v", call.Body["reasoning_effort"])
+	}
+}

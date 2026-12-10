@@ -32,6 +32,7 @@ type Starter func(ctx context.Context, cfg Config, args []string) (io.ReadCloser
 type Config struct {
 	Path      string
 	Args      []string
+	RawArgs   bool
 	Dir       string
 	Env       []string
 	AddDirs   []string
@@ -61,6 +62,9 @@ func (c Config) Flags() []string {
 }
 
 func (c Config) argv() []string {
+	if c.RawArgs {
+		return c.Args
+	}
 	args := c.Flags()
 	return append(args, c.Args...)
 }

@@ -122,7 +122,7 @@ func bridgeCall(call acp.ToolCallUpdate) (string, bool) {
 		}
 		for _, key := range bridgeInputKeys {
 			if value, ok := input[key].(string); ok {
-				if tool, matched := bridgeToolName(value); matched {
+				if tool, matched := bridgeServerTool(value); matched {
 					return tool, true
 				}
 			}
@@ -133,6 +133,17 @@ func bridgeCall(call acp.ToolCallUpdate) (string, bool) {
 		if tool, ok := bridgeToolName(candidate); ok {
 			return tool, true
 		}
+	}
+	return "", false
+}
+
+func bridgeServerTool(value string) (string, bool) {
+	if tool, ok := bridgeToolName(value); ok {
+		return tool, true
+	}
+	name := strings.TrimSpace(value)
+	if slices.Contains(BridgeToolNames(), name) {
+		return name, true
 	}
 	return "", false
 }

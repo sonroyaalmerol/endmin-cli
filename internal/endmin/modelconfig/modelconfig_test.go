@@ -403,3 +403,40 @@ func TestSkillsConfigRejectsUnknownMode(t *testing.T) {
 		t.Fatalf("an unknown override mode must fail")
 	}
 }
+
+func TestLoadDriverAndPrimary(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"driver":"acp","primary":["zai/glm-5.4","cloudflare-workers-ai/@cf/cloudflare/clef-flash"]}`)
+	cfg, err := modelconfig.Load(dir, nil)
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	want := modelconfig.Config{Driver: "acp", Primary: []string{"zai/glm-5.4", "cloudflare-workers-ai/@cf/cloudflare/clef-flash"}}
+	if !reflect.DeepEqual(cfg, want) {
+		t.Fatalf("Load = %+v\nwant %+v", cfg, want)
+	}
+	cfg, err = modelconfig.Load(dir, json.RawMessage(`{"driver":"api","primary":[]}`))
+	if err != nil {
+		t.Fatalf("Load override err = %v", err)
+	}
+	if want := (modelconfig.Config{Driver: "api", Primary: []string{}}); !reflect.DeepEqual(cfg, want) {
+		t.Fatalf("override = %+v\nwant %+v", cfg, want)
+	}
+	cfg, err = modelconfig.Load(dir, json.RawMessage(`{"driver":null,"primary":null}`))
+	if err != nil {
+		t.Fatalf("Load null override err = %v", err)
+	}
+	if !reflect.DeepEqual(cfg, want) {
+		t.Fatalf("a null override must keep the file value: %+v, want %+v", cfg, want)
+	}
+	raw, err := json.Marshal(modelconfig.Config{Driver: "agy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != `{"scouts":null,"implementers":null,"antigravity":null,"reviewer":null,"compaction":null,"preferences":null,"driver":"agy"}` {
+		t.Fatalf("json = %s", raw)
+	}
+	if raw, err := json.Marshal(modelconfig.Config{Primary: []string{"zai/a"}}); err != nil || !strings.Contains(string(raw), `"primary":["zai/a"]`) {
+		t.Fatalf("json = %s (%v)", raw, err)
+	}
+}
