@@ -241,6 +241,7 @@ func (r *Runtime) log(ctx context.Context, level slog.Level, msg string, args ..
 }
 
 func (r *Runtime) handleUpdate(_ context.Context, envelope acp.SessionUpdateEnvelope) {
+	defer acp.GuardBorrowed("session update", envelope.Update.Raw)()
 	session, err := r.Session(envelope.SessionID)
 	if err != nil {
 		r.emit(Event{

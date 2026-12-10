@@ -202,6 +202,8 @@ func (a *Agent) handleNotification(ctx context.Context, method string, params js
 	if method != MethodSessionUpdate || a.handler == nil {
 		return
 	}
+	done := guardBorrowed("session update params", params)
+	defer done()
 	var envelope struct {
 		SessionID string   `json:"sessionId"`
 		Update    borrowed `json:"update"`
@@ -217,8 +219,10 @@ func (a *Agent) handleNotification(ctx context.Context, method string, params js
 		}
 		kind = decoded
 	}
+	updateDone := guardBorrowed("session update", envelope.Update)
 	a.handler.SessionUpdate(ctx, SessionUpdateEnvelope{
 		SessionID: envelope.SessionID,
 		Update:    SessionUpdate{Kind: kind, Raw: json.RawMessage(envelope.Update)},
 	})
+	updateDone()
 }

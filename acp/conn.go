@@ -379,7 +379,10 @@ func (c *Conn) handleLine(line []byte) {
 		h := c.notifies
 		c.mu.Unlock()
 		if h != nil {
-			h(c.ctx, string(env.Method), json.RawMessage(env.Params))
+			params := json.RawMessage(env.Params)
+			done := guardBorrowed("notification params", params)
+			h(c.ctx, string(env.Method), params)
+			done()
 		}
 		return
 	}
@@ -442,6 +445,8 @@ func parseID(data []byte) (int64, error) {
 }
 
 func (c *Conn) serveRequest(id json.RawMessage, method string, params json.RawMessage) {
+	done := guardBorrowed("request params", params)
+	defer done()
 	c.mu.Lock()
 	h := c.requests
 	c.mu.Unlock()

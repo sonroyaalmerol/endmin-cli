@@ -9,6 +9,7 @@ if git grep -n -e 'context\.TODO(' -e '<-time\.After(' -- '*.go' ':(exclude)**/t
 fi
 
 go vet ./...
+go test -count=1 -tags acpcheck ./...
 go test -count=1 -run 'TestRulesAreEnforced|TestCheckerCatchesFixture' ./internal/lint
 
 if command -v staticcheck >/dev/null 2>&1; then
