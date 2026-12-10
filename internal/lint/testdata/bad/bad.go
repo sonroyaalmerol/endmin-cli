@@ -227,3 +227,23 @@ func bufferedKeyed() {
 	_ = box{c: ch}
 	ch <- 1
 }
+
+func bufferedWaitGroupGo() {
+	var wg sync.WaitGroup
+	ch := make(chan int, 1)
+	wg.Go(func() {
+		ch <- 1
+	})
+	wg.Wait()
+}
+
+func bufferedWaitGroupGoLoop() {
+	var wg sync.WaitGroup
+	ch := make(chan int, 1)
+	for i := 0; i < 2; i++ {
+		wg.Go(func() {
+			ch <- 1
+		})
+	}
+	wg.Wait()
+}

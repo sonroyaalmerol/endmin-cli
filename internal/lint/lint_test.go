@@ -369,12 +369,29 @@ func (a *analyzer) bufferedSendExempt(s *ast.SendStmt, stack []ast.Node) bool {
 				return false
 			}
 			call, ok := stack[i-1].(*ast.CallExpr)
-			if !ok || call.Fun != ast.Expr(node) {
+			if !ok {
+				return false
+			}
+			if call.Fun == ast.Expr(node) {
+				continue
+			}
+			if !a.waitGroupGo(call, node) {
 				return false
 			}
 		}
 	}
 	return !a.escapes(obj)
+}
+
+func (a *analyzer) waitGroupGo(call *ast.CallExpr, lit *ast.FuncLit) bool {
+	if len(call.Args) != 1 || call.Args[0] != ast.Expr(lit) {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Go" {
+		return false
+	}
+	return a.isWaitGroup(sel.X)
 }
 
 func nodeContains(parent, child ast.Node) bool {
@@ -601,6 +618,9 @@ func (a *analyzer) bufferedMake(expr ast.Expr) (bufInfo, bool) {
 }
 
 func (a *analyzer) tracked(g *ast.GoStmt, stack []ast.Node) bool {
+	if a.goTrackedByWaitGroup(g, stack) {
+		return true
+	}
 	inLit := false
 	if lit, ok := g.Call.Fun.(*ast.FuncLit); ok && lit.Body != nil {
 		inLit = a.hasTracking(lit.Body, token.NoPos)
@@ -618,6 +638,26 @@ func (a *analyzer) tracked(g *ast.GoStmt, stack []ast.Node) bool {
 		}
 	}
 	return true
+}
+
+func (a *analyzer) goTrackedByWaitGroup(g *ast.GoStmt, stack []ast.Node) bool {
+	sel, ok := g.Call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Go" || !a.isWaitGroup(sel.X) {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	obj := a.info.Uses[id]
+	if obj == nil {
+		return false
+	}
+	fd := enclosingFunc(stack)
+	if fd == nil || fd.Body == nil {
+		return false
+	}
+	return a.waited(fd.Body, obj, g)
 }
 
 func (a *analyzer) localTrackers(fd *ast.FuncDecl, before token.Pos) []types.Object {
@@ -953,7 +993,7 @@ func TestCheckerCatchesFixture(t *testing.T) {
 	for _, v := range newAnalyzer(fset, info).scanFile(file, "testdata/bad/bad.go") {
 		got[v.rule]++
 	}
-	want := map[string]int{"R1": 2, "R2": 2, "R3": 1, "R4": 3, "R5": 16, "R6": 3}
+	want := map[string]int{"R1": 2, "R2": 2, "R3": 1, "R4": 3, "R5": 17, "R6": 3}
 	for rule, count := range want {
 		if got[rule] != count {
 			t.Errorf("%s violations = %d, want %d", rule, got[rule], count)
