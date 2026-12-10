@@ -55,7 +55,7 @@ func NewSet(pi []ports.Model, piErr error, agy []ports.Model, agyErr error) Set 
 		if m.ID == "" {
 			continue
 		}
-		m.Provider = modelconfig.AntigravityProvider
+		m.Provider = modelconfig.DriverProvider
 		s.Agy = append(s.Agy, m)
 	}
 	return s

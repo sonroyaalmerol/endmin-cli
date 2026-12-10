@@ -43,7 +43,7 @@ func (d Deps) routeTask(runID, stage, prompt string, keys []string) routeTask {
 func (t routeTask) decide(ctx context.Context, d Deps, meter *availability.Meter, prompt string, keys []string) router.Decision {
 	deps := router.Deps{
 		Cfg:        t.raised,
-		Models:     d.Host.Models(),
+		Models:     d.Host,
 		AgentDir:   d.Store.AgentDir,
 		Classifier: d.Classifier,
 	}

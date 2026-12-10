@@ -295,7 +295,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	if err != nil {
 		return ToolResult{}, err
 	}
-	cwd := host.Session().Cwd()
+	cwd := host.Cwd()
 	if strings.TrimSpace(string(cwdNote)) != cwd {
 		return ToolResult{}, errText(ErrRunDifferentDir2)
 	}
@@ -315,7 +315,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	if missing != nil {
 		chain = nil
 	}
-	meter := availability.NewMeter(host.Models(), w.deps.Doer, w.deps.Endpoints, w.geminiReading)
+	meter := availability.NewMeter(host, w.deps.Doer, w.deps.Endpoints, w.geminiReading)
 	pick := router.PickOptions{Meter: meter}
 	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
 	skillSel, _ := w.deps.selectSkills(ctx, RouterStageExecute, brief, cwd)
@@ -341,7 +341,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	}
 	pickModel := func() (router.ImplementerChoice, error) {
 		filtered := withoutSkippedModels(inv, w.modelSkipSet())
-		return router.PickImplementerWith(ctx, cfg, filtered, host.Models(), w.deps.Doer, w.deps.Endpoints, skipped, w.geminiCheck, pick)
+		return router.PickImplementerWith(ctx, cfg, filtered, host, w.deps.Doer, w.deps.Endpoints, skipped, w.geminiCheck, pick)
 	}
 	choice, err := pickModel()
 	if err != nil {
@@ -393,7 +393,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 		}
 		lastLog = stamp
 		logPath := filepath.Join(run, "04_execute", "output", fmt.Sprintf(ImplementLogFmt, stamp))
-		feed = CreateFeed(host.UI(), w.deps.Widgets, fmt.Sprintf(ImplementerFeedLabelFmt, model), logPath, onUpdate)
+		feed = CreateFeed(host, w.deps.Widgets, fmt.Sprintf(ImplementerFeedLabelFmt, model), logPath, onUpdate)
 		if note := skillNote(skillSel); note != "" {
 			feed.Add(note)
 		}
@@ -459,7 +459,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	if err != nil {
 		return ToolResult{}, err
 	}
-	host.Session().AppendEntry(workflow.WorkerReceiptType, map[string]any{
+	host.AppendEntry(workflow.WorkerReceiptType, map[string]any{
 		"runId":    params.RunID,
 		"stage":    ImplementStage,
 		"artifact": artifact,

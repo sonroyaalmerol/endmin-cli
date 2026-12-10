@@ -231,9 +231,9 @@ type Env interface {
 }
 
 type Host interface {
-	UI() UI
-	Session() Session
-	Models() Models
-	Tools() Tools
-	Env() Env
+	UI
+	Session
+	Models
+	Tools
+	Env
 }

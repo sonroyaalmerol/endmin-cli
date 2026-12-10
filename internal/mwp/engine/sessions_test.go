@@ -852,13 +852,13 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 
 func TestGuardrails_ResearchActivatesWebAndListTools(t *testing.T) {
 	e := newEnv(t)
-	all := append(e.fake.All(), workflow.ResearchListTools...)
-	all = append(all, workflow.ResearchWebTools...)
+	all := append(e.fake.All(), engine.ResearchListTools...)
+	all = append(all, engine.ResearchWebTools...)
 	e.fake.SetAllTools(all)
 	e.startResearch(startPrompt)
 	want := []string{"read", "agy_worker"}
-	want = append(want, workflow.ResearchListTools...)
-	want = append(want, workflow.ResearchWebTools...)
+	want = append(want, engine.ResearchListTools...)
+	want = append(want, engine.ResearchWebTools...)
 	want = append(want, "mwp_handoff", "mwp_control")
 	e.expectActive(want...)
 }

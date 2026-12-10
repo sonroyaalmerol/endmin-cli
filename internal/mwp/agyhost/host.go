@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -72,10 +73,6 @@ type Host struct {
 
 var (
 	_ ports.Host    = (*Host)(nil)
-	_ ports.UI      = (*Host)(nil)
-	_ ports.Models  = (*Host)(nil)
-	_ ports.Tools   = (*Host)(nil)
-	_ ports.Env     = (*Host)(nil)
 	_ ports.Session = (*session)(nil)
 )
 
@@ -178,7 +175,7 @@ func primaryModel(cfg modelconfig.Config, getenv func(string) string) ports.Curr
 	if id == "" {
 		id = defaultModel
 	}
-	return ports.Current{Provider: modelconfig.AntigravityProvider, ID: id}
+	return ports.Current{Provider: modelconfig.DriverProvider, ID: id}
 }
 
 func stripProvider(id string) string {
@@ -195,12 +192,6 @@ func randomID() string {
 	}
 	return hex.EncodeToString(b[:])
 }
-
-func (h *Host) UI() ports.UI           { return h }
-func (h *Host) Session() ports.Session { return h.sess }
-func (h *Host) Models() ports.Models   { return h }
-func (h *Host) Tools() ports.Tools     { return h }
-func (h *Host) Env() ports.Env         { return h }
 
 func (h *Host) Notify(level, msg string) {
 	h.mu.Lock()
@@ -260,7 +251,7 @@ func (h *Host) Current() *ports.Current {
 }
 
 func (h *Host) Find(provider, id string) (ports.ModelRef, bool) {
-	if id == "" || provider != modelconfig.AntigravityProvider {
+	if id == "" || provider != modelconfig.DriverProvider {
 		return ports.ModelRef{}, false
 	}
 	return ports.ModelRef{Provider: provider, ID: id}, true
@@ -269,7 +260,7 @@ func (h *Host) Find(provider, id string) (ports.ModelRef, bool) {
 func (h *Host) SetModel(model ports.ModelRef) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if model.ID == "" || model.Provider != modelconfig.AntigravityProvider {
+	if model.ID == "" || model.Provider != modelconfig.DriverProvider {
 		return false
 	}
 	h.current = ports.Current{Provider: model.Provider, ID: model.ID, Thinking: h.current.Thinking}
@@ -302,6 +293,42 @@ func (h *Host) SetActive(names []string) {
 	if err := h.sess.SetActive(names); err != nil {
 		h.Notify(ports.LevelError, "agy session file: "+err.Error())
 	}
+}
+
+func (h *Host) SessionID() string {
+	return h.sess.SessionID()
+}
+
+func (h *Host) Cwd() string {
+	return h.sess.Cwd()
+}
+
+func (h *Host) IsIdle() bool {
+	return h.sess.IsIdle()
+}
+
+func (h *Host) WaitForIdle(ctx context.Context) error {
+	return h.sess.WaitForIdle(ctx)
+}
+
+func (h *Host) LastAssistantStop() string {
+	return h.sess.LastAssistantStop()
+}
+
+func (h *Host) CustomEntries(customType string) []json.RawMessage {
+	return h.sess.CustomEntries(customType)
+}
+
+func (h *Host) AppendEntry(customType string, data any) {
+	h.sess.AppendEntry(customType, data)
+}
+
+func (h *Host) SendUserMessage(text string, opts ports.SendOpts) {
+	h.sess.SendUserMessage(text, opts)
+}
+
+func (h *Host) NewSession(ctx context.Context, spec ports.NewSessionSpec) (bool, error) {
+	return h.sess.NewSession(ctx, spec)
 }
 
 func (h *Host) Nudges(sessionID string) int {

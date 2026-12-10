@@ -35,7 +35,7 @@ func ParseAgyModels(stdout string) []ports.Model {
 			continue
 		}
 		seen[id] = true
-		out = append(out, ports.Model{Provider: modelconfig.AntigravityProvider, ID: id, Name: strings.TrimSpace(name), ProviderName: AgyProviderName})
+		out = append(out, ports.Model{Provider: modelconfig.DriverProvider, ID: id, Name: strings.TrimSpace(name), ProviderName: AgyProviderName})
 	}
 	return out
 }

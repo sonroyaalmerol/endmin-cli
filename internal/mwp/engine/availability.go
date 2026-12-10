@@ -23,7 +23,7 @@ func (e *Engine) OnAgentEnd(ctx context.Context, ev AgentEndEvent) {
 
 func (e *Engine) onSettledAvailability(ctx context.Context, aborted bool) {
 	ended := e.takeFailure()
-	if ended == nil || aborted || !e.host.UI().HasUI() || e.currentKey() != ended.Model {
+	if ended == nil || aborted || !e.host.HasUI() || e.currentKey() != ended.Model {
 		return
 	}
 	saved, err := availability.LoadReplacement(e.agentDir, availability.RolePrimary)
@@ -34,7 +34,7 @@ func (e *Engine) onSettledAvailability(ctx context.Context, aborted bool) {
 	if saved != nil && saved.Selected == ended.Model {
 		original = saved.Original
 	}
-	candidates, err := availability.PrimaryCandidates(ctx, e.host.Models(), e.doer, e.cfg.Endpoints, original, ended.Model, e.cfg.Models.Preferences, e.cfg.Models.Excluded)
+	candidates, err := availability.PrimaryCandidates(ctx, e.host, e.doer, e.cfg.Endpoints, original, ended.Model, e.cfg.Models.Preferences, e.cfg.Models.Excluded)
 	if err != nil {
 		e.notifyModelsUnavailable(err)
 		return
@@ -44,13 +44,13 @@ func (e *Engine) onSettledAvailability(ctx context.Context, aborted bool) {
 		return
 	}
 	if selected != "" && e.useModel(ctx, selected) {
-		e.host.UI().Notify(ports.LevelInfo, availability.UsingFutureTurnsText(selected))
+		e.host.Notify(ports.LevelInfo, availability.UsingFutureTurnsText(selected))
 	}
 }
 
 func (e *Engine) onInputAvailability(ctx context.Context, ev InputEvent) bool {
-	sess := e.host.Session()
-	if strings.HasPrefix(ev.Text, "/") || !sess.IsIdle() {
+	host := e.host
+	if strings.HasPrefix(ev.Text, "/") || !host.IsIdle() {
 		return false
 	}
 	role := availability.RolePrimary
@@ -61,11 +61,11 @@ func (e *Engine) onInputAvailability(ctx context.Context, ev InputEvent) bool {
 	current := e.currentKey()
 	if current == "" {
 		unresolved := availability.UnconfiguredPrimary
-		candidates, err := availability.PrimaryCandidates(ctx, e.host.Models(), e.doer, e.cfg.Endpoints, unresolved, unresolved, e.cfg.Models.Preferences, e.cfg.Models.Excluded)
+		candidates, err := availability.PrimaryCandidates(ctx, e.host, e.doer, e.cfg.Endpoints, unresolved, unresolved, e.cfg.Models.Preferences, e.cfg.Models.Excluded)
 		if err != nil {
-			if e.host.UI().HasUI() {
+			if e.host.HasUI() {
 				e.notifyModelsUnavailable(err)
-				e.host.UI().Notify(ports.LevelWarning, availability.NotifyNoPrimaryPromptNotSent)
+				e.host.Notify(ports.LevelWarning, availability.NotifyNoPrimaryPromptNotSent)
 			}
 			return true
 		}
@@ -81,7 +81,7 @@ func (e *Engine) onInputAvailability(ctx context.Context, ev InputEvent) bool {
 	if saved == nil || (current != saved.Original && current != saved.Selected) {
 		return false
 	}
-	candidates, err := availability.PrimaryCandidates(ctx, e.host.Models(), e.doer, e.cfg.Endpoints, saved.Original, current, e.cfg.Models.Preferences, e.cfg.Models.Excluded)
+	candidates, err := availability.PrimaryCandidates(ctx, e.host, e.doer, e.cfg.Endpoints, saved.Original, current, e.cfg.Models.Preferences, e.cfg.Models.Excluded)
 	if err != nil {
 		e.notifyModelsUnavailable(err)
 		return false
@@ -91,8 +91,8 @@ func (e *Engine) onInputAvailability(ctx context.Context, ev InputEvent) bool {
 		return false
 	}
 	if next == "" || (next != current && !e.useModel(ctx, next)) {
-		if e.host.UI().HasUI() {
-			e.host.UI().Notify(ports.LevelWarning, availability.NotifyNoPrimaryPromptNotSent)
+		if e.host.HasUI() {
+			e.host.Notify(ports.LevelWarning, availability.NotifyNoPrimaryPromptNotSent)
 		}
 		return true
 	}
@@ -100,17 +100,17 @@ func (e *Engine) onInputAvailability(ctx context.Context, ev InputEvent) bool {
 }
 
 func (e *Engine) notifyModelsUnavailable(err error) {
-	if e.host.UI().HasUI() {
-		e.host.UI().Notify(ports.LevelWarning, ModelsUnavailableText(err))
+	if e.host.HasUI() {
+		e.host.Notify(ports.LevelWarning, ModelsUnavailableText(err))
 	}
 }
 
 func (e *Engine) useModel(ctx context.Context, key string) bool {
-	models := e.host.Models()
+	host := e.host
 	provider, id, _ := strings.Cut(key, "/")
-	model, ok := models.Find(provider, id)
-	if !ok || !models.SetModel(model) {
-		e.host.UI().Notify(ports.LevelWarning, availability.ActivateFailedText(key))
+	model, ok := host.Find(provider, id)
+	if !ok || !host.SetModel(model) {
+		e.host.Notify(ports.LevelWarning, availability.ActivateFailedText(key))
 		return false
 	}
 	return true
@@ -119,12 +119,12 @@ func (e *Engine) useModel(ctx context.Context, key string) bool {
 func (e *Engine) cmdReplacementClear(args string) error {
 	role := availability.Role(strings.TrimSpace(args))
 	if !slices.Contains(availability.Roles, role) {
-		e.host.UI().Notify(ports.LevelWarning, availability.NotifyUsageReplacementClear)
+		e.host.Notify(ports.LevelWarning, availability.NotifyUsageReplacementClear)
 		return nil
 	}
 	if err := availability.ClearReplacement(e.agentDir, role); err != nil {
 		return err
 	}
-	e.host.UI().Notify(ports.LevelInfo, availability.ClearedOverrideText(role))
+	e.host.Notify(ports.LevelInfo, availability.ClearedOverrideText(role))
 	return nil
 }

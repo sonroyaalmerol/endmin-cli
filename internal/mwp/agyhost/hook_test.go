@@ -400,7 +400,7 @@ func TestHookStopNudgesUntilTheCap(t *testing.T) {
 		t.Fatalf("without a stage = %+v", got)
 	}
 	host, designID := f.stageAt(workflow.StageDesign)
-	session := host.Session().SessionID()
+	session := host.SessionID()
 	nudge := func(text string) hookResult {
 		data, err := json.Marshal(map[string]string{"decision": "continue", "reason": text})
 		must(t, err)

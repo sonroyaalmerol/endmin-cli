@@ -17,7 +17,7 @@ const (
 	FileName    = "mwp-models.json"
 	overrideKey = "models"
 
-	AntigravityProvider = "antigravity"
+	DriverProvider = "antigravity"
 
 	SkillsAuto    = "auto"
 	SkillsLexical = "lexical"
@@ -274,21 +274,21 @@ func (c Config) Excluded(provider string) bool {
 func (c Config) ExcludedKey(key string) bool {
 	provider, _, _ := strings.Cut(key, "/")
 	if IsAntigravity(key) {
-		provider = AntigravityProvider
+		provider = DriverProvider
 	}
 	return c.Excluded(provider)
 }
 
 func AntigravityKey(id string) string {
-	return AntigravityProvider + "/" + id
+	return DriverProvider + "/" + id
 }
 
 func AntigravityID(key string) string {
-	return strings.TrimPrefix(key, AntigravityProvider+"/")
+	return strings.TrimPrefix(key, DriverProvider+"/")
 }
 
 func IsAntigravity(key string) bool {
-	return strings.HasPrefix(key, AntigravityProvider+"/")
+	return strings.HasPrefix(key, DriverProvider+"/")
 }
 
 func MatchKey(pattern, key string) bool {

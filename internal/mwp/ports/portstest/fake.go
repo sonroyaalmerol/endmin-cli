@@ -88,12 +88,6 @@ func New(agentDir, cwd string) *Fake {
 	}
 }
 
-func (f *Fake) UI() ports.UI           { return f }
-func (f *Fake) Session() ports.Session { return f }
-func (f *Fake) Models() ports.Models   { return f }
-func (f *Fake) Tools() ports.Tools     { return f }
-func (f *Fake) Env() ports.Env         { return f }
-
 func (f *Fake) SetAgentDir(dir string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -191,7 +191,7 @@ func (m *Meter) Probe(ctx context.Context, provider string) (Reading, error) {
 }
 
 func (m *Meter) read(ctx context.Context, provider string) (Reading, error) {
-	if provider == modelconfig.AntigravityProvider {
+	if provider == modelconfig.DriverProvider {
 		if m.gemini == nil {
 			return Reading{Status: StatusUnavailable, Detail: DetailQuotaCheckUnavailable}, nil
 		}
@@ -214,7 +214,7 @@ func (m *Meter) Utilization(ctx context.Context, key string) (float64, bool) {
 
 func (m *Meter) Antigravity() func(context.Context) (Availability, error) {
 	return func(ctx context.Context) (Availability, error) {
-		r, err := m.Probe(ctx, modelconfig.AntigravityProvider)
+		r, err := m.Probe(ctx, modelconfig.DriverProvider)
 		return r.Availability, err
 	}
 }
@@ -335,11 +335,11 @@ func ChooseReplacement(
 	failure string,
 	sent bool,
 ) (string, error) {
-	if host == nil || !host.UI().HasUI() {
+	if host == nil || !host.HasUI() {
 		return "", nil
 	}
-	agentDir := host.Env().AgentDir()
-	now := host.Env().Now().UnixMilli()
+	agentDir := host.AgentDir()
+	now := host.Now().UnixMilli()
 
 	saved, err := LoadReplacement(agentDir, role)
 	if err != nil {
@@ -402,7 +402,7 @@ func ChooseReplacement(
 	}
 	options = append(options, WaitOption)
 
-	chosenLabel, ok := host.UI().Select(ctx, SelectReplacementTitle(role, failed, failure), options)
+	chosenLabel, ok := host.Select(ctx, SelectReplacementTitle(role, failed, failure), options)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", ctxErr
 	}
@@ -452,7 +452,7 @@ func ResolveModel(
 		return "", nil
 	}
 
-	agentDir := host.Env().AgentDir()
+	agentDir := host.AgentDir()
 	saved, err := LoadReplacement(agentDir, role)
 	if err != nil {
 		return "", err
@@ -462,7 +462,7 @@ func ResolveModel(
 		override = saved
 	}
 
-	now := host.Env().Now().UnixMilli()
+	now := host.Now().UnixMilli()
 	canRestore := override == nil || override.Blocked == "" || now >= override.CheckAfter
 
 	var primary Availability
@@ -480,8 +480,8 @@ func ResolveModel(
 			if err := ClearReplacement(agentDir, role); err != nil {
 				return "", err
 			}
-			if host.UI().HasUI() && override.Selected != "" {
-				host.UI().Notify(ports.LevelInfo, RestoredText(role, original))
+			if host.HasUI() && override.Selected != "" {
+				host.Notify(ports.LevelInfo, RestoredText(role, original))
 			}
 		}
 		return original, nil

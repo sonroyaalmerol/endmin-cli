@@ -144,7 +144,7 @@ func syntheticBlocked(schema pipeline.Schema, body string) string {
 
 func (e *Engine) handoffRepairs(marker ports.Marker, attempt int) int {
 	count := 0
-	for _, raw := range e.host.Session().CustomEntries(workflow.HandoffRepairType) {
+	for _, raw := range e.host.CustomEntries(workflow.HandoffRepairType) {
 		var entry struct {
 			ID      *string `json:"id"`
 			Stage   *int    `json:"stage"`
@@ -165,7 +165,7 @@ func (e *Engine) handoffRepairs(marker ports.Marker, attempt int) int {
 }
 
 func (e *Engine) recordRepair(marker ports.Marker, attempt int) {
-	e.host.Session().AppendEntry(workflow.HandoffRepairType, map[string]any{"id": marker.ID, "stage": marker.Stage, "attempt": attempt})
+	e.host.AppendEntry(workflow.HandoffRepairType, map[string]any{"id": marker.ID, "stage": marker.Stage, "attempt": attempt})
 }
 
 func (e *Engine) handoffRepairCap(marker ports.Marker) int {
@@ -185,29 +185,29 @@ func (e *Engine) finalizeMissingHandoff(marker ports.Marker, saved workflow.Stat
 	if e.host == nil {
 		return
 	}
-	ui := e.host.UI()
+	host := e.host
 	if saved.Recoveries >= workflow.MaxRecoveries || (marker.Stage == workflow.StageResearch && saved.Recoveries > 0) {
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Escalated = true }); err != nil {
-			ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+			host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
 			return
 		}
-		ui.SetStatus(workflow.StatusKey, workflow.StatusEscalated(marker.ID))
-		ui.Notify(ports.LevelWarning, fmt.Sprintf(workflow.NotifyHaltWithoutHandoffFmt, e.handoffPath(marker)))
+		host.SetStatus(workflow.StatusKey, workflow.StatusEscalated(marker.ID))
+		host.Notify(ports.LevelWarning, fmt.Sprintf(workflow.NotifyHaltWithoutHandoffFmt, e.handoffPath(marker)))
 		return
 	}
 	schema, ok := pipeline.Lookup(stageID(marker.Stage))
 	if !ok {
-		ui.Notify(ports.LevelWarning, workflow.EndedWithoutHandoffText(marker.Stage))
+		host.Notify(ports.LevelWarning, workflow.EndedWithoutHandoffText(marker.Stage))
 		return
 	}
 	markdown := syntheticBlocked(schema, SyntheticBlockedBody)
 	path, violations, err := e.acceptHandoff(marker, workflow.OutcomeBlocked, markdown)
 	if err != nil || len(violations) > 0 {
-		ui.Notify(ports.LevelWarning, workflow.EndedWithoutHandoffText(marker.Stage))
+		host.Notify(ports.LevelWarning, workflow.EndedWithoutHandoffText(marker.Stage))
 		return
 	}
 	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = workflow.OutcomeBlocked }); err != nil {
-		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+		host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
 		return
 	}
 	e.emit(EventOutputAccepted, OutputAcceptedData{
@@ -215,8 +215,8 @@ func (e *Engine) finalizeMissingHandoff(marker ports.Marker, saved workflow.Stat
 		Path:    path,
 		Outcome: string(workflow.OutcomeBlocked),
 	})
-	e.setHandoffReady(e.host.Session().SessionID())
-	e.host.Session().SendUserMessage(NextAuto, ports.SendOpts{ExpandTemplates: true})
+	e.setHandoffReady(e.host.SessionID())
+	e.host.SendUserMessage(NextAuto, ports.SendOpts{ExpandTemplates: true})
 }
 
 func handoffSchema(enum []string) json.RawMessage {
@@ -237,7 +237,7 @@ func (e *Engine) judge(ctx context.Context, marker ports.Marker, saved workflow.
 	}
 	task, err := e.taskText(marker.ID)
 	if err != nil {
-		e.host.UI().Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotJudgeFmt, err))
+		e.host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotJudgeFmt, err))
 		return pipeline.VerdictAccept, VerdictReasonUnavailable
 	}
 	verdict, reason, err := e.cfg.Classifier.Judge(ctx, task, o)
@@ -269,7 +269,7 @@ func (e *Engine) reviseStage(marker ports.Marker, reason string) error {
 	if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(workflow.ReviseNoteFmt, workflow.Stages[marker.Stage].Label, reason)); err != nil {
 		return err
 	}
-	e.host.Session().SendUserMessage(e.reviseText(marker, reason), ports.SendOpts{})
+	e.host.SendUserMessage(e.reviseText(marker, reason), ports.SendOpts{})
 	return nil
 }
 
@@ -288,9 +288,9 @@ func (e *Engine) haltWorkflow(marker ports.Marker, reason string) error {
 	}); err != nil {
 		return err
 	}
-	ui := e.host.UI()
-	ui.SetStatus(workflow.StatusKey, workflow.StatusComplete(marker.ID))
-	ui.Notify(ports.LevelWarning, fmt.Sprintf(workflow.NotifyVerdictHaltFmt, reason))
+	host := e.host
+	host.SetStatus(workflow.StatusKey, workflow.StatusComplete(marker.ID))
+	host.Notify(ports.LevelWarning, fmt.Sprintf(workflow.NotifyVerdictHaltFmt, reason))
 	return nil
 }
 
@@ -300,7 +300,7 @@ func (e *Engine) reopenStage(marker ports.Marker, gateErr error) error {
 		return errors.Join(gateErr, err)
 	}
 	e.recordRepair(marker, saved.Attempt)
-	e.host.Session().SendUserMessage(e.repairText(marker), ports.SendOpts{})
+	e.host.SendUserMessage(e.repairText(marker), ports.SendOpts{})
 	return gateErr
 }
 

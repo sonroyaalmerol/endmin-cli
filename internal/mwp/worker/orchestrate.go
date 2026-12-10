@@ -113,14 +113,14 @@ func (d Deps) inventory(ctx context.Context) inventory.Set {
 		pi    []ports.Model
 		piErr error
 	)
-	if models := d.Host.Models(); models != nil {
-		pi, piErr = models.Available(ctx)
+	if host := d.Host; host != nil {
+		pi, piErr = host.Available(ctx)
 	}
 	agy, agyErr := d.Agy.Models(ctx)
 	pi = slices.DeleteFunc(pi, func(model ports.Model) bool {
 		return d.Config.Models.Excluded(model.Provider)
 	})
-	if d.Config.Models.Excluded(modelconfig.AntigravityProvider) {
+	if d.Config.Models.Excluded(modelconfig.DriverProvider) {
 		agy = nil
 	}
 	return inventory.NewSet(pi, piErr, agy, agyErr)
@@ -228,7 +228,7 @@ func (w *AgyWorker) candidates(chain []string, skipProbe bool, meter *availabili
 
 func (w *AgyWorker) committedFirst(next func(ctx context.Context) (availability.Availability, error)) func(ctx context.Context) (availability.Availability, error) {
 	return func(ctx context.Context) (availability.Availability, error) {
-		git, err := w.exec(ctx, "git", []string{"rev-parse", "--verify", "HEAD"}, RunOpts{Cwd: w.deps.Host.Session().Cwd(), Timeout: committedProbeTime, MaxBuffer: 4096})
+		git, err := w.exec(ctx, "git", []string{"rev-parse", "--verify", "HEAD"}, RunOpts{Cwd: w.deps.Host.Cwd(), Timeout: committedProbeTime, MaxBuffer: 4096})
 		if err != nil {
 			return availability.Availability{}, err
 		}
@@ -273,7 +273,7 @@ func (w *AgyWorker) exec(ctx context.Context, name string, args []string, opts R
 func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Update) (ToolResult, error) {
 	host := w.deps.Host
 	store := w.deps.Store
-	cwd := host.Session().Cwd()
+	cwd := host.Cwd()
 	stage := params.Stage
 	runID := params.RunID
 	reviewPaths := params.ReviewPaths
@@ -317,7 +317,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	if len(chain) > 0 {
 		original = chain[0]
 	}
-	meter := availability.NewMeter(host.Models(), w.deps.Doer, w.deps.Endpoints, w.geminiReading)
+	meter := availability.NewMeter(host, w.deps.Doer, w.deps.Endpoints, w.geminiReading)
 	candidates := w.candidates(chain, discovery || stage != "", meter)
 
 	var routed routeTask
@@ -441,7 +441,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		}
 		logPath = filepath.Join(run, folder, "output", fmt.Sprintf("%s-%d.log", kind, time.Now().UnixMilli()))
 	}
-	feed := CreateFeed(host.UI(), w.deps.Widgets, workerLabel+" "+modelID, logPath, onUpdate)
+	feed := CreateFeed(host, w.deps.Widgets, workerLabel+" "+modelID, logPath, onUpdate)
 	if note := skillNote(skillSel); note != "" {
 		feed.Add(note)
 	}
@@ -649,7 +649,7 @@ func (w *AgyWorker) saveStagedResult(host ports.Host, store workflow.Store, opts
 		return ToolResult{}, err
 	}
 	if opts.managed && opts.runID != "" {
-		host.Session().AppendEntry(workflow.WorkerReceiptType, map[string]any{
+		host.AppendEntry(workflow.WorkerReceiptType, map[string]any{
 			"runId":    opts.runID,
 			"stage":    opts.stage,
 			"artifact": artifact,

@@ -32,7 +32,7 @@ func TestStartOpensResearchStage(t *testing.T) {
 		t.Fatalf("no prior.md expected for a first run: %v", err)
 	}
 	st := f.state(id)
-	if st.Stage != workflow.StageResearch || st.SessionID != host.Session().SessionID() || st.Completed || st.Paused || st.Recoveries != 0 || st.Outcome != "" {
+	if st.Stage != workflow.StageResearch || st.SessionID != host.SessionID() || st.Completed || st.Paused || st.Recoveries != 0 || st.Outcome != "" {
 		t.Fatalf("state after start = %+v", st)
 	}
 	saved := f.saved(host)
@@ -113,7 +113,7 @@ func TestHandoffAdvanceStartsDesign(t *testing.T) {
 	f := newFixture(t)
 	host, h := f.start()
 	id := f.startResearch(h)
-	researchSession := host.Session().SessionID()
+	researchSession := host.SessionID()
 	text, isError := f.call(h, "mwp_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"advance"}`, handoffDoc(workflow.StageResearch, "# Findings")))
 	if !isError || text != workflow.ErrResearchNeedsDiscover {
 		t.Fatalf("handoff without discovery = %q (%v)", text, isError)
@@ -126,7 +126,7 @@ func TestHandoffAdvanceStartsDesign(t *testing.T) {
 	}
 	f.expectFile(f.store.ArtifactPath(id, 0), handoffDoc(workflow.StageResearch, "# Findings")+"\n")
 	st := f.state(id)
-	if st.Stage != workflow.StageDesign || st.SessionID != host.Session().SessionID() || st.SessionID == researchSession || st.Outcome != "" || st.Jump != nil || st.Recoveries != 0 {
+	if st.Stage != workflow.StageDesign || st.SessionID != host.SessionID() || st.SessionID == researchSession || st.Outcome != "" || st.Jump != nil || st.Recoveries != 0 {
 		t.Fatalf("state after advance = %+v", st)
 	}
 	if _, err := os.Stat(filepath.Join(f.store.RunDir(id), "advance.lock")); !os.IsNotExist(err) {
@@ -161,15 +161,15 @@ func TestSessionStateSurvivesRestart(t *testing.T) {
 	first, _ := f.start()
 	id := f.startResearch(f.newHandler(first))
 	f.discover(first, id)
-	sessionID := first.Session().SessionID()
+	sessionID := first.SessionID()
 
 	second, h := f.host(f.repo)
-	if second.Session().SessionID() != sessionID {
-		t.Fatalf("session id changed across restart: %s -> %s", sessionID, second.Session().SessionID())
+	if second.SessionID() != sessionID {
+		t.Fatalf("session id changed across restart: %s -> %s", sessionID, second.SessionID())
 	}
 	f.expectActive(second, "read", "agy_worker", "mwp_handoff", "mwp_control")
 	f.expectStatus(second, "MWP "+id+": Research")
-	if got := second.Session().CustomEntries(workflow.WorkerReceiptType); len(got) != 1 {
+	if got := second.CustomEntries(workflow.WorkerReceiptType); len(got) != 1 {
 		t.Fatalf("receipts after restart = %s", got)
 	}
 
@@ -461,9 +461,9 @@ func TestHandlerDrainsAfterTerminate(t *testing.T) {
 	host, _ := f.start()
 	ex := &fakeExecutor{desc: engine.Describe(modelconfig.Config{}), result: engine.ToolResult{Text: "Switching now.", Terminate: true}}
 	ex.settle = func() {
-		host.Session().SendUserMessage("/mwp-next --auto", ports.SendOpts{ExpandTemplates: true})
+		host.SendUserMessage("/mwp-next --auto", ports.SendOpts{ExpandTemplates: true})
 		host.Notify(ports.LevelInfo, "Switching to Design as requested.")
-		host.Session().SendUserMessage("MWP Design (run-abc123). Read this stage contract.", ports.SendOpts{})
+		host.SendUserMessage("MWP Design (run-abc123). Read this stage contract.", ports.SendOpts{})
 	}
 	h := agyhost.NewHandler(host, ex)
 	res, err := h.Call(f.ctx, "mwp_control", json.RawMessage(`{"action":"jump","stage":"design","brief":"x"}`), nil)
@@ -480,10 +480,10 @@ func TestHandlerDrainsAfterTerminate(t *testing.T) {
 	}
 
 	ex.settle = func() {
-		host.Session().SendUserMessage("Finish the stage.", ports.SendOpts{})
+		host.SendUserMessage("Finish the stage.", ports.SendOpts{})
 	}
 	ex.result = engine.ToolResult{Text: "Paused.", Terminate: false}
-	host.Session().SendUserMessage("queued before the call", ports.SendOpts{})
+	host.SendUserMessage("queued before the call", ports.SendOpts{})
 	res, err = h.Call(f.ctx, "mwp_control", json.RawMessage(`{"action":"resume"}`), nil)
 	must(t, err)
 	if want := "Paused." + instructionsSep + "queued before the call\n\nFinish the stage."; res.Text != want {

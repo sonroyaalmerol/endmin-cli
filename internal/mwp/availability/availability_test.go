@@ -272,7 +272,7 @@ func TestModelCandidatesAndExtraCap(t *testing.T) {
 		Go:   srv.URL + "/go",
 	}
 
-	prim, err := PrimaryCandidates(context.Background(), fake.Models(), srv.Client(), endpoints, "zai/glm-5.4", "zai/glm-5.4", []string{
+	prim, err := PrimaryCandidates(context.Background(), fake, srv.Client(), endpoints, "zai/glm-5.4", "zai/glm-5.4", []string{
 		"zai/glm-5.3-flash",
 		"zai/glm-5.4",
 		"ollama-cloud/mimo-v2.6-flash",
@@ -306,7 +306,7 @@ func TestModelCandidatesAndExtraCap(t *testing.T) {
 		t.Fatalf("a listed model without a quota meter is ready: (%+v, %v)", unmetered, err)
 	}
 
-	noAuth := ModelCandidates(fake.Models(), srv.Client(), endpoints, []string{"noauth/m1"})
+	noAuth := ModelCandidates(fake, srv.Client(), endpoints, []string{"noauth/m1"})
 	na, err := noAuth[0].Availability(ctx)
 	if err != nil || na != (Availability{Status: StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}) {
 		t.Fatalf("noauth availability = (%+v, %v)", na, err)
@@ -321,7 +321,7 @@ func TestPrimaryCandidatesExcludeProviders(t *testing.T) {
 			{Provider: "zai", ID: "glm-5.4"},
 		}, nil
 	}
-	candidates, err := PrimaryCandidates(context.Background(), fake.Models(), nil, Endpoints{}, "cloudflare-workers-ai/clef-flash", "cloudflare-workers-ai/clef-flash", []string{"cloudflare-workers-ai/clef-flash", "zai/glm-5.4"}, func(provider string) bool {
+	candidates, err := PrimaryCandidates(context.Background(), fake, nil, Endpoints{}, "cloudflare-workers-ai/clef-flash", "cloudflare-workers-ai/clef-flash", []string{"cloudflare-workers-ai/clef-flash", "zai/glm-5.4"}, func(provider string) bool {
 		return provider == "cloudflare-workers-ai"
 	})
 	if err != nil || !slices.Equal(keysOf(candidates), []string{"zai/glm-5.4"}) {
@@ -335,14 +335,14 @@ func TestPrimaryCandidatesNeedAListedInventory(t *testing.T) {
 	fake.AvailableFn = func(context.Context) ([]ports.Model, error) {
 		return nil, errors.New("models.json: invalid JSON")
 	}
-	candidates, err := PrimaryCandidates(context.Background(), fake.Models(), nil, Endpoints{}, "zai/glm-5.4", "zai/glm-5.4", []string{"ollama-cloud/mimo-v2.6-flash"}, nil)
+	candidates, err := PrimaryCandidates(context.Background(), fake, nil, Endpoints{}, "zai/glm-5.4", "zai/glm-5.4", []string{"ollama-cloud/mimo-v2.6-flash"}, nil)
 	if err == nil || err.Error() != DetailModelsUnavailable+": models.json: invalid JSON" || candidates != nil {
 		t.Fatalf("an inventory the harness could not list must surface its error and offer nothing: (%q, %v)", keysOf(candidates), err)
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	fake.AvailableFn = func(ctx context.Context) ([]ports.Model, error) { return nil, ctx.Err() }
-	if _, err = PrimaryCandidates(cancelled, fake.Models(), nil, Endpoints{}, "a/b", "a/b", nil, nil); !errors.Is(err, context.Canceled) {
+	if _, err = PrimaryCandidates(cancelled, fake, nil, Endpoints{}, "a/b", "a/b", nil, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a cancelled listing must surface cancellation: %v", err)
 	}
 	withoutHost, err := PrimaryCandidates(context.Background(), nil, nil, Endpoints{}, "zai/glm-5.4", "zai/glm-5.4", []string{"ollama-cloud/mimo-v2.6-flash"}, nil)

@@ -15,20 +15,18 @@ func (e *Engine) onInputRouter(ctx context.Context, ev InputEvent) (InputResult,
 	if !cfg.PrimaryEnabled() {
 		return InputResult{}, false
 	}
-	sess := e.host.Session()
-	if !routerEligible(ev, sess, e.hasQueued()) {
+	host := e.host
+	if !routerEligible(ev, host, e.hasQueued()) {
 		return InputResult{}, false
 	}
 	marker, live := e.liveMarker()
 	if !live && e.closedMarkerBlocksRouting() {
 		return InputResult{}, false
 	}
-	models := e.host.Models()
-	verdict, _, err := router.DefaultClassifier().Verdict(ctx, models, cfg, ev.Text, router.DeciderReady(models, cfg))
+	verdict, _, err := router.DefaultClassifier().Verdict(ctx, host, cfg, ev.Text, router.DeciderReady(host, cfg))
 	if err != nil {
 		return InputResult{}, false
 	}
-	ui := e.host.UI()
 	switch action := router.DecideStage(cfg.Thresholds(), verdict, live, marker.Stage); action.Kind {
 	case router.ActionJump:
 		if workflow.IsWorkflowControl(ev.Text) && !workflow.RequestsStageMove(ev.Text) {
@@ -38,13 +36,13 @@ func (e *Engine) onInputRouter(ctx context.Context, ev InputEvent) (InputResult,
 		if err := e.jumpLocked(marker, action.Stage, &text); err != nil {
 			return InputResult{}, false
 		}
-		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRouterSwitchingFmt, workflow.Stages[action.Stage].Label))
+		host.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRouterSwitchingFmt, workflow.Stages[action.Stage].Label))
 		return InputResult{Action: InputHandled, SendAfter: &ports.SendSpec{Text: NextAuto, Opts: ports.SendOpts{ExpandTemplates: true}}}, true
 	case router.ActionStart:
 		if workflow.NeverStarts(ev.Text) {
 			return InputResult{}, false
 		}
-		if !e.inGit(ctx, sess.Cwd()) {
+		if !e.inGit(ctx, host.Cwd()) {
 			return InputResult{}, false
 		}
 		prior := e.priorContext()
@@ -58,8 +56,8 @@ func (e *Engine) onInputRouter(ctx context.Context, ev InputEvent) (InputResult,
 		} else if stage > workflow.StagePlan {
 			stage = workflow.StagePlan
 		}
-		e.setQueued(&queuedTask{Task: ev.Text, SessionID: sess.SessionID(), Prior: prior, Stage: stage, Context: &seed})
-		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRouterStartingFmt, workflow.Stages[stage].Label))
+		e.setQueued(&queuedTask{Task: ev.Text, SessionID: host.SessionID(), Prior: prior, Stage: stage, Context: &seed})
+		host.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRouterStartingFmt, workflow.Stages[stage].Label))
 		return InputResult{Action: InputHandled, SendAfter: dispatchSpec()}, true
 	case router.ActionVeto:
 		if !live && e.afterCompletedRun() && !workflow.NeverStarts(ev.Text) && workflow.ShouldStartFollowUpWith(ev.Text, e.currentPreset().IntentVerbs) {

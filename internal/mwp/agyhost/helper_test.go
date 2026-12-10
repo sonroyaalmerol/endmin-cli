@@ -190,7 +190,7 @@ func (f *fixture) runID() string {
 
 func (f *fixture) receipt(host *agyhost.Host, id, stage, artifact string) {
 	f.t.Helper()
-	host.Session().AppendEntry(workflow.WorkerReceiptType, map[string]any{"runId": id, "stage": stage, "artifact": artifact, "model": "zai/glm-5.3-flash"})
+	host.AppendEntry(workflow.WorkerReceiptType, map[string]any{"runId": id, "stage": stage, "artifact": artifact, "model": "zai/glm-5.3-flash"})
 }
 
 func (f *fixture) discover(host *agyhost.Host, id string) {

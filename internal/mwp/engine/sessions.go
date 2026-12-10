@@ -26,7 +26,7 @@ func (e *Engine) presetFor(cur *ports.Current) modelconfig.Preset {
 	return e.cfg.Models.PresetFor(cur.Provider, cur.ID)
 }
 
-func (e *Engine) currentPreset() modelconfig.Preset { return e.presetFor(e.host.Models().Current()) }
+func (e *Engine) currentPreset() modelconfig.Preset { return e.presetFor(e.host.Current()) }
 
 func (e *Engine) stagePreset(marker ports.Marker) modelconfig.Preset {
 	if marker.Primary != nil {
@@ -72,7 +72,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 	if marker.Stage == workflow.StageExecute && (ev.ToolName == "edit" || ev.ToolName == "write") {
 		target := ""
 		if path, ok := ev.Input["path"].(string); ok {
-			target = workflow.ResolveInput(e.host.Session().Cwd(), strings.TrimPrefix(path, "@"))
+			target = workflow.ResolveInput(e.host.Cwd(), strings.TrimPrefix(path, "@"))
 		}
 		if strings.HasPrefix(target, e.store.RunDir(marker.ID)+"/") {
 			return nil, nil
@@ -83,10 +83,10 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 		return nil, nil
 	}
 	if marker.Stage == workflow.StageResearch {
-		if slices.Contains(workflow.ResearchWebTools, ev.ToolName) {
+		if slices.Contains(ResearchWebTools, ev.ToolName) {
 			return nil, nil
 		}
-		if slices.Contains(workflow.ResearchListTools, ev.ToolName) {
+		if slices.Contains(ResearchListTools, ev.ToolName) {
 			path := ""
 			if value, present := ev.Input["path"]; present {
 				text, ok := value.(string)
@@ -95,7 +95,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 				}
 				path = text
 			}
-			if reason := e.store.StageListProblem(e.host.Session().Cwd(), marker, ev.ToolName, path); reason != "" {
+			if reason := e.store.StageListProblem(e.host.Cwd(), marker, ev.ToolName, path); reason != "" {
 				return &workflow.Block{Block: true, Reason: reason}, nil
 			}
 			return nil, nil
@@ -103,7 +103,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 	}
 	if ev.ToolName == "read" {
 		if path, ok := ev.Input["path"].(string); ok {
-			if reason := e.store.StageReadProblem(e.host.Session().Cwd(), marker, path); reason != "" {
+			if reason := e.store.StageReadProblem(e.host.Cwd(), marker, path); reason != "" {
 				return &workflow.Block{Block: true, Reason: reason}, nil
 			}
 			return nil, nil
@@ -123,7 +123,7 @@ func (e *Engine) adhocGate(ev ToolCallEvent) *workflow.Block {
 	if !ok || path == "" {
 		return nil
 	}
-	target := workflow.ResolveInput(e.host.Session().Cwd(), strings.TrimPrefix(path, "@"))
+	target := workflow.ResolveInput(e.host.Cwd(), strings.TrimPrefix(path, "@"))
 	if target == "" {
 		return nil
 	}
@@ -204,21 +204,21 @@ func (e *Engine) OnInput(ctx context.Context, ev InputEvent) InputResult {
 }
 
 func (e *Engine) onInputSessions(ctx context.Context, ev InputEvent) InputResult {
-	sess := e.host.Session()
+	host := e.host
 	if _, live := e.syncSession(); live {
 		return InputResult{}
 	}
 	if e.closedMarkerBlocksRouting() {
 		return InputResult{}
 	}
-	if ev.Source == SourceExtension || ev.HasImages || e.hasQueued() || !sess.IsIdle() || len(ev.Text) > workflow.HandoffBytes || !e.wantsWorkflow(ev.Text) {
+	if ev.Source == SourceExtension || ev.HasImages || e.hasQueued() || !host.IsIdle() || len(ev.Text) > workflow.HandoffBytes || !e.wantsWorkflow(ev.Text) {
 		return InputResult{}
 	}
-	if !e.inGit(ctx, sess.Cwd()) {
+	if !e.inGit(ctx, host.Cwd()) {
 		return InputResult{}
 	}
-	e.setQueued(&queuedTask{Task: ev.Text, SessionID: sess.SessionID(), Prior: e.priorContext()})
-	e.host.UI().Notify(ports.LevelInfo, workflow.NotifyAutoStartResearch)
+	e.setQueued(&queuedTask{Task: ev.Text, SessionID: host.SessionID(), Prior: e.priorContext()})
+	e.host.Notify(ports.LevelInfo, workflow.NotifyAutoStartResearch)
 	return InputResult{Action: InputHandled, SendAfter: dispatchSpec()}
 }
 
@@ -232,23 +232,22 @@ func (e *Engine) OnAgentSettled(ctx context.Context, ev SettledEvent) {
 }
 
 func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
-	sess := e.host.Session()
-	ui := e.host.UI()
+	host := e.host
 	if e.hasQueued() {
-		sess.SendUserMessage(DispatchMWP, ports.SendOpts{ExpandTemplates: true})
+		host.SendUserMessage(DispatchMWP, ports.SendOpts{ExpandTemplates: true})
 		return
 	}
-	marker, ok := workflow.StageMarker(sess)
+	marker, ok := workflow.StageMarker(host)
 	if !ok {
 		return
 	}
-	session := sess.SessionID()
+	session := host.SessionID()
 	if e.takeHandoffReady(session) {
 		if aborted {
-			ui.Notify(ports.LevelWarning, workflow.NotifyTurnInterrupted)
+			host.Notify(ports.LevelWarning, workflow.NotifyTurnInterrupted)
 			return
 		}
-		sess.SendUserMessage(NextAuto, ports.SendOpts{ExpandTemplates: true})
+		host.SendUserMessage(NextAuto, ports.SendOpts{ExpandTemplates: true})
 		return
 	}
 	if aborted {
@@ -258,27 +257,27 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 	if err != nil || saved.Outcome != "" {
 		return
 	}
-	switch sess.LastAssistantStop() {
+	switch host.LastAssistantStop() {
 	case StopReasonError, StopReasonAborted:
 		return
 	}
-	e.repairMissingHandoff(sess, marker, saved)
+	e.repairMissingHandoff(host, marker, saved)
 }
 
 func (e *Engine) liveMarker() (ports.Marker, bool) {
-	sess := e.host.Session()
-	marker, ok := workflow.StageMarker(sess)
+	host := e.host
+	marker, ok := workflow.StageMarker(host)
 	if !ok {
 		return ports.Marker{}, false
 	}
-	if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
+	if _, err := e.store.AssertActive(marker, host.SessionID()); err != nil {
 		return marker, false
 	}
 	return marker, true
 }
 
 func (e *Engine) syncSession() (ports.Marker, bool) {
-	marker, ok := workflow.StageMarker(e.host.Session())
+	marker, ok := workflow.StageMarker(e.host)
 	if !ok {
 		e.captureBaseTools()
 		return ports.Marker{}, false
@@ -298,7 +297,7 @@ func (e *Engine) captureBaseTools() {
 	if captured {
 		return
 	}
-	active := e.host.Tools().Active()
+	active := e.host.Active()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.baseTools == nil {
@@ -307,9 +306,9 @@ func (e *Engine) captureBaseTools() {
 }
 
 func (e *Engine) releaseStage(marker ports.Marker) {
-	e.host.UI().SetStatus(workflow.StatusKey, workflow.StatusClosed(marker.ID))
-	tools := e.host.Tools()
-	available := tools.All()
+	host := e.host
+	host.SetStatus(workflow.StatusKey, workflow.StatusClosed(marker.ID))
+	available := host.All()
 	e.mu.Lock()
 	base := e.baseTools
 	e.mu.Unlock()
@@ -320,30 +319,30 @@ func (e *Engine) releaseStage(marker ports.Marker) {
 	next = slices.DeleteFunc(next, func(name string) bool {
 		return name == ToolMWPHandoff || name == ToolMWPControl || !slices.Contains(available, name)
 	})
-	if !toolsEqual(next, tools.Active()) {
-		tools.SetActive(next)
+	if !toolsEqual(next, host.Active()) {
+		host.SetActive(next)
 	}
 }
 
 func (e *Engine) activateStage(marker ports.Marker) {
-	e.host.UI().SetStatus(workflow.StatusKey, workflow.StatusStage(marker.ID, marker.Stage))
-	tools := e.host.Tools()
-	active := tools.Active()
+	host := e.host
+	host.SetStatus(workflow.StatusKey, workflow.StatusStage(marker.ID, marker.Stage))
+	active := host.Active()
 	var wanted []string
 	switch marker.Stage {
 	case workflow.StageExecute:
 		wanted = append(slices.DeleteFunc(slices.Clone(active), func(name string) bool { return name == ToolMWPStart }), worker.ToolImplementWorkerName)
 	case workflow.StageResearch:
-		wanted = append([]string{"read", worker.ToolAgyWorkerName}, workflow.ResearchListTools...)
-		wanted = append(wanted, workflow.ResearchWebTools...)
+		wanted = append([]string{"read", worker.ToolAgyWorkerName}, ResearchListTools...)
+		wanted = append(wanted, ResearchWebTools...)
 	default:
 		wanted = []string{"read"}
 	}
-	available := tools.All()
+	available := host.All()
 	next := uniqueTools(append(wanted, ToolMWPHandoff, ToolMWPControl))
 	next = slices.DeleteFunc(next, func(name string) bool { return !slices.Contains(available, name) })
 	if !toolsEqual(next, active) {
-		tools.SetActive(next)
+		host.SetActive(next)
 	}
 }
 
@@ -368,7 +367,7 @@ func toolsEqual(next, active []string) bool {
 }
 
 func (e *Engine) closedMarkerBlocksRouting() bool {
-	marker, ok := workflow.StageMarker(e.host.Session())
+	marker, ok := workflow.StageMarker(e.host)
 	if !ok {
 		return false
 	}
@@ -380,7 +379,7 @@ func (e *Engine) closedMarkerBlocksRouting() bool {
 }
 
 func (e *Engine) afterCompletedRun() bool {
-	marker, ok := workflow.StageMarker(e.host.Session())
+	marker, ok := workflow.StageMarker(e.host)
 	if !ok {
 		return false
 	}
@@ -400,7 +399,7 @@ func (e *Engine) wantsWorkflow(text string) bool {
 }
 
 func (e *Engine) priorContext() *workflow.PriorRef {
-	marker, ok := workflow.StageMarker(e.host.Session())
+	marker, ok := workflow.StageMarker(e.host)
 	if !ok {
 		return nil
 	}
@@ -418,7 +417,7 @@ func (e *Engine) priorContext() *workflow.PriorRef {
 }
 
 func (e *Engine) startStage(ctx context.Context, marker ports.Marker, carry workflow.State) (bool, error) {
-	data, err := json.Marshal(ports.Marker{ID: marker.ID, Stage: marker.Stage, Primary: e.host.Models().Current()})
+	data, err := json.Marshal(ports.Marker{ID: marker.ID, Stage: marker.Stage, Primary: e.host.Current()})
 	if err != nil {
 		return false, err
 	}
@@ -439,7 +438,7 @@ func (e *Engine) startStage(ctx context.Context, marker ports.Marker, carry work
 		},
 		Send: &ports.SendSpec{Text: BeginCommand, Opts: ports.SendOpts{ExpandTemplates: true}},
 	}
-	return e.host.Session().NewSession(ctx, spec)
+	return e.host.NewSession(ctx, spec)
 }
 
 func (e *Engine) nextAttempt(id string) (int, error) {
@@ -454,9 +453,8 @@ func (e *Engine) nextAttempt(id string) (int, error) {
 }
 
 func (e *Engine) cmdMWP(ctx context.Context, args string) error {
-	sess := e.host.Session()
-	ui := e.host.UI()
-	mine := e.queuedFor(sess.SessionID())
+	host := e.host
+	mine := e.queuedFor(host.SessionID())
 	var prior *workflow.PriorRef
 	entry := 0
 	var deferred string
@@ -475,21 +473,21 @@ func (e *Engine) cmdMWP(ctx context.Context, args string) error {
 		task = deferred
 	}
 	if task == "" || len(task) > workflow.HandoffBytes {
-		ui.Notify(ports.LevelWarning, workflow.NotifyUsageMWP)
+		host.Notify(ports.LevelWarning, workflow.NotifyUsageMWP)
 		return nil
 	}
 	if _, live := e.liveMarker(); live {
-		ui.Notify(ports.LevelWarning, workflow.NotifyStageStillRunning)
+		host.Notify(ports.LevelWarning, workflow.NotifyStageStillRunning)
 		return nil
 	}
-	if err := sess.WaitForIdle(ctx); err != nil {
+	if err := host.WaitForIdle(ctx); err != nil {
 		return err
 	}
 	seed := task
 	if context != nil {
 		seed = *context
 	}
-	id, root, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: sess.Cwd(), Task: task, Context: seed, Stage: entry, Prior: prior})
+	id, root, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: host.Cwd(), Task: task, Context: seed, Stage: entry, Prior: prior})
 	if err != nil {
 		return err
 	}
@@ -503,64 +501,62 @@ func (e *Engine) cmdMWP(ctx context.Context, args string) error {
 		return err
 	}
 	if cancelled {
-		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyNotStartedFmt, workflow.Stages[entry].Label, root))
+		host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyNotStartedFmt, workflow.Stages[entry].Label, root))
 	}
 	return nil
 }
 
 func (e *Engine) cmdMWPBegin(ctx context.Context, args string) error {
-	sess := e.host.Session()
-	ui := e.host.UI()
-	marker, ok := workflow.StageMarker(sess)
+	host := e.host
+	marker, ok := workflow.StageMarker(host)
 	if !ok {
 		return nil
 	}
 	err := func() error {
-		if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
+		if _, err := e.store.AssertActive(marker, host.SessionID()); err != nil {
 			return err
 		}
-		if len(sess.CustomEntries(workflow.StageStartedType)) > 0 {
+		if len(host.CustomEntries(workflow.StageStartedType)) > 0 {
 			return nil
 		}
-		models := e.host.Models()
 		if strings.TrimSpace(args) == BeginInherit && marker.Primary != nil {
 			primary := marker.Primary
-			cur := models.Current()
+			cur := host.Current()
 			if cur == nil || cur.Provider != primary.Provider || cur.ID != primary.ID {
-				model, found := models.Find(primary.Provider, primary.ID)
-				if !found || !models.SetModel(model) {
-					ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyInheritFailedFmt, primary.Provider, primary.ID))
+				model, found := host.Find(primary.Provider, primary.ID)
+				if !found || !host.SetModel(model) {
+					host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyInheritFailedFmt, primary.Provider, primary.ID))
 					return nil
 				}
 			}
 			if primary.Thinking != "" {
-				models.SetThinking(primary.Thinking)
+				host.SetThinking(primary.Thinking)
 			}
 		}
-		current := models.Current()
+		current := host.Current()
 		if current == nil {
-			ui.Notify(ports.LevelWarning, workflow.NotifyNoPrimaryModel)
+			host.Notify(ports.LevelWarning, workflow.NotifyNoPrimaryModel)
 			return nil
 		}
-		sess.AppendEntry(workflow.StageStartedType, map[string]any{"id": marker.ID, "stage": marker.Stage})
+		host.AppendEntry(workflow.StageStartedType, map[string]any{"id": marker.ID, "stage": marker.Stage})
 		kickoff, err := e.store.Kickoff(marker.ID, marker.Stage, e.presetFor(current).KickoffExtra)
 		if err != nil {
 			return err
 		}
-		sess.SendUserMessage(kickoff, ports.SendOpts{})
+		host.SendUserMessage(kickoff, ports.SendOpts{})
 		return nil
 	}()
 	if err != nil {
-		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCouldNotStartFmt, err))
+		host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCouldNotStartFmt, err))
 	}
 	return nil
 }
 
 func (e *Engine) cmdMWPNext(ctx context.Context, args string) error {
-	sess := e.host.Session()
-	marker, ok := workflow.StageMarker(sess)
+	host := e.host
+	marker, ok := workflow.StageMarker(host)
 	if !ok {
-		e.host.UI().Notify(ports.LevelWarning, workflow.NotifyNoStageInSession)
+		e.host.Notify(ports.LevelWarning, workflow.NotifyNoStageInSession)
 		return nil
 	}
 	e.transition(ctx, marker, strings.TrimSpace(args) == "--auto")
@@ -568,17 +564,16 @@ func (e *Engine) cmdMWPNext(ctx context.Context, args string) error {
 }
 
 func (e *Engine) transition(ctx context.Context, marker ports.Marker, auto bool) {
-	ui := e.host.UI()
+	host := e.host
 	err := e.transitionLocked(ctx, marker, auto)
 	if err != nil {
-		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+		host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
 	}
 }
 
 func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto bool) (err error) {
-	sess := e.host.Session()
-	ui := e.host.UI()
-	if err := sess.WaitForIdle(ctx); err != nil {
+	host := e.host
+	if err := host.WaitForIdle(ctx); err != nil {
 		return err
 	}
 	release, err := e.store.AcquireAdvanceLock(marker.ID)
@@ -586,7 +581,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 		return err
 	}
 	defer func() { err = errors.Join(err, release()) }()
-	if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
+	if _, err := e.store.AssertActive(marker, host.SessionID()); err != nil {
 		return err
 	}
 	saved, err := e.store.ReadState(marker.ID)
@@ -594,7 +589,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 		return err
 	}
 	if saved.Jump != nil && workflow.ValidStage(*saved.Jump) {
-		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifySwitchingFmt, workflow.Stages[*saved.Jump].Label))
+		host.Notify(ports.LevelInfo, fmt.Sprintf(NotifySwitchingFmt, workflow.Stages[*saved.Jump].Label))
 		_, err := e.startStage(ctx, ports.Marker{ID: marker.ID, Stage: *saved.Jump}, workflow.State{Paused: false, Recoveries: saved.Recoveries})
 		return err
 	}
@@ -602,8 +597,8 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 		return errors.New(workflow.ErrNoSavedHandoff)
 	}
 	if auto && saved.Paused {
-		ui.SetStatus(workflow.StatusKey, workflow.StatusPausedAfter(marker.ID, marker.Stage))
-		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyPausedFmt, workflow.Stages[marker.Stage].Label))
+		host.SetStatus(workflow.StatusKey, workflow.StatusPausedAfter(marker.ID, marker.Stage))
+		host.Notify(ports.LevelInfo, fmt.Sprintf(NotifyPausedFmt, workflow.Stages[marker.Stage].Label))
 		return nil
 	}
 	run := e.run(marker.ID)
@@ -645,21 +640,21 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Completed = true; st.Escalated = false }); err != nil {
 			return err
 		}
-		ui.SetStatus(workflow.StatusKey, workflow.StatusComplete(marker.ID))
-		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyCompleteFmt, path))
+		host.SetStatus(workflow.StatusKey, workflow.StatusComplete(marker.ID))
+		host.Notify(ports.LevelInfo, fmt.Sprintf(NotifyCompleteFmt, path))
 		return nil
 	case workflow.TransitionEscalate:
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Escalated = true }); err != nil {
 			return err
 		}
-		ui.SetStatus(workflow.StatusKey, workflow.StatusEscalated(marker.ID))
-		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyEscalatedFmt, workflow.MaxRecoveries, path))
+		host.SetStatus(workflow.StatusKey, workflow.StatusEscalated(marker.ID))
+		host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyEscalatedFmt, workflow.MaxRecoveries, path))
 		return nil
 	case workflow.TransitionRecover:
 		if _, err := e.store.CopyRecovery(marker.ID, recoveries+1, path); err != nil {
 			return err
 		}
-		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRecoveryFmt, workflow.Stages[marker.Stage].Label, recoveries+1))
+		host.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRecoveryFmt, workflow.Stages[marker.Stage].Label, recoveries+1))
 		_, err := e.startStage(ctx, ports.Marker{ID: marker.ID, Stage: workflow.StageResearch}, workflow.State{Paused: saved.Paused, Recoveries: recoveries + 1})
 		return err
 	default:
@@ -669,40 +664,38 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 }
 
 func (e *Engine) cmdMWPPause() error {
-	sess := e.host.Session()
-	ui := e.host.UI()
-	marker, ok := workflow.StageMarker(sess)
+	host := e.host
+	marker, ok := workflow.StageMarker(host)
 	if !ok {
-		ui.Notify(ports.LevelWarning, workflow.NotifyNoStageInSession)
+		host.Notify(ports.LevelWarning, workflow.NotifyNoStageInSession)
 		return nil
 	}
 	err := func() error {
-		if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
+		if _, err := e.store.AssertActive(marker, host.SessionID()); err != nil {
 			return err
 		}
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Paused = true }); err != nil {
 			return err
 		}
-		ui.SetStatus(workflow.StatusKey, workflow.StatusPausing(marker.ID, marker.Stage))
-		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyWillPauseFmt, workflow.Stages[marker.Stage].Label))
+		host.SetStatus(workflow.StatusKey, workflow.StatusPausing(marker.ID, marker.Stage))
+		host.Notify(ports.LevelInfo, fmt.Sprintf(NotifyWillPauseFmt, workflow.Stages[marker.Stage].Label))
 		return nil
 	}()
 	if err != nil {
-		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotPauseFmt, err))
+		host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotPauseFmt, err))
 	}
 	return nil
 }
 
 func (e *Engine) cmdMWPContinue(ctx context.Context) error {
-	sess := e.host.Session()
-	ui := e.host.UI()
-	marker, ok := workflow.StageMarker(sess)
+	host := e.host
+	marker, ok := workflow.StageMarker(host)
 	if !ok {
-		ui.Notify(ports.LevelWarning, workflow.NotifyNoStageInSession)
+		host.Notify(ports.LevelWarning, workflow.NotifyNoStageInSession)
 		return nil
 	}
 	err := func() error {
-		if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
+		if _, err := e.store.AssertActive(marker, host.SessionID()); err != nil {
 			return err
 		}
 		saved, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Paused = false })
@@ -714,39 +707,38 @@ func (e *Engine) cmdMWPContinue(ctx context.Context) error {
 			e.transition(ctx, marker, false)
 			return nil
 		}
-		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyResumedFmt, workflow.Stages[marker.Stage].Label))
+		host.Notify(ports.LevelInfo, fmt.Sprintf(NotifyResumedFmt, workflow.Stages[marker.Stage].Label))
 		return nil
 	}()
 	if err != nil {
-		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotContinueFmt, err))
+		host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotContinueFmt, err))
 	}
 	return nil
 }
 
 func (e *Engine) cmdMWPOverride(args string) error {
-	sess := e.host.Session()
-	ui := e.host.UI()
-	marker, ok := workflow.StageMarker(sess)
+	host := e.host
+	marker, ok := workflow.StageMarker(host)
 	text := strings.TrimSpace(args)
 	if !ok || text == "" || len(text) > workflow.HandoffBytes {
-		ui.Notify(ports.LevelWarning, workflow.NotifyUsageOverride)
+		host.Notify(ports.LevelWarning, workflow.NotifyUsageOverride)
 		return nil
 	}
 	err := func() error {
-		if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
+		if _, err := e.store.AssertActive(marker, host.SessionID()); err != nil {
 			return err
 		}
 		if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
 			return err
 		}
-		if !sess.IsIdle() {
-			sess.SendUserMessage(fmt.Sprintf(SteerOverride, text), ports.SendOpts{DeliverAs: DeliverAsSteer})
+		if !host.IsIdle() {
+			host.SendUserMessage(fmt.Sprintf(SteerOverride, text), ports.SendOpts{DeliverAs: DeliverAsSteer})
 		}
-		ui.Notify(ports.LevelInfo, workflow.NotifyOverrideRecorded)
+		host.Notify(ports.LevelInfo, workflow.NotifyOverrideRecorded)
 		return nil
 	}()
 	if err != nil {
-		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotRecordFmt, err))
+		host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotRecordFmt, err))
 	}
 	return nil
 }
@@ -762,7 +754,7 @@ func (e *Engine) mwpStart(ctx context.Context, raw json.RawMessage) (ToolResult,
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return ToolResult{}, err
 	}
-	sess := e.host.Session()
+	host := e.host
 	if _, live := e.liveMarker(); live {
 		return ToolResult{}, errors.New(ErrStageAlreadyActive)
 	}
@@ -789,10 +781,10 @@ func (e *Engine) mwpStart(ctx context.Context, raw json.RawMessage) (ToolResult,
 	if entry > 0 && (context == nil || *context == "") {
 		return ToolResult{}, fmt.Errorf(NeedsContextFmt, workflow.Stages[entry].Label)
 	}
-	if !e.inGit(ctx, sess.Cwd()) {
+	if !e.inGit(ctx, host.Cwd()) {
 		return ToolResult{}, errors.New(ErrNoGitHead)
 	}
-	e.setQueued(&queuedTask{Task: brief, SessionID: sess.SessionID(), Prior: e.priorContext(), Stage: entry, Context: context})
+	e.setQueued(&queuedTask{Task: brief, SessionID: host.SessionID(), Prior: e.priorContext(), Stage: entry, Context: context})
 	return ToolResult{Text: fmt.Sprintf(OpeningSessionFmt, workflow.Stages[entry].Label), Terminate: true}, nil
 }
 
@@ -807,12 +799,12 @@ func (e *Engine) mwpControl(raw json.RawMessage) (ToolResult, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return ToolResult{}, err
 	}
-	sess := e.host.Session()
+	host := e.host
 	marker, live := e.liveMarker()
 	if !live {
 		return ToolResult{}, errors.New(ErrNoActiveStage)
 	}
-	session := sess.SessionID()
+	session := host.SessionID()
 	reply := func(text string, terminate bool) (ToolResult, error) {
 		return ToolResult{Text: text, Terminate: terminate}, nil
 	}
@@ -895,12 +887,12 @@ func (e *Engine) mwpHandoff(raw json.RawMessage) (ToolResult, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return ToolResult{}, err
 	}
-	sess := e.host.Session()
-	marker, ok := workflow.StageMarker(sess)
+	host := e.host
+	marker, ok := workflow.StageMarker(host)
 	if !ok {
 		return ToolResult{}, errors.New(ErrNoStageActive)
 	}
-	saved, err := e.store.AssertActive(marker, sess.SessionID())
+	saved, err := e.store.AssertActive(marker, host.SessionID())
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -909,8 +901,8 @@ func (e *Engine) mwpHandoff(raw json.RawMessage) (ToolResult, error) {
 	if !ok {
 		return ToolResult{}, errors.New(workflow.ErrOutcomeInvalid)
 	}
-	discover := e.store.HasWorkerReceipt(sess, marker.ID, "discover")
-	implement := e.store.HasWorkerReceipt(sess, marker.ID, "implement")
+	discover := e.store.HasWorkerReceipt(host, marker.ID, "discover")
+	implement := e.store.HasWorkerReceipt(host, marker.ID, "implement")
 	if problem := workflow.HandoffProblem(marker.Stage, outcome, discover, implement); problem != "" {
 		return ToolResult{}, errors.New(problem)
 	}
@@ -931,6 +923,6 @@ func (e *Engine) mwpHandoff(raw json.RawMessage) (ToolResult, error) {
 		return ToolResult{}, err
 	}
 	e.emit(EventOutputAccepted, OutputAcceptedData{Stage: stageName(marker.Stage), Path: path, Outcome: string(outcome)})
-	e.setHandoffReady(sess.SessionID())
+	e.setHandoffReady(host.SessionID())
 	return ToolResult{Text: fmt.Sprintf(ReplyHandoffSavedFmt, path, outcome), Terminate: true}, nil
 }

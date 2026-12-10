@@ -115,7 +115,7 @@ type Engine struct {
 func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Config) *Engine {
 	agentDir := cfg.AgentDir
 	if agentDir == "" && host != nil {
-		agentDir = host.Env().AgentDir()
+		agentDir = host.AgentDir()
 	}
 	if runner == nil {
 		runner = worker.ExecRunner{}
@@ -236,7 +236,7 @@ func (e *Engine) inGit(ctx context.Context, cwd string) bool {
 }
 
 func (e *Engine) currentKey() string {
-	cur := e.host.Models().Current()
+	cur := e.host.Current()
 	if cur == nil {
 		return ""
 	}

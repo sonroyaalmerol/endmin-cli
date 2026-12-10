@@ -28,7 +28,7 @@ func TestOllamaCandidateNotes(t *testing.T) {
 			fake := portstest.New(t.TempDir(), t.TempDir())
 			fake.FindFn = func(string, string) (ports.ModelRef, bool) { return ports.ModelRef{}, false }
 			cfg := modelconfig.Config{Implementers: []string{"ollama-cloud/*", "ollama-cloud/kimi-k3.1-pro"}}
-			choice, err := PickImplementerWith(context.Background(), cfg, inv, fake.Models(), nil, availability.Endpoints{}, tt.skip, nil, PickOptions{Router: func(_ context.Context, _, _ string, got []string) Decision {
+			choice, err := PickImplementerWith(context.Background(), cfg, inv, fake, nil, availability.Endpoints{}, tt.skip, nil, PickOptions{Router: func(_ context.Context, _, _ string, got []string) Decision {
 				if !slices.Equal(got, keys) {
 					t.Fatalf("router candidates=%v", got)
 				}

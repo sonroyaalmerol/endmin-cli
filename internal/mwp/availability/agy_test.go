@@ -40,9 +40,9 @@ func TestParseAgyModelsReadsTabSeparatedLines(t *testing.T) {
 		"gemini-pro-orchestrator\t  Orchestrator (Carbon)  \n"
 	got := ParseAgyModels(stdout)
 	want := []ports.Model{
-		{Provider: modelconfig.AntigravityProvider, ID: "gemini-4-hydrogen-low", Name: "Gemini 4 Hydrogen (Low)", ProviderName: AgyProviderName},
-		{Provider: modelconfig.AntigravityProvider, ID: "gemini-4-carbon-medium", Name: "Gemini 4 Carbon (Medium)", ProviderName: AgyProviderName},
-		{Provider: modelconfig.AntigravityProvider, ID: "gemini-pro-orchestrator", Name: "Orchestrator (Carbon)", ProviderName: AgyProviderName},
+		{Provider: modelconfig.DriverProvider, ID: "gemini-4-hydrogen-low", Name: "Gemini 4 Hydrogen (Low)", ProviderName: AgyProviderName},
+		{Provider: modelconfig.DriverProvider, ID: "gemini-4-carbon-medium", Name: "Gemini 4 Carbon (Medium)", ProviderName: AgyProviderName},
+		{Provider: modelconfig.DriverProvider, ID: "gemini-pro-orchestrator", Name: "Orchestrator (Carbon)", ProviderName: AgyProviderName},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("ParseAgyModels = %+v\nwant %+v", got, want)

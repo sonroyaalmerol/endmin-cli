@@ -127,7 +127,7 @@ func TestGuardrails_SelectScout(t *testing.T) {
 
 	ctx := context.Background()
 
-	route, err := SelectScout(ctx, fake.Models(), srv.Client(), endpoints, "")
+	route, err := SelectScout(ctx, fake, srv.Client(), endpoints, "")
 	if err != nil || route != RouteMimo {
 		t.Fatalf("SelectScout initial = (%q, %v), want (%q, nil)", route, err, RouteMimo)
 	}
@@ -136,12 +136,12 @@ func TestGuardrails_SelectScout(t *testing.T) {
 	ollamaRemaining = 0
 	mu.Unlock()
 
-	route, err = SelectScout(ctx, fake.Models(), srv.Client(), endpoints, "")
+	route, err = SelectScout(ctx, fake, srv.Client(), endpoints, "")
 	if err != nil || route != RouteGo {
 		t.Fatalf("SelectScout fallback to go = (%q, %v), want (%q, nil)", route, err, RouteGo)
 	}
 
-	_, err = SelectScout(ctx, fake.Models(), srv.Client(), endpoints, RouteGLM)
+	_, err = SelectScout(ctx, fake, srv.Client(), endpoints, RouteGLM)
 	wantErr := "No scout provider has verified included quota. zai: 4% included headroom."
 	if err == nil || !strings.Contains(err.Error(), "verified included quota") || err.Error() != wantErr {
 		t.Fatalf("SelectScout forced glm err = %v, want %q", err, wantErr)
@@ -151,7 +151,7 @@ func TestGuardrails_SelectScout(t *testing.T) {
 	zaiUsed = 0
 	mu.Unlock()
 
-	route, err = SelectScout(ctx, fake.Models(), srv.Client(), endpoints, "")
+	route, err = SelectScout(ctx, fake, srv.Client(), endpoints, "")
 	if err != nil || route != RouteGLM {
 		t.Fatalf("SelectScout restored glm = (%q, %v), want (%q, nil)", route, err, RouteGLM)
 	}
@@ -209,7 +209,7 @@ func TestGuardrails_ScoutHTTPSHosts(t *testing.T) {
 		return "mock-key", nil
 	}
 
-	route, err := SelectScout(context.Background(), fake.Models(), doer, Endpoints{}, "")
+	route, err := SelectScout(context.Background(), fake, doer, Endpoints{}, "")
 	if err != nil || route != RouteGo {
 		t.Fatalf("SelectScout with default endpoints = (%q, %v), want (%q, nil)", route, err, RouteGo)
 	}
@@ -249,7 +249,7 @@ func TestScoutAvailabilityHTTPStatusesAndRedirects(t *testing.T) {
 	fake := portstest.New(t.TempDir(), t.TempDir())
 	ctx := context.Background()
 
-	noCred, err := ScoutAvailability(ctx, fake.Models(), DefaultDoer(), Endpoints{GLM: redirectSrv.URL + "/redirect"}, RouteGLM)
+	noCred, err := ScoutAvailability(ctx, fake, DefaultDoer(), Endpoints{GLM: redirectSrv.URL + "/redirect"}, RouteGLM)
 	if err != nil || noCred != (Availability{Status: StatusUnavailable, Detail: "no credential"}) {
 		t.Fatalf("missing key = (%+v, %v)", noCred, err)
 	}
@@ -258,22 +258,22 @@ func TestScoutAvailabilityHTTPStatusesAndRedirects(t *testing.T) {
 		return "key", nil
 	}
 
-	redir, err := ScoutAvailability(ctx, fake.Models(), DefaultDoer(), Endpoints{GLM: redirectSrv.URL + "/redirect"}, RouteGLM)
+	redir, err := ScoutAvailability(ctx, fake, DefaultDoer(), Endpoints{GLM: redirectSrv.URL + "/redirect"}, RouteGLM)
 	if err != nil || redir != (Availability{Status: StatusUnknown, Detail: "zai quota check unavailable"}) {
 		t.Fatalf("redirect = (%+v, %v)", redir, err)
 	}
 
-	dep, err := ScoutAvailability(ctx, fake.Models(), redirectSrv.Client(), Endpoints{GLM: redirectSrv.URL + "/429"}, RouteGLM)
+	dep, err := ScoutAvailability(ctx, fake, redirectSrv.Client(), Endpoints{GLM: redirectSrv.URL + "/429"}, RouteGLM)
 	if err != nil || dep != (Availability{Status: StatusDepleted, Detail: "quota check returned HTTP 429"}) {
 		t.Fatalf("429 = (%+v, %v)", dep, err)
 	}
 
-	unauth, err := ScoutAvailability(ctx, fake.Models(), redirectSrv.Client(), Endpoints{GLM: redirectSrv.URL + "/401"}, RouteGLM)
+	unauth, err := ScoutAvailability(ctx, fake, redirectSrv.Client(), Endpoints{GLM: redirectSrv.URL + "/401"}, RouteGLM)
 	if err != nil || unauth != (Availability{Status: StatusUnavailable, Detail: "quota check returned HTTP 401"}) {
 		t.Fatalf("401 = (%+v, %v)", unauth, err)
 	}
 
-	unk, err := ScoutAvailability(ctx, fake.Models(), redirectSrv.Client(), Endpoints{GLM: redirectSrv.URL + "/500"}, RouteGLM)
+	unk, err := ScoutAvailability(ctx, fake, redirectSrv.Client(), Endpoints{GLM: redirectSrv.URL + "/500"}, RouteGLM)
 	if err != nil || unk != (Availability{Status: StatusUnknown, Detail: "quota check returned HTTP 500"}) {
 		t.Fatalf("500 = (%+v, %v)", unk, err)
 	}

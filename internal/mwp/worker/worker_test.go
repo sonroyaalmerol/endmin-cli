@@ -855,7 +855,7 @@ func TestWorkerInventoryExcludesProviders(t *testing.T) {
 	keys := append(slices.Clone(testPiInventory()), "cloudflare-workers-ai/@cf/cloudflare/clef-flash")
 	e.fake.AvailableFn = listModels(keys...)
 	cfg := testPrefs()
-	cfg.ExcludeProviders = []string{"cloudflare-workers-ai", modelconfig.AntigravityProvider}
+	cfg.ExcludeProviders = []string{"cloudflare-workers-ai", modelconfig.DriverProvider}
 	inv := worker.Inventory(e.deps(cfg, nil, nil), context.Background())
 	for _, key := range inv.PiKeys() {
 		if strings.HasPrefix(key, "cloudflare-workers-ai/") {

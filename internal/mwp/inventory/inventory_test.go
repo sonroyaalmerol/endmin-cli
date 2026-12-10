@@ -18,8 +18,8 @@ var (
 		{Provider: "anthropic", ID: "claude-sonnet-5-5", Name: "Sonnet"},
 	}
 	agyListed = []ports.Model{
-		{Provider: modelconfig.AntigravityProvider, ID: "gemini-4-hydrogen-low", Name: "Gemini 4 Hydrogen (Low)"},
-		{Provider: modelconfig.AntigravityProvider, ID: "gemini-4-carbon-medium", Name: "Gemini 4 Carbon (Medium)"},
+		{Provider: modelconfig.DriverProvider, ID: "gemini-4-hydrogen-low", Name: "Gemini 4 Hydrogen (Low)"},
+		{Provider: modelconfig.DriverProvider, ID: "gemini-4-carbon-medium", Name: "Gemini 4 Carbon (Medium)"},
 	}
 	full = inventory.NewSet(piListed, nil, agyListed, nil)
 )

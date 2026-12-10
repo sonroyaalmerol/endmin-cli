@@ -149,11 +149,6 @@ type Host struct {
 
 var (
 	_ mwp.Host               = (*Host)(nil)
-	_ mwp.UI                 = (*Host)(nil)
-	_ mwp.Session            = (*Host)(nil)
-	_ mwp.Models             = (*Host)(nil)
-	_ mwp.Tools              = (*Host)(nil)
-	_ mwp.Env                = (*Host)(nil)
 	_ agent.PermissionPolicy = (*StagePolicy)(nil)
 )
 
@@ -225,7 +220,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		host.log.Warn("workflow: install contracts", "error", err)
 	}
 	desc := mwp.Describe(opts.Models)
-	host.tools.known, host.tools.active = toolSets(desc)
+	host.tools.known, host.tools.active = mwp.ToolSets(desc)
 	host.bridge, err = newBridge(ctx, host)
 	if err != nil {
 		return nil, err
@@ -299,12 +294,6 @@ func (h *Host) emitError(sessionID, message string) {
 func (h *Host) describe() mwp.Description {
 	return h.engine.Describe()
 }
-
-func (h *Host) UI() mwp.UI           { return h }
-func (h *Host) Session() mwp.Session { return h }
-func (h *Host) Models() mwp.Models   { return h }
-func (h *Host) Tools() mwp.Tools     { return h }
-func (h *Host) Env() mwp.Env         { return h }
 
 func (h *Host) Start(task string) error {
 	text := strings.TrimSpace(task)

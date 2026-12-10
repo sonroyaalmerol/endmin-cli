@@ -8,19 +8,19 @@ import (
 
 func (h *Host) Current() *mwp.Current {
 	model, effort := h.sess.settings()
-	current := mwp.Current{Provider: mwp.AntigravityProvider, ID: model, Thinking: effort}
+	current := mwp.Current{Provider: mwp.DriverProvider, ID: model, Thinking: effort}
 	return &current
 }
 
 func (h *Host) Find(provider, id string) (mwp.ModelRef, bool) {
-	if id == "" || provider != mwp.AntigravityProvider {
+	if id == "" || provider != mwp.DriverProvider {
 		return mwp.ModelRef{}, false
 	}
 	return mwp.ModelRef{Provider: provider, ID: id}, true
 }
 
 func (h *Host) SetModel(model mwp.ModelRef) bool {
-	if model.ID == "" || model.Provider != mwp.AntigravityProvider {
+	if model.ID == "" || model.Provider != mwp.DriverProvider {
 		return false
 	}
 	session := h.sess.setModel(model.ID)
@@ -70,7 +70,7 @@ func (h *Host) Available(context.Context) ([]mwp.Model, error) {
 	out := make([]mwp.Model, 0, len(models.AvailableModels))
 	for _, model := range models.AvailableModels {
 		out = append(out, mwp.Model{
-			Provider:     mwp.AntigravityProvider,
+			Provider:     mwp.DriverProvider,
 			ID:           model.ModelID,
 			Name:         model.Name,
 			ProviderName: ProviderName,
@@ -103,7 +103,7 @@ type Model struct {
 }
 
 func (h *Host) AvailableModels(ctx context.Context) ([]Model, error) {
-	available, err := h.Models().Available(ctx)
+	available, err := h.Available(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func (h *Host) AvailableModels(ctx context.Context) ([]Model, error) {
 }
 
 func (h *Host) SetModelID(model string) bool {
-	return h.SetModel(mwp.ModelRef{Provider: mwp.AntigravityProvider, ID: model})
+	return h.SetModel(mwp.ModelRef{Provider: mwp.DriverProvider, ID: model})
 }
 
 func (h *Host) SetEffortLevel(level string) {

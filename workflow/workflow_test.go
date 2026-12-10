@@ -263,7 +263,7 @@ func TestAbortCancelsAndDropsQueue(t *testing.T) {
 func TestStagePolicyMatrix(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	_, baseActive := toolSets(mwp.Describe(mwp.ModelConfig{}))
+	_, baseActive := mwp.ToolSets(mwp.Describe(mwp.ModelConfig{}))
 	t.Cleanup(func() { host.SetActive(baseActive) })
 	cwd := host.Cwd()
 	cases := []struct {

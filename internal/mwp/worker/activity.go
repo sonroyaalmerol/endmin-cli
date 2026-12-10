@@ -545,9 +545,8 @@ func BrowseLogs(ctx context.Context, host ports.Host, agentDir string) error {
 	if err != nil {
 		return err
 	}
-	ui := host.UI()
 	if len(logs) == 0 {
-		ui.Notify(ports.LevelInfo, NoWorkerLogs)
+		host.Notify(ports.LevelInfo, NoWorkerLogs)
 		return nil
 	}
 	labels := make([]string, 0, len(logs))
@@ -561,7 +560,7 @@ func BrowseLogs(ctx context.Context, host ports.Host, agentDir string) error {
 		labels = append(labels, label)
 		paths[label] = log.Path
 	}
-	choice, ok := ui.Select(ctx, SelectWorkerLogs, labels)
+	choice, ok := host.Select(ctx, SelectWorkerLogs, labels)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -576,6 +575,6 @@ func BrowseLogs(ctx context.Context, host ports.Host, agentDir string) error {
 	if err != nil {
 		return err
 	}
-	ui.Editor(ctx, path, string(content))
+	host.Editor(ctx, path, string(content))
 	return nil
 }

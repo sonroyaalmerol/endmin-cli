@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/internal/idgen"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
 )
 
 func (h *Host) AgentDir() string {
@@ -23,5 +22,3 @@ func (h *Host) NewID() string {
 	}
 	return id
 }
-
-var _ mwp.Env = (*Host)(nil)

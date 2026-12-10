@@ -26,7 +26,7 @@ func (d Deps) selectSkills(ctx context.Context, stage, prompt, cwd string) (rout
 	all := skills.Discover(roots)
 	var models ports.Models
 	if d.Host != nil {
-		models = d.Host.Models()
+		models = d.Host
 	}
 	sel := router.SelectSkills(ctx, models, cfg.RouterConfig(), cfg.SkillsConfig(), stage, prompt, all, router.DeciderReady(models, cfg.RouterConfig()))
 	return sel, roots

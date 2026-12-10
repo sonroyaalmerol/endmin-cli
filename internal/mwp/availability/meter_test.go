@@ -58,16 +58,16 @@ func TestScoutReadingReportsUtilization(t *testing.T) {
 		hasUtil   bool
 		wantCalls int
 	}{
-		{"glm used percentages", RouteGLM, 200, `{"success":true,"data":{"limits":[{"percentage":20},{"percentage":65}]}}`, keyed.Models(), Availability{StatusReady, "35% included headroom"}, 0.65, true, 1},
-		{"glm exhausted", RouteGLM, 200, `{"success":true,"data":{"limits":[{"percentage":100}]}}`, keyed.Models(), Availability{StatusDepleted, "0% included headroom"}, 1, true, 1},
-		{"mimo remaining percentages", RouteMimo, 200, `{"included":{"session":{"remaining_percent":25},"weekly":{"remaining_percent":50}}}`, keyed.Models(), Availability{StatusReady, "25% included headroom"}, 0.75, true, 1},
-		{"mimo balance", RouteMimo, 200, `{"included":{"balance_usd":6,"allowance_usd":60}}`, keyed.Models(), Availability{StatusReady, "10% included headroom"}, 0.9, true, 1},
-		{"go used percentages", RouteGo, 200, `{"usage":{"rolling":{"status":"ok","percent":10},"weekly":{"status":"ok","percent":25},"monthly":{"status":"ok","percent":5}}}`, keyed.Models(), Availability{StatusReady, "75% included headroom"}, 0.25, true, 1},
-		{"go rate-limited", RouteGo, 200, `{"usage":{"rolling":{"status":"rate-limited"}}}`, keyed.Models(), Availability{StatusDepleted, "0% included headroom"}, 1, true, 1},
-		{"http 429", RouteGLM, 429, ``, keyed.Models(), Availability{StatusDepleted, "quota check returned HTTP 429"}, 0, false, 1},
-		{"http 401", RouteGLM, 401, ``, keyed.Models(), Availability{StatusUnavailable, "quota check returned HTTP 401"}, 0, false, 1},
-		{"unparseable body", RouteGLM, 200, `{"success":true,"data":{"limits":[]}}`, keyed.Models(), Availability{StatusUnknown, "quota unknown"}, 0, false, 1},
-		{"invalid json", RouteGLM, 200, `{broken`, keyed.Models(), Availability{StatusUnknown, "zai quota check unavailable"}, 0, false, 1},
+		{"glm used percentages", RouteGLM, 200, `{"success":true,"data":{"limits":[{"percentage":20},{"percentage":65}]}}`, keyed, Availability{StatusReady, "35% included headroom"}, 0.65, true, 1},
+		{"glm exhausted", RouteGLM, 200, `{"success":true,"data":{"limits":[{"percentage":100}]}}`, keyed, Availability{StatusDepleted, "0% included headroom"}, 1, true, 1},
+		{"mimo remaining percentages", RouteMimo, 200, `{"included":{"session":{"remaining_percent":25},"weekly":{"remaining_percent":50}}}`, keyed, Availability{StatusReady, "25% included headroom"}, 0.75, true, 1},
+		{"mimo balance", RouteMimo, 200, `{"included":{"balance_usd":6,"allowance_usd":60}}`, keyed, Availability{StatusReady, "10% included headroom"}, 0.9, true, 1},
+		{"go used percentages", RouteGo, 200, `{"usage":{"rolling":{"status":"ok","percent":10},"weekly":{"status":"ok","percent":25},"monthly":{"status":"ok","percent":5}}}`, keyed, Availability{StatusReady, "75% included headroom"}, 0.25, true, 1},
+		{"go rate-limited", RouteGo, 200, `{"usage":{"rolling":{"status":"rate-limited"}}}`, keyed, Availability{StatusDepleted, "0% included headroom"}, 1, true, 1},
+		{"http 429", RouteGLM, 429, ``, keyed, Availability{StatusDepleted, "quota check returned HTTP 429"}, 0, false, 1},
+		{"http 401", RouteGLM, 401, ``, keyed, Availability{StatusUnavailable, "quota check returned HTTP 401"}, 0, false, 1},
+		{"unparseable body", RouteGLM, 200, `{"success":true,"data":{"limits":[]}}`, keyed, Availability{StatusUnknown, "quota unknown"}, 0, false, 1},
+		{"invalid json", RouteGLM, 200, `{broken`, keyed, Availability{StatusUnknown, "zai quota check unavailable"}, 0, false, 1},
 		{"empty key", RouteGLM, 200, `{}`, keyless, Availability{StatusUnavailable, "no credential"}, 0, false, 0},
 		{"nil keys", RouteGo, 200, `{}`, nil, Availability{StatusUnavailable, "no credential"}, 0, false, 0},
 	}
@@ -105,7 +105,7 @@ func TestScoutReadingReportsUtilization(t *testing.T) {
 
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := ScoutReading(cancelled, keyed.Models(), nil, readingEndpoints(), RouteGLM); !errors.Is(err, context.Canceled) {
+	if _, err := ScoutReading(cancelled, keyed, nil, readingEndpoints(), RouteGLM); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a cancelled reading must surface cancellation: %v", err)
 	}
 }
@@ -234,7 +234,7 @@ func keyedModels(t *testing.T, keys ...string) ports.Models {
 		models = append(models, ports.Model{Provider: provider, ID: id})
 	}
 	fake.AvailableFn = func(context.Context) ([]ports.Model, error) { return models, nil }
-	return fake.Models()
+	return fake
 }
 
 func TestMeterProbesEachProviderOncePerDispatch(t *testing.T) {
@@ -311,7 +311,7 @@ func TestMeterProbesEachProviderOncePerDispatch(t *testing.T) {
 	if util, ok := meter.Utilization(ctx, "antigravity/gemini-4-carbon-medium"); !ok || util != 0.75 {
 		t.Fatalf("antigravity utilization = (%v, %v), want (0.75, true)", util, ok)
 	}
-	if reading, err := meter.Probe(ctx, modelconfig.AntigravityProvider); err != nil || !reading.HasUtil || reading.Util != 0.75 {
+	if reading, err := meter.Probe(ctx, modelconfig.DriverProvider); err != nil || !reading.HasUtil || reading.Util != 0.75 {
 		t.Fatalf("Probe(antigravity) = (%+v, %v)", reading, err)
 	}
 
@@ -366,7 +366,7 @@ func TestMeterKeepsUnknownUtilizationExplicit(t *testing.T) {
 
 	keyless := portstest.New(t.TempDir(), t.TempDir())
 	keyless.APIKeyFn = func(context.Context, string) (string, error) { return "", nil }
-	blank := NewMeter(keyless.Models(), srv.Client(), srv.endpoints(), nil)
+	blank := NewMeter(keyless, srv.Client(), srv.endpoints(), nil)
 	if util, ok := blank.Utilization(ctx, "ollama-cloud/kimi-k2.7-code"); ok || util != 0 {
 		t.Fatalf("without a credential the utilization stays unknown, got (%v, %v)", util, ok)
 	}

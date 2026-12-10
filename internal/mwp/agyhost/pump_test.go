@@ -18,7 +18,7 @@ func TestDrainIsBounded(t *testing.T) {
 	host, _ := f.start()
 	ex := &fakeExecutor{desc: engine.Describe(modelconfig.Config{})}
 	for i := range agyhost.MaxDrainSteps + 4 {
-		host.Session().SendUserMessage(fmt.Sprintf("Instruction %d", i), ports.SendOpts{})
+		host.SendUserMessage(fmt.Sprintf("Instruction %d", i), ports.SendOpts{})
 	}
 	instructions, notices := host.Drain(f.ctx, ex)
 	if len(instructions) != agyhost.MaxDrainSteps || instructions[0] != "Instruction 0" || instructions[agyhost.MaxDrainSteps-1] != "Instruction 15" {
@@ -32,8 +32,8 @@ func TestDrainIsBounded(t *testing.T) {
 		t.Fatalf("an overflow must drop the queue and consume the notices")
 	}
 
-	host.Session().SendUserMessage("/mwp-pause", ports.SendOpts{})
-	host.Session().SendUserMessage("Dropped", ports.SendOpts{})
+	host.SendUserMessage("/mwp-pause", ports.SendOpts{})
+	host.SendUserMessage("Dropped", ports.SendOpts{})
 	ex.fail = errors.New("nope")
 	instructions, notices = host.Drain(f.ctx, ex)
 	want = fmt.Sprintf(agyhost.DrainStoppedFmt, "command /mwp-pause failed: nope", 1)
@@ -44,26 +44,26 @@ func TestDrainIsBounded(t *testing.T) {
 		t.Fatalf("commands = %q starts = %d", ex.commands, ex.starts)
 	}
 
-	host.Session().SendUserMessage("/mwp", ports.SendOpts{ExpandTemplates: true})
-	host.Session().SendUserMessage("Kept", ports.SendOpts{})
+	host.SendUserMessage("/mwp", ports.SendOpts{ExpandTemplates: true})
+	host.SendUserMessage("Kept", ports.SendOpts{})
 	ex.fail = nil
 	ex.onCommand = func() {
-		_, err := host.Session().NewSession(f.ctx, ports.NewSessionSpec{Entries: []ports.Entry{}})
+		_, err := host.NewSession(f.ctx, ports.NewSessionSpec{Entries: []ports.Entry{}})
 		must(t, err)
 	}
 	instructions, notices = host.Drain(f.ctx, ex)
 	if len(instructions) != 1 || instructions[0] != "Kept" || len(notices) != 0 || ex.starts != 1 {
 		t.Fatalf("a rotated session must start like a new one: %q %+v starts = %d", instructions, notices, ex.starts)
 	}
-	if host.Session().SessionID() == "" || len(host.Session().SessionID()) != 16 {
-		t.Fatalf("session id = %q", host.Session().SessionID())
+	if host.SessionID() == "" || len(host.SessionID()) != 16 {
+		t.Fatalf("session id = %q", host.SessionID())
 	}
 
 	ex.onCommand = nil
-	host.Session().SendUserMessage("/mwp-pause", ports.SendOpts{})
-	host.Session().SendUserMessage("Later", ports.SendOpts{})
-	host.Session().SendUserMessage("/mwp", ports.SendOpts{})
-	host.Session().SendUserMessage("Last", ports.SendOpts{})
+	host.SendUserMessage("/mwp-pause", ports.SendOpts{})
+	host.SendUserMessage("Later", ports.SendOpts{})
+	host.SendUserMessage("/mwp", ports.SendOpts{})
+	host.SendUserMessage("Last", ports.SendOpts{})
 	instructions, notices = host.Drain(f.ctx, ex)
 	if len(instructions) != 2 || instructions[0] != "Later" || instructions[1] != "Last" || ex.starts != 1 || len(notices) != 0 {
 		t.Fatalf("commands and instructions must interleave in order: %q %+v starts = %d", instructions, notices, ex.starts)
@@ -77,8 +77,8 @@ func TestDrainHonoursCancelledContext(t *testing.T) {
 	f := newFixture(t)
 	host, _ := f.start()
 	ex := &fakeExecutor{desc: engine.Describe(modelconfig.Config{})}
-	host.Session().SendUserMessage("First", ports.SendOpts{})
-	host.Session().SendUserMessage("Second", ports.SendOpts{})
+	host.SendUserMessage("First", ports.SendOpts{})
+	host.SendUserMessage("Second", ports.SendOpts{})
 	ctx, cancel := context.WithCancel(f.ctx)
 	cancel()
 	instructions, notices := host.Drain(ctx, ex)

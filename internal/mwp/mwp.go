@@ -14,11 +14,6 @@ import (
 
 type (
 	Host               = ports.Host
-	Session            = ports.Session
-	Models             = ports.Models
-	Tools              = ports.Tools
-	UI                 = ports.UI
-	Env                = ports.Env
 	ModelRef           = ports.ModelRef
 	Marker             = ports.Marker
 	Model              = ports.Model
@@ -121,7 +116,7 @@ const (
 	StopReasonError   = engine.StopReasonError
 	StopReasonAborted = engine.StopReasonAborted
 
-	AntigravityProvider = modelconfig.AntigravityProvider
+	DriverProvider = modelconfig.DriverProvider
 )
 
 var (
@@ -136,10 +131,9 @@ var (
 	ExposedToolNames     = agyhost.ExposedToolNames
 	StageMarker          = workflow.StageMarker
 	CanonicalToolName    = agyhost.CanonicalToolName
-	ResearchListTools    = workflow.ResearchListTools
-	ResearchWebTools     = workflow.ResearchWebTools
+	ToolSets             = engine.ToolSets
 )
 
-func NewJudge(cfg ModelConfig, models Models, agentDir string) Classifier {
+func NewJudge(cfg ModelConfig, models ports.Models, agentDir string) Classifier {
 	return router.NewJudge(cfg, models, agentDir)
 }

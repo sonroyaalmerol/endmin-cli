@@ -48,7 +48,7 @@ func cancelled(reason string) error {
 }
 
 func inStageSession(host ports.Host) bool {
-	return len(host.Session().CustomEntries(workflow.MarkerType)) > 0
+	return len(host.CustomEntries(workflow.MarkerType)) > 0
 }
 
 func BeforeCompact(ctx context.Context, host ports.Host, doer availability.Doer, endpoints availability.Endpoints, prefs, excluded []string, ev CompactionEvent) CompactionResult {
@@ -71,7 +71,7 @@ func BeforeCompact(ctx context.Context, host ports.Host, doer availability.Doer,
 
 func cancelResult(ctx context.Context, host ports.Host, reason string) CompactionResult {
 	if ctx.Err() == nil {
-		host.UI().Notify(ports.LevelWarning, CancelledText(reason))
+		host.Notify(ports.LevelWarning, CancelledText(reason))
 	}
 	return CompactionResult{Cancel: true}
 }
@@ -82,12 +82,12 @@ func summarize(ctx context.Context, host ports.Host, doer availability.Doer, end
 		return CompactionResult{}, err
 	}
 	if len(stale) > 0 {
-		host.UI().Notify(ports.LevelWarning, StalePrefsText(stale))
+		host.Notify(ports.LevelWarning, StalePrefsText(stale))
 	}
 	if len(keys) == 0 {
 		return CompactionResult{}, cancelled(NoEligibleText(prefs))
 	}
-	candidates := availability.ModelCandidates(host.Models(), doer, endpoints, keys)
+	candidates := availability.ModelCandidates(host, doer, endpoints, keys)
 	selected, err := availability.ResolveModel(ctx, host, availability.RoleCompaction, keys[0], candidates, false)
 	if err != nil {
 		return CompactionResult{}, err
@@ -96,12 +96,12 @@ func summarize(ctx context.Context, host ports.Host, doer availability.Doer, end
 		return CompactionResult{}, cancelled(NoEligibleText(prefs))
 	}
 	provider, id, _ := strings.Cut(selected, "/")
-	model, ok := host.Models().Find(provider, id)
+	model, ok := host.Find(provider, id)
 	if !ok {
 		return CompactionResult{}, cancelled(ReasonNotRegistered)
 	}
 
-	response, err := host.Models().Complete(ctx, request(host, model, ev))
+	response, err := host.Complete(ctx, request(host, model, ev))
 	if err != nil {
 		if ctx.Err() == nil && availability.AvailabilityFailure(err.Error()) {
 			if _, chooseErr := availability.ChooseReplacement(ctx, host, availability.RoleCompaction, keys[0], selected, candidates, availability.FailureLabel(err.Error()), true); chooseErr != nil {
@@ -129,7 +129,7 @@ func summarize(ctx context.Context, host ports.Host, doer availability.Doer, end
 }
 
 func compactionKeys(ctx context.Context, host ports.Host, prefs, excluded []string) (keys, stale []string, err error) {
-	listed, err := host.Models().Available(ctx)
+	listed, err := host.Available(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", availability.DetailModelsUnavailable, err)
 	}
@@ -138,7 +138,7 @@ func compactionKeys(ctx context.Context, host ports.Host, prefs, excluded []stri
 		return cfg.Excluded(model.Provider)
 	})
 	keys, stale = modelconfig.Apply(prefs, ports.Keys(listed))
-	if current := host.Models().Current(); current != nil {
+	if current := host.Current(); current != nil {
 		keys = slices.DeleteFunc(keys, func(key string) bool {
 			_, id, _ := strings.Cut(key, "/")
 			return strings.EqualFold(id, current.ID)
@@ -151,11 +151,11 @@ func request(host ports.Host, model ports.ModelRef, ev CompactionEvent) ports.Co
 	return ports.CompleteRequest{
 		Model:          model,
 		SystemPrompt:   SystemPrompt,
-		Messages:       []ports.Message{{Role: CompactionRoleUser, Content: UserContent(ev.CustomInstructions, ev.PreviousSummary, ev.Transcript), Timestamp: host.Env().Now().UnixMilli()}},
-		MaxTokens:      ports.CapMaxTokens(host.Models(), model, CompactionMaxTokens),
+		Messages:       []ports.Message{{Role: CompactionRoleUser, Content: UserContent(ev.CustomInstructions, ev.PreviousSummary, ev.Transcript), Timestamp: host.Now().UnixMilli()}},
+		MaxTokens:      ports.CapMaxTokens(host, model, CompactionMaxTokens),
 		Reasoning:      CompactionReasoning,
 		CacheRetention: CompactionCacheRetention,
-		SessionID:      host.Env().NewID(),
+		SessionID:      host.NewID(),
 	}
 }
 

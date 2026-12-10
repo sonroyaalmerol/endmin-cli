@@ -16,11 +16,6 @@ var (
 	scoutFilePattern = regexp.MustCompile(`^scout(?:-[0-9a-f-]{36})?\.md$`)
 )
 
-var (
-	ResearchWebTools  = []string{"web_enable", "web_search", "fetch_content", "get_search_content", "source_check", "ollama_web_search", "ollama_web_fetch"}
-	ResearchListTools = []string{"grep", "find", "ls"}
-)
-
 type EntryReader interface {
 	CustomEntries(customType string) []json.RawMessage
 }

@@ -69,7 +69,7 @@ func TestStagePolicyBridgeCallsAreAllowed(t *testing.T) {
 func TestStagePolicyUnknownTools(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	_, baseActive := toolSets(mwp.Describe(mwp.ModelConfig{}))
+	_, baseActive := mwp.ToolSets(mwp.Describe(mwp.ModelConfig{}))
 	host.SetActive(baseActive)
 	cases := []struct {
 		name  string

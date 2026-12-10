@@ -28,7 +28,7 @@ var (
 		{Provider: "ollama-cloud", ID: "kimi-k2.7-code"},
 		{Provider: "opencode-go", ID: "deepseek-v4.1-flash"},
 	}
-	pickerAgy = []ports.Model{{Provider: modelconfig.AntigravityProvider, ID: "gemini-4-carbon-medium"}}
+	pickerAgy = []ports.Model{{Provider: modelconfig.DriverProvider, ID: "gemini-4-carbon-medium"}}
 )
 
 func pickerPrefs() modelconfig.Config {
@@ -135,7 +135,7 @@ func newPickerEnv(t *testing.T) *pickerEnv {
 			Mimo: srv.URL + "/mimo",
 			Go:   srv.URL + "/go",
 		},
-		models: fake.Models(),
+		models: fake,
 		inv:    inventory.NewSet(pickerPi, nil, pickerAgy, nil),
 		doer: doerFunc(func(req *http.Request) (*http.Response, error) {
 			hitsMu.Lock()
@@ -473,7 +473,7 @@ func TestPickImplementerDemotedCodexBeforeUnscoredGLM(t *testing.T) {
 			opts := PickOptions{Demote: map[string]bool{codex: true}, Router: func(context.Context, string, string, []string) Decision {
 				return Decision{Ranked: []Scored{{Key: kimi}, {Key: gemini}}, Unscored: tc.unknown}
 			}}
-			choice, err := PickImplementerWith(context.Background(), cfg, inv, fake.Models(), env.doer, env.endpoints, nil, geminiOut, opts)
+			choice, err := PickImplementerWith(context.Background(), cfg, inv, fake, env.doer, env.endpoints, nil, geminiOut, opts)
 			if err != nil || choice.Model != tc.want || len(choice.Notes) != 2 || !strings.HasPrefix(choice.Notes[0], kimi+": ") || !strings.HasPrefix(choice.Notes[1], gemini+": ") {
 				t.Fatalf("pick = %+v, %v, want %s", choice, err, tc.want)
 			}
@@ -512,7 +512,7 @@ func TestPickImplementer_Eligibility(t *testing.T) {
 	cfg := modelconfig.Config{
 		Implementers: []string{"opencode-go/grok-4.7", "opencode-go/kimi-k3.1-pro"},
 	}
-	res, err := PickImplementer(ctx, cfg, inv, fake.Models(), srv.Client(), endpoints, nil, nil)
+	res, err := PickImplementer(ctx, cfg, inv, fake, srv.Client(), endpoints, nil, nil)
 	if err != nil {
 		t.Fatalf("PickImplementer err = %v", err)
 	}
@@ -526,7 +526,7 @@ func TestPickImplementer_Eligibility(t *testing.T) {
 	allBad := modelconfig.Config{
 		Implementers: []string{"opencode-go/grok-4.7"},
 	}
-	none, err := PickImplementer(ctx, allBad, inv, fake.Models(), srv.Client(), endpoints, nil, nil)
+	none, err := PickImplementer(ctx, allBad, inv, fake, srv.Client(), endpoints, nil, nil)
 	if err != nil {
 		t.Fatalf("PickImplementer(all ineligible) err = %v", err)
 	}
@@ -543,7 +543,7 @@ func TestPickImplementer_Eligibility(t *testing.T) {
 		}
 		return decision
 	}
-	choice, err := PickImplementerWith(ctx, cfg, inv, fake.Models(), srv.Client(), endpoints, nil, nil, PickOptions{Stage: "execute", Prompt: "Fix it", Router: routerFn})
+	choice, err := PickImplementerWith(ctx, cfg, inv, fake, srv.Client(), endpoints, nil, nil, PickOptions{Stage: "execute", Prompt: "Fix it", Router: routerFn})
 	if err != nil {
 		t.Fatalf("PickImplementerWith err = %v", err)
 	}
