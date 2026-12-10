@@ -209,13 +209,12 @@ func ScoutRead(ctx context.Context, runner Runner, cwd, path string, line, limit
 }
 
 const (
-	scoutTimeout     = 10 * time.Minute
-	scoutMaxTurns    = 40
-	scoutFilesTool   = "scout_files"
-	scoutSearchTool  = "scout_search"
-	scoutReadTool    = "scout_read"
-	scoutSkillTool   = "scout_skill"
-	scoutToolMaxArgs = 8
+	scoutTimeout    = 10 * time.Minute
+	scoutMaxTurns   = 40
+	scoutFilesTool  = "scout_files"
+	scoutSearchTool = "scout_search"
+	scoutReadTool   = "scout_read"
+	scoutSkillTool  = "scout_skill"
 )
 
 type ScoutParams struct {
