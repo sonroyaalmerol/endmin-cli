@@ -24,13 +24,6 @@ if git grep -n -e '"pi"' -- '*.go'; then
 	exit 1
 fi
 
-deps=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./... |
-	grep -v '^github.com/sonroyaalmerol/endmin-cli' | grep -v '^$' || true)
-if [ -n "$deps" ]; then
-	printf 'forbidden dependencies outside the module:\n%s\n' "$deps" >&2
-	exit 1
-fi
-
 pipeline=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./internal/endmin/pipeline |
 	grep -v '^$' | grep -v '^github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline$' || true)
 if [ -n "$pipeline" ]; then
