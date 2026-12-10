@@ -73,6 +73,18 @@ func selected(ctx context.Context, ch chan int) {
 	}
 }
 
+func selectedSingleReceive(ch chan int) {
+	select {
+	case <-ch:
+	}
+}
+
+func selectedSingleSend(ch chan int) {
+	select {
+	case ch <- 1:
+	}
+}
+
 func bufferedSend() {
 	ch := make(chan int, 1)
 	ch <- 1
@@ -97,6 +109,15 @@ func bufferedSendDynamic(n int) {
 }
 
 func tracked(wg *sync.WaitGroup) {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		println("x")
+	}()
+}
+
+func localWaitGroupNeverWaited() {
+	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()

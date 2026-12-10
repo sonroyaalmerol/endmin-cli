@@ -23,13 +23,15 @@ import (
 const modulePath = "github.com/sonroyaalmerol/snry-agy"
 
 var allow = map[string]string{
-	"acp/conn.go:Conn.Wait:R6":           "bounded by the conn read and write loops",
-	"cmd/snry-agy/main.go:runServe:R6":   "Serve blocks on stdin; the process exits after",
-	"core/core.go:Run.Close:R6":          "done closer bounded by the run wg",
-	"rpc/server.go:Server.stop:R6":       "done closer bounded by the handler wg",
-	"workflow/bridge.go:RunBridge:R6":    "os.Stdin cannot be unblocked; the result is drained on return",
-	"workflow/bridge.go:bridge.close:R6": "done closer bounded by the bridge wg",
-	"workflow/workflow.go:Host.Close:R6": "done closer bounded by the host wg",
+	"acp/conn.go:Conn.Wait:R6":                 "bounded by the conn read and write loops",
+	"cmd/snry-agy/main.go:runServe:R6":         "Serve blocks on stdin; the process exits after",
+	"core/core.go:Run.Close:R6":                "done closer bounded by the run wg",
+	"internal/acptest/fake.go:Command.Wait:R5": "done is closed by stop, which the starter goroutine triggers when the conn closes",
+	"internal/acptest/fake.go:Host.Starter:R6": "exits when the fake conn closes; the conn is closed by the process under test",
+	"rpc/server.go:Server.stop:R6":             "done closer bounded by the handler wg",
+	"workflow/bridge.go:RunBridge:R6":          "os.Stdin cannot be unblocked; the result is drained on return",
+	"workflow/bridge.go:bridge.close:R6":       "done closer bounded by the bridge wg",
+	"workflow/workflow.go:Host.Close:R6":       "done closer bounded by the host wg",
 }
 
 type violation struct {
@@ -347,11 +349,28 @@ func (a *analyzer) isReceiveStatement(u *ast.UnaryExpr, stack []ast.Node) bool {
 
 func inCommClause(stack []ast.Node) bool {
 	for i := len(stack) - 1; i >= 0; i-- {
-		if _, ok := stack[i].(*ast.CommClause); ok {
-			return true
+		if _, ok := stack[i].(*ast.CommClause); !ok {
+			continue
 		}
+		sel := enclosingSelect(stack[:i])
+		return sel != nil && selectExempt(sel)
 	}
 	return false
+}
+
+func selectExempt(sel *ast.SelectStmt) bool {
+	clauses := 0
+	for _, item := range sel.Body.List {
+		clause, ok := item.(*ast.CommClause)
+		if !ok {
+			continue
+		}
+		if clause.Comm == nil {
+			return true
+		}
+		clauses++
+	}
+	return clauses >= 2
 }
 
 func (a *analyzer) isBuffered(x ast.Expr) bool {
@@ -438,16 +457,95 @@ func (a *analyzer) isBufferedMake(expr ast.Expr) bool {
 }
 
 func (a *analyzer) tracked(g *ast.GoStmt, stack []ast.Node) bool {
+	inLit := false
 	if lit, ok := g.Call.Fun.(*ast.FuncLit); ok && lit.Body != nil {
-		if a.hasTracking(lit.Body, token.NoPos) {
-			return true
-		}
+		inLit = a.hasTracking(lit.Body, token.NoPos)
 	}
 	fd := enclosingFunc(stack)
 	if fd == nil || fd.Body == nil {
+		return inLit
+	}
+	if !inLit && !a.hasTracking(fd.Body, g.Pos()) {
 		return false
 	}
-	return a.hasTracking(fd.Body, g.Pos())
+	for _, obj := range a.localTrackers(fd, g.Pos()) {
+		if !a.waited(fd.Body, obj) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *analyzer) localTrackers(fd *ast.FuncDecl, before token.Pos) []types.Object {
+	var out []types.Object
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		if n == nil || n.Pos() >= before {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		if sel.Sel.Name != "Go" && (sel.Sel.Name != "Add" || !a.isWaitGroup(sel.X)) {
+			return true
+		}
+		id, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		obj := a.info.Uses[id]
+		if obj != nil && a.localTo(obj, fd) {
+			out = append(out, obj)
+		}
+		return true
+	})
+	return out
+}
+
+func (a *analyzer) waited(root ast.Node, obj types.Object) bool {
+	found := false
+	ast.Inspect(root, func(n ast.Node) bool {
+		if n == nil || found {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Wait" {
+			return true
+		}
+		id, ok := sel.X.(*ast.Ident)
+		if ok && a.info.Uses[id] == obj {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+func (a *analyzer) localTo(obj types.Object, fd *ast.FuncDecl) bool {
+	if obj == nil || fd == nil || fd.Body == nil {
+		return false
+	}
+	if obj.Pos() <= fd.Body.Pos() || obj.Pos() >= fd.Body.End() {
+		return false
+	}
+	fn, ok := a.info.Scopes[fd.Type]
+	if !ok || fn == nil {
+		return false
+	}
+	for scope := obj.Parent(); scope != nil; scope = scope.Parent() {
+		if scope == fn {
+			return true
+		}
+	}
+	return false
 }
 
 func enclosingFunc(stack []ast.Node) *ast.FuncDecl {
@@ -654,6 +752,7 @@ func loadModule(t *testing.T, root string) []*scan {
 			Types:      map[ast.Expr]types.TypeAndValue{},
 			Uses:       map[*ast.Ident]types.Object{},
 			Defs:       map[*ast.Ident]types.Object{},
+			Scopes:     map[ast.Node]*types.Scope{},
 			Selections: map[*ast.SelectorExpr]*types.Selection{},
 		}
 		conf := types.Config{Importer: imp}
@@ -707,7 +806,7 @@ func TestCheckerCatchesFixture(t *testing.T) {
 	for _, v := range newAnalyzer(fset, info).scanFile(file, "testdata/bad/bad.go") {
 		got[v.rule]++
 	}
-	want := map[string]int{"R1": 2, "R2": 2, "R3": 1, "R4": 3, "R5": 6, "R6": 1}
+	want := map[string]int{"R1": 2, "R2": 2, "R3": 1, "R4": 3, "R5": 8, "R6": 2}
 	for rule, count := range want {
 		if got[rule] != count {
 			t.Errorf("%s violations = %d, want %d", rule, got[rule], count)
@@ -731,6 +830,7 @@ func parseFixture(t *testing.T, name string) (*token.FileSet, *ast.File, *types.
 		Types:      map[ast.Expr]types.TypeAndValue{},
 		Uses:       map[*ast.Ident]types.Object{},
 		Defs:       map[*ast.Ident]types.Object{},
+		Scopes:     map[ast.Node]*types.Scope{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}
 	conf := types.Config{Importer: importer.Default()}

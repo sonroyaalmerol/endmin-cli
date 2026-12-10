@@ -432,10 +432,7 @@ func (h *Host) Starter() acp.Starter {
 			fake.SetScript(*script)
 		}
 		command := NewCommand(func() error { return agentToClientW.Close() })
-		var wg sync.WaitGroup
-		wg.Add(1)
 		go func() {
-			defer wg.Done()
 			<-conn.Done()
 			command.stop()
 		}()
@@ -455,9 +452,7 @@ func NewCommand(onExit func() error) *Command {
 }
 
 func (c *Command) Wait() error {
-	select {
-	case <-c.done:
-	}
+	<-c.done
 	return c.err
 }
 
