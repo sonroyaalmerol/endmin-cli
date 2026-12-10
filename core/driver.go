@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/apiagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -132,7 +133,11 @@ func (d apiDriver) Prepare(_ context.Context, env DriverEnv) (DriverConfig, erro
 	}
 	models := slices.Clone(d.opts.Models)
 	if len(models) == 0 {
-		models = slices.Clone(cfg.Primary)
+		for _, key := range cfg.Chain(role.Primary) {
+			if !modelconfig.IsAntigravity(key) && !modelconfig.IsPattern(key) {
+				models = append(models, key)
+			}
+		}
 	}
 	model := strings.TrimSpace(env.Model)
 	if len(models) == 0 && model != "" {

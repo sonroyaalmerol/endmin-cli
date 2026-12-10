@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -329,22 +330,22 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	cfg := w.deps.Config.Models
 	inv := w.deps.inventory(ctx)
 	prompt := router.ImplementerPrompt(string(taskBytes), plan, params.Prompt)
-	chain, missing := inv.ImplementerCandidates(cfg.Implementers)
+	chain, missing := inv.Candidates(role.Implementer, cfg.Chain(role.Implementer))
 	if missing != nil {
 		chain = nil
 	}
 	meter := availability.NewMeter(host, w.deps.Doer, w.deps.Endpoints, w.geminiReading)
 	pick := router.PickOptions{Meter: meter}
 	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
-	skillSel, _ := w.deps.selectSkills(ctx, RouterStageExecute, brief, cwd)
+	skillSel, _ := w.deps.selectSkills(ctx, role.Implementer.Spec().RouterStage, brief, cwd)
 	prompt += skillText(skillSel, skills.AccessRead)
 	var routed routeTask
 	var decision router.Decision
 	routerDecided := false
 	if w.deps.routingEnabled() {
-		routed = w.deps.routeTask(params.RunID, RouterStageExecute, brief, chain)
+		routed = w.deps.routeTask(params.RunID, role.Implementer.Spec().RouterStage, brief, chain)
 		pick = router.PickOptions{
-			Stage:  RouterStageExecute,
+			Stage:  role.Implementer.Spec().RouterStage,
 			Prompt: brief,
 			Demote: routed.exclude,
 			Meter:  meter,
@@ -481,13 +482,13 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 		}, nil
 	}
 	report := TruncateHead(result.Text, SummaryLimit).Content
-	artifact, err := WriteWorkerArtifact(store, filepath.Join(run, "04_execute", "output"), ImplementStage, fmt.Sprintf(ImplementArtifactFmt, model, report, changed))
+	artifact, err := WriteWorkerArtifact(store, filepath.Join(run, "04_execute", "output"), string(role.Implementer.Spec().Stage), fmt.Sprintf(ImplementArtifactFmt, model, report, changed))
 	if err != nil {
 		return ToolResult{}, err
 	}
 	host.AppendEntry(workflow.WorkerReceiptType, map[string]any{
 		"runId":    params.RunID,
-		"stage":    ImplementStage,
+		"stage":    string(role.Implementer.Spec().Stage),
 		"artifact": artifact,
 		"model":    model,
 	})

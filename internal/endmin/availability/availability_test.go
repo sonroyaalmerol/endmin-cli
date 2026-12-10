@@ -16,6 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 func TestGuardrails_ChooseReplacementNoUI(t *testing.T) {
@@ -23,14 +24,14 @@ func TestGuardrails_ChooseReplacementNoUI(t *testing.T) {
 	fake := portstest.New(agentDir, t.TempDir())
 	fake.SetHasUI(false)
 
-	got, err := ChooseReplacement(context.Background(), fake, RoleResearch, "zai/glm", "zai/glm", nil, "429", true)
+	got, err := ChooseReplacement(context.Background(), fake, role.Scout, "zai/glm", "zai/glm", nil, "429", true)
 	if err != nil {
 		t.Fatalf("ChooseReplacement err = %v", err)
 	}
 	if got != "" {
 		t.Fatalf("ChooseReplacement no UI = %q, want empty", got)
 	}
-	saved, err := LoadReplacement(agentDir, RoleResearch)
+	saved, err := LoadReplacement(agentDir, role.Scout)
 	if err != nil {
 		t.Fatalf("LoadReplacement err = %v", err)
 	}
@@ -55,7 +56,7 @@ func TestGuardrails_TimeoutFailure(t *testing.T) {
 func TestReplacementStoreRoundTrip(t *testing.T) {
 	agentDir := t.TempDir()
 
-	initial, err := LoadReplacement(agentDir, RolePrimary)
+	initial, err := LoadReplacement(agentDir, role.Primary)
 	if err != nil || initial != nil {
 		t.Fatalf("LoadReplacement missing = (%+v, %v), want (nil, nil)", initial, err)
 	}
@@ -67,11 +68,11 @@ func TestReplacementStoreRoundTrip(t *testing.T) {
 		BlockedPool: "zai",
 		CheckAfter:  1796610931000,
 	}
-	if err := SaveReplacement(agentDir, RolePrimary, want); err != nil {
+	if err := SaveReplacement(agentDir, role.Primary, want); err != nil {
 		t.Fatalf("SaveReplacement err = %v", err)
 	}
 
-	path := ReplacementPath(agentDir, RolePrimary)
+	path := ReplacementPath(agentDir, role.Primary)
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("Stat(%q) err = %v", path, err)
@@ -94,26 +95,26 @@ func TestReplacementStoreRoundTrip(t *testing.T) {
 		}
 	}
 
-	got, err := LoadReplacement(agentDir, RolePrimary)
+	got, err := LoadReplacement(agentDir, role.Primary)
 	if err != nil || got == nil || *got != want {
 		t.Fatalf("LoadReplacement = (%+v, %v), want (%+v, nil)", got, err, want)
 	}
 
-	if err := os.WriteFile(ReplacementPath(agentDir, RoleReview), []byte(`{"selected":"x"}`), 0o600); err != nil {
+	if err := os.WriteFile(ReplacementPath(agentDir, role.Reviewer), []byte(`{"selected":"x"}`), 0o600); err != nil {
 		t.Fatalf("WriteFile incomplete json err = %v", err)
 	}
-	incomplete, err := LoadReplacement(agentDir, RoleReview)
+	incomplete, err := LoadReplacement(agentDir, role.Reviewer)
 	if err != nil || incomplete != nil {
 		t.Fatalf("LoadReplacement incomplete = (%+v, %v), want (nil, nil)", incomplete, err)
 	}
 
-	if err := ClearReplacement(agentDir, RolePrimary); err != nil {
+	if err := ClearReplacement(agentDir, role.Primary); err != nil {
 		t.Fatalf("ClearReplacement err = %v", err)
 	}
-	if err := ClearReplacement(agentDir, RolePrimary); err != nil {
+	if err := ClearReplacement(agentDir, role.Primary); err != nil {
 		t.Fatalf("ClearReplacement second call err = %v", err)
 	}
-	after, err := LoadReplacement(agentDir, RolePrimary)
+	after, err := LoadReplacement(agentDir, role.Primary)
 	if err != nil || after != nil {
 		t.Fatalf("LoadReplacement after clear = (%+v, %v), want (nil, nil)", after, err)
 	}
@@ -193,7 +194,7 @@ func TestChooseReplacementAndResolveModel(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	chosen, err := ChooseReplacement(ctx, fake, RolePrimary, "zai/glm-5.4", "zai/glm-5.4", candidates, "429", true)
+	chosen, err := ChooseReplacement(ctx, fake, role.Primary, "zai/glm-5.4", "zai/glm-5.4", candidates, "429", true)
 	if err != nil {
 		t.Fatalf("ChooseReplacement err = %v", err)
 	}
@@ -220,20 +221,20 @@ func TestChooseReplacementAndResolveModel(t *testing.T) {
 
 	zaiReady = true
 	nowMs += 60_000
-	held, err := ResolveModel(ctx, fake, RolePrimary, "zai/glm-5.4", candidates, true)
+	held, err := ResolveModel(ctx, fake, role.Primary, "zai/glm-5.4", candidates, true)
 	if err != nil || held != "ollama-cloud/mimo-v2.6-flash" {
 		t.Fatalf("ResolveModel during cooldown = (%q, %v), want (ollama-cloud/mimo-v2.6-flash, nil)", held, err)
 	}
 
 	nowMs += CooldownMillis
-	restored, err := ResolveModel(ctx, fake, RolePrimary, "zai/glm-5.4", candidates, true)
+	restored, err := ResolveModel(ctx, fake, role.Primary, "zai/glm-5.4", candidates, true)
 	if err != nil || restored != "zai/glm-5.4" {
 		t.Fatalf("ResolveModel after cooldown = (%q, %v), want (zai/glm-5.4, nil)", restored, err)
 	}
 	if len(fake.Notifies) != 1 || fake.Notifies[0] != (portstest.NotifyCall{Level: ports.LevelInfo, Message: "primary: restored zai/glm-5.4"}) {
 		t.Fatalf("notifies = %+v, want restored info notice", fake.Notifies)
 	}
-	if rep, err := LoadReplacement(agentDir, RolePrimary); err != nil || rep != nil {
+	if rep, err := LoadReplacement(agentDir, role.Primary); err != nil || rep != nil {
 		t.Fatalf("expected replacement cleared on restore, got (%+v, %v)", rep, err)
 	}
 }

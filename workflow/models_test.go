@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 type chatServer struct {
@@ -85,7 +86,7 @@ func workerConfig(url string) endmin.ModelConfig {
 		Providers: map[string]modelconfig.Provider{
 			"test": {BaseURL: url, Tools: true, JSONSchema: true},
 		},
-		Reviewer: []string{"test/judge-model"},
+		Roles: map[role.Role][]string{role.Reviewer: {"test/judge-model"}},
 	}
 }
 

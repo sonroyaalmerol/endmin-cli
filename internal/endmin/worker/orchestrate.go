@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -31,7 +32,6 @@ const (
 	artifactReserve = HandoffLimit - handoffReserve
 	unmanagedNote   = "02_implement"
 	findingsName    = "findings"
-	scoutName       = "scout"
 )
 
 type Config struct {
@@ -70,11 +70,11 @@ type AgyParams struct {
 type AgyWorker struct {
 	deps     Deps
 	mu       sync.Mutex
-	awaiting map[availability.Role]bool
+	awaiting map[role.Role]bool
 }
 
 func NewAgyWorker(deps Deps) *AgyWorker {
-	return &AgyWorker{deps: deps.withDefaults(), awaiting: map[availability.Role]bool{}}
+	return &AgyWorker{deps: deps.withDefaults(), awaiting: map[role.Role]bool{}}
 }
 
 func (d Deps) withDefaults() Deps {
@@ -145,56 +145,37 @@ func (d Deps) inventory(ctx context.Context) inventory.Set {
 func (w *AgyWorker) ClearAwaiting() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.awaiting = map[availability.Role]bool{}
+	w.awaiting = map[role.Role]bool{}
 }
 
-func (w *AgyWorker) isAwaiting(role availability.Role) bool {
+func (w *AgyWorker) isAwaiting(r role.Role) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.awaiting[role]
+	return w.awaiting[r]
 }
 
-func (w *AgyWorker) addAwaiting(role availability.Role) {
+func (w *AgyWorker) addAwaiting(r role.Role) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.awaiting[role] = true
+	w.awaiting[r] = true
 }
 
 func (w *AgyWorker) geminiReading(ctx context.Context) (availability.Reading, error) {
 	return GeminiReading(ctx, w.deps.Runner)
 }
 
-const (
-	RoleResearch    = "research"
-	RoleReview      = "review"
-	RoleImplementer = "implementer"
-)
-
-func (w *AgyWorker) chain(inv inventory.Set, cfg modelconfig.Config, discovery bool, requested string) (chain []string, notes []string, missing *inventory.Missing) {
-	workerInventory := inventory.Set{Worker: inv.Worker, WorkerErr: inv.WorkerErr}
-	agyInventory := inventory.Set{Agy: inv.Agy, AgyErr: inv.AgyErr}
-	providers := cfg.RouterConfig().QuotaProviders
-	if discovery {
-		keys, missing := inv.WorkerCandidates(RoleResearch, cfg.Scouts)
-		notes = workerInventory.ChainNotes(RoleResearch, cfg.Scouts, keys, providers, false)
-		if requested != "" {
-			return lead(requested, keys), append(notes, noteIf(missing)...), nil
-		}
-		return keys, notes, missing
+func (w *AgyWorker) chain(inv inventory.Set, cfg modelconfig.Config, r role.Role, requested string) (chain []string, notes []string, missing *inventory.Missing) {
+	prefs := cfg.Chain(r)
+	scoped := inv
+	if !r.Spec().Antigravity {
+		scoped = inventory.Set{Worker: inv.Worker, WorkerErr: inv.WorkerErr}
 	}
-	agy, agyMissing := inv.AgyCandidates(RoleReview, cfg.Antigravity)
-	reviewers, reviewerMissing := inv.WorkerCandidates(RoleReview, cfg.Reviewer)
-	chain = append(agy, reviewers...)
-	notes = append(agyInventory.ChainNotes(RoleReview, cfg.Antigravity, agy, providers, true), workerInventory.ChainNotes(RoleReview, cfg.Reviewer, reviewers, providers, false)...)
-	notes = append(notes, noteIf(agyMissing)...)
-	notes = append(notes, noteIf(reviewerMissing)...)
+	keys, missing := scoped.Candidates(r, prefs)
+	notes = scoped.ChainNotes(r, prefs, keys, cfg.RouterConfig().QuotaProviders)
 	if requested != "" {
-		return lead(requested, chain), notes, nil
+		return lead(requested, keys), append(notes, noteIf(missing)...), nil
 	}
-	if agyMissing != nil && reviewerMissing != nil {
-		return nil, notes, inventory.Neither(RoleReview, agyMissing, reviewerMissing)
-	}
-	return chain, notes, nil
+	return keys, notes, missing
 }
 
 func lead(key string, keys []string) []string {
@@ -277,11 +258,6 @@ func GeminiReading(ctx context.Context, runner Runner) (availability.Reading, er
 	return availability.GeminiReading(ctx, command)
 }
 
-func GeminiQuota(ctx context.Context, runner Runner) (availability.Availability, error) {
-	r, err := GeminiReading(ctx, runner)
-	return r.Availability, err
-}
-
 func (w *AgyWorker) exec(ctx context.Context, name string, args []string, opts RunOpts) (Result, error) {
 	return w.deps.Runner.Run(ctx, name, args, opts, nil)
 }
@@ -294,7 +270,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	runID := params.RunID
 	reviewPaths := params.ReviewPaths
 
-	if (stage == StageReview && runID == "") || (runID != "" && (stage == "" || !workflow.ValidRunID(runID))) {
+	if (stage == string(role.Reviewer.Spec().Stage) && runID == "") || (runID != "" && (stage == "" || !workflow.ValidRunID(runID))) {
 		return ToolResult{}, errText(ErrAgyRunID)
 	}
 	cfg := w.deps.Config.Models
@@ -308,19 +284,18 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		requested = model.Key()
 	}
 	research := researchModel(cfg, requested)
-	discovery := stage == StageDiscover || stage == "" && (requested != "" && research || requested == "" && len(reviewPaths) == 0)
-	if stage != "" && requested != "" && discovery != research {
+	workerRole := role.Reviewer
+	if stage == string(role.Scout.Spec().Stage) || stage == "" && (requested != "" && research || requested == "" && len(reviewPaths) == 0) {
+		workerRole = role.Scout
+	}
+	if stage != "" && requested != "" && (workerRole == role.Scout) != research {
 		return ToolResult{}, errText(AgyModelChoiceText(cfg))
 	}
-	role := availability.RoleReview
-	if discovery {
-		role = availability.RoleResearch
-	}
-	if w.isAwaiting(role) {
+	if w.isAwaiting(workerRole) {
 		return ToolResult{}, errText(ErrWaitForUser)
 	}
 
-	chain, notes, missing := w.chain(inv, cfg, discovery, requested)
+	chain, notes, missing := w.chain(inv, cfg, workerRole, requested)
 	if missing != nil {
 		return ToolResult{}, errText(missing.Error())
 	}
@@ -334,52 +309,45 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		original = chain[0]
 	}
 	meter := availability.NewMeter(host, w.deps.Doer, w.deps.Endpoints, w.geminiReading)
-	candidates := w.candidates(chain, discovery || stage != "", meter)
+	candidates := w.candidates(chain, workerRole == role.Scout || stage != "", meter)
 
 	var routed routeTask
 	var routerNotes []string
-	if requested == "" && (discovery && w.deps.routingEnabled() || !discovery && w.deps.reviewRoutingEnabled()) {
-		routerStage := RouterStageReview
-		if discovery {
-			routerStage = RouterStageDiscover
-		}
+	if requested == "" && (workerRole == role.Scout && w.deps.routingEnabled() || workerRole == role.Reviewer && w.deps.reviewRoutingEnabled()) {
 		var err error
-		routed, candidates, original, routerNotes, err = w.routeDispatch(ctx, params, routerStage, original, candidates, meter)
+		routed, candidates, original, routerNotes, err = w.routeDispatch(ctx, params, workerRole.Spec().RouterStage, original, candidates, meter)
 		if err != nil {
 			return ToolResult{}, err
 		}
 	}
 
-	selected, err := availability.ResolveModel(ctx, host, role, original, candidates, false)
+	selected, err := availability.ResolveModel(ctx, host, workerRole, original, candidates, false)
 	if err != nil {
 		return ToolResult{}, err
 	}
 	if selected == "" {
-		w.addAwaiting(role)
-		return ToolResult{}, errText(fmt.Sprintf(ErrNoRoleModelFmt, role))
+		w.addAwaiting(workerRole)
+		return ToolResult{}, errText(fmt.Sprintf(ErrNoRoleModelFmt, workerRole))
 	}
 	if routed.key != "" {
 		routed.record(w.deps, selected)
 	}
 
-	useReviewer := !discovery && !modelconfig.IsAntigravity(selected)
+	useReviewer := workerRole == role.Reviewer && !modelconfig.IsAntigravity(selected)
 	committedOnly := useReviewer && stage == "" && len(reviewPaths) == 0
 	skillStage := stage
 	if skillStage == "" {
-		skillStage = RouterStageReview
-		if discovery {
-			skillStage = RouterStageDiscover
-		}
+		skillStage = workerRole.Spec().RouterStage
 	}
 	skillAccess := skills.AccessRead
-	if discovery || useReviewer {
+	if workerRole == role.Scout || useReviewer {
 		skillAccess = skills.AccessScoutTool
 	}
 	skillSel, _ := w.deps.selectSkills(ctx, skillStage, params.Prompt, cwd)
 	modelID := modelconfig.AntigravityID(selected)
 	workerName := WorkerAntigravity
 	switch {
-	case discovery:
+	case workerRole == role.Scout:
 		workerName = WorkerDiscovery
 	case useReviewer:
 		workerName = ReviewerWorkerName(selected)
@@ -417,7 +385,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 			if string(cwdNote) != cwd {
 				return ToolResult{}, errText(ErrRunDifferentDir)
 			}
-			if stage == StageReview {
+			if stage == string(role.Reviewer.Spec().Stage) {
 				note := filepath.Join(run, unmanagedNote, "output", "change.md")
 				if managed {
 					note = store.ArtifactPath(runID, workflow.StageExecute)
@@ -435,7 +403,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	diff := ""
 	if committedOnly {
 		task += CommittedOnlyNote
-	} else if stage == StageReview || (!discovery && len(reviewPaths) > 0) {
+	} else if stage == string(role.Reviewer.Spec().Stage) || (workerRole == role.Reviewer && len(reviewPaths) > 0) {
 		diff, err = ReviewDiff(ctx, w.deps.Runner, cwd, reviewPaths)
 		if err != nil {
 			return ToolResult{}, err
@@ -444,10 +412,10 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	}
 
 	workerLabel := LabelReviewer
-	if discovery {
+	if workerRole == role.Scout {
 		workerLabel = LabelScout
 	}
-	logPath := StandaloneLogPath(store.AgentDir, time.Now(), discovery)
+	logPath := StandaloneLogPath(store.AgentDir, time.Now(), workerRole)
 	feed := CreateFeed(host, w.deps.Widgets, workerLabel+" "+modelID, logPath, onUpdate)
 	if note := skillNote(skillSel); note != "" {
 		feed.Add(note)
@@ -460,7 +428,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		result  Result
 		handoff *pipeline.Output
 	)
-	if discovery || useReviewer {
+	if workerRole == role.Scout || useReviewer {
 		ref, refErr := modelRef(selected)
 		if refErr != nil {
 			return ToolResult{}, refErr
@@ -472,7 +440,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 			Task:   task,
 			Cwd:    cwd,
 			Diff:   diff,
-			Review: !discovery,
+			Review: workerRole == role.Reviewer,
 			Feed:   feed,
 			Mount:  w.deps.mount(runID),
 		})
@@ -512,7 +480,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		code = 0
 	}
 	reviewStop := false
-	if !discovery && stage == StageReview && handoff != nil {
+	if workerRole == role.Reviewer && stage == string(role.Reviewer.Spec().Stage) && handoff != nil {
 		reviewStop = w.deps.Loop.Record(runID, handoff.Outcome) > ReviewChangeLimit
 	}
 
@@ -533,16 +501,16 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	}
 	if stage != "" && code == 0 && !result.Killed && stdout != "" {
 		return w.saveStagedResult(host, store, saveStagedOpts{
-			runID:     runID,
-			stage:     stage,
-			discovery: discovery,
-			managed:   managed,
-			run:       run,
-			cwd:       cwd,
-			stdout:    stdout,
-			modelID:   modelID,
-			details:   details,
-			suffix:    suffix,
+			runID:      runID,
+			stage:      stage,
+			workerRole: workerRole,
+			managed:    managed,
+			run:        run,
+			cwd:        cwd,
+			stdout:     stdout,
+			modelID:    modelID,
+			details:    details,
+			suffix:     suffix,
 		})
 	}
 
@@ -574,9 +542,9 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	}
 
 	if ctx.Err() == nil && !result.Killed && code != 0 && !availability.TimeoutFailure(text) && availability.AvailabilityFailure(text) {
-		w.addAwaiting(role)
+		w.addAwaiting(workerRole)
 		reason := availability.FailureLabel(text)
-		replacement, err := availability.ChooseReplacement(ctx, host, role, original, selected, candidates, reason, true)
+		replacement, err := availability.ChooseReplacement(ctx, host, workerRole, original, selected, candidates, reason, true)
 		if err != nil {
 			return ToolResult{}, err
 		}
@@ -631,28 +599,17 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func agyFinalResult(col *agyCollector, stderr string, code int) (string, string, int) {
-	response, isString := col.final["response"].(string)
-	if !col.malformed && col.final["status"] == "SUCCESS" && isString && strings.TrimSpace(response) != "" {
-		return strings.TrimSpace(response), stderr, code
-	}
-	if stderr == "" {
-		stderr = ErrAgyNoResult
-	}
-	return "", stderr, 1
-}
-
 type saveStagedOpts struct {
-	runID     string
-	stage     string
-	discovery bool
-	managed   bool
-	run       string
-	cwd       string
-	stdout    string
-	modelID   string
-	details   map[string]any
-	suffix    string
+	runID      string
+	stage      string
+	workerRole role.Role
+	managed    bool
+	run        string
+	cwd        string
+	stdout     string
+	modelID    string
+	details    map[string]any
+	suffix     string
 }
 
 func (w *AgyWorker) saveStagedResult(host ports.Host, store workflow.Store, opts saveStagedOpts) (ToolResult, error) {
@@ -665,15 +622,15 @@ func (w *AgyWorker) saveStagedResult(host ports.Host, store workflow.Store, opts
 		run = root
 	}
 	folder := StageFolderReview
-	name := StageReview
-	if opts.discovery {
+	name := string(role.Reviewer.Spec().Stage)
+	if opts.workerRole == role.Scout {
 		folder = StageFolderDiscover
 		name = findingsName
 	}
 	if opts.managed {
-		if opts.discovery {
+		if opts.workerRole == role.Scout {
 			folder = workflow.Stages[workflow.StageResearch].Folder
-			name = scoutName
+			name = role.Scout.String()
 		} else {
 			folder = workflow.Stages[workflow.StageExecute].Folder
 		}

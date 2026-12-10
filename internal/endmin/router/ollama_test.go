@@ -11,6 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 func TestOllamaCandidateNotes(t *testing.T) {
@@ -27,7 +28,7 @@ func TestOllamaCandidateNotes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := portstest.New(t.TempDir(), t.TempDir())
 			fake.FindFn = func(string, string) (ports.ModelRef, bool) { return ports.ModelRef{}, false }
-			cfg := modelconfig.Config{Implementers: []string{"ollama-cloud/*", "ollama-cloud/kimi-k3.1-pro"}}
+			cfg := modelconfig.Config{Roles: map[role.Role][]string{role.Implementer: {"ollama-cloud/*", "ollama-cloud/kimi-k3.1-pro"}}}
 			choice, err := PickImplementerWith(context.Background(), cfg, inv, fake, nil, availability.Endpoints{}, tt.skip, nil, PickOptions{Router: func(_ context.Context, _, _ string, got []string) Decision {
 				if !slices.Equal(got, keys) {
 					t.Fatalf("router candidates=%v", got)
@@ -55,7 +56,7 @@ func TestSkippedProviderNoteOrderAndCap(t *testing.T) {
 		{Provider: "ollama-cloud", ID: "c"}, {Provider: "ollama-cloud", ID: "d"},
 		{Provider: "opencode-go", ID: "a"},
 	}, nil, nil, nil)
-	choice, err := PickImplementer(context.Background(), modelconfig.Config{}, inv, nil, nil, availability.Endpoints{}, map[string]bool{"ollama-cloud": true, "opencode-go": true}, nil)
+	choice, err := PickImplementerWith(context.Background(), modelconfig.Config{}, inv, nil, nil, availability.Endpoints{}, map[string]bool{"ollama-cloud": true, "opencode-go": true}, nil, PickOptions{})
 	want := []string{
 		"router: skipped this session after a quota failure (ollama-cloud): ollama-cloud/a, ollama-cloud/b, ollama-cloud/c (+1 more)",
 		"router: skipped this session after a quota failure (opencode-go): opencode-go/a",

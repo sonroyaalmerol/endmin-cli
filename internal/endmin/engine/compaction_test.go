@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
@@ -168,7 +169,7 @@ func (e *compactEnv) lastNotify() string {
 
 func (e *compactEnv) replacement() *availability.Replacement {
 	e.t.Helper()
-	saved, err := availability.LoadReplacement(e.agentDir, availability.RoleCompaction)
+	saved, err := availability.LoadReplacement(e.agentDir, role.Compactor)
 	must(e.t, err)
 	return saved
 }
@@ -651,7 +652,7 @@ func TestBeforeCompactUsesSavedReplacement(t *testing.T) {
 		BlockedPool: "zai",
 		CheckAfter:  fixedNow.UnixMilli() + 60_000,
 	}
-	must(t, availability.SaveReplacement(e.agentDir, availability.RoleCompaction, saved))
+	must(t, availability.SaveReplacement(e.agentDir, role.Compactor, saved))
 	e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "Via GLM-5.4"}}}
 
 	res := e.run(context.Background(), manual())
@@ -686,7 +687,7 @@ func TestBeforeCompactStorageFailureFailsClosed(t *testing.T) {
 	e := newCompactEnv(t)
 	e.setPrimary(alternateID)
 	e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "unused"}}}
-	must(t, os.Mkdir(availability.ReplacementPath(e.agentDir, availability.RoleCompaction), 0o700))
+	must(t, os.Mkdir(availability.ReplacementPath(e.agentDir, role.Compactor), 0o700))
 	res := e.run(context.Background(), manual())
 	if !res.Cancel || !strings.HasPrefix(e.lastNotify(), "Compaction cancelled: ") || !strings.HasSuffix(e.lastNotify(), "No primary-model fallback.") {
 		t.Fatalf("result = %+v, last notify = %q, want a cancel that names the storage error", res, e.lastNotify())

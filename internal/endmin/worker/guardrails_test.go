@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
@@ -225,7 +226,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 	if labels := labelsFrom(prompts[0]); !slices.Equal(labels, []string{"zai/glm-5.4", "Wait"}) {
 		t.Fatalf("picker options = %q", prompts[0])
 	}
-	saved, err := availability.LoadReplacement(e.agentDir, availability.RoleReview)
+	saved, err := availability.LoadReplacement(e.agentDir, role.Reviewer)
 	must(t, err)
 	if saved == nil || saved.Selected != "zai/glm-5.4" {
 		t.Fatalf("replacement = %+v", saved)
@@ -296,13 +297,13 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 		t.Fatalf("exhausted text = %q", exhausted.Text)
 	}
 	logPath := strings.TrimPrefix(exhausted.Text, "429 quota"+wantSuffix)
-	if !strings.HasPrefix(logPath, worker.LogDirectory(e.agentDir)) || !strings.HasSuffix(logPath, "-review.log") {
+	if !strings.HasPrefix(logPath, worker.LogDirectory(e.agentDir)) || !strings.HasSuffix(logPath, "-reviewer.log") {
 		t.Fatalf("activity log path = %q", logPath)
 	}
 	if exhausted.Details["exitCode"] != 3 || exhausted.Details["model"] != "gemini-4-hydrogen-low" {
 		t.Fatalf("exhausted details = %+v", exhausted.Details)
 	}
-	saved, err = availability.LoadReplacement(e.agentDir, availability.RoleReview)
+	saved, err = availability.LoadReplacement(e.agentDir, role.Reviewer)
 	must(t, err)
 	if saved == nil || saved.Blocked != "antigravity/gemini-4-hydrogen-low" || saved.Selected != "zai/glm-5.4" {
 		t.Fatalf("replacement after 429 = %+v", saved)
@@ -313,7 +314,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 	if names := e.runner.Names(); !slices.Equal(names, []string{"agy", "git", "git", "git", "agy"}) {
 		t.Fatalf("commands after Wait = %v", names)
 	}
-	must(t, availability.ClearReplacement(e.agentDir, availability.RoleReview))
+	must(t, availability.ClearReplacement(e.agentDir, role.Reviewer))
 }
 
 func TestGuardrails_AgyWorkerStandalone(t *testing.T) {
@@ -371,7 +372,7 @@ func TestGuardrails_AgyWorkerStandalone(t *testing.T) {
 		t.Fatalf("commands = %v", e.runner.Names())
 	}
 
-	must(t, availability.ClearReplacement(e.agentDir, availability.RoleReview))
+	must(t, availability.ClearReplacement(e.agentDir, role.Reviewer))
 	e.set(func() {
 		e.geminiRemaining = 0.5
 		e.failedReview = false
@@ -436,7 +437,7 @@ func TestGuardrails_AgyWorkerTimeout(t *testing.T) {
 	if strings.Contains(slow.Text, "Selected ") {
 		t.Fatalf("slow text = %q", slow.Text)
 	}
-	if saved, err := availability.LoadReplacement(e.agentDir, availability.RoleReview); err != nil || (saved != nil && saved.Blocked != "") {
+	if saved, err := availability.LoadReplacement(e.agentDir, role.Reviewer); err != nil || (saved != nil && saved.Blocked != "") {
 		t.Fatalf("replacement after timeout = %+v (%v)", saved, err)
 	}
 	after, err := e.agy.Execute(ctx, standaloneParams(), nil)
@@ -596,11 +597,11 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 		e.ollamaRemaining = 0
 		e.goLimited = true
 	})
-	must(t, availability.ClearReplacement(e.agentDir, availability.RoleResearch))
+	must(t, availability.ClearReplacement(e.agentDir, role.Scout))
 	e.runner.Reset()
 	e.resetPrompts()
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Big", Model: "zai/glm-5.3-flash"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, "No research model selected. No model request was sent.")
+	expectResultError(t, worker.ToolResult{}, err, "No scout model selected. No model request was sent.")
 	if prompts := e.promptLabels(); len(prompts) != 1 || !slices.Equal(prompts[0], []string{availability.WaitOption}) {
 		t.Fatalf("picker = %q", prompts)
 	}

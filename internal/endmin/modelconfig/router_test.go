@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 func TestDefaultRouterValues(t *testing.T) {
@@ -236,7 +237,7 @@ func TestLoadRouterOverrideBeatsFile(t *testing.T) {
 }
 
 func TestLoadAbsentRouterLeavesNil(t *testing.T) {
-	for _, body := range []string{``, `{}`, `{"reviewer":["zai/glm-5.4"]}`} {
+	for _, body := range []string{``, `{}`, `{"roles":{"reviewer":["zai/glm-5.4"]}}`} {
 		dir := t.TempDir()
 		if body != "" {
 			writeFile(t, dir, body)
@@ -248,7 +249,7 @@ func TestLoadAbsentRouterLeavesNil(t *testing.T) {
 		if cfg.Router != nil {
 			t.Fatalf("Load(%q).Router = %+v, want nil", body, cfg.Router)
 		}
-		if body != "" && body != `{}` && !reflect.DeepEqual(cfg, modelconfig.Config{Reviewer: []string{"zai/glm-5.4"}}) {
+		if body != "" && body != `{}` && !reflect.DeepEqual(cfg, modelconfig.Config{Roles: map[role.Role][]string{role.Reviewer: {"zai/glm-5.4"}}}) {
 			t.Fatalf("the rest of the config must still load: %+v", cfg)
 		}
 		if body == "" && !reflect.DeepEqual(cfg, modelconfig.Config{}) {

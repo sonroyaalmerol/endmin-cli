@@ -95,7 +95,7 @@ After a Research, Discover or scout handoff is accepted, the engine indexes the 
 
 ## Worker configuration
 
-Non-driver models come from `<agentDir>/workflow-models.json`. The role lists are `scouts`, `implementers`, `reviewer`, `antigravity`, `compaction` and `preferences`, plus `maxTokens`, `presets`, `excludeProviders`, `router` and `skills`. The `driver` field selects `agy`, `acp` or `api`, and `primary` lists the `provider/model` ids the `api` driver uses. The `providers` map overrides or adds a provider:
+Non-driver models come from `<agentDir>/workflow-models.json`. The `roles` object holds one `provider/model` chain per worker role: `primary`, `scout`, `reviewer`, `implementer` and `compactor`. The reviewer, implementer and primary chains may contain `antigravity/<id>` entries; scout and compactor may not. The file also holds `preferences`, `maxTokens`, `contextWindows`, `presets`, `excludeProviders`, `router` and `skills`. Chain entries may be glob patterns such as `provider/*` or `antigravity/gemini-*`. Roles are not stages: scout runs discover, reviewer runs review, and implementer runs execute/implement. Scouts run locally in the workspace. The `driver` field selects `agy`, `acp` or `api`, and the primary chain lists the `provider/model` ids the `api` driver uses. `contextWindows` maps `provider/id` to a token count for the `api` driver's usage reporting. The `providers` map overrides or adds a provider:
 
 | Field | Meaning |
 |---|---|

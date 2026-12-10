@@ -9,6 +9,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 func TestGuardrails_PrimaryReplacementAndRestore(t *testing.T) {
@@ -73,7 +74,7 @@ func TestGuardrails_PrimaryReplacementAndRestore(t *testing.T) {
 
 	held := *saved
 	held.CheckAfter = 0
-	must(t, availability.SaveReplacement(e.agentDir, availability.RolePrimary, held))
+	must(t, availability.SaveReplacement(e.agentDir, role.Primary, held))
 	if res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: "another user task", Source: "interactive"}); res.Action != "" {
 		t.Fatalf("OnInput = %+v, want pass-through", res)
 	}
@@ -167,13 +168,13 @@ func TestGuardrails_AgentEndIgnoresNonAvailabilityErrors(t *testing.T) {
 func TestGuardrails_ModelReplacementClearCommand(t *testing.T) {
 	e := newEnv(t)
 	must(t, e.engine.RunCommand(e.ctx, "model-replacement-clear", "nope"))
-	e.expectNotify("warning", "Usage: /model-replacement-clear primary|research|review|compaction")
-	must(t, availability.SaveReplacement(e.agentDir, availability.RoleReview, availability.Replacement{Original: "antigravity/x", CheckAfter: 1}))
-	must(t, e.engine.RunCommand(e.ctx, "model-replacement-clear", " review "))
+	e.expectNotify("warning", "Usage: /model-replacement-clear primary|scout|reviewer|compactor")
+	must(t, availability.SaveReplacement(e.agentDir, role.Reviewer, availability.Replacement{Original: "antigravity/x", CheckAfter: 1}))
+	must(t, e.engine.RunCommand(e.ctx, "model-replacement-clear", " reviewer "))
 	if loadReplacement(t, e.agentDir) != nil {
 		t.Fatalf("the review override must be cleared")
 	}
-	e.expectNotify("info", "Cleared the review override. Use /model to change an already active primary model.")
+	e.expectNotify("info", "Cleared the reviewer override. Use /model to change an already active primary model.")
 	must(t, e.engine.RunCommand(e.ctx, "model-replacement-clear", "primary"))
 	e.expectNotify("info", "Cleared the primary override. Use /model to change an already active primary model.")
 }
@@ -186,7 +187,7 @@ func (e *env) resetSelects() {
 
 func loadReplacement(t *testing.T, agentDir string) *availability.Replacement {
 	t.Helper()
-	saved, err := availability.LoadReplacement(agentDir, availability.RolePrimary)
+	saved, err := availability.LoadReplacement(agentDir, role.Primary)
 	must(t, err)
 	return saved
 }

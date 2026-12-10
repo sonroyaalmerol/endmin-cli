@@ -96,10 +96,6 @@ func TestScoutReadingReportsUtilization(t *testing.T) {
 			if calls != tc.wantCalls {
 				t.Fatalf("doer calls = %d, want %d", calls, tc.wantCalls)
 			}
-			avail, err := ScoutAvailability(context.Background(), tc.keys, doer, readingEndpoints(), tc.route)
-			if err != nil || avail != tc.want {
-				t.Fatalf("ScoutAvailability = (%+v, %v), want (%+v, nil)", avail, err, tc.want)
-			}
 		})
 	}
 
@@ -172,10 +168,6 @@ func TestGeminiReadingReportsUtilization(t *testing.T) {
 				nearUtil(t, reading.Util, tc.util)
 			} else if reading.Util != 0 {
 				t.Fatalf("an unverified meter must not invent a utilization, got %v", reading.Util)
-			}
-			avail, err := GeminiQuota(context.Background(), runner)
-			if err != nil || avail != tc.want {
-				t.Fatalf("GeminiQuota = (%+v, %v), want (%+v, nil)", avail, err, tc.want)
 			}
 		})
 	}

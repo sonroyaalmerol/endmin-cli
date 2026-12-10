@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -507,7 +508,7 @@ func TestImplementWorkerSkipsAuthProvidersAndLimitedModels(t *testing.T) {
 func TestWorkerInventoryExcludesProviders(t *testing.T) {
 	e := newEnv(t)
 	cfg := testPrefs()
-	cfg.Scouts = append(slices.Clone(cfg.Scouts), "cloudflare-workers-ai/@cf/cloudflare/clef-flash")
+	cfg.Roles[role.Scout] = append(slices.Clone(cfg.Roles[role.Scout]), "cloudflare-workers-ai/@cf/cloudflare/clef-flash")
 	cfg.Providers = map[string]modelconfig.Provider{"cloudflare-workers-ai": {Tools: true}}
 	cfg.ExcludeProviders = []string{"cloudflare-workers-ai", modelconfig.DriverProvider}
 	inv := worker.Inventory(e.deps(cfg, nil, nil), context.Background())
@@ -529,17 +530,25 @@ func TestWorkerInventoryNeedsProvidersAndKeys(t *testing.T) {
 	if err != nil || len(keys) == 0 {
 		t.Fatalf("configured providers with keys yield no models")
 	}
-	cfg.Scouts = nil
-	cfg.Implementers = nil
-	cfg.Reviewer = nil
-	cfg.Compaction = nil
+	cfg.Roles = nil
 	if _, err := worker.WorkerModels(context.Background(), cfg, t.TempDir()); err == nil {
 		t.Fatalf("an empty worker configuration must report an inventory error")
 	}
 }
 
-func (e *env) prompt(task, plan, instructions string) string {
-	return "You are the implementation worker for an autonomous coding workflow. An orchestrator reviews your result.\n\nImplement the plan in this repository: edit files, then run the plan's checks and fix failures you caused. Follow the repository's conventions. Do not commit, push, or switch branches unless the task says so. Do not touch unrelated files or revert changes you did not make.\n\nTask:\n" + task + "\n\nPlan:\n" + plan + "\n\nOrchestrator instructions (these take precedence for this pass):\n" + instructions + "\n\nMake the changes directly: do not write a plan document, ask for approval, or start subagents, background tasks, or timers.\n\nFinish with a concise report (at most 400 words): files changed, checks run with results, deviations from the plan and why, and anything unfinished or uncertain. Do not claim checks you did not run."
+func TestWorkerModelsSkipConfiguredGlobs(t *testing.T) {
+	t.Setenv("TEST_WORKER_MODELS_KEY", "key")
+	cfg := modelconfig.Config{
+		Roles: map[role.Role][]string{role.Scout: {"zai/*", "*/*", "zai/glm-5.4"}},
+		Providers: map[string]modelconfig.Provider{
+			"zai": {BaseURL: "http://127.0.0.1:1", APIKeyEnv: "TEST_WORKER_MODELS_KEY", Tools: true},
+		},
+	}
+	models, err := worker.WorkerModels(context.Background(), cfg, t.TempDir())
+	must(t, err)
+	if want := []ports.Model{{Provider: "zai", ID: "glm-5.4"}}; !slices.Equal(models, want) {
+		t.Fatalf("models = %+v, want %+v", models, want)
+	}
 }
 
 func TestImplementWorkerMissingFiles(t *testing.T) {

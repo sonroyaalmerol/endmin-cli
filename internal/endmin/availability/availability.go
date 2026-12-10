@@ -12,33 +12,17 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/atomicfile"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 const (
-	Cooldown           = 2 * time.Minute
 	CooldownMillis     = 120_000
 	MaxExtraCandidates = 16
 )
-
-type Role string
-
-const (
-	RolePrimary    Role = "primary"
-	RoleResearch   Role = "research"
-	RoleReview     Role = "review"
-	RoleCompaction Role = "compaction"
-)
-
-var Roles = []Role{RolePrimary, RoleResearch, RoleReview, RoleCompaction}
-
-func ValidRole(role Role) bool {
-	return slices.Contains(Roles, role)
-}
 
 type Candidate struct {
 	Key          string
@@ -53,12 +37,12 @@ type Replacement struct {
 	CheckAfter  int64  `json:"checkAfter"`
 }
 
-func ReplacementPath(agentDir string, role Role) string {
-	return filepath.Join(agentDir, fmt.Sprintf("workflow-%s-replacement.json", role))
+func ReplacementPath(agentDir string, r role.Role) string {
+	return filepath.Join(agentDir, fmt.Sprintf("workflow-%s-replacement.json", r))
 }
 
-func LoadReplacement(agentDir string, role Role) (*Replacement, error) {
-	data, err := os.ReadFile(ReplacementPath(agentDir, role))
+func LoadReplacement(agentDir string, r role.Role) (*Replacement, error) {
+	data, err := os.ReadFile(ReplacementPath(agentDir, r))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -93,7 +77,7 @@ func LoadReplacement(agentDir string, role Role) (*Replacement, error) {
 	return rep, nil
 }
 
-func SaveReplacement(agentDir string, role Role, value Replacement) error {
+func SaveReplacement(agentDir string, r role.Role, value Replacement) error {
 	if err := os.MkdirAll(agentDir, 0o700); err != nil {
 		return err
 	}
@@ -101,15 +85,17 @@ func SaveReplacement(agentDir string, role Role, value Replacement) error {
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(ReplacementPath(agentDir, role), data, 0o600)
+	if err := atomicfile.Write(ReplacementPath(agentDir, r), data, 0o600); err != nil {
+		return err
+	}
+	return nil
 }
 
-func ClearReplacement(agentDir string, role Role) error {
-	err := os.Remove(ReplacementPath(agentDir, role))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+func ClearReplacement(agentDir string, r role.Role) error {
+	if err := os.Remove(ReplacementPath(agentDir, r)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	return err
+	return nil
 }
 
 var (
@@ -328,7 +314,7 @@ func PrimaryCandidates(ctx context.Context, models ports.Models, doer Doer, endp
 func ChooseReplacement(
 	ctx context.Context,
 	host ports.Host,
-	role Role,
+	r role.Role,
 	original string,
 	failed string,
 	candidates []Candidate,
@@ -341,7 +327,7 @@ func ChooseReplacement(
 	agentDir := host.AgentDir()
 	now := host.Now().UnixMilli()
 
-	saved, err := LoadReplacement(agentDir, role)
+	saved, err := LoadReplacement(agentDir, r)
 	if err != nil {
 		return "", err
 	}
@@ -387,22 +373,22 @@ func ChooseReplacement(
 
 	var options []string
 	labelToKey := make(map[string]string, len(results))
-	for _, r := range results {
-		if r.err != nil {
-			return "", r.err
+	for _, result := range results {
+		if result.err != nil {
+			return "", result.err
 		}
-		if r.avail.Status != StatusReady && !(role == RolePrimary && r.avail.Status == StatusUnknown) {
+		if result.avail.Status != StatusReady && !(r == role.Primary && result.avail.Status == StatusUnknown) {
 			continue
 		}
-		label := OptionLabelText(r.key, r.avail.Detail)
+		label := OptionLabelText(result.key, result.avail.Detail)
 		if _, exists := labelToKey[label]; !exists {
 			options = append(options, label)
 		}
-		labelToKey[label] = r.key
+		labelToKey[label] = result.key
 	}
 	options = append(options, WaitOption)
 
-	chosenLabel, ok := host.Select(ctx, SelectReplacementTitle(role, failed, failure), options)
+	chosenLabel, ok := host.Select(ctx, SelectReplacementTitle(r, failed, failure), options)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", ctxErr
 	}
@@ -421,7 +407,7 @@ func ChooseReplacement(
 		checkAfter = prior.CheckAfter
 	}
 
-	if err := SaveReplacement(agentDir, role, Replacement{
+	if err := SaveReplacement(agentDir, r, Replacement{
 		Original:    original,
 		Selected:    selected,
 		Blocked:     blocked,
@@ -436,7 +422,7 @@ func ChooseReplacement(
 func ResolveModel(
 	ctx context.Context,
 	host ports.Host,
-	role Role,
+	r role.Role,
 	original string,
 	candidates []Candidate,
 	allowUnknownOriginal bool,
@@ -453,7 +439,7 @@ func ResolveModel(
 	}
 
 	agentDir := host.AgentDir()
-	saved, err := LoadReplacement(agentDir, role)
+	saved, err := LoadReplacement(agentDir, r)
 	if err != nil {
 		return "", err
 	}
@@ -477,11 +463,11 @@ func ResolveModel(
 
 	if primary.Status == StatusReady || (allowUnknownOriginal && override == nil && primary.Status == StatusUnknown) {
 		if override != nil {
-			if err := ClearReplacement(agentDir, role); err != nil {
+			if err := ClearReplacement(agentDir, r); err != nil {
 				return "", err
 			}
 			if host.HasUI() && override.Selected != "" {
-				host.Notify(ports.LevelInfo, RestoredText(role, original))
+				host.Notify(ports.LevelInfo, RestoredText(r, original))
 			}
 		}
 		return original, nil
@@ -500,7 +486,7 @@ func ResolveModel(
 			if err != nil {
 				return "", err
 			}
-			if avail.Status == StatusReady || (role == RolePrimary && avail.Status == StatusUnknown) {
+			if avail.Status == StatusReady || (r == role.Primary && avail.Status == StatusUnknown) {
 				return current.Key, nil
 			}
 			var withoutOriginal []Candidate
@@ -509,9 +495,9 @@ func ResolveModel(
 					withoutOriginal = append(withoutOriginal, c)
 				}
 			}
-			return ChooseReplacement(ctx, host, role, original, current.Key, withoutOriginal, avail.Detail, false)
+			return ChooseReplacement(ctx, host, r, original, current.Key, withoutOriginal, avail.Detail, false)
 		}
 	}
 
-	return ChooseReplacement(ctx, host, role, original, original, candidates, primary.Detail, false)
+	return ChooseReplacement(ctx, host, r, original, original, candidates, primary.Detail, false)
 }

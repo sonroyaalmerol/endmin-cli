@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 )
 
@@ -299,7 +300,7 @@ func (s Store) ResearchInputs(sess EntryReader, id string) []string {
 	output := s.StageOutput(id, StageResearch)
 	seen := make(map[string]bool)
 	out := []string{}
-	for _, p := range workerArtifacts(sess, id, "discover") {
+	for _, p := range workerArtifacts(sess, id, string(pipeline.StageDiscover)) {
 		file := filepath.Base(p)
 		if !scoutFilePattern.MatchString(file) || p != filepath.Join(output, file) || seen[p] {
 			continue

@@ -11,6 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
@@ -88,7 +89,7 @@ func summarize(ctx context.Context, host ports.Host, doer availability.Doer, end
 		return CompactionResult{}, cancelled(NoEligibleText(prefs))
 	}
 	candidates := availability.ModelCandidates(host, doer, endpoints, keys)
-	selected, err := availability.ResolveModel(ctx, host, availability.RoleCompaction, keys[0], candidates, false)
+	selected, err := availability.ResolveModel(ctx, host, role.Compactor, keys[0], candidates, false)
 	if err != nil {
 		return CompactionResult{}, err
 	}
@@ -104,7 +105,7 @@ func summarize(ctx context.Context, host ports.Host, doer availability.Doer, end
 	response, err := host.Complete(ctx, request(host, model, ev))
 	if err != nil {
 		if ctx.Err() == nil && availability.AvailabilityFailure(err.Error()) {
-			if _, chooseErr := availability.ChooseReplacement(ctx, host, availability.RoleCompaction, keys[0], selected, candidates, availability.FailureLabel(err.Error()), true); chooseErr != nil {
+			if _, chooseErr := availability.ChooseReplacement(ctx, host, role.Compactor, keys[0], selected, candidates, availability.FailureLabel(err.Error()), true); chooseErr != nil {
 				return CompactionResult{}, chooseErr
 			}
 		}
@@ -115,7 +116,7 @@ func summarize(ctx context.Context, host ports.Host, doer availability.Doer, end
 	}
 	if response.StopReason != CompactionStopReason {
 		if availability.AvailabilityFailure(response.ErrorMessage) {
-			if _, chooseErr := availability.ChooseReplacement(ctx, host, availability.RoleCompaction, keys[0], selected, candidates, availability.FailureLabel(response.ErrorMessage), true); chooseErr != nil {
+			if _, chooseErr := availability.ChooseReplacement(ctx, host, role.Compactor, keys[0], selected, candidates, availability.FailureLabel(response.ErrorMessage), true); chooseErr != nil {
 				return CompactionResult{}, chooseErr
 			}
 		}
@@ -184,5 +185,5 @@ func modifiedPaths(paths []string) string {
 }
 
 func (e *Engine) OnBeforeCompact(ctx context.Context, ev CompactionEvent) CompactionResult {
-	return BeforeCompact(ctx, e.host, e.doer, e.cfg.Endpoints, e.cfg.Models.Compaction, e.cfg.Models.ExcludeProviders, ev)
+	return BeforeCompact(ctx, e.host, e.doer, e.cfg.Endpoints, e.cfg.Models.Chain(role.Compactor), e.cfg.Models.ExcludeProviders, ev)
 }

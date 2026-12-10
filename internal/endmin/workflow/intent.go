@@ -141,8 +141,6 @@ func largerSignal(text string) bool {
 	return largerTask(stripped) || wantsBehavior(text) || (auditActionRe.MatchString(text) && auditTargetRe.MatchString(text))
 }
 
-func ShouldStartWorkflow(input string) bool { return ShouldStartWorkflowWith(input, nil) }
-
 func ShouldStartWorkflowWith(input string, extra []string) bool {
 	if NeverStarts(input) {
 		return false

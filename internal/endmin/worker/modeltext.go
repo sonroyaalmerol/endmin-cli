@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 func preferred(keys ...string) string {
@@ -62,16 +63,30 @@ func reviewChoices(antigravity, reviewers []string) string {
 	return strings.Join(parts, " or ")
 }
 
+func reviewerChains(cfg modelconfig.Config) (agyIDs, reviewerKeys []string) {
+	agyIDs = cfg.AntigravityIDs(role.Reviewer)
+	for _, key := range cfg.Chain(role.Reviewer) {
+		if modelconfig.IsAntigravity(key) || modelconfig.IsPattern(key) {
+			continue
+		}
+		reviewerKeys = append(reviewerKeys, key)
+	}
+	return agyIDs, reviewerKeys
+}
+
 func AgyWorkerDescription(cfg modelconfig.Config) string {
-	return fmt.Sprintf(ToolAgyWorkerDescriptionFmt, scoutLead(cfg.Scouts), reviewLead(cfg.Antigravity, cfg.Reviewer))
+	agyIDs, reviewers := reviewerChains(cfg)
+	return fmt.Sprintf(ToolAgyWorkerDescriptionFmt, scoutLead(cfg.Chain(role.Scout)), reviewLead(agyIDs, reviewers))
 }
 
 func AgyModelParamDesc(cfg modelconfig.Config) string {
-	return fmt.Sprintf(ParamAgyModelDescFmt, preferred(cfg.Scouts...), reviewLead(cfg.Antigravity, cfg.Reviewer))
+	agyIDs, reviewers := reviewerChains(cfg)
+	return fmt.Sprintf(ParamAgyModelDescFmt, preferred(cfg.Chain(role.Scout)...), reviewLead(agyIDs, reviewers))
 }
 
 func AgyModelChoiceText(cfg modelconfig.Config) string {
-	return fmt.Sprintf(ErrAgyModelChoiceFmt, scoutChoices(cfg.Scouts), reviewChoices(cfg.Antigravity, cfg.Reviewer))
+	agyIDs, reviewers := reviewerChains(cfg)
+	return fmt.Sprintf(ErrAgyModelChoiceFmt, scoutChoices(cfg.Chain(role.Scout)), reviewChoices(agyIDs, reviewers))
 }
 
 func ReviewerWorkerName(key string) string {
@@ -80,7 +95,7 @@ func ReviewerWorkerName(key string) string {
 }
 
 func isReviewer(cfg modelconfig.Config, key string) bool {
-	return slices.Contains(cfg.Reviewer, key)
+	return slices.Contains(cfg.Chain(role.Reviewer), key)
 }
 
 func researchModel(cfg modelconfig.Config, key string) bool {

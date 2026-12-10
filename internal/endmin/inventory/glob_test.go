@@ -6,6 +6,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 func TestChainGlobsAndDiagnostics(t *testing.T) {
@@ -24,21 +25,21 @@ func TestChainGlobsAndDiagnostics(t *testing.T) {
 		{"omitted", []string{"opencode-go/*"}, []string{"opencode-go/kimi-k2.6"}, nil, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			keys, missing := inv.ImplementerCandidates(tt.prefs)
+			keys, missing := inv.Candidates(role.Implementer, tt.prefs)
 			if missing != nil || !slices.Equal(keys, tt.want) || !slices.Equal(inv.Stale(tt.prefs, false), tt.stale) || inv.ProviderGap("ollama-cloud", keys) != tt.gap {
 				t.Fatalf("keys=%v missing=%v stale=%v gap=%v", keys, missing, inv.Stale(tt.prefs, false), inv.ProviderGap("ollama-cloud", keys))
 			}
-			notes := inv.ChainNotes("implementer", tt.prefs, keys, []string{"ollama-cloud"}, false)
+			notes := inv.ChainNotes(role.Implementer, tt.prefs, keys, []string{"ollama-cloud"})
 			if tt.gap != slices.Contains(notes, "config: no ollama-cloud models in implementer chain") {
 				t.Fatalf("notes=%v", notes)
 			}
 		})
 	}
-	keys, missing := inv.AgyCandidates("review", []string{"gemini-*", "gemini-pro"})
+	keys, missing := inv.AgyCandidates(role.Reviewer, []string{"gemini-*", "gemini-pro"})
 	if missing != nil || !slices.Equal(keys, []string{"antigravity/gemini-pro", "antigravity/gemini-flash"}) || len(inv.Stale([]string{"gemini-*"}, true)) != 0 {
 		t.Fatalf("bare globs: keys=%v missing=%v", keys, missing)
 	}
-	if notes := inv.ChainNotes("implementer", nil, nil, []string{"ollama-cloud"}, false); len(notes) != 0 {
+	if notes := inv.ChainNotes(role.Implementer, nil, nil, []string{"ollama-cloud"}); len(notes) != 0 {
 		t.Fatalf("default chain notes=%v", notes)
 	}
 }

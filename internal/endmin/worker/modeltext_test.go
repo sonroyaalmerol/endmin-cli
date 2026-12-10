@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -45,14 +46,6 @@ func (e *env) useInventory(keys []string, agy string, models modelconfig.Config)
 	e.impl = worker.NewImplementWorker(deps)
 }
 
-func piModel(call workertest.Call) string {
-	idx := slices.Index(call.Args, "--model")
-	if idx < 0 || idx+1 >= len(call.Args) {
-		return ""
-	}
-	return call.Args[idx+1]
-}
-
 func TestModelTextRendersWithoutPreferences(t *testing.T) {
 	cfg := modelconfig.Config{}
 	if got := worker.AgyWorkerDescription(cfg); got != plainAgyWorkerDescription {
@@ -73,11 +66,10 @@ func TestModelTextRendersWithoutPreferences(t *testing.T) {
 }
 
 func TestModelTextRendersPreferences(t *testing.T) {
-	cfg := modelconfig.Config{
-		Scouts:      []string{"zai/custom-flash", "p/second"},
-		Antigravity: []string{"gemini-x"},
-		Reviewer:    []string{"prov/custom-reviewer"},
-	}
+	cfg := modelconfig.Config{Roles: map[role.Role][]string{
+		role.Scout:    {"zai/custom-flash", "p/second"},
+		role.Reviewer: {"antigravity/gemini-x", "prov/custom-reviewer"},
+	}}
 	must(t, cfg.Validate())
 	if got, want := worker.AgyWorkerDescription(cfg), "Read-only worker. Models come from the configured worker providers and what the agy CLI lists. Exploration and questions about committed source go to the fast quota-checked scout (zai/custom-flash first, then the other preferred scouts). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer); the picker can offer the other listed review models for a scoped tracked diff."; got != want {
 		t.Fatalf("AgyWorkerDescription = %q\nwant %q", got, want)
@@ -89,7 +81,7 @@ func TestModelTextRendersPreferences(t *testing.T) {
 		t.Fatalf("AgyModelChoiceText = %q\nwant %q", got, want)
 	}
 
-	cfg.Reviewer = nil
+	cfg.Roles[role.Reviewer] = []string{"antigravity/gemini-x"}
 	if got, want := worker.AgyModelParamDesc(cfg), "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model (preferred: zai/custom-flash or p/second). Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first listed review preference (Antigravity gemini-x). An explicit Antigravity model or preferred reviewer makes a standalone call a review."; got != want {
 		t.Fatalf("AgyModelParamDesc = %q\nwant %q", got, want)
 	}
@@ -98,9 +90,25 @@ func TestModelTextRendersPreferences(t *testing.T) {
 	}
 }
 
+func TestModelTextHidesReviewerWildcards(t *testing.T) {
+	cfg := modelconfig.Config{Roles: map[role.Role][]string{
+		role.Reviewer: {"antigravity/*", "*/*"},
+	}}
+	must(t, cfg.Validate())
+	if got := worker.AgyWorkerDescription(cfg); got != plainAgyWorkerDescription {
+		t.Fatalf("AgyWorkerDescription = %q\nwant no wildcard in %q", got, plainAgyWorkerDescription)
+	}
+	if got := worker.AgyModelParamDesc(cfg); got != plainAgyModelParamDesc {
+		t.Fatalf("AgyModelParamDesc = %q\nwant no wildcard in %q", got, plainAgyModelParamDesc)
+	}
+	if got := worker.AgyModelChoiceText(cfg); got != plainAgyModelChoice {
+		t.Fatalf("AgyModelChoiceText = %q\nwant no wildcard in %q", got, plainAgyModelChoice)
+	}
+}
+
 func TestAgyWorkerCustomScout(t *testing.T) {
 	e := newEnv(t)
-	cfg := modelconfig.Config{Scouts: []string{"zai/custom-flash"}}
+	cfg := modelconfig.Config{Roles: map[role.Role][]string{role.Scout: {"zai/custom-flash"}}}
 	e.useInventory([]string{"zai/custom-flash", "zai/glm-5.3-flash"}, defaultAgyListing, cfg)
 	ctx := context.Background()
 
@@ -136,7 +144,7 @@ func TestAgyWorkerCustomScout(t *testing.T) {
 func TestAgyWorkerCustomTier(t *testing.T) {
 	e := newEnv(t)
 	e.set(func() { e.geminiRemaining = 0.8 })
-	cfg := modelconfig.Config{Antigravity: []string{"gemini-x"}}
+	cfg := modelconfig.Config{Roles: map[role.Role][]string{role.Reviewer: {"antigravity/gemini-x"}}}
 	e.useInventory(testPiInventory(), "gemini-x\tGemini X\ngemini-y\tGemini Y\n", cfg)
 	e.stagedRun(true)
 	ctx := context.Background()
@@ -167,7 +175,7 @@ func TestAgyWorkerCustomTier(t *testing.T) {
 func TestAgyWorkerCustomReviewer(t *testing.T) {
 	e := newEnv(t)
 	e.set(func() { e.geminiRemaining = 0 })
-	cfg := modelconfig.Config{Antigravity: []string{"gemini-4-hydrogen-low", "gemini-4-carbon-medium"}, Reviewer: []string{"zai/custom-reviewer"}}
+	cfg := modelconfig.Config{Roles: map[role.Role][]string{role.Reviewer: {"antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium", "zai/custom-reviewer"}}}
 	e.useInventory(append([]string{"zai/custom-reviewer"}, testPiInventory()...), defaultAgyListing, cfg)
 	ctx := context.Background()
 	e.resetPrompts()
@@ -218,11 +226,11 @@ func TestAgyWorkerRequestedModelMustBeListed(t *testing.T) {
 
 func TestAgyWorkerWithoutPreferencesFollowsTheInventory(t *testing.T) {
 	e := newEnv(t)
-	e.useInventory([]string{"ollama-cloud/mimo-v2.6-flash", "zai/glm-5.3-flash"}, "gemini-x\tGemini X\n", modelconfig.Config{
-		Scouts:     []string{"ollama-cloud/mimo-v2.6-flash", "zai/glm-5.3-flash"},
-		Reviewer:   []string{"zai/glm-5.4"},
-		Compaction: []string{"zai/glm-5.3-flash"},
-	})
+	e.useInventory([]string{"ollama-cloud/mimo-v2.6-flash", "zai/glm-5.3-flash"}, "gemini-x\tGemini X\n", modelconfig.Config{Roles: map[role.Role][]string{
+		role.Scout:     {"ollama-cloud/mimo-v2.6-flash", "zai/glm-5.3-flash"},
+		role.Reviewer:  {"antigravity/gemini-x", "zai/glm-5.4"},
+		role.Compactor: {"zai/glm-5.3-flash"},
+	}})
 	e.stagedRun(true)
 	ctx := context.Background()
 
@@ -249,7 +257,7 @@ func TestImplementWorkerCustomChain(t *testing.T) {
 		e.geminiRemaining = 0.8
 		e.zaiUsed = 100
 	})
-	cfg := modelconfig.Config{Implementers: []string{"zai/glm-5.4", "antigravity/gemini-4-carbon-medium"}}
+	cfg := modelconfig.Config{Roles: map[role.Role][]string{role.Implementer: {"zai/glm-5.4", "antigravity/gemini-4-carbon-medium"}}}
 	e.useModels(cfg)
 	store := workflow.New(e.agentDir)
 	run := store.RunDir("run-cstm1")

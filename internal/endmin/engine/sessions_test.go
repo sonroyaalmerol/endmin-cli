@@ -1119,7 +1119,7 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 	_, err = e.execute("agy_worker", params)
 	expectError(t, err, "Wait for the user before trying this worker again.")
 
-	if res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: workflow.NudgeText(0), Source: "extension"}); res.Action != "" {
+	if res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: workflow.EndedWithoutHandoffText(0), Source: "extension"}); res.Action != "" {
 		t.Fatalf("extension input = %+v", res)
 	}
 	_, err = e.execute("agy_worker", params)
@@ -1135,5 +1135,184 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 	}
 	if calls := e.selectCalls(); len(calls) != 1 {
 		t.Fatalf("picker calls = %d, want 1", len(calls))
+	}
+}
+
+func TestGuardrails_ScoutCallCap(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	call := func() (*workflow.Block, map[string]any) {
+		t.Helper()
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "agy_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+	}
+	for i := 0; i < workflow.MaxScoutCalls; i++ {
+		blk, mutated := call()
+		if blk != nil || mutated == nil || mutated["stage"] != "discover" || mutated["runId"] != id {
+			t.Fatalf("scout call %d = %+v %v", i+1, blk, mutated)
+		}
+	}
+	want := fmt.Sprintf(workflow.ErrScoutCapFmt, workflow.MaxScoutCalls)
+	blk, mutated := call()
+	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
+		t.Fatalf("ninth scout call = %+v %v, want block %q", blk, mutated, want)
+	}
+}
+
+func TestGuardrails_ScoutCallCapAllowsExecute(t *testing.T) {
+	e := newEnv(t)
+	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	for i := 0; i < workflow.MaxScoutCalls+2; i++ {
+		blk, mutated := e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "agy_worker", Input: map[string]any{"prompt": "Where is BindTask?"}})
+		if blk != nil || mutated == nil || mutated["prompt"] != "Where is BindTask?" {
+			t.Fatalf("execute scout call %d = %+v %v", i+1, blk, mutated)
+		}
+		if _, present := mutated["stage"]; present {
+			t.Fatalf("execute scout call %d must not bind a stage: %v", i+1, mutated)
+		}
+	}
+}
+
+func TestGuardrails_ScoutCallCapSeparateRuns(t *testing.T) {
+	e := newEnv(t)
+	first := e.startResearch(startPrompt)
+	call := func(runID string) (*workflow.Block, map[string]any) {
+		t.Helper()
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "agy_worker", Input: map[string]any{"prompt": "Map it"}})
+	}
+	for i := 0; i < workflow.MaxScoutCalls; i++ {
+		if blk, _ := call(first); blk != nil {
+			t.Fatalf("run %s scout call %d = %+v", first, i+1, blk)
+		}
+	}
+	if blk, _ := call(first); blk == nil || !blk.Block {
+		t.Fatalf("run %s must hit the cap: %+v", first, blk)
+	}
+
+	_, err := e.execute("workflow_control", `{"action":"stop"}`)
+	must(t, err)
+	res, err := e.execute("workflow_start", fmt.Sprintf(`{"task":%q}`, "Second research run"))
+	must(t, err)
+	if !res.Terminate {
+		t.Fatalf("second workflow_start = %+v", res)
+	}
+	e.settle()
+	must(t, e.engine.RunCommand(e.ctx, "workflow", ""))
+	ids := e.runIDs()
+	if len(ids) != 2 {
+		t.Fatalf("runs = %v, want two", ids)
+	}
+	second := ""
+	for _, id := range ids {
+		if id != first {
+			second = id
+		}
+	}
+	if second == "" {
+		t.Fatalf("runs = %v, want a second run beside %s", ids, first)
+	}
+	e.beginStage()
+	for i := 0; i < workflow.MaxScoutCalls; i++ {
+		blk, mutated := call(second)
+		if blk != nil || mutated == nil || mutated["runId"] != second {
+			t.Fatalf("run %s scout call %d = %+v %v", second, i+1, blk, mutated)
+		}
+	}
+}
+
+func TestGuardrails_ScoutCallCapPersistsAcrossRuntimeReset(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	call := func() (*workflow.Block, map[string]any) {
+		t.Helper()
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "agy_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+	}
+	for i := 0; i < workflow.MaxScoutCalls; i++ {
+		if blk, _ := call(); blk != nil {
+			t.Fatalf("scout call %d = %+v", i+1, blk)
+		}
+	}
+	if got := e.readState(id).ScoutCalls; got != workflow.MaxScoutCalls {
+		t.Fatalf("persisted scout calls = %d, want %d", got, workflow.MaxScoutCalls)
+	}
+	e.engine.OnSessionStart(e.ctx)
+	want := fmt.Sprintf(workflow.ErrScoutCapFmt, workflow.MaxScoutCalls)
+	blk, mutated := call()
+	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
+		t.Fatalf("scout call after runtime reset = %+v %v, want block %q", blk, mutated, want)
+	}
+}
+
+func TestGuardrails_ScoutCallCapRefundsFailedDispatch(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	call := func() (*workflow.Block, map[string]any) {
+		t.Helper()
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "agy_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+	}
+	dispatch := func() (engine.ToolResult, error) {
+		t.Helper()
+		return e.engine.Execute(e.ctx, "agy_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":"Map the scheduler","stage":"discover","runId":%q}`, id)), nil)
+	}
+	if blk, _ := call(); blk != nil {
+		t.Fatalf("first scout call = %+v", blk)
+	}
+	e.set(func() { e.llmStatus = 500 })
+	res, err := dispatch()
+	if err == nil && !res.IsError {
+		t.Fatalf("failed dispatch = %+v %v, want an error", res, err)
+	}
+	if got := e.readState(id).ScoutCalls; got != 0 {
+		t.Fatalf("refunded scout calls = %d, want 0", got)
+	}
+	e.set(func() { e.llmStatus = 0 })
+	for i := 0; i < workflow.MaxScoutCalls; i++ {
+		if blk, _ := call(); blk != nil {
+			t.Fatalf("scout call %d after a refund = %+v", i+1, blk)
+		}
+	}
+	want := fmt.Sprintf(workflow.ErrScoutCapFmt, workflow.MaxScoutCalls)
+	blk, mutated := call()
+	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
+		t.Fatalf("scout call past the cap = %+v %v, want block %q", blk, mutated, want)
+	}
+}
+
+func TestGuardrails_ScoutCallCapResetsOnNewResearchPass(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	call := func() (*workflow.Block, map[string]any) {
+		t.Helper()
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "agy_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+	}
+	for i := 0; i < workflow.MaxScoutCalls; i++ {
+		if blk, _ := call(); blk != nil {
+			t.Fatalf("scout call %d = %+v", i+1, blk)
+		}
+	}
+	if blk, _ := call(); blk == nil || !blk.Block {
+		t.Fatalf("scout call past the cap = %+v", blk)
+	}
+	_, err := e.execute("workflow_control", `{"action":"jump","stage":"design","brief":"Use approach B"}`)
+	must(t, err)
+	e.nextAuto()
+	e.beginStage()
+	if marker := e.marker(); marker.Stage != workflow.StageDesign {
+		t.Fatalf("marker = %+v, want Design", marker)
+	}
+	_, err = e.execute("workflow_control", `{"action":"jump","stage":"research","brief":"Redo with focus"}`)
+	must(t, err)
+	e.nextAuto()
+	e.beginStage()
+	if marker := e.marker(); marker.Stage != workflow.StageResearch {
+		t.Fatalf("marker = %+v, want Research", marker)
+	}
+	if got := e.readState(id).ScoutCalls; got != 0 {
+		t.Fatalf("scout calls on the new Research pass = %d, want 0", got)
+	}
+	for i := 0; i < workflow.MaxScoutCalls; i++ {
+		if blk, _ := call(); blk != nil {
+			t.Fatalf("new pass scout call %d = %+v", i+1, blk)
+		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
@@ -65,7 +66,14 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 	}
 	switch ev.ToolName {
 	case "agy_worker":
-		return bindStageWorker(marker, ev.Input)
+		block, input := bindStageWorker(marker, ev.Input)
+		if block != nil || marker.Stage != workflow.StageResearch {
+			return block, input
+		}
+		if reason := e.reserveScoutCall(marker.ID); reason != "" {
+			return &workflow.Block{Block: true, Reason: reason}, nil
+		}
+		return nil, input
 	case "implement_worker":
 		if marker.Stage != workflow.StageExecute {
 			return &workflow.Block{Block: true, Reason: workflow.ErrImplementWorkerStage}, nil
@@ -164,6 +172,38 @@ func (e *Engine) nativeVirtual(ev ToolCallEvent) string {
 		return ""
 	}
 	return e.nativeVirtualProblem(path)
+}
+
+func (e *Engine) reserveScoutCall(id string) string {
+	counted := false
+	if _, err := e.store.UpdateState(id, func(s *workflow.State) {
+		if s.ScoutCalls >= workflow.MaxScoutCalls {
+			return
+		}
+		s.ScoutCalls++
+		counted = true
+	}); err != nil {
+		return ""
+	}
+	if !counted {
+		return fmt.Sprintf(workflow.ErrScoutCapFmt, workflow.MaxScoutCalls)
+	}
+	return ""
+}
+
+func (e *Engine) refundScoutCall(id string) {
+	marker, live := e.liveMarker()
+	if !live || marker.Stage != workflow.StageResearch || marker.ID != id {
+		return
+	}
+	_, err := e.store.UpdateState(id, func(s *workflow.State) {
+		if s.ScoutCalls > 0 {
+			s.ScoutCalls--
+		}
+	})
+	if err != nil {
+		return
+	}
 }
 
 func bindStageWorker(marker ports.Marker, input map[string]any) (*workflow.Block, map[string]any) {
@@ -915,8 +955,8 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 	if !ok {
 		return ToolResult{}, errors.New(workflow.ErrOutcomeInvalid)
 	}
-	discover := e.store.HasWorkerReceipt(host, marker.ID, "discover")
-	implement := e.store.HasWorkerReceipt(host, marker.ID, "implement")
+	discover := e.store.HasWorkerReceipt(host, marker.ID, string(role.Scout.Spec().Stage))
+	implement := e.store.HasWorkerReceipt(host, marker.ID, string(role.Implementer.Spec().Stage))
 	if problem := workflow.HandoffProblem(marker.Stage, outcome, discover, implement); problem != "" {
 		return ToolResult{}, errors.New(problem)
 	}

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 )
 
@@ -27,12 +26,6 @@ func TestPresetBehavior(t *testing.T) {
 	const task = "harden the auth middleware against replay"
 	if ShouldStartWorkflowWith(task, nil) || !ShouldStartWorkflowWith(task, []string{"harden"}) {
 		t.Fatal("extra verb selection")
-	}
-	p := modelconfig.Config{}.PresetFor("", "")
-	for i, s := range Stages {
-		if p.NudgeText(s.Label) != NudgeText(i) {
-			t.Fatal(s)
-		}
 	}
 }
 
@@ -211,8 +204,8 @@ func TestGuardrails_ShouldStartWorkflow(t *testing.T) {
 		{"ok, fix it", false},
 	}
 	for _, tc := range cases {
-		if got := ShouldStartWorkflow(tc.input); got != tc.want {
-			t.Fatalf("ShouldStartWorkflow(%q) = %v, want %v", tc.input, got, tc.want)
+		if got := ShouldStartWorkflowWith(tc.input, nil); got != tc.want {
+			t.Fatalf("ShouldStartWorkflowWith(%q) = %v, want %v", tc.input, got, tc.want)
 		}
 	}
 }
@@ -240,7 +233,7 @@ func TestGuardrails_ShouldStartFollowUp(t *testing.T) {
 			t.Fatalf("ShouldStartFollowUpWith(%q) = %v, want %v", tc.input, got, tc.want)
 		}
 	}
-	if got := ShouldStartWorkflow("resolve all risks"); got {
+	if got := ShouldStartWorkflowWith("resolve all risks", nil); got {
 		t.Fatalf("the fresh path must not start on a short three-word follow-up")
 	}
 }
@@ -492,10 +485,6 @@ func TestStatusAndNudgeTexts(t *testing.T) {
 	}
 	if got := StatusClosed("run-abc123"); got != "Endmin run-abc123: closed; chat freely" {
 		t.Fatalf("StatusClosed = %q", got)
-	}
-	wantNudge := "The Plan stage is not finished. Continue autonomously; do not wait for the operator. When done, call workflow_handoff with outcome advance, done, or blocked as the stage contract defines."
-	if got := NudgeText(StagePlan); got != wantNudge {
-		t.Fatalf("NudgeText = %q, want %q", got, wantNudge)
 	}
 	wantEnded := "Endmin Execute ended without a handoff. Add guidance with /workflow-override, then ask it to continue."
 	if got := EndedWithoutHandoffText(StageExecute); got != wantEnded {

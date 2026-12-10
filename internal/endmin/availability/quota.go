@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"net/http"
-	"strings"
 	"time"
 )
 
@@ -16,7 +14,6 @@ const (
 	MinimumHeadroom    = 5
 	ScoutHTTPTimeout   = 4 * time.Second
 	GeminiQuotaTimeout = 6 * time.Second
-	defaultHTTPTimeout = 60 * time.Second
 	maxQuotaBodyBytes  = 1 << 20
 )
 
@@ -27,8 +24,6 @@ const (
 	RouteMimo Route = "mimo"
 	RouteGo   Route = "go"
 )
-
-var ScoutRoutes = []Route{RouteGLM, RouteMimo, RouteGo}
 
 type Status string
 
@@ -138,7 +133,6 @@ var errRedirectBlocked = errors.New("redirects disallowed")
 
 func DefaultDoer() Doer {
 	return &http.Client{
-		Timeout: defaultHTTPTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return errRedirectBlocked
 		},
@@ -356,31 +350,6 @@ func ScoutReading(ctx context.Context, keys KeySource, doer Doer, endpoints Endp
 	}, nil
 }
 
-func ScoutAvailability(ctx context.Context, keys KeySource, doer Doer, endpoints Endpoints, route Route) (Availability, error) {
-	r, err := ScoutReading(ctx, keys, doer, endpoints, route)
-	return r.Availability, err
-}
-
-func SelectScout(ctx context.Context, keys KeySource, doer Doer, endpoints Endpoints, forced Route) (Route, error) {
-	routes := ScoutRoutes
-	if forced != "" {
-		routes = []Route{forced}
-	}
-	var notes []string
-	for _, route := range routes {
-		avail, err := ScoutAvailability(ctx, keys, doer, endpoints, route)
-		if err != nil {
-			return "", err
-		}
-		if avail.Status == StatusReady {
-			return route, nil
-		}
-		_, provider, _ := endpoints.Resolve(route)
-		notes = append(notes, fmt.Sprintf("%s: %s", provider, avail.Detail))
-	}
-	return "", errors.New(NoScoutQuotaText(strings.Join(notes, "; ")))
-}
-
 type agyUsagePayload struct {
 	Command *struct {
 		Data *struct {
@@ -464,9 +433,4 @@ func GeminiReading(ctx context.Context, runner CommandRunner) (Reading, error) {
 	}
 
 	return unread(StatusUnknown, DetailQuotaUnverified), nil
-}
-
-func GeminiQuota(ctx context.Context, runner CommandRunner) (Availability, error) {
-	r, err := GeminiReading(ctx, runner)
-	return r.Availability, err
 }

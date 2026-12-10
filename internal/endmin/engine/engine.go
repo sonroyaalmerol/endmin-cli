@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -195,7 +196,10 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 			return ToolResult{}, err
 		}
 		res, err := e.agy.Execute(ctx, p, onUpdate)
-		if err == nil && !res.IsError && p.Stage == worker.StageDiscover && p.RunID != "" {
+		if err != nil || res.IsError {
+			e.refundScoutCall(p.RunID)
+		}
+		if err == nil && !res.IsError && p.Stage == string(role.Scout.Spec().Stage) && p.RunID != "" {
 			e.indexKnowledge(ctx, p.RunID)
 		}
 		return adapt(res, err)

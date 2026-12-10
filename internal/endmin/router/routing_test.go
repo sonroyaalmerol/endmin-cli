@@ -20,7 +20,21 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
+
+func pickImplementer(
+	ctx context.Context,
+	cfg modelconfig.Config,
+	inv inventory.Set,
+	models ports.Models,
+	doer availability.Doer,
+	endpoints availability.Endpoints,
+	skip map[string]bool,
+	gemini GeminiCheck,
+) (ImplementerChoice, error) {
+	return PickImplementerWith(ctx, cfg, inv, models, doer, endpoints, skip, gemini, PickOptions{})
+}
 
 var (
 	pickerPi = []ports.Model{
@@ -32,9 +46,9 @@ var (
 )
 
 func pickerPrefs() modelconfig.Config {
-	return modelconfig.Config{
-		Implementers: []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"},
-	}
+	return modelconfig.Config{Roles: map[role.Role][]string{
+		role.Implementer: {"antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"},
+	}}
 }
 
 type doerFunc func(req *http.Request) (*http.Response, error)
@@ -164,19 +178,19 @@ func geminiOut(context.Context) (availability.Availability, error) {
 	return availability.Availability{Status: availability.StatusDepleted, Detail: "0% Gemini quota remaining"}, nil
 }
 
-func TestGuardrails_PickImplementer(t *testing.T) {
+func TestGuardrails_pickImplementer(t *testing.T) {
 	env := newPickerEnv(t)
 	ctx := context.Background()
 	cfg := pickerPrefs()
 
-	res, err := PickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, nil, geminiReady)
+	res, err := pickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, nil, geminiReady)
 	if err != nil || res.Model != "antigravity/gemini-4-carbon-medium" {
-		t.Fatalf("PickImplementer(geminiReady) = (%+v, %v), want antigravity/gemini-4-carbon-medium", res, err)
+		t.Fatalf("pickImplementer(geminiReady) = (%+v, %v), want antigravity/gemini-4-carbon-medium", res, err)
 	}
 
-	depleted, err := PickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, nil, geminiOut)
+	depleted, err := pickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, nil, geminiOut)
 	if err != nil {
-		t.Fatalf("PickImplementer(depleted) err = %v", err)
+		t.Fatalf("pickImplementer(depleted) err = %v", err)
 	}
 	if len(depleted.Notes) == 0 || !strings.HasPrefix(depleted.Notes[0], "antigravity/gemini-4-carbon-medium") {
 		t.Fatalf("depleted notes = %v, want first note for antigravity", depleted.Notes)
@@ -190,17 +204,17 @@ func TestGuardrails_PickImplementer(t *testing.T) {
 
 	env.setZai(80)
 
-	fallback, err := PickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, nil, geminiOut)
+	fallback, err := pickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, nil, geminiOut)
 	if err != nil || fallback.Model != "zai/glm-5.4" {
-		t.Fatalf("PickImplementer(geminiOut, zai=80) = (%+v, %v), want zai/glm-5.4", fallback, err)
+		t.Fatalf("pickImplementer(geminiOut, zai=80) = (%+v, %v), want zai/glm-5.4", fallback, err)
 	}
 
-	skipAgy, err := PickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, map[string]bool{"antigravity": true}, geminiReady)
+	skipAgy, err := pickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, map[string]bool{"antigravity": true}, geminiReady)
 	if err != nil || skipAgy.Model != "zai/glm-5.4" {
-		t.Fatalf("PickImplementer(skip antigravity) = (%+v, %v), want zai/glm-5.4", skipAgy, err)
+		t.Fatalf("pickImplementer(skip antigravity) = (%+v, %v), want zai/glm-5.4", skipAgy, err)
 	}
 
-	skipAll, err := PickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, map[string]bool{
+	skipAll, err := pickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, map[string]bool{
 		"antigravity":  true,
 		"zai":          true,
 		"ollama-cloud": true,
@@ -213,12 +227,12 @@ func TestGuardrails_PickImplementer(t *testing.T) {
 		"router: skipped this session after a quota failure (zai): zai/glm-5.4",
 		DetailEveryProviderSkipped,
 	}) {
-		t.Fatalf("PickImplementer(skip all) = (%+v, %v), want empty model", skipAll, err)
+		t.Fatalf("pickImplementer(skip all) = (%+v, %v), want empty model", skipAll, err)
 	}
 
-	nilGemini, err := PickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, nil, nil)
+	nilGemini, err := pickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, nil, nil)
 	if err != nil || nilGemini.Model != "zai/glm-5.4" {
-		t.Fatalf("PickImplementer(nil gemini) = (%+v, %v), want zai/glm-5.4", nilGemini, err)
+		t.Fatalf("pickImplementer(nil gemini) = (%+v, %v), want zai/glm-5.4", nilGemini, err)
 	}
 	if len(nilGemini.Notes) == 0 || nilGemini.Notes[0] != "antigravity/gemini-4-carbon-medium: Gemini quota check unavailable" {
 		t.Fatalf("nilGemini notes = %v", nilGemini.Notes)
@@ -229,16 +243,16 @@ func TestPickImplementerFollowsInventoryWithoutPreferences(t *testing.T) {
 	env := newPickerEnv(t)
 	ctx := context.Background()
 	env.setZai(80)
-	res, err := PickImplementer(ctx, modelconfig.Config{}, env.inv, env.models, env.doer, env.endpoints, nil, geminiReady)
+	res, err := pickImplementer(ctx, modelconfig.Config{}, env.inv, env.models, env.doer, env.endpoints, nil, geminiReady)
 	if err != nil || res.Model != "antigravity/gemini-4-carbon-medium" {
 		t.Fatalf("without preferences every Antigravity model comes first: (%+v, %v)", res, err)
 	}
-	res, err = PickImplementer(ctx, modelconfig.Config{}, env.inv, env.models, env.doer, env.endpoints, nil, geminiOut)
+	res, err = pickImplementer(ctx, modelconfig.Config{}, env.inv, env.models, env.doer, env.endpoints, nil, geminiOut)
 	if err != nil || res.Model != "zai/glm-5.4" {
 		t.Fatalf("then the worker models in the harness's order: (%+v, %v)", res, err)
 	}
 	agyOnly := inventory.NewSet(nil, nil, pickerAgy, nil)
-	res, err = PickImplementer(ctx, modelconfig.Config{}, agyOnly, env.models, env.doer, env.endpoints, map[string]bool{"antigravity": true}, geminiReady)
+	res, err = pickImplementer(ctx, modelconfig.Config{}, agyOnly, env.models, env.doer, env.endpoints, map[string]bool{"antigravity": true}, geminiReady)
 	if err != nil || res.Model != "" || !slices.Equal(res.Notes, []string{"router: skipped this session after a quota failure (antigravity): antigravity/gemini-4-carbon-medium", DetailEveryProviderSkipped}) {
 		t.Fatalf("skipping the only listed provider = (%+v, %v)", res, err)
 	}
@@ -250,7 +264,7 @@ func TestPickImplementerReportsUnreadableInventories(t *testing.T) {
 	env.setZai(80)
 
 	unreadable := inventory.NewSet(pickerPi, nil, nil, errors.New("agy models: exited with code 1: not signed in"))
-	res, err := PickImplementer(ctx, pickerPrefs(), unreadable, env.models, env.doer, env.endpoints, nil, geminiReady)
+	res, err := pickImplementer(ctx, pickerPrefs(), unreadable, env.models, env.doer, env.endpoints, nil, geminiReady)
 	if err != nil || res.Model != "zai/glm-5.4" {
 		t.Fatalf("a listed worker preference still gives an implementer: (%+v, %v)", res, err)
 	}
@@ -258,20 +272,20 @@ func TestPickImplementerReportsUnreadableInventories(t *testing.T) {
 		t.Fatalf("the unreadable inventory must be noted, not hidden: %q", res.Notes)
 	}
 
-	res, err = PickImplementer(ctx, modelconfig.Config{Implementers: []string{"antigravity/gemini-4-carbon-medium"}}, unreadable, env.models, env.doer, env.endpoints, nil, geminiReady)
+	res, err = pickImplementer(ctx, modelconfig.Config{Roles: map[role.Role][]string{role.Implementer: {"antigravity/gemini-4-carbon-medium"}}}, unreadable, env.models, env.doer, env.endpoints, nil, geminiReady)
 	want := "Neither inventory lists none of the configured implementer models (antigravity/gemini-4-carbon-medium); The agy CLI: agy models: exited with code 1: not signed in; update workflow-models.json or make them available"
 	if err != nil || res.Model != "" || !slices.Equal(res.Notes, []string{"config: not in inventory (ignored): antigravity/gemini-4-carbon-medium", "config: no ollama-cloud models in implementer chain", "config: no opencode-go models in implementer chain", want}) {
 		t.Fatalf("a stale preference and an unreadable inventory = (%+v, %v), want %q", res, err, want)
 	}
 
-	res, err = PickImplementer(ctx, modelconfig.Config{Implementers: []string{"zai/gone", "opencode-go/gone"}}, env.inv, env.models, env.doer, env.endpoints, nil, geminiReady)
+	res, err = pickImplementer(ctx, modelconfig.Config{Roles: map[role.Role][]string{role.Implementer: {"zai/gone", "opencode-go/gone"}}}, env.inv, env.models, env.doer, env.endpoints, nil, geminiReady)
 	want = "Neither inventory lists none of the configured implementer models (zai/gone or opencode-go/gone); update workflow-models.json or make them available"
 	if err != nil || res.Model != "" || !slices.Equal(res.Notes, []string{"config: not in inventory (ignored): zai/gone, opencode-go/gone", "config: no antigravity models in implementer chain", "config: no ollama-cloud models in implementer chain", "config: no opencode-go models in implementer chain", want}) {
 		t.Fatalf("stale preferences are reported and never substituted: (%+v, %v), want %q", res, err, want)
 	}
 
 	nothing := inventory.NewSet(nil, errors.New("registry offline"), nil, nil)
-	res, err = PickImplementer(ctx, modelconfig.Config{}, nothing, env.models, env.doer, env.endpoints, nil, geminiReady)
+	res, err = pickImplementer(ctx, modelconfig.Config{}, nothing, env.models, env.doer, env.endpoints, nil, geminiReady)
 	want = "Neither inventory could not list the implementer models: The agy CLI lists none; The workflow worker: registry offline"
 	if err != nil || res.Model != "" || !slices.Equal(res.Notes, []string{want}) {
 		t.Fatalf("an inventory that cannot be read blocks with its error: (%+v, %v), want %q", res, err, want)
@@ -282,16 +296,16 @@ func TestPickImplementerFollowsConfigOrder(t *testing.T) {
 	env := newPickerEnv(t)
 	ctx := context.Background()
 	cfg := pickerPrefs()
-	cfg.Implementers = []string{"zai/glm-5.4", "zai/glm-5.4", "antigravity/gemini-4-carbon-medium", "opencode-go/deepseek-v4.1-flash"}
+	cfg.Roles[role.Implementer] = []string{"zai/glm-5.4", "zai/glm-5.4", "antigravity/gemini-4-carbon-medium", "opencode-go/deepseek-v4.1-flash"}
 
 	env.setZai(80)
-	res, err := PickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, nil, geminiReady)
+	res, err := pickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, nil, geminiReady)
 	if err != nil || res.Model != "zai/glm-5.4" {
 		t.Fatalf("non-Antigravity first with Gemini ready = (%+v, %v), want zai/glm-5.4", res, err)
 	}
 
 	env.setZai(0)
-	res, err = PickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, nil, geminiOut)
+	res, err = pickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, nil, geminiOut)
 	if err != nil || res.Model != "" {
 		t.Fatalf("everything depleted = (%+v, %v), want no model", res, err)
 	}
@@ -306,7 +320,7 @@ func TestPickImplementerFollowsConfigOrder(t *testing.T) {
 	}
 
 	env.setZai(80)
-	res, err = PickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, nil, geminiOut)
+	res, err = pickImplementer(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, nil, geminiOut)
 	if err != nil || res.Model != "zai/glm-5.4" {
 		t.Fatalf("a depleted Antigravity model is skipped for the next preference: (%+v, %v)", res, err)
 	}
@@ -330,7 +344,7 @@ func TestGuardrails_PickImplementerWithRouterOff(t *testing.T) {
 	ctx := context.Background()
 	env.setZai(80)
 	for _, gemini := range []GeminiCheck{geminiReady, geminiOut, nil} {
-		plain, err := PickImplementer(ctx, pickerPrefs(), env.inv, env.models, env.doer, env.endpoints, nil, gemini)
+		plain, err := pickImplementer(ctx, pickerPrefs(), env.inv, env.models, env.doer, env.endpoints, nil, gemini)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -360,7 +374,7 @@ func TestGuardrails_PickImplementerFollowsTheRouter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err = %v", err)
 	}
-	if seenStage != "execute" || seenPrompt != "Fix the parser" || !slices.Equal(seen, cfg.Implementers) {
+	if seenStage != "execute" || seenPrompt != "Fix the parser" || !slices.Equal(seen, cfg.Chain(role.Implementer)) {
 		t.Fatalf("router called with %q %q %v", seenStage, seenPrompt, seen)
 	}
 	if res.Model != "zai/glm-5.4" {
@@ -463,7 +477,7 @@ func TestPickImplementerDemotedCodexBeforeUnscoredGLM(t *testing.T) {
 		return ports.ModelRef{Provider: provider, ID: id}, true
 	}
 	fake.APIKeyFn = env.models.APIKey
-	cfg := modelconfig.Config{Implementers: []string{kimi, gemini, codex, glm}}
+	cfg := modelconfig.Config{Roles: map[role.Role][]string{role.Implementer: {kimi, gemini, codex, glm}}}
 	for _, tc := range []struct {
 		name    string
 		unknown []string
@@ -509,10 +523,10 @@ func TestPickImplementer_Eligibility(t *testing.T) {
 	fake.APIKeyFn = func(context.Context, string) (string, error) { return "key", nil }
 	fake.AvailableFn = func(context.Context) ([]ports.Model, error) { return slices.Clone(piModels), nil }
 
-	cfg := modelconfig.Config{
-		Implementers: []string{"opencode-go/grok-4.7", "opencode-go/kimi-k3.1-pro"},
-	}
-	res, err := PickImplementer(ctx, cfg, inv, fake, srv.Client(), endpoints, nil, nil)
+	cfg := modelconfig.Config{Roles: map[role.Role][]string{
+		role.Implementer: {"opencode-go/grok-4.7", "opencode-go/kimi-k3.1-pro"},
+	}}
+	res, err := pickImplementer(ctx, cfg, inv, fake, srv.Client(), endpoints, nil, nil)
 	if err != nil {
 		t.Fatalf("PickImplementer err = %v", err)
 	}
@@ -523,12 +537,12 @@ func TestPickImplementer_Eligibility(t *testing.T) {
 		t.Fatalf("notes = %q, want grok-4.7 named as ineligible", res.Notes)
 	}
 
-	allBad := modelconfig.Config{
-		Implementers: []string{"opencode-go/grok-4.7"},
-	}
-	none, err := PickImplementer(ctx, allBad, inv, fake, srv.Client(), endpoints, nil, nil)
+	allBad := modelconfig.Config{Roles: map[role.Role][]string{
+		role.Implementer: {"opencode-go/grok-4.7"},
+	}}
+	none, err := pickImplementer(ctx, allBad, inv, fake, srv.Client(), endpoints, nil, nil)
 	if err != nil {
-		t.Fatalf("PickImplementer(all ineligible) err = %v", err)
+		t.Fatalf("pickImplementer(all ineligible) err = %v", err)
 	}
 	if none.Model != "" || !slices.Contains(none.Notes, DetailNoEligibleImplementer) {
 		t.Fatalf("all ineligible = %+v, want empty model and %q", none, DetailNoEligibleImplementer)

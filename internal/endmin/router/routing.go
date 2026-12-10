@@ -10,6 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 func ImplementerPrompt(task, plan, instructions string) string {
@@ -40,19 +41,6 @@ type PickOptions struct {
 	Meter  *availability.Meter
 }
 
-func PickImplementer(
-	ctx context.Context,
-	cfg modelconfig.Config,
-	inv inventory.Set,
-	models ports.Models,
-	doer availability.Doer,
-	endpoints availability.Endpoints,
-	skip map[string]bool,
-	gemini GeminiCheck,
-) (ImplementerChoice, error) {
-	return PickImplementerWith(ctx, cfg, inv, models, doer, endpoints, skip, gemini, PickOptions{})
-}
-
 func PickImplementerWith(
 	ctx context.Context,
 	cfg modelconfig.Config,
@@ -65,8 +53,9 @@ func PickImplementerWith(
 	opts PickOptions,
 ) (ImplementerChoice, error) {
 	notes := []string{}
-	keys, missing := inv.ImplementerCandidates(cfg.Implementers)
-	notes = append(notes, inv.ChainNotes("implementer", cfg.Implementers, keys, cfg.RouterConfig().QuotaProviders, false)...)
+	prefs := cfg.Chain(role.Implementer)
+	keys, missing := inv.Candidates(role.Implementer, prefs)
+	notes = append(notes, inv.ChainNotes(role.Implementer, prefs, keys, cfg.RouterConfig().QuotaProviders)...)
 	if missing != nil {
 		return ImplementerChoice{Model: "", Notes: append(notes, missing.Error())}, nil
 	}

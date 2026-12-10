@@ -2,11 +2,11 @@ package engine
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 func (e *Engine) OnAgentEnd(ctx context.Context, ev AgentEndEvent) {
@@ -26,7 +26,7 @@ func (e *Engine) onSettledAvailability(ctx context.Context, aborted bool) {
 	if ended == nil || aborted || !e.host.HasUI() || e.currentKey() != ended.Model {
 		return
 	}
-	saved, err := availability.LoadReplacement(e.agentDir, availability.RolePrimary)
+	saved, err := availability.LoadReplacement(e.agentDir, role.Primary)
 	if err != nil {
 		return
 	}
@@ -39,7 +39,7 @@ func (e *Engine) onSettledAvailability(ctx context.Context, aborted bool) {
 		e.notifyModelsUnavailable(err)
 		return
 	}
-	selected, err := availability.ChooseReplacement(ctx, e.host, availability.RolePrimary, original, ended.Model, candidates, ended.Reason, true)
+	selected, err := availability.ChooseReplacement(ctx, e.host, role.Primary, original, ended.Model, candidates, ended.Reason, true)
 	if err != nil {
 		return
 	}
@@ -53,8 +53,7 @@ func (e *Engine) onInputAvailability(ctx context.Context, ev InputEvent) bool {
 	if strings.HasPrefix(ev.Text, "/") || !host.IsIdle() {
 		return false
 	}
-	role := availability.RolePrimary
-	saved, err := availability.LoadReplacement(e.agentDir, role)
+	saved, err := availability.LoadReplacement(e.agentDir, role.Primary)
 	if err != nil {
 		return false
 	}
@@ -69,7 +68,7 @@ func (e *Engine) onInputAvailability(ctx context.Context, ev InputEvent) bool {
 			}
 			return true
 		}
-		selected, err := availability.ChooseReplacement(ctx, e.host, role, unresolved, unresolved, candidates, availability.FailureNoActiveModel, false)
+		selected, err := availability.ChooseReplacement(ctx, e.host, role.Primary, unresolved, unresolved, candidates, availability.FailureNoActiveModel, false)
 		if err != nil {
 			return false
 		}
@@ -86,7 +85,7 @@ func (e *Engine) onInputAvailability(ctx context.Context, ev InputEvent) bool {
 		e.notifyModelsUnavailable(err)
 		return false
 	}
-	next, err := availability.ResolveModel(ctx, e.host, role, saved.Original, candidates, true)
+	next, err := availability.ResolveModel(ctx, e.host, role.Primary, saved.Original, candidates, true)
 	if err != nil {
 		return false
 	}
@@ -117,14 +116,14 @@ func (e *Engine) useModel(ctx context.Context, key string) bool {
 }
 
 func (e *Engine) cmdReplacementClear(args string) error {
-	role := availability.Role(strings.TrimSpace(args))
-	if !slices.Contains(availability.Roles, role) {
-		e.host.Notify(ports.LevelWarning, availability.NotifyUsageReplacementClear)
+	r, ok := role.Parse(args)
+	if !ok || !r.Spec().Replaceable {
+		e.host.Notify(ports.LevelWarning, availability.UsageReplacementClearText())
 		return nil
 	}
-	if err := availability.ClearReplacement(e.agentDir, role); err != nil {
+	if err := availability.ClearReplacement(e.agentDir, r); err != nil {
 		return err
 	}
-	e.host.Notify(ports.LevelInfo, availability.ClearedOverrideText(role))
+	e.host.Notify(ports.LevelInfo, availability.ClearedOverrideText(r))
 	return nil
 }

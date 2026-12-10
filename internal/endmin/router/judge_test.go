@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 type judgeStatusError struct {
@@ -253,6 +254,28 @@ func TestJudgeSkipsUnusableCandidates(t *testing.T) {
 	}
 	if len(calledRefs) != 1 || calledRefs[0] != (ports.ModelRef{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"}) {
 		t.Fatalf("called models = %+v, want only the allowed open-weight model", calledRefs)
+	}
+}
+
+func TestJudgeCandidatesSkipConfiguredGlobs(t *testing.T) {
+	models := judgeModels(
+		ports.ModelRef{Provider: "zai", ID: "glm-5.4"},
+		ports.ModelRef{Provider: "ollama-cloud", ID: "kimi-k2.6"},
+	)
+	cfg := modelconfig.Config{Roles: map[role.Role][]string{
+		role.Reviewer:  {"antigravity/*", "*/*"},
+		role.Scout:     {"ollama-cloud/*"},
+		role.Compactor: {"*/*"},
+	}}
+	keys := NewJudge(cfg, models, t.TempDir()).candidateKeys(context.Background())
+	want := []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.6"}
+	if !slices.Equal(keys, want) {
+		t.Fatalf("candidateKeys = %v, want %v", keys, want)
+	}
+	for _, key := range keys {
+		if strings.Contains(key, "*") {
+			t.Fatalf("candidate key %q is a pattern, not a model id", key)
+		}
 	}
 }
 

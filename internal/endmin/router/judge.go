@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 const (
@@ -113,7 +114,7 @@ func (j *Judge) candidateKeys(ctx context.Context) []string {
 	seen := make(map[string]bool, len(keys))
 	out := make([]string, 0, len(keys))
 	for _, key := range keys {
-		if key == "" || seen[key] || modelconfig.IsAntigravity(key) || j.Cfg.ExcludedKey(key) {
+		if key == "" || seen[key] || modelconfig.IsPattern(key) || modelconfig.IsAntigravity(key) || j.Cfg.ExcludedKey(key) {
 			continue
 		}
 		seen[key] = true
@@ -128,9 +129,9 @@ func (j *Judge) configuredKeys() []string {
 	if cfg.Router != nil {
 		keys = append(keys, cfg.Router.Decider)
 	}
-	keys = append(keys, cfg.Reviewer...)
-	keys = append(keys, cfg.Compaction...)
-	keys = append(keys, cfg.Scouts...)
+	keys = append(keys, cfg.Chain(role.Reviewer)...)
+	keys = append(keys, cfg.Chain(role.Compactor)...)
+	keys = append(keys, cfg.Chain(role.Scout)...)
 	keys = append(keys, cfg.Preferences...)
 	return keys
 }

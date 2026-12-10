@@ -7,6 +7,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 func TestWorkerCandidateGlobs(t *testing.T) {
@@ -25,15 +26,14 @@ func TestWorkerCandidateGlobs(t *testing.T) {
 
 func TestChainInventoryNotes(t *testing.T) {
 	inv := inventory.NewSet([]ports.Model{{Provider: "ollama-cloud", ID: "glm-5"}, {Provider: "zai", ID: "glm-5"}}, nil, []ports.Model{{ID: "gemini-pro"}}, nil)
-	for _, discovery := range []bool{true, false} {
-		cfg := modelconfig.Config{Scouts: []string{"zai/glm-5", "ollama-cloud/stale"}, Reviewer: []string{"zai/glm-5", "ollama-cloud/stale"}, Antigravity: []string{"gemini-*"}}
-		_, notes, missing := (&AgyWorker{}).chain(inv, cfg, discovery, "")
-		role := RoleReview
-		if discovery {
-			role = RoleResearch
-		}
-		if missing != nil || !slices.Contains(notes, "config: not in inventory (ignored): ollama-cloud/stale") || !slices.Contains(notes, "config: no ollama-cloud models in "+role+" chain") || slices.Contains(notes, "config: no antigravity models in "+role+" chain") {
-			t.Fatalf("discovery=%v notes=%v missing=%v", discovery, notes, missing)
+	cfg := modelconfig.Config{Roles: map[role.Role][]string{
+		role.Scout:    {"zai/glm-5", "ollama-cloud/stale"},
+		role.Reviewer: {"antigravity/gemini-*", "zai/glm-5", "ollama-cloud/stale"},
+	}}
+	for _, r := range []role.Role{role.Scout, role.Reviewer} {
+		_, notes, missing := (&AgyWorker{}).chain(inv, cfg, r, "")
+		if missing != nil || !slices.Contains(notes, "config: not in inventory (ignored): ollama-cloud/stale") || !slices.Contains(notes, "config: no ollama-cloud models in "+r.String()+" chain") || slices.Contains(notes, "config: no antigravity models in "+r.String()+" chain") {
+			t.Fatalf("role=%s notes=%v missing=%v", r, notes, missing)
 		}
 	}
 }

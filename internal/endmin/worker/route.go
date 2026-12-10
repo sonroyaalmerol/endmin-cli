@@ -11,12 +11,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
 )
 
-const (
-	RouterStageExecute  = "execute"
-	RouterStageDiscover = "discover"
-	RouterStageReview   = "review"
-)
-
 type routeTask struct {
 	key      string
 	stage    string

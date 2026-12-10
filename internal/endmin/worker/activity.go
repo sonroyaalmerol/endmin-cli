@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 type Update func(text string)
@@ -109,13 +110,9 @@ func LogDirectory(agentDir string) string {
 	return filepath.Join(agentDir, "workflow-logs")
 }
 
-func StandaloneLogPath(agentDir string, now time.Time, discovery bool) string {
-	kind := "review"
-	if discovery {
-		kind = "scout"
-	}
+func StandaloneLogPath(agentDir string, now time.Time, r role.Role) string {
 	stamp := strings.NewReplacer(":", "-", ".", "-").Replace(now.UTC().Format(ISOFormat))
-	return filepath.Join(LogDirectory(agentDir), fmt.Sprintf("%s-%s.log", stamp, kind))
+	return filepath.Join(LogDirectory(agentDir), fmt.Sprintf("%s-%s.log", stamp, r))
 }
 
 func CreateFeed(ui ports.UI, widgets *Widgets, label, logPath string, onUpdate Update) *Feed {
@@ -353,19 +350,6 @@ func argsSummary(args any) string {
 		return ""
 	}
 	return strings.TrimRight(buf.String(), "\n")
-}
-
-func textBlocks(content any) []string {
-	blocks, _ := content.([]any)
-	out := make([]string, 0, len(blocks))
-	for _, raw := range blocks {
-		block, _ := raw.(map[string]any)
-		if block["type"] != "text" {
-			continue
-		}
-		out = append(out, str(block["text"]))
-	}
-	return out
 }
 
 func str(value any) string {

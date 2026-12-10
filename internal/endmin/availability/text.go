@@ -1,6 +1,11 @@
 package availability
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+)
 
 const (
 	WaitOption     = "Wait — do not send a request"
@@ -23,8 +28,7 @@ const (
 	NotifyActivateFailedFmt      = "Could not activate %s; no request was sent."
 	NotifyUsingFutureTurnsFmt    = "Using %s for future turns. The failed prompt was not resent."
 	NotifyNoPrimaryPromptNotSent = "No primary model selected; the prompt was not sent."
-	CmdModelReplacementClearDesc = "Clear a temporary model replacement (primary, research, review, or compaction)"
-	NotifyUsageReplacementClear  = "Usage: /model-replacement-clear primary|research|review|compaction"
+	CmdModelReplacementClearDesc = "Clear a temporary model replacement for a worker role"
 	NotifyClearedOverrideFmt     = "Cleared the %s override. Use /model to change an already active primary model."
 )
 
@@ -32,12 +36,12 @@ func OptionLabelText(key, detail string) string {
 	return fmt.Sprintf(OptionLabelFmt, key, detail)
 }
 
-func SelectReplacementTitle(role Role, failed, failure string) string {
-	return fmt.Sprintf(SelectReplacementFmt, role, failed, failure)
+func SelectReplacementTitle(r role.Role, failed, failure string) string {
+	return fmt.Sprintf(SelectReplacementFmt, r, failed, failure)
 }
 
-func RestoredText(role Role, original string) string {
-	return fmt.Sprintf(NotifyRestoredFmt, role, original)
+func RestoredText(r role.Role, original string) string {
+	return fmt.Sprintf(NotifyRestoredFmt, r, original)
 }
 
 func ActivateFailedText(key string) string {
@@ -48,8 +52,16 @@ func UsingFutureTurnsText(selected string) string {
 	return fmt.Sprintf(NotifyUsingFutureTurnsFmt, selected)
 }
 
-func ClearedOverrideText(role Role) string {
-	return fmt.Sprintf(NotifyClearedOverrideFmt, role)
+func ClearedOverrideText(r role.Role) string {
+	return fmt.Sprintf(NotifyClearedOverrideFmt, r)
+}
+
+func UsageReplacementClearText() string {
+	names := make([]string, 0, len(role.Replaceable()))
+	for _, r := range role.Replaceable() {
+		names = append(names, r.String())
+	}
+	return "Usage: /model-replacement-clear " + strings.Join(names, "|")
 }
 
 const (
@@ -68,7 +80,6 @@ const (
 	DetailQuotaUnknown          = "quota unknown"
 	DetailIncludedHeadroomFmt   = "%d%% included headroom"
 	DetailProviderCheckFmt      = "%s quota check unavailable"
-	ErrNoScoutQuotaFmt          = "No scout provider has verified included quota. %s."
 	DetailGeminiRemainingFmt    = "%d%% Gemini quota remaining"
 	DetailQuotaCheckUnavailable = "quota check unavailable"
 	DetailQuotaUnverified       = "quota could not be verified"
@@ -84,10 +95,6 @@ func IncludedHeadroomText(pct int) string {
 
 func ProviderCheckUnavailableText(provider string) string {
 	return fmt.Sprintf(DetailProviderCheckFmt, provider)
-}
-
-func NoScoutQuotaText(notes string) string {
-	return fmt.Sprintf(ErrNoScoutQuotaFmt, notes)
 }
 
 func GeminiRemainingText(pct int) string {

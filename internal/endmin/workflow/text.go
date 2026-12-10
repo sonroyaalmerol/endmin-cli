@@ -29,6 +29,7 @@ const (
 
 	ErrExecuteWorkerReview   = "In Execute you review the implementation yourself; agy_worker is only for quick read-only exploration of committed source here."
 	ErrWorkerResearchOnly    = "Use the worker only for this run's Research discovery."
+	ErrScoutCapFmt           = "This run already used %d scout passes, the cap for one Research visit. Write the Research handoff from the evidence you have; name any gap in it instead of dispatching another scout."
 	ErrImplementWorkerStage  = "The implementation worker runs only in Execute."
 	ErrExecuteDirectWrite    = "In Execute you orchestrate: send code changes to implement_worker with precise instructions, then verify. You may write only the run's notes such as execution.md."
 	ErrPreExecuteToolBlocked = "Before Execute only read, the stage tools, Research's web and outside-repo listing tools, and workflow_handoff are available."
@@ -40,7 +41,6 @@ const (
 	StatusEscalatedFmt   = "Endmin %s: needs operator guidance"
 	StatusClosedFmt      = "Endmin %s: closed; chat freely"
 
-	NudgeFmt               = "The %s stage is not finished. Continue autonomously; do not wait for the operator. When done, call workflow_handoff with outcome advance, done, or blocked as the stage contract defines."
 	EndedWithoutHandoffFmt = "Endmin %s ended without a handoff. Add guidance with /workflow-override, then ask it to continue."
 
 	NotifyTurnInterrupted       = "The autonomous workflow stopped because the turn was interrupted. Use /workflow-continue to proceed."
@@ -114,10 +114,6 @@ func RepairText(stage int, path string) string {
 	)
 }
 
-func NudgeText(stage int) string {
-	return fmt.Sprintf(NudgeFmt, Stages[stage].Label)
-}
-
 func EndedWithoutHandoffText(stage int) string {
 	return fmt.Sprintf(EndedWithoutHandoffFmt, Stages[stage].Label)
 }
@@ -126,7 +122,6 @@ const (
 	ErrStageSessionClosed = "This stage session is closed. Resume the current workflow stage instead."
 	ErrNoSavedHandoff     = "This stage has not saved a handoff yet"
 	ErrReadHandoffInvalid = "Expected a nonempty Markdown handoff"
-	ErrSaveHandoffInvalid = "Handoff must be nonempty."
 
 	ErrReadNotExist        = "That file does not exist. Check the path; earlier handoffs live under the run's NN_stage/output/ folders."
 	ErrReadResearchBlocked = "Research reads repository source through agy_worker; directly readable are the task, run notes, scout results, research.md, and files outside the repository."

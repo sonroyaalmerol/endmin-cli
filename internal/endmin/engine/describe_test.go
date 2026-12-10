@@ -10,6 +10,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
@@ -223,7 +224,7 @@ func TestDescribeCommands(t *testing.T) {
 		{"workflow-pause", "Stop the autonomous workflow after the current stage"},
 		{"workflow-continue", "Resume the autonomous workflow after a pause or escalation"},
 		{"workflow-override", "Give the autonomous workflow an instruction that applies now and to every later stage"},
-		{"model-replacement-clear", "Clear a temporary model replacement (primary, research, review, or compaction)"},
+		{"model-replacement-clear", "Clear a temporary model replacement for a worker role"},
 		{"workflow-workers", "Browse subagent activity logs (scout, implementer, reviewer)"},
 	}
 	if len(desc.Commands) != len(want) {
@@ -267,11 +268,10 @@ func TestDescribeDefaultGolden(t *testing.T) {
 }
 
 func TestDescribeFollowsModelConfig(t *testing.T) {
-	cfg := modelconfig.Config{
-		Scouts:      []string{"zai/custom-flash", "p/second"},
-		Antigravity: []string{"gemini-x"},
-		Reviewer:    []string{"prov/custom-reviewer"},
-	}
+	cfg := modelconfig.Config{Roles: map[role.Role][]string{
+		role.Scout:    {"zai/custom-flash", "p/second"},
+		role.Reviewer: {"antigravity/gemini-x", "prov/custom-reviewer"},
+	}}
 	must(t, cfg.Validate())
 
 	e := newEnv(t)

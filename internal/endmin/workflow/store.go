@@ -276,6 +276,7 @@ type State struct {
 	Stage      int     `json:"stage"`
 	Attempt    int     `json:"attempt,omitempty"`
 	Revises    int     `json:"revises,omitempty"`
+	ScoutCalls int     `json:"scoutCalls,omitempty"`
 	Completed  bool    `json:"completed,omitempty"`
 	Paused     bool    `json:"paused,omitempty"`
 	Recoveries int     `json:"recoveries,omitempty"`

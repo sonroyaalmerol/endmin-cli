@@ -9,6 +9,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 )
 
@@ -72,7 +73,7 @@ func TestOnBeforeCompactDelegates(t *testing.T) {
 	if res.Cancel || res.Summary != "Summary.\n\nModified paths tracked by endmin-cli: a.go" || res.ModelID != "glm-5.3-flash" || res.Provider != "zai" || string(res.Usage) != `{"totalTokens":7}` {
 		t.Fatalf("compaction = %+v", res)
 	}
-	if saved, err := availability.LoadReplacement(e.agentDir, availability.RoleCompaction); err != nil || saved != nil {
+	if saved, err := availability.LoadReplacement(e.agentDir, role.Compactor); err != nil || saved != nil {
 		t.Fatalf("no replacement expected: %+v %v", saved, err)
 	}
 	if id != e.marker().ID {
@@ -90,7 +91,7 @@ func TestOnBeforeCompactOutsideStage(t *testing.T) {
 		t.Fatalf("a failed dedicated summary must cancel: %+v", res)
 	}
 	e.expectNotify("warning", "Compaction cancelled: zai/glm-5.3-flash did not complete (error). No primary-model fallback.")
-	saved, err := availability.LoadReplacement(e.agentDir, availability.RoleCompaction)
+	saved, err := availability.LoadReplacement(e.agentDir, role.Compactor)
 	must(t, err)
 	if saved == nil || saved.Blocked != "zai/glm-5.3-flash" || saved.BlockedPool != "zai" {
 		t.Fatalf("replacement = %+v", saved)

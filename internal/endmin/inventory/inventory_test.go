@@ -3,12 +3,14 @@ package inventory_test
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 var (
@@ -161,79 +163,95 @@ func TestListingNamesUnreadableAndEmptyInventories(t *testing.T) {
 }
 
 func TestWorkerCandidatesFollowPreferencesOrInventory(t *testing.T) {
-	keys, missing := full.WorkerCandidates("research", nil)
+	keys, missing := full.WorkerCandidates(role.Scout, nil)
 	if missing != nil {
 		t.Fatalf("without preferences the inventory is the chain: %v", missing)
 	}
 	wantStrings(t, keys, "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "anthropic/claude-sonnet-5-5")
 
-	keys, missing = full.WorkerCandidates("research", []string{"anthropic/claude-sonnet-5-5", "zai/glm-5.4"})
+	keys, missing = full.WorkerCandidates(role.Scout, []string{"anthropic/claude-sonnet-5-5", "zai/glm-5.4"})
 	if missing != nil {
 		t.Fatalf("listed preferences: %v", missing)
 	}
 	wantStrings(t, keys, "anthropic/claude-sonnet-5-5", "zai/glm-5.4")
 
-	keys, missing = full.WorkerCandidates("research", []string{"zai/gone", "ollama-cloud/mimo-v2.6-flash", "zai/also-gone"})
+	keys, missing = full.WorkerCandidates(role.Scout, []string{"zai/gone", "ollama-cloud/mimo-v2.6-flash", "zai/also-gone"})
 	wantStrings(t, keys, "ollama-cloud/mimo-v2.6-flash")
 	if missing != nil {
 		t.Fatalf("one listed preference is enough; the stale ones are not substituted: %v", missing)
 	}
 
-	keys, missing = full.WorkerCandidates("research", []string{"zai/gone", "zai/also-gone"})
+	keys, missing = full.WorkerCandidates(role.Scout, []string{"zai/gone", "zai/also-gone"})
 	if keys != nil {
 		t.Fatalf("stale preferences must not be substituted: %q", keys)
 	}
-	wantMissing(t, missing, "The workflow worker lists none of the configured research models (zai/gone or zai/also-gone); update workflow-models.json or make them available")
+	wantMissing(t, missing, "The workflow worker lists none of the configured scout models (zai/gone or zai/also-gone); update workflow-models.json or make them available")
 
-	keys, missing = inventory.NewSet(nil, nil, nil, nil).WorkerCandidates("review", nil)
+	keys, missing = inventory.NewSet(nil, nil, nil, nil).WorkerCandidates(role.Reviewer, nil)
 	if keys != nil {
 		t.Fatalf("an empty inventory has no candidates: %q", keys)
 	}
-	wantMissing(t, missing, "The workflow worker lists no review models; "+inventory.WorkerHint)
+	wantMissing(t, missing, "The workflow worker lists no reviewer models; "+inventory.WorkerHint)
 
-	keys, missing = inventory.NewSet(piListed, errors.New("registry offline"), nil, nil).WorkerCandidates("review", []string{"zai/glm-5.4"})
-	if keys != nil || missing == nil || missing.Error() != "The workflow worker could not list the review models: registry offline" || missing.Err == nil || missing.Inventory != inventory.WorkerName {
+	keys, missing = inventory.NewSet(piListed, errors.New("registry offline"), nil, nil).WorkerCandidates(role.Reviewer, []string{"zai/glm-5.4"})
+	if keys != nil || missing == nil || missing.Error() != "The workflow worker could not list the reviewer models: registry offline" || missing.Err == nil || missing.Inventory != inventory.WorkerName {
 		t.Fatalf("unreadable inventory = (%q, %+v)", keys, missing)
 	}
 }
 
 func TestAgyCandidatesReturnKeys(t *testing.T) {
-	keys, missing := full.AgyCandidates("review", []string{"gemini-4-carbon-medium", "gemini-4-hydrogen-low"})
+	keys, missing := full.AgyCandidates(role.Reviewer, []string{"gemini-4-carbon-medium", "gemini-4-hydrogen-low"})
 	if missing != nil {
 		t.Fatalf("listed preferences: %v", missing)
 	}
 	wantStrings(t, keys, "antigravity/gemini-4-carbon-medium", "antigravity/gemini-4-hydrogen-low")
 
-	keys, _ = full.AgyCandidates("review", nil)
+	keys, _ = full.AgyCandidates(role.Reviewer, nil)
 	wantStrings(t, keys, "antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium")
 
-	_, missing = full.AgyCandidates("review", []string{"gemini-9-ogre-low"})
-	wantMissing(t, missing, "The agy CLI lists none of the configured review models (gemini-9-ogre-low); update workflow-models.json or make them available")
-	_, missing = inventory.NewSet(nil, nil, agyListed, errors.New("agy: not found")).AgyCandidates("review", nil)
-	wantMissing(t, missing, "The agy CLI could not list the review models: agy: not found")
+	_, missing = full.AgyCandidates(role.Reviewer, []string{"gemini-9-ogre-low"})
+	wantMissing(t, missing, "The agy CLI lists none of the configured reviewer models (gemini-9-ogre-low); update workflow-models.json or make them available")
+	_, missing = inventory.NewSet(nil, nil, agyListed, errors.New("agy: not found")).AgyCandidates(role.Reviewer, nil)
+	wantMissing(t, missing, "The agy CLI could not list the reviewer models: agy: not found")
+}
+
+func TestReviewerChainFromConfig(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(modelconfig.Path(dir), []byte(`{"roles":{"reviewer":["antigravity/gemini-4-carbon-medium","zai/glm-5.4"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := modelconfig.Load(dir, nil)
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	keys, missing := full.Candidates(role.Reviewer, cfg.Chain(role.Reviewer))
+	if missing != nil {
+		t.Fatalf("the configured reviewer chain must resolve: %v", missing)
+	}
+	wantStrings(t, keys, "antigravity/gemini-4-carbon-medium", "zai/glm-5.4")
 }
 
 func TestImplementerCandidatesChain(t *testing.T) {
-	keys, missing := full.ImplementerCandidates(nil)
+	keys, missing := full.Candidates(role.Implementer, nil)
 	if missing != nil {
 		t.Fatalf("without preferences: %v", missing)
 	}
 	wantStrings(t, keys, "antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "anthropic/claude-sonnet-5-5")
 
-	keys, missing = full.ImplementerCandidates([]string{"anthropic/claude-sonnet-5-5", "antigravity/gemini-4-carbon-medium", "ollama-cloud/mimo-v2.6-flash"})
+	keys, missing = full.Candidates(role.Implementer, []string{"anthropic/claude-sonnet-5-5", "antigravity/gemini-4-carbon-medium", "ollama-cloud/mimo-v2.6-flash"})
 	if missing != nil {
 		t.Fatalf("with preferences: %v", missing)
 	}
 	wantStrings(t, keys, "anthropic/claude-sonnet-5-5", "antigravity/gemini-4-carbon-medium", "ollama-cloud/mimo-v2.6-flash")
 
-	keys, missing = full.ImplementerCandidates([]string{"zai/gone", "antigravity/gemini-9-ogre-low"})
+	keys, missing = full.Candidates(role.Implementer, []string{"zai/gone", "antigravity/gemini-9-ogre-low"})
 	if keys != nil {
 		t.Fatalf("stale preferences must not be substituted: %q", keys)
 	}
 	wantMissing(t, missing, "Neither inventory lists none of the configured implementer models (zai/gone or antigravity/gemini-9-ogre-low); update workflow-models.json or make them available")
 
 	unreadable := inventory.NewSet(piListed, nil, nil, errors.New("agy: not found"))
-	keys, missing = unreadable.ImplementerCandidates([]string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4"})
+	keys, missing = unreadable.Candidates(role.Implementer, []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4"})
 	wantStrings(t, keys, "zai/glm-5.4")
 	if missing != nil {
 		t.Fatalf("a readable inventory with a listed preference is enough: %v", missing)
@@ -241,19 +259,19 @@ func TestImplementerCandidatesChain(t *testing.T) {
 	if notes := unreadable.Unavailable(); len(notes) != 1 || notes[0] != "The agy CLI could not list its models: agy: not found" {
 		t.Fatalf("Unavailable = %q", notes)
 	}
-	_, missing = unreadable.ImplementerCandidates([]string{"antigravity/gemini-4-carbon-medium"})
+	_, missing = unreadable.Candidates(role.Implementer, []string{"antigravity/gemini-4-carbon-medium"})
 	wantMissing(t, missing, "Neither inventory lists none of the configured implementer models (antigravity/gemini-4-carbon-medium); The agy CLI: agy: not found; update workflow-models.json or make them available")
 
-	keys, missing = inventory.NewSet(piListed, nil, nil, errors.New("agy: not found")).ImplementerCandidates(nil)
+	keys, missing = inventory.NewSet(piListed, nil, nil, errors.New("agy: not found")).Candidates(role.Implementer, nil)
 	wantStrings(t, keys, "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "anthropic/claude-sonnet-5-5")
 	if missing != nil {
 		t.Fatalf("one readable inventory still gives a chain: %v", missing)
 	}
-	_, missing = inventory.NewSet(nil, nil, nil, errors.New("agy: not found")).ImplementerCandidates(nil)
+	_, missing = inventory.NewSet(nil, nil, nil, errors.New("agy: not found")).Candidates(role.Implementer, nil)
 	wantMissing(t, missing, "Neither inventory could not list the implementer models: The agy CLI: agy: not found; The workflow worker lists none")
-	_, missing = inventory.NewSet(nil, errors.New("no worker here"), nil, errors.New("agy: not found")).ImplementerCandidates(nil)
+	_, missing = inventory.NewSet(nil, errors.New("no worker here"), nil, errors.New("agy: not found")).Candidates(role.Implementer, nil)
 	wantMissing(t, missing, "Neither inventory could not list the implementer models: The agy CLI: agy: not found; The workflow worker: no worker here")
-	_, missing = inventory.NewSet(nil, nil, nil, nil).ImplementerCandidates(nil)
+	_, missing = inventory.NewSet(nil, nil, nil, nil).Candidates(role.Implementer, nil)
 	wantMissing(t, missing, "Neither inventory lists no implementer models; "+inventory.NeitherHint)
 	if notes := full.Unavailable(); notes != nil {
 		t.Fatalf("readable inventories add no note: %q", notes)

@@ -9,6 +9,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 const listingLimit = 40
@@ -128,7 +129,7 @@ func (s Set) group(label string, keys []string, err error, hint string) string {
 }
 
 type Missing struct {
-	Role      string
+	Role      role.Role
 	Inventory string
 	Stale     []string
 	Err       error
@@ -150,8 +151,8 @@ func (m Missing) Error() string {
 	return fmt.Sprintf("%s lists no %s; %s", m.Inventory, subject, m.Hint)
 }
 
-func Neither(role string, agy, worker *Missing) *Missing {
-	m := &Missing{Role: role, Inventory: NeitherName, Hint: NeitherHint}
+func Neither(r role.Role, agy, worker *Missing) *Missing {
+	m := &Missing{Role: r, Inventory: NeitherName, Hint: NeitherHint}
 	var unreadable, problems []string
 	for _, inv := range []struct {
 		name    string
@@ -176,24 +177,24 @@ func Neither(role string, agy, worker *Missing) *Missing {
 	return m
 }
 
-func (s Set) WorkerCandidates(role string, prefs []string) (keys []string, missing *Missing) {
+func (s Set) WorkerCandidates(r role.Role, prefs []string) (keys []string, missing *Missing) {
 	if s.WorkerErr != nil {
-		return nil, &Missing{Role: role, Inventory: WorkerName, Err: s.WorkerErr}
+		return nil, &Missing{Role: r, Inventory: WorkerName, Err: s.WorkerErr}
 	}
 	keys, stale := modelconfig.Apply(prefs, s.WorkerKeys())
 	if len(keys) == 0 {
-		return nil, &Missing{Role: role, Inventory: WorkerName, Stale: stale, Hint: WorkerHint}
+		return nil, &Missing{Role: r, Inventory: WorkerName, Stale: stale, Hint: WorkerHint}
 	}
 	return keys, nil
 }
 
-func (s Set) AgyCandidates(role string, prefs []string) (keys []string, missing *Missing) {
+func (s Set) AgyCandidates(r role.Role, prefs []string) (keys []string, missing *Missing) {
 	if s.AgyErr != nil {
-		return nil, &Missing{Role: role, Inventory: AgyName, Err: s.AgyErr}
+		return nil, &Missing{Role: r, Inventory: AgyName, Err: s.AgyErr}
 	}
 	ids, stale := modelconfig.Apply(prefs, s.AgyIDs())
 	if len(ids) == 0 {
-		return nil, &Missing{Role: role, Inventory: AgyName, Stale: stale, Hint: AgyHint}
+		return nil, &Missing{Role: r, Inventory: AgyName, Stale: stale, Hint: AgyHint}
 	}
 	for _, id := range ids {
 		keys = append(keys, modelconfig.AntigravityKey(id))
@@ -201,12 +202,15 @@ func (s Set) AgyCandidates(role string, prefs []string) (keys []string, missing 
 	return keys, nil
 }
 
-func (s Set) ImplementerCandidates(prefs []string) (keys []string, missing *Missing) {
+func (s Set) Candidates(r role.Role, prefs []string) (keys []string, missing *Missing) {
+	if !r.Spec().Antigravity {
+		return s.WorkerCandidates(r, prefs)
+	}
 	if len(prefs) == 0 {
-		agy, agyMissing := s.AgyCandidates("implementer", nil)
-		worker, workerMissing := s.WorkerCandidates("implementer", nil)
+		agy, agyMissing := s.AgyCandidates(r, nil)
+		worker, workerMissing := s.WorkerCandidates(r, nil)
 		if len(agy) == 0 && len(worker) == 0 {
-			return nil, Neither("implementer", agyMissing, workerMissing)
+			return nil, Neither(r, agyMissing, workerMissing)
 		}
 		return append(agy, worker...), nil
 	}
@@ -226,7 +230,7 @@ func (s Set) ImplementerCandidates(prefs []string) (keys []string, missing *Miss
 		if s.WorkerErr != nil {
 			workerMissing = &Missing{Err: s.WorkerErr}
 		}
-		missing = Neither("implementer", agyMissing, workerMissing)
+		missing = Neither(r, agyMissing, workerMissing)
 		missing.Stale = stale
 		return nil, missing
 	}
@@ -260,12 +264,24 @@ func (s Set) ProviderGap(provider string, chain []string) bool {
 	return (s.WorkerErr == nil && hasProvider(s.WorkerKeys()) || s.AgyErr == nil && hasProvider(s.AgyKeys())) && !hasProvider(chain)
 }
 
-func (s Set) ChainNotes(role string, prefs, chain, providers []string, bare bool) []string {
+func (s Set) ChainNotes(r role.Role, prefs, chain, providers []string) []string {
 	if len(prefs) == 0 {
 		return nil
 	}
+	var stale []string
+	for _, pref := range prefs {
+		listed := s.WorkerKeys()
+		if modelconfig.IsAntigravity(pref) {
+			listed = s.AgyKeys()
+		}
+		if !slices.ContainsFunc(listed, func(key string) bool {
+			return modelconfig.MatchKey(pref, key)
+		}) {
+			stale = append(stale, pref)
+		}
+	}
 	var notes []string
-	if stale := s.Stale(prefs, bare); len(stale) > 0 {
+	if len(stale) > 0 {
 		list := strings.Join(stale[:min(3, len(stale))], ", ")
 		if len(stale) > 3 {
 			list += fmt.Sprintf(" (+%d more)", len(stale)-3)
@@ -274,7 +290,7 @@ func (s Set) ChainNotes(role string, prefs, chain, providers []string, bare bool
 	}
 	for _, provider := range providers {
 		if s.ProviderGap(provider, chain) {
-			notes = append(notes, fmt.Sprintf("config: no %s models in %s chain", provider, role))
+			notes = append(notes, fmt.Sprintf("config: no %s models in %s chain", provider, r))
 		}
 	}
 	return notes

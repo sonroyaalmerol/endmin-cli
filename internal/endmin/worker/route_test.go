@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -14,11 +15,26 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
+
+func writeSnapshot(t *testing.T, path string, snap router.Snapshot) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
 
 var livebenchCategories = []string{"reasoning", "coding", "long_agentic", "browser", "data_analysis", "research", "design"}
 
@@ -53,7 +69,7 @@ func (e *env) enableRouter(t *testing.T, snap router.Snapshot, mutate func(*mode
 
 func (e *env) enableRouterConfig(t *testing.T, snap router.Snapshot, cfg modelconfig.Config, mutate func(*modelconfig.Router)) {
 	t.Helper()
-	must(t, router.WriteSnapshot(router.SnapshotPath(e.agentDir), snap))
+	writeSnapshot(t, router.SnapshotPath(e.agentDir), snap)
 	block := &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
 	if mutate != nil {
 		mutate(block)
@@ -347,7 +363,7 @@ func TestRouter_AgyDiscoveryFavoursTheRankedScout(t *testing.T) {
 		"mimo-v2.6-flash": scoreRow(50, 95),
 	}), nil)
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the exhausted architecture"}, nil)
-	if err == nil || err.Error() != "No research model selected. No model request was sent." {
+	if err == nil || err.Error() != "No scout model selected. No model request was sent." {
 		t.Fatalf("err = %v, want the regular no-model error", err)
 	}
 	if len(e.fake.SetModels) != 0 {
@@ -376,15 +392,6 @@ func countCalls(calls []workertest.Call, name, first string) int {
 
 func agyUsageCalls(e *env) int {
 	return countCalls(e.runner.Calls(), "agy", "usage")
-}
-
-func firstCall(e *env, name string) (workertest.Call, bool) {
-	for _, call := range e.runner.Calls() {
-		if call.Name == name {
-			return call, true
-		}
-	}
-	return workertest.Call{}, false
 }
 
 func TestRouter_AgyReviewFollowsTheRankedModel(t *testing.T) {
@@ -725,8 +732,7 @@ func TestRouter_QuotaUtilizationRanksTheReviewerPools(t *testing.T) {
 	e := newEnv(t)
 	e.stagedRun(true)
 	cfg := testPrefs()
-	cfg.Antigravity = []string{"gemini-4-carbon-medium"}
-	cfg.Reviewer = []string{"ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"}
+	cfg.Roles[role.Reviewer] = []string{"antigravity/gemini-4-carbon-medium", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"}
 	e.enableRouterConfig(t, snapshotFavouring(map[string]map[string]float64{
 		"gemini-4-carbon-medium": uniform(60),
 		"kimi-k2.7-code":         uniform(70),
@@ -784,13 +790,13 @@ func TestRouter_DroppedScoutNeverDispatched(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
 			cfg := testPrefs()
-			cfg.Scouts = []string{unscored, scored}
+			cfg.Roles[role.Scout] = []string{unscored, scored}
 			e.enableRouterConfig(t, snapshotFavouring(map[string]map[string]float64{"glm-5.3-flash": scoreRow(80, 80)}), cfg, func(block *modelconfig.Router) { block.Unscored = tc.mode })
 			e.scriptDecider(`{"c":"reasoning","p":0.9}`)
 			e.set(func() { e.zaiUsed = tc.used })
 			res, err := e.agy.Execute(context.Background(), worker.AgyParams{Prompt: "Explore repo"}, nil)
 			if tc.want == "" {
-				if err == nil || err.Error() != "No research model selected. No model request was sent." {
+				if err == nil || err.Error() != "No scout model selected. No model request was sent." {
 					t.Fatalf("dispatch = %+v, %v", res, err)
 				}
 			} else if err != nil || res.IsError || res.Details["model"] != tc.want {
@@ -816,8 +822,8 @@ func TestRouter_NeverDispatchesIneligibleModels(t *testing.T) {
 		"zai/glm-5.4",
 	)
 	cfg := testPrefs()
-	cfg.Scouts = []string{"opencode-go/grok-4.7", "zai/glm-5.3-flash"}
-	cfg.Implementers = []string{"opencode-go/grok-4.7", "ollama-cloud/kimi-k2.7-code"}
+	cfg.Roles[role.Scout] = []string{"opencode-go/grok-4.7", "zai/glm-5.3-flash"}
+	cfg.Roles[role.Implementer] = []string{"opencode-go/grok-4.7", "ollama-cloud/kimi-k2.7-code"}
 	e.enableRouterConfig(t, snapshotFavouring(map[string]map[string]float64{
 		"grok-4.7":       scoreRow(99, 99),
 		"kimi-k2.7-code": scoreRow(70, 70),
@@ -863,12 +869,12 @@ func TestRouter_NeverDispatchesIneligibleModels(t *testing.T) {
 	}
 
 	cfgIneligOnly := testPrefs()
-	cfgIneligOnly.Scouts = []string{"opencode-go/grok-4.7"}
+	cfgIneligOnly.Roles[role.Scout] = []string{"opencode-go/grok-4.7"}
 	deps := e.deps(cfgIneligOnly, router.NewEscalator(), router.NewClassifier())
 	agyOnlyInelig := worker.NewAgyWorker(deps)
 	_, err = agyOnlyInelig.Execute(ctx, worker.AgyParams{Prompt: "Explore repo"}, nil)
-	if err == nil || err.Error() != "No research model selected. No model request was sent." {
-		t.Fatalf("all ineligible scouts err = %v, want no research model error", err)
+	if err == nil || err.Error() != "No scout model selected. No model request was sent." {
+		t.Fatalf("all ineligible scouts err = %v, want no scout model error", err)
 	}
 
 	e.runner.Reset()
@@ -879,7 +885,7 @@ func TestRouter_NeverDispatchesIneligibleModels(t *testing.T) {
 		block.OpenWeightProviders = []string{"opencode-go", "ollama-cloud", "zai"}
 	})
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Explore repo"}, nil)
-	if err == nil || err.Error() != "No research model selected. No model request was sent." {
+	if err == nil || err.Error() != "No scout model selected. No model request was sent." {
 		t.Fatalf("all excluded err = %v", err)
 	}
 

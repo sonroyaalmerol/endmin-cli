@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 const (
@@ -34,37 +36,29 @@ var (
 )
 
 type Config struct {
-	MaxTokens        map[string]int      `json:"maxTokens,omitempty"`
-	Presets          []Preset            `json:"presets,omitempty"`
-	Scouts           []string            `json:"scouts"`
-	Implementers     []string            `json:"implementers"`
-	Antigravity      []string            `json:"antigravity"`
-	Reviewer         []string            `json:"reviewer"`
-	Compaction       []string            `json:"compaction"`
-	Preferences      []string            `json:"preferences"`
-	ExcludeProviders []string            `json:"excludeProviders,omitempty"`
-	Providers        map[string]Provider `json:"providers,omitempty"`
-	Router           *Router             `json:"router,omitempty"`
-	Skills           *Skills             `json:"skills,omitempty"`
-	Driver           string              `json:"driver,omitempty"`
-	Primary          []string            `json:"primary,omitempty"`
+	MaxTokens        map[string]int         `json:"maxTokens,omitempty"`
+	ContextWindows   map[string]int         `json:"contextWindows,omitempty"`
+	Presets          []Preset               `json:"presets,omitempty"`
+	Roles            map[role.Role][]string `json:"roles,omitempty"`
+	Preferences      []string               `json:"preferences"`
+	ExcludeProviders []string               `json:"excludeProviders,omitempty"`
+	Providers        map[string]Provider    `json:"providers,omitempty"`
+	Router           *Router                `json:"router,omitempty"`
+	Skills           *Skills                `json:"skills,omitempty"`
+	Driver           string                 `json:"driver,omitempty"`
 }
 
 type layer struct {
 	MaxTokens        *map[string]int      `json:"maxTokens"`
+	ContextWindows   *map[string]int      `json:"contextWindows"`
 	Presets          *json.RawMessage     `json:"presets"`
-	Scouts           *[]string            `json:"scouts"`
-	Implementers     *[]string            `json:"implementers"`
-	Antigravity      *[]string            `json:"antigravity"`
-	Reviewer         *[]string            `json:"reviewer"`
-	Compaction       *[]string            `json:"compaction"`
+	Roles            map[string][]string  `json:"roles"`
 	Preferences      *[]string            `json:"preferences"`
 	ExcludeProviders *[]string            `json:"excludeProviders"`
 	Providers        *map[string]Provider `json:"providers"`
 	Router           *Router              `json:"router"`
 	Skills           *Skills              `json:"skills"`
 	Driver           *string              `json:"driver"`
-	Primary          *[]string            `json:"primary"`
 }
 
 type Skills struct {
@@ -141,20 +135,11 @@ func (c *Config) apply(raw []byte, subject string) error {
 	if l.MaxTokens != nil {
 		c.MaxTokens = *l.MaxTokens
 	}
-	if l.Scouts != nil {
-		c.Scouts = *l.Scouts
+	if l.ContextWindows != nil {
+		c.ContextWindows = *l.ContextWindows
 	}
-	if l.Implementers != nil {
-		c.Implementers = *l.Implementers
-	}
-	if l.Antigravity != nil {
-		c.Antigravity = *l.Antigravity
-	}
-	if l.Reviewer != nil {
-		c.Reviewer = *l.Reviewer
-	}
-	if l.Compaction != nil {
-		c.Compaction = *l.Compaction
+	if err := c.applyRoles(l, subject); err != nil {
+		return err
 	}
 	if l.Preferences != nil {
 		c.Preferences = *l.Preferences
@@ -183,14 +168,57 @@ func (c *Config) apply(raw []byte, subject string) error {
 	if l.Driver != nil {
 		c.Driver = *l.Driver
 	}
-	if l.Primary != nil {
-		c.Primary = *l.Primary
+	return nil
+}
+
+func (c *Config) setChain(r role.Role, chain []string) {
+	if c.Roles == nil {
+		c.Roles = make(map[role.Role][]string)
+	}
+	c.Roles[r] = chain
+}
+
+func (c Config) Chain(r role.Role) []string {
+	return c.Roles[r]
+}
+
+func (c Config) AntigravityIDs(r role.Role) []string {
+	var ids []string
+	for _, key := range c.Chain(r) {
+		if !IsAntigravity(key) {
+			continue
+		}
+		id := AntigravityID(key)
+		if strings.Contains(id, "*") {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func (c *Config) applyRoles(l layer, subject string) error {
+	names := make([]string, 0, len(l.Roles))
+	for name := range l.Roles {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		r, ok := role.Parse(name)
+		if !ok || r.String() != strings.TrimSpace(name) {
+			return fmt.Errorf("%s: roles: %q: unknown role", subject, name)
+		}
+		c.setChain(r, l.Roles[name])
 	}
 	return nil
 }
 
 func (c Config) MaxTokensFor(model string) int {
 	return c.MaxTokens[model]
+}
+
+func (c Config) ContextWindowFor(model string) int {
+	return c.ContextWindows[model]
 }
 
 func (c Config) Validate() error {
@@ -200,6 +228,14 @@ func (c Config) Validate() error {
 		}
 		if limit <= 0 {
 			return fmt.Errorf("maxTokens: %q: must be positive", key)
+		}
+	}
+	for key, window := range c.ContextWindows {
+		if err := checkKey(key); err != nil {
+			return fmt.Errorf("contextWindows: %q: %w", key, err)
+		}
+		if window <= 0 {
+			return fmt.Errorf("contextWindows: %q: must be positive", key)
 		}
 	}
 	seenProviders := make(map[string]bool, len(c.ExcludeProviders))
@@ -220,34 +256,40 @@ func (c Config) Validate() error {
 		}
 		seenProviders[provider] = true
 	}
-	for _, role := range []struct {
-		name   string
-		keys   []string
-		bareID bool
-	}{
-		{"scouts", c.Scouts, false},
-		{"implementers", c.Implementers, false},
-		{"antigravity", c.Antigravity, true},
-		{"reviewer", c.Reviewer, false},
-		{"compaction", c.Compaction, false},
-		{"preferences", c.Preferences, false},
-	} {
-		seen := make(map[string]bool, len(role.keys))
-		for _, key := range role.keys {
-			var err error
-			if role.bareID {
-				err = checkBareID(key)
-			} else {
-				err = checkKey(key)
-			}
-			if err == nil && seen[key] {
+	for r := range c.Roles {
+		if !r.Valid() {
+			return fmt.Errorf("roles: %q: unknown role", r)
+		}
+	}
+	for _, r := range role.All {
+		seen := make(map[string]bool, len(c.Chain(r)))
+		for _, key := range c.Chain(r) {
+			err := checkKey(key)
+			switch {
+			case err != nil:
+			case IsAntigravity(key) && !r.Spec().Antigravity:
+				err = fmt.Errorf("antigravity models are not allowed for %s", r)
+			case seen[key]:
 				err = errors.New("duplicate entry")
 			}
 			if err != nil {
-				return fmt.Errorf("%s: %q: %w", role.name, key, err)
+				return fmt.Errorf("roles.%s: %q: %w", r, key, err)
 			}
 			seen[key] = true
 		}
+	}
+	seenPreferences := make(map[string]bool, len(c.Preferences))
+	for _, key := range c.Preferences {
+		err := checkKey(key)
+		switch {
+		case err != nil:
+		case seenPreferences[key]:
+			err = errors.New("duplicate entry")
+		}
+		if err != nil {
+			return fmt.Errorf("preferences: %q: %w", key, err)
+		}
+		seenPreferences[key] = true
 	}
 	if err := validatePresets(c.Presets); err != nil {
 		return err
@@ -278,13 +320,6 @@ func checkKey(key string) error {
 	return nil
 }
 
-func checkBareID(id string) error {
-	if id == "" || strings.ContainsAny(id, "/ \t") {
-		return errors.New("must be a bare agy model id without a provider")
-	}
-	return nil
-}
-
 func (c Config) Excluded(provider string) bool {
 	return slices.Contains(c.ExcludeProviders, provider)
 }
@@ -309,8 +344,12 @@ func IsAntigravity(key string) bool {
 	return strings.HasPrefix(key, DriverProvider+"/")
 }
 
+func IsPattern(key string) bool {
+	return strings.Contains(key, "*")
+}
+
 func MatchKey(pattern, key string) bool {
-	return pattern == key || strings.Contains(pattern, "*") && globMatch(pattern, key)
+	return pattern == key || IsPattern(pattern) && globMatch(pattern, key)
 }
 
 func Apply(preferences, inventory []string) (keys, stale []string) {

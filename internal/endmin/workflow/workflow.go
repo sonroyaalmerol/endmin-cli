@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 )
 
@@ -18,6 +19,7 @@ const (
 	HandoffBytes  = 16384
 	MaxRecoveries = 2
 	MaxNudges     = 2
+	MaxScoutCalls = 8
 
 	StageResearch = 0
 	StageDesign   = 1
@@ -160,7 +162,7 @@ func BindStageWorker(marker ports.Marker, params *WorkerParams) *Block {
 	if marker.Stage != StageResearch {
 		return &Block{Block: true, Reason: ErrWorkerResearchOnly}
 	}
-	discover := "discover"
+	discover := string(pipeline.StageDiscover)
 	if (params.Stage != nil && *params.Stage != discover) || (params.RunID != nil && *params.RunID != marker.ID) {
 		return &Block{Block: true, Reason: ErrWorkerResearchOnly}
 	}

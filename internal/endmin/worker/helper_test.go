@@ -15,12 +15,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
@@ -92,12 +92,13 @@ func listModels(keys ...string) func(context.Context) ([]ports.Model, error) {
 
 func testPrefs() modelconfig.Config {
 	return modelconfig.Config{
-		Scouts:       []string{"zai/glm-5.3-flash", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
-		Implementers: []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"},
-		Antigravity:  []string{"gemini-4-hydrogen-low", "gemini-4-carbon-medium"},
-		Reviewer:     []string{"zai/glm-5.4"},
-		Compaction:   []string{"zai/glm-5.3-flash", "zai/glm-5.4"},
-		Preferences:  []string{"zai/glm-5.3-flash", "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
+		Roles: map[role.Role][]string{
+			role.Scout:       {"zai/glm-5.3-flash", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
+			role.Implementer: {"antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"},
+			role.Reviewer:    {"antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium", "zai/glm-5.4"},
+			role.Compactor:   {"zai/glm-5.3-flash", "zai/glm-5.4"},
+		},
+		Preferences: []string{"zai/glm-5.3-flash", "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
 	}
 }
 
@@ -486,36 +487,6 @@ func widgetLineCalls(e *env) [][]string {
 		}
 	}
 	return out
-}
-
-func distinctLogMtimes(t *testing.T, agentDir string) {
-	t.Helper()
-	dir := worker.LogDirectory(agentDir)
-	entries, err := os.ReadDir(dir)
-	must(t, err)
-	stamp := time.Now().Add(-time.Duration(len(entries)) * time.Second)
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".log") {
-			continue
-		}
-		must(t, os.Chtimes(filepath.Join(dir, entry.Name()), stamp, stamp))
-		stamp = stamp.Add(time.Second)
-	}
-}
-
-func nextMillisecond() {
-	start := time.Now().UnixMilli()
-	for time.Now().UnixMilli() == start {
-		time.Sleep(20 * time.Microsecond)
-	}
-}
-
-func lastWidgetLines(e *env) []string {
-	calls := e.fake.Widgets
-	if len(calls) == 0 {
-		return []string{"missing"}
-	}
-	return calls[len(calls)-1].Lines
 }
 
 func git(t *testing.T, dir string, args ...string) string {

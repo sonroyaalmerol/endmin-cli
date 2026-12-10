@@ -3,18 +3,22 @@ package worker
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 func WorkerModels(ctx context.Context, cfg modelconfig.Config, agentDir string) ([]ports.Model, error) {
 	resolver := llm.KeyResolver{Providers: cfg.Providers, AgentDir: agentDir}
-	keys := slices.Concat(cfg.Scouts, cfg.Implementers, cfg.Reviewer, cfg.Compaction, cfg.RouterConfig().WorkerCandidates)
+	var keys []string
+	for _, r := range role.All {
+		keys = append(keys, cfg.Chain(r)...)
+	}
+	keys = append(keys, cfg.RouterConfig().WorkerCandidates...)
 	if decider := strings.TrimSpace(cfg.RouterConfig().Decider); decider != "" {
 		keys = append(keys, decider)
 	}
@@ -22,7 +26,7 @@ func WorkerModels(ctx context.Context, cfg modelconfig.Config, agentDir string) 
 	models := make([]ports.Model, 0, len(keys))
 	for _, key := range keys {
 		provider, id, paired := strings.Cut(key, "/")
-		if !paired || provider == "" || id == "" || seen[key] || modelconfig.IsAntigravity(key) || cfg.Excluded(provider) {
+		if !paired || provider == "" || id == "" || seen[key] || modelconfig.IsPattern(key) || modelconfig.IsAntigravity(key) || cfg.Excluded(provider) {
 			continue
 		}
 		seen[key] = true

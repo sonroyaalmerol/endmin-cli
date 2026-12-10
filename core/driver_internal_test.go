@@ -131,7 +131,7 @@ func TestAPIDriverRequiresAPrimaryModel(t *testing.T) {
 func TestAPIDriverPrefersTheEnvironmentModel(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "workflow-models.json")
-	if err := os.WriteFile(path, []byte(`{"primary":["openai/gpt-5"]}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"roles":{"primary":["openai/gpt-5"]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := APIDriver(APIOptions{MaxTurns: 3}).Prepare(context.Background(), DriverEnv{AgentDir: dir, Model: "zai/glm-5"})
