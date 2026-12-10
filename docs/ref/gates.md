@@ -140,3 +140,32 @@ collide), then all import lines rewritten and `gofmt -l .` empty, with
 
 Local `go1.27.5` satisfies `go 1.27` / `toolchain go1.27.5`; `GOTOOLCHAIN=auto` is set, so
 the same directive can be used in snry-agy without a download.
+
+## Virtual-path gating and the native redirect
+
+Run files no longer live at `<agentDir>/workflows/mwp`. They are keys in
+`<agentDir>/mwp-store.db`, presented by `workflow.Store.FS` (`internal/mwp/vfs`) as a
+filesystem rooted at that path. Gating therefore has two branches, and the virtual branch
+runs first.
+
+- `mwp_read`, `mwp_ls`, `mwp_grep`, `mwp_knowledge_search`, the ACP `fs/read_text_file`
+  hook and the `llm` mount all resolve a request with `Store.FS.Contains`/`Rel`.
+  `workflow.StageReadProblem` and `StageListProblem` clean the path, reject escapes outside
+  the root, match run files with `runFilePattern` (which includes `knowledge/index.md`,
+  `knowledge/entities/*.md` and `knowledge/chunks/*.md`), and apply the same research-stage,
+  run-ownership and non-readable-file restrictions as disk paths.
+- A path that is not under the root stays on the disk branch and is checked against the
+  working directory plus additional directories. Outside files remain readable; `../`
+  escapes and sibling prefixes are rejected.
+- The ACP read hook serves store bytes with `offset`/`limit` slicing and its write hook
+  rejects virtual paths. `mwp_read` windows the same bytes and caps at 2000 lines;
+  `mwp_grep` caps at 200 matches. `llm` read, ls, grep and find serve the mount; edit and
+  write return `ErrMountReadOnly`.
+- Native `read`, `write`, `edit`, `ls`, `grep` and `find` calls that resolve under
+  `Store.Workspace()` are denied by the engine's `OnToolCall` gate with
+  `workflow.ErrNativeVirtual`:
+  `This is an MWP virtual file. Use mwp_read / mwp_ls / mwp_grep with the same path.`
+  The agent file-system hooks deny virtual writes with `agent.ErrVirtualWrite`. bash cannot
+  see virtual files by design.
+- `snry-agy mwp ls`, `mwp cat` and `mwp export` use the same `Rel`/`Contains` resolution,
+  so an absolute path outside the root and a `..` key both fail before touching the store.

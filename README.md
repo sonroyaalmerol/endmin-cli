@@ -10,7 +10,7 @@ The harness owns one long-lived `agy acp` process per session and speaks ACP (JS
 - `agent` — per-session runtime: prompt lifecycle, event bus, permission policy chain, file access confinement.
 - `workflow` — binding for the in-tree MWP engine: stage settings, stage policy, run lifecycle.
 - `internal/mwp` — the MWP engine itself: `pipeline` (stage kernel), `engine` (tools, commands, transitions, handoff gate), `router` (model routing and the stage-output judge), `worker` (discovery, implementation, review), `llm` (in-process OpenAI-compatible worker), `workflow` (run store and contracts), `modelconfig`, `availability`, `inventory`, `skills`, `agyhost`, `ports`, `assets` and the `mwp` facade.
-- `internal/{atomicfile,filelock,mcp}` — small shared primitives used by the engine.
+- `internal/{atomicfile,filelock,mcp,mwpdb}` — small shared primitives used by the engine. `mwpdb` is the embedded store behind the MWP workspace.
 - `core` — public embeddable API (runs, events, steering, follow-ups, permissions, extensions).
 - `rpc` — JSON-RPC stdio server modelled on Pi's RPC mode.
 - `cmd/snry-agy` — thin binary that serves the RPC API.
@@ -19,7 +19,19 @@ The harness owns one long-lived `agy acp` process per session and speaks ACP (JS
 
 The module has no third-party dependencies: `go.mod` carries no `require` and no `replace`, and every package builds from the standard library plus this module's own packages. The MWP engine that used to be an external module now lives in `internal/mwp`, so the port is one-way in the sense that only `workflow` imports the facade while `acp`, `agent`, `core` and `rpc` do not.
 
-Workflow stage contracts and run artifacts keep the `workflows/mwp` layout under the agent directory: `<agentDir>/workflows/mwp`. The contracts and the `agy` bundle are embedded from `internal/mwp/assets`.
+The MWP workspace is virtual: run files and stage contracts are keys in an embedded store, not files on disk. `workflow.Open(<agentDir>)` opens `<agentDir>/mwp-store.db` and exposes it as `workflow.Store.FS`, a standard-library `vfs.FS` over `internal/mwpdb`. Keys such as `runs/run-abc123/task.md` and `stages/01_research/CONTEXT.md` are presented to the engine and to models as a filesystem rooted at `<agentDir>/workflows/mwp`. The contracts and the `agy` bundle are embedded from `internal/mwp/assets`, and the contracts are served read-only as an overlay.
+
+## MWP store
+
+`internal/mwpdb` is an append-only log with CRC32C-framed put, delete and commit records, an in-memory `bucket/key` index with `ReadAt` reads and a 256-entry LRU, a writer lock, and compaction into a snapshot when dead bytes exceed half the file past 4 MiB. Opening truncates any tail after the last valid commit, and two handles on the same path see each other's commits.
+
+`internal/mwp/vfs` maps that store to an `fs.FS` rooted at `<agentDir>/workflows/mwp`. Values carry their mode and modification time, and directories are implied by key prefixes. Stage contracts are a read-only overlay from `internal/mwp/assets`; the knowledge map is synthesized from the knowledge buckets. There is no on-disk projection of the workspace.
+
+- `<agentDir>/mwp-locks` holds the per-run advance and state locks. Worker activity logs stay on disk under `<agentDir>/mwp-logs`.
+- On the first open, a legacy on-disk `<agentDir>/workflows/mwp` tree is imported once into the store (marker `import:v1`). The import never deletes the legacy files, and later opens never re-import them, so an edited legacy tree is ignored after the first import.
+- `snry-agy mwp ls <vpath>` and `snry-agy mwp cat <vpath>` inspect the virtual filesystem. A `<vpath>` is either an absolute path under `<agentDir>/workflows/mwp` or a workspace-relative key such as `runs/run-abc123/task.md`.
+- `snry-agy mwp export <run-id> <dir>` (or `--all`) writes the stored files byte-for-byte with their modes to `<dir>/runs/<id>/...` and refuses to overwrite existing files. Only persisted files are exported by default; `--knowledge` also writes the synthesized knowledge overlay.
+- All three commands accept `--agent-dir <path>` and otherwise use `SNRY_AGY_DIR` or `~/.snry-agy`, matching the server.
 
 ## MWP pipeline
 
@@ -27,7 +39,7 @@ Workflow stage contracts and run artifacts keep the `workflows/mwp` layout under
 
 - `pipeline.Output` carries the stage, the outcome and the markdown; `pipeline.Schema` names the output file, the byte cap, the required `##` headings and the allowed outcomes; `pipeline.Schema.Validate` is pure and returns `pipeline.Violation` values in a stable order (`empty`, `utf8`, `oversize`, `missing_heading`, `empty_section`, `outcome`, `transcript`).
 - Verdicts are a closed set: `accept`, `revise`, `recover`, `halt`. Graphs route on the verdict and, for `accept`, on the stored outcome: `MainGraph` runs research → design → plan → execute, `ExecuteGraph` runs discover → implement → review with `changes` looping back to implement. `revise` repeats the stage and is capped at 2 revisions; `recover` restarts research; `halt` ends the run.
-- `pipeline.Run` owns the run directory. `Accept` validates an output and writes it atomically to `<run>/NN_stage/output/<file>` with an `<file>.outcome` sidecar; `Load` re-validates; `Advance` refuses to move unless the previous output is present and still valid.
+- `pipeline.Run` owns the run's virtual directory through its `Files` seam: `OSFiles` writes to disk, and the engine supplies the store-backed `vfs.FS`. `Accept` validates an output and writes it to `<run>/NN_stage/output/<file>` with an `<file>.outcome` sidecar; `Load` re-validates; `Advance` refuses to move unless the previous output is present and still valid.
 
 | Stage | Output file | Required headings | Outcomes |
 |---|---|---|---|
@@ -48,7 +60,7 @@ The kernel does not run models; three executors do.
 
 - **agy over ACP (primary driver).** The primary model answers each stage prompt and finishes it with the `mwp_handoff` tool, whose `outcome` enum is built per call from the active stage's schema. The engine validates the handoff with `pipeline.Run.Accept`. A rejection returns a tool error with one line per violation and keeps the turn alive; after 5 in-turn rejections the handoff fails with `ErrHandoffBudget`. A valid handoff terminates the turn, and the engine applies the transition. A stage that ends without a valid handoff is re-opened with a fixed repair message naming the output file, its required headings and the allowed outcomes. The repair count is stored as a custom entry so it survives restarts; after 2 repairs the engine writes a synthetic `blocked` output and hands the run back to research, and a failed recovery research halts. Every transition (`/mwp-next`, an outcome advance, `mwp_start` on a later stage, a forward `mwp_control` jump) goes through `Run.Advance`; a forward jump first stores its brief as a `brief` output.
 - **agy CLI subprocess workers.** Discovery, review and implementation can run as `agy --print --output-format stream-json` subprocesses through `worker.ExecRunner`. The prompt carries the stage contract: the markdown must hold the schema's sections and end with a final `OUTCOME: <outcome>` line. The stdout is parsed and validated against the same schema, with 2 repairs before the worker reports failure. Antigravity implementers (`antigravity/…`) always take this path; review in `--mode plan --sandbox` takes it when the selected model is not an in-process worker model.
-- **In-process OpenAI-compatible workers (`internal/mwp/llm`).** Discovery, review and non-antigravity implementation run here. `llm.Client` posts to `{base}/chat/completions` with tools, `tool_choice` and `response_format`; the body cap is 8 MiB, 429 and 5xx retry 3 times with backoff, 401 and 403 fail at once with `ErrAuth`. `llm.Loop` runs the tool loop (read, ls, grep, find, edit, write, bash, default 50 turns) with paths confined by `internal/pathguard`, bash in its own process group killed on cancel or timeout, and 64 KiB of tool text. The gate is fail-closed: write, edit and bash are refused unless a `Gate` accepts the call, and a rejected call goes back to the model instead of aborting the loop. The loop ends with the `submit_output` tool, which is validated by `Schema.Validate` and repaired up to 2 times. The scout adds `scout_files`, `scout_search`, `scout_read` and `scout_skill` over `git`.
+- **In-process OpenAI-compatible workers (`internal/mwp/llm`).** Discovery, review and non-antigravity implementation run here. `llm.Client` posts to `{base}/chat/completions` with tools, `tool_choice` and `response_format`; the body cap is 8 MiB, 429 and 5xx retry 3 times with backoff, 401 and 403 fail at once with `ErrAuth`. `llm.Loop` runs the tool loop (read, ls, grep, find, edit, write, bash, default 50 turns) with paths confined by `internal/pathguard`, bash in its own process group killed on cancel or timeout, and 64 KiB of tool text. The read, ls, grep and find tools can be mounted on the MWP workspace, so these workers see run files as ordinary paths while edit, write and bash cannot touch them. The gate is fail-closed: write, edit and bash are refused unless a `Gate` accepts the call, and a rejected call goes back to the model instead of aborting the loop. The loop ends with the `submit_output` tool, which is validated by `Schema.Validate` and repaired up to 2 times. The scout adds `scout_files`, `scout_search`, `scout_read` and `scout_skill` over `git`.
 
 `ExecRunner` also runs git, `ssh`, `kubectl`, `agy usage` and the `agy` worker subprocesses.
 
@@ -57,6 +69,16 @@ The kernel does not run models; three executors do.
 `internal/mwp/router/judge.go` judges a saved stage output against the task. It takes the cheapest ranked model that is available and asks the host completion path for a strict `json_schema` `{verdict, reason ≤ 280}`. When the provider lacks structured output — a 400, 404 or 422 that mentions `response_format`, `json_schema` or tools — it retries once with a forced `submit_verdict` tool call, and it repairs an invalid reply up to 2 times. With no available model, or with the repairs exhausted, it returns `accept` with the reason `classifier unavailable` so a broken classifier can never block the run. Operator jumps skip the judge.
 
 `revise` appends the judge's reason to the run notes and re-opens the same stage; `recover` routes to research; `halt` ends the run with a warning.
+
+## Knowledge map
+
+After a Research, Discover or scout handoff is accepted, the engine indexes the run's markdown into `internal/mwp/knowledge`.
+
+- Chunks are split by `##`/`###` headings and then by top-level bullets, about 800 bytes each with a heading breadcrumb. Entities are file citations (`path:line`), backticked identifiers and `Pkg.Symbol` pairs, keyed `kind:name`. Edges connect chunks to entities, co-mentioned entities, and file citations to symbols.
+- Vectors come from the default `HashedTFIDF` embedder: 512 dimensions, unigrams and bigrams, FNV-1a with a sign bit, sublinear term frequency, project-level IDF and L2 normalisation. No model or network call is involved.
+- `mwp_knowledge_search` runs brute-force cosine over the current run (`scope: "run"`, the default) or over every run with the same `cwd.txt` (`scope: "project"`). Hits carry the run, stage, file, heading and text.
+- The map is exposed as a virtual overlay at `runs/<id>/knowledge/index.md`, `entities/<slug>.md` and `chunks/<n>.md`. From Design onward the kickoff points the model at it.
+- Success emits `knowledge_indexed{run, chunks, entities}`; a failure emits `knowledge_failed{run, error}` and never blocks the handoff.
 
 ## Worker configuration
 
@@ -78,10 +100,12 @@ A key is resolved in this order: the provider's `apiKeyEnv`, then `<PROVIDER>_AP
 `workflow` implements the MWP host contract (`mwp.Host`, declared in `internal/mwp/ports`) on top of an `agent.Runtime`. The engine owns the flow: it creates a fresh ACP session per stage with an `mwp-stage` marker, sends the stage kickoff as a prompt, and drives transitions through `/mwp-next`. Nothing outside the engine can start a prompt.
 
 - Every ACP session advertises the harness MCP bridge as `mwp`. The bridge listens on a private unix socket, requires the token from `SNRY_AGY_BRIDGE_TOKEN` first, and exposes only the engine tools that are active in the current stage.
+- The bridge also exposes `mwp_read`, `mwp_ls`, `mwp_grep` and `mwp_knowledge_search`, all reading the store. Output caps match the `llm` tools: 2000 lines per read and 200 grep matches. The ACP `fs/read_text_file` hook and the `llm` read-only mount serve the same bytes.
+- Virtual paths are gated like disk paths: `StageReadProblem` and `StageListProblem` clean the path, reject escapes and other runs, apply the research restrictions, and allow `knowledge/index.md`, `knowledge/entities/*.md` and `knowledge/chunks/*.md`. Native `read` and `write` calls on a store path are denied with `workflow.ErrNativeVirtual`, which names `mwp_read`.
 - `mwp_handoff` and `mwp_start` end the current turn: the bridge cancels the ACP turn and the driver applies the engine transition when the turn settles. A handoff is only accepted when the stage schema accepts it.
 - The engine reports `output_rejected` (`stage`, `violations`), `output_accepted` (`stage`, `path`, `outcome`) and `verdict` (`stage`, `verdict`, `reason`) through the host, and `workflow` re-emits them as workflow events.
 - Stage modes come from the marker: `plan` for Research, Design and Plan, `default` for Execute and for ad-hoc turns without a live stage.
-- `StagePolicy` gates every ACP permission request: tools inactive in the stage are rejected, writes are rejected outside Execute, paths outside the working directory (plus the agent directory) are rejected, and the engine's own `OnToolCall` gate is applied before deferring to frontend policies.
+- `StagePolicy` gates every ACP permission request: tools inactive in the stage are rejected, writes are rejected outside Execute, paths outside the working directory (plus the agent directory) are rejected, and the engine's own `OnToolCall` gate is applied before deferring to frontend policies. Store paths take the virtual branch first: reads are served from `Store.FS`, while native writes and other virtual reads are denied with `ErrNativeVirtual`.
 
 `agy acp` has no mid-turn steer, so operator text with `deliverAs: "steer"` is queued at the front and delivered once the current turn settles, while follow-ups are queued at the back. Commands (`/mwp`, `/mwp-begin`, `/mwp-next`, …) are intercepted by the driver and never reach `agy` as prompts.
 
@@ -124,9 +148,9 @@ Events are the `core.Event` shape, with `runId` on every record:
 {"type":"turn_start","runId":"…","time":"…","data":{…}}
 ```
 
-Agent event types: `turn_start`, `turn_end`, `message_chunk`, `thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `mode_update`, `usage`, `permission_request`, `permission_resolved`, `error`, `session_update`. Workflow event types add `stage_update`, `session_start`, `model_update`, `effort_update`, `tools_update`, `policy_violation`, `ui_notify`, `ui_status`, `ui_widget`, `ui_request`, `bridge_reject`, `output_rejected`, `output_accepted` and `verdict`.
+Agent event types: `turn_start`, `turn_end`, `message_chunk`, `thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `mode_update`, `usage`, `permission_request`, `permission_resolved`, `error`, `session_update`. Workflow event types add `stage_update`, `session_start`, `model_update`, `effort_update`, `tools_update`, `policy_violation`, `ui_notify`, `ui_status`, `ui_widget`, `ui_request`, `bridge_reject`, `output_rejected`, `output_accepted`, `verdict`, `knowledge_indexed` and `knowledge_failed`.
 
-`cmd/snry-agy mcp-bridge --socket <path>` is the bridge helper the workflow host advertises to `agy`; the token comes from `SNRY_AGY_BRIDGE_TOKEN`. `cmd/snry-agy version` prints the build version.
+`cmd/snry-agy mcp-bridge --socket <path>` is the bridge helper the workflow host advertises to `agy`; the token comes from `SNRY_AGY_BRIDGE_TOKEN`. `cmd/snry-agy version` prints the build version. `cmd/snry-agy mwp ls`, `mwp cat` and `mwp export` inspect and export the embedded store without starting a run.
 
 ## Governance
 
