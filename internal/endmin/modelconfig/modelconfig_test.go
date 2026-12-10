@@ -427,6 +427,71 @@ func TestShellGuardConfigDefaultsAndValidation(t *testing.T) {
 	}
 }
 
+func TestFastBreakerConfigDefaultsOverridesAndClamping(t *testing.T) {
+	got := (modelconfig.Config{}).FastBreakerConfig()
+	want := modelconfig.FastBreaker{Mode: modelconfig.FastEnforce, RedStage: modelconfig.FastStageDesign, YellowTokens: 32000, RedTokens: 64000, YellowTurns: 12, RedTurns: 24, SpendBudget: 768000}
+	if got != want {
+		t.Fatalf("FastBreakerConfig defaults = %+v, want %+v", got, want)
+	}
+	cases := []struct {
+		body string
+		want modelconfig.FastBreaker
+	}{
+		{`{"fastBreaker":{"mode":"warn","yellowTokens":1000,"redTokens":2000,"yellowTurns":5,"redTurns":8,"spendBudget":9000}}`, modelconfig.FastBreaker{Mode: modelconfig.GateWarn, RedStage: modelconfig.FastStageDesign, YellowTokens: 1000, RedTokens: 2000, YellowTurns: 5, RedTurns: 8, SpendBudget: 9000}},
+		{`{"fastBreaker":{"mode":"off"}}`, modelconfig.FastBreaker{Mode: modelconfig.GateOff, RedStage: modelconfig.FastStageDesign, YellowTokens: 32000, RedTokens: 64000, YellowTurns: 12, RedTurns: 24, SpendBudget: 768000}},
+		{`{"fastBreaker":{"yellowTokens":5000,"redTokens":1000,"yellowTurns":10,"redTurns":4}}`, modelconfig.FastBreaker{Mode: modelconfig.FastEnforce, RedStage: modelconfig.FastStageDesign, YellowTokens: 5000, RedTokens: 5000, YellowTurns: 10, RedTurns: 10, SpendBudget: 50000}},
+		{`{"fastBreaker":{"yellowTurns":5}}`, modelconfig.FastBreaker{Mode: modelconfig.FastEnforce, RedStage: modelconfig.FastStageDesign, YellowTokens: 32000, RedTokens: 64000, YellowTurns: 5, RedTurns: 10, SpendBudget: 320000}},
+		{`{"fastBreaker":{"redStage":"plan"}}`, modelconfig.FastBreaker{Mode: modelconfig.FastEnforce, RedStage: modelconfig.FastStagePlan, YellowTokens: 32000, RedTokens: 64000, YellowTurns: 12, RedTurns: 24, SpendBudget: 768000}},
+		{`{"fastBreaker":{"yellowTokens":0,"redTokens":-1,"yellowTurns":0,"redTurns":-2,"spendBudget":-3}}`, want},
+	}
+	for _, tc := range cases {
+		dir := t.TempDir()
+		writeFile(t, dir, tc.body)
+		cfg, err := modelconfig.Load(dir, nil)
+		if err != nil {
+			t.Fatalf("Load(%s) err = %v", tc.body, err)
+		}
+		if got := cfg.FastBreakerConfig(); got != tc.want {
+			t.Fatalf("FastBreakerConfig(%s) = %+v, want %+v", tc.body, got, tc.want)
+		}
+	}
+	for _, raw := range []string{
+		`{"fastBreaker":{"mode":"sometimes"}}`,
+		`{"fastBreaker":{"redStage":"execute"}}`,
+		`{"fastBreaker":{"unknown":true}}`,
+	} {
+		if _, err := modelconfig.Load(t.TempDir(), json.RawMessage(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}
+
+func TestFastBreakerConfigLayeredOverride(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"fastBreaker":{"mode":"warn","yellowTokens":1000}}`)
+	cfg, err := modelconfig.Load(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.FastBreakerConfig(); got.Mode != modelconfig.GateWarn || got.YellowTokens != 1000 {
+		t.Fatalf("file FastBreakerConfig = %+v, want warn/1000", got)
+	}
+	cfg, err = modelconfig.Load(dir, json.RawMessage(`{"fastBreaker":{"yellowTokens":2000}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.FastBreakerConfig(); got.Mode != modelconfig.FastEnforce || got.YellowTokens != 2000 {
+		t.Fatalf("override FastBreakerConfig = %+v, want enforce/2000", got)
+	}
+	cfg, err = modelconfig.Load(dir, json.RawMessage(`{"fastBreaker":null}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.FastBreakerConfig(); got.Mode != modelconfig.GateWarn || got.YellowTokens != 1000 {
+		t.Fatalf("a null override must keep the file value: %+v", got)
+	}
+}
+
 func TestSkillsConfigDefaultsAndClamping(t *testing.T) {
 	got := (modelconfig.Config{}).SkillsConfig()
 	if got.Mode != modelconfig.SkillsAuto || got.Max != 5 {

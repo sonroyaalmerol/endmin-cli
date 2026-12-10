@@ -59,6 +59,12 @@ type ToolCallEvent struct {
 	Input    map[string]any
 }
 
+type UsageEvent struct {
+	PromptTokens     int64
+	CompletionTokens int64
+	ContextWindow    int64
+}
+
 type AssistantMessage struct {
 	StopReason   string
 	ErrorMessage string
@@ -182,7 +188,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 	case ToolWorkflowStart:
 		return e.workflowStart(ctx, params)
 	case ToolWorkflowControl:
-		return e.workflowControl(params)
+		return e.workflowControl(ctx, params)
 	case ToolWorkflowHandoff:
 		return e.workflowHandoff(ctx, params)
 	case ToolWorkflowRead:

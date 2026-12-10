@@ -7,6 +7,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 const maxGuardNotices = 3
@@ -29,6 +30,14 @@ func (h *Host) watch(sub *agent.Subscription) {
 
 func (h *Host) observe(event agent.Event) {
 	if event.SessionID != "" && event.SessionID != h.SessionID() {
+		return
+	}
+	if event.Type == agent.EventUsage {
+		usage, ok := event.Data.(acp.UsageUpdate)
+		if !ok || usage.Meta == nil {
+			return
+		}
+		h.engine.OnUsage(h.driverCtx, endmin.UsageEvent{PromptTokens: usage.Meta.PromptTokens, CompletionTokens: usage.Meta.CompletionTokens, ContextWindow: usage.Size})
 		return
 	}
 	var call acp.ToolCallUpdate

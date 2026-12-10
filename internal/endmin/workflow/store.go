@@ -272,18 +272,29 @@ func (s Store) createRunDir() (string, string, error) {
 }
 
 type State struct {
-	SessionID  string  `json:"sessionId"`
-	Stage      int     `json:"stage"`
-	Attempt    int     `json:"attempt,omitempty"`
-	Revises    int     `json:"revises,omitempty"`
-	ScoutCalls int     `json:"scoutCalls,omitempty"`
-	Completed  bool    `json:"completed,omitempty"`
-	Paused     bool    `json:"paused,omitempty"`
-	Recoveries int     `json:"recoveries,omitempty"`
-	Escalated  bool    `json:"escalated,omitempty"`
-	Outcome    Outcome `json:"outcome,omitempty"`
-	Jump       *int    `json:"jump,omitempty"`
-	Cancelled  bool    `json:"cancelled,omitempty"`
+	SessionID     string  `json:"sessionId"`
+	Stage         int     `json:"stage"`
+	Attempt       int     `json:"attempt,omitempty"`
+	Revises       int     `json:"revises,omitempty"`
+	ScoutCalls    int     `json:"scoutCalls,omitempty"`
+	Completed     bool    `json:"completed,omitempty"`
+	Paused        bool    `json:"paused,omitempty"`
+	Recoveries    int     `json:"recoveries,omitempty"`
+	Escalated     bool    `json:"escalated,omitempty"`
+	Outcome       Outcome `json:"outcome,omitempty"`
+	Jump          *int    `json:"jump,omitempty"`
+	Cancelled     bool    `json:"cancelled,omitempty"`
+	Fast          bool    `json:"fast,omitempty"`
+	FastTokens    int64   `json:"fastTokens,omitempty"`
+	FastContext   int64   `json:"fastContext,omitempty"`
+	FastWindow    int64   `json:"fastWindow,omitempty"`
+	FastTurns     int     `json:"fastTurns,omitempty"`
+	FastYellow    bool    `json:"fastYellow,omitempty"`
+	FastWarned    bool    `json:"fastWarned,omitempty"`
+	FastRedWarned bool    `json:"fastRedWarned,omitempty"`
+	FastReason    string  `json:"fastReason,omitempty"`
+	FastTripped   bool    `json:"fastTripped,omitempty"`
+	NoFast        bool    `json:"noFast,omitempty"`
 }
 
 func (s Store) ReadState(id string) (State, error) {
@@ -419,7 +430,7 @@ func (s Store) stageNotes(id string) ([]string, error) {
 	var names []string
 	for _, entry := range entries {
 		name := entry.Name()
-		if recoveryNoteRe.MatchString(name) || name == "overrides.md" || name == "prior.md" {
+		if recoveryNoteRe.MatchString(name) || name == "overrides.md" || name == "prior.md" || name == "fast-stop.md" {
 			names = append(names, name)
 		}
 	}

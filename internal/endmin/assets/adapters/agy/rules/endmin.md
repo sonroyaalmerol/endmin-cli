@@ -41,7 +41,13 @@ error to retry.
   `fast` (Research only) skips Design and Plan when the change is small and concrete
   (known root cause, at most ~3 files, no new interfaces, schemas or dependencies, no
   competing designs, a clear existing check); the handoff then needs a `## Plan`
-  heading with files, changes and checks. If in doubt, use `advance`.
+  heading with files, changes and checks. A fast Execute runs under a circuit breaker
+  on context pressure, tool turns and spend: at yellow, summarize the run into
+  `execution.md` and finish or hand off; at red, every tool except `workflow_control`
+  is blocked and the run returns to Design (or Plan when `redStage` is `plan`) so the
+  remaining work is designed properly. The handoff is not accepted while tripped.
+  Defaults are 32k/64k context tokens or 12/24 tool turns, configurable under
+  `fastBreaker` in `workflow-models.json`. If in doubt, use `advance`.
   The handoff is validated against the stage's `## Output` section before it is
   saved: every listed `##` heading must be present with real content, and `outcome`
   must be one of the listed outcomes. A rejection names each problem, the required

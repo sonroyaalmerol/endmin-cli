@@ -32,6 +32,15 @@ const (
 	GateStrict = "strict"
 	GateWarn   = "warn"
 	GateOff    = "off"
+
+	FastEnforce = "enforce"
+
+	FastStageDesign = "design"
+	FastStagePlan   = "plan"
+
+	defaultFastYellowTokens = 32000
+	defaultFastRedTokens    = 64000
+	defaultFastYellowTurns  = 12
 )
 
 var (
@@ -52,6 +61,7 @@ type Config struct {
 	Driver           string                 `json:"driver,omitempty"`
 	Evidence         *Evidence              `json:"evidence,omitempty"`
 	ShellGuard       *ShellGuard            `json:"shellGuard,omitempty"`
+	FastBreaker      *FastBreaker           `json:"fastBreaker,omitempty"`
 }
 
 type Evidence struct {
@@ -67,6 +77,16 @@ type ShellGuard struct {
 	Mode string `json:"mode,omitempty"`
 }
 
+type FastBreaker struct {
+	Mode         string `json:"mode,omitempty"`
+	RedStage     string `json:"redStage,omitempty"`
+	YellowTokens int    `json:"yellowTokens,omitempty"`
+	RedTokens    int    `json:"redTokens,omitempty"`
+	YellowTurns  int    `json:"yellowTurns,omitempty"`
+	RedTurns     int    `json:"redTurns,omitempty"`
+	SpendBudget  int64  `json:"spendBudget,omitempty"`
+}
+
 type layer struct {
 	MaxTokens        *map[string]int      `json:"maxTokens"`
 	ContextWindows   *map[string]int      `json:"contextWindows"`
@@ -80,6 +100,7 @@ type layer struct {
 	Driver           *string              `json:"driver"`
 	Evidence         *Evidence            `json:"evidence"`
 	ShellGuard       *ShellGuard          `json:"shellGuard"`
+	FastBreaker      *FastBreaker         `json:"fastBreaker"`
 }
 
 type Skills struct {
@@ -114,6 +135,52 @@ func (c Config) ShellGuardConfig() ShellGuard {
 	}
 	if c.ShellGuard.Mode != "" {
 		out.Mode = c.ShellGuard.Mode
+	}
+	return out
+}
+
+func (c Config) FastBreakerConfig() FastBreaker {
+	out := FastBreaker{
+		Mode:         FastEnforce,
+		RedStage:     FastStageDesign,
+		YellowTokens: defaultFastYellowTokens,
+		RedTokens:    defaultFastRedTokens,
+		YellowTurns:  defaultFastYellowTurns,
+	}
+	if c.FastBreaker != nil {
+		if c.FastBreaker.Mode != "" {
+			out.Mode = c.FastBreaker.Mode
+		}
+		if c.FastBreaker.RedStage != "" {
+			out.RedStage = c.FastBreaker.RedStage
+		}
+		if c.FastBreaker.YellowTokens > 0 {
+			out.YellowTokens = c.FastBreaker.YellowTokens
+		}
+		if c.FastBreaker.RedTokens > 0 {
+			out.RedTokens = c.FastBreaker.RedTokens
+		}
+		if c.FastBreaker.YellowTurns > 0 {
+			out.YellowTurns = c.FastBreaker.YellowTurns
+		}
+		if c.FastBreaker.RedTurns > 0 {
+			out.RedTurns = c.FastBreaker.RedTurns
+		}
+		if c.FastBreaker.SpendBudget > 0 {
+			out.SpendBudget = c.FastBreaker.SpendBudget
+		}
+	}
+	if out.RedTurns == 0 {
+		out.RedTurns = 2 * out.YellowTurns
+	}
+	if out.RedTurns < out.YellowTurns {
+		out.RedTurns = out.YellowTurns
+	}
+	if out.RedTokens < out.YellowTokens {
+		out.RedTokens = out.YellowTokens
+	}
+	if out.SpendBudget == 0 {
+		out.SpendBudget = int64(out.YellowTokens) * int64(out.RedTurns)
 	}
 	return out
 }
@@ -229,6 +296,9 @@ func (c *Config) apply(raw []byte, subject string) error {
 	}
 	if l.ShellGuard != nil {
 		c.ShellGuard = l.ShellGuard
+	}
+	if l.FastBreaker != nil {
+		c.FastBreaker = l.FastBreaker
 	}
 	return nil
 }
@@ -386,6 +456,18 @@ func (c Config) Validate() error {
 		case "", GateStrict, GateWarn, GateOff:
 		default:
 			return fmt.Errorf("shellGuard: %q is not %q, %q or %q", c.ShellGuard.Mode, GateStrict, GateWarn, GateOff)
+		}
+	}
+	if c.FastBreaker != nil {
+		switch c.FastBreaker.Mode {
+		case "", FastEnforce, GateWarn, GateOff:
+		default:
+			return fmt.Errorf("fastBreaker: %q is not %q, %q or %q", c.FastBreaker.Mode, FastEnforce, GateWarn, GateOff)
+		}
+		switch c.FastBreaker.RedStage {
+		case "", FastStageDesign, FastStagePlan:
+		default:
+			return fmt.Errorf("fastBreaker: redStage %q is not %q or %q", c.FastBreaker.RedStage, FastStageDesign, FastStagePlan)
 		}
 	}
 	return nil

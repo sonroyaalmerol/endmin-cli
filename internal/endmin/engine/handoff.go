@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
@@ -133,15 +134,21 @@ func rejectKey(marker ports.Marker, attempt int) string {
 	return fmt.Sprintf("%s:%d:%d", marker.ID, marker.Stage, attempt)
 }
 
-func (e *Engine) rejectionText(marker ports.Marker, violations []pipeline.Violation, attempt int) string {
+func (e *Engine) rejectionText(marker ports.Marker, violations []pipeline.Violation, attempt int, outcome workflow.Outcome) string {
 	schema, _ := pipeline.Lookup(stageID(marker.Stage))
+	headings := slices.Clone(schema.Headings)
+	for _, heading := range schema.OutcomeHeadings[pipeline.Outcome(outcome)] {
+		if !slices.Contains(headings, heading) {
+			headings = append(headings, heading)
+		}
+	}
 	lines := []string{workflow.HandoffRejectedHead}
 	for _, violation := range violations {
 		lines = append(lines, "- "+violation.Detail)
 	}
 	lines = append(lines, fmt.Sprintf(
 		workflow.HandoffRejectedTailFmt,
-		strings.Join(schema.Headings, ", "),
+		strings.Join(headings, ", "),
 		strings.Join(schema.OutcomeEnum(), ", "),
 		e.handoffPath(marker),
 		attempt,

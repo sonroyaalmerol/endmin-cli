@@ -40,6 +40,26 @@ func TestHandoffRejectsInvalidOutput(t *testing.T) {
 	}
 }
 
+func TestFastResearchRejectionListsPlanHeading(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+	doc := handoffMarkdown(t, workflow.StageResearch, "# Findings")
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"fast"}`, doc))
+	must(t, err)
+	if !res.IsError || res.Terminate {
+		t.Fatalf("fast handoff without a plan = %+v, want a rejection", res)
+	}
+	for _, want := range []string{
+		`missing heading "Plan"`,
+		"Required ## headings: Findings, Evidence, Open questions, Plan",
+	} {
+		if !strings.Contains(res.Text, want) {
+			t.Fatalf("rejection text = %q, want %q", res.Text, want)
+		}
+	}
+}
+
 func TestHandoffAcceptsValidOutput(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)

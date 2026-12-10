@@ -60,6 +60,9 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 	if reason := e.nativeVirtual(ev); reason != "" {
 		return &workflow.Block{Block: true, Reason: reason}, nil
 	}
+	if block := e.fastBreakerBlock(ctx, marker, ev.ToolName); block != nil {
+		return block, nil
+	}
 	switch ev.ToolName {
 	case ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowKnowledgeSearch,
 		ToolWorkflowCheck, ToolWorkflowEvidence,
@@ -321,6 +324,10 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 	case StopReasonError, StopReasonAborted:
 		return
 	}
+	if saved.FastTripped && saved.Jump != nil {
+		host.SendUserMessage(NextAuto, ports.SendOpts{ExpandTemplates: true})
+		return
+	}
 	e.repairMissingHandoff(ctx, host, marker, saved)
 }
 
@@ -499,6 +506,8 @@ func (e *Engine) startStage(ctx context.Context, marker ports.Marker, carry work
 				Attempt:    attempt,
 				Paused:     carry.Paused,
 				Recoveries: carry.Recoveries,
+				Fast:       carry.Fast,
+				NoFast:     carry.NoFast,
 			})
 		},
 		Send: &ports.SendSpec{Text: BeginCommand, Opts: ports.SendOpts{ExpandTemplates: true}},
@@ -655,7 +664,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 	}
 	if saved.Jump != nil && workflow.ValidStage(*saved.Jump) {
 		host.Notify(ports.LevelInfo, fmt.Sprintf(NotifySwitchingFmt, workflow.Stages[*saved.Jump].Label))
-		_, err := e.startStage(ctx, ports.Marker{ID: marker.ID, Stage: *saved.Jump}, workflow.State{Paused: false, Recoveries: saved.Recoveries})
+		_, err := e.startStage(ctx, ports.Marker{ID: marker.ID, Stage: *saved.Jump}, workflow.State{Paused: false, Recoveries: saved.Recoveries, NoFast: saved.NoFast || saved.FastTripped})
 		return err
 	}
 	if saved.Outcome == "" {
@@ -720,15 +729,18 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 			return err
 		}
 		host.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRecoveryFmt, workflow.Stages[marker.Stage].Label, recoveries+1))
-		_, err := e.startStage(ctx, ports.Marker{ID: marker.ID, Stage: workflow.StageResearch}, workflow.State{Paused: saved.Paused, Recoveries: recoveries + 1})
+		_, err := e.startStage(ctx, ports.Marker{ID: marker.ID, Stage: workflow.StageResearch}, workflow.State{Paused: saved.Paused, Recoveries: recoveries + 1, NoFast: saved.NoFast || (saved.Fast && saved.FastTripped)})
 		return err
 	default:
+		carry := workflow.State{Paused: saved.Paused, Recoveries: recoveries}
 		if marker.Stage == workflow.StageResearch && saved.Outcome == workflow.OutcomeFast && step.Stage == workflow.StageExecute {
 			if err := e.store.WriteFile(e.store.ArtifactPath(marker.ID, workflow.StagePlan), []byte(strings.TrimSpace(output.Markdown)+"\n"), 0o600); err != nil {
 				return err
 			}
+			carry.Fast = true
+			e.captureFastBaseline(ctx, marker.ID)
 		}
-		_, err := e.startStage(ctx, ports.Marker{ID: marker.ID, Stage: step.Stage}, workflow.State{Paused: saved.Paused, Recoveries: recoveries})
+		_, err := e.startStage(ctx, ports.Marker{ID: marker.ID, Stage: step.Stage}, carry)
 		return err
 	}
 }
@@ -864,7 +876,7 @@ type controlParams struct {
 	Brief  *string `json:"brief"`
 }
 
-func (e *Engine) workflowControl(raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
 	var p controlParams
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return ToolResult{}, err
@@ -908,6 +920,18 @@ func (e *Engine) workflowControl(raw json.RawMessage) (ToolResult, error) {
 	target, ok := workflow.StageIndex(workflow.NormalizeEnum(*p.Stage, lenient))
 	if !ok {
 		return ToolResult{}, fmt.Errorf(ErrInvalidStageFmt, *p.Stage)
+	}
+	if problem := workflow.JumpProblem(marker.Stage, target, p.Brief); problem != "" {
+		return ToolResult{}, errors.New(problem)
+	}
+	if marker.Stage == workflow.StageExecute {
+		if saved, err := e.store.ReadState(marker.ID); err == nil && saved.Fast {
+			brief := ""
+			if p.Brief != nil {
+				brief = strings.TrimSpace(*p.Brief)
+			}
+			e.writeFastStopReport(ctx, marker, saved, target, brief, true)
+		}
 	}
 	if err := e.jumpLocked(marker, target, p.Brief); err != nil {
 		return ToolResult{}, err
@@ -969,6 +993,9 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 	if problem := workflow.HandoffProblem(marker.Stage, outcome, discover, implement); problem != "" {
 		return ToolResult{}, errors.New(problem)
 	}
+	if problem := workflow.FastProblem(marker.Stage, outcome, saved, e.fastReturnLabel(saved)); problem != "" {
+		return ToolResult{}, errors.New(problem)
+	}
 	path, violations, err := e.acceptHandoff(ctx, marker, outcome, p.Markdown)
 	if err != nil {
 		return ToolResult{}, err
@@ -979,7 +1006,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 		if attempt >= handoffRejectCap {
 			return ToolResult{}, ErrHandoffBudget
 		}
-		return ToolResult{Text: e.rejectionText(marker, violations, attempt), IsError: true}, nil
+		return ToolResult{Text: e.rejectionText(marker, violations, attempt, outcome), IsError: true}, nil
 	}
 	e.clearHandoffRejects(marker, attempt)
 	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = outcome }); err != nil {

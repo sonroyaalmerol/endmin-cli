@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -120,6 +121,31 @@ func TestGuardrails_HandoffProblem(t *testing.T) {
 	}
 	if got := HandoffProblem(3, OutcomeDone, true, true); got != "" {
 		t.Fatalf("HandoffProblem(3, done, true, true) = %q, want empty", got)
+	}
+}
+
+func TestGuardrails_FastProblem(t *testing.T) {
+	tripped := State{Fast: true, FastTripped: true}
+	stopped := fmt.Sprintf(ErrFastTrippedFmt, Stages[StageDesign].Label)
+	cases := []struct {
+		name    string
+		stage   int
+		outcome Outcome
+		state   State
+		want    string
+	}{
+		{"tripped", StageExecute, OutcomeDone, tripped, stopped},
+		{"tripped research", StageResearch, OutcomeFast, tripped, ""},
+		{"not tripped", StageExecute, OutcomeDone, State{Fast: true}, ""},
+		{"not fast", StageExecute, OutcomeDone, State{FastTripped: true}, ""},
+		{"no fast", StageResearch, OutcomeFast, State{NoFast: true}, ErrFastDisabled},
+		{"fast allowed", StageResearch, OutcomeFast, State{}, ""},
+		{"no fast ignored", StageResearch, OutcomeAdvance, State{NoFast: true}, ""},
+	}
+	for _, tc := range cases {
+		if got := FastProblem(tc.stage, tc.outcome, tc.state, Stages[StageDesign].Label); got != tc.want {
+			t.Errorf("%s: FastProblem(%d, %q, %+v) = %q, want %q", tc.name, tc.stage, tc.outcome, tc.state, got, tc.want)
+		}
 	}
 }
 

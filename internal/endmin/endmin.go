@@ -30,6 +30,7 @@ type (
 	Description        = engine.Description
 	InputEvent         = engine.InputEvent
 	ToolCallEvent      = engine.ToolCallEvent
+	UsageEvent         = engine.UsageEvent
 	AgentEndEvent      = engine.AgentEndEvent
 	AssistantMessage   = engine.AssistantMessage
 	SettledEvent       = engine.SettledEvent

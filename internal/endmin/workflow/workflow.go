@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -141,6 +142,16 @@ func HandoffProblem(stage int, outcome Outcome, discover, implement bool) string
 	}
 	if (stage == StageDesign || stage == StagePlan) && outcome == OutcomeDone {
 		return ErrMidStageCannotEnd
+	}
+	return ""
+}
+
+func FastProblem(stage int, outcome Outcome, st State, target string) string {
+	if stage == StageExecute && st.Fast && st.FastTripped {
+		return fmt.Sprintf(ErrFastTrippedFmt, target)
+	}
+	if stage == StageResearch && outcome == OutcomeFast && st.NoFast {
+		return ErrFastDisabled
 	}
 	return ""
 }

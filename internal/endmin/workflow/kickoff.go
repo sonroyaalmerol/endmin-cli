@@ -23,6 +23,7 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 	var recoveries []string
 	var overrides []string
 	var earlier string
+	var fastStop string
 	for _, p := range notes {
 		base := filepath.Base(p)
 		switch {
@@ -32,6 +33,8 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 			overrides = append(overrides, p)
 		case base == "prior.md" && earlier == "":
 			earlier = p
+		case base == "fast-stop.md":
+			fastStop = p
 		}
 	}
 	parts := []string{
@@ -49,6 +52,9 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 	}
 	if earlier != "" {
 		parts = append(parts, fmt.Sprintf(KickoffPriorRunFmt, earlier))
+	}
+	if fastStop != "" {
+		parts = append(parts, fmt.Sprintf(KickoffFastStopFmt, fastStop))
 	}
 	if len(overrides) > 0 {
 		parts = append(parts, fmt.Sprintf(KickoffOverridesFmt, overrides[0]))
