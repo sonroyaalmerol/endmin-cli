@@ -2,6 +2,8 @@ package llm_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,4 +99,53 @@ func TestLoopRejectsAnAmbiguousEdit(t *testing.T) {
 
 func indexString(index int) string {
 	return "call_" + string(rune('a'+index))
+}
+
+func TestWorkspaceTools(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "root")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("alpha\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parent, "outside.txt"), []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tools, err := llm.WorkspaceTools(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(tools))
+	index := make(map[string]llm.Tool, len(tools))
+	for _, tool := range tools {
+		names = append(names, tool.Name)
+		index[tool.Name] = tool
+	}
+	want := []string{
+		llm.ReadToolName,
+		llm.ListToolName,
+		llm.GrepToolName,
+		llm.FindToolName,
+		llm.EditToolName,
+		llm.WriteToolName,
+		llm.BashToolName,
+	}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Fatalf("tools = %v, want %v", names, want)
+	}
+	out, err := index[llm.ReadToolName].Run(context.Background(), json.RawMessage(`{"path":"a.txt"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "alpha") {
+		t.Fatalf("read = %q", out)
+	}
+	if _, err := index[llm.ReadToolName].Run(context.Background(), json.RawMessage(`{"path":"../outside.txt"}`)); !errors.Is(err, llm.ErrPathEscape) {
+		t.Fatalf("escape error = %v", err)
+	}
+	if _, err := llm.WorkspaceTools(filepath.Join(parent, "missing")); !errors.Is(err, llm.ErrNoWorkspace) {
+		t.Fatalf("missing root error = %v", err)
+	}
 }

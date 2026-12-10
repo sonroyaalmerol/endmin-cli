@@ -654,3 +654,11 @@ func decodeArgs(args json.RawMessage, target any) error {
 	}
 	return nil
 }
+
+func WorkspaceTools(root string) ([]Tool, error) {
+	workspace, err := newWorkspace(root)
+	if err != nil {
+		return nil, err
+	}
+	return builtinTools(workspace), nil
+}
