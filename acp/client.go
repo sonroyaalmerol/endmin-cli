@@ -211,7 +211,7 @@ func (a *Agent) handleNotification(ctx context.Context, method string, params js
 	}
 	var kind string
 	if len(envelope.Update) > 0 {
-		decoded, err := decodeUpdateKind(envelope.Update)
+		decoded, err := updateKind(envelope.Update)
 		if err != nil {
 			return
 		}
