@@ -152,3 +152,63 @@ func localWaitAfterGo() {
 	}()
 	wg.Wait()
 }
+
+func bufferedSendTwice() {
+	ch := make(chan int, 1)
+	ch <- 1
+	ch <- 2
+}
+
+func bufferedSendInitLoop() {
+	for ch := make(chan int, 1); ; {
+		ch <- 1
+		break
+	}
+}
+
+func bufferedClosureReused() {
+	ch := make(chan int, 1)
+	f := func() {
+		ch <- 1
+	}
+	f()
+}
+
+func bufferedEscapes() {
+	ch := make(chan int, 1)
+	sending(ch)
+	ch <- 1
+}
+
+func bufferedReassigned() {
+	ch := make(chan int, 1)
+	ch = make(chan int)
+	ch <- 1
+}
+
+func bufferedClosureInLoop() {
+	for i := 0; i < 3; i++ {
+		func() {
+			ch := make(chan int, 1)
+			ch <- i
+		}()
+	}
+}
+
+func bufferedGoroutineResult() {
+	ch := make(chan int, 1)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ch <- 1
+	}()
+	wg.Wait()
+}
+
+func bufferedLoopBoth() {
+	for i := 0; i < 3; i++ {
+		ch := make(chan int, 1)
+		ch <- i
+	}
+}

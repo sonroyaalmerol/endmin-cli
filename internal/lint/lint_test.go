@@ -26,7 +26,7 @@ var allow = map[string]string{
 	"acp/conn.go:Conn.Wait:R6":                 "bounded by the conn read and write loops",
 	"cmd/snry-agy/main.go:runServe:R6":         "Serve blocks on stdin; the process exits after",
 	"core/core.go:Run.Close:R6":                "done closer bounded by the run wg",
-	"internal/acptest/fake.go:Command.Wait:R5": "done is closed by stop, which the starter goroutine triggers when the conn closes",
+	"internal/acptest/fake.go:Command.Wait:R5": "done is closed by stop when the conn exits",
 	"internal/acptest/fake.go:Host.Starter:R6": "exits when the fake conn closes; the conn is closed by the process under test",
 	"rpc/server.go:Server.stop:R6":             "done closer bounded by the handler wg",
 	"workflow/bridge.go:RunBridge:R6":          "os.Stdin cannot be unblocked; the result is drained on return",
@@ -40,12 +40,21 @@ type violation struct {
 	rule string
 }
 
+type bufInfo struct {
+	make ast.Node
+	cap  int64
+}
+
 type analyzer struct {
 	fset     *token.FileSet
 	info     *types.Info
 	errType  types.Type
 	errIface *types.Interface
-	buffered map[types.Object]bool
+	buffered map[types.Object]bufInfo
+	sends    map[types.Object]int64
+	parents  map[ast.Node]ast.Node
+	body     ast.Node
+	hasGoto  bool
 }
 
 func newAnalyzer(fset *token.FileSet, info *types.Info) *analyzer {
@@ -75,17 +84,31 @@ func (i *inspector) Visit(n ast.Node) ast.Visitor {
 func (a *analyzer) scanFile(file *ast.File, rel string) []violation {
 	var out []violation
 	isMain := file.Name != nil && file.Name.Name == "main"
+	a.parents = parentMap(file)
 	for _, decl := range file.Decls {
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
-			a.buffered = a.bufferedChannels(d)
+			a.collect(d)
 			a.scan(d, funcName(d), isMain, &out)
 		case *ast.GenDecl:
 			a.buffered = nil
+			a.body = nil
+			a.hasGoto = false
 			a.scan(d, "", isMain, &out)
 		}
 	}
 	return out
+}
+
+func parentMap(root ast.Node) map[ast.Node]ast.Node {
+	parents := map[ast.Node]ast.Node{}
+	walk := &inspector{fn: func(n ast.Node, stack []ast.Node) {
+		if len(stack) > 0 {
+			parents[n] = stack[len(stack)-1]
+		}
+	}}
+	ast.Walk(walk, root)
+	return parents
 }
 
 func (a *analyzer) scan(root ast.Node, fn string, isMain bool, out *[]violation) {
@@ -304,7 +327,7 @@ func (a *analyzer) checkSend(s *ast.SendStmt, stack []ast.Node, report func(ast.
 	if inCommClause(stack) {
 		return
 	}
-	if a.isBuffered(s.Chan) && !inLoopBody(stack) {
+	if a.bufferedSendExempt(s, stack) {
 		return
 	}
 	report(s, "R5")
@@ -320,12 +343,108 @@ func (a *analyzer) checkReceive(u *ast.UnaryExpr, stack []ast.Node, report func(
 	report(u, "R5")
 }
 
-func inLoopBody(stack []ast.Node) bool {
-	for i := len(stack) - 1; i >= 0; i-- {
-		switch stack[i].(type) {
-		case *ast.ForStmt, *ast.RangeStmt:
+func (a *analyzer) bufferedSendExempt(s *ast.SendStmt, stack []ast.Node) bool {
+	id, ok := s.Chan.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	obj := a.info.Uses[id]
+	info, ok := a.buffered[obj]
+	if !ok || a.hasGoto || a.sends[obj] > info.cap {
+		return false
+	}
+	for i, n := range stack {
+		switch node := n.(type) {
+		case *ast.ForStmt:
+			if !nodeContains(node.Body, info.make) {
+				return false
+			}
+		case *ast.RangeStmt:
+			if !nodeContains(node.Body, info.make) {
+				return false
+			}
+		case *ast.FuncLit:
+			if nodeContains(node.Body, info.make) {
+				continue
+			}
+			if i == 0 {
+				return false
+			}
+			call, ok := stack[i-1].(*ast.CallExpr)
+			if !ok || call.Fun != ast.Expr(node) {
+				return false
+			}
+		}
+	}
+	return !a.escapes(obj)
+}
+
+func nodeContains(parent, child ast.Node) bool {
+	if parent == nil || child == nil {
+		return false
+	}
+	return child.Pos() >= parent.Pos() && child.End() <= parent.End()
+}
+
+func (a *analyzer) escapes(obj types.Object) bool {
+	if a.body == nil || obj == nil {
+		return true
+	}
+	escaped := false
+	ast.Inspect(a.body, func(n ast.Node) bool {
+		if n == nil || escaped {
+			return false
+		}
+		id, ok := n.(*ast.Ident)
+		if !ok || a.info.Uses[id] != obj {
 			return true
 		}
+		escaped = a.escapesAt(id)
+		return !escaped
+	})
+	return escaped
+}
+
+func (a *analyzer) escapesAt(id *ast.Ident) bool {
+	switch parent := a.parents[id].(type) {
+	case *ast.CallExpr:
+		for _, arg := range parent.Args {
+			if arg == ast.Expr(id) {
+				return !a.isSafeBuiltin(parent.Fun)
+			}
+		}
+		return false
+	case *ast.AssignStmt:
+		for _, rhs := range parent.Rhs {
+			if rhs == ast.Expr(id) {
+				return true
+			}
+		}
+		return false
+	case *ast.ValueSpec:
+		for _, value := range parent.Values {
+			if value == ast.Expr(id) {
+				return true
+			}
+		}
+		return false
+	case *ast.CompositeLit, *ast.ReturnStmt:
+		return true
+	case *ast.UnaryExpr:
+		return parent.Op == token.AND
+	}
+	return false
+}
+
+func (a *analyzer) isSafeBuiltin(fun ast.Expr) bool {
+	id, ok := fun.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	switch id.Name {
+	case "close", "len", "cap":
+		_, ok := a.info.Uses[id].(*types.Builtin)
+		return ok
 	}
 	return false
 }
@@ -373,87 +492,100 @@ func selectExempt(sel *ast.SelectStmt) bool {
 	return clauses >= 2
 }
 
-func (a *analyzer) isBuffered(x ast.Expr) bool {
-	switch e := x.(type) {
-	case *ast.Ident:
-		obj := a.info.Uses[e]
-		if obj == nil {
-			obj = a.info.Defs[e]
-		}
-		return a.buffered[obj]
-	case *ast.ParenExpr:
-		return a.isBuffered(e.X)
-	}
-	return false
-}
-
-func (a *analyzer) bufferedChannels(fd *ast.FuncDecl) map[types.Object]bool {
-	out := map[types.Object]bool{}
+func (a *analyzer) collect(fd *ast.FuncDecl) {
+	a.buffered = map[types.Object]bufInfo{}
+	a.sends = map[types.Object]int64{}
+	a.body = nil
+	a.hasGoto = false
 	if fd == nil || fd.Body == nil {
-		return out
+		return
 	}
+	a.body = fd.Body
+	count := map[types.Object]int64{}
+	found := map[types.Object]bufInfo{}
 	ast.Inspect(fd.Body, func(n ast.Node) bool {
-		var lhs []ast.Expr
-		var rhs []ast.Expr
 		switch s := n.(type) {
+		case *ast.SendStmt:
+			if id, ok := s.Chan.(*ast.Ident); ok {
+				if obj := a.info.Uses[id]; obj != nil {
+					a.sends[obj]++
+				}
+			}
+		case *ast.BranchStmt:
+			if s.Tok == token.GOTO {
+				a.hasGoto = true
+			}
 		case *ast.AssignStmt:
-			lhs, rhs = s.Lhs, s.Rhs
+			for i, lhs := range s.Lhs {
+				id, ok := lhs.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				obj := a.objectOf(id)
+				if obj == nil {
+					continue
+				}
+				count[obj]++
+				if i < len(s.Rhs) {
+					if info, ok := a.bufferedMake(s.Rhs[i]); ok {
+						found[obj] = info
+					}
+				}
+			}
 		case *ast.ValueSpec:
-			for _, name := range s.Names {
-				lhs = append(lhs, name)
-			}
-			rhs = s.Values
-		default:
-			return true
-		}
-		if len(lhs) != len(rhs) {
-			return true
-		}
-		for i, expr := range rhs {
-			if !a.isBufferedMake(expr) {
-				continue
-			}
-			id, ok := lhs[i].(*ast.Ident)
-			if !ok {
-				continue
-			}
-			obj := a.info.Defs[id]
-			if obj == nil {
-				obj = a.info.Uses[id]
-			}
-			if obj != nil {
-				out[obj] = true
+			for i, name := range s.Names {
+				obj := a.objectOf(name)
+				if obj == nil {
+					continue
+				}
+				count[obj]++
+				if i < len(s.Values) {
+					if info, ok := a.bufferedMake(s.Values[i]); ok {
+						found[obj] = info
+					}
+				}
 			}
 		}
 		return true
 	})
-	return out
+	for obj, info := range found {
+		if count[obj] == 1 {
+			a.buffered[obj] = info
+		}
+	}
 }
 
-func (a *analyzer) isBufferedMake(expr ast.Expr) bool {
+func (a *analyzer) objectOf(id *ast.Ident) types.Object {
+	if obj := a.info.Defs[id]; obj != nil {
+		return obj
+	}
+	return a.info.Uses[id]
+}
+
+func (a *analyzer) bufferedMake(expr ast.Expr) (bufInfo, bool) {
 	call, ok := expr.(*ast.CallExpr)
 	if !ok {
-		return false
+		return bufInfo{}, false
 	}
 	id, ok := call.Fun.(*ast.Ident)
 	if !ok || id.Name != "make" || len(call.Args) != 2 {
-		return false
+		return bufInfo{}, false
 	}
 	if _, ok := a.info.Uses[id].(*types.Builtin); !ok {
-		return false
+		return bufInfo{}, false
 	}
 	if _, ok := call.Args[0].(*ast.ChanType); !ok {
-		return false
+		return bufInfo{}, false
 	}
 	tv, ok := a.info.Types[call.Args[1]]
 	if !ok || tv.Value == nil {
-		return false
+		return bufInfo{}, false
 	}
 	size, ok := constant.Int64Val(constant.ToInt(tv.Value))
-	if !ok {
-		return false
+	if !ok || size < 1 {
+		return bufInfo{}, false
 	}
-	return size >= 1
+	return bufInfo{make: call, cap: size}, true
 }
 
 func (a *analyzer) tracked(g *ast.GoStmt, stack []ast.Node) bool {
@@ -809,7 +941,7 @@ func TestCheckerCatchesFixture(t *testing.T) {
 	for _, v := range newAnalyzer(fset, info).scanFile(file, "testdata/bad/bad.go") {
 		got[v.rule]++
 	}
-	want := map[string]int{"R1": 2, "R2": 2, "R3": 1, "R4": 3, "R5": 8, "R6": 3}
+	want := map[string]int{"R1": 2, "R2": 2, "R3": 1, "R4": 3, "R5": 14, "R6": 3}
 	for rule, count := range want {
 		if got[rule] != count {
 			t.Errorf("%s violations = %d, want %d", rule, got[rule], count)
