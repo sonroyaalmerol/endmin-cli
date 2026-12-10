@@ -232,7 +232,11 @@ func (h *Host) pathAllowed(path string) bool {
 		return false
 	}
 	resolved := pathguard.ResolveLenient(absolute)
-	for _, root := range append([]string{cwd}, dirs...) {
+	for i := -1; i < len(dirs); i++ {
+		root := cwd
+		if i >= 0 {
+			root = dirs[i]
+		}
 		rootResolved := pathguard.ResolveLenient(root)
 		if pathguard.Within(rootResolved, resolved) {
 			return true

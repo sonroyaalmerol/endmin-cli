@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -542,7 +542,7 @@ func (h *Host) setEntries(entries []mwp.Entry) (int, bool) {
 }
 
 func (h *Host) paths() (string, []string) {
-	return h.opts.Cwd, slices.Clone(h.addDirs)
+	return h.opts.Cwd, h.addDirs
 }
 
 func (h *Host) markPermission(callID string) {
@@ -557,12 +557,12 @@ func (h *Host) permissionSeen(callID string) bool {
 }
 
 func decodeInput(raw json.RawMessage) (map[string]any, error) {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
 		return map[string]any{}, nil
 	}
 	var input map[string]any
-	if err := json.Unmarshal([]byte(trimmed), &input); err != nil {
+	if err := json.Unmarshal(trimmed, &input); err != nil {
 		return nil, err
 	}
 	if input == nil {
