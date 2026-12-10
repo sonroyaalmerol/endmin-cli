@@ -3,9 +3,8 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/checks"
@@ -18,8 +17,11 @@ const (
 	ViolationEvidence = pipeline.ViolationCode("evidence")
 
 	ErrEvidenceStale      = "no full workflow_check run matches the current workspace; run workflow_check scope=all"
+	ErrEvidencePartial    = "the latest workflow_check scope=all run did not cover every detected check; run workflow_check scope=all"
 	ErrEvidenceDeviations = "new failures not addressed in Deviations"
+	ErrEvidenceOverride   = "the detected checks could not be read; fix .endmin/checks.json"
 	evidenceGateSkip      = "not a Git repository; the evidence gate was skipped"
+	evidenceGateNoChecks  = "no checks detected; the evidence gate was skipped"
 	deviationsHeading     = "Deviations"
 )
 
@@ -42,10 +44,25 @@ func (e *Engine) evidenceGate(ctx context.Context, marker ports.Marker, markdown
 		e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Reasons: []string{evidenceGateSkip}})
 		return nil, nil
 	}
+	detected, err := checks.DetectWithError(cwd)
+	if err != nil {
+		reason := ErrEvidenceOverride + ": " + err.Error()
+		e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Reasons: []string{reason}})
+		if e.evidenceGateMode() == modelconfig.GateStrict {
+			return []pipeline.Violation{{Code: ViolationEvidence, Detail: reason}}, nil
+		}
+		return nil, nil
+	}
+	if len(detected) == 0 {
+		e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Reasons: []string{evidenceGateNoChecks}})
+		return nil, nil
+	}
 	tree, _ := e.treeState(ctx, cwd)
-	record, ok := e.latestEvidenceRecord(marker.ID, evidenceKindCheck, scopeAll, tree)
+	records := e.checkRecords(marker.ID, tree)
+	wanted := checks.Names(detected)
+	record, ok := pickCheckRecord(records, wanted)
 	if !ok {
-		return []pipeline.Violation{{Code: ViolationEvidence, Detail: ErrEvidenceStale}}, nil
+		return []pipeline.Violation{{Code: ViolationEvidence, Detail: evidenceGapDetail(records, wanted)}}, nil
 	}
 	if record.Delta == nil || len(record.Delta.New) == 0 {
 		return nil, nil
@@ -64,20 +81,66 @@ func (e *Engine) evidenceGate(ctx context.Context, marker ports.Marker, markdown
 	return []pipeline.Violation{{Code: ViolationEvidence, Detail: ErrEvidenceDeviations + ": " + strings.Join(missing, ", ")}}, nil
 }
 
-func (e *Engine) latestEvidenceRecord(runID, kind, scope, tree string) (evidenceRecord, bool) {
+func pickCheckRecord(records []evidenceRecord, wanted []string) (evidenceRecord, bool) {
+	for i := len(records) - 1; i >= 0; i-- {
+		if coversChecks(records[i].Checks, wanted) {
+			return records[i], true
+		}
+	}
+	return evidenceRecord{}, false
+}
+
+func evidenceGapDetail(records []evidenceRecord, wanted []string) string {
+	if len(records) == 0 {
+		return ErrEvidenceStale
+	}
+	missing := missingChecks(records[len(records)-1].Checks, wanted)
+	if len(missing) == 0 {
+		return ErrEvidenceStale
+	}
+	return ErrEvidencePartial + " (missing: " + strings.Join(missing, ", ") + ")"
+}
+
+func coversChecks(have, wanted []string) bool {
+	if len(have) == 0 {
+		return false
+	}
+	seen := make(map[string]bool, len(have))
+	for _, name := range have {
+		seen[name] = true
+	}
+	for _, name := range wanted {
+		if !seen[name] {
+			return false
+		}
+	}
+	return true
+}
+
+func missingChecks(have, wanted []string) []string {
+	seen := make(map[string]bool, len(have))
+	for _, name := range have {
+		seen[name] = true
+	}
+	missing := make([]string, 0, len(wanted))
+	for _, name := range wanted {
+		if !seen[name] {
+			missing = append(missing, name)
+		}
+	}
+	return missing
+}
+
+func (e *Engine) checkRecords(runID, tree string) []evidenceRecord {
 	dir := e.evidenceDir(runID)
 	entries, err := e.store.ReadDir(dir)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return evidenceRecord{}, false
-		}
-		return evidenceRecord{}, false
+		return nil
 	}
-	var best evidenceRecord
-	bestSeq := -1
+	var out []evidenceRecord
 	for _, entry := range entries {
 		name := entry.Name()
-		if !strings.HasSuffix(name, "-"+kind+".json") {
+		if !strings.HasSuffix(name, "-"+evidenceKindCheck+".json") {
 			continue
 		}
 		data, err := e.store.ReadFile(filepath.Join(dir, name))
@@ -88,16 +151,13 @@ func (e *Engine) latestEvidenceRecord(runID, kind, scope, tree string) (evidence
 		if err := json.Unmarshal(data, &record); err != nil {
 			continue
 		}
-		if record.Kind != kind || record.Scope != scope || record.Tree != tree {
+		if record.Kind != evidenceKindCheck || record.Scope != scopeAll || record.Tree != tree {
 			continue
 		}
-		seq := evidenceSeqOf(record.ID)
-		if seq > bestSeq {
-			best = record
-			bestSeq = seq
-		}
+		out = append(out, record)
 	}
-	return best, bestSeq >= 0
+	slices.SortStableFunc(out, func(a, b evidenceRecord) int { return evidenceSeqOf(a.ID) - evidenceSeqOf(b.ID) })
+	return out
 }
 
 func (e *Engine) latestCheckRecord(runID string) (evidenceRecord, bool) {

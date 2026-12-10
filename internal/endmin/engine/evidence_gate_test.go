@@ -45,7 +45,9 @@ func executeDone(t *testing.T, e *env) string {
 }
 
 func TestEvidenceGateStrictRejectsStale(t *testing.T) {
+	requireGit(t)
 	e := strictEnv(t)
+	initGoProject(t, e.project)
 	id := executeDone(t, e)
 	res := e.handoff("# Executed", "done")
 	if !res.IsError || !strings.Contains(res.Text, engine.ErrEvidenceStale) {
@@ -119,8 +121,105 @@ func TestEvidenceGateStrictAcceptsMentionedRegression(t *testing.T) {
 	}
 }
 
+func TestEvidenceGateStrictRejectsSubsetScopeAll(t *testing.T) {
+	requireGit(t)
+	e := strictEnv(t)
+	initGoProject(t, e.project)
+	id := executeDone(t, e)
+	res, err := e.execute("workflow_check", `{"scope":"all","checks":["go-vet"]}`)
+	must(t, err)
+	if res.IsError || !strings.Contains(res.Text, "checks=1") {
+		t.Fatalf("workflow_check = %+v", res)
+	}
+	handoff := e.handoff("# Executed", "done")
+	if !handoff.IsError || !strings.Contains(handoff.Text, engine.ErrEvidencePartial) {
+		t.Fatalf("handoff = %+v, want the partial coverage violation", handoff)
+	}
+	if !strings.Contains(handoff.Text, "go-build") || !strings.Contains(handoff.Text, "go-test") {
+		t.Fatalf("handoff = %+v, want the missing check names", handoff)
+	}
+	if _, err := e.store.Stat(e.store.ArtifactPath(id, workflow.StageExecute)); !os.IsNotExist(err) {
+		t.Fatalf("a gated handoff must not persist: %v", err)
+	}
+}
+
+func TestEvidenceGateStrictAcceptsSubsetAfterFullRun(t *testing.T) {
+	requireGit(t)
+	e := strictEnv(t)
+	initGoProject(t, e.project)
+	id := executeDone(t, e)
+	if _, err := e.execute("workflow_check", `{"scope":"all"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.execute("workflow_check", `{"scope":"all","checks":["go-vet"]}`); err != nil {
+		t.Fatal(err)
+	}
+	handoff := e.handoff("# Executed", "done")
+	if handoff.IsError || !handoff.Terminate {
+		t.Fatalf("a full run earlier in the tree must satisfy the gate: %+v", handoff)
+	}
+	if _, err := e.store.Stat(e.store.ArtifactPath(id, workflow.StageExecute)); err != nil {
+		t.Fatalf("an accepted handoff must persist: %v", err)
+	}
+}
+
+func TestEvidenceGateStrictNoDetectedChecks(t *testing.T) {
+	e := strictEnv(t)
+	id := executeDone(t, e)
+	handoff := e.handoff("# Executed", "done")
+	if handoff.IsError || !handoff.Terminate {
+		t.Fatalf("a workspace without checks must accept: %+v", handoff)
+	}
+	if st := e.readState(id); st.Outcome != workflow.OutcomeDone {
+		t.Fatalf("state = %+v", st)
+	}
+	reports := evidenceReports(e, "execute")
+	if len(reports) == 0 || !strings.Contains(strings.Join(reports[len(reports)-1].Reasons, " "), "no checks detected") {
+		t.Fatalf("evidence_report = %+v, want the no-checks reason", reports)
+	}
+}
+
+func TestEvidenceGateStrictRejectsInvalidOverride(t *testing.T) {
+	requireGit(t)
+	e := strictEnv(t)
+	initGoProject(t, e.project)
+	id := executeDone(t, e)
+	dir := filepath.Join(e.project, ".endmin")
+	must(t, os.MkdirAll(dir, 0o700))
+	must(t, os.WriteFile(filepath.Join(dir, "checks.json"), []byte("{not json"), 0o600))
+	handoff := e.handoff("# Executed", "done")
+	if !handoff.IsError || !strings.Contains(handoff.Text, ".endmin/checks.json") {
+		t.Fatalf("handoff = %+v, want the override violation", handoff)
+	}
+	if _, err := e.store.Stat(e.store.ArtifactPath(id, workflow.StageExecute)); !os.IsNotExist(err) {
+		t.Fatalf("a gated handoff must not persist: %v", err)
+	}
+}
+
+func TestEvidenceGateDisabledAcceptsWithoutEvents(t *testing.T) {
+	requireGit(t)
+	enabled := false
+	models := endmintest.TestPrefs()
+	models.Evidence = &modelconfig.Evidence{Enabled: &enabled, Gate: modelconfig.GateStrict}
+	e := newEnvWithModels(t, models)
+	initGoProject(t, e.project)
+	id := executeDone(t, e)
+	handoff := e.handoff("# Executed", "done")
+	if handoff.IsError || !handoff.Terminate {
+		t.Fatalf("a disabled gate must accept: %+v", handoff)
+	}
+	if st := e.readState(id); st.Outcome != workflow.OutcomeDone {
+		t.Fatalf("state = %+v", st)
+	}
+	if reports := evidenceReports(e, "execute"); len(reports) != 0 {
+		t.Fatalf("a disabled gate must stay silent: %+v", reports)
+	}
+}
+
 func TestEvidenceGateWarnAcceptsAndReports(t *testing.T) {
+	requireGit(t)
 	e := newEnv(t)
+	initGoProject(t, e.project)
 	executeDone(t, e)
 	handoff := e.handoff("# Executed", "done")
 	if handoff.IsError || !handoff.Terminate {

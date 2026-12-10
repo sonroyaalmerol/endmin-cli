@@ -98,6 +98,7 @@ type evidenceRecord struct {
 	Head       string                     `json:"head,omitempty"`
 	Tree       string                     `json:"tree,omitempty"`
 	Scope      string                     `json:"scope,omitempty"`
+	Checks     []string                   `json:"checks,omitempty"`
 	Commands   []string                   `json:"commands,omitempty"`
 	CommandKey string                     `json:"commandKey,omitempty"`
 	Timed      bool                       `json:"truncated,omitempty"`
@@ -469,6 +470,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 	if !approved {
 		return ToolResult{Text: ErrProjectChecksDenied}, nil
 	}
+	names := checks.Names(list)
 	if scope == scopeImpacted {
 		list = e.impactedChecks(ctx, cwd, list)
 	}
@@ -513,7 +515,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 				baseline = gathered
 				ok = true
 				e.rememberBaseline(cwd, head, commandKey, gathered)
-				baseRec := evidenceRecord{ID: fmt.Sprintf("ev-%d", e.nextEvidenceSeq(marker.ID)), Kind: evidenceKindBaseline, Run: marker.ID, Stage: stageName(marker.Stage), Cwd: cwd, Head: head, Tree: tree, Scope: scope, Commands: commandsOf(list), CommandKey: commandKey, Report: &gathered}
+				baseRec := evidenceRecord{ID: fmt.Sprintf("ev-%d", e.nextEvidenceSeq(marker.ID)), Kind: evidenceKindBaseline, Run: marker.ID, Stage: stageName(marker.Stage), Cwd: cwd, Head: head, Tree: tree, Scope: scope, Checks: names, Commands: commandsOf(list), CommandKey: commandKey, Report: &gathered}
 				if _, err := e.writeEvidence(marker, baseRec, evidenceSummary(baseRec, gathered, nil)); err != nil {
 					return ToolResult{}, err
 				}
@@ -530,7 +532,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 			coverage = e.diffCoverage(ctx, cwd, profile)
 		}
 	}
-	rec := evidenceRecord{ID: fmt.Sprintf("ev-%d", e.nextEvidenceSeq(marker.ID)), Kind: kind, Run: marker.ID, Stage: stageName(marker.Stage), Cwd: cwd, Head: head, Tree: tree, Scope: scope, Commands: commandsOf(list), CommandKey: commandKey, Report: &report, Delta: delta, Coverage: coverage}
+	rec := evidenceRecord{ID: fmt.Sprintf("ev-%d", e.nextEvidenceSeq(marker.ID)), Kind: kind, Run: marker.ID, Stage: stageName(marker.Stage), Cwd: cwd, Head: head, Tree: tree, Scope: scope, Checks: names, Commands: commandsOf(list), CommandKey: commandKey, Report: &report, Delta: delta, Coverage: coverage}
 	summary := evidenceSummary(rec, report, delta)
 	stored, err := e.writeEvidence(marker, rec, summary)
 	if err != nil {
