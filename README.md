@@ -108,6 +108,28 @@ Built-in base URLs: `openai` → `https://api.openai.com/v1`, `zai` → `https:/
 
 A key is resolved in this order: the provider's `apiKeyEnv`, then `<PROVIDER>_API_KEY` (upper-cased, non-alphanumerics replaced with `_`), then `<agentDir>/keys/<provider>`, which must be a regular file with mode 0600.
 
+Replacement state is kept in `<agentDir>/workflow-<role>-replacement.json`.
+
+### Router data
+
+`router` ranks the configured chains against a LiveBench snapshot. The file is `<agentDir>/workflow-livebench.json`, where `agentDir` is `--agent-dir`, else `$ENDMIN_DIR`, else `~/.endmin-cli`; `router.dataPath` in `<agentDir>/workflow-models.json` overrides it and is used as given. endmin-cli never writes or refreshes the snapshot, so an external tool has to produce it. The file is one JSON object:
+
+| Field | Meaning |
+|---|---|
+| `fetched` | RFC 3339 timestamp of the snapshot |
+| `release` | optional label; it does not affect ranking |
+| `models` | model → category → raw LiveBench score |
+| `p10`, `p90` | category → percentile, used to normalise a raw score onto 0–1 for the category weights in `router.categories` |
+| `prices` | `provider/model` → `{in, out}`, US dollars per million tokens |
+
+`models` keys are matched against a chain entry by `router.aliases`, then the id after the first `/`, then the last path segment, then case-insensitively with a `:tag`, date or `-latest`/`-preview`/`-highspeed` suffix stripped, so `provider/model`, `model` and `model:tag` all resolve. `prices` is keyed by the full `provider/model` and is used only when the provider reports no price of its own. When `p10`/`p90` are missing or degenerate, a score is normalised against a fixed scale instead.
+
+Behaviour:
+
+- A missing file, invalid JSON or an empty `models` object keeps the configured chain order and adds a note naming the path and the reason.
+- `router.staleDays` (default 45) sets the age at which the snapshot is reported as stale, and a snapshot without `fetched` is always reported. The note never reorders the chain.
+- A model with no score is placed last. `router.unscored` accepts `fallback` and `drop`; unset behaves as `fallback`, and `drop` removes unscored models while at least one scored model remains.
+
 ## Workflow binding
 
 `workflow` implements the workflow host contract (`endmin.Host`, declared in `internal/endmin/ports`) on top of an `agent.Runtime`. The engine owns the flow: it creates a fresh ACP session per stage with a `workflow-stage` marker, sends the stage kickoff as a prompt, and drives transitions through `/workflow-next`. Nothing outside the engine can start a prompt.
