@@ -9,6 +9,7 @@ The harness owns one long-lived `agy acp` process per session and speaks ACP (JS
 - `acp` — ACP transport, types, client handlers and process hosting. Standard library only.
 - `agent` — per-session runtime: prompt lifecycle, event bus, permission policy chain, file access confinement.
 - `workflow` — binding for the in-tree MWP engine: stage settings, stage policy, run lifecycle.
+- `internal/agyagent` — renders and installs the harness-owned `snry-mwp` custom agent, builds the isolated `--gemini-dir` with the `antigravity-cli` symlink, and detects the silent fallback in the agy log.
 - `internal/mwp` — the MWP engine itself: `pipeline` (stage kernel), `engine` (tools, commands, transitions, handoff gate), `router` (model routing and the stage-output judge), `worker` (discovery, implementation, review), `llm` (in-process OpenAI-compatible worker), `workflow` (run store and contracts), `modelconfig`, `availability`, `inventory`, `skills`, `agyhost`, `ports`, `assets` and the `mwp` facade.
 - `internal/{atomicfile,filelock,mcp,mwpdb}` — small shared primitives used by the engine. `mwpdb` is the embedded store behind the MWP workspace.
 - `core` — public embeddable API (runs, events, steering, follow-ups, permissions, extensions).
@@ -99,7 +100,11 @@ A key is resolved in this order: the provider's `apiKeyEnv`, then `<PROVIDER>_AP
 
 `workflow` implements the MWP host contract (`mwp.Host`, declared in `internal/mwp/ports`) on top of an `agent.Runtime`. The engine owns the flow: it creates a fresh ACP session per stage with an `mwp-stage` marker, sends the stage kickoff as a prompt, and drives transitions through `/mwp-next`. Nothing outside the engine can start a prompt.
 
-- Every ACP session advertises the harness MCP bridge as `mwp`. The bridge listens on a private unix socket, requires the token from `SNRY_AGY_BRIDGE_TOKEN` first, and exposes only the engine tools that are active in the current stage.
+- Every run installs a harness-owned custom agent at `<agentDir>/agy/gemini/config/agents/snry-mwp/agent.md` and launches `agy acp --agent snry-mwp --gemini-dir <agentDir>/agy/gemini --log-file <agentDir>/agy/logs/acp-<runID>.log`. The isolated gemini dir symlinks `antigravity-cli` to `~/.gemini/antigravity-cli`, so OAuth and app data are shared while the agent configuration stays under harness control. The frontmatter sets `tools: []` (no agy native tools) and lists every bridge tool as eager under `mcpServers: [{name: mwp, ...}]`, so agy cannot declare a native tool by name.
+- Every ACP session advertises the harness MCP bridge as `mwp`. The bridge listens on a private unix socket, requires the token from `SNRY_AGY_BRIDGE_TOKEN` first, and lists all bridge tools regardless of stage; calls to tools inactive in the current stage are refused.
+- The bridge exposes the workspace tools `read`, `ls`, `grep`, `find`, `edit`, `write` and `bash` (seen by agy as `mcp_mwp_read` …) alongside the engine tools. Reads, listings and searches are confined to the cwd plus the configured additional directories, writes, edits and bash are refused outside Execute, paths inside the agent directory are refused with a pointer to `mwp_read`, and engine rewrites are re-resolved so confinement applies to the final path.
+- The harness system prompt is sent as `_meta.antigravity.systemPrompt.append`; agy ignores the top-level `session/new.systemPrompt` field. The harness warns once when the agent does not advertise that capability.
+- If agy logs `Agent "snry-mwp" not found, falling back to default`, the next session fails with `agyagent.ErrAgentFallback` and emits `agent_fallback`. A run whose log file never appears emits `agent_unverified` once and continues. An identified native tool call stops the run with `agent_fallback`; unrecognised calls, think steps and the residual `manage_task`, `list_resources` and `read_resource` tools do not.
 - The bridge also exposes `mwp_read`, `mwp_ls`, `mwp_grep` and `mwp_knowledge_search`, all reading the store. Output caps match the `llm` tools: 2000 lines per read and 200 grep matches. The ACP `fs/read_text_file` hook and the `llm` read-only mount serve the same bytes.
 - Virtual paths are gated like disk paths: `StageReadProblem` and `StageListProblem` clean the path, reject escapes and other runs, apply the research restrictions, and allow `knowledge/index.md`, `knowledge/entities/*.md` and `knowledge/chunks/*.md`. Native `read` and `write` calls on a store path are denied with `workflow.ErrNativeVirtual`, which names `mwp_read`.
 - `mwp_handoff` and `mwp_start` end the current turn: the bridge cancels the ACP turn and the driver applies the engine transition when the turn settles. A handoff is only accepted when the stage schema accepts it.
@@ -109,7 +114,7 @@ A key is resolved in this order: the provider's `apiKeyEnv`, then `<PROVIDER>_AP
 
 `agy acp` has no mid-turn steer, so operator text with `deliverAs: "steer"` is queued at the front and delivered once the current turn settles, while follow-ups are queued at the back. Commands (`/mwp`, `/mwp-begin`, `/mwp-next`, …) are intercepted by the driver and never reach `agy` as prompts.
 
-The tool guard only acts on executing calls (`in_progress`/`completed`) that never passed through a permission request. Calls that target the `mwp` bridge are left to the bridge handler. After a guarded cancel the driver queues a governance notice at the front so the stage continues, and stops re-prompting after three consecutive notices.
+The tool guard only acts on executing calls (`in_progress`/`completed`) that never passed through a permission request. Calls that target the `mwp` bridge, think steps and the residual agy tools are left alone; a positively identified native agy tool (by `name` or by a `Read File`-style title) reports `agent_fallback` and stops the run. After a guarded cancel the driver queues a governance notice at the front so the stage continues, and stops re-prompting after three consecutive notices.
 
 ## RPC mode
 
@@ -148,7 +153,7 @@ Events are the `core.Event` shape, with `runId` on every record:
 {"type":"turn_start","runId":"…","time":"…","data":{…}}
 ```
 
-Agent event types: `turn_start`, `turn_end`, `message_chunk`, `thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `mode_update`, `usage`, `permission_request`, `permission_resolved`, `error`, `session_update`. Workflow event types add `stage_update`, `session_start`, `model_update`, `effort_update`, `tools_update`, `policy_violation`, `ui_notify`, `ui_status`, `ui_widget`, `ui_request`, `bridge_reject`, `output_rejected`, `output_accepted`, `verdict`, `knowledge_indexed` and `knowledge_failed`.
+Agent event types: `turn_start`, `turn_end`, `message_chunk`, `thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `mode_update`, `usage`, `permission_request`, `permission_resolved`, `error`, `session_update`. Workflow event types add `stage_update`, `session_start`, `model_update`, `effort_update`, `tools_update`, `policy_violation`, `agent_fallback`, `agent_unverified`, `ui_notify`, `ui_status`, `ui_widget`, `ui_request`, `bridge_reject`, `output_rejected`, `output_accepted`, `verdict`, `knowledge_indexed` and `knowledge_failed`.
 
 `cmd/snry-agy mcp-bridge --socket <path>` is the bridge helper the workflow host advertises to `agy`; the token comes from `SNRY_AGY_BRIDGE_TOKEN`. `cmd/snry-agy version` prints the build version. `cmd/snry-agy mwp ls`, `mwp cat` and `mwp export` inspect and export the embedded store without starting a run.
 
@@ -159,7 +164,8 @@ Agent event types: `turn_start`, `turn_end`, `message_chunk`, `thought_chunk`, `
 - `abort` sends ACP `session/cancel`, resolves pending permissions as cancelled and waits for `stopReason:"cancelled"` (then kills the process if the cancel grace expires).
 - Permission chain order: `StagePolicy` → extension policies → `WithPolicy` → frontend `RespondPermission`. A frontend that does not answer within the permission timeout is treated as a reject; cancellation always wins.
 - `StagePolicy` rejects writes, deletes, moves and command execution outside Execute, rejects tools inactive in the stage, rejects paths outside the working directory plus additional directories, and applies the engine's own tool gate first.
-- The tool guard cancels turns whose executing tool calls bypassed a permission request, queues one governance notice, and stops re-prompting after three consecutive violations.
+- The tool guard cancels turns whose executing tool calls bypassed a permission request, queues one governance notice, and stops re-prompting after three consecutive violations. With the custom agent, only positively identified native agy tools stop the run; everything else keeps the existing stage policy.
+- The custom agent, the eager `mcpServers` tool listing, the `_meta` system prompt append and the fallback log line are verified against agy 1.5.22. Another `agentInfo.version` logs a warning, and an unreachable or silent agy is reported as `agent_unverified` rather than trusted.
 
 ## End-to-end test
 
