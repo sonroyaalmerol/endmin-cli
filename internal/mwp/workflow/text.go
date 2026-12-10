@@ -142,6 +142,7 @@ const (
 	KickoffPriorRunFmt     = "This continues an earlier run; its findings are in %s."
 	KickoffOverridesFmt    = "Operator overrides take precedence over contract defaults: read %s."
 	KickoffStoreFmt        = "Run files under %s live in the MWP store; read them with mwp_read / mwp_ls / mwp_grep."
+	KickoffKnowledgeFmt    = "The research knowledge map is in %s; search it with mwp_knowledge_search."
 	KickoffTail            = "Work autonomously; never wait for the operator. Answer operator questions directly and keep going. If the operator asks to change course (skip ahead, go back, redo a stage, pause, resume, or stop the workflow), call mwp_control. Complete only this stage, then call mwp_handoff with its outcome and stop."
 )
 

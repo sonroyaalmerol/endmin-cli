@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/snry-agy/internal/filelock"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/knowledge"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/vfs"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwpdb"
@@ -58,7 +59,7 @@ func Open(agentDir string) (Store, error) {
 	if err != nil {
 		return Store{}, err
 	}
-	fsys, err := vfs.New(db, filepath.Join(abs, "workflows", "mwp"), assetFS(), nil)
+	fsys, err := vfs.New(db, filepath.Join(abs, "workflows", "mwp"), assetFS(), knowledge.NewOverlay(db))
 	if err != nil {
 		return Store{}, errors.Join(err, releaseDB(dbPath))
 	}
@@ -74,6 +75,10 @@ func (s Store) Close() error {
 		return s.openErr
 	}
 	return releaseDB(s.dbPath)
+}
+
+func (s Store) DB() *mwpdb.DB {
+	return s.db
 }
 
 func (s Store) Workspace() string {

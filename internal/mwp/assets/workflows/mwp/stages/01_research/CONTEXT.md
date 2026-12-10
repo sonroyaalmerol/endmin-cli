@@ -8,7 +8,7 @@ Repository source still goes through `agy_worker`. When the task names files, di
 
 On a recovery pass, investigate what the earlier blocker needs: ownership, call order, alternative mechanisms, or a narrower safe goal that still serves the task. Record which earlier approaches are ruled out.
 
-Save `research.md` with evidence, relevant paths and symbols, constraints, and unknowns. Keep it short. No design commitment or project edits. Outcome: `done` when the task is audit-only or needs no change; otherwise `advance`. Use `blocked` only if the scout cannot run.
+Save `research.md` with evidence, relevant paths and symbols, constraints, and unknowns. Keep it short. No design commitment or project edits. The accepted output also becomes a searchable knowledge map under the run's `knowledge/` folder. Outcome: `done` when the task is audit-only or needs no change; otherwise `advance`. Use `blocked` only if the scout cannot run.
 
 ## Output
 

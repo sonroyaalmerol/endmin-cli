@@ -23,7 +23,7 @@ const (
 	InvalidArgsFmt      = "invalid arguments: %v"
 )
 
-var exposedToolNames = []string{engine.ToolMWPStart, engine.ToolMWPControl, engine.ToolMWPHandoff, engine.ToolMWPRead, engine.ToolMWPLs, engine.ToolMWPGrep, worker.ToolAgyWorkerName, worker.ToolImplementWorkerName}
+var exposedToolNames = []string{engine.ToolMWPStart, engine.ToolMWPControl, engine.ToolMWPHandoff, engine.ToolMWPRead, engine.ToolMWPLs, engine.ToolMWPGrep, engine.ToolMWPKnowledgeSearch, worker.ToolAgyWorkerName, worker.ToolImplementWorkerName}
 
 type Executor interface {
 	Commander

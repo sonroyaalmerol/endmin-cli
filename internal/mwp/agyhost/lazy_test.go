@@ -26,7 +26,7 @@ import (
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
 )
 
-var toolOrder = []string{"mwp_start", "mwp_control", "mwp_handoff", "agy_worker", "implement_worker", "mwp_read", "mwp_ls", "mwp_grep"}
+var toolOrder = []string{"mwp_start", "mwp_control", "mwp_handoff", "agy_worker", "implement_worker", "mwp_read", "mwp_ls", "mwp_grep", "mwp_knowledge_search"}
 
 type fakeRoots struct {
 	mu       sync.Mutex
@@ -80,7 +80,7 @@ func TestLazyHandlerToolsNeedNoWorkspace(t *testing.T) {
 	roots := &fakeRoots{err: errors.New("must not be asked")}
 	l := agyhost.NewLazyHandler(f.options(t.TempDir()), roots)
 	tools := l.Tools()
-	if !slices.Equal(toolNames(tools), toolOrder) || len(tools) != 8 || tools[0].Description != workflow.ToolMWPStartDesc {
+	if !slices.Equal(toolNames(tools), toolOrder) || len(tools) != 9 || tools[0].Description != workflow.ToolMWPStartDesc {
 		t.Fatalf("tools = %+v", tools)
 	}
 	tools[0].Name = "changed"

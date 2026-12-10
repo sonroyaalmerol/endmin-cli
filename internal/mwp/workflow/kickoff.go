@@ -51,6 +51,12 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 	if len(overrides) > 0 {
 		parts = append(parts, fmt.Sprintf(KickoffOverridesFmt, overrides[0]))
 	}
+	if stage >= StageDesign {
+		index := filepath.Join(s.RunDir(id), "knowledge", "index.md")
+		if _, err := s.Stat(index); err == nil {
+			parts = append(parts, fmt.Sprintf(KickoffKnowledgeFmt, index))
+		}
+	}
 	parts = append(parts, fmt.Sprintf(KickoffStoreFmt, s.Workspace()))
 	parts = append(parts, KickoffTail)
 	for _, line := range extra {

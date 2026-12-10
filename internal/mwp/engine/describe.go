@@ -51,6 +51,7 @@ const (
 	schemaMWPRead         = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
 	schemaMWPLs           = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1}}}`
 	schemaMWPGrep         = `{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string","minLength":1},"path":{"type":"string"}}}`
+	schemaMWPKnowledge    = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":500},"k":{"type":"integer","minimum":1,"maximum":10},"scope":{"type":"string","enum":["run","project"]}}}`
 )
 
 func jsonString(text string) string {
@@ -146,6 +147,13 @@ func toolSpecs(models modelconfig.Config) []ToolSpec {
 			Description:   ToolMWPGrepDesc,
 			DefaultActive: inactive(),
 			Parameters:    json.RawMessage(schemaMWPGrep),
+		},
+		{
+			Name:          ToolMWPKnowledgeSearch,
+			Label:         ToolMWPKnowledgeSearchLabel,
+			Description:   ToolMWPKnowledgeSearchDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaMWPKnowledge),
 		},
 	}
 }

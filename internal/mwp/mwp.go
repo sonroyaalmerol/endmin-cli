@@ -67,6 +67,9 @@ type (
 	MCPServerInfo      = mcp.ServerInfo
 	MCPError           = mcp.Error
 	MCPClient          = mcp.Client
+
+	KnowledgeIndexedData = engine.KnowledgeIndexedData
+	KnowledgeFailedData  = engine.KnowledgeFailedData
 )
 
 const (
@@ -85,6 +88,9 @@ const (
 	EventOutputRejected = engine.EventOutputRejected
 	EventOutputAccepted = engine.EventOutputAccepted
 	EventVerdict        = engine.EventVerdict
+
+	EventKnowledgeIndexed = engine.EventKnowledgeIndexed
+	EventKnowledgeFailed  = engine.EventKnowledgeFailed
 
 	VerdictReasonUnavailable = engine.VerdictReasonUnavailable
 	VerdictReasonOutcome     = engine.VerdictReasonOutcome

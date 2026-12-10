@@ -15,12 +15,17 @@ const (
 	ToolMWPLs      = "mwp_ls"
 	ToolMWPGrep    = "mwp_grep"
 
+	ToolMWPKnowledgeSearch = "mwp_knowledge_search"
+
 	ToolMWPReadLabel = "Read MWP run file"
 	ToolMWPReadDesc  = "Read an MWP run file or stage contract by path, optionally a window of lines. Output is capped at 2000 lines."
 	ToolMWPLsLabel   = "List MWP run files"
 	ToolMWPLsDesc    = "List an MWP run directory. Directories carry a trailing slash."
 	ToolMWPGrepLabel = "Search MWP run files"
 	ToolMWPGrepDesc  = "Search MWP run files with a regular expression and return key:line: text. At most 200 matches."
+
+	ToolMWPKnowledgeSearchLabel = "Search MWP knowledge map"
+	ToolMWPKnowledgeSearchDesc  = "Search the run's knowledge map for chunks matching a query. scope run (default) searches this run; project searches earlier runs for the same working directory. Returns at most k chunks."
 
 	CmdMWP                   = "mwp"
 	CmdMWPBegin              = "mwp-begin"
@@ -57,6 +62,9 @@ const (
 	ErrUnknownToolFmt    = "unknown tool %q"
 	ErrUnknownCommandFmt = "unknown command %q"
 	ErrInvalidStageFmt   = "unknown stage %q"
+	ErrKnowledgeQuery    = "A knowledge search needs a nonempty query."
+	ErrKnowledgeScope    = "scope must be run or project."
+	ErrKnowledgeEmpty    = "No knowledge matches."
 
 	ErrStageAlreadyActive = "An MWP stage is already active here; use mwp_control to change course."
 	ErrWorkflowQueued     = "A workflow is already queued."

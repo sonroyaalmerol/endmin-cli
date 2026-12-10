@@ -284,7 +284,7 @@ func TestHandoffEmitsEvents(t *testing.T) {
 	mu.Lock()
 	got := append([]string(nil), kinds...)
 	mu.Unlock()
-	want := []string{engine.EventOutputRejected, engine.EventOutputAccepted, engine.EventVerdict}
+	want := []string{engine.EventOutputRejected, engine.EventOutputAccepted, engine.EventKnowledgeIndexed, engine.EventVerdict}
 	if !equalStrings(got, want) {
 		t.Fatalf("events = %v, want %v", got, want)
 	}

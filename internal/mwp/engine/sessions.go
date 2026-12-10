@@ -60,7 +60,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 		return &workflow.Block{Block: true, Reason: reason}, nil
 	}
 	switch ev.ToolName {
-	case ToolMWPRead, ToolMWPLs, ToolMWPGrep:
+	case ToolMWPRead, ToolMWPLs, ToolMWPGrep, ToolMWPKnowledgeSearch:
 		return nil, nil
 	}
 	switch ev.ToolName {
@@ -355,6 +355,9 @@ func (e *Engine) activateStage(marker ports.Marker) {
 		wanted = append(wanted, ResearchWebTools...)
 	default:
 		wanted = []string{"read", ToolMWPRead, ToolMWPLs, ToolMWPGrep}
+	}
+	if e.hasKnowledgeMap(marker.ID) {
+		wanted = append(wanted, ToolMWPKnowledgeSearch)
 	}
 	available := host.All()
 	next := uniqueTools(append(wanted, ToolMWPHandoff, ToolMWPControl))
@@ -893,7 +896,7 @@ type handoffParams struct {
 	Outcome  string `json:"outcome"`
 }
 
-func (e *Engine) mwpHandoff(raw json.RawMessage) (ToolResult, error) {
+func (e *Engine) mwpHandoff(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
 	var p handoffParams
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return ToolResult{}, err
@@ -934,6 +937,9 @@ func (e *Engine) mwpHandoff(raw json.RawMessage) (ToolResult, error) {
 		return ToolResult{}, err
 	}
 	e.emit(EventOutputAccepted, OutputAcceptedData{Stage: stageName(marker.Stage), Path: path, Outcome: string(outcome)})
+	if marker.Stage == workflow.StageResearch {
+		e.indexKnowledge(ctx, marker.ID)
+	}
 	e.setHandoffReady(host.SessionID())
 	return ToolResult{Text: fmt.Sprintf(ReplyHandoffSavedFmt, path, outcome), Terminate: true}, nil
 }

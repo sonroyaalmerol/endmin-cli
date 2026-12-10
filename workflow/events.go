@@ -27,10 +27,16 @@ const (
 	EventOutputRejected  EventType = mwp.EventOutputRejected
 	EventOutputAccepted  EventType = mwp.EventOutputAccepted
 	EventVerdict         EventType = mwp.EventVerdict
+
+	EventKnowledgeIndexed EventType = mwp.EventKnowledgeIndexed
+	EventKnowledgeFailed  EventType = mwp.EventKnowledgeFailed
 )
 
 type (
 	OutputRejectedData = mwp.OutputRejectedData
 	OutputAcceptedData = mwp.OutputAcceptedData
 	VerdictData        = mwp.VerdictData
+
+	KnowledgeIndexedData = mwp.KnowledgeIndexedData
+	KnowledgeFailedData  = mwp.KnowledgeFailedData
 )

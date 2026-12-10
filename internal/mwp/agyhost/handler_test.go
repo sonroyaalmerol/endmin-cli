@@ -367,18 +367,19 @@ func TestHandlerListsEngineTools(t *testing.T) {
 	host, _ := f.start()
 	h := agyhost.NewHandler(host, &fakeExecutor{desc: desc})
 	tools := h.Tools()
-	if len(tools) != 8 {
+	if len(tools) != 9 {
 		t.Fatalf("tools = %+v", tools)
 	}
 	want := map[string]string{
-		"mwp_start":        workflow.ToolMWPStartDesc,
-		"mwp_control":      workflow.ToolMWPControlDesc,
-		"mwp_handoff":      workflow.ToolMWPHandoffDesc,
-		"agy_worker":       worker.AgyWorkerDescription(models) + "\n\n" + worker.ToolAgyWorkerSnippet + "\n\nGuidelines:\n- " + worker.ToolAgyWorkerGuidelines + "\n- " + worker.ToolAgyWorkerGuideline2,
-		"implement_worker": worker.ToolImplementWorkerDescription + "\n\n" + worker.ToolImplementWorkerSnippet,
-		"mwp_read":         engine.ToolMWPReadDesc,
-		"mwp_ls":           engine.ToolMWPLsDesc,
-		"mwp_grep":         engine.ToolMWPGrepDesc,
+		"mwp_start":            workflow.ToolMWPStartDesc,
+		"mwp_control":          workflow.ToolMWPControlDesc,
+		"mwp_handoff":          workflow.ToolMWPHandoffDesc,
+		"agy_worker":           worker.AgyWorkerDescription(models) + "\n\n" + worker.ToolAgyWorkerSnippet + "\n\nGuidelines:\n- " + worker.ToolAgyWorkerGuidelines + "\n- " + worker.ToolAgyWorkerGuideline2,
+		"implement_worker":     worker.ToolImplementWorkerDescription + "\n\n" + worker.ToolImplementWorkerSnippet,
+		"mwp_read":             engine.ToolMWPReadDesc,
+		"mwp_ls":               engine.ToolMWPLsDesc,
+		"mwp_grep":             engine.ToolMWPGrepDesc,
+		"mwp_knowledge_search": engine.ToolMWPKnowledgeSearchDesc,
 	}
 	for i, spec := range desc.Tools {
 		if tools[i].Name != spec.Name || tools[i].Description != want[spec.Name] || string(tools[i].InputSchema) != string(spec.Parameters) {

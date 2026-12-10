@@ -161,11 +161,19 @@ func (f *fixture) kickoff(id string, stage int) string {
 	if stage > 0 {
 		prior = "; previous handoff: " + f.store.ArtifactPath(id, stage-1)
 	}
-	return fmt.Sprintf("MWP %s (%s). Read this stage contract: %s. Task: %s%s. %s",
+	knowledge := ""
+	if stage >= workflow.StageDesign {
+		index := filepath.Join(f.store.RunDir(id), "knowledge", "index.md")
+		if _, err := f.store.Stat(index); err == nil {
+			knowledge = fmt.Sprintf(workflow.KickoffKnowledgeFmt, index) + " "
+		}
+	}
+	return fmt.Sprintf("MWP %s (%s). Read this stage contract: %s. Task: %s%s. %s%s",
 		workflow.Stages[stage].Label, id,
 		filepath.Join(f.stateDir, "workflows", "mwp", "stages", paths[stage]),
 		filepath.Join(f.store.RunDir(id), "task.md"),
 		prior,
+		knowledge,
 		fmt.Sprintf(workflow.KickoffStoreFmt, filepath.Join(f.stateDir, "workflows", "mwp"))+" "+workflow.KickoffTail+" "+strings.Join(modelconfig.Config{}.PresetFor("antigravity", "gemini").KickoffExtra, " "),
 	)
 }

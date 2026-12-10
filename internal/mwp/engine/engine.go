@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/availability"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/knowledge"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
@@ -22,6 +23,7 @@ type Config struct {
 	Models     modelconfig.Config
 	Events     func(kind string, data any)
 	Classifier Classifier
+	Knowledge  Indexer
 }
 
 type Classifier interface {
@@ -130,6 +132,9 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		Escalator: router.NewEscalator(),
 		Loop:      worker.NewReviewLoop(),
 	}
+	if cfg.Knowledge == nil {
+		cfg.Knowledge = knowledge.NewIndexer(deps.Store.DB())
+	}
 	return &Engine{
 		host:           host,
 		runner:         runner,
@@ -175,19 +180,25 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 	case ToolMWPControl:
 		return e.mwpControl(params)
 	case ToolMWPHandoff:
-		return e.mwpHandoff(params)
+		return e.mwpHandoff(ctx, params)
 	case ToolMWPRead:
 		return e.mwpRead(params)
 	case ToolMWPLs:
 		return e.mwpLs(params)
 	case ToolMWPGrep:
 		return e.mwpGrep(ctx, params)
+	case ToolMWPKnowledgeSearch:
+		return e.mwpKnowledgeSearch(ctx, params)
 	case worker.ToolAgyWorkerName:
 		var p worker.AgyParams
 		if err := json.Unmarshal(params, &p); err != nil {
 			return ToolResult{}, err
 		}
-		return adapt(e.agy.Execute(ctx, p, onUpdate))
+		res, err := e.agy.Execute(ctx, p, onUpdate)
+		if err == nil && !res.IsError && p.Stage == worker.StageDiscover && p.RunID != "" {
+			e.indexKnowledge(ctx, p.RunID)
+		}
+		return adapt(res, err)
 	case worker.ToolImplementWorkerName:
 		var p worker.ImplementParams
 		if err := json.Unmarshal(params, &p); err != nil {

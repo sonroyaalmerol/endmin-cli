@@ -40,7 +40,7 @@ func parseSchema(t *testing.T, raw json.RawMessage) schema {
 
 func TestDescribeTools(t *testing.T) {
 	desc := engine.New(newEnv(t).fake, nil, nil, engine.Config{}).Describe()
-	want := []string{"mwp_start", "mwp_control", "mwp_handoff", "agy_worker", "implement_worker", "mwp_read", "mwp_ls", "mwp_grep"}
+	want := []string{"mwp_start", "mwp_control", "mwp_handoff", "agy_worker", "implement_worker", "mwp_read", "mwp_ls", "mwp_grep", "mwp_knowledge_search"}
 	var names []string
 	byName := map[string]engine.ToolSpec{}
 	for _, tool := range desc.Tools {
@@ -206,7 +206,7 @@ func TestDescribeWithoutEngine(t *testing.T) {
 	}
 	var desc engine.Description
 	must(t, json.Unmarshal(raw, &desc))
-	if len(desc.Tools) != 8 || len(desc.Commands) != 8 {
+	if len(desc.Tools) != 9 || len(desc.Commands) != 8 {
 		t.Fatalf("Describe() listed %d tools and %d commands", len(desc.Tools), len(desc.Commands))
 	}
 }
@@ -238,7 +238,7 @@ func TestDescribeCommands(t *testing.T) {
 	must(t, err)
 	var round map[string]any
 	must(t, json.Unmarshal(raw, &round))
-	if len(round["tools"].([]any)) != 8 || len(round["commands"].([]any)) != 8 {
+	if len(round["tools"].([]any)) != 9 || len(round["commands"].([]any)) != 8 {
 		t.Fatalf("json = %s", raw)
 	}
 }
