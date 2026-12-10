@@ -8,10 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"sync"
 	"sync/atomic"
 )
@@ -24,29 +21,23 @@ const (
 	CodeInternalError  = -32603
 	CodeCancelled      = -32800
 
-	LatestProtocolVersion    = "2025-11-25"
-	MethodInitialize         = "initialize"
-	MethodPing               = "ping"
-	MethodToolsList          = "tools/list"
-	MethodToolsCall          = "tools/call"
-	MethodRootsList          = "roots/list"
-	NotificationProgress     = "notifications/progress"
-	NotificationCancelled    = "notifications/cancelled"
-	NotificationRootsChanged = "notifications/roots/list_changed"
+	LatestProtocolVersion = "2025-11-25"
+	MethodInitialize      = "initialize"
+	MethodPing            = "ping"
+	MethodToolsList       = "tools/list"
+	MethodToolsCall       = "tools/call"
+	MethodRootsList       = "roots/list"
+	NotificationProgress  = "notifications/progress"
+	NotificationCancelled = "notifications/cancelled"
 
 	CancelledMessage = "request cancelled"
 
-	serverIDPrefix = "srv-"
-	maxLineBytes   = 16 << 20
+	maxLineBytes = 16 << 20
 )
 
 var ProtocolVersions = []string{LatestProtocolVersion, "2025-06-18", "2025-03-26", "2024-11-05"}
 
-var (
-	ErrNoClient         = errors.New("mcp: no mcp client is attached to this context")
-	ErrRootsUnsupported = errors.New("mcp: client does not support roots")
-	ErrNilContext       = errors.New("mcp: nil context")
-)
+var ErrNilContext = errors.New("mcp: nil context")
 
 type Error struct {
 	Code    int    `json:"code"`
@@ -77,39 +68,6 @@ type ServerInfo struct {
 type Handler interface {
 	Tools() []Tool
 	Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (Result, error)
-}
-
-type RootsChangedHandler interface {
-	RootsChanged()
-}
-
-type Client struct {
-	s *server
-}
-
-type clientKey struct{}
-
-type clientCapabilities struct {
-	Roots *rootsCapability `json:"roots"`
-}
-
-type rootsCapability struct {
-	ListChanged bool `json:"listChanged"`
-}
-
-func ClientFromContext(ctx context.Context) *Client {
-	if ctx == nil {
-		return nil
-	}
-	client, _ := ctx.Value(clientKey{}).(*Client)
-	return client
-}
-
-func (c *Client) Roots(ctx context.Context) ([]string, error) {
-	if c == nil || c.s == nil {
-		return nil, ErrNoClient
-	}
-	return c.s.roots(ctx)
 }
 
 type message struct {
@@ -215,11 +173,7 @@ type server struct {
 	calls   map[string]*pendingCall
 	wg      sync.WaitGroup
 
-	mu      sync.Mutex
-	caps    clientCapabilities
-	pending map[string]chan *message
-	nextID  atomic.Int64
-	abort   context.CancelCauseFunc
+	abort context.CancelCauseFunc
 }
 
 func Serve(ctx context.Context, r io.Reader, w io.Writer, h Handler, info ServerInfo) error {
@@ -228,8 +182,8 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, h Handler, info Server
 	}
 	serveCtx, abort := context.WithCancelCause(ctx)
 	defer abort(nil)
-	s := &server{w: w, handler: h, info: info, abort: abort, calls: map[string]*pendingCall{}, pending: map[string]chan *message{}}
-	s.ctx = context.WithValue(serveCtx, clientKey{}, &Client{s: s})
+	s := &server{w: w, handler: h, info: info, abort: abort, calls: map[string]*pendingCall{}}
+	s.ctx = serveCtx
 	finished := make(chan error, 1)
 	go func() { finished <- s.read(r) }()
 	var err error
@@ -287,7 +241,6 @@ func (s *server) line(raw []byte) {
 		return
 	}
 	if msg.Method == "" && isResponse(raw, &msg) {
-		s.respond(&msg)
 		return
 	}
 	s.invoke(&msg)
@@ -306,13 +259,8 @@ func isResponse(raw []byte, msg *message) bool {
 }
 
 func (s *server) notification(msg *message) {
-	switch msg.Method {
-	case NotificationCancelled:
+	if msg.Method == NotificationCancelled {
 		s.cancel(msg.Params)
-	case NotificationRootsChanged:
-		if h, ok := s.handler.(RootsChangedHandler); ok {
-			h.RootsChanged()
-		}
 	}
 }
 
@@ -331,79 +279,6 @@ func (s *server) cancel(params json.RawMessage) {
 	}
 	call.cancelled.Store(true)
 	call.cancel()
-}
-
-func (s *server) respond(msg *message) {
-	s.mu.Lock()
-	key := idKey(msg.ID)
-	ch := s.pending[key]
-	delete(s.pending, key)
-	s.mu.Unlock()
-	if ch == nil {
-		return
-	}
-	select {
-	case ch <- msg:
-	default:
-	}
-}
-
-func (s *server) roots(ctx context.Context) ([]string, error) {
-	s.mu.Lock()
-	supported := s.caps.Roots != nil
-	s.mu.Unlock()
-	if !supported {
-		return nil, ErrRootsUnsupported
-	}
-	raw, err := s.request(ctx, MethodRootsList, nil)
-	if err != nil {
-		return nil, err
-	}
-	var result rootsListResult
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, fmt.Errorf("mcp: %s: %w", MethodRootsList, err)
-	}
-	paths := make([]string, 0, len(result.Roots))
-	for _, root := range result.Roots {
-		u, err := url.Parse(root.URI)
-		if err != nil || u.Scheme != "file" || (u.Host != "" && u.Host != "localhost") {
-			return nil, fmt.Errorf("mcp: %s: %q is not a local file URI", MethodRootsList, root.URI)
-		}
-		paths = append(paths, filepath.FromSlash(u.Path))
-	}
-	return paths, nil
-}
-
-func (s *server) request(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
-	if ctx == nil {
-		return nil, ErrNilContext
-	}
-	id := json.RawMessage(fmt.Sprintf("%q", serverIDPrefix+strconv.FormatInt(s.nextID.Add(1), 10)))
-	key := idKey(id)
-	ch := make(chan *message, 1)
-	s.mu.Lock()
-	s.pending[key] = ch
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.pending, key)
-		s.mu.Unlock()
-	}()
-	if err := s.write(message{JSONRPC: "2.0", ID: id, Method: method, Params: params}); err != nil {
-		return nil, err
-	}
-	select {
-	case msg := <-ch:
-		if msg.Error != nil {
-			return nil, msg.Error
-		}
-		if isNull(msg.Result) {
-			return nil, fmt.Errorf("mcp: %s: response carries no result", method)
-		}
-		return msg.Result, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 }
 
 func (s *server) invoke(msg *message) {
@@ -443,15 +318,6 @@ func (s *server) initialize(params json.RawMessage) (json.RawMessage, *Error) {
 			return nil, &Error{Code: CodeInvalidParams, Message: "invalid params: " + err.Error()}
 		}
 	}
-	var caps clientCapabilities
-	if len(bytes.TrimSpace(p.Capabilities)) > 0 {
-		if err := json.Unmarshal(p.Capabilities, &caps); err != nil {
-			caps = clientCapabilities{}
-		}
-	}
-	s.mu.Lock()
-	s.caps = caps
-	s.mu.Unlock()
 	version := LatestProtocolVersion
 	if slices.Contains(ProtocolVersions, p.ProtocolVersion) {
 		version = p.ProtocolVersion

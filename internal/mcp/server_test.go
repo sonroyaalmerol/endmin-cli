@@ -235,6 +235,23 @@ func TestPingAndNotifications(t *testing.T) {
 	}
 }
 
+func TestStrayResponseIsDropped(t *testing.T) {
+	for name, stray := range map[string]string{
+		"result": `{"jsonrpc":"2.0","id":1,"result":{}}`,
+		"error":  `{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"boom"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			list := serve(t, &fakeHandler{}, stray, line("p", "ping", nil))
+			if len(list) != 1 {
+				t.Fatalf("replies = %+v, want only the ping reply", list)
+			}
+			if string(list[0].ID) != `"p"` || list[0].Error != nil || string(list[0].Result) != "{}" {
+				t.Fatalf("ping reply = %+v", list[0])
+			}
+		})
+	}
+}
+
 func TestToolsList(t *testing.T) {
 	h := &fakeHandler{tools: []mcp.Tool{
 		{Name: "alpha", Description: "First <tool>", InputSchema: json.RawMessage(`{"type":"object","properties":{"a":{"type":"string"}}}`)},
@@ -864,255 +881,4 @@ func jsonEqual(t *testing.T, got, want json.RawMessage) bool {
 		t.Fatalf("want %s: %v", want, err)
 	}
 	return reflect.DeepEqual(g, w)
-}
-
-type rootsHandler struct {
-	fakeHandler
-	changed atomic.Int32
-}
-
-func (h *rootsHandler) RootsChanged() {
-	h.changed.Add(1)
-}
-
-func rootsCall(ctx context.Context) (mcp.Result, error) {
-	paths, err := mcp.ClientFromContext(ctx).Roots(ctx)
-	if err != nil {
-		return mcp.Result{Text: err.Error(), IsError: true}, nil
-	}
-	return mcp.Result{Text: strings.Join(paths, "\n")}, nil
-}
-
-func (p *pipeSession) initialize(version string, capabilities any) {
-	p.t.Helper()
-	p.send(initializeLine(version, capabilities))
-	if r := p.next(); string(r.ID) != "0" || r.Error != nil {
-		p.t.Fatalf("initialize reply = %+v", r)
-	}
-}
-
-func newRootsHandler() *rootsHandler {
-	h := &rootsHandler{}
-	h.ctxFunc = func(ctx context.Context, _ call, _ func(string)) (mcp.Result, error) {
-		return rootsCall(ctx)
-	}
-	return h
-}
-
-func initializeLine(version string, capabilities any) string {
-	return line(0, "initialize", map[string]any{"protocolVersion": version, "capabilities": capabilities, "clientInfo": map[string]string{"name": "agy", "version": "0"}})
-}
-
-func textOf(t *testing.T, r reply) string {
-	t.Helper()
-	var got struct {
-		Content []struct {
-			Text string `json:"text"`
-		} `json:"content"`
-		IsError bool `json:"isError"`
-	}
-	decode(t, r.Result, &got)
-	if len(got.Content) != 1 || r.Error != nil {
-		t.Fatalf("reply = %+v", r)
-	}
-	return got.Content[0].Text
-}
-
-func TestClientRootsRoundTrip(t *testing.T) {
-	h := newRootsHandler()
-	p := startPipes(t, h)
-	p.send(initializeLine("2025-11-25", map[string]any{"roots": map[string]any{"listChanged": true}, "sampling": map[string]any{}}))
-	if r := p.next(); string(r.ID) != "0" || !strings.Contains(string(r.Result), `"protocolVersion":"2025-11-25"`) {
-		t.Fatalf("initialize reply = %+v, want the 2025-11-25 echo", r)
-	}
-	p.send(line(nil, "notifications/initialized", map[string]any{}), line(1, "tools/call", map[string]any{"name": "where"}))
-	req := p.next()
-	if req.Method != "roots/list" || req.Result != nil || req.Error != nil || req.Params != nil || string(req.ID) != `"srv-1"` {
-		t.Fatalf("roots request = %+v, want roots/list with a server-owned string id", req)
-	}
-	p.send(`{"jsonrpc":"2.0","id":"srv-1","result":{"roots":[{"uri":"file:///tmp/agyprobe","name":"probe"},{"uri":"file://localhost/srv/app%20dir"}]}}`)
-	r := p.next()
-	if string(r.ID) != "1" || r.Error != nil {
-		t.Fatalf("call reply = %+v", r)
-	}
-	if text := textOf(t, r); text != "/tmp/agyprobe\n/srv/app dir" {
-		t.Fatalf("roots = %q", text)
-	}
-	if h.changed.Load() != 0 {
-		t.Fatalf("RootsChanged must only fire on the roots/list_changed notification")
-	}
-	p.send(line(2, "tools/call", map[string]any{"name": "again"}))
-	if req = p.next(); req.Method != "roots/list" || string(req.ID) != `"srv-2"` {
-		t.Fatalf("second roots request = %+v", req)
-	}
-	p.send(line(nil, "notifications/roots/list_changed", map[string]any{}))
-	p.send(`{"jsonrpc":"2.0","id":"srv-2","result":{"roots":[]}}`)
-	r = p.next()
-	if string(r.ID) != "2" || textOf(t, r) != "" || h.changed.Load() != 1 {
-		t.Fatalf("empty roots reply = %+v changed = %d", r, h.changed.Load())
-	}
-	p.send(line(3, "ping", nil))
-	if r = p.next(); string(r.ID) != "3" || string(r.Result) != "{}" {
-		t.Fatalf("ping = %+v", r)
-	}
-	if err := p.finish(); err != nil {
-		t.Fatalf("Serve err = %v", err)
-	}
-	if calls := h.Calls(); len(calls) != 2 {
-		t.Fatalf("calls = %+v", calls)
-	}
-	if mcp.ClientFromContext(context.Background()) != nil {
-		t.Fatal("a bare context must carry no client")
-	}
-	if _, err := (&mcp.Client{}).Roots(context.Background()); !errors.Is(err, mcp.ErrNoClient) {
-		t.Fatalf("zero client err = %v", err)
-	}
-}
-
-func TestClientRootsNeedCapability(t *testing.T) {
-	cases := map[string]any{
-		"absent":       nil,
-		"empty":        map[string]any{},
-		"malformed":    map[string]any{"roots": true},
-		"null":         map[string]any{"roots": nil},
-		"samplingOnly": map[string]any{"sampling": map[string]any{}},
-	}
-	for name, caps := range cases {
-		h := newRootsHandler()
-		p := startPipes(t, h)
-		p.initialize("2025-06-18", caps)
-		p.send(line(1, "tools/call", map[string]any{"name": "where"}))
-		r := p.next()
-		if string(r.ID) != "1" || r.Method != "" || r.Error != nil {
-			t.Fatalf("%s: reply = %+v, want the call result without a roots round trip", name, r)
-		}
-		var got struct {
-			IsError bool `json:"isError"`
-		}
-		decode(t, r.Result, &got)
-		if text := textOf(t, r); !got.IsError || text != mcp.ErrRootsUnsupported.Error() {
-			t.Fatalf("%s: text = %q (%v)", name, text, got.IsError)
-		}
-		if err := p.finish(); err != nil {
-			t.Fatalf("%s: Serve err = %v", name, err)
-		}
-	}
-	h := newRootsHandler()
-	list := serve(t, h, line(1, "tools/call", map[string]any{"name": "early"}))
-	if len(list) != 1 || textOf(t, list[0]) != mcp.ErrRootsUnsupported.Error() {
-		t.Fatalf("roots before initialize = %+v", list)
-	}
-}
-
-func TestClientRootsResponseErrors(t *testing.T) {
-	h := newRootsHandler()
-	p := startPipes(t, h)
-	p.initialize("2025-11-25", map[string]any{"roots": map[string]any{}})
-	p.send(line(1, "tools/call", map[string]any{"name": "where"}))
-	p.next()
-	p.send(`{"jsonrpc":"2.0","id":"srv-1","error":{"code":-32601,"message":"roots disabled by policy"}}`)
-	r := p.next()
-	if string(r.ID) != "1" || r.Error != nil {
-		t.Fatalf("error reply = %+v", r)
-	}
-	if text := textOf(t, r); text != "roots disabled by policy" {
-		t.Fatalf("text = %q, want the client's error message", text)
-	}
-	p.send(line(2, "tools/call", map[string]any{"name": "where"}))
-	p.next()
-	p.send(`{"jsonrpc":"2.0","id":"srv-2","result":{"roots":[{"uri":"https://example.com/repo"}]}}`)
-	r = p.next()
-	if string(r.ID) != "2" || !strings.Contains(textOf(t, r), `"https://example.com/repo" is not a local file URI`) {
-		t.Fatalf("remote root reply = %+v", r)
-	}
-	p.send(line(3, "tools/call", map[string]any{"name": "where"}))
-	p.next()
-	p.send(`{"jsonrpc":"2.0","id":"srv-3","result":null}`)
-	r = p.next()
-	if string(r.ID) != "3" || !strings.Contains(textOf(t, r), "response carries no result") {
-		t.Fatalf("null result reply = %+v", r)
-	}
-	p.send(line(4, "tools/call", map[string]any{"name": "where"}))
-	p.next()
-	p.send(`{"jsonrpc":"2.0","id":"srv-4","result":"not-an-object"}`)
-	r = p.next()
-	if string(r.ID) != "4" || !strings.Contains(textOf(t, r), "roots/list") {
-		t.Fatalf("malformed result reply = %+v", r)
-	}
-	if err := p.finish(); err != nil {
-		t.Fatalf("Serve err = %v", err)
-	}
-}
-
-func TestUnsolicitedResponsesAreIgnored(t *testing.T) {
-	h := newRootsHandler()
-	list := serve(t, h,
-		`{"jsonrpc":"2.0","id":1,"result":{}}`,
-		`{"jsonrpc":"2.0","id":"srv-1","error":{"code":-1,"message":"late"}}`,
-		`{"jsonrpc":"2.0","id":null,"result":{}}`,
-		line(2, "ping", nil),
-	)
-	if len(list) != 1 || string(list[0].ID) != "2" {
-		t.Fatalf("replies = %+v, want only the ping reply", list)
-	}
-}
-
-func TestRootsRequestCancellation(t *testing.T) {
-	h := &rootsHandler{}
-	started := make(chan struct{}, 1)
-	h.ctxFunc = func(ctx context.Context, _ call, _ func(string)) (mcp.Result, error) {
-		rctx, cancel := context.WithCancel(ctx)
-		go func() {
-			started <- struct{}{}
-			cancel()
-		}()
-		_, err := mcp.ClientFromContext(ctx).Roots(rctx)
-		if !errors.Is(err, context.Canceled) {
-			return mcp.Result{Text: "want cancel, got " + err.Error()}, nil
-		}
-		return rootsCall(ctx)
-	}
-	p := startPipes(t, h)
-	p.initialize("2025-11-25", map[string]any{"roots": map[string]any{}})
-	p.send(line(1, "tools/call", map[string]any{"name": "patient"}))
-	if req := p.next(); req.Method != "roots/list" || string(req.ID) != `"srv-1"` {
-		t.Fatalf("first request = %+v", req)
-	}
-	<-started
-	if req := p.next(); req.Method != "roots/list" || string(req.ID) != `"srv-2"` {
-		t.Fatalf("second request = %+v", req)
-	}
-	p.send(`{"jsonrpc":"2.0","id":"srv-1","result":{"roots":[{"uri":"file:///stale"}]}}`)
-	p.send(`{"jsonrpc":"2.0","id":"srv-2","result":{"roots":[{"uri":"file:///fresh"}]}}`)
-	r := p.next()
-	if string(r.ID) != "1" || textOf(t, r) != "/fresh" {
-		t.Fatalf("reply = %+v, want the second request's answer", r)
-	}
-	if err := p.finish(); err != nil {
-		t.Fatalf("Serve err = %v", err)
-	}
-
-	blocked := &rootsHandler{}
-	blocked.ctxFunc = func(ctx context.Context, _ call, _ func(string)) (mcp.Result, error) {
-		_, err := mcp.ClientFromContext(ctx).Roots(ctx)
-		return mcp.Result{}, err
-	}
-	p = startPipes(t, blocked)
-	p.initialize("2025-11-25", map[string]any{"roots": map[string]any{}})
-	p.send(line(1, "tools/call", map[string]any{"name": "waiting"}))
-	p.next()
-	p.send(line(nil, "notifications/cancelled", map[string]any{"requestId": 1}))
-	expectError(t, p.next(), mcp.CodeCancelled, mcp.CancelledMessage)
-	p.send(line(2, "ping", nil))
-	if r := p.next(); string(r.ID) != "2" {
-		t.Fatalf("ping after cancel = %+v", r)
-	}
-	p.send(`{"jsonrpc":"2.0","id":"srv-1","result":{"roots":[{"uri":"file:///late"}]}}`)
-	p.send(line(3, "ping", nil))
-	if r := p.next(); string(r.ID) != "3" {
-		t.Fatalf("the late roots answer must be dropped: %+v", r)
-	}
-	if err := p.finish(); err != nil {
-		t.Fatalf("Serve err = %v", err)
-	}
 }

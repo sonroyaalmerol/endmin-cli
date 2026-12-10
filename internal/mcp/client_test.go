@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -29,7 +30,7 @@ func (h *clientHandler) Call(ctx context.Context, name string, args json.RawMess
 	return h.call(ctx, name, args)
 }
 
-func newConn(t *testing.T, h mcp.Handler, roots []string) *mcp.Conn {
+func newConn(t *testing.T, h mcp.Handler) *mcp.Conn {
 	t.Helper()
 	clientToServerR, clientToServerW := io.Pipe()
 	serverToClientR, serverToClientW := io.Pipe()
@@ -43,20 +44,20 @@ func newConn(t *testing.T, h mcp.Handler, roots []string) *mcp.Conn {
 		if err := serverToClientW.Close(); err != nil {
 			t.Errorf("close server write: %v", err)
 		}
+		timer := time.NewTimer(5 * time.Second)
+		defer timer.Stop()
 		select {
 		case err := <-serveDone:
 			if err != nil && !errors.Is(err, context.Canceled) {
 				t.Errorf("serve: %v", err)
 			}
-		case <-time.After(5 * time.Second):
+		case <-timer.C:
 		}
 	})
 	go func() {
 		serveDone <- mcp.Serve(ctx, clientToServerR, serverToClientW, h, mcp.ServerInfo{Name: "fake", Version: "1"})
 	}()
-	conn := mcp.NewConn(t.Context(), serverToClientR, clientToServerW, mcp.ServerInfo{Name: "fake", Version: "1"})
-	conn.SetRoots(roots)
-	return conn
+	return mcp.NewConn(t.Context(), serverToClientR, clientToServerW, mcp.ServerInfo{Name: "fake", Version: "1"})
 }
 
 func TestConnInitializeListAndCall(t *testing.T) {
@@ -66,7 +67,7 @@ func TestConnInitializeListAndCall(t *testing.T) {
 			return mcp.Result{Text: name + " " + string(args)}, nil
 		},
 	}
-	conn := newConn(t, handler, nil)
+	conn := newConn(t, handler)
 	t.Cleanup(func() {
 		if err := conn.Close(); err != nil {
 			t.Errorf("close: %v", err)
@@ -97,7 +98,7 @@ func TestConnCallErrorResult(t *testing.T) {
 			return mcp.Result{Text: "the tool failed", IsError: true}, nil
 		},
 	}
-	conn := newConn(t, handler, nil)
+	conn := newConn(t, handler)
 	t.Cleanup(func() {
 		if err := conn.Close(); err != nil {
 			t.Errorf("close: %v", err)
@@ -124,7 +125,7 @@ func TestConnCallCancelSendsNotification(t *testing.T) {
 			return mcp.Result{}, ctx.Err()
 		},
 	}
-	conn := newConn(t, handler, nil)
+	conn := newConn(t, handler)
 	t.Cleanup(func() {
 		if err := conn.Close(); err != nil {
 			t.Errorf("close: %v", err)
@@ -138,55 +139,48 @@ func TestConnCallCancelSendsNotification(t *testing.T) {
 	if _, err := conn.CallTool(ctx, "slow", json.RawMessage(`{}`)); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want the context error", err)
 	}
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
 	select {
 	case <-cancelled:
-	case <-time.After(2 * time.Second):
+	case <-timer.C:
 		t.Fatal("the server call was not cancelled")
 	}
 }
 
 func TestConnAnswersRootsList(t *testing.T) {
 	roots := []string{t.TempDir(), t.TempDir()}
-	handler := &clientHandler{
-		call: func(ctx context.Context, _ string, _ json.RawMessage) (mcp.Result, error) {
-			client := mcp.ClientFromContext(ctx)
-			if client == nil {
-				return mcp.Result{}, errors.New("no client")
-			}
-			paths, err := client.Roots(ctx)
-			if err != nil {
-				return mcp.Result{}, err
-			}
-			data, err := json.Marshal(paths)
-			if err != nil {
-				return mcp.Result{}, err
-			}
-			return mcp.Result{Text: string(data)}, nil
-		},
-	}
-	conn := newConn(t, handler, roots)
+	clientToServerR, clientToServerW := io.Pipe()
+	serverToClientR, serverToClientW := io.Pipe()
+	conn := mcp.NewConn(t.Context(), serverToClientR, clientToServerW, mcp.ServerInfo{Name: "fake", Version: "1"})
+	conn.SetRoots(roots)
 	t.Cleanup(func() {
 		if err := conn.Close(); err != nil {
 			t.Errorf("close: %v", err)
 		}
 	})
-	if err := conn.Initialize(t.Context()); err != nil {
+	go func() {
+		if err := json.NewEncoder(serverToClientW).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "roots/list"}); err != nil {
+			t.Errorf("write request: %v", err)
+		}
+	}()
+	var reply struct {
+		Result struct {
+			Roots []struct {
+				URI  string `json:"uri"`
+				Name string `json:"name"`
+			} `json:"roots"`
+		} `json:"result"`
+	}
+	if err := json.NewDecoder(clientToServerR).Decode(&reply); err != nil {
 		t.Fatal(err)
 	}
-	result, err := conn.CallTool(t.Context(), "roots", json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatal(err)
+	if len(reply.Result.Roots) != len(roots) {
+		t.Fatalf("roots = %+v, want %v", reply.Result.Roots, roots)
 	}
-	var got []string
-	if err := json.Unmarshal([]byte(result.Text), &got); err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != len(roots) {
-		t.Fatalf("roots = %v, want %v", got, roots)
-	}
-	for i := range roots {
-		if got[i] != roots[i] {
-			t.Fatalf("roots = %v, want %v", got, roots)
+	for i, root := range reply.Result.Roots {
+		if root.URI != "file://"+filepath.ToSlash(roots[i]) || root.Name != filepath.Base(roots[i]) {
+			t.Fatalf("root = %+v, want %q", root, roots[i])
 		}
 	}
 }
@@ -200,7 +194,7 @@ func TestConnCloseFailsPendingCalls(t *testing.T) {
 			return mcp.Result{}, ctx.Err()
 		},
 	}
-	conn := newConn(t, handler, nil)
+	conn := newConn(t, handler)
 	if err := conn.Initialize(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -209,20 +203,24 @@ func TestConnCloseFailsPendingCalls(t *testing.T) {
 		_, err := conn.CallTool(t.Context(), "slow", json.RawMessage(`{}`))
 		done <- err
 	}()
+	startTimer := time.NewTimer(2 * time.Second)
+	defer startTimer.Stop()
 	select {
 	case <-blocked:
-	case <-time.After(2 * time.Second):
+	case <-startTimer.C:
 		t.Fatal("the call never started")
 	}
 	if err := conn.Close(); err != nil {
 		t.Errorf("close: %v", err)
 	}
+	doneTimer := time.NewTimer(2 * time.Second)
+	defer doneTimer.Stop()
 	select {
 	case err := <-done:
 		if err == nil {
 			t.Fatal("the pending call must fail")
 		}
-	case <-time.After(2 * time.Second):
+	case <-doneTimer.C:
 		t.Fatal("the pending call was not released")
 	}
 }
