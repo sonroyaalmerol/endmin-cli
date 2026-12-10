@@ -40,9 +40,16 @@ type unit struct {
 	imports    map[string]string
 	file       *ast.File
 	decls      []Decl
+	qualified  []qualifiedName
 	sites      []callSite
 	size       int64
 	modTime    int64
+}
+
+type qualifiedName struct {
+	qual string
+	name string
+	pkg  bool
 }
 
 type callSite struct {
@@ -187,6 +194,7 @@ func parseUnit(fset *token.FileSet, rel, abs, importPath string) (*unit, error) 
 		u.pkg = importPath + "_test"
 	}
 	u.decls = declsFor(fset, u)
+	u.qualified = qualifiedNamesFor(u)
 	u.sites = sitesFor(u)
 	return u, nil
 }
@@ -227,6 +235,10 @@ func importBase(path string) string {
 
 func declsFor(fset *token.FileSet, u *unit) []Decl {
 	isTest := strings.HasSuffix(u.rel, "_test.go")
+	pkgName := ""
+	if u.file.Name != nil {
+		pkgName = u.file.Name.Name
+	}
 	var out []Decl
 	for _, node := range u.file.Decls {
 		switch decl := node.(type) {
@@ -247,6 +259,7 @@ func declsFor(fset *token.FileSet, u *unit) []Decl {
 			out = append(out, Decl{
 				ID:      id,
 				Pkg:     u.pkg,
+				PkgName: pkgName,
 				Name:    decl.Name.Name,
 				Recv:    recv,
 				Kind:    kind,
@@ -267,6 +280,7 @@ func declsFor(fset *token.FileSet, u *unit) []Decl {
 				out = append(out, Decl{
 					ID:      u.pkg + "." + typed.Name.Name,
 					Pkg:     u.pkg,
+					PkgName: pkgName,
 					Name:    typed.Name.Name,
 					Kind:    KindType,
 					File:    u.rel,
@@ -277,6 +291,100 @@ func declsFor(fset *token.FileSet, u *unit) []Decl {
 		}
 	}
 	return out
+}
+
+func qualifiedNamesFor(u *unit) []qualifiedName {
+	pkgName := ""
+	if u.file.Name != nil {
+		pkgName = u.file.Name.Name
+	}
+	var out []qualifiedName
+	add := func(qual, name string, pkg bool) {
+		if qual == "" || name == "" {
+			return
+		}
+		out = append(out, qualifiedName{qual: qual, name: name, pkg: pkg})
+	}
+	for _, node := range u.file.Decls {
+		decl, ok := node.(*ast.GenDecl)
+		if !ok {
+			continue
+		}
+		switch decl.Tok {
+		case token.CONST, token.VAR:
+			for _, spec := range decl.Specs {
+				value, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for _, name := range value.Names {
+					if name != nil {
+						add(pkgName, name.Name, true)
+					}
+				}
+			}
+		case token.TYPE:
+			for _, spec := range decl.Specs {
+				typed, ok := spec.(*ast.TypeSpec)
+				if !ok || typed.Name == nil {
+					continue
+				}
+				addTypeMembers(typed, typed.Name.Name, add)
+			}
+		}
+	}
+	return out
+}
+
+func addTypeMembers(typed *ast.TypeSpec, typeName string, add func(string, string, bool)) {
+	switch node := typed.Type.(type) {
+	case *ast.StructType:
+		if node.Fields == nil {
+			return
+		}
+		for _, field := range node.Fields.List {
+			if len(field.Names) == 0 {
+				add(typeName, embeddedName(field.Type), false)
+				continue
+			}
+			for _, name := range field.Names {
+				if name != nil {
+					add(typeName, name.Name, false)
+				}
+			}
+		}
+	case *ast.InterfaceType:
+		if node.Methods == nil {
+			return
+		}
+		for _, method := range node.Methods.List {
+			for _, name := range method.Names {
+				if name != nil {
+					add(typeName, name.Name, false)
+				}
+			}
+		}
+	}
+}
+
+func embeddedName(expr ast.Expr) string {
+	switch node := expr.(type) {
+	case *ast.Ident:
+		return node.Name
+	case *ast.StarExpr:
+		return embeddedName(node.X)
+	case *ast.ParenExpr:
+		return embeddedName(node.X)
+	case *ast.IndexExpr:
+		return embeddedName(node.X)
+	case *ast.IndexListExpr:
+		return embeddedName(node.X)
+	case *ast.SelectorExpr:
+		if node.Sel != nil {
+			return node.Sel.Name
+		}
+	}
+	return ""
 }
 
 func sitesFor(u *unit) []callSite {
@@ -445,6 +553,7 @@ func (s *state) buildGraph() (*Graph, error) {
 	for _, rel := range rels {
 		u := s.units[rel]
 		g.Decls = append(g.Decls, u.decls...)
+		g.qualified = append(g.qualified, u.qualified...)
 		g.Imports[rel] = u.imports
 	}
 	genericNames := make([]string, 0, len(s.generic))

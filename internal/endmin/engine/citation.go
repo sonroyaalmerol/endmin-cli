@@ -3,7 +3,6 @@ package engine
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -57,8 +56,11 @@ func (e *Engine) verifyCitations(ctx context.Context, marker ports.Marker, markd
 		graph, err := codegraph.Build(ctx, cwd, e.codeGraphOptions())
 		if err == nil {
 			for _, symbol := range symbols {
-				_, err := graph.Definition(symbol)
-				if errors.Is(err, codegraph.ErrNoMatch) {
+				qual, name, ok := strings.Cut(symbol, ".")
+				if !ok || !graph.HasQualifier(qual) {
+					continue
+				}
+				if !graph.HasQualified(qual, name) {
 					add(symbol)
 				}
 			}

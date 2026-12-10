@@ -8,7 +8,7 @@ type I interface {
 	Apply() int
 }
 
-type Alpha struct{}
+type Alpha struct{ Count int }
 
 func (Alpha) Apply() int { return 1 }
 
@@ -29,3 +29,7 @@ func UsePaths() int {
 	total += Beta{}.Apply()
 	return total
 }
+
+const Limit = 3
+
+var ErrX = 1

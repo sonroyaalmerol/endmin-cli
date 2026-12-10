@@ -3,6 +3,7 @@ package engine_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -271,9 +272,10 @@ func TestEvidenceGateOffAcceptsWithoutRecord(t *testing.T) {
 
 func TestCitationCheckReportsUnverified(t *testing.T) {
 	e := newEnv(t)
+	must(t, os.WriteFile(filepath.Join(e.project, "retry_helper.go"), []byte("package retry\n\nfunc Later() {}\n"), 0o600))
 	id := e.startResearch(startPrompt)
 	e.receipt(id, "discover", e.store.ArtifactPath(id, workflow.StageResearch))
-	body := "See retry.go:999, missing.go:1 and Retry.Missing."
+	body := "See retry.go:999, missing.go:1 and retry.Missing. Also t.Fatal, t.Run, t.Parallel, testing.T and fmt.Sprintf."
 	res := e.handoff(body, "advance")
 	if res.IsError {
 		t.Fatalf("a citation problem must not reject the handoff: %+v", res)
@@ -287,10 +289,46 @@ func TestCitationCheckReportsUnverified(t *testing.T) {
 		t.Fatalf("missing evidence_report: %v", e.eventKinds())
 	}
 	joined := strings.Join(reports[0].Unverified, " ")
-	for _, want := range []string{"retry.go:999", "missing.go:1", "Retry.Missing"} {
+	for _, want := range []string{"retry.go:999", "missing.go:1", "retry.Missing"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("unverified = %v, want %q", reports[0].Unverified, want)
 		}
+	}
+	for _, skip := range []string{"t.Fatal", "t.Run", "t.Parallel", "testing.T", "fmt.Sprintf"} {
+		if slices.Contains(reports[0].Unverified, skip) {
+			t.Fatalf("unverified = %v, want no %q", reports[0].Unverified, skip)
+		}
+	}
+}
+
+func TestCitationCheckAcceptsRepoQualifiedSymbols(t *testing.T) {
+	e := newEnv(t)
+	must(t, os.WriteFile(filepath.Join(e.project, "smoke.go"), []byte("package smoke\n\nfunc Ping() int { return 1 }\n"), 0o600))
+	must(t, os.MkdirAll(filepath.Join(e.project, "smoke"), 0o700))
+	must(t, os.WriteFile(filepath.Join(e.project, "smoke", "sub_test.go"), []byte("package smoke_test\n\nimport \"testing\"\n\nfunc TestSub(t *testing.T) {\n\tt.Log(Ping)\n}\n"), 0o600))
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, workflow.StageResearch))
+	res := e.handoff("See retry.go:1 and smoke.Ping, smoke.TestSub and t.Fatal.", "advance")
+	if res.IsError {
+		t.Fatalf("handoff = %+v", res)
+	}
+	if reports := evidenceReports(e, "research"); len(reports) != 0 {
+		t.Fatalf("verified citations must be silent: %+v", reports)
+	}
+}
+
+func TestCitationCheckAcceptsValuesAndMembers(t *testing.T) {
+	e := newEnv(t)
+	source := "package retry\n\nconst Limit = 3\n\nvar ErrX = 1\n\ntype Config struct {\n\tMax int\n}\n"
+	must(t, os.WriteFile(filepath.Join(e.project, "retry.go"), []byte(source), 0o600))
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, workflow.StageResearch))
+	res := e.handoff("See retry.go:1, retry.ErrX, retry.Limit, Config.Max and t.Fatal.", "advance")
+	if res.IsError {
+		t.Fatalf("handoff = %+v", res)
+	}
+	if reports := evidenceReports(e, "research"); len(reports) != 0 {
+		t.Fatalf("verified values and members must be silent: %+v", reports)
 	}
 }
 

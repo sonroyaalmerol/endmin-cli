@@ -26,6 +26,7 @@ var (
 type Decl struct {
 	ID      string
 	Pkg     string
+	PkgName string
 	Name    string
 	Recv    string
 	Kind    string
@@ -48,18 +49,49 @@ type Graph struct {
 	Imports map[string]map[string]string
 	Precise bool
 
-	byID    map[string]int
-	byName  map[string][]int
-	byFile  map[string][]int
-	out     map[string][]int
-	in      map[string][]int
-	edgeSet map[Edge]bool
+	byID       map[string]int
+	byName     map[string][]int
+	byFile     map[string][]int
+	qualifiers map[string]bool
+	byQual     map[string]map[string]bool
+	qualified  []qualifiedName
+	out        map[string][]int
+	in         map[string][]int
+	edgeSet    map[Edge]bool
 }
 
 func (g *Graph) indexDecls() {
 	g.byID = make(map[string]int, len(g.Decls))
 	g.byName = make(map[string][]int, len(g.Decls))
 	g.byFile = make(map[string][]int, len(g.Decls))
+	g.qualifiers = make(map[string]bool, len(g.Decls))
+	g.byQual = make(map[string]map[string]bool, len(g.Decls))
+	addQualified := func(qual, name string, pkg bool) {
+		if qual == "" || name == "" {
+			return
+		}
+		g.qualifiers[qual] = true
+		names := g.byQual[qual]
+		if names == nil {
+			names = map[string]bool{}
+			g.byQual[qual] = names
+		}
+		names[name] = true
+		if !pkg {
+			return
+		}
+		base := strings.TrimSuffix(qual, "_test")
+		if base == qual {
+			return
+		}
+		g.qualifiers[base] = true
+		baseNames := g.byQual[base]
+		if baseNames == nil {
+			baseNames = map[string]bool{}
+			g.byQual[base] = baseNames
+		}
+		baseNames[name] = true
+	}
 	for i, decl := range g.Decls {
 		if _, ok := g.byID[decl.ID]; !ok {
 			g.byID[decl.ID] = i
@@ -67,7 +99,27 @@ func (g *Graph) indexDecls() {
 		name := strings.ToLower(decl.Name)
 		g.byName[name] = append(g.byName[name], i)
 		g.byFile[decl.File] = append(g.byFile[decl.File], i)
+		if decl.PkgName != "" {
+			addQualified(decl.PkgName, decl.Name, true)
+		}
+		if decl.Recv != "" {
+			addQualified(decl.Recv, decl.Name, false)
+		}
+		if decl.Kind == KindType {
+			g.qualifiers[decl.Name] = true
+		}
 	}
+	for _, entry := range g.qualified {
+		addQualified(entry.qual, entry.name, entry.pkg)
+	}
+}
+
+func (g *Graph) HasQualifier(qual string) bool {
+	return g.qualifiers[strings.TrimSpace(qual)]
+}
+
+func (g *Graph) HasQualified(qual, name string) bool {
+	return g.byQual[strings.TrimSpace(qual)][strings.TrimSpace(name)]
 }
 
 func (g *Graph) indexEdges() {

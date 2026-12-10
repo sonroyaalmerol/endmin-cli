@@ -109,10 +109,76 @@ func TestGraphDeclsAndEdges(t *testing.T) {
 	}
 }
 
+func TestQualifiedLookup(t *testing.T) {
+	t.Parallel()
+	graph := buildFixture(t)
+
+	if !graph.HasQualifier("a") || !graph.HasQualifier("b") {
+		t.Fatalf("repo packages are missing as qualifiers")
+	}
+	if graph.HasQualifier("testing") {
+		t.Fatal("testing is not a repo package")
+	}
+	if graph.HasQualifier("missing") {
+		t.Fatal("unknown qualifier matched")
+	}
+	if !graph.HasQualified("a", "Run") || !graph.HasQualified("b", "Scale") {
+		t.Fatal("package-qualified decls did not match")
+	}
+	if graph.HasQualified("a", "Missing") {
+		t.Fatal("unknown name matched a package")
+	}
+	if !graph.HasQualified("a", "TestRun") {
+		t.Fatal("test decl in the package did not match")
+	}
+	if !graph.HasQualified("a", "TestExternal") {
+		t.Fatal("external test package decl did not match")
+	}
+	if !graph.HasQualifier("Alpha") || !graph.HasQualified("Alpha", "Apply") {
+		t.Fatal("type method did not match")
+	}
+	if graph.HasQualified("Alpha", "Missing") {
+		t.Fatal("unknown method matched a type")
+	}
+}
+
+func TestQualifiedValuesAndMembers(t *testing.T) {
+	t.Parallel()
+	graph := buildFixture(t)
+
+	if !graph.HasQualified("a", "Limit") {
+		t.Fatal("package-level const did not match")
+	}
+	if !graph.HasQualified("a", "ErrX") {
+		t.Fatal("package-level var did not match")
+	}
+	if !graph.HasQualified("Alpha", "Count") {
+		t.Fatal("struct field did not match")
+	}
+	if !graph.HasQualified("I", "Apply") {
+		t.Fatal("interface method did not match")
+	}
+	if graph.HasQualified("a", "Count") {
+		t.Fatal("struct field matched a package")
+	}
+	if graph.HasQualified("Alpha", "Limit") {
+		t.Fatal("const matched a type")
+	}
+	if got := len(graph.Symbols("Limit", 10)); got != 0 {
+		t.Fatalf("const symbols = %d, want none", got)
+	}
+	if got := len(graph.Symbols("Count", 10)); got != 0 {
+		t.Fatalf("field symbols = %d, want none", got)
+	}
+}
+
 func TestSymbolsAndFormat(t *testing.T) {
 	t.Parallel()
 	graph := buildFixture(t)
 
+	if got := len(graph.Decls); got != 13 {
+		t.Fatalf("decls = %d, want 13", got)
+	}
 	decls := graph.Symbols("apply", 10)
 	if len(decls) != 2 {
 		t.Fatalf("apply symbols = %v", FormatDecls(decls))
