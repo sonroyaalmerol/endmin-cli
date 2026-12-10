@@ -1,6 +1,8 @@
 class Greeter:
     def greet(self, name):
-        cleaned = name.strip()
+        def inner(value):
+            return value.strip()
+        cleaned = inner(name)
         return format_name(cleaned)
 
 

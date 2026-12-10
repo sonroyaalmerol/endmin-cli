@@ -594,12 +594,93 @@ func (s *state) buildGraph() (*Graph, error) {
 			}
 		}
 	}
+	resolveGenericRefs(g, s.generic)
 	g.sort()
 	g.indexEdges()
 	return g, nil
 }
 
 const maxHeuristicTargets = 8
+
+func resolveGenericRefs(g *Graph, generic map[string]genericFile) {
+	rels := make([]string, 0, len(generic))
+	for rel := range generic {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	for _, rel := range rels {
+		file := generic[rel]
+		family := familyOf(file.lang)
+		if len(file.refs) == 0 || family == "" {
+			continue
+		}
+		for _, ref := range file.refs {
+			from, fromLine := enclosingDecl(g, rel, ref.line)
+			if from == "" {
+				continue
+			}
+			for _, target := range genericTargets(g, generic, rel, family, ref) {
+				if target.ID == from && ref.line == fromLine {
+					continue
+				}
+				g.addEdge(Edge{From: from, To: target.ID, Label: LabelHeuristic})
+			}
+		}
+	}
+}
+
+func enclosingDecl(g *Graph, file string, line int) (string, int) {
+	best := ""
+	bestLine := 0
+	bestSpan := 0
+	for _, idx := range g.byFile[file] {
+		decl := g.Decls[idx]
+		if decl.Line > line || decl.EndLine < line {
+			continue
+		}
+		span := decl.EndLine - decl.Line
+		if best != "" && span >= bestSpan {
+			continue
+		}
+		best = decl.ID
+		bestLine = decl.Line
+		bestSpan = span
+	}
+	return best, bestLine
+}
+
+func genericTargets(g *Graph, generic map[string]genericFile, file, family string, ref tsRef) []Decl {
+	var local []Decl
+	for _, idx := range g.byFile[file] {
+		decl := g.Decls[idx]
+		if decl.Name != ref.name || !definitionKind(decl.Kind) {
+			continue
+		}
+		local = append(local, decl)
+	}
+	if len(local) > 0 {
+		return local
+	}
+	var out []Decl
+	for _, idx := range g.byName[strings.ToLower(ref.name)] {
+		decl := g.Decls[idx]
+		if decl.Name != ref.name || strings.HasSuffix(decl.File, ".go") || !definitionKind(decl.Kind) {
+			continue
+		}
+		if familyOf(generic[decl.File].lang) != family {
+			continue
+		}
+		out = append(out, decl)
+		if len(out) >= maxHeuristicTargets {
+			break
+		}
+	}
+	return out
+}
+
+func definitionKind(kind string) bool {
+	return kind == KindFunc || kind == KindMethod || kind == KindType
+}
 
 func resolveSyntactic(g *Graph, site callSite) []Edge {
 	sel, ident := calleeParts(site.call.Fun)
@@ -624,7 +705,7 @@ func resolveSyntactic(g *Graph, site callSite) []Edge {
 		var out []Edge
 		for _, idx := range g.byName[strings.ToLower(sel.Sel.Name)] {
 			decl := g.Decls[idx]
-			if decl.Kind != KindMethod {
+			if decl.Kind != KindMethod || !strings.HasSuffix(decl.File, ".go") {
 				continue
 			}
 			out = append(out, Edge{To: decl.ID, Label: LabelHeuristic})

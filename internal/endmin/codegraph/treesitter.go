@@ -34,6 +34,7 @@ type language struct {
 	queryFile  string
 	load       func() *gotreesitter.Language
 	containers map[string]bool
+	functions  map[string]bool
 	pkgNodes   map[string]bool
 
 	once    sync.Once
@@ -63,33 +64,64 @@ type tsResult struct {
 
 var tsLanguages = []*language{
 	{name: "python", family: "python", queryFile: "python", load: python.Language,
-		containers: map[string]bool{"class_definition": true}},
+		containers: map[string]bool{"class_definition": true},
+		functions:  map[string]bool{"function_definition": true}},
 	{name: "javascript", family: "ecmascript", queryFile: "javascript", load: javascript.Language,
-		containers: map[string]bool{"class_declaration": true, "class": true}},
+		containers: map[string]bool{"class_declaration": true, "class": true},
+		functions: map[string]bool{
+			"function_declaration": true, "method_definition": true, "arrow_function": true,
+			"function_expression": true, "function": true, "generator_function": true,
+			"generator_function_declaration": true,
+		}},
 	{name: "typescript", family: "ecmascript", queryFile: "typescript", load: typescript.Language,
-		containers: map[string]bool{"class_declaration": true, "class": true}},
+		containers: map[string]bool{"class_declaration": true, "class": true},
+		functions: map[string]bool{
+			"function_declaration": true, "method_definition": true, "arrow_function": true,
+			"function_expression": true, "function": true, "generator_function": true,
+			"generator_function_declaration": true,
+		}},
 	{name: "tsx", family: "ecmascript", queryFile: "tsx", load: tsx.Language,
-		containers: map[string]bool{"class_declaration": true, "class": true}},
+		containers: map[string]bool{"class_declaration": true, "class": true},
+		functions: map[string]bool{
+			"function_declaration": true, "method_definition": true, "arrow_function": true,
+			"function_expression": true, "function": true, "generator_function": true,
+			"generator_function_declaration": true,
+		}},
 	{name: "rust", family: "rust", queryFile: "rust", load: rust.Language,
-		containers: map[string]bool{"impl_item": true, "trait_item": true, "struct_item": true}},
-	{name: "bash", family: "bash", queryFile: "bash", load: bash.Language},
+		containers: map[string]bool{"impl_item": true, "trait_item": true, "struct_item": true},
+		functions:  map[string]bool{"function_item": true, "closure_expression": true}},
+	{name: "bash", family: "bash", queryFile: "bash", load: bash.Language,
+		functions: map[string]bool{"function_definition": true, "function": true}},
 	{name: "java", family: "jvm", queryFile: "java", load: java.Language,
 		containers: map[string]bool{"class_declaration": true, "interface_declaration": true, "enum_declaration": true},
+		functions:  map[string]bool{"method_declaration": true, "constructor_declaration": true, "lambda_expression": true},
 		pkgNodes:   map[string]bool{"package_declaration": true}},
 	{name: "kotlin", family: "jvm", queryFile: "kotlin", load: kotlin.Language,
 		containers: map[string]bool{"class_declaration": true, "object_declaration": true},
+		functions:  map[string]bool{"function_declaration": true, "anonymous_function": true, "lambda_literal": true},
 		pkgNodes:   map[string]bool{"package_header": true}},
-	{name: "c", family: "c-family", queryFile: "c", load: c.Language},
+	{name: "c", family: "c-family", queryFile: "c", load: c.Language,
+		functions: map[string]bool{"function_definition": true}},
 	{name: "cpp", family: "c-family", queryFile: "cpp", load: cpp.Language,
-		containers: map[string]bool{"class_specifier": true, "struct_specifier": true}},
+		containers: map[string]bool{"class_specifier": true, "struct_specifier": true},
+		functions:  map[string]bool{"function_definition": true, "lambda_expression": true}},
 	{name: "ruby", family: "ruby", queryFile: "ruby", load: ruby.Language,
-		containers: map[string]bool{"class": true}},
+		containers: map[string]bool{"class": true},
+		functions:  map[string]bool{"method": true, "singleton_method": true, "block": true, "lambda": true}},
 	{name: "php", family: "php", queryFile: "php", load: php.Language,
 		containers: map[string]bool{"class_declaration": true, "interface_declaration": true, "trait_declaration": true},
-		pkgNodes:   map[string]bool{"namespace_definition": true}},
+		functions: map[string]bool{
+			"function_definition": true, "method_declaration": true,
+			"anonymous_function": true, "arrow_function": true,
+		},
+		pkgNodes: map[string]bool{"namespace_definition": true}},
 	{name: "c_sharp", family: "c_sharp", queryFile: "c_sharp", load: c_sharp.Language,
 		containers: map[string]bool{"class_declaration": true, "struct_declaration": true, "interface_declaration": true, "record_declaration": true},
-		pkgNodes:   map[string]bool{"namespace_declaration": true}},
+		functions: map[string]bool{
+			"method_declaration": true, "local_function_statement": true,
+			"lambda_expression": true, "anonymous_method_expression": true,
+		},
+		pkgNodes: map[string]bool{"namespace_declaration": true}},
 }
 
 var tsExtensions = map[string]*language{}
@@ -133,6 +165,15 @@ var tsTestExtensions = map[string]bool{
 func languageFor(rel string) (*language, bool) {
 	lang, ok := tsExtensions[filepath.Ext(rel)]
 	return lang, ok
+}
+
+func familyOf(name string) string {
+	for _, lang := range tsLanguages {
+		if lang.name == name {
+			return lang.family
+		}
+	}
+	return ""
 }
 
 func (l *language) compile() (*gotreesitter.Language, *gotreesitter.Query, error) {
@@ -250,7 +291,11 @@ func classify(lang *language, binding *gotreesitter.Language, node *gotreesitter
 
 func containerOf(lang *language, binding *gotreesitter.Language, node *gotreesitter.Node, src []byte) (string, bool) {
 	for parent := node.Parent(); parent != nil; parent = parent.Parent() {
-		if !lang.containers[parent.Type(binding)] {
+		kind := parent.Type(binding)
+		if lang.functions[kind] {
+			return "", false
+		}
+		if !lang.containers[kind] {
 			continue
 		}
 		if name := nodeName(binding, parent, src); name != "" {

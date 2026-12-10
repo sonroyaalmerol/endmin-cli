@@ -2,8 +2,10 @@ package codegraph
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -119,6 +121,115 @@ func TestTreeSitterTestFlags(t *testing.T) {
 	}
 	if decl := declIn(t, graph, "web/main.ts", "run"); decl.Test {
 		t.Fatalf("run = %+v", decl)
+	}
+}
+
+func TestTreeSitterNestedFunctions(t *testing.T) {
+	t.Parallel()
+	graph := polyglotGraph(t)
+
+	greet := declIn(t, graph, "pkg/app.py", "greet")
+	inner := declIn(t, graph, "pkg/app.py", "inner")
+	if inner.Kind != KindFunc || inner.Recv != "" {
+		t.Fatalf("inner = %+v", inner)
+	}
+	if inner.Line <= greet.Line || inner.EndLine >= greet.EndLine {
+		t.Fatalf("inner = %+v, greet = %+v", inner, greet)
+	}
+}
+
+func TestTreeSitterHeuristicEdges(t *testing.T) {
+	t.Parallel()
+	graph := polyglotGraph(t)
+
+	formatName := declIn(t, graph, "pkg/util.py", "format_name")
+	helper := declIn(t, graph, "pkg/app.py", "helper")
+	if label := edgeLabel(graph, helper.ID, formatName.ID); label != LabelHeuristic {
+		t.Fatalf("helper->format_name label = %q, want heuristic", label)
+	}
+	callees, err := graph.Callees(helper.ID, 1)
+	if err != nil {
+		t.Fatalf("callees: %v", err)
+	}
+	if !slices.Contains(names(callees), "format_name") {
+		t.Fatalf("callees of helper = %v", names(callees))
+	}
+	callers, err := graph.Callers(formatName.ID, 1)
+	if err != nil {
+		t.Fatalf("callers: %v", err)
+	}
+	if !slices.Contains(names(callers), "helper") {
+		t.Fatalf("callers of format_name = %v", names(callers))
+	}
+
+	fetchItems := declIn(t, graph, "web/api.js", "fetchItems")
+	load := declIn(t, graph, "web/main.ts", "load")
+	if label := edgeLabel(graph, load.ID, fetchItems.ID); label != LabelHeuristic {
+		t.Fatalf("load->fetchItems label = %q, want heuristic", label)
+	}
+	runEngine := declIn(t, graph, "lib/other.rs", "run_engine")
+	main := declIn(t, graph, "lib/lib.rs", "main")
+	if label := edgeLabel(graph, main.ID, runEngine.ID); label != LabelHeuristic {
+		t.Fatalf("main->run_engine label = %q, want heuristic", label)
+	}
+
+	compute := declIn(t, graph, "c/x.c", "compute")
+	cHelper := declIn(t, graph, "c/x.c", "helper")
+	if label := edgeLabel(graph, compute.ID, cHelper.ID); label != LabelHeuristic {
+		t.Fatalf("compute->helper label = %q, want heuristic", label)
+	}
+}
+
+func TestTreeSitterCrossFamily(t *testing.T) {
+	t.Parallel()
+	graph := polyglotGraph(t)
+
+	caller := declIn(t, graph, "py_cross/caller.py", "call_js")
+	fetchItems := declIn(t, graph, "web/api.js", "fetchItems")
+	if label := edgeLabel(graph, caller.ID, fetchItems.ID); label != "" {
+		t.Fatalf("call_js->fetchItems label = %q, want no edge", label)
+	}
+}
+
+func TestTreeSitterDiffImpact(t *testing.T) {
+	t.Parallel()
+	graph := polyglotGraph(t)
+
+	greet := declIn(t, graph, "pkg/app.py", "greet")
+	line := greet.Line + 2
+	diff := fmt.Sprintf("+++ b/pkg/app.py\n@@ -%d,1 +%d,1 @@\n-old\n+new\n", line, line)
+	result := graph.DiffImpact(diff)
+	if !slices.Contains(names(result.Decls), "greet") {
+		t.Fatalf("impact decls = %v", names(result.Decls))
+	}
+}
+
+func TestTreeSitterGoIsolation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod":    "module isolation\n\ngo 1.27\n",
+		"a/a.go":    "package a\n\ntype Runner struct{}\n\nfunc (r Runner) Run() {}\n\nfunc Call(r Runner) {\n\tr.Run()\n}\n",
+		"a/a.py":    "class A:\n    def Run(self):\n        return 1\n",
+		"a/util.go": "package a\n",
+	}
+	for rel, content := range files {
+		path := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	graph, err := Build(context.Background(), dir, Options{})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	call := declIn(t, graph, "a/a.go", "Call")
+	pythonRun := declIn(t, graph, "a/a.py", "Run")
+	if label := edgeLabel(graph, call.ID, pythonRun.ID); label != "" {
+		t.Fatalf("Call->Run label = %q, want no edge", label)
 	}
 }
 
