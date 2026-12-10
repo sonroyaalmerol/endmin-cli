@@ -1,0 +1,336 @@
+package codegraph
+
+import (
+	"context"
+	"embed"
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars/bash"
+	"github.com/odvcencio/gotreesitter/grammars/c"
+	"github.com/odvcencio/gotreesitter/grammars/c_sharp"
+	"github.com/odvcencio/gotreesitter/grammars/cpp"
+	"github.com/odvcencio/gotreesitter/grammars/java"
+	"github.com/odvcencio/gotreesitter/grammars/javascript"
+	"github.com/odvcencio/gotreesitter/grammars/kotlin"
+	"github.com/odvcencio/gotreesitter/grammars/php"
+	"github.com/odvcencio/gotreesitter/grammars/python"
+	"github.com/odvcencio/gotreesitter/grammars/ruby"
+	"github.com/odvcencio/gotreesitter/grammars/rust"
+	"github.com/odvcencio/gotreesitter/grammars/tsx"
+	"github.com/odvcencio/gotreesitter/grammars/typescript"
+)
+
+//go:embed queries/*.scm
+var queryFiles embed.FS
+
+type language struct {
+	name       string
+	family     string
+	queryFile  string
+	load       func() *gotreesitter.Language
+	containers map[string]bool
+	pkgNodes   map[string]bool
+
+	once    sync.Once
+	binding *gotreesitter.Language
+	query   *gotreesitter.Query
+	err     error
+}
+
+type tsDecl struct {
+	name      string
+	kind      string
+	container string
+	pkgName   string
+	startLine int
+	endLine   int
+}
+
+type tsRef struct {
+	name string
+	line int
+}
+
+type tsResult struct {
+	decls []tsDecl
+	refs  []tsRef
+}
+
+var tsLanguages = []*language{
+	{name: "python", family: "python", queryFile: "python", load: python.Language,
+		containers: map[string]bool{"class_definition": true}},
+	{name: "javascript", family: "ecmascript", queryFile: "javascript", load: javascript.Language,
+		containers: map[string]bool{"class_declaration": true, "class": true}},
+	{name: "typescript", family: "ecmascript", queryFile: "typescript", load: typescript.Language,
+		containers: map[string]bool{"class_declaration": true, "class": true}},
+	{name: "tsx", family: "ecmascript", queryFile: "tsx", load: tsx.Language,
+		containers: map[string]bool{"class_declaration": true, "class": true}},
+	{name: "rust", family: "rust", queryFile: "rust", load: rust.Language,
+		containers: map[string]bool{"impl_item": true, "trait_item": true, "struct_item": true}},
+	{name: "bash", family: "bash", queryFile: "bash", load: bash.Language},
+	{name: "java", family: "jvm", queryFile: "java", load: java.Language,
+		containers: map[string]bool{"class_declaration": true, "interface_declaration": true, "enum_declaration": true},
+		pkgNodes:   map[string]bool{"package_declaration": true}},
+	{name: "kotlin", family: "jvm", queryFile: "kotlin", load: kotlin.Language,
+		containers: map[string]bool{"class_declaration": true, "object_declaration": true},
+		pkgNodes:   map[string]bool{"package_header": true}},
+	{name: "c", family: "c-family", queryFile: "c", load: c.Language},
+	{name: "cpp", family: "c-family", queryFile: "cpp", load: cpp.Language,
+		containers: map[string]bool{"class_specifier": true, "struct_specifier": true}},
+	{name: "ruby", family: "ruby", queryFile: "ruby", load: ruby.Language,
+		containers: map[string]bool{"class": true}},
+	{name: "php", family: "php", queryFile: "php", load: php.Language,
+		containers: map[string]bool{"class_declaration": true, "interface_declaration": true, "trait_declaration": true},
+		pkgNodes:   map[string]bool{"namespace_definition": true}},
+	{name: "c_sharp", family: "c_sharp", queryFile: "c_sharp", load: c_sharp.Language,
+		containers: map[string]bool{"class_declaration": true, "struct_declaration": true, "interface_declaration": true, "record_declaration": true},
+		pkgNodes:   map[string]bool{"namespace_declaration": true}},
+}
+
+var tsExtensions = map[string]*language{}
+
+func init() {
+	bind := func(exts []string, lang *language) {
+		for _, ext := range exts {
+			tsExtensions[ext] = lang
+		}
+	}
+	bind([]string{".py"}, tsLanguages[0])
+	bind([]string{".js", ".jsx", ".mjs", ".cjs"}, tsLanguages[1])
+	bind([]string{".ts"}, tsLanguages[2])
+	bind([]string{".tsx"}, tsLanguages[3])
+	bind([]string{".rs"}, tsLanguages[4])
+	bind([]string{".sh", ".bash"}, tsLanguages[5])
+	bind([]string{".java"}, tsLanguages[6])
+	bind([]string{".kt"}, tsLanguages[7])
+	bind([]string{".c", ".h"}, tsLanguages[8])
+	bind([]string{".cc", ".cpp", ".cxx", ".hpp"}, tsLanguages[9])
+	bind([]string{".rb"}, tsLanguages[10])
+	bind([]string{".php"}, tsLanguages[11])
+	bind([]string{".cs"}, tsLanguages[12])
+}
+
+var tsIdentifierTypes = map[string]bool{
+	"identifier":           true,
+	"type_identifier":      true,
+	"simple_identifier":    true,
+	"constant":             true,
+	"name":                 true,
+	"property_identifier":  true,
+	"field_identifier":     true,
+	"namespace_identifier": true,
+}
+
+var tsTestExtensions = map[string]bool{
+	".js": true, ".jsx": true, ".mjs": true, ".cjs": true, ".ts": true, ".tsx": true,
+}
+
+func languageFor(rel string) (*language, bool) {
+	lang, ok := tsExtensions[filepath.Ext(rel)]
+	return lang, ok
+}
+
+func (l *language) compile() (*gotreesitter.Language, *gotreesitter.Query, error) {
+	l.once.Do(func() {
+		l.binding = l.load()
+		if l.binding == nil {
+			l.err = fmt.Errorf("codegraph: grammar %s is unavailable", l.name)
+			return
+		}
+		data, readErr := queryFiles.ReadFile("queries/" + l.queryFile + ".scm")
+		if readErr != nil {
+			l.err = fmt.Errorf("codegraph: query %s: %w", l.name, readErr)
+			return
+		}
+		query, queryErr := gotreesitter.NewQuery(string(data), l.binding)
+		if queryErr != nil {
+			l.err = fmt.Errorf("codegraph: query %s: %w", l.name, queryErr)
+			return
+		}
+		l.query = query
+	})
+	return l.binding, l.query, l.err
+}
+
+func parseSource(ctx context.Context, lang *language, rel string, src []byte) (res tsResult, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			res = tsResult{}
+			err = fmt.Errorf("codegraph: parse %s: %v", rel, recovered)
+		}
+	}()
+	if ctx != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return tsResult{}, ctxErr
+		}
+	}
+	binding, query, compileErr := lang.compile()
+	if compileErr != nil {
+		return tsResult{}, compileErr
+	}
+	parser := gotreesitter.NewParser(binding)
+	tree, parseErr := parser.Parse(src)
+	if parseErr != nil {
+		return tsResult{}, parseErr
+	}
+	defer tree.Release()
+	var decls []tsDecl
+	var refs []tsRef
+	pkgName := ""
+	seen := map[int]bool{}
+	cursor := query.Exec(tree.RootNode(), binding, src)
+	for {
+		match, ok := cursor.NextMatch()
+		if !ok {
+			break
+		}
+		var kind string
+		var name string
+		var node *gotreesitter.Node
+		for _, capture := range match.Captures {
+			switch {
+			case strings.HasPrefix(capture.Name, "definition."):
+				kind = strings.TrimPrefix(capture.Name, "definition.")
+				node = capture.Node
+			case capture.Name == "name":
+				name = strings.TrimSpace(capture.Node.Text(src))
+			case capture.Name == "reference.call":
+				text := strings.TrimSpace(capture.Node.Text(src))
+				if text == "" {
+					continue
+				}
+				refs = append(refs, tsRef{name: text, line: int(capture.Node.StartPoint().Row) + 1})
+			}
+		}
+		if node == nil || kind == "" {
+			continue
+		}
+		if lang.pkgNodes[node.Type(binding)] {
+			if pkgName == "" {
+				pkgName = packageName(lang.name, node.Text(src))
+			}
+			continue
+		}
+		if name == "" {
+			continue
+		}
+		start := int(node.StartPoint().Row) + 1
+		if seen[start] {
+			continue
+		}
+		seen[start] = true
+		declKind, container := classify(lang, binding, node, kind, src)
+		decl := tsDecl{
+			name:      name,
+			kind:      declKind,
+			container: container,
+			startLine: start,
+			endLine:   int(node.EndPoint().Row) + 1,
+		}
+		decl.pkgName = pkgName
+		decls = append(decls, decl)
+	}
+	return tsResult{decls: decls, refs: refs}, nil
+}
+
+func classify(lang *language, binding *gotreesitter.Language, node *gotreesitter.Node, kind string, src []byte) (string, string) {
+	if kind == "function" || kind == "method" {
+		if container, ok := containerOf(lang, binding, node, src); ok {
+			return KindMethod, container
+		}
+		return KindFunc, ""
+	}
+	return KindType, ""
+}
+
+func containerOf(lang *language, binding *gotreesitter.Language, node *gotreesitter.Node, src []byte) (string, bool) {
+	for parent := node.Parent(); parent != nil; parent = parent.Parent() {
+		if !lang.containers[parent.Type(binding)] {
+			continue
+		}
+		if name := nodeName(binding, parent, src); name != "" {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func nodeName(binding *gotreesitter.Language, node *gotreesitter.Node, src []byte) string {
+	for _, field := range []string{"name", "type"} {
+		child := node.ChildByFieldName(field, binding)
+		if child == nil {
+			continue
+		}
+		if text := strings.TrimSpace(child.Text(src)); text != "" {
+			return text
+		}
+	}
+	for i := 0; i < node.ChildCount(); i++ {
+		child := node.Child(i)
+		if child == nil || !tsIdentifierTypes[child.Type(binding)] {
+			continue
+		}
+		if text := strings.TrimSpace(child.Text(src)); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+func packageName(name, text string) string {
+	text = strings.TrimSpace(text)
+	switch name {
+	case "java", "kotlin":
+		text = strings.TrimPrefix(text, "package")
+	default:
+		text = strings.TrimPrefix(text, "namespace")
+	}
+	if index := strings.IndexAny(text, "{;"); index >= 0 {
+		text = text[:index]
+	}
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[0]
+}
+
+func isTestDecl(rel, name string) bool {
+	if strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "test_") {
+		return true
+	}
+	ext := strings.ToLower(filepath.Ext(rel))
+	if !tsTestExtensions[ext] {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(rel))
+	return strings.Contains(base, ".test.") || strings.Contains(base, ".spec.")
+}
+
+func declsFromTS(rel string, decls []tsDecl) []Decl {
+	dir := filepath.ToSlash(filepath.Dir(rel))
+	if dir == "." {
+		dir = ""
+	}
+	out := make([]Decl, 0, len(decls))
+	for _, decl := range decls {
+		out = append(out, Decl{
+			ID:      rel + ":" + strconv.Itoa(decl.startLine),
+			Pkg:     dir,
+			PkgName: decl.pkgName,
+			Name:    decl.name,
+			Recv:    decl.container,
+			Kind:    decl.kind,
+			File:    rel,
+			Line:    decl.startLine,
+			EndLine: decl.endLine,
+			Test:    isTestDecl(rel, decl.name),
+		})
+	}
+	return out
+}
