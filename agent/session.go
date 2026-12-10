@@ -255,10 +255,7 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock) (acp.St
 	s.rt.wg.Go(func() {
 		result, err := s.rt.proc.Agent.Prompt(s.rt.ctx, acp.PromptParams{SessionID: s.id, Prompt: blocks})
 		close(done)
-		select {
-		case results <- promptResult{result: result, err: err}:
-		case <-s.rt.ctx.Done():
-		}
+		results <- promptResult{result: result, err: err}
 	})
 	var out promptResult
 	select {
