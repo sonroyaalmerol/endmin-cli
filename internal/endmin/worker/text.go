@@ -1,6 +1,8 @@
 package worker
 
-var ImplementerBuiltins = []string{"read", "ls", "grep", "find", "edit", "write", "bash"}
+import "github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+
+var ImplementerBuiltins = []string{llm.ReadFileToolName, llm.ListToolName, llm.GlobFilesToolName, llm.GrepSearchToolName, llm.EditFileToolName, llm.WriteToolName, llm.BashToolName}
 
 const (
 	WidgetKey = "workflow-workers"

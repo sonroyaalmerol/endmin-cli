@@ -210,7 +210,7 @@ func runLLMImplementer(ctx context.Context, client *llm.Client, ref ports.ModelR
 		MaxTurns:     llm.DefaultMaxTurns,
 		Deadline:     implementerTimeout,
 		OnTool: func(name, arguments string) {
-			if name == llm.WriteToolName || name == llm.EditToolName {
+			if name == llm.WriteToolName || name == llm.EditToolName || name == llm.EditFileToolName {
 				edits++
 			}
 			if feed != nil {

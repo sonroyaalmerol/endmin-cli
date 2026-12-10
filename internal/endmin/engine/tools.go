@@ -3,9 +3,9 @@ package engine
 import "slices"
 
 var (
-	NativeTools       = []string{"read", "edit", "write", "bash", "ls", "grep", "find"}
+	NativeTools       = []string{"read", "edit", "write", "bash", "ls", "grep", "find", "read_file", "glob_files", "grep_search"}
 	ResearchWebTools  = []string{"web_enable", "web_search", "fetch_content", "get_search_content", "source_check", "ollama_web_search", "ollama_web_fetch"}
-	ResearchListTools = []string{"grep", "find", "ls"}
+	ResearchListTools = []string{"grep", "find", "ls", "glob_files", "grep_search"}
 )
 
 func ToolSets(desc Description) (all, active []string) {
