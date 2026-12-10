@@ -212,3 +212,18 @@ func bufferedLoopBoth() {
 		ch <- i
 	}
 }
+
+type box struct{ c chan int }
+
+func bufferedSentAway() {
+	other := make(chan chan int, 1)
+	ch := make(chan int, 1)
+	other <- ch
+	ch <- 1
+}
+
+func bufferedKeyed() {
+	ch := make(chan int, 1)
+	_ = box{c: ch}
+	ch <- 1
+}

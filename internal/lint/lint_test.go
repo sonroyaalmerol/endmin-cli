@@ -404,28 +404,42 @@ func (a *analyzer) escapes(obj types.Object) bool {
 }
 
 func (a *analyzer) escapesAt(id *ast.Ident) bool {
-	switch parent := a.parents[id].(type) {
+	var expr ast.Expr = id
+	parent := a.parents[expr]
+	for {
+		paren, ok := parent.(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+		expr = paren
+		parent = a.parents[expr]
+	}
+	switch parent := parent.(type) {
 	case *ast.CallExpr:
 		for _, arg := range parent.Args {
-			if arg == ast.Expr(id) {
+			if arg == expr {
 				return !a.isSafeBuiltin(parent.Fun)
 			}
 		}
 		return false
 	case *ast.AssignStmt:
 		for _, rhs := range parent.Rhs {
-			if rhs == ast.Expr(id) {
+			if rhs == expr {
 				return true
 			}
 		}
 		return false
 	case *ast.ValueSpec:
 		for _, value := range parent.Values {
-			if value == ast.Expr(id) {
+			if value == expr {
 				return true
 			}
 		}
 		return false
+	case *ast.SendStmt:
+		return parent.Value == expr
+	case *ast.KeyValueExpr:
+		return parent.Value == expr
 	case *ast.CompositeLit, *ast.ReturnStmt:
 		return true
 	case *ast.UnaryExpr:
@@ -939,7 +953,7 @@ func TestCheckerCatchesFixture(t *testing.T) {
 	for _, v := range newAnalyzer(fset, info).scanFile(file, "testdata/bad/bad.go") {
 		got[v.rule]++
 	}
-	want := map[string]int{"R1": 2, "R2": 2, "R3": 1, "R4": 3, "R5": 14, "R6": 3}
+	want := map[string]int{"R1": 2, "R2": 2, "R3": 1, "R4": 3, "R5": 16, "R6": 3}
 	for rule, count := range want {
 		if got[rule] != count {
 			t.Errorf("%s violations = %d, want %d", rule, got[rule], count)
