@@ -104,7 +104,7 @@ func (p *StagePolicy) bareBridgeCheck(ctx context.Context, tool string, input ma
 			return rejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), path)), false
 		}
 	}
-	if kind == acp.ToolKindRead && host.engine != nil {
+	if host.engine != nil {
 		block, _ := host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: canonical, Input: input})
 		if block != nil && block.Block {
 			return rejectDecision(block.Reason), false

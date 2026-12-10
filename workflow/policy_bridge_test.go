@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func TestBridgeCallWorkspaceClassification(t *testing.T) {
@@ -185,6 +187,40 @@ func TestStagePolicyBareBridgeChecks(t *testing.T) {
 	decision = decide(t, endmin.StageExecute, []string{llm.ReadToolName}, inactive)
 	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, ErrInactiveTool.Error()) {
 		t.Fatalf("bare edit_file with an inactive tool = %d (%s), want an inactive rejection", decision.Verdict, decision.Reason)
+	}
+}
+
+func TestStagePolicyBareEditFileHonorsEngineBlock(t *testing.T) {
+	f := newFixture(t, nil)
+	host := f.host
+	marker := endmin.Marker{ID: "run-AbCdEf", Stage: endmin.StageExecute}
+	raw, err := json.Marshal(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.setEntries([]endmin.Entry{{Type: endmin.MarkerType, Data: raw}})
+	store, err := endminworkflow.Open(host.opts.AgentDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.SaveState(marker.ID, endminworkflow.State{SessionID: host.SessionID(), Stage: endmin.StageExecute}); err != nil {
+		t.Fatal(err)
+	}
+	block, _ := host.engine.OnToolCall(context.Background(), endmin.ToolCallEvent{ToolName: llm.EditToolName, Input: map[string]any{"path": "main.go"}})
+	if block == nil || !block.Block || !strings.Contains(block.Reason, endminworkflow.ErrExecuteDirectWrite) {
+		t.Fatalf("engine edit = %+v, want the direct-write block", block)
+	}
+	call := acp.ToolCallUpdate{ToolCallID: "call-bare-edit-engine", Name: llm.EditFileToolName, RawInput: []byte(`{"path":"main.go","old":"a","new":"b"}`)}
+	decision, err := host.policy().Decide(context.Background(), agent.PermissionRequest{
+		SessionID: host.SessionID(),
+		Request:   acp.PermissionRequest{SessionID: host.SessionID(), ToolCall: call},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, endminworkflow.ErrExecuteDirectWrite) {
+		t.Fatalf("bare edit_file = %d (%s), want the engine block", decision.Verdict, decision.Reason)
 	}
 }
 
