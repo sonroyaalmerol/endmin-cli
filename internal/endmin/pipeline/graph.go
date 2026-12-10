@@ -65,6 +65,7 @@ func MainGraph() Graph {
 	return Graph{
 		Edges: []Edge{
 			{From: StageResearch, On: OutcomeAdvance, To: StageDesign},
+			{From: StageResearch, On: OutcomeFast, To: StageExecute},
 			{From: StageResearch, On: OutcomeDone, To: stageEnd},
 			{From: StageResearch, On: OutcomeBlocked, To: StageResearch},
 			{From: StageDesign, On: OutcomeAdvance, To: StagePlan},

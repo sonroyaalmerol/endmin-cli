@@ -49,6 +49,7 @@ type Outcome string
 
 const (
 	OutcomeAdvance Outcome = "advance"
+	OutcomeFast    Outcome = "fast"
 	OutcomeDone    Outcome = "done"
 	OutcomeBlocked Outcome = "blocked"
 )
@@ -66,7 +67,7 @@ func NormalizeEnum(s string, lenient bool) string {
 
 func ParseOutcome(s string, lenient bool) (Outcome, bool) {
 	switch outcome := Outcome(NormalizeEnum(s, lenient)); outcome {
-	case OutcomeAdvance, OutcomeDone, OutcomeBlocked:
+	case OutcomeAdvance, OutcomeFast, OutcomeDone, OutcomeBlocked:
 		return outcome, true
 	}
 	return "", false
@@ -119,6 +120,9 @@ func PlanTransition(stage int, outcome Outcome, recoveries int, override bool) T
 		}
 		return Transition{Kind: TransitionEscalate}
 	}
+	if outcome == OutcomeFast && stage == StageResearch {
+		return Transition{Kind: TransitionAdvance, Stage: StageExecute}
+	}
 	if outcome == OutcomeDone || stage+1 < 0 || stage+1 >= len(Stages) {
 		return Transition{Kind: TransitionFinish}
 	}
@@ -126,6 +130,9 @@ func PlanTransition(stage int, outcome Outcome, recoveries int, override bool) T
 }
 
 func HandoffProblem(stage int, outcome Outcome, discover, implement bool) string {
+	if outcome == OutcomeFast && stage != StageResearch {
+		return ErrFastResearchOnly
+	}
 	if stage == StageExecute && outcome != OutcomeBlocked && !implement {
 		return ErrExecuteNeedsImplement
 	}

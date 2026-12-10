@@ -11,8 +11,9 @@ import (
 const (
 	StatusKey = "workflow"
 
-	ErrOutcomeInvalid        = "outcome must be exactly one of: advance, done, blocked"
+	ErrOutcomeInvalid        = "outcome must be exactly one of: advance, fast, done, blocked"
 	ErrExecuteNeedsImplement = "Execute changes go through implement_worker. Delegate the plan to it, then review and verify the result yourself. If no implementation model is available, use outcome blocked."
+	ErrFastResearchOnly      = "Only Research can use outcome fast. Use advance, done, or blocked as the stage allows."
 	ErrResearchNeedsDiscover = "Run agy_worker discovery for this run before saving the Research handoff."
 	ErrMidStageCannotEnd     = "Design and Plan cannot end the run. Use outcome advance, or blocked with the evidence for a recovery pass."
 	ErrHandoffBudget         = "Handoff rejected 5 times this turn. Stop retrying; record the blocking evidence in the handoff and use outcome blocked."
@@ -69,7 +70,7 @@ const (
 	ToolWorkflowControlLabel = "Change workflow course"
 	ToolWorkflowControlDesc  = "Act on the operator's natural-language request to change the workflow: jump to a stage (skip ahead or go back/redo), pause after this stage, resume, or stop the workflow entirely. Only call this when the operator asked for it."
 	ToolWorkflowHandoffLabel = "Save workflow handoff"
-	ToolWorkflowHandoffDesc  = "Save the Markdown handoff for the active workflow stage and choose its outcome. endmin-cli continues automatically: advance opens the next stage, done ends the run (Research audit-only or finished Execute), blocked sends the evidence back to a recovery Research pass."
+	ToolWorkflowHandoffDesc  = "Save the Markdown handoff for the active workflow stage and choose its outcome. endmin-cli continues automatically: advance opens the next stage, fast (Research only) skips Design and Plan and opens Execute with the handoff's ## Plan, done ends the run (Research audit-only or finished Execute), blocked sends the evidence back to a recovery Research pass."
 )
 
 func JumpNeedsBriefText(stage int) string {

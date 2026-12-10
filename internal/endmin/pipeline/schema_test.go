@@ -9,8 +9,16 @@ import (
 )
 
 func validMarkdown(schema Schema) string {
+	headings := slices.Clone(schema.Headings)
+	for _, outcome := range slices.Sorted(maps.Keys(schema.OutcomeHeadings)) {
+		for _, heading := range schema.OutcomeHeadings[outcome] {
+			if !slices.Contains(headings, heading) {
+				headings = append(headings, heading)
+			}
+		}
+	}
 	lines := []string{"# " + schema.Name, ""}
-	for _, heading := range schema.Headings {
+	for _, heading := range headings {
 		lines = append(lines, "## "+heading, "", "Substantive "+heading+" text.", "")
 	}
 	return strings.Join(lines, "\n")

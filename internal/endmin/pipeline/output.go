@@ -17,6 +17,7 @@ type Outcome string
 
 const (
 	OutcomeAdvance Outcome = "advance"
+	OutcomeFast    Outcome = "fast"
 	OutcomeDone    Outcome = "done"
 	OutcomeBlocked Outcome = "blocked"
 	OutcomeApprove Outcome = "approve"

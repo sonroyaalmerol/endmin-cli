@@ -14,7 +14,7 @@ func TestPresetBehavior(t *testing.T) {
 		s       string
 		lenient bool
 		want    Outcome
-	}{{"advance", false, OutcomeAdvance}, {"Blocked", false, ""}, {"bogus", false, ""}, {" Blocked ", true, OutcomeBlocked}, {`"done"`, true, OutcomeDone}, {"`advance`", true, OutcomeAdvance}, {"bogus", true, ""}} {
+	}{{"advance", false, OutcomeAdvance}, {"fast", false, OutcomeFast}, {"Blocked", false, ""}, {"bogus", false, ""}, {" Blocked ", true, OutcomeBlocked}, {" FAST ", true, OutcomeFast}, {`"done"`, true, OutcomeDone}, {"`advance`", true, OutcomeAdvance}, {"bogus", true, ""}} {
 		got, ok := ParseOutcome(tc.s, tc.lenient)
 		if got != tc.want || ok != (tc.want != "") {
 			t.Errorf("%+v: %q %t", tc, got, ok)
@@ -71,6 +71,7 @@ func TestGuardrails_PlanTransition(t *testing.T) {
 		want       Transition
 	}{
 		{0, OutcomeAdvance, 0, false, Transition{Kind: TransitionAdvance, Stage: 1}},
+		{0, OutcomeFast, 0, false, Transition{Kind: TransitionAdvance, Stage: 3}},
 		{2, OutcomeAdvance, 0, false, Transition{Kind: TransitionAdvance, Stage: 3}},
 		{0, OutcomeDone, 0, false, Transition{Kind: TransitionFinish}},
 		{3, OutcomeAdvance, 0, false, Transition{Kind: TransitionFinish}},
@@ -93,6 +94,17 @@ func TestGuardrails_HandoffProblem(t *testing.T) {
 	}
 	if got := HandoffProblem(0, OutcomeDone, true, true); got != "" {
 		t.Fatalf("HandoffProblem(0, done, true, true) = %q, want empty", got)
+	}
+	if got := HandoffProblem(0, OutcomeFast, true, false); got != "" {
+		t.Fatalf("HandoffProblem(0, fast, true, false) = %q, want empty", got)
+	}
+	if got := HandoffProblem(0, OutcomeFast, false, true); !strings.Contains(got, "discovery") || got != ErrResearchNeedsDiscover {
+		t.Fatalf("HandoffProblem(0, fast, false, true) = %q, want %q", got, ErrResearchNeedsDiscover)
+	}
+	for _, stage := range []int{StageDesign, StagePlan, StageExecute} {
+		if got := HandoffProblem(stage, OutcomeFast, true, true); !strings.Contains(got, "Research") || got != ErrFastResearchOnly {
+			t.Fatalf("HandoffProblem(%d, fast, true, true) = %q, want %q", stage, got, ErrFastResearchOnly)
+		}
 	}
 	if got := HandoffProblem(1, OutcomeDone, true, true); !strings.Contains(got, "cannot end") || got != ErrMidStageCannotEnd {
 		t.Fatalf("HandoffProblem(1, done, true, true) = %q, want %q", got, ErrMidStageCannotEnd)

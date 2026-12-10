@@ -90,7 +90,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 		"Recovery pass: earlier attempts were blocked. Read " + filepath.Join(kickRun, "recovery-1.md") + " and find a different safe approach that resolves those blockers; do not repeat a rejected approach. " +
 		"This continues an earlier run; its findings are in " + filepath.Join(kickRun, "prior.md") + ". " +
 		"Operator overrides take precedence over contract defaults: read " + filepath.Join(kickRun, "overrides.md") + ". " +
-		fmt.Sprintf(KickoffStoreFmt, store.Workspace()) + " " + fmt.Sprintf(KickoffOutcomesFmt, "advance, done, blocked") + " " + KickoffTail
+		fmt.Sprintf(KickoffStoreFmt, store.Workspace()) + " " + fmt.Sprintf(KickoffOutcomesFmt, "advance, fast, done, blocked") + " " + KickoffTail
 	if withPrior != wantFull {
 		t.Fatalf("full kickoff mismatch:\ngot:  %q\nwant: %q", withPrior, wantFull)
 	}

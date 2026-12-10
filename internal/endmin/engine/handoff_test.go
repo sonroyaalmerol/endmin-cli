@@ -26,7 +26,7 @@ func TestHandoffRejectsInvalidOutput(t *testing.T) {
 	for _, want := range []string{
 		`missing heading "Evidence"`,
 		"Required ## headings: Findings, Evidence, Open questions",
-		"Allowed outcomes: advance, done, blocked",
+		"Allowed outcomes: advance, fast, done, blocked",
 	} {
 		if !strings.Contains(res.Text, want) {
 			t.Fatalf("rejection text = %q, want %q", res.Text, want)
@@ -59,6 +59,32 @@ func TestHandoffAcceptsValidOutput(t *testing.T) {
 	}
 	if st := e.readState(id); st.Outcome != workflow.OutcomeAdvance {
 		t.Fatalf("state = %+v", st)
+	}
+}
+
+func TestFastResearchOpensExecuteWithPlanSeed(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+	doc := handoffMarkdown(t, workflow.StageResearch, "# Findings") + "\n\n## Plan\n\nEdit retry.go:44, then run go test ./internal/endmin/....\n"
+	res, err := e.execute("workflow_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"fast"}`, doc))
+	must(t, err)
+	want := fmt.Sprintf("Handoff saved: %s. Stop now; endmin-cli applies outcome %q automatically when this turn settles.", e.store.ArtifactPath(id, workflow.StageResearch), workflow.OutcomeFast)
+	if res.Text != want || !res.Terminate {
+		t.Fatalf("handoff = %+v, want %q", res, want)
+	}
+	research := e.readFile(e.store.ArtifactPath(id, workflow.StageResearch))
+	e.nextAuto()
+	e.beginStage()
+	if st := e.readState(id); st.Stage != workflow.StageExecute {
+		t.Fatalf("stage after a fast Research handoff = %d, want Execute", st.Stage)
+	}
+	planPath := e.store.ArtifactPath(id, workflow.StagePlan)
+	if got := e.readFile(planPath); got != research {
+		t.Fatalf("plan.md = %q, want the research handoff %q", got, research)
+	}
+	if kickoff := e.lastMessage().Text; !strings.Contains(kickoff, planPath) {
+		t.Fatalf("Execute kickoff = %q, want it to name %s", kickoff, planPath)
 	}
 }
 
@@ -250,7 +276,7 @@ func TestStartAtLaterStageStoresBrief(t *testing.T) {
 func TestDescribeNarrowsHandoffOutcomes(t *testing.T) {
 	e := newEnv(t)
 	e.startResearch(startPrompt)
-	if got := handoffEnum(t, e.engine.Describe()); !equalStrings(got, []string{"advance", "done", "blocked"}) {
+	if got := handoffEnum(t, e.engine.Describe()); !equalStrings(got, []string{"advance", "fast", "done", "blocked"}) {
 		t.Fatalf("research outcome enum = %v", got)
 	}
 	e.advanceTo(workflow.StageDesign)

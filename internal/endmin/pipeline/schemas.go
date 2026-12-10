@@ -10,7 +10,10 @@ var defaultSchemas = Schemas{
 		File:     "research.md",
 		MaxBytes: DefaultMaxBytes,
 		Headings: []string{"Findings", "Evidence", "Open questions"},
-		Outcomes: []Outcome{OutcomeAdvance, OutcomeDone, OutcomeBlocked},
+		Outcomes: []Outcome{OutcomeAdvance, OutcomeFast, OutcomeDone, OutcomeBlocked},
+		OutcomeHeadings: map[Outcome][]string{
+			OutcomeFast: {"Plan"},
+		},
 	},
 	StageDesign: {
 		Name:     "design",

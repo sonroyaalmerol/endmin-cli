@@ -723,6 +723,11 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 		_, err := e.startStage(ctx, ports.Marker{ID: marker.ID, Stage: workflow.StageResearch}, workflow.State{Paused: saved.Paused, Recoveries: recoveries + 1})
 		return err
 	default:
+		if marker.Stage == workflow.StageResearch && saved.Outcome == workflow.OutcomeFast && step.Stage == workflow.StageExecute {
+			if err := e.store.WriteFile(e.store.ArtifactPath(marker.ID, workflow.StagePlan), []byte(strings.TrimSpace(output.Markdown)+"\n"), 0o600); err != nil {
+				return err
+			}
+		}
 		_, err := e.startStage(ctx, ports.Marker{ID: marker.ID, Stage: step.Stage}, workflow.State{Paused: saved.Paused, Recoveries: recoveries})
 		return err
 	}

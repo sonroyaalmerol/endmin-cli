@@ -40,7 +40,7 @@ func BuiltinPresets() []Preset {
 			"Never end a turn with only a plan; take the next action."),
 		family("openweights", []string{"*qwen*", "*kimi*", "*moonshot*", "*glm*", "*zhipu*", "*gpt-oss*", "*minimax*", "*mimo*", "*llama*", "*mistral*"},
 			"Emit tool calls only through the tool interface, with no prose around them.",
-			"Use enum values exactly in lowercase: advance, done, blocked, and stage names research, design, plan, execute.",
+			"Use enum values exactly in lowercase: advance, fast, done, blocked, and stage names research, design, plan, execute.",
 			"Finish by calling workflow_handoff."),
 		family("openai", []string{"openai/*", "*/gpt-*", "*/o1*", "*/o3*", "*/o4*"},
 			"Do not ask the operator for confirmation or permission.",

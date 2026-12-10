@@ -9,11 +9,12 @@ import (
 )
 
 type Schema struct {
-	Name     string
-	File     string
-	MaxBytes int
-	Headings []string
-	Outcomes []Outcome
+	Name            string
+	File            string
+	MaxBytes        int
+	Headings        []string
+	Outcomes        []Outcome
+	OutcomeHeadings map[Outcome][]string
 }
 
 func (s Schema) Validate(o Output) []Violation {
@@ -53,6 +54,22 @@ func (s Schema) Validate(o Output) []Violation {
 			continue
 		}
 		bodies = append(bodies, body)
+	}
+	for _, heading := range s.OutcomeHeadings[o.Outcome] {
+		body, ok := sections[normalizeHeading(heading)]
+		if !ok {
+			violations = append(violations, Violation{
+				Code:   ViolationMissingHeading,
+				Detail: fmt.Sprintf("missing heading %q", heading),
+			})
+			continue
+		}
+		if strings.TrimSpace(body) == "" {
+			violations = append(violations, Violation{
+				Code:   ViolationEmptySection,
+				Detail: fmt.Sprintf("section %q is empty", heading),
+			})
+		}
 	}
 	if !slices.Contains(s.Outcomes, o.Outcome) {
 		violations = append(violations, Violation{

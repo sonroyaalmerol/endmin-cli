@@ -10,9 +10,9 @@ On bug, build or behaviour tasks, run `workflow_check` to capture a baseline and
 
 On a recovery pass, investigate what the earlier blocker needs: ownership, call order, alternative mechanisms, or a narrower safe goal that still serves the task. Record which earlier approaches are ruled out.
 
-Save `research.md` with evidence, relevant paths and symbols, constraints, and unknowns. Keep it short. No design commitment or project edits. The accepted output also becomes a searchable knowledge map under the run's `knowledge/` folder. Outcome: `done` when the task is audit-only or needs no change; otherwise `advance`. Use `blocked` only if the scout cannot run.
+Save `research.md` with evidence, relevant paths and symbols, constraints, and unknowns. Keep it short. No design commitment or project edits. The accepted output also becomes a searchable knowledge map under the run's `knowledge/` folder. Outcome: `done` when the task is audit-only or needs no change; `fast` when the change is small and concrete (all of: root cause and change known from scout evidence, at most ~3 files, no new public interfaces, schemas, migrations or dependencies, no competing designs, verification is a clear existing check). `fast` skips Design and Plan, and the handoff must then add a `## Plan` heading with the files, exact changes and checks that Execute follows. Otherwise `advance`; if in doubt, `advance`. Use `blocked` only if the scout cannot run.
 
 ## Output
 
 - Headings: Findings, Evidence, Open questions
-- Outcomes: advance, done, blocked
+- Outcomes: advance, fast, done, blocked

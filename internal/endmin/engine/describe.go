@@ -32,10 +32,11 @@ type CommandSpec struct {
 	Description string `json:"description"`
 }
 
-var defaultHandoffOutcomes = []string{"advance", "done", "blocked"}
+var defaultHandoffOutcomes = []string{"advance", "fast", "done", "blocked"}
 
 var handoffOutcomePhrases = map[string]string{
 	"advance": "continue to the next stage",
+	"fast":    "Research only: the change is small and concrete; skip Design and Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks",
 	"done":    "the run is complete (Research for audit-only tasks, or Execute after review)",
 	"blocked": "the approach cannot work; record the evidence so a recovery pass can find another safe approach",
 }
@@ -56,11 +57,11 @@ func handoffOutcomeDesc(enum []string) string {
 }
 
 const (
-	ParamStartStageDesc     = "Entry stage; defaults to research."
+	ParamStartStageDesc     = "Entry stage; defaults to research. Use execute for small, concrete changes when context holds the plan."
 	ParamStartContextDesc   = "Required after research: findings, decisions, or plan the entry stage builds on."
 	ParamControlStageDesc   = "Target stage for jump."
 	ParamControlBriefDesc   = "For jump: when skipping ahead, everything the target stage relies on; when going back, what to change or redo."
-	ParamHandoffOutcomeDesc = "advance: continue to the next stage. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach."
+	ParamHandoffOutcomeDesc = "advance: continue to the next stage. fast: Research only: the change is small and concrete; skip Design and Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach."
 	ExecutionSequential     = "sequential"
 )
 

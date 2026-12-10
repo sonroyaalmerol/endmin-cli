@@ -101,7 +101,7 @@ func TestDescribeSchemas(t *testing.T) {
 	if task := start.Properties["task"]; task.Type != "string" || task.MinLength == nil || *task.MinLength != 1 || task.MaxLength == nil || *task.MaxLength != workflow.HandoffBytes || task.Description != "" {
 		t.Fatalf("workflow_start.task = %+v", task)
 	}
-	if stage := start.Properties["stage"]; stage.Type != "string" || !slices.Equal(stage.Enum, workflow.StageNames) || stage.Description != "Entry stage; defaults to research." {
+	if stage := start.Properties["stage"]; stage.Type != "string" || !slices.Equal(stage.Enum, workflow.StageNames) || stage.Description != "Entry stage; defaults to research. Use execute for small, concrete changes when context holds the plan." {
 		t.Fatalf("workflow_start.stage = %+v", stage)
 	}
 	if context := start.Properties["context"]; context.Type != "string" || context.MaxLength == nil || *context.MaxLength != workflow.HandoffBytes || context.MinLength != nil || context.Description != "Required after research: findings, decisions, or plan the entry stage builds on." {
@@ -129,7 +129,7 @@ func TestDescribeSchemas(t *testing.T) {
 	if markdown := handoff.Properties["markdown"]; *markdown.MinLength != 1 || markdown.MaxLength != nil {
 		t.Fatalf("workflow_handoff.markdown = %+v", markdown)
 	}
-	if outcome := handoff.Properties["outcome"]; !slices.Equal(outcome.Enum, []string{"advance", "done", "blocked"}) || outcome.Description != "advance: continue to the next stage. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach." {
+	if outcome := handoff.Properties["outcome"]; !slices.Equal(outcome.Enum, []string{"advance", "fast", "done", "blocked"}) || outcome.Description != "advance: continue to the next stage. fast: Research only: the change is small and concrete; skip Design and Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach." {
 		t.Fatalf("workflow_handoff.outcome = %+v", outcome)
 	}
 
@@ -169,9 +169,9 @@ func TestDescribeSchemas(t *testing.T) {
 func TestDescribeSchemasMatchTypeBoxShape(t *testing.T) {
 	desc := engine.New(newEnv(t).fake, nil, nil, engine.Config{}).Describe()
 	want := map[string]string{
-		"workflow_start":   `{"type":"object","required":["task"],"properties":{"task":{"type":"string","minLength":1,"maxLength":16384},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":"Entry stage; defaults to research."},"context":{"type":"string","maxLength":16384,"description":"Required after research: findings, decisions, or plan the entry stage builds on."}}}`,
+		"workflow_start":   `{"type":"object","required":["task"],"properties":{"task":{"type":"string","minLength":1,"maxLength":16384},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":"Entry stage; defaults to research. Use execute for small, concrete changes when context holds the plan."},"context":{"type":"string","maxLength":16384,"description":"Required after research: findings, decisions, or plan the entry stage builds on."}}}`,
 		"workflow_control": `{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["jump","pause","resume","stop"]},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":"Target stage for jump."},"brief":{"type":"string","maxLength":16384,"description":"For jump: when skipping ahead, everything the target stage relies on; when going back, what to change or redo."}}}`,
-		"workflow_handoff": `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":["advance","done","blocked"],"description":"advance: continue to the next stage. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach."}}}`,
+		"workflow_handoff": `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":["advance","fast","done","blocked"],"description":"advance: continue to the next stage. fast: Research only: the change is small and concrete; skip Design and Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach."}}}`,
 		"implement_worker": `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":16384,"description":"What to implement or fix in this pass."},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":"Filled in automatically in the Execute stage."}}}`,
 	}
 	for _, tool := range desc.Tools {

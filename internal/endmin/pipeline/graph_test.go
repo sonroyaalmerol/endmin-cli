@@ -14,6 +14,7 @@ func TestMainGraphRoutesEveryVerdictAndOutcome(t *testing.T) {
 	graph := MainGraph()
 	accept := map[acceptKey]StageID{
 		{StageResearch, OutcomeAdvance}: StageDesign,
+		{StageResearch, OutcomeFast}:    StageExecute,
 		{StageResearch, OutcomeDone}:    stageEnd,
 		{StageResearch, OutcomeBlocked}: StageResearch,
 		{StageDesign, OutcomeAdvance}:   StagePlan,
@@ -36,7 +37,7 @@ func TestMainGraphRoutesEveryVerdictAndOutcome(t *testing.T) {
 	}
 	for _, stage := range []StageID{StageResearch, StageDesign, StagePlan, StageExecute} {
 		for _, verdict := range []Verdict{VerdictAccept, VerdictRevise, VerdictRecover, VerdictHalt} {
-			for _, outcome := range []Outcome{OutcomeAdvance, OutcomeDone, OutcomeBlocked, OutcomeApprove, OutcomeChanges} {
+			for _, outcome := range []Outcome{OutcomeAdvance, OutcomeFast, OutcomeDone, OutcomeBlocked, OutcomeApprove, OutcomeChanges} {
 				want, wantErr := expectedMainRoute(graph, accept, stage, verdict, outcome)
 				got, err := graph.Next(stage, verdict, outcome)
 				assertRoute(t, stage, verdict, outcome, got, err, want, wantErr)
