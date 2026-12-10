@@ -221,7 +221,10 @@ func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, s
 	done := make(chan error, 1)
 	wg.Go(func() {
 		_, copyErr := io.Copy(stdout, conn)
-		done <- copyErr
+		select {
+		case done <- copyErr:
+		case <-ctx.Done():
+		}
 	})
 	select {
 	case copyErr := <-done:
