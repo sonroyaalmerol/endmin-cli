@@ -75,10 +75,6 @@ func nameIndex(snap Snapshot) map[string]string {
 	return index
 }
 
-func ResolveName(cfg modelconfig.Router, snap Snapshot, key string) (string, bool) {
-	return resolveName(cfg, snap, key, nameIndex(snap))
-}
-
 func resolveName(cfg modelconfig.Router, snap Snapshot, key string, index map[string]string) (string, bool) {
 	names := []string{}
 	if alias := cfg.Aliases[key]; alias != "" {
@@ -121,11 +117,6 @@ const (
 	ceilingApplied
 	ceilingYielded
 )
-
-func Rank(cfg modelconfig.Router, snap Snapshot, stage string, dist map[string]float64, cands []Candidate, est Estimate) []Scored {
-	out, _, _ := rankCapped(cfg, snap, stage, dist, cands, est)
-	return out
-}
 
 func rankCapped(cfg modelconfig.Router, snap Snapshot, stage string, dist map[string]float64, cands []Candidate, est Estimate) ([]Scored, ceilingOutcome, []string) {
 	index := nameIndex(snap)

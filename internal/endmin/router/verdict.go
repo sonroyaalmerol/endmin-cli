@@ -81,7 +81,6 @@ type Verdict struct {
 type ActionKind string
 
 const (
-	ActionNone  ActionKind = ""
 	ActionJump  ActionKind = "jump"
 	ActionStart ActionKind = "start"
 	ActionVeto  ActionKind = "veto"

@@ -24,7 +24,6 @@ const (
 	SkillsCandidateFmt            = "%d. %s: %s"
 	SkillsCandidateNoDescFmt      = "%d. %s"
 	SkillsQuestionInstructionsFmt = "Judge whether this installed skill helps with the task: %s: %s"
-	SkillsQuestionNoDescFmt       = "Judge whether this installed skill helps with the task: %s"
 	SkillsQuestionTrue            = "It helps with the task"
 	SkillsQuestionFalse           = "It does not help with the task"
 )

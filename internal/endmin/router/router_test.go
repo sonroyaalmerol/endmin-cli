@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"os"
 	"path/filepath"
@@ -25,10 +26,22 @@ var fixedNow = time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
 func writeSnapshot(t *testing.T, snap Snapshot) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), SnapshotName)
-	if err := WriteSnapshot(path, snap); err != nil {
+	writeSnapshotFile(t, path, snap)
+	return path
+}
+
+func writeSnapshotFile(t *testing.T, path string, snap Snapshot) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return path
+	data, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func keys(ranked []Scored) []string {
@@ -416,9 +429,7 @@ func TestOrderUsesTheDefaultPathAndClassifier(t *testing.T) {
 	dir := t.TempDir()
 	snap := testSnapshot()
 	snap.Fetched = fixedNow
-	if err := WriteSnapshot(SnapshotPath(dir), snap); err != nil {
-		t.Fatal(err)
-	}
+	writeSnapshotFile(t, SnapshotPath(dir), snap)
 	deps := Deps{Cfg: testRouter(), Models: newScripted(`{"c":"coding","p":1}`), AgentDir: dir, Now: func() time.Time { return fixedNow }}
 	decision := Order(ctx, deps, "research", "Map the architecture", []string{"prov/strong", "prov/cheap"})
 	if decision.Source != SourceClassifier || len(decision.Ranked) != 2 || decision.Notes[0] != "router[classifier]: prov/strong U=1.00 [standard] | prov/cheap U=0.50 [standard]" {
@@ -451,9 +462,7 @@ func TestOrderCachesTheSnapshotByMtime(t *testing.T) {
 	write := func(snap Snapshot) {
 		t.Helper()
 		snap.Fetched = fixedNow
-		if err := WriteSnapshot(path, snap); err != nil {
-			t.Fatal(err)
-		}
+		writeSnapshotFile(t, path, snap)
 	}
 
 	write(testSnapshot())

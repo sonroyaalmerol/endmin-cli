@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,20 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 )
+
+func writeSnapshot(t *testing.T, path string, snap router.Snapshot) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func uniform(v float64) map[string]float64 {
 	out := map[string]float64{}
@@ -40,7 +55,7 @@ func TestEngineWiresTheRouterIntoTheWorkers(t *testing.T) {
 			"mimo-v2.6-flash":        uniform(90),
 		},
 	}
-	must(t, router.WriteSnapshot(router.SnapshotPath(e.agentDir), snap))
+	writeSnapshot(t, router.SnapshotPath(e.agentDir), snap)
 	cfg := testPrefs()
 	cfg.Router = &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
 	deciderCalls := 0
