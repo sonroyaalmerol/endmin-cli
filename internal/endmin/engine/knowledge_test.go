@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/knowledge"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -43,7 +44,7 @@ func TestKnowledgeMapFollowsResearchHandoff(t *testing.T) {
 	sink, kinds := knowledgeEvents(t)
 	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{
 		AgentDir: e.agentDir,
-		Models:   testPrefs(),
+		Models:   endmintest.TestPrefs(),
 		Events:   sink,
 	})
 	id := e.startResearch(startPrompt)
@@ -166,7 +167,7 @@ func TestKnowledgeFailureKeepsHandoff(t *testing.T) {
 	sink, kinds := knowledgeEvents(t)
 	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{
 		AgentDir:  e.agentDir,
-		Models:    testPrefs(),
+		Models:    endmintest.TestPrefs(),
 		Events:    sink,
 		Knowledge: failingIndexer{},
 	})

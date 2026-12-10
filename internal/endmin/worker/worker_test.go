@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
@@ -244,7 +245,7 @@ func TestReadChangeNote(t *testing.T) {
 }
 
 func (e *env) client() *llm.Client {
-	deps := e.deps(testPrefs(), nil, nil)
+	deps := e.deps(endmintest.TestPrefs(), nil, nil)
 	return llm.NewClient(deps.Config.Models, llm.KeyResolver{Providers: deps.Config.Models.Providers, AgentDir: e.agentDir}, deps.Doer)
 }
 
@@ -255,9 +256,9 @@ func TestRunScoutLoopsInProcess(t *testing.T) {
 	commitAll(t, repo)
 	e.llmScript = func(index int, _ map[string]any) string {
 		if index == 0 {
-			return llmToolCall("call_read", "scout_read", `{"path":"retry.go","line":1,"limit":5}`)
+			return endmintest.LLMToolCall("call_read", "scout_read", `{"path":"retry.go","line":1,"limit":5}`)
 		}
-		return llmSubmit("See retry.go:1, retry.go:40 and retry.go:2.\n\n## Findings\nSee retry.go:1.\n\n## Paths\nretry.go\n", "advance")
+		return endmintest.LLMSubmit("See retry.go:1, retry.go:40 and retry.go:2.\n\n## Findings\nSee retry.go:1.\n\n## Paths\nretry.go\n", "advance")
 	}
 	client := e.client()
 	runner := worker.ExecRunner{}
@@ -283,7 +284,7 @@ func TestRunScoutLoopsInProcess(t *testing.T) {
 
 	e.resetLLM()
 	e.llmScript = func(int, map[string]any) string {
-		return llmSubmit("## Verdict\napprove\n\n## Findings\nreviewed\n", "approve")
+		return endmintest.LLMSubmit("## Verdict\napprove\n\n## Findings\nreviewed\n", "approve")
 	}
 	review, reviewOutput, err := worker.RunScout(context.Background(), runner, worker.Config{}, worker.ScoutParams{
 		Client: client,
@@ -306,9 +307,9 @@ func TestRunImplementerLoopsInProcess(t *testing.T) {
 	repo := initRepo(t)
 	e.llmScript = func(index int, _ map[string]any) string {
 		if index == 0 {
-			return llmToolCall("call_write", "write", `{"path":"a.go","content":"package a\n"}`)
+			return endmintest.LLMToolCall("call_write", "write", `{"path":"a.go","content":"package a\n"}`)
 		}
-		return llmSubmit("## Changes\nWrote a.go.\n\n## Checks\ngo build ./...\n", "done")
+		return endmintest.LLMSubmit("## Changes\nWrote a.go.\n\n## Checks\ngo build ./...\n", "done")
 	}
 	feed := worker.CreateFeed(nil, worker.NewWidgets(), "Implementer x", filepath.Join(t.TempDir(), "implement-1.log"), nil)
 	result, err := worker.RunImplementer(context.Background(), e.runner, worker.Config{}, e.client(), worker.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo, Feed: feed})
@@ -507,7 +508,7 @@ func TestImplementWorkerSkipsAuthProvidersAndLimitedModels(t *testing.T) {
 
 func TestWorkerInventoryExcludesProviders(t *testing.T) {
 	e := newEnv(t)
-	cfg := testPrefs()
+	cfg := endmintest.TestPrefs()
 	cfg.Roles[role.Scout] = append(slices.Clone(cfg.Roles[role.Scout]), "cloudflare-workers-ai/@cf/cloudflare/clef-flash")
 	cfg.Providers = map[string]modelconfig.Provider{"cloudflare-workers-ai": {Tools: true}}
 	cfg.ExcludeProviders = []string{"cloudflare-workers-ai", modelconfig.DriverProvider}
@@ -524,7 +525,7 @@ func TestWorkerInventoryExcludesProviders(t *testing.T) {
 
 func TestWorkerInventoryNeedsProvidersAndKeys(t *testing.T) {
 	newEnv(t)
-	cfg := testPrefs()
+	cfg := endmintest.TestPrefs()
 	cfg.Providers = map[string]modelconfig.Provider{"zai": {Tools: true}}
 	keys, err := worker.WorkerModels(context.Background(), cfg, t.TempDir())
 	if err != nil || len(keys) == 0 {

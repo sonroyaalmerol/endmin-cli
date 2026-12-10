@@ -22,20 +22,19 @@ import (
 )
 
 const (
-	agentName        = "endmin-api"
-	agentVersion     = "1"
-	defaultMaxTurns  = 100
-	maxToolTextBytes = 64 << 10
-	modelConfigID    = "model"
-	effortConfigID   = "thought_level"
-	effortLow        = "low"
-	effortMedium     = "medium"
-	effortHigh       = "high"
-	modeDefault      = "default"
-	modePlan         = "plan"
-	sessionPrefix    = "api-"
-	callIDPrefix     = "call_"
-	mcpTimeout       = 30 * time.Second
+	agentName       = "endmin-api"
+	agentVersion    = "1"
+	defaultMaxTurns = 100
+	modelConfigID   = "model"
+	effortConfigID  = "thought_level"
+	effortLow       = "low"
+	effortMedium    = "medium"
+	effortHigh      = "high"
+	modeDefault     = "default"
+	modePlan        = "plan"
+	sessionPrefix   = "api-"
+	callIDPrefix    = "call_"
+	mcpTimeout      = 30 * time.Second
 )
 
 var (
@@ -742,7 +741,7 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) string {
 		s.emitToolResult(call.ID, title, acp.ToolKindOther, input, text, true)
 		return text
 	}
-	text := clipText(result.Text)
+	text := llm.ClipToolText(result.Text)
 	s.emitToolResult(call.ID, title, acp.ToolKindOther, input, text, result.IsError)
 	return text
 }
@@ -847,13 +846,6 @@ func bridgeInput(server, tool string, args json.RawMessage) json.RawMessage {
 		return json.RawMessage(`{}`)
 	}
 	return data
-}
-
-func clipText(text string) string {
-	if len(text) <= maxToolTextBytes {
-		return text
-	}
-	return text[:maxToolTextBytes] + "\n[output truncated]"
 }
 
 func validEffort(value string) bool {

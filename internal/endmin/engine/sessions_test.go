@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -76,7 +77,7 @@ func TestGuardrails_WorkflowStart(t *testing.T) {
 	e.expectStatus("Endmin " + id + ": Research")
 	e.expectActive("read", "agy_worker", "workflow_handoff", "workflow_control")
 	kickoff := fmt.Sprintf("Endmin Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(root, "task.md"), fmt.Sprintf(workflow.KickoffStoreFmt, e.store.Workspace())+" "+workflow.KickoffTail)
-	e.expectMessage(kickoff+" "+strings.Join(testPrefs().PresetFor("zai", "glm-5.4").KickoffExtra, " "), false)
+	e.expectMessage(kickoff+" "+strings.Join(endmintest.TestPrefs().PresetFor("zai", "glm-5.4").KickoffExtra, " "), false)
 	started := e.fake.CustomEntries(workflow.StageStartedType)
 	if len(started) != 1 || string(started[0]) != fmt.Sprintf(`{"id":%q,"stage":0}`, id) {
 		t.Fatalf("workflow-stage-started entries = %s", started)
@@ -1008,7 +1009,7 @@ func TestGuardrails_WorkflowBeginInherit(t *testing.T) {
 	if got := e.lastMarkerEntry(); got != fmt.Sprintf(`{"id":%q,"stage":0,"primary":{"provider":"zai","id":"glm-5.4","thinking":"high"}}`, id) {
 		t.Fatalf("stage marker entry = %s", got)
 	}
-	e.expectMessage(fmt.Sprintf("Endmin Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(e.store.RunDir(id), "task.md"), fmt.Sprintf(workflow.KickoffStoreFmt, e.store.Workspace())+" "+workflow.KickoffTail+" "+strings.Join(testPrefs().PresetFor("zai", "glm-5.4").KickoffExtra, " ")), false)
+	e.expectMessage(fmt.Sprintf("Endmin Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(e.store.RunDir(id), "task.md"), fmt.Sprintf(workflow.KickoffStoreFmt, e.store.Workspace())+" "+workflow.KickoffTail+" "+strings.Join(endmintest.TestPrefs().PresetFor("zai", "glm-5.4").KickoffExtra, " ")), false)
 
 	must(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
 	if len(e.fake.SetModels) != 1 {

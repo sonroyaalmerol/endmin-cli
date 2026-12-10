@@ -2,7 +2,6 @@ package worker_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
@@ -22,32 +22,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
-func writeSnapshot(t *testing.T, path string, snap router.Snapshot) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	data, err := json.Marshal(snap)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-var livebenchCategories = []string{"reasoning", "coding", "long_agentic", "browser", "data_analysis", "research", "design"}
-
-func uniform(v float64) map[string]float64 {
-	out := make(map[string]float64, len(livebenchCategories))
-	for _, category := range livebenchCategories {
-		out[category] = v
-	}
-	return out
-}
-
 func scoreRow(coding, reasoning float64) map[string]float64 {
-	out := uniform(50)
+	out := endmintest.Uniform(50)
 	out["coding"], out["long_agentic"], out["browser"], out["reasoning"] = coding, coding, coding, reasoning
 	return out
 }
@@ -56,20 +32,20 @@ func snapshotFavouring(models map[string]map[string]float64) router.Snapshot {
 	return router.Snapshot{
 		Release: "2025-06-01",
 		Fetched: time.Now(),
-		P10:     uniform(50),
-		P90:     uniform(90),
+		P10:     endmintest.Uniform(50),
+		P90:     endmintest.Uniform(90),
 		Models:  models,
 	}
 }
 
 func (e *env) enableRouter(t *testing.T, snap router.Snapshot, mutate func(*modelconfig.Router)) {
 	t.Helper()
-	e.enableRouterConfig(t, snap, testPrefs(), mutate)
+	e.enableRouterConfig(t, snap, endmintest.TestPrefs(), mutate)
 }
 
 func (e *env) enableRouterConfig(t *testing.T, snap router.Snapshot, cfg modelconfig.Config, mutate func(*modelconfig.Router)) {
 	t.Helper()
-	writeSnapshot(t, router.SnapshotPath(e.agentDir), snap)
+	endmintest.WriteSnapshot(t, router.SnapshotPath(e.agentDir), snap)
 	block := &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
 	if mutate != nil {
 		mutate(block)
@@ -587,7 +563,7 @@ func TestRouter_AgyReviewUnrankedWithoutADecider(t *testing.T) {
 
 	e.runner.Reset()
 	bare := e.deps(func() modelconfig.Config {
-		cfg := testPrefs()
+		cfg := endmintest.TestPrefs()
 		cfg.Router = &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
 		return cfg
 	}(), nil, nil)
@@ -619,7 +595,7 @@ func TestRouter_DisabledLeavesTheAgyWorkerAlone(t *testing.T) {
 		e.goLimited = false
 	})
 	bare := e.deps(func() modelconfig.Config {
-		cfg := testPrefs()
+		cfg := endmintest.TestPrefs()
 		cfg.Router = &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
 		return cfg
 	}(), nil, nil)
@@ -642,10 +618,10 @@ func expectHits(t *testing.T, e *env, want map[string]int, usage int) {
 func TestRouter_QuotaUtilizationRanksTheImplementerPools(t *testing.T) {
 	e := newEnv(t)
 	e.enableRouter(t, snapshotFavouring(map[string]map[string]float64{
-		"gemini-4-carbon-medium": uniform(60),
-		"glm-5.4":                uniform(60),
-		"kimi-k2.7-code":         uniform(70),
-		"deepseek-v4.1-flash":    uniform(70),
+		"gemini-4-carbon-medium": endmintest.Uniform(60),
+		"glm-5.4":                endmintest.Uniform(60),
+		"kimi-k2.7-code":         endmintest.Uniform(70),
+		"deepseek-v4.1-flash":    endmintest.Uniform(70),
 	}), nil)
 	store := workflow.New(e.agentDir)
 	run := store.RunDir("run-quota1")
@@ -691,8 +667,8 @@ func TestRouter_QuotaUtilizationRanksTheImplementerPools(t *testing.T) {
 func TestRouter_QuotaUtilizationRanksTheScoutPools(t *testing.T) {
 	e := newEnv(t)
 	e.enableRouter(t, snapshotFavouring(map[string]map[string]float64{
-		"glm-5.3-flash":   uniform(60),
-		"mimo-v2.6-flash": uniform(90),
+		"glm-5.3-flash":   endmintest.Uniform(60),
+		"mimo-v2.6-flash": endmintest.Uniform(90),
 	}), nil)
 	calls := e.scriptDecider(`{"c":"reasoning","p":0.9}`)
 	ctx := context.Background()
@@ -731,12 +707,12 @@ func TestRouter_QuotaUtilizationRanksTheScoutPools(t *testing.T) {
 func TestRouter_QuotaUtilizationRanksTheReviewerPools(t *testing.T) {
 	e := newEnv(t)
 	e.stagedRun(true)
-	cfg := testPrefs()
+	cfg := endmintest.TestPrefs()
 	cfg.Roles[role.Reviewer] = []string{"antigravity/gemini-4-carbon-medium", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"}
 	e.enableRouterConfig(t, snapshotFavouring(map[string]map[string]float64{
-		"gemini-4-carbon-medium": uniform(60),
-		"kimi-k2.7-code":         uniform(70),
-		"deepseek-v4.1-flash":    uniform(70),
+		"gemini-4-carbon-medium": endmintest.Uniform(60),
+		"kimi-k2.7-code":         endmintest.Uniform(70),
+		"deepseek-v4.1-flash":    endmintest.Uniform(70),
 	}), cfg, nil)
 	calls := e.scriptDecider(`{"c":"coding","p":0.9}`)
 	ctx := context.Background()
@@ -789,7 +765,7 @@ func TestRouter_DroppedScoutNeverDispatched(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
-			cfg := testPrefs()
+			cfg := endmintest.TestPrefs()
 			cfg.Roles[role.Scout] = []string{unscored, scored}
 			e.enableRouterConfig(t, snapshotFavouring(map[string]map[string]float64{"glm-5.3-flash": scoreRow(80, 80)}), cfg, func(block *modelconfig.Router) { block.Unscored = tc.mode })
 			e.scriptDecider(`{"c":"reasoning","p":0.9}`)
@@ -821,7 +797,7 @@ func TestRouter_NeverDispatchesIneligibleModels(t *testing.T) {
 		"zai/glm-5.3-flash",
 		"zai/glm-5.4",
 	)
-	cfg := testPrefs()
+	cfg := endmintest.TestPrefs()
 	cfg.Roles[role.Scout] = []string{"opencode-go/grok-4.7", "zai/glm-5.3-flash"}
 	cfg.Roles[role.Implementer] = []string{"opencode-go/grok-4.7", "ollama-cloud/kimi-k2.7-code"}
 	e.enableRouterConfig(t, snapshotFavouring(map[string]map[string]float64{
@@ -868,7 +844,7 @@ func TestRouter_NeverDispatchesIneligibleModels(t *testing.T) {
 		}
 	}
 
-	cfgIneligOnly := testPrefs()
+	cfgIneligOnly := endmintest.TestPrefs()
 	cfgIneligOnly.Roles[role.Scout] = []string{"opencode-go/grok-4.7"}
 	deps := e.deps(cfgIneligOnly, router.NewEscalator(), router.NewClassifier())
 	agyOnlyInelig := worker.NewAgyWorker(deps)

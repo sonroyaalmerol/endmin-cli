@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -61,7 +62,7 @@ func TestAgyReviewOutputOverflowKeepsFinalAnswer(t *testing.T) {
 		lines:  append(linesOf(filler), reviewFinal),
 		result: worker.Result{Stdout: filler, Truncated: true},
 	}
-	deps := e.deps(testPrefs(), nil, nil)
+	deps := e.deps(endmintest.TestPrefs(), nil, nil)
 	deps.Runner, deps.Store = sr, store
 	agy := worker.NewAgyWorker(deps)
 

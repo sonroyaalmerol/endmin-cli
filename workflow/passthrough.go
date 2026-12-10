@@ -66,7 +66,7 @@ func askUserTool(h *Host) llm.Tool {
 				return "", err
 			}
 			var input askUserArgs
-			if err := decodeToolArgs(args, &input); err != nil {
+			if err := llm.DecodeArgs(args, &input); err != nil {
 				return "", err
 			}
 			question := strings.TrimSpace(input.Question)
@@ -113,7 +113,7 @@ func todoTool(h *Host) llm.Tool {
 				return "", err
 			}
 			var input todoArgs
-			if err := decodeToolArgs(args, &input); err != nil {
+			if err := llm.DecodeArgs(args, &input); err != nil {
 				return "", err
 			}
 			var lines []string
@@ -181,14 +181,4 @@ func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args j
 		return endmin.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
 	return endmin.MCPResult{Text: text}, nil
-}
-
-func decodeToolArgs(args json.RawMessage, target any) error {
-	trimmed := strings.TrimSpace(string(args))
-	if trimmed == "" {
-		trimmed = "{}"
-	}
-	decoder := json.NewDecoder(strings.NewReader(trimmed))
-	decoder.DisallowUnknownFields()
-	return decoder.Decode(target)
 }

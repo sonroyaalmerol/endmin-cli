@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
@@ -155,7 +156,7 @@ func (e *compactEnv) selectLabels() [][]string {
 	defer e.mu.Unlock()
 	var out [][]string
 	for _, options := range e.selects {
-		out = append(out, labelsFrom(options))
+		out = append(out, endmintest.LabelsFrom(options))
 	}
 	return out
 }
@@ -198,14 +199,6 @@ func expectLastNotify(t *testing.T, fake *portstest.Fake, reason string) {
 	if got := fake.Notifies[len(fake.Notifies)-1]; got != want {
 		t.Fatalf("last notify = %+v, want %+v", got, want)
 	}
-}
-
-func labelsFrom(options []string) []string {
-	out := make([]string, 0, len(options))
-	for _, option := range options {
-		out = append(out, strings.SplitN(option, " — ", 2)[0])
-	}
-	return out
 }
 
 func sameLabels(got [][]string, want ...[]string) bool {

@@ -141,7 +141,7 @@ func (c *Client) Tools() []llm.Tool {
 					return "", err
 				}
 				var input searchArgs
-				if err := decodeToolArgs(args, &input); err != nil {
+				if err := llm.DecodeArgs(args, &input); err != nil {
 					return "", err
 				}
 				return c.Search(ctx, input.Query, input.Count)
@@ -158,7 +158,7 @@ func (c *Client) Tools() []llm.Tool {
 					return "", err
 				}
 				var input fetchArgs
-				if err := decodeToolArgs(args, &input); err != nil {
+				if err := llm.DecodeArgs(args, &input); err != nil {
 					return "", err
 				}
 				return c.Fetch(ctx, input.URL)
@@ -352,14 +352,4 @@ func cleanHTML(text string) string {
 		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")
-}
-
-func decodeToolArgs(args json.RawMessage, target any) error {
-	trimmed := strings.TrimSpace(string(args))
-	if trimmed == "" {
-		trimmed = "{}"
-	}
-	decoder := json.NewDecoder(strings.NewReader(trimmed))
-	decoder.DisallowUnknownFields()
-	return decoder.Decode(target)
 }

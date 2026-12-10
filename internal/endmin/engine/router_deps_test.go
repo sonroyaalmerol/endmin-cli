@@ -3,7 +3,6 @@ package engine_test
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
@@ -18,45 +18,23 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 )
 
-func writeSnapshot(t *testing.T, path string, snap router.Snapshot) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	data, err := json.Marshal(snap)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func uniform(v float64) map[string]float64 {
-	out := map[string]float64{}
-	for _, category := range []string{"reasoning", "coding", "long_agentic", "browser", "data_analysis", "research", "design"} {
-		out[category] = v
-	}
-	return out
-}
-
 func TestEngineWiresTheRouterIntoTheWorkers(t *testing.T) {
 	e := newEnv(t)
 	snap := router.Snapshot{
 		Release: "2025-06-01",
 		Fetched: time.Now(),
-		P10:     uniform(50),
-		P90:     uniform(90),
+		P10:     endmintest.Uniform(50),
+		P90:     endmintest.Uniform(90),
 		Models: map[string]map[string]float64{
-			"gemini-4-carbon-medium": uniform(80),
-			"glm-5.4":                uniform(60),
-			"kimi-k2.7-code":         uniform(95),
-			"glm-5.3-flash":          uniform(60),
-			"mimo-v2.6-flash":        uniform(90),
+			"gemini-4-carbon-medium": endmintest.Uniform(80),
+			"glm-5.4":                endmintest.Uniform(60),
+			"kimi-k2.7-code":         endmintest.Uniform(95),
+			"glm-5.3-flash":          endmintest.Uniform(60),
+			"mimo-v2.6-flash":        endmintest.Uniform(90),
 		},
 	}
-	writeSnapshot(t, router.SnapshotPath(e.agentDir), snap)
-	cfg := testPrefs()
+	endmintest.WriteSnapshot(t, router.SnapshotPath(e.agentDir), snap)
+	cfg := endmintest.TestPrefs()
 	cfg.Router = &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
 	deciderCalls := 0
 	e.fake.CompleteFn = func(_ context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error) {

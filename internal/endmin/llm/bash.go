@@ -31,7 +31,7 @@ func bashTool(w workspace) Tool {
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed bashArgs
-			if err := decodeArgs(args, &parsed); err != nil {
+			if err := DecodeArgs(args, &parsed); err != nil {
 				return "", err
 			}
 			if strings.TrimSpace(parsed.Command) == "" {

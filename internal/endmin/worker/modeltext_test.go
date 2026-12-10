@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
@@ -186,7 +187,7 @@ func TestAgyWorkerCustomReviewer(t *testing.T) {
 	if review.IsError || review.Details["model"] != "zai/custom-reviewer" {
 		t.Fatalf("review = %+v", review)
 	}
-	if prompts := e.promptLabels(); len(prompts) != 1 || !slices.Equal(labelsFrom(prompts[0]), []string{"zai/custom-reviewer", "Wait"}) {
+	if prompts := e.promptLabels(); len(prompts) != 1 || !slices.Equal(endmintest.LabelsFrom(prompts[0]), []string{"zai/custom-reviewer", "Wait"}) {
 		t.Fatalf("picker options = %q, want the custom reviewer and Wait", prompts)
 	}
 	if models := e.llmModels(); !slices.Equal(models, []string{"custom-reviewer"}) {
@@ -204,7 +205,7 @@ func TestAgyWorkerCustomReviewer(t *testing.T) {
 
 func TestAgyWorkerRequestedModelMustBeListed(t *testing.T) {
 	e := newEnv(t)
-	e.useModels(testPrefs())
+	e.useModels(endmintest.TestPrefs())
 	ctx := context.Background()
 
 	_, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map", Model: "zai/not-listed"}, nil)
@@ -219,7 +220,7 @@ func TestAgyWorkerRequestedModelMustBeListed(t *testing.T) {
 	if models := e.llmModels(); !slices.Equal(models, []string{"glm-5.3-flash"}) {
 		t.Fatalf("scout models = %q", models)
 	}
-	e.useInventory(testPiInventory(), defaultAgyListing+"glm-5.3-flash\tAlso on agy\n", testPrefs())
+	e.useInventory(testPiInventory(), defaultAgyListing+"glm-5.3-flash\tAlso on agy\n", endmintest.TestPrefs())
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map", Model: "glm-5.3-flash"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, `model "glm-5.3-flash" matches several available models; name it as provider/id: zai/glm-5.3-flash or antigravity/glm-5.3-flash`)
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
@@ -61,7 +62,7 @@ func TestGuardrails_PrimaryReplacementAndRestore(t *testing.T) {
 	if len(selects) != 1 || selects[0].Title != "primary: zai/glm-5.4 unavailable (429). Choose a temporary replacement." {
 		t.Fatalf("picker = %+v", selects)
 	}
-	if got := labels(selects[0].Options); !slices.Equal(got, []string{"ollama-cloud/mimo-v2.6-flash", "Wait"}) || selects[0].Options[0] != "ollama-cloud/mimo-v2.6-flash — 40% included headroom" || selects[0].Options[1] != availability.WaitOption {
+	if got := endmintest.LabelsFrom(selects[0].Options); !slices.Equal(got, []string{"ollama-cloud/mimo-v2.6-flash", "Wait"}) || selects[0].Options[0] != "ollama-cloud/mimo-v2.6-flash — 40% included headroom" || selects[0].Options[1] != availability.WaitOption {
 		t.Fatalf("picker options = %q", selects[0].Options)
 	}
 

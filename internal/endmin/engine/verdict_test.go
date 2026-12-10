@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -67,7 +68,7 @@ func (s *eventSink) verdicts() []engine.VerdictData {
 
 func (e *env) classifyWith(classifier engine.Classifier, sink *eventSink) {
 	e.t.Helper()
-	cfg := engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: e.withLLM(testPrefs()), Classifier: classifier}
+	cfg := engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: e.withLLM(endmintest.TestPrefs()), Classifier: classifier}
 	if sink != nil {
 		cfg.Events = sink.record
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
@@ -269,7 +270,7 @@ func TestHandoffEmitsEvents(t *testing.T) {
 	}
 	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{
 		AgentDir: e.agentDir,
-		Models:   testPrefs(),
+		Models:   endmintest.TestPrefs(),
 		Events:   sink,
 	})
 	id := e.startResearch(startPrompt)

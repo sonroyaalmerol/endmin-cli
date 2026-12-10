@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,12 +15,12 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
@@ -71,11 +70,11 @@ type env struct {
 	onAgy           context.CancelFunc
 }
 
-func newEnv(t *testing.T) *env { t.Helper(); return newEnvWithModels(t, testPrefs()) }
+func newEnv(t *testing.T) *env { t.Helper(); return newEnvWithModels(t, endmintest.TestPrefs()) }
 
 func newBareEnv(t *testing.T) *env {
 	t.Helper()
-	return newEnvWith(t, testPrefs(), false)
+	return newEnvWith(t, endmintest.TestPrefs(), false)
 }
 
 func newEnvWithModels(t *testing.T, models modelconfig.Config) *env {
@@ -134,18 +133,6 @@ func testPiInventory() []ports.ModelRef {
 }
 
 const agyModelsListing = "gemini-4-hydrogen-low\tGemini 4 Hydrogen Low\ngemini-4-carbon-medium\tGemini 4 Carbon Medium\n"
-
-func testPrefs() modelconfig.Config {
-	return modelconfig.Config{
-		Roles: map[role.Role][]string{
-			role.Scout:       {"zai/glm-5.3-flash", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
-			role.Implementer: {"antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"},
-			role.Reviewer:    {"antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium", "zai/glm-5.4"},
-			role.Compactor:   {"zai/glm-5.3-flash", "zai/glm-5.4"},
-		},
-		Preferences: []string{"zai/glm-5.3-flash", "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
-	}
-}
 
 func copyContracts(t *testing.T, agentDir string) {
 	t.Helper()
@@ -209,17 +196,7 @@ func (e *env) withLLM(models modelconfig.Config) modelconfig.Config {
 }
 
 func (e *env) agyHandoff(prompt string) string {
-	body := e.agyResponse
-	if strings.Contains(prompt, "implement schema") {
-		if strings.Contains(body, "## Changes") {
-			return body
-		}
-		return "## Changes\n" + body + "\n\n## Checks\nnone\n\nOUTCOME: done"
-	}
-	if strings.Contains(body, "## Verdict") {
-		return body
-	}
-	return "## Verdict\napprove\n\n## Findings\n" + body + "\n\nOUTCOME: approve"
+	return endmintest.AgyHandoff(e.agyResponse, prompt)
 }
 
 func (e *env) startLLMServer() {
@@ -250,79 +227,20 @@ func (e *env) startLLMServer() {
 			reply = script(index, request)
 		}
 		if reply == "" {
-			stage := llmStage(request)
+			stage := endmintest.LLMStage(request)
 			if markdown == "" {
-				markdown = defaultLLMMarkdown(stage)
+				markdown = endmintest.DefaultLLMMarkdown(stage)
 			}
 			if outcome == "" {
-				outcome = defaultLLMOutcome(stage)
+				outcome = endmintest.DefaultLLMOutcome(stage)
 			}
-			reply = llmSubmit(markdown, outcome)
+			reply = endmintest.LLMSubmit(markdown, outcome)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, reply)
 	}))
 	e.t.Cleanup(srv.Close)
 	e.llmURL = srv.URL
-}
-
-func llmStage(request map[string]any) string {
-	names := map[string]bool{}
-	tools, _ := request["tools"].([]any)
-	enum := map[string]bool{}
-	for _, item := range tools {
-		tool, _ := item.(map[string]any)
-		function, _ := tool["function"].(map[string]any)
-		name, _ := function["name"].(string)
-		names[name] = true
-		if name == "submit_output" {
-			params, _ := function["parameters"].(map[string]any)
-			properties, _ := params["properties"].(map[string]any)
-			outcome, _ := properties["outcome"].(map[string]any)
-			values, _ := outcome["enum"].([]any)
-			for _, value := range values {
-				text, _ := value.(string)
-				enum[text] = true
-			}
-		}
-	}
-	switch {
-	case names["write"] && names["bash"]:
-		return "implement"
-	case names["scout_files"] && enum["approve"]:
-		return "review"
-	case names["scout_files"]:
-		return "discover"
-	}
-	return "discover"
-}
-
-func defaultLLMMarkdown(stage string) string {
-	switch stage {
-	case "implement":
-		return "## Changes\nEdited retry.go.\n\n## Checks\ngo test ./...\n"
-	case "review":
-		return "## Verdict\napprove\n\n## Findings\nNo actionable findings.\n"
-	}
-	return "## Findings\nSee retry.go:4 and retry.go:40.\n\n## Paths\nretry.go\n"
-}
-
-func defaultLLMOutcome(stage string) string {
-	switch stage {
-	case "implement":
-		return "done"
-	case "review":
-		return "approve"
-	}
-	return "advance"
-}
-
-func llmSubmit(markdown, outcome string) string {
-	args, err := json.Marshal(map[string]string{"markdown": markdown, "outcome": outcome})
-	if err != nil {
-		return `{"choices":[]}`
-	}
-	return fmt.Sprintf(`{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_submit","type":"function","function":{"name":"submit_output","arguments":%q}}]},"finish_reason":"tool_calls"}]}`, string(args))
 }
 
 func (e *env) set(fn func()) {
@@ -550,12 +468,7 @@ func (e *env) expectActive(want ...string) {
 	}
 }
 
-func must(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
+var must = endmintest.Must
 
 func expectError(t *testing.T, err error, text string) {
 	t.Helper()
@@ -567,25 +480,13 @@ func expectError(t *testing.T, err error, text string) {
 	}
 }
 
-func git(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-	return string(out)
-}
-
 func initRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
-	git(t, repo, "init", "-q")
+	endmintest.Git(t, repo, "init", "-q")
 	must(t, os.WriteFile(filepath.Join(repo, "retry.go"), []byte("package retry\n"), 0o600))
-	git(t, repo, "add", "-A")
-	git(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init")
+	endmintest.Git(t, repo, "add", "-A")
+	endmintest.Git(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init")
 	return repo
 }
 
@@ -594,14 +495,6 @@ func (e *env) readFile(path string) string {
 	data, err := e.store.ReadFile(path)
 	must(e.t, err)
 	return string(data)
-}
-
-func labels(options []string) []string {
-	out := make([]string, 0, len(options))
-	for _, option := range options {
-		out = append(out, strings.SplitN(option, " — ", 2)[0])
-	}
-	return out
 }
 
 func listModels(refs ...ports.ModelRef) func(context.Context) ([]ports.Model, error) {

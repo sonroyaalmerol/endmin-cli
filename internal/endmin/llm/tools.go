@@ -176,7 +176,7 @@ func readTool(w workspace) Tool {
 				return "", err
 			}
 			var parsed readArgs
-			if err := decodeArgs(args, &parsed); err != nil {
+			if err := DecodeArgs(args, &parsed); err != nil {
 				return "", err
 			}
 			if key, fsys, ok := w.mountKey(parsed.Path); ok {
@@ -261,7 +261,7 @@ func listTool(w workspace) Tool {
 				return "", err
 			}
 			var parsed listArgs
-			if err := decodeArgs(args, &parsed); err != nil {
+			if err := DecodeArgs(args, &parsed); err != nil {
 				return "", err
 			}
 			if key, fsys, ok := w.mountKey(parsed.Path); ok {
@@ -319,7 +319,7 @@ func grepTool(w workspace) Tool {
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"path":{"type":"string"},"ignoreCase":{"type":"boolean"}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed grepArgs
-			if err := decodeArgs(args, &parsed); err != nil {
+			if err := DecodeArgs(args, &parsed); err != nil {
 				return "", err
 			}
 			expression := parsed.Pattern
@@ -484,7 +484,7 @@ func findTool(w workspace) Tool {
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"pattern":{"type":"string"},"path":{"type":"string"}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed findArgs
-			if err := decodeArgs(args, &parsed); err != nil {
+			if err := DecodeArgs(args, &parsed); err != nil {
 				return "", err
 			}
 			if key, fsys, ok := w.mountKey(parsed.Path); ok {
@@ -554,7 +554,7 @@ func editTool(w workspace) Tool {
 				return "", err
 			}
 			var parsed editArgs
-			if err := decodeArgs(args, &parsed); err != nil {
+			if err := DecodeArgs(args, &parsed); err != nil {
 				return "", err
 			}
 			if parsed.Old == "" {
@@ -609,7 +609,7 @@ func writeTool(w workspace) Tool {
 				return "", err
 			}
 			var parsed writeArgs
-			if err := decodeArgs(args, &parsed); err != nil {
+			if err := DecodeArgs(args, &parsed); err != nil {
 				return "", err
 			}
 			if _, _, ok := w.mountKey(parsed.Path); ok {
@@ -630,7 +630,7 @@ func writeTool(w workspace) Tool {
 	}
 }
 
-func decodeArgs(args json.RawMessage, target any) error {
+func DecodeArgs(args json.RawMessage, target any) error {
 	trimmed := strings.TrimSpace(string(args))
 	if trimmed == "" {
 		trimmed = "{}"

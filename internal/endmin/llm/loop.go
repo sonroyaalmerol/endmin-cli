@@ -222,7 +222,7 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema pipeli
 	if err != nil {
 		return pipeline.Output{}, false, toolText(err), nil
 	}
-	return pipeline.Output{}, false, clipToolText(text), nil
+	return pipeline.Output{}, false, ClipToolText(text), nil
 }
 
 func (l *Loop) submit(schema pipeline.Schema, call ToolCall, repairs *int) (pipeline.Output, bool, string, error) {
@@ -273,7 +273,7 @@ func toolText(err error) string {
 	return "error: " + err.Error()
 }
 
-func clipToolText(text string) string {
+func ClipToolText(text string) string {
 	if len(text) <= maxToolTextBytes {
 		return text
 	}

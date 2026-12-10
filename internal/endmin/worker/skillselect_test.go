@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
@@ -49,7 +50,7 @@ func printCall(e *env, name string) (workertest.Call, bool) {
 }
 
 func skillConfig(mode string) modelconfig.Config {
-	cfg := testPrefs()
+	cfg := endmintest.TestPrefs()
 	cfg.Skills = &modelconfig.Skills{Mode: mode}
 	return cfg
 }

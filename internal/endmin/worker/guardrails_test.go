@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -223,7 +224,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 	if len(prompts) != 1 || !hasLabel(prompts[0], "zai/glm-5.4") {
 		t.Fatalf("the saved replacement is reused without a new picker: %q", prompts)
 	}
-	if labels := labelsFrom(prompts[0]); !slices.Equal(labels, []string{"zai/glm-5.4", "Wait"}) {
+	if labels := endmintest.LabelsFrom(prompts[0]); !slices.Equal(labels, []string{"zai/glm-5.4", "Wait"}) {
 		t.Fatalf("picker options = %q", prompts[0])
 	}
 	saved, err := availability.LoadReplacement(e.agentDir, role.Reviewer)
@@ -490,9 +491,9 @@ func TestAgyWorkerTruncatedAndKilled(t *testing.T) {
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", Model: "gemini-4-carbon-medium", RunID: "run-abc12"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", Model: "gemini-4-hydrogen-low", Stage: "discover"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, worker.AgyModelChoiceText(testPrefs()))
+	expectResultError(t, worker.ToolResult{}, err, worker.AgyModelChoiceText(endmintest.TestPrefs()))
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", Model: "zai/glm-5.3-flash", Stage: "review", RunID: runID}, nil)
-	expectResultError(t, worker.ToolResult{}, err, worker.AgyModelChoiceText(testPrefs()))
+	expectResultError(t, worker.ToolResult{}, err, worker.AgyModelChoiceText(endmintest.TestPrefs()))
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", RunID: "run-abc123", Stage: "review"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "cwd.txt")
 }

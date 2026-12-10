@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
@@ -19,7 +20,7 @@ func TestStagePreset(t *testing.T) {
 				id = "claude"
 			}
 			e.fake.SetCurrentModel(&ports.Current{Provider: provider, ID: id})
-			p := testPrefs().PresetFor(provider, id)
+			p := endmintest.TestPrefs().PresetFor(provider, id)
 			_, err := e.execute("workflow_start", `{"stage":" Design ","task":"task","context":"findings"}`)
 			if provider == "anthropic" {
 				if err == nil {
@@ -75,7 +76,7 @@ func TestStagePreset(t *testing.T) {
 }
 
 func TestCustomIntentAndNoNudges(t *testing.T) {
-	cfg := testPrefs()
+	cfg := endmintest.TestPrefs()
 	cfg.Presets = []modelconfig.Preset{{Name: "custom", Match: []string{"*"}, MaxNudges: new(0), IntentVerbs: []string{"harden"}}}
 	e := newEnvWithModels(t, cfg)
 	res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: "harden the auth middleware against replay attacks", Source: "interactive"})
