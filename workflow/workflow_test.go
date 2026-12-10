@@ -257,3 +257,46 @@ func TestBridgeRejectsInactiveToolAndBadToken(t *testing.T) {
 		t.Fatal("the bridge answered a connection with a bad token")
 	}
 }
+
+func TestSpawnAfterCloseSkips(t *testing.T) {
+	f := newFixture(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := f.host.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ran := make(chan struct{}, 1)
+	if f.host.spawn(func() { ran <- struct{}{} }) {
+		t.Fatal("spawn after close = true, want false")
+	}
+	select {
+	case <-ran:
+		t.Fatal("spawn after close ran the function")
+	default:
+	}
+}
+
+func TestSpawnRacesClose(t *testing.T) {
+	f := newFixture(t, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				f.host.spawn(func() {})
+			}
+		})
+	}
+	if err := f.host.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(stop)
+	wg.Wait()
+}

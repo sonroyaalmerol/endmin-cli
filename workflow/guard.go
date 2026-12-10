@@ -62,7 +62,7 @@ func (h *Host) observe(event agent.Event) {
 	}
 	h.queue.setViolation()
 	h.blockNotice(event.SessionID, name, decision.Reason)
-	h.wg.Go(h.cancelTurn)
+	h.spawn(h.cancelTurn)
 }
 
 func (h *Host) blockNotice(sessionID, tool, reason string) {

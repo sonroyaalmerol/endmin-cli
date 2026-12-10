@@ -143,6 +143,8 @@ type Host struct {
 	bridge *bridge
 	now    func() time.Time
 	wg     sync.WaitGroup
+	goMu   sync.Mutex
+	goDone bool
 }
 
 var (
@@ -364,6 +366,16 @@ func (h *Host) State() State {
 	return state
 }
 
+func (h *Host) spawn(fn func()) bool {
+	h.goMu.Lock()
+	defer h.goMu.Unlock()
+	if h.goDone {
+		return false
+	}
+	h.wg.Go(fn)
+	return true
+}
+
 func (h *Host) Close(ctx context.Context) error {
 	if ctx == nil {
 		return ErrNilContext
@@ -371,6 +383,9 @@ func (h *Host) Close(ctx context.Context) error {
 	if !h.queue.close() {
 		return nil
 	}
+	h.goMu.Lock()
+	h.goDone = true
+	h.goMu.Unlock()
 	var err error
 	if h.driverCancel != nil {
 		h.driverCancel()
