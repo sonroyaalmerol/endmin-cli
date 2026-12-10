@@ -513,3 +513,33 @@ func TestContextWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestEvidenceConfigDefaultsAndValidation(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := modelconfig.Load(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.EvidenceConfig()
+	if got.Enabled == nil || !*got.Enabled || got.Gate != modelconfig.GateWarn || got.PreExecuteChecks == nil || !*got.PreExecuteChecks {
+		t.Fatalf("evidence defaults = %+v", got)
+	}
+	writeFile(t, dir, `{"evidence":{"enabled":false,"gate":"strict","coverage":true,"precise":true,"maxCheckMs":1000,"preExecuteChecks":false}}`)
+	cfg, err = modelconfig.Load(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = cfg.EvidenceConfig()
+	if got.Enabled == nil || *got.Enabled || got.Gate != modelconfig.GateStrict || !got.Coverage || !got.Precise || got.MaxCheckMS != 1000 || got.PreExecuteChecks == nil || *got.PreExecuteChecks {
+		t.Fatalf("evidence override = %+v", got)
+	}
+	for _, raw := range []string{
+		`{"evidence":{"gate":"sometimes"}}`,
+		`{"evidence":{"maxCheckMs":-1}}`,
+		`{"evidence":{"unknown":true}}`,
+	} {
+		if _, err := modelconfig.Load(dir, json.RawMessage(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}

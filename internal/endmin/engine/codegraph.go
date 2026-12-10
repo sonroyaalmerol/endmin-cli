@@ -66,6 +66,10 @@ type codeImpactParams struct {
 	Diff    bool     `json:"diff,omitempty"`
 }
 
+func (e *Engine) codeGraphOptions() codegraph.Options {
+	return codegraph.Options{Precise: e.cfg.Models.EvidenceConfig().Precise}
+}
+
 func (e *Engine) codeGraph(ctx context.Context) (*codegraph.Graph, error) {
 	marker, ok := e.liveMarker()
 	if !ok {
@@ -78,7 +82,7 @@ func (e *Engine) codeGraph(ctx context.Context) (*codegraph.Graph, error) {
 	if strings.TrimSpace(cwd) == "" {
 		return nil, errors.New(ErrCodeNoStage)
 	}
-	return codegraph.Build(ctx, cwd, codegraph.Options{})
+	return codegraph.Build(ctx, cwd, e.codeGraphOptions())
 }
 
 func (e *Engine) codeSymbols(ctx context.Context, raw json.RawMessage) (ToolResult, error) {

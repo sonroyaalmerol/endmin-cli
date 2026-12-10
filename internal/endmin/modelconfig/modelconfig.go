@@ -28,6 +28,10 @@ const (
 	defaultSkillsMax = 5
 	minSkillsMax     = 1
 	maxSkillsMax     = 10
+
+	GateStrict = "strict"
+	GateWarn   = "warn"
+	GateOff    = "off"
 )
 
 var (
@@ -46,6 +50,16 @@ type Config struct {
 	Router           *Router                `json:"router,omitempty"`
 	Skills           *Skills                `json:"skills,omitempty"`
 	Driver           string                 `json:"driver,omitempty"`
+	Evidence         *Evidence              `json:"evidence,omitempty"`
+}
+
+type Evidence struct {
+	Enabled          *bool  `json:"enabled,omitempty"`
+	Gate             string `json:"gate,omitempty"`
+	Coverage         bool   `json:"coverage,omitempty"`
+	Precise          bool   `json:"precise,omitempty"`
+	MaxCheckMS       int    `json:"maxCheckMs,omitempty"`
+	PreExecuteChecks *bool  `json:"preExecuteChecks,omitempty"`
 }
 
 type layer struct {
@@ -59,11 +73,36 @@ type layer struct {
 	Router           *Router              `json:"router"`
 	Skills           *Skills              `json:"skills"`
 	Driver           *string              `json:"driver"`
+	Evidence         *Evidence            `json:"evidence"`
 }
 
 type Skills struct {
 	Mode string `json:"mode,omitempty"`
 	Max  int    `json:"max,omitempty"`
+}
+
+func (c Config) EvidenceConfig() Evidence {
+	out := Evidence{Enabled: boolPtr(true), Gate: GateWarn, PreExecuteChecks: boolPtr(true)}
+	if c.Evidence == nil {
+		return out
+	}
+	if c.Evidence.Enabled != nil {
+		out.Enabled = c.Evidence.Enabled
+	}
+	if c.Evidence.Gate != "" {
+		out.Gate = c.Evidence.Gate
+	}
+	out.Coverage = c.Evidence.Coverage
+	out.Precise = c.Evidence.Precise
+	out.MaxCheckMS = c.Evidence.MaxCheckMS
+	if c.Evidence.PreExecuteChecks != nil {
+		out.PreExecuteChecks = c.Evidence.PreExecuteChecks
+	}
+	return out
+}
+
+func boolPtr(value bool) *bool {
+	return &value
 }
 
 func (c Config) SkillsConfig() Skills {
@@ -167,6 +206,9 @@ func (c *Config) apply(raw []byte, subject string) error {
 	}
 	if l.Driver != nil {
 		c.Driver = *l.Driver
+	}
+	if l.Evidence != nil {
+		c.Evidence = l.Evidence
 	}
 	return nil
 }
@@ -307,6 +349,16 @@ func (c Config) Validate() error {
 		case "", SkillsAuto, SkillsLexical, SkillsOff:
 		default:
 			return fmt.Errorf("skills: %q is not %q, %q or %q", c.Skills.Mode, SkillsAuto, SkillsLexical, SkillsOff)
+		}
+	}
+	if c.Evidence != nil {
+		switch c.Evidence.Gate {
+		case "", GateStrict, GateWarn, GateOff:
+		default:
+			return fmt.Errorf("evidence: %q is not %q, %q or %q", c.Evidence.Gate, GateStrict, GateWarn, GateOff)
+		}
+		if c.Evidence.MaxCheckMS < 0 {
+			return fmt.Errorf("evidence: maxCheckMs must not be negative")
 		}
 	}
 	return nil

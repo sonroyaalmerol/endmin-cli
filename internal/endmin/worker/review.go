@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,17 @@ const (
 	reviewMaxPaths      = 16
 	committedProbeTime  = 2500 * time.Millisecond
 )
+
+func AppendReviewEvidence(task, evidence string) string {
+	evidence = strings.TrimSpace(evidence)
+	if evidence == "" {
+		return task
+	}
+	if len(evidence) > ReviewEvidenceCap {
+		evidence = evidence[:ReviewEvidenceCap] + "\n[truncated]"
+	}
+	return task + fmt.Sprintf(ReviewEvidenceFmt, evidence)
+}
 
 func ReviewDiff(ctx context.Context, runner Runner, cwd string, paths []string) (string, error) {
 	if len(paths) == 0 || len(paths) > reviewMaxPaths || slices.ContainsFunc(paths, func(path string) bool { return !SourcePath(path) }) {

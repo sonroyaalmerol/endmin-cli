@@ -52,6 +52,8 @@ const (
 	approvalSkipOption     = "Skip checks"
 	ErrCheckScope          = "scope must be impacted or all."
 	ErrProjectChecksDenied = "Project checks from .endmin/checks.json need an approval and none was recorded; run workflow_check in Execute."
+	ErrChecksDisabled      = "Evidence checks are disabled by the evidence.enabled config."
+	ErrPreExecuteChecks    = "Pre-execute checks are disabled; run workflow_check in Execute."
 )
 
 type CheckStartedData struct {
@@ -80,7 +82,7 @@ type EvidenceReportData struct {
 type workflowCheckParams struct {
 	Checks   []string `json:"checks,omitempty"`
 	Scope    string   `json:"scope,omitempty"`
-	Coverage bool     `json:"coverage,omitempty"`
+	Coverage *bool    `json:"coverage,omitempty"`
 }
 
 type workflowEvidenceParams struct {
@@ -237,9 +239,34 @@ func (e *Engine) treeState(ctx context.Context, cwd string) (string, string) {
 		return "", ""
 	}
 	status, _ := e.gitOut(ctx, cwd, "status", "--porcelain", "-z")
+	status = e.withoutAgentDir(cwd, status)
 	diff, _ := e.gitOut(ctx, cwd, "--no-pager", "diff", "--no-color", "--no-ext-diff", "HEAD")
 	sum := sha256.Sum256([]byte(status + "\x00" + diff))
 	return head + "-" + hex.EncodeToString(sum[:])[:12], head
+}
+
+func (e *Engine) withoutAgentDir(cwd, status string) string {
+	if status == "" || e.agentDir == "" {
+		return status
+	}
+	rel, err := filepath.Rel(cwd, e.agentDir)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return status
+	}
+	prefix := filepath.ToSlash(rel) + "/"
+	entries := strings.Split(status, "\x00")
+	kept := entries[:0]
+	for _, entry := range entries {
+		path := entry
+		if len(path) > 3 {
+			path = path[3:]
+		}
+		if strings.HasPrefix(filepath.ToSlash(path), prefix) {
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	return strings.Join(kept, "\x00")
 }
 
 func (e *Engine) rememberBaseline(cwd, head, commandKey string, report checks.Report) {
@@ -362,7 +389,7 @@ func (e *Engine) impactedChecks(ctx context.Context, cwd string, list []checks.C
 	if err != nil || strings.TrimSpace(diff) == "" {
 		return list
 	}
-	graph, err := codegraph.Build(ctx, cwd, codegraph.Options{})
+	graph, err := codegraph.Build(ctx, cwd, e.codeGraphOptions())
 	if err != nil {
 		return list
 	}
@@ -374,7 +401,7 @@ func (e *Engine) diffCoverage(ctx context.Context, cwd, profile string) *checks.
 	if err != nil || strings.TrimSpace(diff) == "" {
 		return nil
 	}
-	graph, err := codegraph.Build(ctx, cwd, codegraph.Options{})
+	graph, err := codegraph.Build(ctx, cwd, e.codeGraphOptions())
 	if err != nil {
 		return nil
 	}
@@ -391,9 +418,17 @@ func commandsOf(list []checks.Check) []string {
 }
 
 func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+	evidenceCfg := e.cfg.Models.EvidenceConfig()
+	if evidenceCfg.Enabled == nil || !*evidenceCfg.Enabled {
+		return ToolResult{Text: ErrChecksDisabled}, nil
+	}
 	var params workflowCheckParams
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return ToolResult{}, err
+	}
+	wantCoverage := evidenceCfg.Coverage
+	if params.Coverage != nil {
+		wantCoverage = *params.Coverage
 	}
 	scope := strings.TrimSpace(params.Scope)
 	if scope == "" {
@@ -412,6 +447,9 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 	}
 	if strings.TrimSpace(cwd) == "" {
 		return ToolResult{}, errors.New(ErrNoActiveStage)
+	}
+	if marker.Stage != workflow.StageExecute && evidenceCfg.PreExecuteChecks != nil && !*evidenceCfg.PreExecuteChecks {
+		return ToolResult{Text: ErrPreExecuteChecks}, nil
 	}
 	detected, err := checks.DetectWithError(cwd)
 	if err != nil {
@@ -435,7 +473,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 		list = e.impactedChecks(ctx, cwd, list)
 	}
 	e.emit(EventCheckStarted, CheckStartedData{Run: marker.ID, Stage: stageName(marker.Stage), Checks: checks.Names(list), Scope: scope})
-	opts := checks.Opts{Coverage: params.Coverage}
+	opts := checks.Opts{Coverage: wantCoverage, MaxCheckMS: evidenceCfg.MaxCheckMS}
 	kind := evidenceKindCheck
 	commandKey := baselineCommandKey(list)
 	var report checks.Report
@@ -445,7 +483,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 	if marker.Stage != workflow.StageExecute {
 		kind = evidenceKindBaseline
 		cached, ok := e.lookupBaseline(marker.ID, cwd, head, commandKey)
-		if ok && !params.Coverage {
+		if ok && !wantCoverage {
 			report = cached
 		} else {
 			runErr := checks.WithBaseline(ctx, cwd, e.agentDir, func(dir string) error {
@@ -457,7 +495,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 				return ToolResult{Text: runErr.Error() + "\n\n" + checks.Describe(list)}, nil
 			}
 			report.Cwd = cwd
-			if !params.Coverage {
+			if !wantCoverage {
 				e.rememberBaseline(cwd, head, commandKey, report)
 			}
 		}
@@ -488,7 +526,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 			compared = checks.ConfirmFlaky(ctx, cwd, compared, report)
 			delta = &compared
 		}
-		if params.Coverage && strings.TrimSpace(profile) != "" {
+		if wantCoverage && strings.TrimSpace(profile) != "" {
 			coverage = e.diffCoverage(ctx, cwd, profile)
 		}
 	}

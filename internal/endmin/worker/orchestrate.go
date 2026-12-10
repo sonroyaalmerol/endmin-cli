@@ -65,6 +65,7 @@ type AgyParams struct {
 	Stage       string   `json:"stage,omitempty"`
 	RunID       string   `json:"runId,omitempty"`
 	ReviewPaths []string `json:"reviewPaths,omitempty"`
+	Evidence    string   `json:"-"`
 }
 
 type AgyWorker struct {
@@ -399,6 +400,9 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		}
 	}
 	task += skillText(skillSel, skillAccess)
+	if workerRole == role.Reviewer {
+		task = AppendReviewEvidence(task, params.Evidence)
+	}
 
 	diff := ""
 	if committedOnly {

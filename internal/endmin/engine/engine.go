@@ -212,6 +212,9 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		if err := json.Unmarshal(params, &p); err != nil {
 			return ToolResult{}, err
 		}
+		if reviewWorkerCall(p) {
+			p.Evidence = e.reviewEvidenceFor(ctx, p.RunID)
+		}
 		res, err := e.agy.Execute(ctx, p, onUpdate)
 		if err != nil || res.IsError {
 			e.refundScoutCall(p.RunID)
@@ -250,6 +253,13 @@ func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
 		return e.agy.BrowseLogs(ctx)
 	}
 	return fmt.Errorf(ErrUnknownCommandFmt, name)
+}
+
+func reviewWorkerCall(p worker.AgyParams) bool {
+	if p.Stage == string(role.Reviewer.Spec().Stage) || len(p.ReviewPaths) > 0 {
+		return true
+	}
+	return p.Stage == "" && modelconfig.IsAntigravity(p.Model)
 }
 
 func adapt(res worker.ToolResult, err error) (ToolResult, error) {

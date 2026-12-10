@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -57,7 +58,26 @@ func Compare(baseline, current Report) Delta {
 			delta.Fixed = append(delta.Fixed, failure)
 		}
 	}
+	sortFailures(delta.New, current)
+	sortFailures(delta.PreExisting, current)
+	sortFailures(delta.Unknown, current)
+	sortFailures(delta.Fixed, baseline)
 	return delta
+}
+
+func sortFailures(list []Failure, report Report) {
+	order := make(map[string]int, len(report.Results))
+	for i, result := range report.Results {
+		order[result.Name] = i
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		left, lok := order[list[i].Check]
+		right, rok := order[list[j].Check]
+		if lok && rok && left != right {
+			return left < right
+		}
+		return list[i].Key < list[j].Key
+	})
 }
 
 func ConfirmFlaky(ctx context.Context, root string, delta Delta, current Report) Delta {

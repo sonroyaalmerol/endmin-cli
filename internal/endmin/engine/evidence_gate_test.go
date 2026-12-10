@@ -1,0 +1,251 @@
+package engine_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+)
+
+func strictEnv(t *testing.T) *env {
+	t.Helper()
+	models := endmintest.TestPrefs()
+	models.Evidence = &modelconfig.Evidence{Gate: modelconfig.GateStrict}
+	return newEnvWithModels(t, models)
+}
+
+func evidenceReports(e *env, stage string) []engine.EvidenceReportData {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []engine.EvidenceReportData
+	for _, event := range e.events {
+		if event.Kind != engine.EventEvidence {
+			continue
+		}
+		data, ok := event.Data.(engine.EvidenceReportData)
+		if !ok || (stage != "" && data.Stage != stage) {
+			continue
+		}
+		out = append(out, data)
+	}
+	return out
+}
+
+func executeDone(t *testing.T, e *env) string {
+	t.Helper()
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	e.receipt(id, "implement", e.store.ArtifactPath(id, workflow.StageExecute))
+	return id
+}
+
+func TestEvidenceGateStrictRejectsStale(t *testing.T) {
+	e := strictEnv(t)
+	id := executeDone(t, e)
+	res := e.handoff("# Executed", "done")
+	if !res.IsError || !strings.Contains(res.Text, engine.ErrEvidenceStale) {
+		t.Fatalf("handoff = %+v, want the stale evidence violation", res)
+	}
+	if _, err := e.store.Stat(e.store.ArtifactPath(id, workflow.StageExecute)); !os.IsNotExist(err) {
+		t.Fatalf("a gated handoff must not persist: %v", err)
+	}
+	if st := e.readState(id); st.Outcome != "" {
+		t.Fatalf("state after a gated handoff = %+v", st)
+	}
+}
+
+func TestEvidenceGateStrictRejectsUnmentionedRegression(t *testing.T) {
+	requireGit(t)
+	e := strictEnv(t)
+	initGoProject(t, e.project)
+	id := executeDone(t, e)
+	failing := "package retry\n\nimport \"testing\"\n\nfunc TestRetry(t *testing.T) { t.Fatal(\"boom\") }\n"
+	must(t, os.WriteFile(filepath.Join(e.project, "retry_test.go"), []byte(failing), 0o600))
+	res, err := e.execute("workflow_check", `{"scope":"all"}`)
+	must(t, err)
+	if res.IsError || !strings.Contains(res.Text, "new=1") {
+		t.Fatalf("workflow_check = %+v", res)
+	}
+	handoff := e.handoff("# Executed", "done")
+	if !handoff.IsError || !strings.Contains(handoff.Text, engine.ErrEvidenceDeviations) || !strings.Contains(handoff.Text, "TestRetry") {
+		t.Fatalf("handoff = %+v, want the unmentioned regression violation", handoff)
+	}
+	if _, err := e.store.Stat(e.store.ArtifactPath(id, workflow.StageExecute)); !os.IsNotExist(err) {
+		t.Fatalf("a gated handoff must not persist: %v", err)
+	}
+}
+
+func TestEvidenceGateStrictAcceptsClean(t *testing.T) {
+	requireGit(t)
+	e := strictEnv(t)
+	initGoProject(t, e.project)
+	id := executeDone(t, e)
+	res, err := e.execute("workflow_check", `{"scope":"all"}`)
+	must(t, err)
+	if res.IsError || !strings.Contains(res.Text, "failed=0") {
+		t.Fatalf("workflow_check = %+v", res)
+	}
+	handoff := e.handoff("# Executed", "done")
+	if handoff.IsError || !handoff.Terminate {
+		t.Fatalf("handoff = %+v", handoff)
+	}
+	if _, err := e.store.Stat(e.store.ArtifactPath(id, workflow.StageExecute)); err != nil {
+		t.Fatalf("an accepted handoff must persist: %v", err)
+	}
+}
+
+func TestEvidenceGateStrictAcceptsMentionedRegression(t *testing.T) {
+	requireGit(t)
+	e := strictEnv(t)
+	initGoProject(t, e.project)
+	id := executeDone(t, e)
+	failing := "package retry\n\nimport \"testing\"\n\nfunc TestRetry(t *testing.T) { t.Fatal(\"boom\") }\n"
+	must(t, os.WriteFile(filepath.Join(e.project, "retry_test.go"), []byte(failing), 0o600))
+	if _, err := e.execute("workflow_check", `{"scope":"all"}`); err != nil {
+		t.Fatal(err)
+	}
+	body := "TestRetry fails; accepted as a pre-existing local regression."
+	handoff := e.handoff(body, "done")
+	if handoff.IsError || !handoff.Terminate {
+		t.Fatalf("handoff = %+v", handoff)
+	}
+	if _, err := e.store.Stat(e.store.ArtifactPath(id, workflow.StageExecute)); err != nil {
+		t.Fatalf("an accepted handoff must persist: %v", err)
+	}
+}
+
+func TestEvidenceGateWarnAcceptsAndReports(t *testing.T) {
+	e := newEnv(t)
+	executeDone(t, e)
+	handoff := e.handoff("# Executed", "done")
+	if handoff.IsError || !handoff.Terminate {
+		t.Fatalf("warn mode must accept: %+v", handoff)
+	}
+	reports := evidenceReports(e, "execute")
+	if len(reports) == 0 {
+		t.Fatalf("warn mode must emit evidence_report: %v", e.eventKinds())
+	}
+	found := false
+	for _, report := range reports {
+		if strings.Contains(strings.Join(report.Reasons, " "), engine.ErrEvidenceStale) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("evidence_report = %+v, want the stale reason", reports)
+	}
+}
+
+func TestEvidenceGateSkipsSyntheticBlocked(t *testing.T) {
+	e := strictEnv(t)
+	id := executeDone(t, e)
+	for range 3 {
+		e.settle()
+	}
+	if st := e.readState(id); st.Outcome != workflow.OutcomeBlocked {
+		t.Fatalf("state = %+v, want a synthetic blocked handoff", st)
+	}
+	body := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
+	if !strings.Contains(body, engine.SyntheticBlockedBody) {
+		t.Fatalf("execute.md = %q", body)
+	}
+}
+
+func TestEvidenceGateOffAcceptsWithoutRecord(t *testing.T) {
+	models := endmintest.TestPrefs()
+	models.Evidence = &modelconfig.Evidence{Gate: modelconfig.GateOff}
+	e := newEnvWithModels(t, models)
+	id := executeDone(t, e)
+	handoff := e.handoff("# Executed", "done")
+	if handoff.IsError || !handoff.Terminate {
+		t.Fatalf("gate off must accept: %+v", handoff)
+	}
+	if st := e.readState(id); st.Outcome != workflow.OutcomeDone {
+		t.Fatalf("state = %+v", st)
+	}
+}
+
+func TestCitationCheckReportsUnverified(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, workflow.StageResearch))
+	body := "See retry.go:999, missing.go:1 and Retry.Missing."
+	res := e.handoff(body, "advance")
+	if res.IsError {
+		t.Fatalf("a citation problem must not reject the handoff: %+v", res)
+	}
+	data := e.readFile(e.store.ArtifactPath(id, workflow.StageResearch))
+	if !strings.Contains(data, "retry.go:999") {
+		t.Fatalf("the output must not be rewritten: %q", data)
+	}
+	reports := evidenceReports(e, "research")
+	if len(reports) == 0 {
+		t.Fatalf("missing evidence_report: %v", e.eventKinds())
+	}
+	joined := strings.Join(reports[0].Unverified, " ")
+	for _, want := range []string{"retry.go:999", "missing.go:1", "Retry.Missing"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("unverified = %v, want %q", reports[0].Unverified, want)
+		}
+	}
+}
+
+func TestCitationCheckAcceptsVerifiedCitations(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, workflow.StageResearch))
+	res := e.handoff("See retry.go:1.", "advance")
+	if res.IsError {
+		t.Fatalf("handoff = %+v", res)
+	}
+	if reports := evidenceReports(e, "research"); len(reports) != 0 {
+		t.Fatalf("a verified citation must be silent: %+v", reports)
+	}
+}
+
+func TestWorkflowCheckDisabled(t *testing.T) {
+	enabled := false
+	models := endmintest.TestPrefs()
+	models.Evidence = &modelconfig.Evidence{Enabled: &enabled}
+	e := newEnvWithModels(t, models)
+	e.startResearch(startPrompt)
+	res, err := e.execute("workflow_check", `{}`)
+	must(t, err)
+	if res.Text != engine.ErrChecksDisabled {
+		t.Fatalf("workflow_check = %q", res.Text)
+	}
+}
+
+func TestWorkflowCheckCoverageDefault(t *testing.T) {
+	requireGit(t)
+	models := endmintest.TestPrefs()
+	models.Evidence = &modelconfig.Evidence{Coverage: true}
+	e := newEnvWithModels(t, models)
+	initGoProject(t, e.project)
+	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	res, err := e.execute("workflow_check", `{"scope":"all"}`)
+	must(t, err)
+	if res.IsError || !strings.Contains(res.Text, "- coverage: covered=") {
+		t.Fatalf("workflow_check = %+v", res)
+	}
+}
+
+func TestEvidenceGateSkipsOutsideGit(t *testing.T) {
+	e := strictEnv(t)
+	executeDone(t, e)
+	must(t, os.RemoveAll(filepath.Join(e.project, ".git")))
+	handoff := e.handoff("# Executed", "done")
+	if handoff.IsError || !handoff.Terminate {
+		t.Fatalf("a non-Git workspace must skip the gate: %+v", handoff)
+	}
+	reports := evidenceReports(e, "execute")
+	if len(reports) == 0 || !strings.Contains(strings.Join(reports[len(reports)-1].Reasons, " "), "not a Git repository") {
+		t.Fatalf("evidence_report = %+v", reports)
+	}
+}

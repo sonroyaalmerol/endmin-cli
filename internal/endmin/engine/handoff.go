@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
@@ -73,13 +74,36 @@ func (e *Engine) run(id string) pipeline.Run {
 	return pipeline.Run{Dir: e.store.RunDir(id), Graph: pipeline.MainGraph(), Files: e.files()}
 }
 
-func (e *Engine) acceptHandoff(marker ports.Marker, outcome workflow.Outcome, markdown string) (string, []pipeline.Violation, error) {
+func (e *Engine) acceptHandoff(ctx context.Context, marker ports.Marker, outcome workflow.Outcome, markdown string) (string, []pipeline.Violation, error) {
 	run := e.run(marker.ID)
-	violations, path, err := run.Accept(pipeline.Output{
+	output := pipeline.Output{
 		Stage:    stageID(marker.Stage),
 		Outcome:  pipeline.Outcome(outcome),
 		Markdown: markdown,
-	})
+	}
+	if marker.Stage == workflow.StageExecute && outcome == workflow.OutcomeDone && e.evidenceGateEnabled() {
+		schema, err := run.Schema(stageID(marker.Stage))
+		if err != nil {
+			return "", nil, err
+		}
+		if violations := schema.Validate(output); len(violations) > 0 {
+			return "", violations, nil
+		}
+		violations, err := e.evidenceGate(ctx, marker, markdown)
+		if err != nil {
+			return "", nil, err
+		}
+		if len(violations) > 0 {
+			if e.evidenceGateMode() == modelconfig.GateStrict {
+				return "", violations, nil
+			}
+			e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Reasons: violationDetails(violations)})
+		}
+	}
+	violations, path, err := run.Accept(output)
+	if err == nil && len(violations) == 0 {
+		e.verifyCitations(ctx, marker, markdown)
+	}
 	return path, violations, err
 }
 
@@ -171,16 +195,16 @@ func (e *Engine) handoffRepairCap(marker ports.Marker) int {
 	return min(HandoffRepairCap, e.stagePreset(marker).Nudges())
 }
 
-func (e *Engine) repairMissingHandoff(sess ports.Session, marker ports.Marker, saved workflow.State) {
+func (e *Engine) repairMissingHandoff(ctx context.Context, sess ports.Session, marker ports.Marker, saved workflow.State) {
 	if repairs := e.handoffRepairs(marker, saved.Attempt); repairs < e.handoffRepairCap(marker) {
 		e.recordRepair(marker, saved.Attempt)
 		sess.SendUserMessage(e.repairText(marker), ports.SendOpts{})
 		return
 	}
-	e.finalizeMissingHandoff(marker, saved)
+	e.finalizeMissingHandoff(ctx, marker, saved)
 }
 
-func (e *Engine) finalizeMissingHandoff(marker ports.Marker, saved workflow.State) {
+func (e *Engine) finalizeMissingHandoff(ctx context.Context, marker ports.Marker, saved workflow.State) {
 	if e.host == nil {
 		return
 	}
@@ -200,7 +224,7 @@ func (e *Engine) finalizeMissingHandoff(marker ports.Marker, saved workflow.Stat
 		return
 	}
 	markdown := syntheticBlocked(schema, SyntheticBlockedBody)
-	path, violations, err := e.acceptHandoff(marker, workflow.OutcomeBlocked, markdown)
+	path, violations, err := e.acceptHandoff(ctx, marker, workflow.OutcomeBlocked, markdown)
 	if err != nil || len(violations) > 0 {
 		host.Notify(ports.LevelWarning, workflow.EndedWithoutHandoffText(marker.Stage))
 		return

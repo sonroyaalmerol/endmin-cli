@@ -321,7 +321,7 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 	case StopReasonError, StopReasonAborted:
 		return
 	}
-	e.repairMissingHandoff(host, marker, saved)
+	e.repairMissingHandoff(ctx, host, marker, saved)
 }
 
 func (e *Engine) liveMarker() (ports.Marker, bool) {
@@ -964,7 +964,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 	if problem := workflow.HandoffProblem(marker.Stage, outcome, discover, implement); problem != "" {
 		return ToolResult{}, errors.New(problem)
 	}
-	path, violations, err := e.acceptHandoff(marker, outcome, p.Markdown)
+	path, violations, err := e.acceptHandoff(ctx, marker, outcome, p.Markdown)
 	if err != nil {
 		return ToolResult{}, err
 	}
