@@ -101,10 +101,11 @@ The MWP engine is already host-agnostic and runs in-process:
   of the seam but not reusable as an ACP driver.
 
 Paths not taken: the agyhost spawn-seam fallback (unnecessary, the host seam is public), and
-alternative B (wrapping the `snry-mwp` binary as the Pi adapter does). Both remain viable if
-a later pass finds `ports.Host` insufficient. Consequence for the design: snry-agy supplies
+alternative B (wrapping the engine binary as a subprocess adapter). Both remain viable if a
+later pass finds `ports.Host` insufficient. Consequence for the design: snry-agy supplies
 `ports.Host` (session → ACP) and may leave `worker.Runner` as `worker.ExecRunner` or replace
-it with an ACP-backed runner for the subagent tools.
+it with an ACP-backed runner for the subagent tools. The engine now lives in-tree at
+`internal/mwp`, so no external adapter binary or extension is involved.
 
 ## G4 — promotion: PASS with facade fallback
 
@@ -133,7 +134,7 @@ touch. The facade adds files and touches nothing that is already modified.
 Promotion would need (if the facade is rejected later): the 11 packages above moved to
 `pkg/<name>` (no existing `pkg/`, top-level names `workflows/`, `adapters/`, `cmd/` must not
 collide), then all import lines rewritten and `gofmt -l .` empty, with
-`go build/vet/test ./...` plus the Pi adapter check still green.
+`go build/vet/test ./...` and `sh scripts/lint.sh` still green.
 
 ## G5 — toolchain: PASS
 

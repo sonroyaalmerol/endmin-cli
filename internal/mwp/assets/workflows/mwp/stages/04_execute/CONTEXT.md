@@ -5,7 +5,7 @@
 You orchestrate and review; the implementation worker writes the code. snry-agy blocks your own edits to project files.
 
 1. Skim the plan and the code it touches only as much as needed to brief the worker well.
-2. Call `implement_worker` with focused instructions: which plan steps, constraints, and anything the plan leaves open. Split very large plans into ordered passes. Pi picks the model by quota from the configured implementer chain (`mwp-models.json`).
+2. Call `implement_worker` with focused instructions: which plan steps, constraints, and anything the plan leaves open. Split very large plans into ordered passes. snry-agy picks the model by quota from the configured implementer chain (`mwp-models.json`).
 3. Review each pass yourself as an independent reviewer: read the full diff (`git diff`, plus any new files), check it against the plan's acceptance criteria, look for correctness bugs, missed call sites, error handling, concurrency, and test gaps, and run the plan's checks with `bash` (read-only otherwise). Send concrete findings back to `implement_worker` with file and line references, and review again after each fix. Do not fix code yourself.
 4. Stop iterating when the checks pass and your review has no actionable findings, or when further passes are not converging.
 

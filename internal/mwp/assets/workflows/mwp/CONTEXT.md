@@ -1,6 +1,6 @@
 # Coding workspace
 
-Type a substantial coding request normally in a Git repository. A clear request opens Research in a fresh Pi session before the primary model runs; a contextual follow-up can be routed with `mwp_start` using a short task brief. Questions and small fixes stay in the current session. `/mwp <task>` remains an explicit override.
+Type a substantial coding request normally in a Git repository. A clear request opens Research in a fresh agent session before the primary model runs; a contextual follow-up can be routed with `mwp_start` using a short task brief. Questions and small fixes stay in the current session. `/mwp <task>` remains an explicit override.
 
 | Stage | Handoff |
 |---|---|
@@ -25,4 +25,4 @@ Explicit overrides, typed in any stage session:
 - `/mwp-override <instruction>` steers the running stage and is saved to `overrides.md`, which takes precedence in every later stage.
 - `/mwp-next` applies the saved outcome immediately.
 
-Project edits happen only in Execute, and only through the implementation worker (the configured implementer chain in `mwp-models.json`, chosen by quota); the primary model briefs it and reviews and verifies every pass itself. Stable stage contracts are references; `runs/<id>/` contains private working artifacts. Prefer paths and decisions over pasted logs. If a model becomes unavailable, Pi offers eligible replacements or Wait. A replacement survives stage changes and is cleared when the original's quota is verified. Failed requests are never rerun automatically. Workflow sessions block automatic compaction; explicit emergency `/compact` stays within the configured dedicated compaction models and never uses the primary model.
+Project edits happen only in Execute, and only through the implementation worker (the configured implementer chain in `mwp-models.json`, chosen by quota); the primary model briefs it and reviews and verifies every pass itself. Stable stage contracts are references; `runs/<id>/` contains private working artifacts. Prefer paths and decisions over pasted logs. If a model becomes unavailable, snry-agy offers eligible replacements or Wait. A replacement survives stage changes and is cleared when the original's quota is verified. Failed requests are never rerun automatically. Workflow sessions block automatic compaction; explicit emergency `/compact` stays within the configured dedicated compaction models and never uses the primary model.
