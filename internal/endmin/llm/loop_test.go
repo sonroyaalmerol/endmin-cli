@@ -198,9 +198,111 @@ func TestLoopStopsAtMaxTurns(t *testing.T) {
 	if !errors.Is(err, llm.ErrMaxTurns) {
 		t.Fatalf("err = %v, want ErrMaxTurns", err)
 	}
-	if srv.count() != 3 {
-		t.Fatalf("requests = %d, want 3", srv.count())
+	if srv.count() != 4 {
+		t.Fatalf("requests = %d, want 4", srv.count())
 	}
+}
+
+func TestLoopForcesSubmissionWhenTurnsRunOut(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+		if index < 3 {
+			return toolReply("read", llm.ReadToolName, `{"path":"a.txt"}`)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, func(l *llm.Loop) { l.MaxTurns = 3 })
+	output, err := loop.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output.Markdown != discoverMarkdown() || output.Outcome != pipeline.OutcomeAdvance {
+		t.Fatalf("output = %+v", output)
+	}
+	if srv.count() != 4 {
+		t.Fatalf("requests = %d, want 4", srv.count())
+	}
+	request := srv.request(3)
+	last := lastMessage(t, request)
+	content, _ := last["content"].(string)
+	if last["role"] != "user" || !strings.Contains(content, llm.SubmitToolName) {
+		t.Fatalf("the forced request holds no submission nudge: %v", request["messages"])
+	}
+	choice, _ := request["tool_choice"].(map[string]any)
+	function, _ := choice["function"].(map[string]any)
+	if choice["type"] != "function" || function["name"] != llm.SubmitToolName {
+		t.Fatalf("tool_choice = %v", request["tool_choice"])
+	}
+}
+
+func TestLoopIgnoresToolsAfterBudget(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv, hts := newScript(t, func(int, map[string]any) string {
+		return toolReply("read", llm.ReadToolName, `{"path":"a.txt"}`)
+	})
+	executed := 0
+	loop := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, func(l *llm.Loop) {
+		l.MaxTurns = 3
+		l.OnTool = func(string, string) { executed++ }
+	})
+	_, err := loop.Run(context.Background())
+	if !errors.Is(err, llm.ErrMaxTurns) {
+		t.Fatalf("err = %v, want ErrMaxTurns", err)
+	}
+	if srv.count() != 4 {
+		t.Fatalf("requests = %d, want 4", srv.count())
+	}
+	if executed != 3 {
+		t.Fatalf("tool executions = %d, want 3", executed)
+	}
+	choice, _ := srv.request(3)["tool_choice"].(map[string]any)
+	function, _ := choice["function"].(map[string]any)
+	if function["name"] != llm.SubmitToolName {
+		t.Fatalf("tool_choice = %v", srv.request(3)["tool_choice"])
+	}
+}
+
+func TestLoopNudgesForcedSubmission(t *testing.T) {
+	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+		if index == 0 {
+			return textReply("The cache is cold.")
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	output, err := testLoop(t, hts.URL, t.TempDir(), pipeline.StageDiscover, nil).Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output.Markdown != discoverMarkdown() {
+		t.Fatalf("output = %+v", output)
+	}
+	if srv.count() != 2 {
+		t.Fatalf("requests = %d, want 2", srv.count())
+	}
+	last := lastMessage(t, srv.request(1))
+	content, _ := last["content"].(string)
+	if last["role"] != "user" || !strings.Contains(content, llm.SubmitToolName) {
+		t.Fatalf("the forced request holds no submission nudge: %v", srv.request(1)["messages"])
+	}
+}
+
+func lastMessage(t *testing.T, request map[string]any) map[string]any {
+	t.Helper()
+	raw, ok := request["messages"].([]any)
+	if !ok || len(raw) == 0 {
+		t.Fatalf("messages = %v", request["messages"])
+	}
+	message, ok := raw[len(raw)-1].(map[string]any)
+	if !ok {
+		t.Fatalf("message = %v", raw[len(raw)-1])
+	}
+	return message
 }
 
 func TestLoopRejectsPathsOutsideTheWorkspace(t *testing.T) {

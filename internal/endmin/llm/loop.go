@@ -114,6 +114,7 @@ func (l *Loop) Run(ctx context.Context) (pipeline.Output, error) {
 		normalizeCalls(response.ToolCalls)
 		messages = append(messages, assistantMessage(response))
 		if len(response.ToolCalls) == 0 {
+			messages = append(messages, submitNudge())
 			forced, err := l.call(ctx, messages, specs, &ToolChoice{Type: "function", Name: SubmitToolName})
 			if err != nil {
 				return pipeline.Output{}, err
@@ -136,7 +137,32 @@ func (l *Loop) Run(ctx context.Context) (pipeline.Output, error) {
 			messages = append(messages, Message{Role: "tool", ToolCallID: call.ID, Content: text})
 		}
 	}
+	messages = append(messages, submitNudge())
+	forced, err := l.call(ctx, messages, specs, &ToolChoice{Type: "function", Name: SubmitToolName})
+	if err != nil {
+		return pipeline.Output{}, err
+	}
+	normalizeCalls(forced.ToolCalls)
+	for _, call := range forced.ToolCalls {
+		if call.Name != SubmitToolName {
+			continue
+		}
+		output, done, _, err := l.runCall(ctx, index, schema, call, &repairs)
+		if err != nil {
+			return pipeline.Output{}, err
+		}
+		if done {
+			return output, nil
+		}
+	}
 	return pipeline.Output{}, ErrMaxTurns
+}
+
+func submitNudge() Message {
+	return Message{
+		Role:    "user",
+		Content: fmt.Sprintf("You must now call the %s tool with your final answer. Do not reply in prose.", SubmitToolName),
+	}
 }
 
 func (l *Loop) assemble(workspace workspace) ([]Tool, error) {
