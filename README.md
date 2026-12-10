@@ -33,17 +33,16 @@ The custom agent profile, agy fallback detection, the native-agy-tool guard and 
 
 The module has no third-party dependencies: `go.mod` carries no `require` and no `replace`, and every package builds from the standard library plus this module's own packages. The workflow engine that used to be an external module now lives in `internal/endmin`, so the port is one-way in the sense that only `workflow` imports the facade while `acp`, `agent`, `core` and `rpc` do not.
 
-The workflow workspace is virtual: run files and stage contracts are keys in an embedded store, not files on disk. `workflow.Open(<agentDir>)` opens `<agentDir>/workflow-store.db` and exposes it as `workflow.Store.FS`, a standard-library `vfs.FS` over `internal/workflowdb`. Keys such as `runs/run-abc123/task.md` and `stages/01_research/CONTEXT.md` are presented to the engine and to models as a filesystem rooted at `<agentDir>/workflows/endmin`. The contracts and the `agy` bundle are embedded from `internal/endmin/assets`, and the contracts are served read-only as an overlay.
+The workflow workspace is virtual: run files and stage contracts are keys in an embedded store, not files on disk. `workflow.Open(<agentDir>)` opens `<agentDir>/workflow-store.db` and exposes it as `workflow.Store.FS`, a standard-library `vfs.FS` over `internal/workflowdb`. Keys such as `runs/run-abc123/task.md` and `stages/01_research/CONTEXT.md` are presented to the engine and to models as a filesystem rooted at `<agentDir>/workflows/workflow`. The contracts and the `agy` bundle are embedded from `internal/endmin/assets`, and the contracts are served read-only as an overlay.
 
 ## Workflow store
 
 `internal/workflowdb` is an append-only log with CRC32C-framed put, delete and commit records, an in-memory `bucket/key` index with `ReadAt` reads and a 256-entry LRU, a writer lock, and compaction into a snapshot when dead bytes exceed half the file past 4 MiB. Opening truncates any tail after the last valid commit, and two handles on the same path see each other's commits.
 
-`internal/endmin/vfs` maps that store to an `fs.FS` rooted at `<agentDir>/workflows/endmin`. Values carry their mode and modification time, and directories are implied by key prefixes. Stage contracts are a read-only overlay from `internal/endmin/assets`; the knowledge map is synthesized from the knowledge buckets. There is no on-disk projection of the workspace.
+`internal/endmin/vfs` maps that store to an `fs.FS` rooted at `<agentDir>/workflows/workflow`. Values carry their mode and modification time, and directories are implied by key prefixes. Stage contracts are a read-only overlay from `internal/endmin/assets`; the knowledge map is synthesized from the knowledge buckets. There is no on-disk projection of the workspace: the state lives in `<agentDir>/workflow-store.db`.
 
 - `<agentDir>/workflow-locks` holds the per-run advance and state locks. Worker activity logs stay on disk under `<agentDir>/workflow-logs`.
-- On the first open, a legacy on-disk `<agentDir>/workflows/endmin` tree is imported once into the store (marker `import:v1`). The import never deletes the legacy files, and later opens never re-import them, so an edited legacy tree is ignored after the first import.
-- `endmin-cli workflow ls <vpath>` and `endmin-cli workflow cat <vpath>` inspect the virtual filesystem. A `<vpath>` is either an absolute path under `<agentDir>/workflows/endmin` or a workspace-relative key such as `runs/run-abc123/task.md`.
+- `endmin-cli workflow ls <vpath>` and `endmin-cli workflow cat <vpath>` inspect the virtual filesystem. A `<vpath>` is either an absolute path under `<agentDir>/workflows/workflow` or a workspace-relative key such as `runs/run-abc123/task.md`.
 - `endmin-cli workflow export <run-id> <dir>` (or `--all`) writes the stored files byte-for-byte with their modes to `<dir>/runs/<id>/...` and refuses to overwrite existing files. Only persisted files are exported by default; `--knowledge` also writes the synthesized knowledge overlay.
 - All three commands accept `--agent-dir <path>` and otherwise use `ENDMIN_DIR` or `~/.endmin-cli`, matching the server.
 

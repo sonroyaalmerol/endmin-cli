@@ -12,6 +12,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/knowledge"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/vfs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
@@ -20,11 +21,11 @@ type treeFile struct {
 	mode fs.FileMode
 }
 
-func legacyFixture(t *testing.T) (string, string, map[string]string) {
+func storeFixture(t *testing.T) (string, string, map[string]string) {
 	t.Helper()
 	agentDir := t.TempDir()
 	workspace := filepath.Join(agentDir, "workflows", "workflow")
-	runDir := filepath.Join(workspace, "runs", "run-legacy")
+	runDir := filepath.Join(workspace, "runs", "run-abc123")
 	files := map[string]string{
 		filepath.Join(runDir, ".run"):                                         "",
 		filepath.Join(runDir, "cwd.txt"):                                      "/repo",
@@ -33,23 +34,26 @@ func legacyFixture(t *testing.T) (string, string, map[string]string) {
 		filepath.Join(runDir, "state.json"):                                   `{"sessionId":"sess-1","stage":1}`,
 		filepath.Join(runDir, "01_research", "output", "research.md"):         "# Findings\n\n## Evidence\n\nretry.go:4\n",
 		filepath.Join(runDir, "01_research", "output", "research.md.outcome"): "advance\n",
-		filepath.Join(workspace, "workers", "review.md"):                      "LEGACY REVIEW CONTRACT.\n",
+		filepath.Join(workspace, "workers", "review.md"):                      "Review contract.\n",
 	}
 	names := make([]string, 0, len(files))
 	for name := range files {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	store, err := workflow.Open(agentDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := make([]vfs.Entry, 0, len(names))
 	for _, name := range names {
-		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(name, []byte(files[name]), 0o640); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(name, 0o640); err != nil {
-			t.Fatal(err)
-		}
+		entries = append(entries, vfs.Entry{Path: name, Data: []byte(files[name]), Mode: 0o640})
+	}
+	if err := store.FS.WriteTree(entries); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
 	}
 	return agentDir, workspace, files
 }
@@ -85,8 +89,8 @@ func readTree(t *testing.T, root string) map[string]treeFile {
 	return out
 }
 
-func TestWorkflowExportMatchesImportedLegacyTree(t *testing.T) {
-	agentDir, workspace, _ := legacyFixture(t)
+func TestWorkflowExportMatchesStoredTree(t *testing.T) {
+	agentDir, workspace, files := storeFixture(t)
 	store, err := workflow.Open(agentDir)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +100,7 @@ func TestWorkflowExportMatchesImportedLegacyTree(t *testing.T) {
 		File:     "01_research/output/research.md",
 		Markdown: "# Findings\n\n## Evidence\n\nretry.go:4\n",
 	}}
-	if _, err := knowledge.NewIndexer(store.DB()).Index(context.Background(), "run-legacy", "/repo", docs); err != nil {
+	if _, err := knowledge.NewIndexer(store.DB()).Index(context.Background(), "run-abc123", "/repo", docs); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
@@ -107,7 +111,18 @@ func TestWorkflowExportMatchesImportedLegacyTree(t *testing.T) {
 	if err := run([]string{"workflow", "export", "--all", "--agent-dir", agentDir, out}); err != nil {
 		t.Fatal(err)
 	}
-	want := readTree(t, filepath.Join(workspace, "runs"))
+	runs := filepath.Join(workspace, "runs")
+	want := make(map[string]treeFile)
+	for path, body := range files {
+		rel, err := filepath.Rel(runs, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(rel, "..") {
+			continue
+		}
+		want[filepath.ToSlash(rel)] = treeFile{data: body, mode: 0o640}
+	}
 	got := readTree(t, filepath.Join(out, "runs"))
 	if len(want) == 0 {
 		t.Fatal("fixture has no run files")
@@ -124,7 +139,7 @@ func TestWorkflowExportMatchesImportedLegacyTree(t *testing.T) {
 			t.Fatalf("%s = %q %v, want %q %v", name, actual.data, actual.mode, expected.data, expected.mode)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(out, "runs", "run-legacy", "knowledge")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(out, "runs", "run-abc123", "knowledge")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("default export must skip the knowledge overlay: %v", err)
 	}
 
@@ -132,7 +147,7 @@ func TestWorkflowExportMatchesImportedLegacyTree(t *testing.T) {
 	if err := run([]string{"workflow", "export", "--all", "--knowledge", "--agent-dir", agentDir, withKnowledge}); err != nil {
 		t.Fatal(err)
 	}
-	index, err := os.ReadFile(filepath.Join(withKnowledge, "runs", "run-legacy", "knowledge", "index.md"))
+	index, err := os.ReadFile(filepath.Join(withKnowledge, "runs", "run-abc123", "knowledge", "index.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,32 +157,28 @@ func TestWorkflowExportMatchesImportedLegacyTree(t *testing.T) {
 }
 
 func TestWorkflowExportSingleRunAndOverwriteRefusal(t *testing.T) {
-	agentDir, workspace, _ := legacyFixture(t)
+	agentDir, _, _ := storeFixture(t)
 	out := t.TempDir()
-	if err := run([]string{"workflow", "export", "--agent-dir", agentDir, "run-legacy", out}); err != nil {
+	if err := run([]string{"workflow", "export", "--agent-dir", agentDir, "run-abc123", out}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(out, "runs", "run-legacy", "task.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(out, "runs", "run-abc123", "task.md")); err != nil {
 		t.Fatal(err)
 	}
-	if err := run([]string{"workflow", "export", "--agent-dir", agentDir, "runs/run-legacy", t.TempDir()}); err != nil {
+	if err := run([]string{"workflow", "export", "--agent-dir", agentDir, "runs/run-abc123", t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
-	err := run([]string{"workflow", "export", "--agent-dir", agentDir, "run-legacy", out})
+	err := run([]string{"workflow", "export", "--agent-dir", agentDir, "run-abc123", out})
 	if err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
 		t.Fatalf("second export = %v, want an overwrite refusal", err)
 	}
 	if err := run([]string{"workflow", "export", "--agent-dir", agentDir, "missing", t.TempDir()}); err == nil {
 		t.Fatal("exporting a missing run must fail")
 	}
-	workers := filepath.Join(workspace, "workers", "review.md")
-	if _, err := os.Stat(workers); err != nil {
-		t.Fatalf("legacy worker file must stay on disk: %v", err)
-	}
 }
 
 func TestWorkflowLsAndCat(t *testing.T) {
-	agentDir, workspace, files := legacyFixture(t)
+	agentDir, workspace, files := storeFixture(t)
 	store, err := workflow.Open(agentDir)
 	if err != nil {
 		t.Fatal(err)
@@ -177,13 +188,13 @@ func TestWorkflowLsAndCat(t *testing.T) {
 			t.Errorf("close store: %v", err)
 		}
 	}()
-	runDir := filepath.Join(workspace, "runs", "run-legacy")
+	runDir := filepath.Join(workspace, "runs", "run-abc123")
 
 	listing, err := listVirtual(store, "runs")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if listing != "run-legacy/\n" {
+	if listing != "run-abc123/\n" {
 		t.Fatalf("ls runs = %q", listing)
 	}
 	listing, err = listVirtual(store, runDir)
@@ -199,12 +210,12 @@ func TestWorkflowLsAndCat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fileListing != "runs/run-legacy/task.md\n" {
+	if fileListing != "runs/run-abc123/task.md\n" {
 		t.Fatalf("ls task.md = %q", fileListing)
 	}
 
 	absolute := filepath.Join(runDir, "task.md")
-	for _, raw := range []string{absolute, "runs/run-legacy/task.md"} {
+	for _, raw := range []string{absolute, "runs/run-abc123/task.md"} {
 		data, err := catVirtual(store, raw)
 		if err != nil {
 			t.Fatal(err)
@@ -228,7 +239,7 @@ func TestWorkflowInvalidArguments(t *testing.T) {
 		{"workflow", "bogus"},
 		{"workflow", "export"},
 		{"workflow", "export", "--all"},
-		{"workflow", "export", "--all", "run-legacy", "dir"},
+		{"workflow", "export", "--all", "run-abc123", "dir"},
 		{"workflow", "export", "one", "two", "three"},
 		{"workflow", "ls"},
 		{"workflow", "cat"},

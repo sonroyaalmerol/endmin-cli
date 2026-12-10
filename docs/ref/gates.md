@@ -126,10 +126,10 @@ the six packages an embedder names — `ports`, `engine`, `workflow`, `worker`,
 `availability`, `modelconfig` — while `router`, `inventory`, `skills`, `atomicfile` and
 `filelock` stay internal and are reached through those aliases.
 
-Second, independent reason for the fallback: `internal/worker` carries another author's
-uncommitted edits (`implement.go`, `kube.go`, `remote.go`, `skills.go`, `worker_test.go`).
-A `git mv internal/worker …` would stage and rename those files, which this pass must not
-touch. The facade adds files and touches nothing that is already modified.
+Second, independent reason for the fallback: `internal/worker` carried another author's
+uncommitted edits. A `git mv internal/worker …` would have staged and renamed those files,
+which this pass must not touch. The facade adds files and touches nothing that is already
+modified.
 
 Promotion would need (if the facade is rejected later): the 11 packages above moved to
 `pkg/<name>` (no existing `pkg/`, top-level names `workflows/`, `adapters/`, `cmd/` must not
@@ -143,10 +143,9 @@ the same directive can be used in endmin-cli without a download.
 
 ## Virtual-path gating and the native redirect
 
-Run files no longer live at `<agentDir>/workflows/endmin`. They are keys in
-`<agentDir>/workflow-store.db`, presented by `workflow.Store.FS` (`internal/endmin/vfs`) as a
-filesystem rooted at that path. Gating therefore has two branches, and the virtual branch
-runs first.
+Run files are keys in `<agentDir>/workflow-store.db`, presented by `workflow.Store.FS`
+(`internal/endmin/vfs`) as a filesystem rooted at that path. Gating therefore has two
+branches, and the virtual branch runs first.
 
 - `workflow_read`, `workflow_ls`, `workflow_grep`, `workflow_knowledge_search`, the ACP `fs/read_text_file`
   hook and the `llm` mount all resolve a request with `Store.FS.Contains`/`Rel`.
