@@ -119,44 +119,69 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	shownBytes := 0
 	widthClipped := false
 	outputTruncated := false
-	scanTruncated := size > maxReadFileScanBytes
-	for {
-		line, readErr := buffered.ReadString('\n')
-		if len(line) > 0 {
-			bytesRead += int64(len(line))
-			lineNo++
-			content := strings.TrimSuffix(line, "\n")
-			content = strings.TrimSuffix(content, "\r")
-			if lineNo >= args.Offset && shown < args.Limit && !outputTruncated {
-				display := content
-				if len(display) > maxReadFileLineBytes {
-					display = display[:maxReadFileLineBytes]
-					widthClipped = true
+	scanTruncated := false
+	line := make([]byte, 0, 256)
+	lineLong := false
+	lineOpen := false
+	flush := func() {
+		lineNo++
+		display := line
+		if lineLong {
+			widthClipped = true
+		}
+		if lineNo >= args.Offset && shown < args.Limit && !outputTruncated {
+			text := strings.TrimSuffix(string(display), "\n")
+			text = strings.TrimSuffix(text, "\r")
+			prefix := fmt.Sprintf("%6d\t", lineNo)
+			if budget.Write(prefix + text + "\n") {
+				shown++
+				if firstShown == 0 {
+					firstShown = lineNo
 				}
-				prefix := fmt.Sprintf("%6d\t", lineNo)
-				if budget.Write(prefix + display + "\n") {
-					shown++
-					if firstShown == 0 {
-						firstShown = lineNo
-					}
-					lastShown = lineNo
-					shownBytes += len(display)
-				} else {
-					outputTruncated = true
-				}
+				lastShown = lineNo
+				shownBytes += len(text)
+			} else {
+				outputTruncated = true
 			}
 		}
-		if readErr != nil {
-			if !errors.Is(readErr, io.EOF) {
-				return "", readErr
+		line = line[:0]
+		lineLong = false
+		lineOpen = false
+	}
+	done := false
+	for !done {
+		fragment, readErr := buffered.ReadSlice('\n')
+		bytesRead += int64(len(fragment))
+		pending := len(fragment) > 0
+		if pending {
+			lineOpen = true
+		}
+		if remaining := maxReadFileLineBytes - len(line); pending && remaining > 0 {
+			if len(fragment) > remaining {
+				line = append(line, fragment[:remaining]...)
+				lineLong = true
+			} else {
+				line = append(line, fragment...)
 			}
-			break
+		} else if pending {
+			lineLong = true
 		}
-		if bytesRead >= maxReadFileScanBytes && size > maxReadFileScanBytes {
-			scanTruncated = true
-			break
+		switch {
+		case readErr == nil:
+			flush()
+		case errors.Is(readErr, bufio.ErrBufferFull):
+		case errors.Is(readErr, io.EOF):
+			if lineOpen {
+				flush()
+			}
+			done = true
+		default:
+			return "", readErr
 		}
-		if bytesRead >= maxReadFileScanBytes && size < 0 {
+		if !done && bytesRead >= maxReadFileScanBytes {
+			if lineOpen {
+				flush()
+			}
 			scanTruncated = true
 			break
 		}

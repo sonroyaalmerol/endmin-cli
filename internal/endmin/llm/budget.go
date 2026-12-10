@@ -1,14 +1,11 @@
 package llm
 
-import (
-	"bytes"
-	"strings"
-)
+import "bytes"
 
 type byteBudget struct {
-	limit   int
-	builder strings.Builder
-	reason  string
+	limit  int
+	buffer []byte
+	reason string
 }
 
 func newByteBudget(limit int) *byteBudget {
@@ -19,26 +16,26 @@ func (b *byteBudget) Write(text string) bool {
 	if b.reason == "bytes" {
 		return false
 	}
-	remaining := b.limit - b.builder.Len()
+	remaining := b.limit - len(b.buffer)
 	if remaining <= 0 {
 		b.reason = "bytes"
 		return false
 	}
 	if len(text) <= remaining {
-		b.builder.WriteString(text)
+		b.buffer = append(b.buffer, text...)
 		return true
 	}
-	b.builder.WriteString(text[:remaining])
+	b.buffer = append(b.buffer, text[:remaining]...)
 	b.reason = "bytes"
 	return false
 }
 
 func (b *byteBudget) String() string {
-	return b.builder.String()
+	return string(b.buffer)
 }
 
 func (b *byteBudget) Len() int {
-	return b.builder.Len()
+	return len(b.buffer)
 }
 
 func (b *byteBudget) Reason() string {

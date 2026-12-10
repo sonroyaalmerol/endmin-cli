@@ -19,6 +19,11 @@ type shellSegment struct {
 	piped bool
 }
 
+type shellHeredoc struct {
+	delim string
+	strip bool
+}
+
 func ShellGuardCheck(mode, command string) ([]string, bool) {
 	normalized := strings.ToLower(strings.TrimSpace(mode))
 	if normalized == ShellGuardOff {
@@ -56,43 +61,60 @@ func clipShellSegment(text string) string {
 
 func splitShellSegments(command string) []shellSegment {
 	segments := make([]shellSegment, 0, 8)
-	var builder strings.Builder
+	buffer := make([]byte, 0, 64)
 	piped := false
+	pending := make([]shellHeredoc, 0, 2)
 	var quote byte
 	flush := func(nextPiped bool) {
-		text := strings.TrimSpace(builder.String())
+		text := strings.TrimSpace(string(buffer))
 		if text != "" {
 			segments = append(segments, shellSegment{text: text, piped: piped})
 		}
-		builder.Reset()
+		buffer = buffer[:0]
 		piped = nextPiped
 	}
 	for index := 0; index < len(command); index++ {
 		ch := command[index]
 		if quote != 0 {
 			if ch == '\\' && quote == '"' && index+1 < len(command) {
-				builder.WriteByte(ch)
+				buffer = append(buffer, ch)
 				index++
-				builder.WriteByte(command[index])
+				buffer = append(buffer, command[index])
 				continue
 			}
 			if ch == quote {
 				quote = 0
 			}
-			builder.WriteByte(ch)
+			buffer = append(buffer, ch)
 			continue
+		}
+		if ch == '<' && index+1 < len(command) && command[index+1] == '<' {
+			if index+2 >= len(command) || command[index+2] != '<' {
+				if doc, end, ok := parseShellHeredoc(command, index); ok {
+					buffer = append(buffer, command[index:end]...)
+					pending = append(pending, doc)
+					index = end - 1
+					continue
+				}
+			}
 		}
 		switch ch {
 		case '\'', '"':
 			quote = ch
-			builder.WriteByte(ch)
+			buffer = append(buffer, ch)
 		case '\\':
-			builder.WriteByte(ch)
+			buffer = append(buffer, ch)
 			if index+1 < len(command) {
 				index++
-				builder.WriteByte(command[index])
+				buffer = append(buffer, command[index])
 			}
-		case '\n', ';':
+		case '\n':
+			flush(false)
+			if len(pending) > 0 {
+				index = skipShellHeredocs(command, index, pending)
+				pending = pending[:0]
+			}
+		case ';':
 			flush(false)
 		case '&':
 			if index+1 < len(command) && command[index+1] == '&' {
@@ -100,7 +122,11 @@ func splitShellSegments(command string) []shellSegment {
 				flush(false)
 				continue
 			}
-			builder.WriteByte(ch)
+			if index > 0 && command[index-1] == '>' || index+1 < len(command) && command[index+1] == '>' {
+				buffer = append(buffer, ch)
+				continue
+			}
+			flush(false)
 		case '|':
 			if index+1 < len(command) && command[index+1] == '|' {
 				index++
@@ -114,15 +140,82 @@ func splitShellSegments(command string) []shellSegment {
 				index++
 				continue
 			}
-			builder.WriteByte(ch)
+			buffer = append(buffer, ch)
 		case ')', '`':
 			flush(false)
 		default:
-			builder.WriteByte(ch)
+			buffer = append(buffer, ch)
 		}
 	}
 	flush(false)
 	return segments
+}
+
+func parseShellHeredoc(command string, start int) (shellHeredoc, int, bool) {
+	index := start + 2
+	strip := false
+	if index < len(command) && command[index] == '-' {
+		strip = true
+		index++
+	}
+	for index < len(command) && (command[index] == ' ' || command[index] == '\t') {
+		index++
+	}
+	if index >= len(command) {
+		return shellHeredoc{}, 0, false
+	}
+	delimBytes := make([]byte, 0, 16)
+	switch command[index] {
+	case '\'', '"':
+		closing := command[index]
+		index++
+		for index < len(command) && command[index] != closing {
+			delimBytes = append(delimBytes, command[index])
+			index++
+		}
+		if index >= len(command) {
+			return shellHeredoc{}, 0, false
+		}
+		index++
+	default:
+		for index < len(command) {
+			ch := command[index]
+			if ch == ' ' || ch == '\t' || ch == '\n' || ch == ';' || ch == '|' || ch == '&' || ch == '<' || ch == '>' || ch == ')' || ch == '(' {
+				break
+			}
+			delimBytes = append(delimBytes, ch)
+			index++
+		}
+	}
+	delim := string(delimBytes)
+	if delim == "" {
+		return shellHeredoc{}, 0, false
+	}
+	return shellHeredoc{delim: delim, strip: strip}, index, true
+}
+
+func skipShellHeredocs(command string, newline int, docs []shellHeredoc) int {
+	position := newline + 1
+	for _, doc := range docs {
+		for position < len(command) {
+			end := strings.IndexByte(command[position:], '\n')
+			var line string
+			if end < 0 {
+				line = command[position:]
+				position = len(command)
+			} else {
+				line = command[position : position+end]
+				position += end + 1
+			}
+			if doc.strip {
+				line = strings.TrimLeft(line, "\t")
+			}
+			if line == doc.delim {
+				break
+			}
+		}
+	}
+	return position - 1
 }
 
 func shellGuardTool(segment shellSegment) (string, bool) {
@@ -184,7 +277,8 @@ func shellGuardTool(segment shellSegment) (string, bool) {
 			return "edit_file", true
 		}
 	case "perl":
-		if hasShellShortFlag(args, 'i') || hasShellFlag(args, "-i") || hasShellShortFlag(args, 'e') || hasShellFlag(args, "-e") {
+		flags := leadingShellFlags(args)
+		if hasShellShortFlag(flags, 'i') || hasShellFlag(flags, "-i") || hasShellShortFlag(flags, 'e') || hasShellFlag(flags, "-e") {
 			return "edit_file", true
 		}
 	case "awk":
@@ -192,7 +286,8 @@ func shellGuardTool(segment shellSegment) (string, bool) {
 			return "edit_file", true
 		}
 	case "python", "python3", "ruby", "node":
-		if hasShellShortFlag(args, 'c') || hasShellShortFlag(args, 'e') || hasShellFlag(args, "-c") || hasShellFlag(args, "-e") {
+		flags := leadingShellFlags(args)
+		if hasShellShortFlag(flags, 'c') || hasShellShortFlag(flags, 'e') || hasShellFlag(flags, "-c") || hasShellFlag(flags, "-e") {
 			return "edit_file", true
 		}
 		if readsShellScriptFromStdin(args) {
@@ -204,21 +299,21 @@ func shellGuardTool(segment shellSegment) (string, bool) {
 
 func shellFields(text string) []string {
 	fields := make([]string, 0, 8)
-	var builder strings.Builder
+	field := make([]byte, 0, 32)
 	var quote byte
 	for index := 0; index < len(text); index++ {
 		ch := text[index]
 		if quote != 0 {
 			if ch == '\\' && quote == '"' && index+1 < len(text) {
 				index++
-				builder.WriteByte(text[index])
+				field = append(field, text[index])
 				continue
 			}
 			if ch == quote {
 				quote = 0
 				continue
 			}
-			builder.WriteByte(ch)
+			field = append(field, ch)
 			continue
 		}
 		switch ch {
@@ -227,19 +322,19 @@ func shellFields(text string) []string {
 		case '\\':
 			if index+1 < len(text) {
 				index++
-				builder.WriteByte(text[index])
+				field = append(field, text[index])
 			}
 		case ' ', '\t', '\n', '\r':
-			if builder.Len() > 0 {
-				fields = append(fields, builder.String())
-				builder.Reset()
+			if len(field) > 0 {
+				fields = append(fields, string(field))
+				field = field[:0]
 			}
 		default:
-			builder.WriteByte(ch)
+			field = append(field, ch)
 		}
 	}
-	if builder.Len() > 0 {
-		fields = append(fields, builder.String())
+	if len(field) > 0 {
+		fields = append(fields, string(field))
 	}
 	return fields
 }
@@ -266,6 +361,17 @@ func hasShellFlag(args []string, name string) bool {
 		}
 	}
 	return false
+}
+
+func leadingShellFlags(args []string) []string {
+	flags := make([]string, 0, len(args))
+	for _, arg := range args {
+		if arg == "-" || arg == "--" || arg == "-m" || !strings.HasPrefix(arg, "-") {
+			break
+		}
+		flags = append(flags, arg)
+	}
+	return flags
 }
 
 func hasShellShortFlag(args []string, flag byte) bool {

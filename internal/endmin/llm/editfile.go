@@ -133,42 +133,28 @@ func closestLine(content, old string) (int, string, bool) {
 }
 
 func applyEdits(content, old, replacement string, offsets []int) (string, []editChange) {
-	var builder strings.Builder
-	builder.Grow(len(content))
+	buffer := make([]byte, 0, len(content))
 	changes := make([]editChange, 0, len(offsets))
+	oldCount := 1 + strings.Count(old[:len(old)-1], "\n")
+	newCount := oldCount + strings.Count(replacement, "\n") - strings.Count(old, "\n")
 	last := 0
-	delta := 0
+	oldLine := 0
+	newLine := 0
 	for _, offset := range offsets {
-		builder.WriteString(content[last:offset])
-		newOffset := offset + delta
-		builder.WriteString(replacement)
-		oldStart := lineIndex(content, offset)
-		oldEnd := lineIndex(content, offset+len(old)-1)
-		newStart := lineIndexAt(builder.String(), newOffset)
-		newEnd := newStart
-		if replacement != "" {
-			newEnd = lineIndexAt(builder.String(), newOffset+len(replacement)-1)
-		}
-		changes = append(changes, editChange{oldStart: oldStart, oldEnd: oldEnd, newStart: newStart, newEnd: newEnd})
+		chunk := content[last:offset]
+		buffer = append(buffer, chunk...)
+		newlines := strings.Count(chunk, "\n")
+		oldLine += newlines
+		newLine += newlines
+		oldStart := oldLine
+		newStart := newLine
+		changes = append(changes, editChange{oldStart: oldStart, oldEnd: oldStart + oldCount - 1, newStart: newStart, newEnd: newStart + newCount - 1})
+		buffer = append(buffer, replacement...)
+		newLine += strings.Count(replacement, "\n")
 		last = offset + len(old)
-		delta += len(replacement) - len(old)
 	}
-	builder.WriteString(content[last:])
-	return builder.String(), changes
-}
-
-func lineIndex(text string, offset int) int {
-	if offset <= 0 {
-		return 0
-	}
-	if offset > len(text) {
-		offset = len(text)
-	}
-	return strings.Count(text[:offset], "\n")
-}
-
-func lineIndexAt(text string, offset int) int {
-	return lineIndex(text, offset)
+	buffer = append(buffer, content[last:]...)
+	return string(buffer), changes
 }
 
 func mergeChanges(changes []editChange) []editChange {
@@ -216,9 +202,12 @@ func formatUnifiedDiff(path, original, updated string, changes []editChange) str
 	newLines := splitDiffLines(updated)
 	merged := mergeChanges(changes)
 	groups := groupChanges(merged)
-	var builder strings.Builder
-	builder.WriteString("--- " + path + "\n")
-	builder.WriteString("+++ " + path + "\n")
+	buffer := make([]byte, 0, 4096)
+	buffer = append(buffer, "--- "...)
+	buffer = append(buffer, path...)
+	buffer = append(buffer, "\n+++ "...)
+	buffer = append(buffer, path...)
+	buffer = append(buffer, '\n')
 	for _, group := range groups {
 		first := group[0]
 		last := group[len(group)-1]
@@ -229,27 +218,40 @@ func formatUnifiedDiff(path, original, updated string, changes []editChange) str
 		}
 		newContextStart := first.newStart - (first.oldStart - contextStart)
 		newContextEnd := last.newEnd + (contextEnd - last.oldEnd)
-		fmt.Fprintf(&builder, "@@ -%d,%d +%d,%d @@\n", contextStart+1, contextEnd-contextStart+1, newContextStart+1, newContextEnd-newContextStart+1)
+		newLength := max(0, newContextEnd-newContextStart+1)
+		newLine := newContextStart + 1
+		if newLength == 0 {
+			newLine = newContextStart
+		}
+		buffer = fmt.Appendf(buffer, "@@ -%d,%d +%d,%d @@\n", contextStart+1, contextEnd-contextStart+1, newLine, newLength)
 		position := contextStart
 		for _, change := range group {
 			for position < change.oldStart && position < len(oldLines) {
-				builder.WriteString(" " + oldLines[position] + "\n")
+				buffer = append(buffer, ' ')
+				buffer = append(buffer, oldLines[position]...)
+				buffer = append(buffer, '\n')
 				position++
 			}
 			for index := change.oldStart; index <= change.oldEnd && index < len(oldLines); index++ {
-				builder.WriteString("-" + oldLines[index] + "\n")
+				buffer = append(buffer, '-')
+				buffer = append(buffer, oldLines[index]...)
+				buffer = append(buffer, '\n')
 			}
 			for index := change.newStart; index <= change.newEnd && index < len(newLines); index++ {
-				builder.WriteString("+" + newLines[index] + "\n")
+				buffer = append(buffer, '+')
+				buffer = append(buffer, newLines[index]...)
+				buffer = append(buffer, '\n')
 			}
 			position = change.oldEnd + 1
 		}
 		for position <= contextEnd && position < len(oldLines) {
-			builder.WriteString(" " + oldLines[position] + "\n")
+			buffer = append(buffer, ' ')
+			buffer = append(buffer, oldLines[position]...)
+			buffer = append(buffer, '\n')
 			position++
 		}
 	}
-	text := strings.TrimSuffix(builder.String(), "\n")
+	text := strings.TrimSuffix(string(buffer), "\n")
 	if len(text) > maxEditDiffBytes {
 		return text[:maxEditDiffBytes] + "\n[diff truncated]"
 	}
