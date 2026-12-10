@@ -3,9 +3,11 @@ package agent
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"unsafe"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
@@ -24,23 +26,53 @@ func (r *Runtime) readTextFile(_ context.Context, req acp.ReadTextFileParams) (a
 	if err != nil {
 		return acp.ReadTextFileResult{}, err
 	}
-	content := string(data)
+	var content string
+	if len(data) > 0 {
+		content = unsafe.String(unsafe.SliceData(data), len(data))
+	}
 	if req.Line != nil || req.Limit != nil {
-		lines := strings.Split(content, "\n")
-		start := 0
-		if req.Line != nil && *req.Line > 1 {
-			start = *req.Line - 1
-		}
-		if start > len(lines) {
-			start = len(lines)
-		}
-		end := len(lines)
-		if req.Limit != nil && *req.Limit >= 0 && start+*req.Limit < end {
-			end = start + *req.Limit
-		}
-		content = strings.Join(lines[start:end], "\n")
+		content = sliceLines(content, req.Line, req.Limit)
 	}
 	return acp.ReadTextFileResult{Content: content}, nil
+}
+
+func sliceLines(content string, line, limit *int) string {
+	count := strings.Count(content, "\n") + 1
+	start := 0
+	if line != nil && *line > 1 {
+		start = *line - 1
+	}
+	if start > count {
+		start = count
+	}
+	end := count
+	if limit != nil && *limit >= 0 && *limit < count-start {
+		end = start + *limit
+	}
+	if start >= end {
+		return ""
+	}
+	if start == 0 && end == count {
+		return content
+	}
+	startOffset := lineStart(content, start)
+	endOffset := len(content)
+	if end < count {
+		endOffset = lineStart(content, end) - 1
+	}
+	return content[startOffset:endOffset]
+}
+
+func lineStart(content string, index int) int {
+	offset := 0
+	for i := 0; i < index; i++ {
+		next := strings.IndexByte(content[offset:], '\n')
+		if next < 0 {
+			return len(content)
+		}
+		offset += next + 1
+	}
+	return offset
 }
 
 func (r *Runtime) writeTextFile(ctx context.Context, req acp.WriteTextFileParams) error {
@@ -66,7 +98,16 @@ func (r *Runtime) writeTextFile(ctx context.Context, req acp.WriteTextFileParams
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(req.Content), 0o644)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, writeErr := io.WriteString(file, req.Content)
+	closeErr := file.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
 }
 
 func (s *Session) writeOptions() []acp.PermissionOption {
@@ -110,7 +151,11 @@ func (s *Session) resolvePath(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, root := range append([]string{s.cwd}, s.addDirs...) {
+	for i := -1; i < len(s.addDirs); i++ {
+		root := s.cwd
+		if i >= 0 {
+			root = s.addDirs[i]
+		}
 		rootAbsolute, err := filepath.Abs(root)
 		if err != nil {
 			continue
