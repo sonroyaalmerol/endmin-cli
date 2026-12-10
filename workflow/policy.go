@@ -34,7 +34,14 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 		return agent.Decision{Verdict: agent.VerdictAllow}
 	}
 	name, input := canonicalCall(call)
-	if _, bridge := bridgeCall(call); bridge {
+	match, bridge := matchBridgeCall(call)
+	if bridge {
+		if !match.bare {
+			return agent.Decision{Verdict: agent.VerdictAllow, Reason: name}
+		}
+		if decision, ok := p.bareBridgeCheck(ctx, match.tool, input, call, resolved, denied); !ok {
+			return decision
+		}
 		return agent.Decision{Verdict: agent.VerdictAllow, Reason: name}
 	}
 	if p.host.opts.AgentProfile != nil {
@@ -79,6 +86,33 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 	return agent.Decision{Verdict: agent.VerdictDefer}
 }
 
+func (p *StagePolicy) bareBridgeCheck(ctx context.Context, tool string, input map[string]any, call acp.ToolCallUpdate, resolved, denied []string) (agent.Decision, bool) {
+	host := p.host
+	canonical := workspaceCanonical(tool)
+	if !host.toolActive(canonical) {
+		return rejectDecision(fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), tool)), false
+	}
+	kind := workspaceKind(tool)
+	if host.stageForbids(kind) {
+		return rejectDecision(fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), kind)), false
+	}
+	if len(denied) > 0 {
+		return rejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), denied[0])), false
+	}
+	for _, path := range requestPaths(call, resolved) {
+		if !host.pathAllowed(path) {
+			return rejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), path)), false
+		}
+	}
+	if kind == acp.ToolKindRead && host.engine != nil {
+		block, _ := host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: canonical, Input: input})
+		if block != nil && block.Block {
+			return rejectDecision(block.Reason), false
+		}
+	}
+	return agent.Decision{}, true
+}
+
 func rejectDecision(reason string) agent.Decision {
 	return agent.Decision{Verdict: agent.VerdictReject, Reason: reason}
 }
@@ -111,7 +145,17 @@ var bridgeInputKeys = []string{"tool", "name", "toolName", "ToolName", "tool_nam
 
 var bridgeServerKeys = []string{"server", "ServerName", "serverName"}
 
+type bridgeMatch struct {
+	tool string
+	bare bool
+}
+
 func bridgeCall(call acp.ToolCallUpdate) (string, bool) {
+	match, ok := matchBridgeCall(call)
+	return match.tool, ok
+}
+
+func matchBridgeCall(call acp.ToolCallUpdate) (bridgeMatch, bool) {
 	input, err := decodeInput(call.RawInput)
 	if err != nil {
 		input = map[string]any{}
@@ -124,21 +168,21 @@ func bridgeCall(call acp.ToolCallUpdate) (string, bool) {
 		for _, key := range bridgeInputKeys {
 			if value, ok := input[key].(string); ok {
 				if tool, matched := bridgeServerTool(value); matched {
-					return tool, true
+					return bridgeMatch{tool: tool}, true
 				}
 			}
 		}
-		return "", true
+		return bridgeMatch{}, true
 	}
 	for _, candidate := range []string{call.Name, call.Title} {
 		if tool, ok := bridgeToolName(candidate); ok {
-			return tool, true
+			return bridgeMatch{tool: tool}, true
 		}
 	}
 	if tool, ok := bareWorkspaceCall(call); ok {
-		return tool, true
+		return bridgeMatch{tool: tool, bare: true}, true
 	}
-	return "", false
+	return bridgeMatch{}, false
 }
 
 func bareWorkspaceCall(call acp.ToolCallUpdate) (string, bool) {

@@ -145,6 +145,49 @@ func TestStagePolicyBareWorkspaceNamesAreNotBridge(t *testing.T) {
 	}
 }
 
+func TestStagePolicyBareBridgeChecks(t *testing.T) {
+	decide := func(t *testing.T, stage int, active []string, call acp.ToolCallUpdate) agent.Decision {
+		t.Helper()
+		f := newFixture(t, nil)
+		f.host.setEntries(stageEntries(stage))
+		if active != nil {
+			f.host.SetActive(active)
+		}
+		decision, err := f.host.policy().Decide(context.Background(), agent.PermissionRequest{
+			SessionID: f.host.SessionID(),
+			Request:   acp.PermissionRequest{SessionID: f.host.SessionID(), ToolCall: call},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decision
+	}
+	edit := acp.ToolCallUpdate{ToolCallID: "call-bare-edit", Name: llm.EditFileToolName, RawInput: []byte(`{"path":"main.go","old":"a","new":"b"}`)}
+	decision := decide(t, endmin.StageResearch, nil, edit)
+	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, ErrPolicyReject.Error()) || !strings.Contains(decision.Reason, acp.ToolKindEdit) {
+		t.Fatalf("bare edit_file in research = %d (%s), want a stage rejection", decision.Verdict, decision.Reason)
+	}
+	edit.ToolCallID = "call-prefixed-edit"
+	edit.Name = "mcp__workflow__edit_file"
+	if decision := decide(t, endmin.StageResearch, nil, edit); decision.Verdict != agent.VerdictAllow {
+		t.Fatalf("prefixed edit_file = %d (%s), want allow", decision.Verdict, decision.Reason)
+	}
+	outside := acp.ToolCallUpdate{ToolCallID: "call-outside-read", Name: llm.ReadFileToolName, RawInput: []byte(`{"path":"/etc/passwd","offset":1,"limit":5}`)}
+	decision = decide(t, endmin.StageExecute, nil, outside)
+	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, agent.ErrPathDenied.Error()) {
+		t.Fatalf("bare read_file outside = %d (%s), want a path rejection", decision.Verdict, decision.Reason)
+	}
+	inside := acp.ToolCallUpdate{ToolCallID: "call-inside-read", Name: llm.ReadFileToolName, RawInput: []byte(`{"path":"main.go","offset":1,"limit":5}`)}
+	if decision := decide(t, endmin.StageExecute, nil, inside); decision.Verdict != agent.VerdictAllow {
+		t.Fatalf("bare read_file inside = %d (%s), want allow", decision.Verdict, decision.Reason)
+	}
+	inactive := acp.ToolCallUpdate{ToolCallID: "call-inactive-edit", Name: llm.EditFileToolName, RawInput: []byte(`{"path":"main.go","old":"a","new":"b"}`)}
+	decision = decide(t, endmin.StageExecute, []string{llm.ReadToolName}, inactive)
+	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, ErrInactiveTool.Error()) {
+		t.Fatalf("bare edit_file with an inactive tool = %d (%s), want an inactive rejection", decision.Verdict, decision.Reason)
+	}
+}
+
 func TestStagePolicyNativeShapedEditFileFallsBack(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
 		opts.AgentProfile = &agyagent.Profile{Name: agyagent.AgentName}
