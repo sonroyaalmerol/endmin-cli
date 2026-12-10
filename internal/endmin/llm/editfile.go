@@ -151,6 +151,7 @@ func applyEdits(content, old, replacement string, offsets []int) (string, []edit
 		changes = append(changes, editChange{oldStart: oldStart, oldEnd: oldStart + oldCount - 1, newStart: newStart, newEnd: newStart + newCount - 1})
 		buffer = append(buffer, replacement...)
 		newLine += strings.Count(replacement, "\n")
+		oldLine += strings.Count(old, "\n")
 		last = offset + len(old)
 	}
 	buffer = append(buffer, content[last:]...)

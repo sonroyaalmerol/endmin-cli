@@ -65,6 +65,16 @@ func TestEditFileDiffLineCountChanges(t *testing.T) {
 			count:    1,
 		},
 		{
+			name:     "replaceall with multiline old",
+			content:  "a\nx\ny\nb\nc\nd\ne\nf\ng\nh\ni\nx\ny\nz\n",
+			old:      "x\ny\n",
+			new:      "Q\n",
+			all:      true,
+			updated:  "a\nQ\nb\nc\nd\ne\nf\ng\nh\ni\nQ\nz\n",
+			wantBody: "@@ -1,6 +1,5 @@\n a\n-x\n-y\n+Q\n b\n c\n d\n@@ -9,6 +8,5 @@\n g\n h\n i\n-x\n-y\n+Q\n z",
+			count:    2,
+		},
+		{
 			name:     "replaceall on one line",
 			content:  "x x y\n",
 			old:      "x",
