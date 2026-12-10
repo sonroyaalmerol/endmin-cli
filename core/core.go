@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/snry-agy/internal/agyagent"
 	"github.com/sonroyaalmerol/snry-agy/internal/errs"
 	"github.com/sonroyaalmerol/snry-agy/internal/idgen"
 	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
@@ -63,16 +64,17 @@ type Core struct {
 }
 
 type Run struct {
-	id     string
-	core   *Core
-	host   *workflow.Host
-	rt     *agent.Runtime
-	bus    *pubsub.Bus[Event]
-	sub    *Subscription
-	agent  *agent.Subscription
-	stop   context.CancelFunc
-	model  string
-	effort string
+	id      string
+	core    *Core
+	host    *workflow.Host
+	rt      *agent.Runtime
+	bus     *pubsub.Bus[Event]
+	sub     *Subscription
+	agent   *agent.Subscription
+	stop    context.CancelFunc
+	profile *agyagent.Profile
+	model   string
+	effort  string
 
 	wg sync.WaitGroup
 
@@ -106,6 +108,18 @@ func New(opts ...Option) (*Core, error) {
 		return nil, err
 	}
 	cfg.agentDir = agentDir
+	if cfg.home == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		cfg.home = home
+	}
+	home, err := filepath.Abs(cfg.home)
+	if err != nil {
+		return nil, err
+	}
+	cfg.home = home
 	if err := os.MkdirAll(agentDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -178,6 +192,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Model:         run.model,
 		Effort:        run.effort,
 		BridgeCommand: c.opts.bridge,
+		AgentProfile:  run.profile,
 		Logger:        c.opts.logger,
 		Events:        run.workflowEvent,
 		Policies:      c.policies(),
@@ -207,6 +222,13 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Ta
 	if err != nil {
 		return nil, err
 	}
+	profile, err := agyagent.Install(c.opts.agentDir, c.opts.home, workflow.AgentSpec(), id)
+	if err != nil {
+		return nil, err
+	}
+	for _, warning := range profile.Warnings {
+		c.opts.logger.Warn("core: agent profile", "warning", warning)
+	}
 	model := task.Model
 	if model == "" {
 		model = c.opts.model
@@ -215,17 +237,18 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Ta
 	if effort == "" {
 		effort = c.opts.effort
 	}
-	rt, err := c.newRuntime(ctx, cwd, addDirs)
+	rt, err := c.newRuntime(ctx, cwd, addDirs, &profile)
 	if err != nil {
 		return nil, err
 	}
 	run := &Run{
-		id:     id,
-		core:   c,
-		rt:     rt,
-		bus:    pubsub.New[Event](pubsub.DefaultBuffer),
-		model:  model,
-		effort: effort,
+		id:      id,
+		core:    c,
+		rt:      rt,
+		bus:     pubsub.New[Event](pubsub.DefaultBuffer),
+		profile: &profile,
+		model:   model,
+		effort:  effort,
 	}
 	run.sub = run.bus.Subscribe()
 	run.agent = rt.Subscribe()
@@ -235,8 +258,8 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Ta
 	return run, nil
 }
 
-func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string) (*agent.Runtime, error) {
-	return agent.New(ctx, agent.Options{
+func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string, profile *agyagent.Profile) (*agent.Runtime, error) {
+	opts := agent.Options{
 		Path:              c.opts.agyPath,
 		Dir:               cwd,
 		AddDirs:           addDirs,
@@ -245,7 +268,13 @@ func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string) (*a
 		CancelGrace:       c.opts.cancelGrace,
 		PermissionTimeout: c.opts.permissionTimeout,
 		Logger:            c.opts.logger,
-	})
+	}
+	if profile != nil {
+		opts.Agent = profile.Name
+		opts.GeminiDir = profile.GeminiDir
+		opts.LogFile = profile.LogFile
+	}
+	return agent.New(ctx, opts)
 }
 
 func (c *Core) policies() []agent.PermissionPolicy {
@@ -317,7 +346,7 @@ func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
 	defer errs.Join(&err, func() error {
 		return os.RemoveAll(dir)
 	})
-	rt, err := c.newRuntime(ctx, dir, nil)
+	rt, err := c.newRuntime(ctx, dir, nil, nil)
 	if err != nil {
 		return nil, err
 	}

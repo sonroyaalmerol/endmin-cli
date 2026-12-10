@@ -12,6 +12,7 @@ import (
 type options struct {
 	agyPath           string
 	agentDir          string
+	home              string
 	bridge            workflow.BridgeCommand
 	policy            agent.PermissionPolicy
 	logger            *slog.Logger
@@ -35,6 +36,10 @@ func WithAgyPath(path string) Option {
 
 func WithAgentDir(dir string) Option {
 	return func(o *options) { o.agentDir = dir }
+}
+
+func withHome(home string) Option {
+	return func(o *options) { o.home = home }
 }
 
 func WithBridgeCommand(command workflow.BridgeCommand) Option {

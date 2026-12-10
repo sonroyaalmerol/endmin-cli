@@ -158,7 +158,7 @@ func TestWorkflowErrorKeepsRunActive(t *testing.T) {
 	starter.SetScript(acptest.Script{
 		Delay: 5 * time.Millisecond,
 		ToolCalls: []acp.ToolCall{
-			{ToolCallID: "call-edit", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress, Locations: []acp.ToolCallLocation{{Path: "main.go"}}},
+			{ToolCallID: "call-native", Name: "run_command", Kind: acp.ToolKindExecute, Status: acp.ToolStatusInProgress},
 		},
 	})
 	c := newCore(t, starter)
