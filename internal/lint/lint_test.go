@@ -578,8 +578,6 @@ func excluded(rel string) bool {
 	switch {
 	case rel == "e2e", strings.HasPrefix(rel, "e2e/"):
 		return true
-	case rel == "internal/acptest", strings.HasPrefix(rel, "internal/acptest/"):
-		return true
 	case rel == "internal/lint", strings.HasPrefix(rel, "internal/lint/"):
 		return true
 	}

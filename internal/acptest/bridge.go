@@ -4,10 +4,13 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"time"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/errs"
 )
 
 type BridgeResult struct {
@@ -25,16 +28,18 @@ type bridgeMessage struct {
 	Method string `json:"method"`
 }
 
-func CallBridge(ctx context.Context, socketPath, token, tool string, args map[string]any) (BridgeResult, error) {
+func CallBridge(ctx context.Context, socketPath, token, tool string, args map[string]any) (out BridgeResult, err error) {
 	if ctx == nil {
-		ctx = context.Background()
+		return BridgeResult{}, errors.New("acptest: nil context")
 	}
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "unix", socketPath)
 	if err != nil {
 		return BridgeResult{}, fmt.Errorf("dial bridge: %w", err)
 	}
-	defer conn.Close()
+	defer errs.Join(&err, func() error {
+		return errs.IgnoreClosed(conn.Close())
+	})
 	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		return BridgeResult{}, err
 	}
@@ -75,7 +80,7 @@ func CallBridge(ctx context.Context, socketPath, token, tool string, args map[st
 	if err := json.Unmarshal(result, &payload); err != nil {
 		return BridgeResult{}, err
 	}
-	out := BridgeResult{IsError: payload.IsError}
+	out = BridgeResult{IsError: payload.IsError}
 	for _, block := range payload.Content {
 		if block.Type != "text" {
 			continue

@@ -304,10 +304,14 @@ func (f *Fake) prompt(ctx context.Context, p acp.PromptParams) (acp.PromptResult
 		script.PromptHook(ctx, p)
 	}
 	for _, text := range script.MessageChunks {
-		f.emit(p.SessionID, map[string]any{"sessionUpdate": acp.UpdateAgentMessageChunk, "content": acp.ContentBlock{Type: "text", Text: text}})
+		if err := f.emit(p.SessionID, map[string]any{"sessionUpdate": acp.UpdateAgentMessageChunk, "content": acp.ContentBlock{Type: "text", Text: text}}); err != nil {
+			return acp.PromptResult{}, err
+		}
 	}
 	for _, text := range script.ThoughtChunks {
-		f.emit(p.SessionID, map[string]any{"sessionUpdate": acp.UpdateAgentThoughtChunk, "content": acp.ContentBlock{Type: "text", Text: text}})
+		if err := f.emit(p.SessionID, map[string]any{"sessionUpdate": acp.UpdateAgentThoughtChunk, "content": acp.ContentBlock{Type: "text", Text: text}}); err != nil {
+			return acp.PromptResult{}, err
+		}
 	}
 	for _, call := range script.ToolCalls {
 		update := map[string]any{"sessionUpdate": acp.UpdateToolCall}
@@ -322,10 +326,14 @@ func (f *Fake) prompt(ctx context.Context, p acp.PromptParams) (acp.PromptResult
 		for key, value := range fields {
 			update[key] = value
 		}
-		f.emit(p.SessionID, update)
+		if err := f.emit(p.SessionID, update); err != nil {
+			return acp.PromptResult{}, err
+		}
 	}
 	if len(script.PlanEntries) > 0 {
-		f.emit(p.SessionID, map[string]any{"sessionUpdate": acp.UpdatePlan, "entries": script.PlanEntries})
+		if err := f.emit(p.SessionID, map[string]any{"sessionUpdate": acp.UpdatePlan, "entries": script.PlanEntries}); err != nil {
+			return acp.PromptResult{}, err
+		}
 	}
 	if script.Permission != nil {
 		req := *script.Permission
@@ -368,9 +376,9 @@ func (f *Fake) prompt(ctx context.Context, p acp.PromptParams) (acp.PromptResult
 	}
 }
 
-func (f *Fake) emit(sessionID string, update map[string]any) {
+func (f *Fake) emit(sessionID string, update map[string]any) error {
 	envelope := map[string]any{"sessionId": sessionID, "update": update}
-	f.conn.Notify(acp.MethodSessionUpdate, envelope)
+	return f.conn.Notify(acp.MethodSessionUpdate, envelope)
 }
 
 func nonNegative(d time.Duration) time.Duration {
@@ -419,8 +427,11 @@ func (h *Host) Starter() acp.Starter {
 		if script != nil {
 			fake.SetScript(*script)
 		}
-		command := NewCommand(func() { agentToClientW.Close() })
+		command := NewCommand(func() error { return agentToClientW.Close() })
+		var wg sync.WaitGroup
+		wg.Add(1)
 		go func() {
+			defer wg.Done()
 			<-conn.Done()
 			command.stop()
 		}()
@@ -431,32 +442,35 @@ func (h *Host) Starter() acp.Starter {
 type Command struct {
 	once   sync.Once
 	done   chan struct{}
-	onExit func()
+	onExit func() error
+	err    error
 }
 
-func NewCommand(onExit func()) *Command {
+func NewCommand(onExit func() error) *Command {
 	return &Command{done: make(chan struct{}), onExit: onExit}
 }
 
 func (c *Command) Wait() error {
-	<-c.done
-	return nil
+	select {
+	case <-c.done:
+	}
+	return c.err
 }
 
 func (c *Command) Kill() error {
 	c.stop()
-	return nil
+	return c.err
 }
 
 func (c *Command) Signal(os.Signal) error {
 	c.stop()
-	return nil
+	return c.err
 }
 
 func (c *Command) stop() {
 	c.once.Do(func() {
 		if c.onExit != nil {
-			c.onExit()
+			c.err = c.onExit()
 		}
 		close(c.done)
 	})

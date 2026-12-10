@@ -83,19 +83,26 @@ func PromptTexts(prompts []acp.PromptParams) []string {
 
 func WaitFor(t *testing.T, timeout time.Duration, cond func() bool, what string) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
 		if cond() {
 			return
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for %s", what)
+		case <-ticker.C:
+		}
 	}
-	t.Fatalf("timed out waiting for %s", what)
 }
 
 func WaitEvent[T any](t *testing.T, events <-chan T, timeout time.Duration, what string, label func(T) string, match func(T) bool) T {
 	t.Helper()
-	deadline := time.After(timeout)
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
 	var seen []string
 	for {
 		select {
@@ -107,7 +114,7 @@ func WaitEvent[T any](t *testing.T, events <-chan T, timeout time.Duration, what
 			if match(event) {
 				return event
 			}
-		case <-deadline:
+		case <-deadline.C:
 			t.Fatalf("timed out waiting for %s; seen %v", what, seen)
 		}
 	}
