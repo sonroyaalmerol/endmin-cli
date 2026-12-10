@@ -146,7 +146,7 @@ func TestNativeToolCallStopsRun(t *testing.T) {
 	acptest.WaitFor(t, 10*time.Second, func() bool { return events.count(EventAgentFallback) == 1 }, "the agent_fallback event")
 	event, _ := events.first(EventAgentFallback)
 	payload, ok := event.Data.(AgentFallback)
-	if !ok || payload.Reason != "native tool bash" || payload.Agent != agyagent.AgentName {
+	if !ok || payload.Reason != "native tool run_command" || payload.Agent != agyagent.AgentName {
 		t.Fatalf("agent_fallback payload = %+v", event.Data)
 	}
 	acptest.WaitFor(t, 5*time.Second, func() bool { return f.host.IsIdle() }, "the cancelled turn")

@@ -48,11 +48,21 @@ func (h *Host) observe(event agent.Event) {
 	if call.Status != acp.ToolStatusInProgress && call.Status != acp.ToolStatusCompleted {
 		return
 	}
+	if call.Kind == acp.ToolKindThink {
+		return
+	}
 	if _, bridge := bridgeCall(call); bridge {
 		return
 	}
 	if h.opts.AgentProfile != nil {
-		name, _ := canonicalCall(call)
+		if residualAgyTool(call) != "" {
+			return
+		}
+		name, native := nativeAgyTool(call)
+		if !native {
+			h.log.Debug("workflow: unrecognised tool call", "name", call.Name, "title", call.Title, "kind", call.Kind)
+			return
+		}
 		h.failFallback(event.SessionID, name)
 		return
 	}

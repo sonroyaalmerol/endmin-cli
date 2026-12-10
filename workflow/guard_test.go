@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/agent"
 	"github.com/sonroyaalmerol/snry-agy/internal/acptest"
+	"github.com/sonroyaalmerol/snry-agy/internal/agyagent"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
 )
 
@@ -29,6 +32,7 @@ func TestBridgeCallDetection(t *testing.T) {
 		{"title", acp.ToolCallUpdate{Title: "mcp__mwp__mwp_start"}, "mwp_start", true},
 		{"raw server", acp.ToolCallUpdate{RawInput: []byte(`{"server":"mwp","tool":"mwp_control"}`)}, "mwp_control", true},
 		{"raw server bare", acp.ToolCallUpdate{RawInput: []byte(`{"server":"mwp"}`)}, "", true},
+		{"call mcp tool", acp.ToolCallUpdate{RawInput: []byte(`{"ServerName":"mwp","ToolName":"mwp_handoff","Arguments":{}}`)}, "mwp_handoff", true},
 		{"native", acp.ToolCallUpdate{Name: "edit"}, "", false},
 		{"unrelated", acp.ToolCallUpdate{Name: "custom_tool"}, "", false},
 	}
@@ -215,5 +219,86 @@ func TestHasPendingPromptSkipsCommands(t *testing.T) {
 	host.enqueue(queueItem{text: "operator note"})
 	if !host.hasPendingPrompt() {
 		t.Fatal("a queued text prompt was not detected")
+	}
+}
+
+func newProfileFixture(t *testing.T, events *eventLog) *hostFixture {
+	t.Helper()
+	logFile := filepath.Join(t.TempDir(), "acp.log")
+	if err := os.WriteFile(logFile, []byte("started\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, func(opts *Options) {
+		opts.AgentProfile = &agyagent.Profile{Name: agyagent.AgentName, LogFile: logFile}
+		opts.Events = events.sink
+	})
+	f.host.fallbackWait = time.Millisecond
+	return f
+}
+
+func TestGuardAgentProfileToolClassification(t *testing.T) {
+	cases := []struct {
+		name     string
+		call     acp.ToolCallUpdate
+		fallback bool
+		native   string
+	}{
+		{"think", acp.ToolCallUpdate{ToolCallID: "call-think", Name: "think", Kind: acp.ToolKindThink}, false, ""},
+		{"manage task", acp.ToolCallUpdate{ToolCallID: "call-manage", Name: "manage_task", Kind: acp.ToolKindOther}, false, ""},
+		{"list resources", acp.ToolCallUpdate{ToolCallID: "call-list", Name: "list_resources", Kind: acp.ToolKindRead}, false, ""},
+		{"read resource", acp.ToolCallUpdate{ToolCallID: "call-readresource", Name: "read_resource", Kind: acp.ToolKindRead}, false, ""},
+		{"native by name", acp.ToolCallUpdate{ToolCallID: "call-run", Name: "run_command", Kind: acp.ToolKindExecute}, true, "run_command"},
+		{"native by title", acp.ToolCallUpdate{ToolCallID: "call-read", Title: "Read File", Kind: acp.ToolKindRead}, true, "read_file"},
+		{"unrecognised", acp.ToolCallUpdate{ToolCallID: "call-other", Name: "other", Kind: acp.ToolKindOther}, false, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var events eventLog
+			f := newProfileFixture(t, &events)
+			tc.call.Status = acp.ToolStatusInProgress
+			f.host.observe(agent.Event{Type: agent.EventToolCallUpdate, SessionID: f.host.SessionID(), Data: tc.call})
+			if got := events.count(EventAgentFallback); (got == 1) != tc.fallback {
+				t.Fatalf("agent_fallback events = %d, want fallback %v", got, tc.fallback)
+			}
+			if !tc.fallback {
+				return
+			}
+			event, _ := events.first(EventAgentFallback)
+			payload, ok := event.Data.(AgentFallback)
+			if !ok || payload.Reason != "native tool "+tc.native {
+				t.Fatalf("agent_fallback payload = %+v", event.Data)
+			}
+		})
+	}
+}
+
+func TestStagePolicyAgentProfileTools(t *testing.T) {
+	cases := []struct {
+		name     string
+		call     acp.ToolCallUpdate
+		want     agent.Verdict
+		fallback bool
+	}{
+		{"think", acp.ToolCallUpdate{ToolCallID: "call-think", Name: "think", Kind: acp.ToolKindThink}, agent.VerdictAllow, false},
+		{"list resources", acp.ToolCallUpdate{ToolCallID: "call-list", Name: "list_resources", Kind: acp.ToolKindRead}, agent.VerdictAllow, false},
+		{"read resource", acp.ToolCallUpdate{ToolCallID: "call-readresource", Name: "read_resource", Kind: acp.ToolKindRead}, agent.VerdictAllow, false},
+		{"manage task", acp.ToolCallUpdate{ToolCallID: "call-manage", Name: "manage_task", Kind: acp.ToolKindOther}, agent.VerdictReject, false},
+		{"native run command", acp.ToolCallUpdate{ToolCallID: "call-run", Name: "run_command", Kind: acp.ToolKindExecute}, agent.VerdictReject, true},
+		{"native read title", acp.ToolCallUpdate{ToolCallID: "call-read", Title: "Read File", Kind: acp.ToolKindRead}, agent.VerdictReject, true},
+		{"unrecognised", acp.ToolCallUpdate{ToolCallID: "call-other", Name: "other", Kind: acp.ToolKindOther}, agent.VerdictReject, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var events eventLog
+			f := newProfileFixture(t, &events)
+			f.host.setEntries(stageEntries(mwp.StageResearch))
+			decision := (&StagePolicy{host: f.host}).check(context.Background(), tc.call, nil, nil)
+			if decision.Verdict != tc.want {
+				t.Fatalf("verdict = %d (%s), want %d", decision.Verdict, decision.Reason, tc.want)
+			}
+			if got := events.count(EventAgentFallback); (got == 1) != tc.fallback {
+				t.Fatalf("agent_fallback events = %d, want fallback %v", got, tc.fallback)
+			}
+		})
 	}
 }

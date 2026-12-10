@@ -109,6 +109,13 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 	if text, isErr := call(llm.ReadToolName, map[string]any{"path": filepath.Join(extra, "add.txt")}); isErr || text != "add-dir\n" {
 		t.Fatalf("read in an add dir = %q (error %v)", text, isErr)
 	}
+	rel, err := filepath.Rel(cwd, filepath.Join(extra, "add.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, isErr := call(llm.ReadToolName, map[string]any{"path": rel}); isErr || text != "add-dir\n" {
+		t.Fatalf("read through a relative add-dir path = %q (error %v)", text, isErr)
+	}
 	if text, isErr := call(llm.ListToolName, map[string]any{"path": "."}); isErr || !strings.Contains(text, "main.go") {
 		t.Fatalf("ls = %q (error %v)", text, isErr)
 	}

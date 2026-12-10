@@ -82,17 +82,20 @@ func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string) 
 }
 
 func (h *Host) cwdWorkspace() (workspaceSet, bool) {
-	if len(h.workspaces) == 0 {
-		return workspaceSet{}, false
+	root := pathguard.ResolveLenient(h.opts.Cwd)
+	for _, set := range h.workspaces {
+		if set.root == root {
+			return set, true
+		}
 	}
-	return h.workspaces[0], true
+	return workspaceSet{}, false
 }
 
 func (h *Host) workspaceFor(input map[string]any) (workspaceSet, error) {
-	if len(h.workspaces) == 0 {
+	set, ok := h.cwdWorkspace()
+	if !ok {
 		return workspaceSet{}, llm.ErrNoWorkspace
 	}
-	set := h.workspaces[0]
 	path := inputPath(input)
 	if path == "" {
 		return set, nil
@@ -115,6 +118,21 @@ func (h *Host) workspaceFor(input map[string]any) (workspaceSet, error) {
 		}
 	}
 	return workspaceSet{}, fmt.Errorf("%w: %s", llm.ErrPathEscape, path)
+}
+
+func workspaceParams(input map[string]any, root string) map[string]any {
+	params := make(map[string]any, len(input))
+	for key, value := range input {
+		params[key] = value
+	}
+	for _, key := range inputPathKeys {
+		value, ok := params[key].(string)
+		if !ok || value == "" || filepath.IsAbs(value) {
+			continue
+		}
+		params[key] = filepath.Join(root, value)
+	}
+	return params
 }
 
 func workspaceKind(name string) string {
@@ -150,6 +168,13 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 	if err != nil {
 		return mwp.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
+	block, rewritten := host.engine.OnToolCall(ctx, mwp.ToolCallEvent{ToolName: workspaceCanonical(name), Input: input})
+	if block != nil && block.Block {
+		return mwp.MCPResult{IsError: true, Text: block.Reason}, nil
+	}
+	if rewritten != nil {
+		input = rewritten
+	}
 	set, err := host.workspaceFor(input)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -161,17 +186,9 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 	if !ok {
 		return mwp.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
 	}
-	block, rewritten := host.engine.OnToolCall(ctx, mwp.ToolCallEvent{ToolName: workspaceCanonical(name), Input: input})
-	if block != nil && block.Block {
-		return mwp.MCPResult{IsError: true, Text: block.Reason}, nil
-	}
-	params := args
-	if rewritten != nil {
-		encoded, err := json.Marshal(rewritten)
-		if err != nil {
-			return mwp.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
-		}
-		params = encoded
+	params, err := json.Marshal(workspaceParams(input, set.root))
+	if err != nil {
+		return mwp.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
 	text, err := tool.Run(ctx, params)
 	if err != nil {

@@ -49,6 +49,7 @@ var (
 	ErrPolicyReject  = errors.New("workflow: the stage policy rejected the call")
 	ErrSessionAbsent = errors.New("workflow: no agent session is open")
 	ErrAgentDirPath  = errors.New("workflow: the path is inside the harness agent directory")
+	ErrNoWorkspace   = errors.New("workflow: the cwd workspace tools are unavailable; the custom agent cannot advertise them")
 	ErrNilContext    = errors.New("workflow: nil context")
 )
 
@@ -218,6 +219,11 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		now:          time.Now,
 	}
 	host.workspaces = newWorkspaceSets(host.log, opts.Cwd, opts.AgentDir, opts.AddDirs)
+	if opts.AgentProfile != nil {
+		if _, ok := host.cwdWorkspace(); !ok {
+			return nil, ErrNoWorkspace
+		}
+	}
 	if host.systemPrompt == "" {
 		data, err := fs.ReadFile(assets.Files(), SystemPromptAsset)
 		if err != nil {

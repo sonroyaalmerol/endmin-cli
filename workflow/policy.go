@@ -37,8 +37,16 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 		return agent.Decision{Verdict: agent.VerdictAllow, Reason: name}
 	}
 	if p.host.opts.AgentProfile != nil {
-		p.host.failFallback(p.host.SessionID(), name)
-		return rejectDecision(fmt.Sprintf("%s: native tool %s", agyagent.ErrAgentFallback.Error(), name))
+		if residual := residualAgyTool(call); residual != "" {
+			if residual == "manage_task" {
+				return rejectDecision(fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), residual))
+			}
+			return agent.Decision{Verdict: agent.VerdictAllow}
+		}
+		if tool, native := nativeAgyTool(call); native {
+			p.host.failFallback(p.host.SessionID(), tool)
+			return rejectDecision(fmt.Sprintf("%s: native tool %s", agyagent.ErrAgentFallback.Error(), tool))
+		}
 	}
 	if p.host.toolKnown(name) {
 		if !p.host.toolActive(name) {
@@ -98,14 +106,20 @@ func requestPaths(call acp.ToolCallUpdate, resolved []string) []string {
 
 var bridgePrefixes = []string{"mcp__mwp__", "mcp_mwp_", "mwp/", "mwp.", "mwp_"}
 
-var bridgeInputKeys = []string{"tool", "name", "toolName", "tool_name"}
+var bridgeInputKeys = []string{"tool", "name", "toolName", "ToolName", "tool_name"}
+
+var bridgeServerKeys = []string{"server", "ServerName", "serverName"}
 
 func bridgeCall(call acp.ToolCallUpdate) (string, bool) {
 	input, err := decodeInput(call.RawInput)
 	if err != nil {
 		input = map[string]any{}
 	}
-	if server, ok := input["server"].(string); ok && server == BridgeServerURL {
+	for _, serverKey := range bridgeServerKeys {
+		server, ok := input[serverKey].(string)
+		if !ok || server != BridgeServerURL {
+			continue
+		}
 		for _, key := range bridgeInputKeys {
 			if value, ok := input[key].(string); ok {
 				if tool, matched := bridgeToolName(value); matched {
@@ -143,6 +157,50 @@ func bridgeToolName(value string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+var agyNativeTools = []string{
+	"read_file",
+	"run_command",
+	"update_steps",
+	"send_message",
+	"schedule",
+	"invoke_subagent",
+	"define_subagent",
+	"manage_subagents",
+	"write_file",
+	"edit_file",
+	"search_web",
+	"run_workflow",
+	"swarm",
+	"ask_question",
+	"generate_image",
+}
+
+var agyResidualTools = []string{"manage_task", "list_resources", "read_resource"}
+
+func nativeAgyTool(call acp.ToolCallUpdate) (string, bool) {
+	for _, candidate := range []string{call.Name, call.Title} {
+		name := normalizeAgyTool(candidate)
+		if name != "" && slices.Contains(agyNativeTools, name) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+func residualAgyTool(call acp.ToolCallUpdate) string {
+	for _, candidate := range []string{call.Name, call.Title} {
+		name := normalizeAgyTool(candidate)
+		if name != "" && slices.Contains(agyResidualTools, name) {
+			return name
+		}
+	}
+	return ""
+}
+
+func normalizeAgyTool(value string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(value)), " ", "_")
 }
 
 func canonicalCall(call acp.ToolCallUpdate) (string, map[string]any) {
