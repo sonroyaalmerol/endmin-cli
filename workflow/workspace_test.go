@@ -1,12 +1,16 @@
 package workflow
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/sonroyaalmerol/snry-agy/agent"
 	"github.com/sonroyaalmerol/snry-agy/internal/acptest"
 	"github.com/sonroyaalmerol/snry-agy/internal/agyagent"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
@@ -168,4 +172,27 @@ func TestWorkspaceBridgeStageGating(t *testing.T) {
 func callBridgeTool(t *testing.T, host *Host, tool string, args map[string]any) (acptest.BridgeResult, error) {
 	t.Helper()
 	return acptest.CallBridge(t.Context(), host.bridge.path, host.bridge.token, tool, args)
+}
+
+func TestNewRequiresCwdWorkspaceWithAgentProfile(t *testing.T) {
+	fakeHost := acptest.NewHost()
+	rt, err := agent.New(t.Context(), agent.Options{Starter: fakeHost.Starter(), FileSystem: true, CancelGrace: 500 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := rt.Close(closeCtx); err != nil {
+			t.Error(err)
+		}
+	})
+	opts := Options{
+		AgentDir:     t.TempDir(),
+		Cwd:          filepath.Join(t.TempDir(), "missing"),
+		AgentProfile: &agyagent.Profile{Name: agyagent.AgentName},
+	}
+	if _, err := New(context.Background(), rt, opts); !errors.Is(err, ErrNoWorkspace) {
+		t.Fatalf("New error = %v, want ErrNoWorkspace", err)
+	}
 }
