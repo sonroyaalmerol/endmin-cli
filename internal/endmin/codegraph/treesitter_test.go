@@ -235,6 +235,94 @@ func TestTreeSitterHeuristicEdges(t *testing.T) {
 	}
 }
 
+func declByRecv(t *testing.T, graph *Graph, file, recv, name string) Decl {
+	t.Helper()
+	for _, decl := range graph.Decls {
+		if decl.File == file && decl.Recv == recv && decl.Name == name {
+			return decl
+		}
+	}
+	t.Fatalf("decl %s.%s in %s is missing", recv, name, file)
+	return Decl{}
+}
+
+func TestTreeSitterReceiverResolution(t *testing.T) {
+	t.Parallel()
+	graph, err := Build(context.Background(), "testdata/langs", Options{})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+
+	aRun := declIn(t, graph, "py/shapes.py", "run")
+	aM := declByRecv(t, graph, "py/shapes.py", "A", "m")
+	bM := declByRecv(t, graph, "py/shapes.py", "B", "m")
+	if label := edgeLabel(graph, aRun.ID, aM.ID); label != LabelHeuristic {
+		t.Fatalf("A.run->A.m label = %q, want heuristic", label)
+	}
+	if label := edgeLabel(graph, aRun.ID, bM.ID); label != "" {
+		t.Fatalf("A.run->B.m label = %q, want none", label)
+	}
+
+	runAll := declIn(t, graph, "py/app.py", "run_all")
+	helperBuild := declByRecv(t, graph, "py/app.py", "Helper", "build")
+	if label := edgeLabel(graph, runAll.ID, helperBuild.ID); label != LabelHeuristic {
+		t.Fatalf("run_all->Helper.build label = %q, want heuristic", label)
+	}
+
+	pyHelper := declIn(t, graph, "py/app.py", "helper")
+	utilFormat := declByRecv(t, graph, "py/util.py", "", "format_name")
+	util2Format := declByRecv(t, graph, "py/other/util2.py", "", "format_name")
+	if label := edgeLabel(graph, pyHelper.ID, utilFormat.ID); label != LabelHeuristic {
+		t.Fatalf("helper->util.format_name label = %q, want heuristic", label)
+	}
+	if label := edgeLabel(graph, pyHelper.ID, util2Format.ID); label != "" {
+		t.Fatalf("helper->util2.format_name label = %q, want none", label)
+	}
+
+	callM := declIn(t, graph, "py/shapes.py", "call_m")
+	freeM := declByRecv(t, graph, "py/shapes.py", "", "m")
+	if label := edgeLabel(graph, callM.ID, freeM.ID); label != LabelHeuristic {
+		t.Fatalf("call_m->m label = %q, want heuristic", label)
+	}
+	if label := edgeLabel(graph, callM.ID, aM.ID); label != "" {
+		t.Fatalf("call_m->A.m label = %q, want none", label)
+	}
+	if label := edgeLabel(graph, callM.ID, bM.ID); label != "" {
+		t.Fatalf("call_m->B.m label = %q, want none", label)
+	}
+}
+
+func TestTreeSitterLangEdges(t *testing.T) {
+	t.Parallel()
+	graph, err := Build(context.Background(), "testdata/langs", Options{})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	cases := []struct {
+		lang   string
+		file   string
+		from   string
+		toRecv string
+		to     string
+	}{
+		{"kotlin", "kt/A.kt", "build", "Factory", "create"},
+		{"cpp", "cpp/a.cpp", "render", "Widget", "paint"},
+		{"ruby", "rb/a.rb", "build", "Util", "format_name"},
+		{"php", "php/A.php", "build", "Widget", "create"},
+		{"c_sharp", "cs/A.cs", "Render", "Widget", "Paint"},
+		{"tsx", "tsx/a.tsx", "build", "Panel", "create"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.lang, func(t *testing.T) {
+			from := declIn(t, graph, tc.file, tc.from)
+			to := declByRecv(t, graph, tc.file, tc.toRecv, tc.to)
+			if label := edgeLabel(graph, from.ID, to.ID); label != LabelHeuristic {
+				t.Fatalf("%s->%s.%s label = %q, want heuristic", tc.from, tc.toRecv, tc.to, label)
+			}
+		})
+	}
+}
+
 func TestTreeSitterCrossFamily(t *testing.T) {
 	t.Parallel()
 	graph := polyglotGraph(t)

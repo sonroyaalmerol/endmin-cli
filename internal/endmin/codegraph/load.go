@@ -608,6 +608,17 @@ func resolveGenericRefs(g *Graph, generic map[string]genericFile) {
 		rels = append(rels, rel)
 	}
 	sort.Strings(rels)
+	stems := map[string]map[string]bool{}
+	for _, rel := range rels {
+		family := familyOf(generic[rel].lang)
+		if family == "" {
+			continue
+		}
+		if stems[family] == nil {
+			stems[family] = map[string]bool{}
+		}
+		stems[family][stemOf(rel)] = true
+	}
 	for _, rel := range rels {
 		file := generic[rel]
 		family := familyOf(file.lang)
@@ -615,23 +626,25 @@ func resolveGenericRefs(g *Graph, generic map[string]genericFile) {
 			continue
 		}
 		for _, ref := range file.refs {
-			from, fromLine := enclosingDecl(g, rel, ref.line)
-			if from == "" {
+			idx, ok := enclosingDecl(g, rel, ref.line)
+			if !ok {
 				continue
 			}
-			for _, target := range genericTargets(g, generic, rel, family, ref) {
-				if target.ID == from && ref.line == fromLine {
+			caller := g.Decls[idx]
+			callerRecv := callerRecv(g, rel, ref.line)
+			class, last := classifyReceiver(g, generic, stems[family], family, ref)
+			for _, target := range genericTargets(g, generic, rel, family, ref, class, last, callerRecv, caller) {
+				if target.ID == caller.ID && ref.line == caller.Line {
 					continue
 				}
-				g.addEdge(Edge{From: from, To: target.ID, Label: LabelHeuristic})
+				g.addEdge(Edge{From: caller.ID, To: target.ID, Label: LabelHeuristic})
 			}
 		}
 	}
 }
 
-func enclosingDecl(g *Graph, file string, line int) (string, int) {
-	best := ""
-	bestLine := 0
+func enclosingDecl(g *Graph, file string, line int) (int, bool) {
+	best := -1
 	bestSpan := 0
 	for _, idx := range g.byFile[file] {
 		decl := g.Decls[idx]
@@ -639,29 +652,79 @@ func enclosingDecl(g *Graph, file string, line int) (string, int) {
 			continue
 		}
 		span := decl.EndLine - decl.Line
-		if best != "" && span >= bestSpan {
+		if best >= 0 && span >= bestSpan {
 			continue
 		}
-		best = decl.ID
-		bestLine = decl.Line
+		best = idx
 		bestSpan = span
 	}
-	return best, bestLine
+	return best, best >= 0
 }
 
-func genericTargets(g *Graph, generic map[string]genericFile, file, family string, ref tsRef) []Decl {
-	var local []Decl
+func callerRecv(g *Graph, file string, line int) string {
+	best := ""
+	bestSpan := -1
 	for _, idx := range g.byFile[file] {
 		decl := g.Decls[idx]
-		if decl.Name != ref.name || !definitionKind(decl.Kind) {
+		if decl.Recv == "" || decl.Line > line || decl.EndLine < line {
 			continue
 		}
-		local = append(local, decl)
+		span := decl.EndLine - decl.Line
+		if bestSpan >= 0 && span >= bestSpan {
+			continue
+		}
+		best = decl.Recv
+		bestSpan = span
 	}
-	if len(local) > 0 {
-		return local
+	return best
+}
+
+var selfReceivers = map[string]bool{
+	"self": true, "this": true, "@": true, "$this": true, "Self": true, "static": true,
+}
+
+func classifyReceiver(g *Graph, generic map[string]genericFile, stems map[string]bool, family string, ref tsRef) (string, string) {
+	receiver := ref.receiver
+	if receiver == "" {
+		return "bare", ""
 	}
-	var out []Decl
+	last := receiver
+	if idx := strings.LastIndexByte(receiver, '.'); idx >= 0 {
+		last = receiver[idx+1:]
+	}
+	if selfReceivers[receiver] {
+		return "self", last
+	}
+	for _, idx := range g.byName[strings.ToLower(last)] {
+		decl := g.Decls[idx]
+		if decl.Name != last || decl.Kind != KindType || strings.HasSuffix(decl.File, ".go") {
+			continue
+		}
+		if familyOf(generic[decl.File].lang) == family {
+			return "type", last
+		}
+	}
+	if stems[last] {
+		return "module", last
+	}
+	return "other", last
+}
+
+func stemOf(rel string) string {
+	base := filepath.Base(rel)
+	return strings.TrimSuffix(base, filepath.Ext(base))
+}
+
+func dirOf(rel string) string {
+	dir := filepath.ToSlash(filepath.Dir(rel))
+	if dir == "." {
+		return ""
+	}
+	return dir
+}
+
+func genericTargets(g *Graph, generic map[string]genericFile, file, family string, ref tsRef, class, last, callerRecv string, caller Decl) []Decl {
+	base := make([]Decl, 0, len(g.byName[strings.ToLower(ref.name)]))
 	for _, idx := range g.byName[strings.ToLower(ref.name)] {
 		decl := g.Decls[idx]
 		if decl.Name != ref.name || strings.HasSuffix(decl.File, ".go") || !definitionKind(decl.Kind) {
@@ -670,12 +733,56 @@ func genericTargets(g *Graph, generic map[string]genericFile, file, family strin
 		if familyOf(generic[decl.File].lang) != family {
 			continue
 		}
-		out = append(out, decl)
-		if len(out) >= maxHeuristicTargets {
-			break
+		base = append(base, decl)
+	}
+	constrain := func(decl Decl) bool {
+		switch class {
+		case "self":
+			return decl.Recv == callerRecv
+		case "type":
+			return decl.Recv == last
+		case "module":
+			return stemOf(decl.File) == last
+		case "bare":
+			return decl.Recv == "" || (callerRecv != "" && decl.Recv == callerRecv)
+		case "other":
+			return decl.Recv != ""
+		}
+		return true
+	}
+	if out := tieredTargets(base, file, caller, constrain); len(out) > 0 {
+		return out
+	}
+	return tieredTargets(base, file, caller, nil)
+}
+
+func tieredTargets(base []Decl, file string, caller Decl, constrain func(Decl) bool) []Decl {
+	dir := dirOf(file)
+	tiers := []func(Decl) bool{
+		func(decl Decl) bool { return decl.File == file },
+		func(decl Decl) bool { return decl.Pkg == dir },
+		func(decl Decl) bool { return caller.PkgName != "" && decl.PkgName == caller.PkgName },
+		func(Decl) bool { return true },
+	}
+	for _, tier := range tiers {
+		var out []Decl
+		for _, decl := range base {
+			if !tier(decl) {
+				continue
+			}
+			if constrain != nil && !constrain(decl) {
+				continue
+			}
+			out = append(out, decl)
+			if len(out) >= maxHeuristicTargets {
+				break
+			}
+		}
+		if len(out) > 0 {
+			return out
 		}
 	}
-	return out
+	return nil
 }
 
 func definitionKind(kind string) bool {
