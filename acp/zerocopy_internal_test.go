@@ -129,9 +129,11 @@ func TestZeroCopyEncodeEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	encoded := buf.Len()
 	releaseBuffer(buf)
 	result := testing.Benchmark(func(b *testing.B) {
 		b.ReportAllocs()
+		b.SetBytes(int64(encoded))
 		for b.Loop() {
 			buf, err := encodeEnvelope(env)
 			if err != nil {
@@ -140,8 +142,11 @@ func TestZeroCopyEncodeEnvelope(t *testing.T) {
 			releaseBuffer(buf)
 		}
 	})
-	if got := result.AllocedBytesPerOp(); got >= 64<<10 {
-		t.Fatalf("encodeEnvelope allocated %d bytes per op, want < %d", got, 64<<10)
+	if got := result.AllocedBytesPerOp(); got >= 1<<10 {
+		t.Fatalf("encodeEnvelope allocated %d bytes per op, want < %d", got, 1<<10)
+	}
+	if got := result.AllocsPerOp(); got != 0 {
+		t.Fatalf("encodeEnvelope allocations = %d per op, want 0", got)
 	}
 }
 

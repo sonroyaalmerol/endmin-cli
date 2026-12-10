@@ -121,19 +121,30 @@ func BenchmarkHandleLineRequest(b *testing.B) {
 
 func BenchmarkEncodeEnvelope(b *testing.B) {
 	for _, size := range benchSizes {
+		rawEnv := outbound{JSONRPC: "2.0", Method: MethodWriteTextFile, Params: benchRawParams(size)}
+		warmEnvelopeBuffer(b, rawEnv)
 		b.Run("raw/"+benchSizeName(size), func(b *testing.B) {
-			env := outbound{JSONRPC: "2.0", Method: MethodWriteTextFile, Params: benchRawParams(size)}
-			benchEncodeEnvelope(b, env)
+			benchEncodeEnvelope(b, rawEnv)
 		})
+		structEnv := outbound{JSONRPC: "2.0", Method: MethodWriteTextFile, Params: WriteTextFileParams{
+			SessionID: "session-1",
+			Path:      "/tmp/a",
+			Content:   string(textPayload(size)),
+		}}
+		warmEnvelopeBuffer(b, structEnv)
 		b.Run("struct/"+benchSizeName(size), func(b *testing.B) {
-			env := outbound{JSONRPC: "2.0", Method: MethodWriteTextFile, Params: WriteTextFileParams{
-				SessionID: "session-1",
-				Path:      "/tmp/a",
-				Content:   string(textPayload(size)),
-			}}
-			benchEncodeEnvelope(b, env)
+			benchEncodeEnvelope(b, structEnv)
 		})
 	}
+}
+
+func warmEnvelopeBuffer(b *testing.B, env outbound) {
+	b.Helper()
+	buf, err := encodeEnvelope(env)
+	if err != nil {
+		b.Fatal(err)
+	}
+	releaseBuffer(buf)
 }
 
 func benchEncodeEnvelope(b *testing.B, env outbound) {

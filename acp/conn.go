@@ -11,6 +11,7 @@ import (
 	"math"
 	"strconv"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/snry-agy/internal/errs"
 )
@@ -91,12 +92,28 @@ type outbound struct {
 	Error   *RPCError       `json:"error,omitempty"`
 }
 
-const maxPooledBuffer = 4 << 20
+const (
+	maxPooledBuffer  = 4 << 20
+	maxPooledBuffers = 16
+)
 
-var bufferPool = sync.Pool{
-	New: func() any {
+var bufferPool = struct {
+	mu   sync.Mutex
+	free []*bytes.Buffer
+}{}
+
+func getBuffer() *bytes.Buffer {
+	bufferPool.mu.Lock()
+	n := len(bufferPool.free)
+	if n == 0 {
+		bufferPool.mu.Unlock()
 		return new(bytes.Buffer)
-	},
+	}
+	buf := bufferPool.free[n-1]
+	bufferPool.free[n-1] = nil
+	bufferPool.free = bufferPool.free[:n-1]
+	bufferPool.mu.Unlock()
+	return buf
 }
 
 type callResult struct {
@@ -267,7 +284,14 @@ func (c *Conn) send(env outbound) error {
 }
 
 func encodeEnvelope(env outbound) (*bytes.Buffer, error) {
-	buf := bufferPool.Get().(*bytes.Buffer)
+	if env.Error == nil {
+		params, paramsPresent, paramsRaw := envelopeRaw(env.Params)
+		result, resultPresent, resultRaw := envelopeRaw(env.Result)
+		if (paramsPresent || resultPresent) && paramsRaw && resultRaw {
+			return encodeRawEnvelope(env, params, paramsPresent, result, resultPresent)
+		}
+	}
+	buf := getBuffer()
 	if err := json.NewEncoder(buf).Encode(env); err != nil {
 		releaseBuffer(buf)
 		return nil, err
@@ -275,12 +299,175 @@ func encodeEnvelope(env outbound) (*bytes.Buffer, error) {
 	return buf, nil
 }
 
+func envelopeRaw(v any) (json.RawMessage, bool, bool) {
+	if v == nil {
+		return nil, false, true
+	}
+	raw, ok := v.(json.RawMessage)
+	if !ok || len(raw) == 0 {
+		return nil, false, false
+	}
+	return raw, true, true
+}
+
+func encodeRawEnvelope(env outbound, params json.RawMessage, paramsPresent bool, result json.RawMessage, resultPresent bool) (*bytes.Buffer, error) {
+	buf := getBuffer()
+	if err := appendEnvelope(buf, env, params, paramsPresent, result, resultPresent); err != nil {
+		releaseBuffer(buf)
+		return nil, err
+	}
+	return buf, nil
+}
+
+func appendEnvelope(buf *bytes.Buffer, env outbound, params json.RawMessage, paramsPresent bool, result json.RawMessage, resultPresent bool) error {
+	buf.Grow(envelopeLen(env, params, paramsPresent, result, resultPresent))
+	head := appendJSONString(append(buf.AvailableBuffer(), `{"jsonrpc":`...), env.JSONRPC)
+	if len(env.ID) > 0 {
+		if err := writeJSONField(buf, append(head, `,"id":`...), env.ID); err != nil {
+			return err
+		}
+		head = buf.AvailableBuffer()
+	}
+	if env.Method != "" {
+		head = appendJSONString(append(head, `,"method":`...), env.Method)
+	}
+	if paramsPresent {
+		if err := writeJSONField(buf, append(head, `,"params":`...), params); err != nil {
+			return err
+		}
+		head = buf.AvailableBuffer()
+	}
+	if resultPresent {
+		if err := writeJSONField(buf, append(head, `,"result":`...), result); err != nil {
+			return err
+		}
+		head = buf.AvailableBuffer()
+	}
+	_, err := buf.Write(append(head, "}\n"...))
+	return err
+}
+
+func writeJSONField(buf *bytes.Buffer, head, raw []byte) error {
+	if _, err := buf.Write(head); err != nil {
+		return err
+	}
+	return json.Compact(buf, raw)
+}
+
+const hexDigits = "0123456789abcdef"
+
+func envelopeLen(env outbound, params json.RawMessage, paramsPresent bool, result json.RawMessage, resultPresent bool) int {
+	size := len(`{"jsonrpc":`) + jsonStringLen(env.JSONRPC)
+	if len(env.ID) > 0 {
+		size += len(`,"id":`) + len(env.ID)
+	}
+	if env.Method != "" {
+		size += len(`,"method":`) + jsonStringLen(env.Method)
+	}
+	if paramsPresent {
+		size += len(`,"params":`) + len(params)
+	}
+	if resultPresent {
+		size += len(`,"result":`) + len(result)
+	}
+	return size + len("}\n")
+}
+
+func jsonStringLen(s string) int {
+	size := 2
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			switch {
+			case b >= 0x20 && b != '"' && b != '\\' && b != '<' && b != '>' && b != '&':
+				size++
+			case b == '"' || b == '\\' || b == '\n' || b == '\r' || b == '\t':
+				size += 2
+			default:
+				size += 6
+			}
+			i++
+			continue
+		}
+		r, width := utf8.DecodeRuneInString(s[i:])
+		if (r == utf8.RuneError && width == 1) || r == '\u2028' || r == '\u2029' {
+			size += 6
+		} else {
+			size += width
+		}
+		i += width
+	}
+	return size
+}
+
+func appendJSONString(dst []byte, s string) []byte {
+	dst = append(dst, '"')
+	start := 0
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			if b >= 0x20 && b != '"' && b != '\\' && b != '<' && b != '>' && b != '&' {
+				i++
+				continue
+			}
+			if start < i {
+				dst = append(dst, s[start:i]...)
+			}
+			switch b {
+			case '"', '\\':
+				dst = append(dst, '\\', b)
+			case '\n':
+				dst = append(dst, `\n`...)
+			case '\r':
+				dst = append(dst, `\r`...)
+			case '\t':
+				dst = append(dst, `\t`...)
+			default:
+				dst = append(dst, `\u00`...)
+				dst = append(dst, hexDigits[b>>4], hexDigits[b&0xF])
+			}
+			i++
+			start = i
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			if start < i {
+				dst = append(dst, s[start:i]...)
+			}
+			dst = append(dst, `\ufffd`...)
+			i += size
+			start = i
+			continue
+		}
+		if r == '\u2028' || r == '\u2029' {
+			if start < i {
+				dst = append(dst, s[start:i]...)
+			}
+			dst = append(dst, `\u202`...)
+			dst = append(dst, hexDigits[r&0xF])
+			i += size
+			start = i
+			continue
+		}
+		i += size
+	}
+	if start < len(s) {
+		dst = append(dst, s[start:]...)
+	}
+	return append(dst, '"')
+}
+
 func releaseBuffer(buf *bytes.Buffer) {
 	if buf.Cap() > maxPooledBuffer {
 		return
 	}
 	buf.Reset()
-	bufferPool.Put(buf)
+	bufferPool.mu.Lock()
+	if len(bufferPool.free) < maxPooledBuffers {
+		bufferPool.free = append(bufferPool.free, buf)
+	}
+	bufferPool.mu.Unlock()
 }
 
 func (c *Conn) dispatch(buf *bytes.Buffer) error {
