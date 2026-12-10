@@ -3,6 +3,7 @@ package acp
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"unicode/utf8"
 )
 
@@ -305,6 +306,12 @@ func (u *SessionUpdate) UnmarshalJSON(data []byte) error {
 	kind, err := updateKind(data)
 	if err != nil {
 		return err
+	}
+	if !json.Valid(data) {
+		if _, err := decodeUpdateKind(data); err != nil {
+			return err
+		}
+		return errors.New("acp: invalid session update")
 	}
 	u.Kind = kind
 	u.Raw = append(u.Raw[:0], data...)
