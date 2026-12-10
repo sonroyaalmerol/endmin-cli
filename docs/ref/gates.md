@@ -9,7 +9,7 @@ external workflow module (since ported into `internal/endmin`, so the survey is 
 |---|---|
 | G1 — ACP over newline JSON-RPC 2.0 with `initialize`, `session/new`, `session/prompt`, `session/cancel`, `session/update`, `session/request_permission` | **PASS** (all but `session/request_permission` exercised live; that method is defined by the public schema and referenced by the binary — see G2) |
 | G2 — a permission request was observed in a non-bypass mode | **FAIL** (unobservable: account model quota is 0 for every model; no turn reached a tool call) |
-| G3 — the engine can be driven in-process with a caller-supplied worker, or agyhost can be swapped | **PASS** (`ports.Host` + `worker.Runner` seams) |
+| G3 — the engine can be driven in-process with a caller-supplied worker | **PASS** (`ports.Host` + `worker.Runner` seams) |
 | G4 — the promotion closure is pure moves and the baseline is green | **PASS with fallback** (baseline green; closure is 11 packages, so the public `endmin/` facade is used instead of moves) |
 | G5 — a toolchain exists for `go 1.27` | **PASS** (`go1.27.5`, `GOTOOLCHAIN=auto`) |
 
@@ -96,11 +96,10 @@ The workflow engine is already host-agnostic and runs in-process:
   `worker.Runner` (`internal/worker/runner.go:40`): `orchestrate.go:465`,
   `implement.go:142`, `scout.go:110/146/181/326`, `availability/agy.go:103`,
   `availability/quota.go:404`.
-- `internal/agyhost.Host` is an existing `ports.Host` implementation for agy-as-host (file
-  backed inbox, MCP handler, hooks). It spawns no process and speaks no ACP, so it is proof
-  of the seam but not reusable as an ACP driver.
+- The `ports.Host` seam is implemented by the `workflow` package host on top of an
+  `agent.Runtime`.
 
-Paths not taken: the agyhost spawn-seam fallback (unnecessary, the host seam is public), and
+Paths not taken: an agy spawn-seam fallback (unnecessary, the host seam is public), and
 alternative B (wrapping the engine binary as a subprocess adapter). Both remain viable if a
 later pass finds `ports.Host` insufficient. Consequence for the design: endmin-cli supplies
 `ports.Host` (session → ACP) and may leave `worker.Runner` as `worker.ExecRunner` or replace

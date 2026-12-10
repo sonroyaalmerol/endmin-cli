@@ -11,7 +11,7 @@ The harness owns one long-lived primary agent per session and speaks ACP (JSON-R
 - `workflow` — binding for the in-tree workflow engine: stage settings, stage policy, run lifecycle.
 - `internal/agyagent` — renders and installs the harness-owned `endmin` custom agent, builds the isolated `--gemini-dir` with the `antigravity-cli` symlink, and detects the silent fallback in the agy log.
 - `internal/apiagent` — in-process ACP agent for the `api` driver: serves OpenAI-compatible providers as the primary model and proxies ACP tool calls to MCP servers.
-- `internal/endmin` — the workflow engine itself: `pipeline` (stage kernel), `engine` (tools, commands, transitions, handoff gate), `router` (model routing and the stage-output judge), `worker` (discovery, implementation, review), `llm` (in-process OpenAI-compatible worker), `workflow` (run store and contracts), `modelconfig`, `availability`, `inventory`, `skills`, `agyhost`, `ports`, `assets` and the `endmin` facade.
+- `internal/endmin` — the workflow engine itself: `pipeline` (stage kernel), `engine` (tools, commands, transitions, handoff gate), `router` (model routing and the stage-output judge), `worker` (discovery, implementation, review), `llm` (in-process OpenAI-compatible worker), `workflow` (run store and contracts), `modelconfig`, `availability`, `inventory`, `skills`, `ports`, `assets` and the `endmin` facade.
 - `internal/{atomicfile,filelock,mcp,workflowdb}` — small shared primitives used by the engine. `workflowdb` is the embedded store behind the workflow workspace.
 - `core` — public embeddable API (runs, events, steering, follow-ups, permissions, extensions).
 - `rpc` — JSON-RPC stdio server modelled on Pi's RPC mode.

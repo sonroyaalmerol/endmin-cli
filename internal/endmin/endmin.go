@@ -1,7 +1,6 @@
 package endmin
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agyhost"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
@@ -19,7 +18,6 @@ type (
 	Model              = ports.Model
 	Current            = ports.Current
 	SendOpts           = ports.SendOpts
-	SendSpec           = ports.SendSpec
 	Entry              = ports.Entry
 	NewSessionSpec     = ports.NewSessionSpec
 	Message            = ports.Message
@@ -27,34 +25,17 @@ type (
 	CompleteResponse   = ports.CompleteResponse
 	ContentBlock       = ports.ContentBlock
 	ToolCall           = ports.ToolCall
-	ModelInfo          = ports.ModelInfo
-	ModelInfoer        = ports.ModelInfoer
-	ModelClassifier    = ports.ModelClassifier
-	ClassifyRequest    = ports.ClassifyRequest
-	ClassifyResult     = ports.ClassifyResult
-	Classifier         = engine.Classifier
 	Engine             = engine.Engine
 	Config             = engine.Config
 	Description        = engine.Description
-	ToolSpec           = engine.ToolSpec
-	CommandSpec        = engine.CommandSpec
 	InputEvent         = engine.InputEvent
-	InputResult        = engine.InputResult
-	InputAction        = engine.InputAction
 	ToolCallEvent      = engine.ToolCallEvent
 	AgentEndEvent      = engine.AgentEndEvent
 	AssistantMessage   = engine.AssistantMessage
 	SettledEvent       = engine.SettledEvent
-	CompactionEvent    = engine.CompactionEvent
-	CompactionResult   = engine.CompactionResult
-	ToolResult         = engine.ToolResult
-	Update             = engine.Update
 	Block              = workflow.Block
 	Runner             = worker.Runner
-	RunOpts            = worker.RunOpts
-	Result             = worker.Result
 	ExecRunner         = worker.ExecRunner
-	WorkerToolResult   = worker.ToolResult
 	Doer               = availability.Doer
 	Endpoints          = availability.Endpoints
 	ModelConfig        = modelconfig.Config
@@ -65,25 +46,16 @@ type (
 	OutputAcceptedData = engine.OutputAcceptedData
 	VerdictData        = engine.VerdictData
 	MCPServerInfo      = mcp.ServerInfo
-	MCPError           = mcp.Error
-	MCPClient          = mcp.Client
 
 	KnowledgeIndexedData = engine.KnowledgeIndexedData
 	KnowledgeFailedData  = engine.KnowledgeFailedData
 )
 
 const (
-	LevelInfo    = ports.LevelInfo
-	LevelWarning = ports.LevelWarning
-	LevelError   = ports.LevelError
-
-	InputContinue  = engine.InputContinue
 	InputHandled   = engine.InputHandled
 	InputTransform = engine.InputTransform
 
-	ToolWorkflowStart   = engine.ToolWorkflowStart
-	ToolWorkflowControl = engine.ToolWorkflowControl
-	ToolWorkflowHandoff = engine.ToolWorkflowHandoff
+	ToolWorkflowStart = engine.ToolWorkflowStart
 
 	EventOutputRejected = engine.EventOutputRejected
 	EventOutputAccepted = engine.EventOutputAccepted
@@ -93,7 +65,6 @@ const (
 	EventKnowledgeFailed  = engine.EventKnowledgeFailed
 
 	VerdictReasonUnavailable = engine.VerdictReasonUnavailable
-	VerdictReasonOutcome     = engine.VerdictReasonOutcome
 
 	CmdWorkflow         = engine.CmdWorkflow
 	CmdWorkflowBegin    = engine.CmdWorkflowBegin
@@ -102,17 +73,11 @@ const (
 	CmdWorkflowContinue = engine.CmdWorkflowContinue
 	CmdWorkflowOverride = engine.CmdWorkflowOverride
 
-	DeliverAsSteer      = engine.DeliverAsSteer
-	BeginCommand        = engine.BeginCommand
-	DispatchWorkflow    = engine.DispatchWorkflow
-	NextAuto            = engine.NextAuto
-	ExecutionSequential = engine.ExecutionSequential
+	DeliverAsSteer = engine.DeliverAsSteer
 
-	ToolAgyWorkerName       = worker.ToolAgyWorkerName
-	ToolImplementWorkerName = worker.ToolImplementWorkerName
+	ToolAgyWorkerName = worker.ToolAgyWorkerName
 
 	MarkerType        = workflow.MarkerType
-	StageStartedType  = workflow.StageStartedType
 	WorkerReceiptType = workflow.WorkerReceiptType
 
 	StageResearch = workflow.StageResearch
@@ -127,20 +92,16 @@ const (
 )
 
 var (
-	New                  = engine.New
-	Describe             = engine.Describe
-	DefaultDoer          = availability.DefaultDoer
-	DefaultEndpoints     = availability.DefaultEndpoints
-	Load                 = modelconfig.Load
-	Path                 = modelconfig.Path
-	MCPServe             = mcp.Serve
-	MCPClientFromContext = mcp.ClientFromContext
-	ExposedToolNames     = agyhost.ExposedToolNames
-	StageMarker          = workflow.StageMarker
-	CanonicalToolName    = agyhost.CanonicalToolName
-	ToolSets             = engine.ToolSets
+	New              = engine.New
+	Describe         = engine.Describe
+	DefaultDoer      = availability.DefaultDoer
+	DefaultEndpoints = availability.DefaultEndpoints
+	Load             = modelconfig.Load
+	MCPServe         = mcp.Serve
+	StageMarker      = workflow.StageMarker
+	ToolSets         = engine.ToolSets
 )
 
-func NewJudge(cfg ModelConfig, models ports.Models, agentDir string) Classifier {
+func NewJudge(cfg ModelConfig, models ports.Models, agentDir string) engine.Classifier {
 	return router.NewJudge(cfg, models, agentDir)
 }
