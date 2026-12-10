@@ -13,6 +13,7 @@ const (
 	MarkerType        = "mwp-stage"
 	StageStartedType  = "mwp-stage-started"
 	WorkerReceiptType = "mwp-worker-receipt"
+	HandoffRepairType = "mwp-handoff-repair"
 
 	HandoffBytes  = 16384
 	MaxRecoveries = 2

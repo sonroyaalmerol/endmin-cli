@@ -51,6 +51,28 @@ type savedSession struct {
 	Active    []string       `json:"active"`
 }
 
+func handoffDoc(stage int, body string) string {
+	parts := []string{}
+	for _, heading := range handoffHeadings(stage) {
+		parts = append(parts, "## "+heading+"\n"+body)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func handoffHeadings(stage int) []string {
+	switch stage {
+	case workflow.StageResearch:
+		return []string{"Findings", "Evidence", "Open questions"}
+	case workflow.StageDesign:
+		return []string{"Approach", "Alternatives", "Risks", "Acceptance criteria"}
+	case workflow.StagePlan:
+		return []string{"Steps", "Verification", "Risks"}
+	case workflow.StageExecute:
+		return []string{"Changes", "Checks", "Deviations", "Remaining risks"}
+	}
+	return nil
+}
+
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	stateDir := t.TempDir()

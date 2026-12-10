@@ -1,6 +1,9 @@
 package workflow
 
-import "github.com/sonroyaalmerol/snry-agy/agent"
+import (
+	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
+)
 
 type EventType = agent.EventType
 
@@ -21,4 +24,13 @@ const (
 	EventUIStatus        EventType = "ui_status"
 	EventUIWidget        EventType = "ui_widget"
 	EventUIRequest       EventType = "ui_request"
+	EventOutputRejected  EventType = mwp.EventOutputRejected
+	EventOutputAccepted  EventType = mwp.EventOutputAccepted
+	EventVerdict         EventType = mwp.EventVerdict
+)
+
+type (
+	OutputRejectedData = mwp.OutputRejectedData
+	OutputAcceptedData = mwp.OutputAcceptedData
+	VerdictData        = mwp.VerdictData
 )

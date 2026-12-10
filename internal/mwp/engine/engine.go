@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/availability"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/router"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
@@ -22,6 +24,7 @@ type Config struct {
 	OllamaExtension string
 	Endpoints       availability.Endpoints
 	Models          modelconfig.Config
+	Events          func(kind string, data any)
 }
 
 type Update = worker.Update
@@ -95,13 +98,13 @@ type Engine struct {
 	impl     *worker.ImplementWorker
 	retry    *router.Escalator
 
-	mu           sync.Mutex
-	queued       *queuedTask
-	handoffReady string
-	nudges       map[string]int
-	baseTools    []string
-	failure      *modelFailure
-	adhoc        map[string]struct{}
+	mu             sync.Mutex
+	queued         *queuedTask
+	handoffReady   string
+	handoffRejects map[string]int
+	baseTools      []string
+	failure        *modelFailure
+	adhoc          map[string]struct{}
 }
 
 func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Config) *Engine {
@@ -132,16 +135,16 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		Escalator: router.NewEscalator(),
 	}
 	return &Engine{
-		host:     host,
-		runner:   runner,
-		doer:     doer,
-		cfg:      cfg,
-		agentDir: agentDir,
-		store:    deps.Store,
-		agy:      worker.NewAgyWorker(deps),
-		impl:     worker.NewImplementWorker(deps),
-		retry:    deps.Escalator,
-		nudges:   map[string]int{},
+		host:           host,
+		runner:         runner,
+		doer:           doer,
+		cfg:            cfg,
+		agentDir:       agentDir,
+		store:          deps.Store,
+		agy:            worker.NewAgyWorker(deps),
+		impl:           worker.NewImplementWorker(deps),
+		retry:          deps.Escalator,
+		handoffRejects: map[string]int{},
 	}
 }
 
@@ -150,7 +153,23 @@ func Describe(models modelconfig.Config) Description {
 }
 
 func (e *Engine) Describe() Description {
-	return Describe(e.cfg.Models)
+	desc := Describe(e.cfg.Models)
+	marker, live := e.liveMarker()
+	if !live {
+		return desc
+	}
+	schema, ok := pipeline.Lookup(stageID(marker.Stage))
+	if !ok {
+		return desc
+	}
+	desc.Tools = slices.Clone(desc.Tools)
+	for i, spec := range desc.Tools {
+		if spec.Name != ToolMWPHandoff {
+			continue
+		}
+		desc.Tools[i].Parameters = handoffSchema(schema.OutcomeEnum())
+	}
+	return desc
 }
 
 func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate Update) (ToolResult, error) {
@@ -259,13 +278,6 @@ func (e *Engine) setHandoffReady(sessionID string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.handoffReady = sessionID
-}
-
-func (e *Engine) bumpNudge(sessionID string) int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.nudges[sessionID]++
-	return e.nudges[sessionID]
 }
 
 func (e *Engine) takeFailure() *modelFailure {

@@ -31,6 +31,8 @@ type CommandSpec struct {
 	Description string `json:"description"`
 }
 
+var defaultHandoffOutcomes = []string{"advance", "done", "blocked"}
+
 const (
 	ParamStartStageDesc     = "Entry stage; defaults to research."
 	ParamStartContextDesc   = "Required after research: findings, decisions, or plan the entry stage builds on."
@@ -43,7 +45,7 @@ const (
 const (
 	schemaMWPStart        = `{"type":"object","required":["task"],"properties":{"task":{"type":"string","minLength":1,"maxLength":%d},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"context":{"type":"string","maxLength":%d,"description":%s}}}`
 	schemaMWPControl      = `{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["jump","pause","resume","stop"]},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"brief":{"type":"string","maxLength":%d,"description":%s}}}`
-	schemaMWPHandoff      = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":["advance","done","blocked"],"description":%s}}}`
+	schemaMWPHandoff      = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":%s,"description":%s}}}`
 	schemaAgyWorker       = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":8000,"description":%s},"model":{"type":"string","minLength":1,"maxLength":200,"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s}},"additionalProperties":false}`
 	schemaImplementWorker = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":16384,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
 )
@@ -99,7 +101,7 @@ func toolSpecs(models modelconfig.Config) []ToolSpec {
 			Label:         workflow.ToolMWPHandoffLabel,
 			Description:   workflow.ToolMWPHandoffDesc,
 			DefaultActive: inactive(),
-			Parameters:    schema(schemaMWPHandoff, ParamHandoffOutcomeDesc),
+			Parameters:    handoffSchema(defaultHandoffOutcomes),
 		},
 		{
 			Name:             worker.ToolAgyWorkerName,

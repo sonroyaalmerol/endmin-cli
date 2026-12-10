@@ -114,17 +114,17 @@ func TestHandoffAdvanceStartsDesign(t *testing.T) {
 	host, h := f.start()
 	id := f.startResearch(h)
 	researchSession := host.Session().SessionID()
-	text, isError := f.call(h, "mwp_handoff", `{"markdown":"# Findings","outcome":"advance"}`)
+	text, isError := f.call(h, "mwp_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"advance"}`, handoffDoc(workflow.StageResearch, "# Findings")))
 	if !isError || text != workflow.ErrResearchNeedsDiscover {
 		t.Fatalf("handoff without discovery = %q (%v)", text, isError)
 	}
 	f.discover(host, id)
-	text, isError = f.call(h, "mwp_handoff", `{"markdown":"# Findings","outcome":"advance"}`)
+	text, isError = f.call(h, "mwp_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"advance"}`, handoffDoc(workflow.StageResearch, "# Findings")))
 	want := fmt.Sprintf(`Handoff saved: %s. Stop now; Pi applies outcome "advance" automatically when this turn settles.`, f.store.ArtifactPath(id, 0)) + instructionsSep + f.kickoff(id, workflow.StageDesign)
 	if isError || text != want {
 		t.Fatalf("handoff = %q (%v)\nwant %q", text, isError, want)
 	}
-	f.expectFile(f.store.ArtifactPath(id, 0), "# Findings\n")
+	f.expectFile(f.store.ArtifactPath(id, 0), handoffDoc(workflow.StageResearch, "# Findings")+"\n")
 	st := f.state(id)
 	if st.Stage != workflow.StageDesign || st.SessionID != host.Session().SessionID() || st.SessionID == researchSession || st.Outcome != "" || st.Jump != nil || st.Recoveries != 0 {
 		t.Fatalf("state after advance = %+v", st)
@@ -145,7 +145,7 @@ func TestHandoffAdvanceStartsDesign(t *testing.T) {
 	f.expectActive(host, "read", "mwp_handoff", "mwp_control")
 	f.expectStatus(host, "MWP "+id+": Design")
 
-	text, isError = f.call(h, "mwp_handoff", `{"markdown":"# Design","outcome":"advance"}`)
+	text, isError = f.call(h, "mwp_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"advance"}`, handoffDoc(workflow.StageDesign, "# Design")))
 	want = fmt.Sprintf(`Handoff saved: %s. Stop now; Pi applies outcome "advance" automatically when this turn settles.`, f.store.ArtifactPath(id, 1)) + instructionsSep + f.kickoff(id, workflow.StagePlan)
 	if isError || text != want {
 		t.Fatalf("second advance = %q (%v)\nwant %q", text, isError, want)
@@ -184,7 +184,7 @@ func TestSessionStateSurvivesRestart(t *testing.T) {
 		t.Fatalf("nudges on disk = %v", f.saved(second).Nudges)
 	}
 
-	text, isError := f.call(h, "mwp_handoff", `{"markdown":"# Findings","outcome":"advance"}`)
+	text, isError := f.call(h, "mwp_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"advance"}`, handoffDoc(workflow.StageResearch, "# Findings")))
 	want := fmt.Sprintf(`Handoff saved: %s. Stop now; Pi applies outcome "advance" automatically when this turn settles.`, f.store.ArtifactPath(id, 0)) + instructionsSep + f.kickoff(id, workflow.StageDesign)
 	if isError || text != want {
 		t.Fatalf("handoff after restart = %q (%v)\nwant %q", text, isError, want)
@@ -207,7 +207,7 @@ func TestHandoffDoneCompletesRun(t *testing.T) {
 	host, h := f.start()
 	id := f.startResearch(h)
 	f.discover(host, id)
-	text, isError := f.call(h, "mwp_handoff", `{"markdown":"# Audit only","outcome":"done"}`)
+	text, isError := f.call(h, "mwp_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, handoffDoc(workflow.StageResearch, "# Audit only")))
 	path := f.store.ArtifactPath(id, 0)
 	want := fmt.Sprintf(`Handoff saved: %s. Stop now; Pi applies outcome "done" automatically when this turn settles.`, path) + "\n\n" + agyhost.NoticesHeading + "\n- [info] " + fmt.Sprintf(engine.NotifyCompleteFmt, path)
 	if isError || text != want {
@@ -237,7 +237,7 @@ func TestHandoffDoneCompletesRun(t *testing.T) {
 	if next == id {
 		next = runs[1]
 	}
-	f.expectFile(filepath.Join(f.store.RunDir(next), "prior.md"), "# Audit only\n")
+	f.expectFile(filepath.Join(f.store.RunDir(next), "prior.md"), handoffDoc(workflow.StageResearch, "# Audit only")+"\n")
 	f.expectFile(filepath.Join(f.store.RunDir(next), "task.md"), "Fix the remaining flaky test\n"+fmt.Sprintf(workflow.FollowUpNoteFmt, id))
 	f.expectStatus(host, "MWP "+next+": Research")
 	f.expectActive(host, "read", "agy_worker", "mwp_handoff", "mwp_control")
@@ -275,7 +275,7 @@ func TestControlJumpStartsTargetStage(t *testing.T) {
 		t.Fatalf("saved active tools = %q", saved.Active)
 	}
 
-	text, isError = f.call(h, "mwp_handoff", `{"markdown":"# Executed","outcome":"done"}`)
+	text, isError = f.call(h, "mwp_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, handoffDoc(workflow.StageExecute, "# Executed")))
 	if !isError || text != workflow.ErrExecuteNeedsImplement {
 		t.Fatalf("execute handoff without implement receipt = %q (%v)", text, isError)
 	}

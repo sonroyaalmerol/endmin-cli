@@ -399,16 +399,16 @@ func TestHookStopNudgesUntilTheCap(t *testing.T) {
 	if got := f.hook("stop", f.stopPayload(nil)); got != (hookResult{}) {
 		t.Fatalf("without a stage = %+v", got)
 	}
-	host, _ := f.stageAt(workflow.StageDesign)
+	host, designID := f.stageAt(workflow.StageDesign)
 	session := host.Session().SessionID()
 	nudge := func(text string) hookResult {
 		data, err := json.Marshal(map[string]string{"decision": "continue", "reason": text})
 		must(t, err)
 		return hookResult{Stdout: string(data) + "\n"}
 	}
-	text := workflow.NudgeText(workflow.StageDesign)
-	if !strings.Contains(text, "Design stage is not finished") {
-		t.Fatalf("nudge text = %q", text)
+	text := workflow.RepairText(workflow.StageDesign, f.store.ArtifactPath(designID, workflow.StageDesign))
+	if !strings.Contains(text, "Design stage has no accepted handoff") {
+		t.Fatalf("repair text = %q", text)
 	}
 	for i, event := range []string{"stop", "Stop", "after-agent"} {
 		want := nudge(text)
@@ -454,7 +454,7 @@ func TestHookStopNudgesUntilTheCap(t *testing.T) {
 	if isError || text2 != replyPausing("Design") {
 		t.Fatalf("pause = %q (%v)", text2, isError)
 	}
-	text2, isError = f2.call(h2, "mwp_handoff", `{"markdown":"# Design","outcome":"advance"}`)
+	text2, isError = f2.call(h2, "mwp_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"advance"}`, handoffDoc(workflow.StageDesign, "# Design")))
 	if isError || !strings.Contains(text2, "MWP paused after Design.") {
 		t.Fatalf("handoff while paused = %q (%v)", text2, isError)
 	}

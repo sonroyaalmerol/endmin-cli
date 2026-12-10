@@ -306,23 +306,6 @@ func (s Store) stageNotes(id string) ([]string, error) {
 	return out, nil
 }
 
-func (s Store) SaveHandoff(id string, stage int, markdown string) (string, error) {
-	trimmed := strings.TrimSpace(markdown)
-	content := trimmed + "\n"
-	if trimmed == "" {
-		return "", errors.New(ErrSaveHandoffInvalid)
-	}
-	outDir := s.StageOutput(id, stage)
-	if err := os.MkdirAll(outDir, 0o700); err != nil {
-		return "", err
-	}
-	target := s.ArtifactPath(id, stage)
-	if err := atomicfile.Write(target, []byte(content), 0o600); err != nil {
-		return "", err
-	}
-	return target, nil
-}
-
 func (s Store) ReadHandoff(id string, stage int) (string, string, error) {
 	target := s.ArtifactPath(id, stage)
 	info, err := os.Lstat(target)

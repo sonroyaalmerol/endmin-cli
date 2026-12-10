@@ -36,6 +36,10 @@ error to retry.
   asks for and `outcome` is `advance` when the stage is complete, `blocked` when the
   approach cannot work (record the evidence so a recovery pass can find another one),
   or `done` when the run is complete (an audit-only Research or a reviewed Execute).
+  The handoff is validated against the stage's `## Output` section before it is
+  saved: every listed `##` heading must be present with real content, and `outcome`
+  must be one of the listed outcomes. A rejection names each problem, the required
+  headings and the allowed outcomes; fix the markdown and call `mwp_handoff` again.
   The workflow advances by itself; the next stage's instructions arrive in the same
   result.
 - A denied tool call names the rule it broke (Research reads source through

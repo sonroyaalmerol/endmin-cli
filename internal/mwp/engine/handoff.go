@@ -1,0 +1,273 @@
+package engine
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+)
+
+const (
+	handoffRejectCap = 5
+	HandoffRepairCap = 2
+
+	EventOutputRejected = "output_rejected"
+	EventOutputAccepted = "output_accepted"
+	EventVerdict        = "verdict"
+
+	VerdictReasonOutcome = "outcome route"
+
+	SyntheticBlockedBody = "Stage ended without a valid handoff."
+)
+
+var ErrHandoffBudget = errors.New(workflow.ErrHandoffBudget)
+
+type OutputRejectedData struct {
+	Stage      string   `json:"stage"`
+	Violations []string `json:"violations"`
+}
+
+type OutputAcceptedData struct {
+	Stage   string `json:"stage"`
+	Path    string `json:"path"`
+	Outcome string `json:"outcome"`
+}
+
+type VerdictData struct {
+	Stage   string `json:"stage"`
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason"`
+}
+
+func stageID(stage int) pipeline.StageID {
+	if !workflow.ValidStage(stage) {
+		return ""
+	}
+	return pipeline.StageID(workflow.Stages[stage].Name)
+}
+
+func stageName(stage int) string {
+	if !workflow.ValidStage(stage) {
+		return ""
+	}
+	return string(stageID(stage))
+}
+
+func (e *Engine) emit(kind string, data any) {
+	if e.cfg.Events == nil {
+		return
+	}
+	e.cfg.Events(kind, data)
+}
+
+func (e *Engine) run(id string) pipeline.Run {
+	return pipeline.Run{Dir: e.store.RunDir(id), Graph: pipeline.MainGraph()}
+}
+
+func (e *Engine) acceptHandoff(marker ports.Marker, outcome workflow.Outcome, markdown string) (string, []pipeline.Violation, error) {
+	run := e.run(marker.ID)
+	violations, path, err := run.Accept(pipeline.Output{
+		Stage:    stageID(marker.Stage),
+		Outcome:  pipeline.Outcome(outcome),
+		Markdown: markdown,
+	})
+	return path, violations, err
+}
+
+func (e *Engine) handoffPath(marker ports.Marker) string {
+	return e.store.ArtifactPath(marker.ID, marker.Stage)
+}
+
+func (e *Engine) bumpHandoffReject(marker ports.Marker) int {
+	key := fmt.Sprintf("%s:%d", marker.ID, marker.Stage)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handoffRejects == nil {
+		e.handoffRejects = map[string]int{}
+	}
+	e.handoffRejects[key]++
+	return e.handoffRejects[key]
+}
+
+func (e *Engine) clearHandoffRejects(marker ports.Marker) {
+	key := fmt.Sprintf("%s:%d", marker.ID, marker.Stage)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.handoffRejects, key)
+}
+
+func (e *Engine) rejectionText(marker ports.Marker, violations []pipeline.Violation, attempt int) string {
+	schema, _ := pipeline.Lookup(stageID(marker.Stage))
+	lines := []string{workflow.HandoffRejectedHead}
+	for _, violation := range violations {
+		lines = append(lines, "- "+violation.Detail)
+	}
+	lines = append(lines, fmt.Sprintf(
+		workflow.HandoffRejectedTailFmt,
+		strings.Join(schema.Headings, ", "),
+		strings.Join(schema.OutcomeEnum(), ", "),
+		e.handoffPath(marker),
+		attempt,
+		handoffRejectCap,
+	))
+	return strings.Join(lines, "\n")
+}
+
+func (e *Engine) repairText(marker ports.Marker) string {
+	return workflow.RepairText(marker.Stage, e.handoffPath(marker))
+}
+
+func syntheticBlocked(schema pipeline.Schema, body string) string {
+	if len(schema.Headings) == 0 {
+		return body
+	}
+	parts := make([]string, len(schema.Headings))
+	for i, heading := range schema.Headings {
+		parts[i] = "## " + heading + "\n" + body
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func (e *Engine) handoffRepairs(marker ports.Marker) int {
+	count := 0
+	for _, raw := range e.host.Session().CustomEntries(workflow.HandoffRepairType) {
+		var entry struct {
+			ID    *string `json:"id"`
+			Stage *int    `json:"stage"`
+		}
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			continue
+		}
+		if entry.ID != nil && *entry.ID == marker.ID && entry.Stage != nil && *entry.Stage == marker.Stage {
+			count++
+		}
+	}
+	return count
+}
+
+func (e *Engine) recordRepair(marker ports.Marker) {
+	e.host.Session().AppendEntry(workflow.HandoffRepairType, map[string]any{"id": marker.ID, "stage": marker.Stage})
+}
+
+func (e *Engine) handoffRepairCap(marker ports.Marker) int {
+	return min(HandoffRepairCap, e.stagePreset(marker).Nudges())
+}
+
+func (e *Engine) repairMissingHandoff(sess ports.Session, marker ports.Marker, saved workflow.State) {
+	if repairs := e.handoffRepairs(marker); repairs < e.handoffRepairCap(marker) {
+		e.recordRepair(marker)
+		sess.SendUserMessage(e.repairText(marker), ports.SendOpts{})
+		return
+	}
+	e.finalizeMissingHandoff(marker, saved)
+}
+
+func (e *Engine) finalizeMissingHandoff(marker ports.Marker, saved workflow.State) {
+	if e.host == nil {
+		return
+	}
+	ui := e.host.UI()
+	if saved.Recoveries >= workflow.MaxRecoveries || (marker.Stage == workflow.StageResearch && saved.Recoveries > 0) {
+		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Escalated = true }); err != nil {
+			ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+			return
+		}
+		ui.SetStatus(workflow.StatusKey, workflow.StatusEscalated(marker.ID))
+		ui.Notify(ports.LevelWarning, fmt.Sprintf(workflow.NotifyHaltWithoutHandoffFmt, e.handoffPath(marker)))
+		return
+	}
+	schema, ok := pipeline.Lookup(stageID(marker.Stage))
+	if !ok {
+		ui.Notify(ports.LevelWarning, workflow.EndedWithoutHandoffText(marker.Stage))
+		return
+	}
+	markdown := syntheticBlocked(schema, SyntheticBlockedBody)
+	path, violations, err := e.acceptHandoff(marker, workflow.OutcomeBlocked, markdown)
+	if err != nil || len(violations) > 0 {
+		ui.Notify(ports.LevelWarning, workflow.EndedWithoutHandoffText(marker.Stage))
+		return
+	}
+	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = workflow.OutcomeBlocked }); err != nil {
+		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+		return
+	}
+	e.emit(EventOutputAccepted, OutputAcceptedData{
+		Stage:   stageName(marker.Stage),
+		Path:    path,
+		Outcome: string(workflow.OutcomeBlocked),
+	})
+	e.setHandoffReady(e.host.Session().SessionID())
+	e.host.Session().SendUserMessage(NextAuto, ports.SendOpts{ExpandTemplates: true})
+}
+
+func handoffSchema(enum []string) json.RawMessage {
+	return schema(schemaMWPHandoff, outcomeEnumJSON(enum), ParamHandoffOutcomeDesc)
+}
+
+func outcomeEnumJSON(enum []string) json.RawMessage {
+	quoted := make([]string, len(enum))
+	for i, value := range enum {
+		quoted[i] = jsonString(value)
+	}
+	return json.RawMessage("[" + strings.Join(quoted, ",") + "]")
+}
+
+func (e *Engine) gate(marker ports.Marker) error {
+	run := e.run(marker.ID)
+	if _, err := run.Advance(stageID(marker.Stage), pipeline.VerdictAccept); err != nil {
+		return err
+	}
+	e.emit(EventVerdict, VerdictData{
+		Stage:   stageName(marker.Stage),
+		Verdict: string(pipeline.VerdictAccept),
+		Reason:  VerdictReasonOutcome,
+	})
+	return nil
+}
+
+func (e *Engine) reopenStage(marker ports.Marker, gateErr error) error {
+	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = "" }); err != nil {
+		return errors.Join(gateErr, err)
+	}
+	e.recordRepair(marker)
+	e.host.Session().SendUserMessage(e.repairText(marker), ports.SendOpts{})
+	return gateErr
+}
+
+func (e *Engine) storeBrief(dir, markdown string) error {
+	run := pipeline.Run{Dir: dir, Graph: pipeline.MainGraph()}
+	violations, _, err := run.Accept(pipeline.Output{
+		Stage:    pipeline.StageBrief,
+		Outcome:  pipeline.OutcomeAdvance,
+		Markdown: markdown,
+	})
+	if err != nil {
+		return err
+	}
+	if len(violations) > 0 {
+		return errors.New(violations[0].Detail)
+	}
+	return nil
+}
+
+func (e *Engine) jumpBrief(dir string, target int, brief *string) error {
+	if brief == nil {
+		return nil
+	}
+	if err := e.storeBrief(dir, *brief); err != nil {
+		return fmt.Errorf("%w: %s", err, workflow.JumpNeedsBriefText(target))
+	}
+	return nil
+}
+
+func violationDetails(violations []pipeline.Violation) []string {
+	out := make([]string, len(violations))
+	for i, violation := range violations {
+		out[i] = violation.Detail
+	}
+	return out
+}

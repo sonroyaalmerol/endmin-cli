@@ -240,7 +240,7 @@ func TestGuardrails_SettledRunsBothHandlers(t *testing.T) {
 	if cur := e.fake.Current(); cur == nil || cur.Key() != "ollama-cloud/mimo-v2.6-flash" {
 		t.Fatalf("model = %+v, want the picked replacement", cur)
 	}
-	if got := e.messages()[base:]; len(got) != 1 || got[0].Text != testPrefs().PresetFor("zai", "glm-5.4").NudgeText("Research") {
+	if got := e.messages()[base:]; len(got) != 1 || got[0].Text != e.repairMessage() {
 		t.Fatalf("the sessions handler must still nudge: %+v", got)
 	}
 	if marker := e.marker(); marker.ID != id {

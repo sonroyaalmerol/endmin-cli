@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/availability"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/engine"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports/portstest"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
@@ -287,6 +288,22 @@ func (e *env) settleAborted() {
 	e.engine.OnAgentSettled(e.ctx, engine.SettledEvent{Aborted: true})
 }
 
+func (e *env) repairMessage() string {
+	e.t.Helper()
+	marker := e.marker()
+	schema, ok := pipeline.Lookup(pipeline.StageID(workflow.Stages[marker.Stage].Name))
+	if !ok {
+		e.t.Fatalf("no pipeline schema for stage %d", marker.Stage)
+	}
+	return fmt.Sprintf(
+		workflow.HandoffRepairFmt,
+		workflow.Stages[marker.Stage].Label,
+		e.store.ArtifactPath(marker.ID, marker.Stage),
+		strings.Join(schema.Headings, ", "),
+		strings.Join(schema.OutcomeEnum(), ", "),
+	)
+}
+
 func (e *env) expectMessage(text string, expand bool) {
 	e.t.Helper()
 	last := e.lastMessage()
@@ -315,9 +332,23 @@ func (e *env) expectNotify(level, text string) {
 
 func (e *env) handoff(markdown, outcome string) engine.ToolResult {
 	e.t.Helper()
-	res, err := e.execute("mwp_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":%q}`, markdown, outcome))
+	doc := handoffMarkdown(e.t, e.marker().Stage, markdown)
+	res, err := e.execute("mwp_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":%q}`, doc, outcome))
 	must(e.t, err)
 	return res
+}
+
+func handoffMarkdown(t *testing.T, stage int, body string) string {
+	t.Helper()
+	schema, ok := pipeline.Lookup(pipeline.StageID(workflow.Stages[stage].Name))
+	if !ok {
+		t.Fatalf("no pipeline schema for stage %d", stage)
+	}
+	parts := make([]string, 0, len(schema.Headings))
+	for _, heading := range schema.Headings {
+		parts = append(parts, "## "+heading+"\n"+body)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func (e *env) receipt(id, stage, artifact string) {

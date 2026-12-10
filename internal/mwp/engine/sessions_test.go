@@ -161,7 +161,7 @@ func TestGuardrails_MWPHandoffAdvance(t *testing.T) {
 	if res.Text != want || !res.Terminate || res.IsError {
 		t.Fatalf("handoff = %+v, want %q", res, want)
 	}
-	if got := readFile(t, e.store.ArtifactPath(id, 0)); got != "# Findings\n" {
+	if got := readFile(t, e.store.ArtifactPath(id, 0)); got != handoffMarkdown(t, workflow.StageResearch, "# Findings")+"\n" {
 		t.Fatalf("research.md = %q", got)
 	}
 	if st := e.readState(id); st.Outcome != workflow.OutcomeAdvance {
@@ -248,7 +248,7 @@ func TestGuardrails_MWPHandoffFinishAndFollowUp(t *testing.T) {
 	if got := readFile(t, filepath.Join(root, "task.md")); got != wantTask {
 		t.Fatalf("task.md = %q, want %q", got, wantTask)
 	}
-	if got := readFile(t, filepath.Join(root, "prior.md")); got != "# Executed\n" {
+	if got := readFile(t, filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
 		t.Fatalf("prior.md = %q", got)
 	}
 	if marker := e.marker(); marker.ID != next || marker.Stage != workflow.StageResearch {
@@ -288,7 +288,7 @@ func TestGuardrails_FollowUpAfterCompletedRunStartsNewWorkflow(t *testing.T) {
 	if got := readFile(t, filepath.Join(root, "task.md")); got != wantTask {
 		t.Fatalf("task.md = %q, want %q", got, wantTask)
 	}
-	if got := readFile(t, filepath.Join(root, "prior.md")); got != "# Executed\n" {
+	if got := readFile(t, filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
 		t.Fatalf("prior.md = %q", got)
 	}
 
@@ -340,7 +340,7 @@ func TestGuardrails_ShortFollowUpRouting(t *testing.T) {
 		if got := readFile(t, filepath.Join(root, "task.md")); got != prompt+"\n"+fmt.Sprintf(workflow.FollowUpNoteFmt, id) {
 			t.Fatalf("task.md = %q", got)
 		}
-		if got := readFile(t, filepath.Join(root, "prior.md")); got != "# Executed\n" {
+		if got := readFile(t, filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
 			t.Fatalf("prior.md = %q", got)
 		}
 	})
@@ -491,7 +491,7 @@ func TestGuardrails_MWPHandoffRecoverAndEscalate(t *testing.T) {
 	e.handoff("# Blocked evidence", "blocked")
 	session := e.fake.SessionID()
 	e.nextAuto()
-	if got := readFile(t, filepath.Join(e.store.RunDir(id), "recovery-1.md")); got != "# Blocked evidence\n" {
+	if got := readFile(t, filepath.Join(e.store.RunDir(id), "recovery-1.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Blocked evidence")+"\n" {
 		t.Fatalf("recovery-1.md = %q", got)
 	}
 	e.expectNotify("info", "Execute was blocked. Starting recovery pass 1 in Research.")
@@ -526,7 +526,7 @@ func TestGuardrails_MWPHandoffRecoverAndEscalate(t *testing.T) {
 
 	e.handoff("# Blocked again", "blocked")
 	e.nextAuto()
-	if got := readFile(t, filepath.Join(e.store.RunDir(id), "recovery-2.md")); got != "# Blocked again\n" {
+	if got := readFile(t, filepath.Join(e.store.RunDir(id), "recovery-2.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Blocked again")+"\n" {
 		t.Fatalf("recovery-2.md = %q", got)
 	}
 	e.expectNotify("info", "Execute was blocked. Starting recovery pass 2 in Research.")
@@ -557,7 +557,7 @@ func TestGuardrails_MWPHandoffRecoverAndEscalate(t *testing.T) {
 		t.Fatalf("overrides.md = %q", got)
 	}
 	must(t, e.engine.RunCommand(e.ctx, "mwp-continue", ""))
-	if got := readFile(t, filepath.Join(e.store.RunDir(id), "recovery-3.md")); got != "# Blocked thrice\n" {
+	if got := readFile(t, filepath.Join(e.store.RunDir(id), "recovery-3.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Blocked thrice")+"\n" {
 		t.Fatalf("recovery-3.md = %q", got)
 	}
 	e.expectNotify("info", "Execute was blocked. Starting recovery pass 3 in Research.")
@@ -945,28 +945,31 @@ func TestGuardrails_NudgesCapAtTwo(t *testing.T) {
 	}
 	e.fake.SetLastAssistantStop("stop")
 	e.settle()
-	e.expectMessage(workflow.NudgeText(0), false)
+	e.expectMessage(e.repairMessage(), false)
 	e.settle()
-	e.expectMessage(workflow.NudgeText(0), false)
+	e.expectMessage(e.repairMessage(), false)
 	if count() != 2 {
-		t.Fatalf("nudges = %d", count())
+		t.Fatalf("repairs = %d", count())
 	}
 	e.settle()
-	if count() != 2 {
-		t.Fatalf("no third nudge expected: %+v", e.messages()[base:])
+	e.expectMessage("/mwp-next --auto", true)
+	if count() != 3 {
+		t.Fatalf("no third repair expected: %+v", e.messages()[base:])
 	}
-	e.expectNotify("warning", "MWP Research ended without a handoff. Add guidance with /mwp-override, then ask it to continue.")
+	if st := e.readState(id); st.Outcome != workflow.OutcomeBlocked {
+		t.Fatalf("state = %+v, want a synthetic blocked handoff", st)
+	}
 
 	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
 	e.handoff("# Findings", "advance")
 	e.settleAborted()
-	if count() != 2 {
+	if count() != 3 {
 		t.Fatalf("an interrupted settle must not advance: %+v", e.messages()[base:])
 	}
 	e.expectNotify("warning", "Autonomous MWP stopped because the turn was interrupted. Use /mwp-continue to proceed.")
 	e.settle()
-	if count() != 2 {
-		t.Fatalf("a saved outcome must not nudge: %+v", e.messages()[base:])
+	if count() != 3 {
+		t.Fatalf("a saved outcome must not repair: %+v", e.messages()[base:])
 	}
 
 	must(t, e.engine.RunCommand(e.ctx, "mwp-continue", ""))
@@ -976,10 +979,10 @@ func TestGuardrails_NudgesCapAtTwo(t *testing.T) {
 	e.settle()
 	e.settle()
 	e.settle()
-	if got := len(e.messages()) - base; got != 2 {
-		t.Fatalf("a fresh stage session starts with a fresh nudge budget: %d messages", got)
+	if got := len(e.messages()) - base; got != 3 {
+		t.Fatalf("a fresh stage session starts with a fresh repair budget: %d messages", got)
 	}
-	e.expectNotify("warning", "MWP Design ended without a handoff. Add guidance with /mwp-override, then ask it to continue.")
+	e.expectMessage("/mwp-next --auto", true)
 }
 
 func TestGuardrails_MWPBeginInherit(t *testing.T) {

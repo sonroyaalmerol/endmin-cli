@@ -3,6 +3,9 @@ package workflow
 import (
 	"errors"
 	"fmt"
+	"strings"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
 )
 
 const (
@@ -12,7 +15,13 @@ const (
 	ErrExecuteNeedsImplement = "Execute changes go through implement_worker. Delegate the plan to it, then review and verify the result yourself. If no implementation model is available, use outcome blocked."
 	ErrResearchNeedsDiscover = "Run agy_worker discovery for this run before saving the Research handoff."
 	ErrMidStageCannotEnd     = "Design and Plan cannot end the run. Use outcome advance, or blocked with the evidence for a recovery pass."
-	ErrAdhocBudget           = "The last MWP run finished and this request already changes more than 3 files. Substantial work goes through MWP: call mwp_start with a self-contained task, the fitting entry stage (execute when the change is concrete) and context from the finished run, or stop and ask the operator. Small localized fixes stay allowed."
+	ErrHandoffBudget         = "Handoff rejected 5 times this turn. Stop retrying; record the blocking evidence in the handoff and use outcome blocked."
+
+	HandoffRejectedHead    = "The handoff was not saved; fix every problem below:"
+	HandoffRejectedTailFmt = "Required ## headings: %s. Allowed outcomes: %s. Save %s and call mwp_handoff again (attempt %d of %d)."
+	HandoffRepairFmt       = "The %s stage has no accepted handoff yet. Write %s with these ## headings, each with real content: %s. Allowed outcomes: %s. Then call mwp_handoff with that markdown; it is validated against the stage's Output contract."
+
+	ErrAdhocBudget = "The last MWP run finished and this request already changes more than 3 files. Substantial work goes through MWP: call mwp_start with a self-contained task, the fitting entry stage (execute when the change is concrete) and context from the finished run, or stop and ask the operator. Small localized fixes stay allowed."
 
 	ErrJumpCurrentStage = "That is the current stage; keep working here instead."
 	ErrJumpNeedsTarget  = "Jump needs a target stage."
@@ -34,14 +43,15 @@ const (
 	NudgeFmt               = "The %s stage is not finished. Continue autonomously; do not wait for the operator. When done, call mwp_handoff with outcome advance, done, or blocked as the stage contract defines."
 	EndedWithoutHandoffFmt = "MWP %s ended without a handoff. Add guidance with /mwp-override, then ask it to continue."
 
-	NotifyTurnInterrupted   = "Autonomous MWP stopped because the turn was interrupted. Use /mwp-continue to proceed."
-	NotifyAutoStartResearch = "Opening a fresh MWP Research session."
-	NotifyOverrideRecorded  = "Override recorded; it applies to this and every later stage."
-	NotifyNoStageInSession  = "No MWP stage in this session."
-	NotifyNoPrimaryModel    = "No primary model is selected. Choose a model with /model, then run /mwp-begin."
-	NotifyStageStillRunning = "This stage is still running. Use /mwp-override to steer it, or start the new task after it finishes."
-	NotifyUsageMWP          = "Usage: /mwp <task> (up to 16 KiB)"
-	NotifyUsageOverride     = "Usage (inside an MWP stage): /mwp-override <instruction>"
+	NotifyTurnInterrupted       = "Autonomous MWP stopped because the turn was interrupted. Use /mwp-continue to proceed."
+	NotifyHaltWithoutHandoffFmt = "MWP halted after a recovery pass without an accepted handoff: %s. Add guidance with /mwp-override <instruction>, then /mwp-continue."
+	NotifyAutoStartResearch     = "Opening a fresh MWP Research session."
+	NotifyOverrideRecorded      = "Override recorded; it applies to this and every later stage."
+	NotifyNoStageInSession      = "No MWP stage in this session."
+	NotifyNoPrimaryModel        = "No primary model is selected. Choose a model with /model, then run /mwp-begin."
+	NotifyStageStillRunning     = "This stage is still running. Use /mwp-override to steer it, or start the new task after it finishes."
+	NotifyUsageMWP              = "Usage: /mwp <task> (up to 16 KiB)"
+	NotifyUsageOverride         = "Usage (inside an MWP stage): /mwp-override <instruction>"
 
 	CmdMWPDesc         = "Start a durable workflow in a fresh Research session"
 	CmdMWPBeginDesc    = "Start a pending stage with the inherited primary model"
@@ -84,6 +94,20 @@ func StatusEscalated(id string) string {
 
 func StatusClosed(id string) string {
 	return fmt.Sprintf(StatusClosedFmt, id)
+}
+
+func RepairText(stage int, path string) string {
+	schema, ok := pipeline.Lookup(pipeline.StageID(Stages[stage].Name))
+	if !ok {
+		return fmt.Sprintf(HandoffRepairFmt, Stages[stage].Label, path, "", "")
+	}
+	return fmt.Sprintf(
+		HandoffRepairFmt,
+		Stages[stage].Label,
+		path,
+		strings.Join(schema.Headings, ", "),
+		strings.Join(schema.OutcomeEnum(), ", "),
+	)
 }
 
 func NudgeText(stage int) string {

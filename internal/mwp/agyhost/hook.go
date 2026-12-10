@@ -207,7 +207,8 @@ func (r hookRun) stop(ctx context.Context, payload hookPayload, stdout io.Writer
 	if _, err := sess.BumpNudge(stage.file.SessionID); err != nil {
 		r.log(fmt.Sprintf(HookNudgeSaveFmt, stage.file.SessionID, err))
 	}
-	if err := writeHookDecision(stdout, DecisionContinue, workflow.NudgeText(stage.marker.Stage)); err != nil {
+	text := workflow.RepairText(stage.marker.Stage, workflow.New(r.stateDir).ArtifactPath(stage.marker.ID, stage.marker.Stage))
+	if err := writeHookDecision(stdout, DecisionContinue, text); err != nil {
 		r.log(fmt.Sprintf(HookWriteFmt, DecisionContinue, err))
 	}
 	return 0

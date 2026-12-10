@@ -15,6 +15,8 @@ The workflow runs autonomously. Each stage loads only its contract, the task, th
 - `done` ends the run: Research for audit-only tasks, or Execute after the primary has reviewed and verified the change.
 - `blocked` saves the evidence as `recovery-<n>.md` and restarts Research to find a different safe approach. After two recovery passes Pi stops and asks the operator for guidance.
 
+Each handoff is validated against its stage's `## Output` section before it is saved: the listed `##` headings must be present with real content and the outcome must be allowed for that stage. A stage that ends without an accepted handoff is re-opened with a repair message naming the file, headings and outcomes; after two repairs the stage records a blocked handoff and Research recovers.
+
 Conversation stays natural. Ask questions at any point; a stage answers and continues, and a finished session becomes an ordinary chat with all tools. Say what you want next ("fix it", "just implement that", "go back and redesign", "pause after this", "stop the workflow"): the primary model starts a follow-up run at the stage that fits, carrying the earlier handoff as `prior.md`, or redirects the active run with `mwp_control`.
 
 Explicit overrides, typed in any stage session:

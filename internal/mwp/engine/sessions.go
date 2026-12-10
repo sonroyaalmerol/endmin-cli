@@ -42,7 +42,7 @@ func (e *Engine) resetRuntimeState() {
 	e.mu.Lock()
 	e.queued = nil
 	e.handoffReady = ""
-	e.nudges = map[string]int{}
+	e.handoffRejects = map[string]int{}
 	e.baseTools = nil
 	e.failure = nil
 	e.adhoc = nil
@@ -260,12 +260,7 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 	case StopReasonError, StopReasonAborted:
 		return
 	}
-	preset := e.stagePreset(marker)
-	if e.bumpNudge(session) > preset.Nudges() {
-		ui.Notify(ports.LevelWarning, workflow.EndedWithoutHandoffText(marker.Stage))
-		return
-	}
-	sess.SendUserMessage(preset.NudgeText(workflow.Stages[marker.Stage].Label), ports.SendOpts{})
+	e.repairMissingHandoff(sess, marker, saved)
 }
 
 func (e *Engine) liveMarker() (ports.Marker, bool) {
@@ -480,6 +475,11 @@ func (e *Engine) cmdMWP(ctx context.Context, args string) error {
 	if err != nil {
 		return err
 	}
+	if entry > 0 {
+		if err := e.storeBrief(root, seed); err != nil {
+			return err
+		}
+	}
 	cancelled, err := e.startStage(ctx, ports.Marker{ID: id, Stage: entry}, workflow.State{})
 	if err != nil {
 		return err
@@ -587,6 +587,9 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 		ui.SetStatus(workflow.StatusKey, workflow.StatusPausedAfter(marker.ID, marker.Stage))
 		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyPausedFmt, workflow.Stages[marker.Stage].Label))
 		return nil
+	}
+	if err := e.gate(marker); err != nil {
+		return e.reopenStage(marker, err)
 	}
 	path, _, err := e.store.ReadHandoff(marker.ID, marker.Stage)
 	if err != nil {
@@ -817,6 +820,9 @@ func (e *Engine) jumpLocked(marker ports.Marker, target int, brief *string) erro
 		text = strings.TrimSpace(*brief)
 	}
 	if target > marker.Stage {
+		if err := e.jumpBrief(e.store.RunDir(marker.ID), target, brief); err != nil {
+			return err
+		}
 		if err := writeSeed(e.store.ArtifactPath(marker.ID, target-1), text); err != nil {
 			return err
 		}
@@ -863,13 +869,23 @@ func (e *Engine) mwpHandoff(raw json.RawMessage) (ToolResult, error) {
 	if problem := workflow.HandoffProblem(marker.Stage, outcome, discover, implement); problem != "" {
 		return ToolResult{}, errors.New(problem)
 	}
-	path, err := e.store.SaveHandoff(marker.ID, marker.Stage, p.Markdown)
+	path, violations, err := e.acceptHandoff(marker, outcome, p.Markdown)
 	if err != nil {
 		return ToolResult{}, err
 	}
+	if len(violations) > 0 {
+		e.emit(EventOutputRejected, OutputRejectedData{Stage: stageName(marker.Stage), Violations: violationDetails(violations)})
+		attempt := e.bumpHandoffReject(marker)
+		if attempt >= handoffRejectCap {
+			return ToolResult{}, ErrHandoffBudget
+		}
+		return ToolResult{Text: e.rejectionText(marker, violations, attempt), IsError: true}, nil
+	}
+	e.clearHandoffRejects(marker)
 	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = outcome }); err != nil {
 		return ToolResult{}, err
 	}
+	e.emit(EventOutputAccepted, OutputAcceptedData{Stage: stageName(marker.Stage), Path: path, Outcome: string(outcome)})
 	e.setHandoffReady(sess.SessionID())
 	return ToolResult{Text: fmt.Sprintf(ReplyHandoffSavedFmt, path, outcome), Terminate: true}, nil
 }

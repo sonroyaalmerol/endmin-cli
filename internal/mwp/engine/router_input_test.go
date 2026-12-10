@@ -309,7 +309,7 @@ func TestRouter_StartsAtTheRoutedStage(t *testing.T) {
 		if _, err := os.Stat(e.store.ArtifactPath(next, workflow.StagePlan)); !os.IsNotExist(err) {
 			t.Fatalf("plan.md must not exist before Plan runs: err = %v", err)
 		}
-		if got := readFile(t, filepath.Join(e.store.RunDir(next), "prior.md")); got != "# Executed\n" {
+		if got := readFile(t, filepath.Join(e.store.RunDir(next), "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
 			t.Fatalf("prior.md = %q", got)
 		}
 		e.beginStage()
@@ -347,7 +347,7 @@ func TestRouter_StartsAtTheRoutedStage(t *testing.T) {
 		if got := readFile(t, e.store.ArtifactPath(next, workflow.StageResearch)); got != engine.RoutedFollowupContext+"\n" {
 			t.Fatalf("research.md seed = %q, want the follow-up context", got)
 		}
-		if got := readFile(t, filepath.Join(e.store.RunDir(next), "prior.md")); got != "# Executed\n" {
+		if got := readFile(t, filepath.Join(e.store.RunDir(next), "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
 			t.Fatalf("prior.md = %q", got)
 		}
 		e.beginStage()
@@ -682,7 +682,7 @@ func TestRouter_RoutesAfterCompletedRun(t *testing.T) {
 	if got := readFile(t, filepath.Join(root, "task.md")); got != prompt+"\n"+fmt.Sprintf(workflow.FollowUpNoteFmt, id) {
 		t.Fatalf("task.md = %q", got)
 	}
-	if got := readFile(t, filepath.Join(root, "prior.md")); got != "# Executed\n" {
+	if got := readFile(t, filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
 		t.Fatalf("prior.md = %q", got)
 	}
 }
@@ -724,7 +724,7 @@ func TestRouter_ShortFollowUpsAfterFinishedRuns(t *testing.T) {
 		if got := readFile(t, filepath.Join(root, "task.md")); got != prompt+"\n"+fmt.Sprintf(workflow.FollowUpNoteFmt, id) {
 			t.Fatalf("task.md = %q", got)
 		}
-		if got := readFile(t, filepath.Join(root, "prior.md")); got != "# Executed\n" {
+		if got := readFile(t, filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
 			t.Fatalf("prior.md = %q", got)
 		}
 	})

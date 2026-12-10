@@ -18,6 +18,34 @@ import (
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
 )
 
+const validHandoff = `## Findings
+The parser handles the reviewed syntax.
+## Evidence
+Parser tests and call sites were read.
+## Open questions
+None.
+## Approach
+Rewrite the parser incrementally.
+## Alternatives
+Leave the parser unchanged.
+## Risks
+Regression in the parser.
+## Acceptance criteria
+Parser tests pass.
+## Steps
+Split the parser rewrite into two steps.
+## Verification
+Run the parser tests.
+## Changes
+The parser rewrite landed.
+## Checks
+Parser tests pass.
+## Deviations
+None.
+## Remaining risks
+The parser edge cases stay untested.
+`
+
 func TestCommandInterception(t *testing.T) {
 	f := newFixture(t, nil)
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
@@ -128,8 +156,77 @@ func TestFullRunStageOrder(t *testing.T) {
 	}
 }
 
+func TestHandoffEvents(t *testing.T) {
+	var mu sync.Mutex
+	type record struct {
+		kind string
+		data any
+	}
+	var got []record
+	sink := func(event Event) {
+		switch event.Type {
+		case EventOutputRejected, EventOutputAccepted, EventVerdict:
+			mu.Lock()
+			got = append(got, record{kind: string(event.Type), data: event.Data})
+			mu.Unlock()
+		}
+	}
+	f := newFixture(t, func(opts *Options) { opts.Events = sink })
+	host := f.host
+	socket := host.bridge.path
+	token := host.bridge.token
+	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, PromptHook: func(_ context.Context, prompt acp.PromptParams) {
+		if !strings.Contains(acptest.PromptText(prompt), "MWP Research (") {
+			return
+		}
+		f.errs.Add(appendReceipt(host, "discover"))
+		invalid, err := acptest.CallBridge(context.Background(), socket, token, "mwp_handoff", map[string]any{"markdown": "# Findings", "outcome": "advance"})
+		if err != nil {
+			f.errs.Add(err)
+			return
+		}
+		if !invalid.IsError {
+			f.errs.Add(fmt.Errorf("invalid handoff was accepted: %+v", invalid))
+			return
+		}
+		f.errs.Add(handoff(socket, token, "advance"))
+	}})
+	if err := host.Start("Ship the parser rewrite"); err != nil {
+		t.Fatal(err)
+	}
+	acptest.WaitFor(t, 20*time.Second, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(got) >= 3
+	}, "handoff validation events")
+	if err := f.errs.First(); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	events := append([]record(nil), got[:3]...)
+	mu.Unlock()
+	want := []string{string(EventOutputRejected), string(EventOutputAccepted), string(EventVerdict)}
+	for i, event := range events {
+		if event.kind != want[i] {
+			t.Fatalf("event %d = %q, want %q", i, event.kind, want[i])
+		}
+	}
+	rejected, ok := events[0].data.(mwp.OutputRejectedData)
+	if !ok || rejected.Stage != "research" || len(rejected.Violations) == 0 {
+		t.Fatalf("rejected event = %+v", events[0].data)
+	}
+	accepted, ok := events[1].data.(mwp.OutputAcceptedData)
+	if !ok || accepted.Stage != "research" || accepted.Outcome != "advance" || !strings.HasSuffix(accepted.Path, "research.md") {
+		t.Fatalf("accepted event = %+v", events[1].data)
+	}
+	verdict, ok := events[2].data.(mwp.VerdictData)
+	if !ok || verdict.Stage != "research" || verdict.Verdict != "accept" || verdict.Reason != "outcome route" {
+		t.Fatalf("verdict event = %+v", events[2].data)
+	}
+}
+
 func handoff(socketPath, token, outcome string) error {
-	result, err := acptest.CallBridge(context.Background(), socketPath, token, "mwp_handoff", map[string]any{"markdown": "stage findings", "outcome": outcome})
+	result, err := acptest.CallBridge(context.Background(), socketPath, token, "mwp_handoff", map[string]any{"markdown": validHandoff, "outcome": outcome})
 	if err != nil {
 		return err
 	}

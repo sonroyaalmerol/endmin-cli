@@ -234,6 +234,9 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		AgentDir:  opts.AgentDir,
 		Endpoints: opts.Endpoints,
 		Models:    opts.Models,
+		Events: func(kind string, data any) {
+			host.emit(EventType(kind), host.SessionID(), data)
+		},
 	})
 	rt.SetPolicy(agent.NewChain(append([]agent.PermissionPolicy{&StagePolicy{host: host}}, opts.Policies...)...))
 	if _, err := host.NewSession(ctx, mwp.NewSessionSpec{}); err != nil {

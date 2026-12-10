@@ -568,13 +568,13 @@ func TestSaveAndReadHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := store.SaveHandoff(id, StageResearch, "   "); err == nil || err.Error() != ErrSaveHandoffInvalid {
-		t.Fatalf("expected empty handoff error, got %v", err)
-	}
 	largeBody := strings.Repeat("a", 100*1024)
-	path, err := store.SaveHandoff(id, StageResearch, "  "+largeBody+"  ")
-	if err != nil {
-		t.Fatalf("expected large handoff to save, got %v", err)
+	path := store.ArtifactPath(id, StageResearch)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(largeBody+"\n"), 0o600); err != nil {
+		t.Fatalf("expected handoff to save, got %v", err)
 	}
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0o600 {

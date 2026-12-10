@@ -37,19 +37,20 @@ func TestStagePreset(t *testing.T) {
 				t.Fatal(e.lastMessage())
 			}
 			base := len(e.messages())
-			wantNudges, wantText := 2, workflow.NudgeText(workflow.StageDesign)
-			if provider == "deepseek" {
-				wantNudges, wantText = 3, "The Design stage is not finished and no handoff was saved. Do not reply with text only: call the next tool now, and finish by calling mwp_handoff with outcome advance, done, or blocked."
-			}
+			wantNudges := 2
+			wantText := e.repairMessage()
 			for range wantNudges {
 				e.settle()
 				e.expectMessage(wantText, false)
 			}
 			e.settle()
-			if len(e.messages()) != base+wantNudges {
+			e.expectMessage("/mwp-next --auto", true)
+			if len(e.messages()) != base+wantNudges+1 {
 				t.Fatal(e.messages()[base:])
 			}
-			e.expectNotify("warning", workflow.EndedWithoutHandoffText(workflow.StageDesign))
+			if st := e.readState(run); st.Outcome != workflow.OutcomeBlocked {
+				t.Fatalf("state after the repair budget = %+v", st)
+			}
 			_, err = e.execute("mwp_control", `{"action":"Pause"}`)
 			if provider == "anthropic" {
 				if err == nil {
@@ -85,8 +86,15 @@ func TestCustomIntentAndNoNudges(t *testing.T) {
 	e.beginStage()
 	base := len(e.messages())
 	e.settle()
-	if len(e.messages()) != base {
+	if len(e.messages()) != base+1 {
 		t.Fatal(e.lastMessage())
 	}
-	e.expectNotify("warning", workflow.EndedWithoutHandoffText(workflow.StageResearch))
+	e.expectMessage("/mwp-next --auto", true)
+	st := e.readState(e.runID())
+	if st.Outcome != workflow.OutcomeBlocked {
+		t.Fatalf("state = %+v, want a synthetic blocked handoff", st)
+	}
+	if got := readFile(t, e.store.ArtifactPath(e.runID(), workflow.StageResearch)); !strings.Contains(got, engine.SyntheticBlockedBody) {
+		t.Fatalf("research.md = %q", got)
+	}
 }
