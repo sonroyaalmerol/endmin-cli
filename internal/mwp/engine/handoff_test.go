@@ -127,6 +127,39 @@ func TestHandoffRepairThenRecovery(t *testing.T) {
 	e.expectNotify("warning", fmt.Sprintf(workflow.NotifyHaltWithoutHandoffFmt, e.store.ArtifactPath(id, 0)))
 }
 
+func TestHandoffRepairsAreScopedToTheStageAttempt(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.settle()
+	e.expectMessage(e.repairMessage(), false)
+	e.settle()
+	e.expectMessage(e.repairMessage(), false)
+	e.settle()
+	if st := e.readState(id); st.Outcome != workflow.OutcomeBlocked {
+		t.Fatalf("state = %+v, want a synthetic blocked handoff", st)
+	}
+	e.nextAuto()
+	e.expectNotify("info", "Research was blocked. Starting recovery pass 1 in Research.")
+	e.beginStage()
+	saved := e.readState(id)
+	for range 3 {
+		e.fake.AppendEntry(workflow.HandoffRepairType, map[string]any{"id": id, "stage": saved.Stage, "attempt": saved.Attempt - 1})
+	}
+	e.fake.AppendEntry(workflow.HandoffRepairType, map[string]any{"id": id, "stage": saved.Stage})
+	for range 2 {
+		e.settle()
+		e.expectMessage(e.repairMessage(), false)
+	}
+	quiet := len(e.messages())
+	e.settle()
+	if len(e.messages()) != quiet {
+		t.Fatalf("old repairs must not consume the new attempt's budget: %+v", e.messages()[quiet:])
+	}
+	if st := e.readState(id); !st.Escalated {
+		t.Fatalf("state after the exhausted attempt = %+v, want the halt", st)
+	}
+}
+
 func TestAdvanceRequiresAcceptedOutput(t *testing.T) {
 	t.Run("missing file", func(t *testing.T) {
 		e := newEnv(t)

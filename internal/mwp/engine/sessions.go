@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/snry-agy/internal/atomicfile"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
@@ -423,9 +424,14 @@ func (e *Engine) startStage(ctx context.Context, marker ports.Marker, carry work
 	spec := ports.NewSessionSpec{
 		Entries: []ports.Entry{{Type: workflow.MarkerType, Data: data}},
 		Setup: func(sessionID string) error {
+			attempt, err := e.nextAttempt(marker.ID)
+			if err != nil {
+				return err
+			}
 			return e.store.SaveState(marker.ID, workflow.State{
 				SessionID:  sessionID,
 				Stage:      marker.Stage,
+				Attempt:    attempt,
 				Paused:     carry.Paused,
 				Recoveries: carry.Recoveries,
 			})
@@ -433,6 +439,17 @@ func (e *Engine) startStage(ctx context.Context, marker ports.Marker, carry work
 		Send: &ports.SendSpec{Text: BeginCommand, Opts: ports.SendOpts{ExpandTemplates: true}},
 	}
 	return e.host.Session().NewSession(ctx, spec)
+}
+
+func (e *Engine) nextAttempt(id string) (int, error) {
+	saved, err := e.store.ReadState(id)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 1, nil
+		}
+		return 0, err
+	}
+	return saved.Attempt + 1, nil
 }
 
 func (e *Engine) cmdMWP(ctx context.Context, args string) error {
@@ -839,7 +856,7 @@ func writeSeed(path, brief string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(brief+"\n"), 0o600)
+	return atomicfile.Write(path, []byte(brief+"\n"), 0o600)
 }
 
 type handoffParams struct {
@@ -857,9 +874,11 @@ func (e *Engine) mwpHandoff(raw json.RawMessage) (ToolResult, error) {
 	if !ok {
 		return ToolResult{}, errors.New(ErrNoStageActive)
 	}
-	if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
+	saved, err := e.store.AssertActive(marker, sess.SessionID())
+	if err != nil {
 		return ToolResult{}, err
 	}
+	attempt := saved.Attempt
 	outcome, ok := workflow.ParseOutcome(p.Outcome, e.stagePreset(marker).LenientArgs)
 	if !ok {
 		return ToolResult{}, errors.New(workflow.ErrOutcomeInvalid)
@@ -875,13 +894,13 @@ func (e *Engine) mwpHandoff(raw json.RawMessage) (ToolResult, error) {
 	}
 	if len(violations) > 0 {
 		e.emit(EventOutputRejected, OutputRejectedData{Stage: stageName(marker.Stage), Violations: violationDetails(violations)})
-		attempt := e.bumpHandoffReject(marker)
+		attempt := e.bumpHandoffReject(marker, attempt)
 		if attempt >= handoffRejectCap {
 			return ToolResult{}, ErrHandoffBudget
 		}
 		return ToolResult{Text: e.rejectionText(marker, violations, attempt), IsError: true}, nil
 	}
-	e.clearHandoffRejects(marker)
+	e.clearHandoffRejects(marker, attempt)
 	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = outcome }); err != nil {
 		return ToolResult{}, err
 	}

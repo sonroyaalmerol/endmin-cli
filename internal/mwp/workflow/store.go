@@ -143,6 +143,7 @@ func createRunDir(runs string) (string, string, error) {
 type State struct {
 	SessionID  string  `json:"sessionId"`
 	Stage      int     `json:"stage"`
+	Attempt    int     `json:"attempt,omitempty"`
 	Completed  bool    `json:"completed,omitempty"`
 	Paused     bool    `json:"paused,omitempty"`
 	Recoveries int     `json:"recoveries,omitempty"`

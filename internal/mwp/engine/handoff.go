@@ -82,8 +82,8 @@ func (e *Engine) handoffPath(marker ports.Marker) string {
 	return e.store.ArtifactPath(marker.ID, marker.Stage)
 }
 
-func (e *Engine) bumpHandoffReject(marker ports.Marker) int {
-	key := fmt.Sprintf("%s:%d", marker.ID, marker.Stage)
+func (e *Engine) bumpHandoffReject(marker ports.Marker, attempt int) int {
+	key := rejectKey(marker, attempt)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.handoffRejects == nil {
@@ -93,11 +93,15 @@ func (e *Engine) bumpHandoffReject(marker ports.Marker) int {
 	return e.handoffRejects[key]
 }
 
-func (e *Engine) clearHandoffRejects(marker ports.Marker) {
-	key := fmt.Sprintf("%s:%d", marker.ID, marker.Stage)
+func (e *Engine) clearHandoffRejects(marker ports.Marker, attempt int) {
+	key := rejectKey(marker, attempt)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	delete(e.handoffRejects, key)
+}
+
+func rejectKey(marker ports.Marker, attempt int) string {
+	return fmt.Sprintf("%s:%d:%d", marker.ID, marker.Stage, attempt)
 }
 
 func (e *Engine) rejectionText(marker ports.Marker, violations []pipeline.Violation, attempt int) string {
@@ -132,25 +136,30 @@ func syntheticBlocked(schema pipeline.Schema, body string) string {
 	return strings.Join(parts, "\n\n")
 }
 
-func (e *Engine) handoffRepairs(marker ports.Marker) int {
+func (e *Engine) handoffRepairs(marker ports.Marker, attempt int) int {
 	count := 0
 	for _, raw := range e.host.Session().CustomEntries(workflow.HandoffRepairType) {
 		var entry struct {
-			ID    *string `json:"id"`
-			Stage *int    `json:"stage"`
+			ID      *string `json:"id"`
+			Stage   *int    `json:"stage"`
+			Attempt *int    `json:"attempt"`
 		}
 		if err := json.Unmarshal(raw, &entry); err != nil {
 			continue
 		}
-		if entry.ID != nil && *entry.ID == marker.ID && entry.Stage != nil && *entry.Stage == marker.Stage {
-			count++
+		if entry.ID == nil || *entry.ID != marker.ID || entry.Stage == nil || *entry.Stage != marker.Stage {
+			continue
 		}
+		if entry.Attempt == nil || *entry.Attempt != attempt {
+			continue
+		}
+		count++
 	}
 	return count
 }
 
-func (e *Engine) recordRepair(marker ports.Marker) {
-	e.host.Session().AppendEntry(workflow.HandoffRepairType, map[string]any{"id": marker.ID, "stage": marker.Stage})
+func (e *Engine) recordRepair(marker ports.Marker, attempt int) {
+	e.host.Session().AppendEntry(workflow.HandoffRepairType, map[string]any{"id": marker.ID, "stage": marker.Stage, "attempt": attempt})
 }
 
 func (e *Engine) handoffRepairCap(marker ports.Marker) int {
@@ -158,8 +167,8 @@ func (e *Engine) handoffRepairCap(marker ports.Marker) int {
 }
 
 func (e *Engine) repairMissingHandoff(sess ports.Session, marker ports.Marker, saved workflow.State) {
-	if repairs := e.handoffRepairs(marker); repairs < e.handoffRepairCap(marker) {
-		e.recordRepair(marker)
+	if repairs := e.handoffRepairs(marker, saved.Attempt); repairs < e.handoffRepairCap(marker) {
+		e.recordRepair(marker, saved.Attempt)
 		sess.SendUserMessage(e.repairText(marker), ports.SendOpts{})
 		return
 	}
@@ -230,10 +239,11 @@ func (e *Engine) gate(marker ports.Marker) error {
 }
 
 func (e *Engine) reopenStage(marker ports.Marker, gateErr error) error {
-	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = "" }); err != nil {
+	saved, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = "" })
+	if err != nil {
 		return errors.Join(gateErr, err)
 	}
-	e.recordRepair(marker)
+	e.recordRepair(marker, saved.Attempt)
 	e.host.Session().SendUserMessage(e.repairText(marker), ports.SendOpts{})
 	return gateErr
 }
