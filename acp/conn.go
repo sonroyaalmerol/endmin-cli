@@ -20,12 +20,66 @@ type RequestHandler func(ctx context.Context, method string, params json.RawMess
 type NotificationHandler func(ctx context.Context, method string, params json.RawMessage)
 
 type inbound struct {
-	JSONRPC string    `json:"jsonrpc"`
-	ID      *borrowed `json:"id,omitempty"`
-	Method  string    `json:"method,omitempty"`
-	Params  borrowed  `json:"params,omitempty"`
-	Result  borrowed  `json:"result,omitempty"`
-	Error   *RPCError `json:"error,omitempty"`
+	JSONRPC string     `json:"jsonrpc"`
+	ID      *borrowed  `json:"id,omitempty"`
+	Method  methodName `json:"method,omitempty"`
+	Params  borrowed   `json:"params,omitempty"`
+	Result  borrowed   `json:"result,omitempty"`
+	Error   *RPCError  `json:"error,omitempty"`
+}
+
+type methodName string
+
+func (m *methodName) UnmarshalJSON(data []byte) error {
+	if len(data) >= 2 && data[0] == '"' && data[len(data)-1] == '"' {
+		inner := data[1 : len(data)-1]
+		if bytes.IndexByte(inner, '\\') < 0 {
+			if known, ok := knownMethod(inner); ok {
+				*m = methodName(known)
+				return nil
+			}
+		}
+	}
+	var name string
+	if err := json.Unmarshal(data, &name); err != nil {
+		return err
+	}
+	*m = methodName(name)
+	return nil
+}
+
+func knownMethod(name []byte) (string, bool) {
+	switch string(name) {
+	case MethodInitialize:
+		return MethodInitialize, true
+	case MethodAuthenticate:
+		return MethodAuthenticate, true
+	case MethodSessionNew:
+		return MethodSessionNew, true
+	case MethodSessionLoad:
+		return MethodSessionLoad, true
+	case MethodSessionPrompt:
+		return MethodSessionPrompt, true
+	case MethodSessionCancel:
+		return MethodSessionCancel, true
+	case MethodSessionSetMode:
+		return MethodSessionSetMode, true
+	case MethodSessionSetModel:
+		return MethodSessionSetModel, true
+	case MethodSessionSetConfig:
+		return MethodSessionSetConfig, true
+	case MethodSessionClose:
+		return MethodSessionClose, true
+	case MethodSessionUpdate:
+		return MethodSessionUpdate, true
+	case MethodRequestPermission:
+		return MethodRequestPermission, true
+	case MethodReadTextFile:
+		return MethodReadTextFile, true
+	case MethodWriteTextFile:
+		return MethodWriteTextFile, true
+	}
+	return "", false
 }
 
 type outbound struct {
@@ -37,7 +91,7 @@ type outbound struct {
 	Error   *RPCError       `json:"error,omitempty"`
 }
 
-const maxPooledBuffer = 1 << 20
+const maxPooledBuffer = 4 << 20
 
 var bufferPool = sync.Pool{
 	New: func() any {
@@ -314,7 +368,7 @@ func (c *Conn) handleLine(line []byte) {
 	if env.Method != "" {
 		if env.ID != nil {
 			id := json.RawMessage(*env.ID)
-			method := env.Method
+			method := string(env.Method)
 			params := json.RawMessage(env.Params)
 			c.wg.Go(func() {
 				c.serveRequest(id, method, params)
@@ -325,7 +379,7 @@ func (c *Conn) handleLine(line []byte) {
 		h := c.notifies
 		c.mu.Unlock()
 		if h != nil {
-			h(c.ctx, env.Method, json.RawMessage(env.Params))
+			h(c.ctx, string(env.Method), json.RawMessage(env.Params))
 		}
 		return
 	}
