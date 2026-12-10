@@ -31,7 +31,7 @@ The custom agent profile, agy fallback detection, the native-agy-tool guard and 
 
 ## Dependency direction
 
-Third-party modules are allowed and pinned in `go.mod` and `go.sum`: `gotreesitter` powers non-Go indexing in `internal/endmin/codegraph`, while `internal/endmin/pipeline` stays a leaf with no non-stdlib imports. The workflow engine that used to be an external module now lives in `internal/endmin`, so the port is one-way in the sense that only `workflow` imports the facade while `acp`, `agent`, `core` and `rpc` do not.
+Third-party modules are allowed and pinned in `go.mod` and `go.sum`: `gotreesitter` powers the tree-sitter index for non-Go source in `internal/endmin/codegraph`, with heuristic call edges and a regex fallback for languages without a grammar, while `internal/endmin/pipeline` stays a leaf with no non-stdlib imports. The workflow engine that used to be an external module now lives in `internal/endmin`, so the port is one-way in the sense that only `workflow` imports the facade while `acp`, `agent`, `core` and `rpc` do not.
 
 The workflow workspace is virtual: run files and stage contracts are keys in an embedded store, not files on disk. `workflow.Open(<agentDir>)` opens `<agentDir>/workflow-store.db` and exposes it as `workflow.Store.FS`, a standard-library `vfs.FS` over `internal/workflowdb`. Keys such as `runs/run-abc123/task.md` and `stages/01_research/CONTEXT.md` are presented to the engine and to models as a filesystem rooted at `<agentDir>/workflows/workflow`. The contracts and the `agy` bundle are embedded from `internal/endmin/assets`, and the contracts are served read-only as an overlay.
 
