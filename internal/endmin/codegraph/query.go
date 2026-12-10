@@ -1,0 +1,299 @@
+package codegraph
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+type ImpactResult struct {
+	Decls    []Decl
+	Packages []string
+	Tests    []Decl
+}
+
+func (g *Graph) Symbols(query string, limit int) []Decl {
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	needle := strings.ToLower(strings.TrimSpace(query))
+	if needle == "" {
+		return nil
+	}
+	out := make([]Decl, 0, limit)
+	seen := map[string]bool{}
+	for _, prefix := range []bool{true, false} {
+		for _, decl := range g.Decls {
+			if len(out) >= limit {
+				return out
+			}
+			name := strings.ToLower(decl.Name)
+			id := strings.ToLower(decl.ID)
+			if prefix {
+				if !strings.HasPrefix(name, needle) && !strings.HasPrefix(id, needle) {
+					continue
+				}
+			} else if !strings.Contains(name, needle) && !strings.Contains(id, needle) {
+				continue
+			}
+			if seen[decl.ID] {
+				continue
+			}
+			seen[decl.ID] = true
+			out = append(out, decl)
+		}
+	}
+	return out
+}
+
+func (g *Graph) Definition(sym string) (Decl, error) {
+	matches := g.resolve(sym)
+	if len(matches) == 0 {
+		return Decl{}, fmt.Errorf("%w: %s", ErrNoMatch, sym)
+	}
+	if len(matches) > 1 {
+		names := make([]string, 0, len(matches))
+		for _, idx := range matches {
+			names = append(names, g.Decls[idx].ID)
+		}
+		sort.Strings(names)
+		if len(names) > 5 {
+			names = names[:5]
+		}
+		return Decl{}, fmt.Errorf("%w: %s matches %s", ErrAmbiguous, sym, strings.Join(names, ", "))
+	}
+	return g.Decls[matches[0]], nil
+}
+
+func (g *Graph) Callers(sym string, depth int) ([]Decl, error) {
+	return g.walk(sym, depth, func(id string) []int { return g.in[id] })
+}
+
+func (g *Graph) Callees(sym string, depth int) ([]Decl, error) {
+	return g.walk(sym, depth, func(id string) []int { return g.out[id] })
+}
+
+func (g *Graph) walk(sym string, depth int, neighbors func(string) []int) ([]Decl, error) {
+	seeds := g.resolve(sym)
+	if len(seeds) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrNoMatch, sym)
+	}
+	if depth <= 0 {
+		depth = 1
+	}
+	if depth > MaxDepth {
+		depth = MaxDepth
+	}
+	visited := map[int]bool{}
+	frontier := make([]int, 0, len(seeds))
+	for _, idx := range seeds {
+		visited[idx] = true
+		frontier = append(frontier, idx)
+	}
+	var reached []int
+	for step := 0; step < depth && len(frontier) > 0; step++ {
+		var next []int
+		for _, idx := range frontier {
+			for _, neighbor := range neighbors(g.Decls[idx].ID) {
+				if visited[neighbor] {
+					continue
+				}
+				visited[neighbor] = true
+				reached = append(reached, neighbor)
+				next = append(next, neighbor)
+			}
+		}
+		frontier = next
+	}
+	sort.Ints(reached)
+	out := make([]Decl, 0, len(reached))
+	for _, idx := range reached {
+		out = append(out, g.Decls[idx])
+	}
+	return out, nil
+}
+
+func (g *Graph) Impact(files, syms []string) ImpactResult {
+	seeds := map[int]bool{}
+	for _, file := range files {
+		clean := strings.TrimPrefix(strings.TrimSpace(file), "./")
+		if clean == "" {
+			continue
+		}
+		for _, idx := range g.byFile[clean] {
+			seeds[idx] = true
+		}
+	}
+	for _, sym := range syms {
+		for _, idx := range g.resolve(sym) {
+			seeds[idx] = true
+		}
+	}
+	reached := make(map[int]bool, len(seeds))
+	queue := make([]int, 0, len(seeds))
+	for idx := range seeds {
+		reached[idx] = true
+		queue = append(queue, idx)
+	}
+	sort.Ints(queue)
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, next := range g.in[g.Decls[cur].ID] {
+			if reached[next] {
+				continue
+			}
+			reached[next] = true
+			queue = append(queue, next)
+		}
+	}
+	indices := make([]int, 0, len(reached))
+	for idx := range reached {
+		indices = append(indices, idx)
+	}
+	sort.Ints(indices)
+	result := ImpactResult{}
+	pkgs := map[string]bool{}
+	for _, idx := range indices {
+		decl := g.Decls[idx]
+		result.Decls = append(result.Decls, decl)
+		pkgs[decl.Pkg] = true
+		if decl.Test {
+			result.Tests = append(result.Tests, decl)
+		}
+	}
+	for name := range pkgs {
+		result.Packages = append(result.Packages, name)
+	}
+	sort.Strings(result.Packages)
+	return result
+}
+
+func (g *Graph) DiffImpact(unifiedDiff string) ImpactResult {
+	var ranges []diffRange
+	file := ""
+	for line := range strings.SplitSeq(unifiedDiff, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++ b/"):
+			file = strings.TrimRight(strings.TrimPrefix(line, "+++ b/"), whitespaceChars)
+		case strings.HasPrefix(line, "+++ /dev/null"):
+			file = ""
+		case strings.HasPrefix(line, "@@ "):
+			if file == "" {
+				continue
+			}
+			start, end, ok := hunkRange(line)
+			if !ok {
+				continue
+			}
+			ranges = append(ranges, diffRange{file: file, start: start, end: end})
+		}
+	}
+	if len(ranges) == 0 {
+		return ImpactResult{}
+	}
+	var syms []string
+	seen := map[string]bool{}
+	for _, r := range ranges {
+		for _, decl := range g.declsInRange(r.file, r.start, r.end) {
+			if seen[decl.ID] {
+				continue
+			}
+			seen[decl.ID] = true
+			syms = append(syms, decl.ID)
+		}
+	}
+	if len(syms) == 0 {
+		return ImpactResult{}
+	}
+	return g.Impact(nil, syms)
+}
+
+const whitespaceChars = " \t\n\v\f\r"
+
+type diffRange struct {
+	file  string
+	start int
+	end   int
+}
+
+func hunkRange(line string) (int, int, bool) {
+	plus := strings.IndexByte(line, '+')
+	if plus < 0 {
+		return 0, 0, false
+	}
+	rest := line[plus+1:]
+	if space := strings.IndexByte(rest, ' '); space >= 0 {
+		rest = rest[:space]
+	}
+	count := 1
+	if comma := strings.IndexByte(rest, ','); comma >= 0 {
+		parsed, err := strconv.Atoi(rest[comma+1:])
+		if err != nil {
+			return 0, 0, false
+		}
+		count = parsed
+		rest = rest[:comma]
+	}
+	start, err := strconv.Atoi(rest)
+	if err != nil {
+		return 0, 0, false
+	}
+	if count <= 0 {
+		return start, start, true
+	}
+	return start, start + count - 1, true
+}
+
+func FormatDecl(decl Decl) string {
+	label := decl.Kind
+	if decl.Test {
+		label = "test"
+	}
+	if decl.EndLine > decl.Line {
+		return fmt.Sprintf("%s:%d-%d %s %s", decl.File, decl.Line, decl.EndLine, label, decl.ID)
+	}
+	return fmt.Sprintf("%s:%d %s %s", decl.File, decl.Line, label, decl.ID)
+}
+
+func FormatDecls(decls []Decl) string {
+	if len(decls) == 0 {
+		return "No declarations match."
+	}
+	lines := make([]string, 0, len(decls))
+	for _, decl := range decls {
+		lines = append(lines, FormatDecl(decl))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func FormatImpact(result ImpactResult) string {
+	if len(result.Decls) == 0 {
+		return "No declarations are affected."
+	}
+	lines := []string{fmt.Sprintf("affected decls=%d packages=%d tests=%d", len(result.Decls), len(result.Packages), len(result.Tests))}
+	if len(result.Packages) > 0 {
+		lines = append(lines, "packages: "+strings.Join(result.Packages, ", "))
+	}
+	for _, decl := range result.Tests {
+		lines = append(lines, "test "+FormatDecl(decl))
+	}
+	for _, decl := range result.Decls {
+		if decl.Test {
+			continue
+		}
+		lines = append(lines, "decl "+FormatDecl(decl))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func FormatSummary(g *Graph) string {
+	if g == nil {
+		return "graph: unavailable"
+	}
+	return fmt.Sprintf("graph: decls=%d edges=%d precise=%t", len(g.Decls), len(g.Edges), g.Precise)
+}

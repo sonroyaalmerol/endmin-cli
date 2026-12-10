@@ -1,0 +1,541 @@
+package codegraph
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+type Options struct {
+	Precise bool
+}
+
+type listPackage struct {
+	ImportPath   string
+	Dir          string
+	Name         string
+	GoFiles      []string
+	TestGoFiles  []string
+	XTestGoFiles []string
+}
+
+type unit struct {
+	rel        string
+	abs        string
+	pkg        string
+	importPath string
+	imports    map[string]string
+	file       *ast.File
+	decls      []Decl
+	sites      []callSite
+	size       int64
+	modTime    int64
+}
+
+type callSite struct {
+	from    string
+	pkg     string
+	imports map[string]string
+	call    *ast.CallExpr
+}
+
+type state struct {
+	root     string
+	precise  bool
+	fset     *token.FileSet
+	units    map[string]*unit
+	generic  map[string]genericFile
+	head     string
+	sig      string
+	graph    *Graph
+	cacheKey string
+}
+
+func Build(ctx context.Context, root string, opts Options) (*Graph, error) {
+	if ctx == nil {
+		return nil, errors.New("codegraph: a context is required")
+	}
+	if strings.TrimSpace(root) == "" {
+		return nil, ErrBadRoot
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, fmt.Errorf("codegraph: resolve %s: %w", root, err)
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, fmt.Errorf("codegraph: stat %s: %w", abs, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("codegraph: %s is not a directory", abs)
+	}
+	sig, head := worktreeSignature(ctx, abs)
+	key := cacheKey(abs, opts)
+	if graph := cachedGraph(key, sig); graph != nil {
+		return graph, nil
+	}
+	buildMu.Lock()
+	defer buildMu.Unlock()
+	if graph := cachedGraph(key, sig); graph != nil {
+		return graph, nil
+	}
+	st := &state{root: abs, precise: opts.Precise, fset: token.NewFileSet(), units: map[string]*unit{}, generic: map[string]genericFile{}}
+	if prev := cachedState(key, head); prev != nil {
+		st.fset = prev.fset
+		st.units = prev.units
+		st.generic = prev.generic
+	}
+	if err := st.load(ctx); err != nil {
+		return nil, err
+	}
+	graph, err := st.buildGraph()
+	if err != nil {
+		return nil, err
+	}
+	st.head = head
+	st.sig = sig
+	st.graph = graph
+	storeState(key, st)
+	return graph, nil
+}
+
+func (s *state) load(ctx context.Context) error {
+	pkgs, err := listPackages(ctx, s.root)
+	if err != nil {
+		pkgs, err = walkPackages(s.root)
+		if err != nil {
+			return err
+		}
+	}
+	seen := make(map[string]bool, len(s.units))
+	for _, pkg := range pkgs {
+		names := make([]string, 0, len(pkg.GoFiles)+len(pkg.TestGoFiles)+len(pkg.XTestGoFiles))
+		names = append(names, pkg.GoFiles...)
+		names = append(names, pkg.TestGoFiles...)
+		names = append(names, pkg.XTestGoFiles...)
+		for _, name := range names {
+			abs := filepath.Join(pkg.Dir, name)
+			rel, relErr := filepath.Rel(s.root, abs)
+			if relErr != nil {
+				continue
+			}
+			rel = filepath.ToSlash(rel)
+			if seen[rel] {
+				continue
+			}
+			seen[rel] = true
+			if current, ok := s.units[rel]; ok && current.abs == abs && upToDate(current, abs) {
+				continue
+			}
+			parsed, parseErr := parseUnit(s.fset, rel, abs, pkg.ImportPath)
+			if parseErr != nil {
+				return parseErr
+			}
+			s.units[rel] = parsed
+		}
+	}
+	for rel := range s.units {
+		if !seen[rel] {
+			delete(s.units, rel)
+		}
+	}
+	s.generic = indexGeneric(s.root)
+	return nil
+}
+
+func upToDate(u *unit, abs string) bool {
+	info, err := os.Stat(abs)
+	if err != nil {
+		return false
+	}
+	return info.Size() == u.size && info.ModTime().UnixNano() == u.modTime
+}
+
+func parseUnit(fset *token.FileSet, rel, abs, importPath string) (*unit, error) {
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, fmt.Errorf("codegraph: stat %s: %w", rel, err)
+	}
+	file, parseErr := parser.ParseFile(fset, abs, nil, parser.SkipObjectResolution)
+	if file == nil {
+		return nil, fmt.Errorf("codegraph: parse %s: %w", rel, parseErr)
+	}
+	u := &unit{
+		rel:        rel,
+		abs:        abs,
+		pkg:        importPath,
+		importPath: importPath,
+		imports:    importsFor(file),
+		file:       file,
+		size:       info.Size(),
+		modTime:    info.ModTime().UnixNano(),
+	}
+	if file.Name != nil && strings.HasSuffix(file.Name.Name, "_test") {
+		u.pkg = importPath + "_test"
+	}
+	u.decls = declsFor(fset, u)
+	u.sites = sitesFor(u)
+	return u, nil
+}
+
+func importsFor(file *ast.File) map[string]string {
+	out := make(map[string]string, len(file.Imports))
+	for _, spec := range file.Imports {
+		path, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || path == "" {
+			continue
+		}
+		name := ""
+		if spec.Name != nil {
+			name = spec.Name.Name
+		}
+		if name == "_" || name == "." {
+			continue
+		}
+		if name == "" {
+			name = importBase(path)
+		}
+		out[name] = path
+	}
+	return out
+}
+
+func importBase(path string) string {
+	if idx := strings.LastIndexByte(path, '/'); idx >= 0 {
+		path = path[idx+1:]
+	}
+	if idx := strings.IndexByte(path, '.'); idx > 0 {
+		if _, err := strconv.Atoi(path[idx+1:]); err == nil {
+			return path[:idx]
+		}
+	}
+	return path
+}
+
+func declsFor(fset *token.FileSet, u *unit) []Decl {
+	isTest := strings.HasSuffix(u.rel, "_test.go")
+	var out []Decl
+	for _, node := range u.file.Decls {
+		switch decl := node.(type) {
+		case *ast.FuncDecl:
+			if decl.Name == nil {
+				continue
+			}
+			recv := ""
+			if decl.Recv != nil && len(decl.Recv.List) > 0 {
+				recv = astRecvName(decl.Recv.List[0].Type)
+			}
+			kind := KindFunc
+			id := u.pkg + "." + decl.Name.Name
+			if recv != "" {
+				kind = KindMethod
+				id = u.pkg + "." + recv + "." + decl.Name.Name
+			}
+			out = append(out, Decl{
+				ID:      id,
+				Pkg:     u.pkg,
+				Name:    decl.Name.Name,
+				Recv:    recv,
+				Kind:    kind,
+				File:    u.rel,
+				Line:    lineOf(fset, decl.Pos()),
+				EndLine: lineOf(fset, decl.End()),
+				Test:    isTest && strings.HasPrefix(decl.Name.Name, "Test"),
+			})
+		case *ast.GenDecl:
+			if decl.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range decl.Specs {
+				typed, ok := spec.(*ast.TypeSpec)
+				if !ok || typed.Name == nil {
+					continue
+				}
+				out = append(out, Decl{
+					ID:      u.pkg + "." + typed.Name.Name,
+					Pkg:     u.pkg,
+					Name:    typed.Name.Name,
+					Kind:    KindType,
+					File:    u.rel,
+					Line:    lineOf(fset, typed.Pos()),
+					EndLine: lineOf(fset, typed.End()),
+				})
+			}
+		}
+	}
+	return out
+}
+
+func sitesFor(u *unit) []callSite {
+	var out []callSite
+	for _, node := range u.file.Decls {
+		decl, ok := node.(*ast.FuncDecl)
+		if !ok || decl.Body == nil || decl.Name == nil {
+			continue
+		}
+		from := u.pkg + "." + decl.Name.Name
+		if decl.Recv != nil && len(decl.Recv.List) > 0 {
+			if recv := astRecvName(decl.Recv.List[0].Type); recv != "" {
+				from = u.pkg + "." + recv + "." + decl.Name.Name
+			}
+		}
+		ast.Inspect(decl.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			out = append(out, callSite{from: from, pkg: u.pkg, imports: u.imports, call: call})
+			return true
+		})
+	}
+	return out
+}
+
+func lineOf(fset *token.FileSet, pos token.Pos) int {
+	if !pos.IsValid() {
+		return 0
+	}
+	return fset.Position(pos).Line
+}
+
+func astRecvName(expr ast.Expr) string {
+	switch node := expr.(type) {
+	case *ast.Ident:
+		return node.Name
+	case *ast.StarExpr:
+		return astRecvName(node.X)
+	case *ast.ParenExpr:
+		return astRecvName(node.X)
+	case *ast.IndexExpr:
+		return astRecvName(node.X)
+	case *ast.IndexListExpr:
+		return astRecvName(node.X)
+	}
+	return ""
+}
+
+func listPackages(ctx context.Context, root string) ([]listPackage, error) {
+	cmd := exec.CommandContext(ctx, "go", "list", "-json", "./...")
+	cmd.Dir = root
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("codegraph: go list: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	dec := json.NewDecoder(&stdout)
+	var out []listPackage
+	for {
+		var pkg listPackage
+		if err := dec.Decode(&pkg); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return nil, fmt.Errorf("codegraph: decode go list output: %w", err)
+		}
+		if pkg.Dir == "" {
+			continue
+		}
+		out = append(out, pkg)
+	}
+	return out, nil
+}
+
+func walkPackages(root string) ([]listPackage, error) {
+	dirs := map[string][]string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if entry.IsDir() {
+			if path != root && skipWalkDir(entry.Name()) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(entry.Name(), ".go") {
+			return nil
+		}
+		dir := filepath.Dir(path)
+		dirs[dir] = append(dirs[dir], entry.Name())
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("codegraph: walk %s: %w", root, err)
+	}
+	module := modulePath(root)
+	dirNames := make([]string, 0, len(dirs))
+	for dir := range dirs {
+		dirNames = append(dirNames, dir)
+	}
+	sort.Strings(dirNames)
+	out := make([]listPackage, 0, len(dirNames))
+	for _, dir := range dirNames {
+		rel, relErr := filepath.Rel(root, dir)
+		if relErr != nil {
+			continue
+		}
+		rel = filepath.ToSlash(rel)
+		pkg := listPackage{Dir: dir, Name: filepath.Base(dir)}
+		switch {
+		case module != "" && rel == ".":
+			pkg.ImportPath = module
+		case module != "":
+			pkg.ImportPath = module + "/" + rel
+		case rel == ".":
+			pkg.ImportPath = filepath.Base(root)
+		default:
+			pkg.ImportPath = rel
+		}
+		for _, name := range dirs[dir] {
+			if strings.HasSuffix(name, "_test.go") {
+				pkg.TestGoFiles = append(pkg.TestGoFiles, name)
+				continue
+			}
+			pkg.GoFiles = append(pkg.GoFiles, name)
+		}
+		out = append(out, pkg)
+	}
+	return out, nil
+}
+
+func modulePath(root string) string {
+	data, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return ""
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "module ") {
+			continue
+		}
+		return strings.TrimSpace(strings.TrimPrefix(line, "module "))
+	}
+	return ""
+}
+
+func skipWalkDir(name string) bool {
+	switch name {
+	case ".git", ".endmin", "node_modules", "vendor", "dist", "build", "target":
+		return true
+	}
+	return false
+}
+
+func (s *state) buildGraph() (*Graph, error) {
+	g := &Graph{Root: s.root, Imports: make(map[string]map[string]string, len(s.units))}
+	rels := make([]string, 0, len(s.units))
+	for rel := range s.units {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
+	for _, rel := range rels {
+		u := s.units[rel]
+		g.Decls = append(g.Decls, u.decls...)
+		g.Imports[rel] = u.imports
+	}
+	genericNames := make([]string, 0, len(s.generic))
+	for rel := range s.generic {
+		genericNames = append(genericNames, rel)
+	}
+	sort.Strings(genericNames)
+	for _, rel := range genericNames {
+		g.Decls = append(g.Decls, s.generic[rel].decls...)
+	}
+	g.sort()
+	g.indexDecls()
+	exact := map[*ast.CallExpr][]string{}
+	if s.precise {
+		refined, ok := refine(s.fset, s.units)
+		if ok {
+			exact = refined
+			g.Precise = true
+		}
+	}
+	for _, rel := range rels {
+		u := s.units[rel]
+		for _, site := range u.sites {
+			targets := resolveSyntactic(g, site)
+			if ids, ok := exact[site.call]; ok {
+				var upgraded []Edge
+				for _, id := range ids {
+					if _, exists := g.byID[id]; exists {
+						upgraded = append(upgraded, Edge{To: id, Label: LabelExact})
+					}
+				}
+				if len(upgraded) > 0 {
+					targets = upgraded
+				}
+			}
+			for _, target := range targets {
+				g.addEdge(Edge{From: site.from, To: target.To, Label: target.Label})
+			}
+		}
+	}
+	g.sort()
+	g.indexEdges()
+	return g, nil
+}
+
+const maxHeuristicTargets = 8
+
+func resolveSyntactic(g *Graph, site callSite) []Edge {
+	sel, ident := calleeParts(site.call.Fun)
+	switch {
+	case ident != nil:
+		id := site.pkg + "." + ident.Name
+		if _, ok := g.byID[id]; ok {
+			return []Edge{{To: id, Label: LabelExact}}
+		}
+	case sel != nil:
+		if x, ok := sel.X.(*ast.Ident); ok && sel.Sel != nil {
+			if path, ok := site.imports[x.Name]; ok {
+				id := path + "." + sel.Sel.Name
+				if _, ok := g.byID[id]; ok {
+					return []Edge{{To: id, Label: LabelExact}}
+				}
+			}
+		}
+		if sel.Sel == nil {
+			return nil
+		}
+		var out []Edge
+		for _, idx := range g.byName[strings.ToLower(sel.Sel.Name)] {
+			decl := g.Decls[idx]
+			if decl.Kind != KindMethod {
+				continue
+			}
+			out = append(out, Edge{To: decl.ID, Label: LabelHeuristic})
+			if len(out) >= maxHeuristicTargets {
+				break
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func calleeParts(expr ast.Expr) (*ast.SelectorExpr, *ast.Ident) {
+	switch node := expr.(type) {
+	case *ast.Ident:
+		return nil, node
+	case *ast.SelectorExpr:
+		return node, nil
+	case *ast.ParenExpr:
+		return calleeParts(node.X)
+	}
+	return nil, nil
+}

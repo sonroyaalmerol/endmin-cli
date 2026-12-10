@@ -190,6 +190,16 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return e.workflowGrep(ctx, params)
 	case ToolWorkflowKnowledgeSearch:
 		return e.workflowKnowledgeSearch(ctx, params)
+	case ToolCodeSymbols:
+		return e.codeSymbols(ctx, params)
+	case ToolCodeDefinition:
+		return e.codeDefinition(ctx, params)
+	case ToolCodeCallers:
+		return e.codeCallers(ctx, params)
+	case ToolCodeCallees:
+		return e.codeCallees(ctx, params)
+	case ToolCodeImpact:
+		return e.codeImpact(ctx, params)
 	case worker.ToolAgyWorkerName:
 		var p worker.AgyParams
 		if err := json.Unmarshal(params, &p); err != nil {

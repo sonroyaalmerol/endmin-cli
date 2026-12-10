@@ -52,6 +52,10 @@ const (
 	schemaWorkflowLs        = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1}}}`
 	schemaWorkflowGrep      = `{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string","minLength":1},"path":{"type":"string"}}}`
 	schemaWorkflowKnowledge = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":500},"k":{"type":"integer","minimum":1,"maximum":10},"scope":{"type":"string","enum":["run","project"]}}}`
+	schemaCodeSymbols       = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":200},"limit":{"type":"integer","minimum":1,"maximum":100}}}`
+	schemaCodeSymbol        = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300}}}`
+	schemaCodeGraph         = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5}}}`
+	schemaCodeImpact        = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"symbols":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"diff":{"type":"boolean"}}}`
 )
 
 func jsonString(text string) string {
@@ -154,6 +158,41 @@ func toolSpecs(models modelconfig.Config) []ToolSpec {
 			Description:   ToolWorkflowKnowledgeSearchDesc,
 			DefaultActive: inactive(),
 			Parameters:    json.RawMessage(schemaWorkflowKnowledge),
+		},
+		{
+			Name:          ToolCodeSymbols,
+			Label:         ToolCodeSymbolsLabel,
+			Description:   ToolCodeSymbolsDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaCodeSymbols),
+		},
+		{
+			Name:          ToolCodeDefinition,
+			Label:         ToolCodeDefinitionLabel,
+			Description:   ToolCodeDefinitionDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaCodeSymbol),
+		},
+		{
+			Name:          ToolCodeCallers,
+			Label:         ToolCodeCallersLabel,
+			Description:   ToolCodeCallersDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaCodeGraph),
+		},
+		{
+			Name:          ToolCodeCallees,
+			Label:         ToolCodeCalleesLabel,
+			Description:   ToolCodeCalleesDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaCodeGraph),
+		},
+		{
+			Name:          ToolCodeImpact,
+			Label:         ToolCodeImpactLabel,
+			Description:   ToolCodeImpactDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaCodeImpact),
 		},
 	}
 }

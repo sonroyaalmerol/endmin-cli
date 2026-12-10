@@ -289,7 +289,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams
 }
 
 func scoutTools(runner Runner, cwd string, evidence map[string]bool) []llm.Tool {
-	return []llm.Tool{
+	tools := []llm.Tool{
 		{
 			ToolSpec: llm.ToolSpec{
 				Name:        scoutFilesTool,
@@ -365,6 +365,7 @@ func scoutTools(runner Runner, cwd string, evidence map[string]bool) []llm.Tool 
 			},
 		},
 	}
+	return append(tools, codeTools(cwd)...)
 }
 
 func collectEvidence(text string, evidence map[string]bool) {
