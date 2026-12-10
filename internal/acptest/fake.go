@@ -13,15 +13,16 @@ import (
 )
 
 type Script struct {
-	StopReason    acp.StopReason
-	MessageChunks []string
-	ThoughtChunks []string
-	Permission    *acp.PermissionRequest
-	ToolCalls     []acp.ToolCall
-	PlanEntries   []acp.PlanEntry
-	IgnoreCancel  bool
-	Delay         time.Duration
-	PromptHook    func(ctx context.Context, p acp.PromptParams)
+	StopReason     acp.StopReason
+	MessageChunks  []string
+	ThoughtChunks  []string
+	Permission     *acp.PermissionRequest
+	ToolCalls      []acp.ToolCall
+	PlanEntries    []acp.PlanEntry
+	IgnoreCancel   bool
+	Delay          time.Duration
+	PromptHook     func(ctx context.Context, p acp.PromptParams)
+	NewSessionHook func(ctx context.Context, p acp.NewSessionParams)
 }
 
 type Fake struct {
@@ -215,7 +216,11 @@ func (f *Fake) handleRequest(ctx context.Context, method string, params json.Raw
 		f.sessionSeq++
 		id := fmt.Sprintf("session-%d", f.sessionSeq)
 		f.newSessions = append(f.newSessions, p)
+		hook := f.script.NewSessionHook
 		f.mu.Unlock()
+		if hook != nil {
+			hook(ctx, p)
+		}
 		return acp.NewSessionResult{
 			SessionID: id,
 			Models: &acp.SessionModels{

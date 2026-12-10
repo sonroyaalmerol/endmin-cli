@@ -1,0 +1,164 @@
+package workflow
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/acptest"
+	"github.com/sonroyaalmerol/snry-agy/internal/agyagent"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
+)
+
+func TestBridgeToolSurface(t *testing.T) {
+	f := newFixture(t, nil)
+	want := BridgeToolNames()
+	for _, name := range WorkspaceToolNames {
+		if !slices.Contains(want, name) {
+			t.Fatalf("bridge tools %v lack the workspace tool %q", want, name)
+		}
+	}
+	for _, name := range mwp.ExposedToolNames() {
+		if !slices.Contains(want, name) {
+			t.Fatalf("bridge tools %v lack the engine tool %q", want, name)
+		}
+	}
+	if got := AgentSpec().Tools; !slices.Equal(got, want) {
+		t.Fatalf("agent spec tools = %v, want %v", got, want)
+	}
+	handler := &bridgeHandler{host: f.host}
+	names := func() []string {
+		out := make([]string, 0, len(want))
+		for _, tool := range handler.Tools() {
+			out = append(out, tool.Name)
+		}
+		return out
+	}
+	if got := names(); !slices.Equal(got, want) {
+		t.Fatalf("tools/list = %v, want %v", got, want)
+	}
+	f.host.setEntries(stageEntries(mwp.StageResearch))
+	f.host.SetActive([]string{llm.ReadToolName})
+	if got := names(); !slices.Equal(got, want) {
+		t.Fatalf("tools/list in a strict stage = %v, want %v", got, want)
+	}
+	rendered, err := agyagent.Render(AgentSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range want {
+		if !strings.Contains(string(rendered), "      "+name+": {eager: true}\n") {
+			t.Fatalf("agent.md does not list %q as eager:\n%s", name, rendered)
+		}
+	}
+	if !strings.Contains(string(rendered), "tools: []\n") {
+		t.Fatalf("agent.md keeps native tools:\n%s", rendered)
+	}
+}
+
+func TestBridgeToolNameRecognition(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+		ok   bool
+	}{
+		{"workspace prefix", "mcp_mwp_read", llm.ReadToolName, true},
+		{"workspace bash", "mcp_mwp_bash", llm.BashToolName, true},
+		{"native read", llm.ReadToolName, "", false},
+		{"native bash", llm.BashToolName, "", false},
+		{"engine tool", "mwp_read", "mwp_read", true},
+		{"engine prefix", "mcp_mwp_mwp_read", "mwp_read", true},
+		{"engine double prefix", "mcp__mwp__mwp_handoff", "mwp_handoff", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := bridgeToolName(tc.in)
+			if got != tc.want || ok != tc.ok {
+				t.Fatalf("bridgeToolName(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}
+
+func TestWorkspaceBridgeTools(t *testing.T) {
+	extra := t.TempDir()
+	if err := os.WriteFile(filepath.Join(extra, "add.txt"), []byte("add-dir\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, func(opts *Options) { opts.AddDirs = []string{extra} })
+	host := f.host
+	cwd := host.Cwd()
+	if err := os.WriteFile(filepath.Join(cwd, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	call := func(tool string, args map[string]any) (string, bool) {
+		t.Helper()
+		result, err := callBridgeTool(t, host, tool, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Text, result.IsError
+	}
+	if text, isErr := call(llm.ReadToolName, map[string]any{"path": "main.go"}); isErr || text != "package main\n" {
+		t.Fatalf("read main.go = %q (error %v)", text, isErr)
+	}
+	if text, isErr := call(llm.ReadToolName, map[string]any{"path": filepath.Join(extra, "add.txt")}); isErr || text != "add-dir\n" {
+		t.Fatalf("read in an add dir = %q (error %v)", text, isErr)
+	}
+	if text, isErr := call(llm.ListToolName, map[string]any{"path": "."}); isErr || !strings.Contains(text, "main.go") {
+		t.Fatalf("ls = %q (error %v)", text, isErr)
+	}
+	if text, isErr := call(llm.ReadToolName, map[string]any{"path": "../outside.txt"}); !isErr || !strings.Contains(text, llm.ErrPathEscape.Error()) {
+		t.Fatalf("read escaping the workspace = %q (error %v)", text, isErr)
+	}
+	storePath := filepath.Join(host.opts.AgentDir, "mwp-store.db")
+	if text, isErr := call(llm.ReadToolName, map[string]any{"path": storePath}); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) || !strings.Contains(text, "mwp_read") {
+		t.Fatalf("read inside the agent dir = %q (error %v)", text, isErr)
+	}
+	if text, isErr := call(llm.WriteToolName, map[string]any{"path": "written.txt", "content": "hi"}); isErr {
+		t.Fatalf("write outside a live stage = %q (error %v)", text, isErr)
+	}
+	data, err := os.ReadFile(filepath.Join(cwd, "written.txt"))
+	if err != nil || string(data) != "hi" {
+		t.Fatalf("written file = %q, %v", data, err)
+	}
+}
+
+func TestWorkspaceBridgeStageGating(t *testing.T) {
+	f := newFixture(t, nil)
+	host := f.host
+	host.setEntries(stageEntries(mwp.StageResearch))
+	call := func(tool string, args map[string]any) (string, bool) {
+		t.Helper()
+		result, err := callBridgeTool(t, host, tool, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Text, result.IsError
+	}
+	if text, isErr := call(llm.WriteToolName, map[string]any{"path": "main.go", "content": "x"}); !isErr || !strings.Contains(text, ErrPolicyReject.Error()) {
+		t.Fatalf("write in research = %q (error %v)", text, isErr)
+	}
+	if text, isErr := call(llm.EditToolName, map[string]any{"path": "main.go", "old": "a", "new": "b"}); !isErr || !strings.Contains(text, ErrPolicyReject.Error()) {
+		t.Fatalf("edit in research = %q (error %v)", text, isErr)
+	}
+	if text, isErr := call(llm.BashToolName, map[string]any{"command": "true"}); !isErr || !strings.Contains(text, ErrPolicyReject.Error()) {
+		t.Fatalf("bash in research = %q (error %v)", text, isErr)
+	}
+	host.setEntries(stageEntries(mwp.StageExecute))
+	if text, isErr := call(llm.BashToolName, map[string]any{"command": "printf bridge"}); isErr || !strings.Contains(text, "bridge") {
+		t.Fatalf("bash in execute = %q (error %v)", text, isErr)
+	}
+	if text, isErr := call(llm.WriteToolName, map[string]any{"path": "main.go", "content": "x"}); isErr {
+		t.Fatalf("write in execute = %q (error %v)", text, isErr)
+	}
+}
+
+func callBridgeTool(t *testing.T, host *Host, tool string, args map[string]any) (acptest.BridgeResult, error) {
+	t.Helper()
+	return acptest.CallBridge(t.Context(), host.bridge.path, host.bridge.token, tool, args)
+}

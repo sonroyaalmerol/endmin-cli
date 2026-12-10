@@ -17,6 +17,7 @@ import (
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/snry-agy/internal/agyagent"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/assets"
 	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
@@ -47,6 +48,7 @@ var (
 	ErrInactiveTool  = errors.New("workflow: tool is not active in the current stage")
 	ErrPolicyReject  = errors.New("workflow: the stage policy rejected the call")
 	ErrSessionAbsent = errors.New("workflow: no agent session is open")
+	ErrAgentDirPath  = errors.New("workflow: the path is inside the harness agent directory")
 	ErrNilContext    = errors.New("workflow: nil context")
 )
 
@@ -85,6 +87,7 @@ type Options struct {
 	HasUI           bool
 	UITimeout       time.Duration
 	BypassToolGuard bool
+	AgentProfile    *agyagent.Profile
 	Logger          *slog.Logger
 	Events          EventSink
 	Policies        []agent.PermissionPolicy
@@ -128,6 +131,8 @@ type Host struct {
 
 	addDirs      []string
 	systemPrompt string
+	workspaces   []workspaceSet
+	agentRoot    string
 
 	driverCtx    context.Context
 	driverCancel context.CancelFunc
@@ -199,6 +204,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		log:          opts.Logger,
 		addDirs:      pathguard.NormalizeDirs(append(append([]string{}, opts.AddDirs...), opts.AgentDir)),
 		systemPrompt: opts.SystemPrompt,
+		agentRoot:    pathguard.ResolveLenient(agentDir),
 		driverDone:   make(chan struct{}),
 		queue:        &runQueue{wake: make(chan struct{}, 1), idle: closedChannel()},
 		sess:         &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort},
@@ -207,6 +213,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		perms:        &permSeen{callIDs: map[string]struct{}{}},
 		now:          time.Now,
 	}
+	host.workspaces = newWorkspaceSets(host.log, opts.Cwd, opts.AgentDir, opts.AddDirs)
 	if host.systemPrompt == "" {
 		data, err := fs.ReadFile(assets.Files(), SystemPromptAsset)
 		if err != nil {
@@ -230,6 +237,9 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 			host.emit(EventType(kind), host.SessionID(), data)
 		},
 	})
+	if err := host.checkToolCollision(); err != nil {
+		return nil, errors.Join(err, host.bridge.close(ctx), host.engine.Close())
+	}
 	rt.SetPolicy(agent.NewChain(append([]agent.PermissionPolicy{&StagePolicy{host: host}}, opts.Policies...)...))
 	rt.SetVirtualFS(host)
 	if _, err := host.NewSession(ctx, mwp.NewSessionSpec{}); err != nil {

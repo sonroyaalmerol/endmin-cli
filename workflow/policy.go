@@ -123,17 +123,17 @@ func bridgeToolName(value string) (string, bool) {
 	if name == "" {
 		return "", false
 	}
-	exposed := mwp.ExposedToolNames()
-	if slices.Contains(exposed, name) {
+	if slices.Contains(mwp.ExposedToolNames(), name) {
 		return name, true
 	}
 	lower := strings.ToLower(name)
+	bridge := BridgeToolNames()
 	for _, prefix := range bridgePrefixes {
 		if !strings.HasPrefix(lower, prefix) {
 			continue
 		}
 		trimmed := name[len(prefix):]
-		if slices.Contains(exposed, trimmed) {
+		if slices.Contains(bridge, trimmed) {
 			return trimmed, true
 		}
 	}

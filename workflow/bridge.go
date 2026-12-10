@@ -143,17 +143,32 @@ type bridgeHandler struct {
 func (b *bridgeHandler) Tools() []mwp.MCPTool {
 	desc := b.host.describe()
 	exposed := mwp.ExposedToolNames()
-	tools := make([]mwp.MCPTool, 0, len(desc.Tools))
+	specs := make(map[string]mwp.MCPTool, len(desc.Tools)+len(WorkspaceToolNames))
 	for _, spec := range desc.Tools {
-		if !slices.Contains(exposed, spec.Name) || !b.host.toolActive(spec.Name) {
+		if !slices.Contains(exposed, spec.Name) {
 			continue
 		}
-		tools = append(tools, mwp.MCPTool{Name: spec.Name, Description: spec.Description, InputSchema: spec.Parameters})
+		specs[spec.Name] = mwp.MCPTool{Name: spec.Name, Description: spec.Description, InputSchema: spec.Parameters}
+	}
+	if set, ok := b.host.cwdWorkspace(); ok {
+		for _, tool := range set.tools {
+			specs[tool.Name] = mwp.MCPTool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Parameters}
+		}
+	}
+	names := BridgeToolNames()
+	tools := make([]mwp.MCPTool, 0, len(names))
+	for _, name := range names {
+		if spec, ok := specs[name]; ok {
+			tools = append(tools, spec)
+		}
 	}
 	return tools
 }
 
 func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (mwp.MCPResult, error) {
+	if slices.Contains(WorkspaceToolNames, name) {
+		return b.callWorkspace(ctx, name, args)
+	}
 	if !slices.Contains(mwp.ExposedToolNames(), name) {
 		return mwp.MCPResult{}, fmt.Errorf("%w: %s", ErrUnknownTool, name)
 	}
