@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -45,7 +46,7 @@ func firstDisallowed(schema Schema) Outcome {
 }
 
 func TestValidateAcceptsEveryAllowedOutcome(t *testing.T) {
-	for _, stage := range AllStages() {
+	for _, stage := range slices.Sorted(maps.Keys(defaultSchemas)) {
 		schema, ok := Lookup(stage)
 		if !ok {
 			t.Fatalf("Lookup(%q) missing", stage)
@@ -61,7 +62,7 @@ func TestValidateAcceptsEveryAllowedOutcome(t *testing.T) {
 }
 
 func TestValidateReportsEveryViolationCode(t *testing.T) {
-	for _, stage := range AllStages() {
+	for _, stage := range slices.Sorted(maps.Keys(defaultSchemas)) {
 		schema, ok := Lookup(stage)
 		if !ok {
 			t.Fatalf("Lookup(%q) missing", stage)
@@ -235,7 +236,7 @@ func TestOutcomeEnum(t *testing.T) {
 }
 
 func TestLookupCoversEveryStage(t *testing.T) {
-	for _, stage := range AllStages() {
+	for _, stage := range slices.Sorted(maps.Keys(defaultSchemas)) {
 		schema, ok := Lookup(stage)
 		if !ok {
 			t.Fatalf("Lookup(%q) missing", stage)

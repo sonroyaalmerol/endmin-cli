@@ -77,18 +77,3 @@ func MainGraph() Graph {
 		Recovery: StageResearch,
 	}
 }
-
-func ExecuteGraph() Graph {
-	return Graph{
-		Edges: []Edge{
-			{From: StageDiscover, On: OutcomeAdvance, To: StageImplement},
-			{From: StageDiscover, On: OutcomeBlocked, To: stageEnd},
-			{From: StageImplement, On: OutcomeDone, To: StageReview},
-			{From: StageImplement, On: OutcomeBlocked, To: stageEnd},
-			{From: StageReview, On: OutcomeApprove, To: stageEnd},
-			{From: StageReview, On: OutcomeChanges, To: StageImplement},
-			{From: StageReview, On: OutcomeBlocked, To: stageEnd},
-		},
-		Recovery: stageEnd,
-	}
-}

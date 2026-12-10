@@ -142,14 +142,6 @@ func parseCommand(text string) (string, string, bool) {
 	return name, args, true
 }
 
-func (h *Host) pending() int {
-	return h.queue.pending()
-}
-
-func (h *Host) lastSent() []string {
-	return h.queue.sentTexts()
-}
-
 func (h *Host) cancelTurn() {
 	if err := h.cancelActive(); err != nil {
 		h.emitError(h.SessionID(), err.Error())

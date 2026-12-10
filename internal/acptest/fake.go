@@ -86,12 +86,6 @@ func (f *Fake) SetRejectConfigs(ids ...string) {
 	f.mu.Unlock()
 }
 
-func (f *Fake) Calls() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.calls...)
-}
-
 func (f *Fake) Prompts() []acp.PromptParams {
 	f.mu.Lock()
 	defer f.mu.Unlock()

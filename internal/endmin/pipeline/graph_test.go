@@ -62,39 +62,6 @@ func expectedMainRoute(graph Graph, accept map[acceptKey]StageID, from StageID, 
 	return "", ErrUnknownVerdict
 }
 
-func TestExecuteGraphRoutesEveryVerdictAndOutcome(t *testing.T) {
-	graph := ExecuteGraph()
-	accept := map[acceptKey]StageID{
-		{StageDiscover, OutcomeAdvance}:  StageImplement,
-		{StageDiscover, OutcomeBlocked}:  stageEnd,
-		{StageImplement, OutcomeDone}:    StageReview,
-		{StageImplement, OutcomeBlocked}: stageEnd,
-		{StageReview, OutcomeApprove}:    stageEnd,
-		{StageReview, OutcomeChanges}:    StageImplement,
-		{StageReview, OutcomeBlocked}:    stageEnd,
-	}
-	if len(accept) != len(graph.Edges) {
-		t.Fatalf("accept table has %d routes but the graph has %d edges", len(accept), len(graph.Edges))
-	}
-	for _, edge := range graph.Edges {
-		if target, ok := accept[acceptKey{edge.From, edge.On}]; !ok || target != edge.To {
-			t.Fatalf("graph edge %+v is not in the expectation table", edge)
-		}
-	}
-	if graph.Recovery != stageEnd {
-		t.Fatalf("execute recovery = %q, want the empty stage", graph.Recovery)
-	}
-	for _, stage := range []StageID{StageDiscover, StageImplement, StageReview} {
-		for _, verdict := range []Verdict{VerdictAccept, VerdictRevise, VerdictRecover, VerdictHalt} {
-			for _, outcome := range []Outcome{OutcomeAdvance, OutcomeDone, OutcomeBlocked, OutcomeApprove, OutcomeChanges} {
-				want, wantErr := expectedMainRoute(graph, accept, stage, verdict, outcome)
-				got, err := graph.Next(stage, verdict, outcome)
-				assertRoute(t, stage, verdict, outcome, got, err, want, wantErr)
-			}
-		}
-	}
-}
-
 func assertRoute(t *testing.T, from StageID, verdict Verdict, outcome Outcome, got StageID, err error, want StageID, wantErr error) {
 	t.Helper()
 	if wantErr != nil {
@@ -124,9 +91,6 @@ func TestGraphRejectsUnknownVerdictAndOutcome(t *testing.T) {
 	}
 	if _, err := graph.Next(StagePlan, VerdictAccept, OutcomeApprove); !errors.Is(err, ErrUnknownOutcome) {
 		t.Fatalf("plan/approve error = %v, want %v", err, ErrUnknownOutcome)
-	}
-	if _, err := ExecuteGraph().Next(StageReview, VerdictAccept, OutcomeAdvance); !errors.Is(err, ErrUnknownOutcome) {
-		t.Fatalf("review/advance error = %v, want %v", err, ErrUnknownOutcome)
 	}
 	if _, err := graph.Next(StageID("nope"), VerdictAccept, OutcomeAdvance); !errors.Is(err, ErrUnknownOutcome) {
 		t.Fatalf("unknown stage error = %v, want %v", err, ErrUnknownOutcome)
@@ -162,13 +126,10 @@ func TestParseVerdict(t *testing.T) {
 
 func TestGraphsAllowExactlyTheSchemaOutcomes(t *testing.T) {
 	graphs := map[StageID]Graph{
-		StageResearch:  MainGraph(),
-		StageDesign:    MainGraph(),
-		StagePlan:      MainGraph(),
-		StageExecute:   MainGraph(),
-		StageDiscover:  ExecuteGraph(),
-		StageImplement: ExecuteGraph(),
-		StageReview:    ExecuteGraph(),
+		StageResearch: MainGraph(),
+		StageDesign:   MainGraph(),
+		StagePlan:     MainGraph(),
+		StageExecute:  MainGraph(),
 	}
 	for stage, graph := range graphs {
 		schema, ok := Lookup(stage)

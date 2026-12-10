@@ -318,7 +318,3 @@ func (h *Host) pathAllowed(path string) bool {
 	}
 	return false
 }
-
-func (h *Host) policy() agent.PermissionPolicy {
-	return &StagePolicy{host: h}
-}

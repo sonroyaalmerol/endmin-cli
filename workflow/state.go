@@ -181,22 +181,10 @@ func (q *runQueue) lastStopValue() string {
 	return q.lastStop
 }
 
-func (q *runQueue) wasAborted() bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return q.aborted
-}
-
 func (q *runQueue) recordSent(text string) {
 	q.mu.Lock()
 	q.sent = append(q.sent, text)
 	q.mu.Unlock()
-}
-
-func (q *runQueue) sentTexts() []string {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return slices.Clone(q.sent)
 }
 
 func (q *runQueue) guardBlocked(notice string) bool {
@@ -228,12 +216,6 @@ func (q *runQueue) takeNotice() string {
 		q.governance = append(q.governance, notice)
 	}
 	return notice
-}
-
-func (q *runQueue) notices() []string {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return slices.Clone(q.governance)
 }
 
 type sessionState struct {

@@ -122,7 +122,3 @@ func (h *Host) enqueueNotice(ctx context.Context) {
 func (h *Host) hasPendingPrompt() bool {
 	return h.queue.hasPendingPrompt()
 }
-
-func (h *Host) governanceNotices() []string {
-	return h.queue.notices()
-}

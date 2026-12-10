@@ -66,16 +66,3 @@ func Lookup(stage StageID) (Schema, bool) {
 	schema, ok := defaultSchemas[stage]
 	return schema, ok
 }
-
-func AllStages() []StageID {
-	return []StageID{
-		StageResearch,
-		StageDesign,
-		StagePlan,
-		StageExecute,
-		StageDiscover,
-		StageImplement,
-		StageReview,
-		StageBrief,
-	}
-}
