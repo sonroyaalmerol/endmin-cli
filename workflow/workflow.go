@@ -17,9 +17,9 @@ import (
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/assets"
 	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
-	snrymwp "github.com/sonroyaalmerol/snry-ai-logic"
-	"github.com/sonroyaalmerol/snry-ai-logic/mwp"
 )
 
 const (
@@ -214,7 +214,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		now:          time.Now,
 	}
 	if host.systemPrompt == "" {
-		data, err := fs.ReadFile(snrymwp.Files(), SystemPromptAsset)
+		data, err := fs.ReadFile(assets.Files(), SystemPromptAsset)
 		if err != nil {
 			host.log.Warn("workflow: system prompt", "error", err)
 		} else {
@@ -257,7 +257,7 @@ func closedChannel() chan struct{} {
 }
 
 func installContracts(agentDir string) error {
-	files := snrymwp.Files()
+	files := assets.Files()
 	return fs.WalkDir(files, ContractsAsset, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err

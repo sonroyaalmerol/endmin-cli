@@ -1,7 +1,7 @@
 # Ground truth: Pi RPC mode (reference for the snry-agy stdio API)
 
 Source: `/home/rex/.pi/agent/install/releases/1.9.0/node_modules/@earendil-works/pi-coding-agent/docs/{rpc,rpc-commands,json}.md`
-plus the Pi adapter in `~/snry-ai-logic/adapters/pi/index.ts` for how a client drives it.
+plus the Pi TypeScript adapter for how a client drives it.
 
 ## 1. Framing
 

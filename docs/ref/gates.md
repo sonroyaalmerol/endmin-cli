@@ -1,8 +1,9 @@
 # Gate assertions (Step 0d)
 
-Run: `run-A1eIsI`, recovery pass 1, 2026-12-09. Evidence lives in
-`docs/ref/snry-ai-logic.md`, `docs/ref/agy-acp.md`, `docs/ref/pi-rpc.md` and the probe
-artifacts under `/tmp/acpprobe`, `/tmp/acp-*.log` (outside the repository).
+Run: `run-A1eIsI`, recovery pass 1, 2026-12-09. Evidence lived in the survey of the
+external MWP module (since ported into `internal/mwp`, so the survey is gone),
+`docs/ref/agy-acp.md`, `docs/ref/pi-rpc.md` and the probe artifacts under `/tmp/acpprobe`,
+`/tmp/acp-*.log` (outside the repository).
 
 | Gate | Verdict |
 |---|---|
@@ -119,7 +120,7 @@ internal/skills      internal/worker        internal/workflow
 ```
 
 That is more than the plan's 6-package limit for pure moves, so the fallback applies:
-**one public facade `mwp/`** in snry-ai-logic exporting type aliases and function vars for
+**one public facade `mwp/`** in the MWP module (now `internal/mwp/mwp.go`) exporting type aliases and function vars for
 the six packages an embedder names — `ports`, `engine`, `workflow`, `worker`,
 `availability`, `modelconfig` — while `router`, `inventory`, `skills`, `atomicfile` and
 `filelock` stay internal and are reached through those aliases.

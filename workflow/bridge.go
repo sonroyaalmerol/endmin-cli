@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sonroyaalmerol/snry-ai-logic/mwp"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/internal/errs"

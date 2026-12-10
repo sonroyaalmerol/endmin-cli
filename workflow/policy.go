@@ -9,8 +9,8 @@ import (
 
 	"github.com/sonroyaalmerol/snry-agy/acp"
 	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
 	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
-	"github.com/sonroyaalmerol/snry-ai-logic/mwp"
 )
 
 type StagePolicy struct {

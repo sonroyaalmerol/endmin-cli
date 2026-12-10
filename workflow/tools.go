@@ -3,7 +3,7 @@ package workflow
 import (
 	"slices"
 
-	"github.com/sonroyaalmerol/snry-ai-logic/mwp"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
 )
 
 var nativeTools = []string{"read", "edit", "write", "bash", "ls", "grep", "find"}

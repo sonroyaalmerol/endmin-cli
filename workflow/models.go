@@ -3,7 +3,7 @@ package workflow
 import (
 	"context"
 
-	"github.com/sonroyaalmerol/snry-ai-logic/mwp"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
 )
 
 func (h *Host) Current() *mwp.Current {

@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-agy/internal/idgen"
-	"github.com/sonroyaalmerol/snry-ai-logic/mwp"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
 )
 
 func (h *Host) AgentDir() string {

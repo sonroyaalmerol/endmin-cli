@@ -8,22 +8,22 @@ The harness owns one long-lived `agy acp` process per session and speaks ACP (JS
 
 - `acp` — ACP transport, types, client handlers and process hosting. Standard library only.
 - `agent` — per-session runtime: prompt lifecycle, event bus, permission policy chain, file access confinement.
-- `workflow` — binding for the MWP engine from `snry-ai-logic`: stage settings, stage policy, run lifecycle.
+- `workflow` — binding for the in-tree MWP engine: stage settings, stage policy, run lifecycle.
+- `internal/mwp` — the MWP engine itself: `engine` (tools, commands, transitions), `router` (model routing), `worker` (discovery, implementation, review), `workflow` (run store and contracts), `modelconfig`, `availability`, `inventory`, `skills`, `agyhost`, `ports` and the `mwp` facade.
+- `internal/{atomicfile,filelock,mcp}` — small shared primitives used by the engine.
 - `core` — public embeddable API (runs, events, steering, follow-ups, permissions, extensions).
 - `rpc` — JSON-RPC stdio server modelled on Pi's RPC mode.
 - `cmd/snry-agy` — thin binary that serves the RPC API.
 
 ## Dependency direction
 
-`snry-agy` depends on `github.com/sonroyaalmerol/snry-ai-logic` (the MWP Go core) through its public `mwp` facade package. Only `workflow` imports that module directly; `acp`, `agent`, `core` and `rpc` do not. The dependency is one-way: `snry-ai-logic` never imports `snry-agy`.
+The module has no third-party dependencies: `go.mod` carries no `require` and no `replace`, and every package builds from the standard library plus this module's own packages. The MWP engine that used to be an external module now lives in `internal/mwp`, so the port is one-way in the sense that only `workflow` imports the facade while `acp`, `agent`, `core` and `rpc` do not.
 
-The `go.mod` `replace` directive points at `../snry-ai-logic` and exists for local development only. Released builds should resolve a published version instead.
-
-Workflow stage contracts and run artifacts keep the layout from `snry-ai-logic`: `<agentDir>/workflows/mwp`.
+Workflow stage contracts and run artifacts keep the `workflows/mwp` layout under the agent directory: `<agentDir>/workflows/mwp`. The contracts and the `agy` bundle are embedded from `internal/mwp/assets`.
 
 ## Workflow binding
 
-`workflow` implements the MWP host contract (`mwp.Host`) from `snry-ai-logic` on top of an `agent.Runtime`. The engine owns the flow: it creates a fresh ACP session per stage with an `mwp-stage` marker, sends the stage kickoff as a prompt, and drives transitions through `/mwp-next`. Nothing outside the engine can start a prompt.
+`workflow` implements the MWP host contract (`mwp.Host`, declared in `internal/mwp/ports`) on top of an `agent.Runtime`. The engine owns the flow: it creates a fresh ACP session per stage with an `mwp-stage` marker, sends the stage kickoff as a prompt, and drives transitions through `/mwp-next`. Nothing outside the engine can start a prompt.
 
 - Every ACP session advertises the harness MCP bridge as `mwp`. The bridge listens on a private unix socket, requires the token from `SNRY_AGY_BRIDGE_TOKEN` first, and exposes only the engine tools that are active in the current stage.
 - `mwp_handoff` and `mwp_start` end the current turn: the bridge cancels the ACP turn and the driver applies the engine transition when the turn settles.

@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 
-	"github.com/sonroyaalmerol/snry-ai-logic/mwp"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
 )
 
 const (
