@@ -300,15 +300,23 @@ type SessionUpdate struct {
 }
 
 func (u *SessionUpdate) UnmarshalJSON(data []byte) error {
+	kind, err := decodeUpdateKind(data)
+	if err != nil {
+		return err
+	}
+	u.Kind = kind
+	u.Raw = append(u.Raw[:0], data...)
+	return nil
+}
+
+func decodeUpdateKind(data []byte) (string, error) {
 	var head struct {
 		SessionUpdate string `json:"sessionUpdate"`
 	}
 	if err := json.Unmarshal(data, &head); err != nil {
-		return err
+		return "", err
 	}
-	u.Kind = head.SessionUpdate
-	u.Raw = append(u.Raw[:0], data...)
-	return nil
+	return head.SessionUpdate, nil
 }
 
 func (u SessionUpdate) MarshalJSON() ([]byte, error) {

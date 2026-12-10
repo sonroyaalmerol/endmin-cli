@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"sync"
 
@@ -17,13 +19,30 @@ type RequestHandler func(ctx context.Context, method string, params json.RawMess
 
 type NotificationHandler func(ctx context.Context, method string, params json.RawMessage)
 
-type envelope struct {
-	JSONRPC string           `json:"jsonrpc"`
-	ID      *json.RawMessage `json:"id,omitempty"`
-	Method  string           `json:"method,omitempty"`
-	Params  json.RawMessage  `json:"params,omitempty"`
-	Result  json.RawMessage  `json:"result,omitempty"`
-	Error   *RPCError        `json:"error,omitempty"`
+type inbound struct {
+	JSONRPC string    `json:"jsonrpc"`
+	ID      *borrowed `json:"id,omitempty"`
+	Method  string    `json:"method,omitempty"`
+	Params  borrowed  `json:"params,omitempty"`
+	Result  borrowed  `json:"result,omitempty"`
+	Error   *RPCError `json:"error,omitempty"`
+}
+
+type outbound struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  any             `json:"params,omitempty"`
+	Result  any             `json:"result,omitempty"`
+	Error   *RPCError       `json:"error,omitempty"`
+}
+
+const maxPooledBuffer = 1 << 20
+
+var bufferPool = sync.Pool{
+	New: func() any {
+		return new(bytes.Buffer)
+	},
 }
 
 type callResult struct {
@@ -34,7 +53,7 @@ type callResult struct {
 type Conn struct {
 	r         io.Reader
 	w         io.WriteCloser
-	writeCh   chan []byte
+	writeCh   chan *bytes.Buffer
 	done      chan struct{}
 	closeOnce sync.Once
 	ctx       context.Context
@@ -56,7 +75,7 @@ func NewConn(ctx context.Context, r io.Reader, w io.WriteCloser) *Conn {
 	c := &Conn{
 		r:       r,
 		w:       w,
-		writeCh: make(chan []byte, 64),
+		writeCh: make(chan *bytes.Buffer, 64),
 		done:    make(chan struct{}),
 		ctx:     connCtx,
 		cancel:  cancel,
@@ -106,12 +125,8 @@ func (c *Conn) Done() <-chan struct{} {
 }
 
 func (c *Conn) Call(ctx context.Context, method string, params, result any) error {
-	rawParams, err := marshalValue(params)
-	if err != nil {
-		return err
-	}
 	id := c.allocateID()
-	rawID := json.RawMessage(strconv.FormatInt(id, 10))
+	rawID := strconv.AppendInt(nil, id, 10)
 	ch := make(chan callResult, 1)
 	select {
 	case <-c.done:
@@ -121,7 +136,7 @@ func (c *Conn) Call(ctx context.Context, method string, params, result any) erro
 	c.mu.Lock()
 	c.pending[id] = ch
 	c.mu.Unlock()
-	env := envelope{JSONRPC: "2.0", ID: &rawID, Method: method, Params: rawParams}
+	env := outbound{JSONRPC: "2.0", ID: rawID, Method: method, Params: paramValue(params)}
 	if err := c.send(env); err != nil {
 		c.forget(id)
 		return err
@@ -147,11 +162,7 @@ func (c *Conn) Call(ctx context.Context, method string, params, result any) erro
 }
 
 func (c *Conn) Notify(method string, params any) error {
-	rawParams, err := marshalValue(params)
-	if err != nil {
-		return err
-	}
-	return c.send(envelope{JSONRPC: "2.0", Method: method, Params: rawParams})
+	return c.send(outbound{JSONRPC: "2.0", Method: method, Params: paramValue(params)})
 }
 
 func (c *Conn) Close() error {
@@ -193,18 +204,53 @@ func (c *Conn) failPending(err error) {
 	}
 }
 
-func (c *Conn) send(env envelope) error {
-	line, err := json.Marshal(env)
+func (c *Conn) send(env outbound) error {
+	buf, err := encodeEnvelope(env)
 	if err != nil {
 		return err
 	}
-	line = append(line, '\n')
+	return c.dispatch(buf)
+}
+
+func encodeEnvelope(env outbound) (*bytes.Buffer, error) {
+	buf := bufferPool.Get().(*bytes.Buffer)
+	if err := json.NewEncoder(buf).Encode(env); err != nil {
+		releaseBuffer(buf)
+		return nil, err
+	}
+	return buf, nil
+}
+
+func releaseBuffer(buf *bytes.Buffer) {
+	if buf.Cap() > maxPooledBuffer {
+		return
+	}
+	buf.Reset()
+	bufferPool.Put(buf)
+}
+
+func (c *Conn) dispatch(buf *bytes.Buffer) error {
 	select {
-	case c.writeCh <- line:
+	case c.writeCh <- buf:
 		return nil
 	case <-c.done:
+		releaseBuffer(buf)
 		return ErrClosed
 	}
+}
+
+func paramValue(v any) any {
+	if v == nil {
+		return nil
+	}
+	raw, ok := v.(json.RawMessage)
+	if !ok {
+		return v
+	}
+	if len(raw) == 0 {
+		return nil
+	}
+	return raw
 }
 
 func (c *Conn) report(err error) {
@@ -221,8 +267,10 @@ func (c *Conn) writeLoop() {
 		select {
 		case <-c.done:
 			return
-		case line := <-c.writeCh:
-			if _, err := c.w.Write(line); err != nil {
+		case buf := <-c.writeCh:
+			_, err := c.w.Write(buf.Bytes())
+			releaseBuffer(buf)
+			if err != nil {
 				c.report(err)
 				if closeErr := errs.IgnoreClosed(c.Close()); closeErr != nil {
 					c.report(closeErr)
@@ -258,16 +306,16 @@ func (c *Conn) readLoop() {
 }
 
 func (c *Conn) handleLine(line []byte) {
-	var env envelope
+	var env inbound
 	if err := json.Unmarshal(line, &env); err != nil {
 		c.report(err)
 		return
 	}
 	if env.Method != "" {
 		if env.ID != nil {
-			id := append(json.RawMessage(nil), (*env.ID)...)
+			id := json.RawMessage(*env.ID)
 			method := env.Method
-			params := env.Params
+			params := json.RawMessage(env.Params)
 			c.wg.Go(func() {
 				c.serveRequest(id, method, params)
 			})
@@ -277,7 +325,7 @@ func (c *Conn) handleLine(line []byte) {
 		h := c.notifies
 		c.mu.Unlock()
 		if h != nil {
-			h(c.ctx, env.Method, env.Params)
+			h(c.ctx, env.Method, json.RawMessage(env.Params))
 		}
 		return
 	}
@@ -285,7 +333,7 @@ func (c *Conn) handleLine(line []byte) {
 		c.report(errors.New("acp: response without id"))
 		return
 	}
-	id, err := strconv.ParseInt(string(*env.ID), 10, 64)
+	id, err := parseID(*env.ID)
 	if err != nil {
 		c.report(err)
 		return
@@ -305,9 +353,38 @@ func (c *Conn) handleLine(line []byte) {
 		return
 	}
 	select {
-	case ch <- callResult{result: env.Result}:
+	case ch <- callResult{result: json.RawMessage(env.Result)}:
 	case <-c.done:
 	}
+}
+
+func parseID(data []byte) (int64, error) {
+	if len(data) == 0 {
+		return 0, errors.New("acp: empty id")
+	}
+	negative := data[0] == '-'
+	digits := data
+	if negative {
+		digits = data[1:]
+	}
+	if len(digits) == 0 {
+		return 0, fmt.Errorf("acp: invalid id %q", data)
+	}
+	var magnitude int64
+	for _, digit := range digits {
+		if digit < '0' || digit > '9' {
+			return 0, fmt.Errorf("acp: invalid id %q", data)
+		}
+		value := int64(digit - '0')
+		if magnitude > (math.MaxInt64-value)/10 {
+			return 0, fmt.Errorf("acp: id out of range %q", data)
+		}
+		magnitude = magnitude*10 + value
+	}
+	if negative {
+		return -magnitude, nil
+	}
+	return magnitude, nil
 }
 
 func (c *Conn) serveRequest(id json.RawMessage, method string, params json.RawMessage) {
@@ -321,32 +398,25 @@ func (c *Conn) serveRequest(id json.RawMessage, method string, params json.RawMe
 	} else {
 		result, rpcErr = h(c.ctx, method, params)
 	}
-	resp := envelope{JSONRPC: "2.0", ID: &id}
-	if rpcErr != nil {
+	resp := outbound{JSONRPC: "2.0", ID: id}
+	switch {
+	case rpcErr != nil:
 		resp.Error = rpcErr
-	} else {
-		raw, err := json.Marshal(result)
+	case result == nil:
+		resp.Result = json.RawMessage("null")
+	default:
+		resp.Result = result
+	}
+	buf, err := encodeEnvelope(resp)
+	if err != nil {
+		encodeErr := err
+		buf, err = encodeEnvelope(outbound{JSONRPC: "2.0", ID: id, Error: errorf(CodeInternalError, "%s", encodeErr.Error())})
 		if err != nil {
-			resp.Error = errorf(CodeInternalError, "%s", err.Error())
-		} else {
-			resp.Result = raw
+			c.report(err)
+			return
 		}
 	}
-	if err := c.send(resp); err != nil {
+	if err := c.dispatch(buf); err != nil {
 		c.report(err)
 	}
-}
-
-func marshalValue(v any) (json.RawMessage, error) {
-	if v == nil {
-		return nil, nil
-	}
-	if raw, ok := v.(json.RawMessage); ok {
-		return raw, nil
-	}
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	return raw, nil
 }

@@ -202,9 +202,23 @@ func (a *Agent) handleNotification(ctx context.Context, method string, params js
 	if method != MethodSessionUpdate || a.handler == nil {
 		return
 	}
-	var envelope SessionUpdateEnvelope
+	var envelope struct {
+		SessionID string   `json:"sessionId"`
+		Update    borrowed `json:"update"`
+	}
 	if err := json.Unmarshal(params, &envelope); err != nil {
 		return
 	}
-	a.handler.SessionUpdate(ctx, envelope)
+	var kind string
+	if len(envelope.Update) > 0 {
+		decoded, err := decodeUpdateKind(envelope.Update)
+		if err != nil {
+			return
+		}
+		kind = decoded
+	}
+	a.handler.SessionUpdate(ctx, SessionUpdateEnvelope{
+		SessionID: envelope.SessionID,
+		Update:    SessionUpdate{Kind: kind, Raw: json.RawMessage(envelope.Update)},
+	})
 }
