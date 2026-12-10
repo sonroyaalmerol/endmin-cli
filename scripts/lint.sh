@@ -8,6 +8,36 @@ if git grep -n -e 'context\.TODO(' -e '<-time\.After(' -- '*.go' ':(exclude)**/t
 	exit 1
 fi
 
+forbidden_dep='snry-ai'"-"logic
+if git grep -n -e "$forbidden_dep"; then
+	echo "forbidden dependency: $forbidden_dep" >&2
+	exit 1
+fi
+
+if git grep -nE 'exec\.Command(Context)?\([^)]*"pi"' -- '*.go'; then
+	echo "forbidden pattern: pi execution" >&2
+	exit 1
+fi
+
+if git grep -n -e '"pi"' -- '*.go'; then
+	echo "forbidden pattern: pi binary reference" >&2
+	exit 1
+fi
+
+deps=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./... |
+	grep -v '^github.com/sonroyaalmerol/snry-agy' | grep -v '^$' || true)
+if [ -n "$deps" ]; then
+	printf 'forbidden dependencies outside the module:\n%s\n' "$deps" >&2
+	exit 1
+fi
+
+pipeline=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./internal/mwp/pipeline |
+	grep -v '^$' | grep -v '^github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline$' || true)
+if [ -n "$pipeline" ]; then
+	printf 'forbidden dependencies in internal/mwp/pipeline:\n%s\n' "$pipeline" >&2
+	exit 1
+fi
+
 go vet ./...
 go test -count=1 -tags acpcheck ./...
 go test -count=1 -run 'TestRulesAreEnforced|TestCheckerCatchesFixture' ./internal/lint
