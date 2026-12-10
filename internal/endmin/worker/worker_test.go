@@ -44,6 +44,28 @@ func TestSourcePath(t *testing.T) {
 	}
 }
 
+func TestSourcePathTable(t *testing.T) {
+	cases := []struct {
+		path string
+		want bool
+	}{
+		{"a.go", true},
+		{"a.py", true},
+		{"Makefile", true},
+		{"go.mod", true},
+		{"x/Dockerfile", true},
+		{".env", false},
+		{"a.txt", false},
+		{"node_modules/a.js", false},
+		{"noext", false},
+	}
+	for _, tc := range cases {
+		if got := worker.SourcePath(tc.path); got != tc.want {
+			t.Fatalf("SourcePath(%q) = %t, want %t", tc.path, got, tc.want)
+		}
+	}
+}
+
 func TestTruncateHead(t *testing.T) {
 	if got := worker.TruncateHead("abc", 10); got.Content != "abc" || got.Truncated {
 		t.Fatalf("short = %+v", got)

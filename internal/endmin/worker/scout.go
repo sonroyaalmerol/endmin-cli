@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
@@ -24,16 +25,6 @@ var (
 	evidenceRe   = regexp.MustCompile(`(?m)^([^:\n]+:\d+):`)
 )
 
-var (
-	sourceExtensions = map[string]bool{
-		".c": true, ".cc": true, ".cjs": true, ".cpp": true, ".cs": true, ".css": true, ".go": true, ".h": true,
-		".hpp": true, ".html": true, ".java": true, ".js": true, ".jsx": true, ".kt": true, ".md": true, ".mjs": true,
-		".php": true, ".proto": true, ".py": true, ".rb": true, ".rs": true, ".sh": true, ".sql": true, ".svelte": true,
-		".swift": true, ".templ": true, ".ts": true, ".tsx": true, ".vue": true,
-	}
-	sourceNames = map[string]bool{"Dockerfile": true, "Makefile": true, "go.mod": true}
-)
-
 func SourcePath(path string) bool {
 	if !sourcePathRe.MatchString(path) {
 		return false
@@ -44,16 +35,7 @@ func SourcePath(path string) bool {
 			return false
 		}
 	}
-	return sourceExtensions[jsExtname(path)] || sourceNames[parts[len(parts)-1]]
-}
-
-func jsExtname(path string) string {
-	base := path[strings.LastIndexByte(path, '/')+1:]
-	idx := strings.LastIndexByte(base, '.')
-	if idx <= 0 {
-		return ""
-	}
-	return base[idx:]
+	return codegraph.IsSourceFile(parts[len(parts)-1])
 }
 
 func VerifyCitations(text string, evidence map[string]bool) string {
