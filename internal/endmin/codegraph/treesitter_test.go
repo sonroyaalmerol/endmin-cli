@@ -323,6 +323,29 @@ func TestTreeSitterLangEdges(t *testing.T) {
 	}
 }
 
+func TestTreeSitterQualifiedResolve(t *testing.T) {
+	t.Parallel()
+	graph := polyglotGraph(t)
+
+	greet, err := graph.Definition("Greeter.greet")
+	if err != nil {
+		t.Fatalf("Greeter.greet: %v", err)
+	}
+	if greet.File != "pkg/app.py" || greet.Recv != "Greeter" || greet.Name != "greet" {
+		t.Fatalf("Greeter.greet = %+v", greet)
+	}
+	run, err := graph.Definition("demo.app.Main.run")
+	if err != nil {
+		t.Fatalf("demo.app.Main.run: %v", err)
+	}
+	if run.File != "Main.java" || run.Recv != "Main" || run.Name != "run" {
+		t.Fatalf("demo.app.Main.run = %+v", run)
+	}
+	if qualified, err := graph.Definition("demo.app.Main::run"); err != nil || qualified.ID != run.ID {
+		t.Fatalf("demo.app.Main::run = %+v, %v", qualified, err)
+	}
+}
+
 func TestTreeSitterCrossFamily(t *testing.T) {
 	t.Parallel()
 	graph := polyglotGraph(t)

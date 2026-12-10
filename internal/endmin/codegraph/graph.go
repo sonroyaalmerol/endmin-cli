@@ -52,6 +52,7 @@ type Graph struct {
 	byID       map[string]int
 	byName     map[string][]int
 	byFile     map[string][]int
+	byQualName map[string][]int
 	qualifiers map[string]bool
 	byQual     map[string]map[string]bool
 	qualified  []qualifiedName
@@ -64,6 +65,7 @@ func (g *Graph) indexDecls() {
 	g.byID = make(map[string]int, len(g.Decls))
 	g.byName = make(map[string][]int, len(g.Decls))
 	g.byFile = make(map[string][]int, len(g.Decls))
+	g.byQualName = make(map[string][]int, len(g.Decls))
 	g.qualifiers = make(map[string]bool, len(g.Decls))
 	g.byQual = make(map[string]map[string]bool, len(g.Decls))
 	addQualified := func(qual, name string, pkg bool) {
@@ -99,6 +101,20 @@ func (g *Graph) indexDecls() {
 		name := strings.ToLower(decl.Name)
 		g.byName[name] = append(g.byName[name], i)
 		g.byFile[decl.File] = append(g.byFile[decl.File], i)
+		if !strings.HasSuffix(decl.File, ".go") && decl.Name != "" {
+			if decl.Recv != "" {
+				key := decl.Recv + "." + decl.Name
+				g.byQualName[key] = append(g.byQualName[key], i)
+			}
+			if decl.PkgName != "" {
+				key := decl.PkgName + "." + decl.Name
+				g.byQualName[key] = append(g.byQualName[key], i)
+				if decl.Recv != "" {
+					nested := decl.PkgName + "." + decl.Recv + "." + decl.Name
+					g.byQualName[nested] = append(g.byQualName[nested], i)
+				}
+			}
+		}
 		if decl.PkgName != "" {
 			addQualified(decl.PkgName, decl.Name, true)
 		}
@@ -188,6 +204,7 @@ func (g *Graph) declare(decl Decl) bool {
 func (g *Graph) resolve(sym string) []int {
 	sym = strings.TrimSpace(sym)
 	sym = strings.TrimPrefix(sym, "./")
+	sym = normalizeReceiver(sym)
 	if sym == "" {
 		return nil
 	}
@@ -199,6 +216,11 @@ func (g *Graph) resolve(sym string) []int {
 		if decl.ID != sym && !strings.HasSuffix(decl.ID, "."+sym) {
 			continue
 		}
+		if !containsInt(exact, i) {
+			exact = append(exact, i)
+		}
+	}
+	for _, i := range g.byQualName[sym] {
 		if !containsInt(exact, i) {
 			exact = append(exact, i)
 		}
