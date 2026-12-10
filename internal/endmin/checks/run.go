@@ -125,8 +125,14 @@ func runCheck(ctx context.Context, root string, check Check, opts Opts) Result {
 	if capBytes <= 0 {
 		capBytes = DefaultCheckCap
 	}
+	env := opts.Env
+	if check.Kind == KindTrace {
+		env = append([]string{}, os.Environ()...)
+		env = append(env, opts.Env...)
+		env = append(env, "GOTRACEBACK=all")
+	}
 	started := time.Now()
-	raw, err := procexec.Run(ctx, root, argv, opts.Env, timeout, capBytes)
+	raw, err := procexec.Run(ctx, root, argv, env, timeout, capBytes)
 	result.ElapsedMS = time.Since(started).Milliseconds()
 	if err != nil {
 		result.Error = err.Error()
@@ -142,7 +148,9 @@ func runCheck(ctx context.Context, root string, check Check, opts Opts) Result {
 	result.Stdout = raw.Stdout
 	result.Stderr = raw.Stderr
 	result.Passed = raw.Code == 0 && !raw.TimedOut && raw.ContextErr == nil
-	if isGoTest(argv) {
+	if check.Kind == KindTrace {
+		result.Frames = ParseTraceFrames(raw.Stderr+"\n"+raw.Stdout, root)
+	} else if isGoTest(argv) {
 		result.Tests = ParseTests(raw.Stdout)
 		result.Frames = ParseFrames(raw.Stdout, root)
 	}

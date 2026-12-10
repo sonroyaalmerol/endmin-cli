@@ -10,6 +10,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func requireGit(t *testing.T) {
@@ -99,6 +100,19 @@ func TestWorkflowCheckBaselineKeyedByCommands(t *testing.T) {
 	must(t, err)
 	if !strings.Contains(full.Text, "checks=3") {
 		t.Fatalf("a narrowed baseline must not be reused for a full run: %q", full.Text)
+	}
+}
+
+func TestWorkflowCheckStoresCoverage(t *testing.T) {
+	requireGit(t)
+	e := newEnv(t)
+	initGoProject(t, e.project)
+	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	res, err := e.execute("workflow_check", `{"scope":"all","coverage":true}`)
+	must(t, err)
+	if res.IsError || !strings.Contains(res.Text, "- coverage: covered=") {
+		t.Fatalf("workflow_check coverage = %+v", res)
 	}
 }
 

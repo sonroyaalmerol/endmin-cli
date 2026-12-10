@@ -1,7 +1,9 @@
 package checks_test
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -41,9 +43,47 @@ func TestGoTestJSON(t *testing.T) {
 
 func TestGoTestJSONFrames(t *testing.T) {
 	frames := checks.ParseFrames(readStream(t), "/workspace")
-	want := checks.Frame{File: "internal/a/a.go", Line: 40, Test: "TestFail"}
-	if len(frames) != 1 || frames[0] != want {
+	want := []checks.Frame{
+		{File: "a_test.go", Line: 12, Test: "TestFail"},
+		{File: "internal/a/a.go", Line: 40, Test: "TestFail"},
+	}
+	if len(frames) != len(want) || !slices.Equal(frames, want) {
 		t.Fatalf("frames = %+v, want %+v", frames, want)
+	}
+}
+
+func TestParseTraceFrames(t *testing.T) {
+	stream := `row: 1
+main.main()
+	/workspace/main.go:7 +0x1
+pkg.worker()
+	pkg/worker.go:12:3
+not a frame path: nope
+`
+	frames := checks.ParseTraceFrames(stream, "/workspace")
+	want := []checks.Frame{{File: "main.go", Line: 7}, {File: "pkg/worker.go", Line: 12}}
+	if len(frames) != len(want) || !slices.Equal(frames, want) {
+		t.Fatalf("frames = %+v, want %+v", frames, want)
+	}
+}
+
+func TestTraceCheckFrames(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not on PATH")
+	}
+	dir := t.TempDir()
+	list := []checks.Check{{Name: "trace", Kind: checks.KindTrace, Argv: []string{"sh", "-c", `printf 'panic: boom\n\tmain.go:7 +0x1\n' >&2; printf '%s' "$GOTRACEBACK"; exit 1`}}}
+	report := checks.Run(context.Background(), dir, list, checks.Opts{})
+	if len(report.Results) != 1 {
+		t.Fatalf("report = %+v", report)
+	}
+	result := report.Results[0]
+	if result.Passed || !strings.Contains(result.Stdout, "all") {
+		t.Fatalf("trace result = %+v", result)
+	}
+	want := checks.Frame{File: "main.go", Line: 7}
+	if len(result.Frames) != 1 || result.Frames[0] != want {
+		t.Fatalf("frames = %+v, want %+v", result.Frames, want)
 	}
 }
 

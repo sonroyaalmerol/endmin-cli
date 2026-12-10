@@ -30,9 +30,11 @@ type testEvent struct {
 }
 
 var (
-	goFrameRe = regexp.MustCompile(`^\s+(/\S+\.go):(\d+)`)
-	goFailRe  = regexp.MustCompile(`^--- FAIL: (\S+)`)
-	goRunRe   = regexp.MustCompile(`^=== RUN\s+(\S+)`)
+	goFrameRe    = regexp.MustCompile(`^\s+(/\S+\.go):(\d+)`)
+	goTestPosRe  = regexp.MustCompile(`^\s+(\S+\.go):(\d+):`)
+	traceFrameRe = regexp.MustCompile(`^\s*(\S+\.go):(\d+)(?::\d+)?(?:\s|$)`)
+	goFailRe     = regexp.MustCompile(`^--- FAIL: (\S+)`)
+	goRunRe      = regexp.MustCompile(`^=== RUN\s+(\S+)`)
 )
 
 func ParseTests(stream string) []TestResult {
@@ -101,6 +103,13 @@ func ParseFrames(stream, root string) []Frame {
 				}
 				continue
 			}
+			if match := goTestPosRe.FindStringSubmatch(line); len(match) == 3 {
+				number, err := strconv.Atoi(match[2])
+				if err == nil && number > 0 {
+					record(match[1], number)
+				}
+				continue
+			}
 			if match := goFailRe.FindStringSubmatch(line); len(match) == 2 {
 				test = match[1]
 				continue
@@ -112,6 +121,35 @@ func ParseFrames(stream, root string) []Frame {
 	}
 	if len(frames) > MaxEntries {
 		frames = frames[:MaxEntries]
+	}
+	return frames
+}
+
+func ParseTraceFrames(stream, root string) []Frame {
+	var frames []Frame
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(stream, "\n") {
+		match := traceFrameRe.FindStringSubmatch(line)
+		if len(match) != 3 {
+			continue
+		}
+		number, err := strconv.Atoi(match[2])
+		if err != nil || number <= 0 {
+			continue
+		}
+		file := relPath(root, match[1])
+		if strings.TrimSpace(file) == "" {
+			continue
+		}
+		key := file + ":" + strconv.Itoa(number)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		frames = append(frames, Frame{File: file, Line: number})
+		if len(frames) >= MaxEntries {
+			break
+		}
 	}
 	return frames
 }

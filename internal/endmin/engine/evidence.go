@@ -88,19 +88,20 @@ type workflowEvidenceParams struct {
 }
 
 type evidenceRecord struct {
-	ID         string         `json:"id"`
-	Kind       string         `json:"kind"`
-	Run        string         `json:"run"`
-	Stage      string         `json:"stage"`
-	Cwd        string         `json:"cwd,omitempty"`
-	Head       string         `json:"head,omitempty"`
-	Tree       string         `json:"tree,omitempty"`
-	Scope      string         `json:"scope,omitempty"`
-	Commands   []string       `json:"commands,omitempty"`
-	CommandKey string         `json:"commandKey,omitempty"`
-	Timed      bool           `json:"truncated,omitempty"`
-	Report     *checks.Report `json:"report,omitempty"`
-	Delta      *checks.Delta  `json:"delta,omitempty"`
+	ID         string                     `json:"id"`
+	Kind       string                     `json:"kind"`
+	Run        string                     `json:"run"`
+	Stage      string                     `json:"stage"`
+	Cwd        string                     `json:"cwd,omitempty"`
+	Head       string                     `json:"head,omitempty"`
+	Tree       string                     `json:"tree,omitempty"`
+	Scope      string                     `json:"scope,omitempty"`
+	Commands   []string                   `json:"commands,omitempty"`
+	CommandKey string                     `json:"commandKey,omitempty"`
+	Timed      bool                       `json:"truncated,omitempty"`
+	Report     *checks.Report             `json:"report,omitempty"`
+	Delta      *checks.Delta              `json:"delta,omitempty"`
+	Coverage   *checks.DiffCoverageResult `json:"coverage,omitempty"`
 }
 
 func (e *Engine) evidenceDir(id string) string {
@@ -152,6 +153,7 @@ func (e *Engine) writeEvidence(marker ports.Marker, rec evidenceRecord, summary 
 	if len(data) > evidenceJSONCap {
 		rec.Report = nil
 		rec.Delta = nil
+		rec.Coverage = nil
 		if data, err = json.Marshal(rec); err != nil {
 			return rec, err
 		}
@@ -174,24 +176,34 @@ func evidenceSeqOf(id string) int {
 }
 
 func trimEvidence(rec *evidenceRecord) {
-	if rec.Report == nil {
-		return
+	if rec.Report != nil {
+		for i := range rec.Report.Results {
+			result := &rec.Report.Results[i]
+			result.Stdout = ""
+			result.Stderr = ""
+			if len(result.Tests) > evidencePruneCap {
+				result.Tests = result.Tests[:evidencePruneCap]
+			}
+			for j := range result.Tests {
+				result.Tests[j].Output = ""
+			}
+			if len(result.Diags) > evidencePruneCap {
+				result.Diags = result.Diags[:evidencePruneCap]
+			}
+			if len(result.Frames) > evidencePruneCap {
+				result.Frames = result.Frames[:evidencePruneCap]
+			}
+		}
 	}
-	for i := range rec.Report.Results {
-		result := &rec.Report.Results[i]
-		result.Stdout = ""
-		result.Stderr = ""
-		if len(result.Tests) > evidencePruneCap {
-			result.Tests = result.Tests[:evidencePruneCap]
+	if rec.Coverage != nil {
+		if len(rec.Coverage.CoveredLines) > evidencePruneCap {
+			rec.Coverage.CoveredLines = rec.Coverage.CoveredLines[:evidencePruneCap]
 		}
-		for j := range result.Tests {
-			result.Tests[j].Output = ""
+		if len(rec.Coverage.UncoveredLines) > evidencePruneCap {
+			rec.Coverage.UncoveredLines = rec.Coverage.UncoveredLines[:evidencePruneCap]
 		}
-		if len(result.Diags) > evidencePruneCap {
-			result.Diags = result.Diags[:evidencePruneCap]
-		}
-		if len(result.Frames) > evidencePruneCap {
-			result.Frames = result.Frames[:evidencePruneCap]
+		if len(rec.Coverage.UncoveredDecls) > evidencePruneCap {
+			rec.Coverage.UncoveredDecls = rec.Coverage.UncoveredDecls[:evidencePruneCap]
 		}
 	}
 }
@@ -357,6 +369,19 @@ func (e *Engine) impactedChecks(ctx context.Context, cwd string, list []checks.C
 	return checks.Impacted(graph, diff, list)
 }
 
+func (e *Engine) diffCoverage(ctx context.Context, cwd, profile string) *checks.DiffCoverageResult {
+	diff, err := e.pendingDiff(ctx, cwd)
+	if err != nil || strings.TrimSpace(diff) == "" {
+		return nil
+	}
+	graph, err := codegraph.Build(ctx, cwd, codegraph.Options{})
+	if err != nil {
+		return nil
+	}
+	result := checks.DiffCoverage(profile, diff, graph)
+	return &result
+}
+
 func commandsOf(list []checks.Check) []string {
 	out := make([]string, 0, len(list))
 	for _, check := range list {
@@ -415,6 +440,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 	commandKey := baselineCommandKey(list)
 	var report checks.Report
 	var delta *checks.Delta
+	var coverage *checks.DiffCoverageResult
 	tree, head := e.treeState(ctx, cwd)
 	if marker.Stage != workflow.StageExecute {
 		kind = evidenceKindBaseline
@@ -424,6 +450,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 		} else {
 			runErr := checks.WithBaseline(ctx, cwd, e.agentDir, func(dir string) error {
 				report = checks.Run(ctx, dir, list, opts)
+				checks.ConsumeCoverage(&report)
 				return nil
 			})
 			if runErr != nil {
@@ -440,6 +467,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 			var gathered checks.Report
 			runErr := checks.WithBaseline(ctx, cwd, e.agentDir, func(dir string) error {
 				gathered = checks.Run(ctx, dir, list, opts)
+				checks.ConsumeCoverage(&gathered)
 				return nil
 			})
 			if runErr == nil {
@@ -454,13 +482,17 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 			}
 		}
 		report = checks.Run(ctx, cwd, list, opts)
+		profile := checks.ConsumeCoverage(&report)
 		if ok {
 			compared := checks.Compare(baseline, report)
 			compared = checks.ConfirmFlaky(ctx, cwd, compared, report)
 			delta = &compared
 		}
+		if params.Coverage && strings.TrimSpace(profile) != "" {
+			coverage = e.diffCoverage(ctx, cwd, profile)
+		}
 	}
-	rec := evidenceRecord{ID: fmt.Sprintf("ev-%d", e.nextEvidenceSeq(marker.ID)), Kind: kind, Run: marker.ID, Stage: stageName(marker.Stage), Cwd: cwd, Head: head, Tree: tree, Scope: scope, Commands: commandsOf(list), CommandKey: commandKey, Report: &report, Delta: delta}
+	rec := evidenceRecord{ID: fmt.Sprintf("ev-%d", e.nextEvidenceSeq(marker.ID)), Kind: kind, Run: marker.ID, Stage: stageName(marker.Stage), Cwd: cwd, Head: head, Tree: tree, Scope: scope, Commands: commandsOf(list), CommandKey: commandKey, Report: &report, Delta: delta, Coverage: coverage}
 	summary := evidenceSummary(rec, report, delta)
 	stored, err := e.writeEvidence(marker, rec, summary)
 	if err != nil {
@@ -516,6 +548,12 @@ func evidenceSummary(rec evidenceRecord, report checks.Report, delta *checks.Del
 		}
 		if result.Error != "" {
 			lines = append(lines, "- error "+result.Name+" "+result.Error)
+		}
+	}
+	if rec.Coverage != nil {
+		lines = append(lines, fmt.Sprintf("- coverage: covered=%d uncovered=%d", len(rec.Coverage.CoveredLines), len(rec.Coverage.UncoveredLines)))
+		for _, decl := range rec.Coverage.UncoveredDecls {
+			lines = append(lines, fmt.Sprintf("- uncovered %s:%d %s", decl.File, decl.Line, decl.ID))
 		}
 	}
 	if delta != nil {
