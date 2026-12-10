@@ -275,3 +275,42 @@ func TestMatcherReadsGitignoreLazily(t *testing.T) {
 		t.Fatal("unexpected separator")
 	}
 }
+
+func TestMatcherCachesRepeatedLookups(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		".gitignore":     "*.log\n",
+		"a/.gitignore":   "!keep.log\nbuild/\n",
+		"a/b/c/deep.txt": "",
+		"a/b/c/deep.log": "",
+		"a/b/c/keep.log": "",
+	}
+	for path, content := range files {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	matcher := ignore.New(root)
+	checks := []check{
+		{"a", true, false},
+		{"a/keep.log", false, false},
+		{"a/other.log", false, true},
+		{"a/build", true, true},
+		{"a/build/x", false, true},
+		{"a/b/c", true, false},
+		{"a/b/c/deep.txt", false, false},
+		{"a/b/c/deep.log", false, true},
+		{"a/b/c/keep.log", false, false},
+	}
+	for round := 0; round < 3; round++ {
+		for _, want := range checks {
+			if got := matcher.Ignored(want.path, want.isDir); got != want.want {
+				t.Fatalf("round %d Ignored(%q, %v) = %v, want %v", round, want.path, want.isDir, got, want.want)
+			}
+		}
+	}
+}

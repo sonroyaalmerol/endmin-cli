@@ -17,13 +17,20 @@ type rule struct {
 }
 
 type Matcher struct {
-	root    string
-	exclude []rule
-	cache   map[string][]rule
+	root     string
+	exclude  []rule
+	cache    map[string][]rule
+	combined map[string][]rule
+	dirs     map[string]bool
 }
 
 func New(root string) *Matcher {
-	matcher := &Matcher{root: root, cache: make(map[string][]rule)}
+	matcher := &Matcher{
+		root:     root,
+		cache:    make(map[string][]rule),
+		combined: make(map[string][]rule),
+		dirs:     make(map[string]bool),
+	}
 	if data, err := os.ReadFile(filepath.Join(root, ".git", "info", "exclude")); err == nil {
 		matcher.exclude = parseRules(data, "")
 	}
@@ -43,11 +50,20 @@ func (m *Matcher) Ignored(rel string, isDir bool) bool {
 	}
 	for i := 1; i < len(parts); i++ {
 		ancestor := strings.Join(parts[:i], "/")
-		if m.ignoredFor(ancestor, true) {
+		if m.dirIgnored(ancestor) {
 			return true
 		}
 	}
 	return m.ignoredFor(rel, isDir)
+}
+
+func (m *Matcher) dirIgnored(rel string) bool {
+	if ignored, ok := m.dirs[rel]; ok {
+		return ignored
+	}
+	ignored := m.ignoredFor(rel, true)
+	m.dirs[rel] = ignored
+	return ignored
 }
 
 func (m *Matcher) ignoredFor(rel string, isDir bool) bool {
@@ -55,10 +71,7 @@ func (m *Matcher) ignoredFor(rel string, isDir bool) bool {
 	if dir == "." {
 		dir = ""
 	}
-	rules := append([]rule(nil), m.exclude...)
-	for _, current := range sourceDirs(dir) {
-		rules = append(rules, m.rulesFor(current)...)
-	}
+	rules := m.rulesForDir(dir)
 	ignored := false
 	for _, item := range rules {
 		if item.matches(rel, isDir) {
@@ -66,6 +79,19 @@ func (m *Matcher) ignoredFor(rel string, isDir bool) bool {
 		}
 	}
 	return ignored
+}
+
+func (m *Matcher) rulesForDir(dir string) []rule {
+	if rules, ok := m.combined[dir]; ok {
+		return rules
+	}
+	rules := make([]rule, 0, len(m.exclude)+8)
+	rules = append(rules, m.exclude...)
+	for _, current := range sourceDirs(dir) {
+		rules = append(rules, m.rulesFor(current)...)
+	}
+	m.combined[dir] = rules
+	return rules
 }
 
 func sourceDirs(dir string) []string {
