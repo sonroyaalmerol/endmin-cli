@@ -101,7 +101,6 @@ func TestRouter_ImplementWorkerPicksTheFavouredModel(t *testing.T) {
 	write(t, filepath.Join(run, "03_plan", "output", "plan.md"), "1. edit retry.go\n")
 	e.set(func() {
 		e.geminiRemaining = 0.8
-		e.piResponse = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done."}]}}`
 	})
 	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
 		if len(call.Args) > 0 && call.Args[0] == "status" {
@@ -136,8 +135,8 @@ func TestRouter_ImplementWorkerPicksTheFavouredModel(t *testing.T) {
 	if len(e.fake.SetModels) != 0 {
 		t.Fatal("the router must never switch the primary model")
 	}
-	if pi, ok := firstCall(e, "pi"); !ok || !slices.Contains(pi.Args, "ollama-cloud/kimi-k2.7-code") {
-		t.Fatalf("pi argv = %q", pi.Args)
+	if models := e.llmModels(); !slices.Contains(models, "kimi-k2.7-code") {
+		t.Fatalf("implementer models = %q", models)
 	}
 	updates := widgetLineCalls(e)
 	if !slices.ContainsFunc(updates, func(lines []string) bool { return hasPrefix(lines, "   router[prior]: ") }) {
@@ -239,7 +238,6 @@ func TestRouter_ImplementerFavouredNotReadyFallsThrough(t *testing.T) {
 	e.set(func() {
 		e.geminiRemaining = 0.8
 		e.ollamaRemaining = 0
-		e.piResponse = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done."}]}}`
 	})
 	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
 		if len(call.Args) > 0 && call.Args[0] == "status" {
@@ -288,9 +286,8 @@ func TestRouter_AgyDiscoveryFavoursTheRankedScout(t *testing.T) {
 	if *calls != 1 || len(e.promptLabels()) != 0 {
 		t.Fatalf("one decider call and no picker expected: %d %q", *calls, e.promptLabels())
 	}
-	pi, _ := e.runner.Last()
-	if !slices.Contains(pi.Args, "opencode-go/mimo-v2.6-flash") {
-		t.Fatalf("pi argv = %q", pi.Args)
+	if models := e.llmModels(); !slices.Contains(models, "mimo-v2.6-flash") {
+		t.Fatalf("scout models = %q", models)
 	}
 
 	e.runner.Reset()
@@ -405,7 +402,7 @@ func TestRouter_AgyReviewFollowsTheRankedModel(t *testing.T) {
 	review, err := e.agy.Execute(ctx, params, nil)
 	must(t, err)
 	if review.IsError || review.Details["model"] != "zai/glm-5.4" {
-		t.Fatalf("review = %+v, want the Pi reviewer", review)
+		t.Fatalf("review = %+v, want the worker reviewer", review)
 	}
 	notes := e.routerNotes(review)
 	if len(notes) != 1 || !strings.HasPrefix(notes[0], "router[classifier]: zai/glm-5.4 U=") {
@@ -414,14 +411,11 @@ func TestRouter_AgyReviewFollowsTheRankedModel(t *testing.T) {
 	if !strings.HasSuffix(review.Text, "\n\nRouter: "+strings.Join(notes, "; ")) {
 		t.Fatalf("staged text = %q", review.Text)
 	}
-	if names := e.runner.Names(); !slices.Contains(names, "pi") || agyUsageCalls(e) != 1 {
-		t.Fatalf("the Pi reviewer runs through pi, and ranking reads Gemini quota once: %v", names)
+	if models := e.llmModels(); !slices.Contains(models, "glm-5.4") || agyUsageCalls(e) != 1 {
+		t.Fatalf("the reviewer runs in-process, and ranking reads Gemini quota once: %q %v", models, e.runner.Names())
 	}
 	if model, ok := agyReviewModel(e); ok {
-		t.Fatalf("the Pi reviewer must not run Antigravity: %q", model)
-	}
-	if pi, _ := e.runner.Last(); pi.Name != "pi" || !slices.Contains(pi.Args, "zai/glm-5.4") {
-		t.Fatalf("pi argv = %q", pi.Args)
+		t.Fatalf("the worker reviewer must not run Antigravity: %q", model)
 	}
 	if *calls != 1 {
 		t.Fatalf("decider calls = %d", *calls)
@@ -452,6 +446,7 @@ func TestRouter_AgyReviewFollowsTheRankedModel(t *testing.T) {
 		"glm-5.4":                scoreRow(60, 60),
 	}), nil)
 	calls = e.scriptDecider(`{"c":"coding","p":0.9}`)
+	e.resetLLM()
 	second, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review the carbon change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
 	must(t, err)
 	if second.IsError || second.Details["model"] != "gemini-4-carbon-medium" {
@@ -463,8 +458,8 @@ func TestRouter_AgyReviewFollowsTheRankedModel(t *testing.T) {
 	if model, ok := agyReviewModel(e); !ok || model != "gemini-4-carbon-medium" {
 		t.Fatalf("agy --model = %q, %v", model, ok)
 	}
-	if slices.Contains(e.runner.Names(), "pi") {
-		t.Fatalf("an Antigravity review runs through agy: %v", e.runner.Names())
+	if len(e.llmModels()) != 0 {
+		t.Fatalf("an Antigravity review must not reach the in-process worker: %q", e.llmModels())
 	}
 	if *calls != 1 {
 		t.Fatalf("decider calls = %d", *calls)
@@ -651,7 +646,6 @@ func TestRouter_QuotaUtilizationRanksTheImplementerPools(t *testing.T) {
 		e.geminiRemaining = 0.5
 		e.ollamaRemaining = 100
 		e.goUsed = 95
-		e.piResponse = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done."}]}}`
 	})
 	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
 		if len(call.Args) > 0 && call.Args[0] == "status" {
@@ -751,8 +745,8 @@ func TestRouter_QuotaUtilizationRanksTheReviewerPools(t *testing.T) {
 	if idle.IsError || idle.Details["model"] != "ollama-cloud/kimi-k2.7-code" || !slices.Equal(notes, want) {
 		t.Fatalf("the idle pool must outrank the near-exhausted one for the same reviewer: %+v notes %q", idle, notes)
 	}
-	if pi, _ := e.runner.Last(); pi.Name != "pi" || !slices.Contains(pi.Args, "ollama-cloud/kimi-k2.7-code") {
-		t.Fatalf("the ranked Pi reviewer runs through pi: %q", pi.Args)
+	if models := e.llmModels(); !slices.Contains(models, "kimi-k2.7-code") {
+		t.Fatalf("the ranked reviewer models = %q", models)
 	}
 	expectHits(t, e, map[string]int{"/mimo": 1, "/go": 1}, 1)
 
@@ -834,7 +828,6 @@ func TestRouter_NeverDispatchesIneligibleModels(t *testing.T) {
 	write(t, filepath.Join(run, "task.md"), "Fix retry\n")
 	write(t, filepath.Join(run, "03_plan", "output", "plan.md"), "1. edit retry.go\n")
 	e.set(func() {
-		e.piResponse = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done."}]}}`
 	})
 	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
 		if len(call.Args) > 0 && call.Args[0] == "status" {

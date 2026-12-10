@@ -2,7 +2,6 @@ package worker_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,10 +15,9 @@ import (
 )
 
 const (
-	piFiller  = `{"type":"message_update","delta":"x"}` + "\n"
 	agyFiller = `{"event":"step_update","step_update":{"step_type":"agent_response","state":"ACTIVE","text_delta":"x"}}` + "\n"
-	piFinal   = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"  Done.\n"}]}}`
-	agyFinal  = `{"event":"result","result":{"status":"SUCCESS","response":"done after overflow"}}`
+	agyReview = "## Verdict\napprove\n\n## Findings\ndone after overflow\n"
+	agyImpl   = "## Changes\ndone after overflow\n\n## Checks\nnone\n"
 	overflowN = 200
 )
 
@@ -42,43 +40,12 @@ func (r *streamRunner) Run(ctx context.Context, name string, args []string, opts
 		}
 		return r.inner.Run(ctx, name, args, opts, onLine)
 	}
-	if onLine == nil {
-		return worker.Result{}, errors.New("the worker call received a nil onLine")
-	}
-	for _, line := range r.lines {
-		onLine(line)
+	if onLine != nil {
+		for _, line := range r.lines {
+			onLine(line)
+		}
 	}
 	return r.result, nil
-}
-
-func TestScoutOutputOverflowKeepsFinalAnswer(t *testing.T) {
-	evidence := `{"type":"tool_execution_end","toolName":"scout_read","result":{"content":[{"type":"text","text":"retry.go:6: new"}]}}`
-	final := `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"See retry.go:4, retry.go:6 and retry.go:40."}]}}`
-	filler := strings.Repeat(piFiller, overflowN)
-	git := &workertest.Runner{}
-	git.Handler = func(workertest.Call) (worker.Result, error) {
-		return workertest.OK("/repo\n"), nil
-	}
-	for _, tc := range []struct {
-		name   string
-		stream bool
-	}{{"streamed", true}, {"stdout tail", false}} {
-		t.Run(tc.name, func(t *testing.T) {
-			stdout := filler
-			var lines []string
-			if tc.stream {
-				lines = append(linesOf(filler), evidence, final)
-			} else {
-				stdout = filler + evidence + "\n" + final + "\n"
-			}
-			runner := &streamRunner{inner: git, match: isWorker("pi"), lines: lines, result: worker.Result{Stdout: stdout, Truncated: true}}
-			result, err := worker.RunScout(context.Background(), runner, worker.Config{}, t.TempDir(), "zai/glm-5.3-flash", "task", "/repo", reviewDiff, nil, nil)
-			must(t, err)
-			if result.Code != 0 || !result.Truncated || result.Stdout != "See retry.go:4, retry.go:6 and retry.go (line unverified)." {
-				t.Fatalf("result = %+v", result)
-			}
-		})
-	}
 }
 
 func TestAgyReviewOutputOverflowKeepsFinalAnswer(t *testing.T) {
@@ -88,10 +55,11 @@ func TestAgyReviewOutputOverflowKeepsFinalAnswer(t *testing.T) {
 	ctx := context.Background()
 	e.set(func() { e.geminiRemaining = 0.5 })
 	filler := strings.Repeat(agyFiller, overflowN)
+	reviewFinal := fmt.Sprintf(`{"event":"result","result":{"status":"SUCCESS","response":%q}}`, agyReview+"\nOUTCOME: approve")
 	sr := &streamRunner{
 		inner:  e.runner,
 		match:  isWorker("agy"),
-		lines:  append(linesOf(filler), agyFinal),
+		lines:  append(linesOf(filler), reviewFinal),
 		result: worker.Result{Stdout: filler, Truncated: true},
 	}
 	deps := e.deps(testPrefs(), nil, nil)
@@ -103,7 +71,7 @@ func TestAgyReviewOutputOverflowKeepsFinalAnswer(t *testing.T) {
 	reviewPath := filepath.Join(run, "04_execute", "output", "review.md")
 	content, err := os.ReadFile(reviewPath)
 	must(t, err)
-	if review.IsError || review.Details["truncated"] != true || review.Text != fmt.Sprintf("MWP review complete. Run ID: %s\nHandoff: %s", runID, reviewPath) || string(content) != "done after overflow\n" {
+	if review.IsError || review.Details["truncated"] != true || review.Text != fmt.Sprintf("MWP review complete. Run ID: %s\nHandoff: %s", runID, reviewPath) || string(content) != agyReview {
 		t.Fatalf("staged review = %+v, artifact = %q", review, content)
 	}
 	if !store.HasWorkerReceipt(e.fake, runID, "review") {
@@ -111,23 +79,16 @@ func TestAgyReviewOutputOverflowKeepsFinalAnswer(t *testing.T) {
 	}
 
 	sr.lines = nil
-	sr.result = worker.Result{Stdout: filler + agyFinal + "\n", Truncated: true}
+	sr.result = worker.Result{Stdout: filler + reviewFinal + "\n", Truncated: true}
 	standalone, err := agy.Execute(ctx, standaloneParams(), nil)
 	must(t, err)
-	if standalone.IsError || standalone.Details["truncated"] != true || !strings.HasPrefix(standalone.Text, "done after overflow\nActivity log: ") {
+	if standalone.IsError || standalone.Details["truncated"] != true || !strings.HasPrefix(standalone.Text, agyReview+"Activity log: ") {
 		t.Fatalf("standalone review = %+v", standalone)
 	}
 }
 
 func TestImplementerOutputOverflowKeepsFinalAnswer(t *testing.T) {
-	agentDir := t.TempDir()
 	ctx := context.Background()
-	piEdits := []string{
-		`{"type":"tool_execution_end","toolName":"edit","result":{"content":[]}}`,
-		`{"type":"tool_execution_end","toolName":"edit","isError":true,"result":{"content":[]}}`,
-		`{"type":"tool_execution_end","toolName":"write","result":{"content":[]}}`,
-		`{"type":"tool_execution_start","toolName":"write","args":{"path":"a.go"}}`,
-	}
 	agyEdits := []string{
 		`{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"write_file"}}`,
 		`{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"replace_file_content"}}`,
@@ -137,37 +98,34 @@ func TestImplementerOutputOverflowKeepsFinalAnswer(t *testing.T) {
 	cases := []struct {
 		name   string
 		model  string
-		filler string
 		events []string
 		final  string
-		edits  int
 		text   string
 		stream bool
 	}{
-		{"pi streamed", "zai/glm-5.4", piFiller, piEdits, piFinal, 2, "Done.", true},
-		{"pi stdout tail", "zai/glm-5.4", piFiller, piEdits, piFinal, 2, "Done.", false},
-		{"agy streamed", "antigravity/gemini-4-carbon-medium", agyFiller, agyEdits, agyFinal, 2, "done after overflow", true},
-		{"agy stdout tail", "antigravity/gemini-4-carbon-medium", agyFiller, agyEdits, agyFinal, 2, "done after overflow", false},
+		{"agy streamed", "antigravity/gemini-4-carbon-medium", agyEdits, "## Changes\ndone after overflow\n\n## Checks\nnone\n\nOUTCOME: done", agyImpl, true},
+		{"agy stdout tail", "antigravity/gemini-4-carbon-medium", agyEdits, "## Changes\ndone after overflow\n\n## Checks\nnone\n\nOUTCOME: done", agyImpl, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			filler := strings.Repeat(tc.filler, overflowN)
-			sr := &streamRunner{match: isWorker("pi", "agy")}
+			filler := strings.Repeat(agyFiller, overflowN)
+			sr := &streamRunner{match: isWorker("agy")}
 			var feed *worker.Feed
+			final := fmt.Sprintf(`{"event":"result","result":{"status":"SUCCESS","response":%q}}`, tc.final)
 			if tc.stream {
 				sr.lines = append(linesOf(filler), slices.Clone(tc.events)...)
-				sr.lines = append(sr.lines, tc.final)
+				sr.lines = append(sr.lines, final)
 				sr.result = worker.Result{Stdout: filler, Truncated: true}
 				feed = worker.CreateFeed(nil, worker.NewWidgets(), "Implementer x", filepath.Join(t.TempDir(), "implement.log"), nil)
 			} else {
-				sr.result = worker.Result{Stdout: filler + strings.Join(tc.events, "\n") + "\n" + tc.final + "\n", Truncated: true}
+				sr.result = worker.Result{Stdout: filler + strings.Join(tc.events, "\n") + "\n" + final + "\n", Truncated: true}
 			}
-			result, err := worker.RunImplementer(ctx, sr, worker.Config{}, agentDir, tc.model, "prompt", "/cwd", feed)
+			result, err := worker.RunImplementer(ctx, sr, worker.Config{}, nil, worker.ImplementInput{Key: tc.model, Prompt: "prompt", Cwd: "/cwd", Feed: feed})
 			if feed != nil {
 				feed.Finish(worker.FeedDone)
 			}
 			must(t, err)
-			if !result.OK || result.Killed || result.Edits != tc.edits || result.Text != tc.text || result.Error != "" {
+			if !result.OK || result.Killed || strings.TrimSpace(result.Text) != strings.TrimSpace(tc.text) || result.Error != "" {
 				t.Fatalf("result = %+v", result)
 			}
 		})

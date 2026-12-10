@@ -280,7 +280,7 @@ func TestAntigravityKeys(t *testing.T) {
 		t.Fatalf("AntigravityID = %q", got)
 	}
 	if got := modelconfig.AntigravityID("zai/glm-5.4"); got != "zai/glm-5.4" {
-		t.Fatalf("AntigravityID of a Pi key must leave it alone: %q", got)
+		t.Fatalf("AntigravityID of a worker key must leave it alone: %q", got)
 	}
 	for _, key := range []string{"antigravity/gemini-x", "antigravity/anything"} {
 		if !modelconfig.IsAntigravity(key) {

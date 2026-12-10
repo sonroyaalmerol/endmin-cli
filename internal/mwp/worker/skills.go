@@ -14,7 +14,7 @@ import (
 const (
 	skillRootsEnv     = "SNRY_MWP_SKILL_ROOTS"
 	skillAllowlistEnv = "SNRY_MWP_SKILLS"
-	skillAgentDirEnv  = "PI_CODING_AGENT_DIR"
+	skillAgentDirEnv  = "SNRY_AGY_DIR"
 	defaultSkillFile  = "SKILL.md"
 	skillReadLimit    = 8192
 	skillFileLimit    = 1 << 20
@@ -78,19 +78,19 @@ func scoutSkillRoots() []string {
 		}
 		return roots
 	}
-	piDir := os.Getenv(skillAgentDirEnv)
+	agentDir := os.Getenv(skillAgentDirEnv)
 	home := ""
 	if h, err := os.UserHomeDir(); err == nil {
 		home = h
 	}
-	if piDir == "" && home != "" {
-		piDir = filepath.Join(home, ".pi", "agent")
+	if agentDir == "" && home != "" {
+		agentDir = filepath.Join(home, ".snry-agy")
 	}
 	cwd := ""
 	if wd, err := os.Getwd(); err == nil {
 		cwd = wd
 	}
-	return skills.Roots(piDir, home, cwd)
+	return skills.Roots(agentDir, home, cwd)
 }
 
 func readSkillFile(path string) ([]byte, error) {

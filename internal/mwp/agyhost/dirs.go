@@ -15,11 +15,10 @@ import (
 )
 
 const (
-	StateDirEnv   = "SNRY_MWP_AGY_DIR"
-	ModelEnv      = "SNRY_MWP_AGY_MODEL"
-	WorkspaceEnv  = "SNRY_MWP_AGY_WORKSPACE"
-	xdgConfigEnv  = "XDG_CONFIG_HOME"
-	piAgentDirEnv = "PI_CODING_AGENT_DIR"
+	StateDirEnv  = "SNRY_MWP_AGY_DIR"
+	ModelEnv     = "SNRY_MWP_AGY_MODEL"
+	WorkspaceEnv = "SNRY_MWP_AGY_WORKSPACE"
+	xdgConfigEnv = "XDG_CONFIG_HOME"
 
 	sessionsDirName = "sessions"
 	sessionFileExt  = ".json"
@@ -51,18 +50,6 @@ func StateDir(getenv func(string) string, home string) string {
 		return ""
 	}
 	return filepath.Join(home, ".config", "snry-mwp", "agy")
-}
-
-func PiAgentDir(getenv func(string) string, home string) string {
-	if getenv != nil {
-		if dir := strings.TrimSpace(getenv(piAgentDirEnv)); dir != "" {
-			return dir
-		}
-	}
-	if home == "" {
-		return ""
-	}
-	return filepath.Join(home, ".pi", "agent")
 }
 
 func SessionsDir(stateDir string) string {

@@ -315,7 +315,7 @@ func TestBeforeCompactRequestAndSummary(t *testing.T) {
 	if res.Cancel {
 		t.Fatalf("result = %+v, want a summary", res)
 	}
-	wantSummary := "Summary line.\n\nMore" + "\n\nModified paths tracked by Pi: a.go, b.go, c.go"
+	wantSummary := "Summary line.\n\nMore" + "\n\nModified paths tracked by snry-agy: a.go, b.go, c.go"
 	if res.Summary != wantSummary {
 		t.Fatalf("summary = %q, want %q", res.Summary, wantSummary)
 	}
@@ -412,23 +412,23 @@ func TestBeforeCompactDefaultFocusAndPaths(t *testing.T) {
 		paths = append(paths, fmt.Sprintf("pkg/file-%02d.go", i))
 	}
 	res = e.run(context.Background(), engine.CompactionEvent{Reason: "manual", Transcript: "T", ModifiedPaths: paths})
-	if want := "Summary" + "\n\nModified paths tracked by Pi: " + strings.Join(paths, ", "); res.Cancel || res.Summary != want {
+	if want := "Summary" + "\n\nModified paths tracked by snry-agy: " + strings.Join(paths, ", "); res.Cancel || res.Summary != want {
 		t.Fatalf("sixty paths: summary = %q, want %q", res.Summary, want)
 	}
 
 	shuffled := append(slices.Clone(paths[10:]), paths[:10]...)
 	res = e.run(context.Background(), engine.CompactionEvent{Reason: "manual", Transcript: "T", ModifiedPaths: shuffled})
-	if want := "Summary" + "\n\nModified paths tracked by Pi: " + strings.Join(paths, ", "); res.Cancel || res.Summary != want {
+	if want := "Summary" + "\n\nModified paths tracked by snry-agy: " + strings.Join(paths, ", "); res.Cancel || res.Summary != want {
 		t.Fatalf("paths must be sorted before the cap: summary = %q, want %q", res.Summary, want)
 	}
 
 	res = e.run(context.Background(), engine.CompactionEvent{Reason: "manual", Transcript: "T", ModifiedPaths: append(slices.Clone(paths), "pkg/file-60.go")})
-	if want := "Summary" + "\n\nModified paths tracked by Pi: " + strings.Join(paths, ", ") + " (and 1 more)"; res.Cancel || res.Summary != want {
+	if want := "Summary" + "\n\nModified paths tracked by snry-agy: " + strings.Join(paths, ", ") + " (and 1 more)"; res.Cancel || res.Summary != want {
 		t.Fatalf("sixty-one paths: summary = %q, want %q", res.Summary, want)
 	}
 
 	res = e.run(context.Background(), engine.CompactionEvent{Reason: "manual", Transcript: "T", ModifiedPaths: append(slices.Clone(paths), "pkg/file-60.go", "pkg/file-61.go", "pkg/file-62.go", "pkg/file-63.go", "pkg/file-64.go")})
-	if want := "Summary" + "\n\nModified paths tracked by Pi: " + strings.Join(paths, ", ") + " (and 5 more)"; res.Cancel || res.Summary != want {
+	if want := "Summary" + "\n\nModified paths tracked by snry-agy: " + strings.Join(paths, ", ") + " (and 5 more)"; res.Cancel || res.Summary != want {
 		t.Fatalf("sixty-five paths: summary = %q, want %q", res.Summary, want)
 	}
 }
@@ -809,7 +809,7 @@ func TestBeforeCompactCustomCompactionModels(t *testing.T) {
 		}
 	})
 
-	t.Run("a preference Pi no longer lists is reported and skipped", func(t *testing.T) {
+	t.Run("a preference the worker inventory no longer lists is reported and skipped", func(t *testing.T) {
 		e := newCompactEnv(t)
 		e.listModels("zai/glm-5.3-flash", "zai/gone")
 		e.setPrimary("glm-5.4")
@@ -818,12 +818,12 @@ func TestBeforeCompactCustomCompactionModels(t *testing.T) {
 		if res.Cancel || res.Summary != "Kept." || res.ModelID != "glm-5.3-flash" {
 			t.Fatalf("result = %+v, want the stale preference skipped for the listed one", res)
 		}
-		if got := e.lastNotify(); got != "Pi no longer lists the compaction preferences zai/glm-5.4; update mwp-models.json" {
+		if got := e.lastNotify(); got != "The worker inventory no longer lists the compaction preferences zai/glm-5.4; update mwp-models.json" {
 			t.Fatalf("last notify = %q, want the stale-preference warning", got)
 		}
 	})
 
-	t.Run("an inventory Pi could not list cancels with that error", func(t *testing.T) {
+	t.Run("an inventory the worker inventory could not list cancels with that error", func(t *testing.T) {
 		e := newCompactEnv(t)
 		e.setPrimary(alternateID)
 		e.fake.AvailableFn = func(context.Context) ([]ports.Model, error) {

@@ -22,7 +22,7 @@ func (d Deps) selectSkills(ctx context.Context, stage, prompt, cwd string) (rout
 	if h, err := os.UserHomeDir(); err == nil {
 		home = h
 	}
-	roots := skills.Roots(d.Config.piAgentDir(d.Store.AgentDir), home, repoRoot(cwd))
+	roots := skills.Roots(d.Store.AgentDir, home, repoRoot(cwd))
 	all := skills.Discover(roots)
 	var models ports.Models
 	if d.Host != nil {
@@ -69,19 +69,4 @@ func skillNote(sel router.SkillSelection) string {
 		names = append(names, skill.Name)
 	}
 	return fmt.Sprintf(SkillNoteFmt, strings.Join(names, ", "), sel.Source)
-}
-
-func skillEnv(sel router.SkillSelection, roots []string) []string {
-	if len(sel.Skills) == 0 || len(roots) == 0 {
-		return nil
-	}
-	env := []string{skillRootsEnv + "=" + strings.Join(roots, string(os.PathListSeparator))}
-	if sel.Full {
-		return env
-	}
-	names := make([]string, 0, len(sel.Skills))
-	for _, skill := range sel.Skills {
-		names = append(names, skill.Name)
-	}
-	return append(env, skillAllowlistEnv+"="+strings.Join(names, ","))
 }

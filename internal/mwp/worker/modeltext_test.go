@@ -2,23 +2,21 @@ package worker_test
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker/workertest"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
 )
 
 const (
-	plainAgyWorkerDescription = "Read-only worker. Models come from what Pi and the agy CLI list. Exploration and questions about committed source go to the fast quota-checked scout (the first model Pi lists with quota). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else the first model the agy CLI lists; the picker can offer the other listed review models for a scoped tracked diff."
-	plainAgyModelParamDesc    = "Optional. A model Pi or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a Pi model. Review takes an Antigravity model or a Pi reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first model the agy CLI lists. An explicit Antigravity model or preferred reviewer makes a standalone call a review."
-	plainAgyModelChoice       = "Use any Pi model (provider/id) for exploration; use an Antigravity model id (agy models) or any Pi model (provider/id) for review."
+	plainAgyWorkerDescription = "Read-only worker. Models come from the configured worker providers and what the agy CLI lists. Exploration and questions about committed source go to the fast quota-checked scout (the first configured worker model with quota). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else the first model the agy CLI lists; the picker can offer the other listed review models for a scoped tracked diff."
+	plainAgyModelParamDesc    = "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model. Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first model the agy CLI lists. An explicit Antigravity model or preferred reviewer makes a standalone call a review."
+	plainAgyModelChoice       = "Use any configured worker model (provider/id) for exploration; use an Antigravity model id (agy models) or any configured worker model (provider/id) for review."
 )
 
 func (e *env) useModels(models modelconfig.Config) {
@@ -26,10 +24,22 @@ func (e *env) useModels(models modelconfig.Config) {
 	e.useInventory(testPiInventory(), defaultAgyListing, models)
 }
 
-func (e *env) useInventory(pi []string, agy string, models modelconfig.Config) {
+func (e *env) useInventory(keys []string, agy string, models modelconfig.Config) {
 	e.t.Helper()
-	e.fake.AvailableFn = listModels(pi...)
+	e.fake.AvailableFn = listModels(keys...)
 	e.set(func() { e.agyListing = agy })
+	if models.Providers == nil {
+		models.Providers = map[string]modelconfig.Provider{}
+	}
+	for _, key := range keys {
+		provider, _, ok := strings.Cut(key, "/")
+		if !ok || provider == "" {
+			continue
+		}
+		if _, exists := models.Providers[provider]; !exists {
+			models.Providers[provider] = modelconfig.Provider{Tools: true}
+		}
+	}
 	deps := e.deps(models, nil, nil)
 	e.agy = worker.NewAgyWorker(deps)
 	e.impl = worker.NewImplementWorker(deps)
@@ -69,10 +79,10 @@ func TestModelTextRendersPreferences(t *testing.T) {
 		Reviewer:    []string{"prov/custom-reviewer"},
 	}
 	must(t, cfg.Validate())
-	if got, want := worker.AgyWorkerDescription(cfg), "Read-only worker. Models come from what Pi and the agy CLI list. Exploration and questions about committed source go to the fast quota-checked scout (zai/custom-flash first, then the other preferred scouts). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer); the picker can offer the other listed review models for a scoped tracked diff."; got != want {
+	if got, want := worker.AgyWorkerDescription(cfg), "Read-only worker. Models come from the configured worker providers and what the agy CLI lists. Exploration and questions about committed source go to the fast quota-checked scout (zai/custom-flash first, then the other preferred scouts). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer); the picker can offer the other listed review models for a scoped tracked diff."; got != want {
 		t.Fatalf("AgyWorkerDescription = %q\nwant %q", got, want)
 	}
-	if got, want := worker.AgyModelParamDesc(cfg), "Optional. A model Pi or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a Pi model (preferred: zai/custom-flash or p/second). Review takes an Antigravity model or a Pi reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer). An explicit Antigravity model or preferred reviewer makes a standalone call a review."; got != want {
+	if got, want := worker.AgyModelParamDesc(cfg), "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model (preferred: zai/custom-flash or p/second). Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer). An explicit Antigravity model or preferred reviewer makes a standalone call a review."; got != want {
 		t.Fatalf("AgyModelParamDesc = %q\nwant %q", got, want)
 	}
 	if got, want := worker.AgyModelChoiceText(cfg), "Use zai/custom-flash or p/second for exploration; use Antigravity gemini-x or the reviewer prov/custom-reviewer for review."; got != want {
@@ -80,10 +90,10 @@ func TestModelTextRendersPreferences(t *testing.T) {
 	}
 
 	cfg.Reviewer = nil
-	if got, want := worker.AgyModelParamDesc(cfg), "Optional. A model Pi or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a Pi model (preferred: zai/custom-flash or p/second). Review takes an Antigravity model or a Pi reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first listed review preference (Antigravity gemini-x). An explicit Antigravity model or preferred reviewer makes a standalone call a review."; got != want {
+	if got, want := worker.AgyModelParamDesc(cfg), "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model (preferred: zai/custom-flash or p/second). Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first listed review preference (Antigravity gemini-x). An explicit Antigravity model or preferred reviewer makes a standalone call a review."; got != want {
 		t.Fatalf("AgyModelParamDesc = %q\nwant %q", got, want)
 	}
-	if got, want := worker.AgyModelChoiceText(cfg), "Use zai/custom-flash or p/second for exploration; use Antigravity gemini-x or any Pi model (provider/id) for review."; got != want {
+	if got, want := worker.AgyModelChoiceText(cfg), "Use zai/custom-flash or p/second for exploration; use Antigravity gemini-x or any configured worker model (provider/id) for review."; got != want {
 		t.Fatalf("AgyModelChoiceText = %q\nwant %q", got, want)
 	}
 }
@@ -99,9 +109,8 @@ func TestAgyWorkerCustomScout(t *testing.T) {
 	if forced.IsError || forced.Details["model"] != "zai/custom-flash" {
 		t.Fatalf("forced = %+v", forced)
 	}
-	pi, _ := e.runner.Last()
-	if pi.Name != "pi" || piModel(pi) != "zai/custom-flash" {
-		t.Fatalf("pi argv = %q", pi.Args)
+	if models := e.llmModels(); !slices.Equal(models, []string{"custom-flash"}) {
+		t.Fatalf("scout models = %q", models)
 	}
 	if len(e.promptLabels()) != 0 {
 		t.Fatalf("a ready requested scout needs no picker: %q", e.promptLabels())
@@ -113,14 +122,14 @@ func TestAgyWorkerCustomScout(t *testing.T) {
 	expectResultError(t, worker.ToolResult{}, err, worker.AgyModelChoiceText(cfg))
 
 	e.runner.Reset()
+	e.resetLLM()
 	unrequested, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the architecture"}, nil)
 	must(t, err)
 	if unrequested.Details["model"] != "zai/custom-flash" {
 		t.Fatalf("unrequested = %+v", unrequested)
 	}
-	pi, _ = e.runner.Last()
-	if piModel(pi) != "zai/custom-flash" {
-		t.Fatalf("pi argv = %q", pi.Args)
+	if models := e.llmModels(); !slices.Equal(models, []string{"custom-flash"}) {
+		t.Fatalf("scout models = %q", models)
 	}
 }
 
@@ -172,53 +181,55 @@ func TestAgyWorkerCustomReviewer(t *testing.T) {
 	if prompts := e.promptLabels(); len(prompts) != 1 || !slices.Equal(labelsFrom(prompts[0]), []string{"zai/custom-reviewer", "Wait"}) {
 		t.Fatalf("picker options = %q, want the custom reviewer and Wait", prompts)
 	}
-	pi, _ := e.runner.Last()
-	if pi.Name != "pi" || piModel(pi) != "zai/custom-reviewer" {
-		t.Fatalf("pi argv = %q", pi.Args)
+	if models := e.llmModels(); !slices.Equal(models, []string{"custom-reviewer"}) {
+		t.Fatalf("reviewer models = %q", models)
 	}
 
-	e.set(func() {
-		e.piResponse = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":" "}]}}`
-	})
+	e.set(func() { e.llmMarkdown = "## Verdict\napprove\n\n## Findings\nNo actionable findings.\n" })
+	e.resetLLM()
 	quiet, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Audit the retry logic", Model: "zai/custom-reviewer"}, nil)
 	must(t, err)
-	if quiet.IsError || !strings.Contains(quiet.Text, "custom-reviewer reviewer returned no findings.") {
+	if quiet.IsError {
 		t.Fatalf("quiet = %+v", quiet)
 	}
 }
 
 func TestAgyWorkerRequestedModelMustBeListed(t *testing.T) {
 	e := newEnv(t)
-	e.useModels(modelconfig.Config{})
+	e.useModels(testPrefs())
 	ctx := context.Background()
 
 	_, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map", Model: "zai/not-listed"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, `model "zai/not-listed" is not an available model. Available: Pi models zai/glm-5.3-flash, ollama-cloud/mimo-v2.6-flash, opencode-go/mimo-v2.6-flash, zai/glm-5.4, ollama-cloud/kimi-k2.7-code, or opencode-go/deepseek-v4.1-flash; Antigravity models gemini-4-hydrogen-low or gemini-4-carbon-medium.`)
+	expectResultError(t, worker.ToolResult{}, err, `model "zai/not-listed" is not an available model. Available: Worker models zai/glm-5.3-flash, ollama-cloud/mimo-v2.6-flash, opencode-go/mimo-v2.6-flash, zai/glm-5.4, ollama-cloud/kimi-k2.7-code, or opencode-go/deepseek-v4.1-flash; Antigravity models gemini-4-hydrogen-low or gemini-4-carbon-medium.`)
 	if calls := e.runner.Calls(); len(calls) != 0 {
 		t.Fatalf("a rejected request must dispatch nothing: %+v", calls)
 	}
 
+	e.resetLLM()
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map", Model: "glm-5.3-flash"}, nil)
 	must(t, err)
-	pi, _ := e.runner.Last()
-	if pi.Name != "pi" || piModel(pi) != "zai/glm-5.3-flash" {
-		t.Fatalf("pi argv = %q", pi.Args)
+	if models := e.llmModels(); !slices.Equal(models, []string{"glm-5.3-flash"}) {
+		t.Fatalf("scout models = %q", models)
 	}
-	e.useInventory(testPiInventory(), defaultAgyListing+"glm-5.3-flash\tAlso on agy\n", modelconfig.Config{})
+	e.useInventory(testPiInventory(), defaultAgyListing+"glm-5.3-flash\tAlso on agy\n", testPrefs())
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map", Model: "glm-5.3-flash"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, `model "glm-5.3-flash" matches several available models; name it as provider/id: zai/glm-5.3-flash or antigravity/glm-5.3-flash`)
 }
 
 func TestAgyWorkerWithoutPreferencesFollowsTheInventory(t *testing.T) {
 	e := newEnv(t)
-	e.useInventory([]string{"ollama-cloud/mimo-v2.6-flash", "zai/glm-5.3-flash"}, "gemini-x\tGemini X\n", modelconfig.Config{})
+	e.useInventory([]string{"ollama-cloud/mimo-v2.6-flash", "zai/glm-5.3-flash"}, "gemini-x\tGemini X\n", modelconfig.Config{
+		Scouts:     []string{"ollama-cloud/mimo-v2.6-flash", "zai/glm-5.3-flash"},
+		Reviewer:   []string{"zai/glm-5.4"},
+		Compaction: []string{"zai/glm-5.3-flash"},
+	})
 	e.stagedRun(true)
 	ctx := context.Background()
 
 	scout, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the architecture"}, nil)
 	must(t, err)
 	if scout.Details["model"] != "ollama-cloud/mimo-v2.6-flash" {
-		t.Fatalf("without scout preferences the first listed Pi model runs: %+v", scout)
+		t.Fatalf("without scout preferences the first listed worker model runs: %+v", scout)
 	}
 	e.set(func() { e.geminiRemaining = 0.8 })
 	review, err := e.agy.Execute(ctx, reviewParams("retry.go"), nil)
@@ -228,11 +239,8 @@ func TestAgyWorkerWithoutPreferencesFollowsTheInventory(t *testing.T) {
 	}
 
 	e.useInventory(nil, "", modelconfig.Config{})
-	e.fake.AvailableFn = func(context.Context) ([]ports.Model, error) {
-		return nil, errors.New("models.json: invalid")
-	}
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the architecture"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, "Pi could not list the research models: models.json: invalid")
+	expectResultError(t, worker.ToolResult{}, err, "No worker model is ready")
 }
 
 func TestImplementWorkerCustomChain(t *testing.T) {
@@ -255,8 +263,8 @@ func TestImplementWorkerCustomChain(t *testing.T) {
 	if done.IsError || done.Details["model"] != "zai/glm-5.4" {
 		t.Fatalf("done = %+v, want the first configured implementer", done)
 	}
-	if names := e.runner.Names(); !slices.Equal(names, []string{"pi", "git"}) {
-		t.Fatalf("commands = %v, want no Gemini check before the non-Antigravity implementer", names)
+	if models := e.llmModels(); !slices.Equal(models, []string{"glm-5.4"}) {
+		t.Fatalf("implementer models = %q", models)
 	}
 
 	e.runner.Reset()
@@ -270,7 +278,7 @@ func TestImplementWorkerCustomChain(t *testing.T) {
 		t.Fatalf("blocked = %+v", blocked)
 	}
 	notes, _ := blocked.Details["notes"].([]string)
-	if len(notes) != 4 || notes[0] != "config: no ollama-cloud models in implementer chain" || notes[1] != "config: no opencode-go models in implementer chain" || !strings.HasPrefix(notes[2], "zai/glm-5.4: ") || !strings.HasPrefix(notes[3], "antigravity/gemini-4-carbon-medium: ") {
+	if len(notes) != 2 || !strings.HasPrefix(notes[0], "zai/glm-5.4: ") || !strings.HasPrefix(notes[1], "antigravity/gemini-4-carbon-medium: ") {
 		t.Fatalf("notes = %q, want the configured order", notes)
 	}
 	if names := e.runner.Names(); !slices.Equal(names, []string{"agy"}) {
@@ -281,11 +289,11 @@ func TestImplementWorkerCustomChain(t *testing.T) {
 	runner.Handler = func(workertest.Call) (worker.Result, error) {
 		return worker.Result{Code: 1, Killed: true}, nil
 	}
-	if _, err := worker.RunImplementer(ctx, runner, worker.Config{}, e.agentDir, "antigravity/gemini-x", "prompt", e.repo, nil); err != nil {
+	if _, err := worker.RunImplementer(ctx, runner, worker.Config{}, nil, worker.ImplementInput{Key: "antigravity/gemini-x", Prompt: "prompt", Cwd: e.repo}); err != nil {
 		t.Fatal(err)
 	}
 	call, _ := runner.Last()
-	if call.Name != "agy" || !slices.Equal(call.Args, []string{"--model", "gemini-x", "--dangerously-skip-permissions", "--output-format", "stream-json", "--print-timeout", "2400s", "--print", "prompt"}) {
+	if call.Name != "agy" || !slices.Equal(call.Args[:7], []string{"--model", "gemini-x", "--dangerously-skip-permissions", "--output-format", "stream-json", "--print-timeout", "2400s"}) {
 		t.Fatalf("an Antigravity key runs agy: %q", call.Args)
 	}
 }

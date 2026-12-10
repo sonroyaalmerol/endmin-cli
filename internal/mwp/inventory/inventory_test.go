@@ -44,7 +44,7 @@ func wantMissing(t *testing.T, missing *inventory.Missing, text string) {
 }
 
 func TestNewSetOrdersMeteredProvidersFirstAndKeysAntigravity(t *testing.T) {
-	pi := []ports.Model{
+	workerModels := []ports.Model{
 		{Provider: "anthropic", ID: "claude"},
 		{Provider: "zai", ID: "glm"},
 		{Provider: "", ID: "orphan"},
@@ -56,22 +56,22 @@ func TestNewSetOrdersMeteredProvidersFirstAndKeysAntigravity(t *testing.T) {
 		{ID: ""},
 		{Provider: "antigravity", ID: "gemini-y"},
 	}
-	set := inventory.NewSet(pi, nil, agy, nil)
-	wantStrings(t, set.PiKeys(), "zai/glm", "opencode-go/mimo", "anthropic/claude")
+	set := inventory.NewSet(workerModels, nil, agy, nil)
+	wantStrings(t, set.WorkerKeys(), "zai/glm", "opencode-go/mimo", "anthropic/claude")
 	wantStrings(t, set.AgyKeys(), "antigravity/gemini-x", "antigravity/gemini-y")
 	wantStrings(t, set.AgyIDs(), "gemini-x", "gemini-y")
-	if !set.PiListed("zai/glm") || !set.PiListed("anthropic/claude") || set.PiListed("antigravity/gemini-x") || set.PiListed("orphan") {
-		t.Fatalf("PiListed mismatch: %q", set.PiKeys())
+	if !set.WorkerListed("zai/glm") || !set.WorkerListed("anthropic/claude") || set.WorkerListed("antigravity/gemini-x") || set.WorkerListed("orphan") {
+		t.Fatalf("WorkerListed mismatch: %q", set.WorkerKeys())
 	}
 	if !set.AgyListed("gemini-x") || !set.AgyListed("antigravity/gemini-y") || set.AgyListed("zai/glm") || set.AgyListed("") {
 		t.Fatalf("AgyListed mismatch: %q", set.AgyKeys())
 	}
-	if got := full.Pi[0].Name; got != "GLM-5.4" {
-		t.Fatalf("the harness entry must keep its name: %+v", full.Pi[0])
+	if got := full.Worker[0].Name; got != "GLM-5.4" {
+		t.Fatalf("the harness entry must keep its name: %+v", full.Worker[0])
 	}
 
-	unreadable := inventory.NewSet(pi, errors.New("offline"), agy, errors.New("no agy"))
-	if len(unreadable.Pi) != 0 || len(unreadable.Agy) != 0 || unreadable.PiErr == nil || unreadable.AgyErr == nil {
+	unreadable := inventory.NewSet(workerModels, errors.New("offline"), agy, errors.New("no agy"))
+	if len(unreadable.Worker) != 0 || len(unreadable.Agy) != 0 || unreadable.WorkerErr == nil || unreadable.AgyErr == nil {
 		t.Fatalf("an unreadable inventory counts as empty and keeps its error: %+v", unreadable)
 	}
 }
@@ -79,7 +79,7 @@ func TestNewSetOrdersMeteredProvidersFirstAndKeysAntigravity(t *testing.T) {
 func TestResolveFindsKeysAndUniqueBareIds(t *testing.T) {
 	model, err := full.Resolve("ollama-cloud/mimo-v2.6-flash")
 	if err != nil || model != piListed[1] {
-		t.Fatalf("Resolve(Pi key) = (%+v, %v)", model, err)
+		t.Fatalf("Resolve(worker key) = (%+v, %v)", model, err)
 	}
 	model, err = full.Resolve("  antigravity/gemini-4-carbon-medium ")
 	if err != nil || model.Key() != "antigravity/gemini-4-carbon-medium" || model.Name != "Gemini 4 Carbon (Medium)" {
@@ -91,7 +91,7 @@ func TestResolveFindsKeysAndUniqueBareIds(t *testing.T) {
 	}
 	model, err = full.Resolve("claude-sonnet-5-5")
 	if err != nil || model.Key() != "anthropic/claude-sonnet-5-5" {
-		t.Fatalf("Resolve(bare Pi id unique across inventories) = (%+v, %v)", model, err)
+		t.Fatalf("Resolve(bare worker id unique across inventories) = (%+v, %v)", model, err)
 	}
 	slashes := inventory.NewSet([]ports.Model{{Provider: "openrouter", ID: "anthropic/claude-3.5-sonnet"}}, nil, nil, nil)
 	if model, err = slashes.Resolve("openrouter/anthropic/claude-3.5-sonnet"); err != nil || model.ID != "anthropic/claude-3.5-sonnet" {
@@ -100,7 +100,7 @@ func TestResolveFindsKeysAndUniqueBareIds(t *testing.T) {
 }
 
 func TestResolveReportsMissingAndAmbiguousModels(t *testing.T) {
-	listing := "Available: Pi models zai/glm-5.4, ollama-cloud/mimo-v2.6-flash, or anthropic/claude-sonnet-5-5; Antigravity models gemini-4-hydrogen-low or gemini-4-carbon-medium."
+	listing := "Available: Worker models zai/glm-5.4, ollama-cloud/mimo-v2.6-flash, or anthropic/claude-sonnet-5-5; Antigravity models gemini-4-hydrogen-low or gemini-4-carbon-medium."
 	_, err := full.Resolve("zai/nope")
 	if err == nil || !errors.Is(err, inventory.ErrNotListed) || err.Error() != `model "zai/nope" is not an available model. `+listing {
 		t.Fatalf("Resolve(unlisted key) = %v", err)
@@ -114,31 +114,31 @@ func TestResolveReportsMissingAndAmbiguousModels(t *testing.T) {
 	}
 
 	shared := inventory.NewSet(
-		[]ports.Model{{Provider: "pi-provider", ID: "shared"}, {Provider: "zai", ID: "glm"}},
+		[]ports.Model{{Provider: "local-provider", ID: "shared"}, {Provider: "zai", ID: "glm"}},
 		nil,
 		[]ports.Model{{Provider: "antigravity", ID: "shared"}},
 		nil,
 	)
 	_, err = shared.Resolve("shared")
-	if err == nil || !errors.Is(err, inventory.ErrAmbiguous) || err.Error() != `model "shared" matches several available models; name it as provider/id: pi-provider/shared or antigravity/shared` {
+	if err == nil || !errors.Is(err, inventory.ErrAmbiguous) || err.Error() != `model "shared" matches several available models; name it as provider/id: local-provider/shared or antigravity/shared` {
 		t.Fatalf("Resolve(ambiguous) = %v", err)
 	}
 	if model, err := shared.Resolve("antigravity/shared"); err != nil || model.Key() != "antigravity/shared" {
 		t.Fatalf("the key form must disambiguate: (%+v, %v)", model, err)
 	}
-	if model, err := shared.Resolve("pi-provider/shared"); err != nil || model.Key() != "pi-provider/shared" {
-		t.Fatalf("the Pi key form must disambiguate: (%+v, %v)", model, err)
+	if model, err := shared.Resolve("local-provider/shared"); err != nil || model.Key() != "local-provider/shared" {
+		t.Fatalf("the worker key form must disambiguate: (%+v, %v)", model, err)
 	}
 }
 
 func TestListingNamesUnreadableAndEmptyInventories(t *testing.T) {
-	set := inventory.Set{PiErr: errors.New("registry offline"), AgyErr: errors.New("agy models: exited with code 1: not signed in")}
-	want := "Available: Pi models: unavailable (registry offline); Antigravity models: unavailable (agy models: exited with code 1: not signed in)."
+	set := inventory.Set{WorkerErr: errors.New("registry offline"), AgyErr: errors.New("agy models: exited with code 1: not signed in")}
+	want := "Available: Worker models: unavailable (registry offline); Antigravity models: unavailable (agy models: exited with code 1: not signed in)."
 	if got := set.Listing(); got != want {
 		t.Fatalf("Listing = %q\nwant %q", got, want)
 	}
 	empty := inventory.NewSet(nil, nil, nil, nil)
-	want = "Available: Pi models: none (sign in to a provider in Pi (/login) or add one to its models.json); Antigravity models: none (sign in to the agy CLI)."
+	want = "Available: Worker models: none (" + inventory.WorkerHint + "); Antigravity models: none (sign in to the agy CLI)."
 	if got := empty.Listing(); got != want {
 		t.Fatalf("Listing(empty) = %q\nwant %q", got, want)
 	}
@@ -151,48 +151,48 @@ func TestListingNamesUnreadableAndEmptyInventories(t *testing.T) {
 		many = append(many, ports.Model{Provider: "p", ID: fmt.Sprintf("m%c%c", 'a'+i%26, 'a'+i/26)})
 	}
 	got := inventory.NewSet(many, nil, nil, nil).Listing()
-	if !strings.HasPrefix(got, "Available: Pi models p/maa, p/mba, p/mca,") || !strings.HasSuffix(got, " or p/mnb and 5 more; Antigravity models: none (sign in to the agy CLI).") || strings.Contains(got, "p/mob") {
+	if !strings.HasPrefix(got, "Available: Worker models p/maa, p/mba, p/mca,") || !strings.HasSuffix(got, " or p/mnb and 5 more; Antigravity models: none (sign in to the agy CLI).") || strings.Contains(got, "p/mob") {
 		t.Fatalf("a long inventory must be capped at 40 entries: %q", got)
 	}
 	two := inventory.NewSet(piListed[:1], nil, agyListed[:1], nil)
-	if got := two.Listing(); got != "Available: Pi models zai/glm-5.4; Antigravity models gemini-4-hydrogen-low." {
+	if got := two.Listing(); got != "Available: Worker models zai/glm-5.4; Antigravity models gemini-4-hydrogen-low." {
 		t.Fatalf("Listing(single entries) = %q", got)
 	}
 }
 
-func TestPiCandidatesFollowPreferencesOrInventory(t *testing.T) {
-	keys, missing := full.PiCandidates("research", nil)
+func TestWorkerCandidatesFollowPreferencesOrInventory(t *testing.T) {
+	keys, missing := full.WorkerCandidates("research", nil)
 	if missing != nil {
 		t.Fatalf("without preferences the inventory is the chain: %v", missing)
 	}
 	wantStrings(t, keys, "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "anthropic/claude-sonnet-5-5")
 
-	keys, missing = full.PiCandidates("research", []string{"anthropic/claude-sonnet-5-5", "zai/glm-5.4"})
+	keys, missing = full.WorkerCandidates("research", []string{"anthropic/claude-sonnet-5-5", "zai/glm-5.4"})
 	if missing != nil {
 		t.Fatalf("listed preferences: %v", missing)
 	}
 	wantStrings(t, keys, "anthropic/claude-sonnet-5-5", "zai/glm-5.4")
 
-	keys, missing = full.PiCandidates("research", []string{"zai/gone", "ollama-cloud/mimo-v2.6-flash", "zai/also-gone"})
+	keys, missing = full.WorkerCandidates("research", []string{"zai/gone", "ollama-cloud/mimo-v2.6-flash", "zai/also-gone"})
 	wantStrings(t, keys, "ollama-cloud/mimo-v2.6-flash")
 	if missing != nil {
 		t.Fatalf("one listed preference is enough; the stale ones are not substituted: %v", missing)
 	}
 
-	keys, missing = full.PiCandidates("research", []string{"zai/gone", "zai/also-gone"})
+	keys, missing = full.WorkerCandidates("research", []string{"zai/gone", "zai/also-gone"})
 	if keys != nil {
 		t.Fatalf("stale preferences must not be substituted: %q", keys)
 	}
-	wantMissing(t, missing, "Pi lists none of the configured research models (zai/gone or zai/also-gone); update mwp-models.json or make them available")
+	wantMissing(t, missing, "The MWP worker lists none of the configured research models (zai/gone or zai/also-gone); update mwp-models.json or make them available")
 
-	keys, missing = inventory.NewSet(nil, nil, nil, nil).PiCandidates("review", nil)
+	keys, missing = inventory.NewSet(nil, nil, nil, nil).WorkerCandidates("review", nil)
 	if keys != nil {
 		t.Fatalf("an empty inventory has no candidates: %q", keys)
 	}
-	wantMissing(t, missing, "Pi lists no review models; sign in to a provider in Pi (/login) or add one to its models.json")
+	wantMissing(t, missing, "The MWP worker lists no review models; "+inventory.WorkerHint)
 
-	keys, missing = inventory.NewSet(piListed, errors.New("registry offline"), nil, nil).PiCandidates("review", []string{"zai/glm-5.4"})
-	if keys != nil || missing == nil || missing.Error() != "Pi could not list the review models: registry offline" || missing.Err == nil || missing.Inventory != inventory.PiName {
+	keys, missing = inventory.NewSet(piListed, errors.New("registry offline"), nil, nil).WorkerCandidates("review", []string{"zai/glm-5.4"})
+	if keys != nil || missing == nil || missing.Error() != "The MWP worker could not list the review models: registry offline" || missing.Err == nil || missing.Inventory != inventory.WorkerName {
 		t.Fatalf("unreadable inventory = (%q, %+v)", keys, missing)
 	}
 }
@@ -230,7 +230,7 @@ func TestImplementerCandidatesChain(t *testing.T) {
 	if keys != nil {
 		t.Fatalf("stale preferences must not be substituted: %q", keys)
 	}
-	wantMissing(t, missing, "Neither harness lists none of the configured implementer models (zai/gone or antigravity/gemini-9-ogre-low); update mwp-models.json or make them available")
+	wantMissing(t, missing, "Neither inventory lists none of the configured implementer models (zai/gone or antigravity/gemini-9-ogre-low); update mwp-models.json or make them available")
 
 	unreadable := inventory.NewSet(piListed, nil, nil, errors.New("agy: not found"))
 	keys, missing = unreadable.ImplementerCandidates([]string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4"})
@@ -242,7 +242,7 @@ func TestImplementerCandidatesChain(t *testing.T) {
 		t.Fatalf("Unavailable = %q", notes)
 	}
 	_, missing = unreadable.ImplementerCandidates([]string{"antigravity/gemini-4-carbon-medium"})
-	wantMissing(t, missing, "Neither harness lists none of the configured implementer models (antigravity/gemini-4-carbon-medium); The agy CLI: agy: not found; update mwp-models.json or make them available")
+	wantMissing(t, missing, "Neither inventory lists none of the configured implementer models (antigravity/gemini-4-carbon-medium); The agy CLI: agy: not found; update mwp-models.json or make them available")
 
 	keys, missing = inventory.NewSet(piListed, nil, nil, errors.New("agy: not found")).ImplementerCandidates(nil)
 	wantStrings(t, keys, "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "anthropic/claude-sonnet-5-5")
@@ -250,15 +250,15 @@ func TestImplementerCandidatesChain(t *testing.T) {
 		t.Fatalf("one readable inventory still gives a chain: %v", missing)
 	}
 	_, missing = inventory.NewSet(nil, nil, nil, errors.New("agy: not found")).ImplementerCandidates(nil)
-	wantMissing(t, missing, "Neither harness could not list the implementer models: The agy CLI: agy: not found; Pi lists none")
-	_, missing = inventory.NewSet(nil, errors.New("no Pi here"), nil, errors.New("agy: not found")).ImplementerCandidates(nil)
-	wantMissing(t, missing, "Neither harness could not list the implementer models: The agy CLI: agy: not found; Pi: no Pi here")
+	wantMissing(t, missing, "Neither inventory could not list the implementer models: The agy CLI: agy: not found; The MWP worker lists none")
+	_, missing = inventory.NewSet(nil, errors.New("no worker here"), nil, errors.New("agy: not found")).ImplementerCandidates(nil)
+	wantMissing(t, missing, "Neither inventory could not list the implementer models: The agy CLI: agy: not found; The MWP worker: no worker here")
 	_, missing = inventory.NewSet(nil, nil, nil, nil).ImplementerCandidates(nil)
-	wantMissing(t, missing, "Neither harness lists no implementer models; sign in to the agy CLI or to a provider in Pi (/login), or add one to its models.json")
+	wantMissing(t, missing, "Neither inventory lists no implementer models; "+inventory.NeitherHint)
 	if notes := full.Unavailable(); notes != nil {
 		t.Fatalf("readable inventories add no note: %q", notes)
 	}
-	if notes := inventory.NewSet(nil, errors.New("a"), nil, errors.New("b")).Unavailable(); len(notes) != 2 || notes[0] != "Pi could not list its models: a" || notes[1] != "The agy CLI could not list its models: b" {
+	if notes := inventory.NewSet(nil, errors.New("a"), nil, errors.New("b")).Unavailable(); len(notes) != 2 || notes[0] != "The MWP worker could not list its models: a" || notes[1] != "The agy CLI could not list its models: b" {
 		t.Fatalf("Unavailable = %q", notes)
 	}
 }
@@ -271,7 +271,7 @@ func TestApplyNeverBringsBackUnlistedModels(t *testing.T) {
 		t.Fatalf("without preferences the inventory order is kept: %q %q", keys, stale)
 	}
 	keys[0] = "changed"
-	if full.PiKeys()[0] != "zai/glm-5.4" {
+	if full.WorkerKeys()[0] != "zai/glm-5.4" {
 		t.Fatal("Apply must copy the inventory")
 	}
 }

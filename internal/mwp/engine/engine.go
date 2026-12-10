@@ -17,15 +17,11 @@ import (
 )
 
 type Config struct {
-	AgentDir        string
-	PiAgentDir      string
-	PiBinary        string
-	ScoutExtension  string
-	OllamaExtension string
-	Endpoints       availability.Endpoints
-	Models          modelconfig.Config
-	Events          func(kind string, data any)
-	Classifier      Classifier
+	AgentDir   string
+	Endpoints  availability.Endpoints
+	Models     modelconfig.Config
+	Events     func(kind string, data any)
+	Classifier Classifier
 }
 
 type Classifier interface {
@@ -129,15 +125,10 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		Doer:      doer,
 		Endpoints: cfg.Endpoints,
 		Store:     workflow.New(agentDir),
-		Config: worker.Config{
-			PiAgentDir:      cfg.PiAgentDir,
-			PiBinary:        cfg.PiBinary,
-			ScoutExtension:  cfg.ScoutExtension,
-			OllamaExtension: cfg.OllamaExtension,
-			Models:          cfg.Models,
-		},
+		Config:    worker.Config{Models: cfg.Models},
 		Agy:       worker.NewAgyCatalog(runner),
 		Escalator: router.NewEscalator(),
+		Loop:      worker.NewReviewLoop(),
 	}
 	return &Engine{
 		host:           host,

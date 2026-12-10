@@ -45,28 +45,15 @@ type Skill struct {
 	Dir         string
 }
 
-func Roots(piAgentDir, home, repoRoot string) []string {
+func Roots(agentDir, home, repoRoot string) []string {
 	var candidates []string
-	if piAgentDir != "" {
-		candidates = append(candidates, filepath.Join(piAgentDir, "skills"))
+	if agentDir != "" {
+		candidates = append(candidates, filepath.Join(agentDir, "skills"))
 	}
 	if home != "" {
 		candidates = append(candidates, filepath.Join(home, ".agents", "skills"))
 	}
-	if piAgentDir != "" {
-		for _, pattern := range []string{
-			filepath.Join(piAgentDir, "npm", "node_modules", "*", "skills"),
-			filepath.Join(piAgentDir, "npm", "node_modules", "@*", "*", "skills"),
-		} {
-			matches, err := filepath.Glob(pattern)
-			if err != nil {
-				continue
-			}
-			candidates = append(candidates, matches...)
-		}
-	}
 	if repoRoot != "" {
-		candidates = append(candidates, filepath.Join(repoRoot, ".pi", "skills"))
 		candidates = append(candidates, filepath.Join(repoRoot, ".agents", "skills"))
 	}
 	seen := make(map[string]bool, len(candidates))

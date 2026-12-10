@@ -28,9 +28,9 @@ const (
 )
 
 var (
-	ErrNilContext    = errors.New("agyhost: nil context")
-	ErrUnsupported   = errors.New("model completion and API keys are not available on the agy host; the agy CLI runs the model")
-	ErrNoPiInventory = errors.New("the agy host has no Pi model inventory; Pi lists its own models")
+	ErrNilContext        = errors.New("agyhost: nil context")
+	ErrUnsupported       = errors.New("model completion and API keys are not available on the agy host; the agy CLI runs the model")
+	ErrNoWorkerInventory = errors.New("the agy host has no worker model inventory; configure providers in mwp-models.json and set <PROVIDER>_API_KEY or agentDir/keys/<provider>")
 )
 
 type Options struct {
@@ -59,11 +59,10 @@ type Status struct {
 type Host struct {
 	Engine *engine.Engine
 
-	stateDir   string
-	piAgentDir string
-	models     modelconfig.Config
-	sess       *session
-	opts       Options
+	stateDir string
+	models   modelconfig.Config
+	sess     *session
+	opts     Options
 
 	mu       sync.Mutex
 	notices  []Notice
@@ -102,18 +101,16 @@ func newEngine(opts Options, root string) (*Host, error) {
 		st.Cwd = root
 	}
 	host := &Host{
-		stateDir:   opts.StateDir,
-		models:     models,
-		opts:       opts,
-		piAgentDir: PiAgentDir(opts.Getenv, opts.Home),
-		current:    primaryModel(models, opts.Getenv),
+		stateDir: opts.StateDir,
+		models:   models,
+		opts:     opts,
+		current:  primaryModel(models, opts.Getenv),
 	}
 	host.sess = newSession(path, st, found, opts.NewID, host.persistError)
 	host.Engine = engine.New(host, opts.Runner, opts.Doer, engine.Config{
-		AgentDir:   opts.StateDir,
-		PiAgentDir: host.piAgentDir,
-		Endpoints:  opts.Endpoints,
-		Models:     models,
+		AgentDir:  opts.StateDir,
+		Endpoints: opts.Endpoints,
+		Models:    models,
 	})
 	return host, nil
 }
@@ -149,10 +146,6 @@ func (o Options) withDefaults() Options {
 
 func (h *Host) StateDir() string {
 	return h.stateDir
-}
-
-func (h *Host) PiAgentDir() string {
-	return h.piAgentDir
 }
 
 func (h *Host) SessionPath() string {
@@ -273,8 +266,12 @@ func (h *Host) APIKey(context.Context, string) (string, error) {
 	return "", ErrUnsupported
 }
 
-func (h *Host) Available(context.Context) ([]ports.Model, error) {
-	return nil, ErrNoPiInventory
+func (h *Host) Available(ctx context.Context) ([]ports.Model, error) {
+	models, err := worker.WorkerModels(ctx, h.models, h.stateDir)
+	if err != nil {
+		return nil, ErrNoWorkerInventory
+	}
+	return models, nil
 }
 
 func (h *Host) Complete(context.Context, ports.CompleteRequest) (ports.CompleteResponse, error) {

@@ -17,7 +17,7 @@ func preferred(keys ...string) string {
 
 func scoutLead(scouts []string) string {
 	if len(scouts) == 0 {
-		return "the first model Pi lists with quota"
+		return "the first configured worker model with quota"
 	}
 	return scouts[0] + " first, then the other preferred scouts"
 }
@@ -42,7 +42,7 @@ func reviewPrefs(antigravity, reviewers []string) string {
 
 func scoutChoices(scouts []string) string {
 	if len(scouts) == 0 {
-		return "any Pi model (provider/id)"
+		return "any configured worker model (provider/id)"
 	}
 	return modelconfig.JoinOr(scouts)
 }
@@ -57,7 +57,7 @@ func reviewChoices(antigravity, reviewers []string) string {
 	if len(reviewers) > 0 {
 		parts = append(parts, "the reviewer "+modelconfig.JoinOr(reviewers))
 	} else {
-		parts = append(parts, "any Pi model (provider/id)")
+		parts = append(parts, "any configured worker model (provider/id)")
 	}
 	return strings.Join(parts, " or ")
 }

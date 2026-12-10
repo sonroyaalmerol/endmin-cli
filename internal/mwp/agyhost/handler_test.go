@@ -120,7 +120,7 @@ func TestHandoffAdvanceStartsDesign(t *testing.T) {
 	}
 	f.discover(host, id)
 	text, isError = f.call(h, "mwp_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"advance"}`, handoffDoc(workflow.StageResearch, "# Findings")))
-	want := fmt.Sprintf(`Handoff saved: %s. Stop now; Pi applies outcome "advance" automatically when this turn settles.`, f.store.ArtifactPath(id, 0)) + instructionsSep + f.kickoff(id, workflow.StageDesign)
+	want := fmt.Sprintf(`Handoff saved: %s. Stop now; snry-agy applies outcome "advance" automatically when this turn settles.`, f.store.ArtifactPath(id, 0)) + instructionsSep + f.kickoff(id, workflow.StageDesign)
 	if isError || text != want {
 		t.Fatalf("handoff = %q (%v)\nwant %q", text, isError, want)
 	}
@@ -146,7 +146,7 @@ func TestHandoffAdvanceStartsDesign(t *testing.T) {
 	f.expectStatus(host, "MWP "+id+": Design")
 
 	text, isError = f.call(h, "mwp_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"advance"}`, handoffDoc(workflow.StageDesign, "# Design")))
-	want = fmt.Sprintf(`Handoff saved: %s. Stop now; Pi applies outcome "advance" automatically when this turn settles.`, f.store.ArtifactPath(id, 1)) + instructionsSep + f.kickoff(id, workflow.StagePlan)
+	want = fmt.Sprintf(`Handoff saved: %s. Stop now; snry-agy applies outcome "advance" automatically when this turn settles.`, f.store.ArtifactPath(id, 1)) + instructionsSep + f.kickoff(id, workflow.StagePlan)
 	if isError || text != want {
 		t.Fatalf("second advance = %q (%v)\nwant %q", text, isError, want)
 	}
@@ -185,7 +185,7 @@ func TestSessionStateSurvivesRestart(t *testing.T) {
 	}
 
 	text, isError := f.call(h, "mwp_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"advance"}`, handoffDoc(workflow.StageResearch, "# Findings")))
-	want := fmt.Sprintf(`Handoff saved: %s. Stop now; Pi applies outcome "advance" automatically when this turn settles.`, f.store.ArtifactPath(id, 0)) + instructionsSep + f.kickoff(id, workflow.StageDesign)
+	want := fmt.Sprintf(`Handoff saved: %s. Stop now; snry-agy applies outcome "advance" automatically when this turn settles.`, f.store.ArtifactPath(id, 0)) + instructionsSep + f.kickoff(id, workflow.StageDesign)
 	if isError || text != want {
 		t.Fatalf("handoff after restart = %q (%v)\nwant %q", text, isError, want)
 	}
@@ -209,7 +209,7 @@ func TestHandoffDoneCompletesRun(t *testing.T) {
 	f.discover(host, id)
 	text, isError := f.call(h, "mwp_handoff", fmt.Sprintf(`{"markdown":%q,"outcome":"done"}`, handoffDoc(workflow.StageResearch, "# Audit only")))
 	path := f.store.ArtifactPath(id, 0)
-	want := fmt.Sprintf(`Handoff saved: %s. Stop now; Pi applies outcome "done" automatically when this turn settles.`, path) + "\n\n" + agyhost.NoticesHeading + "\n- [info] " + fmt.Sprintf(engine.NotifyCompleteFmt, path)
+	want := fmt.Sprintf(`Handoff saved: %s. Stop now; snry-agy applies outcome "done" automatically when this turn settles.`, path) + "\n\n" + agyhost.NoticesHeading + "\n- [info] " + fmt.Sprintf(engine.NotifyCompleteFmt, path)
 	if isError || text != want {
 		t.Fatalf("done handoff = %q (%v)\nwant %q", text, isError, want)
 	}

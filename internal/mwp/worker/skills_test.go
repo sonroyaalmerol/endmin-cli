@@ -1,15 +1,12 @@
 package worker_test
 
 import (
-	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker/workertest"
 )
 
 func installSkill(t *testing.T) string {
@@ -52,20 +49,6 @@ func TestScoutSkillReadsInstalledSkills(t *testing.T) {
 	must(t, err)
 	if past != worker.NoLinesInRange {
 		t.Fatalf("past the end = %q", past)
-	}
-}
-
-func TestScoutSkillDiscoversThePiAgentDir(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("SNRY_MWP_SKILL_ROOTS", "")
-	t.Setenv("SNRY_MWP_SKILLS", "")
-	piDir := t.TempDir()
-	write(t, filepath.Join(piDir, "skills", "golang", "SKILL.md"), "---\nname: golang\ndescription: Go style\n---\nbody\n")
-	t.Setenv("PI_CODING_AGENT_DIR", piDir)
-	got, err := worker.ScoutSkill("golang", "", 1, 1)
-	must(t, err)
-	if got != "golang/SKILL.md:1: ---" {
-		t.Fatalf("skill = %q", got)
 	}
 }
 
@@ -123,28 +106,16 @@ func TestScoutSkillReadsLargeSkillFiles(t *testing.T) {
 	}
 }
 
-func TestRunScoutForwardsExtraEnv(t *testing.T) {
+func TestScoutSkillDiscoversTheAgentDir(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("SNRY_MWP_SKILL_ROOTS", "")
+	t.Setenv("SNRY_MWP_SKILLS", "")
 	agentDir := t.TempDir()
-	write(t, filepath.Join(agentDir, "auth.json"), "{}")
-	runner := &workertest.Runner{}
-	runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if call.Name == "git" {
-			return workertest.OK("/repo\n"), nil
-		}
-		return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"ok"}]}}`), nil
-	}
-	cfg := worker.Config{PiBinary: "/opt/pi", ScoutExtension: "/ext/scout.ts"}
-	extra := []string{"SNRY_MWP_SKILL_ROOTS=/skills", "SNRY_MWP_SKILLS=golang"}
-	if _, err := worker.RunScout(context.Background(), runner, cfg, agentDir, "zai/glm-5.3-flash", "task", "/repo", "", nil, extra); err != nil {
-		t.Fatal(err)
-	}
-	call, ok := runner.Last()
-	if !ok || call.Name != "/opt/pi" {
-		t.Fatalf("last call = %+v", call)
-	}
-	for _, want := range extra {
-		if !slices.Contains(call.Opts.Env, want) {
-			t.Fatalf("env = %q, want %q", call.Opts.Env, want)
-		}
+	write(t, filepath.Join(agentDir, "skills", "golang", "SKILL.md"), "---\nname: golang\ndescription: Go style\n---\nbody\n")
+	t.Setenv("SNRY_AGY_DIR", agentDir)
+	got, err := worker.ScoutSkill("golang", "", 1, 1)
+	must(t, err)
+	if got != "golang/SKILL.md:1: ---" {
+		t.Fatalf("skill = %q", got)
 	}
 }

@@ -284,44 +284,6 @@ func JSONLines(parse func(map[string]any) []string, feed *Feed) func(string) {
 	}
 }
 
-func PiEventLines(event map[string]any) []string {
-	switch event["type"] {
-	case "tool_execution_start":
-		return []string{Arrow + str(event["toolName"]) + " " + clip(argsSummary(event["args"]), 120)}
-	case "tool_execution_end":
-		if event["isError"] == true {
-			var parts []string
-			if result, ok := event["result"].(map[string]any); ok {
-				blocks, _ := result["content"].([]any)
-				for _, raw := range blocks {
-					block, _ := raw.(map[string]any)
-					parts = append(parts, str(block["text"]))
-				}
-			}
-			return []string{Cross + fmt.Sprintf(ToolFailedFmt, str(event["toolName"]), clip(strings.Join(parts, " "), 120))}
-		}
-	case "message_end":
-		message, _ := event["message"].(map[string]any)
-		if message == nil || message["role"] != "assistant" {
-			return nil
-		}
-		text := strings.Join(textBlocks(message["content"]), " ")
-		var lines []string
-		if strings.TrimSpace(text) != "" {
-			lines = append(lines, Chat+clip(text, clipWidth))
-		}
-		if message["stopReason"] == "error" {
-			detail := str(message["errorMessage"])
-			if detail == "" {
-				detail = UnknownError
-			}
-			lines = append(lines, fmt.Sprintf(ModelErrorFmt, clip(detail, clipWidth)))
-		}
-		return lines
-	}
-	return nil
-}
-
 type AgyParser struct {
 	text string
 }

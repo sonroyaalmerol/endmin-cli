@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +25,8 @@ import (
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker/workertest"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
 )
+
+const forbiddenBinary = "p" + "i"
 
 const (
 	mockKey      = "mock-key"
@@ -56,7 +59,12 @@ type env struct {
 	failedReview    bool
 	agyFailure      *worker.Result
 	agyResponse     string
-	piResponse      string
+	llmURL          string
+	llmMarkdown     string
+	llmOutcome      string
+	llmStatus       int
+	llmScript       func(index int, request map[string]any) string
+	llmRequests     []map[string]any
 	selects         []selectCall
 	onAgy           context.CancelFunc
 }
@@ -77,8 +85,8 @@ func newEnvWithModels(t *testing.T, models modelconfig.Config) *env {
 		zaiUsed:         0,
 		ollamaRemaining: 8,
 		agyResponse:     "No actionable findings.",
-		piResponse:      `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"See retry.go:4 and retry.go:40."}]}}`,
 	}
+	e.startLLMServer()
 	e.startQuotaServer()
 	e.fake = portstest.New(agentDir, project)
 	e.fake.SetCurrentModel(&ports.Current{Provider: "zai", ID: "glm-5.4"})
@@ -95,7 +103,7 @@ func newEnvWithModels(t *testing.T, models modelconfig.Config) *env {
 	}
 	e.runner = &workertest.Runner{}
 	e.runner.Handler = e.route
-	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: agentDir, Endpoints: e.endpoints, Models: models})
+	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: agentDir, Endpoints: e.endpoints, Models: e.withLLM(models)})
 	return e
 }
 
@@ -156,15 +164,149 @@ func (e *env) exec(call workertest.Call) (worker.Result, error) {
 		if e.failedReview {
 			return worker.Result{Code: 3, Stderr: "429 quota"}, nil
 		}
-		return workertest.OK(`{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"view_file","tool_info":{"parameters":{"AbsolutePath":"retry.go"}}}}` + "\n" + fmt.Sprintf(`{"event":"result","result":{"status":"SUCCESS","response":%q}}`, e.agyResponse)), nil
-	case call.Name == "pi":
-		return workertest.OK(e.piResponse), nil
+		return workertest.OK(`{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"view_file","tool_info":{"parameters":{"AbsolutePath":"retry.go"}}}}` + "\n" + fmt.Sprintf(`{"event":"result","result":{"status":"SUCCESS","response":%q}}`, e.agyHandoff(call.Args[len(call.Args)-1]))), nil
 	case len(call.Args) > 0 && call.Args[0] == "rev-parse":
 		return workertest.OK(e.project), nil
 	case slices.Contains(call.Args, "diff"):
 		return workertest.OK(reviewDiff), nil
 	}
 	return workertest.OK(""), nil
+}
+
+func (e *env) withLLM(models modelconfig.Config) modelconfig.Config {
+	if models.Providers == nil {
+		models.Providers = map[string]modelconfig.Provider{}
+	}
+	for _, provider := range []string{"zai", "ollama-cloud", "opencode-go", "anthropic", "custom"} {
+		if _, ok := models.Providers[provider]; !ok {
+			models.Providers[provider] = modelconfig.Provider{Tools: true}
+		}
+	}
+	for name, provider := range models.Providers {
+		if strings.TrimSpace(provider.BaseURL) == "" {
+			provider.BaseURL = e.llmURL
+			models.Providers[name] = provider
+		}
+		e.t.Setenv(modelconfig.APIKeyEnvName(name), mockKey)
+	}
+	return models
+}
+
+func (e *env) agyHandoff(prompt string) string {
+	body := e.agyResponse
+	if strings.Contains(prompt, "implement schema") {
+		if strings.Contains(body, "## Changes") {
+			return body
+		}
+		return "## Changes\n" + body + "\n\n## Checks\nnone\n\nOUTCOME: done"
+	}
+	if strings.Contains(body, "## Verdict") {
+		return body
+	}
+	return "## Verdict\napprove\n\n## Findings\n" + body + "\n\nOUTCOME: approve"
+}
+
+func (e *env) startLLMServer() {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			e.t.Errorf("read llm body: %v", err)
+			return
+		}
+		var request map[string]any
+		if err := json.Unmarshal(body, &request); err != nil {
+			e.t.Errorf("decode llm body: %v", err)
+		}
+		e.mu.Lock()
+		index := len(e.llmRequests)
+		e.llmRequests = append(e.llmRequests, request)
+		status := e.llmStatus
+		script := e.llmScript
+		markdown, outcome := e.llmMarkdown, e.llmOutcome
+		e.mu.Unlock()
+		if status != 0 {
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, `{"error":{"message":"refused"}}`)
+			return
+		}
+		reply := ""
+		if script != nil {
+			reply = script(index, request)
+		}
+		if reply == "" {
+			stage := llmStage(request)
+			if markdown == "" {
+				markdown = defaultLLMMarkdown(stage)
+			}
+			if outcome == "" {
+				outcome = defaultLLMOutcome(stage)
+			}
+			reply = llmSubmit(markdown, outcome)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, reply)
+	}))
+	e.t.Cleanup(srv.Close)
+	e.llmURL = srv.URL
+}
+
+func llmStage(request map[string]any) string {
+	names := map[string]bool{}
+	tools, _ := request["tools"].([]any)
+	enum := map[string]bool{}
+	for _, item := range tools {
+		tool, _ := item.(map[string]any)
+		function, _ := tool["function"].(map[string]any)
+		name, _ := function["name"].(string)
+		names[name] = true
+		if name == "submit_output" {
+			params, _ := function["parameters"].(map[string]any)
+			properties, _ := params["properties"].(map[string]any)
+			outcome, _ := properties["outcome"].(map[string]any)
+			values, _ := outcome["enum"].([]any)
+			for _, value := range values {
+				text, _ := value.(string)
+				enum[text] = true
+			}
+		}
+	}
+	switch {
+	case names["write"] && names["bash"]:
+		return "implement"
+	case names["scout_files"] && enum["approve"]:
+		return "review"
+	case names["scout_files"]:
+		return "discover"
+	}
+	return "discover"
+}
+
+func defaultLLMMarkdown(stage string) string {
+	switch stage {
+	case "implement":
+		return "## Changes\nEdited retry.go.\n\n## Checks\ngo test ./...\n"
+	case "review":
+		return "## Verdict\napprove\n\n## Findings\nNo actionable findings.\n"
+	}
+	return "## Findings\nSee retry.go:4 and retry.go:40.\n\n## Paths\nretry.go\n"
+}
+
+func defaultLLMOutcome(stage string) string {
+	switch stage {
+	case "implement":
+		return "done"
+	case "review":
+		return "approve"
+	}
+	return "advance"
+}
+
+func llmSubmit(markdown, outcome string) string {
+	args, err := json.Marshal(map[string]string{"markdown": markdown, "outcome": outcome})
+	if err != nil {
+		return `{"choices":[]}`
+	}
+	return fmt.Sprintf(`{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_submit","type":"function","function":{"name":"submit_output","arguments":%q}}]},"finish_reason":"tool_calls"}]}`, string(args))
 }
 
 func (e *env) set(fn func()) {
@@ -363,7 +505,7 @@ func (e *env) advanceWithReceipt(outcome string) {
 	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
 	e.receipt(id, "implement", e.store.ArtifactPath(id, 3))
 	res := e.handoff("# Handoff "+workflow.Stages[stage].Name, outcome)
-	want := fmt.Sprintf("Handoff saved: %s. Stop now; Pi applies outcome %q automatically when this turn settles.", e.store.ArtifactPath(id, stage), outcome)
+	want := fmt.Sprintf("Handoff saved: %s. Stop now; snry-agy applies outcome %q automatically when this turn settles.", e.store.ArtifactPath(id, stage), outcome)
 	if res.Text != want || !res.Terminate {
 		e.t.Fatalf("handoff = %+v, want %q", res, want)
 	}

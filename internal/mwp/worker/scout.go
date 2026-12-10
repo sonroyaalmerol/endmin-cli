@@ -2,14 +2,17 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
 )
 
 var (
@@ -206,156 +209,165 @@ func ScoutRead(ctx context.Context, runner Runner, cwd, path string, line, limit
 }
 
 const (
-	scoutTimeout   = 10 * time.Minute
-	scoutIdle      = 90 * time.Second
-	scoutMaxBuffer = 4 * 1024 * 1024
+	scoutTimeout     = 10 * time.Minute
+	scoutMaxTurns    = 40
+	scoutFilesTool   = "scout_files"
+	scoutSearchTool  = "scout_search"
+	scoutReadTool    = "scout_read"
+	scoutSkillTool   = "scout_skill"
+	scoutToolMaxArgs = 8
 )
 
-func (c Config) piBinary() string {
-	if c.PiBinary != "" {
-		return c.PiBinary
-	}
-	return "pi"
+type ScoutParams struct {
+	Client  *llm.Client
+	Model   ports.ModelRef
+	Task    string
+	Cwd     string
+	Diff    string
+	Review  bool
+	Feed    *Feed
+	MaxTurn int
 }
 
-func (c Config) piAgentDir(agentDir string) string {
-	if c.PiAgentDir != "" {
-		return c.PiAgentDir
-	}
-	return agentDir
-}
-
-func (c Config) scoutExtension(agentDir string) string {
-	if c.ScoutExtension != "" {
-		return c.ScoutExtension
-	}
-	return filepath.Join(agentDir, "extensions", "agy-worker", "scout.ts")
-}
-
-func providerExtension(model, extension string) []string {
-	if strings.HasPrefix(model, "ollama-cloud/") {
-		return []string{"--extension", extension}
-	}
-	return nil
-}
-
-func (c Config) limitsArgs(piDir, model string) ([]string, []string) {
-	for _, dir := range []string{filepath.Dir(c.scoutExtension(piDir)), filepath.Join(piDir, "extensions", "snry-mwp-pi")} {
-		path := filepath.Join(dir, "limits.ts")
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-			var env []string
-			if n := c.Models.MaxTokensFor(model); n > 0 {
-				env = []string{"SNRY_MWP_MAX_TOKENS=" + strconv.Itoa(n)}
-			}
-			return []string{"--extension", path}, env
-		}
-	}
-	return nil, nil
-}
-
-func writePiConfig(config, agentDir, settings string) error {
-	if err := writeFile0600(filepath.Join(config, "settings.json"), []byte(settings)); err != nil {
-		return err
-	}
-	if err := os.Symlink(filepath.Join(agentDir, "auth.json"), filepath.Join(config, "auth.json")); err != nil {
-		return err
-	}
-	models := filepath.Join(agentDir, "models.json")
-	if _, err := os.Stat(models); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	return os.Symlink(models, filepath.Join(config, "models.json"))
-}
-
-func writeFile0600(path string, data []byte) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams) (Result, *pipeline.Output, error) {
+	git, err := runner.Run(ctx, "git", []string{"rev-parse", "--show-toplevel"}, RunOpts{Cwd: params.Cwd, Timeout: 5 * time.Second, MaxBuffer: 4096}, nil)
 	if err != nil {
-		return err
-	}
-	_, writeErr := file.Write(data)
-	closeErr := file.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-	return closeErr
-}
-
-func RunScout(ctx context.Context, runner Runner, cfg Config, agentDir, model, task, cwd, diff string, feed *Feed, extraEnv []string) (Result, error) {
-	git, err := runner.Run(ctx, "git", []string{"rev-parse", "--show-toplevel"}, RunOpts{Cwd: cwd, Timeout: 5 * time.Second, MaxBuffer: 4096}, nil)
-	if err != nil {
-		return Result{}, err
+		return Result{}, nil, err
 	}
 	if git.Code != 0 || strings.TrimSpace(git.Stdout) == "" {
-		return Result{}, errors.New(ErrDiscoveryNeedsGit)
+		return Result{}, nil, errors.New(ErrDiscoveryNeedsGit)
 	}
-	config, err := os.MkdirTemp("", ScoutConfigPrefix)
-	if err != nil {
-		return Result{}, err
+	cwd := strings.TrimSpace(git.Stdout)
+	stage := pipeline.StageDiscover
+	if params.Review {
+		stage = pipeline.StageReview
 	}
-	defer func() {
-		if err := os.RemoveAll(config); err != nil {
-			return
+	if _, ok := pipeline.Lookup(stage); !ok {
+		return Result{}, nil, fmt.Errorf("%w: %s", llm.ErrUnknownStage, stage)
+	}
+	evidence := map[string]bool{}
+	if params.Diff != "" {
+		for key, value := range DiffCitations(params.Diff) {
+			evidence[key] = value
 		}
-	}()
-	piDir := cfg.piAgentDir(agentDir)
-	if err := writePiConfig(config, piDir, ScoutSettingsJSON); err != nil {
-		return Result{}, err
 	}
-	args := []string{"--agent-dir", config, "--no-approve", "--no-extensions"}
-	args = append(args, providerExtension(model, cfg.ollamaExtension(piDir))...)
-	limits, env := cfg.limitsArgs(piDir, model)
-	env = append(env, TargetsAgentDirEnv+"="+piDir)
-	env = append(env, extraEnv...)
-	args = append(args, limits...)
-	args = append(args,
-		"--extension", cfg.scoutExtension(piDir),
-		"--no-mcp", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session",
-		"--tools", ScoutTools, "--model", model, "--thinking", "low",
-		"--system-prompt", ScoutSystemPrompt,
-		"--mode", "json", "--print", task,
-	)
-	col := newPiCollector(nil)
-	if diff != "" {
-		col.evidence = DiffCitations(diff)
+	tools := scoutTools(runner, cwd, evidence)
+	loop := &llm.Loop{
+		Client:       params.Client,
+		Model:        params.Model,
+		Stage:        stage,
+		SystemPrompt: ScoutSystemPrompt,
+		Prompt:       params.Task,
+		Workspace:    cwd,
+		Tools:        tools,
+		Builtins:     []string{},
+		MaxTurns:     params.MaxTurn,
+		Deadline:     scoutTimeout,
+		OnTool: func(name, arguments string) {
+			if params.Feed != nil {
+				params.Feed.Add(Arrow + name + " " + clip(arguments, 120))
+			}
+		},
 	}
-	var onLine func(string)
-	if feed != nil {
-		onLine = teeLines(col.line, JSONLines(PiEventLines, feed))
-	} else {
-		onLine = col.line
+	if loop.MaxTurns <= 0 {
+		loop.MaxTurns = scoutMaxTurns
 	}
-	result, err := runner.Run(ctx, cfg.piBinary(), args, RunOpts{Env: env, Cwd: strings.TrimSpace(git.Stdout), Timeout: scoutTimeout, Idle: scoutIdle, MaxBuffer: scoutMaxBuffer}, onLine)
+	output, err := loop.Run(ctx)
 	if err != nil {
-		return Result{}, err
+		result := Result{Code: 1, Stderr: err.Error()}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			result.Killed = true
+			result.Stderr = ""
+			result.Code = 0
+		}
+		return result, nil, nil
 	}
-	if result.Killed {
-		result.Stdout = ""
-		result.Stderr = ""
-		return result, nil
+	result := Result{Stdout: VerifyCitations(output.Markdown, evidence)}
+	output.Markdown = result.Stdout
+	return result, &output, nil
+}
+
+func scoutTools(runner Runner, cwd string, evidence map[string]bool) []llm.Tool {
+	return []llm.Tool{
+		{
+			ToolSpec: llm.ToolSpec{
+				Name:        scoutFilesTool,
+				Description: ScoutFilesDesc,
+				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"}}}`),
+			},
+			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+				var parsed struct {
+					Query string `json:"query"`
+				}
+				if err := json.Unmarshal(args, &parsed); err != nil {
+					return "", err
+				}
+				return ScoutFiles(ctx, runner, cwd, parsed.Query)
+			},
+		},
+		{
+			ToolSpec: llm.ToolSpec{
+				Name:        scoutSearchTool,
+				Description: ScoutSearchDesc,
+				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"path":{"type":"string"}}}`),
+			},
+			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+				var parsed struct {
+					Query string `json:"query"`
+					Path  string `json:"path"`
+				}
+				if err := json.Unmarshal(args, &parsed); err != nil {
+					return "", err
+				}
+				text, err := ScoutSearch(ctx, runner, cwd, parsed.Query, parsed.Path)
+				collectEvidence(text, evidence)
+				return text, err
+			},
+		},
+		{
+			ToolSpec: llm.ToolSpec{
+				Name:        scoutReadTool,
+				Description: ScoutReadDesc,
+				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`),
+			},
+			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+				var parsed struct {
+					Path  string `json:"path"`
+					Line  int    `json:"line"`
+					Limit int    `json:"limit"`
+				}
+				if err := json.Unmarshal(args, &parsed); err != nil {
+					return "", err
+				}
+				text, err := ScoutRead(ctx, runner, cwd, parsed.Path, parsed.Line, parsed.Limit)
+				collectEvidence(text, evidence)
+				return text, err
+			},
+		},
+		{
+			ToolSpec: llm.ToolSpec{
+				Name:        scoutSkillTool,
+				Description: ScoutSkillDesc,
+				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`),
+			},
+			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+				var parsed struct {
+					Name  string `json:"name"`
+					Path  string `json:"path"`
+					Line  int    `json:"line"`
+					Limit int    `json:"limit"`
+				}
+				if err := json.Unmarshal(args, &parsed); err != nil {
+					return "", err
+				}
+				return ScoutSkill(parsed.Name, parsed.Path, parsed.Line, parsed.Limit)
+			},
+		},
 	}
-	col.fromStdout(result.Stdout)
-	message := col.message
-	evidence := col.evidence
-	valid := result.Code == 0 && message != nil && message["stopReason"] == "stop"
-	if valid {
-		result.Stdout = VerifyCitations(strings.Join(textBlocks(message["content"]), "\n"), evidence)
-		result.Stderr = ""
-		return result, nil
+}
+
+func collectEvidence(text string, evidence map[string]bool) {
+	for _, groups := range evidenceRe.FindAllStringSubmatch(text, -1) {
+		evidence[groups[1]] = true
 	}
-	if result.Code == 0 {
-		result.Code = 1
-	}
-	result.Stdout = ""
-	diagnostic := str(message["errorMessage"])
-	if diagnostic == "" {
-		diagnostic = result.Stderr
-	}
-	if diagnostic == "" {
-		diagnostic = ErrScoutIncomplete
-	}
-	result.Stderr = diagnostic
-	return result, nil
 }

@@ -36,15 +36,12 @@ func names(list []Skill) []string {
 
 func TestRootsPrecedenceAndLayouts(t *testing.T) {
 	base := t.TempDir()
-	pi := filepath.Join(base, "pi")
+	agent := filepath.Join(base, "agent")
 	home := filepath.Join(base, "home")
 	repo := filepath.Join(base, "repo")
 	for _, dir := range []string{
-		filepath.Join(pi, "skills"),
+		filepath.Join(agent, "skills"),
 		filepath.Join(home, ".agents", "skills"),
-		filepath.Join(pi, "npm", "node_modules", "pkg", "skills"),
-		filepath.Join(pi, "npm", "node_modules", "@scope", "pkg", "skills"),
-		filepath.Join(repo, ".pi", "skills"),
 		filepath.Join(repo, ".agents", "skills"),
 	} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -52,33 +49,27 @@ func TestRootsPrecedenceAndLayouts(t *testing.T) {
 		}
 	}
 	want := []string{
-		filepath.Join(pi, "skills"),
+		filepath.Join(agent, "skills"),
 		filepath.Join(home, ".agents", "skills"),
-		filepath.Join(pi, "npm", "node_modules", "pkg", "skills"),
-		filepath.Join(pi, "npm", "node_modules", "@scope", "pkg", "skills"),
-		filepath.Join(repo, ".pi", "skills"),
 		filepath.Join(repo, ".agents", "skills"),
 	}
-	if got := Roots(pi, home, repo); !reflect.DeepEqual(got, want) {
+	if got := Roots(agent, home, repo); !reflect.DeepEqual(got, want) {
 		t.Fatalf("Roots = %v\nwant %v", got, want)
 	}
 	if got := Roots("", "", ""); len(got) != 0 {
 		t.Fatalf("Roots with no inputs = %v, want none", got)
 	}
 	if got := Roots(filepath.Join(base, "missing"), home, ""); len(got) != 1 {
-		t.Fatalf("Roots with a missing pi dir = %v, want only the home root", got)
+		t.Fatalf("Roots with a missing agent dir = %v, want only the home root", got)
 	}
 
-	skillFile(t, filepath.Join(pi, "skills"), "flat", "Flat layout")
-	skillFile(t, filepath.Join(pi, "skills", "pi-skills"), "nested", "Nested layout")
+	skillFile(t, filepath.Join(agent, "skills"), "flat", "Flat layout")
+	skillFile(t, filepath.Join(agent, "skills", "nested-skills"), "nested", "Nested layout")
 	skillFile(t, filepath.Join(home, ".agents", "skills"), "delta", "Home layout")
-	skillFile(t, filepath.Join(pi, "npm", "node_modules", "pkg", "skills"), "alpha", "Package layout")
-	skillFile(t, filepath.Join(pi, "npm", "node_modules", "@scope", "pkg", "skills"), "beta", "Scoped layout")
-	skillFile(t, filepath.Join(repo, ".pi", "skills"), "epsilon", "Repo pi layout")
 	skillFile(t, filepath.Join(repo, ".agents", "skills"), "zeta", "Repo agents layout")
 
-	got := Discover(Roots(pi, home, repo))
-	wantNames := []string{"alpha", "beta", "delta", "epsilon", "flat", "nested", "zeta"}
+	got := Discover(Roots(agent, home, repo))
+	wantNames := []string{"delta", "flat", "nested", "zeta"}
 	if !reflect.DeepEqual(names(got), wantNames) {
 		t.Fatalf("Discover = %v\nwant %v", names(got), wantNames)
 	}

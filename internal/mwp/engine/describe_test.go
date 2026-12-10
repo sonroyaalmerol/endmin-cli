@@ -274,7 +274,8 @@ func TestDescribeFollowsModelConfig(t *testing.T) {
 	}
 	must(t, cfg.Validate())
 
-	desc := engine.New(newEnv(t).fake, nil, nil, engine.Config{Models: cfg}).Describe()
+	e := newEnv(t)
+	desc := engine.New(e.fake, nil, nil, engine.Config{Models: e.withLLM(cfg)}).Describe()
 	if got, want := encodeDescription(t, desc), encodeDescription(t, engine.Describe(cfg)); !bytes.Equal(got, want) {
 		t.Fatalf("engine describe = %s\nwant %s", got, want)
 	}
@@ -284,12 +285,12 @@ func TestDescribeFollowsModelConfig(t *testing.T) {
 			agy = tool
 		}
 	}
-	want := "Read-only worker. Models come from what Pi and the agy CLI list. Exploration and questions about committed source go to the fast quota-checked scout (zai/custom-flash first, then the other preferred scouts). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer); the picker can offer the other listed review models for a scoped tracked diff."
+	want := "Read-only worker. Models come from the configured worker providers and what the agy CLI lists. Exploration and questions about committed source go to the fast quota-checked scout (zai/custom-flash first, then the other preferred scouts). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer); the picker can offer the other listed review models for a scoped tracked diff."
 	if agy.Description != want {
 		t.Fatalf("agy_worker description = %q\nwant %q", agy.Description, want)
 	}
 	model := parseSchema(t, agy.Parameters).Properties["model"]
-	want = "Optional. A model Pi or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a Pi model (preferred: zai/custom-flash or p/second). Review takes an Antigravity model or a Pi reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer). An explicit Antigravity model or preferred reviewer makes a standalone call a review."
+	want = "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model (preferred: zai/custom-flash or p/second). Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer). An explicit Antigravity model or preferred reviewer makes a standalone call a review."
 	if model.Description != want || model.Enum != nil {
 		t.Fatalf("agy_worker.model = %+v\nwant description %q", model, want)
 	}

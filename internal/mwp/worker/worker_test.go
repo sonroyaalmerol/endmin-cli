@@ -3,16 +3,19 @@ package worker_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports/portstest"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker/workertest"
@@ -239,269 +242,151 @@ func TestReadChangeNote(t *testing.T) {
 	}
 }
 
-func TestScoutArgvAndProviderExtension(t *testing.T) {
-	agentDir := t.TempDir()
-	runner := &workertest.Runner{}
-	runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if call.Name == "git" {
-			return workertest.OK("/repo\n"), nil
+func (e *env) client() *llm.Client {
+	deps := e.deps(testPrefs(), nil, nil)
+	return llm.NewClient(deps.Config.Models, llm.KeyResolver{Providers: deps.Config.Models.Providers, AgentDir: e.agentDir}, deps.Doer)
+}
+
+func TestRunScoutLoopsInProcess(t *testing.T) {
+	e := newEnv(t)
+	repo := initRepo(t)
+	write(t, filepath.Join(repo, "retry.go"), "package retry\n\nfunc Retry() {}\n")
+	commitAll(t, repo)
+	e.llmScript = func(index int, _ map[string]any) string {
+		if index == 0 {
+			return llmToolCall("call_read", "scout_read", `{"path":"retry.go","line":1,"limit":5}`)
 		}
-		return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"retry.go:4 ok"}]}}` + "\n" + `{"type":"tool_execution_end","toolName":"scout_read","result":{"content":[{"type":"text","text":"retry.go:4: x"}]}}`), nil
+		return llmSubmit("See retry.go:1, retry.go:40 and retry.go:2.\n\n## Findings\nSee retry.go:1.\n\n## Paths\nretry.go\n", "advance")
 	}
-	cfg := worker.Config{PiBinary: "/opt/pi", ScoutExtension: "/ext/scout.ts", OllamaExtension: "/ext/ollama.ts"}
-	result, err := worker.RunScout(context.Background(), runner, cfg, agentDir, "ollama-cloud/mimo-v2.6-flash", "task", "/repo", "", nil, nil)
+	client := e.client()
+	runner := worker.ExecRunner{}
+	result, output, err := worker.RunScout(context.Background(), runner, worker.Config{}, worker.ScoutParams{
+		Client: client,
+		Model:  ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
+		Task:   "task",
+		Cwd:    repo,
+		Diff:   reviewDiff,
+	})
 	must(t, err)
-	if result.Code != 0 || result.Stdout != "retry.go:4 ok" {
+	if result.Code != 0 || !strings.Contains(result.Stdout, "See retry.go:1, retry.go (line unverified) and retry.go:2.") {
 		t.Fatalf("result = %+v", result)
 	}
-	call, _ := runner.Last()
-	idx := slices.Index(call.Args, "--extension")
-	if call.Name != "/opt/pi" || call.Args[idx+1] != "/ext/ollama.ts" || call.Args[idx+3] != "/ext/scout.ts" || slices.Index(call.Args, "--no-extensions") != idx-1 {
-		t.Fatalf("argv = %q", call.Args)
+	if output == nil || output.Outcome != "advance" {
+		t.Fatalf("output = %+v", output)
 	}
-	if !worker.SourcePath("x.ts") {
-		t.Fatalf("sanity")
+	for _, name := range e.runner.Names() {
+		if name == forbiddenBinary {
+			t.Fatalf("the scout must not spawn a subprocess worker: %v", e.runner.Names())
+		}
 	}
 
-	runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if call.Name == "git" {
-			return workertest.OK("/repo\n"), nil
-		}
-		return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"retry.go:40 bad"}]}}` + "\n" + `{"type":"tool_execution_end","toolName":"scout_read","isError":true,"result":{"content":[{"type":"text","text":"retry.go:40: x"}]}}`), nil
+	e.resetLLM()
+	e.llmScript = func(int, map[string]any) string {
+		return llmSubmit("## Verdict\napprove\n\n## Findings\nreviewed\n", "approve")
 	}
-	result, err = worker.RunScout(context.Background(), runner, cfg, agentDir, "zai/glm-5.3-flash", "task", "/repo", reviewDiff, nil, nil)
+	review, reviewOutput, err := worker.RunScout(context.Background(), runner, worker.Config{}, worker.ScoutParams{
+		Client: client,
+		Model:  ports.ModelRef{Provider: "zai", ID: "glm-5.4"},
+		Task:   "review task",
+		Cwd:    repo,
+		Review: true,
+	})
 	must(t, err)
-	if result.Code != 0 || result.Stdout != "retry.go (line unverified) bad" {
-		t.Fatalf("result = %+v", result)
+	if review.Code != 0 || reviewOutput == nil || reviewOutput.Outcome != "approve" {
+		t.Fatalf("review = %+v output = %+v", review, reviewOutput)
 	}
-
-	runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if call.Name == "git" {
-			return workertest.OK("/repo\n"), nil
-		}
-		return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"boom"}}`), nil
-	}
-	result, err = worker.RunScout(context.Background(), runner, cfg, agentDir, "zai/glm-5.3-flash", "task", "/repo", "", nil, nil)
-	must(t, err)
-	if result.Code != 1 || result.Stdout != "" || result.Stderr != "boom" {
-		t.Fatalf("error result = %+v", result)
-	}
-	runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if call.Name == "git" {
-			return workertest.OK("/repo\n"), nil
-		}
-		return worker.Result{Code: 2, Stderr: "raw"}, nil
-	}
-	result, err = worker.RunScout(context.Background(), runner, cfg, agentDir, "zai/glm-5.3-flash", "task", "/repo", "", nil, nil)
-	must(t, err)
-	if result.Code != 2 || result.Stderr != "raw" {
-		t.Fatalf("nonzero result = %+v", result)
-	}
-	runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if call.Name == "git" {
-			return workertest.OK(""), nil
-		}
-		return worker.Result{}, nil
-	}
-	_, err = worker.RunScout(context.Background(), runner, cfg, agentDir, "zai/glm-5.3-flash", "task", "/repo", "", nil, nil)
-	expectError(t, err, "MWP discovery requires a Git repository with committed source.")
-}
-
-func TestPiAgentDirOverride(t *testing.T) {
-	const scoutReply = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"scout ok"}]}}` + "\n"
-	const implementReply = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done."}]}}`
-	cases := []struct {
-		name string
-		cfg  func(piDir string) worker.Config
-		want string
-	}{
-		{"override", func(piDir string) worker.Config { return worker.Config{PiAgentDir: piDir} }, "pi"},
-		{"fallback", func(string) worker.Config { return worker.Config{} }, "agent"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			agentDir := t.TempDir()
-			piDir := t.TempDir()
-			for _, dir := range []string{agentDir, piDir} {
-				write(t, filepath.Join(dir, "auth.json"), "{}")
-			}
-			source := map[string]string{"pi": piDir, "agent": agentDir}[tc.want]
-			scoutExt := filepath.Join(source, "extensions", "agy-worker", "scout.ts")
-			ollamaExt := filepath.Join(source, "git", "github.com", "fgrehm", "pi-ollama-cloud", "index.ts")
-			authLink := filepath.Join(source, "auth.json")
-			models := filepath.Join(source, "models.json")
-			if tc.name == "override" {
-				write(t, models, "{}")
-			}
-			cfg := tc.cfg(piDir)
-			runner := &workertest.Runner{}
-			runner.Handler = func(call workertest.Call) (worker.Result, error) {
-				if call.Name == "git" {
-					return workertest.OK("/repo\n"), nil
-				}
-				link, err := os.Readlink(filepath.Join(call.Args[1], "auth.json"))
-				if err != nil {
-					return worker.Result{}, err
-				}
-				if link != authLink {
-					return worker.Result{}, errors.New("auth link: " + link)
-				}
-				path := filepath.Join(call.Args[1], "models.json")
-				if tc.name == "override" {
-					link, err := os.Readlink(path)
-					if err != nil || link != models {
-						t.Fatalf("models link = %q, %v; want %q", link, err, models)
-					}
-				} else if _, err := os.Lstat(path); !os.IsNotExist(err) {
-					t.Fatalf("unexpected models link: %v", err)
-				}
-				return workertest.OK(scoutReply), nil
-			}
-			result, err := worker.RunScout(context.Background(), runner, cfg, agentDir, "ollama-cloud/mimo-v2.6-flash", "task", "/repo", "", nil, nil)
-			must(t, err)
-			if result.Code != 0 || result.Stdout != "scout ok" {
-				t.Fatalf("scout result = %+v", result)
-			}
-			call, _ := runner.Last()
-			idx := slices.Index(call.Args, "--extension")
-			if idx < 0 || call.Args[idx+1] != ollamaExt || call.Args[idx+3] != scoutExt {
-				t.Fatalf("scout argv = %q, want extensions %q and %q", call.Args, ollamaExt, scoutExt)
-			}
-			runner.Handler = func(call workertest.Call) (worker.Result, error) {
-				link, err := os.Readlink(filepath.Join(call.Args[1], "auth.json"))
-				if err != nil {
-					return worker.Result{}, err
-				}
-				if link != authLink {
-					return worker.Result{}, errors.New("auth link: " + link)
-				}
-				return workertest.OK(implementReply), nil
-			}
-			impl, err := worker.RunImplementer(context.Background(), runner, cfg, agentDir, "ollama-cloud/kimi-k2.7-code", "prompt", "/cwd", nil)
-			must(t, err)
-			if !impl.OK || impl.Text != "Done." {
-				t.Fatalf("implementer result = %+v", impl)
-			}
-			call, _ = runner.Last()
-			idx = slices.Index(call.Args, "--extension")
-			if idx < 0 || call.Args[idx+1] != ollamaExt || !slices.Contains(call.Args, "--no-extensions") {
-				t.Fatalf("implementer argv = %q, want extension %q", call.Args, ollamaExt)
-			}
-		})
+	if models := e.llmModels(); !slices.Equal(models, []string{"glm-5.4"}) {
+		t.Fatalf("review models = %q", models)
 	}
 }
 
-func TestPiWorkerLimits(t *testing.T) {
-	const model = "provider/model"
-	dir := t.TempDir()
-	cfg := worker.Config{Models: modelconfig.Config{MaxTokens: map[string]int{model: 4096}}}
-	limits := filepath.Join(dir, "extensions", "snry-mwp-pi", "limits.ts")
-	runner := &workertest.Runner{}
-	for _, installed := range []bool{false, true} {
-		if installed {
-			write(t, limits, "")
+func TestRunImplementerLoopsInProcess(t *testing.T) {
+	e := newEnv(t)
+	repo := initRepo(t)
+	e.llmScript = func(index int, _ map[string]any) string {
+		if index == 0 {
+			return llmToolCall("call_write", "write", `{"path":"a.go","content":"package a\n"}`)
 		}
-		runner.Handler = func(call workertest.Call) (worker.Result, error) {
-			if call.Name == "git" {
-				return workertest.OK(dir), nil
-			}
-			i := slices.Index(call.Args, limits)
-			wantEnv := []string{}
-			if slices.Contains(call.Args, worker.ScoutTools) {
-				wantEnv = []string{worker.TargetsAgentDirEnv + "=" + dir}
-			}
-			if installed {
-				wantEnv = append([]string{"SNRY_MWP_MAX_TOKENS=4096"}, wantEnv...)
-			}
-			if installed && (i < 1 || call.Args[i-1] != "--extension") || !installed && i >= 0 || !slices.Equal(call.Opts.Env, wantEnv) {
-				t.Fatalf("installed=%v: argv=%q env=%q", installed, call.Args, call.Opts.Env)
-			}
-			return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"ok"}]}}`), nil
-		}
-		_, err := worker.RunScout(context.Background(), runner, cfg, dir, model, "task", dir, "", nil, nil)
-		must(t, err)
-		_, err = worker.RunImplementer(context.Background(), runner, cfg, dir, model, "task", dir, nil)
-		must(t, err)
+		return llmSubmit("## Changes\nWrote a.go.\n\n## Checks\ngo build ./...\n", "done")
 	}
-}
-
-func TestRunImplementerArgv(t *testing.T) {
-	agentDir := t.TempDir()
-	write(t, filepath.Join(agentDir, "auth.json"), "{}")
-	runner := &workertest.Runner{}
-	runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if call.Name == "pi" {
-			settings, err := os.ReadFile(filepath.Join(call.Args[1], "settings.json"))
-			if err != nil {
-				return worker.Result{}, err
-			}
-			if string(settings) != `{"retry":{"enabled":false,"provider":{"maxRetries":0}},"cacheWarming":"off"}` {
-				return worker.Result{}, errors.New("settings: " + string(settings))
-			}
-			link, err := os.Readlink(filepath.Join(call.Args[1], "auth.json"))
-			if err != nil || link != filepath.Join(agentDir, "auth.json") {
-				return worker.Result{}, errors.New("auth link: " + link)
-			}
-		}
-		return workertest.OK(`{"type":"tool_execution_start","toolName":"edit","args":{"path":"a.go"}}` + "\n" + `{"type":"tool_execution_end","toolName":"edit","isError":true,"result":{"content":[{"type":"text","text":"no"}]}}` + "\n" + `{"type":"tool_execution_end","toolName":"write","result":{"content":[]}}` + "\n" + `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"  Done.\n"}]}}`), nil
-	}
-	var feed *worker.Feed
-	feed = worker.CreateFeed(nil, worker.NewWidgets(), "Implementer x", filepath.Join(t.TempDir(), "implement-1.log"), nil)
-	result, err := worker.RunImplementer(context.Background(), runner, worker.Config{}, agentDir, "ollama-cloud/kimi-k2.7-code", "prompt", "/cwd", feed)
+	feed := worker.CreateFeed(nil, worker.NewWidgets(), "Implementer x", filepath.Join(t.TempDir(), "implement-1.log"), nil)
+	result, err := worker.RunImplementer(context.Background(), e.runner, worker.Config{}, e.client(), worker.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo, Feed: feed})
 	feed.Finish("done")
 	must(t, err)
-	if !result.OK || result.Edits != 1 || result.Text != "Done." || result.Error != "" {
+	if !result.OK || result.Edits != 1 || strings.TrimSpace(result.Text) != "## Changes\nWrote a.go.\n\n## Checks\ngo build ./..." || result.Error != "" {
 		t.Fatalf("result = %+v", result)
 	}
-	call, _ := runner.Last()
-	want := []string{"--agent-dir", call.Args[1], "--no-approve", "--no-extensions", "--extension", filepath.Join(agentDir, "git", "github.com", "fgrehm", "pi-ollama-cloud", "index.ts"), "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-session", "--tools", "read,bash,edit,write", "--model", "ollama-cloud/kimi-k2.7-code", "--thinking", "medium", "--mode", "json", "--print", "prompt"}
-	if !slices.Equal(call.Args, want) {
-		t.Fatalf("argv = %q", call.Args)
+	data, err := os.ReadFile(filepath.Join(repo, "a.go"))
+	must(t, err)
+	if string(data) != "package a\n" {
+		t.Fatalf("a.go = %q", data)
 	}
-	if !reflect.DeepEqual(call.Opts, worker.RunOpts{Cwd: "/cwd", Timeout: 40 * time.Minute, MaxBuffer: 64 * 1024 * 1024}) {
-		t.Fatalf("opts = %+v", call.Opts)
+	e.resetLLM()
+	if _, err := worker.RunImplementer(context.Background(), e.runner, worker.Config{}, e.client(), worker.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(call.Args[1]); !os.IsNotExist(err) {
-		t.Fatalf("implementer config dir %s must be removed", call.Args[1])
+	if models := e.llmModels(); len(models) == 0 || slices.ContainsFunc(models, func(model string) bool { return model != "glm-5.4" }) {
+		t.Fatalf("implementer models = %q", models)
 	}
+	e.resetLLM()
 	logText, err := os.ReadFile(feed.Path())
 	must(t, err)
-	if !strings.Contains(string(logText), "→ edit a.go\n") || !strings.Contains(string(logText), "✗ edit failed: no\n") || !strings.HasSuffix(string(logText), "s): done\n") {
+	if !strings.Contains(string(logText), "→ write {") {
 		t.Fatalf("log = %q", logText)
 	}
 
-	runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		return workertest.OK(`{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"write_file"}}` + "\n" + `{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"view_file"}}` + "\n" + `{"event":"result","result":{"status":"ERROR","short_error":"print timeout"}}`), nil
+	e.set(func() { e.llmStatus = http.StatusUnauthorized })
+	_, err = worker.RunImplementer(context.Background(), e.runner, worker.Config{}, e.client(), worker.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo})
+	if !errors.Is(err, llm.ErrAuth) {
+		t.Fatalf("auth err = %v, want ErrAuth", err)
 	}
-	feed = worker.CreateFeed(nil, worker.NewWidgets(), "Implementer y", filepath.Join(t.TempDir(), "implement-2.log"), nil)
-	result, err = worker.RunImplementer(context.Background(), runner, worker.Config{}, agentDir, "antigravity/gemini-4-carbon-medium", "prompt", "/cwd", feed)
-	feed.Finish("done")
+	e.set(func() { e.llmStatus = 0 })
+
+	runner := &workertest.Runner{}
+	runner.Handler = func(workertest.Call) (worker.Result, error) {
+		return workertest.OK(`{"event":"result","result":{"status":"SUCCESS","response":"## Changes\nDone.\n\n## Checks\nnone\n\nOUTCOME: done"}}`), nil
+	}
+	agy, err := worker.RunImplementer(context.Background(), runner, worker.Config{}, nil, worker.ImplementInput{Key: "antigravity/gemini-4-carbon-medium", Prompt: "prompt", Cwd: repo})
 	must(t, err)
-	if result.OK || result.Edits != 1 || result.Error != "print timeout" {
-		t.Fatalf("agy failure = %+v", result)
+	if !agy.OK || agy.Text != "## Changes\nDone.\n\n## Checks\nnone" {
+		t.Fatalf("agy result = %+v", agy)
 	}
-	call, _ = runner.Last()
-	want = []string{"--model", "gemini-4-carbon-medium", "--dangerously-skip-permissions", "--output-format", "stream-json", "--print-timeout", "2400s", "--print", "prompt"}
-	if !slices.Equal(call.Args, want) || !reflect.DeepEqual(call.Opts, worker.RunOpts{Cwd: "/cwd", Timeout: 2410 * time.Second, MaxBuffer: 64 * 1024 * 1024}) {
-		t.Fatalf("agy argv = %q opts = %+v", call.Args, call.Opts)
+	call, _ := runner.Last()
+	want := []string{"--model", "gemini-4-carbon-medium", "--dangerously-skip-permissions", "--output-format", "stream-json", "--print-timeout", "2400s", "--print"}
+	if !slices.Equal(call.Args[:len(want)], want) || !strings.Contains(call.Args[len(call.Args)-1], "OUTCOME:") {
+		t.Fatalf("agy argv = %q", call.Args)
+	}
+
+	runner.Reset()
+	runner.Handler = func(workertest.Call) (worker.Result, error) {
+		return workertest.OK(`{"event":"result","result":{"status":"SUCCESS","response":"no headings at all"}}`), nil
+	}
+	_, err = worker.RunImplementer(context.Background(), runner, worker.Config{}, nil, worker.ImplementInput{Key: "antigravity/gemini-4-carbon-medium", Prompt: "prompt", Cwd: repo})
+	if !errors.Is(err, pipeline.ErrInvalidOutput) {
+		t.Fatalf("invalid handoff err = %v, want ErrInvalidOutput", err)
+	}
+	if count := countNamedCalls(runner.Calls(), "agy"); count != 3 {
+		t.Fatalf("agy calls = %d, want one attempt and two repairs", count)
 	}
 
 	runner.Handler = func(workertest.Call) (worker.Result, error) {
-		return worker.Result{Code: 0, Killed: true}, nil
-	}
-	result, err = worker.RunImplementer(context.Background(), runner, worker.Config{}, agentDir, "zai/glm-5.4", "prompt", "/cwd", nil)
-	must(t, err)
-	if result.OK || result.Error != "Implementation worker timed out." {
-		t.Fatalf("killed = %+v", result)
-	}
-	runner.Handler = func(workertest.Call) (worker.Result, error) {
 		return worker.Result{Code: 1, Stderr: "some " + strings.Repeat("e", 2000)}, nil
 	}
-	result, err = worker.RunImplementer(context.Background(), runner, worker.Config{}, agentDir, "zai/glm-5.4", "prompt", "/cwd", nil)
+	result, err = worker.RunImplementer(context.Background(), runner, worker.Config{}, nil, worker.ImplementInput{Key: "antigravity/gemini-4-carbon-medium", Prompt: "prompt", Cwd: repo})
 	must(t, err)
 	if result.OK || len([]rune(result.Error)) != 1500 || !strings.HasSuffix(result.Error, "eeee") {
 		t.Fatalf("stderr tail = %q", result.Error)
 	}
+}
+
+func countNamedCalls(calls []workertest.Call, name string) int {
+	count := 0
+	for _, call := range calls {
+		if call.Name == name {
+			count++
+		}
+	}
+	return count
 }
 
 func TestImplementWorker(t *testing.T) {
@@ -538,7 +423,7 @@ func TestImplementWorker(t *testing.T) {
 
 	e.set(func() {
 		e.geminiRemaining = 0.8
-		e.piResponse = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done."}]}}`
+		e.agyResponse = "## Changes\nDone.\n\n## Checks\nnone\n\nOUTCOME: done"
 	})
 	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
 		if len(call.Args) > 0 && call.Args[0] == "status" {
@@ -553,25 +438,18 @@ func TestImplementWorker(t *testing.T) {
 		t.Fatalf("done = %+v", done)
 	}
 	artifact := filepath.Join(run, "04_execute", "output", "implement.md")
-	logIdx := strings.Index(done.Text, "; activity log: ")
-	if logIdx < 0 || !strings.HasPrefix(done.Text, "Implementation by antigravity/gemini-4-carbon-medium (0 edits). Report: "+artifact) {
+	if !strings.HasPrefix(done.Text, "Implementation by antigravity/gemini-4-carbon-medium (0 edits). Report: "+artifact) {
 		t.Fatalf("done text = %q", done.Text)
 	}
-	logPath := done.Text[logIdx+len("; activity log: "):]
-	if newline := strings.Index(logPath, "\n"); newline < 0 {
-		t.Fatalf("log path = %q", logPath)
-	} else {
-		logPath = logPath[:newline]
-	}
-	if !strings.HasPrefix(logPath, filepath.Join(run, "04_execute", "output", "implement-")) || !strings.HasSuffix(logPath, ".log") || !strings.HasSuffix(done.Text, "\n\nNo actionable findings.\n\nWorking tree:\nM retry.go\n\nVerify before finishing: inspect the diff and run the plan's checks.") {
+	if !strings.Contains(done.Text, "## Changes\nDone.\n\n## Checks\nnone") || !strings.HasSuffix(done.Text, "\n\nWorking tree:\nM retry.go\n\nVerify before finishing: inspect the diff and run the plan's checks.") {
 		t.Fatalf("done text = %q", done.Text)
 	}
 	content, err := os.ReadFile(artifact)
 	must(t, err)
-	if string(content) != "Model: antigravity/gemini-4-carbon-medium\n\nNo actionable findings.\n\nWorking tree:\nM retry.go\n" {
+	if !strings.Contains(string(content), "## Changes\nDone.\n\n## Checks\nnone") {
 		t.Fatalf("artifact = %q", content)
 	}
-	if !workflow.New(e.agentDir).HasWorkerReceipt(e.fake, "run-impl1", "implement") {
+	if !store.HasWorkerReceipt(e.fake, "run-impl1", "implement") {
 		t.Fatalf("implement receipt missing")
 	}
 	last, _ := e.runner.Last()
@@ -582,77 +460,8 @@ func TestImplementWorker(t *testing.T) {
 		t.Fatalf("commands = %v", names)
 	}
 	agyCall := e.runner.Calls()[1]
-	if !slices.Equal(agyCall.Args, []string{"--model", "gemini-4-carbon-medium", "--dangerously-skip-permissions", "--output-format", "stream-json", "--print-timeout", "2400s", "--print", e.prompt("Fix retry", "1. edit retry.go", "Only step 1")}) {
+	if !slices.Equal(agyCall.Args[:7], []string{"--model", "gemini-4-carbon-medium", "--dangerously-skip-permissions", "--output-format", "stream-json", "--print-timeout", "2400s"}) || !strings.Contains(agyCall.Args[len(agyCall.Args)-1], "OUTCOME:") {
 		t.Fatalf("agy argv = %q", agyCall.Args)
-	}
-	if _, err := os.Stat(logPath); err != nil {
-		t.Fatalf("activity log missing: %v", err)
-	}
-	if lastWidgetLines(e) != nil {
-		t.Fatalf("widget must clear: %q", lastWidgetLines(e))
-	}
-
-	e.set(func() {
-		e.geminiRemaining = 0
-		e.zaiUsed = 50
-		e.piResponse = `{"type":"message_end","message":{"role":"assistant","stopReason":"aborted","content":[{"type":"text","text":"partial"}]}}`
-	})
-	e.runner.Reset()
-	failed, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "Only step 1", RunID: "run-impl1"}, nil)
-	must(t, err)
-	if !failed.IsError || failed.Details["model"] != "zai/glm-5.4" {
-		t.Fatalf("failed = %+v", failed)
-	}
-	if names := e.runner.Names(); !slices.Equal(names, []string{"agy", "pi", "git"}) {
-		t.Fatalf("commands = %v", names)
-	}
-	piCall := e.runner.Calls()[1]
-	if piCall.Name != "pi" || !slices.Contains(piCall.Args, "zai/glm-5.4") || slices.Contains(piCall.Args, "pi-ollama-cloud") || piCall.Args[len(piCall.Args)-1] != e.prompt("Fix retry", "1. edit retry.go", "Only step 1") {
-		t.Fatalf("pi argv = %q", piCall.Args)
-	}
-	wantFailed := "zai/glm-5.4 did not finish: Implementation worker did not finish. Activity log: " + failed.Text[strings.Index(failed.Text, "Activity log: ")+len("Activity log: "):]
-	if !strings.HasPrefix(failed.Text, wantFailed) || !strings.HasSuffix(failed.Text, "\n\nWorking tree:\nM retry.go") {
-		t.Fatalf("failed text = %q", failed.Text)
-	}
-
-	e.set(func() {
-		e.zaiUsed = 100
-		e.ollamaRemaining = 50
-		e.goLimited = true
-	})
-	e.runner.Reset()
-	skipped, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "Only step 1", RunID: "run-impl1"}, nil)
-	must(t, err)
-	if !skipped.IsError || skipped.Details["model"] != "ollama-cloud/kimi-k2.7-code" {
-		t.Fatalf("skipped = %+v", skipped)
-	}
-	piCall = e.runner.Calls()[1]
-	if !slices.Contains(piCall.Args, filepath.Join(e.agentDir, "git", "github.com", "fgrehm", "pi-ollama-cloud", "index.ts")) {
-		t.Fatalf("ollama extension expected: %q", piCall.Args)
-	}
-	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if len(call.Args) > 0 && call.Args[0] == "status" {
-			return workertest.OK(""), nil
-		}
-		if call.Name == "pi" {
-			return worker.Result{Code: 1, Stderr: "HTTP 429 quota exceeded"}, nil
-		}
-		return e.exec(call)
-	}
-	quotaFailed, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "Only step 1", RunID: "run-impl1"}, nil)
-	must(t, err)
-	if !quotaFailed.IsError || !strings.HasPrefix(quotaFailed.Text, "ollama-cloud/kimi-k2.7-code did not finish: HTTP 429 quota exceeded Its provider is skipped for later passes, so calling again uses the next model in the chain. Activity log: ") || !strings.HasSuffix(quotaFailed.Text, "\n\nWorking tree:\n(no working-tree changes)") {
-		t.Fatalf("quota failed text = %q", quotaFailed.Text)
-	}
-	e.set(func() {
-		e.ollamaRemaining = 50
-		e.goLimited = false
-	})
-	e.runner.Reset()
-	next, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "Only step 1", RunID: "run-impl1"}, nil)
-	must(t, err)
-	if next.Details["model"] != "opencode-go/deepseek-v4.1-flash" {
-		t.Fatalf("skipped provider must fall through: %+v", next)
 	}
 }
 
@@ -664,206 +473,67 @@ func prepareImplementRun(e *env, id string) string {
 	return run
 }
 
-func zeroImplementerBackoff(t *testing.T) {
-	t.Helper()
-	previous := slices.Clone(*worker.ImplementerOverloadBackoff)
-	*worker.ImplementerOverloadBackoff = []time.Duration{0, 0}
-	t.Cleanup(func() {
-		*worker.ImplementerOverloadBackoff = previous
+func TestImplementWorkerSkipsAuthProvidersAndLimitedModels(t *testing.T) {
+	e := newEnv(t)
+	prepareImplementRun(e, "run-skip1")
+	e.set(func() {
+		e.geminiRemaining = 0
+		e.zaiUsed = 50
 	})
-}
+	e.set(func() { e.llmStatus = http.StatusUnauthorized })
+	result, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "retry", RunID: "run-skip1"}, nil)
+	must(t, err)
+	if !result.IsError {
+		t.Fatalf("auth result = %+v", result)
+	}
+	skipped := worker.SkipSet(e.impl)
+	if !skipped["zai"] {
+		t.Fatalf("skipped providers = %v, want zai", skipped)
+	}
 
-func TestImplementWorkerRetriesOverload(t *testing.T) {
-	e := newEnv(t)
-	prepareImplementRun(e, "run-ovr001")
-	zeroImplementerBackoff(t)
-	e.set(func() { e.geminiRemaining = 0 })
-	piCalls := 0
-	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if call.Name == "pi" {
-			piCalls++
-			if piCalls < 3 {
-				return worker.Result{Code: 1, Stderr: "HTTP 503 service unavailable"}, nil
-			}
-			return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done after retries."}]}}`), nil
-		}
-		if call.Name == "git" {
-			return workertest.OK(""), nil
-		}
-		return e.exec(call)
-	}
-	result, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "retry", RunID: "run-ovr001"}, nil)
-	must(t, err)
-	if result.IsError || result.Details["model"] != "zai/glm-5.4" || piCalls != 3 {
-		t.Fatalf("result = %+v, pi calls = %d", result, piCalls)
-	}
-	text := result.Text
-	_, after, ok := strings.Cut(text, "; activity log: ")
-	if !ok {
-		t.Fatalf("activity log missing from %q", text)
-	}
-	path := after
-	if end := strings.IndexByte(path, '\n'); end >= 0 {
-		path = path[:end]
-	}
-	content, err := os.ReadFile(path)
-	must(t, err)
-	if count := strings.Count(string(content), "is overloaded; retrying in 0s"); count != 2 {
-		t.Fatalf("retry notes = %d, log = %q", count, content)
-	}
-}
-
-func TestImplementWorkerRejectedModelFallsThrough(t *testing.T) {
-	e := newEnv(t)
-	prepareImplementRun(e, "run-rej001")
-	e.set(func() { e.geminiRemaining = 0 })
-	var models []string
-	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if call.Name == "pi" {
-			model := call.Args[slices.Index(call.Args, "--model")+1]
-			models = append(models, model)
-			if model == "zai/glm-5.4" {
-				return worker.Result{Code: 1, Stderr: "HTTP 400 invalid params: model does not support max tokens"}, nil
-			}
-			return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Fallback done."}]}}`), nil
-		}
-		if call.Name == "git" {
-			return workertest.OK(""), nil
-		}
-		return e.exec(call)
-	}
-	params := worker.ImplementParams{Prompt: "use a fallback", RunID: "run-rej001"}
-	result, err := e.impl.Execute(context.Background(), params, nil)
-	must(t, err)
-	want := []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
-	if result.IsError || result.Details["model"] != want[1] || !slices.Equal(models, want) {
-		t.Fatalf("result = %+v, models = %q", result, models)
-	}
 	e.impl.ClearSkipped()
-	models = nil
-	result, err = e.impl.Execute(context.Background(), params, nil)
+	e.set(func() { e.llmStatus = http.StatusTooManyRequests })
+	result, err = e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "retry", RunID: "run-skip1"}, nil)
 	must(t, err)
-	if result.IsError || !slices.Equal(models, want) {
-		t.Fatalf("ClearSkipped result = %+v, models = %q", result, models)
+	if !result.IsError {
+		t.Fatalf("rate-limit result = %+v", result)
 	}
-}
-
-func TestImplementWorkerPersistentOverloadListsFailures(t *testing.T) {
-	e := newEnv(t)
-	prepareImplementRun(e, "run-all001")
-	zeroImplementerBackoff(t)
-	cfg := testPrefs()
-	cfg.Implementers = []string{"zai/glm-5.4", "opencode-go/deepseek-v4.1-flash"}
-	e.impl = worker.NewImplementWorker(e.deps(cfg, nil, nil))
-	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if call.Name == "pi" {
-			return worker.Result{Code: 1, Stderr: "HTTP 529: provider at capacity"}, nil
-		}
-		if call.Name == "git" {
-			return workertest.OK(""), nil
-		}
-		return e.exec(call)
-	}
-	result, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "try all", RunID: "run-all001"}, nil)
-	must(t, err)
-	if !result.IsError || !strings.Contains(result.Text, "zai/glm-5.4: HTTP 529: provider at capacity") || !strings.Contains(result.Text, "opencode-go/deepseek-v4.1-flash: HTTP 529: provider at capacity") {
-		t.Fatalf("failure summary = %q", result.Text)
-	}
-}
-
-func TestImplementWorkerQuotaErrorSkipsProviderWithoutRetry(t *testing.T) {
-	e := newEnv(t)
-	prepareImplementRun(e, "run-quo001")
-	zeroImplementerBackoff(t)
-	cfg := testPrefs()
-	cfg.Implementers = []string{"zai/glm-5.4", "zai/glm-5.3-flash"}
-	e.impl = worker.NewImplementWorker(e.deps(cfg, nil, nil))
-	var models []string
-	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if call.Name == "pi" {
-			models = append(models, call.Args[slices.Index(call.Args, "--model")+1])
-			return worker.Result{Code: 1, Stderr: "429 rate limit exceeded: server capacity overloaded"}, nil
-		}
-		if call.Name == "git" {
-			return workertest.OK(""), nil
-		}
-		return e.exec(call)
-	}
-	result, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "quota", RunID: "run-quo001"}, nil)
-	must(t, err)
-	if !result.IsError || !slices.Equal(models, []string{"zai/glm-5.4"}) {
-		t.Fatalf("result = %+v, models = %q", result, models)
-	}
-	if skipped := worker.SkipSet(e.impl); len(skipped) != 1 || !skipped["zai"] {
-		t.Fatalf("skipped providers = %v, want only zai", skipped)
-	}
-	if skipped := worker.ModelSkipSet(e.impl); len(skipped) != 0 {
-		t.Fatalf("skipped models = %v, want none", skipped)
-	}
-	if !strings.HasPrefix(result.Text, "zai/glm-5.4 did not finish: 429 rate limit exceeded: server capacity overloaded"+worker.ProviderSkippedNote+" Activity log: ") {
-		t.Fatalf("text = %q", result.Text)
-	}
-	logs, err := filepath.Glob(filepath.Join(e.agentDir, "workflows", "mwp", "runs", "run-quo001", "04_execute", "output", "implement-*.log"))
-	must(t, err)
-	for _, log := range logs {
-		feed, err := os.ReadFile(log)
-		must(t, err)
-		if strings.Contains(string(feed), "is overloaded; retrying") {
-			t.Fatalf("quota failure must not log overload retries: %q", feed)
-		}
-	}
-}
-
-func TestImplementWorkerOverloadRetriesThenFallsBack(t *testing.T) {
-	e := newEnv(t)
-	prepareImplementRun(e, "run-ovr002")
-	zeroImplementerBackoff(t)
-	cfg := testPrefs()
-	cfg.Implementers = []string{"zai/glm-5.4", "zai/glm-5.3-flash"}
-	e.impl = worker.NewImplementWorker(e.deps(cfg, nil, nil))
-	var models []string
-	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if call.Name == "pi" {
-			model := call.Args[slices.Index(call.Args, "--model")+1]
-			models = append(models, model)
-			if model == "zai/glm-5.4" {
-				return worker.Result{Code: 1, Stderr: "503 service unavailable"}, nil
-			}
-			return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Fallback done."}]}}`), nil
-		}
-		if call.Name == "git" {
-			return workertest.OK(""), nil
-		}
-		return e.exec(call)
-	}
-	result, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "overload", RunID: "run-ovr002"}, nil)
-	must(t, err)
-	want := []string{"zai/glm-5.4", "zai/glm-5.4", "zai/glm-5.4", "zai/glm-5.3-flash"}
-	if result.IsError || result.Details["model"] != "zai/glm-5.3-flash" || !slices.Equal(models, want) {
-		t.Fatalf("result = %+v, models = %q", result, models)
-	}
-	if skipped := worker.ModelSkipSet(e.impl); len(skipped) != 1 || !skipped["zai/glm-5.4"] {
-		t.Fatalf("skipped models = %v, want only zai/glm-5.4", skipped)
-	}
-	if skipped := worker.SkipSet(e.impl); len(skipped) != 0 {
-		t.Fatalf("skipped providers = %v, want none", skipped)
+	if models := worker.ModelSkipSet(e.impl); len(models) == 0 {
+		t.Fatalf("skipped models = %v, want at least one", models)
 	}
 }
 
 func TestWorkerInventoryExcludesProviders(t *testing.T) {
 	e := newEnv(t)
-	keys := append(slices.Clone(testPiInventory()), "cloudflare-workers-ai/@cf/cloudflare/clef-flash")
-	e.fake.AvailableFn = listModels(keys...)
 	cfg := testPrefs()
+	cfg.Scouts = append(slices.Clone(cfg.Scouts), "cloudflare-workers-ai/@cf/cloudflare/clef-flash")
+	cfg.Providers = map[string]modelconfig.Provider{"cloudflare-workers-ai": {Tools: true}}
 	cfg.ExcludeProviders = []string{"cloudflare-workers-ai", modelconfig.DriverProvider}
 	inv := worker.Inventory(e.deps(cfg, nil, nil), context.Background())
-	for _, key := range inv.PiKeys() {
+	for _, key := range inv.WorkerKeys() {
 		if strings.HasPrefix(key, "cloudflare-workers-ai/") {
-			t.Fatalf("excluded Pi model listed: %q", key)
+			t.Fatalf("excluded worker model listed: %q", key)
 		}
 	}
-	if len(inv.AgyKeys()) != 0 || !slices.Contains(inv.PiKeys(), "zai/glm-5.4") {
-		t.Fatalf("inventory Pi = %q, agy = %q", inv.PiKeys(), inv.AgyKeys())
+	if len(inv.AgyKeys()) != 0 || !slices.Contains(inv.WorkerKeys(), "zai/glm-5.4") {
+		t.Fatalf("inventory worker = %q, agy = %q", inv.WorkerKeys(), inv.AgyKeys())
+	}
+}
+
+func TestWorkerInventoryNeedsProvidersAndKeys(t *testing.T) {
+	newEnv(t)
+	cfg := testPrefs()
+	cfg.Providers = map[string]modelconfig.Provider{"zai": {Tools: true}}
+	keys, err := worker.WorkerModels(context.Background(), cfg, t.TempDir())
+	if err != nil || len(keys) == 0 {
+		t.Fatalf("configured providers with keys yield no models")
+	}
+	cfg.Scouts = nil
+	cfg.Implementers = nil
+	cfg.Reviewer = nil
+	cfg.Compaction = nil
+	if _, err := worker.WorkerModels(context.Background(), cfg, t.TempDir()); err == nil {
+		t.Fatalf("an empty worker configuration must report an inventory error")
 	}
 }
 
@@ -979,5 +649,61 @@ func TestExecRunnerEnv(t *testing.T) {
 	}
 	if label := worker.LogLabel("/agent/workflows/mwp/logs/x-scout.log", []byte("# Scout y\n# finished\n"), time.Time{}); label != "12:00:00 AM Scout y — x-scout.log" {
 		t.Fatalf("label = %q", label)
+	}
+}
+
+func TestReviewChangesLoopCap(t *testing.T) {
+	e := newEnv(t)
+	e.stagedRun(true)
+	ctx := context.Background()
+	e.set(func() {
+		e.geminiRemaining = 0
+		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\nfix the retry.\n"
+		e.llmOutcome = "changes"
+	})
+	for attempt := 0; attempt < 3; attempt++ {
+		result, err := e.agy.Execute(ctx, reviewParams("retry.go"), nil)
+		must(t, err)
+		if result.IsError {
+			t.Fatalf("review %d = %+v", attempt, result)
+		}
+		if strings.Contains(result.Text, worker.ReviewLoopStopText) != (attempt == 2) {
+			t.Fatalf("review %d text = %q", attempt, result.Text)
+		}
+	}
+
+	e.set(func() {
+		e.llmMarkdown = ""
+		e.llmOutcome = ""
+	})
+	prepareImplementRun(e, runID)
+	blocked, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "another pass", RunID: runID}, nil)
+	must(t, err)
+	if !blocked.IsError || blocked.Text != worker.ReviewLoopStopText {
+		t.Fatalf("a third change round must stop the implementer: %+v", blocked)
+	}
+}
+
+func TestWorkersNeverExecPi(t *testing.T) {
+	e := newEnv(t)
+	repo := initRepo(t)
+	write(t, filepath.Join(repo, "retry.go"), "package retry\n")
+	commitAll(t, repo)
+	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
+		if call.Name == forbiddenBinary {
+			t.Fatalf("a worker executed a subprocess model binary: %+v", call)
+		}
+		return e.exec(call)
+	}
+	if _, _, err := worker.RunScout(context.Background(), e.runner, worker.Config{}, worker.ScoutParams{
+		Client: e.client(),
+		Model:  ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
+		Task:   "task",
+		Cwd:    repo,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worker.RunImplementer(context.Background(), e.runner, worker.Config{}, e.client(), worker.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo}); err != nil {
+		t.Fatal(err)
 	}
 }

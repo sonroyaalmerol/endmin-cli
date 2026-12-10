@@ -44,7 +44,7 @@ func (e *env) routedWith(model string, primary *modelconfig.PrimaryRouter, reply
 	}
 	cfg := modelconfig.Config{}
 	cfg.Router = &modelconfig.Router{Enabled: true, Decider: model, Primary: primary}
-	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: cfg})
+	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: e.withLLM(cfg)})
 	return d
 }
 
@@ -94,7 +94,7 @@ func TestRouter_PrimaryDisabledNeverCallsTheDecider(t *testing.T) {
 	} {
 		models := modelconfig.Config{}
 		models.Router = cfg
-		e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: models})
+		e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: e.withLLM(models)})
 		e.passthrough(engine.InputEvent{Text: "Map how the quota prober tracks utilization across the shared providers", Source: "interactive"})
 	}
 	if plain.calls != 0 {
@@ -397,7 +397,7 @@ func TestRouter_QuestionsNeverStartARun(t *testing.T) {
 		}
 		cfg := modelconfig.Config{}
 		cfg.Router = &modelconfig.Router{Enabled: true, Decider: "cloudflare-workers-ai/@cf/cloudflare/clef-flash", DeciderMode: "classify", Primary: &modelconfig.PrimaryRouter{Enabled: true}}
-		e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: cfg})
+		e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: e.withLLM(cfg)})
 		e.engine.OnSessionStart(e.ctx)
 		e.passthrough(engine.InputEvent{Text: prompt, Source: "interactive"})
 		if calls != 1 || len(e.fake.Notifies) != 0 || len(e.runIDs()) != 0 {
@@ -435,7 +435,7 @@ func TestRouter_SteersNeverStartARun(t *testing.T) {
 		}
 		cfg := modelconfig.Config{}
 		cfg.Router = &modelconfig.Router{Enabled: true, Decider: "cloudflare-workers-ai/@cf/cloudflare/clef-flash", DeciderMode: "classify", Primary: &modelconfig.PrimaryRouter{Enabled: true}}
-		e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: cfg})
+		e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: e.withLLM(cfg)})
 		e.engine.OnSessionStart(e.ctx)
 		e.passthrough(engine.InputEvent{Text: prompt, Source: "interactive"})
 		if calls != 1 || len(e.fake.Notifies) != 0 || len(e.runIDs()) != 0 {
@@ -846,7 +846,7 @@ func TestRouter_ClassifyDeciderJumpsWithoutSetModel(t *testing.T) {
 	}
 	cfg := modelconfig.Config{}
 	cfg.Router = &modelconfig.Router{Enabled: true, Decider: "cloudflare-workers-ai/@cf/cloudflare/clef-flash", DeciderMode: "classify", Primary: &modelconfig.PrimaryRouter{Enabled: true}}
-	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: cfg})
+	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: e.withLLM(cfg)})
 	id := e.startResearch(startPrompt)
 	e.advanceTo(workflow.StagePlan)
 	if calls != 0 {

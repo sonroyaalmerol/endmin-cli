@@ -13,7 +13,9 @@ import (
 
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/availability"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/inventory"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/router"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/skills"
@@ -32,11 +34,7 @@ const (
 )
 
 type Config struct {
-	PiAgentDir      string
-	PiBinary        string
-	ScoutExtension  string
-	OllamaExtension string
-	Models          modelconfig.Config
+	Models modelconfig.Config
 }
 
 type Deps struct {
@@ -50,6 +48,8 @@ type Deps struct {
 	Widgets    *Widgets
 	Escalator  *router.Escalator
 	Classifier *router.Classifier
+	LLM        *llm.Client
+	Loop       *ReviewLoop
 }
 
 type ToolResult struct {
@@ -83,7 +83,17 @@ func (d Deps) withDefaults() Deps {
 	if d.Agy == nil {
 		d.Agy = NewAgyCatalog(d.Runner)
 	}
+	if d.Loop == nil {
+		d.Loop = NewReviewLoop()
+	}
 	return d
+}
+
+func (d Deps) client() *llm.Client {
+	if d.LLM != nil {
+		return d.LLM
+	}
+	return llm.NewClient(d.Config.Models, llm.KeyResolver{Providers: d.Config.Models.Providers, AgentDir: d.Store.AgentDir}, d.Doer)
 }
 
 func NewAgyCatalog(runner Runner) *availability.AgyCatalog {
@@ -109,21 +119,15 @@ func CommandRunner(runner Runner) availability.CommandRunner {
 }
 
 func (d Deps) inventory(ctx context.Context) inventory.Set {
-	var (
-		pi    []ports.Model
-		piErr error
-	)
-	if host := d.Host; host != nil {
-		pi, piErr = host.Available(ctx)
-	}
+	workerModels, workerErr := WorkerModels(ctx, d.Config.Models, d.Store.AgentDir)
 	agy, agyErr := d.Agy.Models(ctx)
-	pi = slices.DeleteFunc(pi, func(model ports.Model) bool {
+	workerModels = slices.DeleteFunc(workerModels, func(model ports.Model) bool {
 		return d.Config.Models.Excluded(model.Provider)
 	})
 	if d.Config.Models.Excluded(modelconfig.DriverProvider) {
 		agy = nil
 	}
-	return inventory.NewSet(pi, piErr, agy, agyErr)
+	return inventory.NewSet(workerModels, workerErr, agy, agyErr)
 }
 
 func (w *AgyWorker) ClearAwaiting() {
@@ -155,21 +159,21 @@ const (
 )
 
 func (w *AgyWorker) chain(inv inventory.Set, cfg modelconfig.Config, discovery bool, requested string) (chain []string, notes []string, missing *inventory.Missing) {
-	piInventory := inventory.Set{Pi: inv.Pi, PiErr: inv.PiErr}
+	workerInventory := inventory.Set{Worker: inv.Worker, WorkerErr: inv.WorkerErr}
 	agyInventory := inventory.Set{Agy: inv.Agy, AgyErr: inv.AgyErr}
 	providers := cfg.RouterConfig().QuotaProviders
 	if discovery {
-		keys, missing := inv.PiCandidates(RoleResearch, cfg.Scouts)
-		notes = piInventory.ChainNotes(RoleResearch, cfg.Scouts, keys, providers, false)
+		keys, missing := inv.WorkerCandidates(RoleResearch, cfg.Scouts)
+		notes = workerInventory.ChainNotes(RoleResearch, cfg.Scouts, keys, providers, false)
 		if requested != "" {
 			return lead(requested, keys), append(notes, noteIf(missing)...), nil
 		}
 		return keys, notes, missing
 	}
 	agy, agyMissing := inv.AgyCandidates(RoleReview, cfg.Antigravity)
-	reviewers, reviewerMissing := inv.PiCandidates(RoleReview, cfg.Reviewer)
+	reviewers, reviewerMissing := inv.WorkerCandidates(RoleReview, cfg.Reviewer)
 	chain = append(agy, reviewers...)
-	notes = append(agyInventory.ChainNotes(RoleReview, cfg.Antigravity, agy, providers, true), piInventory.ChainNotes(RoleReview, cfg.Reviewer, reviewers, providers, false)...)
+	notes = append(agyInventory.ChainNotes(RoleReview, cfg.Antigravity, agy, providers, true), workerInventory.ChainNotes(RoleReview, cfg.Reviewer, reviewers, providers, false)...)
 	notes = append(notes, noteIf(agyMissing)...)
 	notes = append(notes, noteIf(reviewerMissing)...)
 	if requested != "" {
@@ -200,14 +204,14 @@ func noteIf(missing *inventory.Missing) []string {
 }
 
 func (w *AgyWorker) candidates(chain []string, skipProbe bool, meter *availability.Meter) []availability.Candidate {
-	var piKeys []string
+	var workerKeys []string
 	for _, key := range chain {
 		if !modelconfig.IsAntigravity(key) {
-			piKeys = append(piKeys, key)
+			workerKeys = append(workerKeys, key)
 		}
 	}
-	byKey := make(map[string]availability.Candidate, len(piKeys))
-	for _, candidate := range meter.Candidates(piKeys) {
+	byKey := make(map[string]availability.Candidate, len(workerKeys))
+	for _, candidate := range meter.Candidates(workerKeys) {
 		byKey[candidate.Key] = candidate
 	}
 	gemini := meter.Antigravity()
@@ -359,7 +363,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	if discovery || useReviewer {
 		skillAccess = skills.AccessScoutTool
 	}
-	skillSel, skillRoots := w.deps.selectSkills(ctx, skillStage, params.Prompt, cwd)
+	skillSel, _ := w.deps.selectSkills(ctx, skillStage, params.Prompt, cwd)
 	modelID := modelconfig.AntigravityID(selected)
 	workerName := WorkerAntigravity
 	switch {
@@ -449,20 +453,46 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		feed.Add(note)
 	}
 
-	col := &agyCollector{}
-	var result Result
+	var (
+		result  Result
+		handoff *pipeline.Output
+	)
 	if discovery || useReviewer {
-		result, err = RunScout(ctx, w.deps.Runner, w.deps.Config, store.AgentDir, modelID, task, cwd, diff, feed, skillEnv(skillSel, skillRoots))
-	} else {
-		args := []string{
-			"--model", modelID,
-			"--mode", "plan",
-			"--sandbox",
-			"--output-format", "stream-json",
-			"--print-timeout", "170s",
-			"--print", task + AgyPromptSuffix,
+		ref, refErr := modelRef(selected)
+		if refErr != nil {
+			return ToolResult{}, refErr
 		}
-		result, err = w.deps.Runner.Run(ctx, "agy", args, RunOpts{Cwd: cwd, Timeout: reviewTimeout, MaxBuffer: reviewMaxBuffer}, teeLines(col.line, JSONLines(NewAgyParser().Parse, feed)))
+		var scoutOutput *pipeline.Output
+		result, scoutOutput, err = RunScout(ctx, w.deps.Runner, w.deps.Config, ScoutParams{
+			Client: w.deps.client(),
+			Model:  ref,
+			Task:   task,
+			Cwd:    cwd,
+			Diff:   diff,
+			Review: !discovery,
+			Feed:   feed,
+		})
+		handoff = scoutOutput
+	} else {
+		schema, ok := pipeline.Lookup(pipeline.StageReview)
+		if !ok {
+			return ToolResult{}, errText(ErrAgyNoResult)
+		}
+		args := func(prompt string) []string {
+			return []string{
+				"--model", modelID,
+				"--mode", "plan",
+				"--sandbox",
+				"--output-format", "stream-json",
+				"--print-timeout", "170s",
+				"--print", prompt + AgyPromptSuffix,
+			}
+		}
+		var output pipeline.Output
+		output, result, err = RunAgyHandoff(ctx, w.deps.Runner, args, task, pipeline.StageReview, schema, RunOpts{Cwd: cwd, Timeout: reviewTimeout, MaxBuffer: reviewMaxBuffer}, JSONLines(NewAgyParser().Parse, feed))
+		if err == nil && result.Code == 0 && !result.Killed {
+			handoff = &output
+		}
 	}
 	feed.Finish(FeedDone)
 	if err != nil {
@@ -472,9 +502,14 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	stdout := strings.TrimSpace(result.Stdout)
 	stderr := strings.TrimSpace(result.Stderr)
 	code := result.Code
-	if !discovery && !useReviewer && code == 0 && !result.Killed {
-		col.fromStdout(result.Stdout)
-		stdout, stderr, code = agyFinalResult(col, stderr, code)
+	if handoff != nil {
+		stdout = strings.TrimSpace(handoff.Markdown)
+		stderr = ""
+		code = 0
+	}
+	reviewStop := false
+	if !discovery && stage == StageReview && handoff != nil {
+		reviewStop = w.deps.Loop.Record(runID, handoff.Outcome) > ReviewChangeLimit
 	}
 
 	details := map[string]any{"model": modelID, "exitCode": code}
@@ -485,6 +520,9 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		details["truncated"] = true
 	}
 	suffix := ""
+	if reviewStop {
+		suffix += "\n\n" + ReviewLoopStopText
+	}
 	if routed.key != "" {
 		details["router"] = routerNotes
 		suffix = routerSuffix(routerNotes)

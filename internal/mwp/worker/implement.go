@@ -2,8 +2,10 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,7 +16,9 @@ import (
 
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/availability"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/inventory"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/router"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/skills"
@@ -24,7 +28,7 @@ import (
 const (
 	SummaryLimit          = 6144
 	implementerAgyTimeout = 2410 * time.Second
-	implementerPiTimeout  = 40 * time.Minute
+	implementerTimeout    = 40 * time.Minute
 	implementerMaxBuffer  = 64 * 1024 * 1024
 	errorTailRunes        = 1500
 )
@@ -50,15 +54,34 @@ type ImplementResult struct {
 	Error  string
 }
 
-func RunImplementer(ctx context.Context, runner Runner, cfg Config, agentDir, model, prompt, cwd string, feed *Feed) (ImplementResult, error) {
-	if modelconfig.IsAntigravity(model) {
-		return runAntigravityImplementer(ctx, runner, modelconfig.AntigravityID(model), prompt, cwd, feed)
-	}
-	return runPiImplementer(ctx, runner, cfg, agentDir, model, prompt, cwd, feed)
+type ImplementInput struct {
+	Key    string
+	Prompt string
+	Cwd    string
+	Feed   *Feed
 }
 
-func runImplementerWithRetries(ctx context.Context, runner Runner, cfg Config, agentDir, model, prompt, cwd string, feed *Feed) (ImplementResult, error) {
-	result, err := RunImplementer(ctx, runner, cfg, agentDir, model, prompt, cwd, feed)
+func RunImplementer(ctx context.Context, runner Runner, cfg Config, client *llm.Client, in ImplementInput) (ImplementResult, error) {
+	if modelconfig.IsAntigravity(in.Key) {
+		return runAntigravityImplementer(ctx, runner, modelconfig.AntigravityID(in.Key), in.Prompt, in.Cwd, in.Feed)
+	}
+	ref, err := modelRef(in.Key)
+	if err != nil {
+		return ImplementResult{}, err
+	}
+	return runLLMImplementer(ctx, client, ref, in.Prompt, in.Cwd, in.Feed)
+}
+
+func modelRef(key string) (ports.ModelRef, error) {
+	provider, id, ok := strings.Cut(key, "/")
+	if !ok || provider == "" || id == "" {
+		return ports.ModelRef{}, fmt.Errorf("%w: %q", llm.ErrInvalidRequest, key)
+	}
+	return ports.ModelRef{Provider: provider, ID: id}, nil
+}
+
+func runImplementerWithRetries(ctx context.Context, runner Runner, cfg Config, client *llm.Client, in ImplementInput) (ImplementResult, error) {
+	result, err := RunImplementer(ctx, runner, cfg, client, in)
 	for retry := range 2 {
 		if err != nil || result.OK || result.Killed || result.Edits != 0 || ctx.Err() != nil || implementerQuotaRe.MatchString(result.Error) || !implementerOverloadRe.MatchString(result.Error) {
 			break
@@ -67,13 +90,13 @@ func runImplementerWithRetries(ctx context.Context, runner Runner, cfg Config, a
 		if retry < len(implementerOverloadBackoff) {
 			delay = implementerOverloadBackoff[retry]
 		}
-		if feed != nil {
-			feed.Add(fmt.Sprintf(ImplementerOverloadRetryFmt, model, delay))
+		if in.Feed != nil {
+			in.Feed.Add(fmt.Sprintf(ImplementerOverloadRetryFmt, in.Key, delay))
 		}
 		if !waitImplementerRetry(ctx, delay) {
 			break
 		}
-		result, err = RunImplementer(ctx, runner, cfg, agentDir, model, prompt, cwd, feed)
+		result, err = RunImplementer(ctx, runner, cfg, client, in)
 	}
 	return result, err
 }
@@ -115,7 +138,7 @@ func withoutSkippedModels(inv inventory.Set, skipped map[string]bool) inventory.
 	if len(skipped) == 0 {
 		return inv
 	}
-	inv.Pi = slices.DeleteFunc(slices.Clone(inv.Pi), func(model ports.Model) bool {
+	inv.Worker = slices.DeleteFunc(slices.Clone(inv.Worker), func(model ports.Model) bool {
 		return skipped[model.Key()]
 	})
 	inv.Agy = slices.DeleteFunc(slices.Clone(inv.Agy), func(model ports.Model) bool {
@@ -132,28 +155,29 @@ func runAntigravityImplementer(ctx context.Context, runner Runner, id, prompt, c
 	} else {
 		onLine = col.line
 	}
-	args := []string{
-		"--model", id,
-		"--dangerously-skip-permissions",
-		"--output-format", "stream-json",
-		"--print-timeout", "2400s",
-		"--print", prompt,
+	schema, ok := pipeline.Lookup(pipeline.StageImplement)
+	if !ok {
+		return ImplementResult{}, pipeline.ErrUnknownStage
 	}
-	result, err := runner.Run(ctx, "agy", args, RunOpts{Cwd: cwd, Timeout: implementerAgyTimeout, MaxBuffer: implementerMaxBuffer}, onLine)
+	args := func(prompt string) []string {
+		return []string{
+			"--model", id,
+			"--dangerously-skip-permissions",
+			"--output-format", "stream-json",
+			"--print-timeout", "2400s",
+			"--print", prompt,
+		}
+	}
+	output, result, err := RunAgyHandoff(ctx, runner, args, prompt, pipeline.StageImplement, schema, RunOpts{Cwd: cwd, Timeout: implementerAgyTimeout, MaxBuffer: implementerMaxBuffer}, onLine)
 	if err != nil {
 		return ImplementResult{}, err
 	}
-	col.fromStdout(result.Stdout)
-	text := strings.TrimSpace(str(col.final["response"]))
-	ok := !result.Killed && result.Code == 0 && col.final != nil && col.final["status"] == "SUCCESS" && text != ""
-	out := ImplementResult{OK: ok, Killed: result.Killed, Edits: col.edits, Text: text}
-	if ok {
+	out := ImplementResult{Killed: result.Killed, Edits: col.edits, Text: output.Markdown}
+	if result.Code == 0 && !result.Killed {
+		out.OK = true
 		return out, nil
 	}
-	out.Error = str(col.final["short_error"])
-	if out.Error == "" {
-		out.Error = tailRunes(strings.TrimSpace(result.Stderr), errorTailRunes)
-	}
+	out.Error = strings.TrimSpace(result.Stderr)
 	if out.Error == "" {
 		if result.Killed {
 			out.Error = ErrImplementerTimedOut
@@ -161,63 +185,53 @@ func runAntigravityImplementer(ctx context.Context, runner Runner, id, prompt, c
 			out.Error = ErrImplementerUnfinished
 		}
 	}
+	out.Error = tailRunes(out.Error, errorTailRunes)
 	return out, nil
 }
 
-func runPiImplementer(ctx context.Context, runner Runner, cfg Config, agentDir, model, prompt, cwd string, feed *Feed) (ImplementResult, error) {
-	config, err := os.MkdirTemp("", ImplementConfigPrefix)
+func runLLMImplementer(ctx context.Context, client *llm.Client, ref ports.ModelRef, prompt, cwd string, feed *Feed) (ImplementResult, error) {
+	if client == nil {
+		return ImplementResult{}, llm.ErrNoClient
+	}
+	edits := 0
+	loop := &llm.Loop{
+		Client:       client,
+		Model:        ref,
+		Stage:        pipeline.StageImplement,
+		SystemPrompt: ImplementerSystemPrompt,
+		Prompt:       prompt,
+		Workspace:    cwd,
+		Builtins:     ImplementerBuiltins,
+		Gate:         llm.AllowAll,
+		MaxTurns:     llm.DefaultMaxTurns,
+		Deadline:     implementerTimeout,
+		OnTool: func(name, arguments string) {
+			if name == llm.WriteToolName || name == llm.EditToolName {
+				edits++
+			}
+			if feed != nil {
+				feed.Add(Arrow + name + " " + clip(arguments, 120))
+			}
+		},
+	}
+	output, err := loop.Run(ctx)
 	if err != nil {
-		return ImplementResult{}, err
+		return ImplementResult{Edits: edits, Error: err.Error()}, err
 	}
-	defer func() {
-		if err := os.RemoveAll(config); err != nil {
-			return
-		}
-	}()
-	piDir := cfg.piAgentDir(agentDir)
-	if err := writePiConfig(config, piDir, ImplementerSettingsJSON); err != nil {
-		return ImplementResult{}, err
+	return ImplementResult{OK: true, Edits: edits, Text: strings.TrimSpace(output.Markdown)}, nil
+}
+
+func skipForError(w *ImplementWorker, model string, err error) bool {
+	if errors.Is(err, llm.ErrAuth) || errors.Is(err, llm.ErrNoKey) {
+		w.skipProvider(availability.ProviderOf(model))
+		return true
 	}
-	args := []string{"--agent-dir", config, "--no-approve", "--no-extensions"}
-	args = append(args, providerExtension(model, cfg.ollamaExtension(piDir))...)
-	limits, env := cfg.limitsArgs(piDir, model)
-	args = append(args, limits...)
-	args = append(args,
-		"--no-mcp", "--no-skills", "--no-prompt-templates", "--no-session",
-		"--tools", ImplementerTools, "--model", model, "--thinking", "medium",
-		"--mode", "json", "--print", prompt,
-	)
-	col := newPiCollector(nil)
-	var onLine func(string)
-	if feed != nil {
-		onLine = teeLines(col.line, JSONLines(PiEventLines, feed))
-	} else {
-		onLine = col.line
+	var httpErr *llm.HTTPError
+	if errors.As(err, &httpErr) && httpErr.Status == http.StatusTooManyRequests {
+		w.skipModel(model)
+		return true
 	}
-	result, err := runner.Run(ctx, cfg.piBinary(), args, RunOpts{Env: env, Cwd: cwd, Timeout: implementerPiTimeout, MaxBuffer: implementerMaxBuffer}, onLine)
-	if err != nil {
-		return ImplementResult{}, err
-	}
-	col.fromStdout(result.Stdout)
-	message := col.message
-	text := strings.TrimSpace(strings.Join(textBlocks(message["content"]), "\n"))
-	ok := !result.Killed && result.Code == 0 && message != nil && message["stopReason"] == "stop" && text != ""
-	out := ImplementResult{OK: ok, Killed: result.Killed, Edits: col.edits, Text: text}
-	if ok {
-		return out, nil
-	}
-	out.Error = str(message["errorMessage"])
-	if out.Error == "" {
-		out.Error = tailRunes(strings.TrimSpace(result.Stderr), errorTailRunes)
-	}
-	if out.Error == "" {
-		if result.Killed {
-			out.Error = ErrImplementerTimedOut
-		} else {
-			out.Error = ErrImplementerUnfinished
-		}
-	}
-	return out, nil
+	return false
 }
 
 func tailRunes(text string, n int) string {
@@ -289,6 +303,9 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	runner := w.deps.Runner
 	if params.RunID == "" {
 		return ToolResult{}, errText(ErrImplementerStage)
+	}
+	if w.deps.Loop != nil && w.deps.Loop.Exhausted(params.RunID) {
+		return ToolResult{Text: ReviewLoopStopText, IsError: true}, nil
 	}
 	run := store.RunDir(params.RunID)
 	cwdNote, err := os.ReadFile(filepath.Join(run, "cwd.txt"))
@@ -407,9 +424,17 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			}
 		}
 		var runErr error
-		result, runErr = runImplementerWithRetries(ctx, runner, w.deps.Config, store.AgentDir, model, prompt, cwd, feed)
+		result, runErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: model, Prompt: prompt, Cwd: cwd, Feed: feed})
 		feed.Finish(FeedDone)
 		if runErr != nil {
+			failures = append(failures, implementerFailure{model: model, err: runErr.Error()})
+			if ctx.Err() == nil && skipForError(w, model, runErr) {
+				choice, err = pickModel()
+				if err != nil {
+					return ToolResult{}, err
+				}
+				continue
+			}
 			return ToolResult{}, runErr
 		}
 		if result.OK {

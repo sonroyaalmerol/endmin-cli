@@ -14,15 +14,15 @@ import (
 const listingLimit = 40
 
 const (
-	PiName      = "Pi"
+	WorkerName  = "The MWP worker"
 	AgyName     = "The agy CLI"
-	NeitherName = "Neither harness"
+	NeitherName = "Neither inventory"
 )
 
 const (
-	PiHint      = "sign in to a provider in Pi (/login) or add one to its models.json"
+	WorkerHint  = "add a provider to mwp-models.json and set <PROVIDER>_API_KEY or write agentDir/keys/<provider>"
 	AgyHint     = "sign in to the agy CLI"
-	NeitherHint = "sign in to the agy CLI or to a provider in Pi (/login), or add one to its models.json"
+	NeitherHint = "configure a worker provider in mwp-models.json (<PROVIDER>_API_KEY or agentDir/keys/<provider>) or sign in to the agy CLI"
 )
 
 var (
@@ -31,26 +31,26 @@ var (
 )
 
 type Set struct {
-	Pi     []ports.Model
-	PiErr  error
-	Agy    []ports.Model
-	AgyErr error
+	Worker    []ports.Model
+	WorkerErr error
+	Agy       []ports.Model
+	AgyErr    error
 }
 
-func NewSet(pi []ports.Model, piErr error, agy []ports.Model, agyErr error) Set {
-	if piErr != nil {
-		pi = nil
+func NewSet(worker []ports.Model, workerErr error, agy []ports.Model, agyErr error) Set {
+	if workerErr != nil {
+		worker = nil
 	}
 	if agyErr != nil {
 		agy = nil
 	}
-	s := Set{PiErr: piErr, AgyErr: agyErr}
-	for _, m := range pi {
+	s := Set{WorkerErr: workerErr, AgyErr: agyErr}
+	for _, m := range worker {
 		if m.Provider != "" && m.ID != "" {
-			s.Pi = append(s.Pi, m)
+			s.Worker = append(s.Worker, m)
 		}
 	}
-	s.Pi = availability.QuotaFirst(s.Pi)
+	s.Worker = availability.QuotaFirst(s.Worker)
 	for _, m := range agy {
 		if m.ID == "" {
 			continue
@@ -61,8 +61,8 @@ func NewSet(pi []ports.Model, piErr error, agy []ports.Model, agyErr error) Set 
 	return s
 }
 
-func (s Set) PiKeys() []string {
-	return ports.Keys(s.Pi)
+func (s Set) WorkerKeys() []string {
+	return ports.Keys(s.Worker)
 }
 
 func (s Set) AgyKeys() []string {
@@ -77,8 +77,8 @@ func (s Set) AgyIDs() []string {
 	return out
 }
 
-func (s Set) PiListed(key string) bool {
-	return slices.Contains(s.PiKeys(), key)
+func (s Set) WorkerListed(key string) bool {
+	return slices.Contains(s.WorkerKeys(), key)
 }
 
 func (s Set) AgyListed(model string) bool {
@@ -89,7 +89,7 @@ func (s Set) Resolve(requested string) (ports.Model, error) {
 	requested = strings.TrimSpace(requested)
 	provider, id, keyed := strings.Cut(requested, "/")
 	var matches []ports.Model
-	for _, group := range [][]ports.Model{s.Pi, s.Agy} {
+	for _, group := range [][]ports.Model{s.Worker, s.Agy} {
 		for _, m := range group {
 			if keyed && m.Provider == provider && m.ID == id || !keyed && m.ID == requested {
 				matches = append(matches, m)
@@ -108,7 +108,7 @@ func (s Set) Resolve(requested string) (ports.Model, error) {
 
 func (s Set) Listing() string {
 	parts := []string{
-		s.group("Pi models", s.PiKeys(), s.PiErr, PiHint),
+		s.group("Worker models", s.WorkerKeys(), s.WorkerErr, WorkerHint),
 		s.group("Antigravity models", s.AgyIDs(), s.AgyErr, AgyHint),
 	}
 	return "Available: " + strings.Join(parts, "; ") + "."
@@ -150,13 +150,13 @@ func (m Missing) Error() string {
 	return fmt.Sprintf("%s lists no %s; %s", m.Inventory, subject, m.Hint)
 }
 
-func Neither(role string, agy, pi *Missing) *Missing {
+func Neither(role string, agy, worker *Missing) *Missing {
 	m := &Missing{Role: role, Inventory: NeitherName, Hint: NeitherHint}
 	var unreadable, problems []string
 	for _, inv := range []struct {
 		name    string
 		missing *Missing
-	}{{AgyName, agy}, {PiName, pi}} {
+	}{{AgyName, agy}, {WorkerName, worker}} {
 		if inv.missing != nil {
 			m.Stale = append(m.Stale, inv.missing.Stale...)
 		}
@@ -176,13 +176,13 @@ func Neither(role string, agy, pi *Missing) *Missing {
 	return m
 }
 
-func (s Set) PiCandidates(role string, prefs []string) (keys []string, missing *Missing) {
-	if s.PiErr != nil {
-		return nil, &Missing{Role: role, Inventory: PiName, Err: s.PiErr}
+func (s Set) WorkerCandidates(role string, prefs []string) (keys []string, missing *Missing) {
+	if s.WorkerErr != nil {
+		return nil, &Missing{Role: role, Inventory: WorkerName, Err: s.WorkerErr}
 	}
-	keys, stale := modelconfig.Apply(prefs, s.PiKeys())
+	keys, stale := modelconfig.Apply(prefs, s.WorkerKeys())
 	if len(keys) == 0 {
-		return nil, &Missing{Role: role, Inventory: PiName, Stale: stale, Hint: PiHint}
+		return nil, &Missing{Role: role, Inventory: WorkerName, Stale: stale, Hint: WorkerHint}
 	}
 	return keys, nil
 }
@@ -204,29 +204,29 @@ func (s Set) AgyCandidates(role string, prefs []string) (keys []string, missing 
 func (s Set) ImplementerCandidates(prefs []string) (keys []string, missing *Missing) {
 	if len(prefs) == 0 {
 		agy, agyMissing := s.AgyCandidates("implementer", nil)
-		pi, piMissing := s.PiCandidates("implementer", nil)
-		if len(agy) == 0 && len(pi) == 0 {
-			return nil, Neither("implementer", agyMissing, piMissing)
+		worker, workerMissing := s.WorkerCandidates("implementer", nil)
+		if len(agy) == 0 && len(worker) == 0 {
+			return nil, Neither("implementer", agyMissing, workerMissing)
 		}
-		return append(agy, pi...), nil
+		return append(agy, worker...), nil
 	}
 	var listed []string
-	if s.PiErr == nil {
-		listed = append(listed, s.PiKeys()...)
+	if s.WorkerErr == nil {
+		listed = append(listed, s.WorkerKeys()...)
 	}
 	if s.AgyErr == nil {
 		listed = append(listed, s.AgyKeys()...)
 	}
 	keys, stale := modelconfig.Apply(prefs, listed)
 	if len(keys) == 0 {
-		var agyMissing, piMissing *Missing
+		var agyMissing, workerMissing *Missing
 		if s.AgyErr != nil {
 			agyMissing = &Missing{Err: s.AgyErr}
 		}
-		if s.PiErr != nil {
-			piMissing = &Missing{Err: s.PiErr}
+		if s.WorkerErr != nil {
+			workerMissing = &Missing{Err: s.WorkerErr}
 		}
-		missing = Neither("implementer", agyMissing, piMissing)
+		missing = Neither("implementer", agyMissing, workerMissing)
 		missing.Stale = stale
 		return nil, missing
 	}
@@ -240,8 +240,8 @@ func (s Set) Stale(prefs []string, bare bool) []string {
 			listed = s.AgyIDs()
 		}
 	} else {
-		if s.PiErr == nil {
-			listed = append(listed, s.PiKeys()...)
+		if s.WorkerErr == nil {
+			listed = append(listed, s.WorkerKeys()...)
 		}
 		if s.AgyErr == nil {
 			listed = append(listed, s.AgyKeys()...)
@@ -257,7 +257,7 @@ func (s Set) ProviderGap(provider string, chain []string) bool {
 			return strings.HasPrefix(key, provider+"/")
 		})
 	}
-	return (s.PiErr == nil && hasProvider(s.PiKeys()) || s.AgyErr == nil && hasProvider(s.AgyKeys())) && !hasProvider(chain)
+	return (s.WorkerErr == nil && hasProvider(s.WorkerKeys()) || s.AgyErr == nil && hasProvider(s.AgyKeys())) && !hasProvider(chain)
 }
 
 func (s Set) ChainNotes(role string, prefs, chain, providers []string, bare bool) []string {
@@ -282,8 +282,8 @@ func (s Set) ChainNotes(role string, prefs, chain, providers []string, bare bool
 
 func (s Set) Unavailable() []string {
 	var notes []string
-	if s.PiErr != nil {
-		notes = append(notes, PiName+" could not list its models: "+s.PiErr.Error())
+	if s.WorkerErr != nil {
+		notes = append(notes, WorkerName+" could not list its models: "+s.WorkerErr.Error())
 	}
 	if s.AgyErr != nil {
 		notes = append(notes, AgyName+" could not list its models: "+s.AgyErr.Error())

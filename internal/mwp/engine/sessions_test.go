@@ -157,7 +157,7 @@ func TestGuardrails_MWPHandoffAdvance(t *testing.T) {
 	expectError(t, err, workflow.ErrResearchNeedsDiscover)
 	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
 	res := e.handoff("# Findings", "advance")
-	want := fmt.Sprintf(`Handoff saved: %s. Stop now; Pi applies outcome "advance" automatically when this turn settles.`, e.store.ArtifactPath(id, 0))
+	want := fmt.Sprintf(`Handoff saved: %s. Stop now; snry-agy applies outcome "advance" automatically when this turn settles.`, e.store.ArtifactPath(id, 0))
 	if res.Text != want || !res.Terminate || res.IsError {
 		t.Fatalf("handoff = %+v, want %q", res, want)
 	}
@@ -688,7 +688,7 @@ func TestGuardrails_MWPControl(t *testing.T) {
 	e.advanceWithReceipt("advance")
 	res, err = e.execute("mwp_control", `{"action":"resume"}`)
 	must(t, err)
-	if res.Text != "Resuming; Pi continues when this turn settles. Stop now." || !res.Terminate {
+	if res.Text != "Resuming; snry-agy continues when this turn settles. Stop now." || !res.Terminate {
 		t.Fatalf("resume with outcome = %+v", res)
 	}
 	e.nextAuto()
@@ -843,7 +843,7 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectBlock("agy_worker", map[string]any{"prompt": "Audit", "model": "antigravity/"}, workflow.ErrExecuteWorkerReview)
 	blk, mutated = call("agy_worker", map[string]any{"prompt": "Audit", "model": "zai/glm-5.3-flash"})
 	if blk != nil || !equalJSON(mutated, map[string]any{"prompt": "Audit", "model": "zai/glm-5.3-flash"}) {
-		t.Fatalf("execute exploration with a Pi model = %+v %v", blk, mutated)
+		t.Fatalf("execute exploration with a worker model = %+v %v", blk, mutated)
 	}
 	expectPass("bash", map[string]any{"command": "go test ./..."})
 	expectPass("read", map[string]any{"path": "retry.go"})
@@ -1114,7 +1114,7 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 	if !exhausted.IsError || !strings.Contains(exhausted.Text, "Do not retry this turn") {
 		t.Fatalf("exhausted = %+v", exhausted)
 	}
-	if names := e.runner.Names(); slices.Contains(names, "pi") {
+	if names := e.runner.Names(); slices.Contains(names, forbiddenBinary) {
 		t.Fatalf("no automatic resend after a 429: %v", names)
 	}
 	_, err = e.execute("agy_worker", params)

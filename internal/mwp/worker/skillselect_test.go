@@ -65,34 +65,21 @@ func TestSkillsReachTheScout(t *testing.T) {
 	if result.IsError {
 		t.Fatalf("scout = %+v", result)
 	}
-	pi, ok := e.runner.Last()
-	if !ok || pi.Name != "pi" {
-		t.Fatalf("scout must run through pi: %v", e.runner.Names())
+	if models := e.llmModels(); !slices.Contains(models, "glm-5.3-flash") {
+		t.Fatalf("scout models = %q", models)
 	}
-	if !slices.Contains(pi.Args, worker.ScoutTools) || !strings.Contains(worker.ScoutTools, "scout_skill") {
-		t.Fatalf("scout tools = %q", pi.Args)
-	}
-	task := pi.Args[len(pi.Args)-1]
+	task := e.lastLLMPrompt()
 	for _, want := range []string{skills.BlockScoutEntry, "- golang: Go style, modules and tests (" + filepath.Join(dir, "SKILL.md") + ")"} {
 		if !strings.Contains(task, want) {
 			t.Fatalf("scout task lacks %q:\n%s", want, task)
 		}
 	}
-	if !slices.Contains(pi.Opts.Env, "SNRY_MWP_SKILL_ROOTS="+filepath.Join(e.agentDir, "skills")) {
-		t.Fatalf("scout env = %q, want the skill roots", pi.Opts.Env)
+	if strings.Contains(task, skillBodySentinel) {
+		t.Fatalf("the scout prompt must not carry skill bodies: %q", task)
 	}
-	if !slices.Contains(pi.Opts.Env, "SNRY_MWP_SKILLS=golang") {
-		t.Fatalf("scout env = %q, want the matched allowlist", pi.Opts.Env)
-	}
-	for _, flag := range []string{"--no-skills"} {
-		if !slices.Contains(pi.Args, flag) {
-			t.Fatalf("scout argv = %q, want %s", pi.Args, flag)
-		}
-	}
-	e.assertNoSkillBodies(t)
 }
 
-func TestSkillsReachThePiReviewerAndDiff(t *testing.T) {
+func TestSkillsReachTheReviewerAndDiff(t *testing.T) {
 	e := newEnv(t)
 	e.installAgentSkill(t, "golang", "Go style, modules and tests")
 	e.stagedRun(true)
@@ -104,14 +91,10 @@ func TestSkillsReachThePiReviewerAndDiff(t *testing.T) {
 	if result.IsError || result.Details["model"] != "zai/glm-5.4" {
 		t.Fatalf("review = %+v", result)
 	}
-	pi, ok := e.runner.Last()
-	if !ok || pi.Name != "pi" {
-		t.Fatalf("review must run through the pi reviewer: %v", e.runner.Names())
+	if models := e.llmModels(); !slices.Contains(models, "glm-5.4") {
+		t.Fatalf("reviewer models = %q", models)
 	}
-	if !slices.Contains(pi.Opts.Env, "SNRY_MWP_SKILLS=golang") {
-		t.Fatalf("review env = %q", pi.Opts.Env)
-	}
-	task := pi.Args[len(pi.Args)-1]
+	task := e.lastLLMPrompt()
 	block := strings.Index(task, skills.BlockScoutEntry)
 	diff := strings.Index(task, "Review only the following scoped diff")
 	if block < 0 || diff < 0 || block > diff {
@@ -158,7 +141,7 @@ func TestSkillsReachTheAntigravityReviewer(t *testing.T) {
 	}
 }
 
-func TestSkillsReachThePiImplementer(t *testing.T) {
+func TestSkillsReachTheImplementer(t *testing.T) {
 	e := newEnv(t)
 	dir := e.installAgentSkill(t, "golang", "Go style, modules and tests")
 	store := workflow.New(e.agentDir)
@@ -168,7 +151,6 @@ func TestSkillsReachThePiImplementer(t *testing.T) {
 	e.set(func() {
 		e.geminiRemaining = 0
 		e.zaiUsed = 50
-		e.piResponse = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done."}]}}`
 	})
 	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
 		if len(call.Args) > 0 && call.Args[0] == "status" {
@@ -183,18 +165,13 @@ func TestSkillsReachThePiImplementer(t *testing.T) {
 	if done.IsError || done.Details["model"] != "zai/glm-5.4" {
 		t.Fatalf("implementer = %+v", done)
 	}
-	pi, ok := printCall(e, "pi")
-	if !ok {
-		t.Fatalf("pi implementer expected: %v", e.runner.Names())
-	}
-	prompt := pi.Args[len(pi.Args)-1]
+	prompt := e.lastLLMPrompt()
 	if !strings.Contains(prompt, skills.BlockReadEntry) || !strings.Contains(prompt, filepath.Join(dir, "SKILL.md")) {
 		t.Fatalf("implementer prompt = %q", prompt)
 	}
-	if !slices.Contains(pi.Args, "--no-skills") {
-		t.Fatalf("pi argv = %q", pi.Args)
+	if strings.Contains(prompt, skillBodySentinel) {
+		t.Fatalf("the implementer prompt must not carry skill bodies: %q", prompt)
 	}
-	e.assertNoSkillBodies(t)
 }
 
 func TestSkillsReachTheAntigravityImplementer(t *testing.T) {
@@ -237,16 +214,9 @@ func TestSkillsFullIndexWhenNothingMatches(t *testing.T) {
 
 	_, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the parser"}, nil)
 	must(t, err)
-	pi, ok := e.runner.Last()
-	if !ok || pi.Name != "pi" {
-		t.Fatalf("scout expected: %v", e.runner.Names())
-	}
-	task := pi.Args[len(pi.Args)-1]
+	task := e.lastLLMPrompt()
 	if !strings.Contains(task, skills.IndexScoutEntry) || !strings.Contains(task, "- golang ("+filepath.Join(dir, "SKILL.md")+")") {
 		t.Fatalf("full index task = %q", task)
-	}
-	if slices.ContainsFunc(pi.Opts.Env, func(env string) bool { return strings.HasPrefix(env, "SNRY_MWP_SKILLS=") }) {
-		t.Fatalf("a full selection must not narrow the allowlist: %q", pi.Opts.Env)
 	}
 }
 
@@ -259,17 +229,8 @@ func TestSkillsOffInjectsNothing(t *testing.T) {
 
 	_, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the golang parser"}, nil)
 	must(t, err)
-	pi, ok := e.runner.Last()
-	if !ok || pi.Name != "pi" {
-		t.Fatalf("scout expected: %v", e.runner.Names())
-	}
-	if task := pi.Args[len(pi.Args)-1]; strings.Contains(task, "Skills are installed") || strings.Contains(task, "scout_skill") {
+	if task := e.lastLLMPrompt(); strings.Contains(task, "Skills are installed") || strings.Contains(task, "scout_skill") {
 		t.Fatalf("mode off must inject nothing: %q", task)
-	}
-	if slices.ContainsFunc(pi.Opts.Env, func(env string) bool {
-		return strings.HasPrefix(env, "SNRY_MWP_SKILLS=") || strings.HasPrefix(env, "SNRY_MWP_SKILL_ROOTS=")
-	}) {
-		t.Fatalf("mode off must export no skill env: %q", pi.Opts.Env)
 	}
 }
 
@@ -282,7 +243,6 @@ func TestSkillsKeepTheSameModel(t *testing.T) {
 		e.set(func() {
 			e.geminiRemaining = 0
 			e.zaiUsed = 50
-			e.piResponse = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done."}]}}`
 		})
 		e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
 			if len(call.Args) > 0 && call.Args[0] == "status" {

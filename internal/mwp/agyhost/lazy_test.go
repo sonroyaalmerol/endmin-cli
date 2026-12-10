@@ -75,25 +75,6 @@ func toolNames(tools []mcp.Tool) []string {
 	return names
 }
 
-func TestNewEngineDefaultsHome(t *testing.T) {
-	f := newFixture(t)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	opts := f.options(f.repo)
-	opts.Home = ""
-	host, err := agyhost.NewEngine(f.ctx, opts)
-	must(t, err)
-	if got := host.PiAgentDir(); got != filepath.Join(home, ".pi", "agent") {
-		t.Fatalf("PiAgentDir = %q, want the user home", got)
-	}
-	opts.Home = f.stateDir
-	host, err = agyhost.NewEngine(f.ctx, opts)
-	must(t, err)
-	if got := host.PiAgentDir(); got != filepath.Join(f.stateDir, ".pi", "agent") {
-		t.Fatalf("PiAgentDir = %q, want the explicit home", got)
-	}
-}
-
 func TestLazyHandlerToolsNeedNoWorkspace(t *testing.T) {
 	f := newFixture(t)
 	roots := &fakeRoots{err: errors.New("must not be asked")}

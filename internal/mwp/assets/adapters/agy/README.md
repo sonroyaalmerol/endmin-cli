@@ -39,11 +39,11 @@ Upgrade by running `install` again with the same flags. Remove it with
 - The `agy` CLI, installed and signed in: it runs the model, so Gemini through agy is
   the primary model and the Antigravity preferences in `mwp-models.json` apply to it.
   The models themselves are the ones `agy models` lists.
-- `pi` with Pi auth for the discover worker (`agy_worker` in Research) and for
-  `implement_worker` when it picks a non-Antigravity model. The scout runs the
-  extension at `<pi agent dir>/extensions/agy-worker/scout.ts`, where the pi agent
-  dir is `$PI_CODING_AGENT_DIR`, else `~/.pi/agent`. The installer warns when `agy`,
-  `pi` or that extension is missing.
+- Worker model providers in `mwp-models.json` with a `baseURL` and a key, for the
+  discover and review workers (`agy_worker`) and for `implement_worker` when it
+  picks a non-Antigravity model. Keys come from `<PROVIDER>_API_KEY` or
+  `<agent dir>/keys/<provider>` (mode 0600). The installer warns when `agy` is
+  missing.
 
 ## State
 

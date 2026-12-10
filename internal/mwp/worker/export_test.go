@@ -2,10 +2,6 @@ package worker
 
 var DropExcluded = dropExcluded
 
-var ResolvePackageEntry = resolvePackageEntry
-
-var GitSourcePath = gitSourcePath
-
 var OrderCandidates = orderCandidates
 
 var Inventory = (Deps).inventory

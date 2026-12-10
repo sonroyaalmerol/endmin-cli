@@ -235,7 +235,7 @@ func TestPickImplementerFollowsInventoryWithoutPreferences(t *testing.T) {
 	}
 	res, err = PickImplementer(ctx, modelconfig.Config{}, env.inv, env.models, env.doer, env.endpoints, nil, geminiOut)
 	if err != nil || res.Model != "zai/glm-5.4" {
-		t.Fatalf("then Pi's models in the harness's order: (%+v, %v)", res, err)
+		t.Fatalf("then the worker models in the harness's order: (%+v, %v)", res, err)
 	}
 	agyOnly := inventory.NewSet(nil, nil, pickerAgy, nil)
 	res, err = PickImplementer(ctx, modelconfig.Config{}, agyOnly, env.models, env.doer, env.endpoints, map[string]bool{"antigravity": true}, geminiReady)
@@ -252,27 +252,27 @@ func TestPickImplementerReportsUnreadableInventories(t *testing.T) {
 	unreadable := inventory.NewSet(pickerPi, nil, nil, errors.New("agy models: exited with code 1: not signed in"))
 	res, err := PickImplementer(ctx, pickerPrefs(), unreadable, env.models, env.doer, env.endpoints, nil, geminiReady)
 	if err != nil || res.Model != "zai/glm-5.4" {
-		t.Fatalf("a listed Pi preference still gives an implementer: (%+v, %v)", res, err)
+		t.Fatalf("a listed worker preference still gives an implementer: (%+v, %v)", res, err)
 	}
 	if !slices.Contains(res.Notes, "The agy CLI could not list its models: agy models: exited with code 1: not signed in") {
 		t.Fatalf("the unreadable inventory must be noted, not hidden: %q", res.Notes)
 	}
 
 	res, err = PickImplementer(ctx, modelconfig.Config{Implementers: []string{"antigravity/gemini-4-carbon-medium"}}, unreadable, env.models, env.doer, env.endpoints, nil, geminiReady)
-	want := "Neither harness lists none of the configured implementer models (antigravity/gemini-4-carbon-medium); The agy CLI: agy models: exited with code 1: not signed in; update mwp-models.json or make them available"
+	want := "Neither inventory lists none of the configured implementer models (antigravity/gemini-4-carbon-medium); The agy CLI: agy models: exited with code 1: not signed in; update mwp-models.json or make them available"
 	if err != nil || res.Model != "" || !slices.Equal(res.Notes, []string{"config: not in inventory (ignored): antigravity/gemini-4-carbon-medium", "config: no ollama-cloud models in implementer chain", "config: no opencode-go models in implementer chain", want}) {
 		t.Fatalf("a stale preference and an unreadable inventory = (%+v, %v), want %q", res, err, want)
 	}
 
 	res, err = PickImplementer(ctx, modelconfig.Config{Implementers: []string{"zai/gone", "opencode-go/gone"}}, env.inv, env.models, env.doer, env.endpoints, nil, geminiReady)
-	want = "Neither harness lists none of the configured implementer models (zai/gone or opencode-go/gone); update mwp-models.json or make them available"
+	want = "Neither inventory lists none of the configured implementer models (zai/gone or opencode-go/gone); update mwp-models.json or make them available"
 	if err != nil || res.Model != "" || !slices.Equal(res.Notes, []string{"config: not in inventory (ignored): zai/gone, opencode-go/gone", "config: no antigravity models in implementer chain", "config: no ollama-cloud models in implementer chain", "config: no opencode-go models in implementer chain", want}) {
 		t.Fatalf("stale preferences are reported and never substituted: (%+v, %v), want %q", res, err, want)
 	}
 
 	nothing := inventory.NewSet(nil, errors.New("registry offline"), nil, nil)
 	res, err = PickImplementer(ctx, modelconfig.Config{}, nothing, env.models, env.doer, env.endpoints, nil, geminiReady)
-	want = "Neither harness could not list the implementer models: The agy CLI lists none; Pi: registry offline"
+	want = "Neither inventory could not list the implementer models: The agy CLI lists none; The MWP worker: registry offline"
 	if err != nil || res.Model != "" || !slices.Equal(res.Notes, []string{want}) {
 		t.Fatalf("an inventory that cannot be read blocks with its error: (%+v, %v), want %q", res, err, want)
 	}
