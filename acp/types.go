@@ -578,9 +578,15 @@ type AvailableCommandsUpdate struct {
 	AvailableCommands []AvailableCommand `json:"availableCommands"`
 }
 
+type UsageMeta struct {
+	PromptTokens     int64 `json:"promptTokens"`
+	CompletionTokens int64 `json:"completionTokens"`
+}
+
 type UsageUpdate struct {
-	Used int64 `json:"used"`
-	Size int64 `json:"size"`
+	Used int64      `json:"used"`
+	Size int64      `json:"size"`
+	Meta *UsageMeta `json:"_meta,omitempty"`
 }
 
 type SessionInfoUpdate struct {

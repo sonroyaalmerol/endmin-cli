@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -286,14 +287,18 @@ func TestPromptCancelDuringToolCall(t *testing.T) {
 		stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("do it")})
 		results <- outcome{stop: stop, err: err}
 	}()
+	startTimer := time.NewTimer(5 * time.Second)
+	defer startTimer.Stop()
 	select {
 	case <-started:
-	case <-time.After(5 * time.Second):
+	case <-startTimer.C:
 		t.Fatal("the tool call never started")
 	}
 	if err := session.Cancel(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	resultTimer := time.NewTimer(5 * time.Second)
+	defer resultTimer.Stop()
 	select {
 	case result := <-results:
 		if result.err != nil {
@@ -302,7 +307,7 @@ func TestPromptCancelDuringToolCall(t *testing.T) {
 		if result.stop != acp.StopCancelled {
 			t.Fatalf("stop = %q, want cancelled", result.stop)
 		}
-	case <-time.After(5 * time.Second):
+	case <-resultTimer.C:
 		t.Fatal("the prompt did not return")
 	}
 	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("again")})
@@ -405,6 +410,64 @@ func TestSetModelAndEffortReachTheRequest(t *testing.T) {
 	}
 }
 
+func TestPromptEmitsUsageUpdate(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{
+			Content:      "ok",
+			FinishReason: "stop",
+			Usage:        json.RawMessage(`{"prompt_tokens":11,"completion_tokens":5,"total_tokens":16}`),
+		}, nil
+	}}
+	rt := newRuntime(t, apiagent.Options{Client: comp}, &fakeMCP{tools: testTools()})
+	sub := rt.Subscribe()
+	defer sub.Unsubscribe()
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, event := range drain(sub) {
+		if event.Type != agent.EventUsage {
+			continue
+		}
+		usage, ok := event.Data.(acp.UsageUpdate)
+		if !ok {
+			t.Fatalf("usage event data = %T", event.Data)
+		}
+		if usage.Used != 16 || usage.Size != 0 || usage.Meta == nil || usage.Meta.PromptTokens != 11 || usage.Meta.CompletionTokens != 5 {
+			t.Fatalf("usage = %+v, want 16 used with 11 prompt and 5 completion tokens", usage)
+		}
+		found = true
+	}
+	if !found {
+		t.Fatal("no usage event emitted")
+	}
+}
+
+func TestPromptSkipsUsageUpdateWhenEmpty(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+	}}
+	rt := newRuntime(t, apiagent.Options{Client: comp}, &fakeMCP{tools: testTools()})
+	sub := rt.Subscribe()
+	defer sub.Unsubscribe()
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range drain(sub) {
+		if event.Type == agent.EventUsage {
+			t.Fatalf("unexpected usage event: %+v", event.Data)
+		}
+	}
+}
+
 func TestPromptStopsAtMaxTurns(t *testing.T) {
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		return llm.ChatResponse{
@@ -443,5 +506,60 @@ func TestNewSessionFailsWhenMCPDialFails(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "no server") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPromptUsageUpdateCarriesContextWindow(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{
+			Content:      "ok",
+			FinishReason: "stop",
+			Usage:        json.RawMessage(`{"prompt_tokens":11,"completion_tokens":5,"total_tokens":16}`),
+		}, nil
+	}}
+	rt := newRuntime(t, apiagent.Options{
+		Client: comp,
+		ContextWindow: func(model string) int {
+			if model == "openai/gpt-5" {
+				return 200000
+			}
+			return 0
+		},
+	}, &fakeMCP{tools: testTools()})
+	sub := rt.Subscribe()
+	defer sub.Unsubscribe()
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sizes := func() []int64 {
+		t.Helper()
+		var out []int64
+		for _, event := range drain(sub) {
+			if event.Type != agent.EventUsage {
+				continue
+			}
+			usage, ok := event.Data.(acp.UsageUpdate)
+			if !ok {
+				t.Fatalf("usage event data = %T", event.Data)
+			}
+			out = append(out, usage.Size)
+		}
+		return out
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sizes(); !slices.Equal(got, []int64{200000}) {
+		t.Fatalf("usage sizes = %v, want the configured context window", got)
+	}
+	if err := session.SetModel(t.Context(), "zai/glm-5"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("again")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sizes(); !slices.Equal(got, []int64{0}) {
+		t.Fatalf("usage sizes for an unknown window = %v, want 0", got)
 	}
 }

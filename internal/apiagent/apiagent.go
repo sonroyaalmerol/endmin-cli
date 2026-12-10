@@ -46,12 +46,13 @@ var (
 )
 
 type Options struct {
-	Client   Completer
-	Models   []string
-	Default  string
-	MaxTurns int
-	Logger   *slog.Logger
-	Dial     func(ctx context.Context, server acp.McpServer, cwd string) (io.ReadCloser, io.WriteCloser, func() error, error)
+	Client        Completer
+	Models        []string
+	Default       string
+	MaxTurns      int
+	Logger        *slog.Logger
+	ContextWindow func(model string) int
+	Dial          func(ctx context.Context, server acp.McpServer, cwd string) (io.ReadCloser, io.WriteCloser, func() error, error)
 }
 
 type Completer interface {
@@ -59,9 +60,10 @@ type Completer interface {
 }
 
 type agent struct {
-	opts Options
-	conn *acp.Conn
-	log  *slog.Logger
+	opts    Options
+	conn    *acp.Conn
+	log     *slog.Logger
+	baseEnv []string
 
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -124,19 +126,31 @@ type toolCallUpdate struct {
 	acp.ToolCallUpdate
 }
 
+type usageUpdate struct {
+	SessionUpdate string `json:"sessionUpdate"`
+	acp.UsageUpdate
+}
+
+type wireUsage struct {
+	PromptTokens     int64 `json:"prompt_tokens"`
+	CompletionTokens int64 `json:"completion_tokens"`
+	TotalTokens      int64 `json:"total_tokens"`
+}
+
 type sessionUpdateEnvelope struct {
 	SessionID string `json:"sessionId"`
 	Update    any    `json:"update"`
 }
 
 func Starter(opts Options) acp.Starter {
-	return func(ctx context.Context, _ acp.Config, _ []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
+	return func(ctx context.Context, cfg acp.Config, _ []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
 		if opts.Client == nil {
 			return nil, nil, nil, ErrNoClient
 		}
 		clientToAgentR, clientToAgentW := io.Pipe()
 		agentToClientR, agentToClientW := io.Pipe()
 		a := newAgent(opts)
+		a.baseEnv = slices.Clone(cfg.Env)
 		conn := acp.NewConn(ctx, clientToAgentR, agentToClientW)
 		a.conn = conn
 		conn.SetRequestHandler(a.handleRequest)
@@ -155,9 +169,6 @@ func Starter(opts Options) acp.Starter {
 func newAgent(opts Options) *agent {
 	if opts.MaxTurns <= 0 {
 		opts.MaxTurns = defaultMaxTurns
-	}
-	if opts.Dial == nil {
-		opts.Dial = execDial
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
@@ -512,7 +523,13 @@ func effortConfig(current string) acp.ConfigOption {
 }
 
 func (a *agent) dial(ctx context.Context, server acp.McpServer, cwd string, roots []string) (*serverConnection, error) {
-	r, w, closer, err := a.opts.Dial(ctx, server, cwd)
+	dial := a.opts.Dial
+	if dial == nil {
+		dial = func(ctx context.Context, server acp.McpServer, cwd string) (io.ReadCloser, io.WriteCloser, func() error, error) {
+			return execDial(ctx, server, cwd, a.baseEnv)
+		}
+	}
+	r, w, closer, err := dial(ctx, server, cwd)
 	if err != nil {
 		return nil, fmt.Errorf("mcp server %s: %w", server.Name, err)
 	}
@@ -656,6 +673,12 @@ func (s *session) run(ctx context.Context, opts Options) (acp.StopReason, error)
 		if response.Content != "" {
 			if err := s.emit(messageChunk{SessionUpdate: acp.UpdateAgentMessageChunk, Content: acp.TextBlock(response.Content)}); err != nil {
 				return s.stopReason(err)
+			}
+		}
+		if usage, ok := parseUsage(response.Usage); ok {
+			usage.Size = contextSize(opts.ContextWindow, model)
+			if err := s.emit(usageUpdate{SessionUpdate: acp.UpdateUsage, UsageUpdate: usage}); err != nil {
+				s.logger.Debug("apiagent: session update", "error", err)
 			}
 		}
 		calls := normalizeCalls(response.ToolCalls, turn)
@@ -837,6 +860,35 @@ func validEffort(value string) bool {
 	return value == effortLow || value == effortMedium || value == effortHigh
 }
 
+func contextSize(window func(model string) int, model string) int64 {
+	if window == nil {
+		return 0
+	}
+	size := window(model)
+	if size <= 0 {
+		return 0
+	}
+	return int64(size)
+}
+
+func parseUsage(raw json.RawMessage) (acp.UsageUpdate, bool) {
+	if isNullJSON(raw) {
+		return acp.UsageUpdate{}, false
+	}
+	var wire wireUsage
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return acp.UsageUpdate{}, false
+	}
+	total := wire.TotalTokens
+	if total == 0 {
+		total = wire.PromptTokens + wire.CompletionTokens
+	}
+	return acp.UsageUpdate{
+		Used: total,
+		Meta: &acp.UsageMeta{PromptTokens: wire.PromptTokens, CompletionTokens: wire.CompletionTokens},
+	}, true
+}
+
 func isNullJSON(raw json.RawMessage) bool {
 	trimmed := strings.TrimSpace(string(raw))
 	return trimmed == "" || trimmed == "null"
@@ -850,10 +902,10 @@ func notFound(id string) *acp.RPCError {
 	return &acp.RPCError{Code: acp.CodeNotFound, Message: fmt.Sprintf("%s: %s", ErrSessionNotFound.Error(), id)}
 }
 
-func execDial(_ context.Context, server acp.McpServer, cwd string) (io.ReadCloser, io.WriteCloser, func() error, error) {
+func execDial(_ context.Context, server acp.McpServer, cwd string, baseEnv []string) (io.ReadCloser, io.WriteCloser, func() error, error) {
 	cmd := exec.Command(server.Command, server.Args...)
 	cmd.Dir = cwd
-	cmd.Env = append(os.Environ(), envPairs(server.Env)...)
+	cmd.Env = dialEnv(baseEnv, server.Env)
 	cmd.Stderr = io.Discard
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -881,6 +933,14 @@ func execDial(_ context.Context, server acp.McpServer, cwd string) (io.ReadClose
 		)
 	}
 	return stdout, stdin, closer, nil
+}
+
+func dialEnv(baseEnv []string, serverEnv []acp.EnvVar) []string {
+	base := baseEnv
+	if len(base) == 0 {
+		base = os.Environ()
+	}
+	return append(slices.Clone(base), envPairs(serverEnv)...)
 }
 
 func envPairs(env []acp.EnvVar) []string {

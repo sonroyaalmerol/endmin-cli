@@ -161,11 +161,12 @@ func (d apiDriver) Prepare(_ context.Context, env DriverEnv) (DriverConfig, erro
 	return DriverConfig{
 		Path: "endmin-api",
 		Starter: apiagent.Starter(apiagent.Options{
-			Client:   client,
-			Models:   models,
-			Default:  defaultModel,
-			MaxTurns: d.opts.MaxTurns,
-			Logger:   env.Logger,
+			Client:        client,
+			Models:        models,
+			Default:       defaultModel,
+			MaxTurns:      d.opts.MaxTurns,
+			Logger:        env.Logger,
+			ContextWindow: cfg.ContextWindowFor,
 		}),
 		ProviderName: "API",
 	}, nil

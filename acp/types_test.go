@@ -132,3 +132,29 @@ func TestInitializeSendsProtocolVersion(t *testing.T) {
 		t.Fatalf("capabilities = %+v", params.ClientCapabilities)
 	}
 }
+
+func TestUsageUpdateMetaRoundTrip(t *testing.T) {
+	raw := []byte(`{"sessionUpdate":"usage_update","used":16,"size":0,"_meta":{"promptTokens":11,"completionTokens":5}}`)
+	var update acp.SessionUpdate
+	if err := json.Unmarshal(raw, &update); err != nil {
+		t.Fatal(err)
+	}
+	usage, ok := update.Usage()
+	if !ok {
+		t.Fatal("usage update did not decode")
+	}
+	if usage.Used != 16 || usage.Size != 0 || usage.Meta == nil || usage.Meta.PromptTokens != 11 || usage.Meta.CompletionTokens != 5 {
+		t.Fatalf("usage = %+v", usage)
+	}
+	encoded, err := json.Marshal(usage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded acp.UsageUpdate
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Used != usage.Used || decoded.Size != usage.Size || decoded.Meta == nil || *decoded.Meta != *usage.Meta {
+		t.Fatalf("decoded usage = %+v, want %+v", decoded, usage)
+	}
+}
