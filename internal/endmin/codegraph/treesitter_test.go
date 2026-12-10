@@ -357,3 +357,21 @@ func TestTreeSitterQueries(t *testing.T) {
 		t.Fatal("no extensions are bound")
 	}
 }
+
+func TestFormatDeclNamesGenericDecls(t *testing.T) {
+	t.Parallel()
+	graph := polyglotGraph(t)
+
+	greet := declIn(t, graph, "pkg/app.py", "greet")
+	if got, want := FormatDecl(greet), "pkg/app.py:2-6 method Greeter.greet pkg/app.py:2"; got != want {
+		t.Fatalf("FormatDecl(greet) = %q, want %q", got, want)
+	}
+	formatName := declIn(t, graph, "pkg/util.py", "format_name")
+	if got, want := FormatDecl(formatName), "pkg/util.py:1-2 func format_name pkg/util.py:1"; got != want {
+		t.Fatalf("FormatDecl(format_name) = %q, want %q", got, want)
+	}
+	page := declIn(t, graph, "ui/page.templ", "Page")
+	if got, want := FormatDecl(page), "ui/page.templ:1 func Page ui/page.templ:1"; got != want {
+		t.Fatalf("FormatDecl(Page) = %q, want %q", got, want)
+	}
+}

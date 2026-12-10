@@ -222,11 +222,11 @@ type diffRange struct {
 }
 
 func hunkRange(line string) (int, int, bool) {
-	plus := strings.IndexByte(line, '+')
-	if plus < 0 {
+	_, after, ok := strings.Cut(line, "+")
+	if !ok {
 		return 0, 0, false
 	}
-	rest := line[plus+1:]
+	rest := after
 	if space := strings.IndexByte(rest, ' '); space >= 0 {
 		rest = rest[:space]
 	}
@@ -254,10 +254,18 @@ func FormatDecl(decl Decl) string {
 	if decl.Test {
 		label = "test"
 	}
-	if decl.EndLine > decl.Line {
-		return fmt.Sprintf("%s:%d-%d %s %s", decl.File, decl.Line, decl.EndLine, label, decl.ID)
+	ref := decl.ID
+	if strings.HasPrefix(decl.ID, decl.File+":") && decl.Name != "" {
+		name := decl.Name
+		if decl.Recv != "" {
+			name = decl.Recv + "." + name
+		}
+		ref = name + " " + decl.ID
 	}
-	return fmt.Sprintf("%s:%d %s %s", decl.File, decl.Line, label, decl.ID)
+	if decl.EndLine > decl.Line {
+		return fmt.Sprintf("%s:%d-%d %s %s", decl.File, decl.Line, decl.EndLine, label, ref)
+	}
+	return fmt.Sprintf("%s:%d %s %s", decl.File, decl.Line, label, ref)
 }
 
 func FormatDecls(decls []Decl) string {
