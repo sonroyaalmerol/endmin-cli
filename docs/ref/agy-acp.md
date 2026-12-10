@@ -357,14 +357,15 @@ is disabled rather than reading released memory.
 
 ### Mutation detector (`acpcheck` build tag)
 
-`go test -tags acpcheck ./...` turns on an opt-in detector (`acp/check_on.go`) that hashes a
-borrowed buffer when it is handed to user code and re-hashes it when the call returns. It
-covers the synchronous windows the connection controls: notification params, request params
-(`serveRequest`), the `sessionUpdate` raw value and its enclosing params, and the agent
-runtime's `handleUpdate` fan-out. If a handler writes into the buffer the detector panics
-with `acp: <what> mutated borrowed buffer`. Without the tag (`acp/check_off.go`) the guard is
-a shared no-op function, so normal builds pay nothing. `scripts/lint.sh` runs the whole test
-suite with the tag so every in-repo handler is checked.
+`go test -tags acpcheck ./...` turns on an opt-in detector (`internal/borrowcheck/on.go`) that
+hashes a borrowed buffer when it is handed to user code and re-hashes it when the call
+returns. It covers the synchronous windows the connection controls: notification params,
+request params (`serveRequest`), the `sessionUpdate` raw value and its enclosing params, and
+the agent runtime's `handleUpdate` fan-out. If a handler writes into the buffer the detector
+panics with `acp: <what> mutated borrowed buffer`. Without the tag
+(`internal/borrowcheck/off.go`) the guard is a shared no-op function, so normal builds pay
+nothing. `scripts/lint.sh` runs the whole test suite with the tag so every in-repo handler is
+checked.
 
 The detector only sees mutations that happen before the handler returns. It cannot cover
 writes made afterwards, including from another goroutine or after a `json.RawMessage` is

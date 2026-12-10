@@ -13,6 +13,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/sonroyaalmerol/snry-agy/internal/borrowcheck"
 	"github.com/sonroyaalmerol/snry-agy/internal/errs"
 )
 
@@ -570,7 +571,7 @@ func (c *Conn) handleLine(line []byte) {
 		c.mu.Unlock()
 		if h != nil {
 			params := json.RawMessage(env.Params)
-			done := guardBorrowed("notification params", params)
+			done := borrowcheck.Guard("notification params", params)
 			h(c.ctx, string(env.Method), params)
 			done()
 		}
@@ -635,7 +636,7 @@ func parseID(data []byte) (int64, error) {
 }
 
 func (c *Conn) serveRequest(id json.RawMessage, method string, params json.RawMessage) {
-	done := guardBorrowed("request params", params)
+	done := borrowcheck.Guard("request params", params)
 	defer done()
 	c.mu.Lock()
 	h := c.requests

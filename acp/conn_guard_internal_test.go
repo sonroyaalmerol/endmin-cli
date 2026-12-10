@@ -10,22 +10,6 @@ import (
 
 const mutationPanicSuffix = "mutated borrowed buffer"
 
-func TestGuardBorrowedDetectsMutation(t *testing.T) {
-	data := []byte(`{"a":1}`)
-	done := guardBorrowed("params", data)
-	data[1] = 'b'
-	assertMutationPanic(t, "acp: params mutated borrowed buffer", done)
-}
-
-func TestGuardBorrowedAllowsReadOnlyUse(t *testing.T) {
-	data := []byte(`{"a":1}`)
-	done := guardBorrowed("params", data)
-	if data[1] != '"' {
-		t.Fatalf("data = %q", data)
-	}
-	done()
-}
-
 func TestGuardBorrowedNotificationMutation(t *testing.T) {
 	line := benchNotificationLine(1 << 10)
 	agent := &Agent{handler: ClientHandlers{Update: func(_ context.Context, envelope SessionUpdateEnvelope) {
