@@ -175,6 +175,10 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 	if rewritten != nil {
 		input = rewritten
 	}
+	base, ok := host.cwdWorkspace()
+	if !ok {
+		return mwp.MCPResult{IsError: true, Text: llm.ErrNoWorkspace.Error()}, nil
+	}
 	set, err := host.workspaceFor(input)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -186,7 +190,7 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 	if !ok {
 		return mwp.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
 	}
-	params, err := json.Marshal(workspaceParams(input, set.root))
+	params, err := json.Marshal(workspaceParams(input, base.root))
 	if err != nil {
 		return mwp.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}

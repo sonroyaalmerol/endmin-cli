@@ -174,6 +174,36 @@ func callBridgeTool(t *testing.T, host *Host, tool string, args map[string]any) 
 	return acptest.CallBridge(t.Context(), host.bridge.path, host.bridge.token, tool, args)
 }
 
+func TestWorkspaceBridgeRelativePathsResolveAgainstCwd(t *testing.T) {
+	base := t.TempDir()
+	cwd := filepath.Join(base, "a", "proj")
+	lib := filepath.Join(base, "lib")
+	for _, dir := range []string{cwd, lib} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(lib, "f.txt"), []byte("sibling\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, func(opts *Options) {
+		opts.Cwd = cwd
+		opts.AddDirs = []string{lib}
+	})
+	result, err := callBridgeTool(t, f.host, llm.ReadToolName, map[string]any{"path": filepath.Join("..", "..", "lib", "f.txt")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError || result.Text != "sibling\n" {
+		t.Fatalf("read through a relative sibling add-dir path = %q (error %v)", result.Text, result.IsError)
+	}
+	if result, err := callBridgeTool(t, f.host, llm.ListToolName, map[string]any{"path": filepath.Join("..", "..", "lib")}); err != nil {
+		t.Fatal(err)
+	} else if result.IsError || !strings.Contains(result.Text, "f.txt") {
+		t.Fatalf("ls through a relative sibling add-dir path = %q (error %v)", result.Text, result.IsError)
+	}
+}
+
 func TestNewRequiresCwdWorkspaceWithAgentProfile(t *testing.T) {
 	fakeHost := acptest.NewHost()
 	rt, err := agent.New(t.Context(), agent.Options{Starter: fakeHost.Starter(), FileSystem: true, CancelGrace: 500 * time.Millisecond})
