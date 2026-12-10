@@ -17,7 +17,7 @@ import (
 
 const (
 	agentDescription = "MWP harness agent restricted to the mwp bridge tools."
-	agentBody        = "The MWP harness drives this session. Only the `mcp_mwp_*` tools exist: read, ls, grep, find, edit, write and bash operate inside the workspace, and the remaining tools drive the workflow. Native tools are unavailable."
+	agentBody        = "The MWP harness drives this session. Only the `mcp_mwp_*` tools exist. Workspace tools: read, ls, grep, find, edit, write and bash operate inside the workspace. Passthrough tools: web_search and fetch_content reach the web, ask_user asks the operator, and todo tracks the visible step list. The remaining tools drive the workflow. Map native names to the bridge: read_file to read, write_file to write, edit_file to edit, run_command to bash, search_web to web_search, ask_question to ask_user, and update_steps or manage_task to todo. Subagents, scheduling, messaging, workflows and image generation are unavailable, and native tools are unavailable."
 )
 
 var WorkspaceToolNames = []string{
@@ -32,6 +32,7 @@ var WorkspaceToolNames = []string{
 
 func BridgeToolNames() []string {
 	names := append(mwp.ExposedToolNames(), WorkspaceToolNames...)
+	names = append(names, PassthroughToolNames...)
 	slices.Sort(names)
 	return slices.Compact(names)
 }
@@ -208,6 +209,14 @@ func (h *Host) checkToolCollision() error {
 	for _, spec := range h.describe().Tools {
 		if slices.Contains(WorkspaceToolNames, spec.Name) {
 			return fmt.Errorf("workflow: engine tool %q collides with a workspace tool", spec.Name)
+		}
+		if slices.Contains(PassthroughToolNames, spec.Name) {
+			return fmt.Errorf("workflow: engine tool %q collides with a passthrough tool", spec.Name)
+		}
+	}
+	for _, name := range WorkspaceToolNames {
+		if slices.Contains(PassthroughToolNames, name) {
+			return fmt.Errorf("workflow: workspace tool %q collides with a passthrough tool", name)
 		}
 	}
 	return nil

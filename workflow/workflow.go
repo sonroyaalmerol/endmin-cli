@@ -20,7 +20,9 @@ import (
 	"github.com/sonroyaalmerol/snry-agy/internal/agyagent"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/assets"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
 	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
+	"github.com/sonroyaalmerol/snry-agy/internal/web"
 )
 
 const (
@@ -96,6 +98,7 @@ type Options struct {
 	Doer            mwp.Doer
 	Endpoints       mwp.Endpoints
 	Models          mwp.ModelConfig
+	Web             *web.Client
 }
 
 type State struct {
@@ -144,6 +147,10 @@ type Host struct {
 	tools *toolState
 	ui    *uiWaiters
 	perms *permSeen
+
+	passthrough map[string]llm.Tool
+	todoMu      sync.Mutex
+	todoItems   []todoItem
 
 	bridge *bridge
 	now    func() time.Time
@@ -224,6 +231,11 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 			return nil, ErrNoWorkspace
 		}
 	}
+	client := opts.Web
+	if client == nil {
+		client = web.New()
+	}
+	host.passthrough = newPassthrough(host, client)
 	if host.systemPrompt == "" {
 		data, err := fs.ReadFile(assets.Files(), SystemPromptAsset)
 		if err != nil {
