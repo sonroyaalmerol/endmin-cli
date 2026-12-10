@@ -75,6 +75,7 @@ const (
 	schemaWorkflowGrep      = `{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string","minLength":1},"path":{"type":"string"}}}`
 	schemaWorkflowKnowledge = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":500},"k":{"type":"integer","minimum":1,"maximum":10},"scope":{"type":"string","enum":["run","project"]}}}`
 	schemaCodeSymbols       = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":200},"limit":{"type":"integer","minimum":1,"maximum":100}}}`
+	schemaGetSymbols        = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`
 	schemaCodeSymbol        = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300}}}`
 	schemaCodeGraph         = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5}}}`
 	schemaCodeImpact        = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"symbols":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"diff":{"type":"boolean"}}}`
@@ -196,6 +197,13 @@ func toolSpecs(models modelconfig.Config) []ToolSpec {
 			Description:   ToolWorkflowEvidenceDesc,
 			DefaultActive: inactive(),
 			Parameters:    json.RawMessage(schemaWorkflowEvidence),
+		},
+		{
+			Name:          ToolGetSymbols,
+			Label:         ToolGetSymbolsLabel,
+			Description:   ToolGetSymbolsDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaGetSymbols),
 		},
 		{
 			Name:          ToolCodeSymbols,

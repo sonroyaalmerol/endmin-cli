@@ -203,6 +203,7 @@ func runLLMImplementer(ctx context.Context, client *llm.Client, ref ports.ModelR
 		Prompt:       prompt,
 		Workspace:    cwd,
 		Mount:        mount,
+		Tools:        implementerCodeTools(cwd),
 		Builtins:     ImplementerBuiltins,
 		Gate:         llm.AllowAll,
 		ShellGuard:   guard,

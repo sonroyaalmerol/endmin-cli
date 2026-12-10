@@ -14,12 +14,15 @@ import (
 )
 
 const (
+	ToolGetSymbols     = "get_symbols"
 	ToolCodeSymbols    = "code_symbols"
 	ToolCodeDefinition = "code_definition"
 	ToolCodeCallers    = "code_callers"
 	ToolCodeCallees    = "code_callees"
 	ToolCodeImpact     = "code_impact"
 
+	ToolGetSymbolsLabel     = "Outline file symbols"
+	ToolGetSymbolsDesc      = worker.GetSymbolsDesc
 	ToolCodeSymbolsLabel    = "Search code graph symbols"
 	ToolCodeSymbolsDesc     = "Search the static code graph for declarations whose name or id starts with, or contains, the query. Returns file, line span, kind and symbol id."
 	ToolCodeDefinitionLabel = "Locate a code definition"
@@ -44,7 +47,7 @@ const (
 	codeDiffBuffer  = 2 << 20
 )
 
-var codeTools = []string{ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact}
+var codeTools = []string{ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact}
 
 type codeSymbolsParams struct {
 	Query string `json:"query"`
@@ -83,6 +86,25 @@ func (e *Engine) codeGraph(ctx context.Context) (*codegraph.Graph, error) {
 		return nil, errors.New(ErrCodeNoStage)
 	}
 	return codegraph.Build(ctx, cwd, e.codeGraphOptions())
+}
+
+func (e *Engine) getSymbols(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+	marker, ok := e.liveMarker()
+	if !ok {
+		return ToolResult{}, errors.New(ErrCodeNoStage)
+	}
+	cwd, err := e.runCwd(marker.ID)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if strings.TrimSpace(cwd) == "" {
+		return ToolResult{}, errors.New(ErrCodeNoStage)
+	}
+	text, err := worker.GetSymbols(ctx, cwd, raw)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	return ToolResult{Text: llm.ClipToolText(text)}, nil
 }
 
 func (e *Engine) codeSymbols(ctx context.Context, raw json.RawMessage) (ToolResult, error) {

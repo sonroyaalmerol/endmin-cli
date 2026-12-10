@@ -197,6 +197,8 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return e.workflowCheck(ctx, params)
 	case ToolWorkflowEvidence:
 		return e.workflowEvidence(ctx, params)
+	case ToolGetSymbols:
+		return e.getSymbols(ctx, params)
 	case ToolCodeSymbols:
 		return e.codeSymbols(ctx, params)
 	case ToolCodeDefinition:

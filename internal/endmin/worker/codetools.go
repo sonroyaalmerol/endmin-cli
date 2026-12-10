@@ -4,23 +4,39 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 const (
+	GetSymbolsTool     = "get_symbols"
 	CodeSymbolsTool    = "code_symbols"
 	CodeDefinitionTool = "code_definition"
 	CodeCallersTool    = "code_callers"
 	CodeCalleesTool    = "code_callees"
 	CodeImpactTool     = "code_impact"
+
+	getSymbolsDefaultLimit = 200
+	getSymbolsMaxLimit     = 500
 )
+
+type getSymbolsArgs struct {
+	Path  string   `json:"path"`
+	Query string   `json:"query"`
+	Kinds []string `json:"kinds"`
+	Limit int      `json:"limit"`
+}
 
 func codeTools(cwd string) []llm.Tool {
 	return []llm.Tool{
+		getSymbolsTool(cwd),
 		{
 			ToolSpec: llm.ToolSpec{
 				Name:        CodeSymbolsTool,
@@ -117,6 +133,130 @@ func codeTools(cwd string) []llm.Tool {
 			},
 		},
 	}
+}
+
+func getSymbolsTool(cwd string) llm.Tool {
+	return llm.Tool{
+		ToolSpec: llm.ToolSpec{
+			Name:        GetSymbolsTool,
+			Description: GetSymbolsDesc,
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`),
+		},
+		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+			return GetSymbols(ctx, cwd, args)
+		},
+	}
+}
+
+func GetSymbols(ctx context.Context, cwd string, args json.RawMessage) (string, error) {
+	var parsed getSymbolsArgs
+	if err := json.Unmarshal(args, &parsed); err != nil {
+		return "", err
+	}
+	path := strings.TrimSpace(parsed.Path)
+	if path == "" {
+		return "", errors.New(ErrGetSymbolsPath)
+	}
+	root, err := pathguard.ResolveExisting(cwd)
+	if err != nil {
+		return "", err
+	}
+	target := path
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(root, target)
+	}
+	target = filepath.Clean(target)
+	if !pathguard.Within(root, target) {
+		return "", errors.New(ErrGetSymbolsEscape)
+	}
+	resolved, err := pathguard.ResolveExisting(target)
+	if err != nil {
+		return "", err
+	}
+	if !pathguard.Within(root, resolved) {
+		return "", errors.New(ErrGetSymbolsEscape)
+	}
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil {
+		return "", err
+	}
+	rel = filepath.ToSlash(rel)
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", err
+	}
+	graph, err := codegraph.Build(ctx, root, codegraph.Options{})
+	if err != nil {
+		return "", err
+	}
+	limit := parsed.Limit
+	if limit <= 0 {
+		limit = getSymbolsDefaultLimit
+	}
+	limit = min(limit, getSymbolsMaxLimit)
+	var groups []codegraph.OutlineGroup
+	if info.IsDir() {
+		files := graph.OutlineFiles(rel)
+		groups = make([]codegraph.OutlineGroup, 0, len(files))
+		for _, file := range files {
+			decls := graph.FileDecls(file)
+			if len(decls) == 0 {
+				continue
+			}
+			groups = append(groups, codegraph.OutlineGroup{File: file, Decls: decls})
+		}
+	} else {
+		decls := graph.FileDecls(rel)
+		if len(decls) == 0 {
+			return "", fmt.Errorf("%s: %s", ErrGetSymbolsFile, rel)
+		}
+		groups = []codegraph.OutlineGroup{{File: rel, Decls: decls}}
+	}
+	kept, shown, total := filterOutline(groups, parsed.Query, parsed.Kinds, limit)
+	return codegraph.FormatOutline(kept, shown, total), nil
+}
+
+func filterOutline(groups []codegraph.OutlineGroup, query string, kinds []string, limit int) ([]codegraph.OutlineGroup, int, int) {
+	needle := strings.ToLower(strings.TrimSpace(query))
+	wanted := make(map[string]bool, len(kinds))
+	for _, kind := range kinds {
+		wanted[kind] = true
+	}
+	kept := make([]codegraph.OutlineGroup, 0, len(groups))
+	shown := 0
+	total := 0
+	for _, group := range groups {
+		decls := make([]codegraph.Decl, 0, len(group.Decls))
+		for _, decl := range group.Decls {
+			if len(wanted) > 0 && !wanted[decl.Kind] {
+				continue
+			}
+			if needle != "" && !strings.Contains(strings.ToLower(decl.Name), needle) {
+				continue
+			}
+			total++
+			if shown >= limit {
+				continue
+			}
+			decls = append(decls, decl)
+			shown++
+		}
+		if len(decls) > 0 {
+			kept = append(kept, codegraph.OutlineGroup{File: group.File, Decls: decls})
+		}
+	}
+	return kept, shown, total
+}
+
+func implementerCodeTools(cwd string) []llm.Tool {
+	wanted := map[string]bool{GetSymbolsTool: true, CodeSymbolsTool: true, CodeDefinitionTool: true}
+	tools := make([]llm.Tool, 0, len(wanted))
+	for _, tool := range codeTools(cwd) {
+		if wanted[tool.Name] {
+			tools = append(tools, tool)
+		}
+	}
+	return tools
 }
 
 func codeWalk(ctx context.Context, cwd string, args json.RawMessage, callers bool) (string, error) {

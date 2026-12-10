@@ -15,16 +15,22 @@ func TestCodeToolsDuringResearch(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(e.project, "go.mod"), []byte("module retrymod\n\ngo 1.22\n"), 0o600))
 	source := "package retry\n\nfunc Retry(n int) int { return backoff(n) }\n\nfunc backoff(n int) int { return n }\n"
 	must(t, os.WriteFile(filepath.Join(e.project, "retry.go"), []byte(source), 0o600))
-	e.fake.SetAllTools(append(e.fake.All(), engine.ToolCodeSymbols, engine.ToolCodeDefinition, engine.ToolCodeCallers, engine.ToolCodeCallees, engine.ToolCodeImpact))
+	e.fake.SetAllTools(append(e.fake.All(), engine.ToolGetSymbols, engine.ToolCodeSymbols, engine.ToolCodeDefinition, engine.ToolCodeCallers, engine.ToolCodeCallees, engine.ToolCodeImpact))
 	e.startResearch("Map the retry pipeline.")
 
-	for _, name := range []string{engine.ToolCodeSymbols, engine.ToolCodeDefinition, engine.ToolCodeCallers, engine.ToolCodeCallees, engine.ToolCodeImpact} {
+	for _, name := range []string{engine.ToolGetSymbols, engine.ToolCodeSymbols, engine.ToolCodeDefinition, engine.ToolCodeCallers, engine.ToolCodeCallees, engine.ToolCodeImpact} {
 		if !slices.Contains(e.activeTools(), name) {
 			t.Fatalf("active tools %v lack %q", e.activeTools(), name)
 		}
 	}
 
-	res, err := e.execute("code_symbols", `{"query":"Retry"}`)
+	res, err := e.execute("get_symbols", `{"path":"retry.go"}`)
+	must(t, err)
+	if !strings.Contains(res.Text, "retry.go") || !strings.Contains(res.Text, "func Retry") || !strings.Contains(res.Text, "symbols shown") {
+		t.Fatalf("get_symbols = %q", res.Text)
+	}
+
+	res, err = e.execute("code_symbols", `{"query":"Retry"}`)
 	must(t, err)
 	if !strings.Contains(res.Text, "retry.go:") || !strings.Contains(res.Text, ".Retry") {
 		t.Fatalf("code_symbols = %q", res.Text)

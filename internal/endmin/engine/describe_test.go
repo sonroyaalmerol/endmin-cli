@@ -41,7 +41,7 @@ func parseSchema(t *testing.T, raw json.RawMessage) schema {
 
 func TestDescribeTools(t *testing.T) {
 	desc := engine.New(newEnv(t).fake, nil, nil, engine.Config{}).Describe()
-	want := []string{"workflow_start", "workflow_control", "workflow_handoff", "agy_worker", "implement_worker", "workflow_read", "workflow_ls", "workflow_grep", "workflow_knowledge_search", "workflow_check", "workflow_evidence", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact"}
+	want := []string{"workflow_start", "workflow_control", "workflow_handoff", "agy_worker", "implement_worker", "workflow_read", "workflow_ls", "workflow_grep", "workflow_knowledge_search", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact"}
 	var names []string
 	byName := map[string]engine.ToolSpec{}
 	for _, tool := range desc.Tools {
@@ -60,7 +60,7 @@ func TestDescribeTools(t *testing.T) {
 	if byName["workflow_handoff"].Label != workflow.ToolWorkflowHandoffLabel || byName["workflow_handoff"].Description != workflow.ToolWorkflowHandoffDesc {
 		t.Fatalf("workflow_handoff = %+v", byName["workflow_handoff"])
 	}
-	for _, name := range []string{"workflow_control", "workflow_handoff", "implement_worker", "workflow_read", "workflow_ls", "workflow_grep", "workflow_knowledge_search", "workflow_check", "workflow_evidence", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact"} {
+	for _, name := range []string{"workflow_control", "workflow_handoff", "implement_worker", "workflow_read", "workflow_ls", "workflow_grep", "workflow_knowledge_search", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact"} {
 		active := byName[name].DefaultActive
 		if active == nil || *active {
 			t.Fatalf("%s defaultActive = %v, want false", name, active)
@@ -207,7 +207,7 @@ func TestDescribeWithoutEngine(t *testing.T) {
 	}
 	var desc engine.Description
 	must(t, json.Unmarshal(raw, &desc))
-	if len(desc.Tools) != 16 || len(desc.Commands) != 8 {
+	if len(desc.Tools) != 17 || len(desc.Commands) != 8 {
 		t.Fatalf("Describe() listed %d tools and %d commands", len(desc.Tools), len(desc.Commands))
 	}
 }
@@ -239,7 +239,7 @@ func TestDescribeCommands(t *testing.T) {
 	must(t, err)
 	var round map[string]any
 	must(t, json.Unmarshal(raw, &round))
-	if len(round["tools"].([]any)) != 16 || len(round["commands"].([]any)) != 8 {
+	if len(round["tools"].([]any)) != 17 || len(round["commands"].([]any)) != 8 {
 		t.Fatalf("json = %s", raw)
 	}
 }
