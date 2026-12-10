@@ -3,9 +3,11 @@ package acp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -28,20 +30,32 @@ type Command interface {
 type Starter func(ctx context.Context, cfg Config, args []string) (io.ReadCloser, io.WriteCloser, Command, error)
 
 type Config struct {
-	Path    string
-	Args    []string
-	Dir     string
-	Env     []string
-	AddDirs []string
-	Handler ClientHandler
-	Starter Starter
-	Stderr  io.Writer
+	Path      string
+	Args      []string
+	Dir       string
+	Env       []string
+	AddDirs   []string
+	Agent     string
+	GeminiDir string
+	LogFile   string
+	Handler   ClientHandler
+	Starter   Starter
+	Stderr    io.Writer
 }
 
 func (c Config) Flags() []string {
 	flags := []string{"acp"}
 	for _, dir := range c.AddDirs {
 		flags = append(flags, "--add-dir", dir)
+	}
+	if c.Agent != "" {
+		flags = append(flags, "--agent", c.Agent)
+	}
+	if c.GeminiDir != "" {
+		flags = append(flags, "--gemini-dir", c.GeminiDir)
+	}
+	if c.LogFile != "" {
+		flags = append(flags, "--log-file", c.LogFile)
 	}
 	return flags
 }
@@ -130,6 +144,14 @@ func Spawn(ctx context.Context, cfg Config) (*Process, error) {
 		path = "agy"
 	}
 	cfg.Path = path
+	for _, value := range []struct {
+		name string
+		path string
+	}{{"gemini dir", cfg.GeminiDir}, {"log file", cfg.LogFile}} {
+		if value.path != "" && !filepath.IsAbs(value.path) {
+			return nil, fmt.Errorf("%w: %s %s", ErrRelativePath, value.name, value.path)
+		}
+	}
 	stderr := newRingBuffer(stderrLimit)
 	if cfg.Stderr != nil {
 		cfg.Stderr = io.MultiWriter(stderr, cfg.Stderr)

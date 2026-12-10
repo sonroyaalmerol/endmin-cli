@@ -74,6 +74,27 @@ type AgentCapabilities struct {
 	LoadSession         bool                `json:"loadSession"`
 	PromptCapabilities  PromptCapabilities  `json:"promptCapabilities"`
 	SessionCapabilities SessionCapabilities `json:"sessionCapabilities"`
+	Meta                json.RawMessage     `json:"_meta,omitempty"`
+}
+
+func (c AgentCapabilities) SystemPromptAppend() bool {
+	if len(c.Meta) == 0 {
+		return false
+	}
+	var meta struct {
+		Antigravity *struct {
+			SystemPrompt *struct {
+				Append *json.RawMessage `json:"append"`
+			} `json:"systemPrompt"`
+		} `json:"antigravity"`
+	}
+	if err := json.Unmarshal(c.Meta, &meta); err != nil {
+		return false
+	}
+	if meta.Antigravity == nil || meta.Antigravity.SystemPrompt == nil || meta.Antigravity.SystemPrompt.Append == nil {
+		return false
+	}
+	return string(*meta.Antigravity.SystemPrompt.Append) != "false"
 }
 
 type AuthMethod struct {
@@ -107,11 +128,23 @@ type McpServer struct {
 	Headers []EnvVar `json:"headers,omitempty"`
 }
 
+type SystemPromptMeta struct {
+	Append string `json:"append"`
+}
+
+type AntigravityMeta struct {
+	SystemPrompt *SystemPromptMeta `json:"systemPrompt,omitempty"`
+}
+
+type SessionMeta struct {
+	Antigravity *AntigravityMeta `json:"antigravity,omitempty"`
+}
+
 type NewSessionParams struct {
-	Cwd                   string      `json:"cwd"`
-	AdditionalDirectories []string    `json:"additionalDirectories,omitempty"`
-	McpServers            []McpServer `json:"mcpServers"`
-	SystemPrompt          string      `json:"systemPrompt,omitempty"`
+	Cwd                   string       `json:"cwd"`
+	AdditionalDirectories []string     `json:"additionalDirectories,omitempty"`
+	McpServers            []McpServer  `json:"mcpServers"`
+	Meta                  *SessionMeta `json:"_meta,omitempty"`
 }
 
 type SessionModel struct {

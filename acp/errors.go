@@ -6,7 +6,10 @@ import (
 	"fmt"
 )
 
-var ErrClosed = errors.New("acp: connection closed")
+var (
+	ErrClosed       = errors.New("acp: connection closed")
+	ErrRelativePath = errors.New("acp: the path must be absolute")
+)
 
 const (
 	CodeParseError     = -32700

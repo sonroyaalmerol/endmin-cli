@@ -82,12 +82,15 @@ func (r *Runtime) NewSession(ctx context.Context, opts SessionOptions) (*Session
 	if err != nil {
 		return nil, err
 	}
-	result, err := r.proc.Agent.NewSession(ctx, acp.NewSessionParams{
+	params := acp.NewSessionParams{
 		Cwd:                   cwd,
 		AdditionalDirectories: opts.AddDirs,
 		McpServers:            opts.McpServers,
-		SystemPrompt:          opts.SystemPrompt,
-	})
+	}
+	if opts.SystemPrompt != "" {
+		params.Meta = &acp.SessionMeta{Antigravity: &acp.AntigravityMeta{SystemPrompt: &acp.SystemPromptMeta{Append: opts.SystemPrompt}}}
+	}
+	result, err := r.proc.Agent.NewSession(ctx, params)
 	if err != nil {
 		return nil, err
 	}
