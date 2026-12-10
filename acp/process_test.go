@@ -87,7 +87,7 @@ func TestExecStarterDeliversOutputBeforeDone(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn := acp.NewConn(t.Context(), stdout, stdin)
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() { acptest.Close(t, conn) })
 	var mu sync.Mutex
 	var received []string
 	conn.SetNotificationHandler(func(_ context.Context, method string, params json.RawMessage) {

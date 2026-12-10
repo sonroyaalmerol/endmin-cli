@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports/portstest"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/router"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker/workertest"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
@@ -73,6 +74,7 @@ func newEnv(t *testing.T) *env { t.Helper(); return newEnvWithModels(t, testPref
 
 func newEnvWithModels(t *testing.T, models modelconfig.Config) *env {
 	t.Helper()
+	router.DefaultClassifier().Reset()
 	agentDir := t.TempDir()
 	copyContracts(t, agentDir)
 	project := initRepo(t)

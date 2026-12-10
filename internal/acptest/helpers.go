@@ -20,6 +20,22 @@ const (
 	researchMarker = "MWP Research ("
 )
 
+func Close(t *testing.T, conns ...*acp.Conn) {
+	t.Helper()
+	for _, conn := range conns {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close connection: %v", err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+	defer cancel()
+	for _, conn := range conns {
+		if err := conn.Wait(ctx); err != nil {
+			t.Errorf("wait for connection: %v", err)
+		}
+	}
+}
+
 func GitRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()

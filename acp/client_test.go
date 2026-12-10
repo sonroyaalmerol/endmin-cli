@@ -34,7 +34,9 @@ func handlerWith(u *updates) acp.ClientHandlers {
 func newAgent(t *testing.T, handler acp.ClientHandler) (*acp.Agent, *acptest.Fake) {
 	t.Helper()
 	conn, fake := acptest.NewPair(t.Context())
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() {
+		acptest.Close(t, conn, fake.Conn())
+	})
 	return acp.NewAgent(conn, handler), fake
 }
 

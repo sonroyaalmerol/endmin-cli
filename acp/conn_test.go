@@ -16,6 +16,22 @@ func (nopWriteCloser) Write(p []byte) (int, error) { return len(p), nil }
 
 func (nopWriteCloser) Close() error { return nil }
 
+func closeConns(t *testing.T, conns ...*Conn) {
+	t.Helper()
+	for _, conn := range conns {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close connection: %v", err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, conn := range conns {
+		if err := conn.Wait(ctx); err != nil {
+			t.Errorf("wait for connection: %v", err)
+		}
+	}
+}
+
 func pair(t *testing.T) (*Conn, *Conn) {
 	t.Helper()
 	aR, aW := io.Pipe()
@@ -23,8 +39,7 @@ func pair(t *testing.T) (*Conn, *Conn) {
 	first := NewConn(t.Context(), aR, bW)
 	second := NewConn(t.Context(), bR, aW)
 	t.Cleanup(func() {
-		first.Close()
-		second.Close()
+		closeConns(t, first, second)
 	})
 	return first, second
 }
@@ -90,8 +105,8 @@ func TestMalformedLineSurvives(t *testing.T) {
 	pr, pw := io.Pipe()
 	conn := NewConn(t.Context(), pr, nopWriteCloser{})
 	t.Cleanup(func() {
-		conn.Close()
 		pw.Close()
+		closeConns(t, conn)
 	})
 	errs := make(chan error, 4)
 	conn.OnError(func(err error) {
@@ -129,15 +144,25 @@ func TestMalformedLineSurvives(t *testing.T) {
 
 func TestEOFClosesPendingCalls(t *testing.T) {
 	client, agent := pair(t)
-	agent.SetRequestHandler(func(ctx context.Context, _ string, _ json.RawMessage) (any, *RPCError) {
-		<-ctx.Done()
+	arrived := make(chan struct{})
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	agent.SetRequestHandler(func(context.Context, string, json.RawMessage) (any, *RPCError) {
+		close(arrived)
+		<-release
 		return struct{}{}, nil
 	})
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- client.Call(context.Background(), "slow", nil, nil)
 	}()
-	time.Sleep(20 * time.Millisecond)
+	arrivalTimer := time.NewTimer(2 * time.Second)
+	defer arrivalTimer.Stop()
+	select {
+	case <-arrived:
+	case <-arrivalTimer.C:
+		t.Fatal("handler did not receive request")
+	}
 	agent.Close()
 	closeTimer := time.NewTimer(2 * time.Second)
 	defer closeTimer.Stop()
@@ -153,8 +178,10 @@ func TestEOFClosesPendingCalls(t *testing.T) {
 
 func TestContextCancelRemovesPending(t *testing.T) {
 	client, server := pair(t)
+	arrived := make(chan struct{})
 	release := make(chan struct{})
 	server.SetRequestHandler(func(context.Context, string, json.RawMessage) (any, *RPCError) {
+		close(arrived)
 		<-release
 		return struct{}{}, nil
 	})
@@ -164,23 +191,22 @@ func TestContextCancelRemovesPending(t *testing.T) {
 	go func() {
 		errCh <- client.Call(ctx, "wait", nil, nil)
 	}()
-	time.Sleep(20 * time.Millisecond)
+	arrivalTimer := time.NewTimer(2 * time.Second)
+	defer arrivalTimer.Stop()
+	select {
+	case <-arrived:
+	case <-arrivalTimer.C:
+		t.Fatal("handler did not receive request")
+	}
 	cancel()
 	if err := <-errCh; !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
-	deadline := time.Now().Add(time.Second)
-	for {
-		client.mu.Lock()
-		n := len(client.pending)
-		client.mu.Unlock()
-		if n == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pending entries remain: %d", n)
-		}
-		time.Sleep(5 * time.Millisecond)
+	client.mu.Lock()
+	n := len(client.pending)
+	client.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("pending entries remain: %d", n)
 	}
 }
 

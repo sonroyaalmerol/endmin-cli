@@ -27,6 +27,8 @@ func decodeEnvelope(t *testing.T, buf *bytes.Buffer) any {
 }
 
 func TestEncodeEnvelopeRawMatchesEncoder(t *testing.T) {
+	drainBufferPool()
+	t.Cleanup(drainBufferPool)
 	cases := []struct {
 		name string
 		env  outbound
@@ -120,6 +122,8 @@ func TestEncodeEnvelopeRawMatchesEncoder(t *testing.T) {
 }
 
 func TestEncodeEnvelopeInvalidRawErrors(t *testing.T) {
+	drainBufferPool()
+	t.Cleanup(drainBufferPool)
 	cases := []outbound{
 		{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: MethodSessionPrompt, Params: json.RawMessage(`{"a":`)},
 		{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: MethodSessionPrompt, Params: json.RawMessage(`{"a":1}x`)},
@@ -136,6 +140,8 @@ func TestEncodeEnvelopeInvalidRawErrors(t *testing.T) {
 }
 
 func FuzzEncodeEnvelopeRawMatchesEncoder(f *testing.F) {
+	drainBufferPool()
+	f.Cleanup(drainBufferPool)
 	seeds := []string{
 		`{}`,
 		`null`,

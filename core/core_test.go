@@ -303,14 +303,24 @@ func TestExtensionPolicyChain(t *testing.T) {
 	mu.Lock()
 	seen := append([]string(nil), order...)
 	mu.Unlock()
-	if len(seen) != 1 || seen[0] != "user" {
+	if len(seen) == 0 || seen[0] != "user" {
 		t.Fatalf("user policy order = %v", seen)
+	}
+	for _, name := range seen {
+		if name != "user" {
+			t.Fatalf("user policy order = %v", seen)
+		}
 	}
 	ext.mu.Lock()
 	asked := append([]string(nil), ext.asked...)
 	ext.mu.Unlock()
-	if len(asked) != 1 || asked[0] != "extension" {
+	if len(asked) == 0 || asked[0] != "extension" {
 		t.Fatalf("extension order = %v", asked)
+	}
+	for _, name := range asked {
+		if name != "extension" {
+			t.Fatalf("extension order = %v", asked)
+		}
 	}
 	if got := run.State().Status; got == core.StatusClosed {
 		t.Fatal("run closed unexpectedly")

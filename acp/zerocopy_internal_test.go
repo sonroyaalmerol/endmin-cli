@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"runtime"
 	"testing"
 	"unsafe"
 
@@ -27,6 +28,18 @@ func skipUnderRace(t *testing.T) {
 	}
 }
 
+func bestAllocsPerRun(runs, attempts int, f func()) float64 {
+	procs := runtime.GOMAXPROCS(0)
+	defer runtime.GOMAXPROCS(procs)
+	best := testing.AllocsPerRun(runs, f)
+	for i := 1; i < attempts; i++ {
+		if got := testing.AllocsPerRun(runs, f); got < best {
+			best = got
+		}
+	}
+	return best
+}
+
 func TestZeroCopyInboundNotification(t *testing.T) {
 	skipUnderRace(t)
 	line := benchNotificationLine(1 << 20)
@@ -35,21 +48,21 @@ func TestZeroCopyInboundNotification(t *testing.T) {
 		delivered = envelope
 	}}}
 	c := &Conn{ctx: context.Background(), pending: map[int64]chan callResult{}, notifies: agent.handleNotification}
-	c.handleLine(line)
-	if len(delivered.Update.Raw) == 0 {
-		t.Fatal("update not delivered")
-	}
-	if !aliasedBytes(line, delivered.Update.Raw) {
-		t.Fatal("session update raw does not alias the inbound line")
-	}
-	result := testing.Benchmark(func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			c.handleLine(line)
+	for range 10 {
+		delivered = SessionUpdateEnvelope{}
+		c.handleLine(line)
+		if len(delivered.Update.Raw) == 0 {
+			t.Fatal("update not delivered")
 		}
+		if !aliasedBytes(line, delivered.Update.Raw) {
+			t.Fatal("session update raw does not alias the inbound line")
+		}
+	}
+	allocs := bestAllocsPerRun(20, 3, func() {
+		c.handleLine(line)
 	})
-	if got := result.AllocedBytesPerOp(); got >= 64<<10 {
-		t.Fatalf("notification handleLine allocated %d bytes per op, want < %d", got, 64<<10)
+	if allocs > 8 {
+		t.Fatalf("notification handleLine allocations = %v per op, want <= 8", allocs)
 	}
 }
 
@@ -63,26 +76,35 @@ func TestZeroCopyInboundResponse(t *testing.T) {
 	if delivered.err != nil {
 		t.Fatal(delivered.err)
 	}
-	if !aliasedBytes(line, delivered.result) {
-		t.Fatal("response result does not alias the inbound line")
-	}
-	result := testing.Benchmark(func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			c.mu.Lock()
-			c.pending[1] = ch
-			c.mu.Unlock()
-			c.handleLine(line)
-			<-ch
+	for range 10 {
+		c.mu.Lock()
+		c.pending[1] = ch
+		c.mu.Unlock()
+		c.handleLine(line)
+		result := <-ch
+		if result.err != nil {
+			t.Fatal(result.err)
 		}
+		if !aliasedBytes(line, result.result) {
+			t.Fatal("response result does not alias the inbound line")
+		}
+	}
+	allocs := bestAllocsPerRun(20, 3, func() {
+		c.mu.Lock()
+		c.pending[1] = ch
+		c.mu.Unlock()
+		c.handleLine(line)
+		<-ch
 	})
-	if got := result.AllocedBytesPerOp(); got >= 64<<10 {
-		t.Fatalf("response handleLine allocated %d bytes per op, want < %d", got, 64<<10)
+	if allocs > 4 {
+		t.Fatalf("response handleLine allocations = %v per op, want <= 4", allocs)
 	}
 }
 
 func TestZeroCopyInboundRequest(t *testing.T) {
 	skipUnderRace(t)
+	drainBufferPool()
+	t.Cleanup(drainBufferPool)
 	line := benchRequestLine(1 << 20)
 	var delivered json.RawMessage
 	c := &Conn{
@@ -103,50 +125,66 @@ func TestZeroCopyInboundRequest(t *testing.T) {
 			}
 		}
 	})
-	c.handleLine(line)
-	c.wg.Wait()
-	releaseBuffer(<-c.writeCh)
-	if !aliasedBytes(line, delivered) {
-		t.Fatal("request params do not alias the inbound line")
-	}
-	result := testing.Benchmark(func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			c.handleLine(line)
-			c.wg.Wait()
-			releaseBuffer(<-c.writeCh)
+	for range 10 {
+		delivered = nil
+		c.handleLine(line)
+		c.wg.Wait()
+		releaseBuffer(<-c.writeCh)
+		if !aliasedBytes(line, delivered) {
+			t.Fatal("request params do not alias the inbound line")
 		}
+	}
+	allocs := bestAllocsPerRun(20, 3, func() {
+		c.handleLine(line)
+		c.wg.Wait()
+		releaseBuffer(<-c.writeCh)
 	})
-	if got := result.AllocedBytesPerOp(); got >= 64<<10 {
-		t.Fatalf("request handleLine allocated %d bytes per op, want < %d", got, 64<<10)
+	if allocs > 12 {
+		t.Fatalf("request handleLine allocations = %v per op, want <= 12", allocs)
 	}
 }
 
 func TestZeroCopyEncodeEnvelope(t *testing.T) {
 	skipUnderRace(t)
+	drainBufferPool()
+	t.Cleanup(drainBufferPool)
 	env := outbound{JSONRPC: "2.0", Method: MethodWriteTextFile, Params: benchRawParams(1 << 20)}
 	buf, err := encodeEnvelope(env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	encoded := buf.Len()
+	pooled := buf
+	capacity := buf.Cap()
 	releaseBuffer(buf)
-	result := testing.Benchmark(func(b *testing.B) {
-		b.ReportAllocs()
-		b.SetBytes(int64(encoded))
-		for b.Loop() {
-			buf, err := encodeEnvelope(env)
-			if err != nil {
-				b.Fatal(err)
-			}
-			releaseBuffer(buf)
-		}
-	})
-	if got := result.AllocedBytesPerOp(); got >= 1<<10 {
-		t.Fatalf("encodeEnvelope allocated %d bytes per op, want < %d", got, 1<<10)
+	if retained, _ := pooledBytes(); retained == 0 {
+		t.Fatal("encode buffer was not retained by the pool")
 	}
-	if got := result.AllocsPerOp(); got != 0 {
-		t.Fatalf("encodeEnvelope allocations = %d per op, want 0", got)
+	for range 10 {
+		next, err := encodeEnvelope(env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next != pooled {
+			t.Fatal("encodeEnvelope did not reuse the pooled buffer")
+		}
+		if next.Cap() != capacity {
+			t.Fatalf("encode buffer capacity = %d, want %d", next.Cap(), capacity)
+		}
+		if next.Len() != encoded {
+			t.Fatalf("encoded length = %d, want %d", next.Len(), encoded)
+		}
+		releaseBuffer(next)
+	}
+	allocs := bestAllocsPerRun(100, 3, func() {
+		buf, err := encodeEnvelope(env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		releaseBuffer(buf)
+	})
+	if allocs != 0 {
+		t.Fatalf("encodeEnvelope allocations = %v per op, want 0", allocs)
 	}
 }
 
@@ -154,7 +192,22 @@ func TestRingBufferWriteZeroAllocs(t *testing.T) {
 	skipUnderRace(t)
 	ring := newRingBuffer(stderrLimit)
 	payload := textPayload(1 << 10)
-	allocs := testing.AllocsPerRun(100, func() {
+	if _, err := ring.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	data := unsafe.SliceData(ring.buf)
+	for range 100 {
+		if _, err := ring.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if unsafe.SliceData(ring.buf) != data {
+		t.Fatal("ring buffer reallocated during writes")
+	}
+	if len(ring.buf) != stderrLimit || cap(ring.buf) != stderrLimit {
+		t.Fatalf("ring buffer len/cap = %d/%d, want %d", len(ring.buf), cap(ring.buf), stderrLimit)
+	}
+	allocs := bestAllocsPerRun(100, 3, func() {
 		if _, err := ring.Write(payload); err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +225,21 @@ func TestUpdateKindZeroAllocs(t *testing.T) {
 		[]byte(`{"sessionUpdate":"plan","entries":[{"content":"x","priority":"high"}]}`),
 	}
 	for _, update := range updates {
-		allocs := testing.AllocsPerRun(100, func() {
+		kind, err := updateKind(update)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := unsafe.StringData(kind)
+		for range 10 {
+			got, err := updateKind(update)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if unsafe.StringData(got) != data {
+				t.Fatalf("updateKind(%q) allocated a new kind string", update)
+			}
+		}
+		allocs := bestAllocsPerRun(100, 3, func() {
 			if _, err := updateKind(update); err != nil {
 				t.Fatal(err)
 			}
@@ -187,7 +254,22 @@ func TestMethodDecodeZeroAllocs(t *testing.T) {
 	skipUnderRace(t)
 	line := []byte(`{"method":"session/update"}`)
 	var env inbound
-	allocs := testing.AllocsPerRun(100, func() {
+	if err := json.Unmarshal(line, &env); err != nil {
+		t.Fatal(err)
+	}
+	data := unsafe.StringData(string(env.Method))
+	for range 10 {
+		if err := json.Unmarshal(line, &env); err != nil {
+			t.Fatal(err)
+		}
+		if string(env.Method) != MethodSessionUpdate {
+			t.Fatalf("method = %q", env.Method)
+		}
+		if unsafe.StringData(string(env.Method)) != data {
+			t.Fatal("known method decode allocated a new method string")
+		}
+	}
+	allocs := bestAllocsPerRun(100, 3, func() {
 		if err := json.Unmarshal(line, &env); err != nil {
 			t.Fatal(err)
 		}

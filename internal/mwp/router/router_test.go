@@ -411,6 +411,7 @@ func TestOrderRanksCandidatesWithCostsAndQuota(t *testing.T) {
 }
 
 func TestOrderUsesTheDefaultPathAndClassifier(t *testing.T) {
+	freshDefaultClassifier(t)
 	ctx := context.Background()
 	dir := t.TempDir()
 	snap := testSnapshot()

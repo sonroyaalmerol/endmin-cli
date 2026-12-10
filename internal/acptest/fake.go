@@ -61,6 +61,10 @@ func New(conn *acp.Conn) *Fake {
 	return fake
 }
 
+func (f *Fake) Conn() *acp.Conn {
+	return f.conn
+}
+
 func (f *Fake) Call(ctx context.Context, method string, params, result any) error {
 	return f.conn.Call(ctx, method, params, result)
 }

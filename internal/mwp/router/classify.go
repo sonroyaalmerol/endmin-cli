@@ -77,6 +77,15 @@ func DefaultClassifier() *Classifier {
 	return defaultClassifier
 }
 
+func (c *Classifier) Reset() {
+	c.mu.Lock()
+	c.cache = map[string]map[string]float64{}
+	c.order = nil
+	c.verdicts = nil
+	c.verdictOrder = nil
+	c.mu.Unlock()
+}
+
 func Prior(cfg modelconfig.Router, stage string) map[string]float64 {
 	if prior, ok := cfg.StagePriors[stage]; ok && len(prior) > 0 {
 		if total := totalWeight(prior); total > 0 {

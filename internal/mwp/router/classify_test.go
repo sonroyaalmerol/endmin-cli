@@ -50,7 +50,15 @@ func assertDist(t *testing.T, got map[string]float64, want map[string]float64) {
 	}
 }
 
+func freshDefaultClassifier(t *testing.T) {
+	t.Helper()
+	previous := defaultClassifier
+	defaultClassifier = NewClassifier()
+	t.Cleanup(func() { defaultClassifier = previous })
+}
+
 func TestClassifierSkipsDecisiveStages(t *testing.T) {
+	freshDefaultClassifier(t)
 	cfg := testRouter()
 	models := newScripted(`{"c":"coding","p":1}`)
 	ctx := context.Background()
