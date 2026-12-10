@@ -20,10 +20,10 @@ func TestLoopRunsTheBuiltinTools(t *testing.T) {
 		args string
 	}{
 		{llm.WriteToolName, `{"path":"pkg/a.txt","content":"alpha\nbeta\nalpha\n"}`},
-		{llm.ReadToolName, `{"path":"pkg/a.txt","offset":2,"limit":1}`},
-		{llm.EditToolName, `{"path":"pkg/a.txt","old":"beta","new":"gamma"}`},
-		{llm.GrepToolName, `{"pattern":"alpha","path":"pkg"}`},
-		{llm.FindToolName, `{"pattern":"*.txt","path":"pkg"}`},
+		{llm.ReadFileToolName, `{"path":"pkg/a.txt","offset":2,"limit":1}`},
+		{llm.EditFileToolName, `{"path":"pkg/a.txt","old":"beta","new":"gamma"}`},
+		{llm.GrepSearchToolName, `{"pattern":"alpha","path":"pkg"}`},
+		{llm.GlobFilesToolName, `{"pattern":"*.txt","path":"pkg"}`},
 		{llm.ListToolName, `{"path":"pkg"}`},
 		{llm.BashToolName, `{"command":"printf out; printf err >&2; exit 3"}`},
 	}
@@ -44,8 +44,8 @@ func TestLoopRunsTheBuiltinTools(t *testing.T) {
 	for index, want := range map[int]string{
 		0: "wrote pkg/a.txt (17 bytes)",
 		1: "beta",
-		2: "edited pkg/a.txt (1 replacement(s))",
-		3: "pkg/a.txt:1: alpha",
+		2: "replaced 1 occurrence(s)",
+		3: "pkg/a.txt:1:alpha",
 		4: "pkg/a.txt",
 		5: "a.txt",
 		6: "exit code: 3",
@@ -54,7 +54,7 @@ func TestLoopRunsTheBuiltinTools(t *testing.T) {
 			t.Errorf("result %d = %q, want %q", index, results[index], want)
 		}
 	}
-	if !strings.Contains(results[3], "pkg/a.txt:3: alpha") {
+	if !strings.Contains(results[3], "pkg/a.txt:3:alpha") {
 		t.Errorf("grep result = %q", results[3])
 	}
 	if !strings.Contains(results[6], "out") || !strings.Contains(results[6], "err") {
@@ -76,7 +76,7 @@ func TestLoopRejectsAnAmbiguousEdit(t *testing.T) {
 	}
 	srv, hts := newScript(t, func(index int, _ map[string]any) string {
 		if index == 0 {
-			return toolReply("edit", llm.EditToolName, `{"path":"a.txt","old":"x","new":"y"}`)
+			return toolReply("edit", llm.EditFileToolName, `{"path":"a.txt","old":"x","new":"y"}`)
 		}
 		return submitReply(discoverMarkdown(), "advance")
 	})
@@ -124,11 +124,7 @@ func TestWorkspaceTools(t *testing.T) {
 		index[tool.Name] = tool
 	}
 	want := []string{
-		llm.ReadToolName,
 		llm.ListToolName,
-		llm.GrepToolName,
-		llm.FindToolName,
-		llm.EditToolName,
 		llm.WriteToolName,
 		llm.BashToolName,
 		llm.ReadFileToolName,
@@ -139,14 +135,14 @@ func TestWorkspaceTools(t *testing.T) {
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}
-	out, err := index[llm.ReadToolName].Run(context.Background(), json.RawMessage(`{"path":"a.txt"}`))
+	out, err := index[llm.ReadFileToolName].Run(context.Background(), json.RawMessage(`{"path":"a.txt"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out, "alpha") {
 		t.Fatalf("read = %q", out)
 	}
-	if _, err := index[llm.ReadToolName].Run(context.Background(), json.RawMessage(`{"path":"../outside.txt"}`)); !errors.Is(err, llm.ErrPathEscape) {
+	if _, err := index[llm.ReadFileToolName].Run(context.Background(), json.RawMessage(`{"path":"../outside.txt"}`)); !errors.Is(err, llm.ErrPathEscape) {
 		t.Fatalf("escape error = %v", err)
 	}
 	if _, err := llm.WorkspaceTools(filepath.Join(parent, "missing")); !errors.Is(err, llm.ErrNoWorkspace) {

@@ -48,11 +48,7 @@ func TestTypedToolsAreRegisteredAndGated(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	want := []string{
-		ReadToolName,
 		ListToolName,
-		GrepToolName,
-		FindToolName,
-		EditToolName,
 		WriteToolName,
 		BashToolName,
 		ReadFileToolName,

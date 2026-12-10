@@ -5,12 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
@@ -19,16 +16,11 @@ import (
 const (
 	ReadToolName  = "read"
 	ListToolName  = "ls"
-	GrepToolName  = "grep"
-	FindToolName  = "find"
 	EditToolName  = "edit"
 	WriteToolName = "write"
 	BashToolName  = "bash"
 
-	maxReadBytes     = 64 << 10
 	maxGrepFileBytes = 1 << 20
-	maxGrepMatches   = 200
-	maxFindResults   = 500
 	maxListingLines  = 2000
 	searchSkipDir    = ".git"
 )
@@ -159,11 +151,7 @@ func (w workspace) relative(path string) string {
 
 func builtinTools(w workspace) []Tool {
 	return []Tool{
-		readTool(w),
 		listTool(w),
-		grepTool(w),
-		findTool(w),
-		editTool(w),
 		writeTool(w),
 		bashTool(w),
 		readFileTool(w),
@@ -171,93 +159,6 @@ func builtinTools(w workspace) []Tool {
 		grepSearchTool(w),
 		editFileTool(w),
 	}
-}
-
-type readArgs struct {
-	Path   string `json:"path"`
-	Offset int    `json:"offset,omitempty"`
-	Limit  int    `json:"limit,omitempty"`
-}
-
-func readTool(w workspace) Tool {
-	return Tool{
-		Name:        ReadToolName,
-		Description: "Read a UTF-8 text file inside the workspace, optionally a window of lines. Output is truncated to 64 KiB.",
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`),
-		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-			if err := ctx.Err(); err != nil {
-				return "", err
-			}
-			var parsed readArgs
-			if err := DecodeArgs(args, &parsed); err != nil {
-				return "", err
-			}
-			if key, fsys, ok := w.mountKey(parsed.Path); ok {
-				info, err := fs.Stat(fsys, key)
-				if err != nil {
-					return "", err
-				}
-				if info.IsDir() {
-					return "", fmt.Errorf("%s is a directory; use %s", parsed.Path, ListToolName)
-				}
-				data, err := fs.ReadFile(fsys, key)
-				if err != nil {
-					return "", err
-				}
-				truncated := len(data) > maxReadBytes
-				if truncated {
-					data = data[:maxReadBytes]
-				}
-				return windowLines(string(data), parsed.Offset, parsed.Limit, truncated), nil
-			}
-			resolved, err := w.resolve(parsed.Path, true)
-			if err != nil {
-				return "", err
-			}
-			info, err := os.Stat(resolved)
-			if err != nil {
-				return "", err
-			}
-			if info.IsDir() {
-				return "", fmt.Errorf("%s is a directory; use %s", parsed.Path, ListToolName)
-			}
-			file, err := os.Open(resolved)
-			if err != nil {
-				return "", err
-			}
-			data, readErr := io.ReadAll(io.LimitReader(file, maxReadBytes+1))
-			closeErr := file.Close()
-			if readErr != nil {
-				return "", readErr
-			}
-			if closeErr != nil {
-				return "", closeErr
-			}
-			truncated := len(data) > maxReadBytes
-			if truncated {
-				data = data[:maxReadBytes]
-			}
-			return windowLines(string(data), parsed.Offset, parsed.Limit, truncated), nil
-		},
-	}
-}
-
-func windowLines(text string, offset, limit int, truncated bool) string {
-	lines := strings.Split(text, "\n")
-	if offset > 1 {
-		if offset > len(lines) {
-			return ""
-		}
-		lines = lines[offset-1:]
-	}
-	if limit > 0 && limit < len(lines) {
-		lines = lines[:limit]
-	}
-	out := strings.Join(lines, "\n")
-	if truncated {
-		out += "\n[file truncated at 64 KiB]"
-	}
-	return out
 }
 
 type listArgs struct {
@@ -315,294 +216,6 @@ func listTool(w workspace) Tool {
 				}
 			}
 			return strings.Join(names, "\n"), nil
-		},
-	}
-}
-
-type grepArgs struct {
-	Pattern    string `json:"pattern"`
-	Path       string `json:"path,omitempty"`
-	IgnoreCase bool   `json:"ignoreCase,omitempty"`
-}
-
-func grepTool(w workspace) Tool {
-	return Tool{
-		Name:        GrepToolName,
-		Description: "Search the workspace with a regular expression and return path:line: text matches. .git is skipped; at most 200 matches.",
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"path":{"type":"string"},"ignoreCase":{"type":"boolean"}}}`),
-		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var parsed grepArgs
-			if err := DecodeArgs(args, &parsed); err != nil {
-				return "", err
-			}
-			expression := parsed.Pattern
-			if parsed.IgnoreCase {
-				expression = "(?i)" + expression
-			}
-			matcher, err := regexp.Compile(expression)
-			if err != nil {
-				return "", fmt.Errorf("the pattern is not a regular expression: %w", err)
-			}
-			if key, fsys, ok := w.mountKey(parsed.Path); ok {
-				matches, err := mountGrep(ctx, fsys, key, matcher)
-				if err != nil {
-					return "", err
-				}
-				return strings.Join(matches, "\n"), nil
-			}
-			resolved, err := w.resolve(parsed.Path, true)
-			if err != nil {
-				return "", err
-			}
-			matches, err := w.grep(ctx, resolved, matcher)
-			if err != nil {
-				return "", err
-			}
-			return strings.Join(matches, "\n"), nil
-		},
-	}
-}
-
-func (w workspace) grep(ctx context.Context, root string, matcher *regexp.Regexp) ([]string, error) {
-	matches := make([]string, 0, 32)
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			if entry != nil && entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if path != root && entry.Name() == searchSkipDir {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return nil
-		}
-		if len(matches) >= maxGrepMatches {
-			return fs.SkipAll
-		}
-		info, err := entry.Info()
-		if err != nil || info.Size() > maxGrepFileBytes {
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		relative := w.relative(path)
-		for index, line := range strings.Split(string(data), "\n") {
-			if !matcher.MatchString(line) {
-				continue
-			}
-			matches = append(matches, fmt.Sprintf("%s:%d: %s", relative, index+1, strings.TrimSpace(line)))
-			if len(matches) >= maxGrepMatches {
-				return fs.SkipAll
-			}
-		}
-		return nil
-	})
-	return matches, err
-}
-
-func mountGrep(ctx context.Context, fsys fs.FS, root string, matcher *regexp.Regexp) ([]string, error) {
-	matches := make([]string, 0, 32)
-	err := fs.WalkDir(fsys, root, func(name string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			if entry != nil && entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if entry.IsDir() || !entry.Type().IsRegular() {
-			return nil
-		}
-		if len(matches) >= maxGrepMatches {
-			return fs.SkipAll
-		}
-		info, err := entry.Info()
-		if err != nil || info.Size() > maxGrepFileBytes {
-			return nil
-		}
-		data, err := fs.ReadFile(fsys, name)
-		if err != nil {
-			return nil
-		}
-		for index, line := range strings.Split(string(data), "\n") {
-			if !matcher.MatchString(line) {
-				continue
-			}
-			matches = append(matches, fmt.Sprintf("%s:%d: %s", name, index+1, strings.TrimSpace(line)))
-			if len(matches) >= maxGrepMatches {
-				return fs.SkipAll
-			}
-		}
-		return nil
-	})
-	return matches, err
-}
-
-func mountFind(fsys fs.FS, root, pattern string) (string, error) {
-	if pattern == "" {
-		pattern = "*"
-	}
-	found := make([]string, 0, 32)
-	err := fs.WalkDir(fsys, root, func(name string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			if entry != nil && entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		matched, err := filepath.Match(pattern, entry.Name())
-		if err != nil {
-			return fmt.Errorf("the pattern is not a glob: %w", err)
-		}
-		if !matched {
-			return nil
-		}
-		found = append(found, name)
-		if len(found) >= maxFindResults {
-			return fs.SkipAll
-		}
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	slices.Sort(found)
-	return strings.Join(found, "\n"), nil
-}
-
-type findArgs struct {
-	Pattern string `json:"pattern,omitempty"`
-	Path    string `json:"path,omitempty"`
-}
-
-func findTool(w workspace) Tool {
-	return Tool{
-		Name:        FindToolName,
-		Description: "Find files inside the workspace whose base name matches a shell glob. .git is skipped.",
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"pattern":{"type":"string"},"path":{"type":"string"}}}`),
-		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-			var parsed findArgs
-			if err := DecodeArgs(args, &parsed); err != nil {
-				return "", err
-			}
-			if key, fsys, ok := w.mountKey(parsed.Path); ok {
-				return mountFind(fsys, key, parsed.Pattern)
-			}
-			resolved, err := w.resolve(parsed.Path, true)
-			if err != nil {
-				return "", err
-			}
-			pattern := parsed.Pattern
-			if pattern == "" {
-				pattern = "*"
-			}
-			found := make([]string, 0, 32)
-			walkErr := filepath.WalkDir(resolved, func(path string, entry fs.DirEntry, walkErr error) error {
-				if walkErr != nil {
-					if entry != nil && entry.IsDir() {
-						return fs.SkipDir
-					}
-					return nil
-				}
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				if entry.IsDir() {
-					if path != resolved && entry.Name() == searchSkipDir {
-						return fs.SkipDir
-					}
-					return nil
-				}
-				matched, err := filepath.Match(pattern, entry.Name())
-				if err != nil {
-					return fmt.Errorf("the pattern is not a glob: %w", err)
-				}
-				if !matched {
-					return nil
-				}
-				found = append(found, w.relative(path))
-				if len(found) >= maxFindResults {
-					return fs.SkipAll
-				}
-				return nil
-			})
-			if walkErr != nil {
-				return "", walkErr
-			}
-			slices.Sort(found)
-			return strings.Join(found, "\n"), nil
-		},
-	}
-}
-
-type editArgs struct {
-	Path       string `json:"path"`
-	Old        string `json:"old"`
-	New        string `json:"new"`
-	ReplaceAll bool   `json:"replaceAll,omitempty"`
-}
-
-func editTool(w workspace) Tool {
-	return Tool{
-		Name:        EditToolName,
-		Description: "Replace an exact, unique string in a workspace file. Set replaceAll to replace every occurrence.",
-		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path","old","new"],"properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"replaceAll":{"type":"boolean"}}}`),
-		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-			if err := ctx.Err(); err != nil {
-				return "", err
-			}
-			var parsed editArgs
-			if err := DecodeArgs(args, &parsed); err != nil {
-				return "", err
-			}
-			if parsed.Old == "" {
-				return "", errors.New("the old string is empty")
-			}
-			if _, _, ok := w.mountKey(parsed.Path); ok {
-				return "", fmt.Errorf("%w: %s", ErrMountReadOnly, parsed.Path)
-			}
-			resolved, err := w.resolve(parsed.Path, false)
-			if err != nil {
-				return "", err
-			}
-			data, err := os.ReadFile(resolved)
-			if err != nil {
-				return "", err
-			}
-			info, err := os.Stat(resolved)
-			if err != nil {
-				return "", err
-			}
-			count := strings.Count(string(data), parsed.Old)
-			if count == 0 {
-				return "", fmt.Errorf("the old string does not occur in %s", parsed.Path)
-			}
-			if count > 1 && !parsed.ReplaceAll {
-				return "", fmt.Errorf("the old string occurs %d times in %s; add context or set replaceAll", count, parsed.Path)
-			}
-			updated := strings.ReplaceAll(string(data), parsed.Old, parsed.New)
-			if !parsed.ReplaceAll {
-				updated = strings.Replace(string(data), parsed.Old, parsed.New, 1)
-			}
-			if err := os.WriteFile(resolved, []byte(updated), info.Mode().Perm()); err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("edited %s (%d replacement(s))", parsed.Path, count), nil
 		},
 	}
 }

@@ -253,7 +253,7 @@ func bridgeServerTool(value string) (string, bool) {
 		return tool, true
 	}
 	name := strings.TrimSpace(value)
-	if slices.Contains(BridgeToolNames(), name) || slices.Contains(legacyWorkspaceNames, name) {
+	if slices.Contains(BridgeToolNames(), name) {
 		return name, true
 	}
 	return "", false
@@ -274,7 +274,7 @@ func bridgeToolName(value string) (string, bool) {
 			continue
 		}
 		trimmed := name[len(prefix):]
-		if slices.Contains(bridge, trimmed) || slices.Contains(legacyWorkspaceNames, trimmed) {
+		if slices.Contains(bridge, trimmed) {
 			return trimmed, true
 		}
 	}

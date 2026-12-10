@@ -29,7 +29,7 @@ func TestBridgeCallWorkspaceClassification(t *testing.T) {
 		{"prefixed read_file", acp.ToolCallUpdate{Name: "mcp_workflow_read_file"}, llm.ReadFileToolName, true, false},
 		{"double prefixed edit_file", acp.ToolCallUpdate{Name: "mcp__workflow__edit_file"}, llm.EditFileToolName, true, false},
 		{"prefixed grep_search", acp.ToolCallUpdate{Name: "workflow_grep_search"}, llm.GrepSearchToolName, true, false},
-		{"legacy prefixed grep", acp.ToolCallUpdate{Name: "mcp_workflow_grep"}, llm.GrepToolName, true, false},
+		{"removed legacy prefixed grep", acp.ToolCallUpdate{Name: "mcp_workflow_grep"}, "", false, false},
 		{"bare edit_file bridge args", acp.ToolCallUpdate{Name: llm.EditFileToolName, RawInput: []byte(`{"path":"a.go","old":"a","new":"b"}`)}, llm.EditFileToolName, true, true},
 		{"bare read_file bridge args", acp.ToolCallUpdate{Name: llm.ReadFileToolName, RawInput: []byte(`{"path":"a.go","offset":1,"limit":5}`)}, llm.ReadFileToolName, true, true},
 		{"bare edit_file native args", acp.ToolCallUpdate{Name: llm.EditFileToolName, RawInput: []byte(`{"TargetFile":"a.go","CodeEdit":"x","Instruction":"y"}`)}, "", false, true},
@@ -73,7 +73,7 @@ func TestBareWorkspaceCallTitles(t *testing.T) {
 	if got, ok := bareWorkspaceCall(plain); !ok || got != llm.GlobFilesToolName {
 		t.Fatalf("bareWorkspaceCall = (%q, %v), want %q", got, ok, llm.GlobFilesToolName)
 	}
-	for _, name := range []string{llm.BashToolName, llm.WriteToolName, llm.ListToolName, llm.ReadToolName, llm.GrepToolName, llm.FindToolName, llm.EditToolName} {
+	for _, name := range []string{llm.BashToolName, llm.WriteToolName, llm.ListToolName, llm.ReadToolName, llm.EditToolName} {
 		call := acp.ToolCallUpdate{Name: name, RawInput: []byte(`{"path":"a.go","command":"ls","content":"x"}`)}
 		if got, ok := bareWorkspaceCall(call); ok || got != "" {
 			t.Fatalf("bareWorkspaceCall(%q) = (%q, %v), want no bridge call", name, got, ok)

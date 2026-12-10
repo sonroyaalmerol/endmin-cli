@@ -33,11 +33,11 @@ func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {
 		tool string
 		args string
 	}{
-		{llm.ReadToolName, `{"path":"` + taskPath + `","offset":2,"limit":1}`},
+		{llm.ReadFileToolName, `{"path":"` + taskPath + `","offset":2,"limit":1}`},
 		{llm.ListToolName, `{"path":"` + filepath.Dir(taskPath) + `"}`},
-		{llm.GrepToolName, `{"pattern":"beta","path":"` + filepath.Join(prefix, "runs") + `"}`},
-		{llm.FindToolName, `{"pattern":"*.md","path":"` + filepath.Join(prefix, "runs", "run-abc123") + `"}`},
-		{llm.EditToolName, `{"path":"` + taskPath + `","old":"alpha","new":"gamma"}`},
+		{llm.GrepSearchToolName, `{"pattern":"beta","path":"` + filepath.Join(prefix, "runs") + `"}`},
+		{llm.GlobFilesToolName, `{"pattern":"*.md","path":"` + filepath.Join(prefix, "runs", "run-abc123") + `"}`},
+		{llm.EditFileToolName, `{"path":"` + taskPath + `","old":"alpha","new":"gamma"}`},
 		{llm.WriteToolName, `{"path":"` + taskPath + `","content":"gone"}`},
 	}
 	srv, hts := newScript(t, func(index int, _ map[string]any) string {
@@ -60,7 +60,7 @@ func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {
 	for index, want := range map[int]string{
 		0: "beta",
 		1: "task.md",
-		2: "task.md:2: beta",
+		2: "task.md:2:beta",
 		3: "task.md",
 		4: "read-only",
 		5: "read-only",

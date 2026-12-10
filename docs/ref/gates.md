@@ -157,8 +157,8 @@ branches, and the virtual branch runs first.
   escapes and sibling prefixes are rejected.
 - The ACP read hook serves store bytes with `offset`/`limit` slicing and its write hook
   rejects virtual paths. `workflow_read` windows the same bytes and caps at 2000 lines;
-  `workflow_grep` caps at 200 matches. `llm` read, ls, grep and find serve the mount; edit and
-  write return `ErrMountReadOnly`.
+  `workflow_grep` caps at 200 matches. `llm` `read_file`, `ls`, `glob_files` and `grep_search`
+  serve the mount; `edit_file` and `write` return `ErrMountReadOnly`.
 - Native `read`, `write`, `edit`, `ls`, `grep` and `find` calls that resolve under
   `Store.Workspace()` are denied by the engine's `OnToolCall` gate with
   `workflow.ErrNativeVirtual`:

@@ -191,7 +191,7 @@ func TestLoopStopsAtMaxTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv, hts := newScript(t, func(int, map[string]any) string {
-		return toolReply("read", llm.ReadToolName, `{"path":"a.txt"}`)
+		return toolReply("read", llm.ReadFileToolName, `{"path":"a.txt"}`)
 	})
 	loop := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, func(l *llm.Loop) { l.MaxTurns = 3 })
 	_, err := loop.Run(context.Background())
@@ -210,7 +210,7 @@ func TestLoopForcesSubmissionWhenTurnsRunOut(t *testing.T) {
 	}
 	srv, hts := newScript(t, func(index int, _ map[string]any) string {
 		if index < 3 {
-			return toolReply("read", llm.ReadToolName, `{"path":"a.txt"}`)
+			return toolReply("read", llm.ReadFileToolName, `{"path":"a.txt"}`)
 		}
 		return submitReply(discoverMarkdown(), "advance")
 	})
@@ -244,7 +244,7 @@ func TestLoopIgnoresToolsAfterBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv, hts := newScript(t, func(int, map[string]any) string {
-		return toolReply("read", llm.ReadToolName, `{"path":"a.txt"}`)
+		return toolReply("read", llm.ReadFileToolName, `{"path":"a.txt"}`)
 	})
 	executed := 0
 	loop := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, func(l *llm.Loop) {
@@ -318,9 +318,9 @@ func TestLoopRejectsPathsOutsideTheWorkspace(t *testing.T) {
 	srv, hts := newScript(t, func(index int, _ map[string]any) string {
 		switch index {
 		case 0:
-			return toolReply("escape", llm.ReadToolName, `{"path":"../secret.txt"}`)
+			return toolReply("escape", llm.ReadFileToolName, `{"path":"../secret.txt"}`)
 		case 1:
-			return toolReply("link", llm.ReadToolName, `{"path":"link.txt"}`)
+			return toolReply("link", llm.ReadFileToolName, `{"path":"link.txt"}`)
 		default:
 			return submitReply(discoverMarkdown(), "advance")
 		}
@@ -496,18 +496,18 @@ func TestLoopBuiltinsAllowlist(t *testing.T) {
 		return submitReply(discoverMarkdown(), "advance")
 	})
 	loop := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, func(l *llm.Loop) {
-		l.Builtins = []string{llm.ReadToolName, llm.GrepToolName}
+		l.Builtins = []string{llm.ReadFileToolName, llm.GrepSearchToolName}
 	})
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	names := toolNames(t, srv.request(0))
-	for _, want := range []string{llm.ReadToolName, llm.GrepToolName, llm.SubmitToolName} {
+	for _, want := range []string{llm.ReadFileToolName, llm.GrepSearchToolName, llm.SubmitToolName} {
 		if !names[want] {
 			t.Fatalf("tool %q is missing from %v", want, names)
 		}
 	}
-	for _, unwanted := range []string{llm.WriteToolName, llm.EditToolName, llm.BashToolName, llm.ListToolName, llm.FindToolName} {
+	for _, unwanted := range []string{llm.WriteToolName, llm.EditFileToolName, llm.BashToolName, llm.ListToolName, llm.GlobFilesToolName} {
 		if names[unwanted] {
 			t.Fatalf("tool %q is present in %v", unwanted, names)
 		}

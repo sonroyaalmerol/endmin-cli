@@ -71,8 +71,8 @@ func TestBridgeToolNameRecognition(t *testing.T) {
 		want string
 		ok   bool
 	}{
-		{"workspace prefix", "mcp_workflow_read", llm.ReadToolName, true},
-		{"legacy workspace prefix", "mcp_workflow_grep", llm.GrepToolName, true},
+		{"removed workspace prefix", "mcp_workflow_read", "", false},
+		{"removed legacy prefix", "mcp_workflow_grep", "", false},
 		{"typed read prefix", "mcp_workflow_read_file", llm.ReadFileToolName, true},
 		{"typed edit prefix", "mcp__workflow__edit_file", llm.EditFileToolName, true},
 		{"typed grep prefix", "workflow_grep_search", llm.GrepSearchToolName, true},
@@ -113,11 +113,11 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 		}
 		return result.Text, result.IsError
 	}
-	if text, isErr := call(llm.ReadToolName, map[string]any{"path": "main.go"}); isErr || text != "package main\n" {
-		t.Fatalf("read main.go = %q (error %v)", text, isErr)
-	}
 	if text, isErr := call(llm.ReadFileToolName, map[string]any{"path": "main.go"}); isErr || !strings.Contains(text, "package main") {
 		t.Fatalf("read_file main.go = %q (error %v)", text, isErr)
+	}
+	if result, err := callBridgeTool(t, host, llm.ReadToolName, map[string]any{"path": "main.go"}); err != nil || !result.IsError || !strings.Contains(result.Text, ErrUnknownTool.Error()) {
+		t.Fatalf("legacy read = %+v (error %v), want an unknown tool", result, err)
 	}
 	if text, isErr := call(llm.GrepSearchToolName, map[string]any{"pattern": "package", "path": "."}); isErr || !strings.Contains(text, "main.go:1:") {
 		t.Fatalf("grep_search main.go = %q (error %v)", text, isErr)
@@ -125,24 +125,24 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 	if text, isErr := call(llm.GlobFilesToolName, map[string]any{"pattern": "*.go"}); isErr || !strings.Contains(text, "main.go") {
 		t.Fatalf("glob_files main.go = %q (error %v)", text, isErr)
 	}
-	if text, isErr := call(llm.ReadToolName, map[string]any{"path": filepath.Join(extra, "add.txt")}); isErr || text != "add-dir\n" {
+	if text, isErr := call(llm.ReadFileToolName, map[string]any{"path": filepath.Join(extra, "add.txt")}); isErr || !strings.Contains(text, "add-dir") {
 		t.Fatalf("read in an add dir = %q (error %v)", text, isErr)
 	}
 	rel, err := filepath.Rel(cwd, filepath.Join(extra, "add.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text, isErr := call(llm.ReadToolName, map[string]any{"path": rel}); isErr || text != "add-dir\n" {
+	if text, isErr := call(llm.ReadFileToolName, map[string]any{"path": rel}); isErr || !strings.Contains(text, "add-dir") {
 		t.Fatalf("read through a relative add-dir path = %q (error %v)", text, isErr)
 	}
 	if text, isErr := call(llm.ListToolName, map[string]any{"path": "."}); isErr || !strings.Contains(text, "main.go") {
 		t.Fatalf("ls = %q (error %v)", text, isErr)
 	}
-	if text, isErr := call(llm.ReadToolName, map[string]any{"path": "../outside.txt"}); !isErr || !strings.Contains(text, llm.ErrPathEscape.Error()) {
+	if text, isErr := call(llm.ReadFileToolName, map[string]any{"path": "../outside.txt"}); !isErr || !strings.Contains(text, llm.ErrPathEscape.Error()) {
 		t.Fatalf("read escaping the workspace = %q (error %v)", text, isErr)
 	}
 	storePath := filepath.Join(host.opts.AgentDir, "workflow-store.db")
-	if text, isErr := call(llm.ReadToolName, map[string]any{"path": storePath}); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) || !strings.Contains(text, "workflow_read") {
+	if text, isErr := call(llm.ReadFileToolName, map[string]any{"path": storePath}); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) || !strings.Contains(text, "workflow_read") {
 		t.Fatalf("read inside the agent dir = %q (error %v)", text, isErr)
 	}
 	if text, isErr := call(llm.WriteToolName, map[string]any{"path": "written.txt", "content": "hi"}); isErr {
@@ -169,7 +169,7 @@ func TestWorkspaceBridgeStageGating(t *testing.T) {
 	if text, isErr := call(llm.WriteToolName, map[string]any{"path": "main.go", "content": "x"}); !isErr || !strings.Contains(text, ErrPolicyReject.Error()) {
 		t.Fatalf("write in research = %q (error %v)", text, isErr)
 	}
-	if text, isErr := call(llm.EditToolName, map[string]any{"path": "main.go", "old": "a", "new": "b"}); !isErr || !strings.Contains(text, ErrPolicyReject.Error()) {
+	if text, isErr := call(llm.EditFileToolName, map[string]any{"path": "main.go", "old": "a", "new": "b"}); !isErr || !strings.Contains(text, ErrPolicyReject.Error()) {
 		t.Fatalf("edit in research = %q (error %v)", text, isErr)
 	}
 	if text, isErr := call(llm.BashToolName, map[string]any{"command": "true"}); !isErr || !strings.Contains(text, ErrPolicyReject.Error()) {
@@ -241,11 +241,11 @@ func TestWorkspaceBridgeRelativePathsResolveAgainstCwd(t *testing.T) {
 		opts.Cwd = cwd
 		opts.AddDirs = []string{lib}
 	})
-	result, err := callBridgeTool(t, f.host, llm.ReadToolName, map[string]any{"path": filepath.Join("..", "..", "lib", "f.txt")})
+	result, err := callBridgeTool(t, f.host, llm.ReadFileToolName, map[string]any{"path": filepath.Join("..", "..", "lib", "f.txt")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.IsError || result.Text != "sibling\n" {
+	if result.IsError || !strings.Contains(result.Text, "sibling") {
 		t.Fatalf("read through a relative sibling add-dir path = %q (error %v)", result.Text, result.IsError)
 	}
 	if result, err := callBridgeTool(t, f.host, llm.ListToolName, map[string]any{"path": filepath.Join("..", "..", "lib")}); err != nil {

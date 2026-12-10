@@ -539,8 +539,9 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 		}
 	}
 	for index, path := range runFiles {
-		if mounted[index] != wants[indexOf(paths, path)] {
-			t.Fatalf("llm mount read(%s) = %q, want the store bytes", path, mounted[index])
+		want := wants[indexOf(paths, path)]
+		if !readFileHasContent(mounted[index], want) {
+			t.Fatalf("llm mount read(%s) = %q, want the store bytes %q", path, mounted[index], want)
 		}
 	}
 }
@@ -577,6 +578,18 @@ func kickoffFiles(t *testing.T, store endminworkflow.Store, marker ports.Marker)
 	return out
 }
 
+func readFileHasContent(text, content string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		if line == "" {
+			continue
+		}
+		if !strings.Contains(text, "\t"+line) {
+			return false
+		}
+	}
+	return true
+}
+
 func mountedReads(t *testing.T, project string, mount *llm.Mount, paths []string) []string {
 	t.Helper()
 	requests := make([]map[string]any, 0, len(paths)+1)
@@ -599,7 +612,7 @@ func mountedReads(t *testing.T, project string, mount *llm.Mount, paths []string
 				t.Errorf("encode read args: %v", err)
 				return
 			}
-			fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c%d","type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`, index, llm.ReadToolName, string(args))
+			fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"c%d","type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`, index, llm.ReadFileToolName, string(args))
 			return
 		}
 		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"submit","type":"function","function":{"name":"submit_output","arguments":"{\"markdown\":\"## Findings\\nthe scheduler is fixed\\n\\n## Paths\\ninternal/cache.go\\n\",\"outcome\":\"advance\"}"}}]},"finish_reason":"tool_calls"}]}`)
@@ -616,7 +629,7 @@ func mountedReads(t *testing.T, project string, mount *llm.Mount, paths []string
 		Prompt:       "Read the run files.",
 		Workspace:    project,
 		Mount:        mount,
-		Builtins:     []string{llm.ReadToolName},
+		Builtins:     []string{llm.ReadFileToolName},
 		Gate:         llm.AllowAll,
 		MaxTurns:     len(paths) + 4,
 	}

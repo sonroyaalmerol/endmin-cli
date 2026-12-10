@@ -44,13 +44,13 @@ func TestRunMountIsScopedToOneRun(t *testing.T) {
 	workspace := workspace{root: project}.withMount(WithMount(run, sub))
 	ctx := context.Background()
 
-	read := readTool(workspace)
+	read := readFileTool(workspace)
 	path := filepath.Join(run, "task.md")
 	text, err := read.Run(ctx, json.RawMessage(`{"path":`+strconvQuote(path)+`}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text != "alpha\n" {
+	if !strings.Contains(text, "alpha") {
 		t.Fatalf("mounted read = %q", text)
 	}
 	otherPath := filepath.Join(other, "task.md")
@@ -66,12 +66,12 @@ func TestRunMountIsScopedToOneRun(t *testing.T) {
 		t.Fatal("the run mount must not reach a sibling run")
 	}
 
-	grep := grepTool(workspace)
+	grep := grepSearchTool(workspace)
 	text, err = grep.Run(ctx, json.RawMessage(`{"pattern":"alpha|omega","path":`+strconvQuote(run)+`}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "task.md:1: alpha") || !strings.Contains(text, "research.md:1: alpha findings") {
+	if !strings.Contains(text, "task.md:1:alpha") || !strings.Contains(text, "research.md:1:alpha findings") {
 		t.Fatalf("mounted grep = %q", text)
 	}
 	if strings.Contains(text, "omega") {

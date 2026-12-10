@@ -30,15 +30,8 @@ var WorkspaceToolNames = []string{
 	llm.BashToolName,
 }
 
-var legacyWorkspaceNames = []string{
-	llm.ReadToolName,
-	llm.GrepToolName,
-	llm.FindToolName,
-	llm.EditToolName,
-}
-
 func workspaceCallable(name string) bool {
-	return slices.Contains(WorkspaceToolNames, name) || slices.Contains(legacyWorkspaceNames, name)
+	return slices.Contains(WorkspaceToolNames, name)
 }
 
 func BridgeToolNames() []string {
@@ -149,11 +142,11 @@ func workspaceParams(input map[string]any, root string) map[string]any {
 
 func workspaceKind(name string) string {
 	switch name {
-	case llm.EditToolName, llm.EditFileToolName, llm.WriteToolName:
+	case llm.EditFileToolName, llm.WriteToolName:
 		return acp.ToolKindEdit
 	case llm.BashToolName:
 		return acp.ToolKindExecute
-	case llm.GrepToolName, llm.GrepSearchToolName:
+	case llm.GrepSearchToolName:
 		return acp.ToolKindSearch
 	}
 	return acp.ToolKindRead
@@ -161,7 +154,7 @@ func workspaceKind(name string) string {
 
 func workspaceCanonical(name string) string {
 	switch name {
-	case llm.ListToolName, llm.GrepToolName, llm.FindToolName, llm.ReadFileToolName, llm.GlobFilesToolName, llm.GrepSearchToolName:
+	case llm.ListToolName, llm.ReadFileToolName, llm.GlobFilesToolName, llm.GrepSearchToolName:
 		return llm.ReadToolName
 	case llm.EditFileToolName:
 		return llm.EditToolName
