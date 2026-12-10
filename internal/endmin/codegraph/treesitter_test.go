@@ -139,6 +139,36 @@ func TestTreeSitterNestedFunctions(t *testing.T) {
 	}
 }
 
+func TestTreeSitterSameLineDecls(t *testing.T) {
+	t.Parallel()
+	lang, ok := languageFor("f.ts")
+	if !ok {
+		t.Fatal("typescript is not bound")
+	}
+	src := []byte("const a = () => 1; const b = () => 2\n")
+	result, err := parseSource(context.Background(), lang, "f.ts", src)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(result.decls) != 2 {
+		t.Fatalf("decls = %+v, want 2", result.decls)
+	}
+	decls := declsFromTS("f.ts", result.decls)
+	if decls[0].Name != "a" || decls[1].Name != "b" {
+		t.Fatalf("decls = %+v", decls)
+	}
+	if decls[0].ID != "f.ts:1" {
+		t.Fatalf("first ID = %q", decls[0].ID)
+	}
+	want := fmt.Sprintf("f.ts:1:%d", result.decls[1].startCol)
+	if decls[1].ID != want {
+		t.Fatalf("second ID = %q, want %q", decls[1].ID, want)
+	}
+	if result.decls[1].startCol <= result.decls[0].startCol {
+		t.Fatalf("columns = %d, %d", result.decls[0].startCol, result.decls[1].startCol)
+	}
+}
+
 func TestTreeSitterHeuristicEdges(t *testing.T) {
 	t.Parallel()
 	graph := polyglotGraph(t)

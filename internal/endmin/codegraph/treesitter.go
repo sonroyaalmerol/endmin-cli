@@ -5,6 +5,7 @@ import (
 	"embed"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,7 +50,14 @@ type tsDecl struct {
 	container string
 	pkgName   string
 	startLine int
+	startCol  int
 	endLine   int
+}
+
+type declKey struct {
+	row  int
+	col  int
+	kind string
 }
 
 type tsRef struct {
@@ -223,7 +231,7 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 	var decls []tsDecl
 	var refs []tsRef
 	pkgName := ""
-	seen := map[int]bool{}
+	seen := map[declKey]bool{}
 	cursor := query.Exec(tree.RootNode(), binding, src)
 	for {
 		match, ok := cursor.NextMatch()
@@ -261,21 +269,30 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 			continue
 		}
 		start := int(node.StartPoint().Row) + 1
-		if seen[start] {
+		col := int(node.StartPoint().Column) + 1
+		key := declKey{row: start, col: col, kind: kind}
+		if seen[key] {
 			continue
 		}
-		seen[start] = true
+		seen[key] = true
 		declKind, container := classify(lang, binding, node, kind, src)
 		decl := tsDecl{
 			name:      name,
 			kind:      declKind,
 			container: container,
 			startLine: start,
+			startCol:  col,
 			endLine:   int(node.EndPoint().Row) + 1,
 		}
 		decl.pkgName = pkgName
 		decls = append(decls, decl)
 	}
+	sort.SliceStable(decls, func(i, j int) bool {
+		if decls[i].startLine != decls[j].startLine {
+			return decls[i].startLine < decls[j].startLine
+		}
+		return decls[i].startCol < decls[j].startCol
+	})
 	return tsResult{decls: decls, refs: refs}, nil
 }
 
@@ -363,9 +380,16 @@ func declsFromTS(rel string, decls []tsDecl) []Decl {
 		dir = ""
 	}
 	out := make([]Decl, 0, len(decls))
+	used := map[int]bool{}
 	for _, decl := range decls {
+		id := rel + ":" + strconv.Itoa(decl.startLine)
+		if used[decl.startLine] {
+			id = rel + ":" + strconv.Itoa(decl.startLine) + ":" + strconv.Itoa(decl.startCol)
+		} else {
+			used[decl.startLine] = true
+		}
 		out = append(out, Decl{
-			ID:      rel + ":" + strconv.Itoa(decl.startLine),
+			ID:      id,
 			Pkg:     dir,
 			PkgName: decl.pkgName,
 			Name:    decl.name,
