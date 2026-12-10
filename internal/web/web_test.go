@@ -78,6 +78,26 @@ func TestSearchDDG(t *testing.T) {
 	}
 }
 
+func TestSearchDDGCapsCount(t *testing.T) {
+	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<a class="result__a" href="https://a.test/">A</a><a class="result__snippet">a</a><a class="result__a" href="https://b.test/">B</a><a class="result__snippet">b</a><a class="result__a" href="https://c.test/">C</a><a class="result__snippet">c</a><a class="result__a" href="https://d.test/">D</a><a class="result__snippet">d</a>`)
+	})
+	client := web.New()
+	client.DDGURL = server.URL
+	client.Env = func(string) string { return "" }
+	text, err := client.Search(context.Background(), "letters", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != "1. A\n   https://a.test/\n   a\n2. B\n   https://b.test/\n   b" {
+		t.Fatalf("search text = %q", text)
+	}
+	if got := strings.Count(text, "\n   https://"); got != 2 {
+		t.Fatalf("results = %d", got)
+	}
+}
+
 func TestSearchEnvSelectsBackend(t *testing.T) {
 	paths := make(chan string, 2)
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {

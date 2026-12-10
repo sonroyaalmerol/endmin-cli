@@ -98,7 +98,7 @@ func (c *Client) Search(ctx context.Context, query string, count int) (string, e
 	if c.env(BraveKeyEnv) != "" {
 		return c.braveSearch(ctx, trimmed, count)
 	}
-	return c.ddgSearch(ctx, trimmed)
+	return c.ddgSearch(ctx, trimmed, count)
 }
 
 func (c *Client) Fetch(ctx context.Context, rawURL string) (text string, err error) {
@@ -198,7 +198,7 @@ func (c *Client) braveSearch(ctx context.Context, query string, count int) (out 
 	return formatResults(results)
 }
 
-func (c *Client) ddgSearch(ctx context.Context, query string) (string, error) {
+func (c *Client) ddgSearch(ctx context.Context, query string, count int) (string, error) {
 	endpoint, err := url.Parse(c.DDGURL)
 	if err != nil {
 		return "", err
@@ -218,7 +218,11 @@ func (c *Client) ddgSearch(ctx context.Context, query string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return formatResults(parseDDG(body))
+	results := parseDDG(body)
+	if len(results) > count {
+		results = results[:count]
+	}
+	return formatResults(results)
 }
 
 func (c *Client) send(req *http.Request) (resp *http.Response, err error) {
