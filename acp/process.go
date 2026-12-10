@@ -52,9 +52,11 @@ func (c Config) argv() []string {
 }
 
 type ringBuffer struct {
-	mu  sync.Mutex
-	buf []byte
-	max int
+	mu   sync.Mutex
+	buf  []byte
+	pos  int
+	full bool
+	max  int
 }
 
 func newRingBuffer(max int) *ringBuffer {
@@ -67,17 +69,44 @@ func newRingBuffer(max int) *ringBuffer {
 func (r *ringBuffer) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.buf = append(r.buf, p...)
-	if len(r.buf) > r.max {
-		r.buf = append([]byte(nil), r.buf[len(r.buf)-r.max:]...)
+	n := len(p)
+	if n == 0 {
+		return 0, nil
 	}
-	return len(p), nil
+	if r.buf == nil {
+		r.buf = make([]byte, r.max)
+	}
+	if n >= r.max {
+		copy(r.buf, p[n-r.max:])
+		r.pos = 0
+		r.full = true
+		return n, nil
+	}
+	written := copy(r.buf[r.pos:], p)
+	if written < n {
+		copy(r.buf, p[written:])
+		r.full = true
+	}
+	r.pos = (r.pos + n) % r.max
+	if r.pos == 0 {
+		r.full = true
+	}
+	return n, nil
 }
 
 func (r *ringBuffer) String() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return string(r.buf)
+	if r.buf == nil {
+		return ""
+	}
+	if !r.full {
+		return string(r.buf[:r.pos])
+	}
+	ordered := make([]byte, 0, r.max)
+	ordered = append(ordered, r.buf[r.pos:]...)
+	ordered = append(ordered, r.buf[:r.pos]...)
+	return string(ordered)
 }
 
 type Process struct {
