@@ -92,7 +92,14 @@ func TestLazyHandlerToolsNeedNoWorkspace(t *testing.T) {
 	}
 	entries, err := os.ReadDir(f.stateDir)
 	must(t, err)
-	if len(entries) != 1 || entries[0].Name() != "workflows" {
+	var names []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "mwp-store.db") {
+			continue
+		}
+		names = append(names, entry.Name())
+	}
+	if !slices.Equal(names, []string{"workflows"}) {
 		t.Fatalf("state dir = %v, want only the copied workflows", entries)
 	}
 	if f.log.String() != "" {

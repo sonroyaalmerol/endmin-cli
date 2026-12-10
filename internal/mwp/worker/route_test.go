@@ -96,9 +96,9 @@ func TestRouter_ImplementWorkerPicksTheFavouredModel(t *testing.T) {
 	calls := e.scriptDecider(`{"c":"coding","p":0.9}`)
 	store := workflow.New(e.agentDir)
 	run := store.RunDir("run-route1")
-	write(t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
-	write(t, filepath.Join(run, "task.md"), "Fix retry\n")
-	write(t, filepath.Join(run, "03_plan", "output", "plan.md"), "1. edit retry.go\n")
+	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+	writeRun(t, store, filepath.Join(run, "task.md"), "Fix retry\n")
+	writeRun(t, store, filepath.Join(run, "03_plan", "output", "plan.md"), "1. edit retry.go\n")
 	e.set(func() {
 		e.geminiRemaining = 0.8
 	})
@@ -232,9 +232,10 @@ func TestRouter_ImplementerFavouredNotReadyFallsThrough(t *testing.T) {
 		block.RetryFloorStep = &step
 		block.WorkerCandidates = []string{"ollama-cloud/kimi-k2.7-code", "zai/glm-5.4"}
 	})
-	run := workflow.New(e.agentDir).RunDir("run-route3")
-	write(t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
-	write(t, filepath.Join(run, "task.md"), "Fix retry\n")
+	store := workflow.New(e.agentDir)
+	run := store.RunDir("run-route3")
+	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+	writeRun(t, store, filepath.Join(run, "task.md"), "Fix retry\n")
 	e.set(func() {
 		e.geminiRemaining = 0.8
 		e.ollamaRemaining = 0
@@ -639,9 +640,10 @@ func TestRouter_QuotaUtilizationRanksTheImplementerPools(t *testing.T) {
 		"kimi-k2.7-code":         uniform(70),
 		"deepseek-v4.1-flash":    uniform(70),
 	}), nil)
-	run := workflow.New(e.agentDir).RunDir("run-quota1")
-	write(t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
-	write(t, filepath.Join(run, "task.md"), "Fix retry\n")
+	store := workflow.New(e.agentDir)
+	run := store.RunDir("run-quota1")
+	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+	writeRun(t, store, filepath.Join(run, "task.md"), "Fix retry\n")
 	e.set(func() {
 		e.geminiRemaining = 0.5
 		e.ollamaRemaining = 100
@@ -824,9 +826,9 @@ func TestRouter_NeverDispatchesIneligibleModels(t *testing.T) {
 	_ = e.scriptDecider(`{"c":"reasoning","p":0.9}`)
 	store := workflow.New(e.agentDir)
 	run := store.RunDir("run-elig1")
-	write(t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
-	write(t, filepath.Join(run, "task.md"), "Fix retry\n")
-	write(t, filepath.Join(run, "03_plan", "output", "plan.md"), "1. edit retry.go\n")
+	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+	writeRun(t, store, filepath.Join(run, "task.md"), "Fix retry\n")
+	writeRun(t, store, filepath.Join(run, "03_plan", "output", "plan.md"), "1. edit retry.go\n")
 	e.set(func() {
 	})
 	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {

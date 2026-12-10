@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,10 +16,11 @@ import (
 )
 
 func TestGuardrails_WriteWorkerArtifact(t *testing.T) {
-	output := filepath.Join(t.TempDir(), "run-abc123", "01_research", "output")
-	firstPass, err := worker.WriteWorkerArtifact(output, "scout", "Initial findings\n")
+	store := workflow.New(t.TempDir())
+	output := filepath.Join(store.Workspace(), "runs", "run-abc123", "01_research", "output")
+	firstPass, err := worker.WriteWorkerArtifact(store, output, "scout", "Initial findings\n")
 	must(t, err)
-	secondPass, err := worker.WriteWorkerArtifact(output, "scout", "PrepareQueue follow-up\n")
+	secondPass, err := worker.WriteWorkerArtifact(store, output, "scout", "PrepareQueue follow-up\n")
 	must(t, err)
 	if firstPass != filepath.Join(output, "scout.md") {
 		t.Fatalf("first artifact = %q", firstPass)
@@ -31,25 +31,24 @@ func TestGuardrails_WriteWorkerArtifact(t *testing.T) {
 	if !strings.HasPrefix(filepath.Base(secondPass), "scout-") || !strings.HasSuffix(secondPass, ".md") {
 		t.Fatalf("follow-up artifact = %q", secondPass)
 	}
-	first, err := os.ReadFile(firstPass)
+	first, err := store.ReadFile(firstPass)
 	must(t, err)
-	second, err := os.ReadFile(secondPass)
+	second, err := store.ReadFile(secondPass)
 	must(t, err)
 	if string(first) != "Initial findings\n" || string(second) != "PrepareQueue follow-up\n" {
 		t.Fatalf("artifact contents = %q / %q", first, second)
 	}
 	for _, path := range []string{firstPass, secondPass} {
-		info, err := os.Stat(path)
+		info, err := store.Stat(path)
 		must(t, err)
 		if perm := info.Mode().Perm(); perm != 0o600 {
 			t.Fatalf("%s mode = %o, want 0600", path, perm)
 		}
 	}
 	for _, dir := range []string{filepath.Dir(filepath.Dir(output)), filepath.Dir(output), output} {
-		info, err := os.Stat(dir)
-		must(t, err)
-		if perm := info.Mode().Perm(); perm != 0o700 {
-			t.Fatalf("%s dir mode = %o, want 0700", dir, perm)
+		info, err := store.Stat(dir)
+		if err != nil || !info.IsDir() {
+			t.Fatalf("%s dir stat = %v, %v", dir, info, err)
 		}
 	}
 }
@@ -235,7 +234,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 		t.Fatalf("expected a review receipt")
 	}
 	reviewPath := filepath.Join(run, "04_execute", "output", "review.md")
-	content, err := os.ReadFile(reviewPath)
+	content, err := store.ReadFile(reviewPath)
 	must(t, err)
 	if !strings.Contains(string(content), "See retry.go:4 and retry.go (line unverified)") {
 		t.Fatalf("review.md = %q", content)
@@ -261,7 +260,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 		t.Fatalf("reviewer prompt = %q", e.lastLLMPrompt())
 	}
 
-	must(t, os.Remove(reviewPath))
+	must(t, store.Remove(reviewPath))
 	e.runner.Reset()
 	e.resetLLM()
 	e.set(func() {
@@ -297,7 +296,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 		t.Fatalf("exhausted text = %q", exhausted.Text)
 	}
 	logPath := strings.TrimPrefix(exhausted.Text, "429 quota"+wantSuffix)
-	if !strings.HasPrefix(logPath, filepath.Join(run, "04_execute", "output", "review-")) {
+	if !strings.HasPrefix(logPath, worker.LogDirectory(e.agentDir)) || !strings.HasSuffix(logPath, "-review.log") {
 		t.Fatalf("activity log path = %q", logPath)
 	}
 	if exhausted.Details["exitCode"] != 3 || exhausted.Details["model"] != "gemini-4-hydrogen-low" {
@@ -494,7 +493,7 @@ func TestAgyWorkerTruncatedAndKilled(t *testing.T) {
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", Model: "zai/glm-5.3-flash", Stage: "review", RunID: runID}, nil)
 	expectResultError(t, worker.ToolResult{}, err, worker.AgyModelChoiceText(testPrefs()))
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", RunID: "run-abc123", Stage: "review"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, "workers/review.md: no such file or directory")
+	expectResultError(t, worker.ToolResult{}, err, "cwd.txt")
 }
 
 func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
@@ -508,11 +507,11 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	_, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review change", Stage: "review"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "Provide a valid MWP runId for the current stage. Review requires one.")
 	_, err = e.agy.Execute(ctx, unmanaged, nil)
-	expectResultError(t, worker.ToolResult{}, err, "cwd.txt: no such file or directory")
-	write(t, filepath.Join(e.agentDir, "workflows", "mwp", "runs", "run-unman1", "cwd.txt"), e.repo)
+	expectResultError(t, worker.ToolResult{}, err, "cwd.txt")
+	writeRun(t, workflow.New(e.agentDir), filepath.Join(e.agentDir, "workflows", "mwp", "runs", "run-unman1", "cwd.txt"), e.repo)
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review change", Stage: "review", RunID: "run-unman1"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, "change.md: no such file or directory")
-	write(t, filepath.Join(e.agentDir, "workflows", "mwp", "runs", "run-unman1", "02_implement", "output", "change.md"), strings.Repeat("a", 4096))
+	expectResultError(t, worker.ToolResult{}, err, "change.md")
+	writeRun(t, workflow.New(e.agentDir), filepath.Join(e.agentDir, "workflows", "mwp", "runs", "run-unman1", "02_implement", "output", "change.md"), strings.Repeat("a", 4096))
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review change", Stage: "review", RunID: "run-unman1"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "explicit repository-relative")
 	e.set(func() { e.geminiRemaining = 0.8 })
@@ -537,7 +536,7 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 		t.Fatalf("unmanaged prompt = %q", last.Args[len(last.Args)-1])
 	}
 
-	write(t, filepath.Join(e.agentDir, "workflows", "mwp", "runs", "run-unman1", "02_implement", "output", "change.md"), strings.Repeat("b", 4097))
+	writeRun(t, workflow.New(e.agentDir), filepath.Join(e.agentDir, "workflows", "mwp", "runs", "run-unman1", "02_implement", "output", "change.md"), strings.Repeat("b", 4097))
 	_, err = e.agy.Execute(ctx, unmanaged, nil)
 	expectResultError(t, worker.ToolResult{}, err, "The implementation handoff must contain 1–4096 bytes.")
 
@@ -552,11 +551,11 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 		t.Fatalf("new run id = %q", newID)
 	}
 	root := store.RunDir(newID)
-	if data, err := os.ReadFile(filepath.Join(root, "cwd.txt")); err != nil || string(data) != e.repo {
+	if data, err := store.ReadFile(filepath.Join(root, "cwd.txt")); err != nil || string(data) != e.repo {
 		t.Fatalf("cwd.txt = %q (%v)", data, err)
 	}
-	if info, err := os.Stat(filepath.Join(root, "02_implement", "output")); err != nil || !info.IsDir() {
-		t.Fatalf("02_implement/output missing: %v", err)
+	if info, err := store.Stat(filepath.Join(root, "01_discover", "output", "findings.md")); err != nil || info.IsDir() {
+		t.Fatalf("findings.md missing: %v", err)
 	}
 	if store.HasWorkerReceipt(e.fake, newID, "discover") {
 		t.Fatalf("unmanaged discover records no receipt")
@@ -567,10 +566,10 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 
 	e.runner.Reset()
 	e.stagedRun(true)
-	write(t, filepath.Join(store.RunDir(runID), "cwd.txt"), t.TempDir())
+	writeRun(t, store, filepath.Join(store.RunDir(runID), "cwd.txt"), t.TempDir())
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map it", Stage: "discover", RunID: runID}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "This MWP run belongs to a different working directory.")
-	write(t, filepath.Join(store.RunDir(runID), "cwd.txt"), e.repo)
+	writeRun(t, store, filepath.Join(store.RunDir(runID), "cwd.txt"), e.repo)
 	discover, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map it", Stage: "discover", RunID: runID}, nil)
 	must(t, err)
 	scoutPath := filepath.Join(store.RunDir(runID), "01_research", "output", "scout.md")
@@ -583,7 +582,7 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	if prompt := e.lastLLMPrompt(); !strings.Contains(prompt, "Stage contract (follow the worker instructions only; snry-agy handles approvals and saves your response):\nDISCOVER CONTRACT.") || strings.Contains(prompt, "Implementation handoff") {
 		t.Fatalf("discover task = %q", prompt)
 	}
-	if info, err := os.Stat(scoutPath); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := store.Stat(scoutPath); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("scout.md mode: %v %v", info, err)
 	}
 
@@ -627,7 +626,7 @@ func TestAgyWorkerHandoffTruncation(t *testing.T) {
 	if result.IsError {
 		t.Fatalf("result = %+v", result)
 	}
-	content, err := os.ReadFile(filepath.Join(store.StageOutput(runID, 3), "review.md"))
+	content, err := store.ReadFile(filepath.Join(store.StageOutput(runID, 3), "review.md"))
 	must(t, err)
 	if !strings.HasSuffix(string(content), "\n\n[Handoff truncated at 4 KiB.]\n") || len(content) > 4096 || len(content) < 4000 {
 		t.Fatalf("truncated handoff = %d bytes", len(content))

@@ -91,7 +91,7 @@ func TestVerdictReviseReopensTheStageWithTheReason(t *testing.T) {
 		if last := e.lastMessage(); !strings.HasPrefix(last.Text, want) || !strings.Contains(last.Text, e.repairMessage()) {
 			t.Fatalf("round %d: revision message = %q, want %q plus the repair text", round, last.Text, want)
 		}
-		if got := readFile(t, e.store.RunDir(id)+"/overrides.md"); !strings.Contains(got, fmt.Sprintf(workflow.ReviseNoteFmt, "Research", classifier.reason)) {
+		if got := e.readFile(e.store.RunDir(id) + "/overrides.md"); !strings.Contains(got, fmt.Sprintf(workflow.ReviseNoteFmt, "Research", classifier.reason)) {
 			t.Fatalf("round %d: overrides.md = %q", round, got)
 		}
 	}

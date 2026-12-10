@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +24,9 @@ type EntryReader interface {
 func (s Store) StageReadProblem(cwd string, marker ports.Marker, input string) string {
 	raw := strings.TrimPrefix(input, "@")
 	candidate := ResolveInput(cwd, raw)
+	if s.virtual(candidate) {
+		return s.virtualReadProblem(marker, candidate)
+	}
 	resolved, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
 		return ErrReadNotExist
@@ -50,7 +54,11 @@ func (s Store) StageListProblem(cwd string, marker ports.Marker, tool, input str
 	if target == "" {
 		target = cwd
 	}
-	resolved, err := filepath.EvalSymlinks(ResolveInput(cwd, target))
+	target = ResolveInput(cwd, target)
+	if s.virtual(target) {
+		return s.virtualListProblem(target)
+	}
+	resolved, err := filepath.EvalSymlinks(target)
 	if err != nil {
 		return ErrReadNotExist
 	}
@@ -69,6 +77,65 @@ func (s Store) StageListProblem(cwd string, marker ports.Marker, tool, input str
 		}
 	}
 	return ""
+}
+
+func (s Store) virtual(candidate string) bool {
+	return s.FS != nil && s.FS.Contains(candidate)
+}
+
+func (s Store) virtualReadProblem(marker ports.Marker, candidate string) string {
+	key, ok := s.virtualRel(candidate)
+	if !ok {
+		return ErrReadNotExist
+	}
+	if _, err := s.virtualStat(key); err != nil {
+		return ErrReadNotExist
+	}
+	if ValidStage(marker.Stage) {
+		if contract, ok := s.virtualRel(s.ContractPath(marker.Stage)); ok && key == contract {
+			return ""
+		}
+	}
+	if s.isRunKey(marker.ID, key) {
+		return ""
+	}
+	if marker.Stage == StageResearch {
+		return ErrReadResearchBlocked
+	}
+	return ErrReadStageBlocked
+}
+
+func (s Store) virtualListProblem(candidate string) string {
+	key, ok := s.virtualRel(candidate)
+	if !ok {
+		return ErrReadNotExist
+	}
+	if _, err := s.virtualStat(key); err != nil {
+		return ErrReadNotExist
+	}
+	return ErrListResearchBlocked
+}
+
+func (s Store) virtualStat(key string) (fs.FileInfo, error) {
+	if key == "" {
+		key = "."
+	}
+	return s.FS.Stat(key)
+}
+
+func (s Store) virtualRel(path string) (string, bool) {
+	if s.FS == nil {
+		return "", false
+	}
+	return s.FS.Rel(path)
+}
+
+func (s Store) isRunKey(id, key string) bool {
+	rel, ok := strings.CutPrefix(key, "runs/"+id+"/")
+	if !ok || !ValidRunID(id) {
+		return false
+	}
+	return runFilePattern.MatchString(rel)
 }
 
 func (s Store) isRunFile(id, resolved string) bool {
@@ -108,7 +175,7 @@ func (s Store) external(id, resolved string) bool {
 }
 
 func (s Store) projectRoot(id string) (string, bool) {
-	raw, err := os.ReadFile(filepath.Join(s.RunDir(id), "cwd.txt"))
+	raw, err := s.ReadFile(filepath.Join(s.RunDir(id), "cwd.txt"))
 	if err != nil {
 		return "", false
 	}

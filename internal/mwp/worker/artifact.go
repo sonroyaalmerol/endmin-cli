@@ -2,40 +2,23 @@ package worker
 
 import (
 	"errors"
-	"os"
+	"io/fs"
 	"path/filepath"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
 )
 
-func WriteWorkerArtifact(output, name, content string) (string, error) {
-	if err := os.MkdirAll(output, 0o700); err != nil {
-		return "", err
-	}
+func WriteWorkerArtifact(store workflow.Store, output, name, content string) (string, error) {
 	path := filepath.Join(output, name+".md")
-	if err := writeExclusive(path, content); err != nil {
-		if !errors.Is(err, os.ErrExist) {
+	err := store.CreateExclusive(path, []byte(content), 0o600)
+	if err != nil {
+		if !errors.Is(err, fs.ErrExist) {
 			return "", err
 		}
 		path = filepath.Join(output, name+"-"+randomID()+".md")
-		if err := writeExclusive(path, content); err != nil {
+		if err := store.CreateExclusive(path, []byte(content), 0o600); err != nil {
 			return "", err
 		}
 	}
 	return path, nil
-}
-
-func writeExclusive(path, content string) error {
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	chmodErr := file.Chmod(0o600)
-	_, writeErr := file.WriteString(content)
-	closeErr := file.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-	if chmodErr != nil {
-		return chmodErr
-	}
-	return closeErr
 }

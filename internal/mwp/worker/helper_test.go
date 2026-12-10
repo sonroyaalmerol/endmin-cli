@@ -431,16 +431,15 @@ func (e *env) resetPrompts() {
 
 func (e *env) stagedRun(state bool) string {
 	t := e.t
-	run := workflow.New(e.agentDir).RunDir(runID)
-	must(t, os.MkdirAll(filepath.Join(run, "04_execute", "output"), 0o700))
-	must(t, os.WriteFile(filepath.Join(run, "cwd.txt"), []byte(e.repo), 0o600))
+	store := workflow.New(e.agentDir)
+	run := store.RunDir(runID)
+	must(t, store.WriteFile(filepath.Join(run, "cwd.txt"), []byte(e.repo), 0o600))
 	if state {
-		must(t, os.WriteFile(filepath.Join(run, "state.json"), []byte("{}"), 0o600))
+		must(t, store.WriteFile(filepath.Join(run, "state.json"), []byte("{}"), 0o600))
 	}
-	must(t, os.WriteFile(filepath.Join(run, "04_execute", "output", "execution.md"), []byte("Test scope: retry.go"), 0o600))
-	must(t, os.MkdirAll(filepath.Join(e.agentDir, "workflows", "mwp", "workers"), 0o700))
-	must(t, os.WriteFile(filepath.Join(e.agentDir, "workflows", "mwp", "workers", "review.md"), []byte("REVIEW CONTRACT: review only."), 0o600))
-	must(t, os.WriteFile(filepath.Join(e.agentDir, "workflows", "mwp", "workers", "discover.md"), []byte("DISCOVER CONTRACT."), 0o600))
+	must(t, store.WriteFile(filepath.Join(run, "04_execute", "output", "execution.md"), []byte("Test scope: retry.go"), 0o600))
+	must(t, store.WriteFile(filepath.Join(store.Workspace(), "workers", "review.md"), []byte("REVIEW CONTRACT: review only."), 0o600))
+	must(t, store.WriteFile(filepath.Join(store.Workspace(), "workers", "discover.md"), []byte("DISCOVER CONTRACT."), 0o600))
 	return run
 }
 
@@ -543,6 +542,15 @@ func write(t *testing.T, path, content string) {
 	t.Helper()
 	must(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	must(t, os.WriteFile(path, []byte(content), 0o600))
+}
+
+func writeRun(t *testing.T, store workflow.Store, path, content string) {
+	t.Helper()
+	if store.FS != nil && store.FS.Contains(path) {
+		must(t, store.WriteFile(path, []byte(content), 0o600))
+		return
+	}
+	write(t, path, content)
 }
 
 func commitAll(t *testing.T, repo string) {

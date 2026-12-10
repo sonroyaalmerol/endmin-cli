@@ -3,7 +3,6 @@ package engine_test
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -52,9 +51,8 @@ func TestEngineWiresTheRouterIntoTheWorkers(t *testing.T) {
 	routed := engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: e.withLLM(cfg)})
 	e.set(func() { e.geminiRemaining = 0.8 })
 	run := e.store.RunDir("run-escal")
-	must(t, os.MkdirAll(filepath.Join(run, "04_execute", "output"), 0o700))
-	must(t, os.WriteFile(filepath.Join(run, "cwd.txt"), []byte(e.project+"\n"), 0o600))
-	must(t, os.WriteFile(filepath.Join(run, "task.md"), []byte("Fix retry\n"), 0o600))
+	must(t, e.store.WriteFile(filepath.Join(run, "cwd.txt"), []byte(e.project+"\n"), 0o600))
+	must(t, e.store.WriteFile(filepath.Join(run, "task.md"), []byte("Fix retry\n"), 0o600))
 	params := json.RawMessage(`{"prompt":"Only step 1","runId":"run-escal"}`)
 
 	first, err := routed.Execute(e.ctx, worker.ToolImplementWorkerName, "call-1", params, nil)

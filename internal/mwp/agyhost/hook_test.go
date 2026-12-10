@@ -326,8 +326,8 @@ func TestHookPreToolUseFailures(t *testing.T) {
 	}
 
 	statePath := filepath.Join(f.store.RunDir(id), "state.json")
-	must(t, os.Remove(statePath))
-	reason := fmt.Sprintf(agyhost.HookStoreDenyFmt, id, "open "+statePath+": no such file or directory", path)
+	must(t, f.store.Remove(statePath))
+	reason := fmt.Sprintf(agyhost.HookStoreDenyFmt, id, "read "+statePath+": file does not exist", path)
 	store := hookResult{Stdout: denyJSON(reason), Stderr: "snry-mwp: hook: denied: " + reason + "\n"}
 	if got := f.hook("pre-tool-use", write); got != store {
 		t.Fatalf("store error = %+v, want %+v", got, store)
@@ -339,7 +339,7 @@ func TestHookPreToolUseFailures(t *testing.T) {
 		t.Fatalf("stop with a store error = %+v", got)
 	}
 
-	must(t, os.WriteFile(statePath, []byte(`{"sessionId":"other","stage":1}`), 0o600))
+	must(t, f.store.WriteFile(statePath, []byte(`{"sessionId":"other","stage":1}`), 0o600))
 	if got := f.hook("pre-tool-use", write); got != (hookResult{}) {
 		t.Fatalf("a stage bound to another session is closed, so allow: %+v", got)
 	}

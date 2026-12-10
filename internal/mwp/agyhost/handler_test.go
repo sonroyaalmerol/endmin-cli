@@ -28,7 +28,7 @@ func TestStartOpensResearchStage(t *testing.T) {
 	root := f.store.RunDir(id)
 	f.expectFile(filepath.Join(root, "task.md"), startPrompt+"\n")
 	f.expectFile(filepath.Join(root, "cwd.txt"), f.repo)
-	if _, err := os.Stat(filepath.Join(root, "prior.md")); !os.IsNotExist(err) {
+	if _, err := f.store.Stat(filepath.Join(root, "prior.md")); !os.IsNotExist(err) {
 		t.Fatalf("no prior.md expected for a first run: %v", err)
 	}
 	st := f.state(id)
@@ -78,7 +78,7 @@ func TestStartOpensResearchStage(t *testing.T) {
 
 func (f *fixture) runIDs() []string {
 	f.t.Helper()
-	runs, err := os.ReadDir(f.store.RunsDir())
+	runs, err := f.store.ReadDir(f.store.RunsDir())
 	must(f.t, err)
 	out := make([]string, 0, len(runs))
 	for _, run := range runs {
@@ -129,7 +129,7 @@ func TestHandoffAdvanceStartsDesign(t *testing.T) {
 	if st.Stage != workflow.StageDesign || st.SessionID != host.SessionID() || st.SessionID == researchSession || st.Outcome != "" || st.Jump != nil || st.Recoveries != 0 {
 		t.Fatalf("state after advance = %+v", st)
 	}
-	if _, err := os.Stat(filepath.Join(f.store.RunDir(id), "advance.lock")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(f.stateDir, "mwp-locks", id+".advance.lock")); !os.IsNotExist(err) {
 		t.Fatalf("advance.lock must be released: %v", err)
 	}
 	saved := f.saved(host)

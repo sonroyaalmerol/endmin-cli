@@ -28,6 +28,13 @@ var (
 	ErrCorrupt  = errors.New("vfs: corrupt file value")
 )
 
+type Entry struct {
+	Path  string
+	Data  []byte
+	Mode  fs.FileMode
+	MTime time.Time
+}
+
 type FS struct {
 	db      *mwpdb.DB
 	roots   []string
@@ -60,6 +67,39 @@ func New(db *mwpdb.DB, prefix string, assets fs.FS, synth Synth) (*FS, error) {
 
 func (f *FS) WriteFile(name string, data []byte, perm fs.FileMode) error {
 	return f.put(name, data, perm, "write")
+}
+
+func (f *FS) WriteTree(entries []Entry) error {
+	type prepared struct {
+		key   string
+		value []byte
+	}
+	batch := make([]prepared, 0, len(entries))
+	for _, entry := range entries {
+		key, err := f.key(entry.Path)
+		if err != nil {
+			return &fs.PathError{Op: "write", Path: entry.Path, Err: err}
+		}
+		if err := f.writable(key); err != nil {
+			return &fs.PathError{Op: "write", Path: entry.Path, Err: err}
+		}
+		mtime := entry.MTime
+		if mtime.IsZero() {
+			mtime = time.Now()
+		}
+		batch = append(batch, prepared{key: key, value: encodeValue(entry.Data, entry.Mode, mtime)})
+	}
+	if len(batch) == 0 {
+		return nil
+	}
+	return f.db.Update(func(tx *mwpdb.Tx) error {
+		for _, item := range batch {
+			if err := tx.Put(Bucket, item.key, item.value); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (f *FS) AppendFile(name string, data []byte, perm fs.FileMode) error {

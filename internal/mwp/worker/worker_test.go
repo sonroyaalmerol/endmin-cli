@@ -227,7 +227,7 @@ func TestReadChangeNote(t *testing.T) {
 	}
 	for _, tc := range cases {
 		must(t, os.WriteFile(path, []byte(strings.Repeat("x", tc.size)), 0o600))
-		note, err := worker.ReadChangeNote(path)
+		note, err := worker.ReadChangeNote(workflow.New(t.TempDir()), path)
 		if tc.wantErr {
 			expectError(t, err, "The implementation handoff must contain 1–4096 bytes.")
 			continue
@@ -237,7 +237,7 @@ func TestReadChangeNote(t *testing.T) {
 			t.Fatalf("note length = %d, want %d", len(note), tc.size)
 		}
 	}
-	if _, err := worker.ReadChangeNote(filepath.Join(dir, "missing.md")); err == nil {
+	if _, err := worker.ReadChangeNote(workflow.New(t.TempDir()), filepath.Join(dir, "missing.md")); err == nil {
 		t.Fatalf("missing note must fail")
 	}
 }
@@ -394,9 +394,9 @@ func TestImplementWorker(t *testing.T) {
 	store := workflow.New(e.agentDir)
 	ctx := context.Background()
 	run := store.RunDir("run-impl1")
-	write(t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
-	write(t, filepath.Join(run, "task.md"), "Fix retry\n")
-	write(t, filepath.Join(run, "03_plan", "output", "plan.md"), "1. edit retry.go\n")
+	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+	writeRun(t, store, filepath.Join(run, "task.md"), "Fix retry\n")
+	writeRun(t, store, filepath.Join(run, "03_plan", "output", "plan.md"), "1. edit retry.go\n")
 
 	_, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "do it"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "implement_worker runs only inside the Execute stage of a workflow.")
@@ -444,7 +444,7 @@ func TestImplementWorker(t *testing.T) {
 	if !strings.Contains(done.Text, "## Changes\nDone.\n\n## Checks\nnone") || !strings.HasSuffix(done.Text, "\n\nWorking tree:\nM retry.go\n\nVerify before finishing: inspect the diff and run the plan's checks.") {
 		t.Fatalf("done text = %q", done.Text)
 	}
-	content, err := os.ReadFile(artifact)
+	content, err := store.ReadFile(artifact)
 	must(t, err)
 	if !strings.Contains(string(content), "## Changes\nDone.\n\n## Checks\nnone") {
 		t.Fatalf("artifact = %q", content)
@@ -467,9 +467,10 @@ func TestImplementWorker(t *testing.T) {
 
 func prepareImplementRun(e *env, id string) string {
 	e.t.Helper()
-	run := workflow.New(e.agentDir).RunDir(id)
-	write(e.t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
-	write(e.t, filepath.Join(run, "task.md"), "Fix retry\n")
+	store := workflow.New(e.agentDir)
+	run := store.RunDir(id)
+	writeRun(e.t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+	writeRun(e.t, store, filepath.Join(run, "task.md"), "Fix retry\n")
 	return run
 }
 
@@ -545,10 +546,11 @@ func TestImplementWorkerMissingFiles(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	_, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "x", RunID: "run-none1"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, "no such file or directory")
-	write(t, filepath.Join(e.agentDir, "workflows", "mwp", "runs", "run-none1", "cwd.txt"), e.repo)
+	expectResultError(t, worker.ToolResult{}, err, "file does not exist")
+	store := workflow.New(e.agentDir)
+	writeRun(t, store, filepath.Join(store.RunDir("run-none1"), "cwd.txt"), e.repo)
 	_, err = e.impl.Execute(ctx, worker.ImplementParams{Prompt: "x", RunID: "run-none1"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, "no such file or directory")
+	expectResultError(t, worker.ToolResult{}, err, "file does not exist")
 }
 
 func TestBrowseLogsEmpty(t *testing.T) {

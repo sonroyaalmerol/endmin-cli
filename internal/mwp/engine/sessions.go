@@ -7,11 +7,9 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/atomicfile"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
@@ -409,7 +407,7 @@ func (e *Engine) priorContext() *workflow.PriorRef {
 	}
 	for stage := saved.Stage; stage >= 0; stage-- {
 		path := e.store.ArtifactPath(marker.ID, stage)
-		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+		if info, err := e.store.Stat(path); err == nil && info.Mode().IsRegular() {
 			return &workflow.PriorRef{ID: marker.ID, Path: path}
 		}
 	}
@@ -858,7 +856,7 @@ func (e *Engine) jumpLocked(marker ports.Marker, target int, brief *string) erro
 		if err := e.jumpBrief(e.store.RunDir(marker.ID), target, brief); err != nil {
 			return err
 		}
-		if err := writeSeed(e.store.ArtifactPath(marker.ID, target-1), text); err != nil {
+		if err := e.store.WriteFile(e.store.ArtifactPath(marker.ID, target-1), []byte(text+"\n"), 0o600); err != nil {
 			return err
 		}
 	} else if text != "" {
@@ -868,13 +866,6 @@ func (e *Engine) jumpLocked(marker ports.Marker, target int, brief *string) erro
 	}
 	_, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Jump = &target })
 	return err
-}
-
-func writeSeed(path, brief string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	return atomicfile.Write(path, []byte(brief+"\n"), 0o600)
 }
 
 type handoffParams struct {

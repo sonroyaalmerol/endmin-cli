@@ -31,7 +31,7 @@ func TestHandoffRejectsInvalidOutput(t *testing.T) {
 			t.Fatalf("rejection text = %q, want %q", res.Text, want)
 		}
 	}
-	if _, err := os.Stat(e.store.ArtifactPath(id, 0)); !os.IsNotExist(err) {
+	if _, err := e.store.Stat(e.store.ArtifactPath(id, 0)); !os.IsNotExist(err) {
 		t.Fatalf("a rejected handoff must not write the output: %v", err)
 	}
 	if st := e.readState(id); st.Outcome != "" {
@@ -50,10 +50,10 @@ func TestHandoffAcceptsValidOutput(t *testing.T) {
 		t.Fatalf("valid handoff = %+v, want a terminating success", res)
 	}
 	path := e.store.ArtifactPath(id, 0)
-	if got := readFile(t, path); got != doc+"\n" {
+	if got := e.readFile(path); got != doc+"\n" {
 		t.Fatalf("research.md = %q", got)
 	}
-	if got := readFile(t, path+".outcome"); got != "advance\n" {
+	if got := e.readFile(path + ".outcome"); got != "advance\n" {
 		t.Fatalf("research.md.outcome = %q", got)
 	}
 	if st := e.readState(id); st.Outcome != workflow.OutcomeAdvance {
@@ -97,7 +97,7 @@ func TestHandoffRepairThenRecovery(t *testing.T) {
 	if st.Outcome != workflow.OutcomeBlocked {
 		t.Fatalf("state = %+v, want a synthetic blocked handoff", st)
 	}
-	body := readFile(t, e.store.ArtifactPath(id, 0))
+	body := e.readFile(e.store.ArtifactPath(id, 0))
 	if !strings.Contains(body, engine.SyntheticBlockedBody) {
 		t.Fatalf("research.md = %q", body)
 	}
@@ -165,7 +165,7 @@ func TestAdvanceRequiresAcceptedOutput(t *testing.T) {
 		e := newEnv(t)
 		id := e.startResearch(startPrompt)
 		e.advanceWithReceipt("advance")
-		if err := os.Remove(e.store.ArtifactPath(id, 0)); err != nil {
+		if err := e.store.Remove(e.store.ArtifactPath(id, 0)); err != nil {
 			t.Fatal(err)
 		}
 		e.nextAuto()
@@ -179,7 +179,7 @@ func TestAdvanceRequiresAcceptedOutput(t *testing.T) {
 		e := newEnv(t)
 		id := e.startResearch(startPrompt)
 		e.advanceWithReceipt("advance")
-		if err := os.WriteFile(e.store.ArtifactPath(id, 0), []byte("no headings here\n"), 0o600); err != nil {
+		if err := e.store.WriteFile(e.store.ArtifactPath(id, 0), []byte("no headings here\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		e.nextAuto()
@@ -219,10 +219,10 @@ func TestJumpBrief(t *testing.T) {
 		_, err := e.execute("mwp_control", `{"action":"jump","stage":"plan","brief":"Findings: use approach B"}`)
 		must(t, err)
 		path := filepath.Join(e.store.RunDir(id), "00_brief", "output", "brief.md")
-		if got := readFile(t, path); got != "Findings: use approach B\n" {
+		if got := e.readFile(path); got != "Findings: use approach B\n" {
 			t.Fatalf("brief.md = %q", got)
 		}
-		if got := readFile(t, path+".outcome"); got != "advance\n" {
+		if got := e.readFile(path + ".outcome"); got != "advance\n" {
 			t.Fatalf("brief.md.outcome = %q", got)
 		}
 	})
@@ -241,7 +241,7 @@ func TestStartAtLaterStageStoresBrief(t *testing.T) {
 	must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
 	id := e.runID()
 	path := filepath.Join(e.store.RunDir(id), "00_brief", "output", "brief.md")
-	if got := readFile(t, path); got != "Findings from audit\n" {
+	if got := e.readFile(path); got != "Findings from audit\n" {
 		t.Fatalf("brief.md = %q", got)
 	}
 }

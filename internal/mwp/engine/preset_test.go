@@ -94,7 +94,7 @@ func TestCustomIntentAndNoNudges(t *testing.T) {
 	if st.Outcome != workflow.OutcomeBlocked {
 		t.Fatalf("state = %+v, want a synthetic blocked handoff", st)
 	}
-	if got := readFile(t, e.store.ArtifactPath(e.runID(), workflow.StageResearch)); !strings.Contains(got, engine.SyntheticBlockedBody) {
+	if got := e.readFile(e.store.ArtifactPath(e.runID(), workflow.StageResearch)); !strings.Contains(got, engine.SyntheticBlockedBody) {
 		t.Fatalf("research.md = %q", got)
 	}
 }

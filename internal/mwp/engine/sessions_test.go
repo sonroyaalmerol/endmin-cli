@@ -47,13 +47,13 @@ func TestGuardrails_MWPStart(t *testing.T) {
 	must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
 	id := e.runID()
 	root := e.store.RunDir(id)
-	if got := readFile(t, filepath.Join(root, "task.md")); got != startPrompt+"\n" {
+	if got := e.readFile(filepath.Join(root, "task.md")); got != startPrompt+"\n" {
 		t.Fatalf("task.md = %q", got)
 	}
-	if got := readFile(t, filepath.Join(root, "cwd.txt")); got != e.project {
+	if got := e.readFile(filepath.Join(root, "cwd.txt")); got != e.project {
 		t.Fatalf("cwd.txt = %q", got)
 	}
-	if _, err := os.Stat(filepath.Join(root, "prior.md")); !os.IsNotExist(err) {
+	if _, err := e.store.Stat(filepath.Join(root, "prior.md")); !os.IsNotExist(err) {
 		t.Fatalf("no prior.md expected for a first run: %v", err)
 	}
 	st := e.readState(id)
@@ -107,10 +107,10 @@ func TestGuardrails_MWPStartEntryStageAndUsage(t *testing.T) {
 	e.settle()
 	must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
 	id := e.runID()
-	if got := readFile(t, e.store.ArtifactPath(id, 0)); got != "Findings from audit\n" {
+	if got := e.readFile(e.store.ArtifactPath(id, 0)); got != "Findings from audit\n" {
 		t.Fatalf("seed artifact = %q", got)
 	}
-	if got := readFile(t, filepath.Join(e.store.RunDir(id), "task.md")); got != "Fix it\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "task.md")); got != "Fix it\n" {
 		t.Fatalf("task.md = %q", got)
 	}
 	if marker := e.marker(); marker.Stage != workflow.StageDesign {
@@ -137,10 +137,10 @@ func TestGuardrails_MWPManualCommand(t *testing.T) {
 	e.engine.OnSessionStart(e.ctx)
 	must(t, e.engine.RunCommand(e.ctx, "mwp", "  Manual task  "))
 	id := e.runID()
-	if got := readFile(t, filepath.Join(e.store.RunDir(id), "task.md")); got != "Manual task\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "task.md")); got != "Manual task\n" {
 		t.Fatalf("task.md = %q", got)
 	}
-	if _, err := os.Stat(filepath.Join(e.store.RunDir(id), workflow.Stages[0].Folder, "output", workflow.Stages[0].Artifact)); !os.IsNotExist(err) {
+	if _, err := e.store.Stat(filepath.Join(e.store.RunDir(id), workflow.Stages[0].Folder, "output", workflow.Stages[0].Artifact)); !os.IsNotExist(err) {
 		t.Fatalf("a Research entry must not seed an artifact: %v", err)
 	}
 	e.expectMessage("/mwp-begin --inherit", true)
@@ -161,7 +161,7 @@ func TestGuardrails_MWPHandoffAdvance(t *testing.T) {
 	if res.Text != want || !res.Terminate || res.IsError {
 		t.Fatalf("handoff = %+v, want %q", res, want)
 	}
-	if got := readFile(t, e.store.ArtifactPath(id, 0)); got != handoffMarkdown(t, workflow.StageResearch, "# Findings")+"\n" {
+	if got := e.readFile(e.store.ArtifactPath(id, 0)); got != handoffMarkdown(t, workflow.StageResearch, "# Findings")+"\n" {
 		t.Fatalf("research.md = %q", got)
 	}
 	if st := e.readState(id); st.Outcome != workflow.OutcomeAdvance {
@@ -173,7 +173,7 @@ func TestGuardrails_MWPHandoffAdvance(t *testing.T) {
 	if design.SessionID != e.fake.SessionID() || design.SessionID == researchSession || design.Stage != workflow.StageDesign || design.Outcome != "" || design.Recoveries != 0 {
 		t.Fatalf("state after advance = %+v", design)
 	}
-	if _, err := os.Stat(filepath.Join(e.store.RunDir(id), "advance.lock")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(e.agentDir, "mwp-locks", id+".advance.lock")); !os.IsNotExist(err) {
 		t.Fatalf("advance.lock must be released: %v", err)
 	}
 	e.beginStage()
@@ -245,10 +245,10 @@ func TestGuardrails_MWPHandoffFinishAndFollowUp(t *testing.T) {
 	}
 	root := e.store.RunDir(next)
 	wantTask := "Fix the remaining flaky test\n" + fmt.Sprintf(workflow.FollowUpNoteFmt, id)
-	if got := readFile(t, filepath.Join(root, "task.md")); got != wantTask {
+	if got := e.readFile(filepath.Join(root, "task.md")); got != wantTask {
 		t.Fatalf("task.md = %q, want %q", got, wantTask)
 	}
-	if got := readFile(t, filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
+	if got := e.readFile(filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
 		t.Fatalf("prior.md = %q", got)
 	}
 	if marker := e.marker(); marker.ID != next || marker.Stage != workflow.StageResearch {
@@ -285,10 +285,10 @@ func TestGuardrails_FollowUpAfterCompletedRunStartsNewWorkflow(t *testing.T) {
 	}
 	root := e.store.RunDir(next)
 	wantTask := prompt + "\n" + fmt.Sprintf(workflow.FollowUpNoteFmt, id)
-	if got := readFile(t, filepath.Join(root, "task.md")); got != wantTask {
+	if got := e.readFile(filepath.Join(root, "task.md")); got != wantTask {
 		t.Fatalf("task.md = %q, want %q", got, wantTask)
 	}
-	if got := readFile(t, filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
+	if got := e.readFile(filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
 		t.Fatalf("prior.md = %q", got)
 	}
 
@@ -337,10 +337,10 @@ func TestGuardrails_ShortFollowUpRouting(t *testing.T) {
 			next = runs[1]
 		}
 		root := e.store.RunDir(next)
-		if got := readFile(t, filepath.Join(root, "task.md")); got != prompt+"\n"+fmt.Sprintf(workflow.FollowUpNoteFmt, id) {
+		if got := e.readFile(filepath.Join(root, "task.md")); got != prompt+"\n"+fmt.Sprintf(workflow.FollowUpNoteFmt, id) {
 			t.Fatalf("task.md = %q", got)
 		}
-		if got := readFile(t, filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
+		if got := e.readFile(filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
 			t.Fatalf("prior.md = %q", got)
 		}
 	})
@@ -491,7 +491,7 @@ func TestGuardrails_MWPHandoffRecoverAndEscalate(t *testing.T) {
 	e.handoff("# Blocked evidence", "blocked")
 	session := e.fake.SessionID()
 	e.nextAuto()
-	if got := readFile(t, filepath.Join(e.store.RunDir(id), "recovery-1.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Blocked evidence")+"\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "recovery-1.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Blocked evidence")+"\n" {
 		t.Fatalf("recovery-1.md = %q", got)
 	}
 	e.expectNotify("info", "Execute was blocked. Starting recovery pass 1 in Research.")
@@ -508,7 +508,7 @@ func TestGuardrails_MWPHandoffRecoverAndEscalate(t *testing.T) {
 	if res.Text != "Switching to Execute when this turn settles. Stop now." || !res.Terminate {
 		t.Fatalf("jump = %+v", res)
 	}
-	if got := readFile(t, e.store.ArtifactPath(id, 2)); got != "Findings: use approach B\n" {
+	if got := e.readFile(e.store.ArtifactPath(id, 2)); got != "Findings: use approach B\n" {
 		t.Fatalf("plan.md seed = %q", got)
 	}
 	if st := e.readState(id); st.Jump == nil || *st.Jump != workflow.StageExecute {
@@ -526,7 +526,7 @@ func TestGuardrails_MWPHandoffRecoverAndEscalate(t *testing.T) {
 
 	e.handoff("# Blocked again", "blocked")
 	e.nextAuto()
-	if got := readFile(t, filepath.Join(e.store.RunDir(id), "recovery-2.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Blocked again")+"\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "recovery-2.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Blocked again")+"\n" {
 		t.Fatalf("recovery-2.md = %q", got)
 	}
 	e.expectNotify("info", "Execute was blocked. Starting recovery pass 2 in Research.")
@@ -546,18 +546,18 @@ func TestGuardrails_MWPHandoffRecoverAndEscalate(t *testing.T) {
 	if !st.Escalated || st.Completed || st.Stage != workflow.StageExecute || st.Recoveries != 2 {
 		t.Fatalf("state after escalation = %+v", st)
 	}
-	if _, err := os.Stat(filepath.Join(e.store.RunDir(id), "recovery-3.md")); !os.IsNotExist(err) {
+	if _, err := e.store.Stat(filepath.Join(e.store.RunDir(id), "recovery-3.md")); !os.IsNotExist(err) {
 		t.Fatalf("escalation must not start a recovery pass: %v", err)
 	}
 	e.expectStatus("MWP " + id + ": needs operator guidance")
 	e.expectNotify("warning", fmt.Sprintf("MWP still blocked after 2 recovery passes: %s. Add guidance with /mwp-override <instruction>, then /mwp-continue.", e.store.ArtifactPath(id, 3)))
 
 	must(t, e.engine.RunCommand(e.ctx, "mwp-override", "Use approach D"))
-	if got := readFile(t, filepath.Join(e.store.RunDir(id), "overrides.md")); got != "- (Execute) Use approach D\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); got != "- (Execute) Use approach D\n" {
 		t.Fatalf("overrides.md = %q", got)
 	}
 	must(t, e.engine.RunCommand(e.ctx, "mwp-continue", ""))
-	if got := readFile(t, filepath.Join(e.store.RunDir(id), "recovery-3.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Blocked thrice")+"\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "recovery-3.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Blocked thrice")+"\n" {
 		t.Fatalf("recovery-3.md = %q", got)
 	}
 	e.expectNotify("info", "Execute was blocked. Starting recovery pass 3 in Research.")
@@ -702,7 +702,7 @@ func TestGuardrails_MWPControl(t *testing.T) {
 	if res.Text != "Switching to Research when this turn settles. Stop now." || !res.Terminate {
 		t.Fatalf("jump back = %+v", res)
 	}
-	if got := readFile(t, filepath.Join(e.store.RunDir(id), "overrides.md")); got != "- (redo Research) Redo with focus\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); got != "- (redo Research) Redo with focus\n" {
 		t.Fatalf("overrides.md = %q", got)
 	}
 	if st := e.readState(id); st.Jump == nil || *st.Jump != workflow.StageResearch {
@@ -742,8 +742,7 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	runDir := e.store.RunDir(id)
 	researchFile := e.store.ArtifactPath(id, 0)
-	must(t, os.MkdirAll(filepath.Dir(researchFile), 0o700))
-	must(t, os.WriteFile(researchFile, []byte("findings\n"), 0o600))
+	must(t, e.store.WriteFile(researchFile, []byte("findings\n"), 0o600))
 	call := func(tool string, input map[string]any) (*workflow.Block, map[string]any) {
 		t.Helper()
 		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: tool, Input: input})
@@ -917,7 +916,7 @@ func TestGuardrails_AutoStartViaInput(t *testing.T) {
 
 	must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
 	id := e.runID()
-	if got := readFile(t, filepath.Join(e.store.RunDir(id), "task.md")); got != startPrompt+"\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "task.md")); got != startPrompt+"\n" {
 		t.Fatalf("task.md = %q", got)
 	}
 	e.beginStage()
@@ -1066,7 +1065,7 @@ func TestGuardrails_MWPOverrideCommand(t *testing.T) {
 
 	must(t, e.engine.RunCommand(e.ctx, "mwp-override", "Prefer approach B"))
 	overrides := filepath.Join(e.store.RunDir(id), "overrides.md")
-	if got := readFile(t, overrides); got != "- (Research) Prefer approach B\n" {
+	if got := e.readFile(overrides); got != "- (Research) Prefer approach B\n" {
 		t.Fatalf("overrides.md = %q", got)
 	}
 	e.expectNotify("info", "Override recorded; it applies to this and every later stage.")
@@ -1075,7 +1074,7 @@ func TestGuardrails_MWPOverrideCommand(t *testing.T) {
 	}
 	e.fake.SetIdle(false)
 	must(t, e.engine.RunCommand(e.ctx, "mwp-override", "Second note"))
-	if got := readFile(t, overrides); got != "- (Research) Prefer approach B\n- (Research) Second note\n" {
+	if got := e.readFile(overrides); got != "- (Research) Prefer approach B\n- (Research) Second note\n" {
 		t.Fatalf("overrides.md = %q", got)
 	}
 	if last := e.lastMessage(); last.Text != "Operator override: Second note" || last.Opts.DeliverAs != "steer" || last.Opts.ExpandTemplates {

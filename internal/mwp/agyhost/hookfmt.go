@@ -32,6 +32,8 @@ const (
 	HookDenyLogFmt      = "denied: %s"
 	HookContextFmt      = "MWP stage %s of run %s is active; continue it (re-read its stage contract) or call mwp_control stop."
 	HookStoreDenyFmt    = "MWP run %s state could not be read: %v. Restore the run or delete %s to continue."
+	HookStoreOpenFmt    = "MWP store %s could not be opened: %v. Fix the agent directory to continue."
+	HookStoreCloseFmt   = "close the MWP store: %v"
 	HookEngineDenyFmt   = "MWP stage gating is unavailable: %v. Fix %s to continue."
 	HookNudgeSaveFmt    = "save the nudge count for session %s: %v"
 	HookEmptyPayloadErr = "the payload is empty"

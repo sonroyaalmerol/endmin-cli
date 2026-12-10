@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -71,7 +70,7 @@ func (e *Engine) emit(kind string, data any) {
 }
 
 func (e *Engine) run(id string) pipeline.Run {
-	return pipeline.Run{Dir: e.store.RunDir(id), Graph: pipeline.MainGraph()}
+	return pipeline.Run{Dir: e.store.RunDir(id), Graph: pipeline.MainGraph(), Files: e.files()}
 }
 
 func (e *Engine) acceptHandoff(marker ports.Marker, outcome workflow.Outcome, markdown string) (string, []pipeline.Violation, error) {
@@ -251,7 +250,7 @@ func (e *Engine) judge(ctx context.Context, marker ports.Marker, saved workflow.
 }
 
 func (e *Engine) taskText(id string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(e.store.RunDir(id), "task.md"))
+	data, err := e.store.ReadFile(filepath.Join(e.store.RunDir(id), "task.md"))
 	if err != nil {
 		return "", err
 	}
@@ -305,7 +304,7 @@ func (e *Engine) reopenStage(marker ports.Marker, gateErr error) error {
 }
 
 func (e *Engine) storeBrief(dir, markdown string) error {
-	run := pipeline.Run{Dir: dir, Graph: pipeline.MainGraph()}
+	run := pipeline.Run{Dir: dir, Graph: pipeline.MainGraph(), Files: e.files()}
 	violations, _, err := run.Accept(pipeline.Output{
 		Stage:    pipeline.StageBrief,
 		Outcome:  pipeline.OutcomeAdvance,

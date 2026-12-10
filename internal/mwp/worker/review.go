@@ -3,11 +3,11 @@ package worker
 import (
 	"context"
 	"errors"
-	"io"
-	"os"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
 )
 
 const (
@@ -47,23 +47,13 @@ func ReviewDiff(ctx context.Context, runner Runner, cwd string, paths []string) 
 	return diff.Stdout, nil
 }
 
-func ReadChangeNote(path string) (string, error) {
-	file, err := os.Open(path)
+func ReadChangeNote(store workflow.Store, path string) (string, error) {
+	data, err := store.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
-	defer func() {
-		if closeErr := file.Close(); closeErr != nil {
-			return
-		}
-	}()
-	buffer := make([]byte, HandoffLimit+1)
-	n, err := io.ReadFull(file, buffer)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return "", err
-	}
-	if n == 0 || n > HandoffLimit {
+	if len(data) == 0 || len(data) > HandoffLimit {
 		return "", errors.New(ErrHandoffNoteSize)
 	}
-	return string(buffer[:n]), nil
+	return string(data), nil
 }

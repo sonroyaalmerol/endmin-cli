@@ -32,7 +32,6 @@ const (
 	BridgeSubcommand = "mcp-bridge"
 
 	SystemPromptAsset = "adapters/agy/rules/mwp.md"
-	ContractsAsset    = "workflows/mwp"
 
 	ProviderName = "Antigravity"
 )
@@ -216,9 +215,6 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 			host.systemPrompt = string(data)
 		}
 	}
-	if err := installContracts(opts.AgentDir); err != nil {
-		host.log.Warn("workflow: install contracts", "error", err)
-	}
 	desc := mwp.Describe(opts.Models)
 	host.tools.known, host.tools.active = mwp.ToolSets(desc)
 	host.bridge, err = newBridge(ctx, host)
@@ -253,31 +249,6 @@ func closedChannel() chan struct{} {
 	ch := make(chan struct{})
 	close(ch)
 	return ch
-}
-
-func installContracts(agentDir string) error {
-	files := assets.Files()
-	return fs.WalkDir(files, ContractsAsset, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel := strings.TrimPrefix(path, ContractsAsset)
-		target := filepath.Join(agentDir, filepath.FromSlash(ContractsAsset+rel))
-		if entry.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		if _, err := os.Stat(target); err == nil {
-			return nil
-		}
-		data, err := fs.ReadFile(files, path)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, 0o644)
-	})
 }
 
 func (h *Host) emit(kind EventType, sessionID string, data any) {
@@ -397,6 +368,9 @@ func (h *Host) Close(ctx context.Context) error {
 	}
 	if h.bridge != nil {
 		err = errors.Join(err, h.bridge.close(ctx))
+	}
+	if h.engine != nil {
+		err = errors.Join(err, h.engine.Close())
 	}
 	done := make(chan struct{})
 	go func() {

@@ -54,6 +54,8 @@ type hookRun struct {
 	deps     HookDeps
 	stateDir string
 	stderr   io.Writer
+	store    workflow.Store
+	storeErr error
 }
 
 func RunHook(ctx context.Context, event string, stdin io.Reader, stdout, stderr io.Writer, deps HookDeps) int {
@@ -63,6 +65,15 @@ func RunHook(ctx context.Context, event string, stdin io.Reader, stdout, stderr 
 	name, known := hookEvent(event)
 	run := hookRun{deps: deps.withDefaults(), stderr: stderr}
 	run.stateDir = StateDir(run.deps.Getenv, run.deps.Home)
+	if run.stateDir != "" {
+		store, err := workflow.Open(run.stateDir)
+		if err != nil {
+			run.storeErr = err
+		} else {
+			run.store = store
+			defer run.closeStore()
+		}
+	}
 	if !known {
 		run.log(fmt.Sprintf(HookUnknownEventFmt, event, EventPreToolUse, EventSessionStart, EventStop))
 		return 0
@@ -102,6 +113,12 @@ func (d HookDeps) withDefaults() HookDeps {
 	return d
 }
 
+func (r hookRun) closeStore() {
+	if err := r.store.Close(); err != nil {
+		r.log(fmt.Sprintf(HookStoreCloseFmt, err))
+	}
+}
+
 func (r hookRun) log(msg string) {
 	if r.stderr != nil {
 		if _, err := fmt.Fprintf(r.stderr, HookLogFmt, msg); err != nil {
@@ -114,6 +131,11 @@ func (r hookRun) loadStage(ctx context.Context, payload hookPayload) hookStage {
 	if r.stateDir == "" {
 		r.log(fmt.Sprintf(HookNoStateDirFmt, ErrNoStateDir))
 		return hookStage{}
+	}
+	if r.storeErr != nil {
+		reason := fmt.Sprintf(HookStoreOpenFmt, r.stateDir, r.storeErr)
+		r.log(reason)
+		return hookStage{status: stageStoreError, reason: reason}
 	}
 	root, err := RepoRoot(ctx, payload.Workspace, r.deps.Runner)
 	if err != nil {
@@ -135,7 +157,7 @@ func (r hookRun) loadStage(ctx context.Context, payload hookPayload) hookStage {
 	if !ok {
 		return hookStage{}
 	}
-	saved, err := workflow.New(r.stateDir).AssertActive(marker, st.SessionID)
+	saved, err := r.store.AssertActive(marker, st.SessionID)
 	if err != nil {
 		if errors.Is(err, workflow.ErrStageClosed) {
 			return hookStage{}
@@ -169,6 +191,11 @@ func (r hookRun) preToolUse(ctx context.Context, payload hookPayload, stdout io.
 	if err != nil {
 		return r.deny(stdout, fmt.Sprintf(HookEngineDenyFmt, err, r.stateDir))
 	}
+	defer func() {
+		if closeErr := host.Engine.Close(); closeErr != nil {
+			r.log(fmt.Sprintf(HookStoreCloseFmt, closeErr))
+		}
+	}()
 	block, _ := host.Engine.OnToolCall(ctx, engine.ToolCallEvent{ToolName: canonicalToolName(tool), Input: withToolPath(input)})
 	if block != nil && block.Block {
 		return r.deny(stdout, block.Reason)
@@ -207,7 +234,7 @@ func (r hookRun) stop(ctx context.Context, payload hookPayload, stdout io.Writer
 	if _, err := sess.BumpNudge(stage.file.SessionID); err != nil {
 		r.log(fmt.Sprintf(HookNudgeSaveFmt, stage.file.SessionID, err))
 	}
-	text := workflow.RepairText(stage.marker.Stage, workflow.New(r.stateDir).ArtifactPath(stage.marker.ID, stage.marker.Stage))
+	text := workflow.RepairText(stage.marker.Stage, r.store.ArtifactPath(stage.marker.ID, stage.marker.Stage))
 	if err := writeHookDecision(stdout, DecisionContinue, text); err != nil {
 		r.log(fmt.Sprintf(HookWriteFmt, DecisionContinue, err))
 	}

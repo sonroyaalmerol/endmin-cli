@@ -72,11 +72,23 @@ type env struct {
 
 func newEnv(t *testing.T) *env { t.Helper(); return newEnvWithModels(t, testPrefs()) }
 
+func newBareEnv(t *testing.T) *env {
+	t.Helper()
+	return newEnvWith(t, testPrefs(), false)
+}
+
 func newEnvWithModels(t *testing.T, models modelconfig.Config) *env {
+	t.Helper()
+	return newEnvWith(t, models, true)
+}
+
+func newEnvWith(t *testing.T, models modelconfig.Config, contracts bool) *env {
 	t.Helper()
 	router.DefaultClassifier().Reset()
 	agentDir := t.TempDir()
-	copyContracts(t, agentDir)
+	if contracts {
+		copyContracts(t, agentDir)
+	}
 	project := initRepo(t)
 	e := &env{
 		t:               t,
@@ -352,7 +364,7 @@ func (e *env) execute(tool, params string) (engine.ToolResult, error) {
 
 func (e *env) runID() string {
 	e.t.Helper()
-	runs, err := os.ReadDir(e.store.RunsDir())
+	runs, err := e.store.ReadDir(e.store.RunsDir())
 	must(e.t, err)
 	if len(runs) != 1 {
 		e.t.Fatalf("expected exactly one run, got %d", len(runs))
@@ -362,7 +374,7 @@ func (e *env) runID() string {
 
 func (e *env) runIDs() []string {
 	e.t.Helper()
-	runs, err := os.ReadDir(e.store.RunsDir())
+	runs, err := e.store.ReadDir(e.store.RunsDir())
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -575,10 +587,10 @@ func initRepo(t *testing.T) string {
 	return repo
 }
 
-func readFile(t *testing.T, path string) string {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	must(t, err)
+func (e *env) readFile(path string) string {
+	e.t.Helper()
+	data, err := e.store.ReadFile(path)
+	must(e.t, err)
 	return string(data)
 }
 

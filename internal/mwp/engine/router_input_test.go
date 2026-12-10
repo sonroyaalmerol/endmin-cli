@@ -134,10 +134,10 @@ func TestRouter_JumpFromInputStartsTheTargetStage(t *testing.T) {
 	if st := e.readState(id); st.Jump == nil || *st.Jump != workflow.StageExecute || st.Stage != workflow.StagePlan || st.Outcome != "" {
 		t.Fatalf("state after the routed jump = %+v, want a pending jump to Execute without a handoff", st)
 	}
-	if got := readFile(t, e.store.ArtifactPath(id, workflow.StagePlan)); got != prompt+"\n" {
+	if got := e.readFile(e.store.ArtifactPath(id, workflow.StagePlan)); got != prompt+"\n" {
 		t.Fatalf("plan.md seed = %q, want the prompt as the brief", got)
 	}
-	if _, err := os.Stat(e.store.ArtifactPath(id, workflow.StageExecute)); !os.IsNotExist(err) {
+	if _, err := e.store.Stat(e.store.ArtifactPath(id, workflow.StageExecute)); !os.IsNotExist(err) {
 		t.Fatalf("no handoff file may be needed: %v", err)
 	}
 	if d.calls != 1 {
@@ -169,7 +169,7 @@ func TestRouter_JumpFromInputStartsTheTargetStage(t *testing.T) {
 	if d.calls != 2 {
 		t.Fatalf("decider calls = %d, want 2", d.calls)
 	}
-	if got := readFile(t, filepath.Join(e.store.RunDir(id), "overrides.md")); got != "- (redo Research) Redo the research with a focus on the quota prober's retry behaviour\n" {
+	if got := e.readFile(filepath.Join(e.store.RunDir(id), "overrides.md")); got != "- (redo Research) Redo the research with a focus on the quota prober's retry behaviour\n" {
 		t.Fatalf("overrides.md = %q", got)
 	}
 	must(t, e.engine.RunCommand(e.ctx, "mwp-next", "--auto"))
@@ -197,7 +197,7 @@ func TestRouter_StartsAtTheRoutedStage(t *testing.T) {
 		}
 		must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
 		id := e.runID()
-		if got := readFile(t, filepath.Join(e.store.RunDir(id), "task.md")); got != prompt+"\n" {
+		if got := e.readFile(filepath.Join(e.store.RunDir(id), "task.md")); got != prompt+"\n" {
 			t.Fatalf("task.md = %q", got)
 		}
 		e.beginStage()
@@ -215,10 +215,10 @@ func TestRouter_StartsAtTheRoutedStage(t *testing.T) {
 		e.expectNotify("info", "router: opening a fresh Design session for this prompt.")
 		must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
 		id := e.runID()
-		if got := readFile(t, e.store.ArtifactPath(id, workflow.StageResearch)); got != engine.RoutedContext+"\n" {
+		if got := e.readFile(e.store.ArtifactPath(id, workflow.StageResearch)); got != engine.RoutedContext+"\n" {
 			t.Fatalf("research.md seed = %q, want the routed context", got)
 		}
-		if got := readFile(t, filepath.Join(e.store.RunDir(id), "task.md")); got != prompt+"\n" {
+		if got := e.readFile(filepath.Join(e.store.RunDir(id), "task.md")); got != prompt+"\n" {
 			t.Fatalf("task.md = %q", got)
 		}
 		e.beginStage()
@@ -246,7 +246,7 @@ func TestRouter_StartsAtTheRoutedStage(t *testing.T) {
 		}
 		must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
 		id := e.runID()
-		if got := readFile(t, filepath.Join(e.store.RunDir(id), "task.md")); got != prompt+"\n" {
+		if got := e.readFile(filepath.Join(e.store.RunDir(id), "task.md")); got != prompt+"\n" {
 			t.Fatalf("task.md = %q", got)
 		}
 		e.beginStage()
@@ -268,7 +268,7 @@ func TestRouter_StartsAtTheRoutedStage(t *testing.T) {
 		}
 		must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
 		id := e.runID()
-		if got := readFile(t, filepath.Join(e.store.RunDir(id), "task.md")); got != prompt+"\n" {
+		if got := e.readFile(filepath.Join(e.store.RunDir(id), "task.md")); got != prompt+"\n" {
 			t.Fatalf("task.md = %q", got)
 		}
 		e.beginStage()
@@ -303,13 +303,13 @@ func TestRouter_StartsAtTheRoutedStage(t *testing.T) {
 		if next == id {
 			next = runs[1]
 		}
-		if got := readFile(t, e.store.ArtifactPath(next, workflow.StageDesign)); got != engine.RoutedFollowupContext+"\n" {
+		if got := e.readFile(e.store.ArtifactPath(next, workflow.StageDesign)); got != engine.RoutedFollowupContext+"\n" {
 			t.Fatalf("design.md seed = %q, want the follow-up context", got)
 		}
-		if _, err := os.Stat(e.store.ArtifactPath(next, workflow.StagePlan)); !os.IsNotExist(err) {
+		if _, err := e.store.Stat(e.store.ArtifactPath(next, workflow.StagePlan)); !os.IsNotExist(err) {
 			t.Fatalf("plan.md must not exist before Plan runs: err = %v", err)
 		}
-		if got := readFile(t, filepath.Join(e.store.RunDir(next), "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
+		if got := e.readFile(filepath.Join(e.store.RunDir(next), "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
 			t.Fatalf("prior.md = %q", got)
 		}
 		e.beginStage()
@@ -344,10 +344,10 @@ func TestRouter_StartsAtTheRoutedStage(t *testing.T) {
 		if next == id {
 			next = runs[1]
 		}
-		if got := readFile(t, e.store.ArtifactPath(next, workflow.StageResearch)); got != engine.RoutedFollowupContext+"\n" {
+		if got := e.readFile(e.store.ArtifactPath(next, workflow.StageResearch)); got != engine.RoutedFollowupContext+"\n" {
 			t.Fatalf("research.md seed = %q, want the follow-up context", got)
 		}
-		if got := readFile(t, filepath.Join(e.store.RunDir(next), "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
+		if got := e.readFile(filepath.Join(e.store.RunDir(next), "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
 			t.Fatalf("prior.md = %q", got)
 		}
 		e.beginStage()
@@ -679,10 +679,10 @@ func TestRouter_RoutesAfterCompletedRun(t *testing.T) {
 		next = runs[1]
 	}
 	root := e.store.RunDir(next)
-	if got := readFile(t, filepath.Join(root, "task.md")); got != prompt+"\n"+fmt.Sprintf(workflow.FollowUpNoteFmt, id) {
+	if got := e.readFile(filepath.Join(root, "task.md")); got != prompt+"\n"+fmt.Sprintf(workflow.FollowUpNoteFmt, id) {
 		t.Fatalf("task.md = %q", got)
 	}
-	if got := readFile(t, filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
+	if got := e.readFile(filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
 		t.Fatalf("prior.md = %q", got)
 	}
 }
@@ -721,10 +721,10 @@ func TestRouter_ShortFollowUpsAfterFinishedRuns(t *testing.T) {
 			next = runs[1]
 		}
 		root := e.store.RunDir(next)
-		if got := readFile(t, filepath.Join(root, "task.md")); got != prompt+"\n"+fmt.Sprintf(workflow.FollowUpNoteFmt, id) {
+		if got := e.readFile(filepath.Join(root, "task.md")); got != prompt+"\n"+fmt.Sprintf(workflow.FollowUpNoteFmt, id) {
 			t.Fatalf("task.md = %q", got)
 		}
-		if got := readFile(t, filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
+		if got := e.readFile(filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
 			t.Fatalf("prior.md = %q", got)
 		}
 	})

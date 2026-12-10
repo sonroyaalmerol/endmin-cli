@@ -146,8 +146,8 @@ func TestSkillsReachTheImplementer(t *testing.T) {
 	dir := e.installAgentSkill(t, "golang", "Go style, modules and tests")
 	store := workflow.New(e.agentDir)
 	run := store.RunDir("run-skill1")
-	write(t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
-	write(t, filepath.Join(run, "task.md"), "Fix the golang retry\n")
+	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+	writeRun(t, store, filepath.Join(run, "task.md"), "Fix the golang retry\n")
 	e.set(func() {
 		e.geminiRemaining = 0
 		e.zaiUsed = 50
@@ -179,8 +179,8 @@ func TestSkillsReachTheAntigravityImplementer(t *testing.T) {
 	dir := e.installAgentSkill(t, "golang", "Go style, modules and tests")
 	store := workflow.New(e.agentDir)
 	run := store.RunDir("run-skill2")
-	write(t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
-	write(t, filepath.Join(run, "task.md"), "Fix the golang retry\n")
+	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+	writeRun(t, store, filepath.Join(run, "task.md"), "Fix the golang retry\n")
 	e.set(func() { e.geminiRemaining = 0.8 })
 	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
 		if len(call.Args) > 0 && call.Args[0] == "status" {
@@ -252,8 +252,8 @@ func TestSkillsKeepTheSameModel(t *testing.T) {
 		}
 		store := workflow.New(e.agentDir)
 		run := store.RunDir("run-model1")
-		write(t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
-		write(t, filepath.Join(run, "task.md"), "Fix the golang retry\n")
+		writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+		writeRun(t, store, filepath.Join(run, "task.md"), "Fix the golang retry\n")
 		e.runner.Reset()
 		done, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "Fix the retry", RunID: "run-model1"}, nil)
 		must(t, err)

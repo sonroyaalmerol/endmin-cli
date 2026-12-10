@@ -4,8 +4,12 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -74,6 +78,31 @@ func TestCommandInterception(t *testing.T) {
 	}
 	if f.errs.First() != nil {
 		t.Fatal(f.errs.First())
+	}
+}
+
+func TestHostKeepsRunFilesInStore(t *testing.T) {
+	f := newFixture(t, nil)
+	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, PromptHook: func(_ context.Context, prompt acp.PromptParams) {
+		if !strings.Contains(acptest.PromptText(prompt), "MWP Research (") {
+			return
+		}
+		f.errs.Add(appendReceipt(f.host, "discover"))
+		f.errs.Add(handoff(f.host.bridge.path, f.host.bridge.token, "advance"))
+	}})
+	if err := f.host.Start("Ship the parser rewrite"); err != nil {
+		t.Fatal(err)
+	}
+	acptest.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
+	if err := f.errs.First(); err != nil {
+		t.Fatal(err)
+	}
+	agentDir := f.host.opts.AgentDir
+	if _, err := os.Stat(filepath.Join(agentDir, "workflows", "mwp")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("workspace projected to disk: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(agentDir, "mwp-store.db")); err != nil {
+		t.Fatalf("store database: %v", err)
 	}
 }
 

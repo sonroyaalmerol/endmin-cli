@@ -5,27 +5,75 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/atomicfile"
 	"github.com/sonroyaalmerol/snry-agy/internal/filelock"
 	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/vfs"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwpdb"
 )
 
-const runIDChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+const (
+	runIDChars   = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	storeDBName  = "mwp-store.db"
+	locksDirName = "mwp-locks"
+)
 
 var recoveryNoteRe = regexp.MustCompile(`^recovery-\d+\.md$`)
 
 type Store struct {
 	AgentDir string
+	FS       *vfs.FS
+
+	db      *mwpdb.DB
+	dbPath  string
+	openErr error
 }
 
 func New(agentDir string) Store {
-	return Store{AgentDir: agentDir}
+	store, err := Open(agentDir)
+	if err != nil {
+		abs, absErr := filepath.Abs(agentDir)
+		if absErr != nil {
+			abs = agentDir
+		}
+		return Store{AgentDir: abs, openErr: err}
+	}
+	return store
+}
+
+func Open(agentDir string) (Store, error) {
+	abs, err := filepath.Abs(agentDir)
+	if err != nil {
+		return Store{}, err
+	}
+	dbPath := filepath.Join(abs, storeDBName)
+	db, err := acquireDB(dbPath)
+	if err != nil {
+		return Store{}, err
+	}
+	fsys, err := vfs.New(db, filepath.Join(abs, "workflows", "mwp"), assetFS(), nil)
+	if err != nil {
+		return Store{}, errors.Join(err, releaseDB(dbPath))
+	}
+	store := Store{AgentDir: abs, FS: fsys, db: db, dbPath: dbPath}
+	if err := store.seed(); err != nil {
+		return Store{}, errors.Join(err, store.Close())
+	}
+	return store, nil
+}
+
+func (s Store) Close() error {
+	if s.dbPath == "" {
+		return s.openErr
+	}
+	return releaseDB(s.dbPath)
 }
 
 func (s Store) Workspace() string {
@@ -52,6 +100,94 @@ func (s Store) ArtifactPath(id string, stage int) string {
 	return filepath.Join(s.StageOutput(id, stage), Stages[stage].Artifact)
 }
 
+func (s Store) ReadFile(path string) ([]byte, error) {
+	if s.FS != nil && s.FS.Contains(path) {
+		return s.FS.ReadFile(path)
+	}
+	if s.FS == nil && s.inWorkspace(path) {
+		return nil, s.ready()
+	}
+	return os.ReadFile(path)
+}
+
+func (s Store) WriteFile(path string, data []byte, perm fs.FileMode) error {
+	if err := s.ready(); err != nil {
+		return err
+	}
+	if !s.FS.Contains(path) {
+		return vfs.ErrOutside
+	}
+	return s.FS.WriteFile(path, data, perm)
+}
+
+func (s Store) AppendFile(path string, data []byte, perm fs.FileMode) error {
+	if err := s.ready(); err != nil {
+		return err
+	}
+	if !s.FS.Contains(path) {
+		return vfs.ErrOutside
+	}
+	return s.FS.AppendFile(path, data, perm)
+}
+
+func (s Store) CreateExclusive(path string, data []byte, perm fs.FileMode) error {
+	if err := s.ready(); err != nil {
+		return err
+	}
+	if !s.FS.Contains(path) {
+		return vfs.ErrOutside
+	}
+	return s.FS.CreateExclusive(path, data, perm)
+}
+
+func (s Store) Remove(path string) error {
+	if err := s.ready(); err != nil {
+		return err
+	}
+	if !s.FS.Contains(path) {
+		return vfs.ErrOutside
+	}
+	return s.FS.Remove(path)
+}
+
+func (s Store) Stat(path string) (fs.FileInfo, error) {
+	if s.FS != nil && s.FS.Contains(path) {
+		return s.FS.Stat(path)
+	}
+	if s.FS == nil && s.inWorkspace(path) {
+		return nil, s.ready()
+	}
+	return os.Stat(path)
+}
+
+func (s Store) ReadDir(path string) ([]fs.DirEntry, error) {
+	if err := s.ready(); err != nil {
+		return nil, err
+	}
+	if !s.FS.Contains(path) {
+		return nil, vfs.ErrOutside
+	}
+	return s.FS.ReadDir(path)
+}
+
+func (s Store) inWorkspace(path string) bool {
+	rel, err := filepath.Rel(s.Workspace(), path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func (s Store) ready() error {
+	if s.FS == nil {
+		if s.openErr != nil {
+			return s.openErr
+		}
+		return vfs.ErrNoStore
+	}
+	return nil
+}
+
 type PriorRef struct {
 	ID   string
 	Path string
@@ -66,15 +202,11 @@ type CreateRunOpts struct {
 }
 
 func (s Store) CreateRun(opts CreateRunOpts) (string, string, error) {
-	runs := s.RunsDir()
-	if err := os.MkdirAll(runs, 0o700); err != nil {
-		return "", "", err
-	}
-	id, root, err := createRunDir(runs)
+	id, root, err := s.createRunDir()
 	if err != nil {
 		return "", "", err
 	}
-	if err := writeFileMode(filepath.Join(root, "cwd.txt"), []byte(opts.Cwd), 0o600); err != nil {
+	if err := s.writeFileMode(filepath.Join(root, "cwd.txt"), []byte(opts.Cwd), 0o600); err != nil {
 		return "", "", err
 	}
 	if opts.Task != "" {
@@ -82,15 +214,15 @@ func (s Store) CreateRun(opts CreateRunOpts) (string, string, error) {
 		if opts.Prior != nil {
 			taskBody += fmt.Sprintf(FollowUpNoteFmt, opts.Prior.ID)
 		}
-		if err := writeFileMode(filepath.Join(root, "task.md"), []byte(taskBody), 0o600); err != nil {
+		if err := s.writeFileMode(filepath.Join(root, "task.md"), []byte(taskBody), 0o600); err != nil {
 			return "", "", err
 		}
 		if opts.Prior != nil {
-			priorBytes, err := os.ReadFile(opts.Prior.Path)
+			priorBytes, err := s.ReadFile(opts.Prior.Path)
 			if err != nil {
 				return "", "", err
 			}
-			if err := writeFileMode(filepath.Join(root, "prior.md"), priorBytes, 0o600); err != nil {
+			if err := s.writeFileMode(filepath.Join(root, "prior.md"), priorBytes, 0o600); err != nil {
 				return "", "", err
 			}
 		}
@@ -103,10 +235,7 @@ func (s Store) CreateRun(opts CreateRunOpts) (string, string, error) {
 				seed = opts.Task
 			}
 			inputPath := s.ArtifactPath(id, opts.Stage-1)
-			if err := os.MkdirAll(filepath.Dir(inputPath), 0o700); err != nil {
-				return "", "", err
-			}
-			if err := writeFileMode(inputPath, []byte(strings.TrimSpace(seed)+"\n"), 0o600); err != nil {
+			if err := s.writeFileMode(inputPath, []byte(strings.TrimSpace(seed)+"\n"), 0o600); err != nil {
 				return "", "", err
 			}
 		}
@@ -114,7 +243,7 @@ func (s Store) CreateRun(opts CreateRunOpts) (string, string, error) {
 	return id, root, nil
 }
 
-func createRunDir(runs string) (string, string, error) {
+func (s Store) createRunDir() (string, string, error) {
 	var raw [6]byte
 	for range 256 {
 		if _, err := rand.Read(raw[:]); err != nil {
@@ -125,15 +254,12 @@ func createRunDir(runs string) (string, string, error) {
 			b[i] = runIDChars[int(v)%len(runIDChars)]
 		}
 		id := "run-" + string(b[:])
-		dir := filepath.Join(runs, id)
-		err := os.Mkdir(dir, 0o700)
+		root := s.RunDir(id)
+		err := s.CreateExclusive(filepath.Join(root, ".run"), nil, 0o600)
 		if err == nil {
-			if chmodErr := os.Chmod(dir, 0o700); chmodErr != nil {
-				return "", "", chmodErr
-			}
-			return id, dir, nil
+			return id, root, nil
 		}
-		if !errors.Is(err, os.ErrExist) {
+		if !errors.Is(err, fs.ErrExist) {
 			return "", "", err
 		}
 	}
@@ -155,7 +281,7 @@ type State struct {
 }
 
 func (s Store) ReadState(id string) (State, error) {
-	data, err := os.ReadFile(filepath.Join(s.RunDir(id), "state.json"))
+	data, err := s.ReadFile(filepath.Join(s.RunDir(id), "state.json"))
 	if err != nil {
 		return State{}, err
 	}
@@ -171,14 +297,14 @@ func (s Store) SaveState(id string, next State) error {
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(filepath.Join(s.RunDir(id), "state.json"), data, 0o600)
+	return s.WriteFile(filepath.Join(s.RunDir(id), "state.json"), data, 0o600)
 }
 
 func (s Store) UpdateState(id string, patch func(*State)) (_ State, err error) {
 	if _, err := s.ReadState(id); err != nil {
 		return State{}, err
 	}
-	unlock, err := filelock.Lock(filepath.Join(s.RunDir(id), "state.lock"))
+	unlock, err := s.lock(id, "state")
 	if err != nil {
 		return State{}, err
 	}
@@ -207,8 +333,20 @@ func (s Store) AssertActive(marker ports.Marker, sessionID string) (State, error
 	return saved, nil
 }
 
+func (s Store) lock(id, kind string) (func() error, error) {
+	dir := filepath.Join(s.AgentDir, locksDirName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	return filelock.Lock(filepath.Join(dir, id+"."+kind+".lock"))
+}
+
 func (s Store) AcquireAdvanceLock(id string) (func() error, error) {
-	lock := filepath.Join(s.RunDir(id), "advance.lock")
+	dir := filepath.Join(s.AgentDir, locksDirName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	lock := filepath.Join(dir, id+".advance.lock")
 	f, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, err
@@ -229,44 +367,23 @@ func (s Store) AcquireAdvanceLock(id string) (func() error, error) {
 }
 
 func (s Store) WriteNote(id, name, content string) (string, error) {
-	root := s.RunDir(id)
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		return "", err
-	}
-	target := filepath.Join(root, name)
-	if err := atomicfile.Write(target, []byte(content), 0o600); err != nil {
+	target := filepath.Join(s.RunDir(id), name)
+	if err := s.WriteFile(target, []byte(content), 0o600); err != nil {
 		return "", err
 	}
 	return target, nil
 }
 
 func (s Store) AppendNote(id, name, content string) (string, error) {
-	root := s.RunDir(id)
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	target := filepath.Join(s.RunDir(id), name)
+	if err := s.AppendFile(target, []byte(content), 0o600); err != nil {
 		return "", err
-	}
-	target := filepath.Join(root, name)
-	f, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
-	if err != nil {
-		return "", err
-	}
-	chmodErr := f.Chmod(0o600)
-	_, writeErr := f.WriteString(content)
-	closeErr := f.Close()
-	if writeErr != nil {
-		return "", writeErr
-	}
-	if chmodErr != nil {
-		return "", chmodErr
-	}
-	if closeErr != nil {
-		return "", closeErr
 	}
 	return target, nil
 }
 
 func (s Store) CopyRecovery(id string, num int, srcPath string) (string, error) {
-	data, err := os.ReadFile(srcPath)
+	data, err := s.ReadFile(srcPath)
 	if err != nil {
 		return "", err
 	}
@@ -289,7 +406,7 @@ func (s Store) RecoveryPaths(id string) ([]string, error) {
 
 func (s Store) stageNotes(id string) ([]string, error) {
 	root := s.RunDir(id)
-	entries, err := os.ReadDir(root)
+	entries, err := s.ReadDir(root)
 	if err != nil {
 		return nil, err
 	}
@@ -310,14 +427,14 @@ func (s Store) stageNotes(id string) ([]string, error) {
 
 func (s Store) ReadHandoff(id string, stage int) (string, string, error) {
 	target := s.ArtifactPath(id, stage)
-	info, err := os.Lstat(target)
+	info, err := s.Stat(target)
 	if err != nil {
 		return "", "", err
 	}
 	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return "", "", errors.New(ErrReadHandoffInvalid)
 	}
-	data, err := os.ReadFile(target)
+	data, err := s.ReadFile(target)
 	if err != nil {
 		return "", "", err
 	}
@@ -328,6 +445,46 @@ func (s Store) ReadHandoff(id string, stage int) (string, string, error) {
 	return target, text, nil
 }
 
-func writeFileMode(path string, data []byte, perm os.FileMode) error {
-	return atomicfile.Write(path, data, perm)
+func (s Store) writeFileMode(path string, data []byte, perm fs.FileMode) error {
+	return s.WriteFile(path, data, perm)
+}
+
+type dbHandle struct {
+	db   *mwpdb.DB
+	refs int
+}
+
+var dbHandles = struct {
+	sync.Mutex
+	entries map[string]*dbHandle
+}{entries: make(map[string]*dbHandle)}
+
+func acquireDB(path string) (*mwpdb.DB, error) {
+	dbHandles.Lock()
+	defer dbHandles.Unlock()
+	if handle, ok := dbHandles.entries[path]; ok {
+		handle.refs++
+		return handle.db, nil
+	}
+	db, err := mwpdb.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	dbHandles.entries[path] = &dbHandle{db: db, refs: 1}
+	return db, nil
+}
+
+func releaseDB(path string) error {
+	dbHandles.Lock()
+	defer dbHandles.Unlock()
+	handle, ok := dbHandles.entries[path]
+	if !ok {
+		return nil
+	}
+	handle.refs--
+	if handle.refs > 0 {
+		return nil
+	}
+	delete(dbHandles.entries, path)
+	return handle.db.Close()
 }

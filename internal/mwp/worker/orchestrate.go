@@ -380,7 +380,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	}
 	managed := false
 	if run != "" {
-		_, err := os.ReadFile(filepath.Join(run, "state.json"))
+		_, err := store.ReadFile(filepath.Join(run, "state.json"))
 		switch {
 		case err == nil:
 			managed = true
@@ -392,13 +392,13 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 
 	task := fmt.Sprintf(BaseTaskFmt, params.Prompt)
 	if stage != "" {
-		contract, err := os.ReadFile(filepath.Join(workspace, "workers", stage+".md"))
+		contract, err := store.ReadFile(filepath.Join(workspace, "workers", stage+".md"))
 		if err != nil {
 			return ToolResult{}, err
 		}
 		task += fmt.Sprintf(StageContractFmt, string(contract))
 		if run != "" {
-			cwdNote, err := os.ReadFile(filepath.Join(run, "cwd.txt"))
+			cwdNote, err := store.ReadFile(filepath.Join(run, "cwd.txt"))
 			if err != nil {
 				return ToolResult{}, err
 			}
@@ -410,7 +410,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 				if managed {
 					note = store.ArtifactPath(runID, workflow.StageExecute)
 				}
-				changeNote, err := ReadChangeNote(note)
+				changeNote, err := ReadChangeNote(store, note)
 				if err != nil {
 					return ToolResult{}, err
 				}
@@ -436,15 +436,6 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		workerLabel = LabelScout
 	}
 	logPath := StandaloneLogPath(store.AgentDir, time.Now(), discovery)
-	if run != "" && managed && stage != "" {
-		folder := workflow.Stages[workflow.StageExecute].Folder
-		kind := StageReview
-		if discovery {
-			folder = workflow.Stages[workflow.StageResearch].Folder
-			kind = scoutName
-		}
-		logPath = filepath.Join(run, folder, "output", fmt.Sprintf("%s-%d.log", kind, time.Now().UnixMilli()))
-	}
 	feed := CreateFeed(host, w.deps.Widgets, workerLabel+" "+modelID, logPath, onUpdate)
 	if note := skillNote(skillSel); note != "" {
 		feed.Add(note)
@@ -659,9 +650,6 @@ func (w *AgyWorker) saveStagedResult(host ports.Host, store workflow.Store, opts
 			return ToolResult{}, err
 		}
 		run = root
-		if err := os.MkdirAll(filepath.Join(run, unmanagedNote, "output"), 0o700); err != nil {
-			return ToolResult{}, err
-		}
 	}
 	folder := StageFolderReview
 	name := StageReview
@@ -682,7 +670,7 @@ func (w *AgyWorker) saveStagedResult(host ports.Host, store workflow.Store, opts
 	if bounded.Truncated {
 		content += HandoffTruncNote
 	}
-	artifact, err := WriteWorkerArtifact(filepath.Join(run, folder, "output"), name, content+"\n")
+	artifact, err := WriteWorkerArtifact(store, filepath.Join(run, folder, "output"), name, content+"\n")
 	if err != nil {
 		return ToolResult{}, err
 	}

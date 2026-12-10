@@ -251,9 +251,10 @@ func TestImplementWorkerCustomChain(t *testing.T) {
 	})
 	cfg := modelconfig.Config{Implementers: []string{"zai/glm-5.4", "antigravity/gemini-4-carbon-medium"}}
 	e.useModels(cfg)
-	run := workflow.New(e.agentDir).RunDir("run-cstm1")
-	write(t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
-	write(t, filepath.Join(run, "task.md"), "Fix retry\n")
+	store := workflow.New(e.agentDir)
+	run := store.RunDir("run-cstm1")
+	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+	writeRun(t, store, filepath.Join(run, "task.md"), "Fix retry\n")
 	ctx := context.Background()
 
 	e.runner.Reset()

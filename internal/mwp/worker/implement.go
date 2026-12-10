@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -308,7 +307,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 		return ToolResult{Text: ReviewLoopStopText, IsError: true}, nil
 	}
 	run := store.RunDir(params.RunID)
-	cwdNote, err := os.ReadFile(filepath.Join(run, "cwd.txt"))
+	cwdNote, err := store.ReadFile(filepath.Join(run, "cwd.txt"))
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -316,12 +315,12 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	if strings.TrimSpace(string(cwdNote)) != cwd {
 		return ToolResult{}, errText(ErrRunDifferentDir2)
 	}
-	taskBytes, err := os.ReadFile(filepath.Join(run, "task.md"))
+	taskBytes, err := store.ReadFile(filepath.Join(run, "task.md"))
 	if err != nil {
 		return ToolResult{}, err
 	}
 	plan := NoPlanFile
-	if planBytes, err := os.ReadFile(filepath.Join(run, "03_plan", "output", "plan.md")); err == nil {
+	if planBytes, err := store.ReadFile(filepath.Join(run, "03_plan", "output", "plan.md")); err == nil {
 		plan = string(planBytes)
 	}
 	skipped := w.skipSet()
@@ -409,7 +408,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			stamp = lastLog + 1
 		}
 		lastLog = stamp
-		logPath := filepath.Join(run, "04_execute", "output", fmt.Sprintf(ImplementLogFmt, stamp))
+		logPath := filepath.Join(LogDirectory(w.deps.Store.AgentDir), fmt.Sprintf(ImplementLogFmt, stamp))
 		feed = CreateFeed(host, w.deps.Widgets, fmt.Sprintf(ImplementerFeedLabelFmt, model), logPath, onUpdate)
 		if note := skillNote(skillSel); note != "" {
 			feed.Add(note)
@@ -480,7 +479,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 		}, nil
 	}
 	report := TruncateHead(result.Text, SummaryLimit).Content
-	artifact, err := WriteWorkerArtifact(filepath.Join(run, "04_execute", "output"), ImplementStage, fmt.Sprintf(ImplementArtifactFmt, model, report, changed))
+	artifact, err := WriteWorkerArtifact(store, filepath.Join(run, "04_execute", "output"), ImplementStage, fmt.Sprintf(ImplementArtifactFmt, model, report, changed))
 	if err != nil {
 		return ToolResult{}, err
 	}

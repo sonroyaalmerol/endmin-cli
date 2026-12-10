@@ -106,7 +106,7 @@ type Feed struct {
 }
 
 func LogDirectory(agentDir string) string {
-	return filepath.Join(agentDir, "workflows", "mwp", "logs")
+	return filepath.Join(agentDir, "mwp-logs")
 }
 
 func StandaloneLogPath(agentDir string, now time.Time, discovery bool) string {
@@ -429,7 +429,6 @@ func RecentLogs(agentDir string, limit int) ([]LogFile, error) {
 	if limit <= 0 {
 		limit = defaultLogLimit
 	}
-	root := filepath.Join(agentDir, "workflows", "mwp")
 	var found []LogFile
 	collect := func(dir string) error {
 		entries, err := os.ReadDir(dir)
@@ -451,16 +450,6 @@ func RecentLogs(agentDir string, limit int) ([]LogFile, error) {
 	}
 	if err := collect(LogDirectory(agentDir)); err != nil {
 		return nil, err
-	}
-	runs, readErr := os.ReadDir(filepath.Join(root, "runs"))
-	if readErr == nil {
-		for _, run := range runs {
-			for _, folder := range []string{"01_research", "04_execute"} {
-				if err := collect(filepath.Join(root, "runs", run.Name(), folder, "output")); err != nil {
-					return nil, err
-				}
-			}
-		}
 	}
 	slices.SortStableFunc(found, func(a, b LogFile) int {
 		return b.ModTime.Compare(a.ModTime)

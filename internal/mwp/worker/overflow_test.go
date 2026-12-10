@@ -3,7 +3,6 @@ package worker_test
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -69,7 +68,7 @@ func TestAgyReviewOutputOverflowKeepsFinalAnswer(t *testing.T) {
 	review, err := agy.Execute(ctx, reviewParams("retry.go"), nil)
 	must(t, err)
 	reviewPath := filepath.Join(run, "04_execute", "output", "review.md")
-	content, err := os.ReadFile(reviewPath)
+	content, err := store.ReadFile(reviewPath)
 	must(t, err)
 	if review.IsError || review.Details["truncated"] != true || review.Text != fmt.Sprintf("MWP review complete. Run ID: %s\nHandoff: %s", runID, reviewPath) || string(content) != agyReview {
 		t.Fatalf("staged review = %+v, artifact = %q", review, content)

@@ -180,7 +180,7 @@ func replyPausing(stage string) string {
 
 func (f *fixture) runID() string {
 	f.t.Helper()
-	runs, err := os.ReadDir(f.store.RunsDir())
+	runs, err := f.store.ReadDir(f.store.RunsDir())
 	must(f.t, err)
 	if len(runs) != 1 {
 		f.t.Fatalf("runs = %v, want exactly one", runs)
@@ -196,9 +196,8 @@ func (f *fixture) receipt(host *agyhost.Host, id, stage, artifact string) {
 func (f *fixture) discover(host *agyhost.Host, id string) {
 	f.t.Helper()
 	dir := f.store.StageOutput(id, workflow.StageResearch)
-	must(f.t, os.MkdirAll(dir, 0o700))
 	artifact := filepath.Join(dir, "scout-"+scoutReceiptID+".md")
-	must(f.t, os.WriteFile(artifact, []byte("# Scout\n"), 0o600))
+	must(f.t, f.store.WriteFile(artifact, []byte("# Scout\n"), 0o600))
 	f.receipt(host, id, "discover", artifact)
 }
 
@@ -235,7 +234,7 @@ func (f *fixture) expectStatus(host *agyhost.Host, text string) {
 
 func (f *fixture) expectFile(path, content string) {
 	f.t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := f.store.ReadFile(path)
 	must(f.t, err)
 	if string(data) != content {
 		f.t.Fatalf("%s = %q, want %q", filepath.Base(path), data, content)
