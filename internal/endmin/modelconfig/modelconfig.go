@@ -51,6 +51,7 @@ type Config struct {
 	Skills           *Skills                `json:"skills,omitempty"`
 	Driver           string                 `json:"driver,omitempty"`
 	Evidence         *Evidence              `json:"evidence,omitempty"`
+	ShellGuard       *ShellGuard            `json:"shellGuard,omitempty"`
 }
 
 type Evidence struct {
@@ -60,6 +61,10 @@ type Evidence struct {
 	Precise          bool   `json:"precise,omitempty"`
 	MaxCheckMS       int    `json:"maxCheckMs,omitempty"`
 	PreExecuteChecks *bool  `json:"preExecuteChecks,omitempty"`
+}
+
+type ShellGuard struct {
+	Mode string `json:"mode,omitempty"`
 }
 
 type layer struct {
@@ -74,6 +79,7 @@ type layer struct {
 	Skills           *Skills              `json:"skills"`
 	Driver           *string              `json:"driver"`
 	Evidence         *Evidence            `json:"evidence"`
+	ShellGuard       *ShellGuard          `json:"shellGuard"`
 }
 
 type Skills struct {
@@ -97,6 +103,17 @@ func (c Config) EvidenceConfig() Evidence {
 	out.MaxCheckMS = c.Evidence.MaxCheckMS
 	if c.Evidence.PreExecuteChecks != nil {
 		out.PreExecuteChecks = c.Evidence.PreExecuteChecks
+	}
+	return out
+}
+
+func (c Config) ShellGuardConfig() ShellGuard {
+	out := ShellGuard{Mode: GateWarn}
+	if c.ShellGuard == nil {
+		return out
+	}
+	if c.ShellGuard.Mode != "" {
+		out.Mode = c.ShellGuard.Mode
 	}
 	return out
 }
@@ -209,6 +226,9 @@ func (c *Config) apply(raw []byte, subject string) error {
 	}
 	if l.Evidence != nil {
 		c.Evidence = l.Evidence
+	}
+	if l.ShellGuard != nil {
+		c.ShellGuard = l.ShellGuard
 	}
 	return nil
 }
@@ -359,6 +379,13 @@ func (c Config) Validate() error {
 		}
 		if c.Evidence.MaxCheckMS < 0 {
 			return fmt.Errorf("evidence: maxCheckMs must not be negative")
+		}
+	}
+	if c.ShellGuard != nil {
+		switch c.ShellGuard.Mode {
+		case "", GateStrict, GateWarn, GateOff:
+		default:
+			return fmt.Errorf("shellGuard: %q is not %q, %q or %q", c.ShellGuard.Mode, GateStrict, GateWarn, GateOff)
 		}
 	}
 	return nil

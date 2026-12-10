@@ -386,6 +386,47 @@ func writeFile(t *testing.T, dir, body string) {
 	}
 }
 
+func TestShellGuardConfigDefaultsAndValidation(t *testing.T) {
+	for _, cfg := range []modelconfig.Config{{}, {ShellGuard: &modelconfig.ShellGuard{}}} {
+		if got := cfg.ShellGuardConfig(); got.Mode != modelconfig.GateWarn {
+			t.Fatalf("ShellGuardConfig() = %+v, want warn", got)
+		}
+	}
+	dir := t.TempDir()
+	for _, mode := range []string{modelconfig.GateStrict, modelconfig.GateWarn, modelconfig.GateOff} {
+		cfg, err := modelconfig.Load(dir, json.RawMessage(`{"shellGuard":{"mode":"`+mode+`"}}`))
+		if err != nil {
+			t.Fatalf("Load(%q) err = %v", mode, err)
+		}
+		if got := cfg.ShellGuardConfig().Mode; got != mode {
+			t.Fatalf("ShellGuardConfig().Mode = %q, want %q", got, mode)
+		}
+	}
+	writeFile(t, dir, `{"shellGuard":{"mode":"strict"}}`)
+	cfg, err := modelconfig.Load(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.ShellGuardConfig().Mode; got != modelconfig.GateStrict {
+		t.Fatalf("file mode = %q, want strict", got)
+	}
+	cfg, err = modelconfig.Load(dir, json.RawMessage(`{"shellGuard":{"mode":"off"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.ShellGuardConfig().Mode; got != modelconfig.GateOff {
+		t.Fatalf("merged mode = %q, want off", got)
+	}
+	for _, raw := range []string{
+		`{"shellGuard":{"mode":"sometimes"}}`,
+		`{"shellGuard":{"unknown":true}}`,
+	} {
+		if _, err := modelconfig.Load(dir, json.RawMessage(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}
+
 func TestSkillsConfigDefaultsAndClamping(t *testing.T) {
 	got := (modelconfig.Config{}).SkillsConfig()
 	if got.Mode != modelconfig.SkillsAuto || got.Max != 5 {
