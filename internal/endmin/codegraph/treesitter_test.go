@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func polyglotGraph(t *testing.T) *Graph {
@@ -257,7 +258,7 @@ func TestTreeSitterSyntaxErrorRecovery(t *testing.T) {
 
 func TestTreeSitterRefs(t *testing.T) {
 	t.Parallel()
-	files := indexGeneric(context.Background(), "testdata/polyglot", nil)
+	files, _ := indexGeneric(context.Background(), "testdata/polyglot", nil)
 
 	app := files["pkg/app.py"]
 	if app.lang != "python" {
@@ -291,21 +292,22 @@ func hasRef(refs []tsRef, name string) bool {
 }
 
 func TestTreeSitterCache(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.CopyFS(dir, os.DirFS("testdata/polyglot")); err != nil {
 		t.Fatalf("copy: %v", err)
 	}
 	ctx := context.Background()
-	before := parseCount.Load()
-	first := indexGeneric(ctx, dir, nil)
-	parsed := parseCount.Load() - before
-	if parsed != int64(len(first)) {
+	first, parsed := indexGeneric(ctx, dir, nil)
+	if parsed == 0 {
+		t.Fatal("first parse count = 0")
+	}
+	if parsed != len(first) {
 		t.Fatalf("parsed = %d, files = %d", parsed, len(first))
 	}
-	before = parseCount.Load()
-	second := indexGeneric(ctx, dir, first)
-	if grew := parseCount.Load() - before; grew != 0 {
-		t.Fatalf("re-parse count = %d, want 0", grew)
+	second, reparsed := indexGeneric(ctx, dir, first)
+	if reparsed != 0 {
+		t.Fatalf("re-parse count = %d, want 0", reparsed)
 	}
 	if len(second) != len(first) {
 		t.Fatalf("second = %d files, first = %d files", len(second), len(first))
@@ -320,10 +322,13 @@ func TestTreeSitterCache(t *testing.T) {
 	if err := os.WriteFile(touched, data, 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	before = parseCount.Load()
-	third := indexGeneric(ctx, dir, second)
-	if grew := parseCount.Load() - before; grew != 1 {
-		t.Fatalf("re-parse count after edit = %d, want 1", grew)
+	mtime := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(touched, mtime, mtime); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	third, reparsed := indexGeneric(ctx, dir, second)
+	if reparsed != 1 {
+		t.Fatalf("re-parse count after edit = %d, want 1", reparsed)
 	}
 	if !hasRef(third["pkg/app.py"].refs, "format_name") {
 		t.Fatalf("edited file refs = %+v", third["pkg/app.py"].refs)
@@ -336,6 +341,29 @@ func TestTreeSitterCache(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("extra is missing from the edited file")
+	}
+}
+
+func TestTreeSitterFallback(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "top.py"), []byte("print(foo())\n"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	files, parsed := indexGeneric(context.Background(), dir, nil)
+	if parsed != 1 {
+		t.Fatalf("parsed = %d, want 1", parsed)
+	}
+	top := files["top.py"]
+	if len(top.decls) != 0 {
+		t.Fatalf("decls = %+v, want none", top.decls)
+	}
+	if !hasRef(top.refs, "foo") {
+		t.Fatalf("refs = %+v", top.refs)
+	}
+	page := indexRegexFile("ui/page.templ", []byte("templ Page() {\n}\n"))
+	if len(page) != 1 || page[0].Name != "Page" {
+		t.Fatalf("regex decls = %+v", page)
 	}
 }
 

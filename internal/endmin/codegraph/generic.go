@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync/atomic"
 )
 
 const (
@@ -48,8 +47,6 @@ type genericFile struct {
 	modTime int64
 }
 
-var parseCount atomic.Int64
-
 func IsSourceFile(name string) bool {
 	if genericExtensions[filepath.Ext(name)] || strings.HasSuffix(name, ".go") {
 		return true
@@ -61,9 +58,10 @@ func IsSourceFile(name string) bool {
 	return false
 }
 
-func indexGeneric(ctx context.Context, root string, prev map[string]genericFile) map[string]genericFile {
+func indexGeneric(ctx context.Context, root string, prev map[string]genericFile) (map[string]genericFile, int) {
 	out := map[string]genericFile{}
 	count := 0
+	parsed := 0
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -108,38 +106,28 @@ func indexGeneric(ctx context.Context, root string, prev map[string]genericFile)
 			return nil
 		}
 		count++
-		parseCount.Add(1)
+		parsed++
 		file := genericFile{size: info.Size(), modTime: info.ModTime().UnixNano()}
 		if lang, ok := languageFor(rel); ok {
 			file.lang = lang.name
-			if result, parseErr := parseSource(ctx, lang, rel, data); parseErr == nil && len(result.decls) > 0 {
+			if result, parseErr := parseSource(ctx, lang, rel, data); parseErr == nil {
 				file.decls = declsFromTS(rel, result.decls)
 				file.refs = result.refs
 				out[rel] = file
 				return nil
 			}
 		}
-		if decls, ok := indexRegexFile(path, rel); ok {
-			file.decls = decls
-		}
+		file.decls = indexRegexFile(rel, data)
 		out[rel] = file
 		return nil
 	})
 	if err != nil {
-		return out
+		return out, parsed
 	}
-	return out
+	return out, parsed
 }
 
-func indexRegexFile(path, rel string) ([]Decl, bool) {
-	info, err := os.Stat(path)
-	if err != nil || info.Size() > maxGenericBytes {
-		return nil, false
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, false
-	}
+func indexRegexFile(rel string, data []byte) []Decl {
 	dir := filepath.ToSlash(filepath.Dir(rel))
 	if dir == "." {
 		dir = ""
@@ -169,5 +157,5 @@ func indexRegexFile(path, rel string) ([]Decl, bool) {
 			break
 		}
 	}
-	return decls, true
+	return decls
 }

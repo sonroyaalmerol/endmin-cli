@@ -159,7 +159,7 @@ func (s *state) load(ctx context.Context) error {
 			delete(s.units, rel)
 		}
 	}
-	s.generic = indexGeneric(ctx, s.root, s.generic)
+	s.generic, _ = indexGeneric(ctx, s.root, s.generic)
 	return nil
 }
 
