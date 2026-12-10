@@ -351,6 +351,14 @@ func TestSetModelAndEffort(t *testing.T) {
 		for _, call := range fake.ConfigCalls() {
 			seen[call.ConfigID] = call.Value
 		}
-		return seen["model"] == "gemini-4-neon-low" && seen["thought_level"] == "medium"
-	}, "the model and effort config calls")
+		if seen["thought_level"] != "medium" {
+			return false
+		}
+		for _, call := range fake.ModelCalls() {
+			if call.ModelID == "gemini-4-neon-low" {
+				return true
+			}
+		}
+		return seen["model"] == "gemini-4-neon-low"
+	}, "the model and effort calls")
 }

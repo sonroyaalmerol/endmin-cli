@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -346,13 +347,23 @@ func (s *Session) SetMode(ctx context.Context, mode string) error {
 }
 
 func (s *Session) SetModel(ctx context.Context, model string) error {
-	result, err := s.rt.proc.Agent.SetConfigOption(ctx, s.id, "model", model)
-	if err != nil {
+	s.mu.Lock()
+	configs := slices.Clone(s.configs)
+	models := s.models
+	s.mu.Unlock()
+	if modelMethod(configs, models, model) == acp.MethodSessionSetModel {
 		if err := s.rt.proc.Agent.SetModel(ctx, s.id, model); err != nil {
 			return err
 		}
 	} else {
-		s.setConfigs(result.ConfigOptions)
+		result, err := s.rt.proc.Agent.SetConfigOption(ctx, s.id, "model", model)
+		if err != nil {
+			if err := s.rt.proc.Agent.SetModel(ctx, s.id, model); err != nil {
+				return err
+			}
+		} else {
+			s.setConfigs(result.ConfigOptions)
+		}
 	}
 	s.mu.Lock()
 	s.model = model
@@ -361,6 +372,27 @@ func (s *Session) SetModel(ctx context.Context, model string) error {
 	}
 	s.mu.Unlock()
 	return nil
+}
+
+func modelMethod(configs []acp.ConfigOption, models *acp.SessionModels, model string) string {
+	for _, config := range configs {
+		if config.ID != "model" {
+			continue
+		}
+		for _, option := range config.Options {
+			if option.Value == model {
+				return acp.MethodSessionSetConfig
+			}
+		}
+	}
+	if models != nil {
+		for _, available := range models.AvailableModels {
+			if available.ModelID == model {
+				return acp.MethodSessionSetModel
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Session) SetEffort(ctx context.Context, effort string) error {

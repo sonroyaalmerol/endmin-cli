@@ -227,8 +227,8 @@ func (f *Fake) handleRequest(ctx context.Context, method string, params json.Raw
 				AvailableModes: []acp.SessionMode{{ID: "default", Name: "Default"}, {ID: "plan", Name: "Plan"}, {ID: "accept-edits", Name: "Accept edits"}},
 			},
 			ConfigOptions: []acp.ConfigOption{
-				{ID: "model", Category: "model", Type: "select", CurrentValue: "gemini-4-neon-high"},
-				{ID: "thought_level", Category: "thought_level", Type: "select", CurrentValue: "high"},
+				{ID: "model", Category: "model", Type: "select", CurrentValue: "gemini-4-neon", Options: []acp.ConfigOptionValue{{Value: "gemini-4-neon"}, {Value: "gemini-4-carbon"}}},
+				{ID: "thought_level", Category: "thought_level", Type: "select", CurrentValue: "high", Options: []acp.ConfigOptionValue{{Value: "low"}, {Value: "medium"}, {Value: "high"}}},
 				{ID: "mode", Category: "mode", Type: "select", CurrentValue: "default"},
 			},
 		}, nil

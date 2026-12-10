@@ -2,7 +2,11 @@ package agent_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,8 +101,14 @@ func TestNewSessionAppliesConfiguration(t *testing.T) {
 	for _, call := range fake.ConfigCalls() {
 		configIDs[call.ConfigID] = true
 	}
-	if !configIDs["model"] || !configIDs["thought_level"] {
+	if configIDs["model"] {
+		t.Fatalf("a suffixed model must not use set_config_option: %+v", fake.ConfigCalls())
+	}
+	if !configIDs["thought_level"] {
 		t.Fatalf("config calls = %+v", fake.ConfigCalls())
+	}
+	if calls := fake.ModelCalls(); len(calls) != 1 || calls[0].ModelID != "gemini-4-neon-low" {
+		t.Fatalf("model calls = %+v", calls)
 	}
 	if session.Mode() != "plan" || session.Model() != "gemini-4-neon-low" || session.Effort() != "high" {
 		t.Fatalf("session config = %s %s %s", session.Mode(), session.Model(), session.Effort())
@@ -129,19 +139,101 @@ func TestFileSystemCapabilityCanBeDisabled(t *testing.T) {
 	}
 }
 
+func TestModelUsesConfigOptionForBaseID(t *testing.T) {
+	rt, fake := newRuntime(t, nil)
+	session, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), Model: "gemini-4-neon"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls := fake.ModelCalls(); len(calls) != 0 {
+		t.Fatalf("a base model must not use set_model: %+v", calls)
+	}
+	seen := false
+	for _, call := range fake.ConfigCalls() {
+		if call.ConfigID == "model" && call.Value == "gemini-4-neon" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("config calls = %+v", fake.ConfigCalls())
+	}
+	if session.Model() != "gemini-4-neon" {
+		t.Fatalf("model = %q", session.Model())
+	}
+}
+
 func TestModelFallsBackToSetModel(t *testing.T) {
 	rt, fake := newRuntime(t, nil)
 	fake.SetRejectConfigs("model")
-	session, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), Model: "gemini-4-neon-low"})
+	session, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), Model: "gemini-unknown"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	calls := fake.ModelCalls()
-	if len(calls) != 1 || calls[0].ModelID != "gemini-4-neon-low" {
+	if len(calls) != 1 || calls[0].ModelID != "gemini-unknown" {
 		t.Fatalf("model calls = %+v", calls)
 	}
-	if session.Model() != "gemini-4-neon-low" {
+	if session.Model() != "gemini-unknown" {
 		t.Fatalf("model = %q", session.Model())
+	}
+}
+
+func TestNewSessionSendsSystemPromptMeta(t *testing.T) {
+	rt, fake := newRuntime(t, nil)
+	if _, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), SystemPrompt: "be brief"}); err != nil {
+		t.Fatal(err)
+	}
+	sessions := fake.NewSessions()
+	if len(sessions) != 1 {
+		t.Fatalf("new sessions = %+v", sessions)
+	}
+	meta := sessions[0].Meta
+	if meta == nil || meta.Antigravity == nil || meta.Antigravity.SystemPrompt == nil || meta.Antigravity.SystemPrompt.Append != "be brief" {
+		t.Fatalf("meta = %+v", meta)
+	}
+	data, err := json.Marshal(sessions[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"_meta":{"antigravity":{"systemPrompt":{"append":"be brief"}}}`) {
+		t.Fatalf("json = %s", data)
+	}
+	if _, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	sessions = fake.NewSessions()
+	if sessions[1].Meta != nil {
+		t.Fatalf("meta = %+v", sessions[1].Meta)
+	}
+}
+
+func TestAgentProfileArgsAreForwarded(t *testing.T) {
+	var gotArgs []string
+	host := acptest.NewHost()
+	starter := func(ctx context.Context, _ acp.Config, args []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
+		gotArgs = append([]string(nil), args...)
+		return host.Starter()(ctx, acp.Config{}, args)
+	}
+	dir := t.TempDir()
+	rt, err := agent.New(t.Context(), agent.Options{
+		Starter:   starter,
+		Agent:     "snry-mwp",
+		GeminiDir: filepath.Join(dir, "gemini"),
+		LogFile:   filepath.Join(dir, "logs", "acp-run.log"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := rt.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	want := "acp --agent snry-mwp --gemini-dir " + filepath.Join(dir, "gemini") + " --log-file " + filepath.Join(dir, "logs", "acp-run.log")
+	if strings.Join(gotArgs, " ") != want {
+		t.Fatalf("args = %q, want %q", strings.Join(gotArgs, " "), want)
 	}
 }
 

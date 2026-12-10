@@ -20,6 +20,8 @@ const (
 	DefaultPermissionTimeout = 5 * time.Minute
 	DefaultInitTimeout       = 60 * time.Second
 	closeTimeout             = 5 * time.Second
+
+	VerifiedAgyVersion = "1.5.22"
 )
 
 var (
@@ -47,6 +49,9 @@ type Options struct {
 	Dir               string
 	Env               []string
 	AddDirs           []string
+	Agent             string
+	GeminiDir         string
+	LogFile           string
 	Starter           acp.Starter
 	Stderr            io.Writer
 	Policy            PermissionPolicy
@@ -123,14 +128,17 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		handlers.Write = r.writeTextFile
 	}
 	proc, err := acp.Spawn(ctx, acp.Config{
-		Path:    opts.Path,
-		Args:    opts.Args,
-		Dir:     opts.Dir,
-		Env:     opts.Env,
-		AddDirs: opts.AddDirs,
-		Handler: handlers,
-		Starter: opts.Starter,
-		Stderr:  opts.Stderr,
+		Path:      opts.Path,
+		Args:      opts.Args,
+		Dir:       opts.Dir,
+		Env:       opts.Env,
+		AddDirs:   opts.AddDirs,
+		Agent:     opts.Agent,
+		GeminiDir: opts.GeminiDir,
+		LogFile:   opts.LogFile,
+		Handler:   handlers,
+		Starter:   opts.Starter,
+		Stderr:    opts.Stderr,
 	})
 	if err != nil {
 		cancel()
@@ -146,12 +154,19 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		},
 		Terminal: false,
 	}
-	if _, err := proc.Agent.Initialize(initCtx, acp.InitializeParams{ClientCapabilities: capabilities}); err != nil {
+	info, err := proc.Agent.Initialize(initCtx, acp.InitializeParams{ClientCapabilities: capabilities})
+	if err != nil {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 		defer cleanupCancel()
 		closeErr := proc.Close(cleanupCtx)
 		cancel()
 		return nil, errors.Join(err, closeErr)
+	}
+	if !info.AgentCapabilities.SystemPromptAppend() {
+		r.log(ctx, slog.LevelWarn, "agent: the system prompt append is not advertised; the prompt may be ignored", "agent", info.AgentInfo.Name, "version", info.AgentInfo.Version)
+	}
+	if info.AgentInfo.Version != VerifiedAgyVersion {
+		r.log(ctx, slog.LevelWarn, "agent: the agy version is unverified", "version", info.AgentInfo.Version, "verified", VerifiedAgyVersion)
 	}
 	r.wg.Go(r.watch)
 	return r, nil
