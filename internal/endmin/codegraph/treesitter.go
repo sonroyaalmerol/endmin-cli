@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"math"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -58,6 +59,13 @@ type declKey struct {
 	row  int
 	col  int
 	kind string
+}
+
+type scope struct {
+	name       string
+	start      int
+	end        int
+	fileScoped bool
 }
 
 type tsRef struct {
@@ -129,7 +137,7 @@ var tsLanguages = []*language{
 			"method_declaration": true, "local_function_statement": true,
 			"lambda_expression": true, "anonymous_method_expression": true,
 		},
-		pkgNodes: map[string]bool{"namespace_declaration": true}},
+		pkgNodes: map[string]bool{"namespace_declaration": true, "file_scoped_namespace_declaration": true}},
 }
 
 var tsExtensions = map[string]*language{}
@@ -230,7 +238,7 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 	defer tree.Release()
 	var decls []tsDecl
 	var refs []tsRef
-	pkgName := ""
+	var scopes []scope
 	seen := map[declKey]bool{}
 	cursor := query.Exec(tree.RootNode(), binding, src)
 	for {
@@ -260,9 +268,16 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 			continue
 		}
 		if lang.pkgNodes[node.Type(binding)] {
-			if pkgName == "" {
-				pkgName = packageName(lang.name, node.Text(src))
+			fileScoped := lang.name == "java" || lang.name == "kotlin"
+			if !fileScoped && node.ChildByFieldName("body", binding) == nil && !strings.Contains(node.Text(src), "{") {
+				fileScoped = true
 			}
+			scopes = append(scopes, scope{
+				name:       packageName(lang.name, node.Text(src)),
+				start:      int(node.StartPoint().Row) + 1,
+				end:        int(node.EndPoint().Row) + 1,
+				fileScoped: fileScoped,
+			})
 			continue
 		}
 		if name == "" {
@@ -284,8 +299,30 @@ func parseSource(ctx context.Context, lang *language, rel string, src []byte) (r
 			startCol:  col,
 			endLine:   int(node.EndPoint().Row) + 1,
 		}
-		decl.pkgName = pkgName
 		decls = append(decls, decl)
+	}
+	sort.SliceStable(scopes, func(i, j int) bool {
+		return scopes[i].start < scopes[j].start
+	})
+	for i := range scopes {
+		if !scopes[i].fileScoped {
+			continue
+		}
+		if lang.name == "php" && i+1 < len(scopes) {
+			scopes[i].end = scopes[i+1].start - 1
+			continue
+		}
+		scopes[i].end = math.MaxInt
+	}
+	for i := range decls {
+		var parts []string
+		for _, sc := range scopes {
+			if sc.name == "" || decls[i].startLine < sc.start || decls[i].startLine > sc.end {
+				continue
+			}
+			parts = append(parts, sc.name)
+		}
+		decls[i].pkgName = strings.Join(parts, ".")
 	}
 	sort.SliceStable(decls, func(i, j int) bool {
 		if decls[i].startLine != decls[j].startLine {

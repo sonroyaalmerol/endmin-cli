@@ -139,6 +139,30 @@ func TestTreeSitterNestedFunctions(t *testing.T) {
 	}
 }
 
+func TestTreeSitterNamespaces(t *testing.T) {
+	t.Parallel()
+	graph, err := Build(context.Background(), "testdata/langs/cs_ns", Options{})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	cases := []struct {
+		file string
+		name string
+		pkg  string
+	}{
+		{"two.cs", "X", "A"},
+		{"two.cs", "Y", "B"},
+		{"two.cs", "Z", "Outer.Inner"},
+		{"file.cs", "W", "C"},
+	}
+	for _, tc := range cases {
+		decl := declIn(t, graph, tc.file, tc.name)
+		if decl.PkgName != tc.pkg {
+			t.Fatalf("%s in %s PkgName = %q, want %q", tc.name, tc.file, decl.PkgName, tc.pkg)
+		}
+	}
+}
+
 func TestTreeSitterSameLineDecls(t *testing.T) {
 	t.Parallel()
 	lang, ok := languageFor("f.ts")

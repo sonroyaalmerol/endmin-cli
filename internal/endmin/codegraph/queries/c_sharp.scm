@@ -8,3 +8,4 @@
 (constructor_declaration name: (identifier) @name) @definition.method
 (invocation_expression function: (identifier) @reference.call)
 (invocation_expression function: (member_access_expression name: (identifier) @reference.call))
+(file_scoped_namespace_declaration name: (_) @name) @definition.module
