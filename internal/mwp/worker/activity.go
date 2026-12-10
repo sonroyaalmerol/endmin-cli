@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
 )
 
 type Update func(text string)

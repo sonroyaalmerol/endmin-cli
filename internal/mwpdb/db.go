@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/filelock"
+	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
 )
 
 const (

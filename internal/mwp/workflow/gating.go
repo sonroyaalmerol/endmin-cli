@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
 )
 
 var (

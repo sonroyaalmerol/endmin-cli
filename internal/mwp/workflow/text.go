@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/pipeline"
 )
 
 const (
@@ -69,7 +69,7 @@ const (
 	ToolMWPControlLabel = "Change MWP course"
 	ToolMWPControlDesc  = "Act on the operator's natural-language request to change the workflow: jump to a stage (skip ahead or go back/redo), pause after this stage, resume, or stop the workflow entirely. Only call this when the operator asked for it."
 	ToolMWPHandoffLabel = "Save MWP handoff"
-	ToolMWPHandoffDesc  = "Save the Markdown handoff for the active MWP stage and choose its outcome. snry-agy continues automatically: advance opens the next stage, done ends the run (Research audit-only or finished Execute), blocked sends the evidence back to a recovery Research pass."
+	ToolMWPHandoffDesc  = "Save the Markdown handoff for the active MWP stage and choose its outcome. endmin-cli continues automatically: advance opens the next stage, done ends the run (Research audit-only or finished Execute), blocked sends the evidence back to a recovery Research pass."
 )
 
 func JumpNeedsBriefText(stage int) string {

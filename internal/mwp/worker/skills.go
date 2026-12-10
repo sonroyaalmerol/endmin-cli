@@ -8,13 +8,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/skills"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/skills"
 )
 
 const (
-	skillRootsEnv     = "SNRY_MWP_SKILL_ROOTS"
-	skillAllowlistEnv = "SNRY_MWP_SKILLS"
-	skillAgentDirEnv  = "SNRY_AGY_DIR"
+	skillRootsEnv     = "ENDMIN_SKILL_ROOTS"
+	skillAllowlistEnv = "ENDMIN_SKILLS"
+	skillAgentDirEnv  = "ENDMIN_DIR"
 	defaultSkillFile  = "SKILL.md"
 	skillReadLimit    = 8192
 	skillFileLimit    = 1 << 20
@@ -84,7 +84,7 @@ func scoutSkillRoots() []string {
 		home = h
 	}
 	if agentDir == "" && home != "" {
-		agentDir = filepath.Join(home, ".snry-agy")
+		agentDir = filepath.Join(home, ".endmin-cli")
 	}
 	cwd := ""
 	if wd, err := os.Getwd(); err == nil {

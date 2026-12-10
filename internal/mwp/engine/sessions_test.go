@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/engine"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 func TestGuardrails_MWPStart(t *testing.T) {
@@ -157,7 +157,7 @@ func TestGuardrails_MWPHandoffAdvance(t *testing.T) {
 	expectError(t, err, workflow.ErrResearchNeedsDiscover)
 	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
 	res := e.handoff("# Findings", "advance")
-	want := fmt.Sprintf(`Handoff saved: %s. Stop now; snry-agy applies outcome "advance" automatically when this turn settles.`, e.store.ArtifactPath(id, 0))
+	want := fmt.Sprintf(`Handoff saved: %s. Stop now; endmin-cli applies outcome "advance" automatically when this turn settles.`, e.store.ArtifactPath(id, 0))
 	if res.Text != want || !res.Terminate || res.IsError {
 		t.Fatalf("handoff = %+v, want %q", res, want)
 	}
@@ -688,7 +688,7 @@ func TestGuardrails_MWPControl(t *testing.T) {
 	e.advanceWithReceipt("advance")
 	res, err = e.execute("mwp_control", `{"action":"resume"}`)
 	must(t, err)
-	if res.Text != "Resuming; snry-agy continues when this turn settles. Stop now." || !res.Terminate {
+	if res.Text != "Resuming; endmin-cli continues when this turn settles. Stop now." || !res.Terminate {
 		t.Fatalf("resume with outcome = %+v", res)
 	}
 	e.nextAuto()

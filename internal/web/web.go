@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/errs"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
 )
 
 const (
@@ -26,7 +26,7 @@ const (
 
 	defaultCount   = 5
 	maxCount       = 10
-	userAgent      = "snry-agy"
+	userAgent      = "endmin-cli"
 	truncateMarker = "\n[truncated]"
 )
 

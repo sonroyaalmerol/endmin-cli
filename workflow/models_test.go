@@ -12,11 +12,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/pipeline"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
 )
 
 type chatServer struct {

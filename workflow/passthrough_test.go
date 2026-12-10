@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
-	"github.com/sonroyaalmerol/snry-agy/agent"
-	"github.com/sonroyaalmerol/snry-agy/internal/agyagent"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
-	mwpworkflow "github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
-	"github.com/sonroyaalmerol/snry-agy/internal/web"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
+	mwpworkflow "github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/web"
 )
 
 type widgetLog struct {

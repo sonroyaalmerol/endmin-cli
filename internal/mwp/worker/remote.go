@@ -42,7 +42,7 @@ const (
 	remoteSecretMin      = 4
 	remoteReadLimit      = 60
 	remoteJournalLimit   = 100
-	remoteControlDir     = "snry-mwp-ssh"
+	remoteControlDir     = "endmin-ssh"
 	remoteControlPath    = "%C"
 )
 

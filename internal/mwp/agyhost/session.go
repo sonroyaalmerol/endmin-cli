@@ -9,9 +9,9 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/atomicfile"
-	"github.com/sonroyaalmerol/snry-agy/internal/filelock"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/atomicfile"
+	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
 )
 
 const stopReason = "stop"

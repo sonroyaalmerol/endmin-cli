@@ -3,7 +3,7 @@ package rpc
 import (
 	"encoding/json"
 
-	"github.com/sonroyaalmerol/snry-agy/core"
+	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 const (

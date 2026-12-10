@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/availability"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
 )
 
 func (e *Engine) OnAgentEnd(ctx context.Context, ev AgentEndEvent) {

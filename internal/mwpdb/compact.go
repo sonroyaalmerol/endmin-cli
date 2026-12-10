@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/filelock"
+	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
 )
 
 func (db *DB) Compact() (err error) {

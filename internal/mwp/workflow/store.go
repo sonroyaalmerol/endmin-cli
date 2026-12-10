@@ -13,11 +13,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/filelock"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/knowledge"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/vfs"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwpdb"
+	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/knowledge"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/vfs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwpdb"
 )
 
 const (

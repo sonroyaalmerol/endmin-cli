@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/availability"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/engine"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports/portstest"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 const (
@@ -315,7 +315,7 @@ func TestBeforeCompactRequestAndSummary(t *testing.T) {
 	if res.Cancel {
 		t.Fatalf("result = %+v, want a summary", res)
 	}
-	wantSummary := "Summary line.\n\nMore" + "\n\nModified paths tracked by snry-agy: a.go, b.go, c.go"
+	wantSummary := "Summary line.\n\nMore" + "\n\nModified paths tracked by endmin-cli: a.go, b.go, c.go"
 	if res.Summary != wantSummary {
 		t.Fatalf("summary = %q, want %q", res.Summary, wantSummary)
 	}
@@ -412,23 +412,23 @@ func TestBeforeCompactDefaultFocusAndPaths(t *testing.T) {
 		paths = append(paths, fmt.Sprintf("pkg/file-%02d.go", i))
 	}
 	res = e.run(context.Background(), engine.CompactionEvent{Reason: "manual", Transcript: "T", ModifiedPaths: paths})
-	if want := "Summary" + "\n\nModified paths tracked by snry-agy: " + strings.Join(paths, ", "); res.Cancel || res.Summary != want {
+	if want := "Summary" + "\n\nModified paths tracked by endmin-cli: " + strings.Join(paths, ", "); res.Cancel || res.Summary != want {
 		t.Fatalf("sixty paths: summary = %q, want %q", res.Summary, want)
 	}
 
 	shuffled := append(slices.Clone(paths[10:]), paths[:10]...)
 	res = e.run(context.Background(), engine.CompactionEvent{Reason: "manual", Transcript: "T", ModifiedPaths: shuffled})
-	if want := "Summary" + "\n\nModified paths tracked by snry-agy: " + strings.Join(paths, ", "); res.Cancel || res.Summary != want {
+	if want := "Summary" + "\n\nModified paths tracked by endmin-cli: " + strings.Join(paths, ", "); res.Cancel || res.Summary != want {
 		t.Fatalf("paths must be sorted before the cap: summary = %q, want %q", res.Summary, want)
 	}
 
 	res = e.run(context.Background(), engine.CompactionEvent{Reason: "manual", Transcript: "T", ModifiedPaths: append(slices.Clone(paths), "pkg/file-60.go")})
-	if want := "Summary" + "\n\nModified paths tracked by snry-agy: " + strings.Join(paths, ", ") + " (and 1 more)"; res.Cancel || res.Summary != want {
+	if want := "Summary" + "\n\nModified paths tracked by endmin-cli: " + strings.Join(paths, ", ") + " (and 1 more)"; res.Cancel || res.Summary != want {
 		t.Fatalf("sixty-one paths: summary = %q, want %q", res.Summary, want)
 	}
 
 	res = e.run(context.Background(), engine.CompactionEvent{Reason: "manual", Transcript: "T", ModifiedPaths: append(slices.Clone(paths), "pkg/file-60.go", "pkg/file-61.go", "pkg/file-62.go", "pkg/file-63.go", "pkg/file-64.go")})
-	if want := "Summary" + "\n\nModified paths tracked by snry-agy: " + strings.Join(paths, ", ") + " (and 5 more)"; res.Cancel || res.Summary != want {
+	if want := "Summary" + "\n\nModified paths tracked by endmin-cli: " + strings.Join(paths, ", ") + " (and 5 more)"; res.Cancel || res.Summary != want {
 		t.Fatalf("sixty-five paths: summary = %q, want %q", res.Summary, want)
 	}
 }

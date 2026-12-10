@@ -4,7 +4,7 @@ import (
 	"encoding/hex"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/idgen"
+	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 )
 
 func TestRandomHex(t *testing.T) {

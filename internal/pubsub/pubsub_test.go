@@ -3,7 +3,7 @@ package pubsub_test
 import (
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/pubsub"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pubsub"
 )
 
 func TestPublishDeliversToAllSubscribers(t *testing.T) {

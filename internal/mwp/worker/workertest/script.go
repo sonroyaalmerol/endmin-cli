@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker"
 )
 
 type Call struct {

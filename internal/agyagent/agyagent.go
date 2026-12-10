@@ -14,11 +14,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/atomicfile"
-	"github.com/sonroyaalmerol/snry-agy/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/atomicfile"
+	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 )
 
-const AgentName = "snry-mwp"
+const AgentName = "endmin"
 
 var (
 	ErrAgentFallback = errors.New("agyagent: agy could not load the custom agent and fell back to the default")

@@ -1,4 +1,4 @@
-# snry-agy
+# endmin-cli
 
 A headless Go core for running Antigravity's `agy` CLI inside an agent harness. Frontends drive it through an embeddable library API or a JSON-RPC stdio server; the core itself has no UI.
 
@@ -9,12 +9,12 @@ The harness owns one long-lived `agy acp` process per session and speaks ACP (JS
 - `acp` — ACP transport, types, client handlers and process hosting. Standard library only.
 - `agent` — per-session runtime: prompt lifecycle, event bus, permission policy chain, file access confinement.
 - `workflow` — binding for the in-tree MWP engine: stage settings, stage policy, run lifecycle.
-- `internal/agyagent` — renders and installs the harness-owned `snry-mwp` custom agent, builds the isolated `--gemini-dir` with the `antigravity-cli` symlink, and detects the silent fallback in the agy log.
+- `internal/agyagent` — renders and installs the harness-owned `endmin` custom agent, builds the isolated `--gemini-dir` with the `antigravity-cli` symlink, and detects the silent fallback in the agy log.
 - `internal/mwp` — the MWP engine itself: `pipeline` (stage kernel), `engine` (tools, commands, transitions, handoff gate), `router` (model routing and the stage-output judge), `worker` (discovery, implementation, review), `llm` (in-process OpenAI-compatible worker), `workflow` (run store and contracts), `modelconfig`, `availability`, `inventory`, `skills`, `agyhost`, `ports`, `assets` and the `mwp` facade.
 - `internal/{atomicfile,filelock,mcp,mwpdb}` — small shared primitives used by the engine. `mwpdb` is the embedded store behind the MWP workspace.
 - `core` — public embeddable API (runs, events, steering, follow-ups, permissions, extensions).
 - `rpc` — JSON-RPC stdio server modelled on Pi's RPC mode.
-- `cmd/snry-agy` — thin binary that serves the RPC API.
+- `cmd/endmin-cli` — thin binary that serves the RPC API.
 
 ## Dependency direction
 
@@ -30,9 +30,9 @@ The MWP workspace is virtual: run files and stage contracts are keys in an embed
 
 - `<agentDir>/mwp-locks` holds the per-run advance and state locks. Worker activity logs stay on disk under `<agentDir>/mwp-logs`.
 - On the first open, a legacy on-disk `<agentDir>/workflows/mwp` tree is imported once into the store (marker `import:v1`). The import never deletes the legacy files, and later opens never re-import them, so an edited legacy tree is ignored after the first import.
-- `snry-agy mwp ls <vpath>` and `snry-agy mwp cat <vpath>` inspect the virtual filesystem. A `<vpath>` is either an absolute path under `<agentDir>/workflows/mwp` or a workspace-relative key such as `runs/run-abc123/task.md`.
-- `snry-agy mwp export <run-id> <dir>` (or `--all`) writes the stored files byte-for-byte with their modes to `<dir>/runs/<id>/...` and refuses to overwrite existing files. Only persisted files are exported by default; `--knowledge` also writes the synthesized knowledge overlay.
-- All three commands accept `--agent-dir <path>` and otherwise use `SNRY_AGY_DIR` or `~/.snry-agy`, matching the server.
+- `endmin-cli mwp ls <vpath>` and `endmin-cli mwp cat <vpath>` inspect the virtual filesystem. A `<vpath>` is either an absolute path under `<agentDir>/workflows/mwp` or a workspace-relative key such as `runs/run-abc123/task.md`.
+- `endmin-cli mwp export <run-id> <dir>` (or `--all`) writes the stored files byte-for-byte with their modes to `<dir>/runs/<id>/...` and refuses to overwrite existing files. Only persisted files are exported by default; `--knowledge` also writes the synthesized knowledge overlay.
+- All three commands accept `--agent-dir <path>` and otherwise use `ENDMIN_DIR` or `~/.endmin-cli`, matching the server.
 
 ## MWP pipeline
 
@@ -100,13 +100,13 @@ A key is resolved in this order: the provider's `apiKeyEnv`, then `<PROVIDER>_AP
 
 `workflow` implements the MWP host contract (`mwp.Host`, declared in `internal/mwp/ports`) on top of an `agent.Runtime`. The engine owns the flow: it creates a fresh ACP session per stage with an `mwp-stage` marker, sends the stage kickoff as a prompt, and drives transitions through `/mwp-next`. Nothing outside the engine can start a prompt.
 
-- Every run installs a harness-owned custom agent at `<agentDir>/agy/gemini/config/agents/snry-mwp/agent.md` and launches `agy acp --agent snry-mwp --gemini-dir <agentDir>/agy/gemini --log-file <agentDir>/agy/logs/acp-<runID>.log`. The isolated gemini dir symlinks `antigravity-cli` to `~/.gemini/antigravity-cli`, so OAuth and app data are shared while the agent configuration stays under harness control. The frontmatter sets `tools: []` (no agy native tools) and lists every bridge tool as eager under `mcpServers: [{name: mwp, ...}]`, so agy cannot declare a native tool by name.
-- Every ACP session advertises the harness MCP bridge as `mwp`. The bridge listens on a private unix socket, requires the token from `SNRY_AGY_BRIDGE_TOKEN` first, and lists all bridge tools regardless of stage; calls to tools inactive in the current stage are refused.
+- Every run installs a harness-owned custom agent at `<agentDir>/agy/gemini/config/agents/endmin/agent.md` and launches `agy acp --agent endmin --gemini-dir <agentDir>/agy/gemini --log-file <agentDir>/agy/logs/acp-<runID>.log`. The isolated gemini dir symlinks `antigravity-cli` to `~/.gemini/antigravity-cli`, so OAuth and app data are shared while the agent configuration stays under harness control. The frontmatter sets `tools: []` (no agy native tools) and lists every bridge tool as eager under `mcpServers: [{name: mwp, ...}]`, so agy cannot declare a native tool by name.
+- Every ACP session advertises the harness MCP bridge as `mwp`. The bridge listens on a private unix socket, requires the token from `ENDMIN_BRIDGE_TOKEN` first, and lists all bridge tools regardless of stage; calls to tools inactive in the current stage are refused.
 - The bridge exposes the workspace tools `read`, `ls`, `grep`, `find`, `edit`, `write` and `bash` (seen by agy as `mcp_mwp_read` …) alongside the engine tools. Reads, listings and searches are confined to the cwd plus the configured additional directories, writes, edits and bash are refused outside Execute, paths inside the agent directory are refused with a pointer to `mwp_read`, and engine rewrites are re-resolved so confinement applies to the final path.
 - The bridge also exposes the passthrough tools `web_search` (`{query, count?}`), `fetch_content` (`{url}`), `ask_user` (`{question, options?}`) and `todo` (`{items: [{title, status}]}`). `web_search` uses Brave when `BRAVE_API_KEY` is set and keyless DuckDuckGo HTML otherwise. `fetch_content` accepts only http/https URLs, reads at most 2 MiB and returns at most 64 KiB of text. Both web tools follow the engine's active set, so they work only in stages where the engine activates `web_search` and `fetch_content`. `ask_user` needs an operator UI and returns an error when none is attached. `todo` replaces the list shown in the `todo` widget.
 - Native agy tools map to the bridge: `read_file` → `read`, `write_file` → `write`, `edit_file` → `edit`, `run_command` → `bash`, `search_web` → `web_search`, `ask_question` → `ask_user`, and `update_steps` or `manage_task` → `todo`. Subagents and `swarm` are left out because the workflow uses `agy_worker` and `implement_worker`; `schedule`, `send_message` and `run_workflow` are left out because the engine owns the flow; `generate_image` is left out because there is no stdlib backend. A direct `manage_task` call is still tolerated as a residual tool and is not routed to `todo`; the model is told to use `todo` instead.
 - The harness system prompt is sent as `_meta.antigravity.systemPrompt.append`; agy ignores the top-level `session/new.systemPrompt` field. The harness warns once when the agent does not advertise that capability.
-- If agy logs `Agent "snry-mwp" not found, falling back to default`, the next session fails with `agyagent.ErrAgentFallback` and emits `agent_fallback`. A run whose log file never appears emits `agent_unverified` once and continues. An identified native tool call stops the run with `agent_fallback`; unrecognised calls, think steps and the residual `manage_task`, `list_resources` and `read_resource` tools do not.
+- If agy logs `Agent "endmin" not found, falling back to default`, the next session fails with `agyagent.ErrAgentFallback` and emits `agent_fallback`. A run whose log file never appears emits `agent_unverified` once and continues. An identified native tool call stops the run with `agent_fallback`; unrecognised calls, think steps and the residual `manage_task`, `list_resources` and `read_resource` tools do not.
 - The bridge also exposes `mwp_read`, `mwp_ls`, `mwp_grep` and `mwp_knowledge_search`, all reading the store. Output caps match the `llm` tools: 2000 lines per read and 200 grep matches. The ACP `fs/read_text_file` hook and the `llm` read-only mount serve the same bytes.
 - Virtual paths are gated like disk paths: `StageReadProblem` and `StageListProblem` clean the path, reject escapes and other runs, apply the research restrictions, and allow `knowledge/index.md`, `knowledge/entities/*.md` and `knowledge/chunks/*.md`. Native `read` and `write` calls on a store path are denied with `workflow.ErrNativeVirtual`, which names `mwp_read`.
 - `mwp_handoff` and `mwp_start` end the current turn: the bridge cancels the ACP turn and the driver applies the engine transition when the turn settles. A handoff is only accepted when the stage schema accepts it.
@@ -120,7 +120,7 @@ The tool guard only acts on executing calls (`in_progress`/`completed`) that nev
 
 ## RPC mode
 
-`snry-agy` with no subcommand serves JSONL on stdio: one complete JSON object per `\n`-terminated line. stdout carries only protocol records; logs go to stderr. Every command accepts an optional `id` that the response repeats, and each command runs concurrently except `shutdown`.
+`endmin-cli` with no subcommand serves JSONL on stdio: one complete JSON object per `\n`-terminated line. stdout carries only protocol records; logs go to stderr. Every command accepts an optional `id` that the response repeats, and each command runs concurrently except `shutdown`.
 
 Commands:
 
@@ -157,7 +157,7 @@ Events are the `core.Event` shape, with `runId` on every record:
 
 Agent event types: `turn_start`, `turn_end`, `message_chunk`, `thought_chunk`, `tool_call`, `tool_call_update`, `plan`, `mode_update`, `usage`, `permission_request`, `permission_resolved`, `error`, `session_update`. Workflow event types add `stage_update`, `session_start`, `model_update`, `effort_update`, `tools_update`, `policy_violation`, `agent_fallback`, `agent_unverified`, `ui_notify`, `ui_status`, `ui_widget`, `ui_request`, `bridge_reject`, `output_rejected`, `output_accepted`, `verdict`, `knowledge_indexed` and `knowledge_failed`.
 
-`cmd/snry-agy mcp-bridge --socket <path>` is the bridge helper the workflow host advertises to `agy`; the token comes from `SNRY_AGY_BRIDGE_TOKEN`. `cmd/snry-agy version` prints the build version. `cmd/snry-agy mwp ls`, `mwp cat` and `mwp export` inspect and export the embedded store without starting a run.
+`cmd/endmin-cli mcp-bridge --socket <path>` is the bridge helper the workflow host advertises to `agy`; the token comes from `ENDMIN_BRIDGE_TOKEN`. `cmd/endmin-cli version` prints the build version. `cmd/endmin-cli mwp ls`, `mwp cat` and `mwp export` inspect and export the embedded store without starting a run.
 
 ## Governance
 
@@ -174,10 +174,10 @@ Agent event types: `turn_start`, `turn_end`, `message_chunk`, `thought_chunk`, `
 The real-`agy` test is opt-in and skipped by default:
 
 ```
-SNRY_AGY_E2E=1 go test ./e2e -run TestAgyResearchTurn -v
+ENDMIN_E2E=1 go test ./e2e -run TestAgyResearchTurn -v
 ```
 
-It builds `cmd/snry-agy`, creates a temporary git repository, starts a run and waits up to five minutes for the first Research `turn_end`. It consumes real `agy` quota, so do not run it in CI without a dedicated account.
+It builds `cmd/endmin-cli`, creates a temporary git repository, starts a run and waits up to five minutes for the first Research `turn_end`. It consumes real `agy` quota, so do not run it in CI without a dedicated account.
 
 ## Known risk
 

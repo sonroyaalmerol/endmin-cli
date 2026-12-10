@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/skills"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker/workertest"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/skills"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker/workertest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 const skillBodySentinel = "MWP-SKILL-BODY-SENTINEL-4f19"

@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 func TestRuntimeAgentDirMatchesDefault(t *testing.T) {
-	t.Setenv("SNRY_AGY_DIR", filepath.Join(t.TempDir(), "state"))
+	t.Setenv("ENDMIN_DIR", filepath.Join(t.TempDir(), "state"))
 	want, err := DefaultAgentDir()
 	if err != nil {
 		t.Fatal(err)

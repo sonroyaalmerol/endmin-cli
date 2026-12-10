@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwpdb"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwpdb"
 )
 
 func open(t *testing.T, path string) *mwpdb.DB {

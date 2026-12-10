@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker/workertest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker/workertest"
 )
 
 const remoteSecret = "s3cret-pass"
@@ -131,7 +131,7 @@ func TestScoutRemoteSSHArgvHardened(t *testing.T) {
 		t.Fatalf("argv missing control options: %q", call.Args)
 	}
 	if !slices.ContainsFunc(call.Args, func(arg string) bool {
-		return strings.HasPrefix(arg, "ControlPath=") && strings.Contains(arg, "snry-mwp-ssh")
+		return strings.HasPrefix(arg, "ControlPath=") && strings.Contains(arg, "endmin-ssh")
 	}) {
 		t.Fatalf("argv missing ControlPath: %q", call.Args)
 	}
@@ -180,7 +180,7 @@ func TestScoutRemotePasswordArgv(t *testing.T) {
 	if len(call.Opts.Env) != 3 {
 		t.Fatalf("env = %q", call.Opts.Env)
 	}
-	for _, prefix := range []string{"SSH_ASKPASS=", "SSH_ASKPASS_REQUIRE=force", "SNRY_MWP_ASKPASS="} {
+	for _, prefix := range []string{"SSH_ASKPASS=", "SSH_ASKPASS_REQUIRE=force", "ENDMIN_ASKPASS="} {
 		if !slices.ContainsFunc(call.Opts.Env, func(env string) bool { return strings.HasPrefix(env, prefix) }) {
 			t.Fatalf("env missing %s: %q", prefix, call.Opts.Env)
 		}

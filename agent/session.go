@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
-	"github.com/sonroyaalmerol/snry-agy/internal/errs"
-	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 type State int

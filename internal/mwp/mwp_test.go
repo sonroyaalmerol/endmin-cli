@@ -3,8 +3,8 @@ package mwp_test
 import (
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports/portstest"
 )
 
 func TestFacadeBuildsEngine(t *testing.T) {

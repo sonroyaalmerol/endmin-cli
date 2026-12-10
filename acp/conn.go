@@ -13,8 +13,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/borrowcheck"
-	"github.com/sonroyaalmerol/snry-agy/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/borrowcheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 )
 
 type RequestHandler func(ctx context.Context, method string, params json.RawMessage) (any, *RPCError)

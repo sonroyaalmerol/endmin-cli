@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/knowledge"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/knowledge"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 const (

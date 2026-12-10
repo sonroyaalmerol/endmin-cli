@@ -1,7 +1,7 @@
 package core
 
 import (
-	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 )
 
 type Extension interface {

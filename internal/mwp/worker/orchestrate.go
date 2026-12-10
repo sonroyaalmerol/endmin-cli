@@ -12,15 +12,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/availability"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/inventory"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/router"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/skills"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/inventory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/pipeline"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/router"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/skills"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 const (

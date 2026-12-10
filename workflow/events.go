@@ -1,8 +1,8 @@
 package workflow
 
 import (
-	"github.com/sonroyaalmerol/snry-agy/agent"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
 )
 
 type EventType = agent.EventType

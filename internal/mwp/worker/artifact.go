@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 func WriteWorkerArtifact(store workflow.Store, output, name, content string) (string, error) {

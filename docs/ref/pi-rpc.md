@@ -1,4 +1,4 @@
-# Ground truth: Pi RPC mode (reference for the snry-agy stdio API)
+# Ground truth: Pi RPC mode (reference for the endmin-cli stdio API)
 
 Source: `/home/rex/.pi/agent/install/releases/1.9.0/node_modules/@earendil-works/pi-coding-agent/docs/{rpc,rpc-commands,json}.md`
 plus the Pi TypeScript adapter for how a client drives it.
@@ -146,9 +146,9 @@ Close stdin for an orderly shutdown (or SIGTERM/SIGHUP). Pi disposes the runtime
 for pending work; a second signal exits immediately. Closing stdin and sending SIGTERM
 together is safe. Clients still handle unexpected exits and stderr.
 
-## 7. Mapping to snry-agy
+## 7. Mapping to endmin-cli
 
-snry-agy reuses Pi's envelopes and names where they overlap (`id`, `type`, `response`,
+endmin-cli reuses Pi's envelopes and names where they overlap (`id`, `type`, `response`,
 `command`, `success`, `data`, `error`, `start_run`/`abort`/`steer`/`follow_up`/
 `permission_response`/`get_state`/`get_runs`/`set_model`/`get_models`/`close_run`/
 `shutdown`), keeps `runId` on every event, and mirrors:
@@ -163,5 +163,5 @@ snry-agy reuses Pi's envelopes and names where they overlap (`id`, `type`, `resp
 - malformed JSON → a `parse`-style error response without exiting;
 - events keep Pi-style `type` names where they exist (`turn_start`, `turn_end`,
   `message_update`/`message_chunk`, `tool_execution_start/update/end`) and add
-  snry-agy-specific ones (`permission_request`, `permission_resolved`, `stage_start`,
+  endmin-cli-specific ones (`permission_request`, `permission_resolved`, `stage_start`,
   `stage_end`).

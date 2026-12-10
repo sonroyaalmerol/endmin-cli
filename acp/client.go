@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"sync"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/borrowcheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/borrowcheck"
 )
 
 type ClientHandler interface {

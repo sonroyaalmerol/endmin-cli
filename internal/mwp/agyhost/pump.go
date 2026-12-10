@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/engine"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
 )
 
 const (

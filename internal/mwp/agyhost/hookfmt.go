@@ -21,7 +21,7 @@ const (
 
 	HookReadLimit = 16 << 20
 
-	HookLogFmt          = "snry-mwp: hook: %s\n"
+	HookLogFmt          = "endmin: hook: %s\n"
 	HookUnknownEventFmt = "unknown event %q; expected %s, %s or %s"
 	HookReadFmt         = "read the %s payload: %v; ignored"
 	HookPayloadFmt      = "parse the %s payload: %v; ignored"
@@ -251,7 +251,7 @@ func ownTool(name string) (string, bool) {
 	if slices.Contains(exposedToolNames, name) {
 		return name, true
 	}
-	if !strings.HasPrefix(name, "mcp") && !strings.Contains(name, "snry-mwp") {
+	if !strings.HasPrefix(name, "mcp") && !strings.Contains(name, "endmin") {
 		return "", false
 	}
 	for _, tool := range ownToolNames {

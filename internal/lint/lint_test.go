@@ -20,11 +20,11 @@ import (
 	"testing"
 )
 
-const modulePath = "github.com/sonroyaalmerol/snry-agy"
+const modulePath = "github.com/sonroyaalmerol/endmin-cli"
 
 var allow = map[string]string{
 	"acp/conn.go:Conn.Wait:R6":                       "bounded by the conn read and write loops",
-	"cmd/snry-agy/main.go:runServe:R6":               "Serve blocks on stdin; the process exits after",
+	"cmd/endmin-cli/main.go:runServe:R6":             "Serve blocks on stdin; the process exits after",
 	"core/core.go:Run.Close:R6":                      "done closer bounded by the run wg",
 	"internal/mcp/server.go:Serve:R6":                "the reader blocks on stdin and drains through the buffered channel after Serve returns",
 	"internal/mwp/worker/askpass.go:StartAskpass:R6": "the accept loop and the handlers end when stop closes the listener and the connection deadline",

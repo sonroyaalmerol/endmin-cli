@@ -1,4 +1,4 @@
-module github.com/sonroyaalmerol/snry-agy
+module github.com/sonroyaalmerol/endmin-cli
 
 go 1.27
 

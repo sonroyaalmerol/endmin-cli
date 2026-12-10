@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/assets"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/vfs"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwpdb"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/assets"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/vfs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwpdb"
 )
 
 const (

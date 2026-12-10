@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/vfs"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwpdb"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/pipeline"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/vfs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwpdb"
 )
 
 func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {

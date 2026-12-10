@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
 )
 
 type fakeVirtual struct {

@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/router"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/skills"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/router"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/skills"
 )
 
 func (d Deps) selectSkills(ctx context.Context, stage, prompt, cwd string) (router.SkillSelection, []string) {

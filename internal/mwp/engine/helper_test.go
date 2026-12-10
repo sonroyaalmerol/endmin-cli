@@ -15,16 +15,16 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/availability"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/engine"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports/portstest"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/router"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker/workertest"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/pipeline"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/router"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker/workertest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 const forbiddenBinary = "p" + "i"
@@ -519,7 +519,7 @@ func (e *env) advanceWithReceipt(outcome string) {
 	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
 	e.receipt(id, "implement", e.store.ArtifactPath(id, 3))
 	res := e.handoff("# Handoff "+workflow.Stages[stage].Name, outcome)
-	want := fmt.Sprintf("Handoff saved: %s. Stop now; snry-agy applies outcome %q automatically when this turn settles.", e.store.ArtifactPath(id, stage), outcome)
+	want := fmt.Sprintf("Handoff saved: %s. Stop now; endmin-cli applies outcome %q automatically when this turn settles.", e.store.ArtifactPath(id, stage), outcome)
 	if res.Text != want || !res.Terminate {
 		e.t.Fatalf("handoff = %+v, want %q", res, want)
 	}

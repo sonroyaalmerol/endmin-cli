@@ -5,8 +5,8 @@ description: MWP workflow routing
 
 # MWP workflow routing
 
-The snry-mwp plugin runs the MWP workflow (Research → Design → Plan → Execute) in this
-conversation. Its MCP tools are listed as `mcp_snry-mwp_mwp_<tool>`, and its hooks deny
+The endmin plugin runs the MWP workflow (Research → Design → Plan → Execute) in this
+conversation. Its MCP tools are listed as `mcp_endmin_mwp_<tool>`, and its hooks deny
 the tool calls that the active stage forbids, so a denial is a routing signal, not an
 error to retry.
 
@@ -52,5 +52,5 @@ error to retry.
   `stage` and a `brief` (what the target stage relies on when skipping ahead, what to
   change or redo when going back), `pause` (stop after this stage), `resume`, or
   `stop`.
-- Runs live under `SNRY_MWP_AGY_DIR/workflows/mwp/runs/<run id>/`; read a stage's
+- Runs live under `ENDMIN_AGY_DIR/workflows/mwp/runs/<run id>/`; read a stage's
   saved handoff there when the user asks what was decided.

@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/core"
+	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 const (

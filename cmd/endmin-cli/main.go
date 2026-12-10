@@ -12,10 +12,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/core"
-	"github.com/sonroyaalmerol/snry-agy/internal/errs"
-	"github.com/sonroyaalmerol/snry-agy/rpc"
-	"github.com/sonroyaalmerol/snry-agy/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/rpc"
+	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 var version = "dev"
@@ -57,17 +57,17 @@ func run(args []string) error {
 }
 
 func printVersion() error {
-	_, err := fmt.Fprintln(os.Stdout, "snry-agy "+version)
+	_, err := fmt.Fprintln(os.Stdout, "endmin-cli "+version)
 	return err
 }
 
 func usage() error {
-	_, err := fmt.Fprintln(os.Stderr, "usage: snry-agy [flags]\n       snry-agy mcp-bridge --socket <path>\n       snry-agy mwp export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>\n       snry-agy mwp ls [--agent-dir <path>] <vpath>\n       snry-agy mwp cat [--agent-dir <path>] <vpath>\n       snry-agy version")
+	_, err := fmt.Fprintln(os.Stderr, "usage: endmin-cli [flags]\n       endmin-cli mcp-bridge --socket <path>\n       endmin-cli mwp export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>\n       endmin-cli mwp ls [--agent-dir <path>] <vpath>\n       endmin-cli mwp cat [--agent-dir <path>] <vpath>\n       endmin-cli version")
 	return err
 }
 
 func runServe(args []string) (err error) {
-	flags := flag.NewFlagSet("snry-agy", flag.ContinueOnError)
+	flags := flag.NewFlagSet("endmin-cli", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	agyPath := flags.String("agy", "", "path to the agy binary")
 	agentDir := flags.String("agent-dir", "", "agent state directory")

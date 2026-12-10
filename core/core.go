@@ -11,13 +11,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/agent"
-	"github.com/sonroyaalmerol/snry-agy/internal/agyagent"
-	"github.com/sonroyaalmerol/snry-agy/internal/errs"
-	"github.com/sonroyaalmerol/snry-agy/internal/idgen"
-	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
-	"github.com/sonroyaalmerol/snry-agy/internal/pubsub"
-	"github.com/sonroyaalmerol/snry-agy/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pubsub"
+	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 const (
@@ -138,14 +138,14 @@ func New(opts ...Option) (*Core, error) {
 }
 
 func DefaultAgentDir() (string, error) {
-	if dir := strings.TrimSpace(os.Getenv("SNRY_AGY_DIR")); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv("ENDMIN_DIR")); dir != "" {
 		return dir, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".snry-agy"), nil
+	return filepath.Join(home, ".endmin-cli"), nil
 }
 
 func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
@@ -339,7 +339,7 @@ func (c *Core) Models(ctx context.Context) ([]Model, error) {
 }
 
 func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
-	dir, err := os.MkdirTemp("", "snry-agy-models-")
+	dir, err := os.MkdirTemp("", "endmin-cli-models-")
 	if err != nil {
 		return nil, err
 	}

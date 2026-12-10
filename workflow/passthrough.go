@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
-	"github.com/sonroyaalmerol/snry-agy/internal/web"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/web"
 )
 
 const (

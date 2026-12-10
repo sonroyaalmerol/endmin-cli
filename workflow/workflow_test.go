@@ -19,15 +19,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
-	"github.com/sonroyaalmerol/snry-agy/agent"
-	"github.com/sonroyaalmerol/snry-agy/internal/acptest"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
-	mwpworkflow "github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/pipeline"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
+	mwpworkflow "github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 const validHandoff = `## Findings

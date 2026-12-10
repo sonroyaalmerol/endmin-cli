@@ -4,9 +4,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
-	"github.com/sonroyaalmerol/snry-agy/agent"
-	"github.com/sonroyaalmerol/snry-agy/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 type options struct {

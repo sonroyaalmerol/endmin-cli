@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/agyhost"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/engine"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/agyhost"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 type hookResult struct {
@@ -138,7 +138,7 @@ func TestHookPreToolUseWithoutStageAllowsQuietly(t *testing.T) {
 			t.Errorf("%s: hook = %+v, want exit 0 and no output", name, got)
 		}
 	}
-	if got := f.hook("pre-tool-use", f.json(map[string]any{"cwd": f.repo, "toolCall": map[string]any{"id": "call-1"}})); got.Code != 0 || got.Stdout != "" || got.Stderr != "snry-mwp: hook: the pre-tool-use payload names no tool; the call is allowed\n" {
+	if got := f.hook("pre-tool-use", f.json(map[string]any{"cwd": f.repo, "toolCall": map[string]any{"id": "call-1"}})); got.Code != 0 || got.Stdout != "" || got.Stderr != "endmin: hook: the pre-tool-use payload names no tool; the call is allowed\n" {
 		t.Fatalf("a payload without a tool = %+v", got)
 	}
 	if _, err := os.Stat(filepath.Join(f.stateDir, "sessions")); !os.IsNotExist(err) {
@@ -152,7 +152,7 @@ func TestHookPreToolUseWithoutStageAllowsQuietly(t *testing.T) {
 			t.Errorf("%s: hook = %+v, want exit 0 and no output", event, got)
 		}
 	}
-	want := "snry-mwp: hook: unknown event \"sub-agent-stop\"; expected pre-tool-use, session-start or stop\n"
+	want := "endmin: hook: unknown event \"sub-agent-stop\"; expected pre-tool-use, session-start or stop\n"
 	if got := f.hook("sub-agent-stop", f.preToolUse("write_to_file", nil)); got.Code != 0 || got.Stdout != "" || got.Stderr != want {
 		t.Fatalf("unknown event = %+v, want stderr %q", got, want)
 	}
@@ -161,7 +161,7 @@ func TestHookPreToolUseWithoutStageAllowsQuietly(t *testing.T) {
 func TestHookLogsRepoRootLookupFailure(t *testing.T) {
 	f := newFixture(t)
 	f.runner.Handler = killRepoRootProbe(f.runner.Handler)
-	want := hookResult{Stderr: fmt.Sprintf("snry-mwp: hook: %s; using %s as the repo root\n", agyhost.RepoRootUnfinishedErr, f.repo)}
+	want := hookResult{Stderr: fmt.Sprintf("endmin: hook: %s; using %s as the repo root\n", agyhost.RepoRootUnfinishedErr, f.repo)}
 	for event, payload := range map[string]string{
 		"pre-tool-use":  f.preToolUse("write_to_file", map[string]any{"TargetFile": filepath.Join(f.repo, "retry.go")}),
 		"session-start": f.json(f.common("SessionStart")),
@@ -198,9 +198,9 @@ func TestHookPreToolUseGatesByStage(t *testing.T) {
 		{name: "design view_file of a project file", stage: workflow.StageDesign, tool: "view_file", args: map[string]any{"AbsolutePath": outside, "IncludeLineNumbers": true}},
 		{name: "design view_file of the task", stage: workflow.StageDesign, tool: "view_file", args: map[string]any{"absolute_path": taskMD}, deny: workflow.ErrNativeVirtual},
 		{name: "design read_file", stage: workflow.StageDesign, tool: "read_file", args: map[string]any{"path": outside}},
-		{name: "design mcp handoff", stage: workflow.StageDesign, tool: "mcp_snry-mwp_mwp_mwp_handoff", args: map[string]any{"markdown": "x"}},
-		{name: "design mcp implement worker", stage: workflow.StageDesign, tool: "mcp_snry-mwp_mwp_implement_worker", args: map[string]any{"prompt": "x"}},
-		{name: "design mcp control", stage: workflow.StageDesign, tool: "mcp__snry-mwp__mwp_control", args: map[string]any{"action": "stop"}},
+		{name: "design mcp handoff", stage: workflow.StageDesign, tool: "mcp_endmin_mwp_mwp_handoff", args: map[string]any{"markdown": "x"}},
+		{name: "design mcp implement worker", stage: workflow.StageDesign, tool: "mcp_endmin_mwp_implement_worker", args: map[string]any{"prompt": "x"}},
+		{name: "design mcp control", stage: workflow.StageDesign, tool: "mcp__endmin__mwp_control", args: map[string]any{"action": "stop"}},
 		{name: "design other mcp tool", stage: workflow.StageDesign, tool: "mcp_other_server_tool", args: map[string]any{}, deny: workflow.ErrPreExecuteToolBlocked},
 		{name: "execute replace outside the run", stage: workflow.StageExecute, tool: "replace_file_content", args: map[string]any{"TargetFile": outside}, deny: workflow.ErrExecuteDirectWrite},
 		{name: "execute multi_replace outside the run", stage: workflow.StageExecute, tool: "multi_replace_file_content", args: map[string]any{"targetFile": outside}, deny: workflow.ErrExecuteDirectWrite},
@@ -228,7 +228,7 @@ func TestHookPreToolUseGatesByStage(t *testing.T) {
 		want := hookResult{}
 		if c.deny != "" {
 			want.Stdout = denyJSON(c.deny)
-			want.Stderr = "snry-mwp: hook: denied: " + c.deny + "\n"
+			want.Stderr = "endmin: hook: denied: " + c.deny + "\n"
 		}
 		if got.Code != 0 || got != want {
 			t.Errorf("%s: hook = %+v, want %+v", c.name, got, want)
@@ -249,7 +249,7 @@ func TestHookPreToolUseAcceptsPayloadAliases(t *testing.T) {
 	f := newFixture(t)
 	f.stageAt(workflow.StageDesign)
 	outside := filepath.Join(f.repo, "retry.go")
-	want := hookResult{Stdout: denyJSON(workflow.ErrPreExecuteToolBlocked), Stderr: "snry-mwp: hook: denied: " + workflow.ErrPreExecuteToolBlocked + "\n"}
+	want := hookResult{Stdout: denyJSON(workflow.ErrPreExecuteToolBlocked), Stderr: "endmin: hook: denied: " + workflow.ErrPreExecuteToolBlocked + "\n"}
 	encodedArgs, err := json.Marshal(map[string]any{"TargetFile": outside})
 	must(t, err)
 	cases := map[string]map[string]any{
@@ -301,11 +301,11 @@ func TestHookPreToolUseFailures(t *testing.T) {
 	host, id := f.stageAt(workflow.StageDesign)
 	outside := filepath.Join(f.repo, "retry.go")
 	write := f.preToolUse("write_to_file", map[string]any{"TargetFile": outside})
-	denied := hookResult{Stdout: denyJSON(workflow.ErrPreExecuteToolBlocked), Stderr: "snry-mwp: hook: denied: " + workflow.ErrPreExecuteToolBlocked + "\n"}
+	denied := hookResult{Stdout: denyJSON(workflow.ErrPreExecuteToolBlocked), Stderr: "endmin: hook: denied: " + workflow.ErrPreExecuteToolBlocked + "\n"}
 
 	for name, payload := range map[string]string{"malformed": "{", "array": "[]", "empty": "", "blank": "  \n"} {
 		got := f.hook("pre-tool-use", payload)
-		if got.Code != 0 || got.Stdout != "" || !strings.HasPrefix(got.Stderr, "snry-mwp: hook: ") {
+		if got.Code != 0 || got.Stdout != "" || !strings.HasPrefix(got.Stderr, "endmin: hook: ") {
 			t.Errorf("%s payload = %+v, want exit 0, no stdout and a stderr note", name, got)
 		}
 	}
@@ -317,7 +317,7 @@ func TestHookPreToolUseFailures(t *testing.T) {
 	data, err := os.ReadFile(path)
 	must(t, err)
 	must(t, os.WriteFile(path, []byte("{not json"), 0o600))
-	if got := f.hook("pre-tool-use", write); got.Code != 0 || got.Stdout != "" || !strings.HasPrefix(got.Stderr, "snry-mwp: hook: read session file "+path+": ") {
+	if got := f.hook("pre-tool-use", write); got.Code != 0 || got.Stdout != "" || !strings.HasPrefix(got.Stderr, "endmin: hook: read session file "+path+": ") {
 		t.Fatalf("corrupt session file = %+v", got)
 	}
 	must(t, os.WriteFile(path, data, 0o600))
@@ -328,7 +328,7 @@ func TestHookPreToolUseFailures(t *testing.T) {
 	statePath := filepath.Join(f.store.RunDir(id), "state.json")
 	must(t, f.store.Remove(statePath))
 	reason := fmt.Sprintf(agyhost.HookStoreDenyFmt, id, "read "+statePath+": file does not exist", path)
-	store := hookResult{Stdout: denyJSON(reason), Stderr: "snry-mwp: hook: denied: " + reason + "\n"}
+	store := hookResult{Stdout: denyJSON(reason), Stderr: "endmin: hook: denied: " + reason + "\n"}
 	if got := f.hook("pre-tool-use", write); got != store {
 		t.Fatalf("store error = %+v, want %+v", got, store)
 	}
@@ -348,7 +348,7 @@ func TestHookPreToolUseFailures(t *testing.T) {
 	f2.stageAt(workflow.StageDesign)
 	must(t, os.WriteFile(filepath.Join(f2.stateDir, modelconfig.FileName), []byte(`{"scouts": "nope"}`), 0o600))
 	got := f2.hook("pre-tool-use", f2.preToolUse("write_to_file", map[string]any{"TargetFile": filepath.Join(f2.repo, "retry.go")}))
-	if got.Stdout == "" || !strings.HasPrefix(got.Stderr, "snry-mwp: hook: denied: MWP stage gating is unavailable: mwp-models.json: ") || !strings.Contains(got.Stdout, f2.stateDir) {
+	if got.Stdout == "" || !strings.HasPrefix(got.Stderr, "endmin: hook: denied: MWP stage gating is unavailable: mwp-models.json: ") || !strings.Contains(got.Stdout, f2.stateDir) {
 		t.Fatalf("engine failure with a live marker must deny: %+v", got)
 	}
 
@@ -356,12 +356,12 @@ func TestHookPreToolUseFailures(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	noDir := agyhost.HookDeps{Runner: f.runner}
 	got = runHook(t, noDir, "pre-tool-use", write)
-	if got.Code != 0 || got.Stdout != "" || got.Stderr != fmt.Sprintf("snry-mwp: hook: %v; no stage is enforced\n", agyhost.ErrNoStateDir) {
+	if got.Code != 0 || got.Stdout != "" || got.Stderr != fmt.Sprintf("endmin: hook: %v; no stage is enforced\n", agyhost.ErrNoStateDir) {
 		t.Fatalf("without a state dir = %+v", got)
 	}
 	for _, event := range []string{"session-start", "stop"} {
 		payload := f.json(f.common("x"))
-		if got := runHook(t, noDir, event, payload); got.Code != 0 || got.Stdout != "" || got.Stderr != fmt.Sprintf("snry-mwp: hook: %v; no stage is enforced\n", agyhost.ErrNoStateDir) {
+		if got := runHook(t, noDir, event, payload); got.Code != 0 || got.Stdout != "" || got.Stderr != fmt.Sprintf("endmin: hook: %v; no stage is enforced\n", agyhost.ErrNoStateDir) {
 			t.Fatalf("%s without a state dir = %+v", event, got)
 		}
 	}

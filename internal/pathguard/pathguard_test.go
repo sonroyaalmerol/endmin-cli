@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 func TestResolveExisting(t *testing.T) {
@@ -51,7 +51,7 @@ func TestResolveExisting(t *testing.T) {
 }
 
 func TestResolveExistingKeepsUnresolvableRoot(t *testing.T) {
-	path := string(filepath.Separator) + "snry-agy-pathguard-missing"
+	path := string(filepath.Separator) + "endmin-cli-pathguard-missing"
 	got, err := pathguard.ResolveExisting(path)
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestResolveLenientMatchesResolveExisting(t *testing.T) {
 	if got := pathguard.ResolveLenient(missing); got != resolved {
 		t.Fatalf("lenient = %q, want %q", got, resolved)
 	}
-	unresolvable := string(filepath.Separator) + "snry-agy-pathguard-missing"
+	unresolvable := string(filepath.Separator) + "endmin-cli-pathguard-missing"
 	if got := pathguard.ResolveLenient(unresolvable); got != unresolvable {
 		t.Fatalf("lenient = %q, want %q", got, unresolvable)
 	}

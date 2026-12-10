@@ -323,7 +323,7 @@ Resolving it needs either quota (wait for the weekly reset or upgrade) or a seco
 that fakes the model endpoint (`--cloud_code_endpoint` / `AGY_LLM_GATEWAY_URL`), which is out
 of scope for grounding and would not prove normal behaviour.
 
-## 7. Consequences for snry-agy
+## 7. Consequences for endmin-cli
 
 - One `agy acp` process per harness session; `session/new` per stage (the design's
   "one long-lived process per session" holds at the process level, with ACP sessions per

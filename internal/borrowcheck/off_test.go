@@ -5,7 +5,7 @@ package borrowcheck
 import (
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/raceflag"
+	"github.com/sonroyaalmerol/endmin-cli/internal/raceflag"
 )
 
 func TestGuardDisabledIsFree(t *testing.T) {

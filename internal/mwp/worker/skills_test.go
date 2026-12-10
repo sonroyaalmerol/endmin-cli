@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker"
 )
 
 func installSkill(t *testing.T) string {
@@ -17,8 +17,8 @@ func installSkill(t *testing.T) string {
 	write(t, filepath.Join(root, "react", "SKILL.md"), "---\nname: react\ndescription: React components\n---\n")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PI_CODING_AGENT_DIR", "")
-	t.Setenv("SNRY_MWP_SKILL_ROOTS", root)
-	t.Setenv("SNRY_MWP_SKILLS", "")
+	t.Setenv("ENDMIN_SKILL_ROOTS", root)
+	t.Setenv("ENDMIN_SKILLS", "")
 	return root
 }
 
@@ -80,7 +80,7 @@ func TestScoutSkillRejectsUnsafeInput(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("SNRY_MWP_SKILLS", tc.allowlist)
+			t.Setenv("ENDMIN_SKILLS", tc.allowlist)
 			got, err := worker.ScoutSkill(tc.skill, tc.path, 0, 0)
 			if err == nil || err.Error() != tc.want || got != "" {
 				t.Fatalf("ScoutSkill(%q, %q) = %q, %v; want %q", tc.skill, tc.path, got, err, tc.want)
@@ -88,7 +88,7 @@ func TestScoutSkillRejectsUnsafeInput(t *testing.T) {
 		})
 	}
 
-	t.Setenv("SNRY_MWP_SKILLS", "golang,react")
+	t.Setenv("ENDMIN_SKILLS", "golang,react")
 	if _, err := worker.ScoutSkill("golang", "", 0, 0); err != nil {
 		t.Fatalf("an allowlisted skill must be readable: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestScoutSkillReadsLargeSkillFiles(t *testing.T) {
 	root := installSkill(t)
 	body := strings.Repeat("padding line\n", 200000)
 	write(t, filepath.Join(root, "golang", "references", "big.md"), "---\nname: big\ndescription: big reference\n---\n"+body)
-	t.Setenv("SNRY_MWP_SKILLS", "golang")
+	t.Setenv("ENDMIN_SKILLS", "golang")
 	got, err := worker.ScoutSkill("golang", "references/big.md", 1, 2)
 	must(t, err)
 	if got != "golang/references/big.md:1: ---\ngolang/references/big.md:2: name: big" {
@@ -108,11 +108,11 @@ func TestScoutSkillReadsLargeSkillFiles(t *testing.T) {
 
 func TestScoutSkillDiscoversTheAgentDir(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("SNRY_MWP_SKILL_ROOTS", "")
-	t.Setenv("SNRY_MWP_SKILLS", "")
+	t.Setenv("ENDMIN_SKILL_ROOTS", "")
+	t.Setenv("ENDMIN_SKILLS", "")
 	agentDir := t.TempDir()
 	write(t, filepath.Join(agentDir, "skills", "golang", "SKILL.md"), "---\nname: golang\ndescription: Go style\n---\nbody\n")
-	t.Setenv("SNRY_AGY_DIR", agentDir)
+	t.Setenv("ENDMIN_DIR", agentDir)
 	got, err := worker.ScoutSkill("golang", "", 1, 1)
 	must(t, err)
 	if got != "golang/SKILL.md:1: ---" {

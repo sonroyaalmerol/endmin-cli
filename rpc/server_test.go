@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
-	"github.com/sonroyaalmerol/snry-agy/core"
-	"github.com/sonroyaalmerol/snry-agy/internal/acptest"
-	"github.com/sonroyaalmerol/snry-agy/rpc"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/rpc"
 )
 
 type harness struct {

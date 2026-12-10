@@ -17,7 +17,7 @@ import (
 
 func buildBinary(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "snry-agy")
+	bin := filepath.Join(t.TempDir(), "endmin-cli")
 	cmd := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v: %s", err, out)
@@ -32,7 +32,7 @@ func TestBinary(t *testing.T) {
 		if err != nil {
 			t.Fatalf("version: %v: %s", err, out)
 		}
-		if !strings.HasPrefix(strings.TrimSpace(string(out)), "snry-agy ") {
+		if !strings.HasPrefix(strings.TrimSpace(string(out)), "endmin-cli ") {
 			t.Fatalf("version output = %q", out)
 		}
 	})
@@ -81,7 +81,7 @@ func TestBinary(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, bin, "mcp-bridge", "--socket", socket)
-		cmd.Env = append(os.Environ(), "SNRY_AGY_BRIDGE_TOKEN="+token)
+		cmd.Env = append(os.Environ(), "ENDMIN_BRIDGE_TOKEN="+token)
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
 			t.Fatal(err)

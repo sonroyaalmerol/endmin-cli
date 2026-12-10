@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
 )
 
 const (
 	bridgeServerName = "mwp"
 	bridgeSocketArg  = "--socket"
-	bridgeTokenEnv   = "SNRY_AGY_BRIDGE_TOKEN"
+	bridgeTokenEnv   = "ENDMIN_BRIDGE_TOKEN"
 
 	researchMarker = "MWP Research ("
 )

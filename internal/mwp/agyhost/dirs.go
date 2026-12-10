@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker"
 )
 
 const (
-	StateDirEnv  = "SNRY_MWP_AGY_DIR"
-	ModelEnv     = "SNRY_MWP_AGY_MODEL"
-	WorkspaceEnv = "SNRY_MWP_AGY_WORKSPACE"
+	StateDirEnv  = "ENDMIN_AGY_DIR"
+	ModelEnv     = "ENDMIN_AGY_MODEL"
+	WorkspaceEnv = "ENDMIN_AGY_WORKSPACE"
 	xdgConfigEnv = "XDG_CONFIG_HOME"
 
 	sessionsDirName = "sessions"
@@ -35,7 +35,7 @@ const (
 	RepoRootUnavailableFmt = "%v; using %s as the repo root"
 )
 
-var ErrNoStateDir = errors.New("cannot determine the agy state directory; set SNRY_MWP_AGY_DIR")
+var ErrNoStateDir = errors.New("cannot determine the agy state directory; set ENDMIN_AGY_DIR")
 
 func StateDir(getenv func(string) string, home string) string {
 	if getenv != nil {
@@ -43,13 +43,13 @@ func StateDir(getenv func(string) string, home string) string {
 			return dir
 		}
 		if xdg := strings.TrimSpace(getenv(xdgConfigEnv)); xdg != "" {
-			return filepath.Join(xdg, "snry-mwp", "agy")
+			return filepath.Join(xdg, "endmin", "agy")
 		}
 	}
 	if home == "" {
 		return ""
 	}
-	return filepath.Join(home, ".config", "snry-mwp", "agy")
+	return filepath.Join(home, ".config", "endmin", "agy")
 }
 
 func SessionsDir(stateDir string) string {

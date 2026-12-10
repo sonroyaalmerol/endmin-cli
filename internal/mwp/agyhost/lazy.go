@@ -11,15 +11,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mcp"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/engine"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
 )
 
 const (
 	RootsTimeout = 10 * time.Second
 
-	lazyLogFmt          = "snry-mwp: workspace: %s\n"
+	lazyLogFmt          = "endmin: workspace: %s\n"
 	ModelsFallbackFmt   = "%v; listing tools without model preferences"
 	NoRootsFmt          = "client reported no roots; using %s"
 	RootsUnavailableFmt = "%v; using %s"

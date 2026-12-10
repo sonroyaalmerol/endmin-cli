@@ -3,7 +3,7 @@ package core
 import (
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/pubsub"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pubsub"
 )
 
 type Subscription = pubsub.Subscription[Event]

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker"
 )
 
 func askpassRequest(t *testing.T, sock, prompt string) string {

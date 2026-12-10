@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
-	"github.com/sonroyaalmerol/snry-agy/internal/acptest"
-	"github.com/sonroyaalmerol/snry-agy/internal/agyagent"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 )
 
 type argvRecorder struct {

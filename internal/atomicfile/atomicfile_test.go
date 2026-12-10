@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/atomicfile"
+	"github.com/sonroyaalmerol/endmin-cli/internal/atomicfile"
 )
 
 func TestWrite(t *testing.T) {

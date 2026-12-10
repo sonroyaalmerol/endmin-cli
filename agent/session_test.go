@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
-	"github.com/sonroyaalmerol/snry-agy/agent"
-	"github.com/sonroyaalmerol/snry-agy/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 )
 
 func newRuntime(t *testing.T, mutate func(*agent.Options)) (*agent.Runtime, *acptest.Fake) {
@@ -217,7 +217,7 @@ func TestAgentProfileArgsAreForwarded(t *testing.T) {
 	dir := t.TempDir()
 	rt, err := agent.New(t.Context(), agent.Options{
 		Starter:   starter,
-		Agent:     "snry-mwp",
+		Agent:     "endmin",
 		GeminiDir: filepath.Join(dir, "gemini"),
 		LogFile:   filepath.Join(dir, "logs", "acp-run.log"),
 	})
@@ -231,7 +231,7 @@ func TestAgentProfileArgsAreForwarded(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	want := "acp --agent snry-mwp --gemini-dir " + filepath.Join(dir, "gemini") + " --log-file " + filepath.Join(dir, "logs", "acp-run.log")
+	want := "acp --agent endmin --gemini-dir " + filepath.Join(dir, "gemini") + " --log-file " + filepath.Join(dir, "logs", "acp-run.log")
 	if strings.Join(gotArgs, " ") != want {
 		t.Fatalf("args = %q, want %q", strings.Join(gotArgs, " "), want)
 	}

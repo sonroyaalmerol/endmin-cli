@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/pathguard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 const (

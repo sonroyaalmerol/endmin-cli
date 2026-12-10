@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
-	"github.com/sonroyaalmerol/snry-agy/internal/borrowcheck"
-	"github.com/sonroyaalmerol/snry-agy/internal/pubsub"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/borrowcheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pubsub"
 )
 
 const (

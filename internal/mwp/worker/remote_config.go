@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	TargetsAgentDirEnv = "SNRY_MWP_AGENT_DIR"
+	TargetsAgentDirEnv = "ENDMIN_AGENT_DIR"
 	TargetsFileName    = "mwp-targets.json"
-	targetsUserDir     = "snry-mwp"
+	targetsUserDir     = "endmin"
 )
 
 var ErrNoTargets = errors.New(ErrNoTargetsText)

@@ -102,7 +102,7 @@ The MWP engine is already host-agnostic and runs in-process:
 
 Paths not taken: the agyhost spawn-seam fallback (unnecessary, the host seam is public), and
 alternative B (wrapping the engine binary as a subprocess adapter). Both remain viable if a
-later pass finds `ports.Host` insufficient. Consequence for the design: snry-agy supplies
+later pass finds `ports.Host` insufficient. Consequence for the design: endmin-cli supplies
 `ports.Host` (session → ACP) and may leave `worker.Runner` as `worker.ExecRunner` or replace
 it with an ACP-backed runner for the subagent tools. The engine now lives in-tree at
 `internal/mwp`, so no external adapter binary or extension is involved.
@@ -139,7 +139,7 @@ collide), then all import lines rewritten and `gofmt -l .` empty, with
 ## G5 — toolchain: PASS
 
 Local `go1.27.5` satisfies `go 1.27` / `toolchain go1.27.5`; `GOTOOLCHAIN=auto` is set, so
-the same directive can be used in snry-agy without a download.
+the same directive can be used in endmin-cli without a download.
 
 ## Virtual-path gating and the native redirect
 
@@ -167,5 +167,5 @@ runs first.
   `This is an MWP virtual file. Use mwp_read / mwp_ls / mwp_grep with the same path.`
   The agent file-system hooks deny virtual writes with `agent.ErrVirtualWrite`. bash cannot
   see virtual files by design.
-- `snry-agy mwp ls`, `mwp cat` and `mwp export` use the same `Rel`/`Contains` resolution,
+- `endmin-cli mwp ls`, `mwp cat` and `mwp export` use the same `Rel`/`Contains` resolution,
   so an absolute path outside the root and a `..` key both fail before touching the store.

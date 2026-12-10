@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/skills"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/skills"
 )
 
 const (

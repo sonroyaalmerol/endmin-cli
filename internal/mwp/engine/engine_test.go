@@ -6,10 +6,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/availability"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/engine"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker"
 )
 
 func TestExecuteAndCommandDispatch(t *testing.T) {
@@ -69,7 +69,7 @@ func TestOnBeforeCompactDelegates(t *testing.T) {
 		return ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "Summary."}}, Usage: []byte(`{"totalTokens":7}`)}, nil
 	}
 	res = e.engine.OnBeforeCompact(e.ctx, engine.CompactionEvent{Reason: "manual", Transcript: "user: hi", ModifiedPaths: []string{"a.go"}})
-	if res.Cancel || res.Summary != "Summary.\n\nModified paths tracked by snry-agy: a.go" || res.ModelID != "glm-5.3-flash" || res.Provider != "zai" || string(res.Usage) != `{"totalTokens":7}` {
+	if res.Cancel || res.Summary != "Summary.\n\nModified paths tracked by endmin-cli: a.go" || res.ModelID != "glm-5.3-flash" || res.Provider != "zai" || string(res.Usage) != `{"totalTokens":7}` {
 		t.Fatalf("compaction = %+v", res)
 	}
 	if saved, err := availability.LoadReplacement(e.agentDir, availability.RoleCompaction); err != nil || saved != nil {

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
-	"github.com/sonroyaalmerol/snry-agy/internal/pubsub"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pubsub"
 )
 
 func newBenchRuntime(tb testing.TB) (*Runtime, *Session) {

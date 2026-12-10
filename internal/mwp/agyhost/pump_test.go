@@ -7,10 +7,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/agyhost"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/engine"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/agyhost"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
 )
 
 func TestDrainIsBounded(t *testing.T) {

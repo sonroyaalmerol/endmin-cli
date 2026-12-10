@@ -17,13 +17,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mcp"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/agyhost"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/engine"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker/workertest"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/agyhost"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker/workertest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 var toolOrder = []string{"mwp_start", "mwp_control", "mwp_handoff", "agy_worker", "implement_worker", "mwp_read", "mwp_ls", "mwp_grep", "mwp_knowledge_search"}
@@ -266,8 +266,8 @@ func TestLazyHandlerFallsBackToCwdWhenRootsUnavailable(t *testing.T) {
 		roots func() *fakeRoots
 		log   string
 	}{
-		"error": {roots: func() *fakeRoots { return &fakeRoots{err: errors.New("roots disabled by policy")} }, log: "snry-mwp: workspace: roots disabled by policy; using %s\n"},
-		"empty": {roots: func() *fakeRoots { return &fakeRoots{} }, log: "snry-mwp: workspace: client reported no roots; using %s\n"},
+		"error": {roots: func() *fakeRoots { return &fakeRoots{err: errors.New("roots disabled by policy")} }, log: "endmin: workspace: roots disabled by policy; using %s\n"},
+		"empty": {roots: func() *fakeRoots { return &fakeRoots{} }, log: "endmin: workspace: client reported no roots; using %s\n"},
 		"none":  {log: ""},
 	}
 	for name, tc := range cases {
@@ -311,7 +311,7 @@ func TestLazyHandlerLogsRepoRootLookupFailure(t *testing.T) {
 	if isError || !strings.Contains(text, "MWP Research (run-") {
 		t.Fatalf("mwp_start = %q (%v)", text, isError)
 	}
-	want := fmt.Sprintf("snry-mwp: workspace: %s; using %s as the repo root\n", agyhost.RepoRootUnfinishedErr, f.repo)
+	want := fmt.Sprintf("endmin: workspace: %s; using %s as the repo root\n", agyhost.RepoRootUnfinishedErr, f.repo)
 	session := filepath.Join(f.stateDir, "sessions", agyhost.SessionKey(f.repo)+".json")
 	if l.Workspace() != f.repo || f.log.String() != want || l.Host().SessionPath() != session {
 		t.Fatalf("workspace = %q log = %q session = %s, want log %q and session %s", l.Workspace(), f.log.String(), l.Host().SessionPath(), want, session)
@@ -369,7 +369,7 @@ func TestLazyHandlerReportsBuildFailures(t *testing.T) {
 	f := newFixture(t)
 	must(t, os.WriteFile(filepath.Join(f.stateDir, modelconfig.FileName), []byte(`{"scouts": "nope"}`), 0o600))
 	l = agyhost.NewLazyHandler(f.options(f.repo), &fakeRoots{roots: []string{f.repo}})
-	if !slices.Equal(toolNames(l.Tools()), toolOrder) || !strings.HasPrefix(f.log.String(), "snry-mwp: workspace: mwp-models.json: ") {
+	if !slices.Equal(toolNames(l.Tools()), toolOrder) || !strings.HasPrefix(f.log.String(), "endmin: workspace: mwp-models.json: ") {
 		t.Fatalf("tools = %q log = %q", toolNames(l.Tools()), f.log.String())
 	}
 	_, err = l.Call(f.ctx, "mwp_start", json.RawMessage(taskJSON(startPrompt)), nil)
@@ -448,7 +448,7 @@ func TestLazyHandlerServesMCP(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
-	go func() { done <- mcp.Serve(ctx, inr, outw, l, mcp.ServerInfo{Name: "snry-mwp", Version: "t"}) }()
+	go func() { done <- mcp.Serve(ctx, inr, outw, l, mcp.ServerInfo{Name: "endmin", Version: "t"}) }()
 	reader := bufio.NewReader(outr)
 	send := func(text string) {
 		t.Helper()

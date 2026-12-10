@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports/portstest"
 )
 
 type doerFunc func(req *http.Request) (*http.Response, error)

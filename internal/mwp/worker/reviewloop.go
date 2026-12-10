@@ -3,7 +3,7 @@ package worker
 import (
 	"sync"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/pipeline"
 )
 
 const ReviewChangeLimit = 2

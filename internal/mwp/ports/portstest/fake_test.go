@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
 )
 
 func TestFakeImplementsHost(t *testing.T) {

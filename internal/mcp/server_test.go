@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mcp"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/engine"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
 )
 
-var info = mcp.ServerInfo{Name: "snry-mwp", Version: "1.2.3"}
+var info = mcp.ServerInfo{Name: "endmin", Version: "1.2.3"}
 
 type reply struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -474,7 +474,7 @@ func TestServeOverPipeUntilCancel(t *testing.T) {
 		}
 		list = append(list, replies(t, text)...)
 	}
-	if len(list) != 2 || string(list[0].Result) != `{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"snry-mwp","version":"1.2.3"}}` || string(list[1].Result) != `{"tools":[{"name":"only","description":"","inputSchema":{"type":"object"}}]}` {
+	if len(list) != 2 || string(list[0].Result) != `{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"endmin","version":"1.2.3"}}` || string(list[1].Result) != `{"tools":[{"name":"only","description":"","inputSchema":{"type":"object"}}]}` {
 		t.Fatalf("replies = %+v", list)
 	}
 	cancel()

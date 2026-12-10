@@ -10,8 +10,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
-	"github.com/sonroyaalmerol/snry-agy/agent"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 )
 
 func TestBorrowedPayloadsAreNotMutated(t *testing.T) {

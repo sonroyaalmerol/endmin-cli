@@ -13,7 +13,7 @@ The workflow runs autonomously. Each stage loads only its contract, the task, th
 
 - `advance` opens the next stage in a fresh session with the same primary model and thinking level.
 - `done` ends the run: Research for audit-only tasks, or Execute after the primary has reviewed and verified the change.
-- `blocked` saves the evidence as `recovery-<n>.md` and restarts Research to find a different safe approach. After two recovery passes snry-agy stops and asks the operator for guidance.
+- `blocked` saves the evidence as `recovery-<n>.md` and restarts Research to find a different safe approach. After two recovery passes endmin-cli stops and asks the operator for guidance.
 
 Each handoff is validated against its stage's `## Output` section before it is saved: the listed `##` headings must be present with real content and the outcome must be allowed for that stage. A stage that ends without an accepted handoff is re-opened with a repair message naming the file, headings and outcomes; after two repairs the stage records a blocked handoff and Research recovers.
 
@@ -25,4 +25,4 @@ Explicit overrides, typed in any stage session:
 - `/mwp-override <instruction>` steers the running stage and is saved to `overrides.md`, which takes precedence in every later stage.
 - `/mwp-next` applies the saved outcome immediately.
 
-Project edits happen only in Execute, and only through the implementation worker (the configured implementer chain in `mwp-models.json`, chosen by quota); the primary model briefs it and reviews and verifies every pass itself. Stable stage contracts are references; `runs/<id>/` contains private working artifacts. Prefer paths and decisions over pasted logs. If a model becomes unavailable, snry-agy offers eligible replacements or Wait. A replacement survives stage changes and is cleared when the original's quota is verified. Failed requests are never rerun automatically. Workflow sessions block automatic compaction; explicit emergency `/compact` stays within the configured dedicated compaction models and never uses the primary model.
+Project edits happen only in Execute, and only through the implementation worker (the configured implementer chain in `mwp-models.json`, chosen by quota); the primary model briefs it and reviews and verifies every pass itself. Stable stage contracts are references; `runs/<id>/` contains private working artifacts. Prefer paths and decisions over pasted logs. If a model becomes unavailable, endmin-cli offers eligible replacements or Wait. A replacement survives stage changes and is cleared when the original's quota is verified. Failed requests are never rerun automatically. Workflow sessions block automatic compaction; explicit emergency `/compact` stays within the configured dedicated compaction models and never uses the primary model.

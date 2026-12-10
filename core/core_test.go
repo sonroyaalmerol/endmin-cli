@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
-	"github.com/sonroyaalmerol/snry-agy/agent"
-	"github.com/sonroyaalmerol/snry-agy/core"
-	"github.com/sonroyaalmerol/snry-agy/internal/acptest"
-	"github.com/sonroyaalmerol/snry-agy/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 func newCore(t *testing.T, starter *acptest.Host, opts ...core.Option) *core.Core {

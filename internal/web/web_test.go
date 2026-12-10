@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/web"
+	"github.com/sonroyaalmerol/endmin-cli/internal/web"
 )
 
 type request struct {

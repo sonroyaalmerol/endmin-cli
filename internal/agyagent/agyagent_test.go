@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/agyagent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 )
 
 func testSpec() agyagent.Spec {
@@ -27,7 +27,7 @@ func TestRenderGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `---
-name: snry-mwp
+name: endmin
 description: "MWP harness driver."
 mainAgent: true
 subagent: false
@@ -41,7 +41,7 @@ mcpServers:
       mwp_read: {eager: true}
       read: {eager: true}
 ---
-# snry-mwp
+# endmin
 
 Only the mcp_mwp_* tools are available.
 `
@@ -56,7 +56,7 @@ func TestRenderRejectsInvalidSpecs(t *testing.T) {
 		mutate func(*agyagent.Spec)
 	}{
 		{"empty name", func(s *agyagent.Spec) { s.Name = "" }},
-		{"name with space", func(s *agyagent.Spec) { s.Name = "snry mwp" }},
+		{"name with space", func(s *agyagent.Spec) { s.Name = "endmin cli" }},
 		{"server with slash", func(s *agyagent.Spec) { s.Server = "mwp/tools" }},
 		{"empty tool", func(s *agyagent.Spec) { s.Tools = []string{""} }},
 		{"tool with colon", func(s *agyagent.Spec) { s.Tools = []string{"mwp:read"} }},
@@ -97,7 +97,7 @@ func TestInstallWritesAgentAndLinksAppData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantAgent := filepath.Join(agentDir, "agy", "gemini", "config", "agents", "snry-mwp", "agent.md")
+	wantAgent := filepath.Join(agentDir, "agy", "gemini", "config", "agents", "endmin", "agent.md")
 	if profile.AgentFile != wantAgent {
 		t.Fatalf("agent file = %q, want %q", profile.AgentFile, wantAgent)
 	}
@@ -209,7 +209,7 @@ func TestProfileArgs(t *testing.T) {
 		LogFile:   "/tmp/agent/logs/acp-run.log",
 	}
 	got := strings.Join(profile.Args(), " ")
-	want := "--agent snry-mwp --gemini-dir /tmp/agent/gemini --log-file /tmp/agent/logs/acp-run.log"
+	want := "--agent endmin --gemini-dir /tmp/agent/gemini --log-file /tmp/agent/logs/acp-run.log"
 	if got != want {
 		t.Fatalf("args = %q, want %q", got, want)
 	}
@@ -219,7 +219,7 @@ func TestProfileArgs(t *testing.T) {
 }
 
 func TestFallbackSince(t *testing.T) {
-	const line = "some log\nAgent \"snry-mwp\" not found, falling back to default\nmore\n"
+	const line = "some log\nAgent \"endmin\" not found, falling back to default\nmore\n"
 	dir := t.TempDir()
 	logFile := filepath.Join(dir, "acp.log")
 	if err := os.WriteFile(logFile, []byte(line), 0o600); err != nil {
@@ -250,7 +250,7 @@ func TestFallbackSince(t *testing.T) {
 func TestFallbackSinceHonoursOffset(t *testing.T) {
 	dir := t.TempDir()
 	logFile := filepath.Join(dir, "acp.log")
-	first := "Agent \"snry-mwp\" not found, falling back to default\n"
+	first := "Agent \"endmin\" not found, falling back to default\n"
 	if err := os.WriteFile(logFile, []byte(first), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 )
 
 func TestIgnoreClosed(t *testing.T) {

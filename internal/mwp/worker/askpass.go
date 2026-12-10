@@ -13,11 +13,11 @@ import (
 )
 
 const (
-	AskpassEnv         = "SNRY_MWP_ASKPASS"
+	AskpassEnv         = "ENDMIN_ASKPASS"
 	askpassPromptLimit = 1024
 	askpassTimeout     = 10 * time.Second
 	askpassDialTimeout = 5 * time.Second
-	askpassDirPrefix   = "snry-mwp-askpass-"
+	askpassDirPrefix   = "endmin-askpass-"
 	askpassSocketName  = "s"
 )
 

@@ -8,18 +8,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
-	"github.com/sonroyaalmerol/snry-agy/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 )
 
 func TestFlagsIncludeAgentProfile(t *testing.T) {
 	cfg := acp.Config{
 		AddDirs:   []string{"/tmp/one"},
-		Agent:     "snry-mwp",
+		Agent:     "endmin",
 		GeminiDir: "/tmp/agent/agy/gemini",
 		LogFile:   "/tmp/agent/agy/logs/acp-run.log",
 	}
-	want := "acp --add-dir /tmp/one --agent snry-mwp --gemini-dir /tmp/agent/agy/gemini --log-file /tmp/agent/agy/logs/acp-run.log"
+	want := "acp --add-dir /tmp/one --agent endmin --gemini-dir /tmp/agent/agy/gemini --log-file /tmp/agent/agy/logs/acp-run.log"
 	if got := strings.Join(cfg.Flags(), " "); got != want {
 		t.Fatalf("flags = %q, want %q", got, want)
 	}

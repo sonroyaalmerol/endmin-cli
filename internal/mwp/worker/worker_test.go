@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/llm"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports/portstest"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker/workertest"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/pipeline"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker/workertest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 var stampRe = regexp.MustCompile(`^\d\d:\d\d:\d\d$`)
@@ -630,8 +630,8 @@ func TestFeedFinishTwice(t *testing.T) {
 }
 
 func TestExecRunnerEnv(t *testing.T) {
-	runner := worker.ExecRunner{Env: []string{"SNRY_TEST_VALUE=from-env"}}
-	result, err := runner.Run(context.Background(), "sh", []string{"-c", "printf %s \"$SNRY_TEST_VALUE\""}, worker.RunOpts{}, nil)
+	runner := worker.ExecRunner{Env: []string{"ENDMIN_TEST_VALUE=from-env"}}
+	result, err := runner.Run(context.Background(), "sh", []string{"-c", "printf %s \"$ENDMIN_TEST_VALUE\""}, worker.RunOpts{}, nil)
 	must(t, err)
 	if result.Stdout != "from-env" || result.Code != 0 {
 		t.Fatalf("result = %+v", result)

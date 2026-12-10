@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwpdb"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwpdb"
 )
 
 const (

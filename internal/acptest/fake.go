@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
 )
 
 type Script struct {

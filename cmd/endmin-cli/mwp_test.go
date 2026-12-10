@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/core"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/knowledge"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/knowledge"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 type treeFile struct {
@@ -245,7 +245,7 @@ func TestMWPInvalidArguments(t *testing.T) {
 
 func TestResolveAgentDirMatchesCoreDefault(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
-	t.Setenv("SNRY_AGY_DIR", dir)
+	t.Setenv("ENDMIN_DIR", dir)
 	want, err := core.DefaultAgentDir()
 	if err != nil {
 		t.Fatal(err)

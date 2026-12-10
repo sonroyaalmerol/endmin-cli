@@ -25,14 +25,14 @@ if git grep -n -e '"pi"' -- '*.go'; then
 fi
 
 deps=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./... |
-	grep -v '^github.com/sonroyaalmerol/snry-agy' | grep -v '^$' || true)
+	grep -v '^github.com/sonroyaalmerol/endmin-cli' | grep -v '^$' || true)
 if [ -n "$deps" ]; then
 	printf 'forbidden dependencies outside the module:\n%s\n' "$deps" >&2
 	exit 1
 fi
 
 pipeline=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./internal/mwp/pipeline |
-	grep -v '^$' | grep -v '^github.com/sonroyaalmerol/snry-agy/internal/mwp/pipeline$' || true)
+	grep -v '^$' | grep -v '^github.com/sonroyaalmerol/endmin-cli/internal/mwp/pipeline$' || true)
 if [ -n "$pipeline" ]; then
 	printf 'forbidden dependencies in internal/mwp/pipeline:\n%s\n' "$pipeline" >&2
 	exit 1

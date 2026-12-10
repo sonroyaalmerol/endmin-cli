@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/atomicfile"
+	"github.com/sonroyaalmerol/endmin-cli/internal/atomicfile"
 )
 
 var (

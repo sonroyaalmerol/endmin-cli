@@ -14,14 +14,14 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp"
 
-	"github.com/sonroyaalmerol/snry-agy/acp"
-	"github.com/sonroyaalmerol/snry-agy/internal/errs"
-	"github.com/sonroyaalmerol/snry-agy/internal/idgen"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 )
 
-const bridgeDirPattern = "snry-agy-bridge-"
+const bridgeDirPattern = "endmin-cli-bridge-"
 
 type bridge struct {
 	host  *Host
@@ -95,7 +95,7 @@ func (b *bridge) handle(ctx context.Context, conn net.Conn) {
 		return
 	}
 	handler := &bridgeHandler{host: b.host}
-	if err := mwp.MCPServe(ctx, reader, conn, handler, mwp.MCPServerInfo{Name: "snry-agy", Version: "1"}); err != nil && !errors.Is(err, io.EOF) {
+	if err := mwp.MCPServe(ctx, reader, conn, handler, mwp.MCPServerInfo{Name: "endmin-cli", Version: "1"}); err != nil && !errors.Is(err, io.EOF) {
 		b.host.log.Debug("workflow: bridge", "error", err)
 	}
 }

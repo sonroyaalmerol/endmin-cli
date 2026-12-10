@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/ports/portstest"
 )
 
 func TestGuardrails_Kickoff(t *testing.T) {

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/availability"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 func TestGuardrails_WriteWorkerArtifact(t *testing.T) {
@@ -177,7 +177,7 @@ func TestGuardrails_ExecStream(t *testing.T) {
 		t.Fatalf("lines = %d bytes then %q", len(tail[0]), tail[1])
 	}
 
-	missing, err := runner.Run(ctx, "snry-missing-binary-xyz", nil, worker.RunOpts{Cwd: t.TempDir(), Timeout: time.Second}, nil)
+	missing, err := runner.Run(ctx, "endmin-missing-binary-xyz", nil, worker.RunOpts{Cwd: t.TempDir(), Timeout: time.Second}, nil)
 	must(t, err)
 	if missing.Code != 1 || missing.Stderr == "" {
 		t.Fatalf("missing = %+v", missing)
@@ -579,7 +579,7 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	if !store.HasWorkerReceipt(e.fake, runID, "discover") || !slices.Equal(store.ResearchInputs(e.fake, runID), []string{scoutPath}) {
 		t.Fatalf("discover receipt missing")
 	}
-	if prompt := e.lastLLMPrompt(); !strings.Contains(prompt, "Stage contract (follow the worker instructions only; snry-agy handles approvals and saves your response):\nDISCOVER CONTRACT.") || strings.Contains(prompt, "Implementation handoff") {
+	if prompt := e.lastLLMPrompt(); !strings.Contains(prompt, "Stage contract (follow the worker instructions only; endmin-cli handles approvals and saves your response):\nDISCOVER CONTRACT.") || strings.Contains(prompt, "Implementation handoff") {
 		t.Fatalf("discover task = %q", prompt)
 	}
 	if info, err := store.Stat(scoutPath); err != nil || info.Mode().Perm() != 0o600 {

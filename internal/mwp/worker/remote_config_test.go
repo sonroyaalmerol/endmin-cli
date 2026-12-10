@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/worker"
 )
 
 func writeTargets(t *testing.T, path, body string, mode os.FileMode) {
@@ -143,7 +143,7 @@ func TestTargetsPath(t *testing.T) {
 	t.Setenv(worker.TargetsAgentDirEnv, agentDir)
 	t.Setenv("XDG_CONFIG_HOME", configDir)
 	agentPath := filepath.Join(agentDir, worker.TargetsFileName)
-	if got := worker.TargetsPath(); got != filepath.Join(configDir, "snry-mwp", "targets.json") {
+	if got := worker.TargetsPath(); got != filepath.Join(configDir, "endmin", "targets.json") {
 		t.Fatalf("missing agent file = %q", got)
 	}
 	writeTargets(t, agentPath, `{"ssh":{}}`, 0o600)
@@ -151,7 +151,7 @@ func TestTargetsPath(t *testing.T) {
 		t.Fatalf("agent file = %q, want %q", got, agentPath)
 	}
 	t.Setenv(worker.TargetsAgentDirEnv, "")
-	userPath := filepath.Join(configDir, "snry-mwp", "targets.json")
+	userPath := filepath.Join(configDir, "endmin", "targets.json")
 	writeTargets(t, userPath, `{"ssh":{}}`, 0o600)
 	if got := worker.TargetsPath(); got != userPath {
 		t.Fatalf("user config = %q, want %q", got, userPath)

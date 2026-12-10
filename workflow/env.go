@@ -4,7 +4,7 @@ import (
 	"encoding/hex"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/idgen"
+	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 )
 
 func (h *Host) AgentDir() string {

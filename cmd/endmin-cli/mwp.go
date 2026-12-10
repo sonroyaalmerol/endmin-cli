@@ -12,17 +12,17 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-agy/core"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/vfs"
-	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/vfs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/mwp/workflow"
 )
 
 const mwpUsage = `mwp commands:
-  snry-agy mwp export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>
-  snry-agy mwp ls [--agent-dir <path>] <vpath>
-  snry-agy mwp cat [--agent-dir <path>] <vpath>
+  endmin-cli mwp export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>
+  endmin-cli mwp ls [--agent-dir <path>] <vpath>
+  endmin-cli mwp cat [--agent-dir <path>] <vpath>
 
-The store lives in the agent directory (--agent-dir, SNRY_AGY_DIR or ~/.snry-agy).
+The store lives in the agent directory (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).
 A vpath is an absolute path under <agent-dir>/workflows/mwp or a workspace-relative key.
 export writes the stored run files byte-for-byte with their modes and refuses to overwrite.
 Persisted files only are exported; --knowledge also writes the synthesized knowledge overlay.`
@@ -81,7 +81,7 @@ func runMWPExport(args []string) (err error) {
 	case !*all && len(rest) == 2:
 		runID, target = rest[0], rest[1]
 	default:
-		return errors.New("mwp export: usage: snry-agy mwp export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>")
+		return errors.New("mwp export: usage: endmin-cli mwp export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>")
 	}
 	store, err := openMWPStore(*agentDir)
 	if err != nil {
@@ -273,7 +273,7 @@ func runMWPLs(args []string) (err error) {
 		return err
 	}
 	if flags.NArg() != 1 {
-		return errors.New("mwp ls: usage: snry-agy mwp ls [--agent-dir <path>] <vpath>")
+		return errors.New("mwp ls: usage: endmin-cli mwp ls [--agent-dir <path>] <vpath>")
 	}
 	store, err := openMWPStore(*agentDir)
 	if err != nil {
@@ -328,7 +328,7 @@ func runMWPCat(args []string) (err error) {
 		return err
 	}
 	if flags.NArg() != 1 {
-		return errors.New("mwp cat: usage: snry-agy mwp cat [--agent-dir <path>] <vpath>")
+		return errors.New("mwp cat: usage: endmin-cli mwp cat [--agent-dir <path>] <vpath>")
 	}
 	store, err := openMWPStore(*agentDir)
 	if err != nil {

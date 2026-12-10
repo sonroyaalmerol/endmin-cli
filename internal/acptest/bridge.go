@@ -10,7 +10,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-agy/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 )
 
 type BridgeResult struct {
