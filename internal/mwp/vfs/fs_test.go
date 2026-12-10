@@ -75,6 +75,30 @@ func TestFSTestConformance(t *testing.T) {
 	}
 }
 
+func TestStoredReturnsPersistedEntriesOnly(t *testing.T) {
+	dir := t.TempDir()
+	fsys := newFS(t, openStore(t), filepath.Join(dir, "workflows", "mwp"), testAssets(), nil)
+	mustWrite(t, fsys, "runs/run-a/cwd.txt", "/repo\n")
+	entries, err := fsys.Stored("runs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("stored runs = %+v, want one entry", entries)
+	}
+	entry := entries[0]
+	if entry.Path != "runs/run-a/cwd.txt" || string(entry.Data) != "/repo\n" || entry.Mode.Perm() != 0o600 || entry.MTime.IsZero() {
+		t.Fatalf("stored entry = %+v", entry)
+	}
+	overlay, err := fsys.Stored("stages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(overlay) != 0 {
+		t.Fatalf("stored stages = %+v, want the read-only overlay excluded", overlay)
+	}
+}
+
 func TestContainsAndRel(t *testing.T) {
 	dir := t.TempDir()
 	prefix := filepath.Join(dir, "workflows", "mwp")

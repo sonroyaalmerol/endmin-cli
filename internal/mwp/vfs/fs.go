@@ -102,6 +102,31 @@ func (f *FS) WriteTree(entries []Entry) error {
 	})
 }
 
+func (f *FS) Stored(prefix string) ([]Entry, error) {
+	key, err := f.key(prefix)
+	if err != nil {
+		return nil, &fs.PathError{Op: "scan", Path: prefix, Err: err}
+	}
+	if key != "" {
+		key += "/"
+	}
+	var out []Entry
+	err = f.db.View(func(tx *mwpdb.Tx) error {
+		return tx.Scan(Bucket, key, func(k string, value []byte) error {
+			data, perm, mtime, err := decodeValue(value)
+			if err != nil {
+				return err
+			}
+			out = append(out, Entry{Path: k, Data: data, Mode: perm, MTime: mtime})
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, &fs.PathError{Op: "scan", Path: prefix, Err: err}
+	}
+	return out, nil
+}
+
 func (f *FS) AppendFile(name string, data []byte, perm fs.FileMode) error {
 	key, err := f.key(name)
 	if err != nil {

@@ -95,7 +95,7 @@ func New(opts ...Option) (*Core, error) {
 		cfg.logger = slog.New(slog.DiscardHandler)
 	}
 	if cfg.agentDir == "" {
-		dir, err := defaultAgentDir()
+		dir, err := DefaultAgentDir()
 		if err != nil {
 			return nil, err
 		}
@@ -123,7 +123,7 @@ func New(opts ...Option) (*Core, error) {
 	}, nil
 }
 
-func defaultAgentDir() (string, error) {
+func DefaultAgentDir() (string, error) {
 	if dir := strings.TrimSpace(os.Getenv("SNRY_AGY_DIR")); dir != "" {
 		return dir, nil
 	}

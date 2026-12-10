@@ -45,6 +45,8 @@ func run(args []string) error {
 		switch args[0] {
 		case "mcp-bridge":
 			return runBridge(args[1:])
+		case "mwp":
+			return runMWP(args[1:])
 		case "version":
 			return printVersion()
 		case "help", "-h", "--help":
@@ -60,7 +62,7 @@ func printVersion() error {
 }
 
 func usage() error {
-	_, err := fmt.Fprintln(os.Stderr, "usage: snry-agy [flags]\n       snry-agy mcp-bridge --socket <path>\n       snry-agy version")
+	_, err := fmt.Fprintln(os.Stderr, "usage: snry-agy [flags]\n       snry-agy mcp-bridge --socket <path>\n       snry-agy mwp export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>\n       snry-agy mwp ls [--agent-dir <path>] <vpath>\n       snry-agy mwp cat [--agent-dir <path>] <vpath>\n       snry-agy version")
 	return err
 }
 
