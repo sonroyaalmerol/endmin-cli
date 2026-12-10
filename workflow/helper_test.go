@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -85,4 +87,48 @@ func appendReceipt(host *Host, stage string) error {
 		"model":    "gemini-4-neon-high",
 	})
 	return nil
+}
+
+type promptGate struct {
+	release chan struct{}
+	once    sync.Once
+	session chan string
+}
+
+func holdResearchPrompt(t *testing.T, fake *acptest.Fake) *promptGate {
+	t.Helper()
+	gate := &promptGate{release: make(chan struct{}), session: make(chan string, 1)}
+	t.Cleanup(gate.open)
+	fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
+		if !strings.Contains(acptest.PromptText(prompt), "MWP Research (") {
+			return
+		}
+		select {
+		case gate.session <- prompt.SessionID:
+		default:
+		}
+		select {
+		case <-gate.release:
+		case <-ctx.Done():
+		}
+	}})
+	return gate
+}
+
+func (g *promptGate) wait(t *testing.T) string {
+	t.Helper()
+	var session string
+	acptest.WaitFor(t, 5*time.Second, func() bool {
+		select {
+		case session = <-g.session:
+			return true
+		default:
+			return false
+		}
+	}, "the research prompt")
+	return session
+}
+
+func (g *promptGate) open() {
+	g.once.Do(func() { close(g.release) })
 }

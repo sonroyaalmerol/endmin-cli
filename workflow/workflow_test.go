@@ -437,11 +437,12 @@ func TestSpawnRacesClose(t *testing.T) {
 
 func TestHostServesTheVirtualStore(t *testing.T) {
 	f := newFixture(t, nil)
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	gate := holdResearchPrompt(t, f.fake)
 	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
+	gate.wait(t)
+	defer gate.open()
 	marker, ok := mwp.StageMarker(f.host)
 	if !ok {
 		t.Fatal("no stage marker after the kickoff")
@@ -477,11 +478,12 @@ func (channelKeys) APIKey(context.Context, string) (string, error) { return "tes
 
 func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 	f := newFixture(t, nil)
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	gate := holdResearchPrompt(t, f.fake)
 	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
+	session := gate.wait(t)
+	defer gate.open()
 	marker, ok := mwp.StageMarker(f.host)
 	if !ok {
 		t.Fatal("no stage marker after the kickoff")
@@ -515,7 +517,6 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	mounted := mountedReads(t, f.host.Cwd(), llm.WithMount(store.RunDir(marker.ID), sub), runFiles)
-	session := f.host.SessionID()
 	for index, path := range paths {
 		want := wants[index]
 		bridge, err := acptest.CallBridge(context.Background(), f.host.bridge.path, f.host.bridge.token, "mwp_read", map[string]any{"path": path})
