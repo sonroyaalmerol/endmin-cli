@@ -142,3 +142,16 @@ func TestGetSymbolsRejects(t *testing.T) {
 		t.Fatalf("symlink dir escape = %v", err)
 	}
 }
+
+func TestGetSymbolsValidatesArguments(t *testing.T) {
+	repo := getSymbolsRepo(t)
+	if _, err := callGetSymbols(t, repo, `{"path":"pkg/a.go","bogus":1}`); err == nil || !strings.Contains(err.Error(), "bogus") {
+		t.Fatalf("unknown field = %v", err)
+	}
+	if _, err := callGetSymbols(t, repo, `{"path":"pkg/a.go","kinds":["var"]}`); err == nil || !strings.Contains(err.Error(), worker.ErrGetSymbolsKinds) || !strings.Contains(err.Error(), "var") {
+		t.Fatalf("unknown kind = %v", err)
+	}
+	if _, err := callGetSymbols(t, repo, `{"path":"pkg/a.go","kinds":["func","type"],"limit":1}`); err != nil {
+		t.Fatalf("valid kinds = %v", err)
+	}
+}

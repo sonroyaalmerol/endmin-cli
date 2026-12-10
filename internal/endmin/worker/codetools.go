@@ -150,8 +150,15 @@ func getSymbolsTool(cwd string) llm.Tool {
 
 func GetSymbols(ctx context.Context, cwd string, args json.RawMessage) (string, error) {
 	var parsed getSymbolsArgs
-	if err := json.Unmarshal(args, &parsed); err != nil {
+	if err := llm.DecodeArgs(args, &parsed); err != nil {
 		return "", err
+	}
+	for _, kind := range parsed.Kinds {
+		switch kind {
+		case codegraph.KindFunc, codegraph.KindMethod, codegraph.KindType:
+		default:
+			return "", fmt.Errorf("%s: %s", ErrGetSymbolsKinds, kind)
+		}
 	}
 	path := strings.TrimSpace(parsed.Path)
 	if path == "" {
