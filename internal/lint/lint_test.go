@@ -23,15 +23,13 @@ import (
 const modulePath = "github.com/sonroyaalmerol/snry-agy"
 
 var allow = map[string]string{
-	"acp/conn.go:Conn.Wait:R6":                 "bounded by the conn read and write loops",
-	"cmd/snry-agy/main.go:runServe:R6":         "Serve blocks on stdin; the process exits after",
-	"core/core.go:Run.Close:R6":                "done closer bounded by the run wg",
-	"internal/acptest/fake.go:Command.Wait:R5": "done is closed by stop when the conn exits",
-	"internal/acptest/fake.go:Host.Starter:R6": "exits when the fake conn closes; the conn is closed by the process under test",
-	"rpc/server.go:Server.stop:R6":             "done closer bounded by the handler wg",
-	"workflow/bridge.go:RunBridge:R6":          "os.Stdin cannot be unblocked; the result is drained on return",
-	"workflow/bridge.go:bridge.close:R6":       "done closer bounded by the bridge wg",
-	"workflow/workflow.go:Host.Close:R6":       "done closer bounded by the host wg",
+	"acp/conn.go:Conn.Wait:R6":           "bounded by the conn read and write loops",
+	"cmd/snry-agy/main.go:runServe:R6":   "Serve blocks on stdin; the process exits after",
+	"core/core.go:Run.Close:R6":          "done closer bounded by the run wg",
+	"rpc/server.go:Server.stop:R6":       "done closer bounded by the handler wg",
+	"workflow/bridge.go:RunBridge:R6":    "os.Stdin cannot be unblocked; the result is drained on return",
+	"workflow/bridge.go:bridge.close:R6": "done closer bounded by the bridge wg",
+	"workflow/workflow.go:Host.Close:R6": "done closer bounded by the host wg",
 }
 
 type violation struct {

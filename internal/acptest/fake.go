@@ -432,10 +432,7 @@ func (h *Host) Starter() acp.Starter {
 			fake.SetScript(*script)
 		}
 		command := NewCommand(func() error { return agentToClientW.Close() })
-		go func() {
-			<-conn.Done()
-			command.stop()
-		}()
+		command.exited = conn.Done()
 		return agentToClientR, clientToAgentW, command, nil
 	}
 }
@@ -443,6 +440,7 @@ func (h *Host) Starter() acp.Starter {
 type Command struct {
 	once   sync.Once
 	done   chan struct{}
+	exited <-chan struct{}
 	onExit func() error
 	err    error
 }
@@ -452,7 +450,11 @@ func NewCommand(onExit func() error) *Command {
 }
 
 func (c *Command) Wait() error {
-	<-c.done
+	select {
+	case <-c.done:
+	case <-c.exited:
+		c.stop()
+	}
 	return c.err
 }
 
