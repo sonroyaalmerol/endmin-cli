@@ -95,24 +95,26 @@ type outbound struct {
 const (
 	maxPooledBuffer  = 4 << 20
 	maxPooledBuffers = 16
+	maxRetainedBytes = 8 << 20
 )
 
 var bufferPool = struct {
-	mu   sync.Mutex
-	free []*bytes.Buffer
+	mu       sync.Mutex
+	free     []*bytes.Buffer
+	retained int
 }{}
 
 func getBuffer() *bytes.Buffer {
 	bufferPool.mu.Lock()
+	defer bufferPool.mu.Unlock()
 	n := len(bufferPool.free)
 	if n == 0 {
-		bufferPool.mu.Unlock()
 		return new(bytes.Buffer)
 	}
 	buf := bufferPool.free[n-1]
 	bufferPool.free[n-1] = nil
 	bufferPool.free = bufferPool.free[:n-1]
-	bufferPool.mu.Unlock()
+	bufferPool.retained -= buf.Cap()
 	return buf
 }
 
@@ -464,8 +466,9 @@ func releaseBuffer(buf *bytes.Buffer) {
 	}
 	buf.Reset()
 	bufferPool.mu.Lock()
-	if len(bufferPool.free) < maxPooledBuffers {
+	if len(bufferPool.free) < maxPooledBuffers && bufferPool.retained+buf.Cap() <= maxRetainedBytes {
 		bufferPool.free = append(bufferPool.free, buf)
+		bufferPool.retained += buf.Cap()
 	}
 	bufferPool.mu.Unlock()
 }
