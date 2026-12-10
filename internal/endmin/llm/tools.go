@@ -50,6 +50,15 @@ func WithMount(prefix string, fsys fs.FS) *Mount {
 type workspace struct {
 	root  string
 	mount *Mount
+	guard string
+}
+
+type WorkspaceOption func(*workspace)
+
+func WithShellGuard(mode string) WorkspaceOption {
+	return func(w *workspace) {
+		w.guard = mode
+	}
 }
 
 func (w workspace) withMount(mount *Mount) workspace {
@@ -157,6 +166,10 @@ func builtinTools(w workspace) []Tool {
 		editTool(w),
 		writeTool(w),
 		bashTool(w),
+		readFileTool(w),
+		globFilesTool(w),
+		grepSearchTool(w),
+		editFileTool(w),
 	}
 }
 
@@ -643,10 +656,15 @@ func DecodeArgs(args json.RawMessage, target any) error {
 	return nil
 }
 
-func WorkspaceTools(root string) ([]Tool, error) {
+func WorkspaceTools(root string, opts ...WorkspaceOption) ([]Tool, error) {
 	workspace, err := newWorkspace(root)
 	if err != nil {
 		return nil, err
+	}
+	for _, option := range opts {
+		if option != nil {
+			option(&workspace)
+		}
 	}
 	return builtinTools(workspace), nil
 }

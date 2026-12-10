@@ -52,6 +52,7 @@ type Loop struct {
 	Tools        []Tool
 	Builtins     []string
 	Gate         Gate
+	ShellGuard   string
 	OnTool       func(name, arguments string)
 	MaxTurns     int
 	MaxTokens    int
@@ -80,6 +81,7 @@ func (l *Loop) Run(ctx context.Context) (pipeline.Output, error) {
 		return pipeline.Output{}, err
 	}
 	workspace = workspace.withMount(l.Mount)
+	workspace.guard = l.ShellGuard
 	if l.Deadline > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, l.Deadline)
@@ -263,7 +265,7 @@ func normalizeCalls(calls []ToolCall) {
 }
 
 func gatedTool(name string) bool {
-	return name == WriteToolName || name == EditToolName || name == BashToolName
+	return name == WriteToolName || name == EditToolName || name == EditFileToolName || name == BashToolName
 }
 
 func toolText(err error) string {

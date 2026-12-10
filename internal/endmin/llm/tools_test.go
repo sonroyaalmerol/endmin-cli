@@ -131,6 +131,10 @@ func TestWorkspaceTools(t *testing.T) {
 		llm.EditToolName,
 		llm.WriteToolName,
 		llm.BashToolName,
+		llm.ReadFileToolName,
+		llm.GlobFilesToolName,
+		llm.GrepSearchToolName,
+		llm.EditFileToolName,
 	}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("tools = %v, want %v", names, want)
