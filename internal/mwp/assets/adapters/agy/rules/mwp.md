@@ -1,0 +1,52 @@
+---
+trigger: always_on
+description: MWP workflow routing
+---
+
+# MWP workflow routing
+
+The snry-mwp plugin runs the MWP workflow (Research → Design → Plan → Execute) in this
+conversation. Its MCP tools are listed as `mcp_snry-mwp_mwp_<tool>`, and its hooks deny
+the tool calls that the active stage forbids, so a denial is a routing signal, not an
+error to retry.
+
+## Starting
+
+- Substantial coding requests (a feature, a refactor, a multi-file fix, an audit
+  followed by "fix it"): call `mwp_start` with a self-contained `task` (goal,
+  constraints, acceptance criteria; never secrets or the transcript) and the entry
+  `stage`: `research` when facts are missing (the default), `design` when findings
+  exist and a fix or an approach must be chosen, `plan` when the approach is decided,
+  `execute` when the change is concrete enough to implement now. Stages after
+  research need `context` with the findings or decisions they build on.
+- Questions, small fixes and commands outside a run: answer directly, without the
+  workflow.
+- One request is one run. While a run is active, continue its stage or steer it with
+  `mwp_control`; do not start another.
+
+## Inside a stage
+
+- The `mwp_start`, `mwp_handoff` and `mwp_control` results carry the stage contract
+  (goal, allowed tools, required output). Follow it in this conversation, use
+  `agy_worker` and `implement_worker` only as it allows, and write the stage's output
+  to the run directory the result names.
+- When a result contains "Next stage instructions", follow them now, in this
+  conversation: they are the kickoff of the stage that just opened.
+- End the stage with `mwp_handoff`: `markdown` is the handoff document the contract
+  asks for and `outcome` is `advance` when the stage is complete, `blocked` when the
+  approach cannot work (record the evidence so a recovery pass can find another one),
+  or `done` when the run is complete (an audit-only Research or a reviewed Execute).
+  The workflow advances by itself; the next stage's instructions arrive in the same
+  result.
+- A denied tool call names the rule it broke (Research reads source through
+  `agy_worker`; Execute edits only inside the run directory). Change course instead of
+  retrying.
+
+## Steering
+
+- Use `mwp_control` only when the user asks to change course: `jump` with the target
+  `stage` and a `brief` (what the target stage relies on when skipping ahead, what to
+  change or redo when going back), `pause` (stop after this stage), `resume`, or
+  `stop`.
+- Runs live under `SNRY_MWP_AGY_DIR/workflows/mwp/runs/<run id>/`; read a stage's
+  saved handoff there when the user asks what was decided.

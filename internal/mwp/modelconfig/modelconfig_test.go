@@ -1,0 +1,405 @@
+package modelconfig_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
+)
+
+func TestLoadWithoutFileHasNoPreferences(t *testing.T) {
+	for _, dir := range []string{t.TempDir(), ""} {
+		cfg, err := modelconfig.Load(dir, nil)
+		if err != nil {
+			t.Fatalf("Load(%q) err = %v", dir, err)
+		}
+		if !reflect.DeepEqual(cfg, modelconfig.Config{}) {
+			t.Fatalf("Load(%q) = %+v, want no preferences: every role then uses the harness inventory order", dir, cfg)
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() = %v", err)
+		}
+	}
+}
+
+func TestConfigJSONHoldsOnlyPreferences(t *testing.T) {
+	cfg := modelconfig.Config{
+		Scouts:       []string{"zai/glm-5.3-flash"},
+		Implementers: []string{"antigravity/gemini-x", "zai/glm-5.4"},
+		Antigravity:  []string{"gemini-x"},
+		Reviewer:     []string{"zai/glm-5.4"},
+		Compaction:   []string{"zai/glm-5.3-flash", "zai/glm-5.4"},
+		Preferences:  []string{"zai/glm-5.4"},
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"scouts":["zai/glm-5.3-flash"],"implementers":["antigravity/gemini-x","zai/glm-5.4"],"antigravity":["gemini-x"],"reviewer":["zai/glm-5.4"],"compaction":["zai/glm-5.3-flash","zai/glm-5.4"],"preferences":["zai/glm-5.4"]}`
+	if string(raw) != want {
+		t.Fatalf("json = %s\nwant %s", raw, want)
+	}
+	for _, banned := range []string{"alias", "label", "providerLabel", "tiers", "provider", "original", "alternate", "model\""} {
+		if strings.Contains(string(raw), banned) {
+			t.Fatalf("the policy file must not carry catalog fields: %s", raw)
+		}
+	}
+	if raw, err := json.Marshal(modelconfig.Config{}); err != nil || string(raw) != `{"scouts":null,"implementers":null,"antigravity":null,"reviewer":null,"compaction":null,"preferences":null}` {
+		t.Fatalf("empty json = %s (%v)", raw, err)
+	}
+}
+
+func TestLoadFileReplacesOnlyItsKey(t *testing.T) {
+	cases := []struct {
+		name string
+		file string
+		want modelconfig.Config
+	}{
+		{"scouts", `{"scouts":["zai/custom-flash"]}`, modelconfig.Config{Scouts: []string{"zai/custom-flash"}}},
+		{"implementers", `{"implementers":["zai/glm-5.4","antigravity/gemini-x"]}`, modelconfig.Config{Implementers: []string{"zai/glm-5.4", "antigravity/gemini-x"}}},
+		{"antigravity", `{"antigravity":["gemini-x"]}`, modelconfig.Config{Antigravity: []string{"gemini-x"}}},
+		{"reviewer", `{"reviewer":["zai/glm-5.4"]}`, modelconfig.Config{Reviewer: []string{"zai/glm-5.4"}}},
+		{"compaction", `{"compaction":["p1/a","p2/b"]}`, modelconfig.Config{Compaction: []string{"p1/a", "p2/b"}}},
+		{"preferences", `{"preferences":[]}`, modelconfig.Config{Preferences: []string{}}},
+		{"excludeProviders", `{"excludeProviders":["cloudflare-workers-ai"]}`, modelconfig.Config{ExcludeProviders: []string{"cloudflare-workers-ai"}}},
+		{"empty lists mean inventory order", `{"scouts":[],"implementers":[],"antigravity":[],"reviewer":[],"compaction":[]}`, modelconfig.Config{Scouts: []string{}, Implementers: []string{}, Antigravity: []string{}, Reviewer: []string{}, Compaction: []string{}}},
+		{"a second file key leaves the others alone", `{"scouts":["zai/custom-flash"],"reviewer":["zai/glm-5.4"]}`, modelconfig.Config{Scouts: []string{"zai/custom-flash"}, Reviewer: []string{"zai/glm-5.4"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, dir, tc.file)
+			cfg, err := modelconfig.Load(dir, nil)
+			if err != nil {
+				t.Fatalf("Load err = %v", err)
+			}
+			if !reflect.DeepEqual(cfg, tc.want) {
+				t.Fatalf("Load = %+v\nwant %+v", cfg, tc.want)
+			}
+		})
+	}
+}
+
+func TestMaxTokens(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"maxTokens":{"provider/a":4000}}`)
+	cfg, err := modelconfig.Load(dir, nil)
+	if err != nil || cfg.MaxTokensFor("provider/a") != 4000 {
+		t.Fatalf("file limits = %v, %v", cfg.MaxTokens, err)
+	}
+	cfg, err = modelconfig.Load(dir, json.RawMessage(`{"maxTokens":{"provider/b":8000}}`))
+	if err != nil || cfg.MaxTokensFor("provider/a") != 0 || cfg.MaxTokensFor("provider/b") != 8000 {
+		t.Fatalf("override limits = %v, %v", cfg.MaxTokens, err)
+	}
+	for _, raw := range []string{`{"maxTokens":{"a":1}}`, `{"maxTokens":{"/a":1}}`, `{"maxTokens":{"p/":1}}`, `{"maxTokens":{"p/a":0}}`, `{"maxTokens":{"p/a":-1}}`, `{"maxTokens":{},"other":1}`} {
+		if _, err := modelconfig.Load(dir, json.RawMessage(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}
+
+func TestLoadEmptyObjectAndNullsKeepEveryRoleUnset(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"scouts":["zai/custom-flash"]}`)
+	cfg, err := modelconfig.Load(dir, json.RawMessage(`{"scouts":null}`))
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	if want := (modelconfig.Config{Scouts: []string{"zai/custom-flash"}}); !reflect.DeepEqual(cfg, want) {
+		t.Fatalf("a null override must keep the file value: %+v, want %+v", cfg, want)
+	}
+	cfg, err = modelconfig.Load(dir, nil)
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	if !reflect.DeepEqual(cfg, modelconfig.Config{Scouts: []string{"zai/custom-flash"}}) {
+		t.Fatalf("an absent key must stay unset: %+v", cfg)
+	}
+}
+
+func TestLoadOverrideBeatsFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"scouts":["zai/file-flash"],"reviewer":["zai/glm-5.4"],"excludeProviders":["cloudflare-workers-ai"]}`)
+	override := json.RawMessage(`{"scouts":["opencode-go/custom-go"],"excludeProviders":["zai"]}`)
+	cfg, err := modelconfig.Load(dir, override)
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	want := modelconfig.Config{Scouts: []string{"opencode-go/custom-go"}, Reviewer: []string{"zai/glm-5.4"}, ExcludeProviders: []string{"zai"}}
+	if !reflect.DeepEqual(cfg, want) {
+		t.Fatalf("Load = %+v\nwant %+v", cfg, want)
+	}
+
+	withoutDir, err := modelconfig.Load("", override)
+	if err != nil {
+		t.Fatalf("Load without agentDir err = %v", err)
+	}
+	if want := (modelconfig.Config{Scouts: []string{"opencode-go/custom-go"}, ExcludeProviders: []string{"zai"}}); !reflect.DeepEqual(withoutDir, want) {
+		t.Fatalf("Load without agentDir = %+v\nwant %+v", withoutDir, want)
+	}
+}
+
+func TestLoadSkipsBlankOverride(t *testing.T) {
+	for _, raw := range []string{"", "null", "   ", "\nnull\r\n"} {
+		cfg, err := modelconfig.Load(t.TempDir(), json.RawMessage(raw))
+		if err != nil {
+			t.Fatalf("Load(override %q) err = %v", raw, err)
+		}
+		if !reflect.DeepEqual(cfg, modelconfig.Config{}) {
+			t.Fatalf("Load(override %q) = %+v, want no preferences", raw, cfg)
+		}
+	}
+}
+
+func TestLoadErrors(t *testing.T) {
+	cases := []struct {
+		name     string
+		file     string
+		override string
+		wantErr  string
+	}{
+		{"unknown top-level field in the file", `{"bogus":1}`, "", `mwp-models.json: json: unknown field "bogus"`},
+		{"unknown field in the override", "", `{"bogus":1}`, `models: json: unknown field "bogus"`},
+		{"a scout entry is a key, not an object", `{"scouts":[{"alias":"x","model":"zai/a"}]}`, "", `mwp-models.json: json: cannot unmarshal object into layer.scouts.0 of type string`},
+		{"catalog-shaped antigravity block", `{"antigravity":{"provider":"antigravity","tiers":[{"alias":"neon","model":"gemini-x"}]}}`, "", `mwp-models.json: json: cannot unmarshal object into Go struct field layer.antigravity of type []string`},
+		{"catalog-shaped reviewer", `{"reviewer":{"model":"zai/glm-5.4"}}`, "", `mwp-models.json: json: cannot unmarshal object into Go struct field layer.reviewer of type []string`},
+		{"catalog-shaped compaction", `{"compaction":{"original":"zai/a","alternate":"zai/b"}}`, "", `mwp-models.json: json: cannot unmarshal object into Go struct field layer.compaction of type []string`},
+		{"wrong type", `{"scouts":"glm"}`, "", `mwp-models.json: json: cannot unmarshal string`},
+		{"scout key without a provider", `{"scouts":["glm-5.3-flash"]}`, "", `mwp-models.json: scouts: "glm-5.3-flash": must be provider/id with both parts non-empty`},
+		{"scout key without an id", `{"scouts":["zai/"]}`, "", `mwp-models.json: scouts: "zai/": must be provider/id`},
+		{"implementer key without a provider", `{"implementers":["glm-5.4"]}`, "", `mwp-models.json: implementers: "glm-5.4": must be provider/id`},
+		{"reviewer key without a provider", `{"reviewer":["glm-5.4"]}`, "", `mwp-models.json: reviewer: "glm-5.4": must be provider/id`},
+		{"compaction key without a provider", `{"compaction":["glm"]}`, "", `mwp-models.json: compaction: "glm": must be provider/id`},
+		{"preference key without a provider", `{"preferences":["glm-5.3-flash"]}`, "", `mwp-models.json: preferences: "glm-5.3-flash": must be provider/id`},
+		{"antigravity entry with a provider", `{"antigravity":["antigravity/gemini-x"]}`, "", `mwp-models.json: antigravity: "antigravity/gemini-x": must be a bare agy model id without a provider`},
+		{"antigravity entry with a space", `{"antigravity":["gemini x"]}`, "", `mwp-models.json: antigravity: "gemini x": must be a bare agy model id`},
+		{"antigravity entry empty", `{"antigravity":[""]}`, "", `mwp-models.json: antigravity: "": must be a bare agy model id`},
+		{"duplicate scout", `{"scouts":["zai/a","zai/a"]}`, "", `mwp-models.json: scouts: "zai/a": duplicate entry`},
+		{"duplicate antigravity entry", `{"antigravity":["gemini-x","gemini-x"]}`, "", `mwp-models.json: antigravity: "gemini-x": duplicate entry`},
+		{"duplicate preference", `{"preferences":["zai/a","zai/b","zai/a"]}`, "", `mwp-models.json: preferences: "zai/a": duplicate entry`},
+		{"excluded provider empty", `{"excludeProviders":[""]}`, "", `mwp-models.json: excludeProviders: ""`},
+		{"excluded provider has a slash", `{"excludeProviders":["a/b"]}`, "", `mwp-models.json: excludeProviders: "a/b"`},
+		{"excluded provider has whitespace", `{"excludeProviders":["a b"]}`, "", `mwp-models.json: excludeProviders: "a b"`},
+		{"excluded provider duplicate", `{"excludeProviders":["zai","zai"]}`, "", `mwp-models.json: excludeProviders: "zai": duplicate entry`},
+		{"malformed file", `{"scouts":[}`, "", `mwp-models.json: invalid character '}' looking for beginning of value`},
+		{"truncated file", `{"scouts":[`, "", `mwp-models.json: empty or incomplete JSON`},
+		{"array file", `[]`, "", `mwp-models.json: json: cannot unmarshal array`},
+		{"string file", `"glm"`, "", `mwp-models.json: json: cannot unmarshal string`},
+		{"trailing data in the file", `{} {}`, "", `mwp-models.json: unexpected data after the JSON object`},
+		{"validation error in the override", "", `{"reviewer":["glm-5.4"]}`, `models: reviewer: "glm-5.4": must be provider/id`},
+		{"malformed override", "", `{"scouts":`, `models: empty or incomplete JSON`},
+		{"syntax error in the override", "", `{"scouts": [}`, `models: invalid character '}'`},
+		{"the override layer names validation errors", `{"reviewer":["glm-5.4"]}`, `{"implementers":["glm"]}`, `models: implementers: "glm": must be provider/id`},
+		{"a null override leaves the file as the subject", `{"reviewer":["glm-5.4"]}`, `null`, `mwp-models.json: reviewer: "glm-5.4": must be provider/id`},
+		{"router enabled without a decider", `{"router":{"enabled":true}}`, "", `mwp-models.json: router: decider: must name an available decision model as provider/id`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.file != "" {
+				writeFile(t, dir, tc.file)
+			}
+			_, err := modelconfig.Load(dir, json.RawMessage(tc.override))
+			if err == nil {
+				t.Fatalf("Load(file %q, override %q) succeeded, want an error containing %q", tc.file, tc.override, tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("Load(file %q, override %q) err = %q, want it to contain %q", tc.file, tc.override, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestExcludeProvidersAllowsExcludedRolesAndDecider(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"excludeProviders":["cloudflare-workers-ai","antigravity"],"implementers":["cloudflare-workers-ai/@cf/cloudflare/clef-flash","antigravity/gemini-x"],"router":{"enabled":true,"decider":"cloudflare-workers-ai/@cf/cloudflare/clef-flash","deciderMode":"classify"}}`)
+	cfg, err := modelconfig.Load(dir, nil)
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	for _, provider := range []string{"cloudflare-workers-ai", "antigravity"} {
+		if !cfg.Excluded(provider) {
+			t.Fatalf("Excluded(%q) = false", provider)
+		}
+	}
+	if cfg.Excluded("cloudflare") || !cfg.ExcludedKey("cloudflare-workers-ai/@cf/cloudflare/clef-flash") || !cfg.ExcludedKey(modelconfig.AntigravityKey("gemini-x")) || cfg.ExcludedKey("zai/glm-5.4") {
+		t.Fatalf("ExcludedKey returned unexpected results")
+	}
+}
+
+func TestLoadAcceptsARouterWithoutADeciderWhenDisabled(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"router":{"deciderMode":"classify","primary":{"enabled":true}}}`)
+	cfg, err := modelconfig.Load(dir, nil)
+	if err != nil {
+		t.Fatalf("a disabled router needs no decider: %v", err)
+	}
+	if cfg.Router == nil || cfg.Router.Decider != "" || cfg.RouterConfig().Decider != "" {
+		t.Fatalf("router = %+v", cfg.Router)
+	}
+}
+
+func TestLoadEmptyFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "")
+	_, err := modelconfig.Load(dir, nil)
+	if err == nil || !strings.HasPrefix(err.Error(), "mwp-models.json: ") {
+		t.Fatalf("Load with an empty file err = %v, want a mwp-models.json: error", err)
+	}
+}
+
+func TestLoadFileReadError(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(modelconfig.Path(dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := modelconfig.Load(dir, nil)
+	if err == nil || !strings.HasPrefix(err.Error(), "mwp-models.json:") {
+		t.Fatalf("Load with an unreadable file err = %v, want a mwp-models.json: error", err)
+	}
+}
+
+func TestPath(t *testing.T) {
+	if got := modelconfig.Path(filepath.Join("agent", "dir")); got != filepath.Join("agent", "dir", "mwp-models.json") {
+		t.Fatalf("Path = %q", got)
+	}
+	if modelconfig.FileName != "mwp-models.json" {
+		t.Fatalf("FileName = %q", modelconfig.FileName)
+	}
+}
+
+func TestAntigravityKeys(t *testing.T) {
+	if got := modelconfig.AntigravityKey("gemini-x"); got != "antigravity/gemini-x" {
+		t.Fatalf("AntigravityKey = %q", got)
+	}
+	if got := modelconfig.AntigravityID("antigravity/gemini-x"); got != "gemini-x" {
+		t.Fatalf("AntigravityID = %q", got)
+	}
+	if got := modelconfig.AntigravityID("zai/glm-5.4"); got != "zai/glm-5.4" {
+		t.Fatalf("AntigravityID of a Pi key must leave it alone: %q", got)
+	}
+	for _, key := range []string{"antigravity/gemini-x", "antigravity/anything"} {
+		if !modelconfig.IsAntigravity(key) {
+			t.Fatalf("IsAntigravity(%q) = false, want true", key)
+		}
+	}
+	for _, key := range []string{"zai/glm-5.4", "antigravity-fork/x", "antigravity", "", "/x"} {
+		if modelconfig.IsAntigravity(key) {
+			t.Fatalf("IsAntigravity(%q) = true, want false", key)
+		}
+	}
+}
+
+func TestJoinOr(t *testing.T) {
+	cases := map[string][]string{
+		"":           {},
+		"a":          {"a"},
+		"a or b":     {"a", "b"},
+		"a, b, or c": {"a", "b", "c"},
+	}
+	for want, items := range cases {
+		if got := modelconfig.JoinOr(items); got != want {
+			t.Errorf("JoinOr(%q) = %q, want %q", items, got, want)
+		}
+	}
+}
+
+func TestApplyNarrowsWithoutSubstituting(t *testing.T) {
+	equal := reflect.DeepEqual
+	keys, stale := modelconfig.Apply([]string{"zai/gone", "zai/a", "opencode-go/gone"}, []string{"opencode-go/x", "zai/a", "zai/b"})
+	if !equal(keys, []string{"zai/a"}) || !equal(stale, []string{"zai/gone", "opencode-go/gone"}) {
+		t.Fatalf("Apply = (%q, %q), want only the listed preference and both stale ones reported", keys, stale)
+	}
+	keys, stale = modelconfig.Apply(nil, []string{"a", "b"})
+	if !equal(keys, []string{"a", "b"}) || stale != nil {
+		t.Fatalf("Apply without preferences = (%q, %q), want the inventory order", keys, stale)
+	}
+	keys, stale = modelconfig.Apply([]string{"zai/gone"}, nil)
+	if keys != nil || !equal(stale, []string{"zai/gone"}) {
+		t.Fatalf("Apply against an empty inventory = (%q, %q), want nothing substituted", keys, stale)
+	}
+}
+
+func writeFile(t *testing.T, dir, body string) {
+	t.Helper()
+	if err := os.WriteFile(modelconfig.Path(dir), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSkillsConfigDefaultsAndClamping(t *testing.T) {
+	got := (modelconfig.Config{}).SkillsConfig()
+	if got.Mode != modelconfig.SkillsAuto || got.Max != 5 {
+		t.Fatalf("SkillsConfig defaults = %+v, want auto with 5", got)
+	}
+	cases := []struct {
+		body string
+		mode string
+		max  int
+	}{
+		{`{"skills":{"mode":"lexical","max":8}}`, modelconfig.SkillsLexical, 8},
+		{`{"skills":{"mode":"off"}}`, modelconfig.SkillsOff, 5},
+		{`{"skills":{"max":10}}`, modelconfig.SkillsAuto, 10},
+		{`{"skills":{"max":99}}`, modelconfig.SkillsAuto, 10},
+		{`{"skills":{"max":-4}}`, modelconfig.SkillsAuto, 1},
+		{`{"skills":{"max":0}}`, modelconfig.SkillsAuto, 5},
+		{`{}`, modelconfig.SkillsAuto, 5},
+	}
+	for _, tc := range cases {
+		dir := t.TempDir()
+		writeFile(t, dir, tc.body)
+		cfg, err := modelconfig.Load(dir, nil)
+		if err != nil {
+			t.Fatalf("Load(%s) err = %v", tc.body, err)
+		}
+		if got := cfg.SkillsConfig(); got.Mode != tc.mode || got.Max != tc.max {
+			t.Fatalf("SkillsConfig(%s) = %+v, want %s/%d", tc.body, got, tc.mode, tc.max)
+		}
+	}
+}
+
+func TestSkillsConfigLayeredOverride(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"skills":{"mode":"lexical","max":8}}`)
+	cfg, err := modelconfig.Load(dir, json.RawMessage(`{"skills":{"max":3}}`))
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	if got := cfg.SkillsConfig(); got.Mode != modelconfig.SkillsAuto || got.Max != 3 {
+		t.Fatalf("SkillsConfig after override = %+v, want auto/3", got)
+	}
+	cfg, err = modelconfig.Load(dir, json.RawMessage(`{"skills":{"mode":"off","max":2}}`))
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	if got := cfg.SkillsConfig(); got.Mode != modelconfig.SkillsOff || got.Max != 2 {
+		t.Fatalf("SkillsConfig after full override = %+v, want off/2", got)
+	}
+	cfg, err = modelconfig.Load(dir, json.RawMessage(`{"skills":null}`))
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	if got := cfg.SkillsConfig(); got.Mode != modelconfig.SkillsLexical || got.Max != 8 {
+		t.Fatalf("a null override must keep the file value: %+v", got)
+	}
+}
+
+func TestSkillsConfigRejectsUnknownMode(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"skills":{"mode":"bogus"}}`)
+	_, err := modelconfig.Load(dir, nil)
+	if err == nil || !strings.Contains(err.Error(), "skills:") {
+		t.Fatalf("Load err = %v, want a skills error", err)
+	}
+	writeFile(t, dir, `{"skills":{"mode":"auto"}}`)
+	if _, err := modelconfig.Load(dir, nil); err != nil {
+		t.Fatalf("Load(auto) err = %v", err)
+	}
+	if _, err := modelconfig.Load(t.TempDir(), json.RawMessage(`{"skills":{"mode":"nope"}}`)); err == nil {
+		t.Fatalf("an unknown override mode must fail")
+	}
+}

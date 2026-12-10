@@ -1,0 +1,325 @@
+package agyhost
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/availability"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/engine"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
+)
+
+const (
+	defaultModel = "gemini"
+
+	logPrefix = "snry-mwp: %s: %s\n"
+)
+
+var (
+	ErrNilContext    = errors.New("agyhost: nil context")
+	ErrUnsupported   = errors.New("model completion and API keys are not available on the agy host; the agy CLI runs the model")
+	ErrNoPiInventory = errors.New("the agy host has no Pi model inventory; Pi lists its own models")
+)
+
+type Options struct {
+	StateDir  string
+	Cwd       string
+	Home      string
+	Getenv    func(string) string
+	Runner    worker.Runner
+	Doer      availability.Doer
+	Endpoints availability.Endpoints
+	Log       io.Writer
+	Now       func() time.Time
+	NewID     func() string
+}
+
+type Notice struct {
+	Level   string
+	Message string
+}
+
+type Status struct {
+	Key  string
+	Text string
+}
+
+type Host struct {
+	Engine *engine.Engine
+
+	stateDir   string
+	piAgentDir string
+	models     modelconfig.Config
+	sess       *session
+	opts       Options
+
+	mu       sync.Mutex
+	notices  []Notice
+	statuses []Status
+	current  ports.Current
+}
+
+var (
+	_ ports.Host    = (*Host)(nil)
+	_ ports.UI      = (*Host)(nil)
+	_ ports.Models  = (*Host)(nil)
+	_ ports.Tools   = (*Host)(nil)
+	_ ports.Env     = (*Host)(nil)
+	_ ports.Session = (*session)(nil)
+)
+
+func NewEngine(ctx context.Context, opts Options) (*Host, error) {
+	opts = opts.withDefaults()
+	root, err := RepoRoot(ctx, opts.Cwd, opts.Runner)
+	if err != nil && root == "" {
+		return nil, err
+	}
+	return newEngine(opts, root)
+}
+
+func newEngine(opts Options, root string) (*Host, error) {
+	if strings.TrimSpace(opts.StateDir) == "" {
+		return nil, ErrNoStateDir
+	}
+	models, err := modelconfig.Load(opts.StateDir, nil)
+	if err != nil {
+		return nil, err
+	}
+	path := sessionPath(opts.StateDir, root)
+	st, found, err := loadSessionFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("agy session file %s: %w", path, err)
+	}
+	if st.Cwd == "" {
+		st.Cwd = root
+	}
+	host := &Host{
+		stateDir:   opts.StateDir,
+		models:     models,
+		opts:       opts,
+		piAgentDir: PiAgentDir(opts.Getenv, opts.Home),
+		current:    primaryModel(models, opts.Getenv),
+	}
+	host.sess = newSession(path, st, found, opts.NewID, host.persistError)
+	host.Engine = engine.New(host, opts.Runner, opts.Doer, engine.Config{
+		AgentDir:   opts.StateDir,
+		PiAgentDir: host.piAgentDir,
+		Endpoints:  opts.Endpoints,
+		Models:     models,
+	})
+	return host, nil
+}
+
+func (o Options) withDefaults() Options {
+	if o.Getenv == nil {
+		o.Getenv = os.Getenv
+	}
+	if o.Cwd == "" {
+		if cwd, err := os.Getwd(); err == nil {
+			o.Cwd = cwd
+		}
+	}
+	if o.Home == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			o.Home = home
+		}
+	}
+	if o.Runner == nil {
+		o.Runner = worker.ExecRunner{}
+	}
+	if o.Doer == nil {
+		o.Doer = availability.DefaultDoer()
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.NewID == nil {
+		o.NewID = randomID
+	}
+	return o
+}
+
+func (h *Host) StateDir() string {
+	return h.stateDir
+}
+
+func (h *Host) PiAgentDir() string {
+	return h.piAgentDir
+}
+
+func (h *Host) SessionPath() string {
+	return h.sess.Path()
+}
+
+func (h *Host) persistError(err error) {
+	h.Notify(ports.LevelError, "agy session file: "+err.Error())
+}
+
+func primaryModel(cfg modelconfig.Config, getenv func(string) string) ports.Current {
+	id := ""
+	if getenv != nil {
+		id = strings.TrimSpace(getenv(ModelEnv))
+	}
+	if id == "" && len(cfg.Antigravity) > 0 {
+		id = cfg.Antigravity[0]
+	}
+	id = stripProvider(id)
+	if id == "" {
+		id = defaultModel
+	}
+	return ports.Current{Provider: modelconfig.AntigravityProvider, ID: id}
+}
+
+func stripProvider(id string) string {
+	if _, rest, ok := strings.Cut(id, "/"); ok && rest != "" {
+		return rest
+	}
+	return id
+}
+
+func randomID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b[:])
+}
+
+func (h *Host) UI() ports.UI           { return h }
+func (h *Host) Session() ports.Session { return h.sess }
+func (h *Host) Models() ports.Models   { return h }
+func (h *Host) Tools() ports.Tools     { return h }
+func (h *Host) Env() ports.Env         { return h }
+
+func (h *Host) Notify(level, msg string) {
+	h.mu.Lock()
+	h.notices = append(h.notices, Notice{Level: level, Message: msg})
+	log := h.opts.Log
+	h.mu.Unlock()
+	if log != nil {
+		if _, err := fmt.Fprintf(log, logPrefix, level, msg); err != nil {
+			return
+		}
+	}
+}
+
+func (h *Host) TakeNotices() []Notice {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := h.notices
+	h.notices = nil
+	return out
+}
+
+func (h *Host) Notices() []Notice {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.notices)
+}
+
+func (h *Host) SetStatus(key, text string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.statuses = append(h.statuses, Status{Key: key, Text: text})
+}
+
+func (h *Host) Statuses() []Status {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.statuses)
+}
+
+func (h *Host) SetWidget(string, []string) {}
+
+func (h *Host) Select(context.Context, string, []string) (string, bool) {
+	return "", false
+}
+
+func (h *Host) Editor(context.Context, string, string) {}
+
+func (h *Host) HasUI() bool {
+	return false
+}
+
+func (h *Host) Current() *ports.Current {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	cur := h.current
+	return &cur
+}
+
+func (h *Host) Find(provider, id string) (ports.ModelRef, bool) {
+	if id == "" || provider != modelconfig.AntigravityProvider {
+		return ports.ModelRef{}, false
+	}
+	return ports.ModelRef{Provider: provider, ID: id}, true
+}
+
+func (h *Host) SetModel(model ports.ModelRef) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if model.ID == "" || model.Provider != modelconfig.AntigravityProvider {
+		return false
+	}
+	h.current = ports.Current{Provider: model.Provider, ID: model.ID, Thinking: h.current.Thinking}
+	return true
+}
+
+func (h *Host) SetThinking(string) {}
+
+func (h *Host) APIKey(context.Context, string) (string, error) {
+	return "", ErrUnsupported
+}
+
+func (h *Host) Available(context.Context) ([]ports.Model, error) {
+	return nil, ErrNoPiInventory
+}
+
+func (h *Host) Complete(context.Context, ports.CompleteRequest) (ports.CompleteResponse, error) {
+	return ports.CompleteResponse{}, ErrUnsupported
+}
+
+func (h *Host) All() []string {
+	return slices.Clone(canonicalTools)
+}
+
+func (h *Host) Active() []string {
+	return h.sess.Active()
+}
+
+func (h *Host) SetActive(names []string) {
+	if err := h.sess.SetActive(names); err != nil {
+		h.Notify(ports.LevelError, "agy session file: "+err.Error())
+	}
+}
+
+func (h *Host) Nudges(sessionID string) int {
+	return h.sess.Nudges(sessionID)
+}
+
+func (h *Host) BumpNudge(sessionID string) (int, error) {
+	return h.sess.BumpNudge(sessionID)
+}
+
+func (h *Host) AgentDir() string {
+	return h.stateDir
+}
+
+func (h *Host) Now() time.Time {
+	return h.opts.Now()
+}
+
+func (h *Host) NewID() string {
+	return h.opts.NewID()
+}

@@ -1,0 +1,875 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/modelconfig"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/ports"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/worker"
+	"github.com/sonroyaalmerol/snry-agy/internal/mwp/workflow"
+)
+
+func (e *Engine) presetFor(cur *ports.Current) modelconfig.Preset {
+	if cur == nil {
+		return e.cfg.Models.PresetFor("", "")
+	}
+	return e.cfg.Models.PresetFor(cur.Provider, cur.ID)
+}
+
+func (e *Engine) currentPreset() modelconfig.Preset { return e.presetFor(e.host.Models().Current()) }
+
+func (e *Engine) stagePreset(marker ports.Marker) modelconfig.Preset {
+	if marker.Primary != nil {
+		return e.presetFor(marker.Primary)
+	}
+	return e.currentPreset()
+}
+
+func (e *Engine) OnSessionStart(ctx context.Context) {
+	e.resetRuntimeState()
+	e.syncSession()
+}
+
+func (e *Engine) resetRuntimeState() {
+	e.mu.Lock()
+	e.queued = nil
+	e.handoffReady = ""
+	e.nudges = map[string]int{}
+	e.baseTools = nil
+	e.failure = nil
+	e.adhoc = nil
+	e.mu.Unlock()
+	e.agy.ClearAwaiting()
+	e.impl.ClearSkipped()
+}
+
+func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Block, map[string]any) {
+	marker, live := e.liveMarker()
+	if !live {
+		return e.adhocGate(ev), nil
+	}
+	switch ev.ToolName {
+	case "agy_worker":
+		return bindStageWorker(marker, ev.Input)
+	case "implement_worker":
+		if marker.Stage != workflow.StageExecute {
+			return &workflow.Block{Block: true, Reason: workflow.ErrImplementWorkerStage}, nil
+		}
+		input := cloneInput(ev.Input)
+		input["runId"] = marker.ID
+		return nil, input
+	}
+	if marker.Stage == workflow.StageExecute && (ev.ToolName == "edit" || ev.ToolName == "write") {
+		target := ""
+		if path, ok := ev.Input["path"].(string); ok {
+			target = workflow.ResolveInput(e.host.Session().Cwd(), strings.TrimPrefix(path, "@"))
+		}
+		if strings.HasPrefix(target, e.store.RunDir(marker.ID)+"/") {
+			return nil, nil
+		}
+		return &workflow.Block{Block: true, Reason: workflow.ErrExecuteDirectWrite}, nil
+	}
+	if marker.Stage == workflow.StageExecute || ev.ToolName == ToolMWPHandoff || ev.ToolName == ToolMWPControl {
+		return nil, nil
+	}
+	if marker.Stage == workflow.StageResearch {
+		if slices.Contains(workflow.ResearchWebTools, ev.ToolName) {
+			return nil, nil
+		}
+		if slices.Contains(workflow.ResearchListTools, ev.ToolName) {
+			path := ""
+			if value, present := ev.Input["path"]; present {
+				text, ok := value.(string)
+				if !ok {
+					return &workflow.Block{Block: true, Reason: workflow.ErrPreExecuteToolBlocked}, nil
+				}
+				path = text
+			}
+			if reason := e.store.StageListProblem(e.host.Session().Cwd(), marker, ev.ToolName, path); reason != "" {
+				return &workflow.Block{Block: true, Reason: reason}, nil
+			}
+			return nil, nil
+		}
+	}
+	if ev.ToolName == "read" {
+		if path, ok := ev.Input["path"].(string); ok {
+			if reason := e.store.StageReadProblem(e.host.Session().Cwd(), marker, path); reason != "" {
+				return &workflow.Block{Block: true, Reason: reason}, nil
+			}
+			return nil, nil
+		}
+	}
+	return &workflow.Block{Block: true, Reason: workflow.ErrPreExecuteToolBlocked}, nil
+}
+
+func (e *Engine) adhocGate(ev ToolCallEvent) *workflow.Block {
+	if ev.ToolName != "edit" && ev.ToolName != "write" {
+		return nil
+	}
+	if !e.afterCompletedRun() {
+		return nil
+	}
+	path, ok := ev.Input["path"].(string)
+	if !ok || path == "" {
+		return nil
+	}
+	target := workflow.ResolveInput(e.host.Session().Cwd(), strings.TrimPrefix(path, "@"))
+	if target == "" {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.adhoc == nil {
+		e.adhoc = map[string]struct{}{}
+	}
+	if _, seen := e.adhoc[target]; seen {
+		return nil
+	}
+	if len(e.adhoc) >= adhocFileBudget {
+		return &workflow.Block{Block: true, Reason: workflow.ErrAdhocBudget}
+	}
+	e.adhoc[target] = struct{}{}
+	return nil
+}
+
+func cloneInput(input map[string]any) map[string]any {
+	out := make(map[string]any, len(input)+1)
+	maps.Copy(out, input)
+	return out
+}
+
+func bindStageWorker(marker ports.Marker, input map[string]any) (*workflow.Block, map[string]any) {
+	var params workflow.WorkerParams
+	if _, present := input["stage"]; present {
+		stage, _ := input["stage"].(string)
+		params.Stage = &stage
+	}
+	if _, present := input["runId"]; present {
+		runID, _ := input["runId"].(string)
+		params.RunID = &runID
+	}
+	if model, ok := input["model"].(string); ok {
+		params.Model = &model
+	}
+	if _, present := input["reviewPaths"]; present {
+		paths := []string{}
+		if list, ok := input["reviewPaths"].([]any); ok {
+			for _, item := range list {
+				if path, ok := item.(string); ok {
+					paths = append(paths, path)
+				}
+			}
+		}
+		params.ReviewPaths = paths
+	}
+	if block := workflow.BindStageWorker(marker, &params); block != nil {
+		return block, nil
+	}
+	out := cloneInput(input)
+	if params.RunID == nil {
+		delete(out, "runId")
+	} else {
+		out["runId"] = *params.RunID
+	}
+	if params.Stage != nil {
+		out["stage"] = *params.Stage
+	}
+	return nil, out
+}
+
+func (e *Engine) OnInput(ctx context.Context, ev InputEvent) InputResult {
+	if ev.Source != SourceExtension {
+		e.agy.ClearAwaiting()
+		e.mu.Lock()
+		e.adhoc = nil
+		e.mu.Unlock()
+	}
+	if e.onInputAvailability(ctx, ev) {
+		return InputResult{Action: InputHandled}
+	}
+	if res, ok := e.onInputRouter(ctx, ev); ok {
+		return res
+	}
+	return e.onInputSessions(ctx, ev)
+}
+
+func (e *Engine) onInputSessions(ctx context.Context, ev InputEvent) InputResult {
+	sess := e.host.Session()
+	if _, live := e.syncSession(); live {
+		return InputResult{}
+	}
+	if e.closedMarkerBlocksRouting() {
+		return InputResult{}
+	}
+	if ev.Source == SourceExtension || ev.HasImages || e.hasQueued() || !sess.IsIdle() || len(ev.Text) > workflow.HandoffBytes || !e.wantsWorkflow(ev.Text) {
+		return InputResult{}
+	}
+	if !e.inGit(ctx, sess.Cwd()) {
+		return InputResult{}
+	}
+	e.setQueued(&queuedTask{Task: ev.Text, SessionID: sess.SessionID(), Prior: e.priorContext()})
+	e.host.UI().Notify(ports.LevelInfo, workflow.NotifyAutoStartResearch)
+	return InputResult{Action: InputHandled, SendAfter: dispatchSpec()}
+}
+
+func dispatchSpec() *ports.SendSpec {
+	return &ports.SendSpec{Text: DispatchMWP, Opts: ports.SendOpts{ExpandTemplates: true}}
+}
+
+func (e *Engine) OnAgentSettled(ctx context.Context, ev SettledEvent) {
+	e.onSettledAvailability(ctx, ev.Aborted)
+	e.onSettledSessions(ctx, ev.Aborted)
+}
+
+func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
+	sess := e.host.Session()
+	ui := e.host.UI()
+	if e.hasQueued() {
+		sess.SendUserMessage(DispatchMWP, ports.SendOpts{ExpandTemplates: true})
+		return
+	}
+	marker, ok := workflow.StageMarker(sess)
+	if !ok {
+		return
+	}
+	session := sess.SessionID()
+	if e.takeHandoffReady(session) {
+		if aborted {
+			ui.Notify(ports.LevelWarning, workflow.NotifyTurnInterrupted)
+			return
+		}
+		sess.SendUserMessage(NextAuto, ports.SendOpts{ExpandTemplates: true})
+		return
+	}
+	if aborted {
+		return
+	}
+	saved, err := e.store.AssertActive(marker, session)
+	if err != nil || saved.Outcome != "" {
+		return
+	}
+	switch sess.LastAssistantStop() {
+	case StopReasonError, StopReasonAborted:
+		return
+	}
+	preset := e.stagePreset(marker)
+	if e.bumpNudge(session) > preset.Nudges() {
+		ui.Notify(ports.LevelWarning, workflow.EndedWithoutHandoffText(marker.Stage))
+		return
+	}
+	sess.SendUserMessage(preset.NudgeText(workflow.Stages[marker.Stage].Label), ports.SendOpts{})
+}
+
+func (e *Engine) liveMarker() (ports.Marker, bool) {
+	sess := e.host.Session()
+	marker, ok := workflow.StageMarker(sess)
+	if !ok {
+		return ports.Marker{}, false
+	}
+	if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
+		return marker, false
+	}
+	return marker, true
+}
+
+func (e *Engine) syncSession() (ports.Marker, bool) {
+	marker, ok := workflow.StageMarker(e.host.Session())
+	if !ok {
+		e.captureBaseTools()
+		return ports.Marker{}, false
+	}
+	if live, ok := e.liveMarker(); ok {
+		e.activateStage(live)
+		return live, true
+	}
+	e.releaseStage(marker)
+	return ports.Marker{}, false
+}
+
+func (e *Engine) captureBaseTools() {
+	e.mu.Lock()
+	captured := e.baseTools != nil
+	e.mu.Unlock()
+	if captured {
+		return
+	}
+	active := e.host.Tools().Active()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.baseTools == nil {
+		e.baseTools = active
+	}
+}
+
+func (e *Engine) releaseStage(marker ports.Marker) {
+	e.host.UI().SetStatus(workflow.StatusKey, workflow.StatusClosed(marker.ID))
+	tools := e.host.Tools()
+	available := tools.All()
+	e.mu.Lock()
+	base := e.baseTools
+	e.mu.Unlock()
+	if base == nil {
+		base = available
+	}
+	next := uniqueTools(append(slices.Clone(base), ToolMWPStart))
+	next = slices.DeleteFunc(next, func(name string) bool {
+		return name == ToolMWPHandoff || name == ToolMWPControl || !slices.Contains(available, name)
+	})
+	if !toolsEqual(next, tools.Active()) {
+		tools.SetActive(next)
+	}
+}
+
+func (e *Engine) activateStage(marker ports.Marker) {
+	e.host.UI().SetStatus(workflow.StatusKey, workflow.StatusStage(marker.ID, marker.Stage))
+	tools := e.host.Tools()
+	active := tools.Active()
+	var wanted []string
+	switch marker.Stage {
+	case workflow.StageExecute:
+		wanted = append(slices.DeleteFunc(slices.Clone(active), func(name string) bool { return name == ToolMWPStart }), worker.ToolImplementWorkerName)
+	case workflow.StageResearch:
+		wanted = append([]string{"read", worker.ToolAgyWorkerName}, workflow.ResearchListTools...)
+		wanted = append(wanted, workflow.ResearchWebTools...)
+	default:
+		wanted = []string{"read"}
+	}
+	available := tools.All()
+	next := uniqueTools(append(wanted, ToolMWPHandoff, ToolMWPControl))
+	next = slices.DeleteFunc(next, func(name string) bool { return !slices.Contains(available, name) })
+	if !toolsEqual(next, active) {
+		tools.SetActive(next)
+	}
+}
+
+func uniqueTools(names []string) []string {
+	seen := make(map[string]bool, len(names))
+	out := names[:0]
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
+}
+
+func toolsEqual(next, active []string) bool {
+	if len(next) != len(active) {
+		return false
+	}
+	return !slices.ContainsFunc(next, func(name string) bool { return !slices.Contains(active, name) })
+}
+
+func (e *Engine) closedMarkerBlocksRouting() bool {
+	marker, ok := workflow.StageMarker(e.host.Session())
+	if !ok {
+		return false
+	}
+	saved, err := e.store.ReadState(marker.ID)
+	if err != nil {
+		return true
+	}
+	return saved.Cancelled || saved.Escalated || !saved.Completed
+}
+
+func (e *Engine) afterCompletedRun() bool {
+	marker, ok := workflow.StageMarker(e.host.Session())
+	if !ok {
+		return false
+	}
+	if _, live := e.liveMarker(); live {
+		return false
+	}
+	saved, err := e.store.ReadState(marker.ID)
+	if err != nil {
+		return false
+	}
+	return saved.Completed && !saved.Cancelled && !saved.Escalated
+}
+
+func (e *Engine) wantsWorkflow(text string) bool {
+	verbs := e.currentPreset().IntentVerbs
+	return workflow.ShouldStartWorkflowWith(text, verbs) || (e.afterCompletedRun() && workflow.ShouldStartFollowUpWith(text, verbs))
+}
+
+func (e *Engine) priorContext() *workflow.PriorRef {
+	marker, ok := workflow.StageMarker(e.host.Session())
+	if !ok {
+		return nil
+	}
+	saved, err := e.store.ReadState(marker.ID)
+	if err != nil || !workflow.ValidStage(saved.Stage) {
+		return nil
+	}
+	for stage := saved.Stage; stage >= 0; stage-- {
+		path := e.store.ArtifactPath(marker.ID, stage)
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+			return &workflow.PriorRef{ID: marker.ID, Path: path}
+		}
+	}
+	return nil
+}
+
+func (e *Engine) startStage(ctx context.Context, marker ports.Marker, carry workflow.State) (bool, error) {
+	data, err := json.Marshal(ports.Marker{ID: marker.ID, Stage: marker.Stage, Primary: e.host.Models().Current()})
+	if err != nil {
+		return false, err
+	}
+	spec := ports.NewSessionSpec{
+		Entries: []ports.Entry{{Type: workflow.MarkerType, Data: data}},
+		Setup: func(sessionID string) error {
+			return e.store.SaveState(marker.ID, workflow.State{
+				SessionID:  sessionID,
+				Stage:      marker.Stage,
+				Paused:     carry.Paused,
+				Recoveries: carry.Recoveries,
+			})
+		},
+		Send: &ports.SendSpec{Text: BeginCommand, Opts: ports.SendOpts{ExpandTemplates: true}},
+	}
+	return e.host.Session().NewSession(ctx, spec)
+}
+
+func (e *Engine) cmdMWP(ctx context.Context, args string) error {
+	sess := e.host.Session()
+	ui := e.host.UI()
+	mine := e.queuedFor(sess.SessionID())
+	var prior *workflow.PriorRef
+	entry := 0
+	var deferred string
+	var context *string
+	if mine != nil {
+		deferred = mine.Task
+		prior = mine.Prior
+		entry = mine.Stage
+		context = mine.Context
+	} else {
+		prior = e.priorContext()
+	}
+	e.clearQueued()
+	task := strings.TrimSpace(args)
+	if task == "" {
+		task = deferred
+	}
+	if task == "" || len(task) > workflow.HandoffBytes {
+		ui.Notify(ports.LevelWarning, workflow.NotifyUsageMWP)
+		return nil
+	}
+	if _, live := e.liveMarker(); live {
+		ui.Notify(ports.LevelWarning, workflow.NotifyStageStillRunning)
+		return nil
+	}
+	if err := sess.WaitForIdle(ctx); err != nil {
+		return err
+	}
+	seed := task
+	if context != nil {
+		seed = *context
+	}
+	id, root, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: sess.Cwd(), Task: task, Context: seed, Stage: entry, Prior: prior})
+	if err != nil {
+		return err
+	}
+	cancelled, err := e.startStage(ctx, ports.Marker{ID: id, Stage: entry}, workflow.State{})
+	if err != nil {
+		return err
+	}
+	if cancelled {
+		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyNotStartedFmt, workflow.Stages[entry].Label, root))
+	}
+	return nil
+}
+
+func (e *Engine) cmdMWPBegin(ctx context.Context, args string) error {
+	sess := e.host.Session()
+	ui := e.host.UI()
+	marker, ok := workflow.StageMarker(sess)
+	if !ok {
+		return nil
+	}
+	err := func() error {
+		if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
+			return err
+		}
+		if len(sess.CustomEntries(workflow.StageStartedType)) > 0 {
+			return nil
+		}
+		models := e.host.Models()
+		if strings.TrimSpace(args) == BeginInherit && marker.Primary != nil {
+			primary := marker.Primary
+			cur := models.Current()
+			if cur == nil || cur.Provider != primary.Provider || cur.ID != primary.ID {
+				model, found := models.Find(primary.Provider, primary.ID)
+				if !found || !models.SetModel(model) {
+					ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyInheritFailedFmt, primary.Provider, primary.ID))
+					return nil
+				}
+			}
+			if primary.Thinking != "" {
+				models.SetThinking(primary.Thinking)
+			}
+		}
+		current := models.Current()
+		if current == nil {
+			ui.Notify(ports.LevelWarning, workflow.NotifyNoPrimaryModel)
+			return nil
+		}
+		sess.AppendEntry(workflow.StageStartedType, map[string]any{"id": marker.ID, "stage": marker.Stage})
+		kickoff, err := e.store.Kickoff(marker.ID, marker.Stage, e.presetFor(current).KickoffExtra)
+		if err != nil {
+			return err
+		}
+		sess.SendUserMessage(kickoff, ports.SendOpts{})
+		return nil
+	}()
+	if err != nil {
+		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCouldNotStartFmt, err))
+	}
+	return nil
+}
+
+func (e *Engine) cmdMWPNext(ctx context.Context, args string) error {
+	sess := e.host.Session()
+	marker, ok := workflow.StageMarker(sess)
+	if !ok {
+		e.host.UI().Notify(ports.LevelWarning, workflow.NotifyNoStageInSession)
+		return nil
+	}
+	e.transition(ctx, marker, strings.TrimSpace(args) == "--auto")
+	return nil
+}
+
+func (e *Engine) transition(ctx context.Context, marker ports.Marker, auto bool) {
+	ui := e.host.UI()
+	err := e.transitionLocked(ctx, marker, auto)
+	if err != nil {
+		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+	}
+}
+
+func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto bool) (err error) {
+	sess := e.host.Session()
+	ui := e.host.UI()
+	if err := sess.WaitForIdle(ctx); err != nil {
+		return err
+	}
+	release, err := e.store.AcquireAdvanceLock(marker.ID)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, release()) }()
+	if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
+		return err
+	}
+	saved, err := e.store.ReadState(marker.ID)
+	if err != nil {
+		return err
+	}
+	if saved.Jump != nil && workflow.ValidStage(*saved.Jump) {
+		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifySwitchingFmt, workflow.Stages[*saved.Jump].Label))
+		_, err := e.startStage(ctx, ports.Marker{ID: marker.ID, Stage: *saved.Jump}, workflow.State{Paused: false, Recoveries: saved.Recoveries})
+		return err
+	}
+	if saved.Outcome == "" {
+		return errors.New(workflow.ErrNoSavedHandoff)
+	}
+	if auto && saved.Paused {
+		ui.SetStatus(workflow.StatusKey, workflow.StatusPausedAfter(marker.ID, marker.Stage))
+		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyPausedFmt, workflow.Stages[marker.Stage].Label))
+		return nil
+	}
+	path, _, err := e.store.ReadHandoff(marker.ID, marker.Stage)
+	if err != nil {
+		return err
+	}
+	recoveries := saved.Recoveries
+	step := workflow.PlanTransition(marker.Stage, saved.Outcome, recoveries, !auto && saved.Escalated)
+	switch step.Kind {
+	case workflow.TransitionFinish:
+		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Completed = true; st.Escalated = false }); err != nil {
+			return err
+		}
+		ui.SetStatus(workflow.StatusKey, workflow.StatusComplete(marker.ID))
+		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyCompleteFmt, path))
+		return nil
+	case workflow.TransitionEscalate:
+		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Escalated = true }); err != nil {
+			return err
+		}
+		ui.SetStatus(workflow.StatusKey, workflow.StatusEscalated(marker.ID))
+		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyEscalatedFmt, workflow.MaxRecoveries, path))
+		return nil
+	case workflow.TransitionRecover:
+		if _, err := e.store.CopyRecovery(marker.ID, recoveries+1, path); err != nil {
+			return err
+		}
+		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRecoveryFmt, workflow.Stages[marker.Stage].Label, recoveries+1))
+		_, err := e.startStage(ctx, ports.Marker{ID: marker.ID, Stage: workflow.StageResearch}, workflow.State{Paused: saved.Paused, Recoveries: recoveries + 1})
+		return err
+	default:
+		_, err := e.startStage(ctx, ports.Marker{ID: marker.ID, Stage: step.Stage}, workflow.State{Paused: saved.Paused, Recoveries: recoveries})
+		return err
+	}
+}
+
+func (e *Engine) cmdMWPPause() error {
+	sess := e.host.Session()
+	ui := e.host.UI()
+	marker, ok := workflow.StageMarker(sess)
+	if !ok {
+		ui.Notify(ports.LevelWarning, workflow.NotifyNoStageInSession)
+		return nil
+	}
+	err := func() error {
+		if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
+			return err
+		}
+		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Paused = true }); err != nil {
+			return err
+		}
+		ui.SetStatus(workflow.StatusKey, workflow.StatusPausing(marker.ID, marker.Stage))
+		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyWillPauseFmt, workflow.Stages[marker.Stage].Label))
+		return nil
+	}()
+	if err != nil {
+		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotPauseFmt, err))
+	}
+	return nil
+}
+
+func (e *Engine) cmdMWPContinue(ctx context.Context) error {
+	sess := e.host.Session()
+	ui := e.host.UI()
+	marker, ok := workflow.StageMarker(sess)
+	if !ok {
+		ui.Notify(ports.LevelWarning, workflow.NotifyNoStageInSession)
+		return nil
+	}
+	err := func() error {
+		if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
+			return err
+		}
+		saved, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Paused = false })
+		if err != nil {
+			return err
+		}
+		e.activateStage(marker)
+		if saved.Outcome != "" {
+			e.transition(ctx, marker, false)
+			return nil
+		}
+		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyResumedFmt, workflow.Stages[marker.Stage].Label))
+		return nil
+	}()
+	if err != nil {
+		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotContinueFmt, err))
+	}
+	return nil
+}
+
+func (e *Engine) cmdMWPOverride(args string) error {
+	sess := e.host.Session()
+	ui := e.host.UI()
+	marker, ok := workflow.StageMarker(sess)
+	text := strings.TrimSpace(args)
+	if !ok || text == "" || len(text) > workflow.HandoffBytes {
+		ui.Notify(ports.LevelWarning, workflow.NotifyUsageOverride)
+		return nil
+	}
+	err := func() error {
+		if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
+			return err
+		}
+		if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(OverrideNoteFmt, workflow.Stages[marker.Stage].Label, text)); err != nil {
+			return err
+		}
+		if !sess.IsIdle() {
+			sess.SendUserMessage(fmt.Sprintf(SteerOverride, text), ports.SendOpts{DeliverAs: DeliverAsSteer})
+		}
+		ui.Notify(ports.LevelInfo, workflow.NotifyOverrideRecorded)
+		return nil
+	}()
+	if err != nil {
+		ui.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotRecordFmt, err))
+	}
+	return nil
+}
+
+type startParams struct {
+	Task    string  `json:"task"`
+	Stage   *string `json:"stage"`
+	Context *string `json:"context"`
+}
+
+func (e *Engine) mwpStart(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
+	var p startParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return ToolResult{}, err
+	}
+	sess := e.host.Session()
+	if _, live := e.liveMarker(); live {
+		return ToolResult{}, errors.New(ErrStageAlreadyActive)
+	}
+	if e.hasQueued() {
+		return ToolResult{}, errors.New(ErrWorkflowQueued)
+	}
+	brief := strings.TrimSpace(p.Task)
+	if brief == "" || len(brief) > workflow.HandoffBytes {
+		return ToolResult{}, errors.New(ErrTaskInvalid)
+	}
+	entry := 0
+	if p.Stage != nil && *p.Stage != "" {
+		idx, ok := workflow.StageIndex(workflow.NormalizeEnum(*p.Stage, e.currentPreset().LenientArgs))
+		if !ok {
+			return ToolResult{}, fmt.Errorf(ErrInvalidStageFmt, *p.Stage)
+		}
+		entry = idx
+	}
+	var context *string
+	if p.Context != nil {
+		trimmed := strings.TrimSpace(*p.Context)
+		context = &trimmed
+	}
+	if entry > 0 && (context == nil || *context == "") {
+		return ToolResult{}, fmt.Errorf(NeedsContextFmt, workflow.Stages[entry].Label)
+	}
+	if !e.inGit(ctx, sess.Cwd()) {
+		return ToolResult{}, errors.New(ErrNoGitHead)
+	}
+	e.setQueued(&queuedTask{Task: brief, SessionID: sess.SessionID(), Prior: e.priorContext(), Stage: entry, Context: context})
+	return ToolResult{Text: fmt.Sprintf(OpeningSessionFmt, workflow.Stages[entry].Label), Terminate: true}, nil
+}
+
+type controlParams struct {
+	Action string  `json:"action"`
+	Stage  *string `json:"stage"`
+	Brief  *string `json:"brief"`
+}
+
+func (e *Engine) mwpControl(raw json.RawMessage) (ToolResult, error) {
+	var p controlParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return ToolResult{}, err
+	}
+	sess := e.host.Session()
+	marker, live := e.liveMarker()
+	if !live {
+		return ToolResult{}, errors.New(ErrNoActiveStage)
+	}
+	session := sess.SessionID()
+	reply := func(text string, terminate bool) (ToolResult, error) {
+		return ToolResult{Text: text, Terminate: terminate}, nil
+	}
+	lenient := e.stagePreset(marker).LenientArgs
+	switch workflow.NormalizeEnum(p.Action, lenient) {
+	case "pause":
+		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Paused = true }); err != nil {
+			return ToolResult{}, err
+		}
+		return reply(fmt.Sprintf(ReplyPausingFmt, workflow.Stages[marker.Stage].Label), false)
+	case "resume":
+		saved, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Paused = false })
+		if err != nil {
+			return ToolResult{}, err
+		}
+		if saved.Outcome != "" {
+			e.setHandoffReady(session)
+			return reply(ReplyResumingNow, true)
+		}
+		return reply(ReplyResumed, false)
+	case "stop":
+		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Completed = true; st.Cancelled = true }); err != nil {
+			return ToolResult{}, err
+		}
+		e.releaseStage(marker)
+		return reply(ReplyStopped, false)
+	}
+	if p.Stage == nil || *p.Stage == "" {
+		return ToolResult{}, errors.New(workflow.ErrJumpNeedsTarget)
+	}
+	target, ok := workflow.StageIndex(workflow.NormalizeEnum(*p.Stage, lenient))
+	if !ok {
+		return ToolResult{}, fmt.Errorf(ErrInvalidStageFmt, *p.Stage)
+	}
+	if err := e.jumpLocked(marker, target, p.Brief); err != nil {
+		return ToolResult{}, err
+	}
+	e.setHandoffReady(session)
+	return reply(fmt.Sprintf(ReplySwitchingFmt, workflow.Stages[target].Label), true)
+}
+
+func (e *Engine) jumpLocked(marker ports.Marker, target int, brief *string) error {
+	if problem := workflow.JumpProblem(marker.Stage, target, brief); problem != "" {
+		return errors.New(problem)
+	}
+	text := ""
+	if brief != nil {
+		text = strings.TrimSpace(*brief)
+	}
+	if target > marker.Stage {
+		if err := writeSeed(e.store.ArtifactPath(marker.ID, target-1), text); err != nil {
+			return err
+		}
+	} else if text != "" {
+		if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(RedoNoteFmt, workflow.Stages[target].Label, text)); err != nil {
+			return err
+		}
+	}
+	_, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Jump = &target })
+	return err
+}
+
+func writeSeed(path, brief string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(brief+"\n"), 0o600)
+}
+
+type handoffParams struct {
+	Markdown string `json:"markdown"`
+	Outcome  string `json:"outcome"`
+}
+
+func (e *Engine) mwpHandoff(raw json.RawMessage) (ToolResult, error) {
+	var p handoffParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return ToolResult{}, err
+	}
+	sess := e.host.Session()
+	marker, ok := workflow.StageMarker(sess)
+	if !ok {
+		return ToolResult{}, errors.New(ErrNoStageActive)
+	}
+	if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
+		return ToolResult{}, err
+	}
+	outcome, ok := workflow.ParseOutcome(p.Outcome, e.stagePreset(marker).LenientArgs)
+	if !ok {
+		return ToolResult{}, errors.New(workflow.ErrOutcomeInvalid)
+	}
+	discover := e.store.HasWorkerReceipt(sess, marker.ID, "discover")
+	implement := e.store.HasWorkerReceipt(sess, marker.ID, "implement")
+	if problem := workflow.HandoffProblem(marker.Stage, outcome, discover, implement); problem != "" {
+		return ToolResult{}, errors.New(problem)
+	}
+	path, err := e.store.SaveHandoff(marker.ID, marker.Stage, p.Markdown)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = outcome }); err != nil {
+		return ToolResult{}, err
+	}
+	e.setHandoffReady(sess.SessionID())
+	return ToolResult{Text: fmt.Sprintf(ReplyHandoffSavedFmt, path, outcome), Terminate: true}, nil
+}
