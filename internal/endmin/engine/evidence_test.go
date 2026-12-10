@@ -85,6 +85,23 @@ func TestWorkflowCheckCachesBaseline(t *testing.T) {
 	}
 }
 
+func TestWorkflowCheckBaselineKeyedByCommands(t *testing.T) {
+	requireGit(t)
+	e := newEnv(t)
+	initGoProject(t, e.project)
+	e.startResearch(startPrompt)
+	narrow, err := e.execute("workflow_check", `{"checks":["go-vet"]}`)
+	must(t, err)
+	if !strings.Contains(narrow.Text, "checks=1") {
+		t.Fatalf("narrow = %q", narrow.Text)
+	}
+	full, err := e.execute("workflow_check", `{"scope":"all"}`)
+	must(t, err)
+	if !strings.Contains(full.Text, "checks=3") {
+		t.Fatalf("a narrowed baseline must not be reused for a full run: %q", full.Text)
+	}
+}
+
 func TestWorkflowCheckRejectsProjectChecksOutsideExecute(t *testing.T) {
 	requireGit(t)
 	e := newEnv(t)

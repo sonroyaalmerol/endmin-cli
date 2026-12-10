@@ -31,17 +31,23 @@ type Failure struct {
 type Delta struct {
 	New         []Failure `json:"new,omitempty"`
 	PreExisting []Failure `json:"preExisting,omitempty"`
+	Unknown     []Failure `json:"unknown,omitempty"`
 	Fixed       []Failure `json:"fixed,omitempty"`
 	Flaky       []string  `json:"flaky,omitempty"`
 }
 
 func Compare(baseline, current Report) Delta {
 	before := failures(baseline)
+	executed := executedKeys(baseline)
 	after := failures(current)
 	delta := Delta{}
 	for _, failure := range after {
 		if _, ok := before[failure.Key]; ok {
 			delta.PreExisting = append(delta.PreExisting, failure)
+			continue
+		}
+		if !ranInBaseline(executed, failure) {
+			delta.Unknown = append(delta.Unknown, failure)
 			continue
 		}
 		delta.New = append(delta.New, failure)
@@ -90,6 +96,24 @@ func rerunPasses(ctx context.Context, root string, result Result, name string) b
 		return false
 	}
 	return raw.Code == 0 && !raw.TimedOut && raw.ContextErr == nil
+}
+
+func executedKeys(report Report) map[string]bool {
+	out := make(map[string]bool)
+	for _, result := range report.Results {
+		out[result.Name] = true
+		for _, test := range result.Tests {
+			out[result.Name+"/"+test.Pkg+"/"+test.Name] = true
+		}
+	}
+	return out
+}
+
+func ranInBaseline(executed map[string]bool, failure Failure) bool {
+	if failure.Name != "" {
+		return executed[failure.Key]
+	}
+	return executed[failure.Check]
 }
 
 func failures(report Report) map[string]Failure {
@@ -145,9 +169,12 @@ func firstLine(text string) string {
 }
 
 func (d Delta) Summary() string {
-	lines := []string{fmt.Sprintf("new=%d preExisting=%d fixed=%d flaky=%d", len(d.New), len(d.PreExisting), len(d.Fixed), len(d.Flaky))}
+	lines := []string{fmt.Sprintf("new=%d preExisting=%d unknown=%d fixed=%d flaky=%d", len(d.New), len(d.PreExisting), len(d.Unknown), len(d.Fixed), len(d.Flaky))}
 	for _, failure := range d.New {
 		lines = append(lines, "new "+DescribeFailure(failure))
+	}
+	for _, failure := range d.Unknown {
+		lines = append(lines, "unknown "+DescribeFailure(failure))
 	}
 	for _, failure := range d.Fixed {
 		lines = append(lines, "fixed "+DescribeFailure(failure))

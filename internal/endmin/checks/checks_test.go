@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/checks"
@@ -65,6 +66,7 @@ func TestCompare(t *testing.T) {
 		{Name: "go-test", Kind: checks.KindTest, Argv: []string{"go", "test"}, Tests: []checks.TestResult{
 			{Pkg: "a", Name: "TestA", Action: "fail"},
 			{Pkg: "a", Name: "TestB", Action: "fail"},
+			{Pkg: "a", Name: "TestC", Action: "pass"},
 		}},
 		{Name: "go-build", Passed: false, Diags: []checks.Diag{{File: "a.go", Line: 9, Msg: "undefined: x"}}},
 	}}
@@ -84,6 +86,35 @@ func TestCompare(t *testing.T) {
 	}
 	if len(delta.Fixed) != 2 || delta.Fixed[0].Check != "go-test" || delta.Fixed[1].Check != "go-build" {
 		t.Fatalf("fixed = %+v", delta.Fixed)
+	}
+}
+
+func TestCompareUnknownWhenCheckNotRun(t *testing.T) {
+	baseline := checks.Report{Results: []checks.Result{
+		{Name: "go-vet", Passed: true},
+		{Name: "go-test", Kind: checks.KindTest, Argv: []string{"go", "test"}, Tests: []checks.TestResult{
+			{Pkg: "a", Name: "TestA", Action: "pass"},
+		}},
+	}}
+	current := checks.Report{Results: []checks.Result{
+		{Name: "go-test", Kind: checks.KindTest, Argv: []string{"go", "test"}, Tests: []checks.TestResult{
+			{Pkg: "a", Name: "TestA", Action: "pass"},
+			{Pkg: "a", Name: "TestB", Action: "fail"},
+		}},
+		{Name: "go-build", Passed: false, Diags: []checks.Diag{{File: "a.go", Line: 3, Msg: "undefined: x"}}},
+	}}
+	delta := checks.Compare(baseline, current)
+	if len(delta.New) != 0 {
+		t.Fatalf("new = %+v", delta.New)
+	}
+	if len(delta.Unknown) != 2 {
+		t.Fatalf("unknown = %+v", delta.Unknown)
+	}
+	if delta.Unknown[0].Name != "TestB" || delta.Unknown[1].Check != "go-build" {
+		t.Fatalf("unknown = %+v", delta.Unknown)
+	}
+	if !strings.Contains(delta.Summary(), "unknown=2") || !strings.Contains(delta.Summary(), "unknown go-test/TestB") {
+		t.Fatalf("summary = %q", delta.Summary())
 	}
 }
 

@@ -62,12 +62,13 @@ type CheckStartedData struct {
 }
 
 type CheckFinishedData struct {
-	ID     string `json:"id"`
-	Passed int    `json:"passed"`
-	Failed int    `json:"failed"`
-	New    int    `json:"new"`
-	Fixed  int    `json:"fixed"`
-	Flaky  int    `json:"flaky"`
+	ID      string `json:"id"`
+	Passed  int    `json:"passed"`
+	Failed  int    `json:"failed"`
+	New     int    `json:"new"`
+	Unknown int    `json:"unknown"`
+	Fixed   int    `json:"fixed"`
+	Flaky   int    `json:"flaky"`
 }
 
 type EvidenceReportData struct {
@@ -87,18 +88,19 @@ type workflowEvidenceParams struct {
 }
 
 type evidenceRecord struct {
-	ID       string         `json:"id"`
-	Kind     string         `json:"kind"`
-	Run      string         `json:"run"`
-	Stage    string         `json:"stage"`
-	Cwd      string         `json:"cwd,omitempty"`
-	Head     string         `json:"head,omitempty"`
-	Tree     string         `json:"tree,omitempty"`
-	Scope    string         `json:"scope,omitempty"`
-	Commands []string       `json:"commands,omitempty"`
-	Timed    bool           `json:"truncated,omitempty"`
-	Report   *checks.Report `json:"report,omitempty"`
-	Delta    *checks.Delta  `json:"delta,omitempty"`
+	ID         string         `json:"id"`
+	Kind       string         `json:"kind"`
+	Run        string         `json:"run"`
+	Stage      string         `json:"stage"`
+	Cwd        string         `json:"cwd,omitempty"`
+	Head       string         `json:"head,omitempty"`
+	Tree       string         `json:"tree,omitempty"`
+	Scope      string         `json:"scope,omitempty"`
+	Commands   []string       `json:"commands,omitempty"`
+	CommandKey string         `json:"commandKey,omitempty"`
+	Timed      bool           `json:"truncated,omitempty"`
+	Report     *checks.Report `json:"report,omitempty"`
+	Delta      *checks.Delta  `json:"delta,omitempty"`
 }
 
 func (e *Engine) evidenceDir(id string) string {
@@ -228,24 +230,31 @@ func (e *Engine) treeState(ctx context.Context, cwd string) (string, string) {
 	return head + "-" + hex.EncodeToString(sum[:])[:12], head
 }
 
-func (e *Engine) rememberBaseline(cwd, head string, report checks.Report) {
+func (e *Engine) rememberBaseline(cwd, head, commandKey string, report checks.Report) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.baselines == nil {
 		e.baselines = map[string]checks.Report{}
 	}
-	e.baselines[e.baselineKey(cwd, head)] = report
+	e.baselines[e.baselineKey(cwd, head, commandKey)] = report
 }
 
-func (e *Engine) baselineKey(cwd, head string) string {
-	return cwd + "\x00" + head
+func (e *Engine) baselineKey(cwd, head, commandKey string) string {
+	return cwd + "\x00" + head + "\x00" + commandKey
 }
 
-func (e *Engine) lookupBaseline(runID, cwd, head string) (checks.Report, bool) {
+func baselineCommandKey(list []checks.Check) string {
+	commands := commandsOf(list)
+	slices.Sort(commands)
+	sum := sha256.Sum256([]byte(strings.Join(commands, "\n")))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+func (e *Engine) lookupBaseline(runID, cwd, head, commandKey string) (checks.Report, bool) {
 	if head == "" {
 		return checks.Report{}, false
 	}
-	key := e.baselineKey(cwd, head)
+	key := e.baselineKey(cwd, head, commandKey)
 	e.mu.Lock()
 	if e.baselines != nil {
 		if report, ok := e.baselines[key]; ok {
@@ -269,15 +278,15 @@ func (e *Engine) lookupBaseline(runID, cwd, head string) (checks.Report, bool) {
 				continue
 			}
 		}
-		if report, ok := e.readBaseline(id, head); ok {
-			e.rememberBaseline(cwd, head, report)
+		if report, ok := e.readBaseline(id, head, commandKey); ok {
+			e.rememberBaseline(cwd, head, commandKey, report)
 			return report, true
 		}
 	}
 	return checks.Report{}, false
 }
 
-func (e *Engine) readBaseline(id, head string) (checks.Report, bool) {
+func (e *Engine) readBaseline(id, head, commandKey string) (checks.Report, bool) {
 	dir := e.evidenceDir(id)
 	entries, err := e.store.ReadDir(dir)
 	if err != nil {
@@ -295,7 +304,7 @@ func (e *Engine) readBaseline(id, head string) (checks.Report, bool) {
 			continue
 		}
 		var rec evidenceRecord
-		if err := json.Unmarshal(data, &rec); err != nil || rec.Head != head || rec.Report == nil {
+		if err := json.Unmarshal(data, &rec); err != nil || rec.Head != head || rec.CommandKey != commandKey || rec.Report == nil {
 			continue
 		}
 		best = *rec.Report
@@ -403,12 +412,13 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 	e.emit(EventCheckStarted, CheckStartedData{Run: marker.ID, Stage: stageName(marker.Stage), Checks: checks.Names(list), Scope: scope})
 	opts := checks.Opts{Coverage: params.Coverage}
 	kind := evidenceKindCheck
+	commandKey := baselineCommandKey(list)
 	var report checks.Report
 	var delta *checks.Delta
 	tree, head := e.treeState(ctx, cwd)
 	if marker.Stage != workflow.StageExecute {
 		kind = evidenceKindBaseline
-		cached, ok := e.lookupBaseline(marker.ID, cwd, head)
+		cached, ok := e.lookupBaseline(marker.ID, cwd, head, commandKey)
 		if ok && !params.Coverage {
 			report = cached
 		} else {
@@ -421,11 +431,11 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 			}
 			report.Cwd = cwd
 			if !params.Coverage {
-				e.rememberBaseline(cwd, head, report)
+				e.rememberBaseline(cwd, head, commandKey, report)
 			}
 		}
 	} else {
-		baseline, ok := e.lookupBaseline(marker.ID, cwd, head)
+		baseline, ok := e.lookupBaseline(marker.ID, cwd, head, commandKey)
 		if !ok && strings.TrimSpace(head) != "" {
 			var gathered checks.Report
 			runErr := checks.WithBaseline(ctx, cwd, e.agentDir, func(dir string) error {
@@ -436,8 +446,8 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 				gathered.Cwd = cwd
 				baseline = gathered
 				ok = true
-				e.rememberBaseline(cwd, head, gathered)
-				baseRec := evidenceRecord{ID: fmt.Sprintf("ev-%d", e.nextEvidenceSeq(marker.ID)), Kind: evidenceKindBaseline, Run: marker.ID, Stage: stageName(marker.Stage), Cwd: cwd, Head: head, Tree: tree, Scope: scope, Commands: commandsOf(list), Report: &gathered}
+				e.rememberBaseline(cwd, head, commandKey, gathered)
+				baseRec := evidenceRecord{ID: fmt.Sprintf("ev-%d", e.nextEvidenceSeq(marker.ID)), Kind: evidenceKindBaseline, Run: marker.ID, Stage: stageName(marker.Stage), Cwd: cwd, Head: head, Tree: tree, Scope: scope, Commands: commandsOf(list), CommandKey: commandKey, Report: &gathered}
 				if _, err := e.writeEvidence(marker, baseRec, evidenceSummary(baseRec, gathered, nil)); err != nil {
 					return ToolResult{}, err
 				}
@@ -450,7 +460,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 			delta = &compared
 		}
 	}
-	rec := evidenceRecord{ID: fmt.Sprintf("ev-%d", e.nextEvidenceSeq(marker.ID)), Kind: kind, Run: marker.ID, Stage: stageName(marker.Stage), Cwd: cwd, Head: head, Tree: tree, Scope: scope, Commands: commandsOf(list), Report: &report, Delta: delta}
+	rec := evidenceRecord{ID: fmt.Sprintf("ev-%d", e.nextEvidenceSeq(marker.ID)), Kind: kind, Run: marker.ID, Stage: stageName(marker.Stage), Cwd: cwd, Head: head, Tree: tree, Scope: scope, Commands: commandsOf(list), CommandKey: commandKey, Report: &report, Delta: delta}
 	summary := evidenceSummary(rec, report, delta)
 	stored, err := e.writeEvidence(marker, rec, summary)
 	if err != nil {
@@ -460,6 +470,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 	finished := CheckFinishedData{ID: stored.ID, Passed: passed, Failed: failed}
 	if delta != nil {
 		finished.New = len(delta.New)
+		finished.Unknown = len(delta.Unknown)
 		finished.Fixed = len(delta.Fixed)
 		finished.Flaky = len(delta.Flaky)
 	}
@@ -510,6 +521,9 @@ func evidenceSummary(rec evidenceRecord, report checks.Report, delta *checks.Del
 	if delta != nil {
 		for _, failure := range delta.New {
 			lines = append(lines, "- new "+checks.DescribeFailure(failure))
+		}
+		for _, failure := range delta.Unknown {
+			lines = append(lines, "- unknown "+checks.DescribeFailure(failure))
 		}
 		for _, failure := range delta.Fixed {
 			lines = append(lines, "- fixed "+checks.DescribeFailure(failure))
