@@ -100,7 +100,7 @@ func (e *Engine) getSymbols(ctx context.Context, raw json.RawMessage) (ToolResul
 	if strings.TrimSpace(cwd) == "" {
 		return ToolResult{}, errors.New(ErrCodeNoStage)
 	}
-	text, err := worker.GetSymbols(ctx, cwd, raw)
+	text, err := worker.GetSymbols(ctx, cwd, e.codeGraphOptions(), raw)
 	if err != nil {
 		return ToolResult{}, err
 	}

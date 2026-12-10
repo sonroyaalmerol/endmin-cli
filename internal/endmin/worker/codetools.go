@@ -143,12 +143,12 @@ func getSymbolsTool(cwd string) llm.Tool {
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`),
 		},
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-			return GetSymbols(ctx, cwd, args)
+			return GetSymbols(ctx, cwd, codegraph.Options{}, args)
 		},
 	}
 }
 
-func GetSymbols(ctx context.Context, cwd string, args json.RawMessage) (string, error) {
+func GetSymbols(ctx context.Context, cwd string, opts codegraph.Options, args json.RawMessage) (string, error) {
 	var parsed getSymbolsArgs
 	if err := llm.DecodeArgs(args, &parsed); err != nil {
 		return "", err
@@ -192,7 +192,7 @@ func GetSymbols(ctx context.Context, cwd string, args json.RawMessage) (string, 
 	if err != nil {
 		return "", err
 	}
-	graph, err := codegraph.Build(ctx, root, codegraph.Options{})
+	graph, err := codegraph.Build(ctx, root, opts)
 	if err != nil {
 		return "", err
 	}
