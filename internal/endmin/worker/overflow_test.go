@@ -64,7 +64,7 @@ func TestAgyReviewOutputOverflowKeepsFinalAnswer(t *testing.T) {
 	}
 	deps := e.deps(endmintest.TestPrefs(), nil, nil)
 	deps.Runner, deps.Store = sr, store
-	agy := worker.NewAgyWorker(deps)
+	agy := worker.NewDiscoverWorker(deps)
 
 	review, err := agy.Execute(ctx, reviewParams("retry.go"), nil)
 	must(t, err)

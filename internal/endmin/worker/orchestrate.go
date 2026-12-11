@@ -59,7 +59,7 @@ type ToolResult struct {
 	IsError bool
 }
 
-type AgyParams struct {
+type DiscoverParams struct {
 	Prompt      string   `json:"prompt"`
 	Model       string   `json:"model,omitempty"`
 	Stage       string   `json:"stage,omitempty"`
@@ -68,14 +68,14 @@ type AgyParams struct {
 	Evidence    string   `json:"-"`
 }
 
-type AgyWorker struct {
+type DiscoverWorker struct {
 	deps     Deps
 	mu       sync.Mutex
 	awaiting map[role.Role]bool
 }
 
-func NewAgyWorker(deps Deps) *AgyWorker {
-	return &AgyWorker{deps: deps.withDefaults(), awaiting: map[role.Role]bool{}}
+func NewDiscoverWorker(deps Deps) *DiscoverWorker {
+	return &DiscoverWorker{deps: deps.withDefaults(), awaiting: map[role.Role]bool{}}
 }
 
 func (d Deps) withDefaults() Deps {
@@ -143,29 +143,29 @@ func (d Deps) inventory(ctx context.Context) inventory.Set {
 	return inventory.NewSet(workerModels, workerErr, agy, agyErr)
 }
 
-func (w *AgyWorker) ClearAwaiting() {
+func (w *DiscoverWorker) ClearAwaiting() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.awaiting = map[role.Role]bool{}
 }
 
-func (w *AgyWorker) isAwaiting(r role.Role) bool {
+func (w *DiscoverWorker) isAwaiting(r role.Role) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.awaiting[r]
 }
 
-func (w *AgyWorker) addAwaiting(r role.Role) {
+func (w *DiscoverWorker) addAwaiting(r role.Role) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.awaiting[r] = true
 }
 
-func (w *AgyWorker) geminiReading(ctx context.Context) (availability.Reading, error) {
+func (w *DiscoverWorker) geminiReading(ctx context.Context) (availability.Reading, error) {
 	return GeminiReading(ctx, w.deps.Runner)
 }
 
-func (w *AgyWorker) chain(inv inventory.Set, cfg modelconfig.Config, r role.Role, requested string) (chain []string, notes []string, missing *inventory.Missing) {
+func (w *DiscoverWorker) chain(inv inventory.Set, cfg modelconfig.Config, r role.Role, requested string) (chain []string, notes []string, missing *inventory.Missing) {
 	prefs := cfg.Chain(r)
 	scoped := inv
 	if !r.Spec().Antigravity {
@@ -197,7 +197,7 @@ func noteIf(missing *inventory.Missing) []string {
 	return []string{missing.Error()}
 }
 
-func (w *AgyWorker) candidates(chain []string, skipProbe bool, meter *availability.Meter) []availability.Candidate {
+func (w *DiscoverWorker) candidates(chain []string, skipProbe bool, meter *availability.Meter) []availability.Candidate {
 	var workerKeys []string
 	for _, key := range chain {
 		if !modelconfig.IsAntigravity(key) {
@@ -224,7 +224,7 @@ func (w *AgyWorker) candidates(chain []string, skipProbe bool, meter *availabili
 	return out
 }
 
-func (w *AgyWorker) committedFirst(next func(ctx context.Context) (availability.Availability, error)) func(ctx context.Context) (availability.Availability, error) {
+func (w *DiscoverWorker) committedFirst(next func(ctx context.Context) (availability.Availability, error)) func(ctx context.Context) (availability.Availability, error) {
 	return func(ctx context.Context) (availability.Availability, error) {
 		cwd, err := filepath.Abs(w.deps.Host.Cwd())
 		if err != nil {
@@ -241,7 +241,7 @@ func (w *AgyWorker) committedFirst(next func(ctx context.Context) (availability.
 	}
 }
 
-func (w *AgyWorker) BrowseLogs(ctx context.Context) error {
+func (w *DiscoverWorker) BrowseLogs(ctx context.Context) error {
 	return BrowseLogs(ctx, w.deps.Host, w.deps.Store.AgentDir)
 }
 
@@ -263,11 +263,11 @@ func GeminiReading(ctx context.Context, runner Runner) (availability.Reading, er
 	return availability.GeminiReading(ctx, command)
 }
 
-func (w *AgyWorker) exec(ctx context.Context, name string, args []string, opts RunOpts) (Result, error) {
+func (w *DiscoverWorker) exec(ctx context.Context, name string, args []string, opts RunOpts) (Result, error) {
 	return w.deps.Runner.Run(ctx, name, args, opts, nil)
 }
 
-func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Update) (ToolResult, error) {
+func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onUpdate Update) (ToolResult, error) {
 	host := w.deps.Host
 	store := w.deps.Store
 	cwd := host.Cwd()
@@ -276,7 +276,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	reviewPaths := params.ReviewPaths
 
 	if (stage == string(role.Reviewer.Spec().Stage) && runID == "") || (runID != "" && (stage == "" || !workflow.ValidRunID(runID))) {
-		return ToolResult{}, errText(ErrAgyRunID)
+		return ToolResult{}, errText(ErrDiscoverRunID)
 	}
 	cfg := w.deps.Config.Models
 	inv := w.deps.inventory(ctx)
@@ -294,7 +294,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		workerRole = role.Scout
 	}
 	if stage != "" && requested != "" && (workerRole == role.Scout) != research {
-		return ToolResult{}, errText(AgyModelChoiceText(cfg))
+		return ToolResult{}, errText(DiscoverModelChoiceText(cfg))
 	}
 	if w.isAwaiting(workerRole) {
 		return ToolResult{}, errText(ErrWaitForUser)
@@ -571,7 +571,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	}, nil
 }
 
-func (w *AgyWorker) routeDispatch(ctx context.Context, params AgyParams, stage, original string, candidates []availability.Candidate, meter *availability.Meter) (routeTask, []availability.Candidate, string, []string, error) {
+func (w *DiscoverWorker) routeDispatch(ctx context.Context, params DiscoverParams, stage, original string, candidates []availability.Candidate, meter *availability.Meter) (routeTask, []availability.Candidate, string, []string, error) {
 	rankKeys := candidateKeys(candidates)
 	task := w.deps.routeTask(params.RunID, stage, params.Prompt, rankKeys)
 	decision := task.decide(ctx, w.deps, meter, params.Prompt, rankKeys)
@@ -620,7 +620,7 @@ type saveStagedOpts struct {
 	suffix     string
 }
 
-func (w *AgyWorker) saveStagedResult(host ports.Host, store workflow.Store, opts saveStagedOpts) (ToolResult, error) {
+func (w *DiscoverWorker) saveStagedResult(host ports.Host, store workflow.Store, opts saveStagedOpts) (ToolResult, error) {
 	run := opts.run
 	if run == "" {
 		_, root, err := store.CreateRun(workflow.CreateRunOpts{Cwd: opts.cwd})

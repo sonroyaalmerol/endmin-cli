@@ -617,7 +617,7 @@ func TestImplementWorkerMissingFiles(t *testing.T) {
 
 func TestBrowseLogsEmpty(t *testing.T) {
 	e := newEnv(t)
-	must(t, e.agy.BrowseLogs(context.Background()))
+	must(t, e.discover.BrowseLogs(context.Background()))
 	if len(e.fake.Notifies) != 1 || e.fake.Notifies[0] != (portstest.NotifyCall{Level: "info", Message: "No worker activity logs yet."}) {
 		t.Fatalf("notifies = %+v", e.fake.Notifies)
 	}
@@ -726,7 +726,7 @@ func TestReviewChangesLoopCap(t *testing.T) {
 		e.llmOutcome = "changes"
 	})
 	for attempt := 0; attempt < 3; attempt++ {
-		result, err := e.agy.Execute(ctx, reviewParams("retry.go"), nil)
+		result, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
 		must(t, err)
 		if result.IsError {
 			t.Fatalf("review %d = %+v", attempt, result)

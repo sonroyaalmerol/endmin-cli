@@ -61,7 +61,7 @@ func TestEngineWiresTheRouterIntoTheWorkers(t *testing.T) {
 		t.Fatalf("the engine's shared escalator must demote the first model: %+v notes %q", second, notes)
 	}
 
-	scout, err := routed.Execute(e.ctx, worker.ToolAgyWorkerName, "call-3", json.RawMessage(`{"prompt":"Map the routed engine"}`), nil)
+	scout, err := routed.Execute(e.ctx, worker.ToolDiscoverWorkerName, "call-3", json.RawMessage(`{"prompt":"Map the routed engine"}`), nil)
 	must(t, err)
 	notes, _ = scout.Details["router"].([]string)
 	if scout.IsError || scout.Details["model"] != "opencode-go/mimo-v2.6-flash" || len(notes) == 0 || !strings.HasPrefix(notes[0], "router[classifier]: opencode-go/mimo-v2.6-flash U=") {

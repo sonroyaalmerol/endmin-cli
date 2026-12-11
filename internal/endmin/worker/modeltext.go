@@ -74,19 +74,19 @@ func reviewerChains(cfg modelconfig.Config) (agyIDs, reviewerKeys []string) {
 	return agyIDs, reviewerKeys
 }
 
-func AgyWorkerDescription(cfg modelconfig.Config) string {
+func DiscoverWorkerDescription(cfg modelconfig.Config) string {
 	agyIDs, reviewers := reviewerChains(cfg)
-	return fmt.Sprintf(ToolAgyWorkerDescriptionFmt, scoutLead(cfg.Chain(role.Scout)), reviewLead(agyIDs, reviewers))
+	return fmt.Sprintf(ToolDiscoverWorkerDescriptionFmt, scoutLead(cfg.Chain(role.Scout)), reviewLead(agyIDs, reviewers))
 }
 
-func AgyModelParamDesc(cfg modelconfig.Config) string {
+func DiscoverModelParamDesc(cfg modelconfig.Config) string {
 	agyIDs, reviewers := reviewerChains(cfg)
-	return fmt.Sprintf(ParamAgyModelDescFmt, preferred(cfg.Chain(role.Scout)...), reviewLead(agyIDs, reviewers))
+	return fmt.Sprintf(ParamDiscoverModelDescFmt, preferred(cfg.Chain(role.Scout)...), reviewLead(agyIDs, reviewers))
 }
 
-func AgyModelChoiceText(cfg modelconfig.Config) string {
+func DiscoverModelChoiceText(cfg modelconfig.Config) string {
 	agyIDs, reviewers := reviewerChains(cfg)
-	return fmt.Sprintf(ErrAgyModelChoiceFmt, scoutChoices(cfg.Chain(role.Scout)), reviewChoices(agyIDs, reviewers))
+	return fmt.Sprintf(ErrDiscoverModelChoiceFmt, scoutChoices(cfg.Chain(role.Scout)), reviewChoices(agyIDs, reviewers))
 }
 
 func ReviewerWorkerName(key string) string {

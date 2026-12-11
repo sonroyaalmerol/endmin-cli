@@ -32,14 +32,14 @@ func TestAppendReviewEvidenceGolden(t *testing.T) {
 func TestReviewPromptCarriesEvidence(t *testing.T) {
 	e := newEnv(t)
 	e.stagedRun(true)
-	params := worker.AgyParams{
+	params := worker.DiscoverParams{
 		Prompt:      reviewTask,
 		Stage:       "review",
 		RunID:       runID,
 		ReviewPaths: []string{"retry.go"},
 		Evidence:    "Impacted declarations:\n- retry.go:1 retry.Retry",
 	}
-	if _, err := e.agy.Execute(context.Background(), params, nil); err != nil {
+	if _, err := e.discover.Execute(context.Background(), params, nil); err != nil {
 		t.Fatal(err)
 	}
 	prompt := ""

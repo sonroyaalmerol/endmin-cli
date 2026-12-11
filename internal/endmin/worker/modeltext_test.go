@@ -16,9 +16,9 @@ import (
 )
 
 const (
-	plainAgyWorkerDescription = "Read-only worker. Models come from the configured worker providers and what the agy CLI lists. Exploration and questions about committed source go to the fast quota-checked scout (the first configured worker model with quota). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else the first model the agy CLI lists; the picker can offer the other listed review models for a scoped tracked diff."
-	plainAgyModelParamDesc    = "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model. Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first model the agy CLI lists. An explicit Antigravity model or preferred reviewer makes a standalone call a review."
-	plainAgyModelChoice       = "Use any configured worker model (provider/id) for exploration; use an Antigravity model id (agy models) or any configured worker model (provider/id) for review."
+	plainDiscoverWorkerDescription = "Read-only worker. Models come from the configured worker providers and what the agy CLI lists. Exploration and questions about committed source go to the fast quota-checked scout (the first configured worker model with quota). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else the first model the agy CLI lists; the picker can offer the other listed review models for a scoped tracked diff."
+	plainDiscoverModelParamDesc    = "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model. Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first model the agy CLI lists. An explicit Antigravity model or preferred reviewer makes a standalone call a review."
+	plainDiscoverModelChoice       = "Use any configured worker model (provider/id) for exploration; use an Antigravity model id (agy models) or any configured worker model (provider/id) for review."
 )
 
 func (e *env) useModels(models modelconfig.Config) {
@@ -43,20 +43,20 @@ func (e *env) useInventory(keys []string, agy string, models modelconfig.Config)
 		}
 	}
 	deps := e.deps(models, nil, nil)
-	e.agy = worker.NewAgyWorker(deps)
+	e.discover = worker.NewDiscoverWorker(deps)
 	e.impl = worker.NewImplementWorker(deps)
 }
 
 func TestModelTextRendersWithoutPreferences(t *testing.T) {
 	cfg := modelconfig.Config{}
-	if got := worker.AgyWorkerDescription(cfg); got != plainAgyWorkerDescription {
-		t.Fatalf("AgyWorkerDescription = %q\nwant %q", got, plainAgyWorkerDescription)
+	if got := worker.DiscoverWorkerDescription(cfg); got != plainDiscoverWorkerDescription {
+		t.Fatalf("DiscoverWorkerDescription = %q\nwant %q", got, plainDiscoverWorkerDescription)
 	}
-	if got := worker.AgyModelParamDesc(cfg); got != plainAgyModelParamDesc {
-		t.Fatalf("AgyModelParamDesc = %q\nwant %q", got, plainAgyModelParamDesc)
+	if got := worker.DiscoverModelParamDesc(cfg); got != plainDiscoverModelParamDesc {
+		t.Fatalf("DiscoverModelParamDesc = %q\nwant %q", got, plainDiscoverModelParamDesc)
 	}
-	if got := worker.AgyModelChoiceText(cfg); got != plainAgyModelChoice {
-		t.Fatalf("AgyModelChoiceText = %q\nwant %q", got, plainAgyModelChoice)
+	if got := worker.DiscoverModelChoiceText(cfg); got != plainDiscoverModelChoice {
+		t.Fatalf("DiscoverModelChoiceText = %q\nwant %q", got, plainDiscoverModelChoice)
 	}
 	if got := worker.ReviewerWorkerName("prov/custom-reviewer"); got != "custom-reviewer reviewer" {
 		t.Fatalf("ReviewerWorkerName = %q, want the model id", got)
@@ -72,22 +72,22 @@ func TestModelTextRendersPreferences(t *testing.T) {
 		role.Reviewer: {"antigravity/gemini-x", "prov/custom-reviewer"},
 	}}
 	must(t, cfg.Validate())
-	if got, want := worker.AgyWorkerDescription(cfg), "Read-only worker. Models come from the configured worker providers and what the agy CLI lists. Exploration and questions about committed source go to the fast quota-checked scout (zai/custom-flash first, then the other preferred scouts). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer); the picker can offer the other listed review models for a scoped tracked diff."; got != want {
-		t.Fatalf("AgyWorkerDescription = %q\nwant %q", got, want)
+	if got, want := worker.DiscoverWorkerDescription(cfg), "Read-only worker. Models come from the configured worker providers and what the agy CLI lists. Exploration and questions about committed source go to the fast quota-checked scout (zai/custom-flash first, then the other preferred scouts). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer); the picker can offer the other listed review models for a scoped tracked diff."; got != want {
+		t.Fatalf("DiscoverWorkerDescription = %q\nwant %q", got, want)
 	}
-	if got, want := worker.AgyModelParamDesc(cfg), "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model (preferred: zai/custom-flash or p/second). Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer). An explicit Antigravity model or preferred reviewer makes a standalone call a review."; got != want {
-		t.Fatalf("AgyModelParamDesc = %q\nwant %q", got, want)
+	if got, want := worker.DiscoverModelParamDesc(cfg), "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model (preferred: zai/custom-flash or p/second). Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer). An explicit Antigravity model or preferred reviewer makes a standalone call a review."; got != want {
+		t.Fatalf("DiscoverModelParamDesc = %q\nwant %q", got, want)
 	}
-	if got, want := worker.AgyModelChoiceText(cfg), "Use zai/custom-flash or p/second for exploration; use Antigravity gemini-x or the reviewer prov/custom-reviewer for review."; got != want {
-		t.Fatalf("AgyModelChoiceText = %q\nwant %q", got, want)
+	if got, want := worker.DiscoverModelChoiceText(cfg), "Use zai/custom-flash or p/second for exploration; use Antigravity gemini-x or the reviewer prov/custom-reviewer for review."; got != want {
+		t.Fatalf("DiscoverModelChoiceText = %q\nwant %q", got, want)
 	}
 
 	cfg.Roles[role.Reviewer] = []string{"antigravity/gemini-x"}
-	if got, want := worker.AgyModelParamDesc(cfg), "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model (preferred: zai/custom-flash or p/second). Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first listed review preference (Antigravity gemini-x). An explicit Antigravity model or preferred reviewer makes a standalone call a review."; got != want {
-		t.Fatalf("AgyModelParamDesc = %q\nwant %q", got, want)
+	if got, want := worker.DiscoverModelParamDesc(cfg), "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model (preferred: zai/custom-flash or p/second). Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first listed review preference (Antigravity gemini-x). An explicit Antigravity model or preferred reviewer makes a standalone call a review."; got != want {
+		t.Fatalf("DiscoverModelParamDesc = %q\nwant %q", got, want)
 	}
-	if got, want := worker.AgyModelChoiceText(cfg), "Use zai/custom-flash or p/second for exploration; use Antigravity gemini-x or any configured worker model (provider/id) for review."; got != want {
-		t.Fatalf("AgyModelChoiceText = %q\nwant %q", got, want)
+	if got, want := worker.DiscoverModelChoiceText(cfg), "Use zai/custom-flash or p/second for exploration; use Antigravity gemini-x or any configured worker model (provider/id) for review."; got != want {
+		t.Fatalf("DiscoverModelChoiceText = %q\nwant %q", got, want)
 	}
 }
 
@@ -96,24 +96,24 @@ func TestModelTextHidesReviewerWildcards(t *testing.T) {
 		role.Reviewer: {"antigravity/*", "*/*"},
 	}}
 	must(t, cfg.Validate())
-	if got := worker.AgyWorkerDescription(cfg); got != plainAgyWorkerDescription {
-		t.Fatalf("AgyWorkerDescription = %q\nwant no wildcard in %q", got, plainAgyWorkerDescription)
+	if got := worker.DiscoverWorkerDescription(cfg); got != plainDiscoverWorkerDescription {
+		t.Fatalf("DiscoverWorkerDescription = %q\nwant no wildcard in %q", got, plainDiscoverWorkerDescription)
 	}
-	if got := worker.AgyModelParamDesc(cfg); got != plainAgyModelParamDesc {
-		t.Fatalf("AgyModelParamDesc = %q\nwant no wildcard in %q", got, plainAgyModelParamDesc)
+	if got := worker.DiscoverModelParamDesc(cfg); got != plainDiscoverModelParamDesc {
+		t.Fatalf("DiscoverModelParamDesc = %q\nwant no wildcard in %q", got, plainDiscoverModelParamDesc)
 	}
-	if got := worker.AgyModelChoiceText(cfg); got != plainAgyModelChoice {
-		t.Fatalf("AgyModelChoiceText = %q\nwant no wildcard in %q", got, plainAgyModelChoice)
+	if got := worker.DiscoverModelChoiceText(cfg); got != plainDiscoverModelChoice {
+		t.Fatalf("DiscoverModelChoiceText = %q\nwant no wildcard in %q", got, plainDiscoverModelChoice)
 	}
 }
 
-func TestAgyWorkerCustomScout(t *testing.T) {
+func TestDiscoverWorkerCustomScout(t *testing.T) {
 	e := newEnv(t)
 	cfg := modelconfig.Config{Roles: map[role.Role][]string{role.Scout: {"zai/custom-flash"}}}
 	e.useInventory([]string{"zai/custom-flash", "zai/glm-5.3-flash"}, defaultAgyListing, cfg)
 	ctx := context.Background()
 
-	forced, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the architecture", Model: "zai/custom-flash"}, nil)
+	forced, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the architecture", Model: "zai/custom-flash"}, nil)
 	must(t, err)
 	if forced.IsError || forced.Details["model"] != "zai/custom-flash" {
 		t.Fatalf("forced = %+v", forced)
@@ -125,14 +125,14 @@ func TestAgyWorkerCustomScout(t *testing.T) {
 		t.Fatalf("a ready requested scout needs no picker: %q", e.promptLabels())
 	}
 
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map", Model: "gemini-4-hydrogen-low", Stage: "discover"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, worker.AgyModelChoiceText(cfg))
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map", Model: "zai/custom-flash", Stage: "review", RunID: runID}, nil)
-	expectResultError(t, worker.ToolResult{}, err, worker.AgyModelChoiceText(cfg))
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map", Model: "gemini-4-hydrogen-low", Stage: "discover"}, nil)
+	expectResultError(t, worker.ToolResult{}, err, worker.DiscoverModelChoiceText(cfg))
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map", Model: "zai/custom-flash", Stage: "review", RunID: runID}, nil)
+	expectResultError(t, worker.ToolResult{}, err, worker.DiscoverModelChoiceText(cfg))
 
 	e.runner.Reset()
 	e.resetLLM()
-	unrequested, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the architecture"}, nil)
+	unrequested, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the architecture"}, nil)
 	must(t, err)
 	if unrequested.Details["model"] != "zai/custom-flash" {
 		t.Fatalf("unrequested = %+v", unrequested)
@@ -142,7 +142,7 @@ func TestAgyWorkerCustomScout(t *testing.T) {
 	}
 }
 
-func TestAgyWorkerCustomTier(t *testing.T) {
+func TestDiscoverWorkerCustomTier(t *testing.T) {
 	e := newEnv(t)
 	e.set(func() { e.geminiRemaining = 0.8 })
 	cfg := modelconfig.Config{Roles: map[role.Role][]string{role.Reviewer: {"antigravity/gemini-x"}}}
@@ -150,7 +150,7 @@ func TestAgyWorkerCustomTier(t *testing.T) {
 	e.stagedRun(true)
 	ctx := context.Background()
 
-	review, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Audit the retry logic", Model: "gemini-x"}, nil)
+	review, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Audit the retry logic", Model: "gemini-x"}, nil)
 	must(t, err)
 	if review.IsError || review.Details["model"] != "gemini-x" || review.Details["exitCode"] != 0 {
 		t.Fatalf("review = %+v", review)
@@ -160,10 +160,10 @@ func TestAgyWorkerCustomTier(t *testing.T) {
 		t.Fatalf("agy argv = %q", last.Args)
 	}
 
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map", Model: "gemini-x", Stage: "discover"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, worker.AgyModelChoiceText(cfg))
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map", Model: "gemini-x", Stage: "discover"}, nil)
+	expectResultError(t, worker.ToolResult{}, err, worker.DiscoverModelChoiceText(cfg))
 	e.runner.Reset()
-	staged, err := e.agy.Execute(ctx, reviewParams("retry.go"), nil)
+	staged, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
 	must(t, err)
 	if staged.IsError || staged.Details["model"] != "gemini-x" {
 		t.Fatalf("a staged review without a model uses the first preferred tier: %+v", staged)
@@ -173,7 +173,7 @@ func TestAgyWorkerCustomTier(t *testing.T) {
 	}
 }
 
-func TestAgyWorkerCustomReviewer(t *testing.T) {
+func TestDiscoverWorkerCustomReviewer(t *testing.T) {
 	e := newEnv(t)
 	write(t, filepath.Join(e.repo, "retry.go"), "package retry\n")
 	e.set(func() { e.geminiRemaining = 0 })
@@ -183,7 +183,7 @@ func TestAgyWorkerCustomReviewer(t *testing.T) {
 	e.resetPrompts()
 	e.runner.Reset()
 
-	review, err := e.agy.Execute(ctx, standaloneParams(), nil)
+	review, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	must(t, err)
 	if review.IsError || review.Details["model"] != "zai/custom-reviewer" {
 		t.Fatalf("review = %+v", review)
@@ -197,36 +197,36 @@ func TestAgyWorkerCustomReviewer(t *testing.T) {
 
 	e.set(func() { e.llmMarkdown = "## Verdict\napprove\n\n## Findings\nNo actionable findings.\n" })
 	e.resetLLM()
-	quiet, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Audit the retry logic", Model: "zai/custom-reviewer"}, nil)
+	quiet, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Audit the retry logic", Model: "zai/custom-reviewer"}, nil)
 	must(t, err)
 	if quiet.IsError {
 		t.Fatalf("quiet = %+v", quiet)
 	}
 }
 
-func TestAgyWorkerRequestedModelMustBeListed(t *testing.T) {
+func TestDiscoverWorkerRequestedModelMustBeListed(t *testing.T) {
 	e := newEnv(t)
 	e.useModels(endmintest.TestPrefs())
 	ctx := context.Background()
 
-	_, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map", Model: "zai/not-listed"}, nil)
+	_, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map", Model: "zai/not-listed"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, `model "zai/not-listed" is not an available model. Available: Worker models zai/glm-5.3-flash, ollama-cloud/mimo-v2.6-flash, opencode-go/mimo-v2.6-flash, zai/glm-5.4, ollama-cloud/kimi-k2.7-code, or opencode-go/deepseek-v4.1-flash; Antigravity models gemini-4-hydrogen-low or gemini-4-carbon-medium.`)
 	if calls := e.runner.Calls(); len(calls) != 0 {
 		t.Fatalf("a rejected request must dispatch nothing: %+v", calls)
 	}
 
 	e.resetLLM()
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map", Model: "glm-5.3-flash"}, nil)
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map", Model: "glm-5.3-flash"}, nil)
 	must(t, err)
 	if models := e.llmModels(); !slices.Equal(models, []string{"glm-5.3-flash"}) {
 		t.Fatalf("scout models = %q", models)
 	}
 	e.useInventory(testPiInventory(), defaultAgyListing+"glm-5.3-flash\tAlso on agy\n", endmintest.TestPrefs())
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map", Model: "glm-5.3-flash"}, nil)
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map", Model: "glm-5.3-flash"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, `model "glm-5.3-flash" matches several available models; name it as provider/id: zai/glm-5.3-flash or antigravity/glm-5.3-flash`)
 }
 
-func TestAgyWorkerWithoutPreferencesFollowsTheInventory(t *testing.T) {
+func TestDiscoverWorkerWithoutPreferencesFollowsTheInventory(t *testing.T) {
 	e := newEnv(t)
 	e.useInventory([]string{"ollama-cloud/mimo-v2.6-flash", "zai/glm-5.3-flash"}, "gemini-x\tGemini X\n", modelconfig.Config{Roles: map[role.Role][]string{
 		role.Scout:     {"ollama-cloud/mimo-v2.6-flash", "zai/glm-5.3-flash"},
@@ -236,20 +236,20 @@ func TestAgyWorkerWithoutPreferencesFollowsTheInventory(t *testing.T) {
 	e.stagedRun(true)
 	ctx := context.Background()
 
-	scout, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the architecture"}, nil)
+	scout, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the architecture"}, nil)
 	must(t, err)
 	if scout.Details["model"] != "ollama-cloud/mimo-v2.6-flash" {
 		t.Fatalf("without scout preferences the first listed worker model runs: %+v", scout)
 	}
 	e.set(func() { e.geminiRemaining = 0.8 })
-	review, err := e.agy.Execute(ctx, reviewParams("retry.go"), nil)
+	review, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
 	must(t, err)
 	if review.Details["model"] != "gemini-x" {
 		t.Fatalf("without Antigravity preferences the first listed agy model reviews: %+v", review)
 	}
 
 	e.useInventory(nil, "", modelconfig.Config{})
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the architecture"}, nil)
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the architecture"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "No worker model is ready")
 }
 

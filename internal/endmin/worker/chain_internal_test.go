@@ -31,7 +31,7 @@ func TestChainInventoryNotes(t *testing.T) {
 		role.Reviewer: {"antigravity/gemini-*", "zai/glm-5", "ollama-cloud/stale"},
 	}}
 	for _, r := range []role.Role{role.Scout, role.Reviewer} {
-		_, notes, missing := (&AgyWorker{}).chain(inv, cfg, r, "")
+		_, notes, missing := (&DiscoverWorker{}).chain(inv, cfg, r, "")
 		if missing != nil || !slices.Contains(notes, "config: not in inventory (ignored): ollama-cloud/stale") || !slices.Contains(notes, "config: no ollama-cloud models in "+r.String()+" chain") || slices.Contains(notes, "config: no antigravity models in "+r.String()+" chain") {
 			t.Fatalf("role=%s notes=%v missing=%v", r, notes, missing)
 		}

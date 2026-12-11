@@ -82,7 +82,7 @@ const (
 
 	DeliverAsSteer = engine.DeliverAsSteer
 
-	ToolAgyWorkerName = worker.ToolAgyWorkerName
+	ToolDiscoverWorkerName = worker.ToolDiscoverWorkerName
 
 	MarkerType        = workflow.MarkerType
 	WorkerReceiptType = workflow.WorkerReceiptType

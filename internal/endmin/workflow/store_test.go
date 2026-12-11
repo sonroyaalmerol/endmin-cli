@@ -186,7 +186,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 	}
 
 	resMarker := ports.Marker{ID: id, Stage: 0}
-	if got := store.StageReadProblem(project, resMarker, "internal/workflow.go"); !strings.Contains(got, "through agy_worker") || got != ErrReadResearchBlocked {
+	if got := store.StageReadProblem(project, resMarker, "internal/workflow.go"); !strings.Contains(got, "through discover_worker") || got != ErrReadResearchBlocked {
 		t.Fatalf("Research StageReadProblem(source) = %q, want %q", got, ErrReadResearchBlocked)
 	}
 	if got := store.StageReadProblem(project, resMarker, filepath.Join(kickRun, "01_research", "output", "scout-1.md")); got != "" {

@@ -92,7 +92,7 @@ The workflow engine is already host-agnostic and runs in-process:
   `:236`, `:249`, `:697`, `:188`, `:227`, `:331`.
 - Stage prompts are engine-produced: `workflow.Store.Kickoff` (`workflow/kickoff.go:9`) fed to
   `Session.SendUserMessage`; outcomes come back as the `workflow_handoff` tool result.
-- Subagents (`agy_worker`, `implement_worker`, scout, availability) go through the injected
+- Subagents (`discover_worker`, `implement_worker`, scout, availability) go through the injected
   `worker.Runner` (`internal/worker/runner.go:40`): `orchestrate.go:465`,
   `implement.go:142`, `scout.go:110/146/181/326`, `availability/agy.go:103`,
   `availability/quota.go:404`.

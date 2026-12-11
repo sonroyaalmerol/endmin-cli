@@ -48,7 +48,7 @@ func (e *Engine) resetRuntimeState() {
 	e.failure = nil
 	e.adhoc = nil
 	e.mu.Unlock()
-	e.agy.ClearAwaiting()
+	e.discover.ClearAwaiting()
 	e.impl.ClearSkipped()
 }
 
@@ -70,7 +70,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 		return nil, nil
 	}
 	switch ev.ToolName {
-	case "agy_worker":
+	case worker.ToolDiscoverWorkerName:
 		block, input := bindStageWorker(marker, ev.Input)
 		if block != nil || marker.Stage != workflow.StageResearch {
 			return block, input
@@ -79,7 +79,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 			return &workflow.Block{Block: true, Reason: reason}, nil
 		}
 		return nil, input
-	case "implement_worker":
+	case worker.ToolImplementWorkerName:
 		if marker.Stage != workflow.StageExecute {
 			return &workflow.Block{Block: true, Reason: workflow.ErrImplementWorkerStage}, nil
 		}
@@ -252,7 +252,7 @@ func bindStageWorker(marker ports.Marker, input map[string]any) (*workflow.Block
 
 func (e *Engine) OnInput(ctx context.Context, ev InputEvent) InputResult {
 	if ev.Source != SourceExtension {
-		e.agy.ClearAwaiting()
+		e.discover.ClearAwaiting()
 		e.mu.Lock()
 		e.adhoc = nil
 		e.mu.Unlock()
@@ -397,7 +397,7 @@ func (e *Engine) activateStage(marker ports.Marker) {
 	case workflow.StageExecute:
 		wanted = append(slices.DeleteFunc(slices.Clone(active), func(name string) bool { return name == ToolWorkflowStart }), ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep, worker.ToolImplementWorkerName)
 	case workflow.StageResearch:
-		wanted = append([]string{"read", worker.ToolAgyWorkerName, ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep}, ResearchListTools...)
+		wanted = append([]string{"read", worker.ToolDiscoverWorkerName, ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep}, ResearchListTools...)
 		wanted = append(wanted, ResearchWebTools...)
 	default:
 		wanted = []string{"read", ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep}

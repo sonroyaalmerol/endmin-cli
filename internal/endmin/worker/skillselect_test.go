@@ -25,7 +25,7 @@ func (e *env) installAgentSkill(t *testing.T, name, description string) string {
 }
 
 func (e *env) useConfig(models modelconfig.Config) {
-	e.agy = worker.NewAgyWorker(e.deps(models, nil, nil))
+	e.discover = worker.NewDiscoverWorker(e.deps(models, nil, nil))
 	e.impl = worker.NewImplementWorker(e.deps(models, nil, nil))
 }
 
@@ -61,7 +61,7 @@ func TestSkillsReachTheScout(t *testing.T) {
 	ctx := context.Background()
 	e.runner.Reset()
 
-	result, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the golang retry code"}, nil)
+	result, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the golang retry code"}, nil)
 	must(t, err)
 	if result.IsError {
 		t.Fatalf("scout = %+v", result)
@@ -87,7 +87,7 @@ func TestSkillsReachTheReviewerAndDiff(t *testing.T) {
 	ctx := context.Background()
 	e.runner.Reset()
 
-	result, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review the golang retry change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	result, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Review the golang retry change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
 	must(t, err)
 	if result.IsError || result.Details["model"] != "zai/glm-5.4" {
 		t.Fatalf("review = %+v", result)
@@ -114,7 +114,7 @@ func TestSkillsReachTheAntigravityReviewer(t *testing.T) {
 	ctx := context.Background()
 	e.runner.Reset()
 
-	result, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review the golang change", Model: "gemini-4-hydrogen-low", ReviewPaths: []string{"retry.go"}}, nil)
+	result, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Review the golang change", Model: "gemini-4-hydrogen-low", ReviewPaths: []string{"retry.go"}}, nil)
 	must(t, err)
 	if result.IsError {
 		t.Fatalf("review = %+v", result)
@@ -213,7 +213,7 @@ func TestSkillsFullIndexWhenNothingMatches(t *testing.T) {
 	ctx := context.Background()
 	e.runner.Reset()
 
-	_, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the parser"}, nil)
+	_, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the parser"}, nil)
 	must(t, err)
 	task := e.lastLLMPrompt()
 	if !strings.Contains(task, skills.IndexScoutEntry) || !strings.Contains(task, "- golang ("+filepath.Join(dir, "SKILL.md")+")") {
@@ -228,7 +228,7 @@ func TestSkillsOffInjectsNothing(t *testing.T) {
 	ctx := context.Background()
 	e.runner.Reset()
 
-	_, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the golang parser"}, nil)
+	_, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the golang parser"}, nil)
 	must(t, err)
 	if task := e.lastLLMPrompt(); strings.Contains(task, "Skills are installed") || strings.Contains(task, "scout_skill") {
 		t.Fatalf("mode off must inject nothing: %q", task)

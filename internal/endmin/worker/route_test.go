@@ -52,7 +52,7 @@ func (e *env) enableRouterConfig(t *testing.T, snap router.Snapshot, cfg modelco
 	}
 	cfg.Router = block
 	deps := e.deps(cfg, router.NewEscalator(), router.NewClassifier())
-	e.agy = worker.NewAgyWorker(deps)
+	e.discover = worker.NewDiscoverWorker(deps)
 	e.impl = worker.NewImplementWorker(deps)
 }
 
@@ -264,7 +264,7 @@ func TestRouter_AgyDiscoveryFavoursTheRankedScout(t *testing.T) {
 	calls := e.scriptDecider(`{"c":"reasoning","p":0.9,"alt":"language"}`)
 	ctx := context.Background()
 
-	explored, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the routed architecture"}, nil)
+	explored, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the routed architecture"}, nil)
 	must(t, err)
 	if explored.IsError || explored.Details["model"] != "opencode-go/mimo-v2.6-flash" {
 		t.Fatalf("explored = %+v, want the idle quota pool behind the same scout model", explored)
@@ -284,7 +284,7 @@ func TestRouter_AgyDiscoveryFavoursTheRankedScout(t *testing.T) {
 	}
 
 	e.runner.Reset()
-	again, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the routed architecture"}, nil)
+	again, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the routed architecture"}, nil)
 	must(t, err)
 	if again.IsError || again.Details["model"] != "ollama-cloud/mimo-v2.6-flash" {
 		t.Fatalf("the second identical dispatch must demote the scout already used: %+v", again)
@@ -301,7 +301,7 @@ func TestRouter_AgyDiscoveryFavoursTheRankedScout(t *testing.T) {
 	e.runner.Reset()
 	e.resetPrompts()
 	e.set(func() { e.goLimited = true })
-	forced, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the routed architecture", Model: "ollama-cloud/mimo-v2.6-flash"}, nil)
+	forced, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the routed architecture", Model: "ollama-cloud/mimo-v2.6-flash"}, nil)
 	must(t, err)
 	if forced.IsError || forced.Details["model"] != "ollama-cloud/mimo-v2.6-flash" || forced.Details["router"] != nil {
 		t.Fatalf("an explicit model bypasses the router: %+v", forced)
@@ -318,7 +318,7 @@ func TestRouter_AgyDiscoveryFavoursTheRankedScout(t *testing.T) {
 		block.WorkerCandidates = []string{"zai/glm-5.3-flash"}
 	})
 	calls = e.scriptDecider(`{"c":"reasoning","p":0.9}`)
-	limited, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the routed architecture"}, nil)
+	limited, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the routed architecture"}, nil)
 	must(t, err)
 	if limited.IsError || limited.Details["model"] != "zai/glm-5.3-flash" {
 		t.Fatalf("workerCandidates must restrict the ranking: %+v", limited)
@@ -338,7 +338,7 @@ func TestRouter_AgyDiscoveryFavoursTheRankedScout(t *testing.T) {
 		"glm-5.3-flash":   scoreRow(60, 60),
 		"mimo-v2.6-flash": scoreRow(50, 95),
 	}), nil)
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the exhausted architecture"}, nil)
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the exhausted architecture"}, nil)
 	if err == nil || err.Error() != "No scout model selected. No model request was sent." {
 		t.Fatalf("err = %v, want the regular no-model error", err)
 	}
@@ -381,9 +381,9 @@ func TestRouter_AgyReviewFollowsTheRankedModel(t *testing.T) {
 	calls := e.scriptDecider(`{"c":"coding","p":0.9}`)
 	e.set(func() { e.geminiRemaining = 0.8 })
 	ctx := context.Background()
-	params := worker.AgyParams{Prompt: "Review the retry change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}
+	params := worker.DiscoverParams{Prompt: "Review the retry change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}
 
-	review, err := e.agy.Execute(ctx, params, nil)
+	review, err := e.discover.Execute(ctx, params, nil)
 	must(t, err)
 	if review.IsError || review.Details["model"] != "zai/glm-5.4" {
 		t.Fatalf("review = %+v, want the worker reviewer", review)
@@ -406,7 +406,7 @@ func TestRouter_AgyReviewFollowsTheRankedModel(t *testing.T) {
 	}
 
 	e.runner.Reset()
-	again, err := e.agy.Execute(ctx, params, nil)
+	again, err := e.discover.Execute(ctx, params, nil)
 	must(t, err)
 	if again.IsError || again.Details["model"] != "gemini-4-hydrogen-low" {
 		t.Fatalf("second review = %+v, want the next ranked ready model", again)
@@ -431,7 +431,7 @@ func TestRouter_AgyReviewFollowsTheRankedModel(t *testing.T) {
 	}), nil)
 	calls = e.scriptDecider(`{"c":"coding","p":0.9}`)
 	e.resetLLM()
-	second, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review the carbon change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	second, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Review the carbon change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
 	must(t, err)
 	if second.IsError || second.Details["model"] != "gemini-4-carbon-medium" {
 		t.Fatalf("review = %+v, want the ranked Antigravity model", second)
@@ -457,7 +457,7 @@ func TestRouter_AgyReviewFollowsTheRankedModel(t *testing.T) {
 	}), nil)
 	calls = e.scriptDecider(`{"c":"coding","p":0.9}`)
 	e.set(func() { e.zaiUsed = 100 })
-	fallback, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review the exhausted change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	fallback, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Review the exhausted change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
 	must(t, err)
 	if fallback.IsError || fallback.Details["model"] != "gemini-4-carbon-medium" {
 		t.Fatalf("review = %+v, want the next ranked ready model", fallback)
@@ -491,7 +491,7 @@ func TestRouter_AgyReviewRanksWithOnlyADecider(t *testing.T) {
 	e.set(func() { e.geminiRemaining = 0.8 })
 	ctx := context.Background()
 
-	review, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review with a decider only", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	review, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Review with a decider only", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
 	must(t, err)
 	if review.IsError || review.Details["model"] != "zai/glm-5.4" {
 		t.Fatalf("review = %+v, want the ranked reviewer", review)
@@ -503,7 +503,7 @@ func TestRouter_AgyReviewRanksWithOnlyADecider(t *testing.T) {
 		t.Fatalf("decider calls = %d", *calls)
 	}
 
-	explored, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the architecture with a decider only"}, nil)
+	explored, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the architecture with a decider only"}, nil)
 	must(t, err)
 	if explored.IsError || explored.Details["model"] != "zai/glm-5.3-flash" || explored.Details["router"] != nil || strings.Contains(explored.Text, "Router:") {
 		t.Fatalf("discovery = %+v, want the preference order without ranking", explored)
@@ -519,7 +519,7 @@ func TestRouter_AgyReviewRanksWithOnlyADecider(t *testing.T) {
 		}
 		return ports.ModelRef{Provider: provider, ID: id}, true
 	}
-	prior, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review with an unlisted decider", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	prior, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Review with an unlisted decider", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
 	must(t, err)
 	if prior.IsError || prior.Details["model"] != "zai/glm-5.4" {
 		t.Fatalf("review = %+v, want the reviewer on the priors", prior)
@@ -547,9 +547,9 @@ func TestRouter_AgyReviewUnrankedWithoutADecider(t *testing.T) {
 	calls := e.scriptDecider(`{"c":"coding","p":0.9}`)
 	e.set(func() { e.geminiRemaining = 0.8 })
 	ctx := context.Background()
-	params := worker.AgyParams{Prompt: "Review without a decider", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}
+	params := worker.DiscoverParams{Prompt: "Review without a decider", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}
 
-	preference, err := e.agy.Execute(ctx, params, nil)
+	preference, err := e.discover.Execute(ctx, params, nil)
 	must(t, err)
 	if preference.IsError || preference.Details["model"] != "gemini-4-hydrogen-low" || preference.Details["router"] != nil || strings.Contains(preference.Text, "Router:") {
 		t.Fatalf("review = %+v, want the first Antigravity preference", preference)
@@ -567,20 +567,20 @@ func TestRouter_AgyReviewUnrankedWithoutADecider(t *testing.T) {
 		cfg.Router = &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
 		return cfg
 	}(), nil, nil)
-	plain, err := worker.NewAgyWorker(bare).Execute(ctx, worker.AgyParams{Prompt: "Review without an escalator", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	plain, err := worker.NewDiscoverWorker(bare).Execute(ctx, worker.DiscoverParams{Prompt: "Review without an escalator", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
 	if err != nil || plain.Details["model"] != "gemini-4-hydrogen-low" || plain.Details["router"] != nil || *calls != 0 {
 		t.Fatalf("without an escalator nothing is ranked: (%+v, %v) calls %d", plain, err, *calls)
 	}
 }
 
-func TestRouter_DisabledLeavesTheAgyWorkerAlone(t *testing.T) {
+func TestRouter_DisabledLeavesTheDiscoverWorkerAlone(t *testing.T) {
 	e := newEnv(t)
 	e.enableRouter(t, snapshotFavouring(map[string]map[string]float64{
 		"glm-5.3-flash":   scoreRow(60, 60),
 		"mimo-v2.6-flash": scoreRow(50, 95),
 	}), func(block *modelconfig.Router) { block.Enabled = false })
 	calls := e.scriptDecider(`{"c":"reasoning","p":0.9}`)
-	explored, err := e.agy.Execute(context.Background(), worker.AgyParams{Prompt: "Map the plain architecture"}, nil)
+	explored, err := e.discover.Execute(context.Background(), worker.DiscoverParams{Prompt: "Map the plain architecture"}, nil)
 	must(t, err)
 	if explored.IsError || explored.Details["model"] != "zai/glm-5.3-flash" || explored.Details["router"] != nil || strings.Contains(explored.Text, "Router:") {
 		t.Fatalf("disabled router = %+v", explored)
@@ -599,7 +599,7 @@ func TestRouter_DisabledLeavesTheAgyWorkerAlone(t *testing.T) {
 		cfg.Router = &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
 		return cfg
 	}(), nil, nil)
-	plain, err := worker.NewAgyWorker(bare).Execute(context.Background(), worker.AgyParams{Prompt: "Map the bare architecture"}, nil)
+	plain, err := worker.NewDiscoverWorker(bare).Execute(context.Background(), worker.DiscoverParams{Prompt: "Map the bare architecture"}, nil)
 	if err != nil || plain.Details["model"] != "zai/glm-5.3-flash" || plain.Details["router"] != nil || *calls != 0 {
 		t.Fatalf("without an escalator the router stays off: (%+v, %v) calls %d", plain, err, *calls)
 	}
@@ -677,7 +677,7 @@ func TestRouter_QuotaUtilizationRanksTheScoutPools(t *testing.T) {
 		e.goUsed = 95
 	})
 
-	idle, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the quota-aware architecture"}, nil)
+	idle, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the quota-aware architecture"}, nil)
 	must(t, err)
 	notes := e.routerNotes(idle)
 	want := []string{"router[classifier]: ollama-cloud/mimo-v2.6-flash U=1.26 [light] | opencode-go/mimo-v2.6-flash U=0.94 [light]", "router: Pareto-dominated: opencode-go/mimo-v2.6-flash"}
@@ -691,7 +691,7 @@ func TestRouter_QuotaUtilizationRanksTheScoutPools(t *testing.T) {
 		e.ollamaRemaining = 5
 		e.goUsed = 0
 	})
-	busy, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the spent quota architecture"}, nil)
+	busy, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the spent quota architecture"}, nil)
 	must(t, err)
 	notes = e.routerNotes(busy)
 	want = []string{"router[classifier]: opencode-go/mimo-v2.6-flash U=1.26 [light] | ollama-cloud/mimo-v2.6-flash U=0.94 [light]", "router: Pareto-dominated: ollama-cloud/mimo-v2.6-flash"}
@@ -722,7 +722,7 @@ func TestRouter_QuotaUtilizationRanksTheReviewerPools(t *testing.T) {
 		e.goUsed = 95
 	})
 
-	idle, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review the quota-aware change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	idle, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Review the quota-aware change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
 	must(t, err)
 	notes := e.routerNotes(idle)
 	want := []string{"router[classifier]: ollama-cloud/kimi-k2.7-code U=0.63 [standard] | opencode-go/deepseek-v4.1-flash U=0.47 [light]", "router: Pareto-dominated: opencode-go/deepseek-v4.1-flash"}
@@ -739,7 +739,7 @@ func TestRouter_QuotaUtilizationRanksTheReviewerPools(t *testing.T) {
 		e.ollamaRemaining = 5
 		e.goUsed = 0
 	})
-	busy, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review the spent quota change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	busy, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Review the spent quota change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
 	must(t, err)
 	notes = e.routerNotes(busy)
 	want = []string{"router[classifier]: opencode-go/deepseek-v4.1-flash U=0.63 [light] | ollama-cloud/kimi-k2.7-code U=0.47 [standard]", "router: Pareto-dominated: ollama-cloud/kimi-k2.7-code"}
@@ -770,7 +770,7 @@ func TestRouter_DroppedScoutNeverDispatched(t *testing.T) {
 			e.enableRouterConfig(t, snapshotFavouring(map[string]map[string]float64{"glm-5.3-flash": scoreRow(80, 80)}), cfg, func(block *modelconfig.Router) { block.Unscored = tc.mode })
 			e.scriptDecider(`{"c":"reasoning","p":0.9}`)
 			e.set(func() { e.zaiUsed = tc.used })
-			res, err := e.agy.Execute(context.Background(), worker.AgyParams{Prompt: "Explore repo"}, nil)
+			res, err := e.discover.Execute(context.Background(), worker.DiscoverParams{Prompt: "Explore repo"}, nil)
 			if tc.want == "" {
 				if err == nil || err.Error() != "No scout model selected. No model request was sent." {
 					t.Fatalf("dispatch = %+v, %v", res, err)
@@ -833,22 +833,22 @@ func TestRouter_NeverDispatchesIneligibleModels(t *testing.T) {
 	}
 
 	e.runner.Reset()
-	explored, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Explore repo"}, nil)
+	explored, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Explore repo"}, nil)
 	must(t, err)
 	if explored.IsError || explored.Details["model"] != "zai/glm-5.3-flash" {
-		t.Fatalf("agy_worker = %+v, want zai/glm-5.3-flash", explored)
+		t.Fatalf("discover_worker = %+v, want zai/glm-5.3-flash", explored)
 	}
 	for _, call := range e.runner.Calls() {
 		if slices.Contains(call.Args, "opencode-go/grok-4.7") {
-			t.Fatalf("grok-4.7 must never be dispatched in agy_worker: %+v", call)
+			t.Fatalf("grok-4.7 must never be dispatched in discover_worker: %+v", call)
 		}
 	}
 
 	cfgIneligOnly := endmintest.TestPrefs()
 	cfgIneligOnly.Roles[role.Scout] = []string{"opencode-go/grok-4.7"}
 	deps := e.deps(cfgIneligOnly, router.NewEscalator(), router.NewClassifier())
-	agyOnlyInelig := worker.NewAgyWorker(deps)
-	_, err = agyOnlyInelig.Execute(ctx, worker.AgyParams{Prompt: "Explore repo"}, nil)
+	agyOnlyInelig := worker.NewDiscoverWorker(deps)
+	_, err = agyOnlyInelig.Execute(ctx, worker.DiscoverParams{Prompt: "Explore repo"}, nil)
 	if err == nil || err.Error() != "No scout model selected. No model request was sent." {
 		t.Fatalf("all ineligible scouts err = %v, want no scout model error", err)
 	}
@@ -860,7 +860,7 @@ func TestRouter_NeverDispatchesIneligibleModels(t *testing.T) {
 		block.ModelClasses = map[string]string{"zai/glm-5.3-*": "proprietary"}
 		block.OpenWeightProviders = []string{"opencode-go", "ollama-cloud", "zai"}
 	})
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Explore repo"}, nil)
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Explore repo"}, nil)
 	if err == nil || err.Error() != "No scout model selected. No model request was sent." {
 		t.Fatalf("all excluded err = %v", err)
 	}

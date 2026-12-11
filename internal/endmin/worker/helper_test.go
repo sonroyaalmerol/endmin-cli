@@ -42,7 +42,7 @@ type env struct {
 	llmURL    string
 	fake      *portstest.Fake
 	runner    *workertest.Runner
-	agy       *worker.AgyWorker
+	discover  *worker.DiscoverWorker
 	impl      *worker.ImplementWorker
 	endpoints availability.Endpoints
 	widgets   *worker.Widgets
@@ -120,7 +120,7 @@ func newEnv(t *testing.T) *env {
 	e.runner.Handler = e.exec
 	e.widgets = worker.NewWidgets()
 	shared := e.deps(endmintest.TestPrefs(), nil, nil)
-	e.agy = worker.NewAgyWorker(shared)
+	e.discover = worker.NewDiscoverWorker(shared)
 	e.impl = worker.NewImplementWorker(shared)
 	e.fake.SelectFn = func(_ context.Context, _ string, options []string) (string, bool) {
 		e.mu.Lock()
@@ -358,12 +358,12 @@ func (e *env) stagedRun(state bool) string {
 	return run
 }
 
-func reviewParams(paths ...string) worker.AgyParams {
-	return worker.AgyParams{Prompt: reviewTask, Stage: "review", RunID: runID, ReviewPaths: paths}
+func reviewParams(paths ...string) worker.DiscoverParams {
+	return worker.DiscoverParams{Prompt: reviewTask, Stage: "review", RunID: runID, ReviewPaths: paths}
 }
 
-func standaloneParams() worker.AgyParams {
-	return worker.AgyParams{Prompt: "Audit the retry logic", Model: "gemini-4-hydrogen-low"}
+func standaloneParams() worker.DiscoverParams {
+	return worker.DiscoverParams{Prompt: "Audit the retry logic", Model: "gemini-4-hydrogen-low"}
 }
 
 var must = endmintest.Must

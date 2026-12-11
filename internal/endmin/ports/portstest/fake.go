@@ -83,8 +83,8 @@ func New(agentDir, cwd string) *Fake {
 		cwd:         cwd,
 		idle:        true,
 		hasUI:       true,
-		allTools:    []string{"read", "bash", "edit", "write", "workflow_start", "workflow_control", "workflow_handoff", "agy_worker", "implement_worker"},
-		activeTools: []string{"read", "bash", "edit", "write", "workflow_start", "agy_worker"},
+		allTools:    []string{"read", "bash", "edit", "write", "workflow_start", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker"},
+		activeTools: []string{"read", "bash", "edit", "write", "workflow_start", "discover_worker"},
 	}
 }
 

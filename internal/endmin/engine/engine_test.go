@@ -22,8 +22,8 @@ func TestExecuteAndCommandDispatch(t *testing.T) {
 
 	_, err = e.execute("implement_worker", `{"prompt":"do it"}`)
 	expectError(t, err, worker.ErrImplementerStage)
-	_, err = e.execute("agy_worker", `{"prompt":"Review","stage":"review"}`)
-	expectError(t, err, worker.ErrAgyRunID)
+	_, err = e.execute("discover_worker", `{"prompt":"Review","stage":"review"}`)
+	expectError(t, err, worker.ErrDiscoverRunID)
 	_, err = e.execute("workflow_start", `{"task":5}`)
 	if err == nil {
 		t.Fatal("invalid parameters must fail")
@@ -34,10 +34,10 @@ func TestExecuteAndCommandDispatch(t *testing.T) {
 
 	var updates []string
 	e.set(func() { e.geminiRemaining = 0.5 })
-	res, err := e.engine.Execute(e.ctx, "agy_worker", "watch", json.RawMessage(`{"prompt":"Audit","model":"gemini-4-hydrogen-low"}`), func(text string) { updates = append(updates, text) })
+	res, err := e.engine.Execute(e.ctx, "discover_worker", "watch", json.RawMessage(`{"prompt":"Audit","model":"gemini-4-hydrogen-low"}`), func(text string) { updates = append(updates, text) })
 	must(t, err)
 	if res.IsError || res.Text == "" || len(updates) == 0 || res.Terminate {
-		t.Fatalf("agy_worker = %+v updates = %q", res, updates)
+		t.Fatalf("discover_worker = %+v updates = %q", res, updates)
 	}
 	if res.Details["model"] != "gemini-4-hydrogen-low" || res.Details["exitCode"] != 0 {
 		t.Fatalf("details = %+v", res.Details)

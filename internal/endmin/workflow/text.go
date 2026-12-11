@@ -23,7 +23,7 @@ const (
 	NotifyFastBreakerFmt     = "The fast Execute path tripped its breaker (%s); the workflow is returning to %s. Code tools are blocked; stop the fast work and end the turn."
 	NotifyFastWarnFmt        = "The fast Execute path exceeded its limits (%s); call workflow_control jump to %s with a brief that lists what changed and what remains."
 	NotifyFastYellowFmt      = "The fast Execute path is in the yellow zone (%s); it must summarize its state in execution.md and finish or hand off before red."
-	ErrResearchNeedsDiscover = "Run agy_worker discovery for this run before saving the Research handoff."
+	ErrResearchNeedsDiscover = "Run discover_worker discovery for this run before saving the Research handoff."
 	ErrMidStageCannotEnd     = "Design and Plan cannot end the run. Use outcome advance, or blocked with the evidence for a recovery pass."
 	ErrHandoffBudget         = "Handoff rejected 5 times this turn. Stop retrying; record the blocking evidence in the handoff and use outcome blocked."
 
@@ -37,7 +37,7 @@ const (
 	ErrJumpNeedsTarget  = "Jump needs a target stage."
 	JumpNeedsBriefFmt   = "Skipping ahead needs a brief: write what %s should rely on (findings, decisions, the plan) so it replaces the skipped handoffs."
 
-	ErrExecuteWorkerReview   = "In Execute you review the implementation yourself; agy_worker is only for quick read-only exploration of committed source here."
+	ErrExecuteWorkerReview   = "In Execute you review the implementation yourself; discover_worker is only for quick read-only exploration of committed source here."
 	ErrWorkerResearchOnly    = "Use the worker only for this run's Research discovery."
 	ErrScoutCapFmt           = "This run already used %d scout passes, the cap for one Research visit. Write the Research handoff from the evidence you have; name any gap in it instead of dispatching another scout."
 	ErrImplementWorkerStage  = "The implementation worker runs only in Execute."
@@ -134,9 +134,9 @@ const (
 	ErrReadHandoffInvalid = "Expected a nonempty Markdown handoff"
 
 	ErrReadNotExist        = "That file does not exist. Check the path; earlier handoffs live under the run's NN_stage/output/ folders."
-	ErrReadResearchBlocked = "Research reads repository source through agy_worker; directly readable are the task, run notes, scout results, research.md, and files outside the repository."
+	ErrReadResearchBlocked = "Research reads repository source through discover_worker; directly readable are the task, run notes, scout results, research.md, and files outside the repository."
 	ErrReadStageBlocked    = "Readable here: the task, run notes, earlier stage handoffs, project files (read-only), and files outside the repository."
-	ErrListResearchBlocked = "grep, find, and ls in Research only work on paths outside the repository and its parent directories; repository source goes through agy_worker."
+	ErrListResearchBlocked = "grep, find, and ls in Research only work on paths outside the repository and its parent directories; repository source goes through discover_worker."
 	ErrNativeVirtual       = "This is a workflow virtual file. Use workflow_read / workflow_ls / workflow_grep with the same path."
 
 	FollowUpNoteFmt = "\nFollow-up to %s. Its final handoff is in prior.md; resolve references such as \"it\" or \"those\" against it.\n"

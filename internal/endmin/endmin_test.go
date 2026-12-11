@@ -23,7 +23,7 @@ func TestFacadeBuildsEngine(t *testing.T) {
 	if len(desc.Tools) == 0 || len(desc.Commands) == 0 {
 		t.Fatalf("description tools=%d commands=%d", len(desc.Tools), len(desc.Commands))
 	}
-	if endmin.ToolWorkflowStart != "workflow_start" || endmin.ToolAgyWorkerName != "agy_worker" {
-		t.Fatalf("unexpected constants %q %q", endmin.ToolWorkflowStart, endmin.ToolAgyWorkerName)
+	if endmin.ToolWorkflowStart != "workflow_start" || endmin.ToolDiscoverWorkerName != "discover_worker" {
+		t.Fatalf("unexpected constants %q %q", endmin.ToolWorkflowStart, endmin.ToolDiscoverWorkerName)
 	}
 }

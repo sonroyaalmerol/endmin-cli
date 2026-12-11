@@ -195,7 +195,7 @@ func TestGuardrails_ExecStream(t *testing.T) {
 	}
 }
 
-func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
+func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 	e := newEnv(t)
 	run := e.stagedRun(true)
 	store := workflow.New(e.agentDir)
@@ -205,7 +205,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 		e.llmOutcome = "approve"
 	})
 
-	_, err := e.agy.Execute(ctx, reviewParams("../auth.json"), nil)
+	_, err := e.discover.Execute(ctx, reviewParams("../auth.json"), nil)
 	expectResultError(t, worker.ToolResult{}, err, "explicit repository-relative")
 	if names := e.runner.Names(); !slices.Equal(names, []string{"agy"}) {
 		t.Fatalf("only the quota check is expected before the path rejection: %v", names)
@@ -215,7 +215,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 	}
 	e.runner.Reset()
 
-	fallback, err := e.agy.Execute(ctx, reviewParams("retry.go"), nil)
+	fallback, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
 	must(t, err)
 	if fallback.IsError || fallback.Details["model"] != "zai/glm-5.4" {
 		t.Fatalf("fallback = %+v", fallback)
@@ -269,7 +269,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 		e.geminiRemaining = 0.5
 		e.failedReview = true
 	})
-	exhausted, err := e.agy.Execute(ctx, reviewParams("retry.go"), nil)
+	exhausted, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
 	must(t, err)
 	if !exhausted.IsError {
 		t.Fatalf("exhausted = %+v", exhausted)
@@ -310,7 +310,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 		t.Fatalf("replacement after 429 = %+v", saved)
 	}
 
-	_, err = e.agy.Execute(ctx, reviewParams("retry.go"), nil)
+	_, err = e.discover.Execute(ctx, reviewParams("retry.go"), nil)
 	expectResultError(t, worker.ToolResult{}, err, "Wait for the user")
 	if names := e.runner.Names(); !slices.Equal(names, []string{"agy", "git", "git", "git", "agy"}) {
 		t.Fatalf("commands after Wait = %v", names)
@@ -318,13 +318,13 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 	must(t, availability.ClearReplacement(e.agentDir, role.Reviewer))
 }
 
-func TestGuardrails_AgyWorkerStandalone(t *testing.T) {
+func TestGuardrails_DiscoverWorkerStandalone(t *testing.T) {
 	e := newEnv(t)
 	e.stagedRun(true)
 	write(t, filepath.Join(e.repo, "retry.go"), "package retry\n")
 	ctx := context.Background()
 
-	e.agy.ClearAwaiting()
+	e.discover.ClearAwaiting()
 	e.set(func() {
 		e.geminiRemaining = 0.5
 		e.failedReview = true
@@ -332,7 +332,7 @@ func TestGuardrails_AgyWorkerStandalone(t *testing.T) {
 	e.runner.Reset()
 	e.resetLLM()
 	e.resetPrompts()
-	exhaustedStandalone, err := e.agy.Execute(ctx, standaloneParams(), nil)
+	exhaustedStandalone, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	must(t, err)
 	if !exhaustedStandalone.IsError || !strings.Contains(exhaustedStandalone.Text, "Do not retry this turn") {
 		t.Fatalf("exhausted standalone = %+v", exhaustedStandalone)
@@ -344,14 +344,14 @@ func TestGuardrails_AgyWorkerStandalone(t *testing.T) {
 	if names := e.runner.Names(); !slices.Equal(names, []string{"agy", "agy"}) {
 		t.Fatalf("commands = %v", names)
 	}
-	_, err = e.agy.Execute(ctx, standaloneParams(), nil)
+	_, err = e.discover.Execute(ctx, standaloneParams(), nil)
 	expectResultError(t, worker.ToolResult{}, err, "Wait for the user")
 
-	e.agy.ClearAwaiting()
+	e.discover.ClearAwaiting()
 	e.runner.Reset()
 	e.resetLLM()
 	e.set(func() { e.geminiRemaining = 0 })
-	standaloneFallback, err := e.agy.Execute(ctx, standaloneParams(), nil)
+	standaloneFallback, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	must(t, err)
 	if standaloneFallback.Details["model"] != "zai/glm-5.4" || standaloneFallback.IsError {
 		t.Fatalf("standalone fallback = %+v", standaloneFallback)
@@ -380,17 +380,17 @@ func TestGuardrails_AgyWorkerStandalone(t *testing.T) {
 		e.failedReview = false
 		e.agyResponse = ""
 	})
-	_, err = e.agy.Execute(ctx, standaloneParams(), nil)
+	_, err = e.discover.Execute(ctx, standaloneParams(), nil)
 	if err == nil || !strings.Contains(err.Error(), "invalid output") {
 		t.Fatalf("empty handoff err = %v, want an invalid output", err)
 	}
 }
-func TestGuardrails_AgyWorkerExplore(t *testing.T) {
+func TestGuardrails_DiscoverWorkerExplore(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.runner.Reset()
 	e.resetPrompts()
-	explored, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the architecture"}, nil)
+	explored, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the architecture"}, nil)
 	must(t, err)
 	if explored.IsError {
 		t.Fatalf("explored = %+v", explored)
@@ -417,7 +417,7 @@ func TestGuardrails_AgyWorkerExplore(t *testing.T) {
 	}
 }
 
-func TestGuardrails_AgyWorkerTimeout(t *testing.T) {
+func TestGuardrails_DiscoverWorkerTimeout(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.set(func() {
@@ -427,7 +427,7 @@ func TestGuardrails_AgyWorkerTimeout(t *testing.T) {
 	})
 	e.runner.Reset()
 	e.resetPrompts()
-	slow, err := e.agy.Execute(ctx, standaloneParams(), nil)
+	slow, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	e.set(func() { e.agyFailure = nil })
 	must(t, err)
 	if !slow.IsError {
@@ -442,27 +442,27 @@ func TestGuardrails_AgyWorkerTimeout(t *testing.T) {
 	if saved, err := availability.LoadReplacement(e.agentDir, role.Reviewer); err != nil || (saved != nil && saved.Blocked != "") {
 		t.Fatalf("replacement after timeout = %+v (%v)", saved, err)
 	}
-	after, err := e.agy.Execute(ctx, standaloneParams(), nil)
+	after, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	must(t, err)
 	if after.IsError {
 		t.Fatalf("a timeout must not lock the worker: %+v", after)
 	}
 }
 
-func TestAgyWorkerTruncatedAndKilled(t *testing.T) {
+func TestDiscoverWorkerTruncatedAndKilled(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.set(func() {
 		e.geminiRemaining = 0.5
 		e.agyFailure = &worker.Result{Code: 0, Stdout: `{"event":"result","result":{"status":"SUCCESS","response":"## Verdict\napprove\n\n## Findings\ndone\n\nOUTCOME: approve"}}`, Stderr: "err-text", Truncated: true}
 	})
-	truncated, err := e.agy.Execute(ctx, standaloneParams(), nil)
+	truncated, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	must(t, err)
 	if truncated.IsError || !strings.HasPrefix(truncated.Text, "## Verdict\napprove\n\n## Findings\ndone\nActivity log: ") || truncated.Details["truncated"] != true {
 		t.Fatalf("truncated = %+v", truncated)
 	}
 	e.set(func() { e.agyFailure = &worker.Result{Code: 1, Killed: true, Stderr: "x"} })
-	killed, err := e.agy.Execute(ctx, standaloneParams(), nil)
+	killed, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	must(t, err)
 	if !killed.IsError || !strings.HasPrefix(killed.Text, "Antigravity timed out.\nActivity log: ") {
 		t.Fatalf("killed = %+v", killed)
@@ -472,54 +472,54 @@ func TestAgyWorkerTruncatedAndKilled(t *testing.T) {
 		e.agyFailure = &worker.Result{Code: 1, Killed: true}
 		e.onAgy = cancel
 	})
-	cancelledResult, err := e.agy.Execute(cancelled, standaloneParams(), nil)
+	cancelledResult, err := e.discover.Execute(cancelled, standaloneParams(), nil)
 	must(t, err)
 	e.set(func() { e.onAgy = nil })
 	if !cancelledResult.IsError || !strings.HasPrefix(cancelledResult.Text, "Antigravity was cancelled.\nActivity log: ") {
 		t.Fatalf("cancelled = %+v", cancelledResult)
 	}
 	e.set(func() { e.agyFailure = &worker.Result{Code: 7} })
-	exited, err := e.agy.Execute(ctx, standaloneParams(), nil)
+	exited, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	must(t, err)
 	if !exited.IsError || !strings.HasPrefix(exited.Text, "Antigravity exited with code 7.\nActivity log: ") {
 		t.Fatalf("exited = %+v", exited)
 	}
 	e.set(func() { e.agyFailure = nil })
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", Stage: "review"}, nil)
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "x", Stage: "review"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", RunID: "run-abc12"}, nil)
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "x", RunID: "run-abc12"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", Model: "gemini-4-carbon-medium", RunID: "run-abc12"}, nil)
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "x", Model: "gemini-4-carbon-medium", RunID: "run-abc12"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", Model: "gemini-4-hydrogen-low", Stage: "discover"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, worker.AgyModelChoiceText(endmintest.TestPrefs()))
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", Model: "zai/glm-5.3-flash", Stage: "review", RunID: runID}, nil)
-	expectResultError(t, worker.ToolResult{}, err, worker.AgyModelChoiceText(endmintest.TestPrefs()))
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", RunID: "run-abc123", Stage: "review"}, nil)
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "x", Model: "gemini-4-hydrogen-low", Stage: "discover"}, nil)
+	expectResultError(t, worker.ToolResult{}, err, worker.DiscoverModelChoiceText(endmintest.TestPrefs()))
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "x", Model: "zai/glm-5.3-flash", Stage: "review", RunID: runID}, nil)
+	expectResultError(t, worker.ToolResult{}, err, worker.DiscoverModelChoiceText(endmintest.TestPrefs()))
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "x", RunID: "run-abc123", Stage: "review"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "cwd.txt")
 }
 
-func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
+func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	e := newEnv(t)
 	store := workflow.New(e.agentDir)
 	ctx := context.Background()
 	e.stagedRun(false)
 	e.runner.Reset()
 
-	unmanaged := worker.AgyParams{Prompt: "Review change", Stage: "review", RunID: "run-unman1", ReviewPaths: []string{"retry.go"}}
-	_, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review change", Stage: "review"}, nil)
+	unmanaged := worker.DiscoverParams{Prompt: "Review change", Stage: "review", RunID: "run-unman1", ReviewPaths: []string{"retry.go"}}
+	_, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Review change", Stage: "review"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "Provide a valid workflow runId for the current stage. Review requires one.")
-	_, err = e.agy.Execute(ctx, unmanaged, nil)
+	_, err = e.discover.Execute(ctx, unmanaged, nil)
 	expectResultError(t, worker.ToolResult{}, err, "cwd.txt")
 	writeRun(t, workflow.New(e.agentDir), filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "cwd.txt"), e.repo)
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review change", Stage: "review", RunID: "run-unman1"}, nil)
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Review change", Stage: "review", RunID: "run-unman1"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "change.md")
 	writeRun(t, workflow.New(e.agentDir), filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "02_implement", "output", "change.md"), strings.Repeat("a", 4096))
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review change", Stage: "review", RunID: "run-unman1"}, nil)
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Review change", Stage: "review", RunID: "run-unman1"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "explicit repository-relative")
 	e.set(func() { e.geminiRemaining = 0.8 })
 	e.runner.Reset()
-	review, err := e.agy.Execute(ctx, unmanaged, nil)
+	review, err := e.discover.Execute(ctx, unmanaged, nil)
 	must(t, err)
 	reviewPath := filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "03_verify", "output", "review.md")
 	if review.IsError || review.Text != "Endmin review complete. Run ID: run-unman1\nHandoff: "+reviewPath {
@@ -540,11 +540,11 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	}
 
 	writeRun(t, workflow.New(e.agentDir), filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "02_implement", "output", "change.md"), strings.Repeat("b", 4097))
-	_, err = e.agy.Execute(ctx, unmanaged, nil)
+	_, err = e.discover.Execute(ctx, unmanaged, nil)
 	expectResultError(t, worker.ToolResult{}, err, "The implementation handoff must contain 1–4096 bytes.")
 
 	e.runner.Reset()
-	discover, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map it", Stage: "discover"}, nil)
+	discover, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map it", Stage: "discover"}, nil)
 	must(t, err)
 	if discover.IsError || !strings.HasPrefix(discover.Text, "Endmin discover complete. Run ID: run-") || !strings.HasSuffix(discover.Text, "/01_discover/output/findings.md") {
 		t.Fatalf("discover = %+v", discover)
@@ -570,10 +570,10 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	e.runner.Reset()
 	e.stagedRun(true)
 	writeRun(t, store, filepath.Join(store.RunDir(runID), "cwd.txt"), t.TempDir())
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map it", Stage: "discover", RunID: runID}, nil)
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map it", Stage: "discover", RunID: runID}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "This workflow run belongs to a different working directory.")
 	writeRun(t, store, filepath.Join(store.RunDir(runID), "cwd.txt"), e.repo)
-	discover, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map it", Stage: "discover", RunID: runID}, nil)
+	discover, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map it", Stage: "discover", RunID: runID}, nil)
 	must(t, err)
 	scoutPath := filepath.Join(store.RunDir(runID), "01_research", "output", "scout.md")
 	if discover.IsError || discover.Text != fmt.Sprintf("Endmin discover complete. Run ID: %s\nHandoff: %s", runID, scoutPath) {
@@ -589,7 +589,7 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 		t.Fatalf("scout.md mode: %v %v", info, err)
 	}
 
-	big, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Big", Model: "zai/glm-5.3-flash"}, nil)
+	big, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Big", Model: "zai/glm-5.3-flash"}, nil)
 	must(t, err)
 	if big.IsError {
 		t.Fatalf("forced glm = %+v", big)
@@ -602,7 +602,7 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	must(t, availability.ClearReplacement(e.agentDir, role.Scout))
 	e.runner.Reset()
 	e.resetPrompts()
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Big", Model: "zai/glm-5.3-flash"}, nil)
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Big", Model: "zai/glm-5.3-flash"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "No scout model selected. No model request was sent.")
 	if prompts := e.promptLabels(); len(prompts) != 1 || !slices.Equal(prompts[0], []string{availability.WaitOption}) {
 		t.Fatalf("picker = %q", prompts)
@@ -610,12 +610,12 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	if len(e.runner.Calls()) != 0 {
 		t.Fatalf("no request expected: %v", e.runner.Names())
 	}
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Big", Model: "zai/glm-5.3-flash"}, nil)
+	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Big", Model: "zai/glm-5.3-flash"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "Wait for the user before trying this worker again.")
-	e.agy.ClearAwaiting()
+	e.discover.ClearAwaiting()
 }
 
-func TestAgyWorkerHandoffTruncation(t *testing.T) {
+func TestDiscoverWorkerHandoffTruncation(t *testing.T) {
 	e := newEnv(t)
 	e.stagedRun(true)
 	store := workflow.New(e.agentDir)
@@ -624,7 +624,7 @@ func TestAgyWorkerHandoffTruncation(t *testing.T) {
 		e.agyResponse = strings.Repeat("finding\n", 1000)
 	})
 	e.runner.Reset()
-	result, err := e.agy.Execute(context.Background(), worker.AgyParams{Prompt: "Review", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	result, err := e.discover.Execute(context.Background(), worker.DiscoverParams{Prompt: "Review", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
 	must(t, err)
 	if result.IsError {
 		t.Fatalf("result = %+v", result)

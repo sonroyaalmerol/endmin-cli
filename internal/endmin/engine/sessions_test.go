@@ -71,7 +71,7 @@ func TestGuardrails_WorkflowStart(t *testing.T) {
 
 	e.beginStage()
 	e.expectStatus("Endmin " + id + ": Research")
-	e.expectActive("read", "agy_worker", "workflow_handoff", "workflow_control")
+	e.expectActive("read", "discover_worker", "workflow_handoff", "workflow_control")
 	kickoff := fmt.Sprintf("Endmin Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(root, "task.md"), fmt.Sprintf(workflow.KickoffStoreFmt, e.store.Workspace())+" "+fmt.Sprintf(workflow.KickoffOutcomesFmt, "advance, fast, done, blocked")+" "+workflow.KickoffTail)
 	e.expectMessage(kickoff+" "+strings.Join(endmintest.TestPrefs().PresetFor("zai", "glm-5.4").KickoffExtra, " "), false)
 	started := e.fake.CustomEntries(workflow.StageStartedType)
@@ -253,7 +253,7 @@ func TestGuardrails_WorkflowHandoffFinishAndFollowUp(t *testing.T) {
 	}
 	e.beginStage()
 	e.expectStatus("Endmin " + next + ": Research")
-	e.expectActive("read", "agy_worker", "workflow_handoff", "workflow_control")
+	e.expectActive("read", "discover_worker", "workflow_handoff", "workflow_control")
 	kickoff := e.lastMessage().Text
 	if !strings.Contains(kickoff, fmt.Sprintf("Endmin Research (%s). ", next)) || !strings.Contains(kickoff, "This continues an earlier run; its findings are in "+filepath.Join(root, "prior.md")+".") || strings.Contains(kickoff, "previous handoff") {
 		t.Fatalf("follow-up kickoff = %q", kickoff)
@@ -498,7 +498,7 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 	}
 	e.beginStage()
 	e.expectStatus("Endmin " + id + ": Research")
-	e.expectActive("read", "agy_worker", "workflow_handoff", "workflow_control")
+	e.expectActive("read", "discover_worker", "workflow_handoff", "workflow_control")
 
 	res, err := e.execute("workflow_control", `{"action":"jump","stage":"execute","brief":"Findings: use approach B"}`)
 	must(t, err)
@@ -519,7 +519,7 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 	}
 	e.beginStage()
 	e.expectStatus("Endmin " + id + ": Execute")
-	e.expectActive("read", "agy_worker", "workflow_handoff", "workflow_control", "implement_worker")
+	e.expectActive("read", "discover_worker", "workflow_handoff", "workflow_control", "implement_worker")
 
 	e.handoff("# Blocked again", "blocked")
 	e.nextAuto()
@@ -585,7 +585,7 @@ func TestGuardrails_WorkflowPauseContinue(t *testing.T) {
 	}
 	e.expectStatus("Endmin " + id + ": Research")
 	e.expectNotify("info", "The workflow resumed; Research will advance automatically.")
-	e.expectActive("read", "agy_worker", "workflow_handoff", "workflow_control")
+	e.expectActive("read", "discover_worker", "workflow_handoff", "workflow_control")
 
 	must(t, e.engine.RunCommand(e.ctx, "workflow-pause", ""))
 	e.advanceWithReceipt("advance")
@@ -722,7 +722,7 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 		t.Fatalf("state after stop = %+v", st)
 	}
 	e.expectStatus("Endmin " + id + ": closed; chat freely")
-	e.expectActive("read", "bash", "edit", "write", "workflow_start", "agy_worker", "implement_worker")
+	e.expectActive("read", "bash", "edit", "write", "workflow_start", "discover_worker", "implement_worker")
 	_, err = e.execute("workflow_control", `{"action":"pause"}`)
 	expectError(t, err, "No active workflow stage here. For new work use workflow_start.")
 	blk, mutated := e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "ls"}})
@@ -731,7 +731,7 @@ func TestGuardrails_WorkflowControl(t *testing.T) {
 	}
 	e.engine.OnSessionStart(e.ctx)
 	e.expectStatus("Endmin " + id + ": closed; chat freely")
-	e.expectActive("read", "bash", "edit", "write", "workflow_start", "agy_worker", "implement_worker")
+	e.expectActive("read", "bash", "edit", "write", "workflow_start", "discover_worker", "implement_worker")
 }
 
 func TestGuardrails_ToolCallGating(t *testing.T) {
@@ -784,7 +784,7 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectPass("workflow_handoff", map[string]any{"markdown": "x"})
 	expectPass("workflow_control", map[string]any{"action": "pause"})
 
-	blk, mutated := call("agy_worker", map[string]any{"prompt": "Check PrepareQueue cleanup", "note": "keep"})
+	blk, mutated := call("discover_worker", map[string]any{"prompt": "Check PrepareQueue cleanup", "note": "keep"})
 	if blk != nil {
 		t.Fatalf("research discovery binding = %+v", blk)
 	}
@@ -792,8 +792,8 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	if !equalJSON(mutated, wantInput) {
 		t.Fatalf("bound input = %v, want %v", mutated, wantInput)
 	}
-	expectBlock("agy_worker", map[string]any{"prompt": "x", "runId": "run-def456"}, workflow.ErrWorkerResearchOnly)
-	expectBlock("agy_worker", map[string]any{"prompt": "x", "stage": "review"}, workflow.ErrWorkerResearchOnly)
+	expectBlock("discover_worker", map[string]any{"prompt": "x", "runId": "run-def456"}, workflow.ErrWorkerResearchOnly)
+	expectBlock("discover_worker", map[string]any{"prompt": "x", "stage": "review"}, workflow.ErrWorkerResearchOnly)
 	expectBlock("implement_worker", map[string]any{"prompt": "x"}, workflow.ErrImplementWorkerStage)
 
 	e.advanceWithReceipt("advance")
@@ -809,7 +809,7 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectBlock("read", map[string]any{}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("web_search", map[string]any{"query": "go 1.26 release notes"}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("grep", map[string]any{"path": outsideDir}, workflow.ErrPreExecuteToolBlocked)
-	expectBlock("agy_worker", map[string]any{"prompt": "x"}, workflow.ErrWorkerResearchOnly)
+	expectBlock("discover_worker", map[string]any{"prompt": "x"}, workflow.ErrWorkerResearchOnly)
 	expectBlock("edit", map[string]any{"path": "retry.go"}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("implement_worker", map[string]any{"prompt": "x"}, workflow.ErrImplementWorkerStage)
 	expectPass("workflow_handoff", map[string]any{"markdown": "x"})
@@ -830,14 +830,14 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectBlock("edit", map[string]any{"path": filepath.Join(e.project, "retry.go")}, workflow.ErrExecuteDirectWrite)
 	expectBlock("edit", map[string]any{"path": "../escape.go"}, workflow.ErrExecuteDirectWrite)
 	expectBlock("edit", map[string]any{}, workflow.ErrExecuteDirectWrite)
-	blk, mutated = call("agy_worker", map[string]any{"prompt": "Where is BindTask defined?", "runId": id, "note": 1})
+	blk, mutated = call("discover_worker", map[string]any{"prompt": "Where is BindTask defined?", "runId": id, "note": 1})
 	if blk != nil || !equalJSON(mutated, map[string]any{"prompt": "Where is BindTask defined?", "note": 1}) {
 		t.Fatalf("execute exploration binding = %+v %v", blk, mutated)
 	}
-	expectBlock("agy_worker", map[string]any{"prompt": "Review", "reviewPaths": []any{"retry.go"}}, workflow.ErrExecuteWorkerReview)
-	expectBlock("agy_worker", map[string]any{"prompt": "Audit", "model": "antigravity/gemini-4-carbon-medium"}, workflow.ErrExecuteWorkerReview)
-	expectBlock("agy_worker", map[string]any{"prompt": "Audit", "model": "antigravity/"}, workflow.ErrExecuteWorkerReview)
-	blk, mutated = call("agy_worker", map[string]any{"prompt": "Audit", "model": "zai/glm-5.3-flash"})
+	expectBlock("discover_worker", map[string]any{"prompt": "Review", "reviewPaths": []any{"retry.go"}}, workflow.ErrExecuteWorkerReview)
+	expectBlock("discover_worker", map[string]any{"prompt": "Audit", "model": "antigravity/gemini-4-carbon-medium"}, workflow.ErrExecuteWorkerReview)
+	expectBlock("discover_worker", map[string]any{"prompt": "Audit", "model": "antigravity/"}, workflow.ErrExecuteWorkerReview)
+	blk, mutated = call("discover_worker", map[string]any{"prompt": "Audit", "model": "zai/glm-5.3-flash"})
 	if blk != nil || !equalJSON(mutated, map[string]any{"prompt": "Audit", "model": "zai/glm-5.3-flash"}) {
 		t.Fatalf("execute exploration with a worker model = %+v %v", blk, mutated)
 	}
@@ -852,7 +852,7 @@ func TestGuardrails_ResearchActivatesWebAndListTools(t *testing.T) {
 	all = append(all, engine.ResearchWebTools...)
 	e.fake.SetAllTools(all)
 	e.startResearch(startPrompt)
-	want := []string{"read", "agy_worker"}
+	want := []string{"read", "discover_worker"}
 	want = append(want, engine.ResearchListTools...)
 	want = append(want, engine.ResearchWebTools...)
 	want = append(want, "workflow_handoff", "workflow_control")
@@ -871,7 +871,7 @@ func equalJSON(a, b map[string]any) bool {
 func TestGuardrails_AutoStartViaInput(t *testing.T) {
 	e := newEnv(t)
 	e.engine.OnSessionStart(e.ctx)
-	e.expectActive("read", "bash", "edit", "write", "workflow_start", "agy_worker")
+	e.expectActive("read", "bash", "edit", "write", "workflow_start", "discover_worker")
 	notStarted := []engine.InputEvent{
 		{Text: startPrompt, Source: "extension"},
 		{Text: startPrompt, Source: "interactive", HasImages: true},
@@ -916,7 +916,7 @@ func TestGuardrails_AutoStartViaInput(t *testing.T) {
 
 	e.execute("workflow_control", `{"action":"stop"}`)
 	e.engine.OnSessionStart(e.ctx)
-	e.expectActive("read", "bash", "edit", "write", "workflow_start", "agy_worker", "implement_worker")
+	e.expectActive("read", "bash", "edit", "write", "workflow_start", "discover_worker", "implement_worker")
 }
 
 func TestGuardrails_NudgesCapAtTwo(t *testing.T) {
@@ -1100,7 +1100,7 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 	})
 	e.runner.Reset()
 	params := `{"prompt":"Audit the retry logic","model":"gemini-4-hydrogen-low"}`
-	exhausted, err := e.execute("agy_worker", params)
+	exhausted, err := e.execute("discover_worker", params)
 	must(t, err)
 	if !exhausted.IsError || !strings.Contains(exhausted.Text, "Do not retry this turn") {
 		t.Fatalf("exhausted = %+v", exhausted)
@@ -1108,19 +1108,19 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 	if names := e.runner.Names(); slices.Contains(names, forbiddenBinary) {
 		t.Fatalf("no automatic resend after a 429: %v", names)
 	}
-	_, err = e.execute("agy_worker", params)
+	_, err = e.execute("discover_worker", params)
 	expectError(t, err, "Wait for the user before trying this worker again.")
 
 	if res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: workflow.EndedWithoutHandoffText(0), Source: "extension"}); res.Action != "" {
 		t.Fatalf("extension input = %+v", res)
 	}
-	_, err = e.execute("agy_worker", params)
+	_, err = e.execute("discover_worker", params)
 	expectError(t, err, "Wait for the user before trying this worker again.")
 
 	if res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: "thanks, continue", Source: "interactive"}); res.Action != "" {
 		t.Fatalf("interactive input = %+v", res)
 	}
-	after, err := e.execute("agy_worker", params)
+	after, err := e.execute("discover_worker", params)
 	must(t, err)
 	if after.IsError {
 		t.Fatalf("an interactive message must unlock the worker: %+v", after)
@@ -1135,7 +1135,7 @@ func TestGuardrails_ScoutCallCap(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "agy_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
 	}
 	for i := 0; i < workflow.MaxScoutCalls; i++ {
 		blk, mutated := call()
@@ -1155,7 +1155,7 @@ func TestGuardrails_ScoutCallCapAllowsExecute(t *testing.T) {
 	e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageExecute)
 	for i := 0; i < workflow.MaxScoutCalls+2; i++ {
-		blk, mutated := e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "agy_worker", Input: map[string]any{"prompt": "Where is BindTask?"}})
+		blk, mutated := e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Where is BindTask?"}})
 		if blk != nil || mutated == nil || mutated["prompt"] != "Where is BindTask?" {
 			t.Fatalf("execute scout call %d = %+v %v", i+1, blk, mutated)
 		}
@@ -1170,7 +1170,7 @@ func TestGuardrails_ScoutCallCapSeparateRuns(t *testing.T) {
 	first := e.startResearch(startPrompt)
 	call := func(runID string) (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "agy_worker", Input: map[string]any{"prompt": "Map it"}})
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map it"}})
 	}
 	for i := 0; i < workflow.MaxScoutCalls; i++ {
 		if blk, _ := call(first); blk != nil {
@@ -1217,7 +1217,7 @@ func TestGuardrails_ScoutCallCapPersistsAcrossRuntimeReset(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "agy_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
 	}
 	for i := 0; i < workflow.MaxScoutCalls; i++ {
 		if blk, _ := call(); blk != nil {
@@ -1240,11 +1240,11 @@ func TestGuardrails_ScoutCallCapRefundsFailedDispatch(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "agy_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
 	}
 	dispatch := func() (engine.ToolResult, error) {
 		t.Helper()
-		return e.engine.Execute(e.ctx, "agy_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":"Map the scheduler","stage":"discover","runId":%q}`, id)), nil)
+		return e.engine.Execute(e.ctx, "discover_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":"Map the scheduler","stage":"discover","runId":%q}`, id)), nil)
 	}
 	if blk, _ := call(); blk != nil {
 		t.Fatalf("first scout call = %+v", blk)
@@ -1275,7 +1275,7 @@ func TestGuardrails_ScoutCallCapResetsOnNewResearchPass(t *testing.T) {
 	id := e.startResearch(startPrompt)
 	call := func() (*workflow.Block, map[string]any) {
 		t.Helper()
-		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "agy_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
 	}
 	for i := 0; i < workflow.MaxScoutCalls; i++ {
 		if blk, _ := call(); blk != nil {

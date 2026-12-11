@@ -105,7 +105,7 @@ type Engine struct {
 	cfg      Config
 	agentDir string
 	store    workflow.Store
-	agy      *worker.AgyWorker
+	discover *worker.DiscoverWorker
 	impl     *worker.ImplementWorker
 	retry    *router.Escalator
 
@@ -151,7 +151,7 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		cfg:            cfg,
 		agentDir:       agentDir,
 		store:          deps.Store,
-		agy:            worker.NewAgyWorker(deps),
+		discover:       worker.NewDiscoverWorker(deps),
 		impl:           worker.NewImplementWorker(deps),
 		retry:          deps.Escalator,
 		handoffRejects: map[string]int{},
@@ -215,15 +215,15 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return e.codeCallees(ctx, params)
 	case ToolCodeImpact:
 		return e.codeImpact(ctx, params)
-	case worker.ToolAgyWorkerName:
-		var p worker.AgyParams
+	case worker.ToolDiscoverWorkerName:
+		var p worker.DiscoverParams
 		if err := json.Unmarshal(params, &p); err != nil {
 			return ToolResult{}, err
 		}
 		if reviewWorkerCall(p) {
 			p.Evidence = e.reviewEvidenceFor(ctx, p.RunID)
 		}
-		res, err := e.agy.Execute(ctx, p, onUpdate)
+		res, err := e.discover.Execute(ctx, p, onUpdate)
 		if err != nil || res.IsError {
 			e.refundScoutCall(p.RunID)
 		}
@@ -258,12 +258,12 @@ func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
 	case CmdModelReplacementClear:
 		return e.cmdReplacementClear(args)
 	case CmdWorkflowWorkers:
-		return e.agy.BrowseLogs(ctx)
+		return e.discover.BrowseLogs(ctx)
 	}
 	return fmt.Errorf(ErrUnknownCommandFmt, name)
 }
 
-func reviewWorkerCall(p worker.AgyParams) bool {
+func reviewWorkerCall(p worker.DiscoverParams) bool {
 	if p.Stage == string(role.Reviewer.Spec().Stage) || len(p.ReviewPaths) > 0 {
 		return true
 	}

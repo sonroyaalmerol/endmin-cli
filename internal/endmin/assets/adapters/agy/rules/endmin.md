@@ -28,7 +28,7 @@ error to retry.
 
 - The `workflow_start`, `workflow_handoff` and `workflow_control` results carry the stage contract
   (goal, allowed tools, required output). Follow it in this conversation, use
-  `agy_worker` and `implement_worker` only as it allows, and write the stage's output
+  `discover_worker` and `implement_worker` only as it allows, and write the stage's output
   to the run directory the result names.
 - When a result contains "Next stage instructions", follow them now, in this
   conversation: they are the kickoff of the stage that just opened.
@@ -58,7 +58,7 @@ error to retry.
   `edit_file` and `write`, and use `get_symbols` for outlines. Keep `bash` for builds,
   tests and git; the shell guard flags shell reads, searches and in-place edits.
 - A denied tool call names the rule it broke (Research reads source through
-  `agy_worker`; Execute edits only inside the run directory). Change course instead of
+  `discover_worker`; Execute edits only inside the run directory). Change course instead of
   retrying.
 
 ## Steering

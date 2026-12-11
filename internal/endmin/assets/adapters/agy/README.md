@@ -40,7 +40,7 @@ Upgrade by running `install` again with the same flags. Remove it with
   the primary model and the Antigravity preferences in `workflow-models.json` apply to it.
   The models themselves are the ones `agy models` lists.
 - Worker model providers in `workflow-models.json` with a `baseURL` and a key, for the
-  discover and review workers (`agy_worker`) and for `implement_worker` when it
+  discover and review workers (`discover_worker`) and for `implement_worker` when it
   picks a non-Antigravity model. Keys come from `<PROVIDER>_API_KEY` or
   `<agent dir>/keys/<provider>` (mode 0600). The installer warns when `agy` is
   missing.
@@ -91,7 +91,7 @@ before it is allowed.
 
 agy namespaces the tools as `mcp_<plugin>_<server>_<tool>`: `mcp_endmin_workflow_workflow_start`,
 `mcp_endmin_workflow_workflow_control`, `mcp_endmin_workflow_workflow_handoff`,
-`mcp_endmin_workflow_agy_worker` and `mcp_endmin_workflow_implement_worker`. The hooks accept
+`mcp_endmin_workflow_discover_worker` and `mcp_endmin_workflow_implement_worker`. The hooks accept
 both the prefixed and the plain names. In `hooks.json`, `PreToolUse` groups its
 commands under a `matcher`; `SessionStart` and `Stop` list the commands directly, as
 agy's hooks contract requires (any other shape makes agy skip the whole file). The
