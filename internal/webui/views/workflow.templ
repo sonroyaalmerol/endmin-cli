@@ -1,0 +1,294 @@
+package views
+
+import (
+	"net/url"
+	"strconv"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/patterns"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+)
+
+func workflowRunHref(id string) string {
+	return "/workflow/runs/" + url.PathEscape(id)
+}
+
+func workflowFileHref(key string) string {
+	return "/workflow/file?path=" + url.QueryEscape(key)
+}
+
+func workflowExportHref(id string, knowledge bool) string {
+	href := "/workflow/runs/" + url.PathEscape(id) + "/export"
+	if knowledge {
+		href += "?knowledge=1"
+	}
+	return href
+}
+
+func workflowRunStatus(run WorkflowRun) string {
+	switch {
+	case run.Cancelled:
+		return "cancelled"
+	case run.Completed:
+		return "completed"
+	case run.Paused:
+		return "paused"
+	case run.HasState:
+		return "active"
+	default:
+		return "unknown"
+	}
+}
+
+func workflowRunBadge(run WorkflowRun) primitives.BadgeVariant {
+	switch workflowRunStatus(run) {
+	case "completed":
+		return primitives.BadgeSuccess
+	case "cancelled":
+		return primitives.BadgeError
+	case "active", "paused":
+		return primitives.BadgeNumeric
+	default:
+		return primitives.BadgeStatus
+	}
+}
+
+func workflowStageLabel(run WorkflowRun) string {
+	if run.Stage == "" {
+		return "—"
+	}
+	return run.Stage
+}
+
+func workflowContractStage(file WorkflowFile) string {
+	if file.Dir == "" {
+		return ""
+	}
+	return BaseName(file.Dir)
+}
+
+func workflowFileKind(file WorkflowFilePage) string {
+	if file.IsDir {
+		return "DIRECTORY"
+	}
+	return "FILE"
+}
+
+templ WorkflowPageView(w WorkflowPage) {
+	@Layout(w.Page) {
+		<main class="relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
+			<div class="flex flex-wrap items-end justify-between gap-gutter-md">
+				<div class="flex flex-col gap-gutter-xs">
+					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">WORKFLOW // PERSISTENT STORE</div>
+					<h1 class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Workflow Store</h1>
+				</div>
+				<div class="break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(w.AgentDir, "no agent directory") }</div>
+			</div>
+			if w.Error != "" {
+				@primitives.Alert(primitives.AlertError, w.Error)
+			}
+			<section class="flex min-w-0 flex-col gap-gutter-md">
+				<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+					<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Runs</h2>
+					<span class="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">{ strconv.Itoa(len(w.Runs)) } RUNS</span>
+				</div>
+				@patterns.DataTable("workflow-runs", false, []patterns.TableColumn{
+					{Key: "id", Label: "Run ID"},
+					{Key: "task", Label: "Directive"},
+					{Key: "stage", Label: "Stage"},
+					{Key: "flags", Label: "State"},
+					{Key: "files", Label: "Files"},
+					{Key: "updated", Label: "Updated"},
+				}) {
+					if len(w.Runs) == 0 {
+						<tr>
+							<td colspan="6" class="px-gutter-lg py-gutter-xl">
+								@primitives.EmptyState("inventory_2", "No stored runs", "Start a run from the IDE to populate the workflow store.")
+							</td>
+						</tr>
+					} else {
+						for _, run := range w.Runs {
+							<tr class="transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+								<td class="px-gutter-lg py-gutter-md">
+									<a class="font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline" href={ templ.URL(workflowRunHref(run.ID)) }>{ run.ID }</a>
+								</td>
+								<td class="px-gutter-lg py-gutter-md font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ fallback(run.Task, "—") }</td>
+								<td class="px-gutter-lg py-gutter-md">
+									@primitives.Badge(primitives.BadgeProps{Label: workflowStageLabel(run), Variant: primitives.BadgeStatus})
+								</td>
+								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+									<div class="flex flex-wrap items-center gap-gutter-xs">
+										@primitives.Badge(primitives.BadgeProps{Label: workflowRunStatus(run), Variant: workflowRunBadge(run)})
+										<span class="break-all">{ run.FlagsLabel() }</span>
+									</div>
+								</td>
+								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ strconv.Itoa(run.Files) }</td>
+								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(run.Updated, "—") }</td>
+							</tr>
+						}
+					}
+				}
+			</section>
+			<section class="flex min-w-0 flex-col gap-gutter-md">
+				<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+					<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Stage Contracts</h2>
+					<span class="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">READ-ONLY OVERLAY</span>
+				</div>
+				@patterns.DataTable("workflow-contracts", false, []patterns.TableColumn{
+					{Key: "path", Label: "Contract"},
+					{Key: "stage", Label: "Stage"},
+					{Key: "size", Label: "Size"},
+					{Key: "mode", Label: "Mode"},
+				}) {
+					if len(w.Contracts) == 0 {
+						<tr>
+							<td colspan="4" class="px-gutter-lg py-gutter-xl">
+								@primitives.EmptyState("contract", "No stage contracts", "The stage overlay is unavailable in this store.")
+							</td>
+						</tr>
+					} else {
+						for _, file := range w.Contracts {
+							<tr class="transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+								<td class="px-gutter-lg py-gutter-md">
+									<a class="break-all font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline" href={ templ.URL(workflowFileHref(file.Key)) }>{ file.Key }</a>
+								</td>
+								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(workflowContractStage(file), "—") }</td>
+								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ file.SizeLabel() }</td>
+								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(file.Mode, "—") }</td>
+							</tr>
+						}
+					}
+				}
+			</section>
+		</main>
+	}
+}
+
+templ WorkflowRunPageView(w WorkflowRunPage) {
+	@Layout(w.Page) {
+		<main class="relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
+			<div class="flex flex-wrap items-end justify-between gap-gutter-md">
+				<div class="flex min-w-0 flex-col gap-gutter-xs">
+					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">WORKFLOW // RUN</div>
+					<h1 class="break-all font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">{ w.Run.ID }</h1>
+					if w.Run.Task != "" {
+						<div class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">{ w.Run.Task }</div>
+					}
+				</div>
+				<div class="flex flex-wrap items-center gap-gutter-sm">
+					<a class="inline-flex items-center justify-center gap-gutter-sm rounded-xs px-gutter-lg py-gutter-sm font-label text-label-lg uppercase tracking-wider bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt" href="/workflow">All runs</a>
+					<a class="inline-flex items-center justify-center gap-gutter-sm rounded-xs px-gutter-lg py-gutter-sm font-label text-label-lg uppercase tracking-wider bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container" href={ templ.URL(workflowExportHref(w.Run.ID, false)) }>Export</a>
+					<a class="inline-flex items-center justify-center gap-gutter-sm rounded-xs px-gutter-lg py-gutter-sm font-label text-label-lg uppercase tracking-wider bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt" href={ templ.URL(workflowExportHref(w.Run.ID, true)) }>Export + knowledge</a>
+				</div>
+			</div>
+			if w.Error != "" {
+				@primitives.Alert(primitives.AlertError, w.Error)
+			}
+			<div class="grid min-w-0 grid-cols-1 gap-gutter-lg lg:grid-cols-[minmax(0,1fr)_360px]">
+				<section class="flex min-w-0 flex-col gap-gutter-md">
+					<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Stored Files</h2>
+					@patterns.DataTable("workflow-files", false, []patterns.TableColumn{
+						{Key: "path", Label: "Path"},
+						{Key: "size", Label: "Size"},
+						{Key: "mode", Label: "Mode"},
+						{Key: "updated", Label: "Updated"},
+					}) {
+						if len(w.Files) == 0 {
+							<tr>
+								<td colspan="4" class="px-gutter-lg py-gutter-xl">
+									@primitives.EmptyState("folder_off", "No stored files", "This run has no persisted files.")
+								</td>
+							</tr>
+						} else {
+							for _, file := range w.Files {
+								<tr class="transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+									<td class="px-gutter-lg py-gutter-md">
+										<a class="break-all font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline" href={ templ.URL(workflowFileHref(file.Key)) }>{ file.Key }</a>
+									</td>
+									<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ file.SizeLabel() }</td>
+									<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(file.Mode, "—") }</td>
+									<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(file.Updated, "—") }</td>
+								</tr>
+							}
+						}
+					}
+				</section>
+				<aside class="flex min-w-0 flex-col gap-gutter-md">
+					<div class="rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low p-gutter-lg">
+						<div class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">STATE.JSON</div>
+						<div class="mt-gutter-xs flex flex-wrap items-center gap-gutter-xs">
+							@primitives.Badge(primitives.BadgeProps{Label: workflowRunStatus(w.Run), Variant: workflowRunBadge(w.Run)})
+							@primitives.Badge(primitives.BadgeProps{Label: workflowStageLabel(w.Run), Variant: primitives.BadgeStatus})
+						</div>
+						if len(w.Run.Flags) > 0 {
+							<div class="mt-gutter-xs break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ w.Run.FlagsLabel() }</div>
+						}
+						if w.StateOK {
+							<pre class="trace-json mt-gutter-md max-h-96 overflow-auto rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant scroll-thin">{ w.StateJSON }</pre>
+						} else {
+							<div class="mt-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">No state.json recorded for this run.</div>
+						}
+					</div>
+				</aside>
+			</div>
+		</main>
+	}
+}
+
+templ WorkflowFilePageView(w WorkflowFilePage) {
+	@Layout(w.Page) {
+		<main class="relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
+			<div class="flex flex-wrap items-end justify-between gap-gutter-md">
+				<div class="flex min-w-0 flex-col gap-gutter-xs">
+					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">{ "WORKFLOW // " + workflowFileKind(w) }</div>
+					<h1 class="break-all font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">{ fallback(w.Name, w.Key) }</h1>
+					<div class="break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ w.Key }</div>
+				</div>
+				<a class="inline-flex items-center justify-center gap-gutter-sm rounded-xs px-gutter-lg py-gutter-sm font-label text-label-lg uppercase tracking-wider bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt" href={ templ.URL(w.BackHref) }>{ "← " + w.BackText }</a>
+			</div>
+			if w.Error != "" {
+				@primitives.Alert(primitives.AlertError, w.Error)
+			}
+			<div class="flex flex-wrap items-center gap-gutter-md rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low px-gutter-lg py-gutter-md font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+				<span>key: { w.Key }</span>
+				<span>size: { w.Size }</span>
+				<span>mode: { fallback(w.Mode, "—") }</span>
+				if w.Updated != "" {
+					<span>updated: { w.Updated }</span>
+				}
+			</div>
+			if w.IsDir {
+				@patterns.DataTable("workflow-dir", false, []patterns.TableColumn{
+					{Key: "name", Label: "Name"},
+					{Key: "size", Label: "Size"},
+					{Key: "mode", Label: "Mode"},
+					{Key: "updated", Label: "Updated"},
+				}) {
+					if len(w.Entries) == 0 {
+						<tr>
+							<td colspan="4" class="px-gutter-lg py-gutter-xl">
+								@primitives.EmptyState("folder_open", "Empty directory", "This workflow directory has no entries.")
+							</td>
+						</tr>
+					} else {
+						for _, entry := range w.Entries {
+							<tr class="transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+								<td class="px-gutter-lg py-gutter-md">
+									<a class="break-all font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline" href={ templ.URL(workflowFileHref(entry.Key)) }>{ entry.Name }</a>
+								</td>
+								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ entry.SizeLabel() }</td>
+								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(entry.Mode, "—") }</td>
+								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(entry.Updated, "—") }</td>
+							</tr>
+						}
+					}
+				}
+			} else if w.Binary {
+				@primitives.Alert(primitives.AlertInfo, "Binary file content is not displayed. Use the export endpoint to download it.")
+			} else {
+				<div class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-lg">
+					<pre class="max-h-[70vh] overflow-auto whitespace-pre-wrap break-words font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface scroll-thin">{ w.Content }</pre>
+				</div>
+			}
+		</main>
+	}
+}

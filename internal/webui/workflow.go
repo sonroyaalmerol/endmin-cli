@@ -1,0 +1,358 @@
+package webui
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"path"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/vfs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
+)
+
+var errWorkflowNoAgentDir = errors.New("no agent directory configured")
+
+type workflowRunAggregate struct {
+	run   views.WorkflowRun
+	mtime time.Time
+}
+
+func openWorkflowStore(agentDir string) (workflow.Store, error) {
+	dir := strings.TrimSpace(agentDir)
+	if dir == "" {
+		return workflow.Store{}, errWorkflowNoAgentDir
+	}
+	return workflow.Open(dir)
+}
+
+func workflowStoreMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, errWorkflowNoAgentDir) {
+		return "No agent directory is configured, so the workflow store is unavailable."
+	}
+	return "Workflow store unavailable: " + err.Error()
+}
+
+func workflowRuns(store workflow.Store) ([]views.WorkflowRun, error) {
+	entries, err := store.FS.Stored("runs")
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]*workflowRunAggregate)
+	for _, entry := range entries {
+		rest, ok := strings.CutPrefix(entry.Path, "runs/")
+		if !ok {
+			continue
+		}
+		id, rel, _ := strings.Cut(rest, "/")
+		if id == "" {
+			continue
+		}
+		agg := byID[id]
+		if agg == nil {
+			agg = &workflowRunAggregate{run: views.WorkflowRun{ID: id}}
+			byID[id] = agg
+		}
+		agg.run.Files++
+		if entry.MTime.After(agg.mtime) {
+			agg.mtime = entry.MTime
+		}
+		if rel == "task.md" && agg.run.Task == "" {
+			agg.run.Task = views.Truncate(views.FirstLine(string(entry.Data)), 120)
+		}
+	}
+	runs := make([]views.WorkflowRun, 0, len(byID))
+	for _, agg := range byID {
+		if !agg.mtime.IsZero() {
+			agg.run.Updated = agg.mtime.Format("2006-01-02 15:04:05")
+		}
+		if state, stateErr := store.ReadState(agg.run.ID); stateErr == nil {
+			agg.run.HasState = true
+			agg.run.Completed = state.Completed
+			agg.run.Paused = state.Paused
+			agg.run.Cancelled = state.Cancelled
+			agg.run.Outcome = string(state.Outcome)
+			agg.run.Stage = workflowStageLabel(state.Stage)
+			agg.run.Flags = workflowStateFlags(state)
+		}
+		runs = append(runs, agg.run)
+	}
+	sort.Slice(runs, func(i, j int) bool {
+		left, right := byID[runs[i].ID], byID[runs[j].ID]
+		if !left.mtime.Equal(right.mtime) {
+			return left.mtime.After(right.mtime)
+		}
+		return runs[i].ID < runs[j].ID
+	})
+	return runs, nil
+}
+
+func workflowStageLabel(stage int) string {
+	if stage < 0 || stage >= len(workflow.Stages) {
+		return ""
+	}
+	return workflow.Stages[stage].Label
+}
+
+func workflowStateFlags(state workflow.State) []string {
+	var flags []string
+	if state.Completed {
+		flags = append(flags, "completed")
+	}
+	if state.Paused {
+		flags = append(flags, "paused")
+	}
+	if state.Cancelled {
+		flags = append(flags, "cancelled")
+	}
+	if state.Outcome != "" {
+		flags = append(flags, "outcome: "+string(state.Outcome))
+	}
+	return flags
+}
+
+func workflowContracts(store workflow.Store) ([]views.WorkflowFile, error) {
+	entries, err := walkWorkflowVirtual(store.FS, "stages")
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return workflowFileViews(entries), nil
+}
+
+func workflowRunEntries(store workflow.Store, id string, knowledge bool) ([]vfs.Entry, error) {
+	entries, err := store.FS.Stored("runs/" + id)
+	if err != nil {
+		return nil, err
+	}
+	if !knowledge {
+		return entries, nil
+	}
+	synth, err := walkWorkflowVirtual(store.FS, "runs/"+id+"/knowledge")
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return entries, nil
+		}
+		return nil, err
+	}
+	seen := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		seen[entry.Path] = true
+	}
+	for _, entry := range synth {
+		if seen[entry.Path] {
+			continue
+		}
+		entries = append(entries, entry)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+	return entries, nil
+}
+
+func walkWorkflowVirtual(fsys *vfs.FS, root string) ([]vfs.Entry, error) {
+	info, err := fsys.Stat(root)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		data, err := fsys.ReadFile(root)
+		if err != nil {
+			return nil, err
+		}
+		return []vfs.Entry{{Path: root, Data: data, Mode: info.Mode().Perm(), MTime: info.ModTime()}}, nil
+	}
+	var out []vfs.Entry
+	var walk func(string) error
+	walk = func(dir string) error {
+		entries, err := fsys.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			child := path.Join(dir, entry.Name())
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if info.IsDir() {
+				if err := walk(child); err != nil {
+					return err
+				}
+				continue
+			}
+			data, err := fsys.ReadFile(child)
+			if err != nil {
+				return err
+			}
+			out = append(out, vfs.Entry{Path: child, Data: data, Mode: info.Mode().Perm(), MTime: info.ModTime()})
+		}
+		return nil
+	}
+	if err := walk(root); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func workflowFileViews(entries []vfs.Entry) []views.WorkflowFile {
+	out := make([]views.WorkflowFile, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, workflowFileView(entry.Path, int64(len(entry.Data)), entry.Mode, entry.MTime))
+	}
+	return out
+}
+
+func workflowFileView(key string, size int64, mode fs.FileMode, mtime time.Time) views.WorkflowFile {
+	file := views.WorkflowFile{Key: key, Name: path.Base(key), Size: size, Mode: mode.Perm().String()}
+	if dir := path.Dir(key); dir != "." {
+		file.Dir = dir
+	}
+	if !mtime.IsZero() {
+		file.Updated = mtime.Format("2006-01-02 15:04:05")
+	}
+	return file
+}
+
+func validWorkflowRunID(id string) bool {
+	id = strings.TrimSpace(id)
+	if id == "" || id == "." || id == ".." {
+		return false
+	}
+	if strings.ContainsAny(id, `/\`) {
+		return false
+	}
+	return fs.ValidPath(id)
+}
+
+func workflowPath(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	cleaned := path.Clean(trimmed)
+	if cleaned == ".." || cleaned == "." || strings.HasPrefix(cleaned, "../") {
+		return "", false
+	}
+	if !fs.ValidPath(cleaned) {
+		return "", false
+	}
+	return cleaned, true
+}
+
+func workflowRunFromKey(key string) string {
+	rest, ok := strings.CutPrefix(key, "runs/")
+	if !ok {
+		return ""
+	}
+	id, _, _ := strings.Cut(rest, "/")
+	if !validWorkflowRunID(id) {
+		return ""
+	}
+	return id
+}
+
+func workflowBackLink(key string) (string, string) {
+	if id := workflowRunFromKey(key); id != "" {
+		return "/workflow/runs/" + id, "Run " + id
+	}
+	if strings.HasPrefix(key, "stages/") {
+		return "/workflow", "Stage contracts"
+	}
+	return "/workflow", "Workflow store"
+}
+
+func workflowPrettyJSON(data []byte) (string, bool) {
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, data, "", "  "); err != nil {
+		if len(data) == 0 {
+			return "", false
+		}
+		return string(data), true
+	}
+	return pretty.String(), true
+}
+
+func writeWorkflowArchive(w io.Writer, entries []vfs.Entry) error {
+	gz := gzip.NewWriter(w)
+	tw := tar.NewWriter(gz)
+	for _, entry := range entries {
+		mode := entry.Mode.Perm()
+		if mode == 0 {
+			mode = 0o600
+		}
+		header := &tar.Header{
+			Typeflag: tar.TypeReg,
+			Name:     entry.Path,
+			Mode:     int64(mode),
+			Size:     int64(len(entry.Data)),
+			ModTime:  entry.MTime,
+		}
+		if err := tw.WriteHeader(header); err != nil {
+			return errors.Join(err, tw.Close(), gz.Close())
+		}
+		if _, err := tw.Write(entry.Data); err != nil {
+			return errors.Join(err, tw.Close(), gz.Close())
+		}
+	}
+	return errors.Join(tw.Close(), gz.Close())
+}
+
+func workflowDirectoryEntries(fsys *vfs.FS, key string) ([]views.WorkflowFile, error) {
+	entries, err := fsys.ReadDir(key)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]views.WorkflowFile, 0, len(entries))
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			return nil, err
+		}
+		child := path.Join(key, entry.Name())
+		if key == "." {
+			child = entry.Name()
+		}
+		file := workflowFileView(child, info.Size(), info.Mode(), info.ModTime())
+		if info.IsDir() {
+			file.Mode = "dir"
+		}
+		out = append(out, file)
+	}
+	return out, nil
+}
+
+func workflowBinary(data []byte) bool {
+	if len(data) == 0 {
+		return false
+	}
+	sample := data
+	if len(sample) > 4096 {
+		sample = sample[:4096]
+	}
+	if !utf8.Valid(sample) {
+		return true
+	}
+	return !printable(sample)
+}
+
+func printable(data []byte) bool {
+	for _, value := range data {
+		if value == 0 || value < 0x09 || (value > 0x0d && value < 0x20) {
+			return false
+		}
+	}
+	return true
+}

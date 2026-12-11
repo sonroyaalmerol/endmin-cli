@@ -183,6 +183,18 @@ templ ComposerBox(c Composer) {
 						})
 					</div>
 					<div class="col-span-2 min-w-0">
+						@primitives.Textarea(primitives.TextareaProps{
+							Name:  "add_dirs",
+							Rows:  2,
+							Value: c.AddDirs,
+							Label: "Additional directories",
+							Attributes: templ.Attributes{
+								"placeholder": "One path per line, commas also accepted",
+								"aria-label":  "Additional working directories",
+							},
+						})
+					</div>
+					<div class="col-span-2 min-w-0">
 						@ComposerModelField(c)
 					</div>
 					<div class="min-w-0">
@@ -205,6 +217,14 @@ templ ComposerBox(c Composer) {
 					<span>{ "// ISSUE DIRECTIVE" }</span>
 					<span>CMD + ENTER</span>
 				</div>
+				if c.Cwd != "" || c.AddDirs != "" {
+					<div class="flex min-w-0 flex-col gap-gutter-xs rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest px-gutter-sm py-gutter-xs font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+						<span class="break-all">cwd: { fallback(c.Cwd, "—") }</span>
+						if c.AddDirs != "" {
+							<span class="break-all whitespace-pre-wrap">add dirs: { c.AddDirs }</span>
+						}
+					</div>
+				}
 				@primitives.Textarea(primitives.TextareaProps{
 					Name:     "text",
 					Rows:     2,
@@ -258,13 +278,13 @@ templ ComposerModelField(c Composer) {
 			Name:        "model",
 			Value:       c.Model,
 			Placeholder: "default model",
-			Attributes:  templ.Attributes{"aria-label": "Model"},
+			Attributes:  ComposerOptionAttributes(c, "model", "Model"),
 		})
 	} else {
 		@primitives.Select(primitives.SelectProps{
 			Name:       "model",
 			Options:    ModelSelectOptions(c),
-			Attributes: templ.Attributes{"aria-label": "Model"},
+			Attributes: ComposerOptionAttributes(c, "model", "Model"),
 		})
 	}
 }
@@ -273,8 +293,19 @@ templ ComposerEffortField(c Composer) {
 	@primitives.Select(primitives.SelectProps{
 		Name:       "effort",
 		Options:    EffortSelectOptions(c),
-		Attributes: templ.Attributes{"aria-label": "Effort"},
+		Attributes: ComposerOptionAttributes(c, "effort", "Effort"),
 	})
+}
+
+func ComposerOptionAttributes(c Composer, field, label string) templ.Attributes {
+	attrs := templ.Attributes{"aria-label": label}
+	if c.RunID != "" {
+		attrs["hx-post"] = "/runs/" + url.PathEscape(c.RunID) + "/" + field
+		attrs["hx-trigger"] = "change"
+		attrs["hx-target"] = "#run-status"
+		attrs["hx-swap"] = "outerHTML"
+	}
+	return attrs
 }
 
 func ModelSelectOptions(c Composer) []primitives.SelectOption {

@@ -69,10 +69,11 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	task := core.Task{
-		Text:   strings.TrimSpace(r.FormValue("text")),
-		Cwd:    strings.TrimSpace(r.FormValue("cwd")),
-		Model:  strings.TrimSpace(r.FormValue("model")),
-		Effort: strings.TrimSpace(r.FormValue("effort")),
+		Text:    strings.TrimSpace(r.FormValue("text")),
+		Cwd:     strings.TrimSpace(r.FormValue("cwd")),
+		AddDirs: parseAddDirs(r.FormValue("add_dirs")),
+		Model:   strings.TrimSpace(r.FormValue("model")),
+		Effort:  strings.TrimSpace(r.FormValue("effort")),
 	}
 	run, err := s.core.StartRun(context.WithoutCancel(r.Context()), task)
 	if err != nil {
@@ -88,6 +89,20 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, location, http.StatusSeeOther)
+}
+
+func parseAddDirs(value string) []string {
+	var out []string
+	for _, line := range strings.Split(value, "\n") {
+		for _, part := range strings.Split(line, ",") {
+			dir := strings.TrimSpace(part)
+			if dir == "" {
+				continue
+			}
+			out = append(out, dir)
+		}
+	}
+	return out
 }
 
 func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
@@ -274,11 +289,12 @@ func (s *Server) runLinks(active string) []views.RunLink {
 
 func (s *Server) composerFor(ctx context.Context, rec *record) views.Composer {
 	composer := views.Composer{
-		Cwd:    s.opts.DefaultCwd,
-		Model:  s.opts.DefaultModel,
-		Effort: s.opts.DefaultEffort,
-		Mode:   core.DeliverAsSteer,
-		Models: s.modelOptions(ctx),
+		Cwd:     s.opts.DefaultCwd,
+		AddDirs: strings.Join(s.opts.AddDirs, "\n"),
+		Model:   s.opts.DefaultModel,
+		Effort:  s.opts.DefaultEffort,
+		Mode:    core.DeliverAsSteer,
+		Models:  s.modelOptions(ctx),
 	}
 	if rec == nil {
 		return composer
@@ -289,6 +305,11 @@ func (s *Server) composerFor(ctx context.Context, rec *record) views.Composer {
 	composer.Closable = status.Closable
 	composer.Started = true
 	composer.Mode = core.DeliverAsSteer
+	composer.Cwd = rec.task.Cwd
+	composer.AddDirs = strings.Join(rec.task.AddDirs, "\n")
+	if composer.Cwd == "" {
+		composer.Cwd = s.opts.DefaultCwd
+	}
 	if status.Model != "" {
 		composer.Model = status.Model
 	}

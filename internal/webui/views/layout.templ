@@ -2,6 +2,7 @@ package views
 
 import (
 	"net/url"
+	"strconv"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/layouts"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
@@ -16,6 +17,7 @@ templ Layout(p Page) {
 		Nav: []layouts.NavLink{
 			{Label: "IDE", Href: "/workspace", Current: p.Active == "workspace"},
 			{Label: "Run History", Href: "/history", Current: p.Active == "history"},
+			{Label: "Workflow", Href: "/workflow", Current: p.Active == "workflow"},
 			{Label: "Config", Href: "/config", Current: p.Active == "config"},
 		},
 		Status: RunStatus(p.Status, p.RunID),
@@ -30,6 +32,14 @@ templ RunStatus(s StatusView, runID string) {
 			<div class="flex items-center gap-gutter-xs">
 				<span class="uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">CTX</span>
 				<span class="text-light-on-surface dark:text-dark-on-surface">{ s.ContextLabel() }</span>
+			</div>
+			<div class="flex items-center gap-gutter-xs">
+				<span class="uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">MODE</span>
+				<span class="text-light-on-surface dark:text-dark-on-surface">{ fallback(s.Mode, "—") }</span>
+			</div>
+			<div class="flex items-center gap-gutter-xs">
+				<span class="uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">QUEUE</span>
+				<span class="text-light-on-surface dark:text-dark-on-surface">{ strconv.Itoa(s.Queue) }</span>
 			</div>
 			<div class="flex items-center gap-gutter-xs">
 				<span class="uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">TESTS</span>

@@ -39,6 +39,8 @@ const (
 	eventEvidenceReport     = "evidence_report"
 	eventKnowledgeIndexed   = "knowledge_indexed"
 	eventKnowledgeFailed    = "knowledge_failed"
+	eventSessionStart       = "session_start"
+	eventSessionUpdate      = "session_update"
 )
 
 type turnStartData struct {
@@ -140,6 +142,39 @@ type stageUpdateData struct {
 	Stage int    `json:"stage"`
 	Name  string `json:"name"`
 	Live  bool   `json:"live"`
+}
+
+type sessionStartData struct {
+	Stage int    `json:"stage"`
+	Name  string `json:"name"`
+	Live  bool   `json:"live"`
+}
+
+type sessionUpdateData struct {
+	Kind   string          `json:"kind"`
+	Update json.RawMessage `json:"update"`
+}
+
+type configOptionData struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	CurrentValue string `json:"currentValue"`
+}
+
+type sessionConfigUpdateData struct {
+	ConfigOptions []configOptionData `json:"configOptions"`
+}
+
+type sessionCommandData struct {
+	Name string `json:"name"`
+}
+
+type sessionCommandsData struct {
+	AvailableCommands []sessionCommandData `json:"availableCommands"`
+}
+
+type sessionInfoData struct {
+	Title string `json:"title"`
 }
 
 type modelUpdateData struct {
@@ -280,6 +315,10 @@ func decodeEvent(ev core.Event) any {
 		return decodeInto[modeUpdateData](raw, fallback)
 	case eventStageUpdate:
 		return decodeInto[stageUpdateData](raw, fallback)
+	case eventSessionStart:
+		return decodeInto[sessionStartData](raw, fallback)
+	case eventSessionUpdate:
+		return decodeInto[sessionUpdateData](raw, fallback)
 	case eventModelUpdate:
 		return decodeInto[modelUpdateData](raw, fallback)
 	case eventEffortUpdate:

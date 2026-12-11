@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -328,5 +329,83 @@ func TestRecordPanesStampSharedAcrossConsumers(t *testing.T) {
 	}
 	if len(thirdPanes.Files) != 1 || len(fourthPanes.Files) != 1 {
 		t.Fatalf("panes files = %d, %d, want 1", len(thirdPanes.Files), len(fourthPanes.Files))
+	}
+}
+
+func TestRecordSessionEvents(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	ch <- core.Event{Type: eventSessionStart, Data: map[string]any{"stage": 0, "name": "research", "live": true}}
+	ch <- core.Event{Type: eventSessionUpdate, Data: agent.SessionUpdateData{
+		Kind:   "config_option_update",
+		Update: json.RawMessage(`{"configOptions":[{"id":"model","currentValue":"m-two"},{"id":"thought_level","currentValue":"high"}]}`),
+	}}
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 2
+	})
+	items, status, _, _ := rec.snapshot(0)
+	if items[0].Text != "Session started · research (live)" {
+		t.Fatalf("session start notice = %q", items[0].Text)
+	}
+	if items[0].Level != "session" {
+		t.Fatalf("session start level = %q", items[0].Level)
+	}
+	if items[1].Text != "Session config" || len(items[1].Lines) != 1 || !strings.Contains(items[1].Lines[0], "model = m-two") {
+		t.Fatalf("unexpected session config notice %+v", items[1])
+	}
+	if status.Model != "m-two" || status.Effort != "high" {
+		t.Fatalf("status model/effort = %q/%q", status.Model, status.Effort)
+	}
+	ch <- core.Event{Type: eventSessionUpdate, Data: agent.SessionUpdateData{
+		Kind:   "config_option_update",
+		Update: json.RawMessage(`{"configOptions":[{"id":"model","currentValue":"m-two"},{"id":"thought_level","currentValue":"high"}]}`),
+	}}
+	ch <- core.Event{Type: eventSessionUpdate, Data: agent.SessionUpdateData{
+		Kind:   "available_commands_update",
+		Update: json.RawMessage(`{"availableCommands":[{"name":"compact"},{"name":"review"}]}`),
+	}}
+	eventually(t, func() bool {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		return len(rec.events) == 4
+	})
+	items, status, _, _ = rec.snapshot(0)
+	if len(items) != 2 {
+		t.Fatalf("repeated config and command updates rendered %d items, want 2", len(items))
+	}
+	if status.Model != "m-two" || status.Effort != "high" {
+		t.Fatalf("status model/effort after repeats = %q/%q", status.Model, status.Effort)
+	}
+	ch <- core.Event{Type: eventSessionUpdate, Data: agent.SessionUpdateData{
+		Kind:   "config_option_update",
+		Update: json.RawMessage(`{"configOptions":[{"id":"model","currentValue":"m-three"},{"id":"thought_level","currentValue":"high"}]}`),
+	}}
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 3
+	})
+	items, status, _, _ = rec.snapshot(0)
+	if items[2].Text != "Session config" || len(items[2].Lines) != 1 {
+		t.Fatalf("unexpected session config notice %+v", items[2])
+	}
+	if items[2].Lines[0] != "model = m-three" {
+		t.Fatalf("session config lines = %q, want only the changed option", items[2].Lines[0])
+	}
+	if status.Model != "m-three" || status.Effort != "high" {
+		t.Fatalf("status model/effort after change = %q/%q", status.Model, status.Effort)
+	}
+}
+
+func TestRecordSessionUpdateUnknownKindSkipped(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	ch <- core.Event{Type: eventSessionUpdate, Data: agent.SessionUpdateData{Kind: "tool_call", Update: json.RawMessage(`{"toolCallId":"call-1"}`)}}
+	eventually(t, func() bool {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		return len(rec.events) == 1
+	})
+	items, _, _, _ := rec.snapshot(0)
+	if len(items) != 0 {
+		t.Fatalf("unknown session update rendered %d items", len(items))
 	}
 }

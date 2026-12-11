@@ -40,6 +40,7 @@ type Composer struct {
 	Text     string
 	Mode     string
 	Cwd      string
+	AddDirs  string
 	Model    string
 	Effort   string
 	Models   []ModelOption
@@ -408,6 +409,100 @@ func ShortTask(value string) string {
 		return value
 	}
 	return value[:47] + "…"
+}
+
+type WorkflowRun struct {
+	ID        string
+	Task      string
+	Stage     string
+	Flags     []string
+	Updated   string
+	Files     int
+	HasState  bool
+	Completed bool
+	Paused    bool
+	Cancelled bool
+	Outcome   string
+}
+
+func (r WorkflowRun) FlagsLabel() string {
+	if len(r.Flags) == 0 {
+		return "—"
+	}
+	return strings.Join(r.Flags, " · ")
+}
+
+type WorkflowFile struct {
+	Key     string
+	Name    string
+	Dir     string
+	Size    int64
+	Mode    string
+	Updated string
+}
+
+func (f WorkflowFile) SizeLabel() string {
+	return FormatBytes(f.Size)
+}
+
+type WorkflowPage struct {
+	Page
+	AgentDir  string
+	Error     string
+	Runs      []WorkflowRun
+	Contracts []WorkflowFile
+	HasRuns   bool
+}
+
+type WorkflowRunPage struct {
+	Page
+	Run       WorkflowRun
+	Files     []WorkflowFile
+	StateJSON string
+	StateOK   bool
+	Error     string
+	Knowledge bool
+}
+
+type WorkflowFilePage struct {
+	Page
+	Key      string
+	Name     string
+	Dir      string
+	Size     string
+	Mode     string
+	Updated  string
+	Content  string
+	Binary   bool
+	IsDir    bool
+	Entries  []WorkflowFile
+	BackHref string
+	BackText string
+	Error    string
+}
+
+func FormatBytes(value int64) string {
+	if value < 0 {
+		return "—"
+	}
+	switch {
+	case value >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(value)/(1<<20))
+	case value >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(value)/(1<<10))
+	default:
+		return strconv.FormatInt(value, 10) + " B"
+	}
+}
+
+func FirstLine(value string) string {
+	for _, line := range strings.Split(value, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			return line
+		}
+	}
+	return ""
 }
 
 type RunSummary struct {

@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -98,5 +99,37 @@ func TestDecodeUnknownType(t *testing.T) {
 func TestDecodeNilData(t *testing.T) {
 	if got := decodeEvent(core.Event{Type: eventTurnStart}); got != nil {
 		t.Fatalf("decodeEvent returned %+v, want nil", got)
+	}
+}
+
+func TestDecodeSessionStart(t *testing.T) {
+	ev := core.Event{Type: eventSessionStart, Data: map[string]any{"stage": 0, "name": "research", "live": true}}
+	got, ok := decodeEvent(ev).(sessionStartData)
+	if !ok {
+		t.Fatalf("decodeEvent returned %T, want sessionStartData", decodeEvent(ev))
+	}
+	if got.Stage != 0 || got.Name != "research" || !got.Live {
+		t.Fatalf("unexpected session start %+v", got)
+	}
+}
+
+func TestDecodeSessionUpdate(t *testing.T) {
+	ev := core.Event{Type: eventSessionUpdate, Data: agent.SessionUpdateData{
+		Kind:   "config_option_update",
+		Update: json.RawMessage(`{"configOptions":[{"id":"model","currentValue":"m-one"}]}`),
+	}}
+	got, ok := decodeEvent(ev).(sessionUpdateData)
+	if !ok {
+		t.Fatalf("decodeEvent returned %T, want sessionUpdateData", decodeEvent(ev))
+	}
+	if got.Kind != "config_option_update" {
+		t.Fatalf("kind = %q", got.Kind)
+	}
+	var update sessionConfigUpdateData
+	if err := json.Unmarshal(got.Update, &update); err != nil {
+		t.Fatalf("unmarshal update: %v", err)
+	}
+	if len(update.ConfigOptions) != 1 || update.ConfigOptions[0].CurrentValue != "m-one" {
+		t.Fatalf("unexpected config options %+v", update.ConfigOptions)
 	}
 }

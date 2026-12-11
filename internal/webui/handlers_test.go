@@ -5,12 +5,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 )
 
 func newTestServer(t *testing.T) (*Server, *core.Core, string) {
@@ -237,6 +239,37 @@ func TestStreamSendsPaneUpdates(t *testing.T) {
 	for _, want := range []string{`id="files"`, `id="drawer-terminal"`, `id="drawer-checks"`, `hx-swap-oob="innerHTML"`, "Select a changed file to inspect."} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("pane stream missing %q", want)
+		}
+	}
+}
+
+func TestStartRunParsesAddDirs(t *testing.T) {
+	env := newLiveEnv(t, acptest.Script{Delay: 5 * time.Millisecond})
+	extra := t.TempDir()
+	value := env.repo + "/one\n" + extra + ",\n" + env.repo + "/two\n\n"
+	req := env.form(http.MethodPost, "/runs", url.Values{
+		"text":     {"with additional directories"},
+		"cwd":      {env.repo},
+		"add_dirs": {value},
+	})
+	req.Header.Set("HX-Request", "true")
+	resp := env.do(req)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /runs status = %d", resp.StatusCode)
+	}
+	location := resp.Header.Get("HX-Redirect")
+	if !strings.HasPrefix(location, "/workspace/") {
+		t.Fatalf("HX-Redirect = %q", location)
+	}
+	rec := env.record(strings.TrimPrefix(location, "/workspace/"))
+	want := []string{env.repo + "/one", extra, env.repo + "/two"}
+	if len(rec.task.AddDirs) != len(want) {
+		t.Fatalf("add dirs = %v, want %v", rec.task.AddDirs, want)
+	}
+	for i := range want {
+		if rec.task.AddDirs[i] != want[i] {
+			t.Fatalf("add dirs = %v, want %v", rec.task.AddDirs, want)
 		}
 	}
 }

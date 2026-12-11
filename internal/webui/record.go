@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -166,6 +167,14 @@ func (r *record) apply(ev core.Event) {
 		r.stage = value.Stage
 		r.stageName = value.Name
 		r.addNoticeLocked(at, "stage", stageNoticeTitle(value.Stage, value.Name), "")
+	case sessionStartData:
+		r.stage = value.Stage
+		if value.Name != "" {
+			r.stageName = value.Name
+		}
+		r.addNoticeLocked(at, "session", sessionStartTitle(value), "")
+	case sessionUpdateData:
+		r.applySessionUpdateLocked(at, value)
 	case modelUpdateData:
 		r.model = value.Model
 	case effortUpdateData:
@@ -202,9 +211,6 @@ func (r *record) apply(ev core.Event) {
 	case knowledgeFailedData:
 		r.addNoticeLocked(at, "warning", "Knowledge indexing failed", value.Error)
 	case rawEventData:
-		if ev.Type == "session_update" {
-			break
-		}
 		r.addNoticeLocked(at, "notice", "Event: "+ev.Type, value.Raw)
 	}
 	r.notifyLocked()
@@ -219,6 +225,66 @@ func verdictText(value verdictData) string {
 		parts = append(parts, value.Reason)
 	}
 	return strings.Join(parts, ": ")
+}
+
+func sessionStartTitle(value sessionStartData) string {
+	name := strings.TrimSpace(value.Name)
+	if name == "" && value.Stage >= 0 && value.Stage < len(workflow.StageNames) {
+		name = workflow.StageNames[value.Stage]
+	}
+	if name == "" {
+		name = "stage " + strconv.Itoa(value.Stage)
+	}
+	title := "Session started · " + name
+	if value.Live {
+		title += " (live)"
+	}
+	return title
+}
+
+func (r *record) applySessionUpdateLocked(at time.Time, value sessionUpdateData) {
+	switch value.Kind {
+	case "config_option_update":
+		var data sessionConfigUpdateData
+		if err := json.Unmarshal(value.Update, &data); err != nil {
+			return
+		}
+		lines := make([]string, 0, len(data.ConfigOptions))
+		for _, option := range data.ConfigOptions {
+			if option.CurrentValue == "" {
+				continue
+			}
+			var previous *string
+			switch option.ID {
+			case "model":
+				previous = &r.model
+			case "thought_level":
+				previous = &r.effort
+			case "mode":
+				previous = &r.mode
+			default:
+				continue
+			}
+			if *previous == option.CurrentValue {
+				continue
+			}
+			*previous = option.CurrentValue
+			lines = append(lines, option.ID+" = "+option.CurrentValue)
+		}
+		if len(lines) == 0 {
+			return
+		}
+		r.addNoticeLocked(at, "session", "Session config", strings.Join(lines, "\n"))
+	case "session_info_update":
+		var data sessionInfoData
+		if err := json.Unmarshal(value.Update, &data); err != nil {
+			return
+		}
+		if strings.TrimSpace(data.Title) == "" {
+			return
+		}
+		r.addNoticeLocked(at, "session", "Session info", data.Title)
+	}
 }
 
 func (r *record) applyUsageLocked(value usageData) {
