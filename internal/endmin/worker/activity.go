@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -359,6 +360,42 @@ func str(value any) string {
 
 func isJSSpace(r rune) bool {
 	return unicode.IsSpace(r) || r == '\ufeff'
+}
+
+func feedSummary(err error, result Result) string {
+	if err != nil {
+		return FeedFailed + ": " + clip(err.Error(), clipWidth)
+	}
+	if result.Killed {
+		return FeedKilled
+	}
+	if result.Code != 0 {
+		return feedFailDetail(result.Stderr)
+	}
+	return FeedDone
+}
+
+func implementFeedSummary(result ImplementResult, runErr error) string {
+	if runErr != nil {
+		if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
+			return FeedKilled
+		}
+		return FeedFailed + ": " + clip(runErr.Error(), clipWidth)
+	}
+	if result.Killed {
+		return FeedKilled
+	}
+	if !result.OK {
+		return feedFailDetail(result.Error)
+	}
+	return FeedDone
+}
+
+func feedFailDetail(msg string) string {
+	if strings.TrimSpace(msg) == "" {
+		return FeedFailed
+	}
+	return FeedFailed + ": " + clip(msg, clipWidth)
 }
 
 func clip(text string, size int) string {

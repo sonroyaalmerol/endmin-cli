@@ -5,8 +5,10 @@ import "github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 var ImplementerBuiltins = []string{llm.ReadFileToolName, llm.ListToolName, llm.GlobFilesToolName, llm.GrepSearchToolName, llm.EditFileToolName, llm.WriteToolName, llm.BashToolName}
 
 const (
-	WidgetKey = "workflow-workers"
-	FeedDone  = "done"
+	WidgetKey  = "workflow-workers"
+	FeedDone   = "done"
+	FeedFailed = "failed"
+	FeedKilled = "killed"
 
 	CmdWorkerLogsDesc = "Browse subagent activity logs (scout, implementer, reviewer)"
 	NoWorkerLogs      = "No worker activity logs yet."

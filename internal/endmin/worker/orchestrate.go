@@ -474,7 +474,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			handoff = &output
 		}
 	}
-	feed.Finish(FeedDone)
+	feed.Finish(feedSummary(err, result))
 	if err != nil {
 		return ToolResult{}, err
 	}

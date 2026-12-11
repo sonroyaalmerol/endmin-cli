@@ -429,7 +429,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 		}
 		var runErr error
 		result, runErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: model, Prompt: prompt, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID)})
-		feed.Finish(FeedDone)
+		feed.Finish(implementFeedSummary(result, runErr))
 		if runErr != nil {
 			failures = append(failures, implementerFailure{model: model, err: runErr.Error()})
 			if ctx.Err() == nil && skipForError(w, model, runErr) {
