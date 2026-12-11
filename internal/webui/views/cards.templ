@@ -2,6 +2,7 @@ package views
 
 import (
 	"net/url"
+	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/patterns"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
@@ -9,14 +10,10 @@ import (
 
 templ PermissionCardView(it StreamItem, runID string, live bool) {
 	if it.Permission != nil {
-		@patterns.Card(patterns.CardProps{Title: fallback(it.Permission.Title, "Permission request"), Meta: "APPROVAL REQ", Variant: patterns.CardAction}) {
+		@patterns.Card(patterns.CardProps{Title: fallback(it.Permission.Title, "Permission request"), Meta: PermissionMeta(*it.Permission), Variant: patterns.CardAction}) {
 			<div class="flex flex-wrap items-center gap-gutter-sm">
 				if it.Permission.Resolved {
-					if it.Permission.Cancelled {
-						@primitives.Badge(primitives.BadgeProps{Label: "CANCELLED", Variant: primitives.BadgeError})
-					} else {
-						@primitives.Badge(primitives.BadgeProps{Label: "COMMITTED", Variant: primitives.BadgeSuccess})
-					}
+					@primitives.Badge(primitives.BadgeProps{Label: PermissionOutcomeLabel(*it.Permission), Variant: PermissionOutcomeVariant(*it.Permission)})
 				} else if !live {
 					@primitives.Badge(primitives.BadgeProps{Label: "EXPIRED", Variant: primitives.BadgeStatus})
 				} else {
@@ -54,10 +51,12 @@ templ PermissionCardView(it StreamItem, runID string, live bool) {
 
 templ UIRequestCardView(it StreamItem, runID string, live bool) {
 	if it.UI != nil {
-		@patterns.Card(patterns.CardProps{Title: fallback(it.UI.Title, "Operator input"), Meta: "OPERATOR INPUT", Variant: patterns.CardElevated}) {
+		@patterns.Card(patterns.CardProps{Title: fallback(it.UI.Title, "Operator input"), Meta: UIRequestMeta(*it.UI), Variant: patterns.CardElevated}) {
 			<div class="flex flex-wrap items-center gap-gutter-sm">
 				if it.UI.Resolved {
-					if it.UI.Cancelled {
+					if it.UI.Expired {
+						@primitives.Badge(primitives.BadgeProps{Label: "EXPIRED", Variant: primitives.BadgeStatus})
+					} else if it.UI.Cancelled {
 						@primitives.Badge(primitives.BadgeProps{Label: "CANCELLED", Variant: primitives.BadgeError})
 					} else {
 						@primitives.Badge(primitives.BadgeProps{Label: "ANSWERED", Variant: primitives.BadgeSuccess})
@@ -162,7 +161,7 @@ templ ToolInspector(tool ToolView) {
 }
 
 templ StatusBadge(status string) {
-	@primitives.Badge(primitives.BadgeProps{Label: fallback(status, "pending"), Variant: BadgeVariantForStatus(status)})
+	@primitives.Badge(primitives.BadgeProps{Label: strings.ToUpper(fallback(status, "pending")), Variant: BadgeVariantForStatus(status)})
 }
 
 templ Toast(message string, level string) {

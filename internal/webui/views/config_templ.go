@@ -244,22 +244,22 @@ func ConfigPageView(c ConfigPage) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "</span></div></div></section><section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">Execution Policies</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Permission gating and policy violations reported by the workflow.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "</span></div></div></section><section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">Execution Policies</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Permission gating and policy violations reported by the workflow.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md\"><div data-component-type=\"status\" class=\"flex items-center justify-between gap-gutter-lg rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md\"><div class=\"flex flex-col gap-gutter-xs\"><span class=\"font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface\">Permission routing</span> <span class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Approval requests are surfaced in the operator stream and answered through this UI.</span></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Switch(primitives.SwitchProps{Title: "Permission routing", Description: "Approval requests are surfaced in the operator stream and answered through this UI.", Checked: true}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = primitives.Badge(primitives.BadgeProps{Label: "ON", Variant: primitives.BadgeSuccess}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "<div class=\"rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">No custom policies installed; all permission requests are routed to this UI.</div><span class=\"font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">policy violations across recorded runs: ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "</div><div class=\"rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">No custom policies installed; all permission requests are routed to this UI.</div><span class=\"font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">policy violations across recorded runs: ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var13 string
 			templ_7745c5c3_Var13, templ_7745c5c3_Err = templ.JoinStringErrs(FormatInt(c.PolicyCount))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/config.templ`, Line: 70, Col: 172}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/config.templ`, Line: 76, Col: 172}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var13))
 			if templ_7745c5c3_Err != nil {
@@ -282,7 +282,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 					var templ_7745c5c3_Var14 string
 					templ_7745c5c3_Var14, templ_7745c5c3_Err = templ.JoinStringErrs(tool)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/config.templ`, Line: 84, Col: 109}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `views/config.templ`, Line: 90, Col: 109}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var14))
 					if templ_7745c5c3_Err != nil {

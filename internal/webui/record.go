@@ -19,39 +19,40 @@ type record struct {
 	task  core.Task
 	src   <-chan core.Event
 
-	mu            sync.Mutex
-	driver        string
-	started       time.Time
-	ended         bool
-	endedAt       time.Time
-	failed        bool
-	seq           uint64
-	items         []*item
-	events        []core.Event
-	truncated     int
-	assistantItem *item
-	thoughtItem   *item
-	tools         map[string]*item
-	toolNames     []string
-	permissions   map[string]*item
-	uiRequests    map[string]*item
-	stage         int
-	stageName     string
-	mode          string
-	model         string
-	effort        string
-	usage         usageTotals
-	statuses      map[string]string
-	toolCalls     int
-	errors        int
-	checksPassed  int
-	checksTotal   int
-	checksKnown   bool
-	policyCount   int
-	panesStamp    uint64
-	panesCache    views.Panes
-	ids           map[itemKind]int
-	waiters       map[chan struct{}]struct{}
+	mu              sync.Mutex
+	driver          string
+	started         time.Time
+	ended           bool
+	endedAt         time.Time
+	failed          bool
+	seq             uint64
+	items           []*item
+	events          []core.Event
+	truncated       int
+	assistantItem   *item
+	thoughtItem     *item
+	tools           map[string]*item
+	toolNames       []string
+	permissions     map[string]*item
+	uiRequests      map[string]*item
+	stage           int
+	stageName       string
+	mode            string
+	model           string
+	effort          string
+	usage           usageTotals
+	statuses        map[string]string
+	toolCalls       int
+	failedToolCalls int
+	errors          int
+	checksPassed    int
+	checksTotal     int
+	checksKnown     bool
+	policyCount     int
+	panesStamp      uint64
+	panesCache      views.Panes
+	ids             map[itemKind]int
+	waiters         map[chan struct{}]struct{}
 }
 
 func newRecord(events <-chan core.Event, run *core.Run, runID string, task core.Task, started time.Time) *record {
@@ -164,7 +165,7 @@ func (r *record) apply(ev core.Event) {
 	case stageUpdateData:
 		r.stage = value.Stage
 		r.stageName = value.Name
-		r.addNoticeLocked(at, "stage", "Stage: "+value.Name, "")
+		r.addNoticeLocked(at, "stage", stageNoticeTitle(value.Stage, value.Name), "")
 	case modelUpdateData:
 		r.model = value.Model
 	case effortUpdateData:
@@ -279,7 +280,13 @@ func (r *record) applyToolLocked(at time.Time, value toolCallData) {
 		tool.Kind = value.Kind
 	}
 	if value.Status != "" {
+		wasFailed := tool.Status == "failed"
 		tool.Status = value.Status
+		if !wasFailed && tool.Status == "failed" {
+			r.failedToolCalls++
+		} else if wasFailed && tool.Status != "failed" && r.failedToolCalls > 0 {
+			r.failedToolCalls--
+		}
 	}
 	if len(value.Locations) > 0 {
 		locations := make([]string, 0, len(value.Locations))
@@ -406,9 +413,7 @@ func (r *record) applyPermissionResolvedLocked(at time.Time, value permissionRes
 		it.Permission = &permissionView{ItemID: it.ID, RequestID: value.RequestID}
 	}
 	delete(r.permissions, value.RequestID)
-	it.Permission.Resolved = true
-	it.Permission.Cancelled = value.Cancelled
-	it.Permission.OptionID = value.OptionID
+	it.Permission.Resolve(value.OptionID, value.Cancelled)
 	it.Time = at
 	it.Updated = r.seq
 }
@@ -511,10 +516,7 @@ func (r *record) resolvePermission(reqID, option string) (itemView, bool) {
 	if it == nil || it.Permission == nil {
 		return itemView{}, false
 	}
-	it.Permission.Resolved = true
-	it.Permission.Cancelled = option == ""
-	it.Permission.OptionID = option
-	it.Permission.Expired = false
+	it.Permission.Resolve(option, option == "")
 	delete(r.permissions, reqID)
 	r.seq++
 	it.Updated = r.seq
@@ -593,23 +595,24 @@ func (r *record) snapshot(since uint64) ([]itemView, statusView, bool, uint64) {
 
 func (r *record) statusLocked() statusView {
 	status := statusView{
-		RunID:        r.runID,
-		Driver:       r.driver,
-		Stage:        r.stage,
-		StageName:    r.stageName,
-		Mode:         r.mode,
-		Model:        r.model,
-		Effort:       r.effort,
-		Pending:      len(r.permissions) + len(r.uiRequests),
-		ToolCalls:    r.toolCalls,
-		Errors:       r.errors,
-		Usage:        r.usage,
-		ChecksPassed: r.checksPassed,
-		ChecksTotal:  r.checksTotal,
-		ChecksKnown:  r.checksKnown,
-		Started:      r.started,
-		Ended:        r.endedAt,
-		EndedOK:      r.ended,
+		RunID:           r.runID,
+		Driver:          r.driver,
+		Stage:           r.stage,
+		StageName:       r.stageName,
+		Mode:            r.mode,
+		Model:           r.model,
+		Effort:          r.effort,
+		Pending:         len(r.permissions) + len(r.uiRequests),
+		ToolCalls:       r.toolCalls,
+		FailedToolCalls: r.failedToolCalls,
+		Errors:          r.errors,
+		Usage:           r.usage,
+		ChecksPassed:    r.checksPassed,
+		ChecksTotal:     r.checksTotal,
+		ChecksKnown:     r.checksKnown,
+		Started:         r.started,
+		Ended:           r.endedAt,
+		EndedOK:         r.ended,
 	}
 	if r.ended {
 		status.Status = core.StatusClosed
@@ -676,6 +679,17 @@ func (r *record) buildPanesLocked() views.Panes {
 		ws.Items = append(ws.Items, it.view())
 	}
 	return ws.Panes()
+}
+
+func stageNoticeTitle(stage int, name string) string {
+	name = strings.TrimSpace(name)
+	if name != "" {
+		return "Stage: " + name
+	}
+	if stage > 0 {
+		return "Stage " + strconv.Itoa(stage)
+	}
+	return "Stage update"
 }
 
 func (r *record) policyViolations() int {

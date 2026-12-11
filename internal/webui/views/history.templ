@@ -35,7 +35,7 @@ templ HistoryPageView(h HistoryPage) {
 				</form>
 			</div>
 			@primitives.Alert(primitives.AlertInfo, h.Banner)
-			<div class="grid min-w-0 grid-cols-1 gap-gutter-md sm:grid-cols-2 xl:grid-cols-4">
+			<div class="grid min-w-0 grid-cols-2 gap-gutter-md xl:grid-cols-4">
 				for _, metric := range h.Metrics {
 					<div class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-lg">
 						<div class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ metric.Label }</div>

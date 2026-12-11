@@ -182,13 +182,13 @@ templ ComposerBox(c Composer) {
 							Attributes:  templ.Attributes{"aria-label": "Working directory"},
 						})
 					</div>
-					<div class="min-w-0">
+					<div class="col-span-2 min-w-0">
 						@ComposerModelField(c)
 					</div>
 					<div class="min-w-0">
 						@ComposerEffortField(c)
 					</div>
-					<div class="col-span-2">
+					<div class="min-w-0">
 						@primitives.Button(primitives.ButtonProps{Label: "Execute", Type: "submit", Variant: primitives.ButtonPrimary, Icon: "play_arrow", Class: "w-full"})
 					</div>
 				</div>
@@ -226,14 +226,17 @@ templ ComposerBox(c Composer) {
 							Attributes: templ.Attributes{"aria-label": "Delivery mode", "disabled": !c.Live},
 						})
 					</div>
-					<div class="min-w-0">
+					<div class="col-span-2 min-w-0">
 						@ComposerModelField(c)
 					</div>
 					<div class="min-w-0">
 						@ComposerEffortField(c)
 					</div>
+					<div class="min-w-0">
+						@primitives.Button(primitives.ButtonProps{Label: "Send", Type: "submit", Variant: primitives.ButtonPrimary, Disabled: !c.Live, Class: "w-full"})
+					</div>
 					if c.Closable {
-						<div class="min-w-0">
+						<div class="col-span-2 min-w-0">
 							@primitives.Button(primitives.ButtonProps{
 								Label:      "Close",
 								Type:       "button",
@@ -243,9 +246,6 @@ templ ComposerBox(c Composer) {
 							})
 						</div>
 					}
-					<div class={ templ.KV("col-span-2", !c.Closable), templ.KV("min-w-0", c.Closable) }>
-						@primitives.Button(primitives.ButtonProps{Label: "Send", Type: "submit", Variant: primitives.ButtonPrimary, Disabled: !c.Live, Class: "w-full"})
-					</div>
 				</div>
 			</form>
 		}

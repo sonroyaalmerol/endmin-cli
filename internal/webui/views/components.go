@@ -20,6 +20,81 @@ func StatusDotClass(status string) string {
 	}
 }
 
+func PermissionMeta(p PermissionCard) string {
+	if !p.Resolved {
+		return "APPROVAL REQ"
+	}
+	if p.Cancelled || p.Expired {
+		return "EXPIRED"
+	}
+	return "RESOLVED"
+}
+
+func UIRequestMeta(p UIRequestCard) string {
+	if p.Resolved {
+		return "RESOLVED"
+	}
+	return "OPERATOR INPUT"
+}
+
+func permissionOptionKind(p PermissionCard) string {
+	if p.OptionKind != "" {
+		return p.OptionKind
+	}
+	id := strings.ToLower(p.OptionID)
+	switch {
+	case strings.Contains(id, "allow"):
+		return "allow"
+	case strings.Contains(id, "reject"):
+		return "reject"
+	default:
+		return ""
+	}
+}
+
+func PermissionOutcomeLabel(p PermissionCard) string {
+	if p.Cancelled || p.Expired {
+		return "EXPIRED"
+	}
+	kind := permissionOptionKind(p)
+	switch {
+	case strings.HasPrefix(kind, "allow"):
+		return "APPROVED"
+	case strings.HasPrefix(kind, "reject"):
+		return "REJECTED"
+	default:
+		return "RESOLVED"
+	}
+}
+
+func PermissionOutcomeVariant(p PermissionCard) primitives.BadgeVariant {
+	if p.Cancelled || p.Expired {
+		return primitives.BadgeStatus
+	}
+	kind := permissionOptionKind(p)
+	switch {
+	case strings.HasPrefix(kind, "allow"):
+		return primitives.BadgeSuccess
+	case strings.HasPrefix(kind, "reject"):
+		return primitives.BadgeError
+	default:
+		return primitives.BadgeStatus
+	}
+}
+
+func NoticeTone(level string) string {
+	switch level {
+	case "warning":
+		return "warning"
+	case "error":
+		return "error"
+	case "success":
+		return "success"
+	default:
+		return ""
+	}
+}
+
 func BadgeVariantForStatus(status string) primitives.BadgeVariant {
 	switch status {
 	case "failed":

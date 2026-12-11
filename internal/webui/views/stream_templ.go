@@ -552,7 +552,7 @@ func NoticeCard(it StreamItem) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = patterns.Card(patterns.CardProps{Title: it.Text, Meta: fallback(it.Level, "info"), Variant: patterns.CardElevated}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var22), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = patterns.Card(patterns.CardProps{Title: it.Text, Meta: fallback(it.Level, "info"), MetaTone: NoticeTone(it.Level), Variant: patterns.CardElevated}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var22), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -607,7 +607,7 @@ func CheckCard(it StreamItem) templ.Component {
 						}
 					}
 				} else {
-					templ_7745c5c3_Err = primitives.Badge(primitives.BadgeProps{Label: "running", Variant: primitives.BadgeStatus}).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = primitives.Badge(primitives.BadgeProps{Label: "RUNNING", Variant: primitives.BadgeStatus}).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

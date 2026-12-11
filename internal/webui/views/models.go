@@ -54,26 +54,27 @@ type UsageTotals struct {
 }
 
 type StatusView struct {
-	RunID        string
-	Status       string
-	Driver       string
-	Stage        int
-	StageName    string
-	Mode         string
-	Model        string
-	Effort       string
-	Queue        int
-	Pending      int
-	Closable     bool
-	ToolCalls    int
-	Errors       int
-	ChecksPassed int
-	ChecksTotal  int
-	ChecksKnown  bool
-	Usage        UsageTotals
-	Started      time.Time
-	Ended        time.Time
-	EndedOK      bool
+	RunID           string
+	Status          string
+	Driver          string
+	Stage           int
+	StageName       string
+	Mode            string
+	Model           string
+	Effort          string
+	Queue           int
+	Pending         int
+	Closable        bool
+	ToolCalls       int
+	FailedToolCalls int
+	Errors          int
+	ChecksPassed    int
+	ChecksTotal     int
+	ChecksKnown     bool
+	Usage           UsageTotals
+	Started         time.Time
+	Ended           time.Time
+	EndedOK         bool
 }
 
 func (s StatusView) StatusLabel() string {
@@ -193,15 +194,30 @@ type PermissionOption struct {
 }
 
 type PermissionCard struct {
-	ItemID    string
-	RequestID string
-	Title     string
-	Tool      string
-	Options   []PermissionOption
-	Resolved  bool
-	Cancelled bool
-	Expired   bool
-	OptionID  string
+	ItemID     string
+	RequestID  string
+	Title      string
+	Tool       string
+	Options    []PermissionOption
+	Resolved   bool
+	Cancelled  bool
+	Expired    bool
+	OptionID   string
+	OptionKind string
+}
+
+func (p *PermissionCard) Resolve(optionID string, cancelled bool) {
+	p.Resolved = true
+	p.Cancelled = cancelled
+	p.Expired = false
+	p.OptionID = optionID
+	p.OptionKind = ""
+	for _, option := range p.Options {
+		if option.ID == optionID {
+			p.OptionKind = option.Kind
+			break
+		}
+	}
 }
 
 type UIRequestCard struct {

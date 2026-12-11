@@ -90,7 +90,7 @@ func historyMetrics(records []*record) []views.Metric {
 	var total, running, idle, failed int
 	var ended int
 	var duration time.Duration
-	var tools, errors int
+	var tools, failedTools int
 	var prompt, completion, used, size int64
 	for _, rec := range records {
 		st := rec.status()
@@ -108,7 +108,7 @@ func historyMetrics(records []*record) []views.Metric {
 			duration += st.Ended.Sub(st.Started)
 		}
 		tools += st.ToolCalls
-		errors += st.Errors
+		failedTools += st.FailedToolCalls
 		prompt += st.Usage.Prompt
 		completion += st.Usage.Completion
 		if st.Usage.Size > 0 {
@@ -130,7 +130,7 @@ func historyMetrics(records []*record) []views.Metric {
 	return []views.Metric{
 		{Label: "Runs", Value: strconv.Itoa(total), Side: fmt.Sprintf("%d running · %d idle · %d failed", running, idle, failed)},
 		{Label: "Avg Duration", Value: avg, Side: fmt.Sprintf("%d ended", ended)},
-		{Label: "Tool Calls", Value: strconv.Itoa(tools), Side: fmt.Sprintf("%d errors", errors)},
+		{Label: "Tool Calls", Value: strconv.Itoa(tools), Side: fmt.Sprintf("%d failed", failedTools)},
 		{Label: "Tokens", Value: tokens, Side: contextSide},
 	}
 }

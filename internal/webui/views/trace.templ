@@ -32,9 +32,9 @@ templ TracePane(t TracePage) {
 				<div class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ ShortTask(t.Task) }</div>
 			}
 		</div>
-		<div class="flex items-center gap-gutter-xs overflow-x-auto border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-md scroll-thin" role="tablist">
+		<div class="flex flex-wrap items-center gap-gutter-xs border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-md" role="tablist">
 			<a
-				class="border-b-2 border-transparent px-gutter-md py-gutter-xs font-label text-label-lg uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant aria-selected:border-endfield-volt aria-selected:text-light-on-surface aria-selected:dark:text-dark-on-surface"
+				class="shrink-0 whitespace-nowrap border-b-2 border-transparent px-gutter-md py-gutter-xs font-label text-label-lg uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant aria-selected:border-endfield-volt aria-selected:text-light-on-surface aria-selected:dark:text-dark-on-surface"
 				role="tab"
 				aria-selected={ strconv.FormatBool(t.Filter == "") }
 				href={ templ.URL("/history/" + url.PathEscape(t.RunID)) }
@@ -45,7 +45,7 @@ templ TracePane(t TracePage) {
 			>ALL</a>
 			for _, typ := range t.Types {
 				<a
-					class="border-b-2 border-transparent px-gutter-md py-gutter-xs font-label text-label-lg uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant aria-selected:border-endfield-volt aria-selected:text-light-on-surface aria-selected:dark:text-dark-on-surface"
+					class="shrink-0 whitespace-nowrap border-b-2 border-transparent px-gutter-md py-gutter-xs font-label text-label-lg uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant aria-selected:border-endfield-volt aria-selected:text-light-on-surface aria-selected:dark:text-dark-on-surface"
 					role="tab"
 					aria-selected={ strconv.FormatBool(t.Filter == typ) }
 					href={ templ.URL("/history/" + url.PathEscape(t.RunID) + "?type=" + url.QueryEscape(typ)) }

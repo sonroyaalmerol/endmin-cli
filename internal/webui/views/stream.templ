@@ -98,7 +98,7 @@ templ ToolCard(it StreamItem, runID string) {
 }
 
 templ NoticeCard(it StreamItem) {
-	@patterns.Card(patterns.CardProps{Title: it.Text, Meta: fallback(it.Level, "info"), Variant: patterns.CardElevated}) {
+	@patterns.Card(patterns.CardProps{Title: it.Text, Meta: fallback(it.Level, "info"), MetaTone: NoticeTone(it.Level), Variant: patterns.CardElevated}) {
 		<span class="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Time.Format("15:04:05") }</span>
 		if len(it.Lines) > 0 {
 			<div class="flex flex-col gap-gutter-xs font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
@@ -121,7 +121,7 @@ templ CheckCard(it StreamItem) {
 						@primitives.Badge(primitives.BadgeProps{Label: strconv.Itoa(it.Check.Passed) + " passed", Variant: primitives.BadgeSuccess})
 					}
 				} else {
-					@primitives.Badge(primitives.BadgeProps{Label: "running", Variant: primitives.BadgeStatus})
+					@primitives.Badge(primitives.BadgeProps{Label: "RUNNING", Variant: primitives.BadgeStatus})
 				}
 			</div>
 			if len(it.Check.Checks) > 0 {

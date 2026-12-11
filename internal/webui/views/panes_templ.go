@@ -392,7 +392,7 @@ func ChecksPanel(p Panes) templ.Component {
 						}
 					}
 				} else {
-					templ_7745c5c3_Err = primitives.Badge(primitives.BadgeProps{Label: "running", Variant: primitives.BadgeStatus}).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = primitives.Badge(primitives.BadgeProps{Label: "RUNNING", Variant: primitives.BadgeStatus}).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
