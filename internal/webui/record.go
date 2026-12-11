@@ -1,0 +1,554 @@
+package webui
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
+)
+
+const maxRecordEvents = 10000
+
+type record struct {
+	run   *core.Run
+	runID string
+	task  core.Task
+	src   <-chan core.Event
+
+	mu            sync.Mutex
+	driver        string
+	started       time.Time
+	ended         bool
+	endedAt       time.Time
+	failed        bool
+	seq           uint64
+	items         []*item
+	events        []core.Event
+	truncated     int
+	assistantItem *item
+	thoughtItem   *item
+	tools         map[string]*item
+	toolNames     []string
+	permissions   map[string]*item
+	uiRequests    map[string]*item
+	stage         int
+	stageName     string
+	mode          string
+	model         string
+	effort        string
+	usage         usageTotals
+	statuses      map[string]string
+	toolCalls     int
+	errors        int
+	ids           map[itemKind]int
+	waiters       map[chan struct{}]struct{}
+}
+
+func newRecord(events <-chan core.Event, run *core.Run, runID string, task core.Task, started time.Time) *record {
+	driver := ""
+	if run != nil {
+		driver = run.State().Driver
+	}
+	return &record{
+		run:         run,
+		runID:       runID,
+		task:        task,
+		src:         events,
+		driver:      driver,
+		started:     started,
+		tools:       map[string]*item{},
+		permissions: map[string]*item{},
+		uiRequests:  map[string]*item{},
+		statuses:    map[string]string{},
+		ids:         map[itemKind]int{},
+		waiters:     map[chan struct{}]struct{}{},
+	}
+}
+
+func (r *record) consume() {
+	if r.src == nil {
+		r.finish()
+		return
+	}
+	for ev := range r.src {
+		r.apply(ev)
+	}
+	r.finish()
+}
+
+func (r *record) finish() {
+	r.mu.Lock()
+	r.ended = true
+	r.endedAt = time.Now()
+	r.failed = r.run != nil && r.run.State().Status == core.StatusFailed
+	r.notifyLocked()
+	r.mu.Unlock()
+}
+
+func (r *record) apply(ev core.Event) {
+	data := decodeEvent(ev)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seq++
+	if len(r.events) < maxRecordEvents {
+		r.events = append(r.events, ev)
+	} else {
+		r.truncated++
+	}
+	if ev.Type != eventMessageChunk && ev.Type != eventThoughtChunk {
+		r.resetChunks()
+	}
+	at := ev.Time
+	if at.IsZero() {
+		at = time.Now()
+	}
+	switch value := data.(type) {
+	case turnStartData:
+		r.mode = value.Mode
+		if value.Model != "" {
+			r.model = value.Model
+		}
+	case turnEndData:
+		if value.ErrorMessage != "" {
+			r.addNoticeLocked(at, "error", "Turn ended with an error", value.ErrorMessage)
+		}
+	case textChunkData:
+		if ev.Type == eventThoughtChunk {
+			r.appendChunk(kindThought, at, value.Content.Text)
+		} else {
+			r.appendChunk(kindAssistant, at, value.Content.Text)
+		}
+	case toolCallData:
+		r.applyToolLocked(at, value)
+	case permissionPromptData:
+		r.applyPermissionLocked(at, value)
+	case permissionResolvedData:
+		r.applyPermissionResolvedLocked(at, value)
+	case uiRequestData:
+		r.applyUIRequestLocked(at, value)
+	case errorData:
+		r.errors++
+		r.addNoticeLocked(at, "error", "Agent error", value.Message)
+	case usageData:
+		r.applyUsageLocked(value)
+	case planData:
+		r.applyPlanLocked(at, value)
+	case modeUpdateData:
+		r.mode = value.ModeID
+	case stageUpdateData:
+		r.stage = value.Stage
+		r.stageName = value.Name
+		r.addNoticeLocked(at, "stage", "Stage: "+value.Name, "")
+	case modelUpdateData:
+		r.model = value.Model
+	case effortUpdateData:
+		r.effort = value.Effort
+	case toolsUpdateData:
+		r.toolNames = append([]string(nil), value.Tools...)
+	case policyViolationData:
+		r.addNoticeLocked(at, "warning", "Policy violation", value.Reason)
+	case agentFallbackData:
+		r.addNoticeLocked(at, "warning", "Agent fallback: "+value.Agent, value.Reason)
+	case bridgeRejectData:
+		r.addNoticeLocked(at, "warning", "Bridge rejected", value.Reason)
+	case notifyData:
+		r.addNoticeLocked(at, value.Level, "Notice", value.Message)
+	case statusData:
+		r.statuses[value.Key] = value.Text
+	case widgetData:
+		r.addNoticeLocked(at, "notice", "Widget: "+value.Key, strings.Join(value.Lines, "\n"))
+	case checkStartedData:
+		r.applyCheckStartedLocked(at, value)
+	case checkFinishedData:
+		r.applyCheckFinishedLocked(at, value)
+	case verdictData:
+		r.addNoticeLocked(at, "verdict", "Verdict: "+value.Verdict, verdictText(value))
+	case outputRejectedData:
+		r.addNoticeLocked(at, "warning", "Output rejected", strings.Join(value.Violations, "\n"))
+	case outputAcceptedData:
+		r.addNoticeLocked(at, "notice", "Output accepted", value.Path)
+	case evidenceReportData:
+		r.addNoticeLocked(at, "notice", "Evidence report", strings.Join(value.Reasons, "\n"))
+	case knowledgeIndexedData:
+		r.addNoticeLocked(at, "notice", "Knowledge indexed", strconv.Itoa(value.Chunks)+" chunks, "+strconv.Itoa(value.Entities)+" entities")
+	case knowledgeFailedData:
+		r.addNoticeLocked(at, "warning", "Knowledge indexing failed", value.Error)
+	case rawEventData:
+		if ev.Type == "session_update" {
+			break
+		}
+		r.addNoticeLocked(at, "notice", "Event: "+ev.Type, value.Raw)
+	}
+	r.notifyLocked()
+}
+
+func verdictText(value verdictData) string {
+	parts := make([]string, 0, 2)
+	if value.Stage != "" {
+		parts = append(parts, "stage "+value.Stage)
+	}
+	if value.Reason != "" {
+		parts = append(parts, value.Reason)
+	}
+	return strings.Join(parts, ": ")
+}
+
+func (r *record) applyUsageLocked(value usageData) {
+	if value.Used > 0 {
+		r.usage.Used = value.Used
+	}
+	if value.Size > 0 {
+		r.usage.Size = value.Size
+	}
+	if value.Meta != nil {
+		r.usage.Prompt += value.Meta.PromptTokens
+		r.usage.Completion += value.Meta.CompletionTokens
+	}
+}
+
+func (r *record) applyPlanLocked(at time.Time, value planData) {
+	if len(value.Entries) == 0 {
+		return
+	}
+	lines := make([]string, 0, len(value.Entries))
+	for _, entry := range value.Entries {
+		line := "[" + entry.Status + "] " + entry.Content
+		if entry.Priority != "" {
+			line += " (" + entry.Priority + ")"
+		}
+		lines = append(lines, line)
+	}
+	it := r.newItem(kindNotice, "")
+	it.Time = at
+	it.Level = "plan"
+	it.Text = "Execution plan"
+	it.Lines = lines
+	it.Updated = r.seq
+}
+
+func (r *record) applyToolLocked(at time.Time, value toolCallData) {
+	id := "tool-" + value.ToolCallID
+	if value.ToolCallID == "" {
+		id = ""
+	}
+	it := r.tools[value.ToolCallID]
+	if it == nil {
+		it = r.newItem(kindTool, id)
+		it.Tool = &toolView{ID: value.ToolCallID}
+		r.toolCalls++
+		if value.ToolCallID != "" {
+			r.tools[value.ToolCallID] = it
+		}
+	}
+	tool := it.Tool
+	if value.Title != "" {
+		tool.Title = value.Title
+	}
+	if value.Name != "" {
+		tool.Name = value.Name
+	}
+	if value.Kind != "" {
+		tool.Kind = value.Kind
+	}
+	if value.Status != "" {
+		tool.Status = value.Status
+	}
+	if len(value.Locations) > 0 {
+		locations := make([]string, 0, len(value.Locations))
+		for _, location := range value.Locations {
+			if location.Path == "" {
+				continue
+			}
+			if location.Line != nil {
+				locations = append(locations, location.Path+":"+strconv.Itoa(*location.Line))
+				continue
+			}
+			locations = append(locations, location.Path)
+		}
+		tool.Locations = locations
+	}
+	if value.RawInput != nil {
+		if command := toolCommand(value.RawInput); command != "" {
+			tool.Command = command
+		}
+	}
+	if value.RawOutput != nil {
+		if output := toolOutput(value.RawOutput); output != "" {
+			tool.Output = output
+		}
+	}
+	var diffs []fileDiff
+	var chunks []string
+	for _, content := range value.Content {
+		switch content.Type {
+		case "diff":
+			path := content.Path
+			if path == "" {
+				path = tool.Title
+			}
+			diffs = append(diffs, fileDiff{Path: path, Lines: diffLines(content.OldText, content.NewText)})
+		case "content":
+			if content.Content != nil && content.Content.Text != "" {
+				chunks = append(chunks, content.Content.Text)
+			}
+		}
+	}
+	if len(diffs) > 0 {
+		tool.Diffs = diffs
+	}
+	if len(chunks) > 0 {
+		tool.Output = strings.Join(chunks, "\n")
+	}
+	if value.Status == "failed" && tool.Output != "" {
+		tool.Summary = tool.Output
+	}
+	it.Time = at
+	it.Updated = r.seq
+}
+
+func toolCommand(raw json.RawMessage) string {
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return ""
+	}
+	for _, key := range []string{"command", "cmd", "script"} {
+		if text, ok := payload[key].(string); ok && strings.TrimSpace(text) != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+func toolOutput(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return string(raw)
+	}
+	parts := make([]string, 0, 3)
+	for _, key := range []string{"output", "stdout", "stderr", "text", "content"} {
+		if text, ok := payload[key].(string); ok && text != "" {
+			parts = append(parts, text)
+		}
+	}
+	if len(parts) > 0 {
+		return strings.Join(parts, "\n")
+	}
+	pretty, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return string(raw)
+	}
+	return string(pretty)
+}
+
+func (r *record) applyPermissionLocked(at time.Time, value permissionPromptData) {
+	it := r.permissions[value.RequestID]
+	if it == nil {
+		it = r.newItem(kindPermission, "permission-"+value.RequestID)
+		perm := &permissionView{RequestID: value.RequestID}
+		for _, option := range value.Options {
+			perm.Options = append(perm.Options, permissionOptionView{ID: option.OptionID, Name: option.Name, Kind: option.Kind})
+		}
+		it.Permission = perm
+		if value.RequestID != "" {
+			r.permissions[value.RequestID] = it
+		}
+	}
+	if value.ToolCall.Title != "" {
+		it.Permission.Title = value.ToolCall.Title
+	}
+	if value.ToolCall.Kind != "" {
+		it.Permission.Tool = value.ToolCall.Kind
+	}
+	it.Time = at
+	it.Updated = r.seq
+}
+
+func (r *record) applyPermissionResolvedLocked(at time.Time, value permissionResolvedData) {
+	it := r.permissions[value.RequestID]
+	if it == nil {
+		it = r.newItem(kindPermission, "permission-"+value.RequestID)
+		it.Permission = &permissionView{RequestID: value.RequestID}
+	} else {
+		delete(r.permissions, value.RequestID)
+	}
+	it.Permission.Resolved = true
+	it.Permission.Cancelled = value.Cancelled
+	it.Permission.OptionID = value.OptionID
+	it.Time = at
+	it.Updated = r.seq
+}
+
+func (r *record) applyUIRequestLocked(at time.Time, value uiRequestData) {
+	it := r.newItem(kindUIRequest, "ui-"+value.RequestID)
+	it.UI = &uiRequestView{
+		RequestID: value.RequestID,
+		Kind:      value.Kind,
+		Title:     value.Title,
+		Content:   value.Content,
+		Options:   append([]string(nil), value.Options...),
+	}
+	it.Time = at
+	it.Updated = r.seq
+	if value.RequestID != "" {
+		r.uiRequests[value.RequestID] = it
+	}
+}
+
+func (r *record) applyCheckStartedLocked(at time.Time, value checkStartedData) {
+	it := r.newItem(kindCheck, "")
+	it.Check = &checkView{
+		Stage:  value.Stage,
+		Scope:  value.Scope,
+		Checks: append([]string(nil), value.Checks...),
+	}
+	it.Time = at
+	it.Updated = r.seq
+}
+
+func (r *record) applyCheckFinishedLocked(at time.Time, value checkFinishedData) {
+	for i := len(r.items) - 1; i >= 0; i-- {
+		it := r.items[i]
+		if it.Kind != kindCheck || it.Check == nil || it.Check.Finished {
+			continue
+		}
+		it.Check.Finished = true
+		it.Check.Passed = value.Passed
+		it.Check.Failed = value.Failed
+		it.Check.New = value.New
+		it.Check.Unknown = value.Unknown
+		it.Check.Fixed = value.Fixed
+		it.Check.Flaky = value.Flaky
+		it.Meta = value.ID
+		it.Time = at
+		it.Updated = r.seq
+		return
+	}
+}
+
+func (r *record) addNoticeLocked(at time.Time, level, title, text string) {
+	it := r.newItem(kindNotice, "")
+	it.Time = at
+	it.Level = level
+	it.Text = title
+	if strings.TrimSpace(text) != "" {
+		it.Lines = []string{text}
+	}
+	it.Updated = r.seq
+}
+
+func (r *record) addUser(text, mode string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seq++
+	it := r.newItem(kindUser, "")
+	it.Mode = mode
+	it.Text = strings.TrimSpace(text)
+	it.Time = time.Now()
+	it.Updated = r.seq
+	r.resetChunks()
+	r.notifyLocked()
+}
+
+func (r *record) snapshot(since uint64) ([]itemView, statusView, bool, uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	views := make([]itemView, 0, len(r.items))
+	for _, it := range r.items {
+		if it.Updated > since {
+			views = append(views, it.view())
+		}
+	}
+	return views, r.statusLocked(), r.ended, r.seq
+}
+
+func (r *record) statusLocked() statusView {
+	status := statusView{
+		RunID:     r.runID,
+		Driver:    r.driver,
+		Stage:     r.stage,
+		StageName: r.stageName,
+		Mode:      r.mode,
+		Model:     r.model,
+		Effort:    r.effort,
+		Pending:   len(r.permissions) + len(r.uiRequests),
+		ToolCalls: r.toolCalls,
+		Errors:    r.errors,
+		Usage:     r.usage,
+		Started:   r.started,
+		Ended:     r.endedAt,
+		EndedOK:   r.ended,
+	}
+	if r.ended {
+		status.Status = core.StatusClosed
+		if r.failed {
+			status.Status = core.StatusFailed
+		}
+		return status
+	}
+	status.Status = core.StatusRunning
+	if r.run == nil {
+		return status
+	}
+	state := r.run.State()
+	status.Status = state.Status
+	if state.Driver != "" {
+		status.Driver = state.Driver
+	}
+	if state.Workflow.Stage != 0 {
+		status.Stage = state.Workflow.Stage
+	}
+	if state.Workflow.StageName != "" {
+		status.StageName = state.Workflow.StageName
+	}
+	if status.Mode == "" {
+		status.Mode = state.Workflow.Mode
+	}
+	if status.Model == "" {
+		status.Model = state.Workflow.Model
+	}
+	if status.Effort == "" {
+		status.Effort = state.Workflow.Effort
+	}
+	status.Queue = state.Workflow.Queue
+	return status
+}
+
+func (r *record) isEnded() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ended
+}
+
+func (r *record) wait() (chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	r.mu.Lock()
+	r.waiters[ch] = struct{}{}
+	ended := r.ended
+	r.mu.Unlock()
+	if ended {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	return ch, func() {
+		r.mu.Lock()
+		delete(r.waiters, ch)
+		r.mu.Unlock()
+	}
+}
+
+func (r *record) notifyLocked() {
+	for ch := range r.waiters {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
