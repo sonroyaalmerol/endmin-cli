@@ -1,0 +1,13 @@
+{
+  "name": "endmin-webui",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tailwind CSS build for the Endmin web UI.",
+  "scripts": {
+    "css": "npx @tailwindcss/cli -i ./styles/input.css -o ./static/app.css --minify"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}
