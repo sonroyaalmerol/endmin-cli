@@ -94,6 +94,9 @@ func (r *record) finish() {
 	r.endedAt = time.Now()
 	r.failed = r.run != nil && r.run.State().Status == core.StatusFailed
 	for _, it := range r.permissions {
+		if it.Permission == nil {
+			continue
+		}
 		r.seq++
 		it.Permission.Resolved = true
 		it.Permission.Cancelled = true
@@ -101,6 +104,9 @@ func (r *record) finish() {
 		it.Updated = r.seq
 	}
 	for _, it := range r.uiRequests {
+		if it.UI == nil {
+			continue
+		}
 		r.seq++
 		it.UI.Resolved = true
 		it.UI.Cancelled = true
@@ -557,6 +563,14 @@ func (r *record) addNoticeLocked(at time.Time, level, title, text string) {
 		it.Lines = []string{text}
 	}
 	it.Updated = r.seq
+}
+
+func (r *record) addRunNotice(level, title, text string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seq++
+	r.addNoticeLocked(time.Now(), level, title, text)
+	r.notifyLocked()
 }
 
 func (r *record) addUser(text, mode string) {

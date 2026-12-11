@@ -64,24 +64,14 @@ func durationSetting(value time.Duration) string {
 }
 
 func (s *Server) handleAbortAll(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
-	defer cancel()
 	aborted := 0
-	failed := 0
 	for _, run := range s.core.Runs() {
-		if err := run.Abort(ctx); err != nil {
-			failed++
-			continue
-		}
+		rec, _ := s.store.get(run.ID())
+		s.abortRun(r.Context(), rec, run)
 		aborted++
 	}
 	message := fmt.Sprintf("Aborted %d run(s)", aborted)
-	level := "ok"
-	if failed > 0 {
-		message += fmt.Sprintf(" · %d failed", failed)
-		level = "error"
-	}
-	s.renderToast(w, r, message, level)
+	s.renderToast(w, r, message, "ok")
 }
 
 func (s *Server) handleCloseFinished(w http.ResponseWriter, r *http.Request) {

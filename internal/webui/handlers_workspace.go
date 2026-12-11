@@ -12,6 +12,7 @@ import (
 	"github.com/a-h/templ"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
@@ -141,15 +142,28 @@ func (s *Server) handleAbort(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
-	defer cancel()
-	if err := run.Abort(ctx); err != nil {
-		s.fail(w, r, statusFor(err), err.Error())
-		return
-	}
+	s.abortRun(r.Context(), rec, run)
 	s.render(w, r, http.StatusOK, views.RunStatus(rec.status(), rec.runID))
 }
 
+func (s *Server) abortRun(parent context.Context, rec *record, run aborter) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), agent.DefaultCancelGrace+5*time.Second)
+	report := func(err error) {
+		runID := ""
+		if rec != nil {
+			runID = rec.runID
+			rec.addRunNotice("error", "Abort failed", err.Error())
+		}
+		s.log.Error("abort run", "run", runID, "error", err)
+	}
+	s.wg.Go(func() {
+		defer cancel()
+		defer errs.Recover(report)
+		if err := run.Abort(ctx); err != nil {
+			report(err)
+		}
+	})
+}
 func (s *Server) handleClose(w http.ResponseWriter, r *http.Request) {
 	rec, run, ok := s.recordFor(w, r)
 	if !ok {
@@ -378,4 +392,8 @@ func statusFor(err error) int {
 	default:
 		return http.StatusInternalServerError
 	}
+}
+
+type aborter interface {
+	Abort(context.Context) error
 }

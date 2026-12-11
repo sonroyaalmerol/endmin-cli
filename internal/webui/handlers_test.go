@@ -1,7 +1,9 @@
 package webui
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -272,4 +274,78 @@ func TestStartRunParsesAddDirs(t *testing.T) {
 			t.Fatalf("add dirs = %v, want %v", rec.task.AddDirs, want)
 		}
 	}
+}
+
+type blockingAborter struct {
+	started chan struct{}
+	release chan struct{}
+	err     error
+}
+
+func newBlockingAborter(err error) *blockingAborter {
+	return &blockingAborter{started: make(chan struct{}), release: make(chan struct{}), err: err}
+}
+
+func (b *blockingAborter) Abort(context.Context) error {
+	close(b.started)
+	<-b.release
+	return b.err
+}
+
+func TestAbortReturnsBeforeTheCoreAbortCompletes(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	rec := newRecord(make(chan core.Event), nil, "run-abort", core.Task{Text: "abort"}, s.now())
+	blocker := newBlockingAborter(errors.New("cancel timed out"))
+	start := time.Now()
+	s.abortRun(t.Context(), rec, blocker)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("abort handler blocked for %s", elapsed)
+	}
+	select {
+	case <-blocker.started:
+	case <-time.After(time.Second):
+		t.Fatal("core abort was not started")
+	}
+	if rec.isEnded() {
+		t.Fatal("abort ended the record")
+	}
+	close(blocker.release)
+	eventually(t, func() bool {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		for _, it := range rec.items {
+			if it.Text == "Abort failed" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestAbortAllRespondsWithoutWaiting(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	blocker := newBlockingAborter(nil)
+	rec := newRecord(make(chan core.Event), nil, "run-abort-all", core.Task{Text: "abort"}, s.now())
+	start := time.Now()
+	s.abortRun(t.Context(), rec, blocker)
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("abort-all helper blocked for %s", elapsed)
+	}
+	select {
+	case <-blocker.started:
+	case <-time.After(time.Second):
+		t.Fatal("core abort was not started")
+	}
+	close(blocker.release)
+}
+
+func TestStoreContainsRecordPanic(t *testing.T) {
+	logger := slog.Default()
+	slog.SetDefault(slog.New(slog.DiscardHandler))
+	t.Cleanup(func() { slog.SetDefault(logger) })
+	s := newStore(1)
+	rec := newRecord(nil, nil, "run-panic", core.Task{}, time.Now())
+	rec.run = &core.Run{}
+	s.add(rec)
+	s.close()
 }

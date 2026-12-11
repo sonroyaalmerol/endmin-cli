@@ -409,3 +409,28 @@ func TestRecordSessionUpdateUnknownKindSkipped(t *testing.T) {
 		t.Fatalf("unknown session update rendered %d items", len(items))
 	}
 }
+
+func TestFinishIgnoresEntriesWithoutDetail(t *testing.T) {
+	rec := newRecord(nil, nil, "run-finish", core.Task{Text: "task"}, time.Now())
+	rec.permissions["perm"] = &item{ID: "perm"}
+	rec.uiRequests["ui"] = &item{ID: "ui"}
+	rec.finish()
+	if !rec.isEnded() {
+		t.Fatal("record did not end")
+	}
+	if len(rec.permissions) != 0 || len(rec.uiRequests) != 0 {
+		t.Fatal("finish kept the resolved entry maps")
+	}
+}
+
+func TestAddRunNotice(t *testing.T) {
+	rec := newRecord(nil, nil, "run-notice", core.Task{Text: "task"}, time.Now())
+	rec.addRunNotice("error", "Abort failed", "cancel timed out")
+	items, _, _, _ := rec.snapshot(0)
+	if len(items) != 1 {
+		t.Fatalf("items = %d, want 1", len(items))
+	}
+	if items[0].Text != "Abort failed" || len(items[0].Lines) != 1 || items[0].Lines[0] != "cancel timed out" {
+		t.Fatalf("notice = %+v", items[0])
+	}
+}

@@ -40,7 +40,6 @@ templ Base(p Props) {
 				hx-ext="sse"
 				if p.StreamURL != "" {
 					sse-connect={ templ.URL(p.StreamURL) }
-					sse-close="end"
 				}
 			>
 				<div class="pointer-events-none fixed inset-0 flex items-center justify-center opacity-10" aria-hidden="true">

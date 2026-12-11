@@ -40,6 +40,7 @@ type Server struct {
 	modelsLoaded bool
 	modelsAt     time.Time
 	now          func() time.Time
+	wg           sync.WaitGroup
 	doneOnce     sync.Once
 	done         chan struct{}
 }
@@ -90,6 +91,7 @@ func (s *Server) Shutdown() {
 
 func (s *Server) Close() {
 	s.Shutdown()
+	s.wg.Wait()
 	s.store.close()
 }
 

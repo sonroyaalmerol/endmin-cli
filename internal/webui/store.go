@@ -1,6 +1,11 @@
 package webui
 
-import "sync"
+import (
+	"log/slog"
+	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
+)
 
 const defaultMaxRuns = 200
 
@@ -27,7 +32,12 @@ func (s *store) add(rec *record) {
 	}
 	s.runs[rec.runID] = rec
 	s.evictLocked()
-	s.wg.Go(rec.consume)
+	s.wg.Go(func() {
+		defer errs.Recover(func(err error) {
+			slog.Default().Error("record consumer panic", "run", rec.runID, "error", err)
+		})
+		rec.consume()
+	})
 }
 
 func (s *store) get(id string) (*record, bool) {
