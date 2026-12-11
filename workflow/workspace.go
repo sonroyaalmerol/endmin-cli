@@ -98,7 +98,7 @@ func (h *Host) cwdWorkspace() (workspaceSet, bool) {
 	return workspaceSet{}, false
 }
 
-func (h *Host) workspaceFor(input map[string]any) (workspaceSet, error) {
+func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, error) {
 	set, ok := h.cwdWorkspace()
 	if !ok {
 		return workspaceSet{}, llm.ErrNoWorkspace
@@ -124,13 +124,26 @@ func (h *Host) workspaceFor(input map[string]any) (workspaceSet, error) {
 			return candidate, nil
 		}
 	}
-	if h.outsideAllowed(resolved) {
+	if h.outsideAllowed(name, resolved) {
 		return set, nil
 	}
-	return workspaceSet{}, fmt.Errorf("%w: %s", llm.ErrPathEscape, path)
+	stage, label := h.stageInfo()
+	allowed := h.ActiveTools()
+	reason := fmt.Sprintf("%s: %s", llm.ErrPathEscape.Error(), path)
+	next := endminworkflow.NextStep(name, stage, allowed)
+	return workspaceSet{}, endminworkflow.Guidance(llm.ErrPathEscape, label, reason, allowed, next)
 }
 
-func (h *Host) outsideAllowed(resolved string) bool {
+var outsideReadTools = []string{llm.ReadToolName, llm.ReadFileToolName, llm.ListToolName}
+
+func (h *Host) outsideAllowed(name, resolved string) bool {
+	if !slices.Contains(outsideReadTools, name) {
+		return false
+	}
+	return h.outsideReadable(resolved)
+}
+
+func (h *Host) outsideReadable(resolved string) bool {
 	stage, _ := h.stageInfo()
 	if stage != endminworkflow.StageResearch {
 		return false
@@ -143,7 +156,7 @@ func (h *Host) outsideAllowed(resolved string) bool {
 			return false
 		}
 	}
-	return !pathfilter.Skip(resolved)
+	return pathfilter.OutsideReadable(resolved)
 }
 
 func workspaceParams(input map[string]any, root string) map[string]any {
@@ -207,7 +220,7 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 	if !ok {
 		return endmin.MCPResult{IsError: true, Text: llm.ErrNoWorkspace.Error()}, nil
 	}
-	set, err := host.workspaceFor(input)
+	set, err := host.workspaceFor(name, input)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return endmin.MCPResult{}, ctxErr

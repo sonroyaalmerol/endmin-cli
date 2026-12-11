@@ -70,7 +70,7 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 		return rejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), denied[0]))
 	}
 	for _, path := range requestPaths(call, resolved) {
-		if !p.host.pathAllowed(path) {
+		if !p.host.pathAllowed(name, path) {
 			return rejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), path))
 		}
 	}
@@ -100,7 +100,7 @@ func (p *StagePolicy) bareBridgeCheck(ctx context.Context, tool string, input ma
 		return rejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), denied[0])), false
 	}
 	for _, path := range requestPaths(call, resolved) {
-		if !host.pathAllowed(path) {
+		if !host.pathAllowed(tool, path) {
 			return rejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), path)), false
 		}
 	}
@@ -403,7 +403,7 @@ func (h *Host) stageForbids(kind string) bool {
 	return h.sess.forbids(kind)
 }
 
-func (h *Host) pathAllowed(path string) bool {
+func (h *Host) pathAllowed(tool, path string) bool {
 	if path == "" {
 		return true
 	}
@@ -427,5 +427,5 @@ func (h *Host) pathAllowed(path string) bool {
 			return true
 		}
 	}
-	return h.outsideAllowed(resolved)
+	return h.outsideAllowed(tool, resolved)
 }

@@ -161,3 +161,88 @@ func TestBridgeToolsDropKnowledgeSearchWithoutAMap(t *testing.T) {
 func quote(value string) string {
 	return `"` + strings.ReplaceAll(value, `\`, `\\`) + `"`
 }
+
+func TestInactiveToolGuidanceNamesDiscoverWorkerWhenActive(t *testing.T) {
+	f := newFixture(t, nil)
+	f.host.setEntries(stageEntries(endmin.StageResearch))
+	f.host.SetActive([]string{llm.ReadToolName, endminworkflow.ToolDiscoverWorker})
+	result, err := callBridgeTool(t, f.host, endmin.ToolWorkflowKnowledgeSearch, map[string]any{"query": "scheduler", "path": "knowledge/index.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Fatalf("inactive knowledge search = %+v, want an error", result)
+	}
+	if !strings.Contains(result.Text, ". In Research use: discover_worker, read. ") {
+		t.Fatalf("inactive text %q does not list discover_worker", result.Text)
+	}
+	if !strings.Contains(result.Text, "Next: "+endminworkflow.NextDiscover) {
+		t.Fatalf("inactive text %q lacks the discover next step", result.Text)
+	}
+}
+
+func TestResearchOutsideRecursiveToolsRefused(t *testing.T) {
+	outside := t.TempDir()
+	notes := filepath.Join(outside, "notes.txt")
+	if err := os.WriteFile(notes, []byte("needle\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, nil)
+	f.host.setEntries(stageEntries(endmin.StageResearch))
+	f.host.SetActive([]string{llm.ReadToolName, llm.ListToolName, llm.GlobFilesToolName, llm.GrepSearchToolName, endminworkflow.ToolDiscoverWorker})
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{llm.GrepSearchToolName, map[string]any{"pattern": "needle", "path": outside}},
+		{llm.GlobFilesToolName, map[string]any{"pattern": "*", "path": outside}},
+	} {
+		result, err := callBridgeTool(t, f.host, tc.tool, tc.args)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.tool, err)
+		}
+		if !result.IsError || !strings.Contains(result.Text, llm.ErrPathEscape.Error()) {
+			t.Fatalf("%s outside = %+v, want a path escape", tc.tool, result)
+		}
+		if !strings.Contains(result.Text, "Next: ") {
+			t.Fatalf("%s outside refusal %q lacks guidance", tc.tool, result.Text)
+		}
+	}
+	read, err := callBridgeTool(t, f.host, llm.ReadFileToolName, map[string]any{"path": notes, "offset": 1, "limit": 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.IsError || !strings.Contains(read.Text, "needle") {
+		t.Fatalf("read_file(outside) = %+v", read)
+	}
+	list, err := callBridgeTool(t, f.host, llm.ListToolName, map[string]any{"path": outside})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list.IsError || !strings.Contains(list.Text, "notes.txt") {
+		t.Fatalf("ls(outside) = %+v", list)
+	}
+}
+
+func TestResearchOutsidePseudoFilesRefused(t *testing.T) {
+	if _, err := os.Stat("/proc/self/environ"); err != nil {
+		t.Skip("the pseudo filesystem is unavailable")
+	}
+	f := newFixture(t, nil)
+	f.host.setEntries(stageEntries(endmin.StageResearch))
+	result, err := callBridgeTool(t, f.host, llm.ReadFileToolName, map[string]any{"path": "/proc/self/environ", "offset": 1, "limit": 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError || !strings.Contains(result.Text, llm.ErrPathEscape.Error()) {
+		t.Fatalf("read_file(/proc/self/environ) = %+v, want a path escape", result)
+	}
+	decision := decideBare(t, f.host, acp.ToolCallUpdate{
+		ToolCallID: "call-pseudo",
+		Name:       llm.ReadFileToolName,
+		RawInput:   []byte(`{"path":"/proc/self/environ"}`),
+	})
+	if decision.Verdict == agent.VerdictAllow {
+		t.Fatalf("policy allowed /proc/self/environ")
+	}
+}

@@ -142,6 +142,7 @@ const (
 	ErrNativeVirtual        = "This is a workflow virtual file. Use workflow_read / workflow_ls / workflow_grep with the same path."
 
 	NextDiscover        = `call discover_worker {"task":"<what you need>"}`
+	NextResearchOutside = "use read/ls on paths outside the workspace or the web tools; note in your handoff that source discovery was unavailable"
 	NextResearchHandoff = "read the research handoff with workflow_read 01_research/output/"
 	NextExecuteWrites   = "writes happen in Execute; record the intended change in your handoff"
 	NextRunFilesFmt     = "read this run's files with workflow_read runs/%s/01_research/output/"

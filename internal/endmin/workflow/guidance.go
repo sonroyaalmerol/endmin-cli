@@ -73,6 +73,7 @@ func NextStep(tool string, stage int, allowed []string) string {
 		if slices.Contains(allowed, ToolDiscoverWorker) {
 			return NextDiscover
 		}
+		return NextResearchOutside
 	case StageDesign, StagePlan:
 		return NextResearchHandoff
 	}

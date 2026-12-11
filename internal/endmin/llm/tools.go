@@ -163,13 +163,15 @@ func (w workspace) relative(path string) string {
 func builtinTools(w workspace) []Tool {
 	writeTools := w
 	writeTools.allow = nil
+	localTools := w
+	localTools.allow = nil
 	return []Tool{
 		listTool(w),
 		writeTool(writeTools),
 		bashTool(writeTools),
 		readFileTool(w),
-		globFilesTool(w),
-		grepSearchTool(w),
+		globFilesTool(localTools),
+		grepSearchTool(localTools),
 		editFileTool(writeTools),
 	}
 }
