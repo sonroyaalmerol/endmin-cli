@@ -99,10 +99,14 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			continue
 		case <-r.Context().Done():
 			return
+		case <-s.done:
+			return
 		}
 		select {
 		case <-time.After(sseCoalesce):
 		case <-r.Context().Done():
+			return
+		case <-s.done:
 			return
 		}
 	}

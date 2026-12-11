@@ -40,6 +40,8 @@ type Server struct {
 	modelsLoaded bool
 	modelsAt     time.Time
 	now          func() time.Time
+	doneOnce     sync.Once
+	done         chan struct{}
 }
 
 func New(c *core.Core, o Options) *Server {
@@ -66,6 +68,7 @@ func New(c *core.Core, o Options) *Server {
 		assets: a,
 		mux:    http.NewServeMux(),
 		now:    time.Now,
+		done:   make(chan struct{}),
 	}
 	s.routes()
 	var h http.Handler = s.mux
@@ -81,7 +84,12 @@ func (s *Server) Handler() http.Handler {
 	return s.handler
 }
 
+func (s *Server) Shutdown() {
+	s.doneOnce.Do(func() { close(s.done) })
+}
+
 func (s *Server) Close() {
+	s.Shutdown()
 	s.store.close()
 }
 

@@ -177,6 +177,7 @@ func run(args []string) error {
 	mux := http.NewServeMux()
 	mux.Handle("/", webServer.Handler())
 	httpServer := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	httpServer.RegisterOnShutdown(webServer.Shutdown)
 	warnAddress(logger, *addr)
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -200,9 +201,11 @@ func run(args []string) error {
 	case <-ctx.Done():
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	shutdownErr := httpServer.Shutdown(shutdownCtx)
-	coreErr := c.Close(shutdownCtx)
+	cancel()
+	coreCtx, coreCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	coreErr := c.Close(coreCtx)
+	coreCancel()
 	webServer.Close()
 	return errors.Join(runErr, shutdownErr, coreErr)
 }
