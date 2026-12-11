@@ -33,15 +33,16 @@ type ModelOption struct {
 }
 
 type Composer struct {
-	RunID   string
-	Live    bool
-	Text    string
-	Mode    string
-	Cwd     string
-	Model   string
-	Effort  string
-	Models  []ModelOption
-	Started bool
+	RunID    string
+	Live     bool
+	Closable bool
+	Text     string
+	Mode     string
+	Cwd      string
+	Model    string
+	Effort   string
+	Models   []ModelOption
+	Started  bool
 }
 
 type UsageTotals struct {
@@ -62,6 +63,7 @@ type StatusView struct {
 	Effort       string
 	Queue        int
 	Pending      int
+	Closable     bool
 	ToolCalls    int
 	Errors       int
 	ChecksPassed int
@@ -272,6 +274,22 @@ func (w Workspace) Terminals() []ToolView {
 		}
 	}
 	return out
+}
+
+type Panes struct {
+	Files     []FileLink
+	Terminals []ToolView
+	Checks    []CheckView
+	DiffCount int
+}
+
+func (w Workspace) Panes() Panes {
+	return Panes{
+		Files:     w.Files(),
+		Terminals: w.Terminals(),
+		Checks:    w.Checks(),
+		DiffCount: len(w.Diffs()),
+	}
 }
 
 func (w Workspace) Checks() []CheckView {

@@ -286,6 +286,7 @@ func (s *Server) composerFor(ctx context.Context, rec *record) views.Composer {
 	status := rec.status()
 	composer.RunID = rec.runID
 	composer.Live = status.Live()
+	composer.Closable = status.Closable
 	composer.Started = true
 	composer.Mode = core.DeliverAsSteer
 	if status.Model != "" {

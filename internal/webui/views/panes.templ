@@ -1,0 +1,82 @@
+package views
+
+import (
+	"net/url"
+	"strconv"
+)
+
+templ FilesList(p Panes, runID string) {
+	if len(p.Files) == 0 {
+		<div class="empty">No files touched.</div>
+	} else {
+		for _, file := range p.Files {
+			if runID != "" {
+				<button
+					class="tree-file"
+					title={ file.Path }
+					hx-get={ templ.URL("/runs/" + url.PathEscape(runID) + "/tools/" + url.PathEscape(file.ToolID)) }
+					hx-target="#inspector"
+					hx-swap="innerHTML"
+				>
+					<span class={ "tree-status-" + file.Class }>{ file.Status }</span>
+					<span>{ file.Name }</span>
+					<span class="mono-sm muted">{ file.Dir }</span>
+				</button>
+			} else {
+				<span class="tree-file">
+					<span class={ "tree-status-" + file.Class }>{ file.Status }</span>
+					<span>{ file.Name }</span>
+					<span class="mono-sm muted">{ file.Dir }</span>
+				</span>
+			}
+		}
+	}
+}
+
+templ TerminalPanel(p Panes) {
+	if len(p.Terminals) == 0 {
+		<span class="muted">No commands executed by this run.</span>
+	} else {
+		for _, tool := range p.Terminals {
+			<div class="term-pass">{ "$ " + fallback(tool.Command, tool.Title) }</div>
+			if tool.Output != "" {
+				<div>{ tool.Output }</div>
+			}
+		}
+	}
+}
+
+templ ChecksPanel(p Panes) {
+	if len(p.Checks) == 0 {
+		<span class="muted">No checks reported by this run.</span>
+	} else {
+		for _, check := range p.Checks {
+			<div>
+				<span class="label-sm">{ fallback(check.Stage, "CHECK") }</span>
+				if check.Finished {
+					<span class="tag tag-ok">{ strconv.Itoa(check.Passed) } pass</span>
+					if check.Failed > 0 {
+						<span class="tag tag-error">{ strconv.Itoa(check.Failed) } fail</span>
+					}
+				} else {
+					<span class="tag">running</span>
+				}
+			</div>
+		}
+	}
+}
+
+templ PanesOOB(p Panes, runID string) {
+	<div id="files" hx-swap-oob="innerHTML">
+		@FilesList(p, runID)
+	</div>
+	<div id="drawer-terminal" hx-swap-oob="innerHTML">
+		@TerminalPanel(p)
+	</div>
+	<div id="drawer-checks" hx-swap-oob="innerHTML">
+		@ChecksPanel(p)
+	</div>
+	if p.DiffCount > 0 {
+		<div id="inspector-empty" hx-swap-oob="innerHTML">Select a changed file to inspect.</div>
+	}
+}

@@ -11,9 +11,9 @@ templ Layout(p Page) {
 			<meta name="htmx-config" content={ `{"includeIndicatorStyles":false}` }/>
 			<title>{ p.Title }</title>
 			<link rel="stylesheet" href={ templ.URL("/static/app.css?v=" + p.AssetVersion) }/>
-			<script src={ templ.URL("/static/htmx.min.js") }></script>
-			<script src={ templ.URL("/static/sse.js") }></script>
-			<script src={ templ.URL("/static/app.js") } defer></script>
+			<script src={ templ.URL("/static/htmx.min.js?v=" + p.AssetVersion) }></script>
+			<script src={ templ.URL("/static/sse.js?v=" + p.AssetVersion) }></script>
+			<script src={ templ.URL("/static/app.js?v=" + p.AssetVersion) } defer></script>
 		</head>
 		<body>
 			<div
@@ -94,7 +94,7 @@ templ RunStatus(s StatusView, runID string) {
 			</div>
 		</div>
 		<span class="pill"><span class="pill-dot"></span>{ s.StatusLabel() }</span>
-		if s.Live() {
+		if s.Status == "running" {
 			<button
 				class="btn btn-secondary"
 				hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/abort") }
@@ -102,7 +102,17 @@ templ RunStatus(s StatusView, runID string) {
 				hx-swap="outerHTML"
 				hx-confirm="Abort this run?"
 			>Abort</button>
-		} else {
+		}
+		if s.Closable {
+			<button
+				class="btn btn-secondary"
+				hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/close") }
+				hx-target="#run-status"
+				hx-swap="outerHTML"
+				hx-confirm="Close this run?"
+			>Close</button>
+		}
+		if !s.Live() && !s.Closable {
 			<span class="tag">CLOSED</span>
 		}
 	</div>

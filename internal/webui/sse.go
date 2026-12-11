@@ -33,14 +33,8 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	seq, _ := strconv.ParseUint(r.URL.Query().Get("seq"), 10, 64)
-	n, err := strconv.Atoi(r.URL.Query().Get("n"))
-	if err != nil || n < 0 {
-		n = 0
-	}
-	lastSeq := seq
+	lastSeq, appended := streamCursor(r)
 	lastStatus := ""
-	sent := map[string]bool{}
 	waiter, unregister := rec.wait()
 	defer unregister()
 	timer := time.NewTimer(sseHeartbeat)
@@ -50,41 +44,52 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		items, status, ended, now := rec.snapshot(lastSeq)
 		for _, it := range items {
 			component := templ.Component(views.StreamItemView(it, rec.runID, !ended))
-			if it.Index < n || sent[it.ID] {
+			if it.Index < appended {
 				component = views.StreamItemOOB(it, rec.runID, !ended)
 			} else {
-				sent[it.ID] = true
+				appended = it.Index + 1
 			}
 			payload, renderErr := renderComponent(r, component)
 			if renderErr != nil {
 				s.log.Error("render stream item failed", "error", renderErr)
 				return
 			}
-			if err := writeSSE(w, controller, "item", payload); err != nil {
+			if err := writeSSE(w, controller, "item", eventID(lastSeq, appended), payload); err != nil {
 				return
 			}
 		}
 		lastSeq = now
+		panes, panesChanged := rec.panes()
 		fingerprint := fmt.Sprintf("%+v", status)
-		if fingerprint != lastStatus {
-			payload, renderErr := renderComponent(r, views.RunStatus(status, rec.runID))
+		if fingerprint != lastStatus || panesChanged {
+			var payload strings.Builder
+			statusHTML, renderErr := renderComponent(r, views.RunStatus(status, rec.runID))
 			if renderErr != nil {
 				s.log.Error("render status failed", "error", renderErr)
 				return
 			}
-			if err := writeSSE(w, controller, "status", payload); err != nil {
+			payload.WriteString(statusHTML)
+			if panesChanged {
+				oob, oobErr := renderComponent(r, views.PanesOOB(panes, rec.runID))
+				if oobErr != nil {
+					s.log.Error("render panes failed", "error", oobErr)
+					return
+				}
+				payload.WriteString(oob)
+			}
+			if err := writeSSE(w, controller, "status", eventID(lastSeq, appended), payload.String()); err != nil {
 				return
 			}
 			lastStatus = fingerprint
 		}
 		if ended {
-			_ = writeSSE(w, controller, "end", "ended")
+			_ = writeSSE(w, controller, "end", eventID(lastSeq, appended), "ended")
 			return
 		}
 		select {
 		case <-waiter:
 		case <-timer.C:
-			if err := writeSSE(w, controller, "", ""); err != nil {
+			if err := writeHeartbeat(w, controller); err != nil {
 				return
 			}
 			timer.Reset(sseHeartbeat)
@@ -100,11 +105,48 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func writeSSE(w io.Writer, controller *http.ResponseController, event, data string) error {
+func streamCursor(r *http.Request) (uint64, int) {
+	seq, _ := strconv.ParseUint(r.URL.Query().Get("seq"), 10, 64)
+	n, err := strconv.Atoi(r.URL.Query().Get("n"))
+	if err != nil || n < 0 {
+		n = 0
+	}
+	if resumedSeq, resumedN, ok := parseLastEventID(r.Header.Get("Last-Event-ID")); ok {
+		return resumedSeq, resumedN
+	}
+	return seq, n
+}
+
+func parseLastEventID(value string) (uint64, int, bool) {
+	parts := strings.SplitN(strings.TrimSpace(value), ".", 2)
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	seq, err := strconv.ParseUint(strings.TrimSpace(parts[0]), 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if err != nil || n < 0 {
+		return 0, 0, false
+	}
+	return seq, n, true
+}
+
+func eventID(seq uint64, appended int) string {
+	return strconv.FormatUint(seq, 10) + "." + strconv.Itoa(appended)
+}
+
+func writeSSE(w io.Writer, controller *http.ResponseController, event, id, data string) error {
 	var b strings.Builder
 	if event != "" {
 		b.WriteString("event: ")
 		b.WriteString(event)
+		b.WriteByte('\n')
+	}
+	if id != "" {
+		b.WriteString("id: ")
+		b.WriteString(id)
 		b.WriteByte('\n')
 	}
 	if data != "" {
@@ -117,6 +159,13 @@ func writeSSE(w io.Writer, controller *http.ResponseController, event, data stri
 	}
 	b.WriteByte('\n')
 	if _, err := io.WriteString(w, b.String()); err != nil {
+		return err
+	}
+	return controller.Flush()
+}
+
+func writeHeartbeat(w io.Writer, controller *http.ResponseController) error {
+	if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
 		return err
 	}
 	return controller.Flush()

@@ -21,31 +21,9 @@ templ WorkspacePage(p Page, w Workspace) {
 					}
 				}
 				<div class="panel-label mt-lg">Files Touched</div>
-				if len(w.Files()) == 0 {
-					<div class="empty">No files touched.</div>
-				} else {
-					for _, file := range w.Files() {
-						if w.RunID != "" {
-							<button
-								class="tree-file"
-								title={ file.Path }
-								hx-get={ templ.URL("/runs/" + url.PathEscape(w.RunID) + "/tools/" + url.PathEscape(file.ToolID)) }
-								hx-target="#inspector"
-								hx-swap="innerHTML"
-							>
-								<span class={ "tree-status-" + file.Class }>{ file.Status }</span>
-								<span>{ file.Name }</span>
-								<span class="mono-sm muted">{ file.Dir }</span>
-							</button>
-						} else {
-							<span class="tree-file">
-								<span class={ "tree-status-" + file.Class }>{ file.Status }</span>
-								<span>{ file.Name }</span>
-								<span class="mono-sm muted">{ file.Dir }</span>
-							</span>
-						}
-					}
-				}
+				<div id="files">
+					@FilesList(w.Panes(), w.RunID)
+				</div>
 			</aside>
 			<section class="pane-center">
 				<div id="inspector">
@@ -92,7 +70,7 @@ templ Inspector(w Workspace) {
 	</div>
 	if len(w.Diffs()) == 0 {
 		<div class="code-panel">
-			<div class="empty">No edits reported by this run.</div>
+			<div id="inspector-empty" class="empty">No edits reported by this run.</div>
 			if w.Task != "" {
 				<div class="annot">
 					<div class="annot-label">ENDMINISTRATOR // DIRECTIVE</div>
@@ -128,36 +106,11 @@ templ Drawer(w Workspace) {
 			<button type="button" class="tab" role="tab" data-tab="checks" aria-selected="false">Checks</button>
 			<span class="tabs-right">{ w.Status.TestsLabel() }</span>
 		</div>
-		<div class="drawer-panel" data-tab-panel="drawer" data-tab="terminal">
-			if len(w.Terminals()) == 0 {
-				<span class="muted">No commands executed by this run.</span>
-			} else {
-				for _, tool := range w.Terminals() {
-					<div class="term-pass">{ "$ " + fallback(tool.Command, tool.Title) }</div>
-					if tool.Output != "" {
-						<div>{ tool.Output }</div>
-					}
-				}
-			}
+		<div id="drawer-terminal" class="drawer-panel" data-tab-panel="drawer" data-tab="terminal">
+			@TerminalPanel(w.Panes())
 		</div>
-		<div class="drawer-panel" data-tab-panel="drawer" data-tab="checks" hidden>
-			if len(w.Checks()) == 0 {
-				<span class="muted">No checks reported by this run.</span>
-			} else {
-				for _, check := range w.Checks() {
-					<div>
-						<span class="label-sm">{ fallback(check.Stage, "CHECK") }</span>
-						if check.Finished {
-							<span class="tag tag-ok">{ strconv.Itoa(check.Passed) } pass</span>
-							if check.Failed > 0 {
-								<span class="tag tag-error">{ strconv.Itoa(check.Failed) } fail</span>
-							}
-						} else {
-							<span class="tag">running</span>
-						}
-					</div>
-				}
-			}
+		<div id="drawer-checks" class="drawer-panel" data-tab-panel="drawer" data-tab="checks" hidden>
+			@ChecksPanel(w.Panes())
 		</div>
 	</div>
 }
@@ -196,7 +149,36 @@ templ ComposerBox(c Composer) {
 						<option value="steer" selected>Steer</option>
 						<option value="followUp">Follow up</option>
 					</select>
-					<span class="chip">{ fallback(c.Model, "default model") }</span>
+					<select
+						name="model"
+						aria-label="Model"
+						disabled?={ !c.Live }
+						hx-post={ templ.URL("/runs/" + url.PathEscape(c.RunID) + "/model") }
+						hx-trigger="change"
+						hx-target="#run-status"
+						hx-swap="outerHTML"
+					>
+						@ModelOptions(c)
+					</select>
+					<select
+						name="effort"
+						aria-label="Effort"
+						disabled?={ !c.Live }
+						hx-post={ templ.URL("/runs/" + url.PathEscape(c.RunID) + "/effort") }
+						hx-trigger="change"
+						hx-target="#run-status"
+						hx-swap="outerHTML"
+					>
+						@EffortOptions(c)
+					</select>
+					if c.Closable {
+						<button
+							class="btn btn-secondary"
+							type="button"
+							hx-post={ templ.URL("/runs/" + url.PathEscape(c.RunID) + "/close") }
+							hx-confirm="Close this run?"
+						>Close</button>
+					}
 					<button class="btn btn-primary" type="submit" disabled?={ !c.Live }>Send</button>
 				</div>
 			</form>
@@ -209,18 +191,30 @@ templ ModelField(c Composer) {
 		<input name="model" value={ c.Model } placeholder="default model" aria-label="Model"/>
 	} else {
 		<select name="model" aria-label="Model">
-			for _, model := range c.Models {
-				<option value={ model.ID } selected?={ model.ID == c.Model }>{ fallback(model.Name, model.ID) }</option>
-			}
+			@ModelOptions(c)
 		</select>
+	}
+}
+
+templ ModelOptions(c Composer) {
+	if len(c.Models) == 0 {
+		<option value={ c.Model } selected>{ fallback(c.Model, "default model") }</option>
+	} else {
+		for _, model := range c.Models {
+			<option value={ model.ID } selected?={ model.ID == c.Model }>{ fallback(model.Name, model.ID) }</option>
+		}
 	}
 }
 
 templ EffortField(c Composer) {
 	<select name="effort" aria-label="Effort">
-		<option value="" selected?={ c.Effort == "" }>Default effort</option>
-		<option value="low" selected?={ c.Effort == "low" }>Low</option>
-		<option value="medium" selected?={ c.Effort == "medium" }>Medium</option>
-		<option value="high" selected?={ c.Effort == "high" }>High</option>
+		@EffortOptions(c)
 	</select>
+}
+
+templ EffortOptions(c Composer) {
+	<option value="" selected?={ c.Effort == "" }>Default effort</option>
+	<option value="low" selected?={ c.Effort == "low" }>Low</option>
+	<option value="medium" selected?={ c.Effort == "medium" }>Medium</option>
+	<option value="high" selected?={ c.Effort == "high" }>High</option>
 }

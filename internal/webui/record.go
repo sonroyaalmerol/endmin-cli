@@ -47,6 +47,8 @@ type record struct {
 	checksPassed  int
 	checksTotal   int
 	checksKnown   bool
+	panesStamp    uint64
+	panesCache    views.Panes
 	ids           map[itemKind]int
 	waiters       map[chan struct{}]struct{}
 }
@@ -639,7 +641,39 @@ func (r *record) statusLocked() statusView {
 		status.Effort = state.Workflow.Effort
 	}
 	status.Queue = state.Workflow.Queue
+	if state.Status == core.StatusIdle || state.Status == core.StatusFailed {
+		status.Closable = true
+	}
 	return status
+}
+
+func (r *record) panes() (views.Panes, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	stamp := uint64(0)
+	for _, it := range r.items {
+		if it.Kind != kindTool && it.Kind != kindCheck {
+			continue
+		}
+		if it.Updated > stamp {
+			stamp = it.Updated
+		}
+	}
+	if stamp == r.panesStamp {
+		return r.panesCache, false
+	}
+	panes := r.buildPanesLocked()
+	r.panesStamp = stamp
+	r.panesCache = panes
+	return panes, true
+}
+
+func (r *record) buildPanesLocked() views.Panes {
+	ws := views.Workspace{Items: make([]itemView, 0, len(r.items))}
+	for _, it := range r.items {
+		ws.Items = append(ws.Items, it.view())
+	}
+	return ws.Panes()
 }
 
 func (r *record) isEnded() bool {
