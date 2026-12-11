@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
+	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 type stringList []string
@@ -92,6 +93,9 @@ func main() {
 }
 
 func run(args []string) error {
+	if len(args) > 0 && args[0] == workflow.BridgeSubcommand {
+		return runBridge(args[1:])
+	}
 	flags := flag.NewFlagSet("endmin-web", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	addr := flags.String("addr", "127.0.0.1:7878", "listen address")
@@ -208,6 +212,21 @@ func run(args []string) error {
 	coreCancel()
 	webServer.Close()
 	return errors.Join(runErr, shutdownErr, coreErr)
+}
+
+func runBridge(args []string) error {
+	flags := flag.NewFlagSet(workflow.BridgeSubcommand, flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	socket := flags.String("socket", "", "bridge unix socket path")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *socket == "" {
+		return errors.New("mcp-bridge: --socket is required")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return workflow.RunBridge(ctx, *socket, os.Getenv(workflow.BridgeTokenEnv), os.Stdin, os.Stdout)
 }
 
 func warnAddress(logger *slog.Logger, addr string) {

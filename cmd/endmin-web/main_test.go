@@ -79,3 +79,10 @@ func TestDriverOption(t *testing.T) {
 		})
 	}
 }
+
+func TestRunBridgeRequiresSocket(t *testing.T) {
+	err := run([]string{"mcp-bridge"})
+	if err == nil || err.Error() != "mcp-bridge: --socket is required" {
+		t.Fatalf("run(mcp-bridge) error = %v", err)
+	}
+}
