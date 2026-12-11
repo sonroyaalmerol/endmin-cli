@@ -143,7 +143,7 @@ func todoTool(h *Host) llm.Tool {
 func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args json.RawMessage) (endmin.MCPResult, error) {
 	host := b.host
 	if host.toolKnown(name) && !host.toolActive(name) {
-		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name)}, nil
+		return endmin.MCPResult{IsError: true, Text: host.inactiveTool(name)}, nil
 	}
 	kind := passthroughKind(name)
 	if host.stageForbids(kind) {

@@ -159,7 +159,7 @@ func TestRouter_JumpFromInputStartsTheTargetStage(t *testing.T) {
 	}
 	e.beginStage()
 	e.expectStatus("Endmin " + id + ": Execute")
-	e.expectActive("read", "workflow_handoff", "workflow_control", "implement_worker")
+	e.expectActive("read", "bash", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
 	if kickoff := e.lastMessage(); !strings.HasPrefix(kickoff.Text, "Endmin Execute ("+id+"). ") || !strings.Contains(kickoff.Text, "previous handoff: "+e.store.ArtifactPath(id, workflow.StagePlan)) {
 		t.Fatalf("kickoff = %q", kickoff.Text)
 	}

@@ -197,7 +197,19 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 	}
 	for _, marker := range []ports.Marker{resMarker, {ID: id, Stage: StageDesign}, planMarker} {
 		if got := store.StageReadProblem(project, marker, filepath.Join(outside, "secret.txt")); got != "" {
-			t.Fatalf("Stage %d StageReadProblem(outside file) = %q, want empty", marker.Stage, got)
+			t.Fatalf("Stage %d StageReadProblem(a file outside the project) = %q, want empty", marker.Stage, got)
+		}
+	}
+	otherRun := filepath.Join(store.RunDir("run-kick02"), "task.md")
+	if err := store.WriteFile(otherRun, []byte("other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []ports.Marker{{ID: id, Stage: StageDesign}, planMarker} {
+		if got := store.StageReadProblem(project, marker, otherRun); got != ErrReadStageBlocked {
+			t.Fatalf("Stage %d StageReadProblem(another run's task) = %q, want %q", marker.Stage, got, ErrReadStageBlocked)
+		}
+		if got := store.StageReadProblem(project, marker, store.Workspace()); got != ErrReadStageBlocked {
+			t.Fatalf("Stage %d StageReadProblem(the endmin workspace) = %q, want %q", marker.Stage, got, ErrReadStageBlocked)
 		}
 	}
 }

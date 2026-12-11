@@ -204,6 +204,9 @@ func (s Store) insideProject(id, resolved string) bool {
 	if !ok {
 		return false
 	}
+	if resolved == project {
+		return true
+	}
 	rel, ok := trimDirPrefix(resolved, project)
 	if !ok {
 		return false

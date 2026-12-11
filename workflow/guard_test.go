@@ -91,6 +91,45 @@ func TestStagePolicyEvidenceAndCodeCallsAreAllowed(t *testing.T) {
 	}
 }
 
+func TestStagePolicyDesignAllowsReadOnlyWorkspaceTools(t *testing.T) {
+	f := newFixture(t, nil)
+	host := f.host
+	host.setEntries(stageEntries(endmin.StageDesign))
+	host.SetActive([]string{"read", "read_file", "grep_search", "glob_files", "ls", "edit", "write"})
+	if err := os.WriteFile(filepath.Join(host.Cwd(), "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	decide := func(call acp.ToolCallUpdate) agent.Decision {
+		t.Helper()
+		decision, err := host.policy().Decide(context.Background(), agent.PermissionRequest{
+			SessionID: host.SessionID(),
+			Request:   acp.PermissionRequest{SessionID: host.SessionID(), ToolCall: call},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decision
+	}
+	for _, call := range []acp.ToolCallUpdate{
+		{Name: "read_file", Kind: acp.ToolKindRead, Locations: []acp.ToolCallLocation{{Path: "main.go"}}},
+		{Name: "grep_search", Kind: acp.ToolKindSearch, RawInput: []byte(`{"pattern":"package"}`)},
+		{Name: "glob_files", Kind: acp.ToolKindSearch, RawInput: []byte(`{"pattern":"*.go"}`)},
+	} {
+		if decision := decide(call); decision.Verdict != agent.VerdictAllow {
+			t.Fatalf("design %s = %d (%s), want allow", call.Name, decision.Verdict, decision.Reason)
+		}
+	}
+	for _, call := range []acp.ToolCallUpdate{
+		{Name: "edit", Kind: acp.ToolKindEdit, Locations: []acp.ToolCallLocation{{Path: "main.go"}}},
+		{Name: "write", Kind: acp.ToolKindEdit, Locations: []acp.ToolCallLocation{{Path: "main.go"}}},
+	} {
+		decision := decide(call)
+		if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, ErrPolicyReject.Error()) {
+			t.Fatalf("design %s = %d (%s), want a stage rejection", call.Name, decision.Verdict, decision.Reason)
+		}
+	}
+}
+
 func TestStagePolicyUnknownTools(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host

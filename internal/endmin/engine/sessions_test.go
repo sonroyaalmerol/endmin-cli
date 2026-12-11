@@ -197,7 +197,7 @@ func TestGuardrails_WorkflowHandoffAdvance(t *testing.T) {
 		t.Fatalf("marker = %+v, want Execute", marker)
 	}
 	e.expectStatus("Endmin " + id + ": Execute")
-	e.expectActive("read", "workflow_handoff", "workflow_control", "implement_worker")
+	e.expectActive("read", "bash", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
 	_, err = e.execute("workflow_handoff", `{"markdown":"# Executed","outcome":"done"}`)
 	expectError(t, err, workflow.ErrExecuteNeedsImplement)
 	e.handoff("# Blocked on purpose", "blocked")
@@ -228,7 +228,7 @@ func TestGuardrails_WorkflowHandoffFinishAndFollowUp(t *testing.T) {
 	e.expectNotify("info", "Workflow complete: "+e.store.ArtifactPath(id, 3))
 	_, err := e.execute("workflow_control", `{"action":"pause"}`)
 	expectError(t, err, "No active workflow stage here. For new work use workflow_start.")
-	e.expectActive("read", "workflow_handoff", "workflow_control", "implement_worker")
+	e.expectActive("read", "bash", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
 
 	e.fake.SetIdle(true)
 	must(t, e.engine.RunCommand(e.ctx, "workflow", "Fix the remaining flaky test"))
@@ -519,7 +519,7 @@ func TestGuardrails_WorkflowHandoffRecoverAndEscalate(t *testing.T) {
 	}
 	e.beginStage()
 	e.expectStatus("Endmin " + id + ": Execute")
-	e.expectActive("read", "discover_worker", "workflow_handoff", "workflow_control", "implement_worker")
+	e.expectActive("read", "bash", "edit", "write", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker")
 
 	e.handoff("# Blocked again", "blocked")
 	e.nextAuto()
@@ -808,7 +808,8 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectBlock("read", map[string]any{"path": 5}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("read", map[string]any{}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("web_search", map[string]any{"query": "go 1.26 release notes"}, workflow.ErrPreExecuteToolBlocked)
-	expectBlock("grep", map[string]any{"path": outsideDir}, workflow.ErrPreExecuteToolBlocked)
+	expectPass("grep", map[string]any{"path": outsideDir})
+	expectBlock("grep_search", map[string]any{"path": e.store.Workspace()}, workflow.ErrReadStageBlocked)
 	expectBlock("discover_worker", map[string]any{"prompt": "x"}, workflow.ErrWorkerResearchOnly)
 	expectBlock("edit", map[string]any{"path": "retry.go"}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("implement_worker", map[string]any{"prompt": "x"}, workflow.ErrImplementWorkerStage)

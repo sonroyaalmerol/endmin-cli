@@ -1,6 +1,6 @@
 # Plan
 
-**Inputs:** The run's `task.md`, `design.md`, earlier handoffs such as `research.md`, any run notes named in the kickoff, and project source or files outside the repository named by the task via `read_file` (read-only) to confirm signatures, call sites, and test locations. Read only what the plan needs.
+**Inputs:** The run's `task.md`, `design.md`, earlier handoffs such as `research.md`, any run notes named in the kickoff, and project source or files outside the repository named by the task via `read_file`, `grep_search`, `glob_files` and `ls` (read-only) to confirm signatures, call sites, and test locations. Read only what the plan needs.
 
 Turn the design into ordered, file-specific changes and focused verification commands. Record dependencies and non-goals. Use `get_symbols` and `code_impact` on the touched files or symbols, then name the check names and affected tests in Verification. For each fact Execute must confirm, give a fallback path so Execute can adapt instead of stopping. No project edits.
 

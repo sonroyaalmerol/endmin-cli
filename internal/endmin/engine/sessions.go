@@ -100,24 +100,29 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 	if marker.Stage == workflow.StageExecute || ev.ToolName == ToolWorkflowHandoff || ev.ToolName == ToolWorkflowControl {
 		return nil, nil
 	}
-	if marker.Stage == workflow.StageResearch {
-		if slices.Contains(ResearchWebTools, ev.ToolName) {
-			return nil, nil
-		}
-		if slices.Contains(ResearchListTools, ev.ToolName) {
-			path := ""
-			if value, present := ev.Input["path"]; present {
-				text, ok := value.(string)
-				if !ok {
-					return e.preExecuteBlock(marker, ev.ToolName), nil
-				}
-				path = text
+	if slices.Contains(ResearchListTools, ev.ToolName) {
+		path := ""
+		if value, present := ev.Input["path"]; present {
+			text, ok := value.(string)
+			if !ok {
+				return e.preExecuteBlock(marker, ev.ToolName), nil
 			}
+			path = text
+		}
+		if marker.Stage == workflow.StageResearch {
 			if reason := e.store.StageListProblem(e.host.Cwd(), marker, ev.ToolName, path); reason != "" {
 				return &workflow.Block{Block: true, Reason: e.refusal(marker, ev.ToolName, reason)}, nil
 			}
 			return nil, nil
 		}
+		cwd := e.host.Cwd()
+		if reason := e.store.StageReadProblem(cwd, marker, path); reason != "" {
+			return &workflow.Block{Block: true, Reason: e.refusal(marker, ev.ToolName, reason)}, nil
+		}
+		return nil, nil
+	}
+	if marker.Stage == workflow.StageResearch && slices.Contains(ResearchWebTools, ev.ToolName) {
+		return nil, nil
 	}
 	if ev.ToolName == "read" {
 		if path, ok := ev.Input["path"].(string); ok {
@@ -392,15 +397,15 @@ func (e *Engine) activateStage(marker ports.Marker) {
 	host := e.host
 	host.SetStatus(workflow.StatusKey, workflow.StatusStage(marker.ID, marker.Stage))
 	active := host.Active()
-	var wanted []string
-	switch marker.Stage {
-	case workflow.StageExecute:
-		wanted = append(slices.DeleteFunc(slices.Clone(active), func(name string) bool { return name == ToolWorkflowStart }), ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep, worker.ToolImplementWorkerName)
-	case workflow.StageResearch:
-		wanted = append([]string{"read", worker.ToolDiscoverWorkerName, ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep}, ResearchListTools...)
-		wanted = append(wanted, ResearchWebTools...)
-	default:
-		wanted = []string{"read", ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep}
+	wanted := StageTools(marker.Stage)
+	if marker.Stage == workflow.StageExecute {
+		e.mu.Lock()
+		base := e.baseTools
+		e.mu.Unlock()
+		if base == nil {
+			base = host.All()
+		}
+		wanted = uniqueTools(append(slices.DeleteFunc(slices.Clone(base), func(name string) bool { return name == ToolWorkflowStart }), wanted...))
 	}
 	if e.hasKnowledgeMap(marker.ID) {
 		wanted = append(wanted, ToolWorkflowKnowledgeSearch)

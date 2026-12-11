@@ -1,6 +1,6 @@
 # Design
 
-**Inputs:** The run's `task.md`, `research.md` and scout results, any run notes named in the kickoff, and project source or files outside the repository named by the task via `read_file` (read-only) to confirm signatures and call sites. Read only what the design needs.
+**Inputs:** The run's `task.md`, `research.md` and scout results, any run notes named in the kickoff, and project source or files outside the repository named by the task via `read_file`, `grep_search`, `glob_files` and `ls` (read-only) to confirm signatures and call sites. Read only what the design needs.
 
 Choose an approach. Compare meaningful alternatives, document trade-offs, describe interfaces and constraints, and state how to tell if the design works. Decide consequential choices yourself, favoring the safest option that meets the task, and record the reasoning. When the run has a research knowledge map, search it with `workflow_knowledge_search` before choosing. Use `get_symbols` and `code_impact` for the files or symbols the design touches and name the affected tests in Acceptance criteria. Operator overrides win over your preference.
 
