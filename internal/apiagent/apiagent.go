@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/mcp"
 )
 
@@ -63,6 +64,7 @@ type agent struct {
 	conn    *acp.Conn
 	log     *slog.Logger
 	baseEnv []string
+	token   string
 
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -176,7 +178,16 @@ func newAgent(opts Options) *agent {
 		opts:     opts,
 		log:      opts.Logger,
 		sessions: make(map[string]*session),
+		token:    sessionToken(),
 	}
+}
+
+func sessionToken() string {
+	token, err := idgen.RandomHex(4)
+	if err != nil {
+		return fmt.Sprintf("%08x", time.Now().UnixNano()&0xffffffff)
+	}
+	return token
 }
 
 func (c *command) Wait() error {
@@ -316,7 +327,7 @@ func (a *agent) newSession(ctx context.Context, params json.RawMessage) (any, *a
 		return nil, &acp.RPCError{Code: acp.CodeInternalError, Message: errors.Join(ErrSessionClosed, err).Error()}
 	}
 	a.seq++
-	s.id = sessionPrefix + strconv.Itoa(a.seq)
+	s.id = sessionPrefix + a.token + "-" + strconv.Itoa(a.seq)
 	a.sessions[s.id] = s
 	a.mu.Unlock()
 	return acp.NewSessionResult{
