@@ -164,6 +164,13 @@ func GetSymbols(ctx context.Context, cwd string, opts codegraph.Options, args js
 	if !pathguard.Within(root, target) {
 		return "", errors.New(ErrGetSymbolsEscape)
 	}
+	unresolved, err := filepath.Rel(root, target)
+	if err != nil {
+		return "", err
+	}
+	if hiddenOutlinePath(filepath.ToSlash(unresolved)) {
+		return "", errors.New(ErrGetSymbolsHidden)
+	}
 	resolved, err := pathguard.ResolveExisting(target)
 	if err != nil {
 		return "", err
@@ -176,6 +183,9 @@ func GetSymbols(ctx context.Context, cwd string, opts codegraph.Options, args js
 		return "", err
 	}
 	rel = filepath.ToSlash(rel)
+	if hiddenOutlinePath(rel) {
+		return "", errors.New(ErrGetSymbolsHidden)
+	}
 	info, err := os.Stat(resolved)
 	if err != nil {
 		return "", err
@@ -209,6 +219,18 @@ func GetSymbols(ctx context.Context, cwd string, opts codegraph.Options, args js
 	}
 	kept, shown, total := filterOutline(groups, parsed.Query, parsed.Kinds, limit)
 	return codegraph.FormatOutline(kept, shown, total), nil
+}
+
+func hiddenOutlinePath(rel string) bool {
+	if rel == "" || rel == "." {
+		return false
+	}
+	for segment := range strings.SplitSeq(rel, "/") {
+		if strings.HasPrefix(segment, ".") {
+			return true
+		}
+	}
+	return false
 }
 
 func filterOutline(groups []codegraph.OutlineGroup, query string, kinds []string, limit int) ([]codegraph.OutlineGroup, int, int) {
