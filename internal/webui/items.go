@@ -5,8 +5,8 @@ import (
 	"hash/fnv"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
@@ -146,24 +146,31 @@ func (r *record) findItem(id string) *item {
 }
 
 func safeID(raw string) string {
-	var b strings.Builder
+	var b []byte
 	changed := false
 	for _, r := range raw {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
-			b.WriteRune(r)
+			b = utf8.AppendRune(b, r)
 		default:
-			b.WriteByte('_')
+			b = append(b, '_')
 			changed = true
 		}
 	}
-	if b.Len() == 0 {
+	if len(b) == 0 {
 		return "x"
 	}
+	id := string(b)
 	if changed {
-		digest := fnv.New32a()
-		_, _ = digest.Write([]byte(raw))
-		fmt.Fprintf(&b, "-%08x", digest.Sum32())
+		id = fmt.Sprintf("%s-%08x", id, fnv32a(raw))
 	}
-	return b.String()
+	return id
+}
+
+func fnv32a(raw string) uint32 {
+	digest := fnv.New32a()
+	if _, err := digest.Write([]byte(raw)); err != nil {
+		return 0
+	}
+	return digest.Sum32()
 }

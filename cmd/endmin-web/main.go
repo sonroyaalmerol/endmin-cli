@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -185,17 +186,17 @@ func run(args []string) error {
 	warnAddress(logger, *addr)
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {
-		_ = c.Close(context.Background())
 		webServer.Close()
-		return err
+		return errors.Join(err, c.Close(context.Background()))
 	}
 	logger.Info("endmin-web listening", "addr", listener.Addr().String())
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	serveErr := make(chan error, 1)
-	go func() {
+	var serveWG sync.WaitGroup
+	serveWG.Go(func() {
 		serveErr <- httpServer.Serve(listener)
-	}()
+	})
 	var runErr error
 	select {
 	case err = <-serveErr:
@@ -207,6 +208,7 @@ func run(args []string) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	shutdownErr := httpServer.Shutdown(shutdownCtx)
 	cancel()
+	serveWG.Wait()
 	coreCtx, coreCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	coreErr := c.Close(coreCtx)
 	coreCancel()

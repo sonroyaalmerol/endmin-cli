@@ -35,17 +35,18 @@ func newAssets() (*assets, error) {
 		names = append(names, entry.Name())
 	}
 	sort.Strings(names)
-	digest := sha256.New()
+	var hashed []byte
 	for _, name := range names {
 		data, readErr := fs.ReadFile(sub, name)
 		if readErr != nil {
 			return nil, readErr
 		}
-		digest.Write([]byte(name))
-		digest.Write([]byte{0})
-		digest.Write(data)
+		hashed = append(hashed, name...)
+		hashed = append(hashed, 0)
+		hashed = append(hashed, data...)
 	}
-	return &assets{fs: sub, version: hex.EncodeToString(digest.Sum(nil))[:12]}, nil
+	sum := sha256.Sum256(hashed)
+	return &assets{fs: sub, version: hex.EncodeToString(sum[:])[:12]}, nil
 }
 
 func (a *assets) handler() http.Handler {

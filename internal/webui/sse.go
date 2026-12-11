@@ -64,13 +64,13 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		panesChanged := panesStamp != 0 && panesStamp != lastPanesStamp
 		fingerprint := fmt.Sprintf("%+v", status)
 		if fingerprint != lastStatus || panesChanged {
-			var payload strings.Builder
+			var payload []byte
 			statusHTML, renderErr := renderComponent(r, views.RunStatus(status, rec.runID))
 			if renderErr != nil {
 				s.log.Error("render status failed", "error", renderErr)
 				return
 			}
-			payload.WriteString(statusHTML)
+			payload = append(payload, statusHTML...)
 			if panesChanged {
 				lastPanesStamp = panesStamp
 				oob, oobErr := renderComponent(r, views.PanesOOB(panes, rec.runID))
@@ -78,15 +78,17 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 					s.log.Error("render panes failed", "error", oobErr)
 					return
 				}
-				payload.WriteString(oob)
+				payload = append(payload, oob...)
 			}
-			if err := writeSSE(w, controller, "status", eventID(lastSeq, appended), payload.String()); err != nil {
+			if err := writeSSE(w, controller, "status", eventID(lastSeq, appended), string(payload)); err != nil {
 				return
 			}
 			lastStatus = fingerprint
 		}
 		if ended {
-			_ = writeSSE(w, controller, "end", eventID(lastSeq, appended), "ended")
+			if err := writeSSE(w, controller, "end", eventID(lastSeq, appended), "ended"); err != nil {
+				s.log.Debug("stream end write failed", "error", err)
+			}
 			return
 		}
 		select {
@@ -113,7 +115,10 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func streamCursor(r *http.Request) (uint64, int) {
-	seq, _ := strconv.ParseUint(r.URL.Query().Get("seq"), 10, 64)
+	seq, err := strconv.ParseUint(r.URL.Query().Get("seq"), 10, 64)
+	if err != nil {
+		seq = 0
+	}
 	n, err := strconv.Atoi(r.URL.Query().Get("n"))
 	if err != nil || n < 0 {
 		n = 0
@@ -145,27 +150,27 @@ func eventID(seq uint64, appended int) string {
 }
 
 func writeSSE(w io.Writer, controller *http.ResponseController, event, id, data string) error {
-	var b strings.Builder
+	var b []byte
 	if event != "" {
-		b.WriteString("event: ")
-		b.WriteString(event)
-		b.WriteByte('\n')
+		b = append(b, "event: "...)
+		b = append(b, event...)
+		b = append(b, '\n')
 	}
 	if id != "" {
-		b.WriteString("id: ")
-		b.WriteString(id)
-		b.WriteByte('\n')
+		b = append(b, "id: "...)
+		b = append(b, id...)
+		b = append(b, '\n')
 	}
 	if data != "" {
 		normalized := strings.ReplaceAll(data, "\r\n", "\n")
 		for line := range strings.SplitSeq(normalized, "\n") {
-			b.WriteString("data: ")
-			b.WriteString(line)
-			b.WriteByte('\n')
+			b = append(b, "data: "...)
+			b = append(b, line...)
+			b = append(b, '\n')
 		}
 	}
-	b.WriteByte('\n')
-	if _, err := io.WriteString(w, b.String()); err != nil {
+	b = append(b, '\n')
+	if _, err := w.Write(b); err != nil {
 		return err
 	}
 	return controller.Flush()

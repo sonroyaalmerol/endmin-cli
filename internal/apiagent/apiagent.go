@@ -921,7 +921,7 @@ func execDial(_ context.Context, server acp.McpServer, cwd string, baseEnv []str
 	closer := func() error {
 		killErr := cmd.Process.Kill()
 		waitErr := cmd.Wait()
-		if _, ok := errors.AsType[*exec.ExitError](waitErr); ok {
+		if exitErr, ok := errors.AsType[*exec.ExitError](waitErr); ok && exitErr != nil {
 			waitErr = nil
 		}
 		return errors.Join(

@@ -101,7 +101,9 @@ func (s *Server) routes() {
 	})
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte("ok\n"))
+		if _, err := w.Write([]byte("ok\n")); err != nil {
+			s.log.Warn("healthz write failed", "error", err)
+		}
 	})
 	s.mux.Handle("GET /static/", http.StripPrefix("/static/", s.assets.handler()))
 	s.mux.HandleFunc("GET /workspace", s.handleWorkspace)
