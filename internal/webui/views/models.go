@@ -3,6 +3,7 @@ package views
 import (
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -98,7 +99,10 @@ func (s StatusView) Duration() time.Duration {
 }
 
 func (s StatusView) DurationLabel() string {
-	d := s.Duration()
+	return FormatDuration(s.Duration())
+}
+
+func FormatDuration(d time.Duration) string {
 	if d <= 0 {
 		return "—"
 	}
@@ -111,6 +115,31 @@ func (s StatusView) DurationLabel() string {
 	minutes := int(d / time.Minute)
 	seconds := int((d % time.Minute) / time.Second)
 	return fmt.Sprintf("%dm %ds", minutes, seconds)
+}
+
+func StatusOptions() []string {
+	return []string{"running", "idle", "failed", "closed"}
+}
+
+func StatusClass(status string) string {
+	switch status {
+	case "failed":
+		return "tag-error"
+	case "running":
+		return "tag-volt"
+	case "idle":
+		return "tag-ok"
+	default:
+		return ""
+	}
+}
+
+func JoinList(values []string) string {
+	return strings.Join(values, ", ")
+}
+
+func FormatInt(value int) string {
+	return strconv.Itoa(value)
 }
 
 func (s StatusView) ContextLabel() string {
@@ -379,15 +408,15 @@ func ShortTask(value string) string {
 }
 
 type RunSummary struct {
-	ID        string
-	Task      string
-	Driver    string
-	Model     string
-	Status    string
-	Started   string
-	Duration  string
-	ToolCalls int
-	Errors    int
+	ID       string
+	Task     string
+	Driver   string
+	Model    string
+	Tokens   string
+	Status   string
+	Started  string
+	Duration string
+	Active   bool
 }
 
 type HistoryPage struct {
@@ -396,7 +425,8 @@ type HistoryPage struct {
 	Runs    []RunSummary
 	Metrics []Metric
 	Filter  string
-	Status  string
+	Trace   *TracePage
+	HasRuns bool
 }
 
 type Metric struct {
@@ -415,12 +445,17 @@ type TraceEvent struct {
 }
 
 type TracePage struct {
-	Page
-	RunID  string
-	Task   string
-	Status string
-	Events []TraceEvent
-	Filter string
+	RunID     string
+	Task      string
+	Driver    string
+	Model     string
+	Status    string
+	Duration  string
+	Events    []TraceEvent
+	Types     []string
+	Filter    string
+	Truncated int
+	Total     int
 }
 
 type ConfigPage struct {

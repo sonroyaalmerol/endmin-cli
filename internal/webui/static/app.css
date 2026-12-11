@@ -1076,3 +1076,17 @@ table.data tr[aria-selected="true"] td:first-child {
 .stream-item.stream-error {
   border-left: 2px solid var(--error);
 }
+
+.filters {
+  display: flex;
+  align-items: center;
+  gap: var(--gutter-sm);
+}
+
+table.data tbody tr[hx-get] {
+  cursor: pointer;
+}
+
+table.data tbody tr[hx-get]:hover td {
+  background: var(--surface-container);
+}

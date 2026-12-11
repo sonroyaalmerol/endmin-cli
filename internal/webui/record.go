@@ -676,6 +676,12 @@ func (r *record) buildPanesLocked() views.Panes {
 	return ws.Panes()
 }
 
+func (r *record) traceEvents() ([]core.Event, int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]core.Event(nil), r.events...), r.truncated
+}
+
 func (r *record) isEnded() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()

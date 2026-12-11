@@ -1,0 +1,100 @@
+package views
+
+import (
+	"net/url"
+	"strconv"
+)
+
+templ HistoryPageView(h HistoryPage) {
+	@Layout(h.Page) {
+		<main class="page page-wide">
+			<div class="page-head">
+				<div>
+					<div class="eyebrow">TELEMETRY // EXECUTION LOG</div>
+					<h1>Agent Run History</h1>
+				</div>
+				<form
+					class="filters"
+					hx-get="/history"
+					hx-target="#history-table"
+					hx-swap="outerHTML"
+					hx-push-url="true"
+					hx-trigger="change, submit"
+				>
+					<select name="status" aria-label="Filter by status">
+						<option value="" selected?={ h.Filter == "" }>All statuses</option>
+						for _, status := range StatusOptions() {
+							<option value={ status } selected?={ h.Filter == status }>{ status }</option>
+						}
+					</select>
+					<button class="btn btn-secondary" type="submit">Filter</button>
+				</form>
+			</div>
+			<div class="alert alert-info" role="alert">
+				<span class="mono-sm muted">{ h.Banner }</span>
+			</div>
+			<div class="metrics">
+				for _, metric := range h.Metrics {
+					<div class="metric">
+						<div class="metric-label">{ metric.Label }</div>
+						<div class={ "metric-value", templ.KV("telemetry-ok", metric.OK) }>{ metric.Value }</div>
+						<div class="metric-side">{ metric.Side }</div>
+					</div>
+				}
+			</div>
+			<div class="split">
+				<div id="history-table">
+					@HistoryTable(h)
+				</div>
+				<div id="trace">
+					if h.Trace != nil {
+						@TracePane(*h.Trace)
+					} else {
+						@TraceEmpty()
+					}
+				</div>
+			</div>
+		</main>
+	}
+}
+
+templ HistoryTable(h HistoryPage) {
+	<div class="table-wrap">
+		<table class="data">
+			<thead>
+				<tr>
+					<th>Run ID</th>
+					<th>Directive</th>
+					<th>Tokens</th>
+					<th>Duration</th>
+					<th>Status</th>
+				</tr>
+			</thead>
+			<tbody>
+				if len(h.Runs) == 0 {
+					<tr>
+						<td colspan="5">
+							<div class="empty">No runs recorded for this filter.</div>
+						</td>
+					</tr>
+				} else {
+					for _, run := range h.Runs {
+						<tr
+							aria-selected={ strconv.FormatBool(run.Active) }
+							hx-get={ templ.URL("/history/" + url.PathEscape(run.ID)) }
+							hx-target="#trace"
+							hx-swap="innerHTML"
+							hx-push-url="true"
+						>
+							<td><span class="mono-sm" title={ run.Started }>{ run.ID }</span></td>
+							<td>{ ShortTask(run.Task) }</td>
+							<td class="mono-sm">{ run.Tokens }</td>
+							<td class="mono-sm">{ run.Duration }</td>
+							<td><span class={ "tag", StatusClass(run.Status) }>{ run.Status }</span></td>
+						</tr>
+					}
+				}
+			</tbody>
+		</table>
+	</div>
+}

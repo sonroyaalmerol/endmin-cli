@@ -1,0 +1,79 @@
+package views
+
+import (
+	"net/url"
+	"strconv"
+)
+
+templ TraceEmpty() {
+	<div class="inspector">
+		<div class="hazard"></div>
+		<div class="inspector-head">
+			<div class="eyebrow">TRACE</div>
+			<h2>Tool Execution Span</h2>
+		</div>
+		<div class="trace-list">
+			<div class="empty">Select a run to inspect its trace.</div>
+		</div>
+	</div>
+}
+
+templ TracePane(t TracePage) {
+	<div class="inspector">
+		<div class="hazard"></div>
+		<div class="inspector-head">
+			<div class="eyebrow">{ "TRACE // " + t.RunID }</div>
+			<h2>Tool Execution Span</h2>
+			<div class="mono-sm muted">{ t.Status } · { t.Duration } · { strconv.Itoa(len(t.Events)) } of { strconv.Itoa(t.Total) } events</div>
+			if t.Task != "" {
+				<div class="mono-sm muted">{ ShortTask(t.Task) }</div>
+			}
+		</div>
+		<div class="tabs" role="tablist">
+			<a
+				class="tab"
+				role="tab"
+				aria-selected={ strconv.FormatBool(t.Filter == "") }
+				href={ templ.URL("/history/" + url.PathEscape(t.RunID)) }
+				hx-get={ templ.URL("/history/" + url.PathEscape(t.RunID)) }
+				hx-target="#trace"
+				hx-swap="innerHTML"
+				hx-push-url="true"
+			>ALL</a>
+			for _, typ := range t.Types {
+				<a
+					class="tab"
+					role="tab"
+					aria-selected={ strconv.FormatBool(t.Filter == typ) }
+					href={ templ.URL("/history/" + url.PathEscape(t.RunID) + "?type=" + url.QueryEscape(typ)) }
+					hx-get={ templ.URL("/history/" + url.PathEscape(t.RunID) + "?type=" + url.QueryEscape(typ)) }
+					hx-target="#trace"
+					hx-swap="innerHTML"
+					hx-push-url="true"
+				>{ typ }</a>
+			}
+		</div>
+		<div class="trace-list">
+			if t.Truncated > 0 {
+				<div class="alert alert-info" role="alert">
+					<span class="mono-sm muted">{ strconv.Itoa(t.Truncated) } earlier events are not retained (in-memory cap).</span>
+				</div>
+			}
+			if len(t.Events) == 0 {
+				<div class="empty">No events recorded for this filter.</div>
+			} else {
+				for _, event := range t.Events {
+					<div class="trace-row">
+						<details>
+							<summary>{ strconv.Itoa(event.Index) + ". " + event.Type } <span class="muted">{ event.Time }</span></summary>
+							if event.Summary != "" {
+								<div class="mono-sm muted">{ event.Summary }</div>
+							}
+							<pre class="trace-json">{ event.JSON }</pre>
+						</details>
+					</div>
+				}
+			}
+		</div>
+	</div>
+}
