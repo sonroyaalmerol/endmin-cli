@@ -3,50 +3,52 @@ package views
 import (
 	"net/url"
 	"strconv"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/patterns"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 )
 
 templ HistoryPageView(h HistoryPage) {
 	@Layout(h.Page) {
-		<main class="page page-wide">
-			<div class="page-head">
-				<div>
-					<div class="eyebrow">TELEMETRY // EXECUTION LOG</div>
-					<h1>Agent Run History</h1>
+		<main class="relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
+			<div class="flex flex-wrap items-end justify-between gap-gutter-md">
+				<div class="flex flex-col gap-gutter-xs">
+					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">TELEMETRY // EXECUTION LOG</div>
+					<h1 class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Agent Run History</h1>
 				</div>
 				<form
-					class="filters"
+					class="flex flex-wrap items-end gap-gutter-sm"
 					hx-get="/history"
 					hx-target="#history-table"
 					hx-swap="outerHTML"
 					hx-push-url="true"
 					hx-trigger="change, submit"
 				>
-					<select name="status" aria-label="Filter by status">
-						<option value="" selected?={ h.Filter == "" }>All statuses</option>
-						for _, status := range StatusOptions() {
-							<option value={ status } selected?={ h.Filter == status }>{ status }</option>
-						}
-					</select>
-					<button class="btn btn-secondary" type="submit">Filter</button>
+					<div class="w-52 min-w-0">
+						@primitives.Select(primitives.SelectProps{
+							Name:       "status",
+							Options:    StatusFilterOptions(h.Filter),
+							Attributes: templ.Attributes{"aria-label": "Filter by status"},
+						})
+					</div>
+					@primitives.Button(primitives.ButtonProps{Label: "Filter", Type: "submit", Variant: primitives.ButtonSecondary, Class: "!py-gutter-sm"})
 				</form>
 			</div>
-			<div class="alert alert-info" role="alert">
-				<span class="mono-sm muted">{ h.Banner }</span>
-			</div>
-			<div class="metrics">
+			@primitives.Alert(primitives.AlertInfo, h.Banner)
+			<div class="grid min-w-0 grid-cols-1 gap-gutter-md sm:grid-cols-2 xl:grid-cols-4">
 				for _, metric := range h.Metrics {
-					<div class="metric">
-						<div class="metric-label">{ metric.Label }</div>
-						<div class={ "metric-value", templ.KV("telemetry-ok", metric.OK) }>{ metric.Value }</div>
-						<div class="metric-side">{ metric.Side }</div>
+					<div class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-lg">
+						<div class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ metric.Label }</div>
+						<div class={ "mt-gutter-xs font-headline text-headline-lg tabular-nums", templ.KV("text-success", metric.OK), templ.KV("text-light-on-surface dark:text-dark-on-surface", !metric.OK) }>{ metric.Value }</div>
+						<div class="font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ metric.Side }</div>
 					</div>
 				}
 			</div>
-			<div class="split">
-				<div id="history-table">
+			<div class="grid min-w-0 grid-cols-1 gap-gutter-lg lg:grid-cols-[minmax(0,1fr)_360px]">
+				<div class="min-w-0">
 					@HistoryTable(h)
 				</div>
-				<div id="trace">
+				<div id="trace" class="min-w-0">
 					if h.Trace != nil {
 						@TracePane(*h.Trace)
 					} else {
@@ -59,42 +61,45 @@ templ HistoryPageView(h HistoryPage) {
 }
 
 templ HistoryTable(h HistoryPage) {
-	<div class="table-wrap">
-		<table class="data">
-			<thead>
-				<tr>
-					<th>Run ID</th>
-					<th>Directive</th>
-					<th>Tokens</th>
-					<th>Duration</th>
-					<th>Status</th>
+	@patterns.DataTable("history-table", false, []patterns.TableColumn{
+		{Key: "id", Label: "Run ID"},
+		{Key: "directive", Label: "Directive"},
+		{Key: "tokens", Label: "Tokens"},
+		{Key: "duration", Label: "Duration"},
+		{Key: "status", Label: "Status"},
+	}) {
+		if len(h.Runs) == 0 {
+			<tr>
+				<td colspan="5" class="px-gutter-lg py-gutter-xl">
+					@primitives.EmptyState("history", "No runs recorded", "No runs match this filter.")
+
+				</td>
+			</tr>
+		} else {
+			for _, run := range h.Runs {
+				<tr
+					class="cursor-pointer transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container aria-selected:bg-light-surface-container-high aria-selected:dark:bg-dark-surface-container-high"
+					aria-selected={ strconv.FormatBool(run.Active) }
+					hx-get={ templ.URL("/history/" + url.PathEscape(run.ID)) }
+					hx-target="#trace"
+					hx-swap="innerHTML"
+					hx-push-url="true"
+				>
+					<td class="px-gutter-lg py-gutter-md"><span class="font-mono text-mono-sm text-light-primary dark:text-dark-primary" title={ run.Started }>{ run.ID }</span></td>
+					<td class="px-gutter-lg py-gutter-md font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ ShortTask(run.Task) }</td>
+					<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ run.Tokens }</td>
+					<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ run.Duration }</td>
+					<td class="px-gutter-lg py-gutter-md">@StatusBadge(run.Status)</td>
 				</tr>
-			</thead>
-			<tbody>
-				if len(h.Runs) == 0 {
-					<tr>
-						<td colspan="5">
-							<div class="empty">No runs recorded for this filter.</div>
-						</td>
-					</tr>
-				} else {
-					for _, run := range h.Runs {
-						<tr
-							aria-selected={ strconv.FormatBool(run.Active) }
-							hx-get={ templ.URL("/history/" + url.PathEscape(run.ID)) }
-							hx-target="#trace"
-							hx-swap="innerHTML"
-							hx-push-url="true"
-						>
-							<td><span class="mono-sm" title={ run.Started }>{ run.ID }</span></td>
-							<td>{ ShortTask(run.Task) }</td>
-							<td class="mono-sm">{ run.Tokens }</td>
-							<td class="mono-sm">{ run.Duration }</td>
-							<td><span class={ "tag", StatusClass(run.Status) }>{ run.Status }</span></td>
-						</tr>
-					}
-				}
-			</tbody>
-		</table>
-	</div>
+			}
+		}
+	}
+}
+
+func StatusFilterOptions(current string) []primitives.SelectOption {
+	out := []primitives.SelectOption{{Value: "", Label: "All statuses", Selected: current == ""}}
+	for _, status := range StatusOptions() {
+		out = append(out, primitives.SelectOption{Value: status, Label: status, Selected: current == status})
+	}
+	return out
 }

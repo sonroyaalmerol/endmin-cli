@@ -1,13 +1,6 @@
 (() => {
   "use strict";
   const stream = () => document.getElementById("stream");
-  const arm = (root) => {
-    const scope = root && root.querySelectorAll ? root : document;
-    scope.querySelectorAll(".toast:not([data-armed])").forEach((toast) => {
-      toast.dataset.armed = "true";
-      window.setTimeout(() => toast.remove(), Number(toast.dataset.ttl || 6000));
-    });
-  };
   const scrollStream = () => {
     const el = stream();
     if (!el || el.dataset.pinned === "false") return;
@@ -35,23 +28,14 @@
     const tab = event.target.closest("[data-tab]");
     if (tab) selectTab(tab);
   });
-  document.addEventListener("htmx:responseError", (event) => {
-    const xhr = event.detail && event.detail.xhr;
-    const toasts = document.getElementById("toasts");
-    if (!xhr || !toasts || !xhr.responseText) return;
-    toasts.insertAdjacentHTML("beforeend", xhr.responseText);
-    arm(document);
-  });
   document.addEventListener("htmx:sseMessage", scrollStream);
-  document.addEventListener("htmx:afterSwap", (event) => {
-    scrollStream();
-    arm(event.target);
-  });
+  document.addEventListener("htmx:afterSwap", scrollStream);
+  document.addEventListener("htmx:oobAfterSwap", scrollStream);
   document.addEventListener("DOMContentLoaded", () => {
     scrollStream();
-    arm(document);
     const el = stream();
     if (!el) return;
+    el.dataset.pinned = "true";
     el.addEventListener("scroll", () => {
       el.dataset.pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 120 ? "true" : "false";
     });

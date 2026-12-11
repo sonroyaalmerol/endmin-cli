@@ -3,35 +3,38 @@ package views
 import (
 	"net/url"
 	"strconv"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 )
 
 templ TraceEmpty() {
-	<div class="inspector">
-		<div class="hazard"></div>
-		<div class="inspector-head">
-			<div class="eyebrow">TRACE</div>
-			<h2>Tool Execution Span</h2>
+	<div class="flex min-w-0 flex-col rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low">
+		<div class="h-1 hazard-stripe"></div>
+		<div class="flex flex-col gap-gutter-xs border-b border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg">
+			<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">TRACE</div>
+			<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Tool Execution Span</h2>
 		</div>
-		<div class="trace-list">
-			<div class="empty">Select a run to inspect its trace.</div>
+		<div class="p-gutter-lg">
+			@primitives.EmptyState("manage_search", "No trace selected", "Select a run to inspect its trace.")
+
 		</div>
 	</div>
 }
 
 templ TracePane(t TracePage) {
-	<div class="inspector">
-		<div class="hazard"></div>
-		<div class="inspector-head">
-			<div class="eyebrow">{ "TRACE // " + t.RunID }</div>
-			<h2>Tool Execution Span</h2>
-			<div class="mono-sm muted">{ t.Status } · { t.Duration } · { strconv.Itoa(len(t.Events)) } of { strconv.Itoa(t.Total) } events</div>
+	<div class="flex min-w-0 flex-col rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low">
+		<div class="h-1 hazard-stripe"></div>
+		<div class="flex flex-col gap-gutter-xs border-b border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg">
+			<div class="break-all font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">{ "TRACE // " + t.RunID }</div>
+			<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Tool Execution Span</h2>
+			<div class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ t.Status } · { t.Duration } · { strconv.Itoa(len(t.Events)) } of { strconv.Itoa(t.Total) } events</div>
 			if t.Task != "" {
-				<div class="mono-sm muted">{ ShortTask(t.Task) }</div>
+				<div class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ ShortTask(t.Task) }</div>
 			}
 		</div>
-		<div class="tabs" role="tablist">
+		<div class="flex items-center gap-gutter-xs overflow-x-auto border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-md scroll-thin" role="tablist">
 			<a
-				class="tab"
+				class="border-b-2 border-transparent px-gutter-md py-gutter-xs font-label text-label-lg uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant aria-selected:border-endfield-volt aria-selected:text-light-on-surface aria-selected:dark:text-dark-on-surface"
 				role="tab"
 				aria-selected={ strconv.FormatBool(t.Filter == "") }
 				href={ templ.URL("/history/" + url.PathEscape(t.RunID)) }
@@ -42,7 +45,7 @@ templ TracePane(t TracePage) {
 			>ALL</a>
 			for _, typ := range t.Types {
 				<a
-					class="tab"
+					class="border-b-2 border-transparent px-gutter-md py-gutter-xs font-label text-label-lg uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant aria-selected:border-endfield-volt aria-selected:text-light-on-surface aria-selected:dark:text-dark-on-surface"
 					role="tab"
 					aria-selected={ strconv.FormatBool(t.Filter == typ) }
 					href={ templ.URL("/history/" + url.PathEscape(t.RunID) + "?type=" + url.QueryEscape(typ)) }
@@ -53,23 +56,27 @@ templ TracePane(t TracePage) {
 				>{ typ }</a>
 			}
 		</div>
-		<div class="trace-list">
+		<div class="flex min-w-0 flex-col gap-gutter-sm p-gutter-md">
 			if t.Truncated > 0 {
-				<div class="alert alert-info" role="alert">
-					<span class="mono-sm muted">{ strconv.Itoa(t.Truncated) } earlier events are not retained (in-memory cap).</span>
-				</div>
+				@primitives.Alert(primitives.AlertInfo, strconv.Itoa(t.Truncated)+" earlier events are not retained (in-memory cap).")
 			}
 			if len(t.Events) == 0 {
-				<div class="empty">No events recorded for this filter.</div>
+				@primitives.EmptyState("manage_search", "No events", "No events recorded for this filter.")
+
 			} else {
 				for _, event := range t.Events {
-					<div class="trace-row">
-						<details>
-							<summary>{ strconv.Itoa(event.Index) + ". " + event.Type } <span class="muted">{ event.Time }</span></summary>
-							if event.Summary != "" {
-								<div class="mono-sm muted">{ event.Summary }</div>
-							}
-							<pre class="trace-json">{ event.JSON }</pre>
+					<div class="trace-row min-w-0">
+						<details class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container">
+							<summary class="flex cursor-pointer items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">
+								<span class="break-all">{ strconv.Itoa(event.Index) + ". " + event.Type }</span>
+								<span class="shrink-0 text-light-on-surface-variant dark:text-dark-on-surface-variant">{ event.Time }</span>
+							</summary>
+							<div class="flex min-w-0 flex-col gap-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm">
+								if event.Summary != "" {
+									<div class="break-words whitespace-pre-wrap font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ event.Summary }</div>
+								}
+								<pre class="trace-json max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant scroll-thin">{ event.JSON }</pre>
+							</div>
 						</details>
 					</div>
 				}

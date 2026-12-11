@@ -1,118 +1,112 @@
 package views
 
+import "github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+
 templ ConfigPageView(c ConfigPage) {
 	@Layout(c.Page) {
-		<main class="page page-narrow">
-			<div>
-				<div class="eyebrow">SYSTEM // PARAMETERS</div>
-				<h1>Agent & Model Configuration</h1>
+		<main class="relative z-10 mx-auto flex w-full min-w-0 max-w-5xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
+			<div class="flex flex-col gap-gutter-xs">
+				<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">SYSTEM // PARAMETERS</div>
+				<h1 class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Agent & Model Configuration</h1>
 			</div>
-			<div class="alert alert-info" role="alert">
-				<span class="item-body">Read-only view of the running core. Configuration comes from flags, environment and { c.AgentDir }.</span>
-			</div>
-			<section class="section">
-				<div class="section-aside">
-					<h2>Model Routing</h2>
-					<p>Driver, available models and the workflow routing file used by the core.</p>
+			@primitives.Alert(primitives.AlertInfo, "Read-only view of the running core. Configuration comes from flags, environment and "+c.AgentDir+".")
+			<section class="grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl">
+				<div class="flex flex-col gap-gutter-xs">
+					<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Model Routing</h2>
+					<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Driver, available models and the workflow routing file used by the core.</p>
 				</div>
-				<div class="section-body">
-					<div class="field">
-						<label>Primary Driver</label>
-						<div class="mono">{ fallback(c.Driver, "unknown") }</div>
+				<div class="flex min-w-0 flex-col gap-gutter-md">
+					<div class="grid min-w-0 grid-cols-1 gap-gutter-md sm:grid-cols-2">
+						@primitives.Input(primitives.InputProps{Label: "Primary Driver", Value: fallback(c.Driver, "unknown"), Disabled: true})
+						@primitives.Input(primitives.InputProps{Label: "Default Model", Value: fallback(c.DefaultModel, "driver default"), Disabled: true})
+						@primitives.Input(primitives.InputProps{Label: "Default Effort", Value: fallback(c.DefaultEffort, "driver default"), Disabled: true})
 					</div>
-					<div class="field">
-						<label>Default Model</label>
-						<div class="mono">{ fallback(c.DefaultModel, "driver default") }</div>
-					</div>
-					<div class="field">
-						<label>Default Effort</label>
-						<div class="mono">{ fallback(c.DefaultEffort, "driver default") }</div>
-					</div>
-					<div class="field">
-						<label>Available Models</label>
+					<div class="flex flex-col gap-gutter-sm">
+						<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Available Models</span>
 						if len(c.Models) == 0 {
-							<div class="empty">No models reported by the driver.</div>
+							@primitives.EmptyState("smart_toy", "No models reported", "The driver did not report any models.")
+
 						} else {
-							for _, model := range c.Models {
-								<div class="server-row">
-									<span class="server-dot"></span>
-									<span class="mono">{ model.ID }</span>
-									if model.Name != "" && model.Name != model.ID {
-										<span class="mono-sm muted">{ model.Name }</span>
-									}
-								</div>
-							}
-						}
-					</div>
-					<div class="field">
-						<label>Workflow Routing</label>
-						if c.RoutingOK {
-							<pre class="mono-block">{ c.RoutingJSON }</pre>
-						} else {
-							<div class="empty">No workflow-models.json in { c.AgentDir }.</div>
-						}
-					</div>
-					<div class="field">
-						<label>Defaults</label>
-						<div class="mono-sm muted">cwd: { fallback(c.DefaultCwd, "—") }</div>
-						<div class="mono-sm muted">add-dirs: { fallback(JoinList(c.AddDirs), "—") }</div>
-						<div class="mono-sm muted">permission timeout: { c.PermissionWait }</div>
-						<div class="mono-sm muted">cancel grace: { c.CancelGrace }</div>
-					</div>
-				</div>
-			</section>
-			<section class="section">
-				<div class="section-aside">
-					<h2>Execution Policies</h2>
-					<p>Permission gating and policy violations reported by the workflow.</p>
-				</div>
-				<div class="section-body">
-					<div class="toggle">
-						<span class="server-dot"></span>
-						<div>
-							<div class="toggle-title">Permission routing</div>
-							<div class="muted">Approval requests are surfaced in the operator stream and answered through this UI.</div>
-						</div>
-					</div>
-					<div class="empty">No custom policies installed; all permission requests are routed to this UI.</div>
-					<div class="mono-sm muted">policy violations across recorded runs: { FormatInt(c.PolicyCount) }</div>
-				</div>
-			</section>
-			<section class="section">
-				<div class="section-aside">
-					<h2>MCP Tooling</h2>
-					<p>Tool inventory reported by the most recent workflow update.</p>
-				</div>
-				<div class="section-body">
-					if c.ToolsKnown {
-						for _, tool := range c.Tools {
-							<div class="server-row">
-								<span class="server-dot"></span>
-								<span class="mono">{ tool }</span>
+							<div class="grid min-w-0 grid-cols-1 gap-gutter-sm sm:grid-cols-2 xl:grid-cols-3">
+								for _, model := range c.Models {
+									<div class="flex min-w-0 flex-col gap-gutter-xs rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container px-gutter-sm py-gutter-xs">
+										<div class="flex min-w-0 items-center gap-gutter-sm">
+											<span class="h-2 w-2 shrink-0 bg-endfield-volt diamond-pip" aria-hidden="true"></span>
+											<span class="truncate font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface" title={ model.ID }>{ model.ID }</span>
+										</div>
+										if model.Name != "" && model.Name != model.ID {
+											<span class="truncate pl-gutter-md font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" title={ model.Name }>{ model.Name }</span>
+										}
+									</div>
+								}
 							</div>
 						}
-					} else {
-						<div class="empty">No tool inventory reported by core.</div>
-					}
-					<div class="field">
-						<label>Server Latency</label>
-						<div class="mono-sm muted">Not reported by core.</div>
+					</div>
+					<div class="flex flex-col gap-gutter-sm">
+						<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Workflow Routing</span>
+						if c.RoutingOK {
+							<pre class="trace-json max-h-64 overflow-auto rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant scroll-thin">{ c.RoutingJSON }</pre>
+						} else {
+							<div class="rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">No workflow-models.json in { c.AgentDir }.</div>
+						}
+					</div>
+					<div class="flex flex-col gap-gutter-xs font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+						<span class="font-mono text-label-sm uppercase tracking-wider">Defaults</span>
+						<span class="break-all">cwd: { fallback(c.DefaultCwd, "—") }</span>
+						<span class="break-all">add-dirs: { fallback(JoinList(c.AddDirs), "—") }</span>
+						<span>permission timeout: { c.PermissionWait }</span>
+						<span>cancel grace: { c.CancelGrace }</span>
 					</div>
 				</div>
 			</section>
-			<section class="section">
-				<div class="section-aside">
-					<h2 class="text-error">Danger Zone</h2>
-					<p>Stop work across the process. These actions cannot be undone.</p>
+			<section class="grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl">
+				<div class="flex flex-col gap-gutter-xs">
+					<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Execution Policies</h2>
+					<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Permission gating and policy violations reported by the workflow.</p>
 				</div>
-				<div class="section-body">
-					<div class="danger">
-						<h2>Run Control</h2>
+				<div class="flex min-w-0 flex-col gap-gutter-md">
+					@primitives.Switch(primitives.SwitchProps{Title: "Permission routing", Description: "Approval requests are surfaced in the operator stream and answered through this UI.", Checked: true})
+					<div class="rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">No custom policies installed; all permission requests are routed to this UI.</div>
+					<span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">policy violations across recorded runs: { FormatInt(c.PolicyCount) }</span>
+				</div>
+			</section>
+			<section class="grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl">
+				<div class="flex flex-col gap-gutter-xs">
+					<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">MCP Tooling</h2>
+					<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Tool inventory reported by the most recent workflow update.</p>
+				</div>
+				<div class="flex min-w-0 flex-col gap-gutter-md">
+					if c.ToolsKnown {
+						<div class="grid min-w-0 grid-cols-1 gap-gutter-sm sm:grid-cols-2">
+							for _, tool := range c.Tools {
+								<div class="flex min-w-0 items-center gap-gutter-sm rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container px-gutter-sm py-gutter-xs">
+									<span class="h-2 w-2 shrink-0 rounded-full bg-success" aria-hidden="true"></span>
+									<span class="truncate font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ tool }</span>
+								</div>
+							}
+						</div>
+					} else {
+						<div class="rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">No tool inventory reported by core.</div>
+					}
+					<div class="flex flex-col gap-gutter-xs">
+						<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Server Latency</span>
+						<span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Not reported by core.</span>
+					</div>
+				</div>
+			</section>
+			<section class="grid min-w-0 grid-cols-1 gap-gutter-lg md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl">
+				<div class="flex flex-col gap-gutter-xs">
+					<h2 class="font-headline text-headline-md text-light-error dark:text-dark-error">Danger Zone</h2>
+					<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Stop work across the process. These actions cannot be undone.</p>
+				</div>
+				<div class="flex min-w-0 flex-col gap-gutter-md rounded-xs border border-light-error dark:border-dark-error bg-light-error-container/10 p-gutter-lg">
+					<h2 class="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">Run Control</h2>
+					<div class="flex flex-wrap items-center gap-gutter-sm">
 						<form hx-post="/config/abort-all" hx-target="#toasts" hx-swap="beforeend" hx-confirm="Abort every live run?">
-							<button class="btn btn-danger" type="submit">Abort All Runs</button>
+							@primitives.Button(primitives.ButtonProps{Label: "Abort All Runs", Type: "submit", Variant: primitives.ButtonDanger})
 						</form>
 						<form hx-post="/config/close-finished" hx-target="#toasts" hx-swap="beforeend" hx-confirm="Close every idle or failed run?">
-							<button class="btn btn-secondary" type="submit">Close Finished Runs</button>
+							@primitives.Button(primitives.ButtonProps{Label: "Close Finished Runs", Type: "submit", Variant: primitives.ButtonSecondary})
 						</form>
 					</div>
 				</div>

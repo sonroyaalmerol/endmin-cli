@@ -121,19 +121,6 @@ func StatusOptions() []string {
 	return []string{"running", "idle", "failed", "closed"}
 }
 
-func StatusClass(status string) string {
-	switch status {
-	case "failed":
-		return "tag-error"
-	case "running":
-		return "tag-volt"
-	case "idle":
-		return "tag-ok"
-	default:
-		return ""
-	}
-}
-
 func JoinList(values []string) string {
 	return strings.Join(values, ", ")
 }

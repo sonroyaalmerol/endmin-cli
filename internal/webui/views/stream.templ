@@ -3,17 +3,20 @@ package views
 import (
 	"net/url"
 	"strconv"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/patterns"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 )
 
 templ StreamItemView(it StreamItem, runID string, live bool) {
-	<article class={ "stream-item", templ.KV("stream-error", it.Level == "error") } id={ "item-" + it.ID } data-kind={ itemDataKind(it) }>
+	<article class={ "min-w-0", templ.KV("border-l-2 border-light-error dark:border-dark-error pl-gutter-sm", it.Level == "error") } id={ "item-" + it.ID } data-kind={ itemDataKind(it) }>
 		@StreamBody(it, runID, live)
 	</article>
 }
 
 templ StreamItemOOB(it StreamItem, runID string, live bool) {
 	<article
-		class={ "stream-item", templ.KV("stream-error", it.Level == "error") }
+		class={ "min-w-0", templ.KV("border-l-2 border-light-error dark:border-dark-error pl-gutter-sm", it.Level == "error") }
 		id={ "item-" + it.ID }
 		data-kind={ itemDataKind(it) }
 		hx-swap-oob="outerHTML"
@@ -25,20 +28,27 @@ templ StreamItemOOB(it StreamItem, runID string, live bool) {
 templ StreamBody(it StreamItem, runID string, live bool) {
 	switch it.Kind {
 		case "user":
-			<div class="item-head">
-				<span>ENDMINISTRATOR // DIRECTIVE</span>
-				if it.Mode != "" {
-					<span class="tag">{ it.Mode }</span>
-				}
+			<div class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-high dark:bg-dark-surface-container-high p-gutter-md">
+				<div class="flex flex-wrap items-center justify-between gap-gutter-sm font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
+					<span>ENDMINISTRATOR // DIRECTIVE</span>
+					if it.Mode != "" {
+						@primitives.Badge(primitives.BadgeProps{Label: it.Mode, Variant: primitives.BadgeStatus})
+					}
+				</div>
+				<div class="mt-gutter-xs break-words whitespace-pre-wrap font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ it.Text }</div>
 			</div>
-			<div class="item-body">{ it.Text }</div>
 		case "assistant":
-			<div class="item-head"><span>ENDMINISTRATOR</span></div>
-			<div class="item-body">{ it.Text }</div>
+			<div class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md">
+				<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">ENDMINISTRATOR</div>
+				<div class="mt-gutter-xs break-words whitespace-pre-wrap font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ it.Text }</div>
+			</div>
 		case "thought":
-			<details>
-				<summary>REASONING</summary>
-				<div class="item-body">{ it.Text }</div>
+			<details class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest">
+				<summary class="flex cursor-pointer items-center justify-between gap-gutter-sm px-gutter-md py-gutter-xs font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
+					<span>REASONING</span>
+					<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">expand_more</span>
+				</summary>
+				<div class="border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm break-words whitespace-pre-wrap font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Text }</div>
 			</details>
 		case "tool":
 			@ToolCard(it, runID)
@@ -55,71 +65,72 @@ templ StreamBody(it StreamItem, runID string, live bool) {
 
 templ ToolCard(it StreamItem, runID string) {
 	if it.Tool != nil {
-		<div class="item-head">
-			<span>TOOL // { fallback(it.Tool.Kind, "other") }</span>
-			<span class={ "tag", templ.KV("tag-ok", it.Tool.Status == "completed"), templ.KV("tag-error", it.Tool.Status == "failed") }>{ fallback(it.Tool.Status, "pending") }</span>
-		</div>
-		<div class="item-title">{ fallback(it.Tool.Title, it.Tool.Name) }</div>
-		if len(it.Tool.Locations) > 0 {
-			<div class="mono-sm muted">{ it.Tool.Locations[0] }</div>
-		}
-		if it.Tool.Command != "" {
-			<div class="mono-sm">{ "$ " + it.Tool.Command }</div>
-		}
-		if it.Tool.Output != "" {
-			<div class="item-body mono-sm">{ Truncate(it.Tool.Output, 700) }</div>
-		}
-		if len(it.Tool.Diffs) > 0 {
-			<div class="mono-sm muted">{ strconv.Itoa(len(it.Tool.Diffs)) } file(s) changed</div>
-		}
-		if runID != "" && it.Tool.ID != "" {
-			<div class="card-foot">
-				<button
-					class="btn btn-ghost"
-					hx-get={ templ.URL("/runs/" + url.PathEscape(runID) + "/tools/" + url.PathEscape(it.Tool.ID)) }
-					hx-target="#inspector"
-					hx-swap="innerHTML"
-				>Inspect</button>
+		@patterns.Card(patterns.CardProps{Title: fallback(it.Tool.Title, it.Tool.Name), Meta: fallback(it.Tool.Kind, "other"), Variant: patterns.CardElevated}) {
+			<div class="flex flex-wrap items-center gap-gutter-sm">
+				@StatusBadge(it.Tool.Status)
+				if len(it.Tool.Locations) > 0 {
+					<span class="break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Tool.Locations[0] }</span>
+				}
 			</div>
+			if it.Tool.Command != "" {
+				<div class="break-words font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ "$ " + it.Tool.Command }</div>
+			}
+			if it.Tool.Output != "" {
+				<div class="max-h-48 overflow-auto break-words whitespace-pre-wrap font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant scroll-thin">{ Truncate(it.Tool.Output, 700) }</div>
+			}
+			if len(it.Tool.Diffs) > 0 {
+				<span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ strconv.Itoa(len(it.Tool.Diffs)) } file(s) changed</span>
+			}
+			if runID != "" && it.Tool.ID != "" {
+				@primitives.Button(primitives.ButtonProps{
+					Label:   "Inspect",
+					Variant: primitives.ButtonSecondary,
+					Class:   "!px-gutter-md !py-gutter-xs self-start",
+					Attributes: templ.Attributes{
+						"hx-get":     "/runs/" + url.PathEscape(runID) + "/tools/" + url.PathEscape(it.Tool.ID),
+						"hx-target":  "#inspector",
+						"hx-swap":    "innerHTML",
+					},
+				})
+			}
 		}
 	}
 }
 
 templ NoticeCard(it StreamItem) {
-	<div class="item-head">
-		<span>NOTICE // { fallback(it.Level, "info") }</span>
-		<span class="mono-sm muted">{ it.Time.Format("15:04:05") }</span>
-	</div>
-	<div class="item-title">{ it.Text }</div>
-	if len(it.Lines) > 0 {
-		<div class="item-body mono-sm">
-			for _, line := range it.Lines {
-				<div>{ line }</div>
-			}
-		</div>
+	@patterns.Card(patterns.CardProps{Title: it.Text, Meta: fallback(it.Level, "info"), Variant: patterns.CardElevated}) {
+		<span class="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Time.Format("15:04:05") }</span>
+		if len(it.Lines) > 0 {
+			<div class="flex flex-col gap-gutter-xs font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+				for _, line := range it.Lines {
+					<div class="break-words whitespace-pre-wrap">{ line }</div>
+				}
+			</div>
+		}
 	}
 }
 
 templ CheckCard(it StreamItem) {
 	if it.Check != nil {
-		<div class="item-head">
-			<span>CHECK // { fallback(it.Check.Stage, "checks") }</span>
-			if it.Check.Finished {
-				if it.Check.Failed > 0 {
-					<span class="tag tag-error">{ strconv.Itoa(it.Check.Failed) } failed</span>
+		@patterns.Card(patterns.CardProps{Title: "CHECK // " + fallback(it.Check.Stage, "checks"), Meta: it.Check.Scope, Variant: patterns.CardElevated}) {
+			<div class="flex flex-wrap items-center gap-gutter-sm">
+				if it.Check.Finished {
+					if it.Check.Failed > 0 {
+						@primitives.Badge(primitives.BadgeProps{Label: strconv.Itoa(it.Check.Failed) + " failed", Variant: primitives.BadgeError})
+					} else {
+						@primitives.Badge(primitives.BadgeProps{Label: strconv.Itoa(it.Check.Passed) + " passed", Variant: primitives.BadgeSuccess})
+					}
 				} else {
-					<span class="tag tag-ok">{ strconv.Itoa(it.Check.Passed) } passed</span>
-				}
-			} else {
-				<span class="tag">running</span>
-			}
-		</div>
-		if len(it.Check.Checks) > 0 {
-			<div class="item-body mono-sm">
-				for _, check := range it.Check.Checks {
-					<div>{ check }</div>
+					@primitives.Badge(primitives.BadgeProps{Label: "running", Variant: primitives.BadgeStatus})
 				}
 			</div>
+			if len(it.Check.Checks) > 0 {
+				<div class="flex flex-col gap-gutter-xs font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+					for _, check := range it.Check.Checks {
+						<div class="break-words whitespace-pre-wrap">{ check }</div>
+					}
+				</div>
+			}
 		}
 	}
 }

@@ -3,66 +3,80 @@ package views
 import (
 	"net/url"
 	"strconv"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 )
 
 templ FilesList(p Panes, runID string) {
 	if len(p.Files) == 0 {
-		<div class="empty">No files touched.</div>
+		<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">No files touched.</p>
 	} else {
-		for _, file := range p.Files {
-			if runID != "" {
-				<button
-					class="tree-file"
-					title={ file.Path }
-					hx-get={ templ.URL("/runs/" + url.PathEscape(runID) + "/tools/" + url.PathEscape(file.ToolID)) }
-					hx-target="#inspector"
-					hx-swap="innerHTML"
-				>
-					<span class={ "tree-status-" + file.Class }>{ file.Status }</span>
-					<span>{ file.Name }</span>
-					<span class="mono-sm muted">{ file.Dir }</span>
-				</button>
-			} else {
-				<span class="tree-file">
-					<span class={ "tree-status-" + file.Class }>{ file.Status }</span>
-					<span>{ file.Name }</span>
-					<span class="mono-sm muted">{ file.Dir }</span>
-				</span>
+		<ul class="flex min-w-0 flex-col gap-gutter-xs">
+			for _, file := range p.Files {
+				<li class="min-w-0">
+					if runID != "" {
+						<button
+							class="flex w-full min-w-0 items-center gap-gutter-sm rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container px-gutter-sm py-gutter-xs text-left transition-colors duration-state-change hover:border-endfield-volt"
+							title={ file.Path }
+							hx-get={ templ.URL("/runs/" + url.PathEscape(runID) + "/tools/" + url.PathEscape(file.ToolID)) }
+							hx-target="#inspector"
+							hx-swap="innerHTML"
+						>
+							<span class="material-symbols-outlined text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">description</span>
+							<span class={ "shrink-0 font-mono text-label-sm uppercase", FileStatusClass(file.Class) }>{ file.Status }</span>
+							<span class="min-w-0 flex-1 truncate font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ file.Name }</span>
+							<span class="max-w-[45%] shrink-0 truncate font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ file.Dir }</span>
+						</button>
+					} else {
+						<div class="flex min-w-0 items-center gap-gutter-sm rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container px-gutter-sm py-gutter-xs">
+							<span class="material-symbols-outlined text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">description</span>
+							<span class={ "shrink-0 font-mono text-label-sm uppercase", FileStatusClass(file.Class) }>{ file.Status }</span>
+							<span class="min-w-0 flex-1 truncate font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ file.Name }</span>
+							<span class="max-w-[45%] shrink-0 truncate font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ file.Dir }</span>
+						</div>
+					}
+				</li>
 			}
-		}
+		</ul>
 	}
 }
 
 templ TerminalPanel(p Panes) {
 	if len(p.Terminals) == 0 {
-		<span class="muted">No commands executed by this run.</span>
+		<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">No commands executed by this run.</p>
 	} else {
-		for _, tool := range p.Terminals {
-			<div class="term-pass">{ "$ " + fallback(tool.Command, tool.Title) }</div>
-			if tool.Output != "" {
-				<div>{ tool.Output }</div>
+		<div class="flex flex-col gap-gutter-md">
+			for _, tool := range p.Terminals {
+				<div class="min-w-0">
+					<div class="break-words text-light-on-surface dark:text-dark-on-surface">{ "$ " + fallback(tool.Command, tool.Title) }</div>
+					if tool.Output != "" {
+						<div class="break-words whitespace-pre-wrap text-light-on-surface-variant dark:text-dark-on-surface-variant">{ tool.Output }</div>
+					}
+				</div>
 			}
-		}
+		</div>
 	}
 }
 
 templ ChecksPanel(p Panes) {
 	if len(p.Checks) == 0 {
-		<span class="muted">No checks reported by this run.</span>
+		<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">No checks reported by this run.</p>
 	} else {
-		for _, check := range p.Checks {
-			<div>
-				<span class="label-sm">{ fallback(check.Stage, "CHECK") }</span>
-				if check.Finished {
-					<span class="tag tag-ok">{ strconv.Itoa(check.Passed) } pass</span>
-					if check.Failed > 0 {
-						<span class="tag tag-error">{ strconv.Itoa(check.Failed) } fail</span>
+		<div class="flex flex-col gap-gutter-sm">
+			for _, check := range p.Checks {
+				<div class="flex flex-wrap items-center gap-gutter-sm">
+					<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(check.Stage, "CHECK") }</span>
+					if check.Finished {
+						@primitives.Badge(primitives.BadgeProps{Label: strconv.Itoa(check.Passed) + " pass", Variant: primitives.BadgeSuccess})
+						if check.Failed > 0 {
+							@primitives.Badge(primitives.BadgeProps{Label: strconv.Itoa(check.Failed) + " fail", Variant: primitives.BadgeError})
+						}
+					} else {
+						@primitives.Badge(primitives.BadgeProps{Label: "running", Variant: primitives.BadgeStatus})
 					}
-				} else {
-					<span class="tag">running</span>
-				}
-			</div>
-		}
+				</div>
+			}
+		</div>
 	}
 }
 
@@ -77,6 +91,8 @@ templ PanesOOB(p Panes, runID string) {
 		@ChecksPanel(p)
 	</div>
 	if p.DiffCount > 0 {
-		<div id="inspector-empty" hx-swap-oob="innerHTML">Select a changed file to inspect.</div>
+		<div id="inspector-empty" hx-swap-oob="innerHTML">
+			<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Select a changed file to inspect.</p>
+		</div>
 	}
 }

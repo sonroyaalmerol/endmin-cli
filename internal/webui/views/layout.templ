@@ -1,119 +1,74 @@
 package views
 
-import "net/url"
+import (
+	"net/url"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/layouts"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+)
 
 templ Layout(p Page) {
-	<!DOCTYPE html>
-	<html lang="en" class="dark">
-		<head>
-			<meta charset="utf-8"/>
-			<meta name="viewport" content="width=device-width, initial-scale=1"/>
-			<meta name="htmx-config" content={ `{"includeIndicatorStyles":false}` }/>
-			<title>{ p.Title }</title>
-			<link rel="stylesheet" href={ templ.URL("/static/app.css?v=" + p.AssetVersion) }/>
-			<script src={ templ.URL("/static/htmx.min.js?v=" + p.AssetVersion) }></script>
-			<script src={ templ.URL("/static/sse.js?v=" + p.AssetVersion) }></script>
-			<script src={ templ.URL("/static/app.js?v=" + p.AssetVersion) } defer></script>
-		</head>
-		<body>
-			<div
-				class="sse-shell"
-				hx-ext="sse"
-				if p.StreamURL != "" {
-					sse-connect={ templ.URL(p.StreamURL) }
-					sse-close="end"
-				}
-			>
-				<header class="shell-header">
-					<div class="brand">
-						<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
-							<polygon points="3,2 21,2 22,3 22,18 18,22 3,22 2,21 2,3" stroke="#FFE100" stroke-width="1.75" fill="#1A1C20"></polygon>
-							<rect x="6" y="6" width="12" height="3" fill="#FFE100"></rect>
-							<rect x="6" y="11" width="8" height="2.5" fill="#E2E2E8"></rect>
-							<circle cx="17.5" cy="15.5" r="2" fill="#FFE100"></circle>
-						</svg>
-						<div class="brand-text">
-							<span class="brand-title">Endfield // Agent Core</span>
-							<span class="brand-subtitle">{ p.Repo }</span>
-						</div>
-					</div>
-					<nav class="nav" aria-label="Primary">
-						<a href="/workspace" if p.Active == "workspace" {
-							aria-current="page"
-						}>IDE</a>
-						<a href="/history" if p.Active == "history" {
-							aria-current="page"
-						}>Run History</a>
-						<a href="/config" if p.Active == "config" {
-							aria-current="page"
-						}>Config</a>
-					</nav>
-					if p.HasRun {
-						@RunStatus(p.Status, p.RunID)
-					} else {
-						<div id="run-status" class="header-actions">
-							<div class="telemetry">
-								<div class="telemetry-item">
-									<span class="telemetry-label">CTX</span>
-									<span>—</span>
-								</div>
-								<div class="telemetry-item">
-									<span class="telemetry-label">TESTS</span>
-									<span>—</span>
-								</div>
-								<div class="telemetry-item">
-									<span class="telemetry-label">LATENCY</span>
-									<span>—</span>
-								</div>
-							</div>
-							<span class="pill"><span class="pill-dot"></span>IDLE</span>
-						</div>
-					}
-				</header>
-				{ children... }
-			</div>
-			@Toasts()
-		</body>
-	</html>
+	@layouts.Base(layouts.Props{
+		Title:        p.Title,
+		Repo:         p.Repo,
+		AssetVersion: p.AssetVersion,
+		StreamURL:    p.StreamURL,
+		Nav: []layouts.NavLink{
+			{Label: "IDE", Href: "/workspace", Current: p.Active == "workspace"},
+			{Label: "Run History", Href: "/history", Current: p.Active == "history"},
+			{Label: "Config", Href: "/config", Current: p.Active == "config"},
+		},
+		Status: RunStatus(p.Status, p.RunID),
+	}) {
+		{ children... }
+	}
 }
 
 templ RunStatus(s StatusView, runID string) {
-	<div id="run-status" class="header-actions" sse-swap="status" hx-swap="outerHTML">
-		<div class="telemetry">
-			<div class="telemetry-item">
-				<span class="telemetry-label">CTX</span>
-				<span>{ s.ContextLabel() }</span>
+	<div id="run-status" class="flex min-w-0 flex-wrap items-center justify-end gap-gutter-md" sse-swap="status" hx-swap="outerHTML">
+		<div class="hidden sm:flex items-center gap-gutter-lg font-mono text-mono-sm tabular-nums">
+			<div class="flex items-center gap-gutter-xs">
+				<span class="uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">CTX</span>
+				<span class="text-light-on-surface dark:text-dark-on-surface">{ s.ContextLabel() }</span>
 			</div>
-			<div class="telemetry-item">
-				<span class="telemetry-label">TESTS</span>
-				<span class={ "mono", templ.KV("telemetry-ok", s.TestsOK()) }>{ s.TestsLabel() }</span>
+			<div class="flex items-center gap-gutter-xs">
+				<span class="uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">TESTS</span>
+				<span class={ templ.KV("text-success", s.TestsOK()), templ.KV("text-light-on-surface dark:text-dark-on-surface", !s.TestsOK()) }>{ s.TestsLabel() }</span>
 			</div>
-			<div class="telemetry-item">
-				<span class="telemetry-label">LATENCY</span>
-				<span>{ s.DurationLabel() }</span>
+			<div class="flex items-center gap-gutter-xs">
+				<span class="uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">LATENCY</span>
+				<span class="text-light-on-surface dark:text-dark-on-surface">{ s.DurationLabel() }</span>
 			</div>
 		</div>
-		<span class="pill"><span class="pill-dot"></span>{ s.StatusLabel() }</span>
+		<span class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface">
+			<span class={ "w-2 h-2 rounded-full", StatusDotClass(s.Status) }></span>
+			{ s.StatusLabel() }
+		</span>
 		if s.Status == "running" {
-			<button
-				class="btn btn-secondary"
-				hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/abort") }
-				hx-target="#run-status"
-				hx-swap="outerHTML"
-				hx-confirm="Abort this run?"
-			>Abort</button>
+			@primitives.Button(primitives.ButtonProps{
+				Label:   "Abort",
+				Variant: primitives.ButtonSecondary,
+				Class:   "!px-gutter-md !py-gutter-xs",
+				Attributes: templ.Attributes{
+					"hx-post":    "/runs/" + url.PathEscape(runID) + "/abort",
+					"hx-target":  "#run-status",
+					"hx-swap":    "outerHTML",
+					"hx-confirm": "Abort this run?",
+				},
+			})
 		}
 		if s.Closable {
-			<button
-				class="btn btn-secondary"
-				hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/close") }
-				hx-target="#run-status"
-				hx-swap="outerHTML"
-				hx-confirm="Close this run?"
-			>Close</button>
-		}
-		if !s.Live() && !s.Closable {
-			<span class="tag">CLOSED</span>
+			@primitives.Button(primitives.ButtonProps{
+				Label:   "Close",
+				Variant: primitives.ButtonSecondary,
+				Class:   "!px-gutter-md !py-gutter-xs",
+				Attributes: templ.Attributes{
+					"hx-post":    "/runs/" + url.PathEscape(runID) + "/close",
+					"hx-target":  "#run-status",
+					"hx-swap":    "outerHTML",
+					"hx-confirm": "Close this run?",
+				},
+			})
 		}
 	</div>
 }

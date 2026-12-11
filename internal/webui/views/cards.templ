@@ -2,186 +2,189 @@ package views
 
 import (
 	"net/url"
-	"strconv"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/patterns"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 )
 
 templ PermissionCardView(it StreamItem, runID string, live bool) {
 	if it.Permission != nil {
-		<div class="item-head">
-			<span>APPROVAL REQ</span>
-			if it.Permission.Resolved {
-				if it.Permission.Cancelled {
-					<span class="tag tag-error">CANCELLED</span>
+		@patterns.Card(patterns.CardProps{Title: fallback(it.Permission.Title, "Permission request"), Meta: "APPROVAL REQ", Variant: patterns.CardAction}) {
+			<div class="flex flex-wrap items-center gap-gutter-sm">
+				if it.Permission.Resolved {
+					if it.Permission.Cancelled {
+						@primitives.Badge(primitives.BadgeProps{Label: "CANCELLED", Variant: primitives.BadgeError})
+					} else {
+						@primitives.Badge(primitives.BadgeProps{Label: "COMMITTED", Variant: primitives.BadgeSuccess})
+					}
+				} else if !live {
+					@primitives.Badge(primitives.BadgeProps{Label: "EXPIRED", Variant: primitives.BadgeStatus})
 				} else {
-					<span class="tag tag-ok">COMMITTED</span>
+					@primitives.Badge(primitives.BadgeProps{Label: "PENDING", Variant: primitives.BadgeNumeric})
 				}
-			} else if !live {
-				<span class="tag">EXPIRED</span>
-			} else {
-				<span class="tag tag-volt">PENDING</span>
-			}
-		</div>
-		<div class="item-title">{ fallback(it.Permission.Title, "Permission request") }</div>
-		if it.Permission.Tool != "" {
-			<div class="mono-sm muted">{ it.Permission.Tool }</div>
-		}
-		if it.Permission.Resolved {
-			if it.Permission.OptionID != "" {
-				<div class="mono-sm muted">option: { it.Permission.OptionID }</div>
-			}
-		} else if live && len(it.Permission.Options) > 0 {
-			<form
-				class="card-foot"
-				hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/permissions/" + url.PathEscape(it.Permission.RequestID)) }
-				hx-target={ "#item-" + it.ID }
-				hx-swap="outerHTML"
-			>
-				for _, option := range it.Permission.Options {
-					<button class={ "btn", OptionClass(option.Kind) } type="submit" name="option" value={ option.ID }>{ option.Name }</button>
+				if it.Permission.Tool != "" {
+					<span class="break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Permission.Tool }</span>
 				}
-			</form>
+			</div>
+			if it.Permission.Resolved {
+				if it.Permission.OptionID != "" {
+					<div class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">option: { it.Permission.OptionID }</div>
+				}
+			} else if live && len(it.Permission.Options) > 0 {
+				<form
+					class="flex flex-wrap items-center gap-gutter-sm"
+					hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/permissions/" + url.PathEscape(it.Permission.RequestID)) }
+					hx-target={ "#item-" + it.ID }
+					hx-swap="outerHTML"
+				>
+					for _, option := range it.Permission.Options {
+						@primitives.Button(primitives.ButtonProps{
+							Label:      option.Name,
+							Type:       "submit",
+							Variant:    OptionVariant(option.Kind),
+							Class:      "!px-gutter-md !py-gutter-xs",
+							Attributes: templ.Attributes{"name": "option", "value": option.ID},
+						})
+					}
+				</form>
+			}
 		}
 	}
 }
 
 templ UIRequestCardView(it StreamItem, runID string, live bool) {
 	if it.UI != nil {
-		<div class="item-head">
-			<span>OPERATOR INPUT</span>
-			if it.UI.Resolved {
-				if it.UI.Cancelled {
-					<span class="tag tag-error">CANCELLED</span>
-				} else {
-					<span class="tag tag-ok">ANSWERED</span>
-				}
-			} else if !live {
-				<span class="tag">EXPIRED</span>
-			} else {
-				<span class="tag tag-volt">PENDING</span>
-			}
-		</div>
-		<div class="item-title">{ fallback(it.UI.Title, "Operator input") }</div>
-		if it.UI.Resolved {
-			if it.UI.Value != "" {
-				<div class="item-body mono-sm">{ it.UI.Value }</div>
-			}
-		} else if live {
-			if it.UI.Kind == "select" {
-				<form
-					class="card-foot"
-					hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/ui/" + url.PathEscape(it.UI.RequestID)) }
-					hx-target={ "#item-" + it.ID }
-					hx-swap="outerHTML"
-				>
-					for _, option := range it.UI.Options {
-						<button class="btn btn-secondary" type="submit" name="value" value={ option }>{ option }</button>
+		@patterns.Card(patterns.CardProps{Title: fallback(it.UI.Title, "Operator input"), Meta: "OPERATOR INPUT", Variant: patterns.CardElevated}) {
+			<div class="flex flex-wrap items-center gap-gutter-sm">
+				if it.UI.Resolved {
+					if it.UI.Cancelled {
+						@primitives.Badge(primitives.BadgeProps{Label: "CANCELLED", Variant: primitives.BadgeError})
+					} else {
+						@primitives.Badge(primitives.BadgeProps{Label: "ANSWERED", Variant: primitives.BadgeSuccess})
 					}
-					<button class="btn btn-ghost" type="submit" name="ok" value="false">Cancel</button>
-				</form>
-			} else {
-				<form
-					class="card-foot"
-					hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/ui/" + url.PathEscape(it.UI.RequestID)) }
-					hx-target={ "#item-" + it.ID }
-					hx-swap="outerHTML"
-				>
-					<textarea name="value" rows="4">{ it.UI.Content }</textarea>
-					<div class="card-foot">
-						<button class="btn btn-ghost" type="submit" name="ok" value="false">Cancel</button>
-						<button class="btn btn-primary" type="submit">Send</button>
-					</div>
-				</form>
+				} else if !live {
+					@primitives.Badge(primitives.BadgeProps{Label: "EXPIRED", Variant: primitives.BadgeStatus})
+				} else {
+					@primitives.Badge(primitives.BadgeProps{Label: "PENDING", Variant: primitives.BadgeNumeric})
+				}
+			</div>
+			if it.UI.Resolved {
+				if it.UI.Value != "" {
+					<div class="break-words whitespace-pre-wrap font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ it.UI.Value }</div>
+				}
+			} else if live {
+				if it.UI.Kind == "select" {
+					<form
+						class="flex flex-wrap items-center gap-gutter-sm"
+						hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/ui/" + url.PathEscape(it.UI.RequestID)) }
+						hx-target={ "#item-" + it.ID }
+						hx-swap="outerHTML"
+					>
+						for _, option := range it.UI.Options {
+							@primitives.Button(primitives.ButtonProps{
+								Label:      option,
+								Type:       "submit",
+								Variant:    primitives.ButtonSecondary,
+								Class:      "!px-gutter-md !py-gutter-xs",
+								Attributes: templ.Attributes{"name": "value", "value": option},
+							})
+						}
+						@primitives.Button(primitives.ButtonProps{
+							Label:      "Cancel",
+							Type:       "submit",
+							Variant:    primitives.ButtonSecondary,
+							Class:      "!px-gutter-md !py-gutter-xs",
+							Attributes: templ.Attributes{"name": "ok", "value": "false"},
+						})
+					</form>
+				} else {
+					<form
+						class="flex flex-col gap-gutter-sm"
+						hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/ui/" + url.PathEscape(it.UI.RequestID)) }
+						hx-target={ "#item-" + it.ID }
+						hx-swap="outerHTML"
+					>
+						@primitives.Textarea(primitives.TextareaProps{Name: "value", Rows: 4, Value: it.UI.Content})
+						<div class="flex items-center justify-end gap-gutter-sm">
+							@primitives.Button(primitives.ButtonProps{
+								Label:      "Cancel",
+								Type:       "submit",
+								Variant:    primitives.ButtonSecondary,
+								Class:      "!px-gutter-md !py-gutter-xs",
+								Attributes: templ.Attributes{"name": "ok", "value": "false"},
+							})
+							@primitives.Button(primitives.ButtonProps{Label: "Send", Type: "submit", Variant: primitives.ButtonPrimary, Class: "!px-gutter-md !py-gutter-xs"})
+						</div>
+					</form>
+				}
 			}
 		}
 	}
 }
 
 templ DiffBlock(diff FileDiff) {
-	<div class="annot-label">{ diff.Path }</div>
+	<div class="mb-gutter-sm font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">{ diff.Path }</div>
 	for _, line := range diff.Lines {
-		<div class={ "diff-row", line.Op }>
-			<span class="diff-ln">{ diffNumber(line) }</span>
-			<span class="diff-sign">{ diffSign(line.Op) }</span>
-			<span>{ line.Text }</span>
+		<div class={ "flex min-w-0 gap-gutter-md px-gutter-sm py-0.5", DiffLineClass(line.Op) }>
+			<span class="w-8 shrink-0 text-right tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ diffNumber(line) }</span>
+			<span class="w-4 shrink-0">{ diffSign(line.Op) }</span>
+			<span class="min-w-0 break-words whitespace-pre-wrap">{ line.Text }</span>
 		</div>
 	}
 }
 
 templ ToolInspector(tool ToolView) {
-	<div class="code-panel">
-		<div class="item-head">
-			<span>TOOL // { fallback(tool.Kind, "other") }</span>
-			<span class={ "tag", templ.KV("tag-ok", tool.Status == "completed"), templ.KV("tag-error", tool.Status == "failed") }>{ fallback(tool.Status, "pending") }</span>
+	<div class="min-w-0 overflow-x-auto bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-lg font-mono text-mono-sm scroll-thin">
+		<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+			<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">TOOL // { fallback(tool.Kind, "other") }</span>
+			@StatusBadge(tool.Status)
 		</div>
-		<h2>{ fallback(tool.Title, tool.Name) }</h2>
+		<h2 class="mt-gutter-sm font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">{ fallback(tool.Title, tool.Name) }</h2>
 		if len(tool.Locations) > 0 {
-			<div class="mono-sm muted">
+			<div class="mt-gutter-xs flex flex-col gap-gutter-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
 				for _, location := range tool.Locations {
-					<div>{ location }</div>
+					<div class="break-all">{ location }</div>
 				}
 			</div>
 		}
 		for _, diff := range tool.Diffs {
-			@DiffBlock(diff)
+			<div class="mt-gutter-md">
+				@DiffBlock(diff)
+			</div>
 		}
 		if tool.Command != "" {
-			<pre class="mono-block">{ "$ " + tool.Command }</pre>
+			<div class="mt-gutter-md break-words whitespace-pre-wrap rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md">{ "$ " + tool.Command }</div>
 		}
 		if tool.Output != "" {
-			<pre class="mono-block">{ tool.Output }</pre>
+			<div class="mt-gutter-md max-h-96 overflow-auto break-words whitespace-pre-wrap rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md scroll-thin">{ tool.Output }</div>
 		}
 	</div>
+}
+
+templ StatusBadge(status string) {
+	@primitives.Badge(primitives.BadgeProps{Label: fallback(status, "pending"), Variant: BadgeVariantForStatus(status)})
 }
 
 templ Toast(message string, level string) {
-	<div class={ "toast", templ.KV("toast-error", level == "error"), templ.KV("toast-ok", level == "ok") } data-ttl="6000" role="status">
-		{ message }
+	<div
+		role="status"
+		data-component-type="toast"
+		data-auto-dismiss="6000"
+		class={
+			"flex w-full items-start justify-between gap-gutter-md rounded-xs border px-gutter-lg py-gutter-md shadow-lg",
+			templ.KV("border-light-error dark:border-dark-error bg-light-error-container dark:bg-dark-error-container", level == "error"),
+			templ.KV("border-success bg-light-surface-container-high dark:bg-dark-surface-container-high", level != "error"),
+		}
+	>
+		<div class="flex items-start gap-gutter-sm">
+			<span class={ "material-symbols-outlined text-headline-sm shrink-0", templ.KV("text-light-error dark:text-dark-error", level == "error"), templ.KV("text-success", level != "error") } aria-hidden="true">{ ToastIcon(level) }</span>
+			<span class="break-words font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ message }</span>
+		</div>
+		<div class="flex shrink-0 items-center gap-gutter-sm">
+			<span class={ "font-mono text-label-sm uppercase", templ.KV("text-light-error dark:text-dark-error", level == "error"), templ.KV("text-success", level != "error") }>{ ToastTag(level) }</span>
+			<button type="button" data-ui-dismiss="true" aria-label="Dismiss notification" class="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface">
+				<span class="material-symbols-outlined text-body-md" aria-hidden="true">close</span>
+			</button>
+		</div>
 	</div>
-}
-
-templ Toasts() {
-	<div id="toasts" class="toasts" aria-live="polite"></div>
-}
-
-templ Empty(text string) {
-	<div class="empty">{ text }</div>
-}
-
-func diffNumber(line DiffLine) string {
-	if line.New > 0 {
-		return strconv.Itoa(line.New)
-	}
-	if line.Old > 0 {
-		return strconv.Itoa(line.Old)
-	}
-	return ""
-}
-
-func diffSign(op string) string {
-	switch op {
-	case "add":
-		return "+"
-	case "del":
-		return "-"
-	default:
-		return " "
-	}
-}
-
-func OptionClass(kind string) string {
-	switch {
-	case len(kind) >= 5 && kind[:5] == "allow":
-		return "btn-primary"
-	case len(kind) >= 6 && kind[:6] == "reject":
-		return "btn-danger"
-	default:
-		return "btn-secondary"
-	}
-}
-
-func itemDataKind(it StreamItem) string {
-	if it.Level == "error" {
-		return "error"
-	}
-	return it.Kind
 }
