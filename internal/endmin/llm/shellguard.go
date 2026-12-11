@@ -2,6 +2,7 @@ package llm
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -518,7 +519,7 @@ func isShellAssignment(token string) bool {
 	if index <= 0 {
 		return false
 	}
-	for position := 0; position < index; position++ {
+	for position := range index {
 		ch := token[position]
 		if ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || position > 0 && ch >= '0' && ch <= '9' {
 			continue
@@ -529,12 +530,7 @@ func isShellAssignment(token string) bool {
 }
 
 func hasShellFlag(args []string, name string) bool {
-	for _, arg := range args {
-		if arg == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(args, name)
 }
 
 func leadingShellFlags(args []string) []string {
@@ -643,7 +639,7 @@ func readsShellScriptFromStdin(args []string) bool {
 
 func onlyMutatingFind(args []string) bool {
 	mutating := false
-	for index := 0; index < len(args); index++ {
+	for index := range args {
 		arg := args[index]
 		if arg == "-delete" {
 			mutating = true

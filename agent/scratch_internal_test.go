@@ -20,8 +20,8 @@ func TestScratchEnvStartsFromProcessEnvironment(t *testing.T) {
 	counts := map[string]int{}
 	for _, entry := range env {
 		key := entry
-		if index := strings.IndexByte(entry, '='); index >= 0 {
-			key = entry[:index]
+		if before, _, ok := strings.Cut(entry, "="); ok {
+			key = before
 		}
 		counts[key]++
 	}

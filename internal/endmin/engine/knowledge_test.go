@@ -153,7 +153,7 @@ func TestKnowledgeSearchSameRunPathsReadable(t *testing.T) {
 
 func knowledgePaths(text string) []string {
 	var paths []string
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) > 0 && strings.Contains(fields[0], "/knowledge/chunks/") {
 			paths = append(paths, fields[0])

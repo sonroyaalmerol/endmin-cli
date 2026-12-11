@@ -107,10 +107,7 @@ func (c *grepCollector) file(rel string, data []byte) {
 	}
 	spans := make([]span, 0, len(hits))
 	for _, hit := range hits {
-		start := hit - c.context
-		if start < 0 {
-			start = 0
-		}
+		start := max(hit-c.context, 0)
 		end := hit + c.context
 		if end >= len(lines) {
 			end = len(lines) - 1

@@ -29,7 +29,7 @@ func TestVirtualFilesServeTheKickoffPaths(t *testing.T) {
 		}
 		res, err = e.execute(engine.ToolWorkflowRead, fmt.Sprintf(`{"path":%q,"offset":1,"limit":1}`, path))
 		must(t, err)
-		if first := strings.Split(want, "\n")[0]; res.Text != first {
+		if first, _, _ := strings.Cut(want, "\n"); res.Text != first {
 			t.Fatalf("workflow_read window(%s) = %q, want %q", path, res.Text, first)
 		}
 		blk, mutated := e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": path}})

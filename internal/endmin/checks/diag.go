@@ -18,7 +18,7 @@ var diagRe = regexp.MustCompile(`^(\S+?):(\d+):(\d+)?:? (.+)$`)
 func ParseDiags(text, root string) []Diag {
 	var out []Diag
 	seen := make(map[string]bool)
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		match := diagRe.FindStringSubmatch(strings.TrimSpace(line))
 		if len(match) != 5 {
 			continue

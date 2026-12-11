@@ -170,7 +170,7 @@ func TestReadFileTruncationReasons(t *testing.T) {
 		t.Fatalf("lines footer = %q", out)
 	}
 	var wide strings.Builder
-	for index := 0; index < 2000; index++ {
+	for range 2000 {
 		wide.WriteString(strings.Repeat("x", 100))
 		wide.WriteString("\n")
 	}
@@ -373,7 +373,7 @@ func TestEditFileDiffIsCapped(t *testing.T) {
 	w := workspace{root: root}
 	var oldBuilder strings.Builder
 	var newBuilder strings.Builder
-	for index := 0; index < 400; index++ {
+	for index := range 400 {
 		fmt.Fprintf(&oldBuilder, "old line %03d %s\n", index, strings.Repeat("a", 40))
 		fmt.Fprintf(&newBuilder, "new line %03d %s\n", index, strings.Repeat("b", 40))
 	}

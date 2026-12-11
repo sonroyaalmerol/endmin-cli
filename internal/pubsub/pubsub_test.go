@@ -33,7 +33,7 @@ func TestNewUsesDefaultBuffer(t *testing.T) {
 	for _, buffer := range []int{0, -1} {
 		bus := pubsub.New[int](buffer)
 		sub := bus.Subscribe()
-		for i := 0; i < pubsub.DefaultBuffer; i++ {
+		for i := range pubsub.DefaultBuffer {
 			bus.Publish(i)
 		}
 		if got := len(sub.Events()); got != pubsub.DefaultBuffer {
@@ -48,7 +48,7 @@ func TestNewUsesDefaultBuffer(t *testing.T) {
 func TestPublishDropsWhenBufferFull(t *testing.T) {
 	bus := pubsub.New[int](2)
 	sub := bus.Subscribe()
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		bus.Publish(i)
 	}
 	if got := len(sub.Events()); got != 2 {

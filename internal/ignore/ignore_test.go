@@ -306,7 +306,7 @@ func TestMatcherCachesRepeatedLookups(t *testing.T) {
 		{"a/b/c/deep.log", false, true},
 		{"a/b/c/keep.log", false, false},
 	}
-	for round := 0; round < 3; round++ {
+	for round := range 3 {
 		for _, want := range checks {
 			if got := matcher.Ignored(want.path, want.isDir); got != want.want {
 				t.Fatalf("round %d Ignored(%q, %v) = %v, want %v", round, want.path, want.isDir, got, want.want)

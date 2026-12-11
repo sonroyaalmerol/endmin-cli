@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -214,8 +215,8 @@ func (a *analyzer) checkCallResult(x ast.Expr, report func(ast.Node, string)) {
 		return
 	}
 	if tuple, ok := tv.Type.(*types.Tuple); ok {
-		for i := 0; i < tuple.Len(); i++ {
-			if a.isError(tuple.At(i).Type()) {
+		for v := range tuple.Variables() {
+			if a.isError(v.Type()) {
 				report(call, "R2")
 				return
 			}
@@ -269,8 +270,8 @@ func (a *analyzer) packagePath(x ast.Expr) string {
 }
 
 func (a *analyzer) guardedByDone(stack []ast.Node) bool {
-	for i := len(stack) - 1; i >= 0; i-- {
-		clause, ok := stack[i].(*ast.CommClause)
+	for i, s := range slices.Backward(stack) {
+		clause, ok := s.(*ast.CommClause)
 		if !ok {
 			continue
 		}
@@ -293,8 +294,8 @@ func (a *analyzer) guardedByDone(stack []ast.Node) bool {
 }
 
 func enclosingSelect(stack []ast.Node) *ast.SelectStmt {
-	for i := len(stack) - 1; i >= 0; i-- {
-		if sel, ok := stack[i].(*ast.SelectStmt); ok {
+	for _, s := range slices.Backward(stack) {
+		if sel, ok := s.(*ast.SelectStmt); ok {
 			return sel
 		}
 	}
@@ -434,26 +435,14 @@ func (a *analyzer) escapesAt(id *ast.Ident) bool {
 	}
 	switch parent := parent.(type) {
 	case *ast.CallExpr:
-		for _, arg := range parent.Args {
-			if arg == expr {
-				return !a.isSafeBuiltin(parent.Fun)
-			}
+		if slices.Contains(parent.Args, expr) {
+			return !a.isSafeBuiltin(parent.Fun)
 		}
 		return false
 	case *ast.AssignStmt:
-		for _, rhs := range parent.Rhs {
-			if rhs == expr {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(parent.Rhs, expr)
 	case *ast.ValueSpec:
-		for _, value := range parent.Values {
-			if value == expr {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(parent.Values, expr)
 	case *ast.SendStmt:
 		return parent.Value == expr
 	case *ast.KeyValueExpr:
@@ -497,8 +486,8 @@ func (a *analyzer) isReceiveStatement(u *ast.UnaryExpr, stack []ast.Node) bool {
 }
 
 func inCommClause(stack []ast.Node) bool {
-	for i := len(stack) - 1; i >= 0; i-- {
-		if _, ok := stack[i].(*ast.CommClause); !ok {
+	for i, s := range slices.Backward(stack) {
+		if _, ok := s.(*ast.CommClause); !ok {
 			continue
 		}
 		sel := enclosingSelect(stack[:i])
@@ -714,8 +703,8 @@ func (a *analyzer) localTo(obj types.Object, fd *ast.FuncDecl) bool {
 }
 
 func enclosingFunc(stack []ast.Node) *ast.FuncDecl {
-	for i := len(stack) - 1; i >= 0; i-- {
-		if fd, ok := stack[i].(*ast.FuncDecl); ok {
+	for _, s := range slices.Backward(stack) {
+		if fd, ok := s.(*ast.FuncDecl); ok {
 			return fd
 		}
 	}

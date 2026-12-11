@@ -52,11 +52,8 @@ func TestConcurrentCallsCorrelated(t *testing.T) {
 	ctx := context.Background()
 	var wg sync.WaitGroup
 	errs := make(chan error, 32)
-	for i := 0; i < 24; i++ {
-		i := i
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i := range 24 {
+		wg.Go(func() {
 			var got map[string]int
 			if err := client.Call(ctx, "echo", map[string]int{"n": i}, &got); err != nil {
 				errs <- err
@@ -65,7 +62,7 @@ func TestConcurrentCallsCorrelated(t *testing.T) {
 			if got["n"] != i {
 				t.Errorf("call %d got %d", i, got["n"])
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(errs)

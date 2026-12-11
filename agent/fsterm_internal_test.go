@@ -22,10 +22,6 @@ func referenceSliceLines(content string, line, limit *int) string {
 	return strings.Join(lines[start:end], "\n")
 }
 
-func intPtr(v int) *int {
-	return &v
-}
-
 func TestSliceLinesMatchesSplitJoin(t *testing.T) {
 	contents := []string{
 		"",
@@ -39,8 +35,8 @@ func TestSliceLinesMatchesSplitJoin(t *testing.T) {
 		"one\r\ntwo\r\nthree",
 		strings.Repeat("line\n", 40),
 	}
-	lines := []*int{nil, intPtr(-3), intPtr(-1), intPtr(0), intPtr(1), intPtr(2), intPtr(3), intPtr(4), intPtr(5), intPtr(41), intPtr(1000)}
-	limits := []*int{nil, intPtr(-5), intPtr(-1), intPtr(0), intPtr(1), intPtr(2), intPtr(3), intPtr(4), intPtr(1000)}
+	lines := []*int{nil, new(-3), new(-1), new(0), new(1), new(2), new(3), new(4), new(5), new(41), new(1000)}
+	limits := []*int{nil, new(-5), new(-1), new(0), new(1), new(2), new(3), new(4), new(1000)}
 	for _, content := range contents {
 		for _, line := range lines {
 			for _, limit := range limits {

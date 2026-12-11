@@ -219,7 +219,7 @@ func TestReindexKeepsProjectStatsAndScores(t *testing.T) {
 	if err != nil {
 		t.Fatalf("search once: %v", err)
 	}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if _, err := indexer.Index(ctx, testRun, testCwd, fixtureDocs()); err != nil {
 			t.Fatalf("reindex %d: %v", i, err)
 		}

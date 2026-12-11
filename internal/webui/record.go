@@ -3,6 +3,7 @@ package webui
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -549,8 +550,8 @@ func (r *record) applyCheckStartedLocked(at time.Time, value checkStartedData) {
 }
 
 func (r *record) applyCheckFinishedLocked(at time.Time, value checkFinishedData) {
-	for i := len(r.items) - 1; i >= 0; i-- {
-		it := r.items[i]
+	for _, it := range slices.Backward(r.items) {
+
 		if it.Kind != kindCheck || it.Check == nil || it.Check.Finished {
 			continue
 		}
@@ -652,8 +653,8 @@ func (r *record) resolveUI(reqID, value string, ok bool) (itemView, bool) {
 }
 
 func (r *record) findPermissionLocked(reqID string) *item {
-	for i := len(r.items) - 1; i >= 0; i-- {
-		it := r.items[i]
+	for _, it := range slices.Backward(r.items) {
+
 		if it.Kind == kindPermission && it.Permission != nil && it.Permission.RequestID == reqID {
 			return it
 		}

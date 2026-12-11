@@ -15,7 +15,7 @@ func SkipPart(part string) bool {
 }
 
 func Skip(path string) bool {
-	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+	for part := range strings.SplitSeq(filepath.ToSlash(path), "/") {
 		if part == "" {
 			continue
 		}

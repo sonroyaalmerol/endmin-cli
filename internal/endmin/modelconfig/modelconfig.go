@@ -109,7 +109,7 @@ type Skills struct {
 }
 
 func (c Config) EvidenceConfig() Evidence {
-	out := Evidence{Enabled: boolPtr(true), Gate: GateWarn, PreExecuteChecks: boolPtr(true)}
+	out := Evidence{Enabled: new(true), Gate: GateWarn, PreExecuteChecks: new(true)}
 	if c.Evidence == nil {
 		return out
 	}
@@ -183,10 +183,6 @@ func (c Config) FastBreakerConfig() FastBreaker {
 		out.SpendBudget = int64(out.YellowTokens) * int64(out.RedTurns)
 	}
 	return out
-}
-
-func boolPtr(value bool) *bool {
-	return &value
 }
 
 func (c Config) SkillsConfig() Skills {

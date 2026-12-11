@@ -726,13 +726,11 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) string {
 	input := bridgeInput(server, call.Name, args)
 	if err := s.emit(toolCallUpdate{
 		SessionUpdate: acp.UpdateToolCall,
-		ToolCallUpdate: acp.ToolCallUpdate{
-			ToolCallID: call.ID,
-			Title:      title,
-			Kind:       kind,
-			Status:     acp.ToolStatusInProgress,
-			RawInput:   input,
-		},
+		ToolCallID:    call.ID,
+		Title:         title,
+		Kind:          kind,
+		Status:        acp.ToolStatusInProgress,
+		RawInput:      input,
 	}); err != nil {
 		s.logger.Debug("apiagent: session update", "error", err)
 	}
@@ -761,17 +759,15 @@ func (s *session) emitToolResult(id, title, kind string, input json.RawMessage, 
 	}
 	err := s.emit(toolCallUpdate{
 		SessionUpdate: acp.UpdateToolCallUpdate,
-		ToolCallUpdate: acp.ToolCallUpdate{
-			ToolCallID: id,
-			Title:      title,
-			Kind:       kind,
-			Status:     status,
-			RawInput:   input,
-			Content: []acp.ToolCallContent{{
-				Type:    "content",
-				Content: &acp.ContentBlock{Type: "text", Text: text},
-			}},
-		},
+		ToolCallID:    id,
+		Title:         title,
+		Kind:          kind,
+		Status:        status,
+		RawInput:      input,
+		Content: []acp.ToolCallContent{{
+			Type:    "content",
+			Content: &acp.ContentBlock{Type: "text", Text: text},
+		}},
 	})
 	if err != nil {
 		s.logger.Debug("apiagent: session update", "error", err)
@@ -914,8 +910,7 @@ func execDial(_ context.Context, server acp.McpServer, cwd string, baseEnv []str
 	closer := func() error {
 		killErr := cmd.Process.Kill()
 		waitErr := cmd.Wait()
-		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) {
+		if _, ok := errors.AsType[*exec.ExitError](waitErr); ok {
 			waitErr = nil
 		}
 		return errors.Join(

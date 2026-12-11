@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -146,13 +147,7 @@ func TestGraphsAllowExactlyTheSchemaOutcomes(t *testing.T) {
 			if edge.From != stage {
 				continue
 			}
-			allowed := false
-			for _, outcome := range schema.Outcomes {
-				if outcome == edge.On {
-					allowed = true
-					break
-				}
-			}
+			allowed := slices.Contains(schema.Outcomes, edge.On)
 			if !allowed {
 				t.Errorf("%s has a %q edge but its schema does not allow that outcome", stage, edge.On)
 			}

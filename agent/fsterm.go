@@ -91,7 +91,7 @@ func sliceLines(content string, line, limit *int) string {
 
 func lineStart(content string, index int) int {
 	offset := 0
-	for i := 0; i < index; i++ {
+	for range index {
 		next := strings.IndexByte(content[offset:], '\n')
 		if next < 0 {
 			return len(content)

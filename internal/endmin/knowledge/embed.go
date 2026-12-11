@@ -180,11 +180,11 @@ func encodeVector(id string, vector []float32) []byte {
 }
 
 func decodeVector(value []byte) (string, []float32, error) {
-	idx := bytes.IndexByte(value, 0)
-	if idx < 0 {
+	before, after, ok := bytes.Cut(value, []byte{0})
+	if !ok {
 		return "", nil, ErrCorruptVector
 	}
-	payload := value[idx+1:]
+	payload := after
 	if len(payload)%4 != 0 {
 		return "", nil, ErrCorruptVector
 	}
@@ -192,13 +192,13 @@ func decodeVector(value []byte) (string, []float32, error) {
 	for i := range vector {
 		vector[i] = math.Float32frombits(binary.LittleEndian.Uint32(payload[i*4:]))
 	}
-	return string(value[:idx]), vector, nil
+	return string(before), vector, nil
 }
 
 func cosine(a, b []float32) float64 {
 	limit := min(len(a), len(b))
 	var sum float64
-	for i := 0; i < limit; i++ {
+	for i := range limit {
 		sum += float64(a[i]) * float64(b[i])
 	}
 	return sum

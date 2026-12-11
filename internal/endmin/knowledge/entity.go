@@ -63,8 +63,8 @@ func extractEntities(text string) map[string]int {
 
 func fileRefName(match string) string {
 	name := match
-	if idx := strings.IndexByte(match, ':'); idx >= 0 {
-		name = match[:idx]
+	if before, _, ok := strings.Cut(match, ":"); ok {
+		name = before
 	}
 	name = strings.TrimPrefix(name, "./")
 	return strings.TrimSpace(name)

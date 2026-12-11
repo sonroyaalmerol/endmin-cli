@@ -469,9 +469,7 @@ func (f *FS) children(key string) (map[string]fs.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	for name, info := range f.overlay.list(key) {
-		out[name] = info
-	}
+	maps.Copy(out, f.overlay.list(key))
 	if f.synth != nil {
 		for _, entry := range f.synth.List(key) {
 			if entry == nil {

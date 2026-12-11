@@ -2,6 +2,7 @@ package codegraph
 
 import (
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -232,12 +233,7 @@ func (g *Graph) resolve(sym string) []int {
 }
 
 func containsInt(values []int, want int) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(values, want)
 }
 
 func (g *Graph) declsInRange(file string, start, end int) []Decl {

@@ -131,11 +131,9 @@ func (c *Client) Fetch(ctx context.Context, rawURL string) (text string, err err
 func (c *Client) Tools() []llm.Tool {
 	return []llm.Tool{
 		{
-			ToolSpec: llm.ToolSpec{
-				Name:        WebSearchToolName,
-				Description: "Search the web and return numbered titles, URLs and snippets. Uses Brave when BRAVE_API_KEY is set, otherwise keyless DuckDuckGo HTML.",
-				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":10}}}`),
-			},
+			Name:        WebSearchToolName,
+			Description: "Search the web and return numbered titles, URLs and snippets. Uses Brave when BRAVE_API_KEY is set, otherwise keyless DuckDuckGo HTML.",
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":10}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				if err := ctx.Err(); err != nil {
 					return "", err
@@ -148,11 +146,9 @@ func (c *Client) Tools() []llm.Tool {
 			},
 		},
 		{
-			ToolSpec: llm.ToolSpec{
-				Name:        FetchToolName,
-				Description: "Fetch an http or https URL and return it as text. HTML is reduced to readable text.",
-				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["url"],"properties":{"url":{"type":"string"}}}`),
-			},
+			Name:        FetchToolName,
+			Description: "Fetch an http or https URL and return it as text. HTML is reduced to readable text.",
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["url"],"properties":{"url":{"type":"string"}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				if err := ctx.Err(); err != nil {
 					return "", err
@@ -344,7 +340,7 @@ func cleanHTML(text string) string {
 	text = tagPattern.ReplaceAllString(text, " ")
 	text = html.UnescapeString(text)
 	lines := make([]string, 0, 64)
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(spacePattern.ReplaceAllString(line, " "))
 		if line == "" {
 			continue

@@ -196,7 +196,7 @@ func TestRecordUserItem(t *testing.T) {
 
 func TestRecordEventsCapped(t *testing.T) {
 	rec, ch := startRecord(t, "run-1")
-	for i := 0; i < maxRecordEvents+2; i++ {
+	for range maxRecordEvents + 2 {
 		ch <- core.Event{Type: eventModeUpdate}
 	}
 	eventually(t, func() bool {

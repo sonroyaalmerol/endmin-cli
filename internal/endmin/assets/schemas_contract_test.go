@@ -41,7 +41,7 @@ func outputSection(t *testing.T, path, doc string) ([]string, []string) {
 	t.Helper()
 	var headings, outcomes []string
 	found := false
-	for _, line := range strings.Split(doc, "\n") {
+	for line := range strings.SplitSeq(doc, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "## ") {
 			if found {
@@ -81,7 +81,7 @@ func outputSection(t *testing.T, path, doc string) ([]string, []string) {
 
 func splitSectionList(value string) []string {
 	var out []string
-	for _, part := range strings.Split(value, ",") {
+	for part := range strings.SplitSeq(value, ",") {
 		if trimmed := strings.TrimSpace(part); trimmed != "" {
 			out = append(out, trimmed)
 		}

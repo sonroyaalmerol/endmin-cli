@@ -468,7 +468,7 @@ func ambiguousSessionUpdateKey(key []byte) bool {
 	if len(key) != len(sessionUpdateKey) {
 		return false
 	}
-	for i := 0; i < len(key); i++ {
+	for i := range key {
 		left := lowerASCII(key[i])
 		right := lowerASCII(sessionUpdateKey[i])
 		if left != right {

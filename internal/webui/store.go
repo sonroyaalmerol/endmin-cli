@@ -2,6 +2,7 @@ package webui
 
 import (
 	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
@@ -51,8 +52,8 @@ func (s *store) list() []*record {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]*record, 0, len(s.order))
-	for i := len(s.order) - 1; i >= 0; i-- {
-		if rec := s.runs[s.order[i]]; rec != nil {
+	for _, v := range slices.Backward(s.order) {
+		if rec := s.runs[v]; rec != nil {
 			out = append(out, rec)
 		}
 	}

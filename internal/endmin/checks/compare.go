@@ -178,7 +178,7 @@ func failures(report Report) map[string]Failure {
 }
 
 func firstLine(text string) string {
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "=== RUN") || strings.HasPrefix(line, "--- FAIL") {
 			continue

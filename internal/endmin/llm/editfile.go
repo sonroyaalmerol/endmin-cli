@@ -215,10 +215,7 @@ func formatUnifiedDiff(path, original, updated string, changes []editChange) str
 		first := group[0]
 		last := group[len(group)-1]
 		contextStart := max(0, first.oldStart-editDiffContext)
-		contextEnd := min(len(oldLines)-1, last.oldEnd+editDiffContext)
-		if contextEnd < contextStart {
-			contextEnd = contextStart
-		}
+		contextEnd := max(min(len(oldLines)-1, last.oldEnd+editDiffContext), contextStart)
 		newContextStart := first.newStart - (first.oldStart - contextStart)
 		newContextEnd := last.newEnd + (contextEnd - last.oldEnd)
 		newLength := max(0, newContextEnd-newContextStart+1)

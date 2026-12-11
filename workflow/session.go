@@ -190,7 +190,7 @@ func (h *Host) pollFallback(ctx context.Context, profile *agyagent.Profile, offs
 		wait = defaultFallbackWait
 	}
 	var lastErr error
-	for attempt := 0; attempt < fallbackPolls; attempt++ {
+	for attempt := range fallbackPolls {
 		fell, _, err := agyagent.FallbackSince(profile.LogFile, profile.Name, offset)
 		switch {
 		case err != nil:

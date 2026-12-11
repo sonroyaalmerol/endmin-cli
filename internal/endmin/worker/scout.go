@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -257,9 +258,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams
 	}
 	evidence := map[string]bool{}
 	if params.Diff != "" {
-		for key, value := range DiffCitations(params.Diff) {
-			evidence[key] = value
-		}
+		maps.Copy(evidence, DiffCitations(params.Diff))
 	}
 	tools := scoutTools(cwd, evidence)
 	loop := &llm.Loop{
@@ -301,11 +300,9 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams
 func scoutTools(cwd string, evidence map[string]bool) []llm.Tool {
 	tools := []llm.Tool{
 		{
-			ToolSpec: llm.ToolSpec{
-				Name:        scoutFilesTool,
-				Description: ScoutFilesDesc,
-				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"}}}`),
-			},
+			Name:        scoutFilesTool,
+			Description: ScoutFilesDesc,
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				var parsed struct {
 					Query string `json:"query"`
@@ -317,11 +314,9 @@ func scoutTools(cwd string, evidence map[string]bool) []llm.Tool {
 			},
 		},
 		{
-			ToolSpec: llm.ToolSpec{
-				Name:        scoutSearchTool,
-				Description: ScoutSearchDesc,
-				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"path":{"type":"string"}}}`),
-			},
+			Name:        scoutSearchTool,
+			Description: ScoutSearchDesc,
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"path":{"type":"string"}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				var parsed struct {
 					Query string `json:"query"`
@@ -336,11 +331,9 @@ func scoutTools(cwd string, evidence map[string]bool) []llm.Tool {
 			},
 		},
 		{
-			ToolSpec: llm.ToolSpec{
-				Name:        scoutReadTool,
-				Description: ScoutReadDesc,
-				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`),
-			},
+			Name:        scoutReadTool,
+			Description: ScoutReadDesc,
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				var parsed struct {
 					Path  string `json:"path"`
@@ -356,11 +349,9 @@ func scoutTools(cwd string, evidence map[string]bool) []llm.Tool {
 			},
 		},
 		{
-			ToolSpec: llm.ToolSpec{
-				Name:        scoutSkillTool,
-				Description: ScoutSkillDesc,
-				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`),
-			},
+			Name:        scoutSkillTool,
+			Description: ScoutSkillDesc,
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				var parsed struct {
 					Name  string `json:"name"`

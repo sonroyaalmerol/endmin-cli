@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -155,12 +157,7 @@ func (f *Fake) InitializeParams() acp.InitializeParams {
 func (f *Fake) HasCall(method string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, call := range f.calls {
-		if call == method {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(f.calls, method)
 }
 
 func (f *Fake) record(method string) {
@@ -330,9 +327,7 @@ func (f *Fake) prompt(ctx context.Context, p acp.PromptParams) (acp.PromptResult
 		if err := json.Unmarshal(raw, &fields); err != nil {
 			continue
 		}
-		for key, value := range fields {
-			update[key] = value
-		}
+		maps.Copy(update, fields)
 		if err := f.emit(p.SessionID, update); err != nil {
 			return acp.PromptResult{}, err
 		}

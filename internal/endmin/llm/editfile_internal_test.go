@@ -114,7 +114,7 @@ func TestEditFileDiffLineCountChanges(t *testing.T) {
 
 func TestApplyEditsIsLinear(t *testing.T) {
 	var builder strings.Builder
-	for index := 0; index < 20000; index++ {
+	for range 20000 {
 		builder.WriteString("x\n")
 	}
 	content := builder.String()

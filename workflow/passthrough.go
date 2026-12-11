@@ -56,11 +56,9 @@ func newPassthrough(h *Host, client *web.Client) map[string]llm.Tool {
 
 func askUserTool(h *Host) llm.Tool {
 	return llm.Tool{
-		ToolSpec: llm.ToolSpec{
-			Name:        AskUserToolName,
-			Description: "Ask the operator a question and wait for the answer. With options the operator picks one; without options the answer is free text.",
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["question"],"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}`),
-		},
+		Name:        AskUserToolName,
+		Description: "Ask the operator a question and wait for the answer. With options the operator picks one; without options the answer is free text.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["question"],"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
@@ -103,11 +101,9 @@ func askUserTool(h *Host) llm.Tool {
 
 func todoTool(h *Host) llm.Tool {
 	return llm.Tool{
-		ToolSpec: llm.ToolSpec{
-			Name:        TodoToolName,
-			Description: "Replace the operator-visible todo list. Each item has a title and a status of pending, in_progress or done.",
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["items"],"properties":{"items":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title","status"],"properties":{"title":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done"]}}}}}}`),
-		},
+		Name:        TodoToolName,
+		Description: "Replace the operator-visible todo list. Each item has a title and a status of pending, in_progress or done.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["items"],"properties":{"items":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title","status"],"properties":{"title":{"type":"string"},"status":{"type":"string","enum":["pending","in_progress","done"]}}}}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err

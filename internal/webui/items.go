@@ -3,6 +3,7 @@ package webui
 import (
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -136,9 +137,9 @@ func (r *record) nextItemID(kind itemKind) string {
 }
 
 func (r *record) findItem(id string) *item {
-	for i := len(r.items) - 1; i >= 0; i-- {
-		if r.items[i].ID == id || r.items[i].RawID == id {
-			return r.items[i]
+	for _, v := range slices.Backward(r.items) {
+		if v.ID == id || v.RawID == id {
+			return v
 		}
 	}
 	return nil

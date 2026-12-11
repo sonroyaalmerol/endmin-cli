@@ -117,7 +117,7 @@ func makeChecks(path string) []Check {
 		return nil
 	}
 	var out []Check
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		match := makeTargetRe.FindStringSubmatch(line)
 		if len(match) != 2 {
 			continue
@@ -136,7 +136,7 @@ func taskChecks(path string) []Check {
 		return nil
 	}
 	var out []Check
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		match := taskTargetRe.FindStringSubmatch(line)
 		if len(match) != 2 {
 			continue
@@ -186,10 +186,7 @@ func loadOverride(root string) ([]Check, bool, error) {
 		if !slices.Contains(overrideKinds, kind) {
 			return nil, true, fmt.Errorf("%w: %s has an unknown kind %q", ErrOverride, name, entry.Kind)
 		}
-		timeout := entry.TimeoutMS
-		if timeout < 0 {
-			timeout = 0
-		}
+		timeout := max(entry.TimeoutMS, 0)
 		list = append(list, Check{Name: name, Argv: slices.Clone(entry.Argv), Kind: kind, TimeoutMS: timeout, Source: SourceProject})
 	}
 	return list, true, nil

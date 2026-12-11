@@ -128,8 +128,8 @@ func scratchEnv(env []string, dir string) []string {
 	out := make([]string, 0, len(base)+len(keys))
 	for _, entry := range base {
 		key := entry
-		if index := strings.IndexByte(entry, '='); index >= 0 {
-			key = entry[:index]
+		if before, _, ok := strings.Cut(entry, "="); ok {
+			key = before
 		}
 		if keys[key] {
 			continue

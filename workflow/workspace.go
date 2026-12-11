@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 
@@ -161,9 +162,7 @@ func (h *Host) outsideReadable(resolved string) bool {
 
 func workspaceParams(input map[string]any, root string) map[string]any {
 	params := make(map[string]any, len(input))
-	for key, value := range input {
-		params[key] = value
-	}
+	maps.Copy(params, input)
 	for _, key := range inputPathKeys {
 		value, ok := params[key].(string)
 		if !ok || value == "" || filepath.IsAbs(value) {

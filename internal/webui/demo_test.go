@@ -264,7 +264,7 @@ func demoEditCall(id, path, oldText, newText string) acp.ToolCall {
 		Content: []acp.ToolCallContent{{
 			Type:    "diff",
 			Path:    path,
-			OldText: strPtr(oldText),
+			OldText: new(oldText),
 			NewText: newText,
 		}},
 		Locations: []acp.ToolCallLocation{{Path: path}},
@@ -283,8 +283,4 @@ func demoExecCall(id, command, output string) acp.ToolCall {
 		RawInput:   rawInput,
 		RawOutput:  rawOutput,
 	}
-}
-
-func strPtr(value string) *string {
-	return &value
 }

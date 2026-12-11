@@ -94,8 +94,8 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 
 func parseAddDirs(value string) []string {
 	var out []string
-	for _, line := range strings.Split(value, "\n") {
-		for _, part := range strings.Split(line, ",") {
+	for line := range strings.SplitSeq(value, "\n") {
+		for part := range strings.SplitSeq(line, ",") {
 			dir := strings.TrimSpace(part)
 			if dir == "" {
 				continue

@@ -164,7 +164,7 @@ func transcriptsOnly(bodies []string) bool {
 
 func isTranscript(body string) bool {
 	var lines []string
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
 			lines = append(lines, trimmed)
 		}

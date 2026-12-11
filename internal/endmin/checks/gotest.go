@@ -95,7 +95,7 @@ func ParseFrames(stream, root string) []Frame {
 		if event.Action != "output" {
 			continue
 		}
-		for _, line := range strings.Split(event.Output, "\n") {
+		for line := range strings.SplitSeq(event.Output, "\n") {
 			if match := goFrameRe.FindStringSubmatch(line); len(match) == 3 {
 				number, err := strconv.Atoi(match[2])
 				if err == nil && number > 0 {
@@ -128,7 +128,7 @@ func ParseFrames(stream, root string) []Frame {
 func ParseTraceFrames(stream, root string) []Frame {
 	var frames []Frame
 	seen := make(map[string]bool)
-	for _, line := range strings.Split(stream, "\n") {
+	for line := range strings.SplitSeq(stream, "\n") {
 		match := traceFrameRe.FindStringSubmatch(line)
 		if len(match) != 3 {
 			continue

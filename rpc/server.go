@@ -149,11 +149,9 @@ func (s *Server) dispatch(line []byte) bool {
 		})
 		return true
 	}
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
+	s.wg.Go(func() {
 		s.handle(cmd)
-	}()
+	})
 	return false
 }
 

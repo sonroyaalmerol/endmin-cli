@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,12 +70,7 @@ func expectGuidance(t *testing.T, blk *workflow.Block, prefix, next string, acti
 }
 
 func contains(list []string, want string) bool {
-	for _, item := range list {
-		if item == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, want)
 }
 
 func TestGuidanceRefusalsNameActiveTools(t *testing.T) {

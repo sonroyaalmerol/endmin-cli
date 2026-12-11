@@ -563,7 +563,7 @@ func kickoffFiles(t *testing.T, store endminworkflow.Store, marker ports.Marker)
 	}
 	seen := map[string]bool{}
 	var out []string
-	for _, field := range strings.Fields(kickoff) {
+	for field := range strings.FieldsSeq(kickoff) {
 		candidate := strings.Trim(strings.TrimPrefix(field, "@"), ".,;:()")
 		if !store.FS.Contains(candidate) || seen[candidate] {
 			continue
@@ -579,7 +579,7 @@ func kickoffFiles(t *testing.T, store endminworkflow.Store, marker ports.Marker)
 }
 
 func readFileHasContent(text, content string) bool {
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		if line == "" {
 			continue
 		}

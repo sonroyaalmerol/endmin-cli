@@ -255,7 +255,7 @@ func sanitize(text string) string {
 }
 
 func secretPath(rel string) bool {
-	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+	for part := range strings.SplitSeq(rel, string(filepath.Separator)) {
 		if part != "" && secretPartRe.MatchString(part) {
 			return true
 		}

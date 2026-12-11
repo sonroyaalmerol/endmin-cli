@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
@@ -33,8 +34,8 @@ func ParseAgyHandoff(text string, stage pipeline.StageID, schema pipeline.Schema
 	lines := strings.Split(strings.TrimRight(text, "\r\n"), "\n")
 	outcome := pipeline.Outcome("")
 	end := len(lines)
-	for index := len(lines) - 1; index >= 0; index-- {
-		line := strings.TrimSpace(lines[index])
+	for index, line := range slices.Backward(lines) {
+		line := strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}

@@ -287,7 +287,7 @@ func TestBlockAndIndex(t *testing.T) {
 
 func TestBlockIndexCap(t *testing.T) {
 	var list []Skill
-	for i := 0; i < maxSkills; i++ {
+	for i := range maxSkills {
 		name := strings.Repeat("n", 80) + strings.Repeat("z", i%10) + string(rune('a'+i%26)) + "-" + strings.Repeat("q", 40)
 		list = append(list, Skill{Name: name, Path: filepath.Join("/skills", name, "SKILL.md"), Dir: filepath.Join("/skills", name)})
 	}

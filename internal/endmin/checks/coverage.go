@@ -201,11 +201,11 @@ func changedLines(diff string) map[string]map[int]bool {
 }
 
 func coverageHunk(line string) (int, int, bool) {
-	plus := strings.IndexByte(line, '+')
-	if plus < 0 {
+	_, after, ok := strings.Cut(line, "+")
+	if !ok {
 		return 0, 0, false
 	}
-	rest := line[plus+1:]
+	rest := after
 	if space := strings.IndexByte(rest, ' '); space >= 0 {
 		rest = rest[:space]
 	}

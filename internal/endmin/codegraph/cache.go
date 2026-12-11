@@ -100,7 +100,7 @@ func worktreeSignature(ctx context.Context, root string) (string, string) {
 
 func porcelainPaths(status string) []string {
 	var out []string
-	for _, field := range strings.Split(status, "\x00") {
+	for field := range strings.SplitSeq(status, "\x00") {
 		if len(field) <= 3 {
 			continue
 		}

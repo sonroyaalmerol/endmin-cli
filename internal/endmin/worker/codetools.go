@@ -38,11 +38,9 @@ func codeTools(cwd string) []llm.Tool {
 	return []llm.Tool{
 		getSymbolsTool(cwd),
 		{
-			ToolSpec: llm.ToolSpec{
-				Name:        CodeSymbolsTool,
-				Description: CodeSymbolsDesc,
-				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100}}}`),
-			},
+			Name:        CodeSymbolsTool,
+			Description: CodeSymbolsDesc,
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				var parsed struct {
 					Query string `json:"query"`
@@ -62,11 +60,9 @@ func codeTools(cwd string) []llm.Tool {
 			},
 		},
 		{
-			ToolSpec: llm.ToolSpec{
-				Name:        CodeDefinitionTool,
-				Description: CodeDefinitionDesc,
-				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"}}}`),
-			},
+			Name:        CodeDefinitionTool,
+			Description: CodeDefinitionDesc,
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				var parsed struct {
 					Symbol string `json:"symbol"`
@@ -89,31 +85,25 @@ func codeTools(cwd string) []llm.Tool {
 			},
 		},
 		{
-			ToolSpec: llm.ToolSpec{
-				Name:        CodeCallersTool,
-				Description: CodeCallersDesc,
-				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"},"depth":{"type":"integer","minimum":1,"maximum":5}}}`),
-			},
+			Name:        CodeCallersTool,
+			Description: CodeCallersDesc,
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"},"depth":{"type":"integer","minimum":1,"maximum":5}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				return codeWalk(ctx, cwd, args, true)
 			},
 		},
 		{
-			ToolSpec: llm.ToolSpec{
-				Name:        CodeCalleesTool,
-				Description: CodeCalleesDesc,
-				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"},"depth":{"type":"integer","minimum":1,"maximum":5}}}`),
-			},
+			Name:        CodeCalleesTool,
+			Description: CodeCalleesDesc,
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"},"depth":{"type":"integer","minimum":1,"maximum":5}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				return codeWalk(ctx, cwd, args, false)
 			},
 		},
 		{
-			ToolSpec: llm.ToolSpec{
-				Name:        CodeImpactTool,
-				Description: CodeImpactDesc,
-				Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string"}},"symbols":{"type":"array","items":{"type":"string"}}}}`),
-			},
+			Name:        CodeImpactTool,
+			Description: CodeImpactDesc,
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string"}},"symbols":{"type":"array","items":{"type":"string"}}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				var parsed struct {
 					Files   []string `json:"files"`
@@ -137,11 +127,9 @@ func codeTools(cwd string) []llm.Tool {
 
 func getSymbolsTool(cwd string) llm.Tool {
 	return llm.Tool{
-		ToolSpec: llm.ToolSpec{
-			Name:        GetSymbolsTool,
-			Description: GetSymbolsDesc,
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`),
-		},
+		Name:        GetSymbolsTool,
+		Description: GetSymbolsDesc,
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			return GetSymbols(ctx, cwd, codegraph.Options{}, args)
 		},

@@ -188,8 +188,8 @@ func (e *env) startLLMServer() {
 			e.llmModel = model
 		}
 		if messages, ok := request["messages"].([]any); ok {
-			for i := len(messages) - 1; i >= 0; i-- {
-				message, _ := messages[i].(map[string]any)
+			for _, message := range slices.Backward(messages) {
+				message, _ := message.(map[string]any)
 				if message["role"] == "user" {
 					if content, ok := message["content"].(string); ok {
 						e.llmPrompt = content

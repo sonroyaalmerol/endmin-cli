@@ -517,7 +517,7 @@ func FormatBytes(value int64) string {
 }
 
 func FirstLine(value string) string {
-	for _, line := range strings.Split(value, "\n") {
+	for line := range strings.SplitSeq(value, "\n") {
 		line = strings.TrimSpace(line)
 		if line != "" {
 			return line

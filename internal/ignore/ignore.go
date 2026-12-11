@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -43,10 +44,8 @@ func (m *Matcher) Ignored(rel string, isDir bool) bool {
 		return false
 	}
 	parts := strings.Split(rel, "/")
-	for _, part := range parts {
-		if part == ".git" {
-			return true
-		}
+	if slices.Contains(parts, ".git") {
+		return true
 	}
 	for i := 1; i < len(parts); i++ {
 		ancestor := strings.Join(parts[:i], "/")

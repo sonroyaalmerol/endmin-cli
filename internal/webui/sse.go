@@ -158,7 +158,7 @@ func writeSSE(w io.Writer, controller *http.ResponseController, event, id, data 
 	}
 	if data != "" {
 		normalized := strings.ReplaceAll(data, "\r\n", "\n")
-		for _, line := range strings.Split(normalized, "\n") {
+		for line := range strings.SplitSeq(normalized, "\n") {
 			b.WriteString("data: ")
 			b.WriteString(line)
 			b.WriteByte('\n')

@@ -725,7 +725,7 @@ func TestReviewChangesLoopCap(t *testing.T) {
 		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\nfix the retry.\n"
 		e.llmOutcome = "changes"
 	})
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := range 3 {
 		result, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
 		must(t, err)
 		if result.IsError {

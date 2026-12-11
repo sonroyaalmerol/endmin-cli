@@ -82,9 +82,9 @@ func (e *Engine) evidenceGate(ctx context.Context, marker ports.Marker, markdown
 }
 
 func pickCheckRecord(records []evidenceRecord, wanted []string) (evidenceRecord, bool) {
-	for i := len(records) - 1; i >= 0; i-- {
-		if coversChecks(records[i].Checks, wanted) {
-			return records[i], true
+	for _, record := range slices.Backward(records) {
+		if coversChecks(record.Checks, wanted) {
+			return record, true
 		}
 	}
 	return evidenceRecord{}, false
@@ -208,7 +208,7 @@ func sectionBody(markdown, heading string) string {
 	var body []string
 	current := false
 	inFence := false
-	for _, line := range strings.Split(markdown, "\n") {
+	for line := range strings.SplitSeq(markdown, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "```") {
 			inFence = !inFence

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -356,8 +357,8 @@ func (c *Core) Models(ctx context.Context) ([]Model, error) {
 	}
 	c.mu.Lock()
 	runs := make([]*Run, 0, len(c.order))
-	for i := len(c.order) - 1; i >= 0; i-- {
-		if run := c.runs[c.order[i]]; run != nil {
+	for _, v := range slices.Backward(c.order) {
+		if run := c.runs[v]; run != nil {
 			runs = append(runs, run)
 		}
 	}
