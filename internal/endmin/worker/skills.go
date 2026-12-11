@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pathfilter"
 )
 
 const (
@@ -133,7 +134,7 @@ func validSkillPath(path string) bool {
 		return false
 	}
 	for part := range strings.SplitSeq(path, "/") {
-		if part == "" || strings.HasPrefix(part, ".") || secretPartRe.MatchString(part) {
+		if part == "" || pathfilter.SkipPart(part) {
 			return false
 		}
 	}

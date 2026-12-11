@@ -109,12 +109,12 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 			if value, present := ev.Input["path"]; present {
 				text, ok := value.(string)
 				if !ok {
-					return &workflow.Block{Block: true, Reason: workflow.ErrPreExecuteToolBlocked}, nil
+					return e.preExecuteBlock(marker, ev.ToolName), nil
 				}
 				path = text
 			}
 			if reason := e.store.StageListProblem(e.host.Cwd(), marker, ev.ToolName, path); reason != "" {
-				return &workflow.Block{Block: true, Reason: reason}, nil
+				return &workflow.Block{Block: true, Reason: e.refusal(marker, ev.ToolName, reason)}, nil
 			}
 			return nil, nil
 		}
@@ -122,12 +122,12 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 	if ev.ToolName == "read" {
 		if path, ok := ev.Input["path"].(string); ok {
 			if reason := e.store.StageReadProblem(e.host.Cwd(), marker, path); reason != "" {
-				return &workflow.Block{Block: true, Reason: reason}, nil
+				return &workflow.Block{Block: true, Reason: e.refusal(marker, ev.ToolName, reason)}, nil
 			}
 			return nil, nil
 		}
 	}
-	return &workflow.Block{Block: true, Reason: workflow.ErrPreExecuteToolBlocked}, nil
+	return e.preExecuteBlock(marker, ev.ToolName), nil
 }
 
 func (e *Engine) adhocGate(ev ToolCallEvent) *workflow.Block {

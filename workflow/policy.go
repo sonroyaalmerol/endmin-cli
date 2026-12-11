@@ -58,10 +58,10 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 	}
 	if p.host.toolKnown(name) {
 		if !p.host.toolActive(name) {
-			return rejectDecision(fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name))
+			return rejectDecision(p.host.inactiveTool(name))
 		}
 	} else if p.host.strictStage() {
-		return rejectDecision(fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name))
+		return rejectDecision(p.host.inactiveTool(name))
 	}
 	if p.host.stageForbids(call.Kind) {
 		return rejectDecision(fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), call.Kind))
@@ -90,7 +90,7 @@ func (p *StagePolicy) bareBridgeCheck(ctx context.Context, tool string, input ma
 	host := p.host
 	canonical := workspaceCanonical(tool)
 	if !host.toolActive(canonical) {
-		return rejectDecision(fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), tool)), false
+		return rejectDecision(host.inactiveTool(tool)), false
 	}
 	kind := workspaceKind(tool)
 	if host.stageForbids(kind) {
@@ -427,5 +427,5 @@ func (h *Host) pathAllowed(path string) bool {
 			return true
 		}
 	}
-	return false
+	return h.outsideAllowed(resolved)
 }

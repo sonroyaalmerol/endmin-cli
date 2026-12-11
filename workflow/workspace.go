@@ -12,6 +12,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pathfilter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
@@ -57,7 +59,7 @@ type workspaceSet struct {
 	index map[string]llm.Tool
 }
 
-func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, guard string) []workspaceSet {
+func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, guard string, allow func(string) bool) []workspaceSet {
 	agentRoot := pathguard.ResolveLenient(agentDir)
 	roots := append([]string{cwd}, pathguard.NormalizeDirs(addDirs)...)
 	seen := make(map[string]bool, len(roots))
@@ -72,7 +74,7 @@ func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, 
 			log.Debug("workflow: skipping a workspace root inside the agent directory", "root", root)
 			continue
 		}
-		tools, err := llm.WorkspaceTools(resolved, llm.WithShellGuard(guard))
+		tools, err := llm.WorkspaceTools(resolved, llm.WithShellGuard(guard), llm.WithOutsideAllow(allow))
 		if err != nil {
 			log.Warn("workflow: workspace tools", "root", root, "error", err)
 			continue
@@ -122,7 +124,26 @@ func (h *Host) workspaceFor(input map[string]any) (workspaceSet, error) {
 			return candidate, nil
 		}
 	}
+	if h.outsideAllowed(resolved) {
+		return set, nil
+	}
 	return workspaceSet{}, fmt.Errorf("%w: %s", llm.ErrPathEscape, path)
+}
+
+func (h *Host) outsideAllowed(resolved string) bool {
+	stage, _ := h.stageInfo()
+	if stage != endminworkflow.StageResearch {
+		return false
+	}
+	if h.agentRoot != "" && pathguard.Within(h.agentRoot, resolved) {
+		return false
+	}
+	for _, set := range h.workspaces {
+		if pathguard.Within(set.root, resolved) {
+			return false
+		}
+	}
+	return !pathfilter.Skip(resolved)
 }
 
 func workspaceParams(input map[string]any, root string) map[string]any {
@@ -165,7 +186,7 @@ func workspaceCanonical(name string) string {
 func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args json.RawMessage) (endmin.MCPResult, error) {
 	host := b.host
 	if !host.toolActive(workspaceCanonical(name)) {
-		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name)}, nil
+		return endmin.MCPResult{IsError: true, Text: host.inactiveTool(name)}, nil
 	}
 	kind := workspaceKind(name)
 	if host.stageForbids(kind) {

@@ -42,7 +42,7 @@ const (
 	ErrScoutCapFmt           = "This run already used %d scout passes, the cap for one Research visit. Write the Research handoff from the evidence you have; name any gap in it instead of dispatching another scout."
 	ErrImplementWorkerStage  = "The implementation worker runs only in Execute."
 	ErrExecuteDirectWrite    = "In Execute you orchestrate: send code changes to implement_worker with precise instructions, then verify. You may write only the run's notes such as execution.md."
-	ErrPreExecuteToolBlocked = "Before Execute only read, the stage tools, Research's web and outside-repo listing tools, and workflow_handoff are available."
+	ErrPreExecuteToolBlocked = "That tool is not available before Execute"
 
 	StatusStageFmt       = "Endmin %s: %s"
 	StatusPausingFmt     = "Endmin %s: %s (pausing)"
@@ -133,11 +133,18 @@ const (
 	ErrNoSavedHandoff     = "This stage has not saved a handoff yet"
 	ErrReadHandoffInvalid = "Expected a nonempty Markdown handoff"
 
-	ErrReadNotExist        = "That file does not exist. Check the path; earlier handoffs live under the run's NN_stage/output/ folders."
-	ErrReadResearchBlocked = "Research reads repository source through discover_worker; directly readable are the task, run notes, scout results, research.md, and files outside the repository."
-	ErrReadStageBlocked    = "Readable here: the task, run notes, earlier stage handoffs, project files (read-only), and files outside the repository."
-	ErrListResearchBlocked = "grep, find, and ls in Research only work on paths outside the repository and its parent directories; repository source goes through discover_worker."
-	ErrNativeVirtual       = "This is a workflow virtual file. Use workflow_read / workflow_ls / workflow_grep with the same path."
+	ErrReadNotExist         = "That file does not exist. Check the path; earlier handoffs live under the run's NN_stage/output/ folders."
+	ErrWorkspaceNotExistFmt = "No such file in the workspace: %s. Use discover_worker to locate files."
+	ErrRunNotExistFmt       = "No such file: %s. Check the path; earlier handoffs live under the run's NN_stage/output/ folders."
+	ErrReadResearchBlocked  = "Research reads repository source through discover_worker"
+	ErrReadStageBlocked     = "That path is not readable in this stage; readable are the task, run notes, earlier handoffs and project files"
+	ErrListResearchBlocked  = "Research lists only paths outside the repository and its parent directories"
+	ErrNativeVirtual        = "This is a workflow virtual file. Use workflow_read / workflow_ls / workflow_grep with the same path."
+
+	NextDiscover        = `call discover_worker {"task":"<what you need>"}`
+	NextResearchHandoff = "read the research handoff with workflow_read 01_research/output/"
+	NextExecuteWrites   = "writes happen in Execute; record the intended change in your handoff"
+	NextRunFilesFmt     = "read this run's files with workflow_read runs/%s/01_research/output/"
 
 	FollowUpNoteFmt = "\nFollow-up to %s. Its final handoff is in prior.md; resolve references such as \"it\" or \"those\" against it.\n"
 

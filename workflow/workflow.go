@@ -227,7 +227,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		perms:        &permSeen{callIDs: map[string]struct{}{}},
 		now:          time.Now,
 	}
-	host.workspaces = newWorkspaceSets(host.log, opts.Cwd, opts.AgentDir, opts.AddDirs, opts.Models.ShellGuardConfig().Mode)
+	host.workspaces = newWorkspaceSets(host.log, opts.Cwd, opts.AgentDir, opts.AddDirs, opts.Models.ShellGuardConfig().Mode, host.outsideAllowed)
 	if opts.AgentProfile != nil {
 		if _, ok := host.cwdWorkspace(); !ok {
 			return nil, ErrNoWorkspace

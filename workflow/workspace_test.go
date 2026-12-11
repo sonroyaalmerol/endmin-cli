@@ -42,13 +42,16 @@ func TestBridgeToolSurface(t *testing.T) {
 		}
 		return out
 	}
-	if got := names(); !slices.Equal(got, want) {
-		t.Fatalf("tools/list = %v, want %v", got, want)
+	wantList := slices.DeleteFunc(slices.Clone(want), func(name string) bool {
+		return name == endmin.ToolWorkflowKnowledgeSearch
+	})
+	if got := names(); !slices.Equal(got, wantList) {
+		t.Fatalf("tools/list = %v, want %v", got, wantList)
 	}
 	f.host.setEntries(stageEntries(endmin.StageResearch))
 	f.host.SetActive([]string{llm.ReadToolName})
-	if got := names(); !slices.Equal(got, want) {
-		t.Fatalf("tools/list in a strict stage = %v, want %v", got, want)
+	if got := names(); !slices.Equal(got, wantList) {
+		t.Fatalf("tools/list in a strict stage = %v, want %v", got, wantList)
 	}
 	rendered, err := agyagent.Render(AgentSpec())
 	if err != nil {

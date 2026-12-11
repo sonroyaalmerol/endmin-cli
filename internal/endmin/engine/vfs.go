@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"regexp"
@@ -39,7 +40,7 @@ func (e *Engine) workflowRead(raw json.RawMessage) (ToolResult, error) {
 	}
 	cwd := e.host.Cwd()
 	if problem := e.store.VirtualReadProblem(cwd, marker, params.Path); problem != "" {
-		return ToolResult{}, errors.New(problem)
+		return ToolResult{}, errors.New(e.runRefusal(marker, problem))
 	}
 	target := workflow.ResolveInput(cwd, strings.TrimPrefix(strings.TrimSpace(params.Path), "@"))
 	data, err := e.store.ReadFile(target)
@@ -77,6 +78,13 @@ func (e *Engine) workflowLs(raw json.RawMessage) (ToolResult, error) {
 	}
 	if key == "" {
 		key = "."
+	}
+	info, err := e.store.FS.Stat(key)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if !info.IsDir() {
+		return ToolResult{Text: fmt.Sprintf("%s  %d  file", info.Name(), info.Size())}, nil
 	}
 	entries, err := e.store.FS.ReadDir(key)
 	if err != nil {
@@ -120,7 +128,7 @@ func (e *Engine) workflowGrep(ctx context.Context, raw json.RawMessage) (ToolRes
 	target = workflow.ResolveInput(cwd, strings.TrimPrefix(target, "@"))
 	if params.Path != "" && !e.grepSearchRoot(target) {
 		if problem := e.store.StageListProblem(cwd, marker, ToolWorkflowGrep, target); problem != "" {
-			return ToolResult{}, errors.New(problem)
+			return ToolResult{}, errors.New(e.runRefusal(marker, problem))
 		}
 	}
 	key, ok := e.store.FS.Rel(target)
@@ -213,7 +221,7 @@ func (e *Engine) virtualListKey(tool, input string) (string, error) {
 		target = e.store.Workspace()
 	}
 	if problem := e.store.StageListProblem(cwd, marker, tool, target); problem != "" {
-		return "", errors.New(problem)
+		return "", errors.New(e.runRefusal(marker, problem))
 	}
 	target = workflow.ResolveInput(cwd, strings.TrimPrefix(strings.TrimSpace(target), "@"))
 	key, ok := e.store.FS.Rel(target)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/ignore"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pathfilter"
 )
 
 const (
@@ -44,7 +45,7 @@ func discoveryRoot(ctx context.Context, runner Runner, cwd string) string {
 }
 
 func skipDir(part string) bool {
-	return strings.HasPrefix(part, ".") || secretPartRe.MatchString(part)
+	return pathfilter.SkipPart(part)
 }
 
 func walkSources(ctx context.Context, root string, fn func(rel string) error) error {

@@ -144,8 +144,12 @@ func (b *bridgeHandler) Tools() []endmin.MCPTool {
 	desc := b.host.describe()
 	exposed := endmin.ExposedToolNames()
 	specs := make(map[string]endmin.MCPTool, len(desc.Tools)+len(WorkspaceToolNames)+len(PassthroughToolNames))
+	knowledge := b.host.hasKnowledgeMap()
 	for _, spec := range desc.Tools {
 		if !slices.Contains(exposed, spec.Name) {
+			continue
+		}
+		if spec.Name == endmin.ToolWorkflowKnowledgeSearch && !knowledge {
 			continue
 		}
 		specs[spec.Name] = endmin.MCPTool{Name: spec.Name, Description: spec.Description, InputSchema: spec.Parameters}
@@ -179,7 +183,7 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 		return endmin.MCPResult{}, fmt.Errorf("%w: %s", ErrUnknownTool, name)
 	}
 	if !b.host.toolActive(name) {
-		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name)}, nil
+		return endmin.MCPResult{IsError: true, Text: b.host.inactiveTool(name)}, nil
 	}
 	input, err := decodeInput(args)
 	if err != nil {

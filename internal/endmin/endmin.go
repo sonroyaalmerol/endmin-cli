@@ -59,7 +59,8 @@ const (
 	InputHandled   = engine.InputHandled
 	InputTransform = engine.InputTransform
 
-	ToolWorkflowStart = engine.ToolWorkflowStart
+	ToolWorkflowStart           = engine.ToolWorkflowStart
+	ToolWorkflowKnowledgeSearch = engine.ToolWorkflowKnowledgeSearch
 
 	EventOutputRejected = engine.EventOutputRejected
 	EventOutputAccepted = engine.EventOutputAccepted

@@ -56,10 +56,10 @@ func TestVirtualFilesServeTheKickoffPaths(t *testing.T) {
 	if !strings.Contains(res.Text, "task.md") {
 		t.Fatalf("workflow_ls = %q", res.Text)
 	}
-	if _, err := e.execute(engine.ToolWorkflowLs, fmt.Sprintf(`{"path":%q}`, e.store.Workspace())); err == nil || err.Error() != workflow.ErrListResearchBlocked {
+	if _, err := e.execute(engine.ToolWorkflowLs, fmt.Sprintf(`{"path":%q}`, e.store.Workspace())); err == nil || !strings.HasPrefix(err.Error(), workflow.ErrListResearchBlocked) {
 		t.Fatalf("workflow_ls(workspace) = %v, want %q", err, workflow.ErrListResearchBlocked)
 	}
-	if _, err := e.execute(engine.ToolWorkflowLs, fmt.Sprintf(`{"path":%q}`, e.store.RunsDir())); err == nil || err.Error() != workflow.ErrListResearchBlocked {
+	if _, err := e.execute(engine.ToolWorkflowLs, fmt.Sprintf(`{"path":%q}`, e.store.RunsDir())); err == nil || !strings.HasPrefix(err.Error(), workflow.ErrListResearchBlocked) {
 		t.Fatalf("workflow_ls(runs) = %v, want %q", err, workflow.ErrListResearchBlocked)
 	}
 	res, err = e.execute(engine.ToolWorkflowGrep, `{"pattern":"scheduler"}`)
@@ -91,14 +91,14 @@ func TestVirtualFilesServeTheKickoffPaths(t *testing.T) {
 	if res.Text != "" {
 		t.Fatalf("workflow_grep(runs) = %q, want no other-run matches", res.Text)
 	}
-	if _, err := e.execute(engine.ToolWorkflowGrep, fmt.Sprintf(`{"pattern":"scheduler","path":%q}`, e.store.RunDir("run-other1"))); err == nil || err.Error() != workflow.ErrListResearchBlocked {
+	if _, err := e.execute(engine.ToolWorkflowGrep, fmt.Sprintf(`{"pattern":"scheduler","path":%q}`, e.store.RunDir("run-other1"))); err == nil || !strings.HasPrefix(err.Error(), workflow.ErrListResearchBlocked) {
 		t.Fatalf("workflow_grep(other run) = %v, want %q", err, workflow.ErrListResearchBlocked)
 	}
-	if _, err := e.execute(engine.ToolWorkflowRead, fmt.Sprintf(`{"path":%q}`, other)); err == nil || err.Error() != workflow.ErrReadResearchBlocked {
+	if _, err := e.execute(engine.ToolWorkflowRead, fmt.Sprintf(`{"path":%q}`, other)); err == nil || !strings.HasPrefix(err.Error(), workflow.ErrReadResearchBlocked) {
 		t.Fatalf("workflow_read(other run) = %v, want %q", err, workflow.ErrReadResearchBlocked)
 	}
 	_, err = e.execute(engine.ToolWorkflowRead, fmt.Sprintf(`{"path":%q}`, filepath.Join(e.store.RunDir(id), "cwd.txt")))
-	if err == nil || err.Error() != workflow.ErrReadResearchBlocked {
+	if err == nil || !strings.HasPrefix(err.Error(), workflow.ErrReadResearchBlocked) {
 		t.Fatalf("workflow_read(cwd.txt) = %v, want %q", err, workflow.ErrReadResearchBlocked)
 	}
 	if _, err := e.execute(engine.ToolWorkflowRead, `{"path":"/definitely/not/virtual.md"}`); err == nil || err.Error() != workflow.ErrReadNotExist {

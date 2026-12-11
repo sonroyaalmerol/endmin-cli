@@ -43,6 +43,7 @@ type workspace struct {
 	root  string
 	mount *Mount
 	guard string
+	allow func(string) bool
 }
 
 type WorkspaceOption func(*workspace)
@@ -51,6 +52,16 @@ func WithShellGuard(mode string) WorkspaceOption {
 	return func(w *workspace) {
 		w.guard = mode
 	}
+}
+
+func WithOutsideAllow(allow func(string) bool) WorkspaceOption {
+	return func(w *workspace) {
+		w.allow = allow
+	}
+}
+
+func (w workspace) outsideAllowed(resolved string) bool {
+	return w.allow != nil && w.allow(resolved)
 }
 
 func (w workspace) withMount(mount *Mount) workspace {
@@ -129,14 +140,14 @@ func (w workspace) resolve(arg string, mustExist bool) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if !pathguard.Within(w.root, resolved) {
-			return "", fmt.Errorf("%w: %s", ErrPathEscape, arg)
+		if !pathguard.Within(w.root, resolved) && !w.outsideAllowed(resolved) {
+			return "", fmt.Errorf("%w: %s; the allowed root is %s", ErrPathEscape, arg, w.root)
 		}
 		return resolved, nil
 	}
 	resolved := pathguard.ResolveLenient(target)
-	if !pathguard.Within(w.root, resolved) {
-		return "", fmt.Errorf("%w: %s", ErrPathEscape, arg)
+	if !pathguard.Within(w.root, resolved) && !w.outsideAllowed(resolved) {
+		return "", fmt.Errorf("%w: %s; the allowed root is %s", ErrPathEscape, arg, w.root)
 	}
 	return resolved, nil
 }
@@ -150,14 +161,16 @@ func (w workspace) relative(path string) string {
 }
 
 func builtinTools(w workspace) []Tool {
+	writeTools := w
+	writeTools.allow = nil
 	return []Tool{
 		listTool(w),
-		writeTool(w),
-		bashTool(w),
+		writeTool(writeTools),
+		bashTool(writeTools),
 		readFileTool(w),
 		globFilesTool(w),
 		grepSearchTool(w),
-		editFileTool(w),
+		editFileTool(writeTools),
 	}
 }
 

@@ -19,7 +19,6 @@ import (
 
 var (
 	sourcePathRe = regexp.MustCompile(`^[\w./+@ -]+$`)
-	secretPartRe = regexp.MustCompile(`(?i)^(?:node_modules|vendor|secrets?|credentials?|private[-_]?keys?)(?:[._-]|$)`)
 	citationRe   = regexp.MustCompile(`([\w./+@-]+\.[\w]+):(\d+)(?:-(\d+))?`)
 	hunkStartRe  = regexp.MustCompile(` \+(\d+)(?:,\d+)? @@`)
 	evidenceRe   = regexp.MustCompile(`(?m)^([^:\n]+:\d+):`)

@@ -42,7 +42,7 @@ func (e *Engine) ReadVirtual(path string) ([]byte, error) {
 	}
 	cwd := e.host.Cwd()
 	if problem := e.store.VirtualReadProblem(cwd, marker, path); problem != "" {
-		return nil, errors.New(problem)
+		return nil, errors.New(e.runRefusal(marker, problem))
 	}
 	target := workflow.ResolveInput(cwd, strings.TrimPrefix(strings.TrimSpace(path), "@"))
 	return e.store.ReadFile(target)

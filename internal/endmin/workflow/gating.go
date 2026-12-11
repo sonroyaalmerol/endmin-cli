@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -30,7 +31,7 @@ func (s Store) StageReadProblem(cwd string, marker ports.Marker, input string) s
 	}
 	resolved, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
-		return ErrReadNotExist
+		return s.missingText(marker, candidate)
 	}
 	if ValidStage(marker.Stage) && resolved == canonicalPath(s.ContractPath(marker.Stage)) {
 		return ""
@@ -61,10 +62,10 @@ func (s Store) StageListProblem(cwd string, marker ports.Marker, tool, input str
 	}
 	resolved, err := filepath.EvalSymlinks(target)
 	if err != nil {
-		return ErrReadNotExist
+		return s.missingText(marker, target)
 	}
 	if !ValidStage(marker.Stage) || marker.Stage != StageResearch {
-		return ErrListResearchBlocked
+		return ErrReadStageBlocked
 	}
 	if !s.external(marker.ID, resolved) {
 		return ErrListResearchBlocked
@@ -90,6 +91,26 @@ func (s Store) VirtualReadProblem(cwd string, marker ports.Marker, path string) 
 		return ErrReadNotExist
 	}
 	return s.virtualReadProblem(marker, candidate)
+}
+
+func (s Store) missingText(marker ports.Marker, candidate string) string {
+	project, ok := s.projectRoot(marker.ID)
+	if !ok {
+		return ErrReadNotExist
+	}
+	resolved := canonicalPath(candidate)
+	if resolved == project {
+		resolved = filepath.Join(project, ".")
+	}
+	rel, inside := trimDirPrefix(resolved, project)
+	if !inside {
+		return ErrReadNotExist
+	}
+	slashed := filepath.ToSlash(rel)
+	if marker.Stage == StageResearch {
+		return fmt.Sprintf(ErrWorkspaceNotExistFmt, slashed)
+	}
+	return fmt.Sprintf(ErrRunNotExistFmt, slashed)
 }
 
 func (s Store) virtual(candidate string) bool {

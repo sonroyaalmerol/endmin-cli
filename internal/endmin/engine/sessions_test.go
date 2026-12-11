@@ -747,7 +747,7 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectBlock := func(tool string, input map[string]any, reason string) {
 		t.Helper()
 		blk, mutated := call(tool, input)
-		if blk == nil || !blk.Block || blk.Reason != reason || mutated != nil {
+		if blk == nil || !blk.Block || !strings.HasPrefix(blk.Reason, reason) || mutated != nil {
 			t.Fatalf("%s %v = %+v %v, want block %q", tool, input, blk, mutated, reason)
 		}
 	}

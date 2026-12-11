@@ -173,7 +173,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 		"gitconf.txt",
 	} {
 		got := store.StageReadProblem(project, planMarker, blocked)
-		if !strings.Contains(got, "Readable here") || got != ErrReadStageBlocked {
+		if got != ErrReadStageBlocked {
 			t.Fatalf("Plan StageReadProblem(%q) = %q, want %q", blocked, got, ErrReadStageBlocked)
 		}
 	}
@@ -181,7 +181,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 		t.Fatalf("Plan StageReadProblem(a symlink to an outside file) = %q, want empty", got)
 	}
 
-	if got := store.StageReadProblem(project, planMarker, filepath.Join(agentDir, "auth.json")); !strings.Contains(got, "does not exist") || got != ErrReadNotExist {
+	if got := store.StageReadProblem(project, planMarker, filepath.Join(agentDir, "auth.json")); got != ErrReadNotExist {
 		t.Fatalf("Plan StageReadProblem(missing) = %q, want %q", got, ErrReadNotExist)
 	}
 
@@ -351,8 +351,8 @@ func TestGuardrails_StageListProblem(t *testing.T) {
 		})
 	}
 	for _, stage := range []int{StageDesign, StagePlan, StageExecute} {
-		if got := store.StageListProblem(project, ports.Marker{ID: id, Stage: stage}, "ls", outside); got != ErrListResearchBlocked {
-			t.Fatalf("Stage %d StageListProblem(ls outside) = %q, want %q", stage, got, ErrListResearchBlocked)
+		if got := store.StageListProblem(project, ports.Marker{ID: id, Stage: stage}, "ls", outside); got != ErrReadStageBlocked {
+			t.Fatalf("Stage %d StageListProblem(ls outside) = %q, want %q", stage, got, ErrReadStageBlocked)
 		}
 	}
 }

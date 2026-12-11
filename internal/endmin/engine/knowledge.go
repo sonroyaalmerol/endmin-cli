@@ -65,6 +65,10 @@ func (e *Engine) indexKnowledge(ctx context.Context, id string) {
 	e.emit(EventKnowledgeIndexed, KnowledgeIndexedData{Run: id, Chunks: stats.Chunks, Entities: stats.Entities})
 }
 
+func (e *Engine) HasKnowledgeMap(id string) bool {
+	return e.hasKnowledgeMap(id)
+}
+
 func (e *Engine) hasKnowledgeMap(id string) bool {
 	index := filepath.Join(e.store.RunDir(id), "knowledge", "index.md")
 	_, err := e.store.Stat(index)
