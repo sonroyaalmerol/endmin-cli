@@ -194,14 +194,6 @@ func (g *Graph) sort() {
 	})
 }
 
-func (g *Graph) declare(decl Decl) bool {
-	if _, ok := g.byID[decl.ID]; ok {
-		return false
-	}
-	g.Decls = append(g.Decls, decl)
-	return true
-}
-
 func (g *Graph) resolve(sym string) []int {
 	sym = strings.TrimSpace(sym)
 	sym = strings.TrimPrefix(sym, "./")

@@ -263,10 +263,6 @@ func GeminiReading(ctx context.Context, runner Runner) (availability.Reading, er
 	return availability.GeminiReading(ctx, command)
 }
 
-func (w *DiscoverWorker) exec(ctx context.Context, name string, args []string, opts RunOpts) (Result, error) {
-	return w.deps.Runner.Run(ctx, name, args, opts, nil)
-}
-
 func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onUpdate Update) (ToolResult, error) {
 	host := w.deps.Host
 	store := w.deps.Store

@@ -165,14 +165,6 @@ type sessionConfigUpdateData struct {
 	ConfigOptions []configOptionData `json:"configOptions"`
 }
 
-type sessionCommandData struct {
-	Name string `json:"name"`
-}
-
-type sessionCommandsData struct {
-	AvailableCommands []sessionCommandData `json:"availableCommands"`
-}
-
 type sessionInfoData struct {
 	Title string `json:"title"`
 }

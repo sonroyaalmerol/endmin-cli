@@ -13,10 +13,9 @@ import (
 )
 
 type clientHandler struct {
-	tools   []mcp.Tool
-	call    func(ctx context.Context, name string, args json.RawMessage) (mcp.Result, error)
-	calls   chan string
-	errored chan error
+	tools []mcp.Tool
+	call  func(ctx context.Context, name string, args json.RawMessage) (mcp.Result, error)
+	calls chan string
 }
 
 func (h *clientHandler) Tools() []mcp.Tool {

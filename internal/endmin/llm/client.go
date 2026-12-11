@@ -374,12 +374,8 @@ func wireRequestFrom(req ChatRequest) wireRequest {
 	}
 	for _, tool := range req.Tools {
 		out.Tools = append(out.Tools, wireTool{
-			Type: "function",
-			Function: wireToolSpec{
-				Name:        tool.Name,
-				Description: tool.Description,
-				Parameters:  tool.Parameters,
-			},
+			Type:     "function",
+			Function: wireToolSpec(tool),
 		})
 	}
 	if req.ToolChoice != nil {

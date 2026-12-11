@@ -87,10 +87,6 @@ func hunkStart(line string) int {
 	return n
 }
 
-func scoutOpts(cwd string) RunOpts {
-	return RunOpts{Cwd: cwd, Timeout: 5 * time.Second, MaxBuffer: 1024 * 1024}
-}
-
 const (
 	scoutPathLimit      = 80
 	scoutFileMatchLimit = 8

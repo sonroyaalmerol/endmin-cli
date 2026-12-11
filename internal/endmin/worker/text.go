@@ -38,7 +38,6 @@ const (
 
 	NoMatchingPaths   = "No matching source paths."
 	ErrScoutScope     = "Use a working-tree-relative source scope."
-	ErrScoutSearch    = "Search failed or was too broad; narrow the path or symbol."
 	NoMatchingLines   = "No matching source lines."
 	ErrScoutReadPath  = "Only working-tree-relative source paths are allowed."
 	ErrScoutReadFile  = "That file is not readable source."

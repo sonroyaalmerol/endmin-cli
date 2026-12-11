@@ -96,7 +96,8 @@ func TestKeyResolutionRejectsPathLikeProviders(t *testing.T) {
 
 func TestKeyResolutionNeedsAContext(t *testing.T) {
 	resolver := llm.KeyResolver{Env: func(string) string { return "" }}
-	if _, err := resolver.APIKey(nil, "zai"); !errors.Is(err, llm.ErrNilContext) {
+	var nilCtx context.Context
+	if _, err := resolver.APIKey(nilCtx, "zai"); !errors.Is(err, llm.ErrNilContext) {
 		t.Fatalf("err = %v, want ErrNilContext", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
