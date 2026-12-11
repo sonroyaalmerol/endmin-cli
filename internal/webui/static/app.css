@@ -1054,3 +1054,25 @@ table.data tr[aria-selected="true"] td:first-child {
     transition: none !important;
   }
 }
+
+.sse-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.mt-lg {
+  margin-top: var(--gutter-lg);
+}
+
+#inspector {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.stream-item.stream-error {
+  border-left: 2px solid var(--error);
+}

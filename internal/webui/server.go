@@ -1,0 +1,190 @@
+package webui
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
+)
+
+const maxRequestBody = 1 << 20
+
+type Options struct {
+	Logger            *slog.Logger
+	AgentDir          string
+	DefaultModel      string
+	DefaultEffort     string
+	DefaultCwd        string
+	PermissionTimeout time.Duration
+	MaxRuns           int
+}
+
+type Server struct {
+	core    *core.Core
+	opts    Options
+	log     *slog.Logger
+	store   *store
+	assets  *assets
+	mux     *http.ServeMux
+	handler http.Handler
+
+	modelsMu     sync.Mutex
+	models       []core.Model
+	modelsLoaded bool
+	modelsAt     time.Time
+	now          func() time.Time
+}
+
+func New(c *core.Core, o Options) *Server {
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.DiscardHandler)
+	}
+	if o.MaxRuns <= 0 {
+		o.MaxRuns = defaultMaxRuns
+	}
+	if o.DefaultCwd == "" {
+		if cwd, err := os.Getwd(); err == nil {
+			o.DefaultCwd = cwd
+		}
+	}
+	a, err := newAssets()
+	if err != nil {
+		panic(err)
+	}
+	s := &Server{
+		core:   c,
+		opts:   o,
+		log:    o.Logger,
+		store:  newStore(o.MaxRuns),
+		assets: a,
+		mux:    http.NewServeMux(),
+		now:    time.Now,
+	}
+	s.routes()
+	var h http.Handler = s.mux
+	h = http.NewCrossOriginProtection().Handler(h)
+	h = s.withSecurity(h)
+	h = s.withBodyLimit(h)
+	h = s.withLogging(h)
+	s.handler = h
+	return s
+}
+
+func (s *Server) Handler() http.Handler {
+	return s.handler
+}
+
+func (s *Server) Close() {
+	s.store.close()
+}
+
+func (s *Server) routes() {
+	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/workspace", http.StatusFound)
+	})
+	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	s.mux.Handle("GET /static/", http.StripPrefix("/static/", s.assets.handler()))
+	s.mux.HandleFunc("GET /workspace", s.handleWorkspace)
+	s.mux.HandleFunc("GET /workspace/{id}", s.handleWorkspaceRun)
+	s.mux.HandleFunc("GET /runs/{id}/stream", s.handleStream)
+	s.mux.HandleFunc("GET /runs/{id}/tools/{tool}", s.handleTool)
+	s.mux.HandleFunc("POST /runs", s.handleStartRun)
+	s.mux.HandleFunc("POST /runs/{id}/input", s.handleInput)
+	s.mux.HandleFunc("POST /runs/{id}/abort", s.handleAbort)
+	s.mux.HandleFunc("POST /runs/{id}/close", s.handleClose)
+	s.mux.HandleFunc("POST /runs/{id}/model", s.handleModel)
+	s.mux.HandleFunc("POST /runs/{id}/effort", s.handleEffort)
+	s.mux.HandleFunc("POST /runs/{id}/permissions/{req}", s.handlePermission)
+	s.mux.HandleFunc("POST /runs/{id}/ui/{req}", s.handleUI)
+}
+
+func (s *Server) withSecurity(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) withBodyLimit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) withLogging(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		recorder := &statusRecorder{ResponseWriter: w}
+		next.ServeHTTP(recorder, r)
+		s.log.Info("request",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", recorder.statusCode(),
+			"bytes", recorder.bytes,
+			"duration", time.Since(start),
+		)
+	})
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+	bytes  int
+}
+
+func (w *statusRecorder) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusRecorder) Write(data []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	n, err := w.ResponseWriter.Write(data)
+	w.bytes += n
+	return n, err
+}
+
+func (w *statusRecorder) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func (w *statusRecorder) statusCode() int {
+	if w.status == 0 {
+		return http.StatusOK
+	}
+	return w.status
+}
+
+func (s *Server) cachedModels(ctx context.Context) []core.Model {
+	s.modelsMu.Lock()
+	defer s.modelsMu.Unlock()
+	if s.modelsLoaded && s.now().Sub(s.modelsAt) < time.Minute {
+		return append([]core.Model(nil), s.models...)
+	}
+	models, err := s.core.Models(ctx)
+	if err != nil {
+		s.log.Warn("models unavailable", "error", err)
+		models = nil
+	}
+	s.models = models
+	s.modelsLoaded = true
+	s.modelsAt = s.now()
+	return append([]core.Model(nil), models...)
+}

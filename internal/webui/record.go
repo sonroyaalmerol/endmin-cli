@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
 const maxRecordEvents = 10000
@@ -43,6 +44,9 @@ type record struct {
 	statuses      map[string]string
 	toolCalls     int
 	errors        int
+	checksPassed  int
+	checksTotal   int
+	checksKnown   bool
 	ids           map[itemKind]int
 	waiters       map[chan struct{}]struct{}
 }
@@ -84,6 +88,22 @@ func (r *record) finish() {
 	r.ended = true
 	r.endedAt = time.Now()
 	r.failed = r.run != nil && r.run.State().Status == core.StatusFailed
+	for _, it := range r.permissions {
+		r.seq++
+		it.Permission.Resolved = true
+		it.Permission.Cancelled = true
+		it.Permission.Expired = true
+		it.Updated = r.seq
+	}
+	for _, it := range r.uiRequests {
+		r.seq++
+		it.UI.Resolved = true
+		it.UI.Cancelled = true
+		it.UI.Expired = true
+		it.Updated = r.seq
+	}
+	r.permissions = map[string]*item{}
+	r.uiRequests = map[string]*item{}
 	r.notifyLocked()
 	r.mu.Unlock()
 }
@@ -230,13 +250,14 @@ func (r *record) applyPlanLocked(at time.Time, value planData) {
 }
 
 func (r *record) applyToolLocked(at time.Time, value toolCallData) {
-	id := "tool-" + value.ToolCallID
-	if value.ToolCallID == "" {
-		id = ""
+	id := ""
+	if value.ToolCallID != "" {
+		id = "tool-" + safeID(value.ToolCallID)
 	}
 	it := r.tools[value.ToolCallID]
 	if it == nil {
 		it = r.newItem(kindTool, id)
+		it.RawID = value.ToolCallID
 		it.Tool = &toolView{ID: value.ToolCallID}
 		r.toolCalls++
 		if value.ToolCallID != "" {
@@ -289,7 +310,7 @@ func (r *record) applyToolLocked(at time.Time, value toolCallData) {
 			if path == "" {
 				path = tool.Title
 			}
-			diffs = append(diffs, fileDiff{Path: path, Lines: diffLines(content.OldText, content.NewText)})
+			diffs = append(diffs, fileDiff{Path: path, Added: content.OldText == nil, Lines: diffLines(content.OldText, content.NewText)})
 		case "content":
 			if content.Content != nil && content.Content.Text != "" {
 				chunks = append(chunks, content.Content.Text)
@@ -349,8 +370,9 @@ func toolOutput(raw json.RawMessage) string {
 func (r *record) applyPermissionLocked(at time.Time, value permissionPromptData) {
 	it := r.permissions[value.RequestID]
 	if it == nil {
-		it = r.newItem(kindPermission, "permission-"+value.RequestID)
-		perm := &permissionView{RequestID: value.RequestID}
+		it = r.newItem(kindPermission, "permission-"+safeID(value.RequestID))
+		it.RawID = value.RequestID
+		perm := &permissionView{ItemID: it.ID, RequestID: value.RequestID}
 		for _, option := range value.Options {
 			perm.Options = append(perm.Options, permissionOptionView{ID: option.OptionID, Name: option.Name, Kind: option.Kind})
 		}
@@ -372,11 +394,14 @@ func (r *record) applyPermissionLocked(at time.Time, value permissionPromptData)
 func (r *record) applyPermissionResolvedLocked(at time.Time, value permissionResolvedData) {
 	it := r.permissions[value.RequestID]
 	if it == nil {
-		it = r.newItem(kindPermission, "permission-"+value.RequestID)
-		it.Permission = &permissionView{RequestID: value.RequestID}
-	} else {
-		delete(r.permissions, value.RequestID)
+		it = r.findPermissionLocked(value.RequestID)
 	}
+	if it == nil {
+		it = r.newItem(kindPermission, "permission-"+safeID(value.RequestID))
+		it.RawID = value.RequestID
+		it.Permission = &permissionView{ItemID: it.ID, RequestID: value.RequestID}
+	}
+	delete(r.permissions, value.RequestID)
 	it.Permission.Resolved = true
 	it.Permission.Cancelled = value.Cancelled
 	it.Permission.OptionID = value.OptionID
@@ -385,8 +410,10 @@ func (r *record) applyPermissionResolvedLocked(at time.Time, value permissionRes
 }
 
 func (r *record) applyUIRequestLocked(at time.Time, value uiRequestData) {
-	it := r.newItem(kindUIRequest, "ui-"+value.RequestID)
+	it := r.newItem(kindUIRequest, "ui-"+safeID(value.RequestID))
+	it.RawID = value.RequestID
 	it.UI = &uiRequestView{
+		ItemID:    it.ID,
 		RequestID: value.RequestID,
 		Kind:      value.Kind,
 		Title:     value.Title,
@@ -427,7 +454,22 @@ func (r *record) applyCheckFinishedLocked(at time.Time, value checkFinishedData)
 		it.Meta = value.ID
 		it.Time = at
 		it.Updated = r.seq
+		r.recountChecksLocked()
 		return
+	}
+}
+
+func (r *record) recountChecksLocked() {
+	r.checksPassed = 0
+	r.checksTotal = 0
+	r.checksKnown = false
+	for _, it := range r.items {
+		if it.Check == nil || !it.Check.Finished {
+			continue
+		}
+		r.checksKnown = true
+		r.checksPassed += it.Check.Passed
+		r.checksTotal += it.Check.Passed + it.Check.Failed
 	}
 }
 
@@ -455,6 +497,84 @@ func (r *record) addUser(text, mode string) {
 	r.notifyLocked()
 }
 
+func (r *record) resolvePermission(reqID, option string) (itemView, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	it := r.permissions[reqID]
+	if it == nil {
+		it = r.findPermissionLocked(reqID)
+	}
+	if it == nil || it.Permission == nil {
+		return itemView{}, false
+	}
+	it.Permission.Resolved = true
+	it.Permission.Cancelled = option == ""
+	it.Permission.OptionID = option
+	it.Permission.Expired = false
+	delete(r.permissions, reqID)
+	r.seq++
+	it.Updated = r.seq
+	r.notifyLocked()
+	return it.view(), true
+}
+
+func (r *record) resolveUI(reqID, value string, ok bool) (itemView, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	it := r.uiRequests[reqID]
+	if it == nil || it.UI == nil {
+		return itemView{}, false
+	}
+	it.UI.Resolved = true
+	it.UI.Cancelled = !ok
+	it.UI.Value = value
+	it.UI.Expired = false
+	delete(r.uiRequests, reqID)
+	r.seq++
+	it.Updated = r.seq
+	r.notifyLocked()
+	return it.view(), true
+}
+
+func (r *record) findPermissionLocked(reqID string) *item {
+	for i := len(r.items) - 1; i >= 0; i-- {
+		it := r.items[i]
+		if it.Kind == kindPermission && it.Permission != nil && it.Permission.RequestID == reqID {
+			return it
+		}
+	}
+	return nil
+}
+
+func (r *record) toolView(toolID string) (itemView, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	it := r.tools[toolID]
+	if it == nil {
+		return itemView{}, false
+	}
+	return it.view(), true
+}
+
+func (r *record) status() statusView {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.statusLocked()
+}
+
+func (r *record) taskText() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.task.Text
+}
+
+func (r *record) link(active string) views.RunLink {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	status := r.statusLocked()
+	return views.RunLink{ID: r.runID, Task: r.task.Text, Status: status.Status, Active: r.runID == active, Started: r.started, Duration: status.DurationLabel()}
+}
+
 func (r *record) snapshot(since uint64) ([]itemView, statusView, bool, uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -469,20 +589,23 @@ func (r *record) snapshot(since uint64) ([]itemView, statusView, bool, uint64) {
 
 func (r *record) statusLocked() statusView {
 	status := statusView{
-		RunID:     r.runID,
-		Driver:    r.driver,
-		Stage:     r.stage,
-		StageName: r.stageName,
-		Mode:      r.mode,
-		Model:     r.model,
-		Effort:    r.effort,
-		Pending:   len(r.permissions) + len(r.uiRequests),
-		ToolCalls: r.toolCalls,
-		Errors:    r.errors,
-		Usage:     r.usage,
-		Started:   r.started,
-		Ended:     r.endedAt,
-		EndedOK:   r.ended,
+		RunID:        r.runID,
+		Driver:       r.driver,
+		Stage:        r.stage,
+		StageName:    r.stageName,
+		Mode:         r.mode,
+		Model:        r.model,
+		Effort:       r.effort,
+		Pending:      len(r.permissions) + len(r.uiRequests),
+		ToolCalls:    r.toolCalls,
+		Errors:       r.errors,
+		Usage:        r.usage,
+		ChecksPassed: r.checksPassed,
+		ChecksTotal:  r.checksTotal,
+		ChecksKnown:  r.checksKnown,
+		Started:      r.started,
+		Ended:        r.endedAt,
+		EndedOK:      r.ended,
 	}
 	if r.ended {
 		status.Status = core.StatusClosed

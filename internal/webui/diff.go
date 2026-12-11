@@ -1,6 +1,10 @@
 package webui
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
+)
 
 const (
 	diffContext = "ctx"
@@ -10,12 +14,7 @@ const (
 	diffCellCap = 4000
 )
 
-type diffLine struct {
-	Op   string
-	Old  int
-	New  int
-	Text string
-}
+type diffLine = views.DiffLine
 
 func diffLines(oldText *string, newText string) []diffLine {
 	if oldText == nil {

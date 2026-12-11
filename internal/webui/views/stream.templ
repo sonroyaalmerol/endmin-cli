@@ -1,0 +1,125 @@
+package views
+
+import (
+	"net/url"
+	"strconv"
+)
+
+templ StreamItemView(it StreamItem, runID string, live bool) {
+	<article class={ "stream-item", templ.KV("stream-error", it.Level == "error") } id={ "item-" + it.ID } data-kind={ itemDataKind(it) }>
+		@StreamBody(it, runID, live)
+	</article>
+}
+
+templ StreamItemOOB(it StreamItem, runID string, live bool) {
+	<article
+		class={ "stream-item", templ.KV("stream-error", it.Level == "error") }
+		id={ "item-" + it.ID }
+		data-kind={ itemDataKind(it) }
+		hx-swap-oob="outerHTML"
+	>
+		@StreamBody(it, runID, live)
+	</article>
+}
+
+templ StreamBody(it StreamItem, runID string, live bool) {
+	switch it.Kind {
+		case "user":
+			<div class="item-head">
+				<span>ENDMINISTRATOR // DIRECTIVE</span>
+				if it.Mode != "" {
+					<span class="tag">{ it.Mode }</span>
+				}
+			</div>
+			<div class="item-body">{ it.Text }</div>
+		case "assistant":
+			<div class="item-head"><span>ENDMINISTRATOR</span></div>
+			<div class="item-body">{ it.Text }</div>
+		case "thought":
+			<details>
+				<summary>REASONING</summary>
+				<div class="item-body">{ it.Text }</div>
+			</details>
+		case "tool":
+			@ToolCard(it, runID)
+		case "permission":
+			@PermissionCardView(it, runID, live)
+		case "uirequest":
+			@UIRequestCardView(it, runID, live)
+		case "check":
+			@CheckCard(it)
+		default:
+			@NoticeCard(it)
+	}
+}
+
+templ ToolCard(it StreamItem, runID string) {
+	if it.Tool != nil {
+		<div class="item-head">
+			<span>TOOL // { fallback(it.Tool.Kind, "other") }</span>
+			<span class={ "tag", templ.KV("tag-ok", it.Tool.Status == "completed"), templ.KV("tag-error", it.Tool.Status == "failed") }>{ fallback(it.Tool.Status, "pending") }</span>
+		</div>
+		<div class="item-title">{ fallback(it.Tool.Title, it.Tool.Name) }</div>
+		if len(it.Tool.Locations) > 0 {
+			<div class="mono-sm muted">{ it.Tool.Locations[0] }</div>
+		}
+		if it.Tool.Command != "" {
+			<div class="mono-sm">{ "$ " + it.Tool.Command }</div>
+		}
+		if it.Tool.Output != "" {
+			<div class="item-body mono-sm">{ Truncate(it.Tool.Output, 700) }</div>
+		}
+		if len(it.Tool.Diffs) > 0 {
+			<div class="mono-sm muted">{ strconv.Itoa(len(it.Tool.Diffs)) } file(s) changed</div>
+		}
+		if runID != "" && it.Tool.ID != "" {
+			<div class="card-foot">
+				<button
+					class="btn btn-ghost"
+					hx-get={ templ.URL("/runs/" + url.PathEscape(runID) + "/tools/" + url.PathEscape(it.Tool.ID)) }
+					hx-target="#inspector"
+					hx-swap="innerHTML"
+				>Inspect</button>
+			</div>
+		}
+	}
+}
+
+templ NoticeCard(it StreamItem) {
+	<div class="item-head">
+		<span>NOTICE // { fallback(it.Level, "info") }</span>
+		<span class="mono-sm muted">{ it.Time.Format("15:04:05") }</span>
+	</div>
+	<div class="item-title">{ it.Text }</div>
+	if len(it.Lines) > 0 {
+		<div class="item-body mono-sm">
+			for _, line := range it.Lines {
+				<div>{ line }</div>
+			}
+		</div>
+	}
+}
+
+templ CheckCard(it StreamItem) {
+	if it.Check != nil {
+		<div class="item-head">
+			<span>CHECK // { fallback(it.Check.Stage, "checks") }</span>
+			if it.Check.Finished {
+				if it.Check.Failed > 0 {
+					<span class="tag tag-error">{ strconv.Itoa(it.Check.Failed) } failed</span>
+				} else {
+					<span class="tag tag-ok">{ strconv.Itoa(it.Check.Passed) } passed</span>
+				}
+			} else {
+				<span class="tag">running</span>
+			}
+		</div>
+		if len(it.Check.Checks) > 0 {
+			<div class="item-body mono-sm">
+				for _, check := range it.Check.Checks {
+					<div>{ check }</div>
+				}
+			</div>
+		}
+	}
+}

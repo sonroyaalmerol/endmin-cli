@@ -1,0 +1,359 @@
+package webui
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/a-h/templ"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
+	"github.com/sonroyaalmerol/endmin-cli/workflow"
+)
+
+func (s *Server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
+	p := s.page("Endmin // Workspace", "workspace")
+	ws := views.Workspace{Runs: s.runLinks(""), Composer: s.composerFor(r.Context(), nil)}
+	s.render(w, r, http.StatusOK, views.WorkspacePage(p, ws))
+}
+
+func (s *Server) handleWorkspaceRun(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	rec, ok := s.store.get(id)
+	if !ok {
+		s.fail(w, r, http.StatusNotFound, "Run not found")
+		return
+	}
+	items, status, ended, seq := rec.snapshot(0)
+	p := s.page("Endmin // Workspace", "workspace")
+	p.HasRun = true
+	p.RunID = id
+	p.Status = status
+	p.StreamURL = "/runs/" + url.PathEscape(id) + "/stream?seq=" + strconv.FormatUint(seq, 10) + "&n=" + strconv.Itoa(len(items))
+	ws := views.Workspace{
+		RunID:    id,
+		Task:     rec.taskText(),
+		Status:   status,
+		Items:    items,
+		Seq:      seq,
+		N:        len(items),
+		Runs:     s.runLinks(id),
+		Live:     !ended,
+		Composer: s.composerFor(r.Context(), rec),
+	}
+	s.render(w, r, http.StatusOK, views.WorkspacePage(p, ws))
+}
+
+func (s *Server) handleTool(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.store.get(r.PathValue("id"))
+	if !ok {
+		s.fail(w, r, http.StatusNotFound, "Run not found")
+		return
+	}
+	view, ok := rec.toolView(r.PathValue("tool"))
+	if !ok || view.Tool == nil {
+		s.fail(w, r, http.StatusNotFound, "Tool call not found")
+		return
+	}
+	s.render(w, r, http.StatusOK, views.ToolInspector(*view.Tool))
+}
+
+func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		s.fail(w, r, http.StatusBadRequest, "Invalid form")
+		return
+	}
+	task := core.Task{
+		Text:   strings.TrimSpace(r.FormValue("text")),
+		Cwd:    strings.TrimSpace(r.FormValue("cwd")),
+		Model:  strings.TrimSpace(r.FormValue("model")),
+		Effort: strings.TrimSpace(r.FormValue("effort")),
+	}
+	run, err := s.core.StartRun(context.WithoutCancel(r.Context()), task)
+	if err != nil {
+		s.fail(w, r, statusFor(err), err.Error())
+		return
+	}
+	rec := newRecord(run.Events(), run, run.ID(), task, s.now())
+	s.store.add(rec)
+	location := "/workspace/" + url.PathEscape(run.ID())
+	if r.Header.Get("HX-Request") == "true" {
+		w.Header().Set("HX-Redirect", location)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	http.Redirect(w, r, location, http.StatusSeeOther)
+}
+
+func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
+	rec, run, ok := s.recordFor(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.fail(w, r, http.StatusBadRequest, "Invalid form")
+		return
+	}
+	text := strings.TrimSpace(r.FormValue("text"))
+	if text == "" {
+		s.fail(w, r, http.StatusBadRequest, "Directive text is required")
+		return
+	}
+	mode := strings.TrimSpace(r.FormValue("mode"))
+	ctx := context.WithoutCancel(r.Context())
+	var err error
+	if mode == core.DeliverAsFollowUp {
+		err = run.FollowUp(ctx, text)
+	} else {
+		mode = core.DeliverAsSteer
+		err = run.Steer(ctx, text)
+	}
+	if err != nil {
+		s.fail(w, r, statusFor(err), err.Error())
+		return
+	}
+	rec.addUser(text, mode)
+	s.render(w, r, http.StatusOK, views.ComposerBox(s.composerFor(r.Context(), rec)))
+}
+
+func (s *Server) handleAbort(w http.ResponseWriter, r *http.Request) {
+	rec, run, ok := s.recordFor(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
+	if err := run.Abort(ctx); err != nil {
+		s.fail(w, r, statusFor(err), err.Error())
+		return
+	}
+	s.render(w, r, http.StatusOK, views.RunStatus(rec.status(), rec.runID))
+}
+
+func (s *Server) handleClose(w http.ResponseWriter, r *http.Request) {
+	rec, run, ok := s.recordFor(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
+	if err := run.Close(ctx); err != nil {
+		s.fail(w, r, statusFor(err), err.Error())
+		return
+	}
+	location := "/workspace/" + url.PathEscape(rec.runID)
+	if r.Header.Get("HX-Request") == "true" {
+		w.Header().Set("HX-Redirect", location)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	http.Redirect(w, r, location, http.StatusSeeOther)
+}
+
+func (s *Server) handleModel(w http.ResponseWriter, r *http.Request) {
+	rec, run, ok := s.recordFor(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.fail(w, r, http.StatusBadRequest, "Invalid form")
+		return
+	}
+	model := strings.TrimSpace(r.FormValue("model"))
+	if err := run.SetModel(context.WithoutCancel(r.Context()), model); err != nil {
+		s.fail(w, r, statusFor(err), err.Error())
+		return
+	}
+	s.render(w, r, http.StatusOK, views.RunStatus(rec.status(), rec.runID))
+}
+
+func (s *Server) handleEffort(w http.ResponseWriter, r *http.Request) {
+	rec, run, ok := s.recordFor(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.fail(w, r, http.StatusBadRequest, "Invalid form")
+		return
+	}
+	effort := strings.TrimSpace(r.FormValue("effort"))
+	if err := run.SetEffort(context.WithoutCancel(r.Context()), effort); err != nil {
+		s.fail(w, r, statusFor(err), err.Error())
+		return
+	}
+	s.render(w, r, http.StatusOK, views.RunStatus(rec.status(), rec.runID))
+}
+
+func (s *Server) handlePermission(w http.ResponseWriter, r *http.Request) {
+	rec, run, ok := s.recordFor(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.fail(w, r, http.StatusBadRequest, "Invalid form")
+		return
+	}
+	option := strings.TrimSpace(r.FormValue("option"))
+	if option == "" {
+		s.fail(w, r, http.StatusBadRequest, "Permission option is required")
+		return
+	}
+	req := r.PathValue("req")
+	if err := run.RespondPermission(req, option); err != nil {
+		s.fail(w, r, statusFor(err), err.Error())
+		return
+	}
+	view, ok := rec.resolvePermission(req, option)
+	if !ok {
+		s.fail(w, r, http.StatusNotFound, "Permission request not found")
+		return
+	}
+	s.render(w, r, http.StatusOK, views.StreamItemView(view, rec.runID, !rec.isEnded()))
+}
+
+func (s *Server) handleUI(w http.ResponseWriter, r *http.Request) {
+	rec, run, ok := s.recordFor(w, r)
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.fail(w, r, http.StatusBadRequest, "Invalid form")
+		return
+	}
+	req := r.PathValue("req")
+	value := r.FormValue("value")
+	answerOK := r.FormValue("ok") != "false"
+	if err := run.RespondUI(req, value, answerOK); err != nil {
+		s.fail(w, r, statusFor(err), err.Error())
+		return
+	}
+	view, ok := rec.resolveUI(req, value, answerOK)
+	if !ok {
+		s.fail(w, r, http.StatusNotFound, "Operator request not found")
+		return
+	}
+	s.render(w, r, http.StatusOK, views.StreamItemView(view, rec.runID, !rec.isEnded()))
+}
+
+func (s *Server) recordFor(w http.ResponseWriter, r *http.Request) (*record, *core.Run, bool) {
+	id := r.PathValue("id")
+	rec, ok := s.store.get(id)
+	if !ok {
+		s.fail(w, r, http.StatusNotFound, "Run not found")
+		return nil, nil, false
+	}
+	run, err := s.core.Run(id)
+	if err != nil {
+		s.fail(w, r, http.StatusConflict, "Run is closed")
+		return nil, nil, false
+	}
+	return rec, run, true
+}
+
+func (s *Server) page(title, active string) views.Page {
+	repo := s.opts.DefaultCwd
+	if strings.TrimSpace(repo) == "" {
+		repo = s.opts.AgentDir
+	}
+	return views.Page{Title: title, Active: active, Repo: repo, AssetVersion: s.assets.version}
+}
+
+func (s *Server) runLinks(active string) []views.RunLink {
+	records := s.store.list()
+	out := make([]views.RunLink, 0, len(records))
+	for _, rec := range records {
+		out = append(out, rec.link(active))
+	}
+	return out
+}
+
+func (s *Server) composerFor(ctx context.Context, rec *record) views.Composer {
+	composer := views.Composer{
+		Cwd:    s.opts.DefaultCwd,
+		Model:  s.opts.DefaultModel,
+		Effort: s.opts.DefaultEffort,
+		Mode:   core.DeliverAsSteer,
+		Models: s.modelOptions(ctx),
+	}
+	if rec == nil {
+		return composer
+	}
+	status := rec.status()
+	composer.RunID = rec.runID
+	composer.Live = status.Live()
+	composer.Started = true
+	composer.Mode = core.DeliverAsSteer
+	if status.Model != "" {
+		composer.Model = status.Model
+	}
+	if status.Effort != "" {
+		composer.Effort = status.Effort
+	}
+	return composer
+}
+
+func (s *Server) modelOptions(ctx context.Context) []views.ModelOption {
+	models := s.cachedModels(ctx)
+	out := make([]views.ModelOption, 0, len(models))
+	seen := map[string]bool{}
+	for _, model := range models {
+		if model.ID == "" || seen[model.ID] {
+			continue
+		}
+		seen[model.ID] = true
+		name := model.Name
+		if name == "" {
+			name = model.ID
+		}
+		out = append(out, views.ModelOption{ID: model.ID, Name: name})
+	}
+	if s.opts.DefaultModel != "" && !seen[s.opts.DefaultModel] {
+		out = append(out, views.ModelOption{ID: s.opts.DefaultModel, Name: s.opts.DefaultModel})
+	}
+	return out
+}
+
+func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, component templ.Component) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := component.Render(r.Context(), w); err != nil {
+		s.log.Error("render failed", "error", err, "path", r.URL.Path)
+	}
+}
+
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, status int, message string) {
+	if r.Header.Get("HX-Request") == "true" {
+		w.Header().Set("HX-Retarget", "#toasts")
+		w.Header().Set("HX-Reswap", "beforeend")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(status)
+		if err := views.Toast(message, "error").Render(r.Context(), w); err != nil {
+			s.log.Error("render toast failed", "error", err)
+		}
+		return
+	}
+	http.Error(w, message, status)
+}
+
+func statusFor(err error) int {
+	switch {
+	case errors.Is(err, workflow.ErrEmptyTask),
+		errors.Is(err, core.ErrInvalidOption),
+		errors.Is(err, agent.ErrInvalidOption),
+		errors.Is(err, core.ErrNilContext):
+		return http.StatusBadRequest
+	case errors.Is(err, core.ErrClosed):
+		return http.StatusConflict
+	case errors.Is(err, core.ErrNotFound),
+		errors.Is(err, agent.ErrNotFound),
+		errors.Is(err, workflow.ErrUIRequest):
+		return http.StatusNotFound
+	default:
+		return http.StatusInternalServerError
+	}
+}

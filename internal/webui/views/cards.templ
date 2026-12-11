@@ -1,0 +1,187 @@
+package views
+
+import (
+	"net/url"
+	"strconv"
+)
+
+templ PermissionCardView(it StreamItem, runID string, live bool) {
+	if it.Permission != nil {
+		<div class="item-head">
+			<span>APPROVAL REQ</span>
+			if it.Permission.Resolved {
+				if it.Permission.Cancelled {
+					<span class="tag tag-error">CANCELLED</span>
+				} else {
+					<span class="tag tag-ok">COMMITTED</span>
+				}
+			} else if !live {
+				<span class="tag">EXPIRED</span>
+			} else {
+				<span class="tag tag-volt">PENDING</span>
+			}
+		</div>
+		<div class="item-title">{ fallback(it.Permission.Title, "Permission request") }</div>
+		if it.Permission.Tool != "" {
+			<div class="mono-sm muted">{ it.Permission.Tool }</div>
+		}
+		if it.Permission.Resolved {
+			if it.Permission.OptionID != "" {
+				<div class="mono-sm muted">option: { it.Permission.OptionID }</div>
+			}
+		} else if live && len(it.Permission.Options) > 0 {
+			<form
+				class="card-foot"
+				hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/permissions/" + url.PathEscape(it.Permission.RequestID)) }
+				hx-target={ "#item-" + it.ID }
+				hx-swap="outerHTML"
+			>
+				for _, option := range it.Permission.Options {
+					<button class={ "btn", OptionClass(option.Kind) } type="submit" name="option" value={ option.ID }>{ option.Name }</button>
+				}
+			</form>
+		}
+	}
+}
+
+templ UIRequestCardView(it StreamItem, runID string, live bool) {
+	if it.UI != nil {
+		<div class="item-head">
+			<span>OPERATOR INPUT</span>
+			if it.UI.Resolved {
+				if it.UI.Cancelled {
+					<span class="tag tag-error">CANCELLED</span>
+				} else {
+					<span class="tag tag-ok">ANSWERED</span>
+				}
+			} else if !live {
+				<span class="tag">EXPIRED</span>
+			} else {
+				<span class="tag tag-volt">PENDING</span>
+			}
+		</div>
+		<div class="item-title">{ fallback(it.UI.Title, "Operator input") }</div>
+		if it.UI.Resolved {
+			if it.UI.Value != "" {
+				<div class="item-body mono-sm">{ it.UI.Value }</div>
+			}
+		} else if live {
+			if it.UI.Kind == "select" {
+				<form
+					class="card-foot"
+					hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/ui/" + url.PathEscape(it.UI.RequestID)) }
+					hx-target={ "#item-" + it.ID }
+					hx-swap="outerHTML"
+				>
+					for _, option := range it.UI.Options {
+						<button class="btn btn-secondary" type="submit" name="value" value={ option }>{ option }</button>
+					}
+					<button class="btn btn-ghost" type="submit" name="ok" value="false">Cancel</button>
+				</form>
+			} else {
+				<form
+					class="card-foot"
+					hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/ui/" + url.PathEscape(it.UI.RequestID)) }
+					hx-target={ "#item-" + it.ID }
+					hx-swap="outerHTML"
+				>
+					<textarea name="value" rows="4">{ it.UI.Content }</textarea>
+					<div class="card-foot">
+						<button class="btn btn-ghost" type="submit" name="ok" value="false">Cancel</button>
+						<button class="btn btn-primary" type="submit">Send</button>
+					</div>
+				</form>
+			}
+		}
+	}
+}
+
+templ DiffBlock(diff FileDiff) {
+	<div class="annot-label">{ diff.Path }</div>
+	for _, line := range diff.Lines {
+		<div class={ "diff-row", line.Op }>
+			<span class="diff-ln">{ diffNumber(line) }</span>
+			<span class="diff-sign">{ diffSign(line.Op) }</span>
+			<span>{ line.Text }</span>
+		</div>
+	}
+}
+
+templ ToolInspector(tool ToolView) {
+	<div class="code-panel">
+		<div class="item-head">
+			<span>TOOL // { fallback(tool.Kind, "other") }</span>
+			<span class={ "tag", templ.KV("tag-ok", tool.Status == "completed"), templ.KV("tag-error", tool.Status == "failed") }>{ fallback(tool.Status, "pending") }</span>
+		</div>
+		<h2>{ fallback(tool.Title, tool.Name) }</h2>
+		if len(tool.Locations) > 0 {
+			<div class="mono-sm muted">
+				for _, location := range tool.Locations {
+					<div>{ location }</div>
+				}
+			</div>
+		}
+		for _, diff := range tool.Diffs {
+			@DiffBlock(diff)
+		}
+		if tool.Command != "" {
+			<pre class="mono-block">{ "$ " + tool.Command }</pre>
+		}
+		if tool.Output != "" {
+			<pre class="mono-block">{ tool.Output }</pre>
+		}
+	</div>
+}
+
+templ Toast(message string, level string) {
+	<div class={ "toast", templ.KV("toast-error", level == "error"), templ.KV("toast-ok", level == "ok") } data-ttl="6000" role="status">
+		{ message }
+	</div>
+}
+
+templ Toasts() {
+	<div id="toasts" class="toasts" aria-live="polite"></div>
+}
+
+templ Empty(text string) {
+	<div class="empty">{ text }</div>
+}
+
+func diffNumber(line DiffLine) string {
+	if line.New > 0 {
+		return strconv.Itoa(line.New)
+	}
+	if line.Old > 0 {
+		return strconv.Itoa(line.Old)
+	}
+	return ""
+}
+
+func diffSign(op string) string {
+	switch op {
+	case "add":
+		return "+"
+	case "del":
+		return "-"
+	default:
+		return " "
+	}
+}
+
+func OptionClass(kind string) string {
+	switch {
+	case len(kind) >= 5 && kind[:5] == "allow":
+		return "btn-primary"
+	case len(kind) >= 6 && kind[:6] == "reject":
+		return "btn-danger"
+	default:
+		return "btn-secondary"
+	}
+}
+
+func itemDataKind(it StreamItem) string {
+	if it.Level == "error" {
+		return "error"
+	}
+	return it.Kind
+}

@@ -1,0 +1,109 @@
+package views
+
+import "net/url"
+
+templ Layout(p Page) {
+	<!DOCTYPE html>
+	<html lang="en" class="dark">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="htmx-config" content={ `{"includeIndicatorStyles":false}` }/>
+			<title>{ p.Title }</title>
+			<link rel="stylesheet" href={ templ.URL("/static/app.css?v=" + p.AssetVersion) }/>
+			<script src={ templ.URL("/static/htmx.min.js") }></script>
+			<script src={ templ.URL("/static/sse.js") }></script>
+			<script src={ templ.URL("/static/app.js") } defer></script>
+		</head>
+		<body>
+			<div
+				class="sse-shell"
+				hx-ext="sse"
+				if p.StreamURL != "" {
+					sse-connect={ templ.URL(p.StreamURL) }
+					sse-close="end"
+				}
+			>
+				<header class="shell-header">
+					<div class="brand">
+						<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+							<polygon points="3,2 21,2 22,3 22,18 18,22 3,22 2,21 2,3" stroke="#FFE100" stroke-width="1.75" fill="#1A1C20"></polygon>
+							<rect x="6" y="6" width="12" height="3" fill="#FFE100"></rect>
+							<rect x="6" y="11" width="8" height="2.5" fill="#E2E2E8"></rect>
+							<circle cx="17.5" cy="15.5" r="2" fill="#FFE100"></circle>
+						</svg>
+						<div class="brand-text">
+							<span class="brand-title">Endfield // Agent Core</span>
+							<span class="brand-subtitle">{ p.Repo }</span>
+						</div>
+					</div>
+					<nav class="nav" aria-label="Primary">
+						<a href="/workspace" if p.Active == "workspace" {
+							aria-current="page"
+						}>IDE</a>
+						<a href="/history" if p.Active == "history" {
+							aria-current="page"
+						}>Run History</a>
+						<a href="/config" if p.Active == "config" {
+							aria-current="page"
+						}>Config</a>
+					</nav>
+					if p.HasRun {
+						@RunStatus(p.Status, p.RunID)
+					} else {
+						<div id="run-status" class="header-actions">
+							<div class="telemetry">
+								<div class="telemetry-item">
+									<span class="telemetry-label">CTX</span>
+									<span>—</span>
+								</div>
+								<div class="telemetry-item">
+									<span class="telemetry-label">TESTS</span>
+									<span>—</span>
+								</div>
+								<div class="telemetry-item">
+									<span class="telemetry-label">LATENCY</span>
+									<span>—</span>
+								</div>
+							</div>
+							<span class="pill"><span class="pill-dot"></span>IDLE</span>
+						</div>
+					}
+				</header>
+				{ children... }
+			</div>
+			@Toasts()
+		</body>
+	</html>
+}
+
+templ RunStatus(s StatusView, runID string) {
+	<div id="run-status" class="header-actions" sse-swap="status" hx-swap="outerHTML">
+		<div class="telemetry">
+			<div class="telemetry-item">
+				<span class="telemetry-label">CTX</span>
+				<span>{ s.ContextLabel() }</span>
+			</div>
+			<div class="telemetry-item">
+				<span class="telemetry-label">TESTS</span>
+				<span class={ "mono", templ.KV("telemetry-ok", s.TestsOK()) }>{ s.TestsLabel() }</span>
+			</div>
+			<div class="telemetry-item">
+				<span class="telemetry-label">LATENCY</span>
+				<span>{ s.DurationLabel() }</span>
+			</div>
+		</div>
+		<span class="pill"><span class="pill-dot"></span>{ s.StatusLabel() }</span>
+		if s.Live() {
+			<button
+				class="btn btn-secondary"
+				hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/abort") }
+				hx-target="#run-status"
+				hx-swap="outerHTML"
+				hx-confirm="Abort this run?"
+			>Abort</button>
+		} else {
+			<span class="tag">CLOSED</span>
+		}
+	</div>
+}

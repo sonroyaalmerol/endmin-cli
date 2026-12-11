@@ -1,8 +1,13 @@
 package webui
 
 import (
+	"fmt"
+	"hash/fnv"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
 type itemKind string
@@ -18,107 +23,19 @@ const (
 	kindCheck      itemKind = "check"
 )
 
-type fileDiff struct {
-	Path  string
-	Lines []diffLine
-}
-
-type toolView struct {
-	ID        string
-	Name      string
-	Kind      string
-	Status    string
-	Title     string
-	Locations []string
-	Diffs     []fileDiff
-	Command   string
-	Output    string
-	Summary   string
-}
-
-type permissionOptionView struct {
-	ID   string
-	Name string
-	Kind string
-}
-
-type permissionView struct {
-	RequestID string
-	Title     string
-	Tool      string
-	Options   []permissionOptionView
-	Resolved  bool
-	Cancelled bool
-	OptionID  string
-}
-
-type uiRequestView struct {
-	RequestID string
-	Kind      string
-	Title     string
-	Content   string
-	Options   []string
-	Resolved  bool
-}
-
-type checkView struct {
-	Stage    string
-	Scope    string
-	Checks   []string
-	Finished bool
-	Passed   int
-	Failed   int
-	New      int
-	Unknown  int
-	Fixed    int
-	Flaky    int
-}
-
-type usageTotals struct {
-	Used       int64
-	Size       int64
-	Prompt     int64
-	Completion int64
-}
-
-type statusView struct {
-	RunID     string
-	Status    string
-	Driver    string
-	Stage     int
-	StageName string
-	Mode      string
-	Model     string
-	Effort    string
-	Queue     int
-	Pending   int
-	ToolCalls int
-	Errors    int
-	Usage     usageTotals
-	Started   time.Time
-	Ended     time.Time
-	EndedOK   bool
-}
+type fileDiff = views.FileDiff
+type toolView = views.ToolView
+type permissionOptionView = views.PermissionOption
+type permissionView = views.PermissionCard
+type uiRequestView = views.UIRequestCard
+type checkView = views.CheckView
+type usageTotals = views.UsageTotals
+type statusView = views.StatusView
+type itemView = views.StreamItem
 
 type item struct {
 	ID         string
-	Kind       itemKind
-	Index      int
-	Updated    uint64
-	Time       time.Time
-	Mode       string
-	Text       string
-	Level      string
-	Meta       string
-	Lines      []string
-	Tool       *toolView
-	Permission *permissionView
-	UI         *uiRequestView
-	Check      *checkView
-}
-
-type itemView struct {
-	ID         string
+	RawID      string
 	Kind       itemKind
 	Index      int
 	Updated    uint64
@@ -137,7 +54,7 @@ type itemView struct {
 func (it *item) view() itemView {
 	out := itemView{
 		ID:      it.ID,
-		Kind:    it.Kind,
+		Kind:    string(it.Kind),
 		Index:   it.Index,
 		Updated: it.Updated,
 		Time:    it.Time,
@@ -220,9 +137,32 @@ func (r *record) nextItemID(kind itemKind) string {
 
 func (r *record) findItem(id string) *item {
 	for i := len(r.items) - 1; i >= 0; i-- {
-		if r.items[i].ID == id {
+		if r.items[i].ID == id || r.items[i].RawID == id {
 			return r.items[i]
 		}
 	}
 	return nil
+}
+
+func safeID(raw string) string {
+	var b strings.Builder
+	changed := false
+	for _, r := range raw {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+			changed = true
+		}
+	}
+	if b.Len() == 0 {
+		return "x"
+	}
+	if changed {
+		digest := fnv.New32a()
+		_, _ = digest.Write([]byte(raw))
+		fmt.Fprintf(&b, "-%08x", digest.Sum32())
+	}
+	return b.String()
 }

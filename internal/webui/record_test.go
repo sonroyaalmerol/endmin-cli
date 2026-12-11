@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -42,7 +43,7 @@ func TestRecordCoalescesChunks(t *testing.T) {
 		return len(items) == 1 && items[0].Text == "Hello"
 	})
 	items, status, _, seq := rec.snapshot(0)
-	if items[0].Kind != kindAssistant {
+	if items[0].Kind != string(kindAssistant) {
 		t.Fatalf("kind = %q, want assistant", items[0].Kind)
 	}
 	if status.RunID != "run-1" || status.Status != core.StatusRunning {
@@ -63,13 +64,13 @@ func TestRecordChunksSplitAfterTool(t *testing.T) {
 		return len(items) == 3
 	})
 	items, _, _, _ := rec.snapshot(0)
-	if items[0].Kind != kindAssistant || items[0].Text != "before" {
+	if items[0].Kind != string(kindAssistant) || items[0].Text != "before" {
 		t.Fatalf("unexpected first item %+v", items[0])
 	}
-	if items[1].Kind != kindTool {
+	if items[1].Kind != string(kindTool) {
 		t.Fatalf("unexpected second item %+v", items[1])
 	}
-	if items[2].Kind != kindAssistant || items[2].Text != "after" {
+	if items[2].Kind != string(kindAssistant) || items[2].Text != "after" {
 		t.Fatalf("unexpected third item %+v", items[2])
 	}
 }
@@ -83,7 +84,7 @@ func TestRecordThoughtChunkSeparateFromAssistant(t *testing.T) {
 		return len(items) == 2
 	})
 	items, _, _, _ := rec.snapshot(0)
-	if items[0].Kind != kindThought || items[1].Kind != kindAssistant {
+	if items[0].Kind != string(kindThought) || items[1].Kind != string(kindAssistant) {
 		t.Fatalf("unexpected kinds %q %q", items[0].Kind, items[1].Kind)
 	}
 }
@@ -179,7 +180,7 @@ func TestRecordUserItem(t *testing.T) {
 	ch <- textEvent(eventMessageChunk, "answer")
 	eventually(t, func() bool {
 		items, _, _, _ := rec.snapshot(0)
-		return len(items) == 1 && items[0].Kind == kindAssistant
+		return len(items) == 1 && items[0].Kind == string(kindAssistant)
 	})
 	rec.addUser("do the thing", core.DeliverAsSteer)
 	items, _, _, _ := rec.snapshot(0)
@@ -187,7 +188,7 @@ func TestRecordUserItem(t *testing.T) {
 		t.Fatalf("items = %d, want 2", len(items))
 	}
 	user := items[1]
-	if user.Kind != kindUser || user.Text != "do the thing" || user.Mode != core.DeliverAsSteer {
+	if user.Kind != string(kindUser) || user.Text != "do the thing" || user.Mode != core.DeliverAsSteer {
 		t.Fatalf("unexpected user item %+v", user)
 	}
 }
@@ -215,5 +216,78 @@ func TestRecordCheckLifecycle(t *testing.T) {
 	items, _, _, _ := rec.snapshot(0)
 	if items[0].Check.Passed != 14 || items[0].Meta != "ev-1" {
 		t.Fatalf("unexpected check %+v meta %q", items[0].Check, items[0].Meta)
+	}
+}
+
+func TestRecordResolveUI(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	ch <- core.Event{Type: eventUIRequest, Data: map[string]any{"requestId": "req/one", "kind": "editor", "title": "Edit", "content": "draft"}}
+	eventually(t, func() bool {
+		_, status, _, _ := rec.snapshot(0)
+		return status.Pending == 1
+	})
+	view, ok := rec.resolveUI("req/one", "answer", true)
+	if !ok {
+		t.Fatal("request not resolved")
+	}
+	if view.UI == nil || !view.UI.Resolved || view.UI.Value != "answer" || view.UI.Cancelled {
+		t.Fatalf("unexpected request %+v", view.UI)
+	}
+	_, status, _, _ := rec.snapshot(0)
+	if status.Pending != 0 {
+		t.Fatalf("pending = %d, want 0", status.Pending)
+	}
+	if !strings.HasPrefix(view.ID, "ui-req_one-") || strings.ContainsAny(view.ID, "/.") {
+		t.Fatalf("dom id = %q", view.ID)
+	}
+}
+
+func TestRecordFinishExpiresPending(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	ch <- core.Event{Type: eventPermissionRequest, Data: agent.PermissionPrompt{RequestID: "perm-1", Options: []acp.PermissionOption{{OptionID: "allow-once", Name: "Allow", Kind: acp.PermissionAllowOnce}}}}
+	ch <- core.Event{Type: eventUIRequest, Data: map[string]any{"requestId": "ui-1", "kind": "select", "title": "Pick", "options": []string{"a", "b"}}}
+	eventually(t, func() bool {
+		_, status, _, _ := rec.snapshot(0)
+		return status.Pending == 2
+	})
+	close(ch)
+	eventually(t, func() bool {
+		_, _, ended, _ := rec.snapshot(0)
+		return ended
+	})
+	items, status, _, _ := rec.snapshot(0)
+	if status.Pending != 0 {
+		t.Fatalf("pending = %d, want 0", status.Pending)
+	}
+	for _, item := range items {
+		switch item.Kind {
+		case "permission":
+			if !item.Permission.Resolved || !item.Permission.Expired || !item.Permission.Cancelled {
+				t.Fatalf("unexpected permission %+v", item.Permission)
+			}
+		case "uirequest":
+			if !item.UI.Resolved || !item.UI.Expired || !item.UI.Cancelled {
+				t.Fatalf("unexpected ui request %+v", item.UI)
+			}
+		}
+	}
+}
+
+func TestSafeID(t *testing.T) {
+	cases := map[string]string{
+		"call-1":       "call-1",
+		"":             "x",
+		"already_safe": "already_safe",
+	}
+	for input, want := range cases {
+		if got := safeID(input); got != want {
+			t.Fatalf("safeID(%q) = %q, want %q", input, got, want)
+		}
+	}
+	for input, prefix := range map[string]string{"req/one": "req_one-", "abc.def": "abc_def-"} {
+		got := safeID(input)
+		if !strings.HasPrefix(got, prefix) || strings.ContainsAny(got, "/.") {
+			t.Fatalf("safeID(%q) = %q", input, got)
+		}
 	}
 }

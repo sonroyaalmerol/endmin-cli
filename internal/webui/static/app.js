@@ -35,6 +35,13 @@
     const tab = event.target.closest("[data-tab]");
     if (tab) selectTab(tab);
   });
+  document.addEventListener("htmx:responseError", (event) => {
+    const xhr = event.detail && event.detail.xhr;
+    const toasts = document.getElementById("toasts");
+    if (!xhr || !toasts || !xhr.responseText) return;
+    toasts.insertAdjacentHTML("beforeend", xhr.responseText);
+    arm(document);
+  });
   document.addEventListener("htmx:sseMessage", scrollStream);
   document.addEventListener("htmx:afterSwap", (event) => {
     scrollStream();

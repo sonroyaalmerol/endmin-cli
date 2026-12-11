@@ -1,0 +1,226 @@
+package views
+
+import (
+	"net/url"
+	"strconv"
+)
+
+templ WorkspacePage(p Page, w Workspace) {
+	@Layout(p) {
+		<main class="workspace">
+			<aside class="pane-left">
+				<div class="panel-label">Runs</div>
+				if len(w.Runs) == 0 {
+					<div class="empty">No runs yet. Issue a directive to begin.</div>
+				} else {
+					for _, run := range w.Runs {
+						<a class={ "tree-file", templ.KV("active", run.Active) } href={ templ.URL("/workspace/" + url.PathEscape(run.ID)) }>
+							<span class={ "tag", templ.KV("tag-volt", run.Status == "running") }>{ run.Status }</span>
+							<span>{ ShortTask(run.Task) }</span>
+						</a>
+					}
+				}
+				<div class="panel-label mt-lg">Files Touched</div>
+				if len(w.Files()) == 0 {
+					<div class="empty">No files touched.</div>
+				} else {
+					for _, file := range w.Files() {
+						if w.RunID != "" {
+							<button
+								class="tree-file"
+								title={ file.Path }
+								hx-get={ templ.URL("/runs/" + url.PathEscape(w.RunID) + "/tools/" + url.PathEscape(file.ToolID)) }
+								hx-target="#inspector"
+								hx-swap="innerHTML"
+							>
+								<span class={ "tree-status-" + file.Class }>{ file.Status }</span>
+								<span>{ file.Name }</span>
+								<span class="mono-sm muted">{ file.Dir }</span>
+							</button>
+						} else {
+							<span class="tree-file">
+								<span class={ "tree-status-" + file.Class }>{ file.Status }</span>
+								<span>{ file.Name }</span>
+								<span class="mono-sm muted">{ file.Dir }</span>
+							</span>
+						}
+					}
+				}
+			</aside>
+			<section class="pane-center">
+				<div id="inspector">
+					@Inspector(w)
+				</div>
+				@Drawer(w)
+			</section>
+			<aside class="pane-right">
+				<div class="stream-head">
+					<span class="stream-mark"></span>
+					<span class="stream-title">Operator Stream</span>
+					<span class="tag">{ w.Status.StatusLabel() }</span>
+				</div>
+				<div id="stream" class="stream" sse-swap="item" hx-swap="beforeend">
+					if w.RunID == "" {
+						<div class="empty">No active run.</div>
+					}
+					for _, it := range w.Items {
+						@StreamItemView(it, w.RunID, w.Live)
+					}
+				</div>
+				@ComposerBox(w.Composer)
+			</aside>
+		</main>
+	}
+}
+
+templ Inspector(w Workspace) {
+	<div class="tabs" data-tabs="code" role="tablist">
+		if len(w.Diffs()) == 0 {
+			<span class="tab" aria-selected="true">DIFF</span>
+		} else {
+			for i, diff := range w.Diffs() {
+				<button
+					type="button"
+					class="tab"
+					role="tab"
+					data-tab={ "d-" + strconv.Itoa(i) }
+					aria-selected={ strconv.FormatBool(i == 0) }
+				>{ BaseName(diff.Path) } (DIFF)</button>
+			}
+		}
+		<span class="tabs-right">HUNK { strconv.Itoa(len(w.Diffs())) }</span>
+	</div>
+	if len(w.Diffs()) == 0 {
+		<div class="code-panel">
+			<div class="empty">No edits reported by this run.</div>
+			if w.Task != "" {
+				<div class="annot">
+					<div class="annot-label">ENDMINISTRATOR // DIRECTIVE</div>
+					<div class="item-body">{ w.Task }</div>
+				</div>
+			}
+		</div>
+	} else {
+		for i, diff := range w.Diffs() {
+			<div
+				class="code-panel"
+				data-tab-panel="code"
+				data-tab={ "d-" + strconv.Itoa(i) }
+				hidden?={ i != 0 }
+			>
+				@DiffBlock(diff)
+				if i == 0 && w.Task != "" {
+					<div class="annot">
+						<div class="annot-label">ENDMINISTRATOR // DIRECTIVE</div>
+						<div class="item-body">{ w.Task }</div>
+					</div>
+				}
+			</div>
+		}
+	}
+}
+
+templ Drawer(w Workspace) {
+	<div class="drawer">
+		<div class="hazard"></div>
+		<div class="tabs" data-tabs="drawer" role="tablist">
+			<button type="button" class="tab" role="tab" data-tab="terminal" aria-selected="true">Terminal</button>
+			<button type="button" class="tab" role="tab" data-tab="checks" aria-selected="false">Checks</button>
+			<span class="tabs-right">{ w.Status.TestsLabel() }</span>
+		</div>
+		<div class="drawer-panel" data-tab-panel="drawer" data-tab="terminal">
+			if len(w.Terminals()) == 0 {
+				<span class="muted">No commands executed by this run.</span>
+			} else {
+				for _, tool := range w.Terminals() {
+					<div class="term-pass">{ "$ " + fallback(tool.Command, tool.Title) }</div>
+					if tool.Output != "" {
+						<div>{ tool.Output }</div>
+					}
+				}
+			}
+		</div>
+		<div class="drawer-panel" data-tab-panel="drawer" data-tab="checks" hidden>
+			if len(w.Checks()) == 0 {
+				<span class="muted">No checks reported by this run.</span>
+			} else {
+				for _, check := range w.Checks() {
+					<div>
+						<span class="label-sm">{ fallback(check.Stage, "CHECK") }</span>
+						if check.Finished {
+							<span class="tag tag-ok">{ strconv.Itoa(check.Passed) } pass</span>
+							if check.Failed > 0 {
+								<span class="tag tag-error">{ strconv.Itoa(check.Failed) } fail</span>
+							}
+						} else {
+							<span class="tag">running</span>
+						}
+					</div>
+				}
+			}
+		</div>
+	</div>
+}
+
+templ ComposerBox(c Composer) {
+	<div id="composer">
+		if c.RunID == "" {
+			<form class="composer" hx-post="/runs" hx-disabled-elt="find button[type='submit']">
+				<div class="composer-head">
+					<span>{ "// ISSUE DIRECTIVE" }</span>
+					<span>CMD + ENTER</span>
+				</div>
+				<textarea name="text" rows="2" required placeholder="Describe next refactor, test, or fix..."></textarea>
+				<div class="composer-foot">
+					<input name="cwd" value={ c.Cwd } aria-label="Working directory"/>
+					@ModelField(c)
+					@EffortField(c)
+					<button class="btn btn-primary" type="submit">Execute</button>
+				</div>
+			</form>
+		} else {
+			<form
+				class="composer"
+				hx-post={ templ.URL("/runs/" + url.PathEscape(c.RunID) + "/input") }
+				hx-target="#composer"
+				hx-swap="outerHTML"
+				hx-disabled-elt="find button[type='submit']"
+			>
+				<div class="composer-head">
+					<span>{ "// ISSUE DIRECTIVE" }</span>
+					<span>CMD + ENTER</span>
+				</div>
+				<textarea name="text" rows="2" required placeholder="Describe next refactor, test, or fix..." disabled?={ !c.Live }></textarea>
+				<div class="composer-foot">
+					<select name="mode" aria-label="Delivery mode" disabled?={ !c.Live }>
+						<option value="steer" selected>Steer</option>
+						<option value="followUp">Follow up</option>
+					</select>
+					<span class="chip">{ fallback(c.Model, "default model") }</span>
+					<button class="btn btn-primary" type="submit" disabled?={ !c.Live }>Send</button>
+				</div>
+			</form>
+		}
+	</div>
+}
+
+templ ModelField(c Composer) {
+	if len(c.Models) == 0 {
+		<input name="model" value={ c.Model } placeholder="default model" aria-label="Model"/>
+	} else {
+		<select name="model" aria-label="Model">
+			for _, model := range c.Models {
+				<option value={ model.ID } selected?={ model.ID == c.Model }>{ fallback(model.Name, model.ID) }</option>
+			}
+		</select>
+	}
+}
+
+templ EffortField(c Composer) {
+	<select name="effort" aria-label="Effort">
+		<option value="" selected?={ c.Effort == "" }>Default effort</option>
+		<option value="low" selected?={ c.Effort == "low" }>Low</option>
+		<option value="medium" selected?={ c.Effort == "medium" }>Medium</option>
+		<option value="high" selected?={ c.Effort == "high" }>High</option>
+	</select>
+}
