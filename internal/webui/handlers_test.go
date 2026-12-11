@@ -1,0 +1,242 @@
+package webui
+
+import (
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+)
+
+func newTestServer(t *testing.T) (*Server, *core.Core, string) {
+	t.Helper()
+	dir := t.TempDir()
+	c, err := core.New(core.WithAgentDir(dir))
+	if err != nil {
+		t.Fatalf("core.New: %v", err)
+	}
+	s := New(c, Options{
+		Logger:     slog.New(slog.DiscardHandler),
+		AgentDir:   dir,
+		DefaultCwd: dir,
+		AddDirs:    []string{dir + "/extra"},
+	})
+	t.Cleanup(s.Close)
+	return s, c, dir
+}
+
+func addSyntheticRecord(t *testing.T, s *Server, id string, events ...core.Event) *record {
+	t.Helper()
+	ch := make(chan core.Event, 64)
+	rec := newRecord(ch, nil, id, core.Task{Text: "refactor the widget"}, time.Now())
+	s.store.add(rec)
+	for _, event := range events {
+		ch <- event
+	}
+	close(ch)
+	eventually(t, rec.isEnded)
+	return rec
+}
+
+func get(t *testing.T, s *Server, target string, header map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	for key, value := range header {
+		req.Header.Set(key, value)
+	}
+	recorder := httptest.NewRecorder()
+	s.Handler().ServeHTTP(recorder, req)
+	return recorder
+}
+
+func TestHistoryPageAndTrace(t *testing.T) {
+	s, _, dir := newTestServer(t)
+	addSyntheticRecord(t, s, "run-history",
+		core.Event{Type: "tools_update", Time: time.Now(), Data: map[string]any{"tools": []string{"read_file", "grep"}}},
+		core.Event{Type: "policy_violation", Time: time.Now(), Data: map[string]any{"reason": "writes outside cwd"}},
+	)
+
+	page := get(t, s, "/history", nil)
+	if page.Code != http.StatusOK {
+		t.Fatalf("GET /history status = %d", page.Code)
+	}
+	body := page.Body.String()
+	for _, want := range []string{historyBanner, "run-history", "refactor the widget", "Agent Run History"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("history body missing %q", want)
+		}
+	}
+
+	filtered := get(t, s, "/history?status=running", map[string]string{"HX-Request": "true"})
+	if filtered.Code != http.StatusOK {
+		t.Fatalf("GET /history fragment status = %d", filtered.Code)
+	}
+	if strings.Contains(filtered.Body.String(), "<html") {
+		t.Fatal("fragment response contains a full page")
+	}
+	if strings.Contains(filtered.Body.String(), "run-history") {
+		t.Fatal("status filter should exclude the closed run")
+	}
+
+	trace := get(t, s, "/history/run-history", nil)
+	if trace.Code != http.StatusOK {
+		t.Fatalf("GET /history/{id} status = %d", trace.Code)
+	}
+	traceBody := trace.Body.String()
+	for _, want := range []string{"TRACE // run-history", "tools_update", "policy_violation"} {
+		if !strings.Contains(traceBody, want) {
+			t.Fatalf("trace body missing %q", want)
+		}
+	}
+
+	fragment := get(t, s, "/history/run-history?type=policy_violation", map[string]string{"HX-Request": "true"})
+	if fragment.Code != http.StatusOK {
+		t.Fatalf("trace fragment status = %d", fragment.Code)
+	}
+	fragmentBody := fragment.Body.String()
+	if !strings.Contains(fragmentBody, "policy_violation") {
+		t.Fatal("filtered trace is missing the policy event")
+	}
+	if got := strings.Count(fragmentBody, "trace-row"); got != 1 {
+		t.Fatalf("filtered trace rows = %d, want 1", got)
+	}
+
+	if missing := get(t, s, "/history/unknown", nil); missing.Code != http.StatusNotFound {
+		t.Fatalf("unknown run status = %d, want 404", missing.Code)
+	}
+
+	routing := dir + "/workflow-models.json"
+	config := get(t, s, "/config", nil)
+	if config.Code != http.StatusOK {
+		t.Fatalf("GET /config status = %d", config.Code)
+	}
+	configBody := config.Body.String()
+	for _, want := range []string{"Model Routing", "Execution Policies", "MCP Tooling", "Danger Zone", "No custom policies installed", "read_file", "Not reported by core.", "No workflow-models.json in " + dir, dir + "/extra"} {
+		if !strings.Contains(configBody, want) {
+			t.Fatalf("config body missing %q", want)
+		}
+	}
+	if strings.Contains(configBody, routing) {
+		t.Fatal("config should not invent a routing file")
+	}
+	if !strings.Contains(configBody, "policy violations across recorded runs: 1") {
+		t.Fatal("config policy violation count missing")
+	}
+}
+
+func TestConfigDangerZone(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	post := func(target string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(""))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		recorder := httptest.NewRecorder()
+		s.Handler().ServeHTTP(recorder, req)
+		return recorder
+	}
+	aborted := post("/config/abort-all")
+	if aborted.Code != http.StatusOK || !strings.Contains(aborted.Body.String(), "Aborted 0 run(s)") {
+		t.Fatalf("abort-all = %d %q", aborted.Code, aborted.Body.String())
+	}
+	closed := post("/config/close-finished")
+	if closed.Code != http.StatusOK || !strings.Contains(closed.Body.String(), "Closed 0 run(s)") {
+		t.Fatalf("close-finished = %d %q", closed.Code, closed.Body.String())
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/config/abort-all", strings.NewReader(""))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	recorder := httptest.NewRecorder()
+	s.Handler().ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusForbidden {
+		t.Fatalf("cross-site POST status = %d, want 403", recorder.Code)
+	}
+}
+
+func TestStreamResumesFromLastEventID(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	rec := addSyntheticRecord(t, s, "run-stream",
+		core.Event{Type: "message_chunk", Time: time.Now(), Data: map[string]any{"content": map[string]any{"type": "text", "text": "first"}}},
+		core.Event{Type: "turn_end", Time: time.Now(), Data: map[string]any{"stopReason": "end_turn"}},
+		core.Event{Type: "message_chunk", Time: time.Now(), Data: map[string]any{"content": map[string]any{"type": "text", "text": "second"}}},
+	)
+	items, _, _, seq := rec.snapshot(0)
+	if len(items) != 2 {
+		t.Fatalf("synthetic record items = %d, want 2", len(items))
+	}
+
+	page := get(t, s, "/runs/run-stream/stream?seq=0&n=2", nil)
+	if page.Code != http.StatusOK {
+		t.Fatalf("stream status = %d", page.Code)
+	}
+	if got := strings.Count(page.Body.String(), "hx-swap-oob"); got != 2 {
+		t.Fatalf("page-load reconnect OOB count = %d, want 2", got)
+	}
+
+	resumed := get(t, s, "/runs/run-stream/stream?seq=0&n=2", map[string]string{
+		"Last-Event-ID": eventID(0, 1),
+	})
+	body := resumed.Body.String()
+	if !strings.Contains(body, "id: ") {
+		t.Fatal("stream events are missing id lines")
+	}
+	if got := strings.Count(body, "hx-swap-oob"); got != 1 {
+		t.Fatalf("resumed OOB count = %d, want 1", got)
+	}
+	if !strings.Contains(body, "second") {
+		t.Fatal("resumed stream did not append the new item")
+	}
+	if !strings.Contains(body, "event: end") {
+		t.Fatal("stream did not close out with an end event")
+	}
+	if seq == 0 {
+		t.Fatal("synthetic record sequence was not advanced")
+	}
+}
+
+func TestHistoryMetricsEmpty(t *testing.T) {
+	metrics := historyMetrics(nil)
+	if len(metrics) != 4 {
+		t.Fatalf("metrics = %d, want 4", len(metrics))
+	}
+	if metrics[0].Value != "0" || metrics[1].Value != "—" || metrics[3].Value != "—" {
+		t.Fatalf("unexpected empty metrics %+v", metrics)
+	}
+	raw, _ := json.Marshal(metrics)
+	if strings.Contains(string(raw), "cost") {
+		t.Fatal("metrics must not report cost")
+	}
+}
+
+func TestStreamSendsPaneUpdates(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	old := "a\n"
+	rec := addSyntheticRecord(t, s, "run-panes",
+		core.Event{Type: "tool_call", Time: time.Now(), Data: acp.ToolCallUpdate{
+			ToolCallID: "call-1",
+			Title:      "edit main.go",
+			Kind:       acp.ToolKindEdit,
+			Status:     "completed",
+			Content: []acp.ToolCallContent{{
+				Type:    "diff",
+				Path:    "main.go",
+				OldText: &old,
+				NewText: "b\n",
+			}},
+		}},
+	)
+	items, _, _, _ := rec.snapshot(0)
+	if len(items) != 1 {
+		t.Fatalf("items = %d, want 1", len(items))
+	}
+	body := get(t, s, "/runs/run-panes/stream?seq=0&n=1", nil).Body.String()
+	for _, want := range []string{`id="files"`, `id="drawer-terminal"`, `id="drawer-checks"`, `hx-swap-oob="innerHTML"`, "Select a changed file to inspect."} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("pane stream missing %q", want)
+		}
+	}
+}
