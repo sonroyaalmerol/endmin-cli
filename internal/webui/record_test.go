@@ -291,3 +291,42 @@ func TestSafeID(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordPanesStampSharedAcrossConsumers(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	ch <- core.Event{Type: eventToolCall, Data: acp.ToolCallUpdate{ToolCallID: "call-1", Kind: acp.ToolKindEdit, Title: "edit", Status: acp.ToolStatusInProgress}}
+	eventually(t, func() bool {
+		panes, stamp := rec.panes()
+		return stamp != 0 && len(panes.Files) == 0
+	})
+	firstPanes, firstStamp := rec.panes()
+	secondPanes, secondStamp := rec.panes()
+	if firstStamp == 0 || firstStamp != secondStamp {
+		t.Fatalf("stamps = %d, %d, want equal and non-zero", firstStamp, secondStamp)
+	}
+	if len(firstPanes.Files) != 0 || len(secondPanes.Files) != 0 {
+		t.Fatalf("panes files = %d, %d, want 0", len(firstPanes.Files), len(secondPanes.Files))
+	}
+
+	old := "one\n"
+	ch <- core.Event{Type: eventToolCallUpdate, Data: acp.ToolCallUpdate{
+		ToolCallID: "call-1",
+		Status:     acp.ToolStatusCompleted,
+		Content:    []acp.ToolCallContent{{Type: "diff", Path: "a.go", OldText: &old, NewText: "two\n"}},
+	}}
+	eventually(t, func() bool {
+		_, stamp := rec.panes()
+		return stamp > secondStamp
+	})
+	thirdPanes, thirdStamp := rec.panes()
+	fourthPanes, fourthStamp := rec.panes()
+	if thirdStamp == secondStamp {
+		t.Fatal("completed tool did not advance the stamp")
+	}
+	if thirdStamp != fourthStamp {
+		t.Fatalf("stamps = %d, %d, want equal", thirdStamp, fourthStamp)
+	}
+	if len(thirdPanes.Files) != 1 || len(fourthPanes.Files) != 1 {
+		t.Fatalf("panes files = %d, %d, want 1", len(thirdPanes.Files), len(fourthPanes.Files))
+	}
+}

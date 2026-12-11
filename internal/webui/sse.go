@@ -35,6 +35,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 
 	lastSeq, appended := streamCursor(r)
 	lastStatus := ""
+	var lastPanesStamp uint64
 	waiter, unregister := rec.wait()
 	defer unregister()
 	timer := time.NewTimer(sseHeartbeat)
@@ -59,7 +60,8 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		lastSeq = now
-		panes, panesChanged := rec.panes()
+		panes, panesStamp := rec.panes()
+		panesChanged := panesStamp != 0 && panesStamp != lastPanesStamp
 		fingerprint := fmt.Sprintf("%+v", status)
 		if fingerprint != lastStatus || panesChanged {
 			var payload strings.Builder
@@ -70,6 +72,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			}
 			payload.WriteString(statusHTML)
 			if panesChanged {
+				lastPanesStamp = panesStamp
 				oob, oobErr := renderComponent(r, views.PanesOOB(panes, rec.runID))
 				if oobErr != nil {
 					s.log.Error("render panes failed", "error", oobErr)

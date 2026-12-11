@@ -649,7 +649,7 @@ func (r *record) statusLocked() statusView {
 	return status
 }
 
-func (r *record) panes() (views.Panes, bool) {
+func (r *record) panes() (views.Panes, uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	stamp := uint64(0)
@@ -661,13 +661,13 @@ func (r *record) panes() (views.Panes, bool) {
 			stamp = it.Updated
 		}
 	}
-	if stamp == r.panesStamp {
-		return r.panesCache, false
+	if stamp != 0 && stamp == r.panesStamp {
+		return r.panesCache, stamp
 	}
 	panes := r.buildPanesLocked()
 	r.panesStamp = stamp
 	r.panesCache = panes
-	return panes, true
+	return panes, stamp
 }
 
 func (r *record) buildPanesLocked() views.Panes {
