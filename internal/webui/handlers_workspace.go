@@ -164,6 +164,7 @@ func (s *Server) abortRun(parent context.Context, rec *record, run aborter) {
 		}
 	})
 }
+
 func (s *Server) handleClose(w http.ResponseWriter, r *http.Request) {
 	rec, run, ok := s.recordFor(w, r)
 	if !ok {

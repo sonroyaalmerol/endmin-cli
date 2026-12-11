@@ -258,11 +258,7 @@ func (p *Process) signal(sig os.Signal) error {
 	if sig == syscall.SIGKILL {
 		return errs.IgnoreClosed(killTree(p.command))
 	}
-	err := errs.IgnoreClosed(p.command.Signal(sig))
-	if err == nil {
-		return nil
-	}
-	return errors.Join(err, errs.IgnoreClosed(killTree(p.command)))
+	return errs.IgnoreClosed(p.command.Signal(sig))
 }
 
 func (p *Process) Kill() error {
@@ -291,10 +287,7 @@ func ExecStarter(ctx context.Context, cfg Config, args []string) (io.ReadCloser,
 		cmd.Stderr = cfg.Stderr
 	}
 	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		return cmd.Process.Signal(syscall.SIGTERM)
+		return killProcessGroup(cmd.Process)
 	}
 	cmd.WaitDelay = termWait
 	stdoutR, stdoutW, err := os.Pipe()

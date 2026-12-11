@@ -27,6 +27,16 @@ func killTree(cmd Command) error {
 	return cmd.Kill()
 }
 
+func killProcessGroup(proc *os.Process) error {
+	if proc == nil {
+		return nil
+	}
+	if err := syscall.Kill(-proc.Pid, syscall.SIGKILL); err == nil {
+		return nil
+	}
+	return proc.Kill()
+}
+
 func processOf(cmd Command) *os.Process {
 	switch value := cmd.(type) {
 	case execCommand:
