@@ -35,12 +35,12 @@ templ StreamBody(it StreamItem, runID string, live bool) {
 						@primitives.Badge(primitives.BadgeProps{Label: it.Mode, Variant: primitives.BadgeStatus})
 					}
 				</div>
-				<div class="mt-gutter-xs break-words whitespace-pre-wrap font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ it.Text }</div>
+				@CollapsibleBlock(it.Text, "mt-gutter-xs break-words whitespace-pre-wrap font-body text-body-md text-light-on-surface dark:text-dark-on-surface")
 			</div>
 		case "assistant":
 			<div class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md">
 				<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">ENDMINISTRATOR</div>
-				<div class="mt-gutter-xs break-words whitespace-pre-wrap font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ it.Text }</div>
+				@CollapsibleBlock(it.Text, "mt-gutter-xs break-words whitespace-pre-wrap font-body text-body-md text-light-on-surface dark:text-dark-on-surface")
 			</div>
 		case "thought":
 			<details class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest">
@@ -65,7 +65,7 @@ templ StreamBody(it StreamItem, runID string, live bool) {
 
 templ ToolCard(it StreamItem, runID string) {
 	if it.Tool != nil {
-		@patterns.Card(patterns.CardProps{Title: fallback(it.Tool.Title, it.Tool.Name), Meta: fallback(it.Tool.Kind, "other"), Variant: patterns.CardElevated}) {
+		@patterns.Card(patterns.CardProps{Title: fallback(it.Tool.Title, it.Tool.Name), Meta: ToolKindLabel(it.Tool.Kind, it.Tool.Name, it.Tool.Title), Variant: patterns.CardElevated}) {
 			<div class="flex flex-wrap items-center gap-gutter-sm">
 				@StatusBadge(it.Tool.Status)
 				if len(it.Tool.Locations) > 0 {
@@ -76,7 +76,9 @@ templ ToolCard(it StreamItem, runID string) {
 				<div class="break-words font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ "$ " + it.Tool.Command }</div>
 			}
 			if it.Tool.Output != "" {
-				<div class="max-h-48 overflow-auto break-words whitespace-pre-wrap font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant scroll-thin">{ Truncate(it.Tool.Output, 700) }</div>
+				<div class="max-h-48 overflow-auto scroll-thin">
+					@CollapsibleBlock(it.Tool.Output, "break-words whitespace-pre-wrap font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant")
+				</div>
 			}
 			if len(it.Tool.Diffs) > 0 {
 				<span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ strconv.Itoa(len(it.Tool.Diffs)) } file(s) changed</span>
@@ -103,7 +105,7 @@ templ NoticeCard(it StreamItem) {
 		if len(it.Lines) > 0 {
 			<div class="flex flex-col gap-gutter-xs font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
 				for _, line := range it.Lines {
-					<div class="break-words whitespace-pre-wrap">{ line }</div>
+					@CollapsibleBlock(line, "break-words whitespace-pre-wrap")
 				}
 			</div>
 		}
@@ -132,5 +134,17 @@ templ CheckCard(it StreamItem) {
 				</div>
 			}
 		}
+	}
+}
+
+templ CollapsibleBlock(text string, class string) {
+	{{ summary, lines, long := Collapsible(text) }}
+	if long {
+		<details class="min-w-0">
+			<summary class="cursor-pointer break-words font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ summary + " (" + strconv.Itoa(lines) + " lines)" }</summary>
+			<div class={ class }>{ text }</div>
+		</details>
+	} else {
+		<div class={ class }>{ text }</div>
 	}
 }

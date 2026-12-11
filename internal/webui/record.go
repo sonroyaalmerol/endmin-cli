@@ -1,11 +1,13 @@
 package webui
 
 import (
+	"bytes"
 	"encoding/json"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -378,6 +380,9 @@ func (r *record) applyToolLocked(at time.Time, value toolCallData) {
 		if command := toolCommand(value.RawInput); command != "" {
 			tool.Command = command
 		}
+		if input := toolInput(value.RawInput); input != "" {
+			tool.Input = input
+		}
 	}
 	if value.RawOutput != nil {
 		if output := toolOutput(value.RawOutput); output != "" {
@@ -424,6 +429,30 @@ func toolCommand(raw json.RawMessage) string {
 		}
 	}
 	return ""
+}
+
+const maxToolInput = 16 * 1024
+
+func toolInput(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, raw, "", "  "); err != nil {
+		return clipToolInput(string(raw))
+	}
+	return clipToolInput(pretty.String())
+}
+
+func clipToolInput(text string) string {
+	if len(text) <= maxToolInput {
+		return text
+	}
+	cut := maxToolInput
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + "\n… (truncated)"
 }
 
 func toolOutput(raw json.RawMessage) string {

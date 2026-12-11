@@ -19,7 +19,7 @@ import (
 
 func (s *Server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
 	p := s.page("Endmin // Workspace", "workspace")
-	ws := views.Workspace{Runs: s.runLinks(""), Composer: s.composerFor(r.Context(), nil)}
+	ws := views.Workspace{Runs: s.runLinks(""), Composer: s.composerFor(r.Context(), nil, "")}
 	s.render(w, r, http.StatusOK, views.WorkspacePage(p, ws))
 }
 
@@ -45,7 +45,7 @@ func (s *Server) handleWorkspaceRun(w http.ResponseWriter, r *http.Request) {
 		N:        len(items),
 		Runs:     s.runLinks(id),
 		Live:     !ended,
-		Composer: s.composerFor(r.Context(), rec),
+		Composer: s.composerFor(r.Context(), rec, ""),
 	}
 	s.render(w, r, http.StatusOK, views.WorkspacePage(p, ws))
 }
@@ -120,13 +120,12 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "Directive text is required")
 		return
 	}
-	mode := strings.TrimSpace(r.FormValue("mode"))
+	mode := parseDeliveryMode(r.FormValue("mode"))
 	ctx := context.WithoutCancel(r.Context())
 	var err error
 	if mode == core.DeliverAsFollowUp {
 		err = run.FollowUp(ctx, text)
 	} else {
-		mode = core.DeliverAsSteer
 		err = run.Steer(ctx, text)
 	}
 	if err != nil {
@@ -134,7 +133,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec.addUser(text, mode)
-	s.render(w, r, http.StatusOK, views.ComposerBox(s.composerFor(r.Context(), rec)))
+	s.render(w, r, http.StatusOK, views.ComposerBox(s.composerFor(r.Context(), rec, mode)))
 }
 
 func (s *Server) handleAbort(w http.ResponseWriter, r *http.Request) {
@@ -302,7 +301,14 @@ func (s *Server) runLinks(active string) []views.RunLink {
 	return out
 }
 
-func (s *Server) composerFor(ctx context.Context, rec *record) views.Composer {
+func parseDeliveryMode(value string) string {
+	if strings.EqualFold(strings.TrimSpace(value), core.DeliverAsFollowUp) {
+		return core.DeliverAsFollowUp
+	}
+	return core.DeliverAsSteer
+}
+
+func (s *Server) composerFor(ctx context.Context, rec *record, mode string) views.Composer {
 	composer := views.Composer{
 		Cwd:     s.opts.DefaultCwd,
 		AddDirs: strings.Join(s.opts.AddDirs, "\n"),
@@ -319,7 +325,7 @@ func (s *Server) composerFor(ctx context.Context, rec *record) views.Composer {
 	composer.Live = status.Live()
 	composer.Closable = status.Closable
 	composer.Started = true
-	composer.Mode = core.DeliverAsSteer
+	composer.Mode = defaultDeliveryMode(status.Live(), mode)
 	composer.Cwd = rec.task.Cwd
 	composer.AddDirs = strings.Join(rec.task.AddDirs, "\n")
 	if composer.Cwd == "" {
@@ -332,6 +338,16 @@ func (s *Server) composerFor(ctx context.Context, rec *record) views.Composer {
 		composer.Effort = status.Effort
 	}
 	return composer
+}
+
+func defaultDeliveryMode(live bool, mode string) string {
+	if strings.TrimSpace(mode) != "" {
+		return parseDeliveryMode(mode)
+	}
+	if live {
+		return core.DeliverAsSteer
+	}
+	return core.DeliverAsFollowUp
 }
 
 func (s *Server) modelOptions(ctx context.Context) []views.ModelOption {

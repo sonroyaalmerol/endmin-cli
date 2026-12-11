@@ -722,13 +722,14 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) string {
 	}
 	server := binding.server
 	title := "mcp_" + server + "_" + call.Name
+	kind := toolKind(call.Name)
 	input := bridgeInput(server, call.Name, args)
 	if err := s.emit(toolCallUpdate{
 		SessionUpdate: acp.UpdateToolCall,
 		ToolCallUpdate: acp.ToolCallUpdate{
 			ToolCallID: call.ID,
 			Title:      title,
-			Kind:       acp.ToolKindOther,
+			Kind:       kind,
 			Status:     acp.ToolStatusInProgress,
 			RawInput:   input,
 		},
@@ -738,11 +739,11 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) string {
 	result, err := binding.conn.CallTool(ctx, call.Name, args)
 	if err != nil {
 		text := "error: " + err.Error()
-		s.emitToolResult(call.ID, title, acp.ToolKindOther, input, text, true)
+		s.emitToolResult(call.ID, title, kind, input, text, true)
 		return text
 	}
 	text := llm.ClipToolText(result.Text)
-	s.emitToolResult(call.ID, title, acp.ToolKindOther, input, text, result.IsError)
+	s.emitToolResult(call.ID, title, kind, input, text, result.IsError)
 	return text
 }
 

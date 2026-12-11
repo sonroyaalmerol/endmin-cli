@@ -434,3 +434,46 @@ func TestAddRunNotice(t *testing.T) {
 		t.Fatalf("notice = %+v", items[0])
 	}
 }
+
+func TestRecordToolInputIsPrettyPrinted(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	ch <- core.Event{Type: eventToolCall, Data: acp.ToolCallUpdate{
+		ToolCallID: "call-1",
+		Kind:       acp.ToolKindEdit,
+		RawInput:   json.RawMessage(`{"path":"a.go","content":"package a"}`),
+	}}
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 1 && items[0].Tool != nil && items[0].Tool.Input != ""
+	})
+	items, _, _, _ := rec.snapshot(0)
+	input := items[0].Tool.Input
+	if !strings.Contains(input, "\n  \"path\": \"a.go\"") {
+		t.Fatalf("input not indented: %q", input)
+	}
+	if strings.Contains(input, "\u0000") {
+		t.Fatal("input contains a null byte")
+	}
+}
+
+func TestRecordToolInputTruncated(t *testing.T) {
+	long := strings.Repeat("x", maxToolInput+32)
+	raw, err := json.Marshal(map[string]string{"content": long})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	rec, ch := startRecord(t, "run-1")
+	ch <- core.Event{Type: eventToolCall, Data: acp.ToolCallUpdate{ToolCallID: "call-1", RawInput: raw}}
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 1 && items[0].Tool != nil && items[0].Tool.Input != ""
+	})
+	items, _, _, _ := rec.snapshot(0)
+	input := items[0].Tool.Input
+	if !strings.HasSuffix(input, "… (truncated)") {
+		t.Fatalf("input not marked truncated: %q", input[len(input)-32:])
+	}
+	if len(input) > maxToolInput+len("\n… (truncated)") {
+		t.Fatalf("input length = %d", len(input))
+	}
+}

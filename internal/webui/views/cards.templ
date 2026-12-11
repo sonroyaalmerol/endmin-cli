@@ -135,7 +135,7 @@ templ DiffBlock(diff FileDiff) {
 templ ToolInspector(tool ToolView) {
 	<div class="min-w-0 overflow-x-auto bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-lg font-mono text-mono-sm scroll-thin">
 		<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
-			<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">TOOL // { fallback(tool.Kind, "other") }</span>
+			<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">TOOL // { ToolKindLabel(tool.Kind, tool.Name, tool.Title) }</span>
 			@StatusBadge(tool.Status)
 		</div>
 		<h2 class="mt-gutter-sm font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">{ fallback(tool.Title, tool.Name) }</h2>
@@ -153,6 +153,12 @@ templ ToolInspector(tool ToolView) {
 		}
 		if tool.Command != "" {
 			<div class="mt-gutter-md break-words whitespace-pre-wrap rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md">{ "$ " + tool.Command }</div>
+		}
+		if tool.Input != "" {
+			<div class="mt-gutter-md">
+				<div class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">INPUT</div>
+				<pre class="mt-gutter-xs max-h-96 overflow-auto break-words whitespace-pre-wrap rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md scroll-thin">{ tool.Input }</pre>
+			</div>
 		}
 		if tool.Output != "" {
 			<div class="mt-gutter-md max-h-96 overflow-auto break-words whitespace-pre-wrap rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md scroll-thin">{ tool.Output }</div>

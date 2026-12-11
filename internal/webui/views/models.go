@@ -184,6 +184,7 @@ type ToolView struct {
 	Locations []string
 	Diffs     []FileDiff
 	Command   string
+	Input     string
 	Output    string
 	Summary   string
 }
@@ -401,6 +402,26 @@ func Truncate(value string, limit int) string {
 		return value
 	}
 	return value[:limit] + "…"
+}
+
+func Collapsible(text string) (summary string, lines int, long bool) {
+	if text == "" {
+		return "", 0, false
+	}
+	lines = strings.Count(text, "\n") + 1
+	long = lines > 12 || len(text) > 1200
+	summary = Truncate(FirstLine(text), 120)
+	if summary == "" {
+		summary = "Expand"
+	}
+	return summary, lines, long
+}
+
+func ToolKindLabel(kind, name, title string) string {
+	if kind != "" && kind != "other" {
+		return kind
+	}
+	return fallback(name, fallback(title, "tool"))
 }
 
 func ShortTask(value string) string {

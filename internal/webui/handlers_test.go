@@ -349,3 +349,42 @@ func TestStoreContainsRecordPanic(t *testing.T) {
 	s.add(rec)
 	s.close()
 }
+
+func TestToolInspectorShowsInputAndKindLabel(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	addSyntheticRecord(t, s, "run-tool",
+		core.Event{Type: "tool_call", Time: time.Now(), Data: acp.ToolCallUpdate{
+			ToolCallID: "call-1",
+			Name:       "discover_worker",
+			Title:      "mcp_endmin_workflow_discover_worker",
+			Kind:       acp.ToolKindOther,
+			RawInput:   json.RawMessage(`{"task":"find <script>alert(1)</script>"}`),
+		}},
+	)
+	page := get(t, s, "/runs/run-tool/tools/call-1", nil)
+	if page.Code != http.StatusOK {
+		t.Fatalf("GET tool status = %d", page.Code)
+	}
+	body := page.Body.String()
+	if !strings.Contains(body, "INPUT") {
+		t.Fatal("tool page missing input section")
+	}
+	if !strings.Contains(body, "&#34;task&#34;") || !strings.Contains(body, "find") {
+		t.Fatalf("tool input missing or not escaped: %s", body)
+	}
+	if !strings.Contains(body, "TOOL // discover_worker") {
+		t.Fatalf("tool page did not fall back to the tool name for kind other: %s", body)
+	}
+}
+
+func TestWorkspaceComposerDefaultsToFollowUpWhenIdle(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	addSyntheticRecord(t, s, "run-idle")
+	page := get(t, s, "/workspace/run-idle", nil)
+	if page.Code != http.StatusOK {
+		t.Fatalf("GET run status = %d", page.Code)
+	}
+	if !strings.Contains(page.Body.String(), `value="followUp" selected`) {
+		t.Fatal("idle composer did not select followUp")
+	}
+}

@@ -288,3 +288,33 @@ func TestLiveInputAndErrors(t *testing.T) {
 		t.Fatalf("cross-site status = %d, want 403", crossResp.StatusCode)
 	}
 }
+
+func TestLiveInputKeepsSubmittedMode(t *testing.T) {
+	env := newLiveEnv(t, acptest.Script{Delay: 5 * time.Millisecond})
+	id := env.startRun(liveTaskText)
+
+	req := env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"then summarize"}, "mode": {"followup"}})
+	resp := env.do(req)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("input status = %d body = %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), `value="followUp" selected`) {
+		t.Fatalf("composer did not keep the followUp mode: %s", body)
+	}
+
+	rec, ok := env.server.store.get(id)
+	if !ok {
+		t.Fatal("record not found")
+	}
+	found := false
+	for _, item := range mustSnapshot(t, rec) {
+		if item.Kind == "user" && item.Text == "then summarize" && item.Mode == core.DeliverAsFollowUp {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("follow-up was not recorded with the followUp mode")
+	}
+}

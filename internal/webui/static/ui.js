@@ -263,13 +263,18 @@
   document.addEventListener('htmx:confirm', function (e) {
     if (!e.detail || !e.detail.question) return;
     var confirmDlg = document.getElementById('endfield-confirm-dialog');
-    if (!confirmDlg) return; // fallback to native confirm if dialog not present
+    if (!confirmDlg || typeof confirmDlg.showModal !== 'function') return;
     e.preventDefault();
+    if (confirmDlg.open) confirmDlg.close();
     var msgEl = confirmDlg.querySelector('[data-confirm-message]');
     var okBtn = confirmDlg.querySelector('[data-confirm-accept]');
     var cancelBtn = confirmDlg.querySelector('[data-confirm-cancel]');
     if (msgEl) msgEl.textContent = e.detail.question;
 
+    var cleanup = function () {
+      if (okBtn) okBtn.onclick = null;
+      if (cancelBtn) cancelBtn.onclick = null;
+    };
     var onAccept = function () {
       cleanup();
       confirmDlg.close();
@@ -279,12 +284,9 @@
       cleanup();
       confirmDlg.close();
     };
-    var cleanup = function () {
-      if (okBtn) okBtn.removeEventListener('click', onAccept);
-      if (cancelBtn) cancelBtn.removeEventListener('click', onCancel);
-    };
-    if (okBtn) okBtn.addEventListener('click', onAccept);
-    if (cancelBtn) cancelBtn.addEventListener('click', onCancel);
-    confirmDlg.showModal();
+    confirmDlg.addEventListener('close', cleanup, { once: true });
+    if (okBtn) okBtn.onclick = onAccept;
+    if (cancelBtn) cancelBtn.onclick = onCancel;
+    if (!confirmDlg.open) confirmDlg.showModal();
   });
 })();

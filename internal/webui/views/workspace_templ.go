@@ -717,11 +717,8 @@ func ComposerBox(c Composer) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			templ_7745c5c3_Err = primitives.Select(primitives.SelectProps{
-				Name: "mode",
-				Options: []primitives.SelectOption{
-					{Value: "steer", Label: "Steer", Selected: true},
-					{Value: "followUp", Label: "Follow up"},
-				},
+				Name:       "mode",
+				Options:    ModeSelectOptions(c),
 				Attributes: templ.Attributes{"aria-label": "Delivery mode", "disabled": !c.Live},
 			}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
@@ -878,6 +875,17 @@ func ModelSelectOptions(c Composer) []primitives.SelectOption {
 		out = append(out, primitives.SelectOption{Value: model.ID, Label: fallback(model.Name, model.ID), Selected: model.ID == c.Model})
 	}
 	return out
+}
+
+func ModeSelectOptions(c Composer) []primitives.SelectOption {
+	mode := c.Mode
+	if mode == "" {
+		mode = "steer"
+	}
+	return []primitives.SelectOption{
+		{Value: "steer", Label: "Steer", Selected: mode == "steer"},
+		{Value: "followUp", Label: "Follow up", Selected: mode == "followUp"},
+	}
 }
 
 func EffortSelectOptions(c Composer) []primitives.SelectOption {

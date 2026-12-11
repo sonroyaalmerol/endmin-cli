@@ -157,8 +157,8 @@ func assertBridgeShape(t *testing.T, call acp.ToolCallUpdate) {
 	if call.Title != "mcp_workflow_read" {
 		t.Fatalf("title = %q, want mcp_workflow_read", call.Title)
 	}
-	if call.Kind != acp.ToolKindOther {
-		t.Fatalf("kind = %q, want other", call.Kind)
+	if call.Kind != acp.ToolKindRead {
+		t.Fatalf("kind = %q, want read", call.Kind)
 	}
 	var input map[string]any
 	if err := json.Unmarshal(call.RawInput, &input); err != nil {

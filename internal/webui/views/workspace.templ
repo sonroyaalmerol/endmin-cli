@@ -238,11 +238,8 @@ templ ComposerBox(c Composer) {
 				<div class="grid min-w-0 grid-cols-2 gap-gutter-sm">
 					<div class="col-span-2 min-w-0">
 						@primitives.Select(primitives.SelectProps{
-							Name: "mode",
-							Options: []primitives.SelectOption{
-								{Value: "steer", Label: "Steer", Selected: true},
-								{Value: "followUp", Label: "Follow up"},
-							},
+							Name:       "mode",
+							Options:    ModeSelectOptions(c),
 							Attributes: templ.Attributes{"aria-label": "Delivery mode", "disabled": !c.Live},
 						})
 					</div>
@@ -317,6 +314,17 @@ func ModelSelectOptions(c Composer) []primitives.SelectOption {
 		out = append(out, primitives.SelectOption{Value: model.ID, Label: fallback(model.Name, model.ID), Selected: model.ID == c.Model})
 	}
 	return out
+}
+
+func ModeSelectOptions(c Composer) []primitives.SelectOption {
+	mode := c.Mode
+	if mode == "" {
+		mode = "steer"
+	}
+	return []primitives.SelectOption{
+		{Value: "steer", Label: "Steer", Selected: mode == "steer"},
+		{Value: "followUp", Label: "Follow up", Selected: mode == "followUp"},
+	}
 }
 
 func EffortSelectOptions(c Composer) []primitives.SelectOption {

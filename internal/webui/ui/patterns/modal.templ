@@ -43,7 +43,7 @@ templ ConfirmDialog() {
 		id="endfield-confirm-dialog"
 		data-component-type="confirm-dialog"
 		aria-labelledby="endfield-confirm-title"
-		class="rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border-2 border-light-error dark:border-dark-error p-gutter-xl max-w-md w-full backdrop:bg-dark-surface-dim/85 m-auto"
+		class="rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border-2 border-light-error dark:border-dark-error p-gutter-xl max-w-md w-full backdrop:bg-dark-surface-dim/85 m-auto [&:not([open])]:hidden"
 	>
 		<div class="flex items-center gap-gutter-sm mb-gutter-md">
 			<span class="material-symbols-outlined text-headline-md text-light-error dark:text-dark-error" aria-hidden="true">warning</span>
