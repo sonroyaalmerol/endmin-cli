@@ -466,6 +466,33 @@ func TestFastBreakerConfigDefaultsOverridesAndClamping(t *testing.T) {
 	}
 }
 
+func TestFastBreakerAutoTuneParseAndOverrides(t *testing.T) {
+	if got := (modelconfig.Config{}).FastBreakerConfig().AutoTune; got {
+		t.Fatalf("FastBreakerConfig().AutoTune = %v, want false", got)
+	}
+	cfg, err := modelconfig.Load(t.TempDir(), json.RawMessage(`{"fastBreaker":{"autoTune":true,"yellowTokens":1000}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.FastBreakerConfig().AutoTune {
+		t.Fatalf("FastBreakerConfig().AutoTune = false, want true")
+	}
+	overrides := cfg.FastBreakerOverrides()
+	if !overrides.AutoTune || overrides.YellowTokens != 1000 || overrides.RedTokens != 0 || overrides.YellowTurns != 0 || overrides.RedTurns != 0 || overrides.SpendBudget != 0 {
+		t.Fatalf("FastBreakerOverrides() = %+v, want only the explicit fields", overrides)
+	}
+	if got := (modelconfig.Config{}).FastBreakerOverrides(); got != (modelconfig.FastBreaker{}) {
+		t.Fatalf("FastBreakerOverrides() without a block = %+v, want zero", got)
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"autoTune":true`) {
+		t.Fatalf("json = %s, want autoTune", raw)
+	}
+}
+
 func TestFastBreakerConfigLayeredOverride(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, `{"fastBreaker":{"mode":"warn","yellowTokens":1000}}`)

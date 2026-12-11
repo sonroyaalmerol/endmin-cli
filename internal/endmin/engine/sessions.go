@@ -60,7 +60,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 	if reason := e.nativeVirtual(ev); reason != "" {
 		return &workflow.Block{Block: true, Reason: reason}, nil
 	}
-	if block := e.fastBreakerBlock(ctx, marker, ev.ToolName); block != nil {
+	if block := e.fastBreakerBlock(ctx, marker, ev.ToolName, ev.Input); block != nil {
 		return block, nil
 	}
 	switch ev.ToolName {
@@ -292,6 +292,7 @@ func dispatchSpec() *ports.SendSpec {
 }
 
 func (e *Engine) OnAgentSettled(ctx context.Context, ev SettledEvent) {
+	e.fastWindowSettle(ctx)
 	e.onSettledAvailability(ctx, ev.Aborted)
 	e.onSettledSessions(ctx, ev.Aborted)
 }
@@ -312,6 +313,7 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 			host.Notify(ports.LevelWarning, workflow.NotifyTurnInterrupted)
 			return
 		}
+		e.markFastSent(marker.ID)
 		host.SendUserMessage(NextAuto, ports.SendOpts{ExpandTemplates: true})
 		return
 	}
@@ -327,6 +329,9 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 		return
 	}
 	if saved.FastTripped && saved.Jump != nil {
+		if saved.FastSent {
+			return
+		}
 		host.SendUserMessage(NextAuto, ports.SendOpts{ExpandTemplates: true})
 		return
 	}
@@ -503,13 +508,18 @@ func (e *Engine) startStage(ctx context.Context, marker ports.Marker, carry work
 				return err
 			}
 			return e.store.SaveState(marker.ID, workflow.State{
-				SessionID:  sessionID,
-				Stage:      marker.Stage,
-				Attempt:    attempt,
-				Paused:     carry.Paused,
-				Recoveries: carry.Recoveries,
-				Fast:       carry.Fast,
-				NoFast:     carry.NoFast,
+				SessionID:        sessionID,
+				Stage:            marker.Stage,
+				Attempt:          attempt,
+				Paused:           carry.Paused,
+				Recoveries:       carry.Recoveries,
+				Fast:             carry.Fast,
+				FastYellowTokens: carry.FastYellowTokens,
+				FastRedTokens:    carry.FastRedTokens,
+				FastYellowTurns:  carry.FastYellowTurns,
+				FastRedTurns:     carry.FastRedTurns,
+				FastTuneSamples:  carry.FastTuneSamples,
+				NoFast:           carry.NoFast,
 			})
 		},
 		Send: &ports.SendSpec{Text: BeginCommand, Opts: ports.SendOpts{ExpandTemplates: true}},
@@ -740,6 +750,13 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 				return err
 			}
 			carry.Fast = true
+			if tuned, samples := e.fastTunedConfig(); samples > 0 {
+				carry.FastYellowTokens = int64(tuned.YellowTokens)
+				carry.FastRedTokens = int64(tuned.RedTokens)
+				carry.FastYellowTurns = tuned.YellowTurns
+				carry.FastRedTurns = tuned.RedTurns
+				carry.FastTuneSamples = samples
+			}
 			e.captureFastBaseline(ctx, marker.ID)
 		}
 		_, err := e.startStage(ctx, ports.Marker{ID: marker.ID, Stage: step.Stage}, carry)
@@ -1022,6 +1039,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 	if marker.Stage == workflow.StageResearch {
 		e.indexKnowledge(ctx, marker.ID)
 	}
+	e.emitFastBreakerComplete(marker, saved, outcome)
 	e.setHandoffReady(host.SessionID())
 	return ToolResult{Text: fmt.Sprintf(ReplyHandoffSavedFmt, path, outcome), Terminate: true}, nil
 }

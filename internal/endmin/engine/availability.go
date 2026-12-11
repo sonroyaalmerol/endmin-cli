@@ -10,6 +10,7 @@ import (
 )
 
 func (e *Engine) OnAgentEnd(ctx context.Context, ev AgentEndEvent) {
+	e.fastWindowSettle(ctx)
 	var failure *modelFailure
 	if last := ev.LastAssistant; last.StopReason == StopReasonError && availability.AvailabilityFailure(last.ErrorMessage) {
 		if key := e.currentKey(); key != "" {

@@ -2,13 +2,21 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
@@ -20,6 +28,7 @@ const EventFastBreaker = "fast_breaker"
 
 const (
 	fastBaselineName     = "fast-baseline.json"
+	fastWindowsName      = "fast-windows.json"
 	fastStopName         = "fast-stop.md"
 	fastGitTimeout       = 10 * time.Second
 	fastGitBuffer        = 256 * 1024
@@ -28,22 +37,79 @@ const (
 	fastReportBodyBytes  = 9000
 	fastReportBytes      = 12000
 	fastImplementReports = 3
+	fastBaselineFiles    = 500
+	fastTouchedCap       = 200
+	fastWindowCap        = 500
+	fastSnapshotFiles    = 2000
+	fastFingerprintBytes = 4 << 20
+	fastHashAlgo         = "sha256"
+
+	fastHistoryName  = "fast-breaker-history.jsonl"
+	fastHistoryLines = 200
+
+	fastWindowEdit      = "edit"
+	fastWindowShell     = "shell"
+	fastWindowImplement = "implement"
+	fastWindowReadonly  = "readonly"
+	fastWindowIdle      = "idle"
+
+	fastAttribTool   = " (run: tool call)"
+	fastAttribReport = " (run: implement report)"
+	fastAttribNone   = " (unattributed: possibly an operator edit or a shell command)"
 )
 
+var fastWindowOrder = []string{fastWindowEdit, fastWindowShell, fastWindowImplement, fastWindowIdle, fastWindowReadonly}
+
 type FastBreakerData struct {
-	Stage   string `json:"stage"`
-	Level   string `json:"level"`
-	Reason  string `json:"reason"`
-	Tokens  int64  `json:"tokens"`
-	Context int64  `json:"context"`
-	Turns   int    `json:"turns"`
-	Target  string `json:"target,omitempty"`
+	Stage        string `json:"stage"`
+	Level        string `json:"level"`
+	Reason       string `json:"reason"`
+	Tokens       int64  `json:"tokens"`
+	Context      int64  `json:"context"`
+	Turns        int    `json:"turns"`
+	Peak         int64  `json:"peakContext,omitempty"`
+	YellowTokens int64  `json:"yellowTokens,omitempty"`
+	RedTokens    int64  `json:"redTokens,omitempty"`
+	YellowTurns  int    `json:"yellowTurns,omitempty"`
+	RedTurns     int    `json:"redTurns,omitempty"`
+	Target       string `json:"target,omitempty"`
+	AutoTuned    bool   `json:"autoTuned,omitempty"`
+	TuneSamples  int    `json:"tuneSamples,omitempty"`
 }
 
 type fastBaseline struct {
-	Ref        string   `json:"ref"`
-	Untracked  []string `json:"untracked,omitempty"`
-	CapturedAt string   `json:"capturedAt,omitempty"`
+	Ref                string            `json:"ref"`
+	Untracked          []string          `json:"untracked,omitempty"`
+	UntrackedHashes    map[string]string `json:"untrackedHashes,omitempty"`
+	UntrackedTruncated bool              `json:"untrackedTruncated,omitempty"`
+	HashAlgo           string            `json:"hashAlgo,omitempty"`
+	CapturedAt         string            `json:"capturedAt,omitempty"`
+}
+
+type fastStatusEntry struct {
+	code string
+	path string
+	orig string
+}
+
+type fastWindows struct {
+	Fingerprints map[string]string   `json:"fingerprints,omitempty"`
+	Stats        map[string]string   `json:"stats,omitempty"`
+	Open         string              `json:"open,omitempty"`
+	Changed      map[string][]string `json:"changed,omitempty"`
+	Truncated    bool                `json:"truncated,omitempty"`
+}
+
+type fastSnapshotData struct {
+	Fingerprints map[string]string
+	Stats        map[string]string
+	Truncated    bool
+}
+
+type fastAttributor struct {
+	touched map[string]bool
+	reports []string
+	windows map[string][]string
 }
 
 type fastSample struct {
@@ -72,15 +138,15 @@ func (e *Engine) OnUsage(ctx context.Context, ev UsageEvent) {
 	if prompt == 0 && completion == 0 {
 		return
 	}
-	cfg := e.cfg.Models.FastBreakerConfig()
-	if cfg.Mode == modelconfig.GateOff {
+	base := e.cfg.Models.FastBreakerConfig()
+	if base.Mode == modelconfig.GateOff {
 		return
 	}
 	current, err := e.store.ReadState(marker.ID)
 	if err != nil || !current.Fast || current.FastTripped {
 		return
 	}
-	e.fastBreakerStep(ctx, marker, cfg, fastSample{prompt: prompt, completion: completion, window: ev.ContextWindow, context: true}, false)
+	e.fastBreakerStep(ctx, marker, e.fastBreakerConfig(current), fastSample{prompt: prompt, completion: completion, window: ev.ContextWindow, context: true}, false)
 }
 
 func (e *Engine) fastBreakerStep(ctx context.Context, marker ports.Marker, cfg modelconfig.FastBreaker, sample fastSample, steer bool) fastStep {
@@ -103,12 +169,13 @@ func (e *Engine) fastBreakerStep(ctx context.Context, marker ports.Marker, cfg m
 		st.FastTokens += sample.prompt + sample.completion
 		if sample.context {
 			st.FastContext = sample.prompt
+			st.PeakContext = max(st.PeakContext, sample.prompt)
 		}
 		if sample.window > 0 {
 			st.FastWindow = sample.window
 		}
 		level, reason := workflow.FastPressure(*st, cfg, st.FastWindow)
-		details := FastBreakerData{Stage: stageName(marker.Stage), Level: level.String(), Reason: reason, Tokens: st.FastTokens, Context: st.FastContext, Turns: st.FastTurns}
+		details := fastBreakerDetails(marker, *st, cfg, level.String(), reason)
 		switch level {
 		case workflow.FastRed:
 			previous := st.FastReason
@@ -156,6 +223,7 @@ func (e *Engine) fastBreakerStep(ctx context.Context, marker ports.Marker, cfg m
 	if !out.trip {
 		return out
 	}
+	e.recordFastHistory(marker.ID, workflow.FastOutcomeTripped, st)
 	target, _ := fastTarget(cfg)
 	reportPath := e.writeFastStopReport(ctx, marker, st, target, "", false)
 	if reportPath == "" {
@@ -165,11 +233,133 @@ func (e *Engine) fastBreakerStep(ctx context.Context, marker ports.Marker, cfg m
 	if err := e.jumpLocked(marker, target, &brief); err != nil {
 		return out
 	}
-	e.setHandoffReady(e.host.SessionID())
+	session := e.host.SessionID()
+	e.setHandoffReady(session)
+	if !steer && e.host.IsIdle() && e.takeHandoffReady(session) {
+		e.markFastSent(marker.ID)
+		e.host.SendUserMessage(NextAuto, ports.SendOpts{ExpandTemplates: true})
+	}
 	return out
 }
 
-func (e *Engine) fastBreakerBlock(ctx context.Context, marker ports.Marker, tool string) *workflow.Block {
+func (e *Engine) emitFastBreakerComplete(marker ports.Marker, st workflow.State, outcome workflow.Outcome) {
+	if !st.Fast || marker.Stage != workflow.StageExecute {
+		return
+	}
+	switch outcome {
+	case workflow.OutcomeDone:
+		e.recordFastHistory(marker.ID, workflow.FastOutcomeComplete, st)
+	case workflow.OutcomeBlocked:
+		e.recordFastHistory(marker.ID, workflow.FastOutcomeBlocked, st)
+	}
+	reason := fmt.Sprintf("handoff accepted (%s)", outcome)
+	e.emit(EventFastBreaker, fastBreakerDetails(marker, st, e.fastBreakerConfig(st), "complete", reason))
+}
+
+func fastBreakerDetails(marker ports.Marker, st workflow.State, cfg modelconfig.FastBreaker, level, reason string) FastBreakerData {
+	yellowTokens, redTokens := workflow.FastThresholds(cfg, st.FastWindow)
+	return FastBreakerData{
+		Stage:        stageName(marker.Stage),
+		Level:        level,
+		Reason:       reason,
+		Tokens:       st.FastTokens,
+		Context:      st.FastContext,
+		Turns:        st.FastTurns,
+		Peak:         max(st.PeakContext, st.FastContext),
+		YellowTokens: yellowTokens,
+		RedTokens:    redTokens,
+		YellowTurns:  cfg.YellowTurns,
+		RedTurns:     cfg.RedTurns,
+		AutoTuned:    st.FastTuneSamples > 0,
+		TuneSamples:  st.FastTuneSamples,
+	}
+}
+
+func (e *Engine) fastBreakerConfig(st workflow.State) modelconfig.FastBreaker {
+	cfg := e.cfg.Models.FastBreakerConfig()
+	if st.FastYellowTokens > 0 {
+		cfg.YellowTokens = int(st.FastYellowTokens)
+	}
+	if st.FastRedTokens > 0 {
+		cfg.RedTokens = int(st.FastRedTokens)
+	}
+	if st.FastYellowTurns > 0 {
+		cfg.YellowTurns = st.FastYellowTurns
+	}
+	if st.FastRedTurns > 0 {
+		cfg.RedTurns = st.FastRedTurns
+	}
+	if e.cfg.Models.FastBreakerOverrides().SpendBudget == 0 {
+		cfg.SpendBudget = int64(cfg.YellowTokens) * int64(cfg.RedTurns)
+	}
+	return cfg
+}
+
+func (e *Engine) fastHistoryPath() string {
+	return filepath.Join(e.store.RunsDir(), fastHistoryName)
+}
+
+func (e *Engine) fastTunedConfig() (modelconfig.FastBreaker, int) {
+	return workflow.TuneFastBreaker(e.cfg.Models.FastBreakerConfig(), e.cfg.Models.FastBreakerOverrides(), e.readFastHistory())
+}
+
+func (e *Engine) readFastHistory() []workflow.FastHistoryEntry {
+	data, err := e.store.ReadFile(e.fastHistoryPath())
+	if err != nil {
+		return nil
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) > fastHistoryLines {
+		lines = lines[len(lines)-fastHistoryLines:]
+	}
+	out := make([]workflow.FastHistoryEntry, 0, len(lines))
+	for _, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var entry workflow.FastHistoryEntry
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func (e *Engine) recordFastHistory(id, outcome string, st workflow.State) {
+	entry := workflow.FastHistoryEntry{
+		Run:         id,
+		Outcome:     outcome,
+		PeakContext: max(st.PeakContext, st.FastContext),
+		Window:      st.FastWindow,
+		Turns:       st.FastTurns,
+		Tokens:      st.FastTokens,
+		At:          time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return
+	}
+	if err := e.store.AppendFile(e.fastHistoryPath(), append(data, '\n'), 0o600); err != nil {
+		e.fastBookkeepingFailed(err)
+	}
+}
+
+func (e *Engine) markFastSent(id string) {
+	st, err := e.store.ReadState(id)
+	if err != nil || !st.Fast || !st.FastTripped || st.FastSent {
+		return
+	}
+	if _, err := e.store.UpdateState(id, func(st *workflow.State) { st.FastSent = true }); err != nil {
+		e.fastBookkeepingFailed(err)
+	}
+}
+
+func (e *Engine) fastBookkeepingFailed(err error) {
+	e.host.Notify(ports.LevelWarning, fmt.Sprintf(FastBookkeepingFailedFmt, err))
+}
+
+func (e *Engine) fastBreakerBlock(ctx context.Context, marker ports.Marker, tool string, input map[string]any) *workflow.Block {
 	if marker.Stage != workflow.StageExecute {
 		return nil
 	}
@@ -181,6 +371,9 @@ func (e *Engine) fastBreakerBlock(ctx context.Context, marker ports.Marker, tool
 	if err != nil || !current.Fast {
 		return nil
 	}
+	cfg = e.fastBreakerConfig(current)
+	e.recordFastTouched(marker, tool, input)
+	e.fastWindowStep(ctx, marker.ID, fastWindowClass(tool))
 	if fastBreakerControl(tool) {
 		return nil
 	}
@@ -195,7 +388,7 @@ func (e *Engine) fastBreakerBlock(ctx context.Context, marker ports.Marker, tool
 }
 
 func (e *Engine) fastReturnLabel(st workflow.State) string {
-	return workflow.Stages[fastReturnStage(st, e.cfg.Models.FastBreakerConfig())].Label
+	return workflow.Stages[fastReturnStage(st, e.fastBreakerConfig(st))].Label
 }
 
 func fastReturnStage(st workflow.State, cfg modelconfig.FastBreaker) int {
@@ -256,19 +449,32 @@ func (e *Engine) captureFastBaseline(ctx context.Context, id string) {
 	if err != nil || ref == "" {
 		return
 	}
-	baseline := fastBaseline{Ref: ref, CapturedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	if status, err := e.fastGit(ctx, cwd, "status", "--porcelain", "--untracked-files=all"); err == nil {
-		baseline.Untracked = fastUntracked(status)
+	baseline := fastBaseline{Ref: ref, HashAlgo: fastHashAlgo, CapturedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if status, err := e.fastGit(ctx, cwd, fastStatusArgs...); err == nil {
+		baseline.Untracked = fastUntrackedPaths(fastParseStatusZ(status))
+	}
+	if paths := baseline.Untracked; len(paths) > 0 {
+		if len(paths) > fastBaselineFiles {
+			paths = paths[:fastBaselineFiles]
+			baseline.UntrackedTruncated = true
+		}
+		baseline.UntrackedHashes = fastHashFiles(cwd, paths)
 	}
 	data, err := json.Marshal(baseline)
 	if err != nil {
 		return
 	}
-	_ = e.store.WriteFile(e.fastBaselinePath(id), append(data, '\n'), 0o600)
+	if err := e.store.WriteFile(e.fastBaselinePath(id), append(data, '\n'), 0o600); err != nil {
+		return
+	}
+	e.fastWindowInit(ctx, id, cwd)
 }
 
 func (e *Engine) fastGit(ctx context.Context, cwd string, args ...string) (string, error) {
-	result, err := e.runner.Run(ctx, "git", args, worker.RunOpts{Cwd: cwd, Timeout: fastGitTimeout, MaxBuffer: fastGitBuffer}, nil)
+	full := make([]string, 0, len(args)+2)
+	full = append(full, "-c", "core.quotePath=false")
+	full = append(full, args...)
+	result, err := e.runner.Run(ctx, "git", full, worker.RunOpts{Cwd: cwd, Timeout: fastGitTimeout, MaxBuffer: fastGitBuffer}, nil)
 	if err != nil {
 		return "", err
 	}
@@ -276,35 +482,376 @@ func (e *Engine) fastGit(ctx context.Context, cwd string, args ...string) (strin
 		if msg := strings.TrimSpace(result.Stderr); msg != "" {
 			return "", errors.New(msg)
 		}
-		return "", fmt.Errorf("git %s exited with code %d", strings.Join(args, " "), result.Code)
+		return "", fmt.Errorf("git %s exited with code %d", strings.Join(full, " "), result.Code)
 	}
 	return result.Stdout, nil
 }
 
-func fastUntracked(status string) []string {
+var fastStatusArgs = []string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}
+
+func fastParseStatusZ(out string) []fastStatusEntry {
+	fields := strings.Split(out, "\x00")
+	entries := make([]fastStatusEntry, 0, len(fields))
+	for i := 0; i < len(fields); i++ {
+		field := fields[i]
+		if len(field) < 4 || field[2] != ' ' {
+			continue
+		}
+		entry := fastStatusEntry{code: field[:2], path: field[3:]}
+		if strings.ContainsAny(entry.code, "RC") && i+1 < len(fields) {
+			i++
+			entry.orig = fields[i]
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func fastParseNameStatusZ(out string) []fastStatusEntry {
+	fields := strings.Split(out, "\x00")
+	entries := make([]fastStatusEntry, 0, len(fields))
+	for i := 0; i < len(fields); i++ {
+		code := fields[i]
+		if code == "" {
+			continue
+		}
+		if i+1 >= len(fields) {
+			break
+		}
+		i++
+		entry := fastStatusEntry{code: code, path: fields[i]}
+		if code[0] == 'R' || code[0] == 'C' {
+			if i+1 >= len(fields) {
+				break
+			}
+			entry.orig = entry.path
+			i++
+			entry.path = fields[i]
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func fastUntrackedPaths(entries []fastStatusEntry) []string {
 	var out []string
-	for line := range strings.SplitSeq(status, "\n") {
-		if path, ok := strings.CutPrefix(line, "?? "); ok {
-			if path = strings.TrimSpace(path); path != "" {
+	for _, entry := range entries {
+		if entry.code == "??" {
+			out = append(out, entry.path)
+		}
+	}
+	return out
+}
+
+func fastNewUntracked(entries []fastStatusEntry, baseline []string) []string {
+	seen := make(map[string]bool, len(baseline))
+	for _, path := range baseline {
+		seen[path] = true
+	}
+	var out []string
+	for _, path := range fastUntrackedPaths(entries) {
+		if !seen[path] {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+
+func fastRenderPath(path string) string {
+	if strings.ContainsFunc(path, unicode.IsControl) {
+		return strconv.Quote(path)
+	}
+	return path
+}
+
+func fastRenderEntry(entry fastStatusEntry) string {
+	code := strings.TrimSpace(entry.code)
+	if entry.orig != "" {
+		return code + "\t" + fastRenderPath(entry.orig) + " -> " + fastRenderPath(entry.path)
+	}
+	return code + "\t" + fastRenderPath(entry.path)
+}
+
+func fastRenderEntries(entries []fastStatusEntry) []string {
+	out := make([]string, len(entries))
+	for i, entry := range entries {
+		out[i] = fastRenderEntry(entry)
+	}
+	return out
+}
+
+func fastHashFile(path string) (string, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	hash := sha256.New()
+	_, copyErr := io.Copy(hash, file)
+	closeErr := file.Close()
+	if copyErr != nil || closeErr != nil {
+		return "", false
+	}
+	return hex.EncodeToString(hash.Sum(nil)), true
+}
+
+func fastHashFiles(cwd string, paths []string) map[string]string {
+	if len(paths) == 0 {
+		return nil
+	}
+	hashes := make(map[string]string, len(paths))
+	for _, path := range paths {
+		if hash, ok := fastHashFile(filepath.Join(cwd, filepath.FromSlash(path))); ok {
+			hashes[path] = hash
+		}
+	}
+	return hashes
+}
+
+func (e *Engine) fastWindowsPath(id string) string {
+	return filepath.Join(e.store.RunDir(id), fastWindowsName)
+}
+
+func (e *Engine) readFastWindows(id string) (fastWindows, error) {
+	data, err := e.store.ReadFile(e.fastWindowsPath(id))
+	if err != nil {
+		return fastWindows{}, err
+	}
+	var window fastWindows
+	if err := json.Unmarshal(data, &window); err != nil {
+		return fastWindows{}, err
+	}
+	if window.Open == "" {
+		window.Open = fastWindowIdle
+	}
+	if window.Fingerprints == nil {
+		window.Fingerprints = map[string]string{}
+	}
+	if window.Changed == nil {
+		window.Changed = map[string][]string{}
+	}
+	return window, nil
+}
+
+func (e *Engine) saveFastWindows(id string, window fastWindows) {
+	data, err := json.Marshal(window)
+	if err != nil {
+		return
+	}
+	if err := e.store.WriteFile(e.fastWindowsPath(id), append(data, '\n'), 0o600); err != nil {
+		e.fastBookkeepingFailed(err)
+	}
+}
+
+func (e *Engine) fastWindowInit(ctx context.Context, id, cwd string) {
+	e.fastWindowMu.Lock()
+	defer e.fastWindowMu.Unlock()
+	snapshot, err := e.fastSnapshot(ctx, cwd, fastWindows{})
+	if err != nil {
+		return
+	}
+	e.saveFastWindows(id, fastWindows{Fingerprints: snapshot.Fingerprints, Stats: snapshot.Stats, Truncated: snapshot.Truncated, Open: fastWindowIdle, Changed: map[string][]string{}})
+}
+
+func (e *Engine) fastWindowStep(ctx context.Context, id, class string) {
+	e.fastWindowMu.Lock()
+	defer e.fastWindowMu.Unlock()
+	window, err := e.readFastWindows(id)
+	if err != nil {
+		return
+	}
+	snapshot, err := e.fastSnapshot(ctx, e.host.Cwd(), window)
+	if err != nil {
+		return
+	}
+	fastWindowApply(&window, snapshot, class)
+	e.saveFastWindows(id, window)
+}
+
+func (e *Engine) fastWindowSettle(ctx context.Context) {
+	marker, live := e.liveMarker()
+	if !live || marker.Stage != workflow.StageExecute {
+		return
+	}
+	if st, err := e.store.ReadState(marker.ID); err != nil || !st.Fast {
+		return
+	}
+	e.fastWindowStep(ctx, marker.ID, fastWindowIdle)
+}
+
+func (e *Engine) fastSnapshot(ctx context.Context, cwd string, previous fastWindows) (fastSnapshotData, error) {
+	status, err := e.fastGit(ctx, cwd, fastStatusArgs...)
+	if err != nil {
+		return fastSnapshotData{}, err
+	}
+	entries := fastParseStatusZ(status)
+	sort.Slice(entries, func(i, j int) bool { return entries[i].path < entries[j].path })
+	snapshot := fastSnapshotData{Fingerprints: map[string]string{}, Stats: map[string]string{}}
+	if len(entries) > fastSnapshotFiles {
+		entries = entries[:fastSnapshotFiles]
+		snapshot.Truncated = true
+	}
+	for _, entry := range entries {
+		path := filepath.Join(cwd, filepath.FromSlash(entry.path))
+		info, err := e.store.Stat(path)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				snapshot.Fingerprints[entry.path] = "deleted"
+				snapshot.Stats[entry.path] = "deleted"
+			}
+			continue
+		}
+		if info.IsDir() {
+			continue
+		}
+		fingerprint, statKey := fastSnapshotFile(path, entry.path, previous, info)
+		snapshot.Fingerprints[entry.path] = fingerprint
+		snapshot.Stats[entry.path] = statKey
+	}
+	return snapshot, nil
+}
+
+func fastSnapshotFile(path, rel string, previous fastWindows, info fs.FileInfo) (string, string) {
+	statKey := fmt.Sprintf("size:%d:%d", info.Size(), info.ModTime().UnixNano())
+	if previous.Fingerprints != nil && previous.Stats[rel] == statKey {
+		if fingerprint, ok := previous.Fingerprints[rel]; ok && fingerprint != "" {
+			return fingerprint, statKey
+		}
+	}
+	if info.Size() > fastFingerprintBytes {
+		return statKey, statKey
+	}
+	if hash, ok := fastHashFile(path); ok {
+		return hash, statKey
+	}
+	return statKey, statKey
+}
+
+func fastWindowDiff(previous, next map[string]string, previousTruncated, nextTruncated bool) []string {
+	var out []string
+	for path, fingerprint := range previous {
+		current, ok := next[path]
+		if !ok {
+			if !nextTruncated {
 				out = append(out, path)
+			}
+			continue
+		}
+		if current != fingerprint {
+			out = append(out, path)
+		}
+	}
+	if !previousTruncated {
+		for path := range next {
+			if _, ok := previous[path]; !ok {
+				out = append(out, path)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func fastWindowApply(window *fastWindows, snapshot fastSnapshotData, next string) {
+	if window.Fingerprints == nil {
+		window.Fingerprints = map[string]string{}
+	}
+	if window.Changed == nil {
+		window.Changed = map[string][]string{}
+	}
+	class := window.Open
+	if class == "" {
+		class = fastWindowIdle
+	}
+	for _, path := range fastWindowDiff(window.Fingerprints, snapshot.Fingerprints, window.Truncated, snapshot.Truncated) {
+		classes := window.Changed[path]
+		if len(classes) == 0 && len(window.Changed) >= fastWindowCap {
+			continue
+		}
+		if !slices.Contains(classes, class) {
+			window.Changed[path] = append(classes, class)
+		}
+	}
+	window.Fingerprints = snapshot.Fingerprints
+	window.Stats = snapshot.Stats
+	window.Truncated = snapshot.Truncated
+	window.Open = next
+}
+
+func fastWindowClass(tool string) string {
+	lower := strings.ToLower(tool)
+	switch {
+	case strings.Contains(lower, "implement"):
+		return fastWindowImplement
+	case strings.Contains(lower, "bash") || strings.Contains(lower, "shell") || lower == "exec" || lower == "run_command":
+		return fastWindowShell
+	case fastMutatingTool(tool):
+		return fastWindowEdit
+	}
+	return fastWindowReadonly
+}
+
+func fastMutatingTool(tool string) bool {
+	lower := strings.ToLower(tool)
+	return strings.Contains(lower, "edit") || strings.Contains(lower, "write") || strings.Contains(lower, "patch")
+}
+
+func fastTouchedPaths(cwd string, input map[string]any) []string {
+	var out []string
+	add := func(value string) {
+		value = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(value), "@"))
+		if value == "" {
+			return
+		}
+		path := value
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(cwd, path)
+		}
+		rel, err := filepath.Rel(cwd, filepath.Clean(path))
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return
+		}
+		out = append(out, filepath.ToSlash(rel))
+	}
+	for _, key := range []string{"path", "file_path", "filePath", "file"} {
+		if value, ok := input[key].(string); ok {
+			add(value)
+		}
+	}
+	switch paths := input["paths"].(type) {
+	case []string:
+		for _, path := range paths {
+			add(path)
+		}
+	case []any:
+		for _, value := range paths {
+			if path, ok := value.(string); ok {
+				add(path)
 			}
 		}
 	}
 	return out
 }
 
-func fastNewUntracked(status string, baseline []string) []string {
-	seen := make(map[string]bool, len(baseline))
-	for _, path := range baseline {
-		seen[path] = true
+func (e *Engine) recordFastTouched(marker ports.Marker, tool string, input map[string]any) {
+	if !fastMutatingTool(tool) || len(input) == 0 {
+		return
 	}
-	var out []string
-	for _, path := range fastUntracked(status) {
-		if !seen[path] {
-			out = append(out, path)
+	paths := fastTouchedPaths(e.host.Cwd(), input)
+	if len(paths) == 0 {
+		return
+	}
+	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
+		for _, path := range paths {
+			if len(st.FastTouched) >= fastTouchedCap {
+				return
+			}
+			if !slices.Contains(st.FastTouched, path) {
+				st.FastTouched = append(st.FastTouched, path)
+			}
 		}
+	}); err != nil {
+		e.fastBookkeepingFailed(err)
 	}
-	return out
 }
 
 func (e *Engine) fastBaseline(id string) (*fastBaseline, error) {
@@ -324,6 +871,7 @@ func (e *Engine) fastBaseline(id string) (*fastBaseline, error) {
 
 func (e *Engine) writeFastStopReport(ctx context.Context, marker ports.Marker, st workflow.State, target int, brief string, agent bool) string {
 	path := e.fastStopPath(marker.ID)
+	e.fastWindowStep(ctx, marker.ID, fastWindowIdle)
 	number := 1
 	existing := ""
 	if data, err := e.store.ReadFile(path); err == nil {
@@ -342,82 +890,85 @@ func (e *Engine) writeFastStopReport(ctx context.Context, marker ports.Marker, s
 }
 
 func (e *Engine) fastStopSection(ctx context.Context, marker ports.Marker, st workflow.State, target int, brief string, agent bool, number int) string {
-	cfg := e.cfg.Models.FastBreakerConfig()
+	cfg := e.fastBreakerConfig(st)
 	level, _ := workflow.FastPressure(st, cfg, st.FastWindow)
 	yellowTokens, redTokens := workflow.FastThresholds(cfg, st.FastWindow)
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Fast stop %d\n\n## What happened\n", number)
+	var b textBuffer
+	b.addf("# Fast stop %d\n\n## What happened\n", number)
 	if agent {
-		fmt.Fprintf(&b, "- Trigger: the fast Execute model called workflow_control and jumped to %s.\n", workflow.Stages[target].Label)
+		b.addf("- Trigger: the fast Execute model called workflow_control and jumped to %s.\n", workflow.Stages[target].Label)
 	} else {
-		b.WriteString("- Trigger: the fast-path breaker forced the jump out of Execute.\n")
+		b.add("- Trigger: the fast-path breaker forced the jump out of Execute.\n")
 	}
 	reason := strings.TrimSpace(st.FastReason)
 	if reason == "" {
 		reason = "the agent jumped before the breaker named a reason"
 	}
-	fmt.Fprintf(&b, "- Reason: %s\n", reason)
-	fmt.Fprintf(&b, "- Level: %s; mode: %s\n", level.String(), cfg.Mode)
+	b.addf("- Reason: %s\n", reason)
+	b.addf("- Level: %s; mode: %s\n", level.String(), cfg.Mode)
 	if st.FastWindow > 0 {
-		fmt.Fprintf(&b, "- Known context window: %d tokens\n", st.FastWindow)
+		b.addf("- Known context window: %d tokens\n", st.FastWindow)
 	} else {
-		b.WriteString("- Known context window: unknown\n")
+		b.add("- Known context window: unknown\n")
 	}
-	fmt.Fprintf(&b, "- Counters: context %d tokens, %d tool turns, %d tokens spent\n", st.FastContext, st.FastTurns, st.FastTokens)
-	fmt.Fprintf(&b, "- Yellow thresholds: context %d tokens, %d turns, half of the %d-token budget\n", yellowTokens, cfg.YellowTurns, cfg.SpendBudget)
-	fmt.Fprintf(&b, "- Red thresholds: context %d tokens, %d turns, %d-token budget\n", redTokens, cfg.RedTurns, cfg.SpendBudget)
-	fmt.Fprintf(&b, "- Return target: %s\n", workflow.Stages[target].Label)
+	b.addf("- Counters: context %d tokens, %d tool turns, %d tokens spent\n", st.FastContext, st.FastTurns, st.FastTokens)
+	b.addf("- Yellow thresholds: context %d tokens, %d turns, half of the %d-token budget\n", yellowTokens, cfg.YellowTurns, cfg.SpendBudget)
+	b.addf("- Red thresholds: context %d tokens, %d turns, %d-token budget\n", redTokens, cfg.RedTurns, cfg.SpendBudget)
+	if st.FastTuneSamples > 0 {
+		b.addf("- Thresholds auto-tuned from %d completed fast runs.\n", st.FastTuneSamples)
+	}
+	b.addf("- Return target: %s\n", workflow.Stages[target].Label)
 	if agent {
 		if trimmed := strings.TrimSpace(brief); trimmed != "" {
-			fmt.Fprintf(&b, "- Agent brief: %s\n", clipFastText(trimmed, fastBriefBytes))
+			b.addf("- Agent brief: %s\n", clipFastText(trimmed, fastBriefBytes))
 		} else {
-			b.WriteString("- Agent brief: none given\n")
+			b.add("- Agent brief: none given\n")
 		}
 	}
 
-	b.WriteString("\n## Fast plan\n")
-	fmt.Fprintf(&b, "- Research handoff: %s\n", e.store.ArtifactPath(marker.ID, workflow.StageResearch))
+	b.add("\n## Fast plan\n")
+	b.addf("- Research handoff: %s\n", e.store.ArtifactPath(marker.ID, workflow.StageResearch))
 	planPath := e.store.ArtifactPath(marker.ID, workflow.StagePlan)
 	if _, err := e.store.Stat(planPath); err == nil {
-		fmt.Fprintf(&b, "- Seeded plan: %s, copied from the fast Research handoff\n", planPath)
+		b.addf("- Seeded plan: %s, copied from the fast Research handoff\n", planPath)
 	} else {
-		fmt.Fprintf(&b, "- Seeded plan: %s was not found\n", planPath)
+		b.addf("- Seeded plan: %s was not found\n", planPath)
 	}
 
-	var work strings.Builder
-	work.WriteString("\n## Work already done\n### Implementer reports\n")
+	var work textBuffer
+	work.add("\n## Work already done\n### Implementer reports\n")
 	reports := e.fastImplementReports(marker.ID)
 	if len(reports) == 0 {
-		fmt.Fprintf(&work, "No implement*.md report found under %s.\n", e.store.StageOutput(marker.ID, workflow.StageExecute))
+		work.addf("No implement*.md report found under %s.\n", e.store.StageOutput(marker.ID, workflow.StageExecute))
 	}
 	for _, report := range reports {
 		data, err := e.store.ReadFile(report)
 		if err != nil {
-			fmt.Fprintf(&work, "\n#### %s\nunavailable: %v\n", report, err)
+			work.addf("\n#### %s\nunavailable: %v\n", report, err)
 			continue
 		}
-		fmt.Fprintf(&work, "\n#### %s\n%s\n", report, clipFastText(string(data), fastExcerptBytes))
+		work.addf("\n#### %s\n%s\n", report, clipFastText(string(data), fastExcerptBytes))
 	}
-	work.WriteString("\n### Changes since the baseline\n")
-	work.WriteString("Note: files that were untracked when the baseline was captured are excluded from the diff, so later edits to them are not detectable here.\n")
-	work.WriteString(e.fastChanges(ctx, marker.ID))
-	work.WriteString("\n### Execute notes\n")
+	work.add("\n### Changes since the baseline\n")
+	work.add(e.fastChanges(ctx, marker.ID))
+	work.add("\n### Execute notes\n")
 	notesPath := e.store.ArtifactPath(marker.ID, workflow.StageExecute)
 	if data, err := e.store.ReadFile(notesPath); err == nil {
-		fmt.Fprintf(&work, "%s\n\n%s\n", notesPath, clipFastText(string(data), fastExcerptBytes))
+		work.addf("%s\n\n%s\n", notesPath, clipFastText(string(data), fastExcerptBytes))
 	} else {
-		fmt.Fprintf(&work, "No execution.md found at %s.\n", notesPath)
+		work.addf("No execution.md found at %s.\n", notesPath)
 	}
-	b.WriteString(clipFastText(work.String(), fastReportBodyBytes))
+	b.add(clipFastText(work.String(), fastReportBodyBytes))
 
-	b.WriteString("\n## What the next stage must do\n")
-	b.WriteString("- For every changed file decide whether to keep it, finish it, or revert it before extending the work.\n")
-	b.WriteString("- Do not assume the fast plan is correct; verify it against the code and the checks it names.\n")
-	b.WriteString("- Design and plan the remaining work instead of continuing the fast pass.\n")
+	b.add("\n## What the next stage must do\n")
+	b.add("- For every changed file decide whether to keep it, finish it, or revert it before extending the work.\n")
+	b.add("- Confirm every file marked mixed or unattributed before reverting it; it may be an operator edit.\n")
+	b.add("- Do not assume the fast plan is correct; verify it against the code and the checks it names.\n")
+	b.add("- Design and plan the remaining work instead of continuing the fast pass.\n")
 	if target == workflow.StagePlan {
 		designPath := e.store.ArtifactPath(marker.ID, workflow.StageDesign)
 		if _, err := e.store.Stat(designPath); err != nil {
-			fmt.Fprintf(&b, "- There is no design.md at %s because the fast path skipped Design; research.md and this report are the design input.\n", designPath)
+			b.addf("- There is no design.md at %s because the fast path skipped Design; research.md and this report are the design input.\n", designPath)
 		}
 	}
 	return clipFastText(b.String(), fastReportBytes)
@@ -471,50 +1022,208 @@ func (e *Engine) fastImplementReports(id string) []string {
 	return out
 }
 
-func (e *Engine) fastChanges(ctx context.Context, id string) string {
-	cwd := e.host.Cwd()
-	var b strings.Builder
-	baseline, err := e.fastBaseline(id)
-	if err != nil {
-		status, statusErr := e.fastGit(ctx, cwd, "status", "--porcelain", "--untracked-files=all")
-		if statusErr != nil {
-			fmt.Fprintf(&b, "No baseline was recorded and the working tree is unavailable: %v\n", statusErr)
-			return b.String()
+func (e *Engine) fastAttributor(id string) fastAttributor {
+	attrib := fastAttributor{touched: map[string]bool{}}
+	if st, err := e.store.ReadState(id); err == nil {
+		for _, path := range st.FastTouched {
+			attrib.touched[path] = true
 		}
-		fmt.Fprintf(&b, "No baseline was recorded; this status may include unrelated pre-existing changes:\n%s\n", clipFastText(strings.TrimSpace(status), fastExcerptBytes))
+	}
+	for _, path := range e.fastImplementReports(id) {
+		if data, err := e.store.ReadFile(path); err == nil {
+			attrib.reports = append(attrib.reports, string(data))
+		}
+	}
+	if window, err := e.readFastWindows(id); err == nil {
+		attrib.windows = window.Changed
+	}
+	return attrib
+}
+
+func (a fastAttributor) label(path string) string {
+	classes := a.windows[path]
+	if len(classes) > 0 {
+		var runs, quiet []string
+		for _, class := range fastWindowOrder {
+			if !slices.Contains(classes, class) {
+				continue
+			}
+			switch class {
+			case fastWindowEdit, fastWindowShell, fastWindowImplement:
+				runs = append(runs, class)
+			case fastWindowIdle, fastWindowReadonly:
+				quiet = append(quiet, class)
+			}
+		}
+		if a.touched[path] && slices.Contains(classes, fastWindowEdit) && len(quiet) == 0 {
+			return fastAttribTool
+		}
+		switch {
+		case len(runs) > 0 && len(quiet) == 0:
+			return " (run: " + fastWindowRunLabel(runs) + ")"
+		case len(runs) > 0:
+			return " (mixed: changed by the run and while " + fastWindowQuietLabel(quiet) + "; confirm before reverting)"
+		default:
+			return " (unattributed: changed while " + fastWindowQuietLabel(quiet) + "; likely an operator edit)"
+		}
+	}
+	if a.touched[path] {
+		return fastAttribTool
+	}
+	for _, text := range a.reports {
+		if strings.Contains(text, path) {
+			return fastAttribReport
+		}
+	}
+	return fastAttribNone
+}
+
+func fastWindowRunLabel(runs []string) string {
+	labels := make([]string, len(runs))
+	for i, class := range runs {
+		switch class {
+		case fastWindowEdit:
+			labels[i] = "tool call"
+		case fastWindowShell:
+			labels[i] = "shell command"
+		case fastWindowImplement:
+			labels[i] = "implement worker"
+		}
+	}
+	return strings.Join(labels, ", ")
+}
+
+func fastWindowQuietLabel(quiet []string) string {
+	idle := slices.Contains(quiet, fastWindowIdle)
+	readonly := slices.Contains(quiet, fastWindowReadonly)
+	switch {
+	case idle && readonly:
+		return "the agent was idle and only read-only tools ran"
+	case idle:
+		return "the agent was idle"
+	default:
+		return "only read-only tools ran"
+	}
+}
+
+func (e *Engine) fastBaselineUntrackedChanges(cwd string, baseline *fastBaseline, attrib fastAttributor) string {
+	var b textBuffer
+	b.add("Baseline-untracked files changed since the baseline:\n")
+	if len(baseline.Untracked) == 0 {
+		b.add("none\n")
 		return b.String()
 	}
-	fmt.Fprintf(&b, "Baseline: %s\n", baseline.Ref)
+	if baseline.HashAlgo != fastHashAlgo {
+		b.add("unavailable: no content hashes were recorded for the baseline-untracked files\n")
+		b.add("Limitation: baseline content hashes use an unknown algorithm.\n")
+		return b.String()
+	}
+	hashed := make([]string, 0, len(baseline.UntrackedHashes))
+	for _, path := range baseline.Untracked {
+		if _, ok := baseline.UntrackedHashes[path]; ok {
+			hashed = append(hashed, path)
+		}
+	}
+	if len(hashed) == 0 {
+		b.add("unavailable: no content hashes were recorded for the baseline-untracked files\n")
+		return b.String()
+	}
+	deleted := map[string]bool{}
+	present := make([]string, 0, len(hashed))
+	statFailed := 0
+	for _, path := range hashed {
+		if _, err := e.store.Stat(filepath.Join(cwd, path)); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				deleted[path] = true
+			} else {
+				statFailed++
+			}
+			continue
+		}
+		present = append(present, path)
+	}
+	hashes := fastHashFiles(cwd, present)
+	var lines []string
+	for _, path := range hashed {
+		switch {
+		case deleted[path]:
+			lines = append(lines, "D "+fastRenderPath(path)+attrib.label(path))
+		case hashes[path] != "" && hashes[path] != baseline.UntrackedHashes[path]:
+			lines = append(lines, "M "+fastRenderPath(path)+attrib.label(path))
+		}
+	}
+	if len(lines) == 0 {
+		b.add("none\n")
+	} else {
+		b.add(clipFastText(strings.Join(lines, "\n"), fastExcerptBytes) + "\n")
+	}
+	if baseline.UntrackedTruncated {
+		b.addf("Limitation: only the first %d baseline-untracked files were hashed.\n", fastBaselineFiles)
+	}
+	if len(hashes) < len(present) || statFailed > 0 {
+		b.add("Limitation: content hashes are unavailable for some baseline-untracked files.\n")
+	}
+	return b.String()
+}
+
+func (e *Engine) fastChanges(ctx context.Context, id string) string {
+	cwd := e.host.Cwd()
+	attrib := e.fastAttributor(id)
+	var b textBuffer
+	baseline, err := e.fastBaseline(id)
+	if err != nil {
+		status, statusErr := e.fastGit(ctx, cwd, fastStatusArgs...)
+		if statusErr != nil {
+			b.addf("No baseline was recorded and the working tree is unavailable: %v\n", statusErr)
+			return b.String()
+		}
+		lines := fastRenderEntries(fastParseStatusZ(status))
+		if len(lines) == 0 {
+			lines = []string{"none"}
+		}
+		b.addf("No baseline was recorded; this status may include unrelated pre-existing changes:\n%s\n", clipFastText(strings.Join(lines, "\n"), fastExcerptBytes))
+		return b.String()
+	}
+	b.addf("Baseline: %s\n", baseline.Ref)
 	if stat, err := e.fastGit(ctx, cwd, "diff", "--stat", baseline.Ref); err != nil {
-		fmt.Fprintf(&b, "Diff stat unavailable: %v\n", err)
+		b.addf("Diff stat unavailable: %v\n", err)
 	} else {
 		trimmed := strings.TrimSpace(stat)
 		if trimmed == "" {
-			b.WriteString("Diff stat: no tracked changes since the baseline\n")
+			b.add("Diff stat: no tracked changes since the baseline\n")
 		} else {
-			fmt.Fprintf(&b, "Diff stat:\n%s\n", clipFastText(trimmed, fastExcerptBytes))
+			b.addf("Diff stat:\n%s\n", clipFastText(trimmed, fastExcerptBytes))
 		}
 	}
-	if names, err := e.fastGit(ctx, cwd, "diff", "--name-status", baseline.Ref); err != nil {
-		fmt.Fprintf(&b, "Changed paths unavailable: %v\n", err)
+	if names, err := e.fastGit(ctx, cwd, "diff", "--name-status", "-z", baseline.Ref); err != nil {
+		b.addf("Changed paths unavailable: %v\n", err)
+	} else if changed := fastParseNameStatusZ(names); len(changed) == 0 {
+		b.add("Changed paths: none since the baseline\n")
 	} else {
-		trimmed := strings.TrimSpace(names)
-		if trimmed == "" {
-			b.WriteString("Changed paths: none since the baseline\n")
-		} else {
-			fmt.Fprintf(&b, "Changed paths:\n%s\n", clipFastText(trimmed, fastExcerptBytes))
+		lines := make([]string, len(changed))
+		for i, entry := range changed {
+			lines[i] = fastRenderEntry(entry) + attrib.label(entry.path)
 		}
+		b.addf("Changed paths:\n%s\n", clipFastText(strings.Join(lines, "\n"), fastExcerptBytes))
 	}
-	status, err := e.fastGit(ctx, cwd, "status", "--porcelain", "--untracked-files=all")
+	status, err := e.fastGit(ctx, cwd, fastStatusArgs...)
 	if err != nil {
-		fmt.Fprintf(&b, "Untracked files unavailable: %v\n", err)
+		b.addf("Untracked files unavailable: %v\n", err)
 		return b.String()
 	}
-	untracked := fastNewUntracked(status, baseline.Untracked)
+	untracked := fastNewUntracked(fastParseStatusZ(status), baseline.Untracked)
 	if len(untracked) == 0 {
-		b.WriteString("New untracked files since the baseline: none\n")
+		b.add("New untracked files since the baseline: none\n")
 	} else {
-		fmt.Fprintf(&b, "New untracked files since the baseline:\n%s\n", clipFastText(strings.Join(untracked, "\n"), fastExcerptBytes))
+		lines := make([]string, len(untracked))
+		for i, path := range untracked {
+			lines[i] = fastRenderPath(path) + attrib.label(path)
+		}
+		b.addf("New untracked files since the baseline:\n%s\n", clipFastText(strings.Join(lines, "\n"), fastExcerptBytes))
+	}
+	b.add(e.fastBaselineUntrackedChanges(cwd, baseline, attrib))
+	if window, windowErr := e.readFastWindows(id); windowErr == nil && window.Truncated {
+		b.addf("Limitation: change-window tracking covered only the first %d dirty paths.\n", fastSnapshotFiles)
 	}
 	return b.String()
 }

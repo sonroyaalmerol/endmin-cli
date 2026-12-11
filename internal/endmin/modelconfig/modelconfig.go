@@ -80,6 +80,7 @@ type ShellGuard struct {
 type FastBreaker struct {
 	Mode         string `json:"mode,omitempty"`
 	RedStage     string `json:"redStage,omitempty"`
+	AutoTune     bool   `json:"autoTune,omitempty"`
 	YellowTokens int    `json:"yellowTokens,omitempty"`
 	RedTokens    int    `json:"redTokens,omitempty"`
 	YellowTurns  int    `json:"yellowTurns,omitempty"`
@@ -154,6 +155,7 @@ func (c Config) FastBreakerConfig() FastBreaker {
 		if c.FastBreaker.RedStage != "" {
 			out.RedStage = c.FastBreaker.RedStage
 		}
+		out.AutoTune = c.FastBreaker.AutoTune
 		if c.FastBreaker.YellowTokens > 0 {
 			out.YellowTokens = c.FastBreaker.YellowTokens
 		}
@@ -183,6 +185,13 @@ func (c Config) FastBreakerConfig() FastBreaker {
 		out.SpendBudget = int64(out.YellowTokens) * int64(out.RedTurns)
 	}
 	return out
+}
+
+func (c Config) FastBreakerOverrides() FastBreaker {
+	if c.FastBreaker == nil {
+		return FastBreaker{}
+	}
+	return *c.FastBreaker
 }
 
 func (c Config) SkillsConfig() Skills {

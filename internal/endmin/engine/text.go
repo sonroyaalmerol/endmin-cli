@@ -130,6 +130,8 @@ const (
 	ModifiedPathsFmt = "\n\nModified paths tracked by endmin-cli: %s"
 	MorePathsFmt     = " (and %d more)"
 
+	FastBookkeepingFailedFmt = "The fast path could not save its bookkeeping: %v"
+
 	CompactionReasoning      = "low"
 	CompactionCacheRetention = "none"
 	CompactionStopReason     = "stop"
@@ -182,4 +184,20 @@ func UserContent(customInstructions, previousSummary, transcript string) string 
 
 func ModelsUnavailableText(err error) string {
 	return fmt.Sprintf(ModelsUnavailableFmt, err)
+}
+
+type textBuffer struct {
+	data []byte
+}
+
+func (b *textBuffer) addf(format string, args ...any) {
+	b.data = fmt.Appendf(b.data, format, args...)
+}
+
+func (b *textBuffer) add(text string) {
+	b.data = append(b.data, text...)
+}
+
+func (b *textBuffer) String() string {
+	return string(b.data)
 }

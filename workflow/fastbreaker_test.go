@@ -35,6 +35,8 @@ func TestObserveUsageFeedsFastExecuteTokens(t *testing.T) {
 	if st.FastTokens != 12 || st.FastContext != 7 {
 		t.Fatalf("fast tokens = %d, context = %d, want 12 and 7", st.FastTokens, st.FastContext)
 	}
+	host.queue.beginPrompt(nil)
+	defer host.queue.endPrompt()
 	host.observe(agent.Event{Type: agent.EventUsage, SessionID: host.SessionID(), Data: acp.UsageUpdate{Size: 40000, Meta: &acp.UsageMeta{PromptTokens: 32000}}})
 	st, err = store.ReadState(marker.ID)
 	if err != nil {

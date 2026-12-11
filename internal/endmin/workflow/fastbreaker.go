@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 )
@@ -13,6 +14,24 @@ const (
 	FastYellow
 	FastRed
 )
+
+const (
+	FastOutcomeComplete = "complete"
+	FastOutcomeBlocked  = "blocked"
+	FastOutcomeTripped  = "tripped"
+
+	fastTuneSamples = 10
+)
+
+type FastHistoryEntry struct {
+	Run         string `json:"run"`
+	Outcome     string `json:"outcome"`
+	PeakContext int64  `json:"peakContext,omitempty"`
+	Window      int64  `json:"window,omitempty"`
+	Turns       int    `json:"turns,omitempty"`
+	Tokens      int64  `json:"tokens,omitempty"`
+	At          string `json:"at,omitempty"`
+}
 
 func (l FastLevel) String() string {
 	switch l {
@@ -61,4 +80,81 @@ func FastPressure(st State, cfg modelconfig.FastBreaker, window int64) (FastLeve
 		}
 	}
 	return level, reason
+}
+
+func TuneFastBreaker(base, overrides modelconfig.FastBreaker, history []FastHistoryEntry) (modelconfig.FastBreaker, int) {
+	if !base.AutoTune {
+		return base, 0
+	}
+	if base.YellowTokens <= 0 || base.RedTokens <= 0 || base.YellowTurns <= 0 || base.RedTurns <= 0 {
+		return base, 0
+	}
+	completed := 0
+	var peaks []int64
+	var turns []int
+	for _, entry := range history {
+		if entry.Outcome != FastOutcomeComplete {
+			continue
+		}
+		completed++
+		if entry.PeakContext > 0 {
+			peaks = append(peaks, entry.PeakContext)
+		}
+		if entry.Turns > 0 {
+			turns = append(turns, entry.Turns)
+		}
+	}
+	if completed < fastTuneSamples {
+		return base, 0
+	}
+	tuned := base
+	if overrides.YellowTokens == 0 && len(peaks) >= fastTuneSamples {
+		tuned.YellowTokens = int(fastClampInt64(fastRoundTenths(fastPercentile(peaks, 90)*11), int64(base.YellowTokens)/2, int64(base.YellowTokens)*2))
+	}
+	if overrides.RedTokens == 0 {
+		floor := int64(base.RedTokens) / 2
+		tuned.RedTokens = int(fastClampInt64(max(int64(tuned.YellowTokens)*2, floor), floor, int64(base.RedTokens)*2))
+	}
+	tuned.RedTokens = max(tuned.RedTokens, tuned.YellowTokens)
+	if overrides.YellowTurns == 0 && len(turns) >= fastTuneSamples {
+		tuned.YellowTurns = fastClampInt(fastCeilTenths(fastPercentile(turns, 90)*11), base.YellowTurns/2, base.YellowTurns*2)
+	}
+	if overrides.RedTurns == 0 {
+		floor := base.RedTurns / 2
+		tuned.RedTurns = fastClampInt(max(2*tuned.YellowTurns, floor), floor, base.RedTurns*2)
+	}
+	tuned.RedTurns = max(tuned.RedTurns, tuned.YellowTurns+1)
+	if overrides.SpendBudget == 0 {
+		tuned.SpendBudget = int64(tuned.YellowTokens) * int64(tuned.RedTurns)
+	}
+	return tuned, completed
+}
+
+func fastPercentile[T int | int64](values []T, percentile int) T {
+	sorted := slices.Clone(values)
+	slices.Sort(sorted)
+	rank := min(max((percentile*len(sorted)+99)/100, 1), len(sorted))
+	return sorted[rank-1]
+}
+
+func fastRoundTenths(value int64) int64 {
+	return (value + 5) / 10
+}
+
+func fastCeilTenths(value int) int {
+	return (value + 9) / 10
+}
+
+func fastClampInt64(value, low, high int64) int64 {
+	if high < low {
+		high = low
+	}
+	return max(low, min(value, high))
+}
+
+func fastClampInt(value, low, high int) int {
+	if high < low {
+		high = low
+	}
+	return max(low, min(value, high))
 }

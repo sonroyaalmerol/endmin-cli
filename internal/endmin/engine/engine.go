@@ -110,6 +110,7 @@ type Engine struct {
 	retry    *router.Escalator
 
 	mu             sync.Mutex
+	fastWindowMu   sync.Mutex
 	queued         *queuedTask
 	handoffReady   string
 	handoffRejects map[string]int
