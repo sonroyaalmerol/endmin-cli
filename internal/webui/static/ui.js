@@ -1,0 +1,290 @@
+// Event-delegated micro-interactions so components keep working after HTMX swaps.
+(function () {
+  // 0. Theme persistence (apply saved preference immediately)
+  var savedTheme = localStorage.getItem('endfield-theme');
+  if (savedTheme === 'light') {
+    document.documentElement.classList.remove('dark');
+  } else if (savedTheme === 'dark') {
+    document.documentElement.classList.add('dark');
+  }
+
+  // Schedule auto-dismiss on toasts with data-auto-dismiss="ms"
+  function scheduleToastDismiss(root) {
+    if (!root || !root.querySelectorAll) return;
+    var toasts = root.matches && root.matches('[data-auto-dismiss]')
+      ? [root]
+      : root.querySelectorAll('[data-auto-dismiss]');
+    toasts.forEach(function (el) {
+      if (el.dataset.dismissScheduled) return;
+      el.dataset.dismissScheduled = '1';
+      var ms = Number(el.getAttribute('data-auto-dismiss') || '4500');
+      if (ms > 0) {
+        setTimeout(function () {
+          if (el.parentNode) el.remove();
+        }, ms);
+      }
+    });
+  }
+  scheduleToastDismiss(document);
+
+  // 1. Click delegation
+  document.addEventListener('click', function (e) {
+    // Theme toggle
+    var themeBtn = e.target.closest('[data-ui-theme-toggle]');
+    if (themeBtn) {
+      var isDark = document.documentElement.classList.toggle('dark');
+      localStorage.setItem('endfield-theme', isDark ? 'dark' : 'light');
+      themeBtn.setAttribute('aria-pressed', String(isDark));
+      var icon = themeBtn.querySelector('[data-ui-theme-icon]');
+      if (icon) icon.textContent = isDark ? 'light_mode' : 'dark_mode';
+      return;
+    }
+
+    // Copy to clipboard
+    var copyBtn = e.target.closest('[data-ui-copy]');
+    if (copyBtn) {
+      var text = copyBtn.getAttribute('data-ui-copy') || '';
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text);
+      }
+      var labelEl = copyBtn.querySelector('[data-ui-copy-label]');
+      var iconEl = copyBtn.querySelector('.material-symbols-outlined');
+      if (labelEl) {
+        var orig = labelEl.textContent;
+        labelEl.textContent = 'COPIED';
+        setTimeout(function () { labelEl.textContent = orig; }, 1400);
+      }
+      if (iconEl) {
+        var origIcon = iconEl.textContent;
+        iconEl.textContent = 'check';
+        setTimeout(function () { iconEl.textContent = origIcon; }, 1400);
+      }
+      return;
+    }
+
+    // Dismiss toast or alert
+    var dismissBtn = e.target.closest('[data-ui-dismiss]');
+    if (dismissBtn) {
+      var target = dismissBtn.closest('[data-component-type="toast"], [data-component-type="alert"]');
+      if (target) target.remove();
+      return;
+    }
+
+    // Dropdown trigger
+    var menuBtn = e.target.closest('[data-ui-dropdown-btn]');
+    if (menuBtn) {
+      var listId = menuBtn.getAttribute('aria-controls');
+      var list = listId && document.getElementById(listId);
+      if (list) {
+        var open = list.hasAttribute('hidden');
+        list.toggleAttribute('hidden', !open);
+        menuBtn.setAttribute('aria-expanded', String(open));
+      }
+      return;
+    }
+
+    // Popover trigger
+    var popBtn = e.target.closest('[data-ui-popover-btn]');
+    if (popBtn) {
+      var popId = popBtn.getAttribute('aria-controls');
+      var pop = popId && document.getElementById(popId);
+      if (pop) {
+        var openPop = pop.hasAttribute('hidden');
+        pop.toggleAttribute('hidden', !openPop);
+        popBtn.setAttribute('aria-expanded', String(openPop));
+      }
+      return;
+    }
+
+    // Close open dropdowns & popovers on outside click
+    if (!e.target.closest('[data-component-type="dropdown-menu"]')) {
+      document.querySelectorAll('[data-ui-dropdown-btn][aria-expanded="true"]').forEach(function (btn) {
+        var l = document.getElementById(btn.getAttribute('aria-controls'));
+        if (l) l.setAttribute('hidden', '');
+        btn.setAttribute('aria-expanded', 'false');
+      });
+    }
+    if (!e.target.closest('[data-component-type="popover"]')) {
+      document.querySelectorAll('[data-ui-popover-btn][aria-expanded="true"]').forEach(function (btn) {
+        var p = document.getElementById(btn.getAttribute('aria-controls'));
+        if (p) p.setAttribute('hidden', '');
+        btn.setAttribute('aria-expanded', 'false');
+      });
+    }
+
+    // Combobox option selection
+    var comboOpt = e.target.closest('[data-ui-combo-option]');
+    if (comboOpt) {
+      var comboRoot = comboOpt.closest('[data-component-type="combobox"]');
+      if (comboRoot) {
+        var displayInput = comboRoot.querySelector('[data-ui-combo-input]');
+        var valueInput = comboRoot.querySelector('[data-ui-combo-value]');
+        var listbox = comboRoot.querySelector('[data-ui-combo-list]');
+        if (displayInput) displayInput.value = comboOpt.getAttribute('data-label') || comboOpt.textContent.trim();
+        if (valueInput) valueInput.value = comboOpt.getAttribute('data-value') || '';
+        if (listbox) listbox.innerHTML = '';
+      }
+      return;
+    }
+
+    // Password reveal toggle
+    var pwdBtn = e.target.closest('[data-ui-password-toggle]');
+    if (pwdBtn) {
+      var input = document.getElementById(pwdBtn.getAttribute('data-ui-password-toggle'));
+      var icon = pwdBtn.querySelector('.material-symbols-outlined');
+      if (input) {
+        var isPwd = input.type === 'password';
+        input.type = isPwd ? 'text' : 'password';
+        if (icon) icon.textContent = isPwd ? 'visibility_off' : 'visibility';
+      }
+      return;
+    }
+
+    // Numeric stepper
+    var stepBtn = e.target.closest('[data-ui-step]');
+    if (stepBtn) {
+      var root = stepBtn.closest('[data-component-type="stepper"]');
+      var valEl = root && root.querySelector('[data-ui-stepper-val]');
+      var hiddenInput = root && root.querySelector('input[type="hidden"]');
+      if (valEl) {
+        var delta = Number(stepBtn.getAttribute('data-ui-step'));
+        var min = Number(root.getAttribute('data-min') || '0');
+        var max = Number(root.getAttribute('data-max') || '10');
+        var next = Math.min(max, Math.max(min, Number(valEl.textContent) + delta));
+        valEl.textContent = String(next);
+        if (hiddenInput) hiddenInput.value = String(next);
+      }
+      return;
+    }
+
+    // Switch toggle
+    var sw = e.target.closest('[data-ui-switch]');
+    if (sw) {
+      var nextChecked = sw.getAttribute('aria-checked') !== 'true';
+      sw.setAttribute('aria-checked', String(nextChecked));
+      var knob = sw.firstElementChild;
+      if (nextChecked) {
+        sw.className = 'relative inline-flex items-center w-11 h-6 rounded-xs bg-endfield-volt p-0.5 shrink-0 transition-colors duration-state-change';
+        if (knob) knob.className = 'w-5 h-5 rounded-xs bg-dark-on-primary translate-x-5 transition-transform duration-state-change';
+      } else {
+        sw.className = 'relative inline-flex items-center w-11 h-6 rounded-xs bg-light-surface-container-highest dark:bg-dark-surface-container-highest border border-light-outline-variant dark:border-dark-outline-variant p-0.5 shrink-0 transition-colors duration-state-change';
+        if (knob) knob.className = 'w-5 h-5 rounded-xs bg-light-on-surface-variant dark:bg-dark-on-surface-variant transition-transform duration-state-change';
+      }
+      return;
+    }
+
+    // Mobile sidebar toggle
+    var sidebarToggle = e.target.closest('[data-ui-sidebar-toggle]');
+    if (sidebarToggle) {
+      var sidebar = document.getElementById(sidebarToggle.getAttribute('data-ui-sidebar-toggle'));
+      if (sidebar) sidebar.classList.toggle('hidden');
+      return;
+    }
+
+    // Close drawer overlay
+    var closeDrawer = e.target.closest('[data-ui-close-drawer]');
+    if (closeDrawer) {
+      var drawer = closeDrawer.closest('[data-component-type="drawer"]');
+      if (drawer) drawer.remove();
+      return;
+    }
+
+    // Table select-all checkbox
+    var selectAll = e.target.closest('[data-ui-select-all]');
+    if (selectAll) {
+      var tbl = selectAll.closest('table');
+      if (tbl) {
+        tbl.querySelectorAll('[data-ui-row-select]').forEach(function (cb) {
+          cb.checked = selectAll.checked;
+        });
+      }
+      return;
+    }
+
+    // Native <dialog> open / close
+    var openModal = e.target.closest('[data-ui-open-modal]');
+    if (openModal) {
+      var dlg = document.getElementById(openModal.getAttribute('data-ui-open-modal'));
+      if (dlg && typeof dlg.showModal === 'function') dlg.showModal();
+      return;
+    }
+    var closeModal = e.target.closest('[data-ui-close-modal]');
+    if (closeModal) {
+      var parentDlg = closeModal.closest('dialog');
+      if (parentDlg && typeof parentDlg.close === 'function') parentDlg.close();
+      return;
+    }
+  });
+
+  // 2. Input delegation: range slider output sync
+  document.addEventListener('input', function (e) {
+    var slider = e.target.closest('[data-ui-slider]');
+    if (!slider) return;
+    var outId = slider.getAttribute('data-ui-slider-out');
+    var scale = Number(slider.getAttribute('data-ui-slider-scale') || '100');
+    var out = outId && document.getElementById(outId);
+    if (out) out.textContent = (Number(slider.value) / scale).toFixed(2);
+  });
+
+  // 3. Global keyboard shortcuts (Cmd/Ctrl+K for Command Palette, Escape for drawers)
+  document.addEventListener('keydown', function (e) {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      var palette = document.getElementById('command-palette-dialog');
+      if (palette) {
+        if (palette.open) {
+          palette.close();
+        } else {
+          palette.showModal();
+          var inp = palette.querySelector('input');
+          if (inp) inp.focus();
+        }
+      }
+    } else if (e.key === 'Escape') {
+      document.querySelectorAll('[data-component-type="drawer"]').forEach(function (d) { d.remove(); });
+    }
+  });
+
+  // 4. HTMX integration: auto-open OOB modals & auto-dismiss OOB toasts
+  document.addEventListener('htmx:afterSwap', function (e) {
+    if (!e.target) return;
+    var dlg = e.target.querySelector && e.target.querySelector('dialog[data-auto-open="true"]');
+    if (dlg && !dlg.open) dlg.showModal();
+    scheduleToastDismiss(e.target);
+  });
+  document.addEventListener('htmx:oobAfterSwap', function (e) {
+    if (!e.target) return;
+    var dlg = e.target.querySelector && e.target.querySelector('dialog[data-auto-open="true"]');
+    if (dlg && !dlg.open) dlg.showModal();
+    scheduleToastDismiss(e.target);
+  });
+
+  // 5. Intercept hx-confirm to render Endfield tactical ConfirmDialog instead of window.confirm
+  document.addEventListener('htmx:confirm', function (e) {
+    if (!e.detail || !e.detail.question) return;
+    var confirmDlg = document.getElementById('endfield-confirm-dialog');
+    if (!confirmDlg) return; // fallback to native confirm if dialog not present
+    e.preventDefault();
+    var msgEl = confirmDlg.querySelector('[data-confirm-message]');
+    var okBtn = confirmDlg.querySelector('[data-confirm-accept]');
+    var cancelBtn = confirmDlg.querySelector('[data-confirm-cancel]');
+    if (msgEl) msgEl.textContent = e.detail.question;
+
+    var onAccept = function () {
+      cleanup();
+      confirmDlg.close();
+      e.detail.issueRequest(true);
+    };
+    var onCancel = function () {
+      cleanup();
+      confirmDlg.close();
+    };
+    var cleanup = function () {
+      if (okBtn) okBtn.removeEventListener('click', onAccept);
+      if (cancelBtn) cancelBtn.removeEventListener('click', onCancel);
+    };
+    if (okBtn) okBtn.addEventListener('click', onAccept);
+    if (cancelBtn) cancelBtn.addEventListener('click', onCancel);
+    confirmDlg.showModal();
+  });
+})();

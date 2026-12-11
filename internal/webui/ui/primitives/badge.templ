@@ -1,0 +1,47 @@
+package primitives
+
+type BadgeVariant string
+
+const (
+	BadgeNumeric BadgeVariant = "numeric"
+	BadgeStatus  BadgeVariant = "status"
+	BadgeSuccess BadgeVariant = "success"
+	BadgeError   BadgeVariant = "error"
+	BadgeDot     BadgeVariant = "dot"
+)
+
+type BadgeProps struct {
+	Label      string
+	Variant    BadgeVariant
+	AriaLabel  string
+	Attributes templ.Attributes
+}
+
+templ Badge(p BadgeProps) {
+	if p.Variant == BadgeDot {
+		<span
+			role="status"
+			aria-label={ coalesce(p.AriaLabel, "Active") }
+			data-component-type="badge"
+			data-component-variant="dot"
+			class="inline-block w-2.5 h-2.5 bg-endfield-volt diamond-pip"
+			{ p.Attributes... }
+		></span>
+	} else {
+		<span
+			role="status"
+			data-component-type="badge"
+			data-component-variant={ string(p.Variant) }
+			class={
+				"inline-flex items-center justify-center px-gutter-sm py-0.5 rounded-xs font-mono text-label-sm",
+				templ.KV("bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container tabular-nums", p.Variant == BadgeNumeric),
+				templ.KV("bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface uppercase", p.Variant == BadgeStatus || p.Variant == ""),
+				templ.KV("bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container uppercase", p.Variant == BadgeSuccess),
+				templ.KV("bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container uppercase", p.Variant == BadgeError),
+			}
+			{ p.Attributes... }
+		>
+			{ p.Label }
+		</span>
+	}
+}

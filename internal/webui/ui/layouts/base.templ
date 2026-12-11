@@ -1,0 +1,107 @@
+package layouts
+
+import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/patterns"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+)
+
+type NavLink struct {
+	Label   string
+	Href    string
+	Current bool
+}
+
+type Props struct {
+	Title        string
+	Repo         string
+	AssetVersion string
+	StreamURL    string
+	Nav          []NavLink
+	Status       templ.Component
+}
+
+templ Base(p Props) {
+	<!DOCTYPE html>
+	<html lang="en" class="dark">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="htmx-config" content={ `{"includeIndicatorStyles":false}` }/>
+			<title>{ p.Title }</title>
+			<link rel="stylesheet" href={ templ.URL("/static/app.css?v=" + p.AssetVersion) }/>
+			<script src={ templ.URL("/static/htmx.min.js?v=" + p.AssetVersion) } defer></script>
+			<script src={ templ.URL("/static/sse.js?v=" + p.AssetVersion) } defer></script>
+			<script src={ templ.URL("/static/ui.js?v=" + p.AssetVersion) } defer></script>
+			<script src={ templ.URL("/static/app.js?v=" + p.AssetVersion) } defer></script>
+		</head>
+		<body class="min-h-screen bg-light-surface text-light-on-surface dark:bg-dark-surface dark:text-dark-on-surface font-body antialiased">
+			<div
+				class="min-h-screen flex flex-col overflow-x-hidden bg-light-surface dark:bg-dark-surface"
+				hx-ext="sse"
+				if p.StreamURL != "" {
+					sse-connect={ templ.URL(p.StreamURL) }
+					sse-close="end"
+				}
+			>
+				<div class="pointer-events-none fixed inset-0 flex items-center justify-center opacity-10" aria-hidden="true">
+					<svg width="900" height="900" viewBox="0 0 900 900" fill="none">
+						<circle cx="450" cy="450" r="420" stroke="#76777C" stroke-width="1" stroke-dasharray="4 6"></circle>
+						<circle cx="450" cy="450" r="300" stroke="#76777C" stroke-width="1"></circle>
+					</svg>
+				</div>
+				<header class="relative z-20 min-h-14 border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low px-gutter-md lg:px-gutter-lg py-gutter-sm flex flex-wrap items-center justify-between gap-gutter-sm md:gap-gutter-md">
+					<div class="order-1 flex w-full min-w-0 flex-wrap items-center gap-gutter-sm md:w-auto md:flex-1 md:gap-gutter-md">
+						<a href="/workspace" class="flex min-w-0 items-center gap-gutter-sm">
+							<svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true" class="shrink-0">
+								<polygon points="3,2 21,2 22,3 22,18 18,22 3,22 2,21 2,3" stroke="#FFE100" stroke-width="1.75" fill="#1A1C20"></polygon>
+								<rect x="6" y="6" width="12" height="3" fill="#FFE100"></rect>
+								<rect x="6" y="11" width="8" height="2.5" fill="#E2E2E8"></rect>
+								<circle cx="17.5" cy="15.5" r="2" fill="#FFE100"></circle>
+							</svg>
+							<div class="flex min-w-0 flex-col">
+								<span class="hidden font-headline text-label-lg uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface sm:inline">Endfield &#47;&#47; Agent Core</span>
+								<span class="max-w-[46vw] truncate font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant sm:max-w-xs">{ p.Repo }</span>
+							</div>
+						</a>
+						<nav aria-label="Primary workspace navigation" class="flex w-full flex-wrap items-center gap-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant pt-gutter-xs md:w-auto md:border-t-0 md:border-l md:pt-0 md:pl-gutter-lg">
+						for _, item := range p.Nav {
+							<a
+								href={ templ.URL(item.Href) }
+								if item.Current {
+									aria-current="page"
+								}
+								class={
+									"px-gutter-md py-gutter-xs rounded-xs font-label text-label-lg uppercase tracking-wider transition-colors duration-state-change",
+									templ.KV("bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border-b-2 border-endfield-volt", item.Current),
+									templ.KV("border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-endfield-volt", !item.Current),
+								}
+							>
+								{ item.Label }
+							</a>
+						}
+						</nav>
+					</div>
+					<div class="order-2 flex w-full min-w-0 flex-wrap items-center justify-between gap-gutter-sm md:w-auto md:justify-end">
+						@primitives.ThemeToggle()
+						@p.Status
+					</div>
+				</header>
+				{ children... }
+				<footer class="relative z-10 border-t border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest px-gutter-lg py-gutter-xs flex flex-wrap items-center justify-between gap-gutter-md font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+					<div class="flex items-center gap-gutter-md">
+						<span class="text-light-on-surface dark:text-dark-on-surface">PRTS-CODE &#47;&#47; ENDMIN</span>
+						<span>BUILD { p.AssetVersion }</span>
+					</div>
+					<div class="flex flex-wrap items-center gap-gutter-md">
+						<span>CMD + ENTER &#47;&#47; EXECUTE</span>
+						<span>ESC &#47;&#47; CLOSE</span>
+					</div>
+				</footer>
+			</div>
+			<div id="toasts" class="fixed bottom-12 right-4 z-50 flex flex-col gap-gutter-sm w-96 max-w-[calc(100vw-2rem)]" aria-live="polite"></div>
+			<div id="modal-root"></div>
+			<div id="drawer-root"></div>
+			@patterns.ConfirmDialog()
+		</body>
+	</html>
+}

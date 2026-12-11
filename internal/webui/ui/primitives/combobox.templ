@@ -1,0 +1,60 @@
+package primitives
+
+type ComboboxProps struct {
+	ID          string
+	Name        string
+	Label       string
+	Placeholder string
+	SearchURL   string
+}
+
+type ComboboxOption struct {
+	Value string
+	Label string
+	Meta  string
+}
+
+templ Combobox(p ComboboxProps) {
+	<div data-component-type="combobox" class="relative flex flex-col gap-gutter-xs">
+		if p.Label != "" {
+			<label for={ p.ID } class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ p.Label }</label>
+		}
+		<div class="relative flex items-center">
+			<span class="material-symbols-outlined absolute left-gutter-md text-light-on-surface-variant dark:text-dark-on-surface-variant text-headline-sm pointer-events-none" aria-hidden="true">manage_search</span>
+			<input
+				id={ p.ID }
+				type="text"
+				name="q"
+				autocomplete="off"
+				data-ui-combo-input="true"
+				placeholder={ coalesce(p.Placeholder, "Type to filter...") }
+				hx-get={ p.SearchURL }
+				hx-trigger="keyup changed delay:180ms, focus"
+				hx-target={ "#" + p.ID + "-list" }
+				class="w-full rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant pl-section pr-gutter-md py-gutter-sm font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface focus:border-endfield-volt focus:ring-0"
+			/>
+			<input type="hidden" name={ coalesce(p.Name, p.ID) } data-ui-combo-value="true"/>
+		</div>
+		<div id={ p.ID + "-list" } data-ui-combo-list="true" class="relative z-30"></div>
+	</div>
+}
+templ ComboboxOptions(options []ComboboxOption) {
+	if len(options) > 0 {
+		<ul role="listbox" class="absolute left-0 right-0 mt-1 max-h-52 overflow-y-auto rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high border border-endfield-volt py-gutter-xs shadow-lg">
+			for _, opt := range options {
+				<li
+					role="option"
+					data-ui-combo-option="true"
+					data-value={ opt.Value }
+					data-label={ opt.Label }
+					class="px-gutter-md py-gutter-xs flex items-center justify-between hover:bg-light-surface-container dark:hover:bg-dark-surface-container cursor-pointer"
+				>
+					<span class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ opt.Label }</span>
+					if opt.Meta != "" {
+						<span class="font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ opt.Meta }</span>
+					}
+				</li>
+			}
+		</ul>
+	}
+}

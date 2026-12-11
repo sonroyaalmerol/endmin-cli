@@ -1,0 +1,103 @@
+package primitives
+
+type AvatarProps struct {
+	Src      string
+	Alt      string
+	Initials string
+	Size     string
+}
+
+templ Avatar(p AvatarProps) {
+	if p.Src != "" {
+		<img
+			src={ p.Src }
+			alt={ coalesce(p.Alt, "Operator") }
+			data-component-type="avatar"
+			data-component-variant="image"
+			class={
+				"object-cover rounded-xs border-2 border-endfield-volt shrink-0",
+				templ.KV("w-7 h-7", p.Size == "sm"),
+				templ.KV("w-10 h-10", p.Size == "" || p.Size == "md"),
+				templ.KV("w-14 h-14", p.Size == "lg"),
+			}
+		/>
+	} else {
+		<div
+			data-component-type="avatar"
+			data-component-variant="initials"
+			class={
+				"rounded-xs bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container flex items-center justify-center font-headline shrink-0 border border-dark-surface-dim",
+				templ.KV("w-7 h-7 text-label-sm", p.Size == "sm"),
+				templ.KV("w-10 h-10 text-headline-sm", p.Size == "" || p.Size == "md"),
+				templ.KV("w-14 h-14 text-headline-md", p.Size == "lg"),
+			}
+		>
+			{ coalesce(p.Initials, "EF") }
+		</div>
+	}
+}
+
+templ AvatarGroup(avatars []AvatarProps, overflowCount string) {
+	<div data-component-type="avatar-group" class="flex items-center -space-x-2">
+		for _, a := range avatars {
+			@Avatar(a)
+		}
+		if overflowCount != "" {
+			<div class="w-10 h-10 rounded-xs bg-light-surface-container-highest dark:bg-dark-surface-container-highest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface flex items-center justify-center font-mono text-label-sm">
+				{ overflowCount }
+			</div>
+		}
+	</div>
+}
+templ Tooltip(text string) {
+	<span data-component-type="tooltip" class="relative inline-flex items-center group">
+		{ children... }
+		<span
+			role="tooltip"
+			class="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-state-change absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-30 px-gutter-sm py-gutter-xs rounded-xs bg-dark-surface-container-lowest border border-endfield-volt font-mono text-label-sm text-dark-on-surface whitespace-nowrap shadow-md"
+		>
+			{ text }
+		</span>
+	</span>
+}
+templ Popover(id, triggerLabel string) {
+	<div data-component-type="popover" class="relative inline-block">
+		<button
+			type="button"
+			data-ui-popover-btn="true"
+			aria-expanded="false"
+			aria-controls={ id }
+			class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt font-label text-label-lg uppercase"
+		>
+			<span>{ triggerLabel }</span>
+			<span class="material-symbols-outlined text-body-md" aria-hidden="true">info</span>
+		</button>
+		<div id={ id } hidden class="absolute left-0 z-30 mt-gutter-xs w-72 rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high border border-endfield-volt p-gutter-md shadow-xl">
+			{ children... }
+		</div>
+	</div>
+}
+templ Divider(label string) {
+	if label == "" {
+		<hr class="border-t border-light-outline-variant dark:border-dark-outline-variant w-full"/>
+	} else {
+		<div class="flex items-center gap-gutter-md w-full" role="separator">
+			<div class="flex-1 border-t border-light-outline-variant dark:border-dark-outline-variant"></div>
+			<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ label }</span>
+			<div class="flex-1 border-t border-light-outline-variant dark:border-dark-outline-variant"></div>
+		</div>
+	}
+}
+
+templ EmptyState(icon, title, description string) {
+	<div data-component-type="empty-state" class="rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-xl flex flex-col items-center justify-center text-center gap-gutter-sm">
+		<span class="material-symbols-outlined text-headline-lg text-endfield-volt" aria-hidden="true">{ coalesce(icon, "inbox") }</span>
+		<h3 class="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">{ title }</h3>
+		if description != "" {
+			<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant max-w-md">{ description }</p>
+		}
+		<div class="pt-gutter-xs">
+			{ children... }
+		</div>
+	</div>
+}
