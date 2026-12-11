@@ -216,9 +216,9 @@ func grepSearchTool(w workspace) Tool {
 					return nil
 				})
 			} else {
-				resolved, err := w.resolve(parsed.Path, true)
-				if err != nil {
-					return "", err
+				resolved, resolveErr := w.resolve(parsed.Path, true)
+				if resolveErr != nil {
+					return "", resolveErr
 				}
 				rootRel := w.relative(resolved)
 				stats, err = walkFiles(ctx, w, resolved, parsed.IncludeIgnored, func(abs, rel string, info fs.FileInfo) error {
