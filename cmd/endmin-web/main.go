@@ -170,7 +170,9 @@ func run(args []string) error {
 		DefaultModel:      *model,
 		DefaultEffort:     *effort,
 		DefaultCwd:        cwd,
+		AddDirs:           append([]string(nil), addDirs...),
 		PermissionTimeout: *permissionTimeout,
+		CancelGrace:       *cancelGrace,
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/", webServer.Handler())

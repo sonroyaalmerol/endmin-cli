@@ -47,6 +47,7 @@ type record struct {
 	checksPassed  int
 	checksTotal   int
 	checksKnown   bool
+	policyCount   int
 	panesStamp    uint64
 	panesCache    views.Panes
 	ids           map[itemKind]int
@@ -171,6 +172,7 @@ func (r *record) apply(ev core.Event) {
 	case toolsUpdateData:
 		r.toolNames = append([]string(nil), value.Tools...)
 	case policyViolationData:
+		r.policyCount++
 		r.addNoticeLocked(at, "warning", "Policy violation", value.Reason)
 	case agentFallbackData:
 		r.addNoticeLocked(at, "warning", "Agent fallback: "+value.Agent, value.Reason)
@@ -674,6 +676,21 @@ func (r *record) buildPanesLocked() views.Panes {
 		ws.Items = append(ws.Items, it.view())
 	}
 	return ws.Panes()
+}
+
+func (r *record) policyViolations() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.policyCount
+}
+
+func (r *record) latestTools() ([]string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.toolNames) == 0 {
+		return nil, false
+	}
+	return append([]string(nil), r.toolNames...), true
 }
 
 func (r *record) traceEvents() ([]core.Event, int) {

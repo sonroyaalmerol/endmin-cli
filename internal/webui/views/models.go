@@ -465,6 +465,7 @@ type ConfigPage struct {
 	DefaultModel   string
 	DefaultEffort  string
 	DefaultCwd     string
+	AddDirs        []string
 	PermissionWait string
 	CancelGrace    string
 	Models         []ModelOption

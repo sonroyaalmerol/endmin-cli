@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
 const maxRequestBody = 1 << 20
@@ -19,7 +20,9 @@ type Options struct {
 	DefaultModel      string
 	DefaultEffort     string
 	DefaultCwd        string
+	AddDirs           []string
 	PermissionTimeout time.Duration
+	CancelGrace       time.Duration
 	MaxRuns           int
 }
 
@@ -95,6 +98,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /workspace/{id}", s.handleWorkspaceRun)
 	s.mux.HandleFunc("GET /history", s.handleHistory)
 	s.mux.HandleFunc("GET /history/{id}", s.handleHistoryRun)
+	s.mux.HandleFunc("GET /config", s.handleConfig)
+	s.mux.HandleFunc("POST /config/abort-all", s.handleAbortAll)
+	s.mux.HandleFunc("POST /config/close-finished", s.handleCloseFinished)
 	s.mux.HandleFunc("GET /runs/{id}/stream", s.handleStream)
 	s.mux.HandleFunc("GET /runs/{id}/tools/{tool}", s.handleTool)
 	s.mux.HandleFunc("POST /runs", s.handleStartRun)
@@ -172,6 +178,13 @@ func (w *statusRecorder) statusCode() int {
 		return http.StatusOK
 	}
 	return w.status
+}
+
+func (s *Server) renderToast(w http.ResponseWriter, r *http.Request, message, level string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := views.Toast(message, level).Render(r.Context(), w); err != nil {
+		s.log.Error("render toast failed", "error", err)
+	}
 }
 
 func (s *Server) cachedModels(ctx context.Context) []core.Model {

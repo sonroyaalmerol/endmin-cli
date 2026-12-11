@@ -1,0 +1,122 @@
+package views
+
+templ ConfigPageView(c ConfigPage) {
+	@Layout(c.Page) {
+		<main class="page page-narrow">
+			<div>
+				<div class="eyebrow">SYSTEM // PARAMETERS</div>
+				<h1>Agent & Model Configuration</h1>
+			</div>
+			<div class="alert alert-info" role="alert">
+				<span class="item-body">Read-only view of the running core. Configuration comes from flags, environment and { c.AgentDir }.</span>
+			</div>
+			<section class="section">
+				<div class="section-aside">
+					<h2>Model Routing</h2>
+					<p>Driver, available models and the workflow routing file used by the core.</p>
+				</div>
+				<div class="section-body">
+					<div class="field">
+						<label>Primary Driver</label>
+						<div class="mono">{ fallback(c.Driver, "unknown") }</div>
+					</div>
+					<div class="field">
+						<label>Default Model</label>
+						<div class="mono">{ fallback(c.DefaultModel, "driver default") }</div>
+					</div>
+					<div class="field">
+						<label>Default Effort</label>
+						<div class="mono">{ fallback(c.DefaultEffort, "driver default") }</div>
+					</div>
+					<div class="field">
+						<label>Available Models</label>
+						if len(c.Models) == 0 {
+							<div class="empty">No models reported by the driver.</div>
+						} else {
+							for _, model := range c.Models {
+								<div class="server-row">
+									<span class="server-dot"></span>
+									<span class="mono">{ model.ID }</span>
+									if model.Name != "" && model.Name != model.ID {
+										<span class="mono-sm muted">{ model.Name }</span>
+									}
+								</div>
+							}
+						}
+					</div>
+					<div class="field">
+						<label>Workflow Routing</label>
+						if c.RoutingOK {
+							<pre class="mono-block">{ c.RoutingJSON }</pre>
+						} else {
+							<div class="empty">No workflow-models.json in { c.AgentDir }.</div>
+						}
+					</div>
+					<div class="field">
+						<label>Defaults</label>
+						<div class="mono-sm muted">cwd: { fallback(c.DefaultCwd, "—") }</div>
+						<div class="mono-sm muted">add-dirs: { fallback(JoinList(c.AddDirs), "—") }</div>
+						<div class="mono-sm muted">permission timeout: { c.PermissionWait }</div>
+						<div class="mono-sm muted">cancel grace: { c.CancelGrace }</div>
+					</div>
+				</div>
+			</section>
+			<section class="section">
+				<div class="section-aside">
+					<h2>Execution Policies</h2>
+					<p>Permission gating and policy violations reported by the workflow.</p>
+				</div>
+				<div class="section-body">
+					<div class="toggle">
+						<span class="server-dot"></span>
+						<div>
+							<div class="toggle-title">Permission routing</div>
+							<div class="muted">Approval requests are surfaced in the operator stream and answered through this UI.</div>
+						</div>
+					</div>
+					<div class="empty">No custom policies installed; all permission requests are routed to this UI.</div>
+					<div class="mono-sm muted">policy violations across recorded runs: { FormatInt(c.PolicyCount) }</div>
+				</div>
+			</section>
+			<section class="section">
+				<div class="section-aside">
+					<h2>MCP Tooling</h2>
+					<p>Tool inventory reported by the most recent workflow update.</p>
+				</div>
+				<div class="section-body">
+					if c.ToolsKnown {
+						for _, tool := range c.Tools {
+							<div class="server-row">
+								<span class="server-dot"></span>
+								<span class="mono">{ tool }</span>
+							</div>
+						}
+					} else {
+						<div class="empty">No tool inventory reported by core.</div>
+					}
+					<div class="field">
+						<label>Server Latency</label>
+						<div class="mono-sm muted">Not reported by core.</div>
+					</div>
+				</div>
+			</section>
+			<section class="section">
+				<div class="section-aside">
+					<h2 class="text-error">Danger Zone</h2>
+					<p>Stop work across the process. These actions cannot be undone.</p>
+				</div>
+				<div class="section-body">
+					<div class="danger">
+						<h2>Run Control</h2>
+						<form hx-post="/config/abort-all" hx-target="#toasts" hx-swap="beforeend" hx-confirm="Abort every live run?">
+							<button class="btn btn-danger" type="submit">Abort All Runs</button>
+						</form>
+						<form hx-post="/config/close-finished" hx-target="#toasts" hx-swap="beforeend" hx-confirm="Close every idle or failed run?">
+							<button class="btn btn-secondary" type="submit">Close Finished Runs</button>
+						</form>
+					</div>
+				</div>
+			</section>
+		</main>
+	}
+}

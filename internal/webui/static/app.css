@@ -1083,6 +1083,10 @@ table.data tr[aria-selected="true"] td:first-child {
   gap: var(--gutter-sm);
 }
 
+.text-error {
+  color: var(--error);
+}
+
 table.data tbody tr[hx-get] {
   cursor: pointer;
 }
