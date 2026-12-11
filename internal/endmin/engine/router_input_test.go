@@ -362,10 +362,14 @@ func TestRouter_StartsAtTheRoutedStage(t *testing.T) {
 		d := e.routed(nil, verdictReply(`{"f":0.1,"s":"r","sp":0.9}`))
 		e.engine.OnSessionStart(e.ctx)
 		e.fake.SetCwd(t.TempDir())
-		e.passthrough(engine.InputEvent{Text: "Map how the quota prober tracks utilization across providers", Source: "interactive"})
-		if len(e.fake.Notifies) != 0 || len(e.runIDs()) != 0 || d.calls != 1 {
-			t.Fatalf("a workspace without Git must not start: notifies %+v runs %v calls %d", e.fake.Notifies, e.runIDs(), d.calls)
+		res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: "Map how the quota prober tracks utilization across providers", Source: "interactive"})
+		if res.Action != engine.InputHandled || res.SendAfter == nil || res.SendAfter.Text != "/workflow" {
+			t.Fatalf("a workspace without Git must still start: %+v", res)
 		}
+		if d.calls != 1 || len(e.runIDs()) != 0 {
+			t.Fatalf("calls %d runs %v", d.calls, e.runIDs())
+		}
+		e.expectNotify("info", "router: opening a fresh Research session for this prompt.")
 	})
 }
 

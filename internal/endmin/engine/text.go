@@ -71,6 +71,7 @@ const (
 	ErrTaskInvalid        = "The workflow requires a nonempty task of at most 16 KiB."
 	NeedsContextFmt       = "Starting at %s needs context: the findings and decisions it relies on."
 	ErrNoGitHead          = "This workspace has no Git HEAD for the workflow; handle the request directly instead."
+	NoteExecuteNeedsGit   = "Execute will require a git repository with a commit."
 	OpeningSessionFmt     = "Opening a fresh %s session when this turn settles."
 	NotifyNotStartedFmt   = "%s session was not started. Task saved in %s."
 

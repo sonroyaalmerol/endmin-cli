@@ -485,7 +485,11 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 	if marker.Stage != workflow.StageExecute {
 		kind = evidenceKindBaseline
 		cached, ok := e.lookupBaseline(marker.ID, cwd, head, commandKey)
-		if ok && !wantCoverage {
+		if strings.TrimSpace(head) == "" {
+			report = checks.Run(ctx, cwd, list, opts)
+			checks.ConsumeCoverage(&report)
+			report.Cwd = cwd
+		} else if ok && !wantCoverage {
 			report = cached
 		} else {
 			runErr := checks.WithBaseline(ctx, cwd, e.agentDir, func(dir string) error {

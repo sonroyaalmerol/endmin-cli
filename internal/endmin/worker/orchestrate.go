@@ -226,14 +226,18 @@ func (w *AgyWorker) candidates(chain []string, skipProbe bool, meter *availabili
 
 func (w *AgyWorker) committedFirst(next func(ctx context.Context) (availability.Availability, error)) func(ctx context.Context) (availability.Availability, error) {
 	return func(ctx context.Context) (availability.Availability, error) {
-		git, err := w.exec(ctx, "git", []string{"rev-parse", "--verify", "HEAD"}, RunOpts{Cwd: w.deps.Host.Cwd(), Timeout: committedProbeTime, MaxBuffer: 4096})
+		cwd, err := filepath.Abs(w.deps.Host.Cwd())
 		if err != nil {
 			return availability.Availability{}, err
 		}
-		if git.Code != 0 {
-			return availability.Availability{Status: availability.StatusUnavailable, Detail: DetailNoCommittedSrc}, nil
+		err = walkSources(ctx, cwd, func(string) error { return errSourceFound })
+		if err != nil && !errors.Is(err, errSourceFound) {
+			return availability.Availability{}, err
 		}
-		return next(ctx)
+		if errors.Is(err, errSourceFound) {
+			return next(ctx)
+		}
+		return availability.Availability{Status: availability.StatusUnavailable, Detail: DetailNoCommittedSrc}, nil
 	}
 }
 

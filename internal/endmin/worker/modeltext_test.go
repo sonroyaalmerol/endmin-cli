@@ -175,6 +175,7 @@ func TestAgyWorkerCustomTier(t *testing.T) {
 
 func TestAgyWorkerCustomReviewer(t *testing.T) {
 	e := newEnv(t)
+	write(t, filepath.Join(e.repo, "retry.go"), "package retry\n")
 	e.set(func() { e.geminiRemaining = 0 })
 	cfg := modelconfig.Config{Roles: map[role.Role][]string{role.Reviewer: {"antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium", "zai/custom-reviewer"}}}
 	e.useInventory(append([]string{"zai/custom-reviewer"}, testPiInventory()...), defaultAgyListing, cfg)

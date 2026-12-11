@@ -277,9 +277,6 @@ func (e *Engine) onInputSessions(ctx context.Context, ev InputEvent) InputResult
 	if ev.Source == SourceExtension || ev.HasImages || e.hasQueued() || !host.IsIdle() || len(ev.Text) > workflow.HandoffBytes || !e.wantsWorkflow(ev.Text) {
 		return InputResult{}
 	}
-	if !e.inGit(ctx, host.Cwd()) {
-		return InputResult{}
-	}
 	e.setQueued(&queuedTask{Task: ev.Text, SessionID: host.SessionID(), Prior: e.priorContext()})
 	e.host.Notify(ports.LevelInfo, workflow.NotifyAutoStartResearch)
 	return InputResult{Action: InputHandled, SendAfter: dispatchSpec()}
@@ -863,11 +860,15 @@ func (e *Engine) workflowStart(ctx context.Context, raw json.RawMessage) (ToolRe
 	if entry > 0 && (context == nil || *context == "") {
 		return ToolResult{}, fmt.Errorf(NeedsContextFmt, workflow.Stages[entry].Label)
 	}
+	text := fmt.Sprintf(OpeningSessionFmt, workflow.Stages[entry].Label)
 	if !e.inGit(ctx, host.Cwd()) {
-		return ToolResult{}, errors.New(ErrNoGitHead)
+		if entry == workflow.StageExecute {
+			return ToolResult{}, errors.New(ErrNoGitHead)
+		}
+		text += "\n\n" + NoteExecuteNeedsGit
 	}
 	e.setQueued(&queuedTask{Task: brief, SessionID: host.SessionID(), Prior: e.priorContext(), Stage: entry, Context: context})
-	return ToolResult{Text: fmt.Sprintf(OpeningSessionFmt, workflow.Stages[entry].Label), Terminate: true}, nil
+	return ToolResult{Text: text, Terminate: true}, nil
 }
 
 type controlParams struct {

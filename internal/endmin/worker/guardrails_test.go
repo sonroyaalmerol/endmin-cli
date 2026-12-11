@@ -321,6 +321,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 func TestGuardrails_AgyWorkerStandalone(t *testing.T) {
 	e := newEnv(t)
 	e.stagedRun(true)
+	write(t, filepath.Join(e.repo, "retry.go"), "package retry\n")
 	ctx := context.Background()
 
 	e.agy.ClearAwaiting()
@@ -340,7 +341,7 @@ func TestGuardrails_AgyWorkerStandalone(t *testing.T) {
 	if len(prompts) == 0 || !hasLabel(prompts[0], "zai/glm-5.4") {
 		t.Fatalf("picker prompts = %q", prompts)
 	}
-	if names := e.runner.Names(); !slices.Equal(names, []string{"agy", "agy", "git"}) || !slices.Equal(e.runner.Calls()[2].Args, []string{"rev-parse", "--verify", "HEAD"}) {
+	if names := e.runner.Names(); !slices.Equal(names, []string{"agy", "agy"}) {
 		t.Fatalf("commands = %v", names)
 	}
 	_, err = e.agy.Execute(ctx, standaloneParams(), nil)
@@ -355,13 +356,13 @@ func TestGuardrails_AgyWorkerStandalone(t *testing.T) {
 	if standaloneFallback.Details["model"] != "zai/glm-5.4" || standaloneFallback.IsError {
 		t.Fatalf("standalone fallback = %+v", standaloneFallback)
 	}
-	if !strings.Contains(standaloneFallback.Text, "committed Git HEAD only; working-tree changes were not reviewed.") {
+	if !strings.Contains(standaloneFallback.Text, "the working tree only; all source files, including uncommitted changes, were reviewed.") {
 		t.Fatalf("standalone fallback text = %q", standaloneFallback.Text)
 	}
-	if !strings.HasPrefix(standaloneFallback.Text, "Scope: committed Git HEAD only; working-tree changes were not reviewed.\n\n## Verdict\napprove\n\n## Findings\nNo actionable findings.\nActivity log: ") {
+	if !strings.HasPrefix(standaloneFallback.Text, "Scope: the working tree only; all source files, including uncommitted changes, were reviewed.\n\n## Verdict\napprove\n\n## Findings\nNo actionable findings.\nActivity log: ") {
 		t.Fatalf("standalone fallback text = %q", standaloneFallback.Text)
 	}
-	if prompt := e.lastLLMPrompt(); !strings.Contains(prompt, "Review committed Git HEAD only") || !strings.HasSuffix(prompt, "You cannot see pending changes; do not make claims about the working tree.") {
+	if prompt := e.lastLLMPrompt(); !strings.Contains(prompt, "Review the working tree only, including uncommitted changes.") || !strings.HasSuffix(prompt, "Do not run Git.") {
 		t.Fatalf("reviewer prompt = %q", prompt)
 	}
 	for _, call := range e.runner.Calls() {
@@ -369,8 +370,8 @@ func TestGuardrails_AgyWorkerStandalone(t *testing.T) {
 			t.Fatalf("no diff command expected: %q", call.Args)
 		}
 	}
-	if !slices.Equal(e.runner.Names(), []string{"git", "git"}) || !slices.Equal(e.runner.Calls()[0].Args, []string{"rev-parse", "--verify", "HEAD"}) || e.runner.Calls()[0].Opts.Timeout != 2500*time.Millisecond || e.runner.Calls()[0].Opts.MaxBuffer != 4096 {
-		t.Fatalf("commands = %v", e.runner.Names())
+	if !slices.Equal(e.runner.Names(), []string{"git"}) || !slices.Equal(e.runner.Calls()[0].Args, []string{"rev-parse", "--show-toplevel"}) {
+		t.Fatalf("scout commands = %v", e.runner.Calls())
 	}
 
 	must(t, availability.ClearReplacement(e.agentDir, role.Reviewer))

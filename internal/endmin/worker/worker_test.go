@@ -109,12 +109,12 @@ func TestScoutToolsWithGit(t *testing.T) {
 	write(t, filepath.Join(repo, "binary.bin"), "\x00\x01")
 	write(t, filepath.Join(repo, "blob.go"), "\x00\x01")
 	commitAll(t, repo)
+	write(t, filepath.Join(repo, "uncommitted.go"), "package x\n")
 
-	runner := worker.ExecRunner{}
 	ctx := context.Background()
-	files, err := worker.ScoutFiles(ctx, runner, repo, "")
+	files, err := worker.ScoutFiles(ctx, repo, "")
 	must(t, err)
-	for _, want := range []string{"Dockerfile", "README.md", "go.mod", "internal/workflow.go"} {
+	for _, want := range []string{"Dockerfile", "README.md", "go.mod", "internal/workflow.go", "uncommitted.go"} {
 		if !slices.Contains(strings.Split(files, "\n"), want) {
 			t.Fatalf("scout_files missing %q: %q", want, files)
 		}
@@ -124,63 +124,63 @@ func TestScoutToolsWithGit(t *testing.T) {
 			t.Fatalf("scout_files leaked %q: %q", banned, files)
 		}
 	}
-	if files, err = worker.ScoutFiles(ctx, runner, repo, "zzz"); err != nil || files != "No matching source paths." {
+	if files, err = worker.ScoutFiles(ctx, repo, "zzz"); err != nil || files != "No matching source paths." {
 		t.Fatalf("scout_files no match = %q (%v)", files, err)
 	}
-	if files, err = worker.ScoutFiles(ctx, runner, filepath.Join(repo, "internal"), "workflow"); err != nil || files != "workflow.go" {
+	if files, err = worker.ScoutFiles(ctx, filepath.Join(repo, "internal"), "workflow"); err != nil || files != "workflow.go" {
 		t.Fatalf("scout_files from subdir = %q (%v)", files, err)
 	}
-	if _, err = worker.ScoutFiles(ctx, runner, t.TempDir(), ""); err == nil || err.Error() != "Could not list committed source paths." {
-		t.Fatalf("scout_files outside git = %v", err)
+	if files, err = worker.ScoutFiles(ctx, t.TempDir(), ""); err != nil || files != "No matching source paths." {
+		t.Fatalf("scout_files outside git = %q (%v)", files, err)
 	}
 
-	matches, err := worker.ScoutSearch(ctx, runner, repo, "func F", "")
+	matches, err := worker.ScoutSearch(ctx, repo, "func F", "")
 	must(t, err)
-	if matches != "internal/workflow.go:3:func F() {}" {
+	if matches != "internal/workflow.go:3: func F() {}" {
 		t.Fatalf("scout_search = %q", matches)
 	}
-	if matches, err = worker.ScoutSearch(ctx, runner, repo, "F", "internal"); err != nil || matches != "internal/workflow.go:3:func F() {}" {
+	if matches, err = worker.ScoutSearch(ctx, repo, "F", "internal"); err != nil || matches != "internal/workflow.go:3: func F() {}" {
 		t.Fatalf("scoped scout_search = %q (%v)", matches, err)
 	}
-	if matches, err = worker.ScoutSearch(ctx, runner, repo, "readme", "README.md"); err != nil || matches != "README.md:1:# readme" {
+	if matches, err = worker.ScoutSearch(ctx, repo, "readme", "README.md"); err != nil || matches != "README.md:1: # readme" {
 		t.Fatalf("file scout_search = %q (%v)", matches, err)
 	}
-	if matches, err = worker.ScoutSearch(ctx, runner, repo, "nothing-here-xyz", ""); err != nil || matches != "No matching source lines." {
+	if matches, err = worker.ScoutSearch(ctx, repo, "nothing-here-xyz", ""); err != nil || matches != "No matching source lines." {
 		t.Fatalf("scout_search no match = %q (%v)", matches, err)
 	}
-	if matches, err = worker.ScoutSearch(ctx, runner, repo, "token", ""); err != nil || matches != "No matching source lines." {
+	if matches, err = worker.ScoutSearch(ctx, repo, "token", ""); err != nil || matches != "No matching source lines." {
 		t.Fatalf("scout_search skips private files = %q (%v)", matches, err)
 	}
-	if _, err = worker.ScoutSearch(ctx, runner, repo, "x", "../etc"); err == nil || err.Error() != "Use a repository-relative source scope." {
+	if _, err = worker.ScoutSearch(ctx, repo, "x", "../etc"); err == nil || err.Error() != "Use a working-tree-relative source scope." {
 		t.Fatalf("scout_search scope = %v", err)
 	}
-	if _, err = worker.ScoutSearch(ctx, runner, repo, "x", ".git"); err == nil || err.Error() != "Use a repository-relative source scope." {
+	if _, err = worker.ScoutSearch(ctx, repo, "x", ".git"); err == nil || err.Error() != "Use a working-tree-relative source scope." {
 		t.Fatalf("scout_search hidden scope = %v", err)
 	}
-	if _, err = worker.ScoutSearch(ctx, runner, repo, "x", "a//b"); err == nil || err.Error() != "Use a repository-relative source scope." {
+	if _, err = worker.ScoutSearch(ctx, repo, "x", "a//b"); err == nil || err.Error() != "Use a working-tree-relative source scope." {
 		t.Fatalf("scout_search empty part = %v", err)
 	}
 
-	excerpt, err := worker.ScoutRead(ctx, runner, repo, "internal/workflow.go", 3, 1)
+	excerpt, err := worker.ScoutRead(ctx, repo, "internal/workflow.go", 3, 1)
 	must(t, err)
 	if excerpt != "internal/workflow.go:3: func F() {}" {
 		t.Fatalf("scout_read = %q", excerpt)
 	}
-	excerpt, err = worker.ScoutRead(ctx, runner, repo, "internal/workflow.go", 0, 0)
+	excerpt, err = worker.ScoutRead(ctx, repo, "internal/workflow.go", 0, 0)
 	must(t, err)
 	if excerpt != "internal/workflow.go:1: package x\ninternal/workflow.go:2: \ninternal/workflow.go:3: func F() {}\ninternal/workflow.go:4: " {
 		t.Fatalf("scout_read defaults = %q", excerpt)
 	}
-	if excerpt, err = worker.ScoutRead(ctx, runner, repo, "internal/workflow.go", 99, 5); err != nil || excerpt != "No lines in that range." {
+	if excerpt, err = worker.ScoutRead(ctx, repo, "internal/workflow.go", 99, 5); err != nil || excerpt != "No lines in that range." {
 		t.Fatalf("scout_read out of range = %q (%v)", excerpt, err)
 	}
-	if _, err = worker.ScoutRead(ctx, runner, repo, ".git/config", 1, 1); err == nil || err.Error() != "Only repository-relative committed source paths are allowed." {
+	if _, err = worker.ScoutRead(ctx, repo, ".git/config", 1, 1); err == nil || err.Error() != "Only working-tree-relative source paths are allowed." {
 		t.Fatalf("scout_read guard = %v", err)
 	}
-	if _, err = worker.ScoutRead(ctx, runner, repo, "missing.go", 1, 1); err == nil || err.Error() != "Could not read a committed text source file at that path." {
+	if _, err = worker.ScoutRead(ctx, repo, "missing.go", 1, 1); err == nil || err.Error() != "That file is not readable source." {
 		t.Fatalf("scout_read missing = %v", err)
 	}
-	if _, err = worker.ScoutRead(ctx, runner, repo, "blob.go", 1, 1); err == nil || err.Error() != "Could not read a committed text source file at that path." {
+	if _, err = worker.ScoutRead(ctx, repo, "blob.go", 1, 1); err == nil || err.Error() != "That file is not readable source." {
 		t.Fatalf("scout_read binary = %v", err)
 	}
 }
@@ -769,5 +769,33 @@ func TestWorkersNeverExecPi(t *testing.T) {
 	}
 	if _, err := worker.RunImplementer(context.Background(), e.runner, worker.Config{}, e.client(), worker.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRunScoutWithoutGit(t *testing.T) {
+	e := newEnv(t)
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "main.go"), "package main\n")
+	e.llmScript = func(int, map[string]any) string {
+		return endmintest.LLMSubmit("## Findings\nmain.go is the entry point.\n\n## Paths\nmain.go\n", "advance")
+	}
+	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
+		if call.Name == "git" {
+			return worker.Result{Code: 128, Stderr: "fatal: not a git repository"}, nil
+		}
+		return e.exec(call)
+	}
+	result, output, err := worker.RunScout(context.Background(), e.runner, worker.Config{}, worker.ScoutParams{
+		Client: e.client(),
+		Model:  ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
+		Task:   "list the files",
+		Cwd:    dir,
+	})
+	must(t, err)
+	if result.Code != 0 || output == nil || output.Outcome != "advance" {
+		t.Fatalf("result = %+v output = %+v", result, output)
+	}
+	if !strings.Contains(result.Stdout, "main.go") {
+		t.Fatalf("result = %q", result.Stdout)
 	}
 }

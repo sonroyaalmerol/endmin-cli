@@ -42,9 +42,6 @@ func (e *Engine) onInputRouter(ctx context.Context, ev InputEvent) (InputResult,
 		if workflow.NeverStarts(ev.Text) {
 			return InputResult{}, false
 		}
-		if !e.inGit(ctx, host.Cwd()) {
-			return InputResult{}, false
-		}
 		prior := e.priorContext()
 		stage := action.Stage
 		seed := RoutedFollowupContext

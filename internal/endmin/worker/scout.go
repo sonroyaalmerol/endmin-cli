@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -21,7 +22,6 @@ var (
 	secretPartRe = regexp.MustCompile(`(?i)^(?:node_modules|vendor|secrets?|credentials?|private[-_]?keys?)(?:[._-]|$)`)
 	citationRe   = regexp.MustCompile(`([\w./+@-]+\.[\w]+):(\d+)(?:-(\d+))?`)
 	hunkStartRe  = regexp.MustCompile(` \+(\d+)(?:,\d+)? @@`)
-	headLineRe   = regexp.MustCompile(`^HEAD:([^:]+):(\d+):`)
 	evidenceRe   = regexp.MustCompile(`(?m)^([^:\n]+:\d+):`)
 )
 
@@ -31,7 +31,7 @@ func SourcePath(path string) bool {
 	}
 	parts := strings.Split(path, "/")
 	for _, part := range parts {
-		if part == "" || strings.HasPrefix(part, ".") || secretPartRe.MatchString(part) {
+		if part == "" || skipDir(part) {
 			return false
 		}
 	}
@@ -91,22 +91,51 @@ func scoutOpts(cwd string) RunOpts {
 	return RunOpts{Cwd: cwd, Timeout: 5 * time.Second, MaxBuffer: 1024 * 1024}
 }
 
-func ScoutFiles(ctx context.Context, runner Runner, cwd, query string) (string, error) {
-	result, err := runner.Run(ctx, "git", []string{"ls-tree", "-rz", "--name-only", "HEAD"}, scoutOpts(cwd), nil)
+const (
+	scoutPathLimit      = 80
+	scoutFileMatchLimit = 8
+	scoutMatchLimit     = 40
+)
+
+var errScoutLimit = errors.New("scout result limit reached")
+
+func scoutScope(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(path, "/") || filepath.IsAbs(path) {
+		return "", errors.New(ErrScoutScope)
+	}
+	for part := range strings.SplitSeq(path, "/") {
+		if part == "" || part == "." || part == ".." || skipDir(part) {
+			return "", errors.New(ErrScoutScope)
+		}
+	}
+	clean := filepath.ToSlash(filepath.Clean(path))
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", errors.New(ErrScoutScope)
+	}
+	return clean, nil
+}
+
+func ScoutFiles(ctx context.Context, cwd, query string) (string, error) {
+	root, err := filepath.Abs(cwd)
 	if err != nil {
 		return "", err
 	}
-	if result.Code != 0 {
-		return "", errors.New(ErrScoutListPaths)
-	}
 	var paths []string
-	for path := range strings.SplitSeq(result.Stdout, "\x00") {
-		if SourcePath(path) && strings.Contains(path, query) {
-			paths = append(paths, path)
+	walkErr := walkSources(ctx, root, func(rel string) error {
+		if !strings.Contains(rel, query) {
+			return nil
 		}
-	}
-	if len(paths) > 80 {
-		paths = paths[:80]
+		paths = append(paths, rel)
+		if len(paths) >= scoutPathLimit {
+			return errScoutLimit
+		}
+		return nil
+	})
+	if walkErr != nil && !errors.Is(walkErr, errScoutLimit) {
+		return "", walkErr
 	}
 	joined := strings.Join(paths, "\n")
 	if joined == "" {
@@ -115,36 +144,42 @@ func ScoutFiles(ctx context.Context, runner Runner, cwd, query string) (string, 
 	return joined, nil
 }
 
-func ScoutSearch(ctx context.Context, runner Runner, cwd, query, path string) (string, error) {
-	if path != "" {
-		for part := range strings.SplitSeq(path, "/") {
-			if part == "" || strings.HasPrefix(part, ".") {
-				return "", errors.New(ErrScoutScope)
-			}
-		}
-	}
-	scope := ":(top)"
-	if path != "" {
-		scope = ":(top,literal)" + path
-	}
-	args := []string{"--no-pager", "grep", "--full-name", "--no-color", "-nIF", "-m", "8", "-e", query, "HEAD", "--", scope}
-	result, err := runner.Run(ctx, "git", args, scoutOpts(cwd), nil)
+func ScoutSearch(ctx context.Context, cwd, query, path string) (string, error) {
+	scope, err := scoutScope(path)
 	if err != nil {
 		return "", err
 	}
-	if result.Code != 0 && result.Code != 1 {
-		return "", errors.New(ErrScoutSearch)
+	root, err := filepath.Abs(cwd)
+	if err != nil {
+		return "", err
 	}
 	var matches []string
-	for line := range strings.SplitSeq(result.Stdout, "\n") {
-		groups := headLineRe.FindStringSubmatch(line)
-		if groups == nil || !SourcePath(groups[1]) {
-			continue
+	walkErr := walkSources(ctx, root, func(rel string) error {
+		if scope != "" && rel != scope && !strings.HasPrefix(rel, scope+"/") {
+			return nil
 		}
-		matches = append(matches, sliceRunes(line, 5, 525))
-	}
-	if len(matches) > 40 {
-		matches = matches[:40]
+		data, readErr := readSource(root, rel)
+		if readErr != nil {
+			return nil
+		}
+		found := 0
+		for i, line := range strings.Split(string(data), "\n") {
+			if !strings.Contains(line, query) {
+				continue
+			}
+			matches = append(matches, sliceRunes(fmt.Sprintf("%s:%d: %s", rel, i+1, line), 0, 525))
+			found++
+			if found >= scoutFileMatchLimit || len(matches) >= scoutMatchLimit {
+				break
+			}
+		}
+		if len(matches) >= scoutMatchLimit {
+			return errScoutLimit
+		}
+		return nil
+	})
+	if walkErr != nil && !errors.Is(walkErr, errScoutLimit) {
+		return "", walkErr
 	}
 	content := TruncateHead(strings.Join(matches, "\n"), 8192).Content
 	if content == "" {
@@ -153,7 +188,7 @@ func ScoutSearch(ctx context.Context, runner Runner, cwd, query, path string) (s
 	return content, nil
 }
 
-func ScoutRead(ctx context.Context, runner Runner, cwd, path string, line, limit int) (string, error) {
+func ScoutRead(ctx context.Context, cwd, path string, line, limit int) (string, error) {
 	if line <= 0 {
 		line = 1
 	}
@@ -163,14 +198,15 @@ func ScoutRead(ctx context.Context, runner Runner, cwd, path string, line, limit
 	if !SourcePath(path) {
 		return "", errors.New(ErrScoutReadPath)
 	}
-	result, err := runner.Run(ctx, "git", []string{"--no-pager", "show", "--no-textconv", "HEAD:" + path}, scoutOpts(cwd), nil)
+	root, err := filepath.Abs(cwd)
 	if err != nil {
 		return "", err
 	}
-	if result.Code != 0 || strings.Contains(result.Stdout, "\x00") {
+	data, err := readSource(root, path)
+	if err != nil {
 		return "", errors.New(ErrScoutReadFile)
 	}
-	lines := strings.Split(result.Stdout, "\n")
+	lines := strings.Split(string(data), "\n")
 	start := line - 1
 	end := start + limit
 	if start > len(lines) {
@@ -212,14 +248,7 @@ type ScoutParams struct {
 }
 
 func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams) (Result, *pipeline.Output, error) {
-	git, err := runner.Run(ctx, "git", []string{"rev-parse", "--show-toplevel"}, RunOpts{Cwd: params.Cwd, Timeout: 5 * time.Second, MaxBuffer: 4096}, nil)
-	if err != nil {
-		return Result{}, nil, err
-	}
-	if git.Code != 0 || strings.TrimSpace(git.Stdout) == "" {
-		return Result{}, nil, errors.New(ErrDiscoveryNeedsGit)
-	}
-	cwd := strings.TrimSpace(git.Stdout)
+	cwd := discoveryRoot(ctx, runner, params.Cwd)
 	stage := pipeline.StageDiscover
 	if params.Review {
 		stage = pipeline.StageReview
@@ -233,7 +262,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams
 			evidence[key] = value
 		}
 	}
-	tools := scoutTools(runner, cwd, evidence)
+	tools := scoutTools(cwd, evidence)
 	loop := &llm.Loop{
 		Client:       params.Client,
 		Model:        params.Model,
@@ -270,7 +299,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams
 	return result, &output, nil
 }
 
-func scoutTools(runner Runner, cwd string, evidence map[string]bool) []llm.Tool {
+func scoutTools(cwd string, evidence map[string]bool) []llm.Tool {
 	tools := []llm.Tool{
 		{
 			ToolSpec: llm.ToolSpec{
@@ -285,7 +314,7 @@ func scoutTools(runner Runner, cwd string, evidence map[string]bool) []llm.Tool 
 				if err := json.Unmarshal(args, &parsed); err != nil {
 					return "", err
 				}
-				return ScoutFiles(ctx, runner, cwd, parsed.Query)
+				return ScoutFiles(ctx, cwd, parsed.Query)
 			},
 		},
 		{
@@ -302,7 +331,7 @@ func scoutTools(runner Runner, cwd string, evidence map[string]bool) []llm.Tool 
 				if err := json.Unmarshal(args, &parsed); err != nil {
 					return "", err
 				}
-				text, err := ScoutSearch(ctx, runner, cwd, parsed.Query, parsed.Path)
+				text, err := ScoutSearch(ctx, cwd, parsed.Query, parsed.Path)
 				collectEvidence(text, evidence)
 				return text, err
 			},
@@ -322,7 +351,7 @@ func scoutTools(runner Runner, cwd string, evidence map[string]bool) []llm.Tool 
 				if err := json.Unmarshal(args, &parsed); err != nil {
 					return "", err
 				}
-				text, err := ScoutRead(ctx, runner, cwd, parsed.Path, parsed.Line, parsed.Limit)
+				text, err := ScoutRead(ctx, cwd, parsed.Path, parsed.Line, parsed.Limit)
 				collectEvidence(text, evidence)
 				return text, err
 			},

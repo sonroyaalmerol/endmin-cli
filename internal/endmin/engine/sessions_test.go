@@ -23,10 +23,6 @@ func TestGuardrails_WorkflowStart(t *testing.T) {
 	expectError(t, err, "The workflow requires a nonempty task of at most 16 KiB.")
 	_, err = e.execute("workflow_start", `{"task":"Fix it","stage":"design"}`)
 	expectError(t, err, "Starting at Design needs context: the findings and decisions it relies on.")
-	e.fake.SetCwd(t.TempDir())
-	_, err = e.execute("workflow_start", fmt.Sprintf(`{"task":%q}`, startPrompt))
-	expectError(t, err, "This workspace has no Git HEAD for the workflow; handle the request directly instead.")
-	e.fake.SetCwd(e.project)
 	if len(e.messages()) != 0 {
 		t.Fatalf("rejected starts must send nothing: %+v", e.messages())
 	}
@@ -894,11 +890,6 @@ func TestGuardrails_AutoStartViaInput(t *testing.T) {
 		t.Fatalf("a busy session must not start the workflow: %+v", res)
 	}
 	e.fake.SetIdle(true)
-	e.fake.SetCwd(t.TempDir())
-	if res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: startPrompt, Source: "interactive"}); res.Action != "" {
-		t.Fatalf("a workspace without Git must not start the workflow: %+v", res)
-	}
-	e.fake.SetCwd(e.project)
 	if len(e.fake.Notifies) != 0 {
 		t.Fatalf("rejected inputs must not notify: %+v", e.fake.Notifies)
 	}
@@ -1316,4 +1307,47 @@ func TestGuardrails_ScoutCallCapResetsOnNewResearchPass(t *testing.T) {
 			t.Fatalf("new pass scout call %d = %+v", i+1, blk)
 		}
 	}
+}
+
+func TestGuardrails_WorkflowStartWithoutGit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		stage string
+	}{
+		{"research", ""},
+		{"design", "design"},
+		{"plan", "plan"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.fake.SetCwd(t.TempDir())
+			params := fmt.Sprintf(`{"task":%q`, startPrompt)
+			if tc.stage != "" {
+				params += fmt.Sprintf(`,"stage":%q,"context":"the findings it relies on"`, tc.stage)
+			}
+			params += "}"
+			res, err := e.execute("workflow_start", params)
+			must(t, err)
+			if !res.Terminate || !strings.Contains(res.Text, engine.NoteExecuteNeedsGit) {
+				t.Fatalf("workflow_start = %+v", res)
+			}
+		})
+	}
+	t.Run("execute", func(t *testing.T) {
+		e := newEnv(t)
+		e.fake.SetCwd(t.TempDir())
+		_, err := e.execute("workflow_start", fmt.Sprintf(`{"task":%q,"stage":"execute","context":"the plan it relies on"}`, startPrompt))
+		expectError(t, err, engine.ErrNoGitHead)
+	})
+}
+
+func TestGuardrails_AutoStartWithoutGit(t *testing.T) {
+	e := newEnv(t)
+	e.engine.OnSessionStart(e.ctx)
+	e.fake.SetCwd(t.TempDir())
+	res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: startPrompt, Source: "interactive"})
+	if res.Action != engine.InputHandled || res.SendAfter == nil || res.SendAfter.Text != "/workflow" {
+		t.Fatalf("OnInput = %+v", res)
+	}
+	e.expectNotify("info", "Opening a fresh Endmin Research session.")
 }
