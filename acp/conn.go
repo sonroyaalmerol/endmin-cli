@@ -562,6 +562,7 @@ func (c *Conn) handleLine(line []byte) {
 			method := string(env.Method)
 			params := json.RawMessage(env.Params)
 			c.wg.Go(func() {
+				defer errs.Recover(func(err error) { c.report(err) })
 				c.serveRequest(id, method, params)
 			})
 			return

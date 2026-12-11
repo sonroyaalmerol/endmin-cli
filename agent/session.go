@@ -69,8 +69,11 @@ type Session struct {
 	effort       string
 	lastStop     acp.StopReason
 	errorMessage string
+	failErr      error
 	assistant    strings.Builder
 	turnDone     chan struct{}
+	dead         chan struct{}
+	deadOnce     sync.Once
 }
 
 type promptResult struct {
@@ -106,6 +109,7 @@ func (r *Runtime) NewSession(ctx context.Context, opts SessionOptions) (*Session
 		configs: result.ConfigOptions,
 		mode:    currentMode(result.Modes),
 		model:   currentModel(result.Models),
+		dead:    make(chan struct{}),
 	}
 	r.mu.Lock()
 	if r.closed {
@@ -257,9 +261,14 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock) (acp.St
 	})
 	results := make(chan promptResult, 1)
 	s.rt.wg.Go(func() {
+		var out promptResult
+		defer func() {
+			close(done)
+			results <- out
+		}()
+		defer errs.Recover(func(err error) { out = promptResult{err: err} })
 		result, err := s.rt.proc.Agent.Prompt(s.rt.ctx, acp.PromptParams{SessionID: s.id, Prompt: blocks})
-		close(done)
-		results <- promptResult{result: result, err: err}
+		out = promptResult{result: result, err: err}
 	})
 	var out promptResult
 	select {
@@ -270,11 +279,33 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock) (acp.St
 		}
 		select {
 		case out = <-results:
+		case <-s.dead:
+			out = promptResult{err: s.failure()}
 		case <-s.rt.ctx.Done():
 			out = promptResult{err: errors.Join(ErrClosed, s.rt.ctx.Err())}
 		}
+	case <-s.dead:
+		out = promptResult{err: s.failure()}
 	}
 	return s.finish(out)
+}
+
+func (s *Session) failure() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == StateClosed {
+		return ErrClosed
+	}
+	if s.failErr != nil {
+		return s.failErr
+	}
+	return ErrCancelTimeout
+}
+
+func (s *Session) markDead() {
+	s.deadOnce.Do(func() {
+		close(s.dead)
+	})
 }
 
 func (s *Session) finish(out promptResult) (acp.StopReason, error) {
@@ -283,6 +314,7 @@ func (s *Session) finish(out promptResult) (acp.StopReason, error) {
 		s.lastStop = out.result.StopReason
 		s.errorMessage = detectProviderError(s.assistant.String())
 	}
+	failed := s.state == StateFailed
 	if s.state != StateClosed && s.state != StateFailed {
 		s.state = StateIdle
 	}
@@ -292,7 +324,9 @@ func (s *Session) finish(out promptResult) (acp.StopReason, error) {
 	s.mu.Unlock()
 	if out.err != nil {
 		errorMessage = out.err.Error()
-		s.rt.emit(Event{Type: EventError, SessionID: s.id, Data: ErrorData{Message: errorMessage}})
+		if !failed {
+			s.rt.emit(Event{Type: EventError, SessionID: s.id, Data: ErrorData{Message: errorMessage}})
+		}
 	}
 	s.rt.emit(Event{
 		Type:      EventTurnEnd,
@@ -325,9 +359,8 @@ func (s *Session) Cancel(ctx context.Context) error {
 		return nil
 	case <-timer.C:
 		cancelErr := s.rt.proc.Agent.Cancel(s.id)
-		killErr := s.rt.proc.Kill()
 		s.fail(ErrCancelTimeout)
-		return errors.Join(ErrCancelTimeout, cancelErr, errs.IgnoreClosed(killErr))
+		return errors.Join(ErrCancelTimeout, errs.IgnoreClosed(cancelErr))
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -448,6 +481,7 @@ func (s *Session) Close(ctx context.Context) error {
 	}
 	s.state = StateClosed
 	s.mu.Unlock()
+	s.markDead()
 	s.rt.releaseSession(s.id)
 	s.rt.perms.resolveSession(s.id)
 	return s.rt.proc.Agent.CloseSession(ctx, s.id)
@@ -457,6 +491,7 @@ func (s *Session) release() {
 	s.mu.Lock()
 	s.state = StateClosed
 	s.mu.Unlock()
+	s.markDead()
 	s.rt.releaseSession(s.id)
 }
 
@@ -474,7 +509,9 @@ func (s *Session) fail(err error) {
 	}
 	s.state = StateFailed
 	s.errorMessage = err.Error()
+	s.failErr = err
 	s.mu.Unlock()
+	s.markDead()
 	s.rt.emit(Event{Type: EventError, SessionID: s.id, Data: ErrorData{Message: err.Error()}})
 }
 

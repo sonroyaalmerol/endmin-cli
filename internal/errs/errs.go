@@ -2,9 +2,11 @@ package errs
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"runtime/debug"
 )
 
 func IgnoreClosed(err error) error {
@@ -19,4 +21,15 @@ func IgnoreClosed(err error) error {
 
 func Join(errp *error, fn func() error) {
 	*errp = errors.Join(*errp, fn())
+}
+
+func Recover(report func(error)) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	if report == nil {
+		return
+	}
+	report(fmt.Errorf("panic: %v\n%s", r, debug.Stack()))
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/assets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/web"
 )
@@ -272,9 +273,11 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	host.sub = rt.Subscribe()
 	host.driverCtx, host.driverCancel = context.WithCancel(ctx)
 	host.wg.Go(func() {
+		defer errs.Recover(func(err error) { host.emitError(host.SessionID(), err.Error()) })
 		host.watch(host.sub)
 	})
 	host.wg.Go(func() {
+		defer errs.Recover(func(err error) { host.emitError(host.SessionID(), err.Error()) })
 		host.drive(host.driverCtx)
 	})
 	return host, nil
@@ -487,6 +490,12 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	if err != nil {
 		return err
 	}
+	if session.State() == agent.StateFailed {
+		session, err = h.replaceFailedSession(ctx)
+		if err != nil {
+			return err
+		}
+	}
 	h.beginPrompt(session)
 	stop, promptErr := session.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(text)})
 
@@ -511,6 +520,14 @@ func (h *Host) turn(ctx context.Context, text string) error {
 
 func (h *Host) beginPrompt(session *agent.Session) {
 	h.queue.beginPrompt(session)
+}
+
+func (h *Host) replaceFailedSession(ctx context.Context) (*agent.Session, error) {
+	h.emitError(h.SessionID(), "previous session ended after cancel timeout; continuing in a new session")
+	if _, err := h.NewSession(ctx, endmin.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
+		return nil, fmt.Errorf("session ended after cancel timeout; start a new run: %w", err)
+	}
+	return h.sess.currentSession()
 }
 
 func (h *Host) endPrompt() {

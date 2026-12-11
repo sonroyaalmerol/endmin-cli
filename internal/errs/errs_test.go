@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
@@ -77,4 +78,32 @@ func TestJoin(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRecover(t *testing.T) {
+	var caught error
+	func() {
+		defer errs.Recover(func(err error) { caught = err })
+		panic("boom")
+	}()
+	if caught == nil {
+		t.Fatal("Recover did not report the panic")
+	}
+	if !strings.Contains(caught.Error(), "boom") {
+		t.Fatalf("reported error = %v", caught)
+	}
+	if !strings.Contains(caught.Error(), "goroutine") {
+		t.Fatalf("reported error is missing the stack: %v", caught)
+	}
+	called := false
+	func() {
+		defer errs.Recover(func(error) { called = true })
+	}()
+	if called {
+		t.Fatal("Recover reported a nil panic")
+	}
+	func() {
+		defer errs.Recover(nil)
+		panic("no reporter")
+	}()
 }

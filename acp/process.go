@@ -255,21 +255,21 @@ func (p *Process) signal(sig os.Signal) error {
 	if p.command == nil {
 		return nil
 	}
+	if sig == syscall.SIGKILL {
+		return errs.IgnoreClosed(killTree(p.command))
+	}
 	err := errs.IgnoreClosed(p.command.Signal(sig))
 	if err == nil {
 		return nil
 	}
-	if sig == syscall.SIGKILL {
-		return errors.Join(err, errs.IgnoreClosed(p.command.Kill()))
-	}
-	return err
+	return errors.Join(err, errs.IgnoreClosed(killTree(p.command)))
 }
 
 func (p *Process) Kill() error {
 	if p.command == nil {
 		return nil
 	}
-	return p.command.Kill()
+	return killTree(p.command)
 }
 
 func (p *Process) ExitErr() error {
@@ -280,6 +280,7 @@ func (p *Process) ExitErr() error {
 
 func ExecStarter(ctx context.Context, cfg Config, args []string) (io.ReadCloser, io.WriteCloser, Command, error) {
 	cmd := exec.CommandContext(ctx, cfg.Path, args...)
+	setProcAttr(cmd)
 	cmd.Dir = cfg.Dir
 	if len(cfg.Env) > 0 {
 		cmd.Env = cfg.Env
