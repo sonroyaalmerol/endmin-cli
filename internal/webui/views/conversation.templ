@@ -78,6 +78,9 @@ templ ConversationHeaderBody(c Chrome) {
 						<a class="header-icon-button" href={ templ.URL("/history/" + url.PathEscape(c.RunID)) } title="Raw events" aria-label="Raw events">
 							<span class="material-symbols-outlined text-body-md" aria-hidden="true">code</span>
 						</a>
+						<a class="header-icon-button" href={ templ.URL("/flows/" + url.PathEscape(c.RunID)) } title="Open flow" aria-label="Open flow" hx-boost="false">
+							<span class="material-symbols-outlined text-body-md" aria-hidden="true">launch</span>
+						</a>
 					}
 					if c.Status.CanAbort() {
 						<button

@@ -1,0 +1,124 @@
+package views
+
+import (
+	"net/url"
+	"strconv"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/patterns"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+)
+
+templ FlowListPageView(f FlowListPage) {
+	@Layout(f.Page) {
+		<main class="page-container">
+			<div class="flex flex-wrap items-end justify-between gap-gutter-md">
+				<div class="flex flex-col gap-gutter-xs">
+					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">TELEMETRY // AGENT FLOWS</div>
+					<h1 class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Agent Flows</h1>
+				</div>
+				<a href="/history" class="btn btn-secondary">Run history</a>
+			</div>
+			@primitives.Alert(primitives.AlertInfo, f.Banner)
+			@patterns.DataTable("flow-table", false, []patterns.TableColumn{
+				{Key: "id", Label: "Run ID"},
+				{Key: "directive", Label: "Directive"},
+				{Key: "model", Label: "Model"},
+				{Key: "duration", Label: "Duration"},
+				{Key: "status", Label: "Status"},
+			}) {
+				if len(f.Runs) == 0 {
+					<tr>
+						<td colspan="5" class="px-gutter-lg py-gutter-xl">
+							@primitives.EmptyState("summarize", "No flows recorded", "Start a run to see its decision flow.")
+						</td>
+					</tr>
+				} else {
+					for _, run := range f.Runs {
+						<tr class="transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+							<td data-label="Run ID" class="px-gutter-lg py-gutter-md">
+								<a href={ templ.URL("/flows/" + url.PathEscape(run.ID)) } hx-boost="false" class="whitespace-nowrap font-mono text-mono-sm normal-case text-light-primary dark:text-dark-primary hover:text-endfield-volt dark:hover:text-endfield-volt" title={ run.Started }>{ run.ID }</a>
+							</td>
+							<td data-label="Directive" class="px-gutter-lg py-gutter-md font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ ShortTask(run.Task) }</td>
+							<td data-label="Model" class="px-gutter-lg py-gutter-md font-mono text-mono-sm normal-case text-light-on-surface-variant dark:text-dark-on-surface-variant">{ run.Model }</td>
+							<td data-label="Duration" class="px-gutter-lg py-gutter-md font-mono text-mono-sm normal-case tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant" { DurationAttrs(run.StartedAt, run.EndedAt)... }>{ run.Duration }</td>
+							<td data-label="Status" class="px-gutter-lg py-gutter-md">@RunStateBadge(run.State)</td>
+						</tr>
+					}
+				}
+			}
+		</main>
+	}
+}
+
+templ FlowPageView(f FlowPage) {
+	@Layout(f.Page) {
+		<section
+			class="page-container"
+			data-flow-run={ f.RunID }
+			data-flow-snapshot={ f.SnapshotURL }
+			data-flow-stream={ f.StreamURL }
+			data-flow-live={ strconv.FormatBool(f.Live) }
+		>
+			<div class="flex flex-wrap items-end justify-between gap-gutter-md">
+				<div class="flex min-w-0 flex-col gap-gutter-xs">
+					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">{ "FLOW // " + f.RunID }</div>
+					<h1 class="break-words font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">{ fallback(ShortTask(f.Task), "Run flow") }</h1>
+					<div class="flex flex-wrap items-center gap-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+						@RunStateBadge(f.State)
+						<span class="normal-case tabular-nums">{ f.Duration }</span>
+						<span class="normal-case">{ f.Driver }</span>
+						<span class="normal-case">{ f.Model }</span>
+					</div>
+				</div>
+				<div class="flex flex-wrap items-center gap-gutter-sm">
+					<a href={ templ.URL(f.TraceURL) } hx-boost="false" class="btn btn-secondary">Raw events</a>
+					<a href={ templ.URL(f.WorkspaceURL) } hx-boost="false" class="btn btn-secondary">Workspace</a>
+				</div>
+			</div>
+			<div class="flex flex-wrap items-center gap-gutter-sm">
+				<div class="flex flex-wrap items-center gap-gutter-xs" role="group" aria-label="Flow actions">
+					<button type="button" class="filter-chip" data-flow-action="fit" aria-pressed="false" title="Fit the graph to the viewport">Fit</button>
+					<button type="button" class="filter-chip" data-flow-action="layout" aria-pressed="false" title="Re-run the graph layout">Layout</button>
+					<button type="button" class="filter-chip" data-flow-action="direction" aria-pressed="false" title="Toggle layout direction">Direction LR</button>
+					<button type="button" class="filter-chip" data-flow-action="follow" aria-pressed="false" title="Keep the newest node in view">Follow</button>
+				</div>
+				<div class="flex flex-wrap items-center gap-gutter-xs" role="group" aria-label="Flow filters">
+					for _, kind := range []string{"thought", "tool", "permission", "check", "verdict", "error", "turn"} {
+						<button type="button" class="filter-chip is-active" data-flow-filter={ kind } aria-pressed="true">{ kind }</button>
+					}
+				</div>
+				<div class="ml-auto flex flex-wrap items-center gap-gutter-xs font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">
+					<span class="flow-swatch flow-swatch-running"></span>running
+					<span class="flow-swatch flow-swatch-ok"></span>ok
+					<span class="flow-swatch flow-swatch-failed"></span>failed
+					<span class="flow-swatch flow-swatch-waiting"></span>waiting
+					<span class="flow-swatch flow-swatch-rejected"></span>rejected
+					<span class="flow-swatch flow-swatch-stage"></span>stage
+					<span class="flow-swatch flow-swatch-edge"></span>edge
+				</div>
+			</div>
+			<div class="flow-layout">
+				<div class="flow-canvas-frame">
+					<div id="flow-canvas" class="flow-canvas" role="application" aria-label="Agent flow graph"></div>
+					<p id="flow-empty" class="flow-empty" hidden>No flow events yet. Nodes appear as the agent works.</p>
+				</div>
+				<aside class="flex min-w-0 flex-col rounded-xs border border-light-outline-variant bg-light-surface-container-low dark:border-dark-outline-variant dark:bg-dark-surface-container-low">
+					<div class="flex items-center gap-gutter-xs overflow-x-auto border-b border-light-outline-variant px-gutter-sm py-gutter-xs dark:border-dark-outline-variant" data-tabs="flow" role="tablist">
+						<button type="button" class="side-tab" role="tab" data-tab="timeline" aria-selected="true">Timeline</button>
+						<button type="button" class="side-tab" role="tab" data-tab="details" aria-selected="false">Details</button>
+					</div>
+					<div class="min-h-0 flex-1 overflow-y-auto p-gutter-md scroll-thin">
+						<div id="panel-flow-timeline" data-tab-panel="flow" data-tab="timeline">
+							<ol id="flow-timeline" class="flow-timeline"></ol>
+							<p id="flow-timeline-empty" class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">No steps yet.</p>
+						</div>
+						<div id="panel-flow-details" data-tab-panel="flow" data-tab="details" hidden>
+							<dl id="flow-details" class="flow-details"></dl>
+							<p id="flow-details-empty" class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Select a node to inspect its details.</p>
+						</div>
+					</div>
+				</aside>
+			</div>
+		</section>
+	}
+}

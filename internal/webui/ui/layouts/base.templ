@@ -20,6 +20,7 @@ type Props struct {
 	Admin        bool
 	SignedIn     bool
 	Nav          []NavLink
+	Scripts      []string
 	Status       templ.Component
 }
 
@@ -36,6 +37,9 @@ templ Base(p Props) {
 			<script src={ templ.URL("/static/sse.js?v=" + p.AssetVersion) } defer></script>
 			<script src={ templ.URL("/static/ui.js?v=" + p.AssetVersion) } defer></script>
 			<script src={ templ.URL("/static/app.js?v=" + p.AssetVersion) } defer></script>
+			for _, src := range p.Scripts {
+				<script src={ templ.URL(src + "?v=" + p.AssetVersion) } defer></script>
+			}
 		</head>
 		<body class="h-dvh overflow-hidden bg-light-surface font-body text-light-on-surface antialiased dark:bg-dark-surface dark:text-dark-on-surface">
 			<div

@@ -31,6 +31,7 @@ templ TracePane(t TracePage) {
 				@RunStateBadge(t.State)
 				<span class="normal-case" { DurationAttrs(t.StartedAt, t.EndedAt)... }>{ t.Duration }</span>
 				<span>{ strconv.Itoa(len(t.Events)) } of { strconv.Itoa(t.Total) } events</span>
+				<a class="side-tab ml-auto shrink-0 whitespace-nowrap" href={ templ.URL("/flows/" + url.PathEscape(t.RunID)) } hx-boost="false">Open flow</a>
 			</div>
 		</div>
 		<div class="flex min-w-0 items-center gap-gutter-xs overflow-x-auto border-b border-light-outline-variant px-gutter-sm dark:border-dark-outline-variant" role="tablist">

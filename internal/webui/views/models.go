@@ -29,6 +29,7 @@ type Page struct {
 	Tenant       bool
 	Username     string
 	Admin        bool
+	Scripts      []string
 }
 
 type RunLink struct {
@@ -845,6 +846,27 @@ type HistoryPage struct {
 	Filter  string
 	Trace   *TracePage
 	HasRuns bool
+}
+
+type FlowListPage struct {
+	Page
+	Banner string
+	Runs   []RunSummary
+}
+
+type FlowPage struct {
+	Page
+	RunID        string
+	Task         string
+	Driver       string
+	Model        string
+	Duration     string
+	State        RunState
+	Live         bool
+	SnapshotURL  string
+	StreamURL    string
+	TraceURL     string
+	WorkspaceURL string
 }
 
 type Metric struct {
