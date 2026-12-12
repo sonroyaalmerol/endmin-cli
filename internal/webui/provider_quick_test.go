@@ -279,6 +279,33 @@ func TestProviderQuickSaveCustomAddsProviderEntry(t *testing.T) {
 	}
 }
 
+func TestProviderQuickSaveCustomKeepsExistingFlags(t *testing.T) {
+	s := quickTestOperatorServer(t)
+	doc := []byte(`{"preferences":[],"providers":{"myprov":{"baseURL":"https://old.example.com/v1","tools":true,"apiKeyEnv":"MYPROV_KEY"}}}`)
+	if err := s.opts.Settings.SetModelConfig(doc); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
+	}
+	form := url.Values{"preset": {"custom"}, "name": {"myprov"}, "baseURL": {"https://new.example.com/v1"}, "key": {quickTestKey}, "model": {"model-x"}, "default": {"true"}}
+	rec := quickTestSave(t, s, form)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	cfg := quickTestModelConfig(t, s)
+	provider, ok := cfg.Providers["myprov"]
+	if !ok || provider.BaseURL != "https://new.example.com/v1" {
+		t.Fatalf("providers = %+v, want the updated custom base URL", cfg.Providers)
+	}
+	if !provider.Tools {
+		t.Fatalf("the save dropped tools: %+v", provider)
+	}
+	if provider.APIKeyEnv != "MYPROV_KEY" {
+		t.Fatalf("the save dropped apiKeyEnv: %+v", provider)
+	}
+	if provider.JSONSchema {
+		t.Fatalf("the save invented jsonSchema: %+v", provider)
+	}
+}
+
 func TestProviderQuickSaveTenantRejectsInternalBaseURL(t *testing.T) {
 	s, store, _ := newTenantServer(t, func(o *Options) {
 		o.Tenant.Egress = &netguard.Policy{}

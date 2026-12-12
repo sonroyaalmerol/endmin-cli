@@ -518,10 +518,21 @@ func applyQuickProvider(doc map[string]json.RawMessage, name, baseURL string, pr
 		entry = map[string]any{}
 	}
 	entry["baseURL"] = baseURL
-	entry["tools"] = preset.Tools
-	entry["jsonSchema"] = preset.JSONSchema
+	if preset.Custom {
+		keepQuickFlag(entry, "tools", preset.Tools)
+		keepQuickFlag(entry, "jsonSchema", preset.JSONSchema)
+	} else {
+		entry["tools"] = preset.Tools
+		entry["jsonSchema"] = preset.JSONSchema
+	}
 	providers[name] = entry
 	return setModelValue(doc, "providers", providers)
+}
+
+func keepQuickFlag(entry map[string]any, key string, value bool) {
+	if _, ok := entry[key]; !ok {
+		entry[key] = value
+	}
 }
 
 func applyQuickPreference(doc map[string]json.RawMessage, existing []string, key string) error {
