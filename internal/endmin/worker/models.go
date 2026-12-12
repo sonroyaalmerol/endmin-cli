@@ -13,7 +13,11 @@ import (
 )
 
 func WorkerModels(ctx context.Context, cfg modelconfig.Config, agentDir string) ([]ports.Model, error) {
-	resolver := llm.KeyResolver{Providers: cfg.Providers, AgentDir: agentDir}
+	return workerModelsFor(ctx, cfg, agentDir, nil)
+}
+
+func workerModelsFor(ctx context.Context, cfg modelconfig.Config, agentDir string, secrets llm.SecretSource) ([]ports.Model, error) {
+	resolver := llm.KeyResolver{Providers: cfg.Providers, AgentDir: agentDir, Secrets: secrets}
 	var keys []string
 	for _, r := range role.All {
 		keys = append(keys, cfg.Chain(r)...)

@@ -15,12 +15,18 @@ const (
 	KeysDirName   = "keys"
 	keyFilePerm   = 0o600
 	permOtherBits = 0o077
+	secretPrefix  = "provider/"
 )
+
+type SecretSource interface {
+	Secret(name string) (string, bool, error)
+}
 
 type KeyResolver struct {
 	Providers map[string]modelconfig.Provider
 	AgentDir  string
 	Env       func(string) string
+	Secrets   SecretSource
 }
 
 func (r KeyResolver) APIKey(ctx context.Context, provider string) (string, error) {
@@ -33,6 +39,9 @@ func (r KeyResolver) APIKey(ctx context.Context, provider string) (string, error
 	name := strings.TrimSpace(provider)
 	if err := modelconfig.CheckProviderName(name); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrUnknownProvider, err)
+	}
+	if r.Secrets != nil {
+		return r.secretKey(name)
 	}
 	env := r.Env
 	if env == nil {
@@ -47,6 +56,18 @@ func (r KeyResolver) APIKey(ctx context.Context, provider string) (string, error
 		return key, nil
 	}
 	return r.fileKey(name)
+}
+
+func (r KeyResolver) secretKey(provider string) (string, error) {
+	key, ok, err := r.Secrets.Secret(secretPrefix + provider)
+	if err != nil {
+		return "", fmt.Errorf("llm: read the secret for %s: %w", provider, err)
+	}
+	key = strings.TrimSpace(key)
+	if !ok || key == "" {
+		return "", fmt.Errorf("%w: %s", ErrNoKey, provider)
+	}
+	return key, nil
 }
 
 func (r KeyResolver) fileKey(provider string) (string, error) {

@@ -10,6 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/checks"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/knowledge"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
@@ -23,6 +24,8 @@ type Config struct {
 	AgentDir   string
 	Endpoints  availability.Endpoints
 	Models     modelconfig.Config
+	Secrets    llm.SecretSource
+	Skills     worker.SkillSource
 	Events     func(kind string, data any)
 	Classifier Classifier
 	Knowledge  Indexer
@@ -137,7 +140,7 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		Doer:      doer,
 		Endpoints: cfg.Endpoints,
 		Store:     workflow.New(agentDir),
-		Config:    worker.Config{Models: cfg.Models},
+		Config:    worker.Config{Models: cfg.Models, Secrets: cfg.Secrets, Skills: cfg.Skills},
 		Agy:       worker.NewAgyCatalog(runner),
 		Escalator: router.NewEscalator(),
 		Loop:      worker.NewReviewLoop(),

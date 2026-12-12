@@ -59,7 +59,7 @@ func (h *Host) SetThinking(level string) {
 }
 
 func (h *Host) keys() llm.KeyResolver {
-	return llm.KeyResolver{Providers: h.opts.Models.Providers, AgentDir: h.opts.AgentDir}
+	return llm.KeyResolver{Providers: h.opts.Models.Providers, AgentDir: h.opts.AgentDir, Secrets: h.opts.Secrets}
 }
 
 func (h *Host) client() *llm.Client {

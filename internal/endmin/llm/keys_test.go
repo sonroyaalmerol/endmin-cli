@@ -106,3 +106,60 @@ func TestKeyResolutionNeedsAContext(t *testing.T) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }
+
+type secretSource map[string]string
+
+func (s secretSource) Secret(name string) (string, bool, error) {
+	value, ok := s[name]
+	return value, ok, nil
+}
+
+type failingSource struct{}
+
+func (failingSource) Secret(string) (string, bool, error) {
+	return "", false, errors.New("secret lookup failed")
+}
+
+func TestKeyResolutionPrefersTheSecret(t *testing.T) {
+	dir := t.TempDir()
+	writeKey(t, dir, "zai", "file-key", 0o600)
+	resolver := llm.KeyResolver{
+		Providers: map[string]modelconfig.Provider{"zai": {APIKeyEnv: "CUSTOM_ZAI"}},
+		AgentDir:  dir,
+		Env:       func(string) string { return "env-key" },
+		Secrets:   secretSource{"provider/zai": "  secret-key\n"},
+	}
+	key, err := resolver.APIKey(context.Background(), "zai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key != "secret-key" {
+		t.Fatalf("key = %q, want the trimmed secret", key)
+	}
+}
+
+func TestKeyResolutionWithoutASecretNeverFallsBack(t *testing.T) {
+	dir := t.TempDir()
+	writeKey(t, dir, "zai", "file-key", 0o600)
+	resolver := llm.KeyResolver{
+		AgentDir: dir,
+		Env:      func(string) string { return "env-key" },
+		Secrets:  secretSource{},
+	}
+	if _, err := resolver.APIKey(context.Background(), "zai"); !errors.Is(err, llm.ErrNoKey) {
+		t.Fatalf("err = %v, want ErrNoKey", err)
+	}
+	if _, err := (llm.KeyResolver{Secrets: secretSource{"provider/zai": "  "}}).APIKey(context.Background(), "zai"); !errors.Is(err, llm.ErrNoKey) {
+		t.Fatalf("blank secret err = %v, want ErrNoKey", err)
+	}
+}
+
+func TestKeyResolutionReportsSecretErrors(t *testing.T) {
+	resolver := llm.KeyResolver{Env: func(string) string { return "env-key" }, Secrets: failingSource{}}
+	if _, err := resolver.APIKey(context.Background(), "zai"); err == nil || errors.Is(err, llm.ErrNoKey) {
+		t.Fatalf("err = %v, want the secret lookup failure", err)
+	}
+	if _, err := resolver.APIKey(context.Background(), "../zai"); !errors.Is(err, llm.ErrUnknownProvider) {
+		t.Fatalf("err = %v, want ErrUnknownProvider", err)
+	}
+}

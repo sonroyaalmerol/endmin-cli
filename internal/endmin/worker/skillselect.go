@@ -18,11 +18,7 @@ func (d Deps) selectSkills(ctx context.Context, stage, prompt, cwd string) (rout
 	if cfg.SkillsConfig().Mode == modelconfig.SkillsOff {
 		return router.SkillSelection{Source: router.SourceOff}, nil
 	}
-	home := ""
-	if h, err := os.UserHomeDir(); err == nil {
-		home = h
-	}
-	roots := skills.Roots(d.Store.AgentDir, home, repoRoot(cwd))
+	roots := d.skillRoots(cwd)
 	all := skills.Discover(roots)
 	var models ports.Models
 	if d.Host != nil {
@@ -30,6 +26,17 @@ func (d Deps) selectSkills(ctx context.Context, stage, prompt, cwd string) (rout
 	}
 	sel := router.SelectSkills(ctx, models, cfg.RouterConfig(), cfg.SkillsConfig(), stage, prompt, all, router.DeciderReady(models, cfg.RouterConfig()))
 	return sel, roots
+}
+
+func (d Deps) skillRoots(cwd string) []string {
+	if d.Config.Skills != nil {
+		return d.Config.Skills.SkillRoots()
+	}
+	home := ""
+	if h, err := os.UserHomeDir(); err == nil {
+		home = h
+	}
+	return skills.Roots(d.Store.AgentDir, home, repoRoot(cwd))
 }
 
 func repoRoot(cwd string) string {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -23,6 +24,7 @@ type options struct {
 	model             string
 	effort            string
 	addDirs           []string
+	settings          *settings.Store
 	fileSystem        bool
 	withoutScratch    bool
 	starter           acp.Starter
@@ -94,6 +96,14 @@ func WithModel(model string) Option {
 
 func WithEffort(effort string) Option {
 	return func(o *options) { o.effort = effort }
+}
+
+func WithSettings(store *settings.Store) Option {
+	return func(o *options) {
+		if store != nil {
+			o.settings = store
+		}
+	}
 }
 
 func WithAddDirs(dirs ...string) Option {

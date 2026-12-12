@@ -35,7 +35,9 @@ const (
 )
 
 type Config struct {
-	Models modelconfig.Config
+	Models  modelconfig.Config
+	Secrets llm.SecretSource
+	Skills  SkillSource
 }
 
 type Deps struct {
@@ -106,7 +108,7 @@ func (d Deps) client() *llm.Client {
 	if d.LLM != nil {
 		return d.LLM
 	}
-	return llm.NewClient(d.Config.Models, llm.KeyResolver{Providers: d.Config.Models.Providers, AgentDir: d.Store.AgentDir}, d.Doer)
+	return llm.NewClient(d.Config.Models, llm.KeyResolver{Providers: d.Config.Models.Providers, AgentDir: d.Store.AgentDir, Secrets: d.Config.Secrets}, d.Doer)
 }
 
 func NewAgyCatalog(runner Runner) *availability.AgyCatalog {
@@ -132,7 +134,7 @@ func CommandRunner(runner Runner) availability.CommandRunner {
 }
 
 func (d Deps) inventory(ctx context.Context) inventory.Set {
-	workerModels, workerErr := WorkerModels(ctx, d.Config.Models, d.Store.AgentDir)
+	workerModels, workerErr := workerModelsFor(ctx, d.Config.Models, d.Store.AgentDir, d.Config.Secrets)
 	agy, agyErr := d.Agy.Models(ctx)
 	workerModels = slices.DeleteFunc(workerModels, func(model ports.Model) bool {
 		return d.Config.Models.Excluded(model.Provider)

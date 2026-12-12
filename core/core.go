@@ -18,6 +18,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pubsub"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/web"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -88,10 +90,7 @@ type Run struct {
 }
 
 func New(opts ...Option) (*Core, error) {
-	cfg := options{
-		permissionTimeout: agent.DefaultPermissionTimeout,
-		cancelGrace:       agent.DefaultCancelGrace,
-	}
+	cfg := options{}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
@@ -175,9 +174,10 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	addDirs := pathguard.NormalizeDirs(c.opts.addDirs, task.AddDirs)
+	defaults := resolveRunDefaults(task, c.opts, c.settingValues())
+	addDirs := defaults.addDirs
 	runCtx, runCancel := context.WithCancel(context.WithoutCancel(ctx))
-	run, err := c.newRun(runCtx, cwd, addDirs, task)
+	run, err := c.newRun(runCtx, cwd, addDirs, defaults)
 	if err != nil {
 		runCancel()
 		return nil, err
@@ -192,7 +192,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		}
 		return errors.Join(cause, closeErr)
 	}
-	host, err := workflow.New(runCtx, run.rt, workflow.Options{
+	hostOpts := workflow.Options{
 		AgentDir:      c.opts.agentDir,
 		Cwd:           cwd,
 		AddDirs:       addDirs,
@@ -206,7 +206,16 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Policies:      c.policies(),
 		Runner:        c.opts.runner,
 		Doer:          c.opts.doer,
-	})
+	}
+	if c.opts.settings != nil {
+		client := web.New()
+		client.Env = settings.EnvFunc(c.opts.settings, nil)
+		hostOpts.ModelConfig = c.opts.settings.ModelConfig
+		hostOpts.Secrets = c.opts.settings
+		hostOpts.Skills = c.opts.settings
+		hostOpts.Web = client
+	}
+	host, err := workflow.New(runCtx, run.rt, hostOpts)
 	if err != nil {
 		return nil, cleanup(err)
 	}
@@ -225,25 +234,17 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 	return run, nil
 }
 
-func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Task) (*Run, error) {
+func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, defaults runDefaults) (*Run, error) {
 	id, err := idgen.RandomHex(8)
 	if err != nil {
 		return nil, err
 	}
-	model := task.Model
-	if model == "" {
-		model = c.opts.model
-	}
-	effort := task.Effort
-	if effort == "" {
-		effort = c.opts.effort
-	}
 	driver := c.opts.driver
-	cfg, err := driver.Prepare(ctx, c.driverEnv(id, cwd, addDirs, model))
+	cfg, err := driver.Prepare(ctx, c.driverEnv(id, cwd, addDirs, defaults.model))
 	if err != nil {
 		return nil, err
 	}
-	rt, err := c.newRuntime(ctx, cwd, addDirs, cfg)
+	rt, err := c.newRuntime(ctx, cwd, addDirs, cfg, defaults)
 	if err != nil {
 		return nil, err
 	}
@@ -255,8 +256,8 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Ta
 		profile:  cfg.profile,
 		driver:   driver.Name(),
 		provider: cfg.ProviderName,
-		model:    model,
-		effort:   effort,
+		model:    defaults.model,
+		effort:   defaults.effort,
 	}
 	run.sub = run.bus.Subscribe()
 	run.agent = rt.Subscribe()
@@ -267,7 +268,7 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, task Ta
 }
 
 func (c *Core) driverEnv(runID, cwd string, addDirs []string, model string) DriverEnv {
-	return DriverEnv{
+	env := DriverEnv{
 		RunID:    runID,
 		AgentDir: c.opts.agentDir,
 		Home:     c.opts.home,
@@ -277,9 +278,14 @@ func (c *Core) driverEnv(runID, cwd string, addDirs []string, model string) Driv
 		Logger:   c.opts.logger,
 		Doer:     c.opts.doer,
 	}
+	if c.opts.settings != nil {
+		env.ModelConfig = c.opts.settings.ModelConfig
+		env.Secrets = c.opts.settings
+	}
+	return env
 }
 
-func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string, cfg DriverConfig) (*agent.Runtime, error) {
+func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string, cfg DriverConfig, defaults runDefaults) (*agent.Runtime, error) {
 	starter := cfg.Starter
 	if c.opts.starter != nil {
 		starter = c.opts.starter
@@ -302,8 +308,8 @@ func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string, cfg
 		ExpectVersion:     cfg.ExpectVersion,
 		Starter:           starter,
 		FileSystem:        c.opts.fileSystem,
-		CancelGrace:       c.opts.cancelGrace,
-		PermissionTimeout: c.opts.permissionTimeout,
+		CancelGrace:       defaults.cancelGrace,
+		PermissionTimeout: defaults.permissionTimeout,
 		Logger:            c.opts.logger,
 	})
 }
@@ -381,11 +387,12 @@ func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
 	defer errs.Join(&err, func() error {
 		return os.RemoveAll(dir)
 	})
-	probe, err := c.opts.driver.Prepare(ctx, c.driverEnv("", dir, nil, c.opts.model))
+	defaults := resolveRunDefaults(Task{}, c.opts, c.settingValues())
+	probe, err := c.opts.driver.Prepare(ctx, c.driverEnv("", dir, nil, defaults.model))
 	if err != nil {
 		return nil, err
 	}
-	rt, err := c.newRuntime(ctx, dir, nil, probe)
+	rt, err := c.newRuntime(ctx, dir, nil, probe, defaults)
 	if err != nil {
 		return nil, err
 	}

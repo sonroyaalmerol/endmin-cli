@@ -40,6 +40,7 @@ type (
 	Doer               = availability.Doer
 	Endpoints          = availability.Endpoints
 	ModelConfig        = modelconfig.Config
+	SkillSource        = worker.SkillSource
 	MCPHandler         = mcp.Handler
 	MCPTool            = mcp.Tool
 	MCPResult          = mcp.Result

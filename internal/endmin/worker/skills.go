@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
@@ -23,9 +24,19 @@ const (
 
 var skillExtensions = map[string]bool{".md": true, ".txt": true}
 
+type SkillSource interface {
+	SkillRoots() []string
+	SkillAllowlist() []string
+}
+
 func ScoutSkill(name, path string, line, limit int) (string, error) {
-	found, ok := findSkill(skills.Discover(scoutSkillRoots()), name)
-	if !ok || !skillAllowed(name) {
+	return ScoutSkillWith(nil, name, path, line, limit)
+}
+
+func ScoutSkillWith(source SkillSource, name, path string, line, limit int) (string, error) {
+	roots, allowlist := scoutSkillConfig(source)
+	found, ok := findSkill(skills.Discover(roots), name)
+	if !ok || !skillAllowed(allowlist, name) {
 		return "", errors.New(ErrScoutSkillName)
 	}
 	if path == "" {
@@ -67,6 +78,13 @@ func ScoutSkill(name, path string, line, limit int) (string, error) {
 		return NoLinesInRange, nil
 	}
 	return content, nil
+}
+
+func scoutSkillConfig(source SkillSource) ([]string, []string) {
+	if source == nil {
+		return scoutSkillRoots(), nil
+	}
+	return source.SkillRoots(), source.SkillAllowlist()
 }
 
 func scoutSkillRoots() []string {
@@ -116,7 +134,10 @@ func findSkill(all []skills.Skill, name string) (skills.Skill, bool) {
 	return skills.Skill{}, false
 }
 
-func skillAllowed(name string) bool {
+func skillAllowed(allowlist []string, name string) bool {
+	if allowlist != nil {
+		return slices.Contains(allowlist, name)
+	}
 	raw := os.Getenv(skillAllowlistEnv)
 	if raw == "" {
 		return true

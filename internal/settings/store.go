@@ -56,8 +56,9 @@ type Entry struct {
 }
 
 type Store struct {
-	db      *workflowdb.DB
-	overlay map[string]string
+	db       *workflowdb.DB
+	agentDir string
+	overlay  map[string]string
 }
 
 func Open(agentDir string) (*Store, error) {
@@ -72,7 +73,7 @@ func Open(agentDir string) (*Store, error) {
 	if err := os.Chmod(path, filePerm); err != nil {
 		return nil, errors.Join(fmt.Errorf("settings: restrict %s: %w", path, err), closeStore(db))
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, agentDir: agentDir}, nil
 }
 
 func (s *Store) Close() error {
@@ -105,7 +106,7 @@ func (s *Store) WithOverlay(overlay map[string]string) (*Store, error) {
 		}
 		normalized[key] = value
 	}
-	return &Store{db: s.db, overlay: normalized}, nil
+	return &Store{db: s.db, agentDir: s.agentDir, overlay: normalized}, nil
 }
 
 func (s *Store) Get(key string) (Entry, error) {

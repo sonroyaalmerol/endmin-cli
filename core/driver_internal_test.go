@@ -12,6 +12,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -143,5 +144,42 @@ func TestAPIDriverPrefersTheEnvironmentModel(t *testing.T) {
 	}
 	if cfg.Starter == nil {
 		t.Fatal("the api driver must provide a starter")
+	}
+}
+
+type stubSecrets map[string]string
+
+func (s stubSecrets) Secret(name string) (string, bool, error) {
+	value, ok := s[name]
+	return value, ok, nil
+}
+
+func TestAPIDriverUsesTheInjectedModelConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "workflow-models.json")
+	if err := os.WriteFile(path, []byte(`{"roles":{"primary":["openai/disk-model"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	env := DriverEnv{
+		AgentDir: dir,
+		ModelConfig: func() (modelconfig.Config, error) {
+			calls++
+			return modelconfig.Parse([]byte(`{"roles":{"primary":["zai/injected-model"]}}`), nil)
+		},
+		Secrets: stubSecrets{"provider/zai": "db-key"},
+	}
+	cfg, err := APIDriver(APIOptions{}).Prepare(context.Background(), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("model config calls = %d, want 1", calls)
+	}
+	if cfg.Starter == nil {
+		t.Fatal("the api driver must provide a starter")
+	}
+	if _, err := APIDriver(APIOptions{}).Prepare(context.Background(), DriverEnv{AgentDir: dir}); err != nil {
+		t.Fatalf("disk fallback err = %v", err)
 	}
 }

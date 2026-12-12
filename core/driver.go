@@ -22,14 +22,16 @@ type Driver interface {
 }
 
 type DriverEnv struct {
-	RunID    string
-	AgentDir string
-	Home     string
-	Cwd      string
-	AddDirs  []string
-	Model    string
-	Logger   *slog.Logger
-	Doer     workflow.Doer
+	RunID       string
+	AgentDir    string
+	Home        string
+	Cwd         string
+	AddDirs     []string
+	Model       string
+	Logger      *slog.Logger
+	Doer        workflow.Doer
+	ModelConfig func() (modelconfig.Config, error)
+	Secrets     llm.SecretSource
 }
 
 type DriverConfig struct {
@@ -126,8 +128,19 @@ func (d apiDriver) Name() string {
 	return "api"
 }
 
+func loadModelConfig(env DriverEnv) (modelconfig.Config, error) {
+	if env.ModelConfig != nil {
+		cfg, err := env.ModelConfig()
+		if err != nil {
+			return modelconfig.Config{}, err
+		}
+		return cfg, nil
+	}
+	return modelconfig.Load(env.AgentDir, nil)
+}
+
 func (d apiDriver) Prepare(_ context.Context, env DriverEnv) (DriverConfig, error) {
-	cfg, err := modelconfig.Load(env.AgentDir, nil)
+	cfg, err := loadModelConfig(env)
 	if err != nil {
 		return DriverConfig{}, err
 	}
@@ -156,7 +169,7 @@ func (d apiDriver) Prepare(_ context.Context, env DriverEnv) (DriverConfig, erro
 	} else {
 		defaultModel = models[0]
 	}
-	keys := llm.KeyResolver{Providers: cfg.Providers, AgentDir: env.AgentDir}
+	keys := llm.KeyResolver{Providers: cfg.Providers, AgentDir: env.AgentDir, Secrets: env.Secrets}
 	client := llm.NewClient(cfg, keys, env.Doer)
 	return DriverConfig{
 		Path: "endmin-api",

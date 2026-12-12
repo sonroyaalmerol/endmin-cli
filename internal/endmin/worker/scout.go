@@ -256,7 +256,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams
 	if params.Diff != "" {
 		maps.Copy(evidence, DiffCitations(params.Diff))
 	}
-	tools := scoutTools(cwd, evidence)
+	tools := scoutTools(cwd, evidence, cfg.Skills)
 	loop := &llm.Loop{
 		Client:       params.Client,
 		Model:        params.Model,
@@ -293,7 +293,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams
 	return result, &output, nil
 }
 
-func scoutTools(cwd string, evidence map[string]bool) []llm.Tool {
+func scoutTools(cwd string, evidence map[string]bool, source SkillSource) []llm.Tool {
 	tools := []llm.Tool{
 		{
 			Name:        scoutFilesTool,
@@ -358,7 +358,7 @@ func scoutTools(cwd string, evidence map[string]bool) []llm.Tool {
 				if err := json.Unmarshal(args, &parsed); err != nil {
 					return "", err
 				}
-				return ScoutSkill(parsed.Name, parsed.Path, parsed.Line, parsed.Limit)
+				return ScoutSkillWith(source, parsed.Name, parsed.Path, parsed.Line, parsed.Limit)
 			},
 		},
 	}

@@ -100,6 +100,9 @@ type Options struct {
 	Doer            endmin.Doer
 	Endpoints       endmin.Endpoints
 	Models          endmin.ModelConfig
+	ModelConfig     func() (endmin.ModelConfig, error)
+	Secrets         llm.SecretSource
+	Skills          endmin.SkillSource
 	Web             *web.Client
 }
 
@@ -198,7 +201,13 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	if reflect.DeepEqual(opts.Models, endmin.ModelConfig{}) {
+	if opts.ModelConfig != nil {
+		models, err := opts.ModelConfig()
+		if err != nil {
+			return nil, err
+		}
+		opts.Models = models
+	} else if reflect.DeepEqual(opts.Models, endmin.ModelConfig{}) {
 		models, err := endmin.Load(opts.AgentDir, nil)
 		if err != nil {
 			return nil, err
@@ -257,6 +266,8 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		AgentDir:   opts.AgentDir,
 		Endpoints:  opts.Endpoints,
 		Models:     opts.Models,
+		Secrets:    opts.Secrets,
+		Skills:     opts.Skills,
 		Classifier: endmin.NewJudge(opts.Models, host, opts.AgentDir),
 		Events: func(kind string, data any) {
 			host.emit(EventType(kind), host.SessionID(), data)
