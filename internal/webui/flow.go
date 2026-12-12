@@ -260,6 +260,7 @@ func (b *flowBuilder) appendChunk(seq uint64, at time.Time, kind, text string) {
 	}
 	if b.chunk != nil && b.chunkKind == kind {
 		b.chunk.Summary = clipFlow(b.chunk.Summary + text)
+		b.chunk.Label = flowLabel(b.chunk.Summary)
 		b.chunk.Seq = seq
 		b.chunk.End = nil
 		return
@@ -312,10 +313,10 @@ func flowToolLocations(value toolCallData) string {
 
 func flowToolDetail(detail []flowField, value toolCallData) []flowField {
 	if value.Kind != "" {
-		detail = setFlowField(detail, "Kind", value.Kind, false)
+		detail = setFlowField(detail, "Tool kind", value.Kind, false)
 	}
 	if value.Status != "" {
-		detail = setFlowField(detail, "Status", value.Status, false)
+		detail = setFlowField(detail, "Tool status", value.Status, false)
 	}
 	detail = setFlowField(detail, "Locations", flowToolLocations(value), true)
 	if value.RawInput != nil {

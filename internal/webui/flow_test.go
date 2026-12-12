@@ -98,6 +98,12 @@ func TestFlowChunksCoalesce(t *testing.T) {
 	if thoughts[0].Summary != "thinking done" {
 		t.Fatalf("thought summary = %q, want %q", thoughts[0].Summary, "thinking done")
 	}
+	if thoughts[0].Label != "thinking done" {
+		t.Fatalf("thought label = %q, want %q", thoughts[0].Label, "thinking done")
+	}
+	if thoughts[0].Label == "thin" {
+		t.Fatal("thought label frozen at first chunk")
+	}
 	if messages[0].Summary != "hello" {
 		t.Fatalf("message summary = %q, want hello", messages[0].Summary)
 	}

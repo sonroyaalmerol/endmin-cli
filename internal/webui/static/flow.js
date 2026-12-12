@@ -350,6 +350,7 @@
         }
       }
     }
+    if (result.newest) state.newest = result.newest;
     flushNodes(state);
     for (const edge of edges) {
       if (!edge || !edge.id) continue;
@@ -362,6 +363,7 @@
   const runLayout = (state, animate) => {
     const cy = state.cy;
     if (!cy) return;
+    cy.resize();
     const eles = cy.elements().not('edge[kind = "decides"]');
     const options =
       state.layoutName === "dagre"
@@ -387,11 +389,23 @@
     cy.layout(options).run();
   };
 
-  const initialView = (state) => {
+  const fitGraph = (state, newest) => {
     const cy = state.cy;
     if (!cy) return;
-    if (cy.zoom() > 1.2) cy.zoom(1.2);
-    cy.center();
+    cy.resize();
+    const count = cy.nodes().length;
+    cy.fit(undefined, 30);
+    if (count >= 24 && cy.zoom() < 0.5) {
+      const target = newest ? cy.getElementById(newest) : cy.nodes().last();
+      cy.zoom(0.8);
+      if (target && target.length > 0) cy.center(target);
+      else cy.center();
+      return;
+    }
+    if (cy.zoom() > 1.2) {
+      cy.zoom(1.2);
+      cy.center();
+    }
   };
 
   const applyFilters = (state) => {
@@ -568,7 +582,7 @@
         syncEmpty(state);
         applyFilters(state);
         runLayout(state, false);
-        initialView(state);
+        fitGraph(state, state.newest);
         startStream(state);
       })
       .catch(() => {
@@ -583,6 +597,7 @@
     closeStream(state);
     if (state.observer) state.observer.disconnect();
     if (state.pulseTimer) window.clearInterval(state.pulseTimer);
+    if (state.onResize) window.removeEventListener("resize", state.onResize);
     state.pendingNodes.clear();
     state.pendingEdges.clear();
     if (state.cy) {
@@ -610,16 +625,18 @@
       es: null,
       seq: 0,
       truncated: 0,
-      direction: "LR",
+      direction: "TB",
       follow: false,
       filters: {},
       nodes: new Map(),
       pendingNodes: new Map(),
       pendingEdges: new Map(),
       selected: "",
+      newest: "",
       layoutName: "breadthfirst",
       pulseTimer: 0,
       observer: null,
+      onResize: null,
       scheduleLayout: null,
       disposed: false,
     };
@@ -662,6 +679,16 @@
         if (!state.cy) return;
         state.cy.nodes('[status = "running"]').forEach((node) => node.toggleClass("pulse"));
       }, PULSE_MS);
+      state.onResize = debounce(() => {
+        if (state.cy) state.cy.resize();
+      }, 150);
+      window.addEventListener("resize", state.onResize);
+    }
+
+    const dirButton = root.querySelector('[data-flow-action="direction"]');
+    if (dirButton) {
+      dirButton.textContent = "Direction " + state.direction;
+      dirButton.setAttribute("aria-pressed", state.direction === "TB" ? "true" : "false");
     }
 
     root.addEventListener("click", (event) => {
@@ -671,7 +698,7 @@
       if (action && root.contains(action)) {
         const name = action.dataset.flowAction;
         if (name === "fit") {
-          if (state.cy) state.cy.fit(undefined, 30);
+          fitGraph(state, state.newest);
           return;
         }
         if (name === "layout") {
