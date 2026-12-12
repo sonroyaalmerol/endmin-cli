@@ -254,7 +254,7 @@ templ ConfigAntigravityCard(card ConfigAntigravity) {
 		if card.Updated != "" {
 			<span class="font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">updated { card.Updated }</span>
 		}
-		if card.Unavailable && !card.SignedIn {
+		if !card.SignedIn && (card.Unavailable || (card.Writable && !card.LoginAvailable)) {
 			<span class="min-w-0 break-all font-body text-body-sm text-light-error dark:text-dark-error">Google sign-in is not configured on this server; ask the operator.</span>
 		}
 		if card.Writable {
@@ -286,16 +286,34 @@ templ ConfigAntigravityCard(card ConfigAntigravity) {
 			}
 			if card.SignedIn {
 				<div class="flex min-w-0 flex-wrap items-center gap-gutter-sm">
-					<a
-						href="/config/antigravity/login"
-						target="_blank"
-						rel="noopener noreferrer"
-						class="inline-flex h-8 items-center justify-center rounded-xs border border-light-outline-variant dark:border-dark-outline-variant px-gutter-lg font-label text-label-lg uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface transition-colors duration-state-change hover:border-endfield-volt"
-					>Sign in again</a>
+					if card.LoginAvailable {
+						<a
+							href="/config/antigravity/login"
+							target="_blank"
+							rel="noopener noreferrer"
+							class="inline-flex h-8 items-center justify-center rounded-xs border border-light-outline-variant dark:border-dark-outline-variant px-gutter-lg font-label text-label-lg uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface transition-colors duration-state-change hover:border-endfield-volt"
+						>Sign in again</a>
+					}
 					<form hx-post="/config/antigravity/token/delete" hx-target="closest [data-antigravity-card]" hx-swap="outerHTML" hx-confirm="Remove the stored Antigravity token?" data-confirm-label="Remove token" data-confirm-tone="danger">
 						@primitives.Button(primitives.ButtonProps{Label: "Disconnect", Type: "submit", Variant: primitives.ButtonDanger})
 					</form>
 				</div>
+			}
+			if card.SignedIn && card.LoginAvailable {
+				<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Paste the new code</span>
+				<form
+					hx-post="/config/antigravity/login/complete"
+					hx-target="closest [data-antigravity-card]"
+					hx-swap="outerHTML"
+					class="flex min-w-0 flex-col gap-gutter-sm sm:flex-row sm:items-end"
+				>
+					<div class="min-w-0 flex-1">
+						@primitives.Input(primitives.InputProps{ID: "antigravity-code-again", Name: "code", Label: "Paste the new code shown after signing in", Type: "text", Attributes: templ.Attributes{"autocomplete": "off", "spellcheck": "false"}})
+					</div>
+					<div class="flex shrink-0 items-center gap-gutter-sm">
+						@primitives.Button(primitives.ButtonProps{Label: "Connect", Type: "submit", Variant: primitives.ButtonPrimary})
+					</div>
+				</form>
 			}
 			if card.Error != "" {
 				<span class="min-w-0 break-all font-body text-body-sm text-light-error dark:text-dark-error">{ card.Error }</span>

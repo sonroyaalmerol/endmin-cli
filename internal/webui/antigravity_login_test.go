@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +57,45 @@ func TestAntigravityLoginRedirectsWithState(t *testing.T) {
 	}
 }
 
+func TestAntigravityCardSignedInOffersReSignInForm(t *testing.T) {
+	s := newAntigravityLoginServer(t, staticAntigravitySource(t))
+	path := antigravityTokenPath(s.opts.Tenant.AntigravityHome)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(`{"token":{"access_token":"stored"}}`), 0o600); err != nil {
+		t.Fatalf("write token: %v", err)
+	}
+	body := get(t, s, "/config", nil).Body.String()
+	if !strings.Contains(body, "Sign in again") {
+		t.Fatalf("signed-in card is missing the sign in again link: %s", body)
+	}
+	if !strings.Contains(body, `hx-post="/config/antigravity/login/complete"`) {
+		t.Fatalf("signed-in card is missing the re-sign-in code form: %s", body)
+	}
+	if !strings.Contains(body, "Paste the new code") {
+		t.Fatalf("signed-in card is missing the code input label: %s", body)
+	}
+}
+
+func TestAntigravityCardHidesSignInAgainWhenUnavailable(t *testing.T) {
+	s := newAntigravityLoginServer(t, nil)
+	path := antigravityTokenPath(s.opts.Tenant.AntigravityHome)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(`{"token":{"access_token":"stored"}}`), 0o600); err != nil {
+		t.Fatalf("write token: %v", err)
+	}
+	body := get(t, s, "/config", nil).Body.String()
+	if strings.Contains(body, "Sign in again") {
+		t.Fatal("the sign in again link renders while sign-in is unavailable")
+	}
+	if strings.Contains(body, `hx-post="/config/antigravity/login/complete"`) {
+		t.Fatal("the re-sign-in code form renders while sign-in is unavailable")
+	}
+}
+
 func TestAntigravityLoginUnavailable(t *testing.T) {
 	s := newAntigravityLoginServer(t, nil)
 	rec := get(t, s, "/config/antigravity/login", nil)
@@ -75,6 +115,10 @@ func TestAntigravityLoginUnavailable(t *testing.T) {
 	}
 	if strings.Contains(body, "Sign in with Google") {
 		t.Fatal("the sign-in button renders while sign-in is unavailable")
+	}
+	plain := get(t, s, "/config", nil).Body.String()
+	if !strings.Contains(plain, "Google sign-in is not configured on this server; ask the operator.") {
+		t.Fatalf("config page only shows the unavailable notice with the query flag: %s", plain)
 	}
 }
 
