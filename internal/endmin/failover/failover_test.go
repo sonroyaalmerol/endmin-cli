@@ -89,6 +89,23 @@ func TestLabel(t *testing.T) {
 	}
 }
 
+func TestWithForcesTheKind(t *testing.T) {
+	err := failover.With(failover.StartFailed, errors.New("spawn failed"))
+	if got := failover.Classify(err); got != failover.StartFailed {
+		t.Fatalf("Classify = %v, want StartFailed", got)
+	}
+	if err.Error() != "spawn failed" {
+		t.Fatalf("Error = %q", err.Error())
+	}
+	if failover.With(failover.Rejected, nil) != nil {
+		t.Fatal("With(nil) must be nil")
+	}
+	wrapped := fmt.Errorf("start: %w", failover.With(failover.Rejected, errors.New("model not offered")))
+	if got := failover.Classify(wrapped); got != failover.Rejected {
+		t.Fatalf("wrapped Classify = %v, want Rejected", got)
+	}
+}
+
 func TestLedgerDeadMarks(t *testing.T) {
 	now := time.Unix(1000, 0)
 	ledger := failover.NewLedger(func() time.Time { return now })

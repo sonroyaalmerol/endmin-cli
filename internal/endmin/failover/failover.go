@@ -51,6 +51,10 @@ func Classify(err error) Kind {
 	if err == nil {
 		return None
 	}
+	var marked *KindError
+	if errors.As(err, &marked) && marked.Kind != None {
+		return marked.Kind
+	}
 	switch {
 	case errors.Is(err, llm.ErrNoKey):
 		return NoKey
@@ -90,6 +94,35 @@ func ClassifyText(text string) Kind {
 		return Provider
 	}
 	return None
+}
+
+type KindError struct {
+	Kind Kind
+	Err  error
+}
+
+func (e *KindError) Error() string {
+	if e == nil {
+		return ""
+	}
+	if e.Err == nil {
+		return Label(e.Kind)
+	}
+	return e.Err.Error()
+}
+
+func (e *KindError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+func With(kind Kind, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &KindError{Kind: kind, Err: err}
 }
 
 func statusKind(status int) Kind {
