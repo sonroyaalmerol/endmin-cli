@@ -360,7 +360,7 @@
     return result;
   };
 
-  const runLayout = (state, animate) => {
+  const runLayout = (state, animate, forceFit) => {
     const cy = state.cy;
     if (!cy) return;
     cy.resize();
@@ -374,6 +374,7 @@
             rankSep: 30,
             edgeSep: 10,
             padding: 24,
+            fit: false,
             animate: animate !== false,
             animationDuration: 300,
           }
@@ -382,11 +383,20 @@
             directed: true,
             padding: 24,
             spacingFactor: 1.1,
+            fit: false,
             animate: animate !== false,
             animationDuration: 300,
           };
     options.eles = eles;
-    cy.layout(options).run();
+    const layout = cy.layout(options);
+    layout.one("layoutstop", () => {
+      if (state.disposed) return;
+      if (forceFit || !state.didInitialFit || state.follow) {
+        state.didInitialFit = true;
+        fitGraph(state, state.newest);
+      }
+    });
+    layout.run();
   };
 
   const fitGraph = (state, newest) => {
@@ -582,7 +592,6 @@
         syncEmpty(state);
         applyFilters(state);
         runLayout(state, false);
-        fitGraph(state, state.newest);
         startStream(state);
       })
       .catch(() => {
@@ -633,6 +642,7 @@
       pendingEdges: new Map(),
       selected: "",
       newest: "",
+      didInitialFit: false,
       layoutName: "breadthfirst",
       pulseTimer: 0,
       observer: null,
@@ -702,14 +712,14 @@
           return;
         }
         if (name === "layout") {
-          runLayout(state, true);
+          runLayout(state, true, true);
           return;
         }
         if (name === "direction") {
           state.direction = state.direction === "LR" ? "TB" : "LR";
           action.textContent = "Direction " + state.direction;
           action.setAttribute("aria-pressed", state.direction === "TB" ? "true" : "false");
-          runLayout(state, true);
+          runLayout(state, true, true);
           return;
         }
         if (name === "follow") {
