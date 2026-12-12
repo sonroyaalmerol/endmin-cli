@@ -3,15 +3,32 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { FlowApp } from "./App.jsx";
 
-const mounted = new WeakMap();
+const mounted = new Map();
 
 const init = (root) => {
   if (!root || mounted.has(root)) return;
-  mounted.set(root, true);
   const holder = document.createElement("div");
   holder.className = "flow-root";
   root.appendChild(holder);
-  createRoot(holder).render(<FlowApp root={root} />);
+  const reactRoot = createRoot(holder);
+  mounted.set(root, reactRoot);
+  reactRoot.render(<FlowApp root={root} />);
+};
+
+const dispose = (root) => {
+  const reactRoot = mounted.get(root);
+  if (!reactRoot) return;
+  mounted.delete(root);
+  reactRoot.unmount();
+};
+
+const disposeWithin = (target) => {
+  if (!target) return;
+  for (const root of Array.from(mounted.keys())) {
+    if (target === root || (target.contains && target.contains(root)) || (root.contains && root.contains(target))) {
+      dispose(root);
+    }
+  }
 };
 
 const scan = (scope) => {
@@ -22,6 +39,15 @@ const scan = (scope) => {
 
 document.addEventListener("htmx:load", (event) => {
   scan((event.detail && event.detail.elt) || document);
+});
+
+document.addEventListener("htmx:beforeCleanupElement", (event) => {
+  const detail = event.detail || {};
+  disposeWithin(detail.elt || event.target);
+});
+
+window.addEventListener("pagehide", () => {
+  for (const root of Array.from(mounted.keys())) dispose(root);
 });
 
 if (document.readyState === "loading") {
