@@ -4,15 +4,20 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -181,5 +186,55 @@ func TestAPIDriverUsesTheInjectedModelConfig(t *testing.T) {
 	}
 	if _, err := APIDriver(APIOptions{}).Prepare(context.Background(), DriverEnv{AgentDir: dir}); err != nil {
 		t.Fatalf("disk fallback err = %v", err)
+	}
+}
+
+func TestAPIDriverUsesTheGuardedDoer(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write([]byte(`{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`)); err != nil {
+			return
+		}
+	}))
+	defer server.Close()
+	doc := []byte(`{"providers":{"local":{"baseURL":"` + server.URL + `/v1"}},"roles":{"primary":["local/m"]}}`)
+	load := func() (modelconfig.Config, error) {
+		return modelconfig.Parse(doc, nil)
+	}
+	guarded := (&netguard.Policy{}).Client()
+	c, err := New(WithAgentDir(t.TempDir()), WithDriver(APIDriver(APIOptions{})), WithDoer(guarded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+	if env := c.driverEnv("run", t.TempDir(), nil, ""); env.Doer != guarded {
+		t.Fatalf("driver env doer = %T", env.Doer)
+	}
+	cfg, err := APIDriver(APIOptions{}).Prepare(t.Context(), DriverEnv{AgentDir: t.TempDir(), ModelConfig: load, Doer: guarded})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Starter == nil {
+		t.Fatal("the api driver returned no starter")
+	}
+	models, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := llm.KeyResolver{Providers: models.Providers, Env: func(string) string { return "test-key" }}
+	req := llm.ChatRequest{Provider: "local", Model: "m", Messages: []llm.Message{{Role: "user", Content: "hi"}}}
+	if _, err := llm.NewClient(models, keys, guarded).Complete(t.Context(), req); !errors.Is(err, netguard.ErrBlocked) {
+		t.Fatalf("guarded complete err = %v, want ErrBlocked", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("the guarded client reached the server %d times", hits.Load())
+	}
+	if _, err := llm.NewClient(models, keys, nil).Complete(t.Context(), req); err != nil {
+		t.Fatalf("unguarded complete: %v", err)
+	}
+	if hits.Load() == 0 {
+		t.Fatal("the unguarded client did not reach the server")
 	}
 }

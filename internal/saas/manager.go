@@ -16,6 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
+	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 )
@@ -50,6 +51,7 @@ type Options struct {
 	AgyPath         string
 	MaxRuns         int
 	FileSystem      bool
+	Egress          *netguard.Policy
 	Build           func(TenantSpec) (*Tenant, error)
 }
 
@@ -66,6 +68,7 @@ type TenantSpec struct {
 	AgyPath     string
 	MaxRuns     int
 	FileSystem  bool
+	Egress      *netguard.Policy
 	Env         []string
 	Logger      *slog.Logger
 	Restart     func() error
@@ -166,6 +169,12 @@ func Open(ctx context.Context, opts Options) (*Manager, error) {
 	log := opts.Logger
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
+	}
+	if opts.Egress == nil {
+		opts.Egress = &netguard.Policy{}
+	}
+	if opts.AntigravityMode == AntigravityShared {
+		log.Warn("saas: shared antigravity mode: admins use the operator's account; other users use their own")
 	}
 	return &Manager{
 		opts:    opts,
@@ -295,8 +304,12 @@ func (m *Manager) spec(user accounts.User) (TenantSpec, error) {
 			return TenantSpec{}, fmt.Errorf("saas: restrict %s: %w", dir, err)
 		}
 	}
+	mode := m.opts.AntigravityMode
+	if mode == AntigravityShared && !user.Admin {
+		mode = AntigravityOwn
+	}
 	env := core.MinimalEnv()
-	if m.opts.AntigravityMode == AntigravityShared {
+	if mode == AntigravityShared {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return TenantSpec{}, err
@@ -311,11 +324,12 @@ func (m *Manager) spec(user accounts.User) (TenantSpec, error) {
 		AgentDir:    dirs["agent"],
 		Workspace:   dirs["workspace"],
 		Home:        dirs["home"],
-		Antigravity: m.opts.AntigravityMode,
+		Antigravity: mode,
 		Driver:      m.opts.DefaultDriver,
 		AgyPath:     m.opts.AgyPath,
 		MaxRuns:     m.opts.MaxRuns,
 		FileSystem:  m.opts.FileSystem,
+		Egress:      m.opts.Egress,
 		Env:         env,
 		Logger:      m.log,
 		Restart: func() error {
@@ -349,6 +363,9 @@ func buildTenant(spec TenantSpec) (*Tenant, error) {
 	}
 	if spec.FileSystem {
 		options = append(options, core.WithFileSystem(true))
+	}
+	if spec.Egress != nil {
+		options = append(options, core.WithDoer(spec.Egress.Client()))
 	}
 	c, err := core.New(options...)
 	if err != nil {

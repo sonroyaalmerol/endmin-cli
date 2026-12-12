@@ -165,7 +165,8 @@ func TestTenantEnvSharedKeepsOperatorHome(t *testing.T) {
 		t.Skip("no user home directory")
 	}
 	m := testManager(t, Options{AntigravityMode: AntigravityShared, DefaultDriver: DriverAgy})
-	user := testUser(t, testAccounts(t), "shared", nil)
+	admin := true
+	user := testUser(t, testAccounts(t), "shared", &admin)
 	entry, err := m.acquire(t.Context(), user)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
@@ -183,6 +184,53 @@ func TestTenantEnvSharedKeepsOperatorHome(t *testing.T) {
 	}
 	if entry.tenant.Spec.Home != filepath.Join(m.opts.DataDir, "users", user.ID, "home") {
 		t.Fatalf("shared mode home = %q", entry.tenant.Spec.Home)
+	}
+	if entry.tenant.Spec.Antigravity != AntigravityShared {
+		t.Fatalf("mode = %q", entry.tenant.Spec.Antigravity)
+	}
+}
+
+func TestTenantSharedNonAdminUsesOwn(t *testing.T) {
+	m := testManager(t, Options{AntigravityMode: AntigravityShared, DefaultDriver: DriverAgy})
+	notAdmin := false
+	user := testUser(t, testAccounts(t), "shared-non-admin", &notAdmin)
+	if user.Admin {
+		t.Fatal("the test user is an administrator")
+	}
+	entry, err := m.acquire(t.Context(), user)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	entry.inflight.Add(-1)
+	defer m.Evict(user.ID)
+	if entry.tenant.Spec.Antigravity != AntigravityOwn {
+		t.Fatalf("mode = %q", entry.tenant.Spec.Antigravity)
+	}
+	for _, value := range entry.tenant.Spec.Env {
+		if strings.HasPrefix(value, "HOME=") {
+			t.Fatalf("the non-admin tenant environment has an operator HOME: %v", entry.tenant.Spec.Env)
+		}
+	}
+	want := filepath.Join(m.opts.DataDir, "users", user.ID, "home")
+	if entry.tenant.Spec.Home != want {
+		t.Fatalf("home = %q, want %q", entry.tenant.Spec.Home, want)
+	}
+	if entry.tenant.Core.Home() != want {
+		t.Fatalf("core home = %q, want %q", entry.tenant.Core.Home(), want)
+	}
+}
+
+func TestTenantEgressDefaultsGuarded(t *testing.T) {
+	m := testManager(t, Options{AntigravityMode: AntigravityOwn})
+	user := testUser(t, testAccounts(t), "egress", nil)
+	entry, err := m.acquire(t.Context(), user)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	entry.inflight.Add(-1)
+	defer m.Evict(user.ID)
+	if entry.tenant.Spec.Egress == nil {
+		t.Fatal("the tenant has no egress policy")
 	}
 }
 
