@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -225,5 +226,54 @@ func TestParseFlagsScopesAndClaims(t *testing.T) {
 	}
 	if cfg.adminClaim != "groups" || len(cfg.adminValues) != 1 || cfg.adminValues[0] != "endmin-admins" {
 		t.Fatalf("admin config = %+v", cfg)
+	}
+}
+
+func TestParseFlagsProviderAllow(t *testing.T) {
+	t.Setenv("ENDMIN_PROVIDER_ALLOW_CIDR", "")
+	base := []string{
+		"--oidc-issuer", "https://id.example.test",
+		"--oidc-client-id", "endmin-web",
+		"--external-url", "https://agents.example.test",
+	}
+	args := append(slices.Clone(base), "--provider-allow-cidr", "10.0.0.5", "--provider-allow-cidr", "fd00::/8")
+	cfg, _, err := parseFlags(args)
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	prefixes, err := parseAllow(cfg.providerAllow)
+	if err != nil {
+		t.Fatalf("parseAllow: %v", err)
+	}
+	if len(prefixes) != 2 {
+		t.Fatalf("prefixes = %v, want 2", prefixes)
+	}
+	if prefixes[0].String() != "10.0.0.5/32" || prefixes[1].String() != "fd00::/8" {
+		t.Fatalf("prefixes = %v", prefixes)
+	}
+	if _, _, err := parseFlags(append(slices.Clone(base), "--provider-allow-cidr", "nope")); err == nil {
+		t.Fatal("parseFlags accepted an invalid --provider-allow-cidr")
+	}
+	if _, _, err := parseFlags([]string{"--provider-allow-cidr", "nope"}); err != nil {
+		t.Fatalf("single-user parseFlags rejected an invalid --provider-allow-cidr: %v", err)
+	}
+}
+
+func TestParseFlagsProviderAllowFromEnv(t *testing.T) {
+	t.Setenv("ENDMIN_PROVIDER_ALLOW_CIDR", "10.0.0.5, fd00::/8 ,")
+	cfg, _, err := parseFlags([]string{
+		"--oidc-issuer", "https://id.example.test",
+		"--oidc-client-id", "endmin-web",
+		"--external-url", "https://agents.example.test",
+	})
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	prefixes, err := parseAllow(cfg.providerAllow)
+	if err != nil {
+		t.Fatalf("parseAllow: %v", err)
+	}
+	if len(prefixes) != 2 {
+		t.Fatalf("prefixes = %v, want 2", prefixes)
 	}
 }

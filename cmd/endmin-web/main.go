@@ -20,6 +20,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
+	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/saas"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -133,6 +134,7 @@ type config struct {
 	dataDir       string
 	antigravity   string
 	tenantDriver  string
+	providerAllow []string
 	secureCookies bool
 	sessionTTL    time.Duration
 }
@@ -169,8 +171,10 @@ func parseFlags(args []string) (config, *flag.FlagSet, error) {
 	flags.DurationVar(&cfg.maxAge, "oidc-max-age", 0, "maximum authentication age")
 	flags.Var(&acrValues, "oidc-acr-values", "requested authentication context class, repeatable")
 	flags.StringVar(&cfg.dataDir, "data-dir", "", "tenant data directory (default: <agent-dir>/tenants)")
-	flags.StringVar(&cfg.antigravity, "antigravity", "own", "antigravity mode per tenant: own, shared or off")
+	flags.StringVar(&cfg.antigravity, "antigravity", "own", "antigravity mode per tenant: own, shared (admins only) or off")
 	flags.StringVar(&cfg.tenantDriver, "tenant-driver", "agy", "default tenant driver: agy or api")
+	var providerAllow stringList
+	flags.Var(&providerAllow, "provider-allow-cidr", "CIDR or IP tenants may use as a provider base URL target, repeatable (or ENDMIN_PROVIDER_ALLOW_CIDR, comma-separated)")
 	flags.Bool("secure-cookies", false, "mark cookies Secure (default: true when the external URL is https)")
 	flags.DurationVar(&cfg.sessionTTL, "session-ttl", 168*time.Hour, "local session lifetime")
 	if err := flags.Parse(args); err != nil {
@@ -180,6 +184,12 @@ func parseFlags(args []string) (config, *flag.FlagSet, error) {
 	cfg.adminValues = adminValues
 	cfg.allowedValues = allowedValues
 	cfg.acrValues = acrValues
+	cfg.providerAllow = append(cfg.providerAllow, providerAllow...)
+	for _, value := range strings.Split(os.Getenv("ENDMIN_PROVIDER_ALLOW_CIDR"), ",") {
+		if value = strings.TrimSpace(value); value != "" {
+			cfg.providerAllow = append(cfg.providerAllow, value)
+		}
+	}
 	cfg.dataDir = strings.TrimSpace(cfg.dataDir)
 	secureSet := false
 	flags.Visit(func(f *flag.Flag) {
@@ -238,7 +248,22 @@ func validateConfig(cfg config) error {
 	if _, err := saas.ParseDriver(cfg.tenantDriver); err != nil {
 		return err
 	}
+	if _, err := parseAllow(cfg.providerAllow); err != nil {
+		return err
+	}
 	return nil
+}
+
+func parseAllow(values []string) ([]netip.Prefix, error) {
+	prefixes := make([]netip.Prefix, 0, len(values))
+	for _, value := range values {
+		prefix, err := netguard.ParsePrefix(value)
+		if err != nil {
+			return nil, fmt.Errorf("--provider-allow-cidr %q: %w", value, err)
+		}
+		prefixes = append(prefixes, prefix)
+	}
+	return prefixes, nil
 }
 
 func run(args []string) (err error) {
@@ -493,6 +518,11 @@ func runMultiUser(cfg config, agentDir string, store *settings.Store, logger *sl
 	if dataDir == "" {
 		dataDir = filepath.Join(agentDir, "tenants")
 	}
+	allow, err := parseAllow(cfg.providerAllow)
+	if err != nil {
+		return err
+	}
+	logger.Info("tenant provider egress guard enabled", "allow", len(allow))
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return fmt.Errorf("create the data directory: %w", err)
 	}
@@ -513,6 +543,7 @@ func runMultiUser(cfg config, agentDir string, store *settings.Store, logger *sl
 		AgyPath:         agyPath,
 		MaxRuns:         maxRuns,
 		FileSystem:      fileSystem,
+		Egress:          &netguard.Policy{Allow: allow},
 	})
 	if err != nil {
 		cancelManager()
