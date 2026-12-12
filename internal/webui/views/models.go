@@ -933,10 +933,13 @@ type ConfigRestart struct {
 }
 
 type ConfigAntigravity struct {
-	Writable bool
-	SignedIn bool
-	Updated  string
-	Error    string
+	Writable       bool
+	SignedIn       bool
+	Updated        string
+	Email          string
+	LoginAvailable bool
+	Unavailable    bool
+	Error          string
 }
 
 type ConfigSecret struct {

@@ -38,6 +38,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	page.ModelForm = s.configModelForm(r)
 	page.AntigravityOn = s.antigravityHome() != ""
 	page.Antigravity = s.antigravityCard(r, "")
+	page.Antigravity.Unavailable = r.URL.Query().Get("agy") == "unavailable"
 	page.RoutingJSON, page.RoutingOK = readRouting(s.opts.AgentDir)
 	for _, rec := range s.store.list() {
 		page.PolicyCount += rec.policyViolations()

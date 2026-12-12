@@ -594,7 +594,7 @@ func (s *Server) handleConfigSecret(w http.ResponseWriter, r *http.Request) {
 const maxAntigravityToken = 64 * 1024
 
 func (s *Server) antigravityCard(r *http.Request, errText string) views.ConfigAntigravity {
-	card := views.ConfigAntigravity{Writable: s.remoteConfigWritable(r), Error: errText}
+	card := views.ConfigAntigravity{Writable: s.remoteConfigWritable(r), Error: errText, LoginAvailable: s.antigravityLoginAvailable()}
 	home := s.antigravityHome()
 	if home == "" {
 		return card
@@ -605,6 +605,7 @@ func (s *Server) antigravityCard(r *http.Request, errText string) views.ConfigAn
 	}
 	card.SignedIn = true
 	card.Updated = info.ModTime().UTC().Format(time.RFC3339)
+	card.Email = s.antigravityIdentity(home)
 	return card
 }
 
