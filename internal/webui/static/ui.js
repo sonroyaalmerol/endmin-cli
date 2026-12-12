@@ -1,5 +1,6 @@
 // Event-delegated micro-interactions so components keep working after HTMX swaps.
 (function () {
+  var listTokenSeq = 0;
   // 0. Theme persistence (apply saved preference immediately)
   var savedTheme = localStorage.getItem('endfield-theme');
   if (savedTheme === 'light') {
@@ -195,6 +196,8 @@
         sw.className = 'relative inline-flex items-center w-11 h-6 rounded-xs bg-light-surface-container-highest dark:bg-dark-surface-container-highest border border-light-outline-variant dark:border-dark-outline-variant p-0.5 shrink-0 transition-colors duration-state-change';
         if (knob) knob.className = 'w-5 h-5 rounded-xs bg-light-on-surface-variant dark:bg-dark-on-surface-variant transition-transform duration-state-change';
       }
+      var switchState = sw.querySelector('[data-ui-switch-state]');
+      if (switchState) switchState.textContent = nextChecked ? 'Enabled' : 'Disabled';
       var switchInputId = sw.getAttribute('data-ui-switch-input');
       if (switchInputId) {
         var switchInput = document.getElementById(switchInputId);
@@ -214,8 +217,36 @@
       var listTemplate = listEditor && listEditor.querySelector('template[data-ui-list-template]');
       var listRows = listEditor && listEditor.querySelector('[data-ui-list-rows]');
       if (listTemplate && listRows && listTemplate.content.firstElementChild) {
-        listRows.appendChild(listTemplate.content.firstElementChild.cloneNode(true));
+        var listClone = listTemplate.content.firstElementChild.cloneNode(true);
+        listTokenSeq += 1;
+        var listToken = String(Date.now()) + '-' + String(listTokenSeq);
+        var listTargets = [listClone].concat(Array.prototype.slice.call(listClone.querySelectorAll('[name], [id], [value], [for]')));
+        listTargets.forEach(function (node) {
+          ['name', 'id', 'value', 'for'].forEach(function (attr) {
+            var attrValue = node.getAttribute(attr);
+            if (attrValue && attrValue.indexOf('__ROW__') !== -1) {
+              node.setAttribute(attr, attrValue.split('__ROW__').join(listToken));
+            }
+          });
+        });
+        listRows.appendChild(listClone);
       }
+      return;
+    }
+
+    var listMoveUp = e.target.closest('[data-ui-list-up]');
+    if (listMoveUp) {
+      var upRow = listMoveUp.closest('[data-ui-list-row]');
+      var upPrev = upRow && upRow.previousElementSibling;
+      if (upRow && upPrev) upRow.parentNode.insertBefore(upRow, upPrev);
+      return;
+    }
+
+    var listMoveDown = e.target.closest('[data-ui-list-down]');
+    if (listMoveDown) {
+      var downRow = listMoveDown.closest('[data-ui-list-row]');
+      var downNext = downRow && downRow.nextElementSibling;
+      if (downRow && downNext) downRow.parentNode.insertBefore(downNext, downRow);
       return;
     }
 

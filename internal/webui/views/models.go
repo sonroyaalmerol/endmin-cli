@@ -7,11 +7,13 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 )
 
@@ -894,7 +896,7 @@ type ConfigPage struct {
 	Groups         []ConfigGroup
 	Skills         []ConfigEntry
 	Secrets        []ConfigSecret
-	ModelDoc       string
+	ModelForm      ConfigModelForm
 	Restart        ConfigRestart
 }
 
@@ -932,11 +934,160 @@ type ConfigSecret struct {
 	Error    string
 }
 
-type ConfigModelEditor struct {
-	Doc      string
-	Writable bool
-	Error    string
-	Saved    bool
+type ConfigModelForm struct {
+	Writable         bool
+	Error            string
+	Saved            bool
+	RawMode          bool
+	RawDoc           string
+	Models           []ModelOption
+	Preferences      []string
+	Roles            []ConfigRoleChain
+	Exclude          []ConfigProviderToggle
+	Providers        []ConfigProviderRow
+	ProviderTemplate ConfigProviderRow
+	Builtins         []ConfigProviderRef
+	MaxTokens        []ConfigLimitRow
+	ContextWindows   []ConfigLimitRow
+	SkillsMode       string
+	SkillsMax        string
+	EvidenceEnabled  string
+	EvidenceGate     string
+	EvidenceCoverage bool
+	EvidencePrecise  bool
+	EvidenceMaxCheck string
+	EvidencePreExec  string
+	ShellGuardMode   string
+	FastMode         string
+	FastRedStage     string
+	FastAutoTune     bool
+	FastYellowTokens string
+	FastRedTokens    string
+	FastYellowTurns  string
+	FastRedTurns     string
+	FastSpendBudget  string
+	FastDefaults     ConfigFastDefaults
+	RouterJSON       string
+	PresetsJSON      string
+	Driver           string
+}
+
+type ConfigRoleChain struct {
+	Name  string
+	Chain []string
+}
+
+type ConfigProviderRow struct {
+	Token      string
+	Name       string
+	BaseURL    string
+	APIKeyEnv  string
+	JSONSchema bool
+	Tools      bool
+}
+
+type ConfigProviderRef struct {
+	Name      string
+	BaseURL   string
+	APIKeyEnv string
+}
+
+type ConfigProviderToggle struct {
+	Name     string
+	Excluded bool
+}
+
+type ConfigLimitRow struct {
+	Token string
+	Key   string
+	Value string
+}
+
+type ConfigFastDefaults struct {
+	YellowTokens string
+	RedTokens    string
+	YellowTurns  string
+	RedTurns     string
+	SpendBudget  string
+}
+
+const ConfigModelRowPlaceholder = "__ROW__"
+
+func ConfigModelTextareaAttrs(writable bool) templ.Attributes {
+	attrs := templ.Attributes{"spellcheck": "false", "autocomplete": "off"}
+	if !writable {
+		attrs["disabled"] = true
+	}
+	return attrs
+}
+
+func ConfigModelBuiltins() []ConfigProviderRef {
+	builtins := modelconfig.BuiltinProviders()
+	names := make([]string, 0, len(builtins))
+	for name := range builtins {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]ConfigProviderRef, 0, len(names))
+	for _, name := range names {
+		provider := builtins[name]
+		out = append(out, ConfigProviderRef{Name: name, BaseURL: provider.BaseURL, APIKeyEnv: provider.APIKeyEnv})
+	}
+	return out
+}
+
+func ConfigModelSelectAttrs(writable bool) templ.Attributes {
+	if writable {
+		return templ.Attributes{}
+	}
+	return templ.Attributes{"disabled": true}
+}
+
+func ConfigModelValueAttrs(value string, writable bool) templ.Attributes {
+	attrs := templ.Attributes{"value": value}
+	if !writable {
+		attrs["disabled"] = true
+	}
+	return attrs
+}
+
+func ConfigTextOptions(current, emptyLabel string, values [][2]string) []primitives.SelectOption {
+	options := []primitives.SelectOption{{Value: "", Label: emptyLabel, Selected: current == ""}}
+	known := false
+	for _, pair := range values {
+		if pair[0] == current {
+			known = true
+		}
+		options = append(options, primitives.SelectOption{Value: pair[0], Label: pair[1], Selected: pair[0] == current})
+	}
+	if current != "" && !known {
+		options = append(options, primitives.SelectOption{Value: current, Label: current + " (stored)", Selected: true})
+	}
+	return options
+}
+
+func ConfigModelDriverOptions(current string) []primitives.SelectOption {
+	return ConfigTextOptions(current, "default (auto)", [][2]string{{"agy", "agy"}, {"acp", "acp"}, {"api", "api"}})
+}
+
+func ConfigSkillsModeOptions(current string) []primitives.SelectOption {
+	return ConfigTextOptions(current, "default (auto)", [][2]string{{"auto", "Auto"}, {"lexical", "Lexical"}, {"off", "Off"}})
+}
+
+func ConfigGateOptions(current, emptyLabel string) []primitives.SelectOption {
+	return ConfigTextOptions(current, emptyLabel, [][2]string{{"strict", "Strict"}, {"warn", "Warn"}, {"off", "Off"}})
+}
+
+func ConfigTriStateOptions(current, emptyLabel string) []primitives.SelectOption {
+	return ConfigTextOptions(current, emptyLabel, [][2]string{{"true", "Enabled"}, {"false", "Disabled"}})
+}
+
+func ConfigFastModeOptions(current string) []primitives.SelectOption {
+	return ConfigTextOptions(current, "default (enforce)", [][2]string{{"enforce", "Enforce"}, {"warn", "Warn"}, {"off", "Off"}})
+}
+
+func ConfigFastStageOptions(current string) []primitives.SelectOption {
+	return ConfigTextOptions(current, "default (design)", [][2]string{{"design", "Design"}, {"plan", "Plan"}})
 }
 
 func ConfigKeyID(key string) string {
@@ -998,6 +1149,10 @@ func ConfigFormTrigger(entry ConfigEntry) string {
 	return "submit"
 }
 
+func ConfigSettingControlSwitch(entry ConfigEntry) primitives.SwitchProps {
+	return primitives.SwitchProps{Title: "", Description: ConfigSwitchDescription(entry), Checked: ConfigBoolValue(entry), Attributes: ConfigSwitchAttrs(entry)}
+}
+
 func ConfigShowSave(entry ConfigEntry) bool {
 	return entry.Kind != "bool" && entry.Kind != "enum"
 }
@@ -1024,10 +1179,24 @@ func ConfigEnumOptions(entry ConfigEntry) []primitives.SelectOption {
 
 func ConfigEffortOptions(current string) []primitives.SelectOption {
 	options := []primitives.SelectOption{{Value: "", Label: "Driver default", Selected: current == ""}}
+	known := false
 	for _, level := range []string{"low", "medium", "high"} {
+		if level == current {
+			known = true
+		}
 		options = append(options, primitives.SelectOption{Value: level, Label: strings.ToUpper(level[:1]) + level[1:], Selected: current == level})
 	}
+	if current != "" && !known {
+		options = append(options, primitives.SelectOption{Value: current, Label: current + " (stored)", Selected: true})
+	}
 	return options
+}
+
+func ConfigSwitchDescription(entry ConfigEntry) string {
+	if ConfigBoolValue(entry) {
+		return "Enabled"
+	}
+	return "Disabled"
 }
 
 func ConfigListItems(raw string) []string {

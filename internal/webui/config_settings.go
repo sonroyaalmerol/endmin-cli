@@ -14,7 +14,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
-const settingsRemoteWrites = "web.remote_config_writes"
+const (
+	settingsRemoteWrites  = "web.remote_config_writes"
+	modelDriverRestartKey = "models.driver"
+)
 
 type liveDefaults struct {
 	Model             string
@@ -136,7 +139,20 @@ func snapshotRestart(store *settings.Store, logger *slog.Logger) map[string]stri
 		}
 		snapshot[def.Key] = entry.Value
 	}
+	snapshot[modelDriverRestartKey] = modelDriverValue(store, logger)
 	return snapshot
+}
+
+func modelDriverValue(store *settings.Store, logger *slog.Logger) string {
+	if store == nil {
+		return ""
+	}
+	cfg, err := store.ModelConfig()
+	if err != nil {
+		logger.Warn("settings: read the model driver", "error", err)
+		return ""
+	}
+	return cfg.Driver
 }
 
 func (s *Server) pendingRestart() []string {
@@ -155,6 +171,11 @@ func (s *Server) pendingRestart() []string {
 		}
 		if s.restartSnapshot[def.Key] != entry.Value {
 			keys = append(keys, def.Key)
+		}
+	}
+	if previous, ok := s.restartSnapshot[modelDriverRestartKey]; ok {
+		if current := modelDriverValue(s.opts.Settings, s.log); current != previous {
+			keys = append(keys, modelDriverRestartKey)
 		}
 	}
 	slices.Sort(keys)
@@ -323,36 +344,76 @@ func (s *Server) handleConfigModels(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "Invalid form")
 		return
 	}
-	doc := r.FormValue("doc")
-	editor := views.ConfigModelEditor{Doc: doc, Writable: true}
-	if err := s.opts.Settings.SetModelConfig([]byte(doc)); err != nil {
-		editor.Error = err.Error()
-		s.render(w, r, http.StatusUnprocessableEntity, views.ConfigModelSection(editor))
-		return
+	var form views.ConfigModelForm
+	if raw, ok := r.PostForm["doc"]; ok {
+		doc := ""
+		if len(raw) > 0 {
+			doc = raw[0]
+		}
+		form = modelFormFromDoc([]byte(doc))
+		if err := s.opts.Settings.SetModelConfig([]byte(doc)); err != nil {
+			form.Error = err.Error()
+			s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)
+			return
+		}
+	} else {
+		form = modelFormFromValues(r.PostForm)
+		base, err := s.opts.Settings.ModelConfigDoc()
+		if err != nil {
+			form.Error = err.Error()
+			s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)
+			return
+		}
+		doc, err := modelDocFromForm(base, r.PostForm)
+		if err != nil {
+			form.Error = err.Error()
+			s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)
+			return
+		}
+		if err := s.opts.Settings.SetModelConfig(doc); err != nil {
+			form.Error = err.Error()
+			s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)
+			return
+		}
 	}
 	s.modelsMu.Lock()
 	s.modelsLoaded = false
 	s.modelsMu.Unlock()
-	if r.Header.Get("HX-Request") == "true" {
-		stored, err := s.modelDocText()
-		if err != nil {
-			editor.Error = err.Error()
-		} else {
-			editor.Doc = stored
-			editor.Saved = true
-		}
-		s.render(w, r, http.StatusOK, views.ConfigModelSection(editor))
+	if r.Header.Get("HX-Request") != "true" {
+		http.Redirect(w, r, "/config", http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, "/config", http.StatusSeeOther)
+	stored, err := s.opts.Settings.ModelConfigDoc()
+	if err != nil {
+		form.Error = err.Error()
+		s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)
+		return
+	}
+	saved := modelFormFromDoc(stored)
+	saved.Saved = true
+	s.renderModelSection(w, r, http.StatusOK, saved)
 }
 
-func (s *Server) modelDocText() (string, error) {
-	doc, err := s.opts.Settings.ModelConfigDoc()
-	if err != nil {
-		return "", err
+func (s *Server) configModelForm(r *http.Request) views.ConfigModelForm {
+	form := newModelForm()
+	if s.opts.Settings != nil {
+		doc, err := s.opts.Settings.ModelConfigDoc()
+		if err != nil {
+			s.log.Warn("settings: read the model config", "error", err)
+			form.Error = err.Error()
+		} else {
+			form = modelFormFromDoc(doc)
+		}
 	}
-	return prettyJSON(doc), nil
+	form.Models = s.modelOptions(r.Context())
+	form.Writable = s.remoteConfigWritable(r)
+	return form
+}
+
+func (s *Server) renderModelSection(w http.ResponseWriter, r *http.Request, status int, form views.ConfigModelForm) {
+	form.Models = s.modelOptions(r.Context())
+	form.Writable = s.remoteConfigWritable(r)
+	s.renderAt(w, r, status, views.ConfigModelSection(form), views.ConfigRestartBanner(s.configRestart(r), true))
 }
 
 func (s *Server) configSecretRow(r *http.Request, name string) views.ConfigSecret {

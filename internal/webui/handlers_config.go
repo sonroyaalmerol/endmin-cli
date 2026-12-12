@@ -35,13 +35,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	page.Groups, page.Skills = s.configGroups(r)
 	page.Restart = s.configRestart(r)
 	page.Secrets = s.configSecrets(r)
-	if s.opts.Settings != nil {
-		doc, err := s.modelDocText()
-		if err != nil {
-			s.log.Warn("settings: read the model config", "error", err)
-		}
-		page.ModelDoc = doc
-	}
+	page.ModelForm = s.configModelForm(r)
 	page.RoutingJSON, page.RoutingOK = readRouting(s.opts.AgentDir)
 	for _, rec := range s.store.list() {
 		page.PolicyCount += rec.policyViolations()
