@@ -108,3 +108,19 @@ func TestFlowPagesKeepCSP(t *testing.T) {
 		t.Fatalf("CSP = %q", got)
 	}
 }
+
+func TestFlowVendorAssets(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	for _, name := range []string{"cytoscape.min.js", "dagre.min.js", "cytoscape-dagre.js"} {
+		resp := get(t, s, "/static/vendor/"+name, nil)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("GET /static/vendor/%s status = %d", name, resp.Code)
+		}
+		if ct := resp.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+			t.Fatalf("vendor %s content type = %q", name, ct)
+		}
+		if resp.Body.Len() == 0 {
+			t.Fatalf("vendor %s body empty", name)
+		}
+	}
+}
