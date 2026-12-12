@@ -118,6 +118,7 @@ type flowBuilder struct {
 	order       int
 	edgeOrder   int
 	truncated   int
+	finalSeq    uint64
 	runNode     string
 	curStage    string
 	curStageNum int
@@ -692,14 +693,16 @@ func (b *flowBuilder) finish(seq uint64, failed bool) {
 		return
 	}
 	at := time.Now()
+	stamp := seq + 1
+	b.finalSeq = stamp
 	status := "ok"
 	if failed {
 		status = "failed"
 	}
-	b.resetChunk(seq, at)
+	b.resetChunk(stamp, at)
 	if node := b.nodes[b.runNode]; node != nil {
 		node.Status = status
-		node.Seq = seq
+		node.Seq = stamp
 		node.End = flowTime(at)
 	}
 	for _, node := range b.nodes {
@@ -710,13 +713,13 @@ func (b *flowBuilder) finish(seq uint64, failed bool) {
 		case "tool", "turn", "check":
 			if node.Status == "running" {
 				node.Status = status
-				node.Seq = seq
+				node.Seq = stamp
 				node.End = flowTime(at)
 			}
 		case "permission", "ui":
 			if node.Status == "waiting" {
 				node.Status = "rejected"
-				node.Seq = seq
+				node.Seq = stamp
 				node.End = flowTime(at)
 				node.Detail = setFlowField(node.Detail, "Result", "cancelled", false)
 			}
@@ -725,7 +728,7 @@ func (b *flowBuilder) finish(seq uint64, failed bool) {
 	if b.curStage != "" {
 		if node := b.nodes[b.curStage]; node != nil && node.Status == "running" {
 			node.Status = status
-			node.Seq = seq
+			node.Seq = stamp
 			node.End = flowTime(at)
 		}
 	}
@@ -743,6 +746,9 @@ func (b *flowBuilder) delta(since uint64, runID string, seq uint64, ended, faile
 	result := flowDelta{RunID: runID, Seq: seq, Ended: ended, Failed: failed}
 	if b == nil {
 		return result
+	}
+	if b.finalSeq > result.Seq {
+		result.Seq = b.finalSeq
 	}
 	result.Truncated = b.truncated
 	result.Activity = b.activity

@@ -259,3 +259,32 @@ func TestFlowFinishClosesNodes(t *testing.T) {
 		t.Fatalf("unexpected run node %+v", run)
 	}
 }
+
+func TestFlowFinishResendsClosedNodes(t *testing.T) {
+	rec := flowRecord(t)
+	rec.apply(flowStageEvent(0, "research"))
+	rec.apply(flowToolEvent("call-1", "read", acp.ToolStatusPending))
+	seq := rec.flowSnapshot(0).Seq
+	rec.finish()
+	delta := rec.flowSnapshot(seq)
+	if !delta.Ended {
+		t.Fatal("delta ended = false, want true")
+	}
+	if delta.Seq <= seq {
+		t.Fatalf("delta seq = %d, want > %d", delta.Seq, seq)
+	}
+	run := flowKind(delta, "run")
+	if len(run) != 1 {
+		t.Fatalf("run nodes = %d, want 1", len(run))
+	}
+	if run[0].Status != "ok" {
+		t.Fatalf("run status = %q, want ok", run[0].Status)
+	}
+	if run[0].Seq <= seq {
+		t.Fatalf("run seq = %d, want > %d", run[0].Seq, seq)
+	}
+	tools := flowKind(delta, "tool")
+	if len(tools) != 1 || tools[0].Status != "ok" {
+		t.Fatalf("unexpected tool nodes %+v", tools)
+	}
+}
