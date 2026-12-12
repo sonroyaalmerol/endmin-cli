@@ -278,22 +278,19 @@ func TestImplementWorkerCustomChain(t *testing.T) {
 		t.Fatalf("implementer models = %q", models)
 	}
 
+	e.t.Setenv(modelconfig.APIKeyEnvName("zai"), "")
 	e.runner.Reset()
-	e.set(func() {
-		e.zaiUsed = 100
-		e.geminiRemaining = 0
-	})
 	blocked, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "Only step 1", RunID: "run-cstm1"}, nil)
 	must(t, err)
-	if !blocked.IsError || blocked.Details["model"] != nil {
-		t.Fatalf("blocked = %+v", blocked)
+	if blocked.Details["model"] != "antigravity/gemini-4-carbon-medium" {
+		t.Fatalf("blocked = %+v, want the next configured model", blocked)
 	}
 	notes, _ := blocked.Details["notes"].([]string)
-	if len(notes) != 2 || !strings.HasPrefix(notes[0], "zai/glm-5.4: ") || !strings.HasPrefix(notes[1], "antigravity/gemini-4-carbon-medium: ") {
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "zai/glm-5.4: no API key") {
 		t.Fatalf("notes = %q, want the configured order", notes)
 	}
-	if names := e.runner.Names(); !slices.Equal(names, []string{"agy"}) {
-		t.Fatalf("commands = %v, want only the Gemini check after the depleted chain head", names)
+	if names := e.runner.Names(); len(names) != 2 || names[0] != "agy" || names[1] != "git" {
+		t.Fatalf("commands = %v, want the Gemini implementer after the keyless chain head", names)
 	}
 
 	runner := &workertest.Runner{}

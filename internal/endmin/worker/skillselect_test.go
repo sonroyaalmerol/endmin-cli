@@ -9,6 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
@@ -149,10 +150,9 @@ func TestSkillsReachTheImplementer(t *testing.T) {
 	run := store.RunDir("run-skill1")
 	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
 	writeRun(t, store, filepath.Join(run, "task.md"), "Fix the golang retry\n")
-	e.set(func() {
-		e.geminiRemaining = 0
-		e.zaiUsed = 50
-	})
+	cfg := endmintest.TestPrefs()
+	cfg.Roles[role.Implementer] = []string{"zai/glm-5.4"}
+	e.impl = worker.NewImplementWorker(e.deps(cfg, nil, nil))
 	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
 		if len(call.Args) > 0 && call.Args[0] == "status" {
 			return workertest.OK(""), nil

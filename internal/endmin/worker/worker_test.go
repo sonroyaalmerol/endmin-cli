@@ -460,23 +460,6 @@ func TestImplementWorker(t *testing.T) {
 	e.fake.SetCwd(e.repo)
 
 	e.set(func() {
-		e.geminiRemaining = 0
-		e.zaiUsed = 100
-		e.ollamaRemaining = 0
-		e.goLimited = true
-	})
-	blocked, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "Only step 1", RunID: "run-impl1"}, nil)
-	must(t, err)
-	if !blocked.IsError || !slices.Equal(e.runner.Names(), []string{"agy"}) {
-		t.Fatalf("blocked = %+v calls = %v", blocked, e.runner.Names())
-	}
-	notes, _ := blocked.Details["notes"].([]string)
-	if !strings.HasPrefix(blocked.Text, "No implementation model has quota right now (antigravity/gemini-4-carbon-medium: 0% Gemini quota remaining; zai/glm-5.4: 0% included headroom; ollama-cloud/kimi-k2.7-code: 0% included headroom; opencode-go/deepseek-v4.1-flash: 0% included headroom). End Execute with outcome blocked and record this; do not edit code yourself.") || len(notes) != 4 {
-		t.Fatalf("blocked text = %q notes = %v", blocked.Text, notes)
-	}
-
-	e.set(func() {
-		e.geminiRemaining = 0.8
 		e.agyResponse = "## Changes\nDone.\n\n## Checks\nnone\n\nOUTCOME: done"
 	})
 	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
@@ -510,10 +493,10 @@ func TestImplementWorker(t *testing.T) {
 	if !slices.Equal(last.Args, []string{"status", "--short"}) || last.Opts.Timeout != 5*time.Second || last.Opts.MaxBuffer != 64*1024 || last.Opts.Cwd != e.repo {
 		t.Fatalf("status call = %+v", last)
 	}
-	if names := e.runner.Names(); !slices.Equal(names, []string{"agy", "agy", "git"}) {
+	if names := e.runner.Names(); !slices.Equal(names, []string{"agy", "git"}) {
 		t.Fatalf("commands = %v", names)
 	}
-	agyCall := e.runner.Calls()[1]
+	agyCall := e.runner.Calls()[0]
 	if !slices.Equal(agyCall.Args[:7], []string{"--model", "gemini-4-carbon-medium", "--dangerously-skip-permissions", "--output-format", "stream-json", "--print-timeout", "2400s"}) || !strings.Contains(agyCall.Args[len(agyCall.Args)-1], "OUTCOME:") {
 		t.Fatalf("agy argv = %q", agyCall.Args)
 	}
@@ -528,33 +511,33 @@ func prepareImplementRun(e *env, id string) string {
 	return run
 }
 
-func TestImplementWorkerSkipsAuthProvidersAndLimitedModels(t *testing.T) {
+func TestImplementWorkerFailsOverInChainOrder(t *testing.T) {
 	e := newEnv(t)
 	prepareImplementRun(e, "run-skip1")
-	e.set(func() {
-		e.geminiRemaining = 0
-		e.zaiUsed = 50
-	})
+	cfg := endmintest.TestPrefs()
+	cfg.Roles[role.Implementer] = []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
+	e.impl = worker.NewImplementWorker(e.deps(cfg, nil, nil))
+	ctx := context.Background()
 	e.set(func() { e.llmStatus = http.StatusUnauthorized })
-	result, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "retry", RunID: "run-skip1"}, nil)
+	result, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "retry", RunID: "run-skip1"}, nil)
 	must(t, err)
-	if !result.IsError {
-		t.Fatalf("auth result = %+v", result)
+	notes, _ := result.Details["notes"].([]string)
+	if !result.IsError || result.Details["model"] != "ollama-cloud/kimi-k2.7-code" || len(notes) != 2 || !strings.HasPrefix(notes[0], "zai/glm-5.4: authentication failed") || !strings.HasPrefix(notes[1], "ollama-cloud/kimi-k2.7-code: authentication failed") {
+		t.Fatalf("auth result = %+v notes = %v", result, notes)
 	}
-	skipped := worker.SkipSet(e.impl)
-	if !skipped["zai"] {
-		t.Fatalf("skipped providers = %v, want zai", skipped)
+
+	blocked, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "retry", RunID: "run-skip1"}, nil)
+	must(t, err)
+	if !blocked.IsError || !strings.HasPrefix(blocked.Text, "No implementation model is available right now (zai/glm-5.4: authentication failed; ollama-cloud/kimi-k2.7-code: authentication failed).") {
+		t.Fatalf("blocked = %+v", blocked)
 	}
 
 	e.impl.ClearSkipped()
-	e.set(func() { e.llmStatus = http.StatusTooManyRequests })
-	result, err = e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "retry", RunID: "run-skip1"}, nil)
+	e.set(func() { e.llmStatus = 0 })
+	done, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "retry", RunID: "run-skip1"}, nil)
 	must(t, err)
-	if !result.IsError {
-		t.Fatalf("rate-limit result = %+v", result)
-	}
-	if models := worker.ModelSkipSet(e.impl); len(models) == 0 {
-		t.Fatalf("skipped models = %v, want at least one", models)
+	if done.IsError || done.Details["model"] != "zai/glm-5.4" {
+		t.Fatalf("cleared result = %+v", done)
 	}
 }
 

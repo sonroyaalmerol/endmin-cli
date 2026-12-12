@@ -4,23 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"net/http"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
@@ -36,9 +33,9 @@ const (
 var (
 	implementerQuotaRe         = regexp.MustCompile(`(?i)\b(?:402|429|quota|rate[- ]limit|insufficient balance|resource[_ -]exhausted)\b`)
 	implementerOverloadRe      = regexp.MustCompile(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded\b|\boverload\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b`)
-	implementerRejectRe        = regexp.MustCompile(`(?i)\b400\b[^\n]*\binvalid params\b|\bdoes not support\b|\bmax[ _-]tokens\b|\bcontext length\b|\b403\b[^\n]*\bnot available on\b[^\n]*\bplan\b|\bmodel not found\b|\bunsupported\b`)
 	implementerEditRe          = regexp.MustCompile(`(?i)write|edit|replace|create_file|patch`)
 	implementerOverloadBackoff = []time.Duration{2 * time.Second, 5 * time.Second}
+	implementerStop            = errors.New("implementer: stop")
 )
 
 type ImplementParams struct {
@@ -138,19 +135,6 @@ func implementerFailureSummary(failures []implementerFailure) string {
 	return strings.Join(parts, "; ")
 }
 
-func withoutSkippedModels(inv inventory.Set, skipped map[string]bool) inventory.Set {
-	if len(skipped) == 0 {
-		return inv
-	}
-	inv.Worker = slices.DeleteFunc(slices.Clone(inv.Worker), func(model ports.Model) bool {
-		return skipped[model.Key()]
-	})
-	inv.Agy = slices.DeleteFunc(slices.Clone(inv.Agy), func(model ports.Model) bool {
-		return skipped[model.Key()]
-	})
-	return inv
-}
-
 func runAntigravityImplementer(ctx context.Context, runner Runner, id, prompt, cwd string, feed *Feed) (ImplementResult, error) {
 	col := &agyCollector{}
 	var onLine func(string)
@@ -229,19 +213,6 @@ func runLLMImplementer(ctx context.Context, client *llm.Client, ref ports.ModelR
 	return ImplementResult{OK: true, Edits: edits, Text: strings.TrimSpace(output.Markdown)}, nil
 }
 
-func skipForError(w *ImplementWorker, model string, err error) bool {
-	if errors.Is(err, llm.ErrAuth) || errors.Is(err, llm.ErrNoKey) {
-		w.skipProvider(availability.ProviderOf(model))
-		return true
-	}
-	var httpErr *llm.HTTPError
-	if errors.As(err, &httpErr) && httpErr.Status == http.StatusTooManyRequests {
-		w.skipModel(model)
-		return true
-	}
-	return false
-}
-
 func tailRunes(text string, n int) string {
 	runes := []rune(text)
 	if len(runes) <= n {
@@ -251,58 +222,66 @@ func tailRunes(text string, n int) string {
 }
 
 type ImplementWorker struct {
-	deps          Deps
-	mu            sync.Mutex
-	skipped       map[string]bool
-	skippedModels map[string]bool
+	deps   Deps
+	mu     sync.Mutex
+	ledger *failover.Ledger
 }
 
 func NewImplementWorker(deps Deps) *ImplementWorker {
-	return &ImplementWorker{deps: deps.withDefaults(), skipped: map[string]bool{}, skippedModels: map[string]bool{}}
-}
-
-func (w *ImplementWorker) skipSet() map[string]bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	out := make(map[string]bool, len(w.skipped))
-	maps.Copy(out, w.skipped)
-	return out
+	return &ImplementWorker{deps: deps.withDefaults(), ledger: failover.NewLedger(nil)}
 }
 
 func (w *ImplementWorker) ClearSkipped() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.skipped = map[string]bool{}
-	w.skippedModels = map[string]bool{}
+	w.ledger = failover.NewLedger(nil)
 }
 
-func (w *ImplementWorker) modelSkipSet() map[string]bool {
+func (w *ImplementWorker) failoverLedger() *failover.Ledger {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	out := make(map[string]bool, len(w.skippedModels))
-	maps.Copy(out, w.skippedModels)
-	return out
+	return w.ledger
 }
 
-func (w *ImplementWorker) skipModel(model string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.skippedModels[model] = true
+func (w *ImplementWorker) runnable(ctx context.Context) failover.Runnable {
+	cfg := w.deps.Config.Models
+	api := inventory.APIRunnable(ctx, cfg, llm.KeyResolver{Providers: cfg.Providers, AgentDir: w.deps.Store.AgentDir, Secrets: w.deps.Config.Secrets})
+	agy := map[string]bool{}
+	var agyErr error
+	if w.deps.NoAntigravity {
+		agyErr = availability.ErrAntigravityDisabled
+	} else {
+		models, err := w.deps.Agy.Models(ctx)
+		agyErr = err
+		for _, model := range models {
+			agy[modelconfig.AntigravityKey(model.ID)] = true
+		}
+	}
+	return func(key string) (bool, string) {
+		if !modelconfig.IsAntigravity(key) {
+			return api(key)
+		}
+		if agyErr != nil {
+			return false, agyErr.Error()
+		}
+		if !agy[key] {
+			return false, "not listed by agy models"
+		}
+		return true, ""
+	}
 }
 
-func (w *ImplementWorker) skipProvider(provider string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.skipped[provider] = true
-}
-
-func (w *ImplementWorker) geminiReading(ctx context.Context) (availability.Reading, error) {
-	return w.deps.geminiReading(ctx)
-}
-
-func (w *ImplementWorker) geminiCheck(ctx context.Context) (availability.Availability, error) {
-	r, err := w.geminiReading(ctx)
-	return r.Availability, err
+func (w *ImplementWorker) walk(ctx context.Context, notes *[]string, try func(string) error) (string, error) {
+	return failover.Walk(ctx, failover.WalkOptions{
+		Slot:     string(role.Implementer),
+		List:     w.deps.Config.Models.Chain(role.Implementer),
+		Runnable: w.runnable(ctx),
+		Ledger:   w.failoverLedger(),
+		Try:      try,
+		OnSkip: func(model, reason string) {
+			*notes = append(*notes, fmt.Sprintf("%s: %s", model, reason))
+		},
+	})
 }
 
 func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, onUpdate Update) (ToolResult, error) {
@@ -332,132 +311,66 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	if planBytes, err := store.ReadFile(filepath.Join(run, "03_plan", "output", "plan.md")); err == nil {
 		plan = string(planBytes)
 	}
-	skipped := w.skipSet()
-	cfg := w.deps.Config.Models
-	inv := w.deps.inventory(ctx)
-	prompt := router.ImplementerPrompt(string(taskBytes), plan, params.Prompt)
-	chain, missing := inv.Candidates(role.Implementer, cfg.Chain(role.Implementer))
-	if missing != nil {
-		chain = nil
-	}
-	meter := availability.NewMeter(host, w.deps.Doer, w.deps.Endpoints, w.geminiReading)
-	pick := router.PickOptions{Meter: meter}
+	prompt := ImplementerPrompt(string(taskBytes), plan, params.Prompt)
 	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
 	skillSel, _ := w.deps.selectSkills(brief, cwd)
 	prompt += skillText(skillSel, skills.AccessRead)
-	var routed routeTask
-	var decision router.Decision
-	routerDecided := false
-	if w.deps.routingEnabled() {
-		routed = w.deps.routeTask(params.RunID, role.Implementer.Spec().RouterStage, brief, chain)
-		pick = router.PickOptions{
-			Stage:  role.Implementer.Spec().RouterStage,
-			Prompt: brief,
-			Demote: routed.exclude,
-			Meter:  meter,
-			Router: func(ctx context.Context, _, text string, keys []string) router.Decision {
-				if !routerDecided {
-					decision = routed.decide(ctx, w.deps, meter, text, keys)
-					routerDecided = true
-				}
-				return decision
-			},
-		}
-	}
-	pickModel := func() (router.ImplementerChoice, error) {
-		filtered := withoutSkippedModels(inv, w.modelSkipSet())
-		return router.PickImplementerWith(ctx, cfg, filtered, host, w.deps.Doer, w.deps.Endpoints, skipped, w.geminiCheck, pick)
-	}
-	choice, err := pickModel()
-	if err != nil {
-		return ToolResult{}, err
-	}
 	var (
-		model       string
-		picked      []string
-		routerNotes []string
-		failures    []implementerFailure
-		feed        *Feed
-		result      ImplementResult
+		model      string
+		notes      []string
+		failures   []implementerFailure
+		feed       *Feed
+		result     ImplementResult
+		lastRunErr error
+		lastLog    int64
 	)
-	suffix := ""
-	var lastLog int64
-	for attempts := 0; ; attempts++ {
-		if choice.Model == "" {
-			if len(failures) > 0 {
-				break
-			}
-			details := map[string]any{"notes": choice.Notes}
-			if routed.key != "" {
-				details["router"] = routed.notes(decision)
-			}
-			return ToolResult{
-				Text:    fmt.Sprintf(NoImplementationModelFmt, strings.Join(choice.Notes, "; ")),
-				Details: details,
-				IsError: true,
-			}, nil
-		}
-		if attempts >= len(chain) {
-			break
-		}
-		model = choice.Model
-		picked = choice.Notes
-		if routed.key != "" {
-			picked = choice.Notes[len(decision.Notes):]
-		}
-		if attempts == 0 && routed.key != "" {
-			routerNotes = append(routed.notes(decision), picked...)
-			suffix = routerSuffix(routerNotes)
-		}
-		if routed.key != "" {
-			routed.record(w.deps, model)
-		}
+	try := func(candidate string) error {
 		stamp := time.Now().UnixMilli()
 		if stamp <= lastLog {
 			stamp = lastLog + 1
 		}
 		lastLog = stamp
 		logPath := filepath.Join(LogDirectory(w.deps.Store.AgentDir), fmt.Sprintf(ImplementLogFmt, stamp))
-		feed = CreateFeed(host, w.deps.Widgets, fmt.Sprintf(ImplementerFeedLabelFmt, model), logPath, onUpdate)
+		feed = CreateFeed(host, w.deps.Widgets, fmt.Sprintf(ImplementerFeedLabelFmt, candidate), logPath, onUpdate)
 		if note := skillNote(skillSel); note != "" {
 			feed.Add(note)
 		}
-		if attempts == 0 && routed.key != "" {
-			for _, note := range routerNotes {
-				feed.Add(note)
-			}
-		} else {
-			for _, note := range picked {
-				feed.Add(note)
-			}
+		for _, note := range notes {
+			feed.Add(note)
 		}
-		var runErr error
-		result, runErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: model, Prompt: prompt, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID)})
-		feed.Finish(implementFeedSummary(result, runErr))
-		if runErr != nil {
-			failures = append(failures, implementerFailure{model: model, err: runErr.Error()})
-			if ctx.Err() == nil && skipForError(w, model, runErr) {
-				choice, err = pickModel()
-				if err != nil {
-					return ToolResult{}, err
-				}
-				continue
-			}
-			return ToolResult{}, runErr
+		model = candidate
+		result, lastRunErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, Prompt: prompt, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID)})
+		feed.Finish(implementFeedSummary(result, lastRunErr))
+		if lastRunErr != nil {
+			failures = append(failures, implementerFailure{model: candidate, err: lastRunErr.Error()})
+			return lastRunErr
 		}
 		if result.OK {
-			break
+			return nil
 		}
-		failures = append(failures, implementerFailure{model: model, err: result.Error})
-		if ctx.Err() == nil && !result.Killed && result.Edits == 0 && !implementerQuotaRe.MatchString(result.Error) && (implementerRejectRe.MatchString(result.Error) || implementerOverloadRe.MatchString(result.Error)) {
-			w.skipModel(model)
-			choice, err = pickModel()
-			if err != nil {
-				return ToolResult{}, err
+		failures = append(failures, implementerFailure{model: candidate, err: result.Error})
+		if result.Killed || result.Edits != 0 || implementerQuotaRe.MatchString(result.Error) {
+			return implementerStop
+		}
+		if kind := failover.ClassifyText(result.Error); kind != failover.None {
+			return failover.With(kind, implementerStop)
+		}
+		return implementerStop
+	}
+	walked, walkErr := w.walk(ctx, &notes, try)
+	if walked != "" {
+		model = walked
+	}
+	if walkErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if lastRunErr != nil {
+				return ToolResult{}, lastRunErr
 			}
-			continue
+			return ToolResult{}, ctxErr
 		}
-		break
+		if lastRunErr != nil && errors.Is(walkErr, lastRunErr) {
+			return ToolResult{}, lastRunErr
+		}
 	}
 	status, err := runner.Run(ctx, "git", []string{"status", "--short"}, RunOpts{Cwd: cwd, Timeout: 5 * time.Second, MaxBuffer: 64 * 1024}, nil)
 	if err != nil {
@@ -467,25 +380,35 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	if changed == "" {
 		changed = NoWorkingTreeChanges
 	}
-	details := map[string]any{"model": model, "edits": result.Edits}
-	if routed.key != "" {
-		details["router"] = routerNotes
-	} else if len(picked) > 0 {
-		details["notes"] = picked
-	}
-	if !result.OK {
-		if ctx.Err() == nil && !result.Killed && implementerQuotaRe.MatchString(result.Error) {
-			w.skipProvider(availability.ProviderOf(model))
+	if walkErr != nil {
+		if len(failures) == 0 {
+			details := map[string]any{}
+			if len(notes) > 0 {
+				details["notes"] = notes
+			}
+			return ToolResult{
+				Text:    fmt.Sprintf(NoImplementationModelFmt, strings.Join(notes, "; ")),
+				Details: details,
+				IsError: true,
+			}, nil
 		}
 		next := ""
-		if w.skipSet()[availability.ProviderOf(model)] {
+		if w.ledger.Dead(model) {
 			next = ProviderSkippedNote
 		}
+		details := map[string]any{"model": model, "edits": result.Edits}
+		if len(notes) > 0 {
+			details["notes"] = notes
+		}
 		return ToolResult{
-			Text:    fmt.Sprintf(ImplementerFailedFmt, model, implementerFailureSummary(failures), next, feed.Path(), changed) + suffix,
+			Text:    fmt.Sprintf(ImplementerFailedFmt, model, implementerFailureSummary(failures), next, feed.Path(), changed),
 			Details: details,
 			IsError: true,
 		}, nil
+	}
+	details := map[string]any{"model": model, "edits": result.Edits}
+	if len(notes) > 0 {
+		details["notes"] = notes
 	}
 	report := TruncateHead(result.Text, SummaryLimit).Content
 	artifact, err := WriteWorkerArtifact(store, filepath.Join(run, "04_execute", "output"), string(role.Implementer.Spec().Stage), fmt.Sprintf(ImplementArtifactFmt, model, report, changed))
@@ -499,7 +422,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 		"model":    model,
 	})
 	return ToolResult{
-		Text:    fmt.Sprintf(ImplementationDoneFmt, model, result.Edits, artifact, feed.Path(), report, changed) + suffix,
+		Text:    fmt.Sprintf(ImplementationDoneFmt, model, result.Edits, artifact, feed.Path(), report, changed),
 		Details: details,
 	}, nil
 }

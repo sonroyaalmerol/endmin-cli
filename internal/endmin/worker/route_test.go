@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -75,184 +74,6 @@ func (e *env) routerNotes(res worker.ToolResult) []string {
 
 func hasPrefix(notes []string, prefix string) bool {
 	return slices.ContainsFunc(notes, func(note string) bool { return strings.HasPrefix(note, prefix) })
-}
-
-func TestRouter_ImplementWorkerPicksTheFavouredModel(t *testing.T) {
-	e := newEnv(t)
-	e.enableRouter(t, snapshotFavouring(map[string]map[string]float64{
-		"gemini-4-carbon-medium": scoreRow(80, 80),
-		"glm-5.4":                scoreRow(60, 60),
-		"kimi-k2.7-code":         scoreRow(95, 70),
-		"deepseek-v4.1-flash":    scoreRow(70, 70),
-	}), nil)
-	calls := e.scriptDecider(`{"c":"coding","p":0.9}`)
-	store := workflow.New(e.agentDir)
-	run := store.RunDir("run-route1")
-	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
-	writeRun(t, store, filepath.Join(run, "task.md"), "Fix retry\n")
-	writeRun(t, store, filepath.Join(run, "03_plan", "output", "plan.md"), "1. edit retry.go\n")
-	e.set(func() {
-		e.geminiRemaining = 0.8
-	})
-	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if len(call.Args) > 0 && call.Args[0] == "status" {
-			return workertest.OK(""), nil
-		}
-		return e.exec(call)
-	}
-	ctx := context.Background()
-	params := worker.ImplementParams{Prompt: "Only step 1", RunID: "run-route1"}
-
-	done, err := e.impl.Execute(ctx, params, nil)
-	must(t, err)
-	if done.IsError || done.Details["model"] != "ollama-cloud/kimi-k2.7-code" || done.Details["edits"] != 0 {
-		t.Fatalf("routed result = %+v", done)
-	}
-	notes := e.routerNotes(done)
-	if len(notes) != 2 || notes[0] != "router[prior]: ollama-cloud/kimi-k2.7-code U=0.94 [standard] | opencode-go/deepseek-v4.1-flash U=0.60 [light]" || notes[1] != "router: tier ceiling standard for execute; above-ceiling models kept as fallbacks" {
-		t.Fatalf("router notes = %q", notes)
-	}
-	if !strings.HasSuffix(done.Text, "\n\nRouter: "+strings.Join(notes, "; ")) {
-		t.Fatalf("the primary must see the router note: %q", done.Text)
-	}
-	if *calls != 0 {
-		t.Fatalf("the execute prior must skip the decider: %d calls", *calls)
-	}
-	if usage := agyUsageCalls(e); usage != 1 {
-		t.Fatalf("ranking must read Gemini quota exactly once per dispatch: %d agy usage calls among %v", usage, e.runner.Names())
-	}
-	if model, ok := agyReviewModel(e); ok {
-		t.Fatalf("the top-ranked ready model must be used, so Antigravity is never run: %q", model)
-	}
-	if len(e.fake.SetModels) != 0 {
-		t.Fatal("the router must never switch the primary model")
-	}
-	if models := e.llmModels(); !slices.Contains(models, "kimi-k2.7-code") {
-		t.Fatalf("implementer models = %q", models)
-	}
-	updates := widgetLineCalls(e)
-	if !slices.ContainsFunc(updates, func(lines []string) bool { return hasPrefix(lines, "   router[prior]: ") }) {
-		t.Fatalf("the router note must reach the widget/onUpdate feed: %q", updates)
-	}
-	logPath, _, _ := strings.Cut(strings.SplitN(done.Text, "; activity log: ", 2)[1], "\n")
-	content, err := os.ReadFile(logPath)
-	must(t, err)
-	if !strings.Contains(string(content), notes[0]+"\n") {
-		t.Fatalf("activity log must record the router note: %q", content)
-	}
-
-	e.runner.Reset()
-	retry, err := e.impl.Execute(ctx, params, nil)
-	must(t, err)
-	if retry.IsError || retry.Details["model"] != "antigravity/gemini-4-carbon-medium" {
-		t.Fatalf("the second identical dispatch must demote the model already used: %+v", retry)
-	}
-	notes = e.routerNotes(retry)
-	want := "router: retry 1; floor raised to 0.65; tier ceiling frontier; demoted ollama-cloud/kimi-k2.7-code"
-	if !hasPrefix(notes, "router[prior]: ollama-cloud/kimi-k2.7-code U=0.94 [standard] | antigravity/gemini-4-carbon-medium U=0.75 [frontier]") || !slices.Contains(notes, want) {
-		t.Fatalf("retry notes = %q, want %q", notes, want)
-	}
-	if !strings.HasSuffix(retry.Text, "\n\nRouter: "+strings.Join(notes, "; ")) {
-		t.Fatalf("retry text = %q", retry.Text)
-	}
-
-	e.runner.Reset()
-	third, err := e.impl.Execute(ctx, params, nil)
-	must(t, err)
-	if third.IsError || third.Details["model"] != "zai/glm-5.4" {
-		t.Fatalf("the third dispatch must demote both used models behind the rest of the configured order: %+v", third)
-	}
-	notes = e.routerNotes(third)
-	if !slices.Contains(notes, "router: retry 2; floor raised to 0.80; tier ceiling frontier; demoted antigravity/gemini-4-carbon-medium, ollama-cloud/kimi-k2.7-code") {
-		t.Fatalf("third notes = %q", notes)
-	}
-
-	e.runner.Reset()
-	e.set(func() {
-		e.geminiRemaining = 0
-		e.goLimited = true
-		e.zaiUsed = 100
-	})
-	onlyReady, err := e.impl.Execute(ctx, params, nil)
-	must(t, err)
-	if onlyReady.IsError || onlyReady.Details["model"] != "ollama-cloud/kimi-k2.7-code" {
-		t.Fatalf("a demoted model must still be used when it is the only ready one: %+v", onlyReady)
-	}
-	notes = e.routerNotes(onlyReady)
-	probeOrder := []string{"router[prior]: ollama-cloud/kimi-k2.7-code U=1.00 [standard]", "router: retry 3; floor raised to 0.90; tier ceiling frontier; demoted antigravity/gemini-4-carbon-medium, ollama-cloud/kimi-k2.7-code, zai/glm-5.4", "opencode-go/deepseek-v4.1-flash: 0% included headroom", "antigravity/gemini-4-carbon-medium: 0% Gemini quota remaining", "zai/glm-5.4: 0% included headroom"}
-	if !slices.Equal(notes, probeOrder) {
-		t.Fatalf("not-ready fallbacks must be noted in probe order: %q", notes)
-	}
-
-	e.runner.Reset()
-	e.set(func() {
-		e.ollamaRemaining = 0
-		e.zaiUsed = 100
-	})
-	blocked, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "Only step 1, nothing is ready", RunID: "run-route1"}, nil)
-	must(t, err)
-	if !blocked.IsError || blocked.Details["model"] != nil {
-		t.Fatalf("blocked = %+v", blocked)
-	}
-	if notes := e.routerNotes(blocked); !hasPrefix(notes, "router[prior]: ") {
-		t.Fatalf("blocked router notes = %q", notes)
-	}
-	if !strings.HasPrefix(blocked.Text, "No implementation model has quota right now (router[prior]: ") {
-		t.Fatalf("blocked text = %q", blocked.Text)
-	}
-
-	e.runner.Reset()
-	other, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "Only step 2", RunID: "run-route1"}, nil)
-	must(t, err)
-	notes = e.routerNotes(other)
-	if slices.Contains(notes, "router: retry") {
-		t.Fatalf("a new task text or run must start without demotions: %q", notes)
-	}
-	if len(e.fake.SetModels) != 0 || *calls != 0 {
-		t.Fatalf("setModel calls = %d, decider calls = %d", len(e.fake.SetModels), *calls)
-	}
-}
-
-func TestRouter_ImplementerFavouredNotReadyFallsThrough(t *testing.T) {
-	e := newEnv(t)
-	e.enableRouter(t, snapshotFavouring(map[string]map[string]float64{
-		"gemini-4-carbon-medium": scoreRow(60, 60),
-		"glm-5.4":                scoreRow(70, 70),
-		"kimi-k2.7-code":         scoreRow(95, 70),
-	}), func(block *modelconfig.Router) {
-		step := 0.1
-		block.RetryFloorStep = &step
-		block.WorkerCandidates = []string{"ollama-cloud/kimi-k2.7-code", "zai/glm-5.4"}
-	})
-	store := workflow.New(e.agentDir)
-	run := store.RunDir("run-route3")
-	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
-	writeRun(t, store, filepath.Join(run, "task.md"), "Fix retry\n")
-	e.set(func() {
-		e.geminiRemaining = 0.8
-		e.ollamaRemaining = 0
-	})
-	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if len(call.Args) > 0 && call.Args[0] == "status" {
-			return workertest.OK(""), nil
-		}
-		return e.exec(call)
-	}
-	res, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "Step 1", RunID: "run-route3"}, nil)
-	must(t, err)
-	if res.IsError || res.Details["model"] != "zai/glm-5.4" {
-		t.Fatalf("result = %+v, want the next ranked ready model", res)
-	}
-	notes := e.routerNotes(res)
-	if !hasPrefix(notes, "router[prior]: ollama-cloud/kimi-k2.7-code U=") || !slices.Contains(notes, "ollama-cloud/kimi-k2.7-code: 0% included headroom") {
-		t.Fatalf("notes = %q, want the ranking then the not-ready favourite", notes)
-	}
-	if hasPrefix(notes, "router[prior]: antigravity") || len(notes) != 3 || notes[2] != "ollama-cloud/kimi-k2.7-code: 0% included headroom" {
-		t.Fatalf("keys outside workerCandidates must be demoted, not ranked: %q", notes)
-	}
-	if len(e.fake.SetModels) != 0 {
-		t.Fatal("the router must never switch the primary model")
-	}
 }
 
 func TestRouter_AgyDiscoveryFavoursTheRankedScout(t *testing.T) {
@@ -614,56 +435,6 @@ func expectHits(t *testing.T, e *env, want map[string]int, usage int) {
 		t.Fatalf("agy usage calls = %d, want %d", got, usage)
 	}
 }
-
-func TestRouter_QuotaUtilizationRanksTheImplementerPools(t *testing.T) {
-	e := newEnv(t)
-	e.enableRouter(t, snapshotFavouring(map[string]map[string]float64{
-		"gemini-4-carbon-medium": endmintest.Uniform(60),
-		"glm-5.4":                endmintest.Uniform(60),
-		"kimi-k2.7-code":         endmintest.Uniform(70),
-		"deepseek-v4.1-flash":    endmintest.Uniform(70),
-	}), nil)
-	store := workflow.New(e.agentDir)
-	run := store.RunDir("run-quota1")
-	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
-	writeRun(t, store, filepath.Join(run, "task.md"), "Fix retry\n")
-	e.set(func() {
-		e.geminiRemaining = 0.5
-		e.ollamaRemaining = 100
-		e.goUsed = 95
-	})
-	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
-		if len(call.Args) > 0 && call.Args[0] == "status" {
-			return workertest.OK(""), nil
-		}
-		return e.exec(call)
-	}
-	ctx := context.Background()
-
-	idle, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "Only step 1", RunID: "run-quota1"}, nil)
-	must(t, err)
-	notes := e.routerNotes(idle)
-	want := []string{"router[prior]: ollama-cloud/kimi-k2.7-code U=0.63 [standard] | opencode-go/deepseek-v4.1-flash U=0.47 [light]", "router: Pareto-dominated: opencode-go/deepseek-v4.1-flash"}
-	if idle.IsError || idle.Details["model"] != "ollama-cloud/kimi-k2.7-code" || !slices.Equal(notes, want) {
-		t.Fatalf("the idle pool must outrank the near-exhausted one for the same quality: %+v notes %q", idle, notes)
-	}
-	expectHits(t, e, map[string]int{"/mimo": 1, "/go": 1}, 1)
-
-	e.runner.Reset()
-	e.set(func() {
-		e.ollamaRemaining = 5
-		e.goUsed = 0
-	})
-	busy, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "Only step 2", RunID: "run-quota1"}, nil)
-	must(t, err)
-	notes = e.routerNotes(busy)
-	want = []string{"router[prior]: opencode-go/deepseek-v4.1-flash U=0.63 [light] | ollama-cloud/kimi-k2.7-code U=0.47 [standard]", "router: Pareto-dominated: ollama-cloud/kimi-k2.7-code"}
-	if busy.IsError || busy.Details["model"] != "opencode-go/deepseek-v4.1-flash" || !slices.Equal(notes, want) {
-		t.Fatalf("the pools must swap once the other one is nearly spent: %+v notes %q", busy, notes)
-	}
-	expectHits(t, e, map[string]int{"/mimo": 2, "/go": 2}, 1)
-}
-
 func TestRouter_QuotaUtilizationRanksTheScoutPools(t *testing.T) {
 	e := newEnv(t)
 	e.enableRouter(t, snapshotFavouring(map[string]map[string]float64{
@@ -799,7 +570,6 @@ func TestRouter_NeverDispatchesIneligibleModels(t *testing.T) {
 	)
 	cfg := endmintest.TestPrefs()
 	cfg.Roles[role.Scout] = []string{"opencode-go/grok-4.7", "zai/glm-5.3-flash"}
-	cfg.Roles[role.Implementer] = []string{"opencode-go/grok-4.7", "ollama-cloud/kimi-k2.7-code"}
 	e.enableRouterConfig(t, snapshotFavouring(map[string]map[string]float64{
 		"grok-4.7":       scoreRow(99, 99),
 		"kimi-k2.7-code": scoreRow(70, 70),
@@ -820,17 +590,6 @@ func TestRouter_NeverDispatchesIneligibleModels(t *testing.T) {
 		return e.exec(call)
 	}
 	ctx := context.Background()
-
-	done, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "Only step 1", RunID: "run-elig1"}, nil)
-	must(t, err)
-	if done.IsError || done.Details["model"] != "ollama-cloud/kimi-k2.7-code" {
-		t.Fatalf("implement_worker = %+v, want ollama-cloud/kimi-k2.7-code", done)
-	}
-	for _, call := range e.runner.Calls() {
-		if slices.Contains(call.Args, "opencode-go/grok-4.7") {
-			t.Fatalf("grok-4.7 must never be dispatched: %+v", call)
-		}
-	}
 
 	e.runner.Reset()
 	explored, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Explore repo"}, nil)

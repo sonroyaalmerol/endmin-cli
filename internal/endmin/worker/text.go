@@ -134,7 +134,7 @@ const (
 	ParamImplementPromptDesc       = "What to implement or fix in this pass."
 	ParamImplementRunIDDesc        = "Filled in automatically in the Execute stage."
 
-	NoImplementationModelFmt    = "No implementation model has quota right now (%s). End Execute with outcome blocked and record this; do not edit code yourself."
+	NoImplementationModelFmt    = "No implementation model is available right now (%s). End Execute with outcome blocked and record this; do not edit code yourself."
 	ImplementerFeedLabelFmt     = "Implementer %s"
 	ImplementLogFmt             = "implement-%d.log"
 	ImplementerOverloadRetryFmt = "implementer: %s is overloaded; retrying in %s"

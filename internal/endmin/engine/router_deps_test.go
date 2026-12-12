@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 )
 
-func TestEngineWiresTheRouterIntoTheWorkers(t *testing.T) {
+func TestEngineWiresTheRouterIntoTheDiscoverWorker(t *testing.T) {
 	e := newEnv(t)
 	snap := router.Snapshot{
 		Release: "2025-06-01",
@@ -50,25 +49,26 @@ func TestEngineWiresTheRouterIntoTheWorkers(t *testing.T) {
 
 	first, err := routed.Execute(e.ctx, worker.ToolImplementWorkerName, "call-1", params, nil)
 	must(t, err)
-	notes, _ := first.Details["router"].([]string)
-	if first.IsError || first.Details["model"] != "ollama-cloud/kimi-k2.7-code" || len(notes) == 0 || !strings.HasPrefix(notes[0], "router[prior]: ollama-cloud/kimi-k2.7-code U=") {
-		t.Fatalf("routed implement = %+v notes %q", first, notes)
+	if first.IsError || first.Details["model"] != "antigravity/gemini-4-carbon-medium" {
+		t.Fatalf("implement = %+v, want the configured chain head", first)
+	}
+	if _, routed := first.Details["router"]; routed {
+		t.Fatalf("the implementer must not route: %+v", first)
 	}
 	second, err := routed.Execute(e.ctx, worker.ToolImplementWorkerName, "call-2", params, nil)
 	must(t, err)
-	notes, _ = second.Details["router"].([]string)
-	if second.IsError || second.Details["model"] != "antigravity/gemini-4-carbon-medium" || !slices.Contains(notes, "router: retry 1; floor raised to 0.65; tier ceiling frontier; demoted ollama-cloud/kimi-k2.7-code") {
-		t.Fatalf("the engine's shared escalator must demote the first model: %+v notes %q", second, notes)
+	if second.IsError || second.Details["model"] != "antigravity/gemini-4-carbon-medium" {
+		t.Fatalf("implement again = %+v", second)
 	}
 
 	scout, err := routed.Execute(e.ctx, worker.ToolDiscoverWorkerName, "call-3", json.RawMessage(`{"prompt":"Map the routed engine"}`), nil)
 	must(t, err)
-	notes, _ = scout.Details["router"].([]string)
+	notes, _ := scout.Details["router"].([]string)
 	if scout.IsError || scout.Details["model"] != "opencode-go/mimo-v2.6-flash" || len(notes) == 0 || !strings.HasPrefix(notes[0], "router[classifier]: opencode-go/mimo-v2.6-flash U=") {
 		t.Fatalf("routed discovery = %+v notes %q", scout, notes)
 	}
 	if deciderCalls != 1 {
-		t.Fatalf("one decider call for the two implementer dispatches (prior skip) and one for discovery: %d", deciderCalls)
+		t.Fatalf("only the scout dispatch consults the decider: %d", deciderCalls)
 	}
 	if len(e.fake.SetModels) != 0 {
 		t.Fatalf("routing must never switch the primary model: %v", e.fake.SetModels)
@@ -76,7 +76,7 @@ func TestEngineWiresTheRouterIntoTheWorkers(t *testing.T) {
 
 	plain, err := e.engine.Execute(e.ctx, worker.ToolImplementWorkerName, "call-4", params, nil)
 	must(t, err)
-	if _, routedOK := plain.Details["router"]; routedOK || !strings.HasPrefix(plain.Text, "Implementation by antigravity") {
-		t.Fatalf("an engine without a router block must behave as before: %+v", plain)
+	if plain.IsError || plain.Details["model"] != "antigravity/gemini-4-carbon-medium" {
+		t.Fatalf("an engine without a router block must use the same chain: %+v", plain)
 	}
 }
