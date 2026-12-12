@@ -121,7 +121,7 @@ func (r *Runtime) closeScratch() error {
 
 func scratchEnv(env []string, dir string) []string {
 	base := env
-	if len(base) == 0 {
+	if base == nil {
 		base = os.Environ()
 	}
 	keys := map[string]bool{"TMPDIR": true, "TMP": true, "TEMP": true}

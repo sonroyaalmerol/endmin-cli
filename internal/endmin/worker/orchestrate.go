@@ -38,6 +38,7 @@ type Config struct {
 	Models        modelconfig.Config
 	Secrets       llm.SecretSource
 	Skills        SkillSource
+	Env           []string
 	NoAntigravity bool
 }
 

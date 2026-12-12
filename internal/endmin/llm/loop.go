@@ -51,6 +51,7 @@ type Loop struct {
 	Mount        *Mount
 	Tools        []Tool
 	Builtins     []string
+	Env          []string
 	Gate         Gate
 	ShellGuard   string
 	OnTool       func(name, arguments string)
@@ -82,6 +83,7 @@ func (l *Loop) Run(ctx context.Context) (pipeline.Output, error) {
 	}
 	workspace = workspace.withMount(l.Mount)
 	workspace.guard = l.ShellGuard
+	workspace.env = l.Env
 	if l.Deadline > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, l.Deadline)

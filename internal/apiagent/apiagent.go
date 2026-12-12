@@ -995,7 +995,7 @@ func execDial(_ context.Context, server acp.McpServer, cwd string, baseEnv []str
 
 func dialEnv(baseEnv []string, serverEnv []acp.EnvVar) []string {
 	base := baseEnv
-	if len(base) == 0 {
+	if base == nil {
 		base = os.Environ()
 	}
 	return append(slices.Clone(base), envPairs(serverEnv)...)

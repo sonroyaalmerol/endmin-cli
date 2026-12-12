@@ -29,6 +29,7 @@ type Config struct {
 	Events        func(kind string, data any)
 	Classifier    Classifier
 	Knowledge     Indexer
+	Env           []string
 	NoAntigravity bool
 }
 
@@ -141,7 +142,7 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		Doer:          doer,
 		Endpoints:     cfg.Endpoints,
 		Store:         workflow.New(agentDir),
-		Config:        worker.Config{Models: cfg.Models, Secrets: cfg.Secrets, Skills: cfg.Skills, NoAntigravity: cfg.NoAntigravity},
+		Config:        worker.Config{Models: cfg.Models, Secrets: cfg.Secrets, Skills: cfg.Skills, Env: cfg.Env, NoAntigravity: cfg.NoAntigravity},
 		Agy:           worker.NewAgyCatalog(runner),
 		Escalator:     router.NewEscalator(),
 		Loop:          worker.NewReviewLoop(),

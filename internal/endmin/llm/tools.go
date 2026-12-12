@@ -43,6 +43,7 @@ type workspace struct {
 	root  string
 	mount *Mount
 	guard string
+	env   []string
 	allow func(string) bool
 }
 

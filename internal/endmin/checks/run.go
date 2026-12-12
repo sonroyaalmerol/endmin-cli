@@ -127,8 +127,11 @@ func runCheck(ctx context.Context, root string, check Check, opts Opts) Result {
 	}
 	env := opts.Env
 	if check.Kind == KindTrace {
-		env = append([]string{}, os.Environ()...)
-		env = append(env, opts.Env...)
+		if env == nil {
+			env = append([]string{}, os.Environ()...)
+		} else {
+			env = append([]string{}, env...)
+		}
 		env = append(env, "GOTRACEBACK=all")
 	}
 	started := time.Now()

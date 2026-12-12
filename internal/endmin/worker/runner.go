@@ -62,7 +62,7 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 	cmd.Stdin = opts.Stdin
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Env = r.Env
-	if len(opts.Env) > 0 {
+	if opts.Env != nil {
 		base := r.Env
 		if base == nil {
 			base = os.Environ()

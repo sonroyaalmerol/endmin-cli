@@ -80,7 +80,7 @@ func sortFailures(list []Failure, report Report) {
 	})
 }
 
-func ConfirmFlaky(ctx context.Context, root string, delta Delta, current Report) Delta {
+func ConfirmFlaky(ctx context.Context, root string, env []string, delta Delta, current Report) Delta {
 	if len(delta.New) == 0 {
 		return delta
 	}
@@ -97,7 +97,7 @@ func ConfirmFlaky(ctx context.Context, root string, delta Delta, current Report)
 			continue
 		}
 		confirmed++
-		if rerunPasses(ctx, root, result, failure.Name) {
+		if rerunPasses(ctx, root, env, result, failure.Name) {
 			delta.Flaky = append(delta.Flaky, failure.Name)
 			continue
 		}
@@ -107,11 +107,11 @@ func ConfirmFlaky(ctx context.Context, root string, delta Delta, current Report)
 	return delta
 }
 
-func rerunPasses(ctx context.Context, root string, result Result, name string) bool {
+func rerunPasses(ctx context.Context, root string, env []string, result Result, name string) bool {
 	argv := append([]string(nil), result.Argv...)
 	argv = append(argv, "-run", "^"+regexp.QuoteMeta(name)+"$")
 	timeout := time.Duration(rerunTimeoutMS) * time.Millisecond
-	raw, err := procexec.Run(ctx, root, argv, nil, timeout, DefaultCheckCap)
+	raw, err := procexec.Run(ctx, root, argv, env, timeout, DefaultCheckCap)
 	if err != nil {
 		return false
 	}

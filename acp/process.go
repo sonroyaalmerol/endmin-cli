@@ -278,7 +278,7 @@ func ExecStarter(ctx context.Context, cfg Config, args []string) (io.ReadCloser,
 	cmd := exec.CommandContext(ctx, cfg.Path, args...)
 	setProcAttr(cmd)
 	cmd.Dir = cfg.Dir
-	if len(cfg.Env) > 0 {
+	if cfg.Env != nil {
 		cmd.Env = cfg.Env
 	} else {
 		cmd.Env = os.Environ()

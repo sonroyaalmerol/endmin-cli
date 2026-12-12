@@ -24,19 +24,19 @@ const (
 
 var ErrNoGit = errors.New("checks: the baseline needs a Git repository with a HEAD commit")
 
-func WithBaseline(ctx context.Context, root, agentDir string, fn func(dir string) error) (err error) {
-	dir, err := AddWorktree(ctx, root, agentDir)
+func WithBaseline(ctx context.Context, root, agentDir string, env []string, fn func(dir string) error) (err error) {
+	dir, err := addWorktree(ctx, root, agentDir, env)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		err = errors.Join(err, RemoveWorktree(context.WithoutCancel(ctx), root, dir))
+		err = errors.Join(err, removeWorktree(context.WithoutCancel(ctx), root, dir, env))
 	}()
 	return fn(dir)
 }
 
-func AddWorktree(ctx context.Context, root, agentDir string) (string, error) {
-	if _, err := git(ctx, root, "rev-parse", "--verify", worktreeBaseName); err != nil {
+func addWorktree(ctx context.Context, root, agentDir string, env []string) (string, error) {
+	if _, err := git(ctx, root, env, "rev-parse", "--verify", worktreeBaseName); err != nil {
 		return "", fmt.Errorf("%w: %s", ErrNoGit, root)
 	}
 	base := filepath.Join(agentDir, worktreeDirName)
@@ -44,35 +44,35 @@ func AddWorktree(ctx context.Context, root, agentDir string) (string, error) {
 		return "", err
 	}
 	dir := filepath.Join(base, randomName())
-	if _, err := git(ctx, root, "worktree", "prune"); err != nil {
+	if _, err := git(ctx, root, env, "worktree", "prune"); err != nil {
 		return "", err
 	}
-	if _, err := git(ctx, root, "worktree", "add", "--detach", dir, worktreeBaseName); err != nil {
+	if _, err := git(ctx, root, env, "worktree", "add", "--detach", dir, worktreeBaseName); err != nil {
 		return "", err
 	}
 	return dir, nil
 }
 
-func RemoveWorktree(parent context.Context, root, dir string) error {
+func removeWorktree(parent context.Context, root, dir string, env []string) error {
 	if dir == "" {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(parent, cleanupTimeout)
 	defer cancel()
 	var err error
-	if _, runErr := git(ctx, root, "worktree", "remove", "--force", dir); runErr != nil {
+	if _, runErr := git(ctx, root, env, "worktree", "remove", "--force", dir); runErr != nil {
 		err = runErr
 	}
 	err = errors.Join(err, os.RemoveAll(dir))
-	if _, pruneErr := git(ctx, root, "worktree", "prune"); pruneErr != nil {
+	if _, pruneErr := git(ctx, root, env, "worktree", "prune"); pruneErr != nil {
 		err = errors.Join(err, pruneErr)
 	}
 	return err
 }
 
-func git(ctx context.Context, dir string, args ...string) (procexec.Result, error) {
+func git(ctx context.Context, dir string, env []string, args ...string) (procexec.Result, error) {
 	argv := append([]string{"git"}, args...)
-	result, err := procexec.Run(ctx, dir, argv, nil, worktreeTimeout, worktreeCap)
+	result, err := procexec.Run(ctx, dir, argv, env, worktreeTimeout, worktreeCap)
 	if err != nil {
 		return result, err
 	}

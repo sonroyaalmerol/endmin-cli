@@ -256,7 +256,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams
 	if params.Diff != "" {
 		maps.Copy(evidence, DiffCitations(params.Diff))
 	}
-	tools := scoutTools(cwd, evidence, cfg.Skills)
+	tools := scoutTools(cwd, evidence, cfg.Skills, cfg.Env)
 	loop := &llm.Loop{
 		Client:       params.Client,
 		Model:        params.Model,
@@ -267,6 +267,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams
 		Mount:        params.Mount,
 		Tools:        tools,
 		Builtins:     []string{},
+		Env:          cfg.Env,
 		MaxTurns:     params.MaxTurn,
 		Deadline:     scoutTimeout,
 		OnTool: func(name, arguments string) {
@@ -293,7 +294,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams
 	return result, &output, nil
 }
 
-func scoutTools(cwd string, evidence map[string]bool, source SkillSource) []llm.Tool {
+func scoutTools(cwd string, evidence map[string]bool, source SkillSource, env []string) []llm.Tool {
 	tools := []llm.Tool{
 		{
 			Name:        scoutFilesTool,
@@ -362,7 +363,7 @@ func scoutTools(cwd string, evidence map[string]bool, source SkillSource) []llm.
 			},
 		},
 	}
-	return append(tools, codeTools(cwd)...)
+	return append(tools, codeTools(cwd, env)...)
 }
 
 func collectEvidence(text string, evidence map[string]bool) {

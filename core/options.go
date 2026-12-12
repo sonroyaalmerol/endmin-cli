@@ -2,6 +2,7 @@ package core
 
 import (
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,8 @@ type options struct {
 	withoutScratch     bool
 	withoutAntigravity bool
 	homeSet            bool
+	env                []string
+	envSet             bool
 	starter            acp.Starter
 	runner             workflow.Runner
 	doer               workflow.Doer
@@ -60,6 +63,16 @@ func WithHome(home string) Option {
 		}
 		o.home = home
 		o.homeSet = true
+	}
+}
+
+func WithEnv(env []string) Option {
+	return func(o *options) {
+		o.env = slices.Clone(env)
+		if o.env == nil {
+			o.env = []string{}
+		}
+		o.envSet = true
 	}
 }
 

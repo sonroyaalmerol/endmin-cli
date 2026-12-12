@@ -34,9 +34,9 @@ type getSymbolsArgs struct {
 	Limit int      `json:"limit"`
 }
 
-func codeTools(cwd string) []llm.Tool {
+func codeTools(cwd string, env []string) []llm.Tool {
 	return []llm.Tool{
-		getSymbolsTool(cwd),
+		getSymbolsTool(cwd, env),
 		{
 			Name:        CodeSymbolsTool,
 			Description: CodeSymbolsDesc,
@@ -52,7 +52,7 @@ func codeTools(cwd string) []llm.Tool {
 				if strings.TrimSpace(parsed.Query) == "" {
 					return "", errors.New(ErrCodeSymbolsQuery)
 				}
-				graph, err := codegraph.Build(ctx, cwd, codegraph.Options{})
+				graph, err := codegraph.Build(ctx, cwd, codegraph.Options{Env: env})
 				if err != nil {
 					return "", err
 				}
@@ -73,7 +73,7 @@ func codeTools(cwd string) []llm.Tool {
 				if strings.TrimSpace(parsed.Symbol) == "" {
 					return "", errors.New(ErrCodeSymbolsQuery)
 				}
-				graph, err := codegraph.Build(ctx, cwd, codegraph.Options{})
+				graph, err := codegraph.Build(ctx, cwd, codegraph.Options{Env: env})
 				if err != nil {
 					return "", err
 				}
@@ -89,7 +89,7 @@ func codeTools(cwd string) []llm.Tool {
 			Description: CodeCallersDesc,
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"},"depth":{"type":"integer","minimum":1,"maximum":5}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-				return codeWalk(ctx, cwd, args, true)
+				return codeWalk(ctx, cwd, env, args, true)
 			},
 		},
 		{
@@ -97,7 +97,7 @@ func codeTools(cwd string) []llm.Tool {
 			Description: CodeCalleesDesc,
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"},"depth":{"type":"integer","minimum":1,"maximum":5}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-				return codeWalk(ctx, cwd, args, false)
+				return codeWalk(ctx, cwd, env, args, false)
 			},
 		},
 		{
@@ -115,7 +115,7 @@ func codeTools(cwd string) []llm.Tool {
 				if len(parsed.Files) == 0 && len(parsed.Symbols) == 0 {
 					return "", errors.New(ErrCodeImpactTarget)
 				}
-				graph, err := codegraph.Build(ctx, cwd, codegraph.Options{})
+				graph, err := codegraph.Build(ctx, cwd, codegraph.Options{Env: env})
 				if err != nil {
 					return "", err
 				}
@@ -125,13 +125,13 @@ func codeTools(cwd string) []llm.Tool {
 	}
 }
 
-func getSymbolsTool(cwd string) llm.Tool {
+func getSymbolsTool(cwd string, env []string) llm.Tool {
 	return llm.Tool{
 		Name:        GetSymbolsTool,
 		Description: GetSymbolsDesc,
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-			return GetSymbols(ctx, cwd, codegraph.Options{}, args)
+			return GetSymbols(ctx, cwd, codegraph.Options{Env: env}, args)
 		},
 	}
 }
@@ -265,10 +265,10 @@ func filterOutline(groups []codegraph.OutlineGroup, query string, kinds []string
 	return kept, shown, total
 }
 
-func implementerCodeTools(cwd string) []llm.Tool {
+func implementerCodeTools(cwd string, env []string) []llm.Tool {
 	wanted := map[string]bool{GetSymbolsTool: true, CodeSymbolsTool: true, CodeDefinitionTool: true}
 	tools := make([]llm.Tool, 0, len(wanted))
-	for _, tool := range codeTools(cwd) {
+	for _, tool := range codeTools(cwd, env) {
 		if wanted[tool.Name] {
 			tools = append(tools, tool)
 		}
@@ -276,7 +276,7 @@ func implementerCodeTools(cwd string) []llm.Tool {
 	return tools
 }
 
-func codeWalk(ctx context.Context, cwd string, args json.RawMessage, callers bool) (string, error) {
+func codeWalk(ctx context.Context, cwd string, env []string, args json.RawMessage, callers bool) (string, error) {
 	var parsed struct {
 		Symbol string `json:"symbol"`
 		Depth  int    `json:"depth"`
@@ -294,7 +294,7 @@ func codeWalk(ctx context.Context, cwd string, args json.RawMessage, callers boo
 	if depth > codegraph.MaxDepth {
 		depth = codegraph.MaxDepth
 	}
-	graph, err := codegraph.Build(ctx, cwd, codegraph.Options{})
+	graph, err := codegraph.Build(ctx, cwd, codegraph.Options{Env: env})
 	if err != nil {
 		return "", err
 	}

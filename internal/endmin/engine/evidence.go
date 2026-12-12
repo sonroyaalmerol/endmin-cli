@@ -475,7 +475,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 		list = e.impactedChecks(ctx, cwd, list)
 	}
 	e.emit(EventCheckStarted, CheckStartedData{Run: marker.ID, Stage: stageName(marker.Stage), Checks: checks.Names(list), Scope: scope})
-	opts := checks.Opts{Coverage: wantCoverage, MaxCheckMS: evidenceCfg.MaxCheckMS}
+	opts := checks.Opts{Coverage: wantCoverage, MaxCheckMS: evidenceCfg.MaxCheckMS, Env: e.cfg.Env}
 	kind := evidenceKindCheck
 	commandKey := baselineCommandKey(list)
 	var report checks.Report
@@ -492,7 +492,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 		} else if ok && !wantCoverage {
 			report = cached
 		} else {
-			runErr := checks.WithBaseline(ctx, cwd, e.agentDir, func(dir string) error {
+			runErr := checks.WithBaseline(ctx, cwd, e.agentDir, e.cfg.Env, func(dir string) error {
 				report = checks.Run(ctx, dir, list, opts)
 				checks.ConsumeCoverage(&report)
 				return nil
@@ -509,7 +509,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 		baseline, ok := e.lookupBaseline(marker.ID, cwd, head, commandKey)
 		if !ok && strings.TrimSpace(head) != "" {
 			var gathered checks.Report
-			runErr := checks.WithBaseline(ctx, cwd, e.agentDir, func(dir string) error {
+			runErr := checks.WithBaseline(ctx, cwd, e.agentDir, e.cfg.Env, func(dir string) error {
 				gathered = checks.Run(ctx, dir, list, opts)
 				checks.ConsumeCoverage(&gathered)
 				return nil
@@ -529,7 +529,7 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 		profile := checks.ConsumeCoverage(&report)
 		if ok {
 			compared := checks.Compare(baseline, report)
-			compared = checks.ConfirmFlaky(ctx, cwd, compared, report)
+			compared = checks.ConfirmFlaky(ctx, cwd, e.cfg.Env, compared, report)
 			delta = &compared
 		}
 		if wantCoverage && strings.TrimSpace(profile) != "" {

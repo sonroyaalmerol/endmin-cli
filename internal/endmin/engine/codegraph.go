@@ -70,7 +70,7 @@ type codeImpactParams struct {
 }
 
 func (e *Engine) codeGraphOptions() codegraph.Options {
-	return codegraph.Options{Precise: e.cfg.Models.EvidenceConfig().Precise}
+	return codegraph.Options{Precise: e.cfg.Models.EvidenceConfig().Precise, Env: e.cfg.Env}
 }
 
 func (e *Engine) codeGraph(ctx context.Context) (*codegraph.Graph, error) {

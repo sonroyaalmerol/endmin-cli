@@ -21,6 +21,7 @@ import (
 
 type Options struct {
 	Precise bool
+	Env     []string
 }
 
 type listPackage struct {
@@ -62,6 +63,7 @@ type callSite struct {
 type state struct {
 	root     string
 	precise  bool
+	env      []string
 	fset     *token.FileSet
 	units    map[string]*unit
 	generic  map[string]genericFile
@@ -89,7 +91,7 @@ func Build(ctx context.Context, root string, opts Options) (*Graph, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("codegraph: %s is not a directory", abs)
 	}
-	sig, head := worktreeSignature(ctx, abs)
+	sig, head := worktreeSignature(ctx, abs, opts.Env)
 	key := cacheKey(abs, opts)
 	if graph := cachedGraph(key, sig); graph != nil {
 		return graph, nil
@@ -99,7 +101,7 @@ func Build(ctx context.Context, root string, opts Options) (*Graph, error) {
 	if graph := cachedGraph(key, sig); graph != nil {
 		return graph, nil
 	}
-	st := &state{root: abs, precise: opts.Precise, fset: token.NewFileSet(), units: map[string]*unit{}, generic: map[string]genericFile{}}
+	st := &state{root: abs, precise: opts.Precise, env: opts.Env, fset: token.NewFileSet(), units: map[string]*unit{}, generic: map[string]genericFile{}}
 	if prev := cachedState(key, head); prev != nil {
 		st.fset = prev.fset
 		st.units = prev.units
@@ -120,7 +122,7 @@ func Build(ctx context.Context, root string, opts Options) (*Graph, error) {
 }
 
 func (s *state) load(ctx context.Context) error {
-	pkgs, err := listPackages(ctx, s.root)
+	pkgs, err := listPackages(ctx, s.root, s.env)
 	if err != nil {
 		pkgs, err = walkPackages(s.root)
 		if err != nil {
@@ -435,9 +437,10 @@ func astRecvName(expr ast.Expr) string {
 	return ""
 }
 
-func listPackages(ctx context.Context, root string) ([]listPackage, error) {
+func listPackages(ctx context.Context, root string, env []string) ([]listPackage, error) {
 	cmd := exec.CommandContext(ctx, "go", "list", "-json", "./...")
 	cmd.Dir = root
+	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

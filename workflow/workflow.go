@@ -98,6 +98,7 @@ type Options struct {
 	Policies        []agent.PermissionPolicy
 	Runner          endmin.Runner
 	Doer            endmin.Doer
+	Env             []string
 	Endpoints       endmin.Endpoints
 	Models          endmin.ModelConfig
 	ModelConfig     func() (endmin.ModelConfig, error)
@@ -269,6 +270,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		Models:        opts.Models,
 		Secrets:       opts.Secrets,
 		Skills:        opts.Skills,
+		Env:           opts.Env,
 		NoAntigravity: opts.NoAntigravity,
 		Classifier:    endmin.NewJudge(opts.Models, host, opts.AgentDir),
 		Events: func(kind string, data any) {

@@ -56,7 +56,7 @@ func (w workspace) bash(ctx context.Context, args bashArgs) (string, error) {
 		timeout = time.Duration(args.TimeoutMS) * time.Millisecond
 	}
 	timeout = min(timeout, maxBashTimeout)
-	result, err := procexec.Run(ctx, w.root, []string{"bash", "-c", args.Command}, nil, timeout, maxToolTextBytes)
+	result, err := procexec.Run(ctx, w.root, []string{"bash", "-c", args.Command}, w.env, timeout, maxToolTextBytes)
 	if err != nil {
 		return "", err
 	}

@@ -212,12 +212,13 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Events:        run.workflowEvent,
 		Policies:      c.policies(),
 		Runner:        c.runner(),
+		Env:           c.env(),
 		Doer:          c.opts.doer,
 		NoAntigravity: c.opts.withoutAntigravity,
 	}
 	if c.opts.settings != nil {
 		client := web.New()
-		client.Env = settings.EnvFunc(c.opts.settings, nil)
+		client.Env = settings.EnvFunc(c.opts.settings, c.settingEnv())
 		hostOpts.ModelConfig = c.opts.settings.ModelConfig
 		hostOpts.Secrets = c.opts.settings
 		hostOpts.Skills = c.opts.settings
@@ -327,27 +328,72 @@ func (c *Core) runner() workflow.Runner {
 	if c.opts.runner != nil {
 		return c.opts.runner
 	}
-	if env := c.homeEnv(); env != nil {
+	if env := c.env(); env != nil {
 		return workflow.ExecRunner(env)
 	}
 	return nil
 }
 
 func (c *Core) subprocessEnv(base []string) []string {
-	if !c.opts.homeSet {
-		return base
+	env := base
+	if c.opts.envSet {
+		env = slices.Clone(c.opts.env)
+		env = append(env, base...)
+		if env == nil {
+			env = []string{}
+		}
 	}
-	if len(base) == 0 {
-		base = os.Environ()
+	if c.opts.homeSet {
+		env = withHomeEnv(env, c.opts.home)
 	}
-	return withHomeEnv(base, c.opts.home)
+	return env
+}
+
+func (c *Core) env() []string {
+	if !c.opts.envSet && !c.opts.homeSet {
+		return nil
+	}
+	return c.subprocessEnv(nil)
 }
 
 func (c *Core) homeEnv() []string {
 	if !c.opts.homeSet {
 		return nil
 	}
-	return withHomeEnv(os.Environ(), c.opts.home)
+	return withHomeEnv(c.baseEnv(), c.opts.home)
+}
+
+func (c *Core) baseEnv() []string {
+	if c.opts.envSet {
+		return slices.Clone(c.opts.env)
+	}
+	return os.Environ()
+}
+
+func (c *Core) settingEnv() func(string) string {
+	if !c.opts.envSet {
+		return nil
+	}
+	return func(string) string { return "" }
+}
+
+func MinimalEnv() []string {
+	allowed := func(key string) bool {
+		switch key {
+		case "PATH", "LANG", "TZ", "TERM":
+			return true
+		}
+		return strings.HasPrefix(key, "LC_")
+	}
+	out := make([]string, 0, 8)
+	for _, entry := range os.Environ() {
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok || !allowed(key) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 func withHomeEnv(base []string, home string) []string {
@@ -427,6 +473,13 @@ func (c *Core) Runs() []*Run {
 
 func (c *Core) Driver() string {
 	return c.opts.driver.Name()
+}
+
+func (c *Core) Home() string {
+	if !c.opts.homeSet {
+		return ""
+	}
+	return c.opts.home
 }
 
 func (c *Core) Models(ctx context.Context) ([]Model, error) {

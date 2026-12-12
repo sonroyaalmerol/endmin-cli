@@ -78,12 +78,12 @@ func storeState(key string, st *state) {
 	}
 }
 
-func worktreeSignature(ctx context.Context, root string) (string, string) {
-	head := gitOutput(ctx, root, "rev-parse", "HEAD")
+func worktreeSignature(ctx context.Context, root string, env []string) (string, string) {
+	head := gitOutput(ctx, root, env, "rev-parse", "HEAD")
 	if head == "" {
 		return "walk:" + walkSignature(root), ""
 	}
-	status := gitOutput(ctx, root, "status", "--porcelain", "-z")
+	status := gitOutput(ctx, root, env, "status", "--porcelain", "-z")
 	var fingerprint []byte
 	fingerprint = append(fingerprint, status...)
 	for _, path := range porcelainPaths(status) {
@@ -114,9 +114,10 @@ func porcelainPaths(status string) []string {
 	return out
 }
 
-func gitOutput(ctx context.Context, root string, args ...string) string {
+func gitOutput(ctx context.Context, root string, env []string, args ...string) string {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = root
+	cmd.Env = env
 	out, err := cmd.Output()
 	if err != nil {
 		return ""

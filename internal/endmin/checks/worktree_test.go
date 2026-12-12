@@ -61,7 +61,7 @@ func TestWorktreeBaseline(t *testing.T) {
 	before := listing(t, root)
 	status := endmintest.Git(t, root, "status", "--porcelain")
 	var seen string
-	err := checks.WithBaseline(context.Background(), root, agentDir, func(dir string) error {
+	err := checks.WithBaseline(context.Background(), root, agentDir, nil, func(dir string) error {
 		seen = dir
 		if dir == root {
 			t.Fatal("the baseline must not reuse the working tree")
@@ -98,7 +98,7 @@ func TestWorktreeBaseline(t *testing.T) {
 func TestWorktreeBaselineNeedsGit(t *testing.T) {
 	requireGit(t)
 	root := t.TempDir()
-	err := checks.WithBaseline(context.Background(), root, t.TempDir(), func(string) error {
+	err := checks.WithBaseline(context.Background(), root, t.TempDir(), nil, func(string) error {
 		t.Fatal("the callback must not run without a repository")
 		return nil
 	})
