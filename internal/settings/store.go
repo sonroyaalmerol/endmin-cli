@@ -20,12 +20,13 @@ const (
 	secretPrefix = "provider/"
 	filePerm     = 0o600
 
-	nsMeta       = "meta"
-	nsValues     = "values"
-	nsSecrets    = "secrets"
-	nsDocs       = "docs"
-	modelDocKey  = "modelconfig"
-	migratedMeta = "migrated_v1"
+	nsMeta                 = "meta"
+	nsValues               = "values"
+	nsSecrets              = "secrets"
+	nsDocs                 = "docs"
+	modelDocKey            = "modelconfig"
+	migratedMeta           = "migrated_v1"
+	migratedBuiltinEnvMeta = "migrated_builtin_env_v2"
 )
 
 type Source int

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
 type envMap map[string]string
@@ -53,6 +54,7 @@ func legacyFixture(t *testing.T) (string, envMap) {
 		"BRAVE_API_KEY":         "brave-key-value",
 		"CUSTOM_KEY":            "custom-secret-value",
 		"OPENAI_API_KEY":        "ignored-without-a-provider-entry",
+		"OLLAMA_CLOUD_API_KEY":  "ollama-cloud-secret-value",
 	}
 	return dir, env
 }
@@ -75,8 +77,9 @@ func TestMigrateLegacyImports(t *testing.T) {
 	assertSecret(t, store, "brave", "brave-key-value")
 	assertSecret(t, store, "provider/openai", "sk-openai-key-value")
 	assertSecret(t, store, "provider/custom", "custom-secret-value")
+	assertSecret(t, store, "provider/ollama-cloud", "ollama-cloud-secret-value")
 	if _, ok, _ := store.Secret("provider/ignored-without-a-provider-entry"); ok {
-		t.Fatal("a provider absent from the model config must not be imported")
+		t.Fatal("a provider absent from the model config and the builtins must not be imported")
 	}
 
 	cfg, err := store.ModelConfig()
@@ -118,6 +121,54 @@ func TestMigrateLegacySecondRunIsNoop(t *testing.T) {
 	}
 	assertValue(t, store, "driver", "api")
 	assertSecret(t, store, "brave", "brave-key-value")
+}
+
+func TestMigrateLegacyBuiltinEnvDoesNotOverwrite(t *testing.T) {
+	dir, env := legacyFixture(t)
+	store := open(t, dir)
+	if err := store.SetSecret("provider/ollama-cloud", "stored-secret"); err != nil {
+		t.Fatalf("SetSecret: %v", err)
+	}
+	if _, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: env.get}, false); err != nil {
+		t.Fatalf("MigrateLegacy err = %v", err)
+	}
+	assertSecret(t, store, "provider/ollama-cloud", "stored-secret")
+}
+
+func TestMigrateLegacyBuiltinEnvRunsOnceAfterV1(t *testing.T) {
+	dir := t.TempDir()
+	db, err := workflowdb.Open(filepath.Join(dir, settings.DBName))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if err := db.Update(func(tx *workflowdb.Tx) error {
+		return tx.Put("meta", "migrated_v1", []byte("2026-01-01T00:00:00Z"))
+	}); err != nil {
+		t.Fatalf("mark v1: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+	store := open(t, dir)
+	env := envMap{"OLLAMA_CLOUD_API_KEY": "late-builtin-key", "CUSTOM_KEY": "custom-secret-value"}
+	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: env.get}, false)
+	if err != nil {
+		t.Fatalf("MigrateLegacy err = %v", err)
+	}
+	assertSecret(t, store, "provider/ollama-cloud", "late-builtin-key")
+	if !contains(report.Imported, "secrets/provider/ollama-cloud") {
+		t.Fatalf("Report.Imported = %v", report.Imported)
+	}
+	if _, ok, _ := store.Secret("provider/custom"); ok {
+		t.Fatal("the builtin pass imported a configured provider without reading the model config")
+	}
+	again, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: envMap{}.get}, false)
+	if err != nil {
+		t.Fatalf("second migrate err = %v", err)
+	}
+	if len(again.Imported) != 0 || len(again.Skipped) != 0 {
+		t.Fatalf("second run = %+v, want an empty report", again)
+	}
 }
 
 func TestMigrateLegacyForceOverwrites(t *testing.T) {

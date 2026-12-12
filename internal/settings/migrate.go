@@ -40,14 +40,27 @@ func (s *Store) MigrateLegacy(ctx context.Context, legacy Legacy, force bool) (R
 	if err != nil {
 		return report, err
 	}
-	if done && !force {
-		return report, nil
+	builtinDone, err := s.migratedBuiltinEnv()
+	if err != nil {
+		return report, err
 	}
 	env := legacy.Env
 	if env == nil {
 		env = os.Getenv
 	}
 	run := &legacyImport{store: s, legacy: legacy, env: env, force: force, report: &report}
+	if done && !force {
+		if builtinDone {
+			return report, nil
+		}
+		if err := run.importBuiltinEnv(); err != nil {
+			return report, err
+		}
+		if err := s.markBuiltinEnvMigrated(); err != nil {
+			return report, err
+		}
+		return report, nil
+	}
 	if err := run.importModelConfig(); err != nil {
 		return report, err
 	}
@@ -58,6 +71,9 @@ func (s *Store) MigrateLegacy(ctx context.Context, legacy Legacy, force bool) (R
 		return report, err
 	}
 	if err := s.markLegacyMigrated(); err != nil {
+		return report, err
+	}
+	if err := s.markBuiltinEnvMigrated(); err != nil {
 		return report, err
 	}
 	return report, nil
@@ -168,18 +184,37 @@ func (m *legacyImport) importEnv() error {
 	if err != nil {
 		return nil
 	}
-	providers := make([]string, 0, len(cfg.Providers))
-	for name := range cfg.Providers {
-		providers = append(providers, name)
+	return m.importProviderEnv(cfg.Providers)
+}
+
+func (m *legacyImport) importBuiltinEnv() error {
+	return m.importProviderEnv(nil)
+}
+
+func (m *legacyImport) importProviderEnv(configured map[string]modelconfig.Provider) error {
+	builtin := modelconfig.BuiltinProviders()
+	names := make([]string, 0, len(builtin)+len(configured))
+	for name := range builtin {
+		names = append(names, name)
 	}
-	slices.Sort(providers)
-	for _, name := range providers {
-		provider := cfg.Providers[name]
-		if raw := strings.TrimSpace(m.env(provider.APIKeyEnv)); provider.APIKeyEnv != "" && raw != "" {
-			if err := m.setSecret(secretPrefix+name, raw); err != nil {
-				m.skip(fmt.Sprintf("%s/%s: %v", secretPrefix, name, err))
-			}
+	for name := range configured {
+		if _, ok := builtin[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		provider, ok := modelconfig.LookupProvider(configured, name)
+		if !ok {
 			continue
+		}
+		if provider.APIKeyEnv != "" {
+			if raw := strings.TrimSpace(m.env(provider.APIKeyEnv)); raw != "" {
+				if err := m.setSecret(secretPrefix+name, raw); err != nil {
+					m.skip(fmt.Sprintf("%s/%s: %v", secretPrefix, name, err))
+				}
+				continue
+			}
 		}
 		if raw := m.envVar(modelconfig.APIKeyEnvName(name)); raw != "" {
 			if err := m.setSecret(secretPrefix+name, raw); err != nil {
@@ -258,9 +293,29 @@ func (s *Store) migratedLegacy() (bool, error) {
 }
 
 func (s *Store) markLegacyMigrated() error {
+	return s.markMigrated(migratedMeta)
+}
+
+func (s *Store) migratedBuiltinEnv() (bool, error) {
+	done := false
+	err := s.db.View(func(tx *workflowdb.Tx) error {
+		_, done = tx.Get(nsMeta, migratedBuiltinEnvMeta)
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("settings: read the builtin env migration marker: %w", err)
+	}
+	return done, nil
+}
+
+func (s *Store) markBuiltinEnvMigrated() error {
+	return s.markMigrated(migratedBuiltinEnvMeta)
+}
+
+func (s *Store) markMigrated(key string) error {
 	stamp := []byte(time.Now().UTC().Format(time.RFC3339))
 	if err := s.db.Update(func(tx *workflowdb.Tx) error {
-		return tx.Put(nsMeta, migratedMeta, stamp)
+		return tx.Put(nsMeta, key, stamp)
 	}); err != nil {
 		return fmt.Errorf("settings: write the migration marker: %w", err)
 	}
