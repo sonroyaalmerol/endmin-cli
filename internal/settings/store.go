@@ -2,6 +2,7 @@ package settings
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,16 +70,23 @@ func Open(agentDir string) (*Store, error) {
 		return nil, fmt.Errorf("settings: open %s: %w", path, err)
 	}
 	if err := os.Chmod(path, filePerm); err != nil {
-		return nil, fmt.Errorf("settings: restrict %s: %w", path, err)
+		return nil, errors.Join(fmt.Errorf("settings: restrict %s: %w", path, err), closeStore(db))
 	}
 	return &Store{db: db}, nil
 }
 
 func (s *Store) Close() error {
-	if s == nil || s.db == nil {
+	if s == nil {
 		return nil
 	}
-	if err := s.db.Close(); err != nil {
+	return closeStore(s.db)
+}
+
+func closeStore(db *workflowdb.DB) error {
+	if db == nil {
+		return nil
+	}
+	if err := db.Close(); err != nil {
 		return fmt.Errorf("settings: close: %w", err)
 	}
 	return nil
