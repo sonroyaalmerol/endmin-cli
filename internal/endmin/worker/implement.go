@@ -343,7 +343,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	meter := availability.NewMeter(host, w.deps.Doer, w.deps.Endpoints, w.geminiReading)
 	pick := router.PickOptions{Meter: meter}
 	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
-	skillSel, _ := w.deps.selectSkills(ctx, role.Implementer.Spec().RouterStage, brief, cwd)
+	skillSel, _ := w.deps.selectSkills(brief, cwd)
 	prompt += skillText(skillSel, skills.AccessRead)
 	var routed routeTask
 	var decision router.Decision

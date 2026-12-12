@@ -1,31 +1,23 @@
 package worker
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
 )
 
-func (d Deps) selectSkills(ctx context.Context, stage, prompt, cwd string) (router.SkillSelection, []string) {
+func (d Deps) selectSkills(prompt, cwd string) (skills.Selection, []string) {
 	cfg := d.Config.Models
 	if cfg.SkillsConfig().Mode == modelconfig.SkillsOff {
-		return router.SkillSelection{Source: router.SourceOff}, nil
+		return skills.Selection{Source: skills.SourceOff}, nil
 	}
 	roots := d.skillRoots(cwd)
 	all := skills.Discover(roots)
-	var models ports.Models
-	if d.Host != nil {
-		models = d.Host
-	}
-	sel := router.SelectSkills(ctx, models, cfg.RouterConfig(), cfg.SkillsConfig(), stage, prompt, all, router.DeciderReady(models, cfg.RouterConfig()))
-	return sel, roots
+	return skills.Select(prompt, all, cfg.SkillsConfig()), roots
 }
 
 func (d Deps) skillRoots(cwd string) []string {
@@ -54,7 +46,7 @@ func repoRoot(cwd string) string {
 	return cwd
 }
 
-func skillText(sel router.SkillSelection, access skills.Access) string {
+func skillText(sel skills.Selection, access skills.Access) string {
 	if len(sel.Skills) == 0 {
 		return ""
 	}
@@ -64,7 +56,7 @@ func skillText(sel router.SkillSelection, access skills.Access) string {
 	return SkillBlockPrefix + skills.Block(sel.Skills, access)
 }
 
-func skillNote(sel router.SkillSelection) string {
+func skillNote(sel skills.Selection) string {
 	if len(sel.Skills) == 0 {
 		return ""
 	}

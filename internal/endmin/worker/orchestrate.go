@@ -361,15 +361,11 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 
 	useReviewer := workerRole == role.Reviewer && !modelconfig.IsAntigravity(selected)
 	committedOnly := useReviewer && stage == "" && len(reviewPaths) == 0
-	skillStage := stage
-	if skillStage == "" {
-		skillStage = workerRole.Spec().RouterStage
-	}
 	skillAccess := skills.AccessRead
 	if workerRole == role.Scout || useReviewer {
 		skillAccess = skills.AccessScoutTool
 	}
-	skillSel, _ := w.deps.selectSkills(ctx, skillStage, params.Prompt, cwd)
+	skillSel, _ := w.deps.selectSkills(params.Prompt, cwd)
 	modelID := modelconfig.AntigravityID(selected)
 	workerName := WorkerAntigravity
 	switch {
