@@ -888,4 +888,53 @@ type ConfigPage struct {
 	PolicyCount    int
 	Tools          []string
 	ToolsKnown     bool
+	SettingsOn     bool
+	Writable       bool
+	Runtime        []ConfigEntry
+	Skills         []ConfigEntry
+	Secrets        []ConfigSecret
+	ModelDoc       string
+}
+
+type ConfigEntry struct {
+	Key      string
+	Value    string
+	Source   string
+	Apply    string
+	Kind     string
+	Doc      string
+	Writable bool
+}
+
+type ConfigSecret struct {
+	Name     string
+	Hint     string
+	Set      bool
+	Writable bool
+	Error    string
+}
+
+type ConfigModelEditor struct {
+	Doc      string
+	Writable bool
+	Error    string
+	Saved    bool
+}
+
+func ConfigKeyID(key string) string {
+	return strings.ReplaceAll(key, ".", "-")
+}
+
+func ConfigEntryHint(entry ConfigEntry) string {
+	hint := strings.TrimSpace(entry.Doc)
+	switch entry.Kind {
+	case "list":
+		return strings.TrimSpace(hint + " Comma or newline separated.")
+	case "bool":
+		return strings.TrimSpace(hint + " true or false.")
+	case "duration":
+		return strings.TrimSpace(hint + " Go duration such as 30s or 2m.")
+	default:
+		return hint
+	}
 }

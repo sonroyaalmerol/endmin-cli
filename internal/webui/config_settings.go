@@ -1,0 +1,314 @@
+package webui
+
+import (
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
+)
+
+const settingsRemoteWrites = "web.remote_config_writes"
+
+type liveDefaults struct {
+	Model             string
+	Effort            string
+	AddDirs           []string
+	PermissionTimeout time.Duration
+	CancelGrace       time.Duration
+}
+
+func (s *Server) liveDefaults() liveDefaults {
+	out := liveDefaults{
+		Model:             s.opts.DefaultModel,
+		Effort:            s.opts.DefaultEffort,
+		AddDirs:           append([]string(nil), s.opts.AddDirs...),
+		PermissionTimeout: s.opts.PermissionTimeout,
+		CancelGrace:       s.opts.CancelGrace,
+	}
+	store := s.opts.Settings
+	if store == nil {
+		return out
+	}
+	if value, err := store.String("default.model"); err != nil {
+		s.log.Warn("settings: read the default model", "error", err)
+	} else {
+		out.Model = value
+	}
+	if value, err := store.String("default.effort"); err != nil {
+		s.log.Warn("settings: read the default effort", "error", err)
+	} else {
+		out.Effort = value
+	}
+	if value, err := store.List("add_dirs"); err != nil {
+		s.log.Warn("settings: read the add dirs", "error", err)
+	} else {
+		out.AddDirs = value
+	}
+	if value, err := store.Duration("permission.timeout"); err != nil {
+		s.log.Warn("settings: read the permission timeout", "error", err)
+	} else {
+		out.PermissionTimeout = value
+	}
+	if value, err := store.Duration("cancel.grace"); err != nil {
+		s.log.Warn("settings: read the cancel grace", "error", err)
+	} else {
+		out.CancelGrace = value
+	}
+	return out
+}
+
+func loopbackRemote(addr string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		host = strings.TrimSpace(addr)
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
+func (s *Server) remoteConfigWritable(r *http.Request) bool {
+	if s.opts.Settings == nil {
+		return false
+	}
+	if loopbackRemote(r.RemoteAddr) {
+		return true
+	}
+	allow, err := s.opts.Settings.Bool(settingsRemoteWrites)
+	if err != nil {
+		s.log.Warn("settings: read the remote config write setting", "error", err)
+		return false
+	}
+	return allow
+}
+
+func (s *Server) configWritable(r *http.Request, key string) bool {
+	if s.opts.Settings == nil || key == settingsRemoteWrites {
+		return false
+	}
+	def, ok := settings.Lookup(key)
+	if !ok {
+		return false
+	}
+	if loopbackRemote(r.RemoteAddr) {
+		return true
+	}
+	if !def.RemoteWritable {
+		return false
+	}
+	return s.remoteConfigWritable(r)
+}
+
+func configEntry(entry settings.Entry, writable bool) views.ConfigEntry {
+	return views.ConfigEntry{
+		Key:      entry.Key,
+		Value:    entry.Value,
+		Source:   entry.Source.String(),
+		Apply:    entry.Apply.String(),
+		Kind:     entry.Kind.String(),
+		Doc:      entry.Doc,
+		Writable: writable,
+	}
+}
+
+func (s *Server) configEntryWritable(r *http.Request, key string) bool {
+	if !s.remoteConfigWritable(r) {
+		return false
+	}
+	if loopbackRemote(r.RemoteAddr) {
+		return s.configWritable(r, key)
+	}
+	def, ok := settings.Lookup(key)
+	return ok && def.RemoteWritable
+}
+
+func (s *Server) configSettingEntry(r *http.Request, key string) (views.ConfigEntry, error) {
+	entry, err := s.opts.Settings.Get(key)
+	if err != nil {
+		return views.ConfigEntry{}, err
+	}
+	return configEntry(entry, s.configEntryWritable(r, key)), nil
+}
+
+func (s *Server) renderConfigSetting(w http.ResponseWriter, r *http.Request, status int, key, errText string) {
+	entry, err := s.configSettingEntry(r, key)
+	if err != nil {
+		entry = views.ConfigEntry{Key: key, Writable: s.configEntryWritable(r, key)}
+	}
+	s.render(w, r, status, views.ConfigSettingField(entry, errText))
+}
+
+func (s *Server) configGuard(w http.ResponseWriter, r *http.Request, key string) bool {
+	if s.opts.Settings == nil {
+		s.fail(w, r, http.StatusNotFound, "Settings are not available")
+		return false
+	}
+	if _, ok := settings.Lookup(key); !ok {
+		s.fail(w, r, http.StatusNotFound, "Unknown setting "+key)
+		return false
+	}
+	if !s.configWritable(r, key) {
+		s.fail(w, r, http.StatusForbidden, "Config writes are not allowed for this client")
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleConfigSetting(w http.ResponseWriter, r *http.Request) {
+	key := r.PathValue("key")
+	if !s.configGuard(w, r, key) {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.fail(w, r, http.StatusBadRequest, "Invalid form")
+		return
+	}
+	if err := s.opts.Settings.Set(key, r.FormValue("value")); err != nil {
+		s.renderConfigSetting(w, r, http.StatusUnprocessableEntity, key, err.Error())
+		return
+	}
+	if r.Header.Get("HX-Request") == "true" {
+		s.renderConfigSetting(w, r, http.StatusOK, key, "")
+		return
+	}
+	http.Redirect(w, r, "/config", http.StatusSeeOther)
+}
+
+func (s *Server) handleConfigReset(w http.ResponseWriter, r *http.Request) {
+	key := r.PathValue("key")
+	if !s.configGuard(w, r, key) {
+		return
+	}
+	if err := s.opts.Settings.Unset(key); err != nil {
+		s.renderConfigSetting(w, r, http.StatusUnprocessableEntity, key, err.Error())
+		return
+	}
+	if r.Header.Get("HX-Request") == "true" {
+		s.renderConfigSetting(w, r, http.StatusOK, key, "")
+		return
+	}
+	http.Redirect(w, r, "/config", http.StatusSeeOther)
+}
+
+func (s *Server) handleConfigModels(w http.ResponseWriter, r *http.Request) {
+	if s.opts.Settings == nil {
+		s.fail(w, r, http.StatusNotFound, "Settings are not available")
+		return
+	}
+	if !s.remoteConfigWritable(r) {
+		s.fail(w, r, http.StatusForbidden, "Config writes are not allowed for this client")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.fail(w, r, http.StatusBadRequest, "Invalid form")
+		return
+	}
+	doc := r.FormValue("doc")
+	editor := views.ConfigModelEditor{Doc: doc, Writable: true}
+	if err := s.opts.Settings.SetModelConfig([]byte(doc)); err != nil {
+		editor.Error = err.Error()
+		s.render(w, r, http.StatusUnprocessableEntity, views.ConfigModelSection(editor))
+		return
+	}
+	s.modelsMu.Lock()
+	s.modelsLoaded = false
+	s.modelsMu.Unlock()
+	if r.Header.Get("HX-Request") == "true" {
+		stored, err := s.modelDocText()
+		if err != nil {
+			editor.Error = err.Error()
+		} else {
+			editor.Doc = stored
+			editor.Saved = true
+		}
+		s.render(w, r, http.StatusOK, views.ConfigModelSection(editor))
+		return
+	}
+	http.Redirect(w, r, "/config", http.StatusSeeOther)
+}
+
+func (s *Server) modelDocText() (string, error) {
+	doc, err := s.opts.Settings.ModelConfigDoc()
+	if err != nil {
+		return "", err
+	}
+	return prettyJSON(doc), nil
+}
+
+func (s *Server) configSecretRow(r *http.Request, name string) views.ConfigSecret {
+	row := views.ConfigSecret{Name: name, Writable: s.remoteConfigWritable(r)}
+	if s.opts.Settings != nil {
+		row.Set, row.Hint = s.opts.Settings.SecretStatus(name)
+	}
+	return row
+}
+
+func (s *Server) configSecretNames() ([]string, error) {
+	names := []string{settings.SecretBrave}
+	seen := map[string]bool{settings.SecretBrave: true}
+	if cfg, err := s.opts.Settings.ModelConfig(); err == nil {
+		providers := make([]string, 0, len(cfg.Providers))
+		for provider := range cfg.Providers {
+			providers = append(providers, provider)
+		}
+		slices.Sort(providers)
+		for _, provider := range providers {
+			name := settings.ProviderSecretName(provider)
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	stored, err := s.opts.Settings.SecretNames()
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(stored)
+	for _, name := range stored {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	return names, nil
+}
+
+func (s *Server) handleConfigSecret(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	if s.opts.Settings == nil {
+		s.fail(w, r, http.StatusNotFound, "Settings are not available")
+		return
+	}
+	if !s.remoteConfigWritable(r) {
+		s.fail(w, r, http.StatusForbidden, "Config writes are not allowed for this client")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.fail(w, r, http.StatusBadRequest, "Invalid form")
+		return
+	}
+	remove := r.FormValue("action") == "delete"
+	var err error
+	if remove {
+		err = s.opts.Settings.DeleteSecret(name)
+	} else {
+		err = s.opts.Settings.SetSecret(name, strings.TrimSpace(r.FormValue("value")))
+	}
+	row := s.configSecretRow(r, name)
+	if err != nil {
+		row.Error = err.Error()
+		s.render(w, r, http.StatusUnprocessableEntity, views.ConfigSecretRow(row))
+		return
+	}
+	if r.Header.Get("HX-Request") == "true" {
+		s.render(w, r, http.StatusOK, views.ConfigSecretRow(row))
+		return
+	}
+	http.Redirect(w, r, "/config", http.StatusSeeOther)
+}

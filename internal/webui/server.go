@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -24,6 +25,7 @@ type Options struct {
 	PermissionTimeout time.Duration
 	CancelGrace       time.Duration
 	MaxRuns           int
+	Settings          *settings.Store
 }
 
 type Server struct {
@@ -119,6 +121,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /fs/mkdir", s.handleMkdir)
 	s.mux.HandleFunc("GET /config", s.handleConfig)
 	s.mux.HandleFunc("POST /config/abort-all", s.handleAbortAll)
+	s.mux.HandleFunc("POST /config/settings/{key}", s.handleConfigSetting)
+	s.mux.HandleFunc("POST /config/settings/{key}/reset", s.handleConfigReset)
+	s.mux.HandleFunc("POST /config/models", s.handleConfigModels)
+	s.mux.HandleFunc("POST /config/secrets/{name...}", s.handleConfigSecret)
 	s.mux.HandleFunc("POST /config/close-finished", s.handleCloseFinished)
 	s.mux.HandleFunc("GET /runs/{id}/stream", s.handleStream)
 	s.mux.HandleFunc("GET /runs/{id}/tools/{tool}", s.handleTool)

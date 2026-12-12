@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
@@ -16,17 +17,29 @@ import (
 )
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	defaults := s.liveDefaults()
 	page := views.ConfigPage{
 		Page:           s.page("Endmin // Config", "config"),
 		Driver:         s.core.Driver(),
 		AgentDir:       s.opts.AgentDir,
-		DefaultModel:   s.opts.DefaultModel,
-		DefaultEffort:  s.opts.DefaultEffort,
+		DefaultModel:   defaults.Model,
+		DefaultEffort:  defaults.Effort,
 		DefaultCwd:     s.opts.DefaultCwd,
-		AddDirs:        append([]string(nil), s.opts.AddDirs...),
-		PermissionWait: durationSetting(s.opts.PermissionTimeout),
-		CancelGrace:    durationSetting(s.opts.CancelGrace),
+		AddDirs:        append([]string(nil), defaults.AddDirs...),
+		PermissionWait: durationSetting(defaults.PermissionTimeout),
+		CancelGrace:    durationSetting(defaults.CancelGrace),
 		Models:         s.modelOptions(r.Context()),
+		SettingsOn:     s.opts.Settings != nil,
+		Writable:       s.remoteConfigWritable(r),
+	}
+	page.Runtime, page.Skills = s.configGroups(r)
+	page.Secrets = s.configSecrets(r)
+	if s.opts.Settings != nil {
+		doc, err := s.modelDocText()
+		if err != nil {
+			s.log.Warn("settings: read the model config", "error", err)
+		}
+		page.ModelDoc = doc
 	}
 	page.RoutingJSON, page.RoutingOK = readRouting(s.opts.AgentDir)
 	for _, rec := range s.store.list() {
@@ -49,11 +62,51 @@ func readRouting(agentDir string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	return prettyJSON(data), true
+}
+
+func prettyJSON(data []byte) string {
 	var pretty bytes.Buffer
 	if err := json.Indent(&pretty, data, "", "  "); err != nil {
-		return string(data), true
+		return string(data)
 	}
-	return pretty.String(), true
+	return pretty.String()
+}
+
+func (s *Server) configGroups(r *http.Request) (runtime, skills []views.ConfigEntry) {
+	if s.opts.Settings == nil {
+		return nil, nil
+	}
+	entries, err := s.opts.Settings.Entries()
+	if err != nil {
+		s.log.Warn("settings: list entries", "error", err)
+		return nil, nil
+	}
+	for _, entry := range entries {
+		view := configEntry(entry, s.configEntryWritable(r, entry.Key))
+		if strings.HasPrefix(entry.Key, "skills.") {
+			skills = append(skills, view)
+			continue
+		}
+		runtime = append(runtime, view)
+	}
+	return runtime, skills
+}
+
+func (s *Server) configSecrets(r *http.Request) []views.ConfigSecret {
+	if s.opts.Settings == nil {
+		return nil
+	}
+	names, err := s.configSecretNames()
+	if err != nil {
+		s.log.Warn("settings: list secrets", "error", err)
+		return nil
+	}
+	out := make([]views.ConfigSecret, 0, len(names))
+	for _, name := range names {
+		out = append(out, s.configSecretRow(r, name))
+	}
+	return out
 }
 
 func durationSetting(value time.Duration) string {

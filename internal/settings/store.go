@@ -238,6 +238,10 @@ func (s *Store) Entries() ([]Entry, error) {
 	return out, nil
 }
 
+func ProviderSecretName(provider string) string {
+	return secretPrefix + provider
+}
+
 func (s *Store) Secret(name string) (string, bool, error) {
 	if err := checkSecretName(name); err != nil {
 		return "", false, err

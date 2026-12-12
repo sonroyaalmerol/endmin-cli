@@ -192,6 +192,7 @@ func run(args []string) (err error) {
 		PermissionTimeout: permissionTimeout,
 		CancelGrace:       cancelGrace,
 		MaxRuns:           maxRuns,
+		Settings:          store,
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/", webServer.Handler())

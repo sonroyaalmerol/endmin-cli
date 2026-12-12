@@ -323,11 +323,12 @@ func parseDeliveryMode(value string) string {
 }
 
 func (s *Server) composerFor(ctx context.Context, rec *record, mode string) views.Composer {
+	defaults := s.liveDefaults()
 	composer := views.Composer{
 		Cwd:     s.opts.DefaultCwd,
-		AddDirs: strings.Join(s.opts.AddDirs, "\n"),
-		Model:   s.opts.DefaultModel,
-		Effort:  s.opts.DefaultEffort,
+		AddDirs: strings.Join(defaults.AddDirs, "\n"),
+		Model:   defaults.Model,
+		Effort:  defaults.Effort,
 		Mode:    core.DeliverAsSteer,
 		Models:  s.modelOptions(ctx),
 	}
@@ -379,8 +380,9 @@ func (s *Server) modelOptions(ctx context.Context) []views.ModelOption {
 		}
 		out = append(out, views.ModelOption{ID: model.ID, Name: name})
 	}
-	if s.opts.DefaultModel != "" && !seen[s.opts.DefaultModel] {
-		out = append(out, views.ModelOption{ID: s.opts.DefaultModel, Name: s.opts.DefaultModel})
+	defaultModel := s.liveDefaults().Model
+	if defaultModel != "" && !seen[defaultModel] {
+		out = append(out, views.ModelOption{ID: defaultModel, Name: defaultModel})
 	}
 	return out
 }
