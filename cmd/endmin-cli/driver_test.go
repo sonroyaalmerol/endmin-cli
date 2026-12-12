@@ -1,52 +1,67 @@
 package main
 
-import "testing"
+import (
+	"testing"
 
-func envOf(values map[string]string) func(string) string {
-	return func(key string) string {
-		return values[key]
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+)
+
+func newStore(t *testing.T) *settings.Store {
+	t.Helper()
+	store, err := settings.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open settings: %v", err)
 	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close settings: %v", err)
+		}
+	})
+	return store
 }
 
 func TestResolveDriver(t *testing.T) {
 	cases := []struct {
-		name   string
-		flag   string
-		env    map[string]string
-		config string
-		want   string
+		name    string
+		doc     string
+		value   string
+		overlay map[string]string
+		want    string
 	}{
-		{"flag wins", "acp", map[string]string{driverEnv: "api"}, "agy", "acp"},
-		{"env wins over the config", "", map[string]string{driverEnv: "api"}, "acp", "api"},
-		{"config wins over the default", "", nil, "acp", "acp"},
-		{"the default is agy", "", nil, "", "agy"},
-		{"blank values fall through", "  ", map[string]string{driverEnv: " "}, "  ", "agy"},
-		{"values are trimmed", " acp ", nil, "", "acp"},
+		{name: "the default is agy", want: driverAgy},
+		{name: "the model config driver", doc: `{"driver":"acp"}`, want: driverACP},
+		{name: "the db wins over the model config", doc: `{"driver":"acp"}`, value: "api", want: driverAPI},
+		{name: "the flag wins over the db", value: "api", overlay: map[string]string{"driver": "acp"}, want: driverACP},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := resolveDriver(tc.flag, envOf(tc.env), tc.config); got != tc.want {
-				t.Fatalf("resolveDriver(%q, %v, %q) = %q, want %q", tc.flag, tc.env, tc.config, got, tc.want)
+			store := newStore(t)
+			if tc.doc != "" {
+				if err := store.SetModelConfig([]byte(tc.doc)); err != nil {
+					t.Fatalf("set the model config: %v", err)
+				}
+			}
+			if tc.value != "" {
+				if err := store.Set("driver", tc.value); err != nil {
+					t.Fatalf("set the driver: %v", err)
+				}
+			}
+			effective := store
+			if tc.overlay != nil {
+				var err error
+				effective, err = store.WithOverlay(tc.overlay)
+				if err != nil {
+					t.Fatalf("overlay: %v", err)
+				}
+			}
+			got, err := resolveDriver(effective)
+			if err != nil {
+				t.Fatalf("resolveDriver: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("resolveDriver() = %q, want %q", got, tc.want)
 			}
 		})
-	}
-	if got := resolveDriver("", nil, ""); got != driverAgy {
-		t.Fatalf("resolveDriver without a lookup = %q, want agy", got)
-	}
-}
-
-func TestResolveDriverCommand(t *testing.T) {
-	if got := resolveDriverCommand("other-agent --stdio", envOf(map[string]string{driverCommandEnv: "env-agent"})); got != "other-agent --stdio" {
-		t.Fatalf("flag command = %q", got)
-	}
-	if got := resolveDriverCommand("", envOf(map[string]string{driverCommandEnv: "env-agent --fast"})); got != "env-agent --fast" {
-		t.Fatalf("env command = %q", got)
-	}
-	if got := resolveDriverCommand(" ", envOf(nil)); got != "" {
-		t.Fatalf("empty command = %q", got)
-	}
-	if got := resolveDriverCommand("", nil); got != "" {
-		t.Fatalf("command without a lookup = %q", got)
 	}
 }
 

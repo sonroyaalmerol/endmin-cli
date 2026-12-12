@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
@@ -63,7 +63,7 @@ func printVersion() error {
 }
 
 func usage() error {
-	_, err := fmt.Fprintln(os.Stderr, "usage: endmin-cli [flags]\n       endmin-cli mcp-bridge --socket <path>\n       endmin-cli workflow export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>\n       endmin-cli workflow ls [--agent-dir <path>] <vpath>\n       endmin-cli workflow cat [--agent-dir <path>] <vpath>\n       endmin-cli version\n\nflags:\n  --driver agy|acp|api     primary driver (default: $ENDMIN_DRIVER, the workflow-models.json driver, then agy)\n  --driver-command <cmd>   command the acp driver runs (default: $ENDMIN_DRIVER_COMMAND)")
+	_, err := fmt.Fprintln(os.Stderr, "usage: endmin-cli [flags]\n       endmin-cli mcp-bridge --socket <path>\n       endmin-cli workflow export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>\n       endmin-cli workflow ls [--agent-dir <path>] <vpath>\n       endmin-cli workflow cat [--agent-dir <path>] <vpath>\n       endmin-cli version\n\nThe settings live in <agent-dir>/settings.db (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).\nEvery flag overrides its setting for this process only; the db stays the source of truth.\n\nflags:\n  --driver agy|acp|api     primary driver (default: the settings db, then the model config)\n  --driver-command <cmd>   command the acp driver runs (default: the settings db)\n  --model <name>           default model (default: the settings db)\n  --effort <name>          default effort level (default: the settings db)\n  --add-dir <path>         additional working directory, repeatable (default: the settings db)")
 	return err
 }
 
@@ -71,34 +71,24 @@ const (
 	driverAgy = "agy"
 	driverACP = "acp"
 	driverAPI = "api"
-
-	driverEnv        = "ENDMIN_DRIVER"
-	driverCommandEnv = "ENDMIN_DRIVER_COMMAND"
 )
 
-func resolveDriver(flagValue string, lookup func(string) string, configDriver string) string {
-	if value := strings.TrimSpace(flagValue); value != "" {
-		return value
+func resolveDriver(store *settings.Store) (string, error) {
+	entry, err := store.Get("driver")
+	if err != nil {
+		return "", err
 	}
-	if lookup != nil {
-		if value := strings.TrimSpace(lookup(driverEnv)); value != "" {
-			return value
-		}
+	if entry.Source != settings.SourceDefault {
+		return entry.Value, nil
 	}
-	if value := strings.TrimSpace(configDriver); value != "" {
-		return value
+	models, err := store.ModelConfig()
+	if err != nil {
+		return "", err
 	}
-	return driverAgy
-}
-
-func resolveDriverCommand(flagValue string, lookup func(string) string) string {
-	if value := strings.TrimSpace(flagValue); value != "" {
-		return value
+	if value := strings.TrimSpace(models.Driver); value != "" {
+		return value, nil
 	}
-	if lookup != nil {
-		return strings.TrimSpace(lookup(driverCommandEnv))
-	}
-	return ""
+	return entry.Value, nil
 }
 
 func driverOption(name, command, agyPath string) (core.Option, error) {
@@ -121,23 +111,18 @@ func driverOption(name, command, agyPath string) (core.Option, error) {
 func runServe(args []string) (err error) {
 	flags := flag.NewFlagSet("endmin-cli", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
-	agyPath := flags.String("agy", "", "path to the agy binary")
-	driverName := flags.String("driver", "", "primary driver: agy, acp or api")
-	driverCommand := flags.String("driver-command", "", "command the acp driver runs")
+	flags.String("agy", "", "path to the agy binary (default: the settings db)")
+	flags.String("driver", "", "primary driver: agy, acp or api (default: the settings db)")
+	flags.String("driver-command", "", "command the acp driver runs (default: the settings db)")
 	agentDir := flags.String("agent-dir", "", "agent state directory")
-	model := flags.String("model", "", "default model")
-	effort := flags.String("effort", "", "default effort level")
-	permissionTimeout := flags.Duration("permission-timeout", 0, "permission response timeout")
-	cancelGrace := flags.Duration("cancel-grace", 0, "cancel grace period")
-	fileSystem := flags.Bool("fs", false, "advertise ACP file system capabilities")
-	logLevel := flags.String("log-level", "info", "log level: debug, info, warn or error")
-	var addDirs stringList
-	flags.Var(&addDirs, "add-dir", "additional working directory (repeatable)")
+	flags.String("model", "", "default model (default: the settings db)")
+	flags.String("effort", "", "default effort level (default: the settings db)")
+	flags.Duration("permission-timeout", 0, "permission response timeout (default: the settings db)")
+	flags.Duration("cancel-grace", 0, "cancel grace period (default: the settings db)")
+	flags.Bool("fs", false, "advertise ACP file system capabilities (default: the settings db)")
+	flags.String("log-level", "", "log level: debug, info, warn or error (default: the settings db)")
+	flags.Var(&stringList{}, "add-dir", "additional working directory, repeatable (default: the settings db)")
 	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	logger, err := newLogger(*logLevel)
-	if err != nil {
 		return err
 	}
 	agentDirPath := strings.TrimSpace(*agentDir)
@@ -147,39 +132,43 @@ func runServe(args []string) (err error) {
 			return err
 		}
 	}
-	configDriver := ""
-	if strings.TrimSpace(*driverName) == "" && strings.TrimSpace(os.Getenv(driverEnv)) == "" {
-		models, err := modelconfig.Load(agentDirPath, nil)
-		if err != nil {
-			return err
-		}
-		configDriver = models.Driver
-	}
-	driver, err := driverOption(resolveDriver(*driverName, os.Getenv, configDriver), resolveDriverCommand(*driverCommand, os.Getenv), *agyPath)
+	store, err := openSettings(agentDirPath, flags)
 	if err != nil {
 		return err
 	}
-	options := []core.Option{core.WithLogger(logger), driver}
-	stringOption := func(value string, apply func(string) core.Option) {
-		if value != "" {
-			options = append(options, apply(value))
-		}
+	defer func() {
+		err = errors.Join(err, store.Close())
+	}()
+	logLevel, err := store.String("log.level")
+	if err != nil {
+		return err
 	}
-	durationOption := func(value time.Duration, apply func(time.Duration) core.Option) {
-		if value > 0 {
-			options = append(options, apply(value))
-		}
+	logger, err := newLogger(logLevel)
+	if err != nil {
+		return err
 	}
-	stringOption(*agyPath, core.WithAgyPath)
-	stringOption(*agentDir, core.WithAgentDir)
-	stringOption(*model, core.WithModel)
-	stringOption(*effort, core.WithEffort)
-	durationOption(*permissionTimeout, core.WithPermissionTimeout)
-	durationOption(*cancelGrace, core.WithCancelGrace)
-	if len(addDirs) > 0 {
-		options = append(options, core.WithAddDirs(addDirs...))
+	driverName, err := resolveDriver(store)
+	if err != nil {
+		return err
 	}
-	if *fileSystem {
+	driverCommand, err := store.String("driver.command")
+	if err != nil {
+		return err
+	}
+	agyPath, err := store.String("agy.path")
+	if err != nil {
+		return err
+	}
+	driver, err := driverOption(driverName, driverCommand, agyPath)
+	if err != nil {
+		return err
+	}
+	fileSystem, err := store.Bool("fs.advertise")
+	if err != nil {
+		return err
+	}
+	options := []core.Option{core.WithLogger(logger), core.WithSettings(store), core.WithAgentDir(agentDirPath), driver}
+	if fileSystem {
 		options = append(options, core.WithFileSystem(true))
 	}
 	c, err := core.New(options...)
@@ -208,6 +197,22 @@ func runServe(args []string) (err error) {
 		return c.Close(shutdownCtx)
 	})
 	return err
+}
+
+func openSettings(agentDir string, flags *flag.FlagSet) (*settings.Store, error) {
+	base, err := settings.Open(agentDir)
+	if err != nil {
+		return nil, err
+	}
+	migrationLogger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if _, err := base.MigrateLegacy(context.Background(), settings.Legacy{AgentDir: agentDir, Env: os.Getenv, Logger: migrationLogger}, false); err != nil {
+		return nil, errors.Join(err, base.Close())
+	}
+	store, err := base.WithOverlay(settings.Overlay(flags, settings.StartupMapping()))
+	if err != nil {
+		return nil, errors.Join(err, base.Close())
+	}
+	return store, nil
 }
 
 func runBridge(args []string) error {
