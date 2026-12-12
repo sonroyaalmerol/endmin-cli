@@ -5,7 +5,7 @@ import (
 	"io/fs"
 )
 
-//go:embed workflows/endmin/CONTEXT.md workflows/endmin/stages workflows/endmin/workers adapters/agy/README.md adapters/agy/rules/endmin.md
+//go:embed workflows/endmin/CONTEXT.md workflows/endmin/stages workflows/endmin/workers prompts/endmin.md
 var FS embed.FS
 
 func Files() fs.FS {

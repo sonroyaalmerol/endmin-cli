@@ -9,8 +9,7 @@ import (
 )
 
 var embedded = []string{
-	"adapters/agy/README.md",
-	"adapters/agy/rules/endmin.md",
+	"prompts/endmin.md",
 	"workflows/endmin/CONTEXT.md",
 	"workflows/endmin/stages/01_research/CONTEXT.md",
 	"workflows/endmin/stages/02_design/CONTEXT.md",
@@ -20,7 +19,7 @@ var embedded = []string{
 	"workflows/endmin/workers/review.md",
 }
 
-func TestFilesEmbedsTheContractsAndTheAgyBundle(t *testing.T) {
+func TestFilesEmbedsTheContractsAndTheSystemPrompt(t *testing.T) {
 	var got []string
 	err := fs.WalkDir(FS, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -41,7 +40,7 @@ func TestFilesEmbedsTheContractsAndTheAgyBundle(t *testing.T) {
 			t.Errorf("fs.Stat(Files(), %q) = %+v, %v, want a non-empty regular file", path, info, err)
 		}
 	}
-	for _, path := range []string{"adapters/agy/plugin.json", "adapters/agy/mcp_config.json", "adapters/agy/hooks.json", "workflows/endmin/runs", "adapters/pi"} {
+	for _, path := range []string{"adapters", "workflows/endmin/runs", "adapters/pi"} {
 		if _, err := fs.Stat(FS, path); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("fs.Stat(FS, %q) = %v, want %v", path, err, fs.ErrNotExist)
 		}

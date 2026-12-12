@@ -64,9 +64,9 @@ func TestAgyReviewOutputOverflowKeepsFinalAnswer(t *testing.T) {
 	}
 	deps := e.deps(endmintest.TestPrefs(), nil, nil)
 	deps.Runner, deps.Store = sr, store
-	agy := worker.NewDiscoverWorker(deps)
+	discover := worker.NewDiscoverWorker(deps)
 
-	review, err := agy.Execute(ctx, reviewParams("retry.go"), nil)
+	review, err := discover.Execute(ctx, reviewParams("retry.go"), nil)
 	must(t, err)
 	reviewPath := filepath.Join(run, "04_execute", "output", "review.md")
 	content, err := store.ReadFile(reviewPath)
@@ -80,7 +80,7 @@ func TestAgyReviewOutputOverflowKeepsFinalAnswer(t *testing.T) {
 
 	sr.lines = nil
 	sr.result = worker.Result{Stdout: filler + reviewFinal + "\n", Truncated: true}
-	standalone, err := agy.Execute(ctx, standaloneParams(), nil)
+	standalone, err := discover.Execute(ctx, standaloneParams(), nil)
 	must(t, err)
 	if standalone.IsError || standalone.Details["truncated"] != true || !strings.HasPrefix(standalone.Text, agyReview+"Activity log: ") {
 		t.Fatalf("standalone review = %+v", standalone)

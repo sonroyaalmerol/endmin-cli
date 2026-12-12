@@ -74,12 +74,12 @@ func TestDescribeTools(t *testing.T) {
 	if len(byName["workflow_start"].PromptGuidelines) != 0 || byName["workflow_start"].PromptSnippet != "" || byName["workflow_start"].ExecutionMode != "" {
 		t.Fatalf("workflow_start metadata = %+v", byName["workflow_start"])
 	}
-	agy := byName["discover_worker"]
-	if agy.Label != worker.ToolDiscoverWorkerLabel || agy.Description != worker.DiscoverWorkerDescription(modelconfig.Config{}) || agy.PromptSnippet != worker.ToolDiscoverWorkerSnippet || agy.ExecutionMode != "sequential" {
-		t.Fatalf("discover_worker = %+v", agy)
+	discover := byName["discover_worker"]
+	if discover.Label != worker.ToolDiscoverWorkerLabel || discover.Description != worker.DiscoverWorkerDescription(modelconfig.Config{}) || discover.PromptSnippet != worker.ToolDiscoverWorkerSnippet || discover.ExecutionMode != "sequential" {
+		t.Fatalf("discover_worker = %+v", discover)
 	}
-	if !slices.Equal(agy.PromptGuidelines, []string{worker.ToolDiscoverWorkerGuidelines, worker.ToolDiscoverWorkerGuideline2}) {
-		t.Fatalf("discover_worker guidelines = %q", agy.PromptGuidelines)
+	if !slices.Equal(discover.PromptGuidelines, []string{worker.ToolDiscoverWorkerGuidelines, worker.ToolDiscoverWorkerGuideline2}) {
+		t.Fatalf("discover_worker guidelines = %q", discover.PromptGuidelines)
 	}
 	impl := byName["implement_worker"]
 	if impl.Label != worker.ToolImplementWorkerLabel || impl.Description != worker.ToolImplementWorkerDescription || impl.PromptSnippet != worker.ToolImplementWorkerSnippet || impl.ExecutionMode != "" || len(impl.PromptGuidelines) != 0 {
@@ -133,23 +133,23 @@ func TestDescribeSchemas(t *testing.T) {
 		t.Fatalf("workflow_handoff.outcome = %+v", outcome)
 	}
 
-	agy := schemas["discover_worker"]
-	if agy.Type != "object" || !slices.Equal(agy.Required, []string{"prompt"}) || agy.AdditionalProperties == nil || *agy.AdditionalProperties || len(agy.Properties) != 5 {
-		t.Fatalf("discover_worker = %+v", agy)
+	discover := schemas["discover_worker"]
+	if discover.Type != "object" || !slices.Equal(discover.Required, []string{"prompt"}) || discover.AdditionalProperties == nil || *discover.AdditionalProperties || len(discover.Properties) != 5 {
+		t.Fatalf("discover_worker = %+v", discover)
 	}
-	if prompt := agy.Properties["prompt"]; *prompt.MinLength != 1 || *prompt.MaxLength != 8000 || prompt.Description != worker.ParamDiscoverPromptDesc {
+	if prompt := discover.Properties["prompt"]; *prompt.MinLength != 1 || *prompt.MaxLength != 8000 || prompt.Description != worker.ParamDiscoverPromptDesc {
 		t.Fatalf("discover_worker.prompt = %+v", prompt)
 	}
-	if model := agy.Properties["model"]; model.Type != "string" || model.Enum != nil || model.MinLength == nil || *model.MinLength != 1 || model.MaxLength == nil || *model.MaxLength != 200 || model.Description != worker.DiscoverModelParamDesc(modelconfig.Config{}) {
+	if model := discover.Properties["model"]; model.Type != "string" || model.Enum != nil || model.MinLength == nil || *model.MinLength != 1 || model.MaxLength == nil || *model.MaxLength != 200 || model.Description != worker.DiscoverModelParamDesc(modelconfig.Config{}) {
 		t.Fatalf("discover_worker.model = %+v", model)
 	}
-	if stage := agy.Properties["stage"]; !slices.Equal(stage.Enum, []string{"discover", "review"}) || stage.Description != worker.ParamDiscoverStageDesc {
+	if stage := discover.Properties["stage"]; !slices.Equal(stage.Enum, []string{"discover", "review"}) || stage.Description != worker.ParamDiscoverStageDesc {
 		t.Fatalf("discover_worker.stage = %+v", stage)
 	}
-	if runID := agy.Properties["runId"]; runID.Type != "string" || runID.Pattern != "^run-[A-Za-z0-9]{6}$" || runID.Description != worker.ParamDiscoverRunIDDesc {
+	if runID := discover.Properties["runId"]; runID.Type != "string" || runID.Pattern != "^run-[A-Za-z0-9]{6}$" || runID.Description != worker.ParamDiscoverRunIDDesc {
 		t.Fatalf("discover_worker.runId = %+v", runID)
 	}
-	paths := agy.Properties["reviewPaths"]
+	paths := discover.Properties["reviewPaths"]
 	if paths.Type != "array" || paths.Items == nil || *paths.Items.MinLength != 1 || *paths.Items.MaxLength != 240 || *paths.MinItems != 1 || *paths.MaxItems != 16 || paths.Description != worker.ParamDiscoverReviewPathsDesc {
 		t.Fatalf("discover_worker.reviewPaths = %+v", paths)
 	}
@@ -279,17 +279,17 @@ func TestDescribeFollowsModelConfig(t *testing.T) {
 	if got, want := encodeDescription(t, desc), encodeDescription(t, engine.Describe(cfg)); !bytes.Equal(got, want) {
 		t.Fatalf("engine describe = %s\nwant %s", got, want)
 	}
-	var agy engine.ToolSpec
+	var discover engine.ToolSpec
 	for _, tool := range desc.Tools {
 		if tool.Name == "discover_worker" {
-			agy = tool
+			discover = tool
 		}
 	}
 	want := "Read-only worker. Models come from the configured worker providers and what the agy CLI lists. Exploration and questions about committed source go to the fast quota-checked scout (zai/custom-flash first, then the other preferred scouts). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer); the picker can offer the other listed review models for a scoped tracked diff."
-	if agy.Description != want {
-		t.Fatalf("discover_worker description = %q\nwant %q", agy.Description, want)
+	if discover.Description != want {
+		t.Fatalf("discover_worker description = %q\nwant %q", discover.Description, want)
 	}
-	model := parseSchema(t, agy.Parameters).Properties["model"]
+	model := parseSchema(t, discover.Parameters).Properties["model"]
 	want = "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model (preferred: zai/custom-flash or p/second). Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer). An explicit Antigravity model or preferred reviewer makes a standalone call a review."
 	if model.Description != want || model.Enum != nil {
 		t.Fatalf("discover_worker.model = %+v\nwant description %q", model, want)

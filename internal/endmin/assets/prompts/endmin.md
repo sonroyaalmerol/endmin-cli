@@ -67,5 +67,5 @@ error to retry.
   `stage` and a `brief` (what the target stage relies on when skipping ahead, what to
   change or redo when going back), `pause` (stop after this stage), `resume`, or
   `stop`.
-- Runs live under `ENDMIN_AGY_DIR/workflows/endmin/runs/<run id>/`; read a stage's
+- Runs live under `ENDMIN_DIR/workflows/endmin/runs/<run id>/`; read a stage's
   saved handoff there when the user asks what was decided.
