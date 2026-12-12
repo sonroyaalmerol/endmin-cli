@@ -110,9 +110,15 @@ type ChatRequest struct {
 
 type ChatResponse struct {
 	Content      string
+	Reasoning    string
 	ToolCalls    []ToolCall
 	FinishReason string
 	Usage        json.RawMessage
+}
+
+type Delta struct {
+	Content   string
+	Reasoning string
 }
 
 type Client struct {
@@ -126,35 +132,48 @@ func NewClient(cfg modelconfig.Config, keys KeySource, doer Doer) *Client {
 	return &Client{Providers: cfg.Providers, Keys: keys, Doer: doer}
 }
 
-func (c *Client) Complete(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (string, string, []byte, Doer, error) {
 	if ctx == nil {
-		return ChatResponse{}, ErrNilContext
+		return "", "", nil, nil, ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
-		return ChatResponse{}, err
+		return "", "", nil, nil, err
 	}
 	provider, ok := modelconfig.LookupProvider(c.Providers, req.Provider)
 	if !ok {
-		return ChatResponse{}, fmt.Errorf("%w: %q", ErrUnknownProvider, req.Provider)
+		return "", "", nil, nil, fmt.Errorf("%w: %q", ErrUnknownProvider, req.Provider)
 	}
 	if strings.TrimSpace(provider.BaseURL) == "" {
-		return ChatResponse{}, fmt.Errorf("%w: %q", ErrNoBaseURL, req.Provider)
+		return "", "", nil, nil, fmt.Errorf("%w: %q", ErrNoBaseURL, req.Provider)
 	}
 	if strings.TrimSpace(req.Model) == "" {
-		return ChatResponse{}, fmt.Errorf("%w: the model id is empty", ErrInvalidRequest)
+		return "", "", nil, nil, fmt.Errorf("%w: the model id is empty", ErrInvalidRequest)
 	}
 	key, err := c.key(ctx, req.Provider)
 	if err != nil {
-		return ChatResponse{}, err
+		return "", "", nil, nil, err
 	}
-	body, err := json.Marshal(wireRequestFrom(req))
+	wire := wireRequestFrom(req)
+	if stream {
+		wire.Stream = true
+		wire.StreamOptions = &wireStreamOptions{IncludeUsage: true}
+	}
+	body, err := json.Marshal(wire)
 	if err != nil {
-		return ChatResponse{}, fmt.Errorf("llm: encode the request: %w", err)
+		return "", "", nil, nil, fmt.Errorf("llm: encode the request: %w", err)
 	}
 	endpoint := strings.TrimRight(provider.BaseURL, "/") + ChatCompletionsPath
 	doer := c.Doer
 	if doer == nil {
 		doer = availability.DefaultDoer()
+	}
+	return endpoint, key, body, doer, nil
+}
+
+func (c *Client) Complete(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	endpoint, key, body, doer, err := c.prepare(ctx, req, false)
+	if err != nil {
+		return ChatResponse{}, err
 	}
 	var last error
 	for attempt := 0; ; attempt++ {
@@ -221,16 +240,42 @@ func backoff(attempt int) time.Duration {
 	return min(delay, maxBackoff)
 }
 
-func (c *Client) attempt(ctx context.Context, doer Doer, endpoint, key string, body []byte) (ChatResponse, bool, time.Duration, error) {
+func newAttemptRequest(ctx context.Context, endpoint, key string, body []byte, accept string) (*http.Request, context.CancelFunc, error) {
 	attemptCtx, cancel := context.WithTimeout(ctx, CompletionTimeout)
-	defer cancel()
 	req, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return ChatResponse{}, false, 0, fmt.Errorf("llm: build the request: %w", err)
+		cancel()
+		return nil, nil, fmt.Errorf("llm: build the request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", ContentTypeJSON)
-	req.Header.Set("Accept", ContentTypeJSON)
+	req.Header.Set("Accept", accept)
+	return req, cancel, nil
+}
+
+func statusError(resp *http.Response, data []byte) (bool, time.Duration, error) {
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return false, 0, fmt.Errorf("%w: http %d", ErrAuth, resp.StatusCode)
+	case resp.StatusCode == http.StatusTooManyRequests:
+		delay, ok := retryAfter(resp)
+		if !ok {
+			delay = 0
+		}
+		return true, delay, newHTTPError(resp.StatusCode, data)
+	case resp.StatusCode >= 500:
+		return true, 0, newHTTPError(resp.StatusCode, data)
+	default:
+		return false, 0, newHTTPError(resp.StatusCode, data)
+	}
+}
+
+func (c *Client) attempt(ctx context.Context, doer Doer, endpoint, key string, body []byte) (ChatResponse, bool, time.Duration, error) {
+	req, cancel, err := newAttemptRequest(ctx, endpoint, key, body, ContentTypeJSON)
+	if err != nil {
+		return ChatResponse{}, false, 0, err
+	}
+	defer cancel()
 
 	resp, err := doer.Do(req)
 	if err != nil {
@@ -247,23 +292,12 @@ func (c *Client) attempt(ctx context.Context, doer Doer, endpoint, key string, b
 	if len(data) > maxResponseBytes {
 		return ChatResponse{}, false, 0, ErrResponseTooLarge
 	}
-	switch {
-	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		response, err := decodeResponse(data)
 		return response, false, 0, err
-	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return ChatResponse{}, false, 0, fmt.Errorf("%w: http %d", ErrAuth, resp.StatusCode)
-	case resp.StatusCode == http.StatusTooManyRequests:
-		delay, ok := retryAfter(resp)
-		if !ok {
-			delay = 0
-		}
-		return ChatResponse{}, true, delay, newHTTPError(resp.StatusCode, data)
-	case resp.StatusCode >= 500:
-		return ChatResponse{}, true, 0, newHTTPError(resp.StatusCode, data)
-	default:
-		return ChatResponse{}, false, 0, newHTTPError(resp.StatusCode, data)
 	}
+	retry, delay, err := statusError(resp, data)
+	return ChatResponse{}, retry, delay, err
 }
 
 func newHTTPError(status int, body []byte) *HTTPError {
@@ -340,12 +374,22 @@ type wireRequest struct {
 	ResponseFormat  *wireResponseFormat `json:"response_format,omitempty"`
 	MaxTokens       int                 `json:"max_tokens,omitempty"`
 	ReasoningEffort string              `json:"reasoning_effort,omitempty"`
+	Stream          bool                `json:"stream,omitempty"`
+	StreamOptions   *wireStreamOptions  `json:"stream_options,omitempty"`
+}
+
+type wireResponseMessage struct {
+	Role             string         `json:"role"`
+	Content          string         `json:"content"`
+	Reasoning        string         `json:"reasoning"`
+	ReasoningContent string         `json:"reasoning_content"`
+	ToolCalls        []wireToolCall `json:"tool_calls"`
 }
 
 type wireResponse struct {
 	Choices []struct {
-		Message      wireMessage `json:"message"`
-		FinishReason string      `json:"finish_reason"`
+		Message      wireResponseMessage `json:"message"`
+		FinishReason string              `json:"finish_reason"`
 	} `json:"choices"`
 	Usage json.RawMessage `json:"usage"`
 	Error *struct {
@@ -427,8 +471,13 @@ func decodeResponse(data []byte) (ChatResponse, error) {
 		return ChatResponse{}, ErrNoChoices
 	}
 	choice := payload.Choices[0]
+	reasoning := choice.Message.Reasoning
+	if reasoning == "" {
+		reasoning = choice.Message.ReasoningContent
+	}
 	out := ChatResponse{
 		Content:      choice.Message.Content,
+		Reasoning:    reasoning,
 		FinishReason: choice.FinishReason,
 		Usage:        payload.Usage,
 	}

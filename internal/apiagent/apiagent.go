@@ -59,6 +59,10 @@ type Completer interface {
 	Complete(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error)
 }
 
+type StreamCompleter interface {
+	Stream(ctx context.Context, req llm.ChatRequest, onDelta func(llm.Delta)) (llm.ChatResponse, error)
+}
+
 type agent struct {
 	opts    Options
 	conn    *acp.Conn
@@ -664,7 +668,7 @@ func (s *session) run(ctx context.Context, opts Options) (acp.StopReason, error)
 		if !ok {
 			return "", fmt.Errorf("the model %q must be provider/model", model)
 		}
-		response, err := opts.Client.Complete(ctx, llm.ChatRequest{
+		response, err := s.complete(ctx, opts.Client, llm.ChatRequest{
 			Provider:        provider,
 			Model:           id,
 			Messages:        messages,
@@ -679,11 +683,6 @@ func (s *session) run(ctx context.Context, opts Options) (acp.StopReason, error)
 		}
 		if err := ctx.Err(); err != nil {
 			return s.stopReason(err)
-		}
-		if response.Content != "" {
-			if err := s.emit(messageChunk{SessionUpdate: acp.UpdateAgentMessageChunk, Content: acp.TextBlock(response.Content)}); err != nil {
-				return s.stopReason(err)
-			}
 		}
 		if usage, ok := parseUsage(response.Usage); ok {
 			usage.Size = contextSize(opts.ContextWindow, model)
@@ -713,6 +712,66 @@ func (s *session) run(ctx context.Context, opts Options) (acp.StopReason, error)
 		}
 	}
 	return acp.StopMaxTurnRequests, nil
+}
+
+func (s *session) complete(ctx context.Context, client Completer, request llm.ChatRequest) (llm.ChatResponse, error) {
+	streamer, ok := client.(StreamCompleter)
+	if !ok {
+		response, err := client.Complete(ctx, request)
+		if err != nil {
+			return llm.ChatResponse{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return llm.ChatResponse{}, err
+		}
+		if response.Reasoning != "" {
+			if err := s.emitThought(response.Reasoning); err != nil {
+				return llm.ChatResponse{}, err
+			}
+		}
+		if response.Content != "" {
+			if err := s.emitMessage(response.Content); err != nil {
+				return llm.ChatResponse{}, err
+			}
+		}
+		return response, nil
+	}
+	streamCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var emitErr error
+	response, err := streamer.Stream(streamCtx, request, func(delta llm.Delta) {
+		if emitErr != nil {
+			return
+		}
+		if delta.Reasoning != "" {
+			if err := s.emitThought(delta.Reasoning); err != nil {
+				emitErr = err
+				cancel()
+				return
+			}
+		}
+		if delta.Content != "" {
+			if err := s.emitMessage(delta.Content); err != nil {
+				emitErr = err
+				cancel()
+			}
+		}
+	})
+	if emitErr != nil {
+		return llm.ChatResponse{}, emitErr
+	}
+	if err != nil {
+		return llm.ChatResponse{}, err
+	}
+	return response, nil
+}
+
+func (s *session) emitThought(text string) error {
+	return s.emit(messageChunk{SessionUpdate: acp.UpdateAgentThoughtChunk, Content: acp.TextBlock(text)})
+}
+
+func (s *session) emitMessage(text string) error {
+	return s.emit(messageChunk{SessionUpdate: acp.UpdateAgentMessageChunk, Content: acp.TextBlock(text)})
 }
 
 func (s *session) stopReason(err error) (acp.StopReason, error) {
