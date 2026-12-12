@@ -63,6 +63,7 @@ type record struct {
 	diffRemoved     int
 	ids             map[itemKind]int
 	waiters         map[chan struct{}]struct{}
+	flow            *flowBuilder
 }
 
 func newRecord(events <-chan core.Event, run *core.Run, runID string, task core.Task, started time.Time) *record {
@@ -84,6 +85,7 @@ func newRecord(events <-chan core.Event, run *core.Run, runID string, task core.
 		visitedStages: map[int]bool{},
 		ids:           map[itemKind]int{},
 		waiters:       map[chan struct{}]struct{}{},
+		flow:          newFlowBuilder(runID, task.Text, started),
 	}
 }
 
@@ -104,6 +106,7 @@ func (r *record) finish() {
 	r.ended = true
 	r.endedAt = time.Now()
 	r.failed = r.run != nil && r.run.State().Status == core.StatusFailed
+	r.flow.finish(r.seq, r.failed)
 	r.resetChunks()
 	for _, it := range r.permissions {
 		if it.Permission == nil {
@@ -151,6 +154,7 @@ func (r *record) apply(ev core.Event) {
 	if at.After(r.lastEventAt) {
 		r.lastEventAt = at
 	}
+	r.flow.apply(r.seq, at, ev.Type, data)
 	switch value := data.(type) {
 	case turnStartData:
 		r.mode = value.Mode
@@ -799,6 +803,12 @@ func (r *record) snapshot(since uint64) ([]itemView, views.Chrome, bool, uint64)
 		PanesStamp: stamp,
 	}
 	return items, chrome, r.ended, r.seq
+}
+
+func (r *record) flowSnapshot(since uint64) flowDelta {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.flow.delta(since, r.runID, r.seq, r.ended, r.failed)
 }
 
 func (r *record) statusLocked() statusView {
