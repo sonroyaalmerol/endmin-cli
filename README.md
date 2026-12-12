@@ -175,6 +175,12 @@ Behaviour:
 
 The tool guard only acts on executing calls (`in_progress`/`completed`) that never passed through a permission request. Calls that target the `workflow` bridge, think steps and the residual agy tools are left alone; a positively identified native agy tool (by `name` or by a `Read File`-style title) reports `agent_fallback` and stops the run. After a guarded cancel the driver queues a governance notice at the front so the stage continues, and stops re-prompting after three consecutive notices.
 
+## Web UI quick provider setup
+
+`/config` opens with a **Quick setup: add a model provider** card. Pick a provider preset, paste a key and click **Test connection**; the test lists the models the endpoint reports (or probes one chat completion when the endpoint has no `/models`), then **Save** stores the key and makes the selected model your default preference. Presets cover OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq, Mistral, Z.ai, Ollama Cloud, OpenCode Go and Ollama on this machine, with the base URL and tool/JSON-schema flags filled in; only "Other" asks for a name and base URL. Keys are write-only: the card shows at most an `…abcd` hint from the stored secret, and test/save responses never echo the key. In multi-user mode the test request and the saved base URL go through the tenant egress guard, so a blocked target is reported before the secret is written.
+
+A stored key is reused when the key field is left blank. Everything the card writes is the same `workflow-models.json` the CLI uses, so power users can still use **Advanced model configuration** for raw JSON, roles, limits, routing, presets and the driver; the quick card never switches the driver for you.
+
 ## RPC mode
 
 `endmin-cli` with no subcommand serves JSONL on stdio: one complete JSON object per `\n`-terminated line. stdout carries only protocol records; logs go to stderr. Every command accepts an optional `id` that the response repeats, and each command runs concurrently except `shutdown`.
@@ -227,7 +233,7 @@ Provider client settings:
 - Back-channel logout URI: `<external-url>/auth/backchannel-logout` (POST, `logout_token` form field)
 - Front-channel logout URI: `<external-url>/auth/frontchannel-logout` (GET, `iss` and `sid` query parameters)
 
-Flags: `--oidc-issuer`, `--oidc-client-id`, `--oidc-client-secret-file` (or `ENDMIN_OIDC_CLIENT_SECRET`; there is deliberately no plain secret flag), `--external-url`, `--oidc-scopes`, `--oidc-username-claim`, `--oidc-admin-claim`, `--oidc-admin-values`, `--oidc-allowed-claim`, `--oidc-allowed-values`, `--oidc-client-auth`, `--oidc-prompt`, `--oidc-max-age`, `--oidc-acr-values`, `--data-dir`, `--antigravity own|shared|off`, `--tenant-driver agy|api`, `--provider-allow-cidr` (repeatable, or `ENDMIN_PROVIDER_ALLOW_CIDR` comma-separated), `--secure-cookies` (defaults to true for an https external URL), `--session-ttl` (default 168h). The operator settings store still supplies `web.addr`, `log.level`, `web.max_runs` and `agy.path`.
+Flags: `--oidc-issuer`, `--oidc-client-id`, `--oidc-client-secret-file` (or `ENDMIN_OIDC_CLIENT_SECRET`; there is deliberately no plain secret flag), `--external-url`, `--oidc-scopes`, `--oidc-username-claim`, `--oidc-admin-claim`, `--oidc-admin-values`, `--oidc-allowed-claim`, `--oidc-allowed-values`, `--oidc-client-auth`, `--oidc-prompt`, `--oidc-max-age`, `--oidc-acr-values`, `--data-dir`, `--antigravity own|shared|off`, `--antigravity-client-id` (or `ENDMIN_ANTIGRAVITY_CLIENT_ID`), `--antigravity-client-secret-file` (or `ENDMIN_ANTIGRAVITY_CLIENT_SECRET`), `--tenant-driver agy|api`, `--provider-allow-cidr` (repeatable, or `ENDMIN_PROVIDER_ALLOW_CIDR` comma-separated), `--secure-cookies` (defaults to true for an https external URL), `--session-ttl` (default 168h). The operator settings store still supplies `web.addr`, `log.level`, `web.max_runs` and `agy.path`.
 
 Claims:
 
@@ -250,9 +256,13 @@ Each tenant gets its own settings database under `agent/`, so model keys and sec
 
 Antigravity modes:
 
-- `own` (default): the tenant home is `<data-dir>/users/<user-id>/home`, and the user pastes their own `~/.gemini/antigravity-cli/antigravity-oauth-token`.
+- `own` (default): the tenant home is `<data-dir>/users/<user-id>/home`, and the user either uses the **Sign in with Google** button on `/config` or pastes their own `~/.gemini/antigravity-cli/antigravity-oauth-token` in the advanced box.
 - `shared`: only administrators get this mode; every other user falls back to `own`. For admins, no tenant home is set and HOME points at the operator's real home, so they use the operator's existing agy login. Administrator status comes from `--oidc-admin-claim`/`--oidc-admin-values` or from the admin toggle when no admin claim is configured; demoting a user takes effect on their next tenant start.
 - `off`: no Antigravity at all; the `api` driver is forced and Antigravity models are filtered out.
+
+Google sign-in (web UI, `own` mode): the Antigravity card on `/config` runs the same Google PKCE authorization-code flow `agy` uses. Click **Sign in with Google**, sign in at antigravity.google, paste the code the page shows into the box and click Connect. The server exchanges the code and writes `~/.gemini/antigravity-cli/antigravity-oauth-token` in the tenant home with mode 0600, so nothing has to be copied out of a token file. `agy` refreshes the token on its own afterwards; endmin never stores a refresh token separately. The advanced box still accepts a pasted token file as a fallback.
+
+The sign-in runs Antigravity's own Google client off-product, which is unofficial; Google may restrict accounts that use it, so the feature is opt-in per operator and the paste fallback remains. Credentials come from `--antigravity-client-id` (default: the public Antigravity client id) and `--antigravity-client-secret-file` (or `ENDMIN_ANTIGRAVITY_CLIENT_ID` and `ENDMIN_ANTIGRAVITY_CLIENT_SECRET`); the file form is preferred because the secret is never logged. Without a configured client secret endmin scans the operator's `agy` binary (`--agy`/`agy.path`, otherwise `agy` on `PATH`) once for the secret belonging to the configured client id. If the scan finds nothing the card reports that Google sign-in is not configured and users fall back to pasting the token file.
 
 ### Provider egress guard (multi-user)
 
