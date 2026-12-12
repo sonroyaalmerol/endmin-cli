@@ -72,7 +72,7 @@ func (s *Server) historyPage(status string, trace *views.TracePage) views.Histor
 			State:     st.State(),
 			Started:   st.Started.Format("2006-01-02 15:04:05"),
 			StartedAt: st.Started,
-			EndedAt:   st.Ended,
+			EndedAt:   st.StopAt(),
 			Duration:  st.DurationLabel(),
 			Active:    rec.runID == selected,
 		})
@@ -141,7 +141,7 @@ func (s *Server) tracePage(rec *record, filter string) *views.TracePage {
 		State:     st.State(),
 		Duration:  st.DurationLabel(),
 		StartedAt: st.Started,
-		EndedAt:   st.Ended,
+		EndedAt:   st.StopAt(),
 		Filter:    filter,
 		Truncated: truncated,
 		Total:     len(events),

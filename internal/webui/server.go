@@ -115,6 +115,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /workflow/file", s.handleWorkflowFile)
 	s.mux.HandleFunc("GET /workflow/runs/{id}", s.handleWorkflowRun)
 	s.mux.HandleFunc("GET /workflow/runs/{id}/export", s.handleWorkflowExport)
+	s.mux.HandleFunc("GET /fs/dirs", s.handleDirs)
+	s.mux.HandleFunc("POST /fs/mkdir", s.handleMkdir)
 	s.mux.HandleFunc("GET /config", s.handleConfig)
 	s.mux.HandleFunc("POST /config/abort-all", s.handleAbortAll)
 	s.mux.HandleFunc("POST /config/close-finished", s.handleCloseFinished)

@@ -54,6 +54,7 @@ templ WorkspacePage(p Page, w Workspace) {
 				@SidePanel(chrome)
 			}
 		</main>
+		@DirBrowserDialog()
 	}
 }
 
@@ -104,7 +105,7 @@ templ ConversationList(runs []RunLink, active string) {
 						<span class={ "mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", state.DotClass, templ.KV("ef-pulse", state.Pulse) } aria-hidden="true"></span>
 						<span class="flex min-w-0 flex-1 flex-col">
 							<span class="truncate font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">{ fallback(run.Task, "Untitled conversation") }</span>
-							<span class={ "truncate font-mono text-label-sm uppercase", state.TextClass }>{ state.Label } · <span { DurationAttrs(run.Started, run.Ended)... }>{ run.Duration }</span></span>
+							<span class={ "truncate font-mono text-label-sm uppercase", state.TextClass }>{ state.Label } · <span { DurationAttrs(run.Started, run.StopAt())... }>{ run.Duration }</span></span>
 						</span>
 					</a>
 				}
@@ -122,28 +123,46 @@ templ ComposerBox(c Composer) {
 					<div class="mt-gutter-sm flex min-w-0 flex-wrap items-center gap-gutter-sm">
 						@ComposerModelField(c)
 						@ComposerEffortField(c)
-						<details class="min-w-0">
-							<summary class="composer-chip list-none cursor-pointer">
-								<span class="material-symbols-outlined text-body-md" aria-hidden="true">folder_open</span>
-								cwd
-							</summary>
+						<button type="button" class="composer-chip min-w-0" data-dir-browse="cwd" title={ c.Cwd }>
+							<span class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">folder_open</span>
+							<span class="max-w-40 truncate" data-cwd-label>{ fallback(c.Cwd, "Choose folder") }</span>
+						</button>
+						<details class="min-w-0" data-dirs-details>
+							<summary class="composer-chip list-none cursor-pointer">Directories</summary>
 							<div class="mt-gutter-sm flex min-w-0 flex-col gap-gutter-xs rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-sm">
-								@primitives.Input(primitives.InputProps{
-									Name:        "cwd",
-									Value:       c.Cwd,
-									Placeholder: "Working directory",
-									Attributes:  templ.Attributes{"aria-label": "Working directory"},
-								})
+								<div class="flex min-w-0 items-end gap-gutter-xs">
+									<div class="min-w-0 flex-1">
+										@primitives.Input(primitives.InputProps{
+											Name:        "cwd",
+											Value:       c.Cwd,
+											Label:       "Working directory",
+											Placeholder: "/path/to/project",
+											Attributes: templ.Attributes{
+												"aria-label":    "Working directory",
+												"data-cwd-input": "",
+											},
+										})
+									</div>
+									<button type="button" class="composer-chip shrink-0" data-dir-browse="cwd">
+										<span class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">folder_open</span>
+										Browse
+									</button>
+								</div>
 								@primitives.Textarea(primitives.TextareaProps{
 									Name:  "add_dirs",
 									Rows:  2,
 									Value: c.AddDirs,
 									Label: "Additional directories",
 									Attributes: templ.Attributes{
-										"placeholder": "One path per line, commas also accepted",
-										"aria-label":  "Additional working directories",
+										"placeholder":       "One path per line, commas also accepted",
+										"aria-label":        "Additional working directories",
+										"data-add-dirs-input": "",
 									},
 								})
+								<button type="button" class="composer-chip self-start" data-dir-browse="add_dirs">
+									<span class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">create_new_folder</span>
+									Add folder
+								</button>
 							</div>
 						</details>
 						<span class="ml-auto hidden font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant sm:inline">Enter to send · Shift+Enter for newline</span>

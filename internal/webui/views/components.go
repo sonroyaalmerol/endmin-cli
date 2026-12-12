@@ -301,10 +301,7 @@ func ThinkingLabel(it StreamItem) string {
 	if it.Streaming {
 		return "Thinking…"
 	}
-	duration := it.Time.Sub(it.Started)
-	if duration < time.Second {
-		duration = time.Second
-	}
+	duration := max(it.Time.Sub(it.Started), time.Second)
 	return fmt.Sprintf("Thought for %ds", int(duration.Seconds()))
 }
 

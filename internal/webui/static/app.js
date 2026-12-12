@@ -194,6 +194,82 @@
     });
   };
 
+  const dirDialog = () => document.getElementById("dir-browser");
+  const dirBrowserBody = () => document.getElementById("dir-browser-body");
+  const dirTarget = () => {
+    const dialog = dirDialog();
+    return (dialog && dialog.dataset.target) || "cwd";
+  };
+  const cwdInput = () => document.querySelector("[data-cwd-input]");
+  const addDirsInput = () => document.querySelector("[data-add-dirs-input]");
+  let dirFocusAfterSwap = "path";
+
+  const openDirBrowser = (target) => {
+    const dialog = dirDialog();
+    if (!dialog) return;
+    const wanted = target === "add_dirs" ? "add_dirs" : "cwd";
+    dialog.dataset.target = wanted;
+    const input = cwdInput();
+    const path = (input && input.value.trim()) || dialog.dataset.path || "";
+    dirFocusAfterSwap = "path";
+    const body = dirBrowserBody();
+    if (body) {
+      body.innerHTML =
+        '<div class="flex min-h-64 w-full items-center justify-center p-gutter-xl font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">Loading…</div>';
+    }
+    if (window.htmx && typeof htmx.ajax === "function") {
+      const query = `path=${encodeURIComponent(path)}&target=${encodeURIComponent(wanted)}`;
+      htmx.ajax("GET", `/fs/dirs?${query}`, { target: "#dir-browser-body", swap: "innerHTML" });
+    }
+    if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
+  };
+
+  const closeDirBrowser = () => {
+    const dialog = dirDialog();
+    if (dialog && dialog.open) dialog.close();
+  };
+
+  const selectDir = (value) => {
+    if (!value) return;
+    const target = dirTarget();
+    if (target === "add_dirs") {
+      const field = addDirsInput();
+      if (field) {
+        const lines = field.value
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        if (!lines.includes(value)) lines.push(value);
+        field.value = lines.join("\n");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      const details = document.querySelector("details[data-dirs-details]");
+      if (details) details.open = true;
+    } else {
+      const input = cwdInput();
+      if (input) {
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      document.querySelectorAll("[data-cwd-label]").forEach((label) => {
+        label.textContent = value;
+        label.title = value;
+        const chip = label.closest("[data-dir-browse]");
+        if (chip) chip.title = value;
+      });
+    }
+    closeDirBrowser();
+  };
+
+  const focusDirBrowser = () => {
+    const body = dirBrowserBody();
+    if (!body) return;
+    const want = dirFocusAfterSwap === "name" ? "[data-dir-name-input]" : "[data-dir-path-input]";
+    dirFocusAfterSwap = "path";
+    const field = body.querySelector(want) || body.querySelector("[data-dir-entry]");
+    if (field) field.focus();
+  };
+
   const setControlValue = (el, value) => {
     if (!el || document.activeElement === el) return;
     const next = value || "";
@@ -220,6 +296,16 @@
   };
 
   document.addEventListener("click", (event) => {
+    const browse = event.target.closest("[data-dir-browse]");
+    if (browse) {
+      openDirBrowser(browse.dataset.dirBrowse);
+      return;
+    }
+    const select = event.target.closest("[data-dir-select]");
+    if (select) {
+      selectDir(select.dataset.dirSelect);
+      return;
+    }
     const tab = event.target.closest("[data-tab]");
     if (tab) selectTab(tab);
     if (event.target.closest("[data-ui-overview-toggle]")) {
@@ -258,6 +344,7 @@
   });
 
   document.addEventListener("keydown", (event) => {
+    if (event.target.closest && event.target.closest("#dir-browser")) return;
     if (event.key === "Escape" && overlayOpen) {
       setOverlay(false);
       return;
@@ -304,11 +391,17 @@
     if (event.target.matches && event.target.matches("[data-composer-input]")) grow(event.target);
   });
 
+  document.addEventListener("htmx:beforeRequest", (event) => {
+    const elt = event.detail && event.detail.elt;
+    if (elt && elt.closest && elt.closest("[data-dir-mkdir]")) dirFocusAfterSwap = "name";
+  });
   document.addEventListener("htmx:sseMessage", follow);
   document.addEventListener("htmx:afterSwap", (event) => {
     refreshDetails(event.target);
     syncComposer();
     tickDurations();
+    const body = dirBrowserBody();
+    if (body && event.target === body) focusDirBrowser();
     follow();
   });
   document.addEventListener("htmx:oobAfterSwap", (event) => {

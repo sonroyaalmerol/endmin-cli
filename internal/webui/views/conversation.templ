@@ -48,7 +48,7 @@ templ ConversationHeaderBody(c Chrome) {
 					<span class={ "h-1.5 w-1.5 shrink-0 rounded-full", activity.DotClass, templ.KV("ef-pulse", activity.Pulse) }></span>
 					<span class="truncate">{ c.Status.ActivityLabel() }</span>
 				</span>
-				<span class="hidden shrink-0 sm:inline" { DurationAttrs(c.Status.Started, c.Status.Ended)... }>{ c.Status.DurationLabel() }</span>
+				<span class="hidden shrink-0 sm:inline" { DurationAttrs(c.Status.Started, c.Status.StopAt())... }>{ c.Status.DurationLabel() }</span>
 			</div>
 		</div>
 		<div class="hidden shrink-0 items-center gap-gutter-xs md:flex" role="group" aria-label="Thread filters">
@@ -218,7 +218,7 @@ templ RunSummaryBlockBody(c Chrome) {
 				<span class="material-symbols-outlined text-headline-sm text-success" aria-hidden="true">summarize</span>
 				<span class="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">Run summary</span>
 				@RunStateBadge(c.Status.State())
-				<span class="ml-auto font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant" { DurationAttrs(c.Status.Started, c.Status.Ended)... }>{ c.Status.DurationLabel() }</span>
+				<span class="ml-auto font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant" { DurationAttrs(c.Status.Started, c.Status.StopAt())... }>{ c.Status.DurationLabel() }</span>
 			</div>
 			<dl class="mt-gutter-sm grid min-w-0 grid-cols-1 gap-x-gutter-lg gap-y-gutter-xs sm:grid-cols-2">
 				<div class="flex min-w-0 items-baseline justify-between gap-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant py-0.5">

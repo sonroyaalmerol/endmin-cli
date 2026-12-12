@@ -54,6 +54,7 @@ type record struct {
 	checksKnown     bool
 	policyCount     int
 	panesStamp      uint64
+	lastEventAt     time.Time
 	panesCache      views.Panes
 	visitedStages   map[int]bool
 	stageSeen       bool
@@ -146,6 +147,9 @@ func (r *record) apply(ev core.Event) {
 	at := ev.Time
 	if at.IsZero() {
 		at = time.Now()
+	}
+	if at.After(r.lastEventAt) {
+		r.lastEventAt = at
 	}
 	switch value := data.(type) {
 	case turnStartData:
@@ -767,7 +771,7 @@ func (r *record) link(active string) views.RunLink {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	status := r.statusLocked()
-	link := views.RunLink{ID: r.runID, Task: r.task.Text, Status: status.State().Key, Active: r.runID == active, Started: r.started, Duration: status.DurationLabel(), Anchor: safeID(r.runID)}
+	link := views.RunLink{ID: r.runID, Task: r.task.Text, Status: status.State().Key, Active: r.runID == active, Started: r.started, Duration: status.DurationLabel(), Anchor: safeID(r.runID), Stopped: status.Stopped}
 	if r.ended {
 		link.Ended = r.endedAt
 	}
@@ -862,8 +866,22 @@ func (r *record) statusLocked() statusView {
 			status.Closable = true
 		}
 	}
+	if status.Status == core.StatusIdle || status.Status == core.StatusFailed {
+		status.Stopped = r.stoppedAtLocked()
+	}
 	status.Activity, status.ActivityKind = r.activityLocked(status.Status)
+	if status.Status == core.StatusFailed {
+		status.Activity = "Failed after " + views.FormatDuration(status.Duration())
+		status.ActivityKind = "failed"
+	}
 	return status
+}
+
+func (r *record) stoppedAtLocked() time.Time {
+	if r.lastEventAt.IsZero() || r.lastEventAt.Before(r.started) {
+		return r.started
+	}
+	return r.lastEventAt
 }
 
 func (r *record) activityLocked(status string) (string, string) {

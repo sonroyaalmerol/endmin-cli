@@ -30,8 +30,16 @@ type RunLink struct {
 	Active   bool
 	Started  time.Time
 	Ended    time.Time
+	Stopped  time.Time
 	Duration string
 	Anchor   string
+}
+
+func (l RunLink) StopAt() time.Time {
+	if !l.Ended.IsZero() {
+		return l.Ended
+	}
+	return l.Stopped
 }
 
 func (l RunLink) State() RunState {
@@ -85,6 +93,7 @@ type StatusView struct {
 	Usage            UsageTotals
 	Started          time.Time
 	Ended            time.Time
+	Stopped          time.Time
 	EndedOK          bool
 	Activity         string
 	ActivityKind     string
@@ -278,11 +287,18 @@ func (s StatusView) Duration() time.Duration {
 	if s.Started.IsZero() {
 		return 0
 	}
-	end := s.Ended
+	end := s.StopAt()
 	if end.IsZero() {
 		end = time.Now()
 	}
 	return end.Sub(s.Started)
+}
+
+func (s StatusView) StopAt() time.Time {
+	if !s.Ended.IsZero() {
+		return s.Ended
+	}
+	return s.Stopped
 }
 
 func (s StatusView) DurationLabel() string {
