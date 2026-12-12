@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -412,6 +413,9 @@ func TestWorkspaceConversationChrome(t *testing.T) {
 		core.Event{Type: eventUINotify, Time: time.Now(), Data: map[string]any{"level": "info", "message": "Workflow complete: " + path}},
 	)
 	body := get(t, s, "/workspace/run-chrome", nil).Body.String()
+	if !regexp.MustCompile(`\bin \d+(ms|s)\b`).MatchString(body) {
+		t.Fatalf("workspace body missing completion duration: %s", body)
+	}
 	for _, want := range []string{
 		`id="sidebar"`,
 		"New conversation",
@@ -419,7 +423,6 @@ func TestWorkspaceConversationChrome(t *testing.T) {
 		`id="conversation-title"`,
 		`id="conversation-status"`,
 		"COMPLETED",
-		"in 0ms",
 		`data-run-state="completed"`,
 		`data-run-live="false"`,
 		`id="conv-run-chrome"`,
