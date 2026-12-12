@@ -2789,12 +2789,26 @@ func ConfigPageView(c ConfigPage) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 253, "<section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">Model Routing</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Driver, available models and the workflow routing file used by the core.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md\">")
+			if c.SettingsOn {
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 253, "<section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">Add a Provider</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Pick a provider, paste a key and test the connection. Only OpenAI-compatible endpoints are supported.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md\">")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = ConfigQuickProvider(c.Quick).Render(ctx, templ_7745c5c3_Buffer)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 254, "</div></section>")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 255, "<section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">Model Routing</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Driver, available models and the workflow routing file used by the core.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if !c.SettingsOn {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 254, "<div class=\"grid min-w-0 grid-cols-1 gap-gutter-md sm:grid-cols-2\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 256, "<div class=\"grid min-w-0 grid-cols-1 gap-gutter-md sm:grid-cols-2\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -2810,12 +2824,12 @@ func ConfigPageView(c ConfigPage) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 255, "</div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 257, "</div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 256, "<div class=\"flex flex-col gap-gutter-sm\"><span class=\"font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant\">Available Models</span> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 258, "<div class=\"flex flex-col gap-gutter-sm\"><span class=\"font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant\">Available Models</span> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2825,197 +2839,215 @@ func ConfigPageView(c ConfigPage) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			} else {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 257, "<div class=\"flex min-w-0 flex-wrap items-start gap-gutter-sm\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 259, "<div class=\"flex min-w-0 flex-wrap items-start gap-gutter-sm\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				for _, model := range c.Models {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 258, "<div class=\"flex min-w-0 max-w-full flex-col gap-gutter-xs rounded-xs border border-light-outline-variant bg-light-surface-container px-gutter-sm py-gutter-xs dark:border-dark-outline-variant dark:bg-dark-surface-container\"><div class=\"flex min-w-0 items-center gap-gutter-sm\"><span class=\"h-2 w-2 shrink-0 bg-endfield-volt diamond-pip\" aria-hidden=\"true\"></span> <span class=\"min-w-0 break-all font-mono text-mono-sm normal-case text-light-on-surface dark:text-dark-on-surface\" title=\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 260, "<div class=\"flex min-w-0 max-w-full flex-col gap-gutter-xs rounded-xs border border-light-outline-variant bg-light-surface-container px-gutter-sm py-gutter-xs dark:border-dark-outline-variant dark:bg-dark-surface-container\"><div class=\"flex min-w-0 items-center gap-gutter-sm\"><span class=\"h-2 w-2 shrink-0 bg-endfield-volt diamond-pip\" aria-hidden=\"true\"></span> <span class=\"min-w-0 break-all font-mono text-mono-sm normal-case text-light-on-surface dark:text-dark-on-surface\" title=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var98 string
 					templ_7745c5c3_Var98, templ_7745c5c3_Err = templruntime.NewAttributeExpression(model.ID).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 759, Col: 142}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 770, Col: 142}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var98)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 259, "\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 261, "\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var99 string
 					templ_7745c5c3_Var99, templ_7745c5c3_Err = templ.JoinStringErrs(model.ID)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 759, Col: 155}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 770, Col: 155}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var99))
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 260, "</span></div>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 262, "</span></div>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					if model.Name != "" && model.Name != model.ID {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 261, "<span class=\"min-w-0 break-all pl-gutter-md font-mono text-label-sm normal-case text-light-on-surface-variant dark:text-dark-on-surface-variant\" title=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 263, "<span class=\"min-w-0 break-all pl-gutter-md font-mono text-label-sm normal-case text-light-on-surface-variant dark:text-dark-on-surface-variant\" title=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var100 string
 						templ_7745c5c3_Var100, templ_7745c5c3_Err = templruntime.NewAttributeExpression(model.Name).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 762, Col: 174}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 773, Col: 174}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var100)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 262, "\">")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 264, "\">")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 						var templ_7745c5c3_Var101 string
 						templ_7745c5c3_Var101, templ_7745c5c3_Err = templ.JoinStringErrs(model.Name)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 762, Col: 189}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 773, Col: 189}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var101))
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 263, "</span>")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 265, "</span>")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 264, "</div>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 266, "</div>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 265, "</div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 267, "</div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 266, "</div><div class=\"flex flex-col gap-gutter-sm\"><span class=\"font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant\">Model Config</span> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 268, "</div><div class=\"flex flex-col gap-gutter-sm\"><span class=\"font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant\">Model Config</span> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if c.SettingsOn {
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 269, "<details")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				if c.ModelForm.RawMode {
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 270, " open")
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 271, " class=\"min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant\"><summary class=\"flex cursor-pointer list-none items-center gap-gutter-sm px-gutter-md py-gutter-sm font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant\"><span class=\"material-symbols-outlined text-headline-sm\" aria-hidden=\"true\">tune</span> Advanced model configuration</summary><div class=\"min-w-0 border-t border-light-outline-variant dark:border-dark-outline-variant p-gutter-md\">")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
 				templ_7745c5c3_Err = ConfigModelSection(c.ModelForm).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 272, "</div></details>")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
 			} else if c.RoutingOK {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 267, "<pre class=\"trace-json max-h-64 overflow-auto rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant scroll-thin\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 273, "<pre class=\"trace-json max-h-64 overflow-auto rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant scroll-thin\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var102 string
 				templ_7745c5c3_Var102, templ_7745c5c3_Err = templ.JoinStringErrs(c.RoutingJSON)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 774, Col: 332}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 793, Col: 332}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var102))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 268, "</pre>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 274, "</pre>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			} else {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 269, "<div class=\"rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">No workflow-models.json in ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 275, "<div class=\"rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">No workflow-models.json in ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var103 string
 				templ_7745c5c3_Var103, templ_7745c5c3_Err = templ.JoinStringErrs(c.AgentDir)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 776, Col: 308}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 795, Col: 308}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var103))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 270, ".</div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 276, ".</div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 271, "</div><div class=\"flex flex-col gap-gutter-xs font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 277, "</div><div class=\"flex flex-col gap-gutter-xs font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if !c.SettingsOn {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 272, "<span class=\"font-mono text-label-sm uppercase tracking-wider\">Defaults</span> <span class=\"break-all\">cwd: ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 278, "<span class=\"font-mono text-label-sm uppercase tracking-wider\">Defaults</span> <span class=\"break-all\">cwd: ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var104 string
 				templ_7745c5c3_Var104, templ_7745c5c3_Err = templ.JoinStringErrs(fallback(c.DefaultCwd, "—"))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 782, Col: 67}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 801, Col: 67}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var104))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 273, "</span> <span class=\"break-all\">add-dirs: ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 279, "</span> <span class=\"break-all\">add-dirs: ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var105 string
 				templ_7745c5c3_Var105, templ_7745c5c3_Err = templ.JoinStringErrs(fallback(JoinList(c.AddDirs), "—"))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 783, Col: 79}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 802, Col: 79}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var105))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 274, "</span> <span>permission timeout: ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 280, "</span> <span>permission timeout: ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var106 string
 				templ_7745c5c3_Var106, templ_7745c5c3_Err = templ.JoinStringErrs(c.PermissionWait)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 784, Col: 51}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 803, Col: 51}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var106))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 275, "</span> <span>cancel grace: ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 281, "</span> <span>cancel grace: ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var107 string
 				templ_7745c5c3_Var107, templ_7745c5c3_Err = templ.JoinStringErrs(c.CancelGrace)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 785, Col: 42}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 804, Col: 42}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var107))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 276, "</span>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 282, "</span>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 277, "</div></div></section>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 283, "</div></div></section>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if c.SettingsOn {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 278, "<section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">API Keys</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Provider keys stored in the settings database. Stored values are never rendered back.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 284, "<section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">API Keys</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Provider keys stored in the settings database. Stored values are never rendered back.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -3025,7 +3057,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 279, "</div></section><section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">Skills</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Skill roots and the allowlist handed to every run.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 285, "</div></section><section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">Skills</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Skill roots and the allowlist handed to every run.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -3035,12 +3067,12 @@ func ConfigPageView(c ConfigPage) templ.Component {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 280, "</div></section>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 286, "</div></section>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 281, "<section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">Execution Policies</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Permission gating and policy violations reported by the workflow.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md\"><div data-component-type=\"status\" class=\"flex items-center justify-between gap-gutter-lg rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md\"><div class=\"flex flex-col gap-gutter-xs\"><span class=\"font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface\">Permission routing</span> <span class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Approval requests are surfaced in the operator stream and answered through this UI.</span></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 287, "<section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">Execution Policies</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Permission gating and policy violations reported by the workflow.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md\"><div data-component-type=\"status\" class=\"flex items-center justify-between gap-gutter-lg rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md\"><div class=\"flex flex-col gap-gutter-xs\"><span class=\"font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface\">Permission routing</span> <span class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Approval requests are surfaced in the operator stream and answered through this UI.</span></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -3048,58 +3080,58 @@ func ConfigPageView(c ConfigPage) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 282, "</div><div class=\"rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">No custom policies installed; all permission requests are routed to this UI.</div><span class=\"font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">policy violations across recorded runs: ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 288, "</div><div class=\"rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">No custom policies installed; all permission requests are routed to this UI.</div><span class=\"font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">policy violations across recorded runs: ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var108 string
 			templ_7745c5c3_Var108, templ_7745c5c3_Err = templ.JoinStringErrs(FormatInt(c.PolicyCount))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 828, Col: 172}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 847, Col: 172}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var108))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 283, "</span></div></section><section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">MCP Tooling</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Tool inventory reported by the most recent workflow update.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 289, "</span></div></section><section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">MCP Tooling</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Tool inventory reported by the most recent workflow update.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if c.ToolsKnown {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 284, "<div class=\"grid min-w-0 grid-cols-1 gap-gutter-sm sm:grid-cols-2\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 290, "<div class=\"grid min-w-0 grid-cols-1 gap-gutter-sm sm:grid-cols-2\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				for _, tool := range c.Tools {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 285, "<div class=\"flex min-w-0 max-w-full items-center gap-gutter-sm rounded-xs border border-light-outline-variant bg-light-surface-container px-gutter-sm py-gutter-xs dark:border-dark-outline-variant dark:bg-dark-surface-container\"><span class=\"h-2 w-2 shrink-0 rounded-full bg-success\" aria-hidden=\"true\"></span> <span class=\"min-w-0 break-all font-mono text-mono-sm normal-case text-light-on-surface dark:text-dark-on-surface\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 291, "<div class=\"flex min-w-0 max-w-full items-center gap-gutter-sm rounded-xs border border-light-outline-variant bg-light-surface-container px-gutter-sm py-gutter-xs dark:border-dark-outline-variant dark:bg-dark-surface-container\"><span class=\"h-2 w-2 shrink-0 rounded-full bg-success\" aria-hidden=\"true\"></span> <span class=\"min-w-0 break-all font-mono text-mono-sm normal-case text-light-on-surface dark:text-dark-on-surface\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var109 string
 					templ_7745c5c3_Var109, templ_7745c5c3_Err = templ.JoinStringErrs(tool)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 842, Col: 130}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 861, Col: 130}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var109))
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 286, "</span></div>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 292, "</span></div>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 287, "</div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 293, "</div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			} else {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 288, "<div class=\"rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">No tool inventory reported by core.</div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 294, "<div class=\"rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">No tool inventory reported by core.</div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 289, "<div class=\"flex flex-col gap-gutter-xs\"><span class=\"font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant\">Server Latency</span> <span class=\"font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Not reported by core.</span></div></div></section><section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-error dark:text-dark-error\">Danger Zone</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Stop work across the process. These actions cannot be undone.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md rounded-xs border border-light-error dark:border-dark-error bg-light-error-container/10 p-gutter-lg\"><h2 class=\"font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface\">Run Control</h2><div class=\"flex flex-wrap items-center gap-gutter-sm\"><form hx-post=\"/config/abort-all\" hx-target=\"#toasts\" hx-swap=\"beforeend\" hx-confirm=\"Abort every live run?\" data-confirm-label=\"Abort all runs\" data-confirm-tone=\"danger\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 295, "<div class=\"flex flex-col gap-gutter-xs\"><span class=\"font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant\">Server Latency</span> <span class=\"font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Not reported by core.</span></div></div></section><section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-error dark:text-dark-error\">Danger Zone</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Stop work across the process. These actions cannot be undone.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md rounded-xs border border-light-error dark:border-dark-error bg-light-error-container/10 p-gutter-lg\"><h2 class=\"font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface\">Run Control</h2><div class=\"flex flex-wrap items-center gap-gutter-sm\"><form hx-post=\"/config/abort-all\" hx-target=\"#toasts\" hx-swap=\"beforeend\" hx-confirm=\"Abort every live run?\" data-confirm-label=\"Abort all runs\" data-confirm-tone=\"danger\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -3107,7 +3139,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 290, "</form><form hx-post=\"/config/close-finished\" hx-target=\"#toasts\" hx-swap=\"beforeend\" hx-confirm=\"Close every idle or failed run?\" data-confirm-label=\"Close finished runs\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 296, "</form><form hx-post=\"/config/close-finished\" hx-target=\"#toasts\" hx-swap=\"beforeend\" hx-confirm=\"Close every idle or failed run?\" data-confirm-label=\"Close finished runs\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -3115,7 +3147,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 291, "</form></div></div></section></main>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 297, "</form></div></div></section></main>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

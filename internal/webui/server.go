@@ -151,6 +151,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /config/settings/{key}", s.handleConfigSetting)
 	s.mux.HandleFunc("POST /config/settings/{key}/reset", s.handleConfigReset)
 	s.mux.HandleFunc("POST /config/models", s.handleConfigModels)
+	s.mux.HandleFunc("GET /config/providers/quick", s.handleProviderQuickFields)
+	s.mux.HandleFunc("POST /config/providers/test", s.handleProviderTest)
 	s.mux.HandleFunc("POST /config/secrets/{name...}", s.handleConfigSecret)
 	s.mux.HandleFunc("GET /config/antigravity/login", s.handleAntigravityLogin)
 	s.mux.HandleFunc("POST /config/antigravity/login/complete", s.handleAntigravityLoginComplete)

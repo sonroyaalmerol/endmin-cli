@@ -903,6 +903,7 @@ type ConfigPage struct {
 	Restart        ConfigRestart
 	AntigravityOn  bool
 	Antigravity    ConfigAntigravity
+	Quick          ConfigQuickCard
 }
 
 type ConfigGroup struct {
@@ -940,6 +941,44 @@ type ConfigAntigravity struct {
 	LoginAvailable bool
 	Unavailable    bool
 	Error          string
+}
+
+type ConfigQuickCard struct {
+	Writable   bool
+	Presets    []primitives.SelectOption
+	Fields     ConfigQuickFieldSet
+	Result     ConfigQuickOutcome
+	DriverHint string
+	Error      string
+}
+
+type ConfigQuickFieldSet struct {
+	Preset  string
+	Label   string
+	Custom  bool
+	Key     ConfigQuickField
+	Name    ConfigQuickField
+	BaseURL ConfigQuickField
+	Error   string
+}
+
+type ConfigQuickField struct {
+	ID          string
+	Label       string
+	Name        string
+	Type        string
+	Value       string
+	Placeholder string
+	Hint        string
+	Link        string
+	LinkText    string
+}
+
+type ConfigQuickOutcome struct {
+	OK      bool
+	Message string
+	Models  []primitives.SelectOption
+	Default bool
 }
 
 type ConfigSecret struct {
