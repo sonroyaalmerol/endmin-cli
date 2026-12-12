@@ -1,11 +1,39 @@
 (() => {
   "use strict";
-  const stream = () => document.getElementById("stream");
-  const scrollStream = () => {
-    const el = stream();
-    if (!el || el.dataset.pinned === "false") return;
-    el.scrollTop = el.scrollHeight;
+  const storage = {
+    overview: "endfield-overview",
+    side: "endfield-side-panel",
+    tab: "endfield-side-tab",
+    filters: "endfield-filters",
   };
+  const scrollEl = () => document.getElementById("conversation-scroll");
+  const streamEl = () => document.getElementById("stream");
+  const jumpEl = () => document.getElementById("jump-latest");
+  const sideEl = () => document.getElementById("side-panel");
+
+  const pinned = () => {
+    const el = scrollEl();
+    return !el || el.dataset.pinned !== "false";
+  };
+  const updateJump = () => {
+    const jump = jumpEl();
+    if (!jump) return;
+    jump.hidden = pinned();
+    jump.classList.toggle("flex", !jump.hidden);
+  };
+  const scrollToBottom = (smooth) => {
+    const el = scrollEl();
+    if (!el) return;
+    el.dataset.pinned = "true";
+    if (smooth && el.scrollTo) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    else el.scrollTop = el.scrollHeight;
+    updateJump();
+  };
+  const follow = () => {
+    if (pinned()) scrollToBottom(false);
+    else updateJump();
+  };
+
   const selectTab = (button) => {
     const group = button.closest("[data-tabs]");
     if (!group) return;
@@ -15,30 +43,316 @@
     document.querySelectorAll(`[data-tab-panel="${group.dataset.tabs}"]`).forEach((panel) => {
       panel.hidden = panel.dataset.tab !== button.dataset.tab;
     });
+    if (group.dataset.tabs === "side") {
+      localStorage.setItem(storage.tab, button.dataset.tab || "");
+    }
   };
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
-    const form = event.target.closest("form");
-    if (!form) return;
-    event.preventDefault();
-    if (form.requestSubmit) form.requestSubmit();
-    else form.submit();
-  });
+
+  const readBool = (key, fallback) => {
+    const value = localStorage.getItem(key);
+    if (value === null) return fallback;
+    return value === "true";
+  };
+
+  let overlayOpen = false;
+  const wideQuery = window.matchMedia("(min-width: 80rem)");
+  const isWide = () => wideQuery.matches;
+  const dockedOverviewOpen = () => readBool(storage.overview, true);
+  const syncOverviewButtons = (open) => {
+    document.querySelectorAll("[data-ui-overview-toggle]").forEach((button) => {
+      button.setAttribute("aria-pressed", open ? "true" : "false");
+      button.classList.toggle("text-endfield-volt", open);
+    });
+  };
+  const setOverview = (open, persist) => {
+    document.querySelectorAll('[data-panel="overview"]').forEach((panel) => {
+      delete panel.dataset.overlay;
+      panel.dataset.open = open ? "true" : "false";
+    });
+    syncOverviewButtons(open);
+    if (persist) localStorage.setItem(storage.overview, open ? "true" : "false");
+  };
+  const setOverlay = (open) => {
+    overlayOpen = open;
+    document.querySelectorAll('[data-panel="overview"]').forEach((panel) => {
+      if (open) panel.dataset.overlay = "true";
+      else delete panel.dataset.overlay;
+      panel.dataset.open = open ? "true" : "false";
+    });
+    syncOverviewButtons(open);
+  };
+  const restoreOverview = () => {
+    if (isWide()) setOverview(dockedOverviewOpen(), false);
+    else if (overlayOpen) setOverlay(true);
+  };
+  const toggleOverview = () => {
+    if (isWide()) setOverview(!dockedOverviewOpen(), true);
+    else setOverlay(!overlayOpen);
+  };
+  const initialiseOverview = () => {
+    overlayOpen = false;
+    if (isWide()) setOverview(dockedOverviewOpen(), false);
+    else setOverlay(false);
+  };
+  wideQuery.addEventListener("change", initialiseOverview);
+
+  const setSide = (open, persist) => {
+    const panel = sideEl();
+    if (!panel) return;
+    panel.dataset.open = open ? "true" : "false";
+    document.querySelectorAll("[data-ui-sidepanel-toggle]").forEach((button) => {
+      button.setAttribute("aria-expanded", open ? "true" : "false");
+      button.classList.toggle("text-endfield-volt", open);
+    });
+    if (persist) localStorage.setItem(storage.side, open ? "true" : "false");
+  };
+
+  const filters = () => {
+    try {
+      return JSON.parse(localStorage.getItem(storage.filters) || "{}") || {};
+    } catch {
+      return {};
+    }
+  };
+  const applyFilters = () => {
+    const stream = streamEl();
+    const state = filters();
+    ["thinking", "tools", "events"].forEach((name) => {
+      const on = state[name] !== false;
+      if (stream) stream.classList.toggle(`hide-${name}`, !on);
+      document.querySelectorAll(`[data-stream-filter="${name}"]`).forEach((button) => {
+        button.setAttribute("aria-pressed", on ? "true" : "false");
+        button.classList.toggle("is-active", on);
+      });
+    });
+  };
+  const toggleFilter = (name) => {
+    const state = filters();
+    state[name] = state[name] === false;
+    localStorage.setItem(storage.filters, JSON.stringify(state));
+    applyFilters();
+  };
+
+  const openKeys = new Set();
+  const touchedKeys = new Set();
+  const bindDetails = (root) => {
+    const scope = root && root.querySelectorAll ? root : document;
+    scope.querySelectorAll("details[data-persist]").forEach((el) => {
+      if (el.dataset.bound === "1") return;
+      el.dataset.bound = "1";
+      el.addEventListener("toggle", () => {
+        if (el.dataset.programmatic === "1") {
+          delete el.dataset.programmatic;
+          return;
+        }
+        touchedKeys.add(el.dataset.persist);
+        if (el.open) openKeys.add(el.dataset.persist);
+        else openKeys.delete(el.dataset.persist);
+      });
+    });
+  };
+  const applyDetails = (root) => {
+    const scope = root && root.querySelectorAll ? root : document;
+    scope.querySelectorAll("details[data-persist]").forEach((el) => {
+      const key = el.dataset.persist;
+      if (!touchedKeys.has(key)) return;
+      const want = openKeys.has(key);
+      if (el.open === want) return;
+      el.dataset.programmatic = "1";
+      el.open = want;
+    });
+  };
+  const refreshDetails = (root) => {
+    bindDetails(root);
+    applyDetails(root);
+  };
+
+  const grow = (el) => {
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 256)}px`;
+  };
+
+  const formatDuration = (ms) => {
+    if (!(ms > 0)) return "—";
+    if (ms < 1000) return `${Math.floor(ms)}ms`;
+    if (ms < 60000) return `${(ms / 1000).toFixed(2)}s`;
+    const minutes = Math.floor(ms / 60000);
+    const seconds = Math.floor((ms % 60000) / 1000);
+    return `${minutes}m ${seconds}s`;
+  };
+  const tickDurations = () => {
+    const now = Date.now();
+    document.querySelectorAll("[data-started]").forEach((el) => {
+      const started = Date.parse(el.dataset.started);
+      if (!Number.isFinite(started)) return;
+      let ended = now;
+      if (el.dataset.ended) {
+        const parsed = Date.parse(el.dataset.ended);
+        if (Number.isFinite(parsed)) ended = parsed;
+      }
+      el.textContent = formatDuration(ended - started);
+    });
+  };
+
+  const setControlValue = (el, value) => {
+    if (!el || document.activeElement === el) return;
+    const next = value || "";
+    if (el.tagName === "SELECT") {
+      if (!Array.from(el.options).some((option) => option.value === next)) return;
+    }
+    if (el.value !== next) el.value = next;
+  };
+  const syncComposer = () => {
+    const header = document.getElementById("conversation-header");
+    const composer = document.getElementById("composer");
+    if (!header || !composer) return;
+    const live = header.dataset.runLive === "true";
+    const closable = header.dataset.runClosable === "true";
+    composer.querySelectorAll("[data-composer-input], [data-composer-mode]").forEach((el) => {
+      el.disabled = !live;
+    });
+    const send = composer.querySelector("button[type='submit']");
+    if (send) send.disabled = !live;
+    const close = composer.querySelector("[data-composer-close]");
+    if (close) close.hidden = !closable;
+    setControlValue(composer.querySelector("[name='model']"), header.dataset.runModel);
+    setControlValue(composer.querySelector("[name='effort']"), header.dataset.runEffort);
+  };
+
   document.addEventListener("click", (event) => {
     const tab = event.target.closest("[data-tab]");
     if (tab) selectTab(tab);
+    if (event.target.closest("[data-ui-overview-toggle]")) {
+      toggleOverview();
+      return;
+    }
+    if (overlayOpen && !event.target.closest("#overview")) {
+      setOverlay(false);
+    }
+    if (event.target.closest("[data-ui-sidepanel-toggle]")) {
+      const panel = sideEl();
+      setSide(!panel || panel.dataset.open !== "true", true);
+      return;
+    }
+    if (event.target.closest("[data-ui-sidepanel-close]")) {
+      setSide(false, true);
+      return;
+    }
+    const filter = event.target.closest("[data-stream-filter]");
+    if (filter) {
+      toggleFilter(filter.dataset.streamFilter);
+      return;
+    }
+    if (event.target.closest("#jump-latest")) {
+      scrollToBottom(true);
+      return;
+    }
+    const opener = event.target.closest("[data-open-panel]");
+    if (opener) {
+      if (overlayOpen) setOverlay(false);
+      setSide(true, true);
+      const name = opener.dataset.openPanel;
+      const button = document.querySelector(`#side-panel [data-tab="${name}"]`);
+      if (button) selectTab(button);
+    }
   });
-  document.addEventListener("htmx:sseMessage", scrollStream);
-  document.addEventListener("htmx:afterSwap", scrollStream);
-  document.addEventListener("htmx:oobAfterSwap", scrollStream);
-  document.addEventListener("DOMContentLoaded", () => {
-    scrollStream();
-    const el = stream();
-    if (!el) return;
-    el.dataset.pinned = "true";
-    el.dataset.ready = "true";
-    el.addEventListener("scroll", () => {
-      el.dataset.pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 120 ? "true" : "false";
-    });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && overlayOpen) {
+      setOverlay(false);
+      return;
+    }
+    const composer = event.target.closest ? event.target.closest("[data-composer-input]") : null;
+    if (composer) {
+      const mod = event.metaKey || event.ctrlKey;
+      const enter = event.key === "Enter";
+      if (enter && !event.isComposing && event.keyCode !== 229) {
+        const plain = !event.shiftKey && !mod && !event.altKey;
+        const combo = mod && !event.shiftKey && !event.altKey;
+        if (plain || combo) {
+          event.preventDefault();
+          const form = composer.closest("form");
+          if (form && form.requestSubmit) form.requestSubmit();
+        }
+      }
+      return;
+    }
+    const mod = event.metaKey || event.ctrlKey;
+    if (!mod) return;
+    const key = (event.key || "").toLowerCase();
+    if (event.shiftKey && key === "b") {
+      event.preventDefault();
+      const panel = sideEl();
+      setSide(!panel || panel.dataset.open !== "true", true);
+      return;
+    }
+    if (event.altKey && key === "o") {
+      event.preventDefault();
+      toggleOverview();
+      return;
+    }
+    if (key === "enter") {
+      const form = event.target.closest ? event.target.closest("form") : null;
+      if (!form) return;
+      event.preventDefault();
+      if (form.requestSubmit) form.requestSubmit();
+      else form.submit();
+    }
   });
+
+  document.addEventListener("input", (event) => {
+    if (event.target.matches && event.target.matches("[data-composer-input]")) grow(event.target);
+  });
+
+  document.addEventListener("htmx:sseMessage", follow);
+  document.addEventListener("htmx:afterSwap", (event) => {
+    refreshDetails(event.target);
+    syncComposer();
+    tickDurations();
+    follow();
+  });
+  document.addEventListener("htmx:oobAfterSwap", (event) => {
+    refreshDetails(event.target);
+    restoreOverview();
+    setSide(readBool(storage.side, false), false);
+    applyFilters();
+    syncComposer();
+    tickDurations();
+    follow();
+  });
+
+  const initialise = () => {
+    const stream = streamEl();
+    if (stream) stream.dataset.ready = "true";
+    const scroll = scrollEl();
+    if (scroll) {
+      scroll.dataset.pinned = "true";
+      scroll.addEventListener("scroll", () => {
+        scroll.dataset.pinned =
+          scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 120 ? "true" : "false";
+        updateJump();
+      });
+    }
+    initialiseOverview();
+    const panel = sideEl();
+    if (panel) setSide(readBool(storage.side, false), false);
+    const tab = localStorage.getItem(storage.tab);
+    if (tab) {
+      const button = document.querySelector(`#side-panel [data-tab="${tab}"]`);
+      if (button) selectTab(button);
+    }
+    applyFilters();
+    refreshDetails(document);
+    document.querySelectorAll("[data-composer-input]").forEach(grow);
+    syncComposer();
+    tickDurations();
+    setInterval(tickDurations, 1000);
+    scrollToBottom(false);
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initialise);
+  } else {
+    initialise();
+  }
 })();

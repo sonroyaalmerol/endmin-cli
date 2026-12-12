@@ -55,6 +55,11 @@ type record struct {
 	policyCount     int
 	panesStamp      uint64
 	panesCache      views.Panes
+	visitedStages   map[int]bool
+	stageSeen       bool
+	artifacts       []views.Artifact
+	diffAdded       int
+	diffRemoved     int
 	ids             map[itemKind]int
 	waiters         map[chan struct{}]struct{}
 }
@@ -65,18 +70,19 @@ func newRecord(events <-chan core.Event, run *core.Run, runID string, task core.
 		driver = run.State().Driver
 	}
 	return &record{
-		run:         run,
-		runID:       runID,
-		task:        task,
-		src:         events,
-		driver:      driver,
-		started:     started,
-		tools:       map[string]*item{},
-		permissions: map[string]*item{},
-		uiRequests:  map[string]*item{},
-		statuses:    map[string]string{},
-		ids:         map[itemKind]int{},
-		waiters:     map[chan struct{}]struct{}{},
+		run:           run,
+		runID:         runID,
+		task:          task,
+		src:           events,
+		driver:        driver,
+		started:       started,
+		tools:         map[string]*item{},
+		permissions:   map[string]*item{},
+		uiRequests:    map[string]*item{},
+		statuses:      map[string]string{},
+		visitedStages: map[int]bool{},
+		ids:           map[itemKind]int{},
+		waiters:       map[chan struct{}]struct{}{},
 	}
 }
 
@@ -93,9 +99,11 @@ func (r *record) consume() {
 
 func (r *record) finish() {
 	r.mu.Lock()
+	r.seq++
 	r.ended = true
 	r.endedAt = time.Now()
 	r.failed = r.run != nil && r.run.State().Status == core.StatusFailed
+	r.resetChunks()
 	for _, it := range r.permissions {
 		if it.Permission == nil {
 			continue
@@ -151,9 +159,9 @@ func (r *record) apply(ev core.Event) {
 		}
 	case textChunkData:
 		if ev.Type == eventThoughtChunk {
-			r.appendChunk(kindThought, at, value.Content.Text)
+			r.appendChunk(kindThought, at, ev.SessionID, value.Content.Text)
 		} else {
-			r.appendChunk(kindAssistant, at, value.Content.Text)
+			r.appendChunk(kindAssistant, at, ev.SessionID, value.Content.Text)
 		}
 	case toolCallData:
 		r.applyToolLocked(at, value)
@@ -173,14 +181,10 @@ func (r *record) apply(ev core.Event) {
 	case modeUpdateData:
 		r.mode = value.ModeID
 	case stageUpdateData:
-		r.stage = value.Stage
-		r.stageName = value.Name
+		r.applyStageLocked(value.Stage, value.Name)
 		r.addNoticeLocked(at, "stage", stageNoticeTitle(value.Stage, value.Name), "")
 	case sessionStartData:
-		r.stage = value.Stage
-		if value.Name != "" {
-			r.stageName = value.Name
-		}
+		r.applyStageLocked(value.Stage, value.Name)
 		r.addNoticeLocked(at, "session", sessionStartTitle(value), "")
 	case sessionUpdateData:
 		r.applySessionUpdateLocked(at, value)
@@ -198,6 +202,10 @@ func (r *record) apply(ev core.Event) {
 	case bridgeRejectData:
 		r.addNoticeLocked(at, "warning", "Bridge rejected", value.Reason)
 	case notifyData:
+		if path, ok := workflowCompletePath(value.Message); ok {
+			r.addCompletionLocked(at, path)
+			break
+		}
 		r.addNoticeLocked(at, value.Level, "Notice", value.Message)
 	case statusData:
 		r.statuses[value.Key] = value.Text
@@ -212,6 +220,7 @@ func (r *record) apply(ev core.Event) {
 	case outputRejectedData:
 		r.addNoticeLocked(at, "warning", "Output rejected", strings.Join(value.Violations, "\n"))
 	case outputAcceptedData:
+		r.addArtifactLocked(value.Path)
 		r.addNoticeLocked(at, "notice", "Output accepted", value.Path)
 	case evidenceReportData:
 		r.addNoticeLocked(at, "notice", "Evidence report", strings.Join(value.Reasons, "\n"))
@@ -223,6 +232,54 @@ func (r *record) apply(ev core.Event) {
 		r.addNoticeLocked(at, "notice", "Event: "+ev.Type, value.Raw)
 	}
 	r.notifyLocked()
+}
+
+func (r *record) applyStageLocked(stage int, name string) {
+	r.stage = stage
+	r.stageSeen = true
+	if strings.TrimSpace(name) != "" {
+		r.stageName = name
+	}
+	if r.visitedStages == nil {
+		r.visitedStages = map[int]bool{}
+	}
+	r.visitedStages[stage] = true
+}
+
+func workflowCompletePath(message string) (string, bool) {
+	const prefix = "Workflow complete: "
+	trimmed := strings.TrimSpace(message)
+	if !strings.HasPrefix(trimmed, prefix) {
+		return "", false
+	}
+	path := strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
+	if path == "" {
+		return "", false
+	}
+	return path, true
+}
+
+func (r *record) addArtifactLocked(path string) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return
+	}
+	for _, artifact := range r.artifacts {
+		if artifact.Path == path {
+			return
+		}
+	}
+	r.artifacts = append(r.artifacts, views.Artifact{Label: views.ArtifactLabel(path), Path: path, Href: views.ArtifactHref(path)})
+}
+
+func (r *record) addCompletionLocked(at time.Time, path string) {
+	it := r.newItem(kindCompletion, "")
+	it.Time = at
+	it.Level = "success"
+	it.Text = "Workflow complete"
+	it.Meta = strings.TrimSpace(path)
+	it.Updated = r.seq
+	r.addArtifactLocked(path)
 }
 
 func verdictText(value verdictData) string {
@@ -314,18 +371,21 @@ func (r *record) applyPlanLocked(at time.Time, value planData) {
 		return
 	}
 	lines := make([]string, 0, len(value.Entries))
+	plan := make([]views.PlanEntry, 0, len(value.Entries))
 	for _, entry := range value.Entries {
 		line := "[" + entry.Status + "] " + entry.Content
 		if entry.Priority != "" {
 			line += " (" + entry.Priority + ")"
 		}
 		lines = append(lines, line)
+		plan = append(plan, views.PlanEntry{Status: entry.Status, Content: entry.Content, Priority: entry.Priority})
 	}
 	it := r.newItem(kindNotice, "")
 	it.Time = at
 	it.Level = "plan"
 	it.Text = "Execution plan"
 	it.Lines = lines
+	it.Plan = plan
 	it.Updated = r.seq
 }
 
@@ -407,6 +467,10 @@ func (r *record) applyToolLocked(at time.Time, value toolCallData) {
 		}
 	}
 	if len(diffs) > 0 {
+		oldAdded, oldRemoved := diffTotals(tool.Diffs)
+		newAdded, newRemoved := diffTotals(diffs)
+		r.diffAdded += newAdded - oldAdded
+		r.diffRemoved += newRemoved - oldRemoved
 		tool.Diffs = diffs
 	}
 	if len(chunks) > 0 {
@@ -417,6 +481,21 @@ func (r *record) applyToolLocked(at time.Time, value toolCallData) {
 	}
 	it.Time = at
 	it.Updated = r.seq
+}
+
+func diffTotals(diffs []fileDiff) (int, int) {
+	added, removed := 0, 0
+	for _, diff := range diffs {
+		for _, line := range diff.Lines {
+			switch line.Op {
+			case diffAdd:
+				added++
+			case diffDel:
+				removed++
+			}
+		}
+	}
+	return added, removed
 }
 
 func toolCommand(raw json.RawMessage) string {
@@ -607,12 +686,12 @@ func (r *record) addUser(text, mode string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.seq++
+	r.resetChunks()
 	it := r.newItem(kindUser, "")
 	it.Mode = mode
 	it.Text = strings.TrimSpace(text)
 	it.Time = time.Now()
 	it.Updated = r.seq
-	r.resetChunks()
 	r.notifyLocked()
 }
 
@@ -688,83 +767,202 @@ func (r *record) link(active string) views.RunLink {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	status := r.statusLocked()
-	return views.RunLink{ID: r.runID, Task: r.task.Text, Status: status.Status, Active: r.runID == active, Started: r.started, Duration: status.DurationLabel()}
+	link := views.RunLink{ID: r.runID, Task: r.task.Text, Status: status.State().Key, Active: r.runID == active, Started: r.started, Duration: status.DurationLabel(), Anchor: safeID(r.runID)}
+	if r.ended {
+		link.Ended = r.endedAt
+	}
+	return link
 }
 
-func (r *record) snapshot(since uint64) ([]itemView, statusView, bool, uint64) {
+func (r *record) snapshot(since uint64) ([]itemView, views.Chrome, bool, uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	views := make([]itemView, 0, len(r.items))
+	status := r.statusLocked()
+	live := status.Live()
+	items := make([]itemView, 0, len(r.items))
 	for _, it := range r.items {
 		if it.Updated > since {
-			views = append(views, it.view())
+			streaming := live && (it == r.assistantItem || it == r.thoughtItem)
+			items = append(items, it.viewWith(streaming))
 		}
 	}
-	return views, r.statusLocked(), r.ended, r.seq
+	panes, stamp := r.panesLocked()
+	chrome := views.Chrome{
+		RunID:      r.runID,
+		Task:       r.task.Text,
+		Status:     status,
+		Panes:      panes,
+		PanesStamp: stamp,
+	}
+	return items, chrome, r.ended, r.seq
 }
 
 func (r *record) statusLocked() statusView {
 	status := statusView{
-		RunID:           r.runID,
-		Driver:          r.driver,
-		Stage:           r.stage,
-		StageName:       r.stageName,
-		Mode:            r.mode,
-		Model:           r.model,
-		Effort:          r.effort,
-		Pending:         len(r.permissions) + len(r.uiRequests),
-		ToolCalls:       r.toolCalls,
-		FailedToolCalls: r.failedToolCalls,
-		Errors:          r.errors,
-		Usage:           r.usage,
-		ChecksPassed:    r.checksPassed,
-		ChecksTotal:     r.checksTotal,
-		ChecksKnown:     r.checksKnown,
-		Started:         r.started,
-		Ended:           r.endedAt,
-		EndedOK:         r.ended,
+		RunID:            r.runID,
+		Driver:           r.driver,
+		Stage:            r.stage,
+		StageName:        r.stageName,
+		Mode:             r.mode,
+		Model:            r.model,
+		Effort:           r.effort,
+		Pending:          len(r.permissions) + len(r.uiRequests),
+		ToolCalls:        r.toolCalls,
+		FailedToolCalls:  r.failedToolCalls,
+		Errors:           r.errors,
+		Usage:            r.usage,
+		ChecksPassed:     r.checksPassed,
+		ChecksTotal:      r.checksTotal,
+		ChecksKnown:      r.checksKnown,
+		Started:          r.started,
+		Ended:            r.endedAt,
+		EndedOK:          r.ended,
+		Stages:           r.stagesLocked(),
+		StagesVisited:    len(r.visitedStages),
+		Artifacts:        append([]views.Artifact(nil), r.artifacts...),
+		DiffAdded:        r.diffAdded,
+		DiffRemoved:      r.diffRemoved,
+		Terminals:        r.terminalsLocked(),
+		PolicyViolations: r.policyCount,
 	}
 	if r.ended {
 		status.Status = core.StatusClosed
 		if r.failed {
 			status.Status = core.StatusFailed
 		}
+		status.LastMessage = r.lastMessageLocked()
+		status.Activity, status.ActivityKind = r.activityLocked(status.Status)
 		return status
 	}
 	status.Status = core.StatusRunning
-	if r.run == nil {
-		return status
+	if r.run != nil {
+		state := r.run.State()
+		status.Status = state.Status
+		if state.Driver != "" {
+			status.Driver = state.Driver
+		}
+		if state.Workflow.Stage != 0 {
+			status.Stage = state.Workflow.Stage
+		}
+		if state.Workflow.StageName != "" {
+			status.StageName = state.Workflow.StageName
+		}
+		status.Stages = stageMarks(status.Stage, r.stageSeen || state.Workflow.Stage > 0)
+		if status.Mode == "" {
+			status.Mode = state.Workflow.Mode
+		}
+		if status.Model == "" {
+			status.Model = state.Workflow.Model
+		}
+		if status.Effort == "" {
+			status.Effort = state.Workflow.Effort
+		}
+		status.Queue = state.Workflow.Queue
+		if state.Status == core.StatusIdle || state.Status == core.StatusFailed {
+			status.Closable = true
+		}
 	}
-	state := r.run.State()
-	status.Status = state.Status
-	if state.Driver != "" {
-		status.Driver = state.Driver
-	}
-	if state.Workflow.Stage != 0 {
-		status.Stage = state.Workflow.Stage
-	}
-	if state.Workflow.StageName != "" {
-		status.StageName = state.Workflow.StageName
-	}
-	if status.Mode == "" {
-		status.Mode = state.Workflow.Mode
-	}
-	if status.Model == "" {
-		status.Model = state.Workflow.Model
-	}
-	if status.Effort == "" {
-		status.Effort = state.Workflow.Effort
-	}
-	status.Queue = state.Workflow.Queue
-	if state.Status == core.StatusIdle || state.Status == core.StatusFailed {
-		status.Closable = true
-	}
+	status.Activity, status.ActivityKind = r.activityLocked(status.Status)
 	return status
+}
+
+func (r *record) activityLocked(status string) (string, string) {
+	if r.ended {
+		duration := views.FormatDuration(r.endedAt.Sub(r.started))
+		if r.failed {
+			return "Failed after " + duration, "failed"
+		}
+		return "Completed in " + duration, "completed"
+	}
+	if r.thoughtItem != nil {
+		return "Thinking…", "thinking"
+	}
+	if r.assistantItem != nil {
+		return "Responding…", "responding"
+	}
+	for _, it := range slices.Backward(r.items) {
+		if it.Kind != kindTool || it.Tool == nil {
+			continue
+		}
+		if it.Tool.Status == "pending" || it.Tool.Status == "in_progress" {
+			return "Running " + toolTitle(it.Tool), "tool"
+		}
+	}
+	for _, it := range slices.Backward(r.items) {
+		if it.Check != nil && !it.Check.Finished {
+			return "Running checks", "checks"
+		}
+	}
+	if len(r.permissions)+len(r.uiRequests) > 0 {
+		return "Waiting for you", "waiting"
+	}
+	if status == core.StatusIdle {
+		return "Idle — send a follow-up", "idle"
+	}
+	return "Working…", "working"
+}
+
+func toolTitle(tool *toolView) string {
+	if strings.TrimSpace(tool.Title) != "" {
+		return tool.Title
+	}
+	if strings.TrimSpace(tool.Name) != "" {
+		return tool.Name
+	}
+	return "tool"
+}
+
+func (r *record) stagesLocked() []views.StageMark {
+	return stageMarks(r.stage, r.stageSeen)
+}
+
+func stageMarks(stage int, seen bool) []views.StageMark {
+	marks := make([]views.StageMark, 0, len(workflow.Stages))
+	for index, spec := range workflow.Stages {
+		state := "pending"
+		if seen {
+			switch {
+			case index < stage:
+				state = "done"
+			case index == stage:
+				state = "current"
+			}
+		}
+		marks = append(marks, views.StageMark{Label: spec.Label, State: state})
+	}
+	return marks
+}
+
+func (r *record) terminalsLocked() int {
+	count := 0
+	for _, it := range r.items {
+		if it.Tool == nil {
+			continue
+		}
+		if it.Tool.Kind == "execute" || it.Tool.Command != "" || it.Tool.Output != "" {
+			count++
+		}
+	}
+	return count
+}
+
+func (r *record) lastMessageLocked() string {
+	for _, it := range slices.Backward(r.items) {
+		if it.Kind != kindAssistant || strings.TrimSpace(it.Text) == "" {
+			continue
+		}
+		return views.Truncate(strings.TrimSpace(it.Text), 300)
+	}
+	return ""
 }
 
 func (r *record) panes() (views.Panes, uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.panesLocked()
+}
+
+func (r *record) panesStampLocked() uint64 {
 	stamp := uint64(0)
 	for _, it := range r.items {
 		if it.Kind != kindTool && it.Kind != kindCheck {
@@ -774,6 +972,11 @@ func (r *record) panes() (views.Panes, uint64) {
 			stamp = it.Updated
 		}
 	}
+	return stamp
+}
+
+func (r *record) panesLocked() (views.Panes, uint64) {
+	stamp := r.panesStampLocked()
 	if stamp != 0 && stamp == r.panesStamp {
 		return r.panesCache, stamp
 	}
@@ -794,7 +997,7 @@ func (r *record) buildPanesLocked() views.Panes {
 func stageNoticeTitle(stage int, name string) string {
 	name = strings.TrimSpace(name)
 	if name != "" {
-		return "Stage: " + name
+		return "Stage · " + name
 	}
 	if stage > 0 {
 		return "Stage " + strconv.Itoa(stage)

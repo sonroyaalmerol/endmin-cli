@@ -4,14 +4,23 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/patterns"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 )
 
 templ PermissionCardView(it StreamItem, runID string, live bool) {
 	if it.Permission != nil {
-		@patterns.Card(patterns.CardProps{Title: fallback(it.Permission.Title, "Permission request"), Meta: PermissionMeta(*it.Permission), Variant: patterns.CardAction}) {
+		<div class={ "min-w-0 rounded-xs border-2 bg-light-surface-container dark:bg-dark-surface-container p-gutter-md", templ.KV("border-endfield-volt", !it.Permission.Resolved), templ.KV("border-light-outline-variant dark:border-dark-outline-variant", it.Permission.Resolved) }>
 			<div class="flex flex-wrap items-center gap-gutter-sm">
+				<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">bolt</span>
+				<span class="font-mono text-label-sm uppercase tracking-wider text-endfield-volt">
+					if it.Permission.Resolved {
+						{ PermissionOutcomeLabel(*it.Permission) }
+					} else if !live {
+						{ "EXPIRED" }
+					} else {
+						{ "Needs your input" }
+					}
+				</span>
 				if it.Permission.Resolved {
 					@primitives.Badge(primitives.BadgeProps{Label: PermissionOutcomeLabel(*it.Permission), Variant: PermissionOutcomeVariant(*it.Permission)})
 				} else if !live {
@@ -19,17 +28,19 @@ templ PermissionCardView(it StreamItem, runID string, live bool) {
 				} else {
 					@primitives.Badge(primitives.BadgeProps{Label: "PENDING", Variant: primitives.BadgeNumeric})
 				}
-				if it.Permission.Tool != "" {
-					<span class="break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Permission.Tool }</span>
-				}
+				<span class="ml-auto shrink-0 font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
 			</div>
+			<div class="mt-gutter-xs font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">{ fallback(it.Permission.Title, "Permission request") }</div>
+			if it.Permission.Tool != "" {
+				<div class="mt-gutter-xs break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Permission.Tool }</div>
+			}
 			if it.Permission.Resolved {
 				if it.Permission.OptionID != "" {
-					<div class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">option: { it.Permission.OptionID }</div>
+					<div class="mt-gutter-xs font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">option: { it.Permission.OptionID }</div>
 				}
 			} else if live && len(it.Permission.Options) > 0 {
 				<form
-					class="flex flex-wrap items-center gap-gutter-sm"
+					class="mt-gutter-sm flex flex-wrap items-center gap-gutter-sm"
 					hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/permissions/" + url.PathEscape(it.Permission.RequestID)) }
 					hx-target={ "#item-" + it.ID }
 					hx-swap="outerHTML"
@@ -45,14 +56,24 @@ templ PermissionCardView(it StreamItem, runID string, live bool) {
 					}
 				</form>
 			}
-		}
+		</div>
 	}
 }
 
 templ UIRequestCardView(it StreamItem, runID string, live bool) {
 	if it.UI != nil {
-		@patterns.Card(patterns.CardProps{Title: fallback(it.UI.Title, "Operator input"), Meta: UIRequestMeta(*it.UI), Variant: patterns.CardElevated}) {
+		<div class={ "min-w-0 rounded-xs border-2 bg-light-surface-container dark:bg-dark-surface-container p-gutter-md", templ.KV("border-endfield-volt", !it.UI.Resolved), templ.KV("border-light-outline-variant dark:border-dark-outline-variant", it.UI.Resolved) }>
 			<div class="flex flex-wrap items-center gap-gutter-sm">
+				<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">bolt</span>
+				<span class="font-mono text-label-sm uppercase tracking-wider text-endfield-volt">
+					if it.UI.Resolved {
+						{ "Resolved" }
+					} else if !live {
+						{ "EXPIRED" }
+					} else {
+						{ "Needs your input" }
+					}
+				</span>
 				if it.UI.Resolved {
 					if it.UI.Expired {
 						@primitives.Badge(primitives.BadgeProps{Label: "EXPIRED", Variant: primitives.BadgeStatus})
@@ -66,15 +87,17 @@ templ UIRequestCardView(it StreamItem, runID string, live bool) {
 				} else {
 					@primitives.Badge(primitives.BadgeProps{Label: "PENDING", Variant: primitives.BadgeNumeric})
 				}
+				<span class="ml-auto shrink-0 font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
 			</div>
+			<div class="mt-gutter-xs font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">{ fallback(it.UI.Title, "Operator input") }</div>
 			if it.UI.Resolved {
 				if it.UI.Value != "" {
-					<div class="break-words whitespace-pre-wrap font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ it.UI.Value }</div>
+					<div class="mt-gutter-xs break-words whitespace-pre-wrap font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ it.UI.Value }</div>
 				}
 			} else if live {
 				if it.UI.Kind == "select" {
 					<form
-						class="flex flex-wrap items-center gap-gutter-sm"
+						class="mt-gutter-sm flex flex-wrap items-center gap-gutter-sm"
 						hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/ui/" + url.PathEscape(it.UI.RequestID)) }
 						hx-target={ "#item-" + it.ID }
 						hx-swap="outerHTML"
@@ -98,7 +121,7 @@ templ UIRequestCardView(it StreamItem, runID string, live bool) {
 					</form>
 				} else {
 					<form
-						class="flex flex-col gap-gutter-sm"
+						class="mt-gutter-sm flex flex-col gap-gutter-sm"
 						hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/ui/" + url.PathEscape(it.UI.RequestID)) }
 						hx-target={ "#item-" + it.ID }
 						hx-swap="outerHTML"
@@ -117,7 +140,7 @@ templ UIRequestCardView(it StreamItem, runID string, live bool) {
 					</form>
 				}
 			}
-		}
+		</div>
 	}
 }
 
@@ -136,7 +159,7 @@ templ ToolInspector(tool ToolView) {
 	<div class="min-w-0 overflow-x-auto bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-lg font-mono text-mono-sm scroll-thin">
 		<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
 			<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">TOOL // { ToolKindLabel(tool.Kind, tool.Name, tool.Title) }</span>
-			@StatusBadge(tool.Status)
+			@ToolStatusBadge(tool.Status)
 		</div>
 		<h2 class="mt-gutter-sm font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">{ fallback(tool.Title, tool.Name) }</h2>
 		if len(tool.Locations) > 0 {
@@ -166,8 +189,12 @@ templ ToolInspector(tool ToolView) {
 	</div>
 }
 
-templ StatusBadge(status string) {
-	@primitives.Badge(primitives.BadgeProps{Label: strings.ToUpper(fallback(status, "pending")), Variant: BadgeVariantForStatus(status)})
+templ ToolStatusBadge(status string) {
+	@primitives.Badge(primitives.BadgeProps{Label: strings.ToUpper(fallback(status, "pending")), Variant: ToolStatusBadgeVariant(status)})
+}
+
+templ RunStateBadge(state RunState) {
+	@primitives.Badge(primitives.BadgeProps{Label: state.Label, Variant: state.Badge})
 }
 
 templ Toast(message string, level string) {

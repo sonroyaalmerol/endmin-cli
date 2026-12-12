@@ -1,41 +1,13 @@
 package views
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 )
-
-func StatusDotClass(status string) string {
-	switch status {
-	case "running":
-		return "bg-endfield-volt animate-pulse"
-	case "failed":
-		return "bg-light-error dark:bg-dark-error"
-	case "idle":
-		return "bg-success"
-	default:
-		return "bg-light-outline dark:bg-dark-outline"
-	}
-}
-
-func PermissionMeta(p PermissionCard) string {
-	if !p.Resolved {
-		return "APPROVAL REQ"
-	}
-	if p.Cancelled || p.Expired {
-		return "EXPIRED"
-	}
-	return "RESOLVED"
-}
-
-func UIRequestMeta(p UIRequestCard) string {
-	if p.Resolved {
-		return "RESOLVED"
-	}
-	return "OPERATOR INPUT"
-}
 
 func permissionOptionKind(p PermissionCard) string {
 	if p.OptionKind != "" {
@@ -82,26 +54,13 @@ func PermissionOutcomeVariant(p PermissionCard) primitives.BadgeVariant {
 	}
 }
 
-func NoticeTone(level string) string {
-	switch level {
-	case "warning":
-		return "warning"
-	case "error":
-		return "error"
-	case "success":
-		return "success"
-	default:
-		return ""
-	}
-}
-
-func BadgeVariantForStatus(status string) primitives.BadgeVariant {
+func ToolStatusBadgeVariant(status string) primitives.BadgeVariant {
 	switch status {
 	case "failed":
 		return primitives.BadgeError
-	case "running":
+	case "in_progress", "pending":
 		return primitives.BadgeNumeric
-	case "completed", "idle", "done":
+	case "completed":
 		return primitives.BadgeSuccess
 	default:
 		return primitives.BadgeStatus
@@ -176,9 +135,242 @@ func diffSign(op string) string {
 	}
 }
 
+func Clock(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	return at.Format("15:04:05")
+}
+
+func PlanEntries(it StreamItem) []PlanEntry {
+	if len(it.Plan) > 0 {
+		return it.Plan
+	}
+	out := make([]PlanEntry, 0, len(it.Lines))
+	for _, line := range it.Lines {
+		status := "pending"
+		content := strings.TrimSpace(line)
+		if strings.HasPrefix(content, "[") {
+			if end := strings.Index(content, "]"); end > 0 {
+				status = strings.TrimSpace(content[1:end])
+				content = strings.TrimSpace(content[end+1:])
+			}
+		}
+		priority := ""
+		if strings.HasSuffix(content, ")") {
+			if open := strings.LastIndex(content, " ("); open > 0 {
+				priority = strings.TrimSuffix(content[open+2:], ")")
+				content = strings.TrimSpace(content[:open])
+			}
+		}
+		out = append(out, PlanEntry{Status: status, Content: content, Priority: priority})
+	}
+	return out
+}
+
+func SessionTag(it StreamItem) string {
+	if strings.TrimSpace(it.StageName) != "" {
+		return it.StageName
+	}
+	return it.Session
+}
+
 func itemDataKind(it StreamItem) string {
 	if it.Level == "error" {
 		return "error"
 	}
 	return it.Kind
+}
+
+func FilterKind(it StreamItem) string {
+	switch it.Kind {
+	case "thought":
+		return "thinking"
+	case "tool":
+		return "tools"
+	case "notice":
+		return "events"
+	default:
+		return ""
+	}
+}
+
+func StageStateDotClass(state string) string {
+	switch state {
+	case "done":
+		return "bg-success"
+	case "current":
+		return "bg-endfield-volt"
+	default:
+		return "bg-light-outline dark:bg-dark-outline"
+	}
+}
+
+func StageStateTextClass(state string) string {
+	switch state {
+	case "done":
+		return "text-light-on-surface dark:text-dark-on-surface"
+	case "current":
+		return "text-endfield-volt"
+	default:
+		return "text-light-on-surface-variant dark:text-dark-on-surface-variant"
+	}
+}
+
+func StageStateLabel(state string) string {
+	switch state {
+	case "done":
+		return "DONE"
+	case "current":
+		return "NOW"
+	default:
+		return "NEXT"
+	}
+}
+
+func ToolKindIcon(kind string) string {
+	switch kind {
+	case "read":
+		return "description"
+	case "edit":
+		return "edit"
+	case "execute":
+		return "terminal"
+	case "search":
+		return "search"
+	case "fetch":
+		return "language"
+	case "think":
+		return "psychology"
+	default:
+		return "build"
+	}
+}
+
+func ToolTarget(tool ToolView) string {
+	if len(tool.Locations) > 0 && strings.TrimSpace(tool.Locations[0]) != "" {
+		return tool.Locations[0]
+	}
+	if strings.TrimSpace(tool.Title) != "" {
+		return tool.Title
+	}
+	if strings.TrimSpace(tool.Name) != "" {
+		return tool.Name
+	}
+	return "tool"
+}
+
+func ToolDiffTotals(tool ToolView) (int, int) {
+	added, removed := 0, 0
+	for _, diff := range tool.Diffs {
+		for _, line := range diff.Lines {
+			switch line.Op {
+			case "add":
+				added++
+			case "del":
+				removed++
+			}
+		}
+	}
+	return added, removed
+}
+
+func ToolStatusIcon(status string) string {
+	switch status {
+	case "completed":
+		return "check"
+	case "failed":
+		return "close"
+	default:
+		return "progress_activity"
+	}
+}
+
+func ToolStatusClass(status string) string {
+	switch status {
+	case "completed":
+		return "text-success"
+	case "failed":
+		return "text-light-error dark:text-dark-error"
+	default:
+		return "text-endfield-volt"
+	}
+}
+
+func ThinkingLabel(it StreamItem) string {
+	if it.Streaming {
+		return "Thinking…"
+	}
+	duration := it.Time.Sub(it.Started)
+	if duration < time.Second {
+		duration = time.Second
+	}
+	return fmt.Sprintf("Thought for %ds", int(duration.Seconds()))
+}
+
+func NoticeIcon(level string) string {
+	switch level {
+	case "error":
+		return "error"
+	case "warning":
+		return "warning"
+	case "success", "completion":
+		return "check_circle"
+	case "session":
+		return "groups"
+	case "stage":
+		return "flag"
+	case "plan":
+		return "checklist"
+	case "verdict":
+		return "gavel"
+	default:
+		return "info"
+	}
+}
+
+func NoticeTextClass(level string) string {
+	switch level {
+	case "error":
+		return "text-light-error dark:text-dark-error"
+	case "warning":
+		return "text-warning"
+	case "success":
+		return "text-success"
+	default:
+		return "text-light-on-surface-variant dark:text-dark-on-surface-variant"
+	}
+}
+
+func PlanIcon(status string) string {
+	switch status {
+	case "completed":
+		return "check"
+	case "in_progress":
+		return "progress_activity"
+	default:
+		return "circle"
+	}
+}
+
+func PlanClass(status string) string {
+	switch status {
+	case "completed":
+		return "text-success"
+	case "in_progress":
+		return "text-endfield-volt"
+	default:
+		return "text-light-on-surface-variant dark:text-dark-on-surface-variant"
+	}
+}
+
+func VerdictTone(verdict string) string {
+	switch strings.ToLower(verdict) {
+	case "pass", "passed", "approve", "approved", "done":
+		return "border-success text-success"
+	case "fail", "failed", "reject", "rejected", "blocked":
+		return "border-light-error dark:border-dark-error text-light-error dark:text-dark-error"
+	default:
+		return "border-endfield-volt text-endfield-volt"
+	}
 }

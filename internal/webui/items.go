@@ -21,6 +21,7 @@ const (
 	kindUIRequest  itemKind = "uirequest"
 	kindNotice     itemKind = "notice"
 	kindCheck      itemKind = "check"
+	kindCompletion itemKind = "completion"
 )
 
 type fileDiff = views.FileDiff
@@ -40,11 +41,15 @@ type item struct {
 	Index      int
 	Updated    uint64
 	Time       time.Time
+	Started    time.Time
+	Session    string
+	StageName  string
 	Mode       string
 	Text       string
 	Level      string
 	Meta       string
 	Lines      []string
+	Plan       []views.PlanEntry
 	Tool       *toolView
 	Permission *permissionView
 	UI         *uiRequestView
@@ -52,17 +57,26 @@ type item struct {
 }
 
 func (it *item) view() itemView {
+	return it.viewWith(false)
+}
+
+func (it *item) viewWith(streaming bool) itemView {
 	out := itemView{
-		ID:      it.ID,
-		Kind:    string(it.Kind),
-		Index:   it.Index,
-		Updated: it.Updated,
-		Time:    it.Time,
-		Mode:    it.Mode,
-		Text:    it.Text,
-		Level:   it.Level,
-		Meta:    it.Meta,
-		Lines:   append([]string(nil), it.Lines...),
+		ID:        it.ID,
+		Kind:      string(it.Kind),
+		Index:     it.Index,
+		Updated:   it.Updated,
+		Time:      it.Time,
+		Started:   it.Started,
+		Session:   it.Session,
+		StageName: it.StageName,
+		Streaming: streaming,
+		Mode:      it.Mode,
+		Text:      it.Text,
+		Level:     it.Level,
+		Meta:      it.Meta,
+		Lines:     append([]string(nil), it.Lines...),
+		Plan:      append([]views.PlanEntry(nil), it.Plan...),
 	}
 	if it.Tool != nil {
 		tool := *it.Tool
@@ -94,30 +108,52 @@ func (it *item) view() itemView {
 }
 
 func (r *record) resetChunks() {
+	for _, it := range []*item{r.assistantItem, r.thoughtItem} {
+		if it == nil {
+			continue
+		}
+		r.seq++
+		it.Updated = r.seq
+	}
 	r.assistantItem = nil
 	r.thoughtItem = nil
 }
 
-func (r *record) chunkItem(kind itemKind) *item {
-	if kind == kindAssistant {
-		if r.assistantItem == nil {
-			r.assistantItem = r.newItem(kind, "")
-		}
-		return r.assistantItem
+func (r *record) chunkItem(kind itemKind, session string) *item {
+	target := &r.assistantItem
+	other := &r.thoughtItem
+	if kind == kindThought {
+		target = &r.thoughtItem
+		other = &r.assistantItem
 	}
-	if r.thoughtItem == nil {
-		r.thoughtItem = r.newItem(kind, "")
+	if *other != nil {
+		r.seq++
+		(*other).Updated = r.seq
+		*other = nil
 	}
-	return r.thoughtItem
+	if *target != nil && (*target).Session != session {
+		r.seq++
+		(*target).Updated = r.seq
+		*target = nil
+	}
+	if *target == nil {
+		*target = r.newItem(kind, "")
+		(*target).Session = session
+	}
+	return *target
 }
 
-func (r *record) appendChunk(kind itemKind, time time.Time, text string) {
+func (r *record) appendChunk(kind itemKind, at time.Time, session, text string) {
 	if text == "" {
 		return
 	}
-	it := r.chunkItem(kind)
+	it := r.chunkItem(kind, session)
+	if it.Text == "" {
+		it.Started = at
+	}
 	it.Text += text
-	it.Time = time
+	it.Time = at
+	it.Session = session
 	it.Updated = r.seq
 }
 
@@ -125,7 +161,8 @@ func (r *record) newItem(kind itemKind, id string) *item {
 	if id == "" {
 		id = r.nextItemID(kind)
 	}
-	it := &item{ID: id, Kind: kind, Index: len(r.items), Updated: r.seq}
+	now := time.Now()
+	it := &item{ID: id, Kind: kind, Index: len(r.items), Updated: r.seq, Started: now, Time: now, StageName: r.stageName}
 	r.items = append(r.items, it)
 	return it
 }

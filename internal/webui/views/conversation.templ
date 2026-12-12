@@ -1,0 +1,305 @@
+package views
+
+import (
+	"net/url"
+	"strconv"
+)
+
+templ ConversationHeader(c Chrome) {
+	{{ state := c.Status.State() }}
+	<header
+		id="conversation-header"
+		class="sticky top-0 z-10 flex min-w-0 flex-col gap-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface/95 dark:bg-dark-surface/95 px-gutter-md py-gutter-sm backdrop-blur"
+		data-run-state={ state.Key }
+		data-run-live={ strconv.FormatBool(c.Status.Live()) }
+		data-run-closable={ strconv.FormatBool(c.Status.Closable) }
+		data-run-model={ c.Status.Model }
+		data-run-effort={ c.Status.Effort }
+	>
+		@ConversationHeaderBody(c)
+	</header>
+}
+
+templ ConversationHeaderOOB(c Chrome) {
+	{{ state := c.Status.State() }}
+	<header
+		id="conversation-header"
+		class="sticky top-0 z-10 flex min-w-0 flex-col gap-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface/95 dark:bg-dark-surface/95 px-gutter-md py-gutter-sm backdrop-blur"
+		data-run-state={ state.Key }
+		data-run-live={ strconv.FormatBool(c.Status.Live()) }
+		data-run-closable={ strconv.FormatBool(c.Status.Closable) }
+		data-run-model={ c.Status.Model }
+		data-run-effort={ c.Status.Effort }
+		hx-swap-oob="outerHTML"
+	>
+		@ConversationHeaderBody(c)
+	</header>
+}
+
+templ ConversationHeaderBody(c Chrome) {
+	{{ state := c.Status.State() }}
+	{{ activity := c.Status.ActivityState() }}
+	<div class="flex min-w-0 items-center gap-gutter-sm">
+		<div class="flex min-w-0 flex-1 flex-col gap-0.5">
+			<h1 id="conversation-title" class="truncate font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface" title={ c.Task }>{ fallback(c.Task, "New conversation") }</h1>
+			<div class="flex min-w-0 flex-wrap items-center gap-gutter-sm font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
+				<span id="conversation-stage" class="truncate text-endfield-volt">{ c.Status.StageTitle() }</span>
+				<span id="conversation-activity" class={ "inline-flex min-w-0 items-center gap-gutter-xs", activity.TextClass }>
+					<span class={ "h-1.5 w-1.5 shrink-0 rounded-full", activity.DotClass, templ.KV("ef-pulse", activity.Pulse) }></span>
+					<span class="truncate">{ c.Status.ActivityLabel() }</span>
+				</span>
+				<span class="hidden shrink-0 sm:inline" { DurationAttrs(c.Status.Started, c.Status.Ended)... }>{ c.Status.DurationLabel() }</span>
+			</div>
+		</div>
+		<div class="hidden shrink-0 items-center gap-gutter-xs md:flex" role="group" aria-label="Thread filters">
+			<button type="button" class="filter-chip" data-stream-filter="thinking" aria-pressed="true" title="Show or hide thinking">Thinking</button>
+			<button type="button" class="filter-chip" data-stream-filter="tools" aria-pressed="true" title="Show or hide tool steps">Tools</button>
+			<button type="button" class="filter-chip" data-stream-filter="events" aria-pressed="true" title="Show or hide events">Events</button>
+		</div>
+		<div class="flex shrink-0 items-center gap-gutter-xs">
+			<button type="button" class="header-icon-button" data-ui-overview-toggle aria-pressed="true" title="Toggle overview (Ctrl/Cmd+Alt+O)" aria-label="Toggle overview">
+				<span class="material-symbols-outlined text-body-md" aria-hidden="true">dashboard</span>
+			</button>
+			<button type="button" class="header-icon-button" data-ui-sidepanel-toggle aria-expanded="false" title="Toggle side panel (Ctrl/Cmd+Shift+B)" aria-label="Toggle side panel">
+				<span class="material-symbols-outlined text-body-md" aria-hidden="true">right_panel_open</span>
+			</button>
+			if c.RunID != "" {
+				<a class="header-icon-button" href={ templ.URL("/history/" + url.PathEscape(c.RunID)) } title="Raw events" aria-label="Raw events">
+					<span class="material-symbols-outlined text-body-md" aria-hidden="true">code</span>
+				</a>
+			}
+			if c.Status.CanAbort() {
+				<button
+					type="button"
+					class="header-icon-button text-light-error dark:text-dark-error"
+					title="Abort run"
+					aria-label="Abort run"
+					hx-post={ templ.URL("/runs/" + url.PathEscape(c.RunID) + "/abort") }
+					hx-target="#run-status"
+					hx-swap="outerHTML"
+					hx-confirm="Abort this run?"
+				>
+					<span class="material-symbols-outlined text-body-md" aria-hidden="true">stop_circle</span>
+				</button>
+			}
+			if c.Status.Closable {
+				<button
+					type="button"
+					class="header-icon-button"
+					title="Close run"
+					aria-label="Close run"
+					hx-post={ templ.URL("/runs/" + url.PathEscape(c.RunID) + "/close") }
+					hx-target="#run-status"
+					hx-swap="outerHTML"
+					hx-confirm="Close this run?"
+				>
+					<span class="material-symbols-outlined text-body-md" aria-hidden="true">cancel</span>
+				</button>
+			}
+		</div>
+	</div>
+	<div class="flex min-w-0 items-center gap-gutter-sm">
+		<span id="conversation-status" class={ "inline-flex min-w-0 items-center gap-gutter-sm rounded-full border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container px-gutter-md py-0.5 font-mono text-label-sm uppercase tracking-wider", state.TextClass }>
+			<span class={ "h-1.5 w-1.5 shrink-0 rounded-full", state.DotClass, templ.KV("ef-pulse", state.Pulse) } aria-hidden="true"></span>
+			<span class="truncate">{ state.Label }</span>
+		</span>
+		<div class="ml-auto hidden items-center gap-gutter-md font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant lg:flex">
+			<span>MODE <span class="text-light-on-surface dark:text-dark-on-surface">{ c.Status.ModeLabel() }</span></span>
+			<span>MODEL <span class="text-light-on-surface dark:text-dark-on-surface">{ c.Status.ModelLabel() }</span></span>
+			<span>EFFORT <span class="text-light-on-surface dark:text-dark-on-surface">{ c.Status.EffortLabel() }</span></span>
+			<span>CTX <span class="text-light-on-surface dark:text-dark-on-surface">{ c.Status.ContextLabel() }</span></span>
+			<span>QUEUE <span class="text-light-on-surface dark:text-dark-on-surface">{ c.Status.QueueLabel() }</span></span>
+		</div>
+	</div>
+}
+
+templ Overview(c Chrome) {
+	<aside id="overview" class="overview-panel min-w-0 shrink-0 flex-col gap-gutter-md border-l border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low p-gutter-md scroll-thin" data-panel="overview" data-open="true">
+		@OverviewBody(c)
+	</aside>
+}
+
+templ OverviewOOB(c Chrome) {
+	<aside id="overview" class="overview-panel min-w-0 shrink-0 flex-col gap-gutter-md border-l border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low p-gutter-md scroll-thin" data-panel="overview" data-open="true" hx-swap-oob="outerHTML">
+		@OverviewBody(c)
+	</aside>
+}
+
+templ OverviewBody(c Chrome) {
+	{{ state := c.Status.State() }}
+	<div class="flex items-center justify-between">
+		<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">OVERVIEW</span>
+		<span class={ "h-2 w-2 rounded-full", state.DotClass, templ.KV("ef-pulse", state.Pulse) } aria-hidden="true" title={ state.Label }></span>
+	</div>
+	<div class="flex flex-col gap-gutter-xs">
+		<button type="button" class="overview-row" data-open-panel="review">
+			<span class="material-symbols-outlined text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">rate_review</span>
+			<span>Review</span>
+			<span class="ml-auto font-mono text-mono-sm tabular-nums">
+				<span class="text-success">{ "+" + strconv.Itoa(c.Status.DiffAdded) }</span>
+				<span class="text-light-error dark:text-dark-error">{ "−" + strconv.Itoa(c.Status.DiffRemoved) }</span>
+			</span>
+		</button>
+		<button type="button" class="overview-row" data-open-panel="terminal">
+			<span class="material-symbols-outlined text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">terminal</span>
+			<span>Terminal</span>
+			<span class="ml-auto font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ strconv.Itoa(c.Status.Terminals) }</span>
+		</button>
+		<button type="button" class="overview-row" data-open-panel="checks">
+			<span class="material-symbols-outlined text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">science</span>
+			<span>Checks</span>
+			<span class="ml-auto font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ c.Status.ChecksLabel() }</span>
+		</button>
+	</div>
+	if len(c.Status.Stages) > 0 {
+		<div class="flex flex-col gap-gutter-xs">
+			<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Stages</span>
+			<ul class="flex flex-col gap-1">
+				for _, stage := range c.Status.Stages {
+					<li class="flex items-center gap-gutter-sm font-mono text-label-sm uppercase">
+						<span class={ "h-1.5 w-1.5 shrink-0 rounded-full", StageStateDotClass(stage.State), templ.KV("ef-pulse", stage.State == "current") }></span>
+						<span class={ "min-w-0 flex-1 truncate", StageStateTextClass(stage.State) }>{ stage.Label }</span>
+						<span class="shrink-0 text-light-on-surface-variant dark:text-dark-on-surface-variant">{ StageStateLabel(stage.State) }</span>
+					</li>
+				}
+			</ul>
+		</div>
+	}
+	if len(c.Status.Artifacts) > 0 {
+		<div class="flex flex-col gap-gutter-xs">
+			<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Artifacts</span>
+			<ul class="flex flex-col gap-1">
+				for _, artifact := range c.Status.Artifacts {
+					<li class="min-w-0">
+						if artifact.Href != "" {
+							<a class="flex min-w-0 items-center gap-gutter-sm font-mono text-mono-sm text-light-tertiary dark:text-dark-tertiary hover:underline" href={ templ.URL(artifact.Href) } title={ artifact.Path }>
+								<span class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">description</span>
+								<span class="truncate">{ artifact.Label }</span>
+							</a>
+						} else {
+							<span class="flex min-w-0 items-center gap-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" title={ artifact.Path }>
+								<span class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">description</span>
+								<span class="truncate">{ artifact.Label }</span>
+							</span>
+						}
+					</li>
+				}
+			</ul>
+		</div>
+	}
+	if len(c.Panes.Files) > 0 {
+		<div class="flex flex-col gap-gutter-xs">
+			<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Modified Files</span>
+			<ul class="flex flex-col gap-0.5">
+				for _, file := range c.Panes.Files {
+					<li class="min-w-0">@FileRow(file, c.RunID)</li>
+				}
+			</ul>
+		</div>
+	}
+}
+
+templ RunSummaryBlock(c Chrome) {
+	<div id="run-summary" class={ templ.KV("mt-gutter-xl", c.Status.EndedOK) }>
+		@RunSummaryBlockBody(c)
+	</div>
+}
+
+templ RunSummaryBlockOOB(c Chrome) {
+	<div id="run-summary" class={ templ.KV("mt-gutter-xl", c.Status.EndedOK) } hx-swap-oob="outerHTML">
+		@RunSummaryBlockBody(c)
+	</div>
+}
+
+templ RunSummaryBlockBody(c Chrome) {
+	if c.Status.EndedOK {
+		<section class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low p-gutter-md">
+			<div class="flex flex-wrap items-center gap-gutter-sm">
+				<span class="material-symbols-outlined text-headline-sm text-success" aria-hidden="true">summarize</span>
+				<span class="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">Run summary</span>
+				@RunStateBadge(c.Status.State())
+				<span class="ml-auto font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant" { DurationAttrs(c.Status.Started, c.Status.Ended)... }>{ c.Status.DurationLabel() }</span>
+			</div>
+			<dl class="mt-gutter-sm grid min-w-0 grid-cols-1 gap-x-gutter-lg gap-y-gutter-xs sm:grid-cols-2">
+				<div class="flex min-w-0 items-baseline justify-between gap-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant py-0.5">
+					<dt class="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">Stages traversed</dt>
+					<dd class="font-mono text-mono-sm tabular-nums text-light-on-surface dark:text-dark-on-surface" title={ c.Status.StageTrail() }>{ strconv.Itoa(c.Status.StagesVisited) + " / " + strconv.Itoa(len(c.Status.Stages)) }</dd>
+				</div>
+				<div class="flex min-w-0 items-baseline justify-between gap-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant py-0.5">
+					<dt class="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">Tool calls</dt>
+					<dd class="font-mono text-mono-sm tabular-nums text-light-on-surface dark:text-dark-on-surface">{ strconv.Itoa(c.Status.ToolCalls) }<span class="text-light-error dark:text-dark-error">{ " · " + strconv.Itoa(c.Status.FailedToolCalls) + " failed" }</span></dd>
+				</div>
+				<div class="flex min-w-0 items-baseline justify-between gap-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant py-0.5">
+					<dt class="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">Files modified</dt>
+					<dd class="font-mono text-mono-sm tabular-nums text-light-on-surface dark:text-dark-on-surface">{ strconv.Itoa(len(c.Panes.Files)) }<span class="text-success">{ " +" + strconv.Itoa(c.Status.DiffAdded) }</span><span class="text-light-error dark:text-dark-error">{ " −" + strconv.Itoa(c.Status.DiffRemoved) }</span></dd>
+				</div>
+				<div class="flex min-w-0 items-baseline justify-between gap-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant py-0.5">
+					<dt class="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">Checks</dt>
+					<dd class="font-mono text-mono-sm tabular-nums text-light-on-surface dark:text-dark-on-surface">{ c.Status.ChecksLabel() }</dd>
+				</div>
+				<div class="flex min-w-0 items-baseline justify-between gap-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant py-0.5">
+					<dt class="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">Tokens</dt>
+					<dd class="font-mono text-mono-sm tabular-nums text-light-on-surface dark:text-dark-on-surface">{ c.Status.TokensLabel() }</dd>
+				</div>
+				<div class="flex min-w-0 items-baseline justify-between gap-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant py-0.5">
+					<dt class="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">Context</dt>
+					<dd class="font-mono text-mono-sm tabular-nums text-light-on-surface dark:text-dark-on-surface">{ c.Status.ContextLabel() }</dd>
+				</div>
+				<div class="flex min-w-0 items-baseline justify-between gap-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant py-0.5">
+					<dt class="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">Errors / policy</dt>
+					<dd class="font-mono text-mono-sm tabular-nums text-light-on-surface dark:text-dark-on-surface">{ strconv.Itoa(c.Status.Errors) + " / " + strconv.Itoa(c.Status.PolicyViolations) }</dd>
+				</div>
+			</dl>
+			if len(c.Status.Artifacts) > 0 {
+				<div class="mt-gutter-sm flex min-w-0 flex-col gap-gutter-xs">
+					<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Artifacts</span>
+					<ul class="flex min-w-0 flex-col gap-0.5">
+						for _, artifact := range c.Status.Artifacts {
+							<li class="min-w-0">
+								if artifact.Href != "" {
+									<a class="break-all font-mono text-mono-sm text-light-tertiary dark:text-dark-tertiary hover:underline" href={ templ.URL(artifact.Href) }>{ artifact.Path }</a>
+								} else {
+									<span class="break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ artifact.Path }</span>
+								}
+							</li>
+						}
+					</ul>
+				</div>
+			}
+			if c.Status.LastMessage != "" {
+				<div class="mt-gutter-sm min-w-0 rounded-xs bg-light-surface-container dark:bg-dark-surface-container p-gutter-sm">
+					<div class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Last message</div>
+					<p class="mt-gutter-xs break-words whitespace-pre-wrap font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">{ c.Status.LastMessage }</p>
+				</div>
+			}
+		</section>
+	}
+}
+
+templ SidePanel(c Chrome) {
+	<aside id="side-panel" class="side-panel min-w-0 shrink-0 flex-col border-l border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low" data-panel="side" data-open="false">
+		<div class="flex items-center gap-gutter-xs border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm py-gutter-xs" data-tabs="side" role="tablist">
+			<button type="button" class="side-tab" role="tab" data-tab="review" aria-selected="true">Review</button>
+			<button type="button" class="side-tab" role="tab" data-tab="terminal" aria-selected="false">Terminal</button>
+			<button type="button" class="side-tab" role="tab" data-tab="checks" aria-selected="false">Checks</button>
+			<button type="button" class="side-tab" role="tab" data-tab="inspect" aria-selected="false">Inspect</button>
+			<button type="button" class="header-icon-button ml-auto" data-ui-sidepanel-close aria-label="Close side panel">
+				<span class="material-symbols-outlined text-body-md" aria-hidden="true">close</span>
+			</button>
+		</div>
+		<div class="min-h-0 flex-1 overflow-y-auto p-gutter-md scroll-thin">
+			<div id="panel-review" data-tab-panel="side" data-tab="review">
+				@ReviewPanel(c.Panes)
+			</div>
+			<div id="panel-terminal" data-tab-panel="side" data-tab="terminal" hidden>
+				@TerminalPanel(c.Panes)
+			</div>
+			<div id="panel-checks" data-tab-panel="side" data-tab="checks" hidden>
+				@ChecksPanel(c.Panes)
+			</div>
+			<div id="panel-inspect" data-tab-panel="side" data-tab="inspect" hidden>
+				@InspectEmpty()
+			</div>
+		</div>
+	</aside>
+}

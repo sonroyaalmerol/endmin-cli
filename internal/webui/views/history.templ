@@ -3,6 +3,7 @@ package views
 import (
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/patterns"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
@@ -88,8 +89,8 @@ templ HistoryTable(h HistoryPage) {
 					<td class="px-gutter-lg py-gutter-md"><span class="font-mono text-mono-sm text-light-primary dark:text-dark-primary" title={ run.Started }>{ run.ID }</span></td>
 					<td class="px-gutter-lg py-gutter-md font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ ShortTask(run.Task) }</td>
 					<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ run.Tokens }</td>
-					<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ run.Duration }</td>
-					<td class="px-gutter-lg py-gutter-md">@StatusBadge(run.Status)</td>
+					<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant" { DurationAttrs(run.StartedAt, run.EndedAt)... }>{ run.Duration }</td>
+					<td class="px-gutter-lg py-gutter-md">@RunStateBadge(run.State)</td>
 				</tr>
 			}
 		}
@@ -99,7 +100,7 @@ templ HistoryTable(h HistoryPage) {
 func StatusFilterOptions(current string) []primitives.SelectOption {
 	out := []primitives.SelectOption{{Value: "", Label: "All statuses", Selected: current == ""}}
 	for _, status := range StatusOptions() {
-		out = append(out, primitives.SelectOption{Value: status, Label: status, Selected: current == status})
+		out = append(out, primitives.SelectOption{Value: status, Label: strings.ToUpper(status), Selected: current == status})
 	}
 	return out
 }

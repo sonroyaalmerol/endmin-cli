@@ -30,24 +30,29 @@ func (s *Server) handleWorkspaceRun(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusNotFound, "Run not found")
 		return
 	}
-	items, status, ended, seq := rec.snapshot(0)
+	items, chrome, _, seq := rec.snapshot(0)
 	p := s.page("Endmin // Workspace", "workspace")
 	p.HasRun = true
 	p.RunID = id
-	p.Status = status
+	p.Status = chrome.Status
 	p.StreamURL = "/runs/" + url.PathEscape(id) + "/stream?seq=" + strconv.FormatUint(seq, 10) + "&n=" + strconv.Itoa(len(items))
 	ws := views.Workspace{
 		RunID:    id,
-		Task:     rec.taskText(),
-		Status:   status,
+		Task:     chrome.Task,
+		Status:   chrome.Status,
+		Chrome:   chrome,
 		Items:    items,
 		Seq:      seq,
 		N:        len(items),
 		Runs:     s.runLinks(id),
-		Live:     !ended,
 		Composer: s.composerFor(r.Context(), rec, ""),
 	}
 	s.render(w, r, http.StatusOK, views.WorkspacePage(p, ws))
+}
+
+func (s *Server) handleConversations(w http.ResponseWriter, r *http.Request) {
+	active := strings.TrimSpace(r.URL.Query().Get("active"))
+	s.render(w, r, http.StatusOK, views.ConversationList(s.runLinks(active), active))
 }
 
 func (s *Server) handleTool(w http.ResponseWriter, r *http.Request) {
@@ -142,7 +147,7 @@ func (s *Server) handleAbort(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.abortRun(r.Context(), rec, run)
-	s.render(w, r, http.StatusOK, views.RunStatus(rec.status(), rec.runID))
+	s.renderRunChrome(w, r, rec)
 }
 
 func (s *Server) abortRun(parent context.Context, rec *record, run aborter) {
@@ -175,13 +180,12 @@ func (s *Server) handleClose(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, statusFor(err), err.Error())
 		return
 	}
-	location := "/workspace/" + url.PathEscape(rec.runID)
-	if r.Header.Get("HX-Request") == "true" {
-		w.Header().Set("HX-Redirect", location)
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	http.Redirect(w, r, location, http.StatusSeeOther)
+	s.renderRunChrome(w, r, rec)
+}
+
+func (s *Server) renderRunChrome(w http.ResponseWriter, r *http.Request, rec *record) {
+	_, chrome, _, _ := rec.snapshot(0)
+	s.renderFragments(w, r, views.RunStatus(chrome.Status, rec.runID), views.ConversationHeaderOOB(chrome), views.OverviewOOB(chrome))
 }
 
 func (s *Server) handleModel(w http.ResponseWriter, r *http.Request) {
@@ -198,7 +202,7 @@ func (s *Server) handleModel(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, statusFor(err), err.Error())
 		return
 	}
-	s.render(w, r, http.StatusOK, views.RunStatus(rec.status(), rec.runID))
+	s.renderRunChrome(w, r, rec)
 }
 
 func (s *Server) handleEffort(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +219,7 @@ func (s *Server) handleEffort(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, statusFor(err), err.Error())
 		return
 	}
-	s.render(w, r, http.StatusOK, views.RunStatus(rec.status(), rec.runID))
+	s.renderRunChrome(w, r, rec)
 }
 
 func (s *Server) handlePermission(w http.ResponseWriter, r *http.Request) {
@@ -376,6 +380,17 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, comp
 	w.WriteHeader(status)
 	if err := component.Render(r.Context(), w); err != nil {
 		s.log.Error("render failed", "error", err, "path", r.URL.Path)
+	}
+}
+
+func (s *Server) renderFragments(w http.ResponseWriter, r *http.Request, components ...templ.Component) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	for _, component := range components {
+		if err := component.Render(r.Context(), w); err != nil {
+			s.log.Error("render fragment failed", "error", err, "path", r.URL.Path)
+			return
+		}
 	}
 }
 

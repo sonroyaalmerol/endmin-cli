@@ -2,6 +2,7 @@ package webui
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +48,7 @@ func TestRecordCoalescesChunks(t *testing.T) {
 	if items[0].Kind != string(kindAssistant) {
 		t.Fatalf("kind = %q, want assistant", items[0].Kind)
 	}
-	if status.RunID != "run-1" || status.Status != core.StatusRunning {
+	if status.Status.RunID != "run-1" || status.Status.Status != core.StatusRunning {
 		t.Fatalf("unexpected status %+v", status)
 	}
 	if seq == 0 {
@@ -115,8 +116,8 @@ func TestRecordToolUpdateMergesByID(t *testing.T) {
 	if len(tool.Locations) != 1 || tool.Locations[0] != "a.go" {
 		t.Fatalf("unexpected locations %+v", tool.Locations)
 	}
-	if status.ToolCalls != 1 {
-		t.Fatalf("tool calls = %d, want 1", status.ToolCalls)
+	if status.Status.ToolCalls != 1 {
+		t.Fatalf("tool calls = %d, want 1", status.Status.ToolCalls)
 	}
 }
 
@@ -129,7 +130,7 @@ func TestRecordPermissionLifecycle(t *testing.T) {
 	}}
 	eventually(t, func() bool {
 		_, status, _, _ := rec.snapshot(0)
-		return status.Pending == 1
+		return status.Status.Pending == 1
 	})
 	items, _, _, _ := rec.snapshot(0)
 	perm := items[0].Permission
@@ -139,7 +140,7 @@ func TestRecordPermissionLifecycle(t *testing.T) {
 	ch <- core.Event{Type: eventPermissionResolved, Data: agent.PermissionResolved{RequestID: "perm-1", OptionID: "allow-once", Kind: acp.PermissionAllowOnce}}
 	eventually(t, func() bool {
 		items, status, _, _ := rec.snapshot(0)
-		return status.Pending == 0 && items[0].Permission.Resolved && items[0].Permission.OptionID == "allow-once"
+		return status.Status.Pending == 0 && items[0].Permission.Resolved && items[0].Permission.OptionID == "allow-once"
 	})
 }
 
@@ -171,8 +172,8 @@ func TestRecordChannelCloseMarksEnded(t *testing.T) {
 		return ended
 	})
 	_, status, _, _ := rec.snapshot(0)
-	if status.Status != core.StatusClosed {
-		t.Fatalf("status = %q, want closed", status.Status)
+	if status.Status.Status != core.StatusClosed {
+		t.Fatalf("status = %q, want closed", status.Status.Status)
 	}
 }
 
@@ -225,7 +226,7 @@ func TestRecordResolveUI(t *testing.T) {
 	ch <- core.Event{Type: eventUIRequest, Data: map[string]any{"requestId": "req/one", "kind": "editor", "title": "Edit", "content": "draft"}}
 	eventually(t, func() bool {
 		_, status, _, _ := rec.snapshot(0)
-		return status.Pending == 1
+		return status.Status.Pending == 1
 	})
 	view, ok := rec.resolveUI("req/one", "answer", true)
 	if !ok {
@@ -235,8 +236,8 @@ func TestRecordResolveUI(t *testing.T) {
 		t.Fatalf("unexpected request %+v", view.UI)
 	}
 	_, status, _, _ := rec.snapshot(0)
-	if status.Pending != 0 {
-		t.Fatalf("pending = %d, want 0", status.Pending)
+	if status.Status.Pending != 0 {
+		t.Fatalf("pending = %d, want 0", status.Status.Pending)
 	}
 	if !strings.HasPrefix(view.ID, "ui-req_one-") || strings.ContainsAny(view.ID, "/.") {
 		t.Fatalf("dom id = %q", view.ID)
@@ -249,7 +250,7 @@ func TestRecordFinishExpiresPending(t *testing.T) {
 	ch <- core.Event{Type: eventUIRequest, Data: map[string]any{"requestId": "ui-1", "kind": "select", "title": "Pick", "options": []string{"a", "b"}}}
 	eventually(t, func() bool {
 		_, status, _, _ := rec.snapshot(0)
-		return status.Pending == 2
+		return status.Status.Pending == 2
 	})
 	close(ch)
 	eventually(t, func() bool {
@@ -257,8 +258,8 @@ func TestRecordFinishExpiresPending(t *testing.T) {
 		return ended
 	})
 	items, status, _, _ := rec.snapshot(0)
-	if status.Pending != 0 {
-		t.Fatalf("pending = %d, want 0", status.Pending)
+	if status.Status.Pending != 0 {
+		t.Fatalf("pending = %d, want 0", status.Status.Pending)
 	}
 	for _, item := range items {
 		switch item.Kind {
@@ -353,8 +354,8 @@ func TestRecordSessionEvents(t *testing.T) {
 	if items[1].Text != "Session config" || len(items[1].Lines) != 1 || !strings.Contains(items[1].Lines[0], "model = m-two") {
 		t.Fatalf("unexpected session config notice %+v", items[1])
 	}
-	if status.Model != "m-two" || status.Effort != "high" {
-		t.Fatalf("status model/effort = %q/%q", status.Model, status.Effort)
+	if status.Status.Model != "m-two" || status.Status.Effort != "high" {
+		t.Fatalf("status model/effort = %q/%q", status.Status.Model, status.Status.Effort)
 	}
 	ch <- core.Event{Type: eventSessionUpdate, Data: agent.SessionUpdateData{
 		Kind:   "config_option_update",
@@ -373,8 +374,8 @@ func TestRecordSessionEvents(t *testing.T) {
 	if len(items) != 2 {
 		t.Fatalf("repeated config and command updates rendered %d items, want 2", len(items))
 	}
-	if status.Model != "m-two" || status.Effort != "high" {
-		t.Fatalf("status model/effort after repeats = %q/%q", status.Model, status.Effort)
+	if status.Status.Model != "m-two" || status.Status.Effort != "high" {
+		t.Fatalf("status model/effort after repeats = %q/%q", status.Status.Model, status.Status.Effort)
 	}
 	ch <- core.Event{Type: eventSessionUpdate, Data: agent.SessionUpdateData{
 		Kind:   "config_option_update",
@@ -391,8 +392,8 @@ func TestRecordSessionEvents(t *testing.T) {
 	if items[2].Lines[0] != "model = m-three" {
 		t.Fatalf("session config lines = %q, want only the changed option", items[2].Lines[0])
 	}
-	if status.Model != "m-three" || status.Effort != "high" {
-		t.Fatalf("status model/effort after change = %q/%q", status.Model, status.Effort)
+	if status.Status.Model != "m-three" || status.Status.Effort != "high" {
+		t.Fatalf("status model/effort after change = %q/%q", status.Status.Model, status.Status.Effort)
 	}
 }
 
@@ -475,5 +476,191 @@ func TestRecordToolInputTruncated(t *testing.T) {
 	}
 	if len(input) > maxToolInput+len("\n… (truncated)") {
 		t.Fatalf("input length = %d", len(input))
+	}
+}
+
+func sessionTextEvent(eventType, session, text string) core.Event {
+	return core.Event{Type: eventType, SessionID: session, Data: agent.TextChunk{Content: acp.ContentBlock{Type: "text", Text: text}}}
+}
+
+func TestRecordChunksSplitBySession(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	ch <- sessionTextEvent(eventThoughtChunk, "session-one", "first")
+	ch <- sessionTextEvent(eventThoughtChunk, "session-two", "second")
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 2
+	})
+	items, _, _, _ := rec.snapshot(0)
+	if items[0].Kind != string(kindThought) || items[0].Session != "session-one" || items[0].Text != "first" {
+		t.Fatalf("unexpected first item %+v", items[0])
+	}
+	if items[1].Kind != string(kindThought) || items[1].Session != "session-two" || items[1].Text != "second" {
+		t.Fatalf("unexpected second item %+v", items[1])
+	}
+}
+
+func TestRecordActivityTracksStreamingKind(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	ch <- sessionTextEvent(eventThoughtChunk, "s1", "thinking")
+	eventually(t, func() bool {
+		_, status, _, _ := rec.snapshot(0)
+		return status.Status.Activity == "Thinking…"
+	})
+	_, status, _, _ := rec.snapshot(0)
+	if status.Status.ActivityKind != "thinking" {
+		t.Fatalf("activity kind = %q, want thinking", status.Status.ActivityKind)
+	}
+	ch <- sessionTextEvent(eventMessageChunk, "s1", "answer")
+	eventually(t, func() bool {
+		_, status, _, _ := rec.snapshot(0)
+		return status.Status.Activity == "Responding…"
+	})
+	close(ch)
+	eventually(t, func() bool {
+		_, _, ended, _ := rec.snapshot(0)
+		return ended
+	})
+	_, status, _, _ = rec.snapshot(0)
+	if status.Status.ActivityKind != "completed" || !strings.HasPrefix(status.Status.Activity, "Completed in ") {
+		t.Fatalf("ended activity = %q (%q)", status.Status.Activity, status.Status.ActivityKind)
+	}
+}
+
+func TestRecordStreamingClearsWhenChunksResetAndFinish(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	ch <- sessionTextEvent(eventThoughtChunk, "s1", "thinking")
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 1 && items[0].Streaming
+	})
+	ch <- core.Event{Type: eventToolCall, Data: acp.ToolCallUpdate{ToolCallID: "call-1", Kind: acp.ToolKindRead, Title: "read"}}
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 2 && !items[0].Streaming
+	})
+	ch <- sessionTextEvent(eventThoughtChunk, "s1", "more")
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 3 && items[2].Streaming
+	})
+	close(ch)
+	eventually(t, func() bool {
+		_, _, ended, _ := rec.snapshot(0)
+		return ended
+	})
+	items, _, _, _ := rec.snapshot(0)
+	if items[2].Streaming {
+		t.Fatal("finished record kept a streaming item")
+	}
+}
+
+func TestRecordSnapshotReemitsAssistantAfterToolCall(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	ch <- textEvent(eventMessageChunk, "partial answer")
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 1 && items[0].Kind == string(kindAssistant) && items[0].Streaming
+	})
+	_, _, _, seq := rec.snapshot(0)
+	ch <- core.Event{Type: eventToolCall, Data: acp.ToolCallUpdate{ToolCallID: "call-1", Kind: acp.ToolKindRead, Title: "read"}}
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(seq)
+		for _, it := range items {
+			if it.Kind == string(kindAssistant) {
+				return !it.Streaming
+			}
+		}
+		return false
+	})
+}
+
+func TestRecordLastMessagePopulatedOnlyWhenEnded(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	ch <- textEvent(eventMessageChunk, "final answer")
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 1 && items[0].Text == "final answer"
+	})
+	if _, status, _, _ := rec.snapshot(0); status.Status.LastMessage != "" {
+		t.Fatalf("running LastMessage = %q, want empty", status.Status.LastMessage)
+	}
+	close(ch)
+	eventually(t, func() bool {
+		_, status, ended, _ := rec.snapshot(0)
+		return ended && status.Status.LastMessage == "final answer"
+	})
+}
+
+func TestRecordCompletionItemAndArtifact(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	path := "/tmp/agent/runs/run-abc/04_execute/execution.md"
+	ch <- core.Event{Type: eventUINotify, Data: map[string]any{"level": "info", "message": "Workflow complete: " + path}}
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 1
+	})
+	items, status, _, _ := rec.snapshot(0)
+	item := items[0]
+	if item.Kind != string(kindCompletion) || item.Text != "Workflow complete" || item.Meta != path {
+		t.Fatalf("unexpected completion item %+v", item)
+	}
+	if len(status.Status.Artifacts) != 1 {
+		t.Fatalf("artifacts = %+v", status.Status.Artifacts)
+	}
+	want := "/workflow/file?path=runs%2Frun-abc%2F04_execute%2Fexecution.md"
+	if status.Status.Artifacts[0].Href != want {
+		t.Fatalf("artifact href = %q, want %q", status.Status.Artifacts[0].Href, want)
+	}
+	if status.Status.Artifacts[0].Label != "execution.md" {
+		t.Fatalf("artifact label = %q", status.Status.Artifacts[0].Label)
+	}
+}
+
+func TestRecordPlanEntriesStructured(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	ch <- core.Event{Type: eventPlan, Data: planData{Entries: []planEntryData{
+		{Content: "Reproduce", Status: "completed", Priority: "high"},
+		{Content: "Fix", Status: "in_progress", Priority: "high"},
+		{Content: "Verify", Status: "pending"},
+	}}}
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 1
+	})
+	items, _, _, _ := rec.snapshot(0)
+	if len(items[0].Plan) != 3 || items[0].Plan[1].Content != "Fix" || items[0].Plan[1].Priority != "high" {
+		t.Fatalf("plan entries = %+v", items[0].Plan)
+	}
+	if len(items[0].Lines) != 3 || items[0].Lines[0] != "[completed] Reproduce (high)" {
+		t.Fatalf("plan lines = %+v", items[0].Lines)
+	}
+}
+
+func TestRecordSnapshotCarriesOneChrome(t *testing.T) {
+	rec, ch := startRecord(t, "run-snapshot")
+	defer close(ch)
+	ch <- textEvent(eventMessageChunk, "hello")
+	eventually(t, func() bool {
+		_, _, _, seq := rec.snapshot(0)
+		return seq > 0
+	})
+	_, chrome, ended, seq := rec.snapshot(0)
+	rec.mu.Lock()
+	want := rec.statusLocked()
+	seqNow := rec.seq
+	task := rec.task.Text
+	rec.mu.Unlock()
+	if seqNow != seq {
+		t.Fatalf("snapshot seq = %d, record seq = %d", seq, seqNow)
+	}
+	if ended {
+		t.Fatal("snapshot reports an ended record")
+	}
+	if !reflect.DeepEqual(chrome.Status, want) {
+		t.Fatalf("chrome status = %+v, statusLocked = %+v", chrome.Status, want)
+	}
+	if chrome.RunID != "run-snapshot" || chrome.Task != task {
+		t.Fatalf("chrome identity = %q/%q", chrome.RunID, chrome.Task)
 	}
 }

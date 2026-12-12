@@ -27,7 +27,11 @@ templ TracePane(t TracePage) {
 		<div class="flex flex-col gap-gutter-xs border-b border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg">
 			<div class="break-all font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">{ "TRACE // " + t.RunID }</div>
 			<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Tool Execution Span</h2>
-			<div class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ t.Status } · { t.Duration } · { strconv.Itoa(len(t.Events)) } of { strconv.Itoa(t.Total) } events</div>
+			<div class="flex flex-wrap items-center gap-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+				@RunStateBadge(t.State)
+				<span { DurationAttrs(t.StartedAt, t.EndedAt)... }>{ t.Duration }</span>
+				<span>{ strconv.Itoa(len(t.Events)) } of { strconv.Itoa(t.Total) } events</span>
+			</div>
 			if t.Task != "" {
 				<div class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ ShortTask(t.Task) }</div>
 			}

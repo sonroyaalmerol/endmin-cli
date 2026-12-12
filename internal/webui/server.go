@@ -107,6 +107,7 @@ func (s *Server) routes() {
 	})
 	s.mux.Handle("GET /static/", http.StripPrefix("/static/", s.assets.handler()))
 	s.mux.HandleFunc("GET /workspace", s.handleWorkspace)
+	s.mux.HandleFunc("GET /workspace/conversations", s.handleConversations)
 	s.mux.HandleFunc("GET /workspace/{id}", s.handleWorkspaceRun)
 	s.mux.HandleFunc("GET /history", s.handleHistory)
 	s.mux.HandleFunc("GET /history/{id}", s.handleHistoryRun)

@@ -2,10 +2,14 @@ package views
 
 import (
 	"fmt"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/a-h/templ"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 )
 
 type Page struct {
@@ -25,7 +29,13 @@ type RunLink struct {
 	Status   string
 	Active   bool
 	Started  time.Time
+	Ended    time.Time
 	Duration string
+	Anchor   string
+}
+
+func (l RunLink) State() RunState {
+	return StatusView{Status: l.Status, Ended: l.Ended, EndedOK: !l.Ended.IsZero()}.State()
 }
 
 type ModelOption struct {
@@ -55,38 +65,213 @@ type UsageTotals struct {
 }
 
 type StatusView struct {
-	RunID           string
-	Status          string
-	Driver          string
-	Stage           int
-	StageName       string
-	Mode            string
-	Model           string
-	Effort          string
-	Queue           int
-	Pending         int
-	Closable        bool
-	ToolCalls       int
-	FailedToolCalls int
-	Errors          int
-	ChecksPassed    int
-	ChecksTotal     int
-	ChecksKnown     bool
-	Usage           UsageTotals
-	Started         time.Time
-	Ended           time.Time
-	EndedOK         bool
+	RunID            string
+	Status           string
+	Driver           string
+	Stage            int
+	StageName        string
+	Mode             string
+	Model            string
+	Effort           string
+	Queue            int
+	Pending          int
+	Closable         bool
+	ToolCalls        int
+	FailedToolCalls  int
+	Errors           int
+	ChecksPassed     int
+	ChecksTotal      int
+	ChecksKnown      bool
+	Usage            UsageTotals
+	Started          time.Time
+	Ended            time.Time
+	EndedOK          bool
+	Activity         string
+	ActivityKind     string
+	Stages           []StageMark
+	StagesVisited    int
+	Artifacts        []Artifact
+	DiffAdded        int
+	DiffRemoved      int
+	Terminals        int
+	PolicyViolations int
+	LastMessage      string
 }
 
-func (s StatusView) StatusLabel() string {
-	if strings.TrimSpace(s.Status) == "" {
-		return "IDLE"
+type StageMark struct {
+	Label string
+	State string
+}
+
+type Artifact struct {
+	Label string
+	Path  string
+	Href  string
+}
+
+type Chrome struct {
+	RunID      string
+	Task       string
+	Status     StatusView
+	Panes      Panes
+	PanesStamp uint64
+}
+
+func ArtifactHref(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
 	}
-	return strings.ToUpper(s.Status)
+	if index := strings.Index(value, "/runs/"); index >= 0 {
+		return "/workflow/file?path=" + url.QueryEscape(value[index+1:])
+	}
+	if strings.HasPrefix(value, "runs/") {
+		return "/workflow/file?path=" + url.QueryEscape(value)
+	}
+	return ""
+}
+
+func ArtifactLabel(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "Artifact"
+	}
+	trimmed := strings.TrimSuffix(value, "/")
+	base := path.Base(trimmed)
+	if base == "." || base == "/" || base == "" {
+		return value
+	}
+	return base
+}
+
+const (
+	StateRunning   = "running"
+	StateWaiting   = "waiting"
+	StateIdle      = "idle"
+	StateCompleted = "completed"
+	StateFailed    = "failed"
+)
+
+type RunState struct {
+	Key       string
+	Label     string
+	DotClass  string
+	TextClass string
+	Badge     primitives.BadgeVariant
+	Pulse     bool
+}
+
+var runStates = map[string]RunState{
+	StateRunning: {
+		Key:       StateRunning,
+		Label:     "RUNNING",
+		DotClass:  "bg-endfield-volt",
+		TextClass: "text-endfield-volt",
+		Badge:     primitives.BadgeNumeric,
+		Pulse:     true,
+	},
+	StateWaiting: {
+		Key:       StateWaiting,
+		Label:     "WAITING",
+		DotClass:  "bg-warning",
+		TextClass: "text-warning",
+		Badge:     primitives.BadgeStatus,
+		Pulse:     true,
+	},
+	StateIdle: {
+		Key:       StateIdle,
+		Label:     "IDLE",
+		DotClass:  "bg-light-outline dark:bg-dark-outline",
+		TextClass: "text-light-on-surface-variant dark:text-dark-on-surface-variant",
+		Badge:     primitives.BadgeStatus,
+	},
+	StateCompleted: {
+		Key:       StateCompleted,
+		Label:     "COMPLETED",
+		DotClass:  "bg-success",
+		TextClass: "text-success",
+		Badge:     primitives.BadgeSuccess,
+	},
+	StateFailed: {
+		Key:       StateFailed,
+		Label:     "FAILED",
+		DotClass:  "bg-light-error dark:bg-dark-error",
+		TextClass: "text-light-error dark:text-dark-error",
+		Badge:     primitives.BadgeError,
+	},
+}
+
+func ActivityState(kind string) RunState {
+	switch kind {
+	case StateFailed:
+		return runStates[StateFailed]
+	case StateCompleted:
+		return runStates[StateCompleted]
+	case StateWaiting:
+		return runStates[StateWaiting]
+	case StateIdle:
+		return runStates[StateIdle]
+	default:
+		return runStates[StateRunning]
+	}
+}
+
+func (s StatusView) ActivityState() RunState {
+	return ActivityState(s.ActivityKind)
+}
+
+func (s StatusView) State() RunState {
+	if s.EndedOK || s.Status == "closed" {
+		if s.Status == StateFailed {
+			return runStates[StateFailed]
+		}
+		return runStates[StateCompleted]
+	}
+	switch s.Status {
+	case StateRunning:
+		if s.Pending > 0 {
+			return runStates[StateWaiting]
+		}
+		return runStates[StateRunning]
+	case StateFailed:
+		return runStates[StateFailed]
+	case StateIdle:
+		if s.Pending > 0 {
+			return runStates[StateWaiting]
+		}
+		return runStates[StateIdle]
+	case StateWaiting, "pending":
+		return runStates[StateWaiting]
+	case StateCompleted, "done":
+		return runStates[StateCompleted]
+	default:
+		return runStates[StateIdle]
+	}
+}
+
+func (s StatusView) IsRunning() bool {
+	return s.State().Key == StateRunning
 }
 
 func (s StatusView) Live() bool {
-	return s.Status == "running" || s.Status == "idle"
+	if s.EndedOK {
+		return false
+	}
+	switch s.Status {
+	case "closed", StateFailed:
+		return false
+	}
+	return true
+}
+
+func (s StatusView) CanAbort() bool {
+	if !s.Live() {
+		return false
+	}
+	if s.IsRunning() {
+		return true
+	}
+	return s.State().Key == StateWaiting
 }
 
 func (s StatusView) Duration() time.Duration {
@@ -120,7 +305,7 @@ func FormatDuration(d time.Duration) string {
 }
 
 func StatusOptions() []string {
-	return []string{"running", "idle", "failed", "closed"}
+	return []string{StateRunning, StateWaiting, StateIdle, StateCompleted, StateFailed}
 }
 
 func JoinList(values []string) string {
@@ -131,22 +316,46 @@ func FormatInt(value int) string {
 	return strconv.Itoa(value)
 }
 
+func (s StatusView) ModeLabel() string {
+	return fallback(s.Mode, "—")
+}
+
+func (s StatusView) ModelLabel() string {
+	return fallback(s.Model, "—")
+}
+
+func (s StatusView) EffortLabel() string {
+	return fallback(s.Effort, "—")
+}
+
+func (s StatusView) QueueLabel() string {
+	return strconv.Itoa(s.Queue)
+}
+
+func (s StatusView) TotalTokensLabel() string {
+	sum := s.Usage.Prompt + s.Usage.Completion
+	if sum <= 0 {
+		return "—"
+	}
+	return FormatTokens(sum)
+}
+
+func DurationAttrs(started, ended time.Time) templ.Attributes {
+	attrs := templ.Attributes{}
+	if !started.IsZero() {
+		attrs["data-started"] = started.UTC().Format(time.RFC3339Nano)
+	}
+	if !ended.IsZero() {
+		attrs["data-ended"] = ended.UTC().Format(time.RFC3339Nano)
+	}
+	return attrs
+}
+
 func (s StatusView) ContextLabel() string {
 	if s.Usage.Size <= 0 {
 		return "—"
 	}
 	return FormatTokens(s.Usage.Used) + " / " + FormatTokens(s.Usage.Size)
-}
-
-func (s StatusView) TestsLabel() string {
-	if !s.ChecksKnown || s.ChecksTotal == 0 {
-		return "—"
-	}
-	return fmt.Sprintf("%d/%d PASS", s.ChecksPassed, s.ChecksTotal)
-}
-
-func (s StatusView) TestsOK() bool {
-	return s.ChecksKnown && s.ChecksTotal > 0 && s.ChecksPassed == s.ChecksTotal
 }
 
 func FormatTokens(value int64) string {
@@ -248,17 +457,28 @@ type CheckView struct {
 	Flaky    int
 }
 
+type PlanEntry struct {
+	Status   string
+	Content  string
+	Priority string
+}
+
 type StreamItem struct {
 	ID         string
 	Kind       string
 	Index      int
 	Updated    uint64
 	Time       time.Time
+	Started    time.Time
+	Session    string
+	StageName  string
+	Streaming  bool
 	Mode       string
 	Text       string
 	Level      string
 	Meta       string
 	Lines      []string
+	Plan       []PlanEntry
 	Tool       *ToolView
 	Permission *PermissionCard
 	UI         *UIRequestCard
@@ -278,12 +498,53 @@ type Workspace struct {
 	RunID    string
 	Task     string
 	Status   StatusView
+	Chrome   Chrome
 	Items    []StreamItem
 	Seq      uint64
 	N        int
 	Runs     []RunLink
-	Live     bool
 	Composer Composer
+}
+
+func (s StatusView) ActivityLabel() string {
+	return fallback(s.Activity, "Working…")
+}
+
+func (s StatusView) StageTitle() string {
+	name := strings.TrimSpace(s.StageName)
+	if name == "" {
+		return "—"
+	}
+	return strings.ToUpper(name[:1]) + name[1:]
+}
+
+func (s StatusView) TokensLabel() string {
+	return FormatTokens(s.Usage.Prompt) + " / " + FormatTokens(s.Usage.Completion)
+}
+
+func (s StatusView) ModifiedLabel() string {
+	return "+" + strconv.Itoa(s.DiffAdded) + " −" + strconv.Itoa(s.DiffRemoved)
+}
+
+func (s StatusView) StageTrail() string {
+	labels := make([]string, 0, len(s.Stages))
+	for _, stage := range s.Stages {
+		if stage.State == "pending" {
+			continue
+		}
+		labels = append(labels, stage.Label)
+	}
+	if len(labels) == 0 {
+		return "—"
+	}
+	return strings.Join(labels, " · ")
+}
+
+func (s StatusView) ChecksLabel() string {
+	if !s.ChecksKnown || s.ChecksTotal == 0 {
+		return "—"
+	}
+	return strconv.Itoa(s.ChecksPassed) + "/" + strconv.Itoa(s.ChecksTotal)
 }
 
 func (w Workspace) Diffs() []FileDiff {
@@ -314,7 +575,7 @@ type Panes struct {
 	Files     []FileLink
 	Terminals []ToolView
 	Checks    []CheckView
-	DiffCount int
+	Diffs     []FileDiff
 }
 
 func (w Workspace) Panes() Panes {
@@ -322,7 +583,7 @@ func (w Workspace) Panes() Panes {
 		Files:     w.Files(),
 		Terminals: w.Terminals(),
 		Checks:    w.Checks(),
-		DiffCount: len(w.Diffs()),
+		Diffs:     w.Diffs(),
 	}
 }
 
@@ -402,19 +663,6 @@ func Truncate(value string, limit int) string {
 		return value
 	}
 	return value[:limit] + "…"
-}
-
-func Collapsible(text string) (summary string, lines int, long bool) {
-	if text == "" {
-		return "", 0, false
-	}
-	lines = strings.Count(text, "\n") + 1
-	long = lines > 12 || len(text) > 1200
-	summary = Truncate(FirstLine(text), 120)
-	if summary == "" {
-		summary = "Expand"
-	}
-	return summary, lines, long
 }
 
 func ToolKindLabel(kind, name, title string) string {
@@ -527,15 +775,17 @@ func FirstLine(value string) string {
 }
 
 type RunSummary struct {
-	ID       string
-	Task     string
-	Driver   string
-	Model    string
-	Tokens   string
-	Status   string
-	Started  string
-	Duration string
-	Active   bool
+	ID        string
+	Task      string
+	Driver    string
+	Model     string
+	Tokens    string
+	State     RunState
+	Started   string
+	StartedAt time.Time
+	EndedAt   time.Time
+	Duration  string
+	Active    bool
 }
 
 type HistoryPage struct {
@@ -568,8 +818,10 @@ type TracePage struct {
 	Task      string
 	Driver    string
 	Model     string
-	Status    string
+	State     RunState
 	Duration  string
+	StartedAt time.Time
+	EndedAt   time.Time
 	Events    []TraceEvent
 	Types     []string
 	Filter    string

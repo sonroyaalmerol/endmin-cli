@@ -60,30 +60,24 @@ func (s *Server) historyPage(status string, trace *views.TracePage) views.Histor
 	}
 	for _, rec := range records {
 		st := rec.status()
-		if status != "" && st.Status != status {
+		if status != "" && st.State().Key != status {
 			continue
 		}
 		page.Runs = append(page.Runs, views.RunSummary{
-			ID:       rec.runID,
-			Task:     rec.taskText(),
-			Driver:   st.Driver,
-			Model:    st.Model,
-			Tokens:   runTokens(st),
-			Status:   st.Status,
-			Started:  st.Started.Format("2006-01-02 15:04:05"),
-			Duration: st.DurationLabel(),
-			Active:   rec.runID == selected,
+			ID:        rec.runID,
+			Task:      rec.taskText(),
+			Driver:    st.Driver,
+			Model:     st.ModelLabel(),
+			Tokens:    st.TotalTokensLabel(),
+			State:     st.State(),
+			Started:   st.Started.Format("2006-01-02 15:04:05"),
+			StartedAt: st.Started,
+			EndedAt:   st.Ended,
+			Duration:  st.DurationLabel(),
+			Active:    rec.runID == selected,
 		})
 	}
 	return page
-}
-
-func runTokens(st views.StatusView) string {
-	sum := st.Usage.Prompt + st.Usage.Completion
-	if sum <= 0 {
-		return "—"
-	}
-	return views.FormatTokens(sum)
 }
 
 func historyMetrics(records []*record) []views.Metric {
@@ -91,16 +85,17 @@ func historyMetrics(records []*record) []views.Metric {
 	var ended int
 	var duration time.Duration
 	var tools, failedTools int
-	var prompt, completion, used, size int64
+	var prompt, completion int64
+	latestContext := "—"
 	for _, rec := range records {
 		st := rec.status()
 		total++
-		switch st.Status {
-		case core.StatusRunning:
+		switch st.State().Key {
+		case views.StateRunning:
 			running++
-		case core.StatusIdle:
+		case views.StateIdle:
 			idle++
-		case core.StatusFailed:
+		case views.StateFailed:
 			failed++
 		}
 		if !st.Started.IsZero() && !st.Ended.IsZero() {
@@ -112,7 +107,7 @@ func historyMetrics(records []*record) []views.Metric {
 		prompt += st.Usage.Prompt
 		completion += st.Usage.Completion
 		if st.Usage.Size > 0 {
-			used, size = st.Usage.Used, st.Usage.Size
+			latestContext = st.ContextLabel()
 		}
 	}
 	avg := "—"
@@ -124,8 +119,8 @@ func historyMetrics(records []*record) []views.Metric {
 		tokens = views.FormatTokens(prompt + completion)
 	}
 	contextSide := "no usage reported"
-	if size > 0 {
-		contextSide = "ctx " + views.FormatTokens(used) + " / " + views.FormatTokens(size)
+	if latestContext != "—" {
+		contextSide = "ctx " + latestContext
 	}
 	return []views.Metric{
 		{Label: "Runs", Value: strconv.Itoa(total), Side: fmt.Sprintf("%d running · %d idle · %d failed", running, idle, failed)},
@@ -143,8 +138,10 @@ func (s *Server) tracePage(rec *record, filter string) *views.TracePage {
 		Task:      rec.taskText(),
 		Driver:    st.Driver,
 		Model:     st.Model,
-		Status:    st.Status,
+		State:     st.State(),
 		Duration:  st.DurationLabel(),
+		StartedAt: st.Started,
+		EndedAt:   st.Ended,
 		Filter:    filter,
 		Truncated: truncated,
 		Total:     len(events),

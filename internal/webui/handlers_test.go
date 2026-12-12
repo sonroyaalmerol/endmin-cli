@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 )
@@ -177,8 +178,14 @@ func TestStreamResumesFromLastEventID(t *testing.T) {
 	if page.Code != http.StatusOK {
 		t.Fatalf("stream status = %d", page.Code)
 	}
-	if got := strings.Count(page.Body.String(), "hx-swap-oob"); got != 2 {
-		t.Fatalf("page-load reconnect OOB count = %d, want 2", got)
+	pageBody := page.Body.String()
+	if got := strings.Count(pageBody, "hx-swap-oob"); got != 5 {
+		t.Fatalf("page-load reconnect OOB count = %d, want 5", got)
+	}
+	for _, want := range []string{`id="conversation-header"`, `id="overview"`, `id="run-summary"`, `hx-swap-oob="outerHTML"`} {
+		if !strings.Contains(pageBody, want) {
+			t.Fatalf("page-load reconnect body missing %q", want)
+		}
 	}
 
 	resumed := get(t, s, "/runs/run-stream/stream?seq=0&n=2", map[string]string{
@@ -188,8 +195,8 @@ func TestStreamResumesFromLastEventID(t *testing.T) {
 	if !strings.Contains(body, "id: ") {
 		t.Fatal("stream events are missing id lines")
 	}
-	if got := strings.Count(body, "hx-swap-oob"); got != 1 {
-		t.Fatalf("resumed OOB count = %d, want 1", got)
+	if got := strings.Count(body, "hx-swap-oob"); got != 4 {
+		t.Fatalf("resumed OOB count = %d, want 4", got)
 	}
 	if !strings.Contains(body, "second") {
 		t.Fatal("resumed stream did not append the new item")
@@ -238,7 +245,7 @@ func TestStreamSendsPaneUpdates(t *testing.T) {
 		t.Fatalf("items = %d, want 1", len(items))
 	}
 	body := get(t, s, "/runs/run-panes/stream?seq=0&n=1", nil).Body.String()
-	for _, want := range []string{`id="files"`, `id="drawer-terminal"`, `id="drawer-checks"`, `hx-swap-oob="innerHTML"`, "Select a changed file to inspect."} {
+	for _, want := range []string{`id="panel-review"`, `id="panel-terminal"`, `id="panel-checks"`, `hx-swap-oob="innerHTML"`, `id="conversation-header"`, `id="overview"`, `id="run-summary"`, "main.go"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("pane stream missing %q", want)
 		}
@@ -386,5 +393,120 @@ func TestWorkspaceComposerDefaultsToFollowUpWhenIdle(t *testing.T) {
 	}
 	if !strings.Contains(page.Body.String(), `value="followUp" selected`) {
 		t.Fatal("idle composer did not select followUp")
+	}
+}
+
+func TestWorkspaceConversationChrome(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	old := "a\n"
+	path := "/tmp/agent/runs/run-chrome/04_execute/execution.md"
+	addSyntheticRecord(t, s, "run-chrome",
+		core.Event{Type: eventMessageChunk, Time: time.Now(), Data: map[string]any{"content": map[string]any{"type": "text", "text": "All checks are green."}}},
+		core.Event{Type: eventToolCall, Time: time.Now(), Data: acp.ToolCallUpdate{
+			ToolCallID: "call-1",
+			Title:      "edit main.go",
+			Kind:       acp.ToolKindEdit,
+			Status:     acp.ToolStatusCompleted,
+			Content:    []acp.ToolCallContent{{Type: "diff", Path: "main.go", OldText: &old, NewText: "b\n"}},
+		}},
+		core.Event{Type: eventUINotify, Time: time.Now(), Data: map[string]any{"level": "info", "message": "Workflow complete: " + path}},
+	)
+	body := get(t, s, "/workspace/run-chrome", nil).Body.String()
+	for _, want := range []string{
+		`id="sidebar"`,
+		"New conversation",
+		`id="conversation-header"`,
+		`id="conversation-title"`,
+		`id="conversation-status"`,
+		"COMPLETED",
+		"Completed in",
+		`data-run-state="completed"`,
+		`data-run-live="false"`,
+		`id="conv-run-chrome"`,
+		`id="stream"`,
+		"/workspace/run-chrome",
+		`id="run-summary"`,
+		"Run summary",
+		"Workflow complete",
+		"/workflow/file?path=runs%2Frun-chrome%2F04_execute%2Fexecution.md",
+		`id="overview"`,
+		"Modified Files",
+		"Edited",
+		`id="side-panel"`,
+		`data-tab="review"`,
+		`id="panel-review"`,
+		`data-persist="tool-call-1"`,
+		"All checks are green.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("workspace body missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{`id="files"`, `id="inspector"`, `id="drawer-terminal"`, "Operator Stream", "Workspace Tree", "DirectiveAnnotation"} {
+		if strings.Contains(body, unwanted) {
+			t.Fatalf("workspace body still contains %q", unwanted)
+		}
+	}
+}
+
+func TestWorkspacePermissionCardIsProminent(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	rec, ch := startRecord(t, "run-perm-card")
+	defer close(ch)
+	s.store.add(rec)
+	ch <- core.Event{Type: eventPermissionRequest, Time: time.Now(), Data: agent.PermissionPrompt{
+		RequestID: "perm-1",
+		ToolCall:  acp.ToolCallUpdate{ToolCallID: "call-1", Kind: acp.ToolKindExecute, Title: "run tests"},
+		Options:   []acp.PermissionOption{{OptionID: "allow-once", Name: "Allow once", Kind: acp.PermissionAllowOnce}},
+	}}
+	eventually(t, func() bool {
+		return rec.status().Pending == 1
+	})
+	body := get(t, s, "/workspace/run-perm-card", nil).Body.String()
+	for _, want := range []string{"Needs your input", "border-endfield-volt", "allow-once", `hx-target="#item-permission-perm-1"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("permission card missing %q", want)
+		}
+	}
+}
+
+func TestWorkspaceWelcomeComposer(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	body := get(t, s, "/workspace", nil).Body.String()
+	for _, want := range []string{
+		"What should Endmin do?",
+		"New conversation",
+		`hx-post="/runs"`,
+		`name="text"`,
+		`name="cwd"`,
+		`name="add_dirs"`,
+		`name="model"`,
+		`name="effort"`,
+		"No conversations yet.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("welcome body missing %q", want)
+		}
+	}
+}
+
+func TestConversationsEndpointSharesState(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	addSyntheticRecord(t, s, "run-conv")
+	body := get(t, s, "/workspace/conversations?active=run-conv", nil).Body.String()
+	for _, want := range []string{
+		`id="conversation-list"`,
+		`hx-trigger="every 5s"`,
+		`hx-swap="outerHTML"`,
+		`id="conv-run-conv"`,
+		`aria-current="page"`,
+		"COMPLETED",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("conversations body missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<html") {
+		t.Fatal("conversations endpoint returned a full page")
 	}
 }

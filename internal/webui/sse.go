@@ -42,11 +42,12 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	defer timer.Stop()
 
 	for {
-		items, status, ended, now := rec.snapshot(lastSeq)
+		items, chrome, ended, now := rec.snapshot(lastSeq)
+		live := chrome.Status.Live()
 		for _, it := range items {
-			component := templ.Component(views.StreamItemView(it, rec.runID, !ended))
+			component := templ.Component(views.StreamItemView(it, rec.runID, live))
 			if it.Index < appended {
-				component = views.StreamItemOOB(it, rec.runID, !ended)
+				component = views.StreamItemOOB(it, rec.runID, live)
 			} else {
 				appended = it.Index + 1
 			}
@@ -60,20 +61,40 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		lastSeq = now
-		panes, panesStamp := rec.panes()
-		panesChanged := panesStamp != 0 && panesStamp != lastPanesStamp
-		fingerprint := fmt.Sprintf("%+v", status)
-		if fingerprint != lastStatus || panesChanged {
+		panesChanged := chrome.PanesStamp != 0 && chrome.PanesStamp != lastPanesStamp
+		fingerprint := fmt.Sprintf("%+v", chrome.Status)
+		statusChanged := fingerprint != lastStatus
+		if statusChanged || panesChanged {
 			var payload []byte
-			statusHTML, renderErr := renderComponent(r, views.RunStatus(status, rec.runID))
+			statusHTML, renderErr := renderComponent(r, views.RunStatus(chrome.Status, rec.runID))
 			if renderErr != nil {
 				s.log.Error("render status failed", "error", renderErr)
 				return
 			}
 			payload = append(payload, statusHTML...)
+			if statusChanged {
+				header, headerErr := renderComponent(r, views.ConversationHeaderOOB(chrome))
+				if headerErr != nil {
+					s.log.Error("render conversation header failed", "error", headerErr)
+					return
+				}
+				payload = append(payload, header...)
+				summary, summaryErr := renderComponent(r, views.RunSummaryBlockOOB(chrome))
+				if summaryErr != nil {
+					s.log.Error("render run summary failed", "error", summaryErr)
+					return
+				}
+				payload = append(payload, summary...)
+			}
+			overview, overviewErr := renderComponent(r, views.OverviewOOB(chrome))
+			if overviewErr != nil {
+				s.log.Error("render overview failed", "error", overviewErr)
+				return
+			}
+			payload = append(payload, overview...)
 			if panesChanged {
-				lastPanesStamp = panesStamp
-				oob, oobErr := renderComponent(r, views.PanesOOB(panes, rec.runID))
+				lastPanesStamp = chrome.PanesStamp
+				oob, oobErr := renderComponent(r, views.PanesOOB(chrome.Panes, rec.runID))
 				if oobErr != nil {
 					s.log.Error("render panes failed", "error", oobErr)
 					return

@@ -1,11 +1,9 @@
 package views
 
 import (
-	"net/url"
 	"strconv"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/layouts"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 )
 
 templ Layout(p Page) {
@@ -27,58 +25,11 @@ templ Layout(p Page) {
 }
 
 templ RunStatus(s StatusView, runID string) {
-	<div id="run-status" class="flex min-w-0 flex-wrap items-center justify-end gap-gutter-md" sse-swap="status" hx-swap="outerHTML">
-		<div class="hidden sm:flex items-center gap-gutter-lg font-mono text-mono-sm tabular-nums">
-			<div class="flex items-center gap-gutter-xs">
-				<span class="uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">CTX</span>
-				<span class="text-light-on-surface dark:text-dark-on-surface">{ s.ContextLabel() }</span>
-			</div>
-			<div class="flex items-center gap-gutter-xs">
-				<span class="uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">MODE</span>
-				<span class="text-light-on-surface dark:text-dark-on-surface">{ fallback(s.Mode, "—") }</span>
-			</div>
-			<div class="flex items-center gap-gutter-xs">
-				<span class="uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">QUEUE</span>
-				<span class="text-light-on-surface dark:text-dark-on-surface">{ strconv.Itoa(s.Queue) }</span>
-			</div>
-			<div class="flex items-center gap-gutter-xs">
-				<span class="uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">TESTS</span>
-				<span class={ templ.KV("text-success", s.TestsOK()), templ.KV("text-light-on-surface dark:text-dark-on-surface", !s.TestsOK()) }>{ s.TestsLabel() }</span>
-			</div>
-			<div class="flex items-center gap-gutter-xs">
-				<span class="uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">LATENCY</span>
-				<span class="text-light-on-surface dark:text-dark-on-surface">{ s.DurationLabel() }</span>
-			</div>
-		</div>
+	{{ state := s.State() }}
+	<div id="run-status" class="flex min-w-0 items-center justify-end" sse-swap="status" hx-swap="outerHTML" data-run-state={ state.Key } data-run-live={ strconv.FormatBool(s.Live()) } data-run-closable={ strconv.FormatBool(s.Closable) } data-run-model={ s.Model } data-run-effort={ s.Effort }>
 		<span class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface">
-			<span class={ "w-2 h-2 rounded-full", StatusDotClass(s.Status), templ.KV("ef-pulse", s.Status == "running") }></span>
-			{ s.StatusLabel() }
+			<span class={ "w-2 h-2 rounded-full", state.DotClass, templ.KV("ef-pulse", state.Pulse) }></span>
+			{ state.Label }
 		</span>
-		if s.Status == "running" {
-			@primitives.Button(primitives.ButtonProps{
-				Label:   "Abort",
-				Variant: primitives.ButtonSecondary,
-				Class:   "!px-gutter-md !py-gutter-xs",
-				Attributes: templ.Attributes{
-					"hx-post":    "/runs/" + url.PathEscape(runID) + "/abort",
-					"hx-target":  "#run-status",
-					"hx-swap":    "outerHTML",
-					"hx-confirm": "Abort this run?",
-				},
-			})
-		}
-		if s.Closable {
-			@primitives.Button(primitives.ButtonProps{
-				Label:   "Close",
-				Variant: primitives.ButtonSecondary,
-				Class:   "!px-gutter-md !py-gutter-xs",
-				Attributes: templ.Attributes{
-					"hx-post":    "/runs/" + url.PathEscape(runID) + "/close",
-					"hx-target":  "#run-status",
-					"hx-swap":    "outerHTML",
-					"hx-confirm": "Close this run?",
-				},
-			})
-		}
 	</div>
 }

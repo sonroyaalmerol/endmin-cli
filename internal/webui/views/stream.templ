@@ -3,13 +3,13 @@ package views
 import (
 	"net/url"
 	"strconv"
+	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/patterns"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 )
 
 templ StreamItemView(it StreamItem, runID string, live bool) {
-	<article class={ "min-w-0 ef-enter", templ.KV("border-l-2 border-light-error dark:border-dark-error pl-gutter-sm", it.Level == "error") } id={ "item-" + it.ID } data-kind={ itemDataKind(it) }>
+	<article class={ "min-w-0 ef-enter", templ.KV("border-l-2 border-light-error dark:border-dark-error pl-gutter-sm", it.Level == "error") } id={ "item-" + it.ID } data-kind={ itemDataKind(it) } data-filter-kind={ FilterKind(it) }>
 		@StreamBody(it, runID, live)
 	</article>
 }
@@ -19,6 +19,7 @@ templ StreamItemOOB(it StreamItem, runID string, live bool) {
 		class={ "min-w-0", templ.KV("border-l-2 border-light-error dark:border-dark-error pl-gutter-sm", it.Level == "error") }
 		id={ "item-" + it.ID }
 		data-kind={ itemDataKind(it) }
+		data-filter-kind={ FilterKind(it) }
 		hx-swap-oob="outerHTML"
 	>
 		@StreamBody(it, runID, live)
@@ -28,94 +29,261 @@ templ StreamItemOOB(it StreamItem, runID string, live bool) {
 templ StreamBody(it StreamItem, runID string, live bool) {
 	switch it.Kind {
 		case "user":
-			<div class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-high dark:bg-dark-surface-container-high p-gutter-md">
-				<div class="flex flex-wrap items-center justify-between gap-gutter-sm font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
-					<span>ENDMINISTRATOR // DIRECTIVE</span>
-					if it.Mode != "" {
-						@primitives.Badge(primitives.BadgeProps{Label: it.Mode, Variant: primitives.BadgeStatus})
-					}
+			<div class="flex min-w-0 justify-end">
+				<div class="max-w-[85%] min-w-0 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-high dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm">
+					<div class="mb-gutter-xs flex flex-wrap items-center justify-end gap-gutter-sm font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
+						if it.Mode != "" {
+							@primitives.Badge(primitives.BadgeProps{Label: it.Mode, Variant: primitives.BadgeStatus})
+						}
+						<span>{ Clock(it.Time) }</span>
+					</div>
+					<div class="break-words whitespace-pre-wrap text-right font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ it.Text }</div>
 				</div>
-				@CollapsibleBlock(it.Text, "mt-gutter-xs break-words whitespace-pre-wrap font-body text-body-md text-light-on-surface dark:text-dark-on-surface")
 			</div>
 		case "assistant":
-			<div class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md">
-				<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">ENDMINISTRATOR</div>
-				@CollapsibleBlock(it.Text, "mt-gutter-xs break-words whitespace-pre-wrap font-body text-body-md text-light-on-surface dark:text-dark-on-surface")
+			<div class="min-w-0">
+				<div class="mb-gutter-xs flex flex-wrap items-center gap-gutter-sm font-mono text-label-sm uppercase tracking-wider">
+					<span class="text-endfield-volt">ENDMINISTRATOR</span>
+					if SessionTag(it) != "" {
+						<span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ SessionTag(it) }</span>
+					}
+					<span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
+					if it.Streaming {
+						<span class="ef-pulse text-endfield-volt" aria-label="Generating">▍</span>
+					}
+				</div>
+				<div class="break-words whitespace-pre-wrap font-body text-body-md leading-relaxed text-light-on-surface dark:text-dark-on-surface">{ it.Text }</div>
 			</div>
 		case "thought":
-			<details class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest">
-				<summary class="flex cursor-pointer items-center justify-between gap-gutter-sm px-gutter-md py-gutter-xs font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
-					<span>REASONING</span>
-					<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">expand_more</span>
+			<details
+				class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest"
+				data-persist={ it.ID }
+				if it.Streaming {
+					open
+				}
+			>
+				<summary class="flex list-none cursor-pointer items-center gap-gutter-sm px-gutter-md py-gutter-xs font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
+					<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">psychology</span>
+					<span>{ ThinkingLabel(it) }</span>
+					if it.Streaming {
+						<span class="flex items-center gap-1 text-endfield-volt" aria-hidden="true">
+							<span class="h-1 w-1 ef-pulse rounded-full bg-endfield-volt"></span>
+							<span class="h-1 w-1 ef-pulse ef-pulse-delay-1 rounded-full bg-endfield-volt"></span>
+							<span class="h-1 w-1 ef-pulse ef-pulse-delay-2 rounded-full bg-endfield-volt"></span>
+						</span>
+					}
+					<span class="ml-auto shrink-0 normal-case tracking-normal">{ Clock(it.Time) }</span>
+					<span class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">expand_more</span>
 				</summary>
-				<div class="border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm break-words whitespace-pre-wrap font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Text }</div>
+				<div class="border-l-2 border-light-outline-variant dark:border-dark-outline-variant ml-gutter-md mb-gutter-sm mt-gutter-xs break-words whitespace-pre-wrap pl-gutter-md font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Text }</div>
 			</details>
 		case "tool":
-			@ToolCard(it, runID)
+			@ToolStep(it, runID)
 		case "permission":
 			@PermissionCardView(it, runID, live)
 		case "uirequest":
 			@UIRequestCardView(it, runID, live)
 		case "check":
-			@CheckCard(it)
+			@CheckRow(it)
+		case "completion":
+			@CompletionItem(it)
 		default:
-			@NoticeCard(it)
+			if it.Level == "stage" || it.Level == "session" {
+				@DividerItem(it)
+			} else if it.Level == "plan" {
+				@PlanCard(it)
+			} else {
+				@NoticeCard(it)
+			}
 	}
 }
 
-templ ToolCard(it StreamItem, runID string) {
+templ ToolStep(it StreamItem, runID string) {
 	if it.Tool != nil {
-		@patterns.Card(patterns.CardProps{Title: fallback(it.Tool.Title, it.Tool.Name), Meta: ToolKindLabel(it.Tool.Kind, it.Tool.Name, it.Tool.Title), Variant: patterns.CardElevated}) {
-			<div class="flex flex-wrap items-center gap-gutter-sm">
-				@StatusBadge(it.Tool.Status)
+		{{ added, removed := ToolDiffTotals(*it.Tool) }}
+		<details class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest" data-persist={ it.ID }>
+			<summary class="flex list-none cursor-pointer items-center gap-gutter-sm px-gutter-sm py-1.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+				<span class="material-symbols-outlined shrink-0 text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">{ ToolKindIcon(it.Tool.Kind) }</span>
+				<span class="min-w-0 flex-1 truncate font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">
+					@ToolStepLabel(it, added, removed)
+				</span>
+				if it.Tool.Status == "failed" && it.Tool.Summary != "" {
+					<span class="hidden max-w-[40%] shrink-0 truncate font-mono text-label-sm text-light-error dark:text-dark-error md:inline">{ Truncate(FirstLine(it.Tool.Summary), 72) }</span>
+				}
+				<span class={ "material-symbols-outlined shrink-0 text-body-md", ToolStatusClass(it.Tool.Status), templ.KV("animate-spin", it.Tool.Status != "completed" && it.Tool.Status != "failed") } aria-hidden="true">{ ToolStatusIcon(it.Tool.Status) }</span>
+				<span class="shrink-0 font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
+			</summary>
+			<div class="flex min-w-0 flex-col gap-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm">
+				if it.Tool.Summary != "" && it.Tool.Status == "failed" {
+					<div class="break-words whitespace-pre-wrap rounded-xs border border-light-error dark:border-dark-error bg-light-error-container/20 dark:bg-dark-error-container/20 p-gutter-sm font-mono text-mono-sm text-light-error dark:text-dark-error">{ it.Tool.Summary }</div>
+				}
+				if it.Tool.Command != "" {
+					<div class="break-words rounded-xs bg-light-surface-container dark:bg-dark-surface-container px-gutter-sm py-gutter-xs font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">$ { it.Tool.Command }</div>
+				}
 				if len(it.Tool.Locations) > 0 {
-					<span class="break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Tool.Locations[0] }</span>
+					<div class="flex flex-col gap-0.5 font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+						for _, location := range it.Tool.Locations {
+							<span class="break-all">{ location }</span>
+						}
+					</div>
+				}
+				if it.Tool.Input != "" {
+					<div>
+						<div class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">INPUT</div>
+						<pre class="mt-gutter-xs max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xs bg-light-surface-container dark:bg-dark-surface-container p-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant scroll-thin">{ it.Tool.Input }</pre>
+					</div>
+				}
+				if it.Tool.Output != "" {
+					<div>
+						<div class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">OUTPUT</div>
+						<pre class="mt-gutter-xs max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xs bg-light-surface-container dark:bg-dark-surface-container p-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant scroll-thin">{ it.Tool.Output }</pre>
+					</div>
+				}
+				if len(it.Tool.Diffs) > 0 {
+					<div class="flex flex-col gap-gutter-sm">
+						for _, diff := range it.Tool.Diffs {
+							<div class="max-h-48 overflow-auto rounded-xs bg-light-surface-container dark:bg-dark-surface-container p-gutter-sm scroll-thin">
+								@DiffBlock(diff)
+							</div>
+						}
+					</div>
+				}
+				if runID != "" && it.Tool.ID != "" {
+					<button
+						type="button"
+						class="inline-flex items-center gap-gutter-xs self-start rounded-xs border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-xs font-label text-label-lg uppercase text-light-on-surface dark:text-dark-on-surface transition-colors duration-state-change hover:border-endfield-volt"
+						data-open-panel="inspect"
+						hx-get={ templ.URL("/runs/" + url.PathEscape(runID) + "/tools/" + url.PathEscape(it.Tool.ID)) }
+						hx-target="#panel-inspect"
+						hx-swap="innerHTML"
+					>
+						<span class="material-symbols-outlined text-body-md" aria-hidden="true">open_in_full</span>
+						Open
+					</button>
 				}
 			</div>
-			if it.Tool.Command != "" {
-				<div class="break-words font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ "$ " + it.Tool.Command }</div>
-			}
-			if it.Tool.Output != "" {
-				<div class="max-h-48 overflow-auto scroll-thin">
-					@CollapsibleBlock(it.Tool.Output, "break-words whitespace-pre-wrap font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant")
-				</div>
-			}
-			if len(it.Tool.Diffs) > 0 {
-				<span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ strconv.Itoa(len(it.Tool.Diffs)) } file(s) changed</span>
-			}
-			if runID != "" && it.Tool.ID != "" {
-				@primitives.Button(primitives.ButtonProps{
-					Label:   "Inspect",
-					Variant: primitives.ButtonSecondary,
-					Class:   "!px-gutter-md !py-gutter-xs self-start",
-					Attributes: templ.Attributes{
-						"hx-get":     "/runs/" + url.PathEscape(runID) + "/tools/" + url.PathEscape(it.Tool.ID),
-						"hx-target":  "#inspector",
-						"hx-swap":    "innerHTML",
-					},
-				})
-			}
+		</details>
+	}
+}
+
+templ ToolStepLabel(it StreamItem, added int, removed int) {
+	if it.Tool != nil {
+		switch it.Tool.Kind {
+			case "read":
+				<span>Read <span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ ToolTarget(*it.Tool) }</span></span>
+			case "edit":
+				<span>Edited <span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ ToolTarget(*it.Tool) }</span>
+					<span class="text-success">{ "+" + strconv.Itoa(added) }</span>
+					<span class="text-light-error dark:text-dark-error">{ "−" + strconv.Itoa(removed) }</span>
+				</span>
+			case "execute":
+				<span>Ran <span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Truncate(fallback(it.Tool.Command, ToolTarget(*it.Tool)), 120) }</span></span>
+			case "search":
+				<span>Searched <span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Truncate(ToolTarget(*it.Tool), 120) }</span></span>
+			case "fetch":
+				<span>Fetched <span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Truncate(ToolTarget(*it.Tool), 120) }</span></span>
+			case "think":
+				<span>Thought about <span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Truncate(ToolTarget(*it.Tool), 120) }</span></span>
+			default:
+				<span>{ ToolKindLabel(it.Tool.Kind, it.Tool.Name, it.Tool.Title) } <span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Truncate(ToolTarget(*it.Tool), 120) }</span></span>
 		}
 	}
+}
+
+templ DividerItem(it StreamItem) {
+	<div class="flex min-w-0 items-center gap-gutter-sm py-gutter-xs">
+		<span class="h-px min-w-4 flex-1 bg-light-outline-variant dark:bg-dark-outline-variant"></span>
+		<span class="inline-flex min-w-0 items-center gap-gutter-xs font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
+			<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">{ NoticeIcon(it.Level) }</span>
+			<span class="truncate">{ it.Text }</span>
+			<span class="shrink-0 normal-case tracking-normal">{ Clock(it.Time) }</span>
+		</span>
+		<span class="h-px min-w-4 flex-1 bg-light-outline-variant dark:bg-dark-outline-variant"></span>
+	</div>
+}
+
+templ PlanCard(it StreamItem) {
+	{{ entries := PlanEntries(it) }}
+	<div class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md">
+		<div class="flex items-center gap-gutter-sm font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
+			<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">checklist</span>
+			<span>{ fallback(it.Text, "Execution plan") }</span>
+			<span class="ml-auto shrink-0 normal-case tracking-normal">{ Clock(it.Time) }</span>
+		</div>
+		if len(entries) > 0 {
+			<ul class="mt-gutter-sm flex flex-col gap-gutter-xs">
+				for _, entry := range entries {
+					<li class="flex min-w-0 items-start gap-gutter-sm">
+						<span class={ "material-symbols-outlined shrink-0 text-body-md", PlanClass(entry.Status), templ.KV("ef-pulse", entry.Status == "in_progress") } aria-hidden="true">{ PlanIcon(entry.Status) }</span>
+						<span class={ "min-w-0 break-words font-body text-body-sm", PlanClass(entry.Status), templ.KV("line-through opacity-70", entry.Status == "completed") }>{ entry.Content }</span>
+						if entry.Priority != "" {
+							<span class="ml-auto shrink-0 font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">{ entry.Priority }</span>
+						}
+					</li>
+				}
+			</ul>
+		}
+	</div>
+}
+
+templ CompletionItem(it StreamItem) {
+	{{ href := ArtifactHref(it.Meta) }}
+	<div class="flex min-w-0 items-start gap-gutter-sm rounded-xs border border-success bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md">
+		<span class="material-symbols-outlined shrink-0 text-headline-sm text-success" aria-hidden="true">task_alt</span>
+		<div class="flex min-w-0 flex-1 flex-col gap-gutter-xs">
+			<div class="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">{ fallback(it.Text, "Workflow complete") }</div>
+			if it.Meta != "" {
+				if href != "" {
+					<a class="break-all font-mono text-mono-sm text-light-tertiary dark:text-dark-tertiary hover:underline" href={ templ.URL(href) }>{ it.Meta }</a>
+				} else {
+					<span class="break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Meta }</span>
+				}
+			}
+		</div>
+		<span class="shrink-0 font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
+	</div>
 }
 
 templ NoticeCard(it StreamItem) {
-	@patterns.Card(patterns.CardProps{Title: it.Text, Meta: fallback(it.Level, "info"), MetaTone: NoticeTone(it.Level), Variant: patterns.CardElevated}) {
-		<span class="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Time.Format("15:04:05") }</span>
-		if len(it.Lines) > 0 {
-			<div class="flex flex-col gap-gutter-xs font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-				for _, line := range it.Lines {
-					@CollapsibleBlock(line, "break-words whitespace-pre-wrap")
-				}
-			</div>
-		}
-	}
+	{{ raw := strings.HasPrefix(it.Text, "Event: ") }}
+	<div class={ "min-w-0 rounded-xs border bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest", templ.KV("border-light-error dark:border-dark-error", it.Level == "error"), templ.KV("border-light-outline-variant dark:border-dark-outline-variant", it.Level != "error") }>
+		@NoticeSummary(it, raw)
+	</div>
 }
 
-templ CheckCard(it StreamItem) {
+templ NoticeSummary(it StreamItem, raw bool) {
+	<details class="min-w-0">
+		<summary class="flex list-none cursor-pointer items-center gap-gutter-sm px-gutter-md py-gutter-xs font-mono text-label-sm uppercase tracking-wider">
+			<span class={ "material-symbols-outlined shrink-0 text-body-md", NoticeTextClass(it.Level) } aria-hidden="true">{ NoticeIcon(it.Level) }</span>
+			<span class={ "min-w-0 flex-1 truncate", NoticeTextClass(it.Level) }>{ it.Text }</span>
+			if it.Level == "verdict" {
+				<span class={ "shrink-0 rounded-xs border px-gutter-sm py-0.5 text-label-sm", VerdictTone(verdictValue(it.Text)) }>{ verdictValue(it.Text) }</span>
+			}
+			if len(it.Lines) > 0 {
+				<span class="material-symbols-outlined shrink-0 text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">expand_more</span>
+			}
+			<span class="shrink-0 normal-case tracking-normal text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
+		</summary>
+		if len(it.Lines) > 0 {
+			if raw {
+				<pre class="trace-json max-h-72 overflow-auto border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant scroll-thin">{ strings.Join(it.Lines, "\n") }</pre>
+			} else {
+				<div class="flex flex-col gap-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+					for _, line := range it.Lines {
+						<div class="break-words whitespace-pre-wrap">{ line }</div>
+					}
+				</div>
+			}
+		}
+	</details>
+}
+
+templ CheckRow(it StreamItem) {
 	if it.Check != nil {
-		@patterns.Card(patterns.CardProps{Title: "CHECK // " + fallback(it.Check.Stage, "checks"), Meta: it.Check.Scope, Variant: patterns.CardElevated}) {
-			<div class="flex flex-wrap items-center gap-gutter-sm">
+		<details class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest" data-persist={ it.ID }>
+			<summary class="flex list-none cursor-pointer items-center gap-gutter-sm px-gutter-sm py-1.5">
+				<span class="material-symbols-outlined shrink-0 text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">science</span>
+				<span class="min-w-0 flex-1 truncate font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ "Checks · " + fallback(it.Check.Stage, "run") }</span>
 				if it.Check.Finished {
 					if it.Check.Failed > 0 {
 						@primitives.Badge(primitives.BadgeProps{Label: strconv.Itoa(it.Check.Failed) + " failed", Variant: primitives.BadgeError})
@@ -125,26 +293,26 @@ templ CheckCard(it StreamItem) {
 				} else {
 					@primitives.Badge(primitives.BadgeProps{Label: "RUNNING", Variant: primitives.BadgeStatus})
 				}
-			</div>
+				<span class="shrink-0 font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
+			</summary>
 			if len(it.Check.Checks) > 0 {
-				<div class="flex flex-col gap-gutter-xs font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+				<ul class="flex flex-col gap-0.5 border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
 					for _, check := range it.Check.Checks {
-						<div class="break-words whitespace-pre-wrap">{ check }</div>
+						<li class="break-words whitespace-pre-wrap">{ check }</li>
 					}
-				</div>
+				</ul>
 			}
-		}
+		</details>
 	}
 }
 
-templ CollapsibleBlock(text string, class string) {
-	{{ summary, lines, long := Collapsible(text) }}
-	if long {
-		<details class="min-w-0">
-			<summary class="cursor-pointer break-words font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ summary + " (" + strconv.Itoa(lines) + " lines)" }</summary>
-			<div class={ class }>{ text }</div>
-		</details>
-	} else {
-		<div class={ class }>{ text }</div>
+func verdictValue(text string) string {
+	value := strings.TrimSpace(strings.TrimPrefix(text, "Verdict:"))
+	if index := strings.Index(value, "—"); index >= 0 {
+		return strings.TrimSpace(value[:index])
 	}
+	if index := strings.Index(value, ":"); index >= 0 {
+		return strings.TrimSpace(value[:index])
+	}
+	return value
 }

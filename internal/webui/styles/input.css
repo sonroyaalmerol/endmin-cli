@@ -399,3 +399,74 @@ dialog[open]::backdrop { animation: ef-fade-in 180ms cubic-bezier(0.2, 0, 0, 1) 
   .ef-pulse,
   .hazard-stripe.is-active { animation: none !important; }
 }
+
+[data-panel="side"] { display: none; }
+[data-panel="side"][data-open="true"] { display: flex; }
+.overview-panel { display: none; width: 18rem; overflow-y: auto; }
+@media (min-width: 80rem) {
+  .overview-panel[data-open="true"] { display: flex; }
+}
+.overview-panel[data-overlay="true"] {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: auto;
+  z-index: 20;
+  width: 20rem;
+  max-height: 100%;
+  overflow-y: auto;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+}
+.overview-panel[data-overlay="true"][data-open="true"] { display: flex; }
+@media (min-width: 80rem) {
+  .overview-panel[data-overlay="true"] {
+    position: static;
+    width: 18rem;
+    max-height: none;
+    box-shadow: none;
+  }
+}
+
+#stream > [data-empty-thread]:not(:only-child) { display: none; }
+
+#stream.hide-thinking [data-filter-kind="thinking"],
+#stream.hide-tools [data-filter-kind="tools"],
+#stream.hide-events [data-filter-kind="events"] { display: none; }
+
+.header-icon-button {
+  @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xs border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant transition-colors duration-state-change;
+}
+.header-icon-button:hover {
+  @apply border-endfield-volt text-light-on-surface dark:text-dark-on-surface;
+}
+.filter-chip {
+  @apply rounded-full border border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm py-0.5 font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant transition-colors duration-state-change;
+}
+.filter-chip.is-active {
+  @apply border-endfield-volt text-light-on-surface dark:text-dark-on-surface;
+}
+.overview-row {
+  @apply flex w-full items-center gap-gutter-sm rounded-xs px-gutter-sm py-gutter-xs text-left font-body text-body-sm text-light-on-surface dark:text-dark-on-surface transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container;
+}
+.side-tab {
+  @apply border-b-2 border-transparent px-gutter-sm py-gutter-xs font-label text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant transition-colors duration-state-change hover:text-light-on-surface dark:hover:text-dark-on-surface;
+}
+.side-tab[aria-selected="true"] {
+  @apply border-endfield-volt text-light-on-surface dark:text-dark-on-surface;
+}
+.composer-box {
+  @apply rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-sm shadow-lg focus-within:border-endfield-volt;
+}
+.composer-select {
+  @apply max-w-44 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container px-gutter-sm py-1 font-mono text-label-sm uppercase text-light-on-surface dark:text-dark-on-surface;
+}
+.composer-chip {
+  @apply inline-flex cursor-pointer items-center gap-gutter-xs rounded-xs border border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm py-1 font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant transition-colors duration-state-change hover:border-endfield-volt;
+}
+.ef-pulse-delay-1 { animation-delay: 120ms; }
+.ef-pulse-delay-2 { animation-delay: 240ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ef-pulse-delay-1,
+  .ef-pulse-delay-2 { animation-delay: 0ms; }
+}
