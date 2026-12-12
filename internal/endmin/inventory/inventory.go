@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
@@ -51,7 +50,6 @@ func NewSet(worker []ports.Model, workerErr error, agy []ports.Model, agyErr err
 			s.Worker = append(s.Worker, m)
 		}
 	}
-	s.Worker = availability.QuotaFirst(s.Worker)
 	for _, m := range agy {
 		if m.ID == "" {
 			continue

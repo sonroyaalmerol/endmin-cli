@@ -12,12 +12,13 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
-func WorkerModels(ctx context.Context, cfg modelconfig.Config, agentDir string) ([]ports.Model, error) {
-	return workerModelsFor(ctx, cfg, agentDir, nil)
+func WorkerModels(ctx context.Context, cfg modelconfig.Config, agentDir string, secrets llm.SecretSource) ([]ports.Model, error) {
+	return workerModelsFor(ctx, cfg, agentDir, secrets)
 }
 
 func workerModelsFor(ctx context.Context, cfg modelconfig.Config, agentDir string, secrets llm.SecretSource) ([]ports.Model, error) {
 	resolver := llm.KeyResolver{Providers: cfg.Providers, AgentDir: agentDir, Secrets: secrets}
+	runnable := inventory.APIRunnable(cfg, resolver)
 	var keys []string
 	for _, r := range role.All {
 		keys = append(keys, cfg.Chain(r)...)
@@ -30,17 +31,13 @@ func workerModelsFor(ctx context.Context, cfg modelconfig.Config, agentDir strin
 	models := make([]ports.Model, 0, len(keys))
 	for _, key := range keys {
 		provider, id, paired := strings.Cut(key, "/")
-		if !paired || provider == "" || id == "" || seen[key] || modelconfig.IsPattern(key) || modelconfig.IsAntigravity(key) || cfg.Excluded(provider) {
+		if !paired || provider == "" || id == "" || seen[key] || modelconfig.IsPattern(key) || modelconfig.IsAntigravity(key) {
+			continue
+		}
+		if ok, _ := runnable(key); !ok {
 			continue
 		}
 		seen[key] = true
-		providerConfig, ok := modelconfig.LookupProvider(cfg.Providers, provider)
-		if !ok || strings.TrimSpace(providerConfig.BaseURL) == "" {
-			continue
-		}
-		if _, err := resolver.APIKey(ctx, provider); err != nil {
-			continue
-		}
 		models = append(models, ports.Model{Provider: provider, ID: id})
 	}
 	if len(models) == 0 {

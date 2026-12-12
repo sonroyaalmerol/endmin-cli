@@ -45,7 +45,7 @@ func wantMissing(t *testing.T, missing *inventory.Missing, text string) {
 	}
 }
 
-func TestNewSetOrdersMeteredProvidersFirstAndKeysAntigravity(t *testing.T) {
+func TestNewSetKeepsWorkerOrderAndKeysAntigravity(t *testing.T) {
 	workerModels := []ports.Model{
 		{Provider: "anthropic", ID: "claude"},
 		{Provider: "zai", ID: "glm"},
@@ -59,7 +59,7 @@ func TestNewSetOrdersMeteredProvidersFirstAndKeysAntigravity(t *testing.T) {
 		{Provider: "antigravity", ID: "gemini-y"},
 	}
 	set := inventory.NewSet(workerModels, nil, agy, nil)
-	wantStrings(t, set.WorkerKeys(), "zai/glm", "opencode-go/mimo", "anthropic/claude")
+	wantStrings(t, set.WorkerKeys(), "anthropic/claude", "zai/glm", "opencode-go/mimo")
 	wantStrings(t, set.AgyKeys(), "antigravity/gemini-x", "antigravity/gemini-y")
 	wantStrings(t, set.AgyIDs(), "gemini-x", "gemini-y")
 	if !set.WorkerListed("zai/glm") || !set.WorkerListed("anthropic/claude") || set.WorkerListed("antigravity/gemini-x") || set.WorkerListed("orphan") {

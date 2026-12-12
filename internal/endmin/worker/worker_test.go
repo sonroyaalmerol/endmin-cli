@@ -579,12 +579,12 @@ func TestWorkerInventoryNeedsProvidersAndKeys(t *testing.T) {
 	newEnv(t)
 	cfg := endmintest.TestPrefs()
 	cfg.Providers = map[string]modelconfig.Provider{"zai": {Tools: true}}
-	keys, err := worker.WorkerModels(context.Background(), cfg, t.TempDir())
+	keys, err := worker.WorkerModels(context.Background(), cfg, t.TempDir(), nil)
 	if err != nil || len(keys) == 0 {
 		t.Fatalf("configured providers with keys yield no models")
 	}
 	cfg.Roles = nil
-	if _, err := worker.WorkerModels(context.Background(), cfg, t.TempDir()); err == nil {
+	if _, err := worker.WorkerModels(context.Background(), cfg, t.TempDir(), nil); err == nil {
 		t.Fatalf("an empty worker configuration must report an inventory error")
 	}
 }
@@ -597,7 +597,7 @@ func TestWorkerModelsSkipConfiguredGlobs(t *testing.T) {
 			"zai": {BaseURL: "http://127.0.0.1:1", APIKeyEnv: "TEST_WORKER_MODELS_KEY", Tools: true},
 		},
 	}
-	models, err := worker.WorkerModels(context.Background(), cfg, t.TempDir())
+	models, err := worker.WorkerModels(context.Background(), cfg, t.TempDir(), nil)
 	must(t, err)
 	if want := []ports.Model{{Provider: "zai", ID: "glm-5.4"}}; !slices.Equal(models, want) {
 		t.Fatalf("models = %+v, want %+v", models, want)

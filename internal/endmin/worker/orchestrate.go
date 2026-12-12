@@ -137,7 +137,7 @@ func CommandRunner(runner Runner) availability.CommandRunner {
 }
 
 func (d Deps) inventory(ctx context.Context) inventory.Set {
-	workerModels, workerErr := workerModelsFor(ctx, d.Config.Models, d.Store.AgentDir, d.Config.Secrets)
+	workerModels, workerErr := WorkerModels(ctx, d.Config.Models, d.Store.AgentDir, d.Config.Secrets)
 	var agy []ports.Model
 	var agyErr error
 	if d.NoAntigravity {
