@@ -208,7 +208,7 @@ func TestJudgeUsesAConfiguredWorkerModel(t *testing.T) {
 		opts.AgentDir = t.TempDir()
 		opts.Models = workerConfig(srv.URL)
 	})
-	judge := endmin.NewJudge(fx.host.opts.Models, fx.host, fx.host.opts.AgentDir)
+	judge := endmin.NewJudge(fx.host.opts.Models, fx.host)
 	verdict, reason, err := judge.Judge(context.Background(), "Refactor the scheduler", pipeline.Output{
 		Stage:    pipeline.StageDesign,
 		Outcome:  pipeline.OutcomeAdvance,

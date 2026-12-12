@@ -5,7 +5,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/scope"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/mcp"
@@ -111,6 +111,6 @@ var (
 	ToolSets         = engine.ToolSets
 )
 
-func NewJudge(cfg ModelConfig, models ports.Models, agentDir string) engine.Classifier {
-	return router.NewJudge(cfg, models, agentDir)
+func NewJudge(cfg ModelConfig, models ports.Models) engine.ScopeJudge {
+	return scope.NewChecker(cfg, models)
 }

@@ -27,13 +27,13 @@ type Config struct {
 	Secrets       llm.SecretSource
 	Skills        worker.SkillSource
 	Events        func(kind string, data any)
-	Classifier    Classifier
+	Scope         ScopeJudge
 	Knowledge     Indexer
 	Env           []string
 	NoAntigravity bool
 }
 
-type Classifier interface {
+type ScopeJudge interface {
 	Judge(ctx context.Context, task string, o pipeline.Output) (pipeline.Verdict, string, error)
 }
 

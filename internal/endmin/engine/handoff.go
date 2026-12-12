@@ -12,7 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/scope"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
@@ -26,7 +26,7 @@ const (
 
 	VerdictReasonOutcome     = "outcome route"
 	NotifyCannotJudgeFmt     = "The workflow could not read the task for the classifier: %v"
-	VerdictReasonUnavailable = router.VerdictReasonUnavailable
+	VerdictReasonUnavailable = scope.VerdictReasonUnavailable
 
 	SyntheticBlockedBody = "Stage ended without a valid handoff."
 )
@@ -262,7 +262,7 @@ func outcomeEnumJSON(enum []string) json.RawMessage {
 }
 
 func (e *Engine) judge(ctx context.Context, marker ports.Marker, saved workflow.State, o pipeline.Output) (pipeline.Verdict, string) {
-	if e.cfg.Classifier == nil || saved.Outcome == workflow.OutcomeBlocked {
+	if e.cfg.Scope == nil || saved.Outcome == workflow.OutcomeBlocked {
 		return pipeline.VerdictAccept, VerdictReasonOutcome
 	}
 	task, err := e.taskText(marker.ID)
@@ -270,7 +270,7 @@ func (e *Engine) judge(ctx context.Context, marker ports.Marker, saved workflow.
 		e.host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotJudgeFmt, err))
 		return pipeline.VerdictAccept, VerdictReasonUnavailable
 	}
-	verdict, reason, err := e.cfg.Classifier.Judge(ctx, task, o)
+	verdict, reason, err := e.cfg.Scope.Judge(ctx, task, o)
 	if err != nil {
 		return pipeline.VerdictAccept, VerdictReasonUnavailable
 	}

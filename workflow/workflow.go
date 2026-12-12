@@ -278,7 +278,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		Skills:        opts.Skills,
 		Env:           opts.Env,
 		NoAntigravity: opts.NoAntigravity,
-		Classifier:    endmin.NewJudge(opts.Models, host, opts.AgentDir),
+		Scope:         endmin.NewJudge(opts.Models, host),
 		Events: func(kind string, data any) {
 			host.emit(EventType(kind), host.SessionID(), data)
 		},

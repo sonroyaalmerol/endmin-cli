@@ -66,9 +66,9 @@ func (s *eventSink) verdicts() []engine.VerdictData {
 	return append([]engine.VerdictData(nil), s.events...)
 }
 
-func (e *env) classifyWith(classifier engine.Classifier, sink *eventSink) {
+func (e *env) classifyWith(classifier engine.ScopeJudge, sink *eventSink) {
 	e.t.Helper()
-	cfg := engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: e.withLLM(endmintest.TestPrefs()), Classifier: classifier}
+	cfg := engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: e.withLLM(endmintest.TestPrefs()), Scope: classifier}
 	if sink != nil {
 		cfg.Events = sink.record
 	}
