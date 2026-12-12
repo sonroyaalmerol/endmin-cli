@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,6 +28,10 @@ type flowNode struct {
 	ID      string      `json:"id"`
 	Kind    string      `json:"kind"`
 	Label   string      `json:"label"`
+	Title   string      `json:"title,omitempty"`
+	Outcome string      `json:"outcome,omitempty"`
+	Verb    string      `json:"verb,omitempty"`
+	Group   string      `json:"group,omitempty"`
 	Parent  string      `json:"parent,omitempty"`
 	Status  string      `json:"status"`
 	Seq     uint64      `json:"seq"`
@@ -113,36 +118,43 @@ func setFlowField(detail []flowField, label, value string, mono bool) []flowFiel
 }
 
 type flowBuilder struct {
-	nodes       map[string]*flowNode
-	edges       map[string]*flowEdge
-	order       int
-	edgeOrder   int
-	truncated   int
-	finalSeq    uint64
-	runNode     string
-	curStage    string
-	curStageNum int
-	stageVisits map[string]int
-	last        string
-	chunk       *flowNode
-	chunkKind   string
-	turn        string
-	check       string
-	tools       map[string]string
-	perms       map[string]string
-	lastVerdict map[string]string
-	activity    string
+	nodes         map[string]*flowNode
+	edges         map[string]*flowEdge
+	order         int
+	edgeOrder     int
+	truncated     int
+	finalSeq      uint64
+	runNode       string
+	curStage      string
+	curStageNum   int
+	stageVisits   map[string]int
+	last          string
+	chunk         *flowNode
+	chunkKind     string
+	check         string
+	tools         map[string]string
+	perms         map[string]string
+	permTool      map[string]string
+	permOptions   map[string][]permissionOptionData
+	step          string
+	stepHasAction bool
+	stepChildren  map[string][]string
+	lastVerdict   map[string]string
+	activity      string
 }
 
 func newFlowBuilder(runID, task string, started time.Time) *flowBuilder {
 	b := &flowBuilder{
-		nodes:       map[string]*flowNode{},
-		edges:       map[string]*flowEdge{},
-		stageVisits: map[string]int{},
-		tools:       map[string]string{},
-		perms:       map[string]string{},
-		lastVerdict: map[string]string{},
-		runNode:     "run",
+		nodes:        map[string]*flowNode{},
+		edges:        map[string]*flowEdge{},
+		stageVisits:  map[string]int{},
+		tools:        map[string]string{},
+		perms:        map[string]string{},
+		permTool:     map[string]string{},
+		permOptions:  map[string][]permissionOptionData{},
+		stepChildren: map[string][]string{},
+		lastVerdict:  map[string]string{},
+		runNode:      "run",
 	}
 	label := flowLabel(task)
 	summary := strings.TrimSpace(task)
@@ -185,6 +197,7 @@ func (b *flowBuilder) enterStage(seq uint64, at time.Time, num int, name string)
 		b.truncated++
 		return
 	}
+	b.closeStep(seq, at)
 	name = strings.TrimSpace(name)
 	if name == "" && num >= 0 && num < len(workflow.StageNames) {
 		name = workflow.StageNames[num]
@@ -201,16 +214,36 @@ func (b *flowBuilder) enterStage(seq uint64, at time.Time, num int, name string)
 	}
 	id := "stage-" + key + "-" + strconv.Itoa(visit)
 	previous := b.curStage
+	previousLabel := ""
+	verdict := ""
 	if previous != "" {
 		if node := b.nodes[previous]; node != nil {
 			node.Status = "ok"
 			node.End = flowTime(at)
 			node.Seq = seq
+			previousLabel = node.Label
+			verdict = b.lastVerdict[previous]
+			node.Outcome = verdict
 		}
 	}
-	b.nodes[id] = &flowNode{ID: id, Kind: "stage", Label: label, Parent: b.runNode, Status: "running", Seq: seq, Order: b.nextOrder(), Start: at}
+	var detail []flowField
 	if previous != "" {
-		b.addEdge("handoff-"+previous+"-"+id, previous, id, "handoff", b.lastVerdict[previous], seq)
+		from := previousLabel
+		if verdict != "" {
+			from += " (verdict: " + verdict + ")"
+		}
+		detail = flowFieldValue("From", from, false)
+	}
+	node := &flowNode{ID: id, Kind: "stage", Label: label, Parent: b.runNode, Status: "running", Seq: seq, Order: b.nextOrder(), Start: at, Detail: detail}
+	node.Verb = "stage"
+	setTitle(node, label)
+	b.nodes[id] = node
+	if previous != "" {
+		kind := "handoff"
+		if num < b.curStageNum {
+			kind = "loop"
+		}
+		b.addEdge("handoff-"+previous+"-"+id, previous, id, kind, verdict, seq)
 	}
 	b.curStage = id
 	b.curStageNum = num
@@ -243,8 +276,207 @@ func (b *flowBuilder) addStep(seq uint64, at time.Time, kind, label, status, sum
 	return node
 }
 
+func setTitle(node *flowNode, title string) {
+	if node == nil {
+		return
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return
+	}
+	node.Title = clipRunes(title, maxToolTitle)
+	node.Label = flowLabel(node.Title)
+}
+
+func (b *flowBuilder) addChild(seq uint64, at time.Time, kind, status, summary string, detail []flowField) *flowNode {
+	return b.addChildTo(b.step, seq, at, kind, status, summary, detail)
+}
+
+func (b *flowBuilder) addChildTo(group string, seq uint64, at time.Time, kind, status, summary string, detail []flowField) *flowNode {
+	if b == nil {
+		return nil
+	}
+	if len(b.nodes) >= maxFlowNodes {
+		b.truncated++
+		return nil
+	}
+	parent := b.curStage
+	if parent == "" {
+		parent = b.runNode
+	}
+	id := kind + "-" + strconv.Itoa(b.nextOrder())
+	node := &flowNode{ID: id, Kind: kind, Parent: parent, Group: group, Status: status, Seq: seq, Order: b.order, Start: at, Summary: clipFlow(strings.TrimSpace(summary)), Detail: detail}
+	b.nodes[id] = node
+	if group != "" {
+		b.stepChildren[group] = append(b.stepChildren[group], id)
+	}
+	return node
+}
+
+func (b *flowBuilder) openStep(seq uint64, at time.Time) *flowNode {
+	if b == nil {
+		return nil
+	}
+	if b.step != "" {
+		return b.nodes[b.step]
+	}
+	node := b.addStep(seq, at, "step", "", "running", "", nil)
+	if node == nil {
+		return nil
+	}
+	node.Verb = "think"
+	b.step = node.ID
+	b.stepHasAction = false
+	b.chunk = nil
+	b.chunkKind = ""
+	return node
+}
+
+func (b *flowBuilder) closeStep(seq uint64, at time.Time) {
+	if b == nil || b.step == "" {
+		return
+	}
+	id := b.step
+	if b.chunk != nil && b.chunk.ID == id {
+		b.chunk = nil
+		b.chunkKind = ""
+	}
+	b.refreshStepID(id, seq)
+	if node := b.nodes[id]; node != nil {
+		if node.Status == "running" {
+			node.Status = "ok"
+		}
+		node.End = flowTime(at)
+		node.Seq = seq
+	}
+	b.step = ""
+	b.stepHasAction = false
+}
+
+func (b *flowBuilder) refreshStep(seq uint64) {
+	if b == nil || b.step == "" {
+		return
+	}
+	b.refreshStepID(b.step, seq)
+}
+
+func (b *flowBuilder) refreshStepID(id string, seq uint64) {
+	if b == nil || id == "" {
+		return
+	}
+	node := b.nodes[id]
+	if node == nil {
+		return
+	}
+	streaming := b.chunk != nil && b.chunk.ID == id && b.chunkKind == "thought" && b.chunk.End == nil
+	status := "ok"
+	running := streaming
+	actions := 0
+	failed := 0
+	counts := map[string]int{}
+	for _, childID := range b.stepChildren[id] {
+		child := b.nodes[childID]
+		if child == nil {
+			continue
+		}
+		switch child.Kind {
+		case "tool", "permission":
+			actions++
+			verb := child.Verb
+			if verb == "" {
+				verb = "tool"
+			}
+			counts[verb]++
+		}
+		switch child.Status {
+		case "running", "waiting":
+			running = true
+		case "failed":
+			failed++
+		}
+	}
+	if running {
+		status = "running"
+	} else if failed > 0 {
+		status = "failed"
+	}
+	node.Status = status
+	node.Seq = seq
+	if actions > 0 {
+		outcome := strconv.Itoa(actions) + " actions"
+		if failed > 0 {
+			outcome += ", " + strconv.Itoa(failed) + " failed"
+		}
+		node.Outcome = outcome
+	}
+	if !strings.HasPrefix(node.Title, "Decided:") {
+		if aggregate := stepAggregate(counts); aggregate != "" {
+			setTitle(node, aggregate)
+		}
+	}
+}
+
+func stepAggregate(counts map[string]int) string {
+	order := []string{"read", "list", "search", "run", "edit", "write", "delete", "fetch", "web", "workflow", "permission", "mcp", "tool"}
+	parts := make([]string, 0, len(counts))
+	for _, verb := range order {
+		count := counts[verb]
+		if count == 0 {
+			continue
+		}
+		part := stepPhrase(verb, count)
+		if len(parts) > 0 {
+			part = lowerFirst(part)
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func stepPhrase(verb string, count int) string {
+	plural := "s"
+	if count == 1 {
+		plural = ""
+	}
+	switch verb {
+	case "read":
+		return fmt.Sprintf("Read %d file%s", count, plural)
+	case "list":
+		return fmt.Sprintf("Listed %d path%s", count, plural)
+	case "search":
+		return fmt.Sprintf("Searched %d time%s", count, plural)
+	case "run":
+		return fmt.Sprintf("Ran %d command%s", count, plural)
+	case "edit":
+		return fmt.Sprintf("Edited %d file%s", count, plural)
+	case "write":
+		return fmt.Sprintf("Wrote %d file%s", count, plural)
+	case "delete":
+		return fmt.Sprintf("Deleted %d file%s", count, plural)
+	case "fetch":
+		return fmt.Sprintf("Fetched %d URL%s", count, plural)
+	case "web":
+		return fmt.Sprintf("Searched the web %d time%s", count, plural)
+	case "workflow":
+		return fmt.Sprintf("Handed off %d time%s", count, plural)
+	case "permission":
+		return fmt.Sprintf("Asked for permission %d time%s", count, plural)
+	case "mcp":
+		return fmt.Sprintf("Called %d tool%s", count, plural)
+	default:
+		return fmt.Sprintf("Called %d tool%s", count, plural)
+	}
+}
+
 func (b *flowBuilder) resetChunk(seq uint64, at time.Time) {
 	if b == nil || b.chunk == nil {
+		return
+	}
+	if b.chunkKind == "thought" && b.step == b.chunk.ID {
+		id := b.chunk.ID
+		b.chunk = nil
+		b.chunkKind = ""
+		b.refreshStepID(id, seq)
 		return
 	}
 	b.chunk.Status = "ok"
@@ -254,24 +486,74 @@ func (b *flowBuilder) resetChunk(seq uint64, at time.Time) {
 	b.chunkKind = ""
 }
 
-func (b *flowBuilder) appendChunk(seq uint64, at time.Time, kind, text string) {
+func (b *flowBuilder) appendThought(seq uint64, at time.Time, text string) {
 	if b == nil {
 		return
 	}
-	if b.chunk != nil && b.chunkKind == kind {
+	if b.chunk != nil && b.chunkKind != "thought" {
+		b.resetChunk(seq, at)
+	}
+	if b.chunk != nil && b.chunkKind == "thought" && b.step != "" && b.chunk.ID == b.step {
 		b.chunk.Summary = clipFlow(b.chunk.Summary + text)
-		b.chunk.Label = flowLabel(b.chunk.Summary)
+		setThoughtTitle(b.chunk)
+		b.chunk.Seq = seq
+		b.chunk.End = nil
+		b.refreshStepID(b.step, seq)
+		return
+	}
+	if b.step != "" && b.stepHasAction {
+		b.closeStep(seq, at)
+	}
+	node := b.nodes[b.step]
+	if node == nil {
+		node = b.openStep(seq, at)
+	}
+	if node == nil {
+		return
+	}
+	node.Summary = clipFlow(strings.TrimSpace(text))
+	node.Status = "running"
+	node.End = nil
+	node.Seq = seq
+	b.chunk = node
+	b.chunkKind = "thought"
+	setThoughtTitle(node)
+}
+
+func setThoughtTitle(node *flowNode) {
+	if node == nil {
+		return
+	}
+	sentence := firstSentence(node.Summary, maxToolTitle)
+	if sentence == "" {
+		return
+	}
+	setTitle(node, "Decided: "+sentence)
+}
+
+func (b *flowBuilder) appendMessage(seq uint64, at time.Time, text string) {
+	if b == nil {
+		return
+	}
+	if b.chunk != nil && b.chunkKind != "message" {
+		b.resetChunk(seq, at)
+	}
+	if b.chunk != nil && b.chunkKind == "message" {
+		b.chunk.Summary = clipFlow(b.chunk.Summary + text)
+		setTitle(b.chunk, "Replied: "+firstSentence(b.chunk.Summary, maxToolTitle))
 		b.chunk.Seq = seq
 		b.chunk.End = nil
 		return
 	}
-	b.resetChunk(seq, at)
-	node := b.addStep(seq, at, kind, flowLabel(text), "running", text, nil)
+	b.closeStep(seq, at)
+	node := b.addStep(seq, at, "message", "", "running", text, nil)
 	if node == nil {
 		return
 	}
+	node.Verb = "say"
+	setTitle(node, "Replied: "+firstSentence(text, maxToolTitle))
 	b.chunk = node
-	b.chunkKind = kind
+	b.chunkKind = "message"
 }
 
 func flowToolStatus(status string) string {
@@ -349,15 +631,28 @@ func (b *flowBuilder) applyTool(seq uint64, at time.Time, value toolCallData) {
 		return
 	}
 	status := flowToolStatus(value.Status)
+	verb, title := describeTool(value)
+	outcome, autoFailed := toolOutcome(value, verb)
+	if autoFailed && status != "failed" {
+		status = "failed"
+	}
 	if value.ToolCallID != "" {
 		if id, ok := b.tools[value.ToolCallID]; ok {
 			if node := b.nodes[id]; node != nil {
+				if node.Title == "" || strings.TrimSpace(value.Name) != "" || len(value.RawInput) > 0 || strings.TrimSpace(value.Title) != "" {
+					if verb != "" {
+						node.Verb = verb
+					}
+					if title != "" {
+						setTitle(node, title)
+					}
+				}
 				node.Status = status
 				node.Seq = seq
-				if label := flowToolLabel(value); label != "" {
-					node.Label = label
-				}
 				node.Detail = flowToolDetail(node.Detail, value)
+				if outcome != "" {
+					node.Outcome = outcome
+				}
 				if status == "ok" || status == "failed" {
 					node.End = flowTime(at)
 				}
@@ -366,21 +661,40 @@ func (b *flowBuilder) applyTool(seq uint64, at time.Time, value toolCallData) {
 						node.Summary = clipFlow(output)
 					}
 				}
-				b.activity = "Tool " + node.Label
+				if node.Group != "" {
+					b.refreshStepID(node.Group, seq)
+				}
+				b.activity = "Tool " + node.Title
 				return
 			}
 		}
 	}
-	node := b.addStep(seq, at, "tool", flowToolLabel(value), status, "", flowToolDetail(nil, value))
+	if b.step == "" {
+		b.openStep(seq, at)
+	}
+	node := b.addChild(seq, at, "tool", status, "", flowToolDetail(nil, value))
 	if node != nil {
+		if verb != "" {
+			node.Verb = verb
+		}
+		if title != "" {
+			setTitle(node, title)
+		}
+		node.Outcome = outcome
 		if status == "ok" || status == "failed" {
 			node.End = flowTime(at)
 		}
 		if value.ToolCallID != "" {
 			b.tools[value.ToolCallID] = node.ID
 		}
+		b.stepHasAction = true
 	}
-	b.activity = "Tool " + flowToolLabel(value)
+	if node != nil {
+		b.activity = "Tool " + node.Title
+	} else {
+		b.activity = "Tool " + title
+	}
+	b.refreshStep(seq)
 }
 
 func flowDetailValue(detail []flowField, label string) string {
@@ -396,12 +710,30 @@ func (b *flowBuilder) permissionPrompt(seq uint64, at time.Time, value permissio
 	if b == nil {
 		return
 	}
-	label := flowLabel(value.ToolCall.Title)
-	if label == "" {
-		label = flowLabel(value.ToolCall.Name)
+	toolID := ""
+	group := ""
+	toolTitle := ""
+	if value.ToolCall.ToolCallID != "" {
+		if id, ok := b.tools[value.ToolCall.ToolCallID]; ok {
+			toolID = id
+			if node := b.nodes[id]; node != nil {
+				group = node.Group
+				toolTitle = node.Title
+			}
+		}
 	}
-	if label == "" {
-		label = "Permission required"
+	if toolTitle == "" {
+		_, toolTitle = describeTool(value.ToolCall)
+	}
+	if group == "" {
+		if b.step == "" {
+			b.openStep(seq, at)
+		}
+		group = b.step
+	}
+	title := "Asked permission"
+	if toolTitle != "" {
+		title = "Asked permission to " + lowerFirst(toolTitle)
 	}
 	detail := flowFieldValue("Kind", value.ToolCall.Kind, false)
 	names := make([]string, 0, len(value.Options))
@@ -409,19 +741,62 @@ func (b *flowBuilder) permissionPrompt(seq uint64, at time.Time, value permissio
 		names = append(names, option.Name)
 	}
 	detail = setFlowField(detail, "Options", strings.Join(names, "\n"), false)
-	node := b.addStep(seq, at, "permission", label, "waiting", "", detail)
+	node := b.addChildTo(group, seq, at, "permission", "waiting", "", detail)
 	if node == nil {
 		return
 	}
+	node.Verb = "permission"
+	setTitle(node, title)
+	node.Outcome = "waiting"
 	if value.RequestID != "" {
 		b.perms[value.RequestID] = node.ID
+		b.permOptions[value.RequestID] = value.Options
 	}
-	if value.ToolCall.ToolCallID != "" {
-		if toolID, ok := b.tools[value.ToolCall.ToolCallID]; ok {
-			b.addEdge("decides-"+node.ID+"-"+toolID, node.ID, toolID, "decides", "", seq)
+	if toolID != "" {
+		b.permTool[node.ID] = toolID
+	}
+	b.refreshStepID(group, seq)
+	b.activity = "Waiting for permission"
+}
+
+func permissionOutcome(value permissionResolvedData, options []permissionOptionData) string {
+	if value.Cancelled {
+		return "cancelled"
+	}
+	optionName := ""
+	optionKind := ""
+	for _, option := range options {
+		if option.OptionID != value.OptionID {
+			continue
+		}
+		optionName = option.Name
+		optionKind = option.Kind
+		break
+	}
+	kind := strings.ToLower(strings.TrimSpace(value.Kind))
+	if kind == "" {
+		kind = strings.ToLower(strings.TrimSpace(optionKind))
+	}
+	if kind == "" {
+		kind = strings.ToLower(strings.TrimSpace(value.OptionID))
+	}
+	lowerName := strings.ToLower(strings.TrimSpace(optionName))
+	if value.OptionID == "" {
+		return "rejected"
+	}
+	if strings.HasPrefix(kind, "reject") || strings.HasPrefix(lowerName, "reject") || strings.HasPrefix(lowerName, "deny") {
+		return "rejected"
+	}
+	return "allowed"
+}
+
+func permissionOptionName(value permissionResolvedData, options []permissionOptionData) string {
+	for _, option := range options {
+		if option.OptionID == value.OptionID {
+			return strings.TrimSpace(option.Name)
 		}
 	}
-	b.activity = "Waiting for permission"
+	return strings.TrimSpace(value.OptionID)
 }
 
 func (b *flowBuilder) permissionResolved(seq uint64, at time.Time, value permissionResolvedData) {
@@ -433,38 +808,60 @@ func (b *flowBuilder) permissionResolved(seq uint64, at time.Time, value permiss
 		return
 	}
 	delete(b.perms, value.RequestID)
+	options := b.permOptions[value.RequestID]
+	delete(b.permOptions, value.RequestID)
 	node := b.nodes[id]
 	if node == nil {
 		return
 	}
+	outcome := permissionOutcome(value, options)
 	status := "ok"
-	if value.Cancelled || value.OptionID == "" {
+	if outcome == "rejected" || outcome == "cancelled" {
 		status = "rejected"
 	}
 	node.Status = status
+	node.Outcome = outcome
 	node.End = flowTime(at)
 	node.Seq = seq
-	node.Detail = setFlowField(node.Detail, "Result", value.OptionID, false)
-	if value.Cancelled {
-		node.Detail = setFlowField(node.Detail, "Result", "cancelled", false)
+	node.Detail = setFlowField(node.Detail, "Result", outcome, false)
+	if name := permissionOptionName(value, options); name != "" {
+		node.Detail = setFlowField(node.Detail, "Option", name, false)
 	}
-	b.activity = "Permission resolved"
+	if toolID, ok := b.permTool[id]; ok {
+		delete(b.permTool, id)
+		if tool := b.nodes[toolID]; tool != nil {
+			name := permissionOptionName(value, options)
+			permission := outcome
+			if name != "" {
+				permission += " (" + name + ")"
+			}
+			tool.Detail = setFlowField(tool.Detail, "Permission", permission, false)
+			tool.Seq = seq
+			if tool.Group != "" {
+				b.refreshStepID(tool.Group, seq)
+			}
+		}
+	}
+	if node.Group != "" {
+		b.refreshStepID(node.Group, seq)
+	}
+	b.activity = "Permission " + outcome
 }
 
 func (b *flowBuilder) startTurn(seq uint64, at time.Time, value turnStartData) {
 	if b == nil {
 		return
 	}
-	detail := flowFieldValue("Model", value.Model, false)
-	detail = setFlowField(detail, "Mode", value.Mode, false)
-	detail = setFlowField(detail, "Cwd", value.Cwd, true)
-	label := "Turn"
-	if strings.TrimSpace(value.Model) != "" {
-		label = "Turn · " + flowLabel(value.Model)
-	}
-	node := b.addStep(seq, at, "turn", label, "running", "", detail)
-	if node != nil {
-		b.turn = node.ID
+	if b.curStage != "" {
+		if node := b.nodes[b.curStage]; node != nil {
+			if flowDetailValue(node.Detail, "Model") == "" {
+				node.Detail = setFlowField(node.Detail, "Model", value.Model, false)
+			}
+			if flowDetailValue(node.Detail, "Mode") == "" {
+				node.Detail = setFlowField(node.Detail, "Mode", value.Mode, false)
+			}
+			node.Seq = seq
+		}
 	}
 	b.activity = "Turn started"
 }
@@ -473,35 +870,22 @@ func (b *flowBuilder) endTurn(seq uint64, at time.Time, value turnEndData) {
 	if b == nil {
 		return
 	}
-	status := "ok"
-	if strings.TrimSpace(value.ErrorMessage) != "" {
-		status = "failed"
-	}
-	id := b.turn
-	b.turn = ""
-	var node *flowNode
-	if id != "" {
-		node = b.nodes[id]
-	}
-	if node == nil {
-		detail := flowFieldValue("Stop", value.StopReason, false)
-		detail = setFlowField(detail, "Error", value.ErrorMessage, false)
-		node = b.addStep(seq, at, "turn", "Turn", status, value.ErrorMessage, detail)
-		if node != nil {
-			node.End = flowTime(at)
-		}
-		b.activity = "Turn ended"
+	b.closeStep(seq, at)
+	b.activity = "Turn ended"
+	message := strings.TrimSpace(value.ErrorMessage)
+	if message == "" {
 		return
 	}
-	node.Status = status
-	node.Seq = seq
-	node.End = flowTime(at)
-	node.Detail = setFlowField(node.Detail, "Stop", value.StopReason, false)
-	if strings.TrimSpace(value.ErrorMessage) != "" {
-		node.Detail = setFlowField(node.Detail, "Error", value.ErrorMessage, true)
-		node.Summary = clipFlow(value.ErrorMessage)
+	detail := flowFieldValue("Error", message, true)
+	detail = setFlowField(detail, "Stop", value.StopReason, false)
+	node := b.addStep(seq, at, "error", "", "failed", message, detail)
+	if node == nil {
+		return
 	}
-	b.activity = "Turn ended"
+	node.Verb = "error"
+	setTitle(node, "Turn failed: "+firstLine(message))
+	node.End = flowTime(at)
+	b.activity = "Turn failed"
 }
 
 func verdictStatus(verdict string) string {
@@ -519,17 +903,24 @@ func (b *flowBuilder) apply(seq uint64, at time.Time, evType string, data any) {
 	if evType != eventMessageChunk && evType != eventThoughtChunk {
 		b.resetChunk(seq, at)
 	}
+	switch evType {
+	case eventThoughtChunk, eventMessageChunk, eventToolCall, eventToolCallUpdate,
+		eventPermissionRequest, eventPermissionResolved, eventUsage, eventUIStatus,
+		eventModelUpdate, eventEffortUpdate, eventToolsUpdate, eventModeUpdate:
+	default:
+		b.closeStep(seq, at)
+	}
 	switch value := data.(type) {
 	case stageUpdateData:
 		b.enterStage(seq, at, value.Stage, value.Name)
 	case sessionStartData:
 		b.enterStage(seq, at, value.Stage, value.Name)
 	case textChunkData:
-		kind := "message"
 		if evType == eventThoughtChunk {
-			kind = "thought"
+			b.appendThought(seq, at, value.Content.Text)
+		} else {
+			b.appendMessage(seq, at, value.Content.Text)
 		}
-		b.appendChunk(seq, at, kind, value.Content.Text)
 	case toolCallData:
 		b.applyTool(seq, at, value)
 	case permissionPromptData:
@@ -544,14 +935,14 @@ func (b *flowBuilder) apply(seq uint64, at time.Time, evType string, data any) {
 		detail := flowFieldValue("Kind", value.Kind, false)
 		detail = setFlowField(detail, "Options", strings.Join(value.Options, "\n"), false)
 		detail = setFlowField(detail, "Content", value.Content, true)
-		label := flowLabel(value.Title)
-		if label == "" {
-			label = "Input requested"
+		title := "Asked the operator"
+		if text := strings.TrimSpace(value.Title); text != "" {
+			title += ": " + text
 		}
-		if node := b.addStep(seq, at, "ui", label, "waiting", value.Content, detail); node != nil {
-			if value.RequestID != "" {
-				b.perms[value.RequestID] = node.ID
-			}
+		if node := b.addStep(seq, at, "ui", "", "waiting", value.Content, detail); node != nil {
+			node.Verb = "ask"
+			setTitle(node, title)
+			node.Outcome = "waiting"
 		}
 		b.activity = "Waiting for input"
 	case planData:
@@ -560,12 +951,20 @@ func (b *flowBuilder) apply(seq uint64, at time.Time, evType string, data any) {
 			lines = append(lines, "["+entry.Status+"] "+entry.Content)
 		}
 		detail := flowFieldValue("Steps", strings.Join(lines, "\n"), true)
-		b.addStep(seq, at, "plan", "Execution plan", "ok", strconv.Itoa(len(value.Entries))+" steps", detail)
+		title := "Updated plan (" + strconv.Itoa(len(value.Entries)) + " steps)"
+		if node := b.addStep(seq, at, "plan", "", "ok", strconv.Itoa(len(value.Entries))+" steps", detail); node != nil {
+			node.Verb = "plan"
+			setTitle(node, title)
+			node.Outcome = strconv.Itoa(len(value.Entries)) + " steps"
+			node.End = flowTime(at)
+		}
 		b.activity = "Plan updated"
 	case checkStartedData:
 		detail := flowFieldValue("Scope", value.Scope, false)
 		detail = setFlowField(detail, "Checks", strings.Join(value.Checks, "\n"), true)
-		if node := b.addStep(seq, at, "check", "Checks", "running", value.Scope, detail); node != nil {
+		if node := b.addStep(seq, at, "check", "", "running", value.Scope, detail); node != nil {
+			node.Verb = "check"
+			setTitle(node, "Running checks")
 			b.check = node.ID
 		}
 		b.activity = "Running checks"
@@ -589,7 +988,7 @@ func (b *flowBuilder) apply(seq uint64, at time.Time, evType string, data any) {
 			node = b.nodes[id]
 		}
 		if node == nil {
-			node = b.addStep(seq, at, "check", "Checks", status, summary, detail)
+			node = b.addStep(seq, at, "check", "", status, summary, detail)
 		} else {
 			node.Status = status
 			node.Seq = seq
@@ -597,6 +996,9 @@ func (b *flowBuilder) apply(seq uint64, at time.Time, evType string, data any) {
 			node.Detail = detail
 		}
 		if node != nil {
+			node.Verb = "check"
+			setTitle(node, "Checks: "+summary)
+			node.Outcome = summary
 			node.End = flowTime(at)
 		}
 		b.activity = "Checks finished"
@@ -604,64 +1006,128 @@ func (b *flowBuilder) apply(seq uint64, at time.Time, evType string, data any) {
 		status := verdictStatus(value.Verdict)
 		detail := flowFieldValue("Reason", value.Reason, false)
 		detail = setFlowField(detail, "Stage", value.Stage, false)
-		label := "Verdict: " + flowLabel(value.Verdict)
-		b.addStep(seq, at, "verdict", label, status, value.Reason, detail)
+		title := "Verdict: " + value.Verdict
+		if reason := firstSentence(value.Reason, maxToolTitle); reason != "" {
+			title += " — " + reason
+		}
+		if node := b.addStep(seq, at, "verdict", "", status, value.Reason, detail); node != nil {
+			node.Verb = "verdict"
+			setTitle(node, title)
+			node.Outcome = value.Verdict
+			node.End = flowTime(at)
+		}
 		if b.curStage != "" {
 			b.lastVerdict[b.curStage] = value.Verdict
 		}
-		b.activity = label
+		b.activity = title
 	case outputRejectedData:
 		detail := flowFieldValue("Violations", strings.Join(value.Violations, "\n"), true)
 		detail = setFlowField(detail, "Stage", value.Stage, false)
-		b.addStep(seq, at, "output", "Output rejected", "failed", strings.Join(value.Violations, "\n"), detail)
+		title := "Output rejected (" + strconv.Itoa(len(value.Violations)) + " violations)"
+		if node := b.addStep(seq, at, "output", "", "failed", strings.Join(value.Violations, "\n"), detail); node != nil {
+			node.Verb = "output"
+			setTitle(node, title)
+			node.Outcome = strconv.Itoa(len(value.Violations)) + " violations"
+			node.End = flowTime(at)
+		}
 		b.activity = "Output rejected"
 	case outputAcceptedData:
 		detail := flowFieldValue("Path", value.Path, true)
 		detail = setFlowField(detail, "Outcome", value.Outcome, false)
 		detail = setFlowField(detail, "Stage", value.Stage, false)
-		b.addStep(seq, at, "output", "Output accepted", "ok", value.Path, detail)
+		title := "Output accepted"
+		if strings.TrimSpace(value.Path) != "" {
+			title += ": " + value.Path
+		}
+		if node := b.addStep(seq, at, "output", "", "ok", value.Path, detail); node != nil {
+			node.Verb = "output"
+			setTitle(node, title)
+			node.Outcome = value.Outcome
+			node.End = flowTime(at)
+		}
 		b.activity = "Output accepted"
 	case evidenceReportData:
 		detail := flowFieldValue("Reasons", strings.Join(value.Reasons, "\n"), false)
 		detail = setFlowField(detail, "Unverified", strings.Join(value.Unverified, "\n"), true)
 		detail = setFlowField(detail, "Stage", value.Stage, false)
-		b.addStep(seq, at, "evidence", "Evidence report", "ok", strings.Join(value.Reasons, "\n"), detail)
+		if node := b.addStep(seq, at, "evidence", "", "ok", strings.Join(value.Reasons, "\n"), detail); node != nil {
+			node.Verb = "notice"
+			setTitle(node, "Evidence report")
+			node.End = flowTime(at)
+		}
 		b.activity = "Evidence report"
 	case policyViolationData:
 		detail := flowFieldValue("Reason", value.Reason, false)
 		detail = setFlowField(detail, "Tool", flowToolLabel(value.ToolCall), false)
-		b.addStep(seq, at, "policy", "Policy violation", "failed", value.Reason, detail)
+		title := "Policy violation"
+		if reason := firstSentence(value.Reason, maxToolTitle); reason != "" {
+			title += ": " + reason
+		}
+		if node := b.addStep(seq, at, "policy", "", "failed", value.Reason, detail); node != nil {
+			node.Verb = "error"
+			setTitle(node, title)
+			node.End = flowTime(at)
+		}
 		b.activity = "Policy violation"
 	case agentFallbackData:
 		detail := flowFieldValue("Agent", value.Agent, false)
 		detail = setFlowField(detail, "Reason", value.Reason, false)
 		detail = setFlowField(detail, "Log", value.LogFile, true)
-		b.addStep(seq, at, "fallback", "Agent fallback: "+flowLabel(value.Agent), "info", value.Reason, detail)
+		if node := b.addStep(seq, at, "fallback", "", "info", value.Reason, detail); node != nil {
+			node.Verb = "notice"
+			setTitle(node, "Agent fallback: "+value.Agent)
+			node.Outcome = value.Agent
+		}
 		b.activity = "Agent fallback"
 	case errorData:
-		b.addStep(seq, at, "error", "Agent error", "failed", value.Message, flowFieldValue("Message", value.Message, false))
+		detail := flowFieldValue("Message", value.Message, false)
+		if node := b.addStep(seq, at, "error", "", "failed", value.Message, detail); node != nil {
+			node.Verb = "error"
+			setTitle(node, "Agent error: "+firstLine(value.Message))
+			node.End = flowTime(at)
+		}
 		b.activity = "Agent error"
 	case bridgeRejectData:
-		b.addStep(seq, at, "notice", "Bridge rejected", "info", value.Reason, flowFieldValue("Reason", value.Reason, false))
+		if node := b.addStep(seq, at, "notice", "", "info", value.Reason, flowFieldValue("Reason", value.Reason, false)); node != nil {
+			node.Verb = "notice"
+			setTitle(node, "Bridge rejected")
+		}
 		b.activity = "Bridge rejected"
 	case knowledgeIndexedData:
 		detail := flowFieldValue("Chunks", strconv.Itoa(value.Chunks), false)
 		detail = setFlowField(detail, "Entities", strconv.Itoa(value.Entities), false)
-		b.addStep(seq, at, "notice", "Knowledge indexed", "info", "", detail)
+		if node := b.addStep(seq, at, "notice", "", "info", "", detail); node != nil {
+			node.Verb = "notice"
+			setTitle(node, "Knowledge indexed")
+		}
 		b.activity = "Knowledge indexed"
 	case knowledgeFailedData:
-		b.addStep(seq, at, "notice", "Knowledge indexing failed", "failed", value.Error, flowFieldValue("Error", value.Error, true))
+		if node := b.addStep(seq, at, "notice", "", "failed", value.Error, flowFieldValue("Error", value.Error, true)); node != nil {
+			node.Verb = "notice"
+			setTitle(node, "Knowledge indexing failed")
+		}
 		b.activity = "Knowledge indexing failed"
 	case widgetData:
 		lines := strings.Join(value.Lines, "\n")
-		b.addStep(seq, at, "notice", "Widget: "+flowLabel(value.Key), "info", lines, flowFieldValue("Lines", lines, true))
+		if node := b.addStep(seq, at, "notice", "", "info", lines, flowFieldValue("Lines", lines, true)); node != nil {
+			node.Verb = "notice"
+			setTitle(node, "Widget: "+value.Key)
+		}
 		b.activity = "Widget " + value.Key
 	case rawEventData:
-		b.addStep(seq, at, "notice", "Event: "+flowLabel(value.Type), "info", value.Raw, flowFieldValue("Raw", value.Raw, true))
+		if node := b.addStep(seq, at, "notice", "", "info", value.Raw, flowFieldValue("Raw", value.Raw, true)); node != nil {
+			node.Verb = "notice"
+			setTitle(node, "Event: "+value.Type)
+		}
 		b.activity = "Event " + value.Type
 	case notifyData:
 		if path, ok := workflowCompletePath(value.Message); ok {
-			b.addStep(seq, at, "end", "Workflow complete", "ok", path, flowFieldValue("Path", path, true))
+			if node := b.addStep(seq, at, "end", "", "ok", path, flowFieldValue("Path", path, true)); node != nil {
+				node.Verb = "end"
+				setTitle(node, "Workflow complete")
+				node.Outcome = path
+				node.End = flowTime(at)
+			}
 			b.activity = "Workflow complete"
 			return
 		}
@@ -669,7 +1135,11 @@ func (b *flowBuilder) apply(seq uint64, at time.Time, evType string, data any) {
 		if value.Level == "error" {
 			status = "failed"
 		}
-		b.addStep(seq, at, "notice", flowLabel(value.Message), status, value.Message, flowFieldValue("Level", value.Level, false))
+		if node := b.addStep(seq, at, "notice", "", status, value.Message, flowFieldValue("Level", value.Level, false)); node != nil {
+			node.Verb = "notice"
+			setTitle(node, value.Message)
+			node.Outcome = value.Level
+		}
 		b.activity = value.Message
 	case usageData:
 		b.activity = "Usage " + strconv.FormatInt(value.Used, 10)
@@ -711,7 +1181,7 @@ func (b *flowBuilder) finish(seq uint64, failed bool) {
 			continue
 		}
 		switch node.Kind {
-		case "tool", "turn", "check":
+		case "tool", "check":
 			if node.Status == "running" {
 				node.Status = status
 				node.Seq = stamp
@@ -723,7 +1193,21 @@ func (b *flowBuilder) finish(seq uint64, failed bool) {
 				node.Seq = stamp
 				node.End = flowTime(at)
 				node.Detail = setFlowField(node.Detail, "Result", "cancelled", false)
+				if node.Outcome == "" || node.Outcome == "waiting" {
+					node.Outcome = "cancelled"
+				}
 			}
+		}
+	}
+	b.closeStep(stamp, at)
+	for _, node := range b.nodes {
+		if node == nil {
+			continue
+		}
+		if node.Kind == "step" && node.Status == "running" {
+			node.Status = status
+			node.Seq = stamp
+			node.End = flowTime(at)
 		}
 	}
 	if b.curStage != "" {
@@ -733,10 +1217,10 @@ func (b *flowBuilder) finish(seq uint64, failed bool) {
 			node.End = flowTime(at)
 		}
 	}
-	b.turn = ""
 	b.check = ""
 	b.chunk = nil
 	b.chunkKind = ""
+	b.step = ""
 	b.activity = "Completed"
 	if failed {
 		b.activity = "Failed"

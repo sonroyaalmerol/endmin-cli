@@ -69,14 +69,27 @@ func TestFlowStageHandoffs(t *testing.T) {
 		t.Fatalf("unexpected stage labels %q %q %q", stages[0].Label, stages[1].Label, stages[2].Label)
 	}
 	handoffs := flowEdgeKind(delta, "handoff")
-	if len(handoffs) != 2 {
-		t.Fatalf("handoff edges = %d, want 2", len(handoffs))
+	if len(handoffs) != 1 {
+		t.Fatalf("handoff edges = %d, want 1", len(handoffs))
+	}
+	loops := flowEdgeKind(delta, "loop")
+	if len(loops) != 1 {
+		t.Fatalf("loop edges = %d, want 1", len(loops))
 	}
 	if handoffs[0].Label != "pass" {
 		t.Fatalf("first handoff label = %q, want pass", handoffs[0].Label)
 	}
-	if handoffs[1].Label != "fail" {
-		t.Fatalf("second handoff label = %q, want fail", handoffs[1].Label)
+	if loops[0].Label != "fail" {
+		t.Fatalf("loop label = %q, want fail", loops[0].Label)
+	}
+	if got := flowDetailValue(stages[1].Detail, "From"); got != "research (verdict: pass)" {
+		t.Fatalf("design From = %q, want research (verdict: pass)", got)
+	}
+	if got := flowDetailValue(stages[2].Detail, "From"); got != "design (verdict: fail)" {
+		t.Fatalf("research #2 From = %q, want design (verdict: fail)", got)
+	}
+	if stages[1].Outcome != "fail" {
+		t.Fatalf("design outcome = %q, want fail", stages[1].Outcome)
 	}
 }
 
@@ -87,25 +100,31 @@ func TestFlowChunksCoalesce(t *testing.T) {
 	rec.apply(flowChunkEvent(eventThoughtChunk, " done"))
 	rec.apply(flowChunkEvent(eventMessageChunk, "hello"))
 	delta := rec.flowSnapshot(0)
-	thoughts := flowKind(delta, "thought")
+	steps := flowKind(delta, "step")
 	messages := flowKind(delta, "message")
-	if len(thoughts) != 1 {
-		t.Fatalf("thought nodes = %d, want 1", len(thoughts))
+	if len(steps) != 1 {
+		t.Fatalf("step nodes = %d, want 1", len(steps))
 	}
 	if len(messages) != 1 {
 		t.Fatalf("message nodes = %d, want 1", len(messages))
 	}
-	if thoughts[0].Summary != "thinking done" {
-		t.Fatalf("thought summary = %q, want %q", thoughts[0].Summary, "thinking done")
+	if steps[0].Summary != "thinking done" {
+		t.Fatalf("step summary = %q, want %q", steps[0].Summary, "thinking done")
 	}
-	if thoughts[0].Label != "thinking done" {
-		t.Fatalf("thought label = %q, want %q", thoughts[0].Label, "thinking done")
+	if steps[0].Title != "Decided: thinking done" {
+		t.Fatalf("step title = %q, want %q", steps[0].Title, "Decided: thinking done")
 	}
-	if thoughts[0].Label == "thin" {
-		t.Fatal("thought label frozen at first chunk")
+	if steps[0].Label != "Decided: thinking done" {
+		t.Fatalf("step label = %q, want %q", steps[0].Label, "Decided: thinking done")
+	}
+	if steps[0].Label == "thin" {
+		t.Fatal("step label frozen at first chunk")
 	}
 	if messages[0].Summary != "hello" {
 		t.Fatalf("message summary = %q, want hello", messages[0].Summary)
+	}
+	if messages[0].Title != "Replied: hello" {
+		t.Fatalf("message title = %q, want Replied: hello", messages[0].Title)
 	}
 }
 
@@ -157,9 +176,19 @@ func TestFlowPermissionDecision(t *testing.T) {
 	if perms[0].Status != "waiting" {
 		t.Fatalf("permission status = %q, want waiting", perms[0].Status)
 	}
-	decides := flowEdgeKind(delta, "decides")
-	if len(decides) != 1 {
-		t.Fatalf("decides edges = %d, want 1", len(decides))
+	if perms[0].Outcome != "waiting" {
+		t.Fatalf("permission outcome = %q, want waiting", perms[0].Outcome)
+	}
+	tools := flowKind(delta, "tool")
+	if len(tools) != 1 || perms[0].Group != tools[0].Group {
+		t.Fatalf("permission group = %q, want tool group %q", perms[0].Group, tools[0].Group)
+	}
+	steps := flowKind(delta, "step")
+	if len(steps) != 1 || perms[0].Group != steps[0].ID {
+		t.Fatalf("permission group = %q, want step %q", perms[0].Group, steps[0].ID)
+	}
+	if decides := flowEdgeKind(delta, "decides"); len(decides) != 0 {
+		t.Fatalf("decides edges = %d, want 0", len(decides))
 	}
 	rec.apply(core.Event{Type: eventPermissionResolved, Data: agent.PermissionResolved{RequestID: "perm-1", OptionID: "allow-once", Kind: acp.PermissionAllowOnce}})
 	delta = rec.flowSnapshot(0)
@@ -167,8 +196,15 @@ func TestFlowPermissionDecision(t *testing.T) {
 	if perms[0].Status != "ok" {
 		t.Fatalf("permission status = %q, want ok", perms[0].Status)
 	}
-	if got := flowDetailValue(perms[0].Detail, "Result"); got != "allow-once" {
-		t.Fatalf("permission result = %q, want allow-once", got)
+	if perms[0].Outcome != "allowed" {
+		t.Fatalf("permission outcome = %q, want allowed", perms[0].Outcome)
+	}
+	if got := flowDetailValue(perms[0].Detail, "Result"); got != "allowed" {
+		t.Fatalf("permission result = %q, want allowed", got)
+	}
+	tools = flowKind(delta, "tool")
+	if got := flowDetailValue(tools[0].Detail, "Permission"); got != "allowed (Allow once)" {
+		t.Fatalf("tool permission = %q, want allowed (Allow once)", got)
 	}
 }
 
@@ -184,19 +220,22 @@ func TestFlowSnapshotDelta(t *testing.T) {
 	rec.apply(flowToolEvent("call-1", "read", acp.ToolStatusPending))
 	rec.apply(core.Event{Type: eventToolCallUpdate, Data: acp.ToolCallUpdate{ToolCallID: "call-1", Status: acp.ToolStatusCompleted}})
 	next := rec.flowSnapshot(first.Seq)
-	if len(next.Nodes) != 1 {
-		t.Fatalf("delta nodes = %d, want 1", len(next.Nodes))
+	tools := flowKind(next, "tool")
+	if len(tools) != 1 || tools[0].Status != "ok" {
+		t.Fatalf("unexpected delta tools %+v", tools)
 	}
-	if next.Nodes[0].Kind != "tool" || next.Nodes[0].Status != "ok" {
-		t.Fatalf("unexpected delta node %+v", next.Nodes[0])
+	if steps := flowKind(next, "step"); len(steps) != 1 {
+		t.Fatalf("delta steps = %d, want 1", len(steps))
 	}
+	toolID := tools[0].ID
 	rec.apply(flowToolEvent("call-2", "write", acp.ToolStatusCompleted))
 	later := rec.flowSnapshot(next.Seq)
-	if len(later.Nodes) != 1 {
-		t.Fatalf("later delta nodes = %d, want 1", len(later.Nodes))
+	tools = flowKind(later, "tool")
+	if len(tools) != 1 {
+		t.Fatalf("later delta tools = %d, want 1", len(tools))
 	}
-	if later.Nodes[0].ID == next.Nodes[0].ID {
-		t.Fatalf("later delta reused node id %q", later.Nodes[0].ID)
+	if tools[0].ID == toolID {
+		t.Fatalf("later delta reused node id %q", tools[0].ID)
 	}
 }
 
@@ -257,8 +296,12 @@ func TestFlowFinishClosesNodes(t *testing.T) {
 		t.Fatalf("unexpected tool nodes %+v", tools)
 	}
 	turns := flowKind(delta, "turn")
-	if len(turns) != 1 || turns[0].Status != "ok" || turns[0].End == nil {
-		t.Fatalf("unexpected turn nodes %+v", turns)
+	if len(turns) != 0 {
+		t.Fatalf("turn nodes = %d, want 0", len(turns))
+	}
+	steps := flowKind(delta, "step")
+	if len(steps) != 1 || steps[0].Status != "ok" || steps[0].End == nil {
+		t.Fatalf("unexpected step nodes %+v", steps)
 	}
 	run := flowKind(delta, "run")
 	if len(run) != 1 || run[0].Status != "ok" || run[0].End == nil {
@@ -292,5 +335,145 @@ func TestFlowFinishResendsClosedNodes(t *testing.T) {
 	tools := flowKind(delta, "tool")
 	if len(tools) != 1 || tools[0].Status != "ok" {
 		t.Fatalf("unexpected tool nodes %+v", tools)
+	}
+}
+
+func TestFlowGroupsThoughtWithTools(t *testing.T) {
+	rec := flowRecord(t)
+	rec.apply(flowChunkEvent(eventThoughtChunk, "The task is trivial, skip scouting. Ignore the rest."))
+	rec.apply(flowToolEvent("call-1", "read file", acp.ToolStatusCompleted))
+	rec.apply(flowToolEvent("call-2", "read file", acp.ToolStatusCompleted))
+	rec.apply(flowToolEvent("call-3", "run tests", acp.ToolStatusCompleted))
+	delta := rec.flowSnapshot(0)
+	steps := flowKind(delta, "step")
+	if len(steps) != 1 {
+		t.Fatalf("step nodes = %d, want 1", len(steps))
+	}
+	if steps[0].Title != "Decided: The task is trivial, skip scouting" {
+		t.Fatalf("step title = %q", steps[0].Title)
+	}
+	tools := flowKind(delta, "tool")
+	if len(tools) != 3 {
+		t.Fatalf("tool nodes = %d, want 3", len(tools))
+	}
+	toolIDs := map[string]bool{}
+	for _, tool := range tools {
+		if tool.Group != steps[0].ID {
+			t.Fatalf("tool group = %q, want %q", tool.Group, steps[0].ID)
+		}
+		toolIDs[tool.ID] = true
+	}
+	for _, edge := range flowEdgeKind(delta, "next") {
+		if toolIDs[edge.Target] {
+			t.Fatalf("next edge points at tool %q", edge.Target)
+		}
+	}
+	if steps[0].Outcome != "3 actions" {
+		t.Fatalf("step outcome = %q, want 3 actions", steps[0].Outcome)
+	}
+}
+
+func TestFlowMessageClosesStep(t *testing.T) {
+	rec := flowRecord(t)
+	rec.apply(flowChunkEvent(eventThoughtChunk, "one"))
+	rec.apply(flowToolEvent("call-1", "read file", acp.ToolStatusCompleted))
+	rec.apply(flowChunkEvent(eventMessageChunk, "done"))
+	delta := rec.flowSnapshot(0)
+	steps := flowKind(delta, "step")
+	if len(steps) != 1 || steps[0].End == nil || steps[0].Status != "ok" {
+		t.Fatalf("unexpected step nodes %+v", steps)
+	}
+	messages := flowKind(delta, "message")
+	if len(messages) != 1 || messages[0].Title != "Replied: done" {
+		t.Fatalf("unexpected message nodes %+v", messages)
+	}
+	found := false
+	for _, edge := range flowEdgeKind(delta, "next") {
+		if edge.Source == steps[0].ID && edge.Target == messages[0].ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing next edge from step to message")
+	}
+}
+
+func TestFlowSecondThoughtOpensStep(t *testing.T) {
+	rec := flowRecord(t)
+	rec.apply(flowChunkEvent(eventThoughtChunk, "first"))
+	rec.apply(flowToolEvent("call-1", "read file", acp.ToolStatusCompleted))
+	rec.apply(flowChunkEvent(eventThoughtChunk, "second"))
+	delta := rec.flowSnapshot(0)
+	steps := flowKind(delta, "step")
+	if len(steps) != 2 {
+		t.Fatalf("step nodes = %d, want 2", len(steps))
+	}
+	if steps[0].End == nil || steps[0].Status != "ok" {
+		t.Fatalf("first step not closed: %+v", steps[0])
+	}
+	if steps[1].Title != "Decided: second" {
+		t.Fatalf("second step title = %q", steps[1].Title)
+	}
+	found := false
+	for _, edge := range flowEdgeKind(delta, "next") {
+		if edge.Source == steps[0].ID && edge.Target == steps[1].ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("missing next edge between steps")
+	}
+}
+
+func TestFlowStepAggregatesFailure(t *testing.T) {
+	rec := flowRecord(t)
+	rec.apply(flowChunkEvent(eventThoughtChunk, "plan"))
+	rec.apply(flowToolEvent("call-1", "run tests", acp.ToolStatusPending))
+	rec.apply(core.Event{Type: eventToolCallUpdate, Data: acp.ToolCallUpdate{ToolCallID: "call-1", Status: acp.ToolStatusFailed}})
+	rec.apply(flowToolEvent("call-2", "read file", acp.ToolStatusCompleted))
+	delta := rec.flowSnapshot(0)
+	steps := flowKind(delta, "step")
+	if len(steps) != 1 {
+		t.Fatalf("step nodes = %d, want 1", len(steps))
+	}
+	if steps[0].Status != "failed" {
+		t.Fatalf("step status = %q, want failed", steps[0].Status)
+	}
+	if steps[0].Outcome != "2 actions, 1 failed" {
+		t.Fatalf("step outcome = %q, want 2 actions, 1 failed", steps[0].Outcome)
+	}
+}
+
+func TestFlowTurnErrorCard(t *testing.T) {
+	rec := flowRecord(t)
+	rec.apply(core.Event{Type: eventTurnStart, Data: agent.TurnStart{Mode: "code", Model: "m-one"}})
+	rec.apply(core.Event{Type: eventTurnEnd, Data: agent.TurnEnd{StopReason: "error", ErrorMessage: "boom\nmore"}})
+	delta := rec.flowSnapshot(0)
+	if turns := flowKind(delta, "turn"); len(turns) != 0 {
+		t.Fatalf("turn nodes = %d, want 0", len(turns))
+	}
+	errors := flowKind(delta, "error")
+	if len(errors) != 1 {
+		t.Fatalf("error nodes = %d, want 1", len(errors))
+	}
+	if errors[0].Title != "Turn failed: boom" || errors[0].Verb != "error" || errors[0].Status != "failed" {
+		t.Fatalf("unexpected error node %+v", errors[0])
+	}
+}
+
+func TestFlowStageTurnDetail(t *testing.T) {
+	rec := flowRecord(t)
+	rec.apply(flowStageEvent(0, "research"))
+	rec.apply(core.Event{Type: eventTurnStart, Data: agent.TurnStart{Mode: "code", Model: "m-one", Cwd: "/tmp/flowtest"}})
+	delta := rec.flowSnapshot(0)
+	stages := flowKind(delta, "stage")
+	if len(stages) != 1 {
+		t.Fatalf("stage nodes = %d, want 1", len(stages))
+	}
+	if got := flowDetailValue(stages[0].Detail, "Model"); got != "m-one" {
+		t.Fatalf("stage model = %q, want m-one", got)
+	}
+	if got := flowDetailValue(stages[0].Detail, "Mode"); got != "code" {
+		t.Fatalf("stage mode = %q, want code", got)
 	}
 }
