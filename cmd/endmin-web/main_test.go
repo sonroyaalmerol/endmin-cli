@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -205,6 +206,48 @@ func TestParseFlagsReadsClientSecret(t *testing.T) {
 	}
 	if _, _, err := parseFlags(append(base, "--oidc-client-secret-file", filepath.Join(t.TempDir(), "missing"))); err == nil {
 		t.Fatal("parseFlags accepted a missing secret file")
+	}
+}
+
+func TestParseFlagsAntigravityOAuth(t *testing.T) {
+	t.Setenv(antigravityClientIDEnv, "")
+	t.Setenv(antigravitySecretEnv, "")
+	cfg, _, err := parseFlags(nil)
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if cfg.agyClientID != agyoauth.ConsumerClientID || cfg.agySecret != "" {
+		t.Fatalf("antigravity oauth = %q, %q", cfg.agyClientID, cfg.agySecret)
+	}
+	t.Setenv(antigravityClientIDEnv, "env-client")
+	t.Setenv(antigravitySecretEnv, "env-secret")
+	cfg, _, err = parseFlags(nil)
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if cfg.agyClientID != "env-client" || cfg.agySecret != "env-secret" {
+		t.Fatalf("antigravity oauth = %q, %q", cfg.agyClientID, cfg.agySecret)
+	}
+	cfg, _, err = parseFlags([]string{"--antigravity-client-id", "flag-client"})
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if cfg.agyClientID != "flag-client" || cfg.agySecret != "env-secret" {
+		t.Fatalf("antigravity oauth = %q, %q", cfg.agyClientID, cfg.agySecret)
+	}
+	path := filepath.Join(t.TempDir(), "agy-secret")
+	if err := os.WriteFile(path, []byte("  file-secret\n"), 0o600); err != nil {
+		t.Fatalf("write secret: %v", err)
+	}
+	cfg, _, err = parseFlags([]string{"--antigravity-client-secret-file", path})
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if cfg.agySecret != "file-secret" {
+		t.Fatalf("antigravity secret = %q", cfg.agySecret)
+	}
+	if _, _, err := parseFlags([]string{"--antigravity-client-secret-file", filepath.Join(t.TempDir(), "missing")}); err == nil {
+		t.Fatal("parseFlags accepted a missing antigravity secret file")
 	}
 }
 

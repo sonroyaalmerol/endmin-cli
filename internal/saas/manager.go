@@ -16,6 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
@@ -43,35 +44,37 @@ var (
 var userIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 type Options struct {
-	DataDir         string
-	Accounts        *accounts.Store
-	Logger          *slog.Logger
-	AntigravityMode string
-	DefaultDriver   string
-	AgyPath         string
-	MaxRuns         int
-	FileSystem      bool
-	Egress          *netguard.Policy
-	Build           func(TenantSpec) (*Tenant, error)
+	DataDir          string
+	Accounts         *accounts.Store
+	Logger           *slog.Logger
+	AntigravityMode  string
+	DefaultDriver    string
+	AgyPath          string
+	AntigravityOAuth *agyoauth.Source
+	MaxRuns          int
+	FileSystem       bool
+	Egress           *netguard.Policy
+	Build            func(TenantSpec) (*Tenant, error)
 }
 
 type TenantSpec struct {
-	UserID      string
-	Username    string
-	Admin       bool
-	Dir         string
-	AgentDir    string
-	Workspace   string
-	Home        string
-	Antigravity string
-	Driver      string
-	AgyPath     string
-	MaxRuns     int
-	FileSystem  bool
-	Egress      *netguard.Policy
-	Env         []string
-	Logger      *slog.Logger
-	Restart     func() error
+	UserID           string
+	Username         string
+	Admin            bool
+	Dir              string
+	AgentDir         string
+	Workspace        string
+	Home             string
+	Antigravity      string
+	Driver           string
+	AgyPath          string
+	AntigravityOAuth *agyoauth.Source
+	MaxRuns          int
+	FileSystem       bool
+	Egress           *netguard.Policy
+	Env              []string
+	Logger           *slog.Logger
+	Restart          func() error
 }
 
 type Tenant struct {
@@ -316,7 +319,7 @@ func (m *Manager) spec(user accounts.User) (TenantSpec, error) {
 		}
 		env = append(env, "HOME="+home)
 	}
-	return TenantSpec{
+	spec := TenantSpec{
 		UserID:      user.ID,
 		Username:    user.Username,
 		Admin:       user.Admin,
@@ -336,7 +339,11 @@ func (m *Manager) spec(user accounts.User) (TenantSpec, error) {
 			m.Evict(user.ID)
 			return nil
 		},
-	}, nil
+	}
+	if mode == AntigravityOwn {
+		spec.AntigravityOAuth = m.opts.AntigravityOAuth
+	}
+	return spec, nil
 }
 
 func buildTenant(spec TenantSpec) (*Tenant, error) {
@@ -377,10 +384,11 @@ func buildTenant(spec TenantSpec) (*Tenant, error) {
 		restart = func() error { return nil }
 	}
 	webServer := webui.New(c, webui.Options{
-		Logger:   tenantLogger(spec),
-		AgentDir: spec.AgentDir,
-		MaxRuns:  spec.MaxRuns,
-		Settings: store,
+		Logger:           tenantLogger(spec),
+		AgentDir:         spec.AgentDir,
+		MaxRuns:          spec.MaxRuns,
+		Settings:         store,
+		AntigravityOAuth: spec.AntigravityOAuth,
 		Tenant: &webui.Tenant{
 			Root:            spec.Workspace,
 			Username:        spec.Username,

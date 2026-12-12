@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
@@ -231,6 +232,44 @@ func TestTenantEgressDefaultsGuarded(t *testing.T) {
 	defer m.Evict(user.ID)
 	if entry.tenant.Spec.Egress == nil {
 		t.Fatal("the tenant has no egress policy")
+	}
+}
+
+func TestTenantAntigravityOAuthOnlyForOwnMode(t *testing.T) {
+	source := agyoauth.NewStaticSource(agyoauth.Credentials{ClientID: "client-id", Secrets: []string{"secret"}})
+	own := testManager(t, Options{AntigravityMode: AntigravityOwn, AntigravityOAuth: source})
+	ownUser := testUser(t, testAccounts(t), "oauth-own", nil)
+	ownEntry, err := own.acquire(t.Context(), ownUser)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	ownEntry.inflight.Add(-1)
+	defer own.Evict(ownUser.ID)
+	if ownEntry.tenant.Spec.AntigravityOAuth != source {
+		t.Fatal("the own-mode tenant has no antigravity oauth source")
+	}
+	shared := testManager(t, Options{AntigravityMode: AntigravityShared, AntigravityOAuth: source})
+	admin := true
+	sharedUser := testUser(t, testAccounts(t), "oauth-shared", &admin)
+	sharedEntry, err := shared.acquire(t.Context(), sharedUser)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	sharedEntry.inflight.Add(-1)
+	defer shared.Evict(sharedUser.ID)
+	if sharedEntry.tenant.Spec.AntigravityOAuth != nil {
+		t.Fatal("the shared-mode tenant has an antigravity oauth source")
+	}
+	notAdmin := false
+	downgraded := testUser(t, testAccounts(t), "oauth-downgraded", &notAdmin)
+	downgradedEntry, err := shared.acquire(t.Context(), downgraded)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	downgradedEntry.inflight.Add(-1)
+	defer shared.Evict(downgraded.ID)
+	if downgradedEntry.tenant.Spec.AntigravityOAuth != source {
+		t.Fatal("the downgraded tenant has no antigravity oauth source")
 	}
 }
 

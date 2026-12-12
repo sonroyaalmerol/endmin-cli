@@ -20,6 +20,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/saas"
@@ -40,8 +41,10 @@ func (s *stringList) Set(value string) error {
 }
 
 const (
-	clientSecretEnv  = "ENDMIN_OIDC_CLIENT_SECRET"
-	discoveryTimeout = 15 * time.Second
+	clientSecretEnv        = "ENDMIN_OIDC_CLIENT_SECRET"
+	antigravityClientIDEnv = "ENDMIN_ANTIGRAVITY_CLIENT_ID"
+	antigravitySecretEnv   = "ENDMIN_ANTIGRAVITY_CLIENT_SECRET"
+	discoveryTimeout       = 15 * time.Second
 
 	driverAgy = "agy"
 	driverACP = "acp"
@@ -134,6 +137,8 @@ type config struct {
 	dataDir       string
 	antigravity   string
 	tenantDriver  string
+	agyClientID   string
+	agySecret     string
 	providerAllow []string
 	secureCookies bool
 	sessionTTL    time.Duration
@@ -158,6 +163,8 @@ func parseFlags(args []string) (config, *flag.FlagSet, error) {
 	flags.StringVar(&cfg.oidcIssuer, "oidc-issuer", "", "OpenID Connect issuer URL; enables multi-user mode")
 	flags.StringVar(&cfg.oidcClientID, "oidc-client-id", "", "OpenID Connect client identifier")
 	flags.String("oidc-client-secret-file", "", "file with the OpenID Connect client secret (or ENDMIN_OIDC_CLIENT_SECRET)")
+	flags.String("antigravity-client-id", "", "Google OAuth client identifier for Antigravity sign-in (or ENDMIN_ANTIGRAVITY_CLIENT_ID)")
+	flags.String("antigravity-client-secret-file", "", "file with the Antigravity Google client secret (or ENDMIN_ANTIGRAVITY_CLIENT_SECRET)")
 	flags.StringVar(&cfg.externalURL, "external-url", "", "public base URL of this service")
 	var scopes, adminValues, allowedValues, acrValues stringList
 	flags.Var(&scopes, "oidc-scopes", "OpenID Connect scope, repeatable")
@@ -208,6 +215,18 @@ func parseFlags(args []string) (config, *flag.FlagSet, error) {
 		return cfg, flags, err
 	}
 	cfg.oidcSecret = secret
+	cfg.agyClientID = strings.TrimSpace(flags.Lookup("antigravity-client-id").Value.String())
+	if cfg.agyClientID == "" {
+		cfg.agyClientID = strings.TrimSpace(os.Getenv(antigravityClientIDEnv))
+	}
+	if cfg.agyClientID == "" {
+		cfg.agyClientID = agyoauth.ConsumerClientID
+	}
+	agySecret, err := readSecret(flags.Lookup("antigravity-client-secret-file").Value.String(), antigravitySecretEnv)
+	if err != nil {
+		return cfg, flags, err
+	}
+	cfg.agySecret = agySecret
 	if err := validateConfig(cfg); err != nil {
 		return cfg, flags, err
 	}
@@ -215,6 +234,10 @@ func parseFlags(args []string) (config, *flag.FlagSet, error) {
 }
 
 func readClientSecret(path string) (string, error) {
+	return readSecret(path, clientSecretEnv)
+}
+
+func readSecret(path, env string) (string, error) {
 	if strings.TrimSpace(path) != "" {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -222,7 +245,7 @@ func readClientSecret(path string) (string, error) {
 		}
 		return strings.TrimSpace(string(data)), nil
 	}
-	return strings.TrimSpace(os.Getenv(clientSecretEnv)), nil
+	return strings.TrimSpace(os.Getenv(env)), nil
 }
 
 func validateConfig(cfg config) error {
@@ -506,6 +529,11 @@ func runMultiUser(cfg config, agentDir string, store *settings.Store, logger *sl
 	if err != nil {
 		return err
 	}
+	var agyOAuth *agyoauth.Source
+	if mode == saas.AntigravityOwn || mode == saas.AntigravityShared {
+		agyOAuth = agyoauth.NewSource(cfg.agyClientID, cfg.agySecret, agyPath)
+		logger.Info("antigravity google sign-in", "client_secret", cfg.agySecret != "")
+	}
 	maxRuns, err := store.Int("web.max_runs")
 	if err != nil {
 		return err
@@ -535,15 +563,16 @@ func runMultiUser(cfg config, agentDir string, store *settings.Store, logger *sl
 	}()
 	managerCtx, cancelManager := context.WithCancel(context.Background())
 	manager, err := saas.Open(managerCtx, saas.Options{
-		DataDir:         dataDir,
-		Accounts:        accountStore,
-		Logger:          logger,
-		AntigravityMode: mode,
-		DefaultDriver:   driver,
-		AgyPath:         agyPath,
-		MaxRuns:         maxRuns,
-		FileSystem:      fileSystem,
-		Egress:          &netguard.Policy{Allow: allow},
+		DataDir:          dataDir,
+		Accounts:         accountStore,
+		Logger:           logger,
+		AntigravityMode:  mode,
+		DefaultDriver:    driver,
+		AgyPath:          agyPath,
+		AntigravityOAuth: agyOAuth,
+		MaxRuns:          maxRuns,
+		FileSystem:       fileSystem,
+		Egress:           &netguard.Policy{Allow: allow},
 	})
 	if err != nil {
 		cancelManager()

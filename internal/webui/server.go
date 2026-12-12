@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
@@ -28,6 +29,7 @@ type Options struct {
 	Settings          *settings.Store
 	Restart           func() error
 	Tenant            *Tenant
+	AntigravityOAuth  *agyoauth.Source
 }
 
 type Server struct {
@@ -40,6 +42,10 @@ type Server struct {
 	handler http.Handler
 
 	tenantRoot string
+
+	agyMu          sync.Mutex
+	agyPending     *agyoauth.Pending
+	providerTestMu sync.Mutex
 
 	modelsMu     sync.Mutex
 	models       []core.Model
