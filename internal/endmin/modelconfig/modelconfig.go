@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	FileName    = "workflow-models.json"
-	overrideKey = "models"
+	FileName     = "workflow-models.json"
+	overrideKey  = "models"
+	parseSubject = "settings"
 
 	DriverProvider = "antigravity"
 
@@ -213,8 +214,7 @@ func Path(agentDir string) string {
 }
 
 func Load(agentDir string, override json.RawMessage) (Config, error) {
-	cfg := Config{}
-	subject := FileName
+	var doc []byte
 	if agentDir != "" {
 		data, err := os.ReadFile(Path(agentDir))
 		switch {
@@ -222,9 +222,24 @@ func Load(agentDir string, override json.RawMessage) (Config, error) {
 		case err != nil:
 			return Config{}, fmt.Errorf("%s: %w", FileName, err)
 		default:
-			if err := cfg.apply(data, FileName); err != nil {
-				return Config{}, err
-			}
+			doc = data
+		}
+	}
+	return parse(doc, FileName, override)
+}
+
+func Parse(doc []byte, override json.RawMessage) (Config, error) {
+	if blank(doc) {
+		doc = nil
+	}
+	return parse(doc, parseSubject, override)
+}
+
+func parse(doc []byte, subject string, override json.RawMessage) (Config, error) {
+	cfg := Config{}
+	if doc != nil {
+		if err := cfg.apply(doc, subject); err != nil {
+			return Config{}, err
 		}
 	}
 	if !blank(override) {
