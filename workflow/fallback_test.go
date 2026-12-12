@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -49,6 +50,33 @@ func (l *eventLog) first(kind EventType) (Event, bool) {
 		}
 	}
 	return Event{}, false
+}
+
+func (l *eventLog) notices() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]string, 0, len(l.events))
+	for _, event := range l.events {
+		if event.Type != EventUINotify {
+			continue
+		}
+		if data, ok := event.Data.(uiNotify); ok {
+			out = append(out, data.Message)
+		}
+	}
+	return out
+}
+
+func (l *eventLog) find(t *testing.T, text string) {
+	t.Helper()
+	acptest.WaitFor(t, 5*time.Second, func() bool {
+		for _, notice := range l.notices() {
+			if strings.Contains(notice, text) {
+				return true
+			}
+		}
+		return false
+	}, "the notice containing "+text)
 }
 
 func TestNewFailsOnAgentFallback(t *testing.T) {

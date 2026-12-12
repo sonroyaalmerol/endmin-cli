@@ -14,6 +14,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
@@ -215,6 +217,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Env:           c.env(),
 		Doer:          c.opts.doer,
 		NoAntigravity: c.opts.withoutAntigravity,
+		Driver:        c.opts.driver.Name(),
 	}
 	if c.opts.settings != nil {
 		client := web.New()
@@ -223,6 +226,15 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		hostOpts.Secrets = c.opts.settings
 		hostOpts.Skills = c.opts.settings
 		hostOpts.Web = client
+		if hostOpts.Driver == workflow.DriverAPI {
+			cfg, cfgErr := c.modelConfig()
+			if cfgErr != nil {
+				c.opts.logger.Warn("core: stage models", "error", cfgErr)
+			} else {
+				keys := llm.KeyResolver{Providers: cfg.Providers, AgentDir: c.opts.agentDir, Secrets: c.opts.settings}
+				hostOpts.Runnable = inventory.APIRunnable(runCtx, cfg, keys)
+			}
+		}
 	}
 	host, err := workflow.New(runCtx, run.rt, hostOpts)
 	if err != nil {
@@ -626,7 +638,7 @@ func (r *Run) SetModel(ctx context.Context, model string) error {
 	if err := validateOption(ctx, "model", model); err != nil {
 		return err
 	}
-	if !r.host.SetModelID(model) {
+	if !r.host.PinModel(model) {
 		return fmt.Errorf("%w: model %s", ErrInvalidOption, model)
 	}
 	return nil

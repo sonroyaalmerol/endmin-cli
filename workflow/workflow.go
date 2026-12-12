@@ -20,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/assets"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
@@ -106,6 +107,8 @@ type Options struct {
 	Skills          endmin.SkillSource
 	Web             *web.Client
 	NoAntigravity   bool
+	Driver          string
+	Runnable        failover.Runnable
 }
 
 type State struct {
@@ -154,6 +157,8 @@ type Host struct {
 	tools *toolState
 	ui    *uiWaiters
 	perms *permSeen
+
+	ledger *failover.Ledger
 
 	passthrough map[string]llm.Tool
 
@@ -233,10 +238,11 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		agentRoot:    pathguard.ResolveLenient(agentDir),
 		driverDone:   make(chan struct{}),
 		queue:        &runQueue{wake: make(chan struct{}, 1), idle: closedChannel()},
-		sess:         &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort},
+		sess:         &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort, pin: opts.Model},
 		tools:        &toolState{},
 		ui:           &uiWaiters{wait: map[string]chan uiAnswer{}},
 		perms:        &permSeen{callIDs: map[string]struct{}{}},
+		ledger:       failover.NewLedger(nil),
 		now:          time.Now,
 	}
 	host.workspaces = newWorkspaceSets(host.log, opts.Cwd, opts.AgentDir, opts.AddDirs, opts.Models.ShellGuardConfig().Mode, host.outsideReadable)
@@ -511,15 +517,45 @@ func (h *Host) turn(ctx context.Context, text string) error {
 			return err
 		}
 	}
+	stage, live := h.sess.stageInfo()
+	list := h.stageList(stage, live)
+	original := text
 	h.beginPrompt(session)
 	stop, promptErr := session.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(text)})
-
 	terminate := h.queue.takeTerminate()
 	violation := h.queue.takeViolation()
 	aborted := h.queue.takeAborted()
-	h.reviewGuard(violation)
 	message := session.ErrorMessage()
 	reason := mapStop(stop, promptErr, message, terminate, violation)
+	for attempt := 0; attempt < len(list); attempt++ {
+		failure := promptErrorText(promptErr, message)
+		if !turnFailoverReady(ctx, session, promptErr, reason, failure) {
+			break
+		}
+		kind := failover.ClassifyText(failure)
+		current := session.Model()
+		h.ledger.Mark(current, kind, 0)
+		next, ok := h.nextModel(list, current)
+		if !ok {
+			break
+		}
+		h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s)", stageTitle(stage, live), current, next, failover.Label(kind)))
+		if err := h.setTurnModel(ctx, session, next); err != nil {
+			h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
+			break
+		}
+		prompt := original
+		if h.queue.toolCount() > 0 {
+			prompt = continuationPrompt
+		}
+		stop, promptErr = session.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)})
+		terminate = h.queue.takeTerminate()
+		violation = h.queue.takeViolation()
+		aborted = h.queue.takeAborted() || aborted
+		message = session.ErrorMessage()
+		reason = mapStop(stop, promptErr, message, terminate, violation)
+	}
+	h.reviewGuard(violation)
 	h.queue.setLastStop(reason)
 	h.endPrompt()
 	if promptErr != nil {
@@ -530,6 +566,40 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	if ctx.Err() == nil && !h.hasPendingPrompt() {
 		h.engine.OnAgentSettled(ctx, endmin.SettledEvent{Aborted: aborted})
 	}
+	return nil
+}
+
+func promptErrorText(promptErr error, message string) string {
+	if promptErr != nil {
+		return promptErr.Error()
+	}
+	return message
+}
+
+func turnFailoverReady(ctx context.Context, session *agent.Session, promptErr error, reason, failure string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if promptErr == nil && reason != endmin.StopReasonError {
+		return false
+	}
+	if session.State() == agent.StateFailed {
+		return false
+	}
+	if advertisesFallbacks(session) {
+		return false
+	}
+	return failover.ClassifyText(failure) != failover.None
+}
+
+func (h *Host) setTurnModel(ctx context.Context, session *agent.Session, model string) error {
+	setCtx, cancel := context.WithTimeout(ctx, defaultTimeout)
+	defer cancel()
+	if err := session.SetModel(setCtx, model); err != nil {
+		return err
+	}
+	h.sess.setModel(model)
+	h.emit(EventModelUpdate, session.ID(), map[string]any{"model": model})
 	return nil
 }
 

@@ -27,6 +27,7 @@ type runQueue struct {
 	governance []string
 	notice     string
 	guardHits  int
+	tools      int
 }
 
 func (q *runQueue) push(item queueItem) {
@@ -91,8 +92,23 @@ func (q *runQueue) beginPrompt(session *agent.Session) {
 	q.mu.Lock()
 	q.prompting = true
 	q.active = session
+	q.tools = 0
 	q.idle = make(chan struct{})
 	q.mu.Unlock()
+}
+
+func (q *runQueue) countTool() {
+	q.mu.Lock()
+	if q.prompting {
+		q.tools++
+	}
+	q.mu.Unlock()
+}
+
+func (q *runQueue) toolCount() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.tools
 }
 
 func (q *runQueue) endPrompt() {
@@ -228,6 +244,7 @@ type sessionState struct {
 	mode    string
 	model   string
 	effort  string
+	pin     string
 }
 
 func (s *sessionState) state() State {
@@ -310,6 +327,24 @@ func (s *sessionState) desiredEffort() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.effort
+}
+
+func (s *sessionState) pinModel() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pin
+}
+
+func (s *sessionState) setPin(id string) {
+	s.mu.Lock()
+	s.pin = id
+	s.mu.Unlock()
+}
+
+func (s *sessionState) stageInfo() (int, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stage, s.live
 }
 
 func (s *sessionState) settings() (string, string) {

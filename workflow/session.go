@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 )
 
 type stageData struct {
@@ -85,7 +87,6 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 		McpServers:   []acp.McpServer{h.bridge.server()},
 		SystemPrompt: h.systemPrompt,
 		Mode:         modeForStage(stage, live),
-		Model:        h.sess.desiredModel(),
 		Effort:       h.sess.desiredEffort(),
 	}
 	profile := h.opts.AgentProfile
@@ -93,9 +94,21 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 	if profile != nil {
 		logOffset = h.logSize(profile.LogFile)
 	}
-	session, err := h.rt.NewSession(ctx, options)
+	list := h.stageList(stage, live)
+	var session *agent.Session
+	var chosen string
+	var err error
+	if len(list) > 0 {
+		chosen, session, err = h.startStage(ctx, options, list, stageTitle(stage, live))
+	} else {
+		options.Model = h.sess.desiredModel()
+		session, err = h.rt.NewSession(ctx, options)
+	}
 	if err != nil {
 		return false, err
+	}
+	if chosen != "" {
+		h.configureFallbacks(ctx, session, list, chosen)
 	}
 	if profile != nil {
 		if err := h.checkFallback(ctx, profile, logOffset); err != nil {
@@ -128,6 +141,106 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 	}
 	h.emit(EventSessionStart, session.ID(), stageData{Stage: stage, Name: stageLabel(stage, live), Live: live})
 	return false, nil
+}
+
+func stageTitle(stage int, live bool) string {
+	label := stageLabel(stage, live)
+	if label == "" {
+		return ""
+	}
+	return strings.ToUpper(label[:1]) + label[1:]
+}
+
+func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, list []string, slot string) (string, *agent.Session, error) {
+	var started *agent.Session
+	chosen, err := failover.Walk(ctx, failover.WalkOptions{
+		Slot:     slot,
+		List:     list,
+		Runnable: h.opts.Runnable,
+		Ledger:   h.ledger,
+		Try: func(model string) error {
+			options.Model = model
+			session, err := h.rt.NewSession(ctx, options)
+			if err != nil {
+				return failover.With(failover.StartFailed, err)
+			}
+			if err := h.confirmModel(ctx, session, model); err != nil {
+				h.closeSession(ctx, session)
+				return err
+			}
+			started = session
+			return nil
+		},
+		OnSkip: func(model, reason string) {
+			h.Notify(LevelWarning, fmt.Sprintf("%s: skipped %s — %s", slot, model, reason))
+		},
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	return chosen, started, nil
+}
+
+func (h *Host) confirmModel(ctx context.Context, session *agent.Session, model string) error {
+	models := session.Models()
+	if models == nil || models.CurrentModelID == model {
+		return nil
+	}
+	if h.opts.Driver != DriverAPI && len(models.AvailableModels) > 0 && !available(models, model) {
+		return failover.With(failover.Rejected, fmt.Errorf("model %q is not offered by the driver", model))
+	}
+	if err := session.SetModel(ctx, model); err != nil {
+		return failover.With(failover.Rejected, err)
+	}
+	return nil
+}
+
+func available(models *acp.SessionModels, model string) bool {
+	for _, candidate := range models.AvailableModels {
+		if candidate.ModelID == model {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Host) closeSession(ctx context.Context, session *agent.Session) {
+	if session == nil {
+		return
+	}
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTimeout)
+	defer cancel()
+	if err := session.Close(closeCtx); err != nil {
+		h.log.Debug("workflow: close session", "error", err)
+	}
+}
+
+func (h *Host) configureFallbacks(ctx context.Context, session *agent.Session, list []string, chosen string) {
+	if !advertisesFallbacks(session) {
+		return
+	}
+	data, err := json.Marshal(h.usableAfter(list, chosen))
+	if err != nil {
+		h.log.Debug("workflow: encode model fallbacks", "error", err)
+		return
+	}
+	setCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTimeout)
+	defer cancel()
+	if err := session.SetConfig(setCtx, ModelConfigFallbacks, string(data)); err != nil {
+		h.log.Debug("workflow: set model fallbacks", "error", err)
+	}
+}
+
+func advertisesFallbacks(session *agent.Session) bool {
+	if session == nil {
+		return false
+	}
+	for _, option := range session.ConfigOptions() {
+		if option.ID == ModelConfigFallbacks {
+			return true
+		}
+	}
+	return false
 }
 
 func parseCommand(text string) (string, string, bool) {

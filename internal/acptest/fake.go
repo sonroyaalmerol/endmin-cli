@@ -25,6 +25,9 @@ type Script struct {
 	Delay          time.Duration
 	PromptHook     func(ctx context.Context, p acp.PromptParams)
 	NewSessionHook func(ctx context.Context, p acp.NewSessionParams)
+	NewSessionErr  string
+	NewSessionFail int
+	RejectModels   []string
 }
 
 type Fake struct {
@@ -208,7 +211,15 @@ func (f *Fake) handleRequest(ctx context.Context, method string, params json.Raw
 		id := fmt.Sprintf("session-%d", f.sessionSeq)
 		f.newSessions = append(f.newSessions, p)
 		hook := f.script.NewSessionHook
+		failure := ""
+		if f.script.NewSessionErr != "" && f.script.NewSessionFail > 0 {
+			failure = f.script.NewSessionErr
+			f.script.NewSessionFail--
+		}
 		f.mu.Unlock()
+		if failure != "" {
+			return nil, &acp.RPCError{Code: acp.CodeInternalError, Message: failure}
+		}
 		if hook != nil {
 			hook(ctx, p)
 		}
@@ -246,7 +257,11 @@ func (f *Fake) handleRequest(ctx context.Context, method string, params json.Raw
 		}
 		f.mu.Lock()
 		f.modelCalls = append(f.modelCalls, p)
+		rejected := slices.Contains(f.script.RejectModels, p.ModelID)
 		f.mu.Unlock()
+		if rejected {
+			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: fmt.Sprintf("model %q is not available", p.ModelID)}
+		}
 		return struct{}{}, nil
 	case acp.MethodSessionSetConfig:
 		var p acp.SetConfigOptionParams
@@ -261,9 +276,12 @@ func (f *Fake) handleRequest(ctx context.Context, method string, params json.Raw
 				rejected = true
 			}
 		}
+		if p.ConfigID == "model" && slices.Contains(f.script.RejectModels, p.Value) {
+			rejected = true
+		}
 		f.mu.Unlock()
 		if rejected {
-			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: "unknown config option: " + p.ConfigID}
+			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: fmt.Sprintf("unknown config option: %s", p.ConfigID)}
 		}
 		return acp.SetConfigOptionResult{ConfigOptions: []acp.ConfigOption{{ID: p.ConfigID, CurrentValue: p.Value}}}, nil
 	case acp.MethodSessionClose:

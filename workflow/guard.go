@@ -48,6 +48,7 @@ func (h *Host) observe(event agent.Event) {
 			return
 		}
 		call = value
+		h.queue.countTool()
 	default:
 		return
 	}

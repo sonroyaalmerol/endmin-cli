@@ -2,11 +2,24 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+)
+
+const (
+	LevelWarning = "warning"
+
+	ModelConfigFallbacks = "model_fallbacks"
+
+	DriverAPI = "api"
+	DriverACP = "acp"
+	DriverAgy = "agy"
+
+	continuationPrompt = "The previous model failed mid-turn. Inspect the workspace for partial changes, then continue the stage."
 )
 
 func (h *Host) Current() *endmin.Current {
@@ -36,12 +49,105 @@ func (h *Host) SetModel(model endmin.ModelRef) bool {
 	if session != nil {
 		ctx, cancel := context.WithTimeout(h.driverCtx, defaultTimeout)
 		if err := session.SetModel(ctx, model.ID); err != nil {
+			h.Notify(LevelWarning, fmt.Sprintf("%s: %s", model.ID, err))
 			h.log.Debug("workflow: set model", "model", model.ID, "error", err)
 		}
 		cancel()
 	}
 	h.emit(EventModelUpdate, h.SessionID(), map[string]any{"model": model.ID})
 	return true
+}
+
+func (h *Host) PinModel(id string) bool {
+	if strings.TrimSpace(id) == "" {
+		return false
+	}
+	h.sess.setPin(id)
+	return h.SetModel(endmin.ModelRef{Provider: endmin.DriverProvider, ID: id})
+}
+
+func (h *Host) stageList(stage int, live bool) []string {
+	name := stageLabel(stage, live)
+	if name == "" {
+		return nil
+	}
+	models := h.driverModels(h.opts.Models.StageList(name))
+	pin := strings.TrimSpace(h.sess.pinModel())
+	if pin == "" {
+		return models
+	}
+	out := make([]string, 0, len(models)+1)
+	seen := map[string]bool{pin: true}
+	out = append(out, pin)
+	for _, model := range models {
+		if model == "" || seen[model] {
+			continue
+		}
+		seen[model] = true
+		out = append(out, model)
+	}
+	return out
+}
+
+func (h *Host) driverModels(keys []string) []string {
+	out := make([]string, 0, len(keys))
+	seen := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		model := key
+		if h.opts.Driver != DriverAPI {
+			if !modelconfig.IsAntigravity(key) {
+				continue
+			}
+			model = modelconfig.AntigravityID(key)
+		}
+		if model == "" || seen[model] {
+			continue
+		}
+		seen[model] = true
+		out = append(out, model)
+	}
+	return out
+}
+
+func (h *Host) usable(model string) bool {
+	if h.opts.Runnable != nil {
+		if ok, _ := h.opts.Runnable(model); !ok {
+			return false
+		}
+	}
+	if ok, _ := h.ledger.Usable(model); !ok {
+		return false
+	}
+	return true
+}
+
+func (h *Host) nextModel(list []string, current string) (string, bool) {
+	for _, model := range list {
+		if model == "" || model == current {
+			continue
+		}
+		if !h.usable(model) {
+			continue
+		}
+		return model, true
+	}
+	return "", false
+}
+
+func (h *Host) usableAfter(list []string, chosen string) []string {
+	out := make([]string, 0, len(list))
+	found := chosen == ""
+	for _, model := range list {
+		if !found {
+			found = model == chosen
+			continue
+		}
+		if !h.usable(model) {
+			continue
+		}
+		out = append(out, model)
+	}
+	return out
 }
 
 func (h *Host) SetThinking(level string) {
