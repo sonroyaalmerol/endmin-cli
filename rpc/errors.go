@@ -11,4 +11,7 @@ var (
 	ErrEmptyTask    = errors.New("the task must not be empty")
 	ErrEmptyMessage = errors.New("the message must not be empty")
 	ErrRawPrompt    = errors.New("raw prompts are not supported; the workflow engine owns prompt text")
+	ErrNoSettings   = errors.New("settings unavailable")
+	ErrNoKey        = errors.New("key is required")
+	ErrNoSecretName = errors.New("secret name is required")
 )

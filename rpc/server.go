@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 const (
@@ -58,12 +59,17 @@ type runHandle struct {
 	sub *core.Subscription
 }
 
+type Options struct {
+	Settings *settings.Store
+}
+
 type Server struct {
-	core   *core.Core
-	out    *encoder
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	core     *core.Core
+	settings *settings.Store
+	out      *encoder
+	ctx      context.Context
+	cancel   context.CancelFunc
+	wg       sync.WaitGroup
 
 	mu       sync.Mutex
 	runs     map[string]*runHandle
@@ -72,6 +78,10 @@ type Server struct {
 }
 
 func Serve(ctx context.Context, r io.Reader, w io.Writer, c *core.Core) error {
+	return ServeWithOptions(ctx, r, w, c, Options{})
+}
+
+func ServeWithOptions(ctx context.Context, r io.Reader, w io.Writer, c *core.Core, opts Options) error {
 	if c == nil {
 		return ErrNoCore
 	}
@@ -80,11 +90,12 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, c *core.Core) error {
 	}
 	serverCtx, cancel := context.WithCancel(ctx)
 	s := &Server{
-		core:   c,
-		out:    newEncoder(w),
-		ctx:    serverCtx,
-		cancel: cancel,
-		runs:   make(map[string]*runHandle),
+		core:     c,
+		settings: opts.Settings,
+		out:      newEncoder(w),
+		ctx:      serverCtx,
+		cancel:   cancel,
+		runs:     make(map[string]*runHandle),
 	}
 	err := s.read(bufio.NewReader(r))
 	stopErr := s.stop(ctx)
@@ -179,6 +190,20 @@ func (s *Server) handle(cmd command) {
 		s.setEffort(cmd)
 	case CommandGetModels:
 		s.models(cmd)
+	case CommandGetConfig:
+		s.getConfig(cmd)
+	case CommandSetConfig:
+		s.setConfig(cmd)
+	case CommandUnsetConfig:
+		s.unsetConfig(cmd)
+	case CommandSetSecret:
+		s.setSecret(cmd)
+	case CommandDeleteSecret:
+		s.deleteSecret(cmd)
+	case CommandGetModelConfig:
+		s.getModelConfig(cmd)
+	case CommandSetModelConfig:
+		s.setModelConfig(cmd)
 	case CommandCloseRun:
 		s.closeRun(cmd)
 	case CommandPrompt:

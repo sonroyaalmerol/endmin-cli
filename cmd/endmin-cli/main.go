@@ -181,7 +181,7 @@ func runServe(args []string) (err error) {
 	defer stop()
 	done := make(chan error, 1)
 	go func() {
-		done <- rpc.Serve(ctx, os.Stdin, os.Stdout, c)
+		done <- rpc.ServeWithOptions(ctx, os.Stdin, os.Stdout, c, rpc.Options{Settings: store})
 	}()
 	select {
 	case err = <-done:

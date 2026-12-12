@@ -18,6 +18,13 @@ const (
 	CommandSetModel          = "set_model"
 	CommandSetEffort         = "set_effort"
 	CommandGetModels         = "get_models"
+	CommandGetConfig         = "get_config"
+	CommandSetConfig         = "set_config"
+	CommandUnsetConfig       = "unset_config"
+	CommandSetSecret         = "set_secret"
+	CommandDeleteSecret      = "delete_secret"
+	CommandGetModelConfig    = "get_model_config"
+	CommandSetModelConfig    = "set_model_config"
 	CommandCloseRun          = "close_run"
 	CommandShutdown          = "shutdown"
 	CommandPrompt            = "prompt"
@@ -38,6 +45,8 @@ type command struct {
 	Effort    string          `json:"effort,omitempty"`
 	RequestID string          `json:"requestId,omitempty"`
 	OptionID  string          `json:"optionId,omitempty"`
+	Key       string          `json:"key,omitempty"`
+	Name      string          `json:"name,omitempty"`
 	Value     string          `json:"value,omitempty"`
 	OK        *bool           `json:"ok,omitempty"`
 }
@@ -93,4 +102,25 @@ type runsData struct {
 
 type shutdownData struct {
 	Status string `json:"status"`
+}
+
+type configEntryData struct {
+	Key    string `json:"key"`
+	Value  string `json:"value"`
+	Source string `json:"source"`
+	Apply  string `json:"apply"`
+}
+
+type configData struct {
+	Entries []configEntryData `json:"entries"`
+	Secrets map[string]string `json:"secrets"`
+}
+
+type secretData struct {
+	Name   string `json:"name"`
+	Status string `json:"status,omitempty"`
+}
+
+type modelConfigData struct {
+	Doc string `json:"doc"`
 }

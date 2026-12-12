@@ -152,8 +152,12 @@ func TestScriptedRun(t *testing.T) {
 	}
 }
 
-func newHarnessWithStarter(t *testing.T, starter *acptest.Host) *harness {
+func newHarnessWithStarter(t *testing.T, starter *acptest.Host, opts ...rpc.Options) *harness {
 	t.Helper()
+	options := rpc.Options{}
+	if len(opts) > 0 {
+		options = opts[0]
+	}
 	c, err := core.New(
 		core.WithAgentDir(t.TempDir()),
 		core.WithStarter(starter.Starter()),
@@ -168,7 +172,7 @@ func newHarnessWithStarter(t *testing.T, starter *acptest.Host) *harness {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		err := rpc.Serve(ctx, inR, outW, c)
+		err := rpc.ServeWithOptions(ctx, inR, outW, c, options)
 		_ = outW.Close()
 		done <- err
 	}()
