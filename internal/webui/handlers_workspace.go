@@ -101,6 +101,9 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 	}
 	run, err := s.core.StartRun(context.WithoutCancel(r.Context()), task)
 	if err != nil {
+		if s.composerError(w, r, task, err) {
+			return
+		}
 		s.fail(w, r, statusFor(err), err.Error())
 		return
 	}
@@ -458,8 +461,40 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, status int, messag
 	http.Error(w, message, status)
 }
 
+func (s *Server) composerError(w http.ResponseWriter, r *http.Request, task core.Task, err error) bool {
+	var stageErr *core.ErrStageModel
+	if !errors.As(err, &stageErr) && !errors.Is(err, core.ErrNoPrimaryModel) {
+		return false
+	}
+	if r.Header.Get("HX-Request") != "true" {
+		return false
+	}
+	composer := s.composerFor(r.Context(), nil, core.DeliverAsSteer)
+	composer.Error = err.Error()
+	if text := strings.TrimSpace(task.Text); text != "" {
+		composer.Text = text
+	}
+	if task.Model != "" {
+		composer.Model = task.Model
+	}
+	if task.Cwd != "" {
+		composer.Cwd = s.tenantLabel(task.Cwd)
+	}
+	composer.AddDirs = strings.Join(task.AddDirs, "\n")
+	if s.opts.Tenant != nil {
+		composer.AddDirs = ""
+	}
+	w.Header().Set("HX-Retarget", "#composer")
+	w.Header().Set("HX-Reswap", "outerHTML")
+	s.render(w, r, http.StatusOK, views.ComposerBox(composer))
+	return true
+}
+
 func statusFor(err error) int {
+	var stageErr *core.ErrStageModel
 	switch {
+	case errors.As(err, &stageErr):
+		return http.StatusBadRequest
 	case errors.Is(err, workflow.ErrEmptyTask),
 		errors.Is(err, core.ErrInvalidOption),
 		errors.Is(err, agent.ErrInvalidOption),

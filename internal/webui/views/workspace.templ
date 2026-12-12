@@ -144,6 +144,9 @@ templ ComposerBox(c Composer) {
 				<form class="composer-box" hx-post="/runs" hx-disabled-elt="find button[type='submit']">
 					@ComposerInput(c, false)
 					<input type="hidden" name="cwd" value={ c.Cwd } data-cwd-input/>
+					if c.Error != "" {
+						<p class="mt-1 text-body-sm text-light-error dark:text-dark-error" role="alert">{ c.Error }</p>
+					}
 					<div class="mt-1 flex min-w-0 flex-wrap items-center gap-gutter-sm">
 						@ComposerModelField(c)
 						@ComposerEffortField(c)

@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 func newTestServer(t *testing.T) (*Server, *core.Core, string) {
@@ -511,5 +512,62 @@ func TestConversationsEndpointSharesState(t *testing.T) {
 	}
 	if strings.Contains(body, "<html") {
 		t.Fatal("conversations endpoint returned a full page")
+	}
+}
+
+func TestStartRunShowsTheStageModelErrorInTheComposer(t *testing.T) {
+	dir := t.TempDir()
+	store, err := settings.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
+	if err := store.SetModelConfig([]byte(`{"stages":{"design":["ollama-cloud/glm-5"]},"roles":{"primary":["openai/gpt-5"]}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetSecret("provider/openai", "test-key"); err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.DiscardHandler)
+	c, err := core.New(
+		core.WithAgentDir(t.TempDir()),
+		core.WithLogger(logger),
+		core.WithSettings(store),
+		core.WithDriver(core.APIDriver(core.APIOptions{})),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := c.Close(ctx); err != nil {
+			t.Errorf("core.Close: %v", err)
+		}
+	})
+	s := New(c, Options{Logger: logger, AgentDir: dir, DefaultCwd: dir, Settings: store})
+	t.Cleanup(s.Close)
+	form := url.Values{"text": {"plan the rewrite"}, "cwd": {dir}}
+	req := httptest.NewRequest(http.MethodPost, "/runs", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	recorder := httptest.NewRecorder()
+	s.Handler().ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", recorder.Code)
+	}
+	if got := recorder.Header().Get("HX-Retarget"); got != "#composer" {
+		t.Fatalf("HX-Retarget = %q, want #composer", got)
+	}
+	body := recorder.Body.String()
+	want := "Design stage: no runnable model — ollama-cloud/glm-5: no API key (Settings → Providers → Ollama Cloud)"
+	for _, fragment := range []string{`id="composer"`, `role="alert"`, want, "plan the rewrite"} {
+		if !strings.Contains(body, fragment) {
+			t.Fatalf("composer body missing %q", fragment)
+		}
 	}
 }

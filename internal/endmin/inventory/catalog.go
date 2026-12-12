@@ -19,6 +19,18 @@ const (
 	settingsPath = "Settings"
 )
 
+var providerLabels = map[string]string{
+	modelconfig.ProviderOpenAI:      "OpenAI",
+	modelconfig.ProviderZAI:         "Z.ai",
+	modelconfig.ProviderOllamaCloud: "Ollama Cloud",
+	modelconfig.ProviderOpenCodeGo:  "OpenCode Go",
+	modelconfig.ProviderOpenRouter:  "OpenRouter",
+	modelconfig.ProviderDeepSeek:    "DeepSeek",
+	modelconfig.ProviderMoonshot:    "Moonshot",
+	"anthropic":                     "Anthropic",
+	"gemini":                        "Google Gemini",
+}
+
 type Entry struct {
 	Key      string
 	Provider string
@@ -58,7 +70,7 @@ func Catalog(set Set, runnable failover.Runnable) []Entry {
 	return entries
 }
 
-func APIRunnable(cfg modelconfig.Config, keys llm.KeySource) failover.Runnable {
+func APIRunnable(ctx context.Context, cfg modelconfig.Config, keys llm.KeySource) failover.Runnable {
 	resolver := keys
 	if resolver == nil {
 		resolver = llm.KeyResolver{Providers: cfg.Providers}
@@ -82,7 +94,7 @@ func APIRunnable(cfg modelconfig.Config, keys llm.KeySource) failover.Runnable {
 		if cfg.Excluded(provider) {
 			return false, fmt.Sprintf("provider excluded (%s → Providers → %s)", settingsPath, name)
 		}
-		if _, err := resolver.APIKey(context.Background(), provider); err != nil {
+		if _, err := resolver.APIKey(ctx, provider); err != nil {
 			if errors.Is(err, llm.ErrNoKey) {
 				return false, fmt.Sprintf("no API key (%s → Providers → %s)", settingsPath, name)
 			}
@@ -96,6 +108,9 @@ func ProviderLabel(name string) string {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return ""
+	}
+	if label, ok := providerLabels[trimmed]; ok {
+		return label
 	}
 	parts := strings.FieldsFunc(trimmed, func(r rune) bool {
 		return r == '-' || r == '_' || r == ' '

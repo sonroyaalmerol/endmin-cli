@@ -18,7 +18,7 @@ func WorkerModels(ctx context.Context, cfg modelconfig.Config, agentDir string, 
 
 func workerModelsFor(ctx context.Context, cfg modelconfig.Config, agentDir string, secrets llm.SecretSource) ([]ports.Model, error) {
 	resolver := llm.KeyResolver{Providers: cfg.Providers, AgentDir: agentDir, Secrets: secrets}
-	runnable := inventory.APIRunnable(cfg, resolver)
+	runnable := inventory.APIRunnable(ctx, cfg, resolver)
 	var keys []string
 	for _, r := range role.All {
 		keys = append(keys, cfg.Chain(r)...)

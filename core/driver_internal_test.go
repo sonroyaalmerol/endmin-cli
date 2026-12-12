@@ -135,6 +135,8 @@ func TestAPIDriverRequiresAPrimaryModel(t *testing.T) {
 }
 
 func TestAPIDriverPrefersTheEnvironmentModel(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	t.Setenv("ZAI_API_KEY", "test-key")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "workflow-models.json")
 	if err := os.WriteFile(path, []byte(`{"roles":{"primary":["openai/gpt-5"]}}`), 0o600); err != nil {
@@ -160,6 +162,7 @@ func (s stubSecrets) Secret(name string) (string, bool, error) {
 }
 
 func TestAPIDriverUsesTheInjectedModelConfig(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "workflow-models.json")
 	if err := os.WriteFile(path, []byte(`{"roles":{"primary":["openai/disk-model"]}}`), 0o600); err != nil {
@@ -190,6 +193,7 @@ func TestAPIDriverUsesTheInjectedModelConfig(t *testing.T) {
 }
 
 func TestAPIDriverUsesTheGuardedDoer(t *testing.T) {
+	t.Setenv("LOCAL_API_KEY", "test-key")
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
@@ -236,5 +240,102 @@ func TestAPIDriverUsesTheGuardedDoer(t *testing.T) {
 	}
 	if hits.Load() == 0 {
 		t.Fatal("the unguarded client did not reach the server")
+	}
+}
+
+func TestAPIDriverPreflightsEveryStage(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	doc := []byte(`{"providers":{"local":{"baseURL":"http://127.0.0.1:1","apiKeyEnv":"LOCAL_KEY"}},"stages":{"design":["local/model"]},"roles":{"primary":["openai/gpt-5"]}}`)
+	load := func() (modelconfig.Config, error) {
+		return modelconfig.Parse(doc, nil)
+	}
+	_, err := APIDriver(APIOptions{}).Prepare(t.Context(), DriverEnv{RunID: "run-1", AgentDir: t.TempDir(), ModelConfig: load})
+	var stageErr *ErrStageModel
+	if !errors.As(err, &stageErr) {
+		t.Fatalf("err = %v, want ErrStageModel", err)
+	}
+	if stageErr.Stage != modelconfig.StageDesign {
+		t.Fatalf("stage = %q, want design", stageErr.Stage)
+	}
+	want := "Design stage: no runnable model — local/model: no API key (Settings → Providers → Local)"
+	if err.Error() != want {
+		t.Fatalf("err = %q, want %q", err.Error(), want)
+	}
+}
+
+func TestAPIDriverAcceptsAStageWithOneRunnableFallback(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	doc := []byte(`{"stages":{"design":["ollama-cloud/glm-5","openai/gpt-5"]},"roles":{"primary":["openai/gpt-5"]}}`)
+	load := func() (modelconfig.Config, error) {
+		return modelconfig.Parse(doc, nil)
+	}
+	if _, err := APIDriver(APIOptions{}).Prepare(t.Context(), DriverEnv{RunID: "run-1", AgentDir: t.TempDir(), ModelConfig: load}); err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+}
+
+func TestAPIDriverModelUnionHoldsStagesAndRoles(t *testing.T) {
+	doc := []byte(`{"stages":{"design":["zai/design","openai/shared"],"research":["zai/research"]},"roles":{"primary":["antigravity/gemini-x","openai/shared","zai/primary"],"scout":["zai/scout"],"classifier":["zai/*"]}}`)
+	cfg, err := modelconfig.Parse(doc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"zai/pin", "zai/design", "openai/shared", "zai/research", "zai/primary", "zai/scout"}
+	if got := modelUnion(cfg, "zai/pin"); !slices.Equal(got, want) {
+		t.Fatalf("union = %q, want %q", got, want)
+	}
+	if got := modelUnion(cfg, ""); slices.Contains(got, "") {
+		t.Fatalf("union = %q", got)
+	}
+}
+
+func TestAPIDriverAdvertisesStageModels(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "test-key")
+	t.Setenv("ZAI_API_KEY", "test-key")
+	doc := []byte(`{"stages":{"design":["zai/design"]},"roles":{"primary":["openai/gpt-5"]}}`)
+	load := func() (modelconfig.Config, error) {
+		return modelconfig.Parse(doc, nil)
+	}
+	driverCfg, err := APIDriver(APIOptions{}).Prepare(t.Context(), DriverEnv{AgentDir: t.TempDir(), ModelConfig: load})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := agent.New(t.Context(), agent.Options{Starter: driverCfg.Starter, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := rt.Close(ctx); err != nil {
+			t.Errorf("close runtime: %v", err)
+		}
+	})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	models := session.Models()
+	if models == nil {
+		t.Fatal("the api session advertises no models")
+	}
+	var keys []string
+	for _, model := range models.AvailableModels {
+		keys = append(keys, model.ModelID)
+	}
+	for _, want := range []string{"zai/design", "openai/gpt-5"} {
+		if !slices.Contains(keys, want) {
+			t.Fatalf("models = %q, want %q", keys, want)
+		}
+	}
+}
+
+func TestAPIDriverSkipsPreflightForProbes(t *testing.T) {
+	doc := []byte(`{"stages":{"design":["ollama-cloud/glm-5"]},"roles":{"primary":["openai/gpt-5"]}}`)
+	load := func() (modelconfig.Config, error) {
+		return modelconfig.Parse(doc, nil)
+	}
+	if _, err := APIDriver(APIOptions{}).Prepare(t.Context(), DriverEnv{AgentDir: t.TempDir(), ModelConfig: load}); err != nil {
+		t.Fatalf("a probe must list the configured models: %v", err)
 	}
 }

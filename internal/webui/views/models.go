@@ -73,6 +73,7 @@ type Composer struct {
 	Effort   string
 	Models   []ModelOption
 	Started  bool
+	Error    string
 }
 
 type UsageTotals struct {

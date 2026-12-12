@@ -22,7 +22,7 @@ func (s stubKeys) APIKey(_ context.Context, provider string) (string, error) {
 }
 
 func TestAPIRunnableNeedsProviderAndKey(t *testing.T) {
-	runnable := inventory.APIRunnable(modelconfig.Config{}, stubKeys{"zai": "key"})
+	runnable := inventory.APIRunnable(t.Context(), modelconfig.Config{}, stubKeys{"zai": "key"})
 	if ok, reason := runnable("zai/glm-5"); !ok || reason != "" {
 		t.Fatalf("a keyed model is not runnable: %v %q", ok, reason)
 	}
@@ -42,12 +42,12 @@ func TestAPIRunnableRejectsUnknownExcludedAndURLlessProviders(t *testing.T) {
 		Providers:        map[string]modelconfig.Provider{"local": {}},
 		ExcludeProviders: []string{"zai"},
 	}
-	runnable := inventory.APIRunnable(cfg, stubKeys{"zai": "key", "local": "key", "nobody": "key"})
+	runnable := inventory.APIRunnable(t.Context(), cfg, stubKeys{"zai": "key", "local": "key", "nobody": "key"})
 	cases := []struct {
 		model string
 		want  string
 	}{
-		{"zai/glm-5", "provider excluded (Settings → Providers → Zai)"},
+		{"zai/glm-5", "provider excluded (Settings → Providers → Z.ai)"},
 		{"local/model", "no base URL (Settings → Providers → Local)"},
 		{"nobody/model", "unknown provider (Settings → Providers → Nobody)"},
 	}
@@ -59,7 +59,7 @@ func TestAPIRunnableRejectsUnknownExcludedAndURLlessProviders(t *testing.T) {
 }
 
 func TestAPIRunnableAcceptsBuiltinProviders(t *testing.T) {
-	runnable := inventory.APIRunnable(modelconfig.Config{}, stubKeys{"ollama-cloud": "key"})
+	runnable := inventory.APIRunnable(t.Context(), modelconfig.Config{}, stubKeys{"ollama-cloud": "key"})
 	if ok, reason := runnable("ollama-cloud/deepseek-v4.1-flash:1017"); !ok {
 		t.Fatalf("builtin provider not runnable: %q", reason)
 	}
@@ -75,7 +75,7 @@ func TestCatalogMarksSourcesAndRunnability(t *testing.T) {
 		[]ports.Model{{ID: "gemini-4-hydrogen-low"}},
 		nil,
 	)
-	entries := inventory.Catalog(set, inventory.APIRunnable(modelconfig.Config{}, stubKeys{"zai": "key"}))
+	entries := inventory.Catalog(set, inventory.APIRunnable(t.Context(), modelconfig.Config{}, stubKeys{"zai": "key"}))
 	if len(entries) != 3 {
 		t.Fatalf("catalog = %+v", entries)
 	}
@@ -99,7 +99,7 @@ func TestCatalogMarksSourcesAndRunnability(t *testing.T) {
 func TestProviderLabel(t *testing.T) {
 	cases := map[string]string{
 		"ollama-cloud": "Ollama Cloud",
-		"zai":          "Zai",
+		"zai":          "Z.ai",
 		"open_code-go": "Open Code Go",
 		"":             "",
 	}

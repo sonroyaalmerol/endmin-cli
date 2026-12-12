@@ -219,7 +219,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 	if c.opts.settings != nil {
 		client := web.New()
 		client.Env = settings.EnvFunc(c.opts.settings, c.settingEnv())
-		hostOpts.ModelConfig = c.opts.settings.ModelConfig
+		hostOpts.ModelConfig = c.modelConfig
 		hostOpts.Secrets = c.opts.settings
 		hostOpts.Skills = c.opts.settings
 		hostOpts.Web = client
@@ -288,7 +288,7 @@ func (c *Core) driverEnv(runID, cwd string, addDirs []string, model string) Driv
 		Doer:     c.opts.doer,
 	}
 	if c.opts.settings != nil {
-		env.ModelConfig = c.opts.settings.ModelConfig
+		env.ModelConfig = c.modelConfig
 		env.Secrets = c.opts.settings
 	}
 	return env

@@ -5,11 +5,13 @@ import (
 	"log/slog"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -36,14 +38,12 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 		{
 			name: "settings supply the defaults",
 			values: settingValues{
-				model:             "setting/model",
 				effort:            "high",
 				addDirs:           []string{settingDir},
 				permissionTimeout: time.Minute,
 				cancelGrace:       time.Second,
 			},
 			want: runDefaults{
-				model:             "setting/model",
 				effort:            "high",
 				addDirs:           []string{settingDir},
 				permissionTimeout: time.Minute,
@@ -60,7 +60,6 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 				cancelGrace:       2 * time.Second,
 			},
 			values: settingValues{
-				model:             "setting/model",
 				effort:            "high",
 				addDirs:           []string{settingDir},
 				permissionTimeout: time.Minute,
@@ -83,7 +82,6 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 				addDirs: []string{flagDir},
 			},
 			values: settingValues{
-				model:   "setting/model",
 				effort:  "high",
 				addDirs: []string{settingDir},
 			},
@@ -118,7 +116,7 @@ func TestSettingValuesReadTheStorePerCall(t *testing.T) {
 	})
 	c := &Core{opts: options{settings: store, logger: slog.New(slog.DiscardHandler)}}
 	empty := c.settingValues()
-	if empty.model != "" || empty.effort != "" || len(empty.addDirs) != 0 || empty.permissionTimeout != 0 || empty.cancelGrace != 0 {
+	if empty.effort != "" || len(empty.addDirs) != 0 || empty.permissionTimeout != 0 || empty.cancelGrace != 0 {
 		t.Fatalf("values = %+v, want the empty defaults", empty)
 	}
 	if err := store.Set("default.model", "zai/glm-5.4"); err != nil {
@@ -137,8 +135,8 @@ func TestSettingValuesReadTheStorePerCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := c.settingValues()
-	if got.model != "zai/glm-5.4" || got.effort != "high" {
-		t.Fatalf("values = %+v, want the stored model and effort", got)
+	if got.effort != "high" {
+		t.Fatalf("values = %+v, want the stored effort", got)
 	}
 	if got.permissionTimeout != 90*time.Second || got.cancelGrace != 3*time.Second {
 		t.Fatalf("values = %+v, want the stored durations", got)
@@ -149,12 +147,16 @@ func TestSettingValuesReadTheStorePerCall(t *testing.T) {
 	if err := store.Set("default.model", "zai/other"); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.settingValues().model; got != "zai/other" {
-		t.Fatalf("model = %q, want the updated value", got)
+	cfg, err := c.modelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"zai/other"}; !slices.Equal(cfg.Chain(role.Primary), want) {
+		t.Fatalf("primary = %q, want %q", cfg.Chain(role.Primary), want)
 	}
 }
 
-func TestStartRunUsesTheSettingsModel(t *testing.T) {
+func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
 	store, err := settings.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -167,14 +169,16 @@ func TestStartRunUsesTheSettingsModel(t *testing.T) {
 	if err := store.Set("default.model", "zai/glm-5.4"); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["zai/next"]}}`)); err != nil {
+		t.Fatal(err)
+	}
 	tests := []struct {
-		name   string
-		opts   []Option
-		want   []string
-		update string
+		name string
+		opts []Option
+		want []string
 	}{
-		{name: "the settings model", want: []string{"zai/glm-5.4", "zai/next"}, update: "zai/next"},
-		{name: "the flag model", opts: []Option{WithModel("flag/model")}, want: []string{"flag/model", "flag/model"}},
+		{name: "no pin without a flag", want: []string{"zai/glm-5.4", "zai/next"}},
+		{name: "the flag model", opts: []Option{WithModel("flag/model")}, want: []string{"zai/glm-5.4", "zai/next"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -203,21 +207,19 @@ func TestStartRunUsesTheSettingsModel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if run.model != tt.want[0] {
-				t.Fatalf("run model = %q, want %q", run.model, tt.want[0])
+			wantModel := ""
+			if len(tt.opts) > 0 {
+				wantModel = "flag/model"
 			}
-			if tt.update == "" {
-				return
+			if run.model != wantModel {
+				t.Fatalf("run model = %q, want %q", run.model, wantModel)
 			}
-			if err := store.Set("default.model", tt.update); err != nil {
-				t.Fatal(err)
-			}
-			next, err := c.StartRun(context.Background(), Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)})
+			cfg, err := c.modelConfig()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if next.model != tt.want[1] {
-				t.Fatalf("run model = %q, want %q", next.model, tt.want[1])
+			if !slices.Equal(cfg.Chain(role.Primary), tt.want) {
+				t.Fatalf("primary = %q, want %q", cfg.Chain(role.Primary), tt.want)
 			}
 		})
 	}
