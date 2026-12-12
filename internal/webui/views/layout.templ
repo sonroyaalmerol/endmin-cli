@@ -12,6 +12,9 @@ templ Layout(p Page) {
 		Repo:         p.Repo,
 		AssetVersion: p.AssetVersion,
 		StreamURL:    p.StreamURL,
+		Username:     p.Username,
+		Admin:        p.Admin,
+		SignedIn:     p.Tenant,
 		Nav: []layouts.NavLink{
 			{Label: "IDE", Href: "/workspace", Current: p.Active == "workspace"},
 			{Label: "Run History", Href: "/history", Current: p.Active == "history"},

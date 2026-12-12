@@ -2,6 +2,7 @@ package core
 
 import (
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -11,25 +12,27 @@ import (
 )
 
 type options struct {
-	agyPath           string
-	driver            Driver
-	agentDir          string
-	home              string
-	bridge            workflow.BridgeCommand
-	policy            agent.PermissionPolicy
-	logger            *slog.Logger
-	extensions        []Extension
-	permissionTimeout time.Duration
-	cancelGrace       time.Duration
-	model             string
-	effort            string
-	addDirs           []string
-	settings          *settings.Store
-	fileSystem        bool
-	withoutScratch    bool
-	starter           acp.Starter
-	runner            workflow.Runner
-	doer              workflow.Doer
+	agyPath            string
+	driver             Driver
+	agentDir           string
+	home               string
+	bridge             workflow.BridgeCommand
+	policy             agent.PermissionPolicy
+	logger             *slog.Logger
+	extensions         []Extension
+	permissionTimeout  time.Duration
+	cancelGrace        time.Duration
+	model              string
+	effort             string
+	addDirs            []string
+	settings           *settings.Store
+	fileSystem         bool
+	withoutScratch     bool
+	withoutAntigravity bool
+	homeSet            bool
+	starter            acp.Starter
+	runner             workflow.Runner
+	doer               workflow.Doer
 }
 
 type Option func(*options)
@@ -50,8 +53,14 @@ func WithAgentDir(dir string) Option {
 	return func(o *options) { o.agentDir = dir }
 }
 
-func withHome(home string) Option {
-	return func(o *options) { o.home = home }
+func WithHome(home string) Option {
+	return func(o *options) {
+		if strings.TrimSpace(home) == "" {
+			return
+		}
+		o.home = home
+		o.homeSet = true
+	}
 }
 
 func WithBridgeCommand(command workflow.BridgeCommand) Option {
@@ -116,6 +125,10 @@ func WithFileSystem(enabled bool) Option {
 
 func WithoutScratch() Option {
 	return func(o *options) { o.withoutScratch = true }
+}
+
+func WithoutAntigravity() Option {
+	return func(o *options) { o.withoutAntigravity = true }
 }
 
 func WithStarter(starter acp.Starter) Option {

@@ -83,6 +83,7 @@ const (
 	DetailGeminiRemainingFmt    = "%d%% Gemini quota remaining"
 	DetailQuotaCheckUnavailable = "quota check unavailable"
 	DetailQuotaUnverified       = "quota could not be verified"
+	DetailAntigravityDisabled   = "antigravity is disabled on this server"
 )
 
 func QuotaHTTPText(status int) string {

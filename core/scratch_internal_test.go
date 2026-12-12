@@ -19,7 +19,7 @@ func newScratchCore(t *testing.T, opts ...Option) (*Core, string) {
 	agentDir := t.TempDir()
 	options := []Option{
 		WithAgentDir(agentDir),
-		withHome(t.TempDir()),
+		WithHome(t.TempDir()),
 		WithStarter(acptest.NewHost().Starter()),
 	}
 	options = append(options, opts...)

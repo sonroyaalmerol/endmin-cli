@@ -99,6 +99,13 @@ func New(opts ...Option) (*Core, error) {
 	if cfg.driver == nil {
 		cfg.driver = AgyDriver(cfg.agyPath)
 	}
+	if cfg.withoutAntigravity {
+		switch cfg.driver.Name() {
+		case "api", "acp":
+		default:
+			return nil, ErrAntigravityOff
+		}
+	}
 	if cfg.logger == nil {
 		cfg.logger = slog.New(slog.DiscardHandler)
 	}
@@ -204,8 +211,9 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Logger:        c.opts.logger,
 		Events:        run.workflowEvent,
 		Policies:      c.policies(),
-		Runner:        c.opts.runner,
+		Runner:        c.runner(),
 		Doer:          c.opts.doer,
+		NoAntigravity: c.opts.withoutAntigravity,
 	}
 	if c.opts.settings != nil {
 		client := web.New()
@@ -290,6 +298,7 @@ func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string, cfg
 	if c.opts.starter != nil {
 		starter = c.opts.starter
 	}
+	cfg.Env = c.subprocessEnv(cfg.Env)
 	scratchDir := filepath.Join(c.opts.agentDir, "tmp")
 	if c.opts.withoutScratch {
 		scratchDir = ""
@@ -312,6 +321,69 @@ func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string, cfg
 		PermissionTimeout: defaults.permissionTimeout,
 		Logger:            c.opts.logger,
 	})
+}
+
+func (c *Core) runner() workflow.Runner {
+	if c.opts.runner != nil {
+		return c.opts.runner
+	}
+	if env := c.homeEnv(); env != nil {
+		return workflow.ExecRunner(env)
+	}
+	return nil
+}
+
+func (c *Core) subprocessEnv(base []string) []string {
+	if !c.opts.homeSet {
+		return base
+	}
+	if len(base) == 0 {
+		base = os.Environ()
+	}
+	return withHomeEnv(base, c.opts.home)
+}
+
+func (c *Core) homeEnv() []string {
+	if !c.opts.homeSet {
+		return nil
+	}
+	return withHomeEnv(os.Environ(), c.opts.home)
+}
+
+func withHomeEnv(base []string, home string) []string {
+	pairs := [][2]string{
+		{"HOME", home},
+		{"XDG_CONFIG_HOME", filepath.Join(home, ".config")},
+		{"XDG_DATA_HOME", filepath.Join(home, ".local", "share")},
+		{"XDG_CACHE_HOME", filepath.Join(home, ".cache")},
+		{"XDG_STATE_HOME", filepath.Join(home, ".local", "state")},
+	}
+	done := make(map[string]bool, len(pairs))
+	out := make([]string, 0, len(base)+len(pairs))
+	for _, entry := range base {
+		key, _, _ := strings.Cut(entry, "=")
+		matched := false
+		for _, pair := range pairs {
+			if pair[0] != key {
+				continue
+			}
+			matched = true
+			if !done[pair[0]] {
+				out = append(out, pair[0]+"="+pair[1])
+				done[pair[0]] = true
+			}
+			break
+		}
+		if !matched {
+			out = append(out, entry)
+		}
+	}
+	for _, pair := range pairs {
+		if !done[pair[0]] {
+			out = append(out, pair[0]+"="+pair[1])
+		}
+	}
+	return out
 }
 
 func (c *Core) policies() []agent.PermissionPolicy {
@@ -374,9 +446,18 @@ func (c *Core) Models(ctx context.Context) ([]Model, error) {
 		if err != nil || len(available) == 0 {
 			continue
 		}
-		return convertModels(available), nil
+		return c.filterModels(convertModels(available)), nil
 	}
 	return c.probeModels(ctx)
+}
+
+func (c *Core) filterModels(models []Model) []Model {
+	if !c.opts.withoutAntigravity {
+		return models
+	}
+	return slices.DeleteFunc(models, func(model Model) bool {
+		return strings.HasPrefix(model.ID, "antigravity/")
+	})
 }
 
 func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
@@ -405,7 +486,7 @@ func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
 	if err != nil {
 		return nil, err
 	}
-	return sessionModels(session), nil
+	return c.filterModels(sessionModels(session)), nil
 }
 
 func sessionModels(session *agent.Session) []Model {

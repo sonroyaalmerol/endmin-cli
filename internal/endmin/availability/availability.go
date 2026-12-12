@@ -132,6 +132,12 @@ func ProviderOf(key string) string {
 	return provider
 }
 
+var ErrAntigravityDisabled = errors.New("availability: " + DetailAntigravityDisabled)
+
+func AntigravityDisabled(context.Context) (Availability, error) {
+	return Availability{Status: StatusUnavailable, Detail: DetailAntigravityDisabled}, nil
+}
+
 type inflightReading struct {
 	done    chan struct{}
 	reading Reading

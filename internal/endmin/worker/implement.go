@@ -64,6 +64,9 @@ type ImplementInput struct {
 
 func RunImplementer(ctx context.Context, runner Runner, cfg Config, client *llm.Client, in ImplementInput) (ImplementResult, error) {
 	if modelconfig.IsAntigravity(in.Key) {
+		if cfg.NoAntigravity {
+			return ImplementResult{}, availability.ErrAntigravityDisabled
+		}
 		return runAntigravityImplementer(ctx, runner, modelconfig.AntigravityID(in.Key), in.Prompt, in.Cwd, in.Feed)
 	}
 	ref, err := modelRef(in.Key)
@@ -293,7 +296,7 @@ func (w *ImplementWorker) skipProvider(provider string) {
 }
 
 func (w *ImplementWorker) geminiReading(ctx context.Context) (availability.Reading, error) {
-	return GeminiReading(ctx, w.deps.Runner)
+	return w.deps.geminiReading(ctx)
 }
 
 func (w *ImplementWorker) geminiCheck(ctx context.Context) (availability.Availability, error) {

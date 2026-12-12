@@ -104,6 +104,7 @@ type Options struct {
 	Secrets         llm.SecretSource
 	Skills          endmin.SkillSource
 	Web             *web.Client
+	NoAntigravity   bool
 }
 
 type State struct {
@@ -263,12 +264,13 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		return nil, err
 	}
 	host.engine = endmin.New(host, opts.Runner, opts.Doer, endmin.Config{
-		AgentDir:   opts.AgentDir,
-		Endpoints:  opts.Endpoints,
-		Models:     opts.Models,
-		Secrets:    opts.Secrets,
-		Skills:     opts.Skills,
-		Classifier: endmin.NewJudge(opts.Models, host, opts.AgentDir),
+		AgentDir:      opts.AgentDir,
+		Endpoints:     opts.Endpoints,
+		Models:        opts.Models,
+		Secrets:       opts.Secrets,
+		Skills:        opts.Skills,
+		NoAntigravity: opts.NoAntigravity,
+		Classifier:    endmin.NewJudge(opts.Models, host, opts.AgentDir),
 		Events: func(kind string, data any) {
 			host.emit(EventType(kind), host.SessionID(), data)
 		},

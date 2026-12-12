@@ -21,10 +21,10 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	page := views.ConfigPage{
 		Page:           s.page("Endmin // Config", "config"),
 		Driver:         s.core.Driver(),
-		AgentDir:       s.opts.AgentDir,
+		AgentDir:       s.tenantLabel(s.opts.AgentDir),
 		DefaultModel:   defaults.Model,
 		DefaultEffort:  defaults.Effort,
-		DefaultCwd:     s.opts.DefaultCwd,
+		DefaultCwd:     s.tenantLabel(s.opts.DefaultCwd),
 		AddDirs:        append([]string(nil), defaults.AddDirs...),
 		PermissionWait: durationSetting(defaults.PermissionTimeout),
 		CancelGrace:    durationSetting(defaults.CancelGrace),
@@ -36,6 +36,8 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	page.Restart = s.configRestart(r)
 	page.Secrets = s.configSecrets(r)
 	page.ModelForm = s.configModelForm(r)
+	page.AntigravityOn = s.antigravityHome() != ""
+	page.Antigravity = s.antigravityCard(r, "")
 	page.RoutingJSON, page.RoutingOK = readRouting(s.opts.AgentDir)
 	for _, rec := range s.store.list() {
 		page.PolicyCount += rec.policyViolations()
@@ -114,6 +116,9 @@ func (s *Server) configGroups(r *http.Request) ([]views.ConfigGroup, []views.Con
 	byKey := make(map[string]views.ConfigEntry, len(entries))
 	skills := []views.ConfigEntry{}
 	for _, entry := range entries {
+		if s.opts.Tenant != nil && !tenantSettingWritable(entry.Key) {
+			continue
+		}
 		if strings.HasPrefix(entry.Key, "skills.") {
 			skills = append(skills, configEntry(entry, s.configEntryWritable(r, entry.Key)))
 			continue
@@ -151,6 +156,9 @@ func (s *Server) configGroups(r *http.Request) ([]views.ConfigGroup, []views.Con
 	other := views.ConfigGroup{ID: "other", Title: "Other", Description: "Settings without a dedicated group."}
 	for _, entry := range entries {
 		if used[entry.Key] || strings.HasPrefix(entry.Key, "skills.") {
+			continue
+		}
+		if s.opts.Tenant != nil && !tenantSettingWritable(entry.Key) {
 			continue
 		}
 		other.Entries = append(other.Entries, byKey[entry.Key])
@@ -220,7 +228,7 @@ func (s *Server) handleConfigRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	address := s.restartAddress(s.pendingRestart())
-	s.renderAt(w, r, http.StatusAccepted, views.ConfigRestarting(address))
+	s.renderAt(w, r, http.StatusAccepted, views.ConfigRestarting(address, s.opts.Tenant != nil))
 	if flusher, ok := w.(http.Flusher); ok {
 		flusher.Flush()
 	}

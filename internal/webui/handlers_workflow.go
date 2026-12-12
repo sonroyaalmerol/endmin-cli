@@ -18,7 +18,7 @@ func (s *Server) closeWorkflowStore(store workflow.Store) {
 }
 
 func (s *Server) handleWorkflow(w http.ResponseWriter, r *http.Request) {
-	page := views.WorkflowPage{Page: s.page("Endmin // Workflow", "workflow"), AgentDir: s.opts.AgentDir}
+	page := views.WorkflowPage{Page: s.page("Endmin // Workflow", "workflow"), AgentDir: s.tenantLabel(s.opts.AgentDir)}
 	store, err := openWorkflowStore(s.opts.AgentDir)
 	if err != nil {
 		page.Error = workflowStoreMessage(err)

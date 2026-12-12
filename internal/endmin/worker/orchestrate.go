@@ -35,24 +35,26 @@ const (
 )
 
 type Config struct {
-	Models  modelconfig.Config
-	Secrets llm.SecretSource
-	Skills  SkillSource
+	Models        modelconfig.Config
+	Secrets       llm.SecretSource
+	Skills        SkillSource
+	NoAntigravity bool
 }
 
 type Deps struct {
-	Host       ports.Host
-	Runner     Runner
-	Agy        *availability.AgyCatalog
-	Doer       availability.Doer
-	Endpoints  availability.Endpoints
-	Store      workflow.Store
-	Config     Config
-	Widgets    *Widgets
-	Escalator  *router.Escalator
-	Classifier *router.Classifier
-	LLM        *llm.Client
-	Loop       *ReviewLoop
+	Host          ports.Host
+	Runner        Runner
+	Agy           *availability.AgyCatalog
+	Doer          availability.Doer
+	Endpoints     availability.Endpoints
+	Store         workflow.Store
+	Config        Config
+	Widgets       *Widgets
+	Escalator     *router.Escalator
+	Classifier    *router.Classifier
+	LLM           *llm.Client
+	Loop          *ReviewLoop
+	NoAntigravity bool
 }
 
 type ToolResult struct {
@@ -135,14 +137,34 @@ func CommandRunner(runner Runner) availability.CommandRunner {
 
 func (d Deps) inventory(ctx context.Context) inventory.Set {
 	workerModels, workerErr := workerModelsFor(ctx, d.Config.Models, d.Store.AgentDir, d.Config.Secrets)
-	agy, agyErr := d.Agy.Models(ctx)
+	var agy []ports.Model
+	var agyErr error
+	if d.NoAntigravity {
+		agyErr = availability.ErrAntigravityDisabled
+	} else {
+		agy, agyErr = d.Agy.Models(ctx)
+	}
 	workerModels = slices.DeleteFunc(workerModels, func(model ports.Model) bool {
 		return d.Config.Models.Excluded(model.Provider)
 	})
-	if d.Config.Models.Excluded(modelconfig.DriverProvider) {
+	if d.NoAntigravity || d.Config.Models.Excluded(modelconfig.DriverProvider) {
 		agy = nil
 	}
 	return inventory.NewSet(workerModels, workerErr, agy, agyErr)
+}
+
+func (d Deps) geminiReading(ctx context.Context) (availability.Reading, error) {
+	if d.NoAntigravity {
+		return availability.Reading{Availability: availability.Availability{Status: availability.StatusUnavailable, Detail: availability.DetailAntigravityDisabled}}, nil
+	}
+	return GeminiReading(ctx, d.Runner)
+}
+
+func (d Deps) antigravityCheck(meter *availability.Meter) func(context.Context) (availability.Availability, error) {
+	if d.NoAntigravity {
+		return availability.AntigravityDisabled
+	}
+	return meter.Antigravity()
 }
 
 func (w *DiscoverWorker) ClearAwaiting() {
@@ -164,7 +186,7 @@ func (w *DiscoverWorker) addAwaiting(r role.Role) {
 }
 
 func (w *DiscoverWorker) geminiReading(ctx context.Context) (availability.Reading, error) {
-	return GeminiReading(ctx, w.deps.Runner)
+	return w.deps.geminiReading(ctx)
 }
 
 func (w *DiscoverWorker) chain(inv inventory.Set, cfg modelconfig.Config, r role.Role, requested string) (chain []string, notes []string, missing *inventory.Missing) {
@@ -210,7 +232,7 @@ func (w *DiscoverWorker) candidates(chain []string, skipProbe bool, meter *avail
 	for _, candidate := range meter.Candidates(workerKeys) {
 		byKey[candidate.Key] = candidate
 	}
-	gemini := meter.Antigravity()
+	gemini := w.deps.antigravityCheck(meter)
 	out := make([]availability.Candidate, 0, len(chain))
 	for _, key := range chain {
 		if modelconfig.IsAntigravity(key) {
@@ -452,6 +474,9 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		})
 		handoff = scoutOutput
 	} else {
+		if w.deps.NoAntigravity {
+			return ToolResult{}, availability.ErrAntigravityDisabled
+		}
 		schema, ok := pipeline.Lookup(pipeline.StageReview)
 		if !ok {
 			return ToolResult{}, errText(ErrAgyNoResult)

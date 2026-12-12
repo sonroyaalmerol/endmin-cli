@@ -81,6 +81,24 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		Model:   strings.TrimSpace(r.FormValue("model")),
 		Effort:  strings.TrimSpace(r.FormValue("effort")),
 	}
+	if s.opts.Tenant != nil {
+		cwd, err := s.tenantDir(task.Cwd)
+		if err != nil {
+			s.fail(w, r, http.StatusForbidden, "The working directory must be inside your home directory")
+			return
+		}
+		task.Cwd = cwd
+		dirs := make([]string, 0, len(task.AddDirs))
+		for _, dir := range task.AddDirs {
+			resolved, err := s.tenantDir(dir)
+			if err != nil {
+				s.fail(w, r, http.StatusForbidden, "Every added directory must be inside your home directory: "+dir)
+				return
+			}
+			dirs = append(dirs, resolved)
+		}
+		task.AddDirs = dirs
+	}
 	run, err := s.core.StartRun(context.WithoutCancel(r.Context()), task)
 	if err != nil {
 		s.fail(w, r, statusFor(err), err.Error())
@@ -293,7 +311,12 @@ func (s *Server) page(title, active string) views.Page {
 	if strings.TrimSpace(repo) == "" {
 		repo = s.opts.AgentDir
 	}
-	page := views.Page{Title: title, Active: active, Repo: repo, AssetVersion: s.assets.version}
+	page := views.Page{Title: title, Active: active, Repo: s.tenantLabel(repo), AssetVersion: s.assets.version}
+	if s.opts.Tenant != nil {
+		page.Tenant = true
+		page.Username = s.opts.Tenant.Username
+		page.Admin = s.opts.Tenant.Admin
+	}
 	for _, rec := range s.store.list() {
 		state := rec.status().State()
 		switch state.Key {
@@ -325,12 +348,15 @@ func parseDeliveryMode(value string) string {
 func (s *Server) composerFor(ctx context.Context, rec *record, mode string) views.Composer {
 	defaults := s.liveDefaults()
 	composer := views.Composer{
-		Cwd:     s.opts.DefaultCwd,
+		Cwd:     s.tenantLabel(s.opts.DefaultCwd),
 		AddDirs: strings.Join(defaults.AddDirs, "\n"),
 		Model:   defaults.Model,
 		Effort:  defaults.Effort,
 		Mode:    core.DeliverAsSteer,
 		Models:  s.modelOptions(ctx),
+	}
+	if s.opts.Tenant != nil {
+		composer.AddDirs = ""
 	}
 	if rec == nil {
 		return composer
@@ -345,6 +371,14 @@ func (s *Server) composerFor(ctx context.Context, rec *record, mode string) view
 	composer.AddDirs = strings.Join(rec.task.AddDirs, "\n")
 	if composer.Cwd == "" {
 		composer.Cwd = s.opts.DefaultCwd
+	}
+	if s.opts.Tenant != nil {
+		composer.Cwd = s.tenantLabel(composer.Cwd)
+		dirs := make([]string, 0, len(rec.task.AddDirs))
+		for _, dir := range rec.task.AddDirs {
+			dirs = append(dirs, s.tenantLabel(dir))
+		}
+		composer.AddDirs = strings.Join(dirs, "\n")
 	}
 	if status.Model != "" {
 		composer.Model = status.Model

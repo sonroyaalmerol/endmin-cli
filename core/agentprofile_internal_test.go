@@ -61,7 +61,7 @@ func TestStartRunInstallsCustomAgent(t *testing.T) {
 	c, err := New(
 		WithAgentDir(agentDir),
 		WithStarter(recorder.starter(starter.Starter())),
-		withHome(home),
+		WithHome(home),
 		WithLogger(slog.New(slog.DiscardHandler)),
 		WithCancelGrace(500*time.Millisecond),
 	)
@@ -122,7 +122,7 @@ func TestProbeModelsSkipsCustomAgent(t *testing.T) {
 	c, err := New(
 		WithAgentDir(t.TempDir()),
 		WithStarter(recorder.starter(starter.Starter())),
-		withHome(t.TempDir()),
+		WithHome(t.TempDir()),
 		WithLogger(slog.New(slog.DiscardHandler)),
 	)
 	if err != nil {

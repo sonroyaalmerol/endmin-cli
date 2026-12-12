@@ -2,15 +2,23 @@ package webui
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/sonroyaalmerol/endmin-cli/internal/atomicfile"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -18,6 +26,18 @@ const (
 	settingsRemoteWrites  = "web.remote_config_writes"
 	modelDriverRestartKey = "models.driver"
 )
+
+var tenantSettingKeys = []string{
+	"default.model",
+	"default.effort",
+	"permission.timeout",
+	"cancel.grace",
+	"skills.enabled",
+}
+
+func tenantSettingWritable(key string) bool {
+	return slices.Contains(tenantSettingKeys, key)
+}
 
 type liveDefaults struct {
 	Model             string
@@ -51,7 +71,7 @@ func (s *Server) liveDefaults() liveDefaults {
 	}
 	if value, err := store.List("add_dirs"); err != nil {
 		s.log.Warn("settings: read the add dirs", "error", err)
-	} else {
+	} else if s.opts.Tenant == nil {
 		out.AddDirs = value
 	}
 	if value, err := store.Duration("permission.timeout"); err != nil {
@@ -80,6 +100,9 @@ func (s *Server) remoteConfigWritable(r *http.Request) bool {
 	if s.opts.Settings == nil {
 		return false
 	}
+	if s.opts.Tenant != nil {
+		return true
+	}
 	if loopbackRemote(r.RemoteAddr) {
 		return true
 	}
@@ -98,6 +121,9 @@ func (s *Server) configWritable(r *http.Request, key string) bool {
 	def, ok := settings.Lookup(key)
 	if !ok {
 		return false
+	}
+	if s.opts.Tenant != nil {
+		return tenantSettingWritable(key)
 	}
 	if loopbackRemote(r.RemoteAddr) {
 		return true
@@ -123,9 +149,13 @@ func configEntry(entry settings.Entry, writable bool) views.ConfigEntry {
 	}
 }
 
-func snapshotRestart(store *settings.Store, logger *slog.Logger) map[string]string {
+func snapshotRestart(store *settings.Store, logger *slog.Logger, tenant bool) map[string]string {
 	snapshot := map[string]string{}
 	if store == nil {
+		return snapshot
+	}
+	if tenant {
+		snapshot[modelDriverRestartKey] = modelDriverValue(store, logger)
 		return snapshot
 	}
 	for _, def := range settings.Defs() {
@@ -159,6 +189,16 @@ func (s *Server) pendingRestart() []string {
 	if s.opts.Settings == nil || s.restartSnapshot == nil {
 		return nil
 	}
+	if s.opts.Tenant != nil {
+		keys := make([]string, 0, 1)
+		if previous, ok := s.restartSnapshot[modelDriverRestartKey]; ok {
+			if current := modelDriverValue(s.opts.Settings, s.log); current != previous {
+				keys = append(keys, modelDriverRestartKey)
+			}
+		}
+		slices.Sort(keys)
+		return keys
+	}
 	keys := make([]string, 0, len(s.restartSnapshot))
 	for _, def := range settings.Defs() {
 		if def.Apply != settings.ApplyRestart {
@@ -188,6 +228,7 @@ func (s *Server) configRestart(r *http.Request) views.ConfigRestart {
 		Keys:      keys,
 		CanSubmit: len(keys) > 0 && s.opts.Restart != nil && s.remoteConfigWritable(r),
 		Supported: s.opts.Restart != nil,
+		Tenant:    s.opts.Tenant != nil,
 	}
 }
 
@@ -204,6 +245,9 @@ func (s *Server) restartAddress(keys []string) string {
 }
 
 func (s *Server) configEntryWritable(r *http.Request, key string) bool {
+	if s.opts.Tenant != nil {
+		return tenantSettingWritable(key)
+	}
 	if !s.remoteConfigWritable(r) {
 		return false
 	}
@@ -351,6 +395,15 @@ func (s *Server) handleConfigModels(w http.ResponseWriter, r *http.Request) {
 			doc = raw[0]
 		}
 		form = modelFormFromDoc([]byte(doc))
+		if s.opts.Tenant != nil {
+			sanitized, err := s.tenantModelDoc([]byte(doc))
+			if err != nil {
+				form.Error = err.Error()
+				s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)
+				return
+			}
+			doc = string(sanitized)
+		}
 		if err := s.opts.Settings.SetModelConfig([]byte(doc)); err != nil {
 			form.Error = err.Error()
 			s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)
@@ -369,6 +422,15 @@ func (s *Server) handleConfigModels(w http.ResponseWriter, r *http.Request) {
 			form.Error = err.Error()
 			s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)
 			return
+		}
+		if s.opts.Tenant != nil {
+			sanitized, err := s.tenantModelDoc(doc)
+			if err != nil {
+				form.Error = err.Error()
+				s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)
+				return
+			}
+			doc = sanitized
 		}
 		if err := s.opts.Settings.SetModelConfig(doc); err != nil {
 			form.Error = err.Error()
@@ -407,12 +469,34 @@ func (s *Server) configModelForm(r *http.Request) views.ConfigModelForm {
 	}
 	form.Models = s.modelOptions(r.Context())
 	form.Writable = s.remoteConfigWritable(r)
+	s.applyTenantModelForm(&form)
 	return form
+}
+
+func (s *Server) applyTenantModelForm(form *views.ConfigModelForm) {
+	if s.opts.Tenant == nil {
+		return
+	}
+	current := form.Driver
+	if s.tenantDriver(current) != nil {
+		current = ""
+	}
+	form.DriverOptions = s.tenantDriverOptions(current)
+	form.HideAPIKeyEnv = true
+}
+
+func (s *Server) tenantDriverOptions(current string) []primitives.SelectOption {
+	values := [][2]string{{"agy", "agy"}, {"api", "api"}}
+	if s.opts.Tenant.AntigravityOff {
+		values = [][2]string{{"api", "api"}}
+	}
+	return views.ConfigTextOptions(current, "default (server)", values)
 }
 
 func (s *Server) renderModelSection(w http.ResponseWriter, r *http.Request, status int, form views.ConfigModelForm) {
 	form.Models = s.modelOptions(r.Context())
 	form.Writable = s.remoteConfigWritable(r)
+	s.applyTenantModelForm(&form)
 	s.renderAt(w, r, status, views.ConfigModelSection(form), views.ConfigRestartBanner(s.configRestart(r), true))
 }
 
@@ -427,6 +511,22 @@ func (s *Server) configSecretRow(r *http.Request, name string) views.ConfigSecre
 func (s *Server) configSecretNames() ([]string, error) {
 	names := []string{settings.SecretBrave}
 	seen := map[string]bool{settings.SecretBrave: true}
+	if s.opts.Tenant != nil {
+		builtins := modelconfig.BuiltinProviders()
+		providers := make([]string, 0, len(builtins))
+		for provider := range builtins {
+			providers = append(providers, provider)
+		}
+		sort.Strings(providers)
+		for _, provider := range providers {
+			name := settings.ProviderSecretName(provider)
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
 	if cfg, err := s.opts.Settings.ModelConfig(); err == nil {
 		providers := make([]string, 0, len(cfg.Providers))
 		for provider := range cfg.Providers {
@@ -489,4 +589,90 @@ func (s *Server) handleConfigSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/config", http.StatusSeeOther)
+}
+
+const maxAntigravityToken = 64 * 1024
+
+func (s *Server) antigravityCard(r *http.Request, errText string) views.ConfigAntigravity {
+	card := views.ConfigAntigravity{Writable: s.remoteConfigWritable(r), Error: errText}
+	home := s.antigravityHome()
+	if home == "" {
+		return card
+	}
+	info, err := os.Stat(antigravityTokenPath(home))
+	if err != nil || info.IsDir() {
+		return card
+	}
+	card.SignedIn = true
+	card.Updated = info.ModTime().UTC().Format(time.RFC3339)
+	return card
+}
+
+func (s *Server) renderAntigravityCard(w http.ResponseWriter, r *http.Request, status int, errText, message string) {
+	card := views.ConfigAntigravityCard(s.antigravityCard(r, errText))
+	if message == "" {
+		s.renderAt(w, r, status, card)
+		return
+	}
+	s.renderAt(w, r, status, card, views.ConfigAntigravityToast(message, "ok"))
+}
+
+func (s *Server) handleAntigravityToken(w http.ResponseWriter, r *http.Request) {
+	home := s.antigravityHome()
+	if home == "" {
+		s.fail(w, r, http.StatusNotFound, "Antigravity sign-in is not available")
+		return
+	}
+	if !s.remoteConfigWritable(r) {
+		s.fail(w, r, http.StatusForbidden, "Config writes are not allowed for this client")
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.fail(w, r, http.StatusBadRequest, "Invalid form")
+		return
+	}
+	token := strings.TrimSpace(r.FormValue("token"))
+	switch {
+	case token == "":
+		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "Paste the token contents first.", "")
+		return
+	case len(token) > maxAntigravityToken:
+		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "The token exceeds the 64 KiB limit.", "")
+		return
+	}
+	path := antigravityTokenPath(home)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "Could not prepare the token folder: "+err.Error(), "")
+		return
+	}
+	if err := atomicfile.Write(path, []byte(token), 0o600); err != nil {
+		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "Could not save the token: "+err.Error(), "")
+		return
+	}
+	if r.Header.Get("HX-Request") != "true" {
+		http.Redirect(w, r, "/config", http.StatusSeeOther)
+		return
+	}
+	s.renderAntigravityCard(w, r, http.StatusOK, "", "Saved the Antigravity login.")
+}
+
+func (s *Server) handleAntigravityTokenDelete(w http.ResponseWriter, r *http.Request) {
+	home := s.antigravityHome()
+	if home == "" {
+		s.fail(w, r, http.StatusNotFound, "Antigravity sign-in is not available")
+		return
+	}
+	if !s.remoteConfigWritable(r) {
+		s.fail(w, r, http.StatusForbidden, "Config writes are not allowed for this client")
+		return
+	}
+	if err := os.Remove(antigravityTokenPath(home)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "Could not remove the token: "+err.Error(), "")
+		return
+	}
+	if r.Header.Get("HX-Request") != "true" {
+		http.Redirect(w, r, "/config", http.StatusSeeOther)
+		return
+	}
+	s.renderAntigravityCard(w, r, http.StatusOK, "", "Removed the Antigravity login.")
 }

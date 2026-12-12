@@ -27,6 +27,7 @@ type Options struct {
 	MaxRuns           int
 	Settings          *settings.Store
 	Restart           func() error
+	Tenant            *Tenant
 }
 
 type Server struct {
@@ -37,6 +38,8 @@ type Server struct {
 	assets  *assets
 	mux     *http.ServeMux
 	handler http.Handler
+
+	tenantRoot string
 
 	modelsMu     sync.Mutex
 	models       []core.Model
@@ -57,6 +60,16 @@ func New(c *core.Core, o Options) *Server {
 	if o.MaxRuns <= 0 {
 		o.MaxRuns = defaultMaxRuns
 	}
+	if o.Tenant != nil {
+		tenant := *o.Tenant
+		root, err := tenantRootDir(tenant.Root)
+		if err != nil {
+			panic(err)
+		}
+		tenant.Root = root
+		o.Tenant = &tenant
+		o.DefaultCwd = root
+	}
 	if o.DefaultCwd == "" {
 		if cwd, err := os.Getwd(); err == nil {
 			o.DefaultCwd = cwd
@@ -75,7 +88,10 @@ func New(c *core.Core, o Options) *Server {
 		mux:             http.NewServeMux(),
 		now:             time.Now,
 		done:            make(chan struct{}),
-		restartSnapshot: snapshotRestart(o.Settings, o.Logger),
+		restartSnapshot: snapshotRestart(o.Settings, o.Logger, o.Tenant != nil),
+	}
+	if o.Tenant != nil {
+		s.tenantRoot = o.Tenant.Root
 	}
 	s.routes()
 	var h http.Handler = s.mux
@@ -130,6 +146,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /config/settings/{key}/reset", s.handleConfigReset)
 	s.mux.HandleFunc("POST /config/models", s.handleConfigModels)
 	s.mux.HandleFunc("POST /config/secrets/{name...}", s.handleConfigSecret)
+	s.mux.HandleFunc("POST /config/antigravity/token", s.handleAntigravityToken)
+	s.mux.HandleFunc("POST /config/antigravity/token/delete", s.handleAntigravityTokenDelete)
 	s.mux.HandleFunc("POST /config/close-finished", s.handleCloseFinished)
 	s.mux.HandleFunc("GET /runs/{id}/stream", s.handleStream)
 	s.mux.HandleFunc("GET /runs/{id}/tools/{tool}", s.handleTool)

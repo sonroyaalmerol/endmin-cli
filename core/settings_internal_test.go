@@ -183,7 +183,7 @@ func TestStartRunUsesTheSettingsModel(t *testing.T) {
 			opts := append([]Option{
 				WithAgentDir(t.TempDir()),
 				WithStarter(starter.Starter()),
-				withHome(t.TempDir()),
+				WithHome(t.TempDir()),
 				WithLogger(slog.New(slog.DiscardHandler)),
 				WithCancelGrace(500 * time.Millisecond),
 				WithSettings(store),

@@ -37,7 +37,11 @@ func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	created := filepath.Join(base, name)
-	if err := os.Mkdir(created, 0o755); err != nil {
+	perm := fs.FileMode(0o755)
+	if s.opts.Tenant != nil {
+		perm = 0o700
+	}
+	if err := os.Mkdir(created, perm); err != nil {
 		browser := s.dirBrowser(base, target, hidden)
 		browser.Error = "Could not create folder: " + mkdirMessage(err)
 		browser.NewName = name
@@ -45,7 +49,7 @@ func (s *Server) handleMkdir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	browser := s.dirBrowser(created, target, hidden)
-	browser.Notice = "Created " + created
+	browser.Notice = "Created " + s.tenantLabel(created)
 	s.render(w, r, http.StatusOK, views.DirBrowserBody(browser))
 }
 
@@ -76,6 +80,9 @@ func mkdirMessage(err error) string {
 }
 
 func (s *Server) resolveDir(raw string) string {
+	if s.opts.Tenant != nil {
+		return s.tenantPath(raw)
+	}
 	value := strings.TrimSpace(raw)
 	home, homeErr := os.UserHomeDir()
 	if homeErr != nil {
@@ -109,6 +116,7 @@ func (s *Server) dirBrowser(raw, target string, hidden bool) views.DirBrowser {
 	if homeErr != nil {
 		home = ""
 	}
+	display := path
 	browser := views.DirBrowser{
 		Path:   path,
 		Target: views.DirTarget(target),
@@ -116,22 +124,33 @@ func (s *Server) dirBrowser(raw, target string, hidden bool) views.DirBrowser {
 		Home:   home,
 		Crumbs: dirCrumbs(path),
 	}
+	if s.opts.Tenant != nil {
+		display = s.tenantLabel(path)
+		browser.Path = display
+		browser.Home = s.tenantLabel(s.tenantRoot)
+		browser.Crumbs = tenantCrumbs(s.tenantRoot, path)
+	}
 	if parent := filepath.Dir(path); parent != path {
-		browser.Parent = parent
+		if s.opts.Tenant == nil || path != s.tenantRoot {
+			browser.Parent = parent
+			if s.opts.Tenant != nil {
+				browser.Parent = s.tenantLabel(parent)
+			}
+		}
 	}
 	info, err := os.Stat(path)
 	switch {
 	case err != nil:
-		browser.Error = dirErrorMessage(path, err)
+		browser.Error = dirErrorMessage(display, err)
 		return browser
 	case !info.IsDir():
-		browser.Error = path + " is not a folder"
+		browser.Error = display + " is not a folder"
 		return browser
 	}
 	browser.Exists = true
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		browser.Error = dirErrorMessage(path, err)
+		browser.Error = dirErrorMessage(display, err)
 		return browser
 	}
 	for _, entry := range entries {
@@ -157,7 +176,11 @@ func (s *Server) dirBrowser(raw, target string, hidden bool) views.DirBrowser {
 			browser.Truncated = true
 			continue
 		}
-		browser.Entries = append(browser.Entries, views.DirEntry{Name: name, Path: child, Hidden: isHidden, Link: link})
+		entryPath := child
+		if s.opts.Tenant != nil {
+			entryPath = s.tenantLabel(child)
+		}
+		browser.Entries = append(browser.Entries, views.DirEntry{Name: name, Path: entryPath, Hidden: isHidden, Link: link})
 	}
 	sort.SliceStable(browser.Entries, func(i, j int) bool {
 		return strings.ToLower(browser.Entries[i].Name) < strings.ToLower(browser.Entries[j].Name)

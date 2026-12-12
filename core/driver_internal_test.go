@@ -24,7 +24,7 @@ func TestACPDriverRunsRawArgvWithoutAgyProfile(t *testing.T) {
 	c, err := New(
 		WithAgentDir(agentDir),
 		WithStarter(recorder.starter(starter.Starter())),
-		withHome(t.TempDir()),
+		WithHome(t.TempDir()),
 		WithLogger(slog.New(slog.DiscardHandler)),
 		WithCancelGrace(500*time.Millisecond),
 		WithDriver(ACPDriver("/usr/local/bin/other-agent", "--stdio", "--profile", "fast")),

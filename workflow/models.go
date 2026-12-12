@@ -6,6 +6,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 )
 
 func (h *Host) Current() *endmin.Current {
@@ -152,6 +153,9 @@ func (h *Host) Available(context.Context) ([]endmin.Model, error) {
 	}
 	out := make([]endmin.Model, 0, len(models.AvailableModels))
 	for _, model := range models.AvailableModels {
+		if h.opts.NoAntigravity && modelconfig.IsAntigravity(model.ModelID) {
+			continue
+		}
 		out = append(out, endmin.Model{
 			Provider:     endmin.DriverProvider,
 			ID:           model.ModelID,
@@ -177,6 +181,10 @@ func (h *Host) refreshModel() {
 }
 
 type Runner = endmin.Runner
+
+func ExecRunner(env []string) Runner {
+	return endmin.ExecRunner{Env: env}
+}
 
 type Doer = endmin.Doer
 

@@ -159,13 +159,13 @@ templ ConfigRestartBanner(restart ConfigRestart, oob bool) {
 				<span class="min-w-0 break-all font-body text-body-md text-light-on-primary-container dark:text-dark-on-primary-container">{ restart.Summary() }</span>
 			</div>
 			if restart.CanSubmit {
-				<form hx-post="/config/restart" hx-target="#restart-banner" hx-swap="outerHTML" hx-confirm="Restart endmin-web? Every live run will be stopped." data-confirm-label="Restart endmin-web" data-confirm-tone="danger" class="shrink-0">
+				<form hx-post="/config/restart" hx-target="#restart-banner" hx-swap="outerHTML" hx-confirm={ restart.ConfirmText() } data-confirm-label={ restart.ConfirmLabel() } data-confirm-tone="danger" class="shrink-0">
 					@primitives.Button(primitives.ButtonProps{Label: "Restart now", Type: "submit", Variant: primitives.ButtonPrimary})
 				</form>
 			} else if restart.Supported {
 				<span class="shrink-0 font-body text-body-sm text-light-on-primary-container dark:text-dark-on-primary-container">Read-only for this client.</span>
 			} else {
-				<span class="shrink-0 font-body text-body-sm text-light-on-primary-container dark:text-dark-on-primary-container">Restart endmin-web to apply.</span>
+				<span class="shrink-0 font-body text-body-sm text-light-on-primary-container dark:text-dark-on-primary-container">{ restart.ApplyHint() }</span>
 			}
 		</div>
 	} else {
@@ -173,7 +173,7 @@ templ ConfigRestartBanner(restart ConfigRestart, oob bool) {
 	}
 }
 
-templ ConfigRestarting(addr string) {
+templ ConfigRestarting(addr string, tenant bool) {
 	<div
 		id="restart-banner"
 		data-restart-wait="true"
@@ -183,7 +183,11 @@ templ ConfigRestarting(addr string) {
 		class="sticky top-0 z-30 flex min-w-0 flex-col gap-gutter-xs rounded-xs border border-light-primary dark:border-dark-primary bg-light-primary-container dark:bg-dark-primary-container px-gutter-lg py-gutter-md shadow-md"
 	>
 		<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-primary-container dark:text-dark-on-primary-container">Restarting…</span>
-		<span class="font-body text-body-sm text-light-on-primary-container dark:text-dark-on-primary-container">The server is shutting down. This page reloads once it answers again.</span>
+		if tenant {
+			<span class="font-body text-body-sm text-light-on-primary-container dark:text-dark-on-primary-container">Your workspace is restarting and its live runs were stopped. This page reloads once it answers again.</span>
+		} else {
+			<span class="font-body text-body-sm text-light-on-primary-container dark:text-dark-on-primary-container">The server is shutting down. This page reloads once it answers again.</span>
+		}
 	</div>
 }
 
@@ -224,6 +228,57 @@ templ ConfigSecretRow(secret ConfigSecret) {
 		} else {
 			<span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Read-only for this client.</span>
 		}
+	</div>
+}
+
+templ ConfigAntigravityCard(card ConfigAntigravity) {
+	<div
+		data-antigravity-card="true"
+		class="flex min-w-0 flex-col gap-gutter-sm rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md"
+	>
+		<div class="flex min-w-0 flex-wrap items-center gap-gutter-sm">
+			<span class="min-w-0 break-all font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">~/.gemini/antigravity-cli/antigravity-oauth-token</span>
+			if card.SignedIn {
+				@primitives.Badge(primitives.BadgeProps{Label: "signed in", Variant: primitives.BadgeSuccess})
+			} else {
+				@primitives.Badge(primitives.BadgeProps{Label: "not signed in", Variant: primitives.BadgeStatus})
+			}
+		</div>
+		if card.Updated != "" {
+			<span class="font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">updated { card.Updated }</span>
+		}
+		<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Sign in with `agy` on your own machine, then paste the contents of ~/.gemini/antigravity-cli/antigravity-oauth-token.</p>
+		if card.Writable {
+			<form
+				hx-post="/config/antigravity/token"
+				hx-target="closest [data-antigravity-card]"
+				hx-swap="outerHTML"
+				class="flex min-w-0 flex-col gap-gutter-sm sm:flex-row sm:items-end"
+			>
+				<div class="min-w-0 flex-1">
+					@primitives.Textarea(primitives.TextareaProps{ID: "antigravity-token", Name: "token", Label: "antigravity-oauth-token", Rows: 4})
+				</div>
+				<div class="flex shrink-0 items-center gap-gutter-sm">
+					@primitives.Button(primitives.ButtonProps{Label: "Save", Type: "submit", Variant: primitives.ButtonPrimary})
+				</div>
+			</form>
+			if card.SignedIn {
+				<form hx-post="/config/antigravity/token/delete" hx-target="closest [data-antigravity-card]" hx-swap="outerHTML" hx-confirm="Remove the stored Antigravity token?" data-confirm-label="Remove token" data-confirm-tone="danger">
+					@primitives.Button(primitives.ButtonProps{Label: "Remove", Type: "submit", Variant: primitives.ButtonDanger})
+				</form>
+			}
+			if card.Error != "" {
+				<span class="min-w-0 break-all font-body text-body-sm text-light-error dark:text-dark-error">{ card.Error }</span>
+			}
+		} else {
+			<span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Read-only for this client.</span>
+		}
+	</div>
+}
+
+templ ConfigAntigravityToast(message string, level string) {
+	<div hx-swap-oob="beforeend:#toasts">
+		@Toast(message, level)
 	</div>
 }
 
@@ -376,13 +431,17 @@ templ configModelRouting(form ConfigModelForm) {
 	}
 }
 
-templ configModelProviderRow(row ConfigProviderRow, writable bool) {
+templ configModelProviderRow(row ConfigProviderRow, writable bool, hideAPIKeyEnv bool) {
 	<div data-ui-list-row="true" class="flex min-w-0 flex-col gap-gutter-sm rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md">
 		<input type="hidden" name="provider.row" value={ row.Token } disabled?={ !writable }/>
 		<div class="grid min-w-0 grid-cols-1 gap-gutter-sm md:grid-cols-3">
 			@primitives.Input(primitives.InputProps{ID: "provider-" + row.Token + "-name", Name: "provider." + row.Token + ".name", Label: "Name", Value: row.Name, Placeholder: "my-provider", Disabled: !writable})
 			@primitives.Input(primitives.InputProps{ID: "provider-" + row.Token + "-base-url", Name: "provider." + row.Token + ".baseURL", Label: "Base URL", Value: row.BaseURL, Placeholder: "https://api.example.com/v1", Disabled: !writable})
-			@primitives.Input(primitives.InputProps{ID: "provider-" + row.Token + "-api-key-env", Name: "provider." + row.Token + ".apiKeyEnv", Label: "API key env", Value: row.APIKeyEnv, Placeholder: "EXAMPLE_API_KEY", Disabled: !writable})
+			if hideAPIKeyEnv {
+				<input type="hidden" name={ "provider." + row.Token + ".apiKeyEnv" } value={ row.APIKeyEnv }/>
+			} else {
+				@primitives.Input(primitives.InputProps{ID: "provider-" + row.Token + "-api-key-env", Name: "provider." + row.Token + ".apiKeyEnv", Label: "API key env", Value: row.APIKeyEnv, Placeholder: "EXAMPLE_API_KEY", Disabled: !writable})
+			}
 		</div>
 		<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
 			<div class="flex min-w-0 flex-wrap items-center gap-gutter-lg">
@@ -404,12 +463,12 @@ templ configModelProviders(form ConfigModelForm) {
 			<div data-ui-list-editor="true" class="flex min-w-0 flex-col gap-gutter-sm">
 				<div data-ui-list-rows="true" class="flex min-w-0 flex-col gap-gutter-sm">
 					for _, row := range form.Providers {
-						@configModelProviderRow(row, form.Writable)
+						@configModelProviderRow(row, form.Writable, form.HideAPIKeyEnv)
 					}
 				</div>
 				if form.Writable {
 					<template data-ui-list-template="true">
-						@configModelProviderRow(form.ProviderTemplate, true)
+						@configModelProviderRow(form.ProviderTemplate, true, form.HideAPIKeyEnv)
 					</template>
 					<div class="flex flex-wrap items-center gap-gutter-sm">
 						@primitives.Button(primitives.ButtonProps{Label: "Add provider", Icon: "add", Variant: primitives.ButtonSecondary, Attributes: templ.Attributes{"data-ui-list-add": "true"}})
@@ -539,15 +598,13 @@ templ configModelBehavior(form ConfigModelForm) {
 
 templ configModelAdvanced(form ConfigModelForm) {
 	@configModelBlock("model-config-advanced", "Advanced", "Driver override, raw routing and preset overrides.", false) {
-		<div class="flex min-w-0 flex-col gap-gutter-sm">
-			<div class="flex flex-wrap items-end gap-gutter-sm">
-				<div class="min-w-48 flex-1">
-					@primitives.Select(primitives.SelectProps{ID: "model-driver", Name: "driver", Label: "Driver", Options: ConfigModelDriverOptions(form.Driver), Attributes: ConfigModelSelectAttrs(form.Writable)})
-				</div>
-				@primitives.Badge(primitives.BadgeProps{Label: "restart required", Variant: primitives.BadgeNumeric})
+		<div class="flex flex-wrap items-end gap-gutter-sm">
+			<div class="min-w-48 flex-1">
+				@primitives.Select(primitives.SelectProps{ID: "model-driver", Name: "driver", Label: "Driver", Options: form.DriverOptions, Attributes: ConfigModelSelectAttrs(form.Writable)})
 			</div>
-			<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Overrides the driver fallback on the next start; empty uses the settings driver.</p>
+			@primitives.Badge(primitives.BadgeProps{Label: "restart required", Variant: primitives.BadgeNumeric})
 		</div>
+		<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Overrides the driver fallback on the next start; empty uses the settings driver.</p>
 		@primitives.Textarea(primitives.TextareaProps{ID: "model-router", Name: "router", Label: "router JSON", Value: form.RouterJSON, Rows: 8, Attributes: ConfigModelTextareaAttrs(form.Writable)})
 		@primitives.Textarea(primitives.TextareaProps{ID: "model-presets", Name: "presets", Label: "presets JSON", Value: form.PresetsJSON, Rows: 8, Attributes: ConfigModelTextareaAttrs(form.Writable)})
 		<details class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant">
@@ -591,6 +648,17 @@ templ ConfigPageView(c ConfigPage) {
 						for _, group := range c.Groups {
 							@ConfigSettingGroup(group, "", "", c.Models)
 						}
+					</div>
+				</section>
+			}
+			if c.AntigravityOn {
+				<section class="grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl">
+					<div class="flex flex-col gap-gutter-xs">
+						<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Antigravity</h2>
+						<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Bring your own agy login. The token is stored for this account only and is never rendered back.</p>
+					</div>
+					<div class="flex min-w-0 flex-col gap-gutter-md">
+						@ConfigAntigravityCard(c.Antigravity)
 					</div>
 				</section>
 			}

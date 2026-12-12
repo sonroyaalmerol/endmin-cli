@@ -10,4 +10,5 @@ var (
 	ErrInvalidExtension = errors.New("core: invalid extension")
 	ErrDriverCommand    = errors.New("core: the driver command is empty")
 	ErrNoPrimaryModel   = errors.New("core: the api driver has no primary model")
+	ErrAntigravityOff   = errors.New("core: antigravity is disabled; use the api or acp driver")
 )

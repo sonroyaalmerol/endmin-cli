@@ -37,6 +37,7 @@ func (e modelFormError) Error() string {
 func newModelForm() views.ConfigModelForm {
 	defaults := modelconfig.Config{}.FastBreakerConfig()
 	form := views.ConfigModelForm{
+		DriverOptions:    views.ConfigModelDriverOptions(""),
 		ProviderTemplate: views.ConfigProviderRow{Token: views.ConfigModelRowPlaceholder},
 		Builtins:         views.ConfigModelBuiltins(),
 		FastDefaults: views.ConfigFastDefaults{
@@ -109,6 +110,7 @@ func modelFormFromDoc(doc []byte) views.ConfigModelForm {
 		}
 	}
 	form.Driver = cfg.Driver
+	form.DriverOptions = views.ConfigModelDriverOptions(cfg.Driver)
 	top := map[string]json.RawMessage{}
 	if err := json.Unmarshal(doc, &top); err == nil {
 		form.RouterJSON = prettyRaw(top["router"])
@@ -153,7 +155,68 @@ func modelFormFromValues(form url.Values) views.ConfigModelForm {
 	out.RouterJSON = strings.TrimSpace(form.Get("router"))
 	out.PresetsJSON = strings.TrimSpace(form.Get("presets"))
 	out.Driver = strings.TrimSpace(form.Get("driver"))
+	out.DriverOptions = views.ConfigModelDriverOptions(out.Driver)
 	return out
+}
+
+func (s *Server) tenantModelDoc(doc []byte) ([]byte, error) {
+	cfg, err := modelconfig.Parse(doc, nil)
+	if err != nil {
+		return nil, modelFormError{detail: err.Error()}
+	}
+	if err := s.tenantDriver(cfg.Driver); err != nil {
+		return nil, err
+	}
+	if s.opts.Tenant.AntigravityOff {
+		for _, key := range cfg.Preferences {
+			if modelconfig.IsAntigravity(key) {
+				return nil, modelFormError{field: "preferences", detail: "antigravity models are not available on this server"}
+			}
+		}
+		for _, r := range role.All {
+			for _, key := range cfg.Chain(r) {
+				if modelconfig.IsAntigravity(key) {
+					return nil, modelFormError{field: "roles." + r.String(), detail: "antigravity models are not available on this server"}
+				}
+			}
+		}
+	}
+	top := map[string]json.RawMessage{}
+	if !blankModelDoc(doc) {
+		if err := json.Unmarshal(doc, &top); err != nil {
+			return nil, modelFormError{detail: "the model config is not a JSON object"}
+		}
+		if top == nil {
+			top = map[string]json.RawMessage{}
+		}
+	}
+	if err := setModelValue(top, "driver", cfg.Driver); err != nil {
+		return nil, err
+	}
+	out, err := json.MarshalIndent(top, "", "  ")
+	if err != nil {
+		return nil, modelFormError{detail: err.Error()}
+	}
+	return out, nil
+}
+
+func (s *Server) tenantDriver(driver string) error {
+	if s.opts.Tenant == nil {
+		return nil
+	}
+	switch strings.TrimSpace(driver) {
+	case "", "api":
+		return nil
+	case "agy":
+		if s.opts.Tenant.AntigravityOff {
+			return modelFormError{field: "driver", detail: "antigravity is disabled on this server"}
+		}
+		return nil
+	case "acp":
+		return modelFormError{field: "driver", detail: "acp is not available for tenant accounts"}
+	default:
+		return modelFormError{field: "driver", detail: "must be empty, agy or api"}
+	}
 }
 
 func modelDocFromForm(base []byte, form url.Values) ([]byte, error) {

@@ -21,14 +21,15 @@ import (
 )
 
 type Config struct {
-	AgentDir   string
-	Endpoints  availability.Endpoints
-	Models     modelconfig.Config
-	Secrets    llm.SecretSource
-	Skills     worker.SkillSource
-	Events     func(kind string, data any)
-	Classifier Classifier
-	Knowledge  Indexer
+	AgentDir      string
+	Endpoints     availability.Endpoints
+	Models        modelconfig.Config
+	Secrets       llm.SecretSource
+	Skills        worker.SkillSource
+	Events        func(kind string, data any)
+	Classifier    Classifier
+	Knowledge     Indexer
+	NoAntigravity bool
 }
 
 type Classifier interface {
@@ -135,15 +136,16 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		doer = availability.DefaultDoer()
 	}
 	deps := worker.Deps{
-		Host:      host,
-		Runner:    runner,
-		Doer:      doer,
-		Endpoints: cfg.Endpoints,
-		Store:     workflow.New(agentDir),
-		Config:    worker.Config{Models: cfg.Models, Secrets: cfg.Secrets, Skills: cfg.Skills},
-		Agy:       worker.NewAgyCatalog(runner),
-		Escalator: router.NewEscalator(),
-		Loop:      worker.NewReviewLoop(),
+		Host:          host,
+		Runner:        runner,
+		Doer:          doer,
+		Endpoints:     cfg.Endpoints,
+		Store:         workflow.New(agentDir),
+		Config:        worker.Config{Models: cfg.Models, Secrets: cfg.Secrets, Skills: cfg.Skills, NoAntigravity: cfg.NoAntigravity},
+		Agy:           worker.NewAgyCatalog(runner),
+		Escalator:     router.NewEscalator(),
+		Loop:          worker.NewReviewLoop(),
+		NoAntigravity: cfg.NoAntigravity,
 	}
 	if cfg.Knowledge == nil {
 		cfg.Knowledge = knowledge.NewIndexer(deps.Store.DB())

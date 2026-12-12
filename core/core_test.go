@@ -3,7 +3,9 @@ package core_test
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -361,4 +363,125 @@ func TestSetModelAndEffort(t *testing.T) {
 		}
 		return seen["model"] == "gemini-4-neon-low"
 	}, "the model and effort calls")
+}
+
+func TestWithoutAntigravityRefusesTheAgyDriver(t *testing.T) {
+	_, err := core.New(core.WithAgentDir(t.TempDir()), core.WithoutAntigravity())
+	if !errors.Is(err, core.ErrAntigravityOff) {
+		t.Fatalf("core.New error = %v, want the antigravity refusal", err)
+	}
+	c, err := core.New(core.WithAgentDir(t.TempDir()), core.WithoutAntigravity(), core.WithDriver(core.APIDriver(core.APIOptions{Models: []string{"zai/glm-5"}})))
+	if err != nil {
+		t.Fatalf("core.New with the api driver: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+	if got := c.Driver(); got != "api" {
+		t.Fatalf("Driver = %q, want api", got)
+	}
+}
+
+func TestWithoutAntigravityFiltersAntigravityModels(t *testing.T) {
+	c, err := core.New(
+		core.WithAgentDir(t.TempDir()),
+		core.WithLogger(slog.New(slog.DiscardHandler)),
+		core.WithoutAntigravity(),
+		core.WithDriver(core.APIDriver(core.APIOptions{Models: []string{"antigravity/gemini-x", "zai/glm-5"}})),
+	)
+	if err != nil {
+		t.Fatalf("core.New: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+	models, err := c.Models(context.Background())
+	if err != nil {
+		t.Fatalf("Models: %v", err)
+	}
+	found := false
+	for _, model := range models {
+		if strings.HasPrefix(model.ID, "antigravity/") {
+			t.Fatalf("Models lists antigravity model %q", model.ID)
+		}
+		if model.ID == "zai/glm-5" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("Models = %+v, want the user model", models)
+	}
+}
+
+func TestWithHomeSetsTheDriverProcessEnv(t *testing.T) {
+	starter := acptest.NewHost()
+	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	inner := starter.Starter()
+	var mu sync.Mutex
+	var envs [][]string
+	capture := func(ctx context.Context, cfg acp.Config, args []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
+		mu.Lock()
+		envs = append(envs, append([]string(nil), cfg.Env...))
+		mu.Unlock()
+		return inner(ctx, cfg, args)
+	}
+	home := t.TempDir()
+	c := newCore(t, starter, core.WithHome(home), core.WithStarter(capture))
+	if _, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)}); err != nil {
+		t.Fatal(err)
+	}
+	acptest.WaitFor(t, 10*time.Second, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(envs) > 0
+	}, "the driver process env")
+	mu.Lock()
+	env := envs[0]
+	mu.Unlock()
+	if got := envValue(env, "HOME"); got != home {
+		t.Fatalf("HOME = %q, want %q", got, home)
+	}
+	configHome := envValue(env, "XDG_CONFIG_HOME")
+	if want := home + "/.config"; configHome != want {
+		t.Fatalf("XDG_CONFIG_HOME = %q, want %q", configHome, want)
+	}
+}
+
+func TestWithoutHomeLeavesTheDriverEnvAlone(t *testing.T) {
+	starter := acptest.NewHost()
+	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	inner := starter.Starter()
+	var mu sync.Mutex
+	var envs [][]string
+	capture := func(ctx context.Context, cfg acp.Config, args []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
+		mu.Lock()
+		envs = append(envs, append([]string(nil), cfg.Env...))
+		mu.Unlock()
+		return inner(ctx, cfg, args)
+	}
+	c := newCore(t, starter, core.WithStarter(capture))
+	if _, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)}); err != nil {
+		t.Fatal(err)
+	}
+	acptest.WaitFor(t, 10*time.Second, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(envs) > 0
+	}, "the driver process env")
+	mu.Lock()
+	env := envs[0]
+	mu.Unlock()
+	if got := envValue(env, "HOME"); got == "" {
+		t.Fatalf("HOME is missing from %v", env)
+	}
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "XDG_CONFIG_HOME=") {
+			t.Fatalf("XDG_CONFIG_HOME was injected into %v", env)
+		}
+	}
+}
+
+func envValue(env []string, key string) string {
+	for _, entry := range env {
+		if before, after, ok := strings.Cut(entry, "="); ok && before == key {
+			return after
+		}
+	}
+	return ""
 }
