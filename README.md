@@ -227,7 +227,7 @@ Provider client settings:
 - Back-channel logout URI: `<external-url>/auth/backchannel-logout` (POST, `logout_token` form field)
 - Front-channel logout URI: `<external-url>/auth/frontchannel-logout` (GET, `iss` and `sid` query parameters)
 
-Flags: `--oidc-issuer`, `--oidc-client-id`, `--oidc-client-secret-file` (or `ENDMIN_OIDC_CLIENT_SECRET`; there is deliberately no plain secret flag), `--external-url`, `--oidc-scopes`, `--oidc-username-claim`, `--oidc-admin-claim`, `--oidc-admin-values`, `--oidc-allowed-claim`, `--oidc-allowed-values`, `--oidc-client-auth`, `--oidc-prompt`, `--oidc-max-age`, `--oidc-acr-values`, `--data-dir`, `--antigravity own|shared|off`, `--tenant-driver agy|api`, `--secure-cookies` (defaults to true for an https external URL), `--session-ttl` (default 168h). The operator settings store still supplies `web.addr`, `log.level`, `web.max_runs` and `agy.path`.
+Flags: `--oidc-issuer`, `--oidc-client-id`, `--oidc-client-secret-file` (or `ENDMIN_OIDC_CLIENT_SECRET`; there is deliberately no plain secret flag), `--external-url`, `--oidc-scopes`, `--oidc-username-claim`, `--oidc-admin-claim`, `--oidc-admin-values`, `--oidc-allowed-claim`, `--oidc-allowed-values`, `--oidc-client-auth`, `--oidc-prompt`, `--oidc-max-age`, `--oidc-acr-values`, `--data-dir`, `--antigravity own|shared|off`, `--tenant-driver agy|api`, `--provider-allow-cidr` (repeatable, or `ENDMIN_PROVIDER_ALLOW_CIDR` comma-separated), `--secure-cookies` (defaults to true for an https external URL), `--session-ttl` (default 168h). The operator settings store still supplies `web.addr`, `log.level`, `web.max_runs` and `agy.path`.
 
 Claims:
 
@@ -251,8 +251,15 @@ Each tenant gets its own settings database under `agent/`, so model keys and sec
 Antigravity modes:
 
 - `own` (default): the tenant home is `<data-dir>/users/<user-id>/home`, and the user pastes their own `~/.gemini/antigravity-cli/antigravity-oauth-token`.
-- `shared`: no tenant home is set. HOME points at the operator's real home so the tenant uses the operator's existing agy login. Only use this when every tenant may use that account.
+- `shared`: only administrators get this mode; every other user falls back to `own`. For admins, no tenant home is set and HOME points at the operator's real home, so they use the operator's existing agy login. Administrator status comes from `--oidc-admin-claim`/`--oidc-admin-values` or from the admin toggle when no admin claim is configured; demoting a user takes effect on their next tenant start.
 - `off`: no Antigravity at all; the `api` driver is forced and Antigravity models are filtered out.
+
+### Provider egress guard (multi-user)
+
+- Tenant LLM traffic is dialled through a guarded client: loopback, private, link-local (including the cloud metadata address), CGNAT, multicast and other non-public targets are refused at connect time. Redirects are refused and `HTTP(S)_PROXY` is ignored, so a tenant provider URL cannot reach anything the operator did not intend.
+- `--provider-allow-cidr` (repeatable, or `ENDMIN_PROVIDER_ALLOW_CIDR` as a comma-separated list) accepts CIDR prefixes or bare IPs that tenants may use as provider targets, for example `--provider-allow-cidr 10.0.0.0/24`. Invalid values fail startup.
+- Tenant model saves whose provider `baseURL` resolves to a blocked address are rejected with a field error, so users get feedback before the first request.
+- Known gap: the agent web-fetch tool (`fetch_content`) is not yet guarded and can still reach internal addresses.
 
 Isolation guarantees and limits: tenants run under the same OS user. File tools, browsing and the working directory are confined to the tenant workspace, the agent directory is separate, and subprocess environments are scrubbed. Model-issued shell commands are not OS-sandboxed — they run as the same OS user, so files outside the workspace remain reachable by a hostile tenant. Run each tenant under its own UID or in a container if tenants are mutually untrusted, and terminate TLS in front of the service (or use `--secure-cookies` appropriately).
 
