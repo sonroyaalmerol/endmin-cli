@@ -71,6 +71,7 @@ templ Base(p Props) {
 								}
 								class={
 									"px-gutter-md py-gutter-xs rounded-xs font-label text-label-lg uppercase tracking-wider transition-colors duration-state-change",
+									templ.KV("ef-scan", item.Current),
 									templ.KV("bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border-b-2 border-endfield-volt", item.Current),
 									templ.KV("border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-endfield-volt", !item.Current),
 								}

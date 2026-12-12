@@ -287,3 +287,115 @@ button.htmx-request { opacity: 0.75; cursor: wait; }
 }
 .drawer-panel-right { animation: drawer-in-right 180ms cubic-bezier(0.2, 0, 0, 1); }
 .drawer-panel-left { animation: drawer-in-left 180ms cubic-bezier(0.2, 0, 0, 1); }
+
+@keyframes ef-wipe-in {
+  from { clip-path: inset(0 100% 0 0); opacity: 0; }
+  to { clip-path: inset(0 0 0 0); opacity: 1; }
+}
+@keyframes ef-rise-in {
+  from { transform: translateY(4px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes ef-toast-in {
+  from { transform: translateX(16px) skewX(-8deg); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes ef-toast-out {
+  from { transform: none; opacity: 1; }
+  to { transform: translateX(16px) skewX(-8deg); opacity: 0; }
+}
+@keyframes ef-dialog-in {
+  from { clip-path: inset(0 0 100% 0); opacity: 0; }
+  to { clip-path: inset(0 0 0 0); opacity: 1; }
+}
+@keyframes ef-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes ef-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes ef-slide-out-right {
+  from { transform: translateX(0); }
+  to { transform: translateX(100%); }
+}
+@keyframes ef-slide-out-left {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
+}
+@keyframes ef-pip-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@keyframes ef-hazard-march {
+  from { background-position: 0 0; }
+  to { background-position: 17px 0; }
+}
+@keyframes ef-scan {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+.ef-rise { animation: ef-rise-in 180ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+
+#stream[data-ready] > article.ef-enter { animation: ef-wipe-in 180ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+
+[data-component-type="toast"] { animation: ef-toast-in 180ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+[data-component-type="toast"][data-leaving],
+[data-component-type="alert"][data-leaving] { animation: ef-toast-out 120ms cubic-bezier(0.3, 0, 1, 1) both; }
+
+dialog[open] { animation: ef-dialog-in 180ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+dialog[open]::backdrop { animation: ef-fade-in 180ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+
+[data-component-type="drawer"] > [data-ui-close-drawer]:first-child { animation: ef-fade-in 180ms cubic-bezier(0.2, 0, 0, 1) backwards; }
+[data-component-type="drawer"].drawer-leaving { pointer-events: none; }
+[data-component-type="drawer"].drawer-leaving > aside { animation: ef-slide-out-right 120ms cubic-bezier(0.3, 0, 1, 1) both; }
+[data-component-type="drawer"].drawer-leaving > aside.drawer-panel-left { animation-name: ef-slide-out-left; }
+[data-component-type="drawer"].drawer-leaving > [data-ui-close-drawer]:first-child { animation: ef-fade-out 120ms cubic-bezier(0.3, 0, 1, 1) both; }
+
+.ef-pulse { animation: ef-pip-pulse 1200ms linear infinite; }
+
+.hazard-stripe.is-active { animation: ef-hazard-march 1000ms linear infinite; }
+
+.ef-scan { position: relative; overflow: hidden; }
+.ef-scan::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background-color: #FFE100;
+  transform-origin: left center;
+  animation: ef-scan 180ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+[role="tab"] {
+  transition:
+    border-color 100ms cubic-bezier(0.2, 0, 0, 1),
+    color 100ms cubic-bezier(0.2, 0, 0, 1),
+    background-color 100ms cubic-bezier(0.2, 0, 0, 1);
+}
+[role="tab"][aria-selected="true"] { position: relative; }
+[role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 1px;
+  background-color: #FFE100;
+  transform-origin: left center;
+  animation: ef-scan 180ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .ef-pulse,
+  .hazard-stripe.is-active { animation: none !important; }
+}

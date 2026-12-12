@@ -36,6 +36,7 @@
     const el = stream();
     if (!el) return;
     el.dataset.pinned = "true";
+    el.dataset.ready = "true";
     el.addEventListener("scroll", () => {
       el.dataset.pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 120 ? "true" : "false";
     });

@@ -75,7 +75,7 @@ func workflowFileKind(file WorkflowFilePage) string {
 
 templ WorkflowPageView(w WorkflowPage) {
 	@Layout(w.Page) {
-		<main class="relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
+		<main class="ef-rise relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
 			<div class="flex flex-wrap items-end justify-between gap-gutter-md">
 				<div class="flex flex-col gap-gutter-xs">
 					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">WORKFLOW // PERSISTENT STORE</div>
@@ -165,7 +165,7 @@ templ WorkflowPageView(w WorkflowPage) {
 
 templ WorkflowRunPageView(w WorkflowRunPage) {
 	@Layout(w.Page) {
-		<main class="relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
+		<main class="ef-rise relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
 			<div class="flex flex-wrap items-end justify-between gap-gutter-md">
 				<div class="flex min-w-0 flex-col gap-gutter-xs">
 					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">WORKFLOW // RUN</div>
@@ -236,7 +236,7 @@ templ WorkflowRunPageView(w WorkflowRunPage) {
 
 templ WorkflowFilePageView(w WorkflowFilePage) {
 	@Layout(w.Page) {
-		<main class="relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
+		<main class="ef-rise relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
 			<div class="flex flex-wrap items-end justify-between gap-gutter-md">
 				<div class="flex min-w-0 flex-col gap-gutter-xs">
 					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">{ "WORKFLOW // " + workflowFileKind(w) }</div>

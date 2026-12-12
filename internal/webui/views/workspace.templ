@@ -9,7 +9,7 @@ import (
 
 templ WorkspacePage(p Page, w Workspace) {
 	@Layout(p) {
-		<main class="relative z-10 grid min-w-0 flex-1 grid-cols-1 divide-y divide-light-outline-variant dark:divide-dark-outline-variant lg:grid-cols-[240px_minmax(0,1fr)_390px] lg:divide-x lg:divide-y-0">
+		<main class="ef-rise relative z-10 grid min-w-0 flex-1 grid-cols-1 divide-y divide-light-outline-variant dark:divide-dark-outline-variant lg:grid-cols-[240px_minmax(0,1fr)_390px] lg:divide-x lg:divide-y-0">
 			<aside class="flex min-w-0 flex-col gap-gutter-md bg-light-surface-container-low dark:bg-dark-surface-container-low p-gutter-md lg:max-h-[calc(100vh-3.5rem)] lg:overflow-y-auto scroll-thin">
 				<div class="flex items-center justify-between">
 					<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Workspace Tree</span>
@@ -69,7 +69,7 @@ templ WorkspacePage(p Page, w Workspace) {
 }
 
 templ Inspector(w Workspace) {
-	<div class="flex min-w-0 items-center gap-gutter-xs overflow-x-auto border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low px-gutter-md pt-gutter-sm scroll-thin" data-tabs="code" role="tablist">
+	<div class="ef-rise flex min-w-0 items-center gap-gutter-xs overflow-x-auto border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low px-gutter-md pt-gutter-sm scroll-thin" data-tabs="code" role="tablist">
 		if len(w.Diffs()) == 0 {
 			<span class="border-b-2 border-endfield-volt px-gutter-md py-gutter-xs font-label text-label-lg uppercase text-light-on-surface dark:text-dark-on-surface" aria-selected="true">DIFF</span>
 		} else {
@@ -86,7 +86,7 @@ templ Inspector(w Workspace) {
 		<span class="ml-auto shrink-0 px-gutter-sm font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">HUNK { strconv.Itoa(len(w.Diffs())) }</span>
 	</div>
 	if len(w.Diffs()) == 0 {
-		<div class="code-panel min-w-0 bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-lg">
+		<div class="ef-rise code-panel min-w-0 bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-lg">
 			<div id="inspector-empty">
 				@primitives.EmptyState("description", "No edits reported", "This run has not changed any files yet.")
 			</div>
@@ -97,7 +97,7 @@ templ Inspector(w Workspace) {
 	} else {
 		for i, diff := range w.Diffs() {
 			<div
-				class="code-panel min-w-0 overflow-x-auto bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-lg font-mono text-mono-sm scroll-thin"
+				class="ef-rise code-panel min-w-0 overflow-x-auto bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-lg font-mono text-mono-sm scroll-thin"
 				data-tab-panel="code"
 				data-tab={ "d-" + strconv.Itoa(i) }
 				hidden?={ i != 0 }
@@ -123,7 +123,7 @@ templ DirectiveAnnotation(task string) {
 
 templ Drawer(w Workspace) {
 	<div class="min-w-0 border-t border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest">
-		<div class="h-1 hazard-stripe"></div>
+		<div class={ "h-1 hazard-stripe", templ.KV("is-active", w.Status.Status == "running") }></div>
 		<div class="flex items-center gap-gutter-xs overflow-x-auto px-gutter-md scroll-thin" data-tabs="drawer" role="tablist">
 			<button
 				type="button"

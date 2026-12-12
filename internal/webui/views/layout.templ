@@ -51,7 +51,7 @@ templ RunStatus(s StatusView, runID string) {
 			</div>
 		</div>
 		<span class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface">
-			<span class={ "w-2 h-2 rounded-full", StatusDotClass(s.Status) }></span>
+			<span class={ "w-2 h-2 rounded-full", StatusDotClass(s.Status), templ.KV("ef-pulse", s.Status == "running") }></span>
 			{ s.StatusLabel() }
 		</span>
 		if s.Status == "running" {

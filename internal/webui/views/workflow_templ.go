@@ -111,7 +111,7 @@ func WorkflowPageView(w WorkflowPage) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<main class=\"relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl\"><div class=\"flex flex-wrap items-end justify-between gap-gutter-md\"><div class=\"flex flex-col gap-gutter-xs\"><div class=\"font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary\">WORKFLOW // PERSISTENT STORE</div><h1 class=\"font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface\">Workflow Store</h1></div><div class=\"break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<main class=\"ef-rise relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl\"><div class=\"flex flex-wrap items-end justify-between gap-gutter-md\"><div class=\"flex flex-col gap-gutter-xs\"><div class=\"font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary\">WORKFLOW // PERSISTENT STORE</div><h1 class=\"font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface\">Workflow Store</h1></div><div class=\"break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -447,7 +447,7 @@ func WorkflowRunPageView(w WorkflowRunPage) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "<main class=\"relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl\"><div class=\"flex flex-wrap items-end justify-between gap-gutter-md\"><div class=\"flex min-w-0 flex-col gap-gutter-xs\"><div class=\"font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary\">WORKFLOW // RUN</div><h1 class=\"break-all font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "<main class=\"ef-rise relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl\"><div class=\"flex flex-wrap items-end justify-between gap-gutter-md\"><div class=\"flex min-w-0 flex-col gap-gutter-xs\"><div class=\"font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary\">WORKFLOW // RUN</div><h1 class=\"break-all font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -734,7 +734,7 @@ func WorkflowFilePageView(w WorkflowFilePage) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "<main class=\"relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl\"><div class=\"flex flex-wrap items-end justify-between gap-gutter-md\"><div class=\"flex min-w-0 flex-col gap-gutter-xs\"><div class=\"font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "<main class=\"ef-rise relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl\"><div class=\"flex flex-wrap items-end justify-between gap-gutter-md\"><div class=\"flex min-w-0 flex-col gap-gutter-xs\"><div class=\"font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

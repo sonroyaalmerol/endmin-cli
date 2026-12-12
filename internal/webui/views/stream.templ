@@ -9,7 +9,7 @@ import (
 )
 
 templ StreamItemView(it StreamItem, runID string, live bool) {
-	<article class={ "min-w-0", templ.KV("border-l-2 border-light-error dark:border-dark-error pl-gutter-sm", it.Level == "error") } id={ "item-" + it.ID } data-kind={ itemDataKind(it) }>
+	<article class={ "min-w-0 ef-enter", templ.KV("border-l-2 border-light-error dark:border-dark-error pl-gutter-sm", it.Level == "error") } id={ "item-" + it.ID } data-kind={ itemDataKind(it) }>
 		@StreamBody(it, runID, live)
 	</article>
 }
