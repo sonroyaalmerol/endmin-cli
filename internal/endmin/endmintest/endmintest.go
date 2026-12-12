@@ -50,8 +50,8 @@ func TestPrefs() modelconfig.Config {
 			role.Implementer: {"antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"},
 			role.Reviewer:    {"antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium", "zai/glm-5.4"},
 			role.Compactor:   {"zai/glm-5.3-flash", "zai/glm-5.4"},
+			role.Primary:     {"zai/glm-5.3-flash", "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
 		},
-		Preferences: []string{"zai/glm-5.3-flash", "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
 	}
 }
 

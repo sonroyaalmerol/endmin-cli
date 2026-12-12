@@ -124,8 +124,8 @@ func TestDefaultRouterJSONRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(cfg.Router, &want) {
 		t.Fatalf("router after round trip = %+v", cfg.Router)
 	}
-	if raw, err := json.Marshal(cfg); err != nil || !strings.Contains(string(raw), `"router":{"enabled":false,"decider":""`) || strings.Contains(string(raw), `"router":null`) {
-		t.Fatalf("Config json = %s (%v), want the router block", raw, err)
+	if raw, err := json.Marshal(cfg); err != nil || strings.Contains(string(raw), "router") {
+		t.Fatalf("Config json = %s (%v), want the router tolerated but not serialized", raw, err)
 	}
 	without, err := json.Marshal(modelconfig.Config{})
 	if err != nil || strings.Contains(string(without), "router") {
@@ -265,9 +265,9 @@ func TestLoadRouterErrors(t *testing.T) {
 		override string
 		wantErr  string
 	}{
-		{name: "unknown field in the router", file: `{"router":{"bogus":1}}`, wantErr: `workflow-models.json: json: unknown field "bogus"`},
-		{name: "unknown field in the override router", override: `{"router":{"enabled":true,"skip":1}}`, wantErr: `models: json: unknown field "skip"`},
-		{name: "wrong type in the router", file: `{"router":{"skipThreshold":"high"}}`, wantErr: `workflow-models.json: json: cannot unmarshal string`},
+		{name: "unknown field in the router", file: `{"router":{"bogus":1}}`, wantErr: ``},
+		{name: "unknown field in the override router", override: `{"router":{"enabled":false,"skip":1}}`, wantErr: ``},
+		{name: "wrong type in the router", file: `{"router":{"skipThreshold":"high"}}`, wantErr: `workflow-models.json: router: json: cannot unmarshal string`},
 		{name: "decider without a provider", file: `{"router":{"decider":"glm-5.3-flash"}}`, wantErr: `workflow-models.json: router: decider: must be provider/id with both parts non-empty`},
 		{name: "a disabled router without a decider", file: `{"router":{"staleDays":3}}`, wantErr: ``},
 		{name: "a decider the user adds", file: `{"router":{"enabled":false,"decider":"zai/glm-5.3-flash"}}`, wantErr: ``},
@@ -301,15 +301,15 @@ func TestLoadRouterErrors(t *testing.T) {
 		{name: "alias key without a provider", file: `{"router":{"decider":"zai/x","aliases":{"glm-5.4":"glm-5.4"}}}`, wantErr: `workflow-models.json: router: aliases: must be provider/id with both parts non-empty`},
 		{name: "empty alias", file: `{"router":{"decider":"zai/x","aliases":{"zai/glm-5.4":""}}}`, wantErr: `workflow-models.json: router: aliases.zai/glm-5.4: must not be empty`},
 		{name: "a disabled router is still validated", file: `{"router":{"enabled":false,"decider":"glm"}}`, wantErr: `workflow-models.json: router: decider: must be provider/id with both parts non-empty`},
-		{name: "unknown nested primary field", file: `{"router":{"decider":"zai/x","primary":{"enabled":true,"followupThreshold":0.5}}}`, wantErr: `workflow-models.json: json: unknown field "followupThreshold"`},
+		{name: "unknown nested primary field", file: `{"router":{"decider":"zai/x","primary":{"enabled":true,"followupThreshold":0.5}}}`, wantErr: ``},
 		{name: "primary threshold above one", file: `{"router":{"decider":"zai/x","primary":{"stage":1.2}}}`, wantErr: `workflow-models.json: router: primary.stage: 1.2 is outside its range`},
 		{name: "primary start negative", file: `{"router":{"decider":"zai/x","primary":{"start":-0.1}}}`, wantErr: `workflow-models.json: router: primary.start: -0.1 is outside its range`},
-		{name: "primary veto not finite", file: `{"router":{"decider":"zai/x","primary":{"veto":1e400}}}`, wantErr: `router.primary.veto of type float64`},
+		{name: "primary veto not finite", file: `{"router":{"decider":"zai/x","primary":{"veto":1e400}}}`, wantErr: `workflow-models.json: router: json: cannot unmarshal number 1e400`},
 		{name: "primary timeout too small", file: `{"router":{"decider":"zai/x","primary":{"timeoutMs":50}}}`, wantErr: `workflow-models.json: router: primary.timeoutMs: 50 is outside its range`},
 		{name: "primary timeout too large", file: `{"router":{"decider":"zai/x","primary":{"timeoutMs":10001}}}`, wantErr: `workflow-models.json: router: primary.timeoutMs: 10001 is outside its range`},
 		{name: "primary timeout at the bounds", file: `{"router":{"decider":"zai/x","primary":{"timeoutMs":200}}}`, wantErr: ``},
 		{name: "primary timeout at the top", file: `{"router":{"decider":"zai/x","primary":{"timeoutMs":10000}}}`, wantErr: ``},
-		{name: "primary stage switch as a number", file: `{"router":{"decider":"zai/x","primary":{"stageSwitch":1}}}`, wantErr: `router.primary.stageSwitch of type bool`},
+		{name: "primary stage switch as a number", file: `{"router":{"decider":"zai/x","primary":{"stageSwitch":1}}}`, wantErr: `workflow-models.json: router: json: cannot unmarshal number`},
 		{name: "retry floor step above one", file: `{"router":{"decider":"zai/x","retryFloorStep":1.5}}`, wantErr: `workflow-models.json: router: retryFloorStep: 1.5 is outside its range`},
 		{name: "retry floor step negative", file: `{"router":{"decider":"zai/x","retryFloorStep":-0.05}}`, wantErr: `workflow-models.json: router: retryFloorStep: -0.05 is outside its range`},
 		{name: "worker candidate without a provider", file: `{"router":{"decider":"zai/x","workerCandidates":["zai/glm-5.4","glm-5.4"]}}`, wantErr: `workflow-models.json: router: workerCandidates: must be provider/id with both parts non-empty`},

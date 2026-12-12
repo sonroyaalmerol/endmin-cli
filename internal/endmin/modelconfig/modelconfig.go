@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,6 +40,17 @@ const (
 	FastStageDesign = "design"
 	FastStagePlan   = "plan"
 
+	StageResearch = "research"
+	StageDesign   = "design"
+	StagePlan     = "plan"
+	StageExecute  = "execute"
+
+	ScopeOff     = "off"
+	ScopeWarn    = "warn"
+	ScopeEnforce = "enforce"
+
+	defaultScopeEveryTurns = 3
+
 	defaultFastYellowTokens = 32000
 	defaultFastRedTokens    = 64000
 	defaultFastYellowTurns  = 12
@@ -54,15 +66,21 @@ type Config struct {
 	ContextWindows   map[string]int         `json:"contextWindows,omitempty"`
 	Presets          []Preset               `json:"presets,omitempty"`
 	Roles            map[role.Role][]string `json:"roles,omitempty"`
-	Preferences      []string               `json:"preferences"`
+	Stages           map[string][]string    `json:"stages,omitempty"`
 	ExcludeProviders []string               `json:"excludeProviders,omitempty"`
 	Providers        map[string]Provider    `json:"providers,omitempty"`
-	Router           *Router                `json:"router,omitempty"`
+	Router           *Router                `json:"-"`
+	Scope            *Scope                 `json:"scope,omitempty"`
 	Skills           *Skills                `json:"skills,omitempty"`
 	Driver           string                 `json:"driver,omitempty"`
 	Evidence         *Evidence              `json:"evidence,omitempty"`
 	ShellGuard       *ShellGuard            `json:"shellGuard,omitempty"`
 	FastBreaker      *FastBreaker           `json:"fastBreaker,omitempty"`
+}
+
+type Scope struct {
+	Mode       string `json:"mode,omitempty"`
+	EveryTurns int    `json:"everyTurns,omitempty"`
 }
 
 type Evidence struct {
@@ -94,10 +112,13 @@ type layer struct {
 	ContextWindows   *map[string]int      `json:"contextWindows"`
 	Presets          *json.RawMessage     `json:"presets"`
 	Roles            map[string][]string  `json:"roles"`
+	Stages           map[string][]string  `json:"stages"`
 	Preferences      *[]string            `json:"preferences"`
 	ExcludeProviders *[]string            `json:"excludeProviders"`
 	Providers        *map[string]Provider `json:"providers"`
-	Router           *Router              `json:"router"`
+	Router           json.RawMessage      `json:"router"`
+	Decider          json.RawMessage      `json:"decider"`
+	Scope            *Scope               `json:"scope"`
 	Skills           *Skills              `json:"skills"`
 	Driver           *string              `json:"driver"`
 	Evidence         *Evidence            `json:"evidence"`
@@ -284,8 +305,18 @@ func (c *Config) apply(raw []byte, subject string) error {
 	if err := c.applyRoles(l, subject); err != nil {
 		return err
 	}
-	if l.Preferences != nil {
-		c.Preferences = *l.Preferences
+	if l.Stages != nil {
+		if c.Stages == nil {
+			c.Stages = make(map[string][]string, len(l.Stages))
+		}
+		for stage, list := range l.Stages {
+			c.Stages[stage] = list
+		}
+	}
+	if l.Preferences != nil && len(*l.Preferences) > 0 && len(c.Chain(role.Primary)) == 0 {
+		if _, ok := l.Roles[role.Primary.String()]; !ok {
+			c.setChain(role.Primary, *l.Preferences)
+		}
 	}
 	if l.ExcludeProviders != nil {
 		c.ExcludeProviders = *l.ExcludeProviders
@@ -303,7 +334,17 @@ func (c *Config) apply(raw []byte, subject string) error {
 		c.Presets = presets
 	}
 	if l.Router != nil {
-		c.Router = l.Router
+		trimmed := strings.TrimSpace(string(l.Router))
+		if trimmed != "" && trimmed != "null" {
+			var router Router
+			if err := json.Unmarshal(l.Router, &router); err != nil {
+				return fmt.Errorf("%s: router: %w", subject, err)
+			}
+			c.Router = &router
+		}
+	}
+	if l.Scope != nil {
+		c.Scope = l.Scope
 	}
 	if l.Skills != nil {
 		c.Skills = l.Skills
@@ -332,6 +373,45 @@ func (c *Config) setChain(r role.Role, chain []string) {
 
 func (c Config) Chain(r role.Role) []string {
 	return c.Roles[r]
+}
+
+func (c Config) StageList(stage string) []string {
+	if list := c.Stages[stage]; len(list) > 0 {
+		return list
+	}
+	return c.Chain(role.Primary)
+}
+
+func (c Config) ScopeList() []string {
+	if list := c.Chain(role.Classifier); len(list) > 0 {
+		return list
+	}
+	if list := c.Chain(role.Reviewer); len(list) > 0 {
+		return list
+	}
+	return c.Chain(role.Primary)
+}
+
+func (c Config) ScopeConfig() Scope {
+	out := Scope{Mode: ScopeWarn, EveryTurns: defaultScopeEveryTurns}
+	if c.Scope == nil {
+		return out
+	}
+	if c.Scope.Mode != "" {
+		out.Mode = c.Scope.Mode
+	}
+	if c.Scope.EveryTurns > 0 {
+		out.EveryTurns = c.Scope.EveryTurns
+	}
+	return out
+}
+
+func ValidStage(stage string) bool {
+	switch stage {
+	case StageResearch, StageDesign, StagePlan, StageExecute:
+		return true
+	}
+	return false
 }
 
 func (c Config) AntigravityIDs(r role.Role) []string {
@@ -430,18 +510,35 @@ func (c Config) Validate() error {
 			seen[key] = true
 		}
 	}
-	seenPreferences := make(map[string]bool, len(c.Preferences))
-	for _, key := range c.Preferences {
-		err := checkKey(key)
-		switch {
-		case err != nil:
-		case seenPreferences[key]:
-			err = errors.New("duplicate entry")
+	for _, stage := range slices.Sorted(maps.Keys(c.Stages)) {
+		if !ValidStage(stage) {
+			return fmt.Errorf("stages: %q: unknown stage", stage)
 		}
-		if err != nil {
-			return fmt.Errorf("preferences: %q: %w", key, err)
+		seen := make(map[string]bool, len(c.Stages[stage]))
+		for _, key := range c.Stages[stage] {
+			err := checkKey(key)
+			switch {
+			case err != nil:
+			case IsPattern(key):
+				err = errors.New("patterns are not allowed")
+			case seen[key]:
+				err = errors.New("duplicate entry")
+			}
+			if err != nil {
+				return fmt.Errorf("stages.%s: %q: %w", stage, key, err)
+			}
+			seen[key] = true
 		}
-		seenPreferences[key] = true
+	}
+	if c.Scope != nil {
+		switch c.Scope.Mode {
+		case "", ScopeOff, ScopeWarn, ScopeEnforce:
+		default:
+			return fmt.Errorf("scope: %q is not %q, %q or %q", c.Scope.Mode, ScopeOff, ScopeWarn, ScopeEnforce)
+		}
+		if c.Scope.EveryTurns < 0 {
+			return fmt.Errorf("scope: everyTurns must not be negative")
+		}
 	}
 	if err := validatePresets(c.Presets); err != nil {
 		return err

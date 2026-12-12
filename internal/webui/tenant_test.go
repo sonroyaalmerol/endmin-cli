@@ -242,8 +242,8 @@ func TestTenantModelConfigRestrictions(t *testing.T) {
 	if stored.Driver != "agy" {
 		t.Fatalf("driver = %q, want agy", stored.Driver)
 	}
-	if !slices.Contains(stored.Preferences, "antigravity/gemini-x") {
-		t.Fatalf("preferences = %v, want the antigravity entry", stored.Preferences)
+	if !slices.Contains(stored.Chain(role.Primary), "antigravity/gemini-x") {
+		t.Fatalf("primary = %v, want the antigravity entry", stored.Chain(role.Primary))
 	}
 	if !slices.Contains(stored.Chain(role.Reviewer), "antigravity/gemini-x") {
 		t.Fatalf("reviewer chain = %v, want the antigravity entry", stored.Chain(role.Reviewer))
@@ -364,14 +364,14 @@ func TestTenantAntigravityOffBlocksAgyModels(t *testing.T) {
 	if prefReject.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("pref reject status = %d, want 422", prefReject.Code)
 	}
-	if !strings.Contains(prefReject.Body.String(), "preferences") {
+	if !strings.Contains(prefReject.Body.String(), "roles.primary") {
 		t.Fatalf("pref rejection missing the field: %s", prefReject.Body.String())
 	}
 	rawReject := configForm(t, s, "/config/models", url.Values{"doc": {`{"preferences":["antigravity/gemini-x"]}`}}, loopbackAddr)
 	if rawReject.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("raw reject status = %d, want 422", rawReject.Code)
 	}
-	if !strings.Contains(rawReject.Body.String(), "preferences") {
+	if !strings.Contains(rawReject.Body.String(), "roles.primary") {
 		t.Fatalf("raw rejection missing the field: %s", rawReject.Body.String())
 	}
 	driverReject := configForm(t, s, "/config/models", url.Values{"doc": {`{"driver":"agy"}`}}, loopbackAddr)

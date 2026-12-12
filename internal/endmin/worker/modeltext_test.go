@@ -210,7 +210,7 @@ func TestDiscoverWorkerRequestedModelMustBeListed(t *testing.T) {
 	ctx := context.Background()
 
 	_, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map", Model: "zai/not-listed"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, `model "zai/not-listed" is not an available model. Available: Worker models zai/glm-5.3-flash, ollama-cloud/mimo-v2.6-flash, opencode-go/mimo-v2.6-flash, zai/glm-5.4, ollama-cloud/kimi-k2.7-code, or opencode-go/deepseek-v4.1-flash; Antigravity models gemini-4-hydrogen-low or gemini-4-carbon-medium.`)
+	expectResultError(t, worker.ToolResult{}, err, `model "zai/not-listed" is not an available model. Available: Worker models zai/glm-5.3-flash, zai/glm-5.4, ollama-cloud/mimo-v2.6-flash, opencode-go/mimo-v2.6-flash, ollama-cloud/kimi-k2.7-code, or opencode-go/deepseek-v4.1-flash; Antigravity models gemini-4-hydrogen-low or gemini-4-carbon-medium.`)
 	if calls := e.runner.Calls(); len(calls) != 0 {
 		t.Fatalf("a rejected request must dispatch nothing: %+v", calls)
 	}

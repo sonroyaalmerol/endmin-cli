@@ -4,10 +4,12 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -63,19 +65,14 @@ func TestModelDocFromFormBuildsStructuredDoc(t *testing.T) {
 		t.Fatalf("modelconfig.Parse: %v\n%s", err, doc)
 	}
 	wantPreferences := []string{"zai/glm-5", "ollama-cloud/qwen3"}
-	if len(cfg.Preferences) != len(wantPreferences) {
-		t.Fatalf("preferences = %v, want %v", cfg.Preferences, wantPreferences)
-	}
-	for i, want := range wantPreferences {
-		if cfg.Preferences[i] != want {
-			t.Fatalf("preferences[%d] = %q, want %q", i, cfg.Preferences[i], want)
-		}
+	if got := cfg.Chain(role.Primary); !slices.Equal(got, wantPreferences) {
+		t.Fatalf("primary = %v, want %v", got, wantPreferences)
 	}
 	scout := cfg.Chain("scout")
 	if len(scout) != 2 || scout[0] != "ollama-cloud/qwen3" || scout[1] != "zai/glm-5" {
 		t.Fatalf("scout chain = %v", scout)
 	}
-	if primary := cfg.Chain("primary"); len(primary) != 1 || primary[0] != "zai/glm-5" {
+	if primary := cfg.Chain("primary"); !slices.Equal(primary, []string{"zai/glm-5", "ollama-cloud/qwen3"}) {
 		t.Fatalf("primary chain = %v", primary)
 	}
 	if len(cfg.ExcludeProviders) != 1 || cfg.ExcludeProviders[0] != "deepseek" {
@@ -314,8 +311,8 @@ func TestConfigModelsStructuredSavePersists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if len(cfg.Preferences) != 2 || cfg.Preferences[1] != "ollama-cloud/qwen3" {
-		t.Fatalf("preferences = %v", cfg.Preferences)
+	if got := cfg.Chain(role.Primary); !slices.Equal(got, []string{"zai/glm-5", "ollama-cloud/qwen3"}) {
+		t.Fatalf("primary = %v", got)
 	}
 	proxy, ok := cfg.Providers["proxy"]
 	if !ok || !proxy.JSONSchema {

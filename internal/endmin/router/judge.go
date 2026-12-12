@@ -132,7 +132,7 @@ func (j *Judge) configuredKeys() []string {
 	keys = append(keys, cfg.Chain(role.Reviewer)...)
 	keys = append(keys, cfg.Chain(role.Compactor)...)
 	keys = append(keys, cfg.Chain(role.Scout)...)
-	keys = append(keys, cfg.Preferences...)
+	keys = append(keys, cfg.Chain(role.Classifier)...)
 	return keys
 }
 

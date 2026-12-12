@@ -19,6 +19,7 @@ func TestParse(t *testing.T) {
 		{"reviewer", role.Reviewer, true},
 		{"implementer", role.Implementer, true},
 		{"compactor", role.Compactor, true},
+		{"classifier", role.Classifier, true},
 		{"research", "", false},
 		{"scouts", "", false},
 		{"review", "", false},
@@ -49,6 +50,7 @@ func TestSpecs(t *testing.T) {
 		{role.Reviewer, pipeline.StageReview, "review", true, true},
 		{role.Implementer, pipeline.StageImplement, "execute", true, false},
 		{role.Compactor, "", "", false, true},
+		{role.Classifier, "", "", false, true},
 	} {
 		got := tt.r.Spec()
 		if got.Role != tt.r || got.Stage != tt.stage || got.RouterStage != tt.routerStage || got.Antigravity != tt.antigravity || got.Replaceable != tt.replaceable {
@@ -69,7 +71,7 @@ func TestValidAndReplaceable(t *testing.T) {
 	if role.Role("bogus").Valid() || role.Role("research").Valid() {
 		t.Error("non-canonical roles must not be valid")
 	}
-	if want := []role.Role{role.Primary, role.Scout, role.Reviewer, role.Compactor}; !slices.Equal(role.Replaceable(), want) {
+	if want := []role.Role{role.Primary, role.Scout, role.Reviewer, role.Compactor, role.Classifier}; !slices.Equal(role.Replaceable(), want) {
 		t.Errorf("Replaceable() = %v, want %v", role.Replaceable(), want)
 	}
 }

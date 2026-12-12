@@ -15,9 +15,10 @@ const (
 	Reviewer    Role = "reviewer"
 	Implementer Role = "implementer"
 	Compactor   Role = "compactor"
+	Classifier  Role = "classifier"
 )
 
-var All = []Role{Primary, Scout, Reviewer, Implementer, Compactor}
+var All = []Role{Primary, Scout, Reviewer, Implementer, Compactor, Classifier}
 
 type Spec struct {
 	Role        Role
@@ -39,6 +40,8 @@ func (r Role) Spec() Spec {
 		return Spec{Role: Implementer, Stage: pipeline.StageImplement, RouterStage: "execute", Antigravity: true}
 	case Compactor:
 		return Spec{Role: Compactor, Replaceable: true}
+	case Classifier:
+		return Spec{Role: Classifier, Replaceable: true}
 	}
 	return Spec{Role: r}
 }

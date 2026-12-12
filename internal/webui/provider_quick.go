@@ -17,6 +17,7 @@ import (
 
 	"github.com/a-h/templ"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -409,7 +410,7 @@ func (s *Server) handleProviderQuickSave(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	if makeDefault && model != "" {
-		if err := applyQuickPreference(top, cfg.Preferences, name+"/"+model); err != nil {
+		if err := applyQuickPreference(top, cfg.Chain(role.Primary), name+"/"+model); err != nil {
 			s.renderQuickError(w, r, preset.ID, r.PostForm, err.Error())
 			return
 		}
@@ -536,13 +537,21 @@ func keepQuickFlag(entry map[string]any, key string, value bool) {
 }
 
 func applyQuickPreference(doc map[string]json.RawMessage, existing []string, key string) error {
-	preferences := make([]string, 0, len(existing)+1)
-	preferences = append(preferences, key)
+	chain := make([]string, 0, len(existing)+1)
+	chain = append(chain, key)
 	for _, entry := range existing {
 		if entry == key {
 			continue
 		}
-		preferences = append(preferences, entry)
+		chain = append(chain, entry)
 	}
-	return setModelValue(doc, "preferences", preferences)
+	roles := map[string][]string{}
+	if raw, ok := doc["roles"]; ok {
+		if err := json.Unmarshal(raw, &roles); err != nil {
+			return err
+		}
+	}
+	roles["primary"] = chain
+	delete(doc, "preferences")
+	return setModelValue(doc, "roles", roles)
 }

@@ -27,31 +27,31 @@ func TestLoadWithoutFileHasNoPreferences(t *testing.T) {
 	}
 }
 
-func TestConfigJSONHoldsOnlyPreferences(t *testing.T) {
+func TestConfigJSONHoldsOnlyRolesStagesAndScope(t *testing.T) {
 	cfg := modelconfig.Config{
 		Roles: map[role.Role][]string{
-			role.Primary:     {"zai/glm-5.4"},
-			role.Scout:       {"zai/glm-5.3-flash"},
-			role.Reviewer:    {"antigravity/gemini-x", "zai/glm-5.4"},
-			role.Implementer: {"antigravity/gemini-x", "zai/glm-5.4"},
-			role.Compactor:   {"zai/glm-5.3-flash", "zai/glm-5.4"},
+			role.Primary:  {"zai/glm-5.4"},
+			role.Scout:    {"zai/glm-5.3-flash"},
+			role.Reviewer: {"antigravity/gemini-x", "zai/glm-5.4"},
 		},
-		Preferences: []string{"zai/glm-5.4"},
+		Stages: map[string][]string{
+			modelconfig.StageDesign: {"zai/glm-5.4"},
+		},
+		Scope: &modelconfig.Scope{Mode: modelconfig.ScopeWarn, EveryTurns: 3},
 	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"roles":{"compactor":["zai/glm-5.3-flash","zai/glm-5.4"],"implementer":["antigravity/gemini-x","zai/glm-5.4"],"primary":["zai/glm-5.4"],"reviewer":["antigravity/gemini-x","zai/glm-5.4"],"scout":["zai/glm-5.3-flash"]},"preferences":["zai/glm-5.4"]}`
-	if string(raw) != want {
-		t.Fatalf("json = %s\nwant %s", raw, want)
-	}
-	for _, banned := range []string{"alias", "label", "providerLabel", "tiers", "provider", "original", "alternate", "model\""} {
+	for _, banned := range []string{"preferences", "router", "alias", "label", "providerLabel", "tiers", "provider", "original", "alternate", "model\""} {
 		if strings.Contains(string(raw), banned) {
-			t.Fatalf("the policy file must not carry catalog fields: %s", raw)
+			t.Fatalf("the policy file must not carry %q: %s", banned, raw)
 		}
 	}
-	if raw, err := json.Marshal(modelconfig.Config{}); err != nil || string(raw) != `{"preferences":null}` {
+	if !strings.Contains(string(raw), `"stages":`) || !strings.Contains(string(raw), `"scope":`) {
+		t.Fatalf("json lacks the new schema: %s", raw)
+	}
+	if raw, err := json.Marshal(modelconfig.Config{}); err != nil || string(raw) != `{}` {
 		t.Fatalf("empty json = %s (%v)", raw, err)
 	}
 }
@@ -66,7 +66,7 @@ func TestLoadFileReplacesOnlyItsKey(t *testing.T) {
 			role.Scout:    {"zai/custom-flash"},
 			role.Reviewer: {"antigravity/gemini-x", "zai/glm-5.4"},
 		}}},
-		{"preferences", `{"preferences":[]}`, modelconfig.Config{Preferences: []string{}}},
+		{"preferences migrate to primary", `{"preferences":[]}`, modelconfig.Config{}},
 		{"excludeProviders", `{"excludeProviders":["cloudflare-workers-ai"]}`, modelconfig.Config{ExcludeProviders: []string{"cloudflare-workers-ai"}}},
 		{"empty lists mean inventory order", `{"roles":{"primary":[],"scout":[],"reviewer":[],"implementer":[],"compactor":[]}}`, modelconfig.Config{Roles: map[role.Role][]string{
 			role.Primary:     {},
@@ -221,9 +221,9 @@ func TestLoadErrors(t *testing.T) {
 		{"implementer key without a provider", `{"roles":{"implementer":["glm-5.4"]}}`, "", `workflow-models.json: roles.implementer: "glm-5.4": must be provider/id`},
 		{"reviewer key without a provider", `{"roles":{"reviewer":["glm-5.4"]}}`, "", `workflow-models.json: roles.reviewer: "glm-5.4": must be provider/id`},
 		{"compactor key without a provider", `{"roles":{"compactor":["glm"]}}`, "", `workflow-models.json: roles.compactor: "glm": must be provider/id`},
-		{"preference key without a provider", `{"preferences":["glm-5.3-flash"]}`, "", `workflow-models.json: preferences: "glm-5.3-flash": must be provider/id`},
+		{"preference key without a provider", `{"preferences":["glm-5.3-flash"]}`, "", `workflow-models.json: roles.primary: "glm-5.3-flash": must be provider/id`},
 		{"duplicate scout", `{"roles":{"scout":["zai/a","zai/a"]}}`, "", `workflow-models.json: roles.scout: "zai/a": duplicate entry`},
-		{"duplicate preference", `{"preferences":["zai/a","zai/b","zai/a"]}`, "", `workflow-models.json: preferences: "zai/a": duplicate entry`},
+		{"duplicate preference", `{"preferences":["zai/a","zai/b","zai/a"]}`, "", `workflow-models.json: roles.primary: "zai/a": duplicate entry`},
 		{"excluded provider empty", `{"excludeProviders":[""]}`, "", `workflow-models.json: excludeProviders: ""`},
 		{"excluded provider has a slash", `{"excludeProviders":["a/b"]}`, "", `workflow-models.json: excludeProviders: "a/b"`},
 		{"excluded provider has whitespace", `{"excludeProviders":["a b"]}`, "", `workflow-models.json: excludeProviders: "a b"`},
@@ -621,7 +621,7 @@ func TestLoadDriverAndPrimary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(raw) != `{"preferences":null,"driver":"agy"}` {
+	if string(raw) != `{"driver":"agy"}` {
 		t.Fatalf("json = %s", raw)
 	}
 	if raw, err := json.Marshal(modelconfig.Config{Roles: map[role.Role][]string{role.Primary: {"zai/a"}}}); err != nil || !strings.Contains(string(raw), `"primary":["zai/a"]`) {

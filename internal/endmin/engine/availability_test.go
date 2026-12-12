@@ -169,7 +169,7 @@ func TestGuardrails_AgentEndIgnoresNonAvailabilityErrors(t *testing.T) {
 func TestGuardrails_ModelReplacementClearCommand(t *testing.T) {
 	e := newEnv(t)
 	must(t, e.engine.RunCommand(e.ctx, "model-replacement-clear", "nope"))
-	e.expectNotify("warning", "Usage: /model-replacement-clear primary|scout|reviewer|compactor")
+	e.expectNotify("warning", "Usage: /model-replacement-clear primary|scout|reviewer|compactor|classifier")
 	must(t, availability.SaveReplacement(e.agentDir, role.Reviewer, availability.Replacement{Original: "antigravity/x", CheckAfter: 1}))
 	must(t, e.engine.RunCommand(e.ctx, "model-replacement-clear", " reviewer "))
 	if loadReplacement(t, e.agentDir) != nil {
