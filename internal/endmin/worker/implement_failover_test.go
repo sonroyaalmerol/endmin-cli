@@ -60,6 +60,26 @@ func TestImplementWorkerStopsOnUnclassifiedFailure(t *testing.T) {
 	}
 }
 
+func TestImplementWorkerFailsOverOnQuotaText(t *testing.T) {
+	e := newEnv(t)
+	prepareImplementRun(e, "run-quota1")
+	cfg := endmintest.TestPrefs()
+	cfg.Roles[role.Implementer] = []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4"}
+	e.impl = worker.NewImplementWorker(e.deps(cfg, nil, nil))
+	implementStatusHandler(e)
+	e.set(func() { e.agyFailure = &worker.Result{Code: 1, Stderr: "429 rate limit exceeded"} })
+
+	done, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "Step 1", RunID: "run-quota1"}, nil)
+	must(t, err)
+	if done.IsError || done.Details["model"] != "zai/glm-5.4" {
+		t.Fatalf("done = %+v", done)
+	}
+	notes, _ := done.Details["notes"].([]string)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "antigravity/gemini-4-carbon-medium: rate limited") {
+		t.Fatalf("notes = %q", notes)
+	}
+}
+
 func TestImplementWorkerWalkIsExhausted(t *testing.T) {
 	e := newEnv(t)
 	cfg := endmintest.TestPrefs()
@@ -67,7 +87,7 @@ func TestImplementWorkerWalkIsExhausted(t *testing.T) {
 	impl := worker.NewImplementWorker(e.deps(cfg, nil, nil))
 	tried := 0
 	var notes []string
-	_, err := worker.WalkImplementer(impl, context.Background(), &notes, func(string) error {
+	_, err := worker.WalkImplementer(impl, context.Background(), failover.NewLedger(nil), &notes, func(string) error {
 		tried++
 		return failover.With(failover.Provider, errors.New("boom"))
 	})

@@ -271,12 +271,12 @@ func (w *ImplementWorker) runnable(ctx context.Context) failover.Runnable {
 	}
 }
 
-func (w *ImplementWorker) walk(ctx context.Context, notes *[]string, try func(string) error) (string, error) {
+func (w *ImplementWorker) walk(ctx context.Context, ledger *failover.Ledger, notes *[]string, try func(string) error) (string, error) {
 	return failover.Walk(ctx, failover.WalkOptions{
 		Slot:     string(role.Implementer),
 		List:     w.deps.Config.Models.Chain(role.Implementer),
 		Runnable: w.runnable(ctx),
-		Ledger:   w.failoverLedger(),
+		Ledger:   ledger,
 		Try:      try,
 		OnSkip: func(model, reason string) {
 			*notes = append(*notes, fmt.Sprintf("%s: %s", model, reason))
@@ -349,15 +349,23 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			return nil
 		}
 		failures = append(failures, implementerFailure{model: candidate, err: result.Error})
-		if result.Killed || result.Edits != 0 || implementerQuotaRe.MatchString(result.Error) {
+		if result.Killed || result.Edits != 0 {
 			return implementerStop
 		}
-		if kind := failover.ClassifyText(result.Error); kind != failover.None {
+		kind := failover.ClassifyText(result.Error)
+		if kind == failover.None && implementerQuotaRe.MatchString(result.Error) {
+			kind = failover.RateLimit
+			if failover.QuotaFailure(result.Error) {
+				kind = failover.Quota
+			}
+		}
+		if kind != failover.None {
 			return failover.With(kind, implementerStop)
 		}
 		return implementerStop
 	}
-	walked, walkErr := w.walk(ctx, &notes, try)
+	ledger := w.failoverLedger()
+	walked, walkErr := w.walk(ctx, ledger, &notes, try)
 	if walked != "" {
 		model = walked
 	}
@@ -393,7 +401,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			}, nil
 		}
 		next := ""
-		if w.ledger.Dead(model) {
+		if ledger.Dead(model) {
 			next = ProviderSkippedNote
 		}
 		details := map[string]any{"model": model, "edits": result.Edits}
