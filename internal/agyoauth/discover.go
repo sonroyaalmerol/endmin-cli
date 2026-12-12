@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -84,11 +87,68 @@ func (s *Source) resolve() (Credentials, error) {
 		}
 		path = found
 	}
-	secrets, err := discover(clientID, path)
+	secrets, err := discover(clientID, resolveWrapper(path))
 	if err != nil {
 		return Credentials{}, err
 	}
 	return Credentials{ClientID: clientID, Secrets: secrets}, nil
+}
+
+const (
+	maxWrapperHops  = 3
+	maxWrapperBytes = 4096
+)
+
+func resolveWrapper(path string) string {
+	current := path
+	for range maxWrapperHops {
+		target := wrapperTarget(current)
+		if target == "" || target == current {
+			return current
+		}
+		info, err := os.Stat(target)
+		if err != nil || !info.Mode().IsRegular() {
+			return current
+		}
+		current = target
+	}
+	return current
+}
+
+func wrapperTarget(path string) string {
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	head := make([]byte, maxWrapperBytes)
+	n, readErr := io.ReadFull(file, head)
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+		n = 0
+	}
+	if file.Close() != nil || n < 2 || !bytes.HasPrefix(head[:n], []byte("#!")) {
+		return ""
+	}
+	for line := range strings.SplitSeq(string(head[:n]), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != "exec" {
+			continue
+		}
+		for _, field := range fields[1:] {
+			if strings.HasPrefix(field, "-") {
+				continue
+			}
+			candidate := strings.Trim(field, `"'`)
+			if candidate == "" || strings.ContainsAny(candidate, "$`") {
+				return ""
+			}
+			if !filepath.IsAbs(candidate) {
+				candidate = filepath.Join(filepath.Dir(path), candidate)
+			}
+			return filepath.Clean(candidate)
+		}
+		return ""
+	}
+	return ""
 }
 
 type secretCandidate struct {
@@ -235,12 +295,7 @@ func distance(offset int64, idOffsets []int64) int64 {
 
 func isKnownSecret(value string) bool {
 	hash := sha256Hex(value)
-	for _, known := range consumerSecretHashes {
-		if hash == known {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(consumerSecretHashes, hash)
 }
 
 func sha256Hex(value string) string {

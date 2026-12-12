@@ -34,6 +34,36 @@ func TestDiscoverFindsClientIDAndSecret(t *testing.T) {
 	}
 }
 
+func TestDiscoverFollowsShellWrapper(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "lib", "agy")
+	if err := os.MkdirAll(filepath.Dir(real), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(real, []byte("bin "+ConsumerClientID+" x "+testSecret), 0o700); err != nil {
+		t.Fatalf("write the binary: %v", err)
+	}
+	wrapper := filepath.Join(dir, "agy")
+	script := "#!/bin/sh\nexport AGY_CLI_DISABLE_AUTO_UPDATE=1\nexec " + real + " \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+		t.Fatalf("write the wrapper: %v", err)
+	}
+	creds, err := NewSource("", "", wrapper).Credentials()
+	if err != nil {
+		t.Fatalf("credentials: %v", err)
+	}
+	if len(creds.Secrets) != 1 || creds.Secrets[0] != testSecret {
+		t.Fatalf("secrets = %v", creds.Secrets)
+	}
+}
+
+func TestWrapperTargetRejectsVariables(t *testing.T) {
+	path := writeFile(t, []byte("#!/bin/sh\nexec \"$HOME/agy\" \"$@\"\n"))
+	if got := wrapperTarget(path); got != "" {
+		t.Fatalf("target = %q", got)
+	}
+}
+
 func TestDiscoverFindsSecretAcrossChunkBoundary(t *testing.T) {
 	prefix := make([]byte, scanChunk-10)
 	for i := range prefix {
@@ -94,6 +124,7 @@ func TestDiscoverUnavailable(t *testing.T) {
 	if _, err := NewSource("", "", dir).Credentials(); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("error = %v", err)
 	}
+	t.Setenv("PATH", t.TempDir())
 	if _, err := NewSource("", "", "").Credentials(); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("error = %v", err)
 	}
