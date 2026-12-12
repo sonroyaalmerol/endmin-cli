@@ -39,6 +39,8 @@ const (
 	driverAPI = "api"
 )
 
+var errRestart = errors.New("restart requested")
+
 func resolveDriver(store *settings.Store) (string, error) {
 	entry, err := store.Get("driver")
 	if err != nil {
@@ -75,7 +77,28 @@ func driverOption(name, command, agyPath string) (core.Option, error) {
 }
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	err := run(os.Args[1:])
+	if errors.Is(err, errRestart) {
+		reExec()
+		return
+	}
+	if err != nil {
+		if _, writeErr := fmt.Fprintln(os.Stderr, err); writeErr != nil {
+			os.Exit(2)
+		}
+		os.Exit(1)
+	}
+}
+
+func reExec() {
+	exe, err := os.Executable()
+	if err != nil {
+		if _, writeErr := fmt.Fprintln(os.Stderr, err); writeErr != nil {
+			os.Exit(2)
+		}
+		os.Exit(1)
+	}
+	if err := syscall.Exec(exe, os.Args, os.Environ()); err != nil {
 		if _, writeErr := fmt.Fprintln(os.Stderr, err); writeErr != nil {
 			os.Exit(2)
 		}
@@ -182,6 +205,7 @@ func run(args []string) (err error) {
 	if err != nil {
 		return err
 	}
+	restartCh := make(chan struct{}, 1)
 	webServer := webui.New(c, webui.Options{
 		Logger:            logger,
 		AgentDir:          agentDirPath,
@@ -193,6 +217,13 @@ func run(args []string) (err error) {
 		CancelGrace:       cancelGrace,
 		MaxRuns:           maxRuns,
 		Settings:          store,
+		Restart: func() error {
+			select {
+			case restartCh <- struct{}{}:
+			default:
+			}
+			return nil
+		},
 	})
 	mux := http.NewServeMux()
 	mux.Handle("/", webServer.Handler())
@@ -217,12 +248,15 @@ func run(args []string) (err error) {
 		serveErr <- httpServer.Serve(listener)
 	})
 	var runErr error
+	restarted := false
 	select {
 	case err = <-serveErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			runErr = err
 		}
 	case <-ctx.Done():
+	case <-restartCh:
+		restarted = true
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	shutdownErr := httpServer.Shutdown(shutdownCtx)
@@ -232,7 +266,11 @@ func run(args []string) (err error) {
 	coreErr := c.Close(coreCtx)
 	coreCancel()
 	webServer.Close()
-	return errors.Join(runErr, shutdownErr, coreErr)
+	joined := errors.Join(runErr, shutdownErr, coreErr)
+	if restarted && joined == nil {
+		return errRestart
+	}
+	return joined
 }
 
 func openSettings(agentDir string, flags *flag.FlagSet) (*settings.Store, error) {

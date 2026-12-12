@@ -26,6 +26,7 @@ type Options struct {
 	CancelGrace       time.Duration
 	MaxRuns           int
 	Settings          *settings.Store
+	Restart           func() error
 }
 
 type Server struct {
@@ -45,6 +46,8 @@ type Server struct {
 	wg           sync.WaitGroup
 	doneOnce     sync.Once
 	done         chan struct{}
+
+	restartSnapshot map[string]string
 }
 
 func New(c *core.Core, o Options) *Server {
@@ -64,14 +67,15 @@ func New(c *core.Core, o Options) *Server {
 		panic(err)
 	}
 	s := &Server{
-		core:   c,
-		opts:   o,
-		log:    o.Logger,
-		store:  newStore(o.MaxRuns),
-		assets: a,
-		mux:    http.NewServeMux(),
-		now:    time.Now,
-		done:   make(chan struct{}),
+		core:            c,
+		opts:            o,
+		log:             o.Logger,
+		store:           newStore(o.MaxRuns),
+		assets:          a,
+		mux:             http.NewServeMux(),
+		now:             time.Now,
+		done:            make(chan struct{}),
+		restartSnapshot: snapshotRestart(o.Settings, o.Logger),
 	}
 	s.routes()
 	var h http.Handler = s.mux
@@ -121,6 +125,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /fs/mkdir", s.handleMkdir)
 	s.mux.HandleFunc("GET /config", s.handleConfig)
 	s.mux.HandleFunc("POST /config/abort-all", s.handleAbortAll)
+	s.mux.HandleFunc("POST /config/restart", s.handleConfigRestart)
 	s.mux.HandleFunc("POST /config/settings/{key}", s.handleConfigSetting)
 	s.mux.HandleFunc("POST /config/settings/{key}/reset", s.handleConfigReset)
 	s.mux.HandleFunc("POST /config/models", s.handleConfigModels)

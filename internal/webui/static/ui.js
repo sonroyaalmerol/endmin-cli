@@ -184,6 +184,7 @@
     // Switch toggle
     var sw = e.target.closest('[data-ui-switch]');
     if (sw) {
+      if (sw.hasAttribute('disabled')) return;
       var nextChecked = sw.getAttribute('aria-checked') !== 'true';
       sw.setAttribute('aria-checked', String(nextChecked));
       var knob = sw.firstElementChild;
@@ -194,6 +195,34 @@
         sw.className = 'relative inline-flex items-center w-11 h-6 rounded-xs bg-light-surface-container-highest dark:bg-dark-surface-container-highest border border-light-outline-variant dark:border-dark-outline-variant p-0.5 shrink-0 transition-colors duration-state-change';
         if (knob) knob.className = 'w-5 h-5 rounded-xs bg-light-on-surface-variant dark:bg-dark-on-surface-variant transition-transform duration-state-change';
       }
+      var switchInputId = sw.getAttribute('data-ui-switch-input');
+      if (switchInputId) {
+        var switchInput = document.getElementById(switchInputId);
+        if (switchInput) switchInput.value = String(nextChecked);
+      }
+      var switchFormId = sw.getAttribute('data-ui-switch-submit');
+      if (switchFormId) {
+        var switchForm = document.getElementById(switchFormId);
+        if (switchForm && switchForm.requestSubmit) switchForm.requestSubmit();
+      }
+      return;
+    }
+
+    var listAdd = e.target.closest('[data-ui-list-add]');
+    if (listAdd) {
+      var listEditor = listAdd.closest('[data-ui-list-editor]');
+      var listTemplate = listEditor && listEditor.querySelector('template[data-ui-list-template]');
+      var listRows = listEditor && listEditor.querySelector('[data-ui-list-rows]');
+      if (listTemplate && listRows && listTemplate.content.firstElementChild) {
+        listRows.appendChild(listTemplate.content.firstElementChild.cloneNode(true));
+      }
+      return;
+    }
+
+    var listRemove = e.target.closest('[data-ui-list-remove]');
+    if (listRemove) {
+      var listRow = listRemove.closest('[data-ui-list-row]');
+      if (listRow && listRow.parentNode) listRow.parentNode.removeChild(listRow);
       return;
     }
 
@@ -269,6 +298,51 @@
     }
   });
 
+  function watchRestart(root) {
+    if (!root || !root.querySelector) return;
+    var node = root.matches && root.matches('[data-restart-wait]')
+      ? root
+      : root.querySelector('[data-restart-wait]');
+    if (!node || node.dataset.restartWatched) return;
+    node.dataset.restartWatched = '1';
+    var addr = node.getAttribute('data-restart-addr') || '';
+    if (addr && addr !== location.host) {
+      var target = addr.indexOf('://') === -1 ? 'http://' + addr : addr;
+      node.textContent = '';
+      var label = document.createElement('span');
+      label.className = 'font-mono text-label-sm uppercase tracking-wider';
+      label.textContent = 'Restarted on ' + addr;
+      var link = document.createElement('a');
+      link.href = target;
+      link.className = 'break-all font-mono text-mono-sm underline';
+      link.textContent = target;
+      node.appendChild(label);
+      node.appendChild(link);
+      return;
+    }
+    var startedAt = Date.now();
+    var sawFailure = false;
+    var poll = function () {
+      fetch('/healthz', { cache: 'no-store' })
+        .then(function (res) {
+          if (!res.ok) throw new Error(String(res.status));
+          return res.text();
+        })
+        .then(function () {
+          if (sawFailure || Date.now() - startedAt >= 3000) {
+            location.reload();
+            return;
+          }
+          setTimeout(poll, 1000);
+        })
+        .catch(function () {
+          sawFailure = true;
+          setTimeout(poll, 1000);
+        });
+    };
+    setTimeout(poll, 1000);
+  }
+
   // 4. HTMX integration: auto-open OOB modals & auto-dismiss OOB toasts
   document.addEventListener('htmx:afterSwap', function (e) {
     syncThemeIcons();
@@ -276,6 +350,7 @@
     var dlg = e.target.querySelector && e.target.querySelector('dialog[data-auto-open="true"]');
     if (dlg && !dlg.open) dlg.showModal();
     scheduleToastDismiss(e.target);
+    watchRestart(e.target);
   });
   document.addEventListener('htmx:oobAfterSwap', function (e) {
     syncThemeIcons();
@@ -283,6 +358,7 @@
     var dlg = e.target.querySelector && e.target.querySelector('dialog[data-auto-open="true"]');
     if (dlg && !dlg.open) dlg.showModal();
     scheduleToastDismiss(e.target);
+    watchRestart(e.target);
   });
 
   // 5. Intercept hx-confirm to render Endfield tactical ConfirmDialog instead of window.confirm

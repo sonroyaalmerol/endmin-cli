@@ -1,12 +1,15 @@
 package webui
 
 import (
+	"encoding/json"
+	"log/slog"
 	"net"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
@@ -110,8 +113,73 @@ func configEntry(entry settings.Entry, writable bool) views.ConfigEntry {
 		Apply:    entry.Apply.String(),
 		Kind:     entry.Kind.String(),
 		Doc:      entry.Doc,
-		Writable: writable,
+		Default:  entry.Default,
+		Enum:     slices.Clone(entry.Enum),
+		Flag:     entry.Source == settings.SourceFlag,
+		Writable: writable && entry.Source != settings.SourceFlag,
 	}
+}
+
+func snapshotRestart(store *settings.Store, logger *slog.Logger) map[string]string {
+	snapshot := map[string]string{}
+	if store == nil {
+		return snapshot
+	}
+	for _, def := range settings.Defs() {
+		if def.Apply != settings.ApplyRestart {
+			continue
+		}
+		entry, err := store.Get(def.Key)
+		if err != nil {
+			logger.Warn("settings: snapshot the restart value", "key", def.Key, "error", err)
+			continue
+		}
+		snapshot[def.Key] = entry.Value
+	}
+	return snapshot
+}
+
+func (s *Server) pendingRestart() []string {
+	if s.opts.Settings == nil || s.restartSnapshot == nil {
+		return nil
+	}
+	keys := make([]string, 0, len(s.restartSnapshot))
+	for _, def := range settings.Defs() {
+		if def.Apply != settings.ApplyRestart {
+			continue
+		}
+		entry, err := s.opts.Settings.Get(def.Key)
+		if err != nil {
+			s.log.Warn("settings: read the restart value", "key", def.Key, "error", err)
+			continue
+		}
+		if s.restartSnapshot[def.Key] != entry.Value {
+			keys = append(keys, def.Key)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func (s *Server) configRestart(r *http.Request) views.ConfigRestart {
+	keys := s.pendingRestart()
+	return views.ConfigRestart{
+		Keys:      keys,
+		CanSubmit: len(keys) > 0 && s.opts.Restart != nil && s.remoteConfigWritable(r),
+		Supported: s.opts.Restart != nil,
+	}
+}
+
+func (s *Server) restartAddress(keys []string) string {
+	if s.opts.Settings == nil || !slices.Contains(keys, "web.addr") {
+		return ""
+	}
+	addr, err := s.opts.Settings.String("web.addr")
+	if err != nil {
+		s.log.Warn("settings: read the listen address", "error", err)
+		return ""
+	}
+	return addr
 }
 
 func (s *Server) configEntryWritable(r *http.Request, key string) bool {
@@ -136,9 +204,34 @@ func (s *Server) configSettingEntry(r *http.Request, key string) (views.ConfigEn
 func (s *Server) renderConfigSetting(w http.ResponseWriter, r *http.Request, status int, key, errText string) {
 	entry, err := s.configSettingEntry(r, key)
 	if err != nil {
-		entry = views.ConfigEntry{Key: key, Writable: s.configEntryWritable(r, key)}
+		entry = views.ConfigEntry{Key: key, Writable: s.configEntryWritable(r, key), Kind: "string"}
+		if def, ok := settings.Lookup(key); ok {
+			entry.Kind = def.Kind.String()
+			entry.Doc = def.Doc
+			entry.Default = def.Default
+			entry.Enum = slices.Clone(def.Enum)
+		}
 	}
-	s.render(w, r, status, views.ConfigSettingField(entry, errText))
+	banner := views.ConfigRestartBanner(s.configRestart(r), true)
+	models := s.modelOptions(r.Context())
+	if key == "driver" {
+		if group, ok := s.configGroup(r, "driver"); ok {
+			s.renderAt(w, r, status, banner, views.ConfigSettingGroup(group, key, errText, models))
+			return
+		}
+	}
+	s.renderAt(w, r, status, banner, views.ConfigSettingField(entry, errText, models))
+}
+
+func (s *Server) renderAt(w http.ResponseWriter, r *http.Request, status int, components ...templ.Component) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	for _, component := range components {
+		if err := component.Render(r.Context(), w); err != nil {
+			s.log.Error("render failed", "error", err, "path", r.URL.Path)
+			return
+		}
+	}
 }
 
 func (s *Server) configGuard(w http.ResponseWriter, r *http.Request, key string) bool {
@@ -157,6 +250,25 @@ func (s *Server) configGuard(w http.ResponseWriter, r *http.Request, key string)
 	return true
 }
 
+func configFormValue(r *http.Request) (string, error) {
+	if _, ok := r.PostForm["list"]; !ok {
+		return r.FormValue("value"), nil
+	}
+	items := make([]string, 0, len(r.PostForm["item"]))
+	for _, item := range r.PostForm["item"] {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		items = append(items, item)
+	}
+	encoded, err := json.Marshal(items)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
+
 func (s *Server) handleConfigSetting(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")
 	if !s.configGuard(w, r, key) {
@@ -166,7 +278,12 @@ func (s *Server) handleConfigSetting(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "Invalid form")
 		return
 	}
-	if err := s.opts.Settings.Set(key, r.FormValue("value")); err != nil {
+	value, err := configFormValue(r)
+	if err != nil {
+		s.renderConfigSetting(w, r, http.StatusUnprocessableEntity, key, err.Error())
+		return
+	}
+	if err := s.opts.Settings.Set(key, value); err != nil {
 		s.renderConfigSetting(w, r, http.StatusUnprocessableEntity, key, err.Error())
 		return
 	}

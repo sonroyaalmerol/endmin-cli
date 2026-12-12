@@ -32,7 +32,8 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		SettingsOn:     s.opts.Settings != nil,
 		Writable:       s.remoteConfigWritable(r),
 	}
-	page.Runtime, page.Skills = s.configGroups(r)
+	page.Groups, page.Skills = s.configGroups(r)
+	page.Restart = s.configRestart(r)
 	page.Secrets = s.configSecrets(r)
 	if s.opts.Settings != nil {
 		doc, err := s.modelDocText()
@@ -73,7 +74,41 @@ func prettyJSON(data []byte) string {
 	return pretty.String()
 }
 
-func (s *Server) configGroups(r *http.Request) (runtime, skills []views.ConfigEntry) {
+type configGroupSpec struct {
+	ID          string
+	Title       string
+	Description string
+	Keys        []string
+}
+
+var configGroupSpecs = []configGroupSpec{
+	{
+		ID:          "driver",
+		Title:       "Driver",
+		Description: "How the agent process is started.",
+		Keys:        []string{"driver", "driver.command", "agy.path"},
+	},
+	{
+		ID:          "run-defaults",
+		Title:       "Run defaults",
+		Description: "Applied to every run unless the run overrides them.",
+		Keys:        []string{"default.model", "default.effort", "permission.timeout", "cancel.grace", "add_dirs"},
+	},
+	{
+		ID:          "web-server",
+		Title:       "Web server",
+		Description: "Listen address, concurrency and filesystem exposure.",
+		Keys:        []string{"web.addr", "web.max_runs", "fs.advertise", "web.remote_config_writes"},
+	},
+	{
+		ID:          "logging",
+		Title:       "Logging",
+		Description: "Server log verbosity.",
+		Keys:        []string{"log.level"},
+	},
+}
+
+func (s *Server) configGroups(r *http.Request) ([]views.ConfigGroup, []views.ConfigEntry) {
 	if s.opts.Settings == nil {
 		return nil, nil
 	}
@@ -82,15 +117,64 @@ func (s *Server) configGroups(r *http.Request) (runtime, skills []views.ConfigEn
 		s.log.Warn("settings: list entries", "error", err)
 		return nil, nil
 	}
+	byKey := make(map[string]views.ConfigEntry, len(entries))
+	skills := []views.ConfigEntry{}
 	for _, entry := range entries {
-		view := configEntry(entry, s.configEntryWritable(r, entry.Key))
 		if strings.HasPrefix(entry.Key, "skills.") {
-			skills = append(skills, view)
+			skills = append(skills, configEntry(entry, s.configEntryWritable(r, entry.Key)))
 			continue
 		}
-		runtime = append(runtime, view)
+		byKey[entry.Key] = configEntry(entry, s.configEntryWritable(r, entry.Key))
 	}
-	return runtime, skills
+	driver := byKey["driver"].Value
+	if driver == "" {
+		driver = s.core.Driver()
+	}
+	hidden := map[string]bool{}
+	if driver != "agy" && driver != "acp" {
+		hidden["driver.command"] = true
+	}
+	if driver != "agy" {
+		hidden["agy.path"] = true
+	}
+	used := map[string]bool{}
+	groups := make([]views.ConfigGroup, 0, len(configGroupSpecs)+1)
+	for _, spec := range configGroupSpecs {
+		group := views.ConfigGroup{ID: spec.ID, Title: spec.Title, Description: spec.Description}
+		for _, key := range spec.Keys {
+			used[key] = true
+			if hidden[key] {
+				continue
+			}
+			if entry, ok := byKey[key]; ok {
+				group.Entries = append(group.Entries, entry)
+			}
+		}
+		if len(group.Entries) > 0 {
+			groups = append(groups, group)
+		}
+	}
+	other := views.ConfigGroup{ID: "other", Title: "Other", Description: "Settings without a dedicated group."}
+	for _, entry := range entries {
+		if used[entry.Key] || strings.HasPrefix(entry.Key, "skills.") {
+			continue
+		}
+		other.Entries = append(other.Entries, byKey[entry.Key])
+	}
+	if len(other.Entries) > 0 {
+		groups = append(groups, other)
+	}
+	return groups, skills
+}
+
+func (s *Server) configGroup(r *http.Request, id string) (views.ConfigGroup, bool) {
+	groups, _ := s.configGroups(r)
+	for _, group := range groups {
+		if group.ID == id {
+			return group, true
+		}
+	}
+	return views.ConfigGroup{}, false
 }
 
 func (s *Server) configSecrets(r *http.Request) []views.ConfigSecret {
@@ -125,6 +209,32 @@ func runCountMessage(count int, past, empty string) string {
 	default:
 		return fmt.Sprintf("%s %d runs", past, count)
 	}
+}
+
+func (s *Server) handleConfigRestart(w http.ResponseWriter, r *http.Request) {
+	if s.opts.Settings == nil {
+		s.fail(w, r, http.StatusNotFound, "Settings are not available")
+		return
+	}
+	if !s.remoteConfigWritable(r) {
+		s.fail(w, r, http.StatusForbidden, "Config writes are not allowed for this client")
+		return
+	}
+	restart := s.opts.Restart
+	if restart == nil {
+		s.fail(w, r, http.StatusNotImplemented, "Restart is not supported by this process")
+		return
+	}
+	address := s.restartAddress(s.pendingRestart())
+	s.renderAt(w, r, http.StatusAccepted, views.ConfigRestarting(address))
+	if flusher, ok := w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+	s.wg.Go(func() {
+		if err := restart(); err != nil {
+			s.log.Error("restart failed", "error", err)
+		}
+	})
 }
 
 func (s *Server) handleAbortAll(w http.ResponseWriter, r *http.Request) {

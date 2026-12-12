@@ -2,30 +2,55 @@ package views
 
 import "github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 
-templ ConfigSettingField(entry ConfigEntry, errText string) {
+templ ConfigSettingField(entry ConfigEntry, errText string, models []ModelOption) {
 	<form
-		id={ "setting-" + ConfigKeyID(entry.Key) }
+		id={ ConfigFormID(entry.Key) }
 		hx-post={ "/config/settings/" + entry.Key }
-		hx-target="closest form"
+		hx-target={ ConfigFormTarget(entry) }
 		hx-swap="outerHTML"
-		class="flex min-w-0 flex-col gap-gutter-sm rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-md"
+		hx-trigger={ ConfigFormTrigger(entry) }
+		data-setting={ entry.Key }
+		class="flex min-w-0 flex-col gap-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant pt-gutter-md first:border-t-0 first:pt-0"
 	>
-		<div class="flex min-w-0 flex-wrap items-center gap-gutter-sm">
-			<span class="min-w-0 break-all font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ entry.Key }</span>
-			@primitives.Badge(primitives.BadgeProps{Label: fallback(entry.Source, "default"), Variant: primitives.BadgeStatus})
-			if entry.Apply == "restart" {
-				@primitives.Badge(primitives.BadgeProps{Label: "restart required", Variant: primitives.BadgeNumeric})
+		<div class="flex min-w-0 flex-col gap-gutter-xs">
+			<div class="flex min-w-0 flex-wrap items-center gap-gutter-sm">
+				<label for={ ConfigInputID(entry.Key) } class="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">{ ConfigEntryLabel(entry.Key) }</label>
+				@primitives.Badge(primitives.BadgeProps{Label: fallback(entry.Source, "default"), Variant: primitives.BadgeStatus})
+				if entry.Apply == "restart" {
+					@primitives.Badge(primitives.BadgeProps{Label: "restart required", Variant: primitives.BadgeNumeric})
+				}
+			</div>
+			<span class="min-w-0 break-all font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ entry.Key }</span>
+			if ConfigEntryHint(entry) != "" {
+				<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ ConfigEntryHint(entry) }</p>
 			}
 		</div>
-		@primitives.Input(primitives.InputProps{ID: "setting-value-" + ConfigKeyID(entry.Key), Name: "value", Label: fallback(entry.Kind, "string"), Value: entry.Value, HelperText: ConfigEntryHint(entry), Error: errText, Disabled: !entry.Writable})
-		if entry.Writable {
-			<div class="flex flex-wrap items-center gap-gutter-sm">
-				@primitives.Button(primitives.ButtonProps{Label: "Save", Type: "submit", Variant: primitives.ButtonPrimary})
+		@configSettingControl(entry, models)
+		<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+			<span class="font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ ConfigDefaultText(entry) }</span>
+			if entry.Writable && ConfigShowSave(entry) {
+				<div class="flex flex-wrap items-center gap-gutter-sm">
+					@primitives.Button(primitives.ButtonProps{Label: "Save", Type: "submit", Variant: primitives.ButtonPrimary})
+					if entry.Source != "" && entry.Source != "default" {
+						<button
+							type="button"
+							hx-post={ "/config/settings/" + entry.Key + "/reset" }
+							hx-target={ ConfigFormTarget(entry) }
+							hx-swap="outerHTML"
+							data-component-type="button"
+							data-component-variant="secondary"
+							class="inline-flex h-8 items-center justify-center rounded-xs border border-light-outline-variant dark:border-dark-outline-variant px-gutter-lg font-label text-label-lg uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface transition-colors duration-state-change hover:border-endfield-volt"
+						>
+							Reset
+						</button>
+					}
+				</div>
+			} else if entry.Writable {
 				if entry.Source != "" && entry.Source != "default" {
 					<button
 						type="button"
 						hx-post={ "/config/settings/" + entry.Key + "/reset" }
-						hx-target="closest form"
+						hx-target={ ConfigFormTarget(entry) }
 						hx-swap="outerHTML"
 						data-component-type="button"
 						data-component-variant="secondary"
@@ -34,9 +59,132 @@ templ ConfigSettingField(entry ConfigEntry, errText string) {
 						Reset
 					</button>
 				}
-			</div>
+			}
+		</div>
+		if entry.Flag {
+			<p class="font-body text-body-sm text-light-tertiary dark:text-dark-tertiary">pinned by a command-line flag; DB changes are ignored until the flag is removed.</p>
+		} else if !entry.Writable {
+			<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Read-only for this client.</p>
+		}
+		if errText != "" {
+			<span class="font-body text-body-sm text-light-error dark:text-dark-error">{ errText }</span>
 		}
 	</form>
+}
+
+templ configSettingControl(entry ConfigEntry, models []ModelOption) {
+	if entry.Kind == "bool" {
+		<input type="hidden" name="value" id={ ConfigInputID(entry.Key) } value={ entry.Value }/>
+		@primitives.Switch(primitives.SwitchProps{Title: ConfigEntryLabel(entry.Key), Checked: ConfigBoolValue(entry), Attributes: ConfigSwitchAttrs(entry)})
+	} else if entry.Kind == "enum" {
+		@primitives.Select(primitives.SelectProps{ID: ConfigInputID(entry.Key), Name: "value", Options: ConfigEnumOptions(entry), Attributes: ConfigSelectAttrs(entry)})
+	} else if entry.Kind == "list" {
+		<div data-ui-list-editor="true" class="flex min-w-0 flex-col gap-gutter-sm">
+			<input type="hidden" name="list" value="1"/>
+			<div data-ui-list-rows="true" class="flex min-w-0 flex-col gap-gutter-xs">
+				for _, item := range ConfigListItems(entry.Value) {
+					@configListItemInput(item, entry.Writable)
+				}
+			</div>
+			if entry.Writable {
+				<template data-ui-list-template="true">
+					@configListItemInput("", true)
+				</template>
+				<div class="flex flex-wrap items-center gap-gutter-sm">
+					@primitives.Button(primitives.ButtonProps{Label: "Add item", Icon: "add", Variant: primitives.ButtonSecondary, Attributes: templ.Attributes{"data-ui-list-add": "true"}})
+				</div>
+			}
+		</div>
+	} else if entry.Key == "default.effort" {
+		@primitives.Select(primitives.SelectProps{ID: ConfigInputID(entry.Key), Name: "value", Options: ConfigEffortOptions(entry.Value), Attributes: ConfigSelectAttrs(entry)})
+	} else {
+		@primitives.Input(primitives.InputProps{ID: ConfigInputID(entry.Key), Name: "value", Type: ConfigInputType(entry), Value: entry.Value, Placeholder: ConfigInputPlaceholder(entry), Disabled: !entry.Writable, Attributes: ConfigInputAttrs(entry)})
+		if entry.Key == "default.model" {
+			<datalist id="config-model-options">
+				for _, model := range models {
+					<option value={ model.ID }>{ model.Name }</option>
+				}
+			</datalist>
+		}
+	}
+}
+
+templ configListItemInput(item string, writable bool) {
+	<div data-ui-list-row="true" class="flex min-w-0 items-center gap-gutter-sm">
+		<input
+			type="text"
+			name="item"
+			value={ item }
+			disabled?={ !writable }
+			class="w-full rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-endfield-volt focus:ring-0 disabled:bg-light-surface-container-highest dark:disabled:bg-dark-surface-container-highest disabled:text-light-on-surface-variant dark:disabled:text-dark-on-surface-variant"
+		/>
+		if writable {
+			<button type="button" data-ui-list-remove="true" aria-label="Remove item" class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xs border border-light-outline-variant text-light-on-surface-variant transition-colors duration-state-change hover:border-light-error hover:text-light-error dark:border-dark-outline-variant dark:text-dark-on-surface-variant dark:hover:text-dark-error">
+				<span class="material-symbols-outlined text-headline-sm" aria-hidden="true">close</span>
+			</button>
+		}
+	</div>
+}
+
+templ ConfigSettingGroup(group ConfigGroup, errKey, errText string, models []ModelOption) {
+	<fieldset
+		id={ "config-group-" + group.ID }
+		class="flex min-w-0 flex-col gap-gutter-md rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-lg"
+	>
+		<legend class="px-gutter-sm font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">{ group.Title }</legend>
+		if group.Description != "" {
+			<p class="-mt-gutter-xs font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ group.Description }</p>
+		}
+		for _, entry := range group.Entries {
+			if entry.Key == errKey {
+				@ConfigSettingField(entry, errText, models)
+			} else {
+				@ConfigSettingField(entry, "", models)
+			}
+		}
+	</fieldset>
+}
+
+templ ConfigRestartBanner(restart ConfigRestart, oob bool) {
+	if len(restart.Keys) > 0 {
+		<div
+			id="restart-banner"
+			if oob {
+				hx-swap-oob="true"
+			}
+			class="sticky top-0 z-30 flex min-w-0 flex-col gap-gutter-sm rounded-xs border border-light-primary dark:border-dark-primary bg-light-primary-container dark:bg-dark-primary-container px-gutter-lg py-gutter-md shadow-md sm:flex-row sm:items-center sm:justify-between"
+		>
+			<div class="flex min-w-0 flex-col gap-gutter-xs">
+				<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-primary-container dark:text-dark-on-primary-container">Restart required</span>
+				<span class="min-w-0 break-all font-body text-body-md text-light-on-primary-container dark:text-dark-on-primary-container">{ restart.Summary() }</span>
+			</div>
+			if restart.CanSubmit {
+				<form hx-post="/config/restart" hx-target="#restart-banner" hx-swap="outerHTML" hx-confirm="Restart endmin-web? Every live run will be stopped." data-confirm-label="Restart endmin-web" data-confirm-tone="danger" class="shrink-0">
+					@primitives.Button(primitives.ButtonProps{Label: "Restart now", Type: "submit", Variant: primitives.ButtonPrimary})
+				</form>
+			} else if restart.Supported {
+				<span class="shrink-0 font-body text-body-sm text-light-on-primary-container dark:text-dark-on-primary-container">Read-only for this client.</span>
+			} else {
+				<span class="shrink-0 font-body text-body-sm text-light-on-primary-container dark:text-dark-on-primary-container">Restart endmin-web to apply.</span>
+			}
+		</div>
+	} else {
+		<div id="restart-banner" if oob { hx-swap-oob="true" } hidden></div>
+	}
+}
+
+templ ConfigRestarting(addr string) {
+	<div
+		id="restart-banner"
+		data-restart-wait="true"
+		if addr != "" {
+			data-restart-addr={ addr }
+		}
+		class="sticky top-0 z-30 flex min-w-0 flex-col gap-gutter-xs rounded-xs border border-light-primary dark:border-dark-primary bg-light-primary-container dark:bg-dark-primary-container px-gutter-lg py-gutter-md shadow-md"
+	>
+		<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-primary-container dark:text-dark-on-primary-container">Restarting…</span>
+		<span class="font-body text-body-sm text-light-on-primary-container dark:text-dark-on-primary-container">The server is shutting down. This page reloads once it answers again.</span>
+	</div>
 }
 
 templ ConfigSecretRow(secret ConfigSecret) {
@@ -120,6 +268,9 @@ templ ConfigModelSection(editor ConfigModelEditor) {
 templ ConfigPageView(c ConfigPage) {
 	@Layout(c.Page) {
 		<main class="page-container">
+			if c.SettingsOn {
+				@ConfigRestartBanner(c.Restart, false)
+			}
 			<div class="flex flex-col gap-gutter-xs">
 				<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">SYSTEM // PARAMETERS</div>
 				<h1 class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Agent & Model Configuration</h1>
@@ -136,8 +287,8 @@ templ ConfigPageView(c ConfigPage) {
 						<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Driver, defaults and web settings stored in the settings database.</p>
 					</div>
 					<div class="flex min-w-0 flex-col gap-gutter-md">
-						for _, entry := range c.Runtime {
-							@ConfigSettingField(entry, "")
+						for _, group := range c.Groups {
+							@ConfigSettingGroup(group, "", "", c.Models)
 						}
 					</div>
 				</section>
@@ -148,11 +299,13 @@ templ ConfigPageView(c ConfigPage) {
 					<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Driver, available models and the workflow routing file used by the core.</p>
 				</div>
 				<div class="flex min-w-0 flex-col gap-gutter-md">
-					<div class="grid min-w-0 grid-cols-1 gap-gutter-md sm:grid-cols-2">
-						@primitives.Input(primitives.InputProps{Label: "Primary Driver", Value: fallback(c.Driver, "unknown"), Disabled: true})
-						@primitives.Input(primitives.InputProps{Label: "Default Model", Value: fallback(c.DefaultModel, "driver default"), Disabled: true})
-						@primitives.Input(primitives.InputProps{Label: "Default Effort", Value: fallback(c.DefaultEffort, "driver default"), Disabled: true})
-					</div>
+					if !c.SettingsOn {
+						<div class="grid min-w-0 grid-cols-1 gap-gutter-md sm:grid-cols-2">
+							@primitives.Input(primitives.InputProps{Label: "Primary Driver", Value: fallback(c.Driver, "unknown"), Disabled: true})
+							@primitives.Input(primitives.InputProps{Label: "Default Model", Value: fallback(c.DefaultModel, "driver default"), Disabled: true})
+							@primitives.Input(primitives.InputProps{Label: "Default Effort", Value: fallback(c.DefaultEffort, "driver default"), Disabled: true})
+						</div>
+					}
 					<div class="flex flex-col gap-gutter-sm">
 						<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Available Models</span>
 						if len(c.Models) == 0 {
@@ -185,11 +338,13 @@ templ ConfigPageView(c ConfigPage) {
 						}
 					</div>
 					<div class="flex flex-col gap-gutter-xs font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-						<span class="font-mono text-label-sm uppercase tracking-wider">Defaults</span>
-						<span class="break-all">cwd: { fallback(c.DefaultCwd, "—") }</span>
-						<span class="break-all">add-dirs: { fallback(JoinList(c.AddDirs), "—") }</span>
-						<span>permission timeout: { c.PermissionWait }</span>
-						<span>cancel grace: { c.CancelGrace }</span>
+						if !c.SettingsOn {
+							<span class="font-mono text-label-sm uppercase tracking-wider">Defaults</span>
+							<span class="break-all">cwd: { fallback(c.DefaultCwd, "—") }</span>
+							<span class="break-all">add-dirs: { fallback(JoinList(c.AddDirs), "—") }</span>
+							<span>permission timeout: { c.PermissionWait }</span>
+							<span>cancel grace: { c.CancelGrace }</span>
+						}
 					</div>
 				</div>
 			</section>
@@ -212,7 +367,7 @@ templ ConfigPageView(c ConfigPage) {
 					</div>
 					<div class="flex min-w-0 flex-col gap-gutter-md">
 						for _, entry := range c.Skills {
-							@ConfigSettingField(entry, "")
+							@ConfigSettingField(entry, "", c.Models)
 						}
 					</div>
 				</section>

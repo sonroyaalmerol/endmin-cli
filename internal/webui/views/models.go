@@ -1,6 +1,7 @@
 package views
 
 import (
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/url"
@@ -890,10 +891,18 @@ type ConfigPage struct {
 	ToolsKnown     bool
 	SettingsOn     bool
 	Writable       bool
-	Runtime        []ConfigEntry
+	Groups         []ConfigGroup
 	Skills         []ConfigEntry
 	Secrets        []ConfigSecret
 	ModelDoc       string
+	Restart        ConfigRestart
+}
+
+type ConfigGroup struct {
+	ID          string
+	Title       string
+	Description string
+	Entries     []ConfigEntry
 }
 
 type ConfigEntry struct {
@@ -903,7 +912,16 @@ type ConfigEntry struct {
 	Apply    string
 	Kind     string
 	Doc      string
+	Default  string
+	Enum     []string
+	Flag     bool
 	Writable bool
+}
+
+type ConfigRestart struct {
+	Keys      []string
+	CanSubmit bool
+	Supported bool
 }
 
 type ConfigSecret struct {
@@ -927,14 +945,161 @@ func ConfigKeyID(key string) string {
 
 func ConfigEntryHint(entry ConfigEntry) string {
 	hint := strings.TrimSpace(entry.Doc)
-	switch entry.Kind {
-	case "list":
-		return strings.TrimSpace(hint + " Comma or newline separated.")
-	case "bool":
-		return strings.TrimSpace(hint + " true or false.")
-	case "duration":
+	if entry.Kind == "duration" {
 		return strings.TrimSpace(hint + " Go duration such as 30s or 2m.")
+	}
+	return hint
+}
+
+var configLabels = map[string]string{
+	"driver":                   "Driver",
+	"driver.command":           "Driver command",
+	"agy.path":                 "agy binary path",
+	"default.model":            "Default model",
+	"default.effort":           "Default effort",
+	"permission.timeout":       "Permission timeout",
+	"cancel.grace":             "Cancel grace",
+	"add_dirs":                 "Additional directories",
+	"fs.advertise":             "Advertise filesystem tools",
+	"log.level":                "Log level",
+	"web.addr":                 "Listen address",
+	"web.max_runs":             "Maximum concurrent runs",
+	"web.remote_config_writes": "Remote config writes",
+	"skills.roots":             "Skill roots",
+	"skills.enabled":           "Enabled skills",
+}
+
+func ConfigEntryLabel(key string) string {
+	if label, ok := configLabels[key]; ok {
+		return label
+	}
+	return key
+}
+
+func ConfigFormID(key string) string {
+	return "setting-" + ConfigKeyID(key)
+}
+
+func ConfigInputID(key string) string {
+	return "setting-value-" + ConfigKeyID(key)
+}
+
+func ConfigFormTarget(entry ConfigEntry) string {
+	if entry.Key == "driver" {
+		return "#config-group-driver"
+	}
+	return "closest form"
+}
+
+func ConfigFormTrigger(entry ConfigEntry) string {
+	if entry.Kind == "enum" {
+		return "change"
+	}
+	return "submit"
+}
+
+func ConfigShowSave(entry ConfigEntry) bool {
+	return entry.Kind != "bool" && entry.Kind != "enum"
+}
+
+func ConfigBoolValue(entry ConfigEntry) bool {
+	return entry.Value == "true"
+}
+
+func ConfigDefaultText(entry ConfigEntry) string {
+	value := strings.TrimSpace(entry.Default)
+	if value == "" {
+		return "default: none"
+	}
+	return "default: " + value
+}
+
+func ConfigEnumOptions(entry ConfigEntry) []primitives.SelectOption {
+	options := make([]primitives.SelectOption, 0, len(entry.Enum))
+	for _, value := range entry.Enum {
+		options = append(options, primitives.SelectOption{Value: value, Label: value, Selected: value == entry.Value})
+	}
+	return options
+}
+
+func ConfigEffortOptions(current string) []primitives.SelectOption {
+	options := []primitives.SelectOption{{Value: "", Label: "Driver default", Selected: current == ""}}
+	for _, level := range []string{"low", "medium", "high"} {
+		options = append(options, primitives.SelectOption{Value: level, Label: strings.ToUpper(level[:1]) + level[1:], Selected: current == level})
+	}
+	return options
+}
+
+func ConfigListItems(raw string) []string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	var items []string
+	if err := json.Unmarshal([]byte(trimmed), &items); err != nil {
+		return []string{trimmed}
+	}
+	return items
+}
+
+func ConfigInputType(entry ConfigEntry) string {
+	if entry.Kind == "int" {
+		return "number"
+	}
+	return "text"
+}
+
+func ConfigInputPlaceholder(entry ConfigEntry) string {
+	switch entry.Kind {
+	case "duration":
+		return "30s, 2m, 1h"
+	case "int":
+		return "0"
 	default:
-		return hint
+		return ""
+	}
+}
+
+func ConfigInputAttrs(entry ConfigEntry) templ.Attributes {
+	attrs := templ.Attributes{}
+	if entry.Kind == "int" {
+		attrs["min"] = "0"
+		attrs["step"] = "1"
+	}
+	if entry.Key == "default.model" {
+		attrs["list"] = "config-model-options"
+	}
+	return attrs
+}
+
+func ConfigSelectAttrs(entry ConfigEntry) templ.Attributes {
+	attrs := templ.Attributes{}
+	if !entry.Writable {
+		attrs["disabled"] = true
+	}
+	return attrs
+}
+
+func ConfigSwitchAttrs(entry ConfigEntry) templ.Attributes {
+	attrs := templ.Attributes{
+		"aria-label":            ConfigEntryLabel(entry.Key),
+		"data-ui-switch-input":  ConfigInputID(entry.Key),
+		"data-ui-switch-submit": ConfigFormID(entry.Key),
+	}
+	if !entry.Writable {
+		attrs["disabled"] = true
+		delete(attrs, "data-ui-switch-submit")
+	}
+	return attrs
+}
+
+func (r ConfigRestart) Summary() string {
+	switch len(r.Keys) {
+	case 0:
+		return ""
+	case 1:
+		return "1 setting changed and needs a restart: " + r.Keys[0]
+	default:
+		return strconv.Itoa(len(r.Keys)) + " settings changed and need a restart: " + strings.Join(r.Keys, ", ")
 	}
 }
