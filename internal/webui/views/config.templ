@@ -785,7 +785,7 @@ templ ConfigPageView(c ConfigPage) {
 									<span class="material-symbols-outlined text-headline-sm" aria-hidden="true">tune</span>
 									Advanced model configuration
 								</summary>
-								<div class="min-w-0 border-t border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
+								<div id="advanced-model-section" class="min-w-0 border-t border-light-outline-variant dark:border-dark-outline-variant p-gutter-md">
 									@ConfigModelSection(c.ModelForm)
 								</div>
 							</details>
@@ -812,7 +812,7 @@ templ ConfigPageView(c ConfigPage) {
 						<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">API Keys</h2>
 						<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Provider keys stored in the settings database. Stored values are never rendered back.</p>
 					</div>
-					<div class="flex min-w-0 flex-col gap-gutter-md">
+					<div id="config-secret-list" class="flex min-w-0 flex-col gap-gutter-md">
 						for _, secret := range c.Secrets {
 							@ConfigSecretRow(secret)
 						}

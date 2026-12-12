@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
@@ -24,10 +25,12 @@ import (
 )
 
 const (
-	quickKeyMaxLength = 4 * 1024
-	quickTestTimeout  = 10 * time.Second
-	quickTestMaxBody  = 1 << 20
-	quickModelLimit   = 500
+	quickKeyMaxLength     = 4 * 1024
+	quickModelMaxLength   = 200
+	quickTestTimeout      = 10 * time.Second
+	quickTestMaxBody      = 1 << 20
+	quickModelLimit       = 500
+	quickInvalidDocNotice = "Your model configuration has an error; repair it in Advanced model configuration."
 )
 
 func (s *Server) quickGate(w http.ResponseWriter, r *http.Request) bool {
@@ -43,18 +46,33 @@ func (s *Server) quickGate(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (s *Server) configQuickProvider(r *http.Request) views.ConfigQuickCard {
-	card := views.ConfigQuickCard{Writable: s.remoteConfigWritable(r)}
+	return s.quickCard(r, "", nil, "")
+}
+
+func (s *Server) quickCard(r *http.Request, selectedID string, form url.Values, errText string) views.ConfigQuickCard {
+	card := views.ConfigQuickCard{Writable: s.remoteConfigWritable(r), Error: errText}
 	presets := s.visiblePresets(r.Context())
 	if len(presets) == 0 {
 		card.Error = "No provider presets are available on this server."
 		return card
 	}
+	preset := presets[0]
+	for _, candidate := range presets {
+		if candidate.ID == selectedID {
+			preset = candidate
+		}
+	}
 	options := make([]primitives.SelectOption, 0, len(presets))
-	for i, preset := range presets {
-		options = append(options, primitives.SelectOption{Value: preset.ID, Label: preset.Label, Selected: i == 0})
+	for _, candidate := range presets {
+		options = append(options, primitives.SelectOption{Value: candidate.ID, Label: candidate.Label, Selected: candidate.ID == preset.ID})
 	}
 	card.Presets = options
-	card.Fields = s.quickFields(presets[0])
+	fields := s.quickFields(preset)
+	if fields.Custom && form != nil {
+		fields.Name.Value = strings.TrimSpace(form.Get("name"))
+		fields.BaseURL.Value = strings.TrimSpace(form.Get("baseURL"))
+	}
+	card.Fields = fields
 	card.DriverHint = s.quickDriverHint()
 	return card
 }
@@ -238,7 +256,8 @@ func (s *Server) providerChatProbe(ctx context.Context, doer *http.Client, prese
 	case status < 200 || status > 299:
 		return views.ConfigQuickOutcome{Message: fmt.Sprintf("HTTP %d", status)}
 	}
-	return views.ConfigQuickOutcome{OK: true, Message: quickConnectedMessage(0), Default: true}
+	model := preset.Suggest[0]
+	return views.ConfigQuickOutcome{OK: true, Message: "Connected · chat check passed", Models: []primitives.SelectOption{{Value: model, Label: model, Selected: true}}, Default: true}
 }
 
 func providerRequest(ctx context.Context, doer *http.Client, method, target, key string, body []byte) (status int, data []byte, err error) {
@@ -335,4 +354,184 @@ func quickSuggestedModel(models, suggest []string) string {
 		return models[0]
 	}
 	return ""
+}
+
+func (s *Server) handleProviderQuickSave(w http.ResponseWriter, r *http.Request) {
+	if !s.quickGate(w, r) {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		s.fail(w, r, http.StatusBadRequest, "Invalid form")
+		return
+	}
+	presetID := strings.TrimSpace(r.PostForm.Get("preset"))
+	name, baseURL, preset, err := s.resolvePreset(r.PostForm)
+	if err != nil {
+		s.renderQuickError(w, r, presetID, r.PostForm, err.Error())
+		return
+	}
+	key, err := s.quickSaveKey(name, preset, r.PostForm)
+	if err != nil {
+		s.renderQuickError(w, r, preset.ID, r.PostForm, err.Error())
+		return
+	}
+	model := strings.TrimSpace(r.PostForm.Get("model"))
+	makeDefault := quickDefaultChecked(r.PostForm)
+	if makeDefault && model != "" {
+		if err := checkQuickModel(model); err != nil {
+			s.renderQuickError(w, r, preset.ID, r.PostForm, err.Error())
+			return
+		}
+	}
+	doc, err := s.opts.Settings.ModelConfigDoc()
+	if err != nil {
+		s.renderQuickError(w, r, preset.ID, r.PostForm, err.Error())
+		return
+	}
+	cfg := modelconfig.Config{}
+	if !blankModelDoc(doc) {
+		parsed, err := modelconfig.Parse(doc, nil)
+		if err != nil {
+			s.renderQuickError(w, r, preset.ID, r.PostForm, quickInvalidDocNotice)
+			return
+		}
+		cfg = parsed
+	}
+	top, err := decodeModelDoc(doc)
+	if err != nil {
+		s.renderQuickError(w, r, preset.ID, r.PostForm, quickInvalidDocNotice)
+		return
+	}
+	if !preset.Builtin {
+		if err := applyQuickProvider(top, name, baseURL, preset); err != nil {
+			s.renderQuickError(w, r, preset.ID, r.PostForm, err.Error())
+			return
+		}
+	}
+	if makeDefault && model != "" {
+		if err := applyQuickPreference(top, cfg.Preferences, name+"/"+model); err != nil {
+			s.renderQuickError(w, r, preset.ID, r.PostForm, err.Error())
+			return
+		}
+	}
+	out, err := json.MarshalIndent(top, "", "  ")
+	if err != nil {
+		s.renderQuickError(w, r, preset.ID, r.PostForm, err.Error())
+		return
+	}
+	if s.opts.Tenant != nil {
+		sanitized, err := s.tenantModelDoc(r.Context(), out)
+		if err != nil {
+			s.renderQuickError(w, r, preset.ID, r.PostForm, err.Error())
+			return
+		}
+		out = sanitized
+	}
+	if err := s.opts.Settings.SetModelConfig(out); err != nil {
+		s.renderQuickError(w, r, preset.ID, r.PostForm, err.Error())
+		return
+	}
+	if key != "" {
+		if err := s.opts.Settings.SetSecret(settings.ProviderSecretName(name), key); err != nil {
+			s.renderQuickError(w, r, preset.ID, r.PostForm, err.Error())
+			return
+		}
+	}
+	s.modelsMu.Lock()
+	s.modelsLoaded = false
+	s.modelsMu.Unlock()
+	message := "Added " + preset.Label + "."
+	if makeDefault && model != "" {
+		message = "Added " + preset.Label + ". " + model + " is now your default."
+	}
+	if r.Header.Get("HX-Request") != "true" {
+		http.Redirect(w, r, "/config", http.StatusSeeOther)
+		return
+	}
+	card := s.quickCard(r, preset.ID, nil, "")
+	card.Result = views.ConfigQuickOutcome{OK: true, Message: message}
+	s.renderAt(w, r, http.StatusOK, views.ConfigQuickProvider(card), s.quickSavedSections(r))
+}
+
+func (s *Server) quickSavedSections(r *http.Request) templ.Component {
+	form := s.configModelForm(r)
+	form.Saved = true
+	return views.ConfigQuickSavedSections(form, s.configSecrets(r))
+}
+
+func (s *Server) renderQuickError(w http.ResponseWriter, r *http.Request, presetID string, form url.Values, errText string) {
+	s.renderAt(w, r, http.StatusOK, views.ConfigQuickProvider(s.quickCard(r, presetID, form, errText)))
+}
+
+func (s *Server) quickSaveKey(name string, preset providerPreset, form url.Values) (string, error) {
+	key := strings.TrimSpace(form.Get("key"))
+	if key != "" {
+		if len(key) > quickKeyMaxLength {
+			return "", errors.New("The key is too long.")
+		}
+		if strings.ContainsAny(key, "\r\n") {
+			return "", errors.New("The key must be a single line.")
+		}
+		return key, nil
+	}
+	if preset.ID == "ollama-local" {
+		return "", nil
+	}
+	if name != "" && s.opts.Settings != nil {
+		if _, ok, err := s.opts.Settings.Secret(settings.ProviderSecretName(name)); err == nil && ok {
+			return "", nil
+		}
+	}
+	return "", errors.New("Paste the provider key first.")
+}
+
+func quickDefaultChecked(form url.Values) bool {
+	switch strings.TrimSpace(form.Get("default")) {
+	case "", "false", "0", "off":
+		return false
+	}
+	return true
+}
+
+func checkQuickModel(model string) error {
+	switch {
+	case len(model) > quickModelMaxLength:
+		return errors.New("The model id is too long.")
+	case strings.IndexFunc(model, func(r rune) bool { return r <= ' ' || r == 0x7f }) >= 0:
+		return errors.New("The model id must not contain whitespace.")
+	}
+	return nil
+}
+
+func applyQuickProvider(doc map[string]json.RawMessage, name, baseURL string, preset providerPreset) error {
+	providers := map[string]map[string]any{}
+	if raw, ok := doc["providers"]; ok {
+		if err := json.Unmarshal(raw, &providers); err != nil {
+			return errors.New("The stored providers are not a JSON object; repair them in Advanced model configuration.")
+		}
+	}
+	if providers == nil {
+		providers = map[string]map[string]any{}
+	}
+	entry := providers[name]
+	if entry == nil {
+		entry = map[string]any{}
+	}
+	entry["baseURL"] = baseURL
+	entry["tools"] = preset.Tools
+	entry["jsonSchema"] = preset.JSONSchema
+	providers[name] = entry
+	return setModelValue(doc, "providers", providers)
+}
+
+func applyQuickPreference(doc map[string]json.RawMessage, existing []string, key string) error {
+	preferences := make([]string, 0, len(existing)+1)
+	preferences = append(preferences, key)
+	for _, entry := range existing {
+		if entry == key {
+			continue
+		}
+		preferences = append(preferences, entry)
+	}
+	return setModelValue(doc, "preferences", preferences)
 }

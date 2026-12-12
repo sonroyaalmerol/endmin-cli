@@ -13,7 +13,7 @@ templ ConfigQuickProvider(card ConfigQuickCard) {
 		if card.Error != "" {
 			@primitives.Alert(primitives.AlertError, card.Error)
 		}
-		if card.Writable && card.Error == "" {
+		if card.Writable {
 			<form
 				hx-post="/config/providers/test"
 				hx-target="#quick-provider-result"
@@ -24,15 +24,27 @@ templ ConfigQuickProvider(card ConfigQuickCard) {
 				<div id="quick-provider-fields" class="flex min-w-0 flex-col gap-gutter-md">
 					@ConfigQuickFields(card.Fields)
 				</div>
+				<div id="quick-provider-result" class="flex min-w-0 flex-col gap-gutter-sm" aria-live="polite">
+					@ConfigQuickResult(card.Result)
+				</div>
 				<div class="flex min-w-0 flex-wrap items-center gap-gutter-sm">
-					@primitives.Button(primitives.ButtonProps{Label: "Test connection", Type: "submit", Variant: primitives.ButtonPrimary})
+					@primitives.Button(primitives.ButtonProps{Label: "Test connection", Type: "submit", Variant: primitives.ButtonSecondary, Attributes: templ.Attributes{"hx-post": "/config/providers/test", "hx-target": "#quick-provider-result", "hx-swap": "innerHTML"}})
+					@primitives.Button(primitives.ButtonProps{Label: "Save", Type: "button", Variant: primitives.ButtonPrimary, Attributes: templ.Attributes{"hx-post": "/config/providers/quick", "hx-target": "#quick-provider", "hx-swap": "outerHTML"}})
 					<span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">The key is used for the test and is never shown back.</span>
 				</div>
 			</form>
 		}
-		<div id="quick-provider-result" class="flex min-w-0 flex-col gap-gutter-sm" aria-live="polite">
-			@ConfigQuickResult(card.Result)
-		</div>
+	</div>
+}
+
+templ ConfigQuickSavedSections(form ConfigModelForm, secrets []ConfigSecret) {
+	<div id="advanced-model-section" hx-swap-oob="innerHTML">
+		@ConfigModelSection(form)
+	</div>
+	<div id="config-secret-list" hx-swap-oob="innerHTML">
+		for _, secret := range secrets {
+			@ConfigSecretRow(secret)
+		}
 	</div>
 }
 
@@ -54,7 +66,7 @@ templ ConfigQuickFields(fields ConfigQuickFieldSet) {
 		</div>
 		if fields.Custom {
 			<div class="grid min-w-0 grid-cols-1 gap-gutter-md sm:grid-cols-2">
-				@primitives.Input(primitives.InputProps{ID: fields.Name.ID, Name: fields.Name.Name, Label: fields.Name.Label, Placeholder: fields.Name.Placeholder, HelperText: fields.Name.Hint})
+				@primitives.Input(primitives.InputProps{ID: fields.Name.ID, Name: fields.Name.Name, Label: fields.Name.Label, Value: fields.Name.Value, Placeholder: fields.Name.Placeholder, HelperText: fields.Name.Hint})
 				@primitives.Input(primitives.InputProps{ID: fields.BaseURL.ID, Name: fields.BaseURL.Name, Label: fields.BaseURL.Label, Value: fields.BaseURL.Value, Placeholder: fields.BaseURL.Placeholder, HelperText: fields.BaseURL.Hint})
 			</div>
 		}

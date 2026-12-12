@@ -2931,7 +2931,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 271, " class=\"min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant\"><summary class=\"flex cursor-pointer list-none items-center gap-gutter-sm px-gutter-md py-gutter-sm font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant\"><span class=\"material-symbols-outlined text-headline-sm\" aria-hidden=\"true\">tune</span> Advanced model configuration</summary><div class=\"min-w-0 border-t border-light-outline-variant dark:border-dark-outline-variant p-gutter-md\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 271, " class=\"min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant\"><summary class=\"flex cursor-pointer list-none items-center gap-gutter-sm px-gutter-md py-gutter-sm font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant\"><span class=\"material-symbols-outlined text-headline-sm\" aria-hidden=\"true\">tune</span> Advanced model configuration</summary><div id=\"advanced-model-section\" class=\"min-w-0 border-t border-light-outline-variant dark:border-dark-outline-variant p-gutter-md\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -3047,7 +3047,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			if c.SettingsOn {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 284, "<section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">API Keys</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Provider keys stored in the settings database. Stored values are never rendered back.</p></div><div class=\"flex min-w-0 flex-col gap-gutter-md\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 284, "<section class=\"grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl\"><div class=\"flex flex-col gap-gutter-xs\"><h2 class=\"font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface\">API Keys</h2><p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Provider keys stored in the settings database. Stored values are never rendered back.</p></div><div id=\"config-secret-list\" class=\"flex min-w-0 flex-col gap-gutter-md\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

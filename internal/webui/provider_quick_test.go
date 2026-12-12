@@ -11,7 +11,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 const quickTestKey = "sk-TESTSECRET123"
@@ -142,8 +144,11 @@ func TestProviderTestFallsBackToChatCompletions(t *testing.T) {
 	s := quickTestOperatorServer(t)
 	preset := providerPreset{ID: "anthropic", Label: "Anthropic (compatibility API)", Name: "anthropic", Tools: true, Suggest: []string{"claude-sonnet-4-5"}}
 	result := s.providerTest(context.Background(), preset, fake.URL, quickTestKey)
-	if !result.OK || result.Message != "Connected · 0 models" {
+	if !result.OK || result.Message != "Connected · chat check passed" {
 		t.Fatalf("fallback result = %+v", result)
+	}
+	if len(result.Models) != 1 || result.Models[0].Value != "claude-sonnet-4-5" || !result.Models[0].Selected || !result.Default {
+		t.Fatalf("fallback models = %+v, want the probed model preselected", result.Models)
 	}
 	if got := atomic.LoadInt32(&chatHits); got != 1 {
 		t.Fatalf("the chat fallback was hit %d times, want 1", got)
@@ -199,5 +204,195 @@ func TestProviderQuickFieldsKeepTheKeyMasked(t *testing.T) {
 	}
 	if strings.Contains(body, quickTestKey) {
 		t.Fatalf("the fields leak the key: %s", body)
+	}
+}
+
+func quickTestSave(t *testing.T, s *Server, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	return configFormHeaders(t, s, "/config/providers/quick", form, loopbackAddr, map[string]string{"HX-Request": "true"})
+}
+
+func quickTestModelConfig(t *testing.T, s *Server) modelconfig.Config {
+	t.Helper()
+	doc, err := s.opts.Settings.ModelConfigDoc()
+	if err != nil {
+		t.Fatalf("ModelConfigDoc: %v", err)
+	}
+	cfg, err := modelconfig.Parse(doc, nil)
+	if err != nil {
+		t.Fatalf("modelconfig.Parse: %v", err)
+	}
+	return cfg
+}
+
+func TestProviderQuickSaveBuiltinStoresSecretAndPreference(t *testing.T) {
+	s := quickTestOperatorServer(t)
+	form := url.Values{"preset": {"openai"}, "key": {quickTestKey}, "model": {"gpt-5"}, "default": {"true"}}
+	rec := quickTestSave(t, s, form)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Added OpenAI.") || !strings.Contains(body, "gpt-5 is now your default") {
+		t.Fatalf("response is missing the success message: %s", body)
+	}
+	if strings.Contains(body, quickTestKey) {
+		t.Fatalf("the response leaks the key: %s", body)
+	}
+	secret, ok, err := s.opts.Settings.Secret(settings.ProviderSecretName("openai"))
+	if err != nil {
+		t.Fatalf("Secret: %v", err)
+	}
+	if !ok || secret != quickTestKey {
+		t.Fatalf("stored secret = (%q, %v), want the posted key", secret, ok)
+	}
+	cfg := quickTestModelConfig(t, s)
+	if len(cfg.Preferences) != 1 || cfg.Preferences[0] != "openai/gpt-5" {
+		t.Fatalf("preferences = %v, want [openai/gpt-5]", cfg.Preferences)
+	}
+	if _, ok := cfg.Providers["openai"]; ok {
+		t.Fatalf("builtin preset wrote a providers entry: %+v", cfg.Providers)
+	}
+}
+
+func TestProviderQuickSaveCustomAddsProviderEntry(t *testing.T) {
+	s := quickTestOperatorServer(t)
+	form := url.Values{"preset": {"custom"}, "name": {"mine"}, "baseURL": {"https://api.example.com/v1"}, "key": {quickTestKey}, "model": {"model-x"}, "default": {"true"}}
+	rec := quickTestSave(t, s, form)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), quickTestKey) {
+		t.Fatalf("the response leaks the key: %s", rec.Body.String())
+	}
+	cfg := quickTestModelConfig(t, s)
+	provider, ok := cfg.Providers["mine"]
+	if !ok || provider.BaseURL != "https://api.example.com/v1" {
+		t.Fatalf("providers = %+v, want the custom base URL", cfg.Providers)
+	}
+	if len(cfg.Preferences) != 1 || cfg.Preferences[0] != "mine/model-x" {
+		t.Fatalf("preferences = %v, want [mine/model-x]", cfg.Preferences)
+	}
+	secret, ok, err := s.opts.Settings.Secret(settings.ProviderSecretName("mine"))
+	if err != nil || !ok || secret != quickTestKey {
+		t.Fatalf("stored secret = (%q, %v, %v), want the posted key", secret, ok, err)
+	}
+}
+
+func TestProviderQuickSaveTenantRejectsInternalBaseURL(t *testing.T) {
+	s, store, _ := newTenantServer(t, func(o *Options) {
+		o.Tenant.Egress = &netguard.Policy{}
+	})
+	form := url.Values{"preset": {"custom"}, "name": {"private"}, "baseURL": {"http://127.0.0.1:9"}, "key": {quickTestKey}, "model": {"model-x"}, "default": {"true"}}
+	rec := quickTestSave(t, s, form)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "private or internal address") {
+		t.Fatalf("response is missing the egress refusal: %s", body)
+	}
+	if strings.Contains(body, quickTestKey) {
+		t.Fatalf("the response leaks the key: %s", body)
+	}
+	if _, ok, err := store.Secret(settings.ProviderSecretName("private")); err != nil || ok {
+		t.Fatalf("the rejected save wrote a secret: ok = %v, err = %v", ok, err)
+	}
+	cfg := quickTestModelConfig(t, s)
+	if _, ok := cfg.Providers["private"]; ok {
+		t.Fatalf("the rejected save wrote a provider: %+v", cfg.Providers)
+	}
+}
+
+func TestProviderQuickSavePreservesUnknownKeys(t *testing.T) {
+	s := quickTestOperatorServer(t)
+	if err := s.opts.Settings.SetModelConfig([]byte(`{"preferences":["zai/glm-5"],"skills":{"mode":"auto"}}`)); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
+	}
+	form := url.Values{"preset": {"custom"}, "name": {"extra"}, "baseURL": {"https://api.example.com/v1"}, "key": {quickTestKey}, "model": {"m2"}, "default": {"true"}}
+	rec := quickTestSave(t, s, form)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	doc, err := s.opts.Settings.ModelConfigDoc()
+	if err != nil {
+		t.Fatalf("ModelConfigDoc: %v", err)
+	}
+	if !strings.Contains(string(doc), `"skills"`) {
+		t.Fatalf("the save dropped an unrelated key: %s", doc)
+	}
+	cfg := quickTestModelConfig(t, s)
+	if len(cfg.Preferences) != 2 || cfg.Preferences[0] != "extra/m2" || cfg.Preferences[1] != "zai/glm-5" {
+		t.Fatalf("preferences = %v, want [extra/m2 zai/glm-5]", cfg.Preferences)
+	}
+}
+
+func TestProviderQuickSaveWithoutHXRedirects(t *testing.T) {
+	s := quickTestOperatorServer(t)
+	form := url.Values{"preset": {"openai"}, "key": {quickTestKey}}
+	rec := configForm(t, s, "/config/providers/quick", form, loopbackAddr)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), quickTestKey) {
+		t.Fatalf("the redirect leaks the key: %s", rec.Body.String())
+	}
+}
+
+func TestProviderQuickSaveRequiresAKey(t *testing.T) {
+	s := quickTestOperatorServer(t)
+	form := url.Values{"preset": {"openai"}, "model": {"gpt-5"}, "default": {"true"}}
+	rec := quickTestSave(t, s, form)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "Paste the provider key first.") {
+		t.Fatalf("response is missing the key requirement: %s", rec.Body.String())
+	}
+	if _, ok, err := s.opts.Settings.Secret(settings.ProviderSecretName("openai")); err != nil || ok {
+		t.Fatalf("the rejected save wrote a secret: ok = %v, err = %v", ok, err)
+	}
+}
+
+func TestProviderQuickSaveTenantAllowsGuardedEndpoint(t *testing.T) {
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	t.Cleanup(fake.Close)
+	s, store, _ := newTenantServer(t, func(o *Options) {
+		o.Tenant.Egress = &netguard.Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}
+	})
+	form := url.Values{"preset": {"custom"}, "name": {"local"}, "baseURL": {fake.URL}, "key": {quickTestKey}, "model": {"model-x"}, "default": {"true"}}
+	rec := quickTestSave(t, s, form)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), quickTestKey) {
+		t.Fatalf("the response leaks the key: %s", rec.Body.String())
+	}
+	cfg := quickTestModelConfig(t, s)
+	if provider, ok := cfg.Providers["local"]; !ok || provider.BaseURL != fake.URL {
+		t.Fatalf("providers = %+v, want the tenant provider", cfg.Providers)
+	}
+	if len(cfg.Preferences) != 1 || cfg.Preferences[0] != "local/model-x" {
+		t.Fatalf("preferences = %v, want [local/model-x]", cfg.Preferences)
+	}
+	if secret, ok, err := store.Secret(settings.ProviderSecretName("local")); err != nil || !ok || secret != quickTestKey {
+		t.Fatalf("stored secret = (%q, %v, %v), want the posted key", secret, ok, err)
+	}
+}
+
+func TestProviderQuickCardSharesOneFormWithSave(t *testing.T) {
+	s := quickTestOperatorServer(t)
+	body := quickTestGet(t, s, "/config").Body.String()
+	form := strings.Index(body, `hx-post="/config/providers/test"`)
+	result := strings.Index(body, `id="quick-provider-result"`)
+	save := strings.Index(body, `hx-post="/config/providers/quick"`)
+	end := strings.Index(body[form:], "</form>")
+	if form < 0 || result < 0 || save < 0 || end < 0 {
+		t.Fatalf("the quick card is missing the save form: %s", body)
+	}
+	if !(form < result && result < save && save < form+end) {
+		t.Fatalf("the test result and save button are not inside the shared form: %s", body)
 	}
 }
