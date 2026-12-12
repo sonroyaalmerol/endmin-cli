@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
@@ -23,19 +24,20 @@ import (
 )
 
 const (
-	agentName       = "endmin-api"
-	agentVersion    = "1"
-	defaultMaxTurns = 100
-	modelConfigID   = "model"
-	effortConfigID  = "thought_level"
-	effortLow       = "low"
-	effortMedium    = "medium"
-	effortHigh      = "high"
-	modeDefault     = "default"
-	modePlan        = "plan"
-	sessionPrefix   = "api-"
-	callIDPrefix    = "call_"
-	mcpTimeout      = 30 * time.Second
+	agentName            = "endmin-api"
+	agentVersion         = "1"
+	defaultMaxTurns      = 100
+	modelConfigID        = "model"
+	modelConfigFallbacks = "model_fallbacks"
+	effortConfigID       = "thought_level"
+	effortLow            = "low"
+	effortMedium         = "medium"
+	effortHigh           = "high"
+	modeDefault          = "default"
+	modePlan             = "plan"
+	sessionPrefix        = "api-"
+	callIDPrefix         = "call_"
+	mcpTimeout           = 30 * time.Second
 )
 
 var (
@@ -90,6 +92,8 @@ type session struct {
 	mu        sync.Mutex
 	history   []llm.Message
 	model     string
+	fallbacks []string
+	ledger    *failover.Ledger
 	mode      string
 	effort    string
 	running   bool
@@ -134,6 +138,11 @@ type toolCallUpdate struct {
 type usageUpdate struct {
 	SessionUpdate string `json:"sessionUpdate"`
 	acp.UsageUpdate
+}
+
+type configOptionUpdate struct {
+	SessionUpdate string             `json:"sessionUpdate"`
+	ConfigOptions []acp.ConfigOption `json:"configOptions"`
 }
 
 type wireUsage struct {
@@ -285,6 +294,7 @@ func (a *agent) newSession(ctx context.Context, params json.RawMessage) (any, *a
 		tools:   make(map[string]toolBinding),
 		conn:    a.conn,
 		logger:  a.log,
+		ledger:  failover.NewLedger(nil),
 	}
 	if p.Meta != nil && p.Meta.Antigravity != nil && p.Meta.Antigravity.SystemPrompt != nil {
 		s.systemPrompt = p.Meta.Antigravity.SystemPrompt.Append
@@ -350,6 +360,7 @@ func (a *agent) newSession(ctx context.Context, params json.RawMessage) (any, *a
 		ConfigOptions: []acp.ConfigOption{
 			a.modelConfig(s.model),
 			effortConfig(s.effort),
+			fallbacksConfig(),
 		},
 	}, nil
 }
@@ -405,6 +416,9 @@ func (a *agent) setModel(params json.RawMessage) (any, *acp.RPCError) {
 	if _, _, ok := splitModel(p.ModelID); !ok {
 		return nil, invalidParams(fmt.Errorf("model %q must be provider/model", p.ModelID))
 	}
+	if !a.modelAllowed(p.ModelID) {
+		return nil, invalidParams(fmt.Errorf("model %q is not available", p.ModelID))
+	}
 	s.setModel(p.ModelID)
 	return struct{}{}, nil
 }
@@ -423,7 +437,16 @@ func (a *agent) setConfig(params json.RawMessage) (any, *acp.RPCError) {
 		if _, _, ok := splitModel(p.Value); !ok {
 			return nil, invalidParams(fmt.Errorf("model %q must be provider/model", p.Value))
 		}
+		if !a.modelAllowed(p.Value) {
+			return nil, invalidParams(fmt.Errorf("model %q is not available", p.Value))
+		}
 		s.setModel(p.Value)
+	case modelConfigFallbacks:
+		fallbacks, err := parseFallbacks(p.Value)
+		if err != nil {
+			return nil, invalidParams(err)
+		}
+		s.setFallbacks(fallbacks)
 	case effortConfigID:
 		if !validEffort(p.Value) {
 			return nil, invalidParams(fmt.Errorf("unknown effort %q", p.Value))
@@ -519,6 +542,37 @@ func (a *agent) modelConfig(current string) acp.ConfigOption {
 		CurrentValue: current,
 		Options:      options,
 	}
+}
+
+func fallbacksConfig() acp.ConfigOption {
+	return acp.ConfigOption{
+		ID:           modelConfigFallbacks,
+		Name:         "Model fallbacks",
+		Category:     modelConfigFallbacks,
+		Type:         "text",
+		CurrentValue: "[]",
+	}
+}
+
+func parseFallbacks(value string) ([]string, error) {
+	trimmed := strings.TrimSpace(value)
+	out := []string{}
+	if trimmed == "" {
+		return out, nil
+	}
+	if err := json.Unmarshal([]byte(trimmed), &out); err != nil {
+		return nil, fmt.Errorf("model fallbacks must be a JSON array: %w", err)
+	}
+	for _, model := range out {
+		if _, _, ok := splitModel(model); !ok {
+			return nil, fmt.Errorf("model %q must be provider/model", model)
+		}
+	}
+	return out, nil
+}
+
+func (a *agent) modelAllowed(model string) bool {
+	return len(a.opts.Models) == 0 || slices.Contains(a.opts.Models, model)
 }
 
 func effortConfig(current string) acp.ConfigOption {
@@ -647,6 +701,29 @@ func (s *session) setModel(model string) {
 	s.mu.Unlock()
 }
 
+func (s *session) setFallbacks(models []string) {
+	s.mu.Lock()
+	s.fallbacks = slices.Clone(models)
+	s.mu.Unlock()
+}
+
+func (s *session) nextFallback() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for len(s.fallbacks) > 0 {
+		next := s.fallbacks[0]
+		s.fallbacks = s.fallbacks[1:]
+		if next == "" || next == s.model {
+			continue
+		}
+		if ok, _ := s.ledger.Usable(next); !ok {
+			continue
+		}
+		return next, true
+	}
+	return "", false
+}
+
 func (s *session) setEffort(effort string) {
 	s.mu.Lock()
 	s.effort = effort
@@ -664,17 +741,7 @@ func (s *session) run(ctx context.Context, opts Options) (acp.StopReason, error)
 		effort := s.effort
 		tools := slices.Clone(s.toolList)
 		s.mu.Unlock()
-		provider, id, ok := splitModel(model)
-		if !ok {
-			return "", fmt.Errorf("the model %q must be provider/model", model)
-		}
-		response, err := s.complete(ctx, opts.Client, llm.ChatRequest{
-			Provider:        provider,
-			Model:           id,
-			Messages:        messages,
-			Tools:           tools,
-			ReasoningEffort: effort,
-		})
+		response, model, err := s.completeWithFailover(ctx, opts, messages, tools, effort, model)
 		if err != nil {
 			if ctx.Err() != nil {
 				return s.stopReason(err)
@@ -712,6 +779,58 @@ func (s *session) run(ctx context.Context, opts Options) (acp.StopReason, error)
 		}
 	}
 	return acp.StopMaxTurnRequests, nil
+}
+
+func (s *session) completeWithFailover(ctx context.Context, opts Options, messages []llm.Message, tools []llm.ToolSpec, effort, model string) (llm.ChatResponse, string, error) {
+	attempts := make([]failover.Attempt, 0, 1)
+	for {
+		provider, id, ok := splitModel(model)
+		if !ok {
+			return llm.ChatResponse{}, model, fmt.Errorf("the model %q must be provider/model", model)
+		}
+		response, err := s.complete(ctx, opts.Client, llm.ChatRequest{
+			Provider:        provider,
+			Model:           id,
+			Messages:        messages,
+			Tools:           tools,
+			ReasoningEffort: effort,
+		})
+		if err == nil {
+			return response, model, nil
+		}
+		if ctx.Err() != nil {
+			return llm.ChatResponse{}, model, err
+		}
+		kind := failover.Classify(err)
+		if kind == failover.None {
+			return llm.ChatResponse{}, model, err
+		}
+		reason := failover.Label(kind)
+		if reason == "" {
+			reason = err.Error()
+		}
+		s.ledger.Mark(model, kind, 0)
+		attempts = append(attempts, failover.Attempt{Model: model, Reason: reason})
+		next, ok := s.nextFallback()
+		if !ok {
+			return llm.ChatResponse{}, model, &failover.ExhaustedError{Slot: "model", Attempts: attempts}
+		}
+		s.switchModel(model, next, reason)
+		model = next
+	}
+}
+
+func (s *session) switchModel(previous, next, reason string) {
+	s.setModel(next)
+	if err := s.emit(configOptionUpdate{
+		SessionUpdate: acp.UpdateConfigOption,
+		ConfigOptions: []acp.ConfigOption{{ID: modelConfigID, CurrentValue: next}},
+	}); err != nil {
+		s.logger.Debug("apiagent: session update", "error", err)
+	}
+	if err := s.emitMessage(fmt.Sprintf("Switched to %s (%s: %s)", next, previous, reason)); err != nil {
+		s.logger.Debug("apiagent: session update", "error", err)
+	}
 }
 
 func (s *session) complete(ctx context.Context, client Completer, request llm.ChatRequest) (llm.ChatResponse, error) {

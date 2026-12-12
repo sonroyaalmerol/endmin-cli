@@ -428,6 +428,15 @@ func modelMethod(configs []acp.ConfigOption, models *acp.SessionModels, model st
 	return ""
 }
 
+func (s *Session) SetConfig(ctx context.Context, id, value string) error {
+	result, err := s.rt.proc.Agent.SetConfigOption(ctx, s.id, id, value)
+	if err != nil {
+		return err
+	}
+	s.setConfigs(result.ConfigOptions)
+	return nil
+}
+
 func (s *Session) SetEffort(ctx context.Context, effort string) error {
 	result, err := s.rt.proc.Agent.SetConfigOption(ctx, s.id, "thought_level", effort)
 	if err != nil {
