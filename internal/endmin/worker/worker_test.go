@@ -267,7 +267,7 @@ func TestReadChangeNote(t *testing.T) {
 }
 
 func (e *env) client() *llm.Client {
-	deps := e.deps(endmintest.TestPrefs(), nil, nil)
+	deps := e.deps(endmintest.TestPrefs())
 	return llm.NewClient(deps.Config.Models, llm.KeyResolver{Providers: deps.Config.Models.Providers, AgentDir: e.agentDir}, deps.Doer)
 }
 
@@ -516,7 +516,7 @@ func TestImplementWorkerFailsOverInChainOrder(t *testing.T) {
 	prepareImplementRun(e, "run-skip1")
 	cfg := endmintest.TestPrefs()
 	cfg.Roles[role.Implementer] = []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
-	e.impl = worker.NewImplementWorker(e.deps(cfg, nil, nil))
+	e.impl = worker.NewImplementWorker(e.deps(cfg))
 	ctx := context.Background()
 	e.set(func() { e.llmStatus = http.StatusUnauthorized })
 	result, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "retry", RunID: "run-skip1"}, nil)
@@ -547,7 +547,7 @@ func TestWorkerInventoryExcludesProviders(t *testing.T) {
 	cfg.Roles[role.Scout] = append(slices.Clone(cfg.Roles[role.Scout]), "cloudflare-workers-ai/@cf/cloudflare/clef-flash")
 	cfg.Providers = map[string]modelconfig.Provider{"cloudflare-workers-ai": {Tools: true}}
 	cfg.ExcludeProviders = []string{"cloudflare-workers-ai", modelconfig.DriverProvider}
-	inv := worker.Inventory(e.deps(cfg, nil, nil), context.Background())
+	inv := worker.Inventory(e.deps(cfg), context.Background())
 	for _, key := range inv.WorkerKeys() {
 		if strings.HasPrefix(key, "cloudflare-workers-ai/") {
 			t.Fatalf("excluded worker model listed: %q", key)
@@ -704,7 +704,7 @@ func TestReviewChangesLoopCap(t *testing.T) {
 	e.stagedRun(true)
 	ctx := context.Background()
 	e.set(func() {
-		e.geminiRemaining = 0
+		e.failedReview = true
 		e.llmMarkdown = "## Verdict\nchanges\n\n## Findings\nfix the retry.\n"
 		e.llmOutcome = "changes"
 	})

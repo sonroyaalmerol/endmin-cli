@@ -144,7 +144,6 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		Store:         workflow.New(agentDir),
 		Config:        worker.Config{Models: cfg.Models, Secrets: cfg.Secrets, Skills: cfg.Skills, Env: cfg.Env, NoAntigravity: cfg.NoAntigravity},
 		Agy:           worker.NewAgyCatalog(runner),
-		Escalator:     router.NewEscalator(),
 		Loop:          worker.NewReviewLoop(),
 		NoAntigravity: cfg.NoAntigravity,
 	}
@@ -160,7 +159,7 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		store:          deps.Store,
 		discover:       worker.NewDiscoverWorker(deps),
 		impl:           worker.NewImplementWorker(deps),
-		retry:          deps.Escalator,
+		retry:          router.NewEscalator(),
 		handoffRejects: map[string]int{},
 		baselines:      map[string]checks.Report{},
 	}

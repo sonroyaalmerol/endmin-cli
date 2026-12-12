@@ -28,7 +28,7 @@ func TestImplementWorkerSkipsUnrunnableModels(t *testing.T) {
 	prepareImplementRun(e, "run-skip2")
 	cfg := endmintest.TestPrefs()
 	cfg.Roles[role.Implementer] = []string{"nowhere/missing-model", "zai/glm-5.4"}
-	e.impl = worker.NewImplementWorker(e.deps(cfg, nil, nil))
+	e.impl = worker.NewImplementWorker(e.deps(cfg))
 	implementStatusHandler(e)
 
 	done, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "Step 1", RunID: "run-skip2"}, nil)
@@ -47,7 +47,7 @@ func TestImplementWorkerStopsOnUnclassifiedFailure(t *testing.T) {
 	prepareImplementRun(e, "run-stop1")
 	cfg := endmintest.TestPrefs()
 	cfg.Roles[role.Implementer] = []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
-	e.impl = worker.NewImplementWorker(e.deps(cfg, nil, nil))
+	e.impl = worker.NewImplementWorker(e.deps(cfg))
 	implementStatusHandler(e)
 	e.set(func() { e.llmStatus = http.StatusTeapot })
 
@@ -65,7 +65,7 @@ func TestImplementWorkerFailsOverOnQuotaText(t *testing.T) {
 	prepareImplementRun(e, "run-quota1")
 	cfg := endmintest.TestPrefs()
 	cfg.Roles[role.Implementer] = []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4"}
-	e.impl = worker.NewImplementWorker(e.deps(cfg, nil, nil))
+	e.impl = worker.NewImplementWorker(e.deps(cfg))
 	implementStatusHandler(e)
 	e.set(func() { e.agyFailure = &worker.Result{Code: 1, Stderr: "429 rate limit exceeded"} })
 
@@ -84,7 +84,7 @@ func TestImplementWorkerWalkIsExhausted(t *testing.T) {
 	e := newEnv(t)
 	cfg := endmintest.TestPrefs()
 	cfg.Roles[role.Implementer] = []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
-	impl := worker.NewImplementWorker(e.deps(cfg, nil, nil))
+	impl := worker.NewImplementWorker(e.deps(cfg))
 	tried := 0
 	var notes []string
 	_, err := worker.WalkImplementer(impl, context.Background(), failover.NewLedger(nil), &notes, func(string) error {

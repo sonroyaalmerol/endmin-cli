@@ -13,13 +13,13 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
@@ -33,6 +33,8 @@ const (
 	unmanagedNote   = "02_implement"
 	findingsName    = "findings"
 )
+
+var errStageAttempt = errors.New("worker stage attempt failed")
 
 type Config struct {
 	Models        modelconfig.Config
@@ -51,8 +53,6 @@ type Deps struct {
 	Store         workflow.Store
 	Config        Config
 	Widgets       *Widgets
-	Escalator     *router.Escalator
-	Classifier    *router.Classifier
 	LLM           *llm.Client
 	Loop          *ReviewLoop
 	NoAntigravity bool
@@ -77,10 +77,23 @@ type DiscoverWorker struct {
 	deps     Deps
 	mu       sync.Mutex
 	awaiting map[role.Role]bool
+	ledger   *failover.Ledger
 }
 
 func NewDiscoverWorker(deps Deps) *DiscoverWorker {
-	return &DiscoverWorker{deps: deps.withDefaults(), awaiting: map[role.Role]bool{}}
+	return &DiscoverWorker{deps: deps.withDefaults(), awaiting: map[role.Role]bool{}, ledger: failover.NewLedger(nil)}
+}
+
+func (w *DiscoverWorker) ClearSkipped() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.ledger = failover.NewLedger(nil)
+}
+
+func (w *DiscoverWorker) failoverLedger() *failover.Ledger {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.ledger
 }
 
 func (d Deps) withDefaults() Deps {
@@ -154,18 +167,32 @@ func (d Deps) inventory(ctx context.Context) inventory.Set {
 	return inventory.NewSet(workerModels, workerErr, agy, agyErr)
 }
 
-func (d Deps) geminiReading(ctx context.Context) (availability.Reading, error) {
+func (d Deps) runnable(ctx context.Context) failover.Runnable {
+	cfg := d.Config.Models
+	api := inventory.APIRunnable(ctx, cfg, llm.KeyResolver{Providers: cfg.Providers, AgentDir: d.Store.AgentDir, Secrets: d.Config.Secrets})
+	agy := map[string]bool{}
+	var agyErr error
 	if d.NoAntigravity {
-		return availability.Reading{Availability: availability.Availability{Status: availability.StatusUnavailable, Detail: availability.DetailAntigravityDisabled}}, nil
+		agyErr = availability.ErrAntigravityDisabled
+	} else {
+		models, err := d.Agy.Models(ctx)
+		agyErr = err
+		for _, model := range models {
+			agy[modelconfig.AntigravityKey(model.ID)] = true
+		}
 	}
-	return GeminiReading(ctx, d.Runner)
-}
-
-func (d Deps) antigravityCheck(meter *availability.Meter) func(context.Context) (availability.Availability, error) {
-	if d.NoAntigravity {
-		return availability.AntigravityDisabled
+	return func(key string) (bool, string) {
+		if !modelconfig.IsAntigravity(key) {
+			return api(key)
+		}
+		if agyErr != nil {
+			return false, agyErr.Error()
+		}
+		if !agy[key] {
+			return false, "not listed by agy models"
+		}
+		return true, ""
 	}
-	return meter.Antigravity()
 }
 
 func (w *DiscoverWorker) ClearAwaiting() {
@@ -186,24 +213,6 @@ func (w *DiscoverWorker) addAwaiting(r role.Role) {
 	w.awaiting[r] = true
 }
 
-func (w *DiscoverWorker) geminiReading(ctx context.Context) (availability.Reading, error) {
-	return w.deps.geminiReading(ctx)
-}
-
-func (w *DiscoverWorker) chain(inv inventory.Set, cfg modelconfig.Config, r role.Role, requested string) (chain []string, notes []string, missing *inventory.Missing) {
-	prefs := cfg.Chain(r)
-	scoped := inv
-	if !r.Spec().Antigravity {
-		scoped = inventory.Set{Worker: inv.Worker, WorkerErr: inv.WorkerErr}
-	}
-	keys, missing := scoped.Candidates(r, prefs)
-	notes = scoped.ChainNotes(r, prefs, keys, cfg.RouterConfig().QuotaProviders)
-	if requested != "" {
-		return lead(requested, keys), append(notes, noteIf(missing)...), nil
-	}
-	return keys, notes, missing
-}
-
 func lead(key string, keys []string) []string {
 	out := make([]string, 0, len(keys)+1)
 	out = append(out, key)
@@ -215,77 +224,12 @@ func lead(key string, keys []string) []string {
 	return out
 }
 
-func noteIf(missing *inventory.Missing) []string {
-	if missing == nil {
-		return nil
-	}
-	return []string{missing.Error()}
-}
-
-func (w *DiscoverWorker) candidates(chain []string, skipProbe bool, meter *availability.Meter) []availability.Candidate {
-	var workerKeys []string
-	for _, key := range chain {
-		if !modelconfig.IsAntigravity(key) {
-			workerKeys = append(workerKeys, key)
-		}
-	}
-	byKey := make(map[string]availability.Candidate, len(workerKeys))
-	for _, candidate := range meter.Candidates(workerKeys) {
-		byKey[candidate.Key] = candidate
-	}
-	gemini := w.deps.antigravityCheck(meter)
-	out := make([]availability.Candidate, 0, len(chain))
-	for _, key := range chain {
-		if modelconfig.IsAntigravity(key) {
-			out = append(out, availability.Candidate{Key: key, Availability: gemini})
-			continue
-		}
-		candidate := byKey[key]
-		if !skipProbe {
-			candidate.Availability = w.committedFirst(candidate.Availability)
-		}
-		out = append(out, candidate)
-	}
-	return out
-}
-
-func (w *DiscoverWorker) committedFirst(next func(ctx context.Context) (availability.Availability, error)) func(ctx context.Context) (availability.Availability, error) {
-	return func(ctx context.Context) (availability.Availability, error) {
-		cwd, err := filepath.Abs(w.deps.Host.Cwd())
-		if err != nil {
-			return availability.Availability{}, err
-		}
-		err = walkSources(ctx, cwd, func(string) error { return errSourceFound })
-		if err != nil && !errors.Is(err, errSourceFound) {
-			return availability.Availability{}, err
-		}
-		if errors.Is(err, errSourceFound) {
-			return next(ctx)
-		}
-		return availability.Availability{Status: availability.StatusUnavailable, Detail: DetailNoCommittedSrc}, nil
-	}
-}
-
 func (w *DiscoverWorker) BrowseLogs(ctx context.Context) error {
 	return BrowseLogs(ctx, w.deps.Host, w.deps.Store.AgentDir)
 }
 
 func errText(text string) error {
 	return errors.New(text)
-}
-
-func GeminiReading(ctx context.Context, runner Runner) (availability.Reading, error) {
-	if runner == nil {
-		return availability.GeminiReading(ctx, nil)
-	}
-	command := availability.CommandFunc(func(ctx context.Context, name string, args []string) (availability.CommandOutput, error) {
-		result, err := runner.Run(ctx, name, args, RunOpts{Timeout: availability.GeminiQuotaTimeout, MaxBuffer: 32 * 1024}, nil)
-		if err != nil {
-			return availability.CommandOutput{}, err
-		}
-		return availability.CommandOutput{Stdout: result.Stdout, Code: result.Code}, nil
-	})
-	return availability.GeminiReading(ctx, command)
 }
 
 func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onUpdate Update) (ToolResult, error) {
@@ -321,59 +265,12 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		return ToolResult{}, errText(ErrWaitForUser)
 	}
 
-	chain, notes, missing := w.chain(inv, cfg, workerRole, requested)
-	if missing != nil {
-		return ToolResult{}, errText(missing.Error())
-	}
-	if requested == "" {
-		var byReason map[string][]string
-		chain, byReason = cfg.RouterConfig().Ineligible(chain)
-		notes = append(notes, modelconfig.IneligibleNotes(byReason)...)
-	}
-	original := ""
-	if len(chain) > 0 {
-		original = chain[0]
-	}
-	meter := availability.NewMeter(host, w.deps.Doer, w.deps.Endpoints, w.geminiReading)
-	candidates := w.candidates(chain, workerRole == role.Scout || stage != "", meter)
-
-	var routed routeTask
-	var routerNotes []string
-	if requested == "" && (workerRole == role.Scout && w.deps.routingEnabled() || workerRole == role.Reviewer && w.deps.reviewRoutingEnabled()) {
-		var err error
-		routed, candidates, original, routerNotes, err = w.routeDispatch(ctx, params, workerRole.Spec().RouterStage, original, candidates, meter)
-		if err != nil {
-			return ToolResult{}, err
-		}
+	chain := cfg.Chain(workerRole)
+	if requested != "" {
+		chain = lead(requested, chain)
 	}
 
-	selected, err := availability.ResolveModel(ctx, host, workerRole, original, candidates, false)
-	if err != nil {
-		return ToolResult{}, err
-	}
-	if selected == "" {
-		w.addAwaiting(workerRole)
-		return ToolResult{}, errText(fmt.Sprintf(ErrNoRoleModelFmt, workerRole))
-	}
-	if routed.key != "" {
-		routed.record(w.deps, selected)
-	}
-
-	useReviewer := workerRole == role.Reviewer && !modelconfig.IsAntigravity(selected)
-	committedOnly := useReviewer && stage == "" && len(reviewPaths) == 0
-	skillAccess := skills.AccessRead
-	if workerRole == role.Scout || useReviewer {
-		skillAccess = skills.AccessScoutTool
-	}
 	skillSel, _ := w.deps.selectSkills(params.Prompt, cwd)
-	modelID := modelconfig.AntigravityID(selected)
-	workerName := WorkerAntigravity
-	switch {
-	case workerRole == role.Scout:
-		workerName = WorkerDiscovery
-	case useReviewer:
-		workerName = ReviewerWorkerName(selected)
-	}
 
 	workspace := store.Workspace()
 	run := ""
@@ -392,13 +289,13 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		}
 	}
 
-	task := fmt.Sprintf(BaseTaskFmt, params.Prompt)
+	base := fmt.Sprintf(BaseTaskFmt, params.Prompt)
 	if stage != "" {
 		contract, err := store.ReadFile(filepath.Join(workspace, "workers", stage+".md"))
 		if err != nil {
 			return ToolResult{}, err
 		}
-		task += fmt.Sprintf(StageContractFmt, string(contract))
+		base += fmt.Sprintf(StageContractFmt, string(contract))
 		if run != "" {
 			cwdNote, err := store.ReadFile(filepath.Join(run, "cwd.txt"))
 			if err != nil {
@@ -416,88 +313,166 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 				if err != nil {
 					return ToolResult{}, err
 				}
-				task += fmt.Sprintf(ImplementationHandoffFmt, changeNote)
+				base += fmt.Sprintf(ImplementationHandoffFmt, changeNote)
 			}
 		}
-	}
-	task += skillText(skillSel, skillAccess)
-	if workerRole == role.Reviewer {
-		task = AppendReviewEvidence(task, params.Evidence)
-	}
-
-	diff := ""
-	if committedOnly {
-		task += CommittedOnlyNote
-	} else if stage == string(role.Reviewer.Spec().Stage) || (workerRole == role.Reviewer && len(reviewPaths) > 0) {
-		diff, err = ReviewDiff(ctx, w.deps.Runner, cwd, reviewPaths)
-		if err != nil {
-			return ToolResult{}, err
-		}
-		task += fmt.Sprintf(ScopedDiffReviewFmt, diff)
-	}
-
-	workerLabel := LabelReviewer
-	if workerRole == role.Scout {
-		workerLabel = LabelScout
-	}
-	logPath := StandaloneLogPath(store.AgentDir, time.Now(), workerRole)
-	feed := CreateFeed(host, w.deps.Widgets, workerLabel+" "+modelID, logPath, onUpdate)
-	if note := skillNote(skillSel); note != "" {
-		feed.Add(note)
-	}
-	for _, note := range append(slices.Clone(notes), routerNotes...) {
-		feed.Add(note)
 	}
 
 	var (
-		result  Result
-		handoff *pipeline.Output
+		diff          string
+		notes         []string
+		attemptErr    error
+		selected      string
+		modelID       string
+		workerName    string
+		useReviewer   bool
+		committedOnly bool
+		feed          *Feed
+		result        Result
+		handoff       *pipeline.Output
 	)
-	if workerRole == role.Scout || useReviewer {
-		ref, refErr := modelRef(selected)
-		if refErr != nil {
-			return ToolResult{}, refErr
+	buildTask := func() (string, error) {
+		skillAccess := skills.AccessRead
+		if workerRole == role.Scout || useReviewer {
+			skillAccess = skills.AccessScoutTool
 		}
-		var scoutOutput *pipeline.Output
-		result, scoutOutput, err = RunScout(ctx, w.deps.Runner, w.deps.Config, ScoutParams{
-			Client: w.deps.client(),
-			Model:  ref,
-			Task:   task,
-			Cwd:    cwd,
-			Diff:   diff,
-			Review: workerRole == role.Reviewer,
-			Feed:   feed,
-			Mount:  w.deps.mount(runID),
-		})
-		handoff = scoutOutput
-	} else {
-		if w.deps.NoAntigravity {
-			return ToolResult{}, availability.ErrAntigravityDisabled
+		built := base + skillText(skillSel, skillAccess)
+		if workerRole == role.Reviewer {
+			built = AppendReviewEvidence(built, params.Evidence)
 		}
-		schema, ok := pipeline.Lookup(pipeline.StageReview)
-		if !ok {
-			return ToolResult{}, errText(ErrAgyNoResult)
+		switch {
+		case committedOnly:
+			built += CommittedOnlyNote
+		case stage == string(role.Reviewer.Spec().Stage) || (workerRole == role.Reviewer && len(reviewPaths) > 0):
+			if diff == "" {
+				var err error
+				diff, err = ReviewDiff(ctx, w.deps.Runner, cwd, reviewPaths)
+				if err != nil {
+					return "", err
+				}
+			}
+			built += fmt.Sprintf(ScopedDiffReviewFmt, diff)
 		}
-		args := func(prompt string) []string {
-			return []string{
-				"--model", modelID,
-				"--mode", "plan",
-				"--sandbox",
-				"--output-format", "stream-json",
-				"--print-timeout", "170s",
-				"--print", prompt + AgyPromptSuffix,
+		return built, nil
+	}
+	try := func(candidate string) error {
+		selected = candidate
+		modelID = modelconfig.AntigravityID(candidate)
+		useReviewer = workerRole == role.Reviewer && !modelconfig.IsAntigravity(candidate)
+		committedOnly = useReviewer && stage == "" && len(reviewPaths) == 0
+		workerName = WorkerAntigravity
+		switch {
+		case workerRole == role.Scout:
+			workerName = WorkerDiscovery
+		case useReviewer:
+			workerName = ReviewerWorkerName(candidate)
+		}
+		task, err := buildTask()
+		if err != nil {
+			return err
+		}
+		workerLabel := LabelReviewer
+		if workerRole == role.Scout {
+			workerLabel = LabelScout
+		}
+		feed = CreateFeed(host, w.deps.Widgets, workerLabel+" "+modelID, StandaloneLogPath(store.AgentDir, time.Now(), workerRole), onUpdate)
+		if note := skillNote(skillSel); note != "" {
+			feed.Add(note)
+		}
+		for _, note := range notes {
+			feed.Add(note)
+		}
+		handoff = nil
+		if workerRole == role.Scout || useReviewer {
+			ref, refErr := modelRef(candidate)
+			if refErr != nil {
+				feed.Finish(feedSummary(refErr, result))
+				return refErr
+			}
+			var scoutOutput *pipeline.Output
+			result, scoutOutput, err = RunScout(ctx, w.deps.Runner, w.deps.Config, ScoutParams{
+				Client: w.deps.client(),
+				Model:  ref,
+				Task:   task,
+				Cwd:    cwd,
+				Diff:   diff,
+				Review: workerRole == role.Reviewer,
+				Feed:   feed,
+				Mount:  w.deps.mount(runID),
+			})
+			handoff = scoutOutput
+		} else {
+			if w.deps.NoAntigravity {
+				feed.Finish(FeedFailed)
+				return failover.With(failover.Unavailable, availability.ErrAntigravityDisabled)
+			}
+			schema, ok := pipeline.Lookup(pipeline.StageReview)
+			if !ok {
+				feed.Finish(FeedFailed)
+				return failover.With(failover.Unavailable, errText(ErrAgyNoResult))
+			}
+			args := func(prompt string) []string {
+				return []string{
+					"--model", modelID,
+					"--mode", "plan",
+					"--sandbox",
+					"--output-format", "stream-json",
+					"--print-timeout", "170s",
+					"--print", prompt + AgyPromptSuffix,
+				}
+			}
+			var output pipeline.Output
+			output, result, err = RunAgyHandoff(ctx, w.deps.Runner, args, task, pipeline.StageReview, schema, RunOpts{Cwd: cwd, Timeout: reviewTimeout, MaxBuffer: reviewMaxBuffer}, JSONLines(NewAgyParser().Parse, feed))
+			if err == nil && result.Code == 0 && !result.Killed {
+				handoff = &output
 			}
 		}
-		var output pipeline.Output
-		output, result, err = RunAgyHandoff(ctx, w.deps.Runner, args, task, pipeline.StageReview, schema, RunOpts{Cwd: cwd, Timeout: reviewTimeout, MaxBuffer: reviewMaxBuffer}, JSONLines(NewAgyParser().Parse, feed))
-		if err == nil && result.Code == 0 && !result.Killed {
-			handoff = &output
+		attemptErr = err
+		feed.Finish(feedSummary(err, result))
+		if err != nil {
+			return err
 		}
+		if result.Code != 0 && !result.Killed && handoff == nil {
+			if kind := failover.ClassifyText(firstNonEmpty(strings.TrimSpace(result.Stderr), strings.TrimSpace(result.Stdout))); kind != failover.None {
+				return failover.With(kind, errStageAttempt)
+			}
+		}
+		return nil
 	}
-	feed.Finish(feedSummary(err, result))
-	if err != nil {
-		return ToolResult{}, err
+	walked, walkErr := failover.Walk(ctx, failover.WalkOptions{
+		Slot:     string(workerRole),
+		List:     chain,
+		Runnable: w.deps.runnable(ctx),
+		Ledger:   w.failoverLedger(),
+		Try:      try,
+		OnSkip: func(model, reason string) {
+			notes = append(notes, fmt.Sprintf("%s: %s", model, reason))
+		},
+	})
+	if walkErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if attemptErr != nil {
+				return ToolResult{}, attemptErr
+			}
+			return ToolResult{}, ctxErr
+		}
+		var exhausted *failover.ExhaustedError
+		if !errors.As(walkErr, &exhausted) {
+			return ToolResult{}, walkErr
+		}
+		w.addAwaiting(workerRole)
+		details := map[string]any{}
+		if len(notes) > 0 {
+			details["notes"] = notes
+		}
+		return ToolResult{
+			Text:    fmt.Sprintf(NoRoleModelFmt, workerRole, strings.Join(notes, "; ")),
+			Details: details,
+			IsError: true,
+		}, nil
 	}
+	selected = walked
+	modelID = modelconfig.AntigravityID(selected)
 
 	stdout := strings.TrimSpace(result.Stdout)
 	stderr := strings.TrimSpace(result.Stderr)
@@ -522,10 +497,6 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 	suffix := ""
 	if reviewStop {
 		suffix += "\n\n" + ReviewLoopStopText
-	}
-	if routed.key != "" {
-		details["router"] = routerNotes
-		suffix = routerSuffix(routerNotes)
 	}
 	if stage != "" && code == 0 && !result.Killed && stdout != "" {
 		return w.saveStagedResult(host, store, saveStagedOpts{
@@ -569,19 +540,6 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		}
 	}
 
-	if ctx.Err() == nil && !result.Killed && code != 0 && !availability.TimeoutFailure(text) && availability.AvailabilityFailure(text) {
-		w.addAwaiting(workerRole)
-		reason := availability.FailureLabel(text)
-		replacement, err := availability.ChooseReplacement(ctx, host, workerRole, original, selected, candidates, reason, true)
-		if err != nil {
-			return ToolResult{}, err
-		}
-		if replacement != "" {
-			text += fmt.Sprintf(SelectedReplacementFmt, replacement)
-		} else {
-			text += NoReplacementSelected
-		}
-	}
 	text += fmt.Sprintf(ActivityLogFmt, feed.Path())
 	text += suffix
 	return ToolResult{
@@ -589,33 +547,6 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		Details: details,
 		IsError: code != 0 || result.Killed || (stage != "" && stdout == ""),
 	}, nil
-}
-
-func (w *DiscoverWorker) routeDispatch(ctx context.Context, params DiscoverParams, stage, original string, candidates []availability.Candidate, meter *availability.Meter) (routeTask, []availability.Candidate, string, []string, error) {
-	rankKeys := candidateKeys(candidates)
-	task := w.deps.routeTask(params.RunID, stage, params.Prompt, rankKeys)
-	decision := task.decide(ctx, w.deps, meter, params.Prompt, rankKeys)
-	notes := task.notes(decision)
-	candidates = dropExcluded(candidates, decision.Excluded)
-	ordered := router.ApplyOrder(rankKeys, decision, task.exclude)
-	if decision.DropUnscored {
-		candidates = keepKeys(candidates, ordered)
-	}
-	if slices.Contains(decision.Excluded, original) || decision.DropUnscored && !slices.Contains(ordered, original) {
-		original = ""
-		if len(candidates) > 0 {
-			original = candidates[0].Key
-		}
-	}
-	candidates = orderCandidates(candidates, ordered)
-	ready, notes, err := firstReady(ctx, candidates, notes)
-	if err != nil {
-		return task, candidates, original, notes, err
-	}
-	if ready != "" {
-		original = ready
-	}
-	return task, candidates, original, notes, nil
 }
 
 func firstNonEmpty(values ...string) string {

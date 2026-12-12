@@ -20,7 +20,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -119,7 +118,7 @@ func newEnv(t *testing.T) *env {
 	e.runner = &workertest.Runner{}
 	e.runner.Handler = e.exec
 	e.widgets = worker.NewWidgets()
-	shared := e.deps(endmintest.TestPrefs(), nil, nil)
+	shared := e.deps(endmintest.TestPrefs())
 	e.discover = worker.NewDiscoverWorker(shared)
 	e.impl = worker.NewImplementWorker(shared)
 	e.fake.SelectFn = func(_ context.Context, _ string, options []string) (string, bool) {
@@ -131,7 +130,7 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
-func (e *env) deps(models modelconfig.Config, escalator *router.Escalator, classifier *router.Classifier) worker.Deps {
+func (e *env) deps(models modelconfig.Config) worker.Deps {
 	e.t.Helper()
 	catalog := availability.NewAgyCatalog(worker.CommandRunner(e.runner))
 	_, _ = catalog.Models(context.Background())
@@ -152,17 +151,15 @@ func (e *env) deps(models modelconfig.Config, escalator *router.Escalator, class
 		e.t.Setenv(modelconfig.APIKeyEnvName(name), "test-key")
 	}
 	return worker.Deps{
-		Host:       e.fake,
-		Runner:     e.runner,
-		Agy:        catalog,
-		Doer:       availability.DefaultDoer(),
-		Endpoints:  e.endpoints,
-		Store:      workflow.New(e.agentDir),
-		Widgets:    e.widgets,
-		Config:     worker.Config{Models: models},
-		Escalator:  escalator,
-		Classifier: classifier,
-		Loop:       worker.NewReviewLoop(),
+		Host:      e.fake,
+		Runner:    e.runner,
+		Agy:       catalog,
+		Doer:      availability.DefaultDoer(),
+		Endpoints: e.endpoints,
+		Store:     workflow.New(e.agentDir),
+		Widgets:   e.widgets,
+		Config:    worker.Config{Models: models},
+		Loop:      worker.NewReviewLoop(),
 	}
 }
 

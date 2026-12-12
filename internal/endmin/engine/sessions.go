@@ -49,6 +49,7 @@ func (e *Engine) resetRuntimeState() {
 	e.adhoc = nil
 	e.mu.Unlock()
 	e.discover.ClearAwaiting()
+	e.discover.ClearSkipped()
 	e.impl.ClearSkipped()
 }
 

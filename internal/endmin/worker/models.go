@@ -23,10 +23,6 @@ func workerModelsFor(ctx context.Context, cfg modelconfig.Config, agentDir strin
 	for _, r := range role.All {
 		keys = append(keys, cfg.Chain(r)...)
 	}
-	keys = append(keys, cfg.RouterConfig().WorkerCandidates...)
-	if decider := strings.TrimSpace(cfg.RouterConfig().Decider); decider != "" {
-		keys = append(keys, decider)
-	}
 	seen := make(map[string]bool, len(keys))
 	models := make([]ports.Model, 0, len(keys))
 	for _, key := range keys {

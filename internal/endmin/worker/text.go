@@ -83,7 +83,7 @@ const (
 	ErrDiscoverRunID          = "Provide a valid workflow runId for the current stage. Review requires one."
 	ErrDiscoverModelChoiceFmt = "Use %s for exploration; use %s for review."
 	ErrWaitForUser            = "Wait for the user before trying this worker again."
-	ErrNoRoleModelFmt         = "No %s model selected. No model request was sent."
+	NoRoleModelFmt            = "No %s model is available right now (%s). No model request was sent; report the blocker and do not retry."
 	DetailNoCommittedSrc      = "no source files in the working tree"
 	ErrRunDifferentDir        = "This workflow run belongs to a different working directory."
 
@@ -145,10 +145,6 @@ const (
 	ImplementerFailedFmt        = "%s did not finish: %s%s Activity log: %s\n\nWorking tree:\n%s"
 	ImplementArtifactFmt        = "Model: %s\n\n%s\n\nWorking tree:\n%s\n"
 	ImplementationDoneFmt       = "Implementation by %s (%d edits). Report: %s; activity log: %s\n\n%s\n\nWorking tree:\n%s\n\nVerify before finishing: inspect the diff and run the plan's checks."
-
-	RouterNoteFmt    = "\n\nRouter: %s"
-	RouterRetryFmt   = "router: retry %d; floor raised to %.2f; tier ceiling %s"
-	RouterDemotedFmt = "; demoted %s"
 
 	SkillBlockPrefix = "\n\n"
 	SkillNoteFmt     = "skills: %s (%s)"

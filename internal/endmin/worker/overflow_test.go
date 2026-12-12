@@ -62,7 +62,7 @@ func TestAgyReviewOutputOverflowKeepsFinalAnswer(t *testing.T) {
 		lines:  append(linesOf(filler), reviewFinal),
 		result: worker.Result{Stdout: filler, Truncated: true},
 	}
-	deps := e.deps(endmintest.TestPrefs(), nil, nil)
+	deps := e.deps(endmintest.TestPrefs())
 	deps.Runner, deps.Store = sr, store
 	discover := worker.NewDiscoverWorker(deps)
 

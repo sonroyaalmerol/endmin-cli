@@ -42,7 +42,7 @@ func (e *env) useInventory(keys []string, agy string, models modelconfig.Config)
 			models.Providers[provider] = modelconfig.Provider{Tools: true}
 		}
 	}
-	deps := e.deps(models, nil, nil)
+	deps := e.deps(models)
 	e.discover = worker.NewDiscoverWorker(deps)
 	e.impl = worker.NewImplementWorker(deps)
 }
@@ -176,9 +176,9 @@ func TestDiscoverWorkerCustomTier(t *testing.T) {
 func TestDiscoverWorkerCustomReviewer(t *testing.T) {
 	e := newEnv(t)
 	write(t, filepath.Join(e.repo, "retry.go"), "package retry\n")
-	e.set(func() { e.geminiRemaining = 0 })
 	cfg := modelconfig.Config{Roles: map[role.Role][]string{role.Reviewer: {"antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium", "zai/custom-reviewer"}}}
 	e.useInventory(append([]string{"zai/custom-reviewer"}, testPiInventory()...), defaultAgyListing, cfg)
+	e.set(func() { e.failedReview = true })
 	ctx := context.Background()
 	e.resetPrompts()
 	e.runner.Reset()
@@ -188,18 +188,22 @@ func TestDiscoverWorkerCustomReviewer(t *testing.T) {
 	if review.IsError || review.Details["model"] != "zai/custom-reviewer" {
 		t.Fatalf("review = %+v", review)
 	}
-	if prompts := e.promptLabels(); len(prompts) != 1 || !slices.Equal(endmintest.LabelsFrom(prompts[0]), []string{"zai/custom-reviewer", "Wait"}) {
-		t.Fatalf("picker options = %q, want the custom reviewer and Wait", prompts)
+	if prompts := e.promptLabels(); len(prompts) != 0 {
+		t.Fatalf("no picker is expected: %q", prompts)
 	}
 	if models := e.llmModels(); !slices.Equal(models, []string{"custom-reviewer"}) {
 		t.Fatalf("reviewer models = %q", models)
 	}
 
-	e.set(func() { e.llmMarkdown = "## Verdict\napprove\n\n## Findings\nNo actionable findings.\n" })
+	e.set(func() {
+		e.llmMarkdown = "## Verdict\napprove\n\n## Findings\nNo actionable findings.\n"
+		e.failedReview = false
+	})
+	e.discover.ClearSkipped()
 	e.resetLLM()
 	quiet, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Audit the retry logic", Model: "zai/custom-reviewer"}, nil)
 	must(t, err)
-	if quiet.IsError {
+	if quiet.IsError || quiet.Details["model"] != "zai/custom-reviewer" {
 		t.Fatalf("quiet = %+v", quiet)
 	}
 }
@@ -249,8 +253,11 @@ func TestDiscoverWorkerWithoutPreferencesFollowsTheInventory(t *testing.T) {
 	}
 
 	e.useInventory(nil, "", modelconfig.Config{})
-	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the architecture"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, "No worker model is ready")
+	blocked, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the architecture"}, nil)
+	must(t, err)
+	if !blocked.IsError || !strings.HasPrefix(blocked.Text, "No scout model is available right now (") {
+		t.Fatalf("empty chain = %+v", blocked)
+	}
 }
 
 func TestImplementWorkerCustomChain(t *testing.T) {

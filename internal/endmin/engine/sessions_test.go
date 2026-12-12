@@ -11,7 +11,9 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
@@ -1094,7 +1096,11 @@ func TestGuardrails_CommandsOutsideStage(t *testing.T) {
 }
 
 func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
-	e := newEnv(t)
+	e := newEnvWithModels(t, modelconfig.Config{Roles: map[role.Role][]string{
+		role.Reviewer: {"antigravity/gemini-4-hydrogen-low"},
+		role.Scout:    {"zai/glm-5.3-flash"},
+		role.Primary:  {"zai/glm-5.3-flash"},
+	}})
 	e.set(func() {
 		e.geminiRemaining = 0.5
 		e.failedReview = true
@@ -1103,7 +1109,7 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 	params := `{"prompt":"Audit the retry logic","model":"gemini-4-hydrogen-low"}`
 	exhausted, err := e.execute("discover_worker", params)
 	must(t, err)
-	if !exhausted.IsError || !strings.Contains(exhausted.Text, "Do not retry this turn") {
+	if !exhausted.IsError || !strings.HasPrefix(exhausted.Text, "No reviewer model is available right now (antigravity/gemini-4-hydrogen-low: quota exhausted)") {
 		t.Fatalf("exhausted = %+v", exhausted)
 	}
 	if names := e.runner.Names(); slices.Contains(names, forbiddenBinary) {
@@ -1123,11 +1129,11 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 	}
 	after, err := e.execute("discover_worker", params)
 	must(t, err)
-	if after.IsError {
+	if !after.IsError || !strings.HasPrefix(after.Text, "No reviewer model is available right now (antigravity/gemini-4-hydrogen-low: quota exhausted)") {
 		t.Fatalf("an interactive message must unlock the worker: %+v", after)
 	}
-	if calls := e.selectCalls(); len(calls) != 1 {
-		t.Fatalf("picker calls = %d, want 1", len(calls))
+	if calls := e.selectCalls(); len(calls) != 0 {
+		t.Fatalf("failover must not open a picker: %d", len(calls))
 	}
 }
 

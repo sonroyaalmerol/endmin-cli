@@ -26,8 +26,8 @@ func (e *env) installAgentSkill(t *testing.T, name, description string) string {
 }
 
 func (e *env) useConfig(models modelconfig.Config) {
-	e.discover = worker.NewDiscoverWorker(e.deps(models, nil, nil))
-	e.impl = worker.NewImplementWorker(e.deps(models, nil, nil))
+	e.discover = worker.NewDiscoverWorker(e.deps(models))
+	e.impl = worker.NewImplementWorker(e.deps(models))
 }
 
 func (e *env) assertNoSkillBodies(t *testing.T) {
@@ -86,6 +86,7 @@ func TestSkillsReachTheReviewerAndDiff(t *testing.T) {
 	e.installAgentSkill(t, "golang", "Go style, modules and tests")
 	e.stagedRun(true)
 	ctx := context.Background()
+	e.set(func() { e.failedReview = true })
 	e.runner.Reset()
 
 	result, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Review the golang retry change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
@@ -152,7 +153,7 @@ func TestSkillsReachTheImplementer(t *testing.T) {
 	writeRun(t, store, filepath.Join(run, "task.md"), "Fix the golang retry\n")
 	cfg := endmintest.TestPrefs()
 	cfg.Roles[role.Implementer] = []string{"zai/glm-5.4"}
-	e.impl = worker.NewImplementWorker(e.deps(cfg, nil, nil))
+	e.impl = worker.NewImplementWorker(e.deps(cfg))
 	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
 		if len(call.Args) > 0 && call.Args[0] == "status" {
 			return workertest.OK(""), nil

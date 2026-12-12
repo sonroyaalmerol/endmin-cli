@@ -12,7 +12,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
@@ -243,39 +242,11 @@ func (w *ImplementWorker) failoverLedger() *failover.Ledger {
 	return w.ledger
 }
 
-func (w *ImplementWorker) runnable(ctx context.Context) failover.Runnable {
-	cfg := w.deps.Config.Models
-	api := inventory.APIRunnable(ctx, cfg, llm.KeyResolver{Providers: cfg.Providers, AgentDir: w.deps.Store.AgentDir, Secrets: w.deps.Config.Secrets})
-	agy := map[string]bool{}
-	var agyErr error
-	if w.deps.NoAntigravity {
-		agyErr = availability.ErrAntigravityDisabled
-	} else {
-		models, err := w.deps.Agy.Models(ctx)
-		agyErr = err
-		for _, model := range models {
-			agy[modelconfig.AntigravityKey(model.ID)] = true
-		}
-	}
-	return func(key string) (bool, string) {
-		if !modelconfig.IsAntigravity(key) {
-			return api(key)
-		}
-		if agyErr != nil {
-			return false, agyErr.Error()
-		}
-		if !agy[key] {
-			return false, "not listed by agy models"
-		}
-		return true, ""
-	}
-}
-
 func (w *ImplementWorker) walk(ctx context.Context, ledger *failover.Ledger, notes *[]string, try func(string) error) (string, error) {
 	return failover.Walk(ctx, failover.WalkOptions{
 		Slot:     string(role.Implementer),
 		List:     w.deps.Config.Models.Chain(role.Implementer),
-		Runnable: w.runnable(ctx),
+		Runnable: w.deps.runnable(ctx),
 		Ledger:   ledger,
 		Try:      try,
 		OnSkip: func(model, reason string) {

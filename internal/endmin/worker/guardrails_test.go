@@ -10,9 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
@@ -203,15 +201,16 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 	e.set(func() {
 		e.llmMarkdown = "## Verdict\napprove\n\n## Findings\nSee retry.go:4 and retry.go:40.\n"
 		e.llmOutcome = "approve"
+		e.failedReview = true
 	})
 
 	_, err := e.discover.Execute(ctx, reviewParams("../auth.json"), nil)
 	expectResultError(t, worker.ToolResult{}, err, "explicit repository-relative")
-	if names := e.runner.Names(); !slices.Equal(names, []string{"agy"}) {
-		t.Fatalf("only the quota check is expected before the path rejection: %v", names)
+	if names := e.runner.Names(); len(names) != 0 {
+		t.Fatalf("the path rejection must dispatch nothing: %v", names)
 	}
-	if prompts := e.promptLabels(); len(prompts) != 1 || !hasLabel(prompts[0], "zai/glm-5.4") {
-		t.Fatalf("the rejected call opens one picker: %q", prompts)
+	if prompts := e.promptLabels(); len(prompts) != 0 {
+		t.Fatalf("no picker is expected: %q", prompts)
 	}
 	e.runner.Reset()
 
@@ -220,17 +219,12 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 	if fallback.IsError || fallback.Details["model"] != "zai/glm-5.4" {
 		t.Fatalf("fallback = %+v", fallback)
 	}
-	prompts := e.promptLabels()
-	if len(prompts) != 1 || !hasLabel(prompts[0], "zai/glm-5.4") {
-		t.Fatalf("the saved replacement is reused without a new picker: %q", prompts)
+	notes, _ := fallback.Details["notes"].([]string)
+	if !slices.Equal(notes, []string{"antigravity/gemini-4-hydrogen-low: quota exhausted", "antigravity/gemini-4-carbon-medium: quota exhausted"}) {
+		t.Fatalf("fallback notes = %q", notes)
 	}
-	if labels := endmintest.LabelsFrom(prompts[0]); !slices.Equal(labels, []string{"zai/glm-5.4", "Wait"}) {
-		t.Fatalf("picker options = %q", prompts[0])
-	}
-	saved, err := availability.LoadReplacement(e.agentDir, role.Reviewer)
-	must(t, err)
-	if saved == nil || saved.Selected != "zai/glm-5.4" {
-		t.Fatalf("replacement = %+v", saved)
+	if prompts := e.promptLabels(); len(prompts) != 0 {
+		t.Fatalf("failover must not open a picker: %q", prompts)
 	}
 	if !store.HasWorkerReceipt(e.fake, runID, "review") {
 		t.Fatalf("expected a review receipt")
@@ -262,20 +256,15 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 		t.Fatalf("reviewer prompt = %q", e.lastLLMPrompt())
 	}
 
+	e.discover.ClearSkipped()
 	must(t, store.Remove(reviewPath))
 	e.runner.Reset()
 	e.resetLLM()
-	e.set(func() {
-		e.geminiRemaining = 0.5
-		e.failedReview = true
-	})
-	exhausted, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
+	e.set(func() { e.failedReview = false })
+	agy, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
 	must(t, err)
-	if !exhausted.IsError {
-		t.Fatalf("exhausted = %+v", exhausted)
-	}
-	if names := e.runner.Names(); !slices.Equal(names, []string{"agy", "git", "git", "git", "agy"}) {
-		t.Fatalf("commands = %v", names)
+	if agy.IsError || agy.Details["model"] != "gemini-4-hydrogen-low" {
+		t.Fatalf("the configured chain head reviews first: %+v", agy)
 	}
 	last, ok := e.runner.Last()
 	if !ok {
@@ -290,32 +279,6 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 	if !strings.Contains(agyArgs[len(agyArgs)-1], reviewDiff) || !strings.Contains(agyArgs[len(agyArgs)-1], "OUTCOME:") {
 		t.Fatalf("agy prompt = %q", agyArgs[len(agyArgs)-1])
 	}
-	if !strings.Contains(exhausted.Text, "429") {
-		t.Fatalf("exhausted text = %q", exhausted.Text)
-	}
-	wantSuffix := "\nSelected zai/glm-5.4 for the next user-authorized attempt. Do not retry this turn.\nActivity log: "
-	if !strings.HasPrefix(exhausted.Text, "429 quota"+wantSuffix) {
-		t.Fatalf("exhausted text = %q", exhausted.Text)
-	}
-	logPath := strings.TrimPrefix(exhausted.Text, "429 quota"+wantSuffix)
-	if !strings.HasPrefix(logPath, worker.LogDirectory(e.agentDir)) || !strings.HasSuffix(logPath, "-reviewer.log") {
-		t.Fatalf("activity log path = %q", logPath)
-	}
-	if exhausted.Details["exitCode"] != 3 || exhausted.Details["model"] != "gemini-4-hydrogen-low" {
-		t.Fatalf("exhausted details = %+v", exhausted.Details)
-	}
-	saved, err = availability.LoadReplacement(e.agentDir, role.Reviewer)
-	must(t, err)
-	if saved == nil || saved.Blocked != "antigravity/gemini-4-hydrogen-low" || saved.Selected != "zai/glm-5.4" {
-		t.Fatalf("replacement after 429 = %+v", saved)
-	}
-
-	_, err = e.discover.Execute(ctx, reviewParams("retry.go"), nil)
-	expectResultError(t, worker.ToolResult{}, err, "Wait for the user")
-	if names := e.runner.Names(); !slices.Equal(names, []string{"agy", "git", "git", "git", "agy"}) {
-		t.Fatalf("commands after Wait = %v", names)
-	}
-	must(t, availability.ClearReplacement(e.agentDir, role.Reviewer))
 }
 
 func TestGuardrails_DiscoverWorkerStandalone(t *testing.T) {
@@ -324,43 +287,24 @@ func TestGuardrails_DiscoverWorkerStandalone(t *testing.T) {
 	write(t, filepath.Join(e.repo, "retry.go"), "package retry\n")
 	ctx := context.Background()
 
-	e.discover.ClearAwaiting()
-	e.set(func() {
-		e.geminiRemaining = 0.5
-		e.failedReview = true
-	})
+	e.set(func() { e.failedReview = true })
 	e.runner.Reset()
 	e.resetLLM()
 	e.resetPrompts()
-	exhaustedStandalone, err := e.discover.Execute(ctx, standaloneParams(), nil)
+	standalone, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	must(t, err)
-	if !exhaustedStandalone.IsError || !strings.Contains(exhaustedStandalone.Text, "Do not retry this turn") {
-		t.Fatalf("exhausted standalone = %+v", exhaustedStandalone)
+	if standalone.IsError || standalone.Details["model"] != "zai/glm-5.4" {
+		t.Fatalf("standalone = %+v", standalone)
 	}
-	prompts := e.promptLabels()
-	if len(prompts) == 0 || !hasLabel(prompts[0], "zai/glm-5.4") {
-		t.Fatalf("picker prompts = %q", prompts)
+	if prompts := e.promptLabels(); len(prompts) != 0 {
+		t.Fatalf("no picker is expected: %q", prompts)
 	}
-	if names := e.runner.Names(); !slices.Equal(names, []string{"agy", "agy"}) {
-		t.Fatalf("commands = %v", names)
+	notes, _ := standalone.Details["notes"].([]string)
+	if !slices.Equal(notes, []string{"antigravity/gemini-4-hydrogen-low: quota exhausted", "antigravity/gemini-4-carbon-medium: quota exhausted"}) {
+		t.Fatalf("standalone notes = %q", notes)
 	}
-	_, err = e.discover.Execute(ctx, standaloneParams(), nil)
-	expectResultError(t, worker.ToolResult{}, err, "Wait for the user")
-
-	e.discover.ClearAwaiting()
-	e.runner.Reset()
-	e.resetLLM()
-	e.set(func() { e.geminiRemaining = 0 })
-	standaloneFallback, err := e.discover.Execute(ctx, standaloneParams(), nil)
-	must(t, err)
-	if standaloneFallback.Details["model"] != "zai/glm-5.4" || standaloneFallback.IsError {
-		t.Fatalf("standalone fallback = %+v", standaloneFallback)
-	}
-	if !strings.Contains(standaloneFallback.Text, "the working tree only; all source files, including uncommitted changes, were reviewed.") {
-		t.Fatalf("standalone fallback text = %q", standaloneFallback.Text)
-	}
-	if !strings.HasPrefix(standaloneFallback.Text, "Scope: the working tree only; all source files, including uncommitted changes, were reviewed.\n\n## Verdict\napprove\n\n## Findings\nNo actionable findings.\nActivity log: ") {
-		t.Fatalf("standalone fallback text = %q", standaloneFallback.Text)
+	if !strings.HasPrefix(standalone.Text, "Scope: the working tree only; all source files, including uncommitted changes, were reviewed.\n\n## Verdict\napprove\n\n## Findings\nNo actionable findings.\nActivity log: ") {
+		t.Fatalf("standalone text = %q", standalone.Text)
 	}
 	if prompt := e.lastLLMPrompt(); !strings.Contains(prompt, "Review the working tree only, including uncommitted changes.") || !strings.HasSuffix(prompt, "Do not run Git.") {
 		t.Fatalf("reviewer prompt = %q", prompt)
@@ -370,13 +314,9 @@ func TestGuardrails_DiscoverWorkerStandalone(t *testing.T) {
 			t.Fatalf("no diff command expected: %q", call.Args)
 		}
 	}
-	if !slices.Equal(e.runner.Names(), []string{"git"}) || !slices.Equal(e.runner.Calls()[0].Args, []string{"rev-parse", "--show-toplevel"}) {
-		t.Fatalf("scout commands = %v", e.runner.Calls())
-	}
 
-	must(t, availability.ClearReplacement(e.agentDir, role.Reviewer))
+	e.discover.ClearSkipped()
 	e.set(func() {
-		e.geminiRemaining = 0.5
 		e.failedReview = false
 		e.agyResponse = ""
 	})
@@ -385,6 +325,7 @@ func TestGuardrails_DiscoverWorkerStandalone(t *testing.T) {
 		t.Fatalf("empty handoff err = %v, want an invalid output", err)
 	}
 }
+
 func TestGuardrails_DiscoverWorkerExplore(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -421,7 +362,6 @@ func TestGuardrails_DiscoverWorkerTimeout(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.set(func() {
-		e.geminiRemaining = 0.5
 		e.failedReview = false
 		e.agyFailure = &worker.Result{Code: 1, Stderr: deadlineErr}
 	})
@@ -430,17 +370,15 @@ func TestGuardrails_DiscoverWorkerTimeout(t *testing.T) {
 	slow, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	e.set(func() { e.agyFailure = nil })
 	must(t, err)
-	if !slow.IsError {
+	if slow.IsError || slow.Details["model"] != "zai/glm-5.4" {
 		t.Fatalf("slow = %+v", slow)
 	}
-	if len(e.promptLabels()) != 0 {
-		t.Fatalf("a timeout must not open the replacement picker: %q", e.promptLabels())
+	notes, _ := slow.Details["notes"].([]string)
+	if !slices.Equal(notes, []string{"antigravity/gemini-4-hydrogen-low: provider unavailable", "antigravity/gemini-4-carbon-medium: provider unavailable"}) {
+		t.Fatalf("timeout notes = %q", notes)
 	}
-	if strings.Contains(slow.Text, "Selected ") {
-		t.Fatalf("slow text = %q", slow.Text)
-	}
-	if saved, err := availability.LoadReplacement(e.agentDir, role.Reviewer); err != nil || (saved != nil && saved.Blocked != "") {
-		t.Fatalf("replacement after timeout = %+v (%v)", saved, err)
+	if prompts := e.promptLabels(); len(prompts) != 0 {
+		t.Fatalf("a timeout must not open a picker: %q", prompts)
 	}
 	after, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	must(t, err)
@@ -528,7 +466,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	if store.HasWorkerReceipt(e.fake, "run-unman1", "review") {
 		t.Fatalf("unmanaged runs record no receipt")
 	}
-	if !slices.Equal(e.runner.Names(), []string{"agy", "git", "git", "git", "agy"}) {
+	if !slices.Equal(e.runner.Names(), []string{"git", "git", "git", "agy"}) {
 		t.Fatalf("commands = %v", e.runner.Names())
 	}
 	last, _ := e.runner.Last()
@@ -591,28 +529,9 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 
 	big, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Big", Model: "zai/glm-5.3-flash"}, nil)
 	must(t, err)
-	if big.IsError {
+	if big.IsError || big.Details["model"] != "zai/glm-5.3-flash" {
 		t.Fatalf("forced glm = %+v", big)
 	}
-	e.set(func() {
-		e.zaiUsed = 100
-		e.ollamaRemaining = 0
-		e.goLimited = true
-	})
-	must(t, availability.ClearReplacement(e.agentDir, role.Scout))
-	e.runner.Reset()
-	e.resetPrompts()
-	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Big", Model: "zai/glm-5.3-flash"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, "No scout model selected. No model request was sent.")
-	if prompts := e.promptLabels(); len(prompts) != 1 || !slices.Equal(prompts[0], []string{availability.WaitOption}) {
-		t.Fatalf("picker = %q", prompts)
-	}
-	if len(e.runner.Calls()) != 0 {
-		t.Fatalf("no request expected: %v", e.runner.Names())
-	}
-	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Big", Model: "zai/glm-5.3-flash"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, "Wait for the user before trying this worker again.")
-	e.discover.ClearAwaiting()
 }
 
 func TestDiscoverWorkerHandoffTruncation(t *testing.T) {

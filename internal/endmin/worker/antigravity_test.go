@@ -14,7 +14,7 @@ import (
 )
 
 func noAntigravityDeps(e *env, models modelconfig.Config) worker.Deps {
-	deps := e.deps(models, nil, nil)
+	deps := e.deps(models)
 	deps.NoAntigravity = true
 	deps.Config.NoAntigravity = true
 	return deps
