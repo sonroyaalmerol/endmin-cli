@@ -16,9 +16,9 @@ templ Breadcrumb(crumbs []Crumb) {
 					<li aria-hidden="true" class="text-light-outline dark:text-dark-outline">/</li>
 				}
 				if c.Current {
-					<li aria-current="page" class="text-endfield-volt">{ c.Label }</li>
+					<li aria-current="page" class="ef-accent-on">{ c.Label }</li>
 				} else {
-					<li><a href={ templ.SafeURL(c.Href) } class="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-endfield-volt">{ c.Label }</a></li>
+					<li><a href={ templ.SafeURL(c.Href) } class="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:ef-accent-on">{ c.Label }</a></li>
 				}
 			}
 		</ol>
@@ -37,7 +37,7 @@ templ Accordion(items []AccordionItem) {
 			<details open?={ item.Open } class="rounded-xs bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
 				<summary class="px-gutter-lg py-gutter-md cursor-pointer flex items-center justify-between font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface list-none">
 					<span>{ item.Title }</span>
-					<span class="material-symbols-outlined text-headline-sm text-endfield-volt" aria-hidden="true">expand_more</span>
+					<span class="material-symbols-outlined text-headline-sm ef-accent-on" aria-hidden="true">expand_more</span>
 				</summary>
 				<div class="px-gutter-lg pb-gutter-md pt-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
 					{ item.Body }

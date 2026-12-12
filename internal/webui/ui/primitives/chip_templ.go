@@ -63,7 +63,7 @@ func Chip(p ChipProps) templ.Component {
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()
 				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<button type=\"button\" aria-label=\"Remove filter\" class=\"text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-endfield-volt\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<button type=\"button\" aria-label=\"Remove filter\" class=\"text-light-on-surface-variant dark:text-dark-on-surface-variant hover:ef-accent-on\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

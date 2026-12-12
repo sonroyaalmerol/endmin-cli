@@ -81,7 +81,7 @@ templ DirBrowserDialog() {
 templ DirBrowserBody(b DirBrowser) {
 	<div class="flex h-[80vh] max-h-[46rem] min-w-0 flex-col" data-dir-browser data-dir-target={ DirTarget(b.Target) } data-dir-path={ b.Path }>
 		<header class="flex items-center gap-gutter-sm border-b border-light-outline-variant px-gutter-lg py-gutter-md dark:border-dark-outline-variant">
-			<span class="material-symbols-outlined text-headline-sm text-endfield-volt" aria-hidden="true">folder_open</span>
+			<span class="material-symbols-outlined text-headline-sm ef-accent-on" aria-hidden="true">folder_open</span>
 			<h2 id="dir-browser-title" class="flex-1 font-headline text-headline-sm">{ dirTitle(b.Target) }</h2>
 			<button type="button" data-ui-close-modal class="header-icon-button" aria-label="Close folder browser">
 				<span class="material-symbols-outlined text-body-md" aria-hidden="true">close</span>
@@ -117,9 +117,9 @@ templ DirBrowserBody(b DirBrowser) {
 				spellcheck="false"
 				autocomplete="off"
 				data-dir-path-input
-				class="min-w-0 flex-1 rounded-xs border border-light-outline-variant bg-light-surface-container-lowest px-gutter-sm py-1 font-mono text-mono-sm text-light-on-surface focus:border-endfield-volt focus:outline-none dark:border-dark-outline-variant dark:bg-dark-surface-container-lowest dark:text-dark-on-surface"
+				class="h-8 min-w-0 flex-1 rounded-xs border border-light-outline-variant bg-light-surface-container-lowest px-gutter-sm py-0 font-mono text-mono-sm text-light-on-surface focus:border-endfield-volt focus:outline-none dark:border-dark-outline-variant dark:bg-dark-surface-container-lowest dark:text-dark-on-surface"
 			/>
-			<button type="submit" class="composer-chip">Go</button>
+			<button type="submit" class="btn btn-secondary">Go</button>
 		</form>
 		<nav class="flex min-w-0 flex-wrap items-center gap-0.5 px-gutter-lg py-gutter-xs font-mono text-label-sm" aria-label="Breadcrumb">
 			for i, crumb := range b.Crumbs {
@@ -128,7 +128,7 @@ templ DirBrowserBody(b DirBrowser) {
 				}
 				<button
 					type="button"
-					class={ "rounded-xs px-1 py-0.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container", templ.KV("text-endfield-volt", i == len(b.Crumbs)-1), templ.KV("text-light-on-surface-variant dark:text-dark-on-surface-variant", i != len(b.Crumbs)-1) }
+					class={ "rounded-xs px-1 py-0.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container", templ.KV("ef-accent-on", i == len(b.Crumbs)-1), templ.KV("text-light-on-surface-variant dark:text-dark-on-surface-variant", i != len(b.Crumbs)-1) }
 					hx-get={ dirHref(crumb.Path, b.Target, b.Hidden) }
 					hx-target="#dir-browser-body"
 					hx-swap="innerHTML"
@@ -162,7 +162,7 @@ templ DirBrowserBody(b DirBrowser) {
 						hx-swap="innerHTML"
 						data-dir-entry={ entry.Path }
 					>
-						<span class={ "material-symbols-outlined shrink-0 text-body-md", templ.KV("text-endfield-volt", !entry.Hidden), templ.KV("text-light-on-surface-variant dark:text-dark-on-surface-variant", entry.Hidden) } aria-hidden="true">folder</span>
+						<span class={ "material-symbols-outlined shrink-0 text-body-md", templ.KV("ef-accent-on", !entry.Hidden), templ.KV("text-light-on-surface-variant dark:text-dark-on-surface-variant", entry.Hidden) } aria-hidden="true">folder</span>
 						<span class={ "min-w-0 flex-1 truncate font-mono text-mono-sm", templ.KV("opacity-70", entry.Hidden) }>{ entry.Name }</span>
 						if entry.Link {
 							<span class="material-symbols-outlined shrink-0 text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" title="Symbolic link" aria-hidden="true">link</span>
@@ -207,7 +207,7 @@ templ DirBrowserBody(b DirBrowser) {
 				<input type="hidden" name="path" value={ b.Path }/>
 				<input type="hidden" name="target" value={ DirTarget(b.Target) }/>
 				<input type="hidden" name="hidden" value={ dirHiddenValue(b.Hidden) }/>
-				<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">create_new_folder</span>
+				<span class="material-symbols-outlined text-body-md ef-accent-on" aria-hidden="true">create_new_folder</span>
 				<input
 					type="text"
 					name="name"
@@ -218,17 +218,17 @@ templ DirBrowserBody(b DirBrowser) {
 					autocomplete="off"
 					spellcheck="false"
 					data-dir-name-input
-					class="min-w-0 flex-1 rounded-xs border border-light-outline-variant bg-light-surface-container-lowest px-gutter-sm py-1 font-mono text-mono-sm text-light-on-surface focus:border-endfield-volt focus:outline-none dark:border-dark-outline-variant dark:bg-dark-surface-container-lowest dark:text-dark-on-surface"
+					class="h-8 min-w-0 flex-1 rounded-xs border border-light-outline-variant bg-light-surface-container-lowest px-gutter-sm py-0 font-mono text-mono-sm text-light-on-surface focus:border-endfield-volt focus:outline-none dark:border-dark-outline-variant dark:bg-dark-surface-container-lowest dark:text-dark-on-surface"
 				/>
-				<button type="submit" class="composer-chip">Create</button>
+				<button type="submit" class="btn btn-secondary">Create</button>
 			</form>
 		}
 		<footer class="flex items-center gap-gutter-sm border-t border-light-outline-variant px-gutter-lg py-gutter-md dark:border-dark-outline-variant">
 			<span class="min-w-0 flex-1 truncate font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" title={ b.Path }>{ b.Path }</span>
-			<button type="button" data-ui-close-modal class="composer-chip">Cancel</button>
+			<button type="button" data-ui-close-modal class="btn btn-secondary">Cancel</button>
 			<button
 				type="button"
-				class="inline-flex items-center gap-gutter-xs rounded-xs bg-endfield-volt px-gutter-md py-1 font-label text-label-lg uppercase text-dark-on-primary disabled:opacity-40"
+				class="btn btn-primary disabled:opacity-40"
 				data-dir-select={ b.Path }
 				disabled?={ !b.Exists }
 			>

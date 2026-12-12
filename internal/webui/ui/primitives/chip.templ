@@ -19,7 +19,7 @@ templ Chip(p ChipProps) {
 	if p.Variant == ChipInput {
 		<span data-component-type="chip" data-component-variant="input" class="inline-flex items-center gap-gutter-xs pl-gutter-md pr-gutter-xs py-gutter-xs rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high border border-endfield-volt font-mono text-label-sm uppercase text-light-on-surface dark:text-dark-on-surface">
 			<span>{ p.Label }</span>
-			<button type="button" aria-label="Remove filter" class="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-endfield-volt" { p.Attributes... }>
+			<button type="button" aria-label="Remove filter" class="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:ef-accent-on" { p.Attributes... }>
 				<span class="material-symbols-outlined text-body-md" aria-hidden="true">close</span>
 			</button>
 		</span>

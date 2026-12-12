@@ -8,6 +8,16 @@
     document.documentElement.classList.add('dark');
   }
 
+  function syncThemeIcons() {
+    var isDark = document.documentElement.classList.contains('dark');
+    document.querySelectorAll('[data-ui-theme-toggle]').forEach(function (btn) {
+      btn.setAttribute('aria-pressed', String(isDark));
+      var icon = btn.querySelector('[data-ui-theme-icon]');
+      if (icon) icon.textContent = isDark ? 'light_mode' : 'dark_mode';
+    });
+  }
+  syncThemeIcons();
+
   function prefersReducedMotion() {
     return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   }
@@ -50,9 +60,7 @@
     if (themeBtn) {
       var isDark = document.documentElement.classList.toggle('dark');
       localStorage.setItem('endfield-theme', isDark ? 'dark' : 'light');
-      themeBtn.setAttribute('aria-pressed', String(isDark));
-      var icon = themeBtn.querySelector('[data-ui-theme-icon]');
-      if (icon) icon.textContent = isDark ? 'light_mode' : 'dark_mode';
+      syncThemeIcons();
       return;
     }
 
@@ -263,12 +271,14 @@
 
   // 4. HTMX integration: auto-open OOB modals & auto-dismiss OOB toasts
   document.addEventListener('htmx:afterSwap', function (e) {
+    syncThemeIcons();
     if (!e.target) return;
     var dlg = e.target.querySelector && e.target.querySelector('dialog[data-auto-open="true"]');
     if (dlg && !dlg.open) dlg.showModal();
     scheduleToastDismiss(e.target);
   });
   document.addEventListener('htmx:oobAfterSwap', function (e) {
+    syncThemeIcons();
     if (!e.target) return;
     var dlg = e.target.querySelector && e.target.querySelector('dialog[data-auto-open="true"]');
     if (dlg && !dlg.open) dlg.showModal();
@@ -286,6 +296,25 @@
     var okBtn = confirmDlg.querySelector('[data-confirm-accept]');
     var cancelBtn = confirmDlg.querySelector('[data-confirm-cancel]');
     if (msgEl) msgEl.textContent = e.detail.question;
+    var source = e.detail.elt && e.detail.elt.closest ? e.detail.elt.closest('[data-confirm-label], [data-confirm-tone]') : null;
+    var label = source && source.getAttribute('data-confirm-label');
+    var tone = source && source.getAttribute('data-confirm-tone');
+    if (okBtn) {
+      okBtn.textContent = label || 'Confirm';
+      okBtn.className = tone === 'danger' ? 'btn btn-danger' : 'btn btn-primary';
+    }
+    var titleEl = confirmDlg.querySelector('#endfield-confirm-title');
+    if (titleEl) titleEl.textContent = label || 'Confirm action';
+    var iconEl = confirmDlg.querySelector('[data-confirm-icon]');
+    if (iconEl) {
+      if (tone === 'danger') {
+        iconEl.textContent = 'warning';
+        iconEl.className = 'material-symbols-outlined shrink-0 text-headline-sm text-light-error dark:text-dark-error';
+      } else {
+        iconEl.textContent = 'bolt';
+        iconEl.className = 'material-symbols-outlined shrink-0 text-headline-sm ef-accent-on';
+      }
+    }
 
     var cleanup = function () {
       if (okBtn) okBtn.onclick = null;
@@ -304,5 +333,7 @@
     if (okBtn) okBtn.onclick = onAccept;
     if (cancelBtn) cancelBtn.onclick = onCancel;
     if (!confirmDlg.open) confirmDlg.showModal();
+    var focusTarget = confirmDlg.querySelector('footer [data-confirm-cancel]') || cancelBtn;
+    if (focusTarget) focusTarget.focus();
   });
 })();

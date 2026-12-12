@@ -138,7 +138,7 @@ func Base(p Props) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "\" defer></script></head><body class=\"min-h-screen bg-light-surface text-light-on-surface dark:bg-dark-surface dark:text-dark-on-surface font-body antialiased\"><div class=\"min-h-screen flex flex-col overflow-x-hidden bg-light-surface dark:bg-dark-surface\" hx-ext=\"sse\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "\" defer></script></head><body class=\"h-dvh overflow-hidden bg-light-surface font-body text-light-on-surface antialiased dark:bg-dark-surface dark:text-dark-on-surface\"><div class=\"relative flex h-full min-h-0 flex-col overflow-hidden bg-light-surface dark:bg-dark-surface\" hx-ext=\"sse\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -161,7 +161,7 @@ func Base(p Props) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "><div class=\"pointer-events-none fixed inset-0 flex items-center justify-center opacity-10\" aria-hidden=\"true\"><svg width=\"900\" height=\"900\" viewBox=\"0 0 900 900\" fill=\"none\"><circle cx=\"450\" cy=\"450\" r=\"420\" stroke=\"#76777C\" stroke-width=\"1\" stroke-dasharray=\"4 6\"></circle> <circle cx=\"450\" cy=\"450\" r=\"300\" stroke=\"#76777C\" stroke-width=\"1\"></circle></svg></div><header class=\"relative z-20 min-h-14 border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low px-gutter-md lg:px-gutter-lg py-gutter-sm flex flex-wrap items-center justify-between gap-gutter-sm md:gap-gutter-md\"><div class=\"order-1 flex w-full min-w-0 flex-wrap items-center gap-gutter-sm md:w-auto md:flex-1 md:gap-gutter-md\"><a href=\"/workspace\" class=\"flex min-w-0 items-center gap-gutter-sm\"><svg width=\"26\" height=\"26\" viewBox=\"0 0 24 24\" fill=\"none\" aria-hidden=\"true\" class=\"shrink-0\"><polygon points=\"3,2 21,2 22,3 22,18 18,22 3,22 2,21 2,3\" stroke=\"#FFE100\" stroke-width=\"1.75\" fill=\"#1A1C20\"></polygon> <rect x=\"6\" y=\"6\" width=\"12\" height=\"3\" fill=\"#FFE100\"></rect> <rect x=\"6\" y=\"11\" width=\"8\" height=\"2.5\" fill=\"#E2E2E8\"></rect> <circle cx=\"17.5\" cy=\"15.5\" r=\"2\" fill=\"#FFE100\"></circle></svg><div class=\"flex min-w-0 flex-col\"><span class=\"hidden font-headline text-label-lg uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface sm:inline\">Endfield &#47;&#47; Agent Core</span> <span class=\"max-w-[46vw] truncate font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant sm:max-w-xs\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "><div class=\"pointer-events-none fixed inset-0 flex items-center justify-center opacity-10\" aria-hidden=\"true\"><svg width=\"900\" height=\"900\" viewBox=\"0 0 900 900\" fill=\"none\"><circle cx=\"450\" cy=\"450\" r=\"420\" stroke=\"#76777C\" stroke-width=\"1\" stroke-dasharray=\"4 6\"></circle> <circle cx=\"450\" cy=\"450\" r=\"300\" stroke=\"#76777C\" stroke-width=\"1\"></circle></svg></div><header class=\"relative z-20 flex shrink-0 flex-wrap items-center gap-x-gutter-md gap-y-gutter-xs border-b border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm dark:border-dark-outline-variant dark:bg-dark-surface-container-low lg:px-gutter-lg\"><div class=\"flex min-w-0 flex-1 items-center gap-gutter-md\"><a href=\"/workspace\" class=\"flex min-w-0 items-center gap-gutter-sm\"><svg width=\"26\" height=\"26\" viewBox=\"0 0 24 24\" fill=\"none\" aria-hidden=\"true\" class=\"shrink-0\"><polygon points=\"3,2 21,2 22,3 22,18 18,22 3,22 2,21 2,3\" stroke=\"#FFE100\" stroke-width=\"1.75\" fill=\"#1A1C20\"></polygon> <rect x=\"6\" y=\"6\" width=\"12\" height=\"3\" fill=\"#FFE100\"></rect> <rect x=\"6\" y=\"11\" width=\"8\" height=\"2.5\" fill=\"#E2E2E8\"></rect> <circle cx=\"17.5\" cy=\"15.5\" r=\"2\" fill=\"#FFE100\"></circle></svg><div class=\"flex min-w-0 flex-col\"><span class=\"hidden font-headline text-label-lg uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface sm:inline\">Endfield &#47;&#47; Agent Core</span> <span class=\"max-w-[46vw] truncate font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant sm:max-w-xs\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -174,61 +174,139 @@ func Base(p Props) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "</span></div></a><nav aria-label=\"Primary workspace navigation\" class=\"flex w-full flex-wrap items-center gap-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant pt-gutter-xs md:w-auto md:border-t-0 md:border-l md:pt-0 md:pl-gutter-lg\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "</span></div></a><nav aria-label=\"Primary workspace navigation\" class=\"hidden items-center gap-gutter-xs md:flex\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		for _, item := range p.Nav {
+		templ_7745c5c3_Err = NavLinks(p.Nav).Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "</nav></div><div class=\"flex shrink-0 items-center gap-gutter-sm md:gap-gutter-md\">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = primitives.ThemeToggle().Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = p.Status.Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "</div><nav aria-label=\"Primary workspace navigation\" class=\"flex w-full items-center gap-gutter-xs border-t border-light-outline-variant pt-gutter-xs dark:border-dark-outline-variant md:hidden\">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = NavLinks(p.Nav).Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "</nav></header>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templ_7745c5c3_Var1.Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "<footer class=\"relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-gutter-md border-t border-light-outline-variant bg-light-surface-container-lowest px-gutter-md py-gutter-xs font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:border-dark-outline-variant dark:bg-dark-surface-container-lowest dark:text-dark-on-surface-variant lg:px-gutter-lg\"><div class=\"flex min-w-0 items-center gap-gutter-md\"><span class=\"text-light-on-surface dark:text-dark-on-surface\">PRTS-CODE &#47;&#47; ENDMIN</span> <span>BUILD ")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var11 string
+		templ_7745c5c3_Var11, templ_7745c5c3_Err = templ.JoinStringErrs(p.AssetVersion)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/layouts/base.templ`, Line: 81, Col: 34}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var11))
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "</span></div><div class=\"hidden flex-wrap items-center gap-gutter-md md:flex\"><span>CMD + ENTER &#47;&#47; EXECUTE</span> <span>ESC &#47;&#47; CLOSE</span></div></footer></div><div id=\"toasts\" class=\"fixed bottom-12 right-4 z-50 flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-gutter-sm\" aria-live=\"polite\"></div><div id=\"modal-root\"></div><div id=\"drawer-root\"></div>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = patterns.ConfirmDialog().Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "</body></html>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		return nil
+	})
+}
+
+func NavLinks(nav []NavLink) templ.Component {
+	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
+			return templ_7745c5c3_CtxErr
+		}
+		templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+		if !templ_7745c5c3_IsBuffer {
+			defer func() {
+				templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+				if templ_7745c5c3_Err == nil {
+					templ_7745c5c3_Err = templ_7745c5c3_BufErr
+				}
+			}()
+		}
+		ctx = templ.InitializeContext(ctx)
+		ctx = templ.ClearChildren(ctx)
+		for _, item := range nav {
 			{
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()
 				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "<a href=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var11 string
-				templ_7745c5c3_Var11, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.URL(item.Href)).ResolveURL(ctx)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/layouts/base.templ`, Line: 68, Col: 35}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var11)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				if item.Current {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, " aria-current=\"page\"")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, " class=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var12 = []any{"px-gutter-md py-gutter-xs rounded-xs font-label text-label-lg uppercase tracking-wider transition-colors duration-state-change",
-					templ.KV("ef-scan", item.Current),
-					templ.KV("bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border-b-2 border-endfield-volt", item.Current),
-					templ.KV("border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-endfield-volt", !item.Current),
-				}
-				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var12...)
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "<a href=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var13 string
-				templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var12).String()).Resolve(ctx)
+				templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.URL(item.Href)).ResolveURL(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/layouts/base.templ`, Line: 1, Col: 0}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/layouts/base.templ`, Line: 100, Col: 30}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var13)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				if item.Current {
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, " aria-current=\"page\"")
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, " class=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var14 = []any{"px-gutter-md py-gutter-xs rounded-xs font-label text-label-lg uppercase tracking-wider transition-colors duration-state-change",
+					templ.KV("ef-scan", item.Current),
+					templ.KV("bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border-b-2 border-endfield-volt", item.Current),
+					templ.KV("border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-endfield-volt", !item.Current),
+				}
+				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var14...)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var15 string
+				templ_7745c5c3_Var15, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var14).String()).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/layouts/base.templ`, Line: 1, Col: 0}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var15)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -242,68 +320,23 @@ func Base(p Props) templ.Component {
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, ">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, ">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var14 string
-			templ_7745c5c3_Var14, templ_7745c5c3_Err = templ.JoinStringErrs(item.Label)
+			var templ_7745c5c3_Var16 string
+			templ_7745c5c3_Var16, templ_7745c5c3_Err = templ.JoinStringErrs(item.Label)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/layouts/base.templ`, Line: 79, Col: 20}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/layouts/base.templ`, Line: 111, Col: 15}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var14))
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "</a>")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var16))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "</nav></div><div class=\"order-2 flex w-full min-w-0 flex-wrap items-center justify-between gap-gutter-sm md:w-auto md:justify-end\">")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = primitives.ThemeToggle().Render(ctx, templ_7745c5c3_Buffer)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = p.Status.Render(ctx, templ_7745c5c3_Buffer)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "</div></header>")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templ_7745c5c3_Var1.Render(ctx, templ_7745c5c3_Buffer)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "<footer class=\"relative z-10 border-t border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest px-gutter-lg py-gutter-xs flex flex-wrap items-center justify-between gap-gutter-md font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums\"><div class=\"flex items-center gap-gutter-md\"><span class=\"text-light-on-surface dark:text-dark-on-surface\">PRTS-CODE &#47;&#47; ENDMIN</span> <span>BUILD ")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var15 string
-		templ_7745c5c3_Var15, templ_7745c5c3_Err = templ.JoinStringErrs(p.AssetVersion)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/layouts/base.templ`, Line: 93, Col: 34}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var15))
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "</span></div><div class=\"flex flex-wrap items-center gap-gutter-md\"><span>CMD + ENTER &#47;&#47; EXECUTE</span> <span>ESC &#47;&#47; CLOSE</span></div></footer></div><div id=\"toasts\" class=\"fixed bottom-12 right-4 z-50 flex flex-col gap-gutter-sm w-96 max-w-[calc(100vw-2rem)]\" aria-live=\"polite\"></div><div id=\"modal-root\"></div><div id=\"drawer-root\"></div>")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = patterns.ConfirmDialog().Render(ctx, templ_7745c5c3_Buffer)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, "</body></html>")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "</a>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
 		}
 		return nil
 	})

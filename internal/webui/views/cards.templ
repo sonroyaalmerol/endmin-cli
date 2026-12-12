@@ -11,8 +11,8 @@ templ PermissionCardView(it StreamItem, runID string, live bool) {
 	if it.Permission != nil {
 		<div class={ "min-w-0 rounded-xs border-2 bg-light-surface-container dark:bg-dark-surface-container p-gutter-md", templ.KV("border-endfield-volt", !it.Permission.Resolved), templ.KV("border-light-outline-variant dark:border-dark-outline-variant", it.Permission.Resolved) }>
 			<div class="flex flex-wrap items-center gap-gutter-sm">
-				<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">bolt</span>
-				<span class="font-mono text-label-sm uppercase tracking-wider text-endfield-volt">
+				<span class="material-symbols-outlined text-body-md ef-accent-on" aria-hidden="true">bolt</span>
+				<span class="font-mono text-label-sm uppercase tracking-wider ef-accent-on">
 					if it.Permission.Resolved {
 						{ PermissionOutcomeLabel(*it.Permission) }
 					} else if !live {
@@ -31,7 +31,7 @@ templ PermissionCardView(it StreamItem, runID string, live bool) {
 				<span class="ml-auto shrink-0 font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
 			</div>
 			<div class="mt-gutter-xs font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">{ fallback(it.Permission.Title, "Permission request") }</div>
-			if it.Permission.Tool != "" {
+			if it.Permission.Tool != "" && it.Permission.Tool != "other" {
 				<div class="mt-gutter-xs break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Permission.Tool }</div>
 			}
 			if it.Permission.Resolved {
@@ -64,8 +64,8 @@ templ UIRequestCardView(it StreamItem, runID string, live bool) {
 	if it.UI != nil {
 		<div class={ "min-w-0 rounded-xs border-2 bg-light-surface-container dark:bg-dark-surface-container p-gutter-md", templ.KV("border-endfield-volt", !it.UI.Resolved), templ.KV("border-light-outline-variant dark:border-dark-outline-variant", it.UI.Resolved) }>
 			<div class="flex flex-wrap items-center gap-gutter-sm">
-				<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">bolt</span>
-				<span class="font-mono text-label-sm uppercase tracking-wider text-endfield-volt">
+				<span class="material-symbols-outlined text-body-md ef-accent-on" aria-hidden="true">bolt</span>
+				<span class="font-mono text-label-sm uppercase tracking-wider ef-accent-on">
 					if it.UI.Resolved {
 						{ "Resolved" }
 					} else if !live {
@@ -213,7 +213,6 @@ templ Toast(message string, level string) {
 			<span class="break-words font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ message }</span>
 		</div>
 		<div class="flex shrink-0 items-center gap-gutter-sm">
-			<span class={ "font-mono text-label-sm uppercase", templ.KV("text-light-error dark:text-dark-error", level == "error"), templ.KV("text-success", level != "error") }>{ ToastTag(level) }</span>
 			<button type="button" data-ui-dismiss="true" aria-label="Dismiss notification" class="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface">
 				<span class="material-symbols-outlined text-body-md" aria-hidden="true">close</span>
 			</button>

@@ -96,7 +96,7 @@ func Alert(variant AlertVariant, message string) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		if variant == AlertWarning {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "<span class=\"material-symbols-outlined text-headline-sm text-endfield-volt shrink-0\" aria-hidden=\"true\">warning</span> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "<span class=\"material-symbols-outlined text-headline-sm ef-accent-on shrink-0\" aria-hidden=\"true\">warning</span> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

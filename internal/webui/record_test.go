@@ -10,6 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
 func eventually(t *testing.T, cond func() bool) {
@@ -74,6 +75,58 @@ func TestRecordChunksSplitAfterTool(t *testing.T) {
 	}
 	if items[2].Kind != string(kindAssistant) || items[2].Text != "after" {
 		t.Fatalf("unexpected third item %+v", items[2])
+	}
+}
+
+func TestRecordThoughtStreamsThenYieldsToMessage(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	ch <- sessionTextEvent(eventThoughtChunk, "s1", "weigh ")
+	ch <- sessionTextEvent(eventThoughtChunk, "s1", "options")
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 1 && items[0].Text == "weigh options"
+	})
+	items, _, _, _ := rec.snapshot(0)
+	if items[0].Kind != string(kindThought) {
+		t.Fatalf("kind = %q, want thought", items[0].Kind)
+	}
+	if !items[0].Streaming {
+		t.Fatal("a live thought item must stream")
+	}
+	if label := views.ThinkingLabel(items[0]); label != "Thinking…" {
+		t.Fatalf("live label = %q", label)
+	}
+	_, _, _, beforeSeq := rec.snapshot(0)
+	ch <- sessionTextEvent(eventMessageChunk, "s1", "final")
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 2
+	})
+	items, _, _, _ = rec.snapshot(0)
+	if items[0].Kind != string(kindThought) || items[0].Text != "weigh options" {
+		t.Fatalf("thought item = %+v", items[0])
+	}
+	if items[0].Streaming {
+		t.Fatal("the thought item kept streaming after the message started")
+	}
+	if label := views.ThinkingLabel(items[0]); label != "Thought for 1s" {
+		t.Fatalf("collapsed label = %q", label)
+	}
+	if items[1].Kind != string(kindAssistant) || items[1].Text != "final" || !items[1].Streaming {
+		t.Fatalf("message item = %+v", items[1])
+	}
+	if items[0].Index >= items[1].Index {
+		t.Fatalf("thought index %d must precede the message index %d", items[0].Index, items[1].Index)
+	}
+	changed, _, _, _ := rec.snapshot(beforeSeq)
+	if len(changed) != 2 {
+		t.Fatalf("incremental snapshot = %+v, want the closed thought and the message", changed)
+	}
+	if changed[0].Kind != string(kindThought) || changed[0].Streaming {
+		t.Fatalf("the finished thought was not re-emitted as collapsible: %+v", changed[0])
+	}
+	if changed[1].Kind != string(kindAssistant) || !changed[1].Streaming {
+		t.Fatalf("incremental message = %+v", changed[1])
 	}
 }
 

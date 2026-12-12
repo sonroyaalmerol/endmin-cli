@@ -17,7 +17,7 @@ templ Checkbox(p CheckboxProps) {
 				name={ p.Name }
 			}
 			checked?={ p.Checked }
-			class="w-4 h-4 rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-light-outline-variant dark:border-dark-outline-variant text-endfield-volt focus:ring-endfield-volt"
+			class="w-4 h-4 rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-light-outline-variant dark:border-dark-outline-variant ef-accent-on focus:ring-endfield-volt"
 			{ p.Attributes... }
 		/>
 		<span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ p.Label }</span>
@@ -40,7 +40,7 @@ templ RadioGroup(legend, name string, options []RadioOption) {
 					name={ name }
 					value={ opt.Value }
 					checked?={ opt.Checked }
-					class="w-4 h-4 bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-light-outline-variant dark:border-dark-outline-variant text-endfield-volt focus:ring-endfield-volt"
+					class="w-4 h-4 bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-light-outline-variant dark:border-dark-outline-variant ef-accent-on focus:ring-endfield-volt"
 				/>
 				<span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ opt.Label }</span>
 			</label>
@@ -146,7 +146,7 @@ templ FileDropzone(label, hint, name string) {
 	<div class="flex flex-col gap-gutter-xs">
 		<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ label }</span>
 		<label class="flex flex-col items-center justify-center gap-gutter-xs p-gutter-md rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest hover:border-endfield-volt cursor-pointer text-center min-h-24">
-			<span class="material-symbols-outlined text-headline-sm text-endfield-volt" aria-hidden="true">upload_file</span>
+			<span class="material-symbols-outlined text-headline-sm ef-accent-on" aria-hidden="true">upload_file</span>
 			<span class="font-mono text-label-sm text-light-on-surface dark:text-dark-on-surface">{ hint }</span>
 			<input type="file" name={ name } class="sr-only"/>
 		</label>

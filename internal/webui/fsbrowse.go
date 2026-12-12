@@ -77,7 +77,10 @@ func mkdirMessage(err error) string {
 
 func (s *Server) resolveDir(raw string) string {
 	value := strings.TrimSpace(raw)
-	home, _ := os.UserHomeDir()
+	home, homeErr := os.UserHomeDir()
+	if homeErr != nil {
+		home = ""
+	}
 	if value == "~" || strings.HasPrefix(value, "~/") {
 		if home != "" {
 			value = filepath.Join(home, strings.TrimPrefix(value, "~"))
@@ -102,7 +105,10 @@ func (s *Server) resolveDir(raw string) string {
 
 func (s *Server) dirBrowser(raw, target string, hidden bool) views.DirBrowser {
 	path := s.resolveDir(raw)
-	home, _ := os.UserHomeDir()
+	home, homeErr := os.UserHomeDir()
+	if homeErr != nil {
+		home = ""
+	}
 	browser := views.DirBrowser{
 		Path:   path,
 		Target: views.DirTarget(target),

@@ -36,12 +36,12 @@ templ Button(p ButtonProps) {
 		data-component-variant={ string(p.Variant) }
 		class={
 			"inline-flex items-center justify-center gap-gutter-sm rounded-xs font-label text-label-lg uppercase tracking-wider transition-colors duration-state-change",
-			templ.KV("px-gutter-lg py-gutter-sm bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container hover:bg-light-inverse-primary dark:hover:bg-dark-primary", (p.Variant == ButtonPrimary || p.Variant == "") && !p.Disabled),
-			templ.KV("px-gutter-lg py-gutter-sm bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt", p.Variant == ButtonSecondary && !p.Disabled),
-			templ.KV("px-gutter-lg py-gutter-sm bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container border border-light-error dark:border-dark-error hover:opacity-90", p.Variant == ButtonDanger && !p.Disabled),
-			templ.KV("endfield-skew px-gutter-lg py-gutter-sm bg-light-surface-container text-light-on-surface border-2 border-endfield-volt", p.Variant == ButtonSkewed && !p.Disabled),
-			templ.KV("w-9 h-9 bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt", p.Variant == ButtonIcon && !p.Disabled),
-			templ.KV("px-gutter-lg py-gutter-sm bg-light-surface-container-highest dark:bg-dark-surface-container-highest text-light-on-surface-variant dark:text-dark-on-surface-variant border border-light-outline-variant dark:border-dark-outline-variant cursor-not-allowed", p.Disabled),
+			templ.KV("h-8 px-gutter-lg bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container hover:bg-light-inverse-primary dark:hover:bg-dark-primary", (p.Variant == ButtonPrimary || p.Variant == "") && !p.Disabled),
+			templ.KV("h-8 px-gutter-lg bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt", p.Variant == ButtonSecondary && !p.Disabled),
+			templ.KV("h-8 px-gutter-lg bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container border border-light-error dark:border-dark-error hover:opacity-90", p.Variant == ButtonDanger && !p.Disabled),
+			templ.KV("endfield-skew h-8 px-gutter-lg bg-light-surface-container text-light-on-surface border-2 border-endfield-volt", p.Variant == ButtonSkewed && !p.Disabled),
+			templ.KV("h-8 w-8 bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt", p.Variant == ButtonIcon && !p.Disabled),
+			templ.KV("h-8 px-gutter-lg bg-light-surface-container-highest dark:bg-dark-surface-container-highest text-light-on-surface-variant dark:text-dark-on-surface-variant border border-light-outline-variant dark:border-dark-outline-variant cursor-not-allowed", p.Disabled),
 			p.Class,
 		}
 		{ p.Attributes... }
@@ -89,7 +89,7 @@ templ CopyButton(label, value string) {
 		data-ui-copy={ value }
 		class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-xs bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt font-mono text-label-sm uppercase text-light-on-surface dark:text-dark-on-surface transition-colors duration-state-change"
 	>
-		<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">content_copy</span>
+		<span class="material-symbols-outlined text-body-md ef-accent-on" aria-hidden="true">content_copy</span>
 		<span data-ui-copy-label>{ coalesce(label, "COPY") }</span>
 	</button>
 }
@@ -98,7 +98,7 @@ templ ThemeToggle() {
 		type="button"
 		data-ui-theme-toggle="true"
 		aria-label="Toggle color theme"
-		class="inline-flex items-center justify-center w-9 h-9 rounded-xs bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-endfield-volt transition-colors duration-state-change"
+		class="inline-flex items-center justify-center h-8 w-8 rounded-xs bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface hover:border-endfield-volt transition-colors duration-state-change"
 	>
 		<span data-ui-theme-icon class="material-symbols-outlined text-headline-sm" aria-hidden="true">light_mode</span>
 	</button>

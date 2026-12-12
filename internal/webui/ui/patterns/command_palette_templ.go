@@ -34,7 +34,7 @@ func CommandPalette(searchURL string, initialItems []CommandItem) templ.Componen
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<dialog id=\"command-palette-dialog\" data-component-type=\"command-palette\" aria-label=\"Command palette\" class=\"rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border-2 border-endfield-volt p-0 max-w-xl w-full backdrop:bg-dark-surface-dim/80 m-auto overflow-hidden\"><div class=\"flex items-center gap-gutter-sm px-gutter-lg py-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest\"><span class=\"material-symbols-outlined text-headline-sm text-endfield-volt\" aria-hidden=\"true\">terminal</span> <input type=\"search\" name=\"q\" placeholder=\"Type a command or jump to component...\" hx-get=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<dialog id=\"command-palette-dialog\" data-component-type=\"command-palette\" aria-label=\"Command palette\" class=\"rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border-2 border-endfield-volt p-0 max-w-xl w-full backdrop:bg-dark-surface-dim/80 m-auto overflow-hidden\"><div class=\"flex items-center gap-gutter-sm px-gutter-lg py-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest\"><span class=\"material-symbols-outlined text-headline-sm ef-accent-on\" aria-hidden=\"true\">terminal</span> <input type=\"search\" name=\"q\" placeholder=\"Type a command or jump to component...\" hx-get=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -114,14 +114,14 @@ func CommandPaletteResults(items []CommandItem) templ.Component {
 					return templ_7745c5c3_Err
 				}
 				if item.Icon != "" {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<span class=\"material-symbols-outlined text-headline-sm text-endfield-volt\" aria-hidden=\"true\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<span class=\"material-symbols-outlined text-headline-sm ef-accent-on\" aria-hidden=\"true\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var4 string
 					templ_7745c5c3_Var4, templ_7745c5c3_Err = templ.JoinStringErrs(item.Icon)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/patterns/command_palette.templ`, Line: 51, Col: 112}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `ui/patterns/command_palette.templ`, Line: 51, Col: 106}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var4))
 					if templ_7745c5c3_Err != nil {

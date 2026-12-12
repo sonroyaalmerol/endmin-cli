@@ -144,7 +144,7 @@ func DirBrowserBody(b DirBrowser) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "\"><header class=\"flex items-center gap-gutter-sm border-b border-light-outline-variant px-gutter-lg py-gutter-md dark:border-dark-outline-variant\"><span class=\"material-symbols-outlined text-headline-sm text-endfield-volt\" aria-hidden=\"true\">folder_open</span><h2 id=\"dir-browser-title\" class=\"flex-1 font-headline text-headline-sm\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "\"><header class=\"flex items-center gap-gutter-sm border-b border-light-outline-variant px-gutter-lg py-gutter-md dark:border-dark-outline-variant\"><span class=\"material-symbols-outlined text-headline-sm ef-accent-on\" aria-hidden=\"true\">folder_open</span><h2 id=\"dir-browser-title\" class=\"flex-1 font-headline text-headline-sm\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -248,7 +248,7 @@ func DirBrowserBody(b DirBrowser) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\" aria-label=\"Folder path\" spellcheck=\"false\" autocomplete=\"off\" data-dir-path-input class=\"min-w-0 flex-1 rounded-xs border border-light-outline-variant bg-light-surface-container-lowest px-gutter-sm py-1 font-mono text-mono-sm text-light-on-surface focus:border-endfield-volt focus:outline-none dark:border-dark-outline-variant dark:bg-dark-surface-container-lowest dark:text-dark-on-surface\"> <button type=\"submit\" class=\"composer-chip\">Go</button></form><nav class=\"flex min-w-0 flex-wrap items-center gap-0.5 px-gutter-lg py-gutter-xs font-mono text-label-sm\" aria-label=\"Breadcrumb\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\" aria-label=\"Folder path\" spellcheck=\"false\" autocomplete=\"off\" data-dir-path-input class=\"h-8 min-w-0 flex-1 rounded-xs border border-light-outline-variant bg-light-surface-container-lowest px-gutter-sm py-0 font-mono text-mono-sm text-light-on-surface focus:border-endfield-volt focus:outline-none dark:border-dark-outline-variant dark:bg-dark-surface-container-lowest dark:text-dark-on-surface\"> <button type=\"submit\" class=\"btn btn-secondary\">Go</button></form><nav class=\"flex min-w-0 flex-wrap items-center gap-0.5 px-gutter-lg py-gutter-xs font-mono text-label-sm\" aria-label=\"Breadcrumb\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -271,7 +271,7 @@ func DirBrowserBody(b DirBrowser) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var11 = []any{"rounded-xs px-1 py-0.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container", templ.KV("text-endfield-volt", i == len(b.Crumbs)-1), templ.KV("text-light-on-surface-variant dark:text-dark-on-surface-variant", i != len(b.Crumbs)-1)}
+				var templ_7745c5c3_Var11 = []any{"rounded-xs px-1 py-0.5 hover:bg-light-surface-container dark:hover:bg-dark-surface-container", templ.KV("ef-accent-on", i == len(b.Crumbs)-1), templ.KV("text-light-on-surface-variant dark:text-dark-on-surface-variant", i != len(b.Crumbs)-1)}
 				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var11...)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
@@ -434,7 +434,7 @@ func DirBrowserBody(b DirBrowser) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var20 = []any{"material-symbols-outlined shrink-0 text-body-md", templ.KV("text-endfield-volt", !entry.Hidden), templ.KV("text-light-on-surface-variant dark:text-dark-on-surface-variant", entry.Hidden)}
+				var templ_7745c5c3_Var20 = []any{"material-symbols-outlined shrink-0 text-body-md", templ.KV("ef-accent-on", !entry.Hidden), templ.KV("text-light-on-surface-variant dark:text-dark-on-surface-variant", entry.Hidden)}
 				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var20...)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
@@ -693,7 +693,7 @@ func DirBrowserBody(b DirBrowser) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "\"> <span class=\"material-symbols-outlined text-body-md text-endfield-volt\" aria-hidden=\"true\">create_new_folder</span> <input type=\"text\" name=\"name\" value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "\"> <span class=\"material-symbols-outlined text-body-md ef-accent-on\" aria-hidden=\"true\">create_new_folder</span> <input type=\"text\" name=\"name\" value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -706,7 +706,7 @@ func DirBrowserBody(b DirBrowser) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "\" required placeholder=\"New folder name\" aria-label=\"New folder name\" autocomplete=\"off\" spellcheck=\"false\" data-dir-name-input class=\"min-w-0 flex-1 rounded-xs border border-light-outline-variant bg-light-surface-container-lowest px-gutter-sm py-1 font-mono text-mono-sm text-light-on-surface focus:border-endfield-volt focus:outline-none dark:border-dark-outline-variant dark:bg-dark-surface-container-lowest dark:text-dark-on-surface\"> <button type=\"submit\" class=\"composer-chip\">Create</button></form>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "\" required placeholder=\"New folder name\" aria-label=\"New folder name\" autocomplete=\"off\" spellcheck=\"false\" data-dir-name-input class=\"h-8 min-w-0 flex-1 rounded-xs border border-light-outline-variant bg-light-surface-container-lowest px-gutter-sm py-0 font-mono text-mono-sm text-light-on-surface focus:border-endfield-volt focus:outline-none dark:border-dark-outline-variant dark:bg-dark-surface-container-lowest dark:text-dark-on-surface\"> <button type=\"submit\" class=\"btn btn-secondary\">Create</button></form>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -737,7 +737,7 @@ func DirBrowserBody(b DirBrowser) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 65, "</span> <button type=\"button\" data-ui-close-modal class=\"composer-chip\">Cancel</button> <button type=\"button\" class=\"inline-flex items-center gap-gutter-xs rounded-xs bg-endfield-volt px-gutter-md py-1 font-label text-label-lg uppercase text-dark-on-primary disabled:opacity-40\" data-dir-select=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 65, "</span> <button type=\"button\" data-ui-close-modal class=\"btn btn-secondary\">Cancel</button> <button type=\"button\" class=\"btn btn-primary disabled:opacity-40\" data-dir-select=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

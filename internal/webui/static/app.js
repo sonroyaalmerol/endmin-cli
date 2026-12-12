@@ -61,7 +61,7 @@
   const syncOverviewButtons = (open) => {
     document.querySelectorAll("[data-ui-overview-toggle]").forEach((button) => {
       button.setAttribute("aria-pressed", open ? "true" : "false");
-      button.classList.toggle("text-endfield-volt", open);
+      button.classList.toggle("ef-accent-on", open);
     });
   };
   const setOverview = (open, persist) => {
@@ -100,11 +100,25 @@
     const panel = sideEl();
     if (!panel) return;
     panel.dataset.open = open ? "true" : "false";
+    const shell = document.getElementById("workspace-shell");
+    if (shell) shell.dataset.sideOpen = open ? "true" : "false";
     document.querySelectorAll("[data-ui-sidepanel-toggle]").forEach((button) => {
       button.setAttribute("aria-expanded", open ? "true" : "false");
-      button.classList.toggle("text-endfield-volt", open);
+      button.classList.toggle("ef-accent-on", open);
     });
     if (persist) localStorage.setItem(storage.side, open ? "true" : "false");
+  };
+
+  const workspaceSidebar = () => document.getElementById("sidebar");
+  const setWorkspaceSidebar = (open) => {
+    const sidebar = workspaceSidebar();
+    if (!sidebar) return;
+    sidebar.dataset.mobileOpen = open ? "true" : "false";
+    const backdrop = document.querySelector("[data-sidebar-backdrop]");
+    if (backdrop) backdrop.hidden = !open;
+    document.querySelectorAll("[data-workspace-menu]").forEach((button) => {
+      button.setAttribute("aria-expanded", open ? "true" : "false");
+    });
   };
 
   const filters = () => {
@@ -145,9 +159,23 @@
           delete el.dataset.programmatic;
           return;
         }
+        if (el.dataset.userToggle !== "1") return;
+        delete el.dataset.userToggle;
         touchedKeys.add(el.dataset.persist);
         if (el.open) openKeys.add(el.dataset.persist);
         else openKeys.delete(el.dataset.persist);
+      });
+      const summary = el.querySelector("summary");
+      if (!summary) return;
+      const markUserToggle = () => {
+        el.dataset.userToggle = "1";
+        window.setTimeout(() => {
+          if (el.dataset.userToggle === "1") delete el.dataset.userToggle;
+        }, 500);
+      };
+      summary.addEventListener("click", markUserToggle);
+      summary.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " " || event.key === "Spacebar") markUserToggle();
       });
     });
   };
@@ -175,10 +203,15 @@
   const formatDuration = (ms) => {
     if (!(ms > 0)) return "—";
     if (ms < 1000) return `${Math.floor(ms)}ms`;
-    if (ms < 60000) return `${(ms / 1000).toFixed(2)}s`;
-    const minutes = Math.floor(ms / 60000);
-    const seconds = Math.floor((ms % 60000) / 1000);
-    return `${minutes}m ${seconds}s`;
+    if (ms < 60000) return `${Math.floor(ms / 1000)}s`;
+    if (ms < 3600000) {
+      const minutes = Math.floor(ms / 60000);
+      const seconds = Math.floor((ms % 60000) / 1000);
+      return `${minutes}m ${seconds}s`;
+    }
+    const hours = Math.floor(ms / 3600000);
+    const minutes = Math.floor((ms % 3600000) / 60000);
+    return `${hours}h ${minutes}m`;
   };
   const tickDurations = () => {
     const now = Date.now();
@@ -202,6 +235,15 @@
   };
   const cwdInput = () => document.querySelector("[data-cwd-input]");
   const addDirsInput = () => document.querySelector("[data-add-dirs-input]");
+  const dirsPanel = () => document.querySelector("[data-dirs-panel]");
+  const setDirsPanel = (open) => {
+    const panel = dirsPanel();
+    if (!panel) return;
+    panel.hidden = !open;
+    document.querySelectorAll("[data-dirs-toggle]").forEach((button) => {
+      button.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+  };
   let dirFocusAfterSwap = "path";
 
   const openDirBrowser = (target) => {
@@ -243,8 +285,8 @@
         field.value = lines.join("\n");
         field.dispatchEvent(new Event("input", { bubbles: true }));
       }
-      const details = document.querySelector("details[data-dirs-details]");
-      if (details) details.open = true;
+      const panel = dirsPanel();
+      if (panel) setDirsPanel(true);
     } else {
       const input = cwdInput();
       if (input) {
@@ -296,6 +338,12 @@
   };
 
   document.addEventListener("click", (event) => {
+    const dirsToggle = event.target.closest("[data-dirs-toggle]");
+    if (dirsToggle) {
+      const panel = dirsPanel();
+      setDirsPanel(!panel || panel.hidden);
+      return;
+    }
     const browse = event.target.closest("[data-dir-browse]");
     if (browse) {
       openDirBrowser(browse.dataset.dirBrowse);
@@ -324,6 +372,24 @@
       setSide(false, true);
       return;
     }
+    if (event.target.closest("[data-workspace-menu]")) {
+      const sidebar = workspaceSidebar();
+      setWorkspaceSidebar(!sidebar || sidebar.dataset.mobileOpen !== "true");
+      return;
+    }
+    if (event.target.closest("[data-sidebar-backdrop]")) {
+      setWorkspaceSidebar(false);
+      return;
+    }
+    if (event.target.closest("#sidebar a")) {
+      setWorkspaceSidebar(false);
+    }
+    const historyRow = event.target.closest("[data-history-row]");
+    if (historyRow) {
+      document.querySelectorAll("[data-history-row]").forEach((row) => {
+        row.setAttribute("aria-selected", row === historyRow ? "true" : "false");
+      });
+    }
     const filter = event.target.closest("[data-stream-filter]");
     if (filter) {
       toggleFilter(filter.dataset.streamFilter);
@@ -348,6 +414,9 @@
     if (event.key === "Escape" && overlayOpen) {
       setOverlay(false);
       return;
+    }
+    if (event.key === "Escape") {
+      setWorkspaceSidebar(false);
     }
     const composer = event.target.closest ? event.target.closest("[data-composer-input]") : null;
     if (composer) {

@@ -27,9 +27,28 @@ templ Layout(p Page) {
 templ RunStatus(s StatusView, runID string) {
 	{{ state := s.State() }}
 	<div id="run-status" class="flex min-w-0 items-center justify-end" sse-swap="status" hx-swap="outerHTML" data-run-state={ state.Key } data-run-live={ strconv.FormatBool(s.Live()) } data-run-closable={ strconv.FormatBool(s.Closable) } data-run-model={ s.Model } data-run-effort={ s.Effort }>
-		<span class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface">
-			<span class={ "w-2 h-2 rounded-full", state.DotClass, templ.KV("ef-pulse", state.Pulse) }></span>
-			{ state.Label }
-		</span>
+		if runID == "" {
+			if s.AggRunning > 0 {
+				<a href="/workspace" class="inline-flex items-center gap-gutter-sm rounded-xs border border-light-outline-variant bg-light-surface-container-high px-gutter-md py-gutter-xs font-label text-label-sm uppercase tracking-wider text-light-on-surface transition-colors duration-state-change hover:border-endfield-volt dark:border-dark-outline-variant dark:bg-dark-surface-container-high dark:text-dark-on-surface">
+					<span class="h-2 w-2 rounded-full bg-endfield-volt ef-pulse"></span>
+					{ strconv.Itoa(s.AggRunning) + " running" }
+				</a>
+			} else if s.AggWaiting > 0 {
+				<a href="/workspace" class="inline-flex items-center gap-gutter-sm rounded-xs border border-light-outline-variant bg-light-surface-container-high px-gutter-md py-gutter-xs font-label text-label-sm uppercase tracking-wider text-light-on-surface transition-colors duration-state-change hover:border-endfield-volt dark:border-dark-outline-variant dark:bg-dark-surface-container-high dark:text-dark-on-surface">
+					<span class="h-2 w-2 rounded-full bg-warning ef-pulse"></span>
+					{ strconv.Itoa(s.AggWaiting) + " waiting" }
+				</a>
+			} else {
+				<span class="inline-flex items-center gap-gutter-sm rounded-xs border border-light-outline-variant bg-light-surface-container-high px-gutter-md py-gutter-xs font-label text-label-sm uppercase tracking-wider text-light-on-surface dark:border-dark-outline-variant dark:bg-dark-surface-container-high dark:text-dark-on-surface">
+					<span class={ "h-2 w-2 rounded-full", runStates[StateIdle].DotClass }></span>
+					IDLE
+				</span>
+			}
+		} else {
+			<span class="inline-flex items-center gap-gutter-sm rounded-xs border border-light-outline-variant bg-light-surface-container-high px-gutter-md py-gutter-xs font-label text-label-sm uppercase tracking-wider text-light-on-surface dark:border-dark-outline-variant dark:bg-dark-surface-container-high dark:text-dark-on-surface">
+				<span class={ "h-2 w-2 rounded-full", state.DotClass, templ.KV("ef-pulse", state.Pulse) }></span>
+				{ state.Label }
+			</span>
+		}
 	</div>
 }

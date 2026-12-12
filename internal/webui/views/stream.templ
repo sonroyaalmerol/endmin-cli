@@ -43,13 +43,13 @@ templ StreamBody(it StreamItem, runID string, live bool) {
 		case "assistant":
 			<div class="min-w-0">
 				<div class="mb-gutter-xs flex flex-wrap items-center gap-gutter-sm font-mono text-label-sm uppercase tracking-wider">
-					<span class="text-endfield-volt">ENDMINISTRATOR</span>
+					<span class="ef-accent-on">ENDMINISTRATOR</span>
 					if SessionTag(it) != "" {
 						<span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ SessionTag(it) }</span>
 					}
 					<span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
 					if it.Streaming {
-						<span class="ef-pulse text-endfield-volt" aria-label="Generating">▍</span>
+						<span class="ef-pulse ef-accent-on" aria-label="Generating">▍</span>
 					}
 				</div>
 				<div class="break-words whitespace-pre-wrap font-body text-body-md leading-relaxed text-light-on-surface dark:text-dark-on-surface">{ it.Text }</div>
@@ -63,17 +63,17 @@ templ StreamBody(it StreamItem, runID string, live bool) {
 				}
 			>
 				<summary class="flex list-none cursor-pointer items-center gap-gutter-sm px-gutter-md py-gutter-xs font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
-					<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">psychology</span>
-					<span>{ ThinkingLabel(it) }</span>
+					<span class="material-symbols-outlined text-body-md ef-accent-on" aria-hidden="true">psychology</span>
+					<span class="normal-case">{ ThinkingLabel(it) }</span>
 					if it.Streaming {
-						<span class="flex items-center gap-1 text-endfield-volt" aria-hidden="true">
+						<span class="flex items-center gap-1 ef-accent-on" aria-hidden="true">
 							<span class="h-1 w-1 ef-pulse rounded-full bg-endfield-volt"></span>
 							<span class="h-1 w-1 ef-pulse ef-pulse-delay-1 rounded-full bg-endfield-volt"></span>
 							<span class="h-1 w-1 ef-pulse ef-pulse-delay-2 rounded-full bg-endfield-volt"></span>
 						</span>
 					}
 					<span class="ml-auto shrink-0 normal-case tracking-normal">{ Clock(it.Time) }</span>
-					<span class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">expand_more</span>
+					<span data-chevron class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">expand_more</span>
 				</summary>
 				<div class="border-l-2 border-light-outline-variant dark:border-dark-outline-variant ml-gutter-md mb-gutter-sm mt-gutter-xs break-words whitespace-pre-wrap pl-gutter-md font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Text }</div>
 			</details>
@@ -112,6 +112,7 @@ templ ToolStep(it StreamItem, runID string) {
 				}
 				<span class={ "material-symbols-outlined shrink-0 text-body-md", ToolStatusClass(it.Tool.Status), templ.KV("animate-spin", it.Tool.Status != "completed" && it.Tool.Status != "failed") } aria-hidden="true">{ ToolStatusIcon(it.Tool.Status) }</span>
 				<span class="shrink-0 font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
+				<span data-chevron class="material-symbols-outlined shrink-0 text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">expand_more</span>
 			</summary>
 			<div class="flex min-w-0 flex-col gap-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm">
 				if it.Tool.Summary != "" && it.Tool.Status == "failed" {
@@ -133,7 +134,7 @@ templ ToolStep(it StreamItem, runID string) {
 						<pre class="mt-gutter-xs max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xs bg-light-surface-container dark:bg-dark-surface-container p-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant scroll-thin">{ it.Tool.Input }</pre>
 					</div>
 				}
-				if it.Tool.Output != "" {
+				if it.Tool.Output != "" && it.Tool.Output != it.Tool.Summary {
 					<div>
 						<div class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">OUTPUT</div>
 						<pre class="mt-gutter-xs max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xs bg-light-surface-container dark:bg-dark-surface-container p-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant scroll-thin">{ it.Tool.Output }</pre>
@@ -168,25 +169,17 @@ templ ToolStep(it StreamItem, runID string) {
 
 templ ToolStepLabel(it StreamItem, added int, removed int) {
 	if it.Tool != nil {
-		switch it.Tool.Kind {
-			case "read":
-				<span>Read <span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ ToolTarget(*it.Tool) }</span></span>
-			case "edit":
-				<span>Edited <span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ ToolTarget(*it.Tool) }</span>
-					<span class="text-success">{ "+" + strconv.Itoa(added) }</span>
-					<span class="text-light-error dark:text-dark-error">{ "−" + strconv.Itoa(removed) }</span>
-				</span>
-			case "execute":
-				<span>Ran <span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Truncate(fallback(it.Tool.Command, ToolTarget(*it.Tool)), 120) }</span></span>
-			case "search":
-				<span>Searched <span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Truncate(ToolTarget(*it.Tool), 120) }</span></span>
-			case "fetch":
-				<span>Fetched <span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Truncate(ToolTarget(*it.Tool), 120) }</span></span>
-			case "think":
-				<span>Thought about <span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Truncate(ToolTarget(*it.Tool), 120) }</span></span>
-			default:
-				<span>{ ToolKindLabel(it.Tool.Kind, it.Tool.Name, it.Tool.Title) } <span class="text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Truncate(ToolTarget(*it.Tool), 120) }</span></span>
-		}
+		{{ label, target := ToolDisplay(it) }}
+		<span class="flex min-w-0 items-center gap-gutter-sm">
+			<span class="shrink-0">{ label }</span>
+			if target != "" {
+				<span class="min-w-0 truncate text-light-on-surface-variant dark:text-dark-on-surface-variant">{ target }</span>
+			}
+			if added > 0 || removed > 0 {
+				<span class="shrink-0 text-success">{ "+" + strconv.Itoa(added) }</span>
+				<span class="shrink-0 text-light-error dark:text-dark-error">{ "−" + strconv.Itoa(removed) }</span>
+			}
+		</span>
 	}
 }
 
@@ -194,7 +187,7 @@ templ DividerItem(it StreamItem) {
 	<div class="flex min-w-0 items-center gap-gutter-sm py-gutter-xs">
 		<span class="h-px min-w-4 flex-1 bg-light-outline-variant dark:bg-dark-outline-variant"></span>
 		<span class="inline-flex min-w-0 items-center gap-gutter-xs font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
-			<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">{ NoticeIcon(it.Level) }</span>
+			<span class="material-symbols-outlined text-body-md ef-accent-on" aria-hidden="true">{ NoticeIcon(it.Level) }</span>
 			<span class="truncate">{ it.Text }</span>
 			<span class="shrink-0 normal-case tracking-normal">{ Clock(it.Time) }</span>
 		</span>
@@ -206,7 +199,7 @@ templ PlanCard(it StreamItem) {
 	{{ entries := PlanEntries(it) }}
 	<div class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md">
 		<div class="flex items-center gap-gutter-sm font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
-			<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">checklist</span>
+			<span class="material-symbols-outlined text-body-md ef-accent-on" aria-hidden="true">checklist</span>
 			<span>{ fallback(it.Text, "Execution plan") }</span>
 			<span class="ml-auto shrink-0 normal-case tracking-normal">{ Clock(it.Time) }</span>
 		</div>
@@ -247,35 +240,41 @@ templ CompletionItem(it StreamItem) {
 templ NoticeCard(it StreamItem) {
 	{{ raw := strings.HasPrefix(it.Text, "Event: ") }}
 	<div class={ "min-w-0 rounded-xs border bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest", templ.KV("border-light-error dark:border-dark-error", it.Level == "error"), templ.KV("border-light-outline-variant dark:border-dark-outline-variant", it.Level != "error") }>
-		@NoticeSummary(it, raw)
+		if len(it.Lines) > 0 {
+			<details class="min-w-0">
+				<summary class="flex list-none cursor-pointer items-center gap-gutter-sm px-gutter-md py-gutter-xs font-mono text-label-sm uppercase tracking-wider">
+					@NoticeHead(it, true)
+				</summary>
+				if raw {
+					<pre class="trace-json max-h-72 overflow-auto border-t border-light-outline-variant px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:border-dark-outline-variant dark:text-dark-on-surface-variant scroll-thin">{ strings.Join(it.Lines, "\n") }</pre>
+				} else {
+					<div class="flex flex-col gap-gutter-xs border-t border-light-outline-variant px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:border-dark-outline-variant dark:text-dark-on-surface-variant">
+						for _, line := range it.Lines {
+							<div class="break-words whitespace-pre-wrap">{ line }</div>
+						}
+					</div>
+				}
+			</details>
+		} else {
+			<div class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs font-mono text-label-sm uppercase tracking-wider">
+				@NoticeHead(it, false)
+			</div>
+		}
 	</div>
 }
 
-templ NoticeSummary(it StreamItem, raw bool) {
-	<details class="min-w-0">
-		<summary class="flex list-none cursor-pointer items-center gap-gutter-sm px-gutter-md py-gutter-xs font-mono text-label-sm uppercase tracking-wider">
-			<span class={ "material-symbols-outlined shrink-0 text-body-md", NoticeTextClass(it.Level) } aria-hidden="true">{ NoticeIcon(it.Level) }</span>
-			<span class={ "min-w-0 flex-1 truncate", NoticeTextClass(it.Level) }>{ it.Text }</span>
-			if it.Level == "verdict" {
-				<span class={ "shrink-0 rounded-xs border px-gutter-sm py-0.5 text-label-sm", VerdictTone(verdictValue(it.Text)) }>{ verdictValue(it.Text) }</span>
-			}
-			if len(it.Lines) > 0 {
-				<span class="material-symbols-outlined shrink-0 text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">expand_more</span>
-			}
-			<span class="shrink-0 normal-case tracking-normal text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
-		</summary>
-		if len(it.Lines) > 0 {
-			if raw {
-				<pre class="trace-json max-h-72 overflow-auto border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant scroll-thin">{ strings.Join(it.Lines, "\n") }</pre>
-			} else {
-				<div class="flex flex-col gap-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-					for _, line := range it.Lines {
-						<div class="break-words whitespace-pre-wrap">{ line }</div>
-					}
-				</div>
-			}
-		}
-	</details>
+templ NoticeHead(it StreamItem, expandable bool) {
+	<span class={ "material-symbols-outlined shrink-0 text-body-md", NoticeTextClass(it.Level) } aria-hidden="true">{ NoticeIcon(it.Level) }</span>
+	if it.Level == "verdict" {
+		<span class="shrink-0 normal-case text-light-on-surface-variant dark:text-dark-on-surface-variant">Verdict</span>
+		<span class={ "shrink-0 rounded-xs border px-gutter-sm py-0.5 text-label-sm", VerdictTone(verdictValue(it.Text)) }>{ verdictValue(it.Text) }</span>
+	} else {
+		<span class={ "min-w-0 flex-1 truncate", NoticeTextClass(it.Level) }>{ it.Text }</span>
+	}
+	<span class="ml-auto shrink-0 normal-case tracking-normal text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
+	if expandable {
+		<span data-chevron class="shrink-0 material-symbols-outlined text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">expand_more</span>
+	}
 }
 
 templ CheckRow(it StreamItem) {
@@ -294,6 +293,9 @@ templ CheckRow(it StreamItem) {
 					@primitives.Badge(primitives.BadgeProps{Label: "RUNNING", Variant: primitives.BadgeStatus})
 				}
 				<span class="shrink-0 font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
+				if len(it.Check.Checks) > 0 {
+					<span data-chevron class="material-symbols-outlined shrink-0 text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">expand_more</span>
+				}
 			</summary>
 			if len(it.Check.Checks) > 0 {
 				<ul class="flex flex-col gap-0.5 border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">

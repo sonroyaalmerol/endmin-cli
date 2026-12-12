@@ -4,7 +4,7 @@ import "github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 
 templ ConfigPageView(c ConfigPage) {
 	@Layout(c.Page) {
-		<main class="ef-rise relative z-10 mx-auto flex w-full min-w-0 max-w-5xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
+		<main class="page-container">
 			<div class="flex flex-col gap-gutter-xs">
 				<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">SYSTEM // PARAMETERS</div>
 				<h1 class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Agent & Model Configuration</h1>
@@ -27,15 +27,15 @@ templ ConfigPageView(c ConfigPage) {
 							@primitives.EmptyState("smart_toy", "No models reported", "The driver did not report any models.")
 
 						} else {
-							<div class="grid min-w-0 grid-cols-1 gap-gutter-sm sm:grid-cols-2 xl:grid-cols-3">
+							<div class="flex min-w-0 flex-wrap items-start gap-gutter-sm">
 								for _, model := range c.Models {
-									<div class="flex min-w-0 flex-col gap-gutter-xs rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container px-gutter-sm py-gutter-xs">
+									<div class="flex min-w-0 max-w-full flex-col gap-gutter-xs rounded-xs border border-light-outline-variant bg-light-surface-container px-gutter-sm py-gutter-xs dark:border-dark-outline-variant dark:bg-dark-surface-container">
 										<div class="flex min-w-0 items-center gap-gutter-sm">
 											<span class="h-2 w-2 shrink-0 bg-endfield-volt diamond-pip" aria-hidden="true"></span>
-											<span class="truncate font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface" title={ model.ID }>{ model.ID }</span>
+											<span class="min-w-0 break-all font-mono text-mono-sm normal-case text-light-on-surface dark:text-dark-on-surface" title={ model.ID }>{ model.ID }</span>
 										</div>
 										if model.Name != "" && model.Name != model.ID {
-											<span class="truncate pl-gutter-md font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant" title={ model.Name }>{ model.Name }</span>
+											<span class="min-w-0 break-all pl-gutter-md font-mono text-label-sm normal-case text-light-on-surface-variant dark:text-dark-on-surface-variant" title={ model.Name }>{ model.Name }</span>
 										}
 									</div>
 								}
@@ -85,9 +85,9 @@ templ ConfigPageView(c ConfigPage) {
 					if c.ToolsKnown {
 						<div class="grid min-w-0 grid-cols-1 gap-gutter-sm sm:grid-cols-2">
 							for _, tool := range c.Tools {
-								<div class="flex min-w-0 items-center gap-gutter-sm rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container px-gutter-sm py-gutter-xs">
+								<div class="flex min-w-0 max-w-full items-center gap-gutter-sm rounded-xs border border-light-outline-variant bg-light-surface-container px-gutter-sm py-gutter-xs dark:border-dark-outline-variant dark:bg-dark-surface-container">
 									<span class="h-2 w-2 shrink-0 rounded-full bg-success" aria-hidden="true"></span>
-									<span class="truncate font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ tool }</span>
+									<span class="min-w-0 break-all font-mono text-mono-sm normal-case text-light-on-surface dark:text-dark-on-surface">{ tool }</span>
 								</div>
 							}
 						</div>
@@ -108,10 +108,10 @@ templ ConfigPageView(c ConfigPage) {
 				<div class="flex min-w-0 flex-col gap-gutter-md rounded-xs border border-light-error dark:border-dark-error bg-light-error-container/10 p-gutter-lg">
 					<h2 class="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">Run Control</h2>
 					<div class="flex flex-wrap items-center gap-gutter-sm">
-						<form hx-post="/config/abort-all" hx-target="#toasts" hx-swap="beforeend" hx-confirm="Abort every live run?">
+						<form hx-post="/config/abort-all" hx-target="#toasts" hx-swap="beforeend" hx-confirm="Abort every live run?" data-confirm-label="Abort all runs" data-confirm-tone="danger">
 							@primitives.Button(primitives.ButtonProps{Label: "Abort All Runs", Type: "submit", Variant: primitives.ButtonDanger})
 						</form>
-						<form hx-post="/config/close-finished" hx-target="#toasts" hx-swap="beforeend" hx-confirm="Close every idle or failed run?">
+						<form hx-post="/config/close-finished" hx-target="#toasts" hx-swap="beforeend" hx-confirm="Close every idle or failed run?" data-confirm-label="Close finished runs">
 							@primitives.Button(primitives.ButtonProps{Label: "Close Finished Runs", Type: "submit", Variant: primitives.ButtonSecondary})
 						</form>
 					</div>

@@ -63,6 +63,17 @@ func durationSetting(value time.Duration) string {
 	return value.String()
 }
 
+func runCountMessage(count int, past, empty string) string {
+	switch count {
+	case 0:
+		return empty
+	case 1:
+		return past + " 1 run"
+	default:
+		return fmt.Sprintf("%s %d runs", past, count)
+	}
+}
+
 func (s *Server) handleAbortAll(w http.ResponseWriter, r *http.Request) {
 	aborted := 0
 	for _, run := range s.core.Runs() {
@@ -70,8 +81,7 @@ func (s *Server) handleAbortAll(w http.ResponseWriter, r *http.Request) {
 		s.abortRun(r.Context(), rec, run)
 		aborted++
 	}
-	message := fmt.Sprintf("Aborted %d run(s)", aborted)
-	s.renderToast(w, r, message, "ok")
+	s.renderToast(w, r, runCountMessage(aborted, "Aborted", "No live runs to abort"), "ok")
 }
 
 func (s *Server) handleCloseFinished(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +100,7 @@ func (s *Server) handleCloseFinished(w http.ResponseWriter, r *http.Request) {
 		}
 		closed++
 	}
-	message := fmt.Sprintf("Closed %d run(s)", closed)
+	message := runCountMessage(closed, "Closed", "No finished runs to close")
 	level := "ok"
 	if failed > 0 {
 		message += fmt.Sprintf(" · %d failed", failed)

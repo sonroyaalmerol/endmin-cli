@@ -2,8 +2,10 @@ package views
 
 import (
 	"fmt"
+	"html"
 	"net/url"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -74,6 +76,8 @@ type UsageTotals struct {
 
 type StatusView struct {
 	RunID            string
+	AggRunning       int
+	AggWaiting       int
 	Status           string
 	Driver           string
 	Stage            int
@@ -175,7 +179,7 @@ var runStates = map[string]RunState{
 		Key:       StateRunning,
 		Label:     "RUNNING",
 		DotClass:  "bg-endfield-volt",
-		TextClass: "text-endfield-volt",
+		TextClass: "ef-accent-on",
 		Badge:     primitives.BadgeNumeric,
 		Pulse:     true,
 	},
@@ -183,7 +187,7 @@ var runStates = map[string]RunState{
 		Key:       StateWaiting,
 		Label:     "WAITING",
 		DotClass:  "bg-warning",
-		TextClass: "text-warning",
+		TextClass: "ef-warning-on",
 		Badge:     primitives.BadgeStatus,
 		Pulse:     true,
 	},
@@ -313,11 +317,28 @@ func FormatDuration(d time.Duration) string {
 		return fmt.Sprintf("%dms", d.Milliseconds())
 	}
 	if d < time.Minute {
-		return fmt.Sprintf("%.2fs", d.Seconds())
+		return fmt.Sprintf("%ds", int(d.Seconds()))
 	}
-	minutes := int(d / time.Minute)
-	seconds := int((d % time.Minute) / time.Second)
-	return fmt.Sprintf("%dm %ds", minutes, seconds)
+	if d < time.Hour {
+		minutes := int(d / time.Minute)
+		seconds := int((d % time.Minute) / time.Second)
+		return fmt.Sprintf("%dm %ds", minutes, seconds)
+	}
+	hours := int(d / time.Hour)
+	minutes := int((d % time.Hour) / time.Minute)
+	return fmt.Sprintf("%dh %dm", hours, minutes)
+}
+
+func CwdLabel(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "Choose folder"
+	}
+	base := path.Base(value)
+	if base == "." || base == ".." || base == string(filepath.Separator) {
+		return value
+	}
+	return base
 }
 
 func StatusOptions() []string {
@@ -655,6 +676,11 @@ func (w Workspace) Files() []FileLink {
 	return out
 }
 
+func BreakPath(value string) templ.Component {
+	escaped := html.EscapeString(value)
+	return templ.Raw(strings.ReplaceAll(escaped, "/", "/<wbr>"))
+}
+
 func BaseName(value string) string {
 	return path.Base(strings.TrimSpace(value))
 }
@@ -741,12 +767,13 @@ type WorkflowPage struct {
 
 type WorkflowRunPage struct {
 	Page
-	Run       WorkflowRun
-	Files     []WorkflowFile
-	StateJSON string
-	StateOK   bool
-	Error     string
-	Knowledge bool
+	Run            WorkflowRun
+	Files          []WorkflowFile
+	KnowledgeFiles []WorkflowFile
+	StateJSON      string
+	StateOK        bool
+	Error          string
+	Knowledge      bool
 }
 
 type WorkflowFilePage struct {

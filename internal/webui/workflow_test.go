@@ -18,6 +18,10 @@ import (
 
 const workflowSeedTask = "inspect the workflow store\n\nsecond line"
 
+func stripPathBreaks(body string) string {
+	return strings.ReplaceAll(body, "<wbr>", "")
+}
+
 func seedWorkflowRun(t *testing.T, dir string) string {
 	t.Helper()
 	store, err := workflow.Open(dir)
@@ -50,7 +54,7 @@ func TestWorkflowStorePages(t *testing.T) {
 	if list.Code != http.StatusOK {
 		t.Fatalf("GET /workflow status = %d body = %s", list.Code, list.Body.String())
 	}
-	listBody := list.Body.String()
+	listBody := stripPathBreaks(list.Body.String())
 	for _, want := range []string{"Workflow Store", id, "inspect the workflow store", "Design", "paused", "outcome: advance", "stages/01_research/CONTEXT.md", "Stage Contracts"} {
 		if !strings.Contains(listBody, want) {
 			t.Fatalf("workflow list missing %q", want)
@@ -61,7 +65,7 @@ func TestWorkflowStorePages(t *testing.T) {
 	if run.Code != http.StatusOK {
 		t.Fatalf("GET /workflow/runs/{id} status = %d body = %s", run.Code, run.Body.String())
 	}
-	runBody := run.Body.String()
+	runBody := stripPathBreaks(run.Body.String())
 	for _, want := range []string{id, "runs/" + id + "/task.md", "state.json", "Export", "Design"} {
 		if !strings.Contains(runBody, want) {
 			t.Fatalf("workflow run page missing %q", want)
@@ -72,7 +76,7 @@ func TestWorkflowStorePages(t *testing.T) {
 	if file.Code != http.StatusOK {
 		t.Fatalf("GET /workflow/file status = %d body = %s", file.Code, file.Body.String())
 	}
-	fileBody := file.Body.String()
+	fileBody := stripPathBreaks(file.Body.String())
 	for _, want := range []string{"# Findings", "keep the store read-only", "runs/" + id + "/research.md", "-rw-r-----"} {
 		if !strings.Contains(fileBody, want) {
 			t.Fatalf("workflow file page missing %q", want)

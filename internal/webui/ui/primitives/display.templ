@@ -91,7 +91,7 @@ templ Divider(label string) {
 
 templ EmptyState(icon, title, description string) {
 	<div data-component-type="empty-state" class="rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-xl flex flex-col items-center justify-center text-center gap-gutter-sm">
-		<span class="material-symbols-outlined text-headline-lg text-endfield-volt" aria-hidden="true">{ coalesce(icon, "inbox") }</span>
+		<span class="material-symbols-outlined text-headline-lg ef-accent-on" aria-hidden="true">{ coalesce(icon, "inbox") }</span>
 		<h3 class="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">{ title }</h3>
 		if description != "" {
 			<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant max-w-md">{ description }</p>

@@ -293,7 +293,17 @@ func (s *Server) page(title, active string) views.Page {
 	if strings.TrimSpace(repo) == "" {
 		repo = s.opts.AgentDir
 	}
-	return views.Page{Title: title, Active: active, Repo: repo, AssetVersion: s.assets.version}
+	page := views.Page{Title: title, Active: active, Repo: repo, AssetVersion: s.assets.version}
+	for _, rec := range s.store.list() {
+		state := rec.status().State()
+		switch state.Key {
+		case views.StateRunning:
+			page.Status.AggRunning++
+		case views.StateWaiting:
+			page.Status.AggWaiting++
+		}
+	}
+	return page
 }
 
 func (s *Server) runLinks(active string) []views.RunLink {

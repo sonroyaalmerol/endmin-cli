@@ -35,7 +35,7 @@ const (
 	BridgeSocketArg  = "--socket"
 	BridgeSubcommand = "mcp-bridge"
 
-	SystemPromptAsset = "adapters/agy/rules/endmin.md"
+	SystemPromptAsset = "prompts/endmin.md"
 
 	ProviderName = "Antigravity"
 )

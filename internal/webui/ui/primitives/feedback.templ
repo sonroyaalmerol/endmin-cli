@@ -26,7 +26,7 @@ templ Alert(variant AlertVariant, message string) {
 	>
 		<div class="flex items-center gap-gutter-md">
 			if variant == AlertWarning {
-				<span class="material-symbols-outlined text-headline-sm text-endfield-volt shrink-0" aria-hidden="true">warning</span>
+				<span class="material-symbols-outlined text-headline-sm ef-accent-on shrink-0" aria-hidden="true">warning</span>
 			} else if variant == AlertSuccess {
 				<span class="material-symbols-outlined text-headline-sm text-success shrink-0" aria-hidden="true">check_circle</span>
 			} else if variant == AlertError {

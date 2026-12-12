@@ -3,6 +3,7 @@ package views
 import (
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/patterns"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
@@ -39,6 +40,10 @@ func workflowRunStatus(run WorkflowRun) string {
 	}
 }
 
+func workflowRunStateLabel(run WorkflowRun) string {
+	return strings.ToUpper(workflowRunStatus(run))
+}
+
 func workflowRunBadge(run WorkflowRun) primitives.BadgeVariant {
 	switch workflowRunStatus(run) {
 	case "completed":
@@ -50,13 +55,6 @@ func workflowRunBadge(run WorkflowRun) primitives.BadgeVariant {
 	default:
 		return primitives.BadgeStatus
 	}
-}
-
-func workflowStageLabel(run WorkflowRun) string {
-	if run.Stage == "" {
-		return "—"
-	}
-	return run.Stage
 }
 
 func workflowContractStage(file WorkflowFile) string {
@@ -75,7 +73,7 @@ func workflowFileKind(file WorkflowFilePage) string {
 
 templ WorkflowPageView(w WorkflowPage) {
 	@Layout(w.Page) {
-		<main class="ef-rise relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
+		<main class="page-container">
 			<div class="flex flex-wrap items-end justify-between gap-gutter-md">
 				<div class="flex flex-col gap-gutter-xs">
 					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">WORKFLOW // PERSISTENT STORE</div>
@@ -108,21 +106,31 @@ templ WorkflowPageView(w WorkflowPage) {
 					} else {
 						for _, run := range w.Runs {
 							<tr class="transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
-								<td class="px-gutter-lg py-gutter-md">
-									<a class="font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline" href={ templ.URL(workflowRunHref(run.ID)) }>{ run.ID }</a>
+								<td data-label="Run ID" class="px-gutter-lg py-gutter-md">
+									<a class="whitespace-nowrap font-mono text-mono-sm normal-case text-light-primary hover:underline dark:text-dark-primary" href={ templ.URL(workflowRunHref(run.ID)) }>{ run.ID }</a>
 								</td>
-								<td class="px-gutter-lg py-gutter-md font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ fallback(run.Task, "—") }</td>
-								<td class="px-gutter-lg py-gutter-md">
-									@primitives.Badge(primitives.BadgeProps{Label: workflowStageLabel(run), Variant: primitives.BadgeStatus})
+								<td data-label="Directive" class="px-gutter-lg py-gutter-md font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ fallback(run.Task, "—") }</td>
+								<td data-label="Stage" class="px-gutter-lg py-gutter-md">
+									if run.Stage != "" {
+										@primitives.Badge(primitives.BadgeProps{Label: run.Stage, Variant: primitives.BadgeStatus})
+									} else {
+										<span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">—</span>
+									}
 								</td>
-								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+								<td data-label="State" class="px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
 									<div class="flex flex-wrap items-center gap-gutter-xs">
-										@primitives.Badge(primitives.BadgeProps{Label: workflowRunStatus(run), Variant: workflowRunBadge(run)})
-										<span class="break-all">{ run.FlagsLabel() }</span>
+										if run.HasState {
+											@primitives.Badge(primitives.BadgeProps{Label: workflowRunStateLabel(run), Variant: workflowRunBadge(run)})
+										} else {
+											<span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">no state</span>
+										}
+										if len(run.Flags) > 0 {
+											<span class="break-all">{ run.FlagsLabel() }</span>
+										}
 									</div>
 								</td>
-								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ strconv.Itoa(run.Files) }</td>
-								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(run.Updated, "—") }</td>
+								<td data-label="Files" class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ strconv.Itoa(run.Files) }</td>
+								<td data-label="Updated" class="whitespace-nowrap px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(run.Updated, "—") }</td>
 							</tr>
 						}
 					}
@@ -148,12 +156,12 @@ templ WorkflowPageView(w WorkflowPage) {
 					} else {
 						for _, file := range w.Contracts {
 							<tr class="transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
-								<td class="px-gutter-lg py-gutter-md">
-									<a class="break-all font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline" href={ templ.URL(workflowFileHref(file.Key)) }>{ file.Key }</a>
+								<td data-label="Contract" class="px-gutter-lg py-gutter-md">
+									<a class="min-w-0 font-mono text-mono-sm normal-case text-light-primary hover:underline dark:text-dark-primary" href={ templ.URL(workflowFileHref(file.Key)) }>@BreakPath(file.Key)</a>
 								</td>
-								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(workflowContractStage(file), "—") }</td>
-								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ file.SizeLabel() }</td>
-								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(file.Mode, "—") }</td>
+								<td data-label="Stage" class="px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(workflowContractStage(file), "—") }</td>
+								<td data-label="Size" class="whitespace-nowrap px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ file.SizeLabel() }</td>
+								<td data-label="Mode" class="whitespace-nowrap px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(file.Mode, "—") }</td>
 							</tr>
 						}
 					}
@@ -165,7 +173,7 @@ templ WorkflowPageView(w WorkflowPage) {
 
 templ WorkflowRunPageView(w WorkflowRunPage) {
 	@Layout(w.Page) {
-		<main class="ef-rise relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
+		<main class="page-container">
 			<div class="flex flex-wrap items-end justify-between gap-gutter-md">
 				<div class="flex min-w-0 flex-col gap-gutter-xs">
 					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">WORKFLOW // RUN</div>
@@ -175,9 +183,9 @@ templ WorkflowRunPageView(w WorkflowRunPage) {
 					}
 				</div>
 				<div class="flex flex-wrap items-center gap-gutter-sm">
-					<a class="inline-flex items-center justify-center gap-gutter-sm rounded-xs px-gutter-lg py-gutter-sm font-label text-label-lg uppercase tracking-wider bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt" href="/workflow">All runs</a>
-					<a class="inline-flex items-center justify-center gap-gutter-sm rounded-xs px-gutter-lg py-gutter-sm font-label text-label-lg uppercase tracking-wider bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container" href={ templ.URL(workflowExportHref(w.Run.ID, false)) }>Export</a>
-					<a class="inline-flex items-center justify-center gap-gutter-sm rounded-xs px-gutter-lg py-gutter-sm font-label text-label-lg uppercase tracking-wider bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt" href={ templ.URL(workflowExportHref(w.Run.ID, true)) }>Export + knowledge</a>
+					<a class="btn btn-secondary" href="/workflow">All runs</a>
+					<a class="btn btn-primary" href={ templ.URL(workflowExportHref(w.Run.ID, false)) }>Export</a>
+					<a class="btn btn-secondary" href={ templ.URL(workflowExportHref(w.Run.ID, true)) }>Export + knowledge</a>
 				</div>
 			</div>
 			if w.Error != "" {
@@ -201,26 +209,49 @@ templ WorkflowRunPageView(w WorkflowRunPage) {
 						} else {
 							for _, file := range w.Files {
 								<tr class="transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
-									<td class="px-gutter-lg py-gutter-md">
-										<a class="break-all font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline" href={ templ.URL(workflowFileHref(file.Key)) }>{ file.Key }</a>
+									<td data-label="Path" class="px-gutter-lg py-gutter-md">
+										<a class="min-w-0 font-mono text-mono-sm normal-case text-light-primary hover:underline dark:text-dark-primary" href={ templ.URL(workflowFileHref(file.Key)) }>@BreakPath(file.Key)</a>
 									</td>
-									<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ file.SizeLabel() }</td>
-									<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(file.Mode, "—") }</td>
-									<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(file.Updated, "—") }</td>
+									<td data-label="Size" class="whitespace-nowrap px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ file.SizeLabel() }</td>
+									<td data-label="Mode" class="whitespace-nowrap px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(file.Mode, "—") }</td>
+									<td data-label="Updated" class="whitespace-nowrap px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(file.Updated, "—") }</td>
 								</tr>
 							}
 						}
+					}
+					if len(w.KnowledgeFiles) > 0 {
+						<details class="min-w-0 rounded-xs border border-light-outline-variant bg-light-surface-container-low dark:border-dark-outline-variant dark:bg-dark-surface-container-low" data-knowledge-group>
+							<summary class="flex cursor-pointer list-none items-center gap-gutter-sm px-gutter-lg py-gutter-md font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+								<span class="material-symbols-outlined shrink-0 text-body-md ef-accent-on" aria-hidden="true">folder</span>
+								<span class="min-w-0 flex-1 truncate normal-case">{ "knowledge · " + strconv.Itoa(len(w.KnowledgeFiles)) + " files" }</span>
+								<span data-chevron class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">expand_more</span>
+							</summary>
+							<ul class="flex min-w-0 flex-col gap-0.5 border-t border-light-outline-variant px-gutter-lg py-gutter-sm dark:border-dark-outline-variant">
+								for _, file := range w.KnowledgeFiles {
+									<li class="flex min-w-0 items-baseline gap-gutter-sm">
+										<a class="min-w-0 flex-1 truncate font-mono text-mono-sm normal-case text-light-primary hover:underline dark:text-dark-primary" href={ templ.URL(workflowFileHref(file.Key)) } title={ file.Key }>{ file.Name }</a>
+										<span class="shrink-0 whitespace-nowrap font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ file.SizeLabel() }</span>
+									</li>
+								}
+							</ul>
+						</details>
 					}
 				</section>
 				<aside class="flex min-w-0 flex-col gap-gutter-md">
 					<div class="rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low p-gutter-lg">
 						<div class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">STATE.JSON</div>
 						<div class="mt-gutter-xs flex flex-wrap items-center gap-gutter-xs">
-							@primitives.Badge(primitives.BadgeProps{Label: workflowRunStatus(w.Run), Variant: workflowRunBadge(w.Run)})
-							@primitives.Badge(primitives.BadgeProps{Label: workflowStageLabel(w.Run), Variant: primitives.BadgeStatus})
+							if w.Run.HasState {
+								@primitives.Badge(primitives.BadgeProps{Label: workflowRunStateLabel(w.Run), Variant: workflowRunBadge(w.Run)})
+							} else {
+								<span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">no state</span>
+							}
+							if w.Run.Stage != "" {
+								@primitives.Badge(primitives.BadgeProps{Label: w.Run.Stage, Variant: primitives.BadgeStatus})
+							}
 						</div>
 						if len(w.Run.Flags) > 0 {
-							<div class="mt-gutter-xs break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ w.Run.FlagsLabel() }</div>
+							<div class="mt-gutter-xs break-all font-mono text-mono-sm normal-case text-light-on-surface-variant dark:text-dark-on-surface-variant">{ w.Run.FlagsLabel() }</div>
 						}
 						if w.StateOK {
 							<pre class="trace-json mt-gutter-md max-h-96 overflow-auto rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant scroll-thin">{ w.StateJSON }</pre>
@@ -236,24 +267,24 @@ templ WorkflowRunPageView(w WorkflowRunPage) {
 
 templ WorkflowFilePageView(w WorkflowFilePage) {
 	@Layout(w.Page) {
-		<main class="ef-rise relative z-10 mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col gap-gutter-xl p-gutter-md lg:p-gutter-xl">
+		<main class="page-container">
 			<div class="flex flex-wrap items-end justify-between gap-gutter-md">
 				<div class="flex min-w-0 flex-col gap-gutter-xs">
 					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">{ "WORKFLOW // " + workflowFileKind(w) }</div>
 					<h1 class="break-all font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">{ fallback(w.Name, w.Key) }</h1>
 					<div class="break-all font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ w.Key }</div>
 				</div>
-				<a class="inline-flex items-center justify-center gap-gutter-sm rounded-xs px-gutter-lg py-gutter-sm font-label text-label-lg uppercase tracking-wider bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt" href={ templ.URL(w.BackHref) }>{ "← " + w.BackText }</a>
+				<a class="btn btn-secondary normal-case" href={ templ.URL(w.BackHref) }>{ "← " + w.BackText }</a>
 			</div>
 			if w.Error != "" {
 				@primitives.Alert(primitives.AlertError, w.Error)
 			}
-			<div class="flex flex-wrap items-center gap-gutter-md rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low px-gutter-lg py-gutter-md font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
-				<span>key: { w.Key }</span>
-				<span>size: { w.Size }</span>
-				<span>mode: { fallback(w.Mode, "—") }</span>
+			<div class="flex flex-wrap items-center gap-gutter-md rounded-xs border border-light-outline-variant bg-light-surface-container-low px-gutter-lg py-gutter-md font-mono text-label-sm text-light-on-surface-variant dark:border-dark-outline-variant dark:bg-dark-surface-container-low dark:text-dark-on-surface-variant">
+				<span class="min-w-0 normal-case">key: @BreakPath(w.Key)</span>
+				<span class="whitespace-nowrap">size: { w.Size }</span>
+				<span class="whitespace-nowrap">mode: { fallback(w.Mode, "—") }</span>
 				if w.Updated != "" {
-					<span>updated: { w.Updated }</span>
+					<span class="whitespace-nowrap">updated: { w.Updated }</span>
 				}
 			</div>
 			if w.IsDir {
@@ -272,12 +303,12 @@ templ WorkflowFilePageView(w WorkflowFilePage) {
 					} else {
 						for _, entry := range w.Entries {
 							<tr class="transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
-								<td class="px-gutter-lg py-gutter-md">
-									<a class="break-all font-mono text-mono-sm text-light-primary dark:text-dark-primary hover:underline" href={ templ.URL(workflowFileHref(entry.Key)) }>{ entry.Name }</a>
+								<td data-label="Name" class="px-gutter-lg py-gutter-md">
+									<a class="min-w-0 font-mono text-mono-sm normal-case text-light-primary hover:underline dark:text-dark-primary" href={ templ.URL(workflowFileHref(entry.Key)) }>@BreakPath(entry.Name)</a>
 								</td>
-								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ entry.SizeLabel() }</td>
-								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(entry.Mode, "—") }</td>
-								<td class="px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(entry.Updated, "—") }</td>
+								<td data-label="Size" class="whitespace-nowrap px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ entry.SizeLabel() }</td>
+								<td data-label="Mode" class="whitespace-nowrap px-gutter-lg py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(entry.Mode, "—") }</td>
+								<td data-label="Updated" class="whitespace-nowrap px-gutter-lg py-gutter-md font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(entry.Updated, "—") }</td>
 							</tr>
 						}
 					}

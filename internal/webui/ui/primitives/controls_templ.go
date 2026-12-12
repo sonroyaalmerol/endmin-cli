@@ -72,7 +72,7 @@ func Checkbox(p CheckboxProps) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, " class=\"w-4 h-4 rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-light-outline-variant dark:border-dark-outline-variant text-endfield-volt focus:ring-endfield-volt\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, " class=\"w-4 h-4 rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-light-outline-variant dark:border-dark-outline-variant ef-accent-on focus:ring-endfield-volt\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -188,7 +188,7 @@ func RadioGroup(legend, name string, options []RadioOption) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, " class=\"w-4 h-4 bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-light-outline-variant dark:border-dark-outline-variant text-endfield-volt focus:ring-endfield-volt\"> <span class=\"font-body text-body-md text-light-on-surface dark:text-dark-on-surface\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, " class=\"w-4 h-4 bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-light-outline-variant dark:border-dark-outline-variant ef-accent-on focus:ring-endfield-volt\"> <span class=\"font-body text-body-md text-light-on-surface dark:text-dark-on-surface\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -738,7 +738,7 @@ func FileDropzone(label, hint, name string) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "</span> <label class=\"flex flex-col items-center justify-center gap-gutter-xs p-gutter-md rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest hover:border-endfield-volt cursor-pointer text-center min-h-24\"><span class=\"material-symbols-outlined text-headline-sm text-endfield-volt\" aria-hidden=\"true\">upload_file</span> <span class=\"font-mono text-label-sm text-light-on-surface dark:text-dark-on-surface\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "</span> <label class=\"flex flex-col items-center justify-center gap-gutter-xs p-gutter-md rounded-xs border border-dashed border-light-outline dark:border-dark-outline bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest hover:border-endfield-volt cursor-pointer text-center min-h-24\"><span class=\"material-symbols-outlined text-headline-sm ef-accent-on\" aria-hidden=\"true\">upload_file</span> <span class=\"font-mono text-label-sm text-light-on-surface dark:text-dark-on-surface\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

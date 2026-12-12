@@ -144,11 +144,11 @@ func TestConfigDangerZone(t *testing.T) {
 		return recorder
 	}
 	aborted := post("/config/abort-all")
-	if aborted.Code != http.StatusOK || !strings.Contains(aborted.Body.String(), "Aborted 0 run(s)") {
+	if aborted.Code != http.StatusOK || !strings.Contains(aborted.Body.String(), "No live runs to abort") {
 		t.Fatalf("abort-all = %d %q", aborted.Code, aborted.Body.String())
 	}
 	closed := post("/config/close-finished")
-	if closed.Code != http.StatusOK || !strings.Contains(closed.Body.String(), "Closed 0 run(s)") {
+	if closed.Code != http.StatusOK || !strings.Contains(closed.Body.String(), "No finished runs to close") {
 		t.Fatalf("close-finished = %d %q", closed.Code, closed.Body.String())
 	}
 
@@ -419,7 +419,7 @@ func TestWorkspaceConversationChrome(t *testing.T) {
 		`id="conversation-title"`,
 		`id="conversation-status"`,
 		"COMPLETED",
-		"Completed in",
+		"in 0ms",
 		`data-run-state="completed"`,
 		`data-run-live="false"`,
 		`id="conv-run-chrome"`,

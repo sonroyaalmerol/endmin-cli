@@ -54,12 +54,12 @@ func DataTable(id string, selectable bool, cols []TableColumn) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\" data-component-type=\"table\" class=\"w-full rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low overflow-x-auto\"><table class=\"w-full border-collapse text-left tabular-nums\"><thead><tr class=\"border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\" data-component-type=\"table\" data-responsive-table class=\"w-full min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low\"><table class=\"w-full border-collapse text-left tabular-nums\"><thead><tr class=\"border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if selectable {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<th scope=\"col\" class=\"w-10 px-gutter-md py-gutter-sm\"><input type=\"checkbox\" data-ui-select-all=\"true\" aria-label=\"Select all rows\" class=\"w-4 h-4 rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-light-outline-variant dark:border-dark-outline-variant text-endfield-volt focus:ring-endfield-volt\"></th>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<th scope=\"col\" class=\"w-10 px-gutter-md py-gutter-sm\"><input type=\"checkbox\" data-ui-select-all=\"true\" aria-label=\"Select all rows\" class=\"w-4 h-4 rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-light-outline-variant dark:border-dark-outline-variant ef-accent-on focus:ring-endfield-volt\"></th>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -96,7 +96,7 @@ func DataTable(id string, selectable bool, cols []TableColumn) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "\" hx-swap=\"outerHTML\" class=\"inline-flex items-center gap-gutter-xs hover:text-endfield-volt uppercase\"><span>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "\" hx-swap=\"outerHTML\" class=\"inline-flex items-center gap-gutter-xs hover:ef-accent-on uppercase\"><span>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -114,12 +114,12 @@ func DataTable(id string, selectable bool, cols []TableColumn) templ.Component {
 					return templ_7745c5c3_Err
 				}
 				if col.SortDir == "asc" {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<span class=\"material-symbols-outlined text-body-md text-endfield-volt\" aria-hidden=\"true\">arrow_upward</span>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<span class=\"material-symbols-outlined text-body-md ef-accent-on\" aria-hidden=\"true\">arrow_upward</span>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				} else if col.SortDir == "desc" {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "<span class=\"material-symbols-outlined text-body-md text-endfield-volt\" aria-hidden=\"true\">arrow_downward</span>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "<span class=\"material-symbols-outlined text-body-md ef-accent-on\" aria-hidden=\"true\">arrow_downward</span>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

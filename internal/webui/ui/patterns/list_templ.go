@@ -77,7 +77,7 @@ func IconList(items []ListItem) templ.Component {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var2 = []any{"material-symbols-outlined text-headline-sm shrink-0",
-						templ.KV("text-endfield-volt", item.IconTone == "" || item.IconTone == "volt"),
+						templ.KV("ef-accent-on", item.IconTone == "" || item.IconTone == "volt"),
 						templ.KV("text-light-tertiary dark:text-dark-tertiary", item.IconTone == "tertiary"),
 						templ.KV("text-success", item.IconTone == "success"),
 						templ.KV("text-light-error dark:text-dark-error", item.IconTone == "error"),

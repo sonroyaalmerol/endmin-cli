@@ -11,9 +11,19 @@ import (
 templ WorkspacePage(p Page, w Workspace) {
 	{{ chrome := w.Chrome }}
 	@Layout(p) {
-		<main id="workspace-shell" class="ef-rise relative z-10 flex min-h-0 min-w-0 flex-1 overflow-hidden">
+		<main id="workspace-shell" data-side-open="false" class="ef-rise relative z-10 flex min-h-0 min-w-0 flex-1 overflow-hidden">
+			<div data-sidebar-backdrop hidden class="fixed inset-0 z-40 bg-dark-surface-dim/75 md:hidden"></div>
 			@WorkspaceSidebar(w)
 			<section class="flex min-h-0 min-w-0 flex-1 flex-col">
+				<div class="flex shrink-0 items-center gap-gutter-sm border-b border-light-outline-variant bg-light-surface-container-low px-gutter-sm py-gutter-xs dark:border-dark-outline-variant dark:bg-dark-surface-container-low md:hidden">
+					<button type="button" class="btn-icon" data-workspace-menu aria-expanded="false" aria-label="Show conversations">
+						<span class="material-symbols-outlined text-body-md" aria-hidden="true">menu</span>
+					</button>
+					<span class="min-w-0 flex-1 truncate font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Conversations</span>
+					<a href="/workspace" class="btn-icon" aria-label="New conversation">
+						<span class="material-symbols-outlined text-body-md" aria-hidden="true">add</span>
+					</a>
+				</div>
 				if w.RunID == "" {
 					<div class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-gutter-md py-gutter-xl scroll-thin">
 						<div class="flex w-full max-w-3xl flex-col gap-gutter-xl">
@@ -29,21 +39,23 @@ templ WorkspacePage(p Page, w Workspace) {
 					@ConversationHeader(chrome)
 					<div class="relative flex min-h-0 min-w-0 flex-1">
 						<div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
-							<div id="conversation-scroll" class="min-h-0 flex-1 overflow-y-auto scroll-thin">
-								<div class="mx-auto flex w-full max-w-3xl flex-col px-gutter-md py-gutter-lg">
-									<div id="stream" class="flex min-w-0 flex-col gap-gutter-sm" sse-swap="item" hx-swap="beforeend">
-										@EmptyThread(w)
-										for _, it := range w.Items {
-											@StreamItemView(it, w.RunID, w.Chrome.Status.Live())
-										}
+							<div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
+								<div id="conversation-scroll" class="min-h-0 flex-1 overflow-y-auto scroll-thin">
+									<div class="mx-auto flex w-full max-w-3xl flex-col px-gutter-md py-gutter-lg">
+										<div id="stream" class="flex min-w-0 flex-col gap-gutter-sm" sse-swap="item" hx-swap="beforeend">
+											@EmptyThread(w)
+											for _, it := range w.Items {
+												@StreamItemView(it, w.RunID, w.Chrome.Status.Live())
+											}
+										</div>
+										@RunSummaryBlock(chrome)
 									</div>
-									@RunSummaryBlock(chrome)
 								</div>
+								<button id="jump-latest" type="button" hidden class="absolute bottom-4 left-1/2 z-10 -translate-x-1/2 items-center gap-gutter-xs rounded-full border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-high dark:bg-dark-surface-container-high px-gutter-md py-gutter-xs font-mono text-label-sm uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface shadow-lg">
+									<span class="material-symbols-outlined text-body-md ef-accent-on" aria-hidden="true">arrow_downward</span>
+									Jump to latest
+								</button>
 							</div>
-							<button id="jump-latest" type="button" hidden class="absolute bottom-24 left-1/2 z-10 -translate-x-1/2 items-center gap-gutter-xs rounded-full border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-high dark:bg-dark-surface-container-high px-gutter-md py-gutter-xs font-mono text-label-sm uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface shadow-lg">
-								<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">arrow_downward</span>
-								Jump to latest
-							</button>
 							@ComposerBox(w.Composer)
 						</div>
 						@Overview(chrome)
@@ -61,18 +73,25 @@ templ WorkspacePage(p Page, w Workspace) {
 templ EmptyThread(w Workspace) {
 	if len(w.Items) == 0 {
 		<div data-empty-thread class="flex flex-col items-center gap-gutter-xs py-gutter-xl text-center">
-			<span class="material-symbols-outlined text-headline-lg text-endfield-volt" aria-hidden="true">bolt</span>
+			<span class="material-symbols-outlined text-headline-lg ef-accent-on" aria-hidden="true">bolt</span>
 			<p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">The run is starting. The first events will stream in here.</p>
 		</div>
 	}
 }
 
 templ WorkspaceSidebar(w Workspace) {
-	<aside id="sidebar" class="hidden w-60 shrink-0 flex-col gap-gutter-sm border-r border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low p-gutter-sm md:flex">
-		<a href="/workspace" class="flex items-center justify-center gap-gutter-sm rounded-xs border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm font-label text-label-lg uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface transition-colors duration-state-change hover:border-endfield-volt">
-			<span class="material-symbols-outlined text-body-md text-endfield-volt" aria-hidden="true">add</span>
-			New conversation
-		</a>
+	<aside id="sidebar" class="workspace-sidebar w-64 shrink-0 flex-col gap-gutter-sm border-r border-light-outline-variant bg-light-surface-container-low p-gutter-sm dark:border-dark-outline-variant dark:bg-dark-surface-container-low" data-mobile-open="false">
+		<div class="flex items-center gap-gutter-xs">
+			<a href="/workspace" class="flex min-w-0 flex-1 items-center justify-center gap-gutter-sm rounded-xs border border-light-outline-variant px-gutter-md py-gutter-sm font-label text-label-lg uppercase tracking-wider text-light-on-surface transition-colors duration-state-change hover:border-endfield-volt dark:border-dark-outline-variant dark:text-dark-on-surface">
+				<span class="material-symbols-outlined text-body-md ef-accent-on" aria-hidden="true">add</span>
+				New conversation
+			</a>
+			<div class="md:hidden">
+				<button type="button" class="btn-icon" data-workspace-menu aria-label="Hide conversations">
+					<span class="material-symbols-outlined text-body-md" aria-hidden="true">close</span>
+				</button>
+			</div>
+		</div>
 		@ConversationList(w.Runs, w.RunID)
 	</aside>
 }
@@ -105,7 +124,11 @@ templ ConversationList(runs []RunLink, active string) {
 						<span class={ "mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", state.DotClass, templ.KV("ef-pulse", state.Pulse) } aria-hidden="true"></span>
 						<span class="flex min-w-0 flex-1 flex-col">
 							<span class="truncate font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">{ fallback(run.Task, "Untitled conversation") }</span>
-							<span class={ "truncate font-mono text-label-sm uppercase", state.TextClass }>{ state.Label } · <span { DurationAttrs(run.Started, run.StopAt())... }>{ run.Duration }</span></span>
+							<span class="flex min-w-0 items-center gap-1 font-mono text-label-sm">
+								<span class={ "shrink-0 uppercase", state.TextClass }>{ state.Label }</span>
+								<span class="shrink-0 text-light-on-surface-variant dark:text-dark-on-surface-variant">·</span>
+								<span class="truncate normal-case text-light-on-surface-variant dark:text-dark-on-surface-variant" { DurationAttrs(run.Started, run.StopAt())... }>{ run.Duration }</span>
+							</span>
 						</span>
 					</a>
 				}
@@ -115,58 +138,45 @@ templ ConversationList(runs []RunLink, active string) {
 }
 
 templ ComposerBox(c Composer) {
-	<div id="composer" class="min-w-0 border-t border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface px-gutter-md py-gutter-sm">
+	<div id="composer" class="min-w-0 bg-light-surface px-gutter-md py-gutter-sm dark:bg-dark-surface">
 		<div class="mx-auto w-full max-w-3xl">
 			if c.RunID == "" {
 				<form class="composer-box" hx-post="/runs" hx-disabled-elt="find button[type='submit']">
 					@ComposerInput(c, false)
-					<div class="mt-gutter-sm flex min-w-0 flex-wrap items-center gap-gutter-sm">
+					<input type="hidden" name="cwd" value={ c.Cwd } data-cwd-input/>
+					<div class="mt-1 flex min-w-0 flex-wrap items-center gap-gutter-sm">
 						@ComposerModelField(c)
 						@ComposerEffortField(c)
 						<button type="button" class="composer-chip min-w-0" data-dir-browse="cwd" title={ c.Cwd }>
 							<span class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">folder_open</span>
-							<span class="max-w-40 truncate" data-cwd-label>{ fallback(c.Cwd, "Choose folder") }</span>
+							<span class="max-w-[10rem] truncate" data-cwd-label>{ CwdLabel(c.Cwd) }</span>
 						</button>
-						<details class="min-w-0" data-dirs-details>
-							<summary class="composer-chip list-none cursor-pointer">Directories</summary>
-							<div class="mt-gutter-sm flex min-w-0 flex-col gap-gutter-xs rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-sm">
-								<div class="flex min-w-0 items-end gap-gutter-xs">
-									<div class="min-w-0 flex-1">
-										@primitives.Input(primitives.InputProps{
-											Name:        "cwd",
-											Value:       c.Cwd,
-											Label:       "Working directory",
-											Placeholder: "/path/to/project",
-											Attributes: templ.Attributes{
-												"aria-label":    "Working directory",
-												"data-cwd-input": "",
-											},
-										})
-									</div>
-									<button type="button" class="composer-chip shrink-0" data-dir-browse="cwd">
-										<span class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">folder_open</span>
-										Browse
-									</button>
-								</div>
-								@primitives.Textarea(primitives.TextareaProps{
-									Name:  "add_dirs",
-									Rows:  2,
-									Value: c.AddDirs,
-									Label: "Additional directories",
-									Attributes: templ.Attributes{
-										"placeholder":       "One path per line, commas also accepted",
-										"aria-label":        "Additional working directories",
-										"data-add-dirs-input": "",
-									},
-								})
-								<button type="button" class="composer-chip self-start" data-dir-browse="add_dirs">
-									<span class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">create_new_folder</span>
-									Add folder
-								</button>
-							</div>
-						</details>
-						<span class="ml-auto hidden font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant sm:inline">Enter to send · Shift+Enter for newline</span>
-						@ComposerSendButton(false)
+						<button type="button" class="composer-chip" data-dirs-toggle aria-expanded="false" aria-controls="composer-dirs">
+							<span class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">create_new_folder</span>
+							Directories
+						</button>
+						<div class="ml-auto flex shrink-0 items-center gap-gutter-sm">
+							@ComposerSendButton(false)
+						</div>
+					</div>
+					<div id="composer-dirs" data-dirs-panel hidden class="mt-gutter-sm min-w-0">
+						<div class="flex min-w-0 flex-col gap-gutter-xs rounded-xs border border-light-outline-variant bg-light-surface-container-lowest p-gutter-sm dark:border-dark-outline-variant dark:bg-dark-surface-container-lowest">
+							@primitives.Textarea(primitives.TextareaProps{
+								Name:  "add_dirs",
+								Rows:  2,
+								Value: c.AddDirs,
+								Label: "Additional directories",
+								Attributes: templ.Attributes{
+									"placeholder":         "One path per line, commas also accepted",
+									"aria-label":          "Additional working directories",
+									"data-add-dirs-input": "",
+								},
+							})
+							<button type="button" class="composer-chip self-start" data-dir-browse="add_dirs">
+								<span class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">create_new_folder</span>
+								Add folder
+							</button>
+						</div>
 					</div>
 				</form>
 			} else {
@@ -178,7 +188,7 @@ templ ComposerBox(c Composer) {
 					hx-disabled-elt="find button[type='submit']"
 				>
 					@ComposerInput(c, !c.Live)
-					<div class="mt-gutter-sm flex min-w-0 flex-wrap items-center gap-gutter-sm">
+					<div class="mt-1 flex min-w-0 flex-wrap items-center gap-gutter-sm">
 						<select name="mode" data-composer-mode class="composer-select" aria-label="Delivery mode" disabled?={ !c.Live }>
 							for _, option := range ModeSelectOptions(c) {
 								<option value={ option.Value } selected?={ option.Selected }>{ option.Label }</option>
@@ -186,16 +196,15 @@ templ ComposerBox(c Composer) {
 						</select>
 						@ComposerModelField(c)
 						@ComposerEffortField(c)
-						{{ cwdLabel := c.Cwd }}
 						<details class="min-w-0">
-							<summary class="composer-chip list-none cursor-pointer" title={ cwdLabel }>
+							<summary class="composer-chip list-none" title={ c.Cwd }>
 								<span class="material-symbols-outlined text-body-md" aria-hidden="true">folder_open</span>
-								<span class="max-w-40 truncate">{ fallback(c.Cwd, "cwd") }</span>
+								<span class="max-w-[10rem] truncate">{ CwdLabel(c.Cwd) }</span>
 							</summary>
-							<div class="mt-gutter-sm flex min-w-0 flex-col gap-gutter-xs rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-sm font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-								<span class="break-all">cwd: { fallback(c.Cwd, "—") }</span>
+							<div class="mt-gutter-sm flex min-w-0 flex-col gap-gutter-xs rounded-xs border border-light-outline-variant bg-light-surface-container-lowest p-gutter-sm font-mono text-label-sm text-light-on-surface-variant dark:border-dark-outline-variant dark:bg-dark-surface-container-lowest dark:text-dark-on-surface-variant">
+								<span class="break-all normal-case">cwd: { fallback(c.Cwd, "—") }</span>
 								if c.AddDirs != "" {
-									<span class="break-all whitespace-pre-wrap">add dirs: { c.AddDirs }</span>
+									<span class="break-all whitespace-pre-wrap normal-case">add dirs: { c.AddDirs }</span>
 								}
 							</div>
 						</details>
@@ -208,12 +217,14 @@ templ ComposerBox(c Composer) {
 							hx-target="#run-status"
 							hx-swap="outerHTML"
 							hx-confirm="Close this run?"
+							data-confirm-label="Close run"
 						>
 							<span class="material-symbols-outlined text-body-md" aria-hidden="true">cancel</span>
 							Close
 						</button>
-						<span class="ml-auto hidden font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant sm:inline">Enter to send · Shift+Enter for newline</span>
-						@ComposerSendButton(!c.Live)
+						<div class="ml-auto flex shrink-0 items-center gap-gutter-sm">
+							@ComposerSendButton(!c.Live)
+						</div>
 					</div>
 				</form>
 			}
@@ -227,7 +238,7 @@ templ ComposerInput(c Composer, disabled bool) {
 		rows="2"
 		required
 		data-composer-input
-		class="max-h-64 min-h-12 w-full resize-none bg-transparent px-gutter-sm py-gutter-xs font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant dark:text-dark-on-surface dark:placeholder:text-dark-on-surface-variant focus:outline-none"
+		class="max-h-64 min-h-11 w-full resize-none bg-transparent px-gutter-sm py-gutter-xs font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant dark:text-dark-on-surface dark:placeholder:text-dark-on-surface-variant focus:outline-none"
 		placeholder={ fallback(c.Text, "Describe the next refactor, test, or fix…") }
 		aria-label="Directive"
 		if disabled {
@@ -239,7 +250,7 @@ templ ComposerInput(c Composer, disabled bool) {
 templ ComposerSendButton(disabled bool) {
 	<button
 		type="submit"
-		class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-endfield-volt text-dark-on-primary transition-opacity duration-state-change hover:opacity-90 disabled:opacity-40"
+		class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-endfield-volt text-dark-on-primary transition-opacity duration-state-change hover:opacity-90 disabled:opacity-40"
 		aria-label="Send directive"
 		if disabled {
 			disabled
@@ -250,17 +261,19 @@ templ ComposerSendButton(disabled bool) {
 }
 
 templ ComposerModelField(c Composer) {
+	{{ current := c.Model }}
 	if len(c.Models) == 0 {
 		<input
 			type="text"
 			name="model"
 			value={ c.Model }
 			placeholder="default model"
+			title={ c.Model }
 			class="composer-select"
 			{ composerSelectAttrs(c, "model")... }
 		/>
 	} else {
-		<select name="model" class="composer-select" { composerSelectAttrs(c, "model")... }>
+		<select name="model" class="composer-select" title={ current } { composerSelectAttrs(c, "model")... }>
 			for _, option := range ModelSelectOptions(c) {
 				<option value={ option.Value } selected?={ option.Selected }>{ option.Label }</option>
 			}

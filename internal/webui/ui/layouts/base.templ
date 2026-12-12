@@ -34,9 +34,9 @@ templ Base(p Props) {
 			<script src={ templ.URL("/static/ui.js?v=" + p.AssetVersion) } defer></script>
 			<script src={ templ.URL("/static/app.js?v=" + p.AssetVersion) } defer></script>
 		</head>
-		<body class="min-h-screen bg-light-surface text-light-on-surface dark:bg-dark-surface dark:text-dark-on-surface font-body antialiased">
+		<body class="h-dvh overflow-hidden bg-light-surface font-body text-light-on-surface antialiased dark:bg-dark-surface dark:text-dark-on-surface">
 			<div
-				class="min-h-screen flex flex-col overflow-x-hidden bg-light-surface dark:bg-dark-surface"
+				class="relative flex h-full min-h-0 flex-col overflow-hidden bg-light-surface dark:bg-dark-surface"
 				hx-ext="sse"
 				if p.StreamURL != "" {
 					sse-connect={ templ.URL(p.StreamURL) }
@@ -48,8 +48,8 @@ templ Base(p Props) {
 						<circle cx="450" cy="450" r="300" stroke="#76777C" stroke-width="1"></circle>
 					</svg>
 				</div>
-				<header class="relative z-20 min-h-14 border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low px-gutter-md lg:px-gutter-lg py-gutter-sm flex flex-wrap items-center justify-between gap-gutter-sm md:gap-gutter-md">
-					<div class="order-1 flex w-full min-w-0 flex-wrap items-center gap-gutter-sm md:w-auto md:flex-1 md:gap-gutter-md">
+				<header class="relative z-20 flex shrink-0 flex-wrap items-center gap-x-gutter-md gap-y-gutter-xs border-b border-light-outline-variant bg-light-surface-container-low px-gutter-md py-gutter-sm dark:border-dark-outline-variant dark:bg-dark-surface-container-low lg:px-gutter-lg">
+					<div class="flex min-w-0 flex-1 items-center gap-gutter-md">
 						<a href="/workspace" class="flex min-w-0 items-center gap-gutter-sm">
 							<svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true" class="shrink-0">
 								<polygon points="3,2 21,2 22,3 22,18 18,22 3,22 2,21 2,3" stroke="#FFE100" stroke-width="1.75" fill="#1A1C20"></polygon>
@@ -62,46 +62,53 @@ templ Base(p Props) {
 								<span class="max-w-[46vw] truncate font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant sm:max-w-xs">{ p.Repo }</span>
 							</div>
 						</a>
-						<nav aria-label="Primary workspace navigation" class="flex w-full flex-wrap items-center gap-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant pt-gutter-xs md:w-auto md:border-t-0 md:border-l md:pt-0 md:pl-gutter-lg">
-						for _, item := range p.Nav {
-							<a
-								href={ templ.URL(item.Href) }
-								if item.Current {
-									aria-current="page"
-								}
-								class={
-									"px-gutter-md py-gutter-xs rounded-xs font-label text-label-lg uppercase tracking-wider transition-colors duration-state-change",
-									templ.KV("ef-scan", item.Current),
-									templ.KV("bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border-b-2 border-endfield-volt", item.Current),
-									templ.KV("border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-endfield-volt", !item.Current),
-								}
-							>
-								{ item.Label }
-							</a>
-						}
+						<nav aria-label="Primary workspace navigation" class="hidden items-center gap-gutter-xs md:flex">
+							@NavLinks(p.Nav)
 						</nav>
 					</div>
-					<div class="order-2 flex w-full min-w-0 flex-wrap items-center justify-between gap-gutter-sm md:w-auto md:justify-end">
+					<div class="flex shrink-0 items-center gap-gutter-sm md:gap-gutter-md">
 						@primitives.ThemeToggle()
 						@p.Status
 					</div>
+					<nav aria-label="Primary workspace navigation" class="flex w-full items-center gap-gutter-xs border-t border-light-outline-variant pt-gutter-xs dark:border-dark-outline-variant md:hidden">
+						@NavLinks(p.Nav)
+					</nav>
 				</header>
 				{ children... }
-				<footer class="relative z-10 border-t border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest px-gutter-lg py-gutter-xs flex flex-wrap items-center justify-between gap-gutter-md font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-					<div class="flex items-center gap-gutter-md">
+				<footer class="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-gutter-md border-t border-light-outline-variant bg-light-surface-container-lowest px-gutter-md py-gutter-xs font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:border-dark-outline-variant dark:bg-dark-surface-container-lowest dark:text-dark-on-surface-variant lg:px-gutter-lg">
+					<div class="flex min-w-0 items-center gap-gutter-md">
 						<span class="text-light-on-surface dark:text-dark-on-surface">PRTS-CODE &#47;&#47; ENDMIN</span>
 						<span>BUILD { p.AssetVersion }</span>
 					</div>
-					<div class="flex flex-wrap items-center gap-gutter-md">
+					<div class="hidden flex-wrap items-center gap-gutter-md md:flex">
 						<span>CMD + ENTER &#47;&#47; EXECUTE</span>
 						<span>ESC &#47;&#47; CLOSE</span>
 					</div>
 				</footer>
 			</div>
-			<div id="toasts" class="fixed bottom-12 right-4 z-50 flex flex-col gap-gutter-sm w-96 max-w-[calc(100vw-2rem)]" aria-live="polite"></div>
+			<div id="toasts" class="fixed bottom-12 right-4 z-50 flex w-96 max-w-[calc(100vw-2rem)] flex-col gap-gutter-sm" aria-live="polite"></div>
 			<div id="modal-root"></div>
 			<div id="drawer-root"></div>
 			@patterns.ConfirmDialog()
 		</body>
 	</html>
+}
+
+templ NavLinks(nav []NavLink) {
+	for _, item := range nav {
+		<a
+			href={ templ.URL(item.Href) }
+			if item.Current {
+				aria-current="page"
+			}
+			class={
+				"px-gutter-md py-gutter-xs rounded-xs font-label text-label-lg uppercase tracking-wider transition-colors duration-state-change",
+				templ.KV("ef-scan", item.Current),
+				templ.KV("bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border-b-2 border-endfield-volt", item.Current),
+				templ.KV("border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-endfield-volt", !item.Current),
+			}
+		>
+			{ item.Label }
+		</a>
+	}
 }

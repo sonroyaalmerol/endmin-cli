@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/vfs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
@@ -70,7 +69,7 @@ func (s *Server) handleWorkflowRun(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusNotFound, "Workflow run not found")
 		return
 	}
-	entries, err := workflowRunEntries(store, id, true)
+	files, err := workflowRunFiles(store, id, true)
 	if err != nil {
 		page.Error = workflowStoreMessage(err)
 		s.render(w, r, http.StatusOK, views.WorkflowRunPageView(page))
@@ -84,22 +83,19 @@ func (s *Server) handleWorkflowRun(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	page.Files = workflowFileViews(entries)
-	page.Knowledge = workflowHasKnowledge(entries, id)
+	knowledgePrefix := "runs/" + id + "/knowledge/"
+	for _, file := range files {
+		if strings.HasPrefix(file.Key, knowledgePrefix) {
+			page.KnowledgeFiles = append(page.KnowledgeFiles, file)
+			continue
+		}
+		page.Files = append(page.Files, file)
+	}
+	page.Knowledge = len(page.KnowledgeFiles) > 0
 	if data, readErr := store.FS.ReadFile("runs/" + id + "/state.json"); readErr == nil {
 		page.StateJSON, page.StateOK = workflowPrettyJSON(data)
 	}
 	s.render(w, r, http.StatusOK, views.WorkflowRunPageView(page))
-}
-
-func workflowHasKnowledge(entries []vfs.Entry, id string) bool {
-	prefix := "runs/" + id + "/knowledge/"
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Path, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Server) handleWorkflowFile(w http.ResponseWriter, r *http.Request) {

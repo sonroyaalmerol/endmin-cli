@@ -15,7 +15,7 @@ templ CommandPalette(searchURL string, initialItems []CommandItem) {
 		class="rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border-2 border-endfield-volt p-0 max-w-xl w-full backdrop:bg-dark-surface-dim/80 m-auto overflow-hidden"
 	>
 		<div class="flex items-center gap-gutter-sm px-gutter-lg py-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest">
-			<span class="material-symbols-outlined text-headline-sm text-endfield-volt" aria-hidden="true">terminal</span>
+			<span class="material-symbols-outlined text-headline-sm ef-accent-on" aria-hidden="true">terminal</span>
 			<input
 				type="search"
 				name="q"
@@ -48,7 +48,7 @@ templ CommandPaletteResults(items []CommandItem) {
 			>
 				<div class="flex items-center gap-gutter-md">
 					if item.Icon != "" {
-						<span class="material-symbols-outlined text-headline-sm text-endfield-volt" aria-hidden="true">{ item.Icon }</span>
+						<span class="material-symbols-outlined text-headline-sm ef-accent-on" aria-hidden="true">{ item.Icon }</span>
 					}
 					<div class="flex flex-col">
 						<span class="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">{ item.Label }</span>

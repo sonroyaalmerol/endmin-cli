@@ -126,7 +126,7 @@ func Drawer(p DrawerProps) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "</div><button type=\"button\" data-ui-close-drawer=\"true\" aria-label=\"Close panel\" class=\"text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-endfield-volt\"><span class=\"material-symbols-outlined text-headline-sm\" aria-hidden=\"true\">close</span></button></header><div class=\"flex-1 overflow-y-auto p-gutter-lg flex flex-col gap-gutter-md\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "</div><button type=\"button\" data-ui-close-drawer=\"true\" aria-label=\"Close panel\" class=\"text-light-on-surface-variant dark:text-dark-on-surface-variant hover:ef-accent-on\"><span class=\"material-symbols-outlined text-headline-sm\" aria-hidden=\"true\">close</span></button></header><div class=\"flex-1 overflow-y-auto p-gutter-lg flex flex-col gap-gutter-md\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

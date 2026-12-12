@@ -8,11 +8,11 @@ import (
 )
 
 templ TraceEmpty() {
-	<div class="flex min-w-0 flex-col rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low">
+	<div class="flex min-w-0 flex-col rounded-xs border border-light-outline-variant bg-light-surface-container-low dark:border-dark-outline-variant dark:bg-dark-surface-container-low">
 		<div class="h-1 hazard-stripe"></div>
-		<div class="flex flex-col gap-gutter-xs border-b border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg">
-			<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">TRACE</div>
-			<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Tool Execution Span</h2>
+		<div class="flex flex-col gap-gutter-xs border-b border-light-outline-variant p-gutter-lg dark:border-dark-outline-variant">
+			<div class="font-mono text-label-sm tracking-wider text-light-primary dark:text-dark-primary">TRACE</div>
+			<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">No trace selected</h2>
 		</div>
 		<div class="p-gutter-lg">
 			@primitives.EmptyState("manage_search", "No trace selected", "Select a run to inspect its trace.")
@@ -22,23 +22,20 @@ templ TraceEmpty() {
 }
 
 templ TracePane(t TracePage) {
-	<div class="flex min-w-0 flex-col rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low">
+	<div class="flex min-w-0 flex-col rounded-xs border border-light-outline-variant bg-light-surface-container-low dark:border-dark-outline-variant dark:bg-dark-surface-container-low">
 		<div class="h-1 hazard-stripe"></div>
-		<div class="flex flex-col gap-gutter-xs border-b border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg">
-			<div class="break-all font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">{ "TRACE // " + t.RunID }</div>
-			<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Tool Execution Span</h2>
+		<div class="flex flex-col gap-gutter-xs border-b border-light-outline-variant p-gutter-lg dark:border-dark-outline-variant">
+			<div class="min-w-0 break-all font-mono text-label-sm tracking-wider text-light-primary dark:text-dark-primary">{ "TRACE // " + t.RunID }</div>
+			<h2 class="break-words font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">{ fallback(ShortTask(t.Task), "Run trace") }</h2>
 			<div class="flex flex-wrap items-center gap-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
 				@RunStateBadge(t.State)
-				<span { DurationAttrs(t.StartedAt, t.EndedAt)... }>{ t.Duration }</span>
+				<span class="normal-case" { DurationAttrs(t.StartedAt, t.EndedAt)... }>{ t.Duration }</span>
 				<span>{ strconv.Itoa(len(t.Events)) } of { strconv.Itoa(t.Total) } events</span>
 			</div>
-			if t.Task != "" {
-				<div class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ ShortTask(t.Task) }</div>
-			}
 		</div>
-		<div class="flex flex-wrap items-center gap-gutter-xs border-b border-light-outline-variant dark:border-dark-outline-variant px-gutter-md" role="tablist">
+		<div class="flex min-w-0 items-center gap-gutter-xs overflow-x-auto border-b border-light-outline-variant px-gutter-sm dark:border-dark-outline-variant" role="tablist">
 			<a
-				class="shrink-0 whitespace-nowrap border-b-2 border-transparent px-gutter-md py-gutter-xs font-label text-label-lg uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant aria-selected:border-endfield-volt aria-selected:text-light-on-surface aria-selected:dark:text-dark-on-surface"
+				class="side-tab shrink-0 whitespace-nowrap"
 				role="tab"
 				aria-selected={ strconv.FormatBool(t.Filter == "") }
 				href={ templ.URL("/history/" + url.PathEscape(t.RunID)) }
@@ -46,10 +43,10 @@ templ TracePane(t TracePage) {
 				hx-target="#trace"
 				hx-swap="innerHTML"
 				hx-push-url="true"
-			>ALL</a>
+			>All</a>
 			for _, typ := range t.Types {
 				<a
-					class="shrink-0 whitespace-nowrap border-b-2 border-transparent px-gutter-md py-gutter-xs font-label text-label-lg uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant aria-selected:border-endfield-volt aria-selected:text-light-on-surface aria-selected:dark:text-dark-on-surface"
+					class="side-tab shrink-0 whitespace-nowrap"
 					role="tab"
 					aria-selected={ strconv.FormatBool(t.Filter == typ) }
 					href={ templ.URL("/history/" + url.PathEscape(t.RunID) + "?type=" + url.QueryEscape(typ)) }
@@ -57,7 +54,7 @@ templ TracePane(t TracePage) {
 					hx-target="#trace"
 					hx-swap="innerHTML"
 					hx-push-url="true"
-				>{ typ }</a>
+				>{ HumanizeEventType(typ) }</a>
 			}
 		</div>
 		<div class="flex min-w-0 flex-col gap-gutter-sm p-gutter-md">
@@ -70,12 +67,14 @@ templ TracePane(t TracePage) {
 			} else {
 				for _, event := range t.Events {
 					<div class="trace-row min-w-0">
-						<details class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container">
-							<summary class="flex cursor-pointer items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">
-								<span class="break-all">{ strconv.Itoa(event.Index) + ". " + event.Type }</span>
-								<span class="shrink-0 text-light-on-surface-variant dark:text-dark-on-surface-variant">{ event.Time }</span>
+						<details class="min-w-0 rounded-xs border border-light-outline-variant bg-light-surface-container dark:border-dark-outline-variant dark:bg-dark-surface-container">
+							<summary class="flex cursor-pointer items-center gap-gutter-sm px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">
+								<span class="shrink-0 tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ strconv.Itoa(event.Index) + "." }</span>
+								<span class="min-w-0 flex-1 truncate normal-case">{ HumanizeEventType(event.Type) }</span>
+								<span class="shrink-0 normal-case text-light-on-surface-variant dark:text-dark-on-surface-variant">{ event.Time }</span>
+								<span data-chevron class="material-symbols-outlined shrink-0 text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">expand_more</span>
 							</summary>
-							<div class="flex min-w-0 flex-col gap-gutter-xs border-t border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm">
+							<div class="flex min-w-0 flex-col gap-gutter-xs border-t border-light-outline-variant px-gutter-md py-gutter-sm dark:border-dark-outline-variant">
 								if event.Summary != "" {
 									<div class="break-words whitespace-pre-wrap font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ event.Summary }</div>
 								}
