@@ -59,7 +59,7 @@ type Config struct {
 }
 
 func (c Config) validate() (Config, error) {
-	c.Issuer = strings.TrimRight(strings.TrimSpace(c.Issuer), "/")
+	c.Issuer = strings.TrimSpace(c.Issuer)
 	c.ClientID = strings.TrimSpace(c.ClientID)
 	c.RedirectURL = strings.TrimSpace(c.RedirectURL)
 	c.ClientAuth = strings.ToLower(strings.TrimSpace(c.ClientAuth))

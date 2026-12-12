@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -422,10 +423,8 @@ func claimMatches(claims map[string]any, key string, wanted []string) bool {
 		return len(values) > 0
 	}
 	for _, value := range values {
-		for _, want := range wanted {
-			if value == want {
-				return true
-			}
+		if slices.Contains(wanted, value) {
+			return true
 		}
 	}
 	return false

@@ -25,3 +25,13 @@ func TestMarkRefreshPrunesStaleTokens(t *testing.T) {
 		t.Fatal("markRefresh accepted a token inside the cooldown")
 	}
 }
+
+func TestValidateKeepsIssuerTrailingSlash(t *testing.T) {
+	cfg, err := Config{Issuer: " https://idp.example/app/ ", ClientID: "id", RedirectURL: "https://rp.example/auth/callback"}.validate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Issuer != "https://idp.example/app/" {
+		t.Fatalf("issuer = %q", cfg.Issuer)
+	}
+}

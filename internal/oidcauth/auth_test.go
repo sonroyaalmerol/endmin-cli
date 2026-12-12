@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -218,9 +219,7 @@ func (o *fakeOP) claims(extra map[string]any) map[string]any {
 		"name":               "Alice Example",
 		"sid":                "sid-1",
 	}
-	for key, value := range extra {
-		claims[key] = value
-	}
+	maps.Copy(claims, extra)
 	o.mu.Lock()
 	mutate := o.mutate
 	o.mu.Unlock()
@@ -260,9 +259,7 @@ func (o *fakeOP) logoutToken(claims map[string]any) string {
 			"http://schemas.openid.net/event/backchannel-logout": map[string]any{},
 		},
 	}
-	for key, value := range claims {
-		base[key] = value
-	}
+	maps.Copy(base, claims)
 	return o.sign(base)
 }
 
@@ -276,9 +273,7 @@ func (o *fakeOP) userinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims := map[string]any{}
-	for key, value := range o.userInfo {
-		claims[key] = value
-	}
+	maps.Copy(claims, o.userInfo)
 	writeJSON(w, claims)
 }
 

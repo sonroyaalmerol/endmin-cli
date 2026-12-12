@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -107,12 +108,8 @@ func (p *Provider) CallbackHandler(w http.ResponseWriter, r *http.Request) error
 			return ErrSubjectMismatch
 		}
 		merged := make(map[string]any, len(userInfo)+len(claims))
-		for key, value := range userInfo {
-			merged[key] = value
-		}
-		for key, value := range claims {
-			merged[key] = value
-		}
+		maps.Copy(merged, userInfo)
+		maps.Copy(merged, claims)
 		claims = merged
 	}
 	if p.cfg.AllowedClaim != "" && !claimMatches(claims, p.cfg.AllowedClaim, p.cfg.AllowedValues) {
