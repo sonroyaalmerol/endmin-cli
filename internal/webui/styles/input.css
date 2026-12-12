@@ -768,9 +768,16 @@ details[open] > summary [data-chevron] { transform: rotate(180deg); }
 }
 .flow-activity-panel {
   margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  width: max-content;
+  max-width: 60%;
+  pointer-events: none;
 }
 .flow-activity {
-  max-width: 32rem;
+  max-width: 100%;
   border: 1px solid var(--flow-border);
   border-radius: var(--radius-xs);
   background-color: var(--flow-panel);
@@ -778,7 +785,9 @@ details[open] > summary [data-chevron] { transform: rotate(180deg); }
   font-family: var(--font-mono);
   font-size: var(--text-label-sm);
   color: var(--flow-muted);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .flow-activity--warn {
   border-color: var(--flow-failed);

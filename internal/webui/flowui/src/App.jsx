@@ -493,7 +493,7 @@ const FlowView = ({ root }) => {
               ))}
             </div>
           </Panel>
-          <Panel position="bottom-left" className="flow-activity-panel">
+          <Panel position="bottom-center" className="flow-activity-panel">
             {state.activity && !state.ended ? (
               <div className="flow-activity" aria-live="polite">
                 {state.activity}
