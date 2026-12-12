@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -16,6 +17,7 @@ type Tenant struct {
 	Admin           bool
 	AntigravityOff  bool
 	AntigravityHome string
+	Egress          *netguard.Policy
 }
 
 var errTenantOutsideRoot = errors.New("the path is outside your home directory")

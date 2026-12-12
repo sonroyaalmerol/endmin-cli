@@ -387,6 +387,7 @@ func buildTenant(spec TenantSpec) (*Tenant, error) {
 			Admin:           spec.Admin,
 			AntigravityOff:  spec.Antigravity == AntigravityOff,
 			AntigravityHome: antigravityHome(spec),
+			Egress:          spec.Egress,
 		},
 		Restart: restart,
 	})

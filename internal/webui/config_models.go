@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"context"
 	"encoding/json"
 	"net/url"
 	"slices"
@@ -159,12 +160,15 @@ func modelFormFromValues(form url.Values) views.ConfigModelForm {
 	return out
 }
 
-func (s *Server) tenantModelDoc(doc []byte) ([]byte, error) {
+func (s *Server) tenantModelDoc(ctx context.Context, doc []byte) ([]byte, error) {
 	cfg, err := modelconfig.Parse(doc, nil)
 	if err != nil {
 		return nil, modelFormError{detail: err.Error()}
 	}
 	if err := s.tenantDriver(cfg.Driver); err != nil {
+		return nil, err
+	}
+	if err := s.tenantProviderEgress(ctx, cfg.Providers); err != nil {
 		return nil, err
 	}
 	if s.opts.Tenant.AntigravityOff {
@@ -198,6 +202,27 @@ func (s *Server) tenantModelDoc(doc []byte) ([]byte, error) {
 		return nil, modelFormError{detail: err.Error()}
 	}
 	return out, nil
+}
+
+func (s *Server) tenantProviderEgress(ctx context.Context, providers map[string]modelconfig.Provider) error {
+	if s.opts.Tenant == nil || s.opts.Tenant.Egress == nil {
+		return nil
+	}
+	names := make([]string, 0, len(providers))
+	for name := range providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		baseURL := strings.TrimSpace(providers[name].BaseURL)
+		if baseURL == "" {
+			continue
+		}
+		if err := s.opts.Tenant.Egress.CheckURL(ctx, baseURL, nil); err != nil {
+			return modelFormError{field: "providers." + name, detail: "the base URL points to a private or internal address; ask the operator to allow it"}
+		}
+	}
+	return nil
 }
 
 func (s *Server) tenantDriver(driver string) error {

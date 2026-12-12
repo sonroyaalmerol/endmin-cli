@@ -396,7 +396,7 @@ func (s *Server) handleConfigModels(w http.ResponseWriter, r *http.Request) {
 		}
 		form = modelFormFromDoc([]byte(doc))
 		if s.opts.Tenant != nil {
-			sanitized, err := s.tenantModelDoc([]byte(doc))
+			sanitized, err := s.tenantModelDoc(r.Context(), []byte(doc))
 			if err != nil {
 				form.Error = err.Error()
 				s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)
@@ -424,7 +424,7 @@ func (s *Server) handleConfigModels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if s.opts.Tenant != nil {
-			sanitized, err := s.tenantModelDoc(doc)
+			sanitized, err := s.tenantModelDoc(r.Context(), doc)
 			if err != nil {
 				form.Error = err.Error()
 				s.renderModelSection(w, r, http.StatusUnprocessableEntity, form)

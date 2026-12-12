@@ -15,6 +15,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -271,6 +272,80 @@ func TestTenantModelConfigRestrictions(t *testing.T) {
 	}
 	if strings.Contains(body, `value="acp"`) {
 		t.Fatal("tenant config page exposes the acp driver option")
+	}
+}
+
+func TestTenantProviderEgressGuard(t *testing.T) {
+	s, store, _ := newTenantServer(t, func(o *Options) {
+		o.Tenant.Egress = &netguard.Policy{}
+	})
+	for _, tc := range []struct {
+		name    string
+		baseURL string
+	}{
+		{name: "loopback", baseURL: "http://127.0.0.1:11434/v1"},
+		{name: "localhost", baseURL: "http://localhost:8080/v1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := configForm(t, s, "/config/models", url.Values{
+				"driver":              {"api"},
+				"provider.row":        {"p0"},
+				"provider.p0.name":    {"local"},
+				"provider.p0.baseURL": {tc.baseURL},
+			}, loopbackAddr)
+			if resp.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422: %s", resp.Code, resp.Body.String())
+			}
+			body := resp.Body.String()
+			if !strings.Contains(body, "providers.local") || !strings.Contains(body, "private or internal") {
+				t.Fatalf("rejection missing the field and reason: %s", body)
+			}
+		})
+	}
+	raw := configForm(t, s, "/config/models", url.Values{
+		"doc": {`{"driver":"api","providers":{"local":{"baseURL":"http://127.0.0.1:11434/v1"}}}`},
+	}, loopbackAddr)
+	if raw.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("raw doc status = %d, want 422: %s", raw.Code, raw.Body.String())
+	}
+	if !strings.Contains(raw.Body.String(), "providers.local") {
+		t.Fatalf("raw doc rejection missing the field: %s", raw.Body.String())
+	}
+	saved := configForm(t, s, "/config/models", url.Values{
+		"driver":              {"api"},
+		"provider.row":        {"p0"},
+		"provider.p0.name":    {"remote"},
+		"provider.p0.baseURL": {"https://api.example.com/v1"},
+	}, loopbackAddr)
+	if saved.Code != http.StatusSeeOther {
+		t.Fatalf("public base URL status = %d, want 303: %s", saved.Code, saved.Body.String())
+	}
+	stored, err := store.ModelConfig()
+	if err != nil {
+		t.Fatalf("ModelConfig: %v", err)
+	}
+	if got := stored.Providers["remote"].BaseURL; got != "https://api.example.com/v1" {
+		t.Fatalf("stored base URL = %q", got)
+	}
+}
+
+func TestNonTenantProviderBaseURLIsNotGuarded(t *testing.T) {
+	s, store := newSettingsServer(t)
+	resp := configForm(t, s, "/config/models", url.Values{
+		"driver":              {"api"},
+		"provider.row":        {"p0"},
+		"provider.p0.name":    {"local"},
+		"provider.p0.baseURL": {"http://127.0.0.1:11434/v1"},
+	}, loopbackAddr)
+	if resp.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303: %s", resp.Code, resp.Body.String())
+	}
+	stored, err := store.ModelConfig()
+	if err != nil {
+		t.Fatalf("ModelConfig: %v", err)
+	}
+	if got := stored.Providers["local"].BaseURL; got != "http://127.0.0.1:11434/v1" {
+		t.Fatalf("stored base URL = %q", got)
 	}
 }
 
