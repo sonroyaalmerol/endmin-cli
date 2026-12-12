@@ -13,12 +13,11 @@ import (
 )
 
 func flowScripts() []string {
-	return []string{
-		"/static/vendor/dagre.min.js",
-		"/static/vendor/cytoscape.min.js",
-		"/static/vendor/cytoscape-dagre.js",
-		"/static/flow.js",
-	}
+	return []string{"/static/flow.js"}
+}
+
+func flowStyles() []string {
+	return []string{"/static/flow.css"}
 }
 
 func (s *Server) handleFlowList(w http.ResponseWriter, r *http.Request) {
@@ -58,6 +57,7 @@ func (s *Server) handleFlowPage(w http.ResponseWriter, r *http.Request) {
 	st := rec.status()
 	page := s.page(r.Context(), "Endmin // Flow "+id, "flows")
 	page.Scripts = flowScripts()
+	page.Styles = flowStyles()
 	s.render(w, r, http.StatusOK, views.FlowPageView(views.FlowPage{
 		Page:         page,
 		RunID:        rec.runID,
@@ -67,6 +67,8 @@ func (s *Server) handleFlowPage(w http.ResponseWriter, r *http.Request) {
 		State:        st.State(),
 		Duration:     st.DurationLabel(),
 		Live:         !rec.isEnded(),
+		StartedAt:    st.Started,
+		EndedAt:      st.StopAt(),
 		SnapshotURL:  "/runs/" + url.PathEscape(rec.runID) + "/flow",
 		StreamURL:    "/runs/" + url.PathEscape(rec.runID) + "/flow/stream",
 		TraceURL:     "/history/" + url.PathEscape(rec.runID),

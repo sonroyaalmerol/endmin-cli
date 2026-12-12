@@ -16,6 +16,7 @@ templ Layout(p Page) {
 		Admin:        p.Admin,
 		SignedIn:     p.Tenant,
 		Scripts:      p.Scripts,
+		Styles:       p.Styles,
 		Nav: []layouts.NavLink{
 			{Label: "IDE", Href: "/workspace", Current: p.Active == "workspace"},
 			{Label: "Run History", Href: "/history", Current: p.Active == "history"},

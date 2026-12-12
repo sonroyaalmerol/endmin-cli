@@ -21,6 +21,7 @@ type Props struct {
 	SignedIn     bool
 	Nav          []NavLink
 	Scripts      []string
+	Styles       []string
 	Status       templ.Component
 }
 
@@ -33,6 +34,9 @@ templ Base(p Props) {
 			<meta name="htmx-config" content={ `{"includeIndicatorStyles":false}` }/>
 			<title>{ p.Title }</title>
 			<link rel="stylesheet" href={ templ.URL("/static/app.css?v=" + p.AssetVersion) }/>
+			for _, src := range p.Styles {
+				<link rel="stylesheet" href={ templ.URL(src + "?v=" + p.AssetVersion) }/>
+			}
 			<script src={ templ.URL("/static/htmx.min.js?v=" + p.AssetVersion) } defer></script>
 			<script src={ templ.URL("/static/sse.js?v=" + p.AssetVersion) } defer></script>
 			<script src={ templ.URL("/static/ui.js?v=" + p.AssetVersion) } defer></script>

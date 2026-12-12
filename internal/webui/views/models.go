@@ -30,6 +30,7 @@ type Page struct {
 	Username     string
 	Admin        bool
 	Scripts      []string
+	Styles       []string
 }
 
 type RunLink struct {
@@ -867,6 +868,8 @@ type FlowPage struct {
 	StreamURL    string
 	TraceURL     string
 	WorkspaceURL string
+	StartedAt    time.Time
+	EndedAt      time.Time
 }
 
 type Metric struct {

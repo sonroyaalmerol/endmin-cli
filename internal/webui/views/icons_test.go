@@ -99,7 +99,7 @@ func discoverIcons(t *testing.T) map[string]string {
 		isJS := strings.HasSuffix(path, ".js")
 		if isJS {
 			base := filepath.Base(path)
-			if base == "htmx.min.js" || base == "sse.js" {
+			if base == "htmx.min.js" || base == "sse.js" || base == "flow.js" {
 				return nil
 			}
 		}

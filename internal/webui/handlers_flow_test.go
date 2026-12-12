@@ -11,7 +11,7 @@ import (
 
 func TestFlowJSONEndpoint(t *testing.T) {
 	s, _, _ := newTestServer(t)
-	addSyntheticRecord(t, s, "run-flow")
+	addSyntheticRecord(t, s, "run-flow", core.Event{Type: "policy_violation", Data: map[string]any{"reason": "writes outside cwd"}})
 	resp := get(t, s, "/runs/run-flow/flow", nil)
 	if resp.Code != http.StatusOK {
 		t.Fatalf("GET flow status = %d", resp.Code)
@@ -31,6 +31,9 @@ func TestFlowJSONEndpoint(t *testing.T) {
 	}
 	if !delta.Ended {
 		t.Fatal("delta ended = false")
+	}
+	if !strings.Contains(resp.Body.String(), `"title"`) {
+		t.Fatalf("flow snapshot missing title field: %s", resp.Body.String())
 	}
 	unknown := get(t, s, "/runs/missing/flow", nil)
 	if unknown.Code != http.StatusNotFound {
@@ -56,9 +59,14 @@ func TestFlowPages(t *testing.T) {
 		t.Fatalf("GET /flows/run-flow status = %d", page.Code)
 	}
 	pageBody := page.Body.String()
-	for _, want := range []string{"data-flow-run", "data-flow-snapshot=\"/runs/run-flow/flow\"", "data-flow-stream=\"/runs/run-flow/flow/stream\"", "data-flow-action=\"fit\"", "data-flow-filter=\"tool\"", "id=\"flow-canvas\"", "id=\"flow-timeline\"", "id=\"flow-details\"", "data-tabs=\"flow\"", "flow-swatch-running", "flow-swatch-edge", "/static/flow.js"} {
+	for _, want := range []string{"data-flow-run", "data-flow-snapshot=\"/runs/run-flow/flow\"", "data-flow-stream=\"/runs/run-flow/flow/stream\"", "id=\"flow-app\"", "class=\"flow-app\"", "id=\"flow-duration\"", "data-started", "/static/flow.js", "/static/flow.css"} {
 		if !strings.Contains(pageBody, want) {
 			t.Fatalf("flow page missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"vendor/cytoscape", "id=\"flow-canvas\"", "flow-swatch-running"} {
+		if strings.Contains(pageBody, unwanted) {
+			t.Fatalf("flow page still contains %q", unwanted)
 		}
 	}
 	unknown := get(t, s, "/flows/missing", nil)
@@ -109,18 +117,26 @@ func TestFlowPagesKeepCSP(t *testing.T) {
 	}
 }
 
-func TestFlowVendorAssets(t *testing.T) {
+func TestFlowAssets(t *testing.T) {
 	s, _, _ := newTestServer(t)
-	for _, name := range []string{"cytoscape.min.js", "dagre.min.js", "cytoscape-dagre.js"} {
-		resp := get(t, s, "/static/vendor/"+name, nil)
-		if resp.Code != http.StatusOK {
-			t.Fatalf("GET /static/vendor/%s status = %d", name, resp.Code)
-		}
-		if ct := resp.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
-			t.Fatalf("vendor %s content type = %q", name, ct)
-		}
-		if resp.Body.Len() == 0 {
-			t.Fatalf("vendor %s body empty", name)
-		}
+	css := get(t, s, "/static/flow.css", nil)
+	if css.Code != http.StatusOK {
+		t.Fatalf("GET /static/flow.css status = %d", css.Code)
+	}
+	if ct := css.Header().Get("Content-Type"); !strings.Contains(ct, "text/css") {
+		t.Fatalf("flow.css content type = %q", ct)
+	}
+	if css.Body.Len() == 0 {
+		t.Fatal("flow.css body empty")
+	}
+	js := get(t, s, "/static/flow.js", nil)
+	if js.Code != http.StatusOK {
+		t.Fatalf("GET /static/flow.js status = %d", js.Code)
+	}
+	if ct := js.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Fatalf("flow.js content type = %q", ct)
+	}
+	if js.Body.Len() == 0 {
+		t.Fatal("flow.js body empty")
 	}
 }
