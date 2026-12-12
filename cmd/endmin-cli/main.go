@@ -48,6 +48,8 @@ func run(args []string) error {
 			return runBridge(args[1:])
 		case "workflow":
 			return runWorkflow(args[1:])
+		case "config":
+			return runConfig(args[1:], os.Stdin, os.Stdout)
 		case "version":
 			return printVersion()
 		case "help", "-h", "--help":
@@ -63,7 +65,7 @@ func printVersion() error {
 }
 
 func usage() error {
-	_, err := fmt.Fprintln(os.Stderr, "usage: endmin-cli [flags]\n       endmin-cli mcp-bridge --socket <path>\n       endmin-cli workflow export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>\n       endmin-cli workflow ls [--agent-dir <path>] <vpath>\n       endmin-cli workflow cat [--agent-dir <path>] <vpath>\n       endmin-cli version\n\nThe settings live in <agent-dir>/settings.db (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).\nEvery flag overrides its setting for this process only; the db stays the source of truth.\n\nflags:\n  --driver agy|acp|api     primary driver (default: the settings db, then the model config)\n  --driver-command <cmd>   command the acp driver runs (default: the settings db)\n  --model <name>           default model (default: the settings db)\n  --effort <name>          default effort level (default: the settings db)\n  --add-dir <path>         additional working directory, repeatable (default: the settings db)")
+	_, err := fmt.Fprintln(os.Stderr, "usage: endmin-cli [flags]\n       endmin-cli mcp-bridge --socket <path>\n       endmin-cli workflow export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>\n       endmin-cli workflow ls [--agent-dir <path>] <vpath>\n       endmin-cli workflow cat [--agent-dir <path>] <vpath>\n       endmin-cli config ls|get|set|unset|secret|models|import [--agent-dir <path>]\n       endmin-cli version\n\nThe settings live in <agent-dir>/settings.db (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).\nEvery flag overrides its setting for this process only; the db stays the source of truth.\nThe config subcommand reads and writes those settings; run endmin-cli config help for details.\n\nflags:\n  --driver agy|acp|api     primary driver (default: the settings db, then the model config)\n  --driver-command <cmd>   command the acp driver runs (default: the settings db)\n  --model <name>           default model (default: the settings db)\n  --effort <name>          default effort level (default: the settings db)\n  --add-dir <path>         additional working directory, repeatable (default: the settings db)")
 	return err
 }
 
