@@ -632,20 +632,24 @@ func (b *flowBuilder) applyTool(seq uint64, at time.Time, value toolCallData) {
 	}
 	status := flowToolStatus(value.Status)
 	verb, title := describeTool(value)
-	outcome, autoFailed := toolOutcome(value, verb)
-	if autoFailed && status != "failed" {
-		status = "failed"
-	}
 	if value.ToolCallID != "" {
 		if id, ok := b.tools[value.ToolCallID]; ok {
 			if node := b.nodes[id]; node != nil {
-				if node.Title == "" || strings.TrimSpace(value.Name) != "" || len(value.RawInput) > 0 || strings.TrimSpace(value.Title) != "" {
+				if node.Title == "" || strings.TrimSpace(value.Name) != "" || len(value.RawInput) > 0 {
 					if verb != "" {
 						node.Verb = verb
 					}
 					if title != "" {
 						setTitle(node, title)
 					}
+				}
+				effectiveVerb := node.Verb
+				if effectiveVerb == "" {
+					effectiveVerb = verb
+				}
+				outcome, autoFailed := toolOutcome(value, effectiveVerb)
+				if autoFailed && status != "failed" {
+					status = "failed"
 				}
 				node.Status = status
 				node.Seq = seq
@@ -664,10 +668,14 @@ func (b *flowBuilder) applyTool(seq uint64, at time.Time, value toolCallData) {
 				if node.Group != "" {
 					b.refreshStepID(node.Group, seq)
 				}
-				b.activity = "Tool " + node.Title
+				b.activity = node.Title
 				return
 			}
 		}
+	}
+	outcome, autoFailed := toolOutcome(value, verb)
+	if autoFailed && status != "failed" {
+		status = "failed"
 	}
 	if b.step == "" {
 		b.openStep(seq, at)
@@ -690,9 +698,9 @@ func (b *flowBuilder) applyTool(seq uint64, at time.Time, value toolCallData) {
 		b.stepHasAction = true
 	}
 	if node != nil {
-		b.activity = "Tool " + node.Title
+		b.activity = node.Title
 	} else {
-		b.activity = "Tool " + title
+		b.activity = title
 	}
 	b.refreshStep(seq)
 }

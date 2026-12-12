@@ -160,6 +160,49 @@ func TestFlowToolLifecycle(t *testing.T) {
 	}
 }
 
+func TestFlowToolTitleStaysAcrossUpdates(t *testing.T) {
+	rec := flowRecord(t)
+	rec.apply(core.Event{Type: eventToolCall, Data: acp.ToolCallUpdate{ToolCallID: "call-1", Name: "read", Status: acp.ToolStatusInProgress, RawInput: json.RawMessage(`{"path":"main.go"}`)}})
+	first := flowKind(rec.flowSnapshot(0), "tool")
+	if len(first) != 1 || first[0].Title != "Read main.go" {
+		t.Fatalf("unexpected first tool %+v", first)
+	}
+	rec.apply(core.Event{Type: eventToolCallUpdate, Data: acp.ToolCallUpdate{ToolCallID: "call-1", Title: "different title", Status: acp.ToolStatusInProgress}})
+	updated := flowKind(rec.flowSnapshot(0), "tool")
+	if len(updated) != 1 {
+		t.Fatalf("tool nodes = %d, want 1", len(updated))
+	}
+	if updated[0].Title != "Read main.go" {
+		t.Fatalf("tool title = %q, want Read main.go", updated[0].Title)
+	}
+	if updated[0].Verb != "read" {
+		t.Fatalf("tool verb = %q, want read", updated[0].Verb)
+	}
+}
+
+func TestFlowCompletedRunUpdateDetectsFailure(t *testing.T) {
+	rec := flowRecord(t)
+	rec.apply(core.Event{Type: eventToolCall, Data: acp.ToolCallUpdate{ToolCallID: "call-1", Name: "bash", Status: acp.ToolStatusInProgress, RawInput: json.RawMessage(`{"command":"go test ./..."}`)}})
+	first := flowKind(rec.flowSnapshot(0), "tool")
+	if len(first) != 1 || first[0].Title != "Ran `go test ./...`" {
+		t.Fatalf("unexpected first tool %+v", first)
+	}
+	rec.apply(core.Event{Type: eventToolCallUpdate, Data: acp.ToolCallUpdate{ToolCallID: "call-1", Status: acp.ToolStatusCompleted, RawOutput: json.RawMessage(`{"exitCode":1,"output":"FAIL\nmore"}`)}})
+	updated := flowKind(rec.flowSnapshot(0), "tool")
+	if len(updated) != 1 {
+		t.Fatalf("tool nodes = %d, want 1", len(updated))
+	}
+	if updated[0].Status != "failed" {
+		t.Fatalf("tool status = %q, want failed", updated[0].Status)
+	}
+	if !strings.HasPrefix(updated[0].Outcome, "failed (exit 1)") {
+		t.Fatalf("tool outcome = %q, want prefix failed (exit 1)", updated[0].Outcome)
+	}
+	if updated[0].Title != "Ran `go test ./...`" {
+		t.Fatalf("tool title = %q, want Ran `go test ./...`", updated[0].Title)
+	}
+}
+
 func TestFlowPermissionDecision(t *testing.T) {
 	rec := flowRecord(t)
 	rec.apply(flowToolEvent("call-1", "run tests", acp.ToolStatusInProgress))
