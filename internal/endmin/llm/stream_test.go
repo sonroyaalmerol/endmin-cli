@@ -295,6 +295,7 @@ func TestStreamValidatesLikeComplete(t *testing.T) {
 		Providers: map[string]modelconfig.Provider{"test": {BaseURL: "https://example.test/v1"}},
 		Keys:      keys{"test": testKey},
 	}
+	//lint:ignore SA1012 the nil context is the behaviour under test
 	if _, err := client.Stream(nil, llm.ChatRequest{Provider: "test", Model: "m"}, nil); !errors.Is(err, llm.ErrNilContext) {
 		t.Fatalf("nil context err = %v", err)
 	}
