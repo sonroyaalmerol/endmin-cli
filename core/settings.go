@@ -1,6 +1,7 @@
 package core
 
 import (
+	"maps"
 	"strings"
 	"time"
 
@@ -111,6 +112,7 @@ func (c *Core) modelConfigLoader() func() (modelconfig.Config, error) {
 }
 
 func prependPrimary(roles map[role.Role][]string, model string) map[role.Role][]string {
+	roles = maps.Clone(roles)
 	if roles == nil {
 		roles = make(map[role.Role][]string)
 	}
