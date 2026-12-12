@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -151,4 +152,22 @@ func (a *assets) handler() http.Handler {
 		w.Header().Set("Content-Type", file.typ)
 		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(file.data))
 	})
+}
+
+var defaultAssets = sync.OnceValues(newAssets)
+
+func StaticHandler() http.Handler {
+	a, err := defaultAssets()
+	if err != nil {
+		panic(err)
+	}
+	return http.StripPrefix("/static/", a.handler())
+}
+
+func AssetVersion() string {
+	a, err := defaultAssets()
+	if err != nil {
+		panic(err)
+	}
+	return a.version
 }

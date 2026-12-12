@@ -1,0 +1,187 @@
+package views
+
+import (
+	"net/url"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/patterns"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+)
+
+type AuthPage struct {
+	Page      Page
+	Provider  string
+	StartHref string
+	Next      string
+	Message   string
+}
+
+type AdminUser struct {
+	ID        string
+	Username  string
+	Email     string
+	Issuer    string
+	Admin     bool
+	Disabled  bool
+	LastLogin string
+}
+
+type UsersPage struct {
+	Page       Page
+	Users      []AdminUser
+	ClaimAdmin bool
+	Notice     string
+	Error      string
+}
+
+func AdminActionHref(userID, action string) string {
+	return "/admin/users/" + url.PathEscape(userID) + "/" + action
+}
+
+templ LoginView(p AuthPage) {
+	@Layout(p.Page) {
+		<main class="page-container">
+			<div class="mx-auto flex w-full max-w-xl flex-col gap-gutter-lg">
+				<div class="flex flex-col gap-gutter-xs">
+					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">AUTH // IDENTITY PROVIDER</div>
+					<h1 class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Sign in</h1>
+					<p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">This workspace is protected by { p.Provider }. Use your provider account to continue.</p>
+				</div>
+				<div class="rounded-xs border border-light-outline-variant bg-light-surface-container p-gutter-lg dark:border-dark-outline-variant dark:bg-dark-surface-container">
+					if p.Message != "" {
+						@primitives.Alert(primitives.AlertError, p.Message)
+					}
+					<a href={ templ.URL(p.StartHref) } class="inline-flex h-8 items-center justify-center gap-gutter-sm rounded-xs bg-light-primary-container px-gutter-lg font-label text-label-lg uppercase tracking-wider text-light-on-primary-container transition-colors duration-state-change hover:bg-light-inverse-primary dark:bg-dark-primary-container dark:text-dark-on-primary-container dark:hover:bg-dark-primary">
+						Sign in with { p.Provider }
+					</a>
+					if p.Next != "" {
+						<p class="mt-gutter-md font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">After sign-in: { p.Next }</p>
+					}
+				</div>
+			</div>
+		</main>
+	}
+}
+
+templ SignedOutView(p AuthPage) {
+	@Layout(p.Page) {
+		<main class="page-container">
+			<div class="mx-auto flex w-full max-w-xl flex-col gap-gutter-lg">
+				<div class="flex flex-col gap-gutter-xs">
+					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">AUTH // SESSION ENDED</div>
+					<h1 class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Signed out</h1>
+					<p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Your local session is closed. Sign in again to continue working.</p>
+				</div>
+				<div class="rounded-xs border border-light-outline-variant bg-light-surface-container p-gutter-lg dark:border-dark-outline-variant dark:bg-dark-surface-container">
+					<a href={ templ.URL(p.StartHref) } class="inline-flex h-8 items-center justify-center gap-gutter-sm rounded-xs border border-light-outline-variant bg-light-surface-container-high px-gutter-lg font-label text-label-lg uppercase tracking-wider text-light-on-surface transition-colors duration-state-change hover:border-endfield-volt dark:border-dark-outline-variant dark:bg-dark-surface-container-high dark:text-dark-on-surface">
+						Sign in again
+					</a>
+				</div>
+			</div>
+		</main>
+	}
+}
+
+templ UsersView(p UsersPage) {
+	@Layout(p.Page) {
+		<main class="page-container">
+			<div class="flex flex-wrap items-end justify-between gap-gutter-md">
+				<div class="flex flex-col gap-gutter-xs">
+					<div class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">ADMIN // TENANTS</div>
+					<h1 class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Users</h1>
+				</div>
+				<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ len(p.Users) } identities</span>
+			</div>
+			if p.Notice != "" {
+				@primitives.Alert(primitives.AlertSuccess, p.Notice)
+			}
+			if p.Error != "" {
+				@primitives.Alert(primitives.AlertError, p.Error)
+			}
+			if p.ClaimAdmin {
+				@primitives.Alert(primitives.AlertInfo, "Administrators are managed by the identity provider claim. Change the group membership at the provider to grant or revoke admin access.")
+			}
+			@patterns.DataTable("admin-users", false, []patterns.TableColumn{
+				{Key: "username", Label: "Username"},
+				{Key: "email", Label: "Email"},
+				{Key: "issuer", Label: "Issuer"},
+				{Key: "status", Label: "Status"},
+				{Key: "last", Label: "Last login"},
+				{Key: "actions", Label: "Actions"},
+			}) {
+				if len(p.Users) == 0 {
+					<tr>
+						<td colspan="6" class="px-gutter-lg py-gutter-xl">
+							@primitives.EmptyState("groups", "No users yet", "A user appears here after the first successful sign-in.")
+						</td>
+					</tr>
+				} else {
+					for _, user := range p.Users {
+						<tr class="transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container">
+							<td data-label="Username" class="px-gutter-lg py-gutter-md">
+								<div class="flex flex-col gap-gutter-xs">
+									<span class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ user.Username }</span>
+									if user.Admin {
+										@primitives.Badge(primitives.BadgeProps{Label: "ADMIN", Variant: primitives.BadgeNumeric})
+									}
+								</div>
+							</td>
+							<td data-label="Email" class="px-gutter-lg py-gutter-md font-mono text-mono-sm normal-case text-light-on-surface-variant dark:text-dark-on-surface-variant">{ user.Email }</td>
+							<td data-label="Issuer" class="px-gutter-lg py-gutter-md font-mono text-mono-sm normal-case text-light-on-surface-variant dark:text-dark-on-surface-variant">{ user.Issuer }</td>
+							<td data-label="Status" class="px-gutter-lg py-gutter-md">
+								if user.Disabled {
+									@primitives.Badge(primitives.BadgeProps{Label: "DISABLED", Variant: primitives.BadgeError})
+								} else {
+									@primitives.Badge(primitives.BadgeProps{Label: "ACTIVE", Variant: primitives.BadgeSuccess})
+								}
+							</td>
+							<td data-label="Last login" class="px-gutter-lg py-gutter-md font-mono text-mono-sm normal-case tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ user.LastLogin }</td>
+							<td data-label="Actions" class="px-gutter-lg py-gutter-md">
+								<div class="flex flex-wrap items-center gap-gutter-sm">
+									if user.Disabled {
+										<form method="post" action={ templ.URL(AdminActionHref(user.ID, "enable")) }>
+											@primitives.Button(primitives.ButtonProps{Label: "Enable", Type: "submit", Variant: primitives.ButtonSecondary})
+										</form>
+									} else {
+										<form method="post" action={ templ.URL(AdminActionHref(user.ID, "disable")) }>
+											@primitives.Button(primitives.ButtonProps{Label: "Disable", Type: "submit", Variant: primitives.ButtonDanger})
+										</form>
+									}
+									if p.ClaimAdmin {
+										@primitives.Button(primitives.ButtonProps{Label: "Admin by claim", Type: "button", Variant: primitives.ButtonSecondary, Disabled: true})
+									} else if user.Admin {
+										<form method="post" action={ templ.URL(AdminActionHref(user.ID, "admin")) }>
+											<input type="hidden" name="admin" value="false"/>
+											@primitives.Button(primitives.ButtonProps{Label: "Revoke admin", Type: "submit", Variant: primitives.ButtonSecondary})
+										</form>
+									} else {
+										<form method="post" action={ templ.URL(AdminActionHref(user.ID, "admin")) }>
+											<input type="hidden" name="admin" value="true"/>
+											@primitives.Button(primitives.ButtonProps{Label: "Make admin", Type: "submit", Variant: primitives.ButtonSecondary})
+										</form>
+									}
+								</div>
+							</td>
+						</tr>
+					}
+				}
+			}
+		</main>
+	}
+}
+
+templ ErrorView(p AuthPage) {
+	@Layout(p.Page) {
+		<main class="page-container">
+			<div class="mx-auto flex w-full max-w-xl flex-col gap-gutter-lg">
+				<div class="flex flex-col gap-gutter-xs">
+					<div class="font-mono text-label-sm uppercase tracking-wider text-light-error dark:text-dark-error">ERROR</div>
+					<h1 class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">{ p.Page.Title }</h1>
+				</div>
+				<div class="rounded-xs border border-light-error bg-light-surface-container p-gutter-lg dark:border-dark-error dark:bg-dark-surface-container">
+					<p class="whitespace-pre-wrap break-words font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ p.Message }</p>
+					<a href="/login" class="mt-gutter-md inline-flex h-8 items-center justify-center rounded-xs border border-light-outline-variant bg-light-surface-container-high px-gutter-lg font-label text-label-lg uppercase tracking-wider text-light-on-surface hover:border-endfield-volt dark:border-dark-outline-variant dark:bg-dark-surface-container-high dark:text-dark-on-surface">Back to sign in</a>
+				</div>
+			</div>
+		</main>
+	}
+}

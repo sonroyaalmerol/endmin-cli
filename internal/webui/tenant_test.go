@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -561,5 +562,34 @@ func TestTenantContainmentHelper(t *testing.T) {
 	}
 	if withinRoot(root, resolved) {
 		t.Fatalf("symlink escape resolved to %q and is considered inside", resolved)
+	}
+}
+
+func TestTenantIdentityOverridesTheBakedHeader(t *testing.T) {
+	s, _, _ := newTenantServer(t, nil)
+	req := httptest.NewRequest(http.MethodGet, "/workspace", nil)
+	req = req.WithContext(WithIdentity(req.Context(), "bob", false))
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "bob") {
+		t.Fatalf("the header does not show the request identity: %s", body)
+	}
+	if strings.Contains(body, "alice") {
+		t.Fatalf("the header still shows the baked identity: %s", body)
+	}
+	if strings.Contains(body, `href="/admin/users"`) {
+		t.Fatalf("the header kept the baked admin link: %s", body)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/workspace", nil)
+	req = req.WithContext(WithIdentity(req.Context(), "root", true))
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	body = rec.Body.String()
+	if !strings.Contains(body, `href="/admin/users"`) {
+		t.Fatalf("the header hides the admin link for an administrator: %s", body)
 	}
 }

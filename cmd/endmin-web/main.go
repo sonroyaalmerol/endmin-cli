@@ -9,14 +9,19 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
+	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/saas"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
@@ -34,6 +39,9 @@ func (s *stringList) Set(value string) error {
 }
 
 const (
+	clientSecretEnv  = "ENDMIN_OIDC_CLIENT_SECRET"
+	discoveryTimeout = 15 * time.Second
+
 	driverAgy = "agy"
 	driverACP = "acp"
 	driverAPI = "api"
@@ -106,17 +114,38 @@ func reExec() {
 	}
 }
 
-func run(args []string) (err error) {
-	if len(args) > 0 && args[0] == workflow.BridgeSubcommand {
-		return runBridge(args[1:])
-	}
+type config struct {
+	agentDir      string
+	oidcIssuer    string
+	oidcClientID  string
+	oidcSecret    string
+	externalURL   string
+	scopes        []string
+	usernameClaim string
+	adminClaim    string
+	adminValues   []string
+	allowedClaim  string
+	allowedValues []string
+	clientAuth    string
+	prompt        string
+	maxAge        time.Duration
+	acrValues     []string
+	dataDir       string
+	antigravity   string
+	tenantDriver  string
+	secureCookies bool
+	sessionTTL    time.Duration
+}
+
+func parseFlags(args []string) (config, *flag.FlagSet, error) {
+	var cfg config
 	flags := flag.NewFlagSet("endmin-web", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	flags.String("addr", "", "listen address (default: the settings db, then 127.0.0.1:7878)")
 	flags.String("agy", "", "path to the agy binary (default: the settings db)")
 	flags.String("driver", "", "primary driver: agy, acp or api (default: the settings db)")
 	flags.String("driver-command", "", "command the acp driver runs (default: the settings db)")
-	agentDir := flags.String("agent-dir", "", "agent state directory")
+	flags.StringVar(&cfg.agentDir, "agent-dir", "", "agent state directory")
 	flags.String("model", "", "default model (default: the settings db)")
 	flags.String("effort", "", "default effort level (default: the settings db)")
 	flags.Duration("permission-timeout", 0, "permission response timeout (default: the settings db)")
@@ -124,10 +153,103 @@ func run(args []string) (err error) {
 	flags.Bool("fs", false, "advertise ACP file system capabilities (default: the settings db)")
 	flags.String("log-level", "", "log level: debug, info, warn or error (default: the settings db)")
 	flags.Var(&stringList{}, "add-dir", "additional working directory, repeatable (default: the settings db)")
+	flags.StringVar(&cfg.oidcIssuer, "oidc-issuer", "", "OpenID Connect issuer URL; enables multi-user mode")
+	flags.StringVar(&cfg.oidcClientID, "oidc-client-id", "", "OpenID Connect client identifier")
+	flags.String("oidc-client-secret-file", "", "file with the OpenID Connect client secret (or ENDMIN_OIDC_CLIENT_SECRET)")
+	flags.StringVar(&cfg.externalURL, "external-url", "", "public base URL of this service")
+	var scopes, adminValues, allowedValues, acrValues stringList
+	flags.Var(&scopes, "oidc-scopes", "OpenID Connect scope, repeatable")
+	flags.StringVar(&cfg.usernameClaim, "oidc-username-claim", "", "claim used for the username (default preferred_username)")
+	flags.StringVar(&cfg.adminClaim, "oidc-admin-claim", "", "claim that grants administrator access")
+	flags.Var(&adminValues, "oidc-admin-values", "value of the admin claim that grants access, repeatable")
+	flags.StringVar(&cfg.allowedClaim, "oidc-allowed-claim", "", "claim that gates login")
+	flags.Var(&allowedValues, "oidc-allowed-values", "allowed value of the gating claim, repeatable")
+	flags.StringVar(&cfg.clientAuth, "oidc-client-auth", "", "token endpoint client authentication: client_secret_basic or client_secret_post")
+	flags.StringVar(&cfg.prompt, "oidc-prompt", "", "authorization prompt parameter")
+	flags.DurationVar(&cfg.maxAge, "oidc-max-age", 0, "maximum authentication age")
+	flags.Var(&acrValues, "oidc-acr-values", "requested authentication context class, repeatable")
+	flags.StringVar(&cfg.dataDir, "data-dir", "", "tenant data directory (default: <agent-dir>/tenants)")
+	flags.StringVar(&cfg.antigravity, "antigravity", "own", "antigravity mode per tenant: own, shared or off")
+	flags.StringVar(&cfg.tenantDriver, "tenant-driver", "agy", "default tenant driver: agy or api")
+	flags.Bool("secure-cookies", false, "mark cookies Secure (default: true when the external URL is https)")
+	flags.DurationVar(&cfg.sessionTTL, "session-ttl", 168*time.Hour, "local session lifetime")
 	if err := flags.Parse(args); err != nil {
+		return cfg, flags, err
+	}
+	cfg.scopes = scopes
+	cfg.adminValues = adminValues
+	cfg.allowedValues = allowedValues
+	cfg.acrValues = acrValues
+	cfg.dataDir = strings.TrimSpace(cfg.dataDir)
+	secureSet := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "secure-cookies" {
+			secureSet = true
+		}
+	})
+	secure := flags.Lookup("secure-cookies").Value.String() == "true"
+	if !secureSet {
+		secure = strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.externalURL)), "https://")
+	}
+	cfg.secureCookies = secure
+	secretFile := flags.Lookup("oidc-client-secret-file").Value.String()
+	secret, err := readClientSecret(secretFile)
+	if err != nil {
+		return cfg, flags, err
+	}
+	cfg.oidcSecret = secret
+	if err := validateConfig(cfg); err != nil {
+		return cfg, flags, err
+	}
+	return cfg, flags, nil
+}
+
+func readClientSecret(path string) (string, error) {
+	if strings.TrimSpace(path) != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", fmt.Errorf("read the client secret: %w", err)
+		}
+		return strings.TrimSpace(string(data)), nil
+	}
+	return strings.TrimSpace(os.Getenv(clientSecretEnv)), nil
+}
+
+func validateConfig(cfg config) error {
+	if cfg.oidcIssuer == "" {
+		return nil
+	}
+	if strings.TrimSpace(cfg.oidcClientID) == "" {
+		return errors.New("--oidc-client-id is required with --oidc-issuer")
+	}
+	if strings.TrimSpace(cfg.externalURL) == "" {
+		return errors.New("--external-url is required with --oidc-issuer")
+	}
+	parsed, err := url.Parse(cfg.externalURL)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return fmt.Errorf("--external-url %q is not an absolute URL", cfg.externalURL)
+	}
+	if cfg.sessionTTL <= 0 {
+		return errors.New("--session-ttl must be positive")
+	}
+	if _, err := saas.ParseAntigravity(cfg.antigravity); err != nil {
 		return err
 	}
-	agentDirPath := strings.TrimSpace(*agentDir)
+	if _, err := saas.ParseDriver(cfg.tenantDriver); err != nil {
+		return err
+	}
+	return nil
+}
+
+func run(args []string) (err error) {
+	if len(args) > 0 && args[0] == workflow.BridgeSubcommand {
+		return runBridge(args[1:])
+	}
+	cfg, flags, err := parseFlags(args)
+	if err != nil {
+		return err
+	}
+	agentDirPath := cfg.agentDir
 	if agentDirPath == "" {
 		agentDirPath, err = core.DefaultAgentDir()
 		if err != nil {
@@ -148,6 +270,9 @@ func run(args []string) (err error) {
 	logger, err := newLogger(logLevel)
 	if err != nil {
 		return err
+	}
+	if cfg.oidcIssuer != "" {
+		return runMultiUser(cfg, agentDirPath, store, logger)
 	}
 	driverName, err := resolveDriver(store)
 	if err != nil {
@@ -338,4 +463,135 @@ func newLogger(level string) (*slog.Logger, error) {
 		return nil, fmt.Errorf("unknown log level: %s", level)
 	}
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: parsed})), nil
+}
+
+func runMultiUser(cfg config, agentDir string, store *settings.Store, logger *slog.Logger) (err error) {
+	mode, err := saas.ParseAntigravity(cfg.antigravity)
+	if err != nil {
+		return err
+	}
+	driver, err := saas.ParseDriver(cfg.tenantDriver)
+	if err != nil {
+		return err
+	}
+	if mode == saas.AntigravityOff {
+		driver = saas.DriverAPI
+	}
+	agyPath, err := store.String("agy.path")
+	if err != nil {
+		return err
+	}
+	maxRuns, err := store.Int("web.max_runs")
+	if err != nil {
+		return err
+	}
+	fileSystem, err := store.Bool("fs.advertise")
+	if err != nil {
+		return err
+	}
+	dataDir := cfg.dataDir
+	if dataDir == "" {
+		dataDir = filepath.Join(agentDir, "tenants")
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return fmt.Errorf("create the data directory: %w", err)
+	}
+	accountStore, err := accounts.Open(filepath.Join(dataDir, "accounts.db"))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, accountStore.Close())
+	}()
+	managerCtx, cancelManager := context.WithCancel(context.Background())
+	manager, err := saas.Open(managerCtx, saas.Options{
+		DataDir:         dataDir,
+		Accounts:        accountStore,
+		Logger:          logger,
+		AntigravityMode: mode,
+		DefaultDriver:   driver,
+		AgyPath:         agyPath,
+		MaxRuns:         maxRuns,
+		FileSystem:      fileSystem,
+	})
+	if err != nil {
+		cancelManager()
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, manager.Close())
+		cancelManager()
+	}()
+	baseURL := strings.TrimRight(strings.TrimSpace(cfg.externalURL), "/")
+	discoveryCtx, cancelDiscovery := context.WithTimeout(context.Background(), discoveryTimeout)
+	auth, err := oidcauth.New(discoveryCtx, oidcauth.Options{
+		Config: oidcauth.Config{
+			Issuer:                cfg.oidcIssuer,
+			ClientID:              cfg.oidcClientID,
+			ClientSecret:          cfg.oidcSecret,
+			RedirectURL:           baseURL + "/auth/callback",
+			Scopes:                cfg.scopes,
+			ClientAuth:            cfg.clientAuth,
+			UsernameClaim:         cfg.usernameClaim,
+			AdminClaim:            cfg.adminClaim,
+			AdminValues:           cfg.adminValues,
+			AllowedClaim:          cfg.allowedClaim,
+			AllowedValues:         cfg.allowedValues,
+			Prompt:                cfg.prompt,
+			MaxAge:                cfg.maxAge,
+			ACRValues:             cfg.acrValues,
+			PostLogoutRedirectURL: baseURL + "/signed-out",
+			ProviderName:          cfg.oidcClientID,
+			SessionTTL:            cfg.sessionTTL,
+			SecureCookies:         cfg.secureCookies,
+			CookieKeyPath:         filepath.Join(dataDir, "oidc-cookie.key"),
+		},
+		Store:        accountStore,
+		Logger:       logger,
+		OnSessionEnd: manager.Evict,
+	})
+	cancelDiscovery()
+	if err != nil {
+		return err
+	}
+	front := saas.NewFront(saas.FrontOptions{
+		Accounts:   accountStore,
+		Auth:       auth,
+		Manager:    manager,
+		Logger:     logger,
+		ClaimAdmin: cfg.adminClaim != "",
+	})
+	mux := http.NewServeMux()
+	mux.Handle("/", front.Handler())
+	httpServer := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	httpServer.RegisterOnShutdown(manager.Shutdown)
+	listenAddr, err := store.String("web.addr")
+	if err != nil {
+		return err
+	}
+	warnAddress(logger, listenAddr)
+	listener, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		return err
+	}
+	logger.Info("endmin-web multi-user listening", "addr", listener.Addr().String(), "issuer", cfg.oidcIssuer)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	serveErr := make(chan error, 1)
+	var serveWG sync.WaitGroup
+	serveWG.Go(func() {
+		serveErr <- httpServer.Serve(listener)
+	})
+	select {
+	case serveErrValue := <-serveErr:
+		if serveErrValue != nil && !errors.Is(serveErrValue, http.ErrServerClosed) {
+			err = serveErrValue
+		}
+	case <-ctx.Done():
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	err = errors.Join(err, httpServer.Shutdown(shutdownCtx))
+	cancel()
+	serveWG.Wait()
+	return err
 }

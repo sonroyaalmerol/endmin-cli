@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,7 +18,7 @@ const historyBanner = "History is kept in memory for this server process."
 
 func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	status := strings.TrimSpace(r.URL.Query().Get("status"))
-	page := s.historyPage(status, nil)
+	page := s.historyPage(r.Context(), status, nil)
 	if isHTMXFragment(r) {
 		s.render(w, r, http.StatusOK, views.HistoryTable(page))
 		return
@@ -37,7 +38,7 @@ func (s *Server) handleHistoryRun(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusOK, views.TracePane(*trace))
 		return
 	}
-	page := s.historyPage("", trace)
+	page := s.historyPage(r.Context(), "", trace)
 	s.render(w, r, http.StatusOK, views.HistoryPageView(page))
 }
 
@@ -45,10 +46,10 @@ func isHTMXFragment(r *http.Request) bool {
 	return r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-Boosted") != "true"
 }
 
-func (s *Server) historyPage(status string, trace *views.TracePage) views.HistoryPage {
+func (s *Server) historyPage(ctx context.Context, status string, trace *views.TracePage) views.HistoryPage {
 	records := s.store.list()
 	page := views.HistoryPage{
-		Page:    s.page("Endmin // Run History", "history"),
+		Page:    s.page(ctx, "Endmin // Run History", "history"),
 		Banner:  historyBanner,
 		Filter:  status,
 		Metrics: historyMetrics(records),

@@ -216,6 +216,46 @@ Agent event types: `turn_start`, `turn_end`, `message_chunk`, `thought_chunk`, `
 
 `cmd/endmin-cli mcp-bridge --socket <path>` is the bridge helper the workflow host advertises to `agy`; the token comes from `ENDMIN_BRIDGE_TOKEN`. `cmd/endmin-cli version` prints the build version. `cmd/endmin-cli workflow ls`, `workflow cat` and `workflow export` inspect and export the embedded store without starting a run.
 
+## Multi-user mode (OIDC)
+
+`cmd/endmin-web --oidc-issuer <issuer>` swaps the single-user server for a multi-tenant SaaS front end. Authentication is delegated to an external OpenID Connect provider; endmin-cli implements the Relying Party side (authorization code flow with PKCE S256, state and nonce, ID token, UserInfo, refresh, RP-initiated logout, back-channel and front-channel logout). It never stores passwords.
+
+Provider client settings:
+
+- Redirect URI: `<external-url>/auth/callback`
+- Post-logout redirect URI: `<external-url>/signed-out`
+- Back-channel logout URI: `<external-url>/auth/backchannel-logout` (POST, `logout_token` form field)
+- Front-channel logout URI: `<external-url>/auth/frontchannel-logout` (GET, `iss` and `sid` query parameters)
+
+Flags: `--oidc-issuer`, `--oidc-client-id`, `--oidc-client-secret-file` (or `ENDMIN_OIDC_CLIENT_SECRET`; there is deliberately no plain secret flag), `--external-url`, `--oidc-scopes`, `--oidc-username-claim`, `--oidc-admin-claim`, `--oidc-admin-values`, `--oidc-allowed-claim`, `--oidc-allowed-values`, `--oidc-client-auth`, `--oidc-prompt`, `--oidc-max-age`, `--oidc-acr-values`, `--data-dir`, `--antigravity own|shared|off`, `--tenant-driver agy|api`, `--secure-cookies` (defaults to true for an https external URL), `--session-ttl` (default 168h). The operator settings store still supplies `web.addr`, `log.level`, `web.max_runs` and `agy.path`.
+
+Claims:
+
+- Identity is `issuer` plus `subject`; the user id is a truncated SHA-256 of both and every per-user directory derives from it. The profile is refreshed on each login.
+- Username comes from `--oidc-username-claim` (default `preferred_username`), then `email`, then `sub`. The display name and email come from the `name` and `email` claims.
+- When `--oidc-admin-claim` is set, admin access is claim-driven: the claim must contain one of `--oidc-admin-values`. The admin toggle in the UI is then read-only. Without an admin claim, the first user ever created becomes an administrator and admins can be managed in the UI (the last administrator cannot be demoted or disabled).
+- When `--oidc-allowed-claim` is set, login is denied unless that claim matches one of `--oidc-allowed-values`.
+
+Directory layout (mode 0700, `<data-dir>` defaults to `<agent-dir>/tenants`):
+
+```
+<data-dir>/accounts.db
+<data-dir>/oidc-cookie.key
+<data-dir>/users/<user-id>/agent
+<data-dir>/users/<user-id>/workspace
+<data-dir>/users/<user-id>/home
+```
+
+Each tenant gets its own settings database under `agent/`, so model keys and secrets are per user. The operator's environment, including operator API keys, is never inherited: tenant subprocesses start from `core.MinimalEnv()` (PATH, LANG, LC_*, TZ, TERM) plus HOME/XDG from the tenant home. Brave search keys come only from the tenant settings.
+
+Antigravity modes:
+
+- `own` (default): the tenant home is `<data-dir>/users/<user-id>/home`, and the user pastes their own `~/.gemini/antigravity-cli/antigravity-oauth-token`.
+- `shared`: no tenant home is set. HOME points at the operator's real home so the tenant uses the operator's existing agy login. Only use this when every tenant may use that account.
+- `off`: no Antigravity at all; the `api` driver is forced and Antigravity models are filtered out.
+
+Isolation guarantees and limits: tenants run under the same OS user. File tools, browsing and the working directory are confined to the tenant workspace, the agent directory is separate, and subprocess environments are scrubbed. Model-issued shell commands are not OS-sandboxed — they run as the same OS user, so files outside the workspace remain reachable by a hostile tenant. Run each tenant under its own UID or in a container if tenants are mutually untrusted, and terminate TLS in front of the service (or use `--secure-cookies` appropriately).
+
 ## Governance
 
 - Prompts originate only from the workflow engine. Frontends can start runs, steer, follow up, abort and answer permissions, but cannot inject prompt text.

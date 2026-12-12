@@ -1,0 +1,896 @@
+package saas
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
+	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+)
+
+const envSentinel = "ENDMIN_SAAS_ENV_SENTINEL"
+
+func testManager(t *testing.T, opts Options) *Manager {
+	t.Helper()
+	if opts.DataDir == "" {
+		opts.DataDir = t.TempDir()
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.DiscardHandler)
+	}
+	m, err := Open(t.Context(), opts)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := m.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	return m
+}
+
+func testAccounts(t *testing.T) *accounts.Store {
+	t.Helper()
+	store, err := accounts.Open(filepath.Join(t.TempDir(), "accounts.db"))
+	if err != nil {
+		t.Fatalf("accounts.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return store
+}
+
+func testUser(t *testing.T, store *accounts.Store, subject string, admin *bool) accounts.User {
+	t.Helper()
+	user, err := store.UpsertIdentity(accounts.Identity{
+		Issuer:   "https://id.example.test",
+		Subject:  subject,
+		Username: subject,
+		Email:    subject + "@example.test",
+		Admin:    admin,
+	})
+	if err != nil {
+		t.Fatalf("UpsertIdentity: %v", err)
+	}
+	return user
+}
+
+func requireDir(t *testing.T, dir string) {
+	t.Helper()
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("Stat %s: %v", dir, err)
+	}
+	if !info.IsDir() {
+		t.Fatalf("%s is not a directory", dir)
+	}
+	if perm := info.Mode().Perm(); perm != 0o700 {
+		t.Fatalf("%s permissions = %o, want 700", dir, perm)
+	}
+}
+
+func TestTenantsAreIsolated(t *testing.T) {
+	m := testManager(t, Options{AntigravityMode: AntigravityOwn})
+	first := testUser(t, testAccounts(t), "first", nil)
+	second := testUser(t, testAccounts(t), "second", nil)
+	entryOne, err := m.acquire(t.Context(), first)
+	entryOne.inflight.Add(-1)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	entryTwo, err := m.acquire(t.Context(), second)
+	entryTwo.inflight.Add(-1)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	t.Cleanup(func() {
+		m.Evict(first.ID)
+		m.Evict(second.ID)
+	})
+	one, two := entryOne.tenant, entryTwo.tenant
+	if one.Spec.AgentDir == two.Spec.AgentDir || one.Spec.Workspace == two.Spec.Workspace || one.Spec.Home == two.Spec.Home {
+		t.Fatalf("tenants share directories: %+v %+v", one.Spec, two.Spec)
+	}
+	for _, dir := range []string{one.Dir, one.Spec.AgentDir, one.Spec.Workspace, one.Spec.Home} {
+		requireDir(t, dir)
+	}
+	if !strings.Contains(one.Spec.AgentDir, first.ID) || !strings.Contains(two.Spec.AgentDir, second.ID) {
+		t.Fatalf("the directories do not derive from the user id: %q %q", one.Spec.AgentDir, two.Spec.AgentDir)
+	}
+	secretName := settings.ProviderSecretName("openai")
+	if err := one.Store.SetSecret(secretName, "first-secret"); err != nil {
+		t.Fatalf("SetSecret: %v", err)
+	}
+	value, ok, err := one.Store.Secret(secretName)
+	if err != nil || !ok || value != "first-secret" {
+		t.Fatalf("Secret = %q, %v, %v", value, ok, err)
+	}
+	if _, ok, err := two.Store.Secret(secretName); err != nil || ok {
+		t.Fatalf("the second tenant sees the first secret: %v, %v", ok, err)
+	}
+	if one.Web.Handler() == nil || two.Handler == nil {
+		t.Fatal("a tenant has no handler")
+	}
+}
+
+func TestTenantEnvIsScrubbed(t *testing.T) {
+	t.Setenv(envSentinel, "operator-secret")
+	var captured TenantSpec
+	m := testManager(t, Options{
+		AntigravityMode: AntigravityOwn,
+		Build: func(spec TenantSpec) (*Tenant, error) {
+			captured = spec
+			return &Tenant{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})}, nil
+		},
+	})
+	user := testUser(t, testAccounts(t), "env", nil)
+	handler, err := m.Handler(t.Context(), user)
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if captured.Env == nil {
+		t.Fatal("the tenant spec has no environment")
+	}
+	for _, entry := range captured.Env {
+		if strings.HasPrefix(entry, envSentinel+"=") {
+			t.Fatalf("the tenant environment leaked the operator env: %v", captured.Env)
+		}
+	}
+	found := false
+	for _, entry := range captured.Env {
+		if strings.HasPrefix(entry, "PATH=") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the tenant environment has no PATH: %v", captured.Env)
+	}
+}
+
+func TestTenantEnvSharedKeepsOperatorHome(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no user home directory")
+	}
+	m := testManager(t, Options{AntigravityMode: AntigravityShared, DefaultDriver: DriverAgy})
+	user := testUser(t, testAccounts(t), "shared", nil)
+	entry, err := m.acquire(t.Context(), user)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	entry.inflight.Add(-1)
+	defer m.Evict(user.ID)
+	found := false
+	for _, value := range entry.tenant.Spec.Env {
+		if value == "HOME="+home {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the shared mode environment has no operator HOME: %v", entry.tenant.Spec.Env)
+	}
+	if entry.tenant.Spec.Home != filepath.Join(m.opts.DataDir, "users", user.ID, "home") {
+		t.Fatalf("shared mode home = %q", entry.tenant.Spec.Home)
+	}
+}
+
+func TestAntigravityOffForcesAPIDriver(t *testing.T) {
+	m := testManager(t, Options{AntigravityMode: AntigravityOff, DefaultDriver: DriverAgy})
+	user := testUser(t, testAccounts(t), "off", nil)
+	entry, err := m.acquire(t.Context(), user)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	entry.inflight.Add(-1)
+	defer m.Evict(user.ID)
+	if entry.tenant.Core.Driver() != DriverAPI {
+		t.Fatalf("driver = %q, want api", entry.tenant.Core.Driver())
+	}
+	if entry.tenant.Spec.Antigravity != AntigravityOff {
+		t.Fatalf("mode = %q", entry.tenant.Spec.Antigravity)
+	}
+}
+
+func TestManagerValidation(t *testing.T) {
+	if _, err := Open(t.Context(), Options{}); !errors.Is(err, ErrInvalidDataDir) {
+		t.Fatalf("err = %v, want ErrInvalidDataDir", err)
+	}
+	dir := t.TempDir()
+	if _, err := Open(t.Context(), Options{DataDir: dir, AntigravityMode: "bogus"}); !errors.Is(err, ErrInvalidMode) {
+		t.Fatalf("err = %v, want ErrInvalidMode", err)
+	}
+	if _, err := Open(t.Context(), Options{DataDir: dir, DefaultDriver: "acp"}); !errors.Is(err, ErrInvalidDriver) {
+		t.Fatalf("err = %v, want ErrInvalidDriver", err)
+	}
+	if _, err := Open(t.Context(), Options{DataDir: dir, AntigravityMode: AntigravityOff, DefaultDriver: DriverAgy}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		t.Fatalf("data directory permissions = %o", perm)
+	}
+}
+
+func TestManagerRejectsInvalidUserID(t *testing.T) {
+	m := testManager(t, Options{})
+	if _, err := m.Handler(t.Context(), accounts.User{ID: "../escape"}); !errors.Is(err, ErrInvalidUserID) {
+		t.Fatalf("err = %v, want ErrInvalidUserID", err)
+	}
+	if _, err := m.Handler(t.Context(), accounts.User{}); !errors.Is(err, ErrInvalidUserID) {
+		t.Fatalf("err = %v, want ErrInvalidUserID", err)
+	}
+}
+
+func TestConcurrentFirstRequestsBuildOneTenant(t *testing.T) {
+	var builds atomic.Int32
+	release := make(chan struct{})
+	m := testManager(t, Options{
+		Build: func(spec TenantSpec) (*Tenant, error) {
+			builds.Add(1)
+			<-release
+			return &Tenant{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if _, err := w.Write([]byte(spec.UserID)); err != nil {
+					return
+				}
+			})}, nil
+		},
+	})
+	user := testUser(t, testAccounts(t), "concurrent", nil)
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for range 16 {
+		wg.Go(func() {
+			handler, err := m.Handler(t.Context(), user)
+			if err != nil {
+				errs <- err
+				return
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+			if rec.Body.String() != user.ID {
+				errs <- errors.New("wrong tenant handler")
+			}
+		})
+	}
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("request: %v", err)
+	}
+	if got := builds.Load(); got != 1 {
+		t.Fatalf("builds = %d, want 1", got)
+	}
+}
+
+func TestRestartEvictsOnlyThatUser(t *testing.T) {
+	var mu sync.Mutex
+	builds := map[string]int{}
+	restarts := map[string]func() error{}
+	m := testManager(t, Options{
+		Build: func(spec TenantSpec) (*Tenant, error) {
+			mu.Lock()
+			builds[spec.UserID]++
+			restarts[spec.UserID] = spec.Restart
+			mu.Unlock()
+			return &Tenant{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if _, err := w.Write([]byte(spec.UserID)); err != nil {
+					return
+				}
+			})}, nil
+		},
+	})
+	store := testAccounts(t)
+	first := testUser(t, store, "restart-one", nil)
+	second := testUser(t, store, "restart-two", nil)
+	for _, user := range []accounts.User{first, second} {
+		handler, err := m.Handler(t.Context(), user)
+		if err != nil {
+			t.Fatalf("Handler: %v", err)
+		}
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	}
+	mu.Lock()
+	restart := restarts[first.ID]
+	mu.Unlock()
+	if restart == nil {
+		t.Fatal("the tenant spec has no restart hook")
+	}
+	if err := restart(); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		m.mu.Lock()
+		_, present := m.tenants[first.ID]
+		m.mu.Unlock()
+		if !present {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the restart did not evict the tenant")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	rebuilt, err := m.Handler(t.Context(), first)
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	rebuilt.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	mu.Lock()
+	firstBuilds, secondBuilds := builds[first.ID], builds[second.ID]
+	mu.Unlock()
+	if firstBuilds != 2 {
+		t.Fatalf("the tenant was not rebuilt: %d", firstBuilds)
+	}
+	if secondBuilds != 1 {
+		t.Fatalf("the restart evicted an unrelated tenant: %d", secondBuilds)
+	}
+	other, err := m.Handler(t.Context(), second)
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	other.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+}
+
+func TestEvictRemovesTheTenant(t *testing.T) {
+	m := testManager(t, Options{
+		Build: func(TenantSpec) (*Tenant, error) {
+			return &Tenant{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})}, nil
+		},
+	})
+	user := testUser(t, testAccounts(t), "evict", nil)
+	handler, err := m.Handler(t.Context(), user)
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	m.Evict(user.ID)
+	m.mu.Lock()
+	_, present := m.tenants[user.ID]
+	m.mu.Unlock()
+	if present {
+		t.Fatal("the tenant is still registered after eviction")
+	}
+	if err := m.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+}
+
+type stubAuth struct {
+	store       *accounts.Store
+	name        string
+	callbackErr error
+}
+
+func (s *stubAuth) Authenticate(_ http.ResponseWriter, r *http.Request) (accounts.User, bool) {
+	cookie, err := r.Cookie(oidcauth.DefaultSessionCookie)
+	if err != nil {
+		return accounts.User{}, false
+	}
+	user, _, err := s.store.Session(cookie.Value)
+	if err != nil {
+		return accounts.User{}, false
+	}
+	return user, true
+}
+
+func (s *stubAuth) LoginHandler(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/signed-out", http.StatusFound)
+}
+
+func (s *stubAuth) CallbackHandler(http.ResponseWriter, *http.Request) error { return s.callbackErr }
+
+func (s *stubAuth) Logout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(oidcauth.DefaultSessionCookie); err == nil {
+		if err := s.store.DeleteSession(cookie.Value); err != nil {
+			_ = err
+		}
+	}
+	http.SetCookie(w, &http.Cookie{Name: oidcauth.DefaultSessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true})
+	http.Redirect(w, r, "/signed-out", http.StatusSeeOther)
+}
+
+func (s *stubAuth) BackChannelLogout(http.ResponseWriter, *http.Request) {}
+
+func (s *stubAuth) FrontChannelLogout(http.ResponseWriter, *http.Request) {}
+
+func (s *stubAuth) Name() string { return s.name }
+
+func (s *stubAuth) SignedOutPath() string { return oidcauth.DefaultSignedOutPath }
+
+func newTestFront(t *testing.T, store *accounts.Store, m *Manager, claimAdmin bool) (*Front, *stubAuth) {
+	t.Helper()
+	auth := &stubAuth{store: store, name: "Test IdP"}
+	front := NewFront(FrontOptions{
+		Accounts:   store,
+		Auth:       auth,
+		Manager:    m,
+		Logger:     slog.New(slog.DiscardHandler),
+		ClaimAdmin: claimAdmin,
+		Static:     http.NotFoundHandler(),
+	})
+	return front, auth
+}
+
+func sessionFor(t *testing.T, store *accounts.Store, user accounts.User) *http.Cookie {
+	t.Helper()
+	token, err := store.CreateSession(accounts.SessionData{UserID: user.ID, Expires: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	return &http.Cookie{Name: oidcauth.DefaultSessionCookie, Value: token}
+}
+
+func serve(front *Front, req *http.Request) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	front.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+func TestFrontRequiresAuthentication(t *testing.T) {
+	store := testAccounts(t)
+	user := testUser(t, store, "front", nil)
+	m := testManager(t, Options{
+		Build: func(TenantSpec) (*Tenant, error) {
+			return &Tenant{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if _, err := w.Write([]byte("tenant")); err != nil {
+					return
+				}
+			})}, nil
+		},
+	})
+	front, _ := newTestFront(t, store, m, false)
+	rec := serve(front, httptest.NewRequest(http.MethodGet, "http://example.com/workspace", nil))
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+	if location := rec.Header().Get("Location"); !strings.HasPrefix(location, "/login?next=") {
+		t.Fatalf("location = %q", location)
+	}
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/workspace", nil)
+	req.Header.Set("HX-Request", "true")
+	rec = serve(front, req)
+	if rec.Code != http.StatusUnauthorized || rec.Header().Get("HX-Redirect") == "" {
+		t.Fatalf("htmx status = %d, redirect = %q", rec.Code, rec.Header().Get("HX-Redirect"))
+	}
+	req = httptest.NewRequest(http.MethodGet, "http://example.com/workspace", nil)
+	req.AddCookie(sessionFor(t, store, user))
+	rec = serve(front, req)
+	if rec.Code != http.StatusOK || rec.Body.String() != "tenant" {
+		t.Fatalf("status = %d, body = %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestFrontLoginPage(t *testing.T) {
+	store := testAccounts(t)
+	m := testManager(t, Options{})
+	front, _ := newTestFront(t, store, m, false)
+	rec := serve(front, httptest.NewRequest(http.MethodGet, "http://example.com/login?next=%2Fhistory", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Sign in with Test IdP") {
+		t.Fatalf("body = %s", body)
+	}
+	if strings.Contains(body, "//evil") {
+		t.Fatal("the login page rendered an unsafe next target")
+	}
+	rec = serve(front, httptest.NewRequest(http.MethodGet, "http://example.com/healthz", nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "ok\n" {
+		t.Fatalf("healthz = %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminDisablesUserAndEvicts(t *testing.T) {
+	store := testAccounts(t)
+	admin := testUser(t, store, "admin-user", nil)
+	target := testUser(t, store, "target-user", nil)
+	m := testManager(t, Options{
+		Build: func(TenantSpec) (*Tenant, error) {
+			return &Tenant{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})}, nil
+		},
+	})
+	front, _ := newTestFront(t, store, m, false)
+	adminCookie := sessionFor(t, store, admin)
+	targetCookie := sessionFor(t, store, target)
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/workspace", nil)
+	req.AddCookie(targetCookie)
+	serve(front, req)
+	req = httptest.NewRequest(http.MethodPost, "http://example.com/admin/users/"+target.ID+"/disable", nil)
+	req.Header.Set("Origin", "http://example.com")
+	req.AddCookie(adminCookie)
+	rec := serve(front, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	stored, err := store.User(target.ID)
+	if err != nil {
+		t.Fatalf("User: %v", err)
+	}
+	if !stored.Disabled {
+		t.Fatal("the user was not disabled")
+	}
+	req = httptest.NewRequest(http.MethodGet, "http://example.com/workspace", nil)
+	req.AddCookie(targetCookie)
+	rec = serve(front, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("disabled user status = %d, want a login redirect", rec.Code)
+	}
+	m.mu.Lock()
+	_, present := m.tenants[target.ID]
+	m.mu.Unlock()
+	if present {
+		t.Fatal("the disabled tenant was not evicted")
+	}
+}
+
+func TestAdminRequiresAdmin(t *testing.T) {
+	store := testAccounts(t)
+	testUser(t, store, "real-admin", nil)
+	user := testUser(t, store, "plain-user", nil)
+	m := testManager(t, Options{})
+	front, _ := newTestFront(t, store, m, false)
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/admin/users", nil)
+	req.AddCookie(sessionFor(t, store, user))
+	rec := serve(front, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+}
+
+func TestAdminLastAdminIsReported(t *testing.T) {
+	store := testAccounts(t)
+	admin := testUser(t, store, "solo-admin", nil)
+	m := testManager(t, Options{})
+	front, _ := newTestFront(t, store, m, false)
+	req := httptest.NewRequest(http.MethodPost, "http://example.com/admin/users/"+admin.ID+"/admin", strings.NewReader("admin=false"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "http://example.com")
+	req.AddCookie(sessionFor(t, store, admin))
+	rec := serve(front, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), accounts.ErrLastAdmin.Error()) {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+func TestAdminToggleIsDisabledWithClaimAdmin(t *testing.T) {
+	store := testAccounts(t)
+	admin := testUser(t, store, "claim-admin", nil)
+	target := testUser(t, store, "claim-target", nil)
+	m := testManager(t, Options{})
+	front, _ := newTestFront(t, store, m, true)
+	req := httptest.NewRequest(http.MethodPost, "http://example.com/admin/users/"+target.ID+"/admin", strings.NewReader("admin=true"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "http://example.com")
+	req.AddCookie(sessionFor(t, store, admin))
+	rec := serve(front, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "managed by the identity provider claim") {
+		t.Fatalf("body lacks the explanation: %s", rec.Body.String())
+	}
+	stored, err := store.User(target.ID)
+	if err != nil {
+		t.Fatalf("User: %v", err)
+	}
+	if stored.Admin {
+		t.Fatal("the admin flag changed despite the claim-driven mode")
+	}
+}
+
+func TestAdminUsersPage(t *testing.T) {
+	store := testAccounts(t)
+	admin := testUser(t, store, "listing-admin", nil)
+	m := testManager(t, Options{})
+	front, _ := newTestFront(t, store, m, false)
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/admin/users", nil)
+	req.AddCookie(sessionFor(t, store, admin))
+	rec := serve(front, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"listing-admin", "https://id.example.test", "ACTIVE"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body lacks %q", want)
+		}
+	}
+}
+
+func TestCrossOriginProtectionBlocksAdminPosts(t *testing.T) {
+	store := testAccounts(t)
+	admin := testUser(t, store, "csrf-admin", nil)
+	m := testManager(t, Options{})
+	front, _ := newTestFront(t, store, m, false)
+	req := httptest.NewRequest(http.MethodPost, "http://example.com/admin/users/"+admin.ID+"/disable", nil)
+	req.Header.Set("Origin", "http://evil.example")
+	req.AddCookie(sessionFor(t, store, admin))
+	rec := serve(front, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+}
+
+func TestCloseShutsDownTenants(t *testing.T) {
+	m := testManager(t, Options{
+		Build: func(TenantSpec) (*Tenant, error) {
+			return &Tenant{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})}, nil
+		},
+	})
+	user := testUser(t, testAccounts(t), "close", nil)
+	handler, err := m.Handler(t.Context(), user)
+	if err != nil {
+		t.Fatalf("Handler: %v", err)
+	}
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	m.Shutdown()
+	if err := m.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if _, err := m.Handler(t.Context(), user); !errors.Is(err, ErrManagerClosed) {
+		t.Fatalf("err = %v, want ErrManagerClosed", err)
+	}
+}
+
+func TestSettingsStoreIsPerTenant(t *testing.T) {
+	dir := t.TempDir()
+	first, err := settings.Open(filepath.Join(dir, "one"))
+	if err != nil {
+		t.Fatalf("settings.Open: %v", err)
+	}
+	defer first.Close()
+	second, err := settings.Open(filepath.Join(dir, "two"))
+	if err != nil {
+		t.Fatalf("settings.Open: %v", err)
+	}
+	defer second.Close()
+	if err := first.Set("default.model", "one/model"); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	value, err := second.String("default.model")
+	if err != nil {
+		t.Fatalf("String: %v", err)
+	}
+	if value == "one/model" {
+		t.Fatal("settings stores are not isolated")
+	}
+}
+
+func TestRestartHookDoesNotDeadlock(t *testing.T) {
+	m := testManager(t, Options{})
+	store := testAccounts(t)
+	user := testUser(t, store, "restart-deadlock", nil)
+	front, _ := newTestFront(t, store, m, false)
+	cookie := sessionFor(t, store, user)
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/workspace", nil)
+	req.AddCookie(cookie)
+	if rec := serve(front, req); rec.Code != http.StatusOK {
+		t.Fatalf("workspace status = %d: %s", rec.Code, rec.Body.String())
+	}
+	m.mu.Lock()
+	entry := m.tenants[user.ID]
+	m.mu.Unlock()
+	if entry == nil {
+		t.Fatal("the tenant was not registered")
+	}
+	req = httptest.NewRequest(http.MethodPost, "http://example.com/config/restart", nil)
+	req.Header.Set("Origin", "http://example.com")
+	req.AddCookie(cookie)
+	if rec := serve(front, req); rec.Code != http.StatusAccepted {
+		t.Fatalf("restart status = %d: %s", rec.Code, rec.Body.String())
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		m.mu.Lock()
+		done := entry.done
+		m.mu.Unlock()
+		if done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the restarted tenant was never closed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	req = httptest.NewRequest(http.MethodGet, "http://example.com/workspace", nil)
+	req.AddCookie(cookie)
+	if rec := serve(front, req); rec.Code != http.StatusOK {
+		t.Fatalf("rebuilt status = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestEvictedTenantClosesAfterInflightRequest(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	m := testManager(t, Options{
+		Build: func(TenantSpec) (*Tenant, error) {
+			return &Tenant{Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				close(started)
+				<-release
+			})}, nil
+		},
+	})
+	user := testUser(t, testAccounts(t), "inflight", nil)
+	entry, err := m.acquire(t.Context(), user)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	go func() {
+		entry.tenant.Handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+		m.release(entry)
+	}()
+	<-started
+	m.Evict(user.ID)
+	m.mu.Lock()
+	done := entry.done
+	m.mu.Unlock()
+	if done {
+		t.Fatal("the tenant closed while a request was in flight")
+	}
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m.mu.Lock()
+		done = entry.done
+		m.mu.Unlock()
+		if done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the evicted tenant was never closed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestAdminToggleUpdatesHeaderWithoutRebuild(t *testing.T) {
+	store := testAccounts(t)
+	admin := testUser(t, store, "toggle-admin", nil)
+	target := testUser(t, store, "toggle-target", nil)
+	m := testManager(t, Options{})
+	front, _ := newTestFront(t, store, m, false)
+	targetCookie := sessionFor(t, store, target)
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/workspace", nil)
+	req.AddCookie(targetCookie)
+	if rec := serve(front, req); rec.Code != http.StatusOK {
+		t.Fatalf("workspace status = %d: %s", rec.Code, rec.Body.String())
+	}
+	m.mu.Lock()
+	before := m.tenants[target.ID]
+	m.mu.Unlock()
+	if before == nil {
+		t.Fatal("the tenant was not registered")
+	}
+	req = httptest.NewRequest(http.MethodPost, "http://example.com/admin/users/"+target.ID+"/admin", strings.NewReader("admin=true"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "http://example.com")
+	req.AddCookie(sessionFor(t, store, admin))
+	if rec := serve(front, req); rec.Code != http.StatusSeeOther {
+		t.Fatalf("toggle status = %d: %s", rec.Code, rec.Body.String())
+	}
+	stored, err := store.User(target.ID)
+	if err != nil {
+		t.Fatalf("User: %v", err)
+	}
+	if !stored.Admin {
+		t.Fatal("the admin flag did not change")
+	}
+	req = httptest.NewRequest(http.MethodGet, "http://example.com/workspace", nil)
+	req.AddCookie(targetCookie)
+	rec := serve(front, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("workspace status = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "toggle-target") {
+		t.Fatalf("the header does not show the username: %s", body)
+	}
+	if !strings.Contains(body, `href="/admin/users"`) {
+		t.Fatalf("the header hides the admin link from a new administrator: %s", body)
+	}
+	m.mu.Lock()
+	after := m.tenants[target.ID]
+	m.mu.Unlock()
+	if after != before {
+		t.Fatal("the admin toggle rebuilt the tenant")
+	}
+}
+
+func TestTenantBuildErrorIsNotDisclosed(t *testing.T) {
+	store := testAccounts(t)
+	user := testUser(t, store, "build-failure", nil)
+	dir := t.TempDir()
+	m := testManager(t, Options{
+		DataDir: dir,
+		Build: func(spec TenantSpec) (*Tenant, error) {
+			return nil, fmt.Errorf("cannot prepare %s", spec.Dir)
+		},
+	})
+	front, _ := newTestFront(t, store, m, false)
+	req := httptest.NewRequest(http.MethodGet, "http://example.com/workspace", nil)
+	req.AddCookie(sessionFor(t, store, user))
+	rec := serve(front, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	body := rec.Body.String()
+	if strings.Contains(body, m.opts.DataDir) || strings.Contains(body, "cannot prepare") {
+		t.Fatalf("the response disclosed the build failure: %s", body)
+	}
+	if !strings.Contains(body, "Internal Server Error") {
+		t.Fatalf("the response lacks the generic message: %s", body)
+	}
+}
+
+func TestCallbackErrorsAreCategorized(t *testing.T) {
+	store := testAccounts(t)
+	m := testManager(t, Options{})
+	front, auth := newTestFront(t, store, m, false)
+	cases := []struct {
+		err     error
+		status  int
+		message string
+	}{
+		{fmt.Errorf("%w: detail", oidcauth.ErrDenied), http.StatusBadRequest, "denied by the identity provider"},
+		{fmt.Errorf("%w: detail", oidcauth.ErrInvalidState), http.StatusBadRequest, "sign-in expired"},
+		{fmt.Errorf("%w: detail", oidcauth.ErrDisallowed), http.StatusForbidden, "not allowed"},
+		{fmt.Errorf("%w: detail", oidcauth.ErrDisabled), http.StatusForbidden, "disabled"},
+	}
+	for _, tc := range cases {
+		auth.callbackErr = tc.err
+		rec := serve(front, httptest.NewRequest(http.MethodGet, "http://example.com/auth/callback", nil))
+		if rec.Code != tc.status {
+			t.Fatalf("%v status = %d, want %d", tc.err, rec.Code, tc.status)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, tc.message) {
+			t.Fatalf("%v body lacks %q: %s", tc.err, tc.message, body)
+		}
+		if strings.Contains(body, "detail") {
+			t.Fatalf("%v body leaked the error detail: %s", tc.err, body)
+		}
+	}
+}
+
+func TestAntigravityHomeModes(t *testing.T) {
+	for _, mode := range []string{AntigravityOwn, AntigravityOff} {
+		t.Run(mode, func(t *testing.T) {
+			m := testManager(t, Options{AntigravityMode: mode})
+			user := testUser(t, testAccounts(t), "home-"+mode, nil)
+			entry, err := m.acquire(t.Context(), user)
+			if err != nil {
+				t.Fatalf("acquire: %v", err)
+			}
+			entry.inflight.Add(-1)
+			defer m.Evict(user.ID)
+			if entry.tenant.Spec.Home == "" {
+				t.Fatal("the tenant spec has no home")
+			}
+			if got := entry.tenant.Core.Home(); got != entry.tenant.Spec.Home {
+				t.Fatalf("core home = %q, want %q", got, entry.tenant.Spec.Home)
+			}
+		})
+	}
+}

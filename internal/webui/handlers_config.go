@@ -19,7 +19,7 @@ import (
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	defaults := s.liveDefaults()
 	page := views.ConfigPage{
-		Page:           s.page("Endmin // Config", "config"),
+		Page:           s.page(r.Context(), "Endmin // Config", "config"),
 		Driver:         s.core.Driver(),
 		AgentDir:       s.tenantLabel(s.opts.AgentDir),
 		DefaultModel:   defaults.Model,

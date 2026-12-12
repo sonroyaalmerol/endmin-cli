@@ -18,7 +18,7 @@ import (
 )
 
 func (s *Server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
-	p := s.page("Endmin // Workspace", "workspace")
+	p := s.page(r.Context(), "Endmin // Workspace", "workspace")
 	ws := views.Workspace{Runs: s.runLinks(""), Composer: s.composerFor(r.Context(), nil, "")}
 	s.render(w, r, http.StatusOK, views.WorkspacePage(p, ws))
 }
@@ -31,7 +31,7 @@ func (s *Server) handleWorkspaceRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items, chrome, _, seq := rec.snapshot(0)
-	p := s.page("Endmin // Workspace", "workspace")
+	p := s.page(r.Context(), "Endmin // Workspace", "workspace")
 	p.HasRun = true
 	p.RunID = id
 	p.Status = chrome.Status
@@ -306,7 +306,7 @@ func (s *Server) recordFor(w http.ResponseWriter, r *http.Request) (*record, *co
 	return rec, run, true
 }
 
-func (s *Server) page(title, active string) views.Page {
+func (s *Server) page(ctx context.Context, title, active string) views.Page {
 	repo := s.opts.DefaultCwd
 	if strings.TrimSpace(repo) == "" {
 		repo = s.opts.AgentDir
@@ -316,6 +316,10 @@ func (s *Server) page(title, active string) views.Page {
 		page.Tenant = true
 		page.Username = s.opts.Tenant.Username
 		page.Admin = s.opts.Tenant.Admin
+	}
+	if identity, ok := identityFrom(ctx); ok {
+		page.Username = identity.username
+		page.Admin = identity.admin
 	}
 	for _, rec := range s.store.list() {
 		state := rec.status().State()

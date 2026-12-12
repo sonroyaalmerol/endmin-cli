@@ -1,7 +1,10 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
@@ -101,5 +104,126 @@ func TestRunBridgeRequiresSocket(t *testing.T) {
 	err := run([]string{"mcp-bridge"})
 	if err == nil || err.Error() != "mcp-bridge: --socket is required" {
 		t.Fatalf("run(mcp-bridge) error = %v", err)
+	}
+}
+
+func TestParseFlagsDefaults(t *testing.T) {
+	cfg, _, err := parseFlags(nil)
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if cfg.oidcIssuer != "" || cfg.antigravity != "own" || cfg.tenantDriver != "agy" {
+		t.Fatalf("defaults = %+v", cfg)
+	}
+	if cfg.sessionTTL != 168*time.Hour {
+		t.Fatalf("session TTL = %v", cfg.sessionTTL)
+	}
+	if cfg.secureCookies {
+		t.Fatal("cookies are Secure without an https external URL")
+	}
+}
+
+func TestParseFlagsSecureCookiesFromExternalURL(t *testing.T) {
+	cfg, _, err := parseFlags([]string{
+		"--oidc-issuer", "https://id.example.test",
+		"--oidc-client-id", "endmin-web",
+		"--external-url", "https://agents.example.test",
+	})
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if !cfg.secureCookies {
+		t.Fatal("cookies are not Secure with an https external URL")
+	}
+	disabled, _, err := parseFlags([]string{
+		"--oidc-issuer", "https://id.example.test",
+		"--oidc-client-id", "endmin-web",
+		"--external-url", "https://agents.example.test",
+		"--secure-cookies=false",
+	})
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if disabled.secureCookies {
+		t.Fatal("--secure-cookies=false was ignored")
+	}
+	plain, _, err := parseFlags([]string{
+		"--oidc-issuer", "https://id.example.test",
+		"--oidc-client-id", "endmin-web",
+		"--external-url", "http://localhost:7878",
+	})
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if plain.secureCookies {
+		t.Fatal("cookies are Secure with an http external URL")
+	}
+}
+
+func TestParseFlagsValidatesMultiUserConfig(t *testing.T) {
+	cases := [][]string{
+		{"--oidc-issuer", "https://id.example.test"},
+		{"--oidc-issuer", "https://id.example.test", "--oidc-client-id", "endmin-web"},
+		{"--oidc-issuer", "https://id.example.test", "--oidc-client-id", "endmin-web", "--external-url", "not-a-url"},
+		{"--oidc-issuer", "https://id.example.test", "--oidc-client-id", "endmin-web", "--external-url", "https://agents.example.test", "--antigravity", "bogus"},
+		{"--oidc-issuer", "https://id.example.test", "--oidc-client-id", "endmin-web", "--external-url", "https://agents.example.test", "--tenant-driver", "acp"},
+		{"--oidc-issuer", "https://id.example.test", "--oidc-client-id", "endmin-web", "--external-url", "https://agents.example.test", "--session-ttl", "0s"},
+	}
+	for _, args := range cases {
+		if _, _, err := parseFlags(args); err == nil {
+			t.Errorf("parseFlags(%v) succeeded, want an error", args)
+		}
+	}
+}
+
+func TestParseFlagsReadsClientSecret(t *testing.T) {
+	t.Setenv(clientSecretEnv, "")
+	path := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(path, []byte("  file-secret\n"), 0o600); err != nil {
+		t.Fatalf("write secret: %v", err)
+	}
+	base := []string{
+		"--oidc-issuer", "https://id.example.test",
+		"--oidc-client-id", "endmin-web",
+		"--external-url", "https://agents.example.test",
+	}
+	cfg, _, err := parseFlags(append(base, "--oidc-client-secret-file", path))
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if cfg.oidcSecret != "file-secret" {
+		t.Fatalf("secret = %q", cfg.oidcSecret)
+	}
+	t.Setenv(clientSecretEnv, "env-secret")
+	fromEnv, _, err := parseFlags(base)
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if fromEnv.oidcSecret != "env-secret" {
+		t.Fatalf("secret = %q", fromEnv.oidcSecret)
+	}
+	if _, _, err := parseFlags(append(base, "--oidc-client-secret-file", filepath.Join(t.TempDir(), "missing"))); err == nil {
+		t.Fatal("parseFlags accepted a missing secret file")
+	}
+}
+
+func TestParseFlagsScopesAndClaims(t *testing.T) {
+	cfg, _, err := parseFlags([]string{
+		"--oidc-issuer", "https://id.example.test",
+		"--oidc-client-id", "endmin-web",
+		"--external-url", "https://agents.example.test",
+		"--oidc-scopes", "openid",
+		"--oidc-scopes", "offline_access",
+		"--oidc-admin-claim", "groups",
+		"--oidc-admin-values", "endmin-admins",
+	})
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	if len(cfg.scopes) != 2 || cfg.scopes[1] != "offline_access" {
+		t.Fatalf("scopes = %v", cfg.scopes)
+	}
+	if cfg.adminClaim != "groups" || len(cfg.adminValues) != 1 || cfg.adminValues[0] != "endmin-admins" {
+		t.Fatalf("admin config = %+v", cfg)
 	}
 }

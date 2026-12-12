@@ -18,7 +18,7 @@ func (s *Server) closeWorkflowStore(store workflow.Store) {
 }
 
 func (s *Server) handleWorkflow(w http.ResponseWriter, r *http.Request) {
-	page := views.WorkflowPage{Page: s.page("Endmin // Workflow", "workflow"), AgentDir: s.tenantLabel(s.opts.AgentDir)}
+	page := views.WorkflowPage{Page: s.page(r.Context(), "Endmin // Workflow", "workflow"), AgentDir: s.tenantLabel(s.opts.AgentDir)}
 	store, err := openWorkflowStore(s.opts.AgentDir)
 	if err != nil {
 		page.Error = workflowStoreMessage(err)
@@ -47,7 +47,7 @@ func (s *Server) handleWorkflowRun(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "Invalid run id")
 		return
 	}
-	page := views.WorkflowRunPage{Page: s.page("Endmin // Workflow", "workflow"), Run: views.WorkflowRun{ID: id}}
+	page := views.WorkflowRunPage{Page: s.page(r.Context(), "Endmin // Workflow", "workflow"), Run: views.WorkflowRun{ID: id}}
 	store, err := openWorkflowStore(s.opts.AgentDir)
 	if err != nil {
 		page.Error = workflowStoreMessage(err)
@@ -105,7 +105,7 @@ func (s *Server) handleWorkflowFile(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "Invalid workflow path")
 		return
 	}
-	page := views.WorkflowFilePage{Page: s.page("Endmin // Workflow", "workflow"), Key: key, Name: views.BaseName(key), Dir: views.DirName(key)}
+	page := views.WorkflowFilePage{Page: s.page(r.Context(), "Endmin // Workflow", "workflow"), Key: key, Name: views.BaseName(key), Dir: views.DirName(key)}
 	page.BackHref, page.BackText = workflowBackLink(key)
 	store, err := openWorkflowStore(s.opts.AgentDir)
 	if err != nil {
