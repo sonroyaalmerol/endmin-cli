@@ -1,0 +1,267 @@
+package settings_test
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+)
+
+type envMap map[string]string
+
+func (e envMap) get(key string) string { return e[key] }
+
+func writeLegacy(t *testing.T, dir, name, body string, perm os.FileMode) {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("mkdir %s: %v", path, err)
+	}
+	if err := os.WriteFile(path, []byte(body), perm); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+	if err := os.Chmod(path, perm); err != nil {
+		t.Fatalf("chmod %s: %v", path, err)
+	}
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return data
+}
+
+func legacyFixture(t *testing.T) (string, envMap) {
+	t.Helper()
+	dir := t.TempDir()
+	doc := `{"providers":{"custom":{"baseURL":"https://custom.test/v1","apiKeyEnv":"CUSTOM_KEY"}}}`
+	writeLegacy(t, dir, "workflow-models.json", doc, 0o600)
+	writeLegacy(t, dir, "keys/openai", "sk-openai-key-value\n", 0o600)
+	writeLegacy(t, dir, "keys/bad", "sk-bad", 0o644)
+	env := envMap{
+		"ENDMIN_DRIVER":         "api",
+		"ENDMIN_DRIVER_COMMAND": "my-agent --proxy",
+		"ENDMIN_SKILL_ROOTS":    "/srv/skills:/opt/skills",
+		"ENDMIN_SKILLS":         "deploy, release",
+		"BRAVE_API_KEY":         "brave-key-value",
+		"CUSTOM_KEY":            "custom-secret-value",
+		"OPENAI_API_KEY":        "ignored-without-a-provider-entry",
+	}
+	return dir, env
+}
+
+func TestMigrateLegacyImports(t *testing.T) {
+	dir, env := legacyFixture(t)
+	beforeDoc := readFile(t, filepath.Join(dir, "workflow-models.json"))
+	beforeKey := readFile(t, filepath.Join(dir, "keys/openai"))
+	store := open(t, dir)
+
+	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: env.get}, false)
+	if err != nil {
+		t.Fatalf("MigrateLegacy err = %v", err)
+	}
+	assertValue(t, store, "driver", "api")
+	assertValue(t, store, "driver.command", "my-agent --proxy")
+	assertList(t, store, "skills.roots", []string{"/srv/skills", "/opt/skills"})
+	assertList(t, store, "skills.enabled", []string{"deploy", "release"})
+
+	assertSecret(t, store, "brave", "brave-key-value")
+	assertSecret(t, store, "provider/openai", "sk-openai-key-value")
+	assertSecret(t, store, "provider/custom", "custom-secret-value")
+	if _, ok, _ := store.Secret("provider/ignored-without-a-provider-entry"); ok {
+		t.Fatal("a provider absent from the model config must not be imported")
+	}
+
+	cfg, err := store.ModelConfig()
+	if err != nil {
+		t.Fatalf("ModelConfig err = %v", err)
+	}
+	if _, ok := cfg.Providers["custom"]; !ok {
+		t.Fatalf("the legacy model config was not imported: %+v", cfg.Providers)
+	}
+	for _, want := range []string{"driver", "skills.roots", "docs/modelconfig", "secrets/brave", "secrets/provider/openai"} {
+		if !contains(report.Imported, want) {
+			t.Errorf("Report.Imported = %v, want %q", report.Imported, want)
+		}
+	}
+	if len(report.Skipped) != 1 || !strings.Contains(report.Skipped[0], "keys/bad") || !strings.Contains(report.Skipped[0], "0644") {
+		t.Fatalf("Report.Skipped = %v", report.Skipped)
+	}
+
+	if !bytes.Equal(beforeDoc, readFile(t, filepath.Join(dir, "workflow-models.json"))) {
+		t.Fatal("the legacy model config file changed")
+	}
+	if !bytes.Equal(beforeKey, readFile(t, filepath.Join(dir, "keys/openai"))) {
+		t.Fatal("the legacy key file changed")
+	}
+}
+
+func TestMigrateLegacySecondRunIsNoop(t *testing.T) {
+	dir, env := legacyFixture(t)
+	store := open(t, dir)
+	if _, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: env.get}, false); err != nil {
+		t.Fatalf("first migrate err = %v", err)
+	}
+	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: envMap{}.get}, false)
+	if err != nil {
+		t.Fatalf("second migrate err = %v", err)
+	}
+	if len(report.Imported) != 0 || len(report.Skipped) != 0 {
+		t.Fatalf("second run = %+v, want an empty report", report)
+	}
+	assertValue(t, store, "driver", "api")
+	assertSecret(t, store, "brave", "brave-key-value")
+}
+
+func TestMigrateLegacyForceOverwrites(t *testing.T) {
+	dir, env := legacyFixture(t)
+	store := open(t, dir)
+	if _, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: env.get}, false); err != nil {
+		t.Fatalf("first migrate err = %v", err)
+	}
+	second := envMap{}
+	for key, value := range env {
+		second[key] = value
+	}
+	second["ENDMIN_DRIVER"] = "acp"
+	second["BRAVE_API_KEY"] = "brave-key-value-2"
+	if _, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: second.get}, false); err != nil {
+		t.Fatalf("unforced migrate err = %v", err)
+	}
+	assertValue(t, store, "driver", "api")
+	assertSecret(t, store, "brave", "brave-key-value")
+
+	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: second.get}, true)
+	if err != nil {
+		t.Fatalf("forced migrate err = %v", err)
+	}
+	assertValue(t, store, "driver", "acp")
+	assertSecret(t, store, "brave", "brave-key-value-2")
+	if !contains(report.Imported, "driver") {
+		t.Fatalf("Report.Imported = %v", report.Imported)
+	}
+}
+
+func TestMigrateLegacyKeepsExistingValues(t *testing.T) {
+	dir, env := legacyFixture(t)
+	store := open(t, dir)
+	if err := store.Set("driver", "agy"); err != nil {
+		t.Fatalf("Set err = %v", err)
+	}
+	if err := store.SetSecret("provider/openai", "sk-db-value"); err != nil {
+		t.Fatalf("SetSecret err = %v", err)
+	}
+	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: env.get}, false)
+	if err != nil {
+		t.Fatalf("MigrateLegacy err = %v", err)
+	}
+	assertValue(t, store, "driver", "agy")
+	assertSecret(t, store, "provider/openai", "sk-db-value")
+	if contains(report.Imported, "driver") || contains(report.Imported, "secrets/provider/openai") {
+		t.Fatalf("Report.Imported = %v", report.Imported)
+	}
+}
+
+func TestMigrateLegacySkipsAnInvalidModelConfig(t *testing.T) {
+	dir := t.TempDir()
+	writeLegacy(t, dir, "workflow-models.json", `{"bogus":1}`, 0o600)
+	store := open(t, dir)
+	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: envMap{}.get}, false)
+	if err != nil {
+		t.Fatalf("MigrateLegacy err = %v", err)
+	}
+	if len(report.Skipped) != 1 || !strings.Contains(report.Skipped[0], "workflow-models.json") {
+		t.Fatalf("Report.Skipped = %v", report.Skipped)
+	}
+	doc, err := store.ModelConfigDoc()
+	if err != nil {
+		t.Fatalf("ModelConfigDoc err = %v", err)
+	}
+	if len(doc) != 0 {
+		t.Fatalf("an invalid doc was imported: %s", doc)
+	}
+	again, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: envMap{}.get}, false)
+	if err != nil {
+		t.Fatalf("second migrate err = %v", err)
+	}
+	if len(again.Skipped) != 0 {
+		t.Fatalf("the marker was not written: %v", again.Skipped)
+	}
+}
+
+func TestMigrateLegacyWithoutAnAgentDir(t *testing.T) {
+	dir := t.TempDir()
+	store := open(t, dir)
+	env := envMap{"ENDMIN_DRIVER": "api"}
+	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{Env: env.get}, false)
+	if err != nil {
+		t.Fatalf("MigrateLegacy err = %v", err)
+	}
+	if !contains(report.Imported, "driver") {
+		t.Fatalf("Report.Imported = %v", report.Imported)
+	}
+	assertValue(t, store, "driver", "api")
+}
+
+func TestMigrateLegacyHonoursACancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	store := open(t, t.TempDir())
+	if _, err := store.MigrateLegacy(ctx, settings.Legacy{}, false); err == nil {
+		t.Fatal("MigrateLegacy must fail on a cancelled context")
+	}
+}
+
+func assertValue(t *testing.T, store *settings.Store, key, want string) {
+	t.Helper()
+	entry, err := store.Get(key)
+	if err != nil {
+		t.Fatalf("Get(%q) err = %v", key, err)
+	}
+	if entry.Value != want {
+		t.Fatalf("Get(%q) = %q, want %q", key, entry.Value, want)
+	}
+}
+
+func assertList(t *testing.T, store *settings.Store, key string, want []string) {
+	t.Helper()
+	got, err := store.List(key)
+	if err != nil {
+		t.Fatalf("List(%q) err = %v", key, err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("List(%q) = %v, want %v", key, got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("List(%q) = %v, want %v", key, got, want)
+		}
+	}
+}
+
+func assertSecret(t *testing.T, store *settings.Store, name, want string) {
+	t.Helper()
+	got, ok, err := store.Secret(name)
+	if err != nil {
+		t.Fatalf("Secret(%q) err = %v", name, err)
+	}
+	if !ok || got != want {
+		t.Fatalf("Secret(%q) = %q, %v, want %q", name, got, ok, want)
+	}
+}
+
+func contains(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}

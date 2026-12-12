@@ -1,0 +1,268 @@
+package settings
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
+)
+
+const (
+	modelDocLabel = "docs/" + modelDocKey
+	legacyKeysDir = "keys"
+)
+
+type Legacy struct {
+	AgentDir string
+	Env      func(string) string
+	Logger   *slog.Logger
+}
+
+type Report struct {
+	Imported []string
+	Skipped  []string
+}
+
+func (s *Store) MigrateLegacy(ctx context.Context, legacy Legacy, force bool) (Report, error) {
+	var report Report
+	if err := ctx.Err(); err != nil {
+		return report, fmt.Errorf("settings: migrate: %w", err)
+	}
+	done, err := s.migratedLegacy()
+	if err != nil {
+		return report, err
+	}
+	if done && !force {
+		return report, nil
+	}
+	env := legacy.Env
+	if env == nil {
+		env = os.Getenv
+	}
+	run := &legacyImport{store: s, legacy: legacy, env: env, force: force, report: &report}
+	if err := run.importModelConfig(); err != nil {
+		return report, err
+	}
+	if err := run.importKeyFiles(); err != nil {
+		return report, err
+	}
+	if err := run.importEnv(); err != nil {
+		return report, err
+	}
+	if err := s.markLegacyMigrated(); err != nil {
+		return report, err
+	}
+	return report, nil
+}
+
+type legacyImport struct {
+	store  *Store
+	legacy Legacy
+	env    func(string) string
+	force  bool
+	report *Report
+}
+
+func (m *legacyImport) importModelConfig() error {
+	if strings.TrimSpace(m.legacy.AgentDir) == "" {
+		return nil
+	}
+	path := modelconfig.Path(m.legacy.AgentDir)
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		m.skip(fmt.Sprintf("%s: %v", modelconfig.FileName, err))
+		return nil
+	}
+	if _, err := modelconfig.Parse(data, nil); err != nil {
+		m.skip(fmt.Sprintf("%s: %v", modelconfig.FileName, err))
+		return nil
+	}
+	existing, err := m.store.ModelConfigDoc()
+	if err != nil {
+		return err
+	}
+	if !m.force && len(existing) > 0 {
+		return nil
+	}
+	if err := m.store.SetModelConfig(data); err != nil {
+		m.skip(fmt.Sprintf("%s: %v", modelconfig.FileName, err))
+		return nil
+	}
+	m.report.Imported = append(m.report.Imported, modelDocLabel)
+	return nil
+}
+
+func (m *legacyImport) importKeyFiles() error {
+	dir := filepath.Join(m.legacy.AgentDir, legacyKeysDir)
+	entries, err := os.ReadDir(dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		m.skip(fmt.Sprintf("keys: %v", err))
+		return nil
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		label := legacyKeysDir + "/" + name
+		if entry.IsDir() {
+			m.skip(label + ": not a regular file")
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			m.skip(fmt.Sprintf("%s: %v", label, err))
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			m.skip(label + ": not a regular file")
+			continue
+		}
+		if perm := info.Mode().Perm(); perm&0o077 != 0 {
+			m.skip(fmt.Sprintf("%s: %04o is accessible by group or others", label, perm))
+			continue
+		}
+		if err := modelconfig.CheckProviderName(name); err != nil {
+			m.skip(fmt.Sprintf("%s: %v", label, err))
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			m.skip(fmt.Sprintf("%s: %v", label, err))
+			continue
+		}
+		value := strings.TrimSpace(string(data))
+		if value == "" {
+			m.skip(label + ": empty")
+			continue
+		}
+		if err := m.setSecret(secretPrefix+name, value); err != nil {
+			m.skip(fmt.Sprintf("%s: %v", label, err))
+		}
+	}
+	return nil
+}
+
+func (m *legacyImport) importEnv() error {
+	m.setValue("driver", m.envVar("ENDMIN_DRIVER"))
+	m.setValue("driver.command", m.envVar("ENDMIN_DRIVER_COMMAND"))
+	if raw := m.envVar("ENDMIN_SKILL_ROOTS"); raw != "" {
+		m.setValue("skills.roots", strings.Join(filepath.SplitList(raw), ","))
+	}
+	m.setValue("skills.enabled", m.envVar("ENDMIN_SKILLS"))
+	if err := m.setSecret(SecretBrave, m.envVar("BRAVE_API_KEY")); err != nil {
+		m.skip(fmt.Sprintf("BRAVE_API_KEY: %v", err))
+	}
+	cfg, err := m.store.ModelConfig()
+	if err != nil {
+		return nil
+	}
+	providers := make([]string, 0, len(cfg.Providers))
+	for name := range cfg.Providers {
+		providers = append(providers, name)
+	}
+	slices.Sort(providers)
+	for _, name := range providers {
+		provider := cfg.Providers[name]
+		if raw := strings.TrimSpace(m.env(provider.APIKeyEnv)); provider.APIKeyEnv != "" && raw != "" {
+			if err := m.setSecret(secretPrefix+name, raw); err != nil {
+				m.skip(fmt.Sprintf("%s/%s: %v", secretPrefix, name, err))
+			}
+			continue
+		}
+		if raw := m.envVar(modelconfig.APIKeyEnvName(name)); raw != "" {
+			if err := m.setSecret(secretPrefix+name, raw); err != nil {
+				m.skip(fmt.Sprintf("%s/%s: %v", secretPrefix, name, err))
+			}
+		}
+	}
+	return nil
+}
+
+func (m *legacyImport) envVar(name string) string {
+	return strings.TrimSpace(m.env(name))
+}
+
+func (m *legacyImport) setValue(key, raw string) {
+	if raw == "" {
+		return
+	}
+	def, ok := Lookup(key)
+	if !ok {
+		return
+	}
+	value, err := parse(def, raw)
+	if err != nil {
+		m.skip(fmt.Sprintf("%s: %v", key, err))
+		return
+	}
+	existing, err := m.store.Get(key)
+	if err != nil {
+		m.skip(fmt.Sprintf("%s: %v", key, err))
+		return
+	}
+	if !m.force && existing.Source == SourceDB {
+		return
+	}
+	if err := m.store.Set(key, value); err != nil {
+		m.skip(fmt.Sprintf("%s: %v", key, err))
+		return
+	}
+	m.report.Imported = append(m.report.Imported, key)
+}
+
+func (m *legacyImport) setSecret(name, value string) error {
+	if value == "" {
+		return nil
+	}
+	if _, exists, err := m.store.Secret(name); err != nil {
+		return err
+	} else if exists && !m.force {
+		return nil
+	}
+	if err := m.store.SetSecret(name, value); err != nil {
+		return err
+	}
+	m.report.Imported = append(m.report.Imported, nsSecrets+"/"+name)
+	return nil
+}
+
+func (m *legacyImport) skip(reason string) {
+	m.report.Skipped = append(m.report.Skipped, reason)
+	if m.legacy.Logger != nil {
+		m.legacy.Logger.Warn("settings: skipped a legacy item", "item", reason)
+	}
+}
+
+func (s *Store) migratedLegacy() (bool, error) {
+	done := false
+	err := s.db.View(func(tx *workflowdb.Tx) error {
+		_, done = tx.Get(nsMeta, migratedMeta)
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("settings: read the migration marker: %w", err)
+	}
+	return done, nil
+}
+
+func (s *Store) markLegacyMigrated() error {
+	stamp := []byte(time.Now().UTC().Format(time.RFC3339))
+	if err := s.db.Update(func(tx *workflowdb.Tx) error {
+		return tx.Put(nsMeta, migratedMeta, stamp)
+	}); err != nil {
+		return fmt.Errorf("settings: write the migration marker: %w", err)
+	}
+	return nil
+}
