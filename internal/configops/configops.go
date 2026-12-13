@@ -1,6 +1,7 @@
 package configops
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -20,8 +21,9 @@ type Service struct {
 	Now      func() time.Time
 	Getenv   func(string) string
 
-	mu      sync.Mutex
-	pending *agyoauth.Pending
+	mu       sync.Mutex
+	pending  *agyoauth.Pending
+	exchange func(ctx context.Context, doer agyoauth.Doer, creds agyoauth.Credentials, code, verifier string) (agyoauth.TokenFile, error)
 }
 
 func New(store *settings.Store, agentDir, home string, oauth *agyoauth.Source) *Service {
@@ -43,6 +45,9 @@ func (s *Service) defaults() {
 	}
 	if s.Getenv == nil {
 		s.Getenv = os.Getenv
+	}
+	if s.exchange == nil {
+		s.exchange = agyoauth.Exchange
 	}
 }
 
