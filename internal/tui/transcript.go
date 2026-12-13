@@ -301,7 +301,7 @@ func (t *transcript) renderBlock(block transcriptBlock, width int, opts renderOp
 	switch block.kind {
 	case blockUser:
 		body := t.md.render(block.text, max(width-2, 1))
-		return t.st.userMessage.Width(width).Render(body)
+		return fillBlock(t.st.userMessage.Render(body), t.st.userMessage, width)
 	case blockAssistant:
 		return t.md.render(block.text, width)
 	case blockThinking:
