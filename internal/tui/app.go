@@ -1310,7 +1310,7 @@ func (a *app) content() string {
 		parts = append(parts, a.sel.view(a.width, a.st))
 	} else {
 		if a.dlg != nil && a.dlg.ask != nil {
-			parts = append(parts, a.st.accent.Render(a.dlg.ask.prompt))
+			parts = append(parts, a.askView(a.dlg.ask))
 		}
 		if a.uiReq != nil && a.uiReq.Title != "" {
 			parts = append(parts, a.st.accent.Render(a.uiReq.Title))
@@ -1325,6 +1325,20 @@ func (a *app) content() string {
 	}
 	parts = append(parts, a.footerState().render(a.width, a.st))
 	return strings.Join(parts, "\n")
+}
+
+func (a *app) askView(ask *askState) string {
+	lines := []string{a.st.accent.Bold(true).Render(ask.prompt)}
+	if ask.doc != "" {
+		lines = append(lines, a.st.dim.Width(a.width).Render(ask.doc))
+	}
+	if ask.hint != "" {
+		lines = append(lines, a.st.dim.Render(ask.hint))
+	}
+	if ask.err != "" {
+		lines = append(lines, a.st.errorStyle.Render(ask.err))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (a *app) queuedView() string {

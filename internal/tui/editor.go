@@ -10,7 +10,10 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-const maxHistory = 200
+const (
+	maxHistory        = 200
+	editorPlaceholder = "Type a message…"
+)
 
 type externalEditMsg struct {
 	text string
@@ -29,7 +32,7 @@ type editor struct {
 
 func newEditor(width int, st styles) editor {
 	model := textarea.New()
-	model.Placeholder = "Type a message…"
+	model.Placeholder = editorPlaceholder
 	model.ShowLineNumbers = false
 	model.Prompt = ""
 	model.DynamicHeight = true
@@ -68,6 +71,10 @@ func (e *editor) setSize(width int) {
 	}
 	e.width = width
 	e.ta.SetWidth(width - 2)
+}
+
+func (e *editor) setPlaceholder(text string) {
+	e.ta.Placeholder = text
 }
 
 func (e *editor) focus() tea.Cmd {

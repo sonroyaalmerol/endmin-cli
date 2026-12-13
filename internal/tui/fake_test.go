@@ -220,6 +220,24 @@ func (f *fakeConfig) seed(key, value string) *fakeConfig {
 	return f
 }
 
+func (f *fakeConfig) seedDefault(key string) *fakeConfig {
+	def, ok := settings.Lookup(key)
+	if !ok {
+		panic("unknown setting " + key)
+	}
+	f.entries[key] = settings.Entry{Def: def, Source: settings.SourceDefault}
+	return f
+}
+
+func (f *fakeConfig) seedFlag(key, value, flag string) *fakeConfig {
+	def, ok := settings.Lookup(key)
+	if !ok {
+		panic("unknown setting " + key)
+	}
+	f.entries[key] = settings.Entry{Def: def, Value: value, Source: settings.SourceFlag}
+	return f
+}
+
 func (f *fakeConfig) seedChain(kind, name string, list ...string) *fakeConfig {
 	f.chains = append(f.chains, configops.Slot{Kind: kind, Name: name, List: append([]string(nil), list...)})
 	return f
