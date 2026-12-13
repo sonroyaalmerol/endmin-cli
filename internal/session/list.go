@@ -45,13 +45,15 @@ func (s *Store) List(cwd string, all bool) ([]Info, error) {
 			if strings.HasSuffix(name, lockSuffix) || !strings.HasSuffix(name, journalSuffix) {
 				continue
 			}
-			info, err := readInfo(filepath.Join(dir, name), entry)
+			path := filepath.Join(dir, name)
+			info, err := readInfo(path, entry)
 			if err != nil {
 				continue
 			}
 			if !all && info.Cwd != cwd {
 				continue
 			}
+			info.Title = readTitle(path, info.Title)
 			infos = append(infos, info)
 		}
 	}
@@ -91,13 +93,15 @@ func readInfo(path string, entry fs.DirEntry) (Info, error) {
 		Path:     path,
 		ID:       header.ID,
 		Cwd:      header.Cwd,
-		Title:    readTitle(path, header.Title),
+		Title:    header.Title,
 		Created:  header.Created,
 		Modified: stat.ModTime(),
 		Size:     stat.Size(),
 		InUse:    journalInUse(path),
 	}, nil
 }
+
+var nameMarker = []byte(`"` + recordName + `"`)
 
 func readTitle(path, fallback string) string {
 	file, err := os.Open(path)
@@ -108,15 +112,17 @@ func readTitle(path, fallback string) string {
 	title := fallback
 	for {
 		line, readErr := reader.ReadBytes('\n')
-		trimmed := bytes.TrimSpace(line)
-		if len(trimmed) > 0 && json.Valid(trimmed) {
-			var kind struct {
-				Type string `json:"type"`
-			}
-			if json.Unmarshal(trimmed, &kind) == nil && kind.Type == recordName {
-				var record nameRecord
-				if json.Unmarshal(trimmed, &record) == nil {
-					title = record.Title
+		if bytes.Contains(line, nameMarker) {
+			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) > 0 && json.Valid(trimmed) {
+				var kind struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal(trimmed, &kind) == nil && kind.Type == recordName {
+					var record nameRecord
+					if json.Unmarshal(trimmed, &record) == nil {
+						title = record.Title
+					}
 				}
 			}
 		}

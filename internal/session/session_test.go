@@ -433,6 +433,14 @@ func TestJournalSetName(t *testing.T) {
 	if len(infos) != 1 || infos[0].Title != "Final name" {
 		t.Fatalf("infos after a torn tail = %+v", infos)
 	}
+	appendLine(t, path, `{"type":"block","block":{"kind":"notice","name":"oops"}}`)
+	infos, err = store.List(cwd, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(infos) != 1 || infos[0].Title != "Final name" {
+		t.Fatalf("infos after an unrelated name field = %+v", infos)
+	}
 }
 
 func TestJournalSetNameTruncates(t *testing.T) {
