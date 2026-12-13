@@ -86,6 +86,9 @@ func drain(t *testing.T, m Model, cmd tea.Cmd) Model {
 		switch value := msg.(type) {
 		case nil:
 			return m
+		case renderTickMsg:
+			m.Update(value)
+			return m
 		case tea.BatchMsg:
 			for _, nested := range value {
 				m = drain(t, m, nested)
@@ -165,6 +168,7 @@ func TestStreamingCommitsOnceAtTurnEnd(t *testing.T) {
 	m = startTestRun(t, m)
 	m = step(t, m, eventMsg{ev: messageChunk("Hello, ")})
 	m = step(t, m, eventMsg{ev: messageChunk("world")})
+	m.app.tr.revealAll()
 
 	if view := stripped(m.View().Content); !strings.Contains(view, "Hello, world") {
 		t.Fatalf("view = %q", view)
@@ -246,6 +250,7 @@ func TestThinkingToggle(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m = startTestRun(t, m)
 	m = step(t, m, eventMsg{ev: thoughtChunk("secret reasoning")})
+	m.app.tr.revealAll()
 	if view := stripped(m.View().Content); !strings.Contains(view, "secret reasoning") {
 		t.Fatalf("view = %q", view)
 	}
@@ -793,7 +798,38 @@ func TestBatchEventsMatchSingleEvents(t *testing.T) {
 	batch, _, _ := newTestApp(t)
 	batch = startTestRun(t, batch)
 	batch = step(t, batch, eventsMsg{evs: evs})
+	single.app.tr.revealAll()
+	batch.app.tr.revealAll()
 	if got, want := stripped(batch.tr.render()), stripped(single.tr.render()); got != want {
 		t.Fatalf("batch render = %q, want %q", got, want)
+	}
+}
+
+func TestAppTickArmsOnlyWhileLive(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.ticking = false
+	if cmd := m.app.armTick(); cmd != nil {
+		t.Fatal("an idle app should not arm the ticker")
+	}
+	m = startTestRun(t, m)
+	if !m.ticking {
+		t.Fatal("a running turn should arm the ticker")
+	}
+	m.app.ticking = true
+	if cmd := m.app.armTick(); cmd != nil {
+		t.Fatal("a pending tick should not arm a second chain")
+	}
+}
+
+func TestAppTickAdvancesReveal(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m = startTestRun(t, m)
+	m = step(t, m, eventMsg{ev: messageChunk("abcdefghijklmnopqrstuvwxyz")})
+	m.app.ticking = false
+	before := m.app.tr.blocks[0].shown
+	m = step(t, m, renderTickMsg{})
+	after := m.app.tr.blocks[0].shown
+	if after <= before {
+		t.Fatalf("shown = %d, want more than %d", after, before)
 	}
 }

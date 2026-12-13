@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -12,7 +13,13 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
-const toolPreviewLines = 5
+const (
+	toolPreviewLines = 5
+	liveRenderBytes  = 8 * 1024
+	liveTailBytes    = 4 * 1024
+	minRevealRunes   = 3
+	revealDivisor    = 6
+)
 
 type blockKind int
 
@@ -36,6 +43,9 @@ type transcriptBlock struct {
 	final   bool
 	started time.Time
 	ended   time.Time
+	shown   int
+	cache   string
+	cached  string
 }
 
 type renderOpts struct {
@@ -275,6 +285,9 @@ func (t *transcript) applyPlan(entries []planEntryData) {
 func (t *transcript) finishTurn() {
 	for i := range t.blocks {
 		block := &t.blocks[i]
+		if revealingKind(block.kind) {
+			block.shown = len(block.text)
+		}
 		if block.final {
 			continue
 		}
@@ -291,15 +304,71 @@ func (t *transcript) commitPrefix() (string, bool) {
 }
 
 func (t *transcript) commitAll() (string, []transcriptBlock, bool) {
+	t.revealAll()
 	for i := range t.blocks {
 		t.blocks[i].final = true
 	}
 	return t.commit()
 }
 
+func (t *transcript) revealAll() {
+	for i := range t.blocks {
+		block := &t.blocks[i]
+		if revealingKind(block.kind) {
+			block.shown = len(block.text)
+		}
+	}
+}
+
+func (t *transcript) backlog() bool {
+	for i := range t.blocks {
+		block := &t.blocks[i]
+		if revealingKind(block.kind) && block.shown < len(block.text) {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *transcript) tick() bool {
+	for i := range t.blocks {
+		block := &t.blocks[i]
+		if !revealingKind(block.kind) || block.shown >= len(block.text) {
+			continue
+		}
+		remaining := utf8.RuneCountInString(block.text[block.shown:])
+		block.advance(max(minRevealRunes, remaining/revealDivisor))
+	}
+	return t.backlog()
+}
+
+func (b *transcriptBlock) advance(n int) {
+	for i := 0; i < n && b.shown < len(b.text); i++ {
+		_, size := utf8.DecodeRuneInString(b.text[b.shown:])
+		if size <= 0 {
+			size = 1
+		}
+		b.shown += size
+	}
+}
+
+func revealingKind(kind blockKind) bool {
+	return kind == blockAssistant || kind == blockThinking
+}
+
+func (t *transcript) ready(block transcriptBlock) bool {
+	if !block.final {
+		return false
+	}
+	if revealingKind(block.kind) {
+		return block.shown >= len(block.text)
+	}
+	return true
+}
+
 func (t *transcript) commit() (string, []transcriptBlock, bool) {
 	count := 0
-	for count < len(t.blocks) && t.blocks[count].final {
+	for count < len(t.blocks) && t.ready(t.blocks[count]) {
 		count++
 	}
 	if count == 0 {
@@ -307,8 +376,8 @@ func (t *transcript) commit() (string, []transcriptBlock, bool) {
 	}
 	committed := append([]transcriptBlock(nil), t.blocks[:count]...)
 	rendered := make([]string, 0, count)
-	for _, block := range committed {
-		if text := t.renderBlock(block, t.width, t.opts); text != "" {
+	for i := range committed {
+		if text := t.renderBlock(&committed[i], t.width, t.opts); text != "" {
 			rendered = append(rendered, text)
 		}
 	}
@@ -321,15 +390,15 @@ func (t *transcript) commit() (string, []transcriptBlock, bool) {
 
 func (t *transcript) render() string {
 	rendered := make([]string, 0, len(t.blocks))
-	for _, block := range t.blocks {
-		if text := t.renderBlock(block, t.width, t.opts); text != "" {
+	for i := range t.blocks {
+		if text := t.renderBlock(&t.blocks[i], t.width, t.opts); text != "" {
 			rendered = append(rendered, text)
 		}
 	}
 	return strings.Join(rendered, "\n\n")
 }
 
-func (t *transcript) renderBlock(block transcriptBlock, width int, opts renderOpts) string {
+func (t *transcript) renderBlock(block *transcriptBlock, width int, opts renderOpts) string {
 	if width <= 0 {
 		width = 80
 	}
@@ -338,14 +407,18 @@ func (t *transcript) renderBlock(block transcriptBlock, width int, opts renderOp
 		body := t.md.render(block.text, max(width-2, 1))
 		return fillBlock(t.st.userMessage.Render(body), t.st.userMessage, width)
 	case blockAssistant:
-		return t.md.render(block.text, width)
+		return t.renderLiveMarkdown(block, width, opts)
 	case blockThinking:
-		if opts.hideThinking || strings.TrimSpace(block.text) == "" {
+		if opts.hideThinking {
 			return t.st.thinkingText.Render("Thinking…")
 		}
-		return t.st.thinkingText.Render(strings.TrimRight(block.text, "\n"))
+		text := t.visibleText(block)
+		if strings.TrimSpace(text) == "" {
+			return ""
+		}
+		return t.st.thinkingText.Render(strings.TrimRight(text, "\n"))
 	case blockTool:
-		return t.renderTool(block, width, opts)
+		return t.renderTool(*block, width, opts)
 	case blockPlan:
 		return t.renderPlan(block.plan)
 	case blockNotice:
@@ -357,6 +430,67 @@ func (t *transcript) renderBlock(block transcriptBlock, width int, opts renderOp
 		return t.renderBanner(block.text, width)
 	}
 	return ""
+}
+
+func (t *transcript) visibleText(block *transcriptBlock) string {
+	if revealingKind(block.kind) && block.shown < len(block.text) {
+		return block.text[:block.shown]
+	}
+	return block.text
+}
+
+func (t *transcript) renderLiveMarkdown(block *transcriptBlock, width int, opts renderOpts) string {
+	text := t.visibleText(block)
+	if text == "" {
+		return ""
+	}
+	key := renderCacheKey(block, width, opts)
+	if block.cache == key {
+		return block.cached
+	}
+	var out string
+	if !block.final && len(text) > liveRenderBytes {
+		out = t.md.render(liveTail(text), width)
+	} else {
+		out = t.md.render(text, width)
+	}
+	block.cache = key
+	block.cached = out
+	return out
+}
+
+func renderCacheKey(block *transcriptBlock, width int, opts renderOpts) string {
+	return fmt.Sprintf("%d:%d:%t:%t", block.shown, width, opts.expandTools, opts.hideThinking)
+}
+
+func liveTail(text string) string {
+	if len(text) <= liveRenderBytes {
+		return text
+	}
+	start := len(text) - liveTailBytes
+	if boundary := paragraphBoundary(text, start); boundary >= 0 {
+		start = boundary
+	}
+	return text[start:]
+}
+
+func paragraphBoundary(text string, start int) int {
+	fence := false
+	for i := 0; i < len(text); {
+		end := strings.IndexByte(text[i:], '\n')
+		if end < 0 {
+			return -1
+		}
+		end += i
+		if strings.HasPrefix(strings.TrimSpace(text[i:end]), "```") {
+			fence = !fence
+		}
+		if !fence && end >= start && strings.TrimSpace(text[i:end]) == "" {
+			return end + 1
+		}
+		i = end + 1
+	}
+	return -1
 }
 
 func (t *transcript) renderTool(block transcriptBlock, width int, opts renderOpts) string {

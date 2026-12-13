@@ -68,7 +68,7 @@ func toSaved(block transcriptBlock) savedBlock {
 }
 
 func fromSaved(saved savedBlock) transcriptBlock {
-	block := transcriptBlock{text: saved.Text, level: saved.Level, final: true}
+	block := transcriptBlock{text: saved.Text, level: saved.Level, final: true, shown: len(saved.Text)}
 	switch saved.Kind {
 	case kindUser:
 		block.kind = blockUser

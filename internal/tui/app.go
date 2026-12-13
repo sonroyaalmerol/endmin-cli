@@ -99,6 +99,7 @@ type app struct {
 	cancel        context.CancelFunc
 	gen           int
 	listening     bool
+	ticking       bool
 	turns         int
 	startPend     bool
 	pending       []pendingInput
@@ -292,7 +293,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.app.exitArmed = false
 		return m, nil
 	case renderTickMsg:
-		return m, nil
+		m.app.ticking = false
+		m.app.tr.tick()
+		cmds := make([]tea.Cmd, 0, 2)
+		if cmd := m.app.commitCmd(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		if cmd := m.app.armTick(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
 	case configResultMsg:
 		if msg.text != "" {
 			m.app.notice(msg.level, msg.text)
@@ -367,7 +377,22 @@ func (a *app) events(evs []core.Event) tea.Cmd {
 	if listen := a.rearm(); listen != nil {
 		cmds = append(cmds, listen)
 	}
+	if tick := a.armTick(); tick != nil {
+		cmds = append(cmds, tick)
+	}
 	return tea.Batch(cmds...)
+}
+
+func (a *app) live() bool {
+	return a.tr.backlog() || a.busy()
+}
+
+func (a *app) armTick() tea.Cmd {
+	if a.ticking || !a.live() {
+		return nil
+	}
+	a.ticking = true
+	return tickCmd()
 }
 
 func (a *app) forward(msg tea.Msg) tea.Cmd {

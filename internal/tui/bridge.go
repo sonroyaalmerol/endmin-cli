@@ -1,10 +1,14 @@
 package tui
 
 import (
+	"time"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 )
+
+const renderTickDelay = 33 * time.Millisecond
 
 type eventMsg struct {
 	ev core.Event
@@ -43,6 +47,12 @@ type filesMsg struct {
 }
 
 type renderTickMsg struct{}
+
+func tickCmd() tea.Cmd {
+	return tea.Tick(renderTickDelay, func(time.Time) tea.Msg {
+		return renderTickMsg{}
+	})
+}
 
 type actionErrMsg struct {
 	op  string

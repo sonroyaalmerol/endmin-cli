@@ -45,6 +45,7 @@ func TestTranscriptAccumulatesChunks(t *testing.T) {
 	tr := newTestTranscript()
 	tr.apply(messageChunk("Hel"))
 	tr.apply(messageChunk("lo"))
+	tr.revealAll()
 	got := stripped(tr.render())
 	if !strings.Contains(got, "Hello") {
 		t.Fatalf("render = %q, want Hello", got)
@@ -54,6 +55,7 @@ func TestTranscriptAccumulatesChunks(t *testing.T) {
 func TestTranscriptToolFinalizesAssistant(t *testing.T) {
 	tr := newTestTranscript()
 	tr.apply(messageChunk("the answer"))
+	tr.revealAll()
 	tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "1", Title: "read file", Kind: acp.ToolKindRead, Status: acp.ToolStatusInProgress}))
 
 	committed, ok := tr.commitPrefix()
@@ -161,6 +163,7 @@ func TestTranscriptToolCollapseAndExpansion(t *testing.T) {
 func TestTranscriptHidesThinking(t *testing.T) {
 	tr := newTestTranscript()
 	tr.apply(thoughtChunk("deep thought"))
+	tr.revealAll()
 
 	visible := stripped(tr.render())
 	if !strings.Contains(visible, "deep thought") {
@@ -462,5 +465,115 @@ func TestTranscriptFinishedToolShowsDuration(t *testing.T) {
 	got := stripped(tr.render())
 	if !strings.Contains(got, "✓ read") || !strings.Contains(got, "· 3.2s") {
 		t.Fatalf("render = %q", got)
+	}
+}
+
+func TestTranscriptRevealAdvancesOverTicks(t *testing.T) {
+	tr := newTestTranscript()
+	text := strings.Repeat("word ", 400)
+	tr.apply(messageChunk(text))
+	if got := stripped(tr.render()); got != "" {
+		t.Fatalf("render = %q, want nothing before the first tick", got)
+	}
+	if !tr.backlog() {
+		t.Fatal("expected a reveal backlog")
+	}
+	tr.tick()
+	first := tr.blocks[0].shown
+	if first == 0 || first >= len(text) {
+		t.Fatalf("shown = %d, want a partial reveal", first)
+	}
+	ticks := 1
+	for tr.backlog() && ticks < 1000 {
+		tr.tick()
+		ticks++
+	}
+	if ticks < 2 {
+		t.Fatalf("ticks = %d, want several", ticks)
+	}
+	if tr.blocks[0].shown != len(text) {
+		t.Fatalf("shown = %d, want %d", tr.blocks[0].shown, len(text))
+	}
+	if got := strings.Count(stripped(tr.render()), "word"); got < 350 {
+		t.Fatalf("render has %d words, want the full text", got)
+	}
+}
+
+func TestTranscriptDoesNotCommitUnrevealedText(t *testing.T) {
+	tr := newTestTranscript()
+	tr.apply(messageChunk("hello world"))
+	tr.blocks[0].final = true
+	if _, _, ok := tr.commit(); ok {
+		t.Fatal("an unrevealed final block should not commit")
+	}
+	if len(tr.blocks) != 1 {
+		t.Fatalf("blocks = %d, want 1", len(tr.blocks))
+	}
+	tr.revealAll()
+	committed, ok := tr.commitPrefix()
+	if !ok || !strings.Contains(stripped(committed), "hello world") {
+		t.Fatalf("committed = %q, ok = %v", stripped(committed), ok)
+	}
+}
+
+func TestTranscriptCommitAllFlushesReveal(t *testing.T) {
+	tr := newTestTranscript()
+	tr.apply(messageChunk("flushed text"))
+	committed, _, ok := tr.commitAll()
+	if !ok || !strings.Contains(stripped(committed), "flushed text") {
+		t.Fatalf("committed = %q, ok = %v", stripped(committed), ok)
+	}
+}
+
+func TestTranscriptRenderCacheHitsWhenShownUnchanged(t *testing.T) {
+	tr := newTestTranscript()
+	tr.apply(messageChunk("cached text"))
+	tr.revealAll()
+	tr.render()
+	tr.blocks[0].cached = "sentinel"
+	if got := tr.render(); got != "sentinel" {
+		t.Fatalf("render = %q, want the cached value", got)
+	}
+	tr.blocks[0].shown = 1
+	tr.render()
+	if tr.blocks[0].cached == "sentinel" {
+		t.Fatal("cache should invalidate when shown changes")
+	}
+}
+
+func TestTranscriptThinkingRevealsBeforeHiding(t *testing.T) {
+	tr := newTestTranscript()
+	tr.apply(thoughtChunk(strings.Repeat("think ", 50)))
+	if got := stripped(tr.render()); got != "" {
+		t.Fatalf("render = %q, want nothing before the first tick", got)
+	}
+	tr.setOptions(renderOpts{hideThinking: true})
+	if got := stripped(tr.render()); !strings.Contains(got, "Thinking…") {
+		t.Fatalf("render = %q, want the hidden label", got)
+	}
+	tr.revealAll()
+	tr.setOptions(renderOpts{})
+	if got := stripped(tr.render()); !strings.Contains(got, "think think") {
+		t.Fatalf("render = %q, want the full thought", got)
+	}
+}
+
+func BenchmarkLiveRender8K(b *testing.B) {
+	tr := newTestTranscript()
+	tr.setSize(120)
+	var builder strings.Builder
+	for i := 0; i < 220; i++ {
+		fmt.Fprintf(&builder, "## Section %d\n\nSome markdown body with **bold** and `code` in paragraph %d.\n\n", i, i)
+	}
+	text := builder.String()
+	tr.apply(messageChunk(text))
+	tr.revealAll()
+	block := &tr.blocks[0]
+	block.final = false
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		block.shown = len(text) - (i%100)*10
+		block.cache = ""
+		tr.render()
 	}
 }
