@@ -179,23 +179,32 @@ scenario_completion_esc() {
 	fi
 	snap completion-esc-popup
 	send Escape
-	if ! wait_for_gone 'choose the model'; then
+	if ! wait_for_gone '→ /model'; then
 		fail "esc did not close the completion popup"
 	fi
 	snap completion-esc
-	if ! capture | grep -Fq '/mo'; then
+	if ! capture | grep -Fxq '/mo'; then
 		fail "esc lost the typed text"
 	fi
 	send 'd'
-	if ! wait_for 'choose the model'; then
+	if ! wait_for '→ /model'; then
 		fail "the next keystroke did not reopen the completion popup for /mod"
 	fi
-	if ! capture | grep -Fq '→ /model'; then
-		fail "the reopened popup did not highlight /model"
+	if ! capture | grep -Fxq '/mod'; then
+		fail "the reopened popup changed the editor text"
+	fi
+	if ! capture | grep -Fq 'choose the model'; then
+		fail "the reopened popup did not describe /model"
 	fi
 	snap completion-esc-reopen
 	send Escape
+	if ! wait_for_gone '→ /model'; then
+		fail "esc did not close the reopened completion popup"
+	fi
 	send C-c
+	if ! wait_for 'Type a message'; then
+		fail "ctrl+c did not clear the editor after the completion popup"
+	fi
 }
 
 scenario_quit() {
