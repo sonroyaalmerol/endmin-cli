@@ -782,3 +782,18 @@ func TestCompletionMidTextDoesNotOpen(t *testing.T) {
 		t.Fatalf("task = %#v", starts[0])
 	}
 }
+
+func TestBatchEventsMatchSingleEvents(t *testing.T) {
+	evs := []core.Event{messageChunk("alpha "), messageChunk("beta"), thoughtChunk("gamma")}
+	single, _, _ := newTestApp(t)
+	single = startTestRun(t, single)
+	for _, ev := range evs {
+		single = step(t, single, eventMsg{ev: ev})
+	}
+	batch, _, _ := newTestApp(t)
+	batch = startTestRun(t, batch)
+	batch = step(t, batch, eventsMsg{evs: evs})
+	if got, want := stripped(batch.tr.render()), stripped(single.tr.render()); got != want {
+		t.Fatalf("batch render = %q, want %q", got, want)
+	}
+}

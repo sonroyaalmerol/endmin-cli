@@ -10,6 +10,12 @@ type eventMsg struct {
 	ev core.Event
 }
 
+type eventsMsg struct {
+	evs []core.Event
+}
+
+const maxEventBatch = 256
+
 type runClosedMsg struct {
 	sub *core.Subscription
 }
@@ -47,14 +53,27 @@ type exitArmExpiredMsg struct{}
 
 func listen(sub *core.Subscription, done <-chan struct{}) tea.Cmd {
 	return func() tea.Msg {
+		events := make([]core.Event, 0, 8)
 		select {
 		case ev, ok := <-sub.Events():
 			if !ok {
 				return runClosedMsg{sub: sub}
 			}
-			return eventMsg{ev: ev}
+			events = append(events, ev)
 		case <-done:
 			return runClosedMsg{sub: sub}
 		}
+		for len(events) < maxEventBatch {
+			select {
+			case ev, ok := <-sub.Events():
+				if !ok {
+					return eventsMsg{evs: events}
+				}
+				events = append(events, ev)
+			default:
+				return eventsMsg{evs: events}
+			}
+		}
+		return eventsMsg{evs: events}
 	}
 }

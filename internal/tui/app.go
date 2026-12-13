@@ -225,17 +225,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m, m.app.handleKey(msg)
 	case eventMsg:
-		m.app.listening = false
-		m.app.handleEvent(msg.ev)
-		cmds := []tea.Cmd{m.app.commitCmd()}
-		if checkpointEvent(msg.ev.Type) {
-			m.app.saveCheckpoint()
-		}
-		m.app.showJournalErr()
-		if listen := m.app.rearm(); listen != nil {
-			cmds = append(cmds, listen)
-		}
-		return m, tea.Batch(cmds...)
+		return m, m.app.events([]core.Event{msg.ev})
+	case eventsMsg:
+		return m, m.app.events(msg.evs)
 	case runStartedMsg:
 		if msg.gen != m.app.gen {
 			return m, m.app.staleRunCmd(msg.run)
@@ -353,6 +345,29 @@ func (a *app) commitCmd() tea.Cmd {
 	}
 	a.committed = append(a.committed, text)
 	return a.printed(text)
+}
+
+func (a *app) events(evs []core.Event) tea.Cmd {
+	a.listening = false
+	checkpoint := false
+	for _, ev := range evs {
+		a.handleEvent(ev)
+		if checkpointEvent(ev.Type) {
+			checkpoint = true
+		}
+	}
+	cmds := make([]tea.Cmd, 0, 3)
+	if cmd := a.commitCmd(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
+	if checkpoint {
+		a.saveCheckpoint()
+	}
+	a.showJournalErr()
+	if listen := a.rearm(); listen != nil {
+		cmds = append(cmds, listen)
+	}
+	return tea.Batch(cmds...)
 }
 
 func (a *app) forward(msg tea.Msg) tea.Cmd {
