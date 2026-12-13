@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/core"
@@ -23,18 +26,21 @@ const (
 )
 
 type transcriptBlock struct {
-	kind   blockKind
-	text   string
-	level  string
-	render string
-	tool   toolCallData
-	plan   []planEntryData
-	final  bool
+	kind    blockKind
+	text    string
+	level   string
+	render  string
+	tool    toolCallData
+	plan    []planEntryData
+	final   bool
+	started time.Time
+	ended   time.Time
 }
 
 type renderOpts struct {
 	expandTools  bool
 	hideThinking bool
+	now          time.Time
 }
 
 type transcript struct {
@@ -104,7 +110,7 @@ func (t *transcript) apply(ev core.Event) bool {
 		if !ok {
 			return false
 		}
-		t.applyTool(call)
+		t.applyTool(call, ev.Time)
 	case eventPlan:
 		plan, ok := data.(planData)
 		if !ok {
@@ -189,7 +195,8 @@ func (t *transcript) finalizeOthers(kind blockKind) {
 	}
 }
 
-func (t *transcript) applyTool(call toolCallData) {
+func (t *transcript) applyTool(call toolCallData, at time.Time) {
+	at = eventTime(at)
 	if call.ToolCallID != "" {
 		for i := len(t.blocks) - 1; i >= 0; i-- {
 			block := &t.blocks[i]
@@ -197,18 +204,37 @@ func (t *transcript) applyTool(call toolCallData) {
 				continue
 			}
 			mergeTool(&block.tool, call)
-			block.final = toolTerminal(block.tool.Status)
+			t.stampTool(block, at)
 			return
 		}
 	}
 	if i := t.latestToolBlock(call.ToolCallID != ""); i >= 0 {
 		block := &t.blocks[i]
 		mergeTool(&block.tool, call)
-		block.final = toolTerminal(block.tool.Status)
+		t.stampTool(block, at)
 		return
 	}
 	t.finalizeOthers(blockTool)
-	t.blocks = append(t.blocks, transcriptBlock{kind: blockTool, tool: call, final: toolTerminal(call.Status)})
+	block := transcriptBlock{kind: blockTool, tool: call, started: at}
+	t.stampTool(&block, at)
+	t.blocks = append(t.blocks, block)
+}
+
+func (t *transcript) stampTool(block *transcriptBlock, at time.Time) {
+	block.final = toolTerminal(block.tool.Status)
+	if block.started.IsZero() {
+		block.started = at
+	}
+	if block.final && block.ended.IsZero() {
+		block.ended = at
+	}
+}
+
+func eventTime(at time.Time) time.Time {
+	if at.IsZero() {
+		return time.Now()
+	}
+	return at
 }
 
 func (t *transcript) latestToolBlock(requireEmptyID bool) int {
@@ -310,7 +336,7 @@ func (t *transcript) renderBlock(block transcriptBlock, width int, opts renderOp
 		}
 		return t.st.thinkingText.Render(strings.TrimRight(block.text, "\n"))
 	case blockTool:
-		return t.renderTool(block.tool, width, opts.expandTools)
+		return t.renderTool(block, width, opts)
 	case blockPlan:
 		return t.renderPlan(block.plan)
 	case blockNotice:
@@ -322,36 +348,52 @@ func (t *transcript) renderBlock(block transcriptBlock, width int, opts renderOp
 	return ""
 }
 
-func (t *transcript) renderTool(call toolCallData, width int, expanded bool) string {
-	panel := t.st.toolPending
-	status := call.Status
-	switch status {
+func (t *transcript) renderTool(block transcriptBlock, width int, opts renderOpts) string {
+	call := block.tool
+	header := t.toolIcon(block, opts.now) + " " + t.st.toolTitle.Render(toolDisplayName(toolTitle(call)))
+	if block.final && !block.started.IsZero() && !block.ended.IsZero() {
+		header += t.st.dim.Render(fmt.Sprintf(" · %.1fs", block.ended.Sub(block.started).Seconds()))
+	}
+	lines := []string{header}
+	if args := toolArgsLine(call.RawInput); args != "" {
+		lines = append(lines, t.st.toolArgs.Render(ansi.Truncate(args, max(width-4, 1), "…")))
+	}
+	if body := toolBody(call); body != "" {
+		bodyStyle := t.st.toolPreview
+		if call.Status == acp.ToolStatusFailed {
+			bodyStyle = t.st.errorStyle
+		}
+		text := strings.TrimRight(body, "\n")
+		var bodyLines []string
+		remaining := 0
+		if opts.expandTools {
+			bodyLines = strings.Split(ansi.Wrap(text, max(width-4, 1), ""), "\n")
+		} else {
+			bodyLines = strings.Split(text, "\n")
+			if len(bodyLines) > toolPreviewLines {
+				remaining = len(bodyLines) - toolPreviewLines
+				bodyLines = bodyLines[:toolPreviewLines]
+			}
+		}
+		for _, line := range bodyLines {
+			lines = append(lines, bodyStyle.Render("  "+ansi.Truncate(line, max(width-4, 1), "…")))
+		}
+		if remaining > 0 {
+			lines = append(lines, t.st.dim.Render("  "+ansi.Truncate(fmt.Sprintf("… %d more lines (ctrl+o to expand)", remaining), max(width-4, 1), "…")))
+		}
+	}
+	return fillBlock(t.st.toolPanel.Render(strings.Join(lines, "\n")), t.st.toolPanel, width)
+}
+
+func (t *transcript) toolIcon(block transcriptBlock, now time.Time) string {
+	switch block.tool.Status {
 	case acp.ToolStatusCompleted:
-		panel = t.st.toolSuccess
+		return t.st.success.Render("✓")
 	case acp.ToolStatusFailed:
-		panel = t.st.toolError
+		return t.st.errorStyle.Render("✗")
+	default:
+		return t.st.accent.Render(spinnerFrame(now))
 	}
-	header := toolStatusIcon(status, t.st) + " " + t.st.toolTitle.Render(toolTitle(call))
-	body := toolBody(call)
-	var content string
-	if body == "" {
-		content = header
-	} else {
-		lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
-		rendered := make([]string, 0, len(lines)+1)
-		limit := len(lines)
-		if !expanded && limit > toolPreviewLines {
-			limit = toolPreviewLines
-		}
-		for _, line := range lines[:limit] {
-			rendered = append(rendered, t.st.toolOutput.Render(line))
-		}
-		if remaining := len(lines) - limit; remaining > 0 {
-			rendered = append(rendered, t.st.dim.Render(fmt.Sprintf("… %d more lines (ctrl+o to expand)", remaining)))
-		}
-		content = header + "\n" + strings.Join(rendered, "\n")
-	}
-	return panel.Width(width).Render(content)
 }
 
 func (t *transcript) renderPlan(entries []planEntryData) string {
@@ -397,19 +439,6 @@ func (t *transcript) renderNotice(level, text string) string {
 		lines[i] = style.Render("  " + lines[i])
 	}
 	return strings.Join(lines, "\n")
-}
-
-func toolStatusIcon(status string, st styles) string {
-	switch status {
-	case acp.ToolStatusCompleted:
-		return st.success.Render("✓")
-	case acp.ToolStatusFailed:
-		return st.errorStyle.Render("✗")
-	case acp.ToolStatusPending, acp.ToolStatusInProgress, "":
-		return st.warning.Render("…")
-	default:
-		return st.muted.Render("•")
-	}
 }
 
 func toolTitle(call toolCallData) string {

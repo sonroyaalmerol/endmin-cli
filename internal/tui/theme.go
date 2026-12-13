@@ -62,11 +62,10 @@ type styles struct {
 
 	userMessage lipgloss.Style
 	selected    lipgloss.Style
-	toolPending lipgloss.Style
-	toolSuccess lipgloss.Style
-	toolError   lipgloss.Style
+	toolPanel   lipgloss.Style
 	toolTitle   lipgloss.Style
-	toolOutput  lipgloss.Style
+	toolArgs    lipgloss.Style
+	toolPreview lipgloss.Style
 
 	border       lipgloss.Style
 	borderAccent lipgloss.Style
@@ -113,11 +112,10 @@ func newStyles() styles {
 
 		userMessage: bg(hexUserMessageBg).Padding(0, 1),
 		selected:    bg(hexSelectedBg),
-		toolPending: bg(hexToolPendingBg).Padding(0, 1),
-		toolSuccess: bg(hexToolSuccessBg).Padding(0, 1),
-		toolError:   bg(hexToolErrorBg).Padding(0, 1),
+		toolPanel:   bg(hexToolPendingBg).Padding(0, 1),
 		toolTitle:   fg(hexText).Bold(true),
-		toolOutput:  fg(hexMuted),
+		toolArgs:    fg(hexDim),
+		toolPreview: fg(hexMuted),
 
 		border:       fg(hexBorder),
 		borderAccent: fg(hexBorderAccent),

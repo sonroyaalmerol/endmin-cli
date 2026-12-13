@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -341,5 +343,102 @@ func TestTranscriptRawOutputOnlyBody(t *testing.T) {
 	tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "1", Title: "read", Status: acp.ToolStatusCompleted, RawOutput: raw}))
 	if !strings.Contains(stripped(tr.render()), "only raw") {
 		t.Fatalf("render = %q", stripped(tr.render()))
+	}
+}
+
+func TestToolDisplayName(t *testing.T) {
+	cases := map[string]string{
+		"Run mcp_workflow_workflow_read": "workflow_read",
+		"mcp_fs_read_file":               "read_file",
+		"Run ls -la":                     "Run ls -la",
+		"Edit foo.go":                    "Edit foo.go",
+		"Run mcp_workflow_workflow_read /README.md": "workflow_read /README.md",
+	}
+	for input, want := range cases {
+		if got := toolDisplayName(input); got != want {
+			t.Fatalf("toolDisplayName(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestToolArgsLine(t *testing.T) {
+	raw := json.RawMessage(`{"path":"README.md","command":"ls\n-la"}`)
+	if got := toolArgsLine(raw); got != "  README.md" {
+		t.Fatalf("args = %q", got)
+	}
+	raw = json.RawMessage(`{"zeta":"z","alpha":"a\nb"}`)
+	if got := toolArgsLine(raw); got != "  alpha=a b zeta=z" {
+		t.Fatalf("fallback args = %q", got)
+	}
+}
+
+func TestTranscriptToolPanelLinesFitWidth(t *testing.T) {
+	lines := make([]string, 0, 80)
+	for i := 1; i <= 80; i++ {
+		lines = append(lines, fmt.Sprintf("line-%d %s", i, strings.Repeat("x", 60)))
+	}
+	raw, err := json.Marshal(strings.Join(lines, "\n"))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, width := range []int{40, 120} {
+		tr := newTestTranscript()
+		tr.setSize(width)
+		tr.apply(toolEvent(acp.ToolCallUpdate{
+			ToolCallID: "1",
+			Title:      "Run mcp_workflow_workflow_read",
+			Status:     acp.ToolStatusCompleted,
+			RawInput:   json.RawMessage(`{"path":"README.md"}`),
+			RawOutput:  raw,
+		}))
+		for i, line := range strings.Split(tr.render(), "\n") {
+			if got := ansi.StringWidth(line); got > width {
+				t.Fatalf("width %d line %d = %d: %q", width, i, got, stripped(line))
+			}
+		}
+	}
+}
+
+func TestTranscriptToolPanelNeutralBackground(t *testing.T) {
+	st := newStyles()
+	panelPrefix, _ := bgCodes(st.toolPanel)
+	successPrefix, _ := bgCodes(lipgloss.NewStyle().Background(lipgloss.Color(hexToolSuccessBg)))
+	errorPrefix, _ := bgCodes(lipgloss.NewStyle().Background(lipgloss.Color(hexToolErrorBg)))
+	for _, status := range []string{acp.ToolStatusPending, acp.ToolStatusCompleted, acp.ToolStatusFailed} {
+		tr := newTestTranscript()
+		tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "1", Title: "Run mcp_fs_read_file", Status: status, RawOutput: json.RawMessage(`{"output":"body"}`)}))
+		out := tr.render()
+		if !strings.Contains(out, panelPrefix) {
+			t.Fatalf("%s: missing panel background: %q", status, out)
+		}
+		if strings.Contains(out, successPrefix) || strings.Contains(out, errorPrefix) {
+			t.Fatalf("%s: solid status background emitted: %q", status, out)
+		}
+	}
+}
+
+func TestTranscriptRunningToolShowsSpinner(t *testing.T) {
+	now := time.Unix(0, 0)
+	tr := newTestTranscript()
+	tr.setOptions(renderOpts{now: now})
+	tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "1", Title: "Run mcp_workflow_workflow_read", Status: acp.ToolStatusInProgress, RawInput: json.RawMessage(`{"path":"README.md"}`)}))
+	got := stripped(tr.render())
+	if !strings.Contains(got, spinnerFrame(now)+" workflow_read") {
+		t.Fatalf("render = %q", got)
+	}
+	if !strings.Contains(got, "README.md") {
+		t.Fatalf("missing args line: %q", got)
+	}
+}
+
+func TestTranscriptFinishedToolShowsDuration(t *testing.T) {
+	start := time.Unix(1000, 0)
+	end := start.Add(3200 * time.Millisecond)
+	tr := newTestTranscript()
+	tr.apply(core.Event{Type: eventToolCall, Time: start, Data: acp.ToolCallUpdate{ToolCallID: "1", Title: "read", Status: acp.ToolStatusInProgress}})
+	tr.apply(core.Event{Type: eventToolCallUpdate, Time: end, Data: acp.ToolCallUpdate{ToolCallID: "1", Status: acp.ToolStatusCompleted}})
+	got := stripped(tr.render())
+	if !strings.Contains(got, "✓ read") || !strings.Contains(got, "· 3.2s") {
+		t.Fatalf("render = %q", got)
 	}
 }
