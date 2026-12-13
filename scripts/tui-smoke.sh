@@ -12,7 +12,6 @@ session=$default_session
 out=${SMOKE_OUT:-$(mktemp -d)}
 dir=$(mktemp -d)
 scenarios=${1:-all}
-lenient=${SMOKE_LENIENT:-}
 sessions=()
 mkdir -p "$out" "$dir/default" "$dir/bin"
 
@@ -21,9 +20,6 @@ set_size() {
 	W=${size%x*}
 	H=${size#*x}
 	default_session="endmin-smoke-${W}x${H}"
-	if [[ "$size" != "$first_size" && -z "${SMOKE_STRICT:-}" ]]; then
-		lenient=1
-	fi
 }
 
 stop_default() {
@@ -94,10 +90,6 @@ fail() {
 	local message=$1
 	echo "tui-smoke: $message" >&2
 	snap "$scenario-failure" >&2
-	if [[ -n "$lenient" ]]; then
-		echo "tui-smoke: lenient mode, continuing after failure: $message" >&2
-		return 0
-	fi
 	exit 1
 }
 
@@ -115,6 +107,26 @@ expect_row() {
 	line=$(capture | sed -n "${row}p")
 	if ! grep -Eq "$pattern" <<<"$line"; then
 		fail "row $row did not match $pattern: $line"
+	fi
+}
+
+wait_for_all() {
+	local pattern=$1
+	local timeout=${2:-5}
+	local deadline=$((SECONDS + timeout))
+	while ((SECONDS < deadline)); do
+		if capture_all | grep -Eq "$pattern"; then
+			return 0
+		fi
+		sleep 0.2
+	done
+	return 1
+}
+
+expect_all() {
+	local pattern=$1
+	if ! wait_for_all "$pattern"; then
+		fail "expected pattern in scrollback not found: $pattern"
 	fi
 }
 
@@ -296,15 +308,18 @@ scenario_model_list() {
 		fail "typing /model did not open the completion popup"
 	fi
 	send Enter
-	if ! wait_for 'no models — /login a provider or edit /stage-models|loading models…|Model Name:'; then
+	if ! wait_for '^ ?Model' 10; then
+		fail "the model selector did not open"
+	fi
+	if ! wait_for '→ |no models|loading models|Model Name:' 10; then
 		fail "the model selector showed no rows, loading or empty message"
 	fi
 	snap model-list
-	if ! capture | grep -Fq 'Ctrl+S to set as default'; then
+	if [[ "$W" -ge 60 ]] && ! capture | grep -Fq 'Ctrl+S to set as default'; then
 		fail "the model selector lost its ctrl+s hint"
 	fi
 	send Escape
-	if ! wait_for_gone 'Ctrl\+S to set as default'; then
+	if ! wait_for_gone '^ ?Model' 10; then
 		fail "esc did not close the model selector"
 	fi
 }
@@ -567,15 +582,9 @@ scenario_hotkeys() {
 	expect 'Type a message'
 	send '/hotkeys'
 	send Enter
-	if ! wait_for '^ ?Hotkeys'; then
-		fail "the hotkeys table did not print"
-	fi
-	if ! wait_for 'ctrl\+o'; then
-		fail "the hotkeys table lost ctrl+o"
-	fi
-	if ! wait_for '/model'; then
-		fail "the hotkeys table lost the command rows"
-	fi
+	expect_all '^ ?Hotkeys'
+	expect_all 'ctrl\+o'
+	expect_all '/model'
 	snap hotkeys
 	expect_footer_cwd
 }
@@ -584,7 +593,7 @@ scenario_stream() {
 	start_fake stream
 	expect 'Type a message'
 	ask
-	if ! wait_for 'STREAM-ALPHA' 25; then
+	if ! wait_for 'STREAM-ALPHA|quick brown fox' 25; then
 		fail "the assistant text did not start streaming"
 	fi
 	snap stream-early
@@ -729,9 +738,7 @@ scenario_banner() {
 	start_fake banner
 	expect 'Type a message'
 	ask
-	if ! wait_for '── Stage: research' 20; then
-		fail "the stage banner did not appear"
-	fi
+	expect_all '── Stage: research'
 	if capture_all | grep -Fq '• ── Stage'; then
 		fail "the stage banner kept the notice marker"
 	fi

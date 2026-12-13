@@ -117,6 +117,7 @@ func (a *ui) headerVersion() string {
 }
 
 func (a *ui) printed(text string) tea.Cmd {
+	text = common.FitBlock(text, a.width)
 	a.layout.consume(common.VisualRows(text, a.width), a.contentRows())
 	return tea.Println(text)
 }
@@ -158,36 +159,81 @@ func (a *ui) view() string {
 
 func (a *ui) content() string {
 	a.lay = common.NewLayout(a.width, a.height)
-	parts := make([]string, 0, 10)
-	if widget := a.widgetView(); widget != "" {
-		parts = append(parts, widget)
-	}
-	if queued := a.queuedView(); queued != "" {
-		parts = append(parts, queued)
-	}
-	if top := a.overlay.Top(); top != nil {
-		parts = append(parts, top.Render(a.width))
-		if _, ok := top.(*dialog.Selector); !ok {
-			if list := a.comp.view(a.lay, a.st, styles.CompleterMaxRows); list != "" {
-				parts = append(parts, list)
-			}
-			parts = append(parts, a.rule())
-			parts = append(parts, a.ed.view(a.st, a.effort))
-			parts = append(parts, a.plainRule())
+	parts := a.chrome(0)
+	for level := 1; level <= maxChromeLevel; level++ {
+		if a.height-rowsOf(parts, a.width) >= styles.LiveMinRows {
+			break
 		}
-	} else {
-		if list := a.comp.view(a.lay, a.st, styles.CompleterMaxRows); list != "" {
-			parts = append(parts, list)
-		}
-		parts = append(parts, a.rule())
-		parts = append(parts, a.ed.view(a.st, a.effort))
-		parts = append(parts, a.plainRule())
+		parts = a.chrome(level)
 	}
-	parts = append(parts, a.footerState().render(a.lay, a.st))
-	if live := a.liveView(a.height - rowsOf(parts, a.width)); live != "" {
+	budget := max(styles.LiveMinRows, a.height-rowsOf(parts, a.width))
+	if live := common.FitBlock(a.liveView(budget), a.width); live != "" {
 		parts = append([]string{live}, parts...)
 	}
 	return strings.Join(parts, "\n")
+}
+
+const maxChromeLevel = 4
+
+func (a *ui) chrome(level int) []string {
+	parts := make([]string, 0, 10)
+	if widget := common.FitBlock(a.widgetView(), a.width); widget != "" {
+		parts = append(parts, widget)
+	}
+	queued := ""
+	if level >= maxChromeLevel {
+		queued = a.queuedSummary()
+	} else {
+		queued = a.queuedView()
+	}
+	if queued = common.FitBlock(queued, a.width); queued != "" {
+		parts = append(parts, queued)
+	}
+	editorRows := styles.EditorMaxRows
+	if level >= 3 {
+		editorRows = 1
+	}
+	a.ed.setSize(a.width, editorRows)
+	top := a.overlay.Top()
+	if top != nil {
+		parts = append(parts, common.FitBlock(top.Render(a.width), a.width))
+		if _, ok := top.(*dialog.Selector); !ok {
+			if list := common.FitBlock(a.completerView(level), a.width); list != "" {
+				parts = append(parts, list)
+			}
+			parts = append(parts, a.rule(), common.FitBlock(a.ed.view(a.st, a.effort), a.width), a.plainRule())
+		}
+	} else {
+		if list := common.FitBlock(a.completerView(level), a.width); list != "" {
+			parts = append(parts, list)
+		}
+		parts = append(parts, a.rule(), common.FitBlock(a.ed.view(a.st, a.effort), a.width), a.plainRule())
+	}
+	lay := a.lay
+	if level >= maxChromeLevel {
+		lay.Short = true
+	}
+	parts = append(parts, common.FitBlock(a.footerState().render(lay, a.st), a.width))
+	return parts
+}
+
+func (a *ui) completerView(level int) string {
+	if level >= 2 || !a.comp.active() {
+		return ""
+	}
+	rows := styles.CompleterMaxRows
+	if level == 1 {
+		rows = 1
+	}
+	return a.comp.view(a.lay, a.st, rows)
+}
+
+func (a *ui) queuedSummary() string {
+	if len(a.pending) == 0 {
+		return ""
+	}
+	line := fmt.Sprintf("↳ %d queued", len(a.pending))
+	return common.Indent(a.st.Base.Dim.Render(common.Fit(line, a.lay.Content())), styles.Gutter)
 }
 
 func (a *ui) liveView(budget int) string {
