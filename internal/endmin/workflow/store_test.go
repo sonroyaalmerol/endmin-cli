@@ -12,6 +12,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
 )
 
 func TestGuardrails_Kickoff(t *testing.T) {
@@ -655,14 +656,14 @@ func TestAdvanceLock(t *testing.T) {
 		t.Fatalf("advance.lock mode = %o, want 0600", info.Mode().Perm())
 	}
 
-	if _, err := store.AcquireAdvanceLock(id); !errors.Is(err, os.ErrExist) {
-		t.Fatalf("expected ErrExist on held lock, got %v", err)
+	if _, err := store.AcquireAdvanceLock(id); !errors.Is(err, filelock.ErrLocked) {
+		t.Fatalf("expected ErrLocked on held lock, got %v", err)
 	}
 	if err := release(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(lockPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected lock file removed, got %v", err)
+	if _, err := os.Stat(lockPath); err != nil {
+		t.Fatalf("the lock file must stay in place: %v", err)
 	}
 
 	release2, err := store.AcquireAdvanceLock(id)
@@ -670,6 +671,28 @@ func TestAdvanceLock(t *testing.T) {
 		t.Fatalf("expected re-acquire after release, got %v", err)
 	}
 	if err := release2(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdvanceLockIgnoresStaleFile(t *testing.T) {
+	store := New(t.TempDir())
+	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(store.AgentDir, locksDirName, id+".advance.lock")
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release, err := store.AcquireAdvanceLock(id)
+	if err != nil {
+		t.Fatalf("a stale lock file must not block: %v", err)
+	}
+	if err := release(); err != nil {
 		t.Fatal(err)
 	}
 }

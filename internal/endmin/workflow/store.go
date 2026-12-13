@@ -371,24 +371,7 @@ func (s Store) AcquireAdvanceLock(id string) (func() error, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	lock := filepath.Join(dir, id+".advance.lock")
-	f, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := f.Chmod(0o600); err != nil {
-		return nil, errors.Join(err, f.Close())
-	}
-	if err := f.Close(); err != nil {
-		return nil, errors.Join(err, os.Remove(lock))
-	}
-	return func() error {
-		err := os.Remove(lock)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}, nil
+	return filelock.TryLock(filepath.Join(dir, id+".advance.lock"))
 }
 
 func (s Store) WriteNote(id, name, content string) (string, error) {

@@ -172,8 +172,12 @@ func TestGuardrails_WorkflowHandoffAdvance(t *testing.T) {
 	if design.SessionID != e.fake.SessionID() || design.SessionID == researchSession || design.Stage != workflow.StageDesign || design.Outcome != "" || design.Recoveries != 0 {
 		t.Fatalf("state after advance = %+v", design)
 	}
-	if _, err := os.Stat(filepath.Join(e.agentDir, "workflow-locks", id+".advance.lock")); !os.IsNotExist(err) {
+	release, err := e.store.AcquireAdvanceLock(id)
+	if err != nil {
 		t.Fatalf("advance.lock must be released: %v", err)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
 	}
 	e.beginStage()
 	e.expectStatus("Endmin " + id + ": Design")
