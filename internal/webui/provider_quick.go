@@ -410,7 +410,7 @@ func (s *Server) handleProviderQuickSave(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	if makeDefault && model != "" {
-		if err := applyQuickPreference(top, cfg.Chain(role.Primary), name+"/"+model); err != nil {
+		if err := applyQuickPrimary(top, cfg.Chain(role.Primary), name+"/"+model); err != nil {
 			s.renderQuickError(w, r, preset.ID, r.PostForm, err.Error())
 			return
 		}
@@ -443,7 +443,7 @@ func (s *Server) handleProviderQuickSave(w http.ResponseWriter, r *http.Request)
 	s.modelsMu.Unlock()
 	message := "Added " + preset.Label + "."
 	if makeDefault && model != "" {
-		message = "Added " + preset.Label + ". " + model + " is now your default."
+		message = "Added " + preset.Label + ". " + model + " is first in the primary assignment."
 	}
 	if r.Header.Get("HX-Request") != "true" {
 		http.Redirect(w, r, "/config", http.StatusSeeOther)
@@ -536,7 +536,7 @@ func keepQuickFlag(entry map[string]any, key string, value bool) {
 	}
 }
 
-func applyQuickPreference(doc map[string]json.RawMessage, existing []string, key string) error {
+func applyQuickPrimary(doc map[string]json.RawMessage, existing []string, key string) error {
 	chain := make([]string, 0, len(existing)+1)
 	chain = append(chain, key)
 	for _, entry := range existing {

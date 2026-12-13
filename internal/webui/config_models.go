@@ -18,7 +18,6 @@ const (
 	modelFormProviderPrefix  = "provider"
 	modelFormMaxTokensPrefix = "maxTokens"
 	modelFormContextPrefix   = "contextWindows"
-	modelFormPreferencesName = "pref"
 	modelFormRolePrefix      = "role."
 	modelFormExcludeName     = "exclude"
 )
@@ -65,7 +64,6 @@ func modelFormFromDoc(doc []byte) views.ConfigModelForm {
 		form.Error = err.Error()
 		return form
 	}
-	form.Preferences = slices.Clone(cfg.Chain(role.Primary))
 	for i, r := range role.All {
 		form.Roles[i].Chain = slices.Clone(cfg.Chain(r))
 	}
@@ -121,7 +119,6 @@ func modelFormFromDoc(doc []byte) views.ConfigModelForm {
 
 func modelFormFromValues(form url.Values) views.ConfigModelForm {
 	out := newModelForm()
-	out.Preferences = formList(form, modelFormPreferencesName)
 	for i, r := range role.All {
 		out.Roles[i].Chain = formList(form, modelFormRolePrefix+r.String())
 	}
@@ -283,19 +280,6 @@ func applyModelForm(doc map[string]json.RawMessage, form views.ConfigModelForm) 
 			continue
 		}
 		roles[chain.Name] = chain.Chain
-	}
-	primary := roles[role.Primary.String()]
-	merged := make([]string, 0, len(form.Preferences)+len(primary))
-	seen := make(map[string]bool, cap(merged))
-	for _, key := range slices.Concat(form.Preferences, primary) {
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		merged = append(merged, key)
-	}
-	if len(merged) > 0 {
-		roles[role.Primary.String()] = merged
 	}
 	delete(doc, "preferences")
 	if err := setModelValue(doc, "roles", roles); err != nil {

@@ -476,12 +476,7 @@ templ configModelStringEditor(name string, items []string, placeholder string, w
 }
 
 templ configModelRouting(form ConfigModelForm) {
-	@configModelBlock("model-config-routing", "Routing", "Preference order, per-role chains and excluded providers.", true) {
-		<div class="flex min-w-0 flex-col gap-gutter-sm">
-			@configModelLabel("Preferences")
-			<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Tried in order. Patterns such as provider/* are allowed.</p>
-			@configModelStringEditor("pref", form.Preferences, "provider/model", form.Writable)
-		</div>
+	@configModelBlock("model-config-routing", "Routing", "Per-role chains and excluded providers. Model assignments live in their own card above.", true) {
 		for _, chain := range form.Roles {
 			<div class="flex min-w-0 flex-col gap-gutter-sm">
 				@configModelLabel(chain.Name)

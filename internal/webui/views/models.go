@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/a-h/templ"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 )
 
@@ -926,6 +928,7 @@ type ConfigPage struct {
 	Skills         []ConfigEntry
 	Secrets        []ConfigSecret
 	ModelForm      ConfigModelForm
+	Assignments    AssignmentsCard
 	Restart        ConfigRestart
 	AntigravityOn  bool
 	Antigravity    ConfigAntigravity
@@ -1024,7 +1027,6 @@ type ConfigModelForm struct {
 	RawMode          bool
 	RawDoc           string
 	Models           []ModelOption
-	Preferences      []string
 	Roles            []ConfigRoleChain
 	Exclude          []ConfigProviderToggle
 	Providers        []ConfigProviderRow
@@ -1091,6 +1093,80 @@ type ConfigFastDefaults struct {
 	YellowTurns  string
 	RedTurns     string
 	SpendBudget  string
+}
+
+type AssignmentsCard struct {
+	Slots    []AssignmentsSlot
+	Catalog  []AssignmentModel
+	Writable bool
+	Error    string
+	Saved    bool
+	Dirty    bool
+}
+
+type AssignmentsSlot struct {
+	Name  string
+	Label string
+	Hint  string
+	Stage bool
+	Rows  []AssignmentsRow
+}
+
+type AssignmentsRow struct {
+	Position int
+	Key      string
+	Runnable bool
+	Reason   string
+	CanUp    bool
+	CanDown  bool
+}
+
+type AssignmentModel struct {
+	Key   string
+	Label string
+}
+
+type AssignmentSlotSpec struct {
+	Name  string
+	Label string
+	Hint  string
+	Stage bool
+}
+
+func AssignmentSlotSpecs() []AssignmentSlotSpec {
+	return []AssignmentSlotSpec{
+		{Name: modelconfig.StageResearch, Label: "Research", Hint: "The research stage runs this list in order.", Stage: true},
+		{Name: modelconfig.StageDesign, Label: "Design", Hint: "The design stage runs this list in order.", Stage: true},
+		{Name: modelconfig.StagePlan, Label: "Plan", Hint: "The plan stage runs this list in order.", Stage: true},
+		{Name: modelconfig.StageExecute, Label: "Execute", Hint: "The execute stage runs this list in order.", Stage: true},
+		{Name: role.Primary.String(), Label: "Primary (fallback for stages)", Hint: "Used by stages without their own list, and by the primary worker role."},
+		{Name: role.Scout.String(), Label: "Scout", Hint: "Used by the discover stage in the worker."},
+		{Name: role.Reviewer.String(), Label: "Reviewer", Hint: "Used by the review stage in the worker."},
+		{Name: role.Implementer.String(), Label: "Implementer", Hint: "Used by execute and implement in the worker."},
+		{Name: role.Compactor.String(), Label: "Compactor", Hint: "Summarizes long runs when the context fills up."},
+		{Name: role.Classifier.String(), Label: "Classifier (scope check)", Hint: "Judges whether a turn stays inside the stage contract."},
+	}
+}
+
+func AssignmentSlotNames() []string {
+	specs := AssignmentSlotSpecs()
+	out := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		out = append(out, spec.Name)
+	}
+	return out
+}
+
+func KnownAssignmentSlot(name string) bool {
+	return slices.Contains(AssignmentSlotNames(), strings.TrimSpace(name))
+}
+
+func AssignmentEditURL(slot, op string, index int) string {
+	return "/config/models/assignments/edit?slot=" + url.QueryEscape(slot) + "&op=" + url.QueryEscape(op) + "&index=" + strconv.Itoa(index)
+}
+
+func AssignmentPosition(position int) string {
+	return strconv.Itoa(position) + "."
 }
 
 const ConfigModelRowPlaceholder = "__ROW__"

@@ -220,7 +220,7 @@ func TestTenantModelConfigRestrictions(t *testing.T) {
 	}
 	driver := configForm(t, s, "/config/models", url.Values{
 		"driver":                    {"agy"},
-		"pref":                      {"zai/glm-5", "antigravity/gemini-x"},
+		"role.primary":              {"zai/glm-5", "antigravity/gemini-x"},
 		"role.reviewer":             {"antigravity/gemini-x"},
 		"provider.row":              {"p0"},
 		"provider.p0.name":          {"proxy"},
@@ -359,13 +359,6 @@ func TestTenantAntigravityOffBlocksAgyModels(t *testing.T) {
 	}
 	if !strings.Contains(roleReject.Body.String(), "roles.reviewer") || !strings.Contains(roleReject.Body.String(), "antigravity") {
 		t.Fatalf("role rejection missing the field: %s", roleReject.Body.String())
-	}
-	prefReject := configForm(t, s, "/config/models", url.Values{"pref": {"antigravity/*"}}, loopbackAddr)
-	if prefReject.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("pref reject status = %d, want 422", prefReject.Code)
-	}
-	if !strings.Contains(prefReject.Body.String(), "roles.primary") {
-		t.Fatalf("pref rejection missing the field: %s", prefReject.Body.String())
 	}
 	rawReject := configForm(t, s, "/config/models", url.Values{"doc": {`{"preferences":["antigravity/gemini-x"]}`}}, loopbackAddr)
 	if rawReject.Code != http.StatusUnprocessableEntity {

@@ -235,7 +235,7 @@ func TestProviderQuickSaveBuiltinStoresSecretAndPreference(t *testing.T) {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "Added OpenAI.") || !strings.Contains(body, "gpt-5 is now your default") {
+	if !strings.Contains(body, "Added OpenAI.") || !strings.Contains(body, "gpt-5 is first in the primary assignment") {
 		t.Fatalf("response is missing the success message: %s", body)
 	}
 	if strings.Contains(body, quickTestKey) {

@@ -15,7 +15,6 @@ import (
 
 func structuredModelValues() url.Values {
 	return url.Values{
-		"pref":                      {"zai/glm-5", "ollama-cloud/qwen3"},
 		"role.primary":              {"zai/glm-5"},
 		"role.scout":                {"ollama-cloud/qwen3", "zai/glm-5"},
 		"exclude":                   {"deepseek"},
@@ -63,15 +62,11 @@ func TestModelDocFromFormBuildsStructuredDoc(t *testing.T) {
 	if err != nil {
 		t.Fatalf("modelconfig.Parse: %v\n%s", err, doc)
 	}
-	wantPreferences := []string{"zai/glm-5", "ollama-cloud/qwen3"}
-	if got := cfg.Chain(role.Primary); !slices.Equal(got, wantPreferences) {
-		t.Fatalf("primary = %v, want %v", got, wantPreferences)
-	}
 	scout := cfg.Chain("scout")
 	if len(scout) != 2 || scout[0] != "ollama-cloud/qwen3" || scout[1] != "zai/glm-5" {
 		t.Fatalf("scout chain = %v", scout)
 	}
-	if primary := cfg.Chain("primary"); !slices.Equal(primary, []string{"zai/glm-5", "ollama-cloud/qwen3"}) {
+	if primary := cfg.Chain("primary"); !slices.Equal(primary, []string{"zai/glm-5"}) {
 		t.Fatalf("primary chain = %v", primary)
 	}
 	if len(cfg.ExcludeProviders) != 1 || cfg.ExcludeProviders[0] != "deepseek" {
@@ -187,9 +182,6 @@ func TestConfigModelFormFromDocRoundTrips(t *testing.T) {
 	if form.Error != "" {
 		t.Fatalf("form error = %q", form.Error)
 	}
-	if len(form.Preferences) != 2 || form.Preferences[0] != "zai/glm-5" {
-		t.Fatalf("preferences = %v", form.Preferences)
-	}
 	if len(form.Providers) != 2 || form.Providers[0].Name != "proxy" || !form.Providers[0].JSONSchema {
 		t.Fatalf("providers = %+v", form.Providers)
 	}
@@ -210,9 +202,6 @@ func TestConfigModelFormFromDocRoundTrips(t *testing.T) {
 
 func formValuesFromForm(form views.ConfigModelForm) url.Values {
 	values := url.Values{}
-	for _, item := range form.Preferences {
-		values.Add("pref", item)
-	}
 	for _, chain := range form.Roles {
 		for _, item := range chain.Chain {
 			values.Add("role."+chain.Name, item)
@@ -293,7 +282,7 @@ func TestConfigModelsStructuredSavePersists(t *testing.T) {
 		t.Fatalf("structured save status = %d, want 200: %s", resp.Code, resp.Body.String())
 	}
 	body := resp.Body.String()
-	for _, want := range []string{"Saved.", `name="pref"`, `value="zai/glm-5"`, `name="provider.p0.tools"`, `data-ui-list-up="true"`, `hx-swap-oob="true"`} {
+	for _, want := range []string{"Saved.", `value="zai/glm-5"`, `name="provider.p0.tools"`, `data-ui-list-up="true"`, `hx-swap-oob="true"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("save response is missing %q", want)
 		}
@@ -305,7 +294,7 @@ func TestConfigModelsStructuredSavePersists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := cfg.Chain(role.Primary); !slices.Equal(got, []string{"zai/glm-5", "ollama-cloud/qwen3"}) {
+	if got := cfg.Chain(role.Primary); !slices.Equal(got, []string{"zai/glm-5"}) {
 		t.Fatalf("primary = %v", got)
 	}
 	proxy, ok := cfg.Providers["proxy"]
@@ -437,7 +426,7 @@ func TestModelFormFromDocInvalidDocEntersRawMode(t *testing.T) {
 	if !strings.Contains(form.RawDoc, "bad/provider") {
 		t.Fatalf("raw doc = %q", form.RawDoc)
 	}
-	if len(form.Preferences) != 0 || len(form.Providers) != 0 || len(form.MaxTokens) != 0 {
+	if len(form.Providers) != 0 || len(form.MaxTokens) != 0 {
 		t.Fatalf("raw mode form carries structured values: %+v", form)
 	}
 }
@@ -478,7 +467,7 @@ func TestConfigModelSectionRawModeRendersRecoveryEditor(t *testing.T) {
 			t.Fatalf("raw mode section is missing %q: %s", want, body)
 		}
 	}
-	for _, unwanted := range []string{`name="pref"`, `id="model-config-routing"`, `id="model-config-advanced"`, `name="driver"`} {
+	for _, unwanted := range []string{`name="role.primary"`, `id="model-config-routing"`, `id="model-config-advanced"`, `name="driver"`} {
 		if strings.Contains(body, unwanted) {
 			t.Fatalf("raw mode section still renders %q", unwanted)
 		}
@@ -532,7 +521,7 @@ func TestConfigModelsRawSaveRepairsConfig(t *testing.T) {
 		t.Fatalf("status = %d, want 200: %s", resp.Code, resp.Body.String())
 	}
 	body := resp.Body.String()
-	for _, want := range []string{"Saved.", `name="pref"`, `value="zai/glm-5"`, `id="model-config-routing"`} {
+	for _, want := range []string{"Saved.", `name="role.primary"`, `value="zai/glm-5"`, `id="model-config-routing"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("repaired save is missing %q: %s", want, body)
 		}
