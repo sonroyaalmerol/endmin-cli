@@ -19,8 +19,8 @@ func TestNameCommandPersists(t *testing.T) {
 	store := &session.Store{Dir: t.TempDir()}
 	m, _, _ := newPersistApp(t, Options{Sessions: store})
 	m = runCommand(t, m, "/name First name")
-	if m.app.pendingName != "First name" {
-		t.Fatalf("pending name = %q", m.app.pendingName)
+	if m.ui.pendingName != "First name" {
+		t.Fatalf("pending name = %q", m.ui.pendingName)
 	}
 	if !hasCommitted(m, "named the session: First name") {
 		t.Fatalf("committed = %v", m.committed)
@@ -32,8 +32,8 @@ func TestNameCommandPersists(t *testing.T) {
 	if !hasCommitted(m, "named the session: First name") {
 		t.Fatalf("committed = %v", m.committed)
 	}
-	if m.app.pendingName != "" {
-		t.Fatalf("pending name = %q", m.app.pendingName)
+	if m.ui.pendingName != "" {
+		t.Fatalf("pending name = %q", m.ui.pendingName)
 	}
 	m = runCommand(t, m, "/name Second name")
 	if !hasCommitted(m, "named the session: Second name") {
@@ -46,7 +46,7 @@ func TestNameCommandPersists(t *testing.T) {
 	if log.Header.Title != "Second name" {
 		t.Fatalf("title = %q", log.Header.Title)
 	}
-	m.app.closeJournal(true)
+	m.ui.closeJournal(true)
 	infos, err := store.List(m.opts.Cwd, false)
 	if err != nil {
 		t.Fatalf("List: %v", err)
@@ -106,7 +106,7 @@ func TestExportDefaultPathRefusesOverwrite(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = journal.Close(false) })
 	m, _, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd})
-	m.app.journal = journal
+	m.ui.journal = journal
 	m.committed = []string{"hello"}
 	m = runCommand(t, m, "/export")
 	path := filepath.Join(cwd, "endmin-session-"+journal.ID()+".md")
@@ -131,7 +131,7 @@ func TestCopyCommandCopiesTheLastAssistantBlock(t *testing.T) {
 	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
 	m = step(t, m, eventMsg{ev: messageChunk("the answer")})
 	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
-	cmd := m.app.copyCommand()
+	cmd := m.ui.copyCommand()
 	if cmd == nil {
 		t.Fatal("copy returned no command")
 	}
@@ -161,7 +161,7 @@ func TestCopyCommandWithoutAssistantText(t *testing.T) {
 	if !hasCommitted(m, "no assistant message to copy") {
 		t.Fatalf("committed = %v", m.committed)
 	}
-	if m.app.lastAssistant != "" {
-		t.Fatalf("last assistant = %q", m.app.lastAssistant)
+	if m.ui.lastAssistant != "" {
+		t.Fatalf("last assistant = %q", m.ui.lastAssistant)
 	}
 }

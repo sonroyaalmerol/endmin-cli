@@ -139,7 +139,7 @@ func hotkeyBlockRows() []blockRow {
 	return rows
 }
 
-func (a *app) hotkeysCommand() tea.Cmd {
+func (a *ui) hotkeysCommand() tea.Cmd {
 	styled, plain := renderInfoBlock(a.st, "Hotkeys", hotkeyBlockRows())
 	a.tr.PushNote(plain, styled)
 	return a.commitCmd()

@@ -174,7 +174,7 @@ func TestStreamingCommitsOnceAtTurnEnd(t *testing.T) {
 	m = startTestRun(t, m)
 	m = step(t, m, eventMsg{ev: messageChunk("Hello, ")})
 	m = step(t, m, eventMsg{ev: messageChunk("world")})
-	m.app.tr.RevealAll()
+	m.ui.tr.RevealAll()
 
 	if view := stripped(m.View().Content); !strings.Contains(view, "Hello, world") {
 		t.Fatalf("view = %q", view)
@@ -256,7 +256,7 @@ func TestThinkingToggle(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m = startTestRun(t, m)
 	m = step(t, m, eventMsg{ev: thoughtChunk("secret reasoning")})
-	m.app.tr.RevealAll()
+	m.ui.tr.RevealAll()
 	if view := stripped(m.View().Content); !strings.Contains(view, "secret reasoning") {
 		t.Fatalf("view = %q", view)
 	}
@@ -296,7 +296,7 @@ func TestPermissionSelector(t *testing.T) {
 	if len(calls) != 1 || calls[0] != [2]string{"perm-1", "allow-once"} {
 		t.Fatalf("permissions = %#v", calls)
 	}
-	if m.app.overlay.Len() != 0 {
+	if m.ui.overlay.Len() != 0 {
 		t.Fatal("selector should close after the answer")
 	}
 
@@ -309,7 +309,7 @@ func TestPermissionSelector(t *testing.T) {
 
 	m = step(t, m, eventMsg{ev: permissionEvent()})
 	m = step(t, m, eventMsg{ev: core.Event{Type: eventPermissionResolved, Data: agent.PermissionResolved{RequestID: "perm-1"}}})
-	if m.app.overlay.Len() != 0 {
+	if m.ui.overlay.Len() != 0 {
 		t.Fatal("resolved permission should dismiss the selector")
 	}
 }
@@ -516,7 +516,7 @@ func TestEffortAndModelCycling(t *testing.T) {
 	}
 
 	m = step(t, m, ctrlKey('l'))
-	if m.app.topSelector() == nil {
+	if m.ui.topSelector() == nil {
 		t.Fatal("expected the model selector")
 	}
 	m = step(t, m, enterKey())
@@ -691,18 +691,18 @@ func TestCtrlCPermissionWithoutRejectFallsThrough(t *testing.T) {
 			{OptionID: "allow-once", Name: "Allow once", Kind: acp.PermissionAllowOnce},
 		},
 	}}})
-	if m.app.topSelector() == nil {
+	if m.ui.topSelector() == nil {
 		t.Fatal("expected the permission selector")
 	}
 	m = step(t, m, escKey())
-	if m.app.topSelector() == nil {
+	if m.ui.topSelector() == nil {
 		t.Fatal("esc should leave a prompt without a reject option open")
 	}
 	m = step(t, m, ctrlKey('c'))
 	if !m.exitArmed {
 		t.Fatal("ctrl+c should arm the exit")
 	}
-	if m.app.topSelector() == nil {
+	if m.ui.topSelector() == nil {
 		t.Fatal("the permission selector should stay open")
 	}
 	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "press ctrl+c again to exit") {
@@ -732,7 +732,7 @@ func TestSlashCompletionEnterOpensModelSelector(t *testing.T) {
 		t.Fatal("expected slash completion while typing /model")
 	}
 	m = step(t, m, enterKey())
-	if sel := m.app.topSelector(); sel == nil || sel.ID() != dialogModel {
+	if sel := m.ui.topSelector(); sel == nil || sel.ID() != dialogModel {
 		t.Fatalf("selector = %#v", sel)
 	}
 	if m.ed.value() != "" {
@@ -744,7 +744,7 @@ func TestSlashCompletionPartialEnterSubmits(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m = typeText(t, m, "/mo")
 	m = step(t, m, enterKey())
-	if sel := m.app.topSelector(); sel == nil || sel.ID() != dialogModel {
+	if sel := m.ui.topSelector(); sel == nil || sel.ID() != dialogModel {
 		t.Fatalf("selector = %#v", sel)
 	}
 }
@@ -756,24 +756,24 @@ func TestCompletionEscKeepsText(t *testing.T) {
 		t.Fatal("expected slash completion")
 	}
 	m = step(t, m, escKey())
-	if m.app.comp.active() {
+	if m.ui.comp.active() {
 		t.Fatal("esc should close the completion")
 	}
 	if m.ed.value() != "/mo" {
 		t.Fatalf("editor = %q", m.ed.value())
 	}
 	m = step(t, m, escKey())
-	if m.app.comp.active() {
+	if m.ui.comp.active() {
 		t.Fatal("esc should not reopen the completion")
 	}
 	m = step(t, m, typeKey('d', "d"))
 	if m.ed.value() != "/mod" {
 		t.Fatalf("editor = %q", m.ed.value())
 	}
-	if !m.app.comp.active() {
+	if !m.ui.comp.active() {
 		t.Fatal("the next edit should reopen the completion")
 	}
-	if item, ok := m.app.comp.selected(); !ok || item.name != "/model" {
+	if item, ok := m.ui.comp.selected(); !ok || item.name != "/model" {
 		t.Fatalf("selected = %#v %v", item, ok)
 	}
 }
@@ -804,8 +804,8 @@ func TestBatchEventsMatchSingleEvents(t *testing.T) {
 	batch, _, _ := newTestApp(t)
 	batch = startTestRun(t, batch)
 	batch = step(t, batch, eventsMsg{evs: evs})
-	single.app.tr.RevealAll()
-	batch.app.tr.RevealAll()
+	single.ui.tr.RevealAll()
+	batch.ui.tr.RevealAll()
 	if got, want := stripped(batch.tr.Render(batch.width)), stripped(single.tr.Render(single.width)); got != want {
 		t.Fatalf("batch render = %q, want %q", got, want)
 	}
@@ -814,15 +814,15 @@ func TestBatchEventsMatchSingleEvents(t *testing.T) {
 func TestAppTickArmsOnlyWhileLive(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m.animArmed = false
-	if cmd := m.app.ensureAnim(); cmd != nil {
+	if cmd := m.ui.ensureAnim(); cmd != nil {
 		t.Fatal("an idle app should not arm the ticker")
 	}
 	m = startTestRun(t, m)
 	if !m.animArmed {
 		t.Fatal("a running turn should arm the ticker")
 	}
-	m.app.animArmed = true
-	if cmd := m.app.ensureAnim(); cmd != nil {
+	m.ui.animArmed = true
+	if cmd := m.ui.ensureAnim(); cmd != nil {
 		t.Fatal("a pending tick should not arm a second chain")
 	}
 }
@@ -830,11 +830,11 @@ func TestAppTickArmsOnlyWhileLive(t *testing.T) {
 func TestAnimClockArmsOnPendingStart(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m.animArmed = false
-	if cmd := m.app.ensureAnim(); cmd != nil {
+	if cmd := m.ui.ensureAnim(); cmd != nil {
 		t.Fatal("an idle app should not arm the animation clock")
 	}
 	m.startPend = true
-	if cmd := m.app.ensureAnim(); cmd == nil {
+	if cmd := m.ui.ensureAnim(); cmd == nil {
 		t.Fatal("a pending start should arm the animation clock")
 	}
 	if !m.animArmed {
@@ -844,15 +844,15 @@ func TestAnimClockArmsOnPendingStart(t *testing.T) {
 
 func TestStartTaskArmsTheTicker(t *testing.T) {
 	m, _, _ := newTestApp(t)
-	m.app.animArmed = false
-	cmd := m.app.startTask(core.Task{Text: "demo", Cwd: "/home/tester/project"})
+	m.ui.animArmed = false
+	cmd := m.ui.startTask(core.Task{Text: "demo", Cwd: "/home/tester/project"})
 	if cmd == nil {
 		t.Fatal("startTask returned no command")
 	}
-	if !m.app.animArmed {
+	if !m.ui.animArmed {
 		t.Fatal("startTask did not arm the ticker")
 	}
-	if !m.app.working() {
+	if !m.ui.working() {
 		t.Fatal("startTask did not enter the working state")
 	}
 }
@@ -861,10 +861,10 @@ func TestAppTickAdvancesReveal(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m = startTestRun(t, m)
 	m = step(t, m, eventMsg{ev: messageChunk("abcdefghijklmnopqrstuvwxyz")})
-	m.app.animArmed = true
-	before := firstShown(t, m.app.tr)
-	m = step(t, m, animTickMsg{gen: m.app.animGen})
-	after := firstShown(t, m.app.tr)
+	m.ui.animArmed = true
+	before := firstShown(t, m.ui.tr)
+	m = step(t, m, animTickMsg{gen: m.ui.animGen})
+	after := firstShown(t, m.ui.tr)
 	if after <= before {
 		t.Fatalf("shown = %d, want more than %d", after, before)
 	}
@@ -872,7 +872,7 @@ func TestAppTickAdvancesReveal(t *testing.T) {
 
 func TestWorkingTracksRunActivityWithoutTurns(t *testing.T) {
 	m, _, run := newTestApp(t)
-	m.app.run = run
+	m.ui.run = run
 	if m.working() {
 		t.Fatal("an attached run with no activity should be idle")
 	}
@@ -949,8 +949,8 @@ func TestContentClipsLiveRegionToHeight(t *testing.T) {
 			m.resize(size.w)
 			m.height = size.h
 			m.layout.resize(size.h)
-			applyEvent(m.app.tr, messageChunk(strings.Repeat("a long line of live assistant text that keeps streaming\n", 200)))
-			m.app.tr.RevealAll()
+			applyEvent(m.ui.tr, messageChunk(strings.Repeat("a long line of live assistant text that keeps streaming\n", 200)))
+			m.ui.tr.RevealAll()
 			if rows := common.VisualRows(m.content(), size.w); rows > size.h {
 				t.Fatalf("content rows = %d, want at most %d", rows, size.h)
 			}
@@ -966,7 +966,7 @@ func TestContentClipsLiveRegionToHeight(t *testing.T) {
 			if !strings.Contains(stripped(tail), "───") {
 				t.Fatalf("tail = %q, want the editor rules above the footer", stripped(tail))
 			}
-			m.app.tr.Clear()
+			m.ui.tr.Clear()
 			shrunk := m.view()
 			if rows := common.VisualRows(shrunk, size.w); rows != size.h {
 				t.Fatalf("shrunk view rows = %d, want %d", rows, size.h)
@@ -1052,16 +1052,16 @@ func TestQueuedPromptsKeepArrivalOrder(t *testing.T) {
 	if view := stripped(m.View().Content); !strings.Contains(view, "First") || strings.Contains(view, "Second") {
 		t.Fatalf("view = %q", view)
 	}
-	if len(m.app.prompts) != 1 {
-		t.Fatalf("queued = %d, want 1", len(m.app.prompts))
+	if len(m.ui.prompts) != 1 {
+		t.Fatalf("queued = %d, want 1", len(m.ui.prompts))
 	}
 	m = step(t, m, enterKey())
 	if view := stripped(m.View().Content); !strings.Contains(view, "Second") {
 		t.Fatalf("view = %q, want the queued prompt", view)
 	}
 	m = step(t, m, enterKey())
-	if len(m.app.prompts) != 0 || m.app.overlay.Len() != 0 {
-		t.Fatalf("queued = %d dialogs = %d", len(m.app.prompts), m.app.overlay.Len())
+	if len(m.ui.prompts) != 0 || m.ui.overlay.Len() != 0 {
+		t.Fatalf("queued = %d dialogs = %d", len(m.ui.prompts), m.ui.overlay.Len())
 	}
 	calls := run.recordedUI()
 	if len(calls) != 2 || calls[0].id != "ui-first" || calls[1].id != "ui-second" {

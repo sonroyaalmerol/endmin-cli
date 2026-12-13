@@ -62,17 +62,17 @@ func selectorItemsFromStrings(values []string) []selectorItem {
 	return dialog.ItemsFromStrings(values)
 }
 
-func (a *app) topSelector() *dialog.Selector {
+func (a *ui) topSelector() *dialog.Selector {
 	sel, _ := a.overlay.Top().(*dialog.Selector)
 	return sel
 }
 
-func (a *app) selectorByID(id string) *dialog.Selector {
+func (a *ui) selectorByID(id string) *dialog.Selector {
 	sel, _ := a.overlay.Get(id).(*dialog.Selector)
 	return sel
 }
 
-func (a *app) selectorByTitlePrefix(prefix string) *dialog.Selector {
+func (a *ui) selectorByTitlePrefix(prefix string) *dialog.Selector {
 	for i := a.overlay.Len() - 1; i >= 0; i-- {
 		sel, ok := a.overlay.At(i).(*dialog.Selector)
 		if ok && strings.HasPrefix(sel.Title(), prefix) {
@@ -82,7 +82,7 @@ func (a *app) selectorByTitlePrefix(prefix string) *dialog.Selector {
 	return nil
 }
 
-func (a *app) promptPending() bool {
+func (a *ui) promptPending() bool {
 	if a.uiActive != nil {
 		return true
 	}
@@ -95,19 +95,19 @@ func (a *app) promptPending() bool {
 	return false
 }
 
-func (a *app) choose(title string, items []selectorItem, filter bool, onPick func(selectorItem) tea.Cmd) {
+func (a *ui) choose(title string, items []selectorItem, filter bool, onPick func(selectorItem) tea.Cmd) {
 	a.chooseDialog(dialogChoose, title, items, filter, false, onPick)
 }
 
-func (a *app) chooseKeep(title string, items []selectorItem, filter bool, onPick func(selectorItem) tea.Cmd) {
+func (a *ui) chooseKeep(title string, items []selectorItem, filter bool, onPick func(selectorItem) tea.Cmd) {
 	a.chooseDialog(dialogChoose, title, items, filter, true, onPick)
 }
 
-func (a *app) chooseKeepID(id, title string, items []selectorItem, filter bool, onPick func(selectorItem) tea.Cmd) {
+func (a *ui) chooseKeepID(id, title string, items []selectorItem, filter bool, onPick func(selectorItem) tea.Cmd) {
 	a.chooseDialog(id, title, items, filter, true, onPick)
 }
 
-func (a *app) chooseDialog(id, title string, items []selectorItem, filter, keep bool, onPick func(selectorItem) tea.Cmd) {
+func (a *ui) chooseDialog(id, title string, items []selectorItem, filter, keep bool, onPick func(selectorItem) tea.Cmd) {
 	if a.promptPending() {
 		a.notice("warning", "finish the pending prompt first")
 		return
@@ -117,11 +117,11 @@ func (a *app) chooseDialog(id, title string, items []selectorItem, filter, keep 
 	a.overlay.Push(dialog.NewSelector(&a.st, id, title, items, filter))
 }
 
-func (a *app) ask(prompt string, secret bool, initial string, onSubmit func(string) tea.Cmd) {
+func (a *ui) ask(prompt string, secret bool, initial string, onSubmit func(string) tea.Cmd) {
 	a.openAsk(askState{prompt: prompt, secret: secret, onSubmit: onSubmit}, initial)
 }
 
-func (a *app) openAsk(state askState, initial string) tea.Cmd {
+func (a *ui) openAsk(state askState, initial string) tea.Cmd {
 	if a.promptPending() {
 		a.notice("warning", "finish the pending prompt first")
 		return nil
@@ -142,7 +142,7 @@ func (a *app) openAsk(state askState, initial string) tea.Cmd {
 	return nil
 }
 
-func (a *app) cancelDialog() {
+func (a *ui) cancelDialog() {
 	a.pick = pickState{}
 	if top := a.overlay.Top(); top != nil {
 		a.overlay.Remove(top.ID())
@@ -150,7 +150,7 @@ func (a *app) cancelDialog() {
 	a.dialogRemoved()
 }
 
-func (a *app) cancelAsk(id string) tea.Cmd {
+func (a *ui) cancelAsk(id string) tea.Cmd {
 	hooks := a.askSpec
 	a.askSpec = askHooks{}
 	a.restoreAfterAsk(hooks.draft)
@@ -161,7 +161,7 @@ func (a *app) cancelAsk(id string) tea.Cmd {
 	return nil
 }
 
-func (a *app) submitAsk(id, value string) tea.Cmd {
+func (a *ui) submitAsk(id, value string) tea.Cmd {
 	hooks := a.askSpec
 	a.askSpec = askHooks{}
 	a.restoreAfterAsk(hooks.draft)
@@ -172,7 +172,7 @@ func (a *app) submitAsk(id, value string) tea.Cmd {
 	return nil
 }
 
-func (a *app) restoreAfterAsk(draft string) {
+func (a *ui) restoreAfterAsk(draft string) {
 	a.ed.mask = false
 	a.ed.kill = ""
 	a.ed.setPlaceholder(editorPlaceholder)
@@ -180,7 +180,7 @@ func (a *app) restoreAfterAsk(draft string) {
 	a.comp.close()
 }
 
-func (a *app) dialogKey(top dialog.Dialog, msg tea.KeyPressMsg) tea.Cmd {
+func (a *ui) dialogKey(top dialog.Dialog, msg tea.KeyPressMsg) tea.Cmd {
 	km := a.keys
 	if sel, ok := top.(*dialog.Selector); ok {
 		if key.Matches(msg, km.Dialog.Save) && (sel.ID() == dialogModel || sel.ID() == dialogEffort) {
@@ -228,7 +228,7 @@ func (a *app) dialogKey(top dialog.Dialog, msg tea.KeyPressMsg) tea.Cmd {
 	return a.applyDialogAction(top, action)
 }
 
-func (a *app) applyDialogAction(closed dialog.Dialog, action dialog.Action) tea.Cmd {
+func (a *ui) applyDialogAction(closed dialog.Dialog, action dialog.Action) tea.Cmd {
 	switch value := action.(type) {
 	case dialog.ActionClose:
 		return a.closedDialog(closed)
@@ -242,7 +242,7 @@ func (a *app) applyDialogAction(closed dialog.Dialog, action dialog.Action) tea.
 	return nil
 }
 
-func (a *app) closedDialog(closed dialog.Dialog) tea.Cmd {
+func (a *ui) closedDialog(closed dialog.Dialog) tea.Cmd {
 	id := closed.ID()
 	switch {
 	case strings.HasPrefix(id, permissionID):
@@ -271,7 +271,7 @@ func (a *app) closedDialog(closed dialog.Dialog) tea.Cmd {
 	}
 }
 
-func (a *app) selectedDialog(closed dialog.Dialog, action dialog.ActionSelect) tea.Cmd {
+func (a *ui) selectedDialog(closed dialog.Dialog, action dialog.ActionSelect) tea.Cmd {
 	id := closed.ID()
 	switch {
 	case strings.HasPrefix(id, permissionID):
@@ -338,7 +338,7 @@ func (a *app) selectedDialog(closed dialog.Dialog, action dialog.ActionSelect) t
 	return onPick(item)
 }
 
-func (a *app) answeredDialog(action dialog.ActionAnswer) tea.Cmd {
+func (a *ui) answeredDialog(action dialog.ActionAnswer) tea.Cmd {
 	switch action.ID {
 	case dialogAsk:
 		if action.Cancel {
@@ -361,16 +361,16 @@ func (a *app) answeredDialog(action dialog.ActionAnswer) tea.Cmd {
 	return nil
 }
 
-func (a *app) removeDialog(id string) {
+func (a *ui) removeDialog(id string) {
 	a.overlay.Remove(id)
 	a.dialogRemoved()
 }
 
-func (a *app) dialogRemoved() {
+func (a *ui) dialogRemoved() {
 	a.showNextPrompt()
 }
 
-func (a *app) showNextPrompt() {
+func (a *ui) showNextPrompt() {
 	if a.overlay.Len() > 0 || a.uiActive != nil || len(a.prompts) == 0 {
 		return
 	}
@@ -395,7 +395,7 @@ func (a *app) showNextPrompt() {
 	}
 }
 
-func (a *app) saveSelectorDefault() tea.Cmd {
+func (a *ui) saveSelectorDefault() tea.Cmd {
 	sel := a.topSelector()
 	if sel == nil {
 		return nil
@@ -426,7 +426,7 @@ func (a *app) saveSelectorDefault() tea.Cmd {
 	return tea.Batch(apply, a.commitCmd())
 }
 
-func (a *app) openModelSelector() {
+func (a *ui) openModelSelector() {
 	sel := dialog.NewSelector(&a.st, dialogModel, modelSelectorTitle, a.modelSelectorItems(), true)
 	a.overlay.Push(sel)
 	sel.SetHint(modelSelectorHint)
@@ -434,7 +434,7 @@ func (a *app) openModelSelector() {
 	sel.SetCursorID(a.model)
 }
 
-func (a *app) effortChoices() []string {
+func (a *ui) effortChoices() []string {
 	choices := append([]string(nil), effortLevels...)
 	if a.effort == "" {
 		return choices
@@ -447,14 +447,14 @@ func (a *app) effortChoices() []string {
 	return append(choices, a.effort)
 }
 
-func (a *app) openEffortSelector() {
+func (a *ui) openEffortSelector() {
 	items := selectorItemsFromStrings(a.effortChoices())
 	sel := dialog.NewSelector(&a.st, dialogEffort, "Thinking", items, false)
 	a.overlay.Push(sel)
 	sel.SetCursorID(a.effort)
 }
 
-func (a *app) applyEffort(level string) tea.Cmd {
+func (a *ui) applyEffort(level string) tea.Cmd {
 	a.effort = level
 	a.saveCheckpoint()
 	a.showJournalErr()
@@ -471,7 +471,7 @@ func (a *app) applyEffort(level string) tea.Cmd {
 	}
 }
 
-func (a *app) cycleEffort() tea.Cmd {
+func (a *ui) cycleEffort() tea.Cmd {
 	choices := a.effortChoices()
 	index := -1
 	for i, level := range choices {
@@ -484,20 +484,20 @@ func (a *app) cycleEffort() tea.Cmd {
 	return a.applyEffort(next)
 }
 
-func (a *app) currentPermission() (permissionPromptData, bool) {
+func (a *ui) currentPermission() (permissionPromptData, bool) {
 	if a.permPrompt == nil {
 		return permissionPromptData{}, false
 	}
 	return *a.permPrompt, true
 }
 
-func (a *app) queuePermission(prompt permissionPromptData) {
+func (a *ui) queuePermission(prompt permissionPromptData) {
 	value := prompt
 	a.prompts = append(a.prompts, promptRequest{permission: &value})
 	a.showNextPrompt()
 }
 
-func (a *app) showPermission(prompt permissionPromptData) {
+func (a *ui) showPermission(prompt permissionPromptData) {
 	items := make([]selectorItem, 0, len(prompt.Options))
 	for _, option := range prompt.Options {
 		items = append(items, selectorItem{ID: option.OptionID, Label: option.Name, Detail: option.Kind})
@@ -506,7 +506,7 @@ func (a *app) showPermission(prompt permissionPromptData) {
 	a.overlay.Push(dialog.NewSelector(&a.st, permissionID+prompt.RequestID, chat.ToolTitle(prompt.ToolCall), items, false))
 }
 
-func (a *app) rejectPermission(id string) tea.Cmd {
+func (a *ui) rejectPermission(id string) tea.Cmd {
 	prompt, ok := a.currentPermission()
 	if !ok || permissionID+prompt.RequestID != id {
 		a.removeDialog(id)
@@ -521,7 +521,7 @@ func (a *app) rejectPermission(id string) tea.Cmd {
 	return a.respondPermission(prompt.RequestID, option.OptionID)
 }
 
-func (a *app) resolvePermission(requestID string) {
+func (a *ui) resolvePermission(requestID string) {
 	kept := a.prompts[:0]
 	for _, request := range a.prompts {
 		if request.permission == nil || request.permission.RequestID != requestID {
@@ -535,7 +535,7 @@ func (a *app) resolvePermission(requestID string) {
 	a.removeDialog(permissionID + requestID)
 }
 
-func (a *app) respondPermission(requestID, optionID string) tea.Cmd {
+func (a *ui) respondPermission(requestID, optionID string) tea.Cmd {
 	run := a.run
 	if run == nil {
 		return nil
@@ -562,13 +562,13 @@ func rejectOption(prompt permissionPromptData) (permissionOptionData, bool) {
 	return permissionOptionData{}, false
 }
 
-func (a *app) queueUI(request uiRequestData) {
+func (a *ui) queueUI(request uiRequestData) {
 	value := request
 	a.prompts = append(a.prompts, promptRequest{ui: &value})
 	a.showNextPrompt()
 }
 
-func (a *app) showUIRequest(request uiRequestData) {
+func (a *ui) showUIRequest(request uiRequestData) {
 	id := dialogUI + ":" + request.RequestID
 	a.uiActive = &request
 	switch request.Kind {
@@ -584,14 +584,14 @@ func (a *app) showUIRequest(request uiRequestData) {
 	}
 }
 
-func (a *app) currentUI(id string) (uiRequestData, bool) {
+func (a *ui) currentUI(id string) (uiRequestData, bool) {
 	if a.uiActive == nil || id != dialogUI+":"+a.uiActive.RequestID {
 		return uiRequestData{}, false
 	}
 	return *a.uiActive, true
 }
 
-func (a *app) releaseUI() {
+func (a *ui) releaseUI() {
 	if a.uiActive == nil {
 		return
 	}
@@ -603,7 +603,7 @@ func (a *app) releaseUI() {
 	a.uiActive = nil
 }
 
-func (a *app) respondUI(request uiRequestData, value string, ok bool) tea.Cmd {
+func (a *ui) respondUI(request uiRequestData, value string, ok bool) tea.Cmd {
 	run := a.run
 	if run == nil {
 		return nil

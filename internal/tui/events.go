@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 )
@@ -139,4 +141,202 @@ func shortLine(stage, label, detail string) string {
 		}
 	}
 	return line
+}
+
+func (a *ui) notice(level, text string) {
+	a.tr.PushNotice(level, text)
+}
+
+func (a *ui) events(evs []core.Event) tea.Cmd {
+	a.listening = false
+	checkpoint := false
+	for _, ev := range evs {
+		a.handleEvent(ev)
+		if checkpointEvent(ev.Type) {
+			checkpoint = true
+		}
+	}
+	cmds := make([]tea.Cmd, 0, 3)
+	if cmd := a.commitCmd(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
+	if checkpoint {
+		a.saveCheckpoint()
+	}
+	a.showJournalErr()
+	if listen := a.rearm(); listen != nil {
+		cmds = append(cmds, listen)
+	}
+	if tick := a.ensureAnim(); tick != nil {
+		cmds = append(cmds, tick)
+	}
+	return tea.Batch(cmds...)
+}
+
+func (a *ui) handleEvent(ev core.Event) {
+	data := decode(ev)
+	a.tr.SetModelContext(a.modelFor(ev.SessionID), a.primary, a.driver)
+	if applyEvent(a.tr, ev) {
+		a.exitArmed = false
+	}
+	switch ev.Type {
+	case eventMessageChunk, eventThoughtChunk, eventToolCall, eventToolCallUpdate, eventPlan:
+		if a.run != nil {
+			a.activeRun = true
+		}
+	}
+	switch ev.Type {
+	case eventTurnStart:
+		if value, ok := data.(turnStartData); ok && value.Model != "" {
+			a.applyActiveModel(ev.SessionID, value.Model)
+		}
+		a.startPend = false
+		a.turns++
+		if a.turns == 1 {
+			a.beginTurn()
+		}
+		a.movePending()
+	case eventTurnEnd:
+		if a.turns > 0 {
+			a.turns--
+		}
+		a.startPend = false
+		if a.turns == 0 {
+			a.activeRun = false
+			a.endTurn()
+		}
+	case eventError:
+		a.activeRun = false
+	case eventModelUpdate:
+		if value, ok := data.(modelUpdateData); ok && value.Model != "" {
+			a.applyActiveModel(ev.SessionID, value.Model)
+		}
+	case eventEffortUpdate:
+		if value, ok := data.(effortUpdateData); ok && value.Effort != "" {
+			a.effort = value.Effort
+		}
+	case eventUsage:
+		if value, ok := data.(usageData); ok {
+			usage := value
+			a.usage = &usage
+		}
+	case eventStageUpdate:
+		if value, ok := data.(stageUpdateData); ok && value.Name != "" {
+			a.stage = value.Name
+		}
+	case eventSessionStart:
+		if value, ok := data.(sessionStartData); ok && value.Name != "" {
+			a.stage = value.Name
+		}
+	case eventPermissionRequest:
+		if value, ok := data.(permissionPromptData); ok {
+			a.queuePermission(value)
+		}
+	case eventPermissionResolved:
+		if value, ok := data.(permissionResolvedData); ok {
+			a.resolvePermission(value.RequestID)
+		}
+	case eventUIRequest:
+		if value, ok := data.(uiRequestData); ok {
+			a.queueUI(value)
+		}
+		a.activeRun = false
+	case eventUIStatus:
+		if value, ok := data.(statusData); ok {
+			if value.Key == "" {
+				return
+			}
+			if value.Text == "" {
+				delete(a.statuses, value.Key)
+				return
+			}
+			a.statuses[value.Key] = value.Text
+		}
+	case eventUIWidget:
+		if value, ok := data.(widgetData); ok {
+			if value.Key == "" {
+				return
+			}
+			if len(value.Lines) == 0 {
+				delete(a.widgets, value.Key)
+				return
+			}
+			a.widgets[value.Key] = append([]string(nil), value.Lines...)
+		}
+	}
+	a.syncWork()
+}
+
+func (a *ui) modelFor(sessionID string) string {
+	if sessionID != "" {
+		if model := a.sessionModels[sessionID]; model != "" {
+			return model
+		}
+	}
+	return a.model
+}
+
+func (a *ui) applyActiveModel(sessionID, model string) {
+	a.model = model
+	if sessionID != "" {
+		a.sessionModels[sessionID] = model
+		a.activeSession = sessionID
+	}
+	if a.primary == "" && !a.working() {
+		a.primary = model
+	}
+	a.tr.SetModelContext(a.modelFor(sessionID), a.primary, a.driver)
+}
+
+func (a *ui) setPrimary(model string) {
+	a.model = model
+	a.primary = model
+	if a.activeSession != "" {
+		a.sessionModels[a.activeSession] = model
+	}
+	a.tr.SetModelContext(model, a.primary, a.driver)
+}
+
+func (a *ui) movePending() {
+	for _, item := range a.pending {
+		a.tr.PushUser(item.text)
+	}
+	a.pending = nil
+}
+
+type eventMsg struct {
+	ev core.Event
+}
+
+type eventsMsg struct {
+	evs []core.Event
+}
+
+const maxEventBatch = 256
+
+func listen(sub *core.Subscription, done <-chan struct{}) tea.Cmd {
+	return func() tea.Msg {
+		events := make([]core.Event, 0, 8)
+		select {
+		case ev, ok := <-sub.Events():
+			if !ok {
+				return runClosedMsg{sub: sub}
+			}
+			events = append(events, ev)
+		case <-done:
+			return runClosedMsg{sub: sub}
+		}
+		for len(events) < maxEventBatch {
+			select {
+			case ev, ok := <-sub.Events():
+				if !ok {
+					return eventsMsg{evs: events}
+				}
+				events = append(events, ev)
+			default:
+				return eventsMsg{evs: events}
+			}
+		}
+		return eventsMsg{evs: events}
+	}
 }

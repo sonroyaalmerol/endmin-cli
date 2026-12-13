@@ -19,7 +19,7 @@ type scopedState struct {
 	enabled []string
 }
 
-func (a *app) scopedModelsCommand() tea.Cmd {
+func (a *ui) scopedModelsCommand() tea.Cmd {
 	if a.opts.Config == nil {
 		return a.configUnavailable()
 	}
@@ -28,7 +28,7 @@ func (a *app) scopedModelsCommand() tea.Cmd {
 	return nil
 }
 
-func (a *app) openScopedSelector(state *scopedState, cursorID string) {
+func (a *ui) openScopedSelector(state *scopedState, cursorID string) {
 	a.chooseKeepID(dialogScoped, scopedTitle, scopedItems(a.modelRows(), state.enabled), true, func(selectorItem) tea.Cmd {
 		return nil
 	})
@@ -46,7 +46,7 @@ func (a *app) openScopedSelector(state *scopedState, cursorID string) {
 	}
 }
 
-func (a *app) scopedKeys(state *scopedState) func(tea.KeyPressMsg) (tea.Cmd, bool) {
+func (a *ui) scopedKeys(state *scopedState) func(tea.KeyPressMsg) (tea.Cmd, bool) {
 	return func(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		km := a.keys.Dialog
 		switch {
@@ -80,12 +80,12 @@ func (a *app) scopedKeys(state *scopedState) func(tea.KeyPressMsg) (tea.Cmd, boo
 	}
 }
 
-func (a *app) applyScoped(state *scopedState) {
+func (a *ui) applyScoped(state *scopedState) {
 	a.cycle = dedupeIDs(state.enabled)
 	a.cancelDialog()
 }
 
-func (a *app) toggleScoped(state *scopedState) {
+func (a *ui) toggleScoped(state *scopedState) {
 	sel := a.topSelector()
 	if sel == nil {
 		return
@@ -102,7 +102,7 @@ func (a *app) toggleScoped(state *scopedState) {
 	a.refreshScoped(state, item.ID)
 }
 
-func (a *app) toggleScopedProvider(state *scopedState) {
+func (a *ui) toggleScopedProvider(state *scopedState) {
 	sel := a.topSelector()
 	if sel == nil {
 		return
@@ -143,7 +143,7 @@ func (a *app) toggleScopedProvider(state *scopedState) {
 	a.refreshScoped(state, item.ID)
 }
 
-func (a *app) moveScoped(state *scopedState, delta int) {
+func (a *ui) moveScoped(state *scopedState, delta int) {
 	sel := a.topSelector()
 	if sel == nil {
 		return
@@ -164,7 +164,7 @@ func (a *app) moveScoped(state *scopedState, delta int) {
 	a.refreshScoped(state, item.ID)
 }
 
-func (a *app) refreshScoped(state *scopedState, cursorID string) {
+func (a *ui) refreshScoped(state *scopedState, cursorID string) {
 	sel := a.topSelector()
 	if sel == nil {
 		return
@@ -189,7 +189,7 @@ func (a *app) refreshScoped(state *scopedState, cursorID string) {
 	a.pick.keys = a.scopedKeys(state)
 }
 
-func (a *app) saveScoped(state *scopedState) tea.Cmd {
+func (a *ui) saveScoped(state *scopedState) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()

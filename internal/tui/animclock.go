@@ -18,7 +18,7 @@ func animTickCmd(gen int) tea.Cmd {
 	})
 }
 
-func (a *app) ensureAnim() tea.Cmd {
+func (a *ui) ensureAnim() tea.Cmd {
 	if a.animArmed || !a.needsAnim() {
 		return nil
 	}
@@ -27,6 +27,6 @@ func (a *app) ensureAnim() tea.Cmd {
 	return animTickCmd(a.animGen)
 }
 
-func (a *app) needsAnim() bool {
+func (a *ui) needsAnim() bool {
 	return a.working() || a.tr.Backlog()
 }

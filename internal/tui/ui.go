@@ -1,0 +1,568 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/session"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
+)
+
+const (
+	exitArmTimeout = 2 * time.Second
+	closeTimeout   = 5 * time.Second
+)
+
+var effortLevels = []string{"low", "medium", "high"}
+
+type Options struct {
+	Backend  Backend
+	Cwd      string
+	AddDirs  []string
+	Model    string
+	Effort   string
+	Driver   string
+	Prompt   string
+	Version  string
+	Files    func(ctx context.Context, cwd string) ([]string, error)
+	Branch   func(cwd string) string
+	Home     string
+	Sessions *session.Store
+	Continue bool
+	Resume   bool
+	AgentDir string
+	Config   Config
+	Cycle    []string
+}
+
+type pendingKind int
+
+const (
+	pendingSteer pendingKind = iota
+	pendingFollow
+)
+
+type pendingInput struct {
+	text string
+	kind pendingKind
+}
+
+type Model struct {
+	*ui
+}
+
+type runState struct {
+	run       Runner
+	sub       *core.Subscription
+	ctx       context.Context
+	gen       int
+	listening bool
+	turns     int
+	startPend bool
+	activeRun bool
+	workStart time.Time
+	pending   []pendingInput
+}
+
+type modelState struct {
+	model         string
+	primary       string
+	models        []core.Model
+	rows          []modelRow
+	modelsGen     int
+	modelsLoading bool
+	modelsErr     error
+	sessionModels map[string]string
+	activeSession string
+	driver        string
+	effort        string
+	cycle         []string
+}
+
+type sessionState struct {
+	committed     []string
+	journal       *session.Journal
+	lastCP        []byte
+	journalErr    bool
+	blockCount    int
+	inTurn        bool
+	statuses      map[string]string
+	widgets       map[string][]string
+	lastAssistant string
+	pickPrompt    string
+	pendingName   string
+	sessionName   string
+}
+
+type ui struct {
+	opts   Options
+	st     styles.Styles
+	keys   KeyMap
+	width  int
+	height int
+	layout frameLayout
+
+	tr          *chat.Chat
+	common      *common.Common
+	md          *common.Markdown
+	ed          editor
+	comp        *completer
+	overlay     dialog.Overlay
+	pick        pickState
+	askSpec     askHooks
+	permPrompt  *permissionPromptData
+	prompts     []promptRequest
+	uiActive    *uiRequestData
+	uiDraft     string
+	filesFn     func(ctx context.Context, cwd string) ([]string, error)
+	branchFn    func(cwd string) string
+	listenHook  func(sub *core.Subscription) tea.Cmd
+	parent      context.Context
+	cancel      context.CancelFunc
+	animArmed   bool
+	animGen     int
+	now         func() time.Time
+	files       []string
+	branch      string
+	stage       string
+	usage       *usageData
+	expandTools bool
+	hideThink   bool
+	exitArmed   bool
+	quitting    bool
+
+	runState
+	modelState
+	sessionState
+}
+
+func New(ctx context.Context, opts Options) Model {
+	a := &ui{
+		opts:          opts,
+		st:            styles.New(),
+		keys:          DefaultKeyMap(),
+		width:         80,
+		height:        24,
+		model:         opts.Model,
+		primary:       opts.Model,
+		effort:        opts.Effort,
+		cycle:         append([]string(nil), opts.Cycle...),
+		statuses:      map[string]string{},
+		widgets:       map[string][]string{},
+		sessionModels: map[string]string{},
+	}
+	a.parent = ctx
+	a.ctx, a.cancel = context.WithCancel(ctx)
+	a.now = time.Now
+	if a.opts.Cwd == "" {
+		if cwd, err := os.Getwd(); err == nil {
+			a.opts.Cwd = cwd
+		}
+	}
+	if a.opts.Home == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			a.opts.Home = home
+		}
+	}
+	a.filesFn = opts.Files
+	if a.filesFn == nil {
+		a.filesFn = defaultFiles
+	}
+	a.branchFn = opts.Branch
+	if a.branchFn == nil {
+		a.branchFn = defaultBranch
+	}
+	a.branch = a.branchFn(a.opts.Cwd)
+	a.driver = a.opts.Driver
+	if a.driver == "" {
+		a.driver = a.settingValue("driver")
+	}
+	a.common = &common.Common{Styles: &a.st, Cwd: a.opts.Cwd, Home: a.opts.Home}
+	a.md = common.NewMarkdown(a.st)
+	a.tr = chat.New(a.common)
+	a.tr.SetOptions(a.expandTools, a.hideThink)
+	a.tr.SetModelContext(a.model, a.primary, a.driver)
+	a.ed = newEditor(a.width, a.st)
+	a.comp = newCompleter(commandList())
+	a.listenHook = func(sub *core.Subscription) tea.Cmd {
+		return listen(sub, a.ctx.Done())
+	}
+	return Model{ui: a}
+}
+
+func Run(ctx context.Context, opts Options, in io.Reader, out io.Writer) error {
+	model := New(ctx, opts)
+	programOpts := []tea.ProgramOption{tea.WithInput(in), tea.WithOutput(out), tea.WithContext(ctx)}
+	program := tea.NewProgram(model, programOpts...)
+	final, err := program.Run()
+	if done, ok := final.(Model); ok {
+		done.shutdown()
+	}
+	if err != nil && (errors.Is(err, tea.ErrProgramKilled) || errors.Is(err, tea.ErrInterrupted)) {
+		return nil
+	}
+	return err
+}
+
+func (m Model) Init() tea.Cmd {
+	cmds := []tea.Cmd{m.ui.ed.focus(), m.ui.loadModels(), m.ui.loadFiles()}
+	if resume := m.ui.initialResume(); resume != nil {
+		cmds = append(cmds, resume)
+	}
+	if prompt := strings.TrimSpace(m.opts.Prompt); prompt != "" {
+		m.ui.opts.Prompt = ""
+		if m.ui.overlay.Contains(dialogResume) {
+			m.ui.pickPrompt = prompt
+		} else {
+			cmds = append(cmds, m.ui.submit(prompt, false))
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		first := m.ui.layout.height == 0
+		m.ui.resize(msg.Width)
+		m.ui.height = msg.Height
+		m.ui.layout.resize(msg.Height)
+		if first {
+			if msg.Height > 0 {
+				return m, m.ui.printed(m.ui.header())
+			}
+			return m, nil
+		}
+		return m, nil
+	case tea.KeyPressMsg:
+		return m, m.ui.handleKey(msg)
+	case eventMsg:
+		return m, m.ui.events([]core.Event{msg.ev})
+	case eventsMsg:
+		return m, m.ui.events(msg.evs)
+	case runStartedMsg:
+		if msg.gen != m.ui.gen {
+			return m, m.ui.staleRunCmd(msg.run)
+		}
+		m.ui.startPend = false
+		m.ui.turns = 0
+		m.ui.run = msg.run
+		m.ui.sub = msg.sub
+		m.ui.listening = false
+		m.ui.syncWork()
+		m.ui.saveCheckpoint()
+		m.ui.showJournalErr()
+		return m, tea.Batch(m.ui.rearm(), m.ui.flushPending())
+	case runClosedMsg:
+		if m.ui.sub == msg.sub {
+			m.ui.listening = false
+			m.ui.sub = nil
+			m.ui.run = nil
+			m.ui.turns = 0
+			m.ui.startPend = false
+			m.ui.activeRun = false
+			m.ui.syncWork()
+		}
+		return m, nil
+	case runErrMsg:
+		if msg.gen != m.ui.gen {
+			return m, nil
+		}
+		m.ui.startPend = false
+		m.ui.turns = 0
+		m.ui.activeRun = false
+		m.ui.syncWork()
+		m.ui.notice("error", msg.err.Error())
+		return m, m.ui.commitCmd()
+	case modelsMsg:
+		if msg.gen != m.ui.modelsGen {
+			return m, nil
+		}
+		m.ui.modelsLoading = false
+		m.ui.rows = msg.rows
+		m.ui.models = rowsToModels(msg.rows)
+		m.ui.modelsErr = nil
+		if len(m.ui.models) == 0 {
+			m.ui.modelsErr = msg.err
+		}
+		m.ui.refreshOpenModelLists()
+		return m, nil
+	case filesMsg:
+		if msg.err != nil {
+			return m, nil
+		}
+		m.ui.files = msg.files
+		m.ui.comp.setFiles(msg.files)
+		return m, nil
+	case actionErrMsg:
+		m.ui.notice("error", msg.op+": "+msg.err.Error())
+		return m, m.ui.commitCmd()
+	case externalEditMsg:
+		if msg.err != nil {
+			m.ui.notice("error", "editor: "+msg.err.Error())
+			return m, m.ui.commitCmd()
+		}
+		m.ui.ed.setValue(msg.text)
+		m.ui.refreshCompletion()
+		return m, nil
+	case exitArmExpiredMsg:
+		m.ui.exitArmed = false
+		return m, nil
+	case animTickMsg:
+		if !m.ui.animArmed || msg.gen != m.ui.animGen {
+			return m, nil
+		}
+		m.ui.animArmed = false
+		m.ui.tr.Tick()
+		m.ui.tr.Advance(m.ui.currentTime())
+		cmds := make([]tea.Cmd, 0, 2)
+		if cmd := m.ui.commitCmd(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		if cmd := m.ui.ensureAnim(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
+	case configResultMsg:
+		if msg.text != "" {
+			m.ui.notice(msg.level, msg.text)
+		}
+		var next tea.Cmd
+		if msg.next != nil {
+			next = msg.next()
+		}
+		return m, tea.Batch(m.ui.commitCmd(), next)
+	default:
+		return m, m.ui.forward(msg)
+	}
+}
+
+func (m Model) View() tea.View {
+	view := tea.NewView(m.ui.view())
+	view.KeyboardEnhancements = tea.KeyboardEnhancements{ReportEventTypes: true}
+	return view
+}
+
+func (a *ui) forward(msg tea.Msg) tea.Cmd {
+	var cmd tea.Cmd
+	a.ed.ta, cmd = a.ed.ta.Update(msg)
+	return cmd
+}
+
+func (a *ui) refreshCompletion() {
+	value := a.ed.value()
+	if value != a.comp.lastValue {
+		a.comp.suppressed = false
+	}
+	a.comp.lastValue = value
+	a.comp.close()
+	if a.comp.suppressed {
+		return
+	}
+	a.comp.update(value, a.ed.cursorOffset())
+	if item, ok := a.comp.selected(); ok && len(a.comp.items) == 1 && value == item.name {
+		a.comp.close()
+	}
+}
+
+func (a *ui) local(name, arg string) tea.Cmd {
+	switch name {
+	case "/model":
+		a.openModelSelector()
+	case "/thinking", "/effort":
+		a.openEffortSelector()
+	case "/scoped-models":
+		return a.scopedModelsCommand()
+	case "/stage-models":
+		return a.stageModelsCommand(arg)
+	case "/new":
+		return a.newSession()
+	case "/resume":
+		a.openResumeSelector(false)
+		return a.commitCmd()
+	case "/session":
+		a.notice("info", a.sessionInfo())
+		return a.commitCmd()
+	case "/settings":
+		return a.settingsCommand()
+	case "/driver":
+		return a.driverCommand(arg)
+	case "/providers":
+		return a.providersCommand()
+	case "/login":
+		return a.loginCommand(arg)
+	case "/logout":
+		return a.logoutCommand(arg)
+	case "/reload":
+		return a.reloadCommand()
+	case "/name":
+		return a.nameCommand(arg)
+	case "/export":
+		return a.exportCommand(arg)
+	case "/copy":
+		return a.copyCommand()
+	case "/hotkeys":
+		return a.hotkeysCommand()
+	case "/quit", "/exit":
+		return a.quit()
+	}
+	return nil
+}
+
+func (a *ui) newSession() tea.Cmd {
+	closeCmd := a.closeRunCmd()
+	flushed := a.flushTranscript()
+	a.closeJournal(true)
+	a.resetSession()
+	a.notice("info", "new session")
+	cmds := make([]tea.Cmd, 0, 3)
+	if closeCmd != nil {
+		cmds = append(cmds, closeCmd)
+	}
+	if flushed != "" {
+		cmds = append(cmds, a.printed(flushed))
+	}
+	cmds = append(cmds, a.commitCmd())
+	return tea.Batch(cmds...)
+}
+
+func (a *ui) handleKey(msg tea.KeyPressMsg) tea.Cmd {
+	km := a.keys
+	if a.exitArmed && !key.Matches(msg, km.Global.Quit) {
+		a.exitArmed = false
+	}
+	if top := a.overlay.Top(); top != nil {
+		return a.dialogKey(top, msg)
+	}
+	if a.comp.active() {
+		kind := a.comp.kind
+		start := a.comp.start
+		if key.Matches(msg, km.Completer.Dismiss) {
+			a.comp.suppress(a.ed.value())
+			return nil
+		}
+		if key.Matches(msg, km.Editor.Submit) && kind == completionSlash && start == 0 {
+			if name, ok := exactCommand(a.ed.value()); ok {
+				a.comp.suppress(a.ed.value())
+				return a.submit(name, false)
+			}
+		}
+		acceptedName := ""
+		if item, ok := a.comp.selected(); ok {
+			acceptedName = item.name
+		}
+		accepted, closed := a.comp.handle(msg)
+		if accepted {
+			value, position, ok := a.comp.accept(a.ed.value())
+			if ok {
+				a.ed.setValueAt(value, position)
+			}
+			if kind == completionSlash && key.Matches(msg, km.Editor.Submit) && start == 0 && acceptedName != "" && !commandNeedsArg(acceptedName) {
+				return a.submit(value, false)
+			}
+			a.refreshCompletion()
+			return nil
+		}
+		if closed {
+			return nil
+		}
+		if key.Matches(msg, km.Completer.Prev, km.Completer.Next, km.Completer.PageUp, km.Completer.PageDown) {
+			return nil
+		}
+	}
+	switch {
+	case key.Matches(msg, km.Editor.Submit):
+		if a.ed.empty() {
+			return nil
+		}
+		return a.submit(a.ed.value(), false)
+	case key.Matches(msg, km.Global.FollowUp):
+		if a.ed.empty() {
+			return nil
+		}
+		return a.submit(a.ed.value(), true)
+	case key.Matches(msg, km.Global.Interrupt):
+		return a.escape()
+	case key.Matches(msg, km.Global.Quit):
+		return a.ctrlC()
+	case key.Matches(msg, km.Global.QuitEmpty):
+		if a.ed.empty() {
+			return a.quit()
+		}
+	case key.Matches(msg, km.Global.Suspend):
+		return func() tea.Msg { return tea.Suspend() }
+	case key.Matches(msg, km.Global.SelectModel):
+		a.openModelSelector()
+		return nil
+	case key.Matches(msg, km.Global.NextModel):
+		return a.cycleModel(1)
+	case key.Matches(msg, km.Global.PrevModel):
+		return a.cycleModel(-1)
+	case key.Matches(msg, km.Global.CycleEffort):
+		return a.cycleEffort()
+	case key.Matches(msg, km.Editor.Tab):
+		return nil
+	case key.Matches(msg, km.Global.ExpandTools):
+		a.expandTools = !a.expandTools
+		a.tr.SetOptions(a.expandTools, a.hideThink)
+		return a.ensureAnim()
+	case key.Matches(msg, km.Global.ToggleThinking):
+		a.hideThink = !a.hideThink
+		a.tr.SetOptions(a.expandTools, a.hideThink)
+		return a.ensureAnim()
+	case key.Matches(msg, km.Global.ExternalEditor):
+		return a.ed.externalEditor()
+	case key.Matches(msg, km.Editor.HistoryPrev):
+		if a.ed.atFirstLine() && a.ed.prevHistory() {
+			return nil
+		}
+	case key.Matches(msg, km.Editor.HistoryNext):
+		if a.ed.atLastLine() && a.ed.nextHistory() {
+			return nil
+		}
+	}
+	cmd := a.ed.update(msg)
+	a.refreshCompletion()
+	return cmd
+}
+
+func (a *ui) escape() tea.Cmd {
+	if !a.working() {
+		return nil
+	}
+	return a.abort()
+}
+
+func (a *ui) ctrlC() tea.Cmd {
+	if !a.ed.empty() {
+		a.ed.reset()
+		a.comp.close()
+		return nil
+	}
+	if a.exitArmed {
+		return a.quit()
+	}
+	a.exitArmed = true
+	a.notice("info", "press ctrl+c again to exit")
+	return tea.Batch(a.commitCmd(), tea.Tick(exitArmTimeout, func(time.Time) tea.Msg {
+		return exitArmExpiredMsg{}
+	}))
+}
+
+func (a *ui) driverName() string {
+	if a.opts.Driver != "" {
+		return a.opts.Driver
+	}
+	return a.settingValue("driver")
+}

@@ -21,7 +21,7 @@ const (
 	stageKeyFormat = "provider/id"
 )
 
-func (a *app) stageModelsCommand(arg string) tea.Cmd {
+func (a *ui) stageModelsCommand(arg string) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -91,7 +91,7 @@ func effectiveChain(slot configops.Slot, primary []string, session string) strin
 	return "uses session model (" + model + ")"
 }
 
-func (a *app) openStageMenu(kind, name string) tea.Cmd {
+func (a *ui) openStageMenu(kind, name string) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -110,7 +110,7 @@ func (a *app) openStageMenu(kind, name string) tea.Cmd {
 	return a.commitCmd()
 }
 
-func (a *app) openSlotMenu(slot configops.Slot) tea.Cmd {
+func (a *ui) openSlotMenu(slot configops.Slot) tea.Cmd {
 	items := []selectorItem{
 		{ID: stageAdd, Label: "add model"},
 		{ID: stageRemove, Label: "remove model"},
@@ -125,7 +125,7 @@ func (a *app) openSlotMenu(slot configops.Slot) tea.Cmd {
 	return nil
 }
 
-func (a *app) stageAction(slot configops.Slot, action string) tea.Cmd {
+func (a *ui) stageAction(slot configops.Slot, action string) tea.Cmd {
 	switch action {
 	case stageDone:
 		a.cancelDialog()
@@ -163,7 +163,7 @@ func stageAddItems(rows []modelRow) []selectorItem {
 	return items
 }
 
-func (a *app) chooseStageAdd(slot configops.Slot) tea.Cmd {
+func (a *ui) chooseStageAdd(slot configops.Slot) tea.Cmd {
 	items := stageAddItems(a.modelRows())
 	a.choose("Add to "+slotID(slot), items, true, func(item selectorItem) tea.Cmd {
 		if item.ID == stageCustom {
@@ -185,7 +185,7 @@ func (a *app) chooseStageAdd(slot configops.Slot) tea.Cmd {
 	return nil
 }
 
-func (a *app) chooseStageEntry(slot configops.Slot, action string) tea.Cmd {
+func (a *ui) chooseStageEntry(slot configops.Slot, action string) tea.Cmd {
 	if len(slot.List) == 0 {
 		a.notice("info", slotID(slot)+" has no models")
 		return a.commitCmd()
@@ -226,7 +226,7 @@ func (a *app) chooseStageEntry(slot configops.Slot, action string) tea.Cmd {
 	return nil
 }
 
-func (a *app) setChainList(slot configops.Slot, list []string) tea.Cmd {
+func (a *ui) setChainList(slot configops.Slot, list []string) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -238,7 +238,7 @@ func (a *app) setChainList(slot configops.Slot, list []string) tea.Cmd {
 	return a.stageSaved("saved "+slotID(slot), slot.Kind, slot.Name)
 }
 
-func (a *app) stageSaved(text, kind, name string) tea.Cmd {
+func (a *ui) stageSaved(text, kind, name string) tea.Cmd {
 	return func() tea.Msg {
 		return configResultMsg{level: "success", text: text, next: func() tea.Cmd {
 			return a.openStageMenu(kind, name)
@@ -246,7 +246,7 @@ func (a *app) stageSaved(text, kind, name string) tea.Cmd {
 	}
 }
 
-func (a *app) resetAllChains() tea.Cmd {
+func (a *ui) resetAllChains() tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()

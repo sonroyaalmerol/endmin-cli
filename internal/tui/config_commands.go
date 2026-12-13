@@ -20,17 +20,17 @@ const (
 	settingsAskHint = "enter save · esc cancel · empty resets"
 )
 
-func (a *app) configUnavailable() tea.Cmd {
+func (a *ui) configUnavailable() tea.Cmd {
 	a.notice("warning", "settings are not available")
 	return a.commitCmd()
 }
 
-func (a *app) settingsCommand() tea.Cmd {
+func (a *ui) settingsCommand() tea.Cmd {
 	a.openSettingsList("", "")
 	return nil
 }
 
-func (a *app) openSettingsList(query, key string) tea.Cmd {
+func (a *ui) openSettingsList(query, key string) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -61,7 +61,7 @@ func (a *app) openSettingsList(query, key string) tea.Cmd {
 	return nil
 }
 
-func (a *app) currentQuery() string {
+func (a *ui) currentQuery() string {
 	sel := a.topSelector()
 	if sel == nil {
 		return ""
@@ -69,7 +69,7 @@ func (a *app) currentQuery() string {
 	return sel.Query()
 }
 
-func (a *app) settingsKeys() func(tea.KeyPressMsg) (tea.Cmd, bool) {
+func (a *ui) settingsKeys() func(tea.KeyPressMsg) (tea.Cmd, bool) {
 	return func(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		query := a.currentQuery()
 		switch {
@@ -82,7 +82,7 @@ func (a *app) settingsKeys() func(tea.KeyPressMsg) (tea.Cmd, bool) {
 	}
 }
 
-func (a *app) toggleSetting(query string) tea.Cmd {
+func (a *ui) toggleSetting(query string) tea.Cmd {
 	sel := a.topSelector()
 	if sel == nil {
 		return nil
@@ -94,7 +94,7 @@ func (a *app) toggleSetting(query string) tea.Cmd {
 	return a.pickSetting(item.ID, query)
 }
 
-func (a *app) resetSetting(query string) tea.Cmd {
+func (a *ui) resetSetting(query string) tea.Cmd {
 	sel := a.topSelector()
 	if sel == nil {
 		return nil
@@ -110,7 +110,7 @@ func (a *app) resetSetting(query string) tea.Cmd {
 	return a.submitSetting(entry, "", query, item.ID)
 }
 
-func (a *app) pickSetting(key, query string) tea.Cmd {
+func (a *ui) pickSetting(key, query string) tea.Cmd {
 	entry, ok := a.settingEntry(key)
 	if !ok {
 		return nil
@@ -121,7 +121,7 @@ func (a *app) pickSetting(key, query string) tea.Cmd {
 	return a.settingsAsk(entry, query)
 }
 
-func (a *app) cycleSettingValue(entry settings.Entry, query string) tea.Cmd {
+func (a *ui) cycleSettingValue(entry settings.Entry, query string) tea.Cmd {
 	values := entry.Enum
 	if entry.Kind == settings.KindBool {
 		values = []string{"false", "true"}
@@ -149,7 +149,7 @@ func (a *app) cycleSettingValue(entry settings.Entry, query string) tea.Cmd {
 	return a.finishSetting(entry, next, warn, restart, query, entry.Key)
 }
 
-func (a *app) settingsAsk(entry settings.Entry, query string) tea.Cmd {
+func (a *ui) settingsAsk(entry settings.Entry, query string) tea.Cmd {
 	initial := entry.Value
 	if entry.Kind == settings.KindList {
 		initial = listText(entry.Value)
@@ -171,7 +171,7 @@ func (a *app) settingsAsk(entry settings.Entry, query string) tea.Cmd {
 	}, initial)
 }
 
-func (a *app) submitSetting(entry settings.Entry, value, query, key string) tea.Cmd {
+func (a *ui) submitSetting(entry settings.Entry, value, query, key string) tea.Cmd {
 	if a.opts.Config == nil {
 		return a.configUnavailable()
 	}
@@ -186,7 +186,7 @@ func (a *app) submitSetting(entry settings.Entry, value, query, key string) tea.
 	return a.finishSetting(entry, value, warn, restart, query, key)
 }
 
-func (a *app) reopenSettingsAsk(entry settings.Entry, value, query, key, message string) tea.Cmd {
+func (a *ui) reopenSettingsAsk(entry settings.Entry, value, query, key, message string) tea.Cmd {
 	cmd := a.settingsAsk(entry, query)
 	if ask, ok := a.overlay.Top().(*dialog.Ask); ok {
 		a.ed.setValue(value)
@@ -195,7 +195,7 @@ func (a *app) reopenSettingsAsk(entry settings.Entry, value, query, key, message
 	return cmd
 }
 
-func (a *app) storeSetting(entry settings.Entry, value string) (bool, error) {
+func (a *ui) storeSetting(entry settings.Entry, value string) (bool, error) {
 	svc := a.opts.Config
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -204,7 +204,7 @@ func (a *app) storeSetting(entry settings.Entry, value string) (bool, error) {
 	return svc.Set(entry.Key, value)
 }
 
-func (a *app) finishSetting(entry settings.Entry, value string, warn string, restart bool, query, key string) tea.Cmd {
+func (a *ui) finishSetting(entry settings.Entry, value string, warn string, restart bool, query, key string) tea.Cmd {
 	if warn != "" {
 		a.notice("warning", warn)
 	}
@@ -230,7 +230,7 @@ func (a *app) finishSetting(entry settings.Entry, value string, warn string, res
 	return tea.Batch(cmds...)
 }
 
-func (a *app) settingEntry(key string) (settings.Entry, bool) {
+func (a *ui) settingEntry(key string) (settings.Entry, bool) {
 	svc := a.opts.Config
 	if svc == nil {
 		return settings.Entry{}, false
@@ -322,7 +322,7 @@ func listText(raw string) string {
 	return strings.Join(items, ",")
 }
 
-func (a *app) saveSetting(key, value string) tea.Cmd {
+func (a *ui) saveSetting(key, value string) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -336,7 +336,7 @@ func (a *app) saveSetting(key, value string) tea.Cmd {
 	return a.settingResult(key, value, restart, err)
 }
 
-func (a *app) settingResult(key, value string, restart bool, err error) tea.Cmd {
+func (a *ui) settingResult(key, value string, restart bool, err error) tea.Cmd {
 	if err != nil {
 		a.notice("error", "settings: "+err.Error())
 		return a.commitCmd()
@@ -357,7 +357,7 @@ func (a *app) settingResult(key, value string, restart bool, err error) tea.Cmd 
 	return tea.Batch(cmds...)
 }
 
-func (a *app) settingValue(key string) string {
+func (a *ui) settingValue(key string) string {
 	svc := a.opts.Config
 	if svc == nil {
 		return ""
@@ -382,7 +382,7 @@ func driverChoices() []string {
 	return append([]string(nil), def.Enum...)
 }
 
-func (a *app) driverCommand(arg string) tea.Cmd {
+func (a *ui) driverCommand(arg string) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -406,7 +406,7 @@ func (a *app) driverCommand(arg string) tea.Cmd {
 	return nil
 }
 
-func (a *app) applyDriver(name string) tea.Cmd {
+func (a *ui) applyDriver(name string) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -435,7 +435,7 @@ func (a *app) applyDriver(name string) tea.Cmd {
 	return notice
 }
 
-func (a *app) reloadCommand() tea.Cmd {
+func (a *ui) reloadCommand() tea.Cmd {
 	a.models = nil
 	a.rows = nil
 	cmds := []tea.Cmd{a.loadModels()}

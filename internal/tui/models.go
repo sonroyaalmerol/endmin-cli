@@ -97,7 +97,7 @@ func rowsToModels(rows []modelRow) []core.Model {
 	return out
 }
 
-func (a *app) modelRows() []modelRow {
+func (a *ui) modelRows() []modelRow {
 	if len(a.rows) > 0 {
 		return a.rows
 	}
@@ -152,7 +152,7 @@ func rowByID(rows []modelRow, id string) (modelRow, bool) {
 	return modelRow{}, false
 }
 
-func (a *app) modelSelectorItems() []selectorItem {
+func (a *ui) modelSelectorItems() []selectorItem {
 	rows := a.modelRows()
 	saved := strings.TrimSpace(a.settingValue("default.model"))
 	items := make([]selectorItem, 0, len(rows))
@@ -177,7 +177,7 @@ func modelSelectorGuidance() string {
 	return "no models — /login a provider or edit /stage-models"
 }
 
-func (a *app) modelSelectorEmpty() string {
+func (a *ui) modelSelectorEmpty() string {
 	if a.modelsLoading {
 		return "loading models…"
 	}
@@ -193,7 +193,7 @@ func (a *app) modelSelectorEmpty() string {
 	return modelSelectorGuidance() + "\n" + a.modelsErr.Error()
 }
 
-func (a *app) loadModels() tea.Cmd {
+func (a *ui) loadModels() tea.Cmd {
 	a.modelsGen++
 	gen := a.modelsGen
 	a.modelsLoading = true
@@ -241,11 +241,11 @@ func (a *app) loadModels() tea.Cmd {
 	}
 }
 
-func (a *app) reloadModels() tea.Cmd {
+func (a *ui) reloadModels() tea.Cmd {
 	return tea.Batch(a.loadModels())
 }
 
-func (a *app) refreshOpenModelLists() {
+func (a *ui) refreshOpenModelLists() {
 	if sel := a.selectorByID(dialogModel); sel != nil {
 		sel.SetItemsKeep(a.modelSelectorItems())
 		sel.SetEmpty(a.modelSelectorEmpty())
@@ -272,4 +272,10 @@ func scopedEnabledIDs(items []selectorItem) []string {
 		}
 	}
 	return out
+}
+
+type modelsMsg struct {
+	gen  int
+	rows []modelRow
+	err  error
 }

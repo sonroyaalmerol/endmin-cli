@@ -50,7 +50,7 @@ func providerStatusValue(status configops.ProviderStatus) string {
 	return "✓ " + providerSourceText(status)
 }
 
-func (a *app) providersCommand() tea.Cmd {
+func (a *ui) providersCommand() tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -105,7 +105,7 @@ func (a *app) providersCommand() tea.Cmd {
 	return a.commitCmd()
 }
 
-func (a *app) loginCommand(arg string) tea.Cmd {
+func (a *ui) loginCommand(arg string) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -136,7 +136,7 @@ func (a *app) loginCommand(arg string) tea.Cmd {
 	return nil
 }
 
-func (a *app) openLoginProviders(statuses []configops.ProviderStatus) {
+func (a *ui) openLoginProviders(statuses []configops.ProviderStatus) {
 	items := make([]selectorItem, 0, len(statuses)+1)
 	for _, status := range statuses {
 		if status.Name == agyProvider {
@@ -168,7 +168,7 @@ func (a *app) openLoginProviders(statuses []configops.ProviderStatus) {
 	sel.SetEmpty("no providers to log in to")
 }
 
-func (a *app) loginProvider(name string) tea.Cmd {
+func (a *ui) loginProvider(name string) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -204,7 +204,7 @@ func (a *app) loginProvider(name string) tea.Cmd {
 	return a.openAsk(state, "")
 }
 
-func (a *app) agyLogin() tea.Cmd {
+func (a *ui) agyLogin() tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -238,7 +238,7 @@ func (a *app) agyLogin() tea.Cmd {
 	return a.commitCmd()
 }
 
-func (a *app) logoutCommand(arg string) tea.Cmd {
+func (a *ui) logoutCommand(arg string) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -268,7 +268,7 @@ func (a *app) logoutCommand(arg string) tea.Cmd {
 	return nil
 }
 
-func (a *app) logoutProvider(name string) tea.Cmd {
+func (a *ui) logoutProvider(name string) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()

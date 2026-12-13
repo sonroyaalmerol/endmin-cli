@@ -128,7 +128,7 @@ func savedFromItem(item list.Item) savedBlock {
 	return saved
 }
 
-func (a *app) persistBlocks(items []list.Item) {
+func (a *ui) persistBlocks(items []list.Item) {
 	j := a.journal
 	if j == nil {
 		return
@@ -144,7 +144,7 @@ func (a *app) persistBlocks(items []list.Item) {
 	}
 }
 
-func (a *app) saveCheckpoint() {
+func (a *ui) saveCheckpoint() {
 	j := a.journal
 	if j == nil || a.run == nil {
 		return
@@ -165,7 +165,7 @@ func (a *app) saveCheckpoint() {
 	a.journalFailed(j.AppendCheckpoint(raw))
 }
 
-func (a *app) beginTurn() {
+func (a *ui) beginTurn() {
 	j := a.journal
 	if j == nil || a.inTurn {
 		return
@@ -174,7 +174,7 @@ func (a *app) beginTurn() {
 	a.journalFailed(j.TurnStart())
 }
 
-func (a *app) endTurn() {
+func (a *ui) endTurn() {
 	j := a.journal
 	if j == nil || !a.inTurn {
 		return
@@ -191,7 +191,7 @@ func checkpointEvent(kind string) bool {
 	return true
 }
 
-func (a *app) journalPath() string {
+func (a *ui) journalPath() string {
 	journal := a.journal
 	if journal == nil {
 		return ""
@@ -199,13 +199,13 @@ func (a *app) journalPath() string {
 	return journal.Path()
 }
 
-func (a *app) takePickPrompt() string {
+func (a *ui) takePickPrompt() string {
 	prompt := a.pickPrompt
 	a.pickPrompt = ""
 	return prompt
 }
 
-func (a *app) openJournal(title string) {
+func (a *ui) openJournal(title string) {
 	store := a.opts.Sessions
 	if store == nil || a.journal != nil {
 		return
@@ -228,7 +228,7 @@ func (a *app) openJournal(title string) {
 	}
 }
 
-func (a *app) closeJournal(clean bool) {
+func (a *ui) closeJournal(clean bool) {
 	journal := a.journal
 	if journal == nil {
 		return
@@ -239,7 +239,7 @@ func (a *app) closeJournal(clean bool) {
 	a.lastCP = nil
 }
 
-func (a *app) flushTranscript() string {
+func (a *ui) flushTranscript() string {
 	text, blocks, ok := a.tr.CommitAll(a.width)
 	if !ok {
 		return ""
@@ -248,7 +248,7 @@ func (a *app) flushTranscript() string {
 	return text
 }
 
-func (a *app) journalFailed(err error) {
+func (a *ui) journalFailed(err error) {
 	if err == nil || a.journalErr {
 		return
 	}
@@ -256,7 +256,7 @@ func (a *app) journalFailed(err error) {
 	a.notice("error", "session: "+err.Error())
 }
 
-func (a *app) showJournalErr() {
+func (a *ui) showJournalErr() {
 	journal := a.journal
 	if journal == nil || a.journalErr {
 		return
@@ -264,7 +264,7 @@ func (a *app) showJournalErr() {
 	a.journalFailed(journal.Err())
 }
 
-func (a *app) initialResume() tea.Cmd {
+func (a *ui) initialResume() tea.Cmd {
 	store := a.opts.Sessions
 	if store == nil {
 		return nil
@@ -288,7 +288,7 @@ func (a *app) initialResume() tea.Cmd {
 	return a.resumeFrom(latest.Path)
 }
 
-func (a *app) resumeFrom(path string) tea.Cmd {
+func (a *ui) resumeFrom(path string) tea.Cmd {
 	store := a.opts.Sessions
 	if store == nil {
 		return nil
@@ -367,7 +367,7 @@ func (a *app) resumeFrom(path string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-func (a *app) resumeErr(err error) {
+func (a *ui) resumeErr(err error) {
 	if errors.Is(err, session.ErrInUse) {
 		a.notice("error", "session is open in another endmin-cli")
 		return
@@ -375,7 +375,7 @@ func (a *app) resumeErr(err error) {
 	a.notice("error", "resume: "+err.Error())
 }
 
-func (a *app) applySessionHeader(header session.Header) {
+func (a *ui) applySessionHeader(header session.Header) {
 	if header.Cwd != "" {
 		a.opts.Cwd = header.Cwd
 	}
@@ -384,7 +384,7 @@ func (a *app) applySessionHeader(header session.Header) {
 	a.sessionName = header.Title
 }
 
-func (a *app) decodeCheckpoint(raw json.RawMessage) savedCheckpoint {
+func (a *ui) decodeCheckpoint(raw json.RawMessage) savedCheckpoint {
 	if len(raw) == 0 {
 		return savedCheckpoint{}
 	}
@@ -418,7 +418,7 @@ func lastAssistantSaved(blocks []savedBlock) string {
 	return text
 }
 
-func (a *app) replayText(blocks []savedBlock, path string) string {
+func (a *ui) replayText(blocks []savedBlock, path string) string {
 	skipped := 0
 	if len(blocks) > savedBlockLimit {
 		skipped = len(blocks) - savedBlockLimit
@@ -434,7 +434,7 @@ func (a *app) replayText(blocks []savedBlock, path string) string {
 	return strings.Join(parts, "\n\n")
 }
 
-func (a *app) renderBlocks(blocks []savedBlock) string {
+func (a *ui) renderBlocks(blocks []savedBlock) string {
 	c := chat.New(a.common)
 	c.SetOptions(a.expandTools, a.hideThink)
 	c.SetModelContext(a.model, a.primary, a.driver)
@@ -483,19 +483,19 @@ func (ctx restoreContext) item(saved savedBlock) list.Item {
 	return chat.NewNoticeItem(ctx.common, ctx.md, saved.Level, saved.Text, "")
 }
 
-func (a *app) restoreContext() restoreContext {
+func (a *ui) restoreContext() restoreContext {
 	return restoreContext{common: a.common, md: a.md, primary: a.primary, driver: a.driver}
 }
 
-func (a *app) restoreItems(blocks []savedBlock) []list.Item {
+func (a *ui) restoreItems(blocks []savedBlock) []list.Item {
 	return a.restoreContext().items(blocks)
 }
 
-func (a *app) restoreItem(saved savedBlock) list.Item {
+func (a *ui) restoreItem(saved savedBlock) list.Item {
 	return a.restoreContext().item(saved)
 }
 
-func (a *app) resetSession() {
+func (a *ui) resetSession() {
 	a.closeDone()
 	a.ctx, a.cancel = context.WithCancel(a.parent)
 	a.gen++
@@ -520,7 +520,7 @@ func (a *app) resetSession() {
 	a.lastAssistant = ""
 }
 
-func (a *app) openResumeSelector(all bool) {
+func (a *ui) openResumeSelector(all bool) {
 	store := a.opts.Sessions
 	if store == nil {
 		return
@@ -552,7 +552,7 @@ func (a *app) openResumeSelector(all bool) {
 	a.overlay.Push(sel)
 }
 
-func (a *app) toggleResumeScope() {
+func (a *ui) toggleResumeScope() {
 	sel := a.topSelector()
 	if sel == nil {
 		return
@@ -587,7 +587,7 @@ func relativeTime(at time.Time) string {
 	}
 }
 
-func (a *app) sessionInfo() string {
+func (a *ui) sessionInfo() string {
 	lines := make([]string, 0, 10)
 	if a.sessionName != "" {
 		lines = append(lines, "name: "+a.sessionName)

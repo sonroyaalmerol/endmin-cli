@@ -1,0 +1,335 @@
+package tui
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+)
+
+func (a *ui) working() bool {
+	return a.startPend || a.turns > 0 || a.activeRun
+}
+
+func (a *ui) currentTime() time.Time {
+	if a.now == nil {
+		return time.Now()
+	}
+	return a.now()
+}
+
+func (a *ui) syncWork() {
+	if !a.working() {
+		a.workStart = time.Time{}
+		return
+	}
+	if a.workStart.IsZero() {
+		a.workStart = a.currentTime()
+	}
+}
+
+func (a *ui) loadFiles() tea.Cmd {
+	filesFn := a.filesFn
+	cwd := a.opts.Cwd
+	if filesFn == nil {
+		return nil
+	}
+	ctx := a.ctx
+	return func() tea.Msg {
+		files, err := filesFn(ctx, cwd)
+		return filesMsg{files: files, err: err}
+	}
+}
+
+func (a *ui) rearm() tea.Cmd {
+	if a.sub == nil || a.listening || a.listenHook == nil {
+		return nil
+	}
+	cmd := a.listenHook(a.sub)
+	a.listening = cmd != nil
+	return cmd
+}
+
+func (a *ui) submit(text string, followUp bool) tea.Cmd {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	a.comp.close()
+	a.ed.pushHistory(text)
+	a.ed.reset()
+	a.exitArmed = false
+	if name, arg, ok := localCommand(text); ok {
+		return a.local(name, arg)
+	}
+	if _, ok := workflowCommand(text); ok && a.run == nil {
+		a.notice("warning", "start a task first")
+		return a.commitCmd()
+	}
+	if a.journal == nil && a.run == nil {
+		a.openJournal(text)
+	}
+	a.tr.PushUser(text)
+	cmds := []tea.Cmd{a.commitCmd()}
+	if a.run == nil {
+		if a.startPend {
+			a.pending = append(a.pending, pendingInput{text: text, kind: pendingFollow})
+			return tea.Batch(cmds...)
+		}
+		a.startPend = true
+		return tea.Batch(append(cmds, a.startRun(text))...)
+	}
+	if a.working() {
+		kind := pendingSteer
+		next := a.steerCmd(text)
+		if followUp {
+			kind = pendingFollow
+			next = a.followUpCmd(text)
+		}
+		a.pending = append(a.pending, pendingInput{text: text, kind: kind})
+		return tea.Batch(append(cmds, next)...)
+	}
+	return tea.Batch(append(cmds, a.followUpCmd(text))...)
+}
+
+func (a *ui) startRun(text string) tea.Cmd {
+	return a.startTask(core.Task{
+		Text:    text,
+		Cwd:     a.opts.Cwd,
+		AddDirs: append([]string(nil), a.opts.AddDirs...),
+		Model:   a.model,
+		Effort:  a.effort,
+	})
+}
+
+func (a *ui) startTask(task core.Task) tea.Cmd {
+	backend := a.opts.Backend
+	if backend == nil {
+		a.startPend = false
+		a.notice("error", "no backend configured")
+		return a.commitCmd()
+	}
+	a.startPend = true
+	a.activeRun = true
+	a.syncWork()
+	ctx := a.ctx
+	gen := a.gen
+	start := func() tea.Msg {
+		run, err := backend.StartRun(ctx, task)
+		if err != nil {
+			return runErrMsg{err: err, gen: gen}
+		}
+		return runStartedMsg{run: run, sub: run.Subscribe(), gen: gen}
+	}
+	cmds := make([]tea.Cmd, 0, 2)
+	if tick := a.ensureAnim(); tick != nil {
+		cmds = append(cmds, tick)
+	}
+	cmds = append(cmds, start)
+	return tea.Batch(cmds...)
+}
+
+func (a *ui) flushPending() tea.Cmd {
+	cmds := make([]tea.Cmd, 0, len(a.pending))
+	for _, item := range a.pending {
+		if item.kind != pendingFollow {
+			continue
+		}
+		if cmd := a.followUpCmd(item.text); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+func (a *ui) steerCmd(text string) tea.Cmd {
+	run := a.run
+	if run == nil {
+		return nil
+	}
+	ctx := a.ctx
+	return func() tea.Msg {
+		if err := run.Steer(ctx, text); err != nil {
+			return actionErrMsg{op: "steer", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *ui) followUpCmd(text string) tea.Cmd {
+	run := a.run
+	if run == nil {
+		return nil
+	}
+	ctx := a.ctx
+	return func() tea.Msg {
+		if err := run.FollowUp(ctx, text); err != nil {
+			return actionErrMsg{op: "follow-up", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *ui) abort() tea.Cmd {
+	run := a.run
+	if run == nil {
+		return nil
+	}
+	ctx := a.ctx
+	return func() tea.Msg {
+		cancelCtx, cancel := detachedContext(ctx, agent.DefaultCancelGrace+5*time.Second)
+		defer cancel()
+		if err := run.Abort(cancelCtx); err != nil {
+			return actionErrMsg{op: "abort", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *ui) closeRunCmd() tea.Cmd {
+	run := a.run
+	if run == nil {
+		return nil
+	}
+	ctx := a.ctx
+	return func() tea.Msg {
+		closeCtx, cancel := detachedContext(ctx, closeTimeout)
+		defer cancel()
+		if err := run.Close(closeCtx); err != nil {
+			return actionErrMsg{op: "close", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *ui) staleRunCmd(run Runner) tea.Cmd {
+	ctx := a.ctx
+	return func() tea.Msg {
+		closeCtx, cancel := detachedContext(ctx, closeTimeout)
+		defer cancel()
+		if err := run.Close(closeCtx); err != nil {
+			return actionErrMsg{op: "close", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *ui) quit() tea.Cmd {
+	a.quitting = true
+	return tea.Batch(a.closeRunCmd(), tea.Quit)
+}
+
+func (a *ui) shutdown() {
+	a.flushTranscript()
+	a.closeJournal(true)
+	run := a.run
+	if run == nil {
+		a.closeDone()
+		return
+	}
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), closeTimeout)
+	defer cancel()
+	a.closeDone()
+	if err := run.Close(closeCtx); err != nil {
+		return
+	}
+}
+
+func (a *ui) closeDone() {
+	if a.cancel == nil {
+		return
+	}
+	a.cancel()
+}
+
+func (a *ui) applyModel(id string) tea.Cmd {
+	a.setPrimary(id)
+	a.saveCheckpoint()
+	a.showJournalErr()
+	run := a.run
+	if run == nil {
+		return nil
+	}
+	ctx := a.ctx
+	return func() tea.Msg {
+		if err := run.SetModel(ctx, id); err != nil {
+			return actionErrMsg{op: "model", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *ui) cycleModel(delta int) tea.Cmd {
+	ids := a.cycleModels()
+	if len(ids) == 0 {
+		return nil
+	}
+	index := 0
+	for i, id := range ids {
+		if id == a.model {
+			index = i
+			break
+		}
+	}
+	next := (index + delta) % len(ids)
+	if next < 0 {
+		next += len(ids)
+	}
+	return a.applyModel(ids[next])
+}
+
+func (a *ui) cycleModels() []string {
+	if len(a.models) == 0 {
+		return nil
+	}
+	all := make([]string, 0, len(a.models))
+	known := make(map[string]bool, len(a.models))
+	for _, model := range a.models {
+		all = append(all, model.ID)
+		known[model.ID] = true
+	}
+	if len(a.cycle) > 0 {
+		seen := make(map[string]bool, len(a.cycle))
+		cycled := make([]string, 0, len(a.cycle))
+		for _, id := range a.cycle {
+			if known[id] && !seen[id] {
+				cycled = append(cycled, id)
+				seen[id] = true
+			}
+		}
+		if len(cycled) > 0 {
+			return cycled
+		}
+	}
+	return all
+}
+
+func detachedContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
+}
+
+type runClosedMsg struct {
+	sub *core.Subscription
+}
+
+type runStartedMsg struct {
+	run Runner
+	sub *core.Subscription
+	gen int
+}
+
+type runErrMsg struct {
+	err error
+	gen int
+}
+
+type actionErrMsg struct {
+	op  string
+	err error
+}
+
+type exitArmExpiredMsg struct{}

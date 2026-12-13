@@ -29,8 +29,8 @@ func newDialogApp(t *testing.T) (Model, *fakeConfig) {
 func TestDialogChooseAskChain(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	var got []string
-	m.app.choose("Pick", selectorItemsFromStrings([]string{"alpha", "beta"}), false, func(item selectorItem) tea.Cmd {
-		m.app.ask("Value", false, "", func(value string) tea.Cmd {
+	m.ui.choose("Pick", selectorItemsFromStrings([]string{"alpha", "beta"}), false, func(item selectorItem) tea.Cmd {
+		m.ui.ask("Value", false, "", func(value string) tea.Cmd {
 			got = append(got, item.ID+"="+value)
 			return nil
 		})
@@ -45,8 +45,8 @@ func TestDialogChooseAskChain(t *testing.T) {
 	if len(got) != 1 || got[0] != "alpha=typed" {
 		t.Fatalf("got = %v", got)
 	}
-	if m.app.overlay.Len() != 0 {
-		t.Fatalf("dialogs = %d", m.app.overlay.Len())
+	if m.ui.overlay.Len() != 0 {
+		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
 	}
 	if calls := cfg.callsMade(); len(calls) != 0 {
 		t.Fatalf("calls = %v", calls)
@@ -56,7 +56,7 @@ func TestDialogChooseAskChain(t *testing.T) {
 func TestDialogEscRestoresDraft(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	picked := false
-	m.app.choose("Pick", selectorItemsFromStrings([]string{"alpha"}), false, func(selectorItem) tea.Cmd {
+	m.ui.choose("Pick", selectorItemsFromStrings([]string{"alpha"}), false, func(selectorItem) tea.Cmd {
 		picked = true
 		return nil
 	})
@@ -64,12 +64,12 @@ func TestDialogEscRestoresDraft(t *testing.T) {
 	if picked {
 		t.Fatal("esc should not pick")
 	}
-	if m.app.overlay.Len() != 0 {
-		t.Fatalf("dialogs = %d", m.app.overlay.Len())
+	if m.ui.overlay.Len() != 0 {
+		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
 	}
 	m.ed.setValue("keep me")
 	submitted := false
-	m.app.ask("Secret", true, "", func(string) tea.Cmd {
+	m.ui.ask("Secret", true, "", func(string) tea.Cmd {
 		submitted = true
 		return nil
 	})
@@ -84,8 +84,8 @@ func TestDialogEscRestoresDraft(t *testing.T) {
 	if m.ed.mask {
 		t.Fatal("mask should be cleared")
 	}
-	if m.app.overlay.Len() != 0 {
-		t.Fatalf("dialogs = %d", m.app.overlay.Len())
+	if m.ui.overlay.Len() != 0 {
+		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
 	}
 	if calls := cfg.callsMade(); len(calls) != 0 {
 		t.Fatalf("calls = %v", calls)
@@ -94,7 +94,7 @@ func TestDialogEscRestoresDraft(t *testing.T) {
 
 func TestAskMaskRendersBullets(t *testing.T) {
 	m, _ := newDialogApp(t)
-	m.app.ask("Token", true, "hunter2", func(string) tea.Cmd { return nil })
+	m.ui.ask("Token", true, "hunter2", func(string) tea.Cmd { return nil })
 	view := stripped(m.view())
 	if !strings.Contains(view, "•••••••") {
 		t.Fatalf("view missing the mask:\n%s", view)
@@ -109,13 +109,13 @@ func TestAskMaskRendersBullets(t *testing.T) {
 
 func TestDialogWaitsForPendingPrompt(t *testing.T) {
 	m, _ := newDialogApp(t)
-	sel := dialog.NewSelector(&m.app.st, permissionID+"perm-1", "Permission", selectorItemsFromStrings([]string{"allow"}), false)
-	m.app.overlay.Push(sel)
-	m.app.choose("Settings", selectorItemsFromStrings([]string{"driver"}), false, func(selectorItem) tea.Cmd {
+	sel := dialog.NewSelector(&m.ui.st, permissionID+"perm-1", "Permission", selectorItemsFromStrings([]string{"allow"}), false)
+	m.ui.overlay.Push(sel)
+	m.ui.choose("Settings", selectorItemsFromStrings([]string{"driver"}), false, func(selectorItem) tea.Cmd {
 		return nil
 	})
-	if m.app.overlay.Top() != sel || m.app.overlay.Len() != 1 {
-		t.Fatalf("dialogs = %d", m.app.overlay.Len())
+	if m.ui.overlay.Top() != sel || m.ui.overlay.Len() != 1 {
+		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
 	}
 	if !strings.Contains(stripped(m.view()), "finish the pending prompt first") {
 		t.Fatalf("view = %q", stripped(m.view()))
@@ -139,7 +139,7 @@ func TestConfigResultMsgPostsNotice(t *testing.T) {
 
 func TestAskNeverEntersHistory(t *testing.T) {
 	m, _ := newDialogApp(t)
-	m.app.ask("Secret", true, "hunter2", func(string) tea.Cmd { return nil })
+	m.ui.ask("Secret", true, "hunter2", func(string) tea.Cmd { return nil })
 	m = step(t, m, enterKey())
 	if len(m.ed.history) != 0 {
 		t.Fatalf("history = %v", m.ed.history)
@@ -152,7 +152,7 @@ func TestAskNeverEntersHistory(t *testing.T) {
 func TestAskSecretKillBufferCleared(t *testing.T) {
 	m, _ := newDialogApp(t)
 	m.ed.setValue("draft")
-	m.app.ask("Secret", true, "", func(string) tea.Cmd { return nil })
+	m.ui.ask("Secret", true, "", func(string) tea.Cmd { return nil })
 	m = step(t, m, typeKey('h', "h"))
 	m.ed.setValue("hunter2")
 	m = step(t, m, ctrlKey('u'))
@@ -168,16 +168,16 @@ func TestAskSecretKillBufferCleared(t *testing.T) {
 func TestKeepDialogStaysOpen(t *testing.T) {
 	m, _ := newDialogApp(t)
 	picks := 0
-	m.app.chooseKeep("Pick", selectorItemsFromStrings([]string{"alpha", "beta"}), false, func(item selectorItem) tea.Cmd {
+	m.ui.chooseKeep("Pick", selectorItemsFromStrings([]string{"alpha", "beta"}), false, func(item selectorItem) tea.Cmd {
 		picks++
-		m.app.topSelector().SetItemsKeep([]selectorItem{{ID: item.ID, Label: item.ID + "!"}})
+		m.ui.topSelector().SetItemsKeep([]selectorItem{{ID: item.ID, Label: item.ID + "!"}})
 		return nil
 	})
 	m = step(t, m, enterKey())
 	if picks != 1 {
 		t.Fatalf("picks = %d", picks)
 	}
-	sel := m.app.topSelector()
+	sel := m.ui.topSelector()
 	if sel == nil {
 		t.Fatal("expected the selector to stay open")
 	}
@@ -188,12 +188,12 @@ func TestKeepDialogStaysOpen(t *testing.T) {
 
 func TestNonKeepDialogCloses(t *testing.T) {
 	m, _ := newDialogApp(t)
-	m.app.choose("Pick", selectorItemsFromStrings([]string{"alpha"}), false, func(selectorItem) tea.Cmd {
+	m.ui.choose("Pick", selectorItemsFromStrings([]string{"alpha"}), false, func(selectorItem) tea.Cmd {
 		return nil
 	})
 	m = step(t, m, enterKey())
-	if m.app.overlay.Len() != 0 {
-		t.Fatalf("dialogs = %d", m.app.overlay.Len())
+	if m.ui.overlay.Len() != 0 {
+		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
 	}
 }
 
@@ -210,14 +210,14 @@ func testPermissionPrompt() permissionPromptData {
 func TestPermissionCloseKeepsUnderlyingDialog(t *testing.T) {
 	m, _, run := newTestApp(t)
 	m = startTestRun(t, m)
-	under := dialog.NewSelector(&m.app.st, dialogChoose, "Under", selectorItemsFromStrings([]string{"keep"}), false)
-	m.app.overlay.Push(under)
-	m.app.showPermission(testPermissionPrompt())
+	under := dialog.NewSelector(&m.ui.st, dialogChoose, "Under", selectorItemsFromStrings([]string{"keep"}), false)
+	m.ui.overlay.Push(under)
+	m.ui.showPermission(testPermissionPrompt())
 	m = step(t, m, escKey())
-	if m.app.overlay.Len() != 1 || m.app.overlay.Top() != under {
-		t.Fatalf("dialogs = %d", m.app.overlay.Len())
+	if m.ui.overlay.Len() != 1 || m.ui.overlay.Top() != under {
+		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
 	}
-	if m.app.permPrompt != nil {
+	if m.ui.permPrompt != nil {
 		t.Fatal("permission prompt was not cleared")
 	}
 	calls := run.recordedPermissions()
@@ -228,28 +228,28 @@ func TestPermissionCloseKeepsUnderlyingDialog(t *testing.T) {
 
 func TestPermissionSelectionClearsPrompt(t *testing.T) {
 	m, _, _ := newTestApp(t)
-	m.app.showPermission(testPermissionPrompt())
+	m.ui.showPermission(testPermissionPrompt())
 	m = step(t, m, enterKey())
-	if m.app.permPrompt != nil {
+	if m.ui.permPrompt != nil {
 		t.Fatal("permission prompt was not cleared")
 	}
-	if m.app.overlay.Len() != 0 {
-		t.Fatalf("dialogs = %d", m.app.overlay.Len())
+	if m.ui.overlay.Len() != 0 {
+		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
 	}
-	under := dialog.NewSelector(&m.app.st, dialogChoose, "Under", selectorItemsFromStrings([]string{"keep"}), false)
-	m.app.overlay.Push(under)
-	m.app.resolvePermission("perm-1")
-	if m.app.overlay.Len() != 1 || m.app.overlay.Top() != under {
-		t.Fatalf("dialogs = %d", m.app.overlay.Len())
+	under := dialog.NewSelector(&m.ui.st, dialogChoose, "Under", selectorItemsFromStrings([]string{"keep"}), false)
+	m.ui.overlay.Push(under)
+	m.ui.resolvePermission("perm-1")
+	if m.ui.overlay.Len() != 1 || m.ui.overlay.Top() != under {
+		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
 	}
 }
 
 func TestModelSelectionShowsQueuedPermission(t *testing.T) {
 	m, _, _ := newTestApp(t)
-	m.app.openModelSelector()
-	m.app.queuePermission(testPermissionPrompt())
-	if m.app.overlay.Len() != 1 || m.app.overlay.Top().ID() != dialogModel {
-		t.Fatalf("dialogs = %d", m.app.overlay.Len())
+	m.ui.openModelSelector()
+	m.ui.queuePermission(testPermissionPrompt())
+	if m.ui.overlay.Len() != 1 || m.ui.overlay.Top().ID() != dialogModel {
+		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
 	}
 	m = step(t, m, enterKey())
 	if got := topDialogID(m); got != permissionID+"perm-1" {
@@ -259,11 +259,11 @@ func TestModelSelectionShowsQueuedPermission(t *testing.T) {
 
 func TestPermissionShownBeforeQueuedUI(t *testing.T) {
 	m, _, _ := newTestApp(t)
-	m.app.openModelSelector()
-	m.app.queueUI(uiRequestData{RequestID: "ui-1", Kind: "select", Title: "Pick", Options: []string{"alpha"}})
-	m.app.queuePermission(testPermissionPrompt())
-	if len(m.app.prompts) != 2 {
-		t.Fatalf("prompts = %d", len(m.app.prompts))
+	m.ui.openModelSelector()
+	m.ui.queueUI(uiRequestData{RequestID: "ui-1", Kind: "select", Title: "Pick", Options: []string{"alpha"}})
+	m.ui.queuePermission(testPermissionPrompt())
+	if len(m.ui.prompts) != 2 {
+		t.Fatalf("prompts = %d", len(m.ui.prompts))
 	}
 	m = step(t, m, escKey())
 	if got := topDialogID(m); got != permissionID+"perm-1" {

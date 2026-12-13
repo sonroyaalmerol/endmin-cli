@@ -11,14 +11,14 @@ import (
 func TestStageModelsAddListedModel(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.seedChain(configops.SlotStage, "research", "a/one")
-	m.app.models = []core.Model{{ID: "b/two", Name: "Two"}}
+	m.ui.models = []core.Model{{ID: "b/two", Name: "Two"}}
 	m = runCommand(t, m, "/stage-models")
-	if m.app.topSelector() == nil || m.app.overlay.Top() == nil {
-		t.Fatalf("selector = %#v dialog = %#v", m.app.topSelector(), m.app.overlay.Top())
+	if m.ui.topSelector() == nil || m.ui.overlay.Top() == nil {
+		t.Fatalf("selector = %#v dialog = %#v", m.ui.topSelector(), m.ui.overlay.Top())
 	}
 	m = pickItem(t, m, "stage research")
-	if m.app.topSelector() == nil {
-		t.Fatalf("selector = %#v", m.app.topSelector())
+	if m.ui.topSelector() == nil {
+		t.Fatalf("selector = %#v", m.ui.topSelector())
 	}
 	m = pickItem(t, m, stageAdd)
 	m = pickItem(t, m, "b/two")
@@ -28,7 +28,7 @@ func TestStageModelsAddListedModel(t *testing.T) {
 	if !hasCommitted(m, "saved stage research") {
 		t.Fatalf("committed = %v", m.committed)
 	}
-	if m.app.topSelector() == nil || m.app.overlay.Top() == nil {
+	if m.ui.topSelector() == nil || m.ui.overlay.Top() == nil {
 		t.Fatal("the action menu should reopen")
 	}
 }
@@ -100,8 +100,8 @@ func TestStageModelsResetAll(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.seedChain(configops.SlotStage, "execute", "a/one")
 	m = runCommand(t, m, "/stage-models reset")
-	if m.app.topSelector() == nil {
-		t.Fatalf("selector = %#v", m.app.topSelector())
+	if m.ui.topSelector() == nil {
+		t.Fatalf("selector = %#v", m.ui.topSelector())
 	}
 	m = pickItem(t, m, "yes")
 	if !hasCall(cfg, "resetall") {
@@ -110,8 +110,8 @@ func TestStageModelsResetAll(t *testing.T) {
 	if !hasCommitted(m, "reset all stage models") {
 		t.Fatalf("committed = %v", m.committed)
 	}
-	if m.app.topSelector() != nil || m.app.overlay.Top() != nil {
-		t.Fatalf("selector = %#v dialog = %#v", m.app.topSelector(), m.app.overlay.Top())
+	if m.ui.topSelector() != nil || m.ui.overlay.Top() != nil {
+		t.Fatalf("selector = %#v dialog = %#v", m.ui.topSelector(), m.ui.overlay.Top())
 	}
 }
 
@@ -132,10 +132,10 @@ func TestStageModelsEffectiveChains(t *testing.T) {
 		{Kind: configops.SlotRole, Name: "primary", List: []string{"a/one"}},
 		{Kind: configops.SlotRole, Name: "execute", Default: true},
 	}
-	m.app.model = "c/three"
+	m.ui.model = "c/three"
 	m = runCommand(t, m, "/stage-models")
 	values := map[string]string{}
-	for _, item := range m.app.topSelector().Visible() {
+	for _, item := range m.ui.topSelector().Visible() {
 		values[item.ID] = item.Value
 	}
 	if got := values["stage research"]; got != "a/one → b/two" {
@@ -155,22 +155,22 @@ func TestStageModelsEffectiveChains(t *testing.T) {
 func TestStageAddPickerListsModelRows(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.seedChain(configops.SlotStage, "research")
-	m.app.rows = []modelRow{{ID: "a/one", Provider: "a", Name: "One"}}
-	m.app.models = rowsToModels(m.app.rows)
+	m.ui.rows = []modelRow{{ID: "a/one", Provider: "a", Name: "One"}}
+	m.ui.models = rowsToModels(m.ui.rows)
 	m = runCommand(t, m, "/stage-models")
 	m = pickItem(t, m, "stage research")
 	m = pickItem(t, m, stageAdd)
-	if m.app.topSelector() == nil {
+	if m.ui.topSelector() == nil {
 		t.Fatal("expected the add picker")
 	}
-	if len(m.app.topSelector().Visible()) != 2 {
-		t.Fatalf("items = %#v", m.app.topSelector().Visible())
+	if len(m.ui.topSelector().Visible()) != 2 {
+		t.Fatalf("items = %#v", m.ui.topSelector().Visible())
 	}
-	first := m.app.topSelector().Visible()[0]
+	first := m.ui.topSelector().Visible()[0]
 	if first.ID != "a/one" || first.Label != "one" || first.Tag != "[a]" {
 		t.Fatalf("first = %#v", first)
 	}
-	if last := m.app.topSelector().Visible()[len(m.app.topSelector().Visible())-1]; last.ID != stageCustom {
+	if last := m.ui.topSelector().Visible()[len(m.ui.topSelector().Visible())-1]; last.ID != stageCustom {
 		t.Fatalf("last = %#v", last)
 	}
 	m = pickItem(t, m, "a/one")
@@ -184,11 +184,11 @@ func TestStageSlotMenuDoneCloses(t *testing.T) {
 	cfg.seedChain(configops.SlotStage, "research")
 	m = runCommand(t, m, "/stage-models")
 	m = pickItem(t, m, "stage research")
-	if m.app.overlay.Top() == nil || !m.app.pick.keep {
+	if m.ui.overlay.Top() == nil || !m.ui.pick.keep {
 		t.Fatal("the slot menu should stay open")
 	}
 	m = pickItem(t, m, stageDone)
-	if m.app.topSelector() != nil || m.app.overlay.Top() != nil {
-		t.Fatalf("selector = %#v dialog = %#v", m.app.topSelector(), m.app.overlay.Top())
+	if m.ui.topSelector() != nil || m.ui.overlay.Top() != nil {
+		t.Fatalf("selector = %#v dialog = %#v", m.ui.topSelector(), m.ui.overlay.Top())
 	}
 }

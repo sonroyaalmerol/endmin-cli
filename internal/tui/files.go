@@ -83,3 +83,8 @@ func defaultBranch(cwd string) string {
 	}
 	return branch
 }
+
+type filesMsg struct {
+	files []string
+	err   error
+}

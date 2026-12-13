@@ -15,7 +15,7 @@ import (
 
 const nameUsage = "usage: /name <title>"
 
-func (a *app) nameCommand(arg string) tea.Cmd {
+func (a *ui) nameCommand(arg string) tea.Cmd {
 	title := strings.TrimSpace(arg)
 	if title == "" {
 		a.notice("warning", nameUsage)
@@ -33,7 +33,7 @@ func (a *app) nameCommand(arg string) tea.Cmd {
 	return a.commitCmd()
 }
 
-func (a *app) exportCommand(arg string) tea.Cmd {
+func (a *ui) exportCommand(arg string) tea.Cmd {
 	path := strings.TrimSpace(arg)
 	defaultPath := path == ""
 	if defaultPath {
@@ -59,14 +59,14 @@ func (a *app) exportCommand(arg string) tea.Cmd {
 	return a.commitCmd()
 }
 
-func (a *app) exportID() string {
+func (a *ui) exportID() string {
 	if a.journal != nil && a.journal.ID() != "" {
 		return a.journal.ID()
 	}
 	return time.Now().Format("20060102-150405")
 }
 
-func (a *app) copyCommand() tea.Cmd {
+func (a *ui) copyCommand() tea.Cmd {
 	text := a.lastAssistant
 	if strings.TrimSpace(text) == "" {
 		text = lastAssistantText(a.tr.Items())
