@@ -8,9 +8,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
@@ -325,7 +325,7 @@ func TestHandoffEmitsEvents(t *testing.T) {
 		kinds = append(kinds, kind)
 		mu.Unlock()
 	}
-	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{
+	e.engine = engine.New(e.fake, e.runner, llm.DefaultDoer(), engine.Config{
 		AgentDir: e.agentDir,
 		Models:   endmintest.TestPrefs(),
 		Events:   sink,

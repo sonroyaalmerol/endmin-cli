@@ -3,6 +3,7 @@ package endmin
 import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/scope"
@@ -37,7 +38,7 @@ type (
 	Block              = workflow.Block
 	Runner             = worker.Runner
 	ExecRunner         = worker.ExecRunner
-	Doer               = availability.Doer
+	Doer               = llm.Doer
 	Endpoints          = availability.Endpoints
 	ModelConfig        = modelconfig.Config
 	SkillSource        = worker.SkillSource
@@ -103,7 +104,7 @@ const (
 var (
 	New              = engine.New
 	Describe         = engine.Describe
-	DefaultDoer      = availability.DefaultDoer
+	DefaultDoer      = llm.DefaultDoer
 	DefaultEndpoints = availability.DefaultEndpoints
 	Load             = modelconfig.Load
 	MCPServe         = mcp.Serve

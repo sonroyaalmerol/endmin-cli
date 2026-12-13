@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
@@ -116,7 +117,7 @@ func newEnvWith(t *testing.T, models modelconfig.Config, contracts bool) *env {
 	}
 	e.runner = &workertest.Runner{}
 	e.runner.Handler = e.route
-	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: agentDir, Endpoints: e.endpoints, Models: e.withLLM(models), Events: e.captureEvent})
+	e.engine = engine.New(e.fake, e.runner, llm.DefaultDoer(), engine.Config{AgentDir: agentDir, Endpoints: e.endpoints, Models: e.withLLM(models), Events: e.captureEvent})
 	return e
 }
 

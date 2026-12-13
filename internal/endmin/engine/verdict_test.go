@@ -7,9 +7,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
@@ -72,7 +72,7 @@ func (e *env) classifyWith(classifier engine.ScopeJudge, sink *eventSink) {
 	if sink != nil {
 		cfg.Events = sink.record
 	}
-	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), cfg)
+	e.engine = engine.New(e.fake, e.runner, llm.DefaultDoer(), cfg)
 }
 
 func TestVerdictReviseReopensTheStageWithTheReason(t *testing.T) {

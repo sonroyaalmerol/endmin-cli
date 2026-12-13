@@ -368,3 +368,13 @@ func TestCompleteAlwaysSendsMessageContent(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultDoerHasNoBackstopTimeout(t *testing.T) {
+	client, ok := llm.DefaultDoer().(*http.Client)
+	if !ok || client.Timeout != 0 || client.CheckRedirect == nil {
+		t.Fatalf("DefaultDoer() = %+v, want an http.Client without a timeout that still blocks redirects", client)
+	}
+	if err := client.CheckRedirect(&http.Request{}, nil); err == nil {
+		t.Fatalf("CheckRedirect() = nil, want redirects blocked")
+	}
+}

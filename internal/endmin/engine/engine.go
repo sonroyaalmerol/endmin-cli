@@ -101,7 +101,7 @@ type queuedTask struct {
 type Engine struct {
 	host     ports.Host
 	runner   worker.Runner
-	doer     availability.Doer
+	doer     llm.Doer
 	cfg      Config
 	agentDir string
 	store    workflow.Store
@@ -119,7 +119,7 @@ type Engine struct {
 	baselines      map[string]checks.Report
 }
 
-func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Config) *Engine {
+func New(host ports.Host, runner worker.Runner, doer llm.Doer, cfg Config) *Engine {
 	agentDir := cfg.AgentDir
 	if agentDir == "" && host != nil {
 		agentDir = host.AgentDir()
@@ -128,7 +128,7 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		runner = worker.ExecRunner{}
 	}
 	if doer == nil {
-		doer = availability.DefaultDoer()
+		doer = llm.DefaultDoer()
 	}
 	deps := worker.Deps{
 		Host:          host,

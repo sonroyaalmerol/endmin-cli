@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 )
 
@@ -43,7 +42,19 @@ var (
 	ErrProviderError    = errors.New("llm: the provider reported an error")
 )
 
-type Doer = availability.Doer
+type Doer interface {
+	Do(req *http.Request) (*http.Response, error)
+}
+
+var errRedirectBlocked = errors.New("llm: redirects disallowed")
+
+func DefaultDoer() Doer {
+	return &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errRedirectBlocked
+		},
+	}
+}
 
 type KeySource interface {
 	APIKey(ctx context.Context, provider string) (string, error)
@@ -165,7 +176,7 @@ func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (str
 	endpoint := strings.TrimRight(provider.BaseURL, "/") + ChatCompletionsPath
 	doer := c.Doer
 	if doer == nil {
-		doer = availability.DefaultDoer()
+		doer = DefaultDoer()
 	}
 	return endpoint, key, body, doer, nil
 }

@@ -48,7 +48,7 @@ type Deps struct {
 	Host          ports.Host
 	Runner        Runner
 	Agy           *availability.AgyCatalog
-	Doer          availability.Doer
+	Doer          llm.Doer
 	Endpoints     availability.Endpoints
 	Store         workflow.Store
 	Config        Config

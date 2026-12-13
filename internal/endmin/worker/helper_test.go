@@ -17,6 +17,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
@@ -154,7 +155,7 @@ func (e *env) deps(models modelconfig.Config) worker.Deps {
 		Host:      e.fake,
 		Runner:    e.runner,
 		Agy:       catalog,
-		Doer:      availability.DefaultDoer(),
+		Doer:      llm.DefaultDoer(),
 		Endpoints: e.endpoints,
 		Store:     workflow.New(e.agentDir),
 		Widgets:   e.widgets,
