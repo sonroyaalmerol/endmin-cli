@@ -40,6 +40,11 @@ type askState struct {
 	validate func(string) error
 }
 
+type promptRequest struct {
+	permission *permissionPromptData
+	ui         *uiRequestData
+}
+
 type askHooks struct {
 	draft    string
 	onSubmit func(string) tea.Cmd
@@ -139,7 +144,7 @@ func (a *app) openAsk(state askState, initial string) tea.Cmd {
 func (a *app) cancelDialog() {
 	a.pick = pickState{}
 	a.overlay.Pop()
-	a.resumeQueued()
+	a.showNextPrompt()
 }
 
 func (a *app) cancelAsk() tea.Cmd {
@@ -251,18 +256,18 @@ func (a *app) closedDialog(closed dialog.Dialog) tea.Cmd {
 			return nil
 		}
 		a.releaseUI()
-		a.showUI()
+		a.showNextPrompt()
 		return a.respondUI(request, "", false)
 	case id == dialogResume:
 		a.pick = pickState{}
-		a.resumeQueued()
+		a.showNextPrompt()
 		if prompt := a.takePickPrompt(); prompt != "" {
 			return a.submit(prompt, false)
 		}
 		return nil
 	default:
 		a.pick = pickState{}
-		a.resumeQueued()
+		a.showNextPrompt()
 		return nil
 	}
 }
@@ -273,7 +278,7 @@ func (a *app) selectedDialog(closed dialog.Dialog, action dialog.ActionSelect) t
 	case strings.HasPrefix(id, permissionID):
 		prompt, ok := a.currentPermission()
 		a.overlay.Pop()
-		a.nextPermission()
+		a.showNextPrompt()
 		if !ok {
 			return nil
 		}
@@ -282,7 +287,7 @@ func (a *app) selectedDialog(closed dialog.Dialog, action dialog.ActionSelect) t
 		request, ok := a.currentUI(id)
 		a.overlay.Pop()
 		a.releaseUI()
-		a.showUI()
+		a.showNextPrompt()
 		if !ok {
 			return nil
 		}
@@ -299,15 +304,15 @@ func (a *app) selectedDialog(closed dialog.Dialog, action dialog.ActionSelect) t
 		sel, _ := closed.(*dialog.Selector)
 		item, ok := sel.Selected()
 		if !ok {
-			a.resumeQueued()
+			a.showNextPrompt()
 			return nil
 		}
 		if strings.HasSuffix(item.Label, inUseSuffix) && item.ID != a.journalPath() {
-			a.resumeQueued()
+			a.showNextPrompt()
 			a.notice("error", "session is open in another endmin-cli")
 			return a.commitCmd()
 		}
-		a.resumeQueued()
+		a.showNextPrompt()
 		cmd := a.resumeFrom(item.ID)
 		if prompt := a.takePickPrompt(); prompt != "" {
 			return tea.Batch(cmd, a.submit(prompt, false))
@@ -330,7 +335,7 @@ func (a *app) selectedDialog(closed dialog.Dialog, action dialog.ActionSelect) t
 	if !keep {
 		a.overlay.Pop()
 		a.pick = pickState{}
-		a.resumeQueued()
+		a.showNextPrompt()
 	}
 	return onPick(item)
 }
@@ -347,7 +352,7 @@ func (a *app) answeredDialog(action dialog.ActionAnswer) tea.Cmd {
 		request, ok := a.currentUI(action.ID)
 		a.overlay.Pop()
 		a.releaseUI()
-		a.showUI()
+		a.showNextPrompt()
 		if !ok {
 			return nil
 		}
@@ -359,15 +364,19 @@ func (a *app) answeredDialog(action dialog.ActionAnswer) tea.Cmd {
 	return nil
 }
 
-func (a *app) resumeQueued() {
-	if a.overlay.Len() > 0 {
+func (a *app) showNextPrompt() {
+	if a.overlay.Len() > 0 || a.uiActive != nil || len(a.prompts) == 0 {
 		return
 	}
-	if len(a.perms) > 0 {
-		a.showPermission()
+	next := a.prompts[0]
+	a.prompts = a.prompts[1:]
+	if next.permission != nil {
+		a.showPermission(*next.permission)
 		return
 	}
-	a.showUI()
+	if next.ui != nil {
+		a.showUIRequest(*next.ui)
+	}
 }
 
 func (a *app) saveSelectorDefault() tea.Cmd {
@@ -460,28 +469,19 @@ func (a *app) cycleEffort() tea.Cmd {
 }
 
 func (a *app) currentPermission() (permissionPromptData, bool) {
-	if a.permPrompt != nil {
-		return *a.permPrompt, true
-	}
-	if len(a.perms) == 0 {
+	if a.permPrompt == nil {
 		return permissionPromptData{}, false
 	}
-	return a.perms[0], true
+	return *a.permPrompt, true
 }
 
 func (a *app) queuePermission(prompt permissionPromptData) {
-	a.perms = append(a.perms, prompt)
-	if a.overlay.Len() == 0 {
-		a.showPermission()
-	}
+	value := prompt
+	a.prompts = append(a.prompts, promptRequest{permission: &value})
+	a.showNextPrompt()
 }
 
-func (a *app) showPermission() {
-	if len(a.perms) == 0 {
-		a.permPrompt = nil
-		return
-	}
-	prompt := a.perms[0]
+func (a *app) showPermission(prompt permissionPromptData) {
 	items := make([]selectorItem, 0, len(prompt.Options))
 	for _, option := range prompt.Options {
 		items = append(items, selectorItem{ID: option.OptionID, Label: option.Name, Detail: option.Kind})
@@ -490,22 +490,11 @@ func (a *app) showPermission() {
 	a.overlay.Push(dialog.NewSelector(&a.st, permissionID+prompt.RequestID, chat.ToolTitle(prompt.ToolCall), items, false))
 }
 
-func (a *app) nextPermission() {
-	if len(a.perms) > 0 {
-		a.perms = a.perms[1:]
-	}
-	a.permPrompt = nil
-	if len(a.perms) > 0 {
-		a.showPermission()
-		return
-	}
-	a.showUI()
-}
-
 func (a *app) rejectPermission() tea.Cmd {
 	prompt, ok := a.currentPermission()
 	a.overlay.Pop()
-	a.nextPermission()
+	a.permPrompt = nil
+	a.showNextPrompt()
 	if !ok {
 		return nil
 	}
@@ -517,17 +506,17 @@ func (a *app) rejectPermission() tea.Cmd {
 }
 
 func (a *app) resolvePermission(requestID string) {
-	kept := a.perms[:0]
-	for _, prompt := range a.perms {
-		if prompt.RequestID != requestID {
-			kept = append(kept, prompt)
+	kept := a.prompts[:0]
+	for _, request := range a.prompts {
+		if request.permission == nil || request.permission.RequestID != requestID {
+			kept = append(kept, request)
 		}
 	}
-	a.perms = kept
+	a.prompts = kept
 	if a.permPrompt != nil && a.permPrompt.RequestID == requestID {
 		a.overlay.Pop()
 		a.permPrompt = nil
-		a.resumeQueued()
+		a.showNextPrompt()
 	}
 }
 
@@ -559,20 +548,9 @@ func rejectOption(prompt permissionPromptData) (permissionOptionData, bool) {
 }
 
 func (a *app) queueUI(request uiRequestData) {
-	if a.overlay.Len() > 0 || a.uiActive != nil {
-		a.uiQueue = append(a.uiQueue, request)
-		return
-	}
-	a.showUIRequest(request)
-}
-
-func (a *app) showUI() {
-	if len(a.uiQueue) == 0 || a.overlay.Len() > 0 || a.uiActive != nil {
-		return
-	}
-	request := a.uiQueue[0]
-	a.uiQueue = a.uiQueue[1:]
-	a.showUIRequest(request)
+	value := request
+	a.prompts = append(a.prompts, promptRequest{ui: &value})
+	a.showNextPrompt()
 }
 
 func (a *app) showUIRequest(request uiRequestData) {

@@ -1031,3 +1031,40 @@ func firstShown(t *testing.T, tr interface{ Items() []list.Item }) int {
 func pressKey(code rune) tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: code}
 }
+
+func TestQueuedPromptsKeepArrivalOrder(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
+	first := core.Event{Type: eventUIRequest, Data: map[string]any{
+		"requestId": "ui-first",
+		"kind":      "select",
+		"title":     "First",
+		"options":   []string{"a"},
+	}}
+	second := core.Event{Type: eventUIRequest, Data: map[string]any{
+		"requestId": "ui-second",
+		"kind":      "select",
+		"title":     "Second",
+		"options":   []string{"b"},
+	}}
+	m = step(t, m, eventMsg{ev: first})
+	m = step(t, m, eventMsg{ev: second})
+	if view := stripped(m.View().Content); !strings.Contains(view, "First") || strings.Contains(view, "Second") {
+		t.Fatalf("view = %q", view)
+	}
+	if len(m.app.prompts) != 1 {
+		t.Fatalf("queued = %d, want 1", len(m.app.prompts))
+	}
+	m = step(t, m, enterKey())
+	if view := stripped(m.View().Content); !strings.Contains(view, "Second") {
+		t.Fatalf("view = %q, want the queued prompt", view)
+	}
+	m = step(t, m, enterKey())
+	if len(m.app.prompts) != 0 || m.app.overlay.Len() != 0 {
+		t.Fatalf("queued = %d dialogs = %d", len(m.app.prompts), m.app.overlay.Len())
+	}
+	calls := run.recordedUI()
+	if len(calls) != 2 || calls[0].id != "ui-first" || calls[1].id != "ui-second" {
+		t.Fatalf("ui calls = %#v", calls)
+	}
+}

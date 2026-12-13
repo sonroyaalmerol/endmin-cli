@@ -509,8 +509,7 @@ func (a *app) resetSession() {
 	a.askSpec = askHooks{}
 	a.overlay.Clear()
 	a.permPrompt = nil
-	a.perms = nil
-	a.uiQueue = nil
+	a.prompts = nil
 	a.uiActive = nil
 	a.uiDraft = ""
 	a.usage = nil

@@ -82,8 +82,7 @@ type app struct {
 	pick          pickState
 	askSpec       askHooks
 	permPrompt    *permissionPromptData
-	perms         []permissionPromptData
-	uiQueue       []uiRequestData
+	prompts       []promptRequest
 	uiActive      *uiRequestData
 	uiDraft       string
 	filesFn       func(ctx context.Context, cwd string) ([]string, error)
