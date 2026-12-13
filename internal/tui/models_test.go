@@ -139,3 +139,61 @@ func TestModelSelectorEmptyMessages(t *testing.T) {
 		t.Fatalf("view = %q", view)
 	}
 }
+
+func TestModelSelectorEmptyLeadsWithGuidance(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.app.models = nil
+	m.app.rows = nil
+	m.app.modelsLoading = false
+	m.app.modelsErr = core.ErrNoPrimaryModel
+	m.app.openModelSelector()
+	view := stripped(m.app.sel.view(80, m.app.st))
+	if !strings.Contains(view, modelSelectorGuidance()) {
+		t.Fatalf("view = %q", view)
+	}
+	if strings.Contains(view, core.ErrNoPrimaryModel.Error()) {
+		t.Fatalf("view = %q", view)
+	}
+	m.app.modelsErr = errors.New("catalog boom")
+	m.app.openModelSelector()
+	view = stripped(m.app.sel.view(80, m.app.st))
+	if !strings.Contains(view, modelSelectorGuidance()+"\n") {
+		t.Fatalf("view = %q", view)
+	}
+	if !strings.Contains(view, "catalog boom") {
+		t.Fatalf("view = %q", view)
+	}
+}
+
+func TestLoadModelsDropsTheErrorWhenRowsExist(t *testing.T) {
+	m, backend, _ := newTestApp(t)
+	backend.modelsErr = core.ErrNoPrimaryModel
+	m.app.opts.Config = newFakeConfig()
+	m = drain(t, m, m.app.loadModels())
+	if m.app.modelsErr != nil {
+		t.Fatalf("modelsErr = %v", m.app.modelsErr)
+	}
+	if len(m.app.rows) == 0 {
+		t.Fatal("expected rows")
+	}
+}
+
+func TestLoadModelsKeepsTheErrorWhenNoRows(t *testing.T) {
+	m, backend, _ := newTestApp(t)
+	backend.models = nil
+	backend.modelsErr = core.ErrNoPrimaryModel
+	m.app.model = ""
+	m.app.opts.Config = newFakeConfig()
+	m = drain(t, m, m.app.loadModels())
+	if m.app.modelsErr == nil {
+		t.Fatal("expected an error")
+	}
+	m.app.openModelSelector()
+	view := stripped(m.app.sel.view(80, m.app.st))
+	if !strings.Contains(view, modelSelectorGuidance()) {
+		t.Fatalf("view = %q", view)
+	}
+	if strings.Contains(view, core.ErrNoPrimaryModel.Error()) {
+		t.Fatalf("view = %q", view)
+	}
+}

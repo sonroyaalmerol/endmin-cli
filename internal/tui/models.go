@@ -123,16 +123,24 @@ func (a *app) modelSelectorItems() []selectorItem {
 	return items
 }
 
+func modelSelectorGuidance() string {
+	return "no models — /login a provider or edit /stage-models"
+}
+
 func (a *app) modelSelectorEmpty() string {
-	switch {
-	case a.modelsLoading:
+	if a.modelsLoading {
 		return "loading models…"
-	case a.modelsErr != nil:
-		return a.modelsErr.Error()
-	case len(a.models) == 0:
-		return "no models — /login a provider or edit /stage-models"
 	}
-	return ""
+	if a.modelsErr == nil {
+		if len(a.modelRows()) == 0 {
+			return modelSelectorGuidance()
+		}
+		return ""
+	}
+	if errors.Is(a.modelsErr, core.ErrNoPrimaryModel) {
+		return modelSelectorGuidance()
+	}
+	return modelSelectorGuidance() + "\n" + a.modelsErr.Error()
 }
 
 func (a *app) loadModels() tea.Cmd {
@@ -174,7 +182,11 @@ func (a *app) loadModels() tea.Cmd {
 		}()
 		wg.Wait()
 		rows := mergeModels(backendModels, catalog, pin, driver)
-		return modelsMsg{gen: gen, rows: rows, err: errors.Join(backendErr, catalogErr)}
+		joined := errors.Join(backendErr, catalogErr)
+		if len(rows) > 0 {
+			joined = nil
+		}
+		return modelsMsg{gen: gen, rows: rows, err: joined}
 	}
 }
 
