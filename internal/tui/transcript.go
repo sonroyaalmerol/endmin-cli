@@ -416,7 +416,7 @@ func (t *transcript) renderBlock(block *transcriptBlock, width int, opts renderO
 		if strings.TrimSpace(text) == "" {
 			return ""
 		}
-		return t.st.thinkingText.Render(strings.TrimRight(text, "\n"))
+		return t.st.thinkingText.Render(ansi.Wrap(strings.TrimRight(text, "\n"), max(width, 1), ""))
 	case blockTool:
 		return t.renderTool(*block, width, opts)
 	case blockPlan:
@@ -425,7 +425,7 @@ func (t *transcript) renderBlock(block *transcriptBlock, width int, opts renderO
 		if block.render != "" {
 			return block.render
 		}
-		return t.renderNotice(block.level, block.text)
+		return t.renderNotice(block.level, block.text, width)
 	case blockBanner:
 		return t.renderBanner(block.text, width)
 	}
@@ -567,7 +567,7 @@ func (t *transcript) renderBanner(text string, width int) string {
 	return t.st.accent.Render(label + fill)
 }
 
-func (t *transcript) renderNotice(level, text string) string {
+func (t *transcript) renderNotice(level, text string, width int) string {
 	marker := "• "
 	style := t.st.noticeInfo
 	switch level {
@@ -581,13 +581,16 @@ func (t *transcript) renderNotice(level, text string) string {
 		marker = "✗ "
 		style = t.st.noticeError
 	}
-	lines := strings.Split(text, "\n")
-	for i := range lines {
-		if i == 0 {
-			lines[i] = style.Render(marker + lines[i])
-			continue
+	body := max(width-ansi.StringWidth(marker), 1)
+	lines := make([]string, 0, 4)
+	for _, source := range strings.Split(text, "\n") {
+		for _, line := range strings.Split(ansi.Wrap(source, body, ""), "\n") {
+			if len(lines) == 0 {
+				lines = append(lines, style.Render(marker+line))
+				continue
+			}
+			lines = append(lines, style.Render("  "+line))
 		}
-		lines[i] = style.Render("  " + lines[i])
 	}
 	return strings.Join(lines, "\n")
 }

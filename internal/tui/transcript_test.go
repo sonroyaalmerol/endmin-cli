@@ -611,3 +611,40 @@ func BenchmarkLiveRender8K(b *testing.B) {
 		tr.render()
 	}
 }
+
+func TestTranscriptThinkingWordWraps(t *testing.T) {
+	tr := newTranscript(newStyles())
+	tr.setSize(120)
+	text := strings.Repeat("THINK-ALPHA reasoning about the repository layout in detail. ", 12)
+	tr.apply(thoughtChunk(text))
+	tr.revealAll()
+	checkWrapped(t, stripped(tr.render()), text, 120)
+	tr.finishTurn()
+	committed, _, ok := tr.commit()
+	if !ok {
+		t.Fatalf("thinking block was not committed")
+	}
+	checkWrapped(t, stripped(committed), text, 120)
+}
+
+func TestTranscriptNoticeWrapsWithinWidth(t *testing.T) {
+	tr := newTranscript(newStyles())
+	tr.setSize(40)
+	text := strings.Repeat("operator guidance needed before the workflow continues ", 4)
+	tr.pushNotice("info", text)
+	checkWrapped(t, strings.TrimPrefix(stripped(tr.render()), "• "), text, 40)
+}
+
+func checkWrapped(t *testing.T, rendered, source string, width int) {
+	t.Helper()
+	lines := strings.Split(rendered, "\n")
+	for _, line := range lines {
+		if got := ansi.StringWidth(line); got > width {
+			t.Fatalf("line width %d > %d: %q", got, width, line)
+		}
+	}
+	joined := strings.Join(strings.Fields(strings.Join(lines, " ")), " ")
+	if want := strings.Join(strings.Fields(source), " "); joined != want {
+		t.Fatalf("wrap damaged text:\n got %q\nwant %q", joined, want)
+	}
+}

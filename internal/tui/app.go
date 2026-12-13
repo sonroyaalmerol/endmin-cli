@@ -1435,7 +1435,7 @@ func wrapRows(text string, width int) []string {
 			lines = append(lines, "")
 			continue
 		}
-		lines = append(lines, strings.Split(ansi.Hardwrap(line, width, true), "\n")...)
+		lines = append(lines, strings.Split(ansi.Wrap(line, width, ""), "\n")...)
 	}
 	return lines
 }

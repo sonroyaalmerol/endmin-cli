@@ -555,6 +555,12 @@ scenario_thinking() {
 		fail "the thought did not finish streaming"
 	fi
 	snap thinking-full
+	if capture | grep -Eq '^\. THINK'; then
+		fail "the thinking text started a line with a sentence fragment"
+	fi
+	if capture | grep -Eq 'deta[[:space:]]*$'; then
+		fail "the thinking text broke a word across lines"
+	fi
 	send C-t
 	if ! wait_for 'Thinking…' 10; then
 		fail "ctrl+t did not collapse the live thought"
