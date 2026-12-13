@@ -1,0 +1,279 @@
+package tui
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+
+	"charm.land/bubbles/v2/textarea"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+)
+
+const maxHistory = 200
+
+type externalEditMsg struct {
+	text string
+	err  error
+}
+
+type editor struct {
+	ta      textarea.Model
+	history []string
+	hindex  int
+	draft   string
+	kill    string
+	width   int
+}
+
+func newEditor(width int, st styles) editor {
+	model := textarea.New()
+	model.Placeholder = "Type a message…"
+	model.ShowLineNumbers = false
+	model.Prompt = ""
+	model.DynamicHeight = true
+	model.MinHeight = 1
+	model.MaxHeight = 10
+	model.SetStyles(textareaStyles(st))
+	e := editor{ta: model, hindex: -1, width: width}
+	e.setSize(width)
+	return e
+}
+
+func textareaStyles(st styles) textarea.Styles {
+	out := textarea.DefaultDarkStyles()
+	base := lipgloss.NewStyle()
+	out.Focused.Base = base
+	out.Blurred.Base = base
+	out.Focused.Text = st.text
+	out.Blurred.Text = st.muted
+	out.Focused.CursorLine = lipgloss.NewStyle()
+	out.Blurred.CursorLine = lipgloss.NewStyle()
+	out.Focused.Placeholder = st.dim
+	out.Blurred.Placeholder = st.dim
+	out.Focused.Prompt = st.accent
+	out.Blurred.Prompt = st.dim
+	out.Cursor = textarea.CursorStyle{
+		Color: lipgloss.Color(hexText),
+		Shape: tea.CursorBar,
+		Blink: true,
+	}
+	return out
+}
+
+func (e *editor) setSize(width int) {
+	if width < 4 {
+		width = 4
+	}
+	e.width = width
+	e.ta.SetWidth(width - 2)
+}
+
+func (e *editor) focus() tea.Cmd {
+	return e.ta.Focus()
+}
+
+func (e *editor) value() string {
+	return e.ta.Value()
+}
+
+func (e *editor) setValue(value string) {
+	e.ta.SetValue(value)
+	e.ta.MoveToEnd()
+}
+
+func (e *editor) reset() {
+	e.ta.Reset()
+	e.hindex = -1
+	e.draft = ""
+}
+
+func (e *editor) empty() bool {
+	return strings.TrimSpace(e.ta.Value()) == ""
+}
+
+func (e *editor) update(msg tea.KeyPressMsg) tea.Cmd {
+	key := msg.String()
+	if key == "ctrl+j" || key == "shift+enter" {
+		e.ta.InsertString("\n")
+		e.hindex = -1
+		return nil
+	}
+	if key == "ctrl+y" {
+		if e.kill != "" {
+			e.ta.InsertString(e.kill)
+		}
+		return nil
+	}
+	before := e.ta.Value()
+	var cmd tea.Cmd
+	e.ta, cmd = e.ta.Update(msg)
+	after := e.ta.Value()
+	switch key {
+	case "ctrl+k", "ctrl+u", "ctrl+w", "alt+backspace":
+		if removed, ok := removedText(before, after); ok {
+			e.kill = removed
+		}
+	}
+	if key != "up" && key != "down" && key != "ctrl+p" && key != "ctrl+n" {
+		e.hindex = -1
+	}
+	return cmd
+}
+
+func (e *editor) insertNewline() {
+	e.ta.InsertString("\n")
+	e.hindex = -1
+}
+
+func (e *editor) atFirstLine() bool {
+	return e.ta.Line() <= 0
+}
+
+func (e *editor) atLastLine() bool {
+	return e.ta.Line() >= e.ta.LineCount()-1
+}
+
+func (e *editor) cursorOffset() int {
+	value := e.ta.Value()
+	lines := strings.Split(value, "\n")
+	line := e.ta.Line()
+	if line < 0 {
+		line = 0
+	}
+	if line >= len(lines) {
+		line = len(lines) - 1
+	}
+	offset := 0
+	for i := 0; i < line; i++ {
+		offset += len(lines[i]) + 1
+	}
+	runes := []rune(lines[line])
+	col := e.ta.Column()
+	if col < 0 {
+		col = 0
+	}
+	if col > len(runes) {
+		col = len(runes)
+	}
+	return offset + len(string(runes[:col]))
+}
+
+func (e *editor) pushHistory(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	if len(e.history) > 0 && e.history[len(e.history)-1] == text {
+		e.hindex = -1
+		return
+	}
+	e.history = append(e.history, text)
+	if len(e.history) > maxHistory {
+		e.history = append([]string(nil), e.history[len(e.history)-maxHistory:]...)
+	}
+	e.hindex = -1
+}
+
+func (e *editor) prevHistory() bool {
+	if len(e.history) == 0 {
+		return false
+	}
+	if e.hindex == -1 {
+		e.draft = e.ta.Value()
+		e.hindex = len(e.history) - 1
+	} else if e.hindex > 0 {
+		e.hindex--
+	} else {
+		return true
+	}
+	e.setValue(e.history[e.hindex])
+	return true
+}
+
+func (e *editor) nextHistory() bool {
+	if e.hindex == -1 {
+		return false
+	}
+	if e.hindex < len(e.history)-1 {
+		e.hindex++
+		e.setValue(e.history[e.hindex])
+		return true
+	}
+	e.hindex = -1
+	e.setValue(e.draft)
+	return true
+}
+
+func (e *editor) view(st styles, effort string) string {
+	border := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(st.thinkingFor(effort).GetForeground()).
+		Width(e.width)
+	return border.Render(e.ta.View())
+}
+
+func (e *editor) externalEditor() tea.Cmd {
+	file, err := os.CreateTemp("", "endmin-*.md")
+	if err != nil {
+		return func() tea.Msg { return externalEditMsg{err: err} }
+	}
+	path := file.Name()
+	_, writeErr := file.WriteString(e.ta.Value())
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		removeFile(path)
+		problem := writeErr
+		if problem == nil {
+			problem = closeErr
+		}
+		return func() tea.Msg { return externalEditMsg{err: problem} }
+	}
+	fields := strings.Fields(editorCommand())
+	if len(fields) == 0 {
+		fields = []string{"vi"}
+	}
+	cmd := exec.Command(fields[0], append(fields[1:], path)...)
+	return tea.ExecProcess(cmd, func(runErr error) tea.Msg {
+		defer removeFile(path)
+		if runErr != nil {
+			return externalEditMsg{err: runErr}
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return externalEditMsg{err: readErr}
+		}
+		return externalEditMsg{text: string(data)}
+	})
+}
+
+func removeFile(path string) {
+	if err := os.Remove(path); err != nil {
+		return
+	}
+}
+
+func editorCommand() string {
+	if value := strings.TrimSpace(os.Getenv("VISUAL")); value != "" {
+		return value
+	}
+	if value := strings.TrimSpace(os.Getenv("EDITOR")); value != "" {
+		return value
+	}
+	return "vi"
+}
+
+func removedText(before, after string) (string, bool) {
+	start := 0
+	for start < len(before) && start < len(after) && before[start] == after[start] {
+		start++
+	}
+	end := 0
+	for end < len(before)-start && end < len(after)-start && before[len(before)-1-end] == after[len(after)-1-end] {
+		end++
+	}
+	if len(before)-start-end <= 0 {
+		return "", false
+	}
+	return before[start : len(before)-end], true
+}
