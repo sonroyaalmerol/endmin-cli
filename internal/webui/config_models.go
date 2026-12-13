@@ -114,7 +114,6 @@ func modelFormFromDoc(doc []byte) views.ConfigModelForm {
 	form.DriverOptions = views.ConfigModelDriverOptions(cfg.Driver)
 	top := map[string]json.RawMessage{}
 	if err := json.Unmarshal(doc, &top); err == nil {
-		form.RouterJSON = prettyRaw(top["router"])
 		form.PresetsJSON = prettyRaw(top["presets"])
 	}
 	return form
@@ -153,7 +152,6 @@ func modelFormFromValues(form url.Values) views.ConfigModelForm {
 	out.FastYellowTurns = strings.TrimSpace(form.Get("fastBreaker.yellowTurns"))
 	out.FastRedTurns = strings.TrimSpace(form.Get("fastBreaker.redTurns"))
 	out.FastSpendBudget = strings.TrimSpace(form.Get("fastBreaker.spendBudget"))
-	out.RouterJSON = strings.TrimSpace(form.Get("router"))
 	out.PresetsJSON = strings.TrimSpace(form.Get("presets"))
 	out.Driver = strings.TrimSpace(form.Get("driver"))
 	out.DriverOptions = views.ConfigModelDriverOptions(out.Driver)
@@ -358,9 +356,6 @@ func applyModelForm(doc map[string]json.RawMessage, form views.ConfigModelForm) 
 		return modelFormError{field: "driver", detail: "must be agy, acp or api"}
 	}
 	if err := setModelValue(doc, "driver", driver); err != nil {
-		return err
-	}
-	if err := setModelJSONField(doc, "router", form.RouterJSON); err != nil {
 		return err
 	}
 	return setModelJSONField(doc, "presets", form.PresetsJSON)

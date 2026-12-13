@@ -41,23 +41,22 @@ func TestSpecs(t *testing.T) {
 	for _, tt := range []struct {
 		r           role.Role
 		stage       pipeline.StageID
-		routerStage string
 		antigravity bool
 		replaceable bool
 	}{
-		{role.Primary, "", "", true, true},
-		{role.Scout, pipeline.StageDiscover, "discover", false, true},
-		{role.Reviewer, pipeline.StageReview, "review", true, true},
-		{role.Implementer, pipeline.StageImplement, "execute", true, false},
-		{role.Compactor, "", "", false, true},
-		{role.Classifier, "", "", false, true},
+		{role.Primary, "", true, true},
+		{role.Scout, pipeline.StageDiscover, false, true},
+		{role.Reviewer, pipeline.StageReview, true, true},
+		{role.Implementer, pipeline.StageImplement, true, false},
+		{role.Compactor, "", false, true},
+		{role.Classifier, "", false, true},
 	} {
 		got := tt.r.Spec()
-		if got.Role != tt.r || got.Stage != tt.stage || got.RouterStage != tt.routerStage || got.Antigravity != tt.antigravity || got.Replaceable != tt.replaceable {
+		if got.Role != tt.r || got.Stage != tt.stage || got.Antigravity != tt.antigravity || got.Replaceable != tt.replaceable {
 			t.Errorf("%s.Spec() = %+v", tt.r, got)
 		}
 	}
-	if got := (role.Role("bogus")).Spec(); got.Role != "bogus" || got.Stage != "" || got.RouterStage != "" || got.Antigravity || got.Replaceable {
+	if got := (role.Role("bogus")).Spec(); got.Role != "bogus" || got.Stage != "" || got.Antigravity || got.Replaceable {
 		t.Errorf("unknown Spec() = %+v", got)
 	}
 }

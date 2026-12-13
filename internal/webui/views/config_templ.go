@@ -1854,7 +1854,7 @@ func configModelRouting(form ConfigModelForm) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 175, "<p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Tried in order before the router picks a model. Patterns such as provider/* are allowed.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 175, "<p class=\"font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant\">Tried in order. Patterns such as provider/* are allowed.</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2655,10 +2655,6 @@ func configModelAdvanced(form ConfigModelForm) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Textarea(primitives.TextareaProps{ID: "model-router", Name: "router", Label: "router JSON", Value: form.RouterJSON, Rows: 8, Attributes: ConfigModelTextareaAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
 			templ_7745c5c3_Err = primitives.Textarea(primitives.TextareaProps{ID: "model-presets", Name: "presets", Label: "presets JSON", Value: form.PresetsJSON, Rows: 8, Attributes: ConfigModelTextareaAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
@@ -2675,7 +2671,7 @@ func configModelAdvanced(form ConfigModelForm) templ.Component {
 				var templ_7745c5c3_Var95 string
 				templ_7745c5c3_Var95, templ_7745c5c3_Err = templ.JoinStringErrs(form.RawDoc)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 687, Col: 247}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 686, Col: 247}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var95))
 				if templ_7745c5c3_Err != nil {
@@ -2697,7 +2693,7 @@ func configModelAdvanced(form ConfigModelForm) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = configModelBlock("model-config-advanced", "Advanced", "Driver override, raw routing and preset overrides.", false).Render(templ.WithChildren(ctx, templ_7745c5c3_Var94), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = configModelBlock("model-config-advanced", "Advanced", "Driver override and preset overrides.", false).Render(templ.WithChildren(ctx, templ_7745c5c3_Var94), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -2851,7 +2847,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 					var templ_7745c5c3_Var98 string
 					templ_7745c5c3_Var98, templ_7745c5c3_Err = templruntime.NewAttributeExpression(model.ID).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 770, Col: 142}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 769, Col: 142}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var98)
 					if templ_7745c5c3_Err != nil {
@@ -2864,7 +2860,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 					var templ_7745c5c3_Var99 string
 					templ_7745c5c3_Var99, templ_7745c5c3_Err = templ.JoinStringErrs(model.ID)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 770, Col: 155}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 769, Col: 155}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var99))
 					if templ_7745c5c3_Err != nil {
@@ -2882,7 +2878,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 						var templ_7745c5c3_Var100 string
 						templ_7745c5c3_Var100, templ_7745c5c3_Err = templruntime.NewAttributeExpression(model.Name).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 773, Col: 174}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 772, Col: 174}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var100)
 						if templ_7745c5c3_Err != nil {
@@ -2895,7 +2891,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 						var templ_7745c5c3_Var101 string
 						templ_7745c5c3_Var101, templ_7745c5c3_Err = templ.JoinStringErrs(model.Name)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 773, Col: 189}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 772, Col: 189}
 						}
 						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var101))
 						if templ_7745c5c3_Err != nil {
@@ -2951,7 +2947,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 				var templ_7745c5c3_Var102 string
 				templ_7745c5c3_Var102, templ_7745c5c3_Err = templ.JoinStringErrs(c.RoutingJSON)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 793, Col: 332}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 792, Col: 332}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var102))
 				if templ_7745c5c3_Err != nil {
@@ -2969,7 +2965,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 				var templ_7745c5c3_Var103 string
 				templ_7745c5c3_Var103, templ_7745c5c3_Err = templ.JoinStringErrs(c.AgentDir)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 795, Col: 308}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 794, Col: 308}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var103))
 				if templ_7745c5c3_Err != nil {
@@ -2992,7 +2988,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 				var templ_7745c5c3_Var104 string
 				templ_7745c5c3_Var104, templ_7745c5c3_Err = templ.JoinStringErrs(fallback(c.DefaultCwd, "—"))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 801, Col: 67}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 800, Col: 67}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var104))
 				if templ_7745c5c3_Err != nil {
@@ -3005,7 +3001,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 				var templ_7745c5c3_Var105 string
 				templ_7745c5c3_Var105, templ_7745c5c3_Err = templ.JoinStringErrs(fallback(JoinList(c.AddDirs), "—"))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 802, Col: 79}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 801, Col: 79}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var105))
 				if templ_7745c5c3_Err != nil {
@@ -3018,7 +3014,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 				var templ_7745c5c3_Var106 string
 				templ_7745c5c3_Var106, templ_7745c5c3_Err = templ.JoinStringErrs(c.PermissionWait)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 803, Col: 51}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 802, Col: 51}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var106))
 				if templ_7745c5c3_Err != nil {
@@ -3031,7 +3027,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 				var templ_7745c5c3_Var107 string
 				templ_7745c5c3_Var107, templ_7745c5c3_Err = templ.JoinStringErrs(c.CancelGrace)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 804, Col: 42}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 803, Col: 42}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var107))
 				if templ_7745c5c3_Err != nil {
@@ -3087,7 +3083,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 			var templ_7745c5c3_Var108 string
 			templ_7745c5c3_Var108, templ_7745c5c3_Err = templ.JoinStringErrs(FormatInt(c.PolicyCount))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 847, Col: 172}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 846, Col: 172}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var108))
 			if templ_7745c5c3_Err != nil {
@@ -3110,7 +3106,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 					var templ_7745c5c3_Var109 string
 					templ_7745c5c3_Var109, templ_7745c5c3_Err = templ.JoinStringErrs(tool)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 861, Col: 130}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/webui/views/config.templ`, Line: 860, Col: 130}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var109))
 					if templ_7745c5c3_Err != nil {

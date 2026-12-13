@@ -23,7 +23,6 @@ var All = []Role{Primary, Scout, Reviewer, Implementer, Compactor, Classifier}
 type Spec struct {
 	Role        Role
 	Stage       pipeline.StageID
-	RouterStage string
 	Antigravity bool
 	Replaceable bool
 }
@@ -33,11 +32,11 @@ func (r Role) Spec() Spec {
 	case Primary:
 		return Spec{Role: Primary, Antigravity: true, Replaceable: true}
 	case Scout:
-		return Spec{Role: Scout, Stage: pipeline.StageDiscover, RouterStage: string(pipeline.StageDiscover), Replaceable: true}
+		return Spec{Role: Scout, Stage: pipeline.StageDiscover, Replaceable: true}
 	case Reviewer:
-		return Spec{Role: Reviewer, Stage: pipeline.StageReview, RouterStage: string(pipeline.StageReview), Antigravity: true, Replaceable: true}
+		return Spec{Role: Reviewer, Stage: pipeline.StageReview, Antigravity: true, Replaceable: true}
 	case Implementer:
-		return Spec{Role: Implementer, Stage: pipeline.StageImplement, RouterStage: "execute", Antigravity: true}
+		return Spec{Role: Implementer, Stage: pipeline.StageImplement, Antigravity: true}
 	case Compactor:
 		return Spec{Role: Compactor, Replaceable: true}
 	case Classifier:

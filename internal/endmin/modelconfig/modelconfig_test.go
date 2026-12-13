@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -238,7 +239,6 @@ func TestLoadErrors(t *testing.T) {
 		{"syntax error in the override", "", `{"roles":{"scout": [}`, `models: invalid character '}'`},
 		{"the override layer names validation errors", `{"roles":{"reviewer":["zai/glm-5.4"]}}`, `{"roles":{"implementer":["glm"]}}`, `models: roles.implementer: "glm": must be provider/id`},
 		{"a null override leaves the file as the subject", `{"roles":{"reviewer":["glm-5.4"]}}`, `null`, `workflow-models.json: roles.reviewer: "glm-5.4": must be provider/id`},
-		{"router enabled without a decider", `{"router":{"enabled":true}}`, "", `workflow-models.json: router: decider: must name an available decision model as provider/id`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -286,15 +286,15 @@ func TestExcludeProvidersAllowsExcludedRolesAndDecider(t *testing.T) {
 	}
 }
 
-func TestLoadAcceptsARouterWithoutADeciderWhenDisabled(t *testing.T) {
+func TestLoadToleratesLegacyRouterKeys(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, dir, `{"router":{"deciderMode":"classify","primary":{"enabled":true}}}`)
+	writeFile(t, dir, `{"router":{"enabled":true,"decider":"zai/glm-5.4"},"decider":"zai/glm-5.4","preferences":["zai/glm-5.4"]}`)
 	cfg, err := modelconfig.Load(dir, nil)
 	if err != nil {
-		t.Fatalf("a disabled router needs no decider: %v", err)
+		t.Fatalf("legacy keys must be tolerated: %v", err)
 	}
-	if cfg.Router == nil || cfg.Router.Decider != "" || cfg.RouterConfig().Decider != "" {
-		t.Fatalf("router = %+v", cfg.Router)
+	if got := cfg.Chain(role.Primary); !slices.Equal(got, []string{"zai/glm-5.4"}) {
+		t.Fatalf("primary = %v", got)
 	}
 }
 

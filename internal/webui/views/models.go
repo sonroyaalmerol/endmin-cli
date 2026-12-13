@@ -1050,7 +1050,6 @@ type ConfigModelForm struct {
 	FastRedTurns     string
 	FastSpendBudget  string
 	FastDefaults     ConfigFastDefaults
-	RouterJSON       string
 	PresetsJSON      string
 	Driver           string
 }

@@ -69,7 +69,6 @@ type Config struct {
 	Stages           map[string][]string    `json:"stages,omitempty"`
 	ExcludeProviders []string               `json:"excludeProviders,omitempty"`
 	Providers        map[string]Provider    `json:"providers,omitempty"`
-	Router           *Router                `json:"-"`
 	Scope            *Scope                 `json:"scope,omitempty"`
 	Skills           *Skills                `json:"skills,omitempty"`
 	Driver           string                 `json:"driver,omitempty"`
@@ -333,16 +332,6 @@ func (c *Config) apply(raw []byte, subject string) error {
 		}
 		c.Presets = presets
 	}
-	if l.Router != nil {
-		trimmed := strings.TrimSpace(string(l.Router))
-		if trimmed != "" && trimmed != "null" {
-			var router Router
-			if err := json.Unmarshal(l.Router, &router); err != nil {
-				return fmt.Errorf("%s: router: %w", subject, err)
-			}
-			c.Router = &router
-		}
-	}
 	if l.Scope != nil {
 		c.Scope = l.Scope
 	}
@@ -545,11 +534,6 @@ func (c Config) Validate() error {
 	}
 	if err := validateProviders(c.Providers); err != nil {
 		return err
-	}
-	if c.Router != nil {
-		if err := c.Router.Validate(); err != nil {
-			return fmt.Errorf("router: %w", err)
-		}
 	}
 	if c.Skills != nil {
 		switch c.Skills.Mode {

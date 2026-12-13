@@ -479,7 +479,7 @@ templ configModelRouting(form ConfigModelForm) {
 	@configModelBlock("model-config-routing", "Routing", "Preference order, per-role chains and excluded providers.", true) {
 		<div class="flex min-w-0 flex-col gap-gutter-sm">
 			@configModelLabel("Preferences")
-			<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Tried in order before the router picks a model. Patterns such as provider/* are allowed.</p>
+			<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Tried in order. Patterns such as provider/* are allowed.</p>
 			@configModelStringEditor("pref", form.Preferences, "provider/model", form.Writable)
 		</div>
 		for _, chain := range form.Roles {
@@ -667,7 +667,7 @@ templ configModelBehavior(form ConfigModelForm) {
 }
 
 templ configModelAdvanced(form ConfigModelForm) {
-	@configModelBlock("model-config-advanced", "Advanced", "Driver override, raw routing and preset overrides.", false) {
+	@configModelBlock("model-config-advanced", "Advanced", "Driver override and preset overrides.", false) {
 		<div class="flex flex-wrap items-end gap-gutter-sm">
 			<div class="min-w-48 flex-1">
 				@primitives.Select(primitives.SelectProps{ID: "model-driver", Name: "driver", Label: "Driver", Options: form.DriverOptions, Attributes: ConfigModelSelectAttrs(form.Writable)})
@@ -675,7 +675,6 @@ templ configModelAdvanced(form ConfigModelForm) {
 			@primitives.Badge(primitives.BadgeProps{Label: "restart required", Variant: primitives.BadgeNumeric})
 		</div>
 		<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Overrides the driver fallback on the next start; empty uses the settings driver.</p>
-		@primitives.Textarea(primitives.TextareaProps{ID: "model-router", Name: "router", Label: "router JSON", Value: form.RouterJSON, Rows: 8, Attributes: ConfigModelTextareaAttrs(form.Writable)})
 		@primitives.Textarea(primitives.TextareaProps{ID: "model-presets", Name: "presets", Label: "presets JSON", Value: form.PresetsJSON, Rows: 8, Attributes: ConfigModelTextareaAttrs(form.Writable)})
 		<details class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant">
 			<summary class="flex cursor-pointer list-none items-center gap-gutter-sm px-gutter-md py-gutter-sm font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">

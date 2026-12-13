@@ -50,7 +50,6 @@ func structuredModelValues() url.Values {
 		"fastBreaker.redTurns":      {"6"},
 		"fastBreaker.spendBudget":   {"9000"},
 		"driver":                    {"api"},
-		"router":                    {`{"enabled":false}`},
 		"presets":                   {`[{"name":"claude","maxNudges":1}]`},
 	}
 }
@@ -116,9 +115,6 @@ func TestModelDocFromFormBuildsStructuredDoc(t *testing.T) {
 	if cfg.Driver != "api" {
 		t.Fatalf("driver = %q", cfg.Driver)
 	}
-	if cfg.Router == nil || cfg.Router.Enabled {
-		t.Fatalf("router = %+v", cfg.Router)
-	}
 	if len(cfg.Presets) != 1 || cfg.Presets[0].Name != "claude" {
 		t.Fatalf("presets = %+v", cfg.Presets)
 	}
@@ -149,7 +145,6 @@ func TestModelDocFromFormRejectsInvalidValues(t *testing.T) {
 		form  url.Values
 		field string
 	}{
-		{name: "router", form: url.Values{"router": {"{oops"}}, field: "router"},
 		{name: "presets", form: url.Values{"presets": {"[oops"}}, field: "presets"},
 		{name: "max tokens", form: url.Values{"maxTokens.row": {"m0"}, "maxTokens.m0.key": {"zai/glm-5"}, "maxTokens.m0.value": {"abc"}}, field: "maxTokens.zai/glm-5"},
 		{name: "context windows", form: url.Values{"contextWindows.row": {"c0"}, "contextWindows.c0.key": {"zai/glm-5"}, "contextWindows.c0.value": {"big"}}, field: "contextWindows.zai/glm-5"},
@@ -201,8 +196,8 @@ func TestConfigModelFormFromDocRoundTrips(t *testing.T) {
 	if form.SkillsMode != "lexical" || form.SkillsMax != "7" {
 		t.Fatalf("skills = %q/%q", form.SkillsMode, form.SkillsMax)
 	}
-	if form.Driver != "api" || form.RouterJSON == "" || form.PresetsJSON == "" {
-		t.Fatalf("advanced = %q/%q/%q", form.Driver, form.RouterJSON, form.PresetsJSON)
+	if form.Driver != "api" || form.PresetsJSON == "" {
+		t.Fatalf("advanced = %q/%q", form.Driver, form.PresetsJSON)
 	}
 	again, err := modelDocFromForm([]byte(form.RawDoc), formValuesFromForm(form))
 	if err != nil {
@@ -275,7 +270,6 @@ func formValuesFromForm(form views.ConfigModelForm) url.Values {
 	values.Set("fastBreaker.redTurns", form.FastRedTurns)
 	values.Set("fastBreaker.spendBudget", form.FastSpendBudget)
 	values.Set("driver", form.Driver)
-	values.Set("router", form.RouterJSON)
 	values.Set("presets", form.PresetsJSON)
 	return values
 }

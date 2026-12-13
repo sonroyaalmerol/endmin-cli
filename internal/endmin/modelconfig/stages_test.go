@@ -22,9 +22,6 @@ func TestLegacyKeysParse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse err = %v", err)
 	}
-	if cfg.Router == nil || cfg.Router.Decider != "zai/glm-5.4" {
-		t.Fatalf("Router = %+v", cfg.Router)
-	}
 	want := []string{"zai/glm-5.4", "ollama-cloud/mimo"}
 	if got := cfg.Chain(role.Primary); !slices.Equal(got, want) {
 		t.Fatalf("primary = %v, want %v", got, want)
@@ -157,16 +154,5 @@ func TestStagesMergePerKey(t *testing.T) {
 	}
 	if got := cfg.Stages[modelconfig.StagePlan]; !slices.Equal(got, []string{"zai/b"}) {
 		t.Fatalf("plan = %v", got)
-	}
-}
-
-func TestMarshalOmitsRouterEvenWhenKnown(t *testing.T) {
-	cfg := modelconfig.Config{Router: &modelconfig.Router{Enabled: false, Decider: "zai/x"}}
-	raw, err := json.Marshal(cfg)
-	if err != nil {
-		t.Fatalf("Marshal err = %v", err)
-	}
-	if string(raw) != `{}` {
-		t.Fatalf("json = %s, want {}", raw)
 	}
 }
