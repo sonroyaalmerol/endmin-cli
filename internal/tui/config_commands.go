@@ -436,7 +436,7 @@ func (a *app) reloadCommand() tea.Cmd {
 		for _, entry := range entries {
 			switch entry.Key {
 			case "default.model":
-				a.model = entry.Value
+				a.setPrimary(entry.Value)
 			case "default.effort":
 				a.effort = entry.Value
 			case "models.cycle":

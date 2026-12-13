@@ -648,3 +648,102 @@ func checkWrapped(t *testing.T, rendered, source string, width int) {
 		t.Fatalf("wrap damaged text:\n got %q\nwant %q", joined, want)
 	}
 }
+
+func TestTranscriptLabelsNonPrimaryModelGroup(t *testing.T) {
+	tr := newTestTranscript()
+	tr.setModelContext("gemini-4-neon-high", "gemini-4-neon-medium", agyDriverName)
+	tr.apply(thoughtChunk("private thought"))
+	tr.apply(messageChunk("shared answer"))
+	tr.revealAll()
+	text := stripped(tr.render())
+	if count := strings.Count(text, "◆ (antigravity) gemini-4-neon-high"); count != 1 {
+		t.Fatalf("label count = %d, want 1 in %q", count, text)
+	}
+}
+
+func TestTranscriptPrimaryModelHasNoLabel(t *testing.T) {
+	tr := newTestTranscript()
+	tr.setModelContext("gemini-4-neon-medium", "gemini-4-neon-medium", agyDriverName)
+	tr.apply(thoughtChunk("private thought"))
+	tr.apply(messageChunk("shared answer"))
+	tr.revealAll()
+	if text := stripped(tr.render()); strings.Contains(text, "◆") {
+		t.Fatalf("primary block was labelled: %q", text)
+	}
+}
+
+func TestTranscriptUnknownPrimaryHasNoLabel(t *testing.T) {
+	tr := newTestTranscript()
+	tr.setModelContext("gemini-4-neon-high", "", agyDriverName)
+	tr.apply(messageChunk("answer"))
+	tr.revealAll()
+	if text := stripped(tr.render()); strings.Contains(text, "◆") {
+		t.Fatalf("unlabelled model was labelled: %q", text)
+	}
+}
+
+func TestTranscriptGroupSplitAcrossCommitsLabelsOnce(t *testing.T) {
+	tr := newTestTranscript()
+	tr.setModelContext("gemini-4-neon-high", "gemini-4-neon-medium", agyDriverName)
+	tr.apply(thoughtChunk("first part"))
+	tr.apply(messageChunk("second part"))
+	tr.revealAll()
+	tr.finishTurn()
+	first, ok := tr.commitPrefix()
+	if !ok {
+		t.Fatal("expected the first block to commit")
+	}
+	tr.apply(messageChunk("third part"))
+	tr.revealAll()
+	tr.finishTurn()
+	second, ok := tr.commitPrefix()
+	if !ok {
+		t.Fatal("expected the continued block to commit")
+	}
+	combined := stripped(first + "\n" + second)
+	if count := strings.Count(combined, "◆ (antigravity) gemini-4-neon-high"); count != 1 {
+		t.Fatalf("label count = %d, want 1 in %q", count, combined)
+	}
+}
+
+func TestTranscriptLabelRepeatsAfterUserMessage(t *testing.T) {
+	tr := newTestTranscript()
+	tr.setModelContext("gemini-4-neon-high", "gemini-4-neon-medium", agyDriverName)
+	tr.apply(messageChunk("first answer"))
+	tr.revealAll()
+	tr.pushUser("next question")
+	tr.finishTurn()
+	tr.commitPrefix()
+	tr.apply(messageChunk("second answer"))
+	tr.revealAll()
+	tr.finishTurn()
+	second, ok := tr.commitPrefix()
+	if !ok {
+		t.Fatal("expected the second answer to commit")
+	}
+	if count := strings.Count(stripped(second), "◆ (antigravity) gemini-4-neon-high"); count != 1 {
+		t.Fatalf("second group label count = %d in %q", count, stripped(second))
+	}
+}
+
+func TestTranscriptBannerCarriesStageModel(t *testing.T) {
+	tr := newTestTranscript()
+	tr.setModelContext("gemini-4-neon-high", "gemini-4-neon-medium", agyDriverName)
+	tr.apply(core.Event{Type: eventStageUpdate, Data: stageUpdateData{Name: "research"}})
+	text := stripped(tr.render())
+	if !strings.Contains(text, "── Stage: research · (antigravity) gemini-4-neon-high ") {
+		t.Fatalf("banner = %q, want the stage model", text)
+	}
+}
+
+func TestTranscriptBannerStartsLabelGroup(t *testing.T) {
+	tr := newTestTranscript()
+	tr.setModelContext("gemini-4-neon-high", "gemini-4-neon-medium", agyDriverName)
+	tr.apply(messageChunk("before"))
+	tr.apply(core.Event{Type: eventStageUpdate, Data: stageUpdateData{Name: "research"}})
+	tr.apply(messageChunk("after"))
+	tr.revealAll()
+	if count := strings.Count(stripped(tr.render()), "◆ (antigravity) gemini-4-neon-high"); count != 2 {
+		t.Fatalf("label count = %d, want 2", count)
+	}
+}

@@ -119,6 +119,10 @@ type app struct {
 	stage         string
 	usage         *usageData
 	model         string
+	primary       string
+	sessionModels map[string]string
+	activeSession string
+	driver        string
 	effort        string
 	expandTools   bool
 	hideThink     bool
@@ -143,15 +147,17 @@ type app struct {
 
 func New(ctx context.Context, opts Options) Model {
 	a := &app{
-		opts:     opts,
-		st:       newStyles(),
-		width:    80,
-		height:   24,
-		model:    opts.Model,
-		effort:   opts.Effort,
-		cycle:    append([]string(nil), opts.Cycle...),
-		statuses: map[string]string{},
-		widgets:  map[string][]string{},
+		opts:          opts,
+		st:            newStyles(),
+		width:         80,
+		height:        24,
+		model:         opts.Model,
+		primary:       opts.Model,
+		effort:        opts.Effort,
+		cycle:         append([]string(nil), opts.Cycle...),
+		statuses:      map[string]string{},
+		widgets:       map[string][]string{},
+		sessionModels: map[string]string{},
 	}
 	a.parent = ctx
 	a.ctx, a.cancel = context.WithCancel(ctx)
@@ -175,9 +181,14 @@ func New(ctx context.Context, opts Options) Model {
 		a.branchFn = defaultBranch
 	}
 	a.branch = a.branchFn(a.opts.Cwd)
+	a.driver = a.opts.Driver
+	if a.driver == "" {
+		a.driver = a.settingValue("driver")
+	}
 	a.tr = newTranscript(a.st)
 	a.tr.setSize(a.width)
 	a.tr.setOptions(renderOpts{})
+	a.tr.setModelContext(a.model, a.primary, a.driver)
 	a.ed = newEditor(a.width, a.st)
 	a.comp = newCompleter(commandList())
 	a.listenHook = func(sub *core.Subscription) tea.Cmd {
@@ -470,6 +481,7 @@ func (a *app) rearm() tea.Cmd {
 
 func (a *app) handleEvent(ev core.Event) {
 	data := decode(ev)
+	a.tr.setModelContext(a.modelFor(ev.SessionID), a.primary, a.driver)
 	if a.tr.apply(ev) {
 		a.exitArmed = false
 	}
@@ -481,6 +493,9 @@ func (a *app) handleEvent(ev core.Event) {
 	}
 	switch ev.Type {
 	case eventTurnStart:
+		if value, ok := data.(turnStartData); ok && value.Model != "" {
+			a.applyActiveModel(ev.SessionID, value.Model)
+		}
 		a.startPend = false
 		a.turns++
 		if a.turns == 1 {
@@ -500,7 +515,7 @@ func (a *app) handleEvent(ev core.Event) {
 		a.activeRun = false
 	case eventModelUpdate:
 		if value, ok := data.(modelUpdateData); ok && value.Model != "" {
-			a.model = value.Model
+			a.applyActiveModel(ev.SessionID, value.Model)
 		}
 	case eventEffortUpdate:
 		if value, ok := data.(effortUpdateData); ok && value.Effort != "" {
@@ -556,6 +571,36 @@ func (a *app) handleEvent(ev core.Event) {
 		}
 	}
 	a.syncWork()
+}
+
+func (a *app) modelFor(sessionID string) string {
+	if sessionID != "" {
+		if model := a.sessionModels[sessionID]; model != "" {
+			return model
+		}
+	}
+	return a.model
+}
+
+func (a *app) applyActiveModel(sessionID, model string) {
+	a.model = model
+	if sessionID != "" {
+		a.sessionModels[sessionID] = model
+		a.activeSession = sessionID
+	}
+	if a.primary == "" && !a.working() {
+		a.primary = model
+	}
+	a.tr.setModelContext(a.modelFor(sessionID), a.primary, a.driver)
+}
+
+func (a *app) setPrimary(model string) {
+	a.model = model
+	a.primary = model
+	if a.activeSession != "" {
+		a.sessionModels[a.activeSession] = model
+	}
+	a.tr.setModelContext(model, a.primary, a.driver)
 }
 
 func (a *app) movePending() {
@@ -997,7 +1042,7 @@ func (a *app) ctrlC() tea.Cmd {
 }
 
 func (a *app) applyModel(id string) tea.Cmd {
-	a.model = id
+	a.setPrimary(id)
 	a.saveCheckpoint()
 	a.showJournalErr()
 	run := a.run
@@ -1529,8 +1574,9 @@ func (a *app) footerState() footerState {
 		branch:   a.branch,
 		stage:    a.stage,
 		model:    a.model,
+		primary:  a.primary,
 		effort:   a.effort,
-		driver:   a.driverName(),
+		driver:   a.driver,
 		usage:    usage,
 		statuses: a.statuses,
 	}

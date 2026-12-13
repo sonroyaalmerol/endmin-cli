@@ -957,3 +957,39 @@ func TestContentClipsLiveRegionToHeight(t *testing.T) {
 		})
 	}
 }
+
+func TestUserModelSwitchUpdatesPrimary(t *testing.T) {
+	m := New(t.Context(), Options{Model: "gemini-4-neon-medium", Driver: agyDriverName})
+	m.applyActiveModel("sess-a", "gemini-4-neon-medium")
+	m.applyModel("gemini-4-neon-high")
+	if m.primary != "gemini-4-neon-high" {
+		t.Fatalf("primary = %q, want the switched model", m.primary)
+	}
+	if got := m.modelFor("sess-a"); got != "gemini-4-neon-high" {
+		t.Fatalf("active session model = %q, want the switched model", got)
+	}
+	m.handleEvent(messageChunk("after the switch"))
+	m.tr.revealAll()
+	m.tr.finishTurn()
+	if text := stripped(m.tr.render()); strings.Contains(text, "◆") {
+		t.Fatalf("block after the switch was labelled: %q", text)
+	}
+}
+
+func TestModelUpdateTracksSessionsAndPrimaryFallback(t *testing.T) {
+	m := New(t.Context(), Options{})
+	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-a", Data: modelUpdateData{Model: "gemini-4-neon-medium"}})
+	if m.model != "gemini-4-neon-medium" || m.primary != "gemini-4-neon-medium" {
+		t.Fatalf("model = %q primary = %q", m.model, m.primary)
+	}
+	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-b", Data: modelUpdateData{Model: "gemini-4-neon-high"}})
+	if m.primary != "gemini-4-neon-medium" {
+		t.Fatalf("primary = %q, want the fallback model", m.primary)
+	}
+	if got := m.modelFor("sess-a"); got != "gemini-4-neon-medium" {
+		t.Fatalf("session model = %q", got)
+	}
+	if got := m.modelFor("sess-b"); got != "gemini-4-neon-high" {
+		t.Fatalf("session model = %q", got)
+	}
+}

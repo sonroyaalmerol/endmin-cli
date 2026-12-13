@@ -33,6 +33,7 @@ type savedBlock struct {
 	Kind  string          `json:"kind"`
 	Text  string          `json:"text,omitempty"`
 	Level string          `json:"level,omitempty"`
+	Model string          `json:"model,omitempty"`
 	Tool  *toolCallData   `json:"tool,omitempty"`
 	Plan  []planEntryData `json:"plan,omitempty"`
 }
@@ -44,7 +45,7 @@ type savedCheckpoint struct {
 }
 
 func toSaved(block transcriptBlock) savedBlock {
-	saved := savedBlock{Text: block.text, Level: block.level}
+	saved := savedBlock{Text: block.text, Level: block.level, Model: block.model}
 	switch block.kind {
 	case blockUser:
 		saved.Kind = kindUser
@@ -68,7 +69,7 @@ func toSaved(block transcriptBlock) savedBlock {
 }
 
 func fromSaved(saved savedBlock) transcriptBlock {
-	block := transcriptBlock{text: saved.Text, level: saved.Level, final: true, shown: len(saved.Text)}
+	block := transcriptBlock{text: saved.Text, level: saved.Level, model: saved.Model, final: true, shown: len(saved.Text)}
 	switch saved.Kind {
 	case kindUser:
 		block.kind = blockUser
@@ -299,6 +300,10 @@ func (a *app) resumeFrom(path string) tea.Cmd {
 	checkpoint := a.decodeCheckpoint(log.Checkpoint)
 	if checkpoint.Model != "" {
 		a.model = checkpoint.Model
+		if a.primary == "" {
+			a.primary = checkpoint.Model
+		}
+		a.tr.setModelContext(a.model, a.primary, a.driver)
 	}
 	if checkpoint.Effort != "" {
 		a.effort = checkpoint.Effort
@@ -391,6 +396,7 @@ func (a *app) renderBlocks(blocks []transcriptBlock) string {
 	tr := newTranscript(a.st)
 	tr.setSize(a.width)
 	tr.setOptions(renderOpts{expandTools: a.expandTools, hideThinking: a.hideThink})
+	tr.setModelContext(a.model, a.primary, a.driver)
 	tr.blocks = append([]transcriptBlock(nil), blocks...)
 	text, _, ok := tr.commit()
 	if !ok {

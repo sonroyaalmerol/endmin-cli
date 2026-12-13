@@ -40,6 +40,7 @@ type transcriptBlock struct {
 	render  string
 	tool    toolCallData
 	plan    []planEntryData
+	model   string
 	final   bool
 	started time.Time
 	ended   time.Time
@@ -54,12 +55,22 @@ type renderOpts struct {
 	now          time.Time
 }
 
+type blockState struct {
+	model string
+	kind  blockKind
+	has   bool
+}
+
 type transcript struct {
-	blocks []transcriptBlock
-	st     styles
-	md     *markdown
-	width  int
-	opts   renderOpts
+	blocks  []transcriptBlock
+	st      styles
+	md      *markdown
+	width   int
+	opts    renderOpts
+	current string
+	primary string
+	driver  string
+	state   blockState
 }
 
 func newTranscript(st styles) *transcript {
@@ -74,6 +85,12 @@ func (t *transcript) setSize(width int) {
 
 func (t *transcript) setOptions(opts renderOpts) {
 	t.opts = opts
+}
+
+func (t *transcript) setModelContext(current, primary, driver string) {
+	t.current = current
+	t.primary = primary
+	t.driver = driver
 }
 
 func (t *transcript) empty() bool {
@@ -98,7 +115,7 @@ func (t *transcript) pushBanner(name string) {
 		return
 	}
 	t.finalizeOthers(blockBanner)
-	t.blocks = append(t.blocks, transcriptBlock{kind: blockBanner, text: "── Stage: " + name, final: true})
+	t.blocks = append(t.blocks, transcriptBlock{kind: blockBanner, text: "── Stage: " + name, model: t.current, final: true})
 }
 
 func (t *transcript) pushBlock(text, rendered string) {
@@ -198,7 +215,7 @@ func (t *transcript) appendText(kind blockKind, text string) {
 		return
 	}
 	t.finalizeOthers(kind)
-	t.blocks = append(t.blocks, transcriptBlock{kind: kind, text: text})
+	t.blocks = append(t.blocks, transcriptBlock{kind: kind, text: text, model: t.current})
 }
 
 func (t *transcript) finalizeOthers(kind blockKind) {
@@ -234,7 +251,7 @@ func (t *transcript) applyTool(call toolCallData, at time.Time) {
 		return
 	}
 	t.finalizeOthers(blockTool)
-	block := transcriptBlock{kind: blockTool, tool: call, started: at}
+	block := transcriptBlock{kind: blockTool, tool: call, model: t.current, started: at}
 	t.stampTool(&block, at)
 	t.blocks = append(t.blocks, block)
 }
@@ -279,7 +296,7 @@ func (t *transcript) applyPlan(entries []planEntryData) {
 		}
 	}
 	t.finalizeOthers(blockPlan)
-	t.blocks = append(t.blocks, transcriptBlock{kind: blockPlan, plan: entries})
+	t.blocks = append(t.blocks, transcriptBlock{kind: blockPlan, plan: entries, model: t.current})
 }
 
 func (t *transcript) finishTurn() {
@@ -375,27 +392,64 @@ func (t *transcript) commit() (string, []transcriptBlock, bool) {
 		return "", nil, false
 	}
 	committed := append([]transcriptBlock(nil), t.blocks[:count]...)
-	rendered := make([]string, 0, count)
-	for i := range committed {
-		if text := t.renderBlock(&committed[i], t.width, t.opts); text != "" {
-			rendered = append(rendered, text)
-		}
-	}
+	text, state := t.renderSequence(committed, t.width, t.opts, t.state)
+	t.state = state
 	t.blocks = append([]transcriptBlock(nil), t.blocks[count:]...)
-	if len(rendered) == 0 {
+	if text == "" {
 		return "", committed, true
 	}
-	return strings.Join(rendered, "\n\n"), committed, true
+	return text, committed, true
 }
 
 func (t *transcript) render() string {
-	rendered := make([]string, 0, len(t.blocks))
-	for i := range t.blocks {
-		if text := t.renderBlock(&t.blocks[i], t.width, t.opts); text != "" {
-			rendered = append(rendered, text)
+	text, _ := t.renderSequence(t.blocks, t.width, t.opts, t.state)
+	return text
+}
+
+func (t *transcript) renderSequence(blocks []transcriptBlock, width int, opts renderOpts, state blockState) (string, blockState) {
+	rendered := make([]string, 0, len(blocks))
+	for i := range blocks {
+		label, next := t.blockLabel(&blocks[i], state)
+		state = next
+		text := t.renderBlock(&blocks[i], width, opts)
+		if text == "" {
+			continue
 		}
+		if label != "" {
+			text = label + "\n" + text
+		}
+		rendered = append(rendered, text)
 	}
-	return strings.Join(rendered, "\n\n")
+	return strings.Join(rendered, "\n\n"), state
+}
+
+func (t *transcript) blockLabel(block *transcriptBlock, state blockState) (string, blockState) {
+	label := ""
+	switch block.kind {
+	case blockUser, blockBanner:
+		state.model = ""
+		state.kind = block.kind
+		state.has = true
+		return label, state
+	case blockNotice:
+		state.kind = block.kind
+		state.has = true
+		return label, state
+	case blockAssistant, blockThinking, blockTool, blockPlan:
+		if block.model == "" {
+			state.kind = block.kind
+			state.has = true
+			return label, state
+		}
+		broken := !state.has || state.kind == blockUser || state.kind == blockBanner || state.model != block.model
+		if broken && t.primary != "" && block.model != t.primary {
+			label = t.st.dim.Render("◆ " + providerModelLabel(block.model, t.driver))
+		}
+		state.model = block.model
+		state.kind = block.kind
+		state.has = true
+	}
+	return label, state
 }
 
 func (t *transcript) renderBlock(block *transcriptBlock, width int, opts renderOpts) string {
@@ -427,7 +481,7 @@ func (t *transcript) renderBlock(block *transcriptBlock, width int, opts renderO
 		}
 		return t.renderNotice(block.level, block.text, width)
 	case blockBanner:
-		return t.renderBanner(block.text, width)
+		return t.renderBanner(block, width)
 	}
 	return ""
 }
@@ -561,7 +615,11 @@ func (t *transcript) renderPlan(entries []planEntryData) string {
 	return strings.Join(lines, "\n")
 }
 
-func (t *transcript) renderBanner(text string, width int) string {
+func (t *transcript) renderBanner(block *transcriptBlock, width int) string {
+	text := block.text
+	if block.model != "" && t.primary != "" && block.model != t.primary {
+		text += " · " + providerModelLabel(block.model, t.driver)
+	}
 	label := ansi.Truncate(text+" ", width, "")
 	fill := strings.Repeat("─", max(width-ansi.StringWidth(label), 0))
 	return t.st.accent.Render(label + fill)

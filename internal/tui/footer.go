@@ -17,6 +17,7 @@ type footerState struct {
 	branch   string
 	stage    string
 	model    string
+	primary  string
 	effort   string
 	driver   string
 	usage    *usageData
@@ -54,6 +55,9 @@ func (f footerState) cwdLine(st styles) string {
 func (f footerState) statsLine(width int, st styles) string {
 	left := f.statsLeft(st)
 	right := f.modelLabel()
+	if f.primary != "" && f.model != "" && f.model != f.primary {
+		right = "stage " + right
+	}
 	if f.effort != "" {
 		if right == "" {
 			right = f.effort
@@ -65,6 +69,9 @@ func (f footerState) statsLine(width int, st styles) string {
 		return left
 	}
 	rightWidth := lipgloss.Width(right)
+	if rightWidth >= width {
+		return st.dim.Render(ansi.Truncate(right, width, "…"))
+	}
 	if lipgloss.Width(left)+rightWidth+2 > width {
 		left = ansi.Truncate(left, max(width-rightWidth-3, 0), "…")
 	}
@@ -76,16 +83,20 @@ func (f footerState) statsLine(width int, st styles) string {
 }
 
 func (f footerState) modelLabel() string {
-	if f.model == "" {
+	return providerModelLabel(f.model, f.driver)
+}
+
+func providerModelLabel(model, driver string) string {
+	if model == "" {
 		return "no model"
 	}
-	if index := strings.Index(f.model, "/"); index > 0 {
-		return "(" + f.model[:index] + ") " + f.model[index+1:]
+	if index := strings.Index(model, "/"); index > 0 {
+		return "(" + model[:index] + ") " + model[index+1:]
 	}
-	if f.driver == agyDriverName || modelconfig.IsAntigravity(f.model) {
-		return "(" + modelconfig.DriverProvider + ") " + f.model
+	if driver == agyDriverName || modelconfig.IsAntigravity(model) {
+		return "(" + modelconfig.DriverProvider + ") " + model
 	}
-	return f.model
+	return model
 }
 
 func (f footerState) statsLeft(st styles) string {
