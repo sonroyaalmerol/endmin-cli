@@ -91,7 +91,7 @@ func TestSelectorView(t *testing.T) {
 	s := testSelector()
 	s.update(pressKey(tea.KeyDown))
 	view := stripped(s.view(40, newStyles()))
-	for _, want := range []string{"Models", "> beta", "alpha", "↑↓ navigate • enter select • esc cancel"} {
+	for _, want := range []string{"Models", "→ beta", "alpha", "↑↓ navigate · enter select · esc cancel"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("view missing %q:\n%s", want, view)
 		}
@@ -102,5 +102,63 @@ func TestSelectorItemsFromStrings(t *testing.T) {
 	items := selectorItemsFromStrings([]string{"/model", "/new"})
 	if len(items) != 2 || items[0].label != "/model" {
 		t.Fatalf("items = %#v", items)
+	}
+}
+
+func TestSelectorFilterDuplicateLabels(t *testing.T) {
+	s := newSelector("pick", []selectorItem{
+		{id: "a", label: "same", search: "alpha"},
+		{id: "b", label: "same", search: "beta"},
+	}, true)
+	s.update(typeKey('b', "b"))
+	if len(s.visible) != 1 || s.visible[0].id != "b" {
+		t.Fatalf("visible = %#v", s.visible)
+	}
+}
+
+func TestSelectorSetItemsKeepCursor(t *testing.T) {
+	s := testSelector()
+	s.setCursorID("beta")
+	s.setItemsKeep([]selectorItem{
+		{id: "gamma", label: "gamma"},
+		{id: "beta", label: "beta"},
+	})
+	item, ok := s.selected()
+	if !ok || item.id != "beta" {
+		t.Fatalf("selected = %#v", item)
+	}
+}
+
+func TestSelectorRichView(t *testing.T) {
+	items := make([]selectorItem, 0, 12)
+	for i := 0; i < 12; i++ {
+		item := selectorItem{id: string(rune('a' + i)), label: string(rune('a' + i))}
+		if i == 2 {
+			item.current = true
+			item.doc = "the doc line"
+			item.value = "default"
+			item.tag = "[test]"
+		}
+		items = append(items, item)
+	}
+	s := newSelector("Models", items, true)
+	s.setCursorID("c")
+	view := stripped(s.view(60, newStyles()))
+	for _, want := range []string{"→ ✓ c", "default", "[test]", "(3/12)", "the doc line", "type to search"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view missing %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestSelectorEmptyMessage(t *testing.T) {
+	s := newSelector("Models", nil, true)
+	s.empty = "no models"
+	view := stripped(s.view(60, newStyles()))
+	if !strings.Contains(view, "no models") {
+		t.Fatalf("view = %q", view)
+	}
+	if strings.Contains(view, "(0/0)") {
+		t.Fatalf("view = %q", view)
 	}
 }

@@ -1,30 +1,45 @@
 package tui
 
 import (
+	"fmt"
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
 
-const selectorHint = "↑↓ navigate • enter select • esc cancel"
+const (
+	selectorHint    = "↑↓ navigate · enter select · esc cancel"
+	selectorMaxRows = 10
+)
 
 type selectorItem struct {
-	id     string
-	label  string
-	detail string
+	id      string
+	label   string
+	detail  string
+	value   string
+	tag     string
+	current bool
+	doc     string
+	search  string
 }
 
 type selector struct {
-	title   string
-	items   []selectorItem
-	visible []selectorItem
-	query   string
-	filter  bool
-	cursor  int
-	hint    string
+	title    string
+	subtitle string
+	items    []selectorItem
+	visible  []selectorItem
+	query    string
+	filter   bool
+	cursor   int
+	hint     string
+	empty    string
+	status   string
+	maxRows  int
 }
 
 func newSelector(title string, items []selectorItem, filter bool) *selector {
-	s := &selector{title: title, items: items, filter: filter, hint: selectorHint}
+	s := &selector{title: title, items: items, filter: filter, hint: selectorHint, maxRows: selectorMaxRows}
 	s.refilter()
 	return s
 }
@@ -33,6 +48,26 @@ func (s *selector) setItems(items []selectorItem) {
 	s.items = items
 	s.cursor = 0
 	s.refilter()
+}
+
+func (s *selector) setItemsKeep(items []selectorItem) {
+	id := ""
+	if item, ok := s.selected(); ok {
+		id = item.id
+	}
+	s.items = items
+	s.refilter()
+	if id != "" {
+		for i, item := range s.visible {
+			if item.id == id {
+				s.cursor = i
+				return
+			}
+		}
+	}
+	if s.cursor >= len(s.visible) {
+		s.cursor = max(len(s.visible)-1, 0)
+	}
 }
 
 func (s *selector) selected() (selectorItem, bool) {
@@ -108,56 +143,147 @@ func (s *selector) refilter() {
 	if !s.filter || s.query == "" {
 		s.visible = append([]selectorItem(nil), s.items...)
 	} else {
-		labels := make([]string, len(s.items))
-		index := make(map[string]selectorItem, len(s.items))
-		for i, item := range s.items {
-			labels[i] = item.label
-			if _, ok := index[item.label]; !ok {
-				index[item.label] = item
-			}
-		}
-		matches := rankMatches(s.query, labels, 0)
-		s.visible = make([]selectorItem, 0, len(matches))
-		for _, label := range matches {
-			s.visible = append(s.visible, index[label])
-		}
+		s.visible = rankSelectorItems(s.query, s.items)
 	}
 	if s.cursor >= len(s.visible) {
 		s.cursor = max(len(s.visible)-1, 0)
 	}
 }
 
+func rankSelectorItems(query string, items []selectorItem) []selectorItem {
+	haystack := make([]string, len(items))
+	index := make(map[string][]int, len(items))
+	for i, item := range items {
+		text := item.label
+		if item.search != "" {
+			text += " " + item.search
+		}
+		haystack[i] = text
+		index[text] = append(index[text], i)
+	}
+	matches := rankMatches(query, haystack, len(haystack))
+	out := make([]selectorItem, 0, len(matches))
+	for _, match := range matches {
+		list := index[match]
+		if len(list) == 0 {
+			continue
+		}
+		out = append(out, items[list[0]])
+		index[match] = list[1:]
+	}
+	return out
+}
+
 func (s *selector) view(width int, st styles) string {
 	if width <= 0 {
 		width = 80
 	}
-	lines := make([]string, 0, len(s.visible)+3)
+	maxRows := s.maxRows
+	if maxRows <= 0 {
+		maxRows = selectorMaxRows
+	}
+	reserveCurrent := false
+	labelWidth := 0
+	for _, item := range s.visible {
+		if item.current {
+			reserveCurrent = true
+		}
+		labelWidth = max(labelWidth, lipgloss.Width(item.label))
+	}
+	limit := max(width*2/5, 1)
+	if labelWidth > limit {
+		labelWidth = limit
+	}
+	lines := make([]string, 0, maxRows+8)
 	if s.title != "" {
 		lines = append(lines, st.accent.Bold(true).Render(s.title))
 	}
-	for i, item := range s.visible {
-		prefix := "  "
-		label := st.text.Render(item.label)
-		if i == s.cursor {
-			prefix = st.accent.Render("> ")
-			row := prefix + item.label
-			if item.detail != "" {
-				row += "  " + item.detail
-			}
-			lines = append(lines, st.selected.Width(width).Render(row))
-			continue
-		}
-		row := prefix + label
-		if item.detail != "" {
-			row += "  " + st.dim.Render(item.detail)
-		}
-		lines = append(lines, row)
+	if s.subtitle != "" {
+		lines = append(lines, st.dim.Render(s.subtitle))
 	}
-	if s.filter && s.query != "" {
-		lines = append(lines, st.accent.Render("filter: ")+st.text.Render(s.query))
+	if s.filter {
+		field := st.accent.Render("> ")
+		if s.query == "" {
+			field += st.dim.Render("type to search")
+		} else {
+			field += st.text.Render(s.query)
+		}
+		lines = append(lines, field)
+	}
+	start := 0
+	if s.cursor >= maxRows {
+		start = s.cursor - maxRows + 1
+	}
+	if start > len(s.visible)-maxRows {
+		start = max(len(s.visible)-maxRows, 0)
+	}
+	end := min(start+maxRows, len(s.visible))
+	for i := start; i < end; i++ {
+		lines = append(lines, renderSelectorItem(s.visible[i], i == s.cursor, labelWidth, reserveCurrent, width, st))
+	}
+	if len(s.visible) == 0 && s.empty != "" {
+		lines = append(lines, st.dim.Render(s.empty))
+	}
+	if len(s.visible) > 0 && (len(s.visible) > maxRows || s.filter) {
+		lines = append(lines, st.dim.Render(fmt.Sprintf("(%d/%d)", s.cursor+1, len(s.visible))))
+	}
+	if item, ok := s.selected(); ok && item.doc != "" {
+		lines = append(lines, st.dim.Width(width).Render(item.doc))
+	}
+	if s.status != "" {
+		lines = append(lines, st.dim.Render(s.status))
 	}
 	lines = append(lines, st.dim.Render(s.hint))
 	return lipgloss.JoinVertical(lipgloss.Left, lines...)
+}
+
+func renderSelectorItem(item selectorItem, selected bool, labelWidth int, reserveCurrent bool, width int, st styles) string {
+	arrow := "  "
+	if selected {
+		arrow = "→ "
+	}
+	check := ""
+	if reserveCurrent {
+		if item.current {
+			check = "✓ "
+		} else {
+			check = "  "
+		}
+	}
+	value := item.value
+	if value == "" {
+		value = item.detail
+	}
+	label := item.label
+	if pad := labelWidth - lipgloss.Width(label); pad > 0 {
+		label += strings.Repeat(" ", pad)
+	}
+	if selected {
+		row := arrow + check + label
+		if value != "" {
+			row += "  " + value
+		}
+		if item.tag != "" {
+			row += "  " + item.tag
+		}
+		return st.selected.Width(width).Render(row)
+	}
+	row := arrow
+	if check != "" {
+		if item.current {
+			row += st.success.Render(check)
+		} else {
+			row += check
+		}
+	}
+	row += st.text.Render(label)
+	if value != "" {
+		row += "  " + st.dim.Render(value)
+	}
+	if item.tag != "" {
+		row += "  " + st.muted.Render(item.tag)
+	}
+	return row
 }
 
 func selectorItemsFromStrings(values []string) []selectorItem {

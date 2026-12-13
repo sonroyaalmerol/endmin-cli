@@ -1067,6 +1067,9 @@ func (a *app) chooseSelector(item selectorItem) tea.Cmd {
 			return nil
 		}
 		onPick := dlg.onPick
+		if dlg.keep {
+			return onPick(item)
+		}
 		a.dlg = nil
 		a.closeSelector()
 		return onPick(item)

@@ -6,6 +6,7 @@ type dialog struct {
 	onPick func(selectorItem) tea.Cmd
 	ask    *askState
 	keys   func(key string) (tea.Cmd, bool)
+	keep   bool
 }
 
 type askState struct {
@@ -22,11 +23,19 @@ type configResultMsg struct {
 }
 
 func (a *app) choose(title string, items []selectorItem, filter bool, onPick func(selectorItem) tea.Cmd) {
+	a.chooseDialog(title, items, filter, false, onPick)
+}
+
+func (a *app) chooseKeep(title string, items []selectorItem, filter bool, onPick func(selectorItem) tea.Cmd) {
+	a.chooseDialog(title, items, filter, true, onPick)
+}
+
+func (a *app) chooseDialog(title string, items []selectorItem, filter, keep bool, onPick func(selectorItem) tea.Cmd) {
 	if a.uiReq != nil || a.selKind == selPermission || a.selKind == selUI {
 		a.notice("warning", "finish the pending prompt first")
 		return
 	}
-	a.dlg = &dialog{onPick: onPick}
+	a.dlg = &dialog{onPick: onPick, keep: keep}
 	a.sel = newSelector(title, items, filter)
 	a.selKind = selDialog
 }

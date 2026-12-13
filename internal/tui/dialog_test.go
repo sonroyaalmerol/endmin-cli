@@ -163,3 +163,34 @@ func TestAskSecretKillBufferCleared(t *testing.T) {
 		t.Fatalf("kill = %q after cancelling an ask", m.ed.kill)
 	}
 }
+
+func TestKeepDialogStaysOpen(t *testing.T) {
+	m, _ := newDialogApp(t)
+	picks := 0
+	m.app.chooseKeep("Pick", selectorItemsFromStrings([]string{"alpha", "beta"}), false, func(item selectorItem) tea.Cmd {
+		picks++
+		m.app.sel.setItemsKeep([]selectorItem{{id: item.id, label: item.id + "!"}})
+		return nil
+	})
+	m = step(t, m, enterKey())
+	if picks != 1 {
+		t.Fatalf("picks = %d", picks)
+	}
+	if m.app.dlg == nil || m.app.sel == nil {
+		t.Fatalf("dialog = %#v selector = %#v", m.app.dlg, m.app.sel)
+	}
+	if item, _ := m.app.sel.selected(); item.id != "alpha" || item.label != "alpha!" {
+		t.Fatalf("selected = %#v", item)
+	}
+}
+
+func TestNonKeepDialogCloses(t *testing.T) {
+	m, _ := newDialogApp(t)
+	m.app.choose("Pick", selectorItemsFromStrings([]string{"alpha"}), false, func(selectorItem) tea.Cmd {
+		return nil
+	})
+	m = step(t, m, enterKey())
+	if m.app.dlg != nil || m.app.sel != nil || m.app.selKind != selNone {
+		t.Fatalf("dialog = %#v selector = %#v kind = %#v", m.app.dlg, m.app.sel, m.app.selKind)
+	}
+}
