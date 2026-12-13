@@ -217,3 +217,60 @@ func contains(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestPromptDiscardsPartialReplyOnFailover(t *testing.T) {
+	comp := &fakeStreamer{hook: func(_ context.Context, req llm.ChatRequest, onDelta func(llm.Delta)) (llm.ChatResponse, error) {
+		if req.Provider == "openai" {
+			onDelta(llm.Delta{Content: "Hel"})
+			return llm.ChatResponse{}, &llm.HTTPError{Status: 429}
+		}
+		onDelta(llm.Delta{Content: "Hello"})
+		return llm.ChatResponse{Content: "Hello", FinishReason: "stop"}, nil
+	}}
+	_, session, sub := failoverSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"})
+	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	if err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if stop != acp.StopEndTurn {
+		t.Fatalf("stop = %q, want end_turn", stop)
+	}
+	messages := chunkText(drain(sub), agent.EventMessageChunk)
+	if len(messages) != 3 {
+		t.Fatalf("messages = %q", messages)
+	}
+	if messages[0] != "Hel" || messages[2] != "Hello" {
+		t.Fatalf("messages = %q", messages)
+	}
+	notice := messages[1]
+	want := "partial reply from openai/gpt-5 discarded (rate limited); retrying with zai/glm-5"
+	if !strings.Contains(notice, want) {
+		t.Fatalf("notice = %q, want it to hold %q", notice, want)
+	}
+	requests := comp.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("requests = %d, want 2", len(requests))
+	}
+	for _, message := range requests[1].Messages {
+		if message.Role == "assistant" {
+			t.Fatalf("retry history holds a partial assistant message: %+v", requests[1].Messages)
+		}
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("again")}); err != nil {
+		t.Fatalf("second prompt: %v", err)
+	}
+	history := comp.Requests()[2].Messages
+	assistants := 0
+	for _, message := range history {
+		if message.Role != "assistant" {
+			continue
+		}
+		assistants++
+		if message.Content != "Hello" {
+			t.Fatalf("assistant history = %q, want Hello", message.Content)
+		}
+	}
+	if assistants != 1 {
+		t.Fatalf("assistant messages = %d, want 1: %+v", assistants, history)
+	}
+}

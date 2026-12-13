@@ -788,7 +788,7 @@ func (s *session) completeWithFailover(ctx context.Context, opts Options, messag
 		if !ok {
 			return llm.ChatResponse{}, model, fmt.Errorf("the model %q must be provider/model", model)
 		}
-		response, err := s.complete(ctx, opts.Client, llm.ChatRequest{
+		response, partial, err := s.complete(ctx, opts.Client, llm.ChatRequest{
 			Provider:        provider,
 			Model:           id,
 			Messages:        messages,
@@ -815,12 +815,12 @@ func (s *session) completeWithFailover(ctx context.Context, opts Options, messag
 		if !ok {
 			return llm.ChatResponse{}, model, &failover.ExhaustedError{Slot: "model", Attempts: attempts}
 		}
-		s.switchModel(model, next, reason)
+		s.switchModel(model, next, reason, partial)
 		model = next
 	}
 }
 
-func (s *session) switchModel(previous, next, reason string) {
+func (s *session) switchModel(previous, next, reason string, partial bool) {
 	s.setModel(next)
 	if err := s.emit(configOptionUpdate{
 		SessionUpdate: acp.UpdateConfigOption,
@@ -828,36 +828,41 @@ func (s *session) switchModel(previous, next, reason string) {
 	}); err != nil {
 		s.logger.Debug("apiagent: session update", "error", err)
 	}
-	if err := s.emitMessage(fmt.Sprintf("Switched to %s (%s: %s)", next, previous, reason)); err != nil {
+	notice := fmt.Sprintf("Switched to %s (%s: %s)", next, previous, reason)
+	if partial {
+		notice = fmt.Sprintf("\n\n— partial reply from %s discarded (%s); retrying with %s —\n\n", previous, reason, next)
+	}
+	if err := s.emitMessage(notice); err != nil {
 		s.logger.Debug("apiagent: session update", "error", err)
 	}
 }
 
-func (s *session) complete(ctx context.Context, client Completer, request llm.ChatRequest) (llm.ChatResponse, error) {
+func (s *session) complete(ctx context.Context, client Completer, request llm.ChatRequest) (llm.ChatResponse, bool, error) {
 	streamer, ok := client.(StreamCompleter)
 	if !ok {
 		response, err := client.Complete(ctx, request)
 		if err != nil {
-			return llm.ChatResponse{}, err
+			return llm.ChatResponse{}, false, err
 		}
 		if err := ctx.Err(); err != nil {
-			return llm.ChatResponse{}, err
+			return llm.ChatResponse{}, false, err
 		}
 		if response.Reasoning != "" {
 			if err := s.emitThought(response.Reasoning); err != nil {
-				return llm.ChatResponse{}, err
+				return llm.ChatResponse{}, false, err
 			}
 		}
 		if response.Content != "" {
 			if err := s.emitMessage(response.Content); err != nil {
-				return llm.ChatResponse{}, err
+				return llm.ChatResponse{}, false, err
 			}
 		}
-		return response, nil
+		return response, false, nil
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var emitErr error
+	partial := false
 	response, err := streamer.Stream(streamCtx, request, func(delta llm.Delta) {
 		if emitErr != nil {
 			return
@@ -870,6 +875,7 @@ func (s *session) complete(ctx context.Context, client Completer, request llm.Ch
 			}
 		}
 		if delta.Content != "" {
+			partial = true
 			if err := s.emitMessage(delta.Content); err != nil {
 				emitErr = err
 				cancel()
@@ -877,12 +883,12 @@ func (s *session) complete(ctx context.Context, client Completer, request llm.Ch
 		}
 	})
 	if emitErr != nil {
-		return llm.ChatResponse{}, emitErr
+		return llm.ChatResponse{}, partial, emitErr
 	}
 	if err != nil {
-		return llm.ChatResponse{}, err
+		return llm.ChatResponse{}, partial, err
 	}
-	return response, nil
+	return response, partial, nil
 }
 
 func (s *session) emitThought(text string) error {
