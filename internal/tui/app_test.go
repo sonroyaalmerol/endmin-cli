@@ -222,7 +222,16 @@ func TestToolBlockCollapsesAndExpands(t *testing.T) {
 		ToolCallID: "call-1",
 		Status:     acp.ToolStatusCompleted,
 	}}})
-	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "run tests") {
+	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "✓ run tests") {
+		t.Fatalf("committed = %q", m.committed)
+	}
+
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventToolCall, Data: acp.ToolCallUpdate{
+		ToolCallID: "call-2",
+		Title:      "broken tool",
+		Status:     acp.ToolStatusFailed,
+	}}})
+	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "✗ broken tool") {
 		t.Fatalf("committed = %q", m.committed)
 	}
 }
