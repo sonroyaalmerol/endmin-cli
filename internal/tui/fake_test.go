@@ -63,6 +63,7 @@ type fakeRun struct {
 	permissions [][2]string
 	uiCalls     []fakeUICall
 	models      []string
+	unpins      int
 	efforts     []string
 	closeCalls  int
 	state       core.State
@@ -119,6 +120,19 @@ func (r *fakeRun) SetModel(ctx context.Context, model string) error {
 	defer r.mu.Unlock()
 	r.models = append(r.models, model)
 	return nil
+}
+
+func (r *fakeRun) Unpin(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.unpins++
+	return nil
+}
+
+func (r *fakeRun) recordedUnpins() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.unpins
 }
 
 func (r *fakeRun) SetEffort(ctx context.Context, effort string) error {

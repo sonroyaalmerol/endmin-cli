@@ -48,6 +48,7 @@ type Task struct {
 	Cwd     string   `json:"cwd,omitempty"`
 	AddDirs []string `json:"addDirs,omitempty"`
 	Model   string   `json:"model,omitempty"`
+	Pin     string   `json:"pin,omitempty"`
 	Effort  string   `json:"effort,omitempty"`
 	Resume  *Resume  `json:"resume,omitempty"`
 }
@@ -222,6 +223,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Cwd:           cwd,
 		AddDirs:       addDirs,
 		Model:         run.model,
+		Pin:           task.Pin,
 		Effort:        run.effort,
 		BridgeCommand: c.opts.bridge,
 		AgentProfile:  run.profile,
@@ -750,6 +752,17 @@ func (r *Run) SetModel(ctx context.Context, model string) error {
 	if !r.host.PinModel(model) {
 		return fmt.Errorf("%w: model %s", ErrInvalidOption, model)
 	}
+	return nil
+}
+
+func (r *Run) Unpin(ctx context.Context) error {
+	if ctx == nil {
+		return ErrNilContext
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.host.UnpinModel()
 	return nil
 }
 

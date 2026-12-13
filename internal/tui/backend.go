@@ -19,6 +19,7 @@ type Runner interface {
 	RespondPermission(requestID, optionID string) error
 	RespondUI(id, value string, ok bool) error
 	SetModel(ctx context.Context, model string) error
+	Unpin(ctx context.Context) error
 	SetEffort(ctx context.Context, effort string) error
 	State() core.State
 	Checkpoint() core.Checkpoint
