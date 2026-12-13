@@ -223,3 +223,32 @@ func TestTranscriptPushUserCommitsImmediately(t *testing.T) {
 		t.Fatal("expected no live blocks")
 	}
 }
+
+func TestNoticeMarkers(t *testing.T) {
+	tr := newTestTranscript()
+	tr.pushNotice("info", "one")
+	tr.pushNotice("success", "two")
+	tr.pushNotice("warning", "three")
+	tr.pushNotice("error", "four")
+	view := stripped(tr.render())
+	for _, want := range []string{"• one", "✓ two", "! three", "✗ four"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view missing %q:\n%s", want, view)
+		}
+	}
+	if tr.blocks[0].text != "one" || tr.blocks[1].text != "two" {
+		t.Fatalf("blocks = %#v", tr.blocks)
+	}
+}
+
+func TestNoticeContinuationIndent(t *testing.T) {
+	tr := newTestTranscript()
+	tr.pushNotice("info", "first\nsecond")
+	view := stripped(tr.render())
+	if !strings.Contains(view, "• first\n  second") {
+		t.Fatalf("view = %q", view)
+	}
+	if tr.blocks[0].text != "first\nsecond" {
+		t.Fatalf("text = %q", tr.blocks[0].text)
+	}
+}

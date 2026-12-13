@@ -208,7 +208,7 @@ func (a *app) setChainList(slot configops.Slot, list []string) tea.Cmd {
 
 func (a *app) stageSaved(text, kind, name string) tea.Cmd {
 	return func() tea.Msg {
-		return configResultMsg{level: "info", text: text, next: func() tea.Cmd {
+		return configResultMsg{level: "success", text: text, next: func() tea.Cmd {
 			return a.openStageMenu(kind, name)
 		}}
 	}
@@ -224,7 +224,7 @@ func (a *app) resetAllChains() tea.Cmd {
 		return a.commitCmd()
 	}
 	return func() tea.Msg {
-		return configResultMsg{level: "info", text: "reset all stage models"}
+		return configResultMsg{level: "success", text: "reset all stage models"}
 	}
 }
 

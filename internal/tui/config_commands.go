@@ -124,7 +124,7 @@ func (a *app) settingResult(key, value string, restart bool, err error) tea.Cmd 
 	if restart {
 		text += "; restart endmin to apply"
 	}
-	a.notice("info", text)
+	a.notice("success", text)
 	return a.commitCmd()
 }
 

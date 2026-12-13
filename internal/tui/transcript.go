@@ -344,14 +344,28 @@ func (t *transcript) renderPlan(entries []planEntryData) string {
 }
 
 func (t *transcript) renderNotice(level, text string) string {
+	marker := "• "
+	style := t.st.noticeInfo
 	switch level {
-	case "error":
-		return t.st.noticeError.Render(text)
+	case "success":
+		marker = "✓ "
+		style = t.st.success
 	case "warning":
-		return t.st.noticeWarn.Render(text)
-	default:
-		return t.st.noticeInfo.Render(text)
+		marker = "! "
+		style = t.st.noticeWarn
+	case "error":
+		marker = "✗ "
+		style = t.st.noticeError
 	}
+	lines := strings.Split(text, "\n")
+	for i := range lines {
+		if i == 0 {
+			lines[i] = style.Render(marker + lines[i])
+			continue
+		}
+		lines[i] = style.Render("  " + lines[i])
+	}
+	return strings.Join(lines, "\n")
 }
 
 func toolStatusIcon(status string, st styles) string {
@@ -482,6 +496,8 @@ func noticeLevel(level string) string {
 		return "error"
 	case "warning", "warn":
 		return "warning"
+	case "success":
+		return "success"
 	default:
 		return "info"
 	}

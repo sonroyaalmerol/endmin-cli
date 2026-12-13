@@ -91,7 +91,7 @@ func (a *app) loginProvider(name string) tea.Cmd {
 			if err := svc.Login(name, key); err != nil {
 				return configResultMsg{level: "error", text: "login: " + err.Error()}
 			}
-			return configResultMsg{level: "info", text: "saved key for " + name}
+			return configResultMsg{level: "success", text: "saved key for " + name}
 		}
 	})
 	return nil
@@ -108,7 +108,7 @@ func (a *app) agyLogin() tea.Cmd {
 				if err := svc.AgySaveToken(raw); err != nil {
 					return configResultMsg{level: "error", text: configops.AgyErrorMessage(err)}
 				}
-				return configResultMsg{level: "info", text: "saved the " + agyProvider + " token"}
+				return configResultMsg{level: "success", text: "saved the " + agyProvider + " token"}
 			}
 		})
 		return nil
@@ -125,7 +125,7 @@ func (a *app) agyLogin() tea.Cmd {
 			if err != nil {
 				return configResultMsg{level: "error", text: configops.AgyErrorMessage(err)}
 			}
-			return configResultMsg{level: "info", text: "Connected as " + email}
+			return configResultMsg{level: "success", text: "Connected as " + email}
 		}
 	})
 	return a.commitCmd()
@@ -186,6 +186,6 @@ func (a *app) logoutProvider(name string) tea.Cmd {
 				}
 			}
 		}
-		return configResultMsg{level: "info", text: text}
+		return configResultMsg{level: "success", text: text}
 	}
 }

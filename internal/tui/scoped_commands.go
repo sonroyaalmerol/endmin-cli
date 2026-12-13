@@ -122,7 +122,7 @@ func (a *app) saveScoped(state *scopedState) tea.Cmd {
 	}
 	a.cycle = ids
 	a.cancelDialog()
-	a.notice("info", "saved the scoped models")
+	a.notice("success", "saved the scoped models")
 	return a.commitCmd()
 }
 

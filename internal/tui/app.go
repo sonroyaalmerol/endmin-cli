@@ -994,7 +994,7 @@ func (a *app) saveSelectorDefault() tea.Cmd {
 		a.notice("error", "settings: "+err.Error())
 		return tea.Batch(apply, a.commitCmd())
 	}
-	a.notice("info", "saved as default")
+	a.notice("success", "saved as default")
 	return tea.Batch(apply, a.commitCmd())
 }
 
