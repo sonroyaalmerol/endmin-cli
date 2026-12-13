@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -740,4 +742,8 @@ func decodeInput(raw json.RawMessage) (map[string]any, error) {
 		return map[string]any{}, nil
 	}
 	return input, nil
+}
+
+func Commands() []string {
+	return slices.Sorted(maps.Keys(commandNames))
 }
