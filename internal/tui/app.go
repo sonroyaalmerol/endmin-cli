@@ -1,0 +1,1109 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+)
+
+const (
+	exitArmTimeout = 2 * time.Second
+	closeTimeout   = 5 * time.Second
+)
+
+var effortLevels = []string{"low", "medium", "high"}
+
+type Options struct {
+	Backend Backend
+	Cwd     string
+	AddDirs []string
+	Model   string
+	Effort  string
+	Prompt  string
+	Version string
+	Files   func(ctx context.Context, cwd string) ([]string, error)
+	Branch  func(cwd string) string
+	Home    string
+}
+
+type pendingKind int
+
+const (
+	pendingSteer pendingKind = iota
+	pendingFollow
+)
+
+type pendingInput struct {
+	text string
+	kind pendingKind
+}
+
+type selectorKind int
+
+const (
+	selNone selectorKind = iota
+	selModel
+	selEffort
+	selPermission
+	selUI
+)
+
+type Model struct {
+	*app
+}
+
+type app struct {
+	opts   Options
+	st     styles
+	width  int
+	height int
+
+	tr   *transcript
+	ed   editor
+	comp *completer
+	sel  *selector
+
+	selKind     selectorKind
+	selPrompt   permissionPromptData
+	selUI       uiRequestData
+	perms       []permissionPromptData
+	uiQueue     []uiRequestData
+	uiReq       *uiRequestData
+	uiDraft     string
+	filesFn     func(ctx context.Context, cwd string) ([]string, error)
+	branchFn    func(cwd string) string
+	listenHook  func(sub *core.Subscription) tea.Cmd
+	run         Runner
+	sub         *core.Subscription
+	done        chan struct{}
+	ctx         context.Context
+	listening   bool
+	turns       int
+	startPend   bool
+	pending     []pendingInput
+	models      []core.Model
+	files       []string
+	branch      string
+	stage       string
+	usage       *usageData
+	model       string
+	effort      string
+	expandTools bool
+	hideThink   bool
+	committed   []string
+	exitArmed   bool
+	quitting    bool
+	statuses    map[string]string
+	widgets     map[string][]string
+}
+
+func New(opts Options) Model {
+	a := &app{
+		opts:     opts,
+		st:       newStyles(),
+		width:    80,
+		height:   24,
+		done:     make(chan struct{}),
+		model:    opts.Model,
+		effort:   opts.Effort,
+		statuses: map[string]string{},
+		widgets:  map[string][]string{},
+	}
+	if a.opts.Cwd == "" {
+		if cwd, err := os.Getwd(); err == nil {
+			a.opts.Cwd = cwd
+		}
+	}
+	if a.opts.Home == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			a.opts.Home = home
+		}
+	}
+	a.ctx = baseContext{done: a.done}
+	a.filesFn = opts.Files
+	if a.filesFn == nil {
+		a.filesFn = defaultFiles
+	}
+	a.branchFn = opts.Branch
+	if a.branchFn == nil {
+		a.branchFn = defaultBranch
+	}
+	a.branch = a.branchFn(a.opts.Cwd)
+	a.tr = newTranscript(a.st)
+	a.tr.setSize(a.width)
+	a.tr.setOptions(renderOpts{})
+	a.ed = newEditor(a.width, a.st)
+	a.comp = newCompleter(commandList())
+	a.listenHook = func(sub *core.Subscription) tea.Cmd {
+		return listen(sub, a.done)
+	}
+	return Model{app: a}
+}
+
+func Run(ctx context.Context, opts Options, in io.Reader, out io.Writer) error {
+	model := New(opts)
+	programOpts := []tea.ProgramOption{tea.WithInput(in), tea.WithOutput(out)}
+	if ctx != nil {
+		programOpts = append(programOpts, tea.WithContext(ctx))
+	}
+	program := tea.NewProgram(model, programOpts...)
+	final, err := program.Run()
+	if done, ok := final.(Model); ok {
+		done.shutdown()
+	}
+	if err != nil && (errors.Is(err, tea.ErrProgramKilled) || errors.Is(err, tea.ErrInterrupted)) {
+		return nil
+	}
+	return err
+}
+
+func (m Model) Init() tea.Cmd {
+	cmds := []tea.Cmd{m.app.ed.focus(), m.app.loadModels(), m.app.loadFiles()}
+	if prompt := strings.TrimSpace(m.opts.Prompt); prompt != "" {
+		m.app.opts.Prompt = ""
+		cmds = append(cmds, m.app.submit(prompt, false))
+	}
+	return tea.Batch(cmds...)
+}
+
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.app.resize(msg.Width)
+		return m, nil
+	case tea.KeyPressMsg:
+		return m, m.app.handleKey(msg)
+	case eventMsg:
+		m.app.listening = false
+		m.app.handleEvent(msg.ev)
+		cmds := []tea.Cmd{m.app.commitCmd()}
+		if listen := m.app.rearm(); listen != nil {
+			cmds = append(cmds, listen)
+		}
+		return m, tea.Batch(cmds...)
+	case runStartedMsg:
+		m.app.startPend = false
+		m.app.turns = 0
+		m.app.run = msg.run
+		m.app.sub = msg.sub
+		m.app.listening = false
+		return m, m.app.rearm()
+	case runClosedMsg:
+		if m.app.sub == msg.sub {
+			m.app.listening = false
+			m.app.sub = nil
+			m.app.run = nil
+			m.app.turns = 0
+			m.app.startPend = false
+		}
+		return m, nil
+	case runErrMsg:
+		m.app.startPend = false
+		m.app.turns = 0
+		m.app.notice("error", msg.err.Error())
+		return m, m.app.commitCmd()
+	case modelsMsg:
+		if msg.err != nil {
+			return m, nil
+		}
+		m.app.models = msg.models
+		return m, nil
+	case filesMsg:
+		if msg.err != nil {
+			return m, nil
+		}
+		m.app.files = msg.files
+		m.app.comp.setFiles(msg.files)
+		return m, nil
+	case actionErrMsg:
+		m.app.notice("error", msg.op+": "+msg.err.Error())
+		return m, m.app.commitCmd()
+	case externalEditMsg:
+		if msg.err != nil {
+			m.app.notice("error", "editor: "+msg.err.Error())
+			return m, m.app.commitCmd()
+		}
+		m.app.ed.setValue(msg.text)
+		m.app.refreshCompletion()
+		return m, nil
+	case exitArmExpiredMsg:
+		m.app.exitArmed = false
+		return m, nil
+	case renderTickMsg:
+		return m, nil
+	default:
+		return m, m.app.forward(msg)
+	}
+}
+
+func (m Model) View() tea.View {
+	view := tea.NewView(m.app.view())
+	view.KeyboardEnhancements = tea.KeyboardEnhancements{ReportEventTypes: true}
+	return view
+}
+
+func (a *app) resize(width int) {
+	if width <= 0 {
+		return
+	}
+	a.width = width
+	a.tr.setSize(width)
+	a.ed.setSize(width)
+}
+
+func (a *app) busy() bool {
+	return a.startPend || a.turns > 0
+}
+
+func (a *app) notice(level, text string) {
+	a.tr.pushNotice(level, text)
+}
+
+func (a *app) commitCmd() tea.Cmd {
+	text, ok := a.tr.commitPrefix()
+	if !ok {
+		return nil
+	}
+	a.committed = append(a.committed, text)
+	return tea.Println(text)
+}
+
+func (a *app) forward(msg tea.Msg) tea.Cmd {
+	var cmd tea.Cmd
+	a.ed.ta, cmd = a.ed.ta.Update(msg)
+	return cmd
+}
+
+func (a *app) refreshCompletion() {
+	a.comp.close()
+	a.comp.update(a.ed.value(), a.ed.cursorOffset())
+	if a.comp.active() && len(a.comp.items) == 1 && a.ed.value() == a.comp.items[0] {
+		a.comp.close()
+	}
+}
+
+func (a *app) loadModels() tea.Cmd {
+	backend := a.opts.Backend
+	if backend == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		models, err := backend.Models(a.ctx)
+		return modelsMsg{models: models, err: err}
+	}
+}
+
+func (a *app) loadFiles() tea.Cmd {
+	filesFn := a.filesFn
+	cwd := a.opts.Cwd
+	if filesFn == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		files, err := filesFn(a.ctx, cwd)
+		return filesMsg{files: files, err: err}
+	}
+}
+
+func (a *app) rearm() tea.Cmd {
+	if a.sub == nil || a.listening || a.listenHook == nil {
+		return nil
+	}
+	cmd := a.listenHook(a.sub)
+	a.listening = cmd != nil
+	return cmd
+}
+
+func (a *app) handleEvent(ev core.Event) {
+	data := decode(ev)
+	if a.tr.apply(ev) {
+		a.exitArmed = false
+	}
+	switch ev.Type {
+	case eventTurnStart:
+		a.startPend = false
+		a.turns++
+		a.movePending()
+	case eventTurnEnd:
+		if a.turns > 0 {
+			a.turns--
+		}
+		a.startPend = false
+	case eventModelUpdate:
+		if value, ok := data.(modelUpdateData); ok && value.Model != "" {
+			a.model = value.Model
+		}
+	case eventEffortUpdate:
+		if value, ok := data.(effortUpdateData); ok && value.Effort != "" {
+			a.effort = value.Effort
+		}
+	case eventUsage:
+		if value, ok := data.(usageData); ok {
+			usage := value
+			a.usage = &usage
+		}
+	case eventStageUpdate:
+		if value, ok := data.(stageUpdateData); ok && value.Name != "" {
+			a.stage = value.Name
+		}
+	case eventSessionStart:
+		if value, ok := data.(sessionStartData); ok && value.Name != "" {
+			a.stage = value.Name
+		}
+	case eventPermissionRequest:
+		if value, ok := data.(permissionPromptData); ok {
+			a.queuePermission(value)
+		}
+	case eventPermissionResolved:
+		if value, ok := data.(permissionResolvedData); ok {
+			a.resolvePermission(value.RequestID)
+		}
+	case eventUIRequest:
+		if value, ok := data.(uiRequestData); ok {
+			a.queueUI(value)
+		}
+	case eventUIStatus:
+		if value, ok := data.(statusData); ok {
+			if value.Key == "" {
+				return
+			}
+			if value.Text == "" {
+				delete(a.statuses, value.Key)
+				return
+			}
+			a.statuses[value.Key] = value.Text
+		}
+	case eventUIWidget:
+		if value, ok := data.(widgetData); ok {
+			if value.Key == "" {
+				return
+			}
+			if len(value.Lines) == 0 {
+				delete(a.widgets, value.Key)
+				return
+			}
+			a.widgets[value.Key] = append([]string(nil), value.Lines...)
+		}
+	}
+}
+
+func (a *app) movePending() {
+	for _, item := range a.pending {
+		a.tr.pushUser(item.text)
+	}
+	a.pending = nil
+}
+
+func (a *app) submit(text string, followUp bool) tea.Cmd {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	a.comp.close()
+	a.ed.pushHistory(text)
+	a.ed.reset()
+	a.exitArmed = false
+	if name, arg, ok := localCommand(text); ok {
+		return a.local(name, arg)
+	}
+	if _, ok := workflowCommand(text); ok && a.run == nil {
+		a.notice("warning", "start a task first")
+		return a.commitCmd()
+	}
+	a.tr.pushUser(text)
+	cmds := []tea.Cmd{a.commitCmd()}
+	if a.run == nil {
+		a.startPend = true
+		return tea.Batch(append(cmds, a.startRun(text))...)
+	}
+	if a.busy() {
+		kind := pendingSteer
+		next := a.steerCmd(text)
+		if followUp {
+			kind = pendingFollow
+			next = a.followUpCmd(text)
+		}
+		a.pending = append(a.pending, pendingInput{text: text, kind: kind})
+		return tea.Batch(append(cmds, next)...)
+	}
+	return tea.Batch(append(cmds, a.followUpCmd(text))...)
+}
+
+func (a *app) startRun(text string) tea.Cmd {
+	backend := a.opts.Backend
+	if backend == nil {
+		a.startPend = false
+		a.notice("error", "no backend configured")
+		return a.commitCmd()
+	}
+	task := core.Task{
+		Text:    text,
+		Cwd:     a.opts.Cwd,
+		AddDirs: append([]string(nil), a.opts.AddDirs...),
+		Model:   a.model,
+		Effort:  a.effort,
+	}
+	return func() tea.Msg {
+		run, err := backend.StartRun(a.ctx, task)
+		if err != nil {
+			return runErrMsg{err: err}
+		}
+		return runStartedMsg{run: run, sub: run.Subscribe()}
+	}
+}
+
+func (a *app) steerCmd(text string) tea.Cmd {
+	run := a.run
+	if run == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := run.Steer(a.ctx, text); err != nil {
+			return actionErrMsg{op: "steer", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *app) followUpCmd(text string) tea.Cmd {
+	run := a.run
+	if run == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := run.FollowUp(a.ctx, text); err != nil {
+			return actionErrMsg{op: "follow-up", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *app) abort() tea.Cmd {
+	run := a.run
+	if run == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := detachedContext(a, agent.DefaultCancelGrace+5*time.Second)
+		defer cancel()
+		if err := run.Abort(ctx); err != nil {
+			return actionErrMsg{op: "abort", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *app) closeRunCmd() tea.Cmd {
+	run := a.run
+	if run == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		ctx, cancel := detachedContext(a, closeTimeout)
+		defer cancel()
+		if err := run.Close(ctx); err != nil {
+			return actionErrMsg{op: "close", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *app) quit() tea.Cmd {
+	a.quitting = true
+	return tea.Batch(a.closeRunCmd(), tea.Quit)
+}
+
+func (a *app) shutdown() {
+	if run := a.run; run != nil {
+		ctx, cancel := context.WithTimeout(a.ctx, closeTimeout)
+		if err := run.Close(ctx); err != nil {
+			cancel()
+			return
+		}
+		cancel()
+	}
+	if a.done != nil {
+		select {
+		case <-a.done:
+		default:
+			close(a.done)
+		}
+	}
+}
+
+func (a *app) local(name, arg string) tea.Cmd {
+	switch name {
+	case "/model":
+		a.openModelSelector()
+	case "/thinking":
+		a.openEffortSelector()
+	case "/new":
+		return a.newSession()
+	case "/hotkeys":
+		a.notice("info", hotkeysText())
+		return a.commitCmd()
+	case "/quit", "/exit":
+		return a.quit()
+	}
+	return nil
+}
+
+func (a *app) newSession() tea.Cmd {
+	closeCmd := a.closeRunCmd()
+	if a.done != nil {
+		select {
+		case <-a.done:
+		default:
+			close(a.done)
+		}
+	}
+	a.done = make(chan struct{})
+	a.ctx = baseContext{done: a.done}
+	a.run = nil
+	a.sub = nil
+	a.listening = false
+	a.turns = 0
+	a.startPend = false
+	a.pending = nil
+	a.perms = nil
+	a.uiQueue = nil
+	a.uiReq = nil
+	a.uiDraft = ""
+	a.sel = nil
+	a.selKind = selNone
+	a.usage = nil
+	a.stage = ""
+	a.notice("info", "new session")
+	return tea.Batch(closeCmd, a.commitCmd())
+}
+
+func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
+	key := msg.String()
+	if a.exitArmed && key != "ctrl+c" {
+		a.exitArmed = false
+	}
+	if a.uiReq != nil {
+		switch key {
+		case "enter":
+			return a.respondUI(*a.uiReq, a.ed.value(), true)
+		case "esc":
+			return a.respondUI(*a.uiReq, "", false)
+		}
+		cmd := a.ed.update(msg)
+		a.refreshCompletion()
+		return cmd
+	}
+	if a.sel != nil {
+		if key == "ctrl+c" {
+			return a.cancelSelector()
+		}
+		item, closed, handled := a.sel.update(msg)
+		if handled {
+			if closed {
+				return a.cancelSelector()
+			}
+			if item != nil {
+				return a.chooseSelector(*item)
+			}
+			return nil
+		}
+		return nil
+	}
+	if a.comp.active() {
+		accepted, closed := a.comp.handle(msg)
+		if accepted {
+			value, position, ok := a.comp.accept(a.ed.value())
+			if ok {
+				a.ed.setValueAt(value, position)
+			}
+			a.refreshCompletion()
+			return nil
+		}
+		if closed {
+			return nil
+		}
+		switch key {
+		case "up", "down", "ctrl+p", "ctrl+n", "pgup", "pgdown":
+			return nil
+		}
+	}
+	switch key {
+	case "enter":
+		if a.ed.empty() {
+			return nil
+		}
+		return a.submit(a.ed.value(), false)
+	case "alt+enter":
+		if a.ed.empty() {
+			return nil
+		}
+		return a.submit(a.ed.value(), true)
+	case "esc":
+		return a.escape()
+	case "ctrl+c":
+		return a.ctrlC()
+	case "ctrl+d":
+		if !a.ed.empty() {
+			break
+		}
+		return a.quit()
+	case "ctrl+z":
+		return func() tea.Msg { return tea.Suspend() }
+	case "ctrl+l":
+		a.openModelSelector()
+		return nil
+	case "ctrl+p":
+		return a.cycleModel(1)
+	case "ctrl+shift+p", "alt+p":
+		return a.cycleModel(-1)
+	case "shift+tab":
+		return a.cycleEffort()
+	case "tab":
+		return nil
+	case "ctrl+o":
+		a.expandTools = !a.expandTools
+		a.tr.setOptions(renderOpts{expandTools: a.expandTools, hideThinking: a.hideThink})
+		return nil
+	case "ctrl+t":
+		a.hideThink = !a.hideThink
+		a.tr.setOptions(renderOpts{expandTools: a.expandTools, hideThinking: a.hideThink})
+		return nil
+	case "ctrl+g":
+		return a.ed.externalEditor()
+	case "up":
+		if a.ed.atFirstLine() && a.ed.prevHistory() {
+			return nil
+		}
+	case "down":
+		if a.ed.atLastLine() && a.ed.nextHistory() {
+			return nil
+		}
+	}
+	cmd := a.ed.update(msg)
+	a.refreshCompletion()
+	return cmd
+}
+
+func (a *app) escape() tea.Cmd {
+	if !a.busy() {
+		return nil
+	}
+	return a.abort()
+}
+
+func (a *app) ctrlC() tea.Cmd {
+	if !a.ed.empty() {
+		a.ed.reset()
+		a.comp.close()
+		return nil
+	}
+	if a.exitArmed {
+		return a.quit()
+	}
+	a.exitArmed = true
+	a.notice("info", "press ctrl+c again to exit")
+	return tea.Batch(a.commitCmd(), tea.Tick(exitArmTimeout, func(time.Time) tea.Msg {
+		return exitArmExpiredMsg{}
+	}))
+}
+
+func (a *app) applyModel(id string) tea.Cmd {
+	a.model = id
+	run := a.run
+	if run == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := run.SetModel(a.ctx, id); err != nil {
+			return actionErrMsg{op: "model", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *app) cycleModel(delta int) tea.Cmd {
+	if len(a.models) == 0 {
+		return nil
+	}
+	index := 0
+	for i, model := range a.models {
+		if model.ID == a.model {
+			index = i
+			break
+		}
+	}
+	next := (index + delta) % len(a.models)
+	if next < 0 {
+		next += len(a.models)
+	}
+	return a.applyModel(a.models[next].ID)
+}
+
+func (a *app) openModelSelector() {
+	items := make([]selectorItem, 0, len(a.models))
+	for _, model := range a.models {
+		items = append(items, selectorItem{id: model.ID, label: model.ID, detail: model.Name})
+	}
+	sel := newSelector("Model", items, true)
+	for i, item := range sel.visible {
+		if item.id == a.model {
+			sel.cursor = i
+			break
+		}
+	}
+	a.sel = sel
+	a.selKind = selModel
+}
+
+func (a *app) effortChoices() []string {
+	choices := append([]string(nil), effortLevels...)
+	if a.effort == "" {
+		return choices
+	}
+	for _, level := range choices {
+		if level == a.effort {
+			return choices
+		}
+	}
+	return append(choices, a.effort)
+}
+
+func (a *app) openEffortSelector() {
+	items := selectorItemsFromStrings(a.effortChoices())
+	sel := newSelector("Thinking", items, false)
+	for i, item := range sel.visible {
+		if item.id == a.effort {
+			sel.cursor = i
+			break
+		}
+	}
+	a.sel = sel
+	a.selKind = selEffort
+}
+
+func (a *app) applyEffort(level string) tea.Cmd {
+	a.effort = level
+	run := a.run
+	if run == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := run.SetEffort(a.ctx, level); err != nil {
+			return actionErrMsg{op: "effort", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *app) cycleEffort() tea.Cmd {
+	choices := a.effortChoices()
+	index := -1
+	for i, level := range choices {
+		if level == a.effort {
+			index = i
+			break
+		}
+	}
+	next := choices[(index+1)%len(choices)]
+	return a.applyEffort(next)
+}
+
+func (a *app) chooseSelector(item selectorItem) tea.Cmd {
+	switch a.selKind {
+	case selModel:
+		a.closeSelector()
+		return a.applyModel(item.id)
+	case selEffort:
+		a.closeSelector()
+		return a.applyEffort(item.id)
+	case selPermission:
+		prompt := a.selPrompt
+		a.nextPermission()
+		return a.respondPermission(prompt.RequestID, item.id)
+	case selUI:
+		request := a.selUI
+		a.clearUI()
+		return a.respondUI(request, item.id, true)
+	}
+	return nil
+}
+
+func (a *app) cancelSelector() tea.Cmd {
+	switch a.selKind {
+	case selPermission:
+		prompt := a.selPrompt
+		a.nextPermission()
+		if option, ok := rejectOption(prompt); ok {
+			return a.respondPermission(prompt.RequestID, option.OptionID)
+		}
+	case selUI:
+		request := a.selUI
+		a.clearUI()
+		return a.respondUI(request, "", false)
+	default:
+		a.closeSelector()
+	}
+	return nil
+}
+
+func (a *app) closeSelector() {
+	a.sel = nil
+	a.selKind = selNone
+}
+
+func (a *app) queuePermission(prompt permissionPromptData) {
+	a.perms = append(a.perms, prompt)
+	if a.sel == nil {
+		a.showPermission()
+	}
+}
+
+func (a *app) showPermission() {
+	if len(a.perms) == 0 {
+		a.sel = nil
+		a.selKind = selNone
+		return
+	}
+	prompt := a.perms[0]
+	items := make([]selectorItem, 0, len(prompt.Options))
+	for _, option := range prompt.Options {
+		items = append(items, selectorItem{id: option.OptionID, label: option.Name, detail: option.Kind})
+	}
+	a.sel = newSelector(toolTitle(prompt.ToolCall), items, false)
+	a.selKind = selPermission
+	a.selPrompt = prompt
+}
+
+func (a *app) nextPermission() {
+	if len(a.perms) > 0 {
+		a.perms = a.perms[1:]
+	}
+	a.sel = nil
+	a.selKind = selNone
+	if len(a.perms) > 0 {
+		a.showPermission()
+		return
+	}
+	a.showUI()
+}
+
+func (a *app) resolvePermission(requestID string) {
+	kept := a.perms[:0]
+	for _, prompt := range a.perms {
+		if prompt.RequestID != requestID {
+			kept = append(kept, prompt)
+		}
+	}
+	a.perms = kept
+	if a.selKind == selPermission && a.selPrompt.RequestID == requestID {
+		a.sel = nil
+		a.selKind = selNone
+		if len(a.perms) > 0 {
+			a.showPermission()
+		} else {
+			a.showUI()
+		}
+	}
+}
+
+func (a *app) respondPermission(requestID, optionID string) tea.Cmd {
+	run := a.run
+	if run == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := run.RespondPermission(requestID, optionID); err != nil {
+			return actionErrMsg{op: "permission", err: err}
+		}
+		return nil
+	}
+}
+
+func rejectOption(prompt permissionPromptData) (permissionOptionData, bool) {
+	for _, option := range prompt.Options {
+		if option.Kind == "reject_once" {
+			return option, true
+		}
+	}
+	for _, option := range prompt.Options {
+		if option.Kind == "reject_always" {
+			return option, true
+		}
+	}
+	return permissionOptionData{}, false
+}
+
+func (a *app) queueUI(request uiRequestData) {
+	if a.sel != nil || a.uiReq != nil {
+		a.uiQueue = append(a.uiQueue, request)
+		return
+	}
+	a.showUIRequest(request)
+}
+
+func (a *app) showUI() {
+	if len(a.uiQueue) == 0 || a.sel != nil || a.uiReq != nil {
+		return
+	}
+	request := a.uiQueue[0]
+	a.uiQueue = a.uiQueue[1:]
+	a.showUIRequest(request)
+}
+
+func (a *app) showUIRequest(request uiRequestData) {
+	switch request.Kind {
+	case "editor":
+		a.uiReq = &request
+		a.uiDraft = a.ed.value()
+		a.ed.setValue(request.Content)
+		a.refreshCompletion()
+	case "select":
+		a.sel = newSelector(request.Title, selectorItemsFromStrings(request.Options), false)
+		a.selKind = selUI
+		a.selUI = request
+	default:
+		a.sel = newSelector(request.Title, selectorItemsFromStrings(request.Options), false)
+		a.selKind = selUI
+		a.selUI = request
+	}
+}
+
+func (a *app) clearUI() {
+	if a.uiReq != nil {
+		a.ed.setValue(a.uiDraft)
+		a.uiDraft = ""
+		a.uiReq = nil
+		a.refreshCompletion()
+	}
+	a.sel = nil
+	a.selKind = selNone
+}
+
+func (a *app) respondUI(request uiRequestData, value string, ok bool) tea.Cmd {
+	run := a.run
+	a.clearUI()
+	a.showUI()
+	if run == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := run.RespondUI(request.RequestID, value, ok); err != nil {
+			return actionErrMsg{op: "ui", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *app) view() string {
+	parts := make([]string, 0, 8)
+	if live := a.tr.render(); live != "" {
+		parts = append(parts, live)
+	}
+	if a.busy() {
+		parts = append(parts, a.st.dim.Render("Working… (esc to interrupt)"))
+	}
+	if widget := a.widgetView(); widget != "" {
+		parts = append(parts, widget)
+	}
+	if queued := a.queuedView(); queued != "" {
+		parts = append(parts, queued)
+	}
+	if a.sel != nil {
+		parts = append(parts, a.sel.view(a.width, a.st))
+	} else {
+		if a.uiReq != nil && a.uiReq.Title != "" {
+			parts = append(parts, a.st.accent.Render(a.uiReq.Title))
+		}
+		if list := a.comp.view(a.width, a.st); list != "" {
+			parts = append(parts, list)
+		}
+		parts = append(parts, a.ed.view(a.st, a.effort))
+	}
+	parts = append(parts, a.footerState().render(a.width, a.st))
+	return strings.Join(parts, "\n")
+}
+
+func (a *app) queuedView() string {
+	if len(a.pending) == 0 {
+		return ""
+	}
+	lines := make([]string, 0, len(a.pending))
+	for _, item := range a.pending {
+		label := "queued"
+		if item.kind == pendingFollow {
+			label = "queued follow-up"
+		}
+		lines = append(lines, a.st.dim.Render("↳ "+label+": "+item.text))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (a *app) widgetView() string {
+	if len(a.widgets) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(a.widgets))
+	for key := range a.widgets {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	lines := make([]string, 0, len(keys))
+	for _, key := range keys {
+		for _, line := range a.widgets[key] {
+			lines = append(lines, a.st.dim.Render(line))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (a *app) footerState() footerState {
+	usage := a.usage
+	return footerState{
+		cwd:      a.opts.Cwd,
+		home:     a.opts.Home,
+		branch:   a.branch,
+		stage:    a.stage,
+		model:    a.model,
+		effort:   a.effort,
+		usage:    usage,
+		statuses: a.statuses,
+	}
+}
+
+type baseContext struct {
+	done <-chan struct{}
+}
+
+func (c baseContext) Deadline() (time.Time, bool) {
+	return time.Time{}, false
+}
+
+func (c baseContext) Done() <-chan struct{} {
+	return c.done
+}
+
+func (c baseContext) Err() error {
+	select {
+	case <-c.done:
+		return context.Canceled
+	default:
+		return nil
+	}
+}
+
+func (c baseContext) Value(key any) any {
+	return nil
+}
+
+func detachedContext(a *app, timeout time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(a.ctx), timeout)
+}

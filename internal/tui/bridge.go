@@ -10,7 +10,9 @@ type eventMsg struct {
 	ev core.Event
 }
 
-type runClosedMsg struct{}
+type runClosedMsg struct {
+	sub *core.Subscription
+}
 
 type runStartedMsg struct {
 	run Runner
@@ -45,11 +47,11 @@ func listen(sub *core.Subscription, done <-chan struct{}) tea.Cmd {
 		select {
 		case ev, ok := <-sub.Events():
 			if !ok {
-				return runClosedMsg{}
+				return runClosedMsg{sub: sub}
 			}
 			return eventMsg{ev: ev}
 		case <-done:
-			return runClosedMsg{}
+			return runClosedMsg{sub: sub}
 		}
 	}
 }

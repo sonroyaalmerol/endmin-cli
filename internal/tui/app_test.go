@@ -1,0 +1,544 @@
+package tui
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/workflow"
+)
+
+func enterKey() tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: tea.KeyEnter}
+}
+
+func altEnterKey() tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt}
+}
+
+func escKey() tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: tea.KeyEscape}
+}
+
+func tabKey() tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: tea.KeyTab}
+}
+
+func shiftTabKey() tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+}
+
+func newTestApp(t *testing.T) (Model, *fakeBackend, *fakeRun) {
+	t.Helper()
+	run := newFakeRun()
+	backend := &fakeBackend{
+		run: run,
+		models: []core.Model{
+			{ID: "test/one", Name: "One"},
+			{ID: "test/two", Name: "Two"},
+		},
+	}
+	m := New(Options{
+		Backend: backend,
+		Cwd:     "/home/tester/project",
+		Home:    "/home/tester",
+		Model:   "test/one",
+		Effort:  "medium",
+		Files: func(context.Context, string) ([]string, error) {
+			return []string{"internal/tui/app.go", "parser.go"}, nil
+		},
+		Branch: func(string) string { return "main" },
+	})
+	m.listenHook = nil
+	m.models = backend.models
+	m.ed.focus()
+	t.Cleanup(func() { run.sendClosed() })
+	return m, backend, run
+}
+
+func step(t *testing.T, m Model, msg tea.Msg) Model {
+	t.Helper()
+	_, cmd := m.Update(msg)
+	return drain(t, m, cmd)
+}
+
+func drain(t *testing.T, m Model, cmd tea.Cmd) Model {
+	t.Helper()
+	if cmd == nil {
+		return m
+	}
+	result := make(chan tea.Msg, 1)
+	go func() { result <- cmd() }()
+	select {
+	case msg := <-result:
+		switch value := msg.(type) {
+		case nil:
+			return m
+		case tea.BatchMsg:
+			for _, nested := range value {
+				m = drain(t, m, nested)
+			}
+			return m
+		default:
+			return step(t, m, msg)
+		}
+	case <-time.After(100 * time.Millisecond):
+		return m
+	}
+}
+
+func startTestRun(t *testing.T, m Model) Model {
+	t.Helper()
+	m.ed.setValue("hello")
+	m = step(t, m, enterKey())
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
+	return m
+}
+
+func TestFirstSubmitStartsRun(t *testing.T) {
+	m, backend, run := newTestApp(t)
+	m.ed.setValue("ship it")
+	m = step(t, m, enterKey())
+
+	starts := backend.starts()
+	if len(starts) != 1 {
+		t.Fatalf("starts = %d, want 1", len(starts))
+	}
+	task := starts[0]
+	if task.Text != "ship it" || task.Model != "test/one" || task.Effort != "medium" {
+		t.Fatalf("task = %#v", task)
+	}
+	if task.Cwd != "/home/tester/project" {
+		t.Fatalf("cwd = %q", task.Cwd)
+	}
+	if m.run != run {
+		t.Fatalf("run = %v, want the fake run", m.run)
+	}
+	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "ship it") {
+		t.Fatalf("committed = %q", m.committed)
+	}
+}
+
+func TestSubmitSemantics(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
+
+	m.ed.setValue("steer me")
+	m = step(t, m, enterKey())
+	m.ed.setValue("follow me")
+	m = step(t, m, altEnterKey())
+
+	steers, follows, _, _, _ := run.recorded()
+	if len(steers) != 1 || steers[0] != "steer me" {
+		t.Fatalf("steers = %#v", steers)
+	}
+	if len(follows) != 1 || follows[0] != "follow me" {
+		t.Fatalf("follows = %#v", follows)
+	}
+	if view := stripped(m.View().Content); !strings.Contains(view, "queued") {
+		t.Fatalf("view = %q, want the queue", view)
+	}
+
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+	m.ed.setValue("next")
+	m = step(t, m, enterKey())
+	_, follows, _, _, _ = run.recorded()
+	if len(follows) != 2 || follows[1] != "next" {
+		t.Fatalf("follows = %#v", follows)
+	}
+}
+
+func TestStreamingCommitsOnceAtTurnEnd(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m = startTestRun(t, m)
+	m = step(t, m, eventMsg{ev: messageChunk("Hello, ")})
+	m = step(t, m, eventMsg{ev: messageChunk("world")})
+
+	if view := stripped(m.View().Content); !strings.Contains(view, "Hello, world") {
+		t.Fatalf("view = %q", view)
+	}
+	if !m.busy() {
+		t.Fatal("model should be busy during the turn")
+	}
+
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+	joined := stripped(strings.Join(m.committed, "\n"))
+	if count := strings.Count(joined, "Hello, world"); count != 1 {
+		t.Fatalf("committed %d times: %q", count, joined)
+	}
+	if strings.Contains(stripped(m.View().Content), "Hello, world") {
+		t.Fatal("finalized text should not stay live")
+	}
+	if m.busy() {
+		t.Fatal("model should be idle after the turn")
+	}
+}
+
+func longToolCall(status string) core.Event {
+	return core.Event{Type: eventToolCall, Data: acp.ToolCallUpdate{
+		ToolCallID: "call-1",
+		Title:      "run tests",
+		Kind:       acp.ToolKindExecute,
+		Status:     status,
+		Content: []acp.ToolCallContent{{
+			Type: "content",
+			Content: &acp.ContentBlock{
+				Type: "text",
+				Text: "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight",
+			},
+		}},
+	}}
+}
+
+func TestToolBlockCollapsesAndExpands(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m = startTestRun(t, m)
+	m = step(t, m, eventMsg{ev: longToolCall(acp.ToolStatusPending)})
+
+	view := stripped(m.View().Content)
+	if !strings.Contains(view, "run tests") {
+		t.Fatalf("view = %q", view)
+	}
+	if !strings.Contains(view, "… 3 more lines (ctrl+o to expand)") {
+		t.Fatalf("view = %q, want the collapse hint", view)
+	}
+
+	m = step(t, m, ctrlKey('o'))
+	view = stripped(m.View().Content)
+	if strings.Contains(view, "more lines") {
+		t.Fatalf("view = %q, should be expanded", view)
+	}
+	if !strings.Contains(view, "eight") {
+		t.Fatalf("view = %q, want the full body", view)
+	}
+
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventToolCallUpdate, Data: acp.ToolCallUpdate{
+		ToolCallID: "call-1",
+		Status:     acp.ToolStatusCompleted,
+	}}})
+	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "run tests") {
+		t.Fatalf("committed = %q", m.committed)
+	}
+}
+
+func TestThinkingToggle(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m = startTestRun(t, m)
+	m = step(t, m, eventMsg{ev: thoughtChunk("secret reasoning")})
+	if view := stripped(m.View().Content); !strings.Contains(view, "secret reasoning") {
+		t.Fatalf("view = %q", view)
+	}
+	m = step(t, m, ctrlKey('t'))
+	view := stripped(m.View().Content)
+	if strings.Contains(view, "secret reasoning") {
+		t.Fatalf("view = %q, want hidden thinking", view)
+	}
+	if !strings.Contains(view, "Thinking…") {
+		t.Fatalf("view = %q, want the label", view)
+	}
+}
+
+func permissionEvent() core.Event {
+	return core.Event{Type: eventPermissionRequest, Data: agent.PermissionPrompt{
+		RequestID: "perm-1",
+		ToolCall:  acp.ToolCallUpdate{ToolCallID: "call-1", Title: "write the file"},
+		Options: []acp.PermissionOption{
+			{OptionID: "allow-once", Name: "Allow once", Kind: acp.PermissionAllowOnce},
+			{OptionID: "reject-once", Name: "Reject", Kind: acp.PermissionRejectOnce},
+		},
+	}}
+}
+
+func TestPermissionSelector(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
+	m = step(t, m, eventMsg{ev: permissionEvent()})
+
+	view := stripped(m.View().Content)
+	if !strings.Contains(view, "write the file") || !strings.Contains(view, "Allow once") {
+		t.Fatalf("view = %q", view)
+	}
+
+	m = step(t, m, enterKey())
+	calls := run.recordedPermissions()
+	if len(calls) != 1 || calls[0] != [2]string{"perm-1", "allow-once"} {
+		t.Fatalf("permissions = %#v", calls)
+	}
+	if m.sel != nil {
+		t.Fatal("selector should close after the answer")
+	}
+
+	m = step(t, m, eventMsg{ev: permissionEvent()})
+	m = step(t, m, escKey())
+	calls = run.recordedPermissions()
+	if len(calls) != 2 || calls[1] != [2]string{"perm-1", "reject-once"} {
+		t.Fatalf("permissions = %#v", calls)
+	}
+
+	m = step(t, m, eventMsg{ev: permissionEvent()})
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventPermissionResolved, Data: agent.PermissionResolved{RequestID: "perm-1"}}})
+	if m.sel != nil {
+		t.Fatal("resolved permission should dismiss the selector")
+	}
+}
+
+func TestUIRequests(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
+
+	selectEvent := core.Event{Type: eventUIRequest, Data: map[string]any{
+		"requestId": "ui-1",
+		"kind":      "select",
+		"title":     "Which stage?",
+		"options":   []string{"plan", "execute"},
+	}}
+	m = step(t, m, eventMsg{ev: selectEvent})
+	if view := stripped(m.View().Content); !strings.Contains(view, "Which stage?") {
+		t.Fatalf("view = %q", view)
+	}
+	m = step(t, m, enterKey())
+	calls := run.recordedUI()
+	if len(calls) != 1 || calls[0].id != "ui-1" || calls[0].value != "plan" || !calls[0].ok {
+		t.Fatalf("ui calls = %#v", calls)
+	}
+
+	editorEvent := core.Event{Type: eventUIRequest, Data: map[string]any{
+		"requestId": "ui-2",
+		"kind":      "editor",
+		"title":     "Edit the brief",
+		"content":   "seed",
+	}}
+	m = step(t, m, eventMsg{ev: editorEvent})
+	if got := m.ed.value(); got != "seed" {
+		t.Fatalf("editor = %q, want the seed", got)
+	}
+	m.ed.setValue("edited")
+	m = step(t, m, enterKey())
+	calls = run.recordedUI()
+	if len(calls) != 2 || calls[1].id != "ui-2" || calls[1].value != "edited" || !calls[1].ok {
+		t.Fatalf("ui calls = %#v", calls)
+	}
+	if got := m.ed.value(); got != "" {
+		t.Fatalf("editor = %q, want the restored draft", got)
+	}
+
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventUIRequest, Data: map[string]any{
+		"requestId": "ui-3",
+		"kind":      "select",
+		"title":     "Pick",
+		"options":   []string{"a"},
+	}}})
+	m = step(t, m, escKey())
+	calls = run.recordedUI()
+	if len(calls) != 3 || calls[2].id != "ui-3" || calls[2].value != "" || calls[2].ok {
+		t.Fatalf("ui calls = %#v", calls)
+	}
+}
+
+func TestEscapeAbortsBusyRun(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
+	m = step(t, m, escKey())
+	_, _, _, _, aborts := run.recorded()
+	if aborts != 1 {
+		t.Fatalf("aborts = %d, want 1", aborts)
+	}
+
+	idle, _, idleRun := newTestApp(t)
+	idle = step(t, idle, escKey())
+	_, _, _, _, aborts = idleRun.recorded()
+	if aborts != 0 {
+		t.Fatalf("idle aborts = %d, want 0", aborts)
+	}
+}
+
+func TestCtrlCClearsArmsAndQuits(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
+	m.ed.setValue("draft")
+	committed := len(m.committed)
+	m = step(t, m, ctrlKey('c'))
+	if got := m.ed.value(); got != "" {
+		t.Fatalf("editor = %q, want cleared", got)
+	}
+	if len(m.committed) != committed {
+		t.Fatalf("committed = %#v", m.committed)
+	}
+
+	m = step(t, m, ctrlKey('c'))
+	if !m.exitArmed {
+		t.Fatal("ctrl+c should arm the exit")
+	}
+	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "press ctrl+c again to exit") {
+		t.Fatalf("committed = %#v", m.committed)
+	}
+
+	m = step(t, m, ctrlKey('c'))
+	if !m.quitting {
+		t.Fatal("the second ctrl+c should quit")
+	}
+	if run.closeCalls == 0 {
+		t.Fatal("quit should close the run")
+	}
+}
+
+func TestCtrlDQuitsWhenEmpty(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.ed.setValue("draft")
+	m = step(t, m, ctrlKey('d'))
+	if m.quitting {
+		t.Fatal("ctrl+d must not quit with text")
+	}
+	m.ed.reset()
+	m = step(t, m, ctrlKey('d'))
+	if !m.quitting {
+		t.Fatal("ctrl+d should quit when empty")
+	}
+}
+
+func TestCommandsAndFileCompletion(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m = step(t, m, filesMsg{files: []string{"internal/tui/app.go", "parser.go"}})
+
+	m = step(t, m, typeKey('/', "/"))
+	view := stripped(m.View().Content)
+	if !strings.Contains(view, "/model") {
+		t.Fatalf("view = %q, want local commands", view)
+	}
+	names := workflow.Commands()
+	if len(names) == 0 || !strings.Contains(view, "/"+names[0]) {
+		t.Fatalf("view = %q, want the workflow commands", view)
+	}
+
+	m = step(t, m, typeKey('m', "m"))
+	m = step(t, m, typeKey('o', "o"))
+	if !m.comp.active() || m.comp.items[0] != "/model" {
+		t.Fatalf("completion = %#v", m.comp.items)
+	}
+	m = step(t, m, tabKey())
+	if got := m.ed.value(); got != "/model" {
+		t.Fatalf("value = %q", got)
+	}
+
+	m.ed.reset()
+	m = step(t, m, typeKey('@', "@"))
+	m = step(t, m, typeKey('p', "p"))
+	m = step(t, m, typeKey('a', "a"))
+	m = step(t, m, typeKey('r', "r"))
+	if !m.comp.active() {
+		t.Fatal("expected file completion")
+	}
+	m = step(t, m, tabKey())
+	if got := m.ed.value(); got != "parser.go" {
+		t.Fatalf("value = %q", got)
+	}
+}
+
+func TestFooterShowsContextAndModel(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventStageUpdate, Data: map[string]any{"stage": 1, "name": "research"}}})
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventUsage, Data: acp.UsageUpdate{
+		Used: 80,
+		Size: 100,
+		Meta: &acp.UsageMeta{PromptTokens: 1200, CompletionTokens: 300},
+	}}})
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventUIStatus, Data: map[string]any{"key": "b", "text": "second"}}})
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventUIStatus, Data: map[string]any{"key": "a", "text": "first"}}})
+
+	view := m.View().Content
+	plain := stripped(view)
+	for _, want := range []string{"~/project (main) • research", "↑1.2k", "↓300", "80%/100", "test/one • medium", "first second"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("view = %q, want %q", plain, want)
+		}
+	}
+	if !strings.Contains(view, m.st.warning.Render("80%/100")) {
+		t.Fatal("context should use the warning colour")
+	}
+
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventUsage, Data: acp.UsageUpdate{Used: 95, Size: 100}}})
+	if !strings.Contains(m.View().Content, m.st.errorStyle.Render("95%/100")) {
+		t.Fatal("context should use the error colour")
+	}
+}
+
+func TestEffortAndModelCycling(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
+
+	m = step(t, m, shiftTabKey())
+	_, _, _, efforts, _ := run.recorded()
+	if len(efforts) != 1 || efforts[0] != "high" {
+		t.Fatalf("efforts = %#v", efforts)
+	}
+
+	m = step(t, m, ctrlKey('p'))
+	_, _, models, _, _ := run.recorded()
+	if len(models) != 1 || models[0] != "test/two" {
+		t.Fatalf("models = %#v", models)
+	}
+
+	m = step(t, m, ctrlKey('l'))
+	if m.sel == nil {
+		t.Fatal("expected the model selector")
+	}
+	m = step(t, m, enterKey())
+	_, _, models, _, _ = run.recorded()
+	if len(models) != 2 || models[1] != "test/two" {
+		t.Fatalf("models = %#v", models)
+	}
+}
+
+func TestLocalCommands(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
+
+	m.ed.setValue("/hotkeys")
+	m = step(t, m, enterKey())
+	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "ctrl+l model") {
+		t.Fatalf("committed = %#v", m.committed)
+	}
+
+	m.ed.setValue("/new")
+	m = step(t, m, enterKey())
+	if m.run != nil {
+		t.Fatal("new session should detach the run")
+	}
+	if run.closeCalls == 0 {
+		t.Fatal("new session should close the run")
+	}
+
+	m.ed.setValue("/workflow")
+	m = step(t, m, enterKey())
+	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "start a task first") {
+		t.Fatalf("committed = %#v", m.committed)
+	}
+}
+
+func TestInitSubmitsPrompt(t *testing.T) {
+	run := newFakeRun()
+	backend := &fakeBackend{run: run}
+	m := New(Options{
+		Backend: backend,
+		Cwd:     "/tmp/project",
+		Home:    "/tmp",
+		Prompt:  "do the thing",
+		Files: func(context.Context, string) ([]string, error) {
+			return nil, nil
+		},
+		Branch: func(string) string { return "" },
+	})
+	m.listenHook = nil
+	t.Cleanup(func() { run.sendClosed() })
+	m = drain(t, m, m.Init())
+	starts := backend.starts()
+	if len(starts) != 1 || starts[0].Text != "do the thing" {
+		t.Fatalf("starts = %#v", starts)
+	}
+}

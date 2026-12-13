@@ -82,6 +82,24 @@ func (e *editor) setValue(value string) {
 	e.ta.MoveToEnd()
 }
 
+func (e *editor) setValueAt(value string, offset int) {
+	e.ta.SetValue(value)
+	e.ta.MoveToBegin()
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(value) {
+		offset = len(value)
+	}
+	prefix := value[:offset]
+	lines := strings.Split(prefix, "\n")
+	for i := 1; i < len(lines); i++ {
+		e.ta.CursorDown()
+	}
+	e.ta.SetCursorColumn(len(lines[len(lines)-1]))
+	e.hindex = -1
+}
+
 func (e *editor) reset() {
 	e.ta.Reset()
 	e.hindex = -1
