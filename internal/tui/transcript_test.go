@@ -558,6 +558,27 @@ func TestTranscriptThinkingRevealsBeforeHiding(t *testing.T) {
 	}
 }
 
+func TestTranscriptCommitsFullTextAfterLiveTailRender(t *testing.T) {
+	tr := newTestTranscript()
+	var builder strings.Builder
+	builder.WriteString("# First paragraph\n\n")
+	for builder.Len() <= liveRenderBytes+1024 {
+		builder.WriteString("body text that pads the assistant message out.\n\n")
+	}
+	text := builder.String()
+	tr.apply(messageChunk(text))
+	tr.revealAll()
+	live := stripped(tr.render())
+	if strings.Contains(live, "First paragraph") {
+		t.Fatalf("live render = %q, want the trailing paragraphs only", live)
+	}
+	tr.finishTurn()
+	committed, ok := tr.commitPrefix()
+	if !ok || !strings.Contains(stripped(committed), "First paragraph") {
+		t.Fatalf("committed = %q, ok = %v", stripped(committed), ok)
+	}
+}
+
 func BenchmarkLiveRender8K(b *testing.B) {
 	tr := newTestTranscript()
 	tr.setSize(120)

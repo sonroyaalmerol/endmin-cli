@@ -460,7 +460,7 @@ func (t *transcript) renderLiveMarkdown(block *transcriptBlock, width int, opts 
 }
 
 func renderCacheKey(block *transcriptBlock, width int, opts renderOpts) string {
-	return fmt.Sprintf("%d:%d:%t:%t", block.shown, width, opts.expandTools, opts.hideThinking)
+	return fmt.Sprintf("%d:%d:%d:%t:%t:%t", block.shown, len(block.text), width, opts.expandTools, opts.hideThinking, block.final)
 }
 
 func liveTail(text string) string {
