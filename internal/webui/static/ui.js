@@ -56,6 +56,10 @@
 
   // 1. Click delegation
   document.addEventListener('click', function (e) {
+    if (!e.target.closest('[data-component-type="combobox"]')) {
+      document.querySelectorAll('[data-ui-combo-list]').forEach(function (l) { l.innerHTML = ''; });
+    }
+
     // Theme toggle
     var themeBtn = e.target.closest('[data-ui-theme-toggle]');
     if (themeBtn) {
@@ -148,6 +152,9 @@
         if (displayInput) displayInput.value = comboOpt.getAttribute('data-label') || comboOpt.textContent.trim();
         if (valueInput) valueInput.value = comboOpt.getAttribute('data-value') || '';
         if (listbox) listbox.innerHTML = '';
+        var comboSubmit = comboRoot.getAttribute('data-ui-combo-submit');
+        var comboTarget = comboSubmit && document.getElementById(comboSubmit);
+        if (comboTarget) comboTarget.click();
       }
       return;
     }
@@ -308,6 +315,23 @@
     var scale = Number(slider.getAttribute('data-ui-slider-scale') || '100');
     var out = outId && document.getElementById(outId);
     if (out) out.textContent = (Number(slider.value) / scale).toFixed(2);
+  });
+
+  document.addEventListener('keydown', function (e) {
+    var comboInput = e.target.closest('[data-ui-combo-input]');
+    if (!comboInput) return;
+    var comboRoot = comboInput.closest('[data-component-type="combobox"]');
+    if (e.key === 'Escape') {
+      var list = comboRoot && comboRoot.querySelector('[data-ui-combo-list]');
+      if (list) list.innerHTML = '';
+      return;
+    }
+    if (e.key !== 'Enter') return;
+    var submitId = comboRoot && comboRoot.getAttribute('data-ui-combo-submit');
+    var target = submitId && document.getElementById(submitId);
+    if (!target) return;
+    e.preventDefault();
+    target.click();
   });
 
   // 3. Global keyboard shortcuts (Cmd/Ctrl+K for Command Palette, Escape for drawers)
