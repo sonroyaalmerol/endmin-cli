@@ -157,10 +157,9 @@ func TestModelSelectorEmptyLeadsWithGuidance(t *testing.T) {
 	m.app.modelsErr = errors.New("catalog boom")
 	m.app.openModelSelector()
 	view = stripped(m.app.sel.view(80, m.app.st))
-	if !strings.Contains(view, modelSelectorGuidance()+"\n") {
-		t.Fatalf("view = %q", view)
-	}
-	if !strings.Contains(view, "catalog boom") {
+	guide := strings.Index(view, modelSelectorGuidance())
+	problem := strings.Index(view, "catalog boom")
+	if guide < 0 || problem < guide {
 		t.Fatalf("view = %q", view)
 	}
 }
@@ -194,6 +193,52 @@ func TestLoadModelsKeepsTheErrorWhenNoRows(t *testing.T) {
 		t.Fatalf("view = %q", view)
 	}
 	if strings.Contains(view, core.ErrNoPrimaryModel.Error()) {
+		t.Fatalf("view = %q", view)
+	}
+}
+
+func TestModelSelectorRows(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.app.rows = []modelRow{
+		{ID: "zai/glm", Provider: "zai", Name: "GLM", Description: "fast"},
+		{ID: "openai/gpt", Provider: "openai"},
+	}
+	m.app.models = rowsToModels(m.app.rows)
+	m.app.model = "zai/glm"
+	m.app.opts.Config = newFakeConfig().seed("default.model", "openai/gpt")
+	m.app.openModelSelector()
+	view := stripped(m.app.sel.view(80, m.app.st))
+	for _, want := range []string{"→ ✓ glm", "[zai]", "default", "Model Name: GLM", "fast", "(1/2)", modelSelectorHint} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view = %q, want %q", view, want)
+		}
+	}
+	if strings.Contains(view, "zai/glm  zai/glm") {
+		t.Fatalf("view = %q", view)
+	}
+	item, ok := m.app.sel.selected()
+	if !ok || item.id != "zai/glm" || !item.current {
+		t.Fatalf("selected = %#v", item)
+	}
+}
+
+func TestModelSelectorLoadingMessage(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.app.rows = nil
+	m.app.models = nil
+	m.app.model = ""
+	m.app.modelsLoading = true
+	m.app.openModelSelector()
+	view := stripped(m.app.sel.view(80, m.app.st))
+	if !strings.Contains(view, "loading models…") {
+		t.Fatalf("view = %q", view)
+	}
+	m = step(t, m, modelsMsg{gen: m.modelsGen, rows: []modelRow{{ID: "zai/glm", Provider: "zai"}}})
+	if m.app.sel == nil {
+		t.Fatal("selector closed")
+	}
+	view = stripped(m.app.sel.view(80, m.app.st))
+	if strings.Contains(view, "loading models…") || !strings.Contains(view, "glm") {
 		t.Fatalf("view = %q", view)
 	}
 }

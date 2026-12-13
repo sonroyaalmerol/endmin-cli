@@ -999,14 +999,10 @@ func (a *app) saveSelectorDefault() tea.Cmd {
 }
 
 func (a *app) openModelSelector() {
-	sel := newSelector("Model", a.modelSelectorItems(), true)
+	sel := newSelector(modelSelectorTitle, a.modelSelectorItems(), true)
+	sel.hint = modelSelectorHint
 	sel.empty = a.modelSelectorEmpty()
-	for i, item := range sel.visible {
-		if item.id == a.model {
-			sel.cursor = i
-			break
-		}
-	}
+	sel.setCursorID(a.model)
 	a.sel = sel
 	a.selKind = selModel
 }

@@ -15,8 +15,10 @@ import (
 )
 
 const (
-	modelsTimeout = 15 * time.Second
-	agyDriverName = "agy"
+	modelsTimeout      = 15 * time.Second
+	agyDriverName      = "agy"
+	modelSelectorHint  = "Enter to select · Ctrl+S to set as default · Esc to cancel"
+	modelSelectorTitle = "Model"
 )
 
 type modelRow struct {
@@ -110,15 +112,63 @@ func (a *app) modelRows() []modelRow {
 	return out
 }
 
+func modelLabel(row modelRow) string {
+	if _, rest, ok := splitModelID(row.ID); ok {
+		return rest
+	}
+	return row.ID
+}
+
+func modelTag(row modelRow) string {
+	if row.Unavailable {
+		return "[unavailable]"
+	}
+	if row.Provider == "" {
+		return ""
+	}
+	return "[" + row.Provider + "]"
+}
+
+func modelDoc(row modelRow) string {
+	parts := make([]string, 0, 3)
+	if row.Unavailable {
+		parts = append(parts, "not in the current model list")
+	}
+	if row.Name != "" {
+		parts = append(parts, "Model Name: "+row.Name)
+	}
+	if row.Description != "" {
+		parts = append(parts, row.Description)
+	}
+	return strings.Join(parts, " ")
+}
+
+func rowByID(rows []modelRow, id string) (modelRow, bool) {
+	for _, row := range rows {
+		if row.ID == id {
+			return row, true
+		}
+	}
+	return modelRow{}, false
+}
+
 func (a *app) modelSelectorItems() []selectorItem {
 	rows := a.modelRows()
+	saved := strings.TrimSpace(a.settingValue("default.model"))
 	items := make([]selectorItem, 0, len(rows))
 	for _, row := range rows {
-		label := row.ID
-		if row.Unavailable {
-			label += " [unavailable]"
+		item := selectorItem{
+			id:      row.ID,
+			label:   modelLabel(row),
+			tag:     modelTag(row),
+			doc:     modelDoc(row),
+			current: row.ID == a.model,
+			search:  row.ID + " " + row.Name + " " + row.Description,
 		}
-		items = append(items, selectorItem{id: row.ID, label: label, detail: row.Name})
+		if saved != "" && row.ID == saved {
+			item.value = "default"
+		}
+		items = append(items, item)
 	}
 	return items
 }
@@ -148,6 +198,7 @@ func (a *app) loadModels() tea.Cmd {
 	gen := a.modelsGen
 	a.modelsLoading = true
 	a.modelsErr = nil
+	a.refreshOpenModelLists()
 	backend := a.opts.Backend
 	svc := a.opts.Config
 	pin := strings.TrimSpace(a.settingValue("default.model"))
@@ -202,8 +253,11 @@ func (a *app) refreshOpenModelLists() {
 	case a.selKind == selModel:
 		a.sel.setItemsKeep(a.modelSelectorItems())
 		a.sel.empty = a.modelSelectorEmpty()
-	case a.selKind == selDialog && a.sel.title == "Scoped models":
-		a.sel.setItemsKeep(scopedItems(a.models, scopedEnabledIDs(a.sel.items)))
+	case a.selKind == selDialog && a.sel.title == scopedTitle:
+		enabled := scopedEnabledIDs(a.sel.items)
+		a.sel.setItemsKeep(scopedItems(a.modelRows(), enabled))
+		a.sel.empty = a.modelSelectorEmpty()
+		a.sel.status = scopedStatus(len(enabled), len(a.modelRows()))
 	case a.selKind == selDialog && strings.HasPrefix(a.sel.title, "Add to "):
 		a.sel.setItemsKeep(stageAddItems(a.models))
 	}
@@ -212,7 +266,7 @@ func (a *app) refreshOpenModelLists() {
 func scopedEnabledIDs(items []selectorItem) []string {
 	out := make([]string, 0, len(items))
 	for _, item := range items {
-		if strings.HasPrefix(item.label, "[x] ") {
+		if item.current {
 			out = append(out, item.id)
 		}
 	}

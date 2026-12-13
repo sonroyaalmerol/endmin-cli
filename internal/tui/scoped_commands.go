@@ -1,15 +1,18 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-
-	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
-const scopedHint = "enter toggle • ctrl+a all • ctrl+x none • alt+up/down move • ctrl+s save • esc cancel"
+const (
+	scopedTitle    = "Model Configuration"
+	scopedSubtitle = "Session-only. Ctrl+S to save to settings."
+	scopedHint     = "enter/space toggle • ctrl+p provider • ctrl+a all • ctrl+x none • ctrl+s save • esc apply to session"
+)
 
 type scopedState struct {
 	enabled []string
@@ -20,23 +23,38 @@ func (a *app) scopedModelsCommand() tea.Cmd {
 		return a.configUnavailable()
 	}
 	state := &scopedState{enabled: dedupeIDs(a.cycle)}
-	a.choose("Scoped models", scopedItems(a.models, state.enabled), false, nil)
-	if a.selKind != selDialog || a.dlg == nil {
-		return nil
-	}
-	a.sel.hint = scopedHint
-	a.dlg.keys = a.scopedKeys(state)
+	a.openScopedSelector(state, "")
 	return nil
+}
+
+func (a *app) openScopedSelector(state *scopedState, cursorID string) {
+	a.chooseKeep(scopedTitle, scopedItems(a.modelRows(), state.enabled), true, func(selectorItem) tea.Cmd {
+		return nil
+	})
+	if a.selKind != selDialog || a.dlg == nil {
+		return
+	}
+	a.sel.subtitle = scopedSubtitle
+	a.sel.hint = scopedHint
+	a.sel.empty = a.modelSelectorEmpty()
+	a.sel.status = scopedStatus(len(dedupeIDs(state.enabled)), len(a.modelRows()))
+	a.dlg.keys = a.scopedKeys(state)
+	if cursorID != "" {
+		a.sel.setCursorID(cursorID)
+	}
 }
 
 func (a *app) scopedKeys(state *scopedState) func(string) (tea.Cmd, bool) {
 	return func(key string) (tea.Cmd, bool) {
 		switch key {
-		case "enter":
+		case "enter", "space":
 			a.toggleScoped(state)
 			return nil, true
+		case "ctrl+p":
+			a.toggleScopedProvider(state)
+			return nil, true
 		case "ctrl+a":
-			state.enabled = modelIDs(a.models)
+			state.enabled = scopedAllIDs(a.modelRows())
 			a.refreshScoped(state, "")
 			return nil, true
 		case "ctrl+x":
@@ -51,9 +69,17 @@ func (a *app) scopedKeys(state *scopedState) func(string) (tea.Cmd, bool) {
 			return nil, true
 		case "ctrl+s":
 			return a.saveScoped(state), true
+		case "esc":
+			a.applyScoped(state)
+			return nil, true
 		}
 		return nil, false
 	}
+}
+
+func (a *app) applyScoped(state *scopedState) {
+	a.cycle = dedupeIDs(state.enabled)
+	a.cancelDialog()
 }
 
 func (a *app) toggleScoped(state *scopedState) {
@@ -65,6 +91,43 @@ func (a *app) toggleScoped(state *scopedState) {
 		state.enabled = append(state.enabled[:i], state.enabled[i+1:]...)
 	} else {
 		state.enabled = append(state.enabled, item.id)
+	}
+	a.refreshScoped(state, item.id)
+}
+
+func (a *app) toggleScopedProvider(state *scopedState) {
+	item, ok := a.sel.selected()
+	if !ok {
+		return
+	}
+	row, found := rowByID(a.modelRows(), item.id)
+	if !found || row.Provider == "" {
+		a.toggleScoped(state)
+		return
+	}
+	ids := make([]string, 0, len(a.modelRows()))
+	for _, other := range a.modelRows() {
+		if other.Provider == row.Provider && !other.Unavailable {
+			ids = append(ids, other.ID)
+		}
+	}
+	all := true
+	for _, id := range ids {
+		if !slices.Contains(state.enabled, id) {
+			all = false
+			break
+		}
+	}
+	if all {
+		state.enabled = slices.DeleteFunc(state.enabled, func(id string) bool {
+			return slices.Contains(ids, id)
+		})
+	} else {
+		for _, id := range ids {
+			if !slices.Contains(state.enabled, id) {
+				state.enabled = append(state.enabled, id)
+			}
+		}
 	}
 	a.refreshScoped(state, item.id)
 }
@@ -95,13 +158,23 @@ func (a *app) refreshScoped(state *scopedState, cursorID string) {
 			cursorID = item.id
 		}
 	}
-	sel := newSelector("Scoped models", scopedItems(a.models, state.enabled), false)
+	query := a.sel.query
+	rows := a.modelRows()
+	sel := newSelector(scopedTitle, scopedItems(rows, state.enabled), true)
+	sel.subtitle = scopedSubtitle
 	sel.hint = scopedHint
+	sel.empty = a.modelSelectorEmpty()
+	sel.status = scopedStatus(len(dedupeIDs(state.enabled)), len(rows))
+	sel.query = query
+	sel.refilter()
 	if cursorID != "" {
 		sel.setCursorID(cursorID)
 	}
 	a.sel = sel
 	a.selKind = selDialog
+	if a.dlg != nil {
+		a.dlg.keys = a.scopedKeys(state)
+	}
 }
 
 func (a *app) saveScoped(state *scopedState) tea.Cmd {
@@ -122,28 +195,59 @@ func (a *app) saveScoped(state *scopedState) tea.Cmd {
 	}
 	a.cycle = ids
 	a.cancelDialog()
-	a.notice("success", "saved the scoped models")
+	a.notice("success", "saved models.cycle")
 	return a.commitCmd()
 }
 
-func scopedItems(models []core.Model, enabled []string) []selectorItem {
-	items := make([]selectorItem, 0, len(models)+len(enabled))
-	seen := make(map[string]bool, len(models)+len(enabled))
-	for _, id := range enabled {
-		if seen[id] {
-			continue
+func scopedItems(rows []modelRow, enabled []string) []selectorItem {
+	items := make([]selectorItem, 0, len(rows)+len(enabled))
+	seen := make(map[string]bool, len(rows)+len(enabled))
+	add := func(id string) {
+		if id == "" || seen[id] {
+			return
 		}
 		seen[id] = true
-		items = append(items, selectorItem{id: id, label: "[x] " + id})
+		row, ok := rowByID(rows, id)
+		if !ok {
+			row = modelRow{ID: id}
+		}
+		items = append(items, selectorItem{
+			id:      row.ID,
+			label:   modelLabel(row),
+			tag:     modelTag(row),
+			doc:     modelDoc(row),
+			current: slices.Contains(enabled, id),
+			search:  row.ID + " " + row.Name + " " + row.Description,
+		})
 	}
-	for _, model := range models {
-		if seen[model.ID] {
+	for _, id := range enabled {
+		add(id)
+	}
+	for _, row := range rows {
+		if row.Unavailable {
 			continue
 		}
-		seen[model.ID] = true
-		items = append(items, selectorItem{id: model.ID, label: "[ ] " + model.ID, detail: model.Name})
+		add(row.ID)
 	}
 	return items
+}
+
+func scopedStatus(enabled, total int) string {
+	if total == 0 || enabled == 0 || enabled >= total {
+		return "all enabled"
+	}
+	return fmt.Sprintf("%d of %d enabled", enabled, total)
+}
+
+func scopedAllIDs(rows []modelRow) []string {
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.Unavailable {
+			continue
+		}
+		out = append(out, row.ID)
+	}
+	return dedupeIDs(out)
 }
 
 func dedupeIDs(ids []string) []string {
@@ -157,12 +261,4 @@ func dedupeIDs(ids []string) []string {
 		out = append(out, id)
 	}
 	return out
-}
-
-func modelIDs(models []core.Model) []string {
-	out := make([]string, 0, len(models))
-	for _, model := range models {
-		out = append(out, model.ID)
-	}
-	return dedupeIDs(out)
 }

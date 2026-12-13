@@ -2,6 +2,7 @@ package tui
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -121,7 +122,7 @@ func TestScopedModelsSelectAllAndMove(t *testing.T) {
 	m.models = []core.Model{{ID: "test/one"}, {ID: "test/two"}}
 	m = runCommand(t, m, "/scoped-models")
 	m = step(t, m, ctrlKey('a'))
-	if m.app.sel.visible[0].label != "[x] test/one" || m.app.sel.visible[1].label != "[x] test/two" {
+	if !m.app.sel.visible[0].current || !m.app.sel.visible[1].current {
 		t.Fatalf("items = %#v", m.app.sel.visible)
 	}
 	m = step(t, m, altKey(tea.KeyDown))
@@ -131,7 +132,7 @@ func TestScopedModelsSelectAllAndMove(t *testing.T) {
 	}
 }
 
-func TestScopedModelsDiscard(t *testing.T) {
+func TestScopedModelsEscAppliesToSession(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	m.models = []core.Model{{ID: "test/one"}}
 	m.cycle = []string{"test/one"}
@@ -144,7 +145,7 @@ func TestScopedModelsDiscard(t *testing.T) {
 	if len(cfg.callsMade()) != 0 {
 		t.Fatalf("calls = %v", cfg.callsMade())
 	}
-	if !slices.Equal(m.app.cycle, []string{"test/one"}) {
+	if len(m.app.cycle) != 0 {
 		t.Fatalf("cycle = %v", m.app.cycle)
 	}
 }
@@ -166,5 +167,67 @@ func TestCycleModelSkipsUnknownScopedModels(t *testing.T) {
 	m = step(t, m, ctrlKey('p'))
 	if m.app.model != "test/two" {
 		t.Fatalf("model = %q", m.app.model)
+	}
+}
+
+func spaceKey() tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: tea.KeySpace}
+}
+
+func TestScopedModelsHeaderAndStatus(t *testing.T) {
+	m, _ := newDialogApp(t)
+	m.app.rows = []modelRow{
+		{ID: "test/one", Provider: "test"},
+		{ID: "test/two", Provider: "test"},
+	}
+	m.app.models = rowsToModels(m.app.rows)
+	m = runCommand(t, m, "/scoped-models")
+	view := stripped(m.app.sel.view(80, m.app.st))
+	for _, want := range []string{scopedTitle, scopedSubtitle, "[test]", "all enabled"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view = %q, want %q", view, want)
+		}
+	}
+	if m.app.selKind != selDialog || m.app.dlg == nil || !m.app.dlg.keep {
+		t.Fatalf("selector = %#v dialog = %#v", m.app.sel, m.app.dlg)
+	}
+}
+
+func TestScopedModelsSpaceTogglesAndStatus(t *testing.T) {
+	m, _ := newDialogApp(t)
+	m.app.rows = []modelRow{
+		{ID: "test/one", Provider: "test"},
+		{ID: "test/two", Provider: "test"},
+	}
+	m.app.models = rowsToModels(m.app.rows)
+	m = runCommand(t, m, "/scoped-models")
+	m = step(t, m, spaceKey())
+	view := stripped(m.app.sel.view(80, m.app.st))
+	if !strings.Contains(view, "1 of 2 enabled") {
+		t.Fatalf("view = %q", view)
+	}
+	if !m.app.sel.visible[0].current {
+		t.Fatalf("items = %#v", m.app.sel.visible)
+	}
+}
+
+func TestScopedModelsToggleProvider(t *testing.T) {
+	m, cfg := newDialogApp(t)
+	m.app.rows = []modelRow{
+		{ID: "test/one", Provider: "test"},
+		{ID: "test/two", Provider: "test"},
+		{ID: "other/x", Provider: "other"},
+	}
+	m.app.models = rowsToModels(m.app.rows)
+	m = runCommand(t, m, "/scoped-models")
+	m.app.sel.setCursorID("test/one")
+	m = step(t, m, ctrlKey('p'))
+	view := stripped(m.app.sel.view(80, m.app.st))
+	if !strings.Contains(view, "2 of 3 enabled") {
+		t.Fatalf("view = %q", view)
+	}
+	m = step(t, m, ctrlKey('s'))
+	if !hasCall(cfg, "set models.cycle=test/one,test/two") {
+		t.Fatalf("calls = %v", cfg.callsMade())
 	}
 }
