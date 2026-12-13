@@ -54,9 +54,7 @@ type cachedRender struct {
 }
 
 func (c *cachedRender) render(width int, version uint64, build func(int) string) string {
-	if width <= 0 {
-		width = 80
-	}
+	width = common.WidthOr(width)
 	if c.valid && c.width == width && c.version == version {
 		return c.text
 	}

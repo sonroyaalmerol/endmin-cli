@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 )
 
 type Item interface {
@@ -160,9 +162,7 @@ func (l *List) RenderItem(width int, item Item) string {
 	if item == nil {
 		return ""
 	}
-	if width <= 0 {
-		width = 80
-	}
+	width = common.WidthOr(width)
 	if !cacheable(item) {
 		return item.Render(width)
 	}

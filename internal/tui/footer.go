@@ -26,9 +26,7 @@ type footerState struct {
 }
 
 func (f footerState) render(width int, st styles.Styles) string {
-	if width <= 0 {
-		width = 80
-	}
+	width = common.WidthOr(width)
 	lines := []string{f.cwdLine(st)}
 	if stats := f.statsLine(width, st); stats != "" {
 		lines = append(lines, stats)

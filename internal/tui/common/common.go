@@ -47,7 +47,7 @@ func VisualRows(text string, width int) int {
 }
 
 func Truncate(text string, width int) string {
-	return ansi.Truncate(text, width, "")
+	return Fit(text, width)
 }
 
 func BgCodes(bg lipgloss.Style) (string, string) {
@@ -67,7 +67,7 @@ func FillLine(line string, bg lipgloss.Style, width int) string {
 	if width <= 0 {
 		return line
 	}
-	line = ansi.Truncate(line, width, "")
+	line = Clip(line, width)
 	prefix, suffix := BgCodes(bg)
 	if prefix == "" {
 		return line + strings.Repeat(" ", max(width-ansi.StringWidth(line), 0))
@@ -76,7 +76,7 @@ func FillLine(line string, bg lipgloss.Style, width int) string {
 	line = strings.ReplaceAll(line, "\x1b[m", "\x1b[m"+prefix)
 	padding := width - ansi.StringWidth(line)
 	if padding < 0 {
-		line = ansi.Truncate(line, width, "")
+		line = Clip(line, width)
 		padding = width - ansi.StringWidth(line)
 	}
 	return prefix + line + strings.Repeat(" ", max(padding, 0)) + suffix

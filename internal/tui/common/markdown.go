@@ -21,9 +21,7 @@ func (m *Markdown) Render(text string, width int) string {
 	if strings.TrimSpace(text) == "" {
 		return ""
 	}
-	if width <= 0 {
-		width = 80
-	}
+	width = WidthOr(width)
 	if width < 8 {
 		return strings.TrimRight(text, "\n")
 	}

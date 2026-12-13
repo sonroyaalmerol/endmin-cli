@@ -249,9 +249,7 @@ func rankSelectorItems(query string, items []Item) []Item {
 }
 
 func (s *Selector) Render(width int) string {
-	if width <= 0 {
-		width = 80
-	}
+	width = common.WidthOr(width)
 	st := s.st
 	maxRows := s.maxRows
 	if maxRows <= 0 {

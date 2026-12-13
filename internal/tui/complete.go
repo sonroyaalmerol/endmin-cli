@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
@@ -179,9 +180,7 @@ func (c *completer) view(width int, st styles.Styles) string {
 	if !c.active() {
 		return ""
 	}
-	if width <= 0 {
-		width = 80
-	}
+	width = common.WidthOr(width)
 	start := 0
 	if c.cursor >= maxCompletions {
 		start = c.cursor - maxCompletions + 1
