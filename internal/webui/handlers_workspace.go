@@ -12,6 +12,7 @@ import (
 	"github.com/a-h/templ"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
@@ -407,14 +408,18 @@ func defaultDeliveryMode(live bool, mode string) string {
 }
 
 func (s *Server) modelOptions(ctx context.Context) []views.ModelOption {
+	cfg := s.modelConfig()
+	driver := s.activeDriver(cfg)
+	agy := isAgyDriver(driver)
 	models := s.cachedModels(ctx)
 	out := make([]views.ModelOption, 0, len(models))
 	seen := map[string]bool{}
 	for _, model := range models {
-		if model.ID == "" || seen[model.ID] {
+		key := assignmentKey(model.ID, driver)
+		if key == "" || seen[key] {
 			continue
 		}
-		seen[model.ID] = true
+		seen[key] = true
 		name := model.Name
 		if name == "" {
 			name = model.ID
@@ -426,15 +431,32 @@ func (s *Server) modelOptions(ctx context.Context) []views.ModelOption {
 		if seen[entry.Key] {
 			continue
 		}
+		if antigravity := modelconfig.IsAntigravity(entry.Key); antigravity != agy {
+			continue
+		}
 		if ok, _ := cat.runnable(entry.Key, true); !ok {
 			continue
 		}
 		seen[entry.Key] = true
-		out = append(out, views.ModelOption{ID: entry.Key, Name: entry.Key})
+		value := entry.Key
+		if agy {
+			value = modelconfig.AntigravityID(entry.Key)
+		}
+		name := entry.Label
+		if name == "" {
+			name = value
+		}
+		out = append(out, views.ModelOption{ID: value, Name: name})
 	}
-	defaultModel := s.liveDefaults().Model
-	if defaultModel != "" && !seen[defaultModel] {
-		out = append(out, views.ModelOption{ID: defaultModel, Name: defaultModel})
+	if def := strings.TrimSpace(s.liveDefaults().Model); def != "" {
+		key := assignmentKey(def, driver)
+		if key != "" && !seen[key] {
+			value := key
+			if agy {
+				value = modelconfig.AntigravityID(key)
+			}
+			out = append(out, views.ModelOption{ID: value, Name: value})
+		}
 	}
 	return out
 }

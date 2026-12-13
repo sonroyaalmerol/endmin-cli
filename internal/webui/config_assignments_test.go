@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
@@ -352,5 +353,74 @@ func TestProviderQuickSavePrependsPrimaryWithoutLegacyWrites(t *testing.T) {
 	}
 	if value != "" {
 		t.Fatalf("the quick card wrote default.model = %q", value)
+	}
+}
+
+func seedCachedModels(s *Server, models ...core.Model) {
+	s.modelsMu.Lock()
+	s.models = models
+	s.modelsLoaded = true
+	s.modelsAt = s.now()
+	s.modelsMu.Unlock()
+}
+
+func TestModelOptionsAgyNoDuplicates(t *testing.T) {
+	s, store := newSettingsServer(t)
+	if err := store.SetModelConfig([]byte(`{"driver":"agy","stages":{"research":["antigravity/a"]}}`)); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
+	}
+	if err := store.SetSecret(settings.ProviderSecretName("zai"), "zai-test-key"); err != nil {
+		t.Fatalf("SetSecret: %v", err)
+	}
+	seedCachedModels(s, core.Model{ID: "a", Name: "Alpha"}, core.Model{ID: "b", Name: "Beta"})
+	options := s.modelOptions(t.Context())
+	values := make([]string, 0, len(options))
+	for _, option := range options {
+		values = append(values, option.ID)
+	}
+	if !slices.Equal(values, []string{"a", "b"}) {
+		t.Fatalf("model options = %v, want [a b]", values)
+	}
+	for _, option := range options {
+		if option.ID == "a" && option.Name != "Alpha" {
+			t.Fatalf("option a name = %q", option.Name)
+		}
+	}
+}
+
+func TestModelOptionsAPISkipsAntigravity(t *testing.T) {
+	s, store := newSettingsServer(t)
+	if err := store.SetModelConfig([]byte(`{"driver":"api","stages":{"research":["antigravity/a"]}}`)); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
+	}
+	seedCachedModels(s, core.Model{ID: "a", Name: "Alpha"}, core.Model{ID: "b", Name: "Beta"})
+	for _, option := range s.modelOptions(t.Context()) {
+		if strings.HasPrefix(option.ID, "antigravity/") {
+			t.Fatalf("the api driver lists the antigravity option %q", option.ID)
+		}
+	}
+}
+
+func TestAssignmentCatalogLabelsNeverRepeatTheKey(t *testing.T) {
+	s, store := assignmentServer(t)
+	if err := store.SetModelConfig([]byte(`{"driver":"api","stages":{"plan":["zai/glm-5"]},"roles":{"reviewer":["antigravity/x"]}}`)); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
+	}
+	cat := s.assignmentCatalog(t.Context())
+	if len(cat.entries) == 0 {
+		t.Fatal("the catalog is empty")
+	}
+	labels := map[string]string{}
+	for _, entry := range cat.entries {
+		if strings.Contains(entry.Label, entry.Key) {
+			t.Fatalf("the label %q repeats the key %q", entry.Label, entry.Key)
+		}
+		labels[entry.Key] = entry.Label
+	}
+	if got := labels["zai/glm-5"]; got != "Z.ai · glm-5" {
+		t.Fatalf("zai label = %q", got)
+	}
+	if got := labels["antigravity/x"]; got != "Antigravity · x" {
+		t.Fatalf("antigravity label = %q", got)
 	}
 }

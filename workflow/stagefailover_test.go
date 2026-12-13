@@ -265,3 +265,19 @@ func TestStageListWithoutAConfigKeepsTheDesiredModel(t *testing.T) {
 		t.Fatal("the session has no model")
 	}
 }
+
+func TestAgyPinStripsTheAntigravityPrefix(t *testing.T) {
+	f := newFixture(t, func(opts *Options) {
+		opts.ModelConfig = stageModelConfig(map[string][]string{
+			modelconfig.StageDesign: {"antigravity/a", "antigravity/b"},
+		}, []string{"antigravity/a"})
+	})
+	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	if !f.host.PinModel("antigravity/a") {
+		t.Fatal("PinModel failed")
+	}
+	list := f.host.stageList(endmin.StageDesign, true)
+	if len(list) != 2 || list[0] != "a" || list[1] != "b" {
+		t.Fatalf("stage list = %v, want [a b]", list)
+	}
+}

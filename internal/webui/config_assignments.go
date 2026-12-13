@@ -42,23 +42,40 @@ func (c assignmentCatalog) runnable(key string, stage bool) (bool, string) {
 	return c.check(key, stage)
 }
 
-func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
-	cfg := modelconfig.Config{}
-	if s.opts.Settings != nil {
-		if parsed, err := s.opts.Settings.ModelConfig(); err == nil {
-			cfg = parsed
-		}
+func (s *Server) modelConfig() modelconfig.Config {
+	if s.opts.Settings == nil {
+		return modelconfig.Config{}
 	}
+	cfg, err := s.opts.Settings.ModelConfig()
+	if err != nil {
+		return modelconfig.Config{}
+	}
+	return cfg
+}
+
+func (s *Server) activeDriver(cfg modelconfig.Config) string {
+	if driver := strings.TrimSpace(cfg.Driver); driver != "" {
+		return driver
+	}
+	if s.core != nil {
+		return s.core.Driver()
+	}
+	return ""
+}
+
+func isAgyDriver(driver string) bool {
+	return driver == "agy" || driver == "acp"
+}
+
+func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
+	cfg := s.modelConfig()
 	resolver := llm.KeyResolver{Providers: cfg.Providers, AgentDir: s.opts.AgentDir}
 	if s.opts.Settings != nil {
 		resolver.Secrets = s.opts.Settings
 	}
 	api := inventory.APIRunnable(ctx, cfg, resolver)
-	driver := strings.TrimSpace(cfg.Driver)
-	if driver == "" && s.core != nil {
-		driver = s.core.Driver()
-	}
-	agy := driver == "agy" || driver == "acp"
+	driver := s.activeDriver(cfg)
+	agy := isAgyDriver(driver)
 	check := func(key string, stage bool) (bool, string) {
 		key = strings.TrimSpace(key)
 		switch {
@@ -80,6 +97,7 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 	}
 	keys := make([]string, 0, 16)
 	seen := map[string]bool{}
+	names := map[string]string{}
 	add := func(key string) {
 		key = strings.TrimSpace(key)
 		if key == "" || seen[key] {
@@ -90,8 +108,11 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 	}
 	for _, model := range s.cachedModels(ctx) {
 		key := assignmentKey(model.ID, driver)
-		if key != "" && !strings.Contains(key, "/") {
+		if key == "" || !strings.Contains(key, "/") {
 			continue
+		}
+		if name := strings.TrimSpace(model.Name); name != "" {
+			names[key] = name
 		}
 		add(key)
 	}
@@ -108,15 +129,19 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 	sort.Strings(keys)
 	entries := make([]views.AssignmentModel, 0, len(keys))
 	for _, key := range keys {
-		provider, _, _ := strings.Cut(key, "/")
+		provider, id, _ := strings.Cut(key, "/")
 		if modelconfig.IsAntigravity(key) {
 			provider = modelconfig.DriverProvider
 		}
 		label := inventory.ProviderLabel(provider)
+		name := strings.TrimSpace(names[key])
+		if name == "" {
+			name = id
+		}
 		if label == "" {
-			label = key
-		} else {
-			label = label + " · " + key
+			label = name
+		} else if name != "" && name != label && label+" · "+name != key {
+			label = label + " · " + name
 		}
 		entries = append(entries, views.AssignmentModel{Key: key, Label: label})
 	}
@@ -332,12 +357,7 @@ func (s *Server) handleConfigAssignments(w http.ResponseWriter, r *http.Request)
 		s.renderAssignments(w, r, assignmentStatus(r, http.StatusUnprocessableEntity), lists, assignmentState{Error: err.Error(), Dirty: true}, "", "")
 		return
 	}
-	cfg := modelconfig.Config{}
-	if s.opts.Settings != nil {
-		if parsed, err := s.opts.Settings.ModelConfig(); err == nil {
-			cfg = parsed
-		}
-	}
+	cfg := s.modelConfig()
 	cat := s.assignmentCatalog(r.Context())
 	if err := s.validateAssignments(cfg, lists, cat); err != nil {
 		s.renderAssignments(w, r, assignmentStatus(r, http.StatusUnprocessableEntity), lists, assignmentState{Error: err.Error(), Dirty: true}, "", "")
@@ -405,11 +425,8 @@ func (s *Server) handleConfigAssignments(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) validateAssignments(cfg modelconfig.Config, lists map[string][]string, cat assignmentCatalog) error {
-	driver := strings.TrimSpace(cfg.Driver)
-	if driver == "" && s.core != nil {
-		driver = s.core.Driver()
-	}
-	antigravityDriver := driver == "agy" || driver == "acp"
+	driver := s.activeDriver(cfg)
+	antigravityDriver := isAgyDriver(driver)
 	for _, spec := range views.AssignmentSlotSpecs() {
 		list := lists[spec.Name]
 		if len(list) == 0 {

@@ -59,8 +59,12 @@ func (h *Host) SetModel(model endmin.ModelRef) bool {
 }
 
 func (h *Host) PinModel(id string) bool {
-	if strings.TrimSpace(id) == "" {
+	id = strings.TrimSpace(id)
+	if id == "" {
 		return false
+	}
+	if h.opts.Driver != DriverAPI && modelconfig.IsAntigravity(id) {
+		id = modelconfig.AntigravityID(id)
 	}
 	h.sess.setPin(id)
 	return h.SetModel(endmin.ModelRef{Provider: endmin.DriverProvider, ID: id})
@@ -75,6 +79,9 @@ func (h *Host) stageList(stage int, live bool) []string {
 	pin := strings.TrimSpace(h.sess.pinModel())
 	if pin == "" {
 		return models
+	}
+	if h.opts.Driver != DriverAPI && modelconfig.IsAntigravity(pin) {
+		pin = modelconfig.AntigravityID(pin)
 	}
 	out := make([]string, 0, len(models)+1)
 	seen := map[string]bool{pin: true}
