@@ -24,7 +24,7 @@ func TestConfigLsShowsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config ls: %v", err)
 	}
-	for _, want := range []string{"KEY", "VALUE", "SOURCE", "APPLY", "driver", "agy", "default", "log.level", "info"} {
+	for _, want := range []string{"KEY", "VALUE", "SOURCE", "APPLY", "driver", "agy", "default", "log.level", "info", "models.cycle"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("config ls output has no %q:\n%s", want, out)
 		}

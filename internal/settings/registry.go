@@ -106,6 +106,13 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
+		Key:            "models.cycle",
+		Doc:            "Models cycled with ctrl+p in the terminal UI.",
+		Kind:           KindList,
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
 		Key:            "permission.timeout",
 		Doc:            "How long a permission prompt waits.",
 		Kind:           KindDuration,
