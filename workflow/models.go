@@ -299,18 +299,20 @@ func (h *Host) Available(context.Context) ([]endmin.Model, error) {
 	return out, nil
 }
 
-func (h *Host) refreshModel() {
+func (h *Host) refreshModel() bool {
 	session, err := h.sess.currentSession()
 	if err != nil {
-		return
+		return false
 	}
 	models := session.Models()
 	if models == nil || models.CurrentModelID == "" {
-		return
+		return false
 	}
 	if _, changed := h.sess.updateModel(models.CurrentModelID); changed {
 		h.emit(EventModelUpdate, session.ID(), map[string]any{"model": models.CurrentModelID})
+		return true
 	}
+	return false
 }
 
 type Runner = endmin.Runner

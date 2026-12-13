@@ -146,7 +146,11 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 		}
 	}
 	previous := h.sess.swap(session, hr)
-	h.refreshModel()
+	if !h.refreshModel() {
+		if model := h.announcedModel(session, chosen); model != "" {
+			h.emit(EventModelUpdate, session.ID(), map[string]any{"model": model})
+		}
+	}
 	h.setEntries(entries)
 	if previous != nil {
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTimeout)
@@ -166,6 +170,16 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 	}
 	h.emit(EventSessionStart, session.ID(), stageData{Stage: stage, Name: stageLabel(stage, live), Live: live, Driver: hr.driver})
 	return false, nil
+}
+
+func (h *Host) announcedModel(session *agent.Session, chosen string) string {
+	if models := session.Models(); models != nil && models.CurrentModelID != "" {
+		return models.CurrentModelID
+	}
+	if chosen != "" {
+		return chosen
+	}
+	return h.sess.desiredModel()
 }
 
 func stageTitle(stage int, live bool) string {

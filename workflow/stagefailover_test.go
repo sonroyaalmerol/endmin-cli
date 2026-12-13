@@ -273,6 +273,57 @@ func TestDefaultModelDoesNotPin(t *testing.T) {
 	}
 }
 
+func TestStageStartAnnouncesTheModelBeforeTheSession(t *testing.T) {
+	log := &eventLog{}
+	f := newFixture(t, func(opts *Options) {
+		opts.Events = log.sink
+		opts.ModelConfig = stageModelConfig(map[string][]string{
+			modelconfig.StageResearch: {"antigravity/gemini-4-neon-low"},
+			modelconfig.StageDesign:   {"antigravity/gemini-4-neon-high"},
+		}, []string{"antigravity/gemini-4-carbon"})
+	})
+	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	for _, tt := range []struct {
+		stage int
+		want  string
+	}{
+		{endmin.StageResearch, "gemini-4-neon-low"},
+		{endmin.StageDesign, "gemini-4-neon-high"},
+	} {
+		log.mu.Lock()
+		log.events = nil
+		log.mu.Unlock()
+		if _, err := f.host.NewSession(t.Context(), stageSpec(t, tt.stage)); err != nil {
+			t.Fatalf("stage %d: %v", tt.stage, err)
+		}
+		log.mu.Lock()
+		events := append([]Event(nil), log.events...)
+		log.mu.Unlock()
+		modelAt, startAt := -1, -1
+		model := ""
+		for i, event := range events {
+			switch event.Type {
+			case EventModelUpdate:
+				modelAt = i
+				if data, ok := event.Data.(map[string]any); ok {
+					model, _ = data["model"].(string)
+				}
+			case EventSessionStart:
+				startAt = i
+			}
+		}
+		if modelAt < 0 || startAt < 0 {
+			t.Fatalf("stage %d: events = %#v", tt.stage, events)
+		}
+		if modelAt > startAt {
+			t.Fatalf("stage %d: model_update at %d after session_start at %d", tt.stage, modelAt, startAt)
+		}
+		if model != tt.want {
+			t.Fatalf("stage %d: announced model = %q, want %q", tt.stage, model, tt.want)
+		}
+	}
+}
+
 func TestUnpinRestoresStageList(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
 		opts.ModelConfig = stageModelConfig(map[string][]string{

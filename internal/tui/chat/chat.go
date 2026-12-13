@@ -67,9 +67,11 @@ func (c *Chat) SetModelContext(current, primary, driver string) {
 	c.current = current
 	c.primary = primary
 	c.driver = driver
-	for _, item := range c.l.Items() {
-		if banner, ok := item.(*BannerItem); ok {
-			banner.SetModelContext(primary, driver)
+	items := c.l.Items()
+	for i := len(items) - 1; i >= 0; i-- {
+		if banner, ok := items[i].(*BannerItem); ok {
+			banner.SetModelContext(current, primary, driver)
+			break
 		}
 	}
 }

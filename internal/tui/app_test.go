@@ -997,6 +997,21 @@ func TestUserModelSwitchUpdatesPrimary(t *testing.T) {
 	}
 }
 
+func TestStageBannerShowsTheAnnouncedModel(t *testing.T) {
+	m := New(t.Context(), Options{Model: "gemini-4-carbon", Driver: agyDriverName})
+	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-a", Data: modelUpdateData{Model: "gemini-4-neon-low"}})
+	m.handleEvent(core.Event{Type: eventStageUpdate, SessionID: "sess-a", Data: stageUpdateData{Name: "research"}})
+	text := stripped(m.ui.tr.Render(m.width))
+	if !strings.Contains(text, "── Stage: research · (antigravity) gemini-4-neon-low ") {
+		t.Fatalf("banner = %q", text)
+	}
+	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-a", Data: modelUpdateData{Model: "gemini-4-neon-high"}})
+	text = stripped(m.ui.tr.Render(m.width))
+	if !strings.Contains(text, "── Stage: research · (antigravity) gemini-4-neon-high ") {
+		t.Fatalf("banner after failover = %q", text)
+	}
+}
+
 func TestModelUpdateTracksSessionsAndPrimaryFallback(t *testing.T) {
 	m := New(t.Context(), Options{})
 	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-a", Data: modelUpdateData{Model: "gemini-4-neon-medium"}})
