@@ -85,7 +85,11 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 		keys = append(keys, key)
 	}
 	for _, model := range s.cachedModels(ctx) {
-		add(assignmentKey(model.ID, driver))
+		key := assignmentKey(model.ID, driver)
+		if key != "" && !strings.Contains(key, "/") {
+			continue
+		}
+		add(key)
 	}
 	for _, stage := range []string{modelconfig.StageResearch, modelconfig.StageDesign, modelconfig.StagePlan, modelconfig.StageExecute} {
 		for _, key := range cfg.Stages[stage] {
