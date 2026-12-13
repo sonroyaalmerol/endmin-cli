@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
@@ -59,7 +60,7 @@ func BeforeCompact(ctx context.Context, host ports.Host, doer availability.Doer,
 	if ctx.Err() != nil {
 		return cancelResult(ctx, host, ReasonAborted)
 	}
-	result, err := summarize(ctx, host, doer, endpoints, prefs, excluded, ev)
+	result, err := walkCompactor(ctx, host, failover.NewLedger(nil), prefs, excluded, ev)
 	if err != nil {
 		reason := err.Error()
 		if c, ok := errors.AsType[*cancelError](err); ok {
@@ -77,7 +78,7 @@ func cancelResult(ctx context.Context, host ports.Host, reason string) Compactio
 	return CompactionResult{Cancel: true}
 }
 
-func summarize(ctx context.Context, host ports.Host, doer availability.Doer, endpoints availability.Endpoints, prefs, excluded []string, ev CompactionEvent) (CompactionResult, error) {
+func walkCompactor(ctx context.Context, host ports.Host, ledger *failover.Ledger, prefs, excluded []string, ev CompactionEvent) (CompactionResult, error) {
 	keys, stale, err := compactionKeys(ctx, host, prefs, excluded)
 	if err != nil {
 		return CompactionResult{}, err
@@ -88,45 +89,70 @@ func summarize(ctx context.Context, host ports.Host, doer availability.Doer, end
 	if len(keys) == 0 {
 		return CompactionResult{}, cancelled(NoEligibleText(prefs))
 	}
-	candidates := availability.ModelCandidates(host, doer, endpoints, keys)
-	selected, err := availability.ResolveModel(ctx, host, role.Compactor, keys[0], candidates, false)
-	if err != nil {
-		return CompactionResult{}, err
-	}
-	if selected == "" {
-		return CompactionResult{}, cancelled(NoEligibleText(prefs))
-	}
-	provider, id, _ := strings.Cut(selected, "/")
-	model, ok := host.Find(provider, id)
-	if !ok {
-		return CompactionResult{}, cancelled(ReasonNotRegistered)
-	}
-
-	response, err := host.Complete(ctx, request(host, model, ev))
-	if err != nil {
-		if ctx.Err() == nil && availability.AvailabilityFailure(err.Error()) {
-			if _, chooseErr := availability.ChooseReplacement(ctx, host, role.Compactor, keys[0], selected, candidates, availability.FailureLabel(err.Error()), true); chooseErr != nil {
-				return CompactionResult{}, chooseErr
-			}
+	var result CompactionResult
+	try := func(selected string) error {
+		provider, id, _ := strings.Cut(selected, "/")
+		response, err := host.Complete(ctx, request(host, ports.ModelRef{Provider: provider, ID: id}, ev))
+		if err != nil {
+			return err
 		}
-		return CompactionResult{}, err
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if response.StopReason != CompactionStopReason {
+			if kind := failover.ClassifyText(response.ErrorMessage); kind != failover.None && response.ErrorMessage != "" {
+				return failover.With(kind, errors.New(response.ErrorMessage))
+			}
+			return cancelled(NotCompletedText(selected, response.StopReason))
+		}
+		summary := strings.TrimSpace(textContent(response.Content))
+		if summary == "" {
+			return cancelled(EmptySummaryText(selected))
+		}
+		result = CompactionResult{Summary: summary + modifiedPaths(ev.ModifiedPaths), ModelID: id, Provider: provider, Usage: response.Usage}
+		return nil
+	}
+	_, walkErr := failover.Walk(ctx, failover.WalkOptions{
+		Slot:     "compactor",
+		List:     keys,
+		Runnable: compactorRunnable(ctx, host, excluded),
+		Ledger:   ledger,
+		Try:      try,
+	})
+	if walkErr != nil {
+		if ctx.Err() != nil {
+			return CompactionResult{}, walkErr
+		}
+		var exhausted *failover.ExhaustedError
+		if errors.As(walkErr, &exhausted) {
+			return CompactionResult{}, cancelled(NoEligibleText(prefs))
+		}
+		return CompactionResult{}, walkErr
 	}
 	if ctx.Err() != nil {
 		return CompactionResult{}, cancelled(ReasonAborted)
 	}
-	if response.StopReason != CompactionStopReason {
-		if availability.AvailabilityFailure(response.ErrorMessage) {
-			if _, chooseErr := availability.ChooseReplacement(ctx, host, role.Compactor, keys[0], selected, candidates, availability.FailureLabel(response.ErrorMessage), true); chooseErr != nil {
-				return CompactionResult{}, chooseErr
-			}
+	return result, nil
+}
+
+func compactorRunnable(ctx context.Context, host ports.Host, excluded []string) failover.Runnable {
+	cfg := modelconfig.Config{ExcludeProviders: excluded}
+	return func(key string) (bool, string) {
+		provider, id, ok := strings.Cut(strings.TrimSpace(key), "/")
+		if !ok || provider == "" || id == "" {
+			return false, "not a provider/model key"
 		}
-		return CompactionResult{}, cancelled(NotCompletedText(selected, response.StopReason))
+		if cfg.Excluded(provider) {
+			return false, "provider excluded"
+		}
+		if _, found := host.Find(provider, id); !found {
+			return false, ReasonNotRegistered
+		}
+		if _, err := host.APIKey(ctx, provider); err != nil {
+			return false, err.Error()
+		}
+		return true, ""
 	}
-	summary := strings.TrimSpace(textContent(response.Content))
-	if summary == "" {
-		return CompactionResult{}, cancelled(EmptySummaryText(selected))
-	}
-	return CompactionResult{Summary: summary + modifiedPaths(ev.ModifiedPaths), ModelID: id, Provider: provider, Usage: response.Usage}, nil
 }
 
 func compactionKeys(ctx context.Context, host ports.Host, prefs, excluded []string) (keys, stale []string, err error) {
@@ -185,5 +211,19 @@ func modifiedPaths(paths []string) string {
 }
 
 func (e *Engine) OnBeforeCompact(ctx context.Context, ev CompactionEvent) CompactionResult {
-	return BeforeCompact(ctx, e.host, e.doer, e.cfg.Endpoints, e.cfg.Models.Chain(role.Compactor), e.cfg.Models.ExcludeProviders, ev)
+	if ev.Reason != ReasonManual && inStageSession(e.host) {
+		return CompactionResult{Cancel: true}
+	}
+	if ctx.Err() != nil {
+		return cancelResult(ctx, e.host, ReasonAborted)
+	}
+	result, err := walkCompactor(ctx, e.host, e.ledger, e.cfg.Models.Chain(role.Compactor), e.cfg.Models.ExcludeProviders, ev)
+	if err != nil {
+		reason := err.Error()
+		if c, ok := errors.AsType[*cancelError](err); ok {
+			reason = c.reason
+		}
+		return cancelResult(ctx, e.host, reason)
+	}
+	return result
 }

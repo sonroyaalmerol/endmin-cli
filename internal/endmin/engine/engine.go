@@ -9,6 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/checks"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/knowledge"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
@@ -113,6 +114,7 @@ type Engine struct {
 	discover *worker.DiscoverWorker
 	impl     *worker.ImplementWorker
 	retry    *router.Escalator
+	ledger   *failover.Ledger
 
 	mu             sync.Mutex
 	fastWindowMu   sync.Mutex
@@ -160,6 +162,7 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		discover:       worker.NewDiscoverWorker(deps),
 		impl:           worker.NewImplementWorker(deps),
 		retry:          router.NewEscalator(),
+		ledger:         failover.NewLedger(nil),
 		handoffRejects: map[string]int{},
 		baselines:      map[string]checks.Report{},
 	}
