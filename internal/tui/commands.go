@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
 
 	tea "charm.land/bubbletea/v2"
@@ -40,21 +41,7 @@ var localCommands = []commandDef{
 	{name: "/exit", desc: "quit endmin"},
 }
 
-var hotkeyRows = [][2]string{
-	{"enter", "send"},
-	{"shift+enter / ctrl+j", "newline"},
-	{"esc", "abort"},
-	{"ctrl+c", "clear or quit"},
-	{"ctrl+d", "quit"},
-	{"ctrl+l", "choose the model"},
-	{"ctrl+p / ctrl+shift+p", "cycle models"},
-	{"shift+tab", "cycle the effort"},
-	{"ctrl+s", "save as default in /model or /effort"},
-	{"ctrl+o", "toggle tools"},
-	{"ctrl+t", "toggle thinking"},
-	{"ctrl+z", "suspend"},
-	{"up / down", "history"},
-	{"ctrl+g", "external editor"},
+var hotkeyCommandRows = [][2]string{
 	{"/model", "choose the model"},
 	{"/thinking, /effort", "choose the effort"},
 	{"/scoped-models", "pick the models to cycle"},
@@ -68,6 +55,32 @@ var hotkeyRows = [][2]string{
 	{"/session, /resume, /new", "session management"},
 	{"/hotkeys", "show this table"},
 	{"/quit", "quit endmin"},
+}
+
+func hotkeyRows() [][2]string {
+	km := DefaultKeyMap()
+	bindings := []key.Binding{
+		km.Editor.Submit,
+		km.Editor.Newline,
+		km.Global.Interrupt,
+		km.Global.Quit,
+		km.Global.QuitEmpty,
+		km.Global.SelectModel,
+		km.Global.NextModel,
+		km.Global.CycleEffort,
+		km.Global.SaveDefault,
+		km.Global.ExpandTools,
+		km.Global.ToggleThinking,
+		km.Global.Suspend,
+		km.Editor.HistoryPrev,
+		km.Global.ExternalEditor,
+	}
+	rows := make([][2]string, 0, len(bindings)+len(hotkeyCommandRows))
+	for _, binding := range bindings {
+		help := binding.Help()
+		rows = append(rows, [2]string{help.Key, help.Desc})
+	}
+	return append(rows, hotkeyCommandRows...)
 }
 
 type blockRow struct {
@@ -119,8 +132,8 @@ func renderInfoBlock(st styles.Styles, title string, rows []blockRow) (string, s
 }
 
 func hotkeyBlockRows() []blockRow {
-	rows := make([]blockRow, 0, len(hotkeyRows))
-	for _, row := range hotkeyRows {
+	rows := make([]blockRow, 0, len(hotkeyRows()))
+	for _, row := range hotkeyRows() {
 		rows = append(rows, blockRow{label: row[0], value: row[1], accent: true})
 	}
 	return rows

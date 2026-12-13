@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -69,6 +70,7 @@ type Model struct {
 type app struct {
 	opts   Options
 	st     styles.Styles
+	keys   KeyMap
 	width  int
 	height int
 	layout frameLayout
@@ -142,6 +144,7 @@ func New(ctx context.Context, opts Options) Model {
 	a := &app{
 		opts:          opts,
 		st:            styles.New(),
+		keys:          DefaultKeyMap(),
 		width:         80,
 		height:        24,
 		model:         opts.Model,
@@ -849,8 +852,8 @@ func (a *app) newSession() tea.Cmd {
 }
 
 func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
-	key := msg.String()
-	if a.exitArmed && key != "ctrl+c" {
+	km := a.keys
+	if a.exitArmed && !key.Matches(msg, km.Global.Quit) {
 		a.exitArmed = false
 	}
 	if top := a.overlay.Top(); top != nil {
@@ -859,11 +862,11 @@ func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.comp.active() {
 		kind := a.comp.kind
 		start := a.comp.start
-		if key == "esc" {
+		if key.Matches(msg, km.Completer.Dismiss) {
 			a.comp.suppress(a.ed.value())
 			return nil
 		}
-		if key == "enter" && kind == completionSlash && start == 0 {
+		if key.Matches(msg, km.Editor.Submit) && kind == completionSlash && start == 0 {
 			if name, ok := exactCommand(a.ed.value()); ok {
 				a.comp.suppress(a.ed.value())
 				return a.submit(name, false)
@@ -879,7 +882,7 @@ func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			if ok {
 				a.ed.setValueAt(value, position)
 			}
-			if kind == completionSlash && key == "enter" && start == 0 && acceptedName != "" && !commandNeedsArg(acceptedName) {
+			if kind == completionSlash && key.Matches(msg, km.Editor.Submit) && start == 0 && acceptedName != "" && !commandNeedsArg(acceptedName) {
 				return a.submit(value, false)
 			}
 			a.refreshCompletion()
@@ -888,59 +891,57 @@ func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		if closed {
 			return nil
 		}
-		switch key {
-		case "up", "down", "ctrl+p", "ctrl+n", "pgup", "pgdown":
+		if key.Matches(msg, km.Completer.Prev, km.Completer.Next, km.Completer.PageUp, km.Completer.PageDown) {
 			return nil
 		}
 	}
-	switch key {
-	case "enter":
+	switch {
+	case key.Matches(msg, km.Editor.Submit):
 		if a.ed.empty() {
 			return nil
 		}
 		return a.submit(a.ed.value(), false)
-	case "alt+enter":
+	case key.Matches(msg, km.Global.FollowUp):
 		if a.ed.empty() {
 			return nil
 		}
 		return a.submit(a.ed.value(), true)
-	case "esc":
+	case key.Matches(msg, km.Global.Interrupt):
 		return a.escape()
-	case "ctrl+c":
+	case key.Matches(msg, km.Global.Quit):
 		return a.ctrlC()
-	case "ctrl+d":
-		if !a.ed.empty() {
-			break
+	case key.Matches(msg, km.Global.QuitEmpty):
+		if a.ed.empty() {
+			return a.quit()
 		}
-		return a.quit()
-	case "ctrl+z":
+	case key.Matches(msg, km.Global.Suspend):
 		return func() tea.Msg { return tea.Suspend() }
-	case "ctrl+l":
+	case key.Matches(msg, km.Global.SelectModel):
 		a.openModelSelector()
 		return nil
-	case "ctrl+p":
+	case key.Matches(msg, km.Global.NextModel):
 		return a.cycleModel(1)
-	case "ctrl+shift+p", "alt+p":
+	case key.Matches(msg, km.Global.PrevModel):
 		return a.cycleModel(-1)
-	case "shift+tab":
+	case key.Matches(msg, km.Global.CycleEffort):
 		return a.cycleEffort()
-	case "tab":
+	case key.Matches(msg, km.Editor.Tab):
 		return nil
-	case "ctrl+o":
+	case key.Matches(msg, km.Global.ExpandTools):
 		a.expandTools = !a.expandTools
 		a.tr.SetOptions(a.expandTools, a.hideThink)
 		return a.ensureAnim()
-	case "ctrl+t":
+	case key.Matches(msg, km.Global.ToggleThinking):
 		a.hideThink = !a.hideThink
 		a.tr.SetOptions(a.expandTools, a.hideThink)
 		return a.ensureAnim()
-	case "ctrl+g":
+	case key.Matches(msg, km.Global.ExternalEditor):
 		return a.ed.externalEditor()
-	case "up":
+	case key.Matches(msg, km.Editor.HistoryPrev):
 		if a.ed.atFirstLine() && a.ed.prevHistory() {
 			return nil
 		}
-	case "down":
+	case key.Matches(msg, km.Editor.HistoryNext):
 		if a.ed.atLastLine() && a.ed.nextHistory() {
 			return nil
 		}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
@@ -159,28 +160,29 @@ func (s *Selector) HandleMsg(msg tea.Msg) Action {
 }
 
 func (s *Selector) update(msg tea.KeyPressMsg) (*Item, bool, bool) {
-	switch msg.String() {
-	case "up", "ctrl+p":
+	km := DefaultKeyMap()
+	switch {
+	case key.Matches(msg, km.Up):
 		s.move(-1)
 		return nil, false, true
-	case "down", "ctrl+n":
+	case key.Matches(msg, km.Down):
 		s.move(1)
 		return nil, false, true
-	case "pgup":
+	case key.Matches(msg, km.PageUp):
 		s.move(-10)
 		return nil, false, true
-	case "pgdown":
+	case key.Matches(msg, km.PageDown):
 		s.move(10)
 		return nil, false, true
-	case "enter":
+	case key.Matches(msg, km.Select):
 		item, ok := s.Selected()
 		if !ok {
 			return nil, false, true
 		}
 		return &item, false, true
-	case "esc":
+	case key.Matches(msg, km.Cancel):
 		return nil, true, true
-	case "backspace":
+	case key.Matches(msg, km.Backspace):
 		if !s.filter || s.query == "" {
 			return nil, false, false
 		}

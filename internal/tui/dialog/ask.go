@@ -3,6 +3,7 @@ package dialog
 import (
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
@@ -37,12 +38,13 @@ func (a *Ask) SetErr(message string) {
 }
 
 func (a *Ask) HandleMsg(msg tea.Msg) Action {
-	key, ok := msg.(tea.KeyPressMsg)
+	press, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return ActionNone{}
 	}
-	switch key.String() {
-	case "enter":
+	km := DefaultKeyMap()
+	switch {
+	case key.Matches(press, km.Select):
 		value := ""
 		if a.Value != nil {
 			value = a.Value()
@@ -55,7 +57,7 @@ func (a *Ask) HandleMsg(msg tea.Msg) Action {
 		}
 		a.err = ""
 		return ActionAnswer{ID: a.id, Value: value}
-	case "esc":
+	case key.Matches(press, km.Cancel):
 		return ActionAnswer{ID: a.id, Cancel: true}
 	}
 	return ActionNone{}

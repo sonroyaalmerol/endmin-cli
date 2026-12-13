@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -68,13 +69,13 @@ func (a *app) currentQuery() string {
 	return sel.Query()
 }
 
-func (a *app) settingsKeys() func(string) (tea.Cmd, bool) {
-	return func(key string) (tea.Cmd, bool) {
+func (a *app) settingsKeys() func(tea.KeyPressMsg) (tea.Cmd, bool) {
+	return func(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		query := a.currentQuery()
-		switch key {
-		case "space":
+		switch {
+		case key.Matches(msg, a.keys.Dialog.Space):
 			return a.toggleSetting(query), true
-		case "ctrl+r":
+		case key.Matches(msg, a.keys.Dialog.Reset):
 			return a.resetSetting(query), true
 		}
 		return nil, false

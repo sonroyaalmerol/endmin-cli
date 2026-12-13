@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -45,32 +46,33 @@ func (a *app) openScopedSelector(state *scopedState, cursorID string) {
 	}
 }
 
-func (a *app) scopedKeys(state *scopedState) func(string) (tea.Cmd, bool) {
-	return func(key string) (tea.Cmd, bool) {
-		switch key {
-		case "enter", "space":
+func (a *app) scopedKeys(state *scopedState) func(tea.KeyPressMsg) (tea.Cmd, bool) {
+	return func(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+		km := a.keys.Dialog
+		switch {
+		case key.Matches(msg, km.Select, km.Space):
 			a.toggleScoped(state)
 			return nil, true
-		case "ctrl+p":
+		case key.Matches(msg, km.ToggleProvider):
 			a.toggleScopedProvider(state)
 			return nil, true
-		case "ctrl+a":
+		case key.Matches(msg, km.SelectAll):
 			state.enabled = scopedAllIDs(a.modelRows())
 			a.refreshScoped(state, "")
 			return nil, true
-		case "ctrl+x":
+		case key.Matches(msg, km.SelectNone):
 			state.enabled = nil
 			a.refreshScoped(state, "")
 			return nil, true
-		case "alt+up":
+		case key.Matches(msg, km.MoveUp):
 			a.moveScoped(state, -1)
 			return nil, true
-		case "alt+down":
+		case key.Matches(msg, km.MoveDown):
 			a.moveScoped(state, 1)
 			return nil, true
-		case "ctrl+s":
+		case key.Matches(msg, km.Save):
 			return a.saveScoped(state), true
-		case "esc":
+		case key.Matches(msg, km.Cancel):
 			a.applyScoped(state)
 			return nil, true
 		}

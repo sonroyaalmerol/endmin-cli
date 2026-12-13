@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
@@ -27,7 +28,7 @@ type selectorItem = dialog.Item
 type pickState struct {
 	onPick func(selectorItem) tea.Cmd
 	keep   bool
-	keys   func(string) (tea.Cmd, bool)
+	keys   func(tea.KeyPressMsg) (tea.Cmd, bool)
 }
 
 type askState struct {
@@ -180,23 +181,23 @@ func (a *app) restoreAfterAsk(draft string) {
 }
 
 func (a *app) dialogKey(top dialog.Dialog, msg tea.KeyPressMsg) tea.Cmd {
-	key := msg.String()
+	km := a.keys
 	if sel, ok := top.(*dialog.Selector); ok {
-		if key == "ctrl+s" && (sel.ID() == dialogModel || sel.ID() == dialogEffort) {
+		if key.Matches(msg, km.Dialog.Save) && (sel.ID() == dialogModel || sel.ID() == dialogEffort) {
 			return a.saveSelectorDefault()
 		}
-		if key == "tab" && sel.ID() == dialogResume {
+		if key.Matches(msg, km.Dialog.Tab) && sel.ID() == dialogResume {
 			a.toggleResumeScope()
 			return nil
 		}
-		if key == "esc" && strings.HasPrefix(sel.ID(), permissionID) {
+		if key.Matches(msg, km.Dialog.Cancel) && strings.HasPrefix(sel.ID(), permissionID) {
 			if prompt, ok := a.currentPermission(); ok {
 				if _, rejected := rejectOption(prompt); !rejected {
 					return nil
 				}
 			}
 		}
-		if key == "ctrl+c" {
+		if key.Matches(msg, km.Global.Quit) {
 			if strings.HasPrefix(sel.ID(), permissionID) {
 				prompt, ok := a.currentPermission()
 				if !ok {
@@ -209,7 +210,7 @@ func (a *app) dialogKey(top dialog.Dialog, msg tea.KeyPressMsg) tea.Cmd {
 			return a.closedDialog(top)
 		}
 		if a.pick.keys != nil {
-			if cmd, handled := a.pick.keys(key); handled {
+			if cmd, handled := a.pick.keys(msg); handled {
 				return cmd
 			}
 		}
@@ -217,7 +218,7 @@ func (a *app) dialogKey(top dialog.Dialog, msg tea.KeyPressMsg) tea.Cmd {
 	}
 	action := top.HandleMsg(msg)
 	if _, ok := action.(dialog.ActionNone); ok {
-		if key == "enter" || key == "esc" {
+		if key.Matches(msg, km.Dialog.Select, km.Dialog.Cancel) {
 			return nil
 		}
 		cmd := a.ed.update(msg)

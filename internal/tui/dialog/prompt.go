@@ -1,6 +1,7 @@
 package dialog
 
 import (
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
@@ -22,18 +23,19 @@ func (p *Prompt) ID() string {
 }
 
 func (p *Prompt) HandleMsg(msg tea.Msg) Action {
-	key, ok := msg.(tea.KeyPressMsg)
+	press, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return ActionNone{}
 	}
-	switch key.String() {
-	case "enter":
+	km := DefaultKeyMap()
+	switch {
+	case key.Matches(press, km.Select):
 		value := ""
 		if p.Value != nil {
 			value = p.Value()
 		}
 		return ActionAnswer{ID: p.id, Value: value}
-	case "esc":
+	case key.Matches(press, km.Cancel):
 		return ActionAnswer{ID: p.id, Cancel: true}
 	}
 	return ActionNone{}

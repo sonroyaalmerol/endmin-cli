@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -121,13 +122,13 @@ func (e *editor) empty() bool {
 }
 
 func (e *editor) update(msg tea.KeyPressMsg) tea.Cmd {
-	key := msg.String()
-	if key == "ctrl+j" || key == "shift+enter" {
+	km := DefaultKeyMap().Editor
+	if key.Matches(msg, km.Newline) {
 		e.ta.InsertString("\n")
 		e.hindex = -1
 		return nil
 	}
-	if key == "ctrl+y" {
+	if key.Matches(msg, km.Yank) {
 		if e.kill != "" {
 			e.ta.InsertString(e.kill)
 		}
@@ -137,13 +138,12 @@ func (e *editor) update(msg tea.KeyPressMsg) tea.Cmd {
 	var cmd tea.Cmd
 	e.ta, cmd = e.ta.Update(msg)
 	after := e.ta.Value()
-	switch key {
-	case "ctrl+k", "ctrl+u", "ctrl+w", "alt+backspace":
+	if key.Matches(msg, km.KillLine, km.KillToStart, km.DeleteWord, km.DeleteWordAlt) {
 		if removed, ok := removedText(before, after); ok && !e.mask {
 			e.kill = removed
 		}
 	}
-	if key != "up" && key != "down" && key != "ctrl+p" && key != "ctrl+n" {
+	if !key.Matches(msg, km.CursorUp, km.CursorDown, km.CursorPrev, km.CursorNext) {
 		e.hindex = -1
 	}
 	return cmd

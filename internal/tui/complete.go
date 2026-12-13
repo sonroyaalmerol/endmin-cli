@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
@@ -227,16 +228,17 @@ func (c *completer) handle(msg tea.KeyPressMsg) (accepted bool, closed bool) {
 	if !c.active() {
 		return false, false
 	}
-	switch msg.String() {
-	case "up", "ctrl+p":
+	km := DefaultKeyMap().Completer
+	switch {
+	case key.Matches(msg, km.Prev):
 		c.move(-1)
 		return false, false
-	case "down", "ctrl+n":
+	case key.Matches(msg, km.Next):
 		c.move(1)
 		return false, false
-	case "tab", "enter":
+	case key.Matches(msg, km.Accept):
 		return true, false
-	case "esc":
+	case key.Matches(msg, km.Dismiss):
 		c.close()
 		return false, true
 	}
