@@ -258,6 +258,9 @@ func (a *app) refreshOpenModelLists() {
 		a.sel.setItemsKeep(scopedItems(a.modelRows(), enabled))
 		a.sel.empty = a.modelSelectorEmpty()
 		a.sel.status = scopedStatus(len(enabled), len(a.modelRows()))
+		if a.dlg != nil {
+			a.dlg.keys = a.scopedKeys(&scopedState{enabled: enabled})
+		}
 	case a.selKind == selDialog && strings.HasPrefix(a.sel.title, "Add to "):
 		a.sel.setItemsKeep(stageAddItems(a.models))
 	}

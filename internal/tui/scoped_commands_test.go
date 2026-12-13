@@ -231,3 +231,28 @@ func TestScopedModelsToggleProvider(t *testing.T) {
 		t.Fatalf("calls = %v", cfg.callsMade())
 	}
 }
+
+func TestModelsMsgRefillsOpenScopedSelector(t *testing.T) {
+	m, _ := newDialogApp(t)
+	m.app.rows = []modelRow{{ID: "test/one", Provider: "test"}}
+	m.app.models = rowsToModels(m.app.rows)
+	m = runCommand(t, m, "/scoped-models")
+	m = step(t, m, spaceKey())
+	m = step(t, m, modelsMsg{gen: m.modelsGen, rows: []modelRow{
+		{ID: "test/one", Provider: "test"},
+		{ID: "test/two", Provider: "test"},
+	}})
+	if m.app.sel == nil {
+		t.Fatal("selector closed")
+	}
+	m.app.sel.setCursorID("test/two")
+	m = step(t, m, spaceKey())
+	item, ok := m.app.sel.selected()
+	if !ok || !item.current {
+		t.Fatalf("selected = %#v", item)
+	}
+	view := stripped(m.app.sel.view(80, m.app.st))
+	if !strings.Contains(view, "all enabled") {
+		t.Fatalf("view = %q", view)
+	}
+}
