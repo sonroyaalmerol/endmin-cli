@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 SMOKE_SIZES=${SMOKE_SIZES:-"120x40 60x30 40x20"}
-MOBILE_SCENARIOS=${MOBILE_SCENARIOS:-"startup completion model-list hotkeys quit stream busy tools long-output expand thinking-toggle interrupt banner"}
+MOBILE_SCENARIOS=${MOBILE_SCENARIOS:-"startup completion model-list hotkeys quit stream busy tools long-output expand gap click thinking-toggle interrupt banner"}
 first_size=${SMOKE_SIZES%% *}
 W=${first_size%x*}
 H=${first_size#*x}
@@ -60,10 +60,6 @@ capture() {
 	tmux capture-pane -p -t "$session"
 }
 
-capture_all() {
-	tmux capture-pane -p -S -400 -t "$session"
-}
-
 send() {
 	tmux send-keys -t "$session" "$@"
 }
@@ -110,24 +106,18 @@ expect_row() {
 	fi
 }
 
-wait_for_all() {
+expect_scrolled() {
 	local pattern=$1
-	local timeout=${2:-5}
-	local deadline=$((SECONDS + timeout))
-	while ((SECONDS < deadline)); do
-		if capture_all | grep -Eq "$pattern"; then
+	local pages=${2:-8}
+	local page
+	for ((page = 0; page < pages; page++)); do
+		if capture | grep -Eq "$pattern"; then
 			return 0
 		fi
+		send PPage
 		sleep 0.2
 	done
 	return 1
-}
-
-expect_all() {
-	local pattern=$1
-	if ! wait_for_all "$pattern"; then
-		fail "expected pattern in scrollback not found: $pattern"
-	fi
 }
 
 wait_for_gone() {
@@ -172,7 +162,7 @@ ask() {
 
 check_width() {
 	local all
-	all=$(capture_all)
+	all=$(capture)
 	if ! printf '%s\n' "$all" | LC_ALL=C.UTF-8 awk -v w="$W" 'length($0) > w { exit 1 }'; then
 		fail "a captured line is wider than $W columns"
 	fi
@@ -582,9 +572,13 @@ scenario_hotkeys() {
 	expect 'Type a message'
 	send '/hotkeys'
 	send Enter
-	expect_all '^ ?Hotkeys'
-	expect_all 'ctrl\+o'
-	expect_all '/model'
+	if ! wait_for '/model' 10; then
+		fail "the hotkeys block did not print"
+	fi
+	if ! expect_scrolled '^ ?Hotkeys'; then
+		fail "the hotkeys title is not reachable by scrolling"
+	fi
+	expect 'ctrl\+o'
 	snap hotkeys
 	expect_footer_cwd
 }
@@ -667,7 +661,7 @@ scenario_busy() {
 	fi
 	check_bottom
 	if [[ "$H" -lt 24 ]]; then
-		expect_row "$H" 'gemini-4-neon-medium|endmin-agent'
+		expect_row "$H" 'gemini-4-neon-medium|endmin-agent|Endmin run-'
 	else
 		expect_row "$H" 'Endmin run-'
 	fi
@@ -699,17 +693,23 @@ scenario_tools() {
 		fail "the failed tool body did not appear"
 	fi
 	snap tools-done
-	all=$(capture_all)
+	if ! expect_scrolled 'i need you to check for bugs' 12; then
+		fail "the completed tool body is not reachable by scrolling"
+	fi
+	all=$(capture)
 	body_count=$(printf '%s\n' "$all" | grep -Fc 'i need you to check for bugs')
 	if [[ "$body_count" -ne 1 ]]; then
 		fail "the completed tool body appeared $body_count times, want 1"
 	fi
-	error_count=$(printf '%s\n' "$all" | grep -Fc 'That file does not exist')
+	if ! expect_scrolled 'That file does not exist' 12; then
+		fail "the failed tool body is not reachable by scrolling"
+	fi
+	error_count=$(capture | grep -Fc 'That file does not exist')
 	if [[ "$error_count" -ne 1 ]]; then
 		fail "the failed tool body appeared $error_count times, want 1"
 	fi
 	check_width
-	if printf '%s\n' "$all" | grep -Fq '◆ '; then
+	if capture | grep -Fq '◆ '; then
 		fail "a primary-model block was labelled"
 	fi
 	stop_fake
@@ -722,7 +722,7 @@ scenario_long_output() {
 	expect 'Working… [0-9]+s'
 	check_bottom
 	snap long-output-running
-	if ! wait_for '75 more lines \(ctrl\+o to expand\)' 25; then
+	if ! wait_for '75 more lines \(click or ctrl\+o\)' 25; then
 		fail "the collapsed long output hint did not appear"
 	fi
 	snap long-output
@@ -738,8 +738,10 @@ scenario_banner() {
 	start_fake banner
 	expect 'Type a message'
 	ask
-	expect_all '── Stage: research'
-	if capture_all | grep -Fq '• ── Stage'; then
+	if ! expect_scrolled '── Stage: research' 12; then
+		fail "the stage banner is not reachable by scrolling"
+	fi
+	if capture | grep -Fq '• ── Stage'; then
 		fail "the stage banner kept the notice marker"
 	fi
 	snap banner
@@ -762,11 +764,11 @@ scenario_stage_model() {
 	start_fake stage-model "$dir/stage-models.json" 1
 	expect 'Type a message'
 	ask
-	if ! wait_for '◆ \(antigravity\) gemini-4-neon-high' 25; then
+	if ! expect_scrolled '◆ \(antigravity\) gemini-4-neon-high' 12; then
 		fail "the non-primary model label did not appear"
 	fi
 	snap stage-model
-	all=$(capture_all)
+	all=$(capture)
 	if ! printf '%s\n' "$all" | grep -A2 -F '◆ (antigravity) gemini-4-neon-high' | grep -Eq 'THINK|STREAM'; then
 		fail "the label is not directly above the thinking or assistant block"
 	fi
@@ -787,7 +789,7 @@ scenario_expand() {
 	if ! wait_for 'EXPAND-DEMO' 20; then
 		fail "the expand demo message did not appear"
 	fi
-	if ! wait_for 'more lines \(ctrl\+o to expand\)' 10; then
+	if ! wait_for 'more lines \(click or ctrl\+o\)' 10; then
 		fail "the collapsed tool preview lost its expand hint"
 	fi
 	snap expand-collapsed
@@ -795,18 +797,79 @@ scenario_expand() {
 	if ! wait_for 'long output line 080' 10; then
 		fail "ctrl+o did not expand the hidden tool lines"
 	fi
-	if capture | grep -Fq 'more lines (ctrl+o to expand)'; then
+	if capture | grep -Fq 'more lines (click or ctrl+o)'; then
 		fail "the expand hint survived the expanded tool"
 	fi
 	snap expand-expanded
 	send C-o
-	if ! wait_for 'more lines \(ctrl\+o to expand\)' 10; then
+	if ! wait_for 'more lines \(click or ctrl\+o\)' 10; then
 		fail "ctrl+o did not collapse the tool again"
 	fi
 	if wait_for 'long output line 080' 1; then
 		fail "the expanded tool lines survived the second ctrl+o"
 	fi
 	snap expand-collapsed-again
+	check_width
+	stop_fake
+}
+
+scenario_gap() {
+	start_fake gap "" "" "$dir/fake-expand-script.jsonl"
+	expect 'Type a message'
+	ask
+	if ! wait_for 'EXPAND-DEMO' 20; then
+		fail "the gap demo message did not appear"
+	fi
+	if ! wait_for 'big\.log' 10; then
+		fail "the gap demo tool did not appear"
+	fi
+	local tool_row editor_row
+	tool_row=$(capture | grep -n 'workflow_read' | head -1 | cut -d: -f1)
+	if [[ -z "$tool_row" ]]; then
+		fail "the tool header left the viewport"
+	fi
+	if [[ -n "$(capture | sed -n "$((tool_row - 1))p")" ]]; then
+		fail "the tool block is not separated from the previous block by a blank row"
+	fi
+	editor_row=$(capture | grep -n 'Type a message' | tail -1 | cut -d: -f1)
+	if [[ -z "$editor_row" ]]; then
+		fail "the editor is not on screen"
+	fi
+	if [[ -n "$(capture | sed -n "$((editor_row - 2))p")" ]]; then
+		fail "the chrome is not separated from the transcript by a blank row"
+	fi
+	snap gap
+	check_width
+	stop_fake
+}
+
+scenario_click() {
+	start_fake click "" "" "$dir/fake-expand-script.jsonl"
+	expect 'Type a message'
+	ask
+	if ! wait_for 'EXPAND-DEMO' 20; then
+		fail "the click demo message did not appear"
+	fi
+	if ! wait_for 'more lines \(click or ctrl\+o\)' 10; then
+		fail "the collapsed tool preview lost its expand hint"
+	fi
+	local row
+	row=$(capture | grep -n 'more lines (click or ctrl+o)' | head -1 | cut -d: -f1)
+	if [[ -z "$row" ]]; then
+		fail "the collapsed tool hint left the viewport"
+	fi
+	tmux send-keys -t "$session" -l "$(printf '\033[<0;5;%dM' "$row")"
+	tmux send-keys -t "$session" -l "$(printf '\033[<0;5;%dm' "$row")"
+	if ! wait_for 'long output line 080' 10; then
+		fail "a click on the collapsed block did not expand it"
+	fi
+	snap click-expanded
+	tmux send-keys -t "$session" -l "$(printf '\033[<0;5;%dM' "$row")"
+	tmux send-keys -t "$session" -l "$(printf '\033[<0;5;%dm' "$row")"
+	if ! wait_for 'more lines \(click or ctrl\+o\)' 10; then
+		fail "a second click did not collapse the block"
+	fi
+	snap click-collapsed
 	check_width
 	stop_fake
 }
@@ -860,9 +923,17 @@ scenario_interrupt() {
 	stop_fake
 }
 
+scroll_tail() {
+	local page
+	for page in $(seq 1 12); do
+		send NPage
+	done
+}
+
 scenario_quit() {
 	scenario=quit
 	expect 'Type a message'
+	scroll_tail
 	send C-c
 	expect 'press ctrl\+c again to exit'
 	send C-c
@@ -911,6 +982,8 @@ run_fake_scenario() {
 	agy-footer) scenario_agy_footer ;;
 	stage-model) scenario_stage_model ;;
 	expand) scenario_expand ;;
+	gap) scenario_gap ;;
+	click) scenario_click ;;
 	thinking-toggle) scenario_thinking_toggle ;;
 	interrupt) scenario_interrupt ;;
 	resize) scenario_resize ;;
@@ -919,7 +992,7 @@ run_fake_scenario() {
 
 run_scenario() {
 	case "$1" in
-	stream|thinking|busy|tools|long-output|banner|agy-footer|stage-model|expand|thinking-toggle|interrupt|resize)
+	stream|thinking|busy|tools|long-output|banner|agy-footer|stage-model|expand|gap|click|thinking-toggle|interrupt|resize)
 		run_fake_scenario "$1"
 		return
 		;;
@@ -942,14 +1015,14 @@ run_scenario() {
 	many) scenario_many ;;
 	quit) scenario_quit ;;
 	*)
-		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, login, providers, stage-models, hotkeys, completion-esc, many, quit, stream, thinking, busy, tools, long-output, banner, agy-footer, stage-model, expand, thinking-toggle interrupt or resize)" >&2
+		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, login, providers, stage-models, hotkeys, completion-esc, many, quit, stream, thinking, busy, tools, long-output, banner, agy-footer, stage-model, expand, gap, click, thinking-toggle, interrupt or resize)" >&2
 		exit 2
 		;;
 	esac
 }
 
 if [[ "$scenarios" == "all" ]]; then
-	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models login providers stage-models hotkeys completion-esc many quit stream thinking busy tools long-output banner agy-footer stage-model expand thinking-toggle interrupt resize
+	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models login providers stage-models hotkeys completion-esc many quit stream thinking busy tools long-output banner agy-footer stage-model expand gap click thinking-toggle interrupt resize
 	for size in $SMOKE_SIZES; do
 		set_size "$size"
 		if [[ "$size" == "$first_size" ]]; then
