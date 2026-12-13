@@ -119,6 +119,7 @@ type app struct {
 	lastCP     []byte
 	journalErr bool
 	blockCount int
+	cycle      []string
 	inTurn     bool
 	pickPrompt string
 	dlg        *dialog
@@ -656,6 +657,12 @@ func (a *app) local(name, arg string) tea.Cmd {
 	case "/session":
 		a.notice("info", a.sessionInfo())
 		return a.commitCmd()
+	case "/settings":
+		return a.settingsCommand()
+	case "/driver":
+		return a.driverCommand(arg)
+	case "/reload":
+		return a.reloadCommand()
 	case "/hotkeys":
 		a.notice("info", hotkeysText())
 		return a.commitCmd()

@@ -426,11 +426,6 @@ func TestCommandsAndFileCompletion(t *testing.T) {
 	if !strings.Contains(view, "/model") {
 		t.Fatalf("view = %q, want local commands", view)
 	}
-	names := workflow.Commands()
-	if len(names) == 0 || !strings.Contains(view, "/"+names[0]) {
-		t.Fatalf("view = %q, want the workflow commands", view)
-	}
-
 	m = step(t, m, typeKey('m', "m"))
 	m = step(t, m, typeKey('o', "o"))
 	if !m.comp.active() || m.comp.items[0] != "/model" {
@@ -439,6 +434,16 @@ func TestCommandsAndFileCompletion(t *testing.T) {
 	m = step(t, m, tabKey())
 	if got := m.ed.value(); got != "/model" {
 		t.Fatalf("value = %q", got)
+	}
+
+	m.ed.reset()
+	names := workflow.Commands()
+	m = step(t, m, typeKey('/', "/"))
+	for _, char := range "workflow" {
+		m = step(t, m, typeKey(char, string(char)))
+	}
+	if view := stripped(m.View().Content); len(names) == 0 || !strings.Contains(view, "/"+names[0]) {
+		t.Fatalf("view = %q, want the workflow commands", view)
 	}
 
 	m.ed.reset()
