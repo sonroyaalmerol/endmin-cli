@@ -496,7 +496,7 @@ func paragraphBoundary(text string, start int) int {
 func (t *transcript) renderTool(block transcriptBlock, width int, opts renderOpts) string {
 	call := block.tool
 	header := t.toolIcon(block, opts.now) + " " + t.st.toolTitle.Render(toolDisplayName(toolTitle(call)))
-	if block.final && !block.started.IsZero() && !block.ended.IsZero() {
+	if block.final && !block.started.IsZero() && block.ended.After(block.started) {
 		header += t.st.dim.Render(fmt.Sprintf(" · %.1fs", block.ended.Sub(block.started).Seconds()))
 	}
 	lines := []string{header}

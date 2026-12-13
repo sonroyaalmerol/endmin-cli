@@ -468,6 +468,19 @@ func TestTranscriptFinishedToolShowsDuration(t *testing.T) {
 	}
 }
 
+func TestTranscriptInstantToolOmitsDuration(t *testing.T) {
+	now := time.Unix(1000, 0)
+	tr := newTestTranscript()
+	tr.apply(core.Event{Type: eventToolCall, Time: now, Data: acp.ToolCallUpdate{ToolCallID: "1", Title: "read", Status: acp.ToolStatusCompleted, RawOutput: json.RawMessage(`{"output":"body"}`)}})
+	got := stripped(tr.render())
+	if !strings.Contains(got, "✓ read") {
+		t.Fatalf("render = %q", got)
+	}
+	if strings.Contains(got, "· 0.0s") {
+		t.Fatalf("instant tool kept a zero duration: %q", got)
+	}
+}
+
 func TestTranscriptRevealAdvancesOverTicks(t *testing.T) {
 	tr := newTestTranscript()
 	text := strings.Repeat("word ", 400)
