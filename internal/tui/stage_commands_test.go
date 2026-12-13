@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
@@ -120,5 +121,74 @@ func TestStageModelsUnavailable(t *testing.T) {
 	m = runCommand(t, m, "/stage-models")
 	if !hasCommitted(m, "settings are not available") {
 		t.Fatalf("committed = %v", m.committed)
+	}
+}
+
+func TestStageModelsEffectiveChains(t *testing.T) {
+	m, cfg := newDialogApp(t)
+	cfg.chains = []configops.Slot{
+		{Kind: configops.SlotStage, Name: "research", List: []string{"a/one", "b/two"}},
+		{Kind: configops.SlotStage, Name: "design", List: []string{"a/one"}, Default: true},
+		{Kind: configops.SlotRole, Name: "primary", List: []string{"a/one"}},
+		{Kind: configops.SlotRole, Name: "execute", Default: true},
+	}
+	m.app.model = "c/three"
+	m = runCommand(t, m, "/stage-models")
+	values := map[string]string{}
+	for _, item := range m.app.sel.visible {
+		values[item.id] = item.value
+	}
+	if got := values["stage research"]; got != "a/one → b/two" {
+		t.Fatalf("explicit chain = %q", got)
+	}
+	if got := values["stage design"]; got != "inherits primary: a/one" {
+		t.Fatalf("inherited chain = %q", got)
+	}
+	if got := values["role execute"]; got != "uses session model (c/three)" {
+		t.Fatalf("session chain = %q", got)
+	}
+	if got := values["stage research"]; strings.Contains(got, "inherits") {
+		t.Fatalf("explicit chain should not inherit: %q", got)
+	}
+}
+
+func TestStageAddPickerListsModelRows(t *testing.T) {
+	m, cfg := newDialogApp(t)
+	cfg.seedChain(configops.SlotStage, "research")
+	m.app.rows = []modelRow{{ID: "a/one", Provider: "a", Name: "One"}}
+	m.app.models = rowsToModels(m.app.rows)
+	m = runCommand(t, m, "/stage-models")
+	m = pickItem(t, m, "stage research")
+	m = pickItem(t, m, stageAdd)
+	if m.app.sel == nil {
+		t.Fatal("expected the add picker")
+	}
+	if len(m.app.sel.visible) != 2 {
+		t.Fatalf("items = %#v", m.app.sel.visible)
+	}
+	first := m.app.sel.visible[0]
+	if first.id != "a/one" || first.label != "one" || first.tag != "[a]" {
+		t.Fatalf("first = %#v", first)
+	}
+	if last := m.app.sel.visible[len(m.app.sel.visible)-1]; last.id != stageCustom {
+		t.Fatalf("last = %#v", last)
+	}
+	m = pickItem(t, m, "a/one")
+	if !hasCall(cfg, "setchain stage research=a/one") {
+		t.Fatalf("calls = %v", cfg.callsMade())
+	}
+}
+
+func TestStageSlotMenuDoneCloses(t *testing.T) {
+	m, cfg := newDialogApp(t)
+	cfg.seedChain(configops.SlotStage, "research")
+	m = runCommand(t, m, "/stage-models")
+	m = pickItem(t, m, "stage research")
+	if m.app.dlg == nil || !m.app.dlg.keep {
+		t.Fatal("the slot menu should stay open")
+	}
+	m = pickItem(t, m, stageDone)
+	if m.app.sel != nil || m.app.dlg != nil {
+		t.Fatalf("selector = %#v dialog = %#v", m.app.sel, m.app.dlg)
 	}
 }

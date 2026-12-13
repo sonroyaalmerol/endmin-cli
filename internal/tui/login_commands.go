@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -8,7 +9,46 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
 )
 
-const agyProvider = "antigravity"
+const (
+	agyProvider  = "antigravity"
+	loginAccount = "account"
+	loginAPIKey  = "api-key"
+)
+
+func providerLabel(status configops.ProviderStatus) string {
+	if status.Label != "" && status.Label != status.Name {
+		return status.Label
+	}
+	return status.Name
+}
+
+func providerSourceText(status configops.ProviderStatus) string {
+	if !status.Configured {
+		if status.EnvVar != "" {
+			return "not configured ($" + status.EnvVar + ")"
+		}
+		return "not configured"
+	}
+	switch status.Source {
+	case "secret":
+		return "stored"
+	case "env":
+		if status.EnvVar != "" {
+			return "env ($" + status.EnvVar + ")"
+		}
+		return "env"
+	case "file":
+		return "file"
+	}
+	return "configured"
+}
+
+func providerStatusValue(status configops.ProviderStatus) string {
+	if !status.Configured {
+		return "• not configured"
+	}
+	return "✓ " + providerSourceText(status)
+}
 
 func (a *app) providersCommand() tea.Cmd {
 	svc := a.opts.Config
@@ -20,38 +60,48 @@ func (a *app) providersCommand() tea.Cmd {
 		a.notice("error", "providers: "+err.Error())
 		return a.commitCmd()
 	}
-	lines := make([]string, 0, len(statuses)+3)
+	slices.SortStableFunc(statuses, func(left, right configops.ProviderStatus) int {
+		switch {
+		case left.Configured == right.Configured:
+			return 0
+		case left.Configured:
+			return -1
+		default:
+			return 1
+		}
+	})
+	rows := make([]blockRow, 0, len(statuses)+2)
 	for _, status := range statuses {
-		mark := "✗"
+		mark := "•"
 		if status.Configured {
 			mark = "✓"
 		}
-		line := mark + " " + status.Name
-		if status.Label != "" && status.Label != status.Name {
-			line += " (" + status.Label + ")"
-		}
-		if status.Source != "" {
-			line += " [" + status.Source + "]"
-		} else if status.EnvVar != "" {
-			line += " [" + status.EnvVar + " unset]"
-		}
-		lines = append(lines, line)
+		rows = append(rows, blockRow{
+			mark:  mark,
+			label: providerLabel(status),
+			value: providerSourceText(status),
+			good:  status.Configured,
+		})
 	}
 	identity := svc.AgyIdentity()
 	if identity == "" && svc.AgyConnected() {
 		identity = "connected"
 	}
-	if identity == "" {
-		identity = "not signed in"
+	agyMark := "•"
+	agyValue := identity
+	if agyValue == "" {
+		agyValue = "not signed in"
+	} else {
+		agyMark = "✓"
 	}
-	lines = append(lines, agyProvider+": "+identity)
+	rows = append(rows, blockRow{mark: agyMark, label: agyProvider, value: agyValue, good: agyMark == "✓"})
 	driver := a.settingValue("driver")
 	if driver == "" {
 		driver = "default"
 	}
-	lines = append(lines, "driver: "+driver)
-	lines = append(lines, "companion: agy companion when driver=api and agy is on PATH")
-	a.notice("info", strings.Join(lines, "\n"))
+	rows = append(rows, blockRow{label: "driver", value: driver})
+	styled, plain := renderInfoBlock(a.st, "Providers", rows)
+	a.tr.pushBlock(plain, styled)
 	return a.commitCmd()
 }
 
@@ -68,14 +118,53 @@ func (a *app) loginCommand(arg string) tea.Cmd {
 		a.notice("error", "providers: "+err.Error())
 		return a.commitCmd()
 	}
-	items := []selectorItem{{id: agyProvider, label: agyProvider}}
-	for _, status := range statuses {
-		items = append(items, selectorItem{id: status.Name, label: status.Name, detail: status.Label})
+	if svc.AgyLoginAvailable() {
+		items := []selectorItem{
+			{id: loginAccount, label: "Sign in with an account (antigravity)"},
+			{id: loginAPIKey, label: "Use an API key"},
+		}
+		a.choose("Login", items, false, func(item selectorItem) tea.Cmd {
+			if item.id == loginAccount {
+				return a.agyLogin()
+			}
+			a.openLoginProviders(statuses)
+			return nil
+		})
+		return nil
 	}
+	a.openLoginProviders(statuses)
+	return nil
+}
+
+func (a *app) openLoginProviders(statuses []configops.ProviderStatus) {
+	items := make([]selectorItem, 0, len(statuses)+1)
+	for _, status := range statuses {
+		if status.Name == agyProvider {
+			continue
+		}
+		items = append(items, selectorItem{
+			id:     status.Name,
+			label:  providerLabel(status),
+			tag:    "[" + status.Name + "]",
+			value:  providerStatusValue(status),
+			doc:    status.Name + " · " + status.EnvVar,
+			search: status.Name + " " + status.Label + " " + status.EnvVar,
+		})
+	}
+	items = append(items, selectorItem{
+		id:    agyProvider,
+		label: agyProvider,
+		tag:   "[" + agyProvider + "]",
+		value: "paste a token",
+		doc:   "sign in with the antigravity token",
+	})
 	a.choose("Login", items, true, func(item selectorItem) tea.Cmd {
 		return a.loginProvider(item.id)
 	})
-	return nil
+	if a.sel == nil {
+		return
+	}
+	a.sel.empty = "no providers to log in to"
 }
 
 func (a *app) loginProvider(name string) tea.Cmd {
@@ -86,15 +175,32 @@ func (a *app) loginProvider(name string) tea.Cmd {
 	if name == agyProvider {
 		return a.agyLogin()
 	}
-	a.ask(name+" api key", true, "", func(key string) tea.Cmd {
-		return func() tea.Msg {
-			if err := svc.Login(name, key); err != nil {
-				return configResultMsg{level: "error", text: "login: " + err.Error()}
+	label := name
+	env := ""
+	if statuses, err := svc.Providers(); err == nil {
+		for _, status := range statuses {
+			if status.Name == name {
+				label = providerLabel(status)
+				env = status.EnvVar
 			}
-			return configResultMsg{level: "success", text: "saved key for " + name, next: a.loadModels}
 		}
-	})
-	return nil
+	}
+	state := askState{
+		prompt: label + " API key",
+		secret: true,
+		onSubmit: func(key string) tea.Cmd {
+			return func() tea.Msg {
+				if err := svc.Login(name, key); err != nil {
+					return configResultMsg{level: "error", text: "login: " + err.Error()}
+				}
+				return configResultMsg{level: "success", text: "logged in to " + label, next: a.loadModels}
+			}
+		},
+	}
+	if env != "" {
+		state.hint = "$" + env
+	}
+	return a.openAsk(state, "")
 }
 
 func (a *app) agyLogin() tea.Cmd {

@@ -6,7 +6,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
 )
 
@@ -41,11 +40,20 @@ func (a *app) stageModelsCommand(arg string) tea.Cmd {
 		a.notice("error", "stage models: "+err.Error())
 		return a.commitCmd()
 	}
+	primary := primaryChain(slots)
 	items := make([]selectorItem, 0, len(slots))
 	for _, slot := range slots {
-		items = append(items, selectorItem{id: slotID(slot), label: slot.Kind + " " + slot.Name, detail: slotDetail(slot)})
+		value := effectiveChain(slot, primary, a.model)
+		items = append(items, selectorItem{
+			id:     slotID(slot),
+			label:  slot.Name,
+			tag:    "[" + slot.Kind + "]",
+			value:  value,
+			doc:    slot.Kind + " " + slot.Name,
+			search: slot.Kind + " " + slot.Name,
+		})
 	}
-	a.choose("Stage models", items, false, func(item selectorItem) tea.Cmd {
+	a.chooseKeep("Stage models", items, false, func(item selectorItem) tea.Cmd {
 		for _, slot := range slots {
 			if slotID(slot) == item.id {
 				return a.openSlotMenu(slot)
@@ -60,18 +68,27 @@ func slotID(slot configops.Slot) string {
 	return slot.Kind + " " + slot.Name
 }
 
-func slotDetail(slot configops.Slot) string {
-	list := strings.Join(slot.List, " → ")
-	if slot.Default {
-		if list == "" {
-			return "(default)"
+func primaryChain(slots []configops.Slot) []string {
+	for _, slot := range slots {
+		if slot.Kind == configops.SlotRole && slot.Name == "primary" {
+			return slot.List
 		}
-		return "(default: " + list + ")"
 	}
-	if list == "" {
-		return "(empty)"
+	return nil
+}
+
+func effectiveChain(slot configops.Slot, primary []string, session string) string {
+	if slot.Kind == configops.SlotStage && slot.Default && len(primary) > 0 {
+		return "inherits primary: " + strings.Join(primary, " → ")
 	}
-	return list
+	if len(slot.List) > 0 {
+		return strings.Join(slot.List, " → ")
+	}
+	model := session
+	if model == "" {
+		model = "none"
+	}
+	return "uses session model (" + model + ")"
 }
 
 func (a *app) openStageMenu(kind, name string) tea.Cmd {
@@ -102,7 +119,7 @@ func (a *app) openSlotMenu(slot configops.Slot) tea.Cmd {
 		{id: stageReset, label: "reset to default"},
 		{id: stageDone, label: "done"},
 	}
-	a.choose(slot.Kind+" "+slot.Name, items, false, func(item selectorItem) tea.Cmd {
+	a.chooseKeep(slotID(slot), items, false, func(item selectorItem) tea.Cmd {
 		return a.stageAction(slot, item.id)
 	})
 	return nil
@@ -110,6 +127,9 @@ func (a *app) openSlotMenu(slot configops.Slot) tea.Cmd {
 
 func (a *app) stageAction(slot configops.Slot, action string) tea.Cmd {
 	switch action {
+	case stageDone:
+		a.cancelDialog()
+		return nil
 	case stageAdd:
 		return a.chooseStageAdd(slot)
 	case stageRemove, stageUp, stageDown:
@@ -128,17 +148,23 @@ func (a *app) stageAction(slot configops.Slot, action string) tea.Cmd {
 	return nil
 }
 
-func stageAddItems(models []core.Model) []selectorItem {
-	items := make([]selectorItem, 0, len(models)+1)
-	for _, model := range models {
-		items = append(items, selectorItem{id: model.ID, label: model.ID, detail: model.Name})
+func stageAddItems(rows []modelRow) []selectorItem {
+	items := make([]selectorItem, 0, len(rows)+1)
+	for _, row := range rows {
+		items = append(items, selectorItem{
+			id:     row.ID,
+			label:  modelLabel(row),
+			tag:    modelTag(row),
+			doc:    modelDoc(row),
+			search: row.ID + " " + row.Name + " " + row.Description,
+		})
 	}
-	items = append(items, selectorItem{id: stageCustom, label: "custom…"})
+	items = append(items, selectorItem{id: stageCustom, label: "custom…", doc: "type a provider/id"})
 	return items
 }
 
 func (a *app) chooseStageAdd(slot configops.Slot) tea.Cmd {
-	items := stageAddItems(a.models)
+	items := stageAddItems(a.modelRows())
 	a.choose("Add to "+slotID(slot), items, true, func(item selectorItem) tea.Cmd {
 		if item.id == stageCustom {
 			a.ask("model "+stageKeyFormat, false, "", func(value string) tea.Cmd {

@@ -262,7 +262,7 @@ func (a *app) refreshOpenModelLists() {
 			a.dlg.keys = a.scopedKeys(&scopedState{enabled: enabled})
 		}
 	case a.selKind == selDialog && strings.HasPrefix(a.sel.title, "Add to "):
-		a.sel.setItemsKeep(stageAddItems(a.models))
+		a.sel.setItemsKeep(stageAddItems(a.modelRows()))
 	}
 }
 

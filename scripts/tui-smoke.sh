@@ -338,6 +338,127 @@ scenario_completion_esc() {
 	fi
 }
 
+scenario_login() {
+	scenario=login
+	expect 'Type a message'
+	send '/login'
+	send Enter
+	if wait_for 'Use an API key'; then
+		send Down
+		send Enter
+	fi
+	if ! wait_for 'type to search'; then
+		fail "the login provider list has no search field"
+	fi
+	if ! wait_for 'not configured|✓ stored|✓ env|✓ file|paste a token'; then
+		fail "the login provider list has no status column"
+	fi
+	if ! capture | grep -Eq '\[[a-z]+\]'; then
+		fail "the login provider list has no provider tags"
+	fi
+	snap login
+	send Escape
+	if ! wait_for_gone '^Login$'; then
+		fail "esc did not close the login selector"
+	fi
+}
+
+scenario_providers() {
+	scenario=providers
+	expect 'Type a message'
+	send '/providers'
+	send Enter
+	if ! wait_for '^Providers$'; then
+		fail "the providers block did not print"
+	fi
+	if ! wait_for 'antigravity'; then
+		fail "the providers block lost the antigravity row"
+	fi
+	if ! wait_for '^  driver'; then
+		fail "the providers block lost the driver row"
+	fi
+	if capture | grep -Fq 'companion:'; then
+		fail "the providers block kept the companion line"
+	fi
+	snap providers
+	expect_row 39 'endmin-agent'
+}
+
+scenario_stage_models() {
+	scenario=stage-models
+	expect 'Type a message'
+	send '/stage-models'
+	send Enter
+	if ! wait_for '\[stage\]'; then
+		fail "the stage list has no kind tags"
+	fi
+	if ! wait_for 'inherits primary|uses session model|→'; then
+		fail "the stage list has no effective chains"
+	fi
+	snap stage-models
+	send Escape
+	if ! wait_for_gone '^Stage models$'; then
+		fail "esc did not close the stage list"
+	fi
+	send '/stage-models'
+	send Enter
+	expect '^Stage models$'
+	send Down
+	send Down
+	send Down
+	send Down
+	send Enter
+	if ! wait_for '^role primary$'; then
+		fail "the primary slot menu did not open"
+	fi
+	send Enter
+	if ! wait_for 'custom…'; then
+		fail "the add picker has no custom row"
+	fi
+	send 'custom'
+	send Enter
+	if ! wait_for 'model provider/id'; then
+		fail "the custom model prompt did not open"
+	fi
+	send 'demo/one'
+	send Enter
+	if ! wait_for '^role primary$'; then
+		fail "the slot menu did not reopen after adding a model"
+	fi
+	send Escape
+	if ! wait_for_gone '^role primary$'; then
+		fail "esc did not close the slot menu"
+	fi
+	send '/stage-models'
+	send Enter
+	if ! wait_for 'inherits primary: demo/one'; then
+		fail "stages did not inherit the primary chain"
+	fi
+	snap stage-models-inherited
+	send Escape
+	if ! wait_for_gone '^Stage models$'; then
+		fail "esc did not close the reopened stage list"
+	fi
+}
+
+scenario_hotkeys() {
+	scenario=hotkeys
+	expect 'Type a message'
+	send '/hotkeys'
+	send Enter
+	if ! wait_for '^Hotkeys$'; then
+		fail "the hotkeys table did not print"
+	fi
+	if ! wait_for 'ctrl\+o'; then
+		fail "the hotkeys table lost ctrl+o"
+	fi
+	if ! wait_for '/model'; then
+		fail "the hotkeys table lost the command rows"
+	fi
+	snap hotkeys
+	expect_row 39 'endmin-agent'
+}
+
 scenario_quit() {
 	scenario=quit
 	expect 'Type a message'
@@ -359,18 +480,22 @@ run_scenario() {
 	settings-invalid) scenario_settings_invalid ;;
 	settings-override) scenario_settings_override ;;
 	scoped-models) scenario_scoped_models ;;
+	login) scenario_login ;;
+	providers) scenario_providers ;;
+	stage-models) scenario_stage_models ;;
+	hotkeys) scenario_hotkeys ;;
 	completion-esc) scenario_completion_esc ;;
 	many) scenario_many ;;
 	quit) scenario_quit ;;
 	*)
-		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, completion-esc, many or quit)" >&2
+		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, login, providers, stage-models, hotkeys, completion-esc, many or quit)" >&2
 		exit 2
 		;;
 	esac
 }
 
 if [[ "$scenarios" == "all" ]]; then
-	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models completion-esc many quit
+	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models login providers stage-models hotkeys completion-esc many quit
 else
 	set -- $scenarios
 fi

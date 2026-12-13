@@ -521,7 +521,8 @@ func TestLocalCommands(t *testing.T) {
 
 	m.ed.setValue("/hotkeys")
 	m = step(t, m, enterKey())
-	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "ctrl+l model") {
+	hotkeys := stripped(strings.Join(m.committed, "\n"))
+	if !strings.Contains(hotkeys, "ctrl+l") || !strings.Contains(hotkeys, "choose the model") {
 		t.Fatalf("committed = %#v", m.committed)
 	}
 

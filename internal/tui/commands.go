@@ -3,6 +3,10 @@ package tui
 import (
 	"strings"
 
+	"charm.land/lipgloss/v2"
+
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -35,16 +39,96 @@ var localCommands = []commandDef{
 	{name: "/exit", desc: "quit endmin"},
 }
 
-var hotkeyLines = []string{
-	"enter send • shift+enter or ctrl+j newline",
-	"esc abort • ctrl+c clear or quit • ctrl+d quit",
-	"ctrl+l model • ctrl+shift+p next model • shift+tab effort",
-	"in /model or /effort: ctrl+s save as default",
-	"ctrl+o tools • ctrl+t thinking • ctrl+z suspend",
-	"up/down history • ctrl+g external editor",
-	"/model • /thinking • /effort • /scoped-models • /stage-models • /settings",
-	"/driver • /providers • /login • /logout • /reload • /hotkeys",
-	"/name • /export • /copy • /session • /resume • /new • /quit",
+var hotkeyRows = [][2]string{
+	{"enter", "send"},
+	{"shift+enter / ctrl+j", "newline"},
+	{"esc", "abort"},
+	{"ctrl+c", "clear or quit"},
+	{"ctrl+d", "quit"},
+	{"ctrl+l", "choose the model"},
+	{"ctrl+p / ctrl+shift+p", "cycle models"},
+	{"shift+tab", "cycle the effort"},
+	{"ctrl+s", "save as default in /model or /effort"},
+	{"ctrl+o", "toggle tools"},
+	{"ctrl+t", "toggle thinking"},
+	{"ctrl+z", "suspend"},
+	{"up / down", "history"},
+	{"ctrl+g", "external editor"},
+	{"/model", "choose the model"},
+	{"/thinking, /effort", "choose the effort"},
+	{"/scoped-models", "pick the models to cycle"},
+	{"/stage-models", "edit per-stage model chains"},
+	{"/settings", "edit settings"},
+	{"/driver", "choose the driver"},
+	{"/providers", "provider status"},
+	{"/login, /logout", "manage API keys"},
+	{"/reload", "reload settings and models"},
+	{"/name, /export, /copy", "session tools"},
+	{"/session, /resume, /new", "session management"},
+	{"/hotkeys", "show this table"},
+	{"/quit", "quit endmin"},
+}
+
+type blockRow struct {
+	mark   string
+	label  string
+	value  string
+	good   bool
+	accent bool
+}
+
+func renderInfoBlock(st styles, title string, rows []blockRow) (string, string) {
+	width := 0
+	for _, row := range rows {
+		width = max(width, lipgloss.Width(row.label))
+	}
+	styled := make([]string, 0, len(rows)+1)
+	plain := make([]string, 0, len(rows)+1)
+	if title != "" {
+		styled = append(styled, st.accent.Bold(true).Render(title))
+		plain = append(plain, title)
+	}
+	for _, row := range rows {
+		labelStyle := st.text
+		if row.accent {
+			labelStyle = st.accent
+		}
+		label := row.label + strings.Repeat(" ", max(width-lipgloss.Width(row.label), 0))
+		line := labelStyle.Render(label)
+		plainLine := label
+		if row.mark != "" {
+			mark := st.muted.Render(row.mark)
+			if row.good {
+				mark = st.success.Render(row.mark)
+			}
+			line = mark + " " + line
+			plainLine = row.mark + " " + plainLine
+		} else {
+			line = "  " + line
+			plainLine = "  " + plainLine
+		}
+		if row.value != "" {
+			line += "  " + st.dim.Render(row.value)
+			plainLine += "  " + row.value
+		}
+		styled = append(styled, line)
+		plain = append(plain, strings.TrimRight(plainLine, " "))
+	}
+	return strings.Join(styled, "\n"), strings.Join(plain, "\n")
+}
+
+func hotkeyBlockRows() []blockRow {
+	rows := make([]blockRow, 0, len(hotkeyRows))
+	for _, row := range hotkeyRows {
+		rows = append(rows, blockRow{label: row[0], value: row[1], accent: true})
+	}
+	return rows
+}
+
+func (a *app) hotkeysCommand() tea.Cmd {
+	styled, plain := renderInfoBlock(a.st, "Hotkeys", hotkeyBlockRows())
+	a.tr.pushBlock(plain, styled)
+	return a.commitCmd()
 }
 
 func commandList() []compItem {
@@ -109,5 +193,6 @@ func localCommand(text string) (string, string, bool) {
 }
 
 func hotkeysText() string {
-	return strings.Join(hotkeyLines, "\n")
+	_, plain := renderInfoBlock(styles{}, "Hotkeys", hotkeyBlockRows())
+	return plain
 }

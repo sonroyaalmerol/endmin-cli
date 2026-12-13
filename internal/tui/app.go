@@ -706,8 +706,7 @@ func (a *app) local(name, arg string) tea.Cmd {
 	case "/copy":
 		return a.copyCommand()
 	case "/hotkeys":
-		a.notice("info", hotkeysText())
-		return a.commitCmd()
+		return a.hotkeysCommand()
 	case "/quit", "/exit":
 		return a.quit()
 	}

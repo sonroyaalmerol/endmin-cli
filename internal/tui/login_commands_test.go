@@ -25,7 +25,7 @@ func TestLoginSecretNeverLeaks(t *testing.T) {
 	if !hasCall(cfg, "login anthropic") {
 		t.Fatalf("calls = %v", cfg.callsMade())
 	}
-	if !hasCommitted(m, "saved key for anthropic") {
+	if !hasCommitted(m, "logged in to anthropic") {
 		t.Fatalf("committed = %v", m.committed)
 	}
 	outputs := map[string]string{
@@ -49,20 +49,95 @@ func TestLoginSecretNeverLeaks(t *testing.T) {
 	}
 }
 
-func TestLoginSelectorListsAntigravityFirst(t *testing.T) {
+func TestLoginProviderListStatus(t *testing.T) {
+	m, cfg := newDialogApp(t)
+	cfg.providers = []configops.ProviderStatus{
+		{Name: "anthropic", Label: "Anthropic", EnvVar: "ANTHROPIC_API_KEY", Configured: true, Source: "secret"},
+		{Name: "openai", Label: "OpenAI", EnvVar: "OPENAI_API_KEY", Configured: true, Source: "env"},
+		{Name: "google", Label: "Google", EnvVar: "GOOGLE_API_KEY", Configured: true, Source: "file"},
+		{Name: "deepseek", Label: "DeepSeek", EnvVar: "DEEPSEEK_API_KEY"},
+	}
+	m = runCommand(t, m, "/login")
+	if m.app.sel == nil {
+		t.Fatal("expected the provider list")
+	}
+	if !m.app.sel.filter {
+		t.Fatal("the provider list needs a filter")
+	}
+	values := map[string]string{}
+	for _, item := range m.app.sel.visible {
+		values[item.id] = item.value
+	}
+	for id, want := range map[string]string{
+		"anthropic": "✓ stored",
+		"openai":    "✓ env ($OPENAI_API_KEY)",
+		"google":    "✓ file",
+		"deepseek":  "• not configured",
+	} {
+		if !strings.Contains(values[id], want) {
+			t.Fatalf("%s value = %q", id, values[id])
+		}
+	}
+	m = pickItem(t, m, "anthropic")
+	if m.app.dlg == nil || m.app.dlg.ask == nil {
+		t.Fatal("expected the api key prompt")
+	}
+	if m.app.dlg.ask.prompt != "Anthropic API key" {
+		t.Fatalf("prompt = %q", m.app.dlg.ask.prompt)
+	}
+	if m.app.dlg.ask.hint != "$ANTHROPIC_API_KEY" {
+		t.Fatalf("hint = %q", m.app.dlg.ask.hint)
+	}
+	if !m.ed.mask {
+		t.Fatal("the api key prompt should be masked")
+	}
+	view := stripped(m.view())
+	if !strings.Contains(view, "Anthropic API key") || !strings.Contains(view, "$ANTHROPIC_API_KEY") {
+		t.Fatalf("ask view = %q", view)
+	}
+	if strings.Contains(view, "Type a message") {
+		t.Fatal("the ask kept the editor placeholder")
+	}
+}
+
+func TestLoginMethodChooserOnlyWhenAgyAvailable(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.providers = []configops.ProviderStatus{{Name: "anthropic", Label: "Anthropic"}}
 	m = runCommand(t, m, "/login")
-	if m.app.sel == nil || len(m.app.sel.visible) < 2 {
+	if m.app.sel == nil {
+		t.Fatal("expected the provider list")
+	}
+	for _, item := range m.app.sel.visible {
+		if item.id == loginAccount || item.id == loginAPIKey {
+			t.Fatalf("the method chooser appeared without agy: %#v", m.app.sel.visible)
+		}
+	}
+	m, cfg = newDialogApp(t)
+	cfg.agyReady = true
+	cfg.providers = []configops.ProviderStatus{{Name: "anthropic", Label: "Anthropic"}}
+	m = runCommand(t, m, "/login")
+	if m.app.sel == nil || len(m.app.sel.visible) != 2 {
 		t.Fatalf("items = %#v", m.app.sel)
 	}
-	if m.app.sel.visible[0].id != agyProvider {
+	if m.app.sel.visible[0].id != loginAccount || m.app.sel.visible[1].id != loginAPIKey {
 		t.Fatalf("items = %#v", m.app.sel.visible)
 	}
-	m = pickItem(t, m, "anthropic")
-	if m.app.dlg == nil || m.app.dlg.ask == nil || !m.ed.mask {
-		t.Fatal("expected the api key prompt")
+	m = pickItem(t, m, loginAPIKey)
+	if m.app.sel == nil || !m.app.sel.filter || m.app.selKind != selDialog {
+		t.Fatalf("selector = %#v", m.app.sel)
 	}
+	if _, ok := findItem(m.app.sel.visible, "anthropic"); !ok {
+		t.Fatalf("items = %#v", m.app.sel.visible)
+	}
+}
+
+func findItem(items []selectorItem, id string) (selectorItem, bool) {
+	for _, item := range items {
+		if item.id == id {
+			return item, true
+		}
+	}
+	return selectorItem{}, false
 }
 
 func TestAgyLoginFlow(t *testing.T) {
@@ -182,17 +257,26 @@ func TestProvidersCommandShowsStatus(t *testing.T) {
 	cfg.identity = "me@example.com"
 	cfg.seed("driver", "agy")
 	m = runCommand(t, m, "/providers")
-	text := strings.Join(m.committed, "\n")
+	text := stripped(strings.Join(m.committed, "\n"))
 	for _, want := range []string{
-		"✓ anthropic (Anthropic) [secret]",
-		"✗ openai [OPENAI_API_KEY unset]",
-		"antigravity: me@example.com",
-		"driver: agy",
-		"companion: agy companion when driver=api and agy is on PATH",
+		"✓ Anthropic",
+		"stored",
+		"• openai",
+		"not configured ($OPENAI_API_KEY)",
+		"✓ antigravity",
+		"me@example.com",
+		"driver",
+		"agy",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("committed missing %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "companion:") {
+		t.Fatalf("providers kept the companion line:\n%s", text)
+	}
+	if strings.Index(text, "Anthropic") > strings.Index(text, "openai") {
+		t.Fatalf("configured providers must come first:\n%s", text)
 	}
 }
 
@@ -228,7 +312,8 @@ func TestProvidersShowsConnectedWithoutIdentity(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.connected = true
 	m = runCommand(t, m, "/providers")
-	if !hasCommitted(m, "antigravity: connected") {
+	text := stripped(strings.Join(m.committed, "\n"))
+	if !strings.Contains(text, "antigravity") || !strings.Contains(text, "connected") {
 		t.Fatalf("committed = %v", m.committed)
 	}
 }

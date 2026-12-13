@@ -23,12 +23,13 @@ const (
 )
 
 type transcriptBlock struct {
-	kind  blockKind
-	text  string
-	level string
-	tool  toolCallData
-	plan  []planEntryData
-	final bool
+	kind   blockKind
+	text   string
+	level  string
+	render string
+	tool   toolCallData
+	plan   []planEntryData
+	final  bool
 }
 
 type renderOpts struct {
@@ -73,6 +74,14 @@ func (t *transcript) pushNotice(level, text string) {
 	}
 	t.finalizeOthers(blockNotice)
 	t.blocks = append(t.blocks, transcriptBlock{kind: blockNotice, level: level, text: text, final: true})
+}
+
+func (t *transcript) pushBlock(text, rendered string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	t.finalizeOthers(blockNotice)
+	t.blocks = append(t.blocks, transcriptBlock{kind: blockNotice, text: text, render: rendered, final: true})
 }
 
 func (t *transcript) apply(ev core.Event) bool {
@@ -286,6 +295,9 @@ func (t *transcript) renderBlock(block transcriptBlock, width int, opts renderOp
 	case blockPlan:
 		return t.renderPlan(block.plan)
 	case blockNotice:
+		if block.render != "" {
+			return block.render
+		}
 		return t.renderNotice(block.level, block.text)
 	}
 	return ""
