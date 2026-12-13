@@ -19,7 +19,18 @@ import (
 
 var updateGolden = flag.Bool("update", false, "rewrite golden files")
 
-var goldenWidths = []int{120, 60}
+var goldenWidths = []int{120, 60, 40}
+
+type goldenSize struct {
+	W int
+	H int
+}
+
+var goldenSizes = []goldenSize{{W: 120, H: 40}, {W: 60, H: 30}, {W: 40, H: 20}}
+
+func goldenSizeName(base string, size goldenSize) string {
+	return fmt.Sprintf("%s-%dx%d", base, size.W, size.H)
+}
 
 func fixedNow() time.Time {
 	return time.Unix(1700000000, 0).UTC()
@@ -393,46 +404,40 @@ func TestGoldenFooterRun(t *testing.T) {
 }
 
 func TestGoldenModelSelector(t *testing.T) {
-	for _, width := range goldenWidths {
-		t.Run(goldenName("model-selector", width), func(t *testing.T) {
+	for _, size := range goldenSizes {
+		t.Run(goldenSizeName("model-selector", size), func(t *testing.T) {
 			m, _, _ := newTestApp(t)
-			m.resize(width)
-			m.height = 40
+			m.resize(size.W)
+			m.height = size.H
+			m.layout.resize(size.H)
 			m.now = func() time.Time { return fixedNow() }
 			m.models = []core.Model{{ID: "test/one", Name: "One"}, {ID: "test/two", Name: "Two"}}
 			m.openModelSelector()
-			checkGolden(t, goldenName("model-selector", width), m.content())
+			checkGolden(t, goldenSizeName("model-selector", size), m.content())
 		})
 	}
 }
 
 func TestGoldenAskDialog(t *testing.T) {
-	for _, width := range goldenWidths {
-		t.Run(goldenName("ask-dialog", width), func(t *testing.T) {
+	for _, size := range goldenSizes {
+		t.Run(goldenSizeName("ask-dialog", size), func(t *testing.T) {
 			m, _, _ := newTestApp(t)
-			m.resize(width)
-			m.height = 40
+			m.resize(size.W)
+			m.height = size.H
+			m.layout.resize(size.H)
 			m.now = func() time.Time { return fixedNow() }
 			m.ask("Branch name", false, "feature/refactor", func(string) tea.Cmd { return nil })
-			checkGolden(t, goldenName("ask-dialog", width), m.content())
+			checkGolden(t, goldenSizeName("ask-dialog", size), m.content())
 		})
 	}
 }
 
-func TestGoldenViewIdle(t *testing.T) {
+func busyApp(t *testing.T, size goldenSize) Model {
+	t.Helper()
 	m, _, _ := newTestApp(t)
-	m.resize(120)
-	m.height = 40
-	m.layout.resize(40)
-	m.now = func() time.Time { return fixedNow() }
-	checkGolden(t, "view-idle-120", m.View().Content)
-}
-
-func TestGoldenViewBusy(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	m.resize(120)
-	m.height = 40
-	m.layout.resize(40)
+	m.resize(size.W)
+	m.height = size.H
+	m.layout.resize(size.H)
 	m.now = func() time.Time { return fixedNow() }
 	m.startPend = true
 	m.activeRun = true
@@ -440,7 +445,29 @@ func TestGoldenViewBusy(t *testing.T) {
 	m.run = newFakeRun()
 	applyEvent(m.tr, messageChunk("Streaming the answer while the frame stays pinned to the bottom."))
 	m.tr.RevealAll()
-	checkGolden(t, "view-busy-120", m.View().Content)
+	return m
+}
+
+func TestGoldenViewIdle(t *testing.T) {
+	for _, size := range goldenSizes {
+		t.Run(goldenSizeName("view-idle", size), func(t *testing.T) {
+			m, _, _ := newTestApp(t)
+			m.resize(size.W)
+			m.height = size.H
+			m.layout.resize(size.H)
+			m.now = func() time.Time { return fixedNow() }
+			checkGolden(t, goldenSizeName("view-idle", size), m.View().Content)
+		})
+	}
+}
+
+func TestGoldenViewBusy(t *testing.T) {
+	for _, size := range goldenSizes {
+		t.Run(goldenSizeName("view-busy", size), func(t *testing.T) {
+			m := busyApp(t, size)
+			checkGolden(t, goldenSizeName("view-busy", size), m.View().Content)
+		})
+	}
 }
 
 func TestGoldenJournalFixture(t *testing.T) {

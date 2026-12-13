@@ -2,7 +2,12 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-default_session=endmin-smoke
+SMOKE_SIZES=${SMOKE_SIZES:-"120x40 60x30 40x20"}
+MOBILE_SCENARIOS=${MOBILE_SCENARIOS:-"startup completion model-list hotkeys quit stream busy tools long-output expand thinking-toggle interrupt banner"}
+first_size=${SMOKE_SIZES%% *}
+W=${first_size%x*}
+H=${first_size#*x}
+default_session=endmin-smoke-${W}x${H}
 session=$default_session
 out=${SMOKE_OUT:-$(mktemp -d)}
 dir=$(mktemp -d)
@@ -10,6 +15,20 @@ scenarios=${1:-all}
 lenient=${SMOKE_LENIENT:-}
 sessions=()
 mkdir -p "$out" "$dir/default" "$dir/bin"
+
+set_size() {
+	local size=$1
+	W=${size%x*}
+	H=${size#*x}
+	default_session="endmin-smoke-${W}x${H}"
+	if [[ "$size" != "$first_size" && -z "${SMOKE_STRICT:-}" ]]; then
+		lenient=1
+	fi
+}
+
+stop_default() {
+	tmux kill-session -t "$default_session" >/dev/null 2>&1 || true
+}
 
 cleanup() {
 	local name
@@ -37,7 +56,7 @@ ensure_default() {
 	if tmux has-session -t "$session" >/dev/null 2>&1; then
 		return
 	fi
-	tmux new-session -d -s "$session" -x 120 -y 40 "ENDMIN_DIR=$dir/default /tmp/endmin --tui --driver api --cwd $repo"
+	tmux new-session -d -s "$session" -x "$W" -y "$H" "ENDMIN_DIR=$dir/default /tmp/endmin --tui --driver api --cwd $repo"
 	sessions+=("$session")
 }
 
@@ -54,8 +73,8 @@ send() {
 }
 
 snap() {
-	tmux capture-pane -p -t "$session" >"$out/$1.txt"
-	cat "$out/$1.txt"
+	tmux capture-pane -p -t "$session" >"$out/$1-${W}x${H}.txt"
+	cat "$out/$1-${W}x${H}.txt"
 }
 
 wait_for() {
@@ -118,14 +137,14 @@ start_fake() {
 	local fail_first=${3:-}
 	local script=${4:-$dir/fake-script.jsonl}
 	scenario=$name
-	session="endmin-$name"
+	session="endmin-$name-${W}x${H}"
 	tmux kill-session -t "$session" >/dev/null 2>&1 || true
 	local run_dir="$dir/$name"
 	mkdir -p "$run_dir/home"
 	if [[ -n "$models" ]]; then
 		HOME=$run_dir/home ENDMIN_DIR=$run_dir /tmp/endmin config models import --agent-dir "$run_dir" "$models" >/dev/null
 	fi
-	tmux new-session -d -s "$session" -x 120 -y 40 "HOME=$run_dir/home ENDMIN_DIR=$run_dir PATH=$dir/bin:/usr/bin:/bin FAKEACP_SCRIPT=$script FAKEACP_TRACE=$run_dir/trace.log FAKEACP_FAIL_FIRST=$fail_first /tmp/endmin --tui --driver agy --agy /tmp/fakeacp --model gemini-4-neon-medium --cwd $repo"
+	tmux new-session -d -s "$session" -x "$W" -y "$H" "HOME=$run_dir/home ENDMIN_DIR=$run_dir PATH=$dir/bin:/usr/bin:/bin FAKEACP_SCRIPT=$script FAKEACP_TRACE=$run_dir/trace.log FAKEACP_FAIL_FIRST=$fail_first /tmp/endmin --tui --driver agy --agy /tmp/fakeacp --model gemini-4-neon-medium --cwd $repo"
 	sessions+=("$session")
 }
 
@@ -142,8 +161,17 @@ ask() {
 check_width() {
 	local all
 	all=$(capture_all)
-	if ! printf '%s\n' "$all" | LC_ALL=C.UTF-8 awk 'length($0) > 120 { exit 1 }'; then
-		fail "a captured line is wider than 120 columns"
+	if ! printf '%s\n' "$all" | LC_ALL=C.UTF-8 awk -v w="$W" 'length($0) > w { exit 1 }'; then
+		fail "a captured line is wider than $W columns"
+	fi
+}
+
+check_height() {
+	local cap rows
+	cap=$(capture)
+	rows=$(printf '%s\n' "$cap" | wc -l)
+	if [[ "$rows" -gt "$H" ]]; then
+		fail "the frame is $rows rows, want at most $H"
 	fi
 }
 
@@ -155,8 +183,8 @@ check_bottom() {
 	local cap rows editor_row next_row
 	cap=$(capture)
 	rows=$(printf '%s\n' "$cap" | wc -l)
-	if [[ "$rows" -ne 40 ]]; then
-		fail "the frame is $rows rows, want 40"
+	if [[ "$rows" -ne "$H" ]]; then
+		fail "the frame is $rows rows, want $H"
 	fi
 	editor_row=$(printf '%s\n' "$cap" | grep -n 'Type a message' | tail -1 | cut -d: -f1)
 	if [[ -z "$editor_row" ]]; then
@@ -185,12 +213,18 @@ wait_session_gone() {
 
 scenario_startup() {
 	scenario=startup
-	expect 'ctrl\+o tools'
+	if [[ "$W" -ge 60 ]]; then
+		expect 'ctrl\+o tools'
+		expect 'driver api'
+	else
+		expect 'esc interrupt'
+	fi
 	snap startup
-	expect_row 1 '^endmin'
-	expect_row 3 '^driver api'
-	expect_row 39 'endmin-agent'
-	expect_row 40 'no model|0%'
+	expect_row 1 '^ ?endmin'
+	expect_row $((H - 1)) 'endmin-agent'
+	expect_row "$H" 'no model|0%'
+	check_width
+	check_height
 }
 
 scenario_many() {
@@ -204,8 +238,8 @@ scenario_many() {
 		fail "the header did not scroll away after many printed lines"
 	fi
 	snap many
-	expect_row 39 'endmin-agent'
-	expect_row 40 'no model|0%'
+	expect_row $((H - 1)) 'endmin-agent'
+	expect_row "$H" 'no model|0%'
 }
 
 scenario_completion() {
@@ -462,7 +496,7 @@ scenario_providers() {
 		fail "the providers block kept the companion line"
 	fi
 	snap providers
-	expect_row 39 'endmin-agent'
+	expect_row $((H - 1)) 'endmin-agent'
 }
 
 scenario_stage_models() {
@@ -537,7 +571,7 @@ scenario_hotkeys() {
 		fail "the hotkeys table lost the command rows"
 	fi
 	snap hotkeys
-	expect_row 39 'endmin-agent'
+	expect_row $((H - 1)) 'endmin-agent'
 }
 
 scenario_stream() {
@@ -613,7 +647,7 @@ scenario_busy() {
 		fail "the working rule survived the turn"
 	fi
 	check_bottom
-	expect_row 40 'Endmin run-'
+	expect_row "$H" 'Endmin run-'
 	snap busy-idle
 	stop_fake
 }
@@ -651,9 +685,7 @@ scenario_tools() {
 	if [[ "$error_count" -ne 1 ]]; then
 		fail "the failed tool body appeared $error_count times, want 1"
 	fi
-	if ! printf '%s\n' "$all" | LC_ALL=C.UTF-8 awk 'length($0) > 120 { exit 1 }'; then
-		fail "a captured line is wider than 120 columns"
-	fi
+	check_width
 	if printf '%s\n' "$all" | grep -Fq '◆ '; then
 		fail "a primary-model block was labelled"
 	fi
@@ -701,8 +733,8 @@ scenario_agy_footer() {
 	expect 'Type a message'
 	snap agy-footer
 	expect '\(antigravity\) gemini-4-neon-medium'
-	expect_row 39 'endmin-agent'
-	expect_row 40 'gemini-4-neon-medium'
+	expect_row $((H - 1)) 'endmin-agent'
+	expect_row "$H" 'gemini-4-neon-medium'
 	stop_fake
 }
 
@@ -721,9 +753,7 @@ scenario_stage_model() {
 	if printf '%s\n' "$all" | grep -Fq '• ── Stage'; then
 		fail "the stage banner kept the notice marker"
 	fi
-	if ! printf '%s\n' "$all" | LC_ALL=C.UTF-8 awk 'length($0) > 120 { exit 1 }'; then
-		fail "a captured line is wider than 120 columns"
-	fi
+	check_width
 	if ! wait_for 'stage \(antigravity\) gemini-4-neon-high' 20; then
 		fail "the footer did not mark the stage model"
 	fi
@@ -821,6 +851,35 @@ scenario_quit() {
 	fi
 }
 
+scenario_resize() {
+	scenario=resize
+	start_fake resize
+	expect 'Type a message'
+	local size_w=$W
+	local size_h=$H
+	W=40
+	H=20
+	tmux resize-window -t "$session" -x "$W" -y "$H"
+	sleep 0.5
+	tmux clear-history -t "$session" >/dev/null 2>&1 || true
+	expect 'Type a message'
+	check_width
+	check_height
+	snap resize
+	W=60
+	H=30
+	tmux resize-window -t "$session" -x "$W" -y "$H"
+	sleep 0.5
+	tmux clear-history -t "$session" >/dev/null 2>&1 || true
+	expect 'Type a message'
+	check_width
+	check_height
+	snap resize-wide
+	W=$size_w
+	H=$size_h
+	stop_fake
+}
+
 run_fake_scenario() {
 	case "$1" in
 	stream) scenario_stream ;;
@@ -834,12 +893,13 @@ run_fake_scenario() {
 	expand) scenario_expand ;;
 	thinking-toggle) scenario_thinking_toggle ;;
 	interrupt) scenario_interrupt ;;
+	resize) scenario_resize ;;
 	esac
 }
 
 run_scenario() {
 	case "$1" in
-	stream|thinking|busy|tools|long-output|banner|agy-footer|stage-model|expand|thinking-toggle|interrupt)
+	stream|thinking|busy|tools|long-output|banner|agy-footer|stage-model|expand|thinking-toggle|interrupt|resize)
 		run_fake_scenario "$1"
 		return
 		;;
@@ -862,20 +922,35 @@ run_scenario() {
 	many) scenario_many ;;
 	quit) scenario_quit ;;
 	*)
-		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, login, providers, stage-models, hotkeys, completion-esc, many, quit, stream, thinking, busy, tools, long-output, banner, agy-footer, stage-model, expand, thinking-toggle or interrupt)" >&2
+		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, login, providers, stage-models, hotkeys, completion-esc, many, quit, stream, thinking, busy, tools, long-output, banner, agy-footer, stage-model, expand, thinking-toggle interrupt or resize)" >&2
 		exit 2
 		;;
 	esac
 }
 
 if [[ "$scenarios" == "all" ]]; then
-	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models login providers stage-models hotkeys completion-esc many quit stream thinking busy tools long-output banner agy-footer stage-model expand thinking-toggle interrupt
+	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models login providers stage-models hotkeys completion-esc many quit stream thinking busy tools long-output banner agy-footer stage-model expand thinking-toggle interrupt resize
+	for size in $SMOKE_SIZES; do
+		set_size "$size"
+		if [[ "$size" == "$first_size" ]]; then
+			names=$*
+		else
+			names=$MOBILE_SCENARIOS
+		fi
+		for name in $names; do
+			run_scenario "$name"
+			if tmux has-session -t "$session" >/dev/null 2>&1; then
+				check_width
+				check_height
+			fi
+		done
+		stop_default
+	done
 else
-	set -- $scenarios
+	set_size "$first_size"
+	for name in $scenarios; do
+		run_scenario "$name"
+	done
 fi
-
-for name in "$@"; do
-	run_scenario "$name"
-done
 
 echo "tui-smoke: captures in $out"
