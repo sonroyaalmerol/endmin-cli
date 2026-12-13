@@ -134,6 +134,9 @@ scenario_completion() {
 	if ! wait_for 'choose the model'; then
 		fail "the /mo completion popup did not show its description"
 	fi
+	if ! wait_for_gone 'choose the thinking effort'; then
+		fail "the /mo completion popup did not filter the command list"
+	fi
 	snap completion
 	if ! capture | grep -Fq '→ /model'; then
 		fail "the /mo popup did not highlight /model"
@@ -170,6 +173,9 @@ scenario_completion_esc() {
 	send 'hello /mo'
 	if ! wait_for 'choose the model'; then
 		fail "the completion popup did not open"
+	fi
+	if ! wait_for_gone 'choose the thinking effort'; then
+		fail "the completion popup did not filter the command list"
 	fi
 	snap completion-esc-popup
 	send Escape
