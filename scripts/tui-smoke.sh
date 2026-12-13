@@ -2,15 +2,21 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-session=endmin-smoke
+default_session=endmin-smoke
+session=$default_session
 out=${SMOKE_OUT:-$(mktemp -d)}
 dir=$(mktemp -d)
 scenarios=${1:-all}
 lenient=${SMOKE_LENIENT:-}
-mkdir -p "$out"
+sessions=()
+mkdir -p "$out" "$dir/default" "$dir/bin"
 
 cleanup() {
-	tmux kill-session -t "$session" >/dev/null 2>&1 || true
+	local name
+	for name in "${sessions[@]}"; do
+		tmux kill-session -t "$name" >/dev/null 2>&1 || true
+	done
+	tmux kill-session -t "$default_session" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -19,12 +25,24 @@ if ! command -v tmux >/dev/null 2>&1; then
 	exit 2
 fi
 
-(cd "$repo" && go build -o /tmp/endmin ./cmd/endmin-cli)
+(cd "$repo" && go build -o /tmp/endmin ./cmd/endmin-cli && go build -o /tmp/fakeacp ./internal/tui/testdata/fakeacp)
+/tmp/fakeacp --emit-script "$dir/fake-script.jsonl"
 
-tmux new-session -d -s "$session" -x 120 -y 40 "ENDMIN_DIR=$dir /tmp/endmin --tui --driver api --cwd $repo"
+ensure_default() {
+	session=$default_session
+	if tmux has-session -t "$session" >/dev/null 2>&1; then
+		return
+	fi
+	tmux new-session -d -s "$session" -x 120 -y 40 "ENDMIN_DIR=$dir/default /tmp/endmin --tui --driver api --cwd $repo"
+	sessions+=("$session")
+}
 
 capture() {
 	tmux capture-pane -p -t "$session"
+}
+
+capture_all() {
+	tmux capture-pane -p -S -400 -t "$session"
 }
 
 send() {
@@ -88,6 +106,51 @@ wait_for_gone() {
 		sleep 0.2
 	done
 	return 1
+}
+
+start_fake() {
+	local name=$1
+	scenario=$name
+	session="endmin-$name"
+	tmux kill-session -t "$session" >/dev/null 2>&1 || true
+	local run_dir="$dir/$name"
+	mkdir -p "$run_dir/home"
+	tmux new-session -d -s "$session" -x 120 -y 40 "HOME=$run_dir/home ENDMIN_DIR=$run_dir PATH=$dir/bin:/usr/bin:/bin FAKEACP_SCRIPT=$dir/fake-script.jsonl FAKEACP_TRACE=$run_dir/trace.log /tmp/endmin --tui --driver agy --agy /tmp/fakeacp --model gemini-4-neon-medium --cwd $repo"
+	sessions+=("$session")
+}
+
+stop_fake() {
+	tmux kill-session -t "$session" >/dev/null 2>&1 || true
+}
+
+ask() {
+	send 'demo'
+	sleep 0.2
+	send Enter
+}
+
+frame_glyph() {
+	capture | grep -m1 'Working…' | grep -o '[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]' | head -1
+}
+
+check_bottom() {
+	local cap rows editor_row next_row
+	cap=$(capture)
+	rows=$(printf '%s\n' "$cap" | wc -l)
+	if [[ "$rows" -ne 40 ]]; then
+		fail "the frame is $rows rows, want 40"
+	fi
+	editor_row=$(printf '%s\n' "$cap" | grep -n 'Type a message' | tail -1 | cut -d: -f1)
+	if [[ -z "$editor_row" ]]; then
+		fail "the editor is not on screen"
+	fi
+	next_row=$((editor_row + 1))
+	if ! printf '%s\n' "$cap" | sed -n "${next_row}p" | grep -Eq '^─+$'; then
+		fail "the plain rule is not directly below the editor"
+	fi
+	if ! printf '%s\n' "$cap" | tail -n 3 | grep -Eq 'Endmin run-|endmin-agent|0%'; then
+		fail "the footer is not on the last rows"
+	fi
 }
 
 wait_session_gone() {
@@ -459,6 +522,163 @@ scenario_hotkeys() {
 	expect_row 39 'endmin-agent'
 }
 
+scenario_stream() {
+	start_fake stream
+	expect 'Type a message'
+	ask
+	if ! wait_for 'STREAM-ALPHA' 25; then
+		fail "the assistant text did not start streaming"
+	fi
+	snap stream-early
+	if capture | grep -Fq 'STREAM-OMEGA'; then
+		fail "the assistant text was already complete in the early capture"
+	fi
+	if ! wait_for 'STREAM-OMEGA' 25; then
+		fail "the assistant text did not finish streaming"
+	fi
+	snap stream-late
+	stop_fake
+}
+
+scenario_thinking() {
+	start_fake thinking
+	expect 'Type a message'
+	ask
+	if ! wait_for 'THINK-ALPHA' 25; then
+		fail "the thought did not start streaming"
+	fi
+	snap thinking-early
+	if capture | grep -Fq 'THINK-OMEGA'; then
+		fail "the thought was already complete in the early capture"
+	fi
+	if ! wait_for 'THINK-OMEGA' 25; then
+		fail "the thought did not finish streaming"
+	fi
+	snap thinking-full
+	send C-t
+	if ! wait_for 'Thinking…' 10; then
+		fail "ctrl+t did not collapse the live thought"
+	fi
+	if capture | grep -Fq 'THINK-OMEGA'; then
+		fail "ctrl+t did not hide the live thought"
+	fi
+	snap thinking-hidden
+	stop_fake
+}
+
+scenario_busy() {
+	start_fake busy
+	expect 'Type a message'
+	ask
+	expect 'Working… [0-9]+s'
+	if ! wait_for 'Working… [0-9]+s · esc to interrupt' 25; then
+		fail "the working rule did not attach to the run"
+	fi
+	snap busy-1
+	first=$(frame_glyph)
+	sleep 0.2
+	snap busy-2
+	second=$(frame_glyph)
+	if [[ -z "$first" || -z "$second" || "$first" == "$second" ]]; then
+		fail "the working spinner did not animate: $first vs $second"
+	fi
+	if ! wait_for 'needs operator guidance' 30; then
+		fail "the workflow did not halt"
+	fi
+	if capture | grep -Eq 'Working… [0-9]+s'; then
+		fail "the working rule survived the turn"
+	fi
+	check_bottom
+	expect_row 40 'Endmin run-'
+	snap busy-idle
+	stop_fake
+}
+
+scenario_tools() {
+	start_fake tools
+	expect 'Type a message'
+	ask
+	if ! wait_for '[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] workflow_read' 20; then
+		fail "the running tool header did not appear"
+	fi
+	if ! wait_for 'README.md' 10; then
+		fail "the tool args line did not appear"
+	fi
+	snap tools-running
+	if ! wait_for '✓ workflow_read' 20; then
+		fail "the completed tool header did not appear"
+	fi
+	if ! wait_for 'i need you to check for bugs' 10; then
+		fail "the completed tool body did not appear"
+	fi
+	if ! wait_for '✗ workflow_read' 10; then
+		fail "the failed tool header did not appear"
+	fi
+	if ! wait_for 'That file does not exist' 10; then
+		fail "the failed tool body did not appear"
+	fi
+	snap tools-done
+	all=$(capture_all)
+	body_count=$(printf '%s\n' "$all" | grep -Fc 'i need you to check for bugs')
+	if [[ "$body_count" -ne 1 ]]; then
+		fail "the completed tool body appeared $body_count times, want 1"
+	fi
+	error_count=$(printf '%s\n' "$all" | grep -Fc 'That file does not exist')
+	if [[ "$error_count" -ne 1 ]]; then
+		fail "the failed tool body appeared $error_count times, want 1"
+	fi
+	if ! printf '%s\n' "$all" | LC_ALL=C.UTF-8 awk 'length($0) > 120 { exit 1 }'; then
+		fail "a captured line is wider than 120 columns"
+	fi
+	stop_fake
+}
+
+scenario_long_output() {
+	start_fake long-output
+	expect 'Type a message'
+	ask
+	expect 'Working… [0-9]+s'
+	check_bottom
+	snap long-output-running
+	if ! wait_for '75 more lines \(ctrl\+o to expand\)' 25; then
+		fail "the collapsed long output hint did not appear"
+	fi
+	snap long-output
+	check_bottom
+	sleep 0.3
+	check_bottom
+	sleep 0.3
+	check_bottom
+	stop_fake
+}
+
+scenario_banner() {
+	start_fake banner
+	expect 'Type a message'
+	ask
+	if ! wait_for '── Stage: research' 20; then
+		fail "the stage banner did not appear"
+	fi
+	if capture_all | grep -Fq '• ── Stage'; then
+		fail "the stage banner kept the notice marker"
+	fi
+	snap banner
+	expect 'Working… [0-9]+s'
+	check_bottom
+	snap banner-busy
+	stop_fake
+}
+
+scenario_agy_footer() {
+	start_fake agy-footer
+	expect 'Type a message'
+	snap agy-footer
+	expect '\(antigravity\) gemini-4-neon-medium'
+	expect_row 39 'endmin-agent'
+	expect_row 40 'gemini-4-neon-medium'
+	stop_fake
+}
+
 scenario_quit() {
 	scenario=quit
 	expect 'Type a message'
@@ -470,7 +690,26 @@ scenario_quit() {
 	fi
 }
 
+run_fake_scenario() {
+	case "$1" in
+	stream) scenario_stream ;;
+	thinking) scenario_thinking ;;
+	busy) scenario_busy ;;
+	tools) scenario_tools ;;
+	long-output) scenario_long_output ;;
+	banner) scenario_banner ;;
+	agy-footer) scenario_agy_footer ;;
+	esac
+}
+
 run_scenario() {
+	case "$1" in
+	stream|thinking|busy|tools|long-output|banner|agy-footer)
+		run_fake_scenario "$1"
+		return
+		;;
+	esac
+	ensure_default
 	case "$1" in
 	startup) scenario_startup ;;
 	completion) scenario_completion ;;
@@ -488,14 +727,14 @@ run_scenario() {
 	many) scenario_many ;;
 	quit) scenario_quit ;;
 	*)
-		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, login, providers, stage-models, hotkeys, completion-esc, many or quit)" >&2
+		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, login, providers, stage-models, hotkeys, completion-esc, many, quit, stream, thinking, busy, tools, long-output, banner or agy-footer)" >&2
 		exit 2
 		;;
 	esac
 }
 
 if [[ "$scenarios" == "all" ]]; then
-	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models login providers stage-models hotkeys completion-esc many quit
+	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models login providers stage-models hotkeys completion-esc many quit stream thinking busy tools long-output banner agy-footer
 else
 	set -- $scenarios
 fi
