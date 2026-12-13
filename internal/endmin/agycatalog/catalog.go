@@ -19,6 +19,8 @@ const (
 	AgyErrorTTL      = 30 * time.Second
 	AgyProviderName  = "Antigravity"
 
+	DetailAntigravityDisabled = "antigravity is disabled on this server"
+
 	agyModelsArgs = "models"
 	agyDiagnostic = 200
 )
@@ -27,8 +29,6 @@ var (
 	ErrNoAgyModels         = errors.New("agy lists no models")
 	ErrAntigravityDisabled = errors.New("agycatalog: " + DetailAntigravityDisabled)
 )
-
-const DetailAntigravityDisabled = "antigravity is disabled on this server"
 
 func ParseAgyModels(stdout string) []ports.Model {
 	var out []ports.Model
