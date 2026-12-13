@@ -249,12 +249,8 @@ func rankSelectorItems(query string, items []Item) []Item {
 }
 
 func (s *Selector) Render(width int) string {
-	width = common.WidthOr(width)
 	st := s.st
-	total := min(width, styles.DialogMaxWidth)
-	inner := common.InnerWidth(total, st.Dialog.View)
-	help := collapseHints(inner, s.hint)
-	return Frame(st, width, Chrome{Title: s.title, Help: help}, func(inner int) string {
+	return Frame(st, width, Chrome{Title: s.title, Help: s.hint}, func(inner int) string {
 		maxRows := s.maxRows
 		if maxRows <= 0 {
 			maxRows = selectorMaxRows

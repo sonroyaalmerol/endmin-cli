@@ -65,11 +65,7 @@ func (a *Ask) HandleMsg(msg tea.Msg) Action {
 }
 
 func (a *Ask) Render(width int) string {
-	width = common.WidthOr(width)
-	total := min(width, styles.DialogMaxWidth)
-	inner := common.InnerWidth(total, a.st.Dialog.View)
-	help := collapseHints(inner, a.Hint)
-	return Frame(a.st, width, Chrome{Title: a.Prompt, Help: help}, func(inner int) string {
+	return Frame(a.st, width, Chrome{Title: a.Prompt, Help: a.Hint}, func(inner int) string {
 		lines := make([]string, 0, 2)
 		if a.Doc != "" {
 			lines = append(lines, common.FitBlock(a.st.Base.Dim.Width(inner).Render(a.Doc), inner))

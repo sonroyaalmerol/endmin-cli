@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 const (
@@ -426,12 +427,12 @@ func (a *ui) replayText(blocks []savedBlock, path string) string {
 	}
 	parts := make([]string, 0, 2)
 	if skipped > 0 {
-		parts = append(parts, a.st.Base.Dim.Render(fmt.Sprintf("… %d earlier blocks in %s", skipped, path)))
+		parts = append(parts, common.Indent(a.st.Base.Dim.Render(fmt.Sprintf("… %d earlier blocks in %s", skipped, path)), styles.Gutter))
 	}
 	if rendered := a.renderBlocks(blocks); rendered != "" {
 		parts = append(parts, rendered)
 	}
-	return strings.Join(parts, "\n\n")
+	return strings.Join(parts, strings.Repeat("\n", styles.BlockGap+1))
 }
 
 func (a *ui) renderBlocks(blocks []savedBlock) string {

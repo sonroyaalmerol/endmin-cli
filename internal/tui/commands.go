@@ -122,8 +122,8 @@ func renderInfoBlock(st styles.Styles, title string, rows []blockRow) (string, s
 			plainLine = "  " + plainLine
 		}
 		if row.value != "" {
-			line += "  " + st.Base.Dim.Render(row.value)
-			plainLine += "  " + row.value
+			line += strings.Repeat(" ", styles.ColumnGap) + st.Base.Dim.Render(row.value)
+			plainLine += strings.Repeat(" ", styles.ColumnGap) + row.value
 		}
 		styled = append(styled, line)
 		plain = append(plain, strings.TrimRight(plainLine, " "))

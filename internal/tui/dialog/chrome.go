@@ -8,8 +8,9 @@ import (
 )
 
 type Chrome struct {
-	Title string
-	Help  string
+	Title     string
+	Help      string
+	WrapTitle bool
 }
 
 func Frame(st *styles.Styles, width int, c Chrome, body func(inner int) string) string {
@@ -20,13 +21,19 @@ func Frame(st *styles.Styles, width int, c Chrome, body func(inner int) string) 
 		if line == "" {
 			continue
 		}
+		if c.WrapTitle {
+			for _, row := range common.WrapRows(line, inner) {
+				lines = append(lines, st.Dialog.Title.Bold(true).Render(row))
+			}
+			continue
+		}
 		lines = append(lines, common.Fit(st.Dialog.Title.Bold(true).Render(line), inner))
 	}
 	if text := body(inner); text != "" {
 		lines = append(lines, text)
 	}
-	if c.Help != "" {
-		lines = append(lines, common.Fit(st.Dialog.Dim.Render(c.Help), inner))
+	if help := collapseHints(inner, c.Help); help != "" {
+		lines = append(lines, common.Fit(st.Dialog.Dim.Render(help), inner))
 	}
 	out := st.Dialog.View.Render(strings.Join(lines, "\n"))
 	return common.FitBlock(out, width)
