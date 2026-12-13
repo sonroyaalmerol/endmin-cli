@@ -26,14 +26,16 @@ type step struct {
 }
 
 type server struct {
-	mu       sync.Mutex
-	out      *bufio.Writer
-	trace    *os.File
-	session  int
-	steps    []step
-	cancel   chan struct{}
-	canceled bool
-	replayed bool
+	mu        sync.Mutex
+	out       *bufio.Writer
+	trace     *os.File
+	session   int
+	steps     []step
+	cancel    chan struct{}
+	canceled  bool
+	replayed  bool
+	failFirst bool
+	failed    bool
 }
 
 func main() {
@@ -50,8 +52,9 @@ func main() {
 		os.Exit(1)
 	}
 	s := &server{
-		out:   bufio.NewWriter(os.Stdout),
-		steps: steps,
+		out:       bufio.NewWriter(os.Stdout),
+		steps:     steps,
+		failFirst: os.Getenv("FAKEACP_FAIL_FIRST") != "",
 	}
 	if path := os.Getenv("FAKEACP_TRACE"); path != "" {
 		file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
@@ -210,7 +213,7 @@ func (s *server) serve() error {
 }
 
 func (s *server) handle(msg *envelope) {
-	s.log("request " + msg.Method)
+	s.log("request " + msg.Method + " " + string(msg.Params))
 	switch msg.Method {
 	case "initialize":
 		s.reply(msg.ID, map[string]any{
@@ -230,7 +233,7 @@ func (s *server) handle(msg *envelope) {
 		s.session++
 		id := fmt.Sprintf("fake-acp-session-%d", s.session)
 		s.mu.Unlock()
-		s.reply(msg.ID, map[string]any{"sessionId": id})
+		s.reply(msg.ID, map[string]any{"sessionId": id, "models": fakeModels()})
 	case "session/prompt":
 		var params struct {
 			SessionID string `json:"sessionId"`
@@ -252,15 +255,39 @@ func (s *server) handle(msg *envelope) {
 	}
 }
 
+func fakeModels() map[string]any {
+	return map[string]any{
+		"availableModels": []any{
+			map[string]any{"modelId": "gemini-4-neon-medium", "name": "Gemini 4 Neon Medium"},
+			map[string]any{"modelId": "gemini-4-neon-high", "name": "Gemini 4 Neon High"},
+		},
+		"currentModelId": "gemini-4-neon-medium",
+	}
+}
+
 func (s *server) startPrompt(id json.RawMessage, session string) {
 	s.mu.Lock()
 	s.cancel = make(chan struct{})
 	s.canceled = false
-	full := !s.replayed
-	s.replayed = true
+	fail := s.failFirst && !s.failed
+	if fail {
+		s.failed = true
+	}
+	full := !s.replayed && !fail
+	if !fail {
+		s.replayed = true
+	}
 	cancel := s.cancel
 	s.mu.Unlock()
+	if fail {
+		s.failPrompt(id)
+		return
+	}
 	go s.replay(id, session, cancel, full)
+}
+
+func (s *server) failPrompt(id json.RawMessage) {
+	s.write(envelope{JSONRPC: "2.0", ID: id, Error: map[string]any{"code": -32000, "message": "rate limit exceeded"}})
 }
 
 func (s *server) cancelPrompt() {

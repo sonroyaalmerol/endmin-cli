@@ -27,6 +27,7 @@ fi
 
 (cd "$repo" && go build -o /tmp/endmin ./cmd/endmin-cli && go build -o /tmp/fakeacp ./internal/tui/testdata/fakeacp)
 /tmp/fakeacp --emit-script "$dir/fake-script.jsonl"
+printf '%s\n' '{"stages":{"research":["antigravity/gemini-4-neon-high"]}}' >"$dir/stage-models.json"
 
 ensure_default() {
 	session=$default_session
@@ -110,12 +111,17 @@ wait_for_gone() {
 
 start_fake() {
 	local name=$1
+	local models=${2:-}
+	local fail_first=${3:-}
 	scenario=$name
 	session="endmin-$name"
 	tmux kill-session -t "$session" >/dev/null 2>&1 || true
 	local run_dir="$dir/$name"
 	mkdir -p "$run_dir/home"
-	tmux new-session -d -s "$session" -x 120 -y 40 "HOME=$run_dir/home ENDMIN_DIR=$run_dir PATH=$dir/bin:/usr/bin:/bin FAKEACP_SCRIPT=$dir/fake-script.jsonl FAKEACP_TRACE=$run_dir/trace.log /tmp/endmin --tui --driver agy --agy /tmp/fakeacp --model gemini-4-neon-medium --cwd $repo"
+	if [[ -n "$models" ]]; then
+		HOME=$run_dir/home ENDMIN_DIR=$run_dir /tmp/endmin config models import --agent-dir "$run_dir" "$models" >/dev/null
+	fi
+	tmux new-session -d -s "$session" -x 120 -y 40 "HOME=$run_dir/home ENDMIN_DIR=$run_dir PATH=$dir/bin:/usr/bin:/bin FAKEACP_SCRIPT=$dir/fake-script.jsonl FAKEACP_TRACE=$run_dir/trace.log FAKEACP_FAIL_FIRST=$fail_first /tmp/endmin --tui --driver agy --agy /tmp/fakeacp --model gemini-4-neon-medium --cwd $repo"
 	sessions+=("$session")
 }
 
@@ -636,6 +642,9 @@ scenario_tools() {
 	if ! printf '%s\n' "$all" | LC_ALL=C.UTF-8 awk 'length($0) > 120 { exit 1 }'; then
 		fail "a captured line is wider than 120 columns"
 	fi
+	if printf '%s\n' "$all" | grep -Fq '◆ '; then
+		fail "a primary-model block was labelled"
+	fi
 	stop_fake
 }
 
@@ -685,6 +694,30 @@ scenario_agy_footer() {
 	stop_fake
 }
 
+scenario_stage_model() {
+	start_fake stage-model "$dir/stage-models.json" 1
+	expect 'Type a message'
+	ask
+	if ! wait_for '◆ \(antigravity\) gemini-4-neon-high' 25; then
+		fail "the non-primary model label did not appear"
+	fi
+	snap stage-model
+	all=$(capture_all)
+	if ! printf '%s\n' "$all" | grep -A2 -F '◆ (antigravity) gemini-4-neon-high' | grep -Eq 'THINK|STREAM'; then
+		fail "the label is not directly above the thinking or assistant block"
+	fi
+	if printf '%s\n' "$all" | grep -Fq '• ── Stage'; then
+		fail "the stage banner kept the notice marker"
+	fi
+	if ! printf '%s\n' "$all" | LC_ALL=C.UTF-8 awk 'length($0) > 120 { exit 1 }'; then
+		fail "a captured line is wider than 120 columns"
+	fi
+	if ! wait_for 'stage \(antigravity\) gemini-4-neon-high' 20; then
+		fail "the footer did not mark the stage model"
+	fi
+	stop_fake
+}
+
 scenario_quit() {
 	scenario=quit
 	expect 'Type a message'
@@ -705,12 +738,13 @@ run_fake_scenario() {
 	long-output) scenario_long_output ;;
 	banner) scenario_banner ;;
 	agy-footer) scenario_agy_footer ;;
+	stage-model) scenario_stage_model ;;
 	esac
 }
 
 run_scenario() {
 	case "$1" in
-	stream|thinking|busy|tools|long-output|banner|agy-footer)
+	stream|thinking|busy|tools|long-output|banner|agy-footer|stage-model)
 		run_fake_scenario "$1"
 		return
 		;;
@@ -733,14 +767,14 @@ run_scenario() {
 	many) scenario_many ;;
 	quit) scenario_quit ;;
 	*)
-		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, login, providers, stage-models, hotkeys, completion-esc, many, quit, stream, thinking, busy, tools, long-output, banner or agy-footer)" >&2
+		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, login, providers, stage-models, hotkeys, completion-esc, many, quit, stream, thinking, busy, tools, long-output, banner, agy-footer or stage-model)" >&2
 		exit 2
 		;;
 	esac
 }
 
 if [[ "$scenarios" == "all" ]]; then
-	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models login providers stage-models hotkeys completion-esc many quit stream thinking busy tools long-output banner agy-footer
+	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models login providers stage-models hotkeys completion-esc many quit stream thinking busy tools long-output banner agy-footer stage-model
 else
 	set -- $scenarios
 fi
