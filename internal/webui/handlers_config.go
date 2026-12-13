@@ -36,6 +36,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	page.Restart = s.configRestart(r)
 	page.Secrets = s.configSecrets(r)
 	page.ModelForm = s.configModelForm(r)
+	page.Assignments = s.configAssignments(r)
 	page.AntigravityOn = s.antigravityHome() != ""
 	page.Antigravity = s.antigravityCard(r, "")
 	page.Antigravity.Unavailable = r.URL.Query().Get("agy") == "unavailable"

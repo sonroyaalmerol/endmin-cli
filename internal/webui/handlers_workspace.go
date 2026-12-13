@@ -421,6 +421,17 @@ func (s *Server) modelOptions(ctx context.Context) []views.ModelOption {
 		}
 		out = append(out, views.ModelOption{ID: model.ID, Name: name})
 	}
+	cat := s.assignmentCatalog(ctx)
+	for _, entry := range cat.entries {
+		if seen[entry.Key] {
+			continue
+		}
+		if ok, _ := cat.runnable(entry.Key); !ok {
+			continue
+		}
+		seen[entry.Key] = true
+		out = append(out, views.ModelOption{ID: entry.Key, Name: entry.Key})
+	}
 	defaultModel := s.liveDefaults().Model
 	if defaultModel != "" && !seen[defaultModel] {
 		out = append(out, views.ModelOption{ID: defaultModel, Name: defaultModel})

@@ -1,0 +1,153 @@
+package views
+
+import "github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+
+templ AssignmentCard(c AssignmentsCard) {
+	<form
+		id="model-assignments"
+		hx-post="/config/models/assignments"
+		hx-target="#model-assignments"
+		hx-swap="outerHTML"
+		class="flex min-w-0 flex-col gap-gutter-md"
+	>
+		<datalist id="assignment-model-options">
+			for _, model := range c.Catalog {
+				<option value={ model.Key }>{ model.Label }</option>
+			}
+		</datalist>
+		<div class="flex min-w-0 flex-wrap items-start justify-between gap-gutter-sm">
+			<div class="flex min-w-0 flex-col gap-gutter-xs">
+				<span class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">Model assignments</span>
+				<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Every stage and role tries its list in order. A run moves to the next model when one has no key, returns an error, runs out of quota or rejects the model.</p>
+			</div>
+			<div class="flex flex-wrap items-center gap-gutter-sm">
+				if c.Dirty {
+					@primitives.Badge(primitives.BadgeProps{Label: "Unsaved changes", Variant: primitives.BadgeNumeric})
+				}
+				if c.Saved {
+					@primitives.Badge(primitives.BadgeProps{Label: "Saved", Variant: primitives.BadgeStatus})
+				}
+			</div>
+		</div>
+		if c.Error != "" {
+			@primitives.Alert(primitives.AlertError, c.Error)
+		}
+		<div class="grid min-w-0 grid-cols-1 gap-gutter-md xl:grid-cols-2">
+			for _, slot := range c.Slots {
+				@AssignmentSlot(slot, c.Writable)
+			}
+		</div>
+		<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+			<span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Provider models need an API key in Settings; antigravity models need the agy or acp driver.</span>
+			if c.Writable {
+				@primitives.Button(primitives.ButtonProps{Label: "Save assignments", Type: "submit", Variant: primitives.ButtonPrimary})
+			} else {
+				<span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Read-only for this client.</span>
+			}
+		</div>
+	</form>
+}
+
+templ AssignmentSlot(slot AssignmentsSlot, writable bool) {
+	<div class="flex min-w-0 flex-col gap-gutter-sm rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest p-gutter-md">
+		<div class="flex min-w-0 flex-wrap items-center justify-between gap-gutter-sm">
+			<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface">{ slot.Label }</span>
+			<span class="font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ slot.Name }</span>
+		</div>
+		if slot.Hint != "" {
+			<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ slot.Hint }</p>
+		}
+		<div class="flex min-w-0 flex-col gap-gutter-xs">
+			if len(slot.Rows) == 0 {
+				<span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">No models assigned.</span>
+			}
+			for _, row := range slot.Rows {
+				@AssignmentRow(row, slot.Name, writable)
+			}
+		</div>
+		for _, row := range slot.Rows {
+			<input type="hidden" name={ "slot." + slot.Name } value={ row.Key } disabled?={ !writable }/>
+		}
+		if writable {
+			<div class="flex min-w-0 flex-wrap items-center gap-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant pt-gutter-sm">
+				<input
+					type="text"
+					name={ "add." + slot.Name }
+					list="assignment-model-options"
+					placeholder="provider/model"
+					autocomplete="off"
+					spellcheck="false"
+					aria-label={ "Add a model to " + slot.Label }
+					class="min-w-0 flex-1 rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-endfield-volt focus:ring-0"
+				/>
+				<button
+					type="button"
+					hx-post={ AssignmentEditURL(slot.Name, "add", 0) }
+					hx-target="#model-assignments"
+					hx-swap="outerHTML"
+					data-component-type="button"
+					data-component-variant="secondary"
+					aria-label={ "Add the model to " + slot.Label }
+					class="inline-flex h-8 shrink-0 items-center justify-center rounded-xs border border-light-outline-variant dark:border-dark-outline-variant px-gutter-lg font-label text-label-lg uppercase tracking-wider text-light-on-surface dark:text-dark-on-surface transition-colors duration-state-change hover:border-endfield-volt"
+				>
+					Add
+				</button>
+			</div>
+		}
+	</div>
+}
+
+templ AssignmentRow(row AssignmentsRow, slot string, writable bool) {
+	<div class="flex min-w-0 flex-wrap items-center gap-gutter-sm rounded-xs border border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm py-gutter-xs">
+		<span class="w-6 shrink-0 font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ AssignmentPosition(row.Position) }</span>
+		<span class="min-w-0 flex-1 break-all font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ row.Key }</span>
+		if row.Runnable {
+			@primitives.Badge(primitives.BadgeProps{Label: "ok", Variant: primitives.BadgeStatus})
+		} else {
+			@primitives.Badge(primitives.BadgeProps{Label: "not runnable", Variant: primitives.BadgeNumeric})
+			<span class="min-w-0 basis-full break-words font-body text-body-sm text-light-error dark:text-dark-error">{ row.Reason }</span>
+		}
+		if writable {
+			<div class="flex shrink-0 items-center gap-gutter-xs">
+				<button
+					type="button"
+					hx-post={ AssignmentEditURL(slot, "up", row.Position-1) }
+					hx-target="#model-assignments"
+					hx-swap="outerHTML"
+					aria-label={ "Move " + row.Key + " up" }
+					disabled?={ !row.CanUp }
+					class="inline-flex h-8 w-8 items-center justify-center rounded-xs border border-light-outline-variant text-light-on-surface-variant transition-colors duration-state-change hover:border-endfield-volt disabled:opacity-40 dark:border-dark-outline-variant dark:text-dark-on-surface-variant"
+				>
+					<span class="material-symbols-outlined text-headline-sm" aria-hidden="true">arrow_upward</span>
+				</button>
+				<button
+					type="button"
+					hx-post={ AssignmentEditURL(slot, "down", row.Position-1) }
+					hx-target="#model-assignments"
+					hx-swap="outerHTML"
+					aria-label={ "Move " + row.Key + " down" }
+					disabled?={ !row.CanDown }
+					class="inline-flex h-8 w-8 items-center justify-center rounded-xs border border-light-outline-variant text-light-on-surface-variant transition-colors duration-state-change hover:border-endfield-volt disabled:opacity-40 dark:border-dark-outline-variant dark:text-dark-on-surface-variant"
+				>
+					<span class="material-symbols-outlined text-headline-sm" aria-hidden="true">arrow_downward</span>
+				</button>
+				<button
+					type="button"
+					hx-post={ AssignmentEditURL(slot, "remove", row.Position-1) }
+					hx-target="#model-assignments"
+					hx-swap="outerHTML"
+					aria-label={ "Remove " + row.Key }
+					class="inline-flex h-8 w-8 items-center justify-center rounded-xs border border-light-outline-variant text-light-on-surface-variant transition-colors duration-state-change hover:border-light-error hover:text-light-error dark:border-dark-outline-variant dark:text-dark-on-surface-variant dark:hover:text-dark-error"
+				>
+					<span class="material-symbols-outlined text-headline-sm" aria-hidden="true">close</span>
+				</button>
+			</div>
+		}
+	</div>
+}
+
+templ AssignmentToast(message string, level string) {
+	<div hx-swap-oob="beforeend:#toasts">
+		@Toast(message, level)
+	</div>
+}

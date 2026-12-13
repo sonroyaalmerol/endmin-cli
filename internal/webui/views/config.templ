@@ -771,6 +771,12 @@ templ ConfigPageView(c ConfigPage) {
 							</div>
 						}
 					</div>
+					if c.SettingsOn {
+						<div class="flex flex-col gap-gutter-sm">
+							<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Model Assignments</span>
+							@AssignmentCard(c.Assignments)
+						</div>
+					}
 					<div class="flex flex-col gap-gutter-sm">
 						<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Model Config</span>
 						if c.SettingsOn {
