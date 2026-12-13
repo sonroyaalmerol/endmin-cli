@@ -127,6 +127,62 @@ scenario_many() {
 	expect_row 40 'no model|0%'
 }
 
+scenario_completion() {
+	scenario=completion
+	expect 'Type a message'
+	send '/mo'
+	if ! wait_for 'choose the model'; then
+		fail "the /mo completion popup did not show its description"
+	fi
+	snap completion
+	if ! capture | grep -Fq '→ /model'; then
+		fail "the /mo popup did not highlight /model"
+	fi
+	send Escape
+	if ! wait_for_gone 'choose the model'; then
+		fail "esc did not close the completion popup"
+	fi
+	send C-c
+	if ! wait_for 'Type a message'; then
+		fail "ctrl+c did not clear the editor"
+	fi
+}
+
+scenario_model_enter() {
+	scenario=model-enter
+	expect 'Type a message'
+	send '/model'
+	if ! wait_for '→ /model'; then
+		fail "typing /model did not open the completion popup"
+	fi
+	send Enter
+	expect '^Model$'
+	snap model-enter
+	send Escape
+	if ! wait_for_gone '^Model$'; then
+		fail "esc did not close the model selector"
+	fi
+}
+
+scenario_completion_esc() {
+	scenario=completion-esc
+	expect 'Type a message'
+	send 'hello /mo'
+	if ! wait_for 'choose the model'; then
+		fail "the completion popup did not open"
+	fi
+	snap completion-esc-popup
+	send Escape
+	if ! wait_for_gone 'choose the model'; then
+		fail "esc did not close the completion popup"
+	fi
+	snap completion-esc
+	if ! capture | grep -Fq 'hello /mo'; then
+		fail "esc lost the typed text"
+	fi
+	send C-c
+}
+
 scenario_quit() {
 	scenario=quit
 	expect 'Type a message'
@@ -141,17 +197,20 @@ scenario_quit() {
 run_scenario() {
 	case "$1" in
 	startup) scenario_startup ;;
+	completion) scenario_completion ;;
+	model-enter) scenario_model_enter ;;
+	completion-esc) scenario_completion_esc ;;
 	many) scenario_many ;;
 	quit) scenario_quit ;;
 	*)
-		echo "tui-smoke: unknown scenario: $1 (try all, startup, many or quit)" >&2
+		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, completion-esc, many or quit)" >&2
 		exit 2
 		;;
 	esac
 }
 
 if [[ "$scenarios" == "all" ]]; then
-	set -- startup many
+	set -- startup completion model-enter completion-esc many quit
 else
 	set -- $scenarios
 fi

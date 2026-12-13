@@ -16,7 +16,7 @@ const (
 )
 
 func TestCommandList(t *testing.T) {
-	commands := commandList()
+	commands := commandNames(commandList())
 	if !slices.Contains(commands, "/model") || !slices.Contains(commands, "/quit") {
 		t.Fatalf("missing local commands: %v", commands)
 	}

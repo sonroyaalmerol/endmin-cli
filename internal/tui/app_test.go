@@ -428,7 +428,7 @@ func TestCommandsAndFileCompletion(t *testing.T) {
 	}
 	m = step(t, m, typeKey('m', "m"))
 	m = step(t, m, typeKey('o', "o"))
-	if !m.comp.active() || m.comp.items[0] != "/model" {
+	if !m.comp.active() || m.comp.items[0].name != "/model" {
 		t.Fatalf("completion = %#v", m.comp.items)
 	}
 	m = step(t, m, tabKey())
@@ -702,5 +702,63 @@ func TestCtrlCPermissionWithoutRejectFallsThrough(t *testing.T) {
 	m = step(t, m, ctrlKey('c'))
 	if !m.quitting {
 		t.Fatal("the second ctrl+c should quit")
+	}
+}
+
+func typeText(t *testing.T, m Model, text string) Model {
+	t.Helper()
+	for _, char := range text {
+		m = step(t, m, typeKey(char, string(char)))
+	}
+	return m
+}
+
+func TestSlashCompletionEnterOpensModelSelector(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m = typeText(t, m, "/model")
+	if !m.comp.active() {
+		t.Fatal("expected slash completion while typing /model")
+	}
+	m = step(t, m, enterKey())
+	if m.app.selKind != selModel || m.app.sel == nil {
+		t.Fatalf("selector kind = %v selector = %#v", m.app.selKind, m.app.sel)
+	}
+	if m.ed.value() != "" {
+		t.Fatalf("editor = %q", m.ed.value())
+	}
+}
+
+func TestSlashCompletionPartialEnterSubmits(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m = typeText(t, m, "/mo")
+	m = step(t, m, enterKey())
+	if m.app.selKind != selModel || m.app.sel == nil {
+		t.Fatalf("selector kind = %v selector = %#v", m.app.selKind, m.app.sel)
+	}
+}
+
+func TestCompletionEscKeepsText(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m = typeText(t, m, "hello /mo")
+	if !m.comp.active() {
+		t.Fatal("expected slash completion")
+	}
+	m = step(t, m, escKey())
+	if m.app.comp.active() {
+		t.Fatal("esc should close the completion")
+	}
+	if m.ed.value() != "hello /mo" {
+		t.Fatalf("editor = %q", m.ed.value())
+	}
+	m = step(t, m, escKey())
+	if m.app.comp.active() {
+		t.Fatal("esc should not reopen the completion")
+	}
+	m = step(t, m, typeKey('d', "d"))
+	if m.ed.value() != "hello /mod" {
+		t.Fatalf("editor = %q", m.ed.value())
+	}
+	if !m.app.comp.active() {
+		t.Fatal("the next edit should reopen the completion")
 	}
 }

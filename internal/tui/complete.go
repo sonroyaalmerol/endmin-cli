@@ -1,13 +1,14 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
 
-const maxCompletions = 10
+const maxCompletions = 5
 
 type completionKind int
 
@@ -17,17 +18,24 @@ const (
 	completionFile
 )
 
-type completer struct {
-	commands []string
-	files    []string
-	kind     completionKind
-	items    []string
-	cursor   int
-	start    int
-	end      int
+type compItem struct {
+	name string
+	desc string
 }
 
-func newCompleter(commands []string) *completer {
+type completer struct {
+	commands   []compItem
+	files      []string
+	kind       completionKind
+	items      []compItem
+	cursor     int
+	start      int
+	end        int
+	suppressed bool
+	lastValue  string
+}
+
+func newCompleter(commands []compItem) *completer {
 	return &completer{commands: commands}
 }
 
@@ -47,6 +55,19 @@ func (c *completer) close() {
 	c.end = 0
 }
 
+func (c *completer) suppress(value string) {
+	c.close()
+	c.suppressed = true
+	c.lastValue = value
+}
+
+func (c *completer) selected() (compItem, bool) {
+	if c.cursor < 0 || c.cursor >= len(c.items) {
+		return compItem{}, false
+	}
+	return c.items[c.cursor], true
+}
+
 func (c *completer) update(value string, cursor int) bool {
 	c.close()
 	if cursor < 0 {
@@ -55,27 +76,24 @@ func (c *completer) update(value string, cursor int) bool {
 	if cursor > len(value) {
 		cursor = len(value)
 	}
-	if strings.HasPrefix(value, "/") {
-		if cursor < 1 || strings.ContainsAny(value, " \n\t") {
-			return false
-		}
-		query := value[1:cursor]
-		items := append([]string(nil), c.commands...)
+	start := cursor
+	for start > 0 && !isTokenSpace(value[start-1]) {
+		start--
+	}
+	if start < cursor && value[start] == '/' && !strings.ContainsAny(value[start:cursor], " \n\t") {
+		query := value[start+1 : cursor]
+		items := append([]compItem(nil), c.commands...)
 		if query != "" {
-			items = rankMatches(query, c.commands, 0)
+			items = rankCommandItems(query, c.commands)
 		}
 		if len(items) == 0 {
 			return false
 		}
 		c.kind = completionSlash
 		c.items = items
-		c.start = 0
+		c.start = start
 		c.end = cursor
 		return true
-	}
-	start := cursor
-	for start > 0 && !isTokenSpace(value[start-1]) {
-		start--
 	}
 	if start >= len(value) || value[start] != '@' || cursor <= start {
 		return false
@@ -89,10 +107,43 @@ func (c *completer) update(value string, cursor int) bool {
 		return false
 	}
 	c.kind = completionFile
-	c.items = items
+	c.items = make([]compItem, 0, len(items))
+	for _, name := range items {
+		c.items = append(c.items, compItem{name: name})
+	}
 	c.start = start
 	c.end = cursor
 	return true
+}
+
+func rankCommandItems(query string, commands []compItem) []compItem {
+	names := make([]string, 0, len(commands))
+	for _, command := range commands {
+		names = append(names, command.name)
+	}
+	matched := rankMatches(query, names, 0)
+	exact := "/" + query
+	ordered := make([]string, 0, len(matched))
+	for _, name := range matched {
+		if name == exact {
+			ordered = append(ordered, name)
+		}
+	}
+	for _, name := range matched {
+		if name != exact {
+			ordered = append(ordered, name)
+		}
+	}
+	out := make([]compItem, 0, len(ordered))
+	for _, name := range ordered {
+		for _, command := range commands {
+			if command.name == name {
+				out = append(out, command)
+				break
+			}
+		}
+	}
+	return out
 }
 
 func (c *completer) move(delta int) {
@@ -114,7 +165,7 @@ func (c *completer) accept(value string) (string, int, bool) {
 	if c.start < 0 || c.end > len(value) || c.start > c.end {
 		return value, 0, false
 	}
-	choice := c.items[c.cursor]
+	choice := c.items[c.cursor].name
 	updated := value[:c.start] + choice + value[c.end:]
 	position := c.start + len(choice)
 	c.close()
@@ -136,14 +187,36 @@ func (c *completer) view(width int, st styles) string {
 		start = max(len(c.items)-maxCompletions, 0)
 	}
 	end := min(start+maxCompletions, len(c.items))
-	lines := make([]string, 0, end-start)
+	nameWidth := 0
+	for i := start; i < end; i++ {
+		nameWidth = max(nameWidth, lipgloss.Width(c.items[i].name))
+	}
+	if nameWidth > width/2 {
+		nameWidth = width / 2
+	}
+	lines := make([]string, 0, end-start+1)
 	for i := start; i < end; i++ {
 		item := c.items[i]
+		name := item.name
+		if pad := nameWidth - lipgloss.Width(name); pad > 0 {
+			name += strings.Repeat(" ", pad)
+		}
 		if i == c.cursor {
-			lines = append(lines, st.selected.Width(width).Render("> "+item))
+			row := "→ " + name
+			if item.desc != "" {
+				row += "  " + item.desc
+			}
+			lines = append(lines, st.selected.Width(width).Render(row))
 			continue
 		}
-		lines = append(lines, st.muted.Render("  "+item))
+		row := "  " + st.text.Render(name)
+		if item.desc != "" {
+			row += "  " + st.dim.Render(item.desc)
+		}
+		lines = append(lines, row)
+	}
+	if len(c.items) > maxCompletions {
+		lines = append(lines, st.dim.Render(fmt.Sprintf("(%d/%d)", c.cursor+1, len(c.items))))
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }

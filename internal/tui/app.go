@@ -351,9 +351,17 @@ func (a *app) forward(msg tea.Msg) tea.Cmd {
 }
 
 func (a *app) refreshCompletion() {
+	value := a.ed.value()
+	if value != a.comp.lastValue {
+		a.comp.suppressed = false
+	}
+	a.comp.lastValue = value
 	a.comp.close()
-	a.comp.update(a.ed.value(), a.ed.cursorOffset())
-	if a.comp.active() && len(a.comp.items) == 1 && a.ed.value() == a.comp.items[0] {
+	if a.comp.suppressed {
+		return
+	}
+	a.comp.update(value, a.ed.cursorOffset())
+	if item, ok := a.comp.selected(); ok && len(a.comp.items) == 1 && value == item.name {
 		a.comp.close()
 	}
 }
@@ -786,11 +794,29 @@ func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if a.comp.active() {
+		kind := a.comp.kind
+		if key == "esc" {
+			a.comp.suppress(a.ed.value())
+			return nil
+		}
+		if key == "enter" && kind == completionSlash {
+			if name, ok := exactCommand(a.ed.value()); ok {
+				a.comp.suppress(a.ed.value())
+				return a.submit(name, false)
+			}
+		}
+		acceptedName := ""
+		if item, ok := a.comp.selected(); ok {
+			acceptedName = item.name
+		}
 		accepted, closed := a.comp.handle(msg)
 		if accepted {
 			value, position, ok := a.comp.accept(a.ed.value())
 			if ok {
 				a.ed.setValueAt(value, position)
+			}
+			if kind == completionSlash && key == "enter" && acceptedName != "" && !commandNeedsArg(acceptedName) {
+				return a.submit(value, false)
 			}
 			a.refreshCompletion()
 			return nil

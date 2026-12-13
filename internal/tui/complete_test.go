@@ -11,7 +11,7 @@ func TestCompleterSlashCommands(t *testing.T) {
 	if !c.update("/mo", len("/mo")) {
 		t.Fatal("expected slash completion")
 	}
-	if len(c.items) == 0 || c.items[0] != "/model" {
+	if len(c.items) == 0 || c.items[0].name != "/model" {
 		t.Fatalf("items = %v", c.items)
 	}
 	value, pos, ok := c.accept("/mo")
@@ -28,27 +28,34 @@ func TestCompleterSlashListsAllCommands(t *testing.T) {
 	if !c.update("/", 1) {
 		t.Fatal("expected slash completion")
 	}
-	if len(c.items) == 0 || c.items[0] != "/model" {
+	if len(c.items) == 0 || c.items[0].name != "/model" {
 		t.Fatalf("items = %v, want the local commands first", c.items)
 	}
 	for _, want := range []string{"/model", "/workflow", "/workflow-pause"} {
-		if !slices.Contains(c.items, want) {
+		if !slices.Contains(commandNames(c.items), want) {
 			t.Fatalf("items missing %q: %v", want, c.items)
 		}
 	}
 	rows := strings.Count(c.view(40, newStyles()), "\n") + 1
-	if rows > maxCompletions {
-		t.Fatalf("view has %d rows, want at most %d", rows, maxCompletions)
+	if rows > maxCompletions+1 {
+		t.Fatalf("view has %d rows, want at most %d", rows, maxCompletions+1)
 	}
 }
 
 func TestCompleterSlashStopsAtSpace(t *testing.T) {
 	c := newCompleter(commandList())
 	if c.update("/model fast", len("/model fast")) {
-		t.Fatal("slash completion should not run after a space")
+		t.Fatal("slash completion should not run for a non-command token")
 	}
-	if c.update("hello /mo", len("hello /mo")) {
-		t.Fatal("slash completion should only run at the start of the buffer")
+	if !c.update("hello /mo", len("hello /mo")) {
+		t.Fatal("slash completion should run for a slash token in the buffer")
+	}
+	if c.items[0].name != "/model" {
+		t.Fatalf("items = %v", c.items)
+	}
+	updated, pos, ok := c.accept("hello /mo")
+	if !ok || updated != "hello /model" || pos != len("hello /model") {
+		t.Fatalf("accept = %q %d %v", updated, pos, ok)
 	}
 }
 
@@ -135,7 +142,10 @@ func TestCompleterView(t *testing.T) {
 	c := newCompleter(commandList())
 	c.update("/m", len("/m"))
 	view := stripped(c.view(40, newStyles()))
-	if !strings.Contains(view, "> /model") {
+	if !strings.Contains(view, "→ /model") {
+		t.Fatalf("view = %q", view)
+	}
+	if !strings.Contains(view, "choose the model") {
 		t.Fatalf("view = %q", view)
 	}
 	if c.view(40, newStyles()) == "" {
@@ -144,5 +154,44 @@ func TestCompleterView(t *testing.T) {
 	c.close()
 	if c.view(40, newStyles()) != "" {
 		t.Fatal("expected an empty view when closed")
+	}
+}
+
+func commandNames(items []compItem) []string {
+	names := make([]string, 0, len(items))
+	for _, item := range items {
+		names = append(names, item.name)
+	}
+	return names
+}
+
+func TestCompleterExactMatchFirst(t *testing.T) {
+	c := newCompleter(commandList())
+	if !c.update("/model", len("/model")) {
+		t.Fatal("expected slash completion")
+	}
+	if c.items[0].name != "/model" {
+		t.Fatalf("items = %v", commandNames(c.items))
+	}
+}
+
+func TestCompleterSuppressDoesNotReopen(t *testing.T) {
+	c := newCompleter(commandList())
+	c.suppress("/mo")
+	if c.active() {
+		t.Fatal("suppress should close the completion")
+	}
+	c.update("/mo", len("/mo"))
+	if !c.active() {
+		t.Fatal("a direct update should still complete")
+	}
+}
+
+func TestCompleterCount(t *testing.T) {
+	c := newCompleter(commandList())
+	c.update("/", 1)
+	view := stripped(c.view(80, newStyles()))
+	if !strings.Contains(view, "(1/") {
+		t.Fatalf("view = %q", view)
 	}
 }
