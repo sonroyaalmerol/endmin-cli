@@ -31,6 +31,9 @@ func gitFiles(ctx context.Context, cwd string) ([]string, error) {
 			continue
 		}
 		files = append(files, line)
+		if len(files) >= maxFiles {
+			break
+		}
 	}
 	return files, nil
 }
