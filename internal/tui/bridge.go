@@ -1,0 +1,55 @@
+package tui
+
+import (
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
+)
+
+type eventMsg struct {
+	ev core.Event
+}
+
+type runClosedMsg struct{}
+
+type runStartedMsg struct {
+	run Runner
+	sub *core.Subscription
+}
+
+type runErrMsg struct {
+	err error
+}
+
+type modelsMsg struct {
+	models []core.Model
+	err    error
+}
+
+type filesMsg struct {
+	files []string
+	err   error
+}
+
+type renderTickMsg struct{}
+
+type actionErrMsg struct {
+	op  string
+	err error
+}
+
+type exitArmExpiredMsg struct{}
+
+func listen(sub *core.Subscription, done <-chan struct{}) tea.Cmd {
+	return func() tea.Msg {
+		select {
+		case ev, ok := <-sub.Events():
+			if !ok {
+				return runClosedMsg{}
+			}
+			return eventMsg{ev: ev}
+		case <-done:
+			return runClosedMsg{}
+		}
+	}
+}
