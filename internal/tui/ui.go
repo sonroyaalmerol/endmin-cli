@@ -78,6 +78,7 @@ type runState struct {
 type modelState struct {
 	model         string
 	primary       string
+	pinned        string
 	models        []core.Model
 	rows          []modelRow
 	modelsGen     int

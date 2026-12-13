@@ -19,6 +19,9 @@ const (
 	agyDriverName      = "agy"
 	modelSelectorHint  = "Enter to select · Ctrl+S to set as default · Esc to cancel"
 	modelSelectorTitle = "Model"
+	autoModelID        = "auto"
+	autoModelLabel     = "auto (stage models)"
+	autoModelDoc       = "follow the model configured for each workflow stage"
 )
 
 type modelRow struct {
@@ -155,14 +158,23 @@ func rowByID(rows []modelRow, id string) (modelRow, bool) {
 func (a *ui) modelSelectorItems() []selectorItem {
 	rows := a.modelRows()
 	saved := strings.TrimSpace(a.settingValue("default.model"))
-	items := make([]selectorItem, 0, len(rows))
+	items := make([]selectorItem, 0, len(rows)+1)
+	if len(rows) > 0 {
+		items = append(items, selectorItem{
+			ID:      autoModelID,
+			Label:   autoModelLabel,
+			Doc:     autoModelDoc,
+			Current: a.pinned == "",
+			Search:  autoModelLabel + " " + autoModelDoc,
+		})
+	}
 	for _, row := range rows {
 		item := selectorItem{
 			ID:      row.ID,
 			Label:   modelLabel(row),
 			Tag:     modelTag(row),
 			Doc:     modelDoc(row),
-			Current: row.ID == a.model,
+			Current: row.ID == a.pinned,
 			Search:  row.ID + " " + row.Name + " " + row.Description,
 		}
 		if saved != "" && row.ID == saved {

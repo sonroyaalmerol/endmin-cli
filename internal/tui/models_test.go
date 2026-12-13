@@ -86,8 +86,9 @@ func TestModelsMsgRefillsOpenSelector(t *testing.T) {
 	if m.ui.topSelector() == nil {
 		t.Fatal("selector closed")
 	}
-	if len(m.ui.topSelector().Visible()) != 1 || m.ui.topSelector().Visible()[0].ID != "new/model" {
-		t.Fatalf("items = %#v", m.ui.topSelector().Visible())
+	items := m.ui.topSelector().Visible()
+	if len(items) != 2 || items[0].ID != autoModelID || items[1].ID != "new/model" {
+		t.Fatalf("items = %#v", items)
 	}
 }
 
@@ -205,10 +206,11 @@ func TestModelSelectorRows(t *testing.T) {
 	}
 	m.ui.models = rowsToModels(m.ui.rows)
 	m.ui.model = "zai/glm"
+	m.ui.pinned = "zai/glm"
 	m.ui.opts.Config = newFakeConfig().seed("default.model", "openai/gpt")
 	m.ui.openModelSelector()
 	view := stripped(m.ui.topSelector().Render(80))
-	for _, want := range []string{"→ ✓ glm", "[zai]", "default", "Model Name: GLM", "fast", "(1/2)", modelSelectorHint} {
+	for _, want := range []string{autoModelLabel, "→ ✓ glm", "[zai]", "default", "Model Name: GLM", "fast", "(2/3)", modelSelectorHint} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("view = %q, want %q", view, want)
 		}
@@ -219,6 +221,59 @@ func TestModelSelectorRows(t *testing.T) {
 	item, ok := m.ui.topSelector().Selected()
 	if !ok || item.ID != "zai/glm" || !item.Current {
 		t.Fatalf("selected = %#v", item)
+	}
+}
+
+func TestStartRunSendsTheStageNeutralModel(t *testing.T) {
+	m, backend, _ := newTestApp(t)
+	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-a", Data: modelUpdateData{Model: "test/two"}})
+	if m.ui.model != "test/two" || m.ui.primary != "test/one" {
+		t.Fatalf("model = %q primary = %q", m.ui.model, m.ui.primary)
+	}
+	m = drain(t, m, m.ui.startRun("hello"))
+	starts := backend.starts()
+	if len(starts) != 1 {
+		t.Fatalf("starts = %#v", starts)
+	}
+	if starts[0].Model != m.ui.primary || starts[0].Pin != "" {
+		t.Fatalf("task = %#v, want model %q and no pin", starts[0], m.ui.primary)
+	}
+}
+
+func TestExplicitPickPinsTheNextRun(t *testing.T) {
+	m, backend, _ := newTestApp(t)
+	m = startTestRun(t, m)
+	m.ui.openModelSelector()
+	m.ui.topSelector().SetCursorID("test/two")
+	m = step(t, m, enterKey())
+	if m.ui.pinned != "test/two" {
+		t.Fatalf("pinned = %q", m.ui.pinned)
+	}
+	m = drain(t, m, m.ui.startRun("next"))
+	starts := backend.starts()
+	if len(starts) != 2 {
+		t.Fatalf("starts = %#v", starts)
+	}
+	if starts[1].Pin != "test/two" || starts[1].Model != m.ui.primary {
+		t.Fatalf("task = %#v", starts[1])
+	}
+}
+
+func TestChoosingAutoUnpinsTheActiveRun(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
+	m.ui.pinned = "test/two"
+	m.ui.openModelSelector()
+	m.ui.topSelector().SetCursorID(autoModelID)
+	m = step(t, m, enterKey())
+	if m.ui.pinned != "" {
+		t.Fatalf("pinned = %q", m.ui.pinned)
+	}
+	if run.recordedUnpins() != 1 {
+		t.Fatalf("unpins = %d", run.recordedUnpins())
+	}
+	if slices.Contains(m.ui.cycleModels(), autoModelID) {
+		t.Fatalf("cycle models = %v", m.ui.cycleModels())
 	}
 }
 

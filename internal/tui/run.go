@@ -101,7 +101,8 @@ func (a *ui) startRun(text string) tea.Cmd {
 		Text:    text,
 		Cwd:     a.opts.Cwd,
 		AddDirs: append([]string(nil), a.opts.AddDirs...),
-		Model:   a.model,
+		Model:   a.primary,
+		Pin:     a.pinned,
 		Effort:  a.effort,
 	})
 }
@@ -247,6 +248,7 @@ func (a *ui) closeDone() {
 }
 
 func (a *ui) applyModel(id string) tea.Cmd {
+	a.pinned = id
 	a.setPrimary(id)
 	a.saveCheckpoint()
 	a.showJournalErr()
@@ -258,6 +260,23 @@ func (a *ui) applyModel(id string) tea.Cmd {
 	return func() tea.Msg {
 		if err := run.SetModel(ctx, id); err != nil {
 			return actionErrMsg{op: "model", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *ui) applyAutoModel() tea.Cmd {
+	a.pinned = ""
+	a.saveCheckpoint()
+	a.showJournalErr()
+	run := a.run
+	if run == nil {
+		return nil
+	}
+	ctx := a.ctx
+	return func() tea.Msg {
+		if err := run.Unpin(ctx); err != nil {
+			return actionErrMsg{op: "unpin", err: err}
 		}
 		return nil
 	}

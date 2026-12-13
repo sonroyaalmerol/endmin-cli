@@ -353,7 +353,8 @@ func (a *ui) resumeFrom(path string) tea.Cmd {
 	task := core.Task{
 		Cwd:     a.opts.Cwd,
 		AddDirs: append([]string(nil), a.opts.AddDirs...),
-		Model:   a.model,
+		Model:   a.primary,
+		Pin:     a.pinned,
 		Effort:  a.effort,
 		Resume: &core.Resume{
 			SessionID:   checkpoint.Checkpoint.SessionID,

@@ -296,6 +296,9 @@ func (a *ui) selectedDialog(closed dialog.Dialog, action dialog.ActionSelect) te
 		return a.respondUI(request, action.Value, true)
 	case id == dialogModel:
 		a.removeDialog(id)
+		if action.Value == autoModelID {
+			return a.applyAutoModel()
+		}
 		return a.applyModel(action.Value)
 	case id == dialogEffort:
 		a.removeDialog(id)
@@ -406,6 +409,9 @@ func (a *ui) saveSelectorDefault() tea.Cmd {
 	}
 	kind := sel.ID()
 	a.removeDialog(kind)
+	if kind == dialogModel && item.ID == autoModelID {
+		return a.applyAutoModel()
+	}
 	key := "default.model"
 	var apply tea.Cmd
 	if kind == dialogEffort {
@@ -431,7 +437,16 @@ func (a *ui) openModelSelector() {
 	a.overlay.Push(sel)
 	sel.SetHint(modelSelectorHint)
 	sel.SetEmpty(a.modelSelectorEmpty())
-	sel.SetCursorID(a.model)
+	switch {
+	case a.pinned != "":
+		sel.SetCursorID(a.pinned)
+	case a.model != "":
+		sel.SetCursorID(a.model)
+	default:
+		if len(sel.Visible()) > 1 {
+			sel.SetCursor(1)
+		}
+	}
 }
 
 func (a *ui) effortChoices() []string {
