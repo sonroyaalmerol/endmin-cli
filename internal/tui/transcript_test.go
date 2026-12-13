@@ -202,12 +202,34 @@ func TestTranscriptNoticeLevels(t *testing.T) {
 	}
 }
 
-func TestTranscriptStageUpdateNotice(t *testing.T) {
+func TestTranscriptStageUpdateBanner(t *testing.T) {
 	tr := newTestTranscript()
 	tr.apply(core.Event{Type: eventStageUpdate, Data: map[string]any{"stage": 2, "name": "Implement", "live": true}})
 	got := stripped(tr.render())
-	if !strings.Contains(got, "── Stage: Implement ──") {
+	if !strings.HasPrefix(got, "── Stage: Implement ") {
 		t.Fatalf("render = %q", got)
+	}
+	if strings.Contains(got, "•") {
+		t.Fatalf("banner kept the marker: %q", got)
+	}
+	if len(tr.blocks) != 1 || tr.blocks[0].kind != blockBanner || !tr.blocks[0].final {
+		t.Fatalf("blocks = %#v", tr.blocks)
+	}
+}
+
+func TestBannerPersists(t *testing.T) {
+	tr := newTestTranscript()
+	tr.apply(core.Event{Type: eventStageUpdate, Data: map[string]any{"stage": 2, "name": "Implement"}})
+	saved := toSaved(tr.blocks[0])
+	if saved.Kind != kindBanner {
+		t.Fatalf("kind = %q", saved.Kind)
+	}
+	if restored := fromSaved(saved); restored.kind != blockBanner {
+		t.Fatalf("restored kind = %d", restored.kind)
+	}
+	legacy := fromSaved(savedBlock{Kind: kindNotice, Text: "── Stage: Legacy"})
+	if legacy.kind != blockBanner {
+		t.Fatalf("legacy stage notice restored as %d", legacy.kind)
 	}
 }
 

@@ -25,6 +25,7 @@ const (
 	kindTool        = "tool"
 	kindPlan        = "plan"
 	kindNotice      = "notice"
+	kindBanner      = "banner"
 	inUseSuffix     = " (open)"
 )
 
@@ -60,6 +61,8 @@ func toSaved(block transcriptBlock) savedBlock {
 		saved.Plan = append([]planEntryData(nil), block.plan...)
 	case blockNotice:
 		saved.Kind = kindNotice
+	case blockBanner:
+		saved.Kind = kindBanner
 	}
 	return saved
 }
@@ -81,8 +84,13 @@ func fromSaved(saved savedBlock) transcriptBlock {
 	case kindPlan:
 		block.kind = blockPlan
 		block.plan = append([]planEntryData(nil), saved.Plan...)
+	case kindBanner:
+		block.kind = blockBanner
 	default:
 		block.kind = blockNotice
+		if strings.HasPrefix(saved.Text, "── Stage: ") {
+			block.kind = blockBanner
+		}
 	}
 	return block
 }

@@ -23,6 +23,7 @@ const (
 	blockTool
 	blockPlan
 	blockNotice
+	blockBanner
 )
 
 type transcriptBlock struct {
@@ -80,6 +81,14 @@ func (t *transcript) pushNotice(level, text string) {
 	}
 	t.finalizeOthers(blockNotice)
 	t.blocks = append(t.blocks, transcriptBlock{kind: blockNotice, level: level, text: text, final: true})
+}
+
+func (t *transcript) pushBanner(name string) {
+	if strings.TrimSpace(name) == "" {
+		return
+	}
+	t.finalizeOthers(blockBanner)
+	t.blocks = append(t.blocks, transcriptBlock{kind: blockBanner, text: "── Stage: " + name, final: true})
 }
 
 func (t *transcript) pushBlock(text, rendered string) {
@@ -145,7 +154,7 @@ func (t *transcript) apply(ev core.Event) bool {
 		}
 	case eventStageUpdate:
 		if value, ok := data.(stageUpdateData); ok && value.Name != "" {
-			t.pushNotice("info", "── Stage: "+value.Name+" ──")
+			t.pushBanner(value.Name)
 		}
 	case eventVerdict:
 		if value, ok := data.(verdictData); ok {
@@ -344,6 +353,8 @@ func (t *transcript) renderBlock(block transcriptBlock, width int, opts renderOp
 			return block.render
 		}
 		return t.renderNotice(block.level, block.text)
+	case blockBanner:
+		return t.renderBanner(block.text, width)
 	}
 	return ""
 }
@@ -414,6 +425,12 @@ func (t *transcript) renderPlan(entries []planEntryData) string {
 		lines = append(lines, icon+" "+text)
 	}
 	return strings.Join(lines, "\n")
+}
+
+func (t *transcript) renderBanner(text string, width int) string {
+	label := ansi.Truncate(text+" ", width, "")
+	fill := strings.Repeat("─", max(width-ansi.StringWidth(label), 0))
+	return t.st.accent.Render(label + fill)
 }
 
 func (t *transcript) renderNotice(level, text string) string {
