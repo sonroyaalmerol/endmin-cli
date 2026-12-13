@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
@@ -78,7 +78,7 @@ func TestNoAntigravityRefusesTheAgyImplementer(t *testing.T) {
 		Prompt: "prompt",
 		Cwd:    e.repo,
 	})
-	if !errors.Is(err, availability.ErrAntigravityDisabled) {
+	if !errors.Is(err, agycatalog.ErrAntigravityDisabled) {
 		t.Fatalf("RunImplementer error = %v, want antigravity disabled", err)
 	}
 	if calls := e.runner.Calls(); len(calls) != 0 {

@@ -1,4 +1,4 @@
-package availability
+package agycatalog
 
 import (
 	"context"
@@ -172,27 +172,5 @@ func TestAgyCatalogCachesModelsAndErrors(t *testing.T) {
 	now = now.Add(2 * time.Second)
 	if models, err := catalog.Models(context.Background()); err != nil || len(models) != 1 || models[0].ID != "gemini-9-ogre-low" || called != 4 {
 		t.Fatalf("after the error TTL the catalog retries: (%+v, %d calls, %v)", models, called, err)
-	}
-}
-
-func TestQuotaFirstKeepsEachGroupsOrder(t *testing.T) {
-	models := []ports.Model{
-		{Provider: "anthropic", ID: "a"},
-		{Provider: "zai", ID: "z1"},
-		{Provider: "custom", ID: "c"},
-		{Provider: "ollama-cloud", ID: "o"},
-		{Provider: "zai", ID: "z2"},
-		{Provider: "opencode-go", ID: "g"},
-	}
-	got := QuotaFirst(models)
-	want := []string{"zai/z1", "ollama-cloud/o", "zai/z2", "opencode-go/g", "anthropic/a", "custom/c"}
-	if !slices.Equal(ports.Keys(got), want) {
-		t.Fatalf("QuotaFirst = %q, want %q", ports.Keys(got), want)
-	}
-	if !slices.Equal(ports.Keys(models), []string{"anthropic/a", "zai/z1", "custom/c", "ollama-cloud/o", "zai/z2", "opencode-go/g"}) {
-		t.Fatalf("QuotaFirst must not reorder its input: %q", ports.Keys(models))
-	}
-	if got := QuotaFirst(nil); len(got) != 0 {
-		t.Fatalf("QuotaFirst(nil) = %q", ports.Keys(got))
 	}
 }

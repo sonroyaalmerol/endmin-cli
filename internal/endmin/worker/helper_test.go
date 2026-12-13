@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
@@ -133,7 +134,7 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) deps(models modelconfig.Config) worker.Deps {
 	e.t.Helper()
-	catalog := availability.NewAgyCatalog(worker.CommandRunner(e.runner))
+	catalog := agycatalog.NewAgyCatalog(worker.CommandRunner(e.runner))
 	_, _ = catalog.Models(context.Background())
 	e.runner.Reset()
 	if models.Providers == nil {

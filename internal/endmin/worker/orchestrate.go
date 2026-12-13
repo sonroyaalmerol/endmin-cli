@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
@@ -47,7 +48,7 @@ type Config struct {
 type Deps struct {
 	Host          ports.Host
 	Runner        Runner
-	Agy           *availability.AgyCatalog
+	Agy           *agycatalog.AgyCatalog
 	Doer          llm.Doer
 	Endpoints     availability.Endpoints
 	Store         workflow.Store
@@ -127,25 +128,25 @@ func (d Deps) client() *llm.Client {
 	return llm.NewClient(d.Config.Models, llm.KeyResolver{Providers: d.Config.Models.Providers, AgentDir: d.Store.AgentDir, Secrets: d.Config.Secrets}, d.Doer)
 }
 
-func NewAgyCatalog(runner Runner) *availability.AgyCatalog {
-	return availability.NewAgyCatalog(CommandRunner(runner))
+func NewAgyCatalog(runner Runner) *agycatalog.AgyCatalog {
+	return agycatalog.NewAgyCatalog(CommandRunner(runner))
 }
 
 const commandMaxBuffer = 1 << 20
 
-func CommandRunner(runner Runner) availability.CommandRunner {
+func CommandRunner(runner Runner) agycatalog.CommandRunner {
 	if runner == nil {
 		return nil
 	}
-	return availability.CommandFunc(func(ctx context.Context, name string, args []string) (availability.CommandOutput, error) {
-		result, err := runner.Run(ctx, name, args, RunOpts{Timeout: availability.AgyModelsTimeout, MaxBuffer: commandMaxBuffer}, nil)
+	return agycatalog.CommandFunc(func(ctx context.Context, name string, args []string) (agycatalog.CommandOutput, error) {
+		result, err := runner.Run(ctx, name, args, RunOpts{Timeout: agycatalog.AgyModelsTimeout, MaxBuffer: commandMaxBuffer}, nil)
 		if err != nil {
-			return availability.CommandOutput{}, err
+			return agycatalog.CommandOutput{}, err
 		}
 		if result.Killed {
-			return availability.CommandOutput{}, fmt.Errorf("%s %s: timed out", name, strings.Join(args, " "))
+			return agycatalog.CommandOutput{}, fmt.Errorf("%s %s: timed out", name, strings.Join(args, " "))
 		}
-		return availability.CommandOutput{Stdout: result.Stdout, Stderr: result.Stderr, Code: result.Code}, nil
+		return agycatalog.CommandOutput{Stdout: result.Stdout, Stderr: result.Stderr, Code: result.Code}, nil
 	})
 }
 
@@ -154,7 +155,7 @@ func (d Deps) inventory(ctx context.Context) inventory.Set {
 	var agy []ports.Model
 	var agyErr error
 	if d.NoAntigravity {
-		agyErr = availability.ErrAntigravityDisabled
+		agyErr = agycatalog.ErrAntigravityDisabled
 	} else {
 		agy, agyErr = d.Agy.Models(ctx)
 	}
@@ -173,7 +174,7 @@ func (d Deps) runnable(ctx context.Context) failover.Runnable {
 	agy := map[string]bool{}
 	var agyErr error
 	if d.NoAntigravity {
-		agyErr = availability.ErrAntigravityDisabled
+		agyErr = agycatalog.ErrAntigravityDisabled
 	} else {
 		models, err := d.Agy.Models(ctx)
 		agyErr = err
@@ -404,7 +405,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		} else {
 			if w.deps.NoAntigravity {
 				feed.Finish(FeedFailed)
-				return failover.With(failover.Unavailable, availability.ErrAntigravityDisabled)
+				return failover.With(failover.Unavailable, agycatalog.ErrAntigravityDisabled)
 			}
 			schema, ok := pipeline.Lookup(pipeline.StageReview)
 			if !ok {

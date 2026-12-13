@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
@@ -61,7 +61,7 @@ type ImplementInput struct {
 func RunImplementer(ctx context.Context, runner Runner, cfg Config, client *llm.Client, in ImplementInput) (ImplementResult, error) {
 	if modelconfig.IsAntigravity(in.Key) {
 		if cfg.NoAntigravity {
-			return ImplementResult{}, availability.ErrAntigravityDisabled
+			return ImplementResult{}, agycatalog.ErrAntigravityDisabled
 		}
 		return runAntigravityImplementer(ctx, runner, modelconfig.AntigravityID(in.Key), in.Prompt, in.Cwd, in.Feed)
 	}

@@ -1,4 +1,4 @@
-package availability
+package agycatalog
 
 import (
 	"context"
@@ -23,7 +23,12 @@ const (
 	agyDiagnostic = 200
 )
 
-var ErrNoAgyModels = errors.New("agy lists no models")
+var (
+	ErrNoAgyModels         = errors.New("agy lists no models")
+	ErrAntigravityDisabled = errors.New("agycatalog: " + DetailAntigravityDisabled)
+)
+
+const DetailAntigravityDisabled = "antigravity is disabled on this server"
 
 func ParseAgyModels(stdout string) []ports.Model {
 	var out []ports.Model
@@ -38,6 +43,22 @@ func ParseAgyModels(stdout string) []ports.Model {
 		out = append(out, ports.Model{Provider: modelconfig.DriverProvider, ID: id, Name: strings.TrimSpace(name), ProviderName: AgyProviderName})
 	}
 	return out
+}
+
+type CommandOutput struct {
+	Stdout string
+	Stderr string
+	Code   int
+}
+
+type CommandRunner interface {
+	RunCommand(ctx context.Context, name string, args []string) (CommandOutput, error)
+}
+
+type CommandFunc func(ctx context.Context, name string, args []string) (CommandOutput, error)
+
+func (f CommandFunc) RunCommand(ctx context.Context, name string, args []string) (CommandOutput, error) {
+	return f(ctx, name, args)
 }
 
 type AgyCatalog struct {
@@ -132,17 +153,4 @@ func agyTail(stderr string) string {
 		last = string(runes[:agyDiagnostic])
 	}
 	return ": " + last
-}
-
-func QuotaFirst(models []ports.Model) []ports.Model {
-	out := make([]ports.Model, 0, len(models))
-	var rest []ports.Model
-	for _, m := range models {
-		if _, metered := RouteForProvider(m.Provider); metered {
-			out = append(out, m)
-			continue
-		}
-		rest = append(rest, m)
-	}
-	return append(out, rest...)
 }
