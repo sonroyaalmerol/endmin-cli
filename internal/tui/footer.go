@@ -90,9 +90,9 @@ func (f footerState) context(st styles) (string, lipgloss.Style) {
 	percent := f.usage.Used * 100 / f.usage.Size
 	text := fmt.Sprintf("%d%%/%s", percent, formatTokens(int(f.usage.Size)))
 	switch {
-	case percent > 90:
+	case f.usage.Used*100 > 90*f.usage.Size:
 		return text, st.errorStyle
-	case percent > 70:
+	case f.usage.Used*100 > 70*f.usage.Size:
 		return text, st.warning
 	default:
 		return text, st.text

@@ -841,8 +841,8 @@ func (a *app) cancelSelector() tea.Cmd {
 	switch a.selKind {
 	case selPermission:
 		prompt := a.selPrompt
-		a.nextPermission()
 		if option, ok := rejectOption(prompt); ok {
+			a.nextPermission()
 			return a.respondPermission(prompt.RequestID, option.OptionID)
 		}
 	case selUI:
@@ -858,6 +858,11 @@ func (a *app) cancelSelector() tea.Cmd {
 func (a *app) closeSelector() {
 	a.sel = nil
 	a.selKind = selNone
+	if len(a.perms) > 0 {
+		a.showPermission()
+		return
+	}
+	a.showUI()
 }
 
 func (a *app) queuePermission(prompt permissionPromptData) {
