@@ -196,3 +196,81 @@ func TestNonKeepDialogCloses(t *testing.T) {
 		t.Fatalf("dialogs = %d", m.app.overlay.Len())
 	}
 }
+
+func testPermissionPrompt() permissionPromptData {
+	return permissionPromptData{
+		RequestID: "perm-1",
+		Options: []permissionOptionData{
+			{OptionID: "allow-once", Name: "Allow once", Kind: "allow_once"},
+			{OptionID: "reject-once", Name: "Reject", Kind: "reject_once"},
+		},
+	}
+}
+
+func TestPermissionCloseKeepsUnderlyingDialog(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
+	under := dialog.NewSelector(&m.app.st, dialogChoose, "Under", selectorItemsFromStrings([]string{"keep"}), false)
+	m.app.overlay.Push(under)
+	m.app.showPermission(testPermissionPrompt())
+	m = step(t, m, escKey())
+	if m.app.overlay.Len() != 1 || m.app.overlay.Top() != under {
+		t.Fatalf("dialogs = %d", m.app.overlay.Len())
+	}
+	if m.app.permPrompt != nil {
+		t.Fatal("permission prompt was not cleared")
+	}
+	calls := run.recordedPermissions()
+	if len(calls) != 1 || calls[0] != [2]string{"perm-1", "reject-once"} {
+		t.Fatalf("permissions = %#v", calls)
+	}
+}
+
+func TestPermissionSelectionClearsPrompt(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.app.showPermission(testPermissionPrompt())
+	m = step(t, m, enterKey())
+	if m.app.permPrompt != nil {
+		t.Fatal("permission prompt was not cleared")
+	}
+	if m.app.overlay.Len() != 0 {
+		t.Fatalf("dialogs = %d", m.app.overlay.Len())
+	}
+	under := dialog.NewSelector(&m.app.st, dialogChoose, "Under", selectorItemsFromStrings([]string{"keep"}), false)
+	m.app.overlay.Push(under)
+	m.app.resolvePermission("perm-1")
+	if m.app.overlay.Len() != 1 || m.app.overlay.Top() != under {
+		t.Fatalf("dialogs = %d", m.app.overlay.Len())
+	}
+}
+
+func TestModelSelectionShowsQueuedPermission(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.app.openModelSelector()
+	m.app.queuePermission(testPermissionPrompt())
+	if m.app.overlay.Len() != 1 || m.app.overlay.Top().ID() != dialogModel {
+		t.Fatalf("dialogs = %d", m.app.overlay.Len())
+	}
+	m = step(t, m, enterKey())
+	if got := topDialogID(m); got != permissionID+"perm-1" {
+		t.Fatalf("top = %q", got)
+	}
+}
+
+func TestPermissionShownBeforeQueuedUI(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.app.openModelSelector()
+	m.app.queueUI(uiRequestData{RequestID: "ui-1", Kind: "select", Title: "Pick", Options: []string{"alpha"}})
+	m.app.queuePermission(testPermissionPrompt())
+	if len(m.app.prompts) != 2 {
+		t.Fatalf("prompts = %d", len(m.app.prompts))
+	}
+	m = step(t, m, escKey())
+	if got := topDialogID(m); got != permissionID+"perm-1" {
+		t.Fatalf("top = %q", got)
+	}
+	m = step(t, m, enterKey())
+	if got := topDialogID(m); got != dialogUI+":ui-1" {
+		t.Fatalf("top = %q", got)
+	}
+}

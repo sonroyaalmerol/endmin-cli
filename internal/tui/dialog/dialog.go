@@ -60,6 +60,21 @@ func (o *Overlay) Pop() Dialog {
 	return d
 }
 
+func (o *Overlay) Remove(id string) Dialog {
+	for i := len(o.stack) - 1; i >= 0; i-- {
+		if o.stack[i].ID() != id {
+			continue
+		}
+		d := o.stack[i]
+		copy(o.stack[i:], o.stack[i+1:])
+		last := len(o.stack) - 1
+		o.stack[last] = nil
+		o.stack = o.stack[:last]
+		return d
+	}
+	return nil
+}
+
 func (o *Overlay) Top() Dialog {
 	if len(o.stack) == 0 {
 		return nil

@@ -114,3 +114,28 @@ func TestPromptAnswer(t *testing.T) {
 		t.Fatalf("view = %q", view)
 	}
 }
+
+func TestOverlayRemove(t *testing.T) {
+	var o Overlay
+	first := &stubDialog{id: "first", action: ActionNone{}}
+	second := &stubDialog{id: "second", action: ActionNone{}}
+	third := &stubDialog{id: "third", action: ActionNone{}}
+	o.Push(first)
+	o.Push(second)
+	o.Push(third)
+	if o.Remove("missing") != nil {
+		t.Fatal("removed a dialog that was not there")
+	}
+	if got := o.Remove("second"); got != second {
+		t.Fatalf("removed = %#v", got)
+	}
+	if o.Len() != 2 || o.At(0) != first || o.At(1) != third {
+		t.Fatalf("stack = %#v", o)
+	}
+	if o.Remove("third") != third || o.Top() != first || o.Len() != 1 {
+		t.Fatal("remove did not keep the remaining stack")
+	}
+	if o.Remove("first") != first || o.Len() != 0 || o.Top() != nil {
+		t.Fatal("remove did not empty the stack")
+	}
+}

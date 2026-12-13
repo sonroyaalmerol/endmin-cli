@@ -143,41 +143,40 @@ func (a *app) openAsk(state askState, initial string) tea.Cmd {
 
 func (a *app) cancelDialog() {
 	a.pick = pickState{}
-	a.overlay.Pop()
-	a.showNextPrompt()
+	if top := a.overlay.Top(); top != nil {
+		a.overlay.Remove(top.ID())
+	}
+	a.dialogRemoved()
 }
 
-func (a *app) cancelAsk() tea.Cmd {
+func (a *app) cancelAsk(id string) tea.Cmd {
 	hooks := a.askSpec
-	a.clearAsk()
-	a.ed.mask = false
-	a.ed.kill = ""
-	a.ed.setPlaceholder(editorPlaceholder)
-	a.ed.setValue(hooks.draft)
-	a.comp.close()
+	a.askSpec = askHooks{}
+	a.restoreAfterAsk(hooks.draft)
+	a.removeDialog(id)
 	if hooks.onCancel != nil {
 		return hooks.onCancel()
 	}
 	return nil
 }
 
-func (a *app) submitAsk(value string) tea.Cmd {
+func (a *app) submitAsk(id, value string) tea.Cmd {
 	hooks := a.askSpec
-	a.clearAsk()
-	a.ed.mask = false
-	a.ed.kill = ""
-	a.ed.setPlaceholder(editorPlaceholder)
-	a.ed.setValue(hooks.draft)
-	a.comp.close()
+	a.askSpec = askHooks{}
+	a.restoreAfterAsk(hooks.draft)
+	a.removeDialog(id)
 	if hooks.onSubmit != nil {
 		return hooks.onSubmit(value)
 	}
 	return nil
 }
 
-func (a *app) clearAsk() {
-	a.askSpec = askHooks{}
-	a.overlay.Pop()
+func (a *app) restoreAfterAsk(draft string) {
+	a.ed.mask = false
+	a.ed.kill = ""
+	a.ed.setPlaceholder(editorPlaceholder)
+	a.ed.setValue(draft)
+	a.comp.close()
 }
 
 func (a *app) dialogKey(top dialog.Dialog, msg tea.KeyPressMsg) tea.Cmd {
@@ -207,7 +206,6 @@ func (a *app) dialogKey(top dialog.Dialog, msg tea.KeyPressMsg) tea.Cmd {
 					return a.ctrlC()
 				}
 			}
-			a.overlay.Pop()
 			return a.closedDialog(top)
 		}
 		if a.pick.keys != nil {
@@ -247,27 +245,27 @@ func (a *app) closedDialog(closed dialog.Dialog) tea.Cmd {
 	id := closed.ID()
 	switch {
 	case strings.HasPrefix(id, permissionID):
-		return a.rejectPermission()
+		return a.rejectPermission(id)
 	case id == dialogAsk:
-		return a.cancelAsk()
+		return a.cancelAsk(id)
 	case strings.HasPrefix(id, dialogUI+":"):
 		request, ok := a.currentUI(id)
+		a.releaseUI()
+		a.removeDialog(id)
 		if !ok {
 			return nil
 		}
-		a.releaseUI()
-		a.showNextPrompt()
 		return a.respondUI(request, "", false)
 	case id == dialogResume:
 		a.pick = pickState{}
-		a.showNextPrompt()
+		a.removeDialog(id)
 		if prompt := a.takePickPrompt(); prompt != "" {
 			return a.submit(prompt, false)
 		}
 		return nil
 	default:
 		a.pick = pickState{}
-		a.showNextPrompt()
+		a.removeDialog(id)
 		return nil
 	}
 }
@@ -277,42 +275,42 @@ func (a *app) selectedDialog(closed dialog.Dialog, action dialog.ActionSelect) t
 	switch {
 	case strings.HasPrefix(id, permissionID):
 		prompt, ok := a.currentPermission()
-		a.overlay.Pop()
-		a.showNextPrompt()
+		if !ok || permissionID+prompt.RequestID != id {
+			ok = false
+		} else {
+			a.permPrompt = nil
+		}
+		a.removeDialog(id)
 		if !ok {
 			return nil
 		}
 		return a.respondPermission(prompt.RequestID, action.Value)
 	case strings.HasPrefix(id, dialogUI+":"):
 		request, ok := a.currentUI(id)
-		a.overlay.Pop()
 		a.releaseUI()
-		a.showNextPrompt()
+		a.removeDialog(id)
 		if !ok {
 			return nil
 		}
 		return a.respondUI(request, action.Value, true)
 	case id == dialogModel:
-		a.overlay.Pop()
+		a.removeDialog(id)
 		return a.applyModel(action.Value)
 	case id == dialogEffort:
-		a.overlay.Pop()
+		a.removeDialog(id)
 		return a.applyEffort(action.Value)
 	case id == dialogResume:
-		a.overlay.Pop()
+		a.removeDialog(id)
 		a.pick = pickState{}
 		sel, _ := closed.(*dialog.Selector)
 		item, ok := sel.Selected()
 		if !ok {
-			a.showNextPrompt()
 			return nil
 		}
 		if strings.HasSuffix(item.Label, inUseSuffix) && item.ID != a.journalPath() {
-			a.showNextPrompt()
 			a.notice("error", "session is open in another endmin-cli")
 			return a.commitCmd()
 		}
-		a.showNextPrompt()
 		cmd := a.resumeFrom(item.ID)
 		if prompt := a.takePickPrompt(); prompt != "" {
 			return tea.Batch(cmd, a.submit(prompt, false))
@@ -333,9 +331,8 @@ func (a *app) selectedDialog(closed dialog.Dialog, action dialog.ActionSelect) t
 		return nil
 	}
 	if !keep {
-		a.overlay.Pop()
 		a.pick = pickState{}
-		a.showNextPrompt()
+		a.removeDialog(id)
 	}
 	return onPick(item)
 }
@@ -344,15 +341,14 @@ func (a *app) answeredDialog(action dialog.ActionAnswer) tea.Cmd {
 	switch action.ID {
 	case dialogAsk:
 		if action.Cancel {
-			return a.cancelAsk()
+			return a.cancelAsk(action.ID)
 		}
-		return a.submitAsk(action.Value)
+		return a.submitAsk(action.ID, action.Value)
 	}
 	if strings.HasPrefix(action.ID, dialogUI+":") {
 		request, ok := a.currentUI(action.ID)
-		a.overlay.Pop()
 		a.releaseUI()
-		a.showNextPrompt()
+		a.removeDialog(action.ID)
 		if !ok {
 			return nil
 		}
@@ -364,12 +360,31 @@ func (a *app) answeredDialog(action dialog.ActionAnswer) tea.Cmd {
 	return nil
 }
 
+func (a *app) removeDialog(id string) {
+	a.overlay.Remove(id)
+	a.dialogRemoved()
+}
+
+func (a *app) dialogRemoved() {
+	a.showNextPrompt()
+}
+
 func (a *app) showNextPrompt() {
 	if a.overlay.Len() > 0 || a.uiActive != nil || len(a.prompts) == 0 {
 		return
 	}
-	next := a.prompts[0]
-	a.prompts = a.prompts[1:]
+	index := -1
+	for i, request := range a.prompts {
+		if request.permission != nil {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		index = 0
+	}
+	next := a.prompts[index]
+	a.prompts = append(a.prompts[:index], a.prompts[index+1:]...)
 	if next.permission != nil {
 		a.showPermission(*next.permission)
 		return
@@ -389,7 +404,7 @@ func (a *app) saveSelectorDefault() tea.Cmd {
 		return nil
 	}
 	kind := sel.ID()
-	a.overlay.Pop()
+	a.removeDialog(kind)
 	key := "default.model"
 	var apply tea.Cmd
 	if kind == dialogEffort {
@@ -490,16 +505,16 @@ func (a *app) showPermission(prompt permissionPromptData) {
 	a.overlay.Push(dialog.NewSelector(&a.st, permissionID+prompt.RequestID, chat.ToolTitle(prompt.ToolCall), items, false))
 }
 
-func (a *app) rejectPermission() tea.Cmd {
+func (a *app) rejectPermission(id string) tea.Cmd {
 	prompt, ok := a.currentPermission()
-	a.overlay.Pop()
-	a.permPrompt = nil
-	a.showNextPrompt()
-	if !ok {
+	if !ok || permissionID+prompt.RequestID != id {
+		a.removeDialog(id)
 		return nil
 	}
-	option, ok := rejectOption(prompt)
-	if !ok {
+	a.permPrompt = nil
+	a.removeDialog(id)
+	option, rejected := rejectOption(prompt)
+	if !rejected {
 		return nil
 	}
 	return a.respondPermission(prompt.RequestID, option.OptionID)
@@ -514,10 +529,9 @@ func (a *app) resolvePermission(requestID string) {
 	}
 	a.prompts = kept
 	if a.permPrompt != nil && a.permPrompt.RequestID == requestID {
-		a.overlay.Pop()
 		a.permPrompt = nil
-		a.showNextPrompt()
 	}
+	a.removeDialog(permissionID + requestID)
 }
 
 func (a *app) respondPermission(requestID, optionID string) tea.Cmd {
