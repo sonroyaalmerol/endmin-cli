@@ -76,6 +76,10 @@ func (h *Host) PinModel(id string) bool {
 	return h.SetModel(endmin.ModelRef{Provider: endmin.DriverProvider, ID: id})
 }
 
+func (h *Host) UnpinModel() {
+	h.sess.setPin("")
+}
+
 func (h *Host) stageList(stage int, live bool) []string {
 	name := stageLabel(stage, live)
 	if name == "" {

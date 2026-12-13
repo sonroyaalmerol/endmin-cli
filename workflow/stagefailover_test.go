@@ -237,7 +237,7 @@ func TestPinSurvivesStagesAndEngineSetModelDoesNotPin(t *testing.T) {
 
 func TestExplicitModelPinLeadsEveryStage(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
-		opts.Model = "gemini-4-carbon"
+		opts.Pin = "gemini-4-carbon"
 		opts.ModelConfig = stageModelConfig(map[string][]string{
 			modelconfig.StageResearch: {"antigravity/gemini-4-neon-low"},
 			modelconfig.StageDesign:   {"antigravity/gemini-4-neon-high"},
@@ -250,6 +250,49 @@ func TestExplicitModelPinLeadsEveryStage(t *testing.T) {
 		}
 		expectModel(t, f.host, "gemini-4-carbon", "stage")
 	}
+}
+
+func TestDefaultModelDoesNotPin(t *testing.T) {
+	f := newFixture(t, func(opts *Options) {
+		opts.Model = "gemini-4-carbon"
+		opts.ModelConfig = stageModelConfig(map[string][]string{
+			modelconfig.StageResearch: {"antigravity/gemini-4-neon-low"},
+			modelconfig.StageDesign:   {"antigravity/gemini-4-neon-high"},
+		}, []string{"antigravity/gemini-4-neon-high"})
+	})
+	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	stages := map[int]string{
+		endmin.StageResearch: "gemini-4-neon-low",
+		endmin.StageDesign:   "gemini-4-neon-high",
+	}
+	for _, stage := range []int{endmin.StageResearch, endmin.StageDesign} {
+		if _, err := f.host.NewSession(t.Context(), stageSpec(t, stage)); err != nil {
+			t.Fatalf("stage %d: %v", stage, err)
+		}
+		expectModel(t, f.host, stages[stage], "stage")
+	}
+}
+
+func TestUnpinRestoresStageList(t *testing.T) {
+	f := newFixture(t, func(opts *Options) {
+		opts.ModelConfig = stageModelConfig(map[string][]string{
+			modelconfig.StageResearch: {"antigravity/gemini-4-neon-low"},
+			modelconfig.StageDesign:   {"antigravity/gemini-4-neon-high"},
+		}, []string{"antigravity/gemini-4-neon-high"})
+	})
+	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	if !f.host.PinModel("gemini-4-carbon") {
+		t.Fatal("PinModel failed")
+	}
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
+		t.Fatal(err)
+	}
+	expectModel(t, f.host, "gemini-4-carbon", "pinned stage")
+	f.host.UnpinModel()
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageDesign)); err != nil {
+		t.Fatal(err)
+	}
+	expectModel(t, f.host, "gemini-4-neon-high", "unpinned stage")
 }
 
 func TestStageListWithoutAConfigKeepsTheDesiredModel(t *testing.T) {
