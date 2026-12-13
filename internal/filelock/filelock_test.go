@@ -3,6 +3,7 @@
 package filelock
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -74,5 +75,70 @@ func TestUnlockReleasesLock(t *testing.T) {
 	}
 	if _, err := Lock(filepath.Join(t.TempDir(), "missing", "state.lock")); err == nil {
 		t.Fatal("Lock must fail when the parent directory is missing")
+	}
+}
+
+func TestTryLockFailsWhenHeld(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.lock")
+	unlock, err := TryLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TryLock(path); !errors.Is(err, ErrLocked) {
+		t.Fatalf("second TryLock = %v, want ErrLocked", err)
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err = TryLock(path)
+	if err != nil {
+		t.Fatalf("TryLock after unlock: %v", err)
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTryLockAndLockAreMutuallyExclusive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.lock")
+	release, err := Lock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TryLock(path); !errors.Is(err, ErrLocked) {
+		t.Fatalf("TryLock while Lock held = %v, want ErrLocked", err)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+
+	unlock, err := TryLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		release, err := Lock(path)
+		if err != nil {
+			done <- err
+			return
+		}
+		done <- release()
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("Lock acquired while TryLock held: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Lock stayed blocked after the TryLock release")
 	}
 }
