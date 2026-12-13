@@ -225,14 +225,10 @@ func (e *editor) nextHistory() bool {
 }
 
 func (e *editor) view(st styles, effort string) string {
-	border := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(st.thinkingFor(effort).GetForeground()).
-		Width(e.width)
 	if !e.mask {
-		return border.Render(e.ta.View())
+		return e.ta.View()
 	}
-	return border.Render(e.maskedText())
+	return e.maskedText()
 }
 
 func (e *editor) maskedText() string {

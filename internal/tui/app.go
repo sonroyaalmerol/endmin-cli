@@ -75,6 +75,7 @@ type app struct {
 	st     styles
 	width  int
 	height int
+	layout frameLayout
 
 	tr   *transcript
 	ed   editor
@@ -206,7 +207,16 @@ func (m Model) Init() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		first := m.app.layout.height == 0
 		m.app.resize(msg.Width)
+		m.app.height = msg.Height
+		m.app.layout.resize(msg.Height)
+		if first {
+			if msg.Height > 0 {
+				return m, m.app.printed(m.app.header())
+			}
+			return m, nil
+		}
 		return m, nil
 	case tea.KeyPressMsg:
 		return m, m.app.handleKey(msg)
@@ -305,6 +315,7 @@ func (a *app) resize(width int) {
 		return
 	}
 	a.width = width
+	a.layout.width = width
 	a.tr.setSize(width)
 	a.ed.setSize(width)
 }
@@ -330,7 +341,7 @@ func (a *app) commitCmd() tea.Cmd {
 		return nil
 	}
 	a.committed = append(a.committed, text)
-	return tea.Println(text)
+	return a.printed(text)
 }
 
 func (a *app) forward(msg tea.Msg) tea.Cmd {
@@ -707,7 +718,7 @@ func (a *app) newSession() tea.Cmd {
 		cmds = append(cmds, closeCmd)
 	}
 	if flushed != "" {
-		cmds = append(cmds, tea.Println(flushed))
+		cmds = append(cmds, a.printed(flushed))
 	}
 	cmds = append(cmds, a.commitCmd())
 	return tea.Batch(cmds...)
@@ -1254,6 +1265,12 @@ func (a *app) respondUI(request uiRequestData, value string, ok bool) tea.Cmd {
 }
 
 func (a *app) view() string {
+	content := a.content()
+	a.layout.fit(visualRows(content, a.width))
+	return a.layout.pad(content)
+}
+
+func (a *app) content() string {
 	parts := make([]string, 0, 8)
 	if live := a.tr.render(); live != "" {
 		parts = append(parts, live)
@@ -1279,7 +1296,10 @@ func (a *app) view() string {
 		if list := a.comp.view(a.width, a.st); list != "" {
 			parts = append(parts, list)
 		}
+		rule := a.st.dim.Render(strings.Repeat("─", a.width))
+		parts = append(parts, rule)
 		parts = append(parts, a.ed.view(a.st, a.effort))
+		parts = append(parts, rule)
 	}
 	parts = append(parts, a.footerState().render(a.width, a.st))
 	return strings.Join(parts, "\n")

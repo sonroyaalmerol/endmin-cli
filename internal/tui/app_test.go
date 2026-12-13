@@ -473,7 +473,7 @@ func TestFooterShowsContextAndModel(t *testing.T) {
 
 	view := m.View().Content
 	plain := stripped(view)
-	for _, want := range []string{"~/project (main) • research", "↑1.2k", "↓300", "80%/100", "test/one • medium", "first second"} {
+	for _, want := range []string{"~/project (main) • research", "↑1.2k", "↓300", "80%/100", "(test) one • medium", "first second"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("view = %q, want %q", plain, want)
 		}

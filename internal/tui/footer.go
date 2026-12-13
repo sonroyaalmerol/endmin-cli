@@ -46,7 +46,7 @@ func (f footerState) cwdLine(st styles) string {
 
 func (f footerState) statsLine(width int, st styles) string {
 	left := f.statsLeft(st)
-	right := f.model
+	right := f.modelLabel()
 	if f.effort != "" {
 		if right == "" {
 			right = f.effort
@@ -62,6 +62,16 @@ func (f footerState) statsLine(width int, st styles) string {
 		padding = 2
 	}
 	return left + strings.Repeat(" ", padding) + st.dim.Render(right)
+}
+
+func (f footerState) modelLabel() string {
+	if f.model == "" {
+		return "no model"
+	}
+	if index := strings.Index(f.model, "/"); index > 0 {
+		return "(" + f.model[:index] + ") " + f.model[index+1:]
+	}
+	return f.model
 }
 
 func (f footerState) statsLeft(st styles) string {
@@ -85,7 +95,7 @@ func (f footerState) statsLeft(st styles) string {
 
 func (f footerState) context(st styles) (string, lipgloss.Style) {
 	if f.usage == nil || f.usage.Size <= 0 {
-		return "?", st.dim
+		return "0%", st.dim
 	}
 	percent := f.usage.Used * 100 / f.usage.Size
 	text := fmt.Sprintf("%d%%/%s", percent, formatTokens(int(f.usage.Size)))

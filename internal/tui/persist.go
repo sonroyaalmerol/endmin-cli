@@ -280,7 +280,7 @@ func (a *app) resumeFrom(path string) tea.Cmd {
 		cmds = append(cmds, closeCmd)
 	}
 	if flushed != "" {
-		cmds = append(cmds, tea.Println(flushed))
+		cmds = append(cmds, a.printed(flushed))
 	}
 	a.journal = journal
 	a.lastCP = append([]byte(nil), log.Checkpoint...)
@@ -316,7 +316,7 @@ func (a *app) resumeFrom(path string) tea.Cmd {
 		},
 	}
 	if replay != "" {
-		cmds = append(cmds, tea.Println(replay))
+		cmds = append(cmds, a.printed(replay))
 	}
 	cmds = append(cmds, a.startTask(task), a.loadFiles(), a.commitCmd())
 	return tea.Batch(cmds...)

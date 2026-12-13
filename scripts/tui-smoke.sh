@@ -77,6 +77,19 @@ expect_row() {
 	fi
 }
 
+wait_for_gone() {
+	local pattern=$1
+	local timeout=${2:-5}
+	local deadline=$((SECONDS + timeout))
+	while ((SECONDS < deadline)); do
+		if ! capture | grep -Eq "$pattern"; then
+			return 0
+		fi
+		sleep 0.2
+	done
+	return 1
+}
+
 wait_session_gone() {
 	local timeout=${1:-5}
 	local deadline=$((SECONDS + timeout))
@@ -99,6 +112,21 @@ scenario_startup() {
 	expect_row 40 'no model|0%'
 }
 
+scenario_many() {
+	scenario=many
+	expect 'Type a message'
+	for _ in $(seq 1 8); do
+		send '/hotkeys'
+		send Enter
+	done
+	if ! wait_for_gone '^endmin dev' 10; then
+		fail "the header did not scroll away after many printed lines"
+	fi
+	snap many
+	expect_row 39 'endmin-agent'
+	expect_row 40 'no model|0%'
+}
+
 scenario_quit() {
 	scenario=quit
 	expect 'Type a message'
@@ -113,16 +141,17 @@ scenario_quit() {
 run_scenario() {
 	case "$1" in
 	startup) scenario_startup ;;
+	many) scenario_many ;;
 	quit) scenario_quit ;;
 	*)
-		echo "tui-smoke: unknown scenario: $1 (try all, startup or quit)" >&2
+		echo "tui-smoke: unknown scenario: $1 (try all, startup, many or quit)" >&2
 		exit 2
 		;;
 	esac
 }
 
 if [[ "$scenarios" == "all" ]]; then
-	set -- startup
+	set -- startup many
 else
 	set -- $scenarios
 fi
