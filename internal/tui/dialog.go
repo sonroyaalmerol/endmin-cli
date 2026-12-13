@@ -56,6 +56,7 @@ func (a *app) cancelAsk() tea.Cmd {
 	ask := a.dlg.ask
 	a.dlg = nil
 	a.ed.mask = false
+	a.ed.kill = ""
 	a.ed.setValue(ask.draft)
 	a.comp.close()
 	return nil
@@ -63,8 +64,9 @@ func (a *app) cancelAsk() tea.Cmd {
 
 func (a *app) submitAsk(ask *askState) tea.Cmd {
 	value := a.ed.value()
-	a.dlg.ask = nil
+	a.dlg = nil
 	a.ed.mask = false
+	a.ed.kill = ""
 	a.ed.setValue(ask.draft)
 	a.comp.close()
 	return ask.onSubmit(value)

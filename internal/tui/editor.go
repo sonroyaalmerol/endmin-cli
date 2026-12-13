@@ -130,7 +130,7 @@ func (e *editor) update(msg tea.KeyPressMsg) tea.Cmd {
 	after := e.ta.Value()
 	switch key {
 	case "ctrl+k", "ctrl+u", "ctrl+w", "alt+backspace":
-		if removed, ok := removedText(before, after); ok {
+		if removed, ok := removedText(before, after); ok && !e.mask {
 			e.kill = removed
 		}
 	}

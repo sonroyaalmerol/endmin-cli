@@ -44,8 +44,8 @@ func TestDialogChooseAskChain(t *testing.T) {
 	if len(got) != 1 || got[0] != "alpha=typed" {
 		t.Fatalf("got = %v", got)
 	}
-	if m.app.dlg == nil || m.app.dlg.ask != nil {
-		t.Fatalf("ask = %#v", m.app.dlg)
+	if m.app.dlg != nil {
+		t.Fatalf("dialog = %#v", m.app.dlg)
 	}
 	if calls := cfg.callsMade(); len(calls) != 0 {
 		t.Fatalf("calls = %v", calls)
@@ -145,5 +145,21 @@ func TestAskNeverEntersHistory(t *testing.T) {
 	}
 	if len(m.committed) != 0 {
 		t.Fatalf("committed = %v", m.committed)
+	}
+}
+
+func TestAskSecretKillBufferCleared(t *testing.T) {
+	m, _ := newDialogApp(t)
+	m.ed.setValue("draft")
+	m.app.ask("Secret", true, "", func(string) tea.Cmd { return nil })
+	m = step(t, m, typeKey('h', "h"))
+	m.ed.setValue("hunter2")
+	m = step(t, m, ctrlKey('u'))
+	if m.ed.kill != "" {
+		t.Fatalf("kill = %q after killing a secret", m.ed.kill)
+	}
+	m = step(t, m, escKey())
+	if m.ed.kill != "" {
+		t.Fatalf("kill = %q after cancelling an ask", m.ed.kill)
 	}
 }

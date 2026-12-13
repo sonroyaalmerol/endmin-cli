@@ -974,7 +974,10 @@ func (a *app) chooseSelector(item selectorItem) tea.Cmd {
 			a.cancelDialog()
 			return nil
 		}
-		return dlg.onPick(item)
+		onPick := dlg.onPick
+		a.dlg = nil
+		a.closeSelector()
+		return onPick(item)
 	case selResume:
 		a.closeSelector()
 		if strings.HasSuffix(item.label, inUseSuffix) && item.id != a.journalPath() {

@@ -192,19 +192,18 @@ func (a *app) applyDriver(name string) tea.Cmd {
 		a.notice("error", "settings: "+err.Error())
 		return a.commitCmd()
 	}
+	notice := a.settingResult("driver", name, restart, nil)
 	switch name {
 	case "acp":
 		a.ask("driver command", false, a.settingValue("driver.command"), func(value string) tea.Cmd {
 			return a.saveSetting("driver.command", value)
 		})
-		return nil
 	case "agy":
 		a.ask("agy path", false, a.settingValue("agy.path"), func(value string) tea.Cmd {
 			return a.saveSetting("agy.path", value)
 		})
-		return nil
 	}
-	return a.settingResult("driver", name, restart, nil)
+	return notice
 }
 
 func (a *app) reloadCommand() tea.Cmd {

@@ -58,6 +58,26 @@ func TestSettingsEnumEdit(t *testing.T) {
 	if !hasCommitted(m, "saved driver=api; restart endmin to apply") {
 		t.Fatalf("committed = %v", m.committed)
 	}
+	if m.app.sel != nil || m.app.dlg != nil {
+		t.Fatalf("selector = %#v dialog = %#v", m.app.sel, m.app.dlg)
+	}
+}
+
+func TestSettingsEnumPicksCloseDialog(t *testing.T) {
+	m, cfg := newDialogApp(t)
+	cfg.seed("log.level", "info")
+	m = runCommand(t, m, "/settings")
+	m = pickItem(t, m, "log.level")
+	if m.app.dlg == nil || m.app.sel == nil || m.app.selKind != selDialog {
+		t.Fatalf("selector = %#v dialog = %#v", m.app.sel, m.app.dlg)
+	}
+	m = pickItem(t, m, "debug")
+	if m.app.sel != nil || m.app.dlg != nil || m.app.selKind != selNone {
+		t.Fatalf("selector = %#v kind = %#v dialog = %#v", m.app.sel, m.app.selKind, m.app.dlg)
+	}
+	if !hasCommitted(m, "saved log.level=debug") {
+		t.Fatalf("committed = %v", m.committed)
+	}
 }
 
 func TestSettingsTextEditRestart(t *testing.T) {
@@ -108,6 +128,36 @@ func TestSettingsListEdit(t *testing.T) {
 	m = step(t, m, enterKey())
 	if !hasCall(cfg, "set models.cycle=c/three,d/four") {
 		t.Fatalf("calls = %v", cfg.callsMade())
+	}
+}
+
+func TestDriverApiClosesDialog(t *testing.T) {
+	m, cfg := newDialogApp(t)
+	m = runCommand(t, m, "/driver api")
+	if m.app.sel != nil || m.app.dlg != nil || m.app.ed.mask {
+		t.Fatalf("selector = %#v dialog = %#v", m.app.sel, m.app.dlg)
+	}
+	if !hasCall(cfg, "set driver=api") {
+		t.Fatalf("calls = %v", cfg.callsMade())
+	}
+	if !hasCommitted(m, "saved driver=api; restart endmin to apply") {
+		t.Fatalf("committed = %v", m.committed)
+	}
+}
+
+func TestDriverAcpPostsNoticeBeforePrompt(t *testing.T) {
+	m, _ := newDialogApp(t)
+	m.ed.setValue("draft")
+	m = runCommand(t, m, "/driver acp")
+	if !hasCommitted(m, "saved driver=acp; restart endmin to apply") {
+		t.Fatalf("committed = %v", m.committed)
+	}
+	if m.app.dlg == nil || m.app.dlg.ask == nil {
+		t.Fatalf("dialog = %#v", m.app.dlg)
+	}
+	m = step(t, m, escKey())
+	if m.app.dlg != nil || m.app.ed.mask {
+		t.Fatalf("dialog = %#v", m.app.dlg)
 	}
 }
 
