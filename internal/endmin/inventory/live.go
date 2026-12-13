@@ -230,7 +230,7 @@ func (l *ProviderLister) list(ctx context.Context, doer llm.Doer, cfg modelconfi
 }
 
 func (l *ProviderLister) fetch(ctx context.Context, doer llm.Doer, base, key string) ([]string, string) {
-	ctx, cancel := context.WithTimeout(ctx, l.Timeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), l.Timeout)
 	defer cancel()
 	target := strings.TrimRight(base, "/")
 	models, status, err := fetchModelList(ctx, doer, target+"/models", key)

@@ -164,3 +164,25 @@ func TestParseModelIDsHandlesBothShapesAndTheCap(t *testing.T) {
 		t.Fatalf("invalid body = %v", got)
 	}
 }
+
+func TestProviderListerSurvivesParentCancellation(t *testing.T) {
+	state, srv := newListerServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(openAIModels("m1"))
+	})
+	lister := inventory.NewProviderLister()
+	cfg := listerConfig(srv.URL)
+	keys := stubKeys{"fake": "fake-key"}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	first := lister.Models(ctx, srv.Client(), cfg, keys)
+	if len(first) != 1 || !slices.Equal(first[0].Models, []string{"m1"}) || first[0].Err != "" {
+		t.Fatalf("listings = %+v", first)
+	}
+	second := lister.Models(context.Background(), srv.Client(), cfg, keys)
+	if len(second) != 1 || !slices.Equal(second[0].Models, []string{"m1"}) || second[0].Err != "" {
+		t.Fatalf("listings = %+v", second)
+	}
+	if got := state.requests.Load(); got != 1 {
+		t.Fatalf("requests = %d, want the cancelled result to be cached", got)
+	}
+}
