@@ -900,3 +900,45 @@ func TestContentRowsEqualBusyAndIdle(t *testing.T) {
 		t.Fatalf("busy rows = %d, idle rows = %d, want the same", busy, idle)
 	}
 }
+
+func TestContentClipsLiveRegionToHeight(t *testing.T) {
+	sizes := []struct {
+		name string
+		w    int
+		h    int
+	}{{"120x40", 120, 40}, {"40x20", 40, 20}}
+	for _, size := range sizes {
+		t.Run(size.name, func(t *testing.T) {
+			m, _, _ := newTestApp(t)
+			m.resize(size.w)
+			m.height = size.h
+			m.layout.resize(size.h)
+			m.app.tr.apply(messageChunk(strings.Repeat("a long line of live assistant text that keeps streaming\n", 200)))
+			m.app.tr.revealAll()
+			if rows := visualRows(m.content(), size.w); rows > size.h {
+				t.Fatalf("content rows = %d, want at most %d", rows, size.h)
+			}
+			view := m.view()
+			if rows := visualRows(view, size.w); rows != size.h {
+				t.Fatalf("view rows = %d, want %d", rows, size.h)
+			}
+			lines := strings.Split(view, "\n")
+			if !strings.Contains(stripped(lines[len(lines)-1]), "(test) one") {
+				t.Fatalf("last line = %q, want the footer", stripped(lines[len(lines)-1]))
+			}
+			tail := strings.Join(lines[max(len(lines)-5, 0):], "\n")
+			if !strings.Contains(stripped(tail), "───") {
+				t.Fatalf("tail = %q, want the editor rules above the footer", stripped(tail))
+			}
+			m.app.tr.blocks = nil
+			shrunk := m.view()
+			if rows := visualRows(shrunk, size.w); rows != size.h {
+				t.Fatalf("shrunk view rows = %d, want %d", rows, size.h)
+			}
+			shrinkLines := strings.Split(shrunk, "\n")
+			if !strings.Contains(stripped(shrinkLines[len(shrinkLines)-1]), "(test) one") {
+				t.Fatalf("shrunk last line = %q, want the footer", stripped(shrinkLines[len(shrinkLines)-1]))
+			}
+		})
+	}
+}

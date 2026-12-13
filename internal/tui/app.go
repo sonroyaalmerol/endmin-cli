@@ -1373,10 +1373,7 @@ func (a *app) view() string {
 }
 
 func (a *app) content() string {
-	parts := make([]string, 0, 8)
-	if live := a.tr.render(); live != "" {
-		parts = append(parts, live)
-	}
+	parts := make([]string, 0, 10)
 	if widget := a.widgetView(); widget != "" {
 		parts = append(parts, widget)
 	}
@@ -1400,7 +1397,51 @@ func (a *app) content() string {
 		parts = append(parts, a.plainRule())
 	}
 	parts = append(parts, a.footerState().render(a.width, a.st))
+	if live := a.liveView(a.height - rowsOf(parts, a.width)); live != "" {
+		parts = append([]string{live}, parts...)
+	}
 	return strings.Join(parts, "\n")
+}
+
+func (a *app) liveView(budget int) string {
+	live := a.tr.render()
+	if live == "" {
+		return ""
+	}
+	lines := wrapRows(live, a.width)
+	if budget < 3 {
+		budget = 3
+	}
+	if len(lines) > budget {
+		lines = lines[len(lines)-budget:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func wrapRows(text string, width int) []string {
+	if width < 1 {
+		width = 1
+	}
+	lines := make([]string, 0, 16)
+	for _, line := range strings.Split(text, "\n") {
+		if line == "" {
+			lines = append(lines, "")
+			continue
+		}
+		lines = append(lines, strings.Split(ansi.Hardwrap(line, width, true), "\n")...)
+	}
+	return lines
+}
+
+func rowsOf(parts []string, width int) int {
+	rows := 0
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		rows += visualRows(part, width)
+	}
+	return rows
 }
 
 func (a *app) plainRule() string {
