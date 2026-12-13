@@ -1,0 +1,408 @@
+package chat
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+)
+
+const toolPreviewLines = 5
+
+var toolArgKeys = []string{"path", "file_path", "command", "cmd", "query", "pattern", "url", "prompt", "name"}
+
+type toolNameRule struct {
+	prefix string
+	apply  func(string) string
+}
+
+var toolNameRules = []toolNameRule{
+	{prefix: "Run ", apply: stripRunPrefix},
+	{prefix: "mcp_", apply: stripMCPServer},
+}
+
+func stripRunPrefix(title string) string {
+	rest := strings.TrimPrefix(title, "Run ")
+	if rest == "" || strings.Contains(rest, " ") {
+		return title
+	}
+	return rest
+}
+
+func stripMCPServer(title string) string {
+	segments := strings.Split(title, "_")
+	if len(segments) <= 2 {
+		return title
+	}
+	return strings.TrimPrefix(title, "mcp_"+segments[1]+"_")
+}
+
+func toolName(title string) string {
+	for {
+		next := title
+		for _, rule := range toolNameRules {
+			if strings.HasPrefix(next, rule.prefix) {
+				next = rule.apply(next)
+				break
+			}
+		}
+		if next == title {
+			return title
+		}
+		title = next
+	}
+}
+
+func ToolDisplayName(title string) string {
+	suffix := ""
+	if idx := strings.LastIndexByte(title, ' '); idx > 0 && strings.ContainsAny(title[idx+1:], "/:.") {
+		suffix = title[idx:]
+		title = title[:idx]
+	}
+	return toolName(title) + suffix
+}
+
+func ToolArgsLine(rawInput any) string {
+	payload := rawInputMap(rawInput)
+	if len(payload) == 0 {
+		return ""
+	}
+	for _, key := range toolArgKeys {
+		value, ok := payload[key]
+		if !ok {
+			continue
+		}
+		if text := toolArgValue(value); text != "" {
+			return "  " + text
+		}
+	}
+	keys := make([]string, 0, len(payload))
+	for key := range payload {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		text := toolArgValue(payload[key])
+		if text == "" {
+			continue
+		}
+		parts = append(parts, key+"="+text)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "  " + strings.Join(parts, " ")
+}
+
+func rawInputMap(rawInput any) map[string]any {
+	switch value := rawInput.(type) {
+	case nil:
+		return nil
+	case json.RawMessage:
+		return decodeArgMap(value)
+	case []byte:
+		return decodeArgMap(value)
+	case map[string]any:
+		return value
+	default:
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return nil
+		}
+		return decodeArgMap(encoded)
+	}
+}
+
+func decodeArgMap(raw []byte) map[string]any {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil
+	}
+	return payload
+}
+
+func toolArgValue(value any) string {
+	var text string
+	switch typed := value.(type) {
+	case nil:
+		return ""
+	case string:
+		text = typed
+	case json.Number:
+		text = typed.String()
+	case float64, bool:
+		text = fmt.Sprint(typed)
+	default:
+		encoded, err := json.Marshal(typed)
+		if err != nil {
+			return ""
+		}
+		text = string(encoded)
+	}
+	text = strings.ReplaceAll(text, "\r\n", " ")
+	text = strings.ReplaceAll(text, "\n", " ")
+	text = strings.ReplaceAll(text, "\r", " ")
+	text = strings.ReplaceAll(text, "\t", " ")
+	return strings.TrimSpace(text)
+}
+
+func ToolTitle(call ToolCall) string {
+	if call.Title != "" {
+		return call.Title
+	}
+	title := call.Name
+	if title == "" {
+		title = call.Kind
+	}
+	if title == "" {
+		title = "tool"
+	}
+	if len(call.Locations) > 0 && call.Locations[0].Path != "" {
+		title += " " + call.Locations[0].Path
+		if line := call.Locations[0].Line; line != nil {
+			title += fmt.Sprintf(":%d", *line)
+		}
+	}
+	return title
+}
+
+func ToolBody(call ToolCall) string {
+	parts := make([]string, 0, len(call.Content))
+	for _, content := range call.Content {
+		switch content.Type {
+		case "diff":
+			path := content.Path
+			if path == "" {
+				path = call.Title
+			}
+			if path != "" {
+				parts = append(parts, path)
+			}
+			if content.NewText != "" {
+				parts = append(parts, strings.TrimRight(content.NewText, "\n"))
+			}
+		default:
+			if content.Content != nil && content.Content.Text != "" {
+				parts = append(parts, content.Content.Text)
+			}
+		}
+	}
+	if len(parts) == 0 {
+		if output := rawOutputText(call.RawOutput); output != "" {
+			parts = append(parts, output)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func rawOutputText(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		return text
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return string(raw)
+	}
+	parts := make([]string, 0, 3)
+	for _, key := range []string{"output", "stdout", "stderr", "text", "content"} {
+		value, ok := payload[key].(string)
+		if !ok || value == "" {
+			continue
+		}
+		parts = appendUniquePart(parts, value)
+	}
+	if len(parts) > 0 {
+		return strings.Join(parts, "\n")
+	}
+	pretty, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return string(raw)
+	}
+	return string(pretty)
+}
+
+func appendUniquePart(parts []string, value string) []string {
+	for i, kept := range parts {
+		if kept == value || strings.Contains(kept, value) {
+			return parts
+		}
+		if strings.Contains(value, kept) {
+			parts[i] = value
+			return parts
+		}
+	}
+	return append(parts, value)
+}
+
+func mergeTool(dst *ToolCall, src ToolCall) {
+	if src.ToolCallID != "" {
+		dst.ToolCallID = src.ToolCallID
+	}
+	if src.Title != "" {
+		dst.Title = src.Title
+	}
+	if src.Name != "" {
+		dst.Name = src.Name
+	}
+	if src.Kind != "" {
+		dst.Kind = src.Kind
+	}
+	if src.Status != "" {
+		dst.Status = src.Status
+	}
+	if len(src.Content) > 0 {
+		dst.Content = src.Content
+	}
+	if len(src.Locations) > 0 {
+		dst.Locations = src.Locations
+	}
+	if len(src.RawInput) > 0 {
+		dst.RawInput = src.RawInput
+	}
+	if len(src.RawOutput) > 0 {
+		dst.RawOutput = src.RawOutput
+	}
+}
+
+func ToolTerminal(status string) bool {
+	return status == acp.ToolStatusCompleted || status == acp.ToolStatusFailed
+}
+
+type ToolItem struct {
+	base
+	call     ToolCall
+	started  time.Time
+	ended    time.Time
+	expanded bool
+	now      time.Time
+}
+
+func NewToolItem(c *common.Common, md *common.Markdown, model string, call ToolCall, expanded bool, now time.Time) *ToolItem {
+	return &ToolItem{base: newBase(c, md, model), call: call, expanded: expanded, now: now}
+}
+
+func (i *ToolItem) GroupRole() GroupRole {
+	return RoleMember
+}
+
+func (i *ToolItem) Kind() string {
+	return "tool"
+}
+
+func (i *ToolItem) Text() string {
+	return ""
+}
+
+func (i *ToolItem) Tool() ToolCall {
+	return i.call
+}
+
+func (i *ToolItem) Spinning() bool {
+	return !ToolTerminal(i.call.Status)
+}
+
+func (i *ToolItem) Advance(now time.Time) {
+	i.now = now
+	i.Bump()
+}
+
+func (i *ToolItem) SetExpanded(expanded bool) {
+	if i.expanded == expanded {
+		return
+	}
+	i.expanded = expanded
+	i.Bump()
+}
+
+func (i *ToolItem) CanFinalize() bool {
+	return ToolTerminal(i.call.Status)
+}
+
+func (i *ToolItem) Merge(call ToolCall) {
+	mergeTool(&i.call, call)
+	i.Bump()
+}
+
+func (i *ToolItem) Stamp(at time.Time) {
+	i.SetFinal(ToolTerminal(i.call.Status))
+	if i.started.IsZero() {
+		i.started = at
+	}
+	if i.Final() && i.ended.IsZero() {
+		i.ended = at
+	}
+	i.Bump()
+}
+
+func (i *ToolItem) Restore(call ToolCall) *ToolItem {
+	i.call = call
+	i.final = true
+	i.Bump()
+	return i
+}
+
+func (i *ToolItem) Render(width int) string {
+	return i.render(width, func(w int) string {
+		st := i.common.Styles
+		header := i.icon() + " " + st.Tool.Title.Render(ToolDisplayName(ToolTitle(i.call)))
+		if i.final && !i.started.IsZero() && i.ended.After(i.started) {
+			header += st.Base.Dim.Render(fmt.Sprintf(" · %.1fs", i.ended.Sub(i.started).Seconds()))
+		}
+		lines := []string{header}
+		if args := ToolArgsLine(i.call.RawInput); args != "" {
+			lines = append(lines, st.Tool.Args.Render(ansi.Truncate(args, max(w-4, 1), "…")))
+		}
+		if body := ToolBody(i.call); body != "" {
+			bodyStyle := st.Tool.Preview
+			if i.call.Status == acp.ToolStatusFailed {
+				bodyStyle = st.Base.Error
+			}
+			text := strings.TrimRight(body, "\n")
+			var bodyLines []string
+			remaining := 0
+			if i.expanded {
+				bodyLines = strings.Split(ansi.Wrap(text, max(w-4, 1), ""), "\n")
+			} else {
+				bodyLines = strings.Split(text, "\n")
+				if len(bodyLines) > toolPreviewLines {
+					remaining = len(bodyLines) - toolPreviewLines
+					bodyLines = bodyLines[:toolPreviewLines]
+				}
+			}
+			for _, line := range bodyLines {
+				lines = append(lines, bodyStyle.Render("  "+ansi.Truncate(line, max(w-4, 1), "…")))
+			}
+			if remaining > 0 {
+				lines = append(lines, st.Base.Dim.Render("  "+ansi.Truncate(fmt.Sprintf("… %d more lines (ctrl+o to expand)", remaining), max(w-4, 1), "…")))
+			}
+		}
+		return common.FillBlock(st.Tool.Panel.Render(strings.Join(lines, "\n")), st.Tool.Panel, w)
+	})
+}
+
+func (i *ToolItem) icon() string {
+	st := i.common.Styles
+	switch i.call.Status {
+	case acp.ToolStatusCompleted:
+		return st.Base.Success.Render("✓")
+	case acp.ToolStatusFailed:
+		return st.Base.Error.Render("✗")
+	default:
+		return st.Base.Accent.Render(anim.Frame(i.now))
+	}
+}

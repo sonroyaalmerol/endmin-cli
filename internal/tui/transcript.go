@@ -1,22 +1,16 @@
 package tui
 
 import (
-	"encoding/json"
 	"fmt"
-	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
-
-const toolPreviewLines = 5
 
 type blockKind int
 
@@ -78,10 +72,6 @@ func (i *blockItem) Level() string {
 	return i.block.level
 }
 
-func (i *blockItem) Tool() chat.ToolCall {
-	return i.block.tool
-}
-
 func (i *blockItem) Plan() []chat.PlanEntry {
 	return i.block.plan
 }
@@ -107,16 +97,11 @@ func (i *blockItem) SetFinal(value bool) {
 }
 
 func (i *blockItem) CanFinalize() bool {
-	return !(i.block.kind == blockTool && !toolTerminal(i.block.tool.Status))
+	return true
 }
 
 func (i *blockItem) SetPlan(entries []planEntryData) {
 	i.block.plan = entries
-	i.Bump()
-}
-
-func (i *blockItem) MergeTool(call toolCallData) {
-	mergeTool(&i.block.tool, call)
 	i.Bump()
 }
 
@@ -242,7 +227,7 @@ func (t *transcript) apply(ev core.Event) bool {
 		if !ok {
 			return false
 		}
-		t.applyTool(call, ev.Time)
+		t.chat.ApplyTool(call, ev.Time)
 	case eventPlan:
 		plan, ok := data.(planData)
 		if !ok {
@@ -301,63 +286,6 @@ func (t *transcript) apply(ev core.Event) bool {
 	return true
 }
 
-func (t *transcript) applyTool(call toolCallData, at time.Time) {
-	at = eventTime(at)
-	if call.ToolCallID != "" {
-		items := t.chat.Items()
-		for i := len(items) - 1; i >= 0; i-- {
-			block, ok := items[i].(*blockItem)
-			if !ok || block.block.kind != blockTool || block.block.tool.ToolCallID != call.ToolCallID {
-				continue
-			}
-			block.MergeTool(call)
-			t.stampTool(block, at)
-			return
-		}
-	}
-	if block := t.latestToolBlock(call.ToolCallID != ""); block != nil {
-		block.MergeTool(call)
-		t.stampTool(block, at)
-		return
-	}
-	block := newBlockItem(t, transcriptBlock{kind: blockTool, tool: call, model: t.current})
-	t.stampTool(block, at)
-	t.chat.Append(block)
-}
-
-func (t *transcript) stampTool(block *blockItem, at time.Time) {
-	block.SetFinal(toolTerminal(block.block.tool.Status))
-	if block.block.started.IsZero() {
-		block.block.started = at
-	}
-	if block.Final() && block.block.ended.IsZero() {
-		block.block.ended = at
-	}
-	block.Bump()
-}
-
-func eventTime(at time.Time) time.Time {
-	if at.IsZero() {
-		return time.Now()
-	}
-	return at
-}
-
-func (t *transcript) latestToolBlock(requireEmptyID bool) *blockItem {
-	items := t.chat.Items()
-	for i := len(items) - 1; i >= 0; i-- {
-		block, ok := items[i].(*blockItem)
-		if !ok || block.block.kind != blockTool || block.Final() {
-			continue
-		}
-		if requireEmptyID && block.block.tool.ToolCallID != "" {
-			continue
-		}
-		return block
-	}
-	return nil
-}
-
 func (t *transcript) applyPlan(entries []planEntryData) {
 	items := t.chat.Items()
 	for i := len(items) - 1; i >= 0; i-- {
@@ -383,11 +311,11 @@ func (t *transcript) restoreItem(saved savedBlock) list.Item {
 	case kindThinking:
 		return chat.NewThinkingItem(t.common, t.md, saved.Model).Restore(saved.Text)
 	case kindTool:
-		block := transcriptBlock{kind: blockTool, model: saved.Model, final: true}
+		call := chat.ToolCall{}
 		if saved.Tool != nil {
-			block.tool = *saved.Tool
+			call = *saved.Tool
 		}
-		return newBlockItem(t, block)
+		return chat.NewToolItem(t.common, t.md, saved.Model, chat.ToolCall{}, false, time.Time{}).Restore(call)
 	case kindPlan:
 		return newBlockItem(t, transcriptBlock{kind: blockPlan, plan: append([]planEntryData(nil), saved.Plan...), model: saved.Model, final: true})
 	case kindNotice:
@@ -448,60 +376,10 @@ func (t *transcript) renderBlock(block *transcriptBlock, width int) string {
 		width = 80
 	}
 	switch block.kind {
-	case blockTool:
-		return t.renderTool(*block, width)
 	case blockPlan:
 		return t.renderPlan(block.plan)
 	}
 	return ""
-}
-
-func (t *transcript) renderTool(block transcriptBlock, width int) string {
-	call := block.tool
-	header := t.toolIcon(block, t.opts.now) + " " + t.st.Tool.Title.Render(toolDisplayName(toolTitle(call)))
-	if block.final && !block.started.IsZero() && block.ended.After(block.started) {
-		header += t.st.Base.Dim.Render(fmt.Sprintf(" · %.1fs", block.ended.Sub(block.started).Seconds()))
-	}
-	lines := []string{header}
-	if args := toolArgsLine(call.RawInput); args != "" {
-		lines = append(lines, t.st.Tool.Args.Render(ansi.Truncate(args, max(width-4, 1), "…")))
-	}
-	if body := toolBody(call); body != "" {
-		bodyStyle := t.st.Tool.Preview
-		if call.Status == acp.ToolStatusFailed {
-			bodyStyle = t.st.Base.Error
-		}
-		text := strings.TrimRight(body, "\n")
-		var bodyLines []string
-		remaining := 0
-		if t.opts.expandTools {
-			bodyLines = strings.Split(ansi.Wrap(text, max(width-4, 1), ""), "\n")
-		} else {
-			bodyLines = strings.Split(text, "\n")
-			if len(bodyLines) > toolPreviewLines {
-				remaining = len(bodyLines) - toolPreviewLines
-				bodyLines = bodyLines[:toolPreviewLines]
-			}
-		}
-		for _, line := range bodyLines {
-			lines = append(lines, bodyStyle.Render("  "+ansi.Truncate(line, max(width-4, 1), "…")))
-		}
-		if remaining > 0 {
-			lines = append(lines, t.st.Base.Dim.Render("  "+ansi.Truncate(fmt.Sprintf("… %d more lines (ctrl+o to expand)", remaining), max(width-4, 1), "…")))
-		}
-	}
-	return common.FillBlock(t.st.Tool.Panel.Render(strings.Join(lines, "\n")), t.st.Tool.Panel, width)
-}
-
-func (t *transcript) toolIcon(block transcriptBlock, now time.Time) string {
-	switch block.tool.Status {
-	case acp.ToolStatusCompleted:
-		return t.st.Base.Success.Render("✓")
-	case acp.ToolStatusFailed:
-		return t.st.Base.Error.Render("✗")
-	default:
-		return t.st.Base.Accent.Render(anim.Frame(now))
-	}
 }
 
 func (t *transcript) renderPlan(entries []planEntryData) string {
@@ -522,132 +400,6 @@ func (t *transcript) renderPlan(entries []planEntryData) string {
 		lines = append(lines, icon+" "+text)
 	}
 	return strings.Join(lines, "\n")
-}
-
-func toolTitle(call toolCallData) string {
-	if call.Title != "" {
-		return call.Title
-	}
-	title := call.Name
-	if title == "" {
-		title = call.Kind
-	}
-	if title == "" {
-		title = "tool"
-	}
-	if len(call.Locations) > 0 && call.Locations[0].Path != "" {
-		title += " " + call.Locations[0].Path
-		if line := call.Locations[0].Line; line != nil {
-			title += fmt.Sprintf(":%d", *line)
-		}
-	}
-	return title
-}
-
-func toolBody(call toolCallData) string {
-	parts := make([]string, 0, len(call.Content))
-	for _, content := range call.Content {
-		switch content.Type {
-		case "diff":
-			path := content.Path
-			if path == "" {
-				path = call.Title
-			}
-			if path != "" {
-				parts = append(parts, path)
-			}
-			if content.NewText != "" {
-				parts = append(parts, strings.TrimRight(content.NewText, "\n"))
-			}
-		default:
-			if content.Content != nil && content.Content.Text != "" {
-				parts = append(parts, content.Content.Text)
-			}
-		}
-	}
-	if len(parts) == 0 {
-		if output := rawOutputText(call.RawOutput); output != "" {
-			parts = append(parts, output)
-		}
-	}
-	return strings.Join(parts, "\n")
-}
-
-func rawOutputText(raw json.RawMessage) string {
-	if len(raw) == 0 || string(raw) == "null" {
-		return ""
-	}
-	var text string
-	if err := json.Unmarshal(raw, &text); err == nil {
-		return text
-	}
-	var payload map[string]any
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return string(raw)
-	}
-	parts := make([]string, 0, 3)
-	for _, key := range []string{"output", "stdout", "stderr", "text", "content"} {
-		value, ok := payload[key].(string)
-		if !ok || value == "" {
-			continue
-		}
-		parts = appendUniquePart(parts, value)
-	}
-	if len(parts) > 0 {
-		return strings.Join(parts, "\n")
-	}
-	pretty, err := json.MarshalIndent(payload, "", "  ")
-	if err != nil {
-		return string(raw)
-	}
-	return string(pretty)
-}
-
-func appendUniquePart(parts []string, value string) []string {
-	for i, kept := range parts {
-		if kept == value || strings.Contains(kept, value) {
-			return parts
-		}
-		if strings.Contains(value, kept) {
-			parts[i] = value
-			return parts
-		}
-	}
-	return append(parts, value)
-}
-
-func mergeTool(dst *toolCallData, src toolCallData) {
-	if src.ToolCallID != "" {
-		dst.ToolCallID = src.ToolCallID
-	}
-	if src.Title != "" {
-		dst.Title = src.Title
-	}
-	if src.Name != "" {
-		dst.Name = src.Name
-	}
-	if src.Kind != "" {
-		dst.Kind = src.Kind
-	}
-	if src.Status != "" {
-		dst.Status = src.Status
-	}
-	if len(src.Content) > 0 {
-		dst.Content = src.Content
-	}
-	if len(src.Locations) > 0 {
-		dst.Locations = src.Locations
-	}
-	if len(src.RawInput) > 0 {
-		dst.RawInput = src.RawInput
-	}
-	if len(src.RawOutput) > 0 {
-		dst.RawOutput = src.RawOutput
-	}
-}
-
-func toolTerminal(status string) bool {
-	return status == acp.ToolStatusCompleted || status == acp.ToolStatusFailed
 }
 
 func noticeLevel(level string) string {
@@ -676,7 +428,7 @@ func agentNotice(label string, value agentFallbackData) string {
 
 func policyNotice(value policyViolationData) string {
 	text := "policy violation"
-	if title := toolTitle(value.ToolCall); title != "" {
+	if title := chat.ToolTitle(value.ToolCall); title != "" {
 		text += ": " + title
 	}
 	if value.Reason != "" {

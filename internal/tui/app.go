@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/session"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
@@ -1296,7 +1297,7 @@ func (a *app) showPermission() {
 	for _, option := range prompt.Options {
 		items = append(items, selectorItem{id: option.OptionID, label: option.Name, detail: option.Kind})
 	}
-	a.sel = newSelector(toolTitle(prompt.ToolCall), items, false)
+	a.sel = newSelector(chat.ToolTitle(prompt.ToolCall), items, false)
 	a.selKind = selPermission
 	a.selPrompt = prompt
 }

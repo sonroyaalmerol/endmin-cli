@@ -173,6 +173,52 @@ func (c *Chat) AppendThinking(text string) {
 	c.Append(item)
 }
 
+func (c *Chat) ApplyTool(call ToolCall, at time.Time) {
+	at = eventTime(at)
+	if call.ToolCallID != "" {
+		items := c.l.Items()
+		for i := len(items) - 1; i >= 0; i-- {
+			item, ok := items[i].(*ToolItem)
+			if !ok || item.call.ToolCallID != call.ToolCallID {
+				continue
+			}
+			item.Merge(call)
+			item.Stamp(at)
+			return
+		}
+	}
+	if item := c.latestTool(call.ToolCallID != ""); item != nil {
+		item.Merge(call)
+		item.Stamp(at)
+		return
+	}
+	item := NewToolItem(c.common, c.md, c.current, call, c.expand, c.now)
+	item.Stamp(at)
+	c.Append(item)
+}
+
+func (c *Chat) latestTool(requireEmptyID bool) *ToolItem {
+	items := c.l.Items()
+	for i := len(items) - 1; i >= 0; i-- {
+		item, ok := items[i].(*ToolItem)
+		if !ok || item.Final() {
+			continue
+		}
+		if requireEmptyID && item.call.ToolCallID != "" {
+			continue
+		}
+		return item
+	}
+	return nil
+}
+
+func eventTime(at time.Time) time.Time {
+	if at.IsZero() {
+		return time.Now()
+	}
+	return at
+}
+
 func (c *Chat) finalizeOthers(keep list.Item) {
 	for _, item := range c.l.Items() {
 		if keep != nil && item == keep {

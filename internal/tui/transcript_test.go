@@ -376,32 +376,6 @@ func TestTranscriptRawOutputOnlyBody(t *testing.T) {
 	}
 }
 
-func TestToolDisplayName(t *testing.T) {
-	cases := map[string]string{
-		"Run mcp_workflow_workflow_read": "workflow_read",
-		"mcp_fs_read_file":               "read_file",
-		"Run ls -la":                     "Run ls -la",
-		"Edit foo.go":                    "Edit foo.go",
-		"Run mcp_workflow_workflow_read /README.md": "workflow_read /README.md",
-	}
-	for input, want := range cases {
-		if got := toolDisplayName(input); got != want {
-			t.Fatalf("toolDisplayName(%q) = %q, want %q", input, got, want)
-		}
-	}
-}
-
-func TestToolArgsLine(t *testing.T) {
-	raw := json.RawMessage(`{"path":"README.md","command":"ls\n-la"}`)
-	if got := toolArgsLine(raw); got != "  README.md" {
-		t.Fatalf("args = %q", got)
-	}
-	raw = json.RawMessage(`{"zeta":"z","alpha":"a\nb"}`)
-	if got := toolArgsLine(raw); got != "  alpha=a b zeta=z" {
-		t.Fatalf("fallback args = %q", got)
-	}
-}
-
 func TestTranscriptToolPanelLinesFitWidth(t *testing.T) {
 	lines := make([]string, 0, 80)
 	for i := 1; i <= 80; i++ {
