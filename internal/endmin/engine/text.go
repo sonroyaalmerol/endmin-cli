@@ -87,6 +87,8 @@ const (
 	NotifyCannotContinueFmt = "Cannot continue: %s"
 	NotifyResumedFmt        = "The workflow resumed; %s will advance automatically."
 	NotifyCannotRecordFmt   = "Cannot record override: %s"
+	NotifyResumeReadFmt     = "Could not read the workflow state on resume: %s"
+	NotifyResumeRestartFmt  = "Restarting %s of %s in a new agent session."
 
 	OverrideNoteFmt = "- (%s) %s\n"
 	SteerOverride   = "Operator override: %s"

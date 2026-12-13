@@ -34,6 +34,7 @@ type (
 	AgentEndEvent      = engine.AgentEndEvent
 	AssistantMessage   = engine.AssistantMessage
 	SettledEvent       = engine.SettledEvent
+	ResumeEvent        = engine.ResumeEvent
 	Block              = workflow.Block
 	Runner             = worker.Runner
 	ExecRunner         = worker.ExecRunner

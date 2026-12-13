@@ -83,9 +83,10 @@ type SendSpec struct {
 }
 
 type NewSessionSpec struct {
-	Entries []Entry
-	Setup   func(sessionID string) error
-	Send    *SendSpec
+	Entries  []Entry
+	Setup    func(sessionID string) error
+	Send     *SendSpec
+	ResumeID string
 }
 
 type Message struct {
