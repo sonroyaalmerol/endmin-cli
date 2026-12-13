@@ -37,6 +37,7 @@ var localCommands = []commandDef{
 	{name: "/copy", desc: "copy the last reply"},
 	{name: "/reload", desc: "reload settings and models"},
 	{name: "/hotkeys", desc: "show keyboard shortcuts"},
+	{name: "/mouse", desc: "toggle mouse clicks"},
 	{name: "/quit", desc: "quit endmin"},
 	{name: "/exit", desc: "quit endmin"},
 }
@@ -54,6 +55,7 @@ var hotkeyCommandRows = [][2]string{
 	{"/name, /export, /copy", "session tools"},
 	{"/session, /resume, /new", "session management"},
 	{"/hotkeys", "show this table"},
+	{"/mouse", "toggle mouse clicks"},
 	{"/quit", "quit endmin"},
 }
 

@@ -11,8 +11,9 @@ import (
 type ThinkingItem struct {
 	base
 	revealState
-	text   string
-	hidden bool
+	text     string
+	hidden   bool
+	override *bool
 }
 
 func NewThinkingItem(c *common.Common, md *common.Markdown, model string) *ThinkingItem {
@@ -44,11 +45,27 @@ func (i *ThinkingItem) SetShown(shown int) {
 }
 
 func (i *ThinkingItem) SetHidden(hidden bool) {
+	i.override = nil
 	if i.hidden == hidden {
 		return
 	}
 	i.hidden = hidden
 	i.Bump()
+}
+
+func (i *ThinkingItem) Hidden() bool {
+	if i.override != nil {
+		return *i.override
+	}
+	return i.hidden
+}
+
+func (i *ThinkingItem) Toggle() bool {
+	hidden := !i.hidden
+	i.override = &hidden
+	i.hidden = hidden
+	i.Bump()
+	return true
 }
 
 func (i *ThinkingItem) Append(text string) {

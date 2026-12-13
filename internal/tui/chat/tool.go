@@ -291,6 +291,7 @@ type ToolItem struct {
 	started  time.Time
 	ended    time.Time
 	expanded bool
+	override *bool
 	now      time.Time
 }
 
@@ -324,11 +325,34 @@ func (i *ToolItem) Advance(now time.Time) {
 }
 
 func (i *ToolItem) SetExpanded(expanded bool) {
+	i.override = nil
 	if i.expanded == expanded {
 		return
 	}
 	i.expanded = expanded
 	i.Bump()
+}
+
+func (i *ToolItem) Expanded() bool {
+	if i.override != nil {
+		return *i.override
+	}
+	return i.expanded
+}
+
+func (i *ToolItem) Toggle() bool {
+	if !i.toggleable() {
+		return false
+	}
+	expanded := !i.expanded
+	i.override = &expanded
+	i.expanded = expanded
+	i.Bump()
+	return true
+}
+
+func (i *ToolItem) toggleable() bool {
+	return len(strings.Split(strings.TrimRight(ToolBody(i.call), "\n"), "\n")) > toolPreviewLines
 }
 
 func (i *ToolItem) CanFinalize() bool {
@@ -391,7 +415,8 @@ func (i *ToolItem) Render(width int) string {
 				lines = append(lines, common.Indent(bodyStyle.Render(common.Fit(line, body)), styles.Indent))
 			}
 			if remaining > 0 {
-				lines = append(lines, common.Indent(st.Base.Dim.Render(common.Fit(fmt.Sprintf("… %d more lines (ctrl+o to expand)", remaining), body)), styles.Indent))
+				hint := fmt.Sprintf("… %d more lines", remaining)
+				lines = append(lines, common.Indent(st.Base.Dim.Render(common.Fit(common.FirstFit(body, hint+" (click or ctrl+o)", hint), body)), styles.Indent))
 			}
 		}
 		return strings.Join(lines, "\n")

@@ -221,7 +221,7 @@ func TestToolBlockCollapsesAndExpands(t *testing.T) {
 	if !strings.Contains(view, "run tests") {
 		t.Fatalf("view = %q", view)
 	}
-	if !strings.Contains(view, "… 3 more lines (ctrl+o to expand)") {
+	if !strings.Contains(view, "… 3 more lines (click or ctrl+o)") {
 		t.Fatalf("view = %q, want the collapse hint", view)
 	}
 

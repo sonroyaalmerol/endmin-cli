@@ -177,6 +177,15 @@ var defs = []Def{
 		RemoteWritable: false,
 	},
 	{
+		Key:            "tui.mouse",
+		Doc:            "Mouse clicks and wheel scrolling in the terminal UI: on or off.",
+		Kind:           KindEnum,
+		Default:        "on",
+		Enum:           []string{"on", "off"},
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
 		Key:            "skills.roots",
 		Doc:            "Directories scanned for skills.",
 		Kind:           KindList,

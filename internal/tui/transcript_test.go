@@ -255,7 +255,7 @@ func TestTranscriptToolCollapseAndExpansion(t *testing.T) {
 	tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "1", Title: "run", Status: acp.ToolStatusCompleted, RawOutput: raw}))
 
 	collapsed := stripped(tr.render())
-	if !strings.Contains(collapsed, "… 5 more lines (ctrl+o to expand)") {
+	if !strings.Contains(collapsed, "… 5 more lines (click or ctrl+o)") {
 		t.Fatalf("collapsed = %q", collapsed)
 	}
 	if !strings.Contains(collapsed, "line-1") || !strings.Contains(collapsed, "line-5") {

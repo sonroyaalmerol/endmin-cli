@@ -135,6 +135,18 @@ func (c *Chat) Items() []list.Item {
 	return c.l.Items()
 }
 
+func (c *Chat) Toggle(index int) bool {
+	items := c.l.Items()
+	if index < 0 || index >= len(items) {
+		return false
+	}
+	toggleable, ok := items[index].(interface{ Toggle() bool })
+	if !ok {
+		return false
+	}
+	return toggleable.Toggle()
+}
+
 func (c *Chat) Clear() {
 	c.l.Clear()
 	c.settled = 0

@@ -108,11 +108,7 @@ func (a *ui) commitCmd() tea.Cmd {
 }
 
 func (a *ui) view() string {
-	top := a.top
-	if a.follow {
-		top = max(a.total-a.viewH, 0)
-	}
-	rows, _, _ := a.tr.RenderView(a.width, top, a.viewH)
+	rows, _, _ := a.tr.RenderView(a.width, a.viewportTop(), a.viewH)
 	lines := common.WrapRows(rows, a.width)
 	for len(lines) < a.viewH {
 		lines = append(lines, "")
@@ -132,6 +128,44 @@ func (a *ui) pageStep() int {
 	return max(a.viewH-2, 1)
 }
 
+func (a *ui) viewportTop() int {
+	if a.follow {
+		return max(a.total-a.viewH, 0)
+	}
+	return a.top
+}
+
+func (a *ui) click(mouse tea.Mouse) tea.Cmd {
+	if mouse.Button != tea.MouseLeft || a.overlay.Top() != nil {
+		return nil
+	}
+	if mouse.Y < 0 || mouse.Y >= a.viewH {
+		return nil
+	}
+	_, spans, _ := a.tr.RenderView(a.width, 0, 0)
+	row := a.viewportTop() + mouse.Y
+	for _, span := range spans {
+		if row < span.Start || row >= span.End {
+			continue
+		}
+		if a.tr.Toggle(span.Index) {
+			return a.ensureAnim()
+		}
+		return nil
+	}
+	return nil
+}
+
+func (a *ui) wheel(mouse tea.Mouse) tea.Cmd {
+	switch mouse.Button {
+	case tea.MouseWheelUp:
+		a.scrollBy(-mouseScrollRows)
+	case tea.MouseWheelDown:
+		a.scrollBy(mouseScrollRows)
+	}
+	return nil
+}
+
 func (a *ui) scrollBy(delta int) {
 	maxTop := max(a.total-a.viewH, 0)
 	a.top += delta
@@ -144,7 +178,10 @@ func (a *ui) scrollBy(delta int) {
 	a.follow = a.top >= maxTop
 }
 
-const maxChromeLevel = 4
+const (
+	maxChromeLevel  = 4
+	mouseScrollRows = 3
+)
 
 func (a *ui) chrome(level int) []string {
 	parts := make([]string, 0, 10)

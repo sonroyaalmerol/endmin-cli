@@ -147,6 +147,7 @@ type ui struct {
 	hideThink   bool
 	exitArmed   bool
 	quitting    bool
+	mouse       bool
 
 	runState
 	modelState
@@ -196,6 +197,7 @@ func New(ctx context.Context, opts Options) Model {
 	if a.driver == "" {
 		a.driver = a.settingValue("driver")
 	}
+	a.mouse = a.settingValue("tui.mouse") != "off"
 	a.common = &common.Common{Styles: &a.st, Cwd: a.opts.Cwd, Home: a.opts.Home}
 	a.md = common.NewMarkdown(a.st)
 	a.tr = chat.New(a.common)
@@ -263,6 +265,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.KeyPressMsg:
 		return m, m.ui.handleKey(msg)
+	case tea.MouseClickMsg:
+		return m, m.ui.click(msg.Mouse())
+	case tea.MouseWheelMsg:
+		return m, m.ui.wheel(msg.Mouse())
 	case eventMsg:
 		return m, m.ui.events([]core.Event{msg.ev})
 	case eventsMsg:
@@ -367,6 +373,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) View() tea.View {
 	view := tea.NewView(m.ui.view())
 	view.AltScreen = true
+	if m.ui.mouse {
+		view.MouseMode = tea.MouseModeCellMotion
+	}
 	view.KeyboardEnhancements = tea.KeyboardEnhancements{ReportEventTypes: true}
 	return view
 }
@@ -431,6 +440,14 @@ func (a *ui) local(name, arg string) tea.Cmd {
 		return a.copyCommand()
 	case "/hotkeys":
 		return a.hotkeysCommand()
+	case "/mouse":
+		a.mouse = !a.mouse
+		state := "off"
+		if a.mouse {
+			state = "on"
+		}
+		a.notice("info", "mouse "+state)
+		return a.commitCmd()
 	case "/quit", "/exit":
 		return a.quit()
 	}
