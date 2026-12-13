@@ -77,6 +77,12 @@ func (e *env) scopeCall(path string) *workflow.Block {
 	return block
 }
 
+func (e *env) scopeCallID(path, id string) *workflow.Block {
+	e.t.Helper()
+	block, _ := e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ID: id, ToolName: engine.ToolWorkflowLs, Input: map[string]any{"path": path}})
+	return block
+}
+
 func (e *env) scopeUsage() {
 	e.t.Helper()
 	e.engine.OnUsage(e.ctx, engine.UsageEvent{PromptTokens: 10, CompletionTokens: 5})
@@ -135,6 +141,57 @@ func TestScopeTurnCountsDuplicateCallsOnce(t *testing.T) {
 	e.scopeCall("./c")
 	if turn.count() != 2 {
 		t.Fatalf("checks = %d, want 2", turn.count())
+	}
+}
+
+func TestScopeTurnCountsCallsWithDistinctIDs(t *testing.T) {
+	e := newEnv(t)
+	turn := &fakeScopeTurn{}
+	e.scopeTurnEnv(turn, modelconfig.ScopeWarn, 1)
+	e.startResearch(startPrompt)
+	e.scopeCallID("./a", "x1")
+	e.scopeCallID("./a", "x2")
+	e.scopeUsage()
+	e.scopeCall("./b")
+	if turn.count() != 1 {
+		t.Fatalf("checks = %d, want 1", turn.count())
+	}
+	if summary := turn.lastCall().summary; strings.Count(summary, `"path":"./a"`) != 2 {
+		t.Fatalf("summary = %q, want both calls", summary)
+	}
+}
+
+func TestScopeTurnCountsCallsWithTheSameIDOnce(t *testing.T) {
+	e := newEnv(t)
+	turn := &fakeScopeTurn{}
+	e.scopeTurnEnv(turn, modelconfig.ScopeWarn, 1)
+	e.startResearch(startPrompt)
+	e.scopeCallID("./a", "x1")
+	e.scopeCallID("./a", "x1")
+	e.scopeUsage()
+	e.scopeCall("./b")
+	if turn.count() != 1 {
+		t.Fatalf("checks = %d, want 1", turn.count())
+	}
+	if summary := turn.lastCall().summary; strings.Count(summary, `"path":"./a"`) != 1 {
+		t.Fatalf("summary = %q, want the repeated id once", summary)
+	}
+}
+
+func TestScopeTurnCountsCallsWithoutIDsOnce(t *testing.T) {
+	e := newEnv(t)
+	turn := &fakeScopeTurn{}
+	e.scopeTurnEnv(turn, modelconfig.ScopeWarn, 1)
+	e.startResearch(startPrompt)
+	e.scopeCall("./a")
+	e.scopeCall("./a")
+	e.scopeUsage()
+	e.scopeCall("./b")
+	if turn.count() != 1 {
+		t.Fatalf("checks = %d, want 1", turn.count())
+	}
+	if summary := turn.lastCall().summary; strings.Count(summary, `"path":"./a"`) != 1 {
+		t.Fatalf("summary = %q, want the repeated call once", summary)
 	}
 }
 

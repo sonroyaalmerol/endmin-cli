@@ -75,7 +75,7 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 		}
 	}
 	if p.host.engine != nil {
-		block, _ := p.host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: name, Input: input})
+		block, _ := p.host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ID: call.ToolCallID, ToolName: name, Input: input})
 		if block != nil && block.Block {
 			return rejectDecision(block.Reason)
 		}
@@ -105,7 +105,7 @@ func (p *StagePolicy) bareBridgeCheck(ctx context.Context, tool string, input ma
 		}
 	}
 	if host.engine != nil {
-		block, _ := host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: canonical, Input: input})
+		block, _ := host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ID: call.ToolCallID, ToolName: canonical, Input: input})
 		if block != nil && block.Block {
 			return rejectDecision(block.Reason), false
 		}

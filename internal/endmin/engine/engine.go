@@ -63,6 +63,7 @@ type InputResult struct {
 }
 
 type ToolCallEvent struct {
+	ID       string
 	ToolName string
 	Input    map[string]any
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,11 +19,13 @@ const (
 	scopeDriftLimit  = 2
 	scopeTurnTimeout = 60 * time.Second
 	scopeFallback    = 4
+	scopeCallIDs     = 32
 )
 
 type scopeTurnState struct {
 	stage    int
 	calls    []string
+	ids      []string
 	last     string
 	turns    int
 	pending  int
@@ -74,7 +77,15 @@ func (e *Engine) recordScopeCall(marker ports.Marker, ev ToolCallEvent, every in
 	e.scopeMu.Lock()
 	defer e.scopeMu.Unlock()
 	st := e.scopeState(marker)
-	if entry == st.last {
+	if ev.ID != "" {
+		if slices.Contains(st.ids, ev.ID) {
+			return "", false
+		}
+		st.ids = append(st.ids, ev.ID)
+		if len(st.ids) > scopeCallIDs {
+			st.ids = append([]string(nil), st.ids[len(st.ids)-scopeCallIDs:]...)
+		}
+	} else if entry == st.last {
 		return "", false
 	}
 	st.last = entry
