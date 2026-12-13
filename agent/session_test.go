@@ -357,3 +357,62 @@ func TestCloseReleasesSession(t *testing.T) {
 		t.Fatal("session/close not sent")
 	}
 }
+
+func TestResumeSessionKeepsID(t *testing.T) {
+	rt, fake := newRuntime(t, nil)
+	dir := t.TempDir()
+	created := newSession(t, rt)
+	fake.SetScript(acptest.Script{MessageChunks: []string{"continued"}})
+	resumed, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: dir, ResumeID: created.ID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.ID() != created.ID() {
+		t.Fatalf("resumed id = %q, want %q", resumed.ID(), created.ID())
+	}
+	if resumed.Cwd() != dir {
+		t.Fatalf("resumed cwd = %q, want %q", resumed.Cwd(), dir)
+	}
+	if len(fake.Resumes()) != 1 || fake.Resumes()[0].SessionID != created.ID() {
+		t.Fatalf("resumes = %+v", fake.Resumes())
+	}
+	if len(fake.NewSessions()) != 1 {
+		t.Fatalf("resume must not create a new session: %+v", fake.NewSessions())
+	}
+	if _, err := resumed.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("again")}); err != nil {
+		t.Fatal(err)
+	}
+	if resumed.LastAssistantText() != "continued" {
+		t.Fatalf("assistant text = %q", resumed.LastAssistantText())
+	}
+}
+
+func TestResumeSessionUnsupported(t *testing.T) {
+	host := acptest.NewHost()
+	host.DisableResume()
+	rt, err := agent.New(t.Context(), agent.Options{Starter: host.Starter(), FileSystem: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := rt.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	session, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), ResumeID: session.ID()}); !errors.Is(err, agent.ErrResumeUnsupported) {
+		t.Fatalf("resume = %v, want ErrResumeUnsupported", err)
+	}
+}
+
+func TestResumeUnknownSessionFails(t *testing.T) {
+	rt, _ := newRuntime(t, nil)
+	if _, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), ResumeID: "session-missing"}); err == nil {
+		t.Fatal("resuming an unknown session must fail")
+	}
+}

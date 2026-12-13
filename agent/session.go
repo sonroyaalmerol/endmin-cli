@@ -45,6 +45,7 @@ func (s State) String() string {
 
 type SessionOptions struct {
 	Cwd          string
+	ResumeID     string
 	AddDirs      []string
 	McpServers   []acp.McpServer
 	SystemPrompt string
@@ -94,10 +95,37 @@ func (r *Runtime) NewSession(ctx context.Context, opts SessionOptions) (*Session
 	if opts.SystemPrompt != "" {
 		params.Meta = &acp.SessionMeta{Antigravity: &acp.AntigravityMeta{SystemPrompt: &acp.SystemPromptMeta{Append: opts.SystemPrompt}}}
 	}
-	result, err := r.proc.Agent.NewSession(ctx, params)
-	if err != nil {
-		return nil, err
+	var result acp.NewSessionResult
+	if opts.ResumeID != "" {
+		if !r.Info().AgentCapabilities.CanResume() {
+			return nil, ErrResumeUnsupported
+		}
+		resumed, err := r.proc.Agent.ResumeSession(ctx, acp.ResumeSessionParams{
+			SessionID:             opts.ResumeID,
+			Cwd:                   cwd,
+			AdditionalDirectories: opts.AddDirs,
+			McpServers:            opts.McpServers,
+			Meta:                  params.Meta,
+		})
+		if err != nil {
+			return nil, err
+		}
+		result = acp.NewSessionResult{
+			SessionID:     opts.ResumeID,
+			Models:        resumed.Models,
+			Modes:         resumed.Modes,
+			ConfigOptions: resumed.ConfigOptions,
+		}
+	} else {
+		result, err = r.proc.Agent.NewSession(ctx, params)
+		if err != nil {
+			return nil, err
+		}
 	}
+	return r.registerSession(ctx, cwd, opts, result)
+}
+
+func (r *Runtime) registerSession(ctx context.Context, cwd string, opts SessionOptions, result acp.NewSessionResult) (*Session, error) {
 	session := &Session{
 		rt:      r,
 		id:      result.SessionID,
