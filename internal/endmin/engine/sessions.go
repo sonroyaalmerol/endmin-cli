@@ -50,6 +50,9 @@ func (e *Engine) resetRuntimeState() {
 	e.discover.ClearAwaiting()
 	e.discover.ClearSkipped()
 	e.impl.ClearSkipped()
+	e.scopeMu.Lock()
+	e.scopeTurns = nil
+	e.scopeMu.Unlock()
 }
 
 func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Block, map[string]any) {
@@ -61,6 +64,9 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 		return &workflow.Block{Block: true, Reason: reason}, nil
 	}
 	if block := e.fastBreakerBlock(ctx, marker, ev.ToolName, ev.Input); block != nil {
+		return block, nil
+	}
+	if block := e.scopeTurnBlock(ctx, marker, ev); block != nil {
 		return block, nil
 	}
 	switch ev.ToolName {

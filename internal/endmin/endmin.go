@@ -109,6 +109,6 @@ var (
 	ToolSets    = engine.ToolSets
 )
 
-func NewJudge(cfg ModelConfig, models ports.Models) engine.ScopeJudge {
+func NewJudge(cfg ModelConfig, models ports.Models) *scope.Checker {
 	return scope.NewChecker(cfg, models)
 }

@@ -23,6 +23,8 @@ const (
 	NotifyFastBreakerFmt     = "The fast Execute path tripped its breaker (%s); the workflow is returning to %s. Code tools are blocked; stop the fast work and end the turn."
 	NotifyFastWarnFmt        = "The fast Execute path exceeded its limits (%s); call workflow_control jump to %s with a brief that lists what changed and what remains."
 	NotifyFastYellowFmt      = "The fast Execute path is in the yellow zone (%s); it must summarize its state in execution.md and finish or hand off before red."
+	ErrScopeDriftFmt         = "You have left the %s stage contract: %s Return to the work this stage allows, or hand off with a valid outcome."
+	NotifyScopeDriftFmt      = "Scope drift in %s: %s"
 	ErrResearchNeedsDiscover = "Run discover_worker discovery for this run before saving the Research handoff."
 	ErrMidStageCannotEnd     = "Design and Plan cannot end the run. Use outcome advance, or blocked with the evidence for a recovery pass."
 	ErrHandoffBudget         = "Handoff rejected 5 times this turn. Stop retrying; record the blocking evidence in the handoff and use outcome blocked."

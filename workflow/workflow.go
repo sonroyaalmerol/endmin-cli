@@ -269,6 +269,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
+	judge := endmin.NewJudge(opts.Models, host)
 	host.engine = endmin.New(host, opts.Runner, opts.Doer, endmin.Config{
 		AgentDir:      opts.AgentDir,
 		Models:        opts.Models,
@@ -276,7 +277,8 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		Skills:        opts.Skills,
 		Env:           opts.Env,
 		NoAntigravity: opts.NoAntigravity,
-		Scope:         endmin.NewJudge(opts.Models, host),
+		Scope:         judge,
+		ScopeTurn:     judge,
 		Events: func(kind string, data any) {
 			host.emit(EventType(kind), host.SessionID(), data)
 		},

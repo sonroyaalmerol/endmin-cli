@@ -26,6 +26,7 @@ type Config struct {
 	Skills        worker.SkillSource
 	Events        func(kind string, data any)
 	Scope         ScopeJudge
+	ScopeTurn     ScopeTurn
 	Knowledge     Indexer
 	Env           []string
 	NoAntigravity bool
@@ -33,6 +34,10 @@ type Config struct {
 
 type ScopeJudge interface {
 	Judge(ctx context.Context, task string, o pipeline.Output) (pipeline.Verdict, string, error)
+}
+
+type ScopeTurn interface {
+	Turn(ctx context.Context, stage, contract, summary string) (bool, string, error)
 }
 
 type Update = worker.Update
@@ -108,12 +113,14 @@ type Engine struct {
 
 	mu             sync.Mutex
 	fastWindowMu   sync.Mutex
+	scopeMu        sync.Mutex
 	queued         *queuedTask
 	handoffReady   string
 	handoffRejects map[string]int
 	baseTools      []string
 	adhoc          map[string]struct{}
 	baselines      map[string]checks.Report
+	scopeTurns     map[string]*scopeTurnState
 }
 
 func New(host ports.Host, runner worker.Runner, doer llm.Doer, cfg Config) *Engine {
