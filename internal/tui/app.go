@@ -84,10 +84,12 @@ type app struct {
 	height int
 	layout frameLayout
 
-	tr   *transcript
-	ed   editor
-	comp *completer
-	sel  *selector
+	tr     *chat.Chat
+	common *common.Common
+	md     *common.Markdown
+	ed     editor
+	comp   *completer
+	sel    *selector
 
 	selKind       selectorKind
 	selPrompt     permissionPromptData
@@ -189,10 +191,11 @@ func New(ctx context.Context, opts Options) Model {
 	if a.driver == "" {
 		a.driver = a.settingValue("driver")
 	}
-	a.tr = newTranscript(a.st)
-	a.tr.setSize(a.width)
-	a.tr.setOptions(renderOpts{})
-	a.tr.setModelContext(a.model, a.primary, a.driver)
+	a.common = &common.Common{Styles: &a.st, Cwd: a.opts.Cwd, Home: a.opts.Home}
+	a.md = common.NewMarkdown(a.st)
+	a.tr = chat.New(a.common)
+	a.tr.SetOptions(a.expandTools, a.hideThink)
+	a.tr.SetModelContext(a.model, a.primary, a.driver)
 	a.ed = newEditor(a.width, a.st)
 	a.comp = newCompleter(commandList())
 	a.listenHook = func(sub *core.Subscription) tea.Cmd {
@@ -321,7 +324,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case renderTickMsg:
 		m.app.ticking = false
-		m.app.tr.tick()
+		m.app.tr.Tick()
 		cmds := make([]tea.Cmd, 0, 2)
 		if cmd := m.app.commitCmd(); cmd != nil {
 			cmds = append(cmds, cmd)
@@ -356,7 +359,6 @@ func (a *app) resize(width int) {
 	}
 	a.width = width
 	a.layout.width = width
-	a.tr.setSize(width)
 	a.ed.setSize(width)
 }
 
@@ -382,12 +384,12 @@ func (a *app) syncWork() {
 }
 
 func (a *app) notice(level, text string) {
-	a.tr.pushNotice(level, text)
+	a.tr.PushNotice(level, text)
 }
 
 func (a *app) commitCmd() tea.Cmd {
-	text, items, ok := a.tr.commit()
-	if !ok {
+	text, items := a.tr.CommitReady(a.width)
+	if items == nil {
 		return nil
 	}
 	if last := lastAssistantText(items); last != "" {
@@ -428,7 +430,7 @@ func (a *app) events(evs []core.Event) tea.Cmd {
 }
 
 func (a *app) live() bool {
-	return a.tr.backlog() || a.working()
+	return a.tr.Backlog() || a.working()
 }
 
 func (a *app) armTick() tea.Cmd {
@@ -485,8 +487,8 @@ func (a *app) rearm() tea.Cmd {
 
 func (a *app) handleEvent(ev core.Event) {
 	data := decode(ev)
-	a.tr.setModelContext(a.modelFor(ev.SessionID), a.primary, a.driver)
-	if a.tr.apply(ev) {
+	a.tr.SetModelContext(a.modelFor(ev.SessionID), a.primary, a.driver)
+	if applyEvent(a.tr, ev) {
 		a.exitArmed = false
 	}
 	switch ev.Type {
@@ -595,7 +597,7 @@ func (a *app) applyActiveModel(sessionID, model string) {
 	if a.primary == "" && !a.working() {
 		a.primary = model
 	}
-	a.tr.setModelContext(a.modelFor(sessionID), a.primary, a.driver)
+	a.tr.SetModelContext(a.modelFor(sessionID), a.primary, a.driver)
 }
 
 func (a *app) setPrimary(model string) {
@@ -604,12 +606,12 @@ func (a *app) setPrimary(model string) {
 	if a.activeSession != "" {
 		a.sessionModels[a.activeSession] = model
 	}
-	a.tr.setModelContext(model, a.primary, a.driver)
+	a.tr.SetModelContext(model, a.primary, a.driver)
 }
 
 func (a *app) movePending() {
 	for _, item := range a.pending {
-		a.tr.pushUser(item.text)
+		a.tr.PushUser(item.text)
 	}
 	a.pending = nil
 }
@@ -633,7 +635,7 @@ func (a *app) submit(text string, followUp bool) tea.Cmd {
 	if a.journal == nil && a.run == nil {
 		a.openJournal(text)
 	}
-	a.tr.pushUser(text)
+	a.tr.PushUser(text)
 	cmds := []tea.Cmd{a.commitCmd()}
 	if a.run == nil {
 		if a.startPend {
@@ -1000,11 +1002,11 @@ func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case "ctrl+o":
 		a.expandTools = !a.expandTools
-		a.tr.setOptions(renderOpts{expandTools: a.expandTools, hideThinking: a.hideThink})
+		a.tr.SetOptions(a.expandTools, a.hideThink)
 		return nil
 	case "ctrl+t":
 		a.hideThink = !a.hideThink
-		a.tr.setOptions(renderOpts{expandTools: a.expandTools, hideThinking: a.hideThink})
+		a.tr.SetOptions(a.expandTools, a.hideThink)
 		return nil
 	case "ctrl+g":
 		return a.ed.externalEditor()
@@ -1460,18 +1462,7 @@ func (a *app) content() string {
 }
 
 func (a *app) liveView(budget int) string {
-	live := a.tr.render()
-	if live == "" {
-		return ""
-	}
-	lines := common.WrapRows(live, a.width)
-	if budget < 3 {
-		budget = 3
-	}
-	if len(lines) > budget {
-		lines = lines[len(lines)-budget:]
-	}
-	return strings.Join(lines, "\n")
+	return a.tr.RenderLive(a.width, budget)
 }
 
 func rowsOf(parts []string, width int) int {

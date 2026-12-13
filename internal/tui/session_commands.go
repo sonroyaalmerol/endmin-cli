@@ -69,7 +69,7 @@ func (a *app) exportID() string {
 func (a *app) copyCommand() tea.Cmd {
 	text := a.lastAssistant
 	if strings.TrimSpace(text) == "" {
-		text = lastAssistantText(a.tr.items())
+		text = lastAssistantText(a.tr.Items())
 	}
 	if strings.TrimSpace(text) == "" {
 		a.notice("warning", "no assistant message to copy")

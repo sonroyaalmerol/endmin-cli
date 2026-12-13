@@ -40,10 +40,115 @@ func toolUpdate(call acp.ToolCallUpdate) core.Event {
 	return core.Event{Type: eventToolCallUpdate, Data: call}
 }
 
-func newTestTranscript() *transcript {
-	tr := newTranscript(newStyles())
-	tr.setSize(80)
-	return tr
+type renderOpts struct {
+	expandTools  bool
+	hideThinking bool
+	now          time.Time
+}
+
+type testChat struct {
+	*chat.Chat
+	width int
+	ctx   restoreContext
+}
+
+func newTestCommon() *common.Common {
+	st := newStyles()
+	return &common.Common{Styles: &st}
+}
+
+func newTestTranscript() *testChat {
+	shared := newTestCommon()
+	return &testChat{
+		Chat:  chat.New(shared),
+		width: 80,
+		ctx:   restoreContext{common: shared, md: common.NewMarkdown(*shared.Styles)},
+	}
+}
+
+func (t *testChat) setSize(width int) {
+	t.width = width
+}
+
+func (t *testChat) setOptions(opts renderOpts) {
+	t.Chat.SetOptions(opts.expandTools, opts.hideThinking)
+	t.Chat.SetNow(opts.now)
+}
+
+func (t *testChat) setModelContext(current, primary, driver string) {
+	t.Chat.SetModelContext(current, primary, driver)
+	t.ctx.primary = primary
+	t.ctx.driver = driver
+}
+
+func (t *testChat) apply(ev core.Event) bool {
+	return applyEvent(t.Chat, ev)
+}
+
+func (t *testChat) render() string {
+	return t.Chat.Render(t.width)
+}
+
+func (t *testChat) commit() (string, []list.Item, bool) {
+	text, items := t.Chat.CommitReady(t.width)
+	return text, items, items != nil
+}
+
+func (t *testChat) commitPrefix() (string, bool) {
+	text, _, ok := t.commit()
+	return text, ok && text != ""
+}
+
+func (t *testChat) commitAll() (string, []list.Item, bool) {
+	return t.Chat.CommitAll(t.width)
+}
+
+func (t *testChat) pushUser(text string) {
+	t.Chat.PushUser(text)
+}
+
+func (t *testChat) pushNotice(level, text string) {
+	t.Chat.PushNotice(level, text)
+}
+
+func (t *testChat) pushBlock(text, rendered string) {
+	t.Chat.PushNote(text, rendered)
+}
+
+func (t *testChat) pushBanner(name string) {
+	t.Chat.PushBanner(name)
+}
+
+func (t *testChat) restoreItem(saved savedBlock) list.Item {
+	return t.ctx.item(saved)
+}
+
+func (t *testChat) tick() bool {
+	return t.Chat.Tick()
+}
+
+func (t *testChat) backlog() bool {
+	return t.Chat.Backlog()
+}
+
+func (t *testChat) revealAll() {
+	t.Chat.RevealAll()
+}
+
+func (t *testChat) finishTurn() {
+	t.Chat.FinishTurn()
+}
+
+func (t *testChat) empty() bool {
+	return t.Chat.Empty()
+}
+
+func (t *testChat) len() int {
+	return t.Chat.Len()
+}
+
+func (t *testChat) items() []list.Item {
+	return t.Chat.Items()
 }
 
 func TestTranscriptAccumulatesChunks(t *testing.T) {
@@ -575,7 +680,7 @@ func BenchmarkLiveRender8K(b *testing.B) {
 }
 
 func TestTranscriptThinkingWordWraps(t *testing.T) {
-	tr := newTranscript(newStyles())
+	tr := newTestTranscript()
 	tr.setSize(120)
 	text := strings.Repeat("THINK-ALPHA reasoning about the repository layout in detail. ", 12)
 	tr.apply(thoughtChunk(text))
@@ -590,7 +695,7 @@ func TestTranscriptThinkingWordWraps(t *testing.T) {
 }
 
 func TestTranscriptNoticeWrapsWithinWidth(t *testing.T) {
-	tr := newTranscript(newStyles())
+	tr := newTestTranscript()
 	tr.setSize(40)
 	text := strings.Repeat("operator guidance needed before the workflow continues ", 4)
 	tr.pushNotice("info", text)

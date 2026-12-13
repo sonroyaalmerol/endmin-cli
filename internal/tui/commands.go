@@ -128,7 +128,7 @@ func hotkeyBlockRows() []blockRow {
 
 func (a *app) hotkeysCommand() tea.Cmd {
 	styled, plain := renderInfoBlock(a.st, "Hotkeys", hotkeyBlockRows())
-	a.tr.pushBlock(plain, styled)
+	a.tr.PushNote(plain, styled)
 	return a.commitCmd()
 }
 

@@ -101,7 +101,7 @@ func (a *app) providersCommand() tea.Cmd {
 	}
 	rows = append(rows, blockRow{label: "driver", value: driver})
 	styled, plain := renderInfoBlock(a.st, "Providers", rows)
-	a.tr.pushBlock(plain, styled)
+	a.tr.PushNote(plain, styled)
 	return a.commitCmd()
 }
 

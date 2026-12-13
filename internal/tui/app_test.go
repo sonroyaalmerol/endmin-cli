@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
@@ -174,7 +175,7 @@ func TestStreamingCommitsOnceAtTurnEnd(t *testing.T) {
 	m = startTestRun(t, m)
 	m = step(t, m, eventMsg{ev: messageChunk("Hello, ")})
 	m = step(t, m, eventMsg{ev: messageChunk("world")})
-	m.app.tr.revealAll()
+	m.app.tr.RevealAll()
 
 	if view := stripped(m.View().Content); !strings.Contains(view, "Hello, world") {
 		t.Fatalf("view = %q", view)
@@ -256,7 +257,7 @@ func TestThinkingToggle(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m = startTestRun(t, m)
 	m = step(t, m, eventMsg{ev: thoughtChunk("secret reasoning")})
-	m.app.tr.revealAll()
+	m.app.tr.RevealAll()
 	if view := stripped(m.View().Content); !strings.Contains(view, "secret reasoning") {
 		t.Fatalf("view = %q", view)
 	}
@@ -804,9 +805,9 @@ func TestBatchEventsMatchSingleEvents(t *testing.T) {
 	batch, _, _ := newTestApp(t)
 	batch = startTestRun(t, batch)
 	batch = step(t, batch, eventsMsg{evs: evs})
-	single.app.tr.revealAll()
-	batch.app.tr.revealAll()
-	if got, want := stripped(batch.tr.render()), stripped(single.tr.render()); got != want {
+	single.app.tr.RevealAll()
+	batch.app.tr.RevealAll()
+	if got, want := stripped(batch.tr.Render(batch.width)), stripped(single.tr.Render(single.width)); got != want {
 		t.Fatalf("batch render = %q, want %q", got, want)
 	}
 }
@@ -934,8 +935,8 @@ func TestContentClipsLiveRegionToHeight(t *testing.T) {
 			m.resize(size.w)
 			m.height = size.h
 			m.layout.resize(size.h)
-			m.app.tr.apply(messageChunk(strings.Repeat("a long line of live assistant text that keeps streaming\n", 200)))
-			m.app.tr.revealAll()
+			applyEvent(m.app.tr, messageChunk(strings.Repeat("a long line of live assistant text that keeps streaming\n", 200)))
+			m.app.tr.RevealAll()
 			if rows := common.VisualRows(m.content(), size.w); rows > size.h {
 				t.Fatalf("content rows = %d, want at most %d", rows, size.h)
 			}
@@ -951,7 +952,7 @@ func TestContentClipsLiveRegionToHeight(t *testing.T) {
 			if !strings.Contains(stripped(tail), "───") {
 				t.Fatalf("tail = %q, want the editor rules above the footer", stripped(tail))
 			}
-			m.app.tr.clear()
+			m.app.tr.Clear()
 			shrunk := m.view()
 			if rows := common.VisualRows(shrunk, size.w); rows != size.h {
 				t.Fatalf("shrunk view rows = %d, want %d", rows, size.h)
@@ -975,9 +976,9 @@ func TestUserModelSwitchUpdatesPrimary(t *testing.T) {
 		t.Fatalf("active session model = %q, want the switched model", got)
 	}
 	m.handleEvent(messageChunk("after the switch"))
-	m.tr.revealAll()
-	m.tr.finishTurn()
-	if text := stripped(m.tr.render()); strings.Contains(text, "◆") {
+	m.tr.RevealAll()
+	m.tr.FinishTurn()
+	if text := stripped(m.tr.Render(m.width)); strings.Contains(text, "◆") {
 		t.Fatalf("block after the switch was labelled: %q", text)
 	}
 }
@@ -1000,9 +1001,9 @@ func TestModelUpdateTracksSessionsAndPrimaryFallback(t *testing.T) {
 	}
 }
 
-func firstShown(t *testing.T, tr *transcript) int {
+func firstShown(t *testing.T, tr interface{ Items() []list.Item }) int {
 	t.Helper()
-	items := tr.items()
+	items := tr.Items()
 	if len(items) == 0 {
 		t.Fatal("the transcript has no items")
 	}

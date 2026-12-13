@@ -66,8 +66,8 @@ func checkGolden(t *testing.T, name, got string) {
 	t.Fatalf("golden %s differs", name)
 }
 
-func newGoldenTranscript(width int) *transcript {
-	tr := newTranscript(newStyles())
+func newGoldenTranscript(width int) *testChat {
+	tr := newTestTranscript()
 	tr.setSize(width)
 	tr.setOptions(renderOpts{now: fixedNow()})
 	return tr
@@ -438,8 +438,8 @@ func TestGoldenViewBusy(t *testing.T) {
 	m.activeRun = true
 	m.workStart = fixedNow().Add(-3 * time.Second)
 	m.run = newFakeRun()
-	m.tr.apply(messageChunk("Streaming the answer while the frame stays pinned to the bottom."))
-	m.tr.revealAll()
+	applyEvent(m.tr, messageChunk("Streaming the answer while the frame stays pinned to the bottom."))
+	m.tr.RevealAll()
 	checkGolden(t, "view-busy-120", m.View().Content)
 }
 

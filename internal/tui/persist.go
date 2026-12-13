@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/session"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
 )
 
@@ -238,7 +239,7 @@ func (a *app) closeJournal(clean bool) {
 }
 
 func (a *app) flushTranscript() string {
-	text, blocks, ok := a.tr.commitAll()
+	text, blocks, ok := a.tr.CommitAll(a.width)
 	if !ok {
 		return ""
 	}
@@ -333,7 +334,7 @@ func (a *app) resumeFrom(path string) tea.Cmd {
 		if a.primary == "" {
 			a.primary = checkpoint.Model
 		}
-		a.tr.setModelContext(a.model, a.primary, a.driver)
+		a.tr.SetModelContext(a.model, a.primary, a.driver)
 	}
 	if checkpoint.Effort != "" {
 		a.effort = checkpoint.Effort
@@ -433,16 +434,64 @@ func (a *app) replayText(blocks []savedBlock, path string) string {
 }
 
 func (a *app) renderBlocks(blocks []savedBlock) string {
-	tr := newTranscript(a.st)
-	tr.setSize(a.width)
-	tr.setOptions(renderOpts{expandTools: a.expandTools, hideThinking: a.hideThink})
-	tr.setModelContext(a.model, a.primary, a.driver)
-	tr.restoreBlocks(blocks)
-	text, _, ok := tr.commit()
-	if !ok {
-		return ""
-	}
+	c := chat.New(a.common)
+	c.SetOptions(a.expandTools, a.hideThink)
+	c.SetModelContext(a.model, a.primary, a.driver)
+	c.Restore(a.restoreItems(blocks))
+	text, _ := c.CommitReady(a.width)
 	return text
+}
+
+type restoreContext struct {
+	common  *common.Common
+	md      *common.Markdown
+	primary string
+	driver  string
+}
+
+func (ctx restoreContext) items(blocks []savedBlock) []list.Item {
+	items := make([]list.Item, 0, len(blocks))
+	for _, saved := range blocks {
+		items = append(items, ctx.item(saved))
+	}
+	return items
+}
+
+func (ctx restoreContext) item(saved savedBlock) list.Item {
+	switch saved.Kind {
+	case kindUser:
+		return chat.NewUserItem(ctx.common, ctx.md, saved.Text)
+	case kindBanner:
+		return chat.NewBannerItem(ctx.common, ctx.md, saved.Text, saved.Model, ctx.primary, ctx.driver)
+	case kindAssistant:
+		return chat.NewAssistantItem(ctx.common, ctx.md, saved.Model).Restore(saved.Text)
+	case kindThinking:
+		return chat.NewThinkingItem(ctx.common, ctx.md, saved.Model).Restore(saved.Text)
+	case kindTool:
+		call := chat.ToolCall{}
+		if saved.Tool != nil {
+			call = *saved.Tool
+		}
+		return chat.NewToolItem(ctx.common, ctx.md, saved.Model, chat.ToolCall{}, false, time.Time{}).Restore(call)
+	case kindPlan:
+		return chat.NewPlanItem(ctx.common, ctx.md, saved.Model).Restore(saved.Plan)
+	}
+	if strings.HasPrefix(saved.Text, "── Stage: ") {
+		return chat.NewBannerItem(ctx.common, ctx.md, saved.Text, saved.Model, ctx.primary, ctx.driver)
+	}
+	return chat.NewNoticeItem(ctx.common, ctx.md, saved.Level, saved.Text, "")
+}
+
+func (a *app) restoreContext() restoreContext {
+	return restoreContext{common: a.common, md: a.md, primary: a.primary, driver: a.driver}
+}
+
+func (a *app) restoreItems(blocks []savedBlock) []list.Item {
+	return a.restoreContext().items(blocks)
+}
+
+func (a *app) restoreItem(saved savedBlock) list.Item {
+	return a.restoreContext().item(saved)
 }
 
 func (a *app) resetSession() {

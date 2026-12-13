@@ -219,6 +219,21 @@ func eventTime(at time.Time) time.Time {
 	return at
 }
 
+func (c *Chat) ApplyPlan(entries []PlanEntry) {
+	items := c.l.Items()
+	for i := len(items) - 1; i >= 0; i-- {
+		item, ok := items[i].(*PlanItem)
+		if !ok || item.Final() {
+			continue
+		}
+		item.SetEntries(entries)
+		return
+	}
+	item := NewPlanItem(c.common, c.md, c.current)
+	item.SetEntries(entries)
+	c.Append(item)
+}
+
 func (c *Chat) finalizeOthers(keep list.Item) {
 	for _, item := range c.l.Items() {
 		if keep != nil && item == keep {
