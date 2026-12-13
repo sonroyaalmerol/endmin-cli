@@ -347,3 +347,39 @@ func TestListCapsAt500(t *testing.T) {
 		t.Fatalf("infos = %d, want 500", len(infos))
 	}
 }
+
+func TestJournalCleanReflectsLastClose(t *testing.T) {
+	store := newStore(t)
+	journal, err := store.Create(t.TempDir(), nil, "title")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := journal.Path()
+	if err := journal.Close(true); err != nil {
+		t.Fatal(err)
+	}
+	log, err := session.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !log.Clean {
+		t.Fatal("a clean close must be recorded")
+	}
+	reopened, _, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.AppendBlock(raw(`{"kind":"user","text":"after close"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.Close(false); err != nil {
+		t.Fatal(err)
+	}
+	log, err = session.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log.Clean {
+		t.Fatal("a record after a close must clear clean")
+	}
+}

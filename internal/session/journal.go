@@ -247,13 +247,19 @@ func (j *Journal) setErr(err error) {
 }
 
 func (j *Journal) run() {
+	failed := false
 	for line := range j.ch {
+		if failed {
+			continue
+		}
 		if _, err := j.file.Write(line); err != nil {
 			j.setErr(err)
+			failed = true
 			continue
 		}
 		if err := j.file.Sync(); err != nil {
 			j.setErr(err)
+			failed = true
 		}
 	}
 	close(j.done)
@@ -335,6 +341,9 @@ func applyRecord(log *Log, line []byte) {
 	}
 	if err := json.Unmarshal(line, &kind); err != nil {
 		return
+	}
+	if kind.Type != recordHeader && kind.Type != recordClose {
+		log.Clean = false
 	}
 	switch kind.Type {
 	case recordHeader:
