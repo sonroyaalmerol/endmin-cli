@@ -24,6 +24,7 @@ type editor struct {
 	draft   string
 	kill    string
 	width   int
+	mask    bool
 }
 
 func newEditor(width int, st styles) editor {
@@ -228,7 +229,25 @@ func (e *editor) view(st styles, effort string) string {
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(st.thinkingFor(effort).GetForeground()).
 		Width(e.width)
-	return border.Render(e.ta.View())
+	if !e.mask {
+		return border.Render(e.ta.View())
+	}
+	return border.Render(e.maskedText())
+}
+
+func (e *editor) maskedText() string {
+	value := e.ta.Value()
+	line := e.ta.Line()
+	column := e.ta.Column()
+	e.ta.SetValue(strings.Repeat("•", len([]rune(value))))
+	view := e.ta.View()
+	e.ta.SetValue(value)
+	e.ta.MoveToBegin()
+	for i := 0; i < line; i++ {
+		e.ta.CursorDown()
+	}
+	e.ta.SetCursorColumn(column)
+	return view
 }
 
 func (e *editor) externalEditor() tea.Cmd {

@@ -38,6 +38,7 @@ type Options struct {
 	Continue bool
 	Resume   bool
 	AgentDir string
+	Config   Config
 }
 
 type pendingKind int
@@ -61,6 +62,7 @@ const (
 	selPermission
 	selUI
 	selResume
+	selDialog
 )
 
 type Model struct {
@@ -119,6 +121,7 @@ type app struct {
 	blockCount int
 	inTurn     bool
 	pickPrompt string
+	dlg        *dialog
 }
 
 func New(ctx context.Context, opts Options) Model {
@@ -271,6 +274,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case renderTickMsg:
 		return m, nil
+	case configResultMsg:
+		if msg.text != "" {
+			m.app.notice(msg.level, msg.text)
+		}
+		var next tea.Cmd
+		if msg.next != nil {
+			next = msg.next()
+		}
+		return m, tea.Batch(m.app.commitCmd(), next)
 	default:
 		return m, m.app.forward(msg)
 	}
@@ -686,7 +698,24 @@ func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		a.refreshCompletion()
 		return cmd
 	}
+	if a.dlg != nil && a.dlg.ask != nil {
+		ask := a.dlg.ask
+		switch key {
+		case "enter":
+			return a.submitAsk(ask)
+		case "esc":
+			return a.cancelAsk()
+		}
+		cmd := a.ed.update(msg)
+		a.comp.close()
+		return cmd
+	}
 	if a.sel != nil {
+		if a.selKind == selDialog && a.dlg != nil && a.dlg.keys != nil {
+			if cmd, handled := a.dlg.keys(key); handled {
+				return cmd
+			}
+		}
 		if key == "ctrl+c" {
 			if a.selKind == selPermission {
 				if _, ok := rejectOption(a.selPrompt); !ok {
@@ -932,6 +961,13 @@ func (a *app) chooseSelector(item selectorItem) tea.Cmd {
 		request := a.selUI
 		a.clearUI()
 		return a.respondUI(request, item.id, true)
+	case selDialog:
+		dlg := a.dlg
+		if dlg == nil || dlg.onPick == nil {
+			a.cancelDialog()
+			return nil
+		}
+		return dlg.onPick(item)
 	case selResume:
 		a.closeSelector()
 		if strings.HasSuffix(item.label, inUseSuffix) && item.id != a.journalPath() {
@@ -959,6 +995,8 @@ func (a *app) cancelSelector() tea.Cmd {
 		request := a.selUI
 		a.clearUI()
 		return a.respondUI(request, "", false)
+	case selDialog:
+		a.cancelDialog()
 	default:
 		kind := a.selKind
 		a.closeSelector()
@@ -1141,6 +1179,9 @@ func (a *app) view() string {
 	if a.sel != nil {
 		parts = append(parts, a.sel.view(a.width, a.st))
 	} else {
+		if a.dlg != nil && a.dlg.ask != nil {
+			parts = append(parts, a.st.accent.Render(a.dlg.ask.prompt))
+		}
 		if a.uiReq != nil && a.uiReq.Title != "" {
 			parts = append(parts, a.st.accent.Render(a.uiReq.Title))
 		}

@@ -2,10 +2,15 @@ package tui
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pubsub"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 type fakeBackend struct {
@@ -184,3 +189,199 @@ func (r *fakeRun) recordedUI() []fakeUICall {
 
 var _ Backend = (*fakeBackend)(nil)
 var _ Runner = (*fakeRun)(nil)
+
+type fakeConfig struct {
+	mu        sync.Mutex
+	entries   map[string]settings.Entry
+	chains    []configops.Slot
+	providers []configops.ProviderStatus
+	stored    []string
+	token     string
+	identity  string
+	agyReady  bool
+	agyURL    string
+	agyEmail  string
+	calls     []string
+}
+
+func newFakeConfig() *fakeConfig {
+	return &fakeConfig{entries: map[string]settings.Entry{}}
+}
+
+func (f *fakeConfig) seed(key, value string) *fakeConfig {
+	def, ok := settings.Lookup(key)
+	if !ok {
+		panic("unknown setting " + key)
+	}
+	f.entries[key] = settings.Entry{Def: def, Value: value, Source: settings.SourceDB}
+	return f
+}
+
+func (f *fakeConfig) record(call string) {
+	f.calls = append(f.calls, call)
+}
+
+func (f *fakeConfig) callsMade() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+func (f *fakeConfig) value(key string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.entries[key].Value
+}
+
+func (f *fakeConfig) Settings() ([]settings.Entry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]settings.Entry, 0, len(f.entries))
+	for _, entry := range f.entries {
+		out = append(out, entry)
+	}
+	slices.SortFunc(out, func(a, b settings.Entry) int { return strings.Compare(a.Key, b.Key) })
+	return out, nil
+}
+
+func (f *fakeConfig) Set(key, value string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("set " + key + "=" + value)
+	def, ok := settings.Lookup(key)
+	if !ok {
+		return false, fmt.Errorf("unknown setting %q", key)
+	}
+	f.entries[key] = settings.Entry{Def: def, Value: value, Source: settings.SourceDB}
+	return def.Apply == settings.ApplyRestart, nil
+}
+
+func (f *fakeConfig) Unset(key string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("unset " + key)
+	def, ok := settings.Lookup(key)
+	if !ok {
+		return false, fmt.Errorf("unknown setting %q", key)
+	}
+	delete(f.entries, key)
+	return def.Apply == settings.ApplyRestart, nil
+}
+
+func (f *fakeConfig) Chains() ([]configops.Slot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]configops.Slot(nil), f.chains...), nil
+}
+
+func (f *fakeConfig) SetChain(kind, name string, list []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("setchain " + kind + " " + name + "=" + strings.Join(list, ","))
+	for i := range f.chains {
+		if f.chains[i].Kind == kind && f.chains[i].Name == name {
+			f.chains[i].List = append([]string(nil), list...)
+			f.chains[i].Default = false
+		}
+	}
+	return nil
+}
+
+func (f *fakeConfig) ResetChain(kind, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("resetchain " + kind + " " + name)
+	for i := range f.chains {
+		if f.chains[i].Kind == kind && f.chains[i].Name == name {
+			f.chains[i].List = nil
+			f.chains[i].Default = true
+		}
+	}
+	return nil
+}
+
+func (f *fakeConfig) ResetAllChains() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("resetall")
+	f.chains = nil
+	return nil
+}
+
+func (f *fakeConfig) Providers() ([]configops.ProviderStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]configops.ProviderStatus(nil), f.providers...), nil
+}
+
+func (f *fakeConfig) StoredProviders() ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.stored...), nil
+}
+
+func (f *fakeConfig) Login(provider, key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("login " + provider)
+	f.stored = append(f.stored, provider)
+	slices.Sort(f.stored)
+	return nil
+}
+
+func (f *fakeConfig) Logout(provider string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("logout " + provider)
+	kept := f.stored[:0]
+	for _, name := range f.stored {
+		if name != provider {
+			kept = append(kept, name)
+		}
+	}
+	f.stored = kept
+	return nil
+}
+
+func (f *fakeConfig) AgyLoginAvailable() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.agyReady
+}
+
+func (f *fakeConfig) AgyStart() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("agystart")
+	return f.agyURL, nil
+}
+
+func (f *fakeConfig) AgyComplete(ctx context.Context, code string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("agycomplete " + code)
+	return f.agyEmail, nil
+}
+
+func (f *fakeConfig) AgySaveToken(raw string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("agytoken")
+	f.token = raw
+	return nil
+}
+
+func (f *fakeConfig) AgyIdentity() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.identity
+}
+
+func (f *fakeConfig) AgyLogout() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("agylogout")
+	f.token = ""
+	f.identity = ""
+	return nil
+}
