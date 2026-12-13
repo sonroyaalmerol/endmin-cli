@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 )
 
 const (
@@ -54,38 +55,16 @@ type turnEndData struct {
 	ErrorMessage string `json:"errorMessage"`
 }
 
-type contentBlockData struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
-}
+type contentBlockData = chat.ContentBlock
+
+type toolContentData = chat.ToolContent
+
+type toolLocationData = chat.ToolLocation
+
+type toolCallData = chat.ToolCall
 
 type textChunkData struct {
 	Content contentBlockData `json:"content"`
-}
-
-type toolContentData struct {
-	Type    string            `json:"type"`
-	Content *contentBlockData `json:"content"`
-	Path    string            `json:"path"`
-	OldText *string           `json:"oldText"`
-	NewText string            `json:"newText"`
-}
-
-type toolLocationData struct {
-	Path string `json:"path"`
-	Line *int   `json:"line"`
-}
-
-type toolCallData struct {
-	ToolCallID string            `json:"toolCallId"`
-	Title      string            `json:"title"`
-	Name       string            `json:"name"`
-	Kind       string            `json:"kind"`
-	Status     string            `json:"status"`
-	Content    []toolContentData `json:"content"`
-	Locations  []toolLocationData
-	RawInput   json.RawMessage `json:"rawInput"`
-	RawOutput  json.RawMessage `json:"rawOutput"`
 }
 
 type permissionOptionData struct {
@@ -124,11 +103,7 @@ type usageData struct {
 	Meta *usageMetaData `json:"_meta"`
 }
 
-type planEntryData struct {
-	Content  string `json:"content"`
-	Priority string `json:"priority"`
-	Status   string `json:"status"`
-}
+type planEntryData = chat.PlanEntry
 
 type planData struct {
 	Entries []planEntryData `json:"entries"`

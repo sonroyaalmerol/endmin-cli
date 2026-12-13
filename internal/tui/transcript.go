@@ -12,7 +12,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
@@ -58,14 +60,159 @@ type renderOpts struct {
 	now          time.Time
 }
 
-type blockState struct {
-	model string
-	kind  blockKind
-	has   bool
+type blockItem struct {
+	*list.Versioned
+	tr    *transcript
+	block transcriptBlock
+}
+
+func newBlockItem(tr *transcript, block transcriptBlock) *blockItem {
+	return &blockItem{Versioned: &list.Versioned{}, tr: tr, block: block}
+}
+
+func (i *blockItem) Render(width int) string {
+	return i.tr.renderBlock(&i.block, width)
+}
+
+func (i *blockItem) Model() string {
+	return i.block.model
+}
+
+func (i *blockItem) Text() string {
+	return i.block.text
+}
+
+func (i *blockItem) Level() string {
+	return i.block.level
+}
+
+func (i *blockItem) Tool() chat.ToolCall {
+	return i.block.tool
+}
+
+func (i *blockItem) Plan() []chat.PlanEntry {
+	return i.block.plan
+}
+
+func (i *blockItem) Shown() int {
+	return i.block.shown
+}
+
+func (i *blockItem) SetShown(shown int) {
+	if i.block.shown == shown {
+		return
+	}
+	i.block.shown = shown
+	i.Bump()
+}
+
+func (i *blockItem) Kind() string {
+	return blockKindName(i.block.kind)
+}
+
+func (i *blockItem) GroupRole() chat.GroupRole {
+	return blockGroupRole(i.block.kind)
+}
+
+func (i *blockItem) Final() bool {
+	return i.block.final
+}
+
+func (i *blockItem) SetFinal(value bool) {
+	if i.block.final == value {
+		return
+	}
+	i.block.final = value
+	i.Bump()
+}
+
+func (i *blockItem) CanFinalize() bool {
+	return !(i.block.kind == blockTool && !toolTerminal(i.block.tool.Status))
+}
+
+func (i *blockItem) AppendText(text string) {
+	if text == "" {
+		return
+	}
+	i.block.text += text
+	i.Bump()
+}
+
+func (i *blockItem) SetPlan(entries []planEntryData) {
+	i.block.plan = entries
+	i.Bump()
+}
+
+func (i *blockItem) MergeTool(call toolCallData) {
+	mergeTool(&i.block.tool, call)
+	i.Bump()
+}
+
+func (i *blockItem) RevealAll() {
+	if !revealingKind(i.block.kind) || i.block.shown == len(i.block.text) {
+		return
+	}
+	i.block.shown = len(i.block.text)
+	i.Bump()
+}
+
+func (i *blockItem) RevealTick() {
+	if !revealingKind(i.block.kind) || i.block.shown >= len(i.block.text) {
+		return
+	}
+	remaining := utf8.RuneCountInString(i.block.text[i.block.shown:])
+	i.advance(max(minRevealRunes, remaining/revealDivisor))
+}
+
+func (i *blockItem) Revealed() bool {
+	return !revealingKind(i.block.kind) || i.block.shown >= len(i.block.text)
+}
+
+func (i *blockItem) advance(n int) {
+	if n <= 0 {
+		return
+	}
+	for step := 0; step < n && i.block.shown < len(i.block.text); step++ {
+		_, size := utf8.DecodeRuneInString(i.block.text[i.block.shown:])
+		if size <= 0 {
+			size = 1
+		}
+		i.block.shown += size
+	}
+	i.Bump()
+}
+
+func blockKindName(kind blockKind) string {
+	switch kind {
+	case blockUser:
+		return kindUser
+	case blockAssistant:
+		return kindAssistant
+	case blockThinking:
+		return kindThinking
+	case blockTool:
+		return kindTool
+	case blockPlan:
+		return kindPlan
+	case blockBanner:
+		return kindBanner
+	}
+	return kindNotice
+}
+
+func blockGroupRole(kind blockKind) chat.GroupRole {
+	switch kind {
+	case blockUser, blockBanner:
+		return chat.RoleReset
+	case blockNotice:
+		return chat.RoleNeutral
+	}
+	return chat.RoleMember
 }
 
 type transcript struct {
-	blocks  []transcriptBlock
+	chat    *chat.Chat
+	common  *common.Common
 	st      styles.Styles
 	md      *common.Markdown
 	width   int
@@ -73,11 +220,17 @@ type transcript struct {
 	current string
 	primary string
 	driver  string
-	state   blockState
 }
 
 func newTranscript(st styles.Styles) *transcript {
-	return &transcript{st: st, md: common.NewMarkdown(st), width: 80}
+	shared := &common.Common{Styles: &st}
+	return &transcript{
+		chat:   chat.New(shared),
+		common: shared,
+		st:     st,
+		md:     common.NewMarkdown(st),
+		width:  80,
+	}
 }
 
 func (t *transcript) setSize(width int) {
@@ -88,45 +241,47 @@ func (t *transcript) setSize(width int) {
 
 func (t *transcript) setOptions(opts renderOpts) {
 	t.opts = opts
+	t.chat.SetOptions(opts.expandTools, opts.hideThinking)
+	t.chat.SetNow(opts.now)
 }
 
 func (t *transcript) setModelContext(current, primary, driver string) {
 	t.current = current
 	t.primary = primary
 	t.driver = driver
+	t.chat.SetModelContext(current, primary, driver)
 }
 
 func (t *transcript) empty() bool {
-	return len(t.blocks) == 0
+	return t.chat.Empty()
+}
+
+func (t *transcript) len() int {
+	return t.chat.Len()
+}
+
+func (t *transcript) items() []list.Item {
+	return t.chat.Items()
+}
+
+func (t *transcript) clear() {
+	t.chat.Clear()
 }
 
 func (t *transcript) pushUser(text string) {
-	t.finalizeOthers(blockUser)
-	t.blocks = append(t.blocks, transcriptBlock{kind: blockUser, text: text, final: true})
+	t.chat.PushUser(text)
 }
 
 func (t *transcript) pushNotice(level, text string) {
-	if strings.TrimSpace(text) == "" {
-		return
-	}
-	t.finalizeOthers(blockNotice)
-	t.blocks = append(t.blocks, transcriptBlock{kind: blockNotice, level: level, text: text, final: true})
-}
-
-func (t *transcript) pushBanner(name string) {
-	if strings.TrimSpace(name) == "" {
-		return
-	}
-	t.finalizeOthers(blockBanner)
-	t.blocks = append(t.blocks, transcriptBlock{kind: blockBanner, text: "── Stage: " + name, model: t.current, final: true})
+	t.chat.PushNotice(level, text)
 }
 
 func (t *transcript) pushBlock(text, rendered string) {
-	if strings.TrimSpace(text) == "" {
-		return
-	}
-	t.finalizeOthers(blockNotice)
-	t.blocks = append(t.blocks, transcriptBlock{kind: blockNotice, text: text, render: rendered, final: true})
+	t.chat.PushNote(text, rendered)
+}
+
+func (t *transcript) pushBanner(name string) {
+	t.chat.PushBanner(name)
 }
 
 func (t *transcript) apply(ev core.Event) bool {
@@ -212,61 +367,46 @@ func (t *transcript) appendText(kind blockKind, text string) {
 	if text == "" {
 		return
 	}
-	last := len(t.blocks) - 1
-	if last >= 0 && t.blocks[last].kind == kind && !t.blocks[last].final {
-		t.blocks[last].text += text
+	if last, ok := t.chat.Last().(*blockItem); ok && last.block.kind == kind && !last.Final() {
+		last.AppendText(text)
 		return
 	}
-	t.finalizeOthers(kind)
-	t.blocks = append(t.blocks, transcriptBlock{kind: kind, text: text, model: t.current})
-}
-
-func (t *transcript) finalizeOthers(kind blockKind) {
-	for i := range t.blocks {
-		block := &t.blocks[i]
-		if block.final || block.kind == kind {
-			continue
-		}
-		if block.kind == blockTool && !toolTerminal(block.tool.Status) {
-			continue
-		}
-		block.final = true
-	}
+	t.chat.Append(newBlockItem(t, transcriptBlock{kind: kind, text: text, model: t.current}))
 }
 
 func (t *transcript) applyTool(call toolCallData, at time.Time) {
 	at = eventTime(at)
 	if call.ToolCallID != "" {
-		for i := len(t.blocks) - 1; i >= 0; i-- {
-			block := &t.blocks[i]
-			if block.kind != blockTool || block.tool.ToolCallID != call.ToolCallID {
+		items := t.chat.Items()
+		for i := len(items) - 1; i >= 0; i-- {
+			block, ok := items[i].(*blockItem)
+			if !ok || block.block.kind != blockTool || block.block.tool.ToolCallID != call.ToolCallID {
 				continue
 			}
-			mergeTool(&block.tool, call)
+			block.MergeTool(call)
 			t.stampTool(block, at)
 			return
 		}
 	}
-	if i := t.latestToolBlock(call.ToolCallID != ""); i >= 0 {
-		block := &t.blocks[i]
-		mergeTool(&block.tool, call)
+	if block := t.latestToolBlock(call.ToolCallID != ""); block != nil {
+		block.MergeTool(call)
 		t.stampTool(block, at)
 		return
 	}
-	t.finalizeOthers(blockTool)
-	block := transcriptBlock{kind: blockTool, tool: call, model: t.current, started: at}
-	t.stampTool(&block, at)
-	t.blocks = append(t.blocks, block)
+	block := newBlockItem(t, transcriptBlock{kind: blockTool, tool: call, model: t.current})
+	t.stampTool(block, at)
+	t.chat.Append(block)
 }
 
-func (t *transcript) stampTool(block *transcriptBlock, at time.Time) {
-	block.final = toolTerminal(block.tool.Status)
-	if block.started.IsZero() {
-		block.started = at
+func (t *transcript) stampTool(block *blockItem, at time.Time) {
+	block.SetFinal(toolTerminal(block.block.tool.Status))
+	if block.block.started.IsZero() {
+		block.block.started = at
 	}
-	if block.final && block.ended.IsZero() {
-		block.ended = at
+	if block.Final() && block.block.ended.IsZero() {
+		block.block.ended = at
 	}
+	block.Bump()
 }
 
 func eventTime(at time.Time) time.Time {
@@ -276,46 +416,91 @@ func eventTime(at time.Time) time.Time {
 	return at
 }
 
-func (t *transcript) latestToolBlock(requireEmptyID bool) int {
-	for i := len(t.blocks) - 1; i >= 0; i-- {
-		block := &t.blocks[i]
-		if block.kind != blockTool || block.final {
+func (t *transcript) latestToolBlock(requireEmptyID bool) *blockItem {
+	items := t.chat.Items()
+	for i := len(items) - 1; i >= 0; i-- {
+		block, ok := items[i].(*blockItem)
+		if !ok || block.block.kind != blockTool || block.Final() {
 			continue
 		}
-		if requireEmptyID && block.tool.ToolCallID != "" {
+		if requireEmptyID && block.block.tool.ToolCallID != "" {
 			continue
 		}
-		return i
+		return block
 	}
-	return -1
+	return nil
 }
 
 func (t *transcript) applyPlan(entries []planEntryData) {
-	for i := len(t.blocks) - 1; i >= 0; i-- {
-		block := &t.blocks[i]
-		if block.kind == blockPlan && !block.final {
-			block.plan = entries
-			return
+	items := t.chat.Items()
+	for i := len(items) - 1; i >= 0; i-- {
+		block, ok := items[i].(*blockItem)
+		if !ok || block.block.kind != blockPlan || block.Final() {
+			continue
 		}
+		block.SetPlan(entries)
+		return
 	}
-	t.finalizeOthers(blockPlan)
-	t.blocks = append(t.blocks, transcriptBlock{kind: blockPlan, plan: entries, model: t.current})
+	block := newBlockItem(t, transcriptBlock{kind: blockPlan, plan: entries, model: t.current})
+	t.chat.Append(block)
+}
+
+func (t *transcript) restoreItem(saved savedBlock) list.Item {
+	switch saved.Kind {
+	case kindUser:
+		return chat.NewUserItem(t.common, t.md, saved.Text)
+	case kindBanner:
+		return chat.NewBannerItem(t.common, t.md, saved.Text, saved.Model, t.primary, t.driver)
+	case kindAssistant:
+		return newBlockItem(t, transcriptBlock{kind: blockAssistant, text: saved.Text, model: saved.Model, final: true, shown: len(saved.Text)})
+	case kindThinking:
+		return newBlockItem(t, transcriptBlock{kind: blockThinking, text: saved.Text, model: saved.Model, final: true, shown: len(saved.Text)})
+	case kindTool:
+		block := transcriptBlock{kind: blockTool, model: saved.Model, final: true}
+		if saved.Tool != nil {
+			block.tool = *saved.Tool
+		}
+		return newBlockItem(t, block)
+	case kindPlan:
+		return newBlockItem(t, transcriptBlock{kind: blockPlan, plan: append([]planEntryData(nil), saved.Plan...), model: saved.Model, final: true})
+	case kindNotice:
+		if strings.HasPrefix(saved.Text, "── Stage: ") {
+			return chat.NewBannerItem(t.common, t.md, saved.Text, saved.Model, t.primary, t.driver)
+		}
+		return chat.NewNoticeItem(t.common, t.md, saved.Level, saved.Text, "")
+	}
+	return chat.NewNoticeItem(t.common, t.md, saved.Level, saved.Text, "")
+}
+
+func (t *transcript) restoreBlocks(blocks []savedBlock) {
+	for _, saved := range blocks {
+		t.chat.Append(t.restoreItem(saved))
+	}
 }
 
 func (t *transcript) finishTurn() {
-	for i := range t.blocks {
-		block := &t.blocks[i]
-		if revealingKind(block.kind) {
-			block.shown = len(block.text)
-		}
-		if block.final {
-			continue
-		}
-		if block.kind == blockTool && !toolTerminal(block.tool.Status) {
-			continue
-		}
-		block.final = true
-	}
+	t.chat.FinishTurn()
+}
+
+func (t *transcript) revealAll() {
+	t.chat.RevealAll()
+}
+
+func (t *transcript) backlog() bool {
+	return t.chat.Backlog()
+}
+
+func (t *transcript) tick() bool {
+	return t.chat.Tick()
+}
+
+func (t *transcript) ready() bool {
+	return t.chat.Len() > 0
+}
+
+func (t *transcript) commit() (string, []list.Item, bool) {
+	text, items := t.chat.CommitReady(t.width)
+	return text, items, items != nil
 }
 
 func (t *transcript) commitPrefix() (string, bool) {
@@ -323,170 +508,40 @@ func (t *transcript) commitPrefix() (string, bool) {
 	return text, ok && text != ""
 }
 
-func (t *transcript) commitAll() (string, []transcriptBlock, bool) {
-	t.revealAll()
-	for i := range t.blocks {
-		t.blocks[i].final = true
-	}
-	return t.commit()
-}
-
-func (t *transcript) revealAll() {
-	for i := range t.blocks {
-		block := &t.blocks[i]
-		if revealingKind(block.kind) {
-			block.shown = len(block.text)
-		}
-	}
-}
-
-func (t *transcript) backlog() bool {
-	for i := range t.blocks {
-		block := &t.blocks[i]
-		if revealingKind(block.kind) && block.shown < len(block.text) {
-			return true
-		}
-	}
-	return false
-}
-
-func (t *transcript) tick() bool {
-	for i := range t.blocks {
-		block := &t.blocks[i]
-		if !revealingKind(block.kind) || block.shown >= len(block.text) {
-			continue
-		}
-		remaining := utf8.RuneCountInString(block.text[block.shown:])
-		block.advance(max(minRevealRunes, remaining/revealDivisor))
-	}
-	return t.backlog()
-}
-
-func (b *transcriptBlock) advance(n int) {
-	for i := 0; i < n && b.shown < len(b.text); i++ {
-		_, size := utf8.DecodeRuneInString(b.text[b.shown:])
-		if size <= 0 {
-			size = 1
-		}
-		b.shown += size
-	}
-}
-
-func revealingKind(kind blockKind) bool {
-	return kind == blockAssistant || kind == blockThinking
-}
-
-func (t *transcript) ready(block transcriptBlock) bool {
-	if !block.final {
-		return false
-	}
-	if revealingKind(block.kind) {
-		return block.shown >= len(block.text)
-	}
-	return true
-}
-
-func (t *transcript) commit() (string, []transcriptBlock, bool) {
-	count := 0
-	for count < len(t.blocks) && t.ready(t.blocks[count]) {
-		count++
-	}
-	if count == 0 {
-		return "", nil, false
-	}
-	committed := append([]transcriptBlock(nil), t.blocks[:count]...)
-	text, state := t.renderSequence(committed, t.width, t.opts, t.state)
-	t.state = state
-	t.blocks = append([]transcriptBlock(nil), t.blocks[count:]...)
-	if text == "" {
-		return "", committed, true
-	}
-	return text, committed, true
+func (t *transcript) commitAll() (string, []list.Item, bool) {
+	return t.chat.CommitAll(t.width)
 }
 
 func (t *transcript) render() string {
-	text, _ := t.renderSequence(t.blocks, t.width, t.opts, t.state)
-	return text
+	return t.chat.Render(t.width)
 }
 
-func (t *transcript) renderSequence(blocks []transcriptBlock, width int, opts renderOpts, state blockState) (string, blockState) {
-	rendered := make([]string, 0, len(blocks))
-	for i := range blocks {
-		label, next := t.blockLabel(&blocks[i], state)
-		state = next
-		text := t.renderBlock(&blocks[i], width, opts)
-		if text == "" {
-			continue
-		}
-		if label != "" {
-			text = label + "\n" + text
-		}
-		rendered = append(rendered, text)
-	}
-	return strings.Join(rendered, "\n\n"), state
-}
-
-func (t *transcript) blockLabel(block *transcriptBlock, state blockState) (string, blockState) {
-	label := ""
-	switch block.kind {
-	case blockUser, blockBanner:
-		state.model = ""
-		state.kind = block.kind
-		state.has = true
-		return label, state
-	case blockNotice:
-		state.kind = block.kind
-		state.has = true
-		return label, state
-	case blockAssistant, blockThinking, blockTool, blockPlan:
-		if block.model == "" {
-			state.kind = block.kind
-			state.has = true
-			return label, state
-		}
-		broken := !state.has || state.kind == blockUser || state.kind == blockBanner || state.model != block.model
-		if broken && t.primary != "" && block.model != t.primary {
-			label = t.st.Base.Dim.Render("◆ " + common.ProviderModelLabel(block.model, t.driver))
-		}
-		state.model = block.model
-		state.kind = block.kind
-		state.has = true
-	}
-	return label, state
-}
-
-func (t *transcript) renderBlock(block *transcriptBlock, width int, opts renderOpts) string {
+func (t *transcript) renderBlock(block *transcriptBlock, width int) string {
 	if width <= 0 {
 		width = 80
 	}
 	switch block.kind {
-	case blockUser:
-		body := t.md.Render(block.text, max(width-2, 1))
-		return common.FillBlock(t.st.Chat.UserMessage.Render(body), t.st.Chat.UserMessage, width)
 	case blockAssistant:
-		return t.renderLiveMarkdown(block, width, opts)
+		return t.renderLiveMarkdown(block, width)
 	case blockThinking:
-		if opts.hideThinking {
-			return t.st.Chat.ThinkingText.Render("Thinking…")
-		}
-		text := t.visibleText(block)
-		if strings.TrimSpace(text) == "" {
-			return ""
-		}
-		return t.st.Chat.ThinkingText.Render(ansi.Wrap(strings.TrimRight(text, "\n"), max(width, 1), ""))
+		return t.renderThinking(block, width)
 	case blockTool:
-		return t.renderTool(*block, width, opts)
+		return t.renderTool(*block, width)
 	case blockPlan:
 		return t.renderPlan(block.plan)
-	case blockNotice:
-		if block.render != "" {
-			return block.render
-		}
-		return t.renderNotice(block.level, block.text, width)
-	case blockBanner:
-		return t.renderBanner(block, width)
 	}
 	return ""
+}
+
+func (t *transcript) renderThinking(block *transcriptBlock, width int) string {
+	if t.opts.hideThinking {
+		return t.st.Chat.ThinkingText.Render("Thinking…")
+	}
+	text := t.visibleText(block)
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	return t.st.Chat.ThinkingText.Render(ansi.Wrap(strings.TrimRight(text, "\n"), max(width, 1), ""))
 }
 
 func (t *transcript) visibleText(block *transcriptBlock) string {
@@ -496,12 +551,12 @@ func (t *transcript) visibleText(block *transcriptBlock) string {
 	return block.text
 }
 
-func (t *transcript) renderLiveMarkdown(block *transcriptBlock, width int, opts renderOpts) string {
+func (t *transcript) renderLiveMarkdown(block *transcriptBlock, width int) string {
 	text := t.visibleText(block)
 	if text == "" {
 		return ""
 	}
-	key := renderCacheKey(block, width, opts)
+	key := renderCacheKey(block, width, t.opts)
 	if block.cache == key {
 		return block.cached
 	}
@@ -550,9 +605,9 @@ func paragraphBoundary(text string, start int) int {
 	return -1
 }
 
-func (t *transcript) renderTool(block transcriptBlock, width int, opts renderOpts) string {
+func (t *transcript) renderTool(block transcriptBlock, width int) string {
 	call := block.tool
-	header := t.toolIcon(block, opts.now) + " " + t.st.Tool.Title.Render(toolDisplayName(toolTitle(call)))
+	header := t.toolIcon(block, t.opts.now) + " " + t.st.Tool.Title.Render(toolDisplayName(toolTitle(call)))
 	if block.final && !block.started.IsZero() && block.ended.After(block.started) {
 		header += t.st.Base.Dim.Render(fmt.Sprintf(" · %.1fs", block.ended.Sub(block.started).Seconds()))
 	}
@@ -568,7 +623,7 @@ func (t *transcript) renderTool(block transcriptBlock, width int, opts renderOpt
 		text := strings.TrimRight(body, "\n")
 		var bodyLines []string
 		remaining := 0
-		if opts.expandTools {
+		if t.opts.expandTools {
 			bodyLines = strings.Split(ansi.Wrap(text, max(width-4, 1), ""), "\n")
 		} else {
 			bodyLines = strings.Split(text, "\n")
@@ -618,42 +673,8 @@ func (t *transcript) renderPlan(entries []planEntryData) string {
 	return strings.Join(lines, "\n")
 }
 
-func (t *transcript) renderBanner(block *transcriptBlock, width int) string {
-	text := block.text
-	if block.model != "" && t.primary != "" && block.model != t.primary {
-		text += " · " + common.ProviderModelLabel(block.model, t.driver)
-	}
-	label := ansi.Truncate(text+" ", width, "")
-	fill := strings.Repeat("─", max(width-ansi.StringWidth(label), 0))
-	return t.st.Base.Accent.Render(label + fill)
-}
-
-func (t *transcript) renderNotice(level, text string, width int) string {
-	marker := "• "
-	style := t.st.Chat.NoticeInfo
-	switch level {
-	case "success":
-		marker = "✓ "
-		style = t.st.Base.Success
-	case "warning":
-		marker = "! "
-		style = t.st.Chat.NoticeWarn
-	case "error":
-		marker = "✗ "
-		style = t.st.Chat.NoticeError
-	}
-	body := max(width-ansi.StringWidth(marker), 1)
-	lines := make([]string, 0, 4)
-	for _, source := range strings.Split(text, "\n") {
-		for _, line := range strings.Split(ansi.Wrap(source, body, ""), "\n") {
-			if len(lines) == 0 {
-				lines = append(lines, style.Render(marker+line))
-				continue
-			}
-			lines = append(lines, style.Render("  "+line))
-		}
-	}
-	return strings.Join(lines, "\n")
+func revealingKind(kind blockKind) bool {
+	return kind == blockAssistant || kind == blockThinking
 }
 
 func toolTitle(call toolCallData) string {

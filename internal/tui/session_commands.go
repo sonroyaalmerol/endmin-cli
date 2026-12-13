@@ -9,6 +9,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
 )
 
 const nameUsage = "usage: /name <title>"
@@ -67,7 +69,7 @@ func (a *app) exportID() string {
 func (a *app) copyCommand() tea.Cmd {
 	text := a.lastAssistant
 	if strings.TrimSpace(text) == "" {
-		text = lastAssistantText(a.tr.blocks)
+		text = lastAssistantText(a.tr.items())
 	}
 	if strings.TrimSpace(text) == "" {
 		a.notice("warning", "no assistant message to copy")
@@ -77,11 +79,14 @@ func (a *app) copyCommand() tea.Cmd {
 	return tea.Batch(tea.SetClipboard(text), a.commitCmd())
 }
 
-func lastAssistantText(blocks []transcriptBlock) string {
+func lastAssistantText(items []list.Item) string {
 	text := ""
-	for _, block := range blocks {
-		if block.kind == blockAssistant && strings.TrimSpace(block.text) != "" {
-			text = block.text
+	for _, item := range items {
+		if itemKind(item) != kindAssistant {
+			continue
+		}
+		if value := itemText(item); strings.TrimSpace(value) != "" {
+			text = value
 		}
 	}
 	return text

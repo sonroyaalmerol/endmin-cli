@@ -14,7 +14,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
@@ -85,8 +87,8 @@ func TestTranscriptCommitsOnlyPrefix(t *testing.T) {
 	if committed, ok := tr.commitPrefix(); ok {
 		t.Fatalf("committed out of order: %q", stripped(committed))
 	}
-	if len(tr.blocks) != 2 {
-		t.Fatalf("blocks = %d, want 2", len(tr.blocks))
+	if tr.len() != 2 {
+		t.Fatalf("items = %d, want 2", tr.len())
 	}
 
 	tr.apply(toolUpdate(acp.ToolCallUpdate{ToolCallID: "a", Status: acp.ToolStatusCompleted}))
@@ -195,12 +197,12 @@ func TestTranscriptNoticeLevels(t *testing.T) {
 	for _, tc := range cases {
 		tr := newTestTranscript()
 		tr.apply(tc.event)
-		if len(tr.blocks) != 1 {
-			t.Fatalf("%s: blocks = %d", tc.text, len(tr.blocks))
+		if tr.len() != 1 {
+			t.Fatalf("%s: items = %d", tc.text, tr.len())
 		}
-		block := tr.blocks[0]
-		if block.level != tc.level || !block.final {
-			t.Fatalf("%s: block = %#v", tc.text, block)
+		item := tr.items()[0]
+		if itemLevel(item) != tc.level || !itemFinal(item) {
+			t.Fatalf("%s: item = %#v", tc.text, item)
 		}
 		if !strings.Contains(stripped(tr.render()), tc.text) {
 			t.Fatalf("%s: render = %q", tc.text, stripped(tr.render()))
@@ -218,24 +220,24 @@ func TestTranscriptStageUpdateBanner(t *testing.T) {
 	if strings.Contains(got, "•") {
 		t.Fatalf("banner kept the marker: %q", got)
 	}
-	if len(tr.blocks) != 1 || tr.blocks[0].kind != blockBanner || !tr.blocks[0].final {
-		t.Fatalf("blocks = %#v", tr.blocks)
+	if tr.len() != 1 || itemKind(tr.items()[0]) != kindBanner || !itemFinal(tr.items()[0]) {
+		t.Fatalf("items = %#v", tr.items())
 	}
 }
 
 func TestBannerPersists(t *testing.T) {
 	tr := newTestTranscript()
 	tr.apply(core.Event{Type: eventStageUpdate, Data: map[string]any{"stage": 2, "name": "Implement"}})
-	saved := toSaved(tr.blocks[0])
+	saved := savedFromItem(tr.items()[0])
 	if saved.Kind != kindBanner {
 		t.Fatalf("kind = %q", saved.Kind)
 	}
-	if restored := fromSaved(saved); restored.kind != blockBanner {
-		t.Fatalf("restored kind = %d", restored.kind)
+	if restored := tr.restoreItem(saved); itemKind(restored) != kindBanner {
+		t.Fatalf("restored kind = %q", itemKind(restored))
 	}
-	legacy := fromSaved(savedBlock{Kind: kindNotice, Text: "── Stage: Legacy"})
-	if legacy.kind != blockBanner {
-		t.Fatalf("legacy stage notice restored as %d", legacy.kind)
+	legacy := tr.restoreItem(savedBlock{Kind: kindNotice, Text: "── Stage: Legacy"})
+	if itemKind(legacy) != kindBanner {
+		t.Fatalf("legacy stage notice restored as %q", itemKind(legacy))
 	}
 }
 
@@ -266,8 +268,8 @@ func TestNoticeMarkers(t *testing.T) {
 			t.Fatalf("view missing %q:\n%s", want, view)
 		}
 	}
-	if tr.blocks[0].text != "one" || tr.blocks[1].text != "two" {
-		t.Fatalf("blocks = %#v", tr.blocks)
+	if itemText(tr.items()[0]) != "one" || itemText(tr.items()[1]) != "two" {
+		t.Fatalf("items = %#v", tr.items())
 	}
 }
 
@@ -278,8 +280,8 @@ func TestNoticeContinuationIndent(t *testing.T) {
 	if !strings.Contains(view, "• first\n  second") {
 		t.Fatalf("view = %q", view)
 	}
-	if tr.blocks[0].text != "first\nsecond" {
-		t.Fatalf("text = %q", tr.blocks[0].text)
+	if itemText(tr.items()[0]) != "first\nsecond" {
+		t.Fatalf("text = %q", itemText(tr.items()[0]))
 	}
 }
 
@@ -339,11 +341,11 @@ func TestTranscriptToolIDLessStartThenUpdate(t *testing.T) {
 	tr := newTestTranscript()
 	tr.apply(toolEvent(acp.ToolCallUpdate{Title: "Run mcp_workflow_workflow_read", Status: acp.ToolStatusPending}))
 	tr.apply(toolUpdate(acp.ToolCallUpdate{ToolCallID: "t1", Status: acp.ToolStatusCompleted, RawOutput: raw}))
-	if len(tr.blocks) != 1 {
-		t.Fatalf("blocks = %d, want 1", len(tr.blocks))
+	if tr.len() != 1 {
+		t.Fatalf("items = %d, want 1", tr.len())
 	}
-	if tr.blocks[0].tool.ToolCallID != "t1" {
-		t.Fatalf("adopted id = %q", tr.blocks[0].tool.ToolCallID)
+	if toolID(tr.items()[0]) != "t1" {
+		t.Fatalf("adopted id = %q", toolID(tr.items()[0]))
 	}
 	if count := strings.Count(stripped(tr.render()), "the result"); count != 1 {
 		t.Fatalf("body rendered %d times", count)
@@ -354,11 +356,11 @@ func TestTranscriptDistinctToolIDsStaySeparate(t *testing.T) {
 	tr := newTestTranscript()
 	tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "a", Title: "first", Status: acp.ToolStatusPending}))
 	tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "b", Title: "second", Status: acp.ToolStatusPending}))
-	if len(tr.blocks) != 2 {
-		t.Fatalf("blocks = %d, want 2", len(tr.blocks))
+	if tr.len() != 2 {
+		t.Fatalf("items = %d, want 2", tr.len())
 	}
-	if tr.blocks[0].tool.ToolCallID != "a" || tr.blocks[1].tool.ToolCallID != "b" {
-		t.Fatalf("blocks = %#v", tr.blocks)
+	if toolID(tr.items()[0]) != "a" || toolID(tr.items()[1]) != "b" {
+		t.Fatalf("items = %#v", tr.items())
 	}
 }
 
@@ -495,7 +497,7 @@ func TestTranscriptRevealAdvancesOverTicks(t *testing.T) {
 		t.Fatal("expected a reveal backlog")
 	}
 	tr.tick()
-	first := tr.blocks[0].shown
+	first := firstShown(t, tr)
 	if first == 0 || first >= len(text) {
 		t.Fatalf("shown = %d, want a partial reveal", first)
 	}
@@ -507,8 +509,8 @@ func TestTranscriptRevealAdvancesOverTicks(t *testing.T) {
 	if ticks < 2 {
 		t.Fatalf("ticks = %d, want several", ticks)
 	}
-	if tr.blocks[0].shown != len(text) {
-		t.Fatalf("shown = %d, want %d", tr.blocks[0].shown, len(text))
+	if firstShown(t, tr) != len(text) {
+		t.Fatalf("shown = %d, want %d", firstShown(t, tr), len(text))
 	}
 	if got := strings.Count(stripped(tr.render()), "word"); got < 350 {
 		t.Fatalf("render has %d words, want the full text", got)
@@ -518,12 +520,12 @@ func TestTranscriptRevealAdvancesOverTicks(t *testing.T) {
 func TestTranscriptDoesNotCommitUnrevealedText(t *testing.T) {
 	tr := newTestTranscript()
 	tr.apply(messageChunk("hello world"))
-	tr.blocks[0].final = true
+	setFinal(tr.items()[0], true)
 	if _, _, ok := tr.commit(); ok {
-		t.Fatal("an unrevealed final block should not commit")
+		t.Fatal("an unrevealed final item should not commit")
 	}
-	if len(tr.blocks) != 1 {
-		t.Fatalf("blocks = %d, want 1", len(tr.blocks))
+	if tr.len() != 1 {
+		t.Fatalf("items = %d, want 1", tr.len())
 	}
 	tr.revealAll()
 	committed, ok := tr.commitPrefix()
@@ -538,22 +540,6 @@ func TestTranscriptCommitAllFlushesReveal(t *testing.T) {
 	committed, _, ok := tr.commitAll()
 	if !ok || !strings.Contains(stripped(committed), "flushed text") {
 		t.Fatalf("committed = %q, ok = %v", stripped(committed), ok)
-	}
-}
-
-func TestTranscriptRenderCacheHitsWhenShownUnchanged(t *testing.T) {
-	tr := newTestTranscript()
-	tr.apply(messageChunk("cached text"))
-	tr.revealAll()
-	tr.render()
-	tr.blocks[0].cached = "sentinel"
-	if got := tr.render(); got != "sentinel" {
-		t.Fatalf("render = %q, want the cached value", got)
-	}
-	tr.blocks[0].shown = 1
-	tr.render()
-	if tr.blocks[0].cached == "sentinel" {
-		t.Fatal("cache should invalidate when shown changes")
 	}
 }
 
@@ -605,12 +591,11 @@ func BenchmarkLiveRender8K(b *testing.B) {
 	text := builder.String()
 	tr.apply(messageChunk(text))
 	tr.revealAll()
-	block := &tr.blocks[0]
-	block.final = false
+	item := tr.items()[0]
+	setFinal(item, false)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		block.shown = len(text) - (i%100)*10
-		block.cache = ""
+		setShown(item, len(text)-(i%100)*10)
 		tr.render()
 	}
 }
@@ -749,4 +734,28 @@ func TestTranscriptBannerStartsLabelGroup(t *testing.T) {
 	if count := strings.Count(stripped(tr.render()), "◆ (antigravity) gemini-4-neon-high"); count != 2 {
 		t.Fatalf("label count = %d, want 2", count)
 	}
+}
+
+func itemFinal(item list.Item) bool {
+	final, ok := item.(chat.Finalizable)
+	return ok && final.Final()
+}
+
+func setFinal(item list.Item, value bool) {
+	if final, ok := item.(chat.Finalizable); ok {
+		final.SetFinal(value)
+	}
+}
+
+func setShown(item list.Item, shown int) {
+	if shower, ok := item.(interface{ SetShown(int) }); ok {
+		shower.SetShown(shown)
+	}
+}
+
+func toolID(item list.Item) string {
+	if accessor, ok := item.(itemToolAccessor); ok {
+		return accessor.Tool().ToolCallID
+	}
+	return ""
 }

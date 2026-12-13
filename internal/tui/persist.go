@@ -15,6 +15,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/session"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
 )
 
 const (
@@ -44,65 +46,93 @@ type savedCheckpoint struct {
 	Effort     string          `json:"effort,omitempty"`
 }
 
-func toSaved(block transcriptBlock) savedBlock {
-	saved := savedBlock{Text: block.text, Level: block.level, Model: block.model}
-	switch block.kind {
-	case blockUser:
+type itemKindAccessor interface {
+	Kind() string
+}
+
+type itemTextAccessor interface {
+	Text() string
+}
+
+type itemLevelAccessor interface {
+	Level() string
+}
+
+type itemModelAccessor interface {
+	Model() string
+}
+
+type itemToolAccessor interface {
+	Tool() chat.ToolCall
+}
+
+type itemPlanAccessor interface {
+	Plan() []chat.PlanEntry
+}
+
+func itemKind(item list.Item) string {
+	if accessor, ok := item.(itemKindAccessor); ok {
+		return accessor.Kind()
+	}
+	return ""
+}
+
+func itemText(item list.Item) string {
+	if accessor, ok := item.(itemTextAccessor); ok {
+		return accessor.Text()
+	}
+	return ""
+}
+
+func itemLevel(item list.Item) string {
+	if accessor, ok := item.(itemLevelAccessor); ok {
+		return accessor.Level()
+	}
+	return ""
+}
+
+func itemModel(item list.Item) string {
+	if accessor, ok := item.(itemModelAccessor); ok {
+		return accessor.Model()
+	}
+	return ""
+}
+
+func savedFromItem(item list.Item) savedBlock {
+	saved := savedBlock{Text: itemText(item), Level: itemLevel(item), Model: itemModel(item)}
+	switch itemKind(item) {
+	case kindUser:
 		saved.Kind = kindUser
-	case blockAssistant:
+	case kindAssistant:
 		saved.Kind = kindAssistant
-	case blockThinking:
+	case kindThinking:
 		saved.Kind = kindThinking
-	case blockTool:
+	case kindTool:
 		saved.Kind = kindTool
-		call := block.tool
-		saved.Tool = &call
-	case blockPlan:
+		if accessor, ok := item.(itemToolAccessor); ok {
+			call := accessor.Tool()
+			saved.Tool = &call
+		}
+	case kindPlan:
 		saved.Kind = kindPlan
-		saved.Plan = append([]planEntryData(nil), block.plan...)
-	case blockNotice:
-		saved.Kind = kindNotice
-	case blockBanner:
+		if accessor, ok := item.(itemPlanAccessor); ok {
+			saved.Plan = append([]planEntryData(nil), accessor.Plan()...)
+		}
+	case kindBanner:
 		saved.Kind = kindBanner
+	default:
+		saved.Kind = kindNotice
 	}
 	return saved
 }
 
-func fromSaved(saved savedBlock) transcriptBlock {
-	block := transcriptBlock{text: saved.Text, level: saved.Level, model: saved.Model, final: true, shown: len(saved.Text)}
-	switch saved.Kind {
-	case kindUser:
-		block.kind = blockUser
-	case kindAssistant:
-		block.kind = blockAssistant
-	case kindThinking:
-		block.kind = blockThinking
-	case kindTool:
-		block.kind = blockTool
-		if saved.Tool != nil {
-			block.tool = *saved.Tool
-		}
-	case kindPlan:
-		block.kind = blockPlan
-		block.plan = append([]planEntryData(nil), saved.Plan...)
-	case kindBanner:
-		block.kind = blockBanner
-	default:
-		block.kind = blockNotice
-		if strings.HasPrefix(saved.Text, "── Stage: ") {
-			block.kind = blockBanner
-		}
-	}
-	return block
-}
-
-func (a *app) persistBlocks(blocks []transcriptBlock) {
+func (a *app) persistBlocks(items []list.Item) {
 	j := a.journal
 	if j == nil {
 		return
 	}
-	for _, block := range blocks {
-		raw, err := json.Marshal(toSaved(block))
+	for _, item := range items {
+		raw, err := json.Marshal(savedFromItem(item))
 		if err != nil {
 			a.journalFailed(err)
 			return
@@ -309,7 +339,7 @@ func (a *app) resumeFrom(path string) tea.Cmd {
 		a.effort = checkpoint.Effort
 	}
 	blocks := decodeSavedBlocks(log.Blocks)
-	if last := lastAssistantText(blocks); last != "" {
+	if last := lastAssistantSaved(blocks); last != "" {
 		a.lastAssistant = last
 	}
 	replay := a.replayText(blocks, path)
@@ -364,19 +394,29 @@ func (a *app) decodeCheckpoint(raw json.RawMessage) savedCheckpoint {
 	return saved
 }
 
-func decodeSavedBlocks(raws []json.RawMessage) []transcriptBlock {
-	blocks := make([]transcriptBlock, 0, len(raws))
+func decodeSavedBlocks(raws []json.RawMessage) []savedBlock {
+	blocks := make([]savedBlock, 0, len(raws))
 	for _, raw := range raws {
 		var saved savedBlock
 		if err := json.Unmarshal(raw, &saved); err != nil {
 			continue
 		}
-		blocks = append(blocks, fromSaved(saved))
+		blocks = append(blocks, saved)
 	}
 	return blocks
 }
 
-func (a *app) replayText(blocks []transcriptBlock, path string) string {
+func lastAssistantSaved(blocks []savedBlock) string {
+	text := ""
+	for _, block := range blocks {
+		if block.Kind == kindAssistant && strings.TrimSpace(block.Text) != "" {
+			text = block.Text
+		}
+	}
+	return text
+}
+
+func (a *app) replayText(blocks []savedBlock, path string) string {
 	skipped := 0
 	if len(blocks) > savedBlockLimit {
 		skipped = len(blocks) - savedBlockLimit
@@ -392,12 +432,12 @@ func (a *app) replayText(blocks []transcriptBlock, path string) string {
 	return strings.Join(parts, "\n\n")
 }
 
-func (a *app) renderBlocks(blocks []transcriptBlock) string {
+func (a *app) renderBlocks(blocks []savedBlock) string {
 	tr := newTranscript(a.st)
 	tr.setSize(a.width)
 	tr.setOptions(renderOpts{expandTools: a.expandTools, hideThinking: a.hideThink})
 	tr.setModelContext(a.model, a.primary, a.driver)
-	tr.blocks = append([]transcriptBlock(nil), blocks...)
+	tr.restoreBlocks(blocks)
 	text, _, ok := tr.commit()
 	if !ok {
 		return ""

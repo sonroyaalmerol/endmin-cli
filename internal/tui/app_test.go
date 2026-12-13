@@ -847,9 +847,9 @@ func TestAppTickAdvancesReveal(t *testing.T) {
 	m = startTestRun(t, m)
 	m = step(t, m, eventMsg{ev: messageChunk("abcdefghijklmnopqrstuvwxyz")})
 	m.app.ticking = false
-	before := m.app.tr.blocks[0].shown
+	before := firstShown(t, m.app.tr)
 	m = step(t, m, renderTickMsg{})
-	after := m.app.tr.blocks[0].shown
+	after := firstShown(t, m.app.tr)
 	if after <= before {
 		t.Fatalf("shown = %d, want more than %d", after, before)
 	}
@@ -951,7 +951,7 @@ func TestContentClipsLiveRegionToHeight(t *testing.T) {
 			if !strings.Contains(stripped(tail), "───") {
 				t.Fatalf("tail = %q, want the editor rules above the footer", stripped(tail))
 			}
-			m.app.tr.blocks = nil
+			m.app.tr.clear()
 			shrunk := m.view()
 			if rows := common.VisualRows(shrunk, size.w); rows != size.h {
 				t.Fatalf("shrunk view rows = %d, want %d", rows, size.h)
@@ -998,4 +998,17 @@ func TestModelUpdateTracksSessionsAndPrimaryFallback(t *testing.T) {
 	if got := m.modelFor("sess-b"); got != "gemini-4-neon-high" {
 		t.Fatalf("session model = %q", got)
 	}
+}
+
+func firstShown(t *testing.T, tr *transcript) int {
+	t.Helper()
+	items := tr.items()
+	if len(items) == 0 {
+		t.Fatal("the transcript has no items")
+	}
+	shower, ok := items[0].(interface{ Shown() int })
+	if !ok {
+		t.Fatalf("item %T has no Shown method", items[0])
+	}
+	return shower.Shown()
 }

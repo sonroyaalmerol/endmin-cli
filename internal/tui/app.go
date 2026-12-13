@@ -385,14 +385,14 @@ func (a *app) notice(level, text string) {
 }
 
 func (a *app) commitCmd() tea.Cmd {
-	text, blocks, ok := a.tr.commit()
+	text, items, ok := a.tr.commit()
 	if !ok {
 		return nil
 	}
-	if last := lastAssistantText(blocks); last != "" {
+	if last := lastAssistantText(items); last != "" {
 		a.lastAssistant = last
 	}
-	a.persistBlocks(blocks)
+	a.persistBlocks(items)
 	if text == "" {
 		return nil
 	}

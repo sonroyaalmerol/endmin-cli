@@ -1,0 +1,323 @@
+package chat
+
+import (
+	"strings"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
+)
+
+const (
+	liveRenderBytes = 8 * 1024
+	liveTailBytes   = 4 * 1024
+	minRevealRunes  = 3
+	revealDivisor   = 6
+)
+
+type labelState struct {
+	model string
+	role  GroupRole
+	has   bool
+}
+
+type Chat struct {
+	l         *list.List
+	common    *common.Common
+	md        *common.Markdown
+	current   string
+	primary   string
+	driver    string
+	expand    bool
+	hideThink bool
+	now       time.Time
+	state     labelState
+}
+
+func New(c *common.Common) *Chat {
+	return &Chat{l: list.New(), common: c, md: common.NewMarkdown(*c.Styles)}
+}
+
+func (c *Chat) SetOptions(expandTools, hideThinking bool) {
+	c.expand = expandTools
+	c.hideThink = hideThinking
+	for _, item := range c.l.Items() {
+		if expandable, ok := item.(list.Expandable); ok {
+			expandable.SetExpanded(expandTools)
+		}
+		if hidden, ok := item.(hiddenSetter); ok {
+			hidden.SetHidden(hideThinking)
+		}
+		if bump, ok := item.(interface{ Bump() }); ok {
+			bump.Bump()
+		}
+	}
+}
+
+func (c *Chat) SetModelContext(current, primary, driver string) {
+	c.current = current
+	c.primary = primary
+	c.driver = driver
+	for _, item := range c.l.Items() {
+		if banner, ok := item.(*BannerItem); ok {
+			banner.SetModelContext(primary, driver)
+		}
+	}
+}
+
+func (c *Chat) SetNow(now time.Time) {
+	c.now = now
+	for _, item := range c.l.Items() {
+		if animatable, ok := item.(list.Animatable); ok {
+			animatable.Advance(now)
+		}
+	}
+}
+
+func (c *Chat) Now() time.Time {
+	return c.now
+}
+
+func (c *Chat) Options() (expandTools, hideThinking bool) {
+	return c.expand, c.hideThink
+}
+
+func (c *Chat) Empty() bool {
+	return c.l.Len() == 0
+}
+
+func (c *Chat) Len() int {
+	return c.l.Len()
+}
+
+func (c *Chat) Items() []list.Item {
+	return c.l.Items()
+}
+
+func (c *Chat) Clear() {
+	c.l.Clear()
+	c.state = labelState{}
+}
+
+func (c *Chat) Restore(items []list.Item) {
+	for _, item := range items {
+		c.l.Append(item)
+	}
+}
+
+func (c *Chat) Last() list.Item {
+	return c.l.Last()
+}
+
+func (c *Chat) Append(item list.Item) {
+	if item == nil {
+		return
+	}
+	c.finalizeOthers(item)
+	c.l.Append(item)
+}
+
+func (c *Chat) PushUser(text string) {
+	c.finalizeOthers(nil)
+	c.l.Append(NewUserItem(c.common, c.md, text))
+}
+
+func (c *Chat) PushNotice(level, text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	c.finalizeOthers(nil)
+	c.l.Append(NewNoticeItem(c.common, c.md, level, text, ""))
+}
+
+func (c *Chat) PushNote(text, rendered string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	c.finalizeOthers(nil)
+	c.l.Append(NewNoticeItem(c.common, c.md, "", text, rendered))
+}
+
+func (c *Chat) PushBanner(name string) {
+	if strings.TrimSpace(name) == "" {
+		return
+	}
+	c.finalizeOthers(nil)
+	c.l.Append(NewBannerItem(c.common, c.md, "── Stage: "+name, c.current, c.primary, c.driver))
+}
+
+func (c *Chat) finalizeOthers(keep list.Item) {
+	for _, item := range c.l.Items() {
+		if keep != nil && item == keep {
+			continue
+		}
+		final, ok := item.(Finalizable)
+		if !ok || final.Final() || !final.CanFinalize() {
+			continue
+		}
+		final.SetFinal(true)
+	}
+}
+
+func (c *Chat) RevealAll() {
+	for _, item := range c.l.Items() {
+		if revealer, ok := item.(Revealer); ok {
+			revealer.RevealAll()
+		}
+	}
+}
+
+func (c *Chat) Backlog() bool {
+	for _, item := range c.l.Items() {
+		if revealer, ok := item.(Revealer); ok && !revealer.Revealed() {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Chat) Tick() bool {
+	for _, item := range c.l.Items() {
+		if revealer, ok := item.(Revealer); ok && !revealer.Revealed() {
+			revealer.RevealTick()
+		}
+	}
+	return c.Backlog()
+}
+
+func (c *Chat) Advance(now time.Time) bool {
+	c.now = now
+	animating := false
+	for _, item := range c.l.Items() {
+		animatable, ok := item.(list.Animatable)
+		if !ok || !animatable.Spinning() {
+			continue
+		}
+		animatable.Advance(now)
+		animating = true
+	}
+	return animating || c.Backlog()
+}
+
+func (c *Chat) FinishTurn() {
+	for _, item := range c.l.Items() {
+		if revealer, ok := item.(Revealer); ok && !revealer.Revealed() {
+			revealer.RevealAll()
+		}
+		final, ok := item.(Finalizable)
+		if !ok || final.Final() || !final.CanFinalize() {
+			continue
+		}
+		final.SetFinal(true)
+	}
+}
+
+func (c *Chat) Render(width int) string {
+	text, _ := c.renderSequence(c.l.Items(), width, c.state)
+	return text
+}
+
+func (c *Chat) RenderLive(width, budget int) string {
+	text := c.Render(width)
+	if text == "" {
+		return ""
+	}
+	if budget < 3 {
+		budget = 3
+	}
+	lines := common.WrapRows(text, width)
+	if len(lines) > budget {
+		lines = lines[len(lines)-budget:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (c *Chat) CommitReady(width int) (string, []list.Item) {
+	items := c.l.Items()
+	count := 0
+	for count < len(items) && ready(items[count]) {
+		count++
+	}
+	if count == 0 {
+		return "", nil
+	}
+	text, state := c.renderSequence(items[:count], width, c.state)
+	c.state = state
+	return text, c.l.DropPrefix(count)
+}
+
+func (c *Chat) CommitAll(width int) (string, []list.Item, bool) {
+	c.RevealAll()
+	for _, item := range c.l.Items() {
+		if final, ok := item.(Finalizable); ok && !final.Final() {
+			final.SetFinal(true)
+		}
+	}
+	text, state := c.renderSequence(c.l.Items(), width, c.state)
+	c.state = state
+	dropped := c.l.DropPrefix(c.l.Len())
+	return text, dropped, len(dropped) > 0
+}
+
+func ready(item list.Item) bool {
+	if final, ok := item.(Finalizable); ok && !final.Final() {
+		return false
+	}
+	if revealer, ok := item.(Revealer); ok && !revealer.Revealed() {
+		return false
+	}
+	return true
+}
+
+func (c *Chat) renderSequence(items []list.Item, width int, state labelState) (string, labelState) {
+	rendered := make([]string, 0, len(items))
+	for _, item := range items {
+		label, next := c.labelFor(item, state)
+		state = next
+		text := c.l.RenderItem(width, item)
+		if text == "" {
+			continue
+		}
+		if label != "" {
+			text = label + "\n" + text
+		}
+		rendered = append(rendered, text)
+	}
+	return strings.Join(rendered, "\n\n"), state
+}
+
+func (c *Chat) labelFor(item list.Item, state labelState) (string, labelState) {
+	role := RoleNeutral
+	if grouped, ok := item.(Grouped); ok {
+		role = grouped.GroupRole()
+	}
+	switch role {
+	case RoleReset:
+		state.model = ""
+		state.role = role
+		state.has = true
+		return "", state
+	case RoleNeutral:
+		state.role = role
+		state.has = true
+		return "", state
+	}
+	model := ""
+	if modeled, ok := item.(Modeled); ok {
+		model = modeled.Model()
+	}
+	if model == "" {
+		state.role = role
+		state.has = true
+		return "", state
+	}
+	broken := !state.has || state.role == RoleReset || state.model != model
+	label := ""
+	if broken && c.primary != "" && model != c.primary {
+		label = c.common.Styles.Base.Dim.Render("◆ " + common.ProviderModelLabel(model, c.driver))
+	}
+	state.model = model
+	state.role = role
+	state.has = true
+	return label, state
+}

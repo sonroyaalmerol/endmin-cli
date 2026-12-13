@@ -658,10 +658,11 @@ func TestIntegrationContinueReattachesTheSession(t *testing.T) {
 }
 
 func TestSavedBlockModelRoundTrip(t *testing.T) {
-	block := transcriptBlock{kind: blockAssistant, text: "answer", model: "gemini-4-neon-high", final: true, shown: len("answer")}
-	saved := toSaved(block)
-	if restored := fromSaved(saved); restored.model != "gemini-4-neon-high" {
-		t.Fatalf("restored model = %q", restored.model)
+	tr := newTranscript(newStyles())
+	block := newBlockItem(tr, transcriptBlock{kind: blockAssistant, text: "answer", model: "gemini-4-neon-high", final: true, shown: len("answer")})
+	saved := savedFromItem(block)
+	if restored := tr.restoreItem(saved); itemModel(restored) != "gemini-4-neon-high" {
+		t.Fatalf("restored model = %q", itemModel(restored))
 	}
 	raw, err := json.Marshal(saved)
 	if err != nil {
@@ -674,8 +675,8 @@ func TestSavedBlockModelRoundTrip(t *testing.T) {
 	if decoded.Model != "gemini-4-neon-high" {
 		t.Fatalf("saved model = %q", decoded.Model)
 	}
-	legacy := fromSaved(savedBlock{Kind: kindAssistant, Text: "legacy"})
-	if legacy.model != "" {
-		t.Fatalf("legacy model = %q, want empty", legacy.model)
+	legacy := tr.restoreItem(savedBlock{Kind: kindAssistant, Text: "legacy"})
+	if got := itemModel(legacy); got != "" {
+		t.Fatalf("legacy model = %q, want empty", got)
 	}
 }
