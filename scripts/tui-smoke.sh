@@ -167,6 +167,137 @@ scenario_model_enter() {
 	fi
 }
 
+scenario_model_list() {
+	scenario=model-list
+	expect 'Type a message'
+	send '/model'
+	if ! wait_for '→ /model'; then
+		fail "typing /model did not open the completion popup"
+	fi
+	send Enter
+	if ! wait_for 'no models — /login a provider or edit /stage-models|loading models…|Model Name:'; then
+		fail "the model selector showed no rows, loading or empty message"
+	fi
+	snap model-list
+	if ! capture | grep -Fq 'Ctrl+S to set as default'; then
+		fail "the model selector lost its ctrl+s hint"
+	fi
+	send Escape
+	if ! wait_for_gone 'Ctrl\+S to set as default'; then
+		fail "esc did not close the model selector"
+	fi
+}
+
+scenario_settings_cycle() {
+	scenario=settings-cycle
+	expect 'Type a message'
+	send '/settings'
+	send Enter
+	expect 'type to search'
+	send 'log'
+	if ! wait_for '^> log$'; then
+		fail "the settings search field did not take the query"
+	fi
+	if ! capture | grep -Eq 'log\.level +info'; then
+		fail "log.level did not start at info"
+	fi
+	snap settings-before
+	send Enter
+	if ! wait_for 'log\.level +warn'; then
+		fail "enter did not cycle log.level to warn"
+	fi
+	if ! capture | grep -Fq 'type to search'; then
+		fail "the settings list closed after cycling a value"
+	fi
+	snap settings-cycle
+	send Escape
+	if ! wait_for_gone '^Settings$'; then
+		fail "esc did not close the settings list"
+	fi
+}
+
+scenario_settings_invalid() {
+	scenario=settings-invalid
+	expect 'Type a message'
+	send '/settings'
+	send Enter
+	expect 'type to search'
+	send 'default.model'
+	if ! wait_for '^> default\.model$'; then
+		fail "the settings search field did not take the query"
+	fi
+	send Enter
+	if ! wait_for 'empty resets'; then
+		fail "the default.model ask did not open with its hint"
+	fi
+	send C-u
+	send 'foo'
+	send Enter
+	if ! wait_for 'must be provider/id'; then
+		fail "the invalid default.model did not show a validation error"
+	fi
+	snap settings-invalid
+	if capture | grep -Fq 'Type a message'; then
+		fail "the ask kept the editor placeholder"
+	fi
+	if ! capture | grep -Fxq 'foo'; then
+		fail "the ask lost the invalid text"
+	fi
+	send Escape
+	if ! wait_for 'type to search'; then
+		fail "esc did not return to the settings list"
+	fi
+	send Escape
+	if ! wait_for_gone '^Settings$'; then
+		fail "esc did not close the settings list"
+	fi
+}
+
+scenario_settings_override() {
+	scenario=settings-override
+	expect 'Type a message'
+	send '/settings'
+	send Enter
+	expect 'type to search'
+	send 'driver'
+	if ! wait_for '^> driver$'; then
+		fail "the settings search field did not take the driver query"
+	fi
+	send Enter
+	if ! wait_for 'driver is set by --driver for this process'; then
+		fail "the override warning was not shown for the --driver flag"
+	fi
+	snap settings-override
+	send Escape
+	if ! wait_for_gone '^Settings$'; then
+		fail "esc did not close the settings list after the override warning"
+	fi
+}
+
+scenario_scoped_models() {
+	scenario=scoped-models
+	expect 'Type a message'
+	send '/scoped-models'
+	send Enter
+	if ! wait_for 'Model Configuration'; then
+		fail "the scoped models selector did not open"
+	fi
+	if ! wait_for 'Session-only\. Ctrl\+S to save to settings\.'; then
+		fail "the scoped models subtitle is missing"
+	fi
+	if ! wait_for 'all enabled|of [0-9]+ enabled'; then
+		fail "the scoped models status is missing"
+	fi
+	if ! capture | grep -Eq 'no models — /login a provider or edit /stage-models|\[.*\]'; then
+		fail "the scoped models list showed neither rows nor the empty message"
+	fi
+	snap scoped-models
+	send Escape
+	if ! wait_for_gone 'Model Configuration'; then
+		fail "esc did not close the scoped models selector"
+	fi
+}
+
 scenario_completion_esc() {
 	scenario=completion-esc
 	expect 'Type a message'
@@ -223,18 +354,23 @@ run_scenario() {
 	startup) scenario_startup ;;
 	completion) scenario_completion ;;
 	model-enter) scenario_model_enter ;;
+	model-list) scenario_model_list ;;
+	settings-cycle) scenario_settings_cycle ;;
+	settings-invalid) scenario_settings_invalid ;;
+	settings-override) scenario_settings_override ;;
+	scoped-models) scenario_scoped_models ;;
 	completion-esc) scenario_completion_esc ;;
 	many) scenario_many ;;
 	quit) scenario_quit ;;
 	*)
-		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, completion-esc, many or quit)" >&2
+		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, completion-esc, many or quit)" >&2
 		exit 2
 		;;
 	esac
 }
 
 if [[ "$scenarios" == "all" ]]; then
-	set -- startup completion model-enter completion-esc many quit
+	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models completion-esc many quit
 else
 	set -- $scenarios
 fi
