@@ -45,7 +45,6 @@ func (e *Engine) resetRuntimeState() {
 	e.handoffReady = ""
 	e.handoffRejects = map[string]int{}
 	e.baseTools = nil
-	e.failure = nil
 	e.adhoc = nil
 	e.mu.Unlock()
 	e.discover.ClearAwaiting()
@@ -263,12 +262,6 @@ func (e *Engine) OnInput(ctx context.Context, ev InputEvent) InputResult {
 		e.adhoc = nil
 		e.mu.Unlock()
 	}
-	if e.onInputAvailability(ctx, ev) {
-		return InputResult{Action: InputHandled}
-	}
-	if res, ok := e.onInputRouter(ctx, ev); ok {
-		return res
-	}
 	return e.onInputSessions(ctx, ev)
 }
 
@@ -294,7 +287,6 @@ func dispatchSpec() *ports.SendSpec {
 
 func (e *Engine) OnAgentSettled(ctx context.Context, ev SettledEvent) {
 	e.fastWindowSettle(ctx)
-	e.onSettledAvailability(ctx, ev.Aborted)
 	e.onSettledSessions(ctx, ev.Aborted)
 }
 

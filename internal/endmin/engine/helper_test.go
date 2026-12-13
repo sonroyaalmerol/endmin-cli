@@ -21,7 +21,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -85,7 +84,6 @@ func newEnvWithModels(t *testing.T, models modelconfig.Config) *env {
 
 func newEnvWith(t *testing.T, models modelconfig.Config, contracts bool) *env {
 	t.Helper()
-	router.DefaultClassifier().Reset()
 	agentDir := t.TempDir()
 	if contracts {
 		copyContracts(t, agentDir)
@@ -297,6 +295,13 @@ func (e *env) lastNotify() portstest.NotifyCall {
 
 func (e *env) activeTools() []string {
 	return e.fake.Active()
+}
+
+func expectInput(t *testing.T, got, want engine.InputResult) {
+	t.Helper()
+	if got.Action != want.Action || got.Text != want.Text || (got.SendAfter == nil) != (want.SendAfter == nil) || (got.SendAfter != nil && *got.SendAfter != *want.SendAfter) {
+		t.Fatalf("OnInput = %+v, want %+v", got, want)
+	}
 }
 
 func (e *env) execute(tool, params string) (engine.ToolResult, error) {

@@ -207,7 +207,7 @@ func TestDescribeWithoutEngine(t *testing.T) {
 	}
 	var desc engine.Description
 	must(t, json.Unmarshal(raw, &desc))
-	if len(desc.Tools) != 17 || len(desc.Commands) != 8 {
+	if len(desc.Tools) != 17 || len(desc.Commands) != 7 {
 		t.Fatalf("Describe() listed %d tools and %d commands", len(desc.Tools), len(desc.Commands))
 	}
 }
@@ -224,7 +224,6 @@ func TestDescribeCommands(t *testing.T) {
 		{"workflow-pause", "Stop the autonomous workflow after the current stage"},
 		{"workflow-continue", "Resume the autonomous workflow after a pause or escalation"},
 		{"workflow-override", "Give the autonomous workflow an instruction that applies now and to every later stage"},
-		{"model-replacement-clear", "Clear a temporary model replacement for a worker role"},
 		{"workflow-workers", "Browse subagent activity logs (scout, implementer, reviewer)"},
 	}
 	if len(desc.Commands) != len(want) {
@@ -239,7 +238,7 @@ func TestDescribeCommands(t *testing.T) {
 	must(t, err)
 	var round map[string]any
 	must(t, json.Unmarshal(raw, &round))
-	if len(round["tools"].([]any)) != 17 || len(round["commands"].([]any)) != 8 {
+	if len(round["tools"].([]any)) != 17 || len(round["commands"].([]any)) != 7 {
 		t.Fatalf("json = %s", raw)
 	}
 }

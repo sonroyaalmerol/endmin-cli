@@ -27,14 +27,13 @@ const (
 	ToolWorkflowKnowledgeSearchLabel = "Search workflow knowledge map"
 	ToolWorkflowKnowledgeSearchDesc  = "Search the run's knowledge map for chunks matching a query. scope run (default) searches this run; project searches earlier runs for the same working directory. Returns at most k chunks."
 
-	CmdWorkflow              = "workflow"
-	CmdWorkflowBegin         = "workflow-begin"
-	CmdWorkflowNext          = "workflow-next"
-	CmdWorkflowPause         = "workflow-pause"
-	CmdWorkflowContinue      = "workflow-continue"
-	CmdWorkflowOverride      = "workflow-override"
-	CmdModelReplacementClear = "model-replacement-clear"
-	CmdWorkflowWorkers       = "workflow-workers"
+	CmdWorkflow         = "workflow"
+	CmdWorkflowBegin    = "workflow-begin"
+	CmdWorkflowNext     = "workflow-next"
+	CmdWorkflowPause    = "workflow-pause"
+	CmdWorkflowContinue = "workflow-continue"
+	CmdWorkflowOverride = "workflow-override"
+	CmdWorkflowWorkers  = "workflow-workers"
 
 	SourceExtension   = "extension"
 	SourceInteractive = "interactive"
@@ -88,12 +87,6 @@ const (
 	NotifyCannotContinueFmt = "Cannot continue: %s"
 	NotifyResumedFmt        = "The workflow resumed; %s will advance automatically."
 	NotifyCannotRecordFmt   = "Cannot record override: %s"
-
-	ModelsUnavailableFmt     = "Could not list the available models; no replacement can be offered: %v"
-	NotifyRouterSwitchingFmt = "router: switching to %s for this prompt."
-	NotifyRouterStartingFmt  = "router: opening a fresh %s session for this prompt."
-	RoutedContext            = "Auto-routed by the router from the operator's prompt; no prior findings exist. The task is the brief."
-	RoutedFollowupContext    = "Auto-routed by the router as a follow-up; the prior run's final handoff (prior.md) holds the findings. Turn them into a plan before any code changes. The task is the brief."
 
 	OverrideNoteFmt = "- (%s) %s\n"
 	SteerOverride   = "Operator override: %s"
@@ -180,10 +173,6 @@ func UserContent(customInstructions, previousSummary, transcript string) string 
 		previous = NoPreviousSummary
 	}
 	return fmt.Sprintf(UserContentFmt, focus, previous, transcript)
-}
-
-func ModelsUnavailableText(err error) string {
-	return fmt.Sprintf(ModelsUnavailableFmt, err)
 }
 
 type textBuffer struct {

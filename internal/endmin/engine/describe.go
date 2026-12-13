@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -252,7 +251,6 @@ func commandSpecs() []CommandSpec {
 		{Name: CmdWorkflowPause, Description: workflow.CmdWorkflowPauseDesc},
 		{Name: CmdWorkflowContinue, Description: workflow.CmdWorkflowContinueDesc},
 		{Name: CmdWorkflowOverride, Description: workflow.CmdWorkflowOverrideDesc},
-		{Name: CmdModelReplacementClear, Description: availability.CmdModelReplacementClearDesc},
 		{Name: CmdWorkflowWorkers, Description: worker.CmdWorkerLogsDesc},
 	}
 }

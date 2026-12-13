@@ -561,7 +561,6 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	if promptErr != nil {
 		message = promptErr.Error()
 	}
-	h.engine.OnAgentEnd(ctx, endmin.AgentEndEvent{LastAssistant: endmin.AssistantMessage{StopReason: reason, ErrorMessage: message}})
 	h.enqueueNotice(ctx)
 	if ctx.Err() == nil && !h.hasPendingPrompt() {
 		h.engine.OnAgentSettled(ctx, endmin.SettledEvent{Aborted: aborted})

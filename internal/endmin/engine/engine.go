@@ -16,7 +16,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/router"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
@@ -91,11 +90,6 @@ type ToolResult struct {
 	Terminate bool           `json:"terminate,omitempty"`
 }
 
-type modelFailure struct {
-	Model  string
-	Reason string
-}
-
 type queuedTask struct {
 	Task      string
 	SessionID string
@@ -113,7 +107,6 @@ type Engine struct {
 	store    workflow.Store
 	discover *worker.DiscoverWorker
 	impl     *worker.ImplementWorker
-	retry    *router.Escalator
 	ledger   *failover.Ledger
 
 	mu             sync.Mutex
@@ -122,7 +115,6 @@ type Engine struct {
 	handoffReady   string
 	handoffRejects map[string]int
 	baseTools      []string
-	failure        *modelFailure
 	adhoc          map[string]struct{}
 	baselines      map[string]checks.Report
 }
@@ -161,7 +153,6 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		store:          deps.Store,
 		discover:       worker.NewDiscoverWorker(deps),
 		impl:           worker.NewImplementWorker(deps),
-		retry:          router.NewEscalator(),
 		ledger:         failover.NewLedger(nil),
 		handoffRejects: map[string]int{},
 		baselines:      map[string]checks.Report{},
@@ -264,8 +255,6 @@ func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
 		return e.cmdWorkflowContinue(ctx)
 	case CmdWorkflowOverride:
 		return e.cmdWorkflowOverride(args)
-	case CmdModelReplacementClear:
-		return e.cmdReplacementClear(args)
 	case CmdWorkflowWorkers:
 		return e.discover.BrowseLogs(ctx)
 	}
@@ -339,12 +328,4 @@ func (e *Engine) setHandoffReady(sessionID string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.handoffReady = sessionID
-}
-
-func (e *Engine) takeFailure() *modelFailure {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	failure := e.failure
-	e.failure = nil
-	return failure
 }

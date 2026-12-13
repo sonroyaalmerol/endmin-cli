@@ -377,6 +377,62 @@ func TestGuardrails_ShortFollowUpRouting(t *testing.T) {
 			t.Fatalf("runs = %v, want none", runs)
 		}
 	})
+
+	t.Run("escalated run passes through", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		_, err := e.store.UpdateState(id, func(st *workflow.State) { st.Escalated = true })
+		must(t, err)
+		e.fake.SetSessionID("session-escalated-elsewhere")
+		e.fake.SetIdle(true)
+		if res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: "resolve all risks", Source: "interactive"}); res != (engine.InputResult{}) {
+			t.Fatalf("an escalated run must pass a follow-up through: %+v", res)
+		}
+		if runs := e.runIDs(); len(runs) != 1 {
+			t.Fatalf("runs = %v, want only %s", runs, id)
+		}
+	})
+}
+
+func TestGuardrails_NonStartIntents(t *testing.T) {
+	prompts := []string{
+		"push it",
+		"commit and push the changes",
+		"pause the workflow",
+		"redo the plan",
+	}
+	fresh := func(t *testing.T, prompt string) {
+		e := newEnv(t)
+		e.engine.OnSessionStart(e.ctx)
+		if res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}); res != (engine.InputResult{}) {
+			t.Fatalf("%q must pass through: %+v", prompt, res)
+		}
+		if runs := e.runIDs(); len(runs) != 0 {
+			t.Fatalf("%q runs = %v, want none", prompt, runs)
+		}
+		if len(e.fake.Notifies) != 0 {
+			t.Fatalf("%q notifies = %+v", prompt, e.fake.Notifies)
+		}
+	}
+	for _, prompt := range prompts {
+		t.Run(prompt, func(t *testing.T) { fresh(t, prompt) })
+	}
+
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	e.receipt(id, "implement", e.store.ArtifactPath(id, workflow.StageExecute))
+	e.handoff("# Executed", "done")
+	e.nextAuto()
+	e.fake.SetIdle(true)
+	for _, prompt := range prompts {
+		if res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}); res != (engine.InputResult{}) {
+			t.Fatalf("%q after a done run must pass through: %+v", prompt, res)
+		}
+	}
+	if runs := e.runIDs(); len(runs) != 1 {
+		t.Fatalf("runs = %v, want only %s", runs, id)
+	}
 }
 
 func TestGuardrails_AdhocEditBudget(t *testing.T) {
