@@ -141,7 +141,7 @@ func TestUpsertReplacesInPlace(t *testing.T) {
 	}
 }
 
-func TestTruncateKeepsTail(t *testing.T) {
+func TestTruncateKeepsHead(t *testing.T) {
 	l := New()
 	first := newProbe("a", "one")
 	second := newProbe("b", "two")
@@ -149,10 +149,20 @@ func TestTruncateKeepsTail(t *testing.T) {
 	l.Append(first)
 	l.Append(second)
 	l.Append(third)
+	l.RenderItem(80, third)
 	l.Truncate(2)
 	items := l.Items()
-	if len(items) != 2 || items[0] != second || items[1] != third {
+	if len(items) != 2 || items[0] != first || items[1] != second {
 		t.Fatalf("items = %v", items)
+	}
+	if _, ok := l.Get("c"); ok {
+		t.Fatal("the truncated item is still indexed")
+	}
+	if len(l.memo) != 0 {
+		t.Fatalf("memo = %d, want the dropped tail evicted", len(l.memo))
+	}
+	if got, ok := l.Get("a"); !ok || got != first {
+		t.Fatalf("get a = %v, %v", got, ok)
 	}
 }
 

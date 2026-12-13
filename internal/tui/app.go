@@ -108,7 +108,8 @@ type app struct {
 	cancel        context.CancelFunc
 	gen           int
 	listening     bool
-	ticking       bool
+	animArmed     bool
+	animGen       int
 	turns         int
 	startPend     bool
 	activeRun     bool
@@ -322,14 +323,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case exitArmExpiredMsg:
 		m.app.exitArmed = false
 		return m, nil
-	case renderTickMsg:
-		m.app.ticking = false
+	case animTickMsg:
+		if !m.app.animArmed || msg.gen != m.app.animGen {
+			return m, nil
+		}
+		m.app.animArmed = false
 		m.app.tr.Tick()
+		m.app.tr.Advance(m.app.currentTime())
 		cmds := make([]tea.Cmd, 0, 2)
 		if cmd := m.app.commitCmd(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
-		if cmd := m.app.armTick(); cmd != nil {
+		if cmd := m.app.ensureAnim(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
 		return m, tea.Batch(cmds...)
@@ -423,22 +428,10 @@ func (a *app) events(evs []core.Event) tea.Cmd {
 	if listen := a.rearm(); listen != nil {
 		cmds = append(cmds, listen)
 	}
-	if tick := a.armTick(); tick != nil {
+	if tick := a.ensureAnim(); tick != nil {
 		cmds = append(cmds, tick)
 	}
 	return tea.Batch(cmds...)
-}
-
-func (a *app) live() bool {
-	return a.tr.Backlog() || a.working()
-}
-
-func (a *app) armTick() tea.Cmd {
-	if a.ticking || !a.live() {
-		return nil
-	}
-	a.ticking = true
-	return tickCmd()
 }
 
 func (a *app) forward(msg tea.Msg) tea.Cmd {
@@ -688,7 +681,7 @@ func (a *app) startTask(task core.Task) tea.Cmd {
 		return runStartedMsg{run: run, sub: run.Subscribe(), gen: gen}
 	}
 	cmds := make([]tea.Cmd, 0, 2)
-	if tick := a.armTick(); tick != nil {
+	if tick := a.ensureAnim(); tick != nil {
 		cmds = append(cmds, tick)
 	}
 	cmds = append(cmds, start)
@@ -1003,11 +996,11 @@ func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "ctrl+o":
 		a.expandTools = !a.expandTools
 		a.tr.SetOptions(a.expandTools, a.hideThink)
-		return nil
+		return a.ensureAnim()
 	case "ctrl+t":
 		a.hideThink = !a.hideThink
 		a.tr.SetOptions(a.expandTools, a.hideThink)
-		return nil
+		return a.ensureAnim()
 	case "ctrl+g":
 		return a.ed.externalEditor()
 	case "up":

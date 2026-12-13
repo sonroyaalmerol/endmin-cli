@@ -131,7 +131,11 @@ func (l *List) Truncate(n int) {
 	if n >= len(l.items) {
 		return
 	}
-	l.DropPrefix(len(l.items) - n)
+	for _, item := range l.items[n:] {
+		l.dropMemo(item)
+	}
+	l.items = append([]Item(nil), l.items[:n]...)
+	l.rebuildIndex()
 }
 
 func (l *List) Clear() {

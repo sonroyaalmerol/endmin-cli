@@ -93,8 +93,7 @@ func drain(t *testing.T, m Model, cmd tea.Cmd) Model {
 		switch value := msg.(type) {
 		case nil:
 			return m
-		case renderTickMsg:
-			m.Update(value)
+		case animTickMsg:
 			return m
 		case tea.BatchMsg:
 			for _, nested := range value {
@@ -814,28 +813,43 @@ func TestBatchEventsMatchSingleEvents(t *testing.T) {
 
 func TestAppTickArmsOnlyWhileLive(t *testing.T) {
 	m, _, _ := newTestApp(t)
-	m.ticking = false
-	if cmd := m.app.armTick(); cmd != nil {
+	m.animArmed = false
+	if cmd := m.app.ensureAnim(); cmd != nil {
 		t.Fatal("an idle app should not arm the ticker")
 	}
 	m = startTestRun(t, m)
-	if !m.ticking {
+	if !m.animArmed {
 		t.Fatal("a running turn should arm the ticker")
 	}
-	m.app.ticking = true
-	if cmd := m.app.armTick(); cmd != nil {
+	m.app.animArmed = true
+	if cmd := m.app.ensureAnim(); cmd != nil {
 		t.Fatal("a pending tick should not arm a second chain")
+	}
+}
+
+func TestAnimClockArmsOnPendingStart(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.animArmed = false
+	if cmd := m.app.ensureAnim(); cmd != nil {
+		t.Fatal("an idle app should not arm the animation clock")
+	}
+	m.startPend = true
+	if cmd := m.app.ensureAnim(); cmd == nil {
+		t.Fatal("a pending start should arm the animation clock")
+	}
+	if !m.animArmed {
+		t.Fatal("the animation clock should be marked armed")
 	}
 }
 
 func TestStartTaskArmsTheTicker(t *testing.T) {
 	m, _, _ := newTestApp(t)
-	m.app.ticking = false
+	m.app.animArmed = false
 	cmd := m.app.startTask(core.Task{Text: "demo", Cwd: "/home/tester/project"})
 	if cmd == nil {
 		t.Fatal("startTask returned no command")
 	}
-	if !m.app.ticking {
+	if !m.app.animArmed {
 		t.Fatal("startTask did not arm the ticker")
 	}
 	if !m.app.working() {
@@ -847,9 +861,9 @@ func TestAppTickAdvancesReveal(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m = startTestRun(t, m)
 	m = step(t, m, eventMsg{ev: messageChunk("abcdefghijklmnopqrstuvwxyz")})
-	m.app.ticking = false
+	m.app.animArmed = true
 	before := firstShown(t, m.app.tr)
-	m = step(t, m, renderTickMsg{})
+	m = step(t, m, animTickMsg{gen: m.app.animGen})
 	after := firstShown(t, m.app.tr)
 	if after <= before {
 		t.Fatalf("shown = %d, want more than %d", after, before)
