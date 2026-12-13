@@ -1098,11 +1098,18 @@ type ConfigFastDefaults struct {
 type AssignmentsCard struct {
 	Slots    []AssignmentsSlot
 	Catalog  []AssignmentModel
+	Listings []ProviderListingNote
 	Legacy   string
 	Writable bool
 	Error    string
 	Saved    bool
 	Dirty    bool
+}
+
+type ProviderListingNote struct {
+	Label string
+	Count int
+	Err   string
 }
 
 type AssignmentsSlot struct {

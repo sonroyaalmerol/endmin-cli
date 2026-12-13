@@ -1,6 +1,10 @@
 package views
 
-import "github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+import (
+	"strconv"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+)
 
 templ AssignmentCard(c AssignmentsCard) {
 	<form
@@ -32,8 +36,19 @@ templ AssignmentCard(c AssignmentsCard) {
 		if c.Error != "" {
 			@primitives.Alert(primitives.AlertError, c.Error)
 		}
-		if c.Legacy != "" {
+				if c.Legacy != "" {
 			<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">A legacy default model <span class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ c.Legacy }</span> is still applied first for the primary list; saving assignments clears it.</p>
+		}
+		if len(c.Listings) > 0 {
+			<div class="flex min-w-0 flex-wrap items-center gap-gutter-sm">
+				for _, note := range c.Listings {
+					if note.Err != "" {
+						<span class="font-body text-body-sm text-light-error dark:text-dark-error">{ note.Label + " · listing failed: " + note.Err }</span>
+					} else {
+						<span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ note.Label + " · " + strconv.Itoa(note.Count) + " models" }</span>
+					}
+				}
+			</div>
 		}
 		<div class="grid min-w-0 grid-cols-1 gap-gutter-md xl:grid-cols-2">
 			for _, slot := range c.Slots {

@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/saas"
@@ -390,6 +391,7 @@ func run(args []string) (err error) {
 		CancelGrace:       cancelGrace,
 		MaxRuns:           maxRuns,
 		Settings:          store,
+		ProviderModels:    inventory.NewProviderLister(),
 		Restart: func() error {
 			select {
 			case restartCh <- struct{}{}:

@@ -1,13 +1,17 @@
 package webui
 
 import (
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
@@ -422,5 +426,98 @@ func TestAssignmentCatalogLabelsNeverRepeatTheKey(t *testing.T) {
 	}
 	if got := labels["antigravity/x"]; got != "Antigravity · x" {
 		t.Fatalf("antigravity label = %q", got)
+	}
+}
+
+func seedListingProvider(t *testing.T, store *settings.Store, baseURL, name string) {
+	t.Helper()
+	doc := fmt.Sprintf(`{"driver":"api","providers":{%q:{"baseURL":%q}}}`, name, baseURL)
+	if err := store.SetModelConfig([]byte(doc)); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
+	}
+	if err := store.SetSecret(settings.ProviderSecretName(name), "fake-key"); err != nil {
+		t.Fatalf("SetSecret: %v", err)
+	}
+}
+
+func listingServer(t *testing.T, hits *atomic.Int64) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"data":[{"id":"m2"},{"id":"m1"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestAssignmentCatalogListsProviderModels(t *testing.T) {
+	var hits atomic.Int64
+	fake := listingServer(t, &hits)
+	s, store := newSettingsServerOptions(t, func(o *Options) {
+		o.ProviderModels = inventory.NewProviderLister()
+	})
+	seedListingProvider(t, store, fake.URL, "fake")
+	cat := s.assignmentCatalog(t.Context())
+	entries := map[string]views.AssignmentModel{}
+	for _, entry := range cat.entries {
+		entries[entry.Key] = entry
+	}
+	for _, key := range []string{"fake/m1", "fake/m2"} {
+		if _, ok := entries[key]; !ok {
+			t.Fatalf("the catalog is missing %q: %+v", key, cat.entries)
+		}
+		if ok, reason := cat.runnable(key, false); !ok {
+			t.Fatalf("%q is not runnable: %s", key, reason)
+		}
+	}
+	values := make([]string, 0, len(cat.entries))
+	for _, option := range s.modelOptions(t.Context()) {
+		values = append(values, option.ID)
+	}
+	for _, key := range []string{"fake/m1", "fake/m2"} {
+		if !slices.Contains(values, key) {
+			t.Fatalf("model options are missing %q: %v", key, values)
+		}
+	}
+	if len(cat.listings) != 1 || cat.listings[0].Provider != "fake" || len(cat.listings[0].Models) != 2 {
+		t.Fatalf("listings = %+v", cat.listings)
+	}
+	body := getConfig(t, s).Body.String()
+	if !strings.Contains(body, "Fake · 2 models") {
+		t.Fatalf("the assignment card is missing the listing note: %s", body)
+	}
+}
+
+func TestAssignmentSaveInvalidatesProviderListings(t *testing.T) {
+	var hits atomic.Int64
+	fake := listingServer(t, &hits)
+	s, store := newSettingsServerOptions(t, func(o *Options) {
+		o.ProviderModels = inventory.NewProviderLister()
+	})
+	seedListingProvider(t, store, fake.URL, "fake")
+	if body := getConfig(t, s).Body.String(); !strings.Contains(body, "Fake · 2 models") {
+		t.Fatalf("the first render is missing the listing note: %s", body)
+	}
+	values := assignmentValues(map[string][]string{"design": {"fake/m1"}})
+	resp := configForm(t, s, "/config/models/assignments", values, loopbackAddr)
+	if resp.Code != http.StatusSeeOther {
+		t.Fatalf("save status = %d: %s", resp.Code, resp.Body.String())
+	}
+	getConfig(t, s)
+	if got := hits.Load(); got != 2 {
+		t.Fatalf("provider requests = %d, want a refetch after the save", got)
+	}
+}
+
+func TestAssignmentCatalogWithoutAListerMakesNoRequests(t *testing.T) {
+	var hits atomic.Int64
+	fake := listingServer(t, &hits)
+	s, store := newSettingsServer(t)
+	seedListingProvider(t, store, fake.URL, "fake")
+	_ = s.assignmentCatalog(t.Context())
+	_ = s.modelOptions(t.Context())
+	_ = getConfig(t, s)
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("provider requests = %d, want 0 without a lister", got)
 	}
 }

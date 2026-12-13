@@ -444,6 +444,7 @@ func (s *Server) handleConfigModels(w http.ResponseWriter, r *http.Request) {
 	s.modelsMu.Lock()
 	s.modelsLoaded = false
 	s.modelsMu.Unlock()
+	s.invalidateProviderModels()
 	if r.Header.Get("HX-Request") != "true" {
 		http.Redirect(w, r, "/config", http.StatusSeeOther)
 		return
@@ -587,6 +588,7 @@ func (s *Server) handleConfigSecret(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusUnprocessableEntity, views.ConfigSecretRow(row))
 		return
 	}
+	s.invalidateProviderModels()
 	if r.Header.Get("HX-Request") == "true" {
 		s.render(w, r, http.StatusOK, views.ConfigSecretRow(row))
 		return

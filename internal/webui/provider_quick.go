@@ -11,11 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
@@ -308,29 +308,7 @@ func quickConnectedMessage(count int) string {
 }
 
 func modelIDs(body []byte) []string {
-	var payload struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if json.Unmarshal(body, &payload) != nil {
-		return nil
-	}
-	seen := make(map[string]bool, len(payload.Data))
-	out := make([]string, 0, len(payload.Data))
-	for _, item := range payload.Data {
-		id := strings.TrimSpace(item.ID)
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		out = append(out, id)
-	}
-	sort.Strings(out)
-	if len(out) > quickModelLimit {
-		out = out[:quickModelLimit]
-	}
-	return out
+	return inventory.ParseModelIDs(body, quickModelLimit)
 }
 
 func quickModelOptions(models, suggest []string) []primitives.SelectOption {
@@ -441,6 +419,7 @@ func (s *Server) handleProviderQuickSave(w http.ResponseWriter, r *http.Request)
 	s.modelsMu.Lock()
 	s.modelsLoaded = false
 	s.modelsMu.Unlock()
+	s.invalidateProviderModels()
 	message := "Added " + preset.Label + "."
 	if makeDefault && model != "" {
 		message = "Added " + preset.Label + ". " + model + " is first in the primary assignment."

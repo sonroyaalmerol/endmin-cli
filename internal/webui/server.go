@@ -10,6 +10,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
@@ -30,6 +31,7 @@ type Options struct {
 	Restart           func() error
 	Tenant            *Tenant
 	AntigravityOAuth  *agyoauth.Source
+	ProviderModels    *inventory.ProviderLister
 }
 
 type Server struct {
@@ -249,6 +251,12 @@ func (s *Server) renderToast(w http.ResponseWriter, r *http.Request, message, le
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := views.Toast(message, level).Render(r.Context(), w); err != nil {
 		s.log.Error("render toast failed", "error", err)
+	}
+}
+
+func (s *Server) invalidateProviderModels() {
+	if s.opts.ProviderModels != nil {
+		s.opts.ProviderModels.Invalidate()
 	}
 }
 

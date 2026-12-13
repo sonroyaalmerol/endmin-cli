@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
@@ -75,6 +76,7 @@ type TenantSpec struct {
 	Env              []string
 	Logger           *slog.Logger
 	Restart          func() error
+	ProviderModels   *inventory.ProviderLister
 }
 
 type Tenant struct {
@@ -113,6 +115,8 @@ type Manager struct {
 	opts Options
 	log  *slog.Logger
 	ctx  context.Context
+
+	providerModels *inventory.ProviderLister
 
 	mu      sync.Mutex
 	tenants map[string]*entry
@@ -180,10 +184,11 @@ func Open(ctx context.Context, opts Options) (*Manager, error) {
 		log.Warn("saas: shared antigravity mode: admins use the operator's account; other users use their own")
 	}
 	return &Manager{
-		opts:    opts,
-		log:     log,
-		ctx:     ctx,
-		tenants: make(map[string]*entry),
+		opts:           opts,
+		log:            log,
+		ctx:            ctx,
+		providerModels: inventory.NewProviderLister(),
+		tenants:        make(map[string]*entry),
 	}, nil
 }
 
@@ -339,6 +344,7 @@ func (m *Manager) spec(user accounts.User) (TenantSpec, error) {
 			m.Evict(user.ID)
 			return nil
 		},
+		ProviderModels: m.providerModels,
 	}
 	if mode == AntigravityOwn {
 		spec.AntigravityOAuth = m.opts.AntigravityOAuth
@@ -389,6 +395,7 @@ func buildTenant(spec TenantSpec) (*Tenant, error) {
 		MaxRuns:          spec.MaxRuns,
 		Settings:         store,
 		AntigravityOAuth: spec.AntigravityOAuth,
+		ProviderModels:   spec.ProviderModels,
 		Tenant: &webui.Tenant{
 			Root:            spec.Workspace,
 			Username:        spec.Username,

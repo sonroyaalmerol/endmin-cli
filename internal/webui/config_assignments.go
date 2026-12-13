@@ -31,8 +31,9 @@ type assignmentState struct {
 }
 
 type assignmentCatalog struct {
-	entries []views.AssignmentModel
-	check   func(string, bool) (bool, string)
+	entries  []views.AssignmentModel
+	check    func(string, bool) (bool, string)
+	listings []inventory.ProviderListing
 }
 
 func (c assignmentCatalog) runnable(key string, stage bool) (bool, string) {
@@ -116,6 +117,15 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 		}
 		add(key)
 	}
+	var listings []inventory.ProviderListing
+	if s.opts.ProviderModels != nil {
+		listings = s.opts.ProviderModels.Models(ctx, s.providerTestDoer(), cfg, resolver)
+		for _, listing := range listings {
+			for _, id := range listing.Models {
+				add(listing.Provider + "/" + id)
+			}
+		}
+	}
 	for _, stage := range []string{modelconfig.StageResearch, modelconfig.StageDesign, modelconfig.StagePlan, modelconfig.StageExecute} {
 		for _, key := range cfg.Stages[stage] {
 			add(key)
@@ -145,7 +155,7 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 		}
 		entries = append(entries, views.AssignmentModel{Key: key, Label: label})
 	}
-	return assignmentCatalog{entries: entries, check: check}
+	return assignmentCatalog{entries: entries, check: check, listings: listings}
 }
 
 func assignmentKey(id, driver string) string {
@@ -180,7 +190,7 @@ func (s *Server) configAssignments(r *http.Request) views.AssignmentsCard {
 
 func (s *Server) assignmentsCard(r *http.Request, lists map[string][]string, state assignmentState) views.AssignmentsCard {
 	cat := s.assignmentCatalog(r.Context())
-	card := views.AssignmentsCard{Catalog: cat.entries, Legacy: s.legacyDefaultModel(), Writable: s.remoteConfigWritable(r), Error: state.Error, Saved: state.Saved, Dirty: state.Dirty}
+	card := views.AssignmentsCard{Catalog: cat.entries, Listings: assignmentListings(cat.listings), Legacy: s.legacyDefaultModel(), Writable: s.remoteConfigWritable(r), Error: state.Error, Saved: state.Saved, Dirty: state.Dirty}
 	for _, spec := range views.AssignmentSlotSpecs() {
 		list := lists[spec.Name]
 		rows := make([]views.AssignmentsRow, 0, len(list))
@@ -198,6 +208,18 @@ func (s *Server) assignmentsCard(r *http.Request, lists map[string][]string, sta
 		card.Slots = append(card.Slots, views.AssignmentsSlot{Name: spec.Name, Label: spec.Label, Hint: spec.Hint, Stage: spec.Stage, Rows: rows})
 	}
 	return card
+}
+
+func assignmentListings(listings []inventory.ProviderListing) []views.ProviderListingNote {
+	out := make([]views.ProviderListingNote, 0, len(listings))
+	for _, listing := range listings {
+		label := inventory.ProviderLabel(listing.Provider)
+		if label == "" {
+			label = listing.Provider
+		}
+		out = append(out, views.ProviderListingNote{Label: label, Count: len(listing.Models), Err: listing.Err})
+	}
+	return out
 }
 
 func (s *Server) legacyDefaultModel() string {
@@ -416,6 +438,7 @@ func (s *Server) handleConfigAssignments(w http.ResponseWriter, r *http.Request)
 	s.modelsMu.Lock()
 	s.modelsLoaded = false
 	s.modelsMu.Unlock()
+	s.invalidateProviderModels()
 	message := "Saved the model assignments."
 	if r.Header.Get("HX-Request") != "true" {
 		http.Redirect(w, r, "/config", http.StatusSeeOther)
