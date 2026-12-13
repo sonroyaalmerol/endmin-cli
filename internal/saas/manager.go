@@ -18,6 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
@@ -396,6 +397,7 @@ func buildTenant(spec TenantSpec) (*Tenant, error) {
 		Settings:         store,
 		AntigravityOAuth: spec.AntigravityOAuth,
 		ProviderModels:   spec.ProviderModels,
+		AgyModels:        tenantAgyModels(c, spec),
 		Tenant: &webui.Tenant{
 			Root:            spec.Workspace,
 			Username:        spec.Username,
@@ -423,6 +425,15 @@ func antigravityHome(spec TenantSpec) string {
 		return ""
 	}
 	return spec.Home
+}
+
+func tenantAgyModels(c *core.Core, spec TenantSpec) interface {
+	Models(context.Context) ([]ports.Model, error)
+} {
+	if spec.Antigravity == AntigravityOff || c == nil {
+		return nil
+	}
+	return c.AgyCatalog()
 }
 
 func tenantDriver(store *settings.Store, spec TenantSpec) (core.Driver, error) {

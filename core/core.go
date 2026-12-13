@@ -14,8 +14,10 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
@@ -344,6 +346,14 @@ func (c *Core) runner() workflow.Runner {
 		return workflow.ExecRunner(env)
 	}
 	return nil
+}
+
+func (c *Core) AgyCatalog() *agycatalog.AgyCatalog {
+	runner := c.runner()
+	if runner == nil {
+		runner = worker.ExecRunner{}
+	}
+	return worker.NewAgyCatalog(runner)
 }
 
 func (c *Core) subprocessEnv(base []string) []string {

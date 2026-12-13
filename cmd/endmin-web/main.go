@@ -392,6 +392,7 @@ func run(args []string) (err error) {
 		MaxRuns:           maxRuns,
 		Settings:          store,
 		ProviderModels:    inventory.NewProviderLister(),
+		AgyModels:         c.AgyCatalog(),
 		Restart: func() error {
 			select {
 			case restartCh <- struct{}{}:

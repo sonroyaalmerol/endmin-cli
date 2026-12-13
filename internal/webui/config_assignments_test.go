@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
@@ -519,5 +521,70 @@ func TestAssignmentCatalogWithoutAListerMakesNoRequests(t *testing.T) {
 	_ = getConfig(t, s)
 	if got := hits.Load(); got != 0 {
 		t.Fatalf("provider requests = %d, want 0 without a lister", got)
+	}
+}
+
+type stubAgyModels struct {
+	models []ports.Model
+	err    error
+	hits   *atomic.Int64
+}
+
+func (s stubAgyModels) Models(context.Context) ([]ports.Model, error) {
+	if s.hits != nil {
+		s.hits.Add(1)
+	}
+	return s.models, s.err
+}
+
+func TestAssignmentCatalogChecksAgyModelsUnderAPIDriver(t *testing.T) {
+	s, store := newSettingsServerOptions(t, func(o *Options) {
+		o.AgyModels = stubAgyModels{models: []ports.Model{{Provider: "antigravity", ID: "x", Name: "X"}}}
+	})
+	seedListingProvider(t, store, "http://127.0.0.1:1", "fake")
+	cat := s.assignmentCatalog(t.Context())
+	if ok, reason := cat.runnable("antigravity/x", false); !ok {
+		t.Fatalf("antigravity/x is not runnable: %s", reason)
+	}
+	if ok, reason := cat.runnable("antigravity/z", false); ok || reason != "not listed by agy models" {
+		t.Fatalf("antigravity/z = (%v, %q)", ok, reason)
+	}
+	if ok, reason := cat.runnable("antigravity/x", true); ok || reason != "antigravity is not the active driver" {
+		t.Fatalf("stage antigravity/x = (%v, %q)", ok, reason)
+	}
+	keys := make([]string, 0, len(cat.entries))
+	for _, entry := range cat.entries {
+		keys = append(keys, entry.Key)
+	}
+	if !slices.Contains(keys, "antigravity/x") {
+		t.Fatalf("the catalog is missing antigravity/x: %v", keys)
+	}
+}
+
+func TestAssignmentCatalogAgyListingFailureFallsBackToRuntimeCheck(t *testing.T) {
+	s, store := newSettingsServerOptions(t, func(o *Options) {
+		o.AgyModels = stubAgyModels{err: fmt.Errorf("agy: boom")}
+	})
+	seedListingProvider(t, store, "http://127.0.0.1:1", "fake")
+	cat := s.assignmentCatalog(t.Context())
+	if ok, reason := cat.runnable("antigravity/z", false); !ok || reason != assignmentAgyRuntimeReason {
+		t.Fatalf("antigravity/z = (%v, %q)", ok, reason)
+	}
+}
+
+func TestAssignmentCatalogSkipsAgyModelsUnderTheAgyDriver(t *testing.T) {
+	var hits atomic.Int64
+	s, store := newSettingsServerOptions(t, func(o *Options) {
+		o.AgyModels = stubAgyModels{models: []ports.Model{{Provider: "antigravity", ID: "x"}}, hits: &hits}
+	})
+	if err := store.SetModelConfig([]byte(`{"driver":"agy"}`)); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
+	}
+	cat := s.assignmentCatalog(t.Context())
+	if got := hits.Load(); got != 0 {
+		t.Fatalf("agy listings = %d, want 0 under the agy driver", got)
+	}
+	if ok, reason := cat.runnable("antigravity/x", false); !ok {
+		t.Fatalf("antigravity/x is not runnable: %s", reason)
 	}
 }

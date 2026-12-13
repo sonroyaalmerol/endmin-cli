@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
@@ -22,6 +23,7 @@ const (
 	assignmentAddPrefix        = "add."
 	assignmentSettingKey       = "default.model"
 	assignmentAgyRuntimeReason = "checked by the agy CLI at run time"
+	agyModelsTimeout           = 3 * time.Second
 )
 
 type assignmentState struct {
@@ -77,6 +79,7 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 	api := inventory.APIRunnable(ctx, cfg, resolver)
 	driver := s.activeDriver(cfg)
 	agy := isAgyDriver(driver)
+	var agyIDs map[string]bool
 	check := func(key string, stage bool) (bool, string) {
 		key = strings.TrimSpace(key)
 		switch {
@@ -90,6 +93,12 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 			}
 			if stage {
 				return false, "antigravity is not the active driver"
+			}
+			if agyIDs != nil {
+				if agyIDs[modelconfig.AntigravityID(key)] {
+					return true, ""
+				}
+				return false, "not listed by agy models"
 			}
 			return true, assignmentAgyRuntimeReason
 		default:
@@ -106,6 +115,18 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 		}
 		seen[key] = true
 		keys = append(keys, key)
+	}
+	if !agy && s.opts.AgyModels != nil {
+		listCtx, cancel := context.WithTimeout(ctx, agyModelsTimeout)
+		models, err := s.opts.AgyModels.Models(listCtx)
+		cancel()
+		if err == nil {
+			agyIDs = make(map[string]bool, len(models))
+			for _, model := range models {
+				agyIDs[model.ID] = true
+				add(modelconfig.AntigravityKey(model.ID))
+			}
+		}
 	}
 	for _, model := range s.cachedModels(ctx) {
 		key := assignmentKey(model.ID, driver)

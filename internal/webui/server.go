@@ -11,6 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
@@ -32,6 +33,9 @@ type Options struct {
 	Tenant            *Tenant
 	AntigravityOAuth  *agyoauth.Source
 	ProviderModels    *inventory.ProviderLister
+	AgyModels         interface {
+		Models(context.Context) ([]ports.Model, error)
+	}
 }
 
 type Server struct {
