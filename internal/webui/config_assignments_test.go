@@ -194,7 +194,7 @@ func TestConfigAssignmentsSaveRejectsSlotWithoutRunnableModel(t *testing.T) {
 		t.Fatalf("status = %d, want 422: %s", resp.Code, resp.Body.String())
 	}
 	body := resp.Body.String()
-	for _, want := range []string{"Design", "no model in the list is runnable", "no API key"} {
+	for _, want := range []string{"Design", "none of these models can run", "no API key"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("rejection is missing %q: %s", want, body)
 		}
@@ -208,25 +208,32 @@ func TestConfigAssignmentsSaveRejectsSlotWithoutRunnableModel(t *testing.T) {
 	}
 }
 
-func TestConfigAssignmentsSaveRejectsProviderModelForAgyDriver(t *testing.T) {
+func TestConfigAssignmentsSaveAcceptsMixedStageUnderAgyDriver(t *testing.T) {
 	s, store := assignmentServer(t)
 	if err := store.SetModelConfig([]byte(`{"driver":"acp"}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
-	resp := configForm(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"research": {"zai/glm-5"}}), loopbackAddr)
-	if resp.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("status = %d, want 422: %s", resp.Code, resp.Body.String())
+	values := assignmentValues(map[string][]string{"research": {"zai/glm-5", "antigravity/x"}})
+	resp := configFormHeaders(t, s, "/config/models/assignments", values, loopbackAddr, map[string]string{"HX-Request": "true"})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("save status = %d: %s", resp.Code, resp.Body.String())
 	}
-	body := resp.Body.String()
-	for _, want := range []string{"Research", "zai/glm-5", "antigravity"} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("rejection is missing %q: %s", want, body)
-		}
+	if !strings.Contains(resp.Body.String(), "Saved the model assignments.") {
+		t.Fatalf("save response is missing the confirmation: %s", resp.Body.String())
+	}
+	cfg, err := store.ModelConfig()
+	if err != nil {
+		t.Fatalf("ModelConfig: %v", err)
+	}
+	if got := cfg.Stages["research"]; !slices.Equal(got, []string{"zai/glm-5", "antigravity/x"}) {
+		t.Fatalf("research stage = %v", got)
 	}
 }
 
 func TestConfigAssignmentsSaveAcceptsAgyWorkerRoleUnderAPIDriver(t *testing.T) {
-	s, store := newSettingsServer(t)
+	s, store := newSettingsServerOptions(t, func(o *Options) {
+		o.AgyModels = stubAgyModels{err: fmt.Errorf("agy: boom")}
+	})
 	if err := store.SetModelConfig([]byte(`{"driver":"api"}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
@@ -263,7 +270,7 @@ func TestConfigAssignmentsSaveRejectsAgyStageUnderAPIDriver(t *testing.T) {
 		t.Fatalf("status = %d, want 422: %s", resp.Code, resp.Body.String())
 	}
 	body := resp.Body.String()
-	for _, want := range []string{"Research", "antigravity/gemini-3-pro", "antigravity is not the active driver"} {
+	for _, want := range []string{"Research", "antigravity/gemini-3-pro", "antigravity models need the agy CLI, which is not available here"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("rejection is missing %q: %s", want, body)
 		}
@@ -312,7 +319,7 @@ func TestConfigAssignmentsHTMXRejectionSwapsCard(t *testing.T) {
 	if resp.Code != http.StatusOK {
 		t.Fatalf("htmx rejection status = %d, want 200: %s", resp.Code, resp.Body.String())
 	}
-	if !strings.Contains(resp.Body.String(), "no model in the list is runnable") {
+	if !strings.Contains(resp.Body.String(), "none of these models can run") {
 		t.Fatalf("htmx rejection is missing the inline error: %s", resp.Body.String())
 	}
 }
@@ -546,10 +553,10 @@ func TestAssignmentCatalogChecksAgyModelsUnderAPIDriver(t *testing.T) {
 	if ok, reason := cat.runnable("antigravity/x", false); !ok {
 		t.Fatalf("antigravity/x is not runnable: %s", reason)
 	}
-	if ok, reason := cat.runnable("antigravity/z", false); ok || reason != "not listed by agy models" {
+	if ok, reason := cat.runnable("antigravity/z", false); ok || reason != "the agy CLI does not list this model" {
 		t.Fatalf("antigravity/z = (%v, %q)", ok, reason)
 	}
-	if ok, reason := cat.runnable("antigravity/x", true); ok || reason != "antigravity is not the active driver" {
+	if ok, reason := cat.runnable("antigravity/x", true); !ok {
 		t.Fatalf("stage antigravity/x = (%v, %q)", ok, reason)
 	}
 	keys := make([]string, 0, len(cat.entries))
@@ -569,6 +576,9 @@ func TestAssignmentCatalogAgyListingFailureFallsBackToRuntimeCheck(t *testing.T)
 	cat := s.assignmentCatalog(t.Context())
 	if ok, reason := cat.runnable("antigravity/z", false); !ok || reason != assignmentAgyRuntimeReason {
 		t.Fatalf("antigravity/z = (%v, %q)", ok, reason)
+	}
+	if ok, reason := cat.runnable("antigravity/z", true); ok || reason != "the agy CLI could not list its models: agy: boom" {
+		t.Fatalf("stage antigravity/z = (%v, %q)", ok, reason)
 	}
 }
 

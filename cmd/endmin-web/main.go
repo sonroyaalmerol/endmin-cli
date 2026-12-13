@@ -24,6 +24,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/saas"
@@ -358,7 +359,8 @@ func run(args []string) (err error) {
 		return err
 	}
 	options := []core.Option{core.WithLogger(logger), core.WithSettings(store), core.WithAgentDir(agentDirPath), driver}
-	if companion := companionOption(driverName, agyPath, false); companion != nil {
+	companion := companionOption(driverName, agyPath, false)
+	if companion != nil {
 		options = append(options, core.WithCompanionDriver(companion))
 	}
 	if fileSystem {
@@ -397,6 +399,12 @@ func run(args []string) (err error) {
 		return err
 	}
 	restartCh := make(chan struct{}, 1)
+	var agyModels interface {
+		Models(context.Context) ([]ports.Model, error)
+	}
+	if companion != nil || driverName != driverAPI {
+		agyModels = c.AgyCatalog()
+	}
 	webServer := webui.New(c, webui.Options{
 		Logger:            logger,
 		AgentDir:          agentDirPath,
@@ -409,7 +417,7 @@ func run(args []string) (err error) {
 		MaxRuns:           maxRuns,
 		Settings:          store,
 		ProviderModels:    inventory.NewProviderLister(),
-		AgyModels:         c.AgyCatalog(),
+		AgyModels:         agyModels,
 		Restart: func() error {
 			select {
 			case restartCh <- struct{}{}:

@@ -80,6 +80,7 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 	driver := s.activeDriver(cfg)
 	agy := isAgyDriver(driver)
 	var agyIDs map[string]bool
+	var agyErr error
 	check := func(key string, stage bool) (bool, string) {
 		key = strings.TrimSpace(key)
 		switch {
@@ -91,14 +92,20 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 			if agy {
 				return true, ""
 			}
-			if stage {
-				return false, "antigravity is not the active driver"
+			if s.opts.AgyModels == nil {
+				return false, "antigravity models need the agy CLI, which is not available here"
+			}
+			if agyErr != nil {
+				if stage {
+					return false, "the agy CLI could not list its models: " + agyErr.Error()
+				}
+				return true, assignmentAgyRuntimeReason
 			}
 			if agyIDs != nil {
 				if agyIDs[modelconfig.AntigravityID(key)] {
 					return true, ""
 				}
-				return false, "not listed by agy models"
+				return false, "the agy CLI does not list this model"
 			}
 			return true, assignmentAgyRuntimeReason
 		default:
@@ -120,7 +127,9 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 		listCtx, cancel := context.WithTimeout(ctx, agyModelsTimeout)
 		models, err := s.opts.AgyModels.Models(listCtx)
 		cancel()
-		if err == nil {
+		if err != nil {
+			agyErr = err
+		} else {
 			agyIDs = make(map[string]bool, len(models))
 			for _, model := range models {
 				agyIDs[model.ID] = true
@@ -371,9 +380,8 @@ func assignmentEdit(list []string, op string, index int, model string) ([]string
 		list = slices.Delete(list, index, index+1)
 	case "add":
 		key := strings.TrimSpace(model)
-		provider, id, ok := strings.Cut(key, "/")
-		if !ok || provider == "" || id == "" || strings.ContainsAny(key, " \t\r\n") {
-			return nil, modelFormError{field: "add", detail: "enter a provider/model key"}
+		if !validAssignmentKey(key) {
+			return nil, modelFormError{field: "add", detail: "enter a model id such as ollama-cloud/name or antigravity/name"}
 		}
 		if !slices.Contains(list, key) {
 			list = append(list, key)
@@ -385,6 +393,11 @@ func assignmentEdit(list []string, op string, index int, model string) ([]string
 		list = []string{}
 	}
 	return list, nil
+}
+
+func validAssignmentKey(key string) bool {
+	provider, id, ok := strings.Cut(key, "/")
+	return ok && provider != "" && id != "" && !strings.ContainsAny(key, " \t\r\n")
 }
 
 func (s *Server) handleConfigAssignments(w http.ResponseWriter, r *http.Request) {
@@ -400,9 +413,8 @@ func (s *Server) handleConfigAssignments(w http.ResponseWriter, r *http.Request)
 		s.renderAssignments(w, r, assignmentStatus(r, http.StatusUnprocessableEntity), lists, assignmentState{Error: err.Error(), Dirty: true}, "", "")
 		return
 	}
-	cfg := s.modelConfig()
 	cat := s.assignmentCatalog(r.Context())
-	if err := s.validateAssignments(cfg, lists, cat); err != nil {
+	if err := s.validateAssignments(lists, cat); err != nil {
 		s.renderAssignments(w, r, assignmentStatus(r, http.StatusUnprocessableEntity), lists, assignmentState{Error: err.Error(), Dirty: true}, "", "")
 		return
 	}
@@ -468,20 +480,11 @@ func (s *Server) handleConfigAssignments(w http.ResponseWriter, r *http.Request)
 	s.renderAssignments(w, r, http.StatusOK, lists, assignmentState{Saved: true}, message, "ok")
 }
 
-func (s *Server) validateAssignments(cfg modelconfig.Config, lists map[string][]string, cat assignmentCatalog) error {
-	driver := s.activeDriver(cfg)
-	antigravityDriver := isAgyDriver(driver)
+func (s *Server) validateAssignments(lists map[string][]string, cat assignmentCatalog) error {
 	for _, spec := range views.AssignmentSlotSpecs() {
 		list := lists[spec.Name]
 		if len(list) == 0 {
 			continue
-		}
-		if spec.Stage && antigravityDriver {
-			for _, key := range list {
-				if !modelconfig.IsAntigravity(key) {
-					return modelFormError{field: assignmentSlotPrefix + spec.Name, detail: spec.Label + ": the " + driver + " driver needs antigravity models, but " + key + " is a provider model"}
-				}
-			}
 		}
 		runnable := false
 		reason := ""
@@ -496,7 +499,7 @@ func (s *Server) validateAssignments(cfg modelconfig.Config, lists map[string][]
 			}
 		}
 		if !runnable {
-			return modelFormError{field: assignmentSlotPrefix + spec.Name, detail: spec.Label + ": no model in the list is runnable. " + reason}
+			return modelFormError{field: assignmentSlotPrefix + spec.Name, detail: spec.Label + ": none of these models can run. " + reason}
 		}
 	}
 	return nil

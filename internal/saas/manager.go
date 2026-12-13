@@ -371,7 +371,8 @@ func buildTenant(spec TenantSpec) (*Tenant, error) {
 		core.WithDriver(driver),
 		core.WithEnv(spec.Env),
 	}
-	if companion := tenantCompanion(driver, store, spec); companion != nil {
+	companion := tenantCompanion(driver, store, spec)
+	if companion != nil {
 		options = append(options, core.WithCompanionDriver(companion))
 	}
 	if spec.Antigravity == AntigravityOwn || spec.Antigravity == AntigravityOff {
@@ -402,7 +403,7 @@ func buildTenant(spec TenantSpec) (*Tenant, error) {
 		Settings:         store,
 		AntigravityOAuth: spec.AntigravityOAuth,
 		ProviderModels:   spec.ProviderModels,
-		AgyModels:        tenantAgyModels(c, spec),
+		AgyModels:        tenantAgyModels(c, spec, companion != nil || driver.Name() != DriverAPI),
 		Tenant: &webui.Tenant{
 			Root:            spec.Workspace,
 			Username:        spec.Username,
@@ -432,10 +433,10 @@ func antigravityHome(spec TenantSpec) string {
 	return spec.Home
 }
 
-func tenantAgyModels(c *core.Core, spec TenantSpec) interface {
+func tenantAgyModels(c *core.Core, spec TenantSpec, available bool) interface {
 	Models(context.Context) ([]ports.Model, error)
 } {
-	if spec.Antigravity == AntigravityOff || c == nil {
+	if spec.Antigravity == AntigravityOff || c == nil || !available {
 		return nil
 	}
 	return c.AgyCatalog()
