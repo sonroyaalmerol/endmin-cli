@@ -12,8 +12,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
-var livebenchCategories = []string{"reasoning", "coding", "long_agentic", "browser", "data_analysis", "research", "design"}
-
 func Must(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
@@ -114,14 +112,6 @@ func LLMSubmit(markdown, outcome string) string {
 
 func LLMToolCall(id, name, arguments string) string {
 	return fmt.Sprintf(`{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":%q,"type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`, id, name, arguments)
-}
-
-func Uniform(v float64) map[string]float64 {
-	out := make(map[string]float64, len(livebenchCategories))
-	for _, category := range livebenchCategories {
-		out[category] = v
-	}
-	return out
 }
 
 func AgyHandoff(body, prompt string) string {
