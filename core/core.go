@@ -148,6 +148,14 @@ func New(opts ...Option) (*Core, error) {
 			return nil, fmt.Errorf("%w: empty name", ErrInvalidExtension)
 		}
 	}
+	if cfg.settings != nil {
+		model, err := cfg.settings.MigrateLegacyDefaultModel()
+		if err != nil {
+			cfg.logger.Warn("settings: migrate default.model", "error", err)
+		} else if model != "" {
+			cfg.logger.Info("settings: migrated default.model into roles.primary", "model", model)
+		}
+	}
 	return &Core{
 		opts: cfg,
 		runs: make(map[string]*Run),

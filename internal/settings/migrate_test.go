@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
@@ -315,4 +316,86 @@ func contains(list []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestMigrateLegacyDefaultModelPrependsPrimary(t *testing.T) {
+	store := open(t, t.TempDir())
+	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["a/b"]}}`)); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
+	}
+	if err := store.Set("default.model", "foo/bar"); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	model, err := store.MigrateLegacyDefaultModel()
+	if err != nil {
+		t.Fatalf("MigrateLegacyDefaultModel: %v", err)
+	}
+	if model != "foo/bar" {
+		t.Fatalf("migrated model = %q", model)
+	}
+	cfg, err := store.ModelConfig()
+	if err != nil {
+		t.Fatalf("ModelConfig: %v", err)
+	}
+	if got := cfg.Chain(role.Primary); strings.Join(got, ",") != "foo/bar,a/b" {
+		t.Fatalf("primary = %v", got)
+	}
+	if got, err := store.String("default.model"); err != nil || got != "" {
+		t.Fatalf("default.model = %q, %v", got, err)
+	}
+	second, err := store.MigrateLegacyDefaultModel()
+	if err != nil {
+		t.Fatalf("second MigrateLegacyDefaultModel: %v", err)
+	}
+	if second != "" {
+		t.Fatalf("second migration returned %q", second)
+	}
+	after, err := store.ModelConfig()
+	if err != nil {
+		t.Fatalf("ModelConfig: %v", err)
+	}
+	if got := after.Chain(role.Primary); strings.Join(got, ",") != "foo/bar,a/b" {
+		t.Fatalf("primary after the second migration = %v", got)
+	}
+}
+
+func TestMigrateLegacyDefaultModelKeepsExistingEntry(t *testing.T) {
+	store := open(t, t.TempDir())
+	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["foo/bar","a/b"]}}`)); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
+	}
+	if err := store.Set("default.model", "foo/bar"); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if _, err := store.MigrateLegacyDefaultModel(); err != nil {
+		t.Fatalf("MigrateLegacyDefaultModel: %v", err)
+	}
+	cfg, err := store.ModelConfig()
+	if err != nil {
+		t.Fatalf("ModelConfig: %v", err)
+	}
+	if got := cfg.Chain(role.Primary); strings.Join(got, ",") != "foo/bar,a/b" {
+		t.Fatalf("primary = %v", got)
+	}
+}
+
+func TestMigrateLegacyDefaultModelWithoutAValueIsANoop(t *testing.T) {
+	store := open(t, t.TempDir())
+	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["a/b"]}}`)); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
+	}
+	model, err := store.MigrateLegacyDefaultModel()
+	if err != nil {
+		t.Fatalf("MigrateLegacyDefaultModel: %v", err)
+	}
+	if model != "" {
+		t.Fatalf("migrated model = %q", model)
+	}
+	cfg, err := store.ModelConfig()
+	if err != nil {
+		t.Fatalf("ModelConfig: %v", err)
+	}
+	if got := cfg.Chain(role.Primary); strings.Join(got, ",") != "a/b" {
+		t.Fatalf("primary = %v", got)
+	}
 }

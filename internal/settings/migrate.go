@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,12 +13,14 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
 const (
-	modelDocLabel = "docs/" + modelDocKey
-	legacyKeysDir = "keys"
+	modelDocLabel         = "docs/" + modelDocKey
+	legacyDefaultModelKey = "default.model"
+	legacyKeysDir         = "keys"
 )
 
 type Legacy struct {
@@ -320,4 +323,75 @@ func (s *Store) markMigrated(key string) error {
 		return fmt.Errorf("settings: write the migration marker: %w", err)
 	}
 	return nil
+}
+
+func (s *Store) MigrateLegacyDefaultModel() (string, error) {
+	model, err := s.storedValue(legacyDefaultModelKey)
+	if err != nil {
+		return "", err
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return "", nil
+	}
+	doc, err := s.ModelConfigDoc()
+	if err != nil {
+		return "", err
+	}
+	top := map[string]json.RawMessage{}
+	if trimmed := strings.TrimSpace(string(doc)); trimmed != "" && trimmed != "null" {
+		if err := json.Unmarshal(doc, &top); err != nil {
+			return "", fmt.Errorf("settings: model config: %w", err)
+		}
+	}
+	if top == nil {
+		top = map[string]json.RawMessage{}
+	}
+	roles := map[string][]string{}
+	if raw, ok := top["roles"]; ok {
+		if err := json.Unmarshal(raw, &roles); err != nil {
+			return "", fmt.Errorf("settings: model config roles: %w", err)
+		}
+	}
+	primary := make([]string, 0, len(roles[string(role.Primary)])+1)
+	seen := make(map[string]bool, len(roles[string(role.Primary)])+1)
+	for _, key := range append([]string{model}, roles[string(role.Primary)]...) {
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		primary = append(primary, key)
+	}
+	roles[string(role.Primary)] = primary
+	rawRoles, err := json.Marshal(roles)
+	if err != nil {
+		return "", fmt.Errorf("settings: model config roles: %w", err)
+	}
+	top["roles"] = rawRoles
+	out, err := json.MarshalIndent(top, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("settings: model config: %w", err)
+	}
+	if err := s.SetModelConfig(out); err != nil {
+		return "", err
+	}
+	if err := s.Unset(legacyDefaultModelKey); err != nil {
+		return "", err
+	}
+	return model, nil
+}
+
+func (s *Store) storedValue(key string) (string, error) {
+	var value string
+	err := s.db.View(func(tx *workflowdb.Tx) error {
+		raw, ok := tx.Get(nsValues, key)
+		if ok {
+			value = string(raw)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("settings: read %s: %w", key, err)
+	}
+	return value, nil
 }
