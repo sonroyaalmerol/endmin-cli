@@ -49,6 +49,7 @@ type Task struct {
 	AddDirs []string `json:"addDirs,omitempty"`
 	Model   string   `json:"model,omitempty"`
 	Effort  string   `json:"effort,omitempty"`
+	Resume  *Resume  `json:"resume,omitempty"`
 }
 
 type Model struct {
@@ -178,7 +179,8 @@ func DefaultAgentDir() (string, error) {
 }
 
 func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
-	if strings.TrimSpace(task.Text) == "" {
+	text := strings.TrimSpace(task.Text)
+	if text == "" && task.Resume == nil {
 		return nil, workflow.ErrEmptyTask
 	}
 	if ctx == nil {
@@ -232,6 +234,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Doer:          c.opts.doer,
 		NoAntigravity: c.opts.withoutAntigravity,
 		Driver:        c.opts.driver.Name(),
+		Resume:        fromResume(task.Resume),
 	}
 	if c.opts.companion != nil {
 		companion := c.opts.companion
@@ -272,6 +275,17 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 	c.runs[run.id] = run
 	c.order = append(c.order, run.id)
 	c.mu.Unlock()
+	if task.Resume != nil {
+		if err := host.Resume(); err != nil {
+			return nil, cleanup(err)
+		}
+		if text != "" {
+			if err := host.Input(ctx, text, ""); err != nil {
+				return nil, cleanup(err)
+			}
+		}
+		return run, nil
+	}
 	if err := host.Start(task.Text); err != nil {
 		return nil, cleanup(err)
 	}
