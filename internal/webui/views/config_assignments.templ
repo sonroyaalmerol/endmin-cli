@@ -14,11 +14,6 @@ templ AssignmentCard(c AssignmentsCard) {
 		hx-swap="outerHTML"
 		class="flex min-w-0 flex-col gap-gutter-md"
 	>
-		<datalist id="assignment-model-options">
-			for _, model := range c.Catalog {
-				<option value={ model.Key }>{ model.Label }</option>
-			}
-		</datalist>
 		<div class="flex min-w-0 flex-wrap items-start justify-between gap-gutter-sm">
 			<div class="flex min-w-0 flex-col gap-gutter-xs">
 				<span class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">Model assignments</span>
@@ -56,7 +51,7 @@ templ AssignmentCard(c AssignmentsCard) {
 			}
 		</div>
 		<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
-			<span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Provider models need an API key in Settings. Stage antigravity models need the agy or acp driver; worker roles check antigravity models with the agy CLI at run time.</span>
+			<span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Provider models run through the API driver and need an API key in Settings. Antigravity models run through the agy CLI.</span>
 			if c.Writable {
 				@primitives.Button(primitives.ButtonProps{Label: "Save assignments", Type: "submit", Variant: primitives.ButtonPrimary})
 			} else {
@@ -88,18 +83,21 @@ templ AssignmentSlot(slot AssignmentsSlot, writable bool) {
 		}
 		if writable {
 			<div class="flex min-w-0 flex-wrap items-center gap-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant pt-gutter-sm">
-				<input
-					type="text"
-					name={ "add." + slot.Name }
-					list="assignment-model-options"
-					placeholder="provider/model"
-					autocomplete="off"
-					spellcheck="false"
-					aria-label={ "Add a model to " + slot.Label }
-					class="min-w-0 flex-1 rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-endfield-volt focus:ring-0"
-				/>
+				<div class="min-w-0 flex-1">
+					@primitives.Combobox(primitives.ComboboxProps{
+						ID:          "assignment-pick-" + slot.Name,
+						InputName:   "add." + slot.Name,
+						Free:        true,
+						SearchURL:   AssignmentOptionsURL(slot.Name),
+						Include:     "[name='slot." + slot.Name + "']",
+						SubmitID:    "assignment-add-" + slot.Name,
+						Placeholder: "Search models or type provider/model",
+						AriaLabel:   "Add a model to " + slot.Label,
+					})
+				</div>
 				<button
 					type="button"
+					id={ "assignment-add-" + slot.Name }
 					hx-post={ AssignmentEditURL(slot.Name, "add", 0) }
 					hx-target="#model-assignments"
 					hx-swap="outerHTML"

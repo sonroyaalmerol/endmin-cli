@@ -15,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -24,6 +25,9 @@ const (
 	assignmentSettingKey       = "default.model"
 	assignmentAgyRuntimeReason = "checked by the agy CLI at run time"
 	agyModelsTimeout           = 3 * time.Second
+	assignmentOptionsPerGroup  = 50
+	assignmentOptionsTotal     = 200
+	assignmentCustomGroup      = "Custom"
 )
 
 type assignmentState struct {
@@ -220,7 +224,7 @@ func (s *Server) configAssignments(r *http.Request) views.AssignmentsCard {
 
 func (s *Server) assignmentsCard(r *http.Request, lists map[string][]string, state assignmentState) views.AssignmentsCard {
 	cat := s.assignmentCatalog(r.Context())
-	card := views.AssignmentsCard{Catalog: cat.entries, Listings: assignmentListings(cat.listings), Legacy: s.legacyDefaultModel(), Writable: s.remoteConfigWritable(r), Error: state.Error, Saved: state.Saved, Dirty: state.Dirty}
+	card := views.AssignmentsCard{Listings: assignmentListings(cat.listings), Legacy: s.legacyDefaultModel(), Writable: s.remoteConfigWritable(r), Error: state.Error, Saved: state.Saved, Dirty: state.Dirty}
 	for _, spec := range views.AssignmentSlotSpecs() {
 		list := lists[spec.Name]
 		rows := make([]views.AssignmentsRow, 0, len(list))
@@ -503,4 +507,110 @@ func (s *Server) validateAssignments(lists map[string][]string, cat assignmentCa
 		}
 	}
 	return nil
+}
+
+func assignmentGroupLabel(key string) string {
+	provider, _, _ := strings.Cut(key, "/")
+	if modelconfig.IsAntigravity(key) {
+		provider = modelconfig.DriverProvider
+	}
+	label := inventory.ProviderLabel(provider)
+	if label == "" {
+		label = provider
+	}
+	return label
+}
+
+func assignmentSlotSpec(name string) (views.AssignmentSlotSpec, bool) {
+	for _, spec := range views.AssignmentSlotSpecs() {
+		if spec.Name == name {
+			return spec, true
+		}
+	}
+	return views.AssignmentSlotSpec{}, false
+}
+
+func assignmentOptionMeta(entry views.AssignmentModel, reason string) string {
+	if reason != "" {
+		return "checked at run time"
+	}
+	if _, name, ok := strings.Cut(entry.Label, " · "); ok {
+		return name
+	}
+	return ""
+}
+
+func (s *Server) handleConfigAssignmentOptions(w http.ResponseWriter, r *http.Request) {
+	if !s.assignmentGate(w, r) {
+		return
+	}
+	slot := strings.TrimSpace(r.URL.Query().Get("slot"))
+	spec, ok := assignmentSlotSpec(slot)
+	if !ok {
+		s.fail(w, r, http.StatusNotFound, "unknown assignment slot")
+		return
+	}
+	typed := strings.TrimSpace(r.URL.Query().Get(assignmentAddPrefix + slot))
+	query := strings.ToLower(typed)
+	current := map[string]bool{}
+	for _, raw := range r.URL.Query()[assignmentSlotPrefix+slot] {
+		key := strings.TrimSpace(raw)
+		if key != "" {
+			current[key] = true
+		}
+	}
+	cat := s.assignmentCatalog(r.Context())
+	known := make(map[string]bool, len(cat.entries))
+	grouped := map[string][]views.AssignmentModel{}
+	for _, entry := range cat.entries {
+		known[entry.Key] = true
+		if current[entry.Key] {
+			continue
+		}
+		if runnable, _ := cat.runnable(entry.Key, spec.Stage); !runnable {
+			continue
+		}
+		if query != "" && !strings.Contains(strings.ToLower(entry.Key), query) && !strings.Contains(strings.ToLower(entry.Label), query) {
+			continue
+		}
+		group := assignmentGroupLabel(entry.Key)
+		grouped[group] = append(grouped[group], entry)
+	}
+	groups := make([]string, 0, len(grouped))
+	for group := range grouped {
+		groups = append(groups, group)
+	}
+	sort.Strings(groups)
+	if first := inventory.ProviderLabel(modelconfig.DriverProvider); first != "" {
+		if index := slices.Index(groups, first); index > 0 {
+			groups = append([]string{first}, append(groups[:index], groups[index+1:]...)...)
+		}
+	}
+	options := make([]primitives.ComboboxOption, 0, 64)
+	if typed != "" && !known[typed] && validAssignmentKey(typed) {
+		options = append(options, primitives.ComboboxOption{Value: typed, Label: typed, Meta: "Use \"" + typed + "\"", Group: assignmentCustomGroup})
+	}
+	remaining := assignmentOptionsTotal - len(options)
+	hidden := 0
+	for _, group := range groups {
+		entries := grouped[group]
+		if remaining <= 0 {
+			hidden += len(entries)
+			continue
+		}
+		limit := min(len(entries), assignmentOptionsPerGroup, remaining)
+		for _, entry := range entries[:limit] {
+			_, reason := cat.runnable(entry.Key, spec.Stage)
+			options = append(options, primitives.ComboboxOption{Value: entry.Key, Label: entry.Key, Meta: assignmentOptionMeta(entry, reason), Group: group})
+		}
+		hidden += len(entries) - limit
+		remaining -= limit
+	}
+	if hidden > 0 {
+		options = append(options, primitives.ComboboxOption{Label: strconv.Itoa(hidden) + " more, keep typing to narrow", Disabled: true})
+	}
+	if len(options) == 0 {
+		options = append(options, primitives.ComboboxOption{Label: "No runnable models match", Disabled: true})
+	}
+	s.renderAt(w, r, http.StatusOK, primitives.ComboboxOptions(options))
 }

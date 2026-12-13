@@ -598,3 +598,120 @@ func TestAssignmentCatalogSkipsAgyModelsUnderTheAgyDriver(t *testing.T) {
 		t.Fatalf("antigravity/x is not runnable: %s", reason)
 	}
 }
+
+func assignmentOptionsRequest(t *testing.T, s *Server, values url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/config/models/assignments/options?"+values.Encode(), nil)
+	req.RemoteAddr = loopbackAddr
+	recorder := httptest.NewRecorder()
+	s.Handler().ServeHTTP(recorder, req)
+	return recorder
+}
+
+func assignmentOptionsServer(t *testing.T) (*Server, *httptest.Server) {
+	t.Helper()
+	var hits atomic.Int64
+	fake := listingServer(t, &hits)
+	s, store := newSettingsServerOptions(t, func(o *Options) {
+		o.ProviderModels = inventory.NewProviderLister()
+	})
+	doc := fmt.Sprintf(`{"driver":"agy","providers":{"fake":{"baseURL":%q}}}`, fake.URL)
+	if err := store.SetModelConfig([]byte(doc)); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
+	}
+	if err := store.SetSecret(settings.ProviderSecretName("fake"), "fake-key"); err != nil {
+		t.Fatalf("SetSecret: %v", err)
+	}
+	seedCachedModels(s, core.Model{ID: "a", Name: "Alpha"}, core.Model{ID: "b", Name: "Beta"})
+	return s, fake
+}
+
+func TestAssignmentOptionsGroupByProvider(t *testing.T) {
+	s, _ := assignmentOptionsServer(t)
+	values := url.Values{"slot": {"research"}, "slot.research": {"antigravity/a"}}
+	resp := assignmentOptionsRequest(t, s, values)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("options status = %d: %s", resp.Code, resp.Body.String())
+	}
+	body := resp.Body.String()
+	for _, want := range []string{"Antigravity", "Fake", `data-value="antigravity/b"`, `data-value="fake/m1"`, `data-value="fake/m2"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("options are missing %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, `data-value="antigravity/a"`) {
+		t.Fatalf("options list a model already in the slot: %s", body)
+	}
+	if strings.Index(body, "Antigravity") > strings.Index(body, "Fake") {
+		t.Fatalf("Antigravity is not the first group: %s", body)
+	}
+}
+
+func TestAssignmentOptionsFilterByQuery(t *testing.T) {
+	s, _ := assignmentOptionsServer(t)
+	resp := assignmentOptionsRequest(t, s, url.Values{"slot": {"research"}, "add.research": {"m1"}})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("options status = %d: %s", resp.Code, resp.Body.String())
+	}
+	body := resp.Body.String()
+	if !strings.Contains(body, `data-value="fake/m1"`) {
+		t.Fatalf("the filtered options are missing fake/m1: %s", body)
+	}
+	for _, unwanted := range []string{`data-value="fake/m2"`, `data-value="antigravity/a"`} {
+		if strings.Contains(body, unwanted) {
+			t.Fatalf("the filtered options still hold %q: %s", unwanted, body)
+		}
+	}
+}
+
+func TestAssignmentOptionsCustomRow(t *testing.T) {
+	s, _ := assignmentOptionsServer(t)
+	custom := assignmentOptionsRequest(t, s, url.Values{"slot": {"research"}, "add.research": {"foo/bar"}})
+	if custom.Code != http.StatusOK {
+		t.Fatalf("options status = %d: %s", custom.Code, custom.Body.String())
+	}
+	body := custom.Body.String()
+	if !strings.Contains(body, assignmentCustomGroup) || !strings.Contains(body, `data-value="foo/bar"`) {
+		t.Fatalf("the custom row is missing: %s", body)
+	}
+	plain := assignmentOptionsRequest(t, s, url.Values{"slot": {"research"}, "add.research": {"foo"}})
+	if strings.Contains(plain.Body.String(), assignmentCustomGroup) {
+		t.Fatalf("a bare id produced a custom row: %s", plain.Body.String())
+	}
+}
+
+func TestAssignmentOptionsEmptyState(t *testing.T) {
+	s, _ := assignmentOptionsServer(t)
+	resp := assignmentOptionsRequest(t, s, url.Values{"slot": {"research"}, "add.research": {"nothing-matches"}})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("options status = %d: %s", resp.Code, resp.Body.String())
+	}
+	body := resp.Body.String()
+	if !strings.Contains(body, "No runnable models match") {
+		t.Fatalf("the empty state is missing: %s", body)
+	}
+	if strings.Contains(body, "data-ui-combo-option") {
+		t.Fatalf("the empty state offers a selectable row: %s", body)
+	}
+}
+
+func TestAssignmentOptionsRejectsUnknownSlot(t *testing.T) {
+	s, _ := assignmentOptionsServer(t)
+	resp := assignmentOptionsRequest(t, s, url.Values{"slot": {"mystery"}})
+	if resp.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404: %s", resp.Code, resp.Body.String())
+	}
+}
+
+func TestConfigPageAssignmentsRenderPicker(t *testing.T) {
+	s, _ := assignmentOptionsServer(t)
+	body := getConfig(t, s).Body.String()
+	for _, want := range []string{`data-ui-combo-submit="assignment-add-research"`, `id="assignment-add-research"`, `name="add.research"`, `hx-get="/config/models/assignments/options?slot=research"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("the assignment card is missing %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "assignment-"+"model-options") {
+		t.Fatalf("the assignment card still renders the shared datalist: %s", body)
+	}
+}

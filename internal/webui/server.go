@@ -161,6 +161,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /config/models", s.handleConfigModels)
 	s.mux.HandleFunc("POST /config/models/assignments", s.handleConfigAssignments)
 	s.mux.HandleFunc("POST /config/models/assignments/edit", s.handleConfigAssignmentsEdit)
+	s.mux.HandleFunc("GET /config/models/assignments/options", s.handleConfigAssignmentOptions)
 	s.mux.HandleFunc("GET /config/providers/quick", s.handleProviderQuickFields)
 	s.mux.HandleFunc("POST /config/providers/quick", s.handleProviderQuickSave)
 	s.mux.HandleFunc("POST /config/providers/test", s.handleProviderTest)

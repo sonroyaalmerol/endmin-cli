@@ -1097,7 +1097,6 @@ type ConfigFastDefaults struct {
 
 type AssignmentsCard struct {
 	Slots    []AssignmentsSlot
-	Catalog  []AssignmentModel
 	Listings []ProviderListingNote
 	Legacy   string
 	Writable bool
@@ -1171,6 +1170,10 @@ func KnownAssignmentSlot(name string) bool {
 
 func AssignmentEditURL(slot, op string, index int) string {
 	return "/config/models/assignments/edit?slot=" + url.QueryEscape(slot) + "&op=" + url.QueryEscape(op) + "&index=" + strconv.Itoa(index)
+}
+
+func AssignmentOptionsURL(slot string) string {
+	return "/config/models/assignments/options?slot=" + url.QueryEscape(slot)
 }
 
 func AssignmentPosition(position int) string {
