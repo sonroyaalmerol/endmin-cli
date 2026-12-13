@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
@@ -979,5 +980,25 @@ func TestAntigravityHomeModes(t *testing.T) {
 				t.Fatalf("core home = %q, want %q", got, entry.tenant.Spec.Home)
 			}
 		})
+	}
+}
+
+func TestTenantCompanionFollowsTheDriver(t *testing.T) {
+	store, err := settings.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("settings.Open: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	})
+	spec := TenantSpec{Antigravity: AntigravityOwn}
+	if companion := tenantCompanion(core.AgyDriver(""), store, spec); companion == nil || companion.Name() != DriverAPI {
+		t.Fatalf("agy companion = %v, want api", companion)
+	}
+	off := TenantSpec{Antigravity: AntigravityOff}
+	if companion := tenantCompanion(core.APIDriver(core.APIOptions{}), store, off); companion != nil {
+		t.Fatalf("off companion = %q, want none", companion.Name())
 	}
 }

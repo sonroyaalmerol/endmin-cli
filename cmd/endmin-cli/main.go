@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -19,7 +21,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
-var version = "dev"
+var (
+	version  = "dev"
+	lookPath = exec.LookPath
+)
 
 type stringList []string
 
@@ -110,6 +115,15 @@ func driverOption(name, command, agyPath string) (core.Option, error) {
 	}
 }
 
+func companionOption(name, agyPath string, antigravityOff bool) core.Driver {
+	available := true
+	if name == driverAPI {
+		_, err := lookPath(cmp.Or(strings.TrimSpace(agyPath), "agy"))
+		available = err == nil
+	}
+	return core.CompanionFor(name, agyPath, antigravityOff, available)
+}
+
 func runServe(args []string) (err error) {
 	flags := flag.NewFlagSet("endmin-cli", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
@@ -170,6 +184,9 @@ func runServe(args []string) (err error) {
 		return err
 	}
 	options := []core.Option{core.WithLogger(logger), core.WithSettings(store), core.WithAgentDir(agentDirPath), driver}
+	if companion := companionOption(driverName, agyPath, false); companion != nil {
+		options = append(options, core.WithCompanionDriver(companion))
+	}
 	if fileSystem {
 		options = append(options, core.WithFileSystem(true))
 	}

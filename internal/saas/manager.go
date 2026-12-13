@@ -1,12 +1,14 @@
 package saas
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -369,6 +371,9 @@ func buildTenant(spec TenantSpec) (*Tenant, error) {
 		core.WithDriver(driver),
 		core.WithEnv(spec.Env),
 	}
+	if companion := tenantCompanion(driver, store, spec); companion != nil {
+		options = append(options, core.WithCompanionDriver(companion))
+	}
 	if spec.Antigravity == AntigravityOwn || spec.Antigravity == AntigravityOff {
 		options = append(options, core.WithHome(spec.Home))
 	}
@@ -446,19 +451,36 @@ func tenantDriver(store *settings.Store, spec TenantSpec) (core.Driver, error) {
 	if spec.Antigravity == AntigravityOff && name != DriverAPI {
 		name = DriverAPI
 	}
-	agyPath := spec.AgyPath
-	if agyPath == "" {
-		if value, err := store.String("agy.path"); err == nil {
-			agyPath = value
-		}
-	}
 	switch name {
 	case DriverAgy:
-		return core.AgyDriver(agyPath), nil
+		return core.AgyDriver(tenantAgyPath(store, spec)), nil
 	case DriverAPI:
 		return core.APIDriver(core.APIOptions{}), nil
 	}
 	return nil, ErrInvalidDriver
+}
+
+func tenantAgyPath(store *settings.Store, spec TenantSpec) string {
+	if spec.AgyPath != "" {
+		return spec.AgyPath
+	}
+	if value, err := store.String("agy.path"); err == nil {
+		return value
+	}
+	return ""
+}
+
+func tenantCompanion(driver core.Driver, store *settings.Store, spec TenantSpec) core.Driver {
+	if driver == nil {
+		return nil
+	}
+	agyPath := tenantAgyPath(store, spec)
+	available := false
+	if driver.Name() == DriverAPI {
+		_, err := exec.LookPath(cmp.Or(strings.TrimSpace(agyPath), "agy"))
+		available = err == nil
+	}
+	return core.CompanionFor(driver.Name(), agyPath, spec.Antigravity == AntigravityOff, available)
 }
 
 func (m *Manager) Evict(userID string) {

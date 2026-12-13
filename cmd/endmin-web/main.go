@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -11,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -52,7 +54,10 @@ const (
 	driverAPI = "api"
 )
 
-var errRestart = errors.New("restart requested")
+var (
+	errRestart = errors.New("restart requested")
+	lookPath   = exec.LookPath
+)
 
 func resolveDriver(store *settings.Store) (string, error) {
 	entry, err := store.Get("driver")
@@ -87,6 +92,15 @@ func driverOption(name, command, agyPath string) (core.Option, error) {
 	default:
 		return nil, fmt.Errorf("driver %q: unknown; use %s, %s or %s", name, driverAgy, driverACP, driverAPI)
 	}
+}
+
+func companionOption(name, agyPath string, antigravityOff bool) core.Driver {
+	available := true
+	if name == driverAPI {
+		_, err := lookPath(cmp.Or(strings.TrimSpace(agyPath), "agy"))
+		available = err == nil
+	}
+	return core.CompanionFor(name, agyPath, antigravityOff, available)
 }
 
 func main() {
@@ -344,6 +358,9 @@ func run(args []string) (err error) {
 		return err
 	}
 	options := []core.Option{core.WithLogger(logger), core.WithSettings(store), core.WithAgentDir(agentDirPath), driver}
+	if companion := companionOption(driverName, agyPath, false); companion != nil {
+		options = append(options, core.WithCompanionDriver(companion))
+	}
 	if fileSystem {
 		options = append(options, core.WithFileSystem(true))
 	}

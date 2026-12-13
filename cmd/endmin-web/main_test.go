@@ -320,3 +320,47 @@ func TestParseFlagsProviderAllowFromEnv(t *testing.T) {
 		t.Fatalf("prefixes = %v, want 2", prefixes)
 	}
 }
+
+func TestCompanionOption(t *testing.T) {
+	cases := []struct {
+		name           string
+		driver         string
+		agyPath        string
+		antigravityOff bool
+		found          bool
+		want           string
+	}{
+		{name: "agy pairs with api", driver: driverAgy, want: driverAPI},
+		{name: "acp pairs with api", driver: driverACP, want: driverAPI},
+		{name: "api pairs with agy", driver: driverAPI, found: true, want: driverAgy},
+		{name: "api keeps the configured path", driver: driverAPI, agyPath: "/opt/bin/agy", found: true, want: driverAgy},
+		{name: "api without the agy cli", driver: driverAPI, want: ""},
+		{name: "api with antigravity off", driver: driverAPI, antigravityOff: true, found: true, want: ""},
+		{name: "unknown driver", driver: "bogus", found: true, want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			original := lookPath
+			t.Cleanup(func() { lookPath = original })
+			lookPath = func(path string) (string, error) {
+				if tc.found && path != "agy" && tc.agyPath == "" {
+					t.Fatalf("looked up %q", path)
+				}
+				if tc.found {
+					return path, nil
+				}
+				return "", os.ErrNotExist
+			}
+			companion := companionOption(tc.driver, tc.agyPath, tc.antigravityOff)
+			if tc.want == "" {
+				if companion != nil {
+					t.Fatalf("companion = %q, want none", companion.Name())
+				}
+				return
+			}
+			if companion == nil || companion.Name() != tc.want {
+				t.Fatalf("companion = %v, want %q", companion, tc.want)
+			}
+		})
+	}
+}
