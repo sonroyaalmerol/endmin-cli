@@ -16,18 +16,18 @@ func runCommand(t *testing.T, m Model, text string) Model {
 
 func pickItem(t *testing.T, m Model, id string) Model {
 	t.Helper()
-	if m.app.sel == nil {
+	if m.app.topSelector() == nil {
 		t.Fatalf("no selector for %q", id)
 	}
 	found := false
-	for i, item := range m.app.sel.visible {
-		if item.id == id {
-			m.app.sel.cursor = i
+	for i, item := range m.app.topSelector().Visible() {
+		if item.ID == id {
+			m.app.topSelector().SetCursor(i)
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("selector has no %q: %#v", id, m.app.sel.visible)
+		t.Fatalf("selector has no %q: %#v", id, m.app.topSelector().Visible())
 	}
 	return step(t, m, enterKey())
 }
@@ -44,8 +44,8 @@ func TestSettingsEnumEdit(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.seed("driver", "agy")
 	m = runCommand(t, m, "/settings")
-	if m.app.selKind != selDialog {
-		t.Fatalf("selector = %#v", m.app.selKind)
+	if m.app.topSelector() == nil {
+		t.Fatalf("selector = %#v", m.app.overlay.Top())
 	}
 	m = pickItem(t, m, "driver")
 	m = pickItem(t, m, "driver")
@@ -58,12 +58,12 @@ func TestSettingsEnumEdit(t *testing.T) {
 	if !hasCommitted(m, "saved driver=api; restart endmin to apply") {
 		t.Fatalf("committed = %v", m.committed)
 	}
-	if m.app.sel == nil || m.app.selKind != selDialog {
-		t.Fatalf("selector = %#v dialog = %#v", m.app.sel, m.app.dlg)
+	if m.app.topSelector() == nil || m.app.topSelector() == nil {
+		t.Fatalf("selector = %#v dialog = %#v", m.app.topSelector(), m.app.overlay.Top())
 	}
 	m = step(t, m, escKey())
-	if m.app.sel != nil || m.app.dlg != nil {
-		t.Fatalf("selector = %#v dialog = %#v", m.app.sel, m.app.dlg)
+	if m.app.overlay.Len() != 0 {
+		t.Fatalf("selector = %#v dialog = %#v", m.app.topSelector(), m.app.overlay.Top())
 	}
 }
 
@@ -72,14 +72,14 @@ func TestSettingsEnumCyclesInline(t *testing.T) {
 	cfg.seed("log.level", "info")
 	m = runCommand(t, m, "/settings")
 	m = pickItem(t, m, "log.level")
-	if m.app.dlg == nil || m.app.sel == nil || m.app.selKind != selDialog {
-		t.Fatalf("selector = %#v dialog = %#v", m.app.sel, m.app.dlg)
+	if m.app.topSelector() == nil {
+		t.Fatalf("selector = %#v dialog = %#v", m.app.topSelector(), m.app.overlay.Top())
 	}
 	if got := cfg.value("log.level"); got != "warn" {
 		t.Fatalf("log.level = %q", got)
 	}
-	item, ok := m.app.sel.selected()
-	if !ok || item.id != "log.level" || item.value != "warn" {
+	item, ok := m.app.topSelector().Selected()
+	if !ok || item.ID != "log.level" || item.Value != "warn" {
 		t.Fatalf("selected = %#v", item)
 	}
 	if !hasCommitted(m, "saved log.level=warn") {
@@ -94,16 +94,16 @@ func TestSettingsBoolCyclesOnSpace(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.seed("fs.advertise", "false")
 	m = runCommand(t, m, "/settings")
-	m.app.sel.setCursorID("fs.advertise")
+	m.app.topSelector().SetCursorID("fs.advertise")
 	m = step(t, m, spaceKey())
 	if got := cfg.value("fs.advertise"); got != "true" {
 		t.Fatalf("fs.advertise = %q", got)
 	}
-	if m.app.sel == nil || m.app.selKind != selDialog {
-		t.Fatalf("selector = %#v", m.app.sel)
+	if m.app.topSelector() == nil || m.app.topSelector() == nil {
+		t.Fatalf("selector = %#v", m.app.topSelector())
 	}
-	item, ok := m.app.sel.selected()
-	if !ok || item.value != "true" {
+	item, ok := m.app.topSelector().Selected()
+	if !ok || item.Value != "true" {
 		t.Fatalf("selected = %#v", item)
 	}
 }
@@ -114,18 +114,18 @@ func TestSettingsModelValidationKeepsTheAsk(t *testing.T) {
 	m.app.models = []core.Model{{ID: "test/one"}}
 	m.app.rows = []modelRow{{ID: "test/one", Provider: "test"}}
 	m = runCommand(t, m, "/settings")
-	m.app.sel.query = "default.model"
-	m.app.sel.refilter()
+	m.app.topSelector().SetQuery("default.model")
+	m.app.topSelector().Refilter()
 	m = pickItem(t, m, "default.model")
-	if m.app.dlg == nil || m.app.dlg.ask == nil {
+	if askTop(m) == nil {
 		t.Fatal("expected an ask")
 	}
 	m.ed.setValue("foo")
 	m = step(t, m, enterKey())
-	if m.app.dlg == nil || m.app.dlg.ask == nil {
+	if askTop(m) == nil {
 		t.Fatal("the ask closed on invalid input")
 	}
-	if m.app.dlg.ask.err == "" {
+	if askTop(m).Err() == "" {
 		t.Fatal("expected a validation error")
 	}
 	if m.ed.value() != "foo" {
@@ -142,11 +142,11 @@ func TestSettingsModelValidationKeepsTheAsk(t *testing.T) {
 		t.Fatalf("view = %q", view)
 	}
 	m = step(t, m, escKey())
-	if m.app.sel == nil || m.app.selKind != selDialog {
-		t.Fatalf("selector = %#v", m.app.sel)
+	if m.app.topSelector() == nil || m.app.topSelector() == nil {
+		t.Fatalf("selector = %#v", m.app.topSelector())
 	}
-	if m.app.sel.query != "default.model" {
-		t.Fatalf("query = %q", m.app.sel.query)
+	if m.app.topSelector().Query() != "default.model" {
+		t.Fatalf("query = %q", m.app.topSelector().Query())
 	}
 }
 
@@ -157,8 +157,8 @@ func TestSettingsEffortValidation(t *testing.T) {
 	m = pickItem(t, m, "default.effort")
 	m.ed.setValue("bogus")
 	m = step(t, m, enterKey())
-	if m.app.dlg == nil || m.app.dlg.ask == nil || m.app.dlg.ask.err == "" {
-		t.Fatalf("dialog = %#v", m.app.dlg)
+	if askTop(m) == nil || askTop(m).Err() == "" {
+		t.Fatalf("dialog = %#v", m.app.overlay.Top())
 	}
 	if cfg.value("default.effort") != "high" {
 		t.Fatalf("default.effort = %q", cfg.value("default.effort"))
@@ -169,7 +169,7 @@ func TestSettingsOverrideWarning(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.seedFlag("driver", "agy", "flag")
 	m = runCommand(t, m, "/settings")
-	m.app.sel.setCursorID("driver")
+	m.app.topSelector().SetCursorID("driver")
 	m = step(t, m, enterKey())
 	if !hasCommitted(m, "driver is set by --driver") {
 		t.Fatalf("committed = %v", m.committed)
@@ -180,7 +180,7 @@ func TestSettingsCtrlRUnsets(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.seed("driver.command", "npx agent")
 	m = runCommand(t, m, "/settings")
-	m.app.sel.setCursorID("driver.command")
+	m.app.topSelector().SetCursorID("driver.command")
 	m = step(t, m, ctrlKey('r'))
 	if !hasCall(cfg, "unset driver.command") {
 		t.Fatalf("calls = %v", cfg.callsMade())
@@ -188,8 +188,8 @@ func TestSettingsCtrlRUnsets(t *testing.T) {
 	if !hasCommitted(m, "reset driver.command") {
 		t.Fatalf("committed = %v", m.committed)
 	}
-	if m.app.sel == nil || m.app.selKind != selDialog {
-		t.Fatalf("selector = %#v", m.app.sel)
+	if m.app.topSelector() == nil || m.app.topSelector() == nil {
+		t.Fatalf("selector = %#v", m.app.topSelector())
 	}
 }
 
@@ -219,10 +219,10 @@ func TestSettingItemTagsAndDoc(t *testing.T) {
 	for _, entry := range entries {
 		seen[entry.Key] = settingItem(entry)
 	}
-	if got := seen["fs.advertise"]; got.tag != "default restart" || !strings.Contains(got.doc, "(default false)") {
+	if got := seen["fs.advertise"]; got.Tag != "default restart" || !strings.Contains(got.Doc, "(default false)") {
 		t.Fatalf("item = %#v", got)
 	}
-	if got := seen["driver"]; got.tag != "flag restart" || got.value != "agy" {
+	if got := seen["driver"]; got.Tag != "flag restart" || got.Value != "agy" {
 		t.Fatalf("item = %#v", got)
 	}
 }
@@ -232,7 +232,7 @@ func TestSettingsTextEditRestart(t *testing.T) {
 	cfg.seed("driver.command", "agy --foo")
 	m = runCommand(t, m, "/settings")
 	m = pickItem(t, m, "driver.command")
-	if m.app.dlg == nil || m.app.dlg.ask == nil {
+	if askTop(m) == nil {
 		t.Fatal("expected an ask prompt")
 	}
 	if m.ed.value() != "agy --foo" {
@@ -281,8 +281,8 @@ func TestSettingsListEdit(t *testing.T) {
 func TestDriverApiClosesDialog(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	m = runCommand(t, m, "/driver api")
-	if m.app.sel != nil || m.app.dlg != nil || m.app.ed.mask {
-		t.Fatalf("selector = %#v dialog = %#v", m.app.sel, m.app.dlg)
+	if m.app.topSelector() != nil || m.app.overlay.Len() != 0 || m.app.ed.mask {
+		t.Fatalf("selector = %#v dialog = %#v", m.app.topSelector(), m.app.overlay.Top())
 	}
 	if !hasCall(cfg, "set driver=api") {
 		t.Fatalf("calls = %v", cfg.callsMade())
@@ -299,12 +299,12 @@ func TestDriverAcpPostsNoticeBeforePrompt(t *testing.T) {
 	if !hasCommitted(m, "saved driver=acp; restart endmin to apply") {
 		t.Fatalf("committed = %v", m.committed)
 	}
-	if m.app.dlg == nil || m.app.dlg.ask == nil {
-		t.Fatalf("dialog = %#v", m.app.dlg)
+	if askTop(m) == nil {
+		t.Fatalf("dialog = %#v", m.app.overlay.Top())
 	}
 	m = step(t, m, escKey())
-	if m.app.dlg != nil || m.app.ed.mask {
-		t.Fatalf("dialog = %#v", m.app.dlg)
+	if m.app.overlay.Len() != 0 || m.app.ed.mask {
+		t.Fatalf("dialog = %#v", m.app.overlay.Top())
 	}
 }
 
@@ -314,7 +314,7 @@ func TestDriverFlow(t *testing.T) {
 	if got := cfg.value("driver"); got != "acp" {
 		t.Fatalf("driver = %q", got)
 	}
-	if m.app.dlg == nil || m.app.dlg.ask == nil {
+	if askTop(m) == nil {
 		t.Fatal("expected the command prompt")
 	}
 	m.ed.setValue("npx agent")
@@ -331,17 +331,17 @@ func TestDriverSelectorMarksCurrent(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.seed("driver", "acp")
 	m = runCommand(t, m, "/driver")
-	if m.app.selKind != selDialog {
-		t.Fatalf("selector = %#v", m.app.selKind)
+	if m.app.topSelector() == nil {
+		t.Fatalf("selector = %#v", m.app.overlay.Top())
 	}
 	found := false
-	for _, item := range m.app.sel.visible {
-		if item.id == "acp" && item.label == "✓ acp" {
+	for _, item := range m.app.topSelector().Visible() {
+		if item.ID == "acp" && item.Label == "✓ acp" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("items = %#v", m.app.sel.visible)
+		t.Fatalf("items = %#v", m.app.topSelector().Visible())
 	}
 }
 

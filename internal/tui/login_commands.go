@@ -120,11 +120,11 @@ func (a *app) loginCommand(arg string) tea.Cmd {
 	}
 	if svc.AgyLoginAvailable() {
 		items := []selectorItem{
-			{id: loginAccount, label: "Sign in with an account (antigravity)"},
-			{id: loginAPIKey, label: "Use an API key"},
+			{ID: loginAccount, Label: "Sign in with an account (antigravity)"},
+			{ID: loginAPIKey, Label: "Use an API key"},
 		}
 		a.choose("Login", items, false, func(item selectorItem) tea.Cmd {
-			if item.id == loginAccount {
+			if item.ID == loginAccount {
 				return a.agyLogin()
 			}
 			a.openLoginProviders(statuses)
@@ -143,28 +143,29 @@ func (a *app) openLoginProviders(statuses []configops.ProviderStatus) {
 			continue
 		}
 		items = append(items, selectorItem{
-			id:     status.Name,
-			label:  providerLabel(status),
-			tag:    "[" + status.Name + "]",
-			value:  providerStatusValue(status),
-			doc:    status.Name + " · " + status.EnvVar,
-			search: status.Name + " " + status.Label + " " + status.EnvVar,
+			ID:     status.Name,
+			Label:  providerLabel(status),
+			Tag:    "[" + status.Name + "]",
+			Value:  providerStatusValue(status),
+			Doc:    status.Name + " · " + status.EnvVar,
+			Search: status.Name + " " + status.Label + " " + status.EnvVar,
 		})
 	}
 	items = append(items, selectorItem{
-		id:    agyProvider,
-		label: agyProvider,
-		tag:   "[" + agyProvider + "]",
-		value: "paste a token",
-		doc:   "sign in with the antigravity token",
+		ID:    agyProvider,
+		Label: agyProvider,
+		Tag:   "[" + agyProvider + "]",
+		Value: "paste a token",
+		Doc:   "sign in with the antigravity token",
 	})
 	a.choose("Login", items, true, func(item selectorItem) tea.Cmd {
-		return a.loginProvider(item.id)
+		return a.loginProvider(item.ID)
 	})
-	if a.sel == nil {
+	sel := a.topSelector()
+	if sel == nil {
 		return
 	}
-	a.sel.empty = "no providers to log in to"
+	sel.SetEmpty("no providers to log in to")
 }
 
 func (a *app) loginProvider(name string) tea.Cmd {
@@ -252,17 +253,17 @@ func (a *app) logoutCommand(arg string) tea.Cmd {
 	}
 	items := make([]selectorItem, 0, len(stored)+1)
 	for _, name := range stored {
-		items = append(items, selectorItem{id: name, label: name})
+		items = append(items, selectorItem{ID: name, Label: name})
 	}
 	if svc.AgyIdentity() != "" || svc.AgyConnected() {
-		items = append(items, selectorItem{id: agyProvider, label: agyProvider})
+		items = append(items, selectorItem{ID: agyProvider, Label: agyProvider})
 	}
 	if len(items) == 0 {
 		a.notice("info", "nothing to log out")
 		return a.commitCmd()
 	}
 	a.choose("Logout", items, false, func(item selectorItem) tea.Cmd {
-		return a.logoutProvider(item.id)
+		return a.logoutProvider(item.ID)
 	})
 	return nil
 }

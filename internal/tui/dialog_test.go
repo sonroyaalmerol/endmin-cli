@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
 )
 
 var _ Config = (*fakeConfig)(nil)
@@ -30,13 +31,13 @@ func TestDialogChooseAskChain(t *testing.T) {
 	var got []string
 	m.app.choose("Pick", selectorItemsFromStrings([]string{"alpha", "beta"}), false, func(item selectorItem) tea.Cmd {
 		m.app.ask("Value", false, "", func(value string) tea.Cmd {
-			got = append(got, item.id+"="+value)
+			got = append(got, item.ID+"="+value)
 			return nil
 		})
 		return nil
 	})
 	m = step(t, m, enterKey())
-	if m.app.dlg == nil || m.app.dlg.ask == nil {
+	if askTop(m) == nil {
 		t.Fatal("expected an ask prompt")
 	}
 	m.ed.setValue("typed")
@@ -44,8 +45,8 @@ func TestDialogChooseAskChain(t *testing.T) {
 	if len(got) != 1 || got[0] != "alpha=typed" {
 		t.Fatalf("got = %v", got)
 	}
-	if m.app.dlg != nil {
-		t.Fatalf("dialog = %#v", m.app.dlg)
+	if m.app.overlay.Len() != 0 {
+		t.Fatalf("dialogs = %d", m.app.overlay.Len())
 	}
 	if calls := cfg.callsMade(); len(calls) != 0 {
 		t.Fatalf("calls = %v", calls)
@@ -63,8 +64,8 @@ func TestDialogEscRestoresDraft(t *testing.T) {
 	if picked {
 		t.Fatal("esc should not pick")
 	}
-	if m.app.dlg != nil || m.app.sel != nil {
-		t.Fatalf("dialog = %#v selector = %#v", m.app.dlg, m.app.sel)
+	if m.app.overlay.Len() != 0 {
+		t.Fatalf("dialogs = %d", m.app.overlay.Len())
 	}
 	m.ed.setValue("keep me")
 	submitted := false
@@ -83,8 +84,8 @@ func TestDialogEscRestoresDraft(t *testing.T) {
 	if m.ed.mask {
 		t.Fatal("mask should be cleared")
 	}
-	if m.app.dlg != nil {
-		t.Fatalf("dialog = %#v", m.app.dlg)
+	if m.app.overlay.Len() != 0 {
+		t.Fatalf("dialogs = %d", m.app.overlay.Len())
 	}
 	if calls := cfg.callsMade(); len(calls) != 0 {
 		t.Fatalf("calls = %v", calls)
@@ -108,13 +109,13 @@ func TestAskMaskRendersBullets(t *testing.T) {
 
 func TestDialogWaitsForPendingPrompt(t *testing.T) {
 	m, _ := newDialogApp(t)
-	m.app.sel = newSelector("Permission", selectorItemsFromStrings([]string{"allow"}), false)
-	m.app.selKind = selPermission
+	sel := dialog.NewSelector(&m.app.st, permissionID+"perm-1", "Permission", selectorItemsFromStrings([]string{"allow"}), false)
+	m.app.overlay.Push(sel)
 	m.app.choose("Settings", selectorItemsFromStrings([]string{"driver"}), false, func(selectorItem) tea.Cmd {
 		return nil
 	})
-	if m.app.dlg != nil {
-		t.Fatalf("dialog = %#v", m.app.dlg)
+	if m.app.overlay.Top() != sel || m.app.overlay.Len() != 1 {
+		t.Fatalf("dialogs = %d", m.app.overlay.Len())
 	}
 	if !strings.Contains(stripped(m.view()), "finish the pending prompt first") {
 		t.Fatalf("view = %q", stripped(m.view()))
@@ -169,17 +170,18 @@ func TestKeepDialogStaysOpen(t *testing.T) {
 	picks := 0
 	m.app.chooseKeep("Pick", selectorItemsFromStrings([]string{"alpha", "beta"}), false, func(item selectorItem) tea.Cmd {
 		picks++
-		m.app.sel.setItemsKeep([]selectorItem{{id: item.id, label: item.id + "!"}})
+		m.app.topSelector().SetItemsKeep([]selectorItem{{ID: item.ID, Label: item.ID + "!"}})
 		return nil
 	})
 	m = step(t, m, enterKey())
 	if picks != 1 {
 		t.Fatalf("picks = %d", picks)
 	}
-	if m.app.dlg == nil || m.app.sel == nil {
-		t.Fatalf("dialog = %#v selector = %#v", m.app.dlg, m.app.sel)
+	sel := m.app.topSelector()
+	if sel == nil {
+		t.Fatal("expected the selector to stay open")
 	}
-	if item, _ := m.app.sel.selected(); item.id != "alpha" || item.label != "alpha!" {
+	if item, _ := sel.Selected(); item.ID != "alpha" || item.Label != "alpha!" {
 		t.Fatalf("selected = %#v", item)
 	}
 }
@@ -190,7 +192,7 @@ func TestNonKeepDialogCloses(t *testing.T) {
 		return nil
 	})
 	m = step(t, m, enterKey())
-	if m.app.dlg != nil || m.app.sel != nil || m.app.selKind != selNone {
-		t.Fatalf("dialog = %#v selector = %#v kind = %#v", m.app.dlg, m.app.sel, m.app.selKind)
+	if m.app.overlay.Len() != 0 {
+		t.Fatalf("dialogs = %d", m.app.overlay.Len())
 	}
 }

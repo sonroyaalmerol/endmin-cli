@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
 )
 
 const (
@@ -42,27 +43,29 @@ func (a *app) openSettingsList(query, key string) tea.Cmd {
 	for _, entry := range entries {
 		items = append(items, settingItem(entry))
 	}
-	a.chooseKeep(settingsTitle, items, true, func(item selectorItem) tea.Cmd {
-		return a.pickSetting(item.id, a.currentQuery())
+	a.chooseKeepID(dialogSettings, settingsTitle, items, true, func(item selectorItem) tea.Cmd {
+		return a.pickSetting(item.ID, a.currentQuery())
 	})
-	if a.selKind != selDialog || a.dlg == nil {
+	sel := a.selectorByID(dialogSettings)
+	if sel == nil {
 		return nil
 	}
-	a.sel.hint = settingsHint
-	a.sel.query = query
-	a.sel.refilter()
+	sel.SetHint(settingsHint)
+	sel.SetQuery(query)
+	sel.Refilter()
 	if key != "" {
-		a.sel.setCursorID(key)
+		sel.SetCursorID(key)
 	}
-	a.dlg.keys = a.settingsKeys()
+	a.pick.keys = a.settingsKeys()
 	return nil
 }
 
 func (a *app) currentQuery() string {
-	if a.sel == nil {
+	sel := a.topSelector()
+	if sel == nil {
 		return ""
 	}
-	return a.sel.query
+	return sel.Query()
 }
 
 func (a *app) settingsKeys() func(string) (tea.Cmd, bool) {
@@ -79,23 +82,31 @@ func (a *app) settingsKeys() func(string) (tea.Cmd, bool) {
 }
 
 func (a *app) toggleSetting(query string) tea.Cmd {
-	item, ok := a.sel.selected()
+	sel := a.topSelector()
+	if sel == nil {
+		return nil
+	}
+	item, ok := sel.Selected()
 	if !ok {
 		return nil
 	}
-	return a.pickSetting(item.id, query)
+	return a.pickSetting(item.ID, query)
 }
 
 func (a *app) resetSetting(query string) tea.Cmd {
-	item, ok := a.sel.selected()
+	sel := a.topSelector()
+	if sel == nil {
+		return nil
+	}
+	item, ok := sel.Selected()
 	if !ok {
 		return nil
 	}
-	entry, ok := a.settingEntry(item.id)
+	entry, ok := a.settingEntry(item.ID)
 	if !ok {
 		return nil
 	}
-	return a.submitSetting(entry, "", query, item.id)
+	return a.submitSetting(entry, "", query, item.ID)
 }
 
 func (a *app) pickSetting(key, query string) tea.Cmd {
@@ -176,9 +187,9 @@ func (a *app) submitSetting(entry settings.Entry, value, query, key string) tea.
 
 func (a *app) reopenSettingsAsk(entry settings.Entry, value, query, key, message string) tea.Cmd {
 	cmd := a.settingsAsk(entry, query)
-	if a.dlg != nil && a.dlg.ask != nil {
+	if ask, ok := a.overlay.Top().(*dialog.Ask); ok {
 		a.ed.setValue(value)
-		a.dlg.ask.err = message
+		ask.SetErr(message)
 	}
 	return cmd
 }
@@ -258,12 +269,12 @@ func settingItem(entry settings.Entry) selectorItem {
 		doc += " (default " + entry.Default + ")"
 	}
 	return selectorItem{
-		id:     entry.Key,
-		label:  entry.Key,
-		value:  value,
-		tag:    strings.Join(tags, " "),
-		doc:    doc,
-		search: entry.Key + " " + entry.Doc,
+		ID:     entry.Key,
+		Label:  entry.Key,
+		Value:  value,
+		Tag:    strings.Join(tags, " "),
+		Doc:    doc,
+		Search: entry.Key + " " + entry.Doc,
 	}
 }
 
@@ -386,10 +397,10 @@ func (a *app) driverCommand(arg string) tea.Cmd {
 		if name == current {
 			label = "✓ " + name
 		}
-		items = append(items, selectorItem{id: name, label: label})
+		items = append(items, selectorItem{ID: name, Label: label})
 	}
 	a.choose("Driver", items, false, func(item selectorItem) tea.Cmd {
-		return a.applyDriver(item.id)
+		return a.applyDriver(item.ID)
 	})
 	return nil
 }

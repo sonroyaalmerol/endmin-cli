@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
@@ -61,18 +62,6 @@ type pendingInput struct {
 	kind pendingKind
 }
 
-type selectorKind int
-
-const (
-	selNone selectorKind = iota
-	selModel
-	selEffort
-	selPermission
-	selUI
-	selResume
-	selDialog
-)
-
 type Model struct {
 	*app
 }
@@ -84,19 +73,18 @@ type app struct {
 	height int
 	layout frameLayout
 
-	tr     *chat.Chat
-	common *common.Common
-	md     *common.Markdown
-	ed     editor
-	comp   *completer
-	sel    *selector
-
-	selKind       selectorKind
-	selPrompt     permissionPromptData
-	selUI         uiRequestData
+	tr            *chat.Chat
+	common        *common.Common
+	md            *common.Markdown
+	ed            editor
+	comp          *completer
+	overlay       dialog.Overlay
+	pick          pickState
+	askSpec       askHooks
+	permPrompt    *permissionPromptData
 	perms         []permissionPromptData
 	uiQueue       []uiRequestData
-	uiReq         *uiRequestData
+	uiActive      *uiRequestData
 	uiDraft       string
 	filesFn       func(ctx context.Context, cwd string) ([]string, error)
 	branchFn      func(cwd string) string
@@ -146,7 +134,6 @@ type app struct {
 	cycle         []string
 	inTurn        bool
 	pickPrompt    string
-	dlg           *dialog
 	pendingName   string
 	sessionName   string
 	lastAssistant string
@@ -226,7 +213,7 @@ func (m Model) Init() tea.Cmd {
 	}
 	if prompt := strings.TrimSpace(m.opts.Prompt); prompt != "" {
 		m.app.opts.Prompt = ""
-		if m.app.selKind == selResume {
+		if m.app.overlay.Contains(dialogResume) {
 			m.app.pickPrompt = prompt
 		} else {
 			cmds = append(cmds, m.app.submit(prompt, false))
@@ -867,61 +854,8 @@ func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	if a.exitArmed && key != "ctrl+c" {
 		a.exitArmed = false
 	}
-	if a.uiReq != nil {
-		switch key {
-		case "enter":
-			return a.respondUI(*a.uiReq, a.ed.value(), true)
-		case "esc":
-			return a.respondUI(*a.uiReq, "", false)
-		}
-		cmd := a.ed.update(msg)
-		a.refreshCompletion()
-		return cmd
-	}
-	if a.dlg != nil && a.dlg.ask != nil {
-		ask := a.dlg.ask
-		switch key {
-		case "enter":
-			return a.submitAsk(ask)
-		case "esc":
-			return a.cancelAsk()
-		}
-		cmd := a.ed.update(msg)
-		a.comp.close()
-		return cmd
-	}
-	if a.sel != nil {
-		if key == "ctrl+s" && (a.selKind == selModel || a.selKind == selEffort) {
-			return a.saveSelectorDefault()
-		}
-		if a.selKind == selDialog && a.dlg != nil && a.dlg.keys != nil {
-			if cmd, handled := a.dlg.keys(key); handled {
-				return cmd
-			}
-		}
-		if key == "ctrl+c" {
-			if a.selKind == selPermission {
-				if _, ok := rejectOption(a.selPrompt); !ok {
-					return a.ctrlC()
-				}
-			}
-			return a.cancelSelector()
-		}
-		if key == "tab" && a.selKind == selResume {
-			a.toggleResumeScope()
-			return nil
-		}
-		item, closed, handled := a.sel.update(msg)
-		if handled {
-			if closed {
-				return a.cancelSelector()
-			}
-			if item != nil {
-				return a.chooseSelector(*item)
-			}
-			return nil
-		}
-		return nil
+	if top := a.overlay.Top(); top != nil {
+		return a.dialogKey(top, msg)
 	}
 	if a.comp.active() {
 		kind := a.comp.kind
@@ -1102,321 +1036,6 @@ func (a *app) cycleModels() []string {
 	return all
 }
 
-func (a *app) saveSelectorDefault() tea.Cmd {
-	item, ok := a.sel.selected()
-	if !ok {
-		return nil
-	}
-	kind := a.selKind
-	a.closeSelector()
-	key := "default.model"
-	var apply tea.Cmd
-	if kind == selEffort {
-		key = "default.effort"
-		apply = a.applyEffort(item.id)
-	} else {
-		apply = a.applyModel(item.id)
-	}
-	svc := a.opts.Config
-	if svc == nil {
-		return tea.Batch(apply, a.configUnavailable())
-	}
-	if _, err := svc.Set(key, item.id); err != nil {
-		a.notice("error", "settings: "+err.Error())
-		return tea.Batch(apply, a.commitCmd())
-	}
-	a.notice("success", "saved as default")
-	return tea.Batch(apply, a.commitCmd())
-}
-
-func (a *app) openModelSelector() {
-	sel := newSelector(modelSelectorTitle, a.modelSelectorItems(), true)
-	sel.hint = modelSelectorHint
-	sel.empty = a.modelSelectorEmpty()
-	sel.setCursorID(a.model)
-	a.sel = sel
-	a.selKind = selModel
-}
-
-func (a *app) effortChoices() []string {
-	choices := append([]string(nil), effortLevels...)
-	if a.effort == "" {
-		return choices
-	}
-	for _, level := range choices {
-		if level == a.effort {
-			return choices
-		}
-	}
-	return append(choices, a.effort)
-}
-
-func (a *app) openEffortSelector() {
-	items := selectorItemsFromStrings(a.effortChoices())
-	sel := newSelector("Thinking", items, false)
-	for i, item := range sel.visible {
-		if item.id == a.effort {
-			sel.cursor = i
-			break
-		}
-	}
-	a.sel = sel
-	a.selKind = selEffort
-}
-
-func (a *app) applyEffort(level string) tea.Cmd {
-	a.effort = level
-	a.saveCheckpoint()
-	a.showJournalErr()
-	run := a.run
-	if run == nil {
-		return nil
-	}
-	ctx := a.ctx
-	return func() tea.Msg {
-		if err := run.SetEffort(ctx, level); err != nil {
-			return actionErrMsg{op: "effort", err: err}
-		}
-		return nil
-	}
-}
-
-func (a *app) cycleEffort() tea.Cmd {
-	choices := a.effortChoices()
-	index := -1
-	for i, level := range choices {
-		if level == a.effort {
-			index = i
-			break
-		}
-	}
-	next := choices[(index+1)%len(choices)]
-	return a.applyEffort(next)
-}
-
-func (a *app) chooseSelector(item selectorItem) tea.Cmd {
-	switch a.selKind {
-	case selModel:
-		a.closeSelector()
-		return a.applyModel(item.id)
-	case selEffort:
-		a.closeSelector()
-		return a.applyEffort(item.id)
-	case selPermission:
-		prompt := a.selPrompt
-		a.nextPermission()
-		return a.respondPermission(prompt.RequestID, item.id)
-	case selUI:
-		request := a.selUI
-		a.clearUI()
-		return a.respondUI(request, item.id, true)
-	case selDialog:
-		dlg := a.dlg
-		if dlg == nil || dlg.onPick == nil {
-			a.cancelDialog()
-			return nil
-		}
-		onPick := dlg.onPick
-		if dlg.keep {
-			return onPick(item)
-		}
-		a.dlg = nil
-		a.closeSelector()
-		return onPick(item)
-	case selResume:
-		a.closeSelector()
-		if strings.HasSuffix(item.label, inUseSuffix) && item.id != a.journalPath() {
-			a.notice("error", "session is open in another endmin-cli")
-			return a.commitCmd()
-		}
-		cmd := a.resumeFrom(item.id)
-		if prompt := a.takePickPrompt(); prompt != "" {
-			return tea.Batch(cmd, a.submit(prompt, false))
-		}
-		return cmd
-	}
-	return nil
-}
-
-func (a *app) cancelSelector() tea.Cmd {
-	switch a.selKind {
-	case selPermission:
-		prompt := a.selPrompt
-		if option, ok := rejectOption(prompt); ok {
-			a.nextPermission()
-			return a.respondPermission(prompt.RequestID, option.OptionID)
-		}
-	case selUI:
-		request := a.selUI
-		a.clearUI()
-		return a.respondUI(request, "", false)
-	case selDialog:
-		a.cancelDialog()
-	default:
-		kind := a.selKind
-		a.closeSelector()
-		if kind == selResume {
-			if prompt := a.takePickPrompt(); prompt != "" {
-				return a.submit(prompt, false)
-			}
-		}
-	}
-	return nil
-}
-
-func (a *app) closeSelector() {
-	a.sel = nil
-	a.selKind = selNone
-	if len(a.perms) > 0 {
-		a.showPermission()
-		return
-	}
-	a.showUI()
-}
-
-func (a *app) queuePermission(prompt permissionPromptData) {
-	a.perms = append(a.perms, prompt)
-	if a.sel == nil {
-		a.showPermission()
-	}
-}
-
-func (a *app) showPermission() {
-	if len(a.perms) == 0 {
-		a.sel = nil
-		a.selKind = selNone
-		return
-	}
-	prompt := a.perms[0]
-	items := make([]selectorItem, 0, len(prompt.Options))
-	for _, option := range prompt.Options {
-		items = append(items, selectorItem{id: option.OptionID, label: option.Name, detail: option.Kind})
-	}
-	a.sel = newSelector(chat.ToolTitle(prompt.ToolCall), items, false)
-	a.selKind = selPermission
-	a.selPrompt = prompt
-}
-
-func (a *app) nextPermission() {
-	if len(a.perms) > 0 {
-		a.perms = a.perms[1:]
-	}
-	a.sel = nil
-	a.selKind = selNone
-	if len(a.perms) > 0 {
-		a.showPermission()
-		return
-	}
-	a.showUI()
-}
-
-func (a *app) resolvePermission(requestID string) {
-	kept := a.perms[:0]
-	for _, prompt := range a.perms {
-		if prompt.RequestID != requestID {
-			kept = append(kept, prompt)
-		}
-	}
-	a.perms = kept
-	if a.selKind == selPermission && a.selPrompt.RequestID == requestID {
-		a.sel = nil
-		a.selKind = selNone
-		if len(a.perms) > 0 {
-			a.showPermission()
-		} else {
-			a.showUI()
-		}
-	}
-}
-
-func (a *app) respondPermission(requestID, optionID string) tea.Cmd {
-	run := a.run
-	if run == nil {
-		return nil
-	}
-	return func() tea.Msg {
-		if err := run.RespondPermission(requestID, optionID); err != nil {
-			return actionErrMsg{op: "permission", err: err}
-		}
-		return nil
-	}
-}
-
-func rejectOption(prompt permissionPromptData) (permissionOptionData, bool) {
-	for _, option := range prompt.Options {
-		if option.Kind == "reject_once" {
-			return option, true
-		}
-	}
-	for _, option := range prompt.Options {
-		if option.Kind == "reject_always" {
-			return option, true
-		}
-	}
-	return permissionOptionData{}, false
-}
-
-func (a *app) queueUI(request uiRequestData) {
-	if a.sel != nil || a.uiReq != nil {
-		a.uiQueue = append(a.uiQueue, request)
-		return
-	}
-	a.showUIRequest(request)
-}
-
-func (a *app) showUI() {
-	if len(a.uiQueue) == 0 || a.sel != nil || a.uiReq != nil {
-		return
-	}
-	request := a.uiQueue[0]
-	a.uiQueue = a.uiQueue[1:]
-	a.showUIRequest(request)
-}
-
-func (a *app) showUIRequest(request uiRequestData) {
-	switch request.Kind {
-	case "editor":
-		a.uiReq = &request
-		a.uiDraft = a.ed.value()
-		a.ed.setValue(request.Content)
-		a.refreshCompletion()
-	case "select":
-		a.sel = newSelector(request.Title, selectorItemsFromStrings(request.Options), false)
-		a.selKind = selUI
-		a.selUI = request
-	default:
-		a.sel = newSelector(request.Title, selectorItemsFromStrings(request.Options), false)
-		a.selKind = selUI
-		a.selUI = request
-	}
-}
-
-func (a *app) clearUI() {
-	if a.uiReq != nil {
-		a.ed.setValue(a.uiDraft)
-		a.uiDraft = ""
-		a.uiReq = nil
-		a.refreshCompletion()
-	}
-	a.sel = nil
-	a.selKind = selNone
-}
-
-func (a *app) respondUI(request uiRequestData, value string, ok bool) tea.Cmd {
-	run := a.run
-	a.clearUI()
-	a.showUI()
-	if run == nil {
-		return nil
-	}
-	return func() tea.Msg {
-		if err := run.RespondUI(request.RequestID, value, ok); err != nil {
-			return actionErrMsg{op: "ui", err: err}
-		}
-		return nil
-	}
-}
-
 func (a *app) view() string {
 	content := a.content()
 	a.layout.fit(common.VisualRows(content, a.width))
@@ -1431,15 +1050,17 @@ func (a *app) content() string {
 	if queued := a.queuedView(); queued != "" {
 		parts = append(parts, queued)
 	}
-	if a.sel != nil {
-		parts = append(parts, a.sel.view(a.width, a.st))
+	if top := a.overlay.Top(); top != nil {
+		parts = append(parts, top.Render(a.width))
+		if _, ok := top.(*dialog.Selector); !ok {
+			if list := a.comp.view(a.width, a.st); list != "" {
+				parts = append(parts, list)
+			}
+			parts = append(parts, a.rule())
+			parts = append(parts, a.ed.view(a.st, a.effort))
+			parts = append(parts, a.plainRule())
+		}
 	} else {
-		if a.dlg != nil && a.dlg.ask != nil {
-			parts = append(parts, a.askView(a.dlg.ask))
-		}
-		if a.uiReq != nil && a.uiReq.Title != "" {
-			parts = append(parts, a.st.Base.Accent.Render(a.uiReq.Title))
-		}
 		if list := a.comp.view(a.width, a.st); list != "" {
 			parts = append(parts, list)
 		}
@@ -1490,20 +1111,6 @@ func (a *app) rule() string {
 	head := "── " + frame + " " + label + " "
 	pad := max(a.width-ansi.StringWidth(head), 0)
 	return a.st.Rule.Dim.Render("── ") + a.st.Rule.Accent.Render(frame) + a.st.Rule.Dim.Render(" "+label+" ") + a.st.Rule.Dim.Render(strings.Repeat("─", pad))
-}
-
-func (a *app) askView(ask *askState) string {
-	lines := []string{a.st.Base.Accent.Bold(true).Render(ask.prompt)}
-	if ask.doc != "" {
-		lines = append(lines, a.st.Base.Dim.Width(a.width).Render(ask.doc))
-	}
-	if ask.hint != "" {
-		lines = append(lines, a.st.Base.Dim.Render(ask.hint))
-	}
-	if ask.err != "" {
-		lines = append(lines, a.st.Base.Error.Render(ask.err))
-	}
-	return strings.Join(lines, "\n")
 }
 
 func (a *app) queuedView() string {

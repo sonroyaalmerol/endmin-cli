@@ -11,7 +11,7 @@ func TestLoginSecretNeverLeaks(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	key := "sk-live-supersecret"
 	m = runCommand(t, m, "/login anthropic")
-	if m.app.dlg == nil || m.app.dlg.ask == nil {
+	if askTop(m) == nil {
 		t.Fatal("expected the api key prompt")
 	}
 	if !m.ed.mask {
@@ -44,8 +44,8 @@ func TestLoginSecretNeverLeaks(t *testing.T) {
 	if m.journal != nil {
 		t.Fatal("login must not open a session journal")
 	}
-	if m.app.dlg != nil || m.ed.mask {
-		t.Fatalf("dialog = %#v mask = %v", m.app.dlg, m.ed.mask)
+	if m.app.overlay.Top() != nil || m.ed.mask {
+		t.Fatalf("dialog = %#v mask = %v", m.app.overlay.Top(), m.ed.mask)
 	}
 }
 
@@ -58,15 +58,15 @@ func TestLoginProviderListStatus(t *testing.T) {
 		{Name: "deepseek", Label: "DeepSeek", EnvVar: "DEEPSEEK_API_KEY"},
 	}
 	m = runCommand(t, m, "/login")
-	if m.app.sel == nil {
+	if m.app.topSelector() == nil {
 		t.Fatal("expected the provider list")
 	}
-	if !m.app.sel.filter {
+	if !m.app.topSelector().Filter() {
 		t.Fatal("the provider list needs a filter")
 	}
 	values := map[string]string{}
-	for _, item := range m.app.sel.visible {
-		values[item.id] = item.value
+	for _, item := range m.app.topSelector().Visible() {
+		values[item.ID] = item.Value
 	}
 	for id, want := range map[string]string{
 		"anthropic": "✓ stored",
@@ -79,14 +79,14 @@ func TestLoginProviderListStatus(t *testing.T) {
 		}
 	}
 	m = pickItem(t, m, "anthropic")
-	if m.app.dlg == nil || m.app.dlg.ask == nil {
+	if askTop(m) == nil {
 		t.Fatal("expected the api key prompt")
 	}
-	if m.app.dlg.ask.prompt != "Anthropic API key" {
-		t.Fatalf("prompt = %q", m.app.dlg.ask.prompt)
+	if askTop(m).Prompt != "Anthropic API key" {
+		t.Fatalf("prompt = %q", askTop(m).Prompt)
 	}
-	if m.app.dlg.ask.hint != "$ANTHROPIC_API_KEY" {
-		t.Fatalf("hint = %q", m.app.dlg.ask.hint)
+	if askTop(m).Hint != "$ANTHROPIC_API_KEY" {
+		t.Fatalf("hint = %q", askTop(m).Hint)
 	}
 	if !m.ed.mask {
 		t.Fatal("the api key prompt should be masked")
@@ -104,36 +104,36 @@ func TestLoginMethodChooserOnlyWhenAgyAvailable(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.providers = []configops.ProviderStatus{{Name: "anthropic", Label: "Anthropic"}}
 	m = runCommand(t, m, "/login")
-	if m.app.sel == nil {
+	if m.app.topSelector() == nil {
 		t.Fatal("expected the provider list")
 	}
-	for _, item := range m.app.sel.visible {
-		if item.id == loginAccount || item.id == loginAPIKey {
-			t.Fatalf("the method chooser appeared without agy: %#v", m.app.sel.visible)
+	for _, item := range m.app.topSelector().Visible() {
+		if item.ID == loginAccount || item.ID == loginAPIKey {
+			t.Fatalf("the method chooser appeared without agy: %#v", m.app.topSelector().Visible())
 		}
 	}
 	m, cfg = newDialogApp(t)
 	cfg.agyReady = true
 	cfg.providers = []configops.ProviderStatus{{Name: "anthropic", Label: "Anthropic"}}
 	m = runCommand(t, m, "/login")
-	if m.app.sel == nil || len(m.app.sel.visible) != 2 {
-		t.Fatalf("items = %#v", m.app.sel)
+	if m.app.topSelector() == nil || len(m.app.topSelector().Visible()) != 2 {
+		t.Fatalf("items = %#v", m.app.topSelector())
 	}
-	if m.app.sel.visible[0].id != loginAccount || m.app.sel.visible[1].id != loginAPIKey {
-		t.Fatalf("items = %#v", m.app.sel.visible)
+	if m.app.topSelector().Visible()[0].ID != loginAccount || m.app.topSelector().Visible()[1].ID != loginAPIKey {
+		t.Fatalf("items = %#v", m.app.topSelector().Visible())
 	}
 	m = pickItem(t, m, loginAPIKey)
-	if m.app.sel == nil || !m.app.sel.filter || m.app.selKind != selDialog {
-		t.Fatalf("selector = %#v", m.app.sel)
+	if m.app.topSelector() == nil || !m.app.topSelector().Filter() || m.app.topSelector() == nil {
+		t.Fatalf("selector = %#v", m.app.topSelector())
 	}
-	if _, ok := findItem(m.app.sel.visible, "anthropic"); !ok {
-		t.Fatalf("items = %#v", m.app.sel.visible)
+	if _, ok := findItem(m.app.topSelector().Visible(), "anthropic"); !ok {
+		t.Fatalf("items = %#v", m.app.topSelector().Visible())
 	}
 }
 
 func findItem(items []selectorItem, id string) (selectorItem, bool) {
 	for _, item := range items {
-		if item.id == id {
+		if item.ID == id {
 			return item, true
 		}
 	}
@@ -149,7 +149,7 @@ func TestAgyLoginFlow(t *testing.T) {
 	if !hasCommitted(m, "https://example.test/auth") {
 		t.Fatalf("committed = %v", m.committed)
 	}
-	if m.app.dlg == nil || m.app.dlg.ask == nil {
+	if askTop(m) == nil {
 		t.Fatal("expected the code prompt")
 	}
 	if m.ed.mask {
@@ -168,7 +168,7 @@ func TestAgyLoginFlow(t *testing.T) {
 func TestAgyLoginPasteFallback(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	m = runCommand(t, m, "/login antigravity")
-	if m.app.dlg == nil || m.app.dlg.ask == nil {
+	if askTop(m) == nil {
 		t.Fatal("expected the token prompt")
 	}
 	if !m.ed.mask {
@@ -194,12 +194,12 @@ func TestLogoutListsStoredProviders(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.stored = []string{"anthropic", "openai"}
 	m = runCommand(t, m, "/logout")
-	if m.app.sel == nil {
+	if m.app.topSelector() == nil {
 		t.Fatal("expected the logout selector")
 	}
-	ids := make([]string, 0, len(m.app.sel.visible))
-	for _, item := range m.app.sel.visible {
-		ids = append(ids, item.id)
+	ids := make([]string, 0, len(m.app.topSelector().Visible()))
+	for _, item := range m.app.topSelector().Visible() {
+		ids = append(ids, item.ID)
 	}
 	if len(ids) != 2 || ids[0] != "anthropic" || ids[1] != "openai" {
 		t.Fatalf("ids = %v", ids)
@@ -217,8 +217,8 @@ func TestLogoutIncludesAntigravityIdentity(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.identity = "me@example.com"
 	m = runCommand(t, m, "/logout")
-	if m.app.sel == nil || len(m.app.sel.visible) != 1 || m.app.sel.visible[0].id != agyProvider {
-		t.Fatalf("items = %#v", m.app.sel)
+	if m.app.topSelector() == nil || len(m.app.topSelector().Visible()) != 1 || m.app.topSelector().Visible()[0].ID != agyProvider {
+		t.Fatalf("items = %#v", m.app.topSelector())
 	}
 	m = pickItem(t, m, agyProvider)
 	if !hasCall(cfg, "agylogout") {
@@ -296,8 +296,8 @@ func TestLogoutIncludesAntigravityToken(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.connected = true
 	m = runCommand(t, m, "/logout")
-	if m.app.sel == nil || len(m.app.sel.visible) != 1 || m.app.sel.visible[0].id != agyProvider {
-		t.Fatalf("items = %#v", m.app.sel)
+	if m.app.topSelector() == nil || len(m.app.topSelector().Visible()) != 1 || m.app.topSelector().Visible()[0].ID != agyProvider {
+		t.Fatalf("items = %#v", m.app.topSelector())
 	}
 	m = pickItem(t, m, agyProvider)
 	if !hasCall(cfg, "agylogout") {

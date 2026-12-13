@@ -284,18 +284,18 @@ func TestResumeSelectorAndScope(t *testing.T) {
 	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwdA})
 	m.ed.setValue("/resume")
 	m = step(t, m, enterKey())
-	if m.sel == nil || m.selKind != selResume {
+	if m.app.topSelector() == nil || m.app.topSelector().ID() != dialogResume {
 		t.Fatal("expected the resume selector")
 	}
-	if len(m.sel.items) != 1 || m.sel.items[0].id != firstPath {
-		t.Fatalf("items = %#v, want only the current directory", m.sel.items)
+	if len(m.app.topSelector().Items()) != 1 || m.app.topSelector().Items()[0].ID != firstPath {
+		t.Fatalf("items = %#v, want only the current directory", m.app.topSelector().Items())
 	}
 	m = step(t, m, tabKey())
-	if m.sel == nil || len(m.sel.items) != 2 {
-		t.Fatalf("items = %#v, want every directory", m.sel.items)
+	if m.app.topSelector() == nil || len(m.app.topSelector().Items()) != 2 {
+		t.Fatalf("items = %#v, want every directory", m.app.topSelector().Items())
 	}
-	if m.sel.items[0].id != secondPath {
-		t.Fatalf("items = %#v, want the newest first", m.sel.items)
+	if m.app.topSelector().Items()[0].ID != secondPath {
+		t.Fatalf("items = %#v, want the newest first", m.app.topSelector().Items())
 	}
 	m = step(t, m, enterKey())
 	if m.journal == nil || m.journal.Path() != secondPath {
@@ -331,11 +331,11 @@ func TestResumeInUseSessionNotices(t *testing.T) {
 	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd})
 	m.ed.setValue("/resume")
 	m = step(t, m, enterKey())
-	if m.sel == nil || len(m.sel.items) != 1 {
-		t.Fatalf("items = %#v", m.sel)
+	if m.app.topSelector() == nil || len(m.app.topSelector().Items()) != 1 {
+		t.Fatalf("items = %#v", m.app.topSelector())
 	}
-	if !strings.Contains(m.sel.items[0].label, inUseSuffix) {
-		t.Fatalf("label = %q, want the in-use marker", m.sel.items[0].label)
+	if !strings.Contains(m.app.topSelector().Items()[0].Label, inUseSuffix) {
+		t.Fatalf("label = %q, want the in-use marker", m.app.topSelector().Items()[0].Label)
 	}
 	m = step(t, m, enterKey())
 	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "session is open in another endmin-cli") {
@@ -351,7 +351,7 @@ func TestResumeSelectorEmpty(t *testing.T) {
 	m, _, _ := newPersistApp(t, Options{Sessions: store})
 	m.ed.setValue("/resume")
 	m = step(t, m, enterKey())
-	if m.sel != nil {
+	if m.app.topSelector() != nil {
 		t.Fatal("no sessions should not open the selector")
 	}
 	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "no sessions") {
@@ -411,19 +411,19 @@ func TestResumeInUseKeepsCurrentSession(t *testing.T) {
 
 	m.ed.setValue("/resume")
 	m = step(t, m, enterKey())
-	if m.sel == nil {
+	if m.app.topSelector() == nil {
 		t.Fatal("expected the resume selector")
 	}
 	index := -1
-	for i, item := range m.sel.visible {
-		if item.id == otherPath {
+	for i, item := range m.app.topSelector().Visible() {
+		if item.ID == otherPath {
 			index = i
 		}
 	}
 	if index < 0 {
-		t.Fatalf("items = %#v, want %q", m.sel.visible, otherPath)
+		t.Fatalf("items = %#v, want %q", m.app.topSelector().Visible(), otherPath)
 	}
-	m.sel.cursor = index
+	m.app.topSelector().SetCursor(index)
 	m = step(t, m, enterKey())
 
 	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "session is open in another endmin-cli") {
@@ -479,7 +479,7 @@ func TestResumePromptWaitsForPicker(t *testing.T) {
 
 	m, backend, run := newPersistApp(t, Options{Sessions: store, Cwd: cwd, Resume: true, Prompt: "do it now"})
 	m = drain(t, m, m.Init())
-	if m.sel == nil || m.selKind != selResume {
+	if m.app.topSelector() == nil || m.app.topSelector().ID() != dialogResume {
 		t.Fatal("the picker should stay open")
 	}
 	if len(backend.starts()) != 0 {
@@ -509,11 +509,11 @@ func TestResumePromptSubmitsWhenPickerCancelled(t *testing.T) {
 
 	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd, Resume: true, Prompt: "fresh start"})
 	m = drain(t, m, m.Init())
-	if m.sel == nil || m.selKind != selResume {
+	if m.app.topSelector() == nil || m.app.topSelector().ID() != dialogResume {
 		t.Fatal("the picker should stay open")
 	}
 	m = step(t, m, escKey())
-	if m.sel != nil {
+	if m.app.topSelector() != nil {
 		t.Fatal("escape should close the picker")
 	}
 	starts := backend.starts()

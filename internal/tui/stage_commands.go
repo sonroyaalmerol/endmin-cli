@@ -28,7 +28,7 @@ func (a *app) stageModelsCommand(arg string) tea.Cmd {
 	}
 	if strings.TrimSpace(arg) == stageResetAll {
 		a.choose("Reset all stage models", selectorItemsFromStrings([]string{"yes", "no"}), false, func(item selectorItem) tea.Cmd {
-			if item.id != "yes" {
+			if item.ID != "yes" {
 				return nil
 			}
 			return a.resetAllChains()
@@ -45,17 +45,17 @@ func (a *app) stageModelsCommand(arg string) tea.Cmd {
 	for _, slot := range slots {
 		value := effectiveChain(slot, primary, a.model)
 		items = append(items, selectorItem{
-			id:     slotID(slot),
-			label:  slot.Name,
-			tag:    "[" + slot.Kind + "]",
-			value:  value,
-			doc:    slot.Kind + " " + slot.Name,
-			search: slot.Kind + " " + slot.Name,
+			ID:     slotID(slot),
+			Label:  slot.Name,
+			Tag:    "[" + slot.Kind + "]",
+			Value:  value,
+			Doc:    slot.Kind + " " + slot.Name,
+			Search: slot.Kind + " " + slot.Name,
 		})
 	}
 	a.chooseKeep("Stage models", items, false, func(item selectorItem) tea.Cmd {
 		for _, slot := range slots {
-			if slotID(slot) == item.id {
+			if slotID(slot) == item.ID {
 				return a.openSlotMenu(slot)
 			}
 		}
@@ -112,15 +112,15 @@ func (a *app) openStageMenu(kind, name string) tea.Cmd {
 
 func (a *app) openSlotMenu(slot configops.Slot) tea.Cmd {
 	items := []selectorItem{
-		{id: stageAdd, label: "add model"},
-		{id: stageRemove, label: "remove model"},
-		{id: stageUp, label: "move up"},
-		{id: stageDown, label: "move down"},
-		{id: stageReset, label: "reset to default"},
-		{id: stageDone, label: "done"},
+		{ID: stageAdd, Label: "add model"},
+		{ID: stageRemove, Label: "remove model"},
+		{ID: stageUp, Label: "move up"},
+		{ID: stageDown, Label: "move down"},
+		{ID: stageReset, Label: "reset to default"},
+		{ID: stageDone, Label: "done"},
 	}
 	a.chooseKeep(slotID(slot), items, false, func(item selectorItem) tea.Cmd {
-		return a.stageAction(slot, item.id)
+		return a.stageAction(slot, item.ID)
 	})
 	return nil
 }
@@ -152,21 +152,21 @@ func stageAddItems(rows []modelRow) []selectorItem {
 	items := make([]selectorItem, 0, len(rows)+1)
 	for _, row := range rows {
 		items = append(items, selectorItem{
-			id:     row.ID,
-			label:  modelLabel(row),
-			tag:    modelTag(row),
-			doc:    modelDoc(row),
-			search: row.ID + " " + row.Name + " " + row.Description,
+			ID:     row.ID,
+			Label:  modelLabel(row),
+			Tag:    modelTag(row),
+			Doc:    modelDoc(row),
+			Search: row.ID + " " + row.Name + " " + row.Description,
 		})
 	}
-	items = append(items, selectorItem{id: stageCustom, label: "custom…", doc: "type a provider/id"})
+	items = append(items, selectorItem{ID: stageCustom, Label: "custom…", Doc: "type a provider/id"})
 	return items
 }
 
 func (a *app) chooseStageAdd(slot configops.Slot) tea.Cmd {
 	items := stageAddItems(a.modelRows())
 	a.choose("Add to "+slotID(slot), items, true, func(item selectorItem) tea.Cmd {
-		if item.id == stageCustom {
+		if item.ID == stageCustom {
 			a.ask("model "+stageKeyFormat, false, "", func(value string) tea.Cmd {
 				value = strings.TrimSpace(value)
 				if !validStageKey(value) {
@@ -180,7 +180,7 @@ func (a *app) chooseStageAdd(slot configops.Slot) tea.Cmd {
 			})
 			return nil
 		}
-		return a.setChainList(slot, appendModel(slot.List, item.id))
+		return a.setChainList(slot, appendModel(slot.List, item.ID))
 	})
 	return nil
 }
@@ -199,10 +199,10 @@ func (a *app) chooseStageEntry(slot configops.Slot, action string) tea.Cmd {
 	}
 	items := make([]selectorItem, 0, len(slot.List))
 	for i, id := range slot.List {
-		items = append(items, selectorItem{id: strconv.Itoa(i), label: id})
+		items = append(items, selectorItem{ID: strconv.Itoa(i), Label: id})
 	}
 	a.choose(title, items, false, func(item selectorItem) tea.Cmd {
-		index, err := strconv.Atoi(item.id)
+		index, err := strconv.Atoi(item.ID)
 		if err != nil || index < 0 || index >= len(slot.List) {
 			return nil
 		}

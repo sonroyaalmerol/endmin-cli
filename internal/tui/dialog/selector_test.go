@@ -1,42 +1,60 @@
-package tui
+package dialog
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
-func testSelector() *selector {
-	return newSelector("Models", []selectorItem{
-		{id: "alpha", label: "alpha"},
-		{id: "beta", label: "beta", detail: "fast"},
-		{id: "gamma", label: "gamma"},
-	}, true)
+var ansiPattern = regexp.MustCompile("\\x1b\\[[0-9;?]*[a-zA-Z]")
+
+func stripped(s string) string {
+	return ansiPattern.ReplaceAllString(s, "")
+}
+
+func testStyles() *styles.Styles {
+	st := styles.New()
+	return &st
 }
 
 func pressKey(code rune) tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: code}
 }
 
+func typeKey(code rune, text string) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: code, Text: text}
+}
+
+func testSelector() *Selector {
+	return NewSelector(testStyles(), "test", "Models", []Item{
+		{ID: "alpha", Label: "alpha"},
+		{ID: "beta", Label: "beta", Detail: "fast"},
+		{ID: "gamma", Label: "gamma"},
+	}, true)
+}
+
 func TestSelectorNavigation(t *testing.T) {
 	s := testSelector()
-	if item, ok := s.selected(); !ok || item.id != "alpha" {
+	if item, ok := s.Selected(); !ok || item.ID != "alpha" {
 		t.Fatalf("selected = %#v", item)
 	}
 	if _, _, handled := s.update(pressKey(tea.KeyDown)); !handled {
 		t.Fatal("down should be handled")
 	}
-	if item, _ := s.selected(); item.id != "beta" {
+	if item, _ := s.Selected(); item.ID != "beta" {
 		t.Fatalf("selected = %#v", item)
 	}
 	s.update(pressKey(tea.KeyDown))
 	s.update(pressKey(tea.KeyDown))
-	if item, _ := s.selected(); item.id != "alpha" {
+	if item, _ := s.Selected(); item.ID != "alpha" {
 		t.Fatalf("expected wrapping, got %#v", item)
 	}
 	s.update(pressKey(tea.KeyUp))
-	if item, _ := s.selected(); item.id != "gamma" {
+	if item, _ := s.Selected(); item.ID != "gamma" {
 		t.Fatalf("expected upward wrapping, got %#v", item)
 	}
 }
@@ -45,11 +63,11 @@ func TestSelectorFilter(t *testing.T) {
 	s := testSelector()
 	s.update(typeKey('b', "b"))
 	s.update(typeKey('e', "e"))
-	if len(s.visible) != 1 || s.visible[0].id != "beta" {
+	if len(s.visible) != 1 || s.visible[0].ID != "beta" {
 		t.Fatalf("visible = %#v", s.visible)
 	}
 	s.update(tea.KeyPressMsg{Code: tea.KeyBackspace})
-	if len(s.visible) != 1 || s.visible[0].id != "beta" {
+	if len(s.visible) != 1 || s.visible[0].ID != "beta" {
 		t.Fatalf("visible after backspace = %#v", s.visible)
 	}
 	s.update(tea.KeyPressMsg{Code: tea.KeyBackspace})
@@ -62,27 +80,30 @@ func TestSelectorEnterAndCancel(t *testing.T) {
 	s := testSelector()
 	s.update(pressKey(tea.KeyDown))
 	item, cancel, handled := s.update(pressKey(tea.KeyEnter))
-	if !handled || cancel || item == nil || item.id != "beta" {
+	if !handled || cancel || item == nil || item.ID != "beta" {
 		t.Fatalf("enter = %#v %v %v", item, cancel, handled)
 	}
 	item, cancel, handled = s.update(pressKey(tea.KeyEscape))
 	if !handled || !cancel || item != nil {
 		t.Fatalf("esc = %#v %v %v", item, cancel, handled)
 	}
+	if action, ok := s.HandleMsg(pressKey(tea.KeyEscape)).(ActionClose); !ok {
+		t.Fatalf("handle esc = %#v", action)
+	}
 }
 
 func TestSelectorPaging(t *testing.T) {
-	items := make([]selectorItem, 0, 20)
+	items := make([]Item, 0, 20)
 	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"} {
-		items = append(items, selectorItem{id: name, label: name})
+		items = append(items, Item{ID: name, Label: name})
 	}
-	s := newSelector("pick", items, false)
+	s := NewSelector(testStyles(), "test", "pick", items, false)
 	s.update(pressKey(tea.KeyPgDown))
-	if item, _ := s.selected(); item.id != "k" {
+	if item, _ := s.Selected(); item.ID != "k" {
 		t.Fatalf("selected after pgdown = %#v", item)
 	}
 	s.update(pressKey(tea.KeyPgUp))
-	if item, _ := s.selected(); item.id != "a" {
+	if item, _ := s.Selected(); item.ID != "a" {
 		t.Fatalf("selected after pgup = %#v", item)
 	}
 }
@@ -90,7 +111,7 @@ func TestSelectorPaging(t *testing.T) {
 func TestSelectorView(t *testing.T) {
 	s := testSelector()
 	s.update(pressKey(tea.KeyDown))
-	view := stripped(s.view(40, newStyles()))
+	view := stripped(s.Render(40))
 	for _, want := range []string{"Models", "→ beta", "alpha", "↑↓ navigate · enter select · esc cancel"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("view missing %q:\n%s", want, view)
@@ -99,51 +120,51 @@ func TestSelectorView(t *testing.T) {
 }
 
 func TestSelectorItemsFromStrings(t *testing.T) {
-	items := selectorItemsFromStrings([]string{"/model", "/new"})
-	if len(items) != 2 || items[0].label != "/model" {
+	items := ItemsFromStrings([]string{"/model", "/new"})
+	if len(items) != 2 || items[0].Label != "/model" {
 		t.Fatalf("items = %#v", items)
 	}
 }
 
 func TestSelectorFilterDuplicateLabels(t *testing.T) {
-	s := newSelector("pick", []selectorItem{
-		{id: "a", label: "same", search: "alpha"},
-		{id: "b", label: "same", search: "beta"},
+	s := NewSelector(testStyles(), "test", "pick", []Item{
+		{ID: "a", Label: "same", Search: "alpha"},
+		{ID: "b", Label: "same", Search: "beta"},
 	}, true)
 	s.update(typeKey('b', "b"))
-	if len(s.visible) != 1 || s.visible[0].id != "b" {
+	if len(s.visible) != 1 || s.visible[0].ID != "b" {
 		t.Fatalf("visible = %#v", s.visible)
 	}
 }
 
 func TestSelectorSetItemsKeepCursor(t *testing.T) {
 	s := testSelector()
-	s.setCursorID("beta")
-	s.setItemsKeep([]selectorItem{
-		{id: "gamma", label: "gamma"},
-		{id: "beta", label: "beta"},
+	s.SetCursorID("beta")
+	s.SetItemsKeep([]Item{
+		{ID: "gamma", Label: "gamma"},
+		{ID: "beta", Label: "beta"},
 	})
-	item, ok := s.selected()
-	if !ok || item.id != "beta" {
+	item, ok := s.Selected()
+	if !ok || item.ID != "beta" {
 		t.Fatalf("selected = %#v", item)
 	}
 }
 
 func TestSelectorRichView(t *testing.T) {
-	items := make([]selectorItem, 0, 12)
+	items := make([]Item, 0, 12)
 	for i := 0; i < 12; i++ {
-		item := selectorItem{id: string(rune('a' + i)), label: string(rune('a' + i))}
+		item := Item{ID: string(rune('a' + i)), Label: string(rune('a' + i))}
 		if i == 2 {
-			item.current = true
-			item.doc = "the doc line"
-			item.value = "default"
-			item.tag = "[test]"
+			item.Current = true
+			item.Doc = "the doc line"
+			item.Value = "default"
+			item.Tag = "[test]"
 		}
 		items = append(items, item)
 	}
-	s := newSelector("Models", items, true)
-	s.setCursorID("c")
-	view := stripped(s.view(60, newStyles()))
+	s := NewSelector(testStyles(), "test", "Models", items, true)
+	s.SetCursorID("c")
+	view := stripped(s.Render(60))
 	for _, want := range []string{"→ ✓ c", "default", "[test]", "(3/12)", "the doc line", "type to search"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("view missing %q:\n%s", want, view)
@@ -152,9 +173,9 @@ func TestSelectorRichView(t *testing.T) {
 }
 
 func TestSelectorEmptyMessage(t *testing.T) {
-	s := newSelector("Models", nil, true)
-	s.empty = "no models"
-	view := stripped(s.view(60, newStyles()))
+	s := NewSelector(testStyles(), "test", "Models", nil, true)
+	s.SetEmpty("no models")
+	view := stripped(s.Render(60))
 	if !strings.Contains(view, "no models") {
 		t.Fatalf("view = %q", view)
 	}

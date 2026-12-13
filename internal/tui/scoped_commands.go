@@ -28,19 +28,20 @@ func (a *app) scopedModelsCommand() tea.Cmd {
 }
 
 func (a *app) openScopedSelector(state *scopedState, cursorID string) {
-	a.chooseKeep(scopedTitle, scopedItems(a.modelRows(), state.enabled), true, func(selectorItem) tea.Cmd {
+	a.chooseKeepID(dialogScoped, scopedTitle, scopedItems(a.modelRows(), state.enabled), true, func(selectorItem) tea.Cmd {
 		return nil
 	})
-	if a.selKind != selDialog || a.dlg == nil {
+	sel := a.selectorByID(dialogScoped)
+	if sel == nil {
 		return
 	}
-	a.sel.subtitle = scopedSubtitle
-	a.sel.hint = scopedHint
-	a.sel.empty = a.modelSelectorEmpty()
-	a.sel.status = scopedStatus(len(dedupeIDs(state.enabled)), len(a.modelRows()))
-	a.dlg.keys = a.scopedKeys(state)
+	sel.SetSubtitle(scopedSubtitle)
+	sel.SetHint(scopedHint)
+	sel.SetEmpty(a.modelSelectorEmpty())
+	sel.SetStatus(scopedStatus(len(dedupeIDs(state.enabled)), len(a.modelRows())))
+	a.pick.keys = a.scopedKeys(state)
 	if cursorID != "" {
-		a.sel.setCursorID(cursorID)
+		sel.SetCursorID(cursorID)
 	}
 }
 
@@ -83,24 +84,32 @@ func (a *app) applyScoped(state *scopedState) {
 }
 
 func (a *app) toggleScoped(state *scopedState) {
-	item, ok := a.sel.selected()
+	sel := a.topSelector()
+	if sel == nil {
+		return
+	}
+	item, ok := sel.Selected()
 	if !ok {
 		return
 	}
-	if i := slices.Index(state.enabled, item.id); i >= 0 {
+	if i := slices.Index(state.enabled, item.ID); i >= 0 {
 		state.enabled = append(state.enabled[:i], state.enabled[i+1:]...)
 	} else {
-		state.enabled = append(state.enabled, item.id)
+		state.enabled = append(state.enabled, item.ID)
 	}
-	a.refreshScoped(state, item.id)
+	a.refreshScoped(state, item.ID)
 }
 
 func (a *app) toggleScopedProvider(state *scopedState) {
-	item, ok := a.sel.selected()
+	sel := a.topSelector()
+	if sel == nil {
+		return
+	}
+	item, ok := sel.Selected()
 	if !ok {
 		return
 	}
-	row, found := rowByID(a.modelRows(), item.id)
+	row, found := rowByID(a.modelRows(), item.ID)
 	if !found || row.Provider == "" {
 		a.toggleScoped(state)
 		return
@@ -129,15 +138,19 @@ func (a *app) toggleScopedProvider(state *scopedState) {
 			}
 		}
 	}
-	a.refreshScoped(state, item.id)
+	a.refreshScoped(state, item.ID)
 }
 
 func (a *app) moveScoped(state *scopedState, delta int) {
-	item, ok := a.sel.selected()
+	sel := a.topSelector()
+	if sel == nil {
+		return
+	}
+	item, ok := sel.Selected()
 	if !ok {
 		return
 	}
-	i := slices.Index(state.enabled, item.id)
+	i := slices.Index(state.enabled, item.ID)
 	if i < 0 {
 		return
 	}
@@ -146,35 +159,32 @@ func (a *app) moveScoped(state *scopedState, delta int) {
 		return
 	}
 	state.enabled[i], state.enabled[j] = state.enabled[j], state.enabled[i]
-	a.refreshScoped(state, item.id)
+	a.refreshScoped(state, item.ID)
 }
 
 func (a *app) refreshScoped(state *scopedState, cursorID string) {
-	if a.sel == nil {
+	sel := a.topSelector()
+	if sel == nil {
 		return
 	}
 	if cursorID == "" {
-		if item, ok := a.sel.selected(); ok {
-			cursorID = item.id
+		if item, ok := sel.Selected(); ok {
+			cursorID = item.ID
 		}
 	}
-	query := a.sel.query
+	query := sel.Query()
 	rows := a.modelRows()
-	sel := newSelector(scopedTitle, scopedItems(rows, state.enabled), true)
-	sel.subtitle = scopedSubtitle
-	sel.hint = scopedHint
-	sel.empty = a.modelSelectorEmpty()
-	sel.status = scopedStatus(len(dedupeIDs(state.enabled)), len(rows))
-	sel.query = query
-	sel.refilter()
+	sel.SetItemsKeep(scopedItems(rows, state.enabled))
+	sel.SetSubtitle(scopedSubtitle)
+	sel.SetHint(scopedHint)
+	sel.SetEmpty(a.modelSelectorEmpty())
+	sel.SetStatus(scopedStatus(len(dedupeIDs(state.enabled)), len(rows)))
+	sel.SetQuery(query)
+	sel.Refilter()
 	if cursorID != "" {
-		sel.setCursorID(cursorID)
+		sel.SetCursorID(cursorID)
 	}
-	a.sel = sel
-	a.selKind = selDialog
-	if a.dlg != nil {
-		a.dlg.keys = a.scopedKeys(state)
-	}
+	a.pick.keys = a.scopedKeys(state)
 }
 
 func (a *app) saveScoped(state *scopedState) tea.Cmd {
@@ -212,12 +222,12 @@ func scopedItems(rows []modelRow, enabled []string) []selectorItem {
 			row = modelRow{ID: id}
 		}
 		items = append(items, selectorItem{
-			id:      row.ID,
-			label:   modelLabel(row),
-			tag:     modelTag(row),
-			doc:     modelDoc(row),
-			current: slices.Contains(enabled, id),
-			search:  row.ID + " " + row.Name + " " + row.Description,
+			ID:      row.ID,
+			Label:   modelLabel(row),
+			Tag:     modelTag(row),
+			Doc:     modelDoc(row),
+			Current: slices.Contains(enabled, id),
+			Search:  row.ID + " " + row.Name + " " + row.Description,
 		})
 	}
 	for _, id := range enabled {

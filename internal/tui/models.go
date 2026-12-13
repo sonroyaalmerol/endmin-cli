@@ -158,15 +158,15 @@ func (a *app) modelSelectorItems() []selectorItem {
 	items := make([]selectorItem, 0, len(rows))
 	for _, row := range rows {
 		item := selectorItem{
-			id:      row.ID,
-			label:   modelLabel(row),
-			tag:     modelTag(row),
-			doc:     modelDoc(row),
-			current: row.ID == a.model,
-			search:  row.ID + " " + row.Name + " " + row.Description,
+			ID:      row.ID,
+			Label:   modelLabel(row),
+			Tag:     modelTag(row),
+			Doc:     modelDoc(row),
+			Current: row.ID == a.model,
+			Search:  row.ID + " " + row.Name + " " + row.Description,
 		}
 		if saved != "" && row.ID == saved {
-			item.value = "default"
+			item.Value = "default"
 		}
 		items = append(items, item)
 	}
@@ -246,31 +246,29 @@ func (a *app) reloadModels() tea.Cmd {
 }
 
 func (a *app) refreshOpenModelLists() {
-	if a.sel == nil || a.selKind == selNone {
+	if sel := a.selectorByID(dialogModel); sel != nil {
+		sel.SetItemsKeep(a.modelSelectorItems())
+		sel.SetEmpty(a.modelSelectorEmpty())
 		return
 	}
-	switch {
-	case a.selKind == selModel:
-		a.sel.setItemsKeep(a.modelSelectorItems())
-		a.sel.empty = a.modelSelectorEmpty()
-	case a.selKind == selDialog && a.sel.title == scopedTitle:
-		enabled := scopedEnabledIDs(a.sel.items)
-		a.sel.setItemsKeep(scopedItems(a.modelRows(), enabled))
-		a.sel.empty = a.modelSelectorEmpty()
-		a.sel.status = scopedStatus(len(enabled), len(a.modelRows()))
-		if a.dlg != nil {
-			a.dlg.keys = a.scopedKeys(&scopedState{enabled: enabled})
-		}
-	case a.selKind == selDialog && strings.HasPrefix(a.sel.title, "Add to "):
-		a.sel.setItemsKeep(stageAddItems(a.modelRows()))
+	if sel := a.selectorByID(dialogScoped); sel != nil {
+		enabled := scopedEnabledIDs(sel.Items())
+		sel.SetItemsKeep(scopedItems(a.modelRows(), enabled))
+		sel.SetEmpty(a.modelSelectorEmpty())
+		sel.SetStatus(scopedStatus(len(enabled), len(a.modelRows())))
+		a.pick.keys = a.scopedKeys(&scopedState{enabled: enabled})
+		return
+	}
+	if sel := a.selectorByTitlePrefix("Add to "); sel != nil {
+		sel.SetItemsKeep(stageAddItems(a.modelRows()))
 	}
 }
 
 func scopedEnabledIDs(items []selectorItem) []string {
 	out := make([]string, 0, len(items))
 	for _, item := range items {
-		if item.current {
-			out = append(out, item.id)
+		if item.Current {
+			out = append(out, item.ID)
 		}
 	}
 	return out

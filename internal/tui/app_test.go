@@ -296,7 +296,7 @@ func TestPermissionSelector(t *testing.T) {
 	if len(calls) != 1 || calls[0] != [2]string{"perm-1", "allow-once"} {
 		t.Fatalf("permissions = %#v", calls)
 	}
-	if m.sel != nil {
+	if m.app.overlay.Len() != 0 {
 		t.Fatal("selector should close after the answer")
 	}
 
@@ -309,7 +309,7 @@ func TestPermissionSelector(t *testing.T) {
 
 	m = step(t, m, eventMsg{ev: permissionEvent()})
 	m = step(t, m, eventMsg{ev: core.Event{Type: eventPermissionResolved, Data: agent.PermissionResolved{RequestID: "perm-1"}}})
-	if m.sel != nil {
+	if m.app.overlay.Len() != 0 {
 		t.Fatal("resolved permission should dismiss the selector")
 	}
 }
@@ -516,7 +516,7 @@ func TestEffortAndModelCycling(t *testing.T) {
 	}
 
 	m = step(t, m, ctrlKey('l'))
-	if m.sel == nil {
+	if m.app.topSelector() == nil {
 		t.Fatal("expected the model selector")
 	}
 	m = step(t, m, enterKey())
@@ -691,18 +691,18 @@ func TestCtrlCPermissionWithoutRejectFallsThrough(t *testing.T) {
 			{OptionID: "allow-once", Name: "Allow once", Kind: acp.PermissionAllowOnce},
 		},
 	}}})
-	if m.sel == nil {
+	if m.app.topSelector() == nil {
 		t.Fatal("expected the permission selector")
 	}
 	m = step(t, m, escKey())
-	if m.sel == nil {
+	if m.app.topSelector() == nil {
 		t.Fatal("esc should leave a prompt without a reject option open")
 	}
 	m = step(t, m, ctrlKey('c'))
 	if !m.exitArmed {
 		t.Fatal("ctrl+c should arm the exit")
 	}
-	if m.sel == nil {
+	if m.app.topSelector() == nil {
 		t.Fatal("the permission selector should stay open")
 	}
 	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "press ctrl+c again to exit") {
@@ -732,8 +732,8 @@ func TestSlashCompletionEnterOpensModelSelector(t *testing.T) {
 		t.Fatal("expected slash completion while typing /model")
 	}
 	m = step(t, m, enterKey())
-	if m.app.selKind != selModel || m.app.sel == nil {
-		t.Fatalf("selector kind = %v selector = %#v", m.app.selKind, m.app.sel)
+	if sel := m.app.topSelector(); sel == nil || sel.ID() != dialogModel {
+		t.Fatalf("selector = %#v", sel)
 	}
 	if m.ed.value() != "" {
 		t.Fatalf("editor = %q", m.ed.value())
@@ -744,8 +744,8 @@ func TestSlashCompletionPartialEnterSubmits(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m = typeText(t, m, "/mo")
 	m = step(t, m, enterKey())
-	if m.app.selKind != selModel || m.app.sel == nil {
-		t.Fatalf("selector kind = %v selector = %#v", m.app.selKind, m.app.sel)
+	if sel := m.app.topSelector(); sel == nil || sel.ID() != dialogModel {
+		t.Fatalf("selector = %#v", sel)
 	}
 }
 
@@ -1026,4 +1026,8 @@ func firstShown(t *testing.T, tr interface{ Items() []list.Item }) int {
 		t.Fatalf("item %T has no Shown method", items[0])
 	}
 	return shower.Shown()
+}
+
+func pressKey(code rune) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: code}
 }

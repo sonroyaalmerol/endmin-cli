@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/session"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
 )
 
@@ -504,12 +505,14 @@ func (a *app) resetSession() {
 	a.turns = 0
 	a.startPend = false
 	a.pending = nil
+	a.pick = pickState{}
+	a.askSpec = askHooks{}
+	a.overlay.Clear()
+	a.permPrompt = nil
 	a.perms = nil
 	a.uiQueue = nil
-	a.uiReq = nil
+	a.uiActive = nil
 	a.uiDraft = ""
-	a.sel = nil
-	a.selKind = selNone
 	a.usage = nil
 	a.stage = ""
 	a.inTurn = false
@@ -538,20 +541,24 @@ func (a *app) openResumeSelector(all bool) {
 		if info.InUse {
 			label += inUseSuffix
 		}
-		items = append(items, selectorItem{id: info.Path, label: label})
+		items = append(items, selectorItem{ID: info.Path, Label: label})
 	}
 	title := "Resume session"
 	if all {
 		title = "Resume session (all directories)"
 	}
-	sel := newSelector(title, items, true)
-	sel.hint = "↑↓ navigate • enter select • tab scope • esc cancel"
-	a.sel = sel
-	a.selKind = selResume
+	sel := dialog.NewSelector(&a.st, dialogResume, title, items, true)
+	sel.SetHint("↑↓ navigate • enter select • tab scope • esc cancel")
+	a.overlay.Clear()
+	a.overlay.Push(sel)
 }
 
 func (a *app) toggleResumeScope() {
-	all := !strings.Contains(a.sel.title, "(all directories)")
+	sel := a.topSelector()
+	if sel == nil {
+		return
+	}
+	all := !strings.Contains(sel.Title(), "(all directories)")
 	a.openResumeSelector(all)
 }
 
