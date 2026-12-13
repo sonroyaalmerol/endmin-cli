@@ -21,6 +21,7 @@ type Runner interface {
 	SetModel(ctx context.Context, model string) error
 	SetEffort(ctx context.Context, effort string) error
 	State() core.State
+	Checkpoint() core.Checkpoint
 	Close(ctx context.Context) error
 }
 

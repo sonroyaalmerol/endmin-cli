@@ -7,7 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-const maxCompletions = 8
+const maxCompletions = 10
 
 type completionKind int
 

@@ -223,24 +223,37 @@ func (t *transcript) finishTurn() {
 }
 
 func (t *transcript) commitPrefix() (string, bool) {
+	text, _, ok := t.commit()
+	return text, ok && text != ""
+}
+
+func (t *transcript) commitAll() (string, []transcriptBlock, bool) {
+	for i := range t.blocks {
+		t.blocks[i].final = true
+	}
+	return t.commit()
+}
+
+func (t *transcript) commit() (string, []transcriptBlock, bool) {
 	count := 0
 	for count < len(t.blocks) && t.blocks[count].final {
 		count++
 	}
 	if count == 0 {
-		return "", false
+		return "", nil, false
 	}
+	committed := append([]transcriptBlock(nil), t.blocks[:count]...)
 	rendered := make([]string, 0, count)
-	for _, block := range t.blocks[:count] {
+	for _, block := range committed {
 		if text := t.renderBlock(block, t.width, t.opts); text != "" {
 			rendered = append(rendered, text)
 		}
 	}
 	t.blocks = append([]transcriptBlock(nil), t.blocks[count:]...)
 	if len(rendered) == 0 {
-		return "", false
+		return "", committed, true
 	}
-	return strings.Join(rendered, "\n\n"), true
+	return strings.Join(rendered, "\n\n"), committed, true
 }
 
 func (t *transcript) render() string {

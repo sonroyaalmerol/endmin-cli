@@ -61,6 +61,7 @@ type fakeRun struct {
 	efforts     []string
 	closeCalls  int
 	state       core.State
+	checkpoint  core.Checkpoint
 }
 
 func newFakeRun() *fakeRun {
@@ -126,6 +127,18 @@ func (r *fakeRun) State() core.State {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.state
+}
+
+func (r *fakeRun) Checkpoint() core.Checkpoint {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.checkpoint
+}
+
+func (r *fakeRun) setCheckpoint(cp core.Checkpoint) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.checkpoint = cp
 }
 
 func (r *fakeRun) Close(ctx context.Context) error {

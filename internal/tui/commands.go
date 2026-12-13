@@ -6,7 +6,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
-var localCommands = []string{"/model", "/thinking", "/new", "/hotkeys", "/quit", "/exit"}
+var localCommands = []string{"/model", "/thinking", "/new", "/resume", "/session", "/hotkeys", "/quit", "/exit"}
 
 var hotkeyLines = []string{
 	"enter send • shift+enter or ctrl+j newline",
@@ -14,7 +14,7 @@ var hotkeyLines = []string{
 	"ctrl+l model • ctrl+shift+p next model • shift+tab effort",
 	"ctrl+o tools • ctrl+t thinking • ctrl+z suspend",
 	"up/down history • ctrl+g external editor",
-	"/model • /thinking • /new • /hotkeys • /quit",
+	"/model • /thinking • /new • /resume • /session • /hotkeys • /quit",
 }
 
 func commandList() []string {

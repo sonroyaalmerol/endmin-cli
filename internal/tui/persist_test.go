@@ -1,0 +1,488 @@
+//go:build unix
+
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/session"
+)
+
+func newPersistApp(t *testing.T, opts Options) (Model, *fakeBackend, *fakeRun) {
+	t.Helper()
+	run := newFakeRun()
+	run.checkpoint = core.Checkpoint{
+		SessionID:     "sess-1",
+		WorkflowRunID: "run-1",
+		Stage:         1,
+		Live:          true,
+		Model:         "test/one",
+		Effort:        "medium",
+		Entries:       []core.Entry{{Type: "marker", Data: json.RawMessage(`{"id":"run-1","stage":1}`)}},
+	}
+	backend := &fakeBackend{run: run, models: []core.Model{{ID: "test/one", Name: "One"}}}
+	cwd := opts.Cwd
+	if cwd == "" {
+		cwd = t.TempDir()
+	}
+	base := Options{
+		Backend:  backend,
+		Cwd:      cwd,
+		Home:     t.TempDir(),
+		Model:    "test/one",
+		Effort:   "medium",
+		Files:    func(context.Context, string) ([]string, error) { return []string{"main.go"}, nil },
+		Branch:   func(string) string { return "main" },
+		Sessions: opts.Sessions,
+		Continue: opts.Continue,
+		Resume:   opts.Resume,
+		Prompt:   opts.Prompt,
+		AgentDir: opts.AgentDir,
+	}
+	m := New(t.Context(), base)
+	m.listenHook = nil
+	m.models = backend.models
+	m.ed.focus()
+	t.Cleanup(func() { run.sendClosed() })
+	return m, backend, run
+}
+
+func waitForLog(t *testing.T, path string, cond func(session.Log) bool) session.Log {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		log, err := session.Read(path)
+		if err != nil {
+			t.Fatalf("session.Read: %v", err)
+		}
+		if cond(log) || time.Now().After(deadline) {
+			return log
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func savedBlocksOf(t *testing.T, path string) []savedBlock {
+	t.Helper()
+	log, err := session.Read(path)
+	if err != nil {
+		t.Fatalf("session.Read: %v", err)
+	}
+	blocks := make([]savedBlock, 0, len(log.Blocks))
+	for _, raw := range log.Blocks {
+		var saved savedBlock
+		if err := json.Unmarshal(raw, &saved); err != nil {
+			t.Fatalf("block: %v", err)
+		}
+		blocks = append(blocks, saved)
+	}
+	return blocks
+}
+
+func TestPersistFirstSubmitCreatesJournal(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	m, _, _ := newPersistApp(t, Options{Sessions: store})
+
+	m.ed.setValue("ship the parser")
+	m = step(t, m, enterKey())
+	if m.journal == nil {
+		t.Fatal("the first submit should create a journal")
+	}
+	path := m.journal.Path()
+
+	log := waitForLog(t, path, func(log session.Log) bool {
+		return len(log.Blocks) > 0 && len(log.Checkpoint) > 0
+	})
+	if log.Header.Title != "ship the parser" {
+		t.Fatalf("title = %q", log.Header.Title)
+	}
+	if len(log.Blocks) == 0 {
+		t.Fatal("the committed user block should be persisted")
+	}
+	if len(log.Checkpoint) == 0 {
+		t.Fatal("a checkpoint should be persisted after the run starts")
+	}
+	if log.Interrupted {
+		t.Fatal("no turn is running yet")
+	}
+
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
+	m = step(t, m, eventMsg{ev: messageChunk("the answer")})
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+
+	m.ed.setValue("/new")
+	m = step(t, m, enterKey())
+	if m.journal != nil {
+		t.Fatal("/new should close the journal")
+	}
+	log = waitForLog(t, path, func(log session.Log) bool {
+		return log.Clean
+	})
+	if !log.Clean {
+		t.Fatal("/new should write a close record")
+	}
+	if log.Interrupted {
+		t.Fatal("the turn ended before /new")
+	}
+	blocks := savedBlocksOf(t, path)
+	found := false
+	for _, block := range blocks {
+		if block.Kind == kindAssistant && strings.Contains(block.Text, "the answer") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("blocks = %#v, want the assistant answer", blocks)
+	}
+}
+
+func TestContinueReplaysAndResumes(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	cwd := t.TempDir()
+	journal, err := store.Create(cwd, nil, "earlier prompt")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	path := journal.Path()
+	block, err := json.Marshal(savedBlock{Kind: kindAssistant, Text: "earlier answer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.AppendBlock(block); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint, err := json.Marshal(savedCheckpoint{
+		Checkpoint: core.Checkpoint{
+			SessionID: "sess-1",
+			Stage:     2,
+			Live:      true,
+			Entries:   []core.Entry{{Type: "marker", Data: json.RawMessage(`{"id":"run-1","stage":2}`)}},
+		},
+		Model:  "test/one",
+		Effort: "high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.AppendCheckpoint(checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.TurnStart(); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(true); err != nil {
+		t.Fatal(err)
+	}
+
+	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd, Continue: true})
+	cmd := m.initialResume()
+	if cmd == nil {
+		t.Fatal("continue should return a command")
+	}
+	msgs := execCmds(cmd)
+	text := fmt.Sprint(msgs)
+	if !strings.Contains(stripped(text), "earlier answer") {
+		t.Fatalf("replay = %q, want the saved blocks", stripped(text))
+	}
+	for _, msg := range msgs {
+		m = step(t, m, msg)
+	}
+
+	starts := backend.starts()
+	if len(starts) != 1 {
+		t.Fatalf("starts = %d, want 1", len(starts))
+	}
+	task := starts[0]
+	if task.Resume == nil {
+		t.Fatal("the task should carry a resume request")
+	}
+	if task.Resume.SessionID != "sess-1" {
+		t.Fatalf("resume session = %q", task.Resume.SessionID)
+	}
+	if !task.Resume.Interrupted {
+		t.Fatal("the saved turn was interrupted")
+	}
+	if len(task.Resume.Entries) != 1 || task.Resume.Entries[0].Type != "marker" {
+		t.Fatalf("resume entries = %#v", task.Resume.Entries)
+	}
+	if task.Effort != "high" {
+		t.Fatalf("effort = %q, want the saved effort", task.Effort)
+	}
+	if m.journal == nil || m.journal.Path() != path {
+		t.Fatalf("journal = %v, want %q", m.journal, path)
+	}
+	if m.run == nil {
+		t.Fatal("the resumed run should be attached")
+	}
+}
+
+func TestResumeSelectorAndScope(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	cwdA := t.TempDir()
+	cwdB := t.TempDir()
+	first, err := store.Create(cwdA, nil, "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstPath := first.Path()
+	if err := first.Close(true); err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.Create(cwdB, nil, "beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondPath := second.Path()
+	if err := second.Close(true); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := os.Chtimes(firstPath, now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(secondPath, now, now); err != nil {
+		t.Fatal(err)
+	}
+
+	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwdA})
+	m.ed.setValue("/resume")
+	m = step(t, m, enterKey())
+	if m.sel == nil || m.selKind != selResume {
+		t.Fatal("expected the resume selector")
+	}
+	if len(m.sel.items) != 1 || m.sel.items[0].id != firstPath {
+		t.Fatalf("items = %#v, want only the current directory", m.sel.items)
+	}
+	m = step(t, m, tabKey())
+	if m.sel == nil || len(m.sel.items) != 2 {
+		t.Fatalf("items = %#v, want every directory", m.sel.items)
+	}
+	if m.sel.items[0].id != secondPath {
+		t.Fatalf("items = %#v, want the newest first", m.sel.items)
+	}
+	m = step(t, m, enterKey())
+	if m.journal == nil || m.journal.Path() != secondPath {
+		t.Fatalf("journal = %v, want %q", m.journal, secondPath)
+	}
+	starts := backend.starts()
+	if len(starts) != 1 || starts[0].Resume == nil {
+		t.Fatalf("starts = %#v, want a resumed run", starts)
+	}
+}
+
+func TestResumeInUseSessionNotices(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	cwd := t.TempDir()
+	journal, err := store.Create(cwd, nil, "busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := journal.Path()
+	if err := journal.Close(true); err != nil {
+		t.Fatal(err)
+	}
+	held, _, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := held.Close(false); err != nil {
+			t.Errorf("close held journal: %v", err)
+		}
+	})
+
+	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd})
+	m.ed.setValue("/resume")
+	m = step(t, m, enterKey())
+	if m.sel == nil || len(m.sel.items) != 1 {
+		t.Fatalf("items = %#v", m.sel)
+	}
+	if !strings.Contains(m.sel.items[0].label, inUseSuffix) {
+		t.Fatalf("label = %q, want the in-use marker", m.sel.items[0].label)
+	}
+	m = step(t, m, enterKey())
+	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "session is open in another endmin-cli") {
+		t.Fatalf("committed = %#v", m.committed)
+	}
+	if len(backend.starts()) != 0 {
+		t.Fatal("an in-use session must not start a run")
+	}
+}
+
+func TestResumeSelectorEmpty(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	m, _, _ := newPersistApp(t, Options{Sessions: store})
+	m.ed.setValue("/resume")
+	m = step(t, m, enterKey())
+	if m.sel != nil {
+		t.Fatal("no sessions should not open the selector")
+	}
+	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "no sessions") {
+		t.Fatalf("committed = %#v", m.committed)
+	}
+}
+
+func TestShutdownDuringTurnKeepsInterrupted(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	m, _, _ := newPersistApp(t, Options{Sessions: store})
+	m.ed.setValue("long task")
+	m = step(t, m, enterKey())
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
+	path := m.journal.Path()
+	m.shutdown()
+	if m.journal != nil {
+		t.Fatal("shutdown should close the journal")
+	}
+	log := waitForLog(t, path, func(log session.Log) bool {
+		return log.Interrupted && log.Clean
+	})
+	if !log.Interrupted {
+		t.Fatal("a shutdown mid-turn should stay interrupted")
+	}
+	if !log.Clean {
+		t.Fatal("shutdown writes a close record")
+	}
+}
+
+func TestSessionInfoCommand(t *testing.T) {
+	m, _, _ := newPersistApp(t, Options{})
+	m.ed.setValue("/session")
+	m = step(t, m, enterKey())
+	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "not saved yet") {
+		t.Fatalf("committed = %#v", m.committed)
+	}
+
+	store := &session.Store{Dir: t.TempDir()}
+	m, _, _ = newPersistApp(t, Options{Sessions: store})
+	m.ed.setValue("hello")
+	m = step(t, m, enterKey())
+	id := m.journal.ID()
+	path := m.journal.Path()
+	m.ed.setValue("/session")
+	m = step(t, m, enterKey())
+	text := stripped(strings.Join(m.committed, "\n"))
+	for _, want := range []string{"session " + id, path, "run: run-1 stage 1", "agent session: sess-1"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("committed = %q, want %q", text, want)
+		}
+	}
+}
+
+func TestJournalCreateFailureNotices(t *testing.T) {
+	dir := t.TempDir()
+	blocked := filepath.Join(dir, "blocked")
+	if err := os.WriteFile(blocked, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := &session.Store{Dir: blocked}
+	m, backend, _ := newPersistApp(t, Options{Sessions: store})
+	m.ed.setValue("hello")
+	m = step(t, m, enterKey())
+	if m.journal != nil {
+		t.Fatal("a failing store should not journal")
+	}
+	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "session persistence disabled") {
+		t.Fatalf("committed = %#v", m.committed)
+	}
+	if len(backend.starts()) != 1 {
+		t.Fatal("the run should still start")
+	}
+}
+
+func TestIntegrationContinueReattachesTheSession(t *testing.T) {
+	agentDir := t.TempDir()
+	starter := acptest.NewHost()
+	starter.SetScript(acptest.Script{
+		Delay:         5 * time.Millisecond,
+		MessageChunks: []string{"Hi", " there"},
+		KnownSessions: []string{"session-1"},
+	})
+	c, err := core.New(
+		core.WithAgentDir(agentDir),
+		core.WithStarter(starter.Starter()),
+		core.WithLogger(slog.New(slog.DiscardHandler)),
+		core.WithCancelGrace(500*time.Millisecond),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := c.Close(ctx); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	cwd := acptest.GitRepo(t)
+	store := &session.Store{Dir: filepath.Join(agentDir, "sessions")}
+	options := Options{
+		Backend:  CoreBackend(c),
+		Cwd:      cwd,
+		Home:     t.TempDir(),
+		Sessions: store,
+		Files: func(context.Context, string) ([]string, error) {
+			return []string{"main.go"}, nil
+		},
+		Branch: func(string) string { return "main" },
+	}
+
+	m := New(t.Context(), options)
+	m.ed.focus()
+	p := newPump()
+	t.Cleanup(p.stop)
+	t.Cleanup(m.shutdown)
+
+	m.ed.setValue("Ship the parser rewrite")
+	m = p.update(m, enterKey())
+	m = p.wait(t, m, func(model Model) bool {
+		committed := stripped(strings.Join(model.committed, "\n"))
+		return !model.busy() && strings.Contains(committed, "Hi there")
+	}, 20*time.Second)
+	if m.journal == nil {
+		t.Fatal("the run should be journaled")
+	}
+	first := m.run.Checkpoint().SessionID
+	if first == "" {
+		t.Fatal("the first run should have an agent session")
+	}
+	m.shutdown()
+	starter.SetScript(acptest.Script{
+		Delay:         5 * time.Millisecond,
+		MessageChunks: []string{"More"},
+		KnownSessions: []string{first},
+	})
+
+	resumed := New(t.Context(), options)
+	resumed.opts.Continue = true
+	resumed.ed.focus()
+	t.Cleanup(resumed.shutdown)
+	p2 := newPump()
+	t.Cleanup(p2.stop)
+
+	cmd := resumed.initialResume()
+	if cmd == nil {
+		t.Fatal("continue should return a command")
+	}
+	for _, msg := range execCmds(cmd) {
+		resumed = p2.update(resumed, msg)
+	}
+	resumed = p2.wait(t, resumed, func(model Model) bool {
+		return model.run != nil
+	}, 20*time.Second)
+	if got := resumed.run.Checkpoint().SessionID; got != first {
+		t.Fatalf("resumed session = %q, want %q", got, first)
+	}
+	if runs := c.Runs(); len(runs) != 1 {
+		t.Fatalf("runs = %d, want 1", len(runs))
+	}
+}

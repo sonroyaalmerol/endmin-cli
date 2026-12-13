@@ -13,6 +13,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/session"
 )
 
 const (
@@ -23,16 +24,20 @@ const (
 var effortLevels = []string{"low", "medium", "high"}
 
 type Options struct {
-	Backend Backend
-	Cwd     string
-	AddDirs []string
-	Model   string
-	Effort  string
-	Prompt  string
-	Version string
-	Files   func(ctx context.Context, cwd string) ([]string, error)
-	Branch  func(cwd string) string
-	Home    string
+	Backend  Backend
+	Cwd      string
+	AddDirs  []string
+	Model    string
+	Effort   string
+	Prompt   string
+	Version  string
+	Files    func(ctx context.Context, cwd string) ([]string, error)
+	Branch   func(cwd string) string
+	Home     string
+	Sessions *session.Store
+	Continue bool
+	Resume   bool
+	AgentDir string
 }
 
 type pendingKind int
@@ -55,6 +60,7 @@ const (
 	selEffort
 	selPermission
 	selUI
+	selResume
 )
 
 type Model struct {
@@ -106,6 +112,12 @@ type app struct {
 	quitting    bool
 	statuses    map[string]string
 	widgets     map[string][]string
+
+	journal    *session.Journal
+	lastCP     []byte
+	journalErr bool
+	blockCount int
+	inTurn     bool
 }
 
 func New(ctx context.Context, opts Options) Model {
@@ -167,6 +179,9 @@ func Run(ctx context.Context, opts Options, in io.Reader, out io.Writer) error {
 
 func (m Model) Init() tea.Cmd {
 	cmds := []tea.Cmd{m.app.ed.focus(), m.app.loadModels(), m.app.loadFiles()}
+	if resume := m.app.initialResume(); resume != nil {
+		cmds = append(cmds, resume)
+	}
 	if prompt := strings.TrimSpace(m.opts.Prompt); prompt != "" {
 		m.app.opts.Prompt = ""
 		cmds = append(cmds, m.app.submit(prompt, false))
@@ -185,6 +200,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.app.listening = false
 		m.app.handleEvent(msg.ev)
 		cmds := []tea.Cmd{m.app.commitCmd()}
+		m.app.saveCheckpoint()
+		m.app.showJournalErr()
 		if listen := m.app.rearm(); listen != nil {
 			cmds = append(cmds, listen)
 		}
@@ -198,6 +215,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.app.run = msg.run
 		m.app.sub = msg.sub
 		m.app.listening = false
+		m.app.saveCheckpoint()
+		m.app.showJournalErr()
 		return m, tea.Batch(m.app.rearm(), m.app.flushPending())
 	case runClosedMsg:
 		if m.app.sub == msg.sub {
@@ -274,8 +293,12 @@ func (a *app) notice(level, text string) {
 }
 
 func (a *app) commitCmd() tea.Cmd {
-	text, ok := a.tr.commitPrefix()
+	text, blocks, ok := a.tr.commit()
 	if !ok {
+		return nil
+	}
+	a.persistBlocks(blocks)
+	if text == "" {
 		return nil
 	}
 	a.committed = append(a.committed, text)
@@ -339,12 +362,14 @@ func (a *app) handleEvent(ev core.Event) {
 	case eventTurnStart:
 		a.startPend = false
 		a.turns++
+		a.beginTurn()
 		a.movePending()
 	case eventTurnEnd:
 		if a.turns > 0 {
 			a.turns--
 		}
 		a.startPend = false
+		a.endTurn()
 	case eventModelUpdate:
 		if value, ok := data.(modelUpdateData); ok && value.Model != "" {
 			a.model = value.Model
@@ -426,6 +451,9 @@ func (a *app) submit(text string, followUp bool) tea.Cmd {
 		a.notice("warning", "start a task first")
 		return a.commitCmd()
 	}
+	if a.journal == nil && a.run == nil {
+		a.openJournal(text)
+	}
 	a.tr.pushUser(text)
 	cmds := []tea.Cmd{a.commitCmd()}
 	if a.run == nil {
@@ -450,21 +478,25 @@ func (a *app) submit(text string, followUp bool) tea.Cmd {
 }
 
 func (a *app) startRun(text string) tea.Cmd {
+	return a.startTask(core.Task{
+		Text:    text,
+		Cwd:     a.opts.Cwd,
+		AddDirs: append([]string(nil), a.opts.AddDirs...),
+		Model:   a.model,
+		Effort:  a.effort,
+	})
+}
+
+func (a *app) startTask(task core.Task) tea.Cmd {
 	backend := a.opts.Backend
 	if backend == nil {
 		a.startPend = false
 		a.notice("error", "no backend configured")
 		return a.commitCmd()
 	}
+	a.startPend = true
 	ctx := a.ctx
 	gen := a.gen
-	task := core.Task{
-		Text:    text,
-		Cwd:     a.opts.Cwd,
-		AddDirs: append([]string(nil), a.opts.AddDirs...),
-		Model:   a.model,
-		Effort:  a.effort,
-	}
 	return func() tea.Msg {
 		run, err := backend.StartRun(ctx, task)
 		if err != nil {
@@ -565,6 +597,8 @@ func (a *app) quit() tea.Cmd {
 }
 
 func (a *app) shutdown() {
+	a.flushTranscript()
+	a.closeJournal(true)
 	run := a.run
 	if run == nil {
 		a.closeDone()
@@ -593,6 +627,12 @@ func (a *app) local(name, arg string) tea.Cmd {
 		a.openEffortSelector()
 	case "/new":
 		return a.newSession()
+	case "/resume":
+		a.openResumeSelector(false)
+		return a.commitCmd()
+	case "/session":
+		a.notice("info", a.sessionInfo())
+		return a.commitCmd()
 	case "/hotkeys":
 		a.notice("info", hotkeysText())
 		return a.commitCmd()
@@ -604,25 +644,19 @@ func (a *app) local(name, arg string) tea.Cmd {
 
 func (a *app) newSession() tea.Cmd {
 	closeCmd := a.closeRunCmd()
-	a.closeDone()
-	a.ctx, a.cancel = context.WithCancel(a.parent)
-	a.gen++
-	a.run = nil
-	a.sub = nil
-	a.listening = false
-	a.turns = 0
-	a.startPend = false
-	a.pending = nil
-	a.perms = nil
-	a.uiQueue = nil
-	a.uiReq = nil
-	a.uiDraft = ""
-	a.sel = nil
-	a.selKind = selNone
-	a.usage = nil
-	a.stage = ""
+	flushed := a.flushTranscript()
+	a.closeJournal(true)
+	a.resetSession()
 	a.notice("info", "new session")
-	return tea.Batch(closeCmd, a.commitCmd())
+	cmds := make([]tea.Cmd, 0, 3)
+	if closeCmd != nil {
+		cmds = append(cmds, closeCmd)
+	}
+	if flushed != "" {
+		cmds = append(cmds, tea.Println(flushed))
+	}
+	cmds = append(cmds, a.commitCmd())
+	return tea.Batch(cmds...)
 }
 
 func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -649,6 +683,10 @@ func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 				}
 			}
 			return a.cancelSelector()
+		}
+		if key == "tab" && a.selKind == selResume {
+			a.toggleResumeScope()
+			return nil
 		}
 		item, closed, handled := a.sel.update(msg)
 		if handled {
@@ -762,6 +800,8 @@ func (a *app) ctrlC() tea.Cmd {
 
 func (a *app) applyModel(id string) tea.Cmd {
 	a.model = id
+	a.saveCheckpoint()
+	a.showJournalErr()
 	run := a.run
 	if run == nil {
 		return nil
@@ -837,6 +877,8 @@ func (a *app) openEffortSelector() {
 
 func (a *app) applyEffort(level string) tea.Cmd {
 	a.effort = level
+	a.saveCheckpoint()
+	a.showJournalErr()
 	run := a.run
 	if run == nil {
 		return nil
@@ -879,6 +921,9 @@ func (a *app) chooseSelector(item selectorItem) tea.Cmd {
 		request := a.selUI
 		a.clearUI()
 		return a.respondUI(request, item.id, true)
+	case selResume:
+		a.closeSelector()
+		return a.resumeFrom(item.id)
 	}
 	return nil
 }
