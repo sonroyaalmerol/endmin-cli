@@ -22,7 +22,10 @@ const (
 	maxAgyToken     = 64 * 1024
 )
 
-var errAgyUnavailable = errors.New("configops: antigravity sign-in is not available")
+var (
+	errAgyUnavailable = errors.New("configops: antigravity sign-in is not available")
+	errAgyNetwork     = errors.New("configops: could not reach Google")
+)
 
 func AgyTokenPath(home string) string {
 	return filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
@@ -38,9 +41,22 @@ func AgyErrorMessage(err error) string {
 		return "Google sign-in is not configured; set ENDMIN_ANTIGRAVITY_CLIENT_SECRET"
 	case errors.Is(err, agyoauth.ErrNoRefreshToken):
 		return "Google did not return a refresh token; sign in again"
-	default:
+	case errors.Is(err, errAgyUnavailable):
+		return "antigravity sign-in is not available"
+	case errors.Is(err, errAgyNetwork):
 		return "Could not reach Google"
+	default:
+		return strings.TrimPrefix(err.Error(), "configops: ")
 	}
+}
+
+func wrapAgyExchange(err error) error {
+	for _, sentinel := range []error{agyoauth.ErrStateMismatch, agyoauth.ErrCodeRejected, agyoauth.ErrUnavailable, agyoauth.ErrNoRefreshToken} {
+		if errors.Is(err, sentinel) {
+			return err
+		}
+	}
+	return fmt.Errorf("%w: %w", errAgyNetwork, err)
 }
 
 func (s *Service) AgyLoginAvailable() bool {
@@ -97,7 +113,7 @@ func (s *Service) AgyComplete(ctx context.Context, code string) (string, error) 
 	token, err := exchange(exchangeCtx, s.Doer, creds, normalized, pending.Verifier)
 	if err != nil {
 		s.clearAgyPending(pending.State, err)
-		return "", err
+		return "", wrapAgyExchange(err)
 	}
 	data, err := token.Marshal()
 	if err != nil {
@@ -136,6 +152,14 @@ func (s *Service) AgySaveToken(raw string) error {
 		return fmt.Errorf("configops: save the token: %w", err)
 	}
 	return nil
+}
+
+func (s *Service) AgyConnected() bool {
+	if strings.TrimSpace(s.Home) == "" {
+		return false
+	}
+	_, err := os.Stat(AgyTokenPath(s.Home))
+	return err == nil
 }
 
 func (s *Service) AgyIdentity() string {

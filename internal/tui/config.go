@@ -23,6 +23,7 @@ type Config interface {
 	AgyStart() (string, error)
 	AgyComplete(ctx context.Context, code string) (string, error)
 	AgySaveToken(raw string) error
+	AgyConnected() bool
 	AgyIdentity() string
 	AgyLogout() error
 }

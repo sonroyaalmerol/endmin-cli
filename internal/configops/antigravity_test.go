@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -167,6 +168,45 @@ func TestAgyIdentityNeedsAToken(t *testing.T) {
 	}
 }
 
+func TestAgyCompleteWrapsExchangeErrors(t *testing.T) {
+	s := newAgyService(t)
+	if _, err := s.AgyStart(); err != nil {
+		t.Fatalf("AgyStart: %v", err)
+	}
+	s.exchange = func(context.Context, agyoauth.Doer, agyoauth.Credentials, string, string) (agyoauth.TokenFile, error) {
+		return agyoauth.TokenFile{}, errors.New("dial tcp: timeout")
+	}
+	_, err := s.AgyComplete(context.Background(), "code")
+	if !errors.Is(err, errAgyNetwork) {
+		t.Fatalf("error = %v, want the network sentinel", err)
+	}
+	if got := AgyErrorMessage(err); got != "Could not reach Google" {
+		t.Fatalf("message = %q", got)
+	}
+}
+
+func TestAgyConnected(t *testing.T) {
+	s := newAgyService(t)
+	if s.AgyConnected() {
+		t.Fatal("AgyConnected = true without a token")
+	}
+	if err := s.AgySaveToken("pasted-token"); err != nil {
+		t.Fatalf("AgySaveToken: %v", err)
+	}
+	if !s.AgyConnected() {
+		t.Fatal("AgyConnected = false after pasting a token")
+	}
+	if identity := s.AgyIdentity(); identity != "" {
+		t.Fatalf("identity = %q, want empty for a pasted token", identity)
+	}
+	if err := s.AgyLogout(); err != nil {
+		t.Fatalf("AgyLogout: %v", err)
+	}
+	if s.AgyConnected() {
+		t.Fatal("AgyConnected = true after logout")
+	}
+}
+
 func TestAgyErrorMessage(t *testing.T) {
 	cases := []struct {
 		err  error
@@ -176,7 +216,10 @@ func TestAgyErrorMessage(t *testing.T) {
 		{agyoauth.ErrCodeRejected, "Google rejected the code (expired or already used)"},
 		{agyoauth.ErrUnavailable, "Google sign-in is not configured; set ENDMIN_ANTIGRAVITY_CLIENT_SECRET"},
 		{agyoauth.ErrNoRefreshToken, "Google did not return a refresh token; sign in again"},
-		{errors.New("other"), "Could not reach Google"},
+		{errAgyUnavailable, "antigravity sign-in is not available"},
+		{fmt.Errorf("%w: %w", errAgyNetwork, errors.New("dial")), "Could not reach Google"},
+		{errors.New("configops: paste the antigravity token first"), "paste the antigravity token first"},
+		{errors.New("other"), "other"},
 	}
 	for _, tc := range cases {
 		if got := AgyErrorMessage(tc.err); got != tc.want {

@@ -196,6 +196,43 @@ func TestProvidersCommandShowsStatus(t *testing.T) {
 	}
 }
 
+func TestAgyLoginPasteEmptyReportsTheRealError(t *testing.T) {
+	m, _ := newDialogApp(t)
+	m = runCommand(t, m, "/login antigravity")
+	m = step(t, m, enterKey())
+	if !hasCommitted(m, "paste the antigravity token first") {
+		t.Fatalf("committed = %v", m.committed)
+	}
+	if hasCommitted(m, "Could not reach Google") {
+		t.Fatalf("committed mislabeled the error: %v", m.committed)
+	}
+}
+
+func TestLogoutIncludesAntigravityToken(t *testing.T) {
+	m, cfg := newDialogApp(t)
+	cfg.connected = true
+	m = runCommand(t, m, "/logout")
+	if m.app.sel == nil || len(m.app.sel.visible) != 1 || m.app.sel.visible[0].id != agyProvider {
+		t.Fatalf("items = %#v", m.app.sel)
+	}
+	m = pickItem(t, m, agyProvider)
+	if !hasCall(cfg, "agylogout") {
+		t.Fatalf("calls = %v", cfg.callsMade())
+	}
+	if !hasCommitted(m, "logged out antigravity") {
+		t.Fatalf("committed = %v", m.committed)
+	}
+}
+
+func TestProvidersShowsConnectedWithoutIdentity(t *testing.T) {
+	m, cfg := newDialogApp(t)
+	cfg.connected = true
+	m = runCommand(t, m, "/providers")
+	if !hasCommitted(m, "antigravity: connected") {
+		t.Fatalf("committed = %v", m.committed)
+	}
+}
+
 func TestLoginCommandsUnavailable(t *testing.T) {
 	m := New(t.Context(), Options{Cwd: "/home/tester/project"})
 	m.listenHook = nil

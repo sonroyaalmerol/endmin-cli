@@ -198,6 +198,7 @@ type fakeConfig struct {
 	stored    []string
 	token     string
 	identity  string
+	connected bool
 	agyReady  bool
 	agyURL    string
 	agyEmail  string
@@ -372,8 +373,18 @@ func (f *fakeConfig) AgySaveToken(raw string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("agytoken")
+	if strings.TrimSpace(raw) == "" {
+		return fmt.Errorf("configops: paste the antigravity token first")
+	}
 	f.token = raw
+	f.connected = true
 	return nil
+}
+
+func (f *fakeConfig) AgyConnected() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.connected
 }
 
 func (f *fakeConfig) AgyIdentity() string {
@@ -388,5 +399,6 @@ func (f *fakeConfig) AgyLogout() error {
 	f.record("agylogout")
 	f.token = ""
 	f.identity = ""
+	f.connected = false
 	return nil
 }

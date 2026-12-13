@@ -38,6 +38,9 @@ func (a *app) providersCommand() tea.Cmd {
 		lines = append(lines, line)
 	}
 	identity := svc.AgyIdentity()
+	if identity == "" && svc.AgyConnected() {
+		identity = "connected"
+	}
 	if identity == "" {
 		identity = "not signed in"
 	}
@@ -145,7 +148,7 @@ func (a *app) logoutCommand(arg string) tea.Cmd {
 	for _, name := range stored {
 		items = append(items, selectorItem{id: name, label: name})
 	}
-	if svc.AgyIdentity() != "" {
+	if svc.AgyIdentity() != "" || svc.AgyConnected() {
 		items = append(items, selectorItem{id: agyProvider, label: agyProvider})
 	}
 	if len(items) == 0 {
