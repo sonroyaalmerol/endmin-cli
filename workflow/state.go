@@ -257,6 +257,22 @@ type sessionState struct {
 	first   string
 }
 
+func (s *sessionState) snapshot() Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snapshot := Snapshot{
+		Entries: slices.Clone(s.entries),
+		Stage:   s.stage,
+		Live:    s.live,
+		Model:   s.model,
+		Effort:  s.effort,
+	}
+	if s.current != nil {
+		snapshot.SessionID = s.current.ID()
+	}
+	return snapshot
+}
+
 func (s *sessionState) state() State {
 	s.mu.Lock()
 	defer s.mu.Unlock()

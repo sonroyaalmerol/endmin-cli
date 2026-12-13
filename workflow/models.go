@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	LevelInfo    = "info"
 	LevelWarning = "warning"
 
 	ModelConfigFallbacks = "model_fallbacks"

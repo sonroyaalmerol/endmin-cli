@@ -104,9 +104,20 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 	var chosen string
 	var hr *hostRuntime
 	var err error
-	if len(list) > 0 {
+	switch {
+	case spec.ResumeID != "":
+		options.ResumeID = spec.ResumeID
+		options.Model = h.sess.desiredModel()
+		hr = h.runtimes[0]
+		if options.Model != "" {
+			hr, err = h.runtimeFor(ctx, h.kindOf(options.Model))
+		}
+		if err == nil {
+			session, err = hr.newSession(ctx, options)
+		}
+	case len(list) > 0:
 		chosen, session, hr, err = h.startStage(ctx, options, list, stageTitle(stage, live))
-	} else {
+	default:
 		options.Model = h.sess.desiredModel()
 		hr = h.runtimes[0]
 		if options.Model != "" {

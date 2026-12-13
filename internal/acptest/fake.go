@@ -29,6 +29,7 @@ type Script struct {
 	NewSessionErr  string
 	NewSessionFail int
 	RejectModels   []string
+	KnownSessions  []string
 
 	AdvertiseFallbacks bool
 }
@@ -88,6 +89,9 @@ func (f *Fake) Notify(method string, params any) error {
 func (f *Fake) SetScript(s Script) {
 	f.mu.Lock()
 	f.script = s
+	for _, id := range s.KnownSessions {
+		f.sessions[id] = true
+	}
 	f.mu.Unlock()
 }
 

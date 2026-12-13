@@ -24,7 +24,11 @@ type hostFixture struct {
 
 func newFixture(t *testing.T, mutate func(*Options)) *hostFixture {
 	t.Helper()
-	fakeHost := acptest.NewHost()
+	return newFixtureWith(t, acptest.NewHost(), mutate)
+}
+
+func newFixtureWith(t *testing.T, fakeHost *acptest.Host, mutate func(*Options)) *hostFixture {
+	t.Helper()
 	rt, err := agent.New(t.Context(), agent.Options{Starter: fakeHost.Starter(), FileSystem: true, CancelGrace: 500 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)

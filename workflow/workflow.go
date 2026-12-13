@@ -111,6 +111,27 @@ type Options struct {
 	NoAntigravity   bool
 	Driver          string
 	Runnable        failover.Runnable
+	Resume          *Resume
+}
+
+type Resume struct {
+	SessionID   string
+	Entries     []endmin.Entry
+	Interrupted bool
+}
+
+type Snapshot struct {
+	SessionID string
+	Entries   []endmin.Entry
+	Stage     int
+	Live      bool
+	Model     string
+	Effort    string
+}
+
+type resumeState struct {
+	reattached  bool
+	interrupted bool
 }
 
 type State struct {
@@ -131,6 +152,7 @@ type queueItem struct {
 	text       string
 	steer      bool
 	governance bool
+	resume     bool
 }
 
 type uiAnswer struct {
@@ -160,6 +182,7 @@ type Host struct {
 	perms *permSeen
 
 	ledger *failover.Ledger
+	resume *resumeState
 
 	passthrough map[string]llm.Tool
 
@@ -293,8 +316,26 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	}
 	host.attach(rt, opts.AgentProfile)
 	host.driverCtx, host.driverCancel = context.WithCancel(ctx)
-	if _, err := host.NewSession(ctx, endmin.NewSessionSpec{}); err != nil {
-		return nil, errors.Join(err, host.bridge.close(ctx))
+	spec := endmin.NewSessionSpec{}
+	if opts.Resume != nil {
+		spec.Entries = opts.Resume.Entries
+		spec.ResumeID = opts.Resume.SessionID
+	}
+	reattached := false
+	if _, err := host.NewSession(ctx, spec); err != nil {
+		if spec.ResumeID == "" {
+			return nil, errors.Join(err, host.bridge.close(ctx))
+		}
+		host.log.Warn("workflow: resume the agent session", "error", err)
+		spec.ResumeID = ""
+		if _, err := host.NewSession(ctx, spec); err != nil {
+			return nil, errors.Join(err, host.bridge.close(ctx))
+		}
+	} else if spec.ResumeID != "" {
+		reattached = true
+	}
+	if opts.Resume != nil {
+		host.resume = &resumeState{reattached: reattached, interrupted: opts.Resume.Interrupted}
 	}
 	host.subscribe(host.runtimes[0], rt)
 	host.wg.Go(func() {
@@ -491,6 +532,9 @@ func (h *Host) drive(ctx context.Context) {
 }
 
 func (h *Host) run(ctx context.Context, item queueItem) error {
+	if item.resume {
+		return h.resumeRun(ctx)
+	}
 	if item.command == "" {
 		if name, args, ok := parseCommand(item.text); ok {
 			item.command = name
