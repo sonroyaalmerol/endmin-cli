@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,11 @@ func shiftTabKey() tea.KeyPressMsg {
 
 func newTestApp(t *testing.T) (Model, *fakeBackend, *fakeRun) {
 	t.Helper()
+	return newTestAppWithContext(t, t.Context())
+}
+
+func newTestAppWithContext(t *testing.T, ctx context.Context) (Model, *fakeBackend, *fakeRun) {
+	t.Helper()
 	run := newFakeRun()
 	backend := &fakeBackend{
 		run: run,
@@ -44,7 +50,7 @@ func newTestApp(t *testing.T) (Model, *fakeBackend, *fakeRun) {
 			{ID: "test/two", Name: "Two"},
 		},
 	}
-	m := New(Options{
+	m := New(ctx, Options{
 		Backend: backend,
 		Cwd:     "/home/tester/project",
 		Home:    "/home/tester",
@@ -533,7 +539,7 @@ func TestLocalCommands(t *testing.T) {
 func TestInitSubmitsPrompt(t *testing.T) {
 	run := newFakeRun()
 	backend := &fakeBackend{run: run}
-	m := New(Options{
+	m := New(t.Context(), Options{
 		Backend: backend,
 		Cwd:     "/tmp/project",
 		Home:    "/tmp",
@@ -549,5 +555,147 @@ func TestInitSubmitsPrompt(t *testing.T) {
 	starts := backend.starts()
 	if len(starts) != 1 || starts[0].Text != "do the thing" {
 		t.Fatalf("starts = %#v", starts)
+	}
+}
+
+func execCmds(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		var out []tea.Msg
+		for _, nested := range batch {
+			out = append(out, execCmds(nested)...)
+		}
+		return out
+	}
+	if msg == nil {
+		return nil
+	}
+	return []tea.Msg{msg}
+}
+
+func TestContextDerivedFromParent(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	m, _, _ := newTestAppWithContext(t, ctx)
+	cancel()
+	select {
+	case <-m.ctx.Done():
+	default:
+		t.Fatal("the model context should follow the parent")
+	}
+}
+
+func TestNewSessionCancelsTheOldContext(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	old := m.ctx
+	m = drain(t, m, m.newSession())
+	if m.ctx == old {
+		t.Fatal("new session should derive a fresh context")
+	}
+	if m.ctx.Err() != nil {
+		t.Fatal("the new session context should be live")
+	}
+	if old.Err() == nil {
+		t.Fatal("the old session context should be cancelled")
+	}
+}
+
+func TestFollowUpUsesTheContextAtCreation(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
+	m.ed.setValue("next")
+	_, cmd := m.Update(altEnterKey())
+	m = drain(t, m, m.newSession())
+	execCmds(cmd)
+	errs := run.recordedFollowErrs()
+	if len(errs) != 1 || errs[0] == nil {
+		t.Fatalf("follow-up contexts = %#v, want the cancelled session context", errs)
+	}
+}
+
+func TestSecondSubmitWhileStartingQueuesFollowUp(t *testing.T) {
+	m, backend, _ := newTestApp(t)
+	m.ed.setValue("first")
+	_, first := m.Update(enterKey())
+	msgs := execCmds(first)
+	m.ed.setValue("second")
+	_, second := m.Update(enterKey())
+	msgs = append(msgs, execCmds(second)...)
+	if starts := backend.starts(); len(starts) != 1 {
+		t.Fatalf("starts = %d, want 1", len(starts))
+	}
+	for _, msg := range msgs {
+		if _, ok := msg.(runStartedMsg); ok {
+			m = step(t, m, msg)
+		}
+	}
+	if m.run == nil {
+		t.Fatal("the run should be attached")
+	}
+	_, follows, _, _, _ := m.run.(*fakeRun).recorded()
+	if len(follows) != 1 || follows[0] != "second" {
+		t.Fatalf("follows = %#v", follows)
+	}
+}
+
+func TestStaleRunStartIsClosed(t *testing.T) {
+	m, _, stale := newTestApp(t)
+	m.ed.setValue("first")
+	_, cmd := m.Update(enterKey())
+	msgs := execCmds(cmd)
+	m = drain(t, m, m.newSession())
+	for _, msg := range msgs {
+		if _, ok := msg.(runStartedMsg); ok {
+			m = step(t, m, msg)
+		}
+	}
+	if m.run != nil {
+		t.Fatal("a stale run must not attach")
+	}
+	if stale.closeCalls == 0 {
+		t.Fatal("a stale run should be closed")
+	}
+	committed := len(m.committed)
+	m = step(t, m, runErrMsg{err: errors.New("stale"), gen: 0})
+	if len(m.committed) != committed {
+		t.Fatalf("committed = %#v, want a stale error ignored", m.committed)
+	}
+}
+
+func TestCtrlCPermissionWithoutRejectFallsThrough(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventPermissionRequest, Data: agent.PermissionPrompt{
+		RequestID: "perm-2",
+		ToolCall:  acp.ToolCallUpdate{ToolCallID: "call-2", Title: "delete the file"},
+		Options: []acp.PermissionOption{
+			{OptionID: "allow-once", Name: "Allow once", Kind: acp.PermissionAllowOnce},
+		},
+	}}})
+	if m.sel == nil {
+		t.Fatal("expected the permission selector")
+	}
+	m = step(t, m, escKey())
+	if m.sel == nil {
+		t.Fatal("esc should leave a prompt without a reject option open")
+	}
+	m = step(t, m, ctrlKey('c'))
+	if !m.exitArmed {
+		t.Fatal("ctrl+c should arm the exit")
+	}
+	if m.sel == nil {
+		t.Fatal("the permission selector should stay open")
+	}
+	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "press ctrl+c again to exit") {
+		t.Fatalf("committed = %#v", m.committed)
+	}
+	if permissions := run.recordedPermissions(); len(permissions) != 0 {
+		t.Fatalf("permissions = %#v", permissions)
+	}
+	m = step(t, m, ctrlKey('c'))
+	if !m.quitting {
+		t.Fatal("the second ctrl+c should quit")
 	}
 }

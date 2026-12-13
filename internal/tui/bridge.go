@@ -17,10 +17,12 @@ type runClosedMsg struct {
 type runStartedMsg struct {
 	run Runner
 	sub *core.Subscription
+	gen int
 }
 
 type runErrMsg struct {
 	err error
+	gen int
 }
 
 type modelsMsg struct {

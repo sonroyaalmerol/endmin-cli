@@ -53,6 +53,7 @@ type fakeRun struct {
 	sub         *core.Subscription
 	steers      []string
 	follows     []string
+	followErrs  []error
 	aborts      int
 	permissions [][2]string
 	uiCalls     []fakeUICall
@@ -82,6 +83,7 @@ func (r *fakeRun) FollowUp(ctx context.Context, text string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.follows = append(r.follows, text)
+	r.followErrs = append(r.followErrs, ctx.Err())
 	return nil
 }
 
@@ -147,6 +149,12 @@ func (r *fakeRun) recorded() (steers, follows, models, efforts []string, aborts 
 	defer r.mu.Unlock()
 	return append([]string(nil), r.steers...), append([]string(nil), r.follows...),
 		append([]string(nil), r.models...), append([]string(nil), r.efforts...), r.aborts
+}
+
+func (r *fakeRun) recordedFollowErrs() []error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]error(nil), r.followErrs...)
 }
 
 func (r *fakeRun) recordedPermissions() [][2]string {

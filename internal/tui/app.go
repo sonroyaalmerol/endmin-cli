@@ -84,8 +84,10 @@ type app struct {
 	listenHook  func(sub *core.Subscription) tea.Cmd
 	run         Runner
 	sub         *core.Subscription
-	done        chan struct{}
+	parent      context.Context
 	ctx         context.Context
+	cancel      context.CancelFunc
+	gen         int
 	listening   bool
 	turns       int
 	startPend   bool
@@ -106,18 +108,19 @@ type app struct {
 	widgets     map[string][]string
 }
 
-func New(opts Options) Model {
+func New(ctx context.Context, opts Options) Model {
 	a := &app{
 		opts:     opts,
 		st:       newStyles(),
 		width:    80,
 		height:   24,
-		done:     make(chan struct{}),
 		model:    opts.Model,
 		effort:   opts.Effort,
 		statuses: map[string]string{},
 		widgets:  map[string][]string{},
 	}
+	a.parent = ctx
+	a.ctx, a.cancel = context.WithCancel(ctx)
 	if a.opts.Cwd == "" {
 		if cwd, err := os.Getwd(); err == nil {
 			a.opts.Cwd = cwd
@@ -128,7 +131,6 @@ func New(opts Options) Model {
 			a.opts.Home = home
 		}
 	}
-	a.ctx = baseContext{done: a.done}
 	a.filesFn = opts.Files
 	if a.filesFn == nil {
 		a.filesFn = defaultFiles
@@ -144,17 +146,14 @@ func New(opts Options) Model {
 	a.ed = newEditor(a.width, a.st)
 	a.comp = newCompleter(commandList())
 	a.listenHook = func(sub *core.Subscription) tea.Cmd {
-		return listen(sub, a.done)
+		return listen(sub, a.ctx.Done())
 	}
 	return Model{app: a}
 }
 
 func Run(ctx context.Context, opts Options, in io.Reader, out io.Writer) error {
-	model := New(opts)
-	programOpts := []tea.ProgramOption{tea.WithInput(in), tea.WithOutput(out)}
-	if ctx != nil {
-		programOpts = append(programOpts, tea.WithContext(ctx))
-	}
+	model := New(ctx, opts)
+	programOpts := []tea.ProgramOption{tea.WithInput(in), tea.WithOutput(out), tea.WithContext(ctx)}
 	program := tea.NewProgram(model, programOpts...)
 	final, err := program.Run()
 	if done, ok := final.(Model); ok {
@@ -191,12 +190,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 	case runStartedMsg:
+		if msg.gen != m.app.gen {
+			return m, m.app.staleRunCmd(msg.run)
+		}
 		m.app.startPend = false
 		m.app.turns = 0
 		m.app.run = msg.run
 		m.app.sub = msg.sub
 		m.app.listening = false
-		return m, m.app.rearm()
+		return m, tea.Batch(m.app.rearm(), m.app.flushPending())
 	case runClosedMsg:
 		if m.app.sub == msg.sub {
 			m.app.listening = false
@@ -207,6 +209,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case runErrMsg:
+		if msg.gen != m.app.gen {
+			return m, nil
+		}
 		m.app.startPend = false
 		m.app.turns = 0
 		m.app.notice("error", msg.err.Error())
@@ -296,8 +301,9 @@ func (a *app) loadModels() tea.Cmd {
 	if backend == nil {
 		return nil
 	}
+	ctx := a.ctx
 	return func() tea.Msg {
-		models, err := backend.Models(a.ctx)
+		models, err := backend.Models(ctx)
 		return modelsMsg{models: models, err: err}
 	}
 }
@@ -308,8 +314,9 @@ func (a *app) loadFiles() tea.Cmd {
 	if filesFn == nil {
 		return nil
 	}
+	ctx := a.ctx
 	return func() tea.Msg {
-		files, err := filesFn(a.ctx, cwd)
+		files, err := filesFn(ctx, cwd)
 		return filesMsg{files: files, err: err}
 	}
 }
@@ -422,6 +429,10 @@ func (a *app) submit(text string, followUp bool) tea.Cmd {
 	a.tr.pushUser(text)
 	cmds := []tea.Cmd{a.commitCmd()}
 	if a.run == nil {
+		if a.startPend {
+			a.pending = append(a.pending, pendingInput{text: text, kind: pendingFollow})
+			return tea.Batch(cmds...)
+		}
 		a.startPend = true
 		return tea.Batch(append(cmds, a.startRun(text))...)
 	}
@@ -445,6 +456,8 @@ func (a *app) startRun(text string) tea.Cmd {
 		a.notice("error", "no backend configured")
 		return a.commitCmd()
 	}
+	ctx := a.ctx
+	gen := a.gen
 	task := core.Task{
 		Text:    text,
 		Cwd:     a.opts.Cwd,
@@ -453,12 +466,25 @@ func (a *app) startRun(text string) tea.Cmd {
 		Effort:  a.effort,
 	}
 	return func() tea.Msg {
-		run, err := backend.StartRun(a.ctx, task)
+		run, err := backend.StartRun(ctx, task)
 		if err != nil {
-			return runErrMsg{err: err}
+			return runErrMsg{err: err, gen: gen}
 		}
-		return runStartedMsg{run: run, sub: run.Subscribe()}
+		return runStartedMsg{run: run, sub: run.Subscribe(), gen: gen}
 	}
+}
+
+func (a *app) flushPending() tea.Cmd {
+	cmds := make([]tea.Cmd, 0, len(a.pending))
+	for _, item := range a.pending {
+		if item.kind != pendingFollow {
+			continue
+		}
+		if cmd := a.followUpCmd(item.text); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+	return tea.Batch(cmds...)
 }
 
 func (a *app) steerCmd(text string) tea.Cmd {
@@ -466,8 +492,9 @@ func (a *app) steerCmd(text string) tea.Cmd {
 	if run == nil {
 		return nil
 	}
+	ctx := a.ctx
 	return func() tea.Msg {
-		if err := run.Steer(a.ctx, text); err != nil {
+		if err := run.Steer(ctx, text); err != nil {
 			return actionErrMsg{op: "steer", err: err}
 		}
 		return nil
@@ -479,8 +506,9 @@ func (a *app) followUpCmd(text string) tea.Cmd {
 	if run == nil {
 		return nil
 	}
+	ctx := a.ctx
 	return func() tea.Msg {
-		if err := run.FollowUp(a.ctx, text); err != nil {
+		if err := run.FollowUp(ctx, text); err != nil {
 			return actionErrMsg{op: "follow-up", err: err}
 		}
 		return nil
@@ -492,10 +520,11 @@ func (a *app) abort() tea.Cmd {
 	if run == nil {
 		return nil
 	}
+	ctx := a.ctx
 	return func() tea.Msg {
-		ctx, cancel := detachedContext(a, agent.DefaultCancelGrace+5*time.Second)
+		cancelCtx, cancel := detachedContext(ctx, agent.DefaultCancelGrace+5*time.Second)
 		defer cancel()
-		if err := run.Abort(ctx); err != nil {
+		if err := run.Abort(cancelCtx); err != nil {
 			return actionErrMsg{op: "abort", err: err}
 		}
 		return nil
@@ -507,10 +536,23 @@ func (a *app) closeRunCmd() tea.Cmd {
 	if run == nil {
 		return nil
 	}
+	ctx := a.ctx
 	return func() tea.Msg {
-		ctx, cancel := detachedContext(a, closeTimeout)
+		closeCtx, cancel := detachedContext(ctx, closeTimeout)
 		defer cancel()
-		if err := run.Close(ctx); err != nil {
+		if err := run.Close(closeCtx); err != nil {
+			return actionErrMsg{op: "close", err: err}
+		}
+		return nil
+	}
+}
+
+func (a *app) staleRunCmd(run Runner) tea.Cmd {
+	ctx := a.ctx
+	return func() tea.Msg {
+		closeCtx, cancel := detachedContext(ctx, closeTimeout)
+		defer cancel()
+		if err := run.Close(closeCtx); err != nil {
 			return actionErrMsg{op: "close", err: err}
 		}
 		return nil
@@ -523,25 +565,24 @@ func (a *app) quit() tea.Cmd {
 }
 
 func (a *app) shutdown() {
-	defer a.closeDone()
-	if run := a.run; run != nil {
-		ctx, cancel := context.WithTimeout(a.ctx, closeTimeout)
-		defer cancel()
-		if err := run.Close(ctx); err != nil {
-			return
-		}
+	run := a.run
+	if run == nil {
+		a.closeDone()
+		return
+	}
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), closeTimeout)
+	defer cancel()
+	a.closeDone()
+	if err := run.Close(closeCtx); err != nil {
+		return
 	}
 }
 
 func (a *app) closeDone() {
-	if a.done == nil {
+	if a.cancel == nil {
 		return
 	}
-	select {
-	case <-a.done:
-	default:
-		close(a.done)
-	}
+	a.cancel()
 }
 
 func (a *app) local(name, arg string) tea.Cmd {
@@ -564,8 +605,8 @@ func (a *app) local(name, arg string) tea.Cmd {
 func (a *app) newSession() tea.Cmd {
 	closeCmd := a.closeRunCmd()
 	a.closeDone()
-	a.done = make(chan struct{})
-	a.ctx = baseContext{done: a.done}
+	a.ctx, a.cancel = context.WithCancel(a.parent)
+	a.gen++
 	a.run = nil
 	a.sub = nil
 	a.listening = false
@@ -602,6 +643,11 @@ func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if a.sel != nil {
 		if key == "ctrl+c" {
+			if a.selKind == selPermission {
+				if _, ok := rejectOption(a.selPrompt); !ok {
+					return a.ctrlC()
+				}
+			}
 			return a.cancelSelector()
 		}
 		item, closed, handled := a.sel.update(msg)
@@ -720,8 +766,9 @@ func (a *app) applyModel(id string) tea.Cmd {
 	if run == nil {
 		return nil
 	}
+	ctx := a.ctx
 	return func() tea.Msg {
-		if err := run.SetModel(a.ctx, id); err != nil {
+		if err := run.SetModel(ctx, id); err != nil {
 			return actionErrMsg{op: "model", err: err}
 		}
 		return nil
@@ -794,8 +841,9 @@ func (a *app) applyEffort(level string) tea.Cmd {
 	if run == nil {
 		return nil
 	}
+	ctx := a.ctx
 	return func() tea.Msg {
-		if err := run.SetEffort(a.ctx, level); err != nil {
+		if err := run.SetEffort(ctx, level); err != nil {
 			return actionErrMsg{op: "effort", err: err}
 		}
 		return nil
@@ -1082,31 +1130,6 @@ func (a *app) footerState() footerState {
 	}
 }
 
-type baseContext struct {
-	done <-chan struct{}
-}
-
-func (c baseContext) Deadline() (time.Time, bool) {
-	return time.Time{}, false
-}
-
-func (c baseContext) Done() <-chan struct{} {
-	return c.done
-}
-
-func (c baseContext) Err() error {
-	select {
-	case <-c.done:
-		return context.Canceled
-	default:
-		return nil
-	}
-}
-
-func (c baseContext) Value(key any) any {
-	return nil
-}
-
-func detachedContext(a *app, timeout time.Duration) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(a.ctx), timeout)
+func detachedContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
 }

@@ -104,7 +104,7 @@ func TestIntegrationRealCoreRun(t *testing.T) {
 		}
 	})
 
-	m := New(Options{
+	m := New(t.Context(), Options{
 		Backend: CoreBackend(c),
 		Cwd:     acptest.GitRepo(t),
 		Home:    t.TempDir(),
