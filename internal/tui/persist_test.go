@@ -616,7 +616,7 @@ func TestIntegrationContinueReattachesTheSession(t *testing.T) {
 	m = p.update(m, enterKey())
 	m = p.wait(t, m, func(model Model) bool {
 		committed := stripped(strings.Join(model.committed, "\n"))
-		return !model.busy() && strings.Contains(committed, "Hi there")
+		return !model.working() && strings.Contains(committed, "Hi there")
 	}, 20*time.Second)
 	if m.journal == nil {
 		t.Fatal("the run should be journaled")

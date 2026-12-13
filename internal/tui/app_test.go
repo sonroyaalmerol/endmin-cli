@@ -173,7 +173,7 @@ func TestStreamingCommitsOnceAtTurnEnd(t *testing.T) {
 	if view := stripped(m.View().Content); !strings.Contains(view, "Hello, world") {
 		t.Fatalf("view = %q", view)
 	}
-	if !m.busy() {
+	if !m.working() {
 		t.Fatal("model should be busy during the turn")
 	}
 
@@ -185,7 +185,7 @@ func TestStreamingCommitsOnceAtTurnEnd(t *testing.T) {
 	if strings.Contains(stripped(m.View().Content), "Hello, world") {
 		t.Fatal("finalized text should not stay live")
 	}
-	if m.busy() {
+	if m.working() {
 		t.Fatal("model should be idle after the turn")
 	}
 }
@@ -831,5 +831,72 @@ func TestAppTickAdvancesReveal(t *testing.T) {
 	after := m.app.tr.blocks[0].shown
 	if after <= before {
 		t.Fatalf("shown = %d, want more than %d", after, before)
+	}
+}
+
+func TestWorkingTracksRunActivityWithoutTurns(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m.app.run = run
+	if m.working() {
+		t.Fatal("an attached run with no activity should be idle")
+	}
+	m = step(t, m, eventMsg{ev: messageChunk("hello")})
+	if !m.working() {
+		t.Fatal("agent activity should mark the run as working")
+	}
+	if m.workStart.IsZero() {
+		t.Fatal("the working timer should start on the idle to busy edge")
+	}
+}
+
+func TestRunClosedClearsWorking(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m = startTestRun(t, m)
+	if !m.working() {
+		t.Fatal("a running turn should be working")
+	}
+	sub := m.sub
+	m = step(t, m, runClosedMsg{sub: sub})
+	if m.working() {
+		t.Fatal("a closed run should not be working")
+	}
+	if !m.workStart.IsZero() {
+		t.Fatal("the working timer should reset when the run goes idle")
+	}
+}
+
+func TestWorkingRuleShowsElapsed(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	base := time.Unix(1700000000, 0)
+	m.now = func() time.Time { return base }
+	m.startPend = true
+	m.workStart = base.Add(-12 * time.Second)
+	got := stripped(m.rule())
+	if !strings.Contains(got, "Working… 12s") {
+		t.Fatalf("rule = %q, want the elapsed working label", got)
+	}
+	if !strings.HasPrefix(got, "── ") {
+		t.Fatalf("rule = %q, want the rule prefix", got)
+	}
+	if rows := visualRows(m.rule(), m.width); rows != 1 {
+		t.Fatalf("rule rows = %d, want 1", rows)
+	}
+	m.startPend = false
+	m.workStart = time.Time{}
+	if got := stripped(m.rule()); strings.Contains(got, "Working") {
+		t.Fatalf("rule = %q, want a plain rule when idle", got)
+	}
+}
+
+func TestContentRowsEqualBusyAndIdle(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.resize(120)
+	m.height = 40
+	idle := visualRows(m.content(), m.width)
+	m.startPend = true
+	m.syncWork()
+	busy := visualRows(m.content(), m.width)
+	if idle != busy {
+		t.Fatalf("busy rows = %d, idle rows = %d, want the same", busy, idle)
 	}
 }

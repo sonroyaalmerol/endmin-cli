@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
@@ -102,6 +104,9 @@ type app struct {
 	ticking       bool
 	turns         int
 	startPend     bool
+	activeRun     bool
+	workStart     time.Time
+	now           func() time.Time
 	pending       []pendingInput
 	models        []core.Model
 	rows          []modelRow
@@ -149,6 +154,7 @@ func New(ctx context.Context, opts Options) Model {
 	}
 	a.parent = ctx
 	a.ctx, a.cancel = context.WithCancel(ctx)
+	a.now = time.Now
 	if a.opts.Cwd == "" {
 		if cwd, err := os.Getwd(); err == nil {
 			a.opts.Cwd = cwd
@@ -238,6 +244,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.app.run = msg.run
 		m.app.sub = msg.sub
 		m.app.listening = false
+		m.app.syncWork()
 		m.app.saveCheckpoint()
 		m.app.showJournalErr()
 		return m, tea.Batch(m.app.rearm(), m.app.flushPending())
@@ -248,6 +255,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.app.run = nil
 			m.app.turns = 0
 			m.app.startPend = false
+			m.app.activeRun = false
+			m.app.syncWork()
 		}
 		return m, nil
 	case runErrMsg:
@@ -256,6 +265,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.app.startPend = false
 		m.app.turns = 0
+		m.app.activeRun = false
+		m.app.syncWork()
 		m.app.notice("error", msg.err.Error())
 		return m, m.app.commitCmd()
 	case modelsMsg:
@@ -333,8 +344,25 @@ func (a *app) resize(width int) {
 	a.ed.setSize(width)
 }
 
-func (a *app) busy() bool {
-	return a.startPend || a.turns > 0
+func (a *app) working() bool {
+	return a.startPend || a.turns > 0 || a.activeRun
+}
+
+func (a *app) currentTime() time.Time {
+	if a.now == nil {
+		return time.Now()
+	}
+	return a.now()
+}
+
+func (a *app) syncWork() {
+	if !a.working() {
+		a.workStart = time.Time{}
+		return
+	}
+	if a.workStart.IsZero() {
+		a.workStart = a.currentTime()
+	}
 }
 
 func (a *app) notice(level, text string) {
@@ -384,7 +412,7 @@ func (a *app) events(evs []core.Event) tea.Cmd {
 }
 
 func (a *app) live() bool {
-	return a.tr.backlog() || a.busy()
+	return a.tr.backlog() || a.working()
 }
 
 func (a *app) armTick() tea.Cmd {
@@ -445,6 +473,12 @@ func (a *app) handleEvent(ev core.Event) {
 		a.exitArmed = false
 	}
 	switch ev.Type {
+	case eventMessageChunk, eventThoughtChunk, eventToolCall, eventToolCallUpdate, eventPlan:
+		if a.run != nil {
+			a.activeRun = true
+		}
+	}
+	switch ev.Type {
 	case eventTurnStart:
 		a.startPend = false
 		a.turns++
@@ -458,8 +492,11 @@ func (a *app) handleEvent(ev core.Event) {
 		}
 		a.startPend = false
 		if a.turns == 0 {
+			a.activeRun = false
 			a.endTurn()
 		}
+	case eventError:
+		a.activeRun = false
 	case eventModelUpdate:
 		if value, ok := data.(modelUpdateData); ok && value.Model != "" {
 			a.model = value.Model
@@ -493,6 +530,7 @@ func (a *app) handleEvent(ev core.Event) {
 		if value, ok := data.(uiRequestData); ok {
 			a.queueUI(value)
 		}
+		a.activeRun = false
 	case eventUIStatus:
 		if value, ok := data.(statusData); ok {
 			if value.Key == "" {
@@ -516,6 +554,7 @@ func (a *app) handleEvent(ev core.Event) {
 			a.widgets[value.Key] = append([]string(nil), value.Lines...)
 		}
 	}
+	a.syncWork()
 }
 
 func (a *app) movePending() {
@@ -554,7 +593,7 @@ func (a *app) submit(text string, followUp bool) tea.Cmd {
 		a.startPend = true
 		return tea.Batch(append(cmds, a.startRun(text))...)
 	}
-	if a.busy() {
+	if a.working() {
 		kind := pendingSteer
 		next := a.steerCmd(text)
 		if followUp {
@@ -585,6 +624,8 @@ func (a *app) startTask(task core.Task) tea.Cmd {
 		return a.commitCmd()
 	}
 	a.startPend = true
+	a.activeRun = true
+	a.syncWork()
 	ctx := a.ctx
 	gen := a.gen
 	return func() tea.Msg {
@@ -926,7 +967,7 @@ func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (a *app) escape() tea.Cmd {
-	if !a.busy() {
+	if !a.working() {
 		return nil
 	}
 	return a.abort()
@@ -1336,9 +1377,6 @@ func (a *app) content() string {
 	if live := a.tr.render(); live != "" {
 		parts = append(parts, live)
 	}
-	if a.busy() {
-		parts = append(parts, a.st.dim.Render("Working… (esc to interrupt)"))
-	}
 	if widget := a.widgetView(); widget != "" {
 		parts = append(parts, widget)
 	}
@@ -1357,13 +1395,35 @@ func (a *app) content() string {
 		if list := a.comp.view(a.width, a.st); list != "" {
 			parts = append(parts, list)
 		}
-		rule := a.st.dim.Render(strings.Repeat("─", a.width))
-		parts = append(parts, rule)
+		parts = append(parts, a.rule())
 		parts = append(parts, a.ed.view(a.st, a.effort))
-		parts = append(parts, rule)
+		parts = append(parts, a.plainRule())
 	}
 	parts = append(parts, a.footerState().render(a.width, a.st))
 	return strings.Join(parts, "\n")
+}
+
+func (a *app) plainRule() string {
+	return a.st.dim.Render(strings.Repeat("─", max(a.width, 1)))
+}
+
+func (a *app) rule() string {
+	if !a.working() {
+		return a.plainRule()
+	}
+	now := a.currentTime()
+	frame := spinnerFrame(now)
+	elapsed := int(now.Sub(a.workStart) / time.Second)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	label := fmt.Sprintf("Working… %ds", elapsed)
+	if a.run != nil {
+		label += " · esc to interrupt"
+	}
+	head := "── " + frame + " " + label + " "
+	pad := max(a.width-ansi.StringWidth(head), 0)
+	return a.st.dim.Render("── ") + a.st.accent.Render(frame) + a.st.dim.Render(" "+label+" ") + a.st.dim.Render(strings.Repeat("─", pad))
 }
 
 func (a *app) askView(ask *askState) string {

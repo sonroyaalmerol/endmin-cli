@@ -75,7 +75,7 @@ func (p *pump) wait(t *testing.T, m Model, cond func(Model) bool, timeout time.D
 			}
 			m = p.update(m, msg)
 		case <-deadline.C:
-			t.Fatalf("timed out waiting for the run; busy=%v committed=%q view=%q", m.busy(), stripped(strings.Join(m.committed, "\n")), stripped(m.View().Content))
+			t.Fatalf("timed out waiting for the run; busy=%v committed=%q view=%q", m.working(), stripped(strings.Join(m.committed, "\n")), stripped(m.View().Content))
 			return m
 		}
 	}
@@ -124,7 +124,7 @@ func TestIntegrationRealCoreRun(t *testing.T) {
 
 	m = p.wait(t, m, func(model Model) bool {
 		committed := stripped(strings.Join(model.committed, "\n"))
-		return !model.busy() && strings.Contains(committed, "Hello from the agent")
+		return !model.working() && strings.Contains(committed, "Hello from the agent")
 	}, 20*time.Second)
 
 	if got := len(c.Runs()); got != 1 {
