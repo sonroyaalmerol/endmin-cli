@@ -523,20 +523,24 @@ func (a *app) quit() tea.Cmd {
 }
 
 func (a *app) shutdown() {
+	defer a.closeDone()
 	if run := a.run; run != nil {
 		ctx, cancel := context.WithTimeout(a.ctx, closeTimeout)
+		defer cancel()
 		if err := run.Close(ctx); err != nil {
-			cancel()
 			return
 		}
-		cancel()
 	}
-	if a.done != nil {
-		select {
-		case <-a.done:
-		default:
-			close(a.done)
-		}
+}
+
+func (a *app) closeDone() {
+	if a.done == nil {
+		return
+	}
+	select {
+	case <-a.done:
+	default:
+		close(a.done)
 	}
 }
 
@@ -559,13 +563,7 @@ func (a *app) local(name, arg string) tea.Cmd {
 
 func (a *app) newSession() tea.Cmd {
 	closeCmd := a.closeRunCmd()
-	if a.done != nil {
-		select {
-		case <-a.done:
-		default:
-			close(a.done)
-		}
-	}
+	a.closeDone()
 	a.done = make(chan struct{})
 	a.ctx = baseContext{done: a.done}
 	a.run = nil
