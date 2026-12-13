@@ -209,7 +209,7 @@ func (c *completer) view(lay common.Layout, st styles.Styles, maxRows int) strin
 		if desc != "" && lay.Compact && content-nameWidth-styles.ColumnGap-2 < 12 {
 			desc = ""
 		}
-		row := "  " + name
+		row := "  " + st.Dialog.Text.Render(name)
 		if i == c.cursor {
 			row = "→ " + name
 		}
