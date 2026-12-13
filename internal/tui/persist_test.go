@@ -541,7 +541,7 @@ func TestSessionInfoCommand(t *testing.T) {
 	path := m.journal.Path()
 	m.ed.setValue("/session")
 	m = step(t, m, enterKey())
-	text := strings.ReplaceAll(stripped(strings.Join(m.committed, "\n")), "\n  ", "")
+	text := strings.ReplaceAll(stripped(strings.Join(m.committed, "\n")), "\n   ", "")
 	for _, want := range []string{"session " + id, path, "run: run-1 stage 1", "agent session: sess-1"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("committed = %q, want %q", text, want)

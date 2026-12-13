@@ -318,7 +318,7 @@ func TestTranscriptNoticeLevels(t *testing.T) {
 func TestTranscriptStageUpdateBanner(t *testing.T) {
 	tr := newTestTranscript()
 	tr.apply(core.Event{Type: eventStageUpdate, Data: map[string]any{"stage": 2, "name": "Implement", "live": true}})
-	got := stripped(tr.render())
+	got := strings.TrimPrefix(stripped(tr.render()), " ")
 	if !strings.HasPrefix(got, "── Stage: Implement ") {
 		t.Fatalf("render = %q", got)
 	}
@@ -382,7 +382,7 @@ func TestNoticeContinuationIndent(t *testing.T) {
 	tr := newTestTranscript()
 	tr.pushNotice("info", "first\nsecond")
 	view := stripped(tr.render())
-	if !strings.Contains(view, "• first\n  second") {
+	if !strings.Contains(view, " • first\n   second") {
 		t.Fatalf("view = %q", view)
 	}
 	if itemText(tr.items()[0]) != "first\nsecond" {
@@ -699,7 +699,7 @@ func TestTranscriptNoticeWrapsWithinWidth(t *testing.T) {
 	tr.setSize(40)
 	text := strings.Repeat("operator guidance needed before the workflow continues ", 4)
 	tr.pushNotice("info", text)
-	checkWrapped(t, strings.TrimPrefix(stripped(tr.render()), "• "), text, 40)
+	checkWrapped(t, strings.TrimPrefix(strings.TrimPrefix(stripped(tr.render()), " "), "• "), text, 40)
 }
 
 func checkWrapped(t *testing.T, rendered, source string, width int) {

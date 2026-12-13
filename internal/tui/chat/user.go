@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"charm.land/lipgloss/v2"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 )
 
@@ -29,8 +31,10 @@ func (i *UserItem) Text() string {
 
 func (i *UserItem) Render(width int) string {
 	return i.render(width, func(w int) string {
-		style := i.common.Styles.Chat.UserMessage
-		body := i.md.Render(i.text, max(w-2, 1))
-		return common.FillBlock(style.Render(body), style, w)
+		return i.md.Render(i.text, w)
 	})
+}
+
+func (i *UserItem) Panel() lipgloss.Style {
+	return i.common.Styles.Chat.UserMessage
 }

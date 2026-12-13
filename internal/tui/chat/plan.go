@@ -43,7 +43,7 @@ func (i *PlanItem) Render(width int) string {
 	if len(i.entries) == 0 {
 		return ""
 	}
-	return i.render(width, func(int) string {
+	return i.render(width, func(w int) string {
 		st := i.common.Styles
 		lines := make([]string, 0, len(i.entries))
 		for _, entry := range i.entries {
@@ -56,7 +56,7 @@ func (i *PlanItem) Render(width int) string {
 				icon = st.Base.Warning.Render("◐")
 				text = st.Base.Text.Render(entry.Content)
 			}
-			lines = append(lines, icon+" "+text)
+			lines = append(lines, common.Hang(icon+" ", text, w))
 		}
 		return strings.Join(lines, "\n")
 	})

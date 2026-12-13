@@ -108,7 +108,7 @@ func TestNoticeLevelMarkers(t *testing.T) {
 func TestNoticeContinuationIndent(t *testing.T) {
 	c := New(testCommon())
 	c.PushNotice("info", "first\nsecond")
-	if view := plain(c.Render(80)); !strings.Contains(view, "• first\n  second") {
+	if view := plain(c.Render(80)); !strings.Contains(view, " • first\n   second") {
 		t.Fatalf("view = %q", view)
 	}
 }
@@ -125,7 +125,7 @@ func TestNoticeRejectsBlankText(t *testing.T) {
 func TestPushNoteKeepsRenderedText(t *testing.T) {
 	c := New(testCommon())
 	c.PushNote("plain", "styled")
-	if got := c.Render(80); got != "styled" {
+	if got := c.Render(80); got != " styled" {
 		t.Fatalf("render = %q", got)
 	}
 }

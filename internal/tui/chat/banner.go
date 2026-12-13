@@ -48,7 +48,7 @@ func (i *BannerItem) Render(width int) string {
 		if i.model != "" && i.primary != "" && i.model != i.primary {
 			text += " · " + common.ProviderModelLabel(i.model, i.driver)
 		}
-		label := ansi.Truncate(text+" ", w, "")
+		label := common.Fit(text+" ", w)
 		fill := strings.Repeat("─", max(w-ansi.StringWidth(label), 0))
 		return i.common.Styles.Base.Accent.Render(label + fill)
 	})

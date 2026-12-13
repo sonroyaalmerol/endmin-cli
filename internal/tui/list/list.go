@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 type Item interface {
@@ -52,10 +53,18 @@ type List struct {
 	items []Item
 	index map[string]int
 	memo  map[Item]cell
+	gap   int
 }
 
 func New() *List {
-	return &List{index: map[string]int{}, memo: map[Item]cell{}}
+	return &List{index: map[string]int{}, memo: map[Item]cell{}, gap: styles.BlockGap}
+}
+
+func (l *List) SetGap(n int) {
+	if n < 0 {
+		n = 0
+	}
+	l.gap = n
 }
 
 func (l *List) Append(item Item) {
@@ -155,7 +164,7 @@ func (l *List) Render(width int) string {
 		}
 		parts = append(parts, text)
 	}
-	return strings.Join(parts, "\n\n")
+	return strings.Join(parts, strings.Repeat("\n", l.gap+1))
 }
 
 func (l *List) RenderItem(width int, item Item) string {

@@ -35,11 +35,11 @@ func TestToolDisplayName(t *testing.T) {
 
 func TestToolArgsLine(t *testing.T) {
 	raw := json.RawMessage(`{"path":"README.md","command":"ls\n-la"}`)
-	if got := ToolArgsLine(raw); got != "  README.md" {
+	if got := ToolArgsLine(raw); got != "README.md" {
 		t.Fatalf("args = %q", got)
 	}
 	raw = json.RawMessage(`{"zeta":"z","alpha":"a\nb"}`)
-	if got := ToolArgsLine(raw); got != "  alpha=a b zeta=z" {
+	if got := ToolArgsLine(raw); got != "alpha=a b zeta=z" {
 		t.Fatalf("fallback args = %q", got)
 	}
 }

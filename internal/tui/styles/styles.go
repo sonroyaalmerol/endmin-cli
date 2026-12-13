@@ -183,7 +183,7 @@ func New() Styles {
 			Muted:  fg(HexBorderMuted),
 		},
 		Chat: Chat{
-			UserMessage:  bg(HexUserMessageBg).Padding(0, 1),
+			UserMessage:  bg(HexUserMessageBg),
 			Selected:     selected,
 			ThinkingText: fg(HexThinkingText).Italic(true),
 			Thinking: []lipgloss.Style{
@@ -200,7 +200,7 @@ func New() Styles {
 			NoticeError: failure,
 		},
 		Tool: Tool{
-			Panel:   bg(HexToolPendingBg).Padding(0, 1),
+			Panel:   bg(HexToolPendingBg),
 			Title:   fg(HexText).Bold(true),
 			Args:    fg(HexDim),
 			Preview: fg(HexMuted),

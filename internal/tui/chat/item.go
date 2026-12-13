@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sync/atomic"
 
+	"charm.land/lipgloss/v2"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
 )
@@ -38,6 +40,10 @@ type Finalizable interface {
 
 type hiddenSetter interface {
 	SetHidden(bool)
+}
+
+type Paneled interface {
+	Panel() lipgloss.Style
 }
 
 var itemSeq uint64

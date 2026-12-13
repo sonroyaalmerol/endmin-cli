@@ -6,6 +6,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 const (
@@ -32,10 +33,18 @@ type Chat struct {
 	hideThink bool
 	now       time.Time
 	state     labelState
+	gap       int
 }
 
 func New(c *common.Common) *Chat {
-	return &Chat{l: list.New(), common: c, md: common.NewMarkdown(*c.Styles)}
+	return &Chat{l: list.New(), common: c, md: common.NewMarkdown(*c.Styles), gap: styles.BlockGap}
+}
+
+func (c *Chat) SetGap(n int) {
+	if n < 0 {
+		n = 0
+	}
+	c.gap = n
 }
 
 func (c *Chat) SetOptions(expandTools, hideThinking bool) {
@@ -310,8 +319,8 @@ func (c *Chat) RenderLive(width, budget int) string {
 	if text == "" {
 		return ""
 	}
-	if budget < 3 {
-		budget = 3
+	if budget < styles.LiveMinRows {
+		budget = styles.LiveMinRows
 	}
 	lines := common.WrapRows(text, width)
 	if len(lines) > budget {
@@ -358,20 +367,28 @@ func ready(item list.Item) bool {
 }
 
 func (c *Chat) renderSequence(items []list.Item, width int, state labelState) (string, labelState) {
+	inner := common.ContentWidth(width)
 	rendered := make([]string, 0, len(items))
 	for _, item := range items {
 		label, next := c.labelFor(item, state)
 		state = next
-		text := c.l.RenderItem(width, item)
+		text := c.l.RenderItem(inner, item)
 		if text == "" {
 			continue
 		}
 		if label != "" {
-			text = label + "\n" + text
+			text = common.Fit(label, inner) + "\n" + text
 		}
-		rendered = append(rendered, text)
+		rendered = append(rendered, c.frameBlock(text, item, width))
 	}
-	return strings.Join(rendered, "\n\n"), state
+	return strings.Join(rendered, strings.Repeat("\n", c.gap+1)), state
+}
+
+func (c *Chat) frameBlock(text string, item list.Item, width int) string {
+	if paneled, ok := item.(Paneled); ok {
+		return common.FillBlock(common.Indent(text, styles.Gutter), paneled.Panel(), width)
+	}
+	return common.Indent(text, styles.Gutter)
 }
 
 func (c *Chat) labelFor(item list.Item, state labelState) (string, labelState) {

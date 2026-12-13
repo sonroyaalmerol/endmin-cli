@@ -40,7 +40,7 @@ func (i *NoticeItem) Level() string {
 func (i *NoticeItem) Render(width int) string {
 	return i.render(width, func(w int) string {
 		if i.rendered != "" {
-			return i.rendered
+			return common.FitBlock(i.rendered, w)
 		}
 		return i.body(w)
 	})
@@ -61,16 +61,14 @@ func (i *NoticeItem) body(width int) string {
 		marker = "✗ "
 		style = st.Chat.NoticeError
 	}
-	body := max(width-ansi.StringWidth(marker), 1)
 	lines := make([]string, 0, 4)
+	prefix := marker
+	hang := strings.Repeat(" ", ansi.StringWidth(marker))
 	for _, source := range strings.Split(i.text, "\n") {
-		for _, line := range strings.Split(ansi.Wrap(source, body, ""), "\n") {
-			if len(lines) == 0 {
-				lines = append(lines, style.Render(marker+line))
-				continue
-			}
-			lines = append(lines, style.Render("  "+line))
+		for _, line := range strings.Split(common.Hang(prefix, source, width), "\n") {
+			lines = append(lines, style.Render(line))
 		}
+		prefix = hang
 	}
 	return strings.Join(lines, "\n")
 }

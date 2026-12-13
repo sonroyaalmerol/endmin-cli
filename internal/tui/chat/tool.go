@@ -7,11 +7,13 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 const toolPreviewLines = 5
@@ -80,7 +82,7 @@ func ToolArgsLine(rawInput any) string {
 			continue
 		}
 		if text := toolArgValue(value); text != "" {
-			return "  " + text
+			return text
 		}
 	}
 	keys := make([]string, 0, len(payload))
@@ -99,7 +101,7 @@ func ToolArgsLine(rawInput any) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return "  " + strings.Join(parts, " ")
+	return strings.Join(parts, " ")
 }
 
 func rawInputMap(rawInput any) map[string]any {
@@ -363,20 +365,21 @@ func (i *ToolItem) Render(width int) string {
 		if i.final && !i.started.IsZero() && i.ended.After(i.started) {
 			header += st.Base.Dim.Render(fmt.Sprintf(" · %.1fs", i.ended.Sub(i.started).Seconds()))
 		}
-		lines := []string{header}
+		lines := []string{common.Fit(header, w)}
+		body := max(w-styles.Indent, 1)
 		if args := ToolArgsLine(i.call.RawInput); args != "" {
-			lines = append(lines, st.Tool.Args.Render(ansi.Truncate(args, max(w-4, 1), "…")))
+			lines = append(lines, common.Indent(st.Tool.Args.Render(common.Fit(args, body)), styles.Indent))
 		}
-		if body := ToolBody(i.call); body != "" {
+		if content := ToolBody(i.call); content != "" {
 			bodyStyle := st.Tool.Preview
 			if i.call.Status == acp.ToolStatusFailed {
 				bodyStyle = st.Base.Error
 			}
-			text := strings.TrimRight(body, "\n")
+			text := strings.TrimRight(content, "\n")
 			var bodyLines []string
 			remaining := 0
 			if i.expanded {
-				bodyLines = strings.Split(ansi.Wrap(text, max(w-4, 1), ""), "\n")
+				bodyLines = strings.Split(ansi.Wrap(text, body, ""), "\n")
 			} else {
 				bodyLines = strings.Split(text, "\n")
 				if len(bodyLines) > toolPreviewLines {
@@ -385,14 +388,18 @@ func (i *ToolItem) Render(width int) string {
 				}
 			}
 			for _, line := range bodyLines {
-				lines = append(lines, bodyStyle.Render("  "+ansi.Truncate(line, max(w-4, 1), "…")))
+				lines = append(lines, common.Indent(bodyStyle.Render(common.Fit(line, body)), styles.Indent))
 			}
 			if remaining > 0 {
-				lines = append(lines, st.Base.Dim.Render("  "+ansi.Truncate(fmt.Sprintf("… %d more lines (ctrl+o to expand)", remaining), max(w-4, 1), "…")))
+				lines = append(lines, common.Indent(st.Base.Dim.Render(common.Fit(fmt.Sprintf("… %d more lines (ctrl+o to expand)", remaining), body)), styles.Indent))
 			}
 		}
-		return common.FillBlock(st.Tool.Panel.Render(strings.Join(lines, "\n")), st.Tool.Panel, w)
+		return strings.Join(lines, "\n")
 	})
+}
+
+func (i *ToolItem) Panel() lipgloss.Style {
+	return i.common.Styles.Tool.Panel
 }
 
 func (i *ToolItem) icon() string {
