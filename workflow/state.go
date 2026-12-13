@@ -88,6 +88,12 @@ func (q *runQueue) activeState() (*agent.Session, bool) {
 	return q.active, q.prompting
 }
 
+func (q *runQueue) setActive(session *agent.Session) {
+	q.mu.Lock()
+	q.active = session
+	q.mu.Unlock()
+}
+
 func (q *runQueue) beginPrompt(session *agent.Session) {
 	q.mu.Lock()
 	q.prompting = true
@@ -247,6 +253,8 @@ type sessionState struct {
 	effort  string
 	pin     string
 	kickoff string
+	pending string
+	first   string
 }
 
 func (s *sessionState) state() State {
@@ -324,6 +332,34 @@ func (s *sessionState) runtimeOf() *hostRuntime {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.runtime
+}
+
+func (s *sessionState) setPendingSwitch(id string) {
+	s.mu.Lock()
+	s.pending = id
+	s.mu.Unlock()
+}
+
+func (s *sessionState) takePendingSwitch() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := s.pending
+	s.pending = ""
+	return id
+}
+
+func (s *sessionState) setForceFirst(id string) {
+	s.mu.Lock()
+	s.first = id
+	s.mu.Unlock()
+}
+
+func (s *sessionState) takeForceFirst() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := s.first
+	s.first = ""
+	return id
 }
 
 func (s *sessionState) setKickoff(text string) {

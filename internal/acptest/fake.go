@@ -28,6 +28,8 @@ type Script struct {
 	NewSessionErr  string
 	NewSessionFail int
 	RejectModels   []string
+
+	AdvertiseFallbacks bool
 }
 
 type Fake struct {
@@ -211,6 +213,7 @@ func (f *Fake) handleRequest(ctx context.Context, method string, params json.Raw
 		id := fmt.Sprintf("session-%d", f.sessionSeq)
 		f.newSessions = append(f.newSessions, p)
 		hook := f.script.NewSessionHook
+		advertiseFallbacks := f.script.AdvertiseFallbacks
 		failure := ""
 		if f.script.NewSessionErr != "" && f.script.NewSessionFail > 0 {
 			failure = f.script.NewSessionErr
@@ -223,6 +226,14 @@ func (f *Fake) handleRequest(ctx context.Context, method string, params json.Raw
 		if hook != nil {
 			hook(ctx, p)
 		}
+		configs := []acp.ConfigOption{
+			{ID: "model", Category: "model", Type: "select", CurrentValue: "gemini-4-neon", Options: []acp.ConfigOptionValue{{Value: "gemini-4-neon"}, {Value: "gemini-4-carbon"}}},
+			{ID: "thought_level", Category: "thought_level", Type: "select", CurrentValue: "high", Options: []acp.ConfigOptionValue{{Value: "low"}, {Value: "medium"}, {Value: "high"}}},
+			{ID: "mode", Category: "mode", Type: "select", CurrentValue: "default"},
+		}
+		if advertiseFallbacks {
+			configs = append(configs, acp.ConfigOption{ID: "model_fallbacks", Category: "model_fallbacks", Type: "select"})
+		}
 		return acp.NewSessionResult{
 			SessionID: id,
 			Models: &acp.SessionModels{
@@ -233,11 +244,7 @@ func (f *Fake) handleRequest(ctx context.Context, method string, params json.Raw
 				CurrentModeID:  "default",
 				AvailableModes: []acp.SessionMode{{ID: "default", Name: "Default"}, {ID: "plan", Name: "Plan"}, {ID: "accept-edits", Name: "Accept edits"}},
 			},
-			ConfigOptions: []acp.ConfigOption{
-				{ID: "model", Category: "model", Type: "select", CurrentValue: "gemini-4-neon", Options: []acp.ConfigOptionValue{{Value: "gemini-4-neon"}, {Value: "gemini-4-carbon"}}},
-				{ID: "thought_level", Category: "thought_level", Type: "select", CurrentValue: "high", Options: []acp.ConfigOptionValue{{Value: "low"}, {Value: "medium"}, {Value: "high"}}},
-				{ID: "mode", Category: "mode", Type: "select", CurrentValue: "default"},
-			},
+			ConfigOptions: configs,
 		}, nil
 	case acp.MethodSessionLoad:
 		return acp.LoadSessionResult{Modes: &acp.SessionModes{CurrentModeID: "default"}}, nil

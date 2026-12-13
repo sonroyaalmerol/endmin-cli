@@ -517,6 +517,14 @@ func (h *Host) turn(ctx context.Context, text string) error {
 			return err
 		}
 	}
+	if pending := h.sess.takePendingSwitch(); pending != "" && h.kindOf(pending) != h.activeRuntime().kind() {
+		session, err = h.switchSession(ctx, pending, "model pin")
+		if err != nil {
+			h.Notify(LevelWarning, fmt.Sprintf("%s: %s", pending, err))
+			return err
+		}
+		h.queue.setActive(session)
+	}
 	stage, live := h.sess.stageInfo()
 	list := h.stageList(stage, live)
 	original := text
@@ -535,18 +543,35 @@ func (h *Host) turn(ctx context.Context, text string) error {
 		kind := failover.ClassifyText(failure)
 		current := session.Model()
 		h.ledger.Mark(current, kind, 0)
-		next, ok := h.nextModel(list, current)
-		if !ok {
-			break
+		currentKind := h.activeRuntime().kind()
+		var next string
+		var ok bool
+		if advertisesFallbacks(session) {
+			next, ok = h.nextModelWhere(list, current, func(model string) bool { return h.kindOf(model) != currentKind })
+		} else {
+			next, ok = h.nextModel(list, current)
 		}
-		h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s)", stageTitle(stage, live), current, next, failover.Label(kind)))
-		if err := h.setTurnModel(ctx, session, next); err != nil {
-			h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
+		if !ok {
 			break
 		}
 		prompt := original
 		if h.queue.toolCount() > 0 {
 			prompt = continuationPrompt
+		}
+		if h.kindOf(next) != currentKind {
+			session, err = h.switchSession(ctx, next, failover.Label(kind))
+			if err != nil {
+				h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
+				break
+			}
+			h.queue.setActive(session)
+			prompt = h.switchPrompt(original)
+		} else {
+			h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s)", stageTitle(stage, live), current, next, failover.Label(kind)))
+			if err := h.setTurnModel(ctx, session, next); err != nil {
+				h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
+				break
+			}
 		}
 		stop, promptErr = session.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)})
 		terminate = h.queue.takeTerminate()
@@ -585,9 +610,6 @@ func turnFailoverReady(ctx context.Context, session *agent.Session, promptErr er
 	if session.State() == agent.StateFailed {
 		return false
 	}
-	if advertisesFallbacks(session) {
-		return false
-	}
 	return failover.ClassifyText(failure) != failover.None
 }
 
@@ -604,6 +626,38 @@ func (h *Host) setTurnModel(ctx context.Context, session *agent.Session, model s
 
 func (h *Host) beginPrompt(session *agent.Session) {
 	h.queue.beginPrompt(session)
+}
+
+func (h *Host) switchSession(ctx context.Context, next, reason string) (*agent.Session, error) {
+	current, err := h.sess.currentSession()
+	if err != nil {
+		return nil, err
+	}
+	stage, live := h.sess.stageInfo()
+	from := current.Model()
+	hr, err := h.runtimeFor(ctx, h.kindOf(next))
+	if err != nil {
+		return nil, err
+	}
+	h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s; moving to the %s driver)", stageTitle(stage, live), from, next, reason, hr.kind()))
+	h.sess.setForceFirst(next)
+	if _, err := h.NewSession(ctx, endmin.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
+		return nil, err
+	}
+	return h.sess.currentSession()
+}
+
+func (h *Host) switchPrompt(original string) string {
+	kickoff := h.sess.kickoffText()
+	parts := make([]string, 0, 3)
+	if kickoff != "" {
+		parts = append(parts, kickoff)
+	}
+	parts = append(parts, continuationPrompt)
+	if original != "" && original != kickoff && original != continuationPrompt {
+		parts = append(parts, original)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func (h *Host) replaceFailedSession(ctx context.Context) (*agent.Session, error) {

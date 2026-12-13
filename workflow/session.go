@@ -97,6 +97,9 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 		}
 	}
 	list := h.stageList(stage, live)
+	if first := h.sess.takeForceFirst(); first != "" {
+		list = leadModel(list, first)
+	}
 	var session *agent.Session
 	var chosen string
 	var hr *hostRuntime

@@ -51,12 +51,16 @@ func (h *Host) SetModel(model endmin.ModelRef) bool {
 	}
 	session := h.sess.setModel(id)
 	if session != nil {
-		ctx, cancel := context.WithTimeout(h.driverCtx, defaultTimeout)
-		if err := session.SetModel(ctx, id); err != nil {
-			h.Notify(LevelWarning, fmt.Sprintf("%s: %s", id, err))
-			h.log.Debug("workflow: set model", "model", id, "error", err)
+		if h.kindOf(id) != h.activeRuntime().kind() {
+			h.sess.setPendingSwitch(id)
+		} else {
+			ctx, cancel := context.WithTimeout(h.driverCtx, defaultTimeout)
+			if err := session.SetModel(ctx, id); err != nil {
+				h.Notify(LevelWarning, fmt.Sprintf("%s: %s", id, err))
+				h.log.Debug("workflow: set model", "model", id, "error", err)
+			}
+			cancel()
 		}
-		cancel()
 	}
 	h.emit(EventModelUpdate, h.SessionID(), map[string]any{"model": id})
 	return true
@@ -121,8 +125,12 @@ func (h *Host) usable(model string) bool {
 }
 
 func (h *Host) nextModel(list []string, current string) (string, bool) {
+	return h.nextModelWhere(list, current, func(string) bool { return true })
+}
+
+func (h *Host) nextModelWhere(list []string, current string, ok func(string) bool) (string, bool) {
 	for _, model := range list {
-		if model == "" || model == current {
+		if model == "" || model == current || !ok(model) {
 			continue
 		}
 		if !h.usable(model) {
@@ -131,6 +139,21 @@ func (h *Host) nextModel(list []string, current string) (string, bool) {
 		return model, true
 	}
 	return "", false
+}
+
+func leadModel(list []string, first string) []string {
+	if first == "" {
+		return list
+	}
+	out := make([]string, 0, len(list)+1)
+	out = append(out, first)
+	for _, model := range list {
+		if model == "" || model == first {
+			continue
+		}
+		out = append(out, model)
+	}
+	return out
 }
 
 func (h *Host) usableAfter(list []string, chosen string) []string {
