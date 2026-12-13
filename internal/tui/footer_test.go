@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 func TestFooterNoModel(t *testing.T) {
@@ -16,6 +17,26 @@ func TestFooterNoModel(t *testing.T) {
 	}
 	if !strings.Contains(plain, "no model") {
 		t.Fatalf("stats line = %q, want no model", plain)
+	}
+}
+
+func TestFooterStatsStartOnGutter(t *testing.T) {
+	st := newStyles()
+	rendered := footerState{}.render(testLayout(80, 40), st)
+	found := false
+	for _, line := range strings.Split(rendered, "\n") {
+		plain := stripped(line)
+		if !strings.Contains(plain, "0%") {
+			continue
+		}
+		found = true
+		want := strings.Repeat(" ", styles.Gutter) + "0%"
+		if !strings.HasPrefix(plain, want) {
+			t.Fatalf("stats line = %q, want the gutter then 0%%", plain)
+		}
+	}
+	if !found {
+		t.Fatalf("footer = %q, want a stats line", stripped(rendered))
 	}
 }
 

@@ -73,7 +73,7 @@ func (e *editor) setSize(width, maxRows int) {
 		width = 4
 	}
 	e.width = width
-	e.ta.SetWidth(width - styles.EditorPromptWidth)
+	e.ta.SetWidth(width - styles.Gutter - styles.EditorPromptWidth)
 	e.ta.MaxHeight = min(max(maxRows, 1), styles.EditorMaxRows)
 }
 
@@ -235,10 +235,19 @@ func (e *editor) nextHistory() bool {
 }
 
 func (e *editor) view(st styles.Styles, effort string) string {
-	if !e.mask {
-		return e.ta.View()
+	if e.mask {
+		return e.indent(e.maskedText())
 	}
-	return e.maskedText()
+	return e.indent(e.ta.View())
+}
+
+func (e *editor) indent(text string) string {
+	pad := strings.Repeat(" ", styles.Gutter)
+	lines := strings.Split(text, "\n")
+	for i := range lines {
+		lines[i] = pad + lines[i]
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (e *editor) maskedText() string {

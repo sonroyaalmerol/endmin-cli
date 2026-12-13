@@ -111,7 +111,7 @@ func (f footerState) statsLeft(st styles.Styles) string {
 	left := st.Footer.Stats.Render(strings.Join(parts, " "))
 	text, style := f.context(st)
 	context := style.Render(text)
-	if left == "" {
+	if len(parts) == 0 {
 		return context
 	}
 	return left + " " + context

@@ -1,9 +1,13 @@
 package tui
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 func typeKey(code rune, text string) tea.KeyPressMsg {
@@ -26,6 +30,28 @@ func TestEditorTypesAndNewlines(t *testing.T) {
 	e.update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
 	if got := e.value(); got != "a\nb\n" {
 		t.Fatalf("shift+enter value = %q", got)
+	}
+}
+
+func TestEditorViewUsesGutter(t *testing.T) {
+	for _, width := range []int{20, 40, 120} {
+		e := newEditor(width, newStyles())
+		e.focus()
+		check := func(name, view string) {
+			assertFits(t, fmt.Sprintf("editor-%s-%d", name, width), view, width)
+			for i, line := range strings.Split(view, "\n") {
+				if !strings.HasPrefix(line, strings.Repeat(" ", styles.Gutter)) {
+					t.Fatalf("editor %s width %d line %d = %q, want the gutter prefix", name, width, i+1, line)
+				}
+			}
+		}
+		st := newStyles()
+		check("empty", e.view(st, ""))
+		e.setValue("hello\nworld")
+		check("value", e.view(st, ""))
+		e.mask = true
+		e.setValue("secret")
+		check("masked", e.view(st, ""))
 	}
 }
 
