@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -149,5 +150,73 @@ func TestChooseMode(t *testing.T) {
 				t.Fatalf("mode = %v, want %v", got, test.want)
 			}
 		})
+	}
+}
+
+func TestCheckResumeFlags(t *testing.T) {
+	tests := []struct {
+		name    string
+		mode    serveMode
+		cont    bool
+		res     bool
+		wantErr string
+	}{
+		{name: "none", mode: serveTUI},
+		{name: "continue", mode: serveTUI, cont: true},
+		{name: "resume", mode: serveTUI, res: true},
+		{name: "rpc continue", mode: serveRPC, cont: true, wantErr: "--continue/--resume require the terminal UI"},
+		{name: "rpc resume", mode: serveRPC, res: true, wantErr: "--continue/--resume require the terminal UI"},
+		{name: "conflict", mode: serveTUI, cont: true, res: true, wantErr: "--continue and --resume are mutually exclusive"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := checkResumeFlags(test.mode, test.cont, test.res)
+			if test.wantErr == "" {
+				if err != nil {
+					t.Fatalf("err = %v", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != test.wantErr {
+				t.Fatalf("err = %v, want %q", err, test.wantErr)
+			}
+		})
+	}
+}
+
+func TestResumeFlagParsing(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		cont bool
+		res  bool
+	}{
+		{name: "long continue", args: []string{"--continue"}, cont: true},
+		{name: "short continue", args: []string{"-c"}, cont: true},
+		{name: "long resume", args: []string{"--resume"}, res: true},
+		{name: "short resume", args: []string{"-r"}, res: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			flags := flag.NewFlagSet(test.name, flag.ContinueOnError)
+			var cont, res bool
+			registerResumeFlags(flags, &cont, &res)
+			if err := flags.Parse(test.args); err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if cont != test.cont || res != test.res {
+				t.Fatalf("continue = %v, resume = %v", cont, res)
+			}
+		})
+	}
+}
+
+func TestRunRejectsResumeFlagsInRPC(t *testing.T) {
+	t.Setenv("ENDMIN_DIR", t.TempDir())
+	if err := run([]string{"--rpc", "-c"}); err == nil || err.Error() != "--continue/--resume require the terminal UI" {
+		t.Fatalf("err = %v", err)
+	}
+	if err := run([]string{"--tui", "-r", "-c"}); err == nil || err.Error() != "--continue and --resume are mutually exclusive" {
+		t.Fatalf("err = %v", err)
 	}
 }

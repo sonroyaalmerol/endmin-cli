@@ -19,6 +19,7 @@ import (
 	"github.com/mattn/go-isatty"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/session"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui"
 	"github.com/sonroyaalmerol/endmin-cli/rpc"
@@ -90,6 +91,8 @@ The interactive UI starts when stdin and stdout are both terminals; otherwise en
 flags:
   --rpc                    force the JSON-RPC protocol over stdin and stdout
   --tui                    force the interactive terminal UI
+  -c, --continue           resume the most recent terminal session in the working directory
+  -r, --resume             pick a past terminal session to resume
   --cwd <path>             working directory for the terminal UI (default: the current directory)
   --driver agy|acp|api     primary driver (default: the settings db, then the model config)
   --driver-command <cmd>   command the acp driver runs (default: the settings db)
@@ -120,6 +123,23 @@ func chooseMode(rpc, tui, stdinTTY, stdoutTTY bool) (serveMode, error) {
 		return serveTUI, nil
 	}
 	return serveRPC, nil
+}
+
+func checkResumeFlags(mode serveMode, cont, res bool) error {
+	if cont && res {
+		return errors.New("--continue and --resume are mutually exclusive")
+	}
+	if mode == serveRPC && (cont || res) {
+		return errors.New("--continue/--resume require the terminal UI")
+	}
+	return nil
+}
+
+func registerResumeFlags(flags *flag.FlagSet, cont, res *bool) {
+	flags.BoolVar(cont, "continue", false, "resume the most recent terminal session in the working directory")
+	flags.BoolVar(cont, "c", false, "shorthand for --continue")
+	flags.BoolVar(res, "resume", false, "pick a past terminal session to resume")
+	flags.BoolVar(res, "r", false, "shorthand for --resume")
 }
 
 func isTTY(file *os.File) bool {
@@ -201,11 +221,16 @@ func runServe(args []string) (err error) {
 	rpcMode := flags.Bool("rpc", false, "force the JSON-RPC protocol over stdin and stdout")
 	tuiMode := flags.Bool("tui", false, "force the interactive terminal UI")
 	cwd := flags.String("cwd", "", "working directory for the terminal UI (default: the current directory)")
+	var continueSession, resumeSession bool
+	registerResumeFlags(flags, &continueSession, &resumeSession)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	mode, err := chooseMode(*rpcMode, *tuiMode, isTTY(os.Stdin), isTTY(os.Stdout))
 	if err != nil {
+		return err
+	}
+	if err := checkResumeFlags(mode, continueSession, resumeSession); err != nil {
 		return err
 	}
 	agentDirPath := strings.TrimSpace(*agentDir)
@@ -275,12 +300,12 @@ func runServe(args []string) (err error) {
 	}
 	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
 	if mode == serveTUI {
-		signals = []os.Signal{syscall.SIGTERM}
+		signals = []os.Signal{syscall.SIGTERM, syscall.SIGHUP}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
 	if mode == serveTUI {
-		err = runTUI(ctx, c, store, *cwd, strings.Join(flags.Args(), " "))
+		err = runTUI(ctx, c, store, agentDirPath, *cwd, strings.Join(flags.Args(), " "), continueSession, resumeSession)
 	} else {
 		done := make(chan error, 1)
 		go func() {
@@ -305,7 +330,7 @@ func runServe(args []string) (err error) {
 	return err
 }
 
-func runTUI(ctx context.Context, c *core.Core, store *settings.Store, cwd, prompt string) error {
+func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, cwd, prompt string, cont, res bool) error {
 	if cwd == "" {
 		value, err := os.Getwd()
 		if err != nil {
@@ -326,13 +351,17 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, cwd, promp
 		return err
 	}
 	return tui.Run(ctx, tui.Options{
-		Backend: tui.CoreBackend(c),
-		Cwd:     cwd,
-		AddDirs: addDirs,
-		Model:   model,
-		Effort:  effort,
-		Prompt:  prompt,
-		Version: version,
+		Backend:  tui.CoreBackend(c),
+		Cwd:      cwd,
+		AddDirs:  addDirs,
+		Model:    model,
+		Effort:   effort,
+		Prompt:   prompt,
+		Version:  version,
+		Sessions: &session.Store{Dir: filepath.Join(agentDir, "sessions")},
+		Continue: cont,
+		Resume:   res,
+		AgentDir: agentDir,
 	}, os.Stdin, os.Stdout)
 }
 
