@@ -663,6 +663,12 @@ func (a *app) local(name, arg string) tea.Cmd {
 		return a.settingsCommand()
 	case "/driver":
 		return a.driverCommand(arg)
+	case "/providers":
+		return a.providersCommand()
+	case "/login":
+		return a.loginCommand(arg)
+	case "/logout":
+		return a.logoutCommand(arg)
 	case "/reload":
 		return a.reloadCommand()
 	case "/hotkeys":
