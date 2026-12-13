@@ -45,26 +45,27 @@ func (h *Host) SetModel(model endmin.ModelRef) bool {
 	if model.ID == "" || model.Provider != endmin.DriverProvider {
 		return false
 	}
-	session := h.sess.setModel(model.ID)
+	id, ok := h.normalizeModel(model.ID)
+	if !ok {
+		return false
+	}
+	session := h.sess.setModel(id)
 	if session != nil {
 		ctx, cancel := context.WithTimeout(h.driverCtx, defaultTimeout)
-		if err := session.SetModel(ctx, model.ID); err != nil {
-			h.Notify(LevelWarning, fmt.Sprintf("%s: %s", model.ID, err))
-			h.log.Debug("workflow: set model", "model", model.ID, "error", err)
+		if err := session.SetModel(ctx, id); err != nil {
+			h.Notify(LevelWarning, fmt.Sprintf("%s: %s", id, err))
+			h.log.Debug("workflow: set model", "model", id, "error", err)
 		}
 		cancel()
 	}
-	h.emit(EventModelUpdate, h.SessionID(), map[string]any{"model": model.ID})
+	h.emit(EventModelUpdate, h.SessionID(), map[string]any{"model": id})
 	return true
 }
 
 func (h *Host) PinModel(id string) bool {
-	id = strings.TrimSpace(id)
-	if id == "" {
+	id, ok := h.normalizeModel(id)
+	if !ok {
 		return false
-	}
-	if h.opts.Driver != DriverAPI && modelconfig.IsAntigravity(id) {
-		id = modelconfig.AntigravityID(id)
 	}
 	h.sess.setPin(id)
 	return h.SetModel(endmin.ModelRef{Provider: endmin.DriverProvider, ID: id})
@@ -75,13 +76,10 @@ func (h *Host) stageList(stage int, live bool) []string {
 	if name == "" {
 		return nil
 	}
-	models := h.driverModels(h.opts.Models.StageList(name))
-	pin := strings.TrimSpace(h.sess.pinModel())
-	if pin == "" {
+	models := h.normalizeModels(h.opts.Models.StageList(name))
+	pin, ok := h.normalizeModel(h.sess.pinModel())
+	if !ok {
 		return models
-	}
-	if h.opts.Driver != DriverAPI && modelconfig.IsAntigravity(pin) {
-		pin = modelconfig.AntigravityID(pin)
 	}
 	out := make([]string, 0, len(models)+1)
 	seen := map[string]bool{pin: true}
@@ -96,18 +94,12 @@ func (h *Host) stageList(stage int, live bool) []string {
 	return out
 }
 
-func (h *Host) driverModels(keys []string) []string {
+func (h *Host) normalizeModels(keys []string) []string {
 	out := make([]string, 0, len(keys))
 	seen := make(map[string]bool, len(keys))
 	for _, key := range keys {
-		model := key
-		if h.opts.Driver != DriverAPI {
-			if !modelconfig.IsAntigravity(key) {
-				continue
-			}
-			model = modelconfig.AntigravityID(key)
-		}
-		if model == "" || seen[model] {
+		model, ok := h.normalizeModel(key)
+		if !ok || seen[model] {
 			continue
 		}
 		seen[model] = true

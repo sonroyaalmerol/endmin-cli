@@ -238,6 +238,7 @@ type sessionState struct {
 	mu sync.Mutex
 
 	current *agent.Session
+	runtime *hostRuntime
 	entries []endmin.Entry
 	stage   int
 	live    bool
@@ -245,6 +246,7 @@ type sessionState struct {
 	model   string
 	effort  string
 	pin     string
+	kickoff string
 }
 
 func (s *sessionState) state() State {
@@ -303,11 +305,12 @@ func (s *sessionState) store(entries []endmin.Entry, stage int, live bool) {
 	s.mu.Unlock()
 }
 
-func (s *sessionState) swap(session *agent.Session) *agent.Session {
+func (s *sessionState) swap(session *agent.Session, runtime *hostRuntime) *agent.Session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previous := s.current
 	s.current = session
+	s.runtime = runtime
 	if session != nil {
 		if models := session.Models(); models != nil && models.CurrentModelID != "" {
 			s.model = models.CurrentModelID
@@ -315,6 +318,24 @@ func (s *sessionState) swap(session *agent.Session) *agent.Session {
 		s.mode = session.Mode()
 	}
 	return previous
+}
+
+func (s *sessionState) runtimeOf() *hostRuntime {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.runtime
+}
+
+func (s *sessionState) setKickoff(text string) {
+	s.mu.Lock()
+	s.kickoff = text
+	s.mu.Unlock()
+}
+
+func (s *sessionState) kickoffText() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.kickoff
 }
 
 func (s *sessionState) desiredModel() string {

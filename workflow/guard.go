@@ -64,7 +64,8 @@ func (h *Host) observe(event agent.Event) {
 	if _, bridge := bridgeCall(call); bridge {
 		return
 	}
-	if h.opts.AgentProfile != nil {
+	profile := h.profileFor(event.SessionID)
+	if profile != nil {
 		if residualAgyTool(call) != "" {
 			return
 		}
@@ -73,10 +74,10 @@ func (h *Host) observe(event agent.Event) {
 			h.log.Debug("workflow: unrecognised tool call", "name", call.Name, "title", call.Title, "kind", call.Kind)
 			return
 		}
-		h.failFallback(event.SessionID, name)
+		h.failFallback(event.SessionID, profile, name)
 		return
 	}
-	policy := &StagePolicy{host: h}
+	policy := &StagePolicy{host: h, profile: profile}
 	decision := policy.check(h.driverCtx, call, nil, nil)
 	if decision.Verdict != agent.VerdictReject {
 		return
@@ -91,8 +92,7 @@ func (h *Host) observe(event agent.Event) {
 	h.spawn(h.cancelTurn)
 }
 
-func (h *Host) failFallback(sessionID, tool string) {
-	profile := h.opts.AgentProfile
+func (h *Host) failFallback(sessionID string, profile *agyagent.Profile, tool string) {
 	if profile == nil {
 		return
 	}

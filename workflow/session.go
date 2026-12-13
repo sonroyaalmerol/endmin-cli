@@ -19,9 +19,10 @@ import (
 )
 
 type stageData struct {
-	Stage int    `json:"stage"`
-	Name  string `json:"name,omitempty"`
-	Live  bool   `json:"live"`
+	Stage  int    `json:"stage"`
+	Name   string `json:"name,omitempty"`
+	Live   bool   `json:"live"`
+	Driver string `json:"driver,omitempty"`
 }
 
 func (h *Host) SessionID() string {
@@ -89,20 +90,28 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 		Mode:         modeForStage(stage, live),
 		Effort:       h.sess.desiredEffort(),
 	}
-	profile := h.opts.AgentProfile
-	var logOffset int64
-	if profile != nil {
-		logOffset = h.logSize(profile.LogFile)
+	offsets := make(map[*hostRuntime]int64, len(h.runtimes))
+	for _, hr := range h.runtimes {
+		if hr.profile != nil {
+			offsets[hr] = h.logSize(hr.profile.LogFile)
+		}
 	}
 	list := h.stageList(stage, live)
 	var session *agent.Session
 	var chosen string
+	var hr *hostRuntime
 	var err error
 	if len(list) > 0 {
-		chosen, session, err = h.startStage(ctx, options, list, stageTitle(stage, live))
+		chosen, session, hr, err = h.startStage(ctx, options, list, stageTitle(stage, live))
 	} else {
 		options.Model = h.sess.desiredModel()
-		session, err = h.rt.NewSession(ctx, options)
+		hr = h.runtimes[0]
+		if options.Model != "" {
+			hr, err = h.runtimeFor(ctx, h.kindOf(options.Model))
+		}
+		if err == nil {
+			session, err = hr.rt.NewSession(ctx, options)
+		}
 	}
 	if err != nil {
 		return false, err
@@ -110,8 +119,9 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 	if chosen != "" {
 		h.configureFallbacks(ctx, session, list, chosen)
 	}
+	profile := hr.profile
 	if profile != nil {
-		if err := h.checkFallback(ctx, profile, logOffset); err != nil {
+		if err := h.checkFallback(ctx, profile, offsets[hr]); err != nil {
 			closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTimeout)
 			closeErr := session.Close(closeCtx)
 			cancel()
@@ -121,7 +131,7 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 			return false, err
 		}
 	}
-	previous := h.sess.swap(session)
+	previous := h.sess.swap(session, hr)
 	h.refreshModel()
 	h.setEntries(entries)
 	if previous != nil {
@@ -137,9 +147,10 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 		}
 	}
 	if spec.Send != nil {
+		h.sess.setKickoff(spec.Send.Text)
 		h.SendUserMessage(spec.Send.Text, spec.Send.Opts)
 	}
-	h.emit(EventSessionStart, session.ID(), stageData{Stage: stage, Name: stageLabel(stage, live), Live: live})
+	h.emit(EventSessionStart, session.ID(), stageData{Stage: stage, Name: stageLabel(stage, live), Live: live, Driver: hr.driver})
 	return false, nil
 }
 
@@ -151,8 +162,9 @@ func stageTitle(stage int, live bool) string {
 	return strings.ToUpper(label[:1]) + label[1:]
 }
 
-func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, list []string, slot string) (string, *agent.Session, error) {
+func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, list []string, slot string) (string, *agent.Session, *hostRuntime, error) {
 	var started *agent.Session
+	var runtime *hostRuntime
 	chosen, err := failover.Walk(ctx, failover.WalkOptions{
 		Slot:     slot,
 		List:     list,
@@ -160,15 +172,20 @@ func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, lis
 		Ledger:   h.ledger,
 		Try: func(model string) error {
 			options.Model = model
-			session, err := h.rt.NewSession(ctx, options)
+			hr, err := h.runtimeFor(ctx, h.kindOf(model))
 			if err != nil {
 				return failover.With(failover.StartFailed, err)
 			}
-			if err := h.confirmModel(ctx, session, model); err != nil {
+			session, err := hr.rt.NewSession(ctx, options)
+			if err != nil {
+				return failover.With(failover.StartFailed, err)
+			}
+			if err := h.confirmModel(ctx, hr, session, model); err != nil {
 				h.closeSession(ctx, session)
 				return err
 			}
 			started = session
+			runtime = hr
 			return nil
 		},
 		OnSkip: func(model, reason string) {
@@ -176,17 +193,17 @@ func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, lis
 		},
 	})
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
-	return chosen, started, nil
+	return chosen, started, runtime, nil
 }
 
-func (h *Host) confirmModel(ctx context.Context, session *agent.Session, model string) error {
+func (h *Host) confirmModel(ctx context.Context, hr *hostRuntime, session *agent.Session, model string) error {
 	models := session.Models()
 	if models == nil || models.CurrentModelID == model {
 		return nil
 	}
-	if h.opts.Driver != DriverAPI && len(models.AvailableModels) > 0 && !available(models, model) {
+	if hr.driver != DriverAPI && len(models.AvailableModels) > 0 && !available(models, model) {
 		return failover.With(failover.Rejected, fmt.Errorf("model %q is not offered by the driver", model))
 	}
 	if err := session.SetModel(ctx, model); err != nil {
@@ -219,7 +236,14 @@ func (h *Host) configureFallbacks(ctx context.Context, session *agent.Session, l
 	if !advertisesFallbacks(session) {
 		return
 	}
-	data, err := json.Marshal(h.usableAfter(list, chosen))
+	kind := h.kindOf(chosen)
+	candidates := make([]string, 0, len(list))
+	for _, model := range h.usableAfter(list, chosen) {
+		if h.kindOf(model) == kind {
+			candidates = append(candidates, model)
+		}
+	}
+	data, err := json.Marshal(candidates)
 	if err != nil {
 		h.log.Debug("workflow: encode model fallbacks", "error", err)
 		return

@@ -352,7 +352,7 @@ func TestStagePolicyAgentProfileTools(t *testing.T) {
 			var events eventLog
 			f := newProfileFixture(t, &events)
 			f.host.setEntries(stageEntries(endmin.StageResearch))
-			decision := (&StagePolicy{host: f.host}).check(context.Background(), tc.call, nil, nil)
+			decision := (&StagePolicy{host: f.host, profile: f.host.opts.AgentProfile}).check(context.Background(), tc.call, nil, nil)
 			if decision.Verdict != tc.want {
 				t.Fatalf("verdict = %d (%s), want %d", decision.Verdict, decision.Reason, tc.want)
 			}

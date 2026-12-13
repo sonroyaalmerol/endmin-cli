@@ -93,6 +93,7 @@ type Options struct {
 	UITimeout       time.Duration
 	BypassToolGuard bool
 	AgentProfile    *agyagent.Profile
+	Companion       *CompanionRuntime
 	ProviderName    string
 	Logger          *slog.Logger
 	Events          EventSink
@@ -136,11 +137,10 @@ type uiAnswer struct {
 }
 
 type Host struct {
-	rt     *agent.Runtime
-	engine *endmin.Engine
-	opts   Options
-	log    *slog.Logger
-	sub    *agent.Subscription
+	runtimes []*hostRuntime
+	engine   *endmin.Engine
+	opts     Options
+	log      *slog.Logger
 
 	addDirs      []string
 	systemPrompt string
@@ -229,7 +229,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		opts.BridgeCommand.Args = []string{BridgeSubcommand}
 	}
 	host := &Host{
-		rt:           rt,
+		runtimes:     []*hostRuntime{{driver: opts.Driver, profile: opts.AgentProfile, rt: rt}},
 		opts:         opts,
 		log:          opts.Logger,
 		addDirs:      pathguard.NormalizeDirs(append(append([]string{}, opts.AddDirs...), opts.AgentDir)),
@@ -245,7 +245,10 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		now:          time.Now,
 	}
 	host.workspaces = newWorkspaceSets(host.log, opts.Cwd, opts.AgentDir, opts.AddDirs, opts.Models.ShellGuardConfig().Mode, host.outsideReadable)
-	if opts.AgentProfile != nil {
+	if opts.Companion != nil {
+		host.runtimes = append(host.runtimes, &hostRuntime{driver: opts.Companion.Driver, start: opts.Companion.Start})
+	}
+	if opts.AgentProfile != nil || (opts.Companion != nil && opts.Companion.Driver != DriverAPI) {
 		if _, ok := host.cwdWorkspace(); !ok {
 			return nil, ErrNoWorkspace
 		}
@@ -286,17 +289,12 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	if err := host.checkToolCollision(); err != nil {
 		return nil, errors.Join(err, host.bridge.close(ctx), host.engine.Close())
 	}
-	rt.SetPolicy(agent.NewChain(append([]agent.PermissionPolicy{&StagePolicy{host: host}}, opts.Policies...)...))
-	rt.SetVirtualFS(host)
+	host.attach(host.runtimes[0])
 	if _, err := host.NewSession(ctx, endmin.NewSessionSpec{}); err != nil {
 		return nil, errors.Join(err, host.bridge.close(ctx))
 	}
-	host.sub = rt.Subscribe()
 	host.driverCtx, host.driverCancel = context.WithCancel(ctx)
-	host.wg.Go(func() {
-		defer errs.Recover(func(err error) { host.emitError(host.SessionID(), err.Error()) })
-		host.watch(host.sub)
-	})
+	host.subscribe(host.runtimes[0])
 	host.wg.Go(func() {
 		defer errs.Recover(func(err error) { host.emitError(host.SessionID(), err.Error()) })
 		host.drive(host.driverCtx)
@@ -427,8 +425,10 @@ func (h *Host) Close(ctx context.Context) error {
 	if h.driverCancel != nil {
 		h.driverCancel()
 	}
-	if h.sub != nil {
-		h.sub.Unsubscribe()
+	for _, hr := range h.runtimes {
+		if hr.sub != nil {
+			hr.sub.Unsubscribe()
+		}
 	}
 	driverTimer := time.NewTimer(defaultTimeout)
 	defer driverTimer.Stop()

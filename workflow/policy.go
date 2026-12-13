@@ -16,7 +16,8 @@ import (
 )
 
 type StagePolicy struct {
-	host *Host
+	host    *Host
+	profile *agyagent.Profile
 }
 
 type PolicyViolation struct {
@@ -44,7 +45,7 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 		}
 		return agent.Decision{Verdict: agent.VerdictAllow, Reason: name}
 	}
-	if p.host.opts.AgentProfile != nil {
+	if p.profile != nil {
 		if residual := residualAgyTool(call); residual != "" {
 			if residual == "manage_task" {
 				return rejectDecision(fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), residual))
@@ -52,7 +53,7 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 			return agent.Decision{Verdict: agent.VerdictAllow}
 		}
 		if tool, native := nativeAgyTool(call); native {
-			p.host.failFallback(p.host.SessionID(), tool)
+			p.host.failFallback(p.host.SessionID(), p.profile, tool)
 			return rejectDecision(fmt.Sprintf("%s: native tool %s", agyagent.ErrAgentFallback.Error(), tool))
 		}
 	}
