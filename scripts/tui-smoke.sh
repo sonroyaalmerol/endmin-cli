@@ -376,7 +376,7 @@ scenario_settings_invalid() {
 	if capture | grep -Fq 'Type a message'; then
 		fail "the ask kept the editor placeholder"
 	fi
-	if ! capture | grep -Fxq 'foo'; then
+	if ! capture | grep -Eq '^ foo$'; then
 		fail "the ask lost the invalid text"
 	fi
 	send Escape
@@ -450,14 +450,14 @@ scenario_completion_esc() {
 		fail "esc did not close the completion popup"
 	fi
 	snap completion-esc
-	if ! capture | grep -Fxq '/mo'; then
+	if ! capture | grep -Eq '^ /mo$'; then
 		fail "esc lost the typed text"
 	fi
 	send 'd'
 	if ! wait_for '→ /model'; then
 		fail "the next keystroke did not reopen the completion popup for /mod"
 	fi
-	if ! capture | grep -Fxq '/mod'; then
+	if ! capture | grep -Eq '^ /mod$'; then
 		fail "the reopened popup changed the editor text"
 	fi
 	if ! capture | grep -Fq 'choose the model'; then
