@@ -6,7 +6,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
-var localCommands = []string{"/model", "/thinking", "/new", "/resume", "/session", "/settings", "/driver", "/reload", "/hotkeys", "/quit", "/exit"}
+var localCommands = []string{"/model", "/thinking", "/stage-models", "/new", "/resume", "/session", "/settings", "/driver", "/reload", "/hotkeys", "/quit", "/exit"}
 
 var hotkeyLines = []string{
 	"enter send • shift+enter or ctrl+j newline",

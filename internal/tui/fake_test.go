@@ -217,6 +217,11 @@ func (f *fakeConfig) seed(key, value string) *fakeConfig {
 	return f
 }
 
+func (f *fakeConfig) seedChain(kind, name string, list ...string) *fakeConfig {
+	f.chains = append(f.chains, configops.Slot{Kind: kind, Name: name, List: append([]string(nil), list...)})
+	return f
+}
+
 func (f *fakeConfig) record(call string) {
 	f.calls = append(f.calls, call)
 }

@@ -649,6 +649,8 @@ func (a *app) local(name, arg string) tea.Cmd {
 		a.openModelSelector()
 	case "/thinking":
 		a.openEffortSelector()
+	case "/stage-models":
+		return a.stageModelsCommand(arg)
 	case "/new":
 		return a.newSession()
 	case "/resume":
