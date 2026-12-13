@@ -10,6 +10,48 @@ import (
 	"time"
 )
 
+func longOutput() string {
+	var long strings.Builder
+	for line := 1; line <= 80; line++ {
+		fmt.Fprintf(&long, "long output line %03d: the workflow read returned a wide result row\n", line)
+	}
+	return long.String()
+}
+
+func expandSteps() []step {
+	block := acpContent(longOutput())
+	return []step{
+		{Update: textChunk("agent_message_chunk", "EXPAND-DEMO the tool output follows.")},
+		{Update: update("tool_call", map[string]any{
+			"toolCallId": "exp-1",
+			"title":      "Run mcp_workflow_workflow_read",
+			"status":     "in_progress",
+			"rawInput":   map[string]any{"path": "big.log"},
+			"content":    block,
+		})},
+		{DelayMS: 60000},
+	}
+}
+
+func thinkSteps() []step {
+	thought := strings.Repeat("THINKTOGGLE-ALPHA reasoning about the repository layout in detail. ", 8) + "THINKTOGGLE-OMEGA"
+	return []step{
+		{Update: textChunk("agent_thought_chunk", thought)},
+		{DelayMS: 60000},
+	}
+}
+
+func idleSteps() []step {
+	return []step{
+		{Update: textChunk("agent_thought_chunk", "INTERRUPT-ALPHA the turn is running before the interrupt.")},
+		{DelayMS: 60000},
+	}
+}
+
+func acpContent(text string) []any {
+	return []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": text}}}
+}
+
 type envelope struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -40,7 +82,11 @@ type server struct {
 
 func main() {
 	if len(os.Args) > 2 && os.Args[1] == "--emit-script" {
-		if err := writeScript(os.Args[2]); err != nil {
+		variant := ""
+		if len(os.Args) > 3 {
+			variant = os.Args[3]
+		}
+		if err := writeScript(os.Args[2], variant); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -95,8 +141,16 @@ func loadScript(path string) ([]step, error) {
 	return steps, nil
 }
 
-func writeScript(path string) error {
+func writeScript(path, variant string) error {
 	steps := defaultSteps()
+	switch variant {
+	case "expand":
+		steps = expandSteps()
+	case "think":
+		steps = thinkSteps()
+	case "idle":
+		steps = idleSteps()
+	}
 	file, err := os.Create(path)
 	if err != nil {
 		return err

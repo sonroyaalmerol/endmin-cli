@@ -27,6 +27,9 @@ fi
 
 (cd "$repo" && go build -o /tmp/endmin ./cmd/endmin-cli && go build -o /tmp/fakeacp ./internal/tui/testdata/fakeacp)
 /tmp/fakeacp --emit-script "$dir/fake-script.jsonl"
+/tmp/fakeacp --emit-script "$dir/fake-expand-script.jsonl" expand
+/tmp/fakeacp --emit-script "$dir/fake-think-script.jsonl" think
+/tmp/fakeacp --emit-script "$dir/fake-idle-script.jsonl" idle
 printf '%s\n' '{"stages":{"research":["antigravity/gemini-4-neon-high"]}}' >"$dir/stage-models.json"
 
 ensure_default() {
@@ -113,6 +116,7 @@ start_fake() {
 	local name=$1
 	local models=${2:-}
 	local fail_first=${3:-}
+	local script=${4:-$dir/fake-script.jsonl}
 	scenario=$name
 	session="endmin-$name"
 	tmux kill-session -t "$session" >/dev/null 2>&1 || true
@@ -121,7 +125,7 @@ start_fake() {
 	if [[ -n "$models" ]]; then
 		HOME=$run_dir/home ENDMIN_DIR=$run_dir /tmp/endmin config models import --agent-dir "$run_dir" "$models" >/dev/null
 	fi
-	tmux new-session -d -s "$session" -x 120 -y 40 "HOME=$run_dir/home ENDMIN_DIR=$run_dir PATH=$dir/bin:/usr/bin:/bin FAKEACP_SCRIPT=$dir/fake-script.jsonl FAKEACP_TRACE=$run_dir/trace.log FAKEACP_FAIL_FIRST=$fail_first /tmp/endmin --tui --driver agy --agy /tmp/fakeacp --model gemini-4-neon-medium --cwd $repo"
+	tmux new-session -d -s "$session" -x 120 -y 40 "HOME=$run_dir/home ENDMIN_DIR=$run_dir PATH=$dir/bin:/usr/bin:/bin FAKEACP_SCRIPT=$script FAKEACP_TRACE=$run_dir/trace.log FAKEACP_FAIL_FIRST=$fail_first /tmp/endmin --tui --driver agy --agy /tmp/fakeacp --model gemini-4-neon-medium --cwd $repo"
 	sessions+=("$session")
 }
 
@@ -133,6 +137,14 @@ ask() {
 	send 'demo'
 	sleep 0.2
 	send Enter
+}
+
+check_width() {
+	local all
+	all=$(capture_all)
+	if ! printf '%s\n' "$all" | LC_ALL=C.UTF-8 awk 'length($0) > 120 { exit 1 }'; then
+		fail "a captured line is wider than 120 columns"
+	fi
 }
 
 frame_glyph() {
@@ -718,6 +730,86 @@ scenario_stage_model() {
 	stop_fake
 }
 
+scenario_expand() {
+	start_fake expand "" "" "$dir/fake-expand-script.jsonl"
+	expect 'Type a message'
+	ask
+	if ! wait_for 'EXPAND-DEMO' 20; then
+		fail "the expand demo message did not appear"
+	fi
+	if ! wait_for 'more lines \(ctrl\+o to expand\)' 10; then
+		fail "the collapsed tool preview lost its expand hint"
+	fi
+	snap expand-collapsed
+	send C-o
+	if ! wait_for 'long output line 080' 10; then
+		fail "ctrl+o did not expand the hidden tool lines"
+	fi
+	if capture | grep -Fq 'more lines (ctrl+o to expand)'; then
+		fail "the expand hint survived the expanded tool"
+	fi
+	snap expand-expanded
+	send C-o
+	if ! wait_for 'more lines \(ctrl\+o to expand\)' 10; then
+		fail "ctrl+o did not collapse the tool again"
+	fi
+	if wait_for 'long output line 080' 1; then
+		fail "the expanded tool lines survived the second ctrl+o"
+	fi
+	snap expand-collapsed-again
+	check_width
+	stop_fake
+}
+
+scenario_thinking_toggle() {
+	start_fake thinking-toggle "" "" "$dir/fake-think-script.jsonl"
+	expect 'Type a message'
+	ask
+	if ! wait_for 'THINKTOGGLE-ALPHA' 20; then
+		fail "the live thought did not appear"
+	fi
+	snap thinking-toggle-visible
+	send C-t
+	if ! wait_for 'Thinking…' 10; then
+		fail "ctrl+t did not collapse the live thought"
+	fi
+	if capture | grep -Fq 'THINKTOGGLE-OMEGA'; then
+		fail "ctrl+t did not hide the live thought"
+	fi
+	snap thinking-toggle-hidden
+	send C-t
+	if ! wait_for 'THINKTOGGLE-OMEGA' 10; then
+		fail "ctrl+t did not restore the live thought"
+	fi
+	snap thinking-toggle-restored
+	check_width
+	stop_fake
+}
+
+scenario_interrupt() {
+	start_fake interrupt "" "" "$dir/fake-idle-script.jsonl"
+	expect 'Type a message'
+	ask
+	if ! wait_for 'INTERRUPT-ALPHA' 20; then
+		fail "the run did not start its turn"
+	fi
+	if ! wait_for 'Working… [0-9]+s · esc to interrupt' 25; then
+		fail "the run did not attach to the working rule"
+	fi
+	snap interrupt-working
+	send Escape
+	if ! wait_for_gone 'Working… [0-9]+s' 5; then
+		fail "esc did not return the rule to idle"
+	fi
+	send 'alive-check'
+	if ! wait_for 'alive-check' 5; then
+		fail "the session did not accept input after the interrupt"
+	fi
+	snap interrupt-idle
+	check_width
+	stop_fake
+}
+
 scenario_quit() {
 	scenario=quit
 	expect 'Type a message'
@@ -739,12 +831,15 @@ run_fake_scenario() {
 	banner) scenario_banner ;;
 	agy-footer) scenario_agy_footer ;;
 	stage-model) scenario_stage_model ;;
+	expand) scenario_expand ;;
+	thinking-toggle) scenario_thinking_toggle ;;
+	interrupt) scenario_interrupt ;;
 	esac
 }
 
 run_scenario() {
 	case "$1" in
-	stream|thinking|busy|tools|long-output|banner|agy-footer|stage-model)
+	stream|thinking|busy|tools|long-output|banner|agy-footer|stage-model|expand|thinking-toggle|interrupt)
 		run_fake_scenario "$1"
 		return
 		;;
@@ -767,14 +862,14 @@ run_scenario() {
 	many) scenario_many ;;
 	quit) scenario_quit ;;
 	*)
-		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, login, providers, stage-models, hotkeys, completion-esc, many, quit, stream, thinking, busy, tools, long-output, banner, agy-footer or stage-model)" >&2
+		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, login, providers, stage-models, hotkeys, completion-esc, many, quit, stream, thinking, busy, tools, long-output, banner, agy-footer, stage-model, expand, thinking-toggle or interrupt)" >&2
 		exit 2
 		;;
 	esac
 }
 
 if [[ "$scenarios" == "all" ]]; then
-	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models login providers stage-models hotkeys completion-esc many quit stream thinking busy tools long-output banner agy-footer stage-model
+	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models login providers stage-models hotkeys completion-esc many quit stream thinking busy tools long-output banner agy-footer stage-model expand thinking-toggle interrupt
 else
 	set -- $scenarios
 fi

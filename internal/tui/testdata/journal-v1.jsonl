@@ -1,0 +1,8 @@
+{"type":"header","t":"2024-01-01T00:00:00Z","v":1,"id":"fixture01","created":"2024-01-01T00:00:00Z","cwd":"/","title":"fixture session"}
+{"type":"block","t":"2024-01-01T00:00:01Z","block":{"kind":"user","text":"fixture user restores the parser rewrite"}}
+{"type":"block","t":"2024-01-01T00:00:02Z","block":{"kind":"thinking","text":"THINK fixture reasoning about the restored session and the parser rewrite.","model":"gemini-4-neon-high"}}
+{"type":"block","t":"2024-01-01T00:00:03Z","block":{"kind":"assistant","text":"## Fixture answer\n\nThe restored session keeps **every block** in the native scrollback.","model":"gemini-4-neon-high"}}
+{"type":"block","t":"2024-01-01T00:00:04Z","block":{"kind":"tool","model":"gemini-4-neon-high","tool":{"toolCallId":"tc-1","title":"Run mcp_workflow_workflow_read","status":"completed","rawInput":{"path":"README.md"},"content":[{"type":"content","content":{"type":"text","text":"fixture output line one\nfixture output line two"}}],"rawOutput":{"output":"fixture output line one\nfixture output line two"}}}}
+{"type":"block","t":"2024-01-01T00:00:05Z","block":{"kind":"notice","level":"warning","text":"fixture warning for the restored journal","model":"gemini-4-neon-high"}}
+{"type":"block","t":"2024-01-01T00:00:06Z","block":{"kind":"banner","text":"── Stage: research","model":"gemini-4-neon-high"}}
+{"type":"checkpoint","t":"2024-01-01T00:00:07Z","checkpoint":{"checkpoint":{"sessionId":"fixture-session","stage":1,"live":true},"model":"gemini-4-neon-high","effort":"high"}}

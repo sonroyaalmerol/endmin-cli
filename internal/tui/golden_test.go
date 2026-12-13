@@ -1,0 +1,477 @@
+package tui
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/session"
+)
+
+var updateGolden = flag.Bool("update", false, "rewrite golden files")
+
+var goldenWidths = []int{120, 60}
+
+func fixedNow() time.Time {
+	return time.Unix(1700000000, 0).UTC()
+}
+
+func goldenName(base string, width int) string {
+	return fmt.Sprintf("%s-%d", base, width)
+}
+
+func checkGolden(t *testing.T, name, got string) {
+	t.Helper()
+	path := filepath.Join("testdata", "golden", name+".golden")
+	if *updateGolden {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatalf("write golden: %v", err)
+		}
+		return
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read golden %s: %v (run with -update to create)", name, err)
+	}
+	want := string(raw)
+	if got == want {
+		return
+	}
+	gotLines := strings.Split(got, "\n")
+	wantLines := strings.Split(want, "\n")
+	for i := 0; i < len(gotLines) || i < len(wantLines); i++ {
+		var gotLine, wantLine string
+		if i < len(gotLines) {
+			gotLine = gotLines[i]
+		}
+		if i < len(wantLines) {
+			wantLine = wantLines[i]
+		}
+		if gotLine != wantLine {
+			t.Fatalf("golden %s differs at line %d\n got: %q\nwant: %q", name, i+1, gotLine, wantLine)
+		}
+	}
+	t.Fatalf("golden %s differs", name)
+}
+
+func newGoldenTranscript(width int) *transcript {
+	tr := newTranscript(newStyles())
+	tr.setSize(width)
+	tr.setOptions(renderOpts{now: fixedNow()})
+	return tr
+}
+
+func goldenToolStart(at time.Time, call acp.ToolCallUpdate) core.Event {
+	return core.Event{Type: eventToolCall, Time: at, Data: call}
+}
+
+func goldenToolUpdate(at time.Time, call acp.ToolCallUpdate) core.Event {
+	return core.Event{Type: eventToolCallUpdate, Time: at, Data: call}
+}
+
+func goldenToolContent(lines int) []acp.ToolCallContent {
+	body := make([]string, 0, lines)
+	for i := 1; i <= lines; i++ {
+		body = append(body, fmt.Sprintf("tool output line %02d with a little extra detail", i))
+	}
+	block := acp.TextBlock(strings.Join(body, "\n"))
+	return []acp.ToolCallContent{{Type: "content", Content: &block}}
+}
+
+func TestGoldenLiveAssistant(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("live-assistant", width), func(t *testing.T) {
+			tr := newGoldenTranscript(width)
+			tr.apply(messageChunk("The quick brown fox audits the repository and writes down what it finds. It keeps a careful record of every file and every symbol so the operator can follow along."))
+			tr.tick()
+			checkGolden(t, goldenName("live-assistant", width), tr.render())
+		})
+	}
+}
+
+func TestGoldenLiveThinking(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("live-thinking", width), func(t *testing.T) {
+			tr := newGoldenTranscript(width)
+			tr.apply(thoughtChunk(strings.Repeat("THINK-ALPHA reasoning about the repository layout in detail. ", 4)))
+			tr.tick()
+			checkGolden(t, goldenName("live-thinking", width), tr.render())
+		})
+	}
+}
+
+func TestGoldenLiveThinkingHidden(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("live-thinking-hidden", width), func(t *testing.T) {
+			tr := newGoldenTranscript(width)
+			tr.setOptions(renderOpts{hideThinking: true, now: fixedNow()})
+			tr.apply(thoughtChunk(strings.Repeat("THINK-ALPHA reasoning about the repository layout in detail. ", 4)))
+			tr.tick()
+			checkGolden(t, goldenName("live-thinking-hidden", width), tr.render())
+		})
+	}
+}
+
+func TestGoldenLiveTail(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("live-tail", width), func(t *testing.T) {
+			tr := newGoldenTranscript(width)
+			var builder strings.Builder
+			builder.WriteString("# First paragraph\n\n")
+			for builder.Len() <= liveRenderBytes+1024 {
+				builder.WriteString("body text that pads the assistant message out.\n\n")
+			}
+			tr.apply(messageChunk(builder.String()))
+			tr.revealAll()
+			checkGolden(t, goldenName("live-tail", width), tr.render())
+		})
+	}
+}
+
+func TestGoldenToolRunning(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("tool-running", width), func(t *testing.T) {
+			tr := newGoldenTranscript(width)
+			tr.apply(goldenToolStart(fixedNow(), acp.ToolCallUpdate{
+				ToolCallID: "tc-1",
+				Title:      "Run mcp_workflow_workflow_read",
+				Status:     acp.ToolStatusInProgress,
+				RawInput:   json.RawMessage(`{"path":"README.md"}`),
+			}))
+			checkGolden(t, goldenName("tool-running", width), tr.render())
+		})
+	}
+}
+
+func TestGoldenToolDone(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("tool-done", width), func(t *testing.T) {
+			tr := newGoldenTranscript(width)
+			start := fixedNow()
+			tr.apply(goldenToolStart(start, acp.ToolCallUpdate{
+				ToolCallID: "tc-1",
+				Title:      "Run mcp_workflow_workflow_read",
+				Status:     acp.ToolStatusInProgress,
+				RawInput:   json.RawMessage(`{"path":"README.md"}`),
+			}))
+			tr.apply(goldenToolUpdate(start.Add(3400*time.Millisecond), acp.ToolCallUpdate{
+				ToolCallID: "tc-1",
+				Status:     acp.ToolStatusCompleted,
+				Content:    goldenToolContent(8),
+			}))
+			checkGolden(t, goldenName("tool-done", width), tr.render())
+		})
+	}
+}
+
+func TestGoldenToolFailed(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("tool-failed", width), func(t *testing.T) {
+			tr := newGoldenTranscript(width)
+			tr.apply(goldenToolStart(fixedNow(), acp.ToolCallUpdate{
+				ToolCallID: "tc-2",
+				Title:      "Run mcp_workflow_workflow_read",
+				Status:     acp.ToolStatusFailed,
+				RawInput:   json.RawMessage(`{"path":"missing.md"}`),
+				Content:    goldenToolContent(2),
+			}))
+			checkGolden(t, goldenName("tool-failed", width), tr.render())
+		})
+	}
+}
+
+func TestGoldenToolExpanded(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("tool-expanded", width), func(t *testing.T) {
+			tr := newGoldenTranscript(width)
+			tr.setOptions(renderOpts{expandTools: true, now: fixedNow()})
+			start := fixedNow()
+			tr.apply(goldenToolStart(start, acp.ToolCallUpdate{
+				ToolCallID: "tc-1",
+				Title:      "Run mcp_workflow_workflow_read",
+				Status:     acp.ToolStatusInProgress,
+				RawInput:   json.RawMessage(`{"path":"README.md"}`),
+			}))
+			tr.apply(goldenToolUpdate(start.Add(1200*time.Millisecond), acp.ToolCallUpdate{
+				ToolCallID: "tc-1",
+				Status:     acp.ToolStatusCompleted,
+				Content:    goldenToolContent(8),
+			}))
+			checkGolden(t, goldenName("tool-expanded", width), tr.render())
+		})
+	}
+}
+
+func TestGoldenToolMerge(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("tool-merge", width), func(t *testing.T) {
+			tr := newGoldenTranscript(width)
+			start := fixedNow()
+			tr.apply(goldenToolStart(start, acp.ToolCallUpdate{
+				Title:    "Run mcp_workflow_workflow_read",
+				Status:   acp.ToolStatusPending,
+				RawInput: json.RawMessage(`{"path":"README.md"}`),
+			}))
+			tr.apply(goldenToolUpdate(start.Add(2500*time.Millisecond), acp.ToolCallUpdate{
+				ToolCallID: "tc-9",
+				Status:     acp.ToolStatusCompleted,
+				Content:    goldenToolContent(2),
+			}))
+			checkGolden(t, goldenName("tool-merge", width), tr.render())
+		})
+	}
+}
+
+func TestGoldenNotice(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("notice", width), func(t *testing.T) {
+			tr := newGoldenTranscript(width)
+			tr.pushNotice("warning", "operator guidance needed before the workflow continues because the stage needs a handoff")
+			checkGolden(t, goldenName("notice", width), tr.render())
+		})
+	}
+}
+
+func TestGoldenBanner(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("banner", width), func(t *testing.T) {
+			tr := newGoldenTranscript(width)
+			tr.setModelContext("test/one", "test/one", "")
+			tr.pushBanner("research")
+			checkGolden(t, goldenName("banner", width), tr.render())
+		})
+	}
+}
+
+func TestGoldenBannerModel(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("banner-model", width), func(t *testing.T) {
+			tr := newGoldenTranscript(width)
+			tr.setModelContext("gemini-4-neon-high", "gemini-4-neon-medium", agyDriverName)
+			tr.pushBanner("research")
+			checkGolden(t, goldenName("banner-model", width), tr.render())
+		})
+	}
+}
+
+func TestGoldenModelLabelAcrossCommit(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("model-label", width), func(t *testing.T) {
+			tr := newGoldenTranscript(width)
+			tr.setModelContext("gemini-4-neon-high", "gemini-4-neon-medium", agyDriverName)
+			tr.apply(thoughtChunk("THINK-ALPHA reasoning about the repository layout in detail."))
+			tr.revealAll()
+			tr.apply(messageChunk("The stage answer arrives here."))
+			tr.revealAll()
+			tr.finishTurn()
+			first, ok := tr.commitPrefix()
+			if !ok {
+				t.Fatal("expected the first commit")
+			}
+			tr.apply(messageChunk("A second answer in the same model group."))
+			tr.revealAll()
+			tr.finishTurn()
+			second, ok := tr.commitPrefix()
+			if !ok {
+				t.Fatal("expected the second commit")
+			}
+			if strings.Count(first, "◆") != 1 {
+				t.Fatalf("first commit labels = %d, want 1", strings.Count(first, "◆"))
+			}
+			if strings.Contains(second, "◆") {
+				t.Fatalf("second commit repeated the label: %q", second)
+			}
+			checkGolden(t, goldenName("model-label", width), first+"\n"+second)
+		})
+	}
+}
+
+func TestGoldenRuleWorking(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("rule-working", width), func(t *testing.T) {
+			m, _, _ := newTestApp(t)
+			m.resize(width)
+			m.now = func() time.Time { return fixedNow() }
+			m.workStart = fixedNow().Add(-5 * time.Second)
+			m.startPend = true
+			m.run = newFakeRun()
+			checkGolden(t, goldenName("rule-working", width), m.rule())
+		})
+	}
+}
+
+func TestGoldenRuleIdle(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("rule-idle", width), func(t *testing.T) {
+			m, _, _ := newTestApp(t)
+			m.resize(width)
+			m.now = func() time.Time { return fixedNow() }
+			checkGolden(t, goldenName("rule-idle", width), m.rule())
+		})
+	}
+}
+
+func TestGoldenFooterAPI(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("footer-api", width), func(t *testing.T) {
+			footer := footerState{
+				cwd:     "/home/tester/project",
+				home:    "/home/tester",
+				branch:  "main",
+				model:   "deepseek/deepseek-chat",
+				effort:  "medium",
+				driver:  "api",
+				usage:   &usageData{Used: 42000, Size: 128000, Meta: &usageMetaData{PromptTokens: 12345, CompletionTokens: 6789}},
+				primary: "deepseek/deepseek-chat",
+			}
+			checkGolden(t, goldenName("footer-api", width), footer.render(width, newStyles()))
+		})
+	}
+}
+
+func TestGoldenFooterAgy(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("footer-agy", width), func(t *testing.T) {
+			footer := footerState{
+				cwd:     "/home/tester/project",
+				home:    "/home/tester",
+				branch:  "main",
+				model:   "gemini-4-neon-medium",
+				driver:  agyDriverName,
+				primary: "gemini-4-neon-medium",
+			}
+			checkGolden(t, goldenName("footer-agy", width), footer.render(width, newStyles()))
+		})
+	}
+}
+
+func TestGoldenFooterStage(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("footer-stage", width), func(t *testing.T) {
+			footer := footerState{
+				cwd:     "/home/tester/project",
+				home:    "/home/tester",
+				branch:  "main",
+				model:   "gemini-4-neon-high",
+				driver:  agyDriverName,
+				primary: "gemini-4-neon-medium",
+				effort:  "high",
+				usage:   &usageData{Used: 100, Size: 1000},
+			}
+			checkGolden(t, goldenName("footer-stage", width), footer.render(width, newStyles()))
+		})
+	}
+}
+
+func TestGoldenFooterRun(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("footer-run", width), func(t *testing.T) {
+			footer := footerState{
+				cwd:      "/home/tester/project",
+				home:     "/home/tester",
+				branch:   "main",
+				stage:    "research",
+				model:    "deepseek/deepseek-chat",
+				effort:   "medium",
+				statuses: map[string]string{"run": "Endmin run-1234: Research"},
+			}
+			checkGolden(t, goldenName("footer-run", width), footer.render(width, newStyles()))
+		})
+	}
+}
+
+func TestGoldenModelSelector(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("model-selector", width), func(t *testing.T) {
+			m, _, _ := newTestApp(t)
+			m.resize(width)
+			m.height = 40
+			m.now = func() time.Time { return fixedNow() }
+			m.models = []core.Model{{ID: "test/one", Name: "One"}, {ID: "test/two", Name: "Two"}}
+			m.openModelSelector()
+			checkGolden(t, goldenName("model-selector", width), m.content())
+		})
+	}
+}
+
+func TestGoldenAskDialog(t *testing.T) {
+	for _, width := range goldenWidths {
+		t.Run(goldenName("ask-dialog", width), func(t *testing.T) {
+			m, _, _ := newTestApp(t)
+			m.resize(width)
+			m.height = 40
+			m.now = func() time.Time { return fixedNow() }
+			m.ask("Branch name", false, "feature/refactor", func(string) tea.Cmd { return nil })
+			checkGolden(t, goldenName("ask-dialog", width), m.content())
+		})
+	}
+}
+
+func TestGoldenViewIdle(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.resize(120)
+	m.height = 40
+	m.layout.resize(40)
+	m.now = func() time.Time { return fixedNow() }
+	checkGolden(t, "view-idle-120", m.View().Content)
+}
+
+func TestGoldenViewBusy(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.resize(120)
+	m.height = 40
+	m.layout.resize(40)
+	m.now = func() time.Time { return fixedNow() }
+	m.startPend = true
+	m.activeRun = true
+	m.workStart = fixedNow().Add(-3 * time.Second)
+	m.run = newFakeRun()
+	m.tr.apply(messageChunk("Streaming the answer while the frame stays pinned to the bottom."))
+	m.tr.revealAll()
+	checkGolden(t, "view-busy-120", m.View().Content)
+}
+
+func TestGoldenJournalFixture(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "journal-v1.jsonl"))
+	if err != nil {
+		t.Fatalf("fixture: %v", err)
+	}
+	for _, width := range goldenWidths {
+		t.Run(goldenName("journal", width), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "journal-v1.jsonl")
+			if err := os.WriteFile(path, raw, 0o600); err != nil {
+				t.Fatalf("write fixture: %v", err)
+			}
+			m, _, _ := newPersistApp(t, Options{Sessions: &session.Store{Dir: t.TempDir()}})
+			m.resize(width)
+			m.now = func() time.Time { return fixedNow() }
+			cmd := m.resumeFrom(path)
+			body := ""
+			for _, msg := range execCmds(cmd) {
+				text := fmt.Sprint(msg)
+				if strings.HasPrefix(text, "{") && strings.HasSuffix(text, "}") && strings.Contains(text, "fixture user") {
+					body = text[1 : len(text)-1]
+				}
+			}
+			if body == "" {
+				t.Fatal("resume did not print the scrollback")
+			}
+			if m.journal == nil {
+				t.Fatal("resume did not reopen the journal")
+			}
+			checkGolden(t, goldenName("journal", width), body)
+		})
+	}
+}
