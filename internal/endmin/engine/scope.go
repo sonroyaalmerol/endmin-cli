@@ -17,19 +17,24 @@ const (
 	scopeCallChars   = 200
 	scopeDriftLimit  = 2
 	scopeTurnTimeout = 60 * time.Second
+	scopeFallback    = 4
 )
 
 type scopeTurnState struct {
-	stage  int
-	calls  []string
-	turns  int
-	drifts int
+	stage    int
+	calls    []string
+	last     string
+	turns    int
+	pending  int
+	fallback int
+	seen     bool
+	due      bool
+	drifts   int
 }
 
 func (e *Engine) scopeTurnBlock(ctx context.Context, marker ports.Marker, ev ToolCallEvent) *workflow.Block {
-	turn := e.cfg.ScopeTurn
 	cfg := e.cfg.Models.ScopeConfig()
-	if turn == nil || cfg.Mode == modelconfig.ScopeOff || fastBreakerAllowed(ev.ToolName) {
+	if e.cfg.ScopeTurn == nil || cfg.Mode == modelconfig.ScopeOff || fastBreakerAllowed(ev.ToolName) {
 		return nil
 	}
 	calls, due := e.recordScopeCall(marker, ev, cfg.EveryTurns)
@@ -43,7 +48,7 @@ func (e *Engine) scopeTurnBlock(ctx context.Context, marker ports.Marker, ev Too
 	checkCtx, cancel := context.WithTimeout(ctx, scopeTurnTimeout)
 	defer cancel()
 	label := workflow.Stages[marker.Stage].Label
-	inScope, reason, err := turn.Turn(checkCtx, workflow.Stages[marker.Stage].Name, string(contract), calls)
+	inScope, reason, err := e.cfg.ScopeTurn.Turn(checkCtx, workflow.Stages[marker.Stage].Name, string(contract), calls)
 	if err != nil || inScope {
 		e.resetScopeDrift(marker)
 		return nil
@@ -52,14 +57,16 @@ func (e *Engine) scopeTurnBlock(ctx context.Context, marker ports.Marker, ev Too
 	if reason == "" {
 		reason = "the agent left the stage work"
 	}
-	drift := e.recordScopeDrift(marker, cfg.Mode)
+	steer := fmt.Sprintf(workflow.ErrScopeDriftFmt, label, reason)
 	e.host.Notify(ports.LevelWarning, fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, reason))
-	if drift {
-		if err := e.reviseStage(marker, reason); err != nil {
-			e.host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
-		}
+	if !e.recordScopeDrift(marker, cfg.Mode) {
+		e.host.SendUserMessage(steer, ports.SendOpts{DeliverAs: DeliverAsSteer})
+		return nil
 	}
-	return &workflow.Block{Block: true, Reason: fmt.Sprintf(workflow.ErrScopeDriftFmt, label, reason)}
+	if err := e.reviseStage(marker, reason); err != nil {
+		e.host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+	}
+	return &workflow.Block{Block: true, Reason: steer}
 }
 
 func (e *Engine) recordScopeCall(marker ports.Marker, ev ToolCallEvent, every int) (string, bool) {
@@ -67,16 +74,53 @@ func (e *Engine) recordScopeCall(marker ports.Marker, ev ToolCallEvent, every in
 	e.scopeMu.Lock()
 	defer e.scopeMu.Unlock()
 	st := e.scopeState(marker)
+	if entry == st.last {
+		return "", false
+	}
+	st.last = entry
 	st.calls = append(st.calls, entry)
 	if len(st.calls) > scopeCalls {
 		st.calls = append([]string(nil), st.calls[len(st.calls)-scopeCalls:]...)
 	}
-	st.turns++
-	if st.turns < max(every, 1) {
+	st.pending++
+	if !st.seen {
+		st.fallback++
+		if st.fallback >= scopeFallback {
+			st.fallback = 0
+			st.advanceTurn(every)
+		}
+	}
+	if !st.due {
 		return "", false
 	}
-	st.turns = 0
+	st.due = false
 	return strings.Join(st.calls, "\n"), true
+}
+
+func (e *Engine) scopeTurnUsage(marker ports.Marker) {
+	cfg := e.cfg.Models.ScopeConfig()
+	if e.cfg.ScopeTurn == nil || cfg.Mode == modelconfig.ScopeOff {
+		return
+	}
+	e.scopeMu.Lock()
+	defer e.scopeMu.Unlock()
+	st := e.scopeState(marker)
+	st.seen = true
+	st.fallback = 0
+	if st.pending == 0 {
+		return
+	}
+	st.pending = 0
+	st.advanceTurn(cfg.EveryTurns)
+}
+
+func (st *scopeTurnState) advanceTurn(every int) {
+	st.turns++
+	if st.turns < max(every, 1) {
+		return
+	}
+	st.turns = 0
+	st.due = true
 }
 
 func (e *Engine) resetScopeDrift(marker ports.Marker) {

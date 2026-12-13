@@ -130,7 +130,11 @@ type fastStep struct {
 
 func (e *Engine) OnUsage(ctx context.Context, ev UsageEvent) {
 	marker, live := e.liveMarker()
-	if !live || marker.Stage != workflow.StageExecute {
+	if !live {
+		return
+	}
+	e.scopeTurnUsage(marker)
+	if marker.Stage != workflow.StageExecute {
 		return
 	}
 	prompt := max(ev.PromptTokens, 0)
