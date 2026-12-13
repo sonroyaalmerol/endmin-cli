@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -359,5 +360,41 @@ func TestSettleNeverDropsItems(t *testing.T) {
 	}
 	if c.Len() != 2 {
 		t.Fatalf("items = %d, want both kept", c.Len())
+	}
+}
+
+func TestRowCacheReusesUnchangedBlocks(t *testing.T) {
+	c := New(testCommon())
+	first := newStub("", RoleMember, "first block")
+	second := newStub("", RoleMember, "second block")
+	c.Append(first)
+	c.Append(second)
+	one, oneSpans, _ := c.rowSpans(40)
+	if len(oneSpans) != 2 {
+		t.Fatalf("spans = %#v", oneSpans)
+	}
+	firstRows := reflect.ValueOf(c.blocks[first].rows).Pointer()
+	secondVersion := c.blocks[second].version
+	two, _, _ := c.rowSpans(40)
+	if reflect.ValueOf(two).Pointer() != reflect.ValueOf(one).Pointer() {
+		t.Fatal("an unchanged transcript rebuilt its rows")
+	}
+	if got := c.Render(40); got != strings.Join(one, "\n") {
+		t.Fatalf("render = %q", got)
+	}
+	second.Bump()
+	three, _, _ := c.rowSpans(40)
+	if reflect.ValueOf(c.blocks[first].rows).Pointer() != firstRows {
+		t.Fatal("one item's bump rebuilt another item's block")
+	}
+	if c.blocks[second].version == secondVersion {
+		t.Fatal("the bumped block kept its cached rows")
+	}
+	if strings.Join(three, "\n") != strings.Join(one, "\n") {
+		t.Fatal("the bump changed the rendered rows")
+	}
+	c.Clear()
+	if len(c.blocks) != 0 {
+		t.Fatalf("blocks after clear = %d", len(c.blocks))
 	}
 }

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"reflect"
 	"strings"
 	"time"
 
@@ -28,6 +29,24 @@ type Span struct {
 	End   int
 }
 
+type cachedBlock struct {
+	width   int
+	version uint64
+	label   string
+	rows    []string
+}
+
+type rowView struct {
+	width   int
+	primary string
+	driver  string
+	gap     int
+	gen     uint64
+	rows    []string
+	spans   []Span
+	valid   bool
+}
+
 type Chat struct {
 	l            *list.List
 	common       *common.Common
@@ -43,10 +62,12 @@ type Chat struct {
 	rendered     int
 	settledState labelState
 	header       *HeaderItem
+	blocks       map[list.Item]cachedBlock
+	view         rowView
 }
 
 func New(c *common.Common) *Chat {
-	return &Chat{l: list.New(), common: c, md: common.NewMarkdown(*c.Styles), gap: styles.BlockGap}
+	return &Chat{l: list.New(), common: c, md: common.NewMarkdown(*c.Styles), gap: styles.BlockGap, blocks: map[list.Item]cachedBlock{}}
 }
 
 func (c *Chat) SetGap(n int) {
@@ -120,6 +141,8 @@ func (c *Chat) Clear() {
 	c.rendered = 0
 	c.settledState = labelState{}
 	c.header = nil
+	c.blocks = map[list.Item]cachedBlock{}
+	c.view = rowView{}
 }
 
 func (c *Chat) Restore(items []list.Item) {
@@ -441,31 +464,81 @@ func (c *Chat) RenderView(width, top, height int) (string, []Span, int) {
 }
 
 func (c *Chat) rowSpans(width int) ([]string, []Span, int) {
+	gen := c.transcriptGen()
+	if c.view.valid && c.view.width == width && c.view.primary == c.primary && c.view.driver == c.driver && c.view.gap == c.gap && c.view.gen == gen {
+		return c.view.rows, c.view.spans, len(c.view.rows)
+	}
 	inner := common.ContentWidth(width)
 	rows := make([]string, 0, 16)
 	spans := make([]Span, 0, c.l.Len())
+	seen := make(map[list.Item]bool, c.l.Len())
 	state := labelState{}
 	for index, item := range c.l.Items() {
+		if blockCacheable(item) {
+			seen[item] = true
+		}
 		label, next := c.labelFor(item, state)
 		state = next
-		text := c.l.RenderItem(inner, item)
-		if text == "" {
+		block := c.blockRows(item, width, inner, label)
+		if len(block) == 0 {
 			continue
 		}
-		if label != "" {
-			text = common.Fit(label, inner) + "\n" + text
-		}
-		text = common.FitBlock(c.frameBlock(text, item, width), width)
 		if len(rows) > 0 {
 			for i := 0; i < c.gap; i++ {
 				rows = append(rows, "")
 			}
 		}
 		start := len(rows)
-		rows = append(rows, common.WrapRows(text, width)...)
+		rows = append(rows, block...)
 		spans = append(spans, Span{Index: index, Start: start, End: len(rows)})
 	}
+	for item := range c.blocks {
+		if !seen[item] {
+			delete(c.blocks, item)
+		}
+	}
+	c.view = rowView{width: width, primary: c.primary, driver: c.driver, gap: c.gap, gen: gen, rows: rows, spans: spans, valid: true}
 	return rows, spans, len(rows)
+}
+
+func (c *Chat) transcriptGen() uint64 {
+	h := uint64(c.l.Len())*0x9e3779b97f4a7c15 + 1469598103934665603
+	for _, item := range c.l.Items() {
+		h ^= item.Version() + 0x9e3779b97f4a7c15 + (h << 6) + (h >> 2)
+	}
+	return h
+}
+
+func (c *Chat) blockRows(item list.Item, width, inner int, label string) []string {
+	version := item.Version()
+	cacheable := blockCacheable(item)
+	cached, ok := cachedBlock{}, false
+	if cacheable {
+		cached, ok = c.blocks[item]
+	}
+	if ok && cached.width == width && cached.version == version && cached.label == label {
+		return cached.rows
+	}
+	text := c.l.RenderItem(inner, item)
+	if text == "" {
+		return nil
+	}
+	if label != "" {
+		text = common.Fit(label, inner) + "\n" + text
+	}
+	text = common.FitBlock(c.frameBlock(text, item, width), width)
+	rows := common.WrapRows(text, width)
+	if cacheable {
+		c.blocks[item] = cachedBlock{width: width, version: version, label: label, rows: rows}
+	}
+	return rows
+}
+
+func blockCacheable(item list.Item) bool {
+	if item == nil {
+		return false
+	}
+	return reflect.TypeOf(item).Comparable()
 }
 
 func ready(item list.Item) bool {
