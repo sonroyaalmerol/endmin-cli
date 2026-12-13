@@ -1,0 +1,135 @@
+//go:build unix
+
+package session
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
+)
+
+func (s *Store) List(cwd string, all bool) ([]Info, error) {
+	if strings.TrimSpace(s.Dir) == "" {
+		return nil, ErrNoDir
+	}
+	groups, err := os.ReadDir(s.Dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	infos := make([]Info, 0, len(groups))
+	for _, group := range groups {
+		if !group.IsDir() {
+			continue
+		}
+		dir := filepath.Join(s.Dir, group.Name())
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if strings.HasSuffix(name, lockSuffix) || !strings.HasSuffix(name, journalSuffix) {
+				continue
+			}
+			info, err := readInfo(filepath.Join(dir, name), entry)
+			if err != nil {
+				continue
+			}
+			if !all && info.Cwd != cwd {
+				continue
+			}
+			infos = append(infos, info)
+		}
+	}
+	sort.Slice(infos, func(i, j int) bool {
+		if !infos[i].Modified.Equal(infos[j].Modified) {
+			return infos[i].Modified.After(infos[j].Modified)
+		}
+		return infos[i].Path < infos[j].Path
+	})
+	if len(infos) > listLimit {
+		infos = infos[:listLimit]
+	}
+	return infos, nil
+}
+
+func (s *Store) Latest(cwd string) (*Info, error) {
+	infos, err := s.List(cwd, false)
+	if err != nil {
+		return nil, err
+	}
+	if len(infos) == 0 {
+		return nil, nil
+	}
+	return &infos[0], nil
+}
+
+func readInfo(path string, entry fs.DirEntry) (Info, error) {
+	header, err := readHeader(path)
+	if err != nil {
+		return Info{}, err
+	}
+	stat, err := entry.Info()
+	if err != nil {
+		return Info{}, err
+	}
+	return Info{
+		Path:     path,
+		ID:       header.ID,
+		Cwd:      header.Cwd,
+		Title:    header.Title,
+		Created:  header.Created,
+		Modified: stat.ModTime(),
+		Size:     stat.Size(),
+		InUse:    journalInUse(path),
+	}, nil
+}
+
+func readHeader(path string) (Header, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return Header{}, err
+	}
+	reader := bufio.NewReaderSize(file, 8192)
+	line, readErr := reader.ReadBytes('\n')
+	closeErr := file.Close()
+	if readErr != nil && len(line) == 0 {
+		return Header{}, errors.Join(readErr, closeErr)
+	}
+	var record headerRecord
+	if err := json.Unmarshal(line, &record); err != nil {
+		return Header{}, errors.Join(err, closeErr)
+	}
+	if record.Type != recordHeader || record.ID == "" {
+		return Header{}, errors.Join(ErrInvalid, closeErr)
+	}
+	return Header{
+		Version: record.Version,
+		ID:      record.ID,
+		Created: record.Created,
+		Cwd:     record.Cwd,
+		AddDirs: record.AddDirs,
+		Title:   record.Title,
+	}, closeErr
+}
+
+func journalInUse(path string) bool {
+	unlock, err := filelock.TryLock(path + lockSuffix)
+	if err != nil {
+		return errors.Is(err, filelock.ErrLocked)
+	}
+	return unlock() != nil
+}

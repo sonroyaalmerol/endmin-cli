@@ -1,0 +1,70 @@
+//go:build unix
+
+package session
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
+)
+
+const (
+	recordHeader     = "header"
+	recordBlock      = "block"
+	recordCheckpoint = "checkpoint"
+	recordTurn       = "turn"
+	recordClose      = "close"
+
+	turnStart = "start"
+	turnEnd   = "end"
+
+	headerVersion = 1
+	titleLimit    = 120
+	channelBuffer = 1024
+	listLimit     = 500
+	lockSuffix    = ".lock"
+	journalSuffix = ".jsonl"
+	dirPrefix     = "--"
+	dirSeparator  = "-"
+)
+
+var (
+	ErrInUse   = fmt.Errorf("session: journal is open in another process: %w", filelock.ErrLocked)
+	ErrInvalid = errors.New("session: invalid journal")
+	ErrNoDir   = errors.New("session: store directory is required")
+)
+
+type Header struct {
+	Version int       `json:"v"`
+	ID      string    `json:"id"`
+	Created time.Time `json:"created"`
+	Cwd     string    `json:"cwd"`
+	AddDirs []string  `json:"addDirs,omitempty"`
+	Title   string    `json:"title,omitempty"`
+}
+
+type Log struct {
+	Header      Header
+	Blocks      []json.RawMessage
+	Checkpoint  json.RawMessage
+	Interrupted bool
+	Clean       bool
+}
+
+type Info struct {
+	Path     string
+	ID       string
+	Cwd      string
+	Title    string
+	Created  time.Time
+	Modified time.Time
+	Size     int64
+	InUse    bool
+}
+
+type Store struct {
+	Dir string
+}
