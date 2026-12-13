@@ -409,7 +409,6 @@ func TestGoldenModelSelector(t *testing.T) {
 			m, _, _ := newTestApp(t)
 			m.resize(size.W)
 			m.height = size.H
-			m.layout.resize(size.H)
 			m.relayout()
 			m.now = func() time.Time { return fixedNow() }
 			m.models = []core.Model{{ID: "test/one", Name: "One"}, {ID: "test/two", Name: "Two"}}
@@ -425,7 +424,6 @@ func TestGoldenAskDialog(t *testing.T) {
 			m, _, _ := newTestApp(t)
 			m.resize(size.W)
 			m.height = size.H
-			m.layout.resize(size.H)
 			m.relayout()
 			m.now = func() time.Time { return fixedNow() }
 			m.ask("Branch name", false, "feature/refactor", func(string) tea.Cmd { return nil })
@@ -439,7 +437,6 @@ func busyApp(t *testing.T, size goldenSize) Model {
 	m, _, _ := newTestApp(t)
 	m.resize(size.W)
 	m.height = size.H
-	m.layout.resize(size.H)
 	m.relayout()
 	m.now = func() time.Time { return fixedNow() }
 	m.startPend = true
@@ -457,7 +454,6 @@ func TestGoldenViewIdle(t *testing.T) {
 			m, _, _ := newTestApp(t)
 			m.resize(size.W)
 			m.height = size.H
-			m.layout.resize(size.H)
 			m.relayout()
 			m.now = func() time.Time { return fixedNow() }
 			checkGolden(t, goldenSizeName("view-idle", size), m.View().Content)
@@ -488,19 +484,17 @@ func TestGoldenJournalFixture(t *testing.T) {
 			m, _, _ := newPersistApp(t, Options{Sessions: &session.Store{Dir: t.TempDir()}})
 			m.resize(width)
 			m.now = func() time.Time { return fixedNow() }
-			cmd := m.resumeFrom(path)
-			body := ""
-			for _, msg := range execCmds(cmd) {
-				text := fmt.Sprint(msg)
-				if strings.HasPrefix(text, "{") && strings.HasSuffix(text, "}") && strings.Contains(text, "fixture user") {
-					body = text[1 : len(text)-1]
-				}
-			}
-			if body == "" {
-				t.Fatal("resume did not print the scrollback")
-			}
+			m.resumeFrom(path)
 			if m.journal == nil {
 				t.Fatal("resume did not reopen the journal")
+			}
+			items := m.ui.tr.Items()
+			if len(items) > 0 && itemKind(items[0]) == kindHeader {
+				items = items[1:]
+			}
+			body := m.ui.tr.RenderItems(items, width)
+			if body == "" {
+				t.Fatal("resume did not restore the scrollback")
 			}
 			checkGolden(t, goldenName("journal", width), body)
 		})

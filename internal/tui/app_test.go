@@ -188,8 +188,8 @@ func TestStreamingCommitsOnceAtTurnEnd(t *testing.T) {
 	if count := strings.Count(joined, "Hello, world"); count != 1 {
 		t.Fatalf("committed %d times: %q", count, joined)
 	}
-	if strings.Contains(stripped(m.View().Content), "Hello, world") {
-		t.Fatal("finalized text should not stay live")
+	if !strings.Contains(stripped(m.View().Content), "Hello, world") {
+		t.Fatal("the finalized text left the transcript")
 	}
 	if m.working() {
 		t.Fatal("model should be idle after the turn")
@@ -948,7 +948,6 @@ func TestContentClipsLiveRegionToHeight(t *testing.T) {
 			m, _, _ := newTestApp(t)
 			m.resize(size.w)
 			m.height = size.h
-			m.layout.resize(size.h)
 			m.relayout()
 			applyEvent(m.ui.tr, messageChunk(strings.Repeat("a long line of live assistant text that keeps streaming\n", 200)))
 			m.ui.tr.RevealAll()
@@ -1033,15 +1032,14 @@ func TestModelUpdateTracksSessionsAndPrimaryFallback(t *testing.T) {
 
 func firstShown(t *testing.T, tr interface{ Items() []list.Item }) int {
 	t.Helper()
-	items := tr.Items()
-	if len(items) == 0 {
-		t.Fatal("the transcript has no items")
+	for _, item := range tr.Items() {
+		shower, ok := item.(interface{ Shown() int })
+		if ok {
+			return shower.Shown()
+		}
 	}
-	shower, ok := items[0].(interface{ Shown() int })
-	if !ok {
-		t.Fatalf("item %T has no Shown method", items[0])
-	}
-	return shower.Shown()
+	t.Fatal("the transcript has no revealable item")
+	return 0
 }
 
 func pressKey(code rune) tea.KeyPressMsg {

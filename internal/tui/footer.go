@@ -13,16 +13,17 @@ import (
 )
 
 type footerState struct {
-	cwd      string
-	home     string
-	branch   string
-	stage    string
-	model    string
-	primary  string
-	effort   string
-	driver   string
-	usage    *usageData
-	statuses map[string]string
+	cwd        string
+	home       string
+	branch     string
+	stage      string
+	model      string
+	primary    string
+	effort     string
+	driver     string
+	usage      *usageData
+	statuses   map[string]string
+	hideStatus bool
 }
 
 func (f footerState) render(lay common.Layout, st styles.Styles) string {
@@ -35,7 +36,9 @@ func (f footerState) render(lay common.Layout, st styles.Styles) string {
 		if stats := f.statsLine(lay.Compact, content, st); stats != "" {
 			lines = append(lines, stats)
 		}
-		if status := f.statusLine(content, st); status != "" && !lay.Compact {
+	}
+	if !f.hideStatus {
+		if status := f.statusLine(content, st); status != "" {
 			lines = append(lines, status)
 		}
 	}

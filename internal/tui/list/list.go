@@ -67,6 +67,14 @@ func (l *List) SetGap(n int) {
 	l.gap = n
 }
 
+func (l *List) Prepend(item Item) {
+	if item == nil {
+		return
+	}
+	l.items = append([]Item{item}, l.items...)
+	l.rebuildIndex()
+}
+
 func (l *List) Append(item Item) {
 	if item == nil {
 		return

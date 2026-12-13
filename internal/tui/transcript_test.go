@@ -90,8 +90,11 @@ func (t *testChat) render() string {
 }
 
 func (t *testChat) commit() (string, []list.Item, bool) {
-	text, items := t.Chat.CommitReady(t.width)
-	return text, items, items != nil
+	items := t.Chat.Settle()
+	if items == nil {
+		return "", nil, false
+	}
+	return t.Chat.RenderSettled(t.width), items, true
 }
 
 func (t *testChat) commitPrefix() (string, bool) {
@@ -100,7 +103,11 @@ func (t *testChat) commitPrefix() (string, bool) {
 }
 
 func (t *testChat) commitAll() (string, []list.Item, bool) {
-	return t.Chat.CommitAll(t.width)
+	items := t.Chat.SettleAll()
+	if items == nil {
+		return "", nil, false
+	}
+	return t.Chat.RenderSettled(t.width), items, true
 }
 
 func (t *testChat) pushUser(text string) {
@@ -356,8 +363,11 @@ func TestTranscriptPushUserCommitsImmediately(t *testing.T) {
 	if !strings.Contains(stripped(committed), "hello") {
 		t.Fatalf("committed = %q", stripped(committed))
 	}
-	if tr.empty() != true {
-		t.Fatal("expected no live blocks")
+	if tr.empty() {
+		t.Fatal("the settled block was dropped")
+	}
+	if !strings.Contains(stripped(tr.render()), "hello world") {
+		t.Fatalf("render = %q", stripped(tr.render()))
 	}
 }
 

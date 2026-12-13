@@ -165,12 +165,13 @@ func TestBannerReactsToModelContextChanges(t *testing.T) {
 func TestPushUserCommitsImmediately(t *testing.T) {
 	c := New(testCommon())
 	c.PushUser("hello")
-	text, items := c.CommitReady(80)
+	items := c.Settle()
+	text := c.RenderSettled(80)
 	if len(items) != 1 || text == "" {
 		t.Fatalf("items = %d text = %q", len(items), text)
 	}
-	if !c.Empty() {
-		t.Fatal("the committed item stayed live")
+	if c.Empty() {
+		t.Fatal("the settled item was dropped")
 	}
 }
 
@@ -180,12 +181,13 @@ func TestCommitReadyStopsAtAnUnfinishedItem(t *testing.T) {
 	pending := newStub("", RoleMember, "pending")
 	pending.final = false
 	c.Append(pending)
-	text, items := c.CommitReady(80)
+	items := c.Settle()
+	text := c.RenderSettled(80)
 	if len(items) != 1 || text == "" {
 		t.Fatalf("items = %d text = %q", len(items), text)
 	}
-	if c.Len() != 1 {
-		t.Fatalf("live items = %d, want the pending item", c.Len())
+	if c.Len() != 2 || c.Last() != pending {
+		t.Fatalf("items = %d, want the pending item kept", c.Len())
 	}
 }
 
@@ -204,12 +206,14 @@ func TestLabelNotRepeatedAcrossCommits(t *testing.T) {
 	c := New(testCommon())
 	c.SetModelContext("agent-high", "primary-model", "")
 	c.Append(newStub("agent-high", RoleMember, "first part"))
-	first, items := c.CommitReady(120)
+	items := c.Settle()
+	first := c.RenderSettled(120)
 	if len(items) != 1 {
 		t.Fatalf("items = %d", len(items))
 	}
 	c.Append(newStub("agent-high", RoleMember, "second part"))
-	second, _ := c.CommitReady(120)
+	c.Settle()
+	second := c.RenderSettled(120)
 	if strings.Count(first, "◆") != 1 {
 		t.Fatalf("first = %q", first)
 	}
@@ -301,7 +305,8 @@ func TestClearResetsTheLabelState(t *testing.T) {
 	c := New(testCommon())
 	c.SetModelContext("agent-high", "primary-model", "")
 	c.Append(newStub("agent-high", RoleMember, "answer"))
-	c.CommitReady(120)
+	c.Settle()
+	c.RenderSettled(120)
 	c.Clear()
 	c.Append(newStub("agent-high", RoleMember, "answer"))
 	if strings.Count(plain(c.Render(120)), "◆") != 1 {
@@ -311,4 +316,48 @@ func TestClearResetsTheLabelState(t *testing.T) {
 
 func plain(text string) string {
 	return ansi.Strip(text)
+}
+
+func TestRenderViewSeparatesBlocksAndReportsSpans(t *testing.T) {
+	c := New(testCommon())
+	c.PushNotice("info", "first block")
+	c.PushNotice("info", "second block")
+	view, spans, total := c.RenderView(40, 0, 100)
+	rows := strings.Split(view, "\n")
+	if len(rows) != total {
+		t.Fatalf("rows = %d, total = %d", len(rows), total)
+	}
+	if len(spans) != 2 {
+		t.Fatalf("spans = %#v", spans)
+	}
+	if spans[1].Start != spans[0].End+1 {
+		t.Fatalf("span gap = %#v", spans)
+	}
+	if rows[spans[0].End] != "" {
+		t.Fatalf("gap row = %q, want blank", rows[spans[0].End])
+	}
+	clipped, _, _ := c.RenderView(40, spans[1].Start, 1)
+	if got := strings.Split(clipped, "\n"); len(got) != 1 || !strings.Contains(plain(clipped), "second block") {
+		t.Fatalf("clipped = %q", clipped)
+	}
+}
+
+func TestSettleNeverDropsItems(t *testing.T) {
+	c := New(testCommon())
+	c.PushUser("first")
+	first := c.Settle()
+	if len(first) != 1 || c.Len() != 1 {
+		t.Fatalf("first = %d items = %d", len(first), c.Len())
+	}
+	c.PushUser("second")
+	second := c.Settle()
+	if len(second) != 1 || c.Len() != 2 {
+		t.Fatalf("second = %d items = %d", len(second), c.Len())
+	}
+	if len(c.Settle()) != 0 {
+		t.Fatal("settle repeated a settled item")
+	}
+	if c.Len() != 2 {
+		t.Fatalf("items = %d, want both kept", c.Len())
+	}
 }

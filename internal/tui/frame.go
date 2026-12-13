@@ -13,77 +13,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
-
-type frameLayout struct {
-	width   int
-	height  int
-	frame   int
-	printed int
-}
-
-func (l *frameLayout) fit(contentRows int) {
-	if contentRows < 0 {
-		contentRows = 0
-	}
-	if contentRows > l.height {
-		contentRows = l.height
-	}
-	if contentRows > l.frame {
-		l.frame = contentRows
-	}
-	if l.frame > l.height {
-		l.frame = l.height
-	}
-}
-
-func (l *frameLayout) consume(rows, contentRows int) {
-	if rows < 0 {
-		rows = 0
-	}
-	l.printed += rows
-	l.frame -= rows
-	if l.frame < contentRows {
-		l.frame = contentRows
-	}
-	if l.frame < 0 {
-		l.frame = 0
-	}
-	if l.frame > l.height {
-		l.frame = l.height
-	}
-}
-
-func (l *frameLayout) pad(content string) string {
-	rows := common.VisualRows(content, l.width)
-	padding := l.frame - rows
-	if padding < 0 {
-		padding = 0
-	}
-	return strings.Repeat("\n", padding) + content
-}
-
-func (l *frameLayout) resize(height int) {
-	if height < 0 {
-		height = 0
-	}
-	previous := l.height
-	l.height = height
-	if l.frame == 0 {
-		l.frame = height
-		return
-	}
-	if height > previous && l.printed < height {
-		l.frame = height - l.printed
-	}
-	if l.frame > height {
-		l.frame = height
-	}
-	if l.frame < 0 {
-		l.frame = 0
-	}
-}
 
 func (a *ui) header() string {
 	lay := a.lay
@@ -103,9 +35,6 @@ func (a *ui) header() string {
 		}
 		lines = append(lines, a.st.Base.Dim.Render(common.Fit(line, content)))
 	}
-	for i := range lines {
-		lines[i] = common.Indent(lines[i], styles.Gutter)
-	}
 	return strings.Join(lines, "\n")
 }
 
@@ -116,73 +45,103 @@ func (a *ui) headerVersion() string {
 	return a.opts.Version
 }
 
-func (a *ui) printed(text string) tea.Cmd {
-	text = common.FitBlock(text, a.width)
-	a.layout.consume(common.VisualRows(text, a.width), a.contentRows())
-	return tea.Println(text)
-}
-
-func (a *ui) contentRows() int {
-	return common.VisualRows(a.content(), a.width)
-}
-func (a *ui) resize(width int) {
-	if width <= 0 {
-		return
-	}
-	a.width = width
-	a.layout.width = width
-	a.lay = common.NewLayout(width, a.height)
-	a.ed.setSize(width, styles.EditorMaxRows)
-}
-
-func (a *ui) commitCmd() tea.Cmd {
-	text, items := a.tr.CommitReady(a.width)
-	if items == nil {
-		return nil
-	}
-	if last := lastAssistantText(items); last != "" {
-		a.lastAssistant = last
-	}
-	a.persistBlocks(items)
-	if text == "" {
-		return nil
-	}
-	a.committed = append(a.committed, text)
-	return a.printed(text)
-}
-
-func (a *ui) view() string {
-	content := a.content()
-	a.layout.fit(common.VisualRows(content, a.width))
-	return a.layout.pad(content)
-}
-
 func (a *ui) relayout() {
 	a.lay = common.NewLayout(a.width, a.height)
-	parts := a.chrome(0)
+	a.tr.SetHeader(a.header())
 	level := 0
-	for level = 1; level <= maxChromeLevel; level++ {
-		if a.height-rowsOf(parts, a.width) >= styles.LiveMinRows {
+	for level < maxChromeLevel {
+		if a.height-rowsOf(a.chrome(level), a.width)-1 >= styles.LiveMinRows {
 			break
 		}
-		parts = a.chrome(level)
+		level++
 	}
 	a.level = level
-	a.viewH = max(styles.LiveMinRows, a.height-rowsOf(parts, a.width))
+	chromeRows := rowsOf(a.chrome(level), a.width)
+	a.viewH = max(styles.LiveMinRows, a.height-chromeRows-1)
 	editorRows := styles.EditorMaxRows
 	if level >= 3 {
 		editorRows = 1
 	}
 	a.ed.setSize(a.width, editorRows)
+	_, _, total := a.tr.RenderView(a.width, 0, 0)
+	a.total = total
+	maxTop := max(total-a.viewH, 0)
+	if a.follow {
+		a.top = maxTop
+	}
+	if a.top > maxTop {
+		a.top = maxTop
+	}
+	if a.top < 0 {
+		a.top = 0
+	}
+}
+
+func (a *ui) resize(width int) {
+	if width <= 0 {
+		return
+	}
+	a.width = width
+	a.lay = common.NewLayout(width, a.height)
+}
+
+func (a *ui) commitCmd() tea.Cmd {
+	items := a.tr.Settle()
+	if len(items) == 0 {
+		return nil
+	}
+	if last := lastAssistantText(items); last != "" {
+		a.lastAssistant = last
+	}
+	persisted := make([]list.Item, 0, len(items))
+	for _, item := range items {
+		if itemKind(item) == kindHeader {
+			continue
+		}
+		persisted = append(persisted, item)
+	}
+	a.persistBlocks(persisted)
+	if text := a.tr.RenderSettled(a.width); text != "" {
+		a.committed = append(a.committed, text)
+	}
+	return nil
+}
+
+func (a *ui) view() string {
+	top := a.top
+	if a.follow {
+		top = max(a.total-a.viewH, 0)
+	}
+	rows, _, _ := a.tr.RenderView(a.width, top, a.viewH)
+	lines := common.WrapRows(rows, a.width)
+	for len(lines) < a.viewH {
+		lines = append(lines, "")
+	}
+	if len(lines) > a.viewH {
+		lines = lines[:a.viewH]
+	}
+	parts := append([]string{strings.Join(lines, "\n"), ""}, a.chrome(a.level)...)
+	return strings.Join(parts, "\n")
 }
 
 func (a *ui) content() string {
-	parts := a.chrome(a.level)
-	budget := max(styles.LiveMinRows, a.height-rowsOf(parts, a.width))
-	if live := common.FitBlock(a.liveView(budget), a.width); live != "" {
-		parts = append([]string{live}, parts...)
+	return a.view()
+}
+
+func (a *ui) pageStep() int {
+	return max(a.viewH-2, 1)
+}
+
+func (a *ui) scrollBy(delta int) {
+	maxTop := max(a.total-a.viewH, 0)
+	a.top += delta
+	if a.top > maxTop {
+		a.top = maxTop
 	}
-	return strings.Join(parts, "\n")
+	if a.top < 0 {
+		a.top = 0
+	}
+	a.follow = a.top >= maxTop
 }
 
 const maxChromeLevel = 4
@@ -220,7 +179,9 @@ func (a *ui) chrome(level int) []string {
 	if level >= maxChromeLevel {
 		lay.Short = true
 	}
-	parts = append(parts, common.FitBlock(a.footerState().render(lay, a.st), a.width))
+	footer := a.footerState()
+	footer.hideStatus = level >= maxChromeLevel
+	parts = append(parts, common.FitBlock(footer.render(lay, a.st), a.width))
 	return parts
 }
 
@@ -243,10 +204,6 @@ func (a *ui) queuedSummary() string {
 	return common.Indent(a.st.Base.Dim.Render(common.Fit(line, a.lay.Content())), styles.Gutter)
 }
 
-func (a *ui) liveView(budget int) string {
-	return a.tr.RenderLive(a.width, budget)
-}
-
 func rowsOf(parts []string, width int) int {
 	rows := 0
 	for _, part := range parts {
@@ -263,20 +220,24 @@ func (a *ui) plainRule() string {
 }
 
 func (a *ui) rule() string {
-	if !a.working() {
-		return a.plainRule()
+	frame := ""
+	labels := make([]string, 0, 4)
+	if a.working() {
+		now := a.currentTime()
+		frame = anim.Frame(now)
+		elapsed := int(now.Sub(a.workStart) / time.Second)
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		labels = append(labels, fmt.Sprintf("Working… %ds", elapsed))
+		if a.run != nil {
+			labels = append([]string{fmt.Sprintf("Working… %ds · esc to interrupt", elapsed)}, labels...)
+		}
+		labels = append(labels, fmt.Sprintf("%ds", elapsed))
 	}
-	now := a.currentTime()
-	frame := anim.Frame(now)
-	elapsed := int(now.Sub(a.workStart) / time.Second)
-	if elapsed < 0 {
-		elapsed = 0
+	if !a.follow {
+		labels = append(labels, "↓ more")
 	}
-	labels := []string{fmt.Sprintf("Working… %ds", elapsed)}
-	if a.run != nil {
-		labels = append([]string{fmt.Sprintf("Working… %ds · esc to interrupt", elapsed)}, labels...)
-	}
-	labels = append(labels, fmt.Sprintf("%ds", elapsed))
 	chosen := ""
 	for _, label := range labels {
 		if ansi.StringWidth("── "+frame+" "+label+" ") <= a.width {
@@ -284,12 +245,19 @@ func (a *ui) rule() string {
 			break
 		}
 	}
+	if frame == "" && chosen == "" {
+		return a.plainRule()
+	}
 	labelPart := ""
 	if chosen != "" {
 		labelPart = " " + chosen
 	}
 	pad := max(a.width-ansi.StringWidth("── "+frame+labelPart)-1, 0)
-	return a.st.Rule.Dim.Render("── ") + a.st.Rule.Accent.Render(frame) + a.st.Rule.Dim.Render(labelPart+" ") + a.st.Rule.Dim.Render(strings.Repeat("─", pad))
+	accent := a.st.Rule.Accent.Render(frame)
+	if frame == "" {
+		accent = ""
+	}
+	return a.st.Rule.Dim.Render("── ") + accent + a.st.Rule.Dim.Render(labelPart+" ") + a.st.Rule.Dim.Render(strings.Repeat("─", pad))
 }
 
 func (a *ui) queuedView() string {

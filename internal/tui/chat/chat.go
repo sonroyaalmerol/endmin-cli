@@ -22,18 +22,27 @@ type labelState struct {
 	has   bool
 }
 
+type Span struct {
+	Index int
+	Start int
+	End   int
+}
+
 type Chat struct {
-	l         *list.List
-	common    *common.Common
-	md        *common.Markdown
-	current   string
-	primary   string
-	driver    string
-	expand    bool
-	hideThink bool
-	now       time.Time
-	state     labelState
-	gap       int
+	l            *list.List
+	common       *common.Common
+	md           *common.Markdown
+	current      string
+	primary      string
+	driver       string
+	expand       bool
+	hideThink    bool
+	now          time.Time
+	gap          int
+	settled      int
+	rendered     int
+	settledState labelState
+	header       *HeaderItem
 }
 
 func New(c *common.Common) *Chat {
@@ -107,12 +116,34 @@ func (c *Chat) Items() []list.Item {
 
 func (c *Chat) Clear() {
 	c.l.Clear()
-	c.state = labelState{}
+	c.settled = 0
+	c.rendered = 0
+	c.settledState = labelState{}
+	c.header = nil
 }
 
 func (c *Chat) Restore(items []list.Item) {
 	for _, item := range items {
 		c.l.Append(item)
+	}
+	c.settled = c.l.Len()
+	c.rendered = c.settled
+}
+
+func (c *Chat) SetHeader(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if c.header != nil {
+		c.header.SetText(text)
+		return
+	}
+	shift := c.l.Len() > 0
+	c.header = NewHeaderItem(c.common, c.md, text)
+	c.l.Prepend(c.header)
+	if shift {
+		c.settled++
+		c.rendered++
 	}
 }
 
@@ -312,8 +343,12 @@ func (c *Chat) FinishTurn() {
 }
 
 func (c *Chat) Render(width int) string {
-	text, _ := c.renderSequence(c.l.Items(), width, c.state)
-	return text
+	rows, _, _ := c.rowSpans(width)
+	return strings.Join(rows, "\n")
+}
+
+func (c *Chat) RenderAll(width int) string {
+	return c.Render(width)
 }
 
 func (c *Chat) RenderLive(width, budget int) string {
@@ -331,31 +366,106 @@ func (c *Chat) RenderLive(width, budget int) string {
 	return strings.Join(lines, "\n")
 }
 
-func (c *Chat) CommitReady(width int) (string, []list.Item) {
+func (c *Chat) Settle() []list.Item {
 	items := c.l.Items()
-	count := 0
+	count := c.settled
 	for count < len(items) && ready(items[count]) {
 		count++
 	}
-	if count == 0 {
-		return "", nil
+	if count <= c.settled {
+		return nil
 	}
-	text, state := c.renderSequence(items[:count], width, c.state)
-	c.state = state
-	return text, c.l.DropPrefix(count)
+	out := append([]list.Item(nil), items[c.settled:count]...)
+	c.settled = count
+	return out
 }
 
-func (c *Chat) CommitAll(width int) (string, []list.Item, bool) {
+func (c *Chat) SettleAll() []list.Item {
 	c.RevealAll()
 	for _, item := range c.l.Items() {
 		if final, ok := item.(Finalizable); ok && !final.Final() {
 			final.SetFinal(true)
 		}
 	}
-	text, state := c.renderSequence(c.l.Items(), width, c.state)
-	c.state = state
-	dropped := c.l.DropPrefix(c.l.Len())
-	return text, dropped, len(dropped) > 0
+	items := c.l.Items()
+	if c.settled >= len(items) {
+		return nil
+	}
+	out := append([]list.Item(nil), items[c.settled:]...)
+	c.settled = len(items)
+	return out
+}
+
+func (c *Chat) RenderSettled(width int) string {
+	items := c.l.Items()
+	if c.settled > len(items) {
+		c.settled = len(items)
+	}
+	if c.rendered > c.settled {
+		c.rendered = c.settled
+	}
+	visible := make([]list.Item, 0, c.settled-c.rendered)
+	for _, item := range items[c.rendered:c.settled] {
+		if _, ok := item.(*HeaderItem); ok {
+			continue
+		}
+		visible = append(visible, item)
+	}
+	text, state := c.renderSequence(visible, width, c.settledState)
+	c.settledState = state
+	c.rendered = c.settled
+	return text
+}
+
+func (c *Chat) RenderItems(items []list.Item, width int) string {
+	text, _ := c.renderSequence(items, width, labelState{})
+	return text
+}
+
+func (c *Chat) RenderView(width, top, height int) (string, []Span, int) {
+	rows, spans, total := c.rowSpans(width)
+	if height <= 0 {
+		return "", spans, total
+	}
+	if top < 0 {
+		top = 0
+	}
+	end := top + height
+	if end > total {
+		end = total
+	}
+	if top >= end {
+		return "", spans, total
+	}
+	return strings.Join(rows[top:end], "\n"), spans, total
+}
+
+func (c *Chat) rowSpans(width int) ([]string, []Span, int) {
+	inner := common.ContentWidth(width)
+	rows := make([]string, 0, 16)
+	spans := make([]Span, 0, c.l.Len())
+	state := labelState{}
+	for index, item := range c.l.Items() {
+		label, next := c.labelFor(item, state)
+		state = next
+		text := c.l.RenderItem(inner, item)
+		if text == "" {
+			continue
+		}
+		if label != "" {
+			text = common.Fit(label, inner) + "\n" + text
+		}
+		text = common.FitBlock(c.frameBlock(text, item, width), width)
+		if len(rows) > 0 {
+			for i := 0; i < c.gap; i++ {
+				rows = append(rows, "")
+			}
+		}
+		start := len(rows)
+		rows = append(rows, common.WrapRows(text, width)...)
+		spans = append(spans, Span{Index: index, Start: start, End: len(rows)})
+	}
+	return rows, spans, len(rows)
 }
 
 func ready(item list.Item) bool {

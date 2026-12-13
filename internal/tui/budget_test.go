@@ -29,6 +29,7 @@ func budgetApp(t *testing.T, size goldenSize) Model {
 
 func assertFrameBudget(t *testing.T, m Model, size goldenSize) {
 	t.Helper()
+	m.relayout()
 	content := m.View().Content
 	assertFits(t, "frame", content, size.W)
 	if rows := common.VisualRows(content, size.W); rows > size.H {
@@ -62,7 +63,6 @@ func TestFrameBudgetShrinksEditorWhenShort(t *testing.T) {
 	m.comp.close()
 	m.resize(40)
 	m.height = 8
-	m.layout.resize(8)
 	m.relayout()
 	content := m.View().Content
 	if rows := common.VisualRows(content, 40); rows > 8 {

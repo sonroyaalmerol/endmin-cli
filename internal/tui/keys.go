@@ -20,6 +20,8 @@ type GlobalKeys struct {
 	ToggleThinking key.Binding
 	Suspend        key.Binding
 	ExternalEditor key.Binding
+	ScrollUp       key.Binding
+	ScrollDown     key.Binding
 }
 
 type EditorKeys struct {
@@ -86,6 +88,8 @@ func newKeyMap() KeyMap {
 			ToggleThinking: key.NewBinding(key.WithKeys("ctrl+t"), key.WithHelp("ctrl+t", "toggle thinking")),
 			Suspend:        key.NewBinding(key.WithKeys("ctrl+z"), key.WithHelp("ctrl+z", "suspend")),
 			ExternalEditor: key.NewBinding(key.WithKeys("ctrl+g"), key.WithHelp("ctrl+g", "external editor")),
+			ScrollUp:       key.NewBinding(key.WithKeys("pgup"), key.WithHelp("pgup", "scroll up")),
+			ScrollDown:     key.NewBinding(key.WithKeys("pgdown"), key.WithHelp("pgdown", "scroll down")),
 		},
 		Editor: EditorKeys{
 			Submit:        key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "send")),

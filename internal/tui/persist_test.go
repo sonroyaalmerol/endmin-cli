@@ -5,7 +5,6 @@ package tui
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -217,9 +216,8 @@ func TestContinueReplaysAndResumes(t *testing.T) {
 		t.Fatal("continue should return a command")
 	}
 	msgs := execCmds(cmd)
-	text := fmt.Sprint(msgs)
-	if !strings.Contains(stripped(text), "earlier answer") {
-		t.Fatalf("replay = %q, want the saved blocks", stripped(text))
+	if text := stripped(m.ui.tr.RenderAll(m.width)); !strings.Contains(text, "earlier answer") {
+		t.Fatalf("replay = %q, want the saved blocks", text)
 	}
 	for _, msg := range msgs {
 		m = step(t, m, msg)

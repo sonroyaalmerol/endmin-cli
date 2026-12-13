@@ -112,10 +112,12 @@ type ui struct {
 	keys   KeyMap
 	width  int
 	height int
-	layout frameLayout
 	lay    common.Layout
 	level  int
 	viewH  int
+	top    int
+	total  int
+	follow bool
 
 	tr          *chat.Chat
 	common      *common.Common
@@ -158,6 +160,7 @@ func New(ctx context.Context, opts Options) Model {
 		keys:          DefaultKeyMap(),
 		width:         styles.DefaultWidth,
 		height:        styles.DefaultHeight,
+		follow:        true,
 		lay:           common.NewLayout(styles.DefaultWidth, styles.DefaultHeight),
 		model:         opts.Model,
 		primary:       opts.Model,
@@ -214,6 +217,12 @@ func Run(ctx context.Context, opts Options, in io.Reader, out io.Writer) error {
 	final, err := program.Run()
 	if done, ok := final.(Model); ok {
 		done.shutdown()
+		width := common.WidthOr(done.width)
+		if text := common.FitBlock(done.tr.RenderAll(width), width); text != "" {
+			if _, writeErr := io.WriteString(out, text+"\n"); writeErr != nil {
+				err = writeErr
+			}
+		}
 	}
 	if err != nil && (errors.Is(err, tea.ErrProgramKilled) || errors.Is(err, tea.ErrInterrupted)) {
 		return nil
@@ -248,17 +257,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		first := m.ui.layout.height == 0
 		m.ui.resize(msg.Width)
 		m.ui.height = msg.Height
 		m.ui.lay = common.NewLayout(msg.Width, msg.Height)
-		m.ui.layout.resize(msg.Height)
-		if first {
-			if msg.Height > 0 {
-				return m, m.ui.printed(m.ui.header())
-			}
-			return m, nil
-		}
 		return m, nil
 	case tea.KeyPressMsg:
 		return m, m.ui.handleKey(msg)
@@ -365,6 +366,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) View() tea.View {
 	view := tea.NewView(m.ui.view())
+	view.AltScreen = true
 	view.KeyboardEnhancements = tea.KeyboardEnhancements{ReportEventTypes: true}
 	return view
 }
@@ -437,16 +439,16 @@ func (a *ui) local(name, arg string) tea.Cmd {
 
 func (a *ui) newSession() tea.Cmd {
 	closeCmd := a.closeRunCmd()
-	flushed := a.flushTranscript()
+	a.settleTranscript()
 	a.closeJournal(true)
 	a.resetSession()
+	a.tr.Clear()
+	a.tr.SetHeader(a.header())
+	a.follow = true
 	a.notice("info", "new session")
 	cmds := make([]tea.Cmd, 0, 3)
 	if closeCmd != nil {
 		cmds = append(cmds, closeCmd)
-	}
-	if flushed != "" {
-		cmds = append(cmds, a.printed(flushed))
 	}
 	cmds = append(cmds, a.commitCmd())
 	return tea.Batch(cmds...)
@@ -497,6 +499,12 @@ func (a *ui) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 	switch {
+	case key.Matches(msg, km.Global.ScrollUp):
+		a.scrollBy(-a.pageStep())
+		return nil
+	case key.Matches(msg, km.Global.ScrollDown):
+		a.scrollBy(a.pageStep())
+		return nil
 	case key.Matches(msg, km.Editor.Submit):
 		if a.ed.empty() {
 			return nil

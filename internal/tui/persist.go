@@ -19,7 +19,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 const (
@@ -31,6 +30,7 @@ const (
 	kindPlan        = "plan"
 	kindNotice      = "notice"
 	kindBanner      = "banner"
+	kindHeader      = "header"
 	inUseSuffix     = " (open)"
 )
 
@@ -240,13 +240,26 @@ func (a *ui) closeJournal(clean bool) {
 	a.lastCP = nil
 }
 
-func (a *ui) flushTranscript() string {
-	text, blocks, ok := a.tr.CommitAll(a.width)
-	if !ok {
-		return ""
+func (a *ui) settleTranscript() []list.Item {
+	items := a.tr.SettleAll()
+	if len(items) == 0 {
+		return nil
 	}
-	a.persistBlocks(blocks)
-	return text
+	if last := lastAssistantText(items); last != "" {
+		a.lastAssistant = last
+	}
+	persisted := make([]list.Item, 0, len(items))
+	for _, item := range items {
+		if itemKind(item) == kindHeader {
+			continue
+		}
+		persisted = append(persisted, item)
+	}
+	a.persistBlocks(persisted)
+	if text := a.tr.RenderSettled(a.width); text != "" {
+		a.committed = append(a.committed, text)
+	}
+	return items
 }
 
 func (a *ui) journalFailed(err error) {
@@ -296,7 +309,7 @@ func (a *ui) resumeFrom(path string) tea.Cmd {
 	}
 	self := a.journalPath() == path && path != ""
 	if self {
-		a.flushTranscript()
+		a.settleTranscript()
 		a.closeJournal(true)
 	}
 	journal, log, err := store.Open(path)
@@ -314,15 +327,12 @@ func (a *ui) resumeFrom(path string) tea.Cmd {
 		}
 	}
 	closeCmd := a.closeRunCmd()
-	flushed := a.flushTranscript()
+	a.settleTranscript()
 	a.closeJournal(true)
 	a.resetSession()
 	cmds := make([]tea.Cmd, 0, 4)
 	if closeCmd != nil {
 		cmds = append(cmds, closeCmd)
-	}
-	if flushed != "" {
-		cmds = append(cmds, a.printed(flushed))
 	}
 	a.journal = journal
 	a.lastCP = append([]byte(nil), log.Checkpoint...)
@@ -345,7 +355,7 @@ func (a *ui) resumeFrom(path string) tea.Cmd {
 	if last := lastAssistantSaved(blocks); last != "" {
 		a.lastAssistant = last
 	}
-	replay := a.replayText(blocks, path)
+	a.restoreTranscript(blocks, path)
 	if log.Interrupted {
 		a.journalFailed(journal.TurnEnd())
 		a.inTurn = false
@@ -361,9 +371,6 @@ func (a *ui) resumeFrom(path string) tea.Cmd {
 			Entries:     checkpoint.Checkpoint.Entries,
 			Interrupted: log.Interrupted,
 		},
-	}
-	if replay != "" {
-		cmds = append(cmds, a.printed(replay))
 	}
 	cmds = append(cmds, a.startTask(task), a.loadFiles(), a.commitCmd())
 	return tea.Batch(cmds...)
@@ -420,29 +427,19 @@ func lastAssistantSaved(blocks []savedBlock) string {
 	return text
 }
 
-func (a *ui) replayText(blocks []savedBlock, path string) string {
+func (a *ui) restoreTranscript(blocks []savedBlock, path string) {
+	a.tr.Clear()
+	a.tr.SetHeader(a.header())
 	skipped := 0
 	if len(blocks) > savedBlockLimit {
 		skipped = len(blocks) - savedBlockLimit
 		blocks = blocks[len(blocks)-savedBlockLimit:]
 	}
-	parts := make([]string, 0, 2)
 	if skipped > 0 {
-		parts = append(parts, common.Indent(a.st.Base.Dim.Render(fmt.Sprintf("… %d earlier blocks in %s", skipped, path)), styles.Gutter))
+		a.tr.PushNotice("", fmt.Sprintf("… %d earlier blocks in %s", skipped, path))
 	}
-	if rendered := a.renderBlocks(blocks); rendered != "" {
-		parts = append(parts, rendered)
-	}
-	return strings.Join(parts, strings.Repeat("\n", styles.BlockGap+1))
-}
-
-func (a *ui) renderBlocks(blocks []savedBlock) string {
-	c := chat.New(a.common)
-	c.SetOptions(a.expandTools, a.hideThink)
-	c.SetModelContext(a.model, a.primary, a.driver)
-	c.Restore(a.restoreItems(blocks))
-	text, _ := c.CommitReady(a.width)
-	return text
+	a.tr.Restore(a.restoreItems(blocks))
+	a.follow = true
 }
 
 type restoreContext struct {

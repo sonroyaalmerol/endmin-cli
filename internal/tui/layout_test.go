@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
@@ -31,57 +30,6 @@ func TestVisualRows(t *testing.T) {
 				t.Fatalf("common.VisualRows(%q, %d) = %d, want %d", tc.text, tc.width, got, tc.want)
 			}
 		})
-	}
-}
-
-func TestFramePadKeepsFrameHeight(t *testing.T) {
-	layout := frameLayout{width: 80, height: 40, frame: 10}
-	content := "one\ntwo\nthree\nfooter"
-	padded := layout.pad(content)
-	if got := common.VisualRows(padded, 80); got != layout.frame {
-		t.Fatalf("padded rows = %d, want %d", got, layout.frame)
-	}
-	if !strings.HasSuffix(padded, content) {
-		t.Fatalf("padded content does not end with the original content")
-	}
-}
-
-func TestFrameConsumeShrinksToContent(t *testing.T) {
-	layout := frameLayout{width: 80, height: 40, frame: 10}
-	layout.consume(3, 6)
-	if layout.frame != 7 {
-		t.Fatalf("frame = %d, want 7", layout.frame)
-	}
-	layout.consume(5, 6)
-	if layout.frame != 6 {
-		t.Fatalf("frame = %d, want the content height 6", layout.frame)
-	}
-	if layout.printed != 8 {
-		t.Fatalf("printed = %d, want 8", layout.printed)
-	}
-}
-
-func TestFrameKeepsHeightWhenContentShrinks(t *testing.T) {
-	layout := frameLayout{width: 80, height: 40, frame: 10}
-	layout.fit(4)
-	if layout.frame != 10 {
-		t.Fatalf("frame = %d, want 10", layout.frame)
-	}
-}
-
-func TestFrameResizeClamps(t *testing.T) {
-	layout := frameLayout{width: 80, height: 40, frame: 30, printed: 50}
-	layout.resize(20)
-	if layout.frame != 20 {
-		t.Fatalf("frame = %d, want 20", layout.frame)
-	}
-}
-
-func TestFrameResizeReanchors(t *testing.T) {
-	layout := frameLayout{width: 80, height: 10, frame: 10, printed: 5}
-	layout.resize(20)
-	if layout.frame != 15 {
-		t.Fatalf("frame = %d, want 15", layout.frame)
 	}
 }
 

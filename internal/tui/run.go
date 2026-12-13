@@ -63,6 +63,7 @@ func (a *ui) submit(text string, followUp bool) tea.Cmd {
 	a.ed.pushHistory(text)
 	a.ed.reset()
 	a.exitArmed = false
+	a.follow = true
 	if name, arg, ok := localCommand(text); ok {
 		return a.local(name, arg)
 	}
@@ -225,7 +226,7 @@ func (a *ui) quit() tea.Cmd {
 }
 
 func (a *ui) shutdown() {
-	a.flushTranscript()
+	a.settleTranscript()
 	a.closeJournal(true)
 	run := a.run
 	if run == nil {
