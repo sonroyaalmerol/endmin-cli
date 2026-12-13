@@ -118,6 +118,7 @@ type app struct {
 	journalErr bool
 	blockCount int
 	inTurn     bool
+	pickPrompt string
 }
 
 func New(ctx context.Context, opts Options) Model {
@@ -184,7 +185,11 @@ func (m Model) Init() tea.Cmd {
 	}
 	if prompt := strings.TrimSpace(m.opts.Prompt); prompt != "" {
 		m.app.opts.Prompt = ""
-		cmds = append(cmds, m.app.submit(prompt, false))
+		if m.app.selKind == selResume {
+			m.app.pickPrompt = prompt
+		} else {
+			cmds = append(cmds, m.app.submit(prompt, false))
+		}
 	}
 	return tea.Batch(cmds...)
 }
@@ -200,7 +205,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.app.listening = false
 		m.app.handleEvent(msg.ev)
 		cmds := []tea.Cmd{m.app.commitCmd()}
-		m.app.saveCheckpoint()
+		if checkpointEvent(msg.ev.Type) {
+			m.app.saveCheckpoint()
+		}
 		m.app.showJournalErr()
 		if listen := m.app.rearm(); listen != nil {
 			cmds = append(cmds, listen)
@@ -362,14 +369,18 @@ func (a *app) handleEvent(ev core.Event) {
 	case eventTurnStart:
 		a.startPend = false
 		a.turns++
-		a.beginTurn()
+		if a.turns == 1 {
+			a.beginTurn()
+		}
 		a.movePending()
 	case eventTurnEnd:
 		if a.turns > 0 {
 			a.turns--
 		}
 		a.startPend = false
-		a.endTurn()
+		if a.turns == 0 {
+			a.endTurn()
+		}
 	case eventModelUpdate:
 		if value, ok := data.(modelUpdateData); ok && value.Model != "" {
 			a.model = value.Model
@@ -923,7 +934,15 @@ func (a *app) chooseSelector(item selectorItem) tea.Cmd {
 		return a.respondUI(request, item.id, true)
 	case selResume:
 		a.closeSelector()
-		return a.resumeFrom(item.id)
+		if strings.HasSuffix(item.label, inUseSuffix) && item.id != a.journalPath() {
+			a.notice("error", "session is open in another endmin-cli")
+			return a.commitCmd()
+		}
+		cmd := a.resumeFrom(item.id)
+		if prompt := a.takePickPrompt(); prompt != "" {
+			return tea.Batch(cmd, a.submit(prompt, false))
+		}
+		return cmd
 	}
 	return nil
 }
@@ -941,7 +960,13 @@ func (a *app) cancelSelector() tea.Cmd {
 		a.clearUI()
 		return a.respondUI(request, "", false)
 	default:
+		kind := a.selKind
 		a.closeSelector()
+		if kind == selResume {
+			if prompt := a.takePickPrompt(); prompt != "" {
+				return a.submit(prompt, false)
+			}
+		}
 	}
 	return nil
 }

@@ -135,11 +135,33 @@ func (a *app) beginTurn() {
 
 func (a *app) endTurn() {
 	j := a.journal
-	if j == nil {
+	if j == nil || !a.inTurn {
 		return
 	}
 	a.inTurn = false
 	a.journalFailed(j.TurnEnd())
+}
+
+func checkpointEvent(kind string) bool {
+	switch kind {
+	case eventMessageChunk, eventThoughtChunk, eventToolCallUpdate, eventUsage:
+		return false
+	}
+	return true
+}
+
+func (a *app) journalPath() string {
+	journal := a.journal
+	if journal == nil {
+		return ""
+	}
+	return journal.Path()
+}
+
+func (a *app) takePickPrompt() string {
+	prompt := a.pickPrompt
+	a.pickPrompt = ""
+	return prompt
 }
 
 func (a *app) openJournal(title string) {
@@ -224,6 +246,25 @@ func (a *app) resumeFrom(path string) tea.Cmd {
 	if store == nil {
 		return nil
 	}
+	self := a.journalPath() == path && path != ""
+	if self {
+		a.flushTranscript()
+		a.closeJournal(true)
+	}
+	journal, log, err := store.Open(path)
+	if err != nil {
+		a.resumeErr(err)
+		return a.commitCmd()
+	}
+	cwd := log.Header.Cwd
+	if cwd != "" {
+		info, statErr := os.Stat(cwd)
+		if statErr != nil || !info.IsDir() {
+			a.notice("error", "session directory is gone: "+cwd)
+			a.journalFailed(journal.Close(false))
+			return a.commitCmd()
+		}
+	}
 	closeCmd := a.closeRunCmd()
 	flushed := a.flushTranscript()
 	a.closeJournal(true)
@@ -234,24 +275,6 @@ func (a *app) resumeFrom(path string) tea.Cmd {
 	}
 	if flushed != "" {
 		cmds = append(cmds, tea.Println(flushed))
-	}
-	journal, log, err := store.Open(path)
-	if err != nil {
-		if errors.Is(err, session.ErrInUse) {
-			a.notice("error", "session is open in another endmin-cli")
-		} else {
-			a.notice("error", "resume: "+err.Error())
-		}
-		return tea.Batch(append(cmds, a.commitCmd())...)
-	}
-	cwd := log.Header.Cwd
-	if cwd != "" {
-		info, statErr := os.Stat(cwd)
-		if statErr != nil || !info.IsDir() {
-			a.notice("error", "session directory is gone: "+cwd)
-			a.journalFailed(journal.Close(false))
-			return tea.Batch(append(cmds, a.commitCmd())...)
-		}
 	}
 	a.journal = journal
 	a.lastCP = append([]byte(nil), log.Checkpoint...)
@@ -288,6 +311,14 @@ func (a *app) resumeFrom(path string) tea.Cmd {
 	}
 	cmds = append(cmds, a.startTask(task), a.loadFiles(), a.commitCmd())
 	return tea.Batch(cmds...)
+}
+
+func (a *app) resumeErr(err error) {
+	if errors.Is(err, session.ErrInUse) {
+		a.notice("error", "session is open in another endmin-cli")
+		return
+	}
+	a.notice("error", "resume: "+err.Error())
 }
 
 func (a *app) applySessionHeader(header session.Header) {

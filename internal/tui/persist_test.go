@@ -18,6 +18,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/session"
 )
 
+const sentinelText = "sentinel-marker"
+
 func newPersistApp(t *testing.T, opts Options) (Model, *fakeBackend, *fakeRun) {
 	t.Helper()
 	run := newFakeRun()
@@ -70,6 +72,30 @@ func waitForLog(t *testing.T, path string, cond func(session.Log) bool) session.
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
+}
+
+func appendSentinel(t *testing.T, m Model, text string) {
+	t.Helper()
+	if m.journal == nil {
+		t.Fatal("no journal to append to")
+	}
+	raw, err := json.Marshal(savedBlock{Kind: kindNotice, Text: text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.journal.AppendBlock(raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitSentinel(t *testing.T, path, text string) session.Log {
+	t.Helper()
+	return waitForLog(t, path, func(log session.Log) bool {
+		if len(log.Blocks) == 0 {
+			return false
+		}
+		return strings.Contains(string(log.Blocks[len(log.Blocks)-1]), text)
+	})
 }
 
 func savedBlocksOf(t *testing.T, path string) []savedBlock {
@@ -351,6 +377,150 @@ func TestShutdownDuringTurnKeepsInterrupted(t *testing.T) {
 	}
 	if !log.Clean {
 		t.Fatal("shutdown writes a close record")
+	}
+}
+
+func TestResumeInUseKeepsCurrentSession(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	cwd := t.TempDir()
+	m, backend, run := newPersistApp(t, Options{Sessions: store, Cwd: cwd})
+	m.ed.setValue("current task")
+	m = step(t, m, enterKey())
+	if m.journal == nil || m.run == nil {
+		t.Fatal("expected an active session")
+	}
+	current, currentPath := m.journal, m.journal.Path()
+	other, err := store.Create(cwd, nil, "busy elsewhere")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPath := other.Path()
+	if err := other.Close(true); err != nil {
+		t.Fatal(err)
+	}
+	held, _, err := store.Open(otherPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := held.Close(false); err != nil {
+			t.Errorf("close held journal: %v", err)
+		}
+	})
+
+	m.ed.setValue("/resume")
+	m = step(t, m, enterKey())
+	if m.sel == nil {
+		t.Fatal("expected the resume selector")
+	}
+	index := -1
+	for i, item := range m.sel.visible {
+		if item.id == otherPath {
+			index = i
+		}
+	}
+	if index < 0 {
+		t.Fatalf("items = %#v, want %q", m.sel.visible, otherPath)
+	}
+	m.sel.cursor = index
+	m = step(t, m, enterKey())
+
+	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "session is open in another endmin-cli") {
+		t.Fatalf("committed = %#v", m.committed)
+	}
+	if m.run != run {
+		t.Fatal("the current run must stay attached")
+	}
+	if m.journal != current || m.journal.Path() != currentPath {
+		t.Fatalf("journal = %v, want %q", m.journal, currentPath)
+	}
+	run.mu.Lock()
+	closes := run.closeCalls
+	run.mu.Unlock()
+	if closes != 0 {
+		t.Fatalf("close calls = %d, want 0", closes)
+	}
+	if starts := backend.starts(); len(starts) != 1 {
+		t.Fatalf("starts = %#v, want only the original run", starts)
+	}
+}
+
+func TestNestedTurnsKeepJournalInterrupted(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	m, _, _ := newPersistApp(t, Options{Sessions: store})
+	m.ed.setValue("nested turns")
+	m = step(t, m, enterKey())
+	path := m.journal.Path()
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+	appendSentinel(t, m, sentinelText+"-1")
+	if log := waitSentinel(t, path, sentinelText+"-1"); !log.Interrupted {
+		t.Fatal("the outer turn is still running")
+	}
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+	appendSentinel(t, m, sentinelText+"-2")
+	if log := waitSentinel(t, path, sentinelText+"-2"); log.Interrupted {
+		t.Fatal("the last turn end should clear the interrupt")
+	}
+}
+
+func TestResumePromptWaitsForPicker(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	cwd := t.TempDir()
+	journal, err := store.Create(cwd, nil, "earlier prompt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(true); err != nil {
+		t.Fatal(err)
+	}
+
+	m, backend, run := newPersistApp(t, Options{Sessions: store, Cwd: cwd, Resume: true, Prompt: "do it now"})
+	m = drain(t, m, m.Init())
+	if m.sel == nil || m.selKind != selResume {
+		t.Fatal("the picker should stay open")
+	}
+	if len(backend.starts()) != 0 {
+		t.Fatal("no run should start before the pick")
+	}
+	m = step(t, m, enterKey())
+	starts := backend.starts()
+	if len(starts) != 1 || starts[0].Resume == nil {
+		t.Fatalf("starts = %#v, want a resumed run", starts)
+	}
+	_, follows, _, _, _ := run.recorded()
+	if len(follows) != 1 || follows[0] != "do it now" {
+		t.Fatalf("follows = %#v, want the stashed prompt", follows)
+	}
+}
+
+func TestResumePromptSubmitsWhenPickerCancelled(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	cwd := t.TempDir()
+	journal, err := store.Create(cwd, nil, "earlier prompt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(true); err != nil {
+		t.Fatal(err)
+	}
+
+	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd, Resume: true, Prompt: "fresh start"})
+	m = drain(t, m, m.Init())
+	if m.sel == nil || m.selKind != selResume {
+		t.Fatal("the picker should stay open")
+	}
+	m = step(t, m, escKey())
+	if m.sel != nil {
+		t.Fatal("escape should close the picker")
+	}
+	starts := backend.starts()
+	if len(starts) != 1 {
+		t.Fatalf("starts = %#v, want the prompt to start a run", starts)
+	}
+	if starts[0].Resume != nil || starts[0].Text != "fresh start" {
+		t.Fatalf("task = %#v, want a fresh run", starts[0])
 	}
 }
 
