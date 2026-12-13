@@ -42,6 +42,15 @@ func (s *selector) selected() (selectorItem, bool) {
 	return s.visible[s.cursor], true
 }
 
+func (s *selector) setCursorID(id string) {
+	for i, item := range s.visible {
+		if item.id == id {
+			s.cursor = i
+			return
+		}
+	}
+}
+
 func (s *selector) update(msg tea.KeyPressMsg) (*selectorItem, bool, bool) {
 	switch msg.String() {
 	case "up", "ctrl+p":

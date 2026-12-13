@@ -39,6 +39,7 @@ type Options struct {
 	Resume   bool
 	AgentDir string
 	Config   Config
+	Cycle    []string
 }
 
 type pendingKind int
@@ -133,6 +134,7 @@ func New(ctx context.Context, opts Options) Model {
 		height:   24,
 		model:    opts.Model,
 		effort:   opts.Effort,
+		cycle:    append([]string(nil), opts.Cycle...),
 		statuses: map[string]string{},
 		widgets:  map[string][]string{},
 	}
@@ -647,8 +649,10 @@ func (a *app) local(name, arg string) tea.Cmd {
 	switch name {
 	case "/model":
 		a.openModelSelector()
-	case "/thinking":
+	case "/thinking", "/effort":
 		a.openEffortSelector()
+	case "/scoped-models":
+		return a.scopedModelsCommand()
 	case "/stage-models":
 		return a.stageModelsCommand(arg)
 	case "/new":
@@ -726,6 +730,9 @@ func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return cmd
 	}
 	if a.sel != nil {
+		if key == "ctrl+s" && (a.selKind == selModel || a.selKind == selEffort) {
+			return a.saveSelectorDefault()
+		}
 		if a.selKind == selDialog && a.dlg != nil && a.dlg.keys != nil {
 			if cmd, handled := a.dlg.keys(key); handled {
 				return cmd
@@ -871,21 +878,75 @@ func (a *app) applyModel(id string) tea.Cmd {
 }
 
 func (a *app) cycleModel(delta int) tea.Cmd {
-	if len(a.models) == 0 {
+	ids := a.cycleModels()
+	if len(ids) == 0 {
 		return nil
 	}
 	index := 0
-	for i, model := range a.models {
-		if model.ID == a.model {
+	for i, id := range ids {
+		if id == a.model {
 			index = i
 			break
 		}
 	}
-	next := (index + delta) % len(a.models)
+	next := (index + delta) % len(ids)
 	if next < 0 {
-		next += len(a.models)
+		next += len(ids)
 	}
-	return a.applyModel(a.models[next].ID)
+	return a.applyModel(ids[next])
+}
+
+func (a *app) cycleModels() []string {
+	if len(a.models) == 0 {
+		return nil
+	}
+	all := make([]string, 0, len(a.models))
+	known := make(map[string]bool, len(a.models))
+	for _, model := range a.models {
+		all = append(all, model.ID)
+		known[model.ID] = true
+	}
+	if len(a.cycle) > 0 {
+		seen := make(map[string]bool, len(a.cycle))
+		cycled := make([]string, 0, len(a.cycle))
+		for _, id := range a.cycle {
+			if known[id] && !seen[id] {
+				cycled = append(cycled, id)
+				seen[id] = true
+			}
+		}
+		if len(cycled) > 0 {
+			return cycled
+		}
+	}
+	return all
+}
+
+func (a *app) saveSelectorDefault() tea.Cmd {
+	item, ok := a.sel.selected()
+	if !ok {
+		return nil
+	}
+	kind := a.selKind
+	a.closeSelector()
+	key := "default.model"
+	var apply tea.Cmd
+	if kind == selEffort {
+		key = "default.effort"
+		apply = a.applyEffort(item.id)
+	} else {
+		apply = a.applyModel(item.id)
+	}
+	svc := a.opts.Config
+	if svc == nil {
+		return tea.Batch(apply, a.configUnavailable())
+	}
+	if _, err := svc.Set(key, item.id); err != nil {
+		a.notice("error", "settings: "+err.Error())
+		return tea.Batch(apply, a.commitCmd())
+	}
+	a.notice("info", "saved as default")
+	return tea.Batch(apply, a.commitCmd())
 }
 
 func (a *app) openModelSelector() {
