@@ -191,18 +191,20 @@ var _ Backend = (*fakeBackend)(nil)
 var _ Runner = (*fakeRun)(nil)
 
 type fakeConfig struct {
-	mu        sync.Mutex
-	entries   map[string]settings.Entry
-	chains    []configops.Slot
-	providers []configops.ProviderStatus
-	stored    []string
-	token     string
-	identity  string
-	connected bool
-	agyReady  bool
-	agyURL    string
-	agyEmail  string
-	calls     []string
+	mu         sync.Mutex
+	entries    map[string]settings.Entry
+	chains     []configops.Slot
+	providers  []configops.ProviderStatus
+	catalog    []configops.Model
+	catalogErr error
+	stored     []string
+	token      string
+	identity   string
+	connected  bool
+	agyReady   bool
+	agyURL     string
+	agyEmail   string
+	calls      []string
 }
 
 func newFakeConfig() *fakeConfig {
@@ -318,6 +320,13 @@ func (f *fakeConfig) Providers() ([]configops.ProviderStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]configops.ProviderStatus(nil), f.providers...), nil
+}
+
+func (f *fakeConfig) Catalog(context.Context) ([]configops.Model, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("catalog")
+	return append([]configops.Model(nil), f.catalog...), f.catalogErr
 }
 
 func (f *fakeConfig) StoredProviders() ([]string, error) {

@@ -125,7 +125,11 @@ func (a *app) settingResult(key, value string, restart bool, err error) tea.Cmd 
 		text += "; restart endmin to apply"
 	}
 	a.notice("success", text)
-	return a.commitCmd()
+	cmds := []tea.Cmd{a.commitCmd()}
+	if key == "driver" || key == "default.model" {
+		cmds = append(cmds, a.loadModels())
+	}
+	return tea.Batch(cmds...)
 }
 
 func (a *app) settingValue(key string) string {
@@ -208,6 +212,7 @@ func (a *app) applyDriver(name string) tea.Cmd {
 
 func (a *app) reloadCommand() tea.Cmd {
 	a.models = nil
+	a.rows = nil
 	cmds := []tea.Cmd{a.loadModels()}
 	if svc := a.opts.Config; svc != nil {
 		entries, err := svc.Settings()

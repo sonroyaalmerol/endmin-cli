@@ -82,40 +82,44 @@ type app struct {
 	comp *completer
 	sel  *selector
 
-	selKind     selectorKind
-	selPrompt   permissionPromptData
-	selUI       uiRequestData
-	perms       []permissionPromptData
-	uiQueue     []uiRequestData
-	uiReq       *uiRequestData
-	uiDraft     string
-	filesFn     func(ctx context.Context, cwd string) ([]string, error)
-	branchFn    func(cwd string) string
-	listenHook  func(sub *core.Subscription) tea.Cmd
-	run         Runner
-	sub         *core.Subscription
-	parent      context.Context
-	ctx         context.Context
-	cancel      context.CancelFunc
-	gen         int
-	listening   bool
-	turns       int
-	startPend   bool
-	pending     []pendingInput
-	models      []core.Model
-	files       []string
-	branch      string
-	stage       string
-	usage       *usageData
-	model       string
-	effort      string
-	expandTools bool
-	hideThink   bool
-	committed   []string
-	exitArmed   bool
-	quitting    bool
-	statuses    map[string]string
-	widgets     map[string][]string
+	selKind       selectorKind
+	selPrompt     permissionPromptData
+	selUI         uiRequestData
+	perms         []permissionPromptData
+	uiQueue       []uiRequestData
+	uiReq         *uiRequestData
+	uiDraft       string
+	filesFn       func(ctx context.Context, cwd string) ([]string, error)
+	branchFn      func(cwd string) string
+	listenHook    func(sub *core.Subscription) tea.Cmd
+	run           Runner
+	sub           *core.Subscription
+	parent        context.Context
+	ctx           context.Context
+	cancel        context.CancelFunc
+	gen           int
+	listening     bool
+	turns         int
+	startPend     bool
+	pending       []pendingInput
+	models        []core.Model
+	rows          []modelRow
+	modelsGen     int
+	modelsLoading bool
+	modelsErr     error
+	files         []string
+	branch        string
+	stage         string
+	usage         *usageData
+	model         string
+	effort        string
+	expandTools   bool
+	hideThink     bool
+	committed     []string
+	exitArmed     bool
+	quitting      bool
+	statuses      map[string]string
+	widgets       map[string][]string
 
 	journal       *session.Journal
 	lastCP        []byte
@@ -262,10 +266,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.app.notice("error", msg.err.Error())
 		return m, m.app.commitCmd()
 	case modelsMsg:
-		if msg.err != nil {
+		if msg.gen != m.app.modelsGen {
 			return m, nil
 		}
-		m.app.models = msg.models
+		m.app.modelsLoading = false
+		m.app.rows = msg.rows
+		m.app.models = rowsToModels(msg.rows)
+		m.app.modelsErr = nil
+		if len(m.app.models) == 0 {
+			m.app.modelsErr = msg.err
+		}
+		m.app.refreshOpenModelLists()
 		return m, nil
 	case filesMsg:
 		if msg.err != nil {
@@ -363,18 +374,6 @@ func (a *app) refreshCompletion() {
 	a.comp.update(value, a.ed.cursorOffset())
 	if item, ok := a.comp.selected(); ok && len(a.comp.items) == 1 && value == item.name {
 		a.comp.close()
-	}
-}
-
-func (a *app) loadModels() tea.Cmd {
-	backend := a.opts.Backend
-	if backend == nil {
-		return nil
-	}
-	ctx := a.ctx
-	return func() tea.Msg {
-		models, err := backend.Models(ctx)
-		return modelsMsg{models: models, err: err}
 	}
 }
 
@@ -1000,11 +999,8 @@ func (a *app) saveSelectorDefault() tea.Cmd {
 }
 
 func (a *app) openModelSelector() {
-	items := make([]selectorItem, 0, len(a.models))
-	for _, model := range a.models {
-		items = append(items, selectorItem{id: model.ID, label: model.ID, detail: model.Name})
-	}
-	sel := newSelector("Model", items, true)
+	sel := newSelector("Model", a.modelSelectorItems(), true)
+	sel.empty = a.modelSelectorEmpty()
 	for i, item := range sel.visible {
 		if item.id == a.model {
 			sel.cursor = i

@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
 )
 
@@ -127,12 +128,17 @@ func (a *app) stageAction(slot configops.Slot, action string) tea.Cmd {
 	return nil
 }
 
-func (a *app) chooseStageAdd(slot configops.Slot) tea.Cmd {
-	items := make([]selectorItem, 0, len(a.models)+1)
-	for _, model := range a.models {
+func stageAddItems(models []core.Model) []selectorItem {
+	items := make([]selectorItem, 0, len(models)+1)
+	for _, model := range models {
 		items = append(items, selectorItem{id: model.ID, label: model.ID, detail: model.Name})
 	}
 	items = append(items, selectorItem{id: stageCustom, label: "custom…"})
+	return items
+}
+
+func (a *app) chooseStageAdd(slot configops.Slot) tea.Cmd {
+	items := stageAddItems(a.models)
 	a.choose("Add to "+slotID(slot), items, true, func(item selectorItem) tea.Cmd {
 		if item.id == stageCustom {
 			a.ask("model "+stageKeyFormat, false, "", func(value string) tea.Cmd {

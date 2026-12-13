@@ -16,6 +16,7 @@ type Config interface {
 	ResetChain(kind, name string) error
 	ResetAllChains() error
 	Providers() ([]configops.ProviderStatus, error)
+	Catalog(ctx context.Context) ([]configops.Model, error)
 	StoredProviders() ([]string, error)
 	Login(provider, key string) error
 	Logout(provider string) error

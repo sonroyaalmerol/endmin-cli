@@ -26,8 +26,9 @@ type runErrMsg struct {
 }
 
 type modelsMsg struct {
-	models []core.Model
-	err    error
+	gen  int
+	rows []modelRow
+	err  error
 }
 
 type filesMsg struct {
