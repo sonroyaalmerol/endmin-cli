@@ -252,3 +252,94 @@ func TestNoticeContinuationIndent(t *testing.T) {
 		t.Fatalf("text = %q", tr.blocks[0].text)
 	}
 }
+
+func TestTranscriptToolBodyMatchesRawOutputOnce(t *testing.T) {
+	raw, err := json.Marshal(map[string]string{"output": "i need you to check for bugs"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	tr := newTestTranscript()
+	tr.apply(toolEvent(acp.ToolCallUpdate{
+		ToolCallID: "1",
+		Title:      "read",
+		Status:     acp.ToolStatusCompleted,
+		Content: []acp.ToolCallContent{{
+			Type:    "content",
+			Content: &acp.ContentBlock{Type: "text", Text: "i need you to check for bugs"},
+		}},
+		RawOutput: raw,
+	}))
+	got := stripped(tr.render())
+	if count := strings.Count(got, "i need you to check for bugs"); count != 1 {
+		t.Fatalf("body rendered %d times: %q", count, got)
+	}
+}
+
+func TestTranscriptRawOutputPartsDeduped(t *testing.T) {
+	raw, err := json.Marshal(map[string]string{"output": "same text", "stdout": "same text"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	tr := newTestTranscript()
+	tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "1", Title: "read", Status: acp.ToolStatusCompleted, RawOutput: raw}))
+	got := stripped(tr.render())
+	if count := strings.Count(got, "same text"); count != 1 {
+		t.Fatalf("body rendered %d times: %q", count, got)
+	}
+}
+
+func TestTranscriptRawOutputContainedPartDeduped(t *testing.T) {
+	raw, err := json.Marshal(map[string]string{"output": "full text here", "stdout": "full text"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	tr := newTestTranscript()
+	tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "1", Title: "read", Status: acp.ToolStatusCompleted, RawOutput: raw}))
+	got := stripped(tr.render())
+	if !strings.Contains(got, "full text here") || strings.Contains(got, "full text\n") {
+		t.Fatalf("contained part kept: %q", got)
+	}
+}
+
+func TestTranscriptToolIDLessStartThenUpdate(t *testing.T) {
+	raw, err := json.Marshal(map[string]string{"output": "the result"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	tr := newTestTranscript()
+	tr.apply(toolEvent(acp.ToolCallUpdate{Title: "Run mcp_workflow_workflow_read", Status: acp.ToolStatusPending}))
+	tr.apply(toolUpdate(acp.ToolCallUpdate{ToolCallID: "t1", Status: acp.ToolStatusCompleted, RawOutput: raw}))
+	if len(tr.blocks) != 1 {
+		t.Fatalf("blocks = %d, want 1", len(tr.blocks))
+	}
+	if tr.blocks[0].tool.ToolCallID != "t1" {
+		t.Fatalf("adopted id = %q", tr.blocks[0].tool.ToolCallID)
+	}
+	if count := strings.Count(stripped(tr.render()), "the result"); count != 1 {
+		t.Fatalf("body rendered %d times", count)
+	}
+}
+
+func TestTranscriptDistinctToolIDsStaySeparate(t *testing.T) {
+	tr := newTestTranscript()
+	tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "a", Title: "first", Status: acp.ToolStatusPending}))
+	tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "b", Title: "second", Status: acp.ToolStatusPending}))
+	if len(tr.blocks) != 2 {
+		t.Fatalf("blocks = %d, want 2", len(tr.blocks))
+	}
+	if tr.blocks[0].tool.ToolCallID != "a" || tr.blocks[1].tool.ToolCallID != "b" {
+		t.Fatalf("blocks = %#v", tr.blocks)
+	}
+}
+
+func TestTranscriptRawOutputOnlyBody(t *testing.T) {
+	raw, err := json.Marshal(map[string]string{"output": "only raw"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	tr := newTestTranscript()
+	tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "1", Title: "read", Status: acp.ToolStatusCompleted, RawOutput: raw}))
+	if !strings.Contains(stripped(tr.render()), "only raw") {
+		t.Fatalf("render = %q", stripped(tr.render()))
+	}
+}

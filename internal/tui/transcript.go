@@ -190,20 +190,39 @@ func (t *transcript) finalizeOthers(kind blockKind) {
 }
 
 func (t *transcript) applyTool(call toolCallData) {
-	for i := len(t.blocks) - 1; i >= 0; i-- {
+	if call.ToolCallID != "" {
+		for i := len(t.blocks) - 1; i >= 0; i-- {
+			block := &t.blocks[i]
+			if block.kind != blockTool || block.tool.ToolCallID != call.ToolCallID {
+				continue
+			}
+			mergeTool(&block.tool, call)
+			block.final = toolTerminal(block.tool.Status)
+			return
+		}
+	}
+	if i := t.latestToolBlock(call.ToolCallID != ""); i >= 0 {
 		block := &t.blocks[i]
-		if block.kind != blockTool {
-			continue
-		}
-		if call.ToolCallID != "" && block.tool.ToolCallID != call.ToolCallID {
-			continue
-		}
 		mergeTool(&block.tool, call)
 		block.final = toolTerminal(block.tool.Status)
 		return
 	}
 	t.finalizeOthers(blockTool)
 	t.blocks = append(t.blocks, transcriptBlock{kind: blockTool, tool: call, final: toolTerminal(call.Status)})
+}
+
+func (t *transcript) latestToolBlock(requireEmptyID bool) int {
+	for i := len(t.blocks) - 1; i >= 0; i-- {
+		block := &t.blocks[i]
+		if block.kind != blockTool || block.final {
+			continue
+		}
+		if requireEmptyID && block.tool.ToolCallID != "" {
+			continue
+		}
+		return i
+	}
+	return -1
 }
 
 func (t *transcript) applyPlan(entries []planEntryData) {
@@ -414,7 +433,7 @@ func toolTitle(call toolCallData) string {
 }
 
 func toolBody(call toolCallData) string {
-	parts := make([]string, 0, len(call.Content)+1)
+	parts := make([]string, 0, len(call.Content))
 	for _, content := range call.Content {
 		switch content.Type {
 		case "diff":
@@ -434,8 +453,10 @@ func toolBody(call toolCallData) string {
 			}
 		}
 	}
-	if output := rawOutputText(call.RawOutput); output != "" {
-		parts = append(parts, output)
+	if len(parts) == 0 {
+		if output := rawOutputText(call.RawOutput); output != "" {
+			parts = append(parts, output)
+		}
 	}
 	return strings.Join(parts, "\n")
 }
@@ -454,9 +475,11 @@ func rawOutputText(raw json.RawMessage) string {
 	}
 	parts := make([]string, 0, 3)
 	for _, key := range []string{"output", "stdout", "stderr", "text", "content"} {
-		if value, ok := payload[key].(string); ok && value != "" {
-			parts = append(parts, value)
+		value, ok := payload[key].(string)
+		if !ok || value == "" {
+			continue
 		}
+		parts = appendUniquePart(parts, value)
 	}
 	if len(parts) > 0 {
 		return strings.Join(parts, "\n")
@@ -466,6 +489,19 @@ func rawOutputText(raw json.RawMessage) string {
 		return string(raw)
 	}
 	return string(pretty)
+}
+
+func appendUniquePart(parts []string, value string) []string {
+	for i, kept := range parts {
+		if kept == value || strings.Contains(kept, value) {
+			return parts
+		}
+		if strings.Contains(value, kept) {
+			parts[i] = value
+			return parts
+		}
+	}
+	return append(parts, value)
 }
 
 func mergeTool(dst *toolCallData, src toolCallData) {
