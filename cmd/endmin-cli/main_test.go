@@ -116,3 +116,38 @@ func TestBinary(t *testing.T) {
 		}
 	})
 }
+
+func TestChooseMode(t *testing.T) {
+	tests := []struct {
+		name      string
+		rpc       bool
+		tui       bool
+		stdinTTY  bool
+		stdoutTTY bool
+		want      serveMode
+		wantErr   bool
+	}{
+		{name: "rpc flag", rpc: true, want: serveRPC},
+		{name: "tui flag", tui: true, want: serveTUI},
+		{name: "conflict", rpc: true, tui: true, wantErr: true},
+		{name: "tty default", stdinTTY: true, stdoutTTY: true, want: serveTUI},
+		{name: "non tty default", stdinTTY: false, stdoutTTY: false, want: serveRPC},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := chooseMode(test.rpc, test.tui, test.stdinTTY, test.stdoutTTY)
+			if test.wantErr {
+				if err == nil {
+					t.Fatal("chooseMode returned a nil error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("mode = %v, want %v", got, test.want)
+			}
+		})
+	}
+}

@@ -6,17 +6,21 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/mattn/go-isatty"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui"
 	"github.com/sonroyaalmerol/endmin-cli/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
@@ -70,8 +74,64 @@ func printVersion() error {
 }
 
 func usage() error {
-	_, err := fmt.Fprintln(os.Stderr, "usage: endmin-cli [flags]\n       endmin-cli mcp-bridge --socket <path>\n       endmin-cli workflow export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>\n       endmin-cli workflow ls [--agent-dir <path>] <vpath>\n       endmin-cli workflow cat [--agent-dir <path>] <vpath>\n       endmin-cli config ls|get|set|unset|secret|models|import [--agent-dir <path>]\n       endmin-cli version\n\nThe settings live in <agent-dir>/settings.db (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).\nEvery flag overrides its setting for this process only; the db stays the source of truth.\nThe config subcommand reads and writes those settings; run endmin-cli config help for details.\n\nflags:\n  --driver agy|acp|api     primary driver (default: the settings db, then the model config)\n  --driver-command <cmd>   command the acp driver runs (default: the settings db)\n  --model <name>           default model (default: the settings db)\n  --effort <name>          default effort level (default: the settings db)\n  --add-dir <path>         additional working directory, repeatable (default: the settings db)")
+	_, err := fmt.Fprintln(os.Stderr, `usage: endmin-cli [flags] [prompt]
+       endmin-cli mcp-bridge --socket <path>
+       endmin-cli workflow export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>
+       endmin-cli workflow ls [--agent-dir <path>] <vpath>
+       endmin-cli workflow cat [--agent-dir <path>] <vpath>
+       endmin-cli config ls|get|set|unset|secret|models|import [--agent-dir <path>]
+       endmin-cli version
+
+The settings live in <agent-dir>/settings.db (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).
+Every flag overrides its setting for this process only; the db stays the source of truth.
+The config subcommand reads and writes those settings; run endmin-cli config help for details.
+The interactive UI starts when stdin and stdout are both terminals; otherwise endmin-cli speaks JSON-RPC.
+
+flags:
+  --rpc                    force the JSON-RPC protocol over stdin and stdout
+  --tui                    force the interactive terminal UI
+  --cwd <path>             working directory for the terminal UI (default: the current directory)
+  --driver agy|acp|api     primary driver (default: the settings db, then the model config)
+  --driver-command <cmd>   command the acp driver runs (default: the settings db)
+  --model <name>           default model (default: the settings db)
+  --effort <name>          default effort level (default: the settings db)
+  --add-dir <path>         additional working directory, repeatable (default: the settings db)`)
 	return err
+}
+
+type serveMode int
+
+const (
+	serveRPC serveMode = iota
+	serveTUI
+)
+
+func chooseMode(rpc, tui, stdinTTY, stdoutTTY bool) (serveMode, error) {
+	if rpc && tui {
+		return serveRPC, errors.New("--rpc and --tui are mutually exclusive")
+	}
+	if rpc {
+		return serveRPC, nil
+	}
+	if tui {
+		return serveTUI, nil
+	}
+	if stdinTTY && stdoutTTY {
+		return serveTUI, nil
+	}
+	return serveRPC, nil
+}
+
+func isTTY(file *os.File) bool {
+	fd := file.Fd()
+	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
+}
+
+func openTUILog(agentDir string) (*os.File, error) {
+	if err := os.MkdirAll(agentDir, 0o700); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(filepath.Join(agentDir, "endmin-cli.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 }
 
 const (
@@ -138,7 +198,14 @@ func runServe(args []string) (err error) {
 	flags.Bool("fs", false, "advertise ACP file system capabilities (default: the settings db)")
 	flags.String("log-level", "", "log level: debug, info, warn or error (default: the settings db)")
 	flags.Var(&stringList{}, "add-dir", "additional working directory, repeatable (default: the settings db)")
+	rpcMode := flags.Bool("rpc", false, "force the JSON-RPC protocol over stdin and stdout")
+	tuiMode := flags.Bool("tui", false, "force the interactive terminal UI")
+	cwd := flags.String("cwd", "", "working directory for the terminal UI (default: the current directory)")
 	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	mode, err := chooseMode(*rpcMode, *tuiMode, isTTY(os.Stdin), isTTY(os.Stdout))
+	if err != nil {
 		return err
 	}
 	agentDirPath := strings.TrimSpace(*agentDir)
@@ -148,7 +215,19 @@ func runServe(args []string) (err error) {
 			return err
 		}
 	}
-	store, err := openSettings(agentDirPath, flags)
+	var logOut io.Writer = os.Stderr
+	var logFile *os.File
+	if mode == serveTUI {
+		logFile, err = openTUILog(agentDirPath)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			err = errors.Join(err, logFile.Close())
+		}()
+		logOut = logFile
+	}
+	store, err := openSettings(agentDirPath, flags, logOut)
 	if err != nil {
 		return err
 	}
@@ -159,7 +238,7 @@ func runServe(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	logger, err := newLogger(logLevel)
+	logger, err := newLogger(logLevel, logOut)
 	if err != nil {
 		return err
 	}
@@ -194,20 +273,28 @@ func runServe(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if mode == serveTUI {
+		signals = []os.Signal{syscall.SIGTERM}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
-	done := make(chan error, 1)
-	go func() {
-		done <- rpc.ServeWithOptions(ctx, os.Stdin, os.Stdout, c, rpc.Options{Settings: store})
-	}()
-	select {
-	case err = <-done:
-	case <-ctx.Done():
-		timer := time.NewTimer(2 * time.Second)
-		defer timer.Stop()
+	if mode == serveTUI {
+		err = runTUI(ctx, c, store, *cwd, strings.Join(flags.Args(), " "))
+	} else {
+		done := make(chan error, 1)
+		go func() {
+			done <- rpc.ServeWithOptions(ctx, os.Stdin, os.Stdout, c, rpc.Options{Settings: store})
+		}()
 		select {
 		case err = <-done:
-		case <-timer.C:
+		case <-ctx.Done():
+			timer := time.NewTimer(2 * time.Second)
+			defer timer.Stop()
+			select {
+			case err = <-done:
+			case <-timer.C:
+			}
 		}
 	}
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
@@ -218,12 +305,43 @@ func runServe(args []string) (err error) {
 	return err
 }
 
-func openSettings(agentDir string, flags *flag.FlagSet) (*settings.Store, error) {
+func runTUI(ctx context.Context, c *core.Core, store *settings.Store, cwd, prompt string) error {
+	if cwd == "" {
+		value, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		cwd = value
+	}
+	model, err := store.String("default.model")
+	if err != nil {
+		return err
+	}
+	effort, err := store.String("default.effort")
+	if err != nil {
+		return err
+	}
+	addDirs, err := store.List("add_dirs")
+	if err != nil {
+		return err
+	}
+	return tui.Run(ctx, tui.Options{
+		Backend: tui.CoreBackend(c),
+		Cwd:     cwd,
+		AddDirs: addDirs,
+		Model:   model,
+		Effort:  effort,
+		Prompt:  prompt,
+		Version: version,
+	}, os.Stdin, os.Stdout)
+}
+
+func openSettings(agentDir string, flags *flag.FlagSet, logOut io.Writer) (*settings.Store, error) {
 	base, err := settings.Open(agentDir)
 	if err != nil {
 		return nil, err
 	}
-	migrationLogger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	migrationLogger := slog.New(slog.NewTextHandler(logOut, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	if _, err := base.MigrateLegacy(context.Background(), settings.Legacy{AgentDir: agentDir, Env: os.Getenv, Logger: migrationLogger}, false); err != nil {
 		return nil, errors.Join(err, base.Close())
 	}
@@ -250,7 +368,7 @@ func runBridge(args []string) error {
 	return workflow.RunBridge(ctx, *socket, token, os.Stdin, os.Stdout)
 }
 
-func newLogger(level string) (*slog.Logger, error) {
+func newLogger(level string, out io.Writer) (*slog.Logger, error) {
 	var parsed slog.Level
 	switch strings.ToLower(strings.TrimSpace(level)) {
 	case "", "info":
@@ -264,5 +382,5 @@ func newLogger(level string) (*slog.Logger, error) {
 	default:
 		return nil, fmt.Errorf("unknown log level: %s", level)
 	}
-	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: parsed})), nil
+	return slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: parsed})), nil
 }
