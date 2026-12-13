@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -106,6 +107,34 @@ func TestStageStartsOnTheCompanionRuntime(t *testing.T) {
 	if got := sessionDrivers(&log); len(got) == 0 || got[len(got)-1] != DriverAPI {
 		t.Fatalf("stage drivers = %v, want the last stage on api", got)
 	}
+}
+
+func TestCompanionStartIsRaceFree(t *testing.T) {
+	f := newCompanionFixture(t, DriverAgy, nil, func(opts *Options) {
+		opts.Runnable = func(string) (bool, string) { return true, "" }
+		opts.ModelConfig = companionStageConfig(modelconfig.StageResearch, []string{"ollama-cloud/m"})
+	})
+	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
+			t.Error(err)
+		}
+	})
+	for range 4 {
+		wg.Go(func() {
+			for range 50 {
+				_ = f.host.ActiveRuntime()
+				_ = f.host.profileFor(f.host.SessionID())
+				_ = f.host.State()
+			}
+		})
+	}
+	wg.Wait()
+	if got := f.starts.Load(); got != 1 {
+		t.Fatalf("companion starts = %d, want 1", got)
+	}
+	expectModel(t, f.host, "ollama-cloud/m", "research")
 }
 
 func TestAgyStageNeverStartsTheCompanion(t *testing.T) {

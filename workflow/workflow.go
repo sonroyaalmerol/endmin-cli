@@ -289,12 +289,12 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	if err := host.checkToolCollision(); err != nil {
 		return nil, errors.Join(err, host.bridge.close(ctx), host.engine.Close())
 	}
-	host.attach(host.runtimes[0])
+	host.attach(rt, opts.AgentProfile)
+	host.driverCtx, host.driverCancel = context.WithCancel(ctx)
 	if _, err := host.NewSession(ctx, endmin.NewSessionSpec{}); err != nil {
 		return nil, errors.Join(err, host.bridge.close(ctx))
 	}
-	host.driverCtx, host.driverCancel = context.WithCancel(ctx)
-	host.subscribe(host.runtimes[0])
+	host.subscribe(host.runtimes[0], rt)
 	host.wg.Go(func() {
 		defer errs.Recover(func(err error) { host.emitError(host.SessionID(), err.Error()) })
 		host.drive(host.driverCtx)
@@ -426,8 +426,8 @@ func (h *Host) Close(ctx context.Context) error {
 		h.driverCancel()
 	}
 	for _, hr := range h.runtimes {
-		if hr.sub != nil {
-			hr.sub.Unsubscribe()
+		if sub := hr.takeSub(); sub != nil {
+			sub.Unsubscribe()
 		}
 	}
 	driverTimer := time.NewTimer(defaultTimeout)

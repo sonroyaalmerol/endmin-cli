@@ -92,8 +92,8 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 	}
 	offsets := make(map[*hostRuntime]int64, len(h.runtimes))
 	for _, hr := range h.runtimes {
-		if hr.profile != nil {
-			offsets[hr] = h.logSize(hr.profile.LogFile)
+		if profile := hr.profileOf(); profile != nil {
+			offsets[hr] = h.logSize(profile.LogFile)
 		}
 	}
 	list := h.stageList(stage, live)
@@ -113,7 +113,7 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 			hr, err = h.runtimeFor(ctx, h.kindOf(options.Model))
 		}
 		if err == nil {
-			session, err = hr.rt.NewSession(ctx, options)
+			session, err = hr.newSession(ctx, options)
 		}
 	}
 	if err != nil {
@@ -122,7 +122,7 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 	if chosen != "" {
 		h.configureFallbacks(ctx, session, list, chosen)
 	}
-	profile := hr.profile
+	profile := hr.profileOf()
 	if profile != nil {
 		if err := h.checkFallback(ctx, profile, offsets[hr]); err != nil {
 			closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTimeout)
@@ -179,7 +179,7 @@ func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, lis
 			if err != nil {
 				return failover.With(failover.StartFailed, err)
 			}
-			session, err := hr.rt.NewSession(ctx, options)
+			session, err := hr.newSession(ctx, options)
 			if err != nil {
 				return failover.With(failover.StartFailed, err)
 			}

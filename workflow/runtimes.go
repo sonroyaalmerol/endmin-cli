@@ -40,32 +40,69 @@ type CompanionRuntime struct {
 }
 
 type hostRuntime struct {
-	driver  string
-	profile *agyagent.Profile
-	rt      *agent.Runtime
-	sub     *agent.Subscription
-	start   func(context.Context) (*agent.Runtime, *agyagent.Profile, error)
-	err     error
+	driver string
+	start  func(context.Context) (*agent.Runtime, *agyagent.Profile, error)
 
-	mu sync.Mutex
+	mu      sync.Mutex
+	once    sync.Once
+	rt      *agent.Runtime
+	profile *agyagent.Profile
+	sub     *agent.Subscription
+	err     error
 }
 
 func (hr *hostRuntime) kind() runtimeKind {
 	return driverKind(hr.driver)
 }
 
-func (h *Host) attach(hr *hostRuntime) {
-	hr.rt.SetPolicy(agent.NewChain(append([]agent.PermissionPolicy{&StagePolicy{host: h, profile: hr.profile}}, h.opts.Policies...)...))
-	hr.rt.SetVirtualFS(h)
+func (hr *hostRuntime) runtime() *agent.Runtime {
+	hr.mu.Lock()
+	defer hr.mu.Unlock()
+	return hr.rt
 }
 
-func (h *Host) subscribe(hr *hostRuntime) {
-	hr.sub = hr.rt.Subscribe()
+func (hr *hostRuntime) profileOf() *agyagent.Profile {
+	hr.mu.Lock()
+	defer hr.mu.Unlock()
+	return hr.profile
+}
+
+func (hr *hostRuntime) setSub(sub *agent.Subscription) {
+	hr.mu.Lock()
+	hr.sub = sub
+	hr.mu.Unlock()
+}
+
+func (hr *hostRuntime) takeSub() *agent.Subscription {
+	hr.mu.Lock()
+	defer hr.mu.Unlock()
 	sub := hr.sub
-	h.spawn(func() {
+	hr.sub = nil
+	return sub
+}
+
+func (hr *hostRuntime) newSession(ctx context.Context, options agent.SessionOptions) (*agent.Session, error) {
+	rt := hr.runtime()
+	if rt == nil {
+		return nil, fmt.Errorf("%w: the %s driver is not ready", ErrNoRuntime, hr.driver)
+	}
+	return rt.NewSession(ctx, options)
+}
+
+func (h *Host) attach(rt *agent.Runtime, profile *agyagent.Profile) {
+	rt.SetPolicy(agent.NewChain(append([]agent.PermissionPolicy{&StagePolicy{host: h, profile: profile}}, h.opts.Policies...)...))
+	rt.SetVirtualFS(h)
+}
+
+func (h *Host) subscribe(hr *hostRuntime, rt *agent.Runtime) {
+	sub := rt.Subscribe()
+	hr.setSub(sub)
+	if !h.spawn(func() {
 		defer errs.Recover(func(err error) { h.emitError(h.SessionID(), err.Error()) })
 		h.watch(sub)
-	})
+	}) {
+		sub.Unsubscribe()
+	}
 }
 
 func (h *Host) hasKind(k runtimeKind) bool {
@@ -101,43 +138,61 @@ func (h *Host) runtimeFor(ctx context.Context, k runtimeKind) (*hostRuntime, err
 }
 
 func (h *Host) startCompanion(ctx context.Context, hr *hostRuntime) (*hostRuntime, error) {
+	hr.once.Do(func() {
+		if hr.start == nil {
+			hr.mu.Lock()
+			hr.err = fmt.Errorf("%w: no %s runtime is configured for this run", ErrNoRuntime, hr.kind())
+			hr.mu.Unlock()
+			return
+		}
+		rt, profile, err := hr.start(ctx)
+		if err != nil {
+			hr.mu.Lock()
+			hr.err = fmt.Errorf("the %s driver could not start: %w", hr.driver, err)
+			hr.mu.Unlock()
+			return
+		}
+		if rt == nil {
+			hr.mu.Lock()
+			hr.err = fmt.Errorf("the %s driver returned no runtime", hr.driver)
+			hr.mu.Unlock()
+			return
+		}
+		hr.mu.Lock()
+		hr.rt = rt
+		hr.profile = profile
+		hr.mu.Unlock()
+		h.attach(rt, profile)
+		h.subscribe(hr, rt)
+	})
 	hr.mu.Lock()
 	defer hr.mu.Unlock()
-	if hr.rt != nil {
-		return hr, nil
-	}
 	if hr.err != nil {
 		return nil, hr.err
 	}
-	if hr.start == nil {
-		hr.err = fmt.Errorf("%w: no %s runtime is configured for this run", ErrNoRuntime, hr.kind())
-		return nil, hr.err
-	}
-	rt, profile, err := hr.start(ctx)
-	if err != nil {
-		hr.err = fmt.Errorf("the %s driver could not start: %w", hr.driver, err)
-		return nil, hr.err
-	}
-	if rt == nil {
-		hr.err = fmt.Errorf("the %s driver returned no runtime", hr.driver)
-		return nil, hr.err
-	}
-	hr.rt = rt
-	hr.profile = profile
-	h.attach(hr)
-	h.subscribe(hr)
 	return hr, nil
 }
 
 func (h *Host) activeRuntime() *hostRuntime {
-	if hr := h.sess.runtimeOf(); hr != nil && hr.rt != nil {
+	if hr := h.sess.runtimeOf(); hr != nil && hr.runtime() != nil {
 		return hr
 	}
 	return h.runtimes[0]
 }
 
 func (h *Host) ActiveRuntime() *agent.Runtime {
-	return h.activeRuntime().rt
+	return h.activeRuntime().runtime()
+}
+
+func (h *Host) OtherRuntime() *agent.Runtime {
+	active := h.ActiveRuntime()
+	for _, hr := range h.runtimes {
+		rt := hr.runtime()
+		if rt != nil && rt != active {
+			return rt
+		}
+	}
+	return nil
 }
 
 func (h *Host) normalizeModel(id string) (string, bool) {
@@ -165,11 +220,13 @@ func (h *Host) normalizeModel(id string) (string, bool) {
 
 func (h *Host) profileFor(sessionID string) *agyagent.Profile {
 	for _, hr := range h.runtimes {
-		if hr.rt == nil || hr.profile == nil {
+		rt := hr.runtime()
+		profile := hr.profileOf()
+		if rt == nil || profile == nil {
 			continue
 		}
-		if _, err := hr.rt.Session(sessionID); err == nil {
-			return hr.profile
+		if _, err := rt.Session(sessionID); err == nil {
+			return profile
 		}
 	}
 	return nil
