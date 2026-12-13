@@ -1,7 +1,6 @@
 package endmin
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
@@ -39,7 +38,6 @@ type (
 	Runner             = worker.Runner
 	ExecRunner         = worker.ExecRunner
 	Doer               = llm.Doer
-	Endpoints          = availability.Endpoints
 	ModelConfig        = modelconfig.Config
 	SkillSource        = worker.SkillSource
 	MCPHandler         = mcp.Handler
@@ -102,14 +100,13 @@ const (
 )
 
 var (
-	New              = engine.New
-	Describe         = engine.Describe
-	DefaultDoer      = llm.DefaultDoer
-	DefaultEndpoints = availability.DefaultEndpoints
-	Load             = modelconfig.Load
-	MCPServe         = mcp.Serve
-	StageMarker      = workflow.StageMarker
-	ToolSets         = engine.ToolSets
+	New         = engine.New
+	Describe    = engine.Describe
+	DefaultDoer = llm.DefaultDoer
+	Load        = modelconfig.Load
+	MCPServe    = mcp.Serve
+	StageMarker = workflow.StageMarker
+	ToolSets    = engine.ToolSets
 )
 
 func NewJudge(cfg ModelConfig, models ports.Models) engine.ScopeJudge {

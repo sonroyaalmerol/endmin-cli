@@ -1157,10 +1157,7 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 		role.Scout:    {"zai/glm-5.3-flash"},
 		role.Primary:  {"zai/glm-5.3-flash"},
 	}})
-	e.set(func() {
-		e.geminiRemaining = 0.5
-		e.failedReview = true
-	})
+	e.set(func() { e.failedReview = true })
 	e.runner.Reset()
 	params := `{"prompt":"Audit the retry logic","model":"gemini-4-hydrogen-low"}`
 	exhausted, err := e.execute("discover_worker", params)

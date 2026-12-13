@@ -112,7 +112,6 @@ func TestSkillsReachTheReviewerAndDiff(t *testing.T) {
 func TestSkillsReachTheAntigravityReviewer(t *testing.T) {
 	e := newEnv(t)
 	dir := e.installAgentSkill(t, "golang", "Go style, modules and tests")
-	e.set(func() { e.geminiRemaining = 0.8 })
 	ctx := context.Background()
 	e.runner.Reset()
 
@@ -183,7 +182,6 @@ func TestSkillsReachTheAntigravityImplementer(t *testing.T) {
 	run := store.RunDir("run-skill2")
 	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
 	writeRun(t, store, filepath.Join(run, "task.md"), "Fix the golang retry\n")
-	e.set(func() { e.geminiRemaining = 0.8 })
 	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
 		if len(call.Args) > 0 && call.Args[0] == "status" {
 			return workertest.OK(""), nil
@@ -242,10 +240,6 @@ func TestSkillsKeepTheSameModel(t *testing.T) {
 		e := newEnv(t)
 		e.installAgentSkill(t, "golang", "Go style, modules and tests")
 		e.useConfig(skillConfig(mode))
-		e.set(func() {
-			e.geminiRemaining = 0
-			e.zaiUsed = 50
-		})
 		e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
 			if len(call.Args) > 0 && call.Args[0] == "status" {
 				return workertest.OK(""), nil

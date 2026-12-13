@@ -14,7 +14,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
@@ -51,24 +50,19 @@ type env struct {
 	runner   *workertest.Runner
 	engine   *engine.Engine
 
-	endpoints availability.Endpoints
-
-	mu              sync.Mutex
-	zaiUsed         float64
-	ollamaRemaining float64
-	geminiRemaining float64
-	failedReview    bool
-	agyFailure      *worker.Result
-	agyResponse     string
-	llmURL          string
-	llmMarkdown     string
-	llmOutcome      string
-	llmStatus       int
-	llmScript       func(index int, request map[string]any) string
-	llmRequests     []map[string]any
-	selects         []selectCall
-	events          []eventRecord
-	onAgy           context.CancelFunc
+	mu           sync.Mutex
+	failedReview bool
+	agyFailure   *worker.Result
+	agyResponse  string
+	llmURL       string
+	llmMarkdown  string
+	llmOutcome   string
+	llmStatus    int
+	llmScript    func(index int, request map[string]any) string
+	llmRequests  []map[string]any
+	selects      []selectCall
+	events       []eventRecord
+	onAgy        context.CancelFunc
 }
 
 func newEnv(t *testing.T) *env { t.Helper(); return newEnvWithModels(t, endmintest.TestPrefs()) }
@@ -91,17 +85,14 @@ func newEnvWith(t *testing.T, models modelconfig.Config, contracts bool) *env {
 	}
 	project := initRepo(t)
 	e := &env{
-		t:               t,
-		ctx:             context.Background(),
-		agentDir:        agentDir,
-		project:         project,
-		store:           workflow.New(agentDir),
-		zaiUsed:         0,
-		ollamaRemaining: 8,
-		agyResponse:     "No actionable findings.",
+		t:           t,
+		ctx:         context.Background(),
+		agentDir:    agentDir,
+		project:     project,
+		store:       workflow.New(agentDir),
+		agyResponse: "No actionable findings.",
 	}
 	e.startLLMServer()
-	e.startQuotaServer()
 	e.fake = portstest.New(agentDir, project)
 	e.fake.SetCurrentModel(&ports.Current{Provider: "zai", ID: "glm-5.4"})
 	e.fake.FindFn = func(provider, id string) (ports.ModelRef, bool) {
@@ -117,7 +108,7 @@ func newEnvWith(t *testing.T, models modelconfig.Config, contracts bool) *env {
 	}
 	e.runner = &workertest.Runner{}
 	e.runner.Handler = e.route
-	e.engine = engine.New(e.fake, e.runner, llm.DefaultDoer(), engine.Config{AgentDir: agentDir, Endpoints: e.endpoints, Models: e.withLLM(models), Events: e.captureEvent})
+	e.engine = engine.New(e.fake, e.runner, llm.DefaultDoer(), engine.Config{AgentDir: agentDir, Models: e.withLLM(models), Events: e.captureEvent})
 	return e
 }
 
@@ -153,8 +144,6 @@ func (e *env) exec(call workertest.Call) (worker.Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	switch {
-	case call.Name == "agy" && call.Args[0] == "usage":
-		return workertest.OK(fmt.Sprintf(`{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"remaining_fraction":%v}]}]}}}`, e.geminiRemaining)), nil
 	case call.Name == "agy" && call.Args[0] == "models":
 		return workertest.OK(agyModelsListing), nil
 	case call.Name == "agy":
@@ -531,37 +520,4 @@ func listModels(refs ...ports.ModelRef) func(context.Context) ([]ports.Model, er
 		models = append(models, ports.Model{Provider: ref.Provider, ID: ref.ID})
 	}
 	return func(context.Context) ([]ports.Model, error) { return models, nil }
-}
-
-func (e *env) startQuotaServer() {
-	e.t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/glm":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"success": true,
-				"data":    map[string]any{"limits": []any{map[string]any{"percentage": e.zaiUsed}}},
-			})
-		case "/mimo":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"included":  map[string]any{"session": map[string]any{"remaining_percent": e.ollamaRemaining}},
-				"purchased": map[string]any{"balance_usd": 20},
-			})
-		case "/go":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"usage": map[string]any{
-					"rolling": map[string]any{"status": "ok", "percent": 0},
-					"weekly":  map[string]any{"status": "ok", "percent": 0},
-					"monthly": map[string]any{"status": "ok", "percent": 0},
-				},
-			})
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	e.t.Cleanup(srv.Close)
-	e.endpoints = availability.Endpoints{GLM: srv.URL + "/glm", Mimo: srv.URL + "/mimo", Go: srv.URL + "/go"}
 }

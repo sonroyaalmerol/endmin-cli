@@ -100,7 +100,6 @@ type Options struct {
 	Runner          endmin.Runner
 	Doer            endmin.Doer
 	Env             []string
-	Endpoints       endmin.Endpoints
 	Models          endmin.ModelConfig
 	ModelConfig     func() (endmin.ModelConfig, error)
 	Secrets         llm.SecretSource
@@ -272,7 +271,6 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	}
 	host.engine = endmin.New(host, opts.Runner, opts.Doer, endmin.Config{
 		AgentDir:      opts.AgentDir,
-		Endpoints:     opts.Endpoints,
 		Models:        opts.Models,
 		Secrets:       opts.Secrets,
 		Skills:        opts.Skills,

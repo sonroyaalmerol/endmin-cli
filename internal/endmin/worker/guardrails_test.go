@@ -391,7 +391,6 @@ func TestDiscoverWorkerTruncatedAndKilled(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.set(func() {
-		e.geminiRemaining = 0.5
 		e.agyFailure = &worker.Result{Code: 0, Stdout: `{"event":"result","result":{"status":"SUCCESS","response":"## Verdict\napprove\n\n## Findings\ndone\n\nOUTCOME: approve"}}`, Stderr: "err-text", Truncated: true}
 	})
 	truncated, err := e.discover.Execute(ctx, standaloneParams(), nil)
@@ -455,7 +454,6 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	writeRun(t, workflow.New(e.agentDir), filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "02_implement", "output", "change.md"), strings.Repeat("a", 4096))
 	_, err = e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Review change", Stage: "review", RunID: "run-unman1"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "explicit repository-relative")
-	e.set(func() { e.geminiRemaining = 0.8 })
 	e.runner.Reset()
 	review, err := e.discover.Execute(ctx, unmanaged, nil)
 	must(t, err)
@@ -539,7 +537,6 @@ func TestDiscoverWorkerHandoffTruncation(t *testing.T) {
 	e.stagedRun(true)
 	store := workflow.New(e.agentDir)
 	e.set(func() {
-		e.geminiRemaining = 0.8
 		e.agyResponse = strings.Repeat("finding\n", 1000)
 	})
 	e.runner.Reset()

@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
@@ -86,7 +85,7 @@ func (e *compactEnv) listModels(keys ...string) {
 
 func (e *compactEnv) run(ctx context.Context, ev engine.CompactionEvent) engine.CompactionResult {
 	e.t.Helper()
-	return engine.BeforeCompact(ctx, e.fake, nil, availability.Endpoints{}, e.prefs, e.excluded, ev)
+	return engine.BeforeCompact(ctx, e.fake, e.prefs, e.excluded, ev)
 }
 
 func (e *compactEnv) noKeysFor(providers ...string) {

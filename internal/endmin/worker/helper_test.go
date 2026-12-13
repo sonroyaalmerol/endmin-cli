@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
@@ -37,37 +35,30 @@ const (
 )
 
 type env struct {
-	t         *testing.T
-	agentDir  string
-	repo      string
-	llmURL    string
-	fake      *portstest.Fake
-	runner    *workertest.Runner
-	discover  *worker.DiscoverWorker
-	impl      *worker.ImplementWorker
-	endpoints availability.Endpoints
-	widgets   *worker.Widgets
+	t        *testing.T
+	agentDir string
+	repo     string
+	llmURL   string
+	fake     *portstest.Fake
+	runner   *workertest.Runner
+	discover *worker.DiscoverWorker
+	impl     *worker.ImplementWorker
+	widgets  *worker.Widgets
 
-	mu              sync.Mutex
-	zaiUsed         float64
-	ollamaRemaining float64
-	geminiRemaining float64
-	goUsed          float64
-	quotaHits       map[string]int
-	failedReview    bool
-	agyFailure      *worker.Result
-	agyResponse     string
-	llmMarkdown     string
-	llmOutcome      string
-	llmStatus       int
-	llmScript       func(index int, request map[string]any) string
-	llmRequests     []map[string]any
-	llmModel        string
-	llmPrompt       string
-	prompts         [][]string
-	goLimited       bool
-	onAgy           context.CancelFunc
-	agyListing      string
+	mu           sync.Mutex
+	failedReview bool
+	agyFailure   *worker.Result
+	agyResponse  string
+	llmMarkdown  string
+	llmOutcome   string
+	llmStatus    int
+	llmScript    func(index int, request map[string]any) string
+	llmRequests  []map[string]any
+	llmModel     string
+	llmPrompt    string
+	prompts      [][]string
+	onAgy        context.CancelFunc
+	agyListing   string
 }
 
 func testPiInventory() []string {
@@ -99,16 +90,13 @@ func newEnv(t *testing.T) *env {
 	t.Setenv("ENDMIN_DIR", agentDir)
 	repo := t.TempDir()
 	e := &env{
-		t:               t,
-		agentDir:        agentDir,
-		repo:            repo,
-		zaiUsed:         0,
-		ollamaRemaining: 8,
-		agyListing:      defaultAgyListing,
-		agyResponse:     "No actionable findings.",
+		t:           t,
+		agentDir:    agentDir,
+		repo:        repo,
+		agyListing:  defaultAgyListing,
+		agyResponse: "No actionable findings.",
 	}
 	e.startLLMServer()
-	e.startQuotaServer()
 	e.fake = portstest.New(agentDir, repo)
 	e.fake.FindFn = func(provider, id string) (ports.ModelRef, bool) {
 		return ports.ModelRef{Provider: provider, ID: id}, true
@@ -153,15 +141,14 @@ func (e *env) deps(models modelconfig.Config) worker.Deps {
 		e.t.Setenv(modelconfig.APIKeyEnvName(name), "test-key")
 	}
 	return worker.Deps{
-		Host:      e.fake,
-		Runner:    e.runner,
-		Agy:       catalog,
-		Doer:      llm.DefaultDoer(),
-		Endpoints: e.endpoints,
-		Store:     workflow.New(e.agentDir),
-		Widgets:   e.widgets,
-		Config:    worker.Config{Models: models},
-		Loop:      worker.NewReviewLoop(),
+		Host:    e.fake,
+		Runner:  e.runner,
+		Agy:     catalog,
+		Doer:    llm.DefaultDoer(),
+		Store:   workflow.New(e.agentDir),
+		Widgets: e.widgets,
+		Config:  worker.Config{Models: models},
+		Loop:    worker.NewReviewLoop(),
 	}
 }
 
@@ -252,58 +239,10 @@ func (e *env) resetLLM() {
 	e.mu.Unlock()
 }
 
-func (e *env) startQuotaServer() {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		if e.quotaHits == nil {
-			e.quotaHits = map[string]int{}
-		}
-		e.quotaHits[r.URL.Path]++
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/glm":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"success": true,
-				"data":    map[string]any{"limits": []any{map[string]any{"percentage": e.zaiUsed}}},
-			})
-		case "/mimo":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"included":  map[string]any{"session": map[string]any{"remaining_percent": e.ollamaRemaining}},
-				"purchased": map[string]any{"balance_usd": 20},
-			})
-		case "/go":
-			if e.goLimited {
-				_ = json.NewEncoder(w).Encode(map[string]any{"usage": map[string]any{"rolling": map[string]any{"status": "rate-limited"}}})
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"usage": map[string]any{
-					"rolling": map[string]any{"status": "ok", "percent": e.goUsed},
-					"weekly":  map[string]any{"status": "ok", "percent": e.goUsed},
-					"monthly": map[string]any{"status": "ok", "percent": e.goUsed},
-				},
-			})
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	e.t.Cleanup(srv.Close)
-	e.endpoints = availability.Endpoints{GLM: srv.URL + "/glm", Mimo: srv.URL + "/mimo", Go: srv.URL + "/go"}
-}
-
-func (e *env) hits() map[string]int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return maps.Clone(e.quotaHits)
-}
-
 func (e *env) exec(call workertest.Call) (worker.Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	switch {
-	case call.Name == "agy" && call.Args[0] == "usage":
-		return workertest.OK(fmt.Sprintf(`{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"remaining_fraction":%v}]}]}}}`, e.geminiRemaining)), nil
 	case call.Name == "agy" && call.Args[0] == "models":
 		return workertest.OK(e.agyListing), nil
 	case call.Name == "agy":

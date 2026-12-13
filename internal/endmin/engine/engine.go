@@ -7,7 +7,6 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/checks"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/knowledge"
@@ -22,7 +21,6 @@ import (
 
 type Config struct {
 	AgentDir      string
-	Endpoints     availability.Endpoints
 	Models        modelconfig.Config
 	Secrets       llm.SecretSource
 	Skills        worker.SkillSource
@@ -101,7 +99,6 @@ type queuedTask struct {
 type Engine struct {
 	host     ports.Host
 	runner   worker.Runner
-	doer     llm.Doer
 	cfg      Config
 	agentDir string
 	store    workflow.Store
@@ -134,7 +131,6 @@ func New(host ports.Host, runner worker.Runner, doer llm.Doer, cfg Config) *Engi
 		Host:          host,
 		Runner:        runner,
 		Doer:          doer,
-		Endpoints:     cfg.Endpoints,
 		Store:         workflow.New(agentDir),
 		Config:        worker.Config{Models: cfg.Models, Secrets: cfg.Secrets, Skills: cfg.Skills, Env: cfg.Env, NoAntigravity: cfg.NoAntigravity},
 		Agy:           worker.NewAgyCatalog(runner),
@@ -147,7 +143,6 @@ func New(host ports.Host, runner worker.Runner, doer llm.Doer, cfg Config) *Engi
 	return &Engine{
 		host:           host,
 		runner:         runner,
-		doer:           doer,
 		cfg:            cfg,
 		agentDir:       agentDir,
 		store:          deps.Store,

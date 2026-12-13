@@ -68,7 +68,7 @@ func (s *eventSink) verdicts() []engine.VerdictData {
 
 func (e *env) classifyWith(classifier engine.ScopeJudge, sink *eventSink) {
 	e.t.Helper()
-	cfg := engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: e.withLLM(endmintest.TestPrefs()), Scope: classifier}
+	cfg := engine.Config{AgentDir: e.agentDir, Models: e.withLLM(endmintest.TestPrefs()), Scope: classifier}
 	if sink != nil {
 		cfg.Events = sink.record
 	}

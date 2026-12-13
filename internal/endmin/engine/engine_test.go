@@ -31,7 +31,6 @@ func TestExecuteAndCommandDispatch(t *testing.T) {
 	e.expectNotify("info", "No worker activity logs yet.")
 
 	var updates []string
-	e.set(func() { e.geminiRemaining = 0.5 })
 	res, err := e.engine.Execute(e.ctx, "discover_worker", "watch", json.RawMessage(`{"prompt":"Audit","model":"gemini-4-hydrogen-low"}`), func(text string) { updates = append(updates, text) })
 	must(t, err)
 	if res.IsError || res.Text == "" || len(updates) == 0 || res.Terminate {

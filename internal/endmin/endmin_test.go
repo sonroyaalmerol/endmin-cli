@@ -15,7 +15,7 @@ func TestFacadeBuildsEngine(t *testing.T) {
 	var _ endmin.ModelConfig
 	var _ endmin.Block
 	var _ endmin.MCPHandler
-	eng := endmin.New(host, runner, doer, endmin.Config{AgentDir: host.AgentDir(), Endpoints: endmin.DefaultEndpoints()})
+	eng := endmin.New(host, runner, doer, endmin.Config{AgentDir: host.AgentDir()})
 	if eng == nil {
 		t.Fatal("engine is nil")
 	}

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
@@ -53,7 +52,7 @@ func inStageSession(host ports.Host) bool {
 	return len(host.CustomEntries(workflow.MarkerType)) > 0
 }
 
-func BeforeCompact(ctx context.Context, host ports.Host, doer availability.Doer, endpoints availability.Endpoints, prefs, excluded []string, ev CompactionEvent) CompactionResult {
+func BeforeCompact(ctx context.Context, host ports.Host, prefs, excluded []string, ev CompactionEvent) CompactionResult {
 	if ev.Reason != ReasonManual && inStageSession(host) {
 		return CompactionResult{Cancel: true}
 	}
@@ -158,7 +157,7 @@ func compactorRunnable(ctx context.Context, host ports.Host, excluded []string) 
 func compactionKeys(ctx context.Context, host ports.Host, prefs, excluded []string) (keys, stale []string, err error) {
 	listed, err := host.Available(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", availability.DetailModelsUnavailable, err)
+		return nil, nil, fmt.Errorf("the harness could not list its models: %w", err)
 	}
 	cfg := modelconfig.Config{ExcludeProviders: excluded}
 	listed = slices.DeleteFunc(listed, func(model ports.Model) bool {

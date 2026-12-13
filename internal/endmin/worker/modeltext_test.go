@@ -144,7 +144,6 @@ func TestDiscoverWorkerCustomScout(t *testing.T) {
 
 func TestDiscoverWorkerCustomTier(t *testing.T) {
 	e := newEnv(t)
-	e.set(func() { e.geminiRemaining = 0.8 })
 	cfg := modelconfig.Config{Roles: map[role.Role][]string{role.Reviewer: {"antigravity/gemini-x"}}}
 	e.useInventory(testPiInventory(), "gemini-x\tGemini X\ngemini-y\tGemini Y\n", cfg)
 	e.stagedRun(true)
@@ -245,7 +244,6 @@ func TestDiscoverWorkerWithoutPreferencesFollowsTheInventory(t *testing.T) {
 	if scout.Details["model"] != "ollama-cloud/mimo-v2.6-flash" {
 		t.Fatalf("without scout preferences the first listed worker model runs: %+v", scout)
 	}
-	e.set(func() { e.geminiRemaining = 0.8 })
 	review, err := e.discover.Execute(ctx, reviewParams("retry.go"), nil)
 	must(t, err)
 	if review.Details["model"] != "gemini-x" {
@@ -262,10 +260,6 @@ func TestDiscoverWorkerWithoutPreferencesFollowsTheInventory(t *testing.T) {
 
 func TestImplementWorkerCustomChain(t *testing.T) {
 	e := newEnv(t)
-	e.set(func() {
-		e.geminiRemaining = 0.8
-		e.zaiUsed = 100
-	})
 	cfg := modelconfig.Config{Roles: map[role.Role][]string{role.Implementer: {"zai/glm-5.4", "antigravity/gemini-4-carbon-medium"}}}
 	e.useModels(cfg)
 	store := workflow.New(e.agentDir)
@@ -275,7 +269,6 @@ func TestImplementWorkerCustomChain(t *testing.T) {
 	ctx := context.Background()
 
 	e.runner.Reset()
-	e.set(func() { e.zaiUsed = 50 })
 	done, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "Only step 1", RunID: "run-cstm1"}, nil)
 	must(t, err)
 	if done.IsError || done.Details["model"] != "zai/glm-5.4" {

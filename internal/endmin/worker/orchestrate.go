@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/availability"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
@@ -50,7 +49,6 @@ type Deps struct {
 	Runner        Runner
 	Agy           *agycatalog.AgyCatalog
 	Doer          llm.Doer
-	Endpoints     availability.Endpoints
 	Store         workflow.Store
 	Config        Config
 	Widgets       *Widgets

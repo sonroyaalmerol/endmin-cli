@@ -53,7 +53,6 @@ func TestAgyReviewOutputOverflowKeepsFinalAnswer(t *testing.T) {
 	run := e.stagedRun(true)
 	store := workflow.New(e.agentDir)
 	ctx := context.Background()
-	e.set(func() { e.geminiRemaining = 0.5 })
 	filler := strings.Repeat(agyFiller, overflowN)
 	reviewFinal := fmt.Sprintf(`{"event":"result","result":{"status":"SUCCESS","response":%q}}`, agyReview+"\nOUTCOME: approve")
 	sr := &streamRunner{

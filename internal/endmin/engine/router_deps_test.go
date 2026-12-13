@@ -14,8 +14,7 @@ import (
 func TestEngineWalksTheConfiguredChains(t *testing.T) {
 	e := newEnv(t)
 	cfg := endmintest.TestPrefs()
-	chained := engine.New(e.fake, e.runner, llm.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: e.withLLM(cfg)})
-	e.set(func() { e.geminiRemaining = 0.8 })
+	chained := engine.New(e.fake, e.runner, llm.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Models: e.withLLM(cfg)})
 	run := e.store.RunDir("run-escal")
 	must(t, e.store.WriteFile(filepath.Join(run, "cwd.txt"), []byte(e.project+"\n"), 0o600))
 	must(t, e.store.WriteFile(filepath.Join(run, "task.md"), []byte("Fix retry\n"), 0o600))
