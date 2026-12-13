@@ -821,6 +821,21 @@ func TestAppTickArmsOnlyWhileLive(t *testing.T) {
 	}
 }
 
+func TestStartTaskArmsTheTicker(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.app.ticking = false
+	cmd := m.app.startTask(core.Task{Text: "demo", Cwd: "/home/tester/project"})
+	if cmd == nil {
+		t.Fatal("startTask returned no command")
+	}
+	if !m.app.ticking {
+		t.Fatal("startTask did not arm the ticker")
+	}
+	if !m.app.working() {
+		t.Fatal("startTask did not enter the working state")
+	}
+}
+
 func TestAppTickAdvancesReveal(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m = startTestRun(t, m)

@@ -629,13 +629,19 @@ func (a *app) startTask(task core.Task) tea.Cmd {
 	a.syncWork()
 	ctx := a.ctx
 	gen := a.gen
-	return func() tea.Msg {
+	start := func() tea.Msg {
 		run, err := backend.StartRun(ctx, task)
 		if err != nil {
 			return runErrMsg{err: err, gen: gen}
 		}
 		return runStartedMsg{run: run, sub: run.Subscribe(), gen: gen}
 	}
+	cmds := make([]tea.Cmd, 0, 2)
+	if tick := a.armTick(); tick != nil {
+		cmds = append(cmds, tick)
+	}
+	cmds = append(cmds, start)
+	return tea.Batch(cmds...)
 }
 
 func (a *app) flushPending() tea.Cmd {
