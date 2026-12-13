@@ -307,7 +307,7 @@ func runServe(args []string) (err error) {
 	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
 	if mode == serveTUI {
-		err = runTUI(ctx, c, store, agentDirPath, *cwd, strings.Join(flags.Args(), " "), continueSession, resumeSession)
+		err = runTUI(ctx, c, store, agentDirPath, *cwd, driverName, strings.Join(flags.Args(), " "), continueSession, resumeSession)
 	} else {
 		done := make(chan error, 1)
 		go func() {
@@ -332,7 +332,7 @@ func runServe(args []string) (err error) {
 	return err
 }
 
-func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, cwd, prompt string, cont, res bool) error {
+func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, cwd, driver, prompt string, cont, res bool) error {
 	if cwd == "" {
 		value, err := os.Getwd()
 		if err != nil {
@@ -376,6 +376,7 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 		AddDirs:  addDirs,
 		Model:    model,
 		Effort:   effort,
+		Driver:   driver,
 		Prompt:   prompt,
 		Version:  version,
 		Sessions: &session.Store{Dir: filepath.Join(agentDir, "sessions")},

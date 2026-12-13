@@ -31,6 +31,7 @@ type Options struct {
 	AddDirs  []string
 	Model    string
 	Effort   string
+	Driver   string
 	Prompt   string
 	Version  string
 	Files    func(ctx context.Context, cwd string) ([]string, error)
@@ -1523,9 +1524,17 @@ func (a *app) footerState() footerState {
 		stage:    a.stage,
 		model:    a.model,
 		effort:   a.effort,
+		driver:   a.driverName(),
 		usage:    usage,
 		statuses: a.statuses,
 	}
+}
+
+func (a *app) driverName() string {
+	if a.opts.Driver != "" {
+		return a.opts.Driver
+	}
+	return a.settingValue("driver")
 }
 
 func detachedContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {

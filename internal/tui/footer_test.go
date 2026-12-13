@@ -34,3 +34,57 @@ func TestFooterUsage(t *testing.T) {
 		t.Fatalf("stats line = %q, want 10%%", plain)
 	}
 }
+
+func TestFooterAntigravityProvider(t *testing.T) {
+	st := newStyles()
+	footer := footerState{cwd: "/tmp/project", home: "/tmp", model: "gemini-4-neon-medium", driver: agyDriverName}
+	if plain := stripped(footer.statsLine(120, st)); !strings.Contains(plain, "(antigravity) gemini-4-neon-medium") {
+		t.Fatalf("stats line = %q, want the antigravity provider", plain)
+	}
+	prefixed := footerState{model: "antigravity/gemini-4-neon-medium"}
+	if plain := stripped(prefixed.statsLine(120, st)); !strings.Contains(plain, "(antigravity) gemini-4-neon-medium") {
+		t.Fatalf("stats line = %q, want the antigravity provider", plain)
+	}
+	bare := footerState{model: "gemini-4-neon-medium", driver: "api"}
+	if plain := stripped(bare.statsLine(120, st)); strings.Contains(plain, "antigravity") {
+		t.Fatalf("stats line = %q, want no provider prefix", plain)
+	}
+}
+
+func TestFooterClipsLinesToWidth(t *testing.T) {
+	st := newStyles()
+	footer := footerState{
+		cwd:      "/tmp/project",
+		home:     "/tmp",
+		model:    "deepseek/deepseek-chat",
+		statuses: map[string]string{"run": strings.Repeat("x", 300)},
+	}
+	rendered := footer.render(120, st)
+	lines := strings.Split(rendered, "\n")
+	if len(lines) != 3 {
+		t.Fatalf("footer lines = %d, want 3", len(lines))
+	}
+	for _, line := range lines {
+		if width := visualRows(line, 120); width != 1 {
+			t.Fatalf("line = %q, width rows = %d", stripped(line), width)
+		}
+	}
+	if !strings.Contains(stripped(lines[2]), "…") {
+		t.Fatalf("status line = %q, want a clip marker", stripped(lines[2]))
+	}
+}
+
+func TestFooterKeepsModelWhenStatsOverflow(t *testing.T) {
+	st := newStyles()
+	footer := footerState{
+		model: "deepseek/deepseek-chat",
+		usage: &usageData{Size: 1000, Used: 100, Meta: &usageMetaData{PromptTokens: 123456, CompletionTokens: 987654}},
+	}
+	plain := stripped(footer.statsLine(40, st))
+	if !strings.Contains(plain, "(deepseek) deepseek-chat") {
+		t.Fatalf("stats line = %q, want the model label", plain)
+	}
+	if width := visualRows(plain, 40); width != 1 {
+		t.Fatalf("stats line rows = %d, want 1", width)
+	}
+}

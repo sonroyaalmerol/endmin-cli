@@ -6,6 +6,9 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 )
 
 type footerState struct {
@@ -15,6 +18,7 @@ type footerState struct {
 	stage    string
 	model    string
 	effort   string
+	driver   string
 	usage    *usageData
 	statuses map[string]string
 }
@@ -29,6 +33,9 @@ func (f footerState) render(width int, st styles) string {
 	}
 	if status := f.statusLine(st); status != "" {
 		lines = append(lines, status)
+	}
+	for i := range lines {
+		lines[i] = ansi.Truncate(lines[i], width, "…")
 	}
 	return strings.Join(lines, "\n")
 }
@@ -57,7 +64,11 @@ func (f footerState) statsLine(width int, st styles) string {
 	if right == "" {
 		return left
 	}
-	padding := width - lipgloss.Width(left) - lipgloss.Width(right)
+	rightWidth := lipgloss.Width(right)
+	if lipgloss.Width(left)+rightWidth+2 > width {
+		left = ansi.Truncate(left, max(width-rightWidth-3, 0), "…")
+	}
+	padding := width - lipgloss.Width(left) - rightWidth
 	if padding < 2 {
 		padding = 2
 	}
@@ -70,6 +81,9 @@ func (f footerState) modelLabel() string {
 	}
 	if index := strings.Index(f.model, "/"); index > 0 {
 		return "(" + f.model[:index] + ") " + f.model[index+1:]
+	}
+	if f.driver == agyDriverName || modelconfig.IsAntigravity(f.model) {
+		return "(" + modelconfig.DriverProvider + ") " + f.model
 	}
 	return f.model
 }
