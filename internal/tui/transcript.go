@@ -3,11 +3,9 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"time"
-	"unicode/utf8"
-
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/core"
@@ -18,13 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
-const (
-	toolPreviewLines = 5
-	liveRenderBytes  = 8 * 1024
-	liveTailBytes    = 4 * 1024
-	minRevealRunes   = 3
-	revealDivisor    = 6
-)
+const toolPreviewLines = 5
 
 type blockKind int
 
@@ -94,18 +86,6 @@ func (i *blockItem) Plan() []chat.PlanEntry {
 	return i.block.plan
 }
 
-func (i *blockItem) Shown() int {
-	return i.block.shown
-}
-
-func (i *blockItem) SetShown(shown int) {
-	if i.block.shown == shown {
-		return
-	}
-	i.block.shown = shown
-	i.Bump()
-}
-
 func (i *blockItem) Kind() string {
 	return blockKindName(i.block.kind)
 }
@@ -130,14 +110,6 @@ func (i *blockItem) CanFinalize() bool {
 	return !(i.block.kind == blockTool && !toolTerminal(i.block.tool.Status))
 }
 
-func (i *blockItem) AppendText(text string) {
-	if text == "" {
-		return
-	}
-	i.block.text += text
-	i.Bump()
-}
-
 func (i *blockItem) SetPlan(entries []planEntryData) {
 	i.block.plan = entries
 	i.Bump()
@@ -145,40 +117,6 @@ func (i *blockItem) SetPlan(entries []planEntryData) {
 
 func (i *blockItem) MergeTool(call toolCallData) {
 	mergeTool(&i.block.tool, call)
-	i.Bump()
-}
-
-func (i *blockItem) RevealAll() {
-	if !revealingKind(i.block.kind) || i.block.shown == len(i.block.text) {
-		return
-	}
-	i.block.shown = len(i.block.text)
-	i.Bump()
-}
-
-func (i *blockItem) RevealTick() {
-	if !revealingKind(i.block.kind) || i.block.shown >= len(i.block.text) {
-		return
-	}
-	remaining := utf8.RuneCountInString(i.block.text[i.block.shown:])
-	i.advance(max(minRevealRunes, remaining/revealDivisor))
-}
-
-func (i *blockItem) Revealed() bool {
-	return !revealingKind(i.block.kind) || i.block.shown >= len(i.block.text)
-}
-
-func (i *blockItem) advance(n int) {
-	if n <= 0 {
-		return
-	}
-	for step := 0; step < n && i.block.shown < len(i.block.text); step++ {
-		_, size := utf8.DecodeRuneInString(i.block.text[i.block.shown:])
-		if size <= 0 {
-			size = 1
-		}
-		i.block.shown += size
-	}
 	i.Bump()
 }
 
@@ -292,13 +230,13 @@ func (t *transcript) apply(ev core.Event) bool {
 		if !ok {
 			return false
 		}
-		t.appendText(blockAssistant, chunk.Content.Text)
+		t.chat.AppendAssistant(chunk.Content.Text)
 	case eventThoughtChunk:
 		chunk, ok := data.(textChunkData)
 		if !ok {
 			return false
 		}
-		t.appendText(blockThinking, chunk.Content.Text)
+		t.chat.AppendThinking(chunk.Content.Text)
 	case eventToolCall, eventToolCallUpdate:
 		call, ok := data.(toolCallData)
 		if !ok {
@@ -361,17 +299,6 @@ func (t *transcript) apply(ev core.Event) bool {
 		return false
 	}
 	return true
-}
-
-func (t *transcript) appendText(kind blockKind, text string) {
-	if text == "" {
-		return
-	}
-	if last, ok := t.chat.Last().(*blockItem); ok && last.block.kind == kind && !last.Final() {
-		last.AppendText(text)
-		return
-	}
-	t.chat.Append(newBlockItem(t, transcriptBlock{kind: kind, text: text, model: t.current}))
 }
 
 func (t *transcript) applyTool(call toolCallData, at time.Time) {
@@ -452,9 +379,9 @@ func (t *transcript) restoreItem(saved savedBlock) list.Item {
 	case kindBanner:
 		return chat.NewBannerItem(t.common, t.md, saved.Text, saved.Model, t.primary, t.driver)
 	case kindAssistant:
-		return newBlockItem(t, transcriptBlock{kind: blockAssistant, text: saved.Text, model: saved.Model, final: true, shown: len(saved.Text)})
+		return chat.NewAssistantItem(t.common, t.md, saved.Model).Restore(saved.Text)
 	case kindThinking:
-		return newBlockItem(t, transcriptBlock{kind: blockThinking, text: saved.Text, model: saved.Model, final: true, shown: len(saved.Text)})
+		return chat.NewThinkingItem(t.common, t.md, saved.Model).Restore(saved.Text)
 	case kindTool:
 		block := transcriptBlock{kind: blockTool, model: saved.Model, final: true}
 		if saved.Tool != nil {
@@ -521,88 +448,12 @@ func (t *transcript) renderBlock(block *transcriptBlock, width int) string {
 		width = 80
 	}
 	switch block.kind {
-	case blockAssistant:
-		return t.renderLiveMarkdown(block, width)
-	case blockThinking:
-		return t.renderThinking(block, width)
 	case blockTool:
 		return t.renderTool(*block, width)
 	case blockPlan:
 		return t.renderPlan(block.plan)
 	}
 	return ""
-}
-
-func (t *transcript) renderThinking(block *transcriptBlock, width int) string {
-	if t.opts.hideThinking {
-		return t.st.Chat.ThinkingText.Render("Thinking…")
-	}
-	text := t.visibleText(block)
-	if strings.TrimSpace(text) == "" {
-		return ""
-	}
-	return t.st.Chat.ThinkingText.Render(ansi.Wrap(strings.TrimRight(text, "\n"), max(width, 1), ""))
-}
-
-func (t *transcript) visibleText(block *transcriptBlock) string {
-	if revealingKind(block.kind) && block.shown < len(block.text) {
-		return block.text[:block.shown]
-	}
-	return block.text
-}
-
-func (t *transcript) renderLiveMarkdown(block *transcriptBlock, width int) string {
-	text := t.visibleText(block)
-	if text == "" {
-		return ""
-	}
-	key := renderCacheKey(block, width, t.opts)
-	if block.cache == key {
-		return block.cached
-	}
-	var out string
-	if !block.final && len(text) > liveRenderBytes {
-		out = t.md.Render(liveTail(text), width)
-	} else {
-		out = t.md.Render(text, width)
-	}
-	block.cache = key
-	block.cached = out
-	return out
-}
-
-func renderCacheKey(block *transcriptBlock, width int, opts renderOpts) string {
-	return fmt.Sprintf("%d:%d:%d:%t:%t:%t", block.shown, len(block.text), width, opts.expandTools, opts.hideThinking, block.final)
-}
-
-func liveTail(text string) string {
-	if len(text) <= liveRenderBytes {
-		return text
-	}
-	start := len(text) - liveTailBytes
-	if boundary := paragraphBoundary(text, start); boundary >= 0 {
-		start = boundary
-	}
-	return text[start:]
-}
-
-func paragraphBoundary(text string, start int) int {
-	fence := false
-	for i := 0; i < len(text); {
-		end := strings.IndexByte(text[i:], '\n')
-		if end < 0 {
-			return -1
-		}
-		end += i
-		if strings.HasPrefix(strings.TrimSpace(text[i:end]), "```") {
-			fence = !fence
-		}
-		if !fence && end >= start && strings.TrimSpace(text[i:end]) == "" {
-			return end + 1
-		}
-		i = end + 1
-	}
-	return -1
 }
 
 func (t *transcript) renderTool(block transcriptBlock, width int) string {
@@ -671,10 +522,6 @@ func (t *transcript) renderPlan(entries []planEntryData) string {
 		lines = append(lines, icon+" "+text)
 	}
 	return strings.Join(lines, "\n")
-}
-
-func revealingKind(kind blockKind) bool {
-	return kind == blockAssistant || kind == blockThinking
 }
 
 func toolTitle(call toolCallData) string {

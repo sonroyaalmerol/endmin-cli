@@ -564,7 +564,7 @@ func TestTranscriptCommitsFullTextAfterLiveTailRender(t *testing.T) {
 	tr := newTestTranscript()
 	var builder strings.Builder
 	builder.WriteString("# First paragraph\n\n")
-	for builder.Len() <= liveRenderBytes+1024 {
+	for builder.Len() <= 8*1024+1024 {
 		builder.WriteString("body text that pads the assistant message out.\n\n")
 	}
 	text := builder.String()

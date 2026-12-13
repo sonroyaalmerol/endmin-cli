@@ -146,6 +146,33 @@ func (c *Chat) PushBanner(name string) {
 	c.l.Append(NewBannerItem(c.common, c.md, "── Stage: "+name, c.current, c.primary, c.driver))
 }
 
+func (c *Chat) AppendAssistant(text string) {
+	if text == "" {
+		return
+	}
+	if last, ok := c.l.Last().(*AssistantItem); ok && !last.Final() {
+		last.Append(text)
+		return
+	}
+	item := NewAssistantItem(c.common, c.md, c.current)
+	item.Append(text)
+	c.Append(item)
+}
+
+func (c *Chat) AppendThinking(text string) {
+	if text == "" {
+		return
+	}
+	if last, ok := c.l.Last().(*ThinkingItem); ok && !last.Final() {
+		last.Append(text)
+		return
+	}
+	item := NewThinkingItem(c.common, c.md, c.current)
+	item.SetHidden(c.hideThink)
+	item.Append(text)
+	c.Append(item)
+}
+
 func (c *Chat) finalizeOthers(keep list.Item) {
 	for _, item := range c.l.Items() {
 		if keep != nil && item == keep {
