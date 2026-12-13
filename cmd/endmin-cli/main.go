@@ -18,6 +18,8 @@ import (
 
 	"github.com/mattn/go-isatty"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/session"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -350,6 +352,24 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 	if err != nil {
 		return err
 	}
+	cycle, err := store.List("models.cycle")
+	if err != nil {
+		return err
+	}
+	agyPath, err := store.String("agy.path")
+	if err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	clientID := strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_ID"))
+	if clientID == "" {
+		clientID = agyoauth.ConsumerClientID
+	}
+	secret := strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_SECRET"))
+	service := configops.New(store, agentDir, home, agyoauth.NewSource(clientID, secret, agyPath))
 	return tui.Run(ctx, tui.Options{
 		Backend:  tui.CoreBackend(c),
 		Cwd:      cwd,
@@ -362,6 +382,8 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 		Continue: cont,
 		Resume:   res,
 		AgentDir: agentDir,
+		Config:   service,
+		Cycle:    cycle,
 	}, os.Stdin, os.Stdout)
 }
 
