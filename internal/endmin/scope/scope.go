@@ -19,15 +19,19 @@ import (
 const (
 	Slot                     = "classifier"
 	VerdictTool              = "submit_verdict"
+	ScopeTool                = "submit_scope"
 	Timeout                  = 60 * time.Second
 	ReasonMaxRunes           = 280
 	VerdictReasonUnavailable = "scope check unavailable"
 
 	verdictToolDescription = "Submit the verdict for the stage output."
+	scopeToolDescription   = "Submit the scope verdict for the recent agent activity."
 	verdictSchemaName      = "stage_verdict"
+	scopeSchemaName        = "stage_scope"
 	judgeRepairTurns       = 2
 	judgePlaceholder       = "(empty reply)"
 	judgeRepairFmt         = "Your previous reply was rejected: %s. Reply again with only the JSON object {\"verdict\":\"accept|revise|recover|halt\",\"reason\":\"...\"}."
+	scopeRepairFmt         = "Your previous reply was rejected: %s. Reply again with only the JSON object {\"inScope\":true|false,\"reason\":\"...\"}."
 )
 
 var (
@@ -60,6 +64,11 @@ type reply struct {
 	Reason  string `json:"reason"`
 }
 
+type turnReply struct {
+	InScope *bool  `json:"inScope"`
+	Reason  string `json:"reason"`
+}
+
 func (c *Checker) Judge(ctx context.Context, task string, o pipeline.Output) (pipeline.Verdict, string, error) {
 	if c == nil || c.Models == nil {
 		return pipeline.VerdictAccept, VerdictReasonUnavailable, nil
@@ -82,7 +91,7 @@ func (c *Checker) Judge(ctx context.Context, task string, o pipeline.Output) (pi
 		Runnable: c.Runnable,
 		Ledger:   c.ledger(),
 		Try: func(model string) error {
-			got, gotReason, err := c.ask(ctx, model, task, o)
+			got, gotReason, err := c.judge(ctx, model, task, o)
 			if err != nil {
 				return err
 			}
@@ -95,6 +104,43 @@ func (c *Checker) Judge(ctx context.Context, task string, o pipeline.Output) (pi
 		return pipeline.VerdictAccept, VerdictReasonUnavailable, nil
 	}
 	return verdict, reason, nil
+}
+
+func (c *Checker) Turn(ctx context.Context, stage, contract, summary string) (bool, string, error) {
+	if c == nil || c.Models == nil {
+		return true, VerdictReasonUnavailable, nil
+	}
+	if ctx == nil {
+		return false, "", ErrNilContext
+	}
+	list := c.Cfg.ScopeList()
+	if len(list) == 0 {
+		c.warn()
+		return true, VerdictReasonUnavailable, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.timeout())
+	defer cancel()
+	inScope := true
+	reason := ""
+	_, err := failover.Walk(ctx, failover.WalkOptions{
+		Slot:     Slot,
+		List:     list,
+		Runnable: c.Runnable,
+		Ledger:   c.ledger(),
+		Try: func(model string) error {
+			got, gotReason, err := c.check(ctx, model, stage, contract, summary)
+			if err != nil {
+				return err
+			}
+			inScope, reason = got, gotReason
+			return nil
+		},
+	})
+	if err != nil {
+		c.warn()
+		return true, VerdictReasonUnavailable, nil
+	}
+	return inScope, reason, nil
 }
 
 func (c *Checker) timeout() time.Duration {
@@ -119,43 +165,53 @@ func (c *Checker) warn() {
 	})
 }
 
-func (c *Checker) ask(ctx context.Context, model, task string, o pipeline.Output) (pipeline.Verdict, string, error) {
+func (c *Checker) judge(ctx context.Context, model, task string, o pipeline.Output) (pipeline.Verdict, string, error) {
+	req := c.request(model, SystemPrompt, content(task, o), verdictSchemaName, verdictSchema)
+	return exchange(c, ctx, req, VerdictTool, verdictToolDescription, judgeRepairFmt, parseVerdict)
+}
+
+func (c *Checker) check(ctx context.Context, model, stage, contract, summary string) (bool, string, error) {
+	req := c.request(model, TurnSystemPrompt, turnContent(stage, contract, summary), scopeSchemaName, turnSchema)
+	return exchange(c, ctx, req, ScopeTool, scopeToolDescription, scopeRepairFmt, parseTurn)
+}
+
+func (c *Checker) request(model, system, content, schemaName, schema string) ports.CompleteRequest {
 	provider, id, _ := strings.Cut(model, "/")
 	ref := ports.ModelRef{Provider: provider, ID: id}
-	req := ports.CompleteRequest{
+	return ports.CompleteRequest{
 		Model:          ref,
-		SystemPrompt:   SystemPrompt,
-		Messages:       []ports.Message{{Role: "user", Content: content(task, o), Timestamp: c.millis()}},
+		SystemPrompt:   system,
+		Messages:       []ports.Message{{Role: "user", Content: content, Timestamp: c.millis()}},
 		MaxTokens:      ports.CapMaxTokens(c.Models, ref, judgeMaxTokens),
 		CacheRetention: judgeRetention,
 		ResponseFormat: &ports.ResponseFormat{
 			Type:   "json_schema",
-			Name:   verdictSchemaName,
-			Schema: json.RawMessage(verdictSchema),
+			Name:   schemaName,
+			Schema: json.RawMessage(schema),
 			Strict: true,
 		},
 	}
-	return c.complete(ctx, req)
 }
 
-func (c *Checker) complete(ctx context.Context, req ports.CompleteRequest) (pipeline.Verdict, string, error) {
+func exchange[T any](c *Checker, ctx context.Context, req ports.CompleteRequest, tool, toolDescription, repairFmt string, parse func(string) (T, string, error)) (T, string, error) {
+	var zero T
 	var body string
 	var rejected error
 	for attempt := 0; ; attempt++ {
 		var err error
-		body, err = c.call(ctx, req)
+		body, err = c.call(ctx, req, tool, toolDescription)
 		if err != nil && !errors.Is(err, errInvalidReply) {
-			return "", "", err
+			return zero, "", err
 		}
 		if err == nil {
-			verdict, reason, parseErr := parseVerdict(body)
+			value, reason, parseErr := parse(body)
 			if parseErr == nil {
-				return verdict, reason, nil
+				return value, reason, nil
 			}
 			err = parseErr
 		}
 		if attempt >= judgeRepairTurns {
-			return "", "", errors.Join(errInvalidReply, rejected, err)
+			return zero, "", errors.Join(errInvalidReply, rejected, err)
 		}
 		rejected = err
 		content := strings.TrimSpace(body)
@@ -164,30 +220,34 @@ func (c *Checker) complete(ctx context.Context, req ports.CompleteRequest) (pipe
 		}
 		req.Messages = append(req.Messages,
 			ports.Message{Role: "assistant", Content: content, Timestamp: c.millis()},
-			ports.Message{Role: "user", Content: fmt.Sprintf(judgeRepairFmt, err), Timestamp: c.millis()},
+			ports.Message{Role: "user", Content: fmt.Sprintf(repairFmt, err), Timestamp: c.millis()},
 		)
 	}
 }
 
-func (c *Checker) call(ctx context.Context, req ports.CompleteRequest) (string, error) {
+func (c *Checker) call(ctx context.Context, req ports.CompleteRequest, tool, toolDescription string) (string, error) {
 	res, err := c.Models.Complete(ctx, req)
 	if err != nil || res.StopReason == "error" {
 		if !formatUnsupported(res, err) {
 			return "", completeError(res, err)
 		}
+		schema := json.RawMessage(nil)
+		if req.ResponseFormat != nil {
+			schema = req.ResponseFormat.Schema
+		}
 		req.ResponseFormat = nil
 		req.Tools = []ports.ToolSpec{{
-			Name:        VerdictTool,
-			Description: verdictToolDescription,
-			Parameters:  json.RawMessage(verdictSchema),
+			Name:        tool,
+			Description: toolDescription,
+			Parameters:  schema,
 		}}
-		req.ToolChoice = &ports.ToolChoice{Type: "function", Name: VerdictTool}
+		req.ToolChoice = &ports.ToolChoice{Type: "function", Name: tool}
 		res, err = c.Models.Complete(ctx, req)
 		if err != nil || res.StopReason == "error" {
 			return "", completeError(res, err)
 		}
 	}
-	body, ok := verdictBody(res)
+	body, ok := verdictBody(res, tool)
 	if !ok {
 		return "", errInvalidReply
 	}
@@ -227,7 +287,7 @@ func unsupportedStatusText(text string) bool {
 	return strings.Contains(lower, "response_format") || strings.Contains(lower, "json_schema") || strings.Contains(lower, "schema") || strings.Contains(lower, "tool")
 }
 
-func verdictBody(res ports.CompleteResponse) (string, bool) {
+func verdictBody(res ports.CompleteResponse, tool string) (string, bool) {
 	var blocks []string
 	for _, block := range res.Content {
 		if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
@@ -238,7 +298,7 @@ func verdictBody(res ports.CompleteResponse) (string, bool) {
 		return strings.Join(blocks, ""), true
 	}
 	for _, call := range res.ToolCalls {
-		if call.Name == VerdictTool && strings.TrimSpace(call.Arguments) != "" {
+		if call.Name == tool && strings.TrimSpace(call.Arguments) != "" {
 			return call.Arguments, true
 		}
 	}
@@ -268,6 +328,30 @@ func parseVerdict(body string) (pipeline.Verdict, string, error) {
 		return "", "", fmt.Errorf("the reason is longer than %d characters", ReasonMaxRunes)
 	}
 	return verdict, reason, nil
+}
+
+func parseTurn(body string) (bool, string, error) {
+	object, ok := firstJSONObject(body)
+	if !ok {
+		return false, "", errors.New("the reply holds no JSON object")
+	}
+	dec := json.NewDecoder(strings.NewReader(object))
+	dec.DisallowUnknownFields()
+	var parsed turnReply
+	if err := dec.Decode(&parsed); err != nil {
+		return false, "", fmt.Errorf("the reply is not the scope object: %w", err)
+	}
+	if parsed.InScope == nil {
+		return false, "", errors.New("the scope object has no inScope field")
+	}
+	reason := strings.TrimSpace(parsed.Reason)
+	if reason == "" {
+		return false, "", errors.New("the scope verdict needs a reason")
+	}
+	if utf8.RuneCountInString(reason) > ReasonMaxRunes {
+		return false, "", fmt.Errorf("the reason is longer than %d characters", ReasonMaxRunes)
+	}
+	return *parsed.InScope, reason, nil
 }
 
 func firstJSONObject(text string) (string, bool) {

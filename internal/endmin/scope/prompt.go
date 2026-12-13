@@ -12,6 +12,9 @@ const (
 	judgeOutputChars = 6000
 	judgeRetention   = "short"
 
+	contractChars = 2000
+	summaryChars  = 12000
+
 	promptTailChars = 300
 	promptEllipsis  = "\n...\n"
 )
@@ -25,7 +28,13 @@ recover: the premise is wrong, so the work must restart from research; the reaso
 halt: the work cannot continue; the reason states the blocker.
 Reply JSON only: {"verdict":"accept|revise|recover|halt","reason":"<at most 280 characters>"}`
 
+const TurnSystemPrompt = `You judge whether the agent of one stage of a staged engineering workflow is still working inside its stage contract. The contract names the work this stage allows and the artifact it saves; the activity summary lists the agent's recent tool calls.
+Drift is work that belongs to another stage: Research, Design or Plan editing project source files, or Execute redesigning or replanning instead of carrying out the plan. Reading, searching, listing and read-only checks are never drift.
+Reply JSON only: {"inScope":true|false,"reason":"<at most 280 characters>"}. Use inScope false only for drift, and then the reason names the work the agent left.`
+
 const verdictSchema = `{"type":"object","additionalProperties":false,"required":["verdict","reason"],"properties":{"verdict":{"type":"string","enum":["accept","revise","recover","halt"]},"reason":{"type":"string","minLength":1,"maxLength":280}}}`
+
+const turnSchema = `{"type":"object","additionalProperties":false,"required":["inScope","reason"],"properties":{"inScope":{"type":"boolean"},"reason":{"type":"string","minLength":1,"maxLength":280}}}`
 
 func content(task string, o pipeline.Output) string {
 	parts := []string{
@@ -33,6 +42,15 @@ func content(task string, o pipeline.Output) string {
 		"Stage: " + string(o.Stage),
 		"Recorded outcome: " + string(o.Outcome),
 		"Output:\n" + TruncatePrompt(o.Markdown, judgeOutputChars),
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func turnContent(stage, contract, summary string) string {
+	parts := []string{
+		"Stage: " + stage,
+		"Stage contract:\n" + TruncatePrompt(strings.TrimSpace(contract), contractChars),
+		"Recent agent tool calls:\n" + TruncatePrompt(strings.TrimSpace(summary), summaryChars),
 	}
 	return strings.Join(parts, "\n\n")
 }
