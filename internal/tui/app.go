@@ -795,11 +795,12 @@ func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if a.comp.active() {
 		kind := a.comp.kind
+		start := a.comp.start
 		if key == "esc" {
 			a.comp.suppress(a.ed.value())
 			return nil
 		}
-		if key == "enter" && kind == completionSlash {
+		if key == "enter" && kind == completionSlash && start == 0 {
 			if name, ok := exactCommand(a.ed.value()); ok {
 				a.comp.suppress(a.ed.value())
 				return a.submit(name, false)
@@ -815,7 +816,7 @@ func (a *app) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			if ok {
 				a.ed.setValueAt(value, position)
 			}
-			if kind == completionSlash && key == "enter" && acceptedName != "" && !commandNeedsArg(acceptedName) {
+			if kind == completionSlash && key == "enter" && start == 0 && acceptedName != "" && !commandNeedsArg(acceptedName) {
 				return a.submit(value, false)
 			}
 			a.refreshCompletion()

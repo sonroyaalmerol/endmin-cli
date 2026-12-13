@@ -80,7 +80,7 @@ func (c *completer) update(value string, cursor int) bool {
 	for start > 0 && !isTokenSpace(value[start-1]) {
 		start--
 	}
-	if start < cursor && value[start] == '/' && !strings.ContainsAny(value[start:cursor], " \n\t") {
+	if start == 0 && start < cursor && value[start] == '/' && !strings.ContainsAny(value[start:cursor], " \n\t") {
 		query := value[start+1 : cursor]
 		items := append([]compItem(nil), c.commands...)
 		if query != "" {

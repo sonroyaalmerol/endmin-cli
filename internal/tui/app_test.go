@@ -739,7 +739,7 @@ func TestSlashCompletionPartialEnterSubmits(t *testing.T) {
 
 func TestCompletionEscKeepsText(t *testing.T) {
 	m, _, _ := newTestApp(t)
-	m = typeText(t, m, "hello /mo")
+	m = typeText(t, m, "/mo")
 	if !m.comp.active() {
 		t.Fatal("expected slash completion")
 	}
@@ -747,7 +747,7 @@ func TestCompletionEscKeepsText(t *testing.T) {
 	if m.app.comp.active() {
 		t.Fatal("esc should close the completion")
 	}
-	if m.ed.value() != "hello /mo" {
+	if m.ed.value() != "/mo" {
 		t.Fatalf("editor = %q", m.ed.value())
 	}
 	m = step(t, m, escKey())
@@ -755,10 +755,29 @@ func TestCompletionEscKeepsText(t *testing.T) {
 		t.Fatal("esc should not reopen the completion")
 	}
 	m = step(t, m, typeKey('d', "d"))
-	if m.ed.value() != "hello /mod" {
+	if m.ed.value() != "/mod" {
 		t.Fatalf("editor = %q", m.ed.value())
 	}
 	if !m.app.comp.active() {
 		t.Fatal("the next edit should reopen the completion")
+	}
+	if item, ok := m.app.comp.selected(); !ok || item.name != "/model" {
+		t.Fatalf("selected = %#v %v", item, ok)
+	}
+}
+
+func TestCompletionMidTextDoesNotOpen(t *testing.T) {
+	m, backend, _ := newTestApp(t)
+	m = typeText(t, m, "hello /mo")
+	if m.comp.active() {
+		t.Fatal("slash completion should not open mid-text")
+	}
+	m = step(t, m, enterKey())
+	starts := backend.starts()
+	if len(starts) != 1 {
+		t.Fatalf("starts = %d, want 1", len(starts))
+	}
+	if starts[0].Text != "hello /mo" {
+		t.Fatalf("task = %#v", starts[0])
 	}
 }

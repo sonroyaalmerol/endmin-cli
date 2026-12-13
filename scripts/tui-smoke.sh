@@ -170,7 +170,7 @@ scenario_model_enter() {
 scenario_completion_esc() {
 	scenario=completion-esc
 	expect 'Type a message'
-	send 'hello /mo'
+	send '/mo'
 	if ! wait_for 'choose the model'; then
 		fail "the completion popup did not open"
 	fi
@@ -183,9 +183,18 @@ scenario_completion_esc() {
 		fail "esc did not close the completion popup"
 	fi
 	snap completion-esc
-	if ! capture | grep -Fq 'hello /mo'; then
+	if ! capture | grep -Fq '/mo'; then
 		fail "esc lost the typed text"
 	fi
+	send 'd'
+	if ! wait_for 'choose the model'; then
+		fail "the next keystroke did not reopen the completion popup for /mod"
+	fi
+	if ! capture | grep -Fq '→ /model'; then
+		fail "the reopened popup did not highlight /model"
+	fi
+	snap completion-esc-reopen
+	send Escape
 	send C-c
 }
 

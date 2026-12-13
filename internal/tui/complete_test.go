@@ -47,15 +47,21 @@ func TestCompleterSlashStopsAtSpace(t *testing.T) {
 	if c.update("/model fast", len("/model fast")) {
 		t.Fatal("slash completion should not run for a non-command token")
 	}
-	if !c.update("hello /mo", len("hello /mo")) {
-		t.Fatal("slash completion should run for a slash token in the buffer")
+	if c.update("hello /mo", len("hello /mo")) {
+		t.Fatal("slash completion should not run for a slash token in the buffer")
 	}
-	if c.items[0].name != "/model" {
-		t.Fatalf("items = %v", c.items)
+}
+
+func TestCompleterSlashRequiresStart(t *testing.T) {
+	c := newCompleter(commandList())
+	if c.update("see /usr/bin", len("see /usr/bin")) {
+		t.Fatal("slash completion should not run mid-text")
 	}
-	updated, pos, ok := c.accept("hello /mo")
-	if !ok || updated != "hello /model" || pos != len("hello /model") {
-		t.Fatalf("accept = %q %d %v", updated, pos, ok)
+	if c.update(" /mo", len(" /mo")) {
+		t.Fatal("slash completion should not run after a leading space")
+	}
+	if !c.update("/mo", len("/mo")) {
+		t.Fatal("slash completion should run at offset 0")
 	}
 }
 
