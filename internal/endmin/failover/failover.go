@@ -21,6 +21,7 @@ const (
 	Rejected
 	StartFailed
 	Unavailable
+	RequestRejected
 )
 
 const (
@@ -32,6 +33,8 @@ const (
 	LabelRejectedText    = "model rejected"
 	LabelStartFailedText = "session start failed"
 	LabelUnavailableText = "model unavailable"
+
+	LabelRequestRejectedText = "request rejected"
 )
 
 var (
@@ -39,12 +42,13 @@ var (
 	quotaFailureRe        = regexp.MustCompile(`(?i)\b(?:402|quota|rate[- ]limit(?:ed)?|resource[_ -]exhausted|insufficient balance|no resource package)\b`)
 	statusCodeRe          = regexp.MustCompile(`\b(?:401|402|403|404|408|429|50[0234])\b`)
 
-	noKeyTextRe     = regexp.MustCompile(`(?i)\bno (?:api[ _-]?)?(?:key|token|credential)\b|\bmissing (?:api[ _-]?)?(?:key|token|credential)\b|\bcredential(?:s)? (?:missing|unavailable|not configured)\b|\bkey (?:is )?not configured\b|\bnot authenticated\b`)
-	authTextRe      = regexp.MustCompile(`(?i)\b(?:401|403)\b|\bunauthori[sz]ed\b|\bforbidden\b|\bauthentication\b|\binvalid (?:api[ _-]?)?key\b|\bincorrect (?:api[ _-]?)?key\b`)
-	quotaTextRe     = regexp.MustCompile(`(?i)\b(?:402|quota|insufficient balance|resource[_ -]exhausted|no resource package|payment required|credit balance)\b`)
-	rateLimitTextRe = regexp.MustCompile(`(?i)\b429\b|\brate[- ]limit(?:ed|ing)?\b|\btoo many requests\b|\bthrottl`)
-	rejectTextRe    = regexp.MustCompile(`(?i)\bmodel not found\b|\bmodel (?:is )?unavailable\b|\bmodel .* not (?:found|supported|available)\b|\bdoes not support\b|\bunsupported\b|\bnot available on\b[^\n]*\bplan\b|\bcontext length\b|\bmax[ _-]tokens\b|\binvalid[_ ]params\b|\b400\b[^\n]*\binvalid params\b`)
-	overloadTextRe  = regexp.MustCompile(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded?\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b|\btimed? ?out\b|\bconnection (?:closed|refused|reset)\b`)
+	noKeyTextRe         = regexp.MustCompile(`(?i)\bno (?:api[ _-]?)?(?:key|token|credential)\b|\bmissing (?:api[ _-]?)?(?:key|token|credential)\b|\bcredential(?:s)? (?:missing|unavailable|not configured)\b|\bkey (?:is )?not configured\b|\bnot authenticated\b`)
+	authTextRe          = regexp.MustCompile(`(?i)\b(?:401|403)\b|\bunauthori[sz]ed\b|\bforbidden\b|\bauthentication\b|\binvalid (?:api[ _-]?)?key\b|\bincorrect (?:api[ _-]?)?key\b`)
+	quotaTextRe         = regexp.MustCompile(`(?i)\b(?:402|quota|insufficient balance|resource[_ -]exhausted|no resource package|payment required|credit balance)\b`)
+	rateLimitTextRe     = regexp.MustCompile(`(?i)\b429\b|\brate[- ]limit(?:ed|ing)?\b|\btoo many requests\b|\bthrottl`)
+	rejectTextRe        = regexp.MustCompile(`(?i)\bmodel not found\b|\bmodel (?:is )?unavailable\b|\bmodel .* not (?:found|supported|available)\b|\bnot available on\b[^\n]*\bplan\b`)
+	requestRejectTextRe = regexp.MustCompile(`(?i)\bcontext length\b|\bmax[ _-]tokens\b|\binvalid[_ ]params\b|\bdoes not support\b|\bunsupported\b`)
+	overloadTextRe      = regexp.MustCompile(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded?\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b|\btimed? ?out\b|\bconnection (?:closed|refused|reset)\b`)
 )
 
 func Classify(err error) Kind {
@@ -65,6 +69,12 @@ func Classify(err error) Kind {
 	if errors.As(err, &httpErr) {
 		if kind := statusKind(httpErr.Status); kind != None {
 			return kind
+		}
+		if httpErr.Status == 400 || httpErr.Status == 422 {
+			if kind := ClassifyText(err.Error()); kind != None {
+				return kind
+			}
+			return RequestRejected
 		}
 	}
 	if errors.Is(err, llm.ErrProviderError) {
@@ -88,6 +98,8 @@ func ClassifyText(text string) Kind {
 		return RateLimit
 	case rejectTextRe.MatchString(text):
 		return Rejected
+	case requestRejectTextRe.MatchString(text):
+		return RequestRejected
 	case overloadTextRe.MatchString(text):
 		return Provider
 	case availabilityFailureRe.MatchString(text):
@@ -133,7 +145,7 @@ func statusKind(status int) Kind {
 		return Quota
 	case status == 429:
 		return RateLimit
-	case status == 400 || status == 404 || status == 422:
+	case status == 404:
 		return Rejected
 	case status == 408 || status == 425:
 		return Provider
@@ -161,6 +173,8 @@ func Label(kind Kind) string {
 		return LabelStartFailedText
 	case Unavailable:
 		return LabelUnavailableText
+	case RequestRejected:
+		return LabelRequestRejectedText
 	}
 	return ""
 }

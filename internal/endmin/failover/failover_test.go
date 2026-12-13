@@ -30,6 +30,9 @@ func TestClassify(t *testing.T) {
 		{"http 500", &llm.HTTPError{Status: 500}, failover.Provider},
 		{"http 503", &llm.HTTPError{Status: 503}, failover.Provider},
 		{"http 404", &llm.HTTPError{Status: 404}, failover.Rejected},
+		{"http 400", &llm.HTTPError{Status: 400, Body: "bad"}, failover.RequestRejected},
+		{"http 422", &llm.HTTPError{Status: 422}, failover.RequestRejected},
+		{"http 400 context length", &llm.HTTPError{Status: 400, Body: "context length exceeded"}, failover.RequestRejected},
 		{"wrapped http", fmt.Errorf("complete: %w", &llm.HTTPError{Status: 429}), failover.RateLimit},
 		{"plain rate limit", errors.New("rate limit exceeded"), failover.RateLimit},
 		{"plain too many requests", errors.New("too many requests"), failover.RateLimit},
@@ -59,6 +62,8 @@ func TestClassifyText(t *testing.T) {
 		{"quota", failover.Quota},
 		{"unauthorized", failover.Auth},
 		{"model not found", failover.Rejected},
+		{"context length exceeded", failover.RequestRejected},
+		{"model does not support tools", failover.RequestRejected},
 		{"no token", failover.NoKey},
 		{"502 bad gateway", failover.Provider},
 		{"something else", failover.None},
@@ -72,15 +77,16 @@ func TestClassifyText(t *testing.T) {
 
 func TestLabel(t *testing.T) {
 	tests := map[failover.Kind]string{
-		failover.None:        "",
-		failover.NoKey:       "no API key",
-		failover.Auth:        "authentication failed",
-		failover.RateLimit:   "rate limited",
-		failover.Quota:       "quota exhausted",
-		failover.Provider:    "provider unavailable",
-		failover.Rejected:    "model rejected",
-		failover.StartFailed: "session start failed",
-		failover.Unavailable: "model unavailable",
+		failover.None:            "",
+		failover.NoKey:           "no API key",
+		failover.Auth:            "authentication failed",
+		failover.RateLimit:       "rate limited",
+		failover.Quota:           "quota exhausted",
+		failover.Provider:        "provider unavailable",
+		failover.Rejected:        "model rejected",
+		failover.StartFailed:     "session start failed",
+		failover.Unavailable:     "model unavailable",
+		failover.RequestRejected: "request rejected",
 	}
 	for kind, want := range tests {
 		if got := failover.Label(kind); got != want {
@@ -130,6 +136,39 @@ func TestLedgerDeadMarks(t *testing.T) {
 	ledger.Mark("openai/none", failover.None, 0)
 	if ok, _ := ledger.Usable("openai/none"); !ok {
 		t.Fatalf("None kind marked the model dead")
+	}
+}
+
+func TestLedgerKeepsModelUsableAfterRequestRejected(t *testing.T) {
+	ledger := failover.NewLedger(func() time.Time { return time.Unix(1000, 0) })
+	ledger.Mark("openai/a", failover.RequestRejected, 0)
+	if ok, reason := ledger.Usable("openai/a"); !ok || reason != "" {
+		t.Fatalf("Usable = %v %q, want usable", ok, reason)
+	}
+}
+
+func TestWalkAdvancesPastRequestRejected(t *testing.T) {
+	now := time.Unix(1000, 0)
+	ledger := failover.NewLedger(func() time.Time { return now })
+	model, err := failover.Walk(t.Context(), failover.WalkOptions{
+		Slot:   "execute",
+		List:   []string{"openai/a", "openai/b"},
+		Ledger: ledger,
+		Try: func(model string) error {
+			if model == "openai/a" {
+				return &llm.HTTPError{Status: 400, Body: "invalid request"}
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Walk: %v", err)
+	}
+	if model != "openai/b" {
+		t.Fatalf("model = %q, want openai/b", model)
+	}
+	if ok, reason := ledger.Usable("openai/a"); !ok {
+		t.Fatalf("openai/a usable = %v %q, want usable", ok, reason)
 	}
 }
 
