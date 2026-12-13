@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/session"
 )
@@ -133,8 +135,23 @@ func TestCopyCommandCopiesTheLastAssistantBlock(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("copy returned no command")
 	}
-	if got := fmt.Sprint(cmd()); got != "the answer" {
-		t.Fatalf("clipboard = %q", got)
+	if !hasCommitted(m, "copied the last assistant message") {
+		t.Fatalf("committed = %v", m.committed)
+	}
+	msg := cmd()
+	found := false
+	switch value := msg.(type) {
+	case tea.BatchMsg:
+		for _, sub := range value {
+			if sub != nil && fmt.Sprint(sub()) == "the answer" {
+				found = true
+			}
+		}
+	default:
+		found = fmt.Sprint(value) == "the answer"
+	}
+	if !found {
+		t.Fatalf("clipboard = %#v", msg)
 	}
 }
 

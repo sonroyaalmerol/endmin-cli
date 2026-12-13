@@ -73,7 +73,8 @@ func (a *app) copyCommand() tea.Cmd {
 		a.notice("warning", "no assistant message to copy")
 		return a.commitCmd()
 	}
-	return tea.SetClipboard(text)
+	a.notice("info", "copied the last assistant message")
+	return tea.Batch(tea.SetClipboard(text), a.commitCmd())
 }
 
 func lastAssistantText(blocks []transcriptBlock) string {
