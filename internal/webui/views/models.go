@@ -1098,6 +1098,7 @@ type ConfigFastDefaults struct {
 type AssignmentsCard struct {
 	Slots    []AssignmentsSlot
 	Catalog  []AssignmentModel
+	Legacy   string
 	Writable bool
 	Error    string
 	Saved    bool
@@ -1264,7 +1265,6 @@ var configLabels = map[string]string{
 	"driver":                   "Driver",
 	"driver.command":           "Driver command",
 	"agy.path":                 "agy binary path",
-	"default.model":            "Default model",
 	"default.effort":           "Default effort",
 	"permission.timeout":       "Permission timeout",
 	"cancel.grace":             "Cancel grace",
@@ -1392,9 +1392,6 @@ func ConfigInputAttrs(entry ConfigEntry) templ.Attributes {
 	if entry.Kind == "int" {
 		attrs["min"] = "0"
 		attrs["step"] = "1"
-	}
-	if entry.Key == "default.model" {
-		attrs["list"] = "config-model-options"
 	}
 	return attrs
 }

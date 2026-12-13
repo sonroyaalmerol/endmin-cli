@@ -28,7 +28,6 @@ const (
 )
 
 var tenantSettingKeys = []string{
-	"default.model",
 	"default.effort",
 	"permission.timeout",
 	"cancel.grace",
@@ -310,6 +309,10 @@ func (s *Server) configGuard(w http.ResponseWriter, r *http.Request, key string)
 	}
 	if !s.configWritable(r, key) {
 		s.fail(w, r, http.StatusForbidden, "Config writes are not allowed for this client")
+		return false
+	}
+	if key == assignmentSettingKey {
+		s.fail(w, r, http.StatusUnprocessableEntity, "The default model is set from the model assignments card")
 		return false
 	}
 	return true

@@ -426,7 +426,7 @@ func (s *Server) modelOptions(ctx context.Context) []views.ModelOption {
 		if seen[entry.Key] {
 			continue
 		}
-		if ok, _ := cat.runnable(entry.Key); !ok {
+		if ok, _ := cat.runnable(entry.Key, true); !ok {
 			continue
 		}
 		seen[entry.Key] = true

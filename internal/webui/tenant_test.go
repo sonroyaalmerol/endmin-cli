@@ -164,15 +164,14 @@ func TestTenantStartRunRejectsOutsideRoot(t *testing.T) {
 }
 
 func TestTenantConfigAllowlist(t *testing.T) {
-	s, store, _ := newTenantServer(t, nil)
-	for _, key := range []string{"web.addr", "log.level", "driver", "agy.path", "add_dirs", "web.remote_config_writes", "fs.advertise"} {
+	s, _, _ := newTenantServer(t, nil)
+	for _, key := range []string{"default.model", "web.addr", "log.level", "driver", "agy.path", "add_dirs", "web.remote_config_writes", "fs.advertise"} {
 		resp := configForm(t, s, "/config/settings/"+key, url.Values{"value": {"x"}}, loopbackAddr)
 		if resp.Code != http.StatusForbidden {
 			t.Fatalf("POST %s status = %d, want 403", key, resp.Code)
 		}
 	}
 	writable := map[string]string{
-		"default.model":      "live-model",
 		"default.effort":     "high",
 		"permission.timeout": "30s",
 		"cancel.grace":       "5s",
@@ -186,9 +185,6 @@ func TestTenantConfigAllowlist(t *testing.T) {
 	list := configForm(t, s, "/config/settings/skills.enabled", url.Values{"list": {"1"}, "item": {"skill-one", "skill-two"}}, loopbackAddr)
 	if list.Code != http.StatusSeeOther {
 		t.Fatalf("POST skills.enabled status = %d, want 303: %s", list.Code, list.Body.String())
-	}
-	if value, err := store.String("default.model"); err != nil || value != "live-model" {
-		t.Fatalf("default.model = (%q, %v)", value, err)
 	}
 	reset := configForm(t, s, "/config/settings/web.addr/reset", url.Values{}, loopbackAddr)
 	if reset.Code != http.StatusForbidden {
@@ -205,7 +201,7 @@ func TestTenantConfigAllowlist(t *testing.T) {
 			t.Fatalf("config page exposes %q", hidden)
 		}
 	}
-	for _, shown := range []string{"default.model", "default.effort", "permission.timeout", "cancel.grace", "skills.enabled"} {
+	for _, shown := range []string{"default.effort", "permission.timeout", "cancel.grace", "skills.enabled"} {
 		if !strings.Contains(body, shown) {
 			t.Fatalf("config page missing allowlisted %q", shown)
 		}

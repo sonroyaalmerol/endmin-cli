@@ -72,20 +72,20 @@ func configFormHeaders(t *testing.T, s *Server, target string, form url.Values, 
 
 func TestConfigSettingsLoopbackSetPersists(t *testing.T) {
 	s, store := newSettingsServer(t)
-	resp := configForm(t, s, "/config/settings/default.model", url.Values{"value": {"live-model"}}, loopbackAddr)
+	resp := configForm(t, s, "/config/settings/default.effort", url.Values{"value": {"high"}}, loopbackAddr)
 	if resp.Code != http.StatusSeeOther {
 		t.Fatalf("POST setting status = %d, want 303", resp.Code)
 	}
-	value, err := store.String("default.model")
+	value, err := store.String("default.effort")
 	if err != nil {
 		t.Fatalf("store.String: %v", err)
 	}
-	if value != "live-model" {
-		t.Fatalf("default.model = %q, want live-model", value)
+	if value != "high" {
+		t.Fatalf("default.effort = %q, want high", value)
 	}
 	page := get(t, s, "/config", nil)
-	if !strings.Contains(page.Body.String(), "default.model") {
-		t.Fatal("config page does not list default.model")
+	if !strings.Contains(page.Body.String(), "default.effort") {
+		t.Fatal("config page does not list default.effort")
 	}
 }
 
@@ -109,11 +109,11 @@ func TestConfigSettingsInvalidValueRejected(t *testing.T) {
 
 func TestConfigSettingsRemoteForbidden(t *testing.T) {
 	s, store := newSettingsServer(t)
-	resp := configForm(t, s, "/config/settings/default.model", url.Values{"value": {"remote-model"}}, remoteAddr)
+	resp := configForm(t, s, "/config/settings/default.effort", url.Values{"value": {"high"}}, remoteAddr)
 	if resp.Code != http.StatusForbidden {
 		t.Fatalf("remote POST status = %d, want 403", resp.Code)
 	}
-	entry, err := store.Get("default.model")
+	entry, err := store.Get("default.effort")
 	if err != nil {
 		t.Fatalf("store.Get: %v", err)
 	}
@@ -231,9 +231,30 @@ func TestConfigModelsPersists(t *testing.T) {
 
 func TestConfigSettingsMissingStore(t *testing.T) {
 	s, _, _ := newTestServer(t)
-	resp := configForm(t, s, "/config/settings/default.model", url.Values{"value": {"x"}}, loopbackAddr)
+	resp := configForm(t, s, "/config/settings/default.effort", url.Values{"value": {"x"}}, loopbackAddr)
 	if resp.Code != http.StatusNotFound {
 		t.Fatalf("setting without a store status = %d, want 404", resp.Code)
+	}
+}
+
+func TestConfigDefaultModelNotEditable(t *testing.T) {
+	s, store := newSettingsServer(t)
+	resp := configForm(t, s, "/config/settings/default.model", url.Values{"value": {"zai/glm-5"}}, loopbackAddr)
+	if resp.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("POST default.model status = %d, want 422: %s", resp.Code, resp.Body.String())
+	}
+	if !strings.Contains(resp.Body.String(), "model assignments card") {
+		t.Fatalf("rejection is missing the assignments hint: %s", resp.Body.String())
+	}
+	entry, err := store.Get("default.model")
+	if err != nil {
+		t.Fatalf("store.Get: %v", err)
+	}
+	if entry.Source != settings.SourceDefault {
+		t.Fatalf("default.model write persisted: %+v", entry)
+	}
+	if strings.Contains(getConfig(t, s).Body.String(), `data-setting="default.model"`) {
+		t.Fatal("config page still renders default.model as an editable field")
 	}
 }
 
@@ -293,7 +314,6 @@ func TestConfigSettingFieldControls(t *testing.T) {
 		{name: "int", key: "web.max_runs", want: []string{`type="number"`, `min="0"`}},
 		{name: "duration", key: "permission.timeout", want: []string{`placeholder="30s, 2m, 1h"`}},
 		{name: "list", key: "add_dirs", want: []string{`data-ui-list-editor="true"`, `name="item"`, `data-ui-list-add="true"`, `name="list"`}},
-		{name: "model", key: "default.model", want: []string{`list="config-model-options"`, `<datalist id="config-model-options">`, "Default model"}},
 		{name: "effort", key: "default.effort", want: []string{`<option value=""`, `Driver default`}},
 	}
 	for _, tc := range cases {

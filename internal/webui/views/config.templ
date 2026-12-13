@@ -99,13 +99,6 @@ templ configSettingControl(entry ConfigEntry, models []ModelOption) {
 		@primitives.Select(primitives.SelectProps{ID: ConfigInputID(entry.Key), Name: "value", Options: ConfigEffortOptions(entry.Value), Attributes: ConfigSelectAttrs(entry)})
 	} else {
 		@primitives.Input(primitives.InputProps{ID: ConfigInputID(entry.Key), Name: "value", Type: ConfigInputType(entry), Value: entry.Value, Placeholder: ConfigInputPlaceholder(entry), Disabled: !entry.Writable, Attributes: ConfigInputAttrs(entry)})
-		if entry.Key == "default.model" {
-			<datalist id="config-model-options">
-				for _, model := range models {
-					<option value={ model.ID }>{ model.Name }</option>
-				}
-			</datalist>
-		}
 	}
 }
 

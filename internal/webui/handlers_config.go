@@ -91,7 +91,7 @@ var configGroupSpecs = []configGroupSpec{
 		ID:          "run-defaults",
 		Title:       "Run defaults",
 		Description: "Applied to every run unless the run overrides them.",
-		Keys:        []string{"default.model", "default.effort", "permission.timeout", "cancel.grace", "add_dirs"},
+		Keys:        []string{"default.effort", "permission.timeout", "cancel.grace", "add_dirs"},
 	},
 	{
 		ID:          "web-server",
@@ -132,7 +132,7 @@ func (s *Server) configGroups(r *http.Request) ([]views.ConfigGroup, []views.Con
 	if driver == "" {
 		driver = s.core.Driver()
 	}
-	hidden := map[string]bool{}
+	hidden := map[string]bool{"default.model": true}
 	if driver != "agy" && driver != "acp" {
 		hidden["driver.command"] = true
 	}
@@ -158,7 +158,7 @@ func (s *Server) configGroups(r *http.Request) ([]views.ConfigGroup, []views.Con
 	}
 	other := views.ConfigGroup{ID: "other", Title: "Other", Description: "Settings without a dedicated group."}
 	for _, entry := range entries {
-		if used[entry.Key] || strings.HasPrefix(entry.Key, "skills.") {
+		if used[entry.Key] || hidden[entry.Key] || strings.HasPrefix(entry.Key, "skills.") {
 			continue
 		}
 		if s.opts.Tenant != nil && !tenantSettingWritable(entry.Key) {

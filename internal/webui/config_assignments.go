@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	assignmentSlotPrefix = "slot."
-	assignmentAddPrefix  = "add."
-	assignmentSettingKey = "default.model"
+	assignmentSlotPrefix       = "slot."
+	assignmentAddPrefix        = "add."
+	assignmentSettingKey       = "default.model"
+	assignmentAgyRuntimeReason = "checked by the agy CLI at run time"
 )
 
 type assignmentState struct {
@@ -31,14 +32,14 @@ type assignmentState struct {
 
 type assignmentCatalog struct {
 	entries []views.AssignmentModel
-	check   func(string) (bool, string)
+	check   func(string, bool) (bool, string)
 }
 
-func (c assignmentCatalog) runnable(key string) (bool, string) {
+func (c assignmentCatalog) runnable(key string, stage bool) (bool, string) {
 	if c.check == nil {
 		return false, "no model inventory is available"
 	}
-	return c.check(key)
+	return c.check(key, stage)
 }
 
 func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
@@ -58,7 +59,7 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 		driver = s.core.Driver()
 	}
 	agy := driver == "agy" || driver == "acp"
-	check := func(key string) (bool, string) {
+	check := func(key string, stage bool) (bool, string) {
 		key = strings.TrimSpace(key)
 		switch {
 		case key == "":
@@ -66,10 +67,13 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 		case modelconfig.IsPattern(key):
 			return false, "a pattern is not a model"
 		case modelconfig.IsAntigravity(key):
-			if !agy {
+			if agy {
+				return true, ""
+			}
+			if stage {
 				return false, "antigravity is not the active driver"
 			}
-			return true, ""
+			return true, assignmentAgyRuntimeReason
 		default:
 			return api(key)
 		}
@@ -151,12 +155,12 @@ func (s *Server) configAssignments(r *http.Request) views.AssignmentsCard {
 
 func (s *Server) assignmentsCard(r *http.Request, lists map[string][]string, state assignmentState) views.AssignmentsCard {
 	cat := s.assignmentCatalog(r.Context())
-	card := views.AssignmentsCard{Catalog: cat.entries, Writable: s.remoteConfigWritable(r), Error: state.Error, Saved: state.Saved, Dirty: state.Dirty}
+	card := views.AssignmentsCard{Catalog: cat.entries, Legacy: s.legacyDefaultModel(), Writable: s.remoteConfigWritable(r), Error: state.Error, Saved: state.Saved, Dirty: state.Dirty}
 	for _, spec := range views.AssignmentSlotSpecs() {
 		list := lists[spec.Name]
 		rows := make([]views.AssignmentsRow, 0, len(list))
 		for i, key := range list {
-			ok, reason := cat.runnable(key)
+			ok, reason := cat.runnable(key, spec.Stage)
 			rows = append(rows, views.AssignmentsRow{
 				Position: i + 1,
 				Key:      key,
@@ -169,6 +173,18 @@ func (s *Server) assignmentsCard(r *http.Request, lists map[string][]string, sta
 		card.Slots = append(card.Slots, views.AssignmentsSlot{Name: spec.Name, Label: spec.Label, Hint: spec.Hint, Stage: spec.Stage, Rows: rows})
 	}
 	return card
+}
+
+func (s *Server) legacyDefaultModel() string {
+	if s.opts.Settings == nil {
+		return ""
+	}
+	value, err := s.opts.Settings.String(assignmentSettingKey)
+	if err != nil {
+		s.log.Warn("settings: read the default model", "error", err)
+		return ""
+	}
+	return strings.TrimSpace(value)
 }
 
 func (s *Server) assignmentGate(w http.ResponseWriter, r *http.Request) bool {
@@ -409,7 +425,7 @@ func (s *Server) validateAssignments(cfg modelconfig.Config, lists map[string][]
 		runnable := false
 		reason := ""
 		for _, key := range list {
-			ok, why := cat.runnable(key)
+			ok, why := cat.runnable(key, spec.Stage)
 			if ok {
 				runnable = true
 				break

@@ -218,6 +218,84 @@ func TestConfigAssignmentsSaveRejectsProviderModelForAgyDriver(t *testing.T) {
 	}
 }
 
+func TestConfigAssignmentsSaveAcceptsAgyWorkerRoleUnderAPIDriver(t *testing.T) {
+	s, store := newSettingsServer(t)
+	if err := store.SetModelConfig([]byte(`{"driver":"api"}`)); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
+	}
+	values := assignmentValues(map[string][]string{"reviewer": {"antigravity/gemini-3-pro"}})
+	resp := configFormHeaders(t, s, "/config/models/assignments", values, loopbackAddr, map[string]string{"HX-Request": "true"})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("save status = %d: %s", resp.Code, resp.Body.String())
+	}
+	body := resp.Body.String()
+	for _, want := range []string{"Saved the model assignments.", "run time", "checked by the agy CLI at run time"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("save response is missing %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "not runnable") {
+		t.Fatalf("the agy worker model is flagged as an error: %s", body)
+	}
+	cfg, err := store.ModelConfig()
+	if err != nil {
+		t.Fatalf("ModelConfig: %v", err)
+	}
+	if got := cfg.Chain(role.Reviewer); !slices.Equal(got, []string{"antigravity/gemini-3-pro"}) {
+		t.Fatalf("reviewer chain = %v", got)
+	}
+}
+
+func TestConfigAssignmentsSaveRejectsAgyStageUnderAPIDriver(t *testing.T) {
+	s, store := newSettingsServer(t)
+	if err := store.SetModelConfig([]byte(`{"driver":"api"}`)); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
+	}
+	resp := configForm(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"research": {"antigravity/gemini-3-pro"}}), loopbackAddr)
+	if resp.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422: %s", resp.Code, resp.Body.String())
+	}
+	body := resp.Body.String()
+	for _, want := range []string{"Research", "antigravity/gemini-3-pro", "antigravity is not the active driver"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("rejection is missing %q: %s", want, body)
+		}
+	}
+	cfg, err := store.ModelConfig()
+	if err != nil {
+		t.Fatalf("ModelConfig: %v", err)
+	}
+	if len(cfg.Stages["research"]) != 0 {
+		t.Fatalf("rejected save wrote the stage: %v", cfg.Stages["research"])
+	}
+}
+
+func TestConfigAssignmentsCardShowsLegacyDefaultModel(t *testing.T) {
+	s, store := assignmentServer(t)
+	if err := store.Set("default.model", "zai/glm-5"); err != nil {
+		t.Fatalf("Set default.model: %v", err)
+	}
+	body := getConfig(t, s).Body.String()
+	for _, want := range []string{"A legacy default model", "zai/glm-5", "saving assignments clears it"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("assignment card is missing %q", want)
+		}
+	}
+	if strings.Contains(body, `data-setting="default.model"`) {
+		t.Fatal("config page still renders default.model as an editable field")
+	}
+	resp := configFormHeaders(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"design": {"zai/glm-5"}}), loopbackAddr, map[string]string{"HX-Request": "true"})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("save status = %d: %s", resp.Code, resp.Body.String())
+	}
+	if strings.Contains(resp.Body.String(), "A legacy default model") {
+		t.Fatal("the legacy note survives a save")
+	}
+	if value, err := store.String("default.model"); err != nil || value != "" {
+		t.Fatalf("default.model = (%q, %v), want it cleared", value, err)
+	}
+}
+
 func TestConfigAssignmentsHTMXRejectionSwapsCard(t *testing.T) {
 	s, store := newSettingsServer(t)
 	if err := store.SetModelConfig([]byte(`{"driver":"api"}`)); err != nil {
