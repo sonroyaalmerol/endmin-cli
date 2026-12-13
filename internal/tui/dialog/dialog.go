@@ -1,6 +1,10 @@
 package dialog
 
-import tea "charm.land/bubbletea/v2"
+import (
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+)
 
 type Action interface {
 	action()
@@ -120,7 +124,7 @@ func (o *Overlay) Render(width int) string {
 	if top == nil {
 		return ""
 	}
-	return top.Render(width)
+	return common.FitBlock(top.Render(width), common.WidthOr(width))
 }
 
 func (o *Overlay) At(index int) Dialog {

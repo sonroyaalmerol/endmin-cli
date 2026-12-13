@@ -111,11 +111,22 @@ func TestSelectorPaging(t *testing.T) {
 func TestSelectorView(t *testing.T) {
 	s := testSelector()
 	s.update(pressKey(tea.KeyDown))
-	view := stripped(s.Render(40))
+	view := stripped(s.Render(60))
 	for _, want := range []string{"Models", "→ beta", "alpha", "↑↓ navigate · enter select · esc cancel"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("view missing %q:\n%s", want, view)
 		}
+	}
+}
+
+func TestSelectorCollapsesHints(t *testing.T) {
+	s := testSelector()
+	view := stripped(s.Render(30))
+	if !strings.Contains(view, "↑↓ navigate") {
+		t.Fatalf("view = %q", view)
+	}
+	if strings.Contains(view, "esc cancel") {
+		t.Fatalf("view = %q, want the trailing hint dropped", view)
 	}
 }
 

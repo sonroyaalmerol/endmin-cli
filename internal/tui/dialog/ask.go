@@ -6,6 +6,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
@@ -64,15 +65,18 @@ func (a *Ask) HandleMsg(msg tea.Msg) Action {
 }
 
 func (a *Ask) Render(width int) string {
-	lines := []string{a.st.Base.Accent.Bold(true).Render(a.Prompt)}
-	if a.Doc != "" {
-		lines = append(lines, a.st.Base.Dim.Width(width).Render(a.Doc))
-	}
-	if a.Hint != "" {
-		lines = append(lines, a.st.Base.Dim.Render(a.Hint))
-	}
-	if a.err != "" {
-		lines = append(lines, a.st.Base.Error.Render(a.err))
-	}
-	return strings.Join(lines, "\n")
+	width = common.WidthOr(width)
+	total := min(width, styles.DialogMaxWidth)
+	inner := common.InnerWidth(total, a.st.Dialog.View)
+	help := collapseHints(inner, a.Hint)
+	return Frame(a.st, width, Chrome{Title: a.Prompt, Help: help}, func(inner int) string {
+		lines := make([]string, 0, 2)
+		if a.Doc != "" {
+			lines = append(lines, common.FitBlock(a.st.Base.Dim.Width(inner).Render(a.Doc), inner))
+		}
+		if a.err != "" {
+			lines = append(lines, common.Fit(a.st.Base.Error.Render(a.err), inner))
+		}
+		return strings.Join(lines, "\n")
+	})
 }

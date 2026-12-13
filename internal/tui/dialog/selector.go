@@ -251,63 +251,64 @@ func rankSelectorItems(query string, items []Item) []Item {
 func (s *Selector) Render(width int) string {
 	width = common.WidthOr(width)
 	st := s.st
-	maxRows := s.maxRows
-	if maxRows <= 0 {
-		maxRows = selectorMaxRows
-	}
-	reserveCurrent := false
-	labelWidth := 0
-	for _, item := range s.visible {
-		if item.Current {
-			reserveCurrent = true
+	total := min(width, styles.DialogMaxWidth)
+	inner := common.InnerWidth(total, st.Dialog.View)
+	help := collapseHints(inner, s.hint)
+	return Frame(st, width, Chrome{Title: s.title, Help: help}, func(inner int) string {
+		maxRows := s.maxRows
+		if maxRows <= 0 {
+			maxRows = selectorMaxRows
 		}
-		labelWidth = max(labelWidth, lipgloss.Width(item.Label))
-	}
-	limit := max(width*2/5, 1)
-	if labelWidth > limit {
-		labelWidth = limit
-	}
-	lines := make([]string, 0, maxRows+8)
-	if s.title != "" {
-		lines = append(lines, st.Dialog.Title.Bold(true).Render(s.title))
-	}
-	if s.subtitle != "" {
-		lines = append(lines, st.Dialog.Dim.Render(s.subtitle))
-	}
-	if s.filter {
-		field := st.Dialog.Accent.Render("> ")
-		if s.query == "" {
-			field += st.Dialog.Dim.Render("type to search")
-		} else {
-			field += st.Dialog.Text.Render(s.query)
+		reserveCurrent := false
+		labelWidth := 0
+		for _, item := range s.visible {
+			if item.Current {
+				reserveCurrent = true
+			}
+			labelWidth = max(labelWidth, lipgloss.Width(item.Label))
 		}
-		lines = append(lines, field)
-	}
-	start := 0
-	if s.cursor >= maxRows {
-		start = s.cursor - maxRows + 1
-	}
-	if start > len(s.visible)-maxRows {
-		start = max(len(s.visible)-maxRows, 0)
-	}
-	end := min(start+maxRows, len(s.visible))
-	for i := start; i < end; i++ {
-		lines = append(lines, renderSelectorItem(s.visible[i], i == s.cursor, labelWidth, reserveCurrent, width, st))
-	}
-	if len(s.visible) == 0 && s.empty != "" {
-		lines = append(lines, st.Dialog.Dim.Render(s.empty))
-	}
-	if len(s.visible) > 0 && (len(s.visible) > maxRows || s.filter) {
-		lines = append(lines, st.Dialog.Dim.Render(fmt.Sprintf("(%d/%d)", s.cursor+1, len(s.visible))))
-	}
-	if item, ok := s.Selected(); ok && item.Doc != "" {
-		lines = append(lines, st.Dialog.Dim.Width(width).Render(item.Doc))
-	}
-	if s.status != "" {
-		lines = append(lines, st.Dialog.Dim.Render(s.status))
-	}
-	lines = append(lines, st.Dialog.Dim.Render(s.hint))
-	return lipgloss.JoinVertical(lipgloss.Left, lines...)
+		limit := max(inner*2/5, 1)
+		if labelWidth > limit {
+			labelWidth = limit
+		}
+		lines := make([]string, 0, maxRows+8)
+		if s.subtitle != "" {
+			lines = append(lines, common.Fit(st.Dialog.Dim.Render(s.subtitle), inner))
+		}
+		if s.filter {
+			field := st.Dialog.Accent.Render("> ")
+			if s.query == "" {
+				field += st.Dialog.Dim.Render("type to search")
+			} else {
+				field += st.Dialog.Text.Render(s.query)
+			}
+			lines = append(lines, common.Fit(field, inner))
+		}
+		start := 0
+		if s.cursor >= maxRows {
+			start = s.cursor - maxRows + 1
+		}
+		if start > len(s.visible)-maxRows {
+			start = max(len(s.visible)-maxRows, 0)
+		}
+		end := min(start+maxRows, len(s.visible))
+		for i := start; i < end; i++ {
+			lines = append(lines, renderSelectorItem(s.visible[i], i == s.cursor, labelWidth, reserveCurrent, inner, st))
+		}
+		if len(s.visible) == 0 && s.empty != "" {
+			lines = append(lines, common.Fit(st.Dialog.Dim.Render(s.empty), inner))
+		}
+		if len(s.visible) > 0 && (len(s.visible) > maxRows || s.filter) {
+			lines = append(lines, common.Fit(st.Dialog.Dim.Render(fmt.Sprintf("(%d/%d)", s.cursor+1, len(s.visible))), inner))
+		}
+		if item, ok := s.Selected(); ok && item.Doc != "" {
+			lines = append(lines, common.FitBlock(st.Dialog.Dim.Width(inner).Render(item.Doc), inner))
+		}
+		if s.status != "" {
+			lines = append(lines, common.Fit(st.Dialog.Dim.Render(s.status), inner))
+		}
+		return strings.Join(lines, "\n")
+	})
 }
 
 func renderSelectorItem(item Item, selected bool, labelWidth int, reserveCurrent bool, width int, st *styles.Styles) string {
@@ -331,15 +332,16 @@ func renderSelectorItem(item Item, selected bool, labelWidth int, reserveCurrent
 	if pad := labelWidth - lipgloss.Width(label); pad > 0 {
 		label += strings.Repeat(" ", pad)
 	}
+	gap := strings.Repeat(" ", styles.ColumnGap)
 	if selected {
 		row := arrow + check + label
 		if value != "" {
-			row += "  " + value
+			row += gap + value
 		}
 		if item.Tag != "" {
-			row += "  " + item.Tag
+			row += gap + item.Tag
 		}
-		return st.Dialog.Selected.Width(width).Render(row)
+		return st.Dialog.Selected.Width(width).Render(common.Fit(row, width))
 	}
 	row := arrow
 	if check != "" {
@@ -351,12 +353,12 @@ func renderSelectorItem(item Item, selected bool, labelWidth int, reserveCurrent
 	}
 	row += st.Dialog.Text.Render(label)
 	if value != "" {
-		row += "  " + st.Dialog.Dim.Render(value)
+		row += gap + st.Dialog.Dim.Render(value)
 	}
 	if item.Tag != "" {
-		row += "  " + st.Dialog.Muted.Render(item.Tag)
+		row += gap + st.Dialog.Muted.Render(item.Tag)
 	}
-	return row
+	return common.Fit(row, width)
 }
 
 func ItemsFromStrings(values []string) []Item {

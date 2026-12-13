@@ -106,6 +106,7 @@ type Editor struct {
 }
 
 type Dialog struct {
+	View     lipgloss.Style
 	Title    lipgloss.Style
 	Text     lipgloss.Style
 	Muted    lipgloss.Style
@@ -222,6 +223,7 @@ func New() Styles {
 			CursorText:  text,
 		},
 		Dialog: Dialog{
+			View:     lipgloss.NewStyle().Padding(0, Gutter),
 			Title:    accent,
 			Text:     text,
 			Muted:    muted,
