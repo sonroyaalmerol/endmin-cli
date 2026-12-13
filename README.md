@@ -11,7 +11,7 @@ The harness owns one long-lived primary agent per session and speaks ACP (JSON-R
 - `workflow` — binding for the in-tree workflow engine: stage settings, stage policy, run lifecycle.
 - `internal/agyagent` — renders and installs the harness-owned `endmin` custom agent, builds the isolated `--gemini-dir` with the `antigravity-cli` symlink, and detects the silent fallback in the agy log.
 - `internal/apiagent` — in-process ACP agent for the `api` driver: serves OpenAI-compatible providers as the primary model and proxies ACP tool calls to MCP servers.
-- `internal/endmin` — the workflow engine itself: `pipeline` (stage kernel), `engine` (tools, commands, transitions, handoff gate), `router` (model routing and the stage-output judge), `worker` (discovery, implementation, review), `llm` (in-process OpenAI-compatible worker), `workflow` (run store and contracts), `modelconfig`, `availability`, `inventory`, `skills`, `ports`, `assets` and the `endmin` facade.
+- `internal/endmin` — the workflow engine itself: `pipeline` (stage kernel), `engine` (tools, commands, transitions, handoff gate), `scope` (the stage-output judge), `worker` (discovery, implementation, review), `llm` (in-process OpenAI-compatible worker), `workflow` (run store and contracts), `modelconfig`, `inventory`, `skills`, `agycatalog`, `ports`, `assets` and the `endmin` facade.
 - `internal/{atomicfile,filelock,mcp,workflowdb}` — small shared primitives used by the engine. `workflowdb` is the embedded store behind the workflow workspace.
 - `core` — public embeddable API (runs, events, steering, follow-ups, permissions, extensions).
 - `rpc` — JSON-RPC stdio server modelled on Pi's RPC mode.
@@ -75,11 +75,11 @@ The kernel does not run models; three executors do.
 - **agy CLI subprocess workers.** Discovery, review and implementation can run as `agy --print --output-format stream-json` subprocesses through `worker.ExecRunner`. The prompt carries the stage contract: the markdown must hold the schema's sections and end with a final `OUTCOME: <outcome>` line. The stdout is parsed and validated against the same schema, with 2 repairs before the worker reports failure. Antigravity implementers (`antigravity/…`) always take this path; review in `--mode plan --sandbox` takes it when the selected model is not an in-process worker model.
 - **In-process OpenAI-compatible workers (`internal/endmin/llm`).** Discovery, review and non-antigravity implementation run here. `llm.Client` posts to `{base}/chat/completions` with tools, `tool_choice` and `response_format`; the body cap is 8 MiB, 429 and 5xx retry 3 times with backoff, 401 and 403 fail at once with `ErrAuth`. `llm.Loop` runs the tool loop with typed file tools (`read_file`, `ls`, `glob_files`, `grep_search`, `edit_file`, `write`, `bash`, default 50 turns) with paths confined by `internal/pathguard`, bash in its own process group killed on cancel or timeout, and 64 KiB of tool text. The `read_file`, `ls`, `glob_files` and `grep_search` tools can be mounted on the workflow workspace, so these workers see run files as ordinary paths while `edit_file`, `write` and `bash` cannot touch them. `glob_files` and `grep_search` honour `.gitignore` and `.git/info/exclude` with case-sensitive matching, always skip `.git`, and read no global excludes file. The gate is fail-closed: `write`, `edit_file` and `bash` are refused unless a `Gate` accepts the call, and a rejected call goes back to the model instead of aborting the loop. The loop ends with the `submit_output` tool, which is validated by `Schema.Validate` and repaired up to 2 times. The scout adds `scout_files`, `scout_search`, `scout_read` and `scout_skill` over `git`.
 
-`ExecRunner` also runs git, `agy usage` and the `agy` worker subprocesses.
+`ExecRunner` also runs git and the `agy` worker subprocesses.
 
 ## Classifier
 
-`internal/endmin/router/judge.go` judges a saved stage output against the task. It takes the cheapest ranked model that is available and asks the host completion path for a strict `json_schema` `{verdict, reason ≤ 280}`. When the provider lacks structured output — a 400, 404 or 422 that mentions `response_format`, `json_schema` or tools — it retries once with a forced `submit_verdict` tool call, and it repairs an invalid reply up to 2 times. With no available model, or with the repairs exhausted, it returns `accept` with the reason `classifier unavailable` so a broken classifier can never block the run. Operator jumps skip the judge.
+`internal/endmin/scope` judges a saved stage output against the task. It walks the configured scope chain in order and asks the host completion path for a strict `json_schema` `{verdict, reason ≤ 280}`. When the provider lacks structured output — a 400, 404 or 422 that mentions `response_format`, `json_schema` or tools — it retries once with a forced `submit_verdict` tool call, and it repairs an invalid reply up to 2 times. With no runnable model, or with the repairs exhausted, it returns `accept` with the reason `scope check unavailable`, notifying the operator once, so a broken classifier can never block the run. Operator jumps skip the judge.
 
 `revise` appends the judge's reason to the run notes and re-opens the same stage; `recover` routes to research; `halt` ends the run with a warning.
 
@@ -110,7 +110,7 @@ After a Research, Discover or scout handoff is accepted, the engine indexes the 
 
 ## Worker configuration
 
-Non-driver models come from `<agentDir>/workflow-models.json`. The `roles` object holds one `provider/model` chain per worker role: `primary`, `scout`, `reviewer`, `implementer` and `compactor`. The reviewer, implementer and primary chains may contain `antigravity/<id>` entries; scout and compactor may not. The file also holds `preferences`, `maxTokens`, `contextWindows`, `presets`, `excludeProviders`, `router`, `skills`, `evidence`, `shellGuard` and `fastBreaker`. Chain entries may be glob patterns such as `provider/*` or `antigravity/gemini-*`. Roles are not stages: scout runs discover, reviewer runs review, and implementer runs execute/implement. Scouts run locally in the workspace. The `driver` field selects `agy`, `acp` or `api`, and the primary chain lists the `provider/model` ids the `api` driver uses. `contextWindows` maps `provider/id` to a token count for the `api` driver's usage reporting. The `providers` map overrides or adds a provider:
+Non-driver models come from `<agentDir>/workflow-models.json`. The `roles` object holds one `provider/model` chain per worker role: `primary`, `scout`, `reviewer`, `implementer` and `compactor`. The reviewer, implementer and primary chains may contain `antigravity/<id>` entries; scout and compactor may not. The file also holds `maxTokens`, `contextWindows`, `presets`, `excludeProviders`, `skills`, `evidence`, `shellGuard` and `fastBreaker`. Chain entries may be glob patterns such as `provider/*` or `antigravity/gemini-*`. Roles are not stages: scout runs discover, reviewer runs review, and implementer runs execute/implement. Scouts run locally in the workspace. The `driver` field selects `agy`, `acp` or `api`, and the primary chain lists the `provider/model` ids the `api` driver uses. `contextWindows` maps `provider/id` to a token count for the `api` driver's usage reporting. The `providers` map overrides or adds a provider:
 
 | Field | Meaning |
 |---|---|
@@ -130,28 +130,6 @@ The `fastBreaker` block guards the fast Execute path opened by a Research `fast`
 The engine emits `fast_breaker` events that record the counters and thresholds in effect. Events with level `yellow` or `red` report the observation that crossed a limit, and the event with level `complete` fires when the fast Execute handoff is accepted. Each event carries the tokens, turns, current and peak context, and the yellow/red token and turn limits, so the thresholds can be tuned from real runs instead of guesses.
 
 Auto-tuning is opt-in with `"fastBreaker": {"autoTune": true}`. Every fast Execute appends one JSON line per outcome to `<agentDir>/workflows/workflow/runs/fast-breaker-history.jsonl` (`complete` or `tripped`, with the peak context, window, turns, tokens and timestamp); a fast Execute start reads the last 200 lines. With at least 10 completed samples the engine derives the p90 peak context and turn count, raises or lowers the yellow limits by 10% and clamps them to 0.5–2x of the defaults, keeping red above yellow. The tuned limits are persisted on the run so they cannot shift mid-run, and `fast-stop.md` and the events report how many completed runs they came from. Thresholds set explicitly in `fastBreaker` are never overridden.
-
-Replacement state is kept in `<agentDir>/workflow-<role>-replacement.json`.
-
-### Router data
-
-`router` ranks the configured chains against a LiveBench snapshot. The file is `<agentDir>/workflow-livebench.json`, where `agentDir` is `--agent-dir`, else `$ENDMIN_DIR`, else `~/.endmin-cli`; `router.dataPath` in `<agentDir>/workflow-models.json` overrides it and is used as given. endmin-cli never writes or refreshes the snapshot, so an external tool has to produce it. The file is one JSON object:
-
-| Field | Meaning |
-|---|---|
-| `fetched` | RFC 3339 timestamp of the snapshot |
-| `release` | optional label; it does not affect ranking |
-| `models` | model → category → raw LiveBench score |
-| `p10`, `p90` | category → percentile, used to normalise a raw score onto 0–1 for the category weights in `router.categories` |
-| `prices` | `provider/model` → `{in, out}`, US dollars per million tokens |
-
-`models` keys are matched against a chain entry by `router.aliases`, then the id after the first `/`, then the last path segment, then case-insensitively with a `:tag`, date or `-latest`/`-preview`/`-highspeed` suffix stripped, so `provider/model`, `model` and `model:tag` all resolve. `prices` is keyed by the full `provider/model` and is used only when the provider reports no price of its own. When `p10`/`p90` are missing or degenerate, a score is normalised against a fixed scale instead.
-
-Behaviour:
-
-- A missing file, invalid JSON or an empty `models` object keeps the configured chain order and adds a note naming the path and the reason.
-- `router.staleDays` (default 45) sets the age at which the snapshot is reported as stale, and a snapshot without `fetched` is always reported. The note never reorders the chain.
-- A model with no score is placed last. `router.unscored` accepts `fallback` and `drop`; unset behaves as `fallback`, and `drop` removes unscored models while at least one scored model remains.
 
 ## Workflow binding
 
