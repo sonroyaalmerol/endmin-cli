@@ -4,6 +4,7 @@ package session
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -90,12 +91,43 @@ func readInfo(path string, entry fs.DirEntry) (Info, error) {
 		Path:     path,
 		ID:       header.ID,
 		Cwd:      header.Cwd,
-		Title:    header.Title,
+		Title:    readTitle(path, header.Title),
 		Created:  header.Created,
 		Modified: stat.ModTime(),
 		Size:     stat.Size(),
 		InUse:    journalInUse(path),
 	}, nil
+}
+
+func readTitle(path, fallback string) string {
+	file, err := os.Open(path)
+	if err != nil {
+		return fallback
+	}
+	reader := bufio.NewReaderSize(file, 8192)
+	title := fallback
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) > 0 && json.Valid(trimmed) {
+			var kind struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(trimmed, &kind) == nil && kind.Type == recordName {
+				var record nameRecord
+				if json.Unmarshal(trimmed, &record) == nil {
+					title = record.Title
+				}
+			}
+		}
+		if readErr != nil {
+			break
+		}
+	}
+	if err := file.Close(); err != nil {
+		return fallback
+	}
+	return title
 }
 
 func readHeader(path string) (Header, error) {

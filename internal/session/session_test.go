@@ -383,3 +383,77 @@ func TestJournalCleanReflectsLastClose(t *testing.T) {
 		t.Fatal("a record after a close must clear clean")
 	}
 }
+
+func TestJournalSetName(t *testing.T) {
+	store := newStore(t)
+	cwd := t.TempDir()
+	journal, err := store.Create(cwd, nil, "First name")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.AppendBlock(raw(`{"kind":"user","text":"hi"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.SetName("Second name"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.SetName("  Final name  "); err != nil {
+		t.Fatal(err)
+	}
+	path := journal.Path()
+	if err := journal.Close(true); err != nil {
+		t.Fatal(err)
+	}
+	log, err := session.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log.Header.Title != "Final name" {
+		t.Fatalf("title = %q, want the last name", log.Header.Title)
+	}
+	infos, err := store.List(cwd, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(infos) != 1 || infos[0].Title != "Final name" {
+		t.Fatalf("infos = %+v, want the last name", infos)
+	}
+	appendLine(t, path, `{"type":"name","title":"torn`)
+	log, err = session.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log.Header.Title != "Final name" {
+		t.Fatalf("title after a torn tail = %q", log.Header.Title)
+	}
+	infos, err = store.List(cwd, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(infos) != 1 || infos[0].Title != "Final name" {
+		t.Fatalf("infos after a torn tail = %+v", infos)
+	}
+}
+
+func TestJournalSetNameTruncates(t *testing.T) {
+	store := newStore(t)
+	journal, err := store.Create(t.TempDir(), nil, "short")
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("x", 200)
+	if err := journal.SetName(long); err != nil {
+		t.Fatal(err)
+	}
+	path := journal.Path()
+	if err := journal.Close(false); err != nil {
+		t.Fatal(err)
+	}
+	log, err := session.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len([]rune(log.Header.Title)) != 120 {
+		t.Fatalf("title length = %d, want 120", len([]rune(log.Header.Title)))
+	}
+}

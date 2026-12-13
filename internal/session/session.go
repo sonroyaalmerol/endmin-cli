@@ -17,6 +17,7 @@ const (
 	recordCheckpoint = "checkpoint"
 	recordTurn       = "turn"
 	recordClose      = "close"
+	recordName       = "name"
 
 	turnStart = "start"
 	turnEnd   = "end"

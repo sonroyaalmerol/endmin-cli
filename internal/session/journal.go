@@ -50,6 +50,12 @@ type closeRecord struct {
 	T    time.Time `json:"t"`
 }
 
+type nameRecord struct {
+	Type  string    `json:"type"`
+	T     time.Time `json:"t"`
+	Title string    `json:"title"`
+}
+
 type Journal struct {
 	path   string
 	id     string
@@ -176,6 +182,10 @@ func (j *Journal) TurnStart() error {
 
 func (j *Journal) TurnEnd() error {
 	return j.append(turnRecord{Type: recordTurn, T: time.Now().UTC(), State: turnEnd})
+}
+
+func (j *Journal) SetName(title string) error {
+	return j.append(nameRecord{Type: recordName, T: time.Now().UTC(), Title: truncateTitle(title)})
 }
 
 func (j *Journal) Close(clean bool) error {
@@ -379,6 +389,12 @@ func applyRecord(log *Log, line []byte) {
 		log.Interrupted = record.State == turnStart
 	case recordClose:
 		log.Clean = true
+	case recordName:
+		var record nameRecord
+		if err := json.Unmarshal(line, &record); err != nil {
+			return
+		}
+		log.Header.Title = record.Title
 	}
 }
 
