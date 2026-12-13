@@ -1,4 +1,4 @@
-package tui
+package styles
 
 import (
 	"fmt"
@@ -208,30 +208,30 @@ func TestThemeConstantsMatchOKHSL(t *testing.T) {
 		s    float64
 		l    float64
 	}{
-		{"text", hexText, 234, 3, 89},
-		{"muted", hexMuted, 229, 6, 67},
-		{"dim", hexDim, 229, 8, 56},
-		{"accent", hexAccent, 295, 50, 67},
-		{"blue", hexBlue, 232, 54, 67},
-		{"green", hexGreen, 159, 59, 67},
-		{"red", hexRed, 20, 72, 67},
-		{"yellow", hexYellow, 83, 88, 67},
-		{"userMessageBg", hexUserMessageBg, 233, 41, 24},
-		{"selectedBg", hexSelectedBg, 233, 41, 24},
-		{"toolPendingBg", hexToolPendingBg, 229, 5, 24},
-		{"toolSuccessBg", hexToolSuccessBg, 158, 46, 25},
-		{"toolErrorBg", hexToolErrorBg, 19, 54, 25},
-		{"border", hexBorder, 231, 57, 65},
-		{"borderAccent", hexBorderAccent, 295, 53, 64},
-		{"borderMuted", hexBorderMuted, 229, 8, 53},
-		{"thinkingText", hexThinkingText, 226, 7, 65},
-		{"thinkingOff", hexThinkingOff, 229, 8, 49},
-		{"thinkingMinimal", hexThinkingMinimal, 232, 20, 52},
-		{"thinkingLow", hexThinkingLow, 232, 45, 54},
-		{"thinkingMedium", hexThinkingMedium, 263, 59, 56},
-		{"thinkingHigh", hexThinkingHigh, 295, 73, 59},
-		{"thinkingXhigh", hexThinkingXhigh, 337, 81, 61},
-		{"thinkingMax", hexThinkingMax, 20, 99, 63},
+		{"text", HexText, 234, 3, 89},
+		{"muted", HexMuted, 229, 6, 67},
+		{"dim", HexDim, 229, 8, 56},
+		{"accent", HexAccent, 295, 50, 67},
+		{"blue", HexBlue, 232, 54, 67},
+		{"green", HexGreen, 159, 59, 67},
+		{"red", HexRed, 20, 72, 67},
+		{"yellow", HexYellow, 83, 88, 67},
+		{"userMessageBg", HexUserMessageBg, 233, 41, 24},
+		{"selectedBg", HexSelectedBg, 233, 41, 24},
+		{"toolPendingBg", HexToolPendingBg, 229, 5, 24},
+		{"toolSuccessBg", HexToolSuccessBg, 158, 46, 25},
+		{"toolErrorBg", HexToolErrorBg, 19, 54, 25},
+		{"border", HexBorder, 231, 57, 65},
+		{"borderAccent", HexBorderAccent, 295, 53, 64},
+		{"borderMuted", HexBorderMuted, 229, 8, 53},
+		{"thinkingText", HexThinkingText, 226, 7, 65},
+		{"thinkingOff", HexThinkingOff, 229, 8, 49},
+		{"thinkingMinimal", HexThinkingMinimal, 232, 20, 52},
+		{"thinkingLow", HexThinkingLow, 232, 45, 54},
+		{"thinkingMedium", HexThinkingMedium, 263, 59, 56},
+		{"thinkingHigh", HexThinkingHigh, 295, 73, 59},
+		{"thinkingXhigh", HexThinkingXhigh, 337, 81, 61},
+		{"thinkingMax", HexThinkingMax, 20, 99, 63},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

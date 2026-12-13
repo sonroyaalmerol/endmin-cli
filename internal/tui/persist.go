@@ -384,7 +384,7 @@ func (a *app) replayText(blocks []transcriptBlock, path string) string {
 	}
 	parts := make([]string, 0, 2)
 	if skipped > 0 {
-		parts = append(parts, a.st.dim.Render(fmt.Sprintf("… %d earlier blocks in %s", skipped, path)))
+		parts = append(parts, a.st.Base.Dim.Render(fmt.Sprintf("… %d earlier blocks in %s", skipped, path)))
 	}
 	if rendered := a.renderBlocks(blocks); rendered != "" {
 		parts = append(parts, rendered)

@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 )
 
 type frameLayout struct {
@@ -13,22 +13,6 @@ type frameLayout struct {
 	height  int
 	frame   int
 	printed int
-}
-
-func visualRows(text string, width int) int {
-	if width < 1 {
-		width = 1
-	}
-	rows := 0
-	for _, line := range strings.Split(text, "\n") {
-		cells := ansi.StringWidth(line)
-		lineRows := (cells + width - 1) / width
-		if lineRows < 1 {
-			lineRows = 1
-		}
-		rows += lineRows
-	}
-	return rows
 }
 
 func (l *frameLayout) fit(contentRows int) {
@@ -64,7 +48,7 @@ func (l *frameLayout) consume(rows, contentRows int) {
 }
 
 func (l *frameLayout) pad(content string) string {
-	rows := visualRows(content, l.width)
+	rows := common.VisualRows(content, l.width)
 	padding := l.frame - rows
 	if padding < 0 {
 		padding = 0
@@ -95,8 +79,8 @@ func (l *frameLayout) resize(height int) {
 
 func (a *app) header() string {
 	lines := []string{
-		a.st.accent.Render("endmin " + a.headerVersion()),
-		a.st.dim.Render("esc interrupt · ctrl+c clear/exit · / commands · @ files · ctrl+l model · shift+tab effort · ctrl+o tools"),
+		a.st.Base.Accent.Render("endmin " + a.headerVersion()),
+		a.st.Base.Dim.Render("esc interrupt · ctrl+c clear/exit · / commands · @ files · ctrl+l model · shift+tab effort · ctrl+o tools"),
 	}
 	if a.opts.Config != nil {
 		driver := a.settingValue("driver")
@@ -107,7 +91,7 @@ func (a *app) header() string {
 		if a.opts.AgentDir != "" {
 			line += " · settings " + filepath.Join(a.opts.AgentDir, "settings.db")
 		}
-		lines = append(lines, a.st.dim.Render(line))
+		lines = append(lines, a.st.Base.Dim.Render(line))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -120,10 +104,10 @@ func (a *app) headerVersion() string {
 }
 
 func (a *app) printed(text string) tea.Cmd {
-	a.layout.consume(visualRows(text, a.width), a.contentRows())
+	a.layout.consume(common.VisualRows(text, a.width), a.contentRows())
 	return tea.Println(text)
 }
 
 func (a *app) contentRows() int {
-	return visualRows(a.content(), a.width)
+	return common.VisualRows(a.content(), a.width)
 }

@@ -12,8 +12,14 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
+
+func newStyles() styles.Styles {
+	return styles.New()
+}
 
 func enterKey() tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: tea.KeyEnter}
@@ -483,12 +489,12 @@ func TestFooterShowsContextAndModel(t *testing.T) {
 			t.Fatalf("view = %q, want %q", plain, want)
 		}
 	}
-	if !strings.Contains(view, m.st.warning.Render("80%/100")) {
+	if !strings.Contains(view, m.st.Base.Warning.Render("80%/100")) {
 		t.Fatal("context should use the warning colour")
 	}
 
 	m = step(t, m, eventMsg{ev: core.Event{Type: eventUsage, Data: acp.UsageUpdate{Used: 95, Size: 100}}})
-	if !strings.Contains(m.View().Content, m.st.errorStyle.Render("95%/100")) {
+	if !strings.Contains(m.View().Content, m.st.Base.Error.Render("95%/100")) {
 		t.Fatal("context should use the error colour")
 	}
 }
@@ -893,7 +899,7 @@ func TestWorkingRuleShowsElapsed(t *testing.T) {
 	if !strings.HasPrefix(got, "── ") {
 		t.Fatalf("rule = %q, want the rule prefix", got)
 	}
-	if rows := visualRows(m.rule(), m.width); rows != 1 {
+	if rows := common.VisualRows(m.rule(), m.width); rows != 1 {
 		t.Fatalf("rule rows = %d, want 1", rows)
 	}
 	m.startPend = false
@@ -907,10 +913,10 @@ func TestContentRowsEqualBusyAndIdle(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m.resize(120)
 	m.height = 40
-	idle := visualRows(m.content(), m.width)
+	idle := common.VisualRows(m.content(), m.width)
 	m.startPend = true
 	m.syncWork()
-	busy := visualRows(m.content(), m.width)
+	busy := common.VisualRows(m.content(), m.width)
 	if idle != busy {
 		t.Fatalf("busy rows = %d, idle rows = %d, want the same", busy, idle)
 	}
@@ -930,11 +936,11 @@ func TestContentClipsLiveRegionToHeight(t *testing.T) {
 			m.layout.resize(size.h)
 			m.app.tr.apply(messageChunk(strings.Repeat("a long line of live assistant text that keeps streaming\n", 200)))
 			m.app.tr.revealAll()
-			if rows := visualRows(m.content(), size.w); rows > size.h {
+			if rows := common.VisualRows(m.content(), size.w); rows > size.h {
 				t.Fatalf("content rows = %d, want at most %d", rows, size.h)
 			}
 			view := m.view()
-			if rows := visualRows(view, size.w); rows != size.h {
+			if rows := common.VisualRows(view, size.w); rows != size.h {
 				t.Fatalf("view rows = %d, want %d", rows, size.h)
 			}
 			lines := strings.Split(view, "\n")
@@ -947,7 +953,7 @@ func TestContentClipsLiveRegionToHeight(t *testing.T) {
 			}
 			m.app.tr.blocks = nil
 			shrunk := m.view()
-			if rows := visualRows(shrunk, size.w); rows != size.h {
+			if rows := common.VisualRows(shrunk, size.w); rows != size.h {
 				t.Fatalf("shrunk view rows = %d, want %d", rows, size.h)
 			}
 			shrinkLines := strings.Split(shrunk, "\n")

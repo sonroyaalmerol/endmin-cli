@@ -6,6 +6,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 const maxCompletions = 5
@@ -172,7 +174,7 @@ func (c *completer) accept(value string) (string, int, bool) {
 	return updated, position, true
 }
 
-func (c *completer) view(width int, st styles) string {
+func (c *completer) view(width int, st styles.Styles) string {
 	if !c.active() {
 		return ""
 	}
@@ -206,17 +208,17 @@ func (c *completer) view(width int, st styles) string {
 			if item.desc != "" {
 				row += "  " + item.desc
 			}
-			lines = append(lines, st.selected.Width(width).Render(row))
+			lines = append(lines, st.Dialog.Selected.Width(width).Render(row))
 			continue
 		}
-		row := "  " + st.text.Render(name)
+		row := "  " + st.Dialog.Text.Render(name)
 		if item.desc != "" {
-			row += "  " + st.dim.Render(item.desc)
+			row += "  " + st.Dialog.Dim.Render(item.desc)
 		}
 		lines = append(lines, row)
 	}
 	if len(c.items) > maxCompletions {
-		lines = append(lines, st.dim.Render(fmt.Sprintf("(%d/%d)", c.cursor+1, len(c.items))))
+		lines = append(lines, st.Dialog.Dim.Render(fmt.Sprintf("(%d/%d)", c.cursor+1, len(c.items))))
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }

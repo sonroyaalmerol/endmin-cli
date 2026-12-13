@@ -13,6 +13,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 func stripped(s string) string {
@@ -426,9 +429,9 @@ func TestTranscriptToolPanelLinesFitWidth(t *testing.T) {
 
 func TestTranscriptToolPanelNeutralBackground(t *testing.T) {
 	st := newStyles()
-	panelPrefix, _ := bgCodes(st.toolPanel)
-	successPrefix, _ := bgCodes(lipgloss.NewStyle().Background(lipgloss.Color(hexToolSuccessBg)))
-	errorPrefix, _ := bgCodes(lipgloss.NewStyle().Background(lipgloss.Color(hexToolErrorBg)))
+	panelPrefix, _ := common.BgCodes(st.Tool.Panel)
+	successPrefix, _ := common.BgCodes(lipgloss.NewStyle().Background(lipgloss.Color(styles.HexToolSuccessBg)))
+	errorPrefix, _ := common.BgCodes(lipgloss.NewStyle().Background(lipgloss.Color(styles.HexToolErrorBg)))
 	for _, status := range []string{acp.ToolStatusPending, acp.ToolStatusCompleted, acp.ToolStatusFailed} {
 		tr := newTestTranscript()
 		tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "1", Title: "Run mcp_fs_read_file", Status: status, RawOutput: json.RawMessage(`{"output":"body"}`)}))
@@ -448,7 +451,7 @@ func TestTranscriptRunningToolShowsSpinner(t *testing.T) {
 	tr.setOptions(renderOpts{now: now})
 	tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "1", Title: "Run mcp_workflow_workflow_read", Status: acp.ToolStatusInProgress, RawInput: json.RawMessage(`{"path":"README.md"}`)}))
 	got := stripped(tr.render())
-	if !strings.Contains(got, spinnerFrame(now)+" workflow_read") {
+	if !strings.Contains(got, anim.Frame(now)+" workflow_read") {
 		t.Fatalf("render = %q", got)
 	}
 	if !strings.Contains(got, "README.md") {

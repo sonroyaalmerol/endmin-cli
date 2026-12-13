@@ -8,6 +8,8 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 const (
@@ -30,7 +32,7 @@ type editor struct {
 	mask    bool
 }
 
-func newEditor(width int, st styles) editor {
+func newEditor(width int, st styles.Styles) editor {
 	model := textarea.New()
 	model.Placeholder = editorPlaceholder
 	model.ShowLineNumbers = false
@@ -44,21 +46,21 @@ func newEditor(width int, st styles) editor {
 	return e
 }
 
-func textareaStyles(st styles) textarea.Styles {
+func textareaStyles(st styles.Styles) textarea.Styles {
 	out := textarea.DefaultDarkStyles()
 	base := lipgloss.NewStyle()
 	out.Focused.Base = base
 	out.Blurred.Base = base
-	out.Focused.Text = st.text
-	out.Blurred.Text = st.muted
+	out.Focused.Text = st.Editor.Text
+	out.Blurred.Text = st.Editor.Muted
 	out.Focused.CursorLine = lipgloss.NewStyle()
 	out.Blurred.CursorLine = lipgloss.NewStyle()
-	out.Focused.Placeholder = st.dim
-	out.Blurred.Placeholder = st.dim
-	out.Focused.Prompt = st.accent
-	out.Blurred.Prompt = st.dim
+	out.Focused.Placeholder = st.Editor.Placeholder
+	out.Blurred.Placeholder = st.Editor.Placeholder
+	out.Focused.Prompt = st.Editor.Accent
+	out.Blurred.Prompt = st.Editor.Dim
 	out.Cursor = textarea.CursorStyle{
-		Color: lipgloss.Color(hexText),
+		Color: lipgloss.Color(styles.HexText),
 		Shape: tea.CursorBar,
 		Blink: true,
 	}
@@ -231,7 +233,7 @@ func (e *editor) nextHistory() bool {
 	return true
 }
 
-func (e *editor) view(st styles, effort string) string {
+func (e *editor) view(st styles.Styles, effort string) string {
 	if !e.mask {
 		return e.ta.View()
 	}

@@ -8,7 +8,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 type footerState struct {
@@ -24,7 +25,7 @@ type footerState struct {
 	statuses map[string]string
 }
 
-func (f footerState) render(width int, st styles) string {
+func (f footerState) render(width int, st styles.Styles) string {
 	if width <= 0 {
 		width = 80
 	}
@@ -41,18 +42,18 @@ func (f footerState) render(width int, st styles) string {
 	return strings.Join(lines, "\n")
 }
 
-func (f footerState) cwdLine(st styles) string {
-	cwd := shortenHome(f.cwd, f.home)
+func (f footerState) cwdLine(st styles.Styles) string {
+	cwd := common.ShortenHome(f.cwd, f.home)
 	if f.branch != "" {
 		cwd += " (" + f.branch + ")"
 	}
 	if f.stage != "" {
 		cwd += " • " + f.stage
 	}
-	return st.dim.Render(cwd)
+	return st.Footer.Cwd.Render(cwd)
 }
 
-func (f footerState) statsLine(width int, st styles) string {
+func (f footerState) statsLine(width int, st styles.Styles) string {
 	left := f.statsLeft(st)
 	right := f.modelLabel()
 	if f.primary != "" && f.model != "" && f.model != f.primary {
@@ -70,7 +71,7 @@ func (f footerState) statsLine(width int, st styles) string {
 	}
 	rightWidth := lipgloss.Width(right)
 	if rightWidth >= width {
-		return st.dim.Render(ansi.Truncate(right, width, "…"))
+		return st.Footer.Stats.Render(ansi.Truncate(right, width, "…"))
 	}
 	if lipgloss.Width(left)+rightWidth+2 > width {
 		left = ansi.Truncate(left, max(width-rightWidth-3, 0), "…")
@@ -79,37 +80,24 @@ func (f footerState) statsLine(width int, st styles) string {
 	if padding < 2 {
 		padding = 2
 	}
-	return left + strings.Repeat(" ", padding) + st.dim.Render(right)
+	return left + strings.Repeat(" ", padding) + st.Footer.Stats.Render(right)
 }
 
 func (f footerState) modelLabel() string {
-	return providerModelLabel(f.model, f.driver)
+	return common.ProviderModelLabel(f.model, f.driver)
 }
 
-func providerModelLabel(model, driver string) string {
-	if model == "" {
-		return "no model"
-	}
-	if index := strings.Index(model, "/"); index > 0 {
-		return "(" + model[:index] + ") " + model[index+1:]
-	}
-	if driver == agyDriverName || modelconfig.IsAntigravity(model) {
-		return "(" + modelconfig.DriverProvider + ") " + model
-	}
-	return model
-}
-
-func (f footerState) statsLeft(st styles) string {
+func (f footerState) statsLeft(st styles.Styles) string {
 	parts := make([]string, 0, 2)
 	if f.usage != nil && f.usage.Meta != nil {
 		if f.usage.Meta.PromptTokens > 0 {
-			parts = append(parts, "↑"+formatTokens(int(f.usage.Meta.PromptTokens)))
+			parts = append(parts, "↑"+common.FormatTokens(int(f.usage.Meta.PromptTokens)))
 		}
 		if f.usage.Meta.CompletionTokens > 0 {
-			parts = append(parts, "↓"+formatTokens(int(f.usage.Meta.CompletionTokens)))
+			parts = append(parts, "↓"+common.FormatTokens(int(f.usage.Meta.CompletionTokens)))
 		}
 	}
-	left := st.dim.Render(strings.Join(parts, " "))
+	left := st.Footer.Stats.Render(strings.Join(parts, " "))
 	text, style := f.context(st)
 	context := style.Render(text)
 	if left == "" {
@@ -118,23 +106,23 @@ func (f footerState) statsLeft(st styles) string {
 	return left + " " + context
 }
 
-func (f footerState) context(st styles) (string, lipgloss.Style) {
+func (f footerState) context(st styles.Styles) (string, lipgloss.Style) {
 	if f.usage == nil || f.usage.Size <= 0 {
-		return "0%", st.dim
+		return "0%", st.Footer.Stats
 	}
 	percent := f.usage.Used * 100 / f.usage.Size
-	text := fmt.Sprintf("%d%%/%s", percent, formatTokens(int(f.usage.Size)))
+	text := fmt.Sprintf("%d%%/%s", percent, common.FormatTokens(int(f.usage.Size)))
 	switch {
 	case f.usage.Used*100 > 90*f.usage.Size:
-		return text, st.errorStyle
+		return text, st.Footer.Error
 	case f.usage.Used*100 > 70*f.usage.Size:
-		return text, st.warning
+		return text, st.Footer.Warning
 	default:
-		return text, st.text
+		return text, st.Footer.Context
 	}
 }
 
-func (f footerState) statusLine(st styles) string {
+func (f footerState) statusLine(st styles.Styles) string {
 	if len(f.statuses) == 0 {
 		return ""
 	}
@@ -154,5 +142,5 @@ func (f footerState) statusLine(st styles) string {
 	if len(texts) == 0 {
 		return ""
 	}
-	return st.dim.Render(strings.Join(texts, " "))
+	return st.Footer.Status.Render(strings.Join(texts, " "))
 }

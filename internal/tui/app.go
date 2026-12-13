@@ -16,6 +16,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/session"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 const (
@@ -75,7 +78,7 @@ type Model struct {
 
 type app struct {
 	opts   Options
-	st     styles
+	st     styles.Styles
 	width  int
 	height int
 	layout frameLayout
@@ -148,7 +151,7 @@ type app struct {
 func New(ctx context.Context, opts Options) Model {
 	a := &app{
 		opts:          opts,
-		st:            newStyles(),
+		st:            styles.New(),
 		width:         80,
 		height:        24,
 		model:         opts.Model,
@@ -1420,7 +1423,7 @@ func (a *app) respondUI(request uiRequestData, value string, ok bool) tea.Cmd {
 
 func (a *app) view() string {
 	content := a.content()
-	a.layout.fit(visualRows(content, a.width))
+	a.layout.fit(common.VisualRows(content, a.width))
 	return a.layout.pad(content)
 }
 
@@ -1439,7 +1442,7 @@ func (a *app) content() string {
 			parts = append(parts, a.askView(a.dlg.ask))
 		}
 		if a.uiReq != nil && a.uiReq.Title != "" {
-			parts = append(parts, a.st.accent.Render(a.uiReq.Title))
+			parts = append(parts, a.st.Base.Accent.Render(a.uiReq.Title))
 		}
 		if list := a.comp.view(a.width, a.st); list != "" {
 			parts = append(parts, list)
@@ -1460,7 +1463,7 @@ func (a *app) liveView(budget int) string {
 	if live == "" {
 		return ""
 	}
-	lines := wrapRows(live, a.width)
+	lines := common.WrapRows(live, a.width)
 	if budget < 3 {
 		budget = 3
 	}
@@ -1470,34 +1473,19 @@ func (a *app) liveView(budget int) string {
 	return strings.Join(lines, "\n")
 }
 
-func wrapRows(text string, width int) []string {
-	if width < 1 {
-		width = 1
-	}
-	lines := make([]string, 0, 16)
-	for _, line := range strings.Split(text, "\n") {
-		if line == "" {
-			lines = append(lines, "")
-			continue
-		}
-		lines = append(lines, strings.Split(ansi.Wrap(line, width, ""), "\n")...)
-	}
-	return lines
-}
-
 func rowsOf(parts []string, width int) int {
 	rows := 0
 	for _, part := range parts {
 		if part == "" {
 			continue
 		}
-		rows += visualRows(part, width)
+		rows += common.VisualRows(part, width)
 	}
 	return rows
 }
 
 func (a *app) plainRule() string {
-	return a.st.dim.Render(strings.Repeat("─", max(a.width, 1)))
+	return a.st.Rule.Dim.Render(strings.Repeat("─", max(a.width, 1)))
 }
 
 func (a *app) rule() string {
@@ -1505,7 +1493,7 @@ func (a *app) rule() string {
 		return a.plainRule()
 	}
 	now := a.currentTime()
-	frame := spinnerFrame(now)
+	frame := anim.Frame(now)
 	elapsed := int(now.Sub(a.workStart) / time.Second)
 	if elapsed < 0 {
 		elapsed = 0
@@ -1516,19 +1504,19 @@ func (a *app) rule() string {
 	}
 	head := "── " + frame + " " + label + " "
 	pad := max(a.width-ansi.StringWidth(head), 0)
-	return a.st.dim.Render("── ") + a.st.accent.Render(frame) + a.st.dim.Render(" "+label+" ") + a.st.dim.Render(strings.Repeat("─", pad))
+	return a.st.Rule.Dim.Render("── ") + a.st.Rule.Accent.Render(frame) + a.st.Rule.Dim.Render(" "+label+" ") + a.st.Rule.Dim.Render(strings.Repeat("─", pad))
 }
 
 func (a *app) askView(ask *askState) string {
-	lines := []string{a.st.accent.Bold(true).Render(ask.prompt)}
+	lines := []string{a.st.Base.Accent.Bold(true).Render(ask.prompt)}
 	if ask.doc != "" {
-		lines = append(lines, a.st.dim.Width(a.width).Render(ask.doc))
+		lines = append(lines, a.st.Base.Dim.Width(a.width).Render(ask.doc))
 	}
 	if ask.hint != "" {
-		lines = append(lines, a.st.dim.Render(ask.hint))
+		lines = append(lines, a.st.Base.Dim.Render(ask.hint))
 	}
 	if ask.err != "" {
-		lines = append(lines, a.st.errorStyle.Render(ask.err))
+		lines = append(lines, a.st.Base.Error.Render(ask.err))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -1543,7 +1531,7 @@ func (a *app) queuedView() string {
 		if item.kind == pendingFollow {
 			label = "queued follow-up"
 		}
-		lines = append(lines, a.st.dim.Render("↳ "+label+": "+item.text))
+		lines = append(lines, a.st.Base.Dim.Render("↳ "+label+": "+item.text))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -1560,7 +1548,7 @@ func (a *app) widgetView() string {
 	lines := make([]string, 0, len(keys))
 	for _, key := range keys {
 		for _, line := range a.widgets[key] {
-			lines = append(lines, a.st.dim.Render(line))
+			lines = append(lines, a.st.Base.Dim.Render(line))
 		}
 	}
 	return strings.Join(lines, "\n")

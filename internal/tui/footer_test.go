@@ -3,6 +3,8 @@ package tui
 import (
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 )
 
 func TestFooterNoModel(t *testing.T) {
@@ -65,7 +67,7 @@ func TestFooterClipsLinesToWidth(t *testing.T) {
 		t.Fatalf("footer lines = %d, want 3", len(lines))
 	}
 	for _, line := range lines {
-		if width := visualRows(line, 120); width != 1 {
+		if width := common.VisualRows(line, 120); width != 1 {
 			t.Fatalf("line = %q, width rows = %d", stripped(line), width)
 		}
 	}
@@ -84,7 +86,7 @@ func TestFooterKeepsModelWhenStatsOverflow(t *testing.T) {
 	if !strings.Contains(plain, "(deepseek) deepseek-chat") {
 		t.Fatalf("stats line = %q, want the model label", plain)
 	}
-	if width := visualRows(plain, 40); width != 1 {
+	if width := common.VisualRows(plain, 40); width != 1 {
 		t.Fatalf("stats line rows = %d, want 1", width)
 	}
 }
@@ -106,7 +108,7 @@ func TestFooterClipsStageMarker(t *testing.T) {
 	st := newStyles()
 	footer := footerState{model: "gemini-4-neon-high", primary: "gemini-4-neon-medium", driver: agyDriverName}
 	plain := stripped(footer.statsLine(20, st))
-	if width := visualRows(plain, 20); width != 1 {
+	if width := common.VisualRows(plain, 20); width != 1 {
 		t.Fatalf("stats line rows = %d, want 1", width)
 	}
 }

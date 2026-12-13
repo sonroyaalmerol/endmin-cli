@@ -6,6 +6,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 const (
@@ -174,7 +176,7 @@ func rankSelectorItems(query string, items []selectorItem) []selectorItem {
 	return out
 }
 
-func (s *selector) view(width int, st styles) string {
+func (s *selector) view(width int, st styles.Styles) string {
 	if width <= 0 {
 		width = 80
 	}
@@ -196,17 +198,17 @@ func (s *selector) view(width int, st styles) string {
 	}
 	lines := make([]string, 0, maxRows+8)
 	if s.title != "" {
-		lines = append(lines, st.accent.Bold(true).Render(s.title))
+		lines = append(lines, st.Dialog.Title.Bold(true).Render(s.title))
 	}
 	if s.subtitle != "" {
-		lines = append(lines, st.dim.Render(s.subtitle))
+		lines = append(lines, st.Dialog.Dim.Render(s.subtitle))
 	}
 	if s.filter {
-		field := st.accent.Render("> ")
+		field := st.Dialog.Accent.Render("> ")
 		if s.query == "" {
-			field += st.dim.Render("type to search")
+			field += st.Dialog.Dim.Render("type to search")
 		} else {
-			field += st.text.Render(s.query)
+			field += st.Dialog.Text.Render(s.query)
 		}
 		lines = append(lines, field)
 	}
@@ -222,22 +224,22 @@ func (s *selector) view(width int, st styles) string {
 		lines = append(lines, renderSelectorItem(s.visible[i], i == s.cursor, labelWidth, reserveCurrent, width, st))
 	}
 	if len(s.visible) == 0 && s.empty != "" {
-		lines = append(lines, st.dim.Render(s.empty))
+		lines = append(lines, st.Dialog.Dim.Render(s.empty))
 	}
 	if len(s.visible) > 0 && (len(s.visible) > maxRows || s.filter) {
-		lines = append(lines, st.dim.Render(fmt.Sprintf("(%d/%d)", s.cursor+1, len(s.visible))))
+		lines = append(lines, st.Dialog.Dim.Render(fmt.Sprintf("(%d/%d)", s.cursor+1, len(s.visible))))
 	}
 	if item, ok := s.selected(); ok && item.doc != "" {
-		lines = append(lines, st.dim.Width(width).Render(item.doc))
+		lines = append(lines, st.Dialog.Dim.Width(width).Render(item.doc))
 	}
 	if s.status != "" {
-		lines = append(lines, st.dim.Render(s.status))
+		lines = append(lines, st.Dialog.Dim.Render(s.status))
 	}
-	lines = append(lines, st.dim.Render(s.hint))
+	lines = append(lines, st.Dialog.Dim.Render(s.hint))
 	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }
 
-func renderSelectorItem(item selectorItem, selected bool, labelWidth int, reserveCurrent bool, width int, st styles) string {
+func renderSelectorItem(item selectorItem, selected bool, labelWidth int, reserveCurrent bool, width int, st styles.Styles) string {
 	arrow := "  "
 	if selected {
 		arrow = "→ "
@@ -266,22 +268,22 @@ func renderSelectorItem(item selectorItem, selected bool, labelWidth int, reserv
 		if item.tag != "" {
 			row += "  " + item.tag
 		}
-		return st.selected.Width(width).Render(row)
+		return st.Dialog.Selected.Width(width).Render(row)
 	}
 	row := arrow
 	if check != "" {
 		if item.current {
-			row += st.success.Render(check)
+			row += st.Dialog.Success.Render(check)
 		} else {
 			row += check
 		}
 	}
-	row += st.text.Render(label)
+	row += st.Dialog.Text.Render(label)
 	if value != "" {
-		row += "  " + st.dim.Render(value)
+		row += "  " + st.Dialog.Dim.Render(value)
 	}
 	if item.tag != "" {
-		row += "  " + st.muted.Render(item.tag)
+		row += "  " + st.Dialog.Muted.Render(item.tag)
 	}
 	return row
 }

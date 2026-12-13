@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -77,7 +78,7 @@ type blockRow struct {
 	accent bool
 }
 
-func renderInfoBlock(st styles, title string, rows []blockRow) (string, string) {
+func renderInfoBlock(st styles.Styles, title string, rows []blockRow) (string, string) {
 	width := 0
 	for _, row := range rows {
 		width = max(width, lipgloss.Width(row.label))
@@ -85,21 +86,21 @@ func renderInfoBlock(st styles, title string, rows []blockRow) (string, string) 
 	styled := make([]string, 0, len(rows)+1)
 	plain := make([]string, 0, len(rows)+1)
 	if title != "" {
-		styled = append(styled, st.accent.Bold(true).Render(title))
+		styled = append(styled, st.Base.Accent.Bold(true).Render(title))
 		plain = append(plain, title)
 	}
 	for _, row := range rows {
-		labelStyle := st.text
+		labelStyle := st.Base.Text
 		if row.accent {
-			labelStyle = st.accent
+			labelStyle = st.Base.Accent
 		}
 		label := row.label + strings.Repeat(" ", max(width-lipgloss.Width(row.label), 0))
 		line := labelStyle.Render(label)
 		plainLine := label
 		if row.mark != "" {
-			mark := st.muted.Render(row.mark)
+			mark := st.Base.Muted.Render(row.mark)
 			if row.good {
-				mark = st.success.Render(row.mark)
+				mark = st.Base.Success.Render(row.mark)
 			}
 			line = mark + " " + line
 			plainLine = row.mark + " " + plainLine
@@ -108,7 +109,7 @@ func renderInfoBlock(st styles, title string, rows []blockRow) (string, string) 
 			plainLine = "  " + plainLine
 		}
 		if row.value != "" {
-			line += "  " + st.dim.Render(row.value)
+			line += "  " + st.Base.Dim.Render(row.value)
 			plainLine += "  " + row.value
 		}
 		styled = append(styled, line)
@@ -193,6 +194,6 @@ func localCommand(text string) (string, string, bool) {
 }
 
 func hotkeysText() string {
-	_, plain := renderInfoBlock(styles{}, "Hotkeys", hotkeyBlockRows())
+	_, plain := renderInfoBlock(styles.Styles{}, "Hotkeys", hotkeyBlockRows())
 	return plain
 }

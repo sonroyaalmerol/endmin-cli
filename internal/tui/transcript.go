@@ -11,6 +11,9 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 const (
@@ -63,8 +66,8 @@ type blockState struct {
 
 type transcript struct {
 	blocks  []transcriptBlock
-	st      styles
-	md      *markdown
+	st      styles.Styles
+	md      *common.Markdown
 	width   int
 	opts    renderOpts
 	current string
@@ -73,8 +76,8 @@ type transcript struct {
 	state   blockState
 }
 
-func newTranscript(st styles) *transcript {
-	return &transcript{st: st, md: newMarkdown(st), width: 80}
+func newTranscript(st styles.Styles) *transcript {
+	return &transcript{st: st, md: common.NewMarkdown(st), width: 80}
 }
 
 func (t *transcript) setSize(width int) {
@@ -443,7 +446,7 @@ func (t *transcript) blockLabel(block *transcriptBlock, state blockState) (strin
 		}
 		broken := !state.has || state.kind == blockUser || state.kind == blockBanner || state.model != block.model
 		if broken && t.primary != "" && block.model != t.primary {
-			label = t.st.dim.Render("◆ " + providerModelLabel(block.model, t.driver))
+			label = t.st.Base.Dim.Render("◆ " + common.ProviderModelLabel(block.model, t.driver))
 		}
 		state.model = block.model
 		state.kind = block.kind
@@ -458,19 +461,19 @@ func (t *transcript) renderBlock(block *transcriptBlock, width int, opts renderO
 	}
 	switch block.kind {
 	case blockUser:
-		body := t.md.render(block.text, max(width-2, 1))
-		return fillBlock(t.st.userMessage.Render(body), t.st.userMessage, width)
+		body := t.md.Render(block.text, max(width-2, 1))
+		return common.FillBlock(t.st.Chat.UserMessage.Render(body), t.st.Chat.UserMessage, width)
 	case blockAssistant:
 		return t.renderLiveMarkdown(block, width, opts)
 	case blockThinking:
 		if opts.hideThinking {
-			return t.st.thinkingText.Render("Thinking…")
+			return t.st.Chat.ThinkingText.Render("Thinking…")
 		}
 		text := t.visibleText(block)
 		if strings.TrimSpace(text) == "" {
 			return ""
 		}
-		return t.st.thinkingText.Render(ansi.Wrap(strings.TrimRight(text, "\n"), max(width, 1), ""))
+		return t.st.Chat.ThinkingText.Render(ansi.Wrap(strings.TrimRight(text, "\n"), max(width, 1), ""))
 	case blockTool:
 		return t.renderTool(*block, width, opts)
 	case blockPlan:
@@ -504,9 +507,9 @@ func (t *transcript) renderLiveMarkdown(block *transcriptBlock, width int, opts 
 	}
 	var out string
 	if !block.final && len(text) > liveRenderBytes {
-		out = t.md.render(liveTail(text), width)
+		out = t.md.Render(liveTail(text), width)
 	} else {
-		out = t.md.render(text, width)
+		out = t.md.Render(text, width)
 	}
 	block.cache = key
 	block.cached = out
@@ -549,18 +552,18 @@ func paragraphBoundary(text string, start int) int {
 
 func (t *transcript) renderTool(block transcriptBlock, width int, opts renderOpts) string {
 	call := block.tool
-	header := t.toolIcon(block, opts.now) + " " + t.st.toolTitle.Render(toolDisplayName(toolTitle(call)))
+	header := t.toolIcon(block, opts.now) + " " + t.st.Tool.Title.Render(toolDisplayName(toolTitle(call)))
 	if block.final && !block.started.IsZero() && block.ended.After(block.started) {
-		header += t.st.dim.Render(fmt.Sprintf(" · %.1fs", block.ended.Sub(block.started).Seconds()))
+		header += t.st.Base.Dim.Render(fmt.Sprintf(" · %.1fs", block.ended.Sub(block.started).Seconds()))
 	}
 	lines := []string{header}
 	if args := toolArgsLine(call.RawInput); args != "" {
-		lines = append(lines, t.st.toolArgs.Render(ansi.Truncate(args, max(width-4, 1), "…")))
+		lines = append(lines, t.st.Tool.Args.Render(ansi.Truncate(args, max(width-4, 1), "…")))
 	}
 	if body := toolBody(call); body != "" {
-		bodyStyle := t.st.toolPreview
+		bodyStyle := t.st.Tool.Preview
 		if call.Status == acp.ToolStatusFailed {
-			bodyStyle = t.st.errorStyle
+			bodyStyle = t.st.Base.Error
 		}
 		text := strings.TrimRight(body, "\n")
 		var bodyLines []string
@@ -578,20 +581,20 @@ func (t *transcript) renderTool(block transcriptBlock, width int, opts renderOpt
 			lines = append(lines, bodyStyle.Render("  "+ansi.Truncate(line, max(width-4, 1), "…")))
 		}
 		if remaining > 0 {
-			lines = append(lines, t.st.dim.Render("  "+ansi.Truncate(fmt.Sprintf("… %d more lines (ctrl+o to expand)", remaining), max(width-4, 1), "…")))
+			lines = append(lines, t.st.Base.Dim.Render("  "+ansi.Truncate(fmt.Sprintf("… %d more lines (ctrl+o to expand)", remaining), max(width-4, 1), "…")))
 		}
 	}
-	return fillBlock(t.st.toolPanel.Render(strings.Join(lines, "\n")), t.st.toolPanel, width)
+	return common.FillBlock(t.st.Tool.Panel.Render(strings.Join(lines, "\n")), t.st.Tool.Panel, width)
 }
 
 func (t *transcript) toolIcon(block transcriptBlock, now time.Time) string {
 	switch block.tool.Status {
 	case acp.ToolStatusCompleted:
-		return t.st.success.Render("✓")
+		return t.st.Base.Success.Render("✓")
 	case acp.ToolStatusFailed:
-		return t.st.errorStyle.Render("✗")
+		return t.st.Base.Error.Render("✗")
 	default:
-		return t.st.accent.Render(spinnerFrame(now))
+		return t.st.Base.Accent.Render(anim.Frame(now))
 	}
 }
 
@@ -601,14 +604,14 @@ func (t *transcript) renderPlan(entries []planEntryData) string {
 	}
 	lines := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		icon := t.st.dim.Render("○")
-		text := t.st.muted.Render(entry.Content)
+		icon := t.st.Base.Dim.Render("○")
+		text := t.st.Base.Muted.Render(entry.Content)
 		switch entry.Status {
 		case "completed":
-			icon = t.st.success.Render("✓")
+			icon = t.st.Base.Success.Render("✓")
 		case "in_progress":
-			icon = t.st.warning.Render("◐")
-			text = t.st.text.Render(entry.Content)
+			icon = t.st.Base.Warning.Render("◐")
+			text = t.st.Base.Text.Render(entry.Content)
 		}
 		lines = append(lines, icon+" "+text)
 	}
@@ -618,26 +621,26 @@ func (t *transcript) renderPlan(entries []planEntryData) string {
 func (t *transcript) renderBanner(block *transcriptBlock, width int) string {
 	text := block.text
 	if block.model != "" && t.primary != "" && block.model != t.primary {
-		text += " · " + providerModelLabel(block.model, t.driver)
+		text += " · " + common.ProviderModelLabel(block.model, t.driver)
 	}
 	label := ansi.Truncate(text+" ", width, "")
 	fill := strings.Repeat("─", max(width-ansi.StringWidth(label), 0))
-	return t.st.accent.Render(label + fill)
+	return t.st.Base.Accent.Render(label + fill)
 }
 
 func (t *transcript) renderNotice(level, text string, width int) string {
 	marker := "• "
-	style := t.st.noticeInfo
+	style := t.st.Chat.NoticeInfo
 	switch level {
 	case "success":
 		marker = "✓ "
-		style = t.st.success
+		style = t.st.Base.Success
 	case "warning":
 		marker = "! "
-		style = t.st.noticeWarn
+		style = t.st.Chat.NoticeWarn
 	case "error":
 		marker = "✗ "
-		style = t.st.noticeError
+		style = t.st.Chat.NoticeError
 	}
 	body := max(width-ansi.StringWidth(marker), 1)
 	lines := make([]string, 0, 4)

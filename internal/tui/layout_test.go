@@ -3,6 +3,8 @@ package tui
 import (
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 )
 
 func TestVisualRows(t *testing.T) {
@@ -25,8 +27,8 @@ func TestVisualRows(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := visualRows(tc.text, tc.width); got != tc.want {
-				t.Fatalf("visualRows(%q, %d) = %d, want %d", tc.text, tc.width, got, tc.want)
+			if got := common.VisualRows(tc.text, tc.width); got != tc.want {
+				t.Fatalf("common.VisualRows(%q, %d) = %d, want %d", tc.text, tc.width, got, tc.want)
 			}
 		})
 	}
@@ -36,7 +38,7 @@ func TestFramePadKeepsFrameHeight(t *testing.T) {
 	layout := frameLayout{width: 80, height: 40, frame: 10}
 	content := "one\ntwo\nthree\nfooter"
 	padded := layout.pad(content)
-	if got := visualRows(padded, 80); got != layout.frame {
+	if got := common.VisualRows(padded, 80); got != layout.frame {
 		t.Fatalf("padded rows = %d, want %d", got, layout.frame)
 	}
 	if !strings.HasSuffix(padded, content) {

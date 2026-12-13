@@ -1,35 +1,39 @@
-package tui
+package common
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 func TestMarkdownRendersAndCaches(t *testing.T) {
-	md := newMarkdown(newStyles())
-	first := md.render("**bold** text", 40)
-	if !strings.Contains(stripped(first), "bold") {
-		t.Fatalf("render = %q", stripped(first))
+	md := NewMarkdown(styles.New())
+	first := md.Render("**bold** text", 40)
+	if !strings.Contains(ansi.Strip(first), "bold") {
+		t.Fatalf("render = %q", ansi.Strip(first))
 	}
 	if _, ok := md.cache[40]; !ok {
 		t.Fatal("expected a renderer cached for width 40")
 	}
-	md.render("other text", 40)
+	md.Render("other text", 40)
 	if len(md.cache) != 1 {
 		t.Fatalf("cache = %d entries, want 1", len(md.cache))
 	}
-	md.render("other text", 30)
+	md.Render("other text", 30)
 	if len(md.cache) != 2 {
 		t.Fatalf("cache = %d entries, want 2", len(md.cache))
 	}
 }
 
 func TestMarkdownSmallWidths(t *testing.T) {
-	md := newMarkdown(newStyles())
+	md := NewMarkdown(styles.New())
 	for _, width := range []int{-5, 0, 1, 2, 7} {
-		got := md.render("plain **text**", width)
-		if !strings.Contains(stripped(got), "text") {
-			t.Fatalf("width %d: render = %q", width, stripped(got))
+		got := md.Render("plain **text**", width)
+		if !strings.Contains(ansi.Strip(got), "text") {
+			t.Fatalf("width %d: render = %q", width, ansi.Strip(got))
 		}
 	}
 	if len(md.cache) != 1 {
@@ -41,8 +45,8 @@ func TestMarkdownSmallWidths(t *testing.T) {
 }
 
 func TestMarkdownEmpty(t *testing.T) {
-	md := newMarkdown(newStyles())
-	if got := md.render("  \n ", 40); got != "" {
+	md := NewMarkdown(styles.New())
+	if got := md.Render("  \n ", 40); got != "" {
 		t.Fatalf("render = %q, want empty", got)
 	}
 }
