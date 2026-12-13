@@ -2,11 +2,11 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
@@ -25,36 +25,60 @@ type footerState struct {
 	statuses map[string]string
 }
 
-func (f footerState) render(width int, st styles.Styles) string {
-	width = common.WidthOr(width)
-	lines := []string{f.cwdLine(st)}
-	if stats := f.statsLine(width, st); stats != "" {
-		lines = append(lines, stats)
-	}
-	if status := f.statusLine(st); status != "" {
-		lines = append(lines, status)
+func (f footerState) render(lay common.Layout, st styles.Styles) string {
+	content := lay.Content()
+	lines := make([]string, 0, 3)
+	if lay.Short {
+		lines = append(lines, f.shortLine(content, st))
+	} else {
+		lines = append(lines, f.cwdLine(lay.Compact, content, st))
+		if stats := f.statsLine(lay.Compact, content, st); stats != "" {
+			lines = append(lines, stats)
+		}
+		if status := f.statusLine(content, st); status != "" && !lay.Compact {
+			lines = append(lines, status)
+		}
 	}
 	for i := range lines {
-		lines[i] = ansi.Truncate(lines[i], width, "…")
+		lines[i] = common.Indent(common.Fit(lines[i], content), styles.Gutter)
 	}
 	return strings.Join(lines, "\n")
 }
 
-func (f footerState) cwdLine(st styles.Styles) string {
-	cwd := common.ShortenHome(f.cwd, f.home)
+func (f footerState) cwdLine(compact bool, width int, st styles.Styles) string {
+	short := common.ShortenHome(f.cwd, f.home)
+	withBranch := short
 	if f.branch != "" {
-		cwd += " (" + f.branch + ")"
+		withBranch += " (" + f.branch + ")"
 	}
+	full := withBranch
 	if f.stage != "" {
-		cwd += " • " + f.stage
+		full += " • " + f.stage
 	}
-	return st.Footer.Cwd.Render(cwd)
+	if compact {
+		return st.Footer.Cwd.Render(common.FirstFit(width, full, withBranch, short, filepath.Base(f.cwd)))
+	}
+	return st.Footer.Cwd.Render(common.Fit(full, width))
 }
 
-func (f footerState) statsLine(width int, st styles.Styles) string {
+func (f footerState) shortLine(width int, st styles.Styles) string {
+	left := st.Footer.Cwd.Render(common.ShortenHome(f.cwd, f.home))
+	right := f.modelLabel()
+	text, style := f.context(st)
+	if text != "" {
+		if right == "" {
+			right = style.Render(text)
+		} else {
+			right += " " + style.Render(text)
+		}
+	}
+	return common.Columns(left, right, width)
+}
+
+func (f footerState) statsLine(compact bool, width int, st styles.Styles) string {
 	left := f.statsLeft(st)
 	right := f.modelLabel()
-	if f.primary != "" && f.model != "" && f.model != f.primary {
+	if !compact && f.primary != "" && f.model != "" && f.model != f.primary {
 		right = "stage " + right
 	}
 	if f.effort != "" {
@@ -65,20 +89,9 @@ func (f footerState) statsLine(width int, st styles.Styles) string {
 		}
 	}
 	if right == "" {
-		return left
+		return common.Fit(left, width)
 	}
-	rightWidth := lipgloss.Width(right)
-	if rightWidth >= width {
-		return st.Footer.Stats.Render(ansi.Truncate(right, width, "…"))
-	}
-	if lipgloss.Width(left)+rightWidth+2 > width {
-		left = ansi.Truncate(left, max(width-rightWidth-3, 0), "…")
-	}
-	padding := width - lipgloss.Width(left) - rightWidth
-	if padding < 2 {
-		padding = 2
-	}
-	return left + strings.Repeat(" ", padding) + st.Footer.Stats.Render(right)
+	return common.Columns(left, st.Footer.Stats.Render(right), width)
 }
 
 func (f footerState) modelLabel() string {
@@ -120,7 +133,7 @@ func (f footerState) context(st styles.Styles) (string, lipgloss.Style) {
 	}
 }
 
-func (f footerState) statusLine(st styles.Styles) string {
+func (f footerState) statusLine(width int, st styles.Styles) string {
 	if len(f.statuses) == 0 {
 		return ""
 	}
@@ -140,5 +153,5 @@ func (f footerState) statusLine(st styles.Styles) string {
 	if len(texts) == 0 {
 		return ""
 	}
-	return st.Footer.Status.Render(strings.Join(texts, " "))
+	return common.Fit(st.Footer.Status.Render(strings.Join(texts, " ")), width)
 }

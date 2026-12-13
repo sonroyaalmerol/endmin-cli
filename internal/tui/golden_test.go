@@ -347,7 +347,7 @@ func TestGoldenFooterAPI(t *testing.T) {
 				usage:   &usageData{Used: 42000, Size: 128000, Meta: &usageMetaData{PromptTokens: 12345, CompletionTokens: 6789}},
 				primary: "deepseek/deepseek-chat",
 			}
-			checkGolden(t, goldenName("footer-api", width), footer.render(width, newStyles()))
+			checkGolden(t, goldenName("footer-api", width), footer.render(testLayout(width, 40), newStyles()))
 		})
 	}
 }
@@ -363,7 +363,7 @@ func TestGoldenFooterAgy(t *testing.T) {
 				driver:  agyDriverName,
 				primary: "gemini-4-neon-medium",
 			}
-			checkGolden(t, goldenName("footer-agy", width), footer.render(width, newStyles()))
+			checkGolden(t, goldenName("footer-agy", width), footer.render(testLayout(width, 40), newStyles()))
 		})
 	}
 }
@@ -381,7 +381,7 @@ func TestGoldenFooterStage(t *testing.T) {
 				effort:  "high",
 				usage:   &usageData{Used: 100, Size: 1000},
 			}
-			checkGolden(t, goldenName("footer-stage", width), footer.render(width, newStyles()))
+			checkGolden(t, goldenName("footer-stage", width), footer.render(testLayout(width, 40), newStyles()))
 		})
 	}
 }
@@ -398,7 +398,7 @@ func TestGoldenFooterRun(t *testing.T) {
 				effort:   "medium",
 				statuses: map[string]string{"run": "Endmin run-1234: Research"},
 			}
-			checkGolden(t, goldenName("footer-run", width), footer.render(width, newStyles()))
+			checkGolden(t, goldenName("footer-run", width), footer.render(testLayout(width, 40), newStyles()))
 		})
 	}
 }

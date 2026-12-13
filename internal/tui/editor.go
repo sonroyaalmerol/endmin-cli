@@ -40,10 +40,10 @@ func newEditor(width int, st styles.Styles) editor {
 	model.Prompt = ""
 	model.DynamicHeight = true
 	model.MinHeight = 1
-	model.MaxHeight = 10
+	model.MaxHeight = styles.EditorMaxRows
 	model.SetStyles(textareaStyles(st))
 	e := editor{ta: model, hindex: -1, width: width}
-	e.setSize(width)
+	e.setSize(width, styles.EditorMaxRows)
 	return e
 }
 
@@ -68,12 +68,13 @@ func textareaStyles(st styles.Styles) textarea.Styles {
 	return out
 }
 
-func (e *editor) setSize(width int) {
+func (e *editor) setSize(width, maxRows int) {
 	if width < 4 {
 		width = 4
 	}
 	e.width = width
-	e.ta.SetWidth(width - 2)
+	e.ta.SetWidth(width - styles.EditorPromptWidth)
+	e.ta.MaxHeight = min(max(maxRows, 1), styles.EditorMaxRows)
 }
 
 func (e *editor) setPlaceholder(text string) {

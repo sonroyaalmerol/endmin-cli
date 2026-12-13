@@ -176,26 +176,28 @@ func (c *completer) accept(value string) (string, int, bool) {
 	return updated, position, true
 }
 
-func (c *completer) view(width int, st styles.Styles) string {
+func (c *completer) view(lay common.Layout, st styles.Styles, maxRows int) string {
 	if !c.active() {
 		return ""
 	}
-	width = common.WidthOr(width)
+	content := lay.Content()
+	rows := min(maxCompletions, styles.CompleterMaxRows, max(maxRows, 1))
 	start := 0
-	if c.cursor >= maxCompletions {
-		start = c.cursor - maxCompletions + 1
+	if c.cursor >= rows {
+		start = c.cursor - rows + 1
 	}
-	if start > len(c.items)-maxCompletions {
-		start = max(len(c.items)-maxCompletions, 0)
+	if start > len(c.items)-rows {
+		start = max(len(c.items)-rows, 0)
 	}
-	end := min(start+maxCompletions, len(c.items))
+	end := min(start+rows, len(c.items))
 	nameWidth := 0
 	for i := start; i < end; i++ {
 		nameWidth = max(nameWidth, lipgloss.Width(c.items[i].name))
 	}
-	if nameWidth > width/2 {
-		nameWidth = width / 2
+	if nameWidth > content/2 {
+		nameWidth = content / 2
 	}
+	gap := strings.Repeat(" ", styles.ColumnGap)
 	lines := make([]string, 0, end-start+1)
 	for i := start; i < end; i++ {
 		item := c.items[i]
@@ -203,22 +205,31 @@ func (c *completer) view(width int, st styles.Styles) string {
 		if pad := nameWidth - lipgloss.Width(name); pad > 0 {
 			name += strings.Repeat(" ", pad)
 		}
+		desc := item.desc
+		if desc != "" && lay.Compact && content-nameWidth-styles.ColumnGap-2 < 12 {
+			desc = ""
+		}
+		row := "  " + name
 		if i == c.cursor {
-			row := "→ " + name
-			if item.desc != "" {
-				row += "  " + item.desc
+			row = "→ " + name
+		}
+		if desc != "" {
+			if i == c.cursor {
+				row += gap + desc
+			} else {
+				row += gap + st.Dialog.Dim.Render(desc)
 			}
-			lines = append(lines, st.Dialog.Selected.Width(width).Render(row))
-			continue
 		}
-		row := "  " + st.Dialog.Text.Render(name)
-		if item.desc != "" {
-			row += "  " + st.Dialog.Dim.Render(item.desc)
+		if i == c.cursor {
+			row = st.Dialog.Selected.Width(content).Render(common.Fit(row, content))
+		} else {
+			row = common.Fit(row, content)
 		}
-		lines = append(lines, row)
+		lines = append(lines, common.Indent(row, styles.Gutter))
 	}
-	if len(c.items) > maxCompletions {
-		lines = append(lines, st.Dialog.Dim.Render(fmt.Sprintf("(%d/%d)", c.cursor+1, len(c.items))))
+	if len(c.items) > rows {
+		count := st.Dialog.Dim.Render(fmt.Sprintf("(%d/%d)", c.cursor+1, len(c.items)))
+		lines = append(lines, common.Indent(common.Fit(count, content), styles.Gutter))
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }

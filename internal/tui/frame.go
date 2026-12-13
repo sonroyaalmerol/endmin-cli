@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
+	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 type frameLayout struct {
@@ -85,9 +86,11 @@ func (l *frameLayout) resize(height int) {
 }
 
 func (a *ui) header() string {
+	lay := a.lay
+	content := lay.Content()
 	lines := []string{
-		a.st.Base.Accent.Render("endmin " + a.headerVersion()),
-		a.st.Base.Dim.Render("esc interrupt · ctrl+c clear/exit · / commands · @ files · ctrl+l model · shift+tab effort · ctrl+o tools"),
+		a.st.Base.Accent.Render(common.Fit("endmin "+a.headerVersion(), content)),
+		a.st.Base.Dim.Render(common.Hints(content, " · ", "esc interrupt", "ctrl+c clear/exit", "/ commands", "@ files", "ctrl+l model", "shift+tab effort", "ctrl+o tools")),
 	}
 	if a.opts.Config != nil {
 		driver := a.settingValue("driver")
@@ -95,10 +98,13 @@ func (a *ui) header() string {
 			driver = "default"
 		}
 		line := "driver " + driver
-		if a.opts.AgentDir != "" {
+		if !lay.Compact && a.opts.AgentDir != "" {
 			line += " · settings " + filepath.Join(a.opts.AgentDir, "settings.db")
 		}
-		lines = append(lines, a.st.Base.Dim.Render(line))
+		lines = append(lines, a.st.Base.Dim.Render(common.Fit(line, content)))
+	}
+	for i := range lines {
+		lines[i] = common.Indent(lines[i], styles.Gutter)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -124,7 +130,8 @@ func (a *ui) resize(width int) {
 	}
 	a.width = width
 	a.layout.width = width
-	a.ed.setSize(width)
+	a.lay = common.NewLayout(width, a.height)
+	a.ed.setSize(width, styles.EditorMaxRows)
 }
 
 func (a *ui) commitCmd() tea.Cmd {
@@ -150,6 +157,7 @@ func (a *ui) view() string {
 }
 
 func (a *ui) content() string {
+	a.lay = common.NewLayout(a.width, a.height)
 	parts := make([]string, 0, 10)
 	if widget := a.widgetView(); widget != "" {
 		parts = append(parts, widget)
@@ -160,7 +168,7 @@ func (a *ui) content() string {
 	if top := a.overlay.Top(); top != nil {
 		parts = append(parts, top.Render(a.width))
 		if _, ok := top.(*dialog.Selector); !ok {
-			if list := a.comp.view(a.width, a.st); list != "" {
+			if list := a.comp.view(a.lay, a.st, styles.CompleterMaxRows); list != "" {
 				parts = append(parts, list)
 			}
 			parts = append(parts, a.rule())
@@ -168,14 +176,14 @@ func (a *ui) content() string {
 			parts = append(parts, a.plainRule())
 		}
 	} else {
-		if list := a.comp.view(a.width, a.st); list != "" {
+		if list := a.comp.view(a.lay, a.st, styles.CompleterMaxRows); list != "" {
 			parts = append(parts, list)
 		}
 		parts = append(parts, a.rule())
 		parts = append(parts, a.ed.view(a.st, a.effort))
 		parts = append(parts, a.plainRule())
 	}
-	parts = append(parts, a.footerState().render(a.width, a.st))
+	parts = append(parts, a.footerState().render(a.lay, a.st))
 	if live := a.liveView(a.height - rowsOf(parts, a.width)); live != "" {
 		parts = append([]string{live}, parts...)
 	}
@@ -211,26 +219,48 @@ func (a *ui) rule() string {
 	if elapsed < 0 {
 		elapsed = 0
 	}
-	label := fmt.Sprintf("Working… %ds", elapsed)
+	labels := []string{fmt.Sprintf("Working… %ds", elapsed)}
 	if a.run != nil {
-		label += " · esc to interrupt"
+		labels = append([]string{fmt.Sprintf("Working… %ds · esc to interrupt", elapsed)}, labels...)
 	}
-	head := "── " + frame + " " + label + " "
-	pad := max(a.width-ansi.StringWidth(head), 0)
-	return a.st.Rule.Dim.Render("── ") + a.st.Rule.Accent.Render(frame) + a.st.Rule.Dim.Render(" "+label+" ") + a.st.Rule.Dim.Render(strings.Repeat("─", pad))
+	labels = append(labels, fmt.Sprintf("%ds", elapsed))
+	chosen := ""
+	for _, label := range labels {
+		if ansi.StringWidth("── "+frame+" "+label+" ") <= a.width {
+			chosen = label
+			break
+		}
+	}
+	labelPart := ""
+	if chosen != "" {
+		labelPart = " " + chosen
+	}
+	pad := max(a.width-ansi.StringWidth("── "+frame+labelPart)-1, 0)
+	return a.st.Rule.Dim.Render("── ") + a.st.Rule.Accent.Render(frame) + a.st.Rule.Dim.Render(labelPart+" ") + a.st.Rule.Dim.Render(strings.Repeat("─", pad))
 }
 
 func (a *ui) queuedView() string {
 	if len(a.pending) == 0 {
 		return ""
 	}
-	lines := make([]string, 0, len(a.pending))
-	for _, item := range a.pending {
+	content := a.lay.Content()
+	limit := len(a.pending)
+	more := 0
+	if a.lay.Short && len(a.pending) > 2 {
+		limit = 2
+		more = len(a.pending) - limit
+	}
+	lines := make([]string, 0, limit+1)
+	for _, item := range a.pending[:limit] {
 		label := "queued"
 		if item.kind == pendingFollow {
 			label = "queued follow-up"
 		}
-		lines = append(lines, a.st.Base.Dim.Render("↳ "+label+": "+item.text))
+		line := a.st.Base.Dim.Render(common.Fit("↳ "+label+": "+item.text, content))
+		lines = append(lines, common.Indent(line, styles.Gutter))
+	}
+	if more > 0 {
+		lines = append(lines, common.Indent(a.st.Base.Dim.Render(fmt.Sprintf("↳ +%d more", more)), styles.Gutter))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -244,10 +274,11 @@ func (a *ui) widgetView() string {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	content := a.lay.Content()
 	lines := make([]string, 0, len(keys))
 	for _, key := range keys {
 		for _, line := range a.widgets[key] {
-			lines = append(lines, a.st.Base.Dim.Render(line))
+			lines = append(lines, common.Indent(a.st.Base.Dim.Render(common.Fit(line, content)), styles.Gutter))
 		}
 	}
 	return strings.Join(lines, "\n")

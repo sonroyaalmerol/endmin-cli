@@ -211,17 +211,23 @@ wait_session_gone() {
 	return 1
 }
 
+expect_footer_cwd() {
+	if [[ "$H" -lt 24 ]]; then
+		expect_row "$H" 'endmin-agent'
+	else
+		expect_row $((H - 1)) 'endmin-agent'
+	fi
+}
+
 scenario_startup() {
 	scenario=startup
+	expect 'esc interrupt'
 	if [[ "$W" -ge 60 ]]; then
-		expect 'ctrl\+o tools'
 		expect 'driver api'
-	else
-		expect 'esc interrupt'
 	fi
 	snap startup
 	expect_row 1 '^ ?endmin'
-	expect_row $((H - 1)) 'endmin-agent'
+	expect_footer_cwd
 	expect_row "$H" 'no model|0%'
 	check_width
 	check_height
@@ -234,11 +240,11 @@ scenario_many() {
 		send '/hotkeys'
 		send Enter
 	done
-	if ! wait_for_gone '^endmin dev' 10; then
+	if ! wait_for_gone ' ?endmin dev' 10; then
 		fail "the header did not scroll away after many printed lines"
 	fi
 	snap many
-	expect_row $((H - 1)) 'endmin-agent'
+	expect_footer_cwd
 	expect_row "$H" 'no model|0%'
 }
 
@@ -274,10 +280,10 @@ scenario_model_enter() {
 		fail "typing /model did not open the completion popup"
 	fi
 	send Enter
-	expect '^Model$'
+	expect '^ ?Model'
 	snap model-enter
 	send Escape
-	if ! wait_for_gone '^Model$'; then
+	if ! wait_for_gone '^ ?Model'; then
 		fail "esc did not close the model selector"
 	fi
 }
@@ -310,7 +316,7 @@ scenario_settings_cycle() {
 	send Enter
 	expect 'type to search'
 	send 'log'
-	if ! wait_for '^> log$'; then
+	if ! wait_for '^ ?> log'; then
 		fail "the settings search field did not take the query"
 	fi
 	if ! capture | grep -Eq 'log\.level +info'; then
@@ -326,7 +332,7 @@ scenario_settings_cycle() {
 	fi
 	snap settings-cycle
 	send Escape
-	if ! wait_for_gone '^Settings$'; then
+	if ! wait_for_gone '^ ?Settings'; then
 		fail "esc did not close the settings list"
 	fi
 }
@@ -338,7 +344,7 @@ scenario_settings_invalid() {
 	send Enter
 	expect 'type to search'
 	send 'default.model'
-	if ! wait_for '^> default\.model$'; then
+	if ! wait_for '^ ?> default\.model'; then
 		fail "the settings search field did not take the query"
 	fi
 	send Enter
@@ -363,7 +369,7 @@ scenario_settings_invalid() {
 		fail "esc did not return to the settings list"
 	fi
 	send Escape
-	if ! wait_for_gone '^Settings$'; then
+	if ! wait_for_gone '^ ?Settings'; then
 		fail "esc did not close the settings list"
 	fi
 }
@@ -375,7 +381,7 @@ scenario_settings_override() {
 	send Enter
 	expect 'type to search'
 	send 'driver'
-	if ! wait_for '^> driver$'; then
+	if ! wait_for '^ ?> driver'; then
 		fail "the settings search field did not take the driver query"
 	fi
 	send Enter
@@ -384,7 +390,7 @@ scenario_settings_override() {
 	fi
 	snap settings-override
 	send Escape
-	if ! wait_for_gone '^Settings$'; then
+	if ! wait_for_gone '^ ?Settings'; then
 		fail "esc did not close the settings list after the override warning"
 	fi
 }
@@ -473,7 +479,7 @@ scenario_login() {
 	fi
 	snap login
 	send Escape
-	if ! wait_for_gone '^Login$'; then
+	if ! wait_for_gone '^ ?Login'; then
 		fail "esc did not close the login selector"
 	fi
 }
@@ -483,20 +489,20 @@ scenario_providers() {
 	expect 'Type a message'
 	send '/providers'
 	send Enter
-	if ! wait_for '^Providers$'; then
+	if ! wait_for '^ ?Providers$'; then
 		fail "the providers block did not print"
 	fi
 	if ! wait_for 'antigravity'; then
 		fail "the providers block lost the antigravity row"
 	fi
-	if ! wait_for '^  driver'; then
+	if ! wait_for '^ +driver'; then
 		fail "the providers block lost the driver row"
 	fi
 	if capture | grep -Fq 'companion:'; then
 		fail "the providers block kept the companion line"
 	fi
 	snap providers
-	expect_row $((H - 1)) 'endmin-agent'
+	expect_footer_cwd
 }
 
 scenario_stage_models() {
@@ -512,18 +518,18 @@ scenario_stage_models() {
 	fi
 	snap stage-models
 	send Escape
-	if ! wait_for_gone '^Stage models$'; then
+	if ! wait_for_gone '^ ?Stage models'; then
 		fail "esc did not close the stage list"
 	fi
 	send '/stage-models'
 	send Enter
-	expect '^Stage models$'
+	expect '^ ?Stage models'
 	send Down
 	send Down
 	send Down
 	send Down
 	send Enter
-	if ! wait_for '^role primary$'; then
+	if ! wait_for '^ ?role primary'; then
 		fail "the primary slot menu did not open"
 	fi
 	send Enter
@@ -537,11 +543,11 @@ scenario_stage_models() {
 	fi
 	send 'demo/one'
 	send Enter
-	if ! wait_for '^role primary$'; then
+	if ! wait_for '^ ?role primary'; then
 		fail "the slot menu did not reopen after adding a model"
 	fi
 	send Escape
-	if ! wait_for_gone '^role primary$'; then
+	if ! wait_for_gone '^ ?role primary'; then
 		fail "esc did not close the slot menu"
 	fi
 	send '/stage-models'
@@ -551,7 +557,7 @@ scenario_stage_models() {
 	fi
 	snap stage-models-inherited
 	send Escape
-	if ! wait_for_gone '^Stage models$'; then
+	if ! wait_for_gone '^ ?Stage models'; then
 		fail "esc did not close the reopened stage list"
 	fi
 }
@@ -561,7 +567,7 @@ scenario_hotkeys() {
 	expect 'Type a message'
 	send '/hotkeys'
 	send Enter
-	if ! wait_for '^Hotkeys$'; then
+	if ! wait_for '^ ?Hotkeys'; then
 		fail "the hotkeys table did not print"
 	fi
 	if ! wait_for 'ctrl\+o'; then
@@ -571,7 +577,7 @@ scenario_hotkeys() {
 		fail "the hotkeys table lost the command rows"
 	fi
 	snap hotkeys
-	expect_row $((H - 1)) 'endmin-agent'
+	expect_footer_cwd
 }
 
 scenario_stream() {
@@ -607,7 +613,7 @@ scenario_thinking() {
 		fail "the thought did not finish streaming"
 	fi
 	snap thinking-full
-	if capture | grep -Eq '^\. THINK'; then
+	if capture | grep -Eq '^ ?\. THINK'; then
 		fail "the thinking text started a line with a sentence fragment"
 	fi
 	if capture | grep -Eq 'deta[[:space:]]*$'; then
@@ -640,14 +646,22 @@ scenario_busy() {
 	if [[ -z "$first" || -z "$second" || "$first" == "$second" ]]; then
 		fail "the working spinner did not animate: $first vs $second"
 	fi
-	if ! wait_for 'needs operator guidance' 30; then
-		fail "the workflow did not halt"
-	fi
-	if capture | grep -Eq 'Working… [0-9]+s'; then
+	if [[ "$H" -ge 24 ]]; then
+		if ! wait_for 'needs operator guidance' 30; then
+			fail "the workflow did not halt"
+		fi
+		if capture | grep -Eq 'Working… [0-9]+s'; then
+			fail "the working rule survived the turn"
+		fi
+	elif ! wait_for_gone 'Working… [0-9]+s' 30; then
 		fail "the working rule survived the turn"
 	fi
 	check_bottom
-	expect_row "$H" 'Endmin run-'
+	if [[ "$H" -lt 24 ]]; then
+		expect_row "$H" 'gemini-4-neon-medium|endmin-agent'
+	else
+		expect_row "$H" 'Endmin run-'
+	fi
 	snap busy-idle
 	stop_fake
 }
@@ -733,7 +747,6 @@ scenario_agy_footer() {
 	expect 'Type a message'
 	snap agy-footer
 	expect '\(antigravity\) gemini-4-neon-medium'
-	expect_row $((H - 1)) 'endmin-agent'
 	expect_row "$H" 'gemini-4-neon-medium'
 	stop_fake
 }

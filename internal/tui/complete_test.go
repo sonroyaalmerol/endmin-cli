@@ -36,7 +36,7 @@ func TestCompleterSlashListsAllCommands(t *testing.T) {
 			t.Fatalf("items missing %q: %v", want, c.items)
 		}
 	}
-	rows := strings.Count(c.view(40, newStyles()), "\n") + 1
+	rows := strings.Count(completerView(c, 40), "\n") + 1
 	if rows > maxCompletions+1 {
 		t.Fatalf("view has %d rows, want at most %d", rows, maxCompletions+1)
 	}
@@ -147,18 +147,18 @@ func TestCompleterKeys(t *testing.T) {
 func TestCompleterView(t *testing.T) {
 	c := newCompleter(commandList())
 	c.update("/m", len("/m"))
-	view := stripped(c.view(40, newStyles()))
+	view := stripped(completerView(c, 40))
 	if !strings.Contains(view, "→ /model") {
 		t.Fatalf("view = %q", view)
 	}
 	if !strings.Contains(view, "choose the model") {
 		t.Fatalf("view = %q", view)
 	}
-	if c.view(40, newStyles()) == "" {
+	if completerView(c, 40) == "" {
 		t.Fatal("expected a view when active")
 	}
 	c.close()
-	if c.view(40, newStyles()) != "" {
+	if completerView(c, 40) != "" {
 		t.Fatal("expected an empty view when closed")
 	}
 }
@@ -196,7 +196,7 @@ func TestCompleterSuppressDoesNotReopen(t *testing.T) {
 func TestCompleterCount(t *testing.T) {
 	c := newCompleter(commandList())
 	c.update("/", 1)
-	view := stripped(c.view(80, newStyles()))
+	view := stripped(completerView(c, 80))
 	if !strings.Contains(view, "(1/") {
 		t.Fatalf("view = %q", view)
 	}

@@ -112,6 +112,7 @@ type ui struct {
 	width  int
 	height int
 	layout frameLayout
+	lay    common.Layout
 
 	tr          *chat.Chat
 	common      *common.Common
@@ -154,6 +155,7 @@ func New(ctx context.Context, opts Options) Model {
 		keys:          DefaultKeyMap(),
 		width:         80,
 		height:        24,
+		lay:           common.NewLayout(80, 24),
 		model:         opts.Model,
 		primary:       opts.Model,
 		effort:        opts.Effort,
@@ -237,6 +239,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		first := m.ui.layout.height == 0
 		m.ui.resize(msg.Width)
 		m.ui.height = msg.Height
+		m.ui.lay = common.NewLayout(msg.Width, msg.Height)
 		m.ui.layout.resize(msg.Height)
 		if first {
 			if msg.Height > 0 {
