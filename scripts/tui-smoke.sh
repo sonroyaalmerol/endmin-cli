@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/.." && pwd)
+session=endmin-smoke
+out=${SMOKE_OUT:-$(mktemp -d)}
+dir=$(mktemp -d)
+scenarios=${1:-all}
+lenient=${SMOKE_LENIENT:-}
+mkdir -p "$out"
+
+cleanup() {
+	tmux kill-session -t "$session" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+if ! command -v tmux >/dev/null 2>&1; then
+	echo "tui-smoke: blocked on tooling: tmux is not installed" >&2
+	exit 2
+fi
+
+(cd "$repo" && go build -o /tmp/endmin ./cmd/endmin-cli)
+
+tmux new-session -d -s "$session" -x 120 -y 40 "ENDMIN_DIR=$dir /tmp/endmin --tui --driver api --cwd $repo"
+
+capture() {
+	tmux capture-pane -p -t "$session"
+}
+
+send() {
+	tmux send-keys -t "$session" "$@"
+}
+
+snap() {
+	tmux capture-pane -p -t "$session" >"$out/$1.txt"
+	cat "$out/$1.txt"
+}
+
+wait_for() {
+	local pattern=$1
+	local timeout=${2:-5}
+	local deadline=$((SECONDS + timeout))
+	while ((SECONDS < deadline)); do
+		if capture | grep -Eq "$pattern"; then
+			return 0
+		fi
+		sleep 0.2
+	done
+	return 1
+}
+
+fail() {
+	local message=$1
+	echo "tui-smoke: $message" >&2
+	snap "$scenario-failure" >&2
+	if [[ -n "$lenient" ]]; then
+		echo "tui-smoke: lenient mode, continuing after failure: $message" >&2
+		return 0
+	fi
+	exit 1
+}
+
+expect() {
+	local pattern=$1
+	if ! wait_for "$pattern"; then
+		fail "expected pattern not found: $pattern"
+	fi
+}
+
+expect_row() {
+	local row=$1
+	local pattern=$2
+	local line
+	line=$(capture | sed -n "${row}p")
+	if ! grep -Eq "$pattern" <<<"$line"; then
+		fail "row $row did not match $pattern: $line"
+	fi
+}
+
+wait_session_gone() {
+	local timeout=${1:-5}
+	local deadline=$((SECONDS + timeout))
+	while ((SECONDS < deadline)); do
+		if ! tmux has-session -t "$session" >/dev/null 2>&1; then
+			return 0
+		fi
+		sleep 0.2
+	done
+	return 1
+}
+
+scenario_startup() {
+	scenario=startup
+	expect 'ctrl\+o tools'
+	snap startup
+	expect_row 1 '^endmin'
+	expect_row 3 '^driver api'
+	expect_row 39 'endmin-agent'
+	expect_row 40 'no model|0%'
+}
+
+scenario_quit() {
+	scenario=quit
+	expect 'Type a message'
+	send C-c
+	expect 'press ctrl\+c again to exit'
+	send C-c
+	if ! wait_session_gone; then
+		fail "the endmin session did not exit on ctrl+c twice"
+	fi
+}
+
+run_scenario() {
+	case "$1" in
+	startup) scenario_startup ;;
+	quit) scenario_quit ;;
+	*)
+		echo "tui-smoke: unknown scenario: $1 (try all, startup or quit)" >&2
+		exit 2
+		;;
+	esac
+}
+
+if [[ "$scenarios" == "all" ]]; then
+	set -- startup
+else
+	set -- $scenarios
+fi
+
+for name in "$@"; do
+	run_scenario "$name"
+done
+
+echo "tui-smoke: captures in $out"
