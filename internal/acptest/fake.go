@@ -23,6 +23,7 @@ type Script struct {
 	PlanEntries    []acp.PlanEntry
 	IgnoreCancel   bool
 	Delay          time.Duration
+	SessionPrefix  string
 	PromptHook     func(ctx context.Context, p acp.PromptParams)
 	NewSessionHook func(ctx context.Context, p acp.NewSessionParams)
 	NewSessionErr  string
@@ -210,7 +211,11 @@ func (f *Fake) handleRequest(ctx context.Context, method string, params json.Raw
 		}
 		f.mu.Lock()
 		f.sessionSeq++
-		id := fmt.Sprintf("session-%d", f.sessionSeq)
+		prefix := f.script.SessionPrefix
+		if prefix == "" {
+			prefix = "session-"
+		}
+		id := fmt.Sprintf("%s%d", prefix, f.sessionSeq)
 		f.newSessions = append(f.newSessions, p)
 		hook := f.script.NewSessionHook
 		advertiseFallbacks := f.script.AdvertiseFallbacks

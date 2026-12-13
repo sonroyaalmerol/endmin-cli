@@ -2,14 +2,16 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
@@ -34,7 +36,7 @@ func (d companionDriver) Prepare(context.Context, DriverEnv) (DriverConfig, erro
 	return d.cfg, nil
 }
 
-func companionStore(t *testing.T) *settings.Store {
+func companionStore(t *testing.T, doc string) *settings.Store {
 	t.Helper()
 	store, err := settings.Open(t.TempDir())
 	if err != nil {
@@ -45,8 +47,7 @@ func companionStore(t *testing.T) *settings.Store {
 			t.Error(err)
 		}
 	})
-	doc := []byte(`{"providers":{"fake":{"baseURL":"http://127.0.0.1:1/v1","apiKeyEnv":"FAKE_API_KEY"}},"stages":{"research":["antigravity/x"],"design":["fake/m"]},"roles":{"primary":["fake/m"]}}`)
-	if err := store.SetModelConfig(doc); err != nil {
+	if err := store.SetModelConfig([]byte(doc)); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SetSecret("provider/fake", "test-key"); err != nil {
@@ -55,18 +56,13 @@ func companionStore(t *testing.T) *settings.Store {
 	return store
 }
 
-func TestCompanionStartsLazilyAndStreamsEvents(t *testing.T) {
-	primaryHost := acptest.NewHost()
-	primaryHost.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
-	companionHost := acptest.NewHost()
-	companionHost.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
-	var prepares atomic.Int32
+func companionCore(t *testing.T, doc string, primaryHost, companionHost *acptest.Host, prepares *atomic.Int32) *Core {
+	t.Helper()
 	primary := companionDriver{name: "agy", cfg: DriverConfig{Starter: primaryHost.Starter(), ProviderName: workflow.ProviderName}}
-	companion := companionDriver{name: "api", cfg: DriverConfig{Starter: companionHost.Starter(), ProviderName: "API"}, prepare: &prepares}
-	dir := t.TempDir()
+	companion := companionDriver{name: "api", cfg: DriverConfig{Starter: companionHost.Starter(), ProviderName: "API"}, prepare: prepares}
 	c, err := New(
-		WithAgentDir(dir),
-		WithSettings(companionStore(t)),
+		WithAgentDir(t.TempDir()),
+		WithSettings(companionStore(t, doc)),
 		WithDriver(primary),
 		WithCompanionDriver(companion),
 		WithLogger(slog.New(slog.DiscardHandler)),
@@ -82,52 +78,88 @@ func TestCompanionStartsLazilyAndStreamsEvents(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	return c
+}
+
+func companionRuntime(run *Run) *agent.Runtime {
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	return run.companion
+}
+
+func TestCompanionStaysIdleWithoutAProviderStage(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	primaryHost := acptest.NewHost()
+	primaryHost.SetScript(acptest.Script{Delay: 5 * time.Millisecond, PromptHook: func(ctx context.Context, _ acp.PromptParams) {
+		once.Do(func() { close(started) })
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	}})
+	companionHost := acptest.NewHost()
+	companionHost.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	var prepares atomic.Int32
+	c := companionCore(t, `{"providers":{"fake":{"baseURL":"http://127.0.0.1:1/v1","apiKeyEnv":"FAKE_API_KEY"}},"stages":{"research":["antigravity/x"],"design":["fake/m"]},"roles":{"primary":["fake/m"]}}`, primaryHost, companionHost, &prepares)
 	run, err := c.StartRun(context.Background(), Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 20*time.Second, func() bool {
-		return primaryHost.Fake() != nil && len(primaryHost.Fake().Prompts()) > 0 && run.State().Status == StatusIdle
-	}, "the primary turn")
-	if prepares.Load() != 0 || companionHost.Fake() != nil {
-		t.Fatalf("companion prepared %d times before a provider stage", prepares.Load())
+	select {
+	case <-started:
+	case <-time.After(20 * time.Second):
+		t.Fatal("timed out waiting for the primary turn to start")
 	}
-	sub := run.Subscribe()
-	t.Cleanup(sub.Unsubscribe)
-	marker, err := json.Marshal(map[string]any{"id": "run-abc123", "stage": endmin.StageDesign})
+	if got := prepares.Load(); got != 0 || companionHost.Fake() != nil {
+		t.Fatalf("companion prepared %d times before a provider stage", got)
+	}
+	if run.host.ActiveRuntime() != run.rt {
+		t.Fatal("the primary stage did not run on the primary runtime")
+	}
+	close(release)
+}
+
+func TestCompanionStartsLazilyAndStreamsEvents(t *testing.T) {
+	primaryHost := acptest.NewHost()
+	primaryHost.SetScript(acptest.Script{Delay: 5 * time.Millisecond, SessionPrefix: "agy-"})
+	companionHost := acptest.NewHost()
+	companionHost.SetScript(acptest.Script{Delay: 5 * time.Millisecond, SessionPrefix: "api-"})
+	var prepares atomic.Int32
+	c := companionCore(t, `{"providers":{"fake":{"baseURL":"http://127.0.0.1:1/v1","apiKeyEnv":"FAKE_API_KEY"}},"stages":{"research":["fake/m"],"design":["fake/m"],"plan":["fake/m"],"execute":["fake/m"]},"roles":{"primary":["fake/m"]}}`, primaryHost, companionHost, &prepares)
+	run, err := c.StartRun(context.Background(), Task{Text: "Ship the parser rewrite", Model: "fake/m", Cwd: acptest.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run.host.NewSession(context.Background(), endmin.NewSessionSpec{Entries: []endmin.Entry{{Type: endmin.MarkerType, Data: marker}}}); err != nil {
-		t.Fatal(err)
-	}
-	if got := prepares.Load(); got != 1 {
-		t.Fatalf("companion prepares = %d, want 1", got)
-	}
-	fake := companionHost.Fake()
-	if fake == nil {
-		t.Fatal("the companion runtime did not start")
-	}
-	if got := len(fake.NewSessions()); got != 1 {
-		t.Fatalf("companion sessions = %d, want 1", got)
-	}
-	sessionID := run.host.SessionID()
-	if err := run.FollowUp(context.Background(), "continue the stage"); err != nil {
-		t.Fatal(err)
-	}
+	acptest.WaitFor(t, 20*time.Second, func() bool {
+		companion := companionRuntime(run)
+		return prepares.Load() == 1 && companionHost.Fake() != nil && companion != nil && len(companion.Sessions()) > 0 && run.host.ActiveRuntime() == companion
+	}, "the companion stage")
+	acptest.WaitFor(t, 20*time.Second, func() bool {
+		return len(companionHost.Fake().Prompts()) > 0 && run.State().Status == StatusIdle
+	}, "the companion turn")
+	sub := run.Subscribe()
+	t.Cleanup(sub.Unsubscribe)
+	after := time.Now()
+	run.host.SendUserMessage("continue the stage", endmin.SendOpts{})
 	event := acptest.WaitEvent(t, sub.Events(), 20*time.Second, "the companion turn end", func(event Event) string { return event.Type }, func(event Event) bool {
-		return event.Type == "turn_end" && event.SessionID == sessionID
+		return event.Type == "turn_end" && strings.HasPrefix(event.SessionID, "api-") && event.Time.After(after)
 	})
 	if event.RunID != run.ID() {
 		t.Fatalf("event run id = %q, want %q", event.RunID, run.ID())
 	}
-	if len(run.companion.Sessions()) != 1 {
-		t.Fatalf("companion sessions = %d, want 1 before close", len(run.companion.Sessions()))
+	companion := companionRuntime(run)
+	if companion == nil {
+		t.Fatal("the companion runtime did not start")
+	}
+	if len(companion.Sessions()) != 1 {
+		t.Fatalf("companion sessions = %d, want 1 before close", len(companion.Sessions()))
 	}
 	if err := run.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(run.companion.Sessions()); got != 0 {
+	if got := len(companion.Sessions()); got != 0 {
 		t.Fatalf("companion sessions = %d, want the runtime closed", got)
 	}
 	if got := len(run.rt.Sessions()); got != 0 {
