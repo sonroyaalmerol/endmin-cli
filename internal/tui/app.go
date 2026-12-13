@@ -116,14 +116,17 @@ type app struct {
 	statuses    map[string]string
 	widgets     map[string][]string
 
-	journal    *session.Journal
-	lastCP     []byte
-	journalErr bool
-	blockCount int
-	cycle      []string
-	inTurn     bool
-	pickPrompt string
-	dlg        *dialog
+	journal       *session.Journal
+	lastCP        []byte
+	journalErr    bool
+	blockCount    int
+	cycle         []string
+	inTurn        bool
+	pickPrompt    string
+	dlg           *dialog
+	pendingName   string
+	sessionName   string
+	lastAssistant string
 }
 
 func New(ctx context.Context, opts Options) Model {
@@ -318,6 +321,9 @@ func (a *app) commitCmd() tea.Cmd {
 	text, blocks, ok := a.tr.commit()
 	if !ok {
 		return nil
+	}
+	if last := lastAssistantText(blocks); last != "" {
+		a.lastAssistant = last
 	}
 	a.persistBlocks(blocks)
 	if text == "" {
@@ -675,6 +681,12 @@ func (a *app) local(name, arg string) tea.Cmd {
 		return a.logoutCommand(arg)
 	case "/reload":
 		return a.reloadCommand()
+	case "/name":
+		return a.nameCommand(arg)
+	case "/export":
+		return a.exportCommand(arg)
+	case "/copy":
+		return a.copyCommand()
 	case "/hotkeys":
 		a.notice("info", hotkeysText())
 		return a.commitCmd()

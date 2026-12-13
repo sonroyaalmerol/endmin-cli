@@ -179,6 +179,12 @@ func (a *app) openJournal(title string) {
 	a.inTurn = false
 	a.journalErr = false
 	a.blockCount = 0
+	a.sessionName = title
+	if a.pendingName != "" {
+		a.sessionName = a.pendingName
+		a.journalFailed(journal.SetName(a.pendingName))
+		a.pendingName = ""
+	}
 }
 
 func (a *app) closeJournal(clean bool) {
@@ -290,6 +296,9 @@ func (a *app) resumeFrom(path string) tea.Cmd {
 		a.effort = checkpoint.Effort
 	}
 	blocks := decodeSavedBlocks(log.Blocks)
+	if last := lastAssistantText(blocks); last != "" {
+		a.lastAssistant = last
+	}
 	replay := a.replayText(blocks, path)
 	if log.Interrupted {
 		a.journalFailed(journal.TurnEnd())
@@ -327,6 +336,7 @@ func (a *app) applySessionHeader(header session.Header) {
 	}
 	a.opts.AddDirs = append([]string(nil), header.AddDirs...)
 	a.branch = a.branchFn(a.opts.Cwd)
+	a.sessionName = header.Title
 }
 
 func (a *app) decodeCheckpoint(raw json.RawMessage) savedCheckpoint {
@@ -400,6 +410,9 @@ func (a *app) resetSession() {
 	a.usage = nil
 	a.stage = ""
 	a.inTurn = false
+	a.sessionName = ""
+	a.pendingName = ""
+	a.lastAssistant = ""
 }
 
 func (a *app) openResumeSelector(all bool) {
@@ -466,12 +479,26 @@ func relativeTime(at time.Time) string {
 }
 
 func (a *app) sessionInfo() string {
+	lines := make([]string, 0, 10)
+	if a.sessionName != "" {
+		lines = append(lines, "name: "+a.sessionName)
+	}
+	driver := a.settingValue("driver")
+	if driver == "" {
+		driver = "default"
+	}
+	lines = append(lines, "driver: "+driver)
+	if a.opts.AgentDir != "" {
+		lines = append(lines, "settings: "+filepath.Join(a.opts.AgentDir, "settings.db"))
+	}
 	journal := a.journal
 	if journal == nil {
 		if a.opts.AgentDir != "" {
-			return "not saved yet (" + filepath.Join(a.opts.AgentDir, "sessions") + ")"
+			lines = append(lines, "not saved yet ("+filepath.Join(a.opts.AgentDir, "sessions")+")")
+		} else {
+			lines = append(lines, "not saved yet")
 		}
-		return "not saved yet"
+		return strings.Join(lines, "\n")
 	}
 	checkpoint := a.decodeCheckpoint(a.lastCP)
 	runID := checkpoint.Checkpoint.WorkflowRunID
@@ -479,12 +506,12 @@ func (a *app) sessionInfo() string {
 	acpID := checkpoint.Checkpoint.SessionID
 	model := a.model
 	effort := a.effort
-	lines := []string{
-		"session " + journal.ID(),
-		"path: " + journal.Path(),
-		"cwd: " + a.opts.Cwd,
+	lines = append(lines,
+		"session "+journal.ID(),
+		"path: "+journal.Path(),
+		"cwd: "+a.opts.Cwd,
 		fmt.Sprintf("blocks: %d", a.blockCount),
-	}
+	)
 	if runID != "" {
 		lines = append(lines, fmt.Sprintf("run: %s stage %d", runID, stage))
 	}

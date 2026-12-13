@@ -1,0 +1,150 @@
+//go:build unix
+
+package tui
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/session"
+)
+
+func TestNameCommandPersists(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	m, _, _ := newPersistApp(t, Options{Sessions: store})
+	m = runCommand(t, m, "/name First name")
+	if m.app.pendingName != "First name" {
+		t.Fatalf("pending name = %q", m.app.pendingName)
+	}
+	if !hasCommitted(m, "named the session: First name") {
+		t.Fatalf("committed = %v", m.committed)
+	}
+	m = runCommand(t, m, "hello there")
+	if m.journal == nil {
+		t.Fatal("the run should open a journal")
+	}
+	if !hasCommitted(m, "named the session: First name") {
+		t.Fatalf("committed = %v", m.committed)
+	}
+	if m.app.pendingName != "" {
+		t.Fatalf("pending name = %q", m.app.pendingName)
+	}
+	m = runCommand(t, m, "/name Second name")
+	if !hasCommitted(m, "named the session: Second name") {
+		t.Fatalf("committed = %v", m.committed)
+	}
+	path := m.journal.Path()
+	log := waitForLog(t, path, func(log session.Log) bool {
+		return log.Header.Title == "Second name"
+	})
+	if log.Header.Title != "Second name" {
+		t.Fatalf("title = %q", log.Header.Title)
+	}
+	m.app.closeJournal(true)
+	infos, err := store.List(m.opts.Cwd, false)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(infos) != 1 || infos[0].Title != "Second name" {
+		t.Fatalf("infos = %#v", infos)
+	}
+}
+
+func TestNameCommandNeedsATitle(t *testing.T) {
+	m, _ := newDialogApp(t)
+	m = runCommand(t, m, "/name")
+	if !hasCommitted(m, "usage: /name <title>") {
+		t.Fatalf("committed = %v", m.committed)
+	}
+}
+
+func TestSessionInfoShowsNameDriverAndSettings(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	m, _, _ := newPersistApp(t, Options{Sessions: store, AgentDir: t.TempDir()})
+	m = runCommand(t, m, "/name Named session")
+	m = runCommand(t, m, "/session")
+	text := strings.Join(m.committed, "\n")
+	for _, want := range []string{"name: Named session", "driver: default", "settings.db"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("committed missing %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestExportCommandWritesAFile(t *testing.T) {
+	m, _ := newDialogApp(t)
+	m.committed = []string{"\x1b[31mred\x1b[0m block", "second block"}
+	path := filepath.Join(t.TempDir(), "out.md")
+	m = runCommand(t, m, "/export "+path)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read export: %v", err)
+	}
+	if string(data) != "red block\n\nsecond block" {
+		t.Fatalf("export = %q", data)
+	}
+	if strings.Contains(string(data), "\x1b") {
+		t.Fatalf("export kept ANSI escapes: %q", data)
+	}
+	if !hasCommitted(m, "exported to "+path) {
+		t.Fatalf("committed = %v", m.committed)
+	}
+}
+
+func TestExportDefaultPathRefusesOverwrite(t *testing.T) {
+	cwd := t.TempDir()
+	store := &session.Store{Dir: t.TempDir()}
+	journal, err := store.Create(cwd, nil, "title")
+	if err != nil {
+		t.Fatalf("create journal: %v", err)
+	}
+	t.Cleanup(func() { _ = journal.Close(false) })
+	m, _, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd})
+	m.app.journal = journal
+	m.committed = []string{"hello"}
+	m = runCommand(t, m, "/export")
+	path := filepath.Join(cwd, "endmin-session-"+journal.ID()+".md")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("stat export: %v", err)
+	}
+	m = runCommand(t, m, "/export")
+	if !hasCommitted(m, "export:") {
+		t.Fatalf("committed = %v", m.committed)
+	}
+	entries, err := os.ReadDir(cwd)
+	if err != nil {
+		t.Fatalf("read dir: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("entries = %v", entries)
+	}
+}
+
+func TestCopyCommandCopiesTheLastAssistantBlock(t *testing.T) {
+	m, _ := newDialogApp(t)
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
+	m = step(t, m, eventMsg{ev: messageChunk("the answer")})
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+	cmd := m.app.copyCommand()
+	if cmd == nil {
+		t.Fatal("copy returned no command")
+	}
+	if got := fmt.Sprint(cmd()); got != "the answer" {
+		t.Fatalf("clipboard = %q", got)
+	}
+}
+
+func TestCopyCommandWithoutAssistantText(t *testing.T) {
+	m, _ := newDialogApp(t)
+	m = runCommand(t, m, "/copy")
+	if !hasCommitted(m, "no assistant message to copy") {
+		t.Fatalf("committed = %v", m.committed)
+	}
+	if m.app.lastAssistant != "" {
+		t.Fatalf("last assistant = %q", m.app.lastAssistant)
+	}
+}
