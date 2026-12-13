@@ -13,6 +13,7 @@ func resizeApp(m Model, size goldenSize) {
 	m.resize(size.W)
 	m.height = size.H
 	m.layout.resize(size.H)
+	m.relayout()
 	m.lay = testLayout(size.W, size.H)
 }
 

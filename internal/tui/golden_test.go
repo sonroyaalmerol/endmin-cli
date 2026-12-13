@@ -410,6 +410,7 @@ func TestGoldenModelSelector(t *testing.T) {
 			m.resize(size.W)
 			m.height = size.H
 			m.layout.resize(size.H)
+			m.relayout()
 			m.now = func() time.Time { return fixedNow() }
 			m.models = []core.Model{{ID: "test/one", Name: "One"}, {ID: "test/two", Name: "Two"}}
 			m.openModelSelector()
@@ -425,6 +426,7 @@ func TestGoldenAskDialog(t *testing.T) {
 			m.resize(size.W)
 			m.height = size.H
 			m.layout.resize(size.H)
+			m.relayout()
 			m.now = func() time.Time { return fixedNow() }
 			m.ask("Branch name", false, "feature/refactor", func(string) tea.Cmd { return nil })
 			checkGolden(t, goldenSizeName("ask-dialog", size), m.content())
@@ -438,6 +440,7 @@ func busyApp(t *testing.T, size goldenSize) Model {
 	m.resize(size.W)
 	m.height = size.H
 	m.layout.resize(size.H)
+	m.relayout()
 	m.now = func() time.Time { return fixedNow() }
 	m.startPend = true
 	m.activeRun = true
@@ -455,6 +458,7 @@ func TestGoldenViewIdle(t *testing.T) {
 			m.resize(size.W)
 			m.height = size.H
 			m.layout.resize(size.H)
+			m.relayout()
 			m.now = func() time.Time { return fixedNow() }
 			checkGolden(t, goldenSizeName("view-idle", size), m.View().Content)
 		})

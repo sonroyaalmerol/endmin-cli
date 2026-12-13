@@ -84,3 +84,19 @@ func TestFrameResizeReanchors(t *testing.T) {
 		t.Fatalf("frame = %d, want 15", layout.frame)
 	}
 }
+
+func TestViewIsPure(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m.resize(40)
+	m.height = 12
+	m.relayout()
+	maxHeight := m.ed.ta.MaxHeight
+	first := m.View().Content
+	if m.ed.ta.MaxHeight != maxHeight {
+		t.Fatalf("View changed the editor MaxHeight from %d to %d", maxHeight, m.ed.ta.MaxHeight)
+	}
+	second := m.View().Content
+	if first != second {
+		t.Fatalf("View is not stable:\nfirst: %q\nsecond: %q", first, second)
+	}
+}

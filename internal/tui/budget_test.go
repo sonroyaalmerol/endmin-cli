@@ -63,6 +63,7 @@ func TestFrameBudgetShrinksEditorWhenShort(t *testing.T) {
 	m.resize(40)
 	m.height = 8
 	m.layout.resize(8)
+	m.relayout()
 	content := m.View().Content
 	if rows := common.VisualRows(content, 40); rows > 8 {
 		t.Fatalf("short frame rows = %d, want <= 8", rows)

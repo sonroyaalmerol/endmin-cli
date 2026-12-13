@@ -157,15 +157,27 @@ func (a *ui) view() string {
 	return a.layout.pad(content)
 }
 
-func (a *ui) content() string {
+func (a *ui) relayout() {
 	a.lay = common.NewLayout(a.width, a.height)
 	parts := a.chrome(0)
-	for level := 1; level <= maxChromeLevel; level++ {
+	level := 0
+	for level = 1; level <= maxChromeLevel; level++ {
 		if a.height-rowsOf(parts, a.width) >= styles.LiveMinRows {
 			break
 		}
 		parts = a.chrome(level)
 	}
+	a.level = level
+	a.viewH = max(styles.LiveMinRows, a.height-rowsOf(parts, a.width))
+	editorRows := styles.EditorMaxRows
+	if level >= 3 {
+		editorRows = 1
+	}
+	a.ed.setSize(a.width, editorRows)
+}
+
+func (a *ui) content() string {
+	parts := a.chrome(a.level)
 	budget := max(styles.LiveMinRows, a.height-rowsOf(parts, a.width))
 	if live := common.FitBlock(a.liveView(budget), a.width); live != "" {
 		parts = append([]string{live}, parts...)
@@ -189,11 +201,6 @@ func (a *ui) chrome(level int) []string {
 	if queued = common.FitBlock(queued, a.width); queued != "" {
 		parts = append(parts, queued)
 	}
-	editorRows := styles.EditorMaxRows
-	if level >= 3 {
-		editorRows = 1
-	}
-	a.ed.setSize(a.width, editorRows)
 	top := a.overlay.Top()
 	if top != nil {
 		parts = append(parts, common.FitBlock(top.Render(a.width), a.width))

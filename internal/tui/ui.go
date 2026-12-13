@@ -114,6 +114,8 @@ type ui struct {
 	height int
 	layout frameLayout
 	lay    common.Layout
+	level  int
+	viewH  int
 
 	tr          *chat.Chat
 	common      *common.Common
@@ -201,6 +203,7 @@ func New(ctx context.Context, opts Options) Model {
 	a.listenHook = func(sub *core.Subscription) tea.Cmd {
 		return listen(sub, a.ctx.Done())
 	}
+	a.relayout()
 	return Model{ui: a}
 }
 
@@ -235,6 +238,14 @@ func (m Model) Init() tea.Cmd {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	if done, ok := next.(Model); ok {
+		done.ui.relayout()
+	}
+	return next, cmd
+}
+
+func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		first := m.ui.layout.height == 0

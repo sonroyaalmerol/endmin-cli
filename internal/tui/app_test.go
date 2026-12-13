@@ -949,6 +949,7 @@ func TestContentClipsLiveRegionToHeight(t *testing.T) {
 			m.resize(size.w)
 			m.height = size.h
 			m.layout.resize(size.h)
+			m.relayout()
 			applyEvent(m.ui.tr, messageChunk(strings.Repeat("a long line of live assistant text that keeps streaming\n", 200)))
 			m.ui.tr.RevealAll()
 			if rows := common.VisualRows(m.content(), size.w); rows > size.h {
