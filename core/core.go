@@ -15,8 +15,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
@@ -72,19 +74,21 @@ type Core struct {
 }
 
 type Run struct {
-	id       string
-	core     *Core
-	host     *workflow.Host
-	rt       *agent.Runtime
-	bus      *pubsub.Bus[Event]
-	sub      *Subscription
-	agent    *agent.Subscription
-	stop     context.CancelFunc
-	profile  *agyagent.Profile
-	driver   string
-	provider string
-	model    string
-	effort   string
+	id           string
+	core         *Core
+	host         *workflow.Host
+	rt           *agent.Runtime
+	companion    *agent.Runtime
+	bus          *pubsub.Bus[Event]
+	sub          *Subscription
+	agent        *agent.Subscription
+	companionSub *agent.Subscription
+	stop         context.CancelFunc
+	profile      *agyagent.Profile
+	driver       string
+	provider     string
+	model        string
+	effort       string
 
 	wg sync.WaitGroup
 
@@ -229,6 +233,15 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		NoAntigravity: c.opts.withoutAntigravity,
 		Driver:        c.opts.driver.Name(),
 	}
+	if c.opts.companion != nil {
+		companion := c.opts.companion
+		hostOpts.Companion = &workflow.CompanionRuntime{
+			Driver: companion.Name(),
+			Start: func(context.Context) (*agent.Runtime, *agyagent.Profile, error) {
+				return c.startCompanion(runCtx, run, companion, cwd, addDirs, defaults)
+			},
+		}
+	}
 	if c.opts.settings != nil {
 		client := web.New()
 		client.Env = settings.EnvFunc(c.opts.settings, c.settingEnv())
@@ -236,13 +249,13 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		hostOpts.Secrets = c.opts.settings
 		hostOpts.Skills = c.opts.settings
 		hostOpts.Web = client
-		if hostOpts.Driver == workflow.DriverAPI {
+		if c.opts.driver.Name() == workflow.DriverAPI || c.opts.companion != nil {
 			cfg, cfgErr := c.modelConfig()
 			if cfgErr != nil {
 				c.opts.logger.Warn("core: stage models", "error", cfgErr)
 			} else {
 				keys := llm.KeyResolver{Providers: cfg.Providers, AgentDir: c.opts.agentDir, Secrets: c.opts.settings}
-				hostOpts.Runnable = inventory.APIRunnable(runCtx, cfg, keys)
+				hostOpts.Runnable = compositeRunnable(inventory.APIRunnable(runCtx, cfg, keys), c.opts.driver.Name(), c.opts.companion)
 			}
 		}
 	}
@@ -275,7 +288,7 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, default
 	if err != nil {
 		return nil, err
 	}
-	rt, err := c.newRuntime(ctx, cwd, addDirs, cfg, defaults)
+	rt, err := c.newRuntime(ctx, cwd, addDirs, cfg, defaults, true)
 	if err != nil {
 		return nil, err
 	}
@@ -309,6 +322,9 @@ func (c *Core) driverEnv(runID, cwd string, addDirs []string, model string) Driv
 		Logger:   c.opts.logger,
 		Doer:     c.opts.doer,
 	}
+	if c.opts.driver != nil && c.opts.driver.Name() == workflow.DriverAPI && c.opts.companion != nil && c.opts.companion.Name() != workflow.DriverAPI {
+		env.AgyAvailable = true
+	}
 	if c.opts.settings != nil {
 		env.ModelConfig = c.modelConfig
 		env.Secrets = c.opts.settings
@@ -316,9 +332,59 @@ func (c *Core) driverEnv(runID, cwd string, addDirs []string, model string) Driv
 	return env
 }
 
-func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string, cfg DriverConfig, defaults runDefaults) (*agent.Runtime, error) {
+func (c *Core) startCompanion(ctx context.Context, run *Run, driver Driver, cwd string, addDirs []string, defaults runDefaults) (*agent.Runtime, *agyagent.Profile, error) {
+	env := c.driverEnv(run.id, cwd, addDirs, pinForDriver(run.model, driver.Name()))
+	env.Companion = true
+	cfg, err := driver.Prepare(ctx, env)
+	if err != nil {
+		return nil, nil, err
+	}
+	rt, err := c.newRuntime(ctx, cwd, addDirs, cfg, defaults, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := run.attachCompanion(ctx, rt); err != nil {
+		return nil, nil, err
+	}
+	return rt, cfg.profile, nil
+}
+
+func pinForDriver(model, driver string) string {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return ""
+	}
+	if driver == workflow.DriverAPI {
+		if modelconfig.IsAntigravity(model) || !strings.Contains(model, "/") {
+			return ""
+		}
+		return model
+	}
+	if !modelconfig.IsAntigravity(model) && strings.Contains(model, "/") {
+		return ""
+	}
+	return model
+}
+
+func compositeRunnable(api failover.Runnable, primary string, companion Driver) failover.Runnable {
+	agyKind := primary != workflow.DriverAPI || (companion != nil && companion.Name() != workflow.DriverAPI)
+	return func(model string) (bool, string) {
+		if modelconfig.IsAntigravity(model) || !strings.Contains(model, "/") {
+			if agyKind {
+				return true, ""
+			}
+			return false, "the agy CLI is not available, so antigravity models cannot run"
+		}
+		if api == nil {
+			return true, ""
+		}
+		return api(model)
+	}
+}
+
+func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string, cfg DriverConfig, defaults runDefaults, primary bool) (*agent.Runtime, error) {
 	starter := cfg.Starter
-	if c.opts.starter != nil {
+	if primary && c.opts.starter != nil {
 		starter = c.opts.starter
 	}
 	cfg.Env = c.subprocessEnv(cfg.Env)
@@ -556,7 +622,7 @@ func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
 	if err != nil {
 		return nil, err
 	}
-	rt, err := c.newRuntime(ctx, dir, nil, probe, defaults)
+	rt, err := c.newRuntime(ctx, dir, nil, probe, defaults, true)
 	if err != nil {
 		return nil, err
 	}
@@ -645,7 +711,18 @@ func (r *Run) Abort(ctx context.Context) error {
 }
 
 func (r *Run) RespondPermission(requestID, optionID string) error {
-	return r.rt.RespondPermission(requestID, optionID)
+	rt := r.host.ActiveRuntime()
+	if rt == nil {
+		return ErrClosed
+	}
+	err := rt.RespondPermission(requestID, optionID)
+	if err == nil || !errors.Is(err, agent.ErrNotFound) {
+		return err
+	}
+	if other := r.host.OtherRuntime(); other != nil {
+		return other.RespondPermission(requestID, optionID)
+	}
+	return err
 }
 
 func (r *Run) RespondUI(id, value string, ok bool) error {
@@ -710,6 +787,8 @@ func (r *Run) Close(ctx context.Context) error {
 		return nil
 	}
 	r.closed = true
+	companion := r.companion
+	companionSub := r.companionSub
 	r.mu.Unlock()
 	if r.stop != nil {
 		r.stop()
@@ -717,12 +796,18 @@ func (r *Run) Close(ctx context.Context) error {
 	if r.agent != nil {
 		r.agent.Unsubscribe()
 	}
+	if companionSub != nil {
+		companionSub.Unsubscribe()
+	}
 	var err error
 	if r.host != nil {
 		err = errors.Join(err, r.host.Close(ctx))
 	}
 	if r.rt != nil {
 		err = errors.Join(err, r.rt.Close(ctx))
+	}
+	if companion != nil {
+		err = errors.Join(err, companion.Close(ctx))
 	}
 	done := make(chan struct{})
 	go func() {
@@ -743,10 +828,32 @@ func (r *Run) workflowEvent(event workflow.Event) {
 	r.publishEvent(event.Type, event.SessionID, event.Time, event.Data)
 }
 
+func (r *Run) attachCompanion(ctx context.Context, rt *agent.Runtime) error {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+		defer cancel()
+		return errors.Join(ErrClosed, rt.Close(closeCtx))
+	}
+	r.companion = rt
+	r.companionSub = rt.Subscribe()
+	sub := r.companionSub
+	r.mu.Unlock()
+	r.wg.Go(func() {
+		r.forwardFrom(ctx, sub)
+	})
+	return nil
+}
+
 func (r *Run) forward(ctx context.Context) {
+	r.forwardFrom(ctx, r.agent)
+}
+
+func (r *Run) forwardFrom(ctx context.Context, sub *agent.Subscription) {
 	for {
 		select {
-		case event, ok := <-r.agent.Events():
+		case event, ok := <-sub.Events():
 			if !ok {
 				return
 			}

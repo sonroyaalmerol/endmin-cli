@@ -48,7 +48,7 @@ func closeRuntime(t *testing.T, rt *agent.Runtime) {
 
 func TestRuntimeScratchDir(t *testing.T) {
 	c, agentDir := newScratchCore(t)
-	rt, err := c.newRuntime(t.Context(), t.TempDir(), nil, DriverConfig{}, resolveRunDefaults(Task{}, c.opts, settingValues{}))
+	rt, err := c.newRuntime(t.Context(), t.TempDir(), nil, DriverConfig{}, resolveRunDefaults(Task{}, c.opts, settingValues{}), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestRuntimeScratchDir(t *testing.T) {
 
 func TestWithoutScratchDisablesScratchDir(t *testing.T) {
 	c, _ := newScratchCore(t, WithoutScratch())
-	rt, err := c.newRuntime(t.Context(), t.TempDir(), nil, DriverConfig{}, resolveRunDefaults(Task{}, c.opts, settingValues{}))
+	rt, err := c.newRuntime(t.Context(), t.TempDir(), nil, DriverConfig{}, resolveRunDefaults(Task{}, c.opts, settingValues{}), true)
 	if err != nil {
 		t.Fatal(err)
 	}

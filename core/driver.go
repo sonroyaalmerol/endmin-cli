@@ -24,16 +24,18 @@ type Driver interface {
 }
 
 type DriverEnv struct {
-	RunID       string
-	AgentDir    string
-	Home        string
-	Cwd         string
-	AddDirs     []string
-	Model       string
-	Logger      *slog.Logger
-	Doer        workflow.Doer
-	ModelConfig func() (modelconfig.Config, error)
-	Secrets     llm.SecretSource
+	RunID        string
+	AgentDir     string
+	Home         string
+	Cwd          string
+	AddDirs      []string
+	Model        string
+	Logger       *slog.Logger
+	Doer         workflow.Doer
+	ModelConfig  func() (modelconfig.Config, error)
+	Secrets      llm.SecretSource
+	Companion    bool
+	AgyAvailable bool
 }
 
 type DriverConfig struct {
@@ -157,8 +159,8 @@ func (d apiDriver) Prepare(ctx context.Context, env DriverEnv) (DriverConfig, er
 		return DriverConfig{}, ErrNoPrimaryModel
 	}
 	keys := llm.KeyResolver{Providers: cfg.Providers, AgentDir: env.AgentDir, Secrets: env.Secrets}
-	if len(d.opts.Models) == 0 && env.RunID != "" {
-		if err := preflightStages(ctx, cfg, pin, inventory.APIRunnable(ctx, cfg, keys)); err != nil {
+	if len(d.opts.Models) == 0 && env.RunID != "" && !env.Companion {
+		if err := preflightStages(ctx, cfg, pin, inventory.APIRunnable(ctx, cfg, keys), env.AgyAvailable); err != nil {
 			return DriverConfig{}, err
 		}
 	}
@@ -215,7 +217,7 @@ func modelUnion(cfg modelconfig.Config, pin string) []string {
 	return out
 }
 
-func preflightStages(ctx context.Context, cfg modelconfig.Config, pin string, runnable failover.Runnable) error {
+func preflightStages(ctx context.Context, cfg modelconfig.Config, pin string, runnable failover.Runnable, agy bool) error {
 	for _, stage := range []string{
 		modelconfig.StageResearch,
 		modelconfig.StageDesign,
@@ -229,8 +231,15 @@ func preflightStages(ctx context.Context, cfg modelconfig.Config, pin string, ru
 		attempts := make([]failover.Attempt, 0, len(list))
 		usable := false
 		for _, model := range list {
-			if modelconfig.IsAntigravity(model) || modelconfig.IsPattern(model) {
+			if modelconfig.IsPattern(model) {
 				continue
+			}
+			if modelconfig.IsAntigravity(model) {
+				if !agy {
+					continue
+				}
+				usable = true
+				break
 			}
 			if ok, reason := runnable(model); ok {
 				usable = true

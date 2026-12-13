@@ -36,6 +36,7 @@ type options struct {
 	starter            acp.Starter
 	runner             workflow.Runner
 	doer               workflow.Doer
+	companion          Driver
 }
 
 type Option func(*options)
@@ -154,4 +155,25 @@ func WithRunner(runner workflow.Runner) Option {
 
 func WithDoer(doer workflow.Doer) Option {
 	return func(o *options) { o.doer = doer }
+}
+
+func WithCompanionDriver(d Driver) Option {
+	return func(o *options) {
+		if d != nil {
+			o.companion = d
+		}
+	}
+}
+
+func CompanionFor(name, agyPath string, antigravityOff, agyAvailable bool) Driver {
+	switch name {
+	case workflow.DriverAgy, workflow.DriverACP:
+		return APIDriver(APIOptions{})
+	case workflow.DriverAPI:
+		if antigravityOff || !agyAvailable {
+			return nil
+		}
+		return AgyDriver(agyPath)
+	}
+	return nil
 }
