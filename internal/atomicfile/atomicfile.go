@@ -17,7 +17,7 @@ func Write(path string, data []byte, perm fs.FileMode) (err error) {
 	}
 	tmp := f.Name()
 	defer func() {
-		if err != nil {
+		if err != nil && tmp != "" {
 			err = errors.Join(err, os.Remove(tmp))
 		}
 	}()
@@ -36,18 +36,21 @@ func Write(path string, data []byte, perm fs.FileMode) (err error) {
 	if err = os.Rename(tmp, path); err != nil {
 		return err
 	}
-	syncDir(dir)
+	tmp = ""
+	if err = syncDir(dir); err != nil {
+		return err
+	}
 	return nil
 }
 
-func syncDir(dir string) {
+func syncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
-		return
+		return err
 	}
-	err = d.Sync()
-	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.EBADF) {
-		err = nil
+	syncErr := d.Sync()
+	if errors.Is(syncErr, syscall.EINVAL) || errors.Is(syncErr, syscall.ENOTSUP) || errors.Is(syncErr, syscall.EBADF) {
+		syncErr = nil
 	}
-	_ = d.Close()
+	return errors.Join(syncErr, d.Close())
 }
