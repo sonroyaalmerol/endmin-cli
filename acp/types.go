@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -14,6 +15,7 @@ const (
 	MethodAuthenticate      = "authenticate"
 	MethodSessionNew        = "session/new"
 	MethodSessionLoad       = "session/load"
+	MethodSessionResume     = "session/resume"
 	MethodSessionPrompt     = "session/prompt"
 	MethodSessionCancel     = "session/cancel"
 	MethodSessionSetMode    = "session/set_mode"
@@ -75,6 +77,13 @@ type AgentCapabilities struct {
 	PromptCapabilities  PromptCapabilities  `json:"promptCapabilities"`
 	SessionCapabilities SessionCapabilities `json:"sessionCapabilities"`
 	Meta                json.RawMessage     `json:"_meta,omitempty"`
+}
+
+func (c AgentCapabilities) CanResume() bool {
+	if len(c.SessionCapabilities.Resume) == 0 {
+		return false
+	}
+	return strings.TrimSpace(string(c.SessionCapabilities.Resume)) != "null"
 }
 
 func (c AgentCapabilities) SystemPromptAppend() bool {
@@ -200,6 +209,20 @@ type LoadSessionParams struct {
 }
 
 type LoadSessionResult struct {
+	Models        *SessionModels `json:"models,omitempty"`
+	Modes         *SessionModes  `json:"modes,omitempty"`
+	ConfigOptions []ConfigOption `json:"configOptions,omitempty"`
+}
+
+type ResumeSessionParams struct {
+	SessionID             string       `json:"sessionId"`
+	Cwd                   string       `json:"cwd"`
+	AdditionalDirectories []string     `json:"additionalDirectories,omitempty"`
+	McpServers            []McpServer  `json:"mcpServers"`
+	Meta                  *SessionMeta `json:"_meta,omitempty"`
+}
+
+type ResumeSessionResult struct {
 	Models        *SessionModels `json:"models,omitempty"`
 	Modes         *SessionModes  `json:"modes,omitempty"`
 	ConfigOptions []ConfigOption `json:"configOptions,omitempty"`

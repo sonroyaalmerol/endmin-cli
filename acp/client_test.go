@@ -225,3 +225,64 @@ func TestCloseSessionRecorded(t *testing.T) {
 		t.Fatal("session/close not sent")
 	}
 }
+
+func TestAgentResumeSession(t *testing.T) {
+	u := &updates{}
+	agent, fake := newAgent(t, handlerWith(u))
+	ctx := context.Background()
+	if _, err := agent.Initialize(ctx, acp.InitializeParams{}); err != nil {
+		t.Fatal(err)
+	}
+	created, err := agent.NewSession(ctx, acp.NewSessionParams{Cwd: "/tmp/work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := agent.ResumeSession(ctx, acp.ResumeSessionParams{SessionID: created.SessionID, Cwd: "/tmp/work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Models == nil || resumed.Models.CurrentModelID != created.Models.CurrentModelID {
+		t.Fatalf("resumed models = %+v", resumed.Models)
+	}
+	if resumed.Modes == nil || resumed.Modes.CurrentModeID != created.Modes.CurrentModeID {
+		t.Fatalf("resumed modes = %+v", resumed.Modes)
+	}
+	if len(resumed.ConfigOptions) == 0 {
+		t.Fatal("resumed config options are empty")
+	}
+	resumes := fake.Resumes()
+	if len(resumes) != 1 || resumes[0].SessionID != created.SessionID || resumes[0].Cwd != "/tmp/work" {
+		t.Fatalf("resumes = %+v", resumes)
+	}
+	if resumes[0].McpServers == nil {
+		t.Fatal("resume must send an empty mcpServers list")
+	}
+	fake.SetScript(acptest.Script{MessageChunks: []string{"continued"}})
+	if _, err := agent.Prompt(ctx, acp.PromptParams{SessionID: created.SessionID, Prompt: []acp.ContentBlock{acp.TextBlock("hi")}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.ResumeSession(ctx, acp.ResumeSessionParams{SessionID: "session-missing"}); err == nil {
+		t.Fatal("resuming an unknown session must fail")
+	}
+}
+
+func TestAgentResumeSessionDisabled(t *testing.T) {
+	u := &updates{}
+	agent, fake := newAgent(t, handlerWith(u))
+	fake.DisableResume()
+	ctx := context.Background()
+	info, err := agent.Initialize(ctx, acp.InitializeParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.AgentCapabilities.CanResume() {
+		t.Fatal("resume must not be advertised when disabled")
+	}
+	session, err := agent.NewSession(ctx, acp.NewSessionParams{Cwd: "/tmp/work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.ResumeSession(ctx, acp.ResumeSessionParams{SessionID: session.SessionID}); err == nil {
+		t.Fatal("resume must fail when disabled")
+	}
+}

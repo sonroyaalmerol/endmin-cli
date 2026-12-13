@@ -158,3 +158,29 @@ func TestUsageUpdateMetaRoundTrip(t *testing.T) {
 		t.Fatalf("decoded usage = %+v, want %+v", decoded, usage)
 	}
 }
+
+func TestCanResume(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		set  bool
+		want bool
+	}{
+		{name: "absent"},
+		{name: "null", raw: "null", set: true},
+		{name: "spaced null", raw: " null ", set: true},
+		{name: "empty object", raw: "{}", set: true, want: true},
+		{name: "object", raw: `{"maxBytes":1}`, set: true, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			caps := acp.AgentCapabilities{}
+			if tt.set {
+				caps.SessionCapabilities.Resume = json.RawMessage(tt.raw)
+			}
+			if got := caps.CanResume(); got != tt.want {
+				t.Fatalf("CanResume = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

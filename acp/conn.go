@@ -60,6 +60,8 @@ func knownMethod(name []byte) (string, bool) {
 		return MethodSessionNew, true
 	case MethodSessionLoad:
 		return MethodSessionLoad, true
+	case MethodSessionResume:
+		return MethodSessionResume, true
 	case MethodSessionPrompt:
 		return MethodSessionPrompt, true
 	case MethodSessionCancel:

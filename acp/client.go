@@ -125,6 +125,17 @@ func (a *Agent) LoadSession(ctx context.Context, params LoadSessionParams) (Load
 	return result, nil
 }
 
+func (a *Agent) ResumeSession(ctx context.Context, params ResumeSessionParams) (ResumeSessionResult, error) {
+	if params.McpServers == nil {
+		params.McpServers = []McpServer{}
+	}
+	var result ResumeSessionResult
+	if err := a.conn.Call(ctx, MethodSessionResume, params, &result); err != nil {
+		return ResumeSessionResult{}, err
+	}
+	return result, nil
+}
+
 func (a *Agent) Prompt(ctx context.Context, params PromptParams) (PromptResult, error) {
 	var result PromptResult
 	if err := a.conn.Call(ctx, MethodSessionPrompt, params, &result); err != nil {

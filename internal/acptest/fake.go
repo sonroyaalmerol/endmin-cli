@@ -36,23 +36,26 @@ type Script struct {
 type Fake struct {
 	conn *acp.Conn
 
-	mu           sync.Mutex
-	script       Script
-	calls        []string
-	prompts      []acp.PromptParams
-	newSessions  []acp.NewSessionParams
-	modeCalls    []acp.SetModeParams
-	modelCalls   []acp.SetModelParams
-	configCalls  []acp.SetConfigOptionParams
-	outcomes     []acp.PermissionOutcome
-	permissions  int
-	active       int
-	rejectConfig []string
-	cancels      int
-	sessionSeq   int
-	cancel       chan struct{}
-	closed       []string
-	initializeIn acp.InitializeParams
+	mu             sync.Mutex
+	script         Script
+	calls          []string
+	prompts        []acp.PromptParams
+	newSessions    []acp.NewSessionParams
+	modeCalls      []acp.SetModeParams
+	modelCalls     []acp.SetModelParams
+	configCalls    []acp.SetConfigOptionParams
+	outcomes       []acp.PermissionOutcome
+	permissions    int
+	active         int
+	rejectConfig   []string
+	cancels        int
+	sessionSeq     int
+	cancel         chan struct{}
+	closed         []string
+	initializeIn   acp.InitializeParams
+	resumes        []acp.ResumeSessionParams
+	sessions       map[string]bool
+	resumeDisabled bool
 }
 
 func NewPair(ctx context.Context) (*acp.Conn, *Fake) {
@@ -64,7 +67,7 @@ func NewPair(ctx context.Context) (*acp.Conn, *Fake) {
 }
 
 func New(conn *acp.Conn) *Fake {
-	fake := &Fake{conn: conn, cancel: make(chan struct{})}
+	fake := &Fake{conn: conn, cancel: make(chan struct{}), sessions: make(map[string]bool)}
 	conn.SetRequestHandler(fake.handleRequest)
 	conn.SetNotificationHandler(fake.handleNotification)
 	return fake
@@ -86,6 +89,18 @@ func (f *Fake) SetScript(s Script) {
 	f.mu.Lock()
 	f.script = s
 	f.mu.Unlock()
+}
+
+func (f *Fake) DisableResume() {
+	f.mu.Lock()
+	f.resumeDisabled = true
+	f.mu.Unlock()
+}
+
+func (f *Fake) Resumes() []acp.ResumeSessionParams {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]acp.ResumeSessionParams(nil), f.resumes...)
 }
 
 func (f *Fake) SetRejectConfigs(ids ...string) {
@@ -194,15 +209,20 @@ func (f *Fake) handleRequest(ctx context.Context, method string, params json.Raw
 		}
 		f.mu.Lock()
 		f.initializeIn = p
+		resumeDisabled := f.resumeDisabled
 		f.mu.Unlock()
+		caps := acp.AgentCapabilities{
+			LoadSession:        true,
+			PromptCapabilities: acp.PromptCapabilities{Image: true, EmbeddedContext: true},
+		}
+		if !resumeDisabled {
+			caps.SessionCapabilities.Resume = json.RawMessage("{}")
+		}
 		return acp.InitializeResult{
-			ProtocolVersion: acp.ProtocolVersion,
-			AgentCapabilities: acp.AgentCapabilities{
-				LoadSession:        true,
-				PromptCapabilities: acp.PromptCapabilities{Image: true, EmbeddedContext: true},
-			},
-			AgentInfo:   acp.Implementation{Name: "acptest", Version: "1"},
-			AuthMethods: []acp.AuthMethod{{ID: "oauth-personal", Name: "Log in with Google"}},
+			ProtocolVersion:   acp.ProtocolVersion,
+			AgentCapabilities: caps,
+			AgentInfo:         acp.Implementation{Name: "acptest", Version: "1"},
+			AuthMethods:       []acp.AuthMethod{{ID: "oauth-personal", Name: "Log in with Google"}},
 		}, nil
 	case acp.MethodSessionNew:
 		var p acp.NewSessionParams
@@ -216,6 +236,7 @@ func (f *Fake) handleRequest(ctx context.Context, method string, params json.Raw
 			prefix = "session-"
 		}
 		id := fmt.Sprintf("%s%d", prefix, f.sessionSeq)
+		f.sessions[id] = true
 		f.newSessions = append(f.newSessions, p)
 		hook := f.script.NewSessionHook
 		advertiseFallbacks := f.script.AdvertiseFallbacks
@@ -231,28 +252,36 @@ func (f *Fake) handleRequest(ctx context.Context, method string, params json.Raw
 		if hook != nil {
 			hook(ctx, p)
 		}
-		configs := []acp.ConfigOption{
-			{ID: "model", Category: "model", Type: "select", CurrentValue: "gemini-4-neon", Options: []acp.ConfigOptionValue{{Value: "gemini-4-neon"}, {Value: "gemini-4-carbon"}}},
-			{ID: "thought_level", Category: "thought_level", Type: "select", CurrentValue: "high", Options: []acp.ConfigOptionValue{{Value: "low"}, {Value: "medium"}, {Value: "high"}}},
-			{ID: "mode", Category: "mode", Type: "select", CurrentValue: "default"},
-		}
-		if advertiseFallbacks {
-			configs = append(configs, acp.ConfigOption{ID: "model_fallbacks", Category: "model_fallbacks", Type: "select"})
-		}
+		models, modes, configs := f.sessionDetails(advertiseFallbacks)
 		return acp.NewSessionResult{
-			SessionID: id,
-			Models: &acp.SessionModels{
-				AvailableModels: []acp.SessionModel{{ModelID: "gemini-4-neon-high", Name: "Gemini 4 Neon (High)"}, {ModelID: "gemini-4-neon-low", Name: "Gemini 4 Neon (Low)"}},
-				CurrentModelID:  "gemini-4-neon-high",
-			},
-			Modes: &acp.SessionModes{
-				CurrentModeID:  "default",
-				AvailableModes: []acp.SessionMode{{ID: "default", Name: "Default"}, {ID: "plan", Name: "Plan"}, {ID: "accept-edits", Name: "Accept edits"}},
-			},
+			SessionID:     id,
+			Models:        &models,
+			Modes:         &modes,
 			ConfigOptions: configs,
 		}, nil
 	case acp.MethodSessionLoad:
 		return acp.LoadSessionResult{Modes: &acp.SessionModes{CurrentModeID: "default"}}, nil
+	case acp.MethodSessionResume:
+		var p acp.ResumeSessionParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: err.Error()}
+		}
+		f.mu.Lock()
+		disabled := f.resumeDisabled
+		known := f.sessions[p.SessionID]
+		advertiseFallbacks := f.script.AdvertiseFallbacks
+		if !disabled {
+			f.resumes = append(f.resumes, p)
+		}
+		f.mu.Unlock()
+		if disabled {
+			return nil, &acp.RPCError{Code: acp.CodeMethodNotFound, Message: "method not found: " + method}
+		}
+		if !known {
+			return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: fmt.Sprintf("unknown session: %s", p.SessionID)}
+		}
+		models, modes, configs := f.sessionDetails(advertiseFallbacks)
+		return acp.ResumeSessionResult{Models: &models, Modes: &modes, ConfigOptions: configs}, nil
 	case acp.MethodSessionSetMode:
 		var p acp.SetModeParams
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -321,6 +350,26 @@ func (f *Fake) handleRequest(ctx context.Context, method string, params json.Raw
 	default:
 		return nil, &acp.RPCError{Code: acp.CodeMethodNotFound, Message: "method not found: " + method}
 	}
+}
+
+func (f *Fake) sessionDetails(advertiseFallbacks bool) (acp.SessionModels, acp.SessionModes, []acp.ConfigOption) {
+	configs := []acp.ConfigOption{
+		{ID: "model", Category: "model", Type: "select", CurrentValue: "gemini-4-neon", Options: []acp.ConfigOptionValue{{Value: "gemini-4-neon"}, {Value: "gemini-4-carbon"}}},
+		{ID: "thought_level", Category: "thought_level", Type: "select", CurrentValue: "high", Options: []acp.ConfigOptionValue{{Value: "low"}, {Value: "medium"}, {Value: "high"}}},
+		{ID: "mode", Category: "mode", Type: "select", CurrentValue: "default"},
+	}
+	if advertiseFallbacks {
+		configs = append(configs, acp.ConfigOption{ID: "model_fallbacks", Category: "model_fallbacks", Type: "select"})
+	}
+	models := acp.SessionModels{
+		AvailableModels: []acp.SessionModel{{ModelID: "gemini-4-neon-high", Name: "Gemini 4 Neon (High)"}, {ModelID: "gemini-4-neon-low", Name: "Gemini 4 Neon (Low)"}},
+		CurrentModelID:  "gemini-4-neon-high",
+	}
+	modes := acp.SessionModes{
+		CurrentModeID:  "default",
+		AvailableModes: []acp.SessionMode{{ID: "default", Name: "Default"}, {ID: "plan", Name: "Plan"}, {ID: "accept-edits", Name: "Accept edits"}},
+	}
+	return models, modes, configs
 }
 
 func (f *Fake) prompt(ctx context.Context, p acp.PromptParams) (acp.PromptResult, error) {
@@ -425,9 +474,10 @@ func nonNegative(d time.Duration) time.Duration {
 }
 
 type Host struct {
-	mu     sync.Mutex
-	fake   *Fake
-	script *Script
+	mu             sync.Mutex
+	fake           *Fake
+	script         *Script
+	resumeDisabled bool
 }
 
 func NewHost() *Host {
@@ -438,6 +488,16 @@ func (h *Host) Fake() *Fake {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.fake
+}
+
+func (h *Host) DisableResume() {
+	h.mu.Lock()
+	h.resumeDisabled = true
+	fake := h.fake
+	h.mu.Unlock()
+	if fake != nil {
+		fake.DisableResume()
+	}
 }
 
 func (h *Host) SetScript(s Script) {
@@ -459,7 +519,11 @@ func (h *Host) Starter() acp.Starter {
 		h.mu.Lock()
 		h.fake = fake
 		script := h.script
+		resumeDisabled := h.resumeDisabled
 		h.mu.Unlock()
+		if resumeDisabled {
+			fake.DisableResume()
+		}
 		if script != nil {
 			fake.SetScript(*script)
 		}
