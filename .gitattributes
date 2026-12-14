@@ -1,0 +1,19 @@
+# Normalise line endings so a Windows checkout compares byte-for-byte with the
+# LF content the golden files and in-repo fixtures were written with.
+* text=auto eol=lf
+
+# Windows batch scripts must keep CRLF to stay runnable by cmd.exe.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets are left untouched by text=auto, but name them explicitly so a
+# future attribute change cannot corrupt them.
+*.woff2 binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
