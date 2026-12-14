@@ -250,6 +250,25 @@ func TestRecordUserItem(t *testing.T) {
 	}
 }
 
+func TestRecordQueueAndUserMessage(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	queue := core.Queue{Steering: []string{"steer one"}, FollowUp: []string{"follow one"}}
+	ch <- core.Event{Type: eventQueueUpdate, Data: queue}
+	eventually(t, func() bool {
+		_, status, _, _ := rec.snapshot(0)
+		return len(status.Status.Queue.Steering) == 1 && len(status.Status.Queue.FollowUp) == 1
+	})
+	ch <- core.Event{Type: eventUserMessage, Data: map[string]any{"text": "steer one", "kind": "steer"}}
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 1 && items[0].Kind == string(kindUser)
+	})
+	items, _, _, _ := rec.snapshot(0)
+	if items[0].Text != "steer one" || items[0].Mode != "steer" {
+		t.Fatalf("unexpected user item %+v", items[0])
+	}
+}
+
 func TestRecordEventsCapped(t *testing.T) {
 	rec, ch := startRecord(t, "run-1")
 	for range maxRecordEvents + 2 {

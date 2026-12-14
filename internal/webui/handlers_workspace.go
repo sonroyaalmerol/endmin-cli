@@ -2,6 +2,7 @@ package webui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -160,8 +161,35 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, statusFor(err), err.Error())
 		return
 	}
-	rec.addUser(text, mode)
 	s.render(w, r, http.StatusOK, views.ComposerBox(s.composerFor(r.Context(), rec, mode)))
+}
+
+func (s *Server) handleClearQueue(w http.ResponseWriter, r *http.Request) {
+	_, run, ok := s.recordFor(w, r)
+	if !ok {
+		return
+	}
+	queue, err := run.ClearQueue(context.WithoutCancel(r.Context()))
+	if err != nil {
+		s.fail(w, r, statusFor(err), err.Error())
+		return
+	}
+	writeQueueJSON(w, queue)
+}
+
+func writeQueueJSON(w http.ResponseWriter, queue core.Queue) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(normalizeQueue(queue)); err != nil {
+		return
+	}
+}
+
+func writeQueueHeader(w http.ResponseWriter, queue core.Queue) {
+	data, err := json.Marshal(normalizeQueue(queue))
+	if err != nil {
+		return
+	}
+	w.Header().Set("X-Queue-Restored", string(data))
 }
 
 func (s *Server) handleAbort(w http.ResponseWriter, r *http.Request) {
@@ -169,12 +197,27 @@ func (s *Server) handleAbort(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.abortRun(r.Context(), rec, run)
-	s.renderRunChrome(w, r, rec)
+	restored := s.abortRun(r.Context(), rec, run)
+	if r.Header.Get("HX-Request") == "true" {
+		writeQueueHeader(w, restored)
+		s.renderRunChrome(w, r, rec)
+		return
+	}
+	writeQueueJSON(w, restored)
 }
 
-func (s *Server) abortRun(parent context.Context, rec *record, run aborter) {
+type queueClearer interface {
+	ClearQueue(context.Context) (core.Queue, error)
+}
+
+func (s *Server) abortRun(parent context.Context, rec *record, run aborter) core.Queue {
+	restored := core.Queue{Steering: []string{}, FollowUp: []string{}}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), agent.DefaultCancelGrace+5*time.Second)
+	if clearer, ok := run.(queueClearer); ok {
+		if queue, err := clearer.ClearQueue(ctx); err == nil {
+			restored = normalizeQueue(queue)
+		}
+	}
 	report := func(err error) {
 		runID := ""
 		if rec != nil {
@@ -190,6 +233,7 @@ func (s *Server) abortRun(parent context.Context, rec *record, run aborter) {
 			report(err)
 		}
 	})
+	return restored
 }
 
 func (s *Server) handleClose(w http.ResponseWriter, r *http.Request) {

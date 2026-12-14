@@ -178,6 +178,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /runs", s.handleStartRun)
 	s.mux.HandleFunc("POST /runs/{id}/input", s.handleInput)
 	s.mux.HandleFunc("POST /runs/{id}/abort", s.handleAbort)
+	s.mux.HandleFunc("POST /runs/{id}/queue/clear", s.handleClearQueue)
 	s.mux.HandleFunc("POST /runs/{id}/close", s.handleClose)
 	s.mux.HandleFunc("POST /runs/{id}/model", s.handleModel)
 	s.mux.HandleFunc("POST /runs/{id}/effort", s.handleEffort)

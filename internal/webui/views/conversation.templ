@@ -3,6 +3,8 @@ package views
 import (
 	"net/url"
 	"strconv"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 templ ConversationHeader(c Chrome) {
@@ -62,7 +64,6 @@ templ ConversationHeaderBody(c Chrome) {
 					<span>MODEL<span class="ml-1 normal-case text-light-on-surface dark:text-dark-on-surface">{ c.Status.ModelLabel() }</span></span>
 					<span>EFFORT<span class="ml-1 normal-case text-light-on-surface dark:text-dark-on-surface">{ c.Status.EffortLabel() }</span></span>
 					<span>CTX<span class="ml-1 normal-case text-light-on-surface dark:text-dark-on-surface">{ c.Status.ContextLabel() }</span></span>
-					<span>QUEUE<span class="ml-1 normal-case text-light-on-surface dark:text-dark-on-surface">{ c.Status.QueueLabel() }</span></span>
 				</div>
 				<div class="hidden shrink-0 items-center gap-gutter-xs lg:flex" role="group" aria-label="Thread filters">
 					@ThreadFilterChips()
@@ -116,7 +117,44 @@ templ ConversationHeaderBody(c Chrome) {
 				</div>
 			</div>
 		</div>
+		if len(c.Status.Queue.Steering) > 0 || len(c.Status.Queue.FollowUp) > 0 {
+			@QueuePanel(c.Status.Queue, c.RunID)
+		}
 	</div>
+}
+
+templ QueuePanel(q core.Queue, runID string) {
+	<div id="queue-panel" class="flex min-w-0 flex-wrap items-start gap-gutter-sm rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest px-gutter-sm py-gutter-xs" data-queue-count={ strconv.Itoa(len(q.Steering) + len(q.FollowUp)) }>
+		<div class="flex min-w-0 flex-1 flex-col gap-gutter-xs">
+			if len(q.Steering) > 0 {
+				@QueueGroup("Steering", q.Steering)
+			}
+			if len(q.FollowUp) > 0 {
+				@QueueGroup("Follow-up", q.FollowUp)
+			}
+		</div>
+		if runID != "" {
+			<button type="button" class="composer-chip shrink-0" data-queue-restore hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/queue/clear") } hx-swap="none" title="Restore queued prompts" aria-label="Restore queued prompts">
+				<span class="material-symbols-outlined text-body-md" aria-hidden="true">restore</span>
+				<span>Restore</span>
+			</button>
+		}
+	</div>
+}
+
+templ QueueGroup(label string, texts []string) {
+	<div class="flex min-w-0 flex-col gap-0.5">
+		<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ label }</span>
+		<ul class="flex min-w-0 flex-col gap-0.5">
+			for _, text := range texts {
+				<li class="min-w-0 truncate font-body text-body-sm text-light-on-surface dark:text-dark-on-surface" title={ text }>{ text }</li>
+			}
+		</ul>
+	</div>
+}
+
+templ QueueRestoredOOB(q core.Queue, seq uint64) {
+	<div id="queue-restored-signal" hx-swap-oob="outerHTML" data-seq={ strconv.FormatUint(seq, 10) } data-text={ QueueRestoreText(q) } hidden></div>
 }
 
 templ ThreadFilterChips() {

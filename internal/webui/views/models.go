@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
@@ -96,7 +97,9 @@ type StatusView struct {
 	Mode             string
 	Model            string
 	Effort           string
-	Queue            int
+	SteeringMode     string
+	FollowUpMode     string
+	Queue            core.Queue
 	Pending          int
 	Closable         bool
 	ToolCalls        int
@@ -376,8 +379,11 @@ func (s StatusView) EffortLabel() string {
 	return fallback(s.Effort, "—")
 }
 
-func (s StatusView) QueueLabel() string {
-	return strconv.Itoa(s.Queue)
+func QueueRestoreText(q core.Queue) string {
+	texts := make([]string, 0, len(q.Steering)+len(q.FollowUp))
+	texts = append(texts, q.Steering...)
+	texts = append(texts, q.FollowUp...)
+	return strings.Join(texts, "\n\n")
 }
 
 func (s StatusView) TotalTokensLabel() string {

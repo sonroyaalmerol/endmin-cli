@@ -36,6 +36,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	lastSeq, appended := streamCursor(r)
 	lastStatus := ""
 	var lastPanesStamp uint64
+	lastRestored := rec.restoredMark()
 	waiter, unregister := rec.wait()
 	defer unregister()
 	timer := time.NewTimer(sseHeartbeat)
@@ -61,10 +62,12 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		lastSeq = now
+		restored, restoredSeq := rec.restoredSince(lastRestored)
+		restoredChanged := restoredSeq > lastRestored
 		panesChanged := chrome.PanesStamp != 0 && chrome.PanesStamp != lastPanesStamp
 		fingerprint := fmt.Sprintf("%+v", chrome.Status)
 		statusChanged := fingerprint != lastStatus
-		if statusChanged || panesChanged {
+		if statusChanged || panesChanged || restoredChanged {
 			var payload []byte
 			statusHTML, renderErr := renderComponent(r, views.RunStatus(chrome.Status, rec.runID))
 			if renderErr != nil {
@@ -100,6 +103,15 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				payload = append(payload, oob...)
+			}
+			if restoredChanged {
+				lastRestored = restoredSeq
+				signal, signalErr := renderComponent(r, views.QueueRestoredOOB(restored, restoredSeq))
+				if signalErr != nil {
+					s.log.Error("render queue restored failed", "error", signalErr)
+					return
+				}
+				payload = append(payload, signal...)
 			}
 			if err := writeSSE(w, controller, "status", eventID(lastSeq, appended), string(payload)); err != nil {
 				return

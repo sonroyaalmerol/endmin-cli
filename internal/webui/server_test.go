@@ -3,6 +3,7 @@ package webui
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -308,13 +309,174 @@ func TestLiveInputKeepsSubmittedMode(t *testing.T) {
 	if !ok {
 		t.Fatal("record not found")
 	}
-	found := false
-	for _, item := range mustSnapshot(t, rec) {
-		if item.Kind == "user" && item.Text == "then summarize" && item.Mode == core.DeliverAsFollowUp {
-			found = true
+	acptest.WaitFor(t, 10*time.Second, func() bool {
+		for _, item := range mustSnapshot(t, rec) {
+			if item.Kind == "user" && item.Text == "then summarize" && item.Mode == core.DeliverAsFollowUp {
+				return true
+			}
+		}
+		return false
+	}, "the delivered follow-up user line")
+}
+
+func waitActivePrompt(t *testing.T, env *liveEnv) {
+	t.Helper()
+	acptest.WaitFor(t, 10*time.Second, func() bool {
+		fake := env.starter.Fake()
+		return fake != nil && fake.ActivePrompts() > 0
+	}, "the active prompt")
+}
+
+func TestWorkspaceQueueListRendersGroups(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	addSyntheticRecord(t, s, "run-queue",
+		core.Event{Type: eventQueueUpdate, Time: time.Now(), Data: core.Queue{
+			Steering: []string{"steer alpha"},
+			FollowUp: []string{"follow beta"},
+		}},
+	)
+	page := get(t, s, "/workspace/run-queue", nil)
+	if page.Code != http.StatusOK {
+		t.Fatalf("GET workspace status = %d", page.Code)
+	}
+	body := page.Body.String()
+	for _, want := range []string{
+		`id="queue-panel"`,
+		`data-queue-count="2"`,
+		"Steering",
+		"steer alpha",
+		"Follow-up",
+		"follow beta",
+		`data-queue-restore`,
+		`hx-post="/runs/run-queue/queue/clear"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("workspace body missing %q", want)
 		}
 	}
-	if !found {
-		t.Fatal("follow-up was not recorded with the followUp mode")
+}
+
+func TestClearQueueEndpointReturnsTexts(t *testing.T) {
+	env := newLiveEnv(t, acptest.Script{Delay: 2 * time.Second, MessageChunks: []string{"working"}})
+	id := env.startRun(liveTaskText)
+	waitActivePrompt(t, env)
+
+	steer := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"steer one"}, "mode": {core.DeliverAsSteer}}))
+	_ = steer.Body.Close()
+	if steer.StatusCode != http.StatusOK {
+		t.Fatalf("steer status = %d", steer.StatusCode)
+	}
+	follow := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"follow one"}, "mode": {core.DeliverAsFollowUp}}))
+	_ = follow.Body.Close()
+	if follow.StatusCode != http.StatusOK {
+		t.Fatalf("follow-up status = %d", follow.StatusCode)
+	}
+	rec := env.record(id)
+	for _, item := range mustSnapshot(t, rec) {
+		if item.Kind == "user" {
+			t.Fatalf("optimistic user line recorded before delivery: %+v", item)
+		}
+	}
+
+	clear := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/queue/clear", nil))
+	body, err := io.ReadAll(clear.Body)
+	_ = clear.Body.Close()
+	if err != nil {
+		t.Fatalf("read clear response: %v", err)
+	}
+	if clear.StatusCode != http.StatusOK {
+		t.Fatalf("clear status = %d body = %s", clear.StatusCode, body)
+	}
+	var got core.Queue
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decode clear response %q: %v", body, err)
+	}
+	if len(got.Steering) != 1 || got.Steering[0] != "steer one" {
+		t.Fatalf("steering = %#v", got.Steering)
+	}
+	if len(got.FollowUp) != 1 || got.FollowUp[0] != "follow one" {
+		t.Fatalf("follow-up = %#v", got.FollowUp)
+	}
+}
+
+func TestAbortReturnsQueueTexts(t *testing.T) {
+	env := newLiveEnv(t, acptest.Script{Delay: 2 * time.Second, MessageChunks: []string{"working"}})
+	id := env.startRun(liveTaskText)
+	waitActivePrompt(t, env)
+
+	steer := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"steer abort"}, "mode": {core.DeliverAsSteer}}))
+	_ = steer.Body.Close()
+	follow := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"follow abort"}, "mode": {core.DeliverAsFollowUp}}))
+	_ = follow.Body.Close()
+
+	abort := env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/abort", nil)
+	abort.Header.Set("HX-Request", "true")
+	resp := env.do(abort)
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read abort response: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("abort status = %d body = %s", resp.StatusCode, body)
+	}
+	header := resp.Header.Get("X-Queue-Restored")
+	var got core.Queue
+	if err := json.Unmarshal([]byte(header), &got); err != nil {
+		t.Fatalf("decode abort header %q: %v", header, err)
+	}
+	if len(got.Steering) != 1 || got.Steering[0] != "steer abort" {
+		t.Fatalf("steering = %#v", got.Steering)
+	}
+	if len(got.FollowUp) != 1 || got.FollowUp[0] != "follow abort" {
+		t.Fatalf("follow-up = %#v", got.FollowUp)
+	}
+
+	env2 := newLiveEnv(t, acptest.Script{Delay: 2 * time.Second, MessageChunks: []string{"working"}})
+	id2 := env2.startRun(liveTaskText)
+	waitActivePrompt(t, env2)
+	queued := env2.do(env2.form(http.MethodPost, "/runs/"+url.PathEscape(id2)+"/input", url.Values{"text": {"plain abort"}}))
+	_ = queued.Body.Close()
+	jsonAbort := env2.do(env2.form(http.MethodPost, "/runs/"+url.PathEscape(id2)+"/abort", nil))
+	jsonBody, err := io.ReadAll(jsonAbort.Body)
+	_ = jsonAbort.Body.Close()
+	if err != nil {
+		t.Fatalf("read json abort response: %v", err)
+	}
+	var plain core.Queue
+	if err := json.Unmarshal(jsonBody, &plain); err != nil {
+		t.Fatalf("decode json abort response %q: %v", jsonBody, err)
+	}
+	if len(plain.Steering) != 1 || plain.Steering[0] != "plain abort" {
+		t.Fatalf("plain abort steering = %#v", plain.Steering)
+	}
+}
+
+func TestUserMessageAppendsSingleTranscriptLine(t *testing.T) {
+	env := newLiveEnv(t, acptest.Script{Delay: 200 * time.Millisecond, MessageChunks: []string{"working"}})
+	id := env.startRun(liveTaskText)
+	waitActivePrompt(t, env)
+	resp := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"focus on tests"}, "mode": {core.DeliverAsSteer}}))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("steer status = %d", resp.StatusCode)
+	}
+	rec := env.record(id)
+	acptest.WaitFor(t, 10*time.Second, func() bool {
+		for _, item := range mustSnapshot(t, rec) {
+			if item.Kind == "user" && item.Text == "focus on tests" {
+				return true
+			}
+		}
+		return false
+	}, "the delivered steer line")
+	count := 0
+	for _, item := range mustSnapshot(t, rec) {
+		if item.Kind == "user" && item.Text == "focus on tests" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("user lines for the steer = %d, want 1", count)
 	}
 }

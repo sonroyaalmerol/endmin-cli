@@ -64,6 +64,9 @@ type record struct {
 	ids             map[itemKind]int
 	waiters         map[chan struct{}]struct{}
 	flow            *flowBuilder
+	queue           core.Queue
+	restored        core.Queue
+	restoredSeq     uint64
 }
 
 func newRecord(events <-chan core.Event, run *core.Run, runID string, task core.Task, started time.Time) *record {
@@ -165,6 +168,15 @@ func (r *record) apply(ev core.Event) {
 		if value.ErrorMessage != "" {
 			r.addNoticeLocked(at, "error", "Turn ended with an error", value.ErrorMessage)
 		}
+	case queueData:
+		if ev.Type == eventQueueRestored {
+			r.restored = normalizeQueue(value)
+			r.restoredSeq = r.seq
+			break
+		}
+		r.queue = normalizeQueue(value)
+	case userMessageData:
+		r.addUserLocked(at, value.Text, value.Kind)
 	case textChunkData:
 		if ev.Type == eventThoughtChunk {
 			r.appendChunk(kindThought, at, ev.SessionID, value.Content.Text)
@@ -690,17 +702,32 @@ func (r *record) addRunNotice(level, title, text string) {
 	r.notifyLocked()
 }
 
+func normalizeQueue(q core.Queue) core.Queue {
+	return core.Queue{
+		Steering: append([]string{}, q.Steering...),
+		FollowUp: append([]string{}, q.FollowUp...),
+	}
+}
+
 func (r *record) addUser(text, mode string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.seq++
+	r.addUserLocked(time.Now(), text, mode)
+	r.notifyLocked()
+}
+
+func (r *record) addUserLocked(at time.Time, text, mode string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
 	r.resetChunks()
 	it := r.newItem(kindUser, "")
 	it.Mode = mode
-	it.Text = strings.TrimSpace(text)
-	it.Time = time.Now()
+	it.Text = text
+	it.Time = at
 	it.Updated = r.seq
-	r.notifyLocked()
 }
 
 func (r *record) resolvePermission(reqID, option string) (itemView, bool) {
@@ -811,6 +838,21 @@ func (r *record) flowSnapshot(since uint64) flowDelta {
 	return r.flow.delta(since, r.runID, r.seq, r.ended, r.failed)
 }
 
+func (r *record) restoredMark() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.restoredSeq
+}
+
+func (r *record) restoredSince(seq uint64) (core.Queue, uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.restoredSeq <= seq {
+		return core.Queue{}, seq
+	}
+	return r.restored, r.restoredSeq
+}
+
 func (r *record) statusLocked() statusView {
 	status := statusView{
 		RunID:            r.runID,
@@ -838,6 +880,7 @@ func (r *record) statusLocked() statusView {
 		DiffRemoved:      r.diffRemoved,
 		Terminals:        r.terminalsLocked(),
 		PolicyViolations: r.policyCount,
+		Queue:            r.queue,
 	}
 	if r.ended {
 		status.Status = core.StatusClosed
@@ -871,7 +914,8 @@ func (r *record) statusLocked() statusView {
 		if status.Effort == "" {
 			status.Effort = state.Workflow.Effort
 		}
-		status.Queue = state.Workflow.Queue
+		status.SteeringMode = state.Workflow.SteeringMode
+		status.FollowUpMode = state.Workflow.FollowUpMode
 		if state.Status == core.StatusIdle || state.Status == core.StatusFailed {
 			status.Closable = true
 		}

@@ -337,6 +337,53 @@
     setControlValue(composer.querySelector("[name='effort']"), header.dataset.runEffort);
   };
 
+  let lastRestoredSeq = 0;
+  const restoreQueueText = (value) => {
+    if (!value) return;
+    const input = document.querySelector("[data-composer-input]");
+    if (!input) return;
+    const existing = input.value;
+    input.value = existing ? `${value}\n\n${existing}` : value;
+    grow(input);
+    input.focus();
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const restoreQueue = (queue) => {
+    if (!queue) return;
+    const texts = [];
+    (Array.isArray(queue.steering) ? queue.steering : []).forEach((text) => {
+      if (text) texts.push(text);
+    });
+    (Array.isArray(queue.followUp) ? queue.followUp : []).forEach((text) => {
+      if (text) texts.push(text);
+    });
+    restoreQueueText(texts.join("\n\n"));
+  };
+  const restoreQueueJSON = (raw) => {
+    if (!raw) return;
+    let queue;
+    try {
+      queue = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    restoreQueue(queue);
+  };
+
+  document.addEventListener("htmx:afterRequest", (event) => {
+    const detail = event.detail;
+    if (!detail || !detail.successful) return;
+    const elt = detail.elt;
+    if (!elt || !elt.closest) return;
+    if (elt.closest("[data-queue-restore]")) {
+      restoreQueueJSON(detail.xhr && detail.xhr.responseText);
+      return;
+    }
+    if (elt.closest("[hx-post$='/abort']")) {
+      restoreQueueJSON(detail.xhr && detail.xhr.getResponseHeader("X-Queue-Restored"));
+    }
+  });
+
   document.addEventListener("click", (event) => {
     const dirsToggle = event.target.closest("[data-dirs-toggle]");
     if (dirsToggle) {
@@ -479,6 +526,17 @@
     setSide(readBool(storage.side, false), false);
     applyFilters();
     syncComposer();
+    const signal =
+      event.target && event.target.matches && event.target.matches("#queue-restored-signal")
+        ? event.target
+        : event.target && event.target.querySelector && event.target.querySelector("#queue-restored-signal");
+    if (signal) {
+      const seq = Number(signal.dataset.seq || "0");
+      if (seq !== lastRestoredSeq) {
+        lastRestoredSeq = seq;
+        restoreQueueText(signal.dataset.text || "");
+      }
+    }
     tickDurations();
     follow();
   });
