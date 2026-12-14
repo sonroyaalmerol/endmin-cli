@@ -95,14 +95,18 @@ const (
 
 var errScoutLimit = errors.New("scout result limit reached")
 
+// scoutScope validates a scout search scope. The scope is always a project
+// relative slash path, so anything absolute is rejected, whatever form it takes
+// on the host: a leading slash, a drive letter, or a UNC share.
 func scoutScope(path string) (string, error) {
 	if path == "" {
 		return "", nil
 	}
-	if strings.HasPrefix(path, "/") || filepath.IsAbs(path) {
+	if strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\`) ||
+		filepath.IsAbs(path) || filepath.VolumeName(path) != "" || filepath.IsAbs(filepath.FromSlash(path)) {
 		return "", errors.New(ErrScoutScope)
 	}
-	for part := range strings.SplitSeq(path, "/") {
+	for part := range strings.SplitSeq(filepath.ToSlash(path), "/") {
 		if part == "" || part == "." || part == ".." || skipDir(part) {
 			return "", errors.New(ErrScoutScope)
 		}

@@ -221,7 +221,8 @@ func relativeTo(root, path string) (string, bool) {
 }
 
 func tmpRoots() []string {
-	roots := []string{filepath.Clean(string(filepath.Separator) + "tmp"), filepath.Clean(os.TempDir())}
+	temp := filepath.Clean(os.TempDir())
+	roots := []string{temp, resolve(temp)}
 	seen := make(map[string]bool, len(roots)*2)
 	out := make([]string, 0, len(roots)*2)
 	for _, root := range roots {

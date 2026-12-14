@@ -33,7 +33,7 @@ func CallBridge(ctx context.Context, socketPath, token, tool string, args map[st
 		return BridgeResult{}, errors.New("acptest: nil context")
 	}
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, "unix", socketPath)
+	conn, err := dialer.DialContext(ctx, bridgeNetwork(socketPath), socketPath)
 	if err != nil {
 		return BridgeResult{}, fmt.Errorf("dial bridge: %w", err)
 	}

@@ -490,10 +490,14 @@ func LogLabel(path string, content []byte, modTime time.Time) string {
 	return label + head + LabelSeparator + logTail(path)
 }
 
+// logTail shortens a log path to the part after the last `runs` directory, so
+// the label reads `run-id/file.log` instead of the whole agent directory. The
+// path is normalised to slashes first because a Windows path uses backslashes.
 func logTail(path string) string {
-	parts := strings.Split(path, "/runs/")
+	slashed := filepath.ToSlash(path)
+	parts := strings.Split(slashed, "/runs/")
 	if len(parts) > 1 {
-		return parts[1]
+		return parts[len(parts)-1]
 	}
 	return filepath.Base(path)
 }

@@ -1,5 +1,3 @@
-//go:build unix
-
 package scratch_test
 
 import (
@@ -9,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +29,9 @@ func newDir(t *testing.T) *scratch.Dir {
 	return dir
 }
 
+// TestNewCreatesPrivateDirectory checks the 0o700 scratch directory. POSIX
+// permissions are advisory on Windows, where os.Stat reports a synthesised mode
+// and Chmod cannot deny the owner, so the assertion only runs on Unix.
 func TestNewCreatesPrivateDirectory(t *testing.T) {
 	dir := newDir(t)
 	info, err := os.Stat(dir.Path())
@@ -39,26 +41,33 @@ func TestNewCreatesPrivateDirectory(t *testing.T) {
 	if !info.IsDir() {
 		t.Fatal("scratch path is not a directory")
 	}
+	if runtime.GOOS == "windows" {
+		return
+	}
 	if mode := info.Mode().Perm(); mode != 0o700 {
 		t.Fatalf("mode = %o, want 700", mode)
 	}
 }
 
+// TestMap maps paths under the system temp directory into the scratch dir. The
+// temp root is read from os.TempDir instead of a hardcoded /tmp so the same
+// expectation holds on Windows, where the root is %TEMP%.
 func TestMap(t *testing.T) {
 	dir := newDir(t)
-	outside := filepath.Join(string(filepath.Separator), "endmin-scratch-outside", "file.txt")
+	temp := filepath.Clean(os.TempDir())
+	outside := filepath.Join(filepath.VolumeName(temp)+string(filepath.Separator), "endmin-scratch-outside", "file.txt")
 	tests := []struct {
 		name string
 		path string
 		want string
 		ok   bool
 	}{
-		{name: "tmp file", path: "/tmp/endmin-scratch/a.txt", want: filepath.Join(dir.Path(), "endmin-scratch", "a.txt"), ok: true},
-		{name: "tmp root", path: "/tmp", want: dir.Path(), ok: true},
-		{name: "nested tmp", path: "/tmp/a/b/c", want: filepath.Join(dir.Path(), "a", "b", "c"), ok: true},
-		{name: "cleaned tmp", path: "/tmp/a/../b", want: filepath.Join(dir.Path(), "b"), ok: true},
+		{name: "tmp file", path: filepath.Join(temp, "endmin-scratch", "a.txt"), want: filepath.Join(dir.Path(), "endmin-scratch", "a.txt"), ok: true},
+		{name: "tmp root", path: temp, want: dir.Path(), ok: true},
+		{name: "nested tmp", path: filepath.Join(temp, "a", "b", "c"), want: filepath.Join(dir.Path(), "a", "b", "c"), ok: true},
+		{name: "cleaned tmp", path: temp + string(filepath.Separator) + "a" + string(filepath.Separator) + ".." + string(filepath.Separator) + "b", want: filepath.Join(dir.Path(), "b"), ok: true},
 		{name: "non tmp", path: outside, want: "", ok: false},
-		{name: "escape", path: "/tmp/../endmin-scratch-outside/file.txt", want: "", ok: false},
+		{name: "escape", path: temp + string(filepath.Separator) + ".." + string(filepath.Separator) + "endmin-scratch-outside" + string(filepath.Separator) + "file.txt", want: "", ok: false},
 		{name: "already inside", path: filepath.Join(dir.Path(), "nested", "a.txt"), want: filepath.Join(dir.Path(), "nested", "a.txt"), ok: true},
 		{name: "already inside root", path: dir.Path(), want: dir.Path(), ok: true},
 		{name: "empty", path: "", want: "", ok: false},
@@ -73,7 +82,14 @@ func TestMap(t *testing.T) {
 	}
 }
 
+// TestCloseRemovesNestedFilesWithReadOnlyDirs proves Close can recover from a
+// read-only directory. Windows ACLs do not derive from the mode bits Chmod sets,
+// so making a directory read-only there is a no-op and the recovery path cannot
+// be exercised; the assertion is Unix only.
 func TestCloseRemovesNestedFilesWithReadOnlyDirs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("read-only directories need POSIX permission bits")
+	}
 	parent := t.TempDir()
 	dir, err := scratch.New(parent)
 	if err != nil {
@@ -228,9 +244,14 @@ func TestNewLeavesNoPendingDir(t *testing.T) {
 	}
 }
 
+// deadPID returns the pid of a process that has already exited. The helper is
+// the Go toolchain itself rather than `true`, because Windows has no `true`
+// binary on PATH; asking the test binary to re-run a no-op instead keeps the
+// helper portable without depending on an external shell.
 func deadPID(t *testing.T) int {
 	t.Helper()
-	command := exec.Command("true")
+	command := exec.Command(os.Args[0], "-test.run=^$")
+	command.Env = append(os.Environ(), "ENDMIN_TEST_DEAD_PID=1")
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}

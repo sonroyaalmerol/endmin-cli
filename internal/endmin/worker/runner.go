@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -60,7 +59,7 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 	cmd := exec.Command(name, args...)
 	cmd.Dir = opts.Cwd
 	cmd.Stdin = opts.Stdin
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	prepareCmd(cmd)
 	cmd.Env = r.Env
 	if opts.Env != nil {
 		base := r.Env
@@ -80,6 +79,7 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 	if err := cmd.Start(); err != nil {
 		return Result{Stderr: err.Error(), Code: 1}, nil
 	}
+	tree := attachTree(cmd.Process)
 
 	state := &streamState{maxBuffer: opts.MaxBuffer}
 	var readers sync.WaitGroup
@@ -95,27 +95,26 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 
 	reaped := make(chan struct{})
 	var killMu sync.Mutex
+	var killErr error
 	exited := false
-	kill := func(sig syscall.Signal) {
+	kill := func(force bool) {
 		killMu.Lock()
 		defer killMu.Unlock()
 		if !exited {
-			if err := syscall.Kill(-cmd.Process.Pid, sig); err != nil {
-				return
-			}
+			killErr = errors.Join(killErr, terminateTree(tree, force))
 		}
 	}
 	go func() {
 		select {
 		case <-runCtx.Done():
 			state.markKilled()
-			kill(syscall.SIGTERM)
+			kill(false)
 			timer := time.NewTimer(forceKillDelay)
+			defer timer.Stop()
 			select {
 			case <-reaped:
-				timer.Stop()
 			case <-timer.C:
-				kill(syscall.SIGKILL)
+				kill(true)
 			}
 		case <-reaped:
 		}
@@ -125,9 +124,13 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 	waitExited(cmd.Process.Pid)
 	killMu.Lock()
 	exited = true
+	// The kill goroutine can no longer touch the tree once exited is set and the
+	// mutex is released, so its accumulated failure can be read without a race.
+	signalErr := killErr
 	killMu.Unlock()
 	waitErr := cmd.Wait()
 	close(reaped)
+	treeErr := errors.Join(signalErr, tree.Close())
 
 	res := Result{
 		Stdout:    state.stdoutText(),
@@ -148,7 +151,7 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 			res.Code = 1
 		}
 	}
-	return res, nil
+	return res, treeErr
 }
 
 type streamState struct {

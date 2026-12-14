@@ -6,8 +6,11 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"syscall"
+	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/proctree"
 )
 
 const (
@@ -47,12 +50,31 @@ func Run(ctx context.Context, dir string, argv []string, env []string, timeout t
 	}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	proctree.Prepare(cmd)
+	var treeMu sync.Mutex
+	var tree *proctree.Tree
 	cmd.Cancel = func() error {
+		treeMu.Lock()
+		attached := tree
+		treeMu.Unlock()
+		if attached != nil {
+			return attached.Kill()
+		}
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
 		return KillGroup(cmd)
 	}
 	cmd.WaitDelay = KillGrace
-	runErr := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return Result{}, err
+	}
+	attached, attachErr := proctree.Attach(cmd.Process)
+	treeMu.Lock()
+	tree = attached
+	treeMu.Unlock()
+	runErr := cmd.Wait()
+	treeErr := errors.Join(errs.IgnoreClosed(attachErr), tree.Close())
 	result := Result{
 		Stdout:     stdout.String(),
 		Stderr:     stderr.String(),
@@ -64,21 +86,19 @@ func Run(ctx context.Context, dir string, argv []string, env []string, timeout t
 		if exitError, ok := errors.AsType[*exec.ExitError](runErr); ok {
 			result.Code = exitError.ExitCode()
 		} else {
-			return Result{}, runErr
+			return Result{}, errors.Join(runErr, treeErr)
 		}
 	}
-	return result, nil
+	return result, treeErr
 }
 
+// KillGroup kills the process group of cmd, which must have been prepared by
+// proctree.Prepare.
 func KillGroup(cmd *exec.Cmd) error {
 	if cmd.Process == nil {
 		return os.ErrProcessDone
 	}
-	err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	if errors.Is(err, syscall.ESRCH) {
-		return os.ErrProcessDone
-	}
-	return err
+	return proctree.KillGroup(cmd.Process.Pid)
 }
 
 type CapWriter struct {

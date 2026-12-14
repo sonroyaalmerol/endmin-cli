@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -69,13 +70,23 @@ func editFileTool(w workspace) Tool {
 			if err != nil {
 				return "", err
 			}
-			content := string(data)
-			offsets := matchOffsets(content, parsed.Old)
+			// A file authored on Windows ends every line with CRLF, while the model
+			// quotes the lines it saw with LF. Match and diff against the LF form so
+			// a CRLF file needs no special quoting, then restore CRLF on write so the
+			// edit does not silently rewrite every line ending in the file.
+			crlf := hasCRLF(data)
+			content := strings.ReplaceAll(string(data), "\r\n", "\n")
+			old := strings.ReplaceAll(parsed.Old, "\r\n", "\n")
+			replacement := strings.ReplaceAll(parsed.New, "\r\n", "\n")
+			if old == replacement {
+				return "", errors.New("the old and new strings are identical")
+			}
+			offsets := matchOffsets(content, old)
 			if parsed.ExpectedCount > 0 && len(offsets) != parsed.ExpectedCount {
 				return "", fmt.Errorf("expected %d occurrence(s) of the old string in %s, found %d", parsed.ExpectedCount, parsed.Path, len(offsets))
 			}
 			if len(offsets) == 0 {
-				if lineNo, line, ok := closestLine(content, parsed.Old); ok {
+				if lineNo, line, ok := closestLine(content, old); ok {
 					return "", fmt.Errorf("the old string does not occur in %s\nclosest line %d: %s", parsed.Path, lineNo, line)
 				}
 				return "", fmt.Errorf("the old string does not occur in %s", parsed.Path)
@@ -91,14 +102,28 @@ func editFileTool(w workspace) Tool {
 			if !parsed.ReplaceAll {
 				selected = offsets[:1]
 			}
-			updated, changes := applyEdits(content, parsed.Old, parsed.New, selected)
+			updated, changes := applyEdits(content, old, replacement, selected)
 			diff := formatUnifiedDiff(parsed.Path, content, updated, changes)
-			if err := os.WriteFile(resolved, []byte(updated), info.Mode().Perm()); err != nil {
+			out := updated
+			if crlf {
+				out = strings.ReplaceAll(updated, "\n", "\r\n")
+			}
+			if err := os.WriteFile(resolved, []byte(out), info.Mode().Perm()); err != nil {
 				return "", err
 			}
 			return diff + fmt.Sprintf("\nreplaced %d occurrence(s)", len(selected)), nil
 		},
 	}
+}
+
+// hasCRLF reports whether the file uses Windows line endings. A file counts as
+// CRLF when its first line break is a CRLF: mixed files are rare, and rewriting
+// every break to the first one found is the least surprising repair.
+func hasCRLF(data []byte) bool {
+	if index := bytes.IndexByte(data, '\n'); index > 0 {
+		return data[index-1] == '\r'
+	}
+	return false
 }
 
 func matchOffsets(content, old string) []int {

@@ -57,6 +57,57 @@ func TestDiscoverFollowsShellWrapper(t *testing.T) {
 	}
 }
 
+// TestDiscoverFollowsCmdShim covers the npm/yarn launcher form Windows users
+// get: a `.cmd` shim that points at the real binary through `%~dp0` rather than
+// a `#!` shebang.
+func TestDiscoverFollowsCmdShim(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "lib", "agy.exe")
+	if err := os.MkdirAll(filepath.Dir(real), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(real, []byte("bin "+ConsumerClientID+" x "+testSecret), 0o700); err != nil {
+		t.Fatalf("write the binary: %v", err)
+	}
+	shim := filepath.Join(dir, "agy.cmd")
+	script := "@echo off\r\n\"%~dp0lib\\agy.exe\" %*\r\n"
+	if err := os.WriteFile(shim, []byte(script), 0o700); err != nil {
+		t.Fatalf("write the shim: %v", err)
+	}
+	creds, err := NewSource("", "", shim).Credentials()
+	if err != nil {
+		t.Fatalf("credentials: %v", err)
+	}
+	if len(creds.Secrets) != 1 || creds.Secrets[0] != testSecret {
+		t.Fatalf("secrets = %v", creds.Secrets)
+	}
+}
+
+// TestDiscoverFollowsPowerShellShim covers `.ps1` launchers, which reach their
+// payload through `$PSScriptRoot` and the `&` call operator.
+func TestDiscoverFollowsPowerShellShim(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "lib", "agy.exe")
+	if err := os.MkdirAll(filepath.Dir(real), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(real, []byte("bin "+ConsumerClientID+" x "+testSecret), 0o700); err != nil {
+		t.Fatalf("write the binary: %v", err)
+	}
+	shim := filepath.Join(dir, "agy.ps1")
+	script := "#!/usr/bin/env pwsh\r\n& \"$PSScriptRoot/lib/agy.exe\" @args\r\n"
+	if err := os.WriteFile(shim, []byte(script), 0o700); err != nil {
+		t.Fatalf("write the shim: %v", err)
+	}
+	creds, err := NewSource("", "", shim).Credentials()
+	if err != nil {
+		t.Fatalf("credentials: %v", err)
+	}
+	if len(creds.Secrets) != 1 || creds.Secrets[0] != testSecret {
+		t.Fatalf("secrets = %v", creds.Secrets)
+	}
+}
+
 func TestWrapperTargetRejectsVariables(t *testing.T) {
 	path := writeFile(t, []byte("#!/bin/sh\nexec \"$HOME/agy\" \"$@\"\n"))
 	if got := wrapperTarget(path); got != "" {

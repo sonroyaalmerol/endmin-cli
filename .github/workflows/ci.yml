@@ -15,7 +15,14 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -30,6 +37,7 @@ jobs:
           go build ./cmd/endmin-web
 
       - name: Check pipeline stdlib-only invariant
+        if: runner.os == 'Linux'
         run: |
           pipeline=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./internal/endmin/pipeline |
             grep -v '^$' | grep -v '^github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline$' || true)
@@ -43,3 +51,23 @@ jobs:
 
       - name: Test (with acpcheck)
         run: go test -count=1 -tags acpcheck ./...
+
+      - name: Cross-compile release targets
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          targets=(
+            "linux amd64"
+            "linux arm64"
+            "darwin amd64"
+            "darwin arm64"
+            "windows amd64"
+            "windows arm64"
+          )
+          for target in "${targets[@]}"; do
+            read -r goos goarch <<< "$target"
+            GOOS="$goos" GOARCH="$goarch" go build -o /dev/null ./cmd/endmin-cli
+            GOOS="$goos" GOARCH="$goarch" go build -o /dev/null ./cmd/endmin-web
+          done

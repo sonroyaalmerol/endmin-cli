@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -91,6 +92,128 @@ func TestTypedHelpers(t *testing.T) {
 	}
 	if _, err := store.Int("agy.path"); err == nil {
 		t.Fatal("Int on a string key must fail")
+	}
+}
+
+func TestAgyLifecycleDefaults(t *testing.T) {
+	store := open(t, t.TempDir())
+	for _, tc := range []struct{ key, want string }{
+		{"agy.auto_install", "true"},
+		{"agy.auto_update", "true"},
+		{"agy.update_interval", "24h0m0s"},
+		{"agy.retry_interval", "15m0s"},
+		{"agy.install_base_url", ""},
+	} {
+		entry, err := store.Get(tc.key)
+		if err != nil {
+			t.Fatalf("Get(%q) err = %v", tc.key, err)
+		}
+		if entry.Value != tc.want || entry.Source != settings.SourceDefault {
+			t.Fatalf("%s default = %+v, want %q from default", tc.key, entry, tc.want)
+		}
+	}
+	if got, err := store.Bool("agy.auto_install"); err != nil || !got {
+		t.Fatalf("Bool(agy.auto_install) = %v, %v, want true", got, err)
+	}
+	if got, err := store.Bool("agy.auto_update"); err != nil || !got {
+		t.Fatalf("Bool(agy.auto_update) = %v, %v, want true", got, err)
+	}
+	if got, err := store.Duration("agy.update_interval"); err != nil || got != 24*time.Hour {
+		t.Fatalf("Duration(agy.update_interval) = %v, %v, want 24h", got, err)
+	}
+	if got, err := store.Duration("agy.retry_interval"); err != nil || got != 15*time.Minute {
+		t.Fatalf("Duration(agy.retry_interval) = %v, %v, want 15m", got, err)
+	}
+	if got, err := store.String("agy.install_base_url"); err != nil || got != "" {
+		t.Fatalf("String(agy.install_base_url) = %q, %v, want empty", got, err)
+	}
+}
+
+func TestAgyLifecycleParsing(t *testing.T) {
+	store := open(t, t.TempDir())
+	for _, tc := range []struct{ key, raw, want string }{
+		{"agy.auto_install", " FALSE ", "false"},
+		{"agy.auto_update", "0", "false"},
+		{"agy.update_interval", "0s", "0s"},
+		{"agy.update_interval", "90m", "1h30m0s"},
+		{"agy.retry_interval", "0s", "0s"},
+		{"agy.retry_interval", " 5m ", "5m0s"},
+		{"agy.install_base_url", "  https://example.test/cli  ", "https://example.test/cli"},
+	} {
+		if err := store.Set(tc.key, tc.raw); err != nil {
+			t.Fatalf("Set(%q, %q) err = %v", tc.key, tc.raw, err)
+		}
+		entry, err := store.Get(tc.key)
+		if err != nil {
+			t.Fatalf("Get(%q) err = %v", tc.key, err)
+		}
+		if entry.Value != tc.want || entry.Source != settings.SourceDB {
+			t.Fatalf("%s = %+v, want %q from db", tc.key, entry, tc.want)
+		}
+	}
+	if got, err := store.Duration("agy.update_interval"); err != nil || got != 90*time.Minute {
+		t.Fatalf("Duration(agy.update_interval) = %v, %v, want 1h30m", got, err)
+	}
+	if got, err := store.Duration("agy.retry_interval"); err != nil || got != 5*time.Minute {
+		t.Fatalf("Duration(agy.retry_interval) = %v, %v, want 5m", got, err)
+	}
+	if got, err := store.String("agy.install_base_url"); err != nil || got != "https://example.test/cli" {
+		t.Fatalf("String(agy.install_base_url) = %q, %v, want the trimmed override", got, err)
+	}
+	if got, err := store.Bool("agy.auto_update"); err != nil || got {
+		t.Fatalf("Bool(agy.auto_update) = %v, %v, want false", got, err)
+	}
+}
+
+func TestAgyLifecycleRejectsInvalidValues(t *testing.T) {
+	dir := t.TempDir()
+	store := open(t, dir)
+	for _, tc := range []struct{ key, raw string }{
+		{"agy.auto_install", "maybe"},
+		{"agy.auto_update", "sometimes"},
+		{"agy.update_interval", "soon"},
+		{"agy.update_interval", "-1h"},
+		{"agy.retry_interval", "later"},
+		{"agy.retry_interval", "-5m"},
+	} {
+		if err := store.Set(tc.key, tc.raw); err == nil {
+			t.Fatalf("Set(%q, %q) must fail", tc.key, tc.raw)
+		}
+	}
+	other := open(t, dir)
+	for _, key := range []string{"agy.auto_install", "agy.auto_update", "agy.update_interval", "agy.retry_interval", "agy.install_base_url"} {
+		entry, err := other.Get(key)
+		if err != nil {
+			t.Fatalf("Get(%q) err = %v", key, err)
+		}
+		if entry.Source != settings.SourceDefault {
+			t.Fatalf("%s was written as %q", entry.Key, entry.Value)
+		}
+	}
+}
+
+func TestAgyLifecycleKeysAreLocalOnly(t *testing.T) {
+	for _, key := range []string{"agy.auto_install", "agy.auto_update", "agy.update_interval", "agy.retry_interval", "agy.install_base_url"} {
+		def, ok := settings.Lookup(key)
+		if !ok {
+			t.Fatalf("%q is not registered", key)
+		}
+		if def.RemoteWritable {
+			t.Fatalf("%q must not be writable from a remote client", key)
+		}
+		if def.Apply != settings.ApplyRestart {
+			t.Fatalf("%q apply = %v, want restart", key, def.Apply)
+		}
+	}
+	def, ok := settings.Lookup("agy.update_interval")
+	if !ok || def.Kind != settings.KindDuration {
+		t.Fatalf("agy.update_interval = %+v, want a duration", def)
+	}
+	if retry, ok := settings.Lookup("agy.retry_interval"); !ok || retry.Kind != settings.KindDuration {
+		t.Fatalf("agy.retry_interval = %+v, want a duration", retry)
+	}
+	if base, ok := settings.Lookup("agy.install_base_url"); !ok || base.Kind != settings.KindString {
+		t.Fatalf("agy.install_base_url = %+v, want a string", base)
 	}
 }
 

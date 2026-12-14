@@ -1,7 +1,6 @@
 package llm
 
 import (
-	"path"
 	"slices"
 	"strings"
 )
@@ -227,6 +226,24 @@ func skipShellHeredocs(command string, newline int, docs []shellHeredoc) int {
 	return position - 1
 }
 
+// shellBaseName returns the command name of a token with both separator styles
+// stripped and any Windows executable suffix removed, so `C:\bin\cat.exe`,
+// `./cat` and `cat` all normalize to `cat`. The lowercased name is what the
+// switch tables match against.
+func shellBaseName(token string) string {
+	trimmed := token
+	if index := strings.LastIndexAny(trimmed, `/\`); index >= 0 {
+		trimmed = trimmed[index+1:]
+	}
+	lower := strings.ToLower(trimmed)
+	for _, suffix := range []string{".exe", ".cmd", ".bat", ".ps1"} {
+		if strings.HasSuffix(lower, suffix) {
+			return strings.TrimSuffix(lower, suffix)
+		}
+	}
+	return lower
+}
+
 func shellGuardTool(segment shellSegment) (string, bool) {
 	fields := shellFields(segment.text)
 	index := 0
@@ -236,7 +253,7 @@ func shellGuardTool(segment shellSegment) (string, bool) {
 			index++
 			continue
 		}
-		switch path.Base(token) {
+		switch shellBaseName(token) {
 		case "sudo", "env", "command", "time", "nohup", "exec":
 			index++
 			continue
@@ -246,8 +263,9 @@ func shellGuardTool(segment shellSegment) (string, bool) {
 	if index >= len(fields) {
 		return "", false
 	}
-	argv0 := path.Base(fields[index])
+	argv0 := shellBaseName(fields[index])
 	args := fields[index+1:]
+	argv0 = windowsAliasCommand(argv0)
 	switch argv0 {
 	case "git", "go", "make", "task", "npm", "pnpm", "yarn", "cargo", "gofmt", "staticcheck", "golangci-lint", "echo", "printf":
 		return "", false
@@ -302,8 +320,44 @@ func shellGuardTool(segment shellSegment) (string, bool) {
 		if readsShellScriptFromStdin(args) {
 			return "write", true
 		}
+	case "get-content":
+		if !segment.piped && hasShellFileArg(args) {
+			return "read_file", true
+		}
+	case "get-childitem":
+		return "glob_files", true
+	case "select-string":
+		if !segment.piped {
+			return "grep_search", true
+		}
+	case "set-content":
+		return "write", true
 	}
 	return "", false
+}
+
+// windowsAliasCommand folds the PowerShell aliases and cmd.exe built-ins that
+// shadow the Unix commands the guard already recognizes onto their canonical
+// cmdlet names. `gc`, `gci`, `sls` and `sc` are the default PowerShell
+// aliases; `type`, `dir` and `findstr` are the cmd.exe equivalents.
+func windowsAliasCommand(name string) string {
+	switch name {
+	case "gc":
+		return "get-content"
+	case "gci":
+		return "get-childitem"
+	case "sls":
+		return "select-string"
+	case "sc":
+		return "set-content"
+	case "type":
+		return "get-content"
+	case "dir":
+		return "get-childitem"
+	case "findstr":
+		return "select-string"
+	}
+	return name
 }
 
 func shellGuardInner(segment shellSegment) []shellSegment {
@@ -315,7 +369,7 @@ func shellGuardInner(segment shellSegment) []shellSegment {
 			index++
 			continue
 		}
-		switch path.Base(token) {
+		switch shellBaseName(token) {
 		case "sudo", "env", "command", "time", "nohup", "exec":
 			index++
 			continue
@@ -325,8 +379,9 @@ func shellGuardInner(segment shellSegment) []shellSegment {
 	if index >= len(fields) {
 		return nil
 	}
-	argv0 := path.Base(fields[index])
+	argv0 := shellBaseName(fields[index])
 	args := fields[index+1:]
+	argv0 = windowsAliasCommand(argv0)
 	switch argv0 {
 	case "eval":
 		if len(args) == 0 {
@@ -343,6 +398,12 @@ func shellGuardInner(segment shellSegment) []shellSegment {
 			return nil
 		}
 		return wrapShellSegments(rest[0], segment.piped)
+	case "powershell", "pwsh", "cmd":
+		inner, ok := windowsWrapperCommand(argv0, args)
+		if !ok {
+			return nil
+		}
+		return wrapShellSegments(inner, segment.piped)
 	case "xargs":
 		rest := shellXargsCommand(args)
 		if len(rest) == 0 {
@@ -369,6 +430,41 @@ func shellGuardInner(segment shellSegment) []shellSegment {
 		return wrapShellSegments(strings.Join(rest, " "), segment.piped)
 	}
 	return nil
+}
+
+// windowsWrapperCommand returns the script a PowerShell or cmd.exe wrapper was
+// asked to run. Both accept their command after a short or long flag, and
+// PowerShell also accepts the whole script as the first bare argument.
+func windowsWrapperCommand(argv0 string, args []string) (string, bool) {
+	switch argv0 {
+	case "cmd":
+		index := 0
+		for index < len(args) && strings.HasPrefix(args[index], "/") && len(args[index]) == 2 {
+			index++
+		}
+		if index >= len(args) {
+			return "", false
+		}
+		return strings.Join(args[index:], " "), true
+	default:
+		index := 0
+		for index < len(args) {
+			arg := strings.ToLower(args[index])
+			switch arg {
+			case "-c", "-command", "--command", "-encodedcommand", "-ec":
+				index++
+				if index >= len(args) {
+					return "", false
+				}
+				return args[index], true
+			case "-noprofile", "-noninteractive", "-nologo", "-noexit", "-sta", "-mta":
+				index++
+			default:
+				return args[index], true
+			}
+		}
+		return "", false
+	}
 }
 
 func wrapShellSegments(command string, piped bool) []shellSegment {
@@ -651,7 +747,7 @@ func onlyMutatingFind(args []string) bool {
 		if index+1 >= len(args) {
 			return false
 		}
-		command := path.Base(args[index+1])
+		command := shellBaseName(args[index+1])
 		switch command {
 		case "rm", "chmod", "chown", "mv", "cp", "touch":
 			mutating = true

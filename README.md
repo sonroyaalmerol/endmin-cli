@@ -4,6 +4,22 @@
 
 endmin-cli is a headless Go harness and workflow engine for Antigravity's `agy`, generic ACP agents and OpenAI-compatible APIs. It runs a governed Research → Design → Plan → Execute pipeline and exposes it through an interactive TUI, a JSON-RPC stdio server, a multi-user Web UI and an embeddable Go library. The engine owns prompt text, stage transitions and permissions; frontends can steer, answer permissions and abort, but never inject a prompt.
 
+## Install
+
+Linux / macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/sonroyaalmerol/endmin-cli/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/sonroyaalmerol/endmin-cli/main/install.ps1 | iex
+```
+
+Both installers verify the release SHA-256 checksum and install `endmin-cli` and `endmin-web` (into `~/.local/bin` on Linux/macOS and `%LOCALAPPDATA%\endmin\bin` on Windows). Override with `ENDMIN_VERSION` (e.g. `v0.1.0`) or `ENDMIN_INSTALL_DIR`; set `ENDMIN_NO_MODIFY_PATH=1` on Windows to skip updating the user `PATH`.
+
 ## Build & CLI Usage
 
 ```sh
@@ -166,6 +182,35 @@ go test ./...
 go test -tags acpcheck ./...
 ENDMIN_E2E=1 go test ./e2e -run TestAgyResearchTurn -v
 ```
+
+Everything builds and runs on Linux, macOS and Windows. The only platform-specific inputs are the shell the `bash` tool starts, the IPC transport between the host and the `mcp-bridge` subcommand, and the process-tree primitives:
+
+- **Shell.** `bash` is used when it is on `PATH`; otherwise `pwsh`/`powershell` and finally `cmd.exe`. Set `ENDMIN_SHELL` to pin one, for example `ENDMIN_SHELL="pwsh -NoLogo"`.
+- **IPC.** Unix hosts pass a `bridge.sock` path; Windows uses an ephemeral loopback TCP port. Both authenticate the first line with `ENDMIN_BRIDGE_TOKEN`.
+- **Process trees.** Unix uses process groups and POSIX signals; Windows uses `CREATE_NEW_PROCESS_GROUP` plus a Job Object with `KILL_ON_JOB_CLOSE`.
+
+`./scripts/lint.sh` is a POSIX shell script. On Windows run the same checks directly in PowerShell or `cmd.exe`:
+
+```powershell
+git grep -n -e 'context\.TODO(' -e '<-time\.After(' -- '*.go' ':(exclude)**/testdata/**'
+go vet ./...
+go test -count=1 -tags acpcheck ./...
+go test -count=1 -run 'TestRulesAreEnforced|TestCheckerCatchesFixture' ./internal/lint
+staticcheck ./...
+errcheck ./...
+```
+
+Cross-compile and vet the Windows build from any host:
+
+```sh
+GOOS=windows GOARCH=amd64 go build ./...
+GOOS=windows GOARCH=amd64 go vet ./...
+for pkg in $(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./...); do
+	GOOS=windows GOARCH=amd64 go test -c -o /dev/null "$pkg"
+done
+```
+
+Cross-compilation proves the build, but the Win32 paths (Job Objects, `LockFileEx`, `FILE_SHARE_DELETE` compaction, NTFS junctions, `CTRL_BREAK_EVENT`) need a Windows host or a `windows-latest` CI runner to exercise at runtime.
 
 `acp.Conn` borrows rather than copies the inbound line: `params`, `result` and `sessionUpdate` raw bytes handed to handlers are read-only slices of that line and stay valid indefinitely, so a handler that keeps or mutates them must copy first. `acp/borrow.go` probes at startup whether `encoding/json` still aliases, and `internal/borrowcheck/on.go` hashes a borrowed buffer across each synchronous handler call under `-tags acpcheck`, panicking on mutation.
 

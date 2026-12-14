@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
@@ -215,12 +214,12 @@ func (p *Process) close(ctx context.Context) error {
 	exited, waitErr := p.waitExit(ctx, closeStdinWait)
 	if !exited {
 		if waitErr != nil {
-			err = errors.Join(err, p.signal(syscall.SIGKILL), waitErr, p.waitKill(ctx))
+			err = errors.Join(err, p.kill(), waitErr, p.waitKill(ctx))
 		} else {
-			err = errors.Join(err, p.signal(syscall.SIGTERM))
+			err = errors.Join(err, p.terminate())
 			exited, waitErr = p.waitExit(ctx, termWait)
 			if !exited {
-				err = errors.Join(err, p.signal(syscall.SIGKILL), waitErr, p.waitKill(ctx))
+				err = errors.Join(err, p.kill(), waitErr, p.waitKill(ctx))
 			}
 		}
 	}
@@ -251,14 +250,18 @@ func (p *Process) waitKill(ctx context.Context) error {
 	}
 }
 
-func (p *Process) signal(sig os.Signal) error {
+func (p *Process) terminate() error {
 	if p.command == nil {
 		return nil
 	}
-	if sig == syscall.SIGKILL {
-		return errs.IgnoreClosed(killTree(p.command))
+	return errs.IgnoreClosed(termTree(p.command))
+}
+
+func (p *Process) kill() error {
+	if p.command == nil {
+		return nil
 	}
-	return errs.IgnoreClosed(p.command.Signal(sig))
+	return errs.IgnoreClosed(killTree(p.command))
 }
 
 func (p *Process) Kill() error {
@@ -266,6 +269,20 @@ func (p *Process) Kill() error {
 		return nil
 	}
 	return killTree(p.command)
+}
+
+func processOf(cmd Command) *os.Process {
+	switch value := cmd.(type) {
+	case execCommand:
+		if value.cmd != nil {
+			return value.cmd.Process
+		}
+	case *execCommand:
+		if value != nil && value.cmd != nil {
+			return value.cmd.Process
+		}
+	}
+	return nil
 }
 
 func (p *Process) ExitErr() error {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -168,7 +169,7 @@ func resolveSkillFile(dir, path string) (string, bool) {
 		return "", false
 	}
 	target, err := filepath.EvalSymlinks(filepath.Join(dir, filepath.FromSlash(path)))
-	if err != nil || !strings.HasPrefix(target, root+string(filepath.Separator)) {
+	if err != nil || !withinRoot(root, target) {
 		return "", false
 	}
 	info, err := os.Lstat(target)
@@ -176,4 +177,18 @@ func resolveSkillFile(dir, path string) (string, bool) {
 		return "", false
 	}
 	return target, true
+}
+
+// withinRoot reports whether target is a strict descendant of root. It compares
+// with filepath.Rel instead of a string prefix so the check works where the
+// separator or the case of the two paths differs, as on Windows.
+func withinRoot(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel == "." || filepath.IsAbs(rel) {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		rel = strings.ToLower(rel)
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

@@ -50,8 +50,20 @@ func (e *Engine) workflowRead(raw json.RawMessage) (ToolResult, error) {
 	return ToolResult{Text: windowWorkflowLines(string(data), params.Offset, params.Limit)}, nil
 }
 
-func windowWorkflowLines(text string, offset, limit int) string {
+// splitCRLFLines splits text into lines and drops the carriage return that
+// Windows files leave in front of every newline. Tool output is LF terminated,
+// so a file read from a CRLF checkout would otherwise carry a stray `\r` at the
+// end of every line and defeat anchored patterns and line comparisons.
+func splitCRLFLines(text string) []string {
 	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimSuffix(line, "\r")
+	}
+	return lines
+}
+
+func windowWorkflowLines(text string, offset, limit int) string {
+	lines := splitCRLFLines(text)
 	if offset > 1 {
 		if offset > len(lines) {
 			return ""
@@ -174,7 +186,7 @@ func (e *Engine) workflowGrep(ctx context.Context, raw json.RawMessage) (ToolRes
 		if err != nil {
 			return nil
 		}
-		for index, line := range strings.Split(string(data), "\n") {
+		for index, line := range splitCRLFLines(string(data)) {
 			if !matcher.MatchString(line) {
 				continue
 			}

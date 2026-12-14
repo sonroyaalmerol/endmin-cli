@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 )
 
 func Write(path string, data []byte, perm fs.FileMode) (err error) {
@@ -27,13 +26,13 @@ func Write(path string, data []byte, perm fs.FileMode) (err error) {
 	if err = f.Sync(); err != nil {
 		return errors.Join(err, f.Close())
 	}
-	if err = f.Chmod(perm); err != nil {
+	if err = chmodFile(f, perm); err != nil {
 		return errors.Join(err, f.Close())
 	}
 	if err = f.Close(); err != nil {
 		return err
 	}
-	if err = os.Rename(tmp, path); err != nil {
+	if err = replaceFile(tmp, path); err != nil {
 		return err
 	}
 	tmp = ""
@@ -41,16 +40,4 @@ func Write(path string, data []byte, perm fs.FileMode) (err error) {
 		return err
 	}
 	return nil
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	syncErr := d.Sync()
-	if errors.Is(syncErr, syscall.EINVAL) || errors.Is(syncErr, syscall.ENOTSUP) || errors.Is(syncErr, syscall.EBADF) {
-		syncErr = nil
-	}
-	return errors.Join(syncErr, d.Close())
 }

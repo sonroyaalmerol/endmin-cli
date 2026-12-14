@@ -3,10 +3,25 @@ package pathguard_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
+
+// symlink creates link -> target, skipping the test when the host cannot create
+// the link. Windows needs Developer Mode or the SeCreateSymbolicLinkPrivilege,
+// so an unprivileged CI runner genuinely cannot exercise the symlink path.
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		t.Fatal(err)
+	}
+}
 
 func TestResolveExisting(t *testing.T) {
 	root := t.TempDir()
@@ -15,9 +30,7 @@ func TestResolveExisting(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(root, "link")
-	if err := os.Symlink(real, link); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, real, link)
 	file := filepath.Join(real, "file.txt")
 	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
@@ -133,9 +146,7 @@ func TestWithinRejectsSymlinkEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(root, "escape")
-	if err := os.Symlink(outside, link); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, outside, link)
 	resolved, err := pathguard.ResolveExisting(filepath.Join(link, "secret.txt"))
 	if err != nil {
 		t.Fatal(err)
@@ -200,6 +211,32 @@ func TestNormalizeDirs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestWithinAndNormalizeDirsAreCaseInsensitiveOnWindows pins the Windows-only
+// behaviour: NTFS compares path components case-insensitively, so `C:\Work` and
+// `c:\work` name the same directory and must not be treated as distinct roots.
+func TestWithinAndNormalizeDirsAreCaseInsensitiveOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("case-insensitive path comparison is Windows only")
+	}
+	root := filepath.Join(t.TempDir(), "Root")
+	if !pathguard.Within(root, filepath.Join(root, "Child")) {
+		t.Fatalf("a child of %q was rejected", root)
+	}
+	if !pathguard.Within(strings.ToUpper(root), filepath.Join(root, "Child")) {
+		t.Fatalf("an upper-cased root was rejected")
+	}
+	if pathguard.Within(root, filepath.Join(root, "..", "Outside")) {
+		t.Fatalf("an escape from %q was accepted", root)
+	}
+	dirs := pathguard.NormalizeDirs(
+		[]string{filepath.Join(root, "One")},
+		[]string{strings.ToUpper(filepath.Join(root, "One"))},
+	)
+	if len(dirs) != 1 {
+		t.Fatalf("dirs = %v, want the two spellings deduped", dirs)
 	}
 }
 

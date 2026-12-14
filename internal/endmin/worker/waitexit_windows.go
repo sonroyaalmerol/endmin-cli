@@ -1,0 +1,24 @@
+//go:build windows
+
+package worker
+
+import (
+	"golang.org/x/sys/windows"
+)
+
+// waitExited blocks until the process has exited. The process handle is opened
+// with SYNCHRONIZE only, so waiting on it never reaps or otherwise disturbs the
+// exec.Cmd handle that owns the real process handle.
+func waitExited(pid int) {
+	if pid <= 0 {
+		return
+	}
+	handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return
+	}
+	defer func() {
+		_ = windows.CloseHandle(handle)
+	}()
+	_, _ = windows.WaitForSingleObject(handle, windows.INFINITE)
+}

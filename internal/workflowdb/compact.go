@@ -44,7 +44,7 @@ func (db *DB) compactLocked() error {
 	if err != nil {
 		return errors.Join(err, removeFile(tmp))
 	}
-	if err := os.Rename(tmp, db.path); err != nil {
+	if err := db.installFile(tmp); err != nil {
 		return errors.Join(err, removeFile(tmp))
 	}
 	if err := syncDir(filepath.Dir(db.path)); err != nil {
@@ -95,7 +95,7 @@ func (db *DB) snapshot(file *os.File) (int64, map[string]map[string]entry, error
 }
 
 func (db *DB) install(size int64, index map[string]map[string]entry) error {
-	next, err := os.OpenFile(db.path, os.O_RDWR, 0o600)
+	next, err := openDBFile(db.path)
 	if err != nil {
 		return err
 	}
@@ -103,8 +103,10 @@ func (db *DB) install(size int64, index map[string]map[string]entry) error {
 	if err != nil {
 		return errors.Join(err, next.Close())
 	}
-	if err := db.file.Close(); err != nil {
-		return errors.Join(err, next.Close())
+	if db.file != nil {
+		if err := db.file.Close(); err != nil {
+			return errors.Join(err, next.Close())
+		}
 	}
 	db.file = next
 	db.ident = info
@@ -122,15 +124,4 @@ func removeFile(path string) error {
 		return nil
 	}
 	return err
-}
-
-func syncDir(dir string) (err error) {
-	dirFile, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		err = errors.Join(err, dirFile.Close())
-	}()
-	return dirFile.Sync()
 }

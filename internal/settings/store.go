@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -101,7 +100,7 @@ func Open(agentDir string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("settings: open %s: %w", path, err)
 	}
-	if err := os.Chmod(path, filePerm); err != nil {
+	if err := restrictFilePerm(path, filePerm); err != nil {
 		return nil, errors.Join(fmt.Errorf("settings: restrict %s: %w", path, err), closeStore(db))
 	}
 	return &Store{db: db, agentDir: agentDir}, nil

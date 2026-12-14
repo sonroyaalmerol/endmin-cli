@@ -112,6 +112,37 @@ func TestEditFileDiffLineCountChanges(t *testing.T) {
 	}
 }
 
+// TestEditFilePreservesCRLF checks that a CRLF file can be edited with LF
+// needles and that the line endings survive the write. Without the normalisation
+// every edit would silently rewrite the whole file with LF, which shows up as a
+// whole-file diff in a Windows contributor's commit.
+func TestEditFilePreservesCRLF(t *testing.T) {
+	root := t.TempDir()
+	w := workspace{root: root}
+	path := filepath.Join(root, "crlf.txt")
+	if err := os.WriteFile(path, []byte("one\r\ntwo\r\nthree\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args := `{"path":"crlf.txt","old":"two\n","new":"TWO\n"}`
+	out, err := runTool(t, w, EditFileToolName, args)
+	if err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	if !strings.Contains(out, "replaced 1 occurrence(s)") {
+		t.Fatalf("out = %q", out)
+	}
+	if strings.Contains(out, "\r") {
+		t.Fatalf("diff carries CR: %q", out)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "one\r\nTWO\r\nthree\r\n" {
+		t.Fatalf("content = %q, want CRLF preserved", data)
+	}
+}
+
 func TestApplyEditsIsLinear(t *testing.T) {
 	var builder strings.Builder
 	for range 20000 {

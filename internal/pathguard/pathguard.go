@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -43,7 +44,12 @@ func resolve(path string, lenient bool) (string, error) {
 	}
 }
 
+// Within reports whether path is root or lives below it. The comparison honours
+// the host filesystem: on Windows, where paths are case-insensitive and may use
+// either separator, both sides are folded before filepath.Rel is asked.
 func Within(root, path string) bool {
+	root = pathKey(root)
+	path = pathKey(path)
 	relative, err := filepath.Rel(root, path)
 	if err != nil {
 		return false
@@ -52,6 +58,17 @@ func Within(root, path string) bool {
 		return false
 	}
 	return relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+}
+
+// pathKey normalises a path for comparison. filepath.Clean already resolves the
+// separator, and Windows additionally needs a case fold because `C:\Temp` and
+// `c:\temp` name the same directory there.
+func pathKey(path string) string {
+	cleaned := filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(cleaned)
+	}
+	return cleaned
 }
 
 func Cwd(explicit string) (string, error) {
@@ -83,10 +100,11 @@ func NormalizeDirs(groups ...[]string) []string {
 			if err != nil {
 				continue
 			}
-			if seen[abs] {
+			key := pathKey(abs)
+			if seen[key] {
 				continue
 			}
-			seen[abs] = true
+			seen[key] = true
 			out = append(out, abs)
 		}
 	}

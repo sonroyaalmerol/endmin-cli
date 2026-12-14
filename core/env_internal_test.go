@@ -57,6 +57,73 @@ func TestMinimalEnvKeepsOnlyTheAllowlist(t *testing.T) {
 	}
 }
 
+// TestMinimalEnvWindowsAllowlist exercises the Windows allowlist on any host.
+// Windows environment variable names are case-insensitive, and a process started
+// without SYSTEMROOT, COMSPEC or PATHEXT fails to launch at all, so those names
+// must survive the scrub in whatever spelling they were set.
+func TestMinimalEnvWindowsAllowlist(t *testing.T) {
+	environ := []string{
+		"Path=C:\\Windows\\system32",
+		"systemroot=C:\\Windows",
+		"windir=C:\\Windows",
+		"ComSpec=C:\\Windows\\system32\\cmd.exe",
+		"PATHEXT=.COM;.EXE;.BAT;.CMD",
+		"USERPROFILE=C:\\Users\\dev",
+		"homedrive=C:",
+		"HomePath=\\Users\\dev",
+		"APPDATA=C:\\Users\\dev\\AppData\\Roaming",
+		"LOCALAPPDATA=C:\\Users\\dev\\AppData\\Local",
+		"PROGRAMDATA=C:\\ProgramData",
+		"ProgramFiles=C:\\Program Files",
+		"PROGRAMFILES(X86)=C:\\Program Files (x86)",
+		"TEMP=C:\\Temp",
+		"tmp=C:\\Temp",
+		"OS=Windows_NT",
+		"NUMBER_OF_PROCESSORS=8",
+		"PROCESSOR_ARCHITECTURE=AMD64",
+		"HOME=C:\\Users\\dev",
+		"XDG_CONFIG_HOME=C:\\Users\\dev\\.config",
+		"TZ=UTC",
+		"TERM=xterm",
+		"LANG=en_US.UTF-8",
+		"lc_all=en_US.UTF-8",
+		envSentinel + "=operator-secret",
+		"AWS_SECRET_ACCESS_KEY=leak",
+	}
+	env := minimalEnv(environ, true)
+	for _, key := range []string{
+		"Path", "systemroot", "windir", "ComSpec", "PATHEXT", "USERPROFILE",
+		"homedrive", "HomePath", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+		"ProgramFiles", "PROGRAMFILES(X86)", "TEMP", "tmp", "OS",
+		"NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "HOME",
+		"XDG_CONFIG_HOME", "TZ", "TERM", "LANG", "lc_all",
+	} {
+		if _, ok := entryValue(env, key); !ok {
+			t.Errorf("windows allowlist dropped %s: %v", key, env)
+		}
+	}
+	for _, leaked := range []string{envSentinel, "AWS_SECRET_ACCESS_KEY"} {
+		if _, ok := entryValue(env, leaked); ok {
+			t.Errorf("windows allowlist leaked %s: %v", leaked, env)
+		}
+	}
+}
+
+// TestMinimalEnvUnixKeepsWindowsVariablesOut pins that the Windows-only names are
+// not smuggled into the POSIX allowlist, where they would only widen the surface
+// without helping any process start.
+func TestMinimalEnvUnixKeepsWindowsVariablesOut(t *testing.T) {
+	env := minimalEnv([]string{"PATH=/bin", "SYSTEMROOT=C:\\Windows", "COMSPEC=cmd.exe", "PATHEXT=.EXE"}, false)
+	if _, ok := entryValue(env, "PATH"); !ok {
+		t.Fatalf("unix allowlist dropped PATH: %v", env)
+	}
+	for _, key := range []string{"SYSTEMROOT", "COMSPEC", "PATHEXT"} {
+		if _, ok := entryValue(env, key); ok {
+			t.Errorf("unix allowlist kept %s: %v", key, env)
+		}
+	}
+}
+
 func TestSubprocessEnvUsesWithEnvAsBase(t *testing.T) {
 	t.Setenv(envSentinel, "operator-secret")
 	c := newEnvCore(t, WithEnv(MinimalEnv()))

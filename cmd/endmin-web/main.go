@@ -15,11 +15,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agyinstall"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
@@ -52,12 +52,7 @@ const (
 var errRestart = errors.New("restart requested")
 
 func main() {
-	err := run(os.Args[1:])
-	if errors.Is(err, errRestart) {
-		reExec()
-		return
-	}
-	if err != nil {
+	if err := runWithRestart(os.Args[1:]); err != nil {
 		if _, writeErr := fmt.Fprintln(os.Stderr, err); writeErr != nil {
 			os.Exit(2)
 		}
@@ -65,20 +60,9 @@ func main() {
 	}
 }
 
-func reExec() {
-	exe, err := os.Executable()
-	if err != nil {
-		if _, writeErr := fmt.Fprintln(os.Stderr, err); writeErr != nil {
-			os.Exit(2)
-		}
-		os.Exit(1)
-	}
-	if err := syscall.Exec(exe, os.Args, os.Environ()); err != nil {
-		if _, writeErr := fmt.Fprintln(os.Stderr, err); writeErr != nil {
-			os.Exit(2)
-		}
-		os.Exit(1)
-	}
+// isRestart reports whether err asks main to restart the server.
+func isRestart(err error) bool {
+	return errors.Is(err, errRestart)
 }
 
 type config struct {
@@ -277,12 +261,20 @@ func run(args []string) (err error) {
 	if err != nil {
 		return err
 	}
+	// The signal context is installed before the agy lifecycle runs, so a signal
+	// cancels an in-flight download, installer or update subprocess before the
+	// server starts listening.
+	ctx, stop := signal.NotifyContext(context.Background(), serverSignals()...)
+	defer stop()
 	if cfg.oidcIssuer != "" {
-		return runMultiUser(cfg, agentDirPath, store, logger)
+		return runMultiUser(ctx, cfg, agentDirPath, store, logger)
 	}
-	agyPath, err := store.String("agy.path")
+	agyPath, err := ensureAgy(ctx, agentDirPath, store, logger)
 	if err != nil {
 		return err
+	}
+	if ctx.Err() != nil {
+		return nil
 	}
 	fileSystem, err := store.Bool("fs.advertise")
 	if err != nil {
@@ -373,8 +365,6 @@ func run(args []string) (err error) {
 		return errors.Join(err, c.Close(context.Background()))
 	}
 	logger.Info("endmin-web listening", "addr", listener.Addr().String())
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	serveErr := make(chan error, 1)
 	var serveWG sync.WaitGroup
 	serveWG.Go(func() {
@@ -406,6 +396,48 @@ func run(args []string) (err error) {
 	return joined
 }
 
+// ensureAgy runs the agy lifecycle for a serving process: it installs agy with the
+// official installer when it is missing and updates it when the interval elapsed.
+// It returns the resolved binary path, or an empty string when nothing was
+// resolved, so the caller can still start with the host default.
+func ensureAgy(ctx context.Context, agentDir string, store *settings.Store, logger *slog.Logger) (string, error) {
+	agyPath, err := store.String("agy.path")
+	if err != nil {
+		return "", err
+	}
+	autoInstall, err := store.Bool("agy.auto_install")
+	if err != nil {
+		return "", err
+	}
+	autoUpdate, err := store.Bool("agy.auto_update")
+	if err != nil {
+		return "", err
+	}
+	updateInterval, err := store.Duration("agy.update_interval")
+	if err != nil {
+		return "", err
+	}
+	retryInterval, err := store.Duration("agy.retry_interval")
+	if err != nil {
+		return "", err
+	}
+	installBaseURL, err := store.String("agy.install_base_url")
+	if err != nil {
+		return "", err
+	}
+	result := agyinstall.NewManager().Ensure(ctx, agyinstall.Config{
+		AgentDir:       agentDir,
+		AgyPath:        agyPath,
+		AutoInstall:    autoInstall,
+		AutoUpdate:     autoUpdate,
+		UpdateInterval: updateInterval,
+		RetryInterval:  retryInterval,
+		InstallBaseURL: installBaseURL,
+		Logger:         logger,
+	})
+	return result.AgyPath, nil
+}
+
 func openSettings(agentDir string, flags *flag.FlagSet) (*settings.Store, error) {
 	base, err := settings.Open(agentDir)
 	if err != nil {
@@ -432,7 +464,7 @@ func runBridge(args []string) error {
 	if *socket == "" {
 		return errors.New("mcp-bridge: --socket is required")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), bridgeSignals()...)
 	defer stop()
 	return workflow.RunBridge(ctx, *socket, os.Getenv(workflow.BridgeTokenEnv), os.Stdin, os.Stdout)
 }
@@ -473,14 +505,27 @@ func newLogger(level string) (*slog.Logger, error) {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: parsed})), nil
 }
 
-func runMultiUser(cfg config, agentDir string, store *settings.Store, logger *slog.Logger) (err error) {
+func runMultiUser(ctx context.Context, cfg config, agentDir string, store *settings.Store, logger *slog.Logger) (err error) {
 	mode, err := saas.ParseAntigravity(cfg.antigravity)
 	if err != nil {
 		return err
 	}
-	agyPath, err := store.String("agy.path")
-	if err != nil {
-		return err
+	// AntigravityOff deployments never touch agy, so they also skip the install
+	// and update lifecycle entirely and keep whatever path the settings name.
+	agyPath := ""
+	if mode == saas.AntigravityOff {
+		agyPath, err = store.String("agy.path")
+		if err != nil {
+			return err
+		}
+	} else {
+		agyPath, err = ensureAgy(ctx, agentDir, store, logger)
+		if err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
 	}
 	var agyOAuth *agyoauth.Source
 	if mode == saas.AntigravityOwn || mode == saas.AntigravityShared {
@@ -587,8 +632,6 @@ func runMultiUser(cfg config, agentDir string, store *settings.Store, logger *sl
 		return err
 	}
 	logger.Info("endmin-web multi-user listening", "addr", listener.Addr().String(), "issuer", cfg.oidcIssuer)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	serveErr := make(chan error, 1)
 	var serveWG sync.WaitGroup
 	serveWG.Go(func() {

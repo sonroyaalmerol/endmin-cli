@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/agyinstall"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
@@ -38,6 +41,47 @@ func TestRunBridgeRequiresSocket(t *testing.T) {
 	err := run([]string{"mcp-bridge"})
 	if err == nil || err.Error() != "mcp-bridge: --socket is required" {
 		t.Fatalf("run(mcp-bridge) error = %v", err)
+	}
+}
+
+func TestEnsureAgyBypassesLifecycleWhenConfigured(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	store := newStore(t)
+	if err := store.Set("agy.path", "  /opt/agy  "); err != nil {
+		t.Fatalf("set agy.path: %v", err)
+	}
+	agyPath, err := ensureAgy(context.Background(), t.TempDir(), store, logger)
+	if err != nil {
+		t.Fatalf("ensureAgy: %v", err)
+	}
+	if agyPath != "/opt/agy" {
+		t.Fatalf("ensureAgy = %q, want /opt/agy", agyPath)
+	}
+}
+
+func TestEnsureAgySkipsWhenLifecycleDisabled(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	store := newStore(t)
+	for _, key := range []string{"agy.auto_install", "agy.auto_update"} {
+		if err := store.Set(key, "false"); err != nil {
+			t.Fatalf("set %s: %v", key, err)
+		}
+	}
+	// With both lifecycle steps disabled ensureAgy must not install or update
+	// anything, so it never touches the network and never records state.
+	agentDir := t.TempDir()
+	agyPath, err := ensureAgy(context.Background(), agentDir, store, logger)
+	if err != nil {
+		t.Fatalf("ensureAgy: %v", err)
+	}
+	// The host may already ship agy; the point is that nothing was installed.
+	if agyPath != "" {
+		if _, statErr := os.Stat(agyPath); statErr != nil {
+			t.Fatalf("ensureAgy = %q, want an existing binary or the empty default: %v", agyPath, statErr)
+		}
+	}
+	if _, statErr := os.Stat(filepath.Join(agentDir, agyinstall.StateFileName)); !os.IsNotExist(statErr) {
+		t.Fatalf("ensureAgy wrote lifecycle state with both steps disabled: %v", statErr)
 	}
 }
 

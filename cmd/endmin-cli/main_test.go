@@ -11,14 +11,40 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
 
+// bridgeListener publishes the bridge endpoint the test binary dials. Unix hosts
+// get a filesystem socket under a temp dir; Windows has no Unix domain sockets in
+// the standard library, so the bridge is published on loopback TCP and the
+// endpoint is the listener's host:port address.
+func bridgeListener(t *testing.T) (endpoint string, ln net.Listener) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ln.Addr().String(), ln
+	}
+	socket := filepath.Join(t.TempDir(), "bridge.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return socket, ln
+}
+
 func buildBinary(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "endmin-cli")
+	name := "endmin-cli"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	bin := filepath.Join(t.TempDir(), name)
 	cmd := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v: %s", err, out)
@@ -38,11 +64,7 @@ func TestBinary(t *testing.T) {
 		}
 	})
 	t.Run("mcp-bridge", func(t *testing.T) {
-		socket := filepath.Join(t.TempDir(), "bridge.sock")
-		listener, err := net.Listen("unix", socket)
-		if err != nil {
-			t.Fatal(err)
-		}
+		socket, listener := bridgeListener(t)
 		defer listener.Close()
 		const token = "test-token"
 		serverErr := make(chan error, 1)

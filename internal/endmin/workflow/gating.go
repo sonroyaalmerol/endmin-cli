@@ -275,18 +275,22 @@ func canonicalPath(p string) string {
 	return filepath.Clean(p)
 }
 
+// trimDirPrefix returns path relative to dir and reports whether path is a
+// strict descendant of dir. It is the portable replacement for a string prefix
+// test: filepath.Rel knows the volume and separator of the host, so a Windows
+// path with a drive letter and a root directory such as `C:\` both behave.
 func trimDirPrefix(path, dir string) (string, bool) {
-	if dir == "/" {
-		if !strings.HasPrefix(path, "/") || path == "/" {
-			return "", false
-		}
-		return path[1:], true
-	}
-	prefix := dir + string(filepath.Separator)
-	if !strings.HasPrefix(path, prefix) {
+	if filepath.VolumeName(path) != filepath.VolumeName(dir) {
 		return "", false
 	}
-	return path[len(prefix):], true
+	rel, err := filepath.Rel(dir, path)
+	if err != nil || rel == "." || filepath.IsAbs(rel) {
+		return "", false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return rel, true
 }
 
 func StageMarker(sess EntryReader) (ports.Marker, bool) {

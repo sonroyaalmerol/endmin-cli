@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -343,10 +344,34 @@ func (c *Core) runner() workflow.Runner {
 	if c.opts.runner != nil {
 		return c.opts.runner
 	}
+	var base workflow.Runner
 	if env := c.env(); env != nil {
-		return workflow.ExecRunner(env)
+		base = workflow.ExecRunner(env)
 	}
-	return nil
+	// A configured agy path that is not on PATH still has to reach every place
+	// that spawns agy, so the runner rewrites the bare command name instead of
+	// mutating the process PATH.
+	if agyPath := strings.TrimSpace(c.opts.agyPath); agyPath != "" {
+		if base == nil {
+			base = worker.ExecRunner{}
+		}
+		return agyPathRunner{base: base, agyPath: agyPath}
+	}
+	return base
+}
+
+// agyPathRunner points every `agy` invocation at the configured binary path and
+// forwards every other command unchanged to base.
+type agyPathRunner struct {
+	base    workflow.Runner
+	agyPath string
+}
+
+func (r agyPathRunner) Run(ctx context.Context, name string, args []string, opts worker.RunOpts, onLine func(string)) (worker.Result, error) {
+	if name == "agy" {
+		name = r.agyPath
+	}
+	return r.base.Run(ctx, name, args, opts, onLine)
 }
 
 // AgyCatalog returns the agy model catalog of this Core. The catalog caches the
@@ -406,23 +431,59 @@ func (c *Core) settingEnv() func(string) string {
 	return func(string) string { return "" }
 }
 
+// MinimalEnv returns the slice of the current environment that may leak into a
+// subprocess the agent did not ask for: just enough for a shell, a locale and a
+// terminal to work. Everything else (tokens, credentials, proxy settings) is
+// dropped. Windows keeps the variables a process needs to start at all, such as
+// SYSTEMROOT and COMSPEC, because dropping them makes exec fail outright.
 func MinimalEnv() []string {
-	allowed := func(key string) bool {
-		switch key {
-		case "PATH", "LANG", "TZ", "TERM":
-			return true
-		}
-		return strings.HasPrefix(key, "LC_")
-	}
+	return minimalEnv(os.Environ(), runtime.GOOS == "windows")
+}
+
+// minimalEnv is MinimalEnv with the OS injected so the Windows allowlist can be
+// exercised on any host.
+func minimalEnv(environ []string, windows bool) []string {
 	out := make([]string, 0, 8)
-	for _, entry := range os.Environ() {
+	for _, entry := range environ {
 		key, _, ok := strings.Cut(entry, "=")
-		if !ok || !allowed(key) {
+		if !ok {
 			continue
 		}
-		out = append(out, entry)
+		if allowedEnvKey(key, windows) {
+			out = append(out, entry)
+		}
 	}
 	return out
+}
+
+// allowedEnvKey reports whether key survives the scrub. Windows environment
+// variable names are case-insensitive, so the allowlisted names are folded to
+// their canonical upper-case spelling before the comparison.
+func allowedEnvKey(key string, windows bool) bool {
+	upper := key
+	if windows {
+		upper = strings.ToUpper(key)
+	}
+	switch upper {
+	case "PATH", "LANG", "TZ", "TERM":
+		return true
+	}
+	if strings.HasPrefix(upper, "LC_") {
+		return true
+	}
+	if !windows {
+		return false
+	}
+	switch upper {
+	case "HOME", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "USERPROFILE",
+		"HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+		"PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES",
+		"COMMONPROGRAMFILES(X86)", "PROGRAMW6432", "TEMP", "TMP", "OS",
+		"NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "SYSTEMDRIVE",
+		"ALLUSERSPROFILE", "PUBLIC", "USERNAME", "USERDOMAIN":
+		return true
+	}
+	return strings.HasPrefix(upper, "XDG_")
 }
 
 func withHomeEnv(base []string, home string) []string {

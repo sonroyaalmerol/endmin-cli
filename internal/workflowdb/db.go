@@ -44,6 +44,9 @@ func Open(path string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := db.sweepStale(); err != nil {
+		return nil, errors.Join(err, unlock())
+	}
 	if err := db.reload(true); err != nil {
 		return nil, errors.Join(err, unlock())
 	}
@@ -175,7 +178,7 @@ func (db *DB) refresh(truncate bool) error {
 }
 
 func (db *DB) reload(truncate bool) error {
-	file, err := os.OpenFile(db.path, os.O_RDWR|os.O_CREATE, 0o600)
+	file, err := openDBFile(db.path)
 	if err != nil {
 		return err
 	}

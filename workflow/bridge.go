@@ -9,7 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +23,47 @@ import (
 
 const bridgeDirPattern = "endmin-cli-bridge-"
 
+// bridgeNetwork reports the network to dial for a bridge endpoint. Windows uses
+// loopback TCP with a host:port endpoint; Unix hosts use a filesystem socket
+// unless the endpoint already looks like a host:port pair.
+func bridgeNetwork(addr string) string {
+	if runtime.GOOS == "windows" {
+		return "tcp"
+	}
+	if _, _, err := net.SplitHostPort(addr); err == nil {
+		return "tcp"
+	}
+	return "unix"
+}
+
+// listenBridgeTCP publishes the bridge on an ephemeral loopback TCP port. The
+// endpoint ("host:port") is passed to the bridge client and the first line of
+// every connection must carry the bridge token.
+func listenBridgeTCP() (*bridge, error) {
+	token, err := idgen.RandomHex(16)
+	if err != nil {
+		return nil, err
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	return &bridge{path: ln.Addr().String(), token: token, ln: ln}, nil
+}
+
+// closeListener releases the listener and, on Unix, the private directory that
+// held the socket inode. Loopback TCP bridges have no directory of their own.
+func (b *bridge) closeListener() error {
+	var err error
+	if b.ln != nil {
+		err = errors.Join(err, errs.IgnoreClosed(b.ln.Close()))
+	}
+	if b.dir != "" {
+		err = errors.Join(err, os.RemoveAll(b.dir))
+	}
+	return err
+}
+
 type bridge struct {
 	host  *Host
 	dir   string
@@ -34,23 +75,11 @@ type bridge struct {
 }
 
 func newBridge(ctx context.Context, host *Host) (*bridge, error) {
-	dir, err := os.MkdirTemp("", bridgeDirPattern)
+	b, err := listenBridge()
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return nil, errors.Join(err, os.RemoveAll(dir))
-	}
-	token, err := idgen.RandomHex(16)
-	if err != nil {
-		return nil, errors.Join(err, os.RemoveAll(dir))
-	}
-	path := filepath.Join(dir, "bridge.sock")
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, errors.Join(err, os.RemoveAll(dir))
-	}
-	b := &bridge{host: host, dir: dir, path: path, token: token, ln: ln}
+	b.host = host
 	b.wg.Go(func() {
 		b.serve(ctx)
 	})
@@ -118,10 +147,7 @@ func (b *bridge) server() acp.McpServer {
 func (b *bridge) close(ctx context.Context) error {
 	var err error
 	b.once.Do(func() {
-		if b.ln != nil {
-			err = errors.Join(err, errs.IgnoreClosed(b.ln.Close()))
-		}
-		err = errors.Join(err, os.RemoveAll(b.dir))
+		err = errors.Join(err, b.closeListener())
 		done := make(chan struct{})
 		go func() {
 			b.wg.Wait()
@@ -219,7 +245,7 @@ func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, s
 		return ErrNilContext
 	}
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, "unix", socketPath)
+	conn, err := dialer.DialContext(ctx, bridgeNetwork(socketPath), socketPath)
 	if err != nil {
 		return err
 	}

@@ -12,11 +12,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/mattn/go-isatty"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/agyinstall"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
@@ -254,9 +254,27 @@ func runServe(args []string) (err error) {
 	if err != nil {
 		return err
 	}
+	// The signal context is installed before the agy lifecycle runs, so Ctrl+C or
+	// SIGTERM cancels an in-flight download, installer or update subprocess.
+	signals := serveSignals()
+	if mode == serveTUI {
+		signals = tuiSignals()
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
+	defer stop()
 	agyPath, err := store.String("agy.path")
 	if err != nil {
 		return err
+	}
+	acpTarget := strings.TrimSpace(*acpCommand)
+	if acpTarget == "" {
+		agyPath, err = ensureAgy(ctx, agentDirPath, store, logger)
+		if err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
 	}
 	fileSystem, err := store.Bool("fs.advertise")
 	if err != nil {
@@ -269,8 +287,8 @@ func runServe(args []string) (err error) {
 		core.WithAgyPath(agyPath),
 	}
 	flagModel := modelconfig.NormalizeModelKey(*modelFlag)
-	if command := strings.TrimSpace(*acpCommand); command != "" {
-		option, err := acpOption(command, acpArgs)
+	if acpTarget != "" {
+		option, err := acpOption(acpTarget, acpArgs)
 		if err != nil {
 			return err
 		}
@@ -289,14 +307,8 @@ func runServe(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
 	if mode == serveTUI {
-		signals = []os.Signal{syscall.SIGTERM, syscall.SIGHUP}
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), signals...)
-	defer stop()
-	if mode == serveTUI {
-		err = runTUI(ctx, c, store, agentDirPath, *cwd, flagModel, strings.Join(flags.Args(), " "), continueSession, resumeSession)
+		err = runTUI(ctx, c, store, agentDirPath, *cwd, flagModel, agyPath, strings.Join(flags.Args(), " "), continueSession, resumeSession)
 	} else {
 		done := make(chan error, 1)
 		go func() {
@@ -321,7 +333,7 @@ func runServe(args []string) (err error) {
 	return err
 }
 
-func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, cwd, pin, prompt string, cont, res bool) error {
+func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, cwd, pin, agyPath, prompt string, cont, res bool) error {
 	if cwd == "" {
 		value, err := os.Getwd()
 		if err != nil {
@@ -342,10 +354,6 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 		return err
 	}
 	addDirs, err := store.List("add_dirs")
-	if err != nil {
-		return err
-	}
-	agyPath, err := store.String("agy.path")
 	if err != nil {
 		return err
 	}
@@ -376,6 +384,48 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 	}, os.Stdin, os.Stdout)
 }
 
+// ensureAgy runs the agy lifecycle for a serving process: it installs agy with the
+// official installer when it is missing and updates it when the interval elapsed.
+// It returns the resolved binary path, or an empty string when nothing was
+// resolved, so the caller can still start with the host default.
+func ensureAgy(ctx context.Context, agentDir string, store *settings.Store, logger *slog.Logger) (string, error) {
+	agyPath, err := store.String("agy.path")
+	if err != nil {
+		return "", err
+	}
+	autoInstall, err := store.Bool("agy.auto_install")
+	if err != nil {
+		return "", err
+	}
+	autoUpdate, err := store.Bool("agy.auto_update")
+	if err != nil {
+		return "", err
+	}
+	updateInterval, err := store.Duration("agy.update_interval")
+	if err != nil {
+		return "", err
+	}
+	retryInterval, err := store.Duration("agy.retry_interval")
+	if err != nil {
+		return "", err
+	}
+	installBaseURL, err := store.String("agy.install_base_url")
+	if err != nil {
+		return "", err
+	}
+	result := agyinstall.NewManager().Ensure(ctx, agyinstall.Config{
+		AgentDir:       agentDir,
+		AgyPath:        agyPath,
+		AutoInstall:    autoInstall,
+		AutoUpdate:     autoUpdate,
+		UpdateInterval: updateInterval,
+		RetryInterval:  retryInterval,
+		InstallBaseURL: installBaseURL,
+		Logger:         logger,
+	})
+	return result.AgyPath, nil
+}
+
 func openSettings(agentDir string, flags *flag.FlagSet, logOut io.Writer) (*settings.Store, error) {
 	base, err := settings.Open(agentDir)
 	if err != nil {
@@ -403,7 +453,7 @@ func runBridge(args []string) error {
 		return errors.New("mcp-bridge: --socket is required")
 	}
 	token := os.Getenv(workflow.BridgeTokenEnv)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), bridgeSignals()...)
 	defer stop()
 	return workflow.RunBridge(ctx, *socket, token, os.Stdin, os.Stdout)
 }

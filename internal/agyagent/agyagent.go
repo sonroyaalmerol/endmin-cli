@@ -200,7 +200,7 @@ func linkAppData(link, target string) ([]string, error) {
 			if err := os.Remove(link); err != nil {
 				return nil, fmt.Errorf("agyagent: replace %s: %w", link, err)
 			}
-			if err := os.Symlink(target, link); err != nil {
+			if err := linkDir(target, link); err != nil {
 				return nil, fmt.Errorf("agyagent: link %s: %w", link, err)
 			}
 		}
@@ -209,7 +209,7 @@ func linkAppData(link, target string) ([]string, error) {
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, fmt.Errorf("agyagent: inspect %s: %w", link, err)
 	default:
-		if err := os.Symlink(target, link); err != nil {
+		if err := linkDir(target, link); err != nil {
 			return nil, fmt.Errorf("agyagent: link %s: %w", link, err)
 		}
 	}

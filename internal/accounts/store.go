@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -74,7 +73,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("accounts: open %s: %w", path, err)
 	}
-	if err := os.Chmod(path, filePerm); err != nil {
+	if err := restrictFilePerm(path, filePerm); err != nil {
 		return nil, errors.Join(fmt.Errorf("accounts: restrict %s: %w", path, err), closeDB(db))
 	}
 	return &Store{db: db, now: time.Now}, nil
