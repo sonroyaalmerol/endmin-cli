@@ -90,37 +90,37 @@ func TestGuardrails_PlanTransition(t *testing.T) {
 }
 
 func TestGuardrails_HandoffProblem(t *testing.T) {
-	if got := HandoffProblem(0, OutcomeAdvance, false, true); !strings.Contains(got, "discovery") || got != ErrResearchNeedsDiscover {
-		t.Fatalf("HandoffProblem(0, advance, false, true) = %q, want %q", got, ErrResearchNeedsDiscover)
+	if got := HandoffProblem(0, OutcomeAdvance, false, true, false); !strings.Contains(got, "discovery") || got != ErrResearchNeedsDiscover {
+		t.Fatalf("HandoffProblem(0, advance, false, true, false) = %q, want %q", got, ErrResearchNeedsDiscover)
 	}
-	if got := HandoffProblem(0, OutcomeDone, true, true); got != "" {
-		t.Fatalf("HandoffProblem(0, done, true, true) = %q, want empty", got)
+	if got := HandoffProblem(0, OutcomeDone, true, true, false); got != "" {
+		t.Fatalf("HandoffProblem(0, done, true, true, false) = %q, want empty", got)
 	}
-	if got := HandoffProblem(0, OutcomeFast, true, false); got != "" {
-		t.Fatalf("HandoffProblem(0, fast, true, false) = %q, want empty", got)
+	if got := HandoffProblem(0, OutcomeFast, true, false, false); got != "" {
+		t.Fatalf("HandoffProblem(0, fast, true, false, false) = %q, want empty", got)
 	}
-	if got := HandoffProblem(0, OutcomeFast, false, true); !strings.Contains(got, "discovery") || got != ErrResearchNeedsDiscover {
-		t.Fatalf("HandoffProblem(0, fast, false, true) = %q, want %q", got, ErrResearchNeedsDiscover)
+	if got := HandoffProblem(0, OutcomeFast, false, true, false); !strings.Contains(got, "discovery") || got != ErrResearchNeedsDiscover {
+		t.Fatalf("HandoffProblem(0, fast, false, true, false) = %q, want %q", got, ErrResearchNeedsDiscover)
 	}
 	for _, stage := range []int{StageDesign, StagePlan, StageExecute} {
-		if got := HandoffProblem(stage, OutcomeFast, true, true); !strings.Contains(got, "Research") || got != ErrFastResearchOnly {
-			t.Fatalf("HandoffProblem(%d, fast, true, true) = %q, want %q", stage, got, ErrFastResearchOnly)
+		if got := HandoffProblem(stage, OutcomeFast, true, true, false); !strings.Contains(got, "Research") || got != ErrFastResearchOnly {
+			t.Fatalf("HandoffProblem(%d, fast, true, true, false) = %q, want %q", stage, got, ErrFastResearchOnly)
 		}
 	}
-	if got := HandoffProblem(1, OutcomeDone, true, true); !strings.Contains(got, "cannot end") || got != ErrMidStageCannotEnd {
-		t.Fatalf("HandoffProblem(1, done, true, true) = %q, want %q", got, ErrMidStageCannotEnd)
+	if got := HandoffProblem(1, OutcomeDone, true, true, false); !strings.Contains(got, "cannot end") || got != ErrMidStageCannotEnd {
+		t.Fatalf("HandoffProblem(1, done, true, true, false) = %q, want %q", got, ErrMidStageCannotEnd)
 	}
-	if got := HandoffProblem(2, OutcomeDone, true, true); !strings.Contains(got, "cannot end") || got != ErrMidStageCannotEnd {
-		t.Fatalf("HandoffProblem(2, done, true, true) = %q, want %q", got, ErrMidStageCannotEnd)
+	if got := HandoffProblem(2, OutcomeDone, true, true, false); !strings.Contains(got, "cannot end") || got != ErrMidStageCannotEnd {
+		t.Fatalf("HandoffProblem(2, done, true, true, false) = %q, want %q", got, ErrMidStageCannotEnd)
 	}
-	if got := HandoffProblem(3, OutcomeDone, true, false); !strings.Contains(got, "implement_worker") || got != ErrExecuteNeedsImplement {
-		t.Fatalf("HandoffProblem(3, done, true, false) = %q, want %q", got, ErrExecuteNeedsImplement)
+	if got := HandoffProblem(3, OutcomeDone, true, false, false); !strings.Contains(got, "implement_worker") || got != ErrExecuteNeedsImplement {
+		t.Fatalf("HandoffProblem(3, done, true, false, false) = %q, want %q", got, ErrExecuteNeedsImplement)
 	}
-	if got := HandoffProblem(3, OutcomeBlocked, true, false); got != "" {
-		t.Fatalf("HandoffProblem(3, blocked, true, false) = %q, want empty", got)
+	if got := HandoffProblem(3, OutcomeBlocked, true, false, false); got != "" {
+		t.Fatalf("HandoffProblem(3, blocked, true, false, false) = %q, want empty", got)
 	}
-	if got := HandoffProblem(3, OutcomeDone, true, true); got != "" {
-		t.Fatalf("HandoffProblem(3, done, true, true) = %q, want empty", got)
+	if got := HandoffProblem(3, OutcomeDone, true, true, false); got != "" {
+		t.Fatalf("HandoffProblem(3, done, true, true, false) = %q, want empty", got)
 	}
 }
 

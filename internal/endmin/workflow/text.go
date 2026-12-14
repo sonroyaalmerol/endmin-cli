@@ -42,6 +42,8 @@ const (
 	ErrExecuteWorkerReview   = "In Execute you review the implementation yourself; discover_worker is only for quick read-only exploration of committed source here."
 	ErrWorkerResearchOnly    = "Use the worker only for this run's Research discovery."
 	ErrScoutCapFmt           = "This run already used %d scout passes, the cap for one Research visit. Write the Research handoff from the evidence you have; name any gap in it instead of dispatching another scout."
+	ErrScoutFailCapFmt       = "%d worker dispatches failed this stage. Stop dispatching; hand off with what you have (outcome blocked naming what Research must still establish if evidence is insufficient)."
+	ErrImplementCapFmt       = "implement_worker limit reached (%d passes / %d consecutive failures). Stop dispatching; verify the tree and end Execute (blocked with evidence if not converged)."
 	ErrImplementWorkerStage  = "The implementation worker runs only in Execute."
 	ErrExecuteDirectWrite    = "In Execute you orchestrate: send code changes to implement_worker with precise instructions, then verify. You may write only the run's notes such as execution.md."
 	ErrPreExecuteToolBlocked = "That tool is not available before Execute"

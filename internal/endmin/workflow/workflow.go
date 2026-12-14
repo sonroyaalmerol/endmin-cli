@@ -17,10 +17,13 @@ const (
 	WorkerReceiptType = "workflow-worker-receipt"
 	HandoffRepairType = "workflow-handoff-repair"
 
-	HandoffBytes  = 16384
-	MaxRecoveries = 2
-	MaxNudges     = 2
-	MaxScoutCalls = 8
+	HandoffBytes         = 16384
+	MaxRecoveries        = 2
+	MaxNudges            = 2
+	MaxScoutCalls        = 8
+	MaxScoutFailures     = 3
+	MaxImplementCalls    = 10
+	MaxImplementFailures = 3
 
 	StageResearch = 0
 	StageDesign   = 1
@@ -130,14 +133,14 @@ func PlanTransition(stage int, outcome Outcome, recoveries int, override bool) T
 	return Transition{Kind: TransitionAdvance, Stage: stage + 1}
 }
 
-func HandoffProblem(stage int, outcome Outcome, discover, implement bool) string {
+func HandoffProblem(stage int, outcome Outcome, discover, implement, scoutCapped bool) string {
 	if outcome == OutcomeFast && stage != StageResearch {
 		return ErrFastResearchOnly
 	}
 	if stage == StageExecute && outcome != OutcomeBlocked && !implement {
 		return ErrExecuteNeedsImplement
 	}
-	if stage == StageResearch && !discover {
+	if stage == StageResearch && !discover && !(outcome == OutcomeBlocked && scoutCapped) {
 		return ErrResearchNeedsDiscover
 	}
 	if (stage == StageDesign || stage == StagePlan) && outcome == OutcomeDone {

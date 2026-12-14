@@ -1024,7 +1024,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 	}
 	discover := e.store.HasWorkerReceipt(host, marker.ID, string(role.Scout.Spec().Stage))
 	implement := e.store.HasWorkerReceipt(host, marker.ID, string(role.Implementer.Spec().Stage))
-	if problem := workflow.HandoffProblem(marker.Stage, outcome, discover, implement); problem != "" {
+	if problem := workflow.HandoffProblem(marker.Stage, outcome, discover, implement, saved.ScoutFailures >= workflow.MaxScoutFailures); problem != "" {
 		return ToolResult{}, errors.New(problem)
 	}
 	if problem := workflow.FastProblem(marker.Stage, outcome, saved, e.fastReturnLabel(saved)); problem != "" {
