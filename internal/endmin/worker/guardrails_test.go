@@ -483,7 +483,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	e.runner.Reset()
 	discover, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map it", Stage: "discover"}, nil)
 	must(t, err)
-	if discover.IsError || !strings.HasPrefix(discover.Text, "Endmin discover complete. Run ID: run-") || !strings.HasSuffix(discover.Text, "/01_discover/output/findings.md") {
+	if discover.IsError || !strings.HasPrefix(discover.Text, "Endmin discover complete. Run ID: run-") || !strings.HasSuffix(filepath.ToSlash(discover.Text), "/01_discover/output/findings.md") {
 		t.Fatalf("discover = %+v", discover)
 	}
 	newID := strings.TrimSpace(strings.SplitN(strings.TrimPrefix(discover.Text, "Endmin discover complete. Run ID: "), "\n", 2)[0])
@@ -500,7 +500,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	if store.HasWorkerReceipt(e.fake, newID, "discover") {
 		t.Fatalf("unmanaged discover records no receipt")
 	}
-	if !strings.Contains(discover.Text, "01_discover/output/findings.md") {
+	if !strings.Contains(filepath.ToSlash(discover.Text), "01_discover/output/findings.md") {
 		t.Fatalf("discover text = %q", discover.Text)
 	}
 
