@@ -18,7 +18,11 @@ func waitExited(pid int) {
 		return
 	}
 	defer func() {
-		_ = windows.CloseHandle(handle)
+		if closeErr := windows.CloseHandle(handle); closeErr != nil {
+			return
+		}
 	}()
-	_, _ = windows.WaitForSingleObject(handle, windows.INFINITE)
+	if _, waitErr := windows.WaitForSingleObject(handle, windows.INFINITE); waitErr != nil {
+		return
+	}
 }

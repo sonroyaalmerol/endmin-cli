@@ -46,9 +46,7 @@ func replaceFile(tmp, path string) error {
 	}
 	err = moveFileEx(src, dst, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 	for attempt := 0; attempt < replaceAttempts && isTransientRenameError(err); attempt++ {
-		timer := time.NewTimer(replaceRetryDelay)
-		<-timer.C
-		timer.Stop()
+		windows.SleepEx(uint32(replaceRetryDelay/time.Millisecond), false)
 		err = moveFileEx(src, dst, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 	}
 	return err

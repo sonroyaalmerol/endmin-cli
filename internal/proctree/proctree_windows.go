@@ -48,7 +48,9 @@ func Attach(proc *os.Process) (*Tree, error) {
 		return tree, nil
 	}
 	if err := assignJob(job, uint32(proc.Pid)); err != nil {
-		_ = windows.CloseHandle(job)
+		if closeErr := windows.CloseHandle(job); closeErr != nil {
+			return tree, nil
+		}
 		return tree, nil
 	}
 	tree.job = job
@@ -71,8 +73,7 @@ func createJob() (windows.Handle, error) {
 		uintptr(unsafe.Pointer(&info)),
 		uint32(unsafe.Sizeof(info)),
 	); err != nil {
-		_ = windows.CloseHandle(job)
-		return 0, err
+		return 0, errors.Join(err, windows.CloseHandle(job))
 	}
 	return job, nil
 }
@@ -80,13 +81,13 @@ func createJob() (windows.Handle, error) {
 // assignJob opens a short-lived handle to the started process: the handle that
 // created the process is not exported, and AssignProcessToJobObject only needs
 // the quota and terminate rights to place the process in the job.
-func assignJob(job windows.Handle, pid uint32) error {
+func assignJob(job windows.Handle, pid uint32) (err error) {
 	handle, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		_ = windows.CloseHandle(handle)
+		err = errors.Join(err, windows.CloseHandle(handle))
 	}()
 	return windows.AssignProcessToJobObject(job, handle)
 }

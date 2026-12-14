@@ -65,7 +65,9 @@ func (db *DB) installFile(tmp string) error {
 			return err
 		}
 		defer func() {
-			_ = removeFile(old)
+			if rmErr := removeFile(old); rmErr != nil {
+				return
+			}
 		}()
 	}
 	return replacePath(tmp, db.path)
@@ -85,9 +87,7 @@ func replacePath(src, dst string) error {
 	flags := uint32(windows.MOVEFILE_REPLACE_EXISTING)
 	err = windows.MoveFileEx(srcPtr, dstPtr, flags)
 	for attempt := 0; attempt < replaceAttempts && isTransientRenameError(err); attempt++ {
-		timer := time.NewTimer(replaceRetryDelay)
-		<-timer.C
-		timer.Stop()
+		windows.SleepEx(uint32(replaceRetryDelay/time.Millisecond), false)
 		err = windows.MoveFileEx(srcPtr, dstPtr, flags)
 	}
 	return err

@@ -94,8 +94,7 @@ func createJunction(target, link string) error {
 	}
 	path, err := syscall.UTF16PtrFromString(link)
 	if err != nil {
-		_ = os.Remove(link)
-		return err
+		return errors.Join(err, os.Remove(link))
 	}
 	// A reparse point is written through a handle opened on the directory itself,
 	// which is why BACKUP_SEMANTICS and OPEN_REPARSE_POINT are both required.
@@ -109,8 +108,7 @@ func createJunction(target, link string) error {
 		0,
 	)
 	if err != nil {
-		_ = os.Remove(link)
-		return err
+		return errors.Join(err, os.Remove(link))
 	}
 	ioErr := windows.DeviceIoControl(
 		handle,
@@ -126,8 +124,7 @@ func createJunction(target, link string) error {
 	if ioErr != nil {
 		// The empty directory is now useless: removing it keeps the caller from
 		// inspecting a half-created link that points at nothing.
-		_ = os.Remove(link)
-		return errors.Join(ioErr, closeErr)
+		return errors.Join(ioErr, closeErr, os.Remove(link))
 	}
 	return closeErr
 }

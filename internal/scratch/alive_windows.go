@@ -28,7 +28,9 @@ func processAlive(pid int) bool {
 		}
 	}
 	defer func() {
-		_ = windows.CloseHandle(handle)
+		if closeErr := windows.CloseHandle(handle); closeErr != nil {
+			return
+		}
 	}()
 	if event, waitErr := windows.WaitForSingleObject(handle, 0); waitErr == nil && event == windows.WAIT_OBJECT_0 {
 		return false
