@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -135,7 +136,7 @@ func TestWorkflowExportMatchesStoredTree(t *testing.T) {
 		if !ok {
 			t.Fatalf("export is missing %s", name)
 		}
-		if actual.data != expected.data || actual.mode != expected.mode {
+		if actual.data != expected.data || (runtime.GOOS != "windows" && actual.mode != expected.mode) {
 			t.Fatalf("%s = %q %v, want %q %v", name, actual.data, actual.mode, expected.data, expected.mode)
 		}
 	}

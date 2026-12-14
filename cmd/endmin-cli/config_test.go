@@ -97,7 +97,7 @@ func TestConfigRejectsInvalidValues(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer store.Close()
+			defer func() { _ = store.Close() }()
 			entry, err := store.Get(tc.key)
 			if tc.key == "nope" {
 				if err == nil {
@@ -236,7 +236,7 @@ func TestConfigImportMigratesLegacyFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	if _, ok, err := store.Secret("provider/openai"); err != nil || !ok {
 		t.Fatalf("the legacy key was not imported: %v, %v", ok, err)
 	}

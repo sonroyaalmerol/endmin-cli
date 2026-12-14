@@ -65,7 +65,7 @@ func TestBinary(t *testing.T) {
 	})
 	t.Run("mcp-bridge", func(t *testing.T) {
 		socket, listener := bridgeListener(t)
-		defer listener.Close()
+		defer func() { _ = listener.Close() }()
 		const token = "test-token"
 		serverErr := make(chan error, 1)
 		go func() {
@@ -74,7 +74,7 @@ func TestBinary(t *testing.T) {
 				serverErr <- err
 				return
 			}
-			defer conn.Close()
+			defer func() { _ = conn.Close() }()
 			if err := conn.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
 				serverErr <- err
 				return
