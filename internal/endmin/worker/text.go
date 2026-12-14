@@ -129,7 +129,7 @@ const (
 
 	ToolImplementWorkerName        = "implement_worker"
 	ToolImplementWorkerLabel       = "Implementation worker"
-	ToolImplementWorkerDescription = "Execute stage only. Hand the approved plan (or a follow-up fix) to a cheaper coding model that edits files and runs checks in this repository, then returns a report. You orchestrate: give focused instructions (which plan steps, review findings to fix, constraints), then verify the result yourself with read-only inspection and the plan's checks. Call again with corrective instructions if the result is incomplete or wrong."
+	ToolImplementWorkerDescription = "Execute stage only. Hand the approved plan (or a follow-up fix) to a cheaper coding model that edits files and runs checks in this repository, then returns a report. You orchestrate: give focused instructions (which plan steps, review findings to fix, constraints), then verify the result yourself with read-only inspection and the plan's checks. Call again with corrective instructions if the result is incomplete or wrong. Passes are capped per stage; stop when results are not converging and end Execute instead."
 	ToolImplementWorkerSnippet     = "Delegate Execute-stage code changes to the implementation worker."
 	ParamImplementPromptDesc       = "What to implement or fix in this pass."
 	ParamImplementRunIDDesc        = "Filled in automatically in the Execute stage."
