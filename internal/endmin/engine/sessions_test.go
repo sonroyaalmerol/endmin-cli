@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
@@ -1466,6 +1467,107 @@ func TestGuardrails_ScoutCallCapResetsOnNewResearchPass(t *testing.T) {
 		if blk, _ := call(); blk != nil {
 			t.Fatalf("new pass scout call %d = %+v", i+1, blk)
 		}
+	}
+}
+
+func TestGuardrails_ImplementCallCap(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	call := func() (*workflow.Block, map[string]any) {
+		t.Helper()
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the plan"}})
+	}
+	for i := range workflow.MaxImplementCalls {
+		blk, mutated := call()
+		if blk != nil || mutated == nil || mutated["runId"] != id {
+			t.Fatalf("implement call %d = %+v %v", i+1, blk, mutated)
+		}
+	}
+	if got := e.readState(id).ImplementCalls; got != workflow.MaxImplementCalls {
+		t.Fatalf("persisted implement calls = %d, want %d", got, workflow.MaxImplementCalls)
+	}
+	want := fmt.Sprintf(workflow.ErrImplementCapFmt, workflow.MaxImplementCalls, workflow.MaxImplementFailures)
+	blk, mutated := call()
+	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
+		t.Fatalf("implement call past the cap = %+v %v, want block %q", blk, mutated, want)
+	}
+}
+
+func TestGuardrails_ImplementFailureCap(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	call := func() (*workflow.Block, map[string]any) {
+		t.Helper()
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the plan"}})
+	}
+	dispatch := func() (engine.ToolResult, error) {
+		t.Helper()
+		return e.engine.Execute(e.ctx, "implement_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":"Implement the plan","runId":%q}`, id)), nil)
+	}
+	e.set(func() { e.llmStatus = 418; e.agyFailure = &worker.Result{Code: 1, Stderr: "refused"} })
+	for i := range workflow.MaxImplementFailures {
+		if blk, _ := call(); blk != nil {
+			t.Fatalf("implement call %d before the failure cap = %+v", i+1, blk)
+		}
+		res, err := dispatch()
+		if err == nil && !res.IsError {
+			t.Fatalf("failed implement dispatch %d = %+v %v, want an error", i+1, res, err)
+		}
+	}
+	if got := e.readState(id).ImplementFailures; got != workflow.MaxImplementFailures {
+		t.Fatalf("persisted implement failures = %d, want %d", got, workflow.MaxImplementFailures)
+	}
+	want := fmt.Sprintf(workflow.ErrImplementCapFmt, workflow.MaxImplementCalls, workflow.MaxImplementFailures)
+	blk, mutated := call()
+	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
+		t.Fatalf("implement call past the failure cap = %+v %v, want block %q", blk, mutated, want)
+	}
+}
+
+func TestGuardrails_ImplementSuccessResetsFailureStreak(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	call := func() (*workflow.Block, map[string]any) {
+		t.Helper()
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "implement_worker", Input: map[string]any{"prompt": "Implement the plan"}})
+	}
+	dispatch := func() (engine.ToolResult, error) {
+		t.Helper()
+		return e.engine.Execute(e.ctx, "implement_worker", "call-impl", json.RawMessage(fmt.Sprintf(`{"prompt":"Implement the plan","runId":%q}`, id)), nil)
+	}
+	fail := func(label string) {
+		t.Helper()
+		e.set(func() { e.llmStatus = 418; e.agyFailure = &worker.Result{Code: 1, Stderr: "refused"} })
+		if blk, _ := call(); blk != nil {
+			t.Fatalf("%s implement call = %+v", label, blk)
+		}
+		res, err := dispatch()
+		if err == nil && !res.IsError {
+			t.Fatalf("%s failed implement dispatch = %+v %v", label, res, err)
+		}
+	}
+	fail("first")
+	fail("second")
+	e.set(func() { e.llmStatus = 0; e.agyFailure = nil })
+	if blk, _ := call(); blk != nil {
+		t.Fatalf("success implement call = %+v", blk)
+	}
+	res, err := dispatch()
+	if err != nil || res.IsError {
+		t.Fatalf("successful implement dispatch = %+v %v", res, err)
+	}
+	if got := e.readState(id).ImplementFailures; got != 0 {
+		t.Fatalf("implement failures after success = %d, want 0", got)
+	}
+	fail("third")
+	if got := e.readState(id).ImplementFailures; got != 1 {
+		t.Fatalf("implement failures after one failure past success = %d, want 1", got)
+	}
+	if blk, mutated := call(); blk != nil || mutated == nil {
+		t.Fatalf("implement call after a reset streak = %+v %v", blk, mutated)
 	}
 }
 

@@ -101,6 +101,9 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 		if marker.Stage != workflow.StageExecute {
 			return &workflow.Block{Block: true, Reason: workflow.ErrImplementWorkerStage}, nil
 		}
+		if reason := e.reserveImplementCall(marker.ID); reason != "" {
+			return &workflow.Block{Block: true, Reason: reason}, nil
+		}
 		input := cloneInput(ev.Input)
 		input["runId"] = marker.ID
 		return nil, input
@@ -237,6 +240,40 @@ func (e *Engine) recordScoutFailure(id string) {
 			s.ScoutCalls--
 		}
 		s.ScoutFailures++
+	})
+	if err != nil {
+		return
+	}
+}
+
+func (e *Engine) reserveImplementCall(id string) string {
+	capped := false
+	if _, err := e.store.UpdateState(id, func(s *workflow.State) {
+		if s.ImplementCalls >= workflow.MaxImplementCalls || s.ImplementFailures >= workflow.MaxImplementFailures {
+			capped = true
+			return
+		}
+		s.ImplementCalls++
+	}); err != nil {
+		return ""
+	}
+	if capped {
+		return fmt.Sprintf(workflow.ErrImplementCapFmt, workflow.MaxImplementCalls, workflow.MaxImplementFailures)
+	}
+	return ""
+}
+
+func (e *Engine) recordImplementResult(id string, failed bool) {
+	marker, live := e.liveMarker()
+	if !live || marker.Stage != workflow.StageExecute || marker.ID != id {
+		return
+	}
+	_, err := e.store.UpdateState(id, func(s *workflow.State) {
+		if failed {
+			s.ImplementFailures++
+			return
+		}
+		s.ImplementFailures = 0
 	})
 	if err != nil {
 		return

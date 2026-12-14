@@ -240,7 +240,14 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		if err := json.Unmarshal(params, &p); err != nil {
 			return ToolResult{}, err
 		}
-		return adapt(e.impl.Execute(ctx, p, onUpdate))
+		if p.RunID == "" {
+			if marker, live := e.liveMarker(); live {
+				p.RunID = marker.ID
+			}
+		}
+		res, err := e.impl.Execute(ctx, p, onUpdate)
+		e.recordImplementResult(p.RunID, err != nil || res.IsError)
+		return adapt(res, err)
 	}
 	return ToolResult{}, fmt.Errorf(ErrUnknownToolFmt, tool)
 }
