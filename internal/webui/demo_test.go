@@ -182,7 +182,7 @@ func demoStartRun(t *testing.T, base, repo, text string) string {
 	if err != nil {
 		t.Fatalf("POST /runs: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	location := resp.Header.Get("HX-Redirect")
 	id := strings.TrimPrefix(location, "/workspace/")
@@ -231,7 +231,7 @@ func demoCloseRun(t *testing.T, base, id string) {
 	if err != nil {
 		t.Fatalf("POST /runs/%s/close: %v", id, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("close run status = %d body = %s", resp.StatusCode, body)

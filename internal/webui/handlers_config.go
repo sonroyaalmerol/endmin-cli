@@ -155,16 +155,6 @@ func (s *Server) configGroups(r *http.Request) ([]views.ConfigGroup, []views.Con
 	return groups, skills
 }
 
-func (s *Server) configGroup(r *http.Request, id string) (views.ConfigGroup, bool) {
-	groups, _ := s.configGroups(r)
-	for _, group := range groups {
-		if group.ID == id {
-			return group, true
-		}
-	}
-	return views.ConfigGroup{}, false
-}
-
 func (s *Server) configSecrets(r *http.Request) []views.ConfigSecret {
 	if s.opts.Settings == nil {
 		return nil

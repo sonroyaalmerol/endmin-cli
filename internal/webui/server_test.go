@@ -89,7 +89,7 @@ func (e *liveEnv) startRun(text string) string {
 	req := e.form(http.MethodPost, "/runs", url.Values{"text": {text}, "cwd": {e.repo}})
 	req.Header.Set("HX-Request", "true")
 	resp := e.do(req)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		e.t.Fatalf("POST /runs status = %d body = %s", resp.StatusCode, body)
@@ -123,7 +123,7 @@ func getBody(t *testing.T, env *liveEnv, path string) string {
 		t.Fatalf("new request: %v", err)
 	}
 	resp := env.do(req)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read body: %v", err)
@@ -157,7 +157,7 @@ func TestLiveStreamEmitsItems(t *testing.T) {
 		t.Fatalf("new request: %v", err)
 	}
 	resp := env.do(req)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if got := resp.Header.Get("Content-Type"); !strings.HasPrefix(got, "text/event-stream") {
 		t.Fatalf("content type = %q", got)
 	}
@@ -222,7 +222,7 @@ func TestLivePermissionRoundTrip(t *testing.T) {
 
 	resp := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/permissions/"+url.PathEscape(reqID), url.Values{"option": {"allow-once"}}))
 	responseBody, readErr := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if readErr != nil {
 		t.Fatalf("read permission response: %v", readErr)
 	}
@@ -260,7 +260,7 @@ func TestLiveInputAndErrors(t *testing.T) {
 	steer := env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"focus on tests"}, "mode": {core.DeliverAsSteer}})
 	steerResp := env.do(steer)
 	steerBody, _ := io.ReadAll(steerResp.Body)
-	steerResp.Body.Close()
+	_ = steerResp.Body.Close()
 	if steerResp.StatusCode != http.StatusOK {
 		t.Fatalf("steer status = %d body = %s", steerResp.StatusCode, steerBody)
 	}
@@ -268,13 +268,13 @@ func TestLiveInputAndErrors(t *testing.T) {
 	followUp := env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"then summarize"}, "mode": {core.DeliverAsFollowUp}})
 	followResp := env.do(followUp)
 	followBody, _ := io.ReadAll(followResp.Body)
-	followResp.Body.Close()
+	_ = followResp.Body.Close()
 	if followResp.StatusCode != http.StatusOK {
 		t.Fatalf("follow-up status = %d body = %s", followResp.StatusCode, followBody)
 	}
 
 	missing := env.do(env.form(http.MethodPost, "/runs/unknown-run/input", url.Values{"text": {"hello"}}))
-	missing.Body.Close()
+	_ = missing.Body.Close()
 	if missing.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown run status = %d, want 404", missing.StatusCode)
 	}
@@ -283,7 +283,7 @@ func TestLiveInputAndErrors(t *testing.T) {
 	crossSite.Header.Set("HX-Request", "true")
 	crossSite.Header.Set("Sec-Fetch-Site", "cross-site")
 	crossResp := env.do(crossSite)
-	crossResp.Body.Close()
+	_ = crossResp.Body.Close()
 	if crossResp.StatusCode != http.StatusForbidden {
 		t.Fatalf("cross-site status = %d, want 403", crossResp.StatusCode)
 	}
@@ -296,7 +296,7 @@ func TestLiveInputKeepsSubmittedMode(t *testing.T) {
 	req := env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"then summarize"}, "mode": {"followup"}})
 	resp := env.do(req)
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("input status = %d body = %s", resp.StatusCode, body)
 	}

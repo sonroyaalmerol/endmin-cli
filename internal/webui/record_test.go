@@ -210,9 +210,11 @@ func TestRecordWaiterSignalled(t *testing.T) {
 		break
 	}
 	ch <- textEvent(eventMessageChunk, "hello")
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
 	select {
 	case <-wake:
-	case <-time.After(2 * time.Second):
+	case <-timer.C:
 		t.Fatal("waiter not signalled")
 	}
 }

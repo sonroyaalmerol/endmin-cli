@@ -125,11 +125,14 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		case <-s.done:
 			return
 		}
+		coalesce := time.NewTimer(sseCoalesce)
 		select {
-		case <-time.After(sseCoalesce):
+		case <-coalesce.C:
 		case <-r.Context().Done():
+			coalesce.Stop()
 			return
 		case <-s.done:
+			coalesce.Stop()
 			return
 		}
 	}

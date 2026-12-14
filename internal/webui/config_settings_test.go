@@ -520,9 +520,11 @@ func TestConfigRestartAccepted(t *testing.T) {
 	if !strings.Contains(resp.Body.String(), `data-restart-wait="true"`) {
 		t.Fatalf("restart response is missing the wait marker: %s", resp.Body.String())
 	}
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
 	select {
 	case <-called:
-	case <-time.After(2 * time.Second):
+	case <-timer.C:
 		t.Fatal("the restart hook was not called")
 	}
 }

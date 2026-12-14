@@ -265,7 +265,7 @@ func TestStartRunParsesAddDirs(t *testing.T) {
 	})
 	req.Header.Set("HX-Request", "true")
 	resp := env.do(req)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("POST /runs status = %d", resp.StatusCode)
 	}
@@ -310,9 +310,11 @@ func TestAbortReturnsBeforeTheCoreAbortCompletes(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("abort handler blocked for %s", elapsed)
 	}
+	startTimer := time.NewTimer(time.Second)
+	defer startTimer.Stop()
 	select {
 	case <-blocker.started:
-	case <-time.After(time.Second):
+	case <-startTimer.C:
 		t.Fatal("core abort was not started")
 	}
 	if rec.isEnded() {
@@ -340,9 +342,11 @@ func TestAbortAllRespondsWithoutWaiting(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("abort-all helper blocked for %s", elapsed)
 	}
+	startTimer := time.NewTimer(time.Second)
+	defer startTimer.Stop()
 	select {
 	case <-blocker.started:
-	case <-time.After(time.Second):
+	case <-startTimer.C:
 		t.Fatal("core abort was not started")
 	}
 	close(blocker.release)
@@ -402,7 +406,7 @@ func TestWorkspaceConversationChrome(t *testing.T) {
 	s, _, _ := newTestServer(t)
 	old := "a\n"
 	path := "/tmp/agent/runs/run-chrome/04_execute/execution.md"
-	addSyntheticRecord(t, s, "run-chrome",
+	rec := addSyntheticRecord(t, s, "run-chrome",
 		core.Event{Type: eventMessageChunk, Time: time.Now(), Data: map[string]any{"content": map[string]any{"type": "text", "text": "All checks are green."}}},
 		core.Event{Type: eventToolCall, Time: time.Now(), Data: acp.ToolCallUpdate{
 			ToolCallID: "call-1",
@@ -413,6 +417,9 @@ func TestWorkspaceConversationChrome(t *testing.T) {
 		}},
 		core.Event{Type: eventUINotify, Time: time.Now(), Data: map[string]any{"level": "info", "message": "Workflow complete: " + path}},
 	)
+	rec.mu.Lock()
+	rec.started = rec.started.Add(-time.Second)
+	rec.mu.Unlock()
 	body := get(t, s, "/workspace/run-chrome", nil).Body.String()
 	if !regexp.MustCompile(`\bin \d+(ms|s)\b`).MatchString(body) {
 		t.Fatalf("workspace body missing completion duration: %s", body)

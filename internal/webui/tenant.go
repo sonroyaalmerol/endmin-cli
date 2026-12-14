@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -70,17 +71,7 @@ func resolveExistingPath(path string) (string, error) {
 }
 
 func withinRoot(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		return false
-	}
-	if rel == "." {
-		return true
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return false
-	}
-	return !filepath.IsAbs(rel)
+	return pathguard.Within(root, path)
 }
 
 func (s *Server) tenantPath(raw string) string {

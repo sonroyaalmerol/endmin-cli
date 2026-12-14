@@ -34,7 +34,7 @@ func TestStreamReturnsOnShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stream request: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("stream status = %d", resp.StatusCode)
 	}
@@ -49,17 +49,21 @@ func TestStreamReturnsOnShutdown(t *testing.T) {
 		data, _ := io.ReadAll(resp.Body)
 		body <- string(data)
 	}()
+	beforeShutdown := time.NewTimer(250 * time.Millisecond)
+	defer beforeShutdown.Stop()
 	select {
 	case <-done:
 		t.Fatal("stream ended before shutdown")
-	case <-time.After(250 * time.Millisecond):
+	case <-beforeShutdown.C:
 	}
 
 	start := time.Now()
 	s.Shutdown()
+	afterShutdown := time.NewTimer(2 * time.Second)
+	defer afterShutdown.Stop()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-afterShutdown.C:
 		t.Fatal("stream did not return after shutdown")
 	}
 	if elapsed := time.Since(start); elapsed > time.Second {
@@ -91,17 +95,19 @@ func TestHTTPServerShutdownWithOpenStream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stream request: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		_, _ = io.Copy(io.Discard, resp.Body)
 	}()
+	beforeShutdown := time.NewTimer(250 * time.Millisecond)
+	defer beforeShutdown.Stop()
 	select {
 	case <-done:
 		t.Fatal("stream ended before shutdown")
-	case <-time.After(250 * time.Millisecond):
+	case <-beforeShutdown.C:
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
@@ -113,9 +119,11 @@ func TestHTTPServerShutdownWithOpenStream(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("Shutdown took %s", elapsed)
 	}
+	afterShutdown := time.NewTimer(2 * time.Second)
+	defer afterShutdown.Stop()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-afterShutdown.C:
 		t.Fatal("client stream did not finish after shutdown")
 	}
 }

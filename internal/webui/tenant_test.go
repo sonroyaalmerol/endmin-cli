@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -65,6 +66,9 @@ func TestTenantDirBrowserConfinesToRoot(t *testing.T) {
 	}
 	escape := filepath.Join(root, "escape")
 	if err := os.Symlink(outside, escape); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported: %v", err)
+		}
 		t.Fatalf("symlink: %v", err)
 	}
 	sibling := root + "2"
@@ -121,7 +125,7 @@ func TestTenantMkdirStaysInsideRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat clamped dir: %v", err)
 	}
-	if info.Mode().Perm() != 0o700 {
+	if info.Mode().Perm() != 0o700 && runtime.GOOS != "windows" {
 		t.Fatalf("mkdir mode = %04o, want 0700", info.Mode().Perm())
 	}
 	if _, err := os.Stat(filepath.Join(outside, "clamped")); !os.IsNotExist(err) {
@@ -134,6 +138,9 @@ func TestTenantStartRunRejectsOutsideRoot(t *testing.T) {
 	outside := t.TempDir()
 	escape := filepath.Join(root, "escape")
 	if err := os.Symlink(outside, escape); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported: %v", err)
+		}
 		t.Fatalf("symlink: %v", err)
 	}
 	cases := []struct {
@@ -403,9 +410,11 @@ func TestTenantConfigRestartUsesTheHook(t *testing.T) {
 	if restart.Code != http.StatusAccepted {
 		t.Fatalf("restart status = %d, want 202: %s", restart.Code, restart.Body.String())
 	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
 	select {
 	case <-restarted:
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatal("the restart hook was not called")
 	}
 }
@@ -442,14 +451,14 @@ func TestTenantAntigravityTokenSaveAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat token: %v", err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if info.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
 		t.Fatalf("token mode = %04o, want 0600", info.Mode().Perm())
 	}
 	dir, err := os.Stat(filepath.Dir(path))
 	if err != nil {
 		t.Fatalf("stat token dir: %v", err)
 	}
-	if dir.Mode().Perm() != 0o700 {
+	if dir.Mode().Perm() != 0o700 && runtime.GOOS != "windows" {
 		t.Fatalf("token dir mode = %04o, want 0700", dir.Mode().Perm())
 	}
 	if strings.Contains(get(t, s, "/config", nil).Body.String(), "token-value") {
@@ -616,6 +625,9 @@ func TestTenantContainmentHelper(t *testing.T) {
 	outside := t.TempDir()
 	link := filepath.Join(root, "link")
 	if err := os.Symlink(outside, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported: %v", err)
+		}
 		t.Fatalf("symlink: %v", err)
 	}
 	resolved, err := resolveExistingPath(link)
