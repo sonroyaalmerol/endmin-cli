@@ -23,6 +23,7 @@ func initRepo(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	endmintest.Git(t, root, "init", "-q")
+	endmintest.Git(t, root, "config", "core.autocrlf", "false")
 	write(t, filepath.Join(root, "a.txt"), "alpha\n")
 	write(t, filepath.Join(root, "pkg", "b.txt"), "beta\n")
 	endmintest.Git(t, root, "add", "-A")

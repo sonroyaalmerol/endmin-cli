@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -141,9 +142,15 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 		}
 	}
 	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(project, "escape.txt")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported: %v", err)
+		}
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(project, ".git", "config"), filepath.Join(project, "gitconf.txt")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported: %v", err)
+		}
 		t.Fatal(err)
 	}
 
@@ -373,6 +380,9 @@ func TestGuardrails_StageListProblem(t *testing.T) {
 func TestResolveInputExpandsHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cwd := filepath.Join(t.TempDir(), "cwd")
+	absolute := filepath.Join(t.TempDir(), "notes.md")
 	tests := []struct {
 		name string
 		raw  string
@@ -380,14 +390,14 @@ func TestResolveInputExpandsHome(t *testing.T) {
 	}{
 		{name: "tilde only", raw: "~", want: home},
 		{name: "tilde path", raw: "~/notes.md", want: filepath.Join(home, "notes.md")},
-		{name: "unknown user", raw: "~someone/notes.md", want: filepath.Join("/cwd", "~someone/notes.md")},
-		{name: "absolute", raw: "/tmp/notes.md", want: "/tmp/notes.md"},
-		{name: "relative", raw: "notes.md", want: filepath.Join("/cwd", "notes.md")},
-		{name: "empty", raw: "", want: "/cwd"},
+		{name: "unknown user", raw: "~someone/notes.md", want: filepath.Join(cwd, "~someone/notes.md")},
+		{name: "absolute", raw: absolute, want: absolute},
+		{name: "relative", raw: "notes.md", want: filepath.Join(cwd, "notes.md")},
+		{name: "empty", raw: "", want: cwd},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ResolveInput("/cwd", tt.raw); got != tt.want {
+			if got := ResolveInput(cwd, tt.raw); got != tt.want {
 				t.Fatalf("ResolveInput(%q) = %q, want %q", tt.raw, got, tt.want)
 			}
 		})
@@ -545,7 +555,7 @@ func TestStatePersistenceAndAssertActive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if info.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
 		t.Fatalf("state.json mode = %o, want 0600", info.Mode().Perm())
 	}
 	entries, err := store.ReadDir(root)
@@ -624,7 +634,7 @@ func TestUpdateStateSerializesConcurrentPatches(t *testing.T) {
 	}
 	for _, name := range []string{"cwd.txt", "task.md"} {
 		info, err := store.Stat(filepath.Join(root, name))
-		if err != nil || info.Mode().Perm() != 0o600 {
+		if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 			t.Fatalf("%s mode: %v %v", name, info, err)
 		}
 	}
@@ -652,7 +662,7 @@ func TestAdvanceLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if info.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
 		t.Fatalf("advance.lock mode = %o, want 0600", info.Mode().Perm())
 	}
 
@@ -710,7 +720,7 @@ func TestSaveAndReadHandoff(t *testing.T) {
 		t.Fatalf("expected handoff to save, got %v", err)
 	}
 	info, err := store.Stat(path)
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("handoff stat mode = %v, err = %v", info, err)
 	}
 

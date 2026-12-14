@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -87,8 +88,11 @@ func TestStoredReturnsPersistedEntriesOnly(t *testing.T) {
 		t.Fatalf("stored runs = %+v, want one entry", entries)
 	}
 	entry := entries[0]
-	if entry.Path != "runs/run-a/cwd.txt" || string(entry.Data) != "/repo\n" || entry.Mode.Perm() != 0o600 || entry.MTime.IsZero() {
+	if entry.Path != "runs/run-a/cwd.txt" || string(entry.Data) != "/repo\n" || entry.MTime.IsZero() {
 		t.Fatalf("stored entry = %+v", entry)
+	}
+	if perm := entry.Mode.Perm(); runtime.GOOS != "windows" && perm != 0o600 {
+		t.Fatalf("stored entry mode = %o, want 0600", perm)
 	}
 	overlay, err := fsys.Stored("stages")
 	if err != nil {

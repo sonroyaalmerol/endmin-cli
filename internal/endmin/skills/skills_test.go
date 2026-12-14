@@ -201,8 +201,12 @@ func TestDiscoverDedupesByFirstRoot(t *testing.T) {
 	if got[0].Description != "First copy" {
 		t.Fatalf("Description = %q, want the first root to win", got[0].Description)
 	}
-	if !strings.HasPrefix(got[0].Path, first) {
-		t.Fatalf("Path = %q, want a path under %q", got[0].Path, first)
+	resolvedFirst, err := filepath.EvalSymlinks(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got[0].Path, resolvedFirst) {
+		t.Fatalf("Path = %q, want a path under %q", got[0].Path, resolvedFirst)
 	}
 }
 

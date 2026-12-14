@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -127,14 +128,14 @@ func TestInstallWritesAgentAndLinksAppData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if info.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
 		t.Fatalf("agent file mode = %v", info.Mode().Perm())
 	}
 	info, err = os.Stat(filepath.Dir(profile.AgentFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o700 {
+	if info.Mode().Perm() != 0o700 && runtime.GOOS != "windows" {
 		t.Fatalf("agent dir mode = %v", info.Mode().Perm())
 	}
 	link := filepath.Join(profile.GeminiDir, "antigravity-cli")
@@ -159,6 +160,9 @@ func TestInstallReplacesStaleSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(home, "elsewhere"), link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported: %v", err)
+		}
 		t.Fatal(err)
 	}
 	profile, err := agyagent.Install(agentDir, home, testSpec(), "run-2")

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ func openStore(t *testing.T) (*accounts.Store, *clock) {
 	if err != nil {
 		t.Fatalf("Stat: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
+	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
 		t.Fatalf("permissions = %o, want 600", perm)
 	}
 	c := &clock{now: time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)}
