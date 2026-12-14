@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -99,6 +100,9 @@ func TestSubprocessEnvReplacesProcessHome(t *testing.T) {
 }
 
 func TestWorkerRunnerUsesTenantHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX sh")
+	}
 	home := t.TempDir()
 	c := newHomeCore(t, home)
 	runner := c.runner()

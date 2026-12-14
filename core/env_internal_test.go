@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -160,6 +161,9 @@ func TestWithEnvAndHomeAppliesHomeOnTop(t *testing.T) {
 }
 
 func TestWithEnvScrubsTheDriverStarter(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX /bin/true and sh")
+	}
 	t.Setenv(envSentinel, "operator-secret")
 	var captured []string
 	starter := func(_ context.Context, cfg acppkg.Config, _ []string) (io.ReadCloser, io.WriteCloser, acppkg.Command, error) {
@@ -181,6 +185,9 @@ func TestWithEnvScrubsTheDriverStarter(t *testing.T) {
 }
 
 func TestWithEnvScrubsTheWorkerRunner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX /bin/true and sh")
+	}
 	t.Setenv(envSentinel, "operator-secret")
 	c := newEnvCore(t, WithEnv(MinimalEnv()))
 	runner := c.runner()

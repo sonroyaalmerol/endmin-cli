@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -465,12 +467,16 @@ func TestWithHomeSetsTheDriverProcessEnv(t *testing.T) {
 		t.Fatalf("HOME = %q, want %q", got, home)
 	}
 	configHome := envValue(env, "XDG_CONFIG_HOME")
-	if want := home + "/.config"; configHome != want {
+	if want := filepath.Join(home, ".config"); configHome != want {
 		t.Fatalf("XDG_CONFIG_HOME = %q, want %q", configHome, want)
 	}
 }
 
 func TestWithoutHomeLeavesTheDriverEnvAlone(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	if err := os.Unsetenv("XDG_CONFIG_HOME"); err != nil {
+		t.Fatalf("unset XDG_CONFIG_HOME: %v", err)
+	}
 	starter := acptest.NewHost()
 	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
 	inner := starter.Starter()
