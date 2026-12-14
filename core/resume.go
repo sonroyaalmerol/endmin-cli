@@ -15,9 +15,10 @@ type Entry struct {
 }
 
 type Resume struct {
-	SessionID   string  `json:"sessionId"`
-	Entries     []Entry `json:"entries"`
-	Interrupted bool    `json:"interrupted"`
+	SessionID    string  `json:"sessionId"`
+	Entries      []Entry `json:"entries"`
+	Interrupted  bool    `json:"interrupted"`
+	WorkflowType string  `json:"workflowType,omitempty"`
 }
 
 type Checkpoint struct {
@@ -28,6 +29,7 @@ type Checkpoint struct {
 	Model         string  `json:"model,omitempty"`
 	Effort        string  `json:"effort,omitempty"`
 	Entries       []Entry `json:"entries,omitempty"`
+	WorkflowType  string  `json:"workflowType,omitempty"`
 }
 
 func (r *Run) Checkpoint() Checkpoint {
@@ -43,6 +45,7 @@ func (r *Run) Checkpoint() Checkpoint {
 		Model:         snapshot.Model,
 		Effort:        snapshot.Effort,
 		Entries:       fromEntries(snapshot.Entries),
+		WorkflowType:  snapshot.WorkflowType,
 	}
 }
 

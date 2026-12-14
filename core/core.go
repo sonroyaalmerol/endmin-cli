@@ -42,13 +42,28 @@ const (
 const closeTimeout = 5 * time.Second
 
 type Task struct {
-	Text    string   `json:"text"`
-	Cwd     string   `json:"cwd,omitempty"`
-	AddDirs []string `json:"addDirs,omitempty"`
-	Model   string   `json:"model,omitempty"`
-	Pin     string   `json:"pin,omitempty"`
-	Effort  string   `json:"effort,omitempty"`
-	Resume  *Resume  `json:"resume,omitempty"`
+	Text         string   `json:"text"`
+	Cwd          string   `json:"cwd,omitempty"`
+	AddDirs      []string `json:"addDirs,omitempty"`
+	Model        string   `json:"model,omitempty"`
+	Pin          string   `json:"pin,omitempty"`
+	Effort       string   `json:"effort,omitempty"`
+	Resume       *Resume  `json:"resume,omitempty"`
+	WorkflowType string   `json:"workflowType,omitempty"`
+}
+
+type WorkflowType struct {
+	Name  string `json:"name"`
+	Title string `json:"title"`
+}
+
+func WorkflowTypes() []WorkflowType {
+	types := workflow.Types()
+	out := make([]WorkflowType, 0, len(types))
+	for _, t := range types {
+		out = append(out, WorkflowType{Name: t.Name, Title: t.Title})
+	}
+	return out
 }
 
 type Model struct {
@@ -193,6 +208,9 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		return nil, err
 	}
 	defaults := resolveRunDefaults(task, c.opts, c.settingValues())
+	if _, err := workflow.LookupType(defaults.workflowType); err != nil {
+		return nil, err
+	}
 	addDirs := defaults.addDirs
 	runCtx, runCancel := context.WithCancel(context.WithoutCancel(ctx))
 	run, err := c.newRun(runCtx, cwd, addDirs, defaults)
@@ -266,6 +284,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Models:        c.mergeExtraProviders(cfg),
 		Runtimes:      rm,
 		Registry:      reg,
+		WorkflowType:  defaults.workflowType,
 	}
 	if c.opts.settings != nil {
 		client := web.New()

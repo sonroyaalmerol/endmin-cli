@@ -6,6 +6,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
+	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 type runDefaults struct {
@@ -16,6 +17,7 @@ type runDefaults struct {
 	cancelGrace       time.Duration
 	steeringMode      string
 	followUpMode      string
+	workflowType      string
 }
 
 type settingValues struct {
@@ -25,6 +27,7 @@ type settingValues struct {
 	cancelGrace       time.Duration
 	steeringMode      string
 	followUpMode      string
+	workflowType      string
 }
 
 func resolveRunDefaults(task Task, opt options, values settingValues) runDefaults {
@@ -36,7 +39,18 @@ func resolveRunDefaults(task Task, opt options, values settingValues) runDefault
 		cancelGrace:       firstDuration(opt.cancelGrace, values.cancelGrace, agent.DefaultCancelGrace),
 		steeringMode:      values.steeringMode,
 		followUpMode:      values.followUpMode,
+		workflowType:      resolveWorkflowType(task, values.workflowType),
 	}
+}
+
+func resolveWorkflowType(task Task, setting string) string {
+	if task.WorkflowType != "" {
+		return workflow.NormalizeType(task.WorkflowType)
+	}
+	if task.Resume != nil {
+		return workflow.NormalizeType(task.Resume.WorkflowType)
+	}
+	return workflow.NormalizeType(setting)
 }
 
 func firstNonEmpty(values ...string) string {
@@ -68,6 +82,7 @@ func (c *Core) settingValues() settingValues {
 		cancelGrace:       c.settingDuration("cancel.grace"),
 		steeringMode:      c.settingString("queue.steeringMode"),
 		followUpMode:      c.settingString("queue.followUpMode"),
+		workflowType:      c.settingString("default.workflow"),
 	}
 }
 

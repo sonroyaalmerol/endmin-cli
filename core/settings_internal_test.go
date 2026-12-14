@@ -15,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 func writeAgyStub(t *testing.T) string {
@@ -48,6 +49,7 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 				addDirs:           []string{},
 				permissionTimeout: agent.DefaultPermissionTimeout,
 				cancelGrace:       agent.DefaultCancelGrace,
+				workflowType:      workflow.TypeCoding,
 			},
 		},
 		{
@@ -67,6 +69,7 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 				cancelGrace:       time.Second,
 				steeringMode:      "all",
 				followUpMode:      "all",
+				workflowType:      workflow.TypeCoding,
 			},
 		},
 		{
@@ -94,6 +97,7 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 				cancelGrace:       2 * time.Second,
 				steeringMode:      "all",
 				followUpMode:      "all",
+				workflowType:      workflow.TypeCoding,
 			},
 		},
 		{
@@ -114,6 +118,7 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 				addDirs:           []string{flagDir, settingDir, taskDir},
 				permissionTimeout: agent.DefaultPermissionTimeout,
 				cancelGrace:       agent.DefaultCancelGrace,
+				workflowType:      workflow.TypeCoding,
 			},
 		},
 	}
@@ -122,6 +127,28 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 			got := resolveRunDefaults(tt.task, tt.opt, tt.values)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("defaults = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolveWorkflowType(t *testing.T) {
+	tests := []struct {
+		name    string
+		task    Task
+		setting string
+		want    string
+	}{
+		{name: "task set", task: Task{WorkflowType: " Coding "}, setting: "ignored", want: "coding"},
+		{name: "resume with a type", task: Task{Resume: &Resume{WorkflowType: "coding"}}, setting: "sysadmin", want: "coding"},
+		{name: "legacy resume ignores the setting", task: Task{Resume: &Resume{}}, setting: "sysadmin", want: "coding"},
+		{name: "no resume takes the setting", task: Task{}, setting: "sysadmin", want: "sysadmin"},
+		{name: "everything empty is coding", task: Task{}, setting: "", want: "coding"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := resolveWorkflowType(tt.task, tt.setting); got != tt.want {
+				t.Fatalf("resolveWorkflowType = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -144,6 +171,9 @@ func TestSettingValuesReadTheStorePerCall(t *testing.T) {
 	}
 	if empty.steeringMode != "one-at-a-time" || empty.followUpMode != "one-at-a-time" {
 		t.Fatalf("values = %+v, want the default delivery modes", empty)
+	}
+	if empty.workflowType != workflow.TypeCoding {
+		t.Fatalf("workflowType = %q, want %q", empty.workflowType, workflow.TypeCoding)
 	}
 	if err := store.Set("default.effort", "high"); err != nil {
 		t.Fatal(err)
