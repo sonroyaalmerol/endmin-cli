@@ -1041,7 +1041,7 @@ func (s *session) run(ctx context.Context, opts Options) (acp.StopReason, error)
 		if s.promptTokens()*100 >= size*80 {
 			messages = s.compactHistory(size)
 		}
-		response, model, err := s.completeWithFailover(ctx, opts, messages, tools, effort, model, size)
+		response, _, err := s.completeWithFailover(ctx, opts, messages, tools, effort, model, size)
 		if err != nil {
 			if ctx.Err() != nil {
 				return s.stopReason(err)

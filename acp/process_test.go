@@ -127,7 +127,7 @@ func TestSpawnTeesStderrIntoRingAndWriter(t *testing.T) {
 	var user bytes.Buffer
 	starter := func(_ context.Context, cfg acp.Config, _ []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
 		if cfg.Stderr != nil {
-			cfg.Stderr.Write([]byte("boom"))
+			_, _ = cfg.Stderr.Write([]byte("boom"))
 		}
 		return io.NopCloser(strings.NewReader("")), acptest.NopWriteCloser{}, acptest.NewCommand(nil), nil
 	}

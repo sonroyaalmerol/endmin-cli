@@ -199,7 +199,10 @@ func newHarnessWithStarter(t *testing.T, starter *acptest.Host, opts ...rpc.Opti
 		stopTimer := time.NewTimer(15 * time.Second)
 		defer stopTimer.Stop()
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil {
+				t.Errorf("rpc server: %v", err)
+			}
 		case <-stopTimer.C:
 			t.Error("rpc server did not stop")
 		}

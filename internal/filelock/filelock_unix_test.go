@@ -216,20 +216,24 @@ func TestTryLockAndLockAreMutuallyExclusive(t *testing.T) {
 		}
 		done <- release()
 	}()
+	heldTimer := time.NewTimer(50 * time.Millisecond)
+	defer heldTimer.Stop()
 	select {
 	case err := <-done:
 		t.Fatalf("Lock acquired while TryLock held: %v", err)
-	case <-time.After(50 * time.Millisecond):
+	case <-heldTimer.C:
 	}
 	if err := unlock(); err != nil {
 		t.Fatal(err)
 	}
+	releaseTimer := time.NewTimer(5 * time.Second)
+	defer releaseTimer.Stop()
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-releaseTimer.C:
 		t.Fatal("Lock stayed blocked after the TryLock release")
 	}
 }

@@ -34,7 +34,6 @@ const (
 
 type authCode struct {
 	nonce     string
-	verifier  string
 	challenge string
 }
 
@@ -55,7 +54,6 @@ type fakeOP struct {
 	mutate      func(claims map[string]any)
 	userInfo    map[string]any
 	accessToken string
-	refreshID   string
 }
 
 func newFakeOP(t *testing.T) *fakeOP {

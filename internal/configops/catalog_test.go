@@ -50,7 +50,7 @@ func TestCatalogListsConfiguredProviders(t *testing.T) {
 		if got := r.Header.Get("Authorization"); got != "Bearer sk-test" {
 			t.Errorf("authorization = %q", got)
 		}
-		fmt.Fprint(w, `{"data":[{"id":"beta"},{"id":"alpha"}]}`)
+		_, _ = fmt.Fprint(w, `{"data":[{"id":"beta"},{"id":"alpha"}]}`)
 	}))
 	defer server.Close()
 	s := newCatalogService(t, server.URL, "TESTP_KEY")

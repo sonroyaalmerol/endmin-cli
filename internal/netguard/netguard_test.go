@@ -80,7 +80,7 @@ func TestClientBlocksLoopback(t *testing.T) {
 	defer server.Close()
 	resp, err := (Policy{}).Client().Get(server.URL)
 	if err == nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		t.Fatal("the client reached loopback")
 	}
 	if !errors.Is(err, ErrBlocked) && !strings.Contains(err.Error(), ErrBlocked.Error()) {
@@ -98,7 +98,7 @@ func TestClientAllowsLoopbackWhenPermitted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
@@ -118,7 +118,7 @@ func TestClientRefusesRedirects(t *testing.T) {
 	policy := Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
 	resp, err := policy.Client().Get(server.URL)
 	if err == nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		t.Fatal("the client followed a redirect")
 	}
 	if hits.Load() != 0 {

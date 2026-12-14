@@ -358,16 +358,5 @@ type userRecord struct {
 }
 
 func (r userRecord) user() User {
-	return User{
-		ID:        r.ID,
-		Issuer:    r.Issuer,
-		Subject:   r.Subject,
-		Username:  r.Username,
-		Email:     r.Email,
-		Name:      r.Name,
-		Admin:     r.Admin,
-		Disabled:  r.Disabled,
-		Created:   r.Created,
-		LastLogin: r.LastLogin,
-	}
+	return User(r)
 }

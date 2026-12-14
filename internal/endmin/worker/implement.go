@@ -35,7 +35,7 @@ var (
 	implementerOverloadRe      = regexp.MustCompile(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded\b|\boverload\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b`)
 	implementerEditRe          = regexp.MustCompile(`(?i)write|edit|replace|create_file|patch`)
 	implementerOverloadBackoff = []time.Duration{2 * time.Second, 5 * time.Second}
-	implementerStop            = errors.New("implementer: stop")
+	errImplementerStop         = errors.New("implementer: stop")
 )
 
 type ImplementParams struct {
@@ -367,7 +367,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 		}
 		failures = append(failures, implementerFailure{model: candidate, err: result.Error})
 		if result.Killed || result.Edits != 0 {
-			return implementerStop
+			return errImplementerStop
 		}
 		kind := failover.ClassifyText(result.Error)
 		if kind == failover.None && implementerQuotaRe.MatchString(result.Error) {
@@ -377,9 +377,9 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			}
 		}
 		if kind != failover.None {
-			return failover.With(kind, implementerStop)
+			return failover.With(kind, errImplementerStop)
 		}
-		return implementerStop
+		return errImplementerStop
 	}
 	ledger := w.failoverLedger()
 	walked, walkErr := w.walk(ctx, ledger, &notes, try)

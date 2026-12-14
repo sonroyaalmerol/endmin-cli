@@ -284,14 +284,6 @@ func (e *Engine) inGit(ctx context.Context, cwd string) bool {
 	return err == nil && result.Code == 0
 }
 
-func (e *Engine) currentKey() string {
-	cur := e.host.Current()
-	if cur == nil {
-		return ""
-	}
-	return cur.Key()
-}
-
 func (e *Engine) queuedFor(sessionID string) *queuedTask {
 	e.mu.Lock()
 	defer e.mu.Unlock()

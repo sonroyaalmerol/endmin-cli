@@ -471,16 +471,16 @@ func TestProgressNotifications(t *testing.T) {
 func TestServeOverPipeUntilCancel(t *testing.T) {
 	inr, inw := io.Pipe()
 	outr, outw := io.Pipe()
-	defer inw.Close()
-	defer outr.Close()
-	defer outw.Close()
+	defer func() { _ = inw.Close() }()
+	defer func() { _ = outr.Close() }()
+	defer func() { _ = outw.Close() }()
 	h := &fakeHandler{tools: []mcp.Tool{{Name: "only"}}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- mcp.Serve(ctx, inr, outw, h, info) }()
 	go func() {
-		fmt.Fprintln(inw, line(1, "initialize", map[string]any{"protocolVersion": "2025-03-26"}))
-		fmt.Fprintln(inw, line(2, "tools/list", nil))
+		_, _ = fmt.Fprintln(inw, line(1, "initialize", map[string]any{"protocolVersion": "2025-03-26"}))
+		_, _ = fmt.Fprintln(inw, line(2, "tools/list", nil))
 	}()
 	reader := bufio.NewReader(outr)
 	var list []reply
@@ -549,8 +549,8 @@ func TestServeReturnsAfterCancelWithCallInFlight(t *testing.T) {
 	}}
 	var out lockedBuffer
 	inr, inw := io.Pipe()
-	defer inw.Close()
-	defer inr.Close()
+	defer func() { _ = inw.Close() }()
+	defer func() { _ = inr.Close() }()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- mcp.Serve(ctx, inr, &out, h, info) }()
@@ -597,10 +597,10 @@ func startPipes(t *testing.T, h mcp.Handler) *pipeSession {
 	p.inr, p.inw = io.Pipe()
 	p.outr, p.outw = io.Pipe()
 	t.Cleanup(func() {
-		p.inr.Close()
-		p.inw.Close()
-		p.outr.Close()
-		p.outw.Close()
+		_ = p.inr.Close()
+		_ = p.inw.Close()
+		_ = p.outr.Close()
+		_ = p.outw.Close()
 	})
 	go func() { p.done <- mcp.Serve(context.Background(), p.inr, p.outw, h, info) }()
 	return p
@@ -840,8 +840,8 @@ func TestProgressStillFlowsDuringBlockedCall(t *testing.T) {
 func TestWriteFailureEndsServe(t *testing.T) {
 	h := &fakeHandler{}
 	inr, inw := io.Pipe()
-	defer inw.Close()
-	defer inr.Close()
+	defer func() { _ = inw.Close() }()
+	defer func() { _ = inr.Close() }()
 	done := make(chan error, 1)
 	go func() { done <- mcp.Serve(context.Background(), inr, failingWriter{}, h, info) }()
 	if _, err := fmt.Fprintln(inw, line(1, "ping", nil)); err != nil {

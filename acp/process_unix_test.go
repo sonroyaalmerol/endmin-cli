@@ -23,10 +23,12 @@ func TestKillEndsTheWholeProcessGroup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
+	timer := time.NewTimer(200 * time.Millisecond)
+	defer timer.Stop()
 	select {
 	case <-process.Conn.Done():
 		t.Fatal("connection closed before the kill")
-	case <-time.After(200 * time.Millisecond):
+	case <-timer.C:
 	}
 	if err := process.Kill(); err != nil {
 		t.Fatalf("kill: %v", err)

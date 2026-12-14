@@ -102,7 +102,7 @@ func TestMalformedLineSurvives(t *testing.T) {
 	pr, pw := io.Pipe()
 	conn := NewConn(t.Context(), pr, nopWriteCloser{})
 	t.Cleanup(func() {
-		pw.Close()
+		_ = pw.Close()
 		closeConns(t, conn)
 	})
 	errs := make(chan error, 4)
@@ -116,8 +116,8 @@ func TestMalformedLineSurvives(t *testing.T) {
 		}
 	})
 	go func() {
-		pw.Write([]byte("this is not json\n"))
-		pw.Write([]byte(`{"jsonrpc":"2.0","method":"note","params":{"a":1}}` + "\n"))
+		_, _ = pw.Write([]byte("this is not json\n"))
+		_, _ = pw.Write([]byte(`{"jsonrpc":"2.0","method":"note","params":{"a":1}}` + "\n"))
 	}()
 	timer := time.NewTimer(2 * time.Second)
 	defer timer.Stop()
@@ -160,7 +160,7 @@ func TestEOFClosesPendingCalls(t *testing.T) {
 	case <-arrivalTimer.C:
 		t.Fatal("handler did not receive request")
 	}
-	agent.Close()
+	_ = agent.Close()
 	closeTimer := time.NewTimer(2 * time.Second)
 	defer closeTimer.Stop()
 	select {

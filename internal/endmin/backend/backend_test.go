@@ -123,9 +123,11 @@ func (g *gate) wait() {
 		close(g.open)
 	}
 	g.mu.Unlock()
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
 	select {
 	case <-g.open:
-	case <-time.After(2 * time.Second):
+	case <-timer.C:
 		g.serial.Store(true)
 	}
 }

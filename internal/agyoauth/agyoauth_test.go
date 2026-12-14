@@ -118,7 +118,7 @@ func TestExchangeSuccess(t *testing.T) {
 		}
 		received = r.PostForm
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"access_token":"access-token-value","token_type":"","refresh_token":"refresh-token-value","expires_in":1800,"id_token":"header.payload.sig"}`)
+		_, _ = fmt.Fprint(w, `{"access_token":"access-token-value","token_type":"","refresh_token":"refresh-token-value","expires_in":1800,"id_token":"header.payload.sig"}`)
 	}))
 	defer server.Close()
 	creds := Credentials{ClientID: "client-id", Secrets: []string{"secret-value"}}.WithTokenURL(server.URL)
@@ -199,10 +199,10 @@ func TestExchangeRetriesNextSecret(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.PostForm.Get("client_secret") != "second-secret" {
 			w.WriteHeader(http.StatusUnauthorized)
-			fmt.Fprint(w, `{"error":"invalid_client"}`)
+			_, _ = fmt.Fprint(w, `{"error":"invalid_client"}`)
 			return
 		}
-		fmt.Fprint(w, `{"access_token":"access","refresh_token":"refresh","expires_in":60}`)
+		_, _ = fmt.Fprint(w, `{"access_token":"access","refresh_token":"refresh","expires_in":60}`)
 	}))
 	defer server.Close()
 	creds := Credentials{ClientID: "client-id", Secrets: []string{"first-secret", "second-secret"}}.WithTokenURL(server.URL)
@@ -219,7 +219,7 @@ func TestExchangeDoesNotRetryOtherErrors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"error":"invalid_request"}`)
+		_, _ = fmt.Fprint(w, `{"error":"invalid_request"}`)
 	}))
 	defer server.Close()
 	creds := Credentials{ClientID: "client-id", Secrets: []string{"one", "two"}}.WithTokenURL(server.URL)
@@ -234,7 +234,7 @@ func TestExchangeDoesNotRetryOtherErrors(t *testing.T) {
 func TestExchangeCodeRejected(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
-		fmt.Fprint(w, `{"error":"invalid_grant"}`)
+		_, _ = fmt.Fprint(w, `{"error":"invalid_grant"}`)
 	}))
 	defer server.Close()
 	creds := Credentials{ClientID: "client-id", Secrets: []string{"secret"}}.WithTokenURL(server.URL)
@@ -247,7 +247,7 @@ func TestExchangeCodeRejected(t *testing.T) {
 
 func TestExchangeMissingRefreshToken(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"access_token":"access-token-value"}`)
+		_, _ = fmt.Fprint(w, `{"access_token":"access-token-value"}`)
 	}))
 	defer server.Close()
 	creds := Credentials{ClientID: "client-id", Secrets: []string{"secret"}}.WithTokenURL(server.URL)
@@ -273,7 +273,7 @@ func TestExchangeErrorsHideSecrets(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(tc.status)
-				fmt.Fprint(w, tc.body)
+				_, _ = fmt.Fprint(w, tc.body)
 			}))
 			defer server.Close()
 			creds := Credentials{ClientID: "client-id", Secrets: []string{"secret-value"}}.WithTokenURL(server.URL)

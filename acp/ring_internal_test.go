@@ -40,7 +40,7 @@ func TestRingBufferContents(t *testing.T) {
 
 func TestRingBufferDefaultLimit(t *testing.T) {
 	ring := newRingBuffer(0)
-	ring.Write([]byte("boom"))
+	_, _ = ring.Write([]byte("boom"))
 	if ring.String() != "boom" {
 		t.Fatalf("string = %q", ring.String())
 	}

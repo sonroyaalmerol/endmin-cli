@@ -32,7 +32,7 @@ func TestSearchBrave(t *testing.T) {
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		seen <- request{Query: r.URL.Query().Get("q"), Count: r.URL.Query().Get("count"), Token: r.Header.Get("X-Subscription-Token"), Accept: r.Header.Get("Accept")}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"web":{"results":[{"title":"Go &amp; More","url":"https://go.dev/","description":"The <b>Go</b> language"}]}}`)
+		_, _ = fmt.Fprint(w, `{"web":{"results":[{"title":"Go &amp; More","url":"https://go.dev/","description":"The <b>Go</b> language"}]}}`)
 	})
 	client := web.New()
 	client.BraveURL = server.URL
@@ -61,7 +61,7 @@ func TestSearchDDG(t *testing.T) {
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		seen <- request{Query: r.URL.Query().Get("q")}
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, `<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgo.dev%2F&amp;rut=abc">Go &amp; More</a><a class="result__snippet" href="https://go.dev/">The <b>Go</b> language &amp; tools</a></div>`)
+		_, _ = fmt.Fprint(w, `<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgo.dev%2F&amp;rut=abc">Go &amp; More</a><a class="result__snippet" href="https://go.dev/">The <b>Go</b> language &amp; tools</a></div>`)
 	})
 	client := web.New()
 	client.DDGURL = server.URL
@@ -81,7 +81,7 @@ func TestSearchDDG(t *testing.T) {
 func TestSearchDDGCapsCount(t *testing.T) {
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, `<a class="result__a" href="https://a.test/">A</a><a class="result__snippet">a</a><a class="result__a" href="https://b.test/">B</a><a class="result__snippet">b</a><a class="result__a" href="https://c.test/">C</a><a class="result__snippet">c</a><a class="result__a" href="https://d.test/">D</a><a class="result__snippet">d</a>`)
+		_, _ = fmt.Fprint(w, `<a class="result__a" href="https://a.test/">A</a><a class="result__snippet">a</a><a class="result__a" href="https://b.test/">B</a><a class="result__snippet">b</a><a class="result__a" href="https://c.test/">C</a><a class="result__snippet">c</a><a class="result__a" href="https://d.test/">D</a><a class="result__snippet">d</a>`)
 	})
 	client := web.New()
 	client.DDGURL = server.URL
@@ -104,9 +104,9 @@ func TestSearchEnvSelectsBackend(t *testing.T) {
 		paths <- r.URL.Path
 		switch r.URL.Path {
 		case "/brave":
-			fmt.Fprint(w, `{"web":{"results":[{"title":"Brave","url":"https://brave.test/","description":"brave hit"}]}}`)
+			_, _ = fmt.Fprint(w, `{"web":{"results":[{"title":"Brave","url":"https://brave.test/","description":"brave hit"}]}}`)
 		default:
-			fmt.Fprint(w, `<a class="result__a" href="https://ddg.test/">DDG</a><a class="result__snippet">ddg hit</a>`)
+			_, _ = fmt.Fprint(w, `<a class="result__a" href="https://ddg.test/">DDG</a><a class="result__snippet">ddg hit</a>`)
 		}
 	})
 	client := web.New()
@@ -140,7 +140,7 @@ func TestSearchClampsCount(t *testing.T) {
 	counts := make(chan string, 2)
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		counts <- r.URL.Query().Get("count")
-		fmt.Fprint(w, `{"web":{"results":[{"title":"A","url":"https://a.test/","description":"a"}]}}`)
+		_, _ = fmt.Fprint(w, `{"web":{"results":[{"title":"A","url":"https://a.test/","description":"a"}]}}`)
 	})
 	client := web.New()
 	client.BraveURL = server.URL
@@ -168,7 +168,7 @@ func TestSearchEmptyQuery(t *testing.T) {
 
 func TestSearchNoResults(t *testing.T) {
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `<html><body>nothing here</body></html>`)
+		_, _ = fmt.Fprint(w, `<html><body>nothing here</body></html>`)
 	})
 	client := web.New()
 	client.DDGURL = server.URL
@@ -181,7 +181,7 @@ func TestSearchNoResults(t *testing.T) {
 func TestFetchHTML(t *testing.T) {
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<html><head><style>.x{color:red}</style><script>alert("script-content")</script></head><body><h1>Hello World</h1><p>A &amp; B</p><p>style-content</p></body></html>`)
+		_, _ = fmt.Fprint(w, `<html><head><style>.x{color:red}</style><script>alert("script-content")</script></head><body><h1>Hello World</h1><p>A &amp; B</p><p>style-content</p></body></html>`)
 	})
 	client := web.New()
 	text, err := client.Fetch(context.Background(), server.URL)
@@ -216,7 +216,7 @@ func TestFetchScheme(t *testing.T) {
 func TestFetchTruncates(t *testing.T) {
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
-		fmt.Fprint(w, "0123456789ABCDEF")
+		_, _ = fmt.Fprint(w, "0123456789ABCDEF")
 	})
 	client := web.New()
 	client.MaxText = 10
@@ -231,7 +231,7 @@ func TestFetchTruncates(t *testing.T) {
 
 func TestFetchCancelled(t *testing.T) {
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "body")
+		_, _ = fmt.Fprint(w, "body")
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -245,10 +245,10 @@ func TestTools(t *testing.T) {
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/page" {
 			w.Header().Set("Content-Type", "text/html")
-			fmt.Fprint(w, `<html><body><p>Page body</p></body></html>`)
+			_, _ = fmt.Fprint(w, `<html><body><p>Page body</p></body></html>`)
 			return
 		}
-		fmt.Fprint(w, `<a class="result__a" href="https://go.dev/">Go</a><a class="result__snippet">language</a>`)
+		_, _ = fmt.Fprint(w, `<a class="result__a" href="https://go.dev/">Go</a><a class="result__snippet">language</a>`)
 	})
 	client := web.New()
 	client.DDGURL = server.URL + "/search"
