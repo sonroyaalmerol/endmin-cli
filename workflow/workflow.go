@@ -100,20 +100,20 @@ type Options struct {
 	// Runtimes starts a runtime per model backend on first use. When it is set
 	// the host may be created without a runtime at all, because every model
 	// resolves to a runtime the manager starts lazily.
-	Runtimes      RuntimeManager
-	ProviderName  string
-	Logger        *slog.Logger
-	Events        EventSink
-	Policies      []agent.PermissionPolicy
-	Runner        endmin.Runner
-	Doer          endmin.Doer
-	Env           []string
-	Models        endmin.ModelConfig
-	ModelConfig   func() (endmin.ModelConfig, error)
-	Secrets       llm.SecretSource
-	Skills        endmin.SkillSource
-	Web           *web.Client
-	Runnable      failover.Runnable
+	Runtimes     RuntimeManager
+	ProviderName string
+	Logger       *slog.Logger
+	Events       EventSink
+	Policies     []agent.PermissionPolicy
+	Runner       endmin.Runner
+	Doer         endmin.Doer
+	Env          []string
+	Models       endmin.ModelConfig
+	ModelConfig  func() (endmin.ModelConfig, error)
+	Secrets      llm.SecretSource
+	Skills       endmin.SkillSource
+	Web          *web.Client
+	Runnable     failover.Runnable
 	// Registry is the single provider registry every model is resolved through.
 	// It is handed to the engine (and through it to workers) so api, antigravity
 	// and acp models behave identically above the transport.
@@ -310,14 +310,14 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	}
 	judge := endmin.NewJudge(opts.Models, host)
 	host.engine = endmin.New(host, opts.Runner, opts.Doer, endmin.Config{
-		AgentDir:      opts.AgentDir,
-		Models:        opts.Models,
-		Secrets:       opts.Secrets,
-		Skills:        opts.Skills,
-		Env:           opts.Env,
-		Registry:      opts.Registry,
-		Scope:         judge,
-		ScopeTurn:     judge,
+		AgentDir:  opts.AgentDir,
+		Models:    opts.Models,
+		Secrets:   opts.Secrets,
+		Skills:    opts.Skills,
+		Env:       opts.Env,
+		Registry:  opts.Registry,
+		Scope:     judge,
+		ScopeTurn: judge,
 		Events: func(kind string, data any) {
 			host.emit(EventType(kind), host.SessionID(), data)
 		},
@@ -592,7 +592,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	aborted := h.queue.takeAborted()
 	message := session.ErrorMessage()
 	reason := mapStop(stop, promptErr, message, terminate, violation)
-	for attempt := 0; attempt < len(list); attempt++ {
+	for range list {
 		failure := promptErrorText(promptErr, message)
 		if !turnFailoverReady(ctx, session, promptErr, reason, failure) {
 			break
@@ -698,9 +698,11 @@ func (h *Host) switchSession(ctx context.Context, next, reason string) (*agent.S
 	}
 	h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s; moving to the %s driver)", stageTitle(stage, live), from, next, reason, hr.label()))
 	h.sess.setForceFirst(next)
+	previous := current.ID()
 	if _, err := h.NewSession(ctx, endmin.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
 		return nil, err
 	}
+	h.sessionReplaced(ctx, previous)
 	return h.sess.currentSession()
 }
 
@@ -718,11 +720,19 @@ func (h *Host) switchPrompt(original string) string {
 }
 
 func (h *Host) replaceFailedSession(ctx context.Context) (*agent.Session, error) {
-	h.emitError(h.SessionID(), "previous session ended after cancel timeout; continuing in a new session")
+	previous := h.SessionID()
+	h.emitError(previous, "previous session ended after cancel timeout; continuing in a new session")
 	if _, err := h.NewSession(ctx, endmin.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
 		return nil, fmt.Errorf("session ended after cancel timeout; start a new run: %w", err)
 	}
+	h.sessionReplaced(ctx, previous)
 	return h.sess.currentSession()
+}
+
+func (h *Host) sessionReplaced(ctx context.Context, previous string) {
+	if h.engine != nil {
+		h.engine.OnSessionReplaced(ctx, previous)
+	}
 }
 
 func (h *Host) endPrompt() {

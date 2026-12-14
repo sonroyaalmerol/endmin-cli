@@ -39,6 +39,18 @@ func (e *Engine) OnSessionStart(ctx context.Context) {
 	e.syncSession()
 }
 
+func (e *Engine) OnSessionReplaced(ctx context.Context, previous string) {
+	if marker, ok := workflow.StageMarker(e.host); ok && previous != "" {
+		saved, err := e.store.ReadState(marker.ID)
+		if err == nil && !saved.Completed && saved.Stage == marker.Stage && saved.SessionID == previous {
+			if err := e.rebindSession(marker.ID); err != nil {
+				e.host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+			}
+		}
+	}
+	e.syncSession()
+}
+
 func (e *Engine) resetRuntimeState() {
 	e.mu.Lock()
 	e.queued = nil
