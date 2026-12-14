@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -38,6 +39,7 @@ const (
 	sessionPrefix        = "api-"
 	callIDPrefix         = "call_"
 	mcpTimeout           = 30 * time.Second
+	steerTimeout         = 5 * time.Second
 	// compactedToolPlaceholder replaces tool output outside the recent window
 	// once the prompt crosses the compaction watermark.
 	compactedToolPlaceholder = "[earlier tool output compacted]"
@@ -121,6 +123,7 @@ type session struct {
 	cancelled bool
 	closed    bool
 	cancel    context.CancelFunc
+	noSteer   atomic.Bool
 	// lastPromptTokens is the prompt size of the previous completion. It drives
 	// the history watermark: below 80% of the context window the prompt prefix
 	// stays byte-identical so the provider cache keeps hitting.
@@ -1081,8 +1084,35 @@ func (s *session) run(ctx context.Context, opts Options) (acp.StopReason, error)
 			}
 			s.appendTool(call.ID, text)
 		}
+		if msgs := s.pullSteering(ctx); len(msgs) > 0 {
+			for _, msg := range msgs {
+				s.appendUser(msg)
+				if err := s.emit(messageChunk{SessionUpdate: acp.UpdateUserMessageChunk, Content: acp.TextBlock(msg)}); err != nil {
+					s.logger.Debug("apiagent: session update", "error", err)
+				}
+			}
+		}
 	}
 	return acp.StopMaxTurnRequests, nil
+}
+
+func (s *session) pullSteering(ctx context.Context) []string {
+	if s.noSteer.Load() || s.conn == nil {
+		return nil
+	}
+	callCtx, cancel := context.WithTimeout(ctx, steerTimeout)
+	defer cancel()
+	var result acp.TakeSteeringResult
+	if err := s.conn.Call(callCtx, acp.MethodTakeSteering, acp.TakeSteeringParams{SessionID: s.id}, &result); err != nil {
+		var rpcErr *acp.RPCError
+		if errors.As(err, &rpcErr) && rpcErr.Code == acp.CodeMethodNotFound {
+			s.noSteer.Store(true)
+			return nil
+		}
+		s.logger.Debug("apiagent: take steering", "error", err)
+		return nil
+	}
+	return result.Messages
 }
 
 func (s *session) completeWithFailover(ctx context.Context, opts Options, messages []llm.Message, tools []llm.ToolSpec, effort, model string, size int64) (llm.ChatResponse, string, error) {

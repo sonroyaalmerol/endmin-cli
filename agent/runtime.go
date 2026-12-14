@@ -79,6 +79,7 @@ type Runtime struct {
 	ctx         context.Context
 	cancel      context.CancelFunc
 	policy      atomic.Pointer[PermissionPolicy]
+	steering    atomic.Pointer[func(string) []string]
 	perms       *permissionBroker
 
 	wg   sync.WaitGroup
@@ -98,6 +99,14 @@ func (r *Runtime) SetVirtualFS(v VirtualFS) {
 	r.virtualMu.Lock()
 	defer r.virtualMu.Unlock()
 	r.virtual = v
+}
+
+func (r *Runtime) SetSteeringSource(fn func(sessionID string) []string) {
+	if fn == nil {
+		r.steering.Store(nil)
+		return
+	}
+	r.steering.Store(&fn)
 }
 
 func (r *Runtime) virtualFS() VirtualFS {
@@ -175,6 +184,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 	handlers := acp.ClientHandlers{
 		Permission: r.handlePermission,
 		Update:     r.handleUpdate,
+		Steering:   r.handleSteering,
 	}
 	if opts.FileSystem {
 		handlers.Read = r.readTextFile
@@ -350,6 +360,18 @@ func (r *Runtime) handleUpdate(_ context.Context, envelope acp.SessionUpdateEnve
 
 func (r *Runtime) handlePermission(ctx context.Context, req acp.PermissionRequest) (acp.PermissionOutcome, error) {
 	return r.approve(ctx, r.wrapRequest(req))
+}
+
+func (r *Runtime) handleSteering(_ context.Context, req acp.TakeSteeringParams) (acp.TakeSteeringResult, error) {
+	source := r.steering.Load()
+	if source == nil || *source == nil {
+		return acp.TakeSteeringResult{}, &acp.RPCError{Code: acp.CodeMethodNotFound, Message: "steering unsupported"}
+	}
+	messages := (*source)(req.SessionID)
+	if messages == nil {
+		messages = []string{}
+	}
+	return acp.TakeSteeringResult{Messages: messages}, nil
 }
 
 func (r *Runtime) wrapRequest(req acp.PermissionRequest) PermissionRequest {

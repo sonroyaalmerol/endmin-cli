@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/borrowcheck"
@@ -23,11 +24,18 @@ type WriteTextFileHandler func(ctx context.Context, req WriteTextFileParams) err
 
 type SessionUpdateHandler func(ctx context.Context, update SessionUpdateEnvelope)
 
+type SteeringSource interface {
+	TakeSteering(ctx context.Context, req TakeSteeringParams) (TakeSteeringResult, error)
+}
+
+type SteeringHandler func(ctx context.Context, req TakeSteeringParams) (TakeSteeringResult, error)
+
 type ClientHandlers struct {
 	Permission PermissionHandler
 	Read       ReadTextFileHandler
 	Write      WriteTextFileHandler
 	Update     SessionUpdateHandler
+	Steering   SteeringHandler
 }
 
 func (h ClientHandlers) RequestPermission(ctx context.Context, req PermissionRequest) (PermissionOutcome, error) {
@@ -55,6 +63,13 @@ func (h ClientHandlers) SessionUpdate(ctx context.Context, update SessionUpdateE
 	if h.Update != nil {
 		h.Update(ctx, update)
 	}
+}
+
+func (h ClientHandlers) TakeSteering(ctx context.Context, req TakeSteeringParams) (TakeSteeringResult, error) {
+	if h.Steering == nil {
+		return TakeSteeringResult{}, errorf(CodeMethodNotFound, "steering unsupported")
+	}
+	return h.Steering(ctx, req)
 }
 
 type Agent struct {
@@ -206,6 +221,27 @@ func (a *Agent) handleRequest(ctx context.Context, method string, params json.Ra
 			return nil, errorf(CodeInternalError, "%s", err.Error())
 		}
 		return struct{}{}, nil
+	case MethodTakeSteering:
+		var req TakeSteeringParams
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, errorf(CodeInvalidParams, "%s", err.Error())
+		}
+		if a.handler == nil {
+			return nil, errorf(CodeMethodNotFound, "steering unsupported")
+		}
+		source, ok := a.handler.(SteeringSource)
+		if !ok {
+			return nil, errorf(CodeMethodNotFound, "steering unsupported")
+		}
+		result, err := source.TakeSteering(ctx, req)
+		if err != nil {
+			var rpcErr *RPCError
+			if errors.As(err, &rpcErr) {
+				return nil, rpcErr
+			}
+			return nil, errorf(CodeInternalError, "%s", err.Error())
+		}
+		return result, nil
 	default:
 		return nil, errorf(CodeMethodNotFound, "method not found: %s", method)
 	}

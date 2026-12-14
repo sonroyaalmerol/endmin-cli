@@ -82,6 +82,8 @@ func knownMethod(name []byte) (string, bool) {
 		return MethodReadTextFile, true
 	case MethodWriteTextFile:
 		return MethodWriteTextFile, true
+	case MethodTakeSteering:
+		return MethodTakeSteering, true
 	}
 	return "", false
 }

@@ -23,6 +23,7 @@ const (
 	MethodSessionSetConfig  = "session/set_config_option"
 	MethodSessionClose      = "session/close"
 	MethodSessionUpdate     = "session/update"
+	MethodTakeSteering      = "_endmin/steering/take"
 	MethodRequestPermission = "session/request_permission"
 	MethodReadTextFile      = "fs/read_text_file"
 	MethodWriteTextFile     = "fs/write_text_file"
@@ -256,6 +257,14 @@ type PromptParams struct {
 
 type PromptResult struct {
 	StopReason StopReason `json:"stopReason"`
+}
+
+type TakeSteeringParams struct {
+	SessionID string `json:"sessionId"`
+}
+
+type TakeSteeringResult struct {
+	Messages []string `json:"messages"`
 }
 
 type CancelParams struct {

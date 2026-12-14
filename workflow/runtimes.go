@@ -155,6 +155,7 @@ func (h *Host) attach(rt *agent.Runtime, profile *agyagent.Profile) {
 	}
 	rt.SetPolicy(agent.NewChain(append([]agent.PermissionPolicy{&StagePolicy{host: h, profile: profile}}, h.opts.Policies...)...))
 	rt.SetVirtualFS(h)
+	rt.SetSteeringSource(h.takeSteering)
 }
 
 func (h *Host) subscribe(hr *hostRuntime, rt *agent.Runtime) {
