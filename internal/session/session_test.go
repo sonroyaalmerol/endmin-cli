@@ -354,7 +354,7 @@ func TestListDoesNotCreateLockFiles(t *testing.T) {
 func TestListCapsAt500(t *testing.T) {
 	store := newStore(t)
 	cwd := t.TempDir()
-	dir := filepath.Join(store.Dir, "--"+strings.ReplaceAll(strings.TrimPrefix(cwd, "/"), "/", "-")+"--")
+	dir := filepath.Join(store.Dir, "--"+strings.NewReplacer("/", "-", `\`, "-", ":", "").Replace(strings.TrimLeft(cwd, `/\`))+"--")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

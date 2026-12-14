@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -288,8 +289,8 @@ func start(path string, file *os.File, header Header, unlock func() error) *Jour
 }
 
 func dirName(cwd string) string {
-	trimmed := strings.TrimPrefix(cwd, "/")
-	return dirPrefix + strings.ReplaceAll(trimmed, "/", dirSeparator) + dirPrefix
+	trimmed := strings.TrimLeft(cwd, `/\`)
+	return dirPrefix + dirNameReplacer.Replace(trimmed) + dirPrefix
 }
 
 func truncateTitle(title string) string {
@@ -405,6 +406,9 @@ func syncFile(path string) error {
 }
 
 func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	f, err := os.Open(dir)
 	if err != nil {
 		return err

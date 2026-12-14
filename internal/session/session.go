@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
@@ -35,6 +36,8 @@ var (
 	ErrInvalid = errors.New("session: invalid journal")
 	ErrNoDir   = errors.New("session: store directory is required")
 )
+
+var dirNameReplacer = strings.NewReplacer("/", dirSeparator, `\`, dirSeparator, ":", "")
 
 type Header struct {
 	Version int       `json:"v"`
