@@ -12,7 +12,9 @@ func (h *Host) Resume() error {
 }
 
 func (h *Host) Snapshot() Snapshot {
-	return h.sess.snapshot()
+	snapshot := h.sess.snapshot()
+	snapshot.WorkflowType = h.workflowType
+	return snapshot
 }
 
 func (h *Host) resumeRun(ctx context.Context) error {

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -21,7 +20,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/assets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
@@ -122,6 +120,7 @@ type Options struct {
 	Resume       *Resume
 	SteeringMode string
 	FollowUpMode string
+	WorkflowType string
 }
 
 type Resume struct {
@@ -131,12 +130,13 @@ type Resume struct {
 }
 
 type Snapshot struct {
-	SessionID string
-	Entries   []endmin.Entry
-	Stage     int
-	Live      bool
-	Model     string
-	Effort    string
+	SessionID    string
+	Entries      []endmin.Entry
+	Stage        int
+	Live         bool
+	Model        string
+	Effort       string
+	WorkflowType string
 }
 
 type resumeState struct {
@@ -157,6 +157,7 @@ type State struct {
 	Mode         string `json:"mode,omitempty"`
 	Model        string `json:"model,omitempty"`
 	Effort       string `json:"effort,omitempty"`
+	WorkflowType string `json:"workflowType,omitempty"`
 }
 
 type queueItem struct {
@@ -180,9 +181,10 @@ type Host struct {
 	runtimes     map[string]*hostRuntime
 	runtimeOrder []string
 
-	driver Driver
-	opts   Options
-	log    *slog.Logger
+	driver       Driver
+	opts         Options
+	log          *slog.Logger
+	workflowType string
 
 	addDirs      []string
 	systemPrompt string
@@ -237,6 +239,11 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	if ctx == nil {
 		return nil, ErrNilContext
 	}
+	wt, err := LookupType(opts.WorkflowType)
+	if err != nil {
+		return nil, err
+	}
+	opts.WorkflowType = wt.Name
 	cwd, err := pathguard.Cwd(opts.Cwd)
 	if err != nil {
 		return nil, err
@@ -286,6 +293,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		runtimes:     make(map[string]*hostRuntime, 2),
 		opts:         opts,
 		log:          opts.Logger,
+		workflowType: wt.Name,
 		addDirs:      pathguard.NormalizeDirs(append(append([]string{}, opts.AddDirs...), opts.AgentDir)),
 		systemPrompt: opts.SystemPrompt,
 		agentRoot:    pathguard.ResolveLenient(agentDir),
@@ -314,33 +322,23 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	}
 	host.passthrough = newPassthrough(host, client)
 	if host.systemPrompt == "" {
-		data, err := fs.ReadFile(assets.Files(), SystemPromptAsset)
+		prompt, err := wt.SystemPrompt()
 		if err != nil {
 			host.log.Warn("workflow: system prompt", "error", err)
 		} else {
-			host.systemPrompt = string(data)
+			host.systemPrompt = prompt
 		}
 	}
-	desc := endmin.Describe(opts.Models)
+	desc := wt.Describe(opts.Models)
 	host.tools.known, host.tools.active = endmin.ToolSets(desc)
 	host.bridge, err = newBridge(ctx, host)
 	if err != nil {
 		return nil, err
 	}
-	judge := endmin.NewJudge(opts.Models, host)
-	host.driver = endmin.New(host, opts.Runner, opts.Doer, endmin.Config{
-		AgentDir:  opts.AgentDir,
-		Models:    opts.Models,
-		Secrets:   opts.Secrets,
-		Skills:    opts.Skills,
-		Env:       opts.Env,
-		Registry:  opts.Registry,
-		Scope:     judge,
-		ScopeTurn: judge,
-		Events: func(kind string, data any) {
-			host.emit(EventType(kind), host.SessionID(), data)
-		},
-	})
+	host.driver, err = wt.New(host, opts)
+	if err != nil {
+		return nil, errors.Join(err, host.bridge.close(ctx))
+	}
 	if err := host.checkToolCollision(); err != nil {
 		return nil, errors.Join(err, host.bridge.close(ctx), host.driver.Close())
 	}
@@ -564,7 +562,12 @@ func (h *Host) State() State {
 	state.SteeringMode = string(steerMode)
 	state.FollowUpMode = string(followMode)
 	state.Pending = h.queue.snapshot()
+	state.WorkflowType = h.workflowType
 	return state
+}
+
+func (h *Host) WorkflowType() string {
+	return h.workflowType
 }
 
 func (h *Host) spawn(fn func()) bool {
