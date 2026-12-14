@@ -282,7 +282,7 @@ func (m *Manager) build(user accounts.User) (*Tenant, error) {
 	return tenant, nil
 }
 
-func tenantEnv(base []string, mode string) []string {
+func tenantEnv(base []string, mode string) ([]string, error) {
 	out := make([]string, 0, len(base)+1)
 	for _, entry := range base {
 		key, _, _ := strings.Cut(entry, "=")
@@ -292,13 +292,16 @@ func tenantEnv(base []string, mode string) []string {
 		out = append(out, entry)
 	}
 	if mode != AntigravityShared {
-		return out
+		return out, nil
 	}
 	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return out
+	if err != nil {
+		return nil, err
 	}
-	return append(out, "HOME="+home)
+	if home == "" {
+		return out, nil
+	}
+	return append(out, "HOME="+home), nil
 }
 
 func hasXDGPrefix(key string) bool {
@@ -325,7 +328,10 @@ func (m *Manager) spec(user accounts.User) (TenantSpec, error) {
 	if mode == AntigravityShared && !user.Admin {
 		mode = AntigravityOwn
 	}
-	env := tenantEnv(core.MinimalEnv(), mode)
+	env, err := tenantEnv(core.MinimalEnv(), mode)
+	if err != nil {
+		return TenantSpec{}, err
+	}
 	spec := TenantSpec{
 		UserID:      user.ID,
 		Username:    user.Username,
