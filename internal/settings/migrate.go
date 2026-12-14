@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -148,7 +149,7 @@ func (m *legacyImport) importKeyFiles() error {
 			m.skip(label + ": not a regular file")
 			continue
 		}
-		if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm&0o077 != 0 {
 			m.skip(fmt.Sprintf("%s: %04o is accessible by group or others", label, perm))
 			continue
 		}

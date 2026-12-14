@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -48,7 +49,7 @@ func legacyFixture(t *testing.T) (string, envMap) {
 	writeLegacy(t, dir, "keys/openai", "sk-openai-key-value\n", 0o600)
 	writeLegacy(t, dir, "keys/bad", "sk-bad", 0o644)
 	env := envMap{
-		"ENDMIN_SKILL_ROOTS":   "/srv/skills:/opt/skills",
+		"ENDMIN_SKILL_ROOTS":   "/srv/skills" + string(os.PathListSeparator) + "/opt/skills",
 		"ENDMIN_SKILLS":        "deploy, release",
 		"BRAVE_API_KEY":        "brave-key-value",
 		"CUSTOM_KEY":           "custom-secret-value",
@@ -103,8 +104,10 @@ func TestMigrateLegacyImports(t *testing.T) {
 			t.Errorf("Report.Imported = %v, want %q", report.Imported, want)
 		}
 	}
-	if len(report.Skipped) != 1 || !strings.Contains(report.Skipped[0], "keys/bad") || !strings.Contains(report.Skipped[0], "0644") {
-		t.Fatalf("Report.Skipped = %v", report.Skipped)
+	if runtime.GOOS != "windows" {
+		if len(report.Skipped) != 1 || !strings.Contains(report.Skipped[0], "keys/bad") || !strings.Contains(report.Skipped[0], "0644") {
+			t.Fatalf("Report.Skipped = %v", report.Skipped)
+		}
 	}
 
 	if !bytes.Equal(beforeDoc, readFile(t, filepath.Join(dir, "workflow-models.json"))) {

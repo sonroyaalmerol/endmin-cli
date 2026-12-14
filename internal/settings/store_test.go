@@ -3,6 +3,7 @@ package settings_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -346,10 +347,10 @@ func TestDeprecatedKeysAreIgnored(t *testing.T) {
 	}
 	if err := db.Update(func(tx *workflowdb.Tx) error {
 		rows := map[string]string{
-			"driver":        "acp",
+			"driver":         "acp",
 			"driver.command": "npx agent",
-			"default.model": "zai/glm-5.4",
-			"models.cycle":  `["zai/a"]`,
+			"default.model":  "zai/glm-5.4",
+			"models.cycle":   `["zai/a"]`,
 		}
 		for key, value := range rows {
 			if err := tx.Put("values", key, []byte(value)); err != nil {
@@ -489,7 +490,7 @@ func TestFileMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat err = %v", err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
+	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
 		t.Fatalf("mode = %04o, want 0600", perm)
 	}
 }
