@@ -38,6 +38,27 @@ const (
 	sessionPrefix        = "api-"
 	callIDPrefix         = "call_"
 	mcpTimeout           = 30 * time.Second
+	// compactedToolPlaceholder replaces tool output outside the recent window
+	// once the prompt crosses the compaction watermark.
+	compactedToolPlaceholder = "[earlier tool output compacted]"
+	// defaultContextSize is assumed when a model publishes no context window, so
+	// the compaction watermark and the usage gauge still work.
+	defaultContextSize = 128_000
+	// compactKeepTurns is how many of the newest turns stay verbatim.
+	compactKeepTurns = 4
+	// compactMinToolBytes keeps short tool output intact: replacing a 40-byte
+	// result with a 32-byte placeholder saves nothing and costs cache accuracy.
+	compactMinToolBytes = 256
+	// compactFramingBytes approximates the JSON framing the wire form adds
+	// around one message: role, content and tool_call_id keys plus braces.
+	compactFramingBytes = 32
+	// compactClipSteps bounds the final clip pass so a pathological history
+	// cannot spin.
+	compactClipSteps = 64
+	// bytesPerToken converts between the byte footprint compaction measures and
+	// the token budget the provider reports. It matches llm's prompt rule of
+	// thumb so the two packages agree on a prompt's size.
+	bytesPerToken = 4
 )
 
 var (
@@ -100,6 +121,16 @@ type session struct {
 	cancelled bool
 	closed    bool
 	cancel    context.CancelFunc
+	// lastPromptTokens is the prompt size of the previous completion. It drives
+	// the history watermark: below 80% of the context window the prompt prefix
+	// stays byte-identical so the provider cache keeps hitting.
+	lastPromptTokens int64
+	// compactionGen grows on every history compaction. It scopes the prompt
+	// cache key, because a compacted prefix is a different prompt and must not
+	// be matched against the cache entry of the old one.
+	compactionGen int
+	// callSeq mints session-scoped monotonic tool-call ids.
+	callSeq uint64
 }
 
 type toolBinding struct {
@@ -143,12 +174,6 @@ type usageUpdate struct {
 type configOptionUpdate struct {
 	SessionUpdate string             `json:"sessionUpdate"`
 	ConfigOptions []acp.ConfigOption `json:"configOptions"`
-}
-
-type wireUsage struct {
-	PromptTokens     int64 `json:"prompt_tokens"`
-	CompletionTokens int64 `json:"completion_tokens"`
-	TotalTokens      int64 `json:"total_tokens"`
 }
 
 type sessionUpdateEnvelope struct {
@@ -730,6 +755,277 @@ func (s *session) setEffort(effort string) {
 	s.mu.Unlock()
 }
 
+// promptTokens reports the prompt size of the last completion.
+func (s *session) promptTokens() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastPromptTokens
+}
+
+// recordPromptTokens stores the prompt size that drives the compaction
+// watermark. A provider that omits the count still moves the watermark, because
+// a zero would otherwise disable compaction for the whole session.
+func (s *session) recordPromptTokens(tokens int64) {
+	s.mu.Lock()
+	if tokens <= 0 {
+		tokens = estimatePromptTokens(s.history)
+	}
+	s.lastPromptTokens = tokens
+	s.mu.Unlock()
+}
+
+// compactHistory shrinks the conversation once its prompt passes the 80%
+// watermark or a provider rejects the request for exceeding its context window.
+// It is deterministic: no model call, no summarisation. Pass 1 truncates old
+// tool output in place so the older turns keep their shape; pass 2 drops the
+// oldest turn groups when it is still too large; pass 3 clips a single oversized
+// blob that survived both. Assistant tool calls and their tool results are
+// dropped together so a tool message is never orphaned.
+func (s *session) compactHistory(size int64) []llm.Message {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	framing := toolSchemaBytes(s.toolList) / 4
+	target := max(size/2-framing, 1)
+	compacted := compactToolOutput(s.history, recentTurnStart(s.history))
+	if estimatePromptTokens(compacted) > target {
+		compacted = dropOldTurns(compacted, target)
+	}
+	compacted = clipOversizedTurns(compacted, target)
+	if !slices.EqualFunc(compacted, s.history, sameMessage) {
+		// A compacted prefix is a different prompt, so the cache key has to
+		// move with it or the provider would match the old entry.
+		s.compactionGen++
+	}
+	s.history = compacted
+	s.lastPromptTokens = estimatePromptTokens(s.history) + framing
+	return slices.Clone(s.history)
+}
+
+// recentTurnStart returns the index where the verbatim window starts: the
+// assistant message that opens the newest turn, or the one that opens the
+// compactKeepTurns-th newest turn when the history is long enough. Returning the
+// newest turn for a short history is what lets the older tool output of a
+// two-turn run be compacted instead of waiting for a fifth turn.
+func recentTurnStart(history []llm.Message) int {
+	indexes := make([]int, 0, compactKeepTurns)
+	for i := len(history) - 1; i >= 0 && len(indexes) < compactKeepTurns; i-- {
+		if history[i].Role == "assistant" {
+			indexes = append(indexes, i)
+		}
+	}
+	if len(indexes) == 0 {
+		return 0
+	}
+	return indexes[len(indexes)-1]
+}
+
+// compactToolOutput replaces tool results before the verbatim window with a
+// short placeholder. The message count and every role stay the same, so the
+// prefix is still a prefix and the provider cache still matches everything
+// before the first placeholder. Output already shorter than the placeholder
+// buys nothing and is left alone.
+func compactToolOutput(history []llm.Message, recent int) []llm.Message {
+	out := slices.Clone(history)
+	for i := 0; i < recent && i < len(out); i++ {
+		if out[i].Role != "tool" || out[i].Content == compactedToolPlaceholder {
+			continue
+		}
+		if len(out[i].Content) <= compactMinToolBytes {
+			continue
+		}
+		out[i].Content = compactedToolPlaceholder
+	}
+	return out
+}
+
+// dropOldTurns removes the oldest turn groups until the estimate fits target.
+// The system prompt at index 0 is preserved, and an assistant message carrying
+// tool calls is only dropped together with the tool results that answer it. The
+// remaining size is derived incrementally so the walk stays O(n) even on a long
+// history, and the budget starts from the full prompt so the system prompt's own
+// bytes count against target. The final group is retained: a turn that is alone
+// over budget is clipped afterwards rather than dropped, so the model still sees
+// what it just asked and answered.
+func dropOldTurns(history []llm.Message, target int64) []llm.Message {
+	start := 0
+	if len(history) > 0 && history[0].Role == "system" {
+		start = 1
+	}
+	groups := turnGroups(history[start:])
+	remaining := estimatePromptTokens(history)
+	dropped := 0
+	for g := 0; g < len(groups)-1 && remaining > target; g++ {
+		remaining -= estimatePromptTokens(history[start+dropped : start+dropped+groups[g]])
+		dropped += groups[g]
+	}
+	if dropped == 0 {
+		return history
+	}
+	out := make([]llm.Message, 0, len(history)-dropped)
+	out = append(out, history[:start]...)
+	out = append(out, history[start+dropped:]...)
+	return out
+}
+
+// turnGroups returns the size in messages of each turn group, pairing an
+// assistant message that requests tools with exactly the tool results that
+// answer those ids. Grouping by tool_call_id rather than by adjacency means a
+// stray tool message is never folded into a turn that did not ask for it, so
+// dropping a group can never orphan a tool_result.
+func turnGroups(history []llm.Message) []int {
+	groups := make([]int, 0, len(history))
+	for i := 0; i < len(history); {
+		size := 1
+		if ids := callIDs(history[i]); len(ids) > 0 {
+			for i+size < len(history) {
+				next := history[i+size]
+				if next.Role != "tool" || !ids[next.ToolCallID] {
+					break
+				}
+				size++
+			}
+		}
+		groups = append(groups, size)
+		i += size
+	}
+	return groups
+}
+
+// callIDs returns the set of tool-call ids one assistant message requested.
+func callIDs(message llm.Message) map[string]bool {
+	if len(message.ToolCalls) == 0 {
+		return nil
+	}
+	ids := make(map[string]bool, len(message.ToolCalls))
+	for _, call := range message.ToolCalls {
+		if call.ID != "" {
+			ids[call.ID] = true
+		}
+	}
+	return ids
+}
+
+// clipOversizedTurns shrinks the largest replayed blob when a single turn alone
+// exceeds the budget. dropOldTurns deliberately retains the newest group, so
+// without this pass a history whose last tool result is huge would stay over
+// budget forever. The loop is bounded so a pathological history cannot spin.
+func clipOversizedTurns(history []llm.Message, target int64) []llm.Message {
+	out := history
+	for range compactClipSteps {
+		total := estimatePromptTokens(out)
+		if total <= target {
+			return out
+		}
+		index, call, size := largestBlob(out)
+		if index < 0 {
+			return out
+		}
+		excess := (total - target) * bytesPerToken
+		if size <= excess {
+			return out
+		}
+		out = clipBlob(out, index, call, excess)
+	}
+	return out
+}
+
+// largestBlob finds the biggest replayable string in the history: a message
+// content or one tool call's arguments. call is -1 when the blob is a content.
+func largestBlob(history []llm.Message) (index, call int, size int64) {
+	index, call = -1, -1
+	for i, message := range history {
+		if int64(len(message.Content)) > size {
+			index, call, size = i, -1, int64(len(message.Content))
+		}
+		for j, tool := range message.ToolCalls {
+			if int64(len(tool.Arguments)) > size {
+				index, call, size = i, j, int64(len(tool.Arguments))
+			}
+		}
+	}
+	return index, call, size
+}
+
+// clipBlob truncates one blob by excess bytes. The tool-call slice is copied
+// before it is written because messages are cloned shallowly and the same call
+// list may still be held by the caller.
+func clipBlob(history []llm.Message, index, call int, excess int64) []llm.Message {
+	out := slices.Clone(history)
+	message := out[index]
+	if call < 0 {
+		message.Content = clipText(message.Content, excess)
+		out[index] = message
+		return out
+	}
+	message.ToolCalls = slices.Clone(message.ToolCalls)
+	message.ToolCalls[call].Arguments = clipText(message.ToolCalls[call].Arguments, excess)
+	out[index] = message
+	return out
+}
+
+// clippedTextNote marks a blob that compaction shortened.
+const clippedTextNote = "\n[truncated]\n"
+
+// clipText cuts text down by excess bytes, keeping the head and appending the
+// truncation note. The cut moves back onto a rune boundary so a multi-byte
+// character is never split.
+func clipText(text string, excess int64) string {
+	limit := int64(len(text)) - excess
+	if limit <= int64(len(clippedTextNote)) {
+		return clippedTextNote
+	}
+	cut := limit - int64(len(clippedTextNote))
+	for cut > 0 && text[cut]&0xC0 == 0x80 {
+		cut--
+	}
+	return text[:cut] + clippedTextNote
+}
+
+// sameMessage reports whether two messages carry the same replayable payload, so
+// compaction can tell whether it actually changed anything.
+func sameMessage(a, b llm.Message) bool {
+	if a.Role != b.Role || a.Content != b.Content || a.ToolCallID != b.ToolCallID || a.Name != b.Name || len(a.ToolCalls) != len(b.ToolCalls) {
+		return false
+	}
+	for i := range a.ToolCalls {
+		if a.ToolCalls[i] != b.ToolCalls[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// estimatePromptBytes returns the byte footprint of a history as the wire form
+// sends it, the unit the compaction helpers subtract in. Per-message framing is
+// counted because the JSON envelope around a message costs prompt bytes too.
+func estimatePromptBytes(history []llm.Message) int64 {
+	var total int64
+	for _, message := range history {
+		total += int64(len(message.Role) + len(message.Content) + len(message.ToolCallID) + len(message.Name) + compactFramingBytes)
+		for _, call := range message.ToolCalls {
+			total += int64(len(call.ID) + len(call.Name) + len(call.Arguments) + compactFramingBytes)
+		}
+	}
+	return total
+}
+
+// toolSchemaBytes returns the byte footprint of the tool list. It is charged
+// once per compaction instead of per message because the schema rides along with
+// every request but never grows with the history.
+func toolSchemaBytes(tools []llm.ToolSpec) int64 {
+	var total int64
+	for _, tool := range tools {
+		total += int64(len(tool.Name) + len(tool.Description) + len(tool.Parameters) + compactFramingBytes)
+	}
+	return total
+}
+
+// estimatePromptTokens approximates the prompt size at four bytes per token,
+// the same rule of thumb llm uses for its budget.
+func estimatePromptTokens(history []llm.Message) int64 {
+	return estimatePromptBytes(history) / 4
+}
+
 func (s *session) run(ctx context.Context, opts Options) (acp.StopReason, error) {
 	for turn := 0; turn < opts.MaxTurns; turn++ {
 		if err := ctx.Err(); err != nil {
@@ -741,7 +1037,11 @@ func (s *session) run(ctx context.Context, opts Options) (acp.StopReason, error)
 		effort := s.effort
 		tools := slices.Clone(s.toolList)
 		s.mu.Unlock()
-		response, model, err := s.completeWithFailover(ctx, opts, messages, tools, effort, model)
+		size := contextSize(opts.ContextWindow, model)
+		if s.promptTokens()*100 >= size*80 {
+			messages = s.compactHistory(size)
+		}
+		response, model, err := s.completeWithFailover(ctx, opts, messages, tools, effort, model, size)
 		if err != nil {
 			if ctx.Err() != nil {
 				return s.stopReason(err)
@@ -751,13 +1051,14 @@ func (s *session) run(ctx context.Context, opts Options) (acp.StopReason, error)
 		if err := ctx.Err(); err != nil {
 			return s.stopReason(err)
 		}
-		if usage, ok := parseUsage(response.Usage); ok {
-			usage.Size = contextSize(opts.ContextWindow, model)
+		if usage, ok := parseUsage(response.Usage, messages, tools); ok {
+			s.recordPromptTokens(usage.Meta.PromptTokens)
+			usage.Size = size
 			if err := s.emit(usageUpdate{SessionUpdate: acp.UpdateUsage, UsageUpdate: usage}); err != nil {
 				s.logger.Debug("apiagent: session update", "error", err)
 			}
 		}
-		calls := normalizeCalls(response.ToolCalls, turn)
+		calls := s.normalizeCalls(response.ToolCalls)
 		s.appendAssistant(response.Content, calls)
 		if len(calls) == 0 {
 			if response.FinishReason == "length" {
@@ -771,6 +1072,9 @@ func (s *session) run(ctx context.Context, opts Options) (acp.StopReason, error)
 				return s.stopReason(err)
 			}
 			text := s.callTool(ctx, call)
+			// The tool at i has not been recorded yet, so it and every later
+			// call are the ones still owed an answer. Calls before i already
+			// ran and keep their real result.
 			if err := ctx.Err(); err != nil {
 				s.appendCancelled(calls[i:])
 				return s.stopReason(err)
@@ -781,8 +1085,9 @@ func (s *session) run(ctx context.Context, opts Options) (acp.StopReason, error)
 	return acp.StopMaxTurnRequests, nil
 }
 
-func (s *session) completeWithFailover(ctx context.Context, opts Options, messages []llm.Message, tools []llm.ToolSpec, effort, model string) (llm.ChatResponse, string, error) {
+func (s *session) completeWithFailover(ctx context.Context, opts Options, messages []llm.Message, tools []llm.ToolSpec, effort, model string, size int64) (llm.ChatResponse, string, error) {
 	attempts := make([]failover.Attempt, 0, 1)
+	compacted := false
 	for {
 		provider, id, ok := splitModel(model)
 		if !ok {
@@ -794,6 +1099,12 @@ func (s *session) completeWithFailover(ctx context.Context, opts Options, messag
 			Messages:        messages,
 			Tools:           tools,
 			ReasoningEffort: effort,
+			// One cache key per session, provider and compaction generation:
+			// the system prompt, the tool list and the earlier turns are the
+			// prefix the provider can cache, and a compacted prefix is a
+			// different prompt that must not match the old entry.
+			CacheKey:       s.cacheKey(provider),
+			CacheRetention: "short",
 		})
 		if err == nil {
 			return response, model, nil
@@ -805,22 +1116,53 @@ func (s *session) completeWithFailover(ctx context.Context, opts Options, messag
 		if kind == failover.None {
 			return llm.ChatResponse{}, model, err
 		}
+		// A context-overflow rejection is our own prompt's fault, not the
+		// model's: compact once and retry the same model before benching it.
+		if kind == failover.RequestRejected && !compacted && failover.IsContextOverflow(err) {
+			compacted = true
+			messages = s.compactHistory(size)
+			continue
+		}
+		// Text already reached the client. Retrying would interleave a second
+		// reply with the first, so the error goes straight back instead.
+		if partial {
+			return llm.ChatResponse{}, model, err
+		}
 		reason := failover.Label(kind)
 		if reason == "" {
 			reason = err.Error()
 		}
-		s.ledger.Mark(model, kind, 0)
+		s.ledger.Mark(model, kind, retryAfterHint(err))
 		attempts = append(attempts, failover.Attempt{Model: model, Reason: reason})
 		next, ok := s.nextFallback()
 		if !ok {
 			return llm.ChatResponse{}, model, &failover.ExhaustedError{Slot: "model", Attempts: attempts}
 		}
-		s.switchModel(model, next, reason, partial)
+		s.switchModel(model, next, reason)
 		model = next
 	}
 }
 
-func (s *session) switchModel(previous, next, reason string, partial bool) {
+// cacheKey scopes the prompt cache key to the session, the provider and the
+// compaction generation.
+func (s *session) cacheKey(provider string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return fmt.Sprintf("%s:%s:g%d", s.id, provider, s.compactionGen)
+}
+
+// retryAfterHint extracts the delay a provider asked us to wait so the ledger
+// can bench the model for exactly that long.
+func retryAfterHint(err error) time.Duration {
+	var httpErr *llm.HTTPError
+	if errors.As(err, &httpErr) {
+		return httpErr.RetryAfter
+	}
+	return 0
+}
+
+// switchModel records the model change and tells the client about it.
+func (s *session) switchModel(previous, next, reason string) {
 	s.setModel(next)
 	if err := s.emit(configOptionUpdate{
 		SessionUpdate: acp.UpdateConfigOption,
@@ -828,11 +1170,7 @@ func (s *session) switchModel(previous, next, reason string, partial bool) {
 	}); err != nil {
 		s.logger.Debug("apiagent: session update", "error", err)
 	}
-	notice := fmt.Sprintf("Switched to %s (%s: %s)", next, previous, reason)
-	if partial {
-		notice = fmt.Sprintf("\n\n— partial reply from %s discarded (%s); retrying with %s —\n\n", previous, reason, next)
-	}
-	if err := s.emitMessage(notice); err != nil {
+	if err := s.emitMessage(fmt.Sprintf("Switched to %s (%s: %s)", next, previous, reason)); err != nil {
 		s.logger.Debug("apiagent: session update", "error", err)
 	}
 }
@@ -868,6 +1206,9 @@ func (s *session) complete(ctx context.Context, client Completer, request llm.Ch
 			return
 		}
 		if delta.Reasoning != "" {
+			// Reasoning already reached the client too, so a retry on another
+			// model would show two chains of thought for one reply.
+			partial = true
 			if err := s.emitThought(delta.Reasoning); err != nil {
 				emitErr = err
 				cancel()
@@ -1018,12 +1359,15 @@ func promptText(blocks []acp.ContentBlock) string {
 	return strings.Join(parts, "\n")
 }
 
-func normalizeCalls(calls []llm.ToolCall, turn int) []llm.ToolCall {
+// normalizeCalls gives every call a session-scoped monotonic id. A provider may
+// omit an id or reuse one across turns, and either way the tool_call_id pairing
+// of the next request would collide. The ID is always minted, never inherited,
+// so a resumed transcript cannot replay an id the session already answered with.
+func (s *session) normalizeCalls(calls []llm.ToolCall) []llm.ToolCall {
 	out := slices.Clone(calls)
 	for i := range out {
-		if out[i].ID == "" {
-			out[i].ID = fmt.Sprintf("%s%d_%d", callIDPrefix, turn, i)
-		}
+		s.callSeq++
+		out[i].ID = fmt.Sprintf("%s%d", callIDPrefix, s.callSeq)
 	}
 	return out
 }
@@ -1044,33 +1388,48 @@ func validEffort(value string) bool {
 	return value == effortLow || value == effortMedium || value == effortHigh
 }
 
+// contextSize resolves the context window of a model. An unknown window falls
+// back to defaultContextSize rather than zero, because a zero disables both the
+// compaction watermark and the usage gauge, and every current model carries at
+// least 128k.
 func contextSize(window func(model string) int, model string) int64 {
 	if window == nil {
-		return 0
+		return defaultContextSize
 	}
-	size := window(model)
-	if size <= 0 {
-		return 0
+	if size := window(model); size > 0 {
+		return int64(size)
 	}
-	return int64(size)
+	return defaultContextSize
 }
 
-func parseUsage(raw json.RawMessage) (acp.UsageUpdate, bool) {
-	if isNullJSON(raw) {
+// parseUsage normalizes a provider usage payload into an ACP usage update. Used
+// is the prompt size the provider billed, which is what the client's context
+// gauge shows. A payload that reports the completion but omits the prompt count
+// falls back to the history estimate so the gauge still moves.
+func parseUsage(raw json.RawMessage, messages []llm.Message, tools []llm.ToolSpec) (acp.UsageUpdate, bool) {
+	usage, ok := llm.ParseUsage(raw)
+	if !ok {
 		return acp.UsageUpdate{}, false
 	}
-	var wire wireUsage
-	if err := json.Unmarshal(raw, &wire); err != nil {
-		return acp.UsageUpdate{}, false
-	}
-	total := wire.TotalTokens
-	if total == 0 {
-		total = wire.PromptTokens + wire.CompletionTokens
+	prompt := usage.PromptTokens
+	if prompt == 0 {
+		prompt = estimatedPromptTokens(messages, tools)
 	}
 	return acp.UsageUpdate{
-		Used: total,
-		Meta: &acp.UsageMeta{PromptTokens: wire.PromptTokens, CompletionTokens: wire.CompletionTokens},
+		Used: prompt,
+		Meta: &acp.UsageMeta{
+			PromptTokens:     prompt,
+			CompletionTokens: usage.CompletionTokens,
+			CacheReadTokens:  usage.CacheReadTokens,
+			CacheWriteTokens: usage.CacheWriteTokens,
+		},
 	}, true
+}
+
+// estimatedPromptTokens approximates a prompt at four bytes per token, the rule
+// of thumb the rest of the package uses.
+func estimatedPromptTokens(messages []llm.Message, tools []llm.ToolSpec) int64 {
+	return (estimatePromptBytes(messages) + toolSchemaBytes(tools)) / 4
 }
 
 func isNullJSON(raw json.RawMessage) bool {

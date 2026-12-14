@@ -8,11 +8,70 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 const eventStreamAccept = "text/event-stream, application/json"
+
+// DefaultStreamIdleTimeout bounds the silence between two SSE events. A stream
+// that stops sending without closing the connection would otherwise hang until
+// the ten-minute completion deadline, so the idle timeout turns a stalled
+// provider into a retryable error.
+const DefaultStreamIdleTimeout = 90 * time.Second
+
+var (
+	ErrStreamIdle       = errors.New("llm: the stream went idle")
+	ErrStreamIncomplete = errors.New("llm: the stream ended before a terminal event")
+)
+
+// streamIdleReader cancels the attempt context when no byte arrives within the
+// idle window. Any data — a chunk, a comment, a ping — resets the timer, so a
+// provider that keeps the connection warm is never interrupted.
+type streamIdleReader struct {
+	body    io.Reader
+	timeout time.Duration
+	timer   *time.Timer
+	fired   atomic.Bool
+}
+
+func newStreamIdleReader(body io.Reader, timeout time.Duration, cancel context.CancelFunc) *streamIdleReader {
+	reader := &streamIdleReader{body: body, timeout: timeout}
+	if timeout > 0 && cancel != nil {
+		reader.timer = time.AfterFunc(timeout, func() {
+			reader.fired.Store(true)
+			cancel()
+		})
+	}
+	return reader
+}
+
+func (r *streamIdleReader) Read(p []byte) (int, error) {
+	n, err := r.body.Read(p)
+	if n > 0 && r.timer != nil {
+		r.timer.Reset(r.timeout)
+	}
+	if err != nil && r.fired.Load() && errors.Is(err, context.Canceled) {
+		return n, ErrStreamIdle
+	}
+	return n, err
+}
+
+func (r *streamIdleReader) stop() {
+	if r.timer != nil {
+		r.timer.Stop()
+	}
+}
+
+// idleTimeout reports the configured SSE idle window, defaulting when unset.
+func (c *Client) idleTimeout() time.Duration {
+	if c.StreamIdleTimeout > 0 {
+		return c.StreamIdleTimeout
+	}
+	return DefaultStreamIdleTimeout
+}
 
 type wireStreamOptions struct {
 	IncludeUsage bool `json:"include_usage"`
@@ -44,6 +103,7 @@ type wireStreamChunk struct {
 	Error *struct {
 		Message string `json:"message"`
 		Type    string `json:"type"`
+		Code    any    `json:"code"`
 	} `json:"error"`
 }
 
@@ -51,13 +111,13 @@ func (c *Client) Stream(ctx context.Context, req ChatRequest, onDelta func(Delta
 	if onDelta == nil {
 		onDelta = func(Delta) {}
 	}
-	endpoint, key, body, doer, err := c.prepare(ctx, req, true)
+	prepared, err := c.prepare(ctx, req, true)
 	if err != nil {
 		return ChatResponse{}, err
 	}
 	var last error
 	for attempt := 0; ; attempt++ {
-		response, retry, delay, err := c.streamAttempt(ctx, doer, endpoint, key, body, onDelta)
+		response, retry, delay, err := c.streamAttempt(ctx, prepared, onDelta)
 		if err == nil {
 			return response, nil
 		}
@@ -74,15 +134,23 @@ func (c *Client) Stream(ctx context.Context, req ChatRequest, onDelta func(Delta
 	}
 }
 
-func (c *Client) streamAttempt(ctx context.Context, doer Doer, endpoint, key string, body []byte, onDelta func(Delta)) (ChatResponse, bool, time.Duration, error) {
-	req, cancel, err := newAttemptRequest(ctx, endpoint, key, body, eventStreamAccept)
+func (c *Client) streamAttempt(ctx context.Context, prepared preparedRequest, onDelta func(Delta)) (ChatResponse, bool, time.Duration, error) {
+	req, cancel, err := newAttemptRequest(ctx, prepared, eventStreamAccept)
 	if err != nil {
 		return ChatResponse{}, false, 0, err
 	}
 	defer cancel()
-	resp, err := doer.Do(req)
+	// delivered counts the deltas handed to the caller. A failure before the
+	// first one is invisible to the caller, so replaying the request is safe;
+	// after that point a retry would duplicate text on screen.
+	delivered := 0
+	emit := func(delta Delta) {
+		delivered++
+		onDelta(delta)
+	}
+	resp, err := prepared.doer.Do(req)
 	if err != nil {
-		return ChatResponse{}, false, 0, fmt.Errorf("llm: send the request: %w", err)
+		return ChatResponse{}, retryableTransport(err), 0, fmt.Errorf("llm: send the request: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
@@ -101,18 +169,44 @@ func (c *Client) streamAttempt(ctx context.Context, doer Doer, endpoint, key str
 		if err := closeStreamBody(resp.Body, readErr); err != nil {
 			return ChatResponse{}, false, 0, err
 		}
-		response, err := decodeResponse(data)
+		response, err := decodedResponse(prepared.compat, data)
 		if err != nil {
 			return ChatResponse{}, false, 0, err
 		}
-		emitResponse(response, onDelta)
+		emitResponse(response, emit)
 		return response, false, 0, nil
 	}
-	response, readErr := readEventStream(resp.Body, onDelta)
+	body := newStreamIdleReader(resp.Body, c.idleTimeout(), cancel)
+	defer body.stop()
+	response, readErr := readStreamResponse(prepared.compat, body, emit)
 	if err := closeStreamBody(resp.Body, readErr); err != nil {
-		return ChatResponse{}, false, 0, err
+		return ChatResponse{}, retryableStream(err, delivered), 0, err
 	}
 	return response, false, 0, nil
+}
+
+// retryableStream reports whether a failed stream attempt may be replayed. A
+// stream that already reached the caller cannot be retried: the caller would
+// see the text twice. A stalled or truncated stream that never produced a
+// delta is indistinguishable from an early transport failure, so it is worth
+// another attempt.
+func retryableStream(err error, delivered int) bool {
+	if delivered > 0 {
+		return false
+	}
+	if errors.Is(err, ErrStreamIdle) || errors.Is(err, ErrStreamIncomplete) {
+		return true
+	}
+	return retryableTransport(err)
+}
+
+// readStreamResponse picks the event-stream decoder for the negotiated
+// dialect.
+func readStreamResponse(compat providerCompat, body io.Reader, onDelta func(Delta)) (ChatResponse, error) {
+	if compat.isAnthropic() {
+		return readAnthropicEventStream(body, onDelta)
+	}
+	return readEventStream(body, onDelta)
 }
 
 func closeStreamBody(body io.ReadCloser, readErr error) error {
@@ -158,7 +252,9 @@ type streamState struct {
 	reasoning []byte
 	calls     []ToolCall
 	finish    string
-	usage     json.RawMessage
+	// usage merges every usage chunk cumulatively: a provider may send the
+	// prompt counts early and the completion counts in the final chunk.
+	usage     map[string]json.RawMessage
 	sawChoice bool
 }
 
@@ -166,10 +262,76 @@ func (s *streamState) response() ChatResponse {
 	return ChatResponse{
 		Content:      string(s.content),
 		Reasoning:    string(s.reasoning),
-		ToolCalls:    s.calls,
+		ToolCalls:    s.namedCalls(),
 		FinishReason: s.finish,
-		Usage:        s.usage,
+		Usage:        mergeUsage(s.usage),
 	}
+}
+
+// mergeUsage folds one usage object into the accumulated map, keeping any
+// field the new chunk omits and ignoring nulls, so a later partial usage chunk
+// cannot erase the counts an earlier one reported.
+func (s *streamState) mergeUsage(raw json.RawMessage) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &fields); err != nil {
+		return
+	}
+	if s.usage == nil {
+		s.usage = make(map[string]json.RawMessage, len(fields))
+	}
+	mergeUsageFields(s.usage, fields)
+}
+
+// mergeUsageFields folds one decoded usage object into an accumulated map.
+// Nulls are ignored, and a count repeated as zero never overwrites a non-zero
+// value an earlier chunk reported, so a provider that sends the prompt counts
+// first and the completion counts last cannot erase the earlier split.
+func mergeUsageFields(dest, fields map[string]json.RawMessage) {
+	for key, value := range fields {
+		if isNullRaw(value) {
+			continue
+		}
+		if existing, ok := dest[key]; ok && isZeroCount(value) && !isZeroCount(existing) {
+			continue
+		}
+		dest[key] = value
+	}
+}
+
+// isNullRaw reports whether a raw JSON value is absent or null.
+func isNullRaw(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
+}
+
+// isZeroCount reports whether a raw JSON value is the number zero. A nested
+// object or a non-numeric value is never a zero count.
+func isZeroCount(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] == '{' || trimmed[0] == '[' || trimmed[0] == '"' {
+		return false
+	}
+	var number float64
+	if err := json.Unmarshal(trimmed, &number); err != nil {
+		return false
+	}
+	return number == 0
+}
+
+// mergeUsage renders an accumulated usage map back into a payload.
+func mergeUsage(fields map[string]json.RawMessage) json.RawMessage {
+	if len(fields) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return nil
+	}
+	return data
 }
 
 func (s *streamState) apply(payload []byte, onDelta func(Delta)) error {
@@ -177,12 +339,10 @@ func (s *streamState) apply(payload []byte, onDelta func(Delta)) error {
 	if err := json.Unmarshal(payload, &chunk); err != nil {
 		return fmt.Errorf("llm: decode the response: %w", err)
 	}
-	if chunk.Error != nil && chunk.Error.Message != "" {
-		return fmt.Errorf("%w: %s", ErrProviderError, chunk.Error.Message)
+	if chunk.Error != nil {
+		return streamChunkError(chunk.Error)
 	}
-	if usage := bytes.TrimSpace(chunk.Usage); len(usage) > 0 && !bytes.Equal(usage, []byte("null")) {
-		s.usage = append(json.RawMessage(nil), usage...)
-	}
+	s.mergeUsage(chunk.Usage)
 	if len(chunk.Choices) == 0 {
 		return nil
 	}
@@ -207,6 +367,41 @@ func (s *streamState) apply(payload []byte, onDelta func(Delta)) error {
 	return nil
 }
 
+// streamChunkError turns an in-stream error object into an error. A provider
+// that only fills type and code still deserves a diagnostic, so the message
+// falls back to those fields rather than reporting an empty error.
+func streamChunkError(errChunk *struct {
+	Message string `json:"message"`
+	Type    string `json:"type"`
+	Code    any    `json:"code"`
+}) error {
+	message := strings.TrimSpace(errChunk.Message)
+	if message == "" {
+		message = strings.TrimSpace(errChunk.Type)
+	}
+	if message == "" {
+		message = strings.TrimSpace(codeText(errChunk.Code))
+	}
+	if message == "" {
+		message = "the provider reported an error"
+	}
+	return fmt.Errorf("%w: %s", ErrProviderError, message)
+}
+
+// codeText renders an error code that is either a string or a number.
+func codeText(code any) string {
+	switch value := code.(type) {
+	case nil:
+		return ""
+	case string:
+		return value
+	case float64:
+		return strconv.FormatFloat(value, 'f', -1, 64)
+	default:
+		return fmt.Sprintf("%v", value)
+	}
+}
+
 func (s *streamState) mergeCalls(deltas []wireToolCallDelta) {
 	for _, delta := range deltas {
 		if delta.Index < 0 {
@@ -224,6 +419,21 @@ func (s *streamState) mergeCalls(deltas []wireToolCallDelta) {
 		}
 		call.Arguments += delta.Function.Arguments
 	}
+}
+
+// named returns the accumulated calls that carry a name, dropping the
+// nameless entries a provider can leave behind when it aborts a tool call
+// mid-stream. A nameless call cannot be dispatched, so forwarding it would
+// only fail later with a confusing error.
+func (s *streamState) namedCalls() []ToolCall {
+	out := make([]ToolCall, 0, len(s.calls))
+	for _, call := range s.calls {
+		if strings.TrimSpace(call.Name) == "" {
+			continue
+		}
+		out = append(out, call)
+	}
+	return out
 }
 
 func readEventStream(body io.Reader, onDelta func(Delta)) (ChatResponse, error) {
@@ -270,6 +480,12 @@ func readEventStream(body io.Reader, onDelta func(Delta)) (ChatResponse, error) 
 	}
 	if !state.sawChoice {
 		return ChatResponse{}, ErrNoChoices
+	}
+	// A stream that ends without [DONE] and without a finish_reason was cut
+	// short: the text so far is a prefix, not an answer. Reporting the
+	// truncation lets the caller retry instead of accepting half a reply.
+	if state.finish == "" {
+		return ChatResponse{}, fmt.Errorf("%w: no [DONE] and no finish_reason", ErrStreamIncomplete)
 	}
 	return state.response(), nil
 }

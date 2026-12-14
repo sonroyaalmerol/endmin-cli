@@ -64,8 +64,8 @@ func (i *NoticeItem) body(width int) string {
 	lines := make([]string, 0, 4)
 	prefix := marker
 	hang := strings.Repeat(" ", ansi.StringWidth(marker))
-	for _, source := range strings.Split(i.text, "\n") {
-		for _, line := range strings.Split(common.Hang(prefix, source, width), "\n") {
+	for source := range strings.SplitSeq(i.text, "\n") {
+		for line := range strings.SplitSeq(common.Hang(prefix, source, width), "\n") {
 			lines = append(lines, style.Render(line))
 		}
 		prefix = hang

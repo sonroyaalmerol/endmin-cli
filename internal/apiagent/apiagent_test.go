@@ -20,6 +20,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/mcp"
 )
 
+// defaultContextWindow mirrors the package's assumed context window, which the
+// usage gauge reports when a model publishes none.
+const defaultContextWindow = 128_000
+
 type fakeCompleter struct {
 	mu       sync.Mutex
 	requests []llm.ChatRequest
@@ -251,8 +255,14 @@ func TestPromptUsesSystemPromptToolsAndMCP(t *testing.T) {
 	if len(second.Messages) != 4 || second.Messages[2].Role != "assistant" || len(second.Messages[2].ToolCalls) != 1 {
 		t.Fatalf("second messages = %+v", second.Messages)
 	}
-	if second.Messages[3].Role != "tool" || second.Messages[3].Content != "file contents" || second.Messages[3].ToolCallID != "call-1" {
-		t.Fatalf("tool message = %+v", second.Messages[3])
+	// normalizeCalls mints a session-scoped id, so the answered tool message has
+	// to carry the id the assistant turn asked for rather than the provider's.
+	minted := second.Messages[2].ToolCalls[0].ID
+	if minted == "" {
+		t.Fatalf("assistant call has no id: %+v", second.Messages[2])
+	}
+	if second.Messages[3].Role != "tool" || second.Messages[3].Content != "file contents" || second.Messages[3].ToolCallID != minted {
+		t.Fatalf("tool message = %+v, want tool_call_id %q", second.Messages[3], minted)
 	}
 }
 
@@ -322,8 +332,12 @@ func TestPromptCancelDuringToolCall(t *testing.T) {
 		t.Fatalf("requests = %d, want 2", len(requests))
 	}
 	var cancelled bool
+	var pending string
 	for _, message := range requests[1].Messages {
-		if message.Role == "tool" && message.ToolCallID == "call-1" && message.Content == "cancelled" {
+		if message.Role == "assistant" && len(message.ToolCalls) > 0 {
+			pending = message.ToolCalls[len(message.ToolCalls)-1].ID
+		}
+		if message.Role == "tool" && pending != "" && message.ToolCallID == pending && message.Content == "cancelled" {
 			cancelled = true
 		}
 	}
@@ -365,9 +379,19 @@ func TestUnknownToolEmitsNoToolEvents(t *testing.T) {
 	if len(requests) != 2 {
 		t.Fatalf("requests = %d, want 2", len(requests))
 	}
-	last := requests[1].Messages[len(requests[1].Messages)-1]
-	if last.Role != "tool" || last.ToolCallID != "call-1" || last.Content != "error: unknown tool missing" {
-		t.Fatalf("tool message = %+v", last)
+	second := requests[1]
+	last := second.Messages[len(second.Messages)-1]
+	var minted string
+	for _, message := range second.Messages {
+		if message.Role == "assistant" && len(message.ToolCalls) > 0 {
+			minted = message.ToolCalls[0].ID
+		}
+	}
+	if minted == "" {
+		t.Fatalf("the assistant call has no id: %+v", second.Messages)
+	}
+	if last.Role != "tool" || last.ToolCallID != minted || last.Content != "error: unknown tool missing" {
+		t.Fatalf("tool message = %+v, want tool_call_id %q", last, minted)
 	}
 }
 
@@ -437,8 +461,11 @@ func TestPromptEmitsUsageUpdate(t *testing.T) {
 		if !ok {
 			t.Fatalf("usage event data = %T", event.Data)
 		}
-		if usage.Used != 16 || usage.Size != 0 || usage.Meta == nil || usage.Meta.PromptTokens != 11 || usage.Meta.CompletionTokens != 5 {
-			t.Fatalf("usage = %+v, want 16 used with 11 prompt and 5 completion tokens", usage)
+		// Used is the prompt size the provider billed, which is what the
+		// client's context gauge shows; Size falls back to the assumed window
+		// when the model publishes none.
+		if usage.Used != 11 || usage.Size != 128000 || usage.Meta == nil || usage.Meta.PromptTokens != 11 || usage.Meta.CompletionTokens != 5 {
+			t.Fatalf("usage = %+v, want 11 used with 11 prompt and 5 completion tokens", usage)
 		}
 		found = true
 	}
@@ -559,7 +586,9 @@ func TestPromptUsageUpdateCarriesContextWindow(t *testing.T) {
 	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("again")}); err != nil {
 		t.Fatal(err)
 	}
-	if got := sizes(); !slices.Equal(got, []int64{0}) {
-		t.Fatalf("usage sizes for an unknown window = %v, want 0", got)
+	// An unknown window falls back to the assumed default so the gauge and the
+	// compaction watermark still work.
+	if got := sizes(); !slices.Equal(got, []int64{defaultContextWindow}) {
+		t.Fatalf("usage sizes for an unknown window = %v, want %d", got, defaultContextWindow)
 	}
 }

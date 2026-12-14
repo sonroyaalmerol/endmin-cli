@@ -225,6 +225,11 @@ func (h *Host) Complete(ctx context.Context, req endmin.CompleteRequest) (endmin
 		Provider:  req.Model.Provider,
 		Model:     req.Model.ID,
 		MaxTokens: req.MaxTokens,
+		// The session id is the stable prefix identifier: reusing it across the
+		// turns of one session is what lets the provider's prompt cache hit.
+		CacheKey:        req.SessionID,
+		CacheRetention:  req.CacheRetention,
+		ReasoningEffort: req.Reasoning,
 	}
 	if strings.TrimSpace(req.SystemPrompt) != "" {
 		chat.Messages = append(chat.Messages, llm.Message{Role: "system", Content: req.SystemPrompt})

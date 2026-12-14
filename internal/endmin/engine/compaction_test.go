@@ -13,8 +13,10 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
@@ -526,6 +528,63 @@ func TestBeforeCompactAborted(t *testing.T) {
 			t.Fatalf("an aborted compaction must not notify, got %+v", e.fake.Notifies)
 		}
 	})
+}
+
+// TestEngineOnBeforeCompactReusesLedger pins the ledger the Engine wires into
+// OnBeforeCompact: a compactor that failed a turn stays benched for the next
+// engine-driven compaction instead of being tried again.
+func TestEngineOnBeforeCompactReusesLedger(t *testing.T) {
+	fake := portstest.New(t.TempDir(), t.TempDir())
+	listed := []ports.Model{{Provider: "openai", ID: "gpt-5"}, {Provider: "zai", ID: "glm-5"}}
+	fake.AvailableFn = func(context.Context) ([]ports.Model, error) { return listed, nil }
+	fake.APIKeyFn = func(context.Context, string) (string, error) { return mockKey, nil }
+	var mu sync.Mutex
+	var calls []ports.ModelRef
+	fake.CompleteFn = func(_ context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error) {
+		mu.Lock()
+		calls = append(calls, req.Model)
+		mu.Unlock()
+		if req.Model.Provider == "openai" {
+			return ports.CompleteResponse{}, &llm.HTTPError{Status: 429}
+		}
+		return ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "Summary."}}}, nil
+	}
+	eng := engine.New(fake, nil, nil, engine.Config{
+		AgentDir: fake.AgentDir(),
+		Models: modelconfig.Config{Roles: map[role.Role][]string{
+			role.Compactor: {"openai/gpt-5", "zai/glm-5"},
+		}},
+	})
+	requestModels := func() []ports.ModelRef {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(calls)
+	}
+
+	res := eng.OnBeforeCompact(context.Background(), manual())
+	if res.Cancel || res.Summary != "Summary." || res.Provider != "zai" || res.ModelID != "glm-5" {
+		t.Fatalf("first compaction = %+v, want the zai fallback summary", res)
+	}
+	if got := requestModels(); len(got) != 2 {
+		t.Fatalf("first requests = %v, want openai/gpt-5 then zai/glm-5", got)
+	}
+
+	res = eng.OnBeforeCompact(context.Background(), manual())
+	if res.Cancel || res.Summary != "Summary." || res.Provider != "zai" || res.ModelID != "glm-5" {
+		t.Fatalf("second compaction = %+v, want the zai summary again", res)
+	}
+	got := requestModels()
+	if len(got) != 3 {
+		t.Fatalf("requests = %v, want the rate-limited model skipped on the second pass", got)
+	}
+	if got[2] != (ports.ModelRef{Provider: "zai", ID: "glm-5"}) {
+		t.Fatalf("third request = %+v, want zai/glm-5 taken directly from the persisted ledger", got[2])
+	}
+	for i, model := range got {
+		if model.Provider == "openai" && i > 0 {
+			t.Fatalf("requests = %v: the rate-limited model was retried", got)
+		}
+	}
 }
 
 func TestBeforeCompactExcludesProviders(t *testing.T) {

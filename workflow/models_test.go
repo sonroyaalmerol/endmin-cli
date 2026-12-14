@@ -84,7 +84,7 @@ func chatReply(content string, toolCall bool) string {
 func workerConfig(url string) endmin.ModelConfig {
 	return endmin.ModelConfig{
 		Providers: map[string]modelconfig.Provider{
-			"test": {BaseURL: url, Tools: true, JSONSchema: true},
+			"test": {BaseURL: url, Tools: modelconfig.BoolPtr(true), JSONSchema: modelconfig.BoolPtr(true)},
 		},
 		Roles: map[role.Role][]string{role.Reviewer: {"test/judge-model"}},
 	}

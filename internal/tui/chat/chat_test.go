@@ -232,7 +232,7 @@ func TestPushAssistantRendersMarkdownAndReflows(t *testing.T) {
 	if ansi.StringWidth(strings.Split(wide, "\n")[0]) > 120 {
 		t.Fatalf("wide render overflowed: %q", wide)
 	}
-	for _, line := range strings.Split(narrow, "\n") {
+	for line := range strings.SplitSeq(narrow, "\n") {
 		if got := ansi.StringWidth(line); got > 40 {
 			t.Fatalf("narrow line = %d: %q", got, line)
 		}
@@ -372,7 +372,7 @@ func TestTickReportsBacklog(t *testing.T) {
 
 func TestRenderLiveClipsToTheBudget(t *testing.T) {
 	c := New(testCommon())
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		c.PushNotice("info", "line")
 	}
 	view := c.RenderLive(80, 3)
@@ -399,7 +399,7 @@ func TestTrimKeepsTheHeaderAndTheLimit(t *testing.T) {
 	c.SetHeader("endmin dev")
 	first := newStub("", RoleMember, "first block")
 	c.Append(first)
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		c.PushNotice("info", "notice")
 	}
 	c.Settle()
@@ -429,7 +429,7 @@ func TestTrimKeepsTheHeaderAndTheLimit(t *testing.T) {
 
 func TestTrimKeepsLiveItems(t *testing.T) {
 	c := New(testCommon())
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		c.PushNotice("info", "settled")
 	}
 	c.Settle()
@@ -454,7 +454,7 @@ func TestTrimKeepsLiveItems(t *testing.T) {
 
 func TestTrimKeepsUnrenderedItems(t *testing.T) {
 	c := New(testCommon())
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		c.PushNotice("info", "settled but unrendered")
 	}
 	c.Settle()

@@ -24,7 +24,7 @@ func TestBuiltinProviders(t *testing.T) {
 		if !strings.HasPrefix(provider.BaseURL, "https://") {
 			t.Errorf("Provider(%q).BaseURL = %q", name, provider.BaseURL)
 		}
-		if !provider.Tools {
+		if !provider.SupportsTools() {
 			t.Errorf("Provider(%q) must support tools", name)
 		}
 		if provider.APIKeyEnv == "" {
@@ -50,7 +50,7 @@ func TestBuiltinProviders(t *testing.T) {
 func TestConfiguredProvidersOverrideBuiltins(t *testing.T) {
 	cfg := modelconfig.Config{Providers: map[string]modelconfig.Provider{
 		modelconfig.ProviderZAI: {BaseURL: "https://proxy.test/v1", APIKeyEnv: "PROXY_KEY"},
-		"selfhosted":            {BaseURL: "http://127.0.0.1:8080/v1", Tools: true},
+		"selfhosted":            {BaseURL: "http://127.0.0.1:8080/v1", Tools: modelconfig.BoolPtr(true)},
 	}}
 	provider, ok := cfg.Provider(modelconfig.ProviderZAI)
 	if !ok {
@@ -59,7 +59,7 @@ func TestConfiguredProvidersOverrideBuiltins(t *testing.T) {
 	if provider.BaseURL != "https://proxy.test/v1" || provider.APIKeyEnv != "PROXY_KEY" {
 		t.Fatalf("provider = %+v, want the configured entry", provider)
 	}
-	if !provider.Tools {
+	if !provider.SupportsTools() {
 		t.Fatal("a configured entry keeps the builtin capabilities it does not set")
 	}
 	if _, ok := cfg.Provider("selfhosted"); !ok {
@@ -78,7 +78,7 @@ func TestProviderConfigLoadsFromFile(t *testing.T) {
 	if !ok {
 		t.Fatal("the file provider is absent")
 	}
-	if provider.BaseURL != "https://proxy.test/v1" || !provider.JSONSchema || !provider.Tools {
+	if provider.BaseURL != "https://proxy.test/v1" || !provider.SupportsJSONSchema() || !provider.SupportsTools() {
 		t.Fatalf("provider = %+v", provider)
 	}
 	overridden, err := modelconfig.Load(dir, []byte(`{"providers":{"proxy":{"baseURL":"https://other.test/v1"}}}`))
@@ -100,7 +100,7 @@ func TestProviderValidation(t *testing.T) {
 		providers map[string]modelconfig.Provider
 		want      string
 	}{
-		{"valid", map[string]modelconfig.Provider{"x": {BaseURL: "https://example.test/v1", APIKeyEnv: "X_KEY", Tools: true}}, ""},
+		{"valid", map[string]modelconfig.Provider{"x": {BaseURL: "https://example.test/v1", APIKeyEnv: "X_KEY", Tools: modelconfig.BoolPtr(true)}}, ""},
 		{"bad scheme", map[string]modelconfig.Provider{"x": {BaseURL: "ftp://example.test/v1"}}, "scheme \"ftp\" is not http or https"},
 		{"no host", map[string]modelconfig.Provider{"x": {BaseURL: "https:///v1"}}, "must name a host"},
 		{"bad env", map[string]modelconfig.Provider{"x": {APIKeyEnv: "not a name"}}, "is not an environment variable name"},

@@ -293,8 +293,8 @@ func applyModelForm(doc map[string]json.RawMessage, form views.ConfigModelForm) 
 		providers[name] = modelconfig.Provider{
 			BaseURL:    strings.TrimSpace(row.BaseURL),
 			APIKeyEnv:  strings.TrimSpace(row.APIKeyEnv),
-			JSONSchema: row.JSONSchema,
-			Tools:      row.Tools,
+			JSONSchema: modelconfig.BoolPtr(row.JSONSchema),
+			Tools:      modelconfig.BoolPtr(row.Tools),
 		}
 	}
 	if err := setModelValue(doc, "providers", providers); err != nil {
@@ -539,8 +539,8 @@ func providerRows(providers map[string]modelconfig.Provider) []views.ConfigProvi
 			Name:       name,
 			BaseURL:    provider.BaseURL,
 			APIKeyEnv:  provider.APIKeyEnv,
-			JSONSchema: provider.JSONSchema,
-			Tools:      provider.Tools,
+			JSONSchema: provider.SupportsJSONSchema(),
+			Tools:      provider.SupportsTools(),
 		})
 	}
 	return out

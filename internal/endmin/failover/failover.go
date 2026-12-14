@@ -47,7 +47,8 @@ var (
 	quotaTextRe         = regexp.MustCompile(`(?i)\b(?:402|quota|insufficient balance|resource[_ -]exhausted|no resource package|payment required|credit balance)\b`)
 	rateLimitTextRe     = regexp.MustCompile(`(?i)\b429\b|\brate[- ]limit(?:ed|ing)?\b|\btoo many requests\b|\bthrottl`)
 	rejectTextRe        = regexp.MustCompile(`(?i)\bmodel not found\b|\bmodel (?:is )?unavailable\b|\bmodel .* not (?:found|supported|available)\b|\bnot available on\b[^\n]*\bplan\b`)
-	requestRejectTextRe = regexp.MustCompile(`(?i)\bcontext length\b|\bmax[ _-]tokens\b|\binvalid[_ ]params\b|\bdoes not support\b|\bunsupported\b`)
+	requestRejectTextRe = regexp.MustCompile(`(?i)\bcontext length\b|\bmaximum context length\b|\bcontext_length_exceeded\b|\bmax[ _-]tokens\b|\binvalid[_ ]params\b|\bdoes not support\b|\bunsupported\b`)
+	contextOverflowRE   = regexp.MustCompile(`(?i)context[_ ]length[_ ]exceeded|\bmaximum context length\b|\bcontext length\b|\bprompt (?:is too long|too long)\b|\btoo many (?:input )?tokens\b|\bexceeds? the (?:model'?s? )?(?:maximum )?context\b`)
 	overloadTextRe      = regexp.MustCompile(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded?\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b|\btimed? ?out\b|\bconnection (?:closed|refused|reset)\b`)
 )
 
@@ -130,6 +131,17 @@ func (e *KindError) Unwrap() error {
 	return e.Err
 }
 
+// IsContextOverflow reports whether an error says the prompt itself blew the
+// model's context window. That is our own prompt's fault rather than a sign the
+// model is unavailable, so the caller can compact and retry the same model
+// instead of benching it.
+func IsContextOverflow(err error) bool {
+	if err == nil {
+		return false
+	}
+	return contextOverflowRE.MatchString(err.Error())
+}
+
 func With(kind Kind, err error) error {
 	if err == nil {
 		return nil
@@ -147,7 +159,7 @@ func statusKind(status int) Kind {
 		return RateLimit
 	case status == 404:
 		return Rejected
-	case status == 408 || status == 425:
+	case status == 408 || status == 409 || status == 425:
 		return Provider
 	case status >= 500:
 		return Provider

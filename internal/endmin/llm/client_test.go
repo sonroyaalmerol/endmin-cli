@@ -109,7 +109,7 @@ func testClient(t *testing.T, url string, waiter func(context.Context, time.Dura
 	delays := &[]time.Duration{}
 	client := &llm.Client{
 		Providers: map[string]modelconfig.Provider{
-			"test": {BaseURL: url, Tools: true, JSONSchema: true},
+			"test": {BaseURL: url, Tools: modelconfig.BoolPtr(true), JSONSchema: modelconfig.BoolPtr(true)},
 		},
 		Keys: keys{"test": testKey},
 		Wait: func(ctx context.Context, delay time.Duration) error {
@@ -327,20 +327,38 @@ func TestCompleteWithoutKey(t *testing.T) {
 
 func TestCompleteSendsReasoningEffort(t *testing.T) {
 	srv, hts := newServer(t)
-	client, _ := testClient(t, hts.URL, nil)
-	if _, err := client.Complete(context.Background(), llm.ChatRequest{Provider: "test", Model: "m", ReasoningEffort: "high"}); err != nil {
+	client := compatClient(hts.URL, modelconfig.ProviderOpenAI, nil)
+	if _, err := client.Complete(context.Background(), llm.ChatRequest{Provider: modelconfig.ProviderOpenAI, Model: "m", ReasoningEffort: "high"}); err != nil {
 		t.Fatal(err)
 	}
 	call := srv.call(0)
 	if call.Body["reasoning_effort"] != "high" {
 		t.Fatalf("reasoning_effort = %v", call.Body["reasoning_effort"])
 	}
-	if _, err := client.Complete(context.Background(), llm.ChatRequest{Provider: "test", Model: "m"}); err != nil {
+	if _, err := client.Complete(context.Background(), llm.ChatRequest{Provider: modelconfig.ProviderOpenAI, Model: "m"}); err != nil {
 		t.Fatal(err)
 	}
 	call = srv.call(1)
 	if _, ok := call.Body["reasoning_effort"]; ok {
 		t.Fatalf("an empty reasoning_effort must be omitted: %v", call.Body["reasoning_effort"])
+	}
+}
+
+func TestCompleteSuppressesReasoningEffortOnCustomEndpoints(t *testing.T) {
+	srv, hts := newServer(t)
+	plain := compatClient(hts.URL, "selfhosted", nil)
+	if _, err := plain.Complete(context.Background(), llm.ChatRequest{Provider: "selfhosted", Model: "m", ReasoningEffort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := srv.call(0).Body["reasoning_effort"]; ok {
+		t.Fatalf("a custom endpoint received reasoning_effort: %v", srv.call(0).Body)
+	}
+	opted := compatClient(hts.URL, "selfhosted", &modelconfig.ProviderCompat{SupportsReasoningEffort: boolPtr(true)})
+	if _, err := opted.Complete(context.Background(), llm.ChatRequest{Provider: "selfhosted", Model: "m", ReasoningEffort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	if srv.call(1).Body["reasoning_effort"] != "high" {
+		t.Fatalf("the compat opt-in did not send reasoning_effort: %v", srv.call(1).Body)
 	}
 }
 
@@ -366,6 +384,228 @@ func TestCompleteAlwaysSendsMessageContent(t *testing.T) {
 		} else if i > 0 && content != "" {
 			t.Fatalf("message %d content = %q", i, content)
 		}
+	}
+}
+
+// compatClient builds a client for one provider name with an optional compat
+// override block, so a test can pin which wire knobs the resolver emits.
+func compatClient(url, name string, compat *modelconfig.ProviderCompat) *llm.Client {
+	return &llm.Client{
+		Providers: map[string]modelconfig.Provider{
+			name: {BaseURL: url, Tools: modelconfig.BoolPtr(true), Compat: compat},
+		},
+		Keys: keys{name: testKey},
+	}
+}
+
+func boolPtr(value bool) *bool {
+	return &value
+}
+
+// hasWireKey walks a decoded request body looking for one JSON key anywhere in
+// the payload, so a nested marker like cache_control is caught as well.
+func hasWireKey(body any, key string) bool {
+	switch value := body.(type) {
+	case map[string]any:
+		for name, nested := range value {
+			if name == key || hasWireKey(nested, key) {
+				return true
+			}
+		}
+	case []any:
+		for _, nested := range value {
+			if hasWireKey(nested, key) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestCompleteEmitsMaxCompletionTokensForReasoningModels(t *testing.T) {
+	cfg := map[string]struct {
+		model      string
+		maxTokens  string
+		otherField string
+	}{
+		"o1":    {model: "o1", maxTokens: "max_completion_tokens", otherField: "max_tokens"},
+		"o3":    {model: "o3-mini", maxTokens: "max_completion_tokens", otherField: "max_tokens"},
+		"gpt-5": {model: "gpt-5", maxTokens: "max_completion_tokens", otherField: "max_tokens"},
+		"gpt4o": {model: "gpt-4o", maxTokens: "max_tokens", otherField: "max_completion_tokens"},
+	}
+	srv, hts := newServer(t)
+	client := compatClient(hts.URL, modelconfig.ProviderOpenAI, nil)
+	for _, name := range []string{"o1", "o3", "gpt-5", "gpt4o"} {
+		tc := cfg[name]
+		if _, err := client.Complete(context.Background(), llm.ChatRequest{Provider: modelconfig.ProviderOpenAI, Model: tc.model, MaxTokens: 321}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		body := srv.call(srv.count() - 1).Body
+		if _, ok := body[tc.otherField]; ok {
+			t.Fatalf("%s: %s must be omitted: %v", name, tc.otherField, body)
+		}
+		if body[tc.maxTokens] != float64(321) {
+			t.Fatalf("%s: %s = %v", name, tc.maxTokens, body[tc.maxTokens])
+		}
+	}
+}
+
+func TestCompleteEmitsPromptCacheKeyForOpenAI(t *testing.T) {
+	srv, hts := newServer(t)
+	client := compatClient(hts.URL, modelconfig.ProviderOpenAI, nil)
+	if _, err := client.Complete(context.Background(), llm.ChatRequest{
+		Provider:       modelconfig.ProviderOpenAI,
+		Model:          "gpt-5",
+		CacheKey:       "session-1",
+		CacheRetention: "long",
+		Messages:       []llm.Message{{Role: "user", Content: "go"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := srv.call(0).Body
+	if body["prompt_cache_key"] != "session-1" {
+		t.Fatalf("prompt_cache_key = %v", body["prompt_cache_key"])
+	}
+	if body["prompt_cache_retention"] != "24h" {
+		t.Fatalf("prompt_cache_retention = %v", body["prompt_cache_retention"])
+	}
+	if _, err := client.Complete(context.Background(), llm.ChatRequest{
+		Provider:       modelconfig.ProviderOpenAI,
+		Model:          "gpt-5",
+		CacheKey:       "session-2",
+		CacheRetention: "none",
+		Messages:       []llm.Message{{Role: "user", Content: "go"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body = srv.call(1).Body
+	if _, ok := body["prompt_cache_key"]; ok {
+		t.Fatalf("a none retention still sent prompt_cache_key: %v", body)
+	}
+}
+
+func TestCompleteSuppressesCacheKnobsOnCustomEndpoints(t *testing.T) {
+	srv, hts := newServer(t)
+	client := compatClient(hts.URL, "selfhosted", nil)
+	if _, err := client.Complete(context.Background(), llm.ChatRequest{
+		Provider:       "selfhosted",
+		Model:          "some-model",
+		CacheKey:       "session-1",
+		CacheRetention: "long",
+		Messages:       []llm.Message{{Role: "system", Content: "be brief"}, {Role: "user", Content: "go"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := srv.call(0).Body
+	for _, field := range []string{"prompt_cache_key", "prompt_cache_retention", "cache_control", "stream_options"} {
+		if hasWireKey(body, field) {
+			t.Fatalf("a custom endpoint received %s: %v", field, body)
+		}
+	}
+}
+
+func TestCompleteHonorsExplicitCompatOverrides(t *testing.T) {
+	srv, hts := newServer(t)
+	enabled := compatClient(hts.URL, "selfhosted", &modelconfig.ProviderCompat{
+		SupportsPromptCacheKey:       boolPtr(true),
+		SupportsPromptCacheRetention: boolPtr(true),
+	})
+	if _, err := enabled.Complete(context.Background(), llm.ChatRequest{
+		Provider:       "selfhosted",
+		Model:          "some-model",
+		CacheKey:       "session-1",
+		CacheRetention: "long",
+		Messages:       []llm.Message{{Role: "user", Content: "go"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := srv.call(0).Body
+	if body["prompt_cache_key"] != "session-1" || body["prompt_cache_retention"] != "24h" {
+		t.Fatalf("body = %v, want the opted-in cache knobs", body)
+	}
+
+	disabled := compatClient(hts.URL, modelconfig.ProviderOpenAI, &modelconfig.ProviderCompat{
+		SupportsPromptCacheKey:       boolPtr(false),
+		SupportsPromptCacheRetention: boolPtr(false),
+		UseMaxCompletionTokens:       boolPtr(false),
+	})
+	if _, err := disabled.Complete(context.Background(), llm.ChatRequest{
+		Provider:       modelconfig.ProviderOpenAI,
+		Model:          "gpt-5",
+		MaxTokens:      99,
+		CacheKey:       "session-2",
+		CacheRetention: "long",
+		Messages:       []llm.Message{{Role: "user", Content: "go"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body = srv.call(1).Body
+	if _, ok := body["prompt_cache_key"]; ok {
+		t.Fatalf("an explicit false still sent prompt_cache_key: %v", body)
+	}
+	if _, ok := body["prompt_cache_retention"]; ok {
+		t.Fatalf("an explicit false still sent prompt_cache_retention: %v", body)
+	}
+	if body["max_tokens"] != float64(99) {
+		t.Fatalf("max_tokens = %v, want the override to disable max_completion_tokens", body["max_tokens"])
+	}
+}
+
+func TestCompleteMarksOpenRouterAnthropicContentParts(t *testing.T) {
+	srv, hts := newServer(t)
+	client := compatClient(hts.URL, modelconfig.ProviderOpenRouter, nil)
+	if _, err := client.Complete(context.Background(), llm.ChatRequest{
+		Provider: modelconfig.ProviderOpenRouter,
+		Model:    "anthropic/claude-sonnet-4.5",
+		Messages: []llm.Message{
+			{Role: "system", Content: "be brief"},
+			{Role: "user", Content: "first"},
+			{Role: "assistant", Content: "reply"},
+			{Role: "user", Content: "go"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	messages, ok := srv.call(0).Body["messages"].([]any)
+	if !ok || len(messages) != 4 {
+		t.Fatalf("messages = %v", srv.call(0).Body["messages"])
+	}
+	marked := func(index int) bool {
+		message := messages[index].(map[string]any)
+		parts, ok := message["content"].([]any)
+		if !ok || len(parts) != 1 {
+			return false
+		}
+		_, ok = parts[0].(map[string]any)["cache_control"].(map[string]any)
+		return ok
+	}
+	if !marked(0) {
+		t.Fatalf("system prompt = %v, want a cache_control part", messages[0])
+	}
+	if !marked(3) {
+		t.Fatalf("last user message = %v, want a cache_control part", messages[3])
+	}
+	if marked(1) || marked(2) {
+		t.Fatalf("only the system prompt and last user message take a marker: %v", messages)
+	}
+	control := messages[3].(map[string]any)["content"].([]any)[0].(map[string]any)["cache_control"].(map[string]any)
+	if control["type"] != "ephemeral" {
+		t.Fatalf("cache_control = %v", control)
+	}
+}
+
+func TestCompleteSkipsCachePartsForNonAnthropicOpenRouterModels(t *testing.T) {
+	srv, hts := newServer(t)
+	client := compatClient(hts.URL, modelconfig.ProviderOpenRouter, nil)
+	if _, err := client.Complete(context.Background(), llm.ChatRequest{
+		Provider: modelconfig.ProviderOpenRouter,
+		Model:    "openai/gpt-5",
+		Messages: []llm.Message{{Role: "system", Content: "be brief"}, {Role: "user", Content: "go"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if hasWireKey(srv.call(0).Body, "cache_control") {
+		t.Fatalf("a non-Claude OpenRouter model received cache_control: %v", srv.call(0).Body)
 	}
 }
 

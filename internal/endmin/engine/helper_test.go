@@ -171,7 +171,7 @@ func (e *env) withLLM(models modelconfig.Config) modelconfig.Config {
 	}
 	for _, provider := range []string{"zai", "ollama-cloud", "opencode-go", "anthropic", "custom"} {
 		if _, ok := models.Providers[provider]; !ok {
-			models.Providers[provider] = modelconfig.Provider{Tools: true}
+			models.Providers[provider] = modelconfig.Provider{Tools: modelconfig.BoolPtr(true)}
 		}
 	}
 	for name, provider := range models.Providers {

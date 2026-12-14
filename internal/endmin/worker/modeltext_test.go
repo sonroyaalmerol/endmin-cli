@@ -39,7 +39,7 @@ func (e *env) useInventory(keys []string, agy string, models modelconfig.Config)
 			continue
 		}
 		if _, exists := models.Providers[provider]; !exists {
-			models.Providers[provider] = modelconfig.Provider{Tools: true}
+			models.Providers[provider] = modelconfig.Provider{Tools: modelconfig.BoolPtr(true)}
 		}
 	}
 	deps := e.deps(models)

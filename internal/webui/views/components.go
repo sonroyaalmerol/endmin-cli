@@ -299,10 +299,7 @@ func ThinkingLabel(it StreamItem) string {
 	if duration <= 0 {
 		duration = time.Second
 	}
-	seconds := int((duration + time.Second/2) / time.Second)
-	if seconds < 1 {
-		seconds = 1
-	}
+	seconds := max(int((duration+time.Second/2)/time.Second), 1)
 	return fmt.Sprintf("Thought for %ds", seconds)
 }
 
@@ -418,8 +415,8 @@ func stripMCPPrefix(name string) string {
 	if !ok {
 		return name
 	}
-	if index := strings.Index(rest, "_"); index >= 0 {
-		return rest[index+1:]
+	if _, after, ok := strings.Cut(rest, "_"); ok {
+		return after
 	}
 	return rest
 }
@@ -465,13 +462,13 @@ func mcpToolVerb(name string) string {
 	case "edit", "write", "apply_patch":
 		return "Edited"
 	case "web_fetch", "fetch_content", "ollama_web_fetch":
+		return "Fetched"
+	case "discover_worker":
+		return "Delegated to scout"
 	case "implement_worker":
 		return "Delegated to implementer"
 	case "worker_wait":
 		return "Waited on worker"
-		return "Fetched"
-	case "discover_worker":
-		return "Delegated to scout"
 	case "workflow_handoff":
 		return "Handoff"
 	default:

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -292,10 +293,10 @@ func (c *Config) apply(raw []byte, subject string) error {
 		return fmt.Errorf("%s: %w", subject, err)
 	}
 	if l.MaxTokens != nil {
-		c.MaxTokens = normalizeKeyMap(*l.MaxTokens)
+		c.MaxTokens = mergeKeyMap(c.MaxTokens, normalizeKeyMap(*l.MaxTokens))
 	}
 	if l.ContextWindows != nil {
-		c.ContextWindows = normalizeKeyMap(*l.ContextWindows)
+		c.ContextWindows = mergeKeyMap(c.ContextWindows, normalizeKeyMap(*l.ContextWindows))
 	}
 	if err := c.applyRoles(l, subject); err != nil {
 		return err
@@ -306,10 +307,10 @@ func (c *Config) apply(raw []byte, subject string) error {
 		}
 	}
 	if l.ExcludeProviders != nil {
-		c.ExcludeProviders = *l.ExcludeProviders
+		c.ExcludeProviders = unionProviders(c.ExcludeProviders, *l.ExcludeProviders)
 	}
 	if l.Providers != nil {
-		c.Providers = *l.Providers
+		c.Providers = mergeProviders(c.Providers, *l.Providers)
 	}
 	if l.Presets != nil {
 		var presets []Preset
@@ -371,13 +372,64 @@ func NormalizeModelKeys(keys []string) []string {
 
 // normalizeKeyMap rewrites a per-model map so its keys are canonical too; an
 // entry written as a bare id addresses the Antigravity model of that name.
+// Keys are visited in sorted order so two raw keys that normalize to the same
+// canonical key always resolve the same way.
 func normalizeKeyMap(values map[string]int) map[string]int {
 	if len(values) == 0 {
 		return values
 	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
 	out := make(map[string]int, len(values))
-	for key, value := range values {
-		out[NormalizeModelKey(key)] = value
+	for _, key := range keys {
+		out[NormalizeModelKey(key)] = values[key]
+	}
+	return out
+}
+
+// mergeKeyMap layers overrides over base per key: a key the override sets wins,
+// every other key keeps its earlier value.
+func mergeKeyMap(base, override map[string]int) map[string]int {
+	if len(override) == 0 {
+		return base
+	}
+	out := make(map[string]int, len(base)+len(override))
+	maps.Copy(out, base)
+	maps.Copy(out, override)
+	return out
+}
+
+// mergeProviders layers configured providers per name so a later layer only
+// replaces the providers it names.
+func mergeProviders(base, override map[string]Provider) map[string]Provider {
+	if len(override) == 0 {
+		return base
+	}
+	out := make(map[string]Provider, len(base)+len(override))
+	maps.Copy(out, base)
+	maps.Copy(out, override)
+	return out
+}
+
+// unionProviders appends the new exclusions after the existing ones, dropping
+// duplicates so an excluded provider is named once.
+func unionProviders(base, extra []string) []string {
+	if len(extra) == 0 {
+		return base
+	}
+	out := make([]string, 0, len(base)+len(extra))
+	seen := make(map[string]bool, len(base)+len(extra))
+	for _, list := range [][]string{base, extra} {
+		for _, provider := range list {
+			if seen[provider] {
+				continue
+			}
+			seen[provider] = true
+			out = append(out, provider)
+		}
 	}
 	return out
 }
@@ -441,12 +493,16 @@ func (c *Config) applyRoles(l layer, subject string) error {
 	return nil
 }
 
+// MaxTokensFor reports the completion limit configured for a model, resolving
+// the key the same way a configured map key is normalized.
 func (c Config) MaxTokensFor(model string) int {
-	return c.MaxTokens[model]
+	return c.MaxTokens[NormalizeModelKey(model)]
 }
 
+// ContextWindowFor reports the context window configured for a model, resolving
+// the key the same way a configured map key is normalized.
 func (c Config) ContextWindowFor(model string) int {
-	return c.ContextWindows[model]
+	return c.ContextWindows[NormalizeModelKey(model)]
 }
 
 func (c Config) Validate() error {

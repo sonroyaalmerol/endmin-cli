@@ -2,6 +2,7 @@ package chat
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -98,8 +99,8 @@ func (c *Chat) SetModelContext(current, primary, driver string) {
 	c.primary = primary
 	c.driver = driver
 	items := c.l.Items()
-	for i := len(items) - 1; i >= 0; i-- {
-		if banner, ok := items[i].(*BannerItem); ok {
+	for _, item := range slices.Backward(items) {
+		if banner, ok := item.(*BannerItem); ok {
 			banner.SetModelContext(current, primary, driver)
 			break
 		}
@@ -310,8 +311,8 @@ func (c *Chat) ApplyTool(call ToolCall, at time.Time) {
 	at = eventTime(at)
 	if call.ToolCallID != "" {
 		items := c.l.Items()
-		for i := len(items) - 1; i >= 0; i-- {
-			item, ok := items[i].(*ToolItem)
+		for _, item := range slices.Backward(items) {
+			item, ok := item.(*ToolItem)
 			if !ok || item.call.ToolCallID != call.ToolCallID {
 				continue
 			}
@@ -332,8 +333,8 @@ func (c *Chat) ApplyTool(call ToolCall, at time.Time) {
 
 func (c *Chat) latestTool(requireEmptyID bool) *ToolItem {
 	items := c.l.Items()
-	for i := len(items) - 1; i >= 0; i-- {
-		item, ok := items[i].(*ToolItem)
+	for _, item := range slices.Backward(items) {
+		item, ok := item.(*ToolItem)
 		if !ok || item.Final() {
 			continue
 		}
@@ -354,8 +355,8 @@ func eventTime(at time.Time) time.Time {
 
 func (c *Chat) ApplyPlan(entries []PlanEntry) {
 	items := c.l.Items()
-	for i := len(items) - 1; i >= 0; i-- {
-		item, ok := items[i].(*PlanItem)
+	for _, item := range slices.Backward(items) {
+		item, ok := item.(*PlanItem)
 		if !ok || item.Final() {
 			continue
 		}
@@ -521,10 +522,7 @@ func (c *Chat) RenderView(width, top, height int) (string, []Span, int) {
 	if top < 0 {
 		top = 0
 	}
-	end := top + height
-	if end > total {
-		end = total
-	}
+	end := min(top+height, total)
 	if top >= end {
 		return "", spans, total
 	}

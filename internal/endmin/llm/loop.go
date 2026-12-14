@@ -11,11 +11,32 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 )
 
 const (
-	DefaultMaxTurns  = 50
-	maxToolTextBytes = 64 << 10
+	DefaultMaxTurns = 50
+	// maxToolTextBytes caps one tool result in the prompt. 32 KiB keeps a full
+	// file read useful while leaving room for the rest of the turn.
+	maxToolTextBytes = 32 << 10
+	// clipHeadShare is the fraction of the cap kept from the start of an
+	// oversized tool result; the rest goes to the tail so trailing errors and
+	// summaries survive.
+	clipHeadShare = 6
+	clipHeadParts = 10
+	truncatedMark = "\n[output truncated]\n"
+
+	// defaultPromptByteBudget bounds the whole message history of one loop run.
+	// 512 KiB is roughly 128k tokens, the window most current models publish.
+	defaultPromptByteBudget = 512 << 10
+	// compactRecentTurns is how many of the newest turns stay verbatim when the
+	// history is compacted.
+	compactRecentTurns = 4
+	// compactedToolText replaces tool output outside the recent window.
+	compactedToolText = "[earlier tool output compacted]"
+	// clipIterations bounds the final oversized-message clip so a pathological
+	// history cannot spin.
+	clipIterations = 64
 )
 
 var (
@@ -58,6 +79,13 @@ type Loop struct {
 	MaxTurns     int
 	MaxTokens    int
 	Deadline     time.Duration
+	// CacheRetention selects the prompt cache lifetime for every turn of the
+	// run. A zero value keeps the short-lived default.
+	CacheRetention string
+	// PromptByteBudget bounds the whole message history. Once it is crossed the
+	// loop compacts the older turns before the next request, so a long tool
+	// heavy stage cannot overflow the model's context window.
+	PromptByteBudget int
 }
 
 func (l *Loop) Run(ctx context.Context) (pipeline.Output, error) {
@@ -109,28 +137,54 @@ func (l *Loop) Run(ctx context.Context) (pipeline.Output, error) {
 		messages = append(messages, Message{Role: "system", Content: l.SystemPrompt})
 	}
 	messages = append(messages, Message{Role: "user", Content: l.Prompt})
+	// One cache key per run: every turn of the run repeats the same prefix, so
+	// the provider can serve it from its prompt cache. The key is scoped by
+	// provider and by the compaction generation, because a compacted prefix is
+	// a different prompt and must not be matched against the old one.
+	runID := runCacheKey()
+	budget := l.PromptByteBudget
+	if budget <= 0 {
+		budget = defaultPromptByteBudget
+	}
+	ids := &toolCallIDs{}
 	repairs := 0
+	generation := 0
+	cacheKey := func() string {
+		return fmt.Sprintf("%s:%s:g%d", runID, l.Model.Provider, generation)
+	}
 	for turn := 0; turn < maxTurns; turn++ {
-		response, err := l.call(ctx, messages, specs, nil)
+		messages, generation = compactHistory(messages, budget, generation)
+		response, err := l.call(ctx, messages, specs, nil, cacheKey())
 		if err != nil {
 			return pipeline.Output{}, err
 		}
-		normalizeCalls(response.ToolCalls)
+		ids.normalize(response.ToolCalls)
 		messages = append(messages, assistantMessage(response))
 		if len(response.ToolCalls) == 0 {
 			messages = append(messages, submitNudge())
-			forced, err := l.call(ctx, messages, specs, &ToolChoice{Type: "function", Name: SubmitToolName})
+			forced, err := l.call(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
 			if err != nil {
 				return pipeline.Output{}, err
 			}
 			if len(forced.ToolCalls) == 0 {
 				return pipeline.Output{}, ErrNoSubmission
 			}
-			normalizeCalls(forced.ToolCalls)
+			ids.normalize(forced.ToolCalls)
 			response = forced
 			messages = append(messages, assistantMessage(response))
 		}
+		// A forced submission is a directive, not a hint: a model that answers
+		// with another tool instead must not get that tool executed.
+		forced := isForcedSubmit(response.ToolCalls)
 		for _, call := range response.ToolCalls {
+			if forced && call.Name != SubmitToolName {
+				messages = append(messages, Message{
+					Role:       "tool",
+					ToolCallID: call.ID,
+					Content:    toolText(fmt.Errorf("%w: only %s is permitted here", ErrToolNotPermitted, SubmitToolName)),
+				})
+				continue
+			}
 			output, done, text, err := l.runCall(ctx, index, schema, call, &repairs)
 			if err != nil {
 				return pipeline.Output{}, err
@@ -141,12 +195,13 @@ func (l *Loop) Run(ctx context.Context) (pipeline.Output, error) {
 			messages = append(messages, Message{Role: "tool", ToolCallID: call.ID, Content: text})
 		}
 	}
+	messages, _ = compactHistory(messages, budget, generation)
 	messages = append(messages, submitNudge())
-	forced, err := l.call(ctx, messages, specs, &ToolChoice{Type: "function", Name: SubmitToolName})
+	forced, err := l.call(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
 	if err != nil {
 		return pipeline.Output{}, err
 	}
-	normalizeCalls(forced.ToolCalls)
+	ids.normalize(forced.ToolCalls)
 	for _, call := range forced.ToolCalls {
 		if call.Name != SubmitToolName {
 			continue
@@ -160,6 +215,23 @@ func (l *Loop) Run(ctx context.Context) (pipeline.Output, error) {
 		}
 	}
 	return pipeline.Output{}, ErrMaxTurns
+}
+
+// forcedSubmitChoice is the tool_choice that forces the submission tool.
+func forcedSubmitChoice() *ToolChoice {
+	return &ToolChoice{Type: "function", Name: SubmitToolName}
+}
+
+// isForcedSubmit reports whether the call list came back from a forced
+// submission request, which is the only shape normalizeCalls can see after the
+// caller passed forcedSubmitChoice.
+func isForcedSubmit(calls []ToolCall) bool {
+	for _, call := range calls {
+		if call.Name != SubmitToolName {
+			return false
+		}
+	}
+	return len(calls) > 0
 }
 
 func submitNudge() Message {
@@ -189,18 +261,40 @@ func (l *Loop) assemble(workspace workspace) ([]Tool, error) {
 	return tools, nil
 }
 
-func (l *Loop) call(ctx context.Context, messages []Message, specs []ToolSpec, choice *ToolChoice) (ChatResponse, error) {
+func (l *Loop) call(ctx context.Context, messages []Message, specs []ToolSpec, choice *ToolChoice, cacheKey string) (ChatResponse, error) {
 	if choice == nil {
 		choice = &ToolChoice{Type: "auto"}
 	}
 	return l.Client.Complete(ctx, ChatRequest{
-		Provider:   l.Model.Provider,
-		Model:      l.Model.ID,
-		Messages:   messages,
-		Tools:      specs,
-		ToolChoice: choice,
-		MaxTokens:  l.MaxTokens,
+		Provider:       l.Model.Provider,
+		Model:          l.Model.ID,
+		Messages:       messages,
+		Tools:          specs,
+		ToolChoice:     choice,
+		MaxTokens:      l.MaxTokens,
+		CacheKey:       cacheKey,
+		CacheRetention: l.cacheRetention(),
 	})
+}
+
+// cacheRetention resolves the configured retention, defaulting to the
+// short-lived cache the loop has always asked for.
+func (l *Loop) cacheRetention() string {
+	if strings.TrimSpace(l.CacheRetention) == "" {
+		return "short"
+	}
+	return l.CacheRetention
+}
+
+// runCacheKey returns the cache key that ties every turn of one loop run
+// together. A fallback keeps a run working when the system entropy source
+// fails rather than dropping the cache hint.
+func runCacheKey() string {
+	key, err := idgen.RandomHex(16)
+	if err != nil {
+		return fmt.Sprintf("run-%d", time.Now().UnixNano())
+	}
+	return key
 }
 
 func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema pipeline.Schema, call ToolCall, repairs *int) (pipeline.Output, bool, string, error) {
@@ -266,12 +360,218 @@ func assistantMessage(response ChatResponse) Message {
 	}
 }
 
-func normalizeCalls(calls []ToolCall) {
+// toolCallIDs mints loop-scoped tool-call ids. A provider may omit an id or
+// repeat one across turns; either way the tool_call_id pairs of the next
+// request would collide, so a missing or already-used id is replaced with a
+// fresh monotonic one.
+type toolCallIDs struct {
+	seq  uint64
+	used map[string]bool
+}
+
+// normalize gives every call a unique id, keeping the provider's own id when it
+// is present and unused so the transcript stays as close to the wire form as
+// possible.
+func (ids *toolCallIDs) normalize(calls []ToolCall) {
 	for i := range calls {
-		if calls[i].ID == "" {
-			calls[i].ID = fmt.Sprintf("call_%d", i)
+		id := strings.TrimSpace(calls[i].ID)
+		if id != "" && !ids.used[id] {
+			ids.mark(id)
+			continue
+		}
+		calls[i].ID = ids.mint()
+	}
+}
+
+func (ids *toolCallIDs) mark(id string) {
+	if ids.used == nil {
+		ids.used = make(map[string]bool, 8)
+	}
+	ids.used[id] = true
+}
+
+// mint returns the next unused id in the loop's own namespace.
+func (ids *toolCallIDs) mint() string {
+	for {
+		ids.seq++
+		id := fmt.Sprintf("call_%d", ids.seq)
+		if ids.used == nil || !ids.used[id] {
+			ids.mark(id)
+			return id
 		}
 	}
+}
+
+// compactHistory keeps the prompt of a long run under budget. It first replaces
+// the tool output of the older turns with a placeholder, which leaves every role
+// and every tool_call_id pair intact, and then drops the oldest complete turn
+// groups when the prompt is still too large. The system prompt, the initial task
+// and the newest turns are always retained. The generation counter grows
+// whenever the prompt changes, because a compacted prefix is a different prompt
+// and must not be matched against a cache entry of the old one.
+func compactHistory(messages []Message, budget, generation int) ([]Message, int) {
+	if budget <= 0 || len(messages) == 0 || messageBytes(messages) <= budget {
+		return messages, generation
+	}
+	out, changed := clipOldToolOutput(messages, compactRecentTurns)
+	if messageBytes(out) > budget {
+		if trimmed, dropped := dropOldTurns(out, budget); dropped {
+			out, changed = trimmed, true
+		}
+	}
+	out = clipOversizedMessages(out, budget)
+	if !changed {
+		return messages, generation
+	}
+	return out, generation + 1
+}
+
+// clipOldToolOutput replaces the content of every tool message that predates the
+// newest turns with a short placeholder, so the conversation keeps its shape
+// while the bulk of the older output leaves the prompt.
+func clipOldToolOutput(messages []Message, recentTurns int) ([]Message, bool) {
+	start := recentTurnStart(messages, recentTurns)
+	if start <= 0 {
+		return messages, false
+	}
+	out := slices.Clone(messages)
+	changed := false
+	for i := 0; i < start; i++ {
+		if out[i].Role != "tool" || out[i].Content == compactedToolText {
+			continue
+		}
+		out[i].Content = compactedToolText
+		changed = true
+	}
+	return out, changed
+}
+
+// recentTurnStart returns the index of the assistant message that opens the
+// newest recentTurns turns, or 0 when the history holds fewer turns than that.
+func recentTurnStart(messages []Message, recentTurns int) int {
+	if recentTurns <= 0 {
+		return len(messages)
+	}
+	turns := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role != "assistant" {
+			continue
+		}
+		turns++
+		if turns >= recentTurns {
+			return i
+		}
+	}
+	return 0
+}
+
+// dropOldTurns removes the oldest complete turn groups until the prompt fits the
+// budget. The leading system prompt and initial task are pinned, and an
+// assistant message that requests tools is only dropped together with the tool
+// results that answer it, so no tool_call_id is left orphaned.
+func dropOldTurns(messages []Message, budget int) ([]Message, bool) {
+	head := leadingPrompt(messages)
+	if head >= len(messages) {
+		return messages, false
+	}
+	groups := turnGroups(messages[head:])
+	remaining := messageBytes(messages)
+	dropped := 0
+	// The last group is retained: a turn that is alone over budget is clipped
+	// afterwards rather than dropped, so the model still sees what it just asked
+	// and answered.
+	for g := 0; g < len(groups)-1 && remaining > budget; g++ {
+		remaining -= messageBytes(messages[head+dropped : head+dropped+groups[g]])
+		dropped += groups[g]
+	}
+	if dropped == 0 {
+		return messages, false
+	}
+	out := make([]Message, 0, len(messages)-dropped)
+	out = append(out, messages[:head]...)
+	out = append(out, messages[head+dropped:]...)
+	return out, true
+}
+
+// leadingPrompt counts the messages that compaction never drops: the system
+// prompt and the initial task that opened the run.
+func leadingPrompt(messages []Message) int {
+	head := 0
+	if len(messages) > 0 && messages[0].Role == "system" {
+		head = 1
+	}
+	if head < len(messages) && messages[head].Role == "user" {
+		head++
+	}
+	return head
+}
+
+// turnGroups returns the length in messages of each turn group. An assistant
+// message that requests tools owns the tool results that follow it.
+func turnGroups(messages []Message) []int {
+	groups := make([]int, 0, len(messages))
+	for i := 0; i < len(messages); {
+		size := 1
+		if len(messages[i].ToolCalls) > 0 {
+			for i+size < len(messages) && messages[i+size].Role == "tool" {
+				size++
+			}
+		}
+		groups = append(groups, size)
+		i += size
+	}
+	return groups
+}
+
+// clipOversizedMessages shrinks the largest message contents when a single turn
+// alone exceeds the budget. Without it a run whose last tool result is huge
+// would stay over budget forever. The loop is bounded so a pathological history
+// cannot spin.
+func clipOversizedMessages(messages []Message, budget int) []Message {
+	out := messages
+	for range clipIterations {
+		total := messageBytes(out)
+		if total <= budget {
+			return out
+		}
+		index := largestContent(out)
+		if index < 0 {
+			return out
+		}
+		excess := total - budget
+		if len(out[index].Content) <= excess {
+			return out
+		}
+		next := slices.Clone(out)
+		next[index].Content = clipToolText(next[index].Content, len(next[index].Content)-excess)
+		out = next
+	}
+	return out
+}
+
+// largestContent returns the index of the message carrying the most content
+// bytes, or -1 when no message has content to clip.
+func largestContent(messages []Message) int {
+	index, size := -1, 0
+	for i, message := range messages {
+		if len(message.Content) > size {
+			index, size = i, len(message.Content)
+		}
+	}
+	return index
+}
+
+// messageBytes returns the raw byte footprint of a message list, the unit the
+// compaction helpers subtract in.
+func messageBytes(messages []Message) int {
+	total := 0
+	for _, message := range messages {
+		total += len(message.Role) + len(message.Content) + len(message.ToolCallID) + len(message.Name)
+		for _, call := range message.ToolCalls {
+			total += len(call.ID) + len(call.Name) + len(call.Arguments)
+		}
+	}
+	return total
 }
 
 func gatedTool(name string) bool {
@@ -286,8 +586,52 @@ func toolText(err error) string {
 }
 
 func ClipToolText(text string) string {
-	if len(text) <= maxToolTextBytes {
+	return clipToolText(text, maxToolTextBytes)
+}
+
+// clipToolText truncates text to limit bytes while keeping both ends: the head
+// carries the opening context and the tail carries the error or the summary.
+// Slice indices are moved onto UTF-8 rune boundaries so a multi-byte rune is
+// never split in half.
+func clipToolText(text string, limit int) string {
+	if len(text) <= limit {
 		return text
 	}
-	return text[:maxToolTextBytes] + "\n[output truncated]"
+	if limit <= 0 {
+		return ""
+	}
+	// The marker counts against the limit, otherwise the clipped output would be
+	// longer than the cap it was supposed to enforce.
+	budget := limit - len(truncatedMark)
+	if budget <= 0 {
+		return truncatedMark[:min(len(truncatedMark), limit)]
+	}
+	head := budget * clipHeadShare / clipHeadParts
+	head = runeBoundaryFloor(text, head)
+	// tailStart only ever moves forward onto a rune boundary, so the kept tail
+	// shrinks and head+marker+tail stays inside the limit.
+	tailStart := runeBoundaryCeil(text, len(text)-(budget-head))
+	return text[:head] + truncatedMark + text[tailStart:]
+}
+
+// runeBoundaryFloor moves index back onto the first byte of a rune.
+func runeBoundaryFloor(text string, index int) int {
+	if index >= len(text) {
+		return len(text)
+	}
+	for index > 0 && text[index]&0xC0 == 0x80 {
+		index--
+	}
+	return index
+}
+
+// runeBoundaryCeil moves index forward onto the first byte of a rune.
+func runeBoundaryCeil(text string, index int) int {
+	if index <= 0 {
+		return 0
+	}
+	for index < len(text) && text[index]&0xC0 == 0x80 {
+		index++
+	}
+	return index
 }

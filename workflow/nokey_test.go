@@ -21,7 +21,7 @@ func TestPrimaryListSkipsNoKeyModel(t *testing.T) {
 	t.Setenv("OLLAMA_CLOUD_API_KEY", "")
 	agentDir := t.TempDir()
 	cfg := endmin.ModelConfig{
-		Providers: map[string]modelconfig.Provider{"fake": {BaseURL: srv.URL, Tools: true}},
+		Providers: map[string]modelconfig.Provider{"fake": {BaseURL: srv.URL, Tools: modelconfig.BoolPtr(true)}},
 		Roles:     map[role.Role][]string{role.Primary: {"ollama-cloud/x", "fake/y"}},
 	}
 	secrets := stubSecrets{"provider/fake": "fake-key"}

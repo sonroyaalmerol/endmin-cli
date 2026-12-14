@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
@@ -98,7 +99,7 @@ func executeMarkdown() string {
 func testLoop(t *testing.T, url, workspace string, stage pipeline.StageID, mutate func(*llm.Loop)) *llm.Loop {
 	t.Helper()
 	client := &llm.Client{
-		Providers: map[string]modelconfig.Provider{"test": {BaseURL: url, Tools: true, JSONSchema: true}},
+		Providers: map[string]modelconfig.Provider{"test": {BaseURL: url, Tools: modelconfig.BoolPtr(true), JSONSchema: modelconfig.BoolPtr(true)}},
 		Keys:      keys{"test": testKey},
 	}
 	loop := &llm.Loop{
@@ -447,6 +448,175 @@ func TestLoopTruncatesToolOutput(t *testing.T) {
 	}
 	if !strings.Contains(results[0], "truncated") {
 		t.Fatalf("the result holds no truncation marker")
+	}
+}
+
+// requestMessages decodes the wire message list of one recorded request.
+func requestMessages(t *testing.T, request map[string]any) []map[string]any {
+	t.Helper()
+	raw, ok := request["messages"].([]any)
+	if !ok {
+		t.Fatalf("messages = %v", request["messages"])
+	}
+	out := make([]map[string]any, 0, len(raw))
+	for _, item := range raw {
+		message, ok := item.(map[string]any)
+		if !ok {
+			t.Fatalf("message = %v", item)
+		}
+		out = append(out, message)
+	}
+	return out
+}
+
+// messageText returns the text of one wire message, whether the compaction
+// markers turned it into a content-part list or it stayed a plain string.
+func messageText(message map[string]any) string {
+	switch content := message["content"].(type) {
+	case string:
+		return content
+	case []any:
+		var text strings.Builder
+		for _, part := range content {
+			item, _ := part.(map[string]any)
+			if value, ok := item["text"].(string); ok {
+				text.WriteString(value)
+			}
+		}
+		return text.String()
+	}
+	return ""
+}
+
+// cacheGeneration reads the g<gen> suffix the loop appends to its cache key.
+func cacheGeneration(t *testing.T, request map[string]any) int {
+	t.Helper()
+	key, _ := request["prompt_cache_key"].(string)
+	index := strings.LastIndex(key, ":g")
+	if index < 0 {
+		return -1
+	}
+	gen, err := strconv.Atoi(key[index+2:])
+	if err != nil {
+		t.Fatalf("cache key %q carries no generation", key)
+	}
+	return gen
+}
+
+func TestLoopCompactsHistoryUnderThePromptBudget(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "big.txt"), []byte(strings.Repeat("a", 8<<10)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const turns = 6
+	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+		if index < turns {
+			return toolReply(fmt.Sprintf("read-%d", index), llm.ReadFileToolName, `{"path":"big.txt"}`)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	loop := testLoop(t, hts.URL, workspace, pipeline.StageDiscover, func(l *llm.Loop) {
+		l.MaxTurns = turns
+		l.PromptByteBudget = 5 << 10
+		// The cache key only reaches the wire on a provider that documents it.
+		l.Client.Providers["test"] = modelconfig.Provider{
+			BaseURL: hts.URL,
+			Tools:   modelconfig.BoolPtr(true),
+			Compat:  &modelconfig.ProviderCompat{SupportsPromptCacheKey: modelconfig.BoolPtr(true)},
+		}
+	})
+	output, err := loop.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output.Markdown != discoverMarkdown() {
+		t.Fatalf("output = %+v", output)
+	}
+	if got := srv.count(); got != turns+1 {
+		t.Fatalf("requests = %d, want %d", got, turns+1)
+	}
+
+	// The first request has nothing to compact yet.
+	if gen := cacheGeneration(t, srv.request(0)); gen != 0 {
+		t.Fatalf("first cache generation = %d, want 0", gen)
+	}
+	compacted := false
+	previous := 0
+	for index := range turns + 1 {
+		gen := cacheGeneration(t, srv.request(index))
+		if gen < previous {
+			t.Fatalf("request %d cache generation went backwards: %d after %d", index, gen, previous)
+		}
+		if gen > 0 {
+			compacted = true
+		}
+		previous = gen
+	}
+	if !compacted {
+		t.Fatal("the cache key never moved past g0, so no compaction happened")
+	}
+
+	last := requestMessages(t, srv.request(turns))
+	if len(last) < 2 {
+		t.Fatalf("last request messages = %+v", last)
+	}
+	if last[0]["role"] != "system" || messageText(last[0]) != "You are a worker." {
+		t.Fatalf("first message = %+v, want the retained system prompt", last[0])
+	}
+	if last[1]["role"] != "user" || messageText(last[1]) != "Do the stage." {
+		t.Fatalf("second message = %+v, want the retained initial task", last[1])
+	}
+	minted := map[string]bool{}
+	tools, placeholder := 0, false
+	for i, message := range last {
+		if message["role"] == "tool" {
+			tools++
+			id, _ := message["tool_call_id"].(string)
+			if id == "" || !minted[id] {
+				t.Fatalf("message %d is an orphaned tool result: %+v", i, message)
+			}
+			if messageText(message) == "[earlier tool output compacted]" {
+				placeholder = true
+			}
+			continue
+		}
+		calls, _ := message["tool_calls"].([]any)
+		for _, item := range calls {
+			call, _ := item.(map[string]any)
+			id, _ := call["id"].(string)
+			minted[id] = true
+		}
+	}
+	if tools == 0 {
+		t.Fatalf("last request holds no tool result: %+v", last)
+	}
+	if tools >= turns && !placeholder {
+		t.Fatalf("last request still holds every tool result unclipped: %d results, %+v", tools, last)
+	}
+}
+
+func TestClipToolTextStaysWithinTheCapOnAMultiByteBoundary(t *testing.T) {
+	// Three-byte runes guarantee the naive head and tail cuts land inside a
+	// rune, so the clip has to snap both edges before it can assemble the text.
+	text := strings.Repeat("字", 30000)
+	clipped := llm.ClipToolText(text)
+	if len(clipped) > 32<<10 {
+		t.Fatalf("clipped output = %d bytes, want at most 32 KiB", len(clipped))
+	}
+	if !utf8.ValidString(clipped) {
+		t.Fatal("the clip split a multi-byte rune")
+	}
+	if !strings.Contains(clipped, "\n[output truncated]\n") {
+		t.Fatalf("clipped output holds no truncation marker")
+	}
+	if !strings.HasPrefix(clipped, "字字") || !strings.HasSuffix(clipped, "字") {
+		t.Fatalf("clipped output lost its head or its tail: %q ... %q", clipped[:8], clipped[len(clipped)-8:])
+	}
+
+	// A four-byte rune at the cap boundary must not grow the output either.
+	wide := strings.Repeat("😀", 20000)
+	if got := llm.ClipToolText(wide); len(got) > 32<<10 || !utf8.ValidString(got) {
+		t.Fatalf("four-byte rune clip = %d bytes, want at most 32 KiB of valid UTF-8", len(got))
 	}
 }
 

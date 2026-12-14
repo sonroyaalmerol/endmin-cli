@@ -144,7 +144,7 @@ func TestProviderTestFallsBackToChatCompletions(t *testing.T) {
 	}))
 	t.Cleanup(fake.Close)
 	s := quickTestOperatorServer(t)
-	preset := providerPreset{ID: "anthropic", Label: "Anthropic (compatibility API)", Name: "anthropic", Tools: true, Suggest: []string{"claude-sonnet-4-5"}}
+	preset := providerPreset{ID: "anthropic", Label: "Anthropic", Name: "anthropic", Tools: true, Suggest: []string{"claude-sonnet-4-5"}}
 	result := s.providerTest(context.Background(), preset, fake.URL, quickTestKey)
 	if !result.OK || result.Message != "Connected · chat check passed" {
 		t.Fatalf("fallback result = %+v", result)
@@ -297,13 +297,13 @@ func TestProviderQuickSaveCustomKeepsExistingFlags(t *testing.T) {
 	if !ok || provider.BaseURL != "https://new.example.com/v1" {
 		t.Fatalf("providers = %+v, want the updated custom base URL", cfg.Providers)
 	}
-	if !provider.Tools {
+	if !provider.SupportsTools() {
 		t.Fatalf("the save dropped tools: %+v", provider)
 	}
 	if provider.APIKeyEnv != "MYPROV_KEY" {
 		t.Fatalf("the save dropped apiKeyEnv: %+v", provider)
 	}
-	if provider.JSONSchema {
+	if provider.SupportsJSONSchema() {
 		t.Fatalf("the save invented jsonSchema: %+v", provider)
 	}
 }

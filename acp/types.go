@@ -604,6 +604,10 @@ type AvailableCommandsUpdate struct {
 type UsageMeta struct {
 	PromptTokens     int64 `json:"promptTokens"`
 	CompletionTokens int64 `json:"completionTokens"`
+	// CacheReadTokens counts prompt tokens the provider served from its prompt
+	// cache and CacheWriteTokens counts the ones it stored for a later hit.
+	CacheReadTokens  int64 `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int64 `json:"cacheWriteTokens,omitempty"`
 }
 
 type UsageUpdate struct {

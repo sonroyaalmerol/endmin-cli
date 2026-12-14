@@ -187,6 +187,12 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 			scanTruncated = true
 			break
 		}
+		// Once the output budget is spent there is nothing left to write, so
+		// scanning the rest of the file would only burn I/O to count lines.
+		if !done && budget.Reason() == "bytes" {
+			scanTruncated = true
+			break
+		}
 	}
 	body := strings.TrimSuffix(budget.String(), "\n")
 	reason := "none"
@@ -210,7 +216,13 @@ func readFileContent(reader io.Reader, size int64, args readFileArgs) (string, e
 	if lineStart == 0 {
 		lineStart = args.Offset
 	}
-	footer := fmt.Sprintf("[lines %d-%d of %s | bytes shown %d of %d | truncated: %s]", lineStart, lastShown, total, shownBytes, sizeShown, reason)
+	// An empty body has no line range to report; printing "5-0" would look like
+	// a real, inverted range.
+	span := strconv.Itoa(lineStart) + "-" + strconv.Itoa(lastShown)
+	if lastShown < lineStart {
+		span = "0"
+	}
+	footer := fmt.Sprintf("[lines %s of %s | bytes shown %d of %d | truncated: %s]", span, total, shownBytes, sizeShown, reason)
 	if body == "" {
 		return footer, nil
 	}

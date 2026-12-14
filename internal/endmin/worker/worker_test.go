@@ -545,7 +545,7 @@ func TestWorkerInventoryExcludesProviders(t *testing.T) {
 	e := newEnv(t)
 	cfg := endmintest.TestPrefs()
 	cfg.Roles[role.Scout] = append(slices.Clone(cfg.Roles[role.Scout]), "cloudflare-workers-ai/@cf/cloudflare/clef-flash")
-	cfg.Providers = map[string]modelconfig.Provider{"cloudflare-workers-ai": {Tools: true}}
+	cfg.Providers = map[string]modelconfig.Provider{"cloudflare-workers-ai": {Tools: modelconfig.BoolPtr(true)}}
 	cfg.ExcludeProviders = []string{"cloudflare-workers-ai", modelconfig.DriverProvider}
 	inv := worker.Inventory(e.deps(cfg), context.Background())
 	for _, key := range inv.WorkerKeys() {
@@ -561,7 +561,7 @@ func TestWorkerInventoryExcludesProviders(t *testing.T) {
 func TestWorkerInventoryNeedsProvidersAndKeys(t *testing.T) {
 	newEnv(t)
 	cfg := endmintest.TestPrefs()
-	cfg.Providers = map[string]modelconfig.Provider{"zai": {Tools: true}}
+	cfg.Providers = map[string]modelconfig.Provider{"zai": {Tools: modelconfig.BoolPtr(true)}}
 	keys, err := worker.WorkerModels(context.Background(), cfg, t.TempDir(), nil)
 	if err != nil || len(keys) == 0 {
 		t.Fatalf("configured providers with keys yield no models")
@@ -577,7 +577,7 @@ func TestWorkerModelsSkipConfiguredGlobs(t *testing.T) {
 	cfg := modelconfig.Config{
 		Roles: map[role.Role][]string{role.Scout: {"zai/*", "*/*", "zai/glm-5.4"}},
 		Providers: map[string]modelconfig.Provider{
-			"zai": {BaseURL: "http://127.0.0.1:1", APIKeyEnv: "TEST_WORKER_MODELS_KEY", Tools: true},
+			"zai": {BaseURL: "http://127.0.0.1:1", APIKeyEnv: "TEST_WORKER_MODELS_KEY", Tools: modelconfig.BoolPtr(true)},
 		},
 	}
 	models, err := worker.WorkerModels(context.Background(), cfg, t.TempDir(), nil)

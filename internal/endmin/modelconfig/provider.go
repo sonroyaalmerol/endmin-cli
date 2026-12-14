@@ -3,10 +3,12 @@ package modelconfig
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 const (
@@ -23,6 +25,12 @@ const (
 	ProviderKindAntigravity = "antigravity"
 	ProviderKindACP         = "acp"
 
+	// DialectOpenAICompletions and DialectAnthropicMessages are the wire
+	// dialects an API provider can speak. An empty dialect means the resolver
+	// picks one from the provider name and base URL.
+	DialectOpenAICompletions = "openai-completions"
+	DialectAnthropicMessages = "anthropic-messages"
+
 	ProviderZAI         = "zai"
 	ProviderOllamaCloud = "ollama-cloud"
 	ProviderOpenCodeGo  = "opencode-go"
@@ -36,21 +44,62 @@ const (
 	antigravityCommand = "agy"
 )
 
-var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var (
+	envNameRE        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	providerNameRE   = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+	builtinProviders struct {
+		once sync.Once
+		byName map[string]Provider
+	}
+)
 
 // Provider describes one source of models. Kind selects the transport; empty
 // Kind means ProviderKindAPI so that every provider written before kinds
 // existed keeps working.
 type Provider struct {
-	Kind       string   `json:"kind,omitempty"`
-	BaseURL    string   `json:"baseURL,omitempty"`
-	APIKeyEnv  string   `json:"apiKeyEnv,omitempty"`
-	JSONSchema bool     `json:"jsonSchema,omitempty"`
-	Tools      bool     `json:"tools,omitempty"`
-	Command    string   `json:"command,omitempty"`
-	Args       []string `json:"args,omitempty"`
-	Env        []string `json:"env,omitempty"`
-	Models     []string `json:"models,omitempty"`
+	Kind      string          `json:"kind,omitempty"`
+	BaseURL   string          `json:"baseURL,omitempty"`
+	APIKeyEnv string          `json:"apiKeyEnv,omitempty"`
+	API       string          `json:"api,omitempty"`
+	Compat    *ProviderCompat `json:"compat,omitempty"`
+	// JSONSchema and Tools are tri-state so a configured provider can switch a
+	// builtin capability off: nil inherits the builtin default, a non-nil value
+	// wins.
+	JSONSchema *bool      `json:"jsonSchema,omitempty"`
+	Tools      *bool      `json:"tools,omitempty"`
+	Command    string     `json:"command,omitempty"`
+	Args       []string   `json:"args,omitempty"`
+	Env        []string   `json:"env,omitempty"`
+	Models     []string   `json:"models,omitempty"`
+}
+
+// ProviderCompat overrides the per-provider compatibility defaults the LLM
+// client resolves from the provider name, base URL and dialect. A nil field
+// keeps the resolved default.
+type ProviderCompat struct {
+	SupportsUsageInStreaming     *bool `json:"supportsUsageInStreaming,omitempty"`
+	SupportsCacheControl         *bool `json:"supportsCacheControl,omitempty"`
+	SupportsPromptCacheKey       *bool `json:"supportsPromptCacheKey,omitempty"`
+	SupportsPromptCacheRetention *bool `json:"supportsPromptCacheRetention,omitempty"`
+	SupportsReasoningEffort      *bool `json:"supportsReasoningEffort,omitempty"`
+	UseMaxCompletionTokens       *bool `json:"useMaxCompletionTokens,omitempty"`
+}
+
+// BoolPtr returns a pointer to value so a caller can express an explicit
+// false in a tri-state provider field.
+func BoolPtr(value bool) *bool {
+	return &value
+}
+
+// SupportsJSONSchema reports whether the provider honours a JSON-schema
+// response format.
+func (p Provider) SupportsJSONSchema() bool {
+	return p.JSONSchema != nil && *p.JSONSchema
+}
+
+// SupportsTools reports whether the provider accepts a tool list.
+func (p Provider) SupportsTools() bool {
+	return p.Tools != nil && *p.Tools
 }
 
 // TransportKind returns the provider kind, defaulting an unset kind to "api".
@@ -61,21 +110,44 @@ func (p Provider) TransportKind() string {
 	return p.Kind
 }
 
+// BuiltinProviders declares the dialect of every built-in API provider so the
+// request builder never has to infer a wire format from the provider name or
+// the base URL host. Anthropic's native /messages dialect is not a builtin: it
+// is declared by the provider entry that points at api.anthropic.com.
+//
+// The table is built once and cloned on every call so a caller cannot mutate
+// the shared defaults.
 func BuiltinProviders() map[string]Provider {
-	return map[string]Provider{
-		ProviderAntigravity: {Kind: ProviderKindAntigravity, Command: antigravityCommand},
-		ProviderZAI:         {BaseURL: "https://api.z.ai/api/paas/v4", APIKeyEnv: "ZAI_API_KEY", Tools: true},
-		ProviderOllamaCloud: {BaseURL: "https://ollama.com/v1", APIKeyEnv: "OLLAMA_CLOUD_API_KEY", Tools: true},
-		ProviderOpenCodeGo:  {BaseURL: "https://opencode.ai/inference/go/v1", APIKeyEnv: "OPENCODE_GO_API_KEY", Tools: true},
-		ProviderOpenAI:      {BaseURL: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", Tools: true, JSONSchema: true},
-		ProviderDeepSeek:    {BaseURL: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", Tools: true},
-		ProviderOpenRouter:  {BaseURL: "https://openrouter.ai/api/v1", APIKeyEnv: "OPENROUTER_API_KEY", Tools: true},
-	}
+	builtinProviders.once.Do(func() {
+		builtinProviders.byName = map[string]Provider{
+			ProviderAntigravity: {Kind: ProviderKindAntigravity, Command: antigravityCommand},
+			ProviderZAI:         {BaseURL: "https://api.z.ai/api/paas/v4", APIKeyEnv: "ZAI_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
+			ProviderOllamaCloud: {BaseURL: "https://ollama.com/v1", APIKeyEnv: "OLLAMA_CLOUD_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
+			ProviderOpenCodeGo:  {BaseURL: "https://opencode.ai/inference/go/v1", APIKeyEnv: "OPENCODE_GO_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
+			ProviderOpenAI:      {BaseURL: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true), JSONSchema: BoolPtr(true)},
+			ProviderDeepSeek:    {BaseURL: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
+			ProviderOpenRouter:  {BaseURL: "https://openrouter.ai/api/v1", APIKeyEnv: "OPENROUTER_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
+		}
+	})
+	return maps.Clone(builtinProviders.byName)
 }
 
+// builtinProvider reads the shared table without cloning it. Callers must not
+// mutate the returned value's slices, which LookupProvider honours: it only
+// ever copies fields onto it.
+func builtinProvider(name string) (Provider, bool) {
+	BuiltinProviders()
+	provider, ok := builtinProviders.byName[name]
+	return provider, ok
+}
+
+// LookupProvider resolves a provider name against the configured providers and
+// the builtins. Names resolve case-insensitively, and a configured entry layers
+// only the fields it sets over the builtin it overrides.
 func LookupProvider(providers map[string]Provider, name string) (Provider, bool) {
-	builtin, hasBuiltin := BuiltinProviders()[name]
-	configured, hasConfigured := providers[name]
+	key := strings.ToLower(strings.TrimSpace(name))
+	builtin, hasBuiltin := builtinProvider(key)
+	configured, hasConfigured := configuredProvider(providers, key)
 	switch {
 	case !hasBuiltin && !hasConfigured:
 		return Provider{}, false
@@ -94,6 +166,12 @@ func LookupProvider(providers map[string]Provider, name string) (Provider, bool)
 	if configured.Kind != "" {
 		merged.Kind = configured.Kind
 	}
+	if configured.API != "" {
+		merged.API = configured.API
+	}
+	if configured.Compat != nil {
+		merged.Compat = mergeCompat(merged.Compat, configured.Compat)
+	}
 	if configured.Command != "" {
 		merged.Command = configured.Command
 	}
@@ -106,13 +184,60 @@ func LookupProvider(providers map[string]Provider, name string) (Provider, bool)
 	if len(configured.Models) > 0 {
 		merged.Models = configured.Models
 	}
-	merged.JSONSchema = merged.JSONSchema || configured.JSONSchema
-	merged.Tools = merged.Tools || configured.Tools
+	// An explicit false has to win over a builtin true, so only a non-nil
+	// override replaces the inherited value.
+	if configured.JSONSchema != nil {
+		merged.JSONSchema = configured.JSONSchema
+	}
+	if configured.Tools != nil {
+		merged.Tools = configured.Tools
+	}
 	return merged, true
+}
+
+// configuredProvider finds a configured provider by its lower-case name.
+func configuredProvider(providers map[string]Provider, key string) (Provider, bool) {
+	if provider, ok := providers[key]; ok {
+		return provider, true
+	}
+	for name, provider := range providers {
+		if strings.ToLower(strings.TrimSpace(name)) == key {
+			return provider, true
+		}
+	}
+	return Provider{}, false
 }
 
 func (c Config) Provider(name string) (Provider, bool) {
 	return LookupProvider(c.Providers, name)
+}
+
+// mergeCompat layers the non-nil override fields over the base compat so a
+// configured provider can tweak one knob and inherit the rest.
+func mergeCompat(base, override *ProviderCompat) *ProviderCompat {
+	merged := ProviderCompat{}
+	if base != nil {
+		merged = *base
+	}
+	if override.SupportsUsageInStreaming != nil {
+		merged.SupportsUsageInStreaming = override.SupportsUsageInStreaming
+	}
+	if override.SupportsCacheControl != nil {
+		merged.SupportsCacheControl = override.SupportsCacheControl
+	}
+	if override.SupportsPromptCacheKey != nil {
+		merged.SupportsPromptCacheKey = override.SupportsPromptCacheKey
+	}
+	if override.SupportsPromptCacheRetention != nil {
+		merged.SupportsPromptCacheRetention = override.SupportsPromptCacheRetention
+	}
+	if override.SupportsReasoningEffort != nil {
+		merged.SupportsReasoningEffort = override.SupportsReasoningEffort
+	}
+	if override.UseMaxCompletionTokens != nil {
+		merged.UseMaxCompletionTokens = override.UseMaxCompletionTokens
+	}
+	return &merged
 }
 
 func APIKeyEnvName(provider string) string {
@@ -140,13 +265,15 @@ func validateProviders(providers map[string]Provider) error {
 		if err := CheckProviderName(name); err != nil {
 			return fmt.Errorf("providers: %q: %w", name, err)
 		}
-		if err := checkProvider(providers[name]); err != nil {
+		if err := checkProvider(name, providers[name]); err != nil {
 			return fmt.Errorf("providers: %q: %w", name, err)
 		}
 	}
 	return nil
 }
 
+// CheckProviderName limits provider names to the lower-case identifier shape a
+// model key can carry, so "provider/model" keys stay unambiguous.
 func CheckProviderName(name string) error {
 	switch {
 	case name == "":
@@ -155,13 +282,13 @@ func CheckProviderName(name string) error {
 		return errors.New("must not contain a path separator")
 	case strings.IndexFunc(name, func(r rune) bool { return r <= ' ' || r == 0x7f }) >= 0:
 		return errors.New("must not contain whitespace")
-	case name == "." || name == "..":
-		return errors.New("must be a plain name")
+	case !providerNameRE.MatchString(name):
+		return errors.New("must start with a lowercase letter and contain only lowercase letters, digits, '-' or '_'")
 	}
 	return nil
 }
 
-func checkProvider(provider Provider) error {
+func checkProvider(name string, provider Provider) error {
 	kind := provider.TransportKind()
 	switch kind {
 	case ProviderKindAPI, ProviderKindAntigravity, ProviderKindACP:
@@ -179,9 +306,20 @@ func checkProvider(provider Provider) error {
 		if parsed.Host == "" {
 			return errors.New("baseURL: must name a host")
 		}
+		if parsed.User != nil {
+			return errors.New("baseURL: must not carry user info")
+		}
+		if parsed.RawQuery != "" || parsed.Fragment != "" {
+			return errors.New("baseURL: must not carry a query or fragment")
+		}
 	}
 	if provider.APIKeyEnv != "" && !envNameRE.MatchString(provider.APIKeyEnv) {
 		return fmt.Errorf("apiKeyEnv: %q is not an environment variable name", provider.APIKeyEnv)
+	}
+	switch provider.API {
+	case "", DialectOpenAICompletions, DialectAnthropicMessages:
+	default:
+		return fmt.Errorf("api: %q is not %q or %q", provider.API, DialectOpenAICompletions, DialectAnthropicMessages)
 	}
 	// A provider declares one transport; fields that only make sense for
 	// another transport are rejected so a typo cannot silently select it.
@@ -196,12 +334,24 @@ func checkProvider(provider Provider) error {
 		if provider.APIKeyEnv != "" {
 			return errors.New("apiKeyEnv: acp providers do not take an API key")
 		}
+		if provider.API != "" {
+			return errors.New("api: acp providers do not take a wire dialect")
+		}
+		if provider.Compat != nil {
+			return errors.New("compat: acp providers do not take compatibility overrides")
+		}
 	case ProviderKindAntigravity:
 		if provider.BaseURL != "" {
 			return errors.New("baseURL: antigravity providers do not take a base URL")
 		}
 		if provider.APIKeyEnv != "" {
 			return errors.New("apiKeyEnv: antigravity providers do not take an API key")
+		}
+		if provider.API != "" {
+			return errors.New("api: antigravity providers do not take a wire dialect")
+		}
+		if provider.Compat != nil {
+			return errors.New("compat: antigravity providers do not take compatibility overrides")
 		}
 	case ProviderKindAPI:
 		if provider.Command != "" {
@@ -212,6 +362,13 @@ func checkProvider(provider Provider) error {
 		}
 		if len(provider.Env) > 0 {
 			return errors.New("env: api providers do not take environment variables")
+		}
+		// An API provider needs somewhere to send the request. A builtin
+		// override may omit the URL because the builtin supplies it.
+		if strings.TrimSpace(provider.BaseURL) == "" {
+			if _, builtin := builtinProvider(strings.ToLower(strings.TrimSpace(name))); !builtin {
+				return errors.New("baseURL: api providers need a base URL")
+			}
 		}
 	}
 	return nil

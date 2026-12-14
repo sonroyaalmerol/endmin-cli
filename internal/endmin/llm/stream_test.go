@@ -187,6 +187,79 @@ func TestStreamCapturesUsage(t *testing.T) {
 	}
 }
 
+func TestStreamOmitsUsageOptionsWhenDisabled(t *testing.T) {
+	srv, hts := newServer(t)
+	srv.handler = sseReply(t, `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`)
+	client := compatClient(hts.URL, modelconfig.ProviderOpenAI, &modelconfig.ProviderCompat{
+		SupportsUsageInStreaming: boolPtr(false),
+	})
+	if _, err := client.Stream(t.Context(), llm.ChatRequest{Provider: modelconfig.ProviderOpenAI, Model: "gpt-5"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	body := srv.call(0).Body
+	if body["stream"] != true {
+		t.Fatalf("stream = %v", body["stream"])
+	}
+	if _, ok := body["stream_options"]; ok {
+		t.Fatalf("stream_options = %v, want it suppressed by the compat override", body["stream_options"])
+	}
+}
+
+func TestStreamUsageOptionsGating(t *testing.T) {
+	for _, provider := range []string{
+		modelconfig.ProviderOpenAI,
+		modelconfig.ProviderOpenRouter,
+		modelconfig.ProviderDeepSeek,
+		"gemini",
+		"groq",
+	} {
+		t.Run(provider, func(t *testing.T) {
+			srv, hts := newServer(t)
+			srv.handler = sseReply(t, `{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`)
+			client := compatClient(hts.URL, provider, nil)
+			if _, err := client.Stream(t.Context(), llm.ChatRequest{Provider: provider, Model: "m"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			options, ok := srv.call(0).Body["stream_options"].(map[string]any)
+			if !ok || options["include_usage"] != true {
+				t.Fatalf("stream_options = %v, want include_usage on a streaming-capable provider", srv.call(0).Body["stream_options"])
+			}
+		})
+	}
+}
+
+func TestStreamUsageIgnoresNullAndKeepsCacheCounts(t *testing.T) {
+	srv, hts := newServer(t)
+	srv.handler = sseReply(t,
+		`{"choices":[{"delta":{"content":"ok"}}],"usage":null}`,
+		`{"choices":[{"delta":{},"finish_reason":"stop"}]}`,
+	)
+	client, _ := testClient(t, hts.URL, nil)
+	response, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := llm.ParseUsage(response.Usage); ok {
+		t.Fatalf("usage = %s, want a null usage to stay empty", response.Usage)
+	}
+
+	srv.handler = sseReply(t,
+		`{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`,
+		`{"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":8,"total_tokens":128,"prompt_tokens_details":{"cached_tokens":96}}}`,
+	)
+	response, err = client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage, ok := llm.ParseUsage(response.Usage)
+	if !ok {
+		t.Fatalf("usage = %s", response.Usage)
+	}
+	if usage.PromptTokens != 120 || usage.CacheReadTokens != 96 || usage.CompletionTokens != 8 {
+		t.Fatalf("usage = %+v, want the streamed cache counts", usage)
+	}
+}
+
 func TestStreamReportsInStreamErrors(t *testing.T) {
 	srv, hts := newServer(t)
 	srv.handler = sseReply(t,

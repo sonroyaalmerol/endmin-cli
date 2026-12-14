@@ -623,7 +623,7 @@ func mountedReads(t *testing.T, project string, mount *llm.Mount, paths []string
 	t.Cleanup(srv.Close)
 	loop := &llm.Loop{
 		Client: &llm.Client{
-			Providers: map[string]modelconfig.Provider{"test": {BaseURL: srv.URL, Tools: true, JSONSchema: true}},
+			Providers: map[string]modelconfig.Provider{"test": {BaseURL: srv.URL, Tools: modelconfig.BoolPtr(true), JSONSchema: modelconfig.BoolPtr(true)}},
 			Keys:      channelKeys{},
 		},
 		Model:        ports.ModelRef{Provider: "test", ID: "test-model"},

@@ -239,7 +239,7 @@ func woff2Tables(data []byte) (map[string][]byte, error) {
 		transformed     bool
 	}
 	entries := make([]tableEntry, 0, numTables)
-	for i := 0; i < numTables; i++ {
+	for range numTables {
 		if pos >= len(data) {
 			return nil, fmt.Errorf("truncated table directory")
 		}
@@ -304,7 +304,7 @@ func woff2Tables(data []byte) (map[string][]byte, error) {
 
 func readUIntBase128(data []byte) (int, int, error) {
 	value := 0
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if i >= len(data) {
 			return 0, 0, fmt.Errorf("truncated UIntBase128")
 		}
@@ -330,7 +330,7 @@ func parseCmap(data []byte) (map[rune]uint16, error) {
 	numTables := int(binary.BigEndian.Uint16(data[2:]))
 	glyphs := map[rune]uint16{}
 	offsets := make([]int, 0, numTables)
-	for i := 0; i < numTables; i++ {
+	for i := range numTables {
 		record := 4 + i*8
 		if record+8 > len(data) {
 			return nil, fmt.Errorf("truncated cmap encoding record")
@@ -409,7 +409,7 @@ func parseCmap12(data []byte, glyphs map[rune]uint16) error {
 	}
 	numGroups := int(binary.BigEndian.Uint32(data[12:]))
 	pos := 16
-	for i := 0; i < numGroups; i++ {
+	for range numGroups {
 		if pos+12 > len(data) {
 			return fmt.Errorf("truncated cmap format 12 groups")
 		}
@@ -437,7 +437,7 @@ func parseGSUBLigatures(data []byte) ([][]uint16, error) {
 	}
 	lookupCount := int(binary.BigEndian.Uint16(data[lookupListOffset:]))
 	var ligatures [][]uint16
-	for i := 0; i < lookupCount; i++ {
+	for i := range lookupCount {
 		pos := lookupListOffset + 2 + i*2
 		if pos+2 > len(data) {
 			return nil, fmt.Errorf("truncated GSUB lookup offset")
@@ -462,7 +462,7 @@ func parseGSUBLookup(data []byte, offset int) ([][]uint16, error) {
 		return nil, fmt.Errorf("truncated GSUB subtable offsets")
 	}
 	var ligatures [][]uint16
-	for i := 0; i < subTableCount; i++ {
+	for i := range subTableCount {
 		subOffset := offset + int(binary.BigEndian.Uint16(data[offset+6+i*2:]))
 		var (
 			found [][]uint16
@@ -504,7 +504,7 @@ func parseLigatureSubst(data []byte, offset int) ([][]uint16, error) {
 		return nil, err
 	}
 	var ligatures [][]uint16
-	for i := 0; i < setCount; i++ {
+	for i := range setCount {
 		pos := offset + 6 + i*2
 		if pos+2 > len(data) {
 			return nil, fmt.Errorf("truncated ligature set offsets")
@@ -517,7 +517,7 @@ func parseLigatureSubst(data []byte, offset int) ([][]uint16, error) {
 			return nil, fmt.Errorf("ligature set %d has no coverage entry", i)
 		}
 		ligatureCount := int(binary.BigEndian.Uint16(data[setOffset:]))
-		for j := 0; j < ligatureCount; j++ {
+		for j := range ligatureCount {
 			ligPos := setOffset + 2 + j*2
 			if ligPos+2 > len(data) {
 				return nil, fmt.Errorf("truncated ligature offsets")
@@ -564,7 +564,7 @@ func parseCoverage(data []byte, offset int) ([]uint16, error) {
 			return nil, fmt.Errorf("truncated coverage format 2")
 		}
 		size := 0
-		for i := 0; i < count; i++ {
+		for i := range count {
 			start := int(binary.BigEndian.Uint16(data[offset+4+i*6:]))
 			end := int(binary.BigEndian.Uint16(data[offset+6+i*6:]))
 			startIndex := int(binary.BigEndian.Uint16(data[offset+8+i*6:]))
@@ -576,7 +576,7 @@ func parseCoverage(data []byte, offset int) ([]uint16, error) {
 			}
 		}
 		glyphs := make([]uint16, size)
-		for i := 0; i < count; i++ {
+		for i := range count {
 			start := int(binary.BigEndian.Uint16(data[offset+4+i*6:]))
 			end := int(binary.BigEndian.Uint16(data[offset+6+i*6:]))
 			startIndex := int(binary.BigEndian.Uint16(data[offset+8+i*6:]))

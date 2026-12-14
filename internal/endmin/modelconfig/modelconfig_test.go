@@ -101,7 +101,8 @@ func TestMaxTokens(t *testing.T) {
 		t.Fatalf("file limits = %v, %v", cfg.MaxTokens, err)
 	}
 	cfg, err = modelconfig.Load(dir, json.RawMessage(`{"maxTokens":{"provider/b":8000}}`))
-	if err != nil || cfg.MaxTokensFor("provider/a") != 0 || cfg.MaxTokensFor("provider/b") != 8000 {
+	// Layers merge per key: the override adds provider/b and keeps provider/a.
+	if err != nil || cfg.MaxTokensFor("provider/a") != 4000 || cfg.MaxTokensFor("provider/b") != 8000 {
 		t.Fatalf("override limits = %v, %v", cfg.MaxTokens, err)
 	}
 	for _, raw := range []string{`{"maxTokens":{"/a":1}}`, `{"maxTokens":{"p/":1}}`, `{"maxTokens":{"p/a":0}}`, `{"maxTokens":{"p/a":-1}}`, `{"maxTokens":{},"other":1}`} {
@@ -141,7 +142,7 @@ func TestLoadOverrideBeatsFile(t *testing.T) {
 	want := modelconfig.Config{Roles: map[role.Role][]string{
 		role.Scout:    {"opencode-go/custom-go"},
 		role.Reviewer: {"zai/glm-5.4"},
-	}, ExcludeProviders: []string{"zai"}}
+	}, ExcludeProviders: []string{"cloudflare-workers-ai", "zai"}}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("Load = %+v\nwant %+v", cfg, want)
 	}
@@ -220,7 +221,7 @@ func TestLoadErrors(t *testing.T) {
 		{"excluded provider empty", `{"excludeProviders":[""]}`, "", `workflow-models.json: excludeProviders: ""`},
 		{"excluded provider has a slash", `{"excludeProviders":["a/b"]}`, "", `workflow-models.json: excludeProviders: "a/b"`},
 		{"excluded provider has whitespace", `{"excludeProviders":["a b"]}`, "", `workflow-models.json: excludeProviders: "a b"`},
-		{"excluded provider duplicate", `{"excludeProviders":["zai","zai"]}`, "", `workflow-models.json: excludeProviders: "zai": duplicate entry`},
+		{"excluded provider tab", `{"excludeProviders":["zai","a\tb"]}`, "", `workflow-models.json: excludeProviders: "a\tb"`},
 		{"malformed file", `{"roles":{"scout":[}`, "", `workflow-models.json: invalid character '}' looking for beginning of value`},
 		{"truncated file", `{"roles":{"scout":[`, "", `workflow-models.json: empty or incomplete JSON`},
 		{"array file", `[]`, "", `workflow-models.json: json: cannot unmarshal array`},
@@ -656,7 +657,7 @@ func TestContextWindows(t *testing.T) {
 		t.Fatalf("file windows = %v, %v", cfg.ContextWindows, err)
 	}
 	cfg, err = modelconfig.Load(dir, json.RawMessage(`{"contextWindows":{"provider/b":128000}}`))
-	if err != nil || cfg.ContextWindowFor("provider/a") != 0 || cfg.ContextWindowFor("provider/b") != 128000 {
+	if err != nil || cfg.ContextWindowFor("provider/a") != 200000 || cfg.ContextWindowFor("provider/b") != 128000 {
 		t.Fatalf("override windows = %v, %v", cfg.ContextWindows, err)
 	}
 	for _, raw := range []string{`{"contextWindows":{"/a":1}}`, `{"contextWindows":{"p/":1}}`, `{"contextWindows":{"p/a":0}}`, `{"contextWindows":{"p/a":-1}}`, `{"contextWindows":{},"other":1}`} {

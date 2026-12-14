@@ -46,10 +46,10 @@ type Paneled interface {
 	Panel() lipgloss.Style
 }
 
-var itemSeq uint64
+var itemSeq atomic.Uint64
 
 func newID() string {
-	return fmt.Sprintf("chat-%d", atomic.AddUint64(&itemSeq, 1))
+	return fmt.Sprintf("chat-%d", itemSeq.Add(1))
 }
 
 type cachedRender struct {

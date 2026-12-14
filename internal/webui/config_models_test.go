@@ -24,6 +24,7 @@ func structuredModelValues() url.Values {
 		"provider.p0.apiKeyEnv":     {"PROXY_KEY"},
 		"provider.p0.jsonSchema":    {"true"},
 		"provider.p1.name":          {"spare"},
+		"provider.p1.baseURL":       {"https://spare.example/v1"},
 		"provider.p1.tools":         {"true"},
 		"maxTokens.row":             {"m0"},
 		"maxTokens.m0.key":          {"zai/glm-5"},
@@ -78,11 +79,11 @@ func TestModelDocFromFormBuildsStructuredDoc(t *testing.T) {
 	if !ok {
 		t.Fatalf("proxy provider missing: %v", cfg.Providers)
 	}
-	if proxy.BaseURL != "https://proxy.example/v1" || proxy.APIKeyEnv != "PROXY_KEY" || !proxy.JSONSchema || proxy.Tools {
+	if proxy.BaseURL != "https://proxy.example/v1" || proxy.APIKeyEnv != "PROXY_KEY" || !proxy.SupportsJSONSchema() || proxy.SupportsTools() {
 		t.Fatalf("proxy provider = %+v", proxy)
 	}
 	spare, ok := cfg.Providers["spare"]
-	if !ok || !spare.Tools {
+	if !ok || !spare.SupportsTools() {
 		t.Fatalf("spare provider = %+v ok=%v", spare, ok)
 	}
 	if cfg.MaxTokensFor("zai/glm-5") != 128000 {
@@ -297,7 +298,7 @@ func TestConfigModelsStructuredSavePersists(t *testing.T) {
 		t.Fatalf("primary = %v", got)
 	}
 	proxy, ok := cfg.Providers["proxy"]
-	if !ok || !proxy.JSONSchema {
+	if !ok || !proxy.SupportsJSONSchema() {
 		t.Fatalf("providers = %+v", cfg.Providers)
 	}
 	if cfg.MaxTokensFor("zai/glm-5") != 128000 {

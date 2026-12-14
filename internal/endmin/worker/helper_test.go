@@ -86,6 +86,13 @@ const defaultAgyListing = "gemini-4-hydrogen-low\tGemini 4 Hydrogen Low\ngemini-
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
+	binDir := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(binDir, "agy"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	path := binDir
+	if existing := os.Getenv("PATH"); existing != "" {
+		path += string(os.PathListSeparator) + existing
+	}
+	t.Setenv("PATH", path)
 	agentDir := t.TempDir()
 	t.Setenv("ENDMIN_DIR", agentDir)
 	repo := t.TempDir()
@@ -130,7 +137,7 @@ func (e *env) deps(models modelconfig.Config) worker.Deps {
 	}
 	for _, provider := range []string{"zai", "ollama-cloud", "opencode-go", "anthropic", "custom"} {
 		if _, ok := models.Providers[provider]; !ok {
-			models.Providers[provider] = modelconfig.Provider{Tools: true}
+			models.Providers[provider] = modelconfig.Provider{Tools: modelconfig.BoolPtr(true)}
 		}
 	}
 	for name, provider := range models.Providers {

@@ -176,12 +176,38 @@ type Models interface {
 	Complete(ctx context.Context, req CompleteRequest) (CompleteResponse, error)
 }
 
+// ModelInfo is the published accounting of one model. The cost fields are USD
+// per one million tokens; cache writes are usually dearer than a cache read and
+// cheaper than a fresh prompt, so they carry their own rate.
 type ModelInfo struct {
 	CostIn        float64 `json:"costIn"`
 	CostOut       float64 `json:"costOut"`
 	CacheRead     float64 `json:"cacheRead"`
+	CacheWrite    float64 `json:"cacheWrite"`
 	ContextWindow int     `json:"contextWindow"`
 	MaxTokens     int     `json:"maxTokens"`
+}
+
+// EstimateCost returns the USD cost of one completion. prompt is the total
+// prompt size — the same number llm.Usage.PromptTokens reports — so the cached
+// share is subtracted before the uncached remainder is billed at CostIn. A
+// CacheWrite of zero falls back to the CostIn rate because the provider did
+// not publish a distinct price for writing the cache.
+func (m ModelInfo) EstimateCost(prompt, completion, cacheRead, cacheWrite int64) float64 {
+	prompt = max(prompt, 0)
+	completion = max(completion, 0)
+	cacheRead = min(max(cacheRead, 0), prompt)
+	cacheWrite = min(max(cacheWrite, 0), prompt-cacheRead)
+	uncached := max(prompt-cacheRead-cacheWrite, 0)
+	writeRate := m.CacheWrite
+	if writeRate <= 0 {
+		writeRate = m.CostIn
+	}
+	const perMillion = 1_000_000.0
+	return (float64(uncached)*m.CostIn +
+		float64(cacheRead)*m.CacheRead +
+		float64(cacheWrite)*writeRate +
+		float64(completion)*m.CostOut) / perMillion
 }
 
 type ModelInfoer interface {

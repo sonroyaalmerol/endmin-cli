@@ -26,7 +26,7 @@ type providerPreset struct {
 
 var providerPresetTable = []providerPreset{
 	{ID: "openai", Label: "OpenAI", Name: modelconfig.ProviderOpenAI, Builtin: true, KeyURL: "https://platform.openai.com/api-keys", Suggest: []string{"gpt-5", "gpt-4.1", "gpt-4o"}},
-	{ID: "anthropic", Label: "Anthropic (compatibility API)", Name: "anthropic", BaseURL: "https://api.anthropic.com/v1/", KeyURL: "https://console.anthropic.com/settings/keys", Tools: true, Suggest: []string{"claude-sonnet-4-5", "claude-sonnet-4", "claude-3-7-sonnet"}},
+	{ID: "anthropic", Label: "Anthropic", Name: "anthropic", BaseURL: "https://api.anthropic.com/v1/", KeyURL: "https://console.anthropic.com/settings/keys", Tools: true, Suggest: []string{"claude-sonnet-4-5", "claude-sonnet-4", "claude-3-7-sonnet"}},
 	{ID: "gemini", Label: "Google Gemini", Name: "gemini", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai/", KeyURL: "https://aistudio.google.com/apikey", Tools: true, Suggest: []string{"gemini-2.5-pro", "gemini-2.5-flash"}},
 	{ID: "openrouter", Label: "OpenRouter", Name: modelconfig.ProviderOpenRouter, Builtin: true, KeyURL: "https://openrouter.ai/keys", Suggest: []string{"claude-sonnet-4.5", "gpt-5"}},
 	{ID: "deepseek", Label: "DeepSeek", Name: modelconfig.ProviderDeepSeek, Builtin: true, KeyURL: "https://platform.deepseek.com/api_keys", Suggest: []string{"deepseek-chat"}},

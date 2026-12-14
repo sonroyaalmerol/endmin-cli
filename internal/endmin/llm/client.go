@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
@@ -48,12 +50,33 @@ type Doer interface {
 
 var errRedirectBlocked = errors.New("llm: redirects disallowed")
 
-func DefaultDoer() Doer {
+// sharedClient is the process-wide HTTP client. A fresh http.Client per call
+// would create a fresh Transport and therefore a fresh connection pool, which
+// throws away every keep-alive connection between turns; a completion that
+// streams for minutes cannot afford a new TLS handshake each time.
+var sharedClient = sync.OnceValue(func() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// The pool is tuned for a handful of conversations per process, each
+	// reusing the same host.
+	transport.MaxIdleConns = 64
+	transport.MaxIdleConnsPerHost = 16
+	transport.IdleConnTimeout = 90 * time.Second
+	transport.TLSHandshakeTimeout = 15 * time.Second
+	transport.ExpectContinueTimeout = time.Second
 	return &http.Client{
+		Transport: transport,
+		// No Client.Timeout: a long reasoning stream must be allowed to
+		// finish. Per-attempt deadlines live in newAttemptRequest and an idle
+		// stream is caught by the SSE idle timeout instead.
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return errRedirectBlocked
 		},
 	}
+})
+
+// DefaultDoer returns the shared client so callers pool connections together.
+func DefaultDoer() Doer {
+	return sharedClient()
 }
 
 type KeySource interface {
@@ -63,6 +86,9 @@ type KeySource interface {
 type HTTPError struct {
 	Status int
 	Body   string
+	// RetryAfter is the delay the provider asked us to wait, when it said so.
+	// Downstream failover uses it to decide how long a model stays benched.
+	RetryAfter time.Duration
 }
 
 func (e *HTTPError) Error() string {
@@ -117,6 +143,13 @@ type ChatRequest struct {
 	ResponseFormat  *ResponseFormat
 	MaxTokens       int
 	ReasoningEffort string
+	// CacheRetention selects the prompt cache lifetime: "" and "short" keep
+	// the provider default, "long" asks for the extended window and "none"
+	// disables caching altogether.
+	CacheRetention string
+	// CacheKey is the stable prefix identifier a provider keys its prompt
+	// cache on. Reusing one per conversation is what makes the cache hit.
+	CacheKey string
 }
 
 type ChatResponse struct {
@@ -137,58 +170,121 @@ type Client struct {
 	Keys      KeySource
 	Doer      Doer
 	Wait      func(ctx context.Context, delay time.Duration) error
+	// StreamIdleTimeout bounds the silence between two SSE events. A zero value
+	// selects DefaultStreamIdleTimeout.
+	StreamIdleTimeout time.Duration
 }
 
 func NewClient(cfg modelconfig.Config, keys KeySource, doer Doer) *Client {
 	return &Client{Providers: cfg.Providers, Keys: keys, Doer: doer}
 }
 
-func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (string, string, []byte, Doer, error) {
+// preparedRequest is everything one request needs beyond the caller's
+// context: where to send it, which headers and body to send, and which
+// dialect decodes the answer.
+type preparedRequest struct {
+	endpoint string
+	headers  http.Header
+	body     []byte
+	compat   providerCompat
+	doer     Doer
+}
+
+func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (preparedRequest, error) {
 	if ctx == nil {
-		return "", "", nil, nil, ErrNilContext
+		return preparedRequest{}, ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
-		return "", "", nil, nil, err
+		return preparedRequest{}, err
 	}
 	provider, ok := modelconfig.LookupProvider(c.Providers, req.Provider)
 	if !ok {
-		return "", "", nil, nil, fmt.Errorf("%w: %q", ErrUnknownProvider, req.Provider)
+		return preparedRequest{}, fmt.Errorf("%w: %q", ErrUnknownProvider, req.Provider)
 	}
 	if strings.TrimSpace(provider.BaseURL) == "" {
-		return "", "", nil, nil, fmt.Errorf("%w: %q", ErrNoBaseURL, req.Provider)
+		return preparedRequest{}, fmt.Errorf("%w: %q", ErrNoBaseURL, req.Provider)
 	}
 	if strings.TrimSpace(req.Model) == "" {
-		return "", "", nil, nil, fmt.Errorf("%w: the model id is empty", ErrInvalidRequest)
+		return preparedRequest{}, fmt.Errorf("%w: the model id is empty", ErrInvalidRequest)
 	}
 	key, err := c.key(ctx, req.Provider)
 	if err != nil {
-		return "", "", nil, nil, err
+		return preparedRequest{}, err
 	}
-	wire := wireRequestFrom(req)
-	if stream {
-		wire.Stream = true
-		wire.StreamOptions = &wireStreamOptions{IncludeUsage: true}
+	compat := resolveCompat(req.Provider, provider, req.Model)
+	headers := make(http.Header)
+	var body []byte
+	path := ChatCompletionsPath
+	if compat.isAnthropic() {
+		path = AnthropicMessagesPath
 	}
-	body, err := json.Marshal(wire)
+	endpoint, err := joinEndpoint(provider.BaseURL, path)
 	if err != nil {
-		return "", "", nil, nil, fmt.Errorf("llm: encode the request: %w", err)
+		return preparedRequest{}, err
 	}
-	endpoint := strings.TrimRight(provider.BaseURL, "/") + ChatCompletionsPath
+	if compat.isAnthropic() {
+		prepared, err := anthropicRequestFrom(req, compat, stream)
+		if err != nil {
+			return preparedRequest{}, err
+		}
+		body, err = json.Marshal(prepared)
+		if err != nil {
+			return preparedRequest{}, fmt.Errorf("llm: encode the request: %w", err)
+		}
+		headers.Set("x-api-key", key)
+		headers.Set("anthropic-version", anthropicVersion)
+		// The extended prompt-cache window only applies when the request asks
+		// for it, and Anthropic gates the field behind a beta header.
+		if cacheRetention(req.CacheRetention) == "long" && compat.supportsAnthropicCache {
+			headers.Set("anthropic-beta", anthropicCacheBeta)
+		}
+	} else {
+		wire := wireRequestFrom(req, compat)
+		if stream {
+			wire.Stream = true
+			if compat.supportsUsageInStreaming {
+				wire.StreamOptions = &wireStreamOptions{IncludeUsage: true}
+			}
+		}
+		body, err = json.Marshal(wire)
+		if err != nil {
+			return preparedRequest{}, fmt.Errorf("llm: encode the request: %w", err)
+		}
+		headers.Set("Authorization", "Bearer "+key)
+	}
+	headers.Set("Content-Type", ContentTypeJSON)
 	doer := c.Doer
 	if doer == nil {
 		doer = DefaultDoer()
 	}
-	return endpoint, key, body, doer, nil
+	return preparedRequest{endpoint: endpoint, headers: headers, body: body, compat: compat, doer: doer}, nil
+}
+
+// joinEndpoint appends an endpoint path to a provider base URL without
+// duplicating a suffix the base already carries: an operator who writes
+// "https://host/v1/chat/completions" as the base URL must not produce
+// ".../chat/completions/chat/completions".
+func joinEndpoint(base, path string) (string, error) {
+	trimmed := strings.TrimRight(strings.TrimSpace(base), "/")
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("%w: %q: %w", ErrNoBaseURL, base, err)
+	}
+	if strings.HasSuffix(parsed.Path, path) {
+		return trimmed, nil
+	}
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + path
+	return parsed.String(), nil
 }
 
 func (c *Client) Complete(ctx context.Context, req ChatRequest) (ChatResponse, error) {
-	endpoint, key, body, doer, err := c.prepare(ctx, req, false)
+	prepared, err := c.prepare(ctx, req, false)
 	if err != nil {
 		return ChatResponse{}, err
 	}
 	var last error
 	for attempt := 0; ; attempt++ {
-		response, retry, delay, err := c.attempt(ctx, doer, endpoint, key, body)
+		response, retry, delay, err := c.attempt(ctx, prepared)
 		if err == nil {
 			return response, nil
 		}
@@ -251,46 +347,64 @@ func backoff(attempt int) time.Duration {
 	return min(delay, maxBackoff)
 }
 
-func newAttemptRequest(ctx context.Context, endpoint, key string, body []byte, accept string) (*http.Request, context.CancelFunc, error) {
+func newAttemptRequest(ctx context.Context, prepared preparedRequest, accept string) (*http.Request, context.CancelFunc, error) {
 	attemptCtx, cancel := context.WithTimeout(ctx, CompletionTimeout)
-	req, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, prepared.endpoint, bytes.NewReader(prepared.body))
 	if err != nil {
 		cancel()
 		return nil, nil, fmt.Errorf("llm: build the request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Content-Type", ContentTypeJSON)
+	for name, values := range prepared.headers {
+		for _, value := range values {
+			req.Header.Set(name, value)
+		}
+	}
 	req.Header.Set("Accept", accept)
 	return req, cancel, nil
 }
 
 func statusError(resp *http.Response, data []byte) (bool, time.Duration, error) {
+	delay, hasDelay := retryAfter(resp)
+	failure := newHTTPError(resp.StatusCode, data)
+	if hasDelay {
+		failure.RetryAfter = delay
+	}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return false, 0, fmt.Errorf("%w: http %d", ErrAuth, resp.StatusCode)
 	case resp.StatusCode == http.StatusTooManyRequests:
-		delay, ok := retryAfter(resp)
-		if !ok {
-			delay = 0
-		}
-		return true, delay, newHTTPError(resp.StatusCode, data)
-	case resp.StatusCode >= 500:
-		return true, 0, newHTTPError(resp.StatusCode, data)
+		return true, delay, failure
+	case resp.StatusCode == http.StatusRequestTimeout, resp.StatusCode == http.StatusConflict, resp.StatusCode >= 500:
+		// A timeout or a conflict from a stateless inference endpoint means
+		// the request never completed, so another attempt is worth it.
+		return true, delay, failure
 	default:
-		return false, 0, newHTTPError(resp.StatusCode, data)
+		return false, 0, failure
 	}
 }
 
-func (c *Client) attempt(ctx context.Context, doer Doer, endpoint, key string, body []byte) (ChatResponse, bool, time.Duration, error) {
-	req, cancel, err := newAttemptRequest(ctx, endpoint, key, body, ContentTypeJSON)
+// retryableTransport reports whether a failed round trip is worth another
+// attempt. A dropped connection is transient; a cancelled or expired context
+// means the caller gave up, so retrying would only delay the error.
+func retryableTransport(err error) bool {
+	if err == nil {
+		return false
+	}
+	return !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
+func (c *Client) attempt(ctx context.Context, prepared preparedRequest) (ChatResponse, bool, time.Duration, error) {
+	req, cancel, err := newAttemptRequest(ctx, prepared, ContentTypeJSON)
 	if err != nil {
 		return ChatResponse{}, false, 0, err
 	}
 	defer cancel()
 
-	resp, err := doer.Do(req)
+	resp, err := prepared.doer.Do(req)
 	if err != nil {
-		return ChatResponse{}, false, 0, fmt.Errorf("llm: send the request: %w", err)
+		// A dropped connection before the response started is transient; a
+		// cancelled or expired context means the caller gave up.
+		return ChatResponse{}, retryableTransport(err), 0, fmt.Errorf("llm: send the request: %w", err)
 	}
 	data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	closeErr := resp.Body.Close()
@@ -304,11 +418,19 @@ func (c *Client) attempt(ctx context.Context, doer Doer, endpoint, key string, b
 		return ChatResponse{}, false, 0, ErrResponseTooLarge
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		response, err := decodeResponse(data)
+		response, err := decodedResponse(prepared.compat, data)
 		return response, false, 0, err
 	}
 	retry, delay, err := statusError(resp, data)
 	return ChatResponse{}, retry, delay, err
+}
+
+// decodedResponse picks the decoder for the negotiated dialect.
+func decodedResponse(compat providerCompat, data []byte) (ChatResponse, error) {
+	if compat.isAnthropic() {
+		return decodeAnthropicResponse(data)
+	}
+	return decodeResponse(data)
 }
 
 func newHTTPError(status int, body []byte) *HTTPError {
@@ -328,20 +450,38 @@ func retryAfter(resp *http.Response) (time.Duration, bool) {
 	if value == "" {
 		return 0, false
 	}
-	seconds, err := strconv.Atoi(value)
-	if err != nil || seconds < 0 {
+	// Retry-After is either a delay in seconds or an HTTP-date; providers use
+	// both spellings.
+	var delay time.Duration
+	if seconds, err := strconv.Atoi(value); err == nil {
+		delay = time.Duration(seconds) * time.Second
+	} else if when, err := http.ParseTime(value); err == nil {
+		delay = time.Until(when)
+	} else {
 		return 0, false
 	}
-	delay := min(time.Duration(seconds)*time.Second, maxRetryAfter)
-	return delay, true
+	return min(max(delay, 0), maxRetryAfter), true
 }
 
 type wireMessage struct {
 	Role       string         `json:"role"`
-	Content    string         `json:"content"`
+	Content    any            `json:"content"`
 	ToolCalls  []wireToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string         `json:"tool_call_id,omitempty"`
 	Name       string         `json:"name,omitempty"`
+}
+
+// wireContentPart is the content-part form OpenRouter accepts cache_control
+// markers on.
+type wireContentPart struct {
+	Type         string            `json:"type"`
+	Text         string            `json:"text"`
+	CacheControl *wireCacheControl `json:"cache_control,omitempty"`
+}
+
+type wireCacheControl struct {
+	Type string `json:"type"`
+	TTL  string `json:"ttl,omitempty"`
 }
 
 type wireToolCall struct {
@@ -378,15 +518,18 @@ type wireJSONSchema struct {
 }
 
 type wireRequest struct {
-	Model           string              `json:"model"`
-	Messages        []wireMessage       `json:"messages"`
-	Tools           []wireTool          `json:"tools,omitempty"`
-	ToolChoice      any                 `json:"tool_choice,omitempty"`
-	ResponseFormat  *wireResponseFormat `json:"response_format,omitempty"`
-	MaxTokens       int                 `json:"max_tokens,omitempty"`
-	ReasoningEffort string              `json:"reasoning_effort,omitempty"`
-	Stream          bool                `json:"stream,omitempty"`
-	StreamOptions   *wireStreamOptions  `json:"stream_options,omitempty"`
+	Model                string              `json:"model"`
+	Messages             []wireMessage       `json:"messages"`
+	Tools                []wireTool          `json:"tools,omitempty"`
+	ToolChoice           any                 `json:"tool_choice,omitempty"`
+	ResponseFormat       *wireResponseFormat `json:"response_format,omitempty"`
+	MaxTokens            int                 `json:"max_tokens,omitempty"`
+	MaxCompletionTokens  int                 `json:"max_completion_tokens,omitempty"`
+	ReasoningEffort      string              `json:"reasoning_effort,omitempty"`
+	PromptCacheKey       string              `json:"prompt_cache_key,omitempty"`
+	PromptCacheRetention string              `json:"prompt_cache_retention,omitempty"`
+	Stream               bool                `json:"stream,omitempty"`
+	StreamOptions        *wireStreamOptions  `json:"stream_options,omitempty"`
 }
 
 type wireResponseMessage struct {
@@ -409,9 +552,58 @@ type wireResponse struct {
 	} `json:"error"`
 }
 
-func wireRequestFrom(req ChatRequest) wireRequest {
-	out := wireRequest{Model: req.Model, MaxTokens: req.MaxTokens, ReasoningEffort: req.ReasoningEffort}
-	for _, message := range req.Messages {
+// anthropicCacheBeta enables Anthropic's extended prompt-cache window. It is
+// sent only when the request asks for the long retention.
+const anthropicCacheBeta = "extended-cache-ttl-2025-04-11"
+
+// maxCacheBreakpoints is Anthropic's documented limit on cache_control
+// breakpoints per request; OpenRouter applies the same rule to its content
+// parts.
+const maxCacheBreakpoints = 4
+
+func wireRequestFrom(req ChatRequest, compat providerCompat) wireRequest {
+	out := wireRequest{Model: req.Model}
+	// reasoning_effort is an OpenAI-family field: a custom or third-party
+	// endpoint that does not document it rejects the whole request.
+	if compat.supportsReasoningEffort {
+		out.ReasoningEffort = req.ReasoningEffort
+	}
+	if req.MaxTokens > 0 {
+		if compat.useMaxCompletionTokens {
+			out.MaxCompletionTokens = req.MaxTokens
+		} else {
+			out.MaxTokens = req.MaxTokens
+		}
+	}
+	retention := cacheRetention(req.CacheRetention)
+	if retention != "none" && compat.supportsPromptCacheKey && req.CacheKey != "" {
+		out.PromptCacheKey = req.CacheKey
+	}
+	if retention == "long" && compat.supportsPromptCacheRetention {
+		out.PromptCacheRetention = "24h"
+	}
+	marker := cacheMarker{enabled: compat.supportsCacheControl && retention != "none", retention: retention}
+	// Cache breakpoints only sit on stable prefix boundaries: the system prompt
+	// and the newest non-tool user turn. A tool result is never a boundary —
+	// its content changes on every call, so a breakpoint there never hits.
+	lastSystem := -1
+	lastUser := -1
+	if marker.enabled {
+		for i, message := range req.Messages {
+			switch message.Role {
+			case "system":
+				if message.Content != "" {
+					lastSystem = i
+				}
+			case "user":
+				if message.Content != "" {
+					lastUser = i
+				}
+			}
+		}
+	}
+	marked := 0
+	for i, message := range req.Messages {
 		wire := wireMessage{
 			Role:       message.Role,
 			Content:    message.Content,
@@ -424,6 +616,15 @@ func wireRequestFrom(req ChatRequest) wireRequest {
 				Type:     "function",
 				Function: wireFunction{Name: call.Name, Arguments: call.Arguments},
 			})
+		}
+		boundary := marker.enabled && message.Role != "tool" && marked < maxCacheBreakpoints && (i == lastSystem || i == lastUser)
+		if boundary {
+			wire.Content = []wireContentPart{{
+				Type:         "text",
+				Text:         message.Content,
+				CacheControl: marker.control(),
+			}}
+			marked++
 		}
 		out.Messages = append(out.Messages, wire)
 	}
@@ -440,6 +641,20 @@ func wireRequestFrom(req ChatRequest) wireRequest {
 		out.ResponseFormat = wireFormat(*req.ResponseFormat)
 	}
 	return out
+}
+
+// cacheMarker encodes the provider cache_control marker for one request.
+type cacheMarker struct {
+	enabled   bool
+	retention string
+}
+
+func (m cacheMarker) control() *wireCacheControl {
+	control := &wireCacheControl{Type: "ephemeral"}
+	if m.retention == "long" {
+		control.TTL = "1h"
+	}
+	return control
 }
 
 func wireToolChoice(choice ToolChoice) any {
