@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -74,25 +73,7 @@ func (s *Server) quickCard(r *http.Request, selectedID string, form url.Values, 
 		fields.BaseURL.Value = strings.TrimSpace(form.Get("baseURL"))
 	}
 	card.Fields = fields
-	card.DriverHint = s.quickDriverHint()
 	return card
-}
-
-func (s *Server) quickDriverHint() string {
-	if s.opts.Tenant == nil {
-		return ""
-	}
-	home := s.antigravityHome()
-	if home == "" {
-		return ""
-	}
-	if _, err := os.Stat(antigravityTokenPath(home)); err == nil {
-		return ""
-	}
-	if s.core.Driver() != "agy" {
-		return ""
-	}
-	return "The driver is set to agy but this account has no Antigravity login. Add a provider below and switch the driver to api in Advanced model configuration, or connect Antigravity above."
 }
 
 func (s *Server) quickFields(preset providerPreset) views.ConfigQuickFieldSet {

@@ -70,10 +70,13 @@ func TestSessionInfoShowsNameDriverAndSettings(t *testing.T) {
 	m = runCommand(t, m, "/name Named session")
 	m = runCommand(t, m, "/session")
 	text := strings.Join(m.committed, "\n")
-	for _, want := range []string{"name: Named session", "driver: default", "settings.db"} {
+	for _, want := range []string{"name: Named session", "settings.db"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("committed missing %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "driver:") {
+		t.Fatalf("session info still reports a driver:\n%s", text)
 	}
 }
 
@@ -152,6 +155,34 @@ func TestCopyCommandCopiesTheLastAssistantBlock(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("clipboard = %#v", msg)
+	}
+}
+
+func TestCopyCommandCopiesTheHandoffAfterOutputAccepted(t *testing.T) {
+	m, _ := newDialogApp(t)
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
+	m = step(t, m, eventMsg{ev: outputAccepted("# Findings\n\nthe handoff body")})
+	if !hasCommitted(m, "research") {
+		t.Fatalf("committed = %v", m.committed)
+	}
+	if !strings.Contains(m.ui.lastAssistant, "the handoff body") {
+		t.Fatalf("last assistant = %q", m.ui.lastAssistant)
+	}
+	cmd := m.ui.copyCommand()
+	if cmd == nil {
+		t.Fatal("copy returned no command")
+	}
+	if !hasCommitted(m, "copied the last assistant message") {
+		t.Fatalf("committed = %v", m.committed)
+	}
+	found := false
+	for _, msg := range execCmds(cmd) {
+		if strings.Contains(fmt.Sprint(msg), "the handoff body") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("clipboard = %v, want the handoff markdown", m.committed)
 	}
 }
 

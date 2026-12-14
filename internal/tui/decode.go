@@ -209,9 +209,10 @@ type outputRejectedData struct {
 }
 
 type outputAcceptedData struct {
-	Stage   string `json:"stage"`
-	Path    string `json:"path"`
-	Outcome string `json:"outcome"`
+	Stage    string `json:"stage"`
+	Path     string `json:"path"`
+	Outcome  string `json:"outcome"`
+	Markdown string `json:"markdown,omitempty"`
 }
 
 type evidenceReportData struct {

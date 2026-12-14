@@ -39,6 +39,28 @@ func TryLock(path string) (func() error, error) {
 	}, nil
 }
 
+// IsLocked reports whether another handle currently holds the lock at path.
+// It never creates the file: a missing lock file means nothing holds it, so
+// callers can probe state without leaving artifacts behind. The probe takes and
+// immediately releases the lock, so a concurrent holder between the probe and a
+// later TryLock is still caught by TryLock itself.
+func IsLocked(path string) (bool, error) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0o600)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	if err := flock(f, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return true, f.Close()
+		}
+		return false, errors.Join(err, f.Close())
+	}
+	return false, errors.Join(flock(f, syscall.LOCK_UN), f.Close())
+}
+
 func flock(f *os.File, how int) error {
 	for {
 		err := syscall.Flock(int(f.Fd()), how)

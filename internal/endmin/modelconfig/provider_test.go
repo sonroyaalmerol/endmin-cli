@@ -31,10 +31,19 @@ func TestBuiltinProviders(t *testing.T) {
 			t.Errorf("Provider(%q) has no API key env", name)
 		}
 	}
-	for _, name := range []string{modelconfig.DriverProvider, "anthropic", "google", "unknown"} {
+	for _, name := range []string{"anthropic", "google", "unknown"} {
 		if provider, ok := cfg.Provider(name); ok {
 			t.Errorf("Provider(%q) = %+v, want absent", name, provider)
 		}
+	}
+	// Antigravity is a provider like any other, so it answers the same
+	// inventory questions its models do.
+	provider, ok := cfg.Provider(modelconfig.ProviderAntigravity)
+	if !ok {
+		t.Fatalf("Provider(%q) is missing", modelconfig.ProviderAntigravity)
+	}
+	if provider.TransportKind() != modelconfig.ProviderKindAntigravity || provider.Command == "" {
+		t.Fatalf("the antigravity provider = %+v", provider)
 	}
 }
 

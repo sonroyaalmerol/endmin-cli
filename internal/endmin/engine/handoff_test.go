@@ -320,9 +320,13 @@ func TestHandoffEmitsEvents(t *testing.T) {
 	e := newEnv(t)
 	var mu sync.Mutex
 	var kinds []string
+	var accepted engine.OutputAcceptedData
 	sink := func(kind string, data any) {
 		mu.Lock()
 		kinds = append(kinds, kind)
+		if value, ok := data.(engine.OutputAcceptedData); ok {
+			accepted = value
+		}
 		mu.Unlock()
 	}
 	e.engine = engine.New(e.fake, e.runner, llm.DefaultDoer(), engine.Config{
@@ -337,15 +341,66 @@ func TestHandoffEmitsEvents(t *testing.T) {
 	if !res.IsError {
 		t.Fatalf("invalid handoff = %+v", res)
 	}
+	doc := handoffMarkdown(t, workflow.StageResearch, "# Findings")
 	e.handoff("# Findings", "advance")
 	e.nextAuto()
 	mu.Lock()
 	got := append([]string(nil), kinds...)
+	data := accepted
 	mu.Unlock()
 	want := []string{engine.EventOutputRejected, engine.EventOutputAccepted, engine.EventKnowledgeIndexed, engine.EventVerdict}
 	if !equalStrings(got, want) {
 		t.Fatalf("events = %v, want %v", got, want)
 	}
+	if data.Markdown != strings.TrimSpace(doc) {
+		t.Fatalf("accepted markdown = %q, want the submitted handoff %q", data.Markdown, strings.TrimSpace(doc))
+	}
+	if data.Path != e.store.ArtifactPath(id, workflow.StageResearch) {
+		t.Fatalf("accepted path = %q", data.Path)
+	}
+}
+
+func TestMissingHandoffEmitsTheSyntheticMarkdown(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	for range 3 {
+		e.settle()
+	}
+	accepted := lastOutputAccepted(t, e)
+	if accepted.Stage != string(workflow.Stages[workflow.StageResearch].Name) {
+		t.Fatalf("accepted stage = %q", accepted.Stage)
+	}
+	if accepted.Outcome != string(workflow.OutcomeBlocked) {
+		t.Fatalf("accepted outcome = %q", accepted.Outcome)
+	}
+	path := e.store.ArtifactPath(id, workflow.StageResearch)
+	if accepted.Path != path {
+		t.Fatalf("accepted path = %q, want %q", accepted.Path, path)
+	}
+	if !strings.Contains(accepted.Markdown, engine.SyntheticBlockedBody) {
+		t.Fatalf("accepted markdown = %q, want the synthetic body", accepted.Markdown)
+	}
+	if body := e.readFile(path); accepted.Markdown != strings.TrimSpace(body) {
+		t.Fatalf("accepted markdown = %q, want the saved handoff %q", accepted.Markdown, strings.TrimSpace(body))
+	}
+}
+
+func lastOutputAccepted(t *testing.T, e *env) engine.OutputAcceptedData {
+	t.Helper()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := len(e.events) - 1; i >= 0; i-- {
+		if e.events[i].Kind != engine.EventOutputAccepted {
+			continue
+		}
+		data, ok := e.events[i].Data.(engine.OutputAcceptedData)
+		if !ok {
+			t.Fatalf("output_accepted data = %T", e.events[i].Data)
+		}
+		return data
+	}
+	t.Fatal("no output_accepted event")
+	return engine.OutputAcceptedData{}
 }
 
 func handoffOutcome(t *testing.T, desc engine.Description) schema {

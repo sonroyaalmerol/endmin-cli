@@ -407,55 +407,43 @@ func defaultDeliveryMode(live bool, mode string) string {
 	return core.DeliverAsFollowUp
 }
 
+// modelOptions lists every model a run may use, keyed uniformly by
+// <provider>/<id> whatever backend serves it.
 func (s *Server) modelOptions(ctx context.Context) []views.ModelOption {
-	cfg := s.modelConfig()
-	driver := s.activeDriver(cfg)
-	agy := isAgyDriver(driver)
 	models := s.cachedModels(ctx)
 	out := make([]views.ModelOption, 0, len(models))
 	seen := map[string]bool{}
 	for _, model := range models {
-		key := assignmentKey(model.ID, driver)
+		key := modelconfig.NormalizeModelKey(model.ID)
 		if key == "" || seen[key] {
 			continue
 		}
 		seen[key] = true
 		name := model.Name
 		if name == "" {
-			name = model.ID
+			name = key
 		}
-		out = append(out, views.ModelOption{ID: model.ID, Name: name})
+		out = append(out, views.ModelOption{ID: key, Name: name})
 	}
 	cat := s.assignmentCatalog(ctx)
 	for _, entry := range cat.entries {
 		if seen[entry.Key] {
 			continue
 		}
-		if antigravity := modelconfig.IsAntigravity(entry.Key); antigravity != agy {
-			continue
-		}
 		if ok, _ := cat.runnable(entry.Key, true); !ok {
 			continue
 		}
 		seen[entry.Key] = true
-		value := entry.Key
-		if agy {
-			value = modelconfig.AntigravityID(entry.Key)
-		}
 		name := entry.Label
 		if name == "" {
-			name = value
+			name = entry.Key
 		}
-		out = append(out, views.ModelOption{ID: value, Name: name})
+		out = append(out, views.ModelOption{ID: entry.Key, Name: name})
 	}
 	if def := strings.TrimSpace(s.liveDefaults().Model); def != "" {
-		key := assignmentKey(def, driver)
+		key := modelconfig.NormalizeModelKey(def)
 		if key != "" && !seen[key] {
-			value := key
-			if agy {
-				value = modelconfig.AntigravityID(key)
-			}
-			out = append(out, views.ModelOption{ID: value, Name: value})
+			out = append(out, views.ModelOption{ID: key, Name: key})
 		}
 	}
 	return out

@@ -224,8 +224,11 @@ func (a *ui) finishSetting(entry settings.Entry, value string, warn string, rest
 		}
 	}
 	cmds := []tea.Cmd{a.commitCmd(), a.openSettingsList(query, key)}
-	if entry.Key == "driver" || entry.Key == "default.model" {
+	if entry.Key == "default.model" {
 		cmds = append(cmds, a.loadModels())
+	}
+	if entry.Key == "tui.mouse" {
+		a.mouse = a.settingValue("tui.mouse") != "off"
 	}
 	return tea.Batch(cmds...)
 }
@@ -351,7 +354,7 @@ func (a *ui) settingResult(key, value string, restart bool, err error) tea.Cmd {
 		a.notice("success", text)
 	}
 	cmds := []tea.Cmd{a.commitCmd()}
-	if key == "driver" || key == "default.model" {
+	if key == "default.model" {
 		cmds = append(cmds, a.loadModels())
 	}
 	return tea.Batch(cmds...)
@@ -374,67 +377,6 @@ func (a *ui) settingValue(key string) string {
 	return ""
 }
 
-func driverChoices() []string {
-	def, ok := settings.Lookup("driver")
-	if !ok || len(def.Enum) == 0 {
-		return []string{"agy", "acp", "api"}
-	}
-	return append([]string(nil), def.Enum...)
-}
-
-func (a *ui) driverCommand(arg string) tea.Cmd {
-	svc := a.opts.Config
-	if svc == nil {
-		return a.configUnavailable()
-	}
-	if name := strings.TrimSpace(arg); name != "" {
-		return a.applyDriver(name)
-	}
-	current := a.settingValue("driver")
-	choices := driverChoices()
-	items := make([]selectorItem, 0, len(choices))
-	for _, name := range choices {
-		label := name
-		if name == current {
-			label = "✓ " + name
-		}
-		items = append(items, selectorItem{ID: name, Label: label})
-	}
-	a.choose("Driver", items, false, func(item selectorItem) tea.Cmd {
-		return a.applyDriver(item.ID)
-	})
-	return nil
-}
-
-func (a *ui) applyDriver(name string) tea.Cmd {
-	svc := a.opts.Config
-	if svc == nil {
-		return a.configUnavailable()
-	}
-	choices := driverChoices()
-	if !slices.Contains(choices, name) {
-		a.notice("error", "driver: unknown "+name+"; use "+strings.Join(choices, ", "))
-		return a.commitCmd()
-	}
-	restart, err := svc.Set("driver", name)
-	if err != nil {
-		a.notice("error", "settings: "+err.Error())
-		return a.commitCmd()
-	}
-	notice := a.settingResult("driver", name, restart, nil)
-	switch name {
-	case "acp":
-		a.ask("driver command", false, a.settingValue("driver.command"), func(value string) tea.Cmd {
-			return a.saveSetting("driver.command", value)
-		})
-	case "agy":
-		a.ask("agy path", false, a.settingValue("agy.path"), func(value string) tea.Cmd {
-			return a.saveSetting("agy.path", value)
-		})
-	}
-	return notice
-}
-
 func (a *ui) reloadCommand() tea.Cmd {
 	a.models = nil
 	a.rows = nil
@@ -453,10 +395,12 @@ func (a *ui) reloadCommand() tea.Cmd {
 				a.effort = entry.Value
 			case "models.cycle":
 				a.cycle = listItems(entry.Value)
+			case "tui.mouse":
+				a.mouse = entry.Value != "off"
 			}
 		}
 	}
-	a.notice("info", "reloaded; driver changes need a restart")
+	a.notice("info", "reloaded; restart-scoped settings need a restart")
 	cmds = append(cmds, a.commitCmd())
 	return tea.Batch(cmds...)
 }

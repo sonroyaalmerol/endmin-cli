@@ -8,13 +8,13 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 type options struct {
 	agyPath            string
-	driver             Driver
 	agentDir           string
 	home               string
 	bridge             workflow.BridgeCommand
@@ -30,27 +30,20 @@ type options struct {
 	fileSystem         bool
 	withoutScratch     bool
 	withoutAntigravity bool
+	withoutACP         bool
+	extraProviders     map[string]modelconfig.Provider
 	homeSet            bool
 	env                []string
 	envSet             bool
 	starter            acp.Starter
 	runner             workflow.Runner
 	doer               workflow.Doer
-	companion          Driver
 }
 
 type Option func(*options)
 
 func WithAgyPath(path string) Option {
 	return func(o *options) { o.agyPath = path }
-}
-
-func WithDriver(d Driver) Option {
-	return func(o *options) {
-		if d != nil {
-			o.driver = d
-		}
-	}
 }
 
 func WithAgentDir(dir string) Option {
@@ -145,6 +138,29 @@ func WithoutAntigravity() Option {
 	return func(o *options) { o.withoutAntigravity = true }
 }
 
+// WithoutACP hides and refuses every acp provider, including the ones registered
+// from the command line. It exists so a deployment can keep tenants away from
+// arbitrary agent subprocesses.
+func WithoutACP() Option {
+	return func(o *options) { o.withoutACP = true }
+}
+
+// WithProvider registers one more provider for this Core only, which is how the
+// CLI turns --acp-command and --acp-arg into an ACP provider without writing the
+// agent into the persisted model configuration. Providers named here win over the
+// ones loaded from settings.
+func WithProvider(name string, p modelconfig.Provider) Option {
+	return func(o *options) {
+		if strings.TrimSpace(name) == "" {
+			return
+		}
+		if o.extraProviders == nil {
+			o.extraProviders = make(map[string]modelconfig.Provider, 1)
+		}
+		o.extraProviders[name] = p
+	}
+}
+
 func WithStarter(starter acp.Starter) Option {
 	return func(o *options) { o.starter = starter }
 }
@@ -155,25 +171,4 @@ func WithRunner(runner workflow.Runner) Option {
 
 func WithDoer(doer workflow.Doer) Option {
 	return func(o *options) { o.doer = doer }
-}
-
-func WithCompanionDriver(d Driver) Option {
-	return func(o *options) {
-		if d != nil {
-			o.companion = d
-		}
-	}
-}
-
-func CompanionFor(name, agyPath string, antigravityOff, agyAvailable bool) Driver {
-	switch name {
-	case workflow.DriverAgy, workflow.DriverACP:
-		return APIDriver(APIOptions{})
-	case workflow.DriverAPI:
-		if antigravityOff || !agyAvailable {
-			return nil
-		}
-		return AgyDriver(agyPath)
-	}
-	return nil
 }

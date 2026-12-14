@@ -140,6 +140,123 @@ func TestProvidersReportSources(t *testing.T) {
 	}
 }
 
+func TestProvidersReportKindAndLocalCommandStatus(t *testing.T) {
+	s := newTestService(t)
+	found := map[string]bool{"agy": true}
+	s.LookPath = func(command string) (string, error) {
+		if found[command] {
+			return "/usr/local/bin/" + command, nil
+		}
+		return "", os.ErrNotExist
+	}
+	statuses, err := s.Providers()
+	if err != nil {
+		t.Fatalf("Providers: %v", err)
+	}
+	for _, name := range []string{"zai", "openai"} {
+		status := statusOf(t, statuses, name)
+		if status.Kind != "api" {
+			t.Fatalf("%s kind = %q, want api", name, status.Kind)
+		}
+		if status.Command != "" || len(status.Args) != 0 || len(status.Models) != 0 {
+			t.Fatalf("%s carries local transport fields: %+v", name, status)
+		}
+	}
+	agy := statusOf(t, statuses, "antigravity")
+	if agy.Kind != "antigravity" || agy.Command != "agy" {
+		t.Fatalf("antigravity status = %+v", agy)
+	}
+	if agy.Source != "binary" || !agy.Configured {
+		t.Fatalf("antigravity source = %q configured = %v", agy.Source, agy.Configured)
+	}
+	if agy.EnvVar != "" {
+		t.Fatalf("antigravity env var = %q, want empty", agy.EnvVar)
+	}
+
+	delete(found, "agy")
+	statuses, err = s.Providers()
+	if err != nil {
+		t.Fatalf("Providers: %v", err)
+	}
+	agy = statusOf(t, statuses, "antigravity")
+	if agy.Configured || agy.Source != "" || agy.Command != "agy" {
+		t.Fatalf("missing agy status = %+v", agy)
+	}
+}
+
+func TestSaveACPProvider(t *testing.T) {
+	s := newTestService(t)
+	s.LookPath = func(command string) (string, error) {
+		if command == "claude-code-acp" {
+			return "/usr/local/bin/claude-code-acp", nil
+		}
+		return "", os.ErrNotExist
+	}
+	if err := s.SaveACPProvider("claude", "claude-code-acp", []string{" --acp ", ""}, []string{"ANTHROPIC_API_KEY"}, []string{" sonnet ", "opus"}); err != nil {
+		t.Fatalf("SaveACPProvider: %v", err)
+	}
+	statuses, err := s.Providers()
+	if err != nil {
+		t.Fatalf("Providers: %v", err)
+	}
+	status := statusOf(t, statuses, "claude")
+	if status.Kind != "acp" || status.Command != "claude-code-acp" {
+		t.Fatalf("claude status = %+v", status)
+	}
+	if !slices.Equal(status.Args, []string{"--acp"}) {
+		t.Fatalf("claude args = %v", status.Args)
+	}
+	if !slices.Equal(status.Models, []string{"sonnet", "opus"}) {
+		t.Fatalf("claude models = %v", status.Models)
+	}
+	if status.Source != "command" || !status.Configured {
+		t.Fatalf("claude source = %q configured = %v", status.Source, status.Configured)
+	}
+
+	cfg, err := s.Store.ModelConfig()
+	if err != nil {
+		t.Fatalf("ModelConfig: %v", err)
+	}
+	provider, ok := cfg.Providers["claude"]
+	if !ok {
+		t.Fatalf("claude provider missing from %v", cfg.Providers)
+	}
+	if provider.Kind != "acp" || provider.Command != "claude-code-acp" || !slices.Equal(provider.Env, []string{"ANTHROPIC_API_KEY"}) {
+		t.Fatalf("stored claude provider = %+v", provider)
+	}
+
+	if err := s.SaveACPProvider("bad/name", "cmd", nil, nil, nil); err == nil {
+		t.Fatal("SaveACPProvider accepted a name with a path separator")
+	}
+	if err := s.SaveACPProvider("blank", "  ", nil, nil, nil); err == nil {
+		t.Fatal("SaveACPProvider accepted an empty command")
+	}
+
+	s.LookPath = func(string) (string, error) { return "", os.ErrNotExist }
+	statuses, err = s.Providers()
+	if err != nil {
+		t.Fatalf("Providers: %v", err)
+	}
+	status = statusOf(t, statuses, "claude")
+	if status.Configured || status.Source != "" {
+		t.Fatalf("missing command status = %+v", status)
+	}
+
+	if err := s.DeleteProvider("claude"); err != nil {
+		t.Fatalf("DeleteProvider: %v", err)
+	}
+	if err := s.DeleteProvider("claude"); err == nil {
+		t.Fatal("DeleteProvider removed an unknown provider twice")
+	}
+	cfg, err = s.Store.ModelConfig()
+	if err != nil {
+		t.Fatalf("ModelConfig: %v", err)
+	}
+	if _, ok := cfg.Providers["claude"]; ok {
+		t.Fatal("DeleteProvider kept the provider")
+	}
+}
+
 func TestProvidersIncludeConfiguredProviders(t *testing.T) {
 	s := newTestService(t)
 	doc := `{"providers":{"proxy":{"baseURL":"https://proxy.test/v1","apiKeyEnv":"PROXY_KEY"}}}`

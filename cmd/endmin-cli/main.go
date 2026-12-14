@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -9,9 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -20,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/session"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -28,10 +28,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
-var (
-	version  = "dev"
-	lookPath = exec.LookPath
-)
+var version = "dev"
+
+// acpProviderName is the provider name an ephemeral --acp-command agent is
+// registered under, so its models read "acp/default" like every other model.
+const acpProviderName = "acp"
 
 type stringList []string
 
@@ -96,9 +97,9 @@ flags:
   -c, --continue           resume the most recent terminal session in the working directory
   -r, --resume             pick a past terminal session to resume
   --cwd <path>             working directory for the terminal UI (default: the current directory)
-  --driver agy|acp|api     primary driver (default: the settings db, then the model config)
-  --driver-command <cmd>   command the acp driver runs (default: the settings db)
-  --model <name>           default model (default: the settings db)
+  --model <name>           default model, named <provider>/<id> (default: the settings db)
+  --acp-command <cmd>      register an ephemeral acp provider that runs cmd
+  --acp-arg <arg>          argument for --acp-command, repeatable
   --effort <name>          default effort level (default: the settings db)
   --add-dir <path>         additional working directory, repeatable (default: the settings db)`)
 	return err
@@ -156,64 +157,47 @@ func openTUILog(agentDir string) (*os.File, error) {
 	return os.OpenFile(filepath.Join(agentDir, "endmin-cli.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 }
 
-const (
-	driverAgy = "agy"
-	driverACP = "acp"
-	driverAPI = "api"
-)
-
-func resolveDriver(store *settings.Store) (string, error) {
-	entry, err := store.Get("driver")
-	if err != nil {
-		return "", err
+// acpProvider turns --acp-command and --acp-arg into one ephemeral acp provider.
+// The command is split like a shell word list; the repeatable --acp-arg values
+// follow the arguments written in the command itself.
+func acpProvider(command string, args []string) (modelconfig.Provider, error) {
+	fields := strings.Fields(command)
+	if len(fields) == 0 {
+		return modelconfig.Provider{}, errors.New("--acp-command is required when registering an acp provider")
 	}
-	if entry.Source != settings.SourceDefault {
-		return entry.Value, nil
-	}
-	models, err := store.ModelConfig()
-	if err != nil {
-		return "", err
-	}
-	if value := strings.TrimSpace(models.Driver); value != "" {
-		return value, nil
-	}
-	return entry.Value, nil
+	return modelconfig.Provider{
+		Kind:    modelconfig.ProviderKindACP,
+		Command: fields[0],
+		Args:    append(slices.Clone(fields[1:]), args...),
+	}, nil
 }
 
-func driverOption(name, command, agyPath string) (core.Option, error) {
-	switch name {
-	case driverAgy:
-		return core.WithDriver(core.AgyDriver(agyPath)), nil
-	case driverACP:
-		fields := strings.Fields(command)
-		if len(fields) == 0 {
-			return nil, errors.New("driver acp: --driver-command is required")
-		}
-		return core.WithDriver(core.ACPDriver(fields[0], fields[1:]...)), nil
-	case driverAPI:
-		return core.WithDriver(core.APIDriver(core.APIOptions{})), nil
-	default:
-		return nil, fmt.Errorf("driver %q: unknown; use %s, %s or %s", name, driverAgy, driverACP, driverAPI)
+// acpOption registers acpProvider for this process only, so it is never written
+// back to the settings db, and it is addressed like any other model source: its
+// models read "acp/<id>".
+func acpOption(command string, args []string) (core.Option, error) {
+	provider, err := acpProvider(command, args)
+	if err != nil {
+		return nil, err
 	}
+	return core.WithProvider(acpProviderName, provider), nil
 }
 
-func companionOption(name, agyPath string, antigravityOff bool) core.Driver {
-	available := true
-	if name == driverAPI {
-		_, err := lookPath(cmp.Or(strings.TrimSpace(agyPath), "agy"))
-		available = err == nil
-	}
-	return core.CompanionFor(name, agyPath, antigravityOff, available)
+// defaultModelKey is the model an ephemeral acp provider serves when the caller
+// named no --model: the ACP agent's own "default" model.
+func defaultModelKey() string {
+	return acpProviderName + "/default"
 }
 
 func runServe(args []string) (err error) {
 	flags := flag.NewFlagSet("endmin-cli", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	flags.String("agy", "", "path to the agy binary (default: the settings db)")
-	flags.String("driver", "", "primary driver: agy, acp or api (default: the settings db)")
-	flags.String("driver-command", "", "command the acp driver runs (default: the settings db)")
 	agentDir := flags.String("agent-dir", "", "agent state directory")
-	flags.String("model", "", "default model (default: the settings db)")
+	modelFlag := flags.String("model", "", "default model as <provider>/<id> (default: the settings db)")
+	acpCommand := flags.String("acp-command", "", "register an ephemeral acp provider that runs this command")
+	var acpArgs stringList
+	flags.Var(&acpArgs, "acp-arg", "argument for --acp-command, repeatable")
 	flags.String("effort", "", "default effort level (default: the settings db)")
 	flags.Duration("permission-timeout", 0, "permission response timeout (default: the settings db)")
 	flags.Duration("cancel-grace", 0, "cancel grace period (default: the settings db)")
@@ -269,19 +253,7 @@ func runServe(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	driverName, err := resolveDriver(store)
-	if err != nil {
-		return err
-	}
-	driverCommand, err := store.String("driver.command")
-	if err != nil {
-		return err
-	}
 	agyPath, err := store.String("agy.path")
-	if err != nil {
-		return err
-	}
-	driver, err := driverOption(driverName, driverCommand, agyPath)
 	if err != nil {
 		return err
 	}
@@ -289,9 +261,25 @@ func runServe(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	options := []core.Option{core.WithLogger(logger), core.WithSettings(store), core.WithAgentDir(agentDirPath), driver}
-	if companion := companionOption(driverName, agyPath, false); companion != nil {
-		options = append(options, core.WithCompanionDriver(companion))
+	options := []core.Option{
+		core.WithLogger(logger),
+		core.WithSettings(store),
+		core.WithAgentDir(agentDirPath),
+		core.WithAgyPath(agyPath),
+	}
+	flagModel := modelconfig.NormalizeModelKey(*modelFlag)
+	if command := strings.TrimSpace(*acpCommand); command != "" {
+		option, err := acpOption(command, acpArgs)
+		if err != nil {
+			return err
+		}
+		options = append(options, option)
+		if flagModel == "" {
+			flagModel = defaultModelKey()
+		}
+	}
+	if flagModel != "" {
+		options = append(options, core.WithModel(flagModel))
 	}
 	if fileSystem {
 		options = append(options, core.WithFileSystem(true))
@@ -307,11 +295,11 @@ func runServe(args []string) (err error) {
 	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
 	if mode == serveTUI {
-		err = runTUI(ctx, c, store, agentDirPath, *cwd, driverName, strings.Join(flags.Args(), " "), continueSession, resumeSession)
+		err = runTUI(ctx, c, store, agentDirPath, *cwd, flagModel, strings.Join(flags.Args(), " "), continueSession, resumeSession)
 	} else {
 		done := make(chan error, 1)
 		go func() {
-			done <- rpc.ServeWithOptions(ctx, os.Stdin, os.Stdout, c, rpc.Options{Settings: store})
+			done <- rpc.ServeWithOptions(ctx, os.Stdin, os.Stdout, c, rpc.Options{Settings: store, Model: flagModel})
 		}()
 		select {
 		case err = <-done:
@@ -332,7 +320,7 @@ func runServe(args []string) (err error) {
 	return err
 }
 
-func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, cwd, driver, prompt string, cont, res bool) error {
+func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, cwd, pin, prompt string, cont, res bool) error {
 	if cwd == "" {
 		value, err := os.Getwd()
 		if err != nil {
@@ -375,8 +363,8 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 		Cwd:      cwd,
 		AddDirs:  addDirs,
 		Model:    model,
+		Pin:      pin,
 		Effort:   effort,
-		Driver:   driver,
 		Prompt:   prompt,
 		Version:  version,
 		Sessions: &session.Store{Dir: filepath.Join(agentDir, "sessions")},

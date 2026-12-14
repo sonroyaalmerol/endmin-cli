@@ -2,351 +2,229 @@ package workflow
 
 import (
 	"context"
-	"errors"
-	"path/filepath"
-	"strings"
+	"fmt"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 )
 
-type companionFixture struct {
-	*hostFixture
-	companion *acptest.Host
-	starts    *atomic.Int32
+// poolDefaultKey is the placeholder runtime key the host asks for when it opens
+// its first session before any model is known. The static manager serves it from
+// its own fake backend so the placeholder start never counts as a model backend.
+const poolDefaultKey = defaultRuntimeKey
+
+// staticRuntimeManager is a RuntimeManager backed by one fake agent process per
+// runtime key. It records how often each backend was started and cleaned up, so
+// tests can prove runtimes start lazily on first use and are released exactly
+// once when the run ends.
+type staticRuntimeManager struct {
+	mu      sync.Mutex
+	hosts   map[string]*acptest.Host
+	starts  map[string]int
+	cleanup map[string]int
 }
 
-func newCompanionFixture(t *testing.T, primary string, startErr error, mutate func(*Options)) *companionFixture {
+func newStaticRuntimeManager(t *testing.T, keys ...string) *staticRuntimeManager {
 	t.Helper()
-	companion := acptest.NewHost()
-	starts := &atomic.Int32{}
-	companionDriver := DriverAPI
-	if driverKind(primary) == kindAPI {
-		companionDriver = DriverAgy
+	mgr := &staticRuntimeManager{
+		hosts:   make(map[string]*acptest.Host, len(keys)),
+		starts:  make(map[string]int, len(keys)),
+		cleanup: make(map[string]int, len(keys)),
 	}
-	fx := newFixture(t, func(opts *Options) {
-		opts.Driver = primary
-		opts.Companion = &CompanionRuntime{
-			Driver: companionDriver,
-			Start: func(context.Context) (*agent.Runtime, *agyagent.Profile, error) {
-				starts.Add(1)
-				if startErr != nil {
-					return nil, nil, startErr
-				}
-				rt, err := agent.New(t.Context(), agent.Options{Starter: companion.Starter(), FileSystem: true, CancelGrace: 500 * time.Millisecond})
-				if err != nil {
-					return nil, nil, err
-				}
-				t.Cleanup(func() {
-					closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-					defer cancel()
-					if err := rt.Close(closeCtx); err != nil {
-						t.Error(err)
-					}
-				})
-				return rt, nil, nil
-			},
-		}
-		if mutate != nil {
-			mutate(opts)
-		}
-	})
-	return &companionFixture{hostFixture: fx, companion: companion, starts: starts}
+	for _, key := range keys {
+		mgr.hosts[key] = acptest.NewHost()
+	}
+	return mgr
 }
 
-func companionStageConfig(stage string, list []string) func() (endmin.ModelConfig, error) {
-	return stageModelConfig(map[string][]string{stage: list}, []string{"antigravity/gemini-4-neon-high"})
+// Resolve maps a canonical <provider>/<id> model key to the runtime that serves
+// it and the bare model id the transport expects.
+func (m *staticRuntimeManager) Resolve(modelKey string) (string, string, error) {
+	switch {
+	case modelKey == "claude/default":
+		return "acp:claude", "", nil
+	case len(modelKey) > len("antigravity/") && modelKey[:len("antigravity/")] == "antigravity/":
+		return "antigravity", modelKey[len("antigravity/"):], nil
+	case len(modelKey) > len("zai/") && modelKey[:len("zai/")] == "zai/":
+		return "api", modelKey, nil
+	case len(modelKey) > len("claude/") && modelKey[:len("claude/")] == "claude/":
+		return "acp:claude", modelKey[len("claude/"):], nil
+	}
+	return "", "", fmt.Errorf("static runtime manager: no runtime serves the model %q", modelKey)
 }
 
-func sessionDrivers(log *eventLog) []string {
-	log.mu.Lock()
-	defer log.mu.Unlock()
-	out := make([]string, 0, 4)
-	for _, event := range log.events {
-		if event.Type != EventSessionStart {
-			continue
-		}
-		if data, ok := event.Data.(stageData); ok {
-			out = append(out, data.Driver)
-		}
+// Start spawns the fake agent process for a runtime key and records the start.
+// The cleanup it returns records the release, which is how the tests assert that
+// every started backend is closed exactly once by Host.Close.
+func (m *staticRuntimeManager) Start(ctx context.Context, runtimeKey, _ string) (RuntimeHandle, error) {
+	key := runtimeKey
+	if key == "" {
+		key = poolDefaultKey
 	}
-	return out
+	m.mu.Lock()
+	host, ok := m.hosts[key]
+	if ok {
+		m.starts[key]++
+	}
+	m.mu.Unlock()
+	if !ok {
+		return RuntimeHandle{}, fmt.Errorf("static runtime manager: no backend for the runtime %q", key)
+	}
+	rt, err := agent.New(ctx, agent.Options{Starter: host.Starter(), FileSystem: true, CancelGrace: 500 * time.Millisecond})
+	if err != nil {
+		return RuntimeHandle{}, fmt.Errorf("static runtime manager: start %q: %w", key, err)
+	}
+	return RuntimeHandle{
+		Runtime: rt,
+		Key:     key,
+		Cleanup: func() {
+			m.mu.Lock()
+			m.cleanup[key]++
+			m.mu.Unlock()
+		},
+	}, nil
 }
 
-func TestStageStartsOnTheCompanionRuntime(t *testing.T) {
-	var log eventLog
-	f := newCompanionFixture(t, DriverAgy, nil, func(opts *Options) {
-		opts.Events = log.sink
-		opts.Runnable = func(string) (bool, string) { return true, "" }
-		opts.ModelConfig = companionStageConfig(modelconfig.StageResearch, []string{"ollama-cloud/m", "antigravity/x"})
-	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.starts.Load(); got != 1 {
-		t.Fatalf("companion starts = %d, want 1", got)
-	}
-	expectModel(t, f.host, "ollama-cloud/m", "research")
-	companion := f.companion.Fake()
-	if companion == nil {
-		t.Fatal("the companion runtime did not start")
-	}
-	if got := len(companion.NewSessions()); got != 1 {
-		t.Fatalf("companion sessions = %d, want 1", got)
-	}
-	if got := sessionDrivers(&log); len(got) == 0 || got[len(got)-1] != DriverAPI {
-		t.Fatalf("stage drivers = %v, want the last stage on api", got)
-	}
+// Models returns no model table: these tests exercise runtime routing only.
+func (m *staticRuntimeManager) Models(context.Context) ([]ports.Model, error) {
+	return nil, nil
 }
 
-func TestCompanionStartIsRaceFree(t *testing.T) {
-	f := newCompanionFixture(t, DriverAgy, nil, func(opts *Options) {
-		opts.Runnable = func(string) (bool, string) { return true, "" }
-		opts.ModelConfig = companionStageConfig(modelconfig.StageResearch, []string{"ollama-cloud/m"})
-	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
-			t.Error(err)
+// Runnable accepts every model so the host never filters a key under test.
+func (m *staticRuntimeManager) Runnable(context.Context) failover.Runnable {
+	return nil
+}
+
+func (m *staticRuntimeManager) started(key string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.starts[key]
+}
+
+func (m *staticRuntimeManager) cleaned(key string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cleanup[key]
+}
+
+// newPoolHost builds a host that owns no runtime of its own and starts every
+// backend through the manager.
+func newPoolHost(t *testing.T, mgr *staticRuntimeManager) *Host {
+	t.Helper()
+	host, err := New(t.Context(), nil, Options{AgentDir: t.TempDir(), Cwd: t.TempDir(), Runtimes: mgr})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := host.Close(ctx); err != nil {
+			t.Errorf("Close: %v", err)
 		}
 	})
-	for range 4 {
-		wg.Go(func() {
-			for range 50 {
-				_ = f.host.ActiveRuntime()
-				_ = f.host.profileFor(f.host.SessionID())
-				_ = f.host.State()
+	return host
+}
+
+// TestRuntimePoolStartsBackendsLazily proves one pool serves api, antigravity and
+// acp models: no backend starts before a model needs it, each starts exactly once
+// on first use, and every backend keeps its own wire model.
+func TestRuntimePoolStartsBackendsLazily(t *testing.T) {
+	backends := []string{"antigravity", "api", "acp:claude"}
+	mgr := newStaticRuntimeManager(t, append([]string{poolDefaultKey}, backends...)...)
+	host := newPoolHost(t, mgr)
+
+	// The placeholder runtime opens the run's first session, before any model has
+	// been chosen. No model backend may start that early.
+	if got := mgr.started(poolDefaultKey); got != 1 {
+		t.Fatalf("placeholder runtime started %d times, want 1", got)
+	}
+	for _, key := range backends {
+		if got := mgr.started(key); got != 0 {
+			t.Fatalf("%s backend started %d times before a model used it, want 0", key, got)
+		}
+	}
+
+	cases := []struct {
+		model string
+		key   string
+		wire  string
+	}{
+		{model: "antigravity/gemini-4-neon", key: "antigravity", wire: "gemini-4-neon"},
+		{model: "zai/glm-5", key: "api", wire: "zai/glm-5"},
+		{model: "claude/default", key: "acp:claude", wire: ""},
+	}
+	for _, tc := range cases {
+		hr, wire, err := host.runtimeForModel(t.Context(), tc.model)
+		if err != nil {
+			t.Fatalf("%s: runtimeForModel: %v", tc.model, err)
+		}
+		if hr == nil || hr.runtime() == nil {
+			t.Fatalf("%s: runtimeForModel returned no runtime", tc.model)
+		}
+		if wire != tc.wire {
+			t.Fatalf("%s: wire model = %q, want %q", tc.model, wire, tc.wire)
+		}
+		if got := mgr.started(tc.key); got != 1 {
+			t.Fatalf("%s: backend started %d times, want 1", tc.key, got)
+		}
+		for _, other := range backends {
+			if other == tc.key {
+				continue
 			}
-		})
-	}
-	wg.Wait()
-	if got := f.starts.Load(); got != 1 {
-		t.Fatalf("companion starts = %d, want 1", got)
-	}
-	expectModel(t, f.host, "ollama-cloud/m", "research")
-}
-
-func TestAgyStageNeverStartsTheCompanion(t *testing.T) {
-	var log eventLog
-	f := newCompanionFixture(t, DriverAgy, nil, func(opts *Options) {
-		opts.Events = log.sink
-		opts.Runnable = func(string) (bool, string) { return true, "" }
-		opts.ModelConfig = companionStageConfig(modelconfig.StageResearch, []string{"antigravity/x"})
-	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.starts.Load(); got != 0 {
-		t.Fatalf("companion starts = %d, want 0", got)
-	}
-	expectModel(t, f.host, "x", "research")
-	if got := sessionDrivers(&log); len(got) == 0 || got[len(got)-1] != DriverAgy {
-		t.Fatalf("stage drivers = %v, want agy", got)
-	}
-}
-
-func TestStageStartFailureCrossesDrivers(t *testing.T) {
-	var log eventLog
-	f := newCompanionFixture(t, DriverAgy, errors.New("the api runtime could not start"), func(opts *Options) {
-		opts.Events = log.sink
-		opts.Runnable = func(string) (bool, string) { return true, "" }
-		opts.ModelConfig = companionStageConfig(modelconfig.StageResearch, []string{"ollama-cloud/m", "antigravity/x"})
-	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.starts.Load(); got != 1 {
-		t.Fatalf("companion starts = %d, want 1", got)
-	}
-	expectModel(t, f.host, "x", "research")
-	log.find(t, "Research: skipped ollama-cloud/m — session start failed")
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.starts.Load(); got != 1 {
-		t.Fatalf("companion starts = %d, want the error to be cached", got)
-	}
-}
-
-func TestNoCompanionDropsProviderKeys(t *testing.T) {
-	f := newFixture(t, func(opts *Options) {
-		opts.Driver = DriverAgy
-		opts.Runnable = func(string) (bool, string) { return true, "" }
-		opts.ModelConfig = companionStageConfig(modelconfig.StageResearch, []string{"ollama-cloud/m", "antigravity/x"})
-	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
-	list := f.host.stageList(endmin.StageResearch, true)
-	if len(list) != 1 || list[0] != "x" {
-		t.Fatalf("stage list = %v, want [x]", list)
-	}
-}
-
-func TestCompanionSessionSkipsTheAgyProfileBranch(t *testing.T) {
-	var log eventLog
-	logFile := filepath.Join(t.TempDir(), "acp.log")
-	f := newCompanionFixture(t, DriverAgy, nil, func(opts *Options) {
-		opts.AgentProfile = &agyagent.Profile{Name: agyagent.AgentName, LogFile: logFile}
-		opts.Events = log.sink
-		opts.Runnable = func(string) (bool, string) { return true, "" }
-		opts.ModelConfig = companionStageConfig(modelconfig.StageResearch, []string{"ollama-cloud/m"})
-	})
-	f.host.fallbackWait = time.Millisecond
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
-		t.Fatal(err)
-	}
-	expectModel(t, f.host, "ollama-cloud/m", "research")
-	call := acp.ToolCallUpdate{ToolCallID: "call-native", Name: "run_command", Kind: acp.ToolKindExecute, Status: acp.ToolStatusInProgress}
-	f.host.observe(agent.Event{Type: agent.EventToolCallUpdate, SessionID: f.host.SessionID(), Data: call})
-	if got := log.count(EventAgentFallback); got != 0 {
-		t.Fatalf("agent_fallback events = %d, want none for the api companion", got)
-	}
-}
-
-func TestCompanionStartRejectsAnUnconfiguredRuntime(t *testing.T) {
-	f := newFixture(t, nil)
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
-	_, err := f.host.runtimeFor(t.Context(), kindAPI)
-	if !errors.Is(err, ErrNoRuntime) {
-		t.Fatalf("error = %v, want ErrNoRuntime", err)
-	}
-	if !strings.Contains(err.Error(), "no api runtime is configured") {
-		t.Fatalf("error = %q, want plain language", err.Error())
-	}
-}
-
-func TestTurnFailoverCrossesToTheCompanion(t *testing.T) {
-	var log eventLog
-	f := newCompanionFixture(t, DriverAgy, nil, func(opts *Options) {
-		opts.Events = log.sink
-		opts.Runnable = func(string) (bool, string) { return true, "" }
-		opts.ModelConfig = companionStageConfig(modelconfig.StageResearch, []string{"antigravity/gemini-4-neon-high", "ollama-cloud/m"})
-	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"resource_exhausted: quota exceeded"}})
-	spec := stageSpec(t, endmin.StageResearch)
-	spec.Send = &ports.SendSpec{Text: "begin the research"}
-	if _, err := f.host.NewSession(t.Context(), spec); err != nil {
-		t.Fatal(err)
-	}
-	acptest.WaitFor(t, 10*time.Second, func() bool {
-		companion := f.companion.Fake()
-		return companion != nil && len(companion.Prompts()) > 0 && f.host.IsIdle()
-	}, "the companion prompt")
-	prompts := acptest.PromptTexts(f.companion.Fake().Prompts())
-	want := "begin the research\n\n" + continuationPrompt
-	if len(prompts) != 1 || prompts[0] != want {
-		t.Fatalf("companion prompts = %q, want %q", prompts, want)
-	}
-	expectModel(t, f.host, "ollama-cloud/m", "research")
-	if got := sessionDrivers(&log); len(got) == 0 || got[len(got)-1] != DriverAPI {
-		t.Fatalf("stage drivers = %v, want the switch on api", got)
-	}
-	log.find(t, "Research: switching gemini-4-neon-high → ollama-cloud/m (quota exhausted; moving to the api driver)")
-	if got := f.host.LastAssistantStop(); got != "stop" {
-		t.Fatalf("last stop = %q, want the retry to succeed", got)
-	}
-}
-
-func TestApiFallbacksCrossToTheAgyDriver(t *testing.T) {
-	var log eventLog
-	f := newCompanionFixture(t, DriverAPI, nil, func(opts *Options) {
-		opts.Events = log.sink
-		opts.Runnable = func(string) (bool, string) { return true, "" }
-		opts.ModelConfig = companionStageConfig(modelconfig.StageResearch, []string{"fake/y", "antigravity/gemini-4-neon-high"})
-	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"resource_exhausted: quota exceeded"}, AdvertiseFallbacks: true})
-	spec := stageSpec(t, endmin.StageResearch)
-	spec.Send = &ports.SendSpec{Text: "begin the research"}
-	if _, err := f.host.NewSession(t.Context(), spec); err != nil {
-		t.Fatal(err)
-	}
-	acptest.WaitFor(t, 10*time.Second, func() bool {
-		companion := f.companion.Fake()
-		return companion != nil && len(companion.Prompts()) > 0 && f.host.IsIdle()
-	}, "the agy companion prompt")
-	set := false
-	for _, call := range f.fake.ConfigCalls() {
-		if call.ConfigID != ModelConfigFallbacks {
-			continue
-		}
-		set = true
-		if strings.Contains(call.Value, "gemini") {
-			t.Fatalf("api fallbacks = %s, want no agy ids", call.Value)
+			// An earlier case may already have started this backend; what matters
+			// is that using this model never starts another one.
+			if got := mgr.started(other); got > 1 {
+				t.Fatalf("%s: started %d times while %s was in use, want at most 1", other, got, tc.key)
+			}
 		}
 	}
-	if !set {
-		t.Fatal("the api session received no fallbacks config")
+
+	// A second model on an already started acp backend reuses that runtime.
+	_, wire, err := host.runtimeForModel(t.Context(), "claude/sonnet")
+	if err != nil {
+		t.Fatalf("claude/sonnet: runtimeForModel: %v", err)
 	}
-	prompts := acptest.PromptTexts(f.companion.Fake().Prompts())
-	want := "begin the research\n\n" + continuationPrompt
-	if len(prompts) != 1 || prompts[0] != want {
-		t.Fatalf("agy prompts = %q, want %q", prompts, want)
+	if wire != "sonnet" {
+		t.Fatalf("claude/sonnet: wire model = %q, want %q", wire, "sonnet")
 	}
-	expectModel(t, f.host, "gemini-4-neon-high", "research")
-	if got := sessionDrivers(&log); len(got) == 0 || got[len(got)-1] != DriverAgy {
-		t.Fatalf("stage drivers = %v, want the switch on agy", got)
+	if got := mgr.started("acp:claude"); got != 1 {
+		t.Fatalf("acp:claude backend started %d times, want 1", got)
 	}
-	log.find(t, "switching fake/y → gemini-4-neon-high (quota exhausted; moving to the agy driver)")
 }
 
-func TestCrossKindPinSwitchesOnTheNextTurn(t *testing.T) {
-	f := newCompanionFixture(t, DriverAgy, nil, func(opts *Options) {
-		opts.Runnable = func(string) (bool, string) { return true, "" }
-		opts.ModelConfig = companionStageConfig(modelconfig.StageResearch, []string{"antigravity/gemini-4-neon-high"})
-	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
-		t.Fatal(err)
-	}
-	expectModel(t, f.host, "gemini-4-neon-high", "research")
-	if !f.host.PinModel("ollama-cloud/m") {
-		t.Fatal("PinModel failed")
-	}
-	for _, call := range f.fake.ModelCalls() {
-		if call.ModelID == "ollama-cloud/m" {
-			t.Fatalf("agy model calls = %+v, want the cross-kind pin to wait", f.fake.ModelCalls())
+// TestRuntimePoolCloseCleansUpEveryStartedRuntime proves the pool releases every
+// backend a run started and never touches one it did not.
+func TestRuntimePoolCloseCleansUpEveryStartedRuntime(t *testing.T) {
+	backends := []string{"antigravity", "api", "acp:claude"}
+	mgr := newStaticRuntimeManager(t, append([]string{poolDefaultKey}, backends...)...)
+	host := newPoolHost(t, mgr)
+
+	for _, model := range []string{"antigravity/gemini-4-neon", "zai/glm-5"} {
+		if _, _, err := host.runtimeForModel(t.Context(), model); err != nil {
+			t.Fatalf("%s: runtimeForModel: %v", model, err)
 		}
 	}
-	f.host.SendUserMessage("keep going", endmin.SendOpts{})
-	acptest.WaitFor(t, 10*time.Second, func() bool {
-		companion := f.companion.Fake()
-		return companion != nil && len(companion.Prompts()) > 0 && f.host.IsIdle()
-	}, "the switched prompt")
-	expectModel(t, f.host, "ollama-cloud/m", "switch")
-	prompts := acptest.PromptTexts(f.companion.Fake().Prompts())
-	if len(prompts) != 1 || prompts[0] != "keep going" {
-		t.Fatalf("companion prompts = %q, want the queued text", prompts)
-	}
-}
 
-func TestSameKindPinUsesSetModel(t *testing.T) {
-	f := newCompanionFixture(t, DriverAgy, nil, func(opts *Options) {
-		opts.Runnable = func(string) (bool, string) { return true, "" }
-		opts.ModelConfig = companionStageConfig(modelconfig.StageResearch, []string{"antigravity/gemini-4-neon-high"})
-	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
-		t.Fatal(err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := host.Close(ctx); err != nil {
+		t.Fatalf("Close: %v", err)
 	}
-	if !f.host.PinModel("gemini-4-neon-low") {
-		t.Fatal("PinModel failed")
+
+	want := map[string]int{
+		poolDefaultKey: 1,
+		"antigravity":  1,
+		"api":          1,
+		"acp:claude":   0,
 	}
-	calls := f.fake.ModelCalls()
-	if len(calls) == 0 || calls[len(calls)-1].ModelID != "gemini-4-neon-low" {
-		t.Fatalf("model calls = %+v, want the same-kind pin applied", calls)
+	for key, wantCleanups := range want {
+		if got := mgr.cleaned(key); got != wantCleanups {
+			t.Fatalf("%s: cleanup ran %d times, want %d", key, got, wantCleanups)
+		}
 	}
-	expectModel(t, f.host, "gemini-4-neon-low", "pin")
 }

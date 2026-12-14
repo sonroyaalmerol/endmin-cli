@@ -174,8 +174,6 @@ func (m *legacyImport) importKeyFiles() error {
 }
 
 func (m *legacyImport) importEnv() error {
-	m.setValue("driver", m.envVar("ENDMIN_DRIVER"))
-	m.setValue("driver.command", m.envVar("ENDMIN_DRIVER_COMMAND"))
 	if raw := m.envVar("ENDMIN_SKILL_ROOTS"); raw != "" {
 		m.setValue("skills.roots", strings.Join(filepath.SplitList(raw), ","))
 	}

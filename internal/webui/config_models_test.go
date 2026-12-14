@@ -48,8 +48,10 @@ func structuredModelValues() url.Values {
 		"fastBreaker.yellowTurns":   {"3"},
 		"fastBreaker.redTurns":      {"6"},
 		"fastBreaker.spendBudget":   {"9000"},
-		"driver":                    {"api"},
-		"presets":                   {`[{"name":"claude","maxNudges":1}]`},
+		// A legacy driver value must stay inert: it is neither rendered nor
+		// written back, because every model key names its own provider.
+		"driver":  {"api"},
+		"presets": {`[{"name":"claude","maxNudges":1}]`},
 	}
 }
 
@@ -107,9 +109,6 @@ func TestModelDocFromFormBuildsStructuredDoc(t *testing.T) {
 	if cfg.FastBreaker.YellowTokens != 1000 || cfg.FastBreaker.RedTokens != 2000 || cfg.FastBreaker.YellowTurns != 3 || cfg.FastBreaker.RedTurns != 6 || cfg.FastBreaker.SpendBudget != 9000 {
 		t.Fatalf("fastBreaker numbers = %+v", cfg.FastBreaker)
 	}
-	if cfg.Driver != "api" {
-		t.Fatalf("driver = %q", cfg.Driver)
-	}
 	if len(cfg.Presets) != 1 || cfg.Presets[0].Name != "claude" {
 		t.Fatalf("presets = %+v", cfg.Presets)
 	}
@@ -148,7 +147,6 @@ func TestModelDocFromFormRejectsInvalidValues(t *testing.T) {
 		{name: "fast breaker", form: url.Values{"fastBreaker.yellowTokens": {"lots"}}, field: "fastBreaker.yellowTokens"},
 		{name: "fast spend budget", form: url.Values{"fastBreaker.spendBudget": {"lots"}}, field: "fastBreaker.spendBudget"},
 		{name: "provider without name", form: url.Values{"provider.row": {"p0"}, "provider.p0.baseURL": {"https://x.example"}}, field: "providers"},
-		{name: "driver", form: url.Values{"driver": {"unknown"}}, field: "driver"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -188,8 +186,10 @@ func TestConfigModelFormFromDocRoundTrips(t *testing.T) {
 	if form.SkillsMode != "lexical" || form.SkillsMax != "7" {
 		t.Fatalf("skills = %q/%q", form.SkillsMode, form.SkillsMax)
 	}
-	if form.Driver != "api" || form.PresetsJSON == "" {
-		t.Fatalf("advanced = %q/%q", form.Driver, form.PresetsJSON)
+	// The legacy driver field is gone: every model key names its own provider,
+	// so the form never carries a driver value back into the document.
+	if form.PresetsJSON == "" {
+		t.Fatalf("presets = %q", form.PresetsJSON)
 	}
 	again, err := modelDocFromForm([]byte(form.RawDoc), formValuesFromForm(form))
 	if err != nil {
@@ -258,7 +258,6 @@ func formValuesFromForm(form views.ConfigModelForm) url.Values {
 	values.Set("fastBreaker.yellowTurns", form.FastYellowTurns)
 	values.Set("fastBreaker.redTurns", form.FastRedTurns)
 	values.Set("fastBreaker.spendBudget", form.FastSpendBudget)
-	values.Set("driver", form.Driver)
 	values.Set("presets", form.PresetsJSON)
 	return values
 }
@@ -301,7 +300,7 @@ func TestConfigModelsStructuredSavePersists(t *testing.T) {
 	if !ok || !proxy.JSONSchema {
 		t.Fatalf("providers = %+v", cfg.Providers)
 	}
-	if cfg.Driver != "api" || cfg.MaxTokensFor("zai/glm-5") != 128000 {
+	if cfg.MaxTokensFor("zai/glm-5") != 128000 {
 		t.Fatalf("cfg = %+v", cfg)
 	}
 	page := getConfig(t, s).Body.String()
@@ -357,22 +356,37 @@ func TestConfigModelsReadOnlyClientGetsDisabledForm(t *testing.T) {
 	}
 }
 
-func TestConfigRestartBannerTracksModelDriver(t *testing.T) {
+// TestConfigModelSaveIgnoresLegacyDriverRestart pins that the removed model
+// driver no longer takes part in restart bookkeeping: the restart banner slot
+// is still swapped out of band, but a save (even one posting the legacy
+// `driver` field, or clearing it) never reports a pending restart.
+func TestConfigModelSaveIgnoresLegacyDriverRestart(t *testing.T) {
 	s, _ := newSettingsServer(t)
-	saved := configFormHeaders(t, s, "/config/models", url.Values{"driver": {"api"}}, loopbackAddr, map[string]string{"HX-Request": "true"})
-	if saved.Code != http.StatusOK {
-		t.Fatalf("save status = %d, want 200", saved.Code)
+	for _, form := range []url.Values{
+		{"driver": {"api"}},
+		{"driver": {""}},
+		structuredModelValues(),
+	} {
+		resp := configFormHeaders(t, s, "/config/models", form, loopbackAddr, map[string]string{"HX-Request": "true"})
+		if resp.Code != http.StatusOK {
+			t.Fatalf("save status = %d, want 200: %s", resp.Code, resp.Body.String())
+		}
+		body := resp.Body.String()
+		if !strings.Contains(body, `id="restart-banner"`) || !strings.Contains(body, `hx-swap-oob="true"`) {
+			t.Fatalf("save response is missing the OOB restart banner: %s", body)
+		}
+		for _, unwanted := range []string{"models.driver", "needs a restart"} {
+			if strings.Contains(body, unwanted) {
+				t.Fatalf("save response still reports %q after removing the driver: %s", unwanted, body)
+			}
+		}
 	}
-	savedBody := saved.Body.String()
-	if !strings.Contains(savedBody, `hx-swap-oob="true"`) || !strings.Contains(savedBody, "models.driver") {
-		t.Fatalf("save response does not report the driver restart: %s", savedBody)
+	page := getConfig(t, s).Body.String()
+	if !strings.Contains(page, `id="restart-banner" hidden`) {
+		t.Fatal("config page does not render an empty restart banner")
 	}
-	if !strings.Contains(getConfig(t, s).Body.String(), "needs a restart: models.driver") {
-		t.Fatal("config page does not report the pending driver restart")
-	}
-	cleared := configFormHeaders(t, s, "/config/models", url.Values{"driver": {""}}, loopbackAddr, map[string]string{"HX-Request": "true"})
-	if strings.Contains(cleared.Body.String(), "models.driver") {
-		t.Fatalf("clearing the driver still reports a pending restart: %s", cleared.Body.String())
+	if strings.Contains(page, "models.driver") {
+		t.Fatal("config page still reports a pending models.driver restart")
 	}
 }
 
@@ -510,6 +524,51 @@ func TestConfigModelsRawSaveRejectsInvalidDoc(t *testing.T) {
 	}
 	if len(doc) != 0 {
 		t.Fatalf("invalid raw doc persisted: %s", doc)
+	}
+}
+
+// TestConfigModelsTenantRejectsACPProvider pins the SaaS escape hatch: a
+// tenant account must not be able to register an acp provider, because an acp
+// provider names a local command to spawn. The raw JSON editor is the only
+// surface that can express kind/command, so that is the path exercised here.
+// The same document is accepted for the operator running the server.
+func TestConfigModelsTenantRejectsACPProvider(t *testing.T) {
+	acpDoc := `{"providers":{"acp-proxy":{"kind":"acp","command":"my-agent"}},"roles":{"primary":["acp-proxy/default"]}}`
+
+	tenantServer, tenantStore, _ := newTenantServer(t, nil)
+	rejected := configFormHeaders(t, tenantServer, "/config/models", url.Values{"doc": {acpDoc}}, loopbackAddr, map[string]string{"HX-Request": "true"})
+	if rejected.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("tenant acp save status = %d, want 422: %s", rejected.Code, rejected.Body.String())
+	}
+	body := rejected.Body.String()
+	for _, want := range []string{"providers.acp-proxy", "acp providers are disabled in multi-tenant mode"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("tenant acp rejection is missing %q", want)
+		}
+	}
+	doc, err := tenantStore.ModelConfigDoc()
+	if err != nil {
+		t.Fatalf("ModelConfigDoc: %v", err)
+	}
+	if len(doc) != 0 {
+		t.Fatalf("tenant acp provider was persisted: %s", doc)
+	}
+
+	operator, operatorStore := newSettingsServer(t)
+	accepted := configFormHeaders(t, operator, "/config/models", url.Values{"doc": {acpDoc}}, loopbackAddr, map[string]string{"HX-Request": "true"})
+	if accepted.Code != http.StatusOK {
+		t.Fatalf("operator acp save status = %d, want 200: %s", accepted.Code, accepted.Body.String())
+	}
+	cfg, err := operatorStore.ModelConfig()
+	if err != nil {
+		t.Fatalf("ModelConfig: %v", err)
+	}
+	provider, ok := cfg.Providers["acp-proxy"]
+	if !ok {
+		t.Fatalf("operator acp provider missing: %+v", cfg.Providers)
+	}
+	if provider.TransportKind() != modelconfig.ProviderKindACP || provider.Command != "my-agent" {
+		t.Fatalf("operator acp provider = %+v, want kind acp with command my-agent", provider)
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 )
 
 const (
@@ -15,10 +14,6 @@ const (
 	LevelWarning = "warning"
 
 	ModelConfigFallbacks = "model_fallbacks"
-
-	DriverAPI = "api"
-	DriverACP = "acp"
-	DriverAgy = "agy"
 
 	continuationPrompt = "The previous model failed mid-turn. Inspect the workspace for partial changes, then continue the stage."
 )
@@ -43,24 +38,36 @@ func (h *Host) Find(provider, id string) (endmin.ModelRef, bool) {
 }
 
 func (h *Host) SetModel(model endmin.ModelRef) bool {
-	if model.ID == "" || model.Provider != endmin.DriverProvider {
+	if model.ID == "" {
 		return false
 	}
-	id, ok := h.normalizeModel(model.ID)
+	key := model.ID
+	if model.Provider != "" && model.Provider != endmin.DriverProvider {
+		key = model.Key()
+	}
+	id, ok := h.normalizeModel(key)
 	if !ok {
 		return false
 	}
 	session := h.sess.setModel(id)
 	if session != nil {
-		if h.kindOf(id) != h.activeRuntime().kind() {
+		if !h.serves(h.activeRuntime(), id) {
 			h.sess.setPendingSwitch(id)
 		} else {
-			ctx, cancel := context.WithTimeout(h.driverCtx, defaultTimeout)
-			if err := session.SetModel(ctx, id); err != nil {
-				h.Notify(LevelWarning, fmt.Sprintf("%s: %s", id, err))
-				h.log.Debug("workflow: set model", "model", id, "error", err)
+			wire := id
+			if h.opts.Runtimes != nil {
+				if _, resolved, err := h.opts.Runtimes.Resolve(id); err == nil {
+					wire = resolved
+				}
 			}
-			cancel()
+			if wire != "" {
+				ctx, cancel := context.WithTimeout(h.driverCtx, defaultTimeout)
+				if err := session.SetModel(ctx, wire); err != nil {
+					h.Notify(LevelWarning, fmt.Sprintf("%s: %s", id, err))
+					h.log.Debug("workflow: set model", "model", id, "error", err)
+				}
+				cancel()
+			}
 		}
 	}
 	h.emit(EventModelUpdate, h.SessionID(), map[string]any{"model": id})
@@ -118,8 +125,12 @@ func (h *Host) normalizeModels(keys []string) []string {
 }
 
 func (h *Host) usable(model string) bool {
-	if h.opts.Runnable != nil {
-		if ok, _ := h.opts.Runnable(model); !ok {
+	runnable := h.opts.Runnable
+	if runnable == nil && h.opts.Runtimes != nil {
+		runnable = h.opts.Runtimes.Runnable(h.driverCtx)
+	}
+	if runnable != nil {
+		if ok, _ := runnable(model); !ok {
 			return false
 		}
 	}
@@ -275,7 +286,17 @@ func completionStopReason(response llm.ChatResponse) string {
 	}
 }
 
-func (h *Host) Available(context.Context) ([]endmin.Model, error) {
+func (h *Host) Available(ctx context.Context) ([]endmin.Model, error) {
+	if h.opts.Runtimes != nil {
+		// The registry answers for every backend that has a catalog. An empty
+		// answer (or an error) is not authoritative: a runtime that was started
+		// by an injected starter may still advertise models through its ACP
+		// session, so fall through to the active session instead of probing a
+		// new one.
+		if models, err := h.opts.Runtimes.Models(ctx); err == nil && len(models) > 0 {
+			return models, nil
+		}
+	}
 	session, err := h.sess.currentSession()
 	if err != nil {
 		return nil, nil
@@ -286,9 +307,6 @@ func (h *Host) Available(context.Context) ([]endmin.Model, error) {
 	}
 	out := make([]endmin.Model, 0, len(models.AvailableModels))
 	for _, model := range models.AvailableModels {
-		if h.opts.NoAntigravity && modelconfig.IsAntigravity(model.ModelID) {
-			continue
-		}
 		out = append(out, endmin.Model{
 			Provider:     endmin.DriverProvider,
 			ID:           model.ModelID,
@@ -335,7 +353,11 @@ func (h *Host) AvailableModels(ctx context.Context) ([]Model, error) {
 	}
 	out := make([]Model, 0, len(available))
 	for _, model := range available {
-		out = append(out, Model{ID: model.ID, Name: model.Name})
+		id := model.ID
+		if model.Provider != "" && model.Provider != endmin.DriverProvider {
+			id = model.Key()
+		}
+		out = append(out, Model{ID: id, Name: model.Name})
 	}
 	return out, nil
 }

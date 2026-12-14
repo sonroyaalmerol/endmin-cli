@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -278,6 +279,45 @@ func TestImplementerCandidatesChain(t *testing.T) {
 	}
 	if notes := inventory.NewSet(nil, errors.New("a"), nil, errors.New("b")).Unavailable(); len(notes) != 2 || notes[0] != "The workflow worker could not list its models: a" || notes[1] != "The agy CLI could not list its models: b" {
 		t.Fatalf("Unavailable = %q", notes)
+	}
+}
+
+func TestKeysForProviderAndAllKeysAreUniform(t *testing.T) {
+	set := inventory.NewSet(
+		[]ports.Model{
+			{Provider: "zai", ID: "glm-5.4"},
+			{Provider: "claude-agent", ID: "sonnet"},
+			{Provider: "zai", ID: "glm-5.4"},
+		},
+		nil,
+		[]ports.Model{{ID: "gemini-4-hydrogen-low"}, {ID: "gemini-4-carbon-medium"}},
+		nil,
+	)
+	wantStrings(t, set.AllKeys(),
+		"zai/glm-5.4", "claude-agent/sonnet", "antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium")
+	wantStrings(t, set.KeysForProvider("zai"), "zai/glm-5.4")
+	wantStrings(t, set.KeysForProvider("claude-agent"), "claude-agent/sonnet")
+	wantStrings(t, set.KeysForProvider("antigravity"), "antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium")
+	if got := set.KeysForProvider("missing"); got != nil {
+		t.Fatalf("an unknown provider has no keys: %q", got)
+	}
+	if got := set.KeysForProvider("  "); got != nil {
+		t.Fatalf("a blank provider has no keys: %q", got)
+	}
+
+	// Bare ids in either inventory are addressed as antigravity models.
+	bare := inventory.NewSet([]ports.Model{{Provider: "", ID: "gemini-bare"}}, nil, []ports.Model{{ID: "gemini-listed"}}, nil)
+	wantStrings(t, bare.KeysForProvider("antigravity"), "antigravity/gemini-listed")
+	wantStrings(t, bare.AllKeys(), "antigravity/gemini-listed")
+
+	// An unreadable inventory contributes nothing.
+	unreadable := inventory.NewSet(piListed, errors.New("offline"), agyListed, nil)
+	wantStrings(t, unreadable.AllKeys(), "antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium")
+	if got := unreadable.KeysForProvider("zai"); got != nil {
+		t.Fatalf("an unreadable inventory has no keys: %q", got)
+	}
+	if keys := full.KeysForProvider("ollama-cloud"); !slices.Equal(keys, []string{"ollama-cloud/mimo-v2.6-flash"}) {
+		t.Fatalf("KeysForProvider(ollama-cloud) = %q", keys)
 	}
 }
 

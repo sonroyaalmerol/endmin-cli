@@ -47,6 +47,7 @@ type savedCheckpoint struct {
 	Checkpoint core.Checkpoint `json:"checkpoint"`
 	Model      string          `json:"model,omitempty"`
 	Effort     string          `json:"effort,omitempty"`
+	Pinned     string          `json:"pinned,omitempty"`
 }
 
 type itemKindAccessor interface {
@@ -154,6 +155,7 @@ func (a *ui) saveCheckpoint() {
 		Checkpoint: a.run.Checkpoint(),
 		Model:      a.model,
 		Effort:     a.effort,
+		Pinned:     a.pinned,
 	})
 	if err != nil {
 		a.journalFailed(err)
@@ -259,6 +261,7 @@ func (a *ui) settleTranscript() []list.Item {
 	if text := a.tr.RenderSettled(a.width); text != "" {
 		a.committed = append(a.committed, text)
 	}
+	a.trimTranscript()
 	return items
 }
 
@@ -295,8 +298,12 @@ func (a *ui) initialResume() tea.Cmd {
 		a.notice("error", "resume: "+err.Error())
 		return a.commitCmd()
 	}
-	if latest == nil || latest.InUse {
+	if latest == nil {
 		a.notice("info", "no previous session; starting new")
+		return a.commitCmd()
+	}
+	if latest.InUse {
+		a.resumeErr(session.ErrInUse)
 		return a.commitCmd()
 	}
 	return a.resumeFrom(latest.Path)
@@ -341,13 +348,26 @@ func (a *ui) resumeFrom(path string) tea.Cmd {
 	a.blockCount = len(log.Blocks)
 	a.applySessionHeader(log.Header)
 	checkpoint := a.decodeCheckpoint(log.Checkpoint)
-	if checkpoint.Model != "" {
-		a.model = checkpoint.Model
-		if a.primary == "" {
-			a.primary = checkpoint.Model
+	a.pinned = checkpoint.Pinned
+	if a.startupPin && a.opts.Pin != "" {
+		// The CLI --model wins over the checkpoint on the initial resume.
+		a.startupPin = false
+		a.pinned = a.opts.Pin
+		a.model = a.opts.Pin
+		a.primary = a.opts.Pin
+	} else {
+		if checkpoint.Model != "" {
+			a.model = checkpoint.Model
+			if a.primary == "" {
+				a.primary = checkpoint.Model
+			}
 		}
-		a.tr.SetModelContext(a.model, a.primary, a.driver)
+		if a.pinned != "" && checkpoint.Model == "" {
+			a.model = a.pinned
+			a.primary = a.pinned
+		}
 	}
+	a.tr.SetModelContext(a.model, a.primary, a.driver)
 	if checkpoint.Effort != "" {
 		a.effort = checkpoint.Effort
 	}
@@ -517,6 +537,7 @@ func (a *ui) resetSession() {
 	a.sessionName = ""
 	a.pendingName = ""
 	a.lastAssistant = ""
+	a.clearSelection()
 }
 
 func (a *ui) openResumeSelector(all bool) {
@@ -591,11 +612,6 @@ func (a *ui) sessionInfo() string {
 	if a.sessionName != "" {
 		lines = append(lines, "name: "+a.sessionName)
 	}
-	driver := a.settingValue("driver")
-	if driver == "" {
-		driver = "default"
-	}
-	lines = append(lines, "driver: "+driver)
 	if a.opts.AgentDir != "" {
 		lines = append(lines, "settings: "+filepath.Join(a.opts.AgentDir, "settings.db"))
 	}

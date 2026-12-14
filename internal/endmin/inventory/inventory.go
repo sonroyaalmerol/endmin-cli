@@ -60,12 +60,65 @@ func NewSet(worker []ports.Model, workerErr error, agy []ports.Model, agyErr err
 	return s
 }
 
+// Keys is every model the set can see, worker models first and then Antigravity
+// models, in inventory order.
+func (s Set) Keys() []ports.Model {
+	out := make([]ports.Model, 0, len(s.Worker)+len(s.Agy))
+	if s.WorkerErr == nil {
+		out = append(out, s.Worker...)
+	}
+	if s.AgyErr == nil {
+		out = append(out, s.Agy...)
+	}
+	return out
+}
+
 func (s Set) WorkerKeys() []string {
 	return ports.Keys(s.Worker)
 }
 
 func (s Set) AgyKeys() []string {
 	return ports.Keys(s.Agy)
+}
+
+// KeysForProvider lists the canonical keys of every model one provider serves,
+// in inventory order and without duplicates. Any provider works: api,
+// antigravity and acp providers are grouped the same way, and a bare id is
+// normalized to antigravity/<id> before it is compared.
+func (s Set) KeysForProvider(provider string) []string {
+	name := strings.TrimSpace(provider)
+	if name == "" {
+		return nil
+	}
+	var out []string
+	seen := make(map[string]bool)
+	for _, model := range s.Keys() {
+		key := modelconfig.NormalizeModelKey(model.Key())
+		keyProvider, id, ok := strings.Cut(key, "/")
+		if !ok || keyProvider != name || strings.TrimSpace(id) == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, key)
+	}
+	return out
+}
+
+// AllKeys lists every canonical model key in the set, in inventory order and
+// without duplicates, so callers that only need the flat model list never need
+// to know which inventory a model came from.
+func (s Set) AllKeys() []string {
+	var out []string
+	seen := make(map[string]bool)
+	for _, model := range s.Keys() {
+		key := modelconfig.NormalizeModelKey(model.Key())
+		if strings.TrimSpace(key) == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, key)
+	}
+	return out
 }
 
 func (s Set) AgyIDs() []string {
@@ -254,12 +307,14 @@ func (s Set) Stale(prefs []string, bare bool) []string {
 }
 
 func (s Set) ProviderGap(provider string, chain []string) bool {
-	hasProvider := func(keys []string) bool {
-		return slices.ContainsFunc(keys, func(key string) bool {
-			return strings.HasPrefix(key, provider+"/")
-		})
+	name := strings.TrimSpace(provider)
+	if name == "" || len(s.KeysForProvider(name)) == 0 {
+		return false
 	}
-	return (s.WorkerErr == nil && hasProvider(s.WorkerKeys()) || s.AgyErr == nil && hasProvider(s.AgyKeys())) && !hasProvider(chain)
+	return !slices.ContainsFunc(chain, func(key string) bool {
+		keyProvider, _, ok := strings.Cut(modelconfig.NormalizeModelKey(key), "/")
+		return ok && keyProvider == name
+	})
 }
 
 func (s Set) ChainNotes(r role.Role, prefs, chain, providers []string) []string {

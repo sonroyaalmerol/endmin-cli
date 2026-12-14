@@ -2,10 +2,12 @@ package agyagent_test
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
@@ -199,6 +201,54 @@ func TestInstallAllowsDanglingSymlink(t *testing.T) {
 func TestInstallRejectsInvalidRunID(t *testing.T) {
 	if _, err := agyagent.Install(t.TempDir(), t.TempDir(), testSpec(), "../escape"); err == nil {
 		t.Fatal("expected an error")
+	}
+}
+
+func TestInstallConcurrent(t *testing.T) {
+	agentDir := t.TempDir()
+	home := t.TempDir()
+	const agents = 16
+	profiles := make([]agyagent.Profile, agents)
+	errs := make([]error, agents)
+	var wg sync.WaitGroup
+	for i := range agents {
+		wg.Go(func() {
+			profiles[i], errs[i] = agyagent.Install(agentDir, home, testSpec(), fmt.Sprintf("run-%d", i))
+		})
+	}
+	wg.Wait()
+	logFiles := make(map[string]bool, agents)
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("install run-%d: %v", i, err)
+		}
+		wantLog := filepath.Join(agentDir, "agy", "logs", fmt.Sprintf("acp-run-%d.log", i))
+		if profiles[i].LogFile != wantLog {
+			t.Fatalf("install run-%d log file = %q, want %q", i, profiles[i].LogFile, wantLog)
+		}
+		if logFiles[profiles[i].LogFile] {
+			t.Fatalf("install run-%d reused log file %q", i, profiles[i].LogFile)
+		}
+		logFiles[profiles[i].LogFile] = true
+	}
+	wantAgent := filepath.Join(agentDir, "agy", "gemini", "config", "agents", "endmin", "agent.md")
+	rendered, err := agyagent.Render(testSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed, err := os.ReadFile(wantAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(installed) != string(rendered) {
+		t.Fatalf("installed =\n%s\nwant\n%s", installed, rendered)
+	}
+	link := filepath.Join(agentDir, "agy", "gemini", "antigravity-cli")
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatalf("app data link: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(agentDir, "agy", "install.lock")); err != nil {
+		t.Fatalf("install lock: %v", err)
 	}
 }
 

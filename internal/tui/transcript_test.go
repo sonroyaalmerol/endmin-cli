@@ -371,6 +371,70 @@ func TestTranscriptPushUserCommitsImmediately(t *testing.T) {
 	}
 }
 
+func outputAccepted(markdown string) core.Event {
+	return core.Event{Type: eventOutputAccepted, Data: outputAcceptedData{
+		Stage:    "research",
+		Path:     ".endmin/runs/run-1/research.md",
+		Outcome:  "advance",
+		Markdown: markdown,
+	}}
+}
+
+func TestTranscriptOutputAcceptedRendersTheHandoff(t *testing.T) {
+	tr := newTestTranscript()
+	tr.apply(outputAccepted("## Findings\n\nthe handoff body"))
+	if tr.len() != 2 {
+		t.Fatalf("items = %d, want the notice and the handoff", tr.len())
+	}
+	notice, handoff := tr.items()[0], tr.items()[1]
+	if itemKind(notice) != kindNotice || !strings.Contains(itemText(notice), "research: advance") {
+		t.Fatalf("notice = %#v", notice)
+	}
+	if itemKind(handoff) != kindAssistant || itemText(handoff) != "## Findings\n\nthe handoff body" {
+		t.Fatalf("handoff = %#v", handoff)
+	}
+	if !itemFinal(handoff) {
+		t.Fatal("the handoff block should be final")
+	}
+	if tr.backlog() {
+		t.Fatal("the handoff should not queue a reveal")
+	}
+	view := stripped(tr.render())
+	if !strings.Contains(view, "Findings") || !strings.Contains(view, "the handoff body") {
+		t.Fatalf("render = %q", view)
+	}
+}
+
+func TestTranscriptOutputAcceptedWithoutMarkdownKeepsTheNotice(t *testing.T) {
+	tr := newTestTranscript()
+	tr.apply(outputAccepted(""))
+	if tr.len() != 1 {
+		t.Fatalf("items = %d, want only the notice", tr.len())
+	}
+	if itemKind(tr.items()[0]) != kindNotice {
+		t.Fatalf("item = %T", tr.items()[0])
+	}
+	tr.apply(outputAccepted("   \n"))
+	if tr.len() != 2 {
+		t.Fatalf("items = %d, want a second notice only", tr.len())
+	}
+}
+
+func TestTranscriptOutputAcceptedFinalizesTheStream(t *testing.T) {
+	tr := newTestTranscript()
+	tr.apply(messageChunk("streamed so far"))
+	tr.apply(outputAccepted("the handoff"))
+	items := tr.items()
+	if len(items) != 3 {
+		t.Fatalf("items = %d, want the stream, the notice and the handoff", len(items))
+	}
+	for _, item := range items {
+		if !itemFinal(item) {
+			t.Fatalf("item %T stayed open", item)
+		}
+	}
+}
+
 func TestNoticeMarkers(t *testing.T) {
 	tr := newTestTranscript()
 	tr.pushNotice("info", "one")

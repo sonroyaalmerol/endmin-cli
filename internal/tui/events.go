@@ -78,6 +78,7 @@ func applyEvent(c *chat.Chat, ev core.Event) bool {
 	case eventOutputAccepted:
 		if value, ok := data.(outputAcceptedData); ok {
 			c.PushNotice("info", shortLine(value.Stage, value.Outcome, value.Path))
+			c.PushAssistant(value.Markdown)
 		}
 	case eventCheckFinished:
 		if value, ok := data.(checkFinishedData); ok {

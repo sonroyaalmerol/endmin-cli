@@ -69,22 +69,6 @@ type Def struct {
 
 var defs = []Def{
 	{
-		Key:            "driver",
-		Doc:            "Agent driver: agy, acp or api.",
-		Kind:           KindEnum,
-		Default:        "agy",
-		Enum:           []string{"agy", "acp", "api"},
-		Apply:          ApplyRestart,
-		RemoteWritable: true,
-	},
-	{
-		Key:            "driver.command",
-		Doc:            "Command used by the agy and acp drivers.",
-		Kind:           KindString,
-		Apply:          ApplyRestart,
-		RemoteWritable: true,
-	},
-	{
 		Key:            "agy.path",
 		Doc:            "Path to the agy binary.",
 		Kind:           KindString,

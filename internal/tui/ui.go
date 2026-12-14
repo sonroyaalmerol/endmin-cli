@@ -31,6 +31,7 @@ type Options struct {
 	Cwd      string
 	AddDirs  []string
 	Model    string
+	Pin      string
 	Effort   string
 	Driver   string
 	Prompt   string
@@ -47,6 +48,13 @@ type Options struct {
 }
 
 type pendingKind int
+
+// cell is a screen cell coordinate inside the transcript: row is the display
+// row and col is the display-width column.
+type cell struct {
+	row int
+	col int
+}
 
 const (
 	pendingSteer pendingKind = iota
@@ -148,6 +156,12 @@ type ui struct {
 	exitArmed   bool
 	quitting    bool
 	mouse       bool
+	startupPin  bool
+
+	selAnchor cell
+	selEnd    cell
+	selecting bool
+	dragged   bool
 
 	runState
 	modelState
@@ -174,6 +188,12 @@ func New(ctx context.Context, opts Options) Model {
 	a.parent = ctx
 	a.ctx, a.cancel = context.WithCancel(ctx)
 	a.now = time.Now
+	a.pinned = opts.Pin
+	if a.pinned != "" {
+		a.model = a.pinned
+		a.primary = a.pinned
+	}
+	a.startupPin = a.pinned != "" && (opts.Continue || opts.Resume)
 	if a.opts.Cwd == "" {
 		if cwd, err := os.Getwd(); err == nil {
 			a.opts.Cwd = cwd
@@ -262,11 +282,16 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ui.resize(msg.Width)
 		m.ui.height = msg.Height
 		m.ui.lay = common.NewLayout(msg.Width, msg.Height)
+		m.ui.clearSelection()
 		return m, nil
 	case tea.KeyPressMsg:
 		return m, m.ui.handleKey(msg)
 	case tea.MouseClickMsg:
-		return m, m.ui.click(msg.Mouse())
+		return m, m.ui.mousePress(msg.Mouse())
+	case tea.MouseMotionMsg:
+		return m, m.ui.mouseMotion(msg.Mouse())
+	case tea.MouseReleaseMsg:
+		return m, m.ui.mouseRelease(msg.Mouse())
 	case tea.MouseWheelMsg:
 		return m, m.ui.wheel(msg.Mouse())
 	case eventMsg:
@@ -422,8 +447,6 @@ func (a *ui) local(name, arg string) tea.Cmd {
 		return a.commitCmd()
 	case "/settings":
 		return a.settingsCommand()
-	case "/driver":
-		return a.driverCommand(arg)
 	case "/providers":
 		return a.providersCommand()
 	case "/login":
@@ -459,6 +482,7 @@ func (a *ui) newSession() tea.Cmd {
 	a.settleTranscript()
 	a.closeJournal(true)
 	a.resetSession()
+	a.startupPin = false
 	a.tr.Clear()
 	a.tr.SetHeader(a.header())
 	a.follow = true
@@ -578,6 +602,10 @@ func (a *ui) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (a *ui) escape() tea.Cmd {
+	if a.selecting || a.dragged {
+		a.clearSelection()
+		return nil
+	}
 	if !a.working() {
 		return nil
 	}

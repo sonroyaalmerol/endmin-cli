@@ -172,6 +172,66 @@ func TestPersistFirstSubmitCreatesJournal(t *testing.T) {
 	}
 }
 
+func TestPersistOutputAcceptedHandoff(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	m, _, _ := newPersistApp(t, Options{Sessions: store})
+	m.ed.setValue("ship the parser")
+	m = step(t, m, enterKey())
+	path := m.journal.Path()
+
+	handoff := "## Findings\n\nthe handoff body"
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
+	m = step(t, m, eventMsg{ev: outputAccepted(handoff)})
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+
+	blocks := waitForLog(t, path, func(log session.Log) bool {
+		return len(log.Blocks) > 0 && savedBlocksContain(log.Blocks, "the handoff body")
+	}).Blocks
+	found := false
+	for _, raw := range blocks {
+		var saved savedBlock
+		if err := json.Unmarshal(raw, &saved); err != nil {
+			t.Fatalf("block: %v", err)
+		}
+		if saved.Kind == kindAssistant && saved.Text == handoff {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("blocks = %v, want the handoff assistant block", blocks)
+	}
+	if !strings.Contains(m.ui.lastAssistant, "the handoff body") {
+		t.Fatalf("last assistant = %q", m.ui.lastAssistant)
+	}
+
+	m.ed.setValue("/new")
+	m = step(t, m, enterKey())
+
+	resumed, _, _ := newPersistApp(t, Options{Sessions: store, Cwd: m.opts.Cwd, Continue: true})
+	cmd := resumed.initialResume()
+	if cmd == nil {
+		t.Fatal("continue should return a command")
+	}
+	for _, msg := range execCmds(cmd) {
+		resumed = step(t, resumed, msg)
+	}
+	if !strings.Contains(resumed.ui.lastAssistant, "the handoff body") {
+		t.Fatalf("restored last assistant = %q", resumed.ui.lastAssistant)
+	}
+	if text := stripped(resumed.ui.tr.RenderAll(resumed.width)); !strings.Contains(text, "Findings") {
+		t.Fatalf("replay = %q, want the replayed handoff", text)
+	}
+}
+
+func savedBlocksContain(raws []json.RawMessage, want string) bool {
+	for _, raw := range raws {
+		if strings.Contains(string(raw), want) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestContinueReplaysAndResumes(t *testing.T) {
 	store := &session.Store{Dir: t.TempDir()}
 	cwd := t.TempDir()
@@ -341,6 +401,47 @@ func TestResumeInUseSessionNotices(t *testing.T) {
 	}
 	if len(backend.starts()) != 0 {
 		t.Fatal("an in-use session must not start a run")
+	}
+}
+
+func TestContinueInUseSessionNotices(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	cwd := t.TempDir()
+	journal, err := store.Create(cwd, nil, "busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := journal.Path()
+	if err := journal.Close(true); err != nil {
+		t.Fatal(err)
+	}
+	held, _, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := held.Close(false); err != nil {
+			t.Errorf("close held journal: %v", err)
+		}
+	})
+
+	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd, Continue: true})
+	// initialResume reports the in-use journal through a notice it commits
+	// itself, which is why this does not require a non-nil command.
+	if cmd := m.initialResume(); cmd != nil {
+		for _, msg := range execCmds(cmd) {
+			m = step(t, m, msg)
+		}
+	}
+	text := stripped(strings.Join(m.committed, "\n"))
+	if !strings.Contains(text, "session is open in another endmin-cli") {
+		t.Fatalf("committed = %#v, want the in-use notice", m.committed)
+	}
+	if strings.Contains(text, "no previous session; starting new") {
+		t.Fatalf("committed = %#v, an in-use session is not a missing one", m.committed)
+	}
+	if len(backend.starts()) != 0 {
+		t.Fatalf("starts = %d, an in-use session must not start a run", len(backend.starts()))
 	}
 }
 

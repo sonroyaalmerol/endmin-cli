@@ -1,100 +1,116 @@
 package main
 
 import (
+	"flag"
+	"slices"
+	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 )
 
-func newStore(t *testing.T) *settings.Store {
+// serveFlags is the flag set --driver plumbing used to live on, minus the paths
+// that need a running process. Parsing through it proves the removed flags are
+// gone and the model/ACP flags still parse.
+func serveFlags(t *testing.T, args []string) (*flag.FlagSet, *string, *string, *stringList, error) {
 	t.Helper()
-	store, err := settings.Open(t.TempDir())
-	if err != nil {
-		t.Fatalf("open settings: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Errorf("close settings: %v", err)
-		}
-	})
-	return store
+	flags := flag.NewFlagSet("endmin-cli", flag.ContinueOnError)
+	flags.SetOutput(nil)
+	model := flags.String("model", "", "default model as <provider>/<id>")
+	acpCommand := flags.String("acp-command", "", "register an ephemeral acp provider")
+	var acpArgs stringList
+	flags.Var(&acpArgs, "acp-arg", "argument for --acp-command, repeatable")
+	return flags, model, acpCommand, &acpArgs, flags.Parse(args)
 }
 
-func TestResolveDriver(t *testing.T) {
+func TestModelFlagIsNormalized(t *testing.T) {
 	cases := []struct {
-		name    string
-		doc     string
-		value   string
-		overlay map[string]string
-		want    string
+		name string
+		args []string
+		want string
 	}{
-		{name: "the default is agy", want: driverAgy},
-		{name: "the model config driver", doc: `{"driver":"acp"}`, want: driverACP},
-		{name: "the db wins over the model config", doc: `{"driver":"acp"}`, value: "api", want: driverAPI},
-		{name: "the flag wins over the db", value: "api", overlay: map[string]string{"driver": "acp"}, want: driverACP},
+		{name: "no model", want: ""},
+		{name: "a bare id names an antigravity model", args: []string{"--model", "gemini-3-pro"}, want: "antigravity/gemini-3-pro"},
+		{name: "a provider key is preserved", args: []string{"--model", "zai/glm-5.4"}, want: "zai/glm-5.4"},
+		{name: "a nested id is preserved", args: []string{"--model", "acp/agent/fast"}, want: "acp/agent/fast"},
+		{name: "surrounding space is trimmed", args: []string{"--model", "  gemini-3-pro  "}, want: "antigravity/gemini-3-pro"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			store := newStore(t)
-			if tc.doc != "" {
-				if err := store.SetModelConfig([]byte(tc.doc)); err != nil {
-					t.Fatalf("set the model config: %v", err)
-				}
-			}
-			if tc.value != "" {
-				if err := store.Set("driver", tc.value); err != nil {
-					t.Fatalf("set the driver: %v", err)
-				}
-			}
-			effective := store
-			if tc.overlay != nil {
-				var err error
-				effective, err = store.WithOverlay(tc.overlay)
-				if err != nil {
-					t.Fatalf("overlay: %v", err)
-				}
-			}
-			got, err := resolveDriver(effective)
+			_, model, _, _, err := serveFlags(t, tc.args)
 			if err != nil {
-				t.Fatalf("resolveDriver: %v", err)
+				t.Fatalf("parse %v: %v", tc.args, err)
 			}
-			if got != tc.want {
-				t.Fatalf("resolveDriver() = %q, want %q", got, tc.want)
+			if got := modelconfig.NormalizeModelKey(*model); got != tc.want {
+				t.Fatalf("NormalizeModelKey(%q) = %q, want %q", *model, got, tc.want)
 			}
 		})
 	}
 }
 
-func TestDriverOption(t *testing.T) {
-	option, err := driverOption(driverAgy, "", "/usr/local/bin/agy")
+func TestACPFlagsBuildAnEphemeralProvider(t *testing.T) {
+	_, model, acpCommand, acpArgs, err := serveFlags(t, []string{"--acp-command", " npx other-agent --stdio ", "--acp-arg", "--verbose", "--acp-arg", "--profile=fast"})
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if strings.TrimSpace(*model) != "" {
+		t.Fatalf("model = %q, want the acp default", *model)
+	}
+	option, err := acpOption(*acpCommand, *acpArgs)
 	if err != nil || option == nil {
-		t.Fatalf("agy option = %v, %v", option, err)
+		t.Fatalf("acpOption = %v, %v", option, err)
 	}
-	option, err = driverOption(driverACP, "  other-agent --stdio --profile fast ", "")
-	if err != nil || option == nil {
-		t.Fatalf("acp option = %v, %v", option, err)
+	if defaultModelKey() != "acp/default" {
+		t.Fatalf("defaultModelKey() = %q, want acp/default", defaultModelKey())
 	}
-	option, err = driverOption(driverACP, "other-agent", "/usr/local/bin/agy")
-	if err != nil || option == nil {
-		t.Fatalf("acp option without args = %v, %v", option, err)
+}
+
+func TestACPProviderSplitsTheCommand(t *testing.T) {
+	// The command is split like a shell word list, and the repeatable args are
+	// appended after the ones written in the command itself.
+	provider, err := acpProvider(" other-agent --stdio ", []string{"--verbose", "--profile=fast"})
+	if err != nil {
+		t.Fatalf("acpProvider: %v", err)
 	}
-	option, err = driverOption(driverAPI, "", "")
-	if err != nil || option == nil {
-		t.Fatalf("api option = %v, %v", option, err)
+	if provider.Kind != modelconfig.ProviderKindACP {
+		t.Fatalf("kind = %q, want %q", provider.Kind, modelconfig.ProviderKindACP)
 	}
-	cases := []struct {
-		name    string
-		driver  string
-		command string
-		want    string
-	}{
-		{"acp needs a command", driverACP, "   ", "driver acp: --driver-command is required"},
-		{"unknown drivers are rejected", "bogus", "", `driver "bogus": unknown; use agy, acp or api`},
+	if provider.Command != "other-agent" {
+		t.Fatalf("command = %q, want other-agent", provider.Command)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := driverOption(tc.driver, tc.command, ""); err == nil || err.Error() != tc.want {
-				t.Fatalf("driverOption(%q) err = %v, want %q", tc.driver, err, tc.want)
+	if want := []string{"--stdio", "--verbose", "--profile=fast"}; !slices.Equal(provider.Args, want) {
+		t.Fatalf("args = %v, want %v", provider.Args, want)
+	}
+	// The caller's slice is never aliased, so a later --acp-arg cannot rewrite
+	// an already registered provider.
+	args := []string{"--verbose"}
+	provider, err = acpProvider("other-agent", args)
+	if err != nil {
+		t.Fatalf("acpProvider: %v", err)
+	}
+	args[0] = "--quiet"
+	if want := []string{"--verbose"}; !slices.Equal(provider.Args, want) {
+		t.Fatalf("acpProvider aliased the caller args: %v", provider.Args)
+	}
+}
+
+func TestACPOptionNeedsACommand(t *testing.T) {
+	for _, command := range []string{"", "   "} {
+		if _, err := acpOption(command, nil); err == nil || err.Error() != "--acp-command is required when registering an acp provider" {
+			t.Fatalf("acpOption(%q) err = %v", command, err)
+		}
+	}
+}
+
+func TestDriverFlagsAreGone(t *testing.T) {
+	for _, removed := range []string{"driver", "driver-command", "driver-arg", "companion"} {
+		t.Run(removed, func(t *testing.T) {
+			_, _, _, _, err := serveFlags(t, []string{"--" + removed, "agy"})
+			if err == nil {
+				t.Fatalf("--%s is still accepted", removed)
+			}
+			if !strings.Contains(err.Error(), "flag provided but not defined") {
+				t.Fatalf("--%s err = %v", removed, err)
 			}
 		})
 	}

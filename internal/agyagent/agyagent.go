@@ -16,6 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/atomicfile"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
 )
 
 const AgentName = "endmin"
@@ -119,7 +120,10 @@ func normalizeTools(tools []string) ([]string, error) {
 	return normalized, nil
 }
 
-func Install(agentDir, home string, spec Spec, runID string) (Profile, error) {
+// Install renders the agent definition into the shared agent directory and links
+// the agy app data. Concurrent endmin-cli processes share that directory, so the
+// symlink replacement and the agent file write happen under an exclusive lock.
+func Install(agentDir, home string, spec Spec, runID string) (profile Profile, err error) {
 	data, err := Render(spec)
 	if err != nil {
 		return Profile{}, err
@@ -141,6 +145,17 @@ func Install(agentDir, home string, spec Spec, runID string) (Profile, error) {
 	if err != nil {
 		return Profile{}, fmt.Errorf("agyagent: resolve the home directory: %w", err)
 	}
+	installDir := filepath.Join(base, "agy")
+	if err := os.MkdirAll(installDir, 0o700); err != nil {
+		return Profile{}, fmt.Errorf("agyagent: create %s: %w", installDir, err)
+	}
+	unlock, err := filelock.Lock(filepath.Join(installDir, "install.lock"))
+	if err != nil {
+		return Profile{}, fmt.Errorf("agyagent: lock %s: %w", installDir, err)
+	}
+	defer func() {
+		err = errors.Join(err, unlock())
+	}()
 	geminiDir := filepath.Join(base, "agy", "gemini")
 	agentsDir := filepath.Join(geminiDir, "config", "agents", spec.Name)
 	logsDir := filepath.Join(base, "agy", "logs")
@@ -149,7 +164,7 @@ func Install(agentDir, home string, spec Spec, runID string) (Profile, error) {
 			return Profile{}, fmt.Errorf("agyagent: create %s: %w", dir, err)
 		}
 	}
-	profile := Profile{
+	profile = Profile{
 		Name:      spec.Name,
 		GeminiDir: geminiDir,
 		AgentFile: filepath.Join(agentsDir, "agent.md"),

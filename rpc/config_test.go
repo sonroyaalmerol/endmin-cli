@@ -66,18 +66,21 @@ func TestConfigCommands(t *testing.T) {
 		t.Fatalf("unset_config data = %v", entry)
 	}
 
-	bad := h.request(map[string]any{"id": "c3", "type": "set_config", "key": "driver", "value": "bogus"}, "set_config")
+	warn := h.request(map[string]any{"id": "c3", "type": "set_config", "key": "log.level", "value": "warn"}, "set_config")
+	entry = entryOf(t, warn)
+	if entry["key"] != "log.level" || entry["value"] != "warn" || entry["source"] != "db" {
+		t.Fatalf("set_config log.level data = %v", entry)
+	}
+
+	bad := h.request(map[string]any{"id": "c4", "type": "set_config", "key": "log.level", "value": "bogus"}, "set_config")
 	if success, _ := bad["success"].(bool); success {
 		t.Fatalf("set_config accepted an invalid enum: %v", bad)
 	}
-	if _, err := store.String("driver"); err != nil {
-		t.Fatal(err)
-	}
-	if value, _ := store.String("driver"); value != "agy" {
-		t.Fatalf("driver = %q after a rejected write", value)
+	if value, err := store.String("log.level"); err != nil || value != "warn" {
+		t.Fatalf("log.level = %q after a rejected write, %v", value, err)
 	}
 
-	missing := h.request(map[string]any{"id": "c4", "type": "set_config", "value": "x"}, "set_config")
+	missing := h.request(map[string]any{"id": "c5", "type": "set_config", "value": "x"}, "set_config")
 	if success, _ := missing["success"].(bool); success {
 		t.Fatalf("set_config without a key succeeded: %v", missing)
 	}

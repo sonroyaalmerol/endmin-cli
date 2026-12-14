@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/checks"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/knowledge"
@@ -20,16 +21,16 @@ import (
 )
 
 type Config struct {
-	AgentDir      string
-	Models        modelconfig.Config
-	Secrets       llm.SecretSource
-	Skills        worker.SkillSource
-	Events        func(kind string, data any)
-	Scope         ScopeJudge
-	ScopeTurn     ScopeTurn
-	Knowledge     Indexer
-	Env           []string
-	NoAntigravity bool
+	AgentDir  string
+	Models    modelconfig.Config
+	Secrets   llm.SecretSource
+	Skills    worker.SkillSource
+	Events    func(kind string, data any)
+	Scope     ScopeJudge
+	ScopeTurn ScopeTurn
+	Knowledge Indexer
+	Env       []string
+	Registry  *backend.Registry
 }
 
 type ScopeJudge interface {
@@ -136,14 +137,14 @@ func New(host ports.Host, runner worker.Runner, doer llm.Doer, cfg Config) *Engi
 		doer = llm.DefaultDoer()
 	}
 	deps := worker.Deps{
-		Host:          host,
-		Runner:        runner,
-		Doer:          doer,
-		Store:         workflow.New(agentDir),
-		Config:        worker.Config{Models: cfg.Models, Secrets: cfg.Secrets, Skills: cfg.Skills, Env: cfg.Env, NoAntigravity: cfg.NoAntigravity},
-		Agy:           worker.NewAgyCatalog(runner),
-		Loop:          worker.NewReviewLoop(),
-		NoAntigravity: cfg.NoAntigravity,
+		Host:     host,
+		Runner:   runner,
+		Doer:     doer,
+		Store:    workflow.New(agentDir),
+		Config:   worker.Config{Models: cfg.Models, Secrets: cfg.Secrets, Skills: cfg.Skills, Env: cfg.Env, Registry: cfg.Registry},
+		Agy:      worker.NewAgyCatalog(runner),
+		Loop:     worker.NewReviewLoop(),
+		Registry: cfg.Registry,
 	}
 	if cfg.Knowledge == nil {
 		cfg.Knowledge = knowledge.NewIndexer(deps.Store.DB())

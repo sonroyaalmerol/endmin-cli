@@ -39,9 +39,10 @@ type OutputRejectedData struct {
 }
 
 type OutputAcceptedData struct {
-	Stage   string `json:"stage"`
-	Path    string `json:"path"`
-	Outcome string `json:"outcome"`
+	Stage    string `json:"stage"`
+	Path     string `json:"path"`
+	Outcome  string `json:"outcome"`
+	Markdown string `json:"markdown,omitempty"`
 }
 
 type VerdictData struct {
@@ -241,9 +242,10 @@ func (e *Engine) finalizeMissingHandoff(ctx context.Context, marker ports.Marker
 		return
 	}
 	e.emit(EventOutputAccepted, OutputAcceptedData{
-		Stage:   stageName(marker.Stage),
-		Path:    path,
-		Outcome: string(workflow.OutcomeBlocked),
+		Stage:    stageName(marker.Stage),
+		Path:     path,
+		Outcome:  string(workflow.OutcomeBlocked),
+		Markdown: strings.TrimSpace(markdown),
 	})
 	e.setHandoffReady(e.host.SessionID())
 	e.host.SendUserMessage(NextAuto, ports.SendOpts{ExpandTemplates: true})

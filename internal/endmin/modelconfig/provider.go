@@ -10,6 +10,19 @@ import (
 )
 
 const (
+	// ProviderAntigravity is the provider name every Antigravity model is
+	// addressed under, so antigravity models look like every other model:
+	// "antigravity/<id>".
+	ProviderAntigravity = "antigravity"
+
+	// ProviderKind* are the transport kinds a provider can declare. A provider
+	// is a model source first and a transport second, so every kind answers the
+	// same questions: which models does it list, can they run, how do we start a
+	// runtime for them and how do we run a worker on one.
+	ProviderKindAPI         = "api"
+	ProviderKindAntigravity = "antigravity"
+	ProviderKindACP         = "acp"
+
 	ProviderZAI         = "zai"
 	ProviderOllamaCloud = "ollama-cloud"
 	ProviderOpenCodeGo  = "opencode-go"
@@ -19,19 +32,38 @@ const (
 	ProviderMoonshot    = "moonshot"
 
 	apiKeySuffix = "_API_KEY"
+
+	antigravityCommand = "agy"
 )
 
 var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// Provider describes one source of models. Kind selects the transport; empty
+// Kind means ProviderKindAPI so that every provider written before kinds
+// existed keeps working.
 type Provider struct {
-	BaseURL    string `json:"baseURL,omitempty"`
-	APIKeyEnv  string `json:"apiKeyEnv,omitempty"`
-	JSONSchema bool   `json:"jsonSchema,omitempty"`
-	Tools      bool   `json:"tools,omitempty"`
+	Kind       string   `json:"kind,omitempty"`
+	BaseURL    string   `json:"baseURL,omitempty"`
+	APIKeyEnv  string   `json:"apiKeyEnv,omitempty"`
+	JSONSchema bool     `json:"jsonSchema,omitempty"`
+	Tools      bool     `json:"tools,omitempty"`
+	Command    string   `json:"command,omitempty"`
+	Args       []string `json:"args,omitempty"`
+	Env        []string `json:"env,omitempty"`
+	Models     []string `json:"models,omitempty"`
+}
+
+// TransportKind returns the provider kind, defaulting an unset kind to "api".
+func (p Provider) TransportKind() string {
+	if p.Kind == "" {
+		return ProviderKindAPI
+	}
+	return p.Kind
 }
 
 func BuiltinProviders() map[string]Provider {
 	return map[string]Provider{
+		ProviderAntigravity: {Kind: ProviderKindAntigravity, Command: antigravityCommand},
 		ProviderZAI:         {BaseURL: "https://api.z.ai/api/paas/v4", APIKeyEnv: "ZAI_API_KEY", Tools: true},
 		ProviderOllamaCloud: {BaseURL: "https://ollama.com/v1", APIKeyEnv: "OLLAMA_CLOUD_API_KEY", Tools: true},
 		ProviderOpenCodeGo:  {BaseURL: "https://opencode.ai/inference/go/v1", APIKeyEnv: "OPENCODE_GO_API_KEY", Tools: true},
@@ -58,6 +90,21 @@ func LookupProvider(providers map[string]Provider, name string) (Provider, bool)
 	}
 	if configured.APIKeyEnv != "" {
 		merged.APIKeyEnv = configured.APIKeyEnv
+	}
+	if configured.Kind != "" {
+		merged.Kind = configured.Kind
+	}
+	if configured.Command != "" {
+		merged.Command = configured.Command
+	}
+	if len(configured.Args) > 0 {
+		merged.Args = configured.Args
+	}
+	if len(configured.Env) > 0 {
+		merged.Env = configured.Env
+	}
+	if len(configured.Models) > 0 {
+		merged.Models = configured.Models
 	}
 	merged.JSONSchema = merged.JSONSchema || configured.JSONSchema
 	merged.Tools = merged.Tools || configured.Tools
@@ -115,6 +162,12 @@ func CheckProviderName(name string) error {
 }
 
 func checkProvider(provider Provider) error {
+	kind := provider.TransportKind()
+	switch kind {
+	case ProviderKindAPI, ProviderKindAntigravity, ProviderKindACP:
+	default:
+		return fmt.Errorf("kind: %q is not %q, %q or %q", provider.Kind, ProviderKindAPI, ProviderKindAntigravity, ProviderKindACP)
+	}
 	if provider.BaseURL != "" {
 		parsed, err := url.Parse(provider.BaseURL)
 		if err != nil {
@@ -129,6 +182,37 @@ func checkProvider(provider Provider) error {
 	}
 	if provider.APIKeyEnv != "" && !envNameRE.MatchString(provider.APIKeyEnv) {
 		return fmt.Errorf("apiKeyEnv: %q is not an environment variable name", provider.APIKeyEnv)
+	}
+	// A provider declares one transport; fields that only make sense for
+	// another transport are rejected so a typo cannot silently select it.
+	switch kind {
+	case ProviderKindACP:
+		if strings.TrimSpace(provider.Command) == "" {
+			return errors.New("command: acp providers need a command")
+		}
+		if provider.BaseURL != "" {
+			return errors.New("baseURL: acp providers do not take a base URL")
+		}
+		if provider.APIKeyEnv != "" {
+			return errors.New("apiKeyEnv: acp providers do not take an API key")
+		}
+	case ProviderKindAntigravity:
+		if provider.BaseURL != "" {
+			return errors.New("baseURL: antigravity providers do not take a base URL")
+		}
+		if provider.APIKeyEnv != "" {
+			return errors.New("apiKeyEnv: antigravity providers do not take an API key")
+		}
+	case ProviderKindAPI:
+		if provider.Command != "" {
+			return errors.New("command: api providers do not take a command")
+		}
+		if len(provider.Args) > 0 {
+			return errors.New("args: api providers do not take arguments")
+		}
+		if len(provider.Env) > 0 {
+			return errors.New("env: api providers do not take environment variables")
+		}
 	}
 	return nil
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/assets"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
@@ -96,23 +97,28 @@ type Options struct {
 	UITimeout       time.Duration
 	BypassToolGuard bool
 	AgentProfile    *agyagent.Profile
-	Companion       *CompanionRuntime
-	ProviderName    string
-	Logger          *slog.Logger
-	Events          EventSink
-	Policies        []agent.PermissionPolicy
-	Runner          endmin.Runner
-	Doer            endmin.Doer
-	Env             []string
-	Models          endmin.ModelConfig
-	ModelConfig     func() (endmin.ModelConfig, error)
-	Secrets         llm.SecretSource
-	Skills          endmin.SkillSource
-	Web             *web.Client
-	NoAntigravity   bool
-	Driver          string
-	Runnable        failover.Runnable
-	Resume          *Resume
+	// Runtimes starts a runtime per model backend on first use. When it is set
+	// the host may be created without a runtime at all, because every model
+	// resolves to a runtime the manager starts lazily.
+	Runtimes      RuntimeManager
+	ProviderName  string
+	Logger        *slog.Logger
+	Events        EventSink
+	Policies      []agent.PermissionPolicy
+	Runner        endmin.Runner
+	Doer          endmin.Doer
+	Env           []string
+	Models        endmin.ModelConfig
+	ModelConfig   func() (endmin.ModelConfig, error)
+	Secrets       llm.SecretSource
+	Skills        endmin.SkillSource
+	Web           *web.Client
+	Runnable      failover.Runnable
+	// Registry is the single provider registry every model is resolved through.
+	// It is handed to the engine (and through it to workers) so api, antigravity
+	// and acp models behave identically above the transport.
+	Registry *backend.Registry
+	Resume   *Resume
 }
 
 type Resume struct {
@@ -162,10 +168,13 @@ type uiAnswer struct {
 }
 
 type Host struct {
-	runtimes []*hostRuntime
-	engine   *endmin.Engine
-	opts     Options
-	log      *slog.Logger
+	runtimesMu   sync.Mutex
+	runtimes     map[string]*hostRuntime
+	runtimeOrder []string
+
+	engine *endmin.Engine
+	opts   Options
+	log    *slog.Logger
 
 	addDirs      []string
 	systemPrompt string
@@ -204,7 +213,7 @@ var (
 )
 
 func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
-	if rt == nil {
+	if rt == nil && opts.Runtimes == nil {
 		return nil, ErrNoRuntime
 	}
 	opts.AgentDir = strings.TrimSpace(opts.AgentDir)
@@ -255,7 +264,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		opts.BridgeCommand.Args = []string{BridgeSubcommand}
 	}
 	host := &Host{
-		runtimes:     []*hostRuntime{{driver: opts.Driver, profile: opts.AgentProfile, rt: rt}},
+		runtimes:     make(map[string]*hostRuntime, 2),
 		opts:         opts,
 		log:          opts.Logger,
 		addDirs:      pathguard.NormalizeDirs(append(append([]string{}, opts.AddDirs...), opts.AgentDir)),
@@ -270,11 +279,12 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		ledger:       failover.NewLedger(nil),
 		now:          time.Now,
 	}
-	host.workspaces = newWorkspaceSets(host.log, opts.Cwd, opts.AgentDir, opts.AddDirs, opts.Models.ShellGuardConfig().Mode, host.outsideReadable)
-	if opts.Companion != nil {
-		host.runtimes = append(host.runtimes, &hostRuntime{driver: opts.Companion.Driver, start: opts.Companion.Start})
+	if rt != nil {
+		host.runtimes[primaryRuntimeKey] = &hostRuntime{profile: opts.AgentProfile, rt: rt}
+		host.runtimeOrder = append(host.runtimeOrder, primaryRuntimeKey)
 	}
-	if opts.AgentProfile != nil || (opts.Companion != nil && opts.Companion.Driver != DriverAPI) {
+	host.workspaces = newWorkspaceSets(host.log, opts.Cwd, opts.AgentDir, opts.AddDirs, opts.Models.ShellGuardConfig().Mode, host.outsideReadable)
+	if opts.AgentProfile != nil {
 		if _, ok := host.cwdWorkspace(); !ok {
 			return nil, ErrNoWorkspace
 		}
@@ -305,7 +315,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		Secrets:       opts.Secrets,
 		Skills:        opts.Skills,
 		Env:           opts.Env,
-		NoAntigravity: opts.NoAntigravity,
+		Registry:      opts.Registry,
 		Scope:         judge,
 		ScopeTurn:     judge,
 		Events: func(kind string, data any) {
@@ -315,7 +325,9 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	if err := host.checkToolCollision(); err != nil {
 		return nil, errors.Join(err, host.bridge.close(ctx), host.engine.Close())
 	}
-	host.attach(rt, opts.AgentProfile)
+	if rt != nil {
+		host.attach(rt, opts.AgentProfile)
+	}
 	host.driverCtx, host.driverCancel = context.WithCancel(ctx)
 	spec := endmin.NewSessionSpec{}
 	if opts.Resume != nil {
@@ -338,7 +350,9 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	if opts.Resume != nil {
 		host.resume = &resumeState{reattached: reattached, interrupted: opts.Resume.Interrupted}
 	}
-	host.subscribe(host.runtimes[0], rt)
+	if rt != nil {
+		host.subscribe(host.primaryRuntime(), rt)
+	}
 	host.wg.Go(func() {
 		defer errs.Recover(func(err error) { host.emitError(host.SessionID(), err.Error()) })
 		host.drive(host.driverCtx)
@@ -469,11 +483,6 @@ func (h *Host) Close(ctx context.Context) error {
 	if h.driverCancel != nil {
 		h.driverCancel()
 	}
-	for _, hr := range h.runtimes {
-		if sub := hr.takeSub(); sub != nil {
-			sub.Unsubscribe()
-		}
-	}
 	driverTimer := time.NewTimer(defaultTimeout)
 	defer driverTimer.Stop()
 	select {
@@ -503,6 +512,7 @@ func (h *Host) Close(ctx context.Context) error {
 	case <-wgTimer.C:
 		err = errors.Join(err, context.DeadlineExceeded)
 	}
+	err = errors.Join(err, h.closeRuntimes(ctx))
 	return err
 }
 
@@ -564,7 +574,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 			return err
 		}
 	}
-	if pending := h.sess.takePendingSwitch(); pending != "" && h.kindOf(pending) != h.activeRuntime().kind() {
+	if pending := h.sess.takePendingSwitch(); pending != "" && !h.serves(h.activeRuntime(), pending) {
 		session, err = h.switchSession(ctx, pending, "model pin")
 		if err != nil {
 			h.Notify(LevelWarning, fmt.Sprintf("%s: %s", pending, err))
@@ -590,11 +600,11 @@ func (h *Host) turn(ctx context.Context, text string) error {
 		kind := failover.ClassifyText(failure)
 		current := session.Model()
 		h.ledger.Mark(current, kind, 0)
-		currentKind := h.activeRuntime().kind()
+		active := h.activeRuntime()
 		var next string
 		var ok bool
 		if advertisesFallbacks(session) {
-			next, ok = h.nextModelWhere(list, current, func(model string) bool { return h.kindOf(model) != currentKind })
+			next, ok = h.nextModelWhere(list, current, func(model string) bool { return !h.serves(active, model) })
 		} else {
 			next, ok = h.nextModel(list, current)
 		}
@@ -605,7 +615,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 		if h.queue.toolCount() > 0 {
 			prompt = continuationPrompt
 		}
-		if h.kindOf(next) != currentKind {
+		if !h.serves(active, next) {
 			session, err = h.switchSession(ctx, next, failover.Label(kind))
 			if err != nil {
 				h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
@@ -682,11 +692,11 @@ func (h *Host) switchSession(ctx context.Context, next, reason string) (*agent.S
 	}
 	stage, live := h.sess.stageInfo()
 	from := current.Model()
-	hr, err := h.runtimeFor(ctx, h.kindOf(next))
+	hr, err := h.prepareRuntime(ctx, next)
 	if err != nil {
 		return nil, err
 	}
-	h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s; moving to the %s driver)", stageTitle(stage, live), from, next, reason, hr.kind()))
+	h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s; moving to the %s driver)", stageTitle(stage, live), from, next, reason, hr.label()))
 	h.sess.setForceFirst(next)
 	if _, err := h.NewSession(ctx, endmin.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
 		return nil, err

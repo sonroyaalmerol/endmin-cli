@@ -60,20 +60,9 @@ func (s *Server) modelConfig() modelconfig.Config {
 	return cfg
 }
 
-func (s *Server) activeDriver(cfg modelconfig.Config) string {
-	if driver := strings.TrimSpace(cfg.Driver); driver != "" {
-		return driver
-	}
-	if s.core != nil {
-		return s.core.Driver()
-	}
-	return ""
-}
-
-func isAgyDriver(driver string) bool {
-	return driver == "agy" || driver == "acp"
-}
-
+// assignmentCatalog lists every model this server may use, whatever serves it.
+// api, antigravity and acp models share one list keyed by <provider>/<id>: a
+// model's provider is part of its key, so no transport is privileged here.
 func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 	cfg := s.modelConfig()
 	resolver := llm.KeyResolver{Providers: cfg.Providers, AgentDir: s.opts.AgentDir}
@@ -81,8 +70,6 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 		resolver.Secrets = s.opts.Settings
 	}
 	api := inventory.APIRunnable(ctx, cfg, resolver)
-	driver := s.activeDriver(cfg)
-	agy := isAgyDriver(driver)
 	var agyIDs map[string]bool
 	var agyErr error
 	check := func(key string, stage bool) (bool, string) {
@@ -93,9 +80,6 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 		case modelconfig.IsPattern(key):
 			return false, "a pattern is not a model"
 		case modelconfig.IsAntigravity(key):
-			if agy {
-				return true, ""
-			}
 			if s.opts.AgyModels == nil {
 				return false, "antigravity models need the agy CLI, which is not available here"
 			}
@@ -127,7 +111,7 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 		seen[key] = true
 		keys = append(keys, key)
 	}
-	if !agy && s.opts.AgyModels != nil {
+	if s.opts.AgyModels != nil {
 		listCtx, cancel := context.WithTimeout(ctx, agyModelsTimeout)
 		models, err := s.opts.AgyModels.Models(listCtx)
 		cancel()
@@ -142,7 +126,7 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 		}
 	}
 	for _, model := range s.cachedModels(ctx) {
-		key := assignmentKey(model.ID, driver)
+		key := modelconfig.NormalizeModelKey(model.ID)
 		if key == "" || !strings.Contains(key, "/") {
 			continue
 		}
@@ -174,9 +158,6 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 	entries := make([]views.AssignmentModel, 0, len(keys))
 	for _, key := range keys {
 		provider, id, _ := strings.Cut(key, "/")
-		if modelconfig.IsAntigravity(key) {
-			provider = modelconfig.DriverProvider
-		}
 		label := inventory.ProviderLabel(provider)
 		name := strings.TrimSpace(names[key])
 		if name == "" {
@@ -190,20 +171,6 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 		entries = append(entries, views.AssignmentModel{Key: key, Label: label})
 	}
 	return assignmentCatalog{entries: entries, check: check, listings: listings}
-}
-
-func assignmentKey(id, driver string) string {
-	id = strings.TrimSpace(id)
-	switch {
-	case id == "":
-		return ""
-	case strings.Contains(id, "/"):
-		return id
-	case driver == "agy" || driver == "acp":
-		return modelconfig.AntigravityKey(id)
-	default:
-		return id
-	}
 }
 
 func (s *Server) configAssignments(r *http.Request) views.AssignmentsCard {
@@ -511,9 +478,6 @@ func (s *Server) validateAssignments(lists map[string][]string, cat assignmentCa
 
 func assignmentGroupLabel(key string) string {
 	provider, _, _ := strings.Cut(key, "/")
-	if modelconfig.IsAntigravity(key) {
-		provider = modelconfig.DriverProvider
-	}
 	label := inventory.ProviderLabel(provider)
 	if label == "" {
 		label = provider

@@ -365,6 +365,87 @@ func TestUpdateRollback(t *testing.T) {
 	}
 }
 
+func TestConcurrentHandlesReadWrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "store.db")
+	seed := open(t, path)
+	put(t, seed, "c", "n", "0")
+	const (
+		handles = 4
+		writes  = 25
+	)
+	handlesList := make([]*workflowdb.DB, handles)
+	for i := range handlesList {
+		handlesList[i] = open(t, path)
+	}
+	var wg sync.WaitGroup
+	for i, db := range handlesList {
+		wg.Go(func() {
+			for range writes {
+				err := db.Update(func(tx *workflowdb.Tx) error {
+					value, ok := tx.Get("c", "n")
+					if !ok {
+						return errors.New("counter is missing")
+					}
+					n, err := strconv.Atoi(string(value))
+					if err != nil {
+						return err
+					}
+					if err := tx.Put("c", "n", []byte(strconv.Itoa(n+1))); err != nil {
+						return err
+					}
+					return tx.Put("b", fmt.Sprintf("handle-%d", i), []byte(strconv.Itoa(n+1)))
+				})
+				if err != nil {
+					t.Errorf("handle %d update: %v", i, err)
+					return
+				}
+			}
+		})
+	}
+	for i, db := range handlesList {
+		wg.Go(func() {
+			for range writes {
+				err := db.View(func(tx *workflowdb.Tx) error {
+					value, ok := tx.Get("c", "n")
+					if !ok {
+						return errors.New("counter is missing")
+					}
+					if _, err := strconv.Atoi(string(value)); err != nil {
+						return fmt.Errorf("counter %q: %w", value, err)
+					}
+					return tx.Scan("b", "", func(key string, value []byte) error {
+						if _, err := strconv.Atoi(string(value)); err != nil {
+							return fmt.Errorf("key %s has bad value %q: %w", key, value, err)
+						}
+						return nil
+					})
+				})
+				if err != nil {
+					t.Errorf("handle %d view: %v", i, err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	want := strconv.Itoa(handles * writes)
+	for i, db := range append(handlesList, seed) {
+		got := snapshot(t, db, "c")
+		if got["n"] != want {
+			t.Fatalf("handle %d counter = %q, want %q", i, got["n"], want)
+		}
+		state := snapshot(t, db, "b")
+		if len(state) != handles {
+			t.Fatalf("handle %d state = %v", i, state)
+		}
+	}
+	reopened := open(t, path)
+	if got := snapshot(t, reopened, "c"); got["n"] != want {
+		t.Fatalf("reopened counter = %q, want %q", got["n"], want)
+	}
+}
+
 func TestViewIsReadOnly(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "store.db")

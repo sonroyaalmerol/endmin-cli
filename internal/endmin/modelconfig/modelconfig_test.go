@@ -107,7 +107,7 @@ func TestMaxTokens(t *testing.T) {
 	if err != nil || cfg.MaxTokensFor("provider/a") != 0 || cfg.MaxTokensFor("provider/b") != 8000 {
 		t.Fatalf("override limits = %v, %v", cfg.MaxTokens, err)
 	}
-	for _, raw := range []string{`{"maxTokens":{"a":1}}`, `{"maxTokens":{"/a":1}}`, `{"maxTokens":{"p/":1}}`, `{"maxTokens":{"p/a":0}}`, `{"maxTokens":{"p/a":-1}}`, `{"maxTokens":{},"other":1}`} {
+	for _, raw := range []string{`{"maxTokens":{"/a":1}}`, `{"maxTokens":{"p/":1}}`, `{"maxTokens":{"p/a":0}}`, `{"maxTokens":{"p/a":-1}}`, `{"maxTokens":{},"other":1}`} {
 		if _, err := modelconfig.Load(dir, json.RawMessage(raw)); err == nil {
 			t.Errorf("accepted %s", raw)
 		}
@@ -217,12 +217,7 @@ func TestLoadErrors(t *testing.T) {
 		{"unknown field in the override", "", `{"bogus":1}`, `models: json: unknown field "bogus"`},
 		{"a scout entry is a key, not an object", `{"roles":{"scout":[{"alias":"x","model":"zai/a"}]}}`, "", `workflow-models.json: json: cannot unmarshal object`},
 		{"a role chain is not a string", `{"roles":{"scout":"glm"}}`, "", `workflow-models.json: json: cannot unmarshal string`},
-		{"scout key without a provider", `{"roles":{"scout":["glm-5.3-flash"]}}`, "", `workflow-models.json: roles.scout: "glm-5.3-flash": must be provider/id`},
 		{"scout key without an id", `{"roles":{"scout":["zai/"]}}`, "", `workflow-models.json: roles.scout: "zai/": must be provider/id`},
-		{"implementer key without a provider", `{"roles":{"implementer":["glm-5.4"]}}`, "", `workflow-models.json: roles.implementer: "glm-5.4": must be provider/id`},
-		{"reviewer key without a provider", `{"roles":{"reviewer":["glm-5.4"]}}`, "", `workflow-models.json: roles.reviewer: "glm-5.4": must be provider/id`},
-		{"compactor key without a provider", `{"roles":{"compactor":["glm"]}}`, "", `workflow-models.json: roles.compactor: "glm": must be provider/id`},
-		{"preference key without a provider", `{"preferences":["glm-5.3-flash"]}`, "", `workflow-models.json: roles.primary: "glm-5.3-flash": must be provider/id`},
 		{"duplicate scout", `{"roles":{"scout":["zai/a","zai/a"]}}`, "", `workflow-models.json: roles.scout: "zai/a": duplicate entry`},
 		{"duplicate preference", `{"preferences":["zai/a","zai/b","zai/a"]}`, "", `workflow-models.json: roles.primary: "zai/a": duplicate entry`},
 		{"excluded provider empty", `{"excludeProviders":[""]}`, "", `workflow-models.json: excludeProviders: ""`},
@@ -234,11 +229,11 @@ func TestLoadErrors(t *testing.T) {
 		{"array file", `[]`, "", `workflow-models.json: json: cannot unmarshal array`},
 		{"string file", `"glm"`, "", `workflow-models.json: json: cannot unmarshal string`},
 		{"trailing data in the file", `{} {}`, "", `workflow-models.json: unexpected data after the JSON object`},
-		{"validation error in the override", "", `{"roles":{"reviewer":["glm-5.4"]}}`, `models: roles.reviewer: "glm-5.4": must be provider/id`},
+		{"validation error in the override", "", `{"roles":{"reviewer":["zai/"]}}`, `models: roles.reviewer: "zai/": must be provider/id`},
 		{"malformed override", "", `{"roles":{"scout":`, `models: empty or incomplete JSON`},
 		{"syntax error in the override", "", `{"roles":{"scout": [}`, `models: invalid character '}'`},
-		{"the override layer names validation errors", `{"roles":{"reviewer":["zai/glm-5.4"]}}`, `{"roles":{"implementer":["glm"]}}`, `models: roles.implementer: "glm": must be provider/id`},
-		{"a null override leaves the file as the subject", `{"roles":{"reviewer":["glm-5.4"]}}`, `null`, `workflow-models.json: roles.reviewer: "glm-5.4": must be provider/id`},
+		{"the override layer names validation errors", `{"roles":{"reviewer":["zai/glm-5.4"]}}`, `{"roles":{"implementer":["glm/"]}}`, `models: roles.implementer: "glm/": must be provider/id`},
+		{"a null override leaves the file as the subject", `{"roles":{"reviewer":["glm-5.4/"]}}`, `null`, `workflow-models.json: roles.reviewer: "glm-5.4/": must be provider/id`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -599,7 +594,9 @@ func TestLoadDriverAndPrimary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load err = %v", err)
 	}
-	want := modelconfig.Config{Driver: "acp", Roles: map[role.Role][]string{role.Primary: {"zai/glm-5.4", "cloudflare-workers-ai/@cf/cloudflare/clef-flash"}}}
+	// The deprecated driver key stays decodable but selects nothing: models
+	// name their provider, and a bare id means an Antigravity model.
+	want := modelconfig.Config{Roles: map[role.Role][]string{role.Primary: {"zai/glm-5.4", "cloudflare-workers-ai/@cf/cloudflare/clef-flash"}}}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("Load = %+v\nwant %+v", cfg, want)
 	}
@@ -607,7 +604,7 @@ func TestLoadDriverAndPrimary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load override err = %v", err)
 	}
-	if want := (modelconfig.Config{Driver: "api", Roles: map[role.Role][]string{role.Primary: {}}}); !reflect.DeepEqual(cfg, want) {
+	if want := (modelconfig.Config{Roles: map[role.Role][]string{role.Primary: {}}}); !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("override = %+v\nwant %+v", cfg, want)
 	}
 	cfg, err = modelconfig.Load(dir, json.RawMessage(`{"driver":null,"roles":null}`))
@@ -617,15 +614,38 @@ func TestLoadDriverAndPrimary(t *testing.T) {
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("a null override must keep the file value: %+v, want %+v", cfg, want)
 	}
-	raw, err := json.Marshal(modelconfig.Config{Driver: "agy"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(raw) != `{"driver":"agy"}` {
-		t.Fatalf("json = %s", raw)
-	}
 	if raw, err := json.Marshal(modelconfig.Config{Roles: map[role.Role][]string{role.Primary: {"zai/a"}}}); err != nil || !strings.Contains(string(raw), `"primary":["zai/a"]`) {
 		t.Fatalf("json = %s (%v)", raw, err)
+	}
+	if raw, err := json.Marshal(modelconfig.Config{}); err != nil || string(raw) != `{}` {
+		t.Fatalf("a config with no driver marshals as {}: %s (%v)", raw, err)
+	}
+}
+
+func TestBareModelKeysBecomeAntigravity(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"driver":"api","roles":{"primary":["gemini-4-neon-high"],"reviewer":["zai/glm-5"]},"stages":{"research":["gemini-4-carbon"]}}`)
+	cfg, err := modelconfig.Load(dir, nil)
+	if err != nil {
+		t.Fatalf("a legacy bare id must load: %v", err)
+	}
+	if got := cfg.Chain(role.Primary); len(got) != 1 || got[0] != "antigravity/gemini-4-neon-high" {
+		t.Fatalf("primary = %v", got)
+	}
+	if got := cfg.Chain(role.Reviewer); len(got) != 1 || got[0] != "zai/glm-5" {
+		t.Fatalf("reviewer = %v", got)
+	}
+	if got := cfg.StageList(modelconfig.StageResearch); len(got) != 1 || got[0] != "antigravity/gemini-4-carbon" {
+		t.Fatalf("research = %v", got)
+	}
+	for key, want := range map[string]string{
+		"gemini-4-neon-high":  "antigravity/gemini-4-neon-high",
+		"provider/nested/id":  "provider/nested/id",
+		"antigravity/some-id": "antigravity/some-id",
+	} {
+		if got := modelconfig.NormalizeModelKey(key); got != want {
+			t.Fatalf("NormalizeModelKey(%q) = %q, want %q", key, got, want)
+		}
 	}
 }
 
@@ -640,7 +660,7 @@ func TestContextWindows(t *testing.T) {
 	if err != nil || cfg.ContextWindowFor("provider/a") != 0 || cfg.ContextWindowFor("provider/b") != 128000 {
 		t.Fatalf("override windows = %v, %v", cfg.ContextWindows, err)
 	}
-	for _, raw := range []string{`{"contextWindows":{"a":1}}`, `{"contextWindows":{"/a":1}}`, `{"contextWindows":{"p/":1}}`, `{"contextWindows":{"p/a":0}}`, `{"contextWindows":{"p/a":-1}}`, `{"contextWindows":{},"other":1}`} {
+	for _, raw := range []string{`{"contextWindows":{"/a":1}}`, `{"contextWindows":{"p/":1}}`, `{"contextWindows":{"p/a":0}}`, `{"contextWindows":{"p/a":-1}}`, `{"contextWindows":{},"other":1}`} {
 		if _, err := modelconfig.Load(dir, json.RawMessage(raw)); err == nil {
 			t.Errorf("accepted %s", raw)
 		}

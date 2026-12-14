@@ -176,6 +176,85 @@ func TestPushUserCommitsImmediately(t *testing.T) {
 	}
 }
 
+func TestPushAssistantCommitsImmediately(t *testing.T) {
+	c := New(testCommon())
+	c.PushAssistant("the handoff")
+	single := c.Items()[0].(*AssistantItem)
+	if !single.Final() || !single.Revealed() {
+		t.Fatalf("final = %v revealed = %v", single.Final(), single.Revealed())
+	}
+	if c.Backlog() {
+		t.Fatal("a pushed assistant block should not queue a reveal")
+	}
+	items := c.Settle()
+	if len(items) != 1 || items[0] != single {
+		t.Fatalf("items = %#v", items)
+	}
+	if text := plain(c.RenderSettled(80)); !strings.Contains(text, "the handoff") {
+		t.Fatalf("settled = %q", text)
+	}
+}
+
+func TestPushAssistantRejectsBlankText(t *testing.T) {
+	c := New(testCommon())
+	c.PushAssistant("")
+	c.PushAssistant("   \n\t ")
+	if !c.Empty() {
+		t.Fatalf("items = %d, want none", c.Len())
+	}
+}
+
+func TestPushAssistantFinalizesTheStreamingItem(t *testing.T) {
+	c := New(testCommon())
+	c.AppendAssistant("streamed so far")
+	streaming := c.Items()[0].(*AssistantItem)
+	c.PushAssistant("the handoff")
+	if !streaming.Final() {
+		t.Fatal("the pushed block should finalize the streamed one")
+	}
+	if c.Len() != 2 || c.Last() == streaming {
+		t.Fatalf("items = %d", c.Len())
+	}
+	if !itemFinal(c.Items()[1]) {
+		t.Fatal("the pushed block stayed open")
+	}
+}
+
+func TestPushAssistantRendersMarkdownAndReflows(t *testing.T) {
+	c := New(testCommon())
+	text := strings.Repeat("handoff body ", 20)
+	c.PushAssistant("## Findings\n\n" + text)
+	wide := plain(c.Render(120))
+	if !strings.Contains(wide, "Findings") || !strings.Contains(wide, "handoff body") {
+		t.Fatalf("render = %q", wide)
+	}
+	narrow := plain(c.Render(40))
+	if ansi.StringWidth(strings.Split(wide, "\n")[0]) > 120 {
+		t.Fatalf("wide render overflowed: %q", wide)
+	}
+	for _, line := range strings.Split(narrow, "\n") {
+		if got := ansi.StringWidth(line); got > 40 {
+			t.Fatalf("narrow line = %d: %q", got, line)
+		}
+	}
+	if rowsOf(narrow) <= rowsOf(wide) {
+		t.Fatalf("narrow rows = %d, wide rows = %d", rowsOf(narrow), rowsOf(wide))
+	}
+}
+
+func rowsOf(text string) int {
+	return strings.Count(text, "\n") + 1
+}
+
+func TestPushAssistantCarriesTheCurrentModel(t *testing.T) {
+	c := New(testCommon())
+	c.SetModelContext("gemini-4-neon-high", "", "agy")
+	c.PushAssistant("the handoff")
+	if got := c.Items()[0].(*AssistantItem).Model(); got != "gemini-4-neon-high" {
+		t.Fatalf("model = %q", got)
+	}
+}
+
 func TestCommitReadyStopsAtAnUnfinishedItem(t *testing.T) {
 	c := New(testCommon())
 	c.PushUser("question")
@@ -312,6 +391,107 @@ func TestClearResetsTheLabelState(t *testing.T) {
 	c.Append(newStub("agent-high", RoleMember, "answer"))
 	if strings.Count(plain(c.Render(120)), "◆") != 1 {
 		t.Fatal("the label state survived Clear")
+	}
+}
+
+func TestTrimKeepsTheHeaderAndTheLimit(t *testing.T) {
+	c := New(testCommon())
+	c.SetHeader("endmin dev")
+	first := newStub("", RoleMember, "first block")
+	c.Append(first)
+	for i := 0; i < 4; i++ {
+		c.PushNotice("info", "notice")
+	}
+	c.Settle()
+	c.RenderSettled(40)
+	if got := c.Trim(3); got != 2 {
+		t.Fatalf("trim = %d, want 2", got)
+	}
+	items := c.Items()
+	if len(items) != 4 {
+		t.Fatalf("items = %d, want the header plus 3", len(items))
+	}
+	if _, ok := items[0].(*HeaderItem); !ok {
+		t.Fatalf("items[0] = %T, want the header", items[0])
+	}
+	for _, item := range items {
+		if item == first {
+			t.Fatal("the oldest block survived the trim")
+		}
+	}
+	if got := c.Trim(3); got != 0 {
+		t.Fatalf("trim = %d, want 0 at the limit", got)
+	}
+	if got := c.Trim(0); got != 0 {
+		t.Fatalf("trim(0) = %d, want 0", got)
+	}
+}
+
+func TestTrimKeepsLiveItems(t *testing.T) {
+	c := New(testCommon())
+	for i := 0; i < 3; i++ {
+		c.PushNotice("info", "settled")
+	}
+	c.Settle()
+	c.RenderSettled(40)
+	live := newStub("", RoleMember, "live")
+	live.final = false
+	c.Append(live)
+	if got := c.Trim(1); got != 3 {
+		t.Fatalf("trim = %d, want the 3 settled blocks", got)
+	}
+	items := c.Items()
+	if len(items) != 1 || items[0] != live {
+		t.Fatalf("items = %v, want the live item kept", items)
+	}
+	if c.rendered != 0 || c.settled > 1 {
+		t.Fatalf("settled = %d rendered = %d", c.settled, c.rendered)
+	}
+	if got := c.Trim(1); got != 0 {
+		t.Fatalf("trim = %d, want nothing left to drop", got)
+	}
+}
+
+func TestTrimKeepsUnrenderedItems(t *testing.T) {
+	c := New(testCommon())
+	for i := 0; i < 4; i++ {
+		c.PushNotice("info", "settled but unrendered")
+	}
+	c.Settle()
+	if got := c.Trim(1); got != 0 {
+		t.Fatalf("trim = %d, want the unrendered blocks kept", got)
+	}
+	if c.Len() != 4 {
+		t.Fatalf("items = %d", c.Len())
+	}
+}
+
+func TestTrimEvictsTheBlockCache(t *testing.T) {
+	c := New(testCommon())
+	first := newStub("", RoleMember, "first block")
+	second := newStub("", RoleMember, "second block")
+	c.Append(first)
+	c.Append(second)
+	c.Settle()
+	c.RenderSettled(40)
+	c.Render(40)
+	if len(c.blocks) != 2 {
+		t.Fatalf("blocks = %d", len(c.blocks))
+	}
+	if got := c.Trim(1); got != 1 {
+		t.Fatalf("trim = %d, want 1", got)
+	}
+	if _, ok := c.blocks[first]; ok {
+		t.Fatal("the dropped block stayed cached")
+	}
+	if _, ok := c.blocks[second]; !ok {
+		t.Fatal("the kept block lost its cache")
+	}
+	if c.rendered != 1 || c.settled != 1 {
+		t.Fatalf("settled = %d rendered = %d", c.settled, c.rendered)
+	}
+	if view := plain(c.Render(40)); !strings.Contains(view, "second block") || strings.Contains(view, "first block") {
+		t.Fatalf("render = %q", view)
 	}
 }
 

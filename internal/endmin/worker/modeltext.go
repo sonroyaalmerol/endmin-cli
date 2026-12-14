@@ -63,10 +63,28 @@ func reviewChoices(antigravity, reviewers []string) string {
 	return strings.Join(parts, " or ")
 }
 
+// isAPIModel reports whether key addresses a model served by an "api" kind
+// provider. Model keys are canonical ("<provider>/<id>"), so the provider is
+// resolved from the configuration rather than guessed from the key shape.
+func isAPIModel(cfg modelconfig.Config, key string) bool {
+	norm := modelconfig.NormalizeModelKey(key)
+	provider, _, ok := strings.Cut(norm, "/")
+	if !ok {
+		return false
+	}
+	p, ok := modelconfig.LookupProvider(cfg.Providers, provider)
+	if !ok {
+		// Unconfigured providers fall back to the default "api" kind so that
+		// legacy configurations keep treating their model keys as API models.
+		return true
+	}
+	return p.TransportKind() == modelconfig.ProviderKindAPI
+}
+
 func reviewerChains(cfg modelconfig.Config) (agyIDs, reviewerKeys []string) {
 	agyIDs = cfg.AntigravityIDs(role.Reviewer)
 	for _, key := range cfg.Chain(role.Reviewer) {
-		if modelconfig.IsAntigravity(key) || modelconfig.IsPattern(key) {
+		if !isAPIModel(cfg, key) || modelconfig.IsPattern(key) {
 			continue
 		}
 		reviewerKeys = append(reviewerKeys, key)
@@ -99,5 +117,5 @@ func isReviewer(cfg modelconfig.Config, key string) bool {
 }
 
 func researchModel(cfg modelconfig.Config, key string) bool {
-	return key != "" && !modelconfig.IsAntigravity(key) && !isReviewer(cfg, key)
+	return key != "" && isAPIModel(cfg, key) && !isReviewer(cfg, key)
 }

@@ -30,9 +30,6 @@ const (
 	AntigravityOwn    = "own"
 	AntigravityShared = "shared"
 	AntigravityOff    = "off"
-
-	DriverAgy = "agy"
-	DriverAPI = "api"
 )
 
 var (
@@ -41,7 +38,6 @@ var (
 	ErrInvalidDataDir = errors.New("saas: the data directory is required")
 	ErrInvalidUserID  = errors.New("saas: the user identifier is invalid")
 	ErrInvalidMode    = errors.New("saas: the antigravity mode is invalid")
-	ErrInvalidDriver  = errors.New("saas: the driver is invalid")
 	ErrTenantBuild    = errors.New("saas: the tenant could not be built")
 )
 
@@ -52,7 +48,6 @@ type Options struct {
 	Accounts         *accounts.Store
 	Logger           *slog.Logger
 	AntigravityMode  string
-	DefaultDriver    string
 	AgyPath          string
 	AntigravityOAuth *agyoauth.Source
 	MaxRuns          int
@@ -70,7 +65,6 @@ type TenantSpec struct {
 	Workspace        string
 	Home             string
 	Antigravity      string
-	Driver           string
 	AgyPath          string
 	AntigravityOAuth *agyoauth.Source
 	MaxRuns          int
@@ -164,17 +158,6 @@ func Open(ctx context.Context, opts Options) (*Manager, error) {
 	case AntigravityOwn, AntigravityShared, AntigravityOff:
 	default:
 		return nil, ErrInvalidMode
-	}
-	if opts.DefaultDriver == "" {
-		opts.DefaultDriver = DriverAgy
-	}
-	if opts.AntigravityMode == AntigravityOff {
-		opts.DefaultDriver = DriverAPI
-	}
-	switch opts.DefaultDriver {
-	case DriverAgy, DriverAPI:
-	default:
-		return nil, ErrInvalidDriver
 	}
 	log := opts.Logger
 	if log == nil {
@@ -336,7 +319,6 @@ func (m *Manager) spec(user accounts.User) (TenantSpec, error) {
 		Workspace:   dirs["workspace"],
 		Home:        dirs["home"],
 		Antigravity: mode,
-		Driver:      m.opts.DefaultDriver,
 		AgyPath:     m.opts.AgyPath,
 		MaxRuns:     m.opts.MaxRuns,
 		FileSystem:  m.opts.FileSystem,
@@ -360,20 +342,15 @@ func buildTenant(spec TenantSpec) (*Tenant, error) {
 	if err != nil {
 		return nil, err
 	}
-	driver, err := tenantDriver(store, spec)
-	if err != nil {
-		return nil, errors.Join(err, store.Close())
-	}
 	options := []core.Option{
 		core.WithLogger(tenantLogger(spec)),
 		core.WithSettings(store),
 		core.WithAgentDir(spec.AgentDir),
-		core.WithDriver(driver),
+		core.WithAgyPath(tenantAgyPath(store, spec)),
 		core.WithEnv(spec.Env),
-	}
-	companion := tenantCompanion(driver, store, spec)
-	if companion != nil {
-		options = append(options, core.WithCompanionDriver(companion))
+		// Tenants never spawn arbitrary agent subprocesses, so acp providers are
+		// refused for catalogs, runtimes and workers alike.
+		core.WithoutACP(),
 	}
 	if spec.Antigravity == AntigravityOwn || spec.Antigravity == AntigravityOff {
 		options = append(options, core.WithHome(spec.Home))
@@ -403,7 +380,7 @@ func buildTenant(spec TenantSpec) (*Tenant, error) {
 		Settings:         store,
 		AntigravityOAuth: spec.AntigravityOAuth,
 		ProviderModels:   spec.ProviderModels,
-		AgyModels:        tenantAgyModels(c, spec, companion != nil || driver.Name() != DriverAPI),
+		AgyModels:        tenantAgyModels(c, spec, tenantAgyAvailable(store, spec)),
 		Tenant: &webui.Tenant{
 			Root:            spec.Workspace,
 			Username:        spec.Username,
@@ -442,25 +419,6 @@ func tenantAgyModels(c *core.Core, spec TenantSpec, available bool) interface {
 	return c.AgyCatalog()
 }
 
-func tenantDriver(store *settings.Store, spec TenantSpec) (core.Driver, error) {
-	name := spec.Driver
-	if models, err := store.ModelConfig(); err == nil {
-		if value := strings.TrimSpace(models.Driver); value == DriverAgy || value == DriverAPI {
-			name = value
-		}
-	}
-	if spec.Antigravity == AntigravityOff && name != DriverAPI {
-		name = DriverAPI
-	}
-	switch name {
-	case DriverAgy:
-		return core.AgyDriver(tenantAgyPath(store, spec)), nil
-	case DriverAPI:
-		return core.APIDriver(core.APIOptions{}), nil
-	}
-	return nil, ErrInvalidDriver
-}
-
 func tenantAgyPath(store *settings.Store, spec TenantSpec) string {
 	if spec.AgyPath != "" {
 		return spec.AgyPath
@@ -471,17 +429,12 @@ func tenantAgyPath(store *settings.Store, spec TenantSpec) string {
 	return ""
 }
 
-func tenantCompanion(driver core.Driver, store *settings.Store, spec TenantSpec) core.Driver {
-	if driver == nil {
-		return nil
-	}
-	agyPath := tenantAgyPath(store, spec)
-	available := false
-	if driver.Name() == DriverAPI {
-		_, err := exec.LookPath(cmp.Or(strings.TrimSpace(agyPath), "agy"))
-		available = err == nil
-	}
-	return core.CompanionFor(driver.Name(), agyPath, spec.Antigravity == AntigravityOff, available)
+// tenantAgyAvailable reports whether the agy executable a tenant would use
+// actually exists, so the web UI only advertises an antigravity catalog when the
+// binary is there to answer.
+func tenantAgyAvailable(store *settings.Store, spec TenantSpec) bool {
+	_, err := exec.LookPath(cmp.Or(strings.TrimSpace(tenantAgyPath(store, spec)), "agy"))
+	return err == nil
 }
 
 func (m *Manager) Evict(userID string) {
@@ -642,14 +595,4 @@ func ParseAntigravity(value string) (string, error) {
 		return AntigravityOff, nil
 	}
 	return "", ErrInvalidMode
-}
-
-func ParseDriver(value string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "", DriverAgy:
-		return DriverAgy, nil
-	case DriverAPI:
-		return DriverAPI, nil
-	}
-	return "", ErrInvalidDriver
 }

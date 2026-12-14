@@ -13,11 +13,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
@@ -60,7 +57,10 @@ type Model struct {
 }
 
 type State struct {
-	RunID    string         `json:"runId"`
+	RunID string `json:"runId"`
+	// Driver is deprecated and always empty: every provider is just a model now,
+	// so a run no longer has one transport. It stays in the payload until the
+	// remaining UI readers stop asking for it.
 	Driver   string         `json:"driver,omitempty"`
 	Status   string         `json:"status"`
 	Workflow workflow.State `json:"workflow"`
@@ -73,24 +73,25 @@ type Core struct {
 	runs   map[string]*Run
 	order  []string
 	closed bool
+
+	// agyCatalog is the single agy model catalog of this Core. It owns the
+	// cached `agy models` result, so listing models must reuse this instance
+	// instead of building a new catalog — and a new subprocess — per request.
+	agyCatalogOnce sync.Once
+	agyCatalog     *agycatalog.AgyCatalog
 }
 
 type Run struct {
-	id           string
-	core         *Core
-	host         *workflow.Host
-	rt           *agent.Runtime
-	companion    *agent.Runtime
-	bus          *pubsub.Bus[Event]
-	sub          *Subscription
-	agent        *agent.Subscription
-	companionSub *agent.Subscription
-	stop         context.CancelFunc
-	profile      *agyagent.Profile
-	driver       string
-	provider     string
-	model        string
-	effort       string
+	id         string
+	core       *Core
+	host       *workflow.Host
+	runtimes   []*agent.Runtime
+	runtimeSub []*agent.Subscription
+	bus        *pubsub.Bus[Event]
+	sub        *Subscription
+	stop       context.CancelFunc
+	model      string
+	effort     string
 
 	wg sync.WaitGroup
 
@@ -104,16 +105,6 @@ func New(opts ...Option) (*Core, error) {
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
-		}
-	}
-	if cfg.driver == nil {
-		cfg.driver = AgyDriver(cfg.agyPath)
-	}
-	if cfg.withoutAntigravity {
-		switch cfg.driver.Name() {
-		case "api", "acp":
-		default:
-			return nil, ErrAntigravityOff
 		}
 	}
 	if cfg.logger == nil {
@@ -218,6 +209,42 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		}
 		return errors.Join(cause, closeErr)
 	}
+	// Every provider is just a model: no runtime is started eagerly. The host asks
+	// the runtime manager which backend serves a model and starts one runtime per
+	// runtime key on demand, so api, antigravity and acp are all just models.
+	cfg, cfgErr := c.modelConfigOrFile()
+	if cfgErr != nil {
+		return nil, cleanup(cfgErr)
+	}
+	reg := c.registry(cfg)
+	// Runtimes start lazily, sometimes before the run that owns them exists:
+	// workflow.New may open the first session while StartRun is still building
+	// the run. Every started runtime is therefore buffered until the run exists
+	// and attached then, so the run subscribes to its events and answers its
+	// permission requests no matter when the backend was spawned.
+	var startedMu sync.Mutex
+	var started []*agent.Runtime
+	var target *Run
+	rm := &runtimeManager{
+		core:    c,
+		reg:     reg,
+		runID:   run.id,
+		cwd:     cwd,
+		addDirs: addDirs,
+	}
+	rm.setCallback(func(rt *agent.Runtime) {
+		startedMu.Lock()
+		r := target
+		if r == nil {
+			started = append(started, rt)
+			startedMu.Unlock()
+			return
+		}
+		startedMu.Unlock()
+		if err := r.attachRuntime(runCtx, rt); err != nil {
+			c.opts.logger.Warn("core: attach runtime", "run", r.id, "error", err)
+		}
+	})
 	hostOpts := workflow.Options{
 		AgentDir:      c.opts.agentDir,
 		Cwd:           cwd,
@@ -226,26 +253,16 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Pin:           task.Pin,
 		Effort:        run.effort,
 		BridgeCommand: c.opts.bridge,
-		AgentProfile:  run.profile,
-		ProviderName:  run.provider,
 		Logger:        c.opts.logger,
 		Events:        run.workflowEvent,
 		Policies:      c.policies(),
 		Runner:        c.runner(),
 		Env:           c.env(),
 		Doer:          c.opts.doer,
-		NoAntigravity: c.opts.withoutAntigravity,
-		Driver:        c.opts.driver.Name(),
 		Resume:        fromResume(task.Resume),
-	}
-	if c.opts.companion != nil {
-		companion := c.opts.companion
-		hostOpts.Companion = &workflow.CompanionRuntime{
-			Driver: companion.Name(),
-			Start: func(context.Context) (*agent.Runtime, *agyagent.Profile, error) {
-				return c.startCompanion(runCtx, run, companion, cwd, addDirs, defaults)
-			},
-		}
+		Models:        c.mergeExtraProviders(cfg),
+		Runtimes:      rm,
+		Registry:      reg,
 	}
 	if c.opts.settings != nil {
 		client := web.New()
@@ -254,21 +271,31 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		hostOpts.Secrets = c.opts.settings
 		hostOpts.Skills = c.opts.settings
 		hostOpts.Web = client
-		if c.opts.driver.Name() == workflow.DriverAPI || c.opts.companion != nil {
-			cfg, cfgErr := c.modelConfig()
-			if cfgErr != nil {
-				c.opts.logger.Warn("core: stage models", "error", cfgErr)
-			} else {
-				keys := llm.KeyResolver{Providers: cfg.Providers, AgentDir: c.opts.agentDir, Secrets: c.opts.settings}
-				hostOpts.Runnable = compositeRunnable(inventory.APIRunnable(runCtx, cfg, keys), c.opts.driver.Name(), c.opts.companion)
-			}
+	}
+	hostOpts.Runnable = reg.Runnable(runCtx)
+	if c.opts.starter == nil && strings.TrimSpace(task.Model) == "" {
+		if err := preflightStagesWithRegistry(runCtx, c.mergeExtraProviders(cfg), task.Pin, hostOpts.Runnable); err != nil {
+			return nil, cleanup(err)
 		}
 	}
-	host, err := workflow.New(runCtx, run.rt, hostOpts)
+	host, err := workflow.New(runCtx, nil, hostOpts)
 	if err != nil {
 		return nil, cleanup(err)
 	}
 	run.host = host
+	// The run now exists: from here on runtimes attach as they start, and the
+	// ones already started while workflow.New was opening its first session are
+	// attached now.
+	startedMu.Lock()
+	target = run
+	pending := started
+	started = nil
+	startedMu.Unlock()
+	for _, rt := range pending {
+		if err := run.attachRuntime(runCtx, rt); err != nil && !errors.Is(err, ErrClosed) {
+			return nil, cleanup(err)
+		}
+	}
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -299,133 +326,17 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, default
 	if err != nil {
 		return nil, err
 	}
-	driver := c.opts.driver
-	cfg, err := driver.Prepare(ctx, c.driverEnv(id, cwd, addDirs, defaults.model))
-	if err != nil {
-		return nil, err
-	}
-	rt, err := c.newRuntime(ctx, cwd, addDirs, cfg, defaults, true)
-	if err != nil {
-		return nil, err
-	}
 	run := &Run{
-		id:       id,
-		core:     c,
-		rt:       rt,
-		bus:      pubsub.New[Event](pubsub.DefaultBuffer),
-		profile:  cfg.profile,
-		driver:   driver.Name(),
-		provider: cfg.ProviderName,
-		model:    defaults.model,
-		effort:   defaults.effort,
+		id:     id,
+		core:   c,
+		bus:    pubsub.New[Event](pubsub.DefaultBuffer),
+		model:  defaults.model,
+		effort: defaults.effort,
 	}
 	run.sub = run.bus.Subscribe()
-	run.agent = rt.Subscribe()
-	run.wg.Go(func() {
-		run.forward(ctx)
-	})
+	// A runtime per model starts lazily instead of one eager primary runtime, so
+	// the run begins without a subprocess or profile.
 	return run, nil
-}
-
-func (c *Core) driverEnv(runID, cwd string, addDirs []string, model string) DriverEnv {
-	env := DriverEnv{
-		RunID:    runID,
-		AgentDir: c.opts.agentDir,
-		Home:     c.opts.home,
-		Cwd:      cwd,
-		AddDirs:  addDirs,
-		Model:    model,
-		Logger:   c.opts.logger,
-		Doer:     c.opts.doer,
-	}
-	if c.opts.driver != nil && c.opts.driver.Name() == workflow.DriverAPI && c.opts.companion != nil && c.opts.companion.Name() != workflow.DriverAPI {
-		env.AgyAvailable = true
-	}
-	if c.opts.settings != nil {
-		env.ModelConfig = c.modelConfig
-		env.Secrets = c.opts.settings
-	}
-	return env
-}
-
-func (c *Core) startCompanion(ctx context.Context, run *Run, driver Driver, cwd string, addDirs []string, defaults runDefaults) (*agent.Runtime, *agyagent.Profile, error) {
-	env := c.driverEnv(run.id, cwd, addDirs, pinForDriver(run.model, driver.Name()))
-	env.Companion = true
-	cfg, err := driver.Prepare(ctx, env)
-	if err != nil {
-		return nil, nil, err
-	}
-	rt, err := c.newRuntime(ctx, cwd, addDirs, cfg, defaults, false)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := run.attachCompanion(ctx, rt); err != nil {
-		return nil, nil, err
-	}
-	return rt, cfg.profile, nil
-}
-
-func pinForDriver(model, driver string) string {
-	model = strings.TrimSpace(model)
-	if model == "" {
-		return ""
-	}
-	if driver == workflow.DriverAPI {
-		if modelconfig.IsAntigravity(model) || !strings.Contains(model, "/") {
-			return ""
-		}
-		return model
-	}
-	if !modelconfig.IsAntigravity(model) && strings.Contains(model, "/") {
-		return ""
-	}
-	return model
-}
-
-func compositeRunnable(api failover.Runnable, primary string, companion Driver) failover.Runnable {
-	agyKind := primary != workflow.DriverAPI || (companion != nil && companion.Name() != workflow.DriverAPI)
-	return func(model string) (bool, string) {
-		if modelconfig.IsAntigravity(model) || !strings.Contains(model, "/") {
-			if agyKind {
-				return true, ""
-			}
-			return false, "the agy CLI is not available, so antigravity models cannot run"
-		}
-		if api == nil {
-			return true, ""
-		}
-		return api(model)
-	}
-}
-
-func (c *Core) newRuntime(ctx context.Context, cwd string, addDirs []string, cfg DriverConfig, defaults runDefaults, primary bool) (*agent.Runtime, error) {
-	starter := cfg.Starter
-	if primary && c.opts.starter != nil {
-		starter = c.opts.starter
-	}
-	cfg.Env = c.subprocessEnv(cfg.Env)
-	scratchDir := filepath.Join(c.opts.agentDir, "tmp")
-	if c.opts.withoutScratch {
-		scratchDir = ""
-	}
-	return agent.New(ctx, agent.Options{
-		Path:              cfg.Path,
-		Args:              cfg.Args,
-		RawArgs:           cfg.RawArgs,
-		Dir:               cwd,
-		Env:               cfg.Env,
-		ScratchDir:        scratchDir,
-		AddDirs:           addDirs,
-		Agent:             cfg.Agent,
-		GeminiDir:         cfg.GeminiDir,
-		LogFile:           cfg.LogFile,
-		ExpectVersion:     cfg.ExpectVersion,
-		Starter:           starter,
-		FileSystem:        c.opts.fileSystem,
-		CancelGrace:       defaults.cancelGrace,
-		PermissionTimeout: defaults.permissionTimeout,
-		Logger:            c.opts.logger,
-	})
 }
 
 func (c *Core) runner() workflow.Runner {
@@ -438,12 +349,18 @@ func (c *Core) runner() workflow.Runner {
 	return nil
 }
 
+// AgyCatalog returns the agy model catalog of this Core. The catalog caches the
+// `agy models` result, so it is built once and reused: building a fresh catalog on
+// every call would spawn a fresh `agy models` subprocess on every call.
 func (c *Core) AgyCatalog() *agycatalog.AgyCatalog {
-	runner := c.runner()
-	if runner == nil {
-		runner = worker.ExecRunner{}
-	}
-	return worker.NewAgyCatalog(runner)
+	c.agyCatalogOnce.Do(func() {
+		runner := c.runner()
+		if runner == nil {
+			runner = worker.ExecRunner{}
+		}
+		c.agyCatalog = worker.NewAgyCatalog(runner)
+	})
+	return c.agyCatalog
 }
 
 func (c *Core) subprocessEnv(base []string) []string {
@@ -583,8 +500,21 @@ func (c *Core) Runs() []*Run {
 	return out
 }
 
-func (c *Core) Driver() string {
-	return c.opts.driver.Name()
+// Registry returns the provider registry built from cfg for this Core. Callers
+// that hold a loaded configuration can ask it for models, runnability and
+// workers without knowing which transport serves a model.
+func (c *Core) Registry(cfg modelconfig.Config) *backend.Registry {
+	return c.registry(cfg)
+}
+
+// modelConfigOrFile loads the model configuration of this Core: the settings
+// store when one is configured, the workflow-models.json file in the agent dir
+// otherwise. It lets unified registry mode work with or without a settings store.
+func (c *Core) modelConfigOrFile() (modelconfig.Config, error) {
+	if c.opts.settings != nil {
+		return c.modelConfig()
+	}
+	return modelconfig.Load(c.opts.agentDir, nil)
 }
 
 func (c *Core) Home() string {
@@ -594,35 +524,61 @@ func (c *Core) Home() string {
 	return c.opts.home
 }
 
+// Models lists the models this Core may use. Every api, antigravity and acp model
+// is answered by the registry, so the caller never sees a transport distinction.
 func (c *Core) Models(ctx context.Context) ([]Model, error) {
 	if ctx == nil {
 		return nil, ErrNilContext
 	}
+	cfg, err := c.modelConfigOrFile()
+	if err != nil {
+		return nil, err
+	}
+	models, err := c.registry(cfg).Models(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(models) == 0 && c.opts.starter != nil {
+		// An injected starter is an in-process fake agent: the registry has no
+		// catalog to ask. A run that already started a runtime through that
+		// starter advertises its models on the live session, so ask the active
+		// runs first: probing would spawn a second runtime on the shared fake.
+		if active := c.activeModels(ctx); len(active) > 0 {
+			return active, nil
+		}
+		return c.probeModels(ctx)
+	}
+	out := make([]Model, 0, len(models))
+	for _, model := range models {
+		out = append(out, Model{ID: model.Key(), Name: model.Name})
+	}
+	return out, nil
+}
+
+// activeModels lists the models advertised by the runs that are already
+// alive, in run order. It lets a fake-starter Core answer from the runtime that
+// its runs started instead of spawning a fresh probe runtime.
+func (c *Core) activeModels(ctx context.Context) []Model {
 	c.mu.Lock()
 	runs := make([]*Run, 0, len(c.order))
-	for _, v := range slices.Backward(c.order) {
-		if run := c.runs[v]; run != nil {
+	for _, id := range c.order {
+		if run := c.runs[id]; run != nil && run.host != nil {
 			runs = append(runs, run)
 		}
 	}
 	c.mu.Unlock()
 	for _, run := range runs {
-		available, err := run.host.AvailableModels(ctx)
-		if err != nil || len(available) == 0 {
+		models, err := run.host.AvailableModels(ctx)
+		if err != nil || len(models) == 0 {
 			continue
 		}
-		return c.filterModels(convertModels(available)), nil
+		out := make([]Model, 0, len(models))
+		for _, model := range models {
+			out = append(out, Model{ID: model.ID, Name: model.Name})
+		}
+		return out
 	}
-	return c.probeModels(ctx)
-}
-
-func (c *Core) filterModels(models []Model) []Model {
-	if !c.opts.withoutAntigravity {
-		return models
-	}
-	return slices.DeleteFunc(models, func(model Model) bool {
-		return strings.HasPrefix(model.ID, "antigravity/")
-	})
+	return nil
 }
 
 func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
@@ -633,15 +589,11 @@ func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
 	defer errs.Join(&err, func() error {
 		return os.RemoveAll(dir)
 	})
-	defaults := resolveRunDefaults(Task{}, c.opts, c.settingValues())
-	probe, err := c.opts.driver.Prepare(ctx, c.driverEnv("", dir, nil, defaults.model))
+	rt, cleanup, err := c.probeRuntime(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	rt, err := c.newRuntime(ctx, dir, nil, probe, defaults, true)
-	if err != nil {
-		return nil, err
-	}
+	defer cleanup()
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 	defer cancel()
 	defer errs.Join(&err, func() error {
@@ -651,7 +603,7 @@ func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.filterModels(sessionModels(session)), nil
+	return sessionModels(session), nil
 }
 
 func sessionModels(session *agent.Session) []Model {
@@ -727,18 +679,46 @@ func (r *Run) Abort(ctx context.Context) error {
 }
 
 func (r *Run) RespondPermission(requestID, optionID string) error {
-	rt := r.host.ActiveRuntime()
-	if rt == nil {
+	candidates := r.permissionRuntimes()
+	if len(candidates) == 0 {
 		return ErrClosed
 	}
-	err := rt.RespondPermission(requestID, optionID)
-	if err == nil || !errors.Is(err, agent.ErrNotFound) {
-		return err
-	}
-	if other := r.host.OtherRuntime(); other != nil {
-		return other.RespondPermission(requestID, optionID)
+	var err error
+	for _, rt := range candidates {
+		// A permission request belongs to exactly one runtime, so an ErrNotFound
+		// just means this one was not the asker: keep looking.
+		err = rt.RespondPermission(requestID, optionID)
+		if err == nil || !errors.Is(err, agent.ErrNotFound) {
+			return err
+		}
 	}
 	return err
+}
+
+// permissionRuntimes lists every runtime that may have asked for a permission,
+// most recently used first. A run may hold one runtime per backend, so the
+// answer must reach whichever of them is currently prompting, not only the one
+// the host reports as active.
+func (r *Run) permissionRuntimes() []*agent.Runtime {
+	r.mu.Lock()
+	attached := slices.Clone(r.runtimes)
+	r.mu.Unlock()
+	out := make([]*agent.Runtime, 0, len(attached)+2)
+	seen := make(map[*agent.Runtime]bool, len(attached)+2)
+	add := func(rt *agent.Runtime) {
+		if rt == nil || seen[rt] {
+			return
+		}
+		seen[rt] = true
+		out = append(out, rt)
+	}
+	if r.host != nil {
+		add(r.host.ActiveRuntime())
+	}
+	for _, rt := range attached {
+		add(rt)
+	}
+	return out
 }
 
 func (r *Run) RespondUI(id, value string, ok bool) error {
@@ -801,7 +781,7 @@ func (r *Run) State() State {
 	case workflowState.Idle:
 		status = StatusIdle
 	}
-	return State{RunID: r.id, Driver: r.driver, Status: status, Workflow: workflowState}
+	return State{RunID: r.id, Status: status, Workflow: workflowState}
 }
 
 func (r *Run) Close(ctx context.Context) error {
@@ -814,27 +794,25 @@ func (r *Run) Close(ctx context.Context) error {
 		return nil
 	}
 	r.closed = true
-	companion := r.companion
-	companionSub := r.companionSub
+	runtimes := slices.Clone(r.runtimes)
+	subs := slices.Clone(r.runtimeSub)
 	r.mu.Unlock()
 	if r.stop != nil {
 		r.stop()
 	}
-	if r.agent != nil {
-		r.agent.Unsubscribe()
-	}
-	if companionSub != nil {
-		companionSub.Unsubscribe()
+	for _, sub := range subs {
+		if sub != nil {
+			sub.Unsubscribe()
+		}
 	}
 	var err error
 	if r.host != nil {
+		// The host owns the runtimes it started through the runtime manager and
+		// closes them, and their profiles, when it closes.
 		err = errors.Join(err, r.host.Close(ctx))
 	}
-	if r.rt != nil {
-		err = errors.Join(err, r.rt.Close(ctx))
-	}
-	if companion != nil {
-		err = errors.Join(err, companion.Close(ctx))
+	for _, rt := range runtimes {
+		err = errors.Join(err, rt.Close(ctx))
 	}
 	done := make(chan struct{})
 	go func() {
@@ -855,7 +833,10 @@ func (r *Run) workflowEvent(event workflow.Event) {
 	r.publishEvent(event.Type, event.SessionID, event.Time, event.Data)
 }
 
-func (r *Run) attachCompanion(ctx context.Context, rt *agent.Runtime) error {
+// attachRuntime subscribes a runtime the host started to the run event bus. A
+// run holds one runtime per backend, so every started runtime is forwarded, and
+// a runtime that arrives after the run closed is closed immediately.
+func (r *Run) attachRuntime(ctx context.Context, rt *agent.Runtime) error {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -863,18 +844,14 @@ func (r *Run) attachCompanion(ctx context.Context, rt *agent.Runtime) error {
 		defer cancel()
 		return errors.Join(ErrClosed, rt.Close(closeCtx))
 	}
-	r.companion = rt
-	r.companionSub = rt.Subscribe()
-	sub := r.companionSub
+	sub := rt.Subscribe()
+	r.runtimeSub = append(r.runtimeSub, sub)
+	r.runtimes = append(r.runtimes, rt)
 	r.mu.Unlock()
 	r.wg.Go(func() {
 		r.forwardFrom(ctx, sub)
 	})
 	return nil
-}
-
-func (r *Run) forward(ctx context.Context) {
-	r.forwardFrom(ctx, r.agent)
 }
 
 func (r *Run) forwardFrom(ctx context.Context, sub *agent.Subscription) {
@@ -915,12 +892,4 @@ func (r *Run) markFailed() {
 	r.mu.Lock()
 	r.failed = true
 	r.mu.Unlock()
-}
-
-func convertModels(models []workflow.Model) []Model {
-	out := make([]Model, 0, len(models))
-	for _, model := range models {
-		out = append(out, Model{ID: model.ID, Name: model.Name})
-	}
-	return out
 }

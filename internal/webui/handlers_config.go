@@ -20,7 +20,6 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	defaults := s.liveDefaults()
 	page := views.ConfigPage{
 		Page:           s.page(r.Context(), "Endmin // Config", "config"),
-		Driver:         s.core.Driver(),
 		AgentDir:       s.tenantLabel(s.opts.AgentDir),
 		DefaultModel:   defaults.Model,
 		DefaultEffort:  defaults.Effort,
@@ -82,12 +81,6 @@ type configGroupSpec struct {
 
 var configGroupSpecs = []configGroupSpec{
 	{
-		ID:          "driver",
-		Title:       "Driver",
-		Description: "How the agent process is started.",
-		Keys:        []string{"driver", "driver.command", "agy.path"},
-	},
-	{
 		ID:          "run-defaults",
 		Title:       "Run defaults",
 		Description: "Applied to every run unless the run overrides them.",
@@ -128,17 +121,7 @@ func (s *Server) configGroups(r *http.Request) ([]views.ConfigGroup, []views.Con
 		}
 		byKey[entry.Key] = configEntry(entry, s.configEntryWritable(r, entry.Key))
 	}
-	driver := byKey["driver"].Value
-	if driver == "" {
-		driver = s.core.Driver()
-	}
-	hidden := map[string]bool{"default.model": true}
-	if driver != "agy" && driver != "acp" {
-		hidden["driver.command"] = true
-	}
-	if driver != "agy" {
-		hidden["agy.path"] = true
-	}
+	hidden := map[string]bool{"default.model": true, "driver": true, "driver.command": true, "agy.path": true}
 	used := map[string]bool{}
 	groups := make([]views.ConfigGroup, 0, len(configGroupSpecs)+1)
 	for _, spec := range configGroupSpecs {

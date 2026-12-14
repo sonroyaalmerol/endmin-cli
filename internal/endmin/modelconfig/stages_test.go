@@ -118,7 +118,7 @@ func TestStagesValidate(t *testing.T) {
 		want string
 	}{
 		{"unknown stage", `{"stages":{"discover":["zai/a"]}}`, `stages: "discover": unknown stage`},
-		{"bad key", `{"stages":{"design":["glm"]}}`, `stages.design: "glm": must be provider/id`},
+		{"bad key", `{"stages":{"design":["glm/"]}}`, `stages.design: "glm/": must be provider/id`},
 		{"pattern", `{"stages":{"design":["zai/*"]}}`, `stages.design: "zai/*": patterns are not allowed`},
 		{"duplicate", `{"stages":{"design":["zai/a","zai/a"]}}`, `stages.design: "zai/a": duplicate entry`},
 		{"bad scope mode", `{"scope":{"mode":"loud"}}`, `scope: "loud"`},

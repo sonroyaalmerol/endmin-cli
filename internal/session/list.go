@@ -164,10 +164,15 @@ func readHeader(path string) (Header, error) {
 	}, closeErr
 }
 
+// journalInUse reports whether another handle holds the journal's lock. It
+// probes without creating the lock file, so listing a directory of journals
+// never leaves .lock files behind, and it never takes the lock it is asking
+// about. A concurrent open between this probe and a later Store.Open is still
+// caught there, because Open takes filelock.TryLock itself.
 func journalInUse(path string) bool {
-	unlock, err := filelock.TryLock(path + lockSuffix)
+	locked, err := filelock.IsLocked(path + lockSuffix)
 	if err != nil {
-		return errors.Is(err, filelock.ErrLocked)
+		return false
 	}
-	return unlock() != nil
+	return locked
 }

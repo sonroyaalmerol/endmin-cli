@@ -29,7 +29,6 @@ func TestStageListSkipsNoKeyModel(t *testing.T) {
 	var log eventLog
 	fx := newFixture(t, func(opts *Options) {
 		opts.AgentDir = agentDir
-		opts.Driver = DriverAPI
 		opts.Models = cfg
 		opts.Secrets = secrets
 		opts.Events = log.sink

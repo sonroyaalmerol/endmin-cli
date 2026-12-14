@@ -8,8 +8,6 @@ func StartupMapping() map[string]string {
 		"add-dir":            "add_dirs",
 		"agy":                "agy.path",
 		"cancel-grace":       "cancel.grace",
-		"driver":             "driver",
-		"driver-command":     "driver.command",
 		"effort":             "default.effort",
 		"fs":                 "fs.advertise",
 		"log-level":          "log.level",

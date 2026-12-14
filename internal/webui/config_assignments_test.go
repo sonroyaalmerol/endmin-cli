@@ -377,7 +377,7 @@ func seedCachedModels(s *Server, models ...core.Model) {
 	s.modelsMu.Unlock()
 }
 
-func TestModelOptionsAgyNoDuplicates(t *testing.T) {
+func TestModelOptionsAntigravityNoDuplicates(t *testing.T) {
 	s, store := newSettingsServer(t)
 	if err := store.SetModelConfig([]byte(`{"driver":"agy","stages":{"research":["antigravity/a"]}}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
@@ -391,25 +391,30 @@ func TestModelOptionsAgyNoDuplicates(t *testing.T) {
 	for _, option := range options {
 		values = append(values, option.ID)
 	}
-	if !slices.Equal(values, []string{"a", "b"}) {
-		t.Fatalf("model options = %v, want [a b]", values)
+	if !slices.Equal(values, []string{"antigravity/a", "antigravity/b"}) {
+		t.Fatalf("model options = %v, want [antigravity/a antigravity/b]", values)
 	}
 	for _, option := range options {
-		if option.ID == "a" && option.Name != "Alpha" {
-			t.Fatalf("option a name = %q", option.Name)
+		if option.ID == "antigravity/a" && option.Name != "Alpha" {
+			t.Fatalf("option antigravity/a name = %q", option.Name)
 		}
 	}
 }
 
-func TestModelOptionsAPISkipsAntigravity(t *testing.T) {
+func TestModelOptionsIncludeAntigravityModels(t *testing.T) {
 	s, store := newSettingsServer(t)
 	if err := store.SetModelConfig([]byte(`{"driver":"api","stages":{"research":["antigravity/a"]}}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
 	seedCachedModels(s, core.Model{ID: "a", Name: "Alpha"}, core.Model{ID: "b", Name: "Beta"})
-	for _, option := range s.modelOptions(t.Context()) {
-		if strings.HasPrefix(option.ID, "antigravity/") {
-			t.Fatalf("the api driver lists the antigravity option %q", option.ID)
+	options := s.modelOptions(t.Context())
+	values := make([]string, 0, len(options))
+	for _, option := range options {
+		values = append(values, option.ID)
+	}
+	for _, want := range []string{"antigravity/a", "antigravity/b"} {
+		if !slices.Contains(values, want) {
+			t.Fatalf("model options are missing %q: %v", want, values)
 		}
 	}
 }
@@ -582,7 +587,7 @@ func TestAssignmentCatalogAgyListingFailureFallsBackToRuntimeCheck(t *testing.T)
 	}
 }
 
-func TestAssignmentCatalogSkipsAgyModelsUnderTheAgyDriver(t *testing.T) {
+func TestAssignmentCatalogIncludesAgyModelsWithoutADriverGate(t *testing.T) {
 	var hits atomic.Int64
 	s, store := newSettingsServerOptions(t, func(o *Options) {
 		o.AgyModels = stubAgyModels{models: []ports.Model{{Provider: "antigravity", ID: "x"}}, hits: &hits}
@@ -591,11 +596,14 @@ func TestAssignmentCatalogSkipsAgyModelsUnderTheAgyDriver(t *testing.T) {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
 	cat := s.assignmentCatalog(t.Context())
-	if got := hits.Load(); got != 0 {
-		t.Fatalf("agy listings = %d, want 0 under the agy driver", got)
+	if got := hits.Load(); got == 0 {
+		t.Fatal("agy listings = 0, want the antigravity catalog to be probed")
 	}
 	if ok, reason := cat.runnable("antigravity/x", false); !ok {
 		t.Fatalf("antigravity/x is not runnable: %s", reason)
+	}
+	if ok, reason := cat.runnable("antigravity/x", true); !ok {
+		t.Fatalf("stage antigravity/x = (%v, %q)", ok, reason)
 	}
 }
 
@@ -614,15 +622,19 @@ func assignmentOptionsServer(t *testing.T) (*Server, *httptest.Server) {
 	fake := listingServer(t, &hits)
 	s, store := newSettingsServerOptions(t, func(o *Options) {
 		o.ProviderModels = inventory.NewProviderLister()
+		o.AgyModels = stubAgyModels{models: []ports.Model{
+			{Provider: "antigravity", ID: "a", Name: "Alpha"},
+			{Provider: "antigravity", ID: "b", Name: "Beta"},
+		}}
 	})
-	doc := fmt.Sprintf(`{"driver":"agy","providers":{"fake":{"baseURL":%q}}}`, fake.URL)
+	doc := fmt.Sprintf(`{"providers":{"fake":{"baseURL":%q}}}`, fake.URL)
 	if err := store.SetModelConfig([]byte(doc)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
 	if err := store.SetSecret(settings.ProviderSecretName("fake"), "fake-key"); err != nil {
 		t.Fatalf("SetSecret: %v", err)
 	}
-	seedCachedModels(s, core.Model{ID: "a", Name: "Alpha"}, core.Model{ID: "b", Name: "Beta"})
+	seedCachedModels(s, core.Model{ID: "antigravity/a", Name: "Alpha"}, core.Model{ID: "antigravity/b", Name: "Beta"})
 	return s, fake
 }
 

@@ -25,6 +25,14 @@ func bodyToolCall(id, title string) core.Event {
 	}}
 }
 
+// clickCell presses and releases the left button on one cell, which is how a
+// plain click reaches the app now that drag selection is wired in.
+func clickCell(t *testing.T, m Model, x, y int) Model {
+	t.Helper()
+	m = step(t, m, tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	return step(t, m, tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
+}
+
 func toolItems(t *testing.T, m Model) []*chat.ToolItem {
 	t.Helper()
 	out := make([]*chat.ToolItem, 0, 2)
@@ -77,7 +85,7 @@ func TestClickTogglesOneBlock(t *testing.T) {
 	if last.End <= top || last.Start-top >= m.viewH {
 		t.Fatalf("the tool span %#v is outside the viewport top %d height %d", last, top, m.viewH)
 	}
-	m = step(t, m, tea.MouseClickMsg{X: 3, Y: last.Start - top, Button: tea.MouseLeft})
+	m = clickCell(t, m, 3, last.Start-top)
 	tools := toolItems(t, m)
 	if len(tools) != 2 {
 		t.Fatalf("tools = %d", len(tools))
@@ -88,11 +96,11 @@ func TestClickTogglesOneBlock(t *testing.T) {
 	if !tools[1].Expanded() {
 		t.Fatal("the click did not expand the block")
 	}
-	m = step(t, m, tea.MouseClickMsg{X: 3, Y: m.viewH, Button: tea.MouseLeft})
+	m = clickCell(t, m, 3, m.viewH)
 	if !tools[1].Expanded() {
 		t.Fatal("a chrome click changed a block")
 	}
-	m = step(t, m, tea.MouseClickMsg{X: 3, Y: last.Start - top, Button: tea.MouseLeft})
+	m = clickCell(t, m, 3, last.Start-top)
 	if tools[1].Expanded() {
 		t.Fatal("the second click did not collapse the block")
 	}
@@ -151,7 +159,7 @@ func TestCtrlOResetsPerBlockToggles(t *testing.T) {
 	resizeApp(m, goldenSize{W: 100, H: 40})
 	_, spans, _ := m.tr.RenderView(m.width, 0, 0)
 	last := spans[len(spans)-1]
-	m = step(t, m, tea.MouseClickMsg{X: 3, Y: last.Start - m.viewportTop(), Button: tea.MouseLeft})
+	m = clickCell(t, m, 3, last.Start-m.viewportTop())
 	m = step(t, m, ctrlKey('o'))
 	for _, tool := range toolItems(t, m) {
 		if !tool.Expanded() {

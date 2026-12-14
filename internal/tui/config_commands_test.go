@@ -42,20 +42,19 @@ func hasCommitted(m Model, want string) bool {
 
 func TestSettingsEnumEdit(t *testing.T) {
 	m, cfg := newDialogApp(t)
-	cfg.seed("driver", "agy")
+	cfg.seed("log.level", "info")
 	m = runCommand(t, m, "/settings")
 	if m.ui.topSelector() == nil {
 		t.Fatalf("selector = %#v", m.ui.overlay.Top())
 	}
-	m = pickItem(t, m, "driver")
-	m = pickItem(t, m, "driver")
-	if got := cfg.value("driver"); got != "api" {
-		t.Fatalf("driver = %q", got)
+	m = pickItem(t, m, "log.level")
+	if got := cfg.value("log.level"); got != "warn" {
+		t.Fatalf("log.level = %q", got)
 	}
-	if !hasCall(cfg, "set driver=api") {
+	if !hasCall(cfg, "set log.level=warn") {
 		t.Fatalf("calls = %v", cfg.callsMade())
 	}
-	if !hasCommitted(m, "saved driver=api; restart endmin to apply") {
+	if !hasCommitted(m, "saved log.level=warn; restart endmin to apply") {
 		t.Fatalf("committed = %v", m.committed)
 	}
 	if m.ui.topSelector() == nil || m.ui.topSelector() == nil {
@@ -167,25 +166,28 @@ func TestSettingsEffortValidation(t *testing.T) {
 
 func TestSettingsOverrideWarning(t *testing.T) {
 	m, cfg := newDialogApp(t)
-	cfg.seedFlag("driver", "agy", "flag")
+	cfg.seedFlag("log.level", "warn", "flag")
 	m = runCommand(t, m, "/settings")
-	m.ui.topSelector().SetCursorID("driver")
+	m.ui.topSelector().SetCursorID("log.level")
 	m = step(t, m, enterKey())
-	if !hasCommitted(m, "driver is set by --driver") {
+	if !hasCommitted(m, "log.level is set by --log-level") {
 		t.Fatalf("committed = %v", m.committed)
+	}
+	if got := cfg.value("log.level"); got != "error" {
+		t.Fatalf("log.level = %q", got)
 	}
 }
 
 func TestSettingsCtrlRUnsets(t *testing.T) {
 	m, cfg := newDialogApp(t)
-	cfg.seed("driver.command", "npx agent")
+	cfg.seed("agy.path", "/opt/agy")
 	m = runCommand(t, m, "/settings")
-	m.ui.topSelector().SetCursorID("driver.command")
+	m.ui.topSelector().SetCursorID("agy.path")
 	m = step(t, m, ctrlKey('r'))
-	if !hasCall(cfg, "unset driver.command") {
+	if !hasCall(cfg, "unset agy.path") {
 		t.Fatalf("calls = %v", cfg.callsMade())
 	}
-	if !hasCommitted(m, "reset driver.command") {
+	if !hasCommitted(m, "reset agy.path") {
 		t.Fatalf("committed = %v", m.committed)
 	}
 	if m.ui.topSelector() == nil || m.ui.topSelector() == nil {
@@ -195,11 +197,11 @@ func TestSettingsCtrlRUnsets(t *testing.T) {
 
 func TestSettingsAskHeader(t *testing.T) {
 	m, cfg := newDialogApp(t)
-	cfg.seed("driver.command", "npx agent")
+	cfg.seed("agy.path", "/opt/agy")
 	m = runCommand(t, m, "/settings")
-	m = pickItem(t, m, "driver.command")
+	m = pickItem(t, m, "agy.path")
 	view := stripped(m.view())
-	for _, want := range []string{"driver.command", "Command used by the agy and acp drivers.", settingsAskHint} {
+	for _, want := range []string{"agy.path", "Path to the agy binary.", settingsAskHint} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("view = %q, want %q", view, want)
 		}
@@ -210,7 +212,7 @@ func TestSettingsAskHeader(t *testing.T) {
 }
 
 func TestSettingItemTagsAndDoc(t *testing.T) {
-	cfg := newFakeConfig().seedDefault("fs.advertise").seedFlag("driver", "agy", "flag")
+	cfg := newFakeConfig().seedDefault("fs.advertise").seedFlag("web.addr", "0.0.0.0:1", "flag")
 	entries, err := cfg.Settings()
 	if err != nil {
 		t.Fatal(err)
@@ -222,16 +224,16 @@ func TestSettingItemTagsAndDoc(t *testing.T) {
 	if got := seen["fs.advertise"]; got.Tag != "default restart" || !strings.Contains(got.Doc, "(default false)") {
 		t.Fatalf("item = %#v", got)
 	}
-	if got := seen["driver"]; got.Tag != "flag restart" || got.Value != "agy" {
+	if got := seen["web.addr"]; got.Tag != "flag restart" || got.Value != "0.0.0.0:1" {
 		t.Fatalf("item = %#v", got)
 	}
 }
 
 func TestSettingsTextEditRestart(t *testing.T) {
 	m, cfg := newDialogApp(t)
-	cfg.seed("driver.command", "agy --foo")
+	cfg.seed("agy.path", "agy --foo")
 	m = runCommand(t, m, "/settings")
-	m = pickItem(t, m, "driver.command")
+	m = pickItem(t, m, "agy.path")
 	if askTop(m) == nil {
 		t.Fatal("expected an ask prompt")
 	}
@@ -240,7 +242,7 @@ func TestSettingsTextEditRestart(t *testing.T) {
 	}
 	m.ed.setValue("acp --bar")
 	m = step(t, m, enterKey())
-	if !hasCall(cfg, "set driver.command=acp --bar") {
+	if !hasCall(cfg, "set agy.path=acp --bar") {
 		t.Fatalf("calls = %v", cfg.callsMade())
 	}
 	if !hasCommitted(m, "restart endmin to apply") {
@@ -278,92 +280,10 @@ func TestSettingsListEdit(t *testing.T) {
 	}
 }
 
-func TestDriverApiClosesDialog(t *testing.T) {
-	m, cfg := newDialogApp(t)
-	m = runCommand(t, m, "/driver api")
-	if m.ui.topSelector() != nil || m.ui.overlay.Len() != 0 || m.ui.ed.mask {
-		t.Fatalf("selector = %#v dialog = %#v", m.ui.topSelector(), m.ui.overlay.Top())
-	}
-	if !hasCall(cfg, "set driver=api") {
-		t.Fatalf("calls = %v", cfg.callsMade())
-	}
-	if !hasCommitted(m, "saved driver=api; restart endmin to apply") {
-		t.Fatalf("committed = %v", m.committed)
-	}
-}
-
-func TestDriverAcpPostsNoticeBeforePrompt(t *testing.T) {
-	m, _ := newDialogApp(t)
-	m.ed.setValue("draft")
-	m = runCommand(t, m, "/driver acp")
-	if !hasCommitted(m, "saved driver=acp; restart endmin to apply") {
-		t.Fatalf("committed = %v", m.committed)
-	}
-	if askTop(m) == nil {
-		t.Fatalf("dialog = %#v", m.ui.overlay.Top())
-	}
-	m = step(t, m, escKey())
-	if m.ui.overlay.Len() != 0 || m.ui.ed.mask {
-		t.Fatalf("dialog = %#v", m.ui.overlay.Top())
-	}
-}
-
-func TestDriverFlow(t *testing.T) {
-	m, cfg := newDialogApp(t)
-	m = runCommand(t, m, "/driver acp")
-	if got := cfg.value("driver"); got != "acp" {
-		t.Fatalf("driver = %q", got)
-	}
-	if askTop(m) == nil {
-		t.Fatal("expected the command prompt")
-	}
-	m.ed.setValue("npx agent")
-	m = step(t, m, enterKey())
-	if !hasCall(cfg, "set driver=acp") || !hasCall(cfg, "set driver.command=npx agent") {
-		t.Fatalf("calls = %v", cfg.callsMade())
-	}
-	if !hasCommitted(m, "restart endmin to apply") {
-		t.Fatalf("committed = %v", m.committed)
-	}
-}
-
-func TestDriverSelectorMarksCurrent(t *testing.T) {
-	m, cfg := newDialogApp(t)
-	cfg.seed("driver", "acp")
-	m = runCommand(t, m, "/driver")
-	if m.ui.topSelector() == nil {
-		t.Fatalf("selector = %#v", m.ui.overlay.Top())
-	}
-	found := false
-	for _, item := range m.ui.topSelector().Visible() {
-		if item.ID == "acp" && item.Label == "✓ acp" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("items = %#v", m.ui.topSelector().Visible())
-	}
-}
-
-func TestDriverRejectsUnknown(t *testing.T) {
-	m, cfg := newDialogApp(t)
-	m = runCommand(t, m, "/driver nonsense")
-	if calls := cfg.callsMade(); len(calls) != 0 {
-		t.Fatalf("calls = %v", calls)
-	}
-	if !hasCommitted(m, "unknown nonsense") {
-		t.Fatalf("committed = %v", m.committed)
-	}
-}
-
 func TestConfigCommandsUnavailable(t *testing.T) {
 	m := New(t.Context(), Options{Cwd: "/home/tester/project"})
 	m.listenHook = nil
 	m = runCommand(t, m, "/settings")
-	if !hasCommitted(m, "settings are not available") {
-		t.Fatalf("committed = %v", m.committed)
-	}
-	m = runCommand(t, m, "/driver")
 	if !hasCommitted(m, "settings are not available") {
 		t.Fatalf("committed = %v", m.committed)
 	}
@@ -386,7 +306,7 @@ func TestReloadRefreshesDefaultsAndModels(t *testing.T) {
 	if len(m.models) != 1 || m.models[0].ID != "new/model" {
 		t.Fatalf("models = %#v", m.models)
 	}
-	if !hasCommitted(m, "reloaded; driver changes need a restart") {
+	if !hasCommitted(m, "reloaded; restart-scoped settings need a restart") {
 		t.Fatalf("committed = %v", m.committed)
 	}
 }

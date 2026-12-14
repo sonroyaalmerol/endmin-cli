@@ -25,80 +25,12 @@ func newStore(t *testing.T) *settings.Store {
 	return store
 }
 
-func TestResolveDriver(t *testing.T) {
-	cases := []struct {
-		name    string
-		doc     string
-		value   string
-		overlay map[string]string
-		want    string
-	}{
-		{name: "default", want: driverAgy},
-		{name: "model config", doc: `{"driver":"acp"}`, want: driverACP},
-		{name: "db wins over the model config", doc: `{"driver":"acp"}`, value: "api", want: driverAPI},
-		{name: "flag wins over the db", value: "api", overlay: map[string]string{"driver": "acp"}, want: driverACP},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			store := newStore(t)
-			if tc.doc != "" {
-				if err := store.SetModelConfig([]byte(tc.doc)); err != nil {
-					t.Fatalf("set the model config: %v", err)
-				}
-			}
-			if tc.value != "" {
-				if err := store.Set("driver", tc.value); err != nil {
-					t.Fatalf("set the driver: %v", err)
-				}
-			}
-			effective := store
-			if tc.overlay != nil {
-				var err error
-				effective, err = store.WithOverlay(tc.overlay)
-				if err != nil {
-					t.Fatalf("overlay: %v", err)
-				}
-			}
-			got, err := resolveDriver(effective)
-			if err != nil {
-				t.Fatalf("resolveDriver: %v", err)
-			}
-			if got != tc.want {
-				t.Fatalf("resolveDriver() = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestDriverOption(t *testing.T) {
-	cases := []struct {
-		name    string
-		driver  string
-		command string
-		wantErr bool
-	}{
-		{name: "agy", driver: driverAgy},
-		{name: "acp", driver: driverACP, command: "node server.js"},
-		{name: "api", driver: driverAPI},
-		{name: "acp missing command", driver: driverACP, wantErr: true},
-		{name: "unknown", driver: "bogus", wantErr: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			option, err := driverOption(tc.driver, tc.command, "/usr/local/bin/agy")
-			if tc.wantErr {
-				if err == nil {
-					t.Fatal("expected error")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if option == nil {
-				t.Fatal("expected option")
-			}
-		})
+func TestParseFlagsRejectsDriverFlags(t *testing.T) {
+	for _, name := range []string{"--driver", "--driver-command", "--tenant-driver"} {
+		args := []string{name, "api"}
+		if _, _, err := parseFlags(args); err == nil {
+			t.Errorf("parseFlags(%v) succeeded, want an unknown flag error", args)
+		}
 	}
 }
 
@@ -114,7 +46,7 @@ func TestParseFlagsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseFlags: %v", err)
 	}
-	if cfg.oidcIssuer != "" || cfg.antigravity != "own" || cfg.tenantDriver != "agy" {
+	if cfg.oidcIssuer != "" || cfg.antigravity != "own" {
 		t.Fatalf("defaults = %+v", cfg)
 	}
 	if cfg.sessionTTL != 168*time.Hour {
@@ -168,7 +100,6 @@ func TestParseFlagsValidatesMultiUserConfig(t *testing.T) {
 		{"--oidc-issuer", "https://id.example.test", "--oidc-client-id", "endmin-web"},
 		{"--oidc-issuer", "https://id.example.test", "--oidc-client-id", "endmin-web", "--external-url", "not-a-url"},
 		{"--oidc-issuer", "https://id.example.test", "--oidc-client-id", "endmin-web", "--external-url", "https://agents.example.test", "--antigravity", "bogus"},
-		{"--oidc-issuer", "https://id.example.test", "--oidc-client-id", "endmin-web", "--external-url", "https://agents.example.test", "--tenant-driver", "acp"},
 		{"--oidc-issuer", "https://id.example.test", "--oidc-client-id", "endmin-web", "--external-url", "https://agents.example.test", "--session-ttl", "0s"},
 	}
 	for _, args := range cases {
@@ -318,49 +249,5 @@ func TestParseFlagsProviderAllowFromEnv(t *testing.T) {
 	}
 	if len(prefixes) != 2 {
 		t.Fatalf("prefixes = %v, want 2", prefixes)
-	}
-}
-
-func TestCompanionOption(t *testing.T) {
-	cases := []struct {
-		name           string
-		driver         string
-		agyPath        string
-		antigravityOff bool
-		found          bool
-		want           string
-	}{
-		{name: "agy pairs with api", driver: driverAgy, want: driverAPI},
-		{name: "acp pairs with api", driver: driverACP, want: driverAPI},
-		{name: "api pairs with agy", driver: driverAPI, found: true, want: driverAgy},
-		{name: "api keeps the configured path", driver: driverAPI, agyPath: "/opt/bin/agy", found: true, want: driverAgy},
-		{name: "api without the agy cli", driver: driverAPI, want: ""},
-		{name: "api with antigravity off", driver: driverAPI, antigravityOff: true, found: true, want: ""},
-		{name: "unknown driver", driver: "bogus", found: true, want: ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			original := lookPath
-			t.Cleanup(func() { lookPath = original })
-			lookPath = func(path string) (string, error) {
-				if tc.found && path != "agy" && tc.agyPath == "" {
-					t.Fatalf("looked up %q", path)
-				}
-				if tc.found {
-					return path, nil
-				}
-				return "", os.ErrNotExist
-			}
-			companion := companionOption(tc.driver, tc.agyPath, tc.antigravityOff)
-			if tc.want == "" {
-				if companion != nil {
-					t.Fatalf("companion = %q, want none", companion.Name())
-				}
-				return
-			}
-			if companion == nil || companion.Name() != tc.want {
-				t.Fatalf("companion = %v, want %q", companion, tc.want)
-			}
-		})
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -365,18 +366,44 @@ func TestSetModelAndEffort(t *testing.T) {
 	}, "the model and effort calls")
 }
 
-func TestWithoutAntigravityRefusesTheAgyDriver(t *testing.T) {
-	_, err := core.New(core.WithAgentDir(t.TempDir()), core.WithoutAntigravity())
-	if !errors.Is(err, core.ErrAntigravityOff) {
-		t.Fatalf("core.New error = %v, want the antigravity refusal", err)
-	}
-	c, err := core.New(core.WithAgentDir(t.TempDir()), core.WithoutAntigravity(), core.WithDriver(core.APIDriver(core.APIOptions{Models: []string{"zai/glm-5"}})))
+func TestWithoutAntigravityGatesTheRegistry(t *testing.T) {
+	c, err := core.New(core.WithAgentDir(t.TempDir()), core.WithoutAntigravity())
 	if err != nil {
-		t.Fatalf("core.New with the api driver: %v", err)
+		t.Fatalf("core.New with antigravity off: %v", err)
 	}
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
-	if got := c.Driver(); got != "api" {
-		t.Fatalf("Driver = %q, want api", got)
+	reg := c.Registry(modelconfig.Config{})
+	if !reg.Policy().DisableAntigravity {
+		t.Fatal("registry policy does not disable antigravity")
+	}
+	_, _, err = reg.Resolve("antigravity/gemini-3-pro")
+	if err == nil {
+		t.Fatal("Resolve(antigravity model) succeeded, want a policy refusal")
+	}
+	if !strings.Contains(err.Error(), "antigravity") {
+		t.Fatalf("Resolve error = %v, want an antigravity refusal", err)
+	}
+
+	// The same policy keeps acp providers away from deployments that ask for it.
+	off, err := core.New(core.WithAgentDir(t.TempDir()), core.WithoutACP())
+	if err != nil {
+		t.Fatalf("core.New with acp off: %v", err)
+	}
+	t.Cleanup(func() { _ = off.Close(context.Background()) })
+	acpReg := off.Registry(modelconfig.Config{Providers: map[string]modelconfig.Provider{
+		"my-agent": {Kind: modelconfig.ProviderKindACP, Command: "/usr/local/bin/agent"},
+	}})
+	if !acpReg.Policy().DisableACP {
+		t.Fatal("registry policy does not disable acp")
+	}
+	if _, _, err := acpReg.Resolve("my-agent/default"); err == nil {
+		t.Fatal("Resolve(acp model) succeeded, want a policy refusal")
+	} else if !strings.Contains(err.Error(), "acp") {
+		t.Fatalf("Resolve error = %v, want an acp refusal", err)
+	}
+	// Antigravity stays available when only acp is off.
+	if _, _, err := acpReg.Resolve("antigravity/gemini-3-pro"); err != nil {
+		t.Fatalf("Resolve(antigravity model) with acp off: %v", err)
 	}
 }
 
@@ -385,7 +412,7 @@ func TestWithoutAntigravityFiltersAntigravityModels(t *testing.T) {
 		core.WithAgentDir(t.TempDir()),
 		core.WithLogger(slog.New(slog.DiscardHandler)),
 		core.WithoutAntigravity(),
-		core.WithDriver(core.APIDriver(core.APIOptions{Models: []string{"antigravity/gemini-x", "zai/glm-5"}})),
+		core.WithProvider("zai", modelconfig.Provider{Models: []string{"glm-5"}}),
 	)
 	if err != nil {
 		t.Fatalf("core.New: %v", err)

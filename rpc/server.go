@@ -61,11 +61,13 @@ type runHandle struct {
 
 type Options struct {
 	Settings *settings.Store
+	Model    string
 }
 
 type Server struct {
 	core     *core.Core
 	settings *settings.Store
+	model    string
 	out      *encoder
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -92,6 +94,7 @@ func ServeWithOptions(ctx context.Context, r io.Reader, w io.Writer, c *core.Cor
 	s := &Server{
 		core:     c,
 		settings: opts.Settings,
+		model:    strings.TrimSpace(opts.Model),
 		out:      newEncoder(w),
 		ctx:      serverCtx,
 		cancel:   cancel,
@@ -219,11 +222,18 @@ func (s *Server) startRun(cmd command) {
 		s.respondError(cmd, ErrEmptyTask)
 		return
 	}
+	model := strings.TrimSpace(cmd.Model)
+	pin := ""
+	if model == "" && s.model != "" {
+		model = s.model
+		pin = s.model
+	}
 	run, err := s.core.StartRun(s.ctx, core.Task{
 		Text:    text,
 		Cwd:     cmd.Cwd,
 		AddDirs: cmd.AddDirs,
-		Model:   cmd.Model,
+		Model:   model,
+		Pin:     pin,
 		Effort:  cmd.Effort,
 	})
 	if err != nil {

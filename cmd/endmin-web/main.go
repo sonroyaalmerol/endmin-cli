@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -12,7 +11,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -24,7 +22,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/saas"
@@ -49,60 +46,9 @@ const (
 	antigravityClientIDEnv = "ENDMIN_ANTIGRAVITY_CLIENT_ID"
 	antigravitySecretEnv   = "ENDMIN_ANTIGRAVITY_CLIENT_SECRET"
 	discoveryTimeout       = 15 * time.Second
-
-	driverAgy = "agy"
-	driverACP = "acp"
-	driverAPI = "api"
 )
 
-var (
-	errRestart = errors.New("restart requested")
-	lookPath   = exec.LookPath
-)
-
-func resolveDriver(store *settings.Store) (string, error) {
-	entry, err := store.Get("driver")
-	if err != nil {
-		return "", err
-	}
-	if entry.Source != settings.SourceDefault {
-		return entry.Value, nil
-	}
-	models, err := store.ModelConfig()
-	if err != nil {
-		return "", err
-	}
-	if value := strings.TrimSpace(models.Driver); value != "" {
-		return value, nil
-	}
-	return entry.Value, nil
-}
-
-func driverOption(name, command, agyPath string) (core.Option, error) {
-	switch name {
-	case driverAgy:
-		return core.WithDriver(core.AgyDriver(agyPath)), nil
-	case driverACP:
-		fields := strings.Fields(command)
-		if len(fields) == 0 {
-			return nil, errors.New("driver acp: --driver-command is required")
-		}
-		return core.WithDriver(core.ACPDriver(fields[0], fields[1:]...)), nil
-	case driverAPI:
-		return core.WithDriver(core.APIDriver(core.APIOptions{})), nil
-	default:
-		return nil, fmt.Errorf("driver %q: unknown; use %s, %s or %s", name, driverAgy, driverACP, driverAPI)
-	}
-}
-
-func companionOption(name, agyPath string, antigravityOff bool) core.Driver {
-	available := true
-	if name == driverAPI {
-		_, err := lookPath(cmp.Or(strings.TrimSpace(agyPath), "agy"))
-		available = err == nil
-	}
-	return core.CompanionFor(name, agyPath, antigravityOff, available)
-}
+var errRestart = errors.New("restart requested")
 
 func main() {
 	err := run(os.Args[1:])
@@ -136,6 +82,7 @@ func reExec() {
 
 type config struct {
 	agentDir      string
+	model         string
 	oidcIssuer    string
 	oidcClientID  string
 	oidcSecret    string
@@ -152,7 +99,6 @@ type config struct {
 	acrValues     []string
 	dataDir       string
 	antigravity   string
-	tenantDriver  string
 	agyClientID   string
 	agySecret     string
 	providerAllow []string
@@ -166,10 +112,8 @@ func parseFlags(args []string) (config, *flag.FlagSet, error) {
 	flags.SetOutput(os.Stderr)
 	flags.String("addr", "", "listen address (default: the settings db, then 127.0.0.1:7878)")
 	flags.String("agy", "", "path to the agy binary (default: the settings db)")
-	flags.String("driver", "", "primary driver: agy, acp or api (default: the settings db)")
-	flags.String("driver-command", "", "command the acp driver runs (default: the settings db)")
 	flags.StringVar(&cfg.agentDir, "agent-dir", "", "agent state directory")
-	flags.String("model", "", "default model (default: the settings db)")
+	flags.StringVar(&cfg.model, "model", "", "default model (default: the settings db)")
 	flags.String("effort", "", "default effort level (default: the settings db)")
 	flags.Duration("permission-timeout", 0, "permission response timeout (default: the settings db)")
 	flags.Duration("cancel-grace", 0, "cancel grace period (default: the settings db)")
@@ -195,7 +139,6 @@ func parseFlags(args []string) (config, *flag.FlagSet, error) {
 	flags.Var(&acrValues, "oidc-acr-values", "requested authentication context class, repeatable")
 	flags.StringVar(&cfg.dataDir, "data-dir", "", "tenant data directory (default: <agent-dir>/tenants)")
 	flags.StringVar(&cfg.antigravity, "antigravity", "own", "antigravity mode per tenant: own, shared (admins only) or off")
-	flags.StringVar(&cfg.tenantDriver, "tenant-driver", "agy", "default tenant driver: agy or api")
 	var providerAllow stringList
 	flags.Var(&providerAllow, "provider-allow-cidr", "CIDR or IP tenants may use as a provider base URL target, repeatable (or ENDMIN_PROVIDER_ALLOW_CIDR, comma-separated)")
 	flags.Bool("secure-cookies", false, "mark cookies Secure (default: true when the external URL is https)")
@@ -214,6 +157,7 @@ func parseFlags(args []string) (config, *flag.FlagSet, error) {
 		}
 	}
 	cfg.dataDir = strings.TrimSpace(cfg.dataDir)
+	cfg.model = strings.TrimSpace(cfg.model)
 	secureSet := false
 	flags.Visit(func(f *flag.Flag) {
 		if f.Name == "secure-cookies" {
@@ -284,9 +228,6 @@ func validateConfig(cfg config) error {
 	if _, err := saas.ParseAntigravity(cfg.antigravity); err != nil {
 		return err
 	}
-	if _, err := saas.ParseDriver(cfg.tenantDriver); err != nil {
-		return err
-	}
 	if _, err := parseAllow(cfg.providerAllow); err != nil {
 		return err
 	}
@@ -338,19 +279,7 @@ func run(args []string) (err error) {
 	if cfg.oidcIssuer != "" {
 		return runMultiUser(cfg, agentDirPath, store, logger)
 	}
-	driverName, err := resolveDriver(store)
-	if err != nil {
-		return err
-	}
-	driverCommand, err := store.String("driver.command")
-	if err != nil {
-		return err
-	}
 	agyPath, err := store.String("agy.path")
-	if err != nil {
-		return err
-	}
-	driver, err := driverOption(driverName, driverCommand, agyPath)
 	if err != nil {
 		return err
 	}
@@ -358,10 +287,14 @@ func run(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	options := []core.Option{core.WithLogger(logger), core.WithSettings(store), core.WithAgentDir(agentDirPath), driver}
-	companion := companionOption(driverName, agyPath, false)
-	if companion != nil {
-		options = append(options, core.WithCompanionDriver(companion))
+	options := []core.Option{
+		core.WithLogger(logger),
+		core.WithSettings(store),
+		core.WithAgentDir(agentDirPath),
+		core.WithAgyPath(agyPath),
+	}
+	if cfg.model != "" {
+		options = append(options, core.WithModel(cfg.model))
 	}
 	if fileSystem {
 		options = append(options, core.WithFileSystem(true))
@@ -399,12 +332,6 @@ func run(args []string) (err error) {
 		return err
 	}
 	restartCh := make(chan struct{}, 1)
-	var agyModels interface {
-		Models(context.Context) ([]ports.Model, error)
-	}
-	if companion != nil || driverName != driverAPI {
-		agyModels = c.AgyCatalog()
-	}
 	webServer := webui.New(c, webui.Options{
 		Logger:            logger,
 		AgentDir:          agentDirPath,
@@ -417,7 +344,7 @@ func run(args []string) (err error) {
 		MaxRuns:           maxRuns,
 		Settings:          store,
 		ProviderModels:    inventory.NewProviderLister(),
-		AgyModels:         agyModels,
+		AgyModels:         c.AgyCatalog(),
 		Restart: func() error {
 			select {
 			case restartCh <- struct{}{}:
@@ -546,13 +473,6 @@ func runMultiUser(cfg config, agentDir string, store *settings.Store, logger *sl
 	if err != nil {
 		return err
 	}
-	driver, err := saas.ParseDriver(cfg.tenantDriver)
-	if err != nil {
-		return err
-	}
-	if mode == saas.AntigravityOff {
-		driver = saas.DriverAPI
-	}
 	agyPath, err := store.String("agy.path")
 	if err != nil {
 		return err
@@ -595,7 +515,6 @@ func runMultiUser(cfg config, agentDir string, store *settings.Store, logger *sl
 		Accounts:         accountStore,
 		Logger:           logger,
 		AntigravityMode:  mode,
-		DefaultDriver:    driver,
 		AgyPath:          agyPath,
 		AntigravityOAuth: agyOAuth,
 		MaxRuns:          maxRuns,

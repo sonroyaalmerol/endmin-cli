@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
@@ -53,23 +54,68 @@ type ImplementResult struct {
 type ImplementInput struct {
 	Key    string
 	Prompt string
+	RunID  string
 	Cwd    string
 	Feed   *Feed
 	Mount  *llm.Mount
 }
 
 func RunImplementer(ctx context.Context, runner Runner, cfg Config, client *llm.Client, in ImplementInput) (ImplementResult, error) {
-	if modelconfig.IsAntigravity(in.Key) {
-		if cfg.NoAntigravity {
+	reg := cfg.Registry
+	if reg == nil {
+		reg = backend.NewRegistry(backend.Deps{
+			Config:  cfg.Models,
+			Secrets: cfg.Secrets,
+		})
+	}
+	b, ref, err := reg.Resolve(in.Key)
+	if err != nil {
+		if reg.Policy().DisableAntigravity && modelconfig.IsAntigravity(in.Key) {
 			return ImplementResult{}, agycatalog.ErrAntigravityDisabled
 		}
-		return runAntigravityImplementer(ctx, runner, modelconfig.AntigravityID(in.Key), in.Prompt, in.Cwd, in.Feed)
+		return ImplementResult{}, err
 	}
-	ref, err := modelRef(in.Key)
+	switch b.Kind() {
+	case backend.KindAntigravity:
+		return runAntigravityImplementer(ctx, runner, ref.ID, in.Prompt, in.Cwd, in.Feed)
+	case backend.KindACP:
+		return runACPImplementer(ctx, b, ref, in)
+	default:
+		return runLLMImplementer(ctx, client, ref, in.Prompt, in.Cwd, in.Feed, in.Mount, cfg.Models.ShellGuardConfig().Mode, cfg.Env)
+	}
+}
+
+// runACPImplementer drives one unattended ACP worker turn through the backend,
+// so acp models reach implementer parity with agy and api ones.
+func runACPImplementer(ctx context.Context, b backend.Backend, ref ports.ModelRef, in ImplementInput) (ImplementResult, error) {
+	res, err := b.ExecuteWorker(ctx, backend.WorkerRequest{
+		Model:    ref.ID,
+		Prompt:   in.Prompt,
+		RunID:    in.RunID,
+		Cwd:      in.Cwd,
+		ReadOnly: false,
+	})
 	if err != nil {
 		return ImplementResult{}, err
 	}
-	return runLLMImplementer(ctx, client, ref, in.Prompt, in.Cwd, in.Feed, in.Mount, cfg.Models.ShellGuardConfig().Mode, cfg.Env)
+	out := ImplementResult{Killed: res.Killed, Text: strings.TrimSpace(res.Text)}
+	if in.Feed != nil && out.Text != "" {
+		in.Feed.Add(clip(out.Text, errorTailRunes))
+	}
+	if res.Code == 0 && !res.Killed {
+		out.OK = true
+		return out, nil
+	}
+	out.Error = strings.TrimSpace(res.Stderr)
+	if out.Error == "" {
+		if res.Killed {
+			out.Error = ErrImplementerTimedOut
+		} else {
+			out.Error = ErrImplementerUnfinished
+		}
+	}
+	out.Error = tailRunes(out.Error, errorTailRunes)
+	return out, nil
 }
 
 func modelRef(key string) (ports.ModelRef, error) {
@@ -310,7 +356,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			feed.Add(note)
 		}
 		model = candidate
-		result, lastRunErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, Prompt: prompt, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID)})
+		result, lastRunErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID)})
 		feed.Finish(implementFeedSummary(result, lastRunErr))
 		if lastRunErr != nil {
 			failures = append(failures, implementerFailure{model: candidate, err: lastRunErr.Error()})

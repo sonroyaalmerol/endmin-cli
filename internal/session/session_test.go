@@ -315,6 +315,42 @@ func TestListFiltersSortsAndReportsInUse(t *testing.T) {
 	}
 }
 
+func TestListDoesNotCreateLockFiles(t *testing.T) {
+	store := newStore(t)
+	cwd := t.TempDir()
+	journal, err := store.Create(cwd, nil, "idle session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := journal.Path()
+	if err := journal.Close(true); err != nil {
+		t.Fatal(err)
+	}
+	// An unlocked journal must be reported as free without the probe taking or
+	// creating the lock file: listing is a read-only operation.
+	lockPath := path + ".lock"
+	if err := os.Remove(lockPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	infos, err := store.List(cwd, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(infos) != 1 || infos[0].InUse {
+		t.Fatalf("infos = %+v, want one idle session", infos)
+	}
+	latest, err := store.Latest(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest == nil || latest.InUse {
+		t.Fatalf("latest = %+v, want an idle session", latest)
+	}
+	if _, err := os.Stat(lockPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("List/Latest created the lock file: stat = %v", err)
+	}
+}
+
 func TestListCapsAt500(t *testing.T) {
 	store := newStore(t)
 	cwd := t.TempDir()

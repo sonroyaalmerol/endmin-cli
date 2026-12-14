@@ -537,7 +537,7 @@ func TestStartRunShowsTheStageModelErrorInTheComposer(t *testing.T) {
 		core.WithAgentDir(t.TempDir()),
 		core.WithLogger(logger),
 		core.WithSettings(store),
-		core.WithDriver(core.APIDriver(core.APIOptions{})),
+		core.WithoutAntigravity(),
 	)
 	if err != nil {
 		t.Fatal(err)

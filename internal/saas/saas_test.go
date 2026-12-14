@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
@@ -166,7 +166,7 @@ func TestTenantEnvSharedKeepsOperatorHome(t *testing.T) {
 	if err != nil {
 		t.Skip("no user home directory")
 	}
-	m := testManager(t, Options{AntigravityMode: AntigravityShared, DefaultDriver: DriverAgy})
+	m := testManager(t, Options{AntigravityMode: AntigravityShared})
 	admin := true
 	user := testUser(t, testAccounts(t), "shared", &admin)
 	entry, err := m.acquire(t.Context(), user)
@@ -193,7 +193,7 @@ func TestTenantEnvSharedKeepsOperatorHome(t *testing.T) {
 }
 
 func TestTenantSharedNonAdminUsesOwn(t *testing.T) {
-	m := testManager(t, Options{AntigravityMode: AntigravityShared, DefaultDriver: DriverAgy})
+	m := testManager(t, Options{AntigravityMode: AntigravityShared})
 	notAdmin := false
 	user := testUser(t, testAccounts(t), "shared-non-admin", &notAdmin)
 	if user.Admin {
@@ -274,8 +274,8 @@ func TestTenantAntigravityOAuthOnlyForOwnMode(t *testing.T) {
 	}
 }
 
-func TestAntigravityOffForcesAPIDriver(t *testing.T) {
-	m := testManager(t, Options{AntigravityMode: AntigravityOff, DefaultDriver: DriverAgy})
+func TestAntigravityOffDisablesTheBackend(t *testing.T) {
+	m := testManager(t, Options{AntigravityMode: AntigravityOff})
 	user := testUser(t, testAccounts(t), "off", nil)
 	entry, err := m.acquire(t.Context(), user)
 	if err != nil {
@@ -283,11 +283,50 @@ func TestAntigravityOffForcesAPIDriver(t *testing.T) {
 	}
 	entry.inflight.Add(-1)
 	defer m.Evict(user.ID)
-	if entry.tenant.Core.Driver() != DriverAPI {
-		t.Fatalf("driver = %q, want api", entry.tenant.Core.Driver())
+	policy := entry.tenant.Core.Registry(modelconfig.Config{}).Policy()
+	if !policy.DisableAntigravity {
+		t.Fatal("antigravity is not disabled for an off-mode tenant")
+	}
+	if !policy.DisableACP {
+		t.Fatal("acp is not disabled for an off-mode tenant")
 	}
 	if entry.tenant.Spec.Antigravity != AntigravityOff {
 		t.Fatalf("mode = %q", entry.tenant.Spec.Antigravity)
+	}
+	if _, _, err := entry.tenant.Core.Registry(modelconfig.Config{}).Resolve("antigravity/some-model"); err == nil {
+		t.Fatal("an off-mode tenant still resolves antigravity models")
+	}
+}
+
+func TestEveryTenantDisablesACP(t *testing.T) {
+	for _, mode := range []string{AntigravityOwn, AntigravityShared, AntigravityOff} {
+		t.Run(mode, func(t *testing.T) {
+			m := testManager(t, Options{AntigravityMode: mode})
+			admin := true
+			user := testUser(t, testAccounts(t), "acp-"+mode, &admin)
+			entry, err := m.acquire(t.Context(), user)
+			if err != nil {
+				t.Fatalf("acquire: %v", err)
+			}
+			entry.inflight.Add(-1)
+			defer m.Evict(user.ID)
+			cfg := modelconfig.Config{Providers: map[string]modelconfig.Provider{
+				"tenant-agent": {Kind: modelconfig.ProviderKindACP, Command: "/bin/sh"},
+			}}
+			registry := entry.tenant.Core.Registry(cfg)
+			if !registry.Policy().DisableACP {
+				t.Fatal("the tenant does not disable acp")
+			}
+			if _, _, err := registry.Resolve("tenant-agent/some-model"); err == nil {
+				t.Fatal("the tenant resolved an acp model despite the policy")
+			}
+			if ok, reason := registry.Runnable(t.Context())("tenant-agent/some-model"); ok || !strings.Contains(reason, "acp") {
+				t.Fatalf("runnable = %v, %q; want the acp policy to refuse the model", ok, reason)
+			}
+			if mode != AntigravityOff && registry.Policy().DisableAntigravity {
+				t.Fatal("antigravity is disabled outside off mode")
+			}
+		})
 	}
 }
 
@@ -299,10 +338,7 @@ func TestManagerValidation(t *testing.T) {
 	if _, err := Open(t.Context(), Options{DataDir: dir, AntigravityMode: "bogus"}); !errors.Is(err, ErrInvalidMode) {
 		t.Fatalf("err = %v, want ErrInvalidMode", err)
 	}
-	if _, err := Open(t.Context(), Options{DataDir: dir, DefaultDriver: "acp"}); !errors.Is(err, ErrInvalidDriver) {
-		t.Fatalf("err = %v, want ErrInvalidDriver", err)
-	}
-	if _, err := Open(t.Context(), Options{DataDir: dir, AntigravityMode: AntigravityOff, DefaultDriver: DriverAgy}); err != nil {
+	if _, err := Open(t.Context(), Options{DataDir: dir, AntigravityMode: AntigravityOff}); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	info, err := os.Stat(dir)
@@ -983,22 +1019,42 @@ func TestAntigravityHomeModes(t *testing.T) {
 	}
 }
 
-func TestTenantCompanionFollowsTheDriver(t *testing.T) {
-	store, err := settings.Open(t.TempDir())
+func TestTenantRegistryTreatsEveryKindAsAModel(t *testing.T) {
+	m := testManager(t, Options{AntigravityMode: AntigravityOwn})
+	user := testUser(t, testAccounts(t), "registry-kinds", nil)
+	entry, err := m.acquire(t.Context(), user)
 	if err != nil {
-		t.Fatalf("settings.Open: %v", err)
+		t.Fatalf("acquire: %v", err)
 	}
-	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Errorf("close: %v", err)
-		}
-	})
-	spec := TenantSpec{Antigravity: AntigravityOwn}
-	if companion := tenantCompanion(core.AgyDriver(""), store, spec); companion == nil || companion.Name() != DriverAPI {
-		t.Fatalf("agy companion = %v, want api", companion)
+	entry.inflight.Add(-1)
+	defer m.Evict(user.ID)
+	cfg := modelconfig.Config{Providers: map[string]modelconfig.Provider{
+		"local-api": {BaseURL: "https://api.example.test/v1", APIKeyEnv: "LOCAL_API_KEY"},
+	}}
+	registry := entry.tenant.Core.Registry(cfg)
+	apiBackend, ref, err := registry.Resolve("local-api/some-model")
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
 	}
-	off := TenantSpec{Antigravity: AntigravityOff}
-	if companion := tenantCompanion(core.APIDriver(core.APIOptions{}), store, off); companion != nil {
-		t.Fatalf("off companion = %q, want none", companion.Name())
+	if apiBackend.Kind() != modelconfig.ProviderKindAPI {
+		t.Fatalf("kind = %q, want api", apiBackend.Kind())
+	}
+	if ref.Provider != "local-api" || ref.ID != "some-model" {
+		t.Fatalf("ref = %+v", ref)
+	}
+	antigravityBackend, ref, err := registry.Resolve("antigravity/some-model")
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if antigravityBackend.Kind() != modelconfig.ProviderKindAntigravity {
+		t.Fatalf("kind = %q, want antigravity", antigravityBackend.Kind())
+	}
+	if ref.Provider != modelconfig.ProviderAntigravity || ref.ID != "some-model" {
+		t.Fatalf("ref = %+v", ref)
+	}
+	if _, ref, err := registry.Resolve("some-model"); err != nil {
+		t.Fatalf("Resolve bare id: %v", err)
+	} else if ref.Provider != modelconfig.ProviderAntigravity {
+		t.Fatalf("bare id provider = %q, want antigravity", ref.Provider)
 	}
 }

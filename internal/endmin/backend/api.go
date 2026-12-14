@@ -1,0 +1,411 @@
+package backend
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/apiagent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+)
+
+// apiRuntimeKey is the runtime key shared by every HTTP API provider. One
+// endmin-api process speaks every provider, so switching between zai and
+// openai is a model change, not a runtime change.
+const apiRuntimeKey = "api"
+
+// apiRuntimePath is the pseudo path recorded on an API runtime spec. No process
+// is spawned for it; the starter serves in-process.
+const apiRuntimePath = "endmin-api"
+
+// apiProviderName labels the API runtime in user-facing text.
+const apiProviderName = "API"
+
+var (
+	// sharedLister caches live provider listings for every api backend in the
+	// process. The lister owns its own TTL (10m for successes, 1m for errors) and
+	// request timeout, so sharing it keeps repeated catalog calls cheap.
+	sharedListerOnce sync.Once
+	sharedLister     *inventory.ProviderLister
+)
+
+// providerLister returns the process-wide live listing cache.
+func providerLister() *inventory.ProviderLister {
+	sharedListerOnce.Do(func() { sharedLister = inventory.NewProviderLister() })
+	return sharedLister
+}
+
+// apiBackend is an HTTP model API provider. Unlike agy or acp it needs no
+// subprocess: a session is an in-process apiagent starter that turns ACP
+// prompts into llm.Client completions, and an unattended worker turn is a
+// single completion.
+type apiBackend struct {
+	name     string
+	provider modelconfig.Provider
+	cfg      modelconfig.Config
+	policy   Policy
+	agentDir string
+	secrets  llm.SecretSource
+	doer     llm.Doer
+	// catalogFunc, when set, replaces built-in model discovery. It receives the
+	// provider name and its merged provider definition so callers can inject a
+	// catalog without this package importing one.
+	catalogFunc func(context.Context, string, modelconfig.Provider) ([]ports.Model, error)
+}
+
+// apiBackend is a Backend; the assertion keeps the interface contract checked at
+// build time.
+var _ Backend = (*apiBackend)(nil)
+
+// newAPIBackend builds the backend for one API provider. doer and catalogFunc
+// may be nil, in which case the default HTTP client and the live provider
+// listing are used.
+func newAPIBackend(
+	name string,
+	provider modelconfig.Provider,
+	cfg modelconfig.Config,
+	policy Policy,
+	agentDir string,
+	secrets llm.SecretSource,
+	doer llm.Doer,
+	catalogFunc func(context.Context, string, modelconfig.Provider) ([]ports.Model, error),
+) *apiBackend {
+	return &apiBackend{
+		name:        name,
+		provider:    provider,
+		cfg:         cfg,
+		policy:      policy,
+		agentDir:    agentDir,
+		secrets:     secrets,
+		doer:        doer,
+		catalogFunc: catalogFunc,
+	}
+}
+
+// Name is the provider name, also the first half of every model key it serves.
+func (b *apiBackend) Name() string { return b.name }
+
+// Kind is always KindAPI: this backend speaks the HTTP model API directly.
+func (b *apiBackend) Kind() Kind { return KindAPI }
+
+// RuntimeKey is the single shared API runtime key.
+func (b *apiBackend) RuntimeKey() string { return apiRuntimeKey }
+
+// WireModel converts a model id into the provider/model form the API transport
+// expects, which is also the canonical model key.
+func (b *apiBackend) WireModel(id string) string { return b.name + "/" + id }
+
+// wireKey renders id as this provider's canonical key. It accepts both a bare id
+// and an already-qualified key so callers never need to know the difference. A
+// key naming another provider is an error, because a backend only serves its own
+// models.
+func (b *apiBackend) wireKey(id string) (string, error) {
+	trimmed := strings.TrimSpace(id)
+	switch {
+	case trimmed == "":
+		return "", nil
+	case strings.HasPrefix(trimmed, b.name+"/"):
+		return trimmed, nil
+	case strings.Contains(trimmed, "/"):
+		return "", fmt.Errorf("backend: %s cannot run the model %q", b.name, trimmed)
+	}
+	return b.WireModel(trimmed), nil
+}
+
+// allowed applies the run policy and the config exclusion list. It is the one
+// gate every method consults, so a disabled or excluded provider cannot list,
+// run, prepare a runtime or execute a worker.
+func (b *apiBackend) allowed() (bool, string) {
+	if ok, why := b.policy.IsAllowed(b.name, KindAPI); !ok {
+		return false, why
+	}
+	if b.cfg.Excluded(b.name) {
+		return false, "provider " + b.name + " is excluded"
+	}
+	return true, ""
+}
+
+// keys builds the API key resolver for this backend. A non-empty agentDir
+// argument wins over the directory the backend was built with, so a run can
+// point at its own key files, and a non-nil secrets source wins over the one the
+// backend was built with.
+func (b *apiBackend) keys(cfg modelconfig.Config, agentDir string, secrets llm.SecretSource) llm.KeyResolver {
+	dir := strings.TrimSpace(agentDir)
+	if dir == "" {
+		dir = b.agentDir
+	}
+	if secrets == nil {
+		secrets = b.secrets
+	}
+	return llm.KeyResolver{Providers: cfg.Providers, AgentDir: dir, Secrets: secrets}
+}
+
+// httpClient picks the injected doer first, then the run's doer, then the
+// default client, so tests and callers can substitute transport.
+func (b *apiBackend) httpClient(doer llm.Doer) llm.Doer {
+	if b.doer != nil {
+		return b.doer
+	}
+	if doer != nil {
+		return doer
+	}
+	return llm.DefaultDoer()
+}
+
+// baseURL is the effective base URL for this provider, preferring the definition
+// the backend was built with and falling back to the live config merge.
+func (b *apiBackend) baseURL() string {
+	if base := strings.TrimSpace(b.provider.BaseURL); base != "" {
+		return base
+	}
+	if merged, ok := modelconfig.LookupProvider(b.cfg.Providers, b.name); ok {
+		return strings.TrimSpace(merged.BaseURL)
+	}
+	return ""
+}
+
+// Models lists this provider's models. A catalog function wins, then the models
+// declared on the provider, then the live provider listing, which falls back to
+// whatever the config declares when the network cannot answer.
+func (b *apiBackend) Models(ctx context.Context) ([]ports.Model, error) {
+	if ok, _ := b.allowed(); !ok {
+		return nil, nil
+	}
+	if b.catalogFunc != nil {
+		models, err := b.catalogFunc(ctx, b.name, b.provider)
+		if err != nil {
+			return nil, err
+		}
+		return b.stamp(models), nil
+	}
+	if models := b.stamp(declaredModels(b.provider.Models)); len(models) > 0 {
+		return models, nil
+	}
+	if models := b.liveModels(ctx); len(models) > 0 {
+		return models, nil
+	}
+	return b.stamp(declaredModels(b.configuredModelIDs())), nil
+}
+
+// liveModels asks the shared provider lister for this provider's models. Listing
+// every provider at once keeps one cache and one request per provider; the
+// result is filtered down to this backend. A provider with neither a base URL
+// nor an API key is skipped without touching the network.
+func (b *apiBackend) liveModels(ctx context.Context) []ports.Model {
+	if b.baseURL() == "" {
+		return nil
+	}
+	keys := b.keys(b.cfg, b.agentDir, nil)
+	if _, err := keys.APIKey(ctx, b.name); err != nil {
+		return nil
+	}
+	for _, listing := range providerLister().Models(ctx, b.httpClient(nil), b.cfg, keys) {
+		if listing.Provider != b.name || listing.Err != "" {
+			continue
+		}
+		return b.stamp(declaredModels(listing.Models))
+	}
+	return nil
+}
+
+// configuredModelIDs returns the model ids declared for this provider in the
+// config that the backend was built from.
+func (b *apiBackend) configuredModelIDs() []string {
+	if provider, ok := b.cfg.Providers[b.name]; ok {
+		return provider.Models
+	}
+	return nil
+}
+
+// declaredModels turns bare model ids into model records, dropping blanks,
+// patterns and duplicates while preserving order.
+func declaredModels(ids []string) []ports.Model {
+	out := make([]ports.Model, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" || modelconfig.IsPattern(trimmed) || seen[trimmed] {
+			continue
+		}
+		seen[trimmed] = true
+		out = append(out, ports.Model{ID: trimmed})
+	}
+	return out
+}
+
+// stamp makes every model record belong to this provider, naming it when the
+// source left the name empty.
+func (b *apiBackend) stamp(models []ports.Model) []ports.Model {
+	out := make([]ports.Model, 0, len(models))
+	seen := make(map[string]bool, len(models))
+	for _, model := range models {
+		id := strings.TrimSpace(model.ID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		model.Provider = b.name
+		model.ID = id
+		if strings.TrimSpace(model.Name) == "" {
+			model.Name = id
+		}
+		if strings.TrimSpace(model.ProviderName) == "" {
+			model.ProviderName = inventory.ProviderLabel(b.name)
+		}
+		out = append(out, model)
+	}
+	return out
+}
+
+// Runnable reports whether a model of this provider can run right now: the
+// provider must be allowed, must declare a base URL and must have a usable key.
+func (b *apiBackend) Runnable(ctx context.Context, modelID string) (bool, string) {
+	if ok, why := b.allowed(); !ok {
+		return false, why
+	}
+	if modelconfig.IsPattern(modelID) {
+		return false, "model " + modelID + " is a pattern, not a model"
+	}
+	if b.baseURL() == "" {
+		return false, fmt.Sprintf("no base URL (Settings → Providers → %s)", inventory.ProviderLabel(b.name))
+	}
+	if _, err := b.keys(b.cfg, b.agentDir, nil).APIKey(ctx, b.name); err != nil {
+		if errors.Is(err, llm.ErrNoKey) {
+			return false, fmt.Sprintf("no API key (Settings → Providers → %s)", inventory.ProviderLabel(b.name))
+		}
+		return false, fmt.Sprintf("API key unavailable (Settings → Providers → %s): %v", inventory.ProviderLabel(b.name), err)
+	}
+	return true, ""
+}
+
+// PrepareRuntime describes the in-process endmin-api starter. The starter is
+// shared by every API model, so its model list is the union of all allowed API
+// models in the config; the run selects one after the runtime starts.
+func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (RuntimeSpec, error) {
+	if ok, why := b.allowed(); !ok {
+		return RuntimeSpec{}, fmt.Errorf("backend: %s: %s", b.name, why)
+	}
+	cfg := b.cfg
+	if env.ModelConfig != nil {
+		live, err := env.ModelConfig()
+		if err != nil {
+			return RuntimeSpec{}, fmt.Errorf("backend: %s: read the model config: %w", b.name, err)
+		}
+		cfg = live
+	}
+	models := b.apiModels(cfg)
+	keys := b.keys(cfg, env.AgentDir, env.Secrets)
+	starter := apiagent.Starter(apiagent.Options{
+		Client:        llm.NewClient(cfg, keys, b.httpClient(env.Doer)),
+		Models:        models,
+		Default:       b.defaultModel(models),
+		Logger:        env.Logger,
+		ContextWindow: cfg.ContextWindowFor,
+	})
+	return RuntimeSpec{
+		Key:          apiRuntimeKey,
+		Path:         apiRuntimePath,
+		Starter:      starter,
+		ProviderName: apiProviderName,
+	}, nil
+}
+
+// apiModels is the sorted union of every allowed API provider's models, written
+// as canonical provider/model keys. Providers of another kind, excluded
+// providers and patterns are skipped so the starter never advertises a model
+// this run may not use.
+func (b *apiBackend) apiModels(cfg modelconfig.Config) []string {
+	names := make([]string, 0, len(cfg.Providers)+1)
+	for name := range cfg.Providers {
+		names = append(names, name)
+	}
+	if _, ok := cfg.Providers[b.name]; !ok {
+		names = append(names, b.name)
+	}
+	slices.Sort(names)
+	seen := make(map[string]bool, len(names))
+	var out []string
+	for _, name := range names {
+		provider, ok := modelconfig.LookupProvider(cfg.Providers, name)
+		if name == b.name {
+			provider, ok = b.provider, true
+		}
+		if !ok || provider.TransportKind() != modelconfig.ProviderKindAPI {
+			continue
+		}
+		if ok, _ := b.policy.IsAllowed(name, KindAPI); !ok {
+			continue
+		}
+		if cfg.Excluded(name) {
+			continue
+		}
+		for _, id := range provider.Models {
+			key := name + "/" + strings.TrimSpace(id)
+			if strings.TrimSpace(id) == "" || modelconfig.IsPattern(key) || seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+// defaultModel picks the model a fresh API runtime starts on: the first model of
+// this backend's provider when it has one, otherwise the first model overall.
+func (b *apiBackend) defaultModel(models []string) string {
+	prefix := b.name + "/"
+	for _, key := range models {
+		if strings.HasPrefix(key, prefix) {
+			return key
+		}
+	}
+	if len(models) > 0 {
+		return models[0]
+	}
+	return ""
+}
+
+// ExecuteWorker runs one unattended worker turn as a single completion on the
+// model. It needs no subprocess, so it honours the request timeout directly.
+func (b *apiBackend) ExecuteWorker(ctx context.Context, req WorkerRequest) (WorkerResult, error) {
+	if ok, why := b.allowed(); !ok {
+		return WorkerResult{}, fmt.Errorf("backend: %s: %s", b.name, why)
+	}
+	if ctx == nil {
+		return WorkerResult{}, fmt.Errorf("backend: %s: nil context", b.name)
+	}
+	key, err := b.wireKey(req.Model)
+	if err != nil {
+		return WorkerResult{}, err
+	}
+	if key == "" {
+		return WorkerResult{}, fmt.Errorf("backend: %s: no model", b.name)
+	}
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		return WorkerResult{}, fmt.Errorf("backend: %s: the worker prompt is empty", b.name)
+	}
+	if req.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, req.Timeout)
+		defer cancel()
+	}
+	client := llm.NewClient(b.cfg, b.keys(b.cfg, b.agentDir, nil), b.httpClient(nil))
+	response, err := client.Complete(ctx, llm.ChatRequest{
+		Provider:  b.name,
+		Model:     strings.TrimPrefix(key, b.name+"/"),
+		Messages:  []llm.Message{{Role: "user", Content: prompt}},
+		MaxTokens: b.cfg.MaxTokensFor(key),
+	})
+	if err != nil {
+		return WorkerResult{Model: key}, err
+	}
+	return WorkerResult{Model: key, Text: response.Content}, nil
+}

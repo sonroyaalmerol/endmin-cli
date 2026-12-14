@@ -255,7 +255,6 @@ func TestProvidersCommandShowsStatus(t *testing.T) {
 		{Name: "openai", EnvVar: "OPENAI_API_KEY"},
 	}
 	cfg.identity = "me@example.com"
-	cfg.seed("driver", "agy")
 	m = runCommand(t, m, "/providers")
 	text := stripped(strings.Join(m.committed, "\n"))
 	for _, want := range []string{
@@ -265,8 +264,6 @@ func TestProvidersCommandShowsStatus(t *testing.T) {
 		"not configured ($OPENAI_API_KEY)",
 		"✓ antigravity",
 		"me@example.com",
-		"driver",
-		"agy",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("committed missing %q:\n%s", want, text)
@@ -274,6 +271,9 @@ func TestProvidersCommandShowsStatus(t *testing.T) {
 	}
 	if strings.Contains(text, "companion:") {
 		t.Fatalf("providers kept the companion line:\n%s", text)
+	}
+	if strings.Contains(text, "driver") {
+		t.Fatalf("providers kept the driver line:\n%s", text)
 	}
 	if strings.Index(text, "Anthropic") > strings.Index(text, "openai") {
 		t.Fatalf("configured providers must come first:\n%s", text)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
@@ -37,24 +38,24 @@ const (
 var errStageAttempt = errors.New("worker stage attempt failed")
 
 type Config struct {
-	Models        modelconfig.Config
-	Secrets       llm.SecretSource
-	Skills        SkillSource
-	Env           []string
-	NoAntigravity bool
+	Models   modelconfig.Config
+	Secrets  llm.SecretSource
+	Skills   SkillSource
+	Env      []string
+	Registry *backend.Registry
 }
 
 type Deps struct {
-	Host          ports.Host
-	Runner        Runner
-	Agy           *agycatalog.AgyCatalog
-	Doer          llm.Doer
-	Store         workflow.Store
-	Config        Config
-	Widgets       *Widgets
-	LLM           *llm.Client
-	Loop          *ReviewLoop
-	NoAntigravity bool
+	Host     ports.Host
+	Runner   Runner
+	Agy      *agycatalog.AgyCatalog
+	Doer     llm.Doer
+	Store    workflow.Store
+	Config   Config
+	Widgets  *Widgets
+	LLM      *llm.Client
+	Loop     *ReviewLoop
+	Registry *backend.Registry
 }
 
 type ToolResult struct {
@@ -148,11 +149,30 @@ func CommandRunner(runner Runner) agycatalog.CommandRunner {
 	})
 }
 
+func (d Deps) registry() *backend.Registry {
+	if d.Registry != nil {
+		return d.Registry
+	}
+	if d.Config.Registry != nil {
+		return d.Config.Registry
+	}
+	agentDir := ""
+	if d.Store.FS != nil {
+		agentDir = d.Store.AgentDir
+	}
+	return backend.NewRegistry(backend.Deps{
+		Config:   d.Config.Models,
+		AgentDir: agentDir,
+		Secrets:  d.Config.Secrets,
+		Doer:     d.Doer,
+	})
+}
+
 func (d Deps) inventory(ctx context.Context) inventory.Set {
 	workerModels, workerErr := WorkerModels(ctx, d.Config.Models, d.Store.AgentDir, d.Config.Secrets)
 	var agy []ports.Model
 	var agyErr error
-	if d.NoAntigravity {
+	if d.registry().Policy().DisableAntigravity {
 		agyErr = agycatalog.ErrAntigravityDisabled
 	} else {
 		agy, agyErr = d.Agy.Models(ctx)
@@ -160,38 +180,14 @@ func (d Deps) inventory(ctx context.Context) inventory.Set {
 	workerModels = slices.DeleteFunc(workerModels, func(model ports.Model) bool {
 		return d.Config.Models.Excluded(model.Provider)
 	})
-	if d.NoAntigravity || d.Config.Models.Excluded(modelconfig.DriverProvider) {
+	if d.registry().Policy().DisableAntigravity || d.Config.Models.Excluded(modelconfig.DriverProvider) {
 		agy = nil
 	}
 	return inventory.NewSet(workerModels, workerErr, agy, agyErr)
 }
 
 func (d Deps) runnable(ctx context.Context) failover.Runnable {
-	cfg := d.Config.Models
-	api := inventory.APIRunnable(ctx, cfg, llm.KeyResolver{Providers: cfg.Providers, AgentDir: d.Store.AgentDir, Secrets: d.Config.Secrets})
-	agy := map[string]bool{}
-	var agyErr error
-	if d.NoAntigravity {
-		agyErr = agycatalog.ErrAntigravityDisabled
-	} else {
-		models, err := d.Agy.Models(ctx)
-		agyErr = err
-		for _, model := range models {
-			agy[modelconfig.AntigravityKey(model.ID)] = true
-		}
-	}
-	return func(key string) (bool, string) {
-		if !modelconfig.IsAntigravity(key) {
-			return api(key)
-		}
-		if agyErr != nil {
-			return false, agyErr.Error()
-		}
-		if !agy[key] {
-			return false, "not listed by agy models"
-		}
-		return true, ""
-	}
+	return d.registry().Runnable(ctx)
 }
 
 func (w *DiscoverWorker) ClearAwaiting() {
@@ -355,9 +351,11 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		return built, nil
 	}
 	try := func(candidate string) error {
+		reg := w.deps.registry()
+		b, ref, resolveErr := reg.Resolve(candidate)
 		selected = candidate
 		modelID = modelconfig.AntigravityID(candidate)
-		useReviewer = workerRole == role.Reviewer && !modelconfig.IsAntigravity(candidate)
+		useReviewer = workerRole == role.Reviewer && resolveErr == nil && b.Kind() == backend.KindAPI
 		committedOnly = useReviewer && stage == "" && len(reviewPaths) == 0
 		workerName = WorkerAntigravity
 		switch {
@@ -401,7 +399,36 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			})
 			handoff = scoutOutput
 		} else {
-			if w.deps.NoAntigravity {
+			disabled := reg.Policy().DisableAntigravity
+			if resolveErr != nil {
+				feed.Finish(FeedFailed)
+				return failover.With(failover.Unavailable, resolveErr)
+			}
+			if b.Kind() == backend.KindACP {
+				workerResult, workerErr := b.ExecuteWorker(ctx, backend.WorkerRequest{
+					Model:    ref.ID,
+					Prompt:   task,
+					RunID:    runID,
+					Cwd:      cwd,
+					Stdin:    "",
+					Timeout:  reviewTimeout,
+					ReadOnly: true,
+				})
+				result = Result{Stdout: workerResult.Stdout, Stderr: workerResult.Stderr, Code: workerResult.Code, Killed: workerResult.Killed, Truncated: workerResult.Truncated}
+				err = workerErr
+				attemptErr = err
+				feed.Finish(feedSummary(err, result))
+				if err != nil {
+					return err
+				}
+				if result.Code != 0 && !result.Killed {
+					if kind := failover.ClassifyText(firstNonEmpty(strings.TrimSpace(result.Stderr), strings.TrimSpace(result.Stdout))); kind != failover.None {
+						return failover.With(kind, errStageAttempt)
+					}
+				}
+				return nil
+			}
+			if disabled {
 				feed.Finish(FeedFailed)
 				return failover.With(failover.Unavailable, agycatalog.ErrAntigravityDisabled)
 			}

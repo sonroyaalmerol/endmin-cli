@@ -24,13 +24,16 @@ func TestConfigLsShowsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config ls: %v", err)
 	}
-	for _, want := range []string{"KEY", "VALUE", "SOURCE", "APPLY", "driver", "agy", "default", "log.level", "info", "models.cycle"} {
+	for _, want := range []string{"KEY", "VALUE", "SOURCE", "APPLY", "agy.path", "default", "log.level", "info", "models.cycle"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("config ls output has no %q:\n%s", want, out)
 		}
 	}
 	if strings.Contains(out, "SECRET") {
 		t.Fatalf("config ls printed a secret section without secrets:\n%s", out)
+	}
+	if strings.Contains(out, "driver") {
+		t.Fatalf("config ls still prints a driver setting:\n%s", out)
 	}
 }
 
@@ -80,7 +83,7 @@ func TestConfigRejectsInvalidValues(t *testing.T) {
 		value string
 	}{
 		{"an unknown key", "nope", "x"},
-		{"an unknown enum value", "driver", "bogus"},
+		{"an unknown enum value", "log.level", "bogus"},
 		{"a bad duration", "cancel.grace", "soon"},
 		{"a negative int", "web.max_runs", "-1"},
 	}

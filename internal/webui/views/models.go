@@ -1020,7 +1020,6 @@ type ConfigSecret struct {
 
 type ConfigModelForm struct {
 	Writable         bool
-	DriverOptions    []primitives.SelectOption
 	HideAPIKeyEnv    bool
 	Error            string
 	Saved            bool
@@ -1053,7 +1052,6 @@ type ConfigModelForm struct {
 	FastSpendBudget  string
 	FastDefaults     ConfigFastDefaults
 	PresetsJSON      string
-	Driver           string
 }
 
 type ConfigRoleChain struct {
@@ -1233,10 +1231,6 @@ func ConfigTextOptions(current, emptyLabel string, values [][2]string) []primiti
 		options = append(options, primitives.SelectOption{Value: current, Label: current + " (stored)", Selected: true})
 	}
 	return options
-}
-
-func ConfigModelDriverOptions(current string) []primitives.SelectOption {
-	return ConfigTextOptions(current, "default (auto)", [][2]string{{"agy", "agy"}, {"acp", "acp"}, {"api", "api"}})
 }
 
 func ConfigSkillsModeOptions(current string) []primitives.SelectOption {

@@ -37,7 +37,6 @@ func (e modelFormError) Error() string {
 func newModelForm() views.ConfigModelForm {
 	defaults := modelconfig.Config{}.FastBreakerConfig()
 	form := views.ConfigModelForm{
-		DriverOptions:    views.ConfigModelDriverOptions(""),
 		ProviderTemplate: views.ConfigProviderRow{Token: views.ConfigModelRowPlaceholder},
 		Builtins:         views.ConfigModelBuiltins(),
 		FastDefaults: views.ConfigFastDefaults{
@@ -108,8 +107,6 @@ func modelFormFromDoc(doc []byte) views.ConfigModelForm {
 			form.FastSpendBudget = strconv.FormatInt(cfg.FastBreaker.SpendBudget, 10)
 		}
 	}
-	form.Driver = cfg.Driver
-	form.DriverOptions = views.ConfigModelDriverOptions(cfg.Driver)
 	top := map[string]json.RawMessage{}
 	if err := json.Unmarshal(doc, &top); err == nil {
 		form.PresetsJSON = prettyRaw(top["presets"])
@@ -150,8 +147,6 @@ func modelFormFromValues(form url.Values) views.ConfigModelForm {
 	out.FastRedTurns = strings.TrimSpace(form.Get("fastBreaker.redTurns"))
 	out.FastSpendBudget = strings.TrimSpace(form.Get("fastBreaker.spendBudget"))
 	out.PresetsJSON = strings.TrimSpace(form.Get("presets"))
-	out.Driver = strings.TrimSpace(form.Get("driver"))
-	out.DriverOptions = views.ConfigModelDriverOptions(out.Driver)
 	return out
 }
 
@@ -160,7 +155,7 @@ func (s *Server) tenantModelDoc(ctx context.Context, doc []byte) ([]byte, error)
 	if err != nil {
 		return nil, modelFormError{detail: err.Error()}
 	}
-	if err := s.tenantDriver(cfg.Driver); err != nil {
+	if err := s.tenantModelProviders(cfg.Providers); err != nil {
 		return nil, err
 	}
 	if err := s.tenantProviderEgress(ctx, cfg.Providers); err != nil {
@@ -184,14 +179,31 @@ func (s *Server) tenantModelDoc(ctx context.Context, doc []byte) ([]byte, error)
 			top = map[string]json.RawMessage{}
 		}
 	}
-	if err := setModelValue(top, "driver", cfg.Driver); err != nil {
-		return nil, err
-	}
 	out, err := json.MarshalIndent(top, "", "  ")
 	if err != nil {
 		return nil, modelFormError{detail: err.Error()}
 	}
 	return out, nil
+}
+
+// tenantModelProviders rejects providers a tenant account must never configure.
+// ACP providers describe a local command to spawn, so they are only available
+// to the operator running the server itself.
+func (s *Server) tenantModelProviders(providers map[string]modelconfig.Provider) error {
+	if s.opts.Tenant == nil {
+		return nil
+	}
+	names := make([]string, 0, len(providers))
+	for name := range providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if providers[name].TransportKind() == modelconfig.ProviderKindACP {
+			return modelFormError{field: "providers." + name, detail: "acp providers are disabled in multi-tenant mode"}
+		}
+	}
+	return nil
 }
 
 func (s *Server) tenantProviderEgress(ctx context.Context, providers map[string]modelconfig.Provider) error {
@@ -213,25 +225,6 @@ func (s *Server) tenantProviderEgress(ctx context.Context, providers map[string]
 		}
 	}
 	return nil
-}
-
-func (s *Server) tenantDriver(driver string) error {
-	if s.opts.Tenant == nil {
-		return nil
-	}
-	switch strings.TrimSpace(driver) {
-	case "", "api":
-		return nil
-	case "agy":
-		if s.opts.Tenant.AntigravityOff {
-			return modelFormError{field: "driver", detail: "antigravity is disabled on this server"}
-		}
-		return nil
-	case "acp":
-		return modelFormError{field: "driver", detail: "acp is not available for tenant accounts"}
-	default:
-		return modelFormError{field: "driver", detail: "must be empty, agy or api"}
-	}
 }
 
 func modelDocFromForm(base []byte, form url.Values) ([]byte, error) {
@@ -333,15 +326,9 @@ func applyModelForm(doc map[string]json.RawMessage, form views.ConfigModelForm) 
 	if err := applyModelFastBreaker(doc, form); err != nil {
 		return err
 	}
-	driver := strings.TrimSpace(form.Driver)
-	switch driver {
-	case "", "agy", "acp", "api":
-	default:
-		return modelFormError{field: "driver", detail: "must be agy, acp or api"}
-	}
-	if err := setModelValue(doc, "driver", driver); err != nil {
-		return err
-	}
+	// The model config no longer carries a driver: every model key names its
+	// provider, so drop any legacy value instead of writing it back.
+	delete(doc, "driver")
 	return setModelJSONField(doc, "presets", form.PresetsJSON)
 }
 

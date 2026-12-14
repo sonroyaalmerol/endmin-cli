@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -20,6 +23,16 @@ type Service struct {
 	Doer     agyoauth.Doer
 	Now      func() time.Time
 	Getenv   func(string) string
+	// LookPath resolves a provider command for providers that run as local
+	// subprocesses. It defaults to exec.LookPath and is injectable in tests.
+	LookPath func(string) (string, error)
+	// Policy decides which backends and providers are visible here. It is the
+	// same policy the run itself enforces, so a disabled backend cannot appear
+	// in a catalog the rest of the system would refuse to use.
+	Policy backend.Policy
+	// AgyCatalog replaces Antigravity model discovery. It is an optional test
+	// hook; when nil the agy catalog is used.
+	AgyCatalog func(context.Context) ([]ports.Model, error)
 
 	mu       sync.Mutex
 	pending  *agyoauth.Pending
@@ -45,6 +58,9 @@ func (s *Service) defaults() {
 	}
 	if s.Getenv == nil {
 		s.Getenv = os.Getenv
+	}
+	if s.LookPath == nil {
+		s.LookPath = exec.LookPath
 	}
 	if s.exchange == nil {
 		s.exchange = agyoauth.Exchange

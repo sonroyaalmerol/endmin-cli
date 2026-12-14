@@ -13,9 +13,9 @@ var (
 	ErrNilContext       = errors.New("core: nil context")
 	ErrInvalidOption    = errors.New("core: invalid option")
 	ErrInvalidExtension = errors.New("core: invalid extension")
-	ErrDriverCommand    = errors.New("core: the driver command is empty")
-	ErrNoPrimaryModel   = errors.New("core: the api driver has no primary model")
-	ErrAntigravityOff   = errors.New("core: antigravity is disabled; use the api or acp driver")
+	// ErrNoPrimaryModel reports that no model could be resolved for a request.
+	// Every provider is just a model now, so the name is kept for compatibility.
+	ErrNoPrimaryModel = errors.New("core: no model is available")
 )
 
 type ErrStageModel struct {

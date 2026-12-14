@@ -48,14 +48,12 @@ func legacyFixture(t *testing.T) (string, envMap) {
 	writeLegacy(t, dir, "keys/openai", "sk-openai-key-value\n", 0o600)
 	writeLegacy(t, dir, "keys/bad", "sk-bad", 0o644)
 	env := envMap{
-		"ENDMIN_DRIVER":         "api",
-		"ENDMIN_DRIVER_COMMAND": "my-agent --proxy",
-		"ENDMIN_SKILL_ROOTS":    "/srv/skills:/opt/skills",
-		"ENDMIN_SKILLS":         "deploy, release",
-		"BRAVE_API_KEY":         "brave-key-value",
-		"CUSTOM_KEY":            "custom-secret-value",
-		"OPENAI_API_KEY":        "ignored-without-a-provider-entry",
-		"OLLAMA_CLOUD_API_KEY":  "ollama-cloud-secret-value",
+		"ENDMIN_SKILL_ROOTS":   "/srv/skills:/opt/skills",
+		"ENDMIN_SKILLS":        "deploy, release",
+		"BRAVE_API_KEY":        "brave-key-value",
+		"CUSTOM_KEY":           "custom-secret-value",
+		"OPENAI_API_KEY":       "ignored-without-a-provider-entry",
+		"OLLAMA_CLOUD_API_KEY": "ollama-cloud-secret-value",
 	}
 	return dir, env
 }
@@ -70,10 +68,20 @@ func TestMigrateLegacyImports(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrateLegacy err = %v", err)
 	}
-	assertValue(t, store, "driver", "api")
-	assertValue(t, store, "driver.command", "my-agent --proxy")
 	assertList(t, store, "skills.roots", []string{"/srv/skills", "/opt/skills"})
 	assertList(t, store, "skills.enabled", []string{"deploy", "release"})
+	entry, err := store.Get("driver")
+	if err != nil {
+		t.Fatalf("Get(driver) err = %v, want deprecated keys to read cleanly", err)
+	}
+	if entry.Value != "" || entry.Source != settings.SourceDefault {
+		t.Fatalf("driver = %+v, want a deprecated key left at its empty default", entry)
+	}
+	for _, gone := range []string{"driver", "driver.command"} {
+		if contains(report.Imported, gone) {
+			t.Fatalf("Report.Imported = %v, %q must not be imported", report.Imported, gone)
+		}
+	}
 
 	assertSecret(t, store, "brave", "brave-key-value")
 	assertSecret(t, store, "provider/openai", "sk-openai-key-value")
@@ -90,7 +98,7 @@ func TestMigrateLegacyImports(t *testing.T) {
 	if _, ok := cfg.Providers["custom"]; !ok {
 		t.Fatalf("the legacy model config was not imported: %+v", cfg.Providers)
 	}
-	for _, want := range []string{"driver", "skills.roots", "docs/modelconfig", "secrets/brave", "secrets/provider/openai"} {
+	for _, want := range []string{"skills.roots", "docs/modelconfig", "secrets/brave", "secrets/provider/openai"} {
 		if !contains(report.Imported, want) {
 			t.Errorf("Report.Imported = %v, want %q", report.Imported, want)
 		}
@@ -120,7 +128,7 @@ func TestMigrateLegacySecondRunIsNoop(t *testing.T) {
 	if len(report.Imported) != 0 || len(report.Skipped) != 0 {
 		t.Fatalf("second run = %+v, want an empty report", report)
 	}
-	assertValue(t, store, "driver", "api")
+	assertList(t, store, "skills.roots", []string{"/srv/skills", "/opt/skills"})
 	assertSecret(t, store, "brave", "brave-key-value")
 }
 
@@ -182,21 +190,21 @@ func TestMigrateLegacyForceOverwrites(t *testing.T) {
 	for key, value := range env {
 		second[key] = value
 	}
-	second["ENDMIN_DRIVER"] = "acp"
+	second["ENDMIN_SKILLS"] = "deploy"
 	second["BRAVE_API_KEY"] = "brave-key-value-2"
 	if _, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: second.get}, false); err != nil {
 		t.Fatalf("unforced migrate err = %v", err)
 	}
-	assertValue(t, store, "driver", "api")
+	assertList(t, store, "skills.enabled", []string{"deploy", "release"})
 	assertSecret(t, store, "brave", "brave-key-value")
 
 	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: second.get}, true)
 	if err != nil {
 		t.Fatalf("forced migrate err = %v", err)
 	}
-	assertValue(t, store, "driver", "acp")
+	assertList(t, store, "skills.enabled", []string{"deploy"})
 	assertSecret(t, store, "brave", "brave-key-value-2")
-	if !contains(report.Imported, "driver") {
+	if !contains(report.Imported, "skills.enabled") {
 		t.Fatalf("Report.Imported = %v", report.Imported)
 	}
 }
@@ -204,7 +212,7 @@ func TestMigrateLegacyForceOverwrites(t *testing.T) {
 func TestMigrateLegacyKeepsExistingValues(t *testing.T) {
 	dir, env := legacyFixture(t)
 	store := open(t, dir)
-	if err := store.Set("driver", "agy"); err != nil {
+	if err := store.Set("agy.path", "/usr/local/bin/agy"); err != nil {
 		t.Fatalf("Set err = %v", err)
 	}
 	if err := store.SetSecret("provider/openai", "sk-db-value"); err != nil {
@@ -214,9 +222,9 @@ func TestMigrateLegacyKeepsExistingValues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrateLegacy err = %v", err)
 	}
-	assertValue(t, store, "driver", "agy")
+	assertValue(t, store, "agy.path", "/usr/local/bin/agy")
 	assertSecret(t, store, "provider/openai", "sk-db-value")
-	if contains(report.Imported, "driver") || contains(report.Imported, "secrets/provider/openai") {
+	if contains(report.Imported, "agy.path") || contains(report.Imported, "secrets/provider/openai") {
 		t.Fatalf("Report.Imported = %v", report.Imported)
 	}
 }
@@ -251,15 +259,15 @@ func TestMigrateLegacySkipsAnInvalidModelConfig(t *testing.T) {
 func TestMigrateLegacyWithoutAnAgentDir(t *testing.T) {
 	dir := t.TempDir()
 	store := open(t, dir)
-	env := envMap{"ENDMIN_DRIVER": "api"}
+	env := envMap{"ENDMIN_SKILLS": "deploy, release"}
 	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{Env: env.get}, false)
 	if err != nil {
 		t.Fatalf("MigrateLegacy err = %v", err)
 	}
-	if !contains(report.Imported, "driver") {
+	if !contains(report.Imported, "skills.enabled") {
 		t.Fatalf("Report.Imported = %v", report.Imported)
 	}
-	assertValue(t, store, "driver", "api")
+	assertList(t, store, "skills.enabled", []string{"deploy", "release"})
 }
 
 func TestMigrateLegacyHonoursACancelledContext(t *testing.T) {

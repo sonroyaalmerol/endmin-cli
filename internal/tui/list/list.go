@@ -143,6 +143,34 @@ func (l *List) DropPrefix(n int) []Item {
 	return dropped
 }
 
+// DropRange removes up to n items starting at start and returns them. The
+// bounds are clamped to the list, memoized cells for the removed items are
+// evicted and the identifier index is rebuilt.
+func (l *List) DropRange(start, n int) []Item {
+	if n <= 0 {
+		return nil
+	}
+	if start < 0 {
+		start = 0
+	}
+	if start > len(l.items) {
+		start = len(l.items)
+	}
+	if start+n > len(l.items) {
+		n = len(l.items) - start
+	}
+	if n <= 0 {
+		return nil
+	}
+	dropped := append([]Item(nil), l.items[start:start+n]...)
+	for _, item := range dropped {
+		l.dropMemo(item)
+	}
+	l.items = append(append([]Item(nil), l.items[:start]...), l.items[start+n:]...)
+	l.rebuildIndex()
+	return dropped
+}
+
 func (l *List) Truncate(n int) {
 	if n < 0 {
 		n = 0

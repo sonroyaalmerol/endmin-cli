@@ -6,17 +6,34 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 )
 
+// backendRunner adapts the worker's test runner to the narrow command runner
+// the backend registry asks for, so agy discovery and worker execution stay
+// deterministic without an agy binary on the machine.
+type backendRunner struct{ runner worker.Runner }
+
+func (r backendRunner) Run(ctx context.Context, name string, args []string, cwd string, stdin string) (string, string, error) {
+	result, err := r.runner.Run(ctx, name, args, worker.RunOpts{Cwd: cwd, Timeout: time.Minute, MaxBuffer: 1 << 20}, nil)
+	return result.Stdout, result.Stderr, err
+}
+
+// noAntigravityDeps wires the run registry with a policy that refuses every
+// antigravity provider, the way core.WithoutAntigravity() does for a real run.
 func noAntigravityDeps(e *env, models modelconfig.Config) worker.Deps {
 	deps := e.deps(models)
-	deps.NoAntigravity = true
-	deps.Config.NoAntigravity = true
+	deps.Registry = backend.NewRegistry(backend.Deps{
+		Config: deps.Config.Models,
+		Policy: backend.Policy{DisableAntigravity: true},
+		Runner: backendRunner{runner: e.runner},
+	})
 	return deps
 }
 
@@ -73,7 +90,12 @@ func TestNoAntigravityRoutesToTheUserProvider(t *testing.T) {
 func TestNoAntigravityRefusesTheAgyImplementer(t *testing.T) {
 	e := newEnv(t)
 	e.runner.Reset()
-	_, err := worker.RunImplementer(context.Background(), e.runner, worker.Config{NoAntigravity: true}, nil, worker.ImplementInput{
+	_, err := worker.RunImplementer(context.Background(), e.runner, worker.Config{
+		Registry: backend.NewRegistry(backend.Deps{
+			Policy: backend.Policy{DisableAntigravity: true},
+			Runner: backendRunner{runner: e.runner},
+		}),
+	}, nil, worker.ImplementInput{
 		Key:    "antigravity/gemini-x",
 		Prompt: "prompt",
 		Cwd:    e.repo,

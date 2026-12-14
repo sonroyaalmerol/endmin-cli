@@ -256,6 +256,9 @@ func TestHandoffEvents(t *testing.T) {
 	if !ok || accepted.Stage != "research" || accepted.Outcome != "advance" || !strings.HasSuffix(accepted.Path, "research.md") {
 		t.Fatalf("accepted event = %+v", events[1].data)
 	}
+	if accepted.Markdown != strings.TrimSpace(validHandoff) {
+		t.Fatalf("accepted markdown = %q, want %q", accepted.Markdown, strings.TrimSpace(validHandoff))
+	}
 	verdict, ok := events[2].data.(endmin.VerdictData)
 	if !ok || verdict.Stage != "research" || verdict.Verdict != "accept" || verdict.Reason != endmin.VerdictReasonUnavailable {
 		t.Fatalf("verdict event = %+v", events[2].data)

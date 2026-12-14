@@ -23,8 +23,6 @@ func startupFlags() (*flag.FlagSet, *repeatableFlag) {
 	fs := flag.NewFlagSet("startup", flag.ContinueOnError)
 	fs.String("addr", "", "listen address")
 	fs.String("agy", "", "path to the agy binary")
-	fs.String("driver", "", "primary driver")
-	fs.String("driver-command", "", "command the acp driver runs")
 	fs.String("model", "", "default model")
 	fs.String("effort", "", "default effort level")
 	fs.Duration("permission-timeout", 0, "permission response timeout")
@@ -38,15 +36,15 @@ func startupFlags() (*flag.FlagSet, *repeatableFlag) {
 
 func TestOverlayOnlyIncludesVisitedFlags(t *testing.T) {
 	fs, _ := startupFlags()
-	if err := fs.Parse([]string{"--driver", "acp", "--add-dir", "/one", "--add-dir", "/two"}); err != nil {
+	if err := fs.Parse([]string{"--agy", "/opt/agy", "--add-dir", "/one", "--add-dir", "/two"}); err != nil {
 		t.Fatal(err)
 	}
 	overlay := settings.Overlay(fs, settings.StartupMapping())
 	if len(overlay) != 2 {
 		t.Fatalf("overlay = %v, want only the visited flags", overlay)
 	}
-	if overlay["driver"] != "acp" {
-		t.Fatalf("driver = %q, want acp", overlay["driver"])
+	if overlay["agy.path"] != "/opt/agy" {
+		t.Fatalf("agy.path = %q, want /opt/agy", overlay["agy.path"])
 	}
 	if overlay["add_dirs"] != "/one,/two" {
 		t.Fatalf("add_dirs = %q, want the joined values", overlay["add_dirs"])

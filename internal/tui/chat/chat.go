@@ -157,6 +157,54 @@ func (c *Chat) Clear() {
 	c.view = rowView{}
 }
 
+// Trim evicts the oldest settled and rendered blocks so that at most limit
+// non-header items stay in the transcript. The header and any live
+// (unsettled or unrendered) items are kept. It returns the number of blocks
+// that were dropped.
+func (c *Chat) Trim(limit int) int {
+	if limit <= 0 {
+		return 0
+	}
+	items := c.l.Items()
+	start := 0
+	if c.header != nil && len(items) > 0 && items[0] == c.header {
+		start = 1
+	}
+	excess := len(items) - start - limit
+	if excess <= 0 {
+		return 0
+	}
+	settledLimit := min(c.settled, c.rendered)
+	settledLimit = min(max(settledLimit, start), len(items))
+	maxDrop := settledLimit - start
+	if maxDrop <= 0 {
+		return 0
+	}
+	drop := min(excess, maxDrop)
+	if drop <= 0 {
+		return 0
+	}
+	dropped := c.l.DropRange(start, drop)
+	if len(dropped) == 0 {
+		return 0
+	}
+	c.settled -= len(dropped)
+	c.rendered -= len(dropped)
+	if c.settled < 0 {
+		c.settled = 0
+	}
+	if c.rendered < 0 {
+		c.rendered = 0
+	}
+	for _, item := range dropped {
+		if blockCacheable(item) {
+			delete(c.blocks, item)
+		}
+	}
+	c.view.valid = false
+	return len(dropped)
+}
+
 func (c *Chat) Restore(items []list.Item) {
 	for _, item := range items {
 		c.l.Append(item)
@@ -221,6 +269,14 @@ func (c *Chat) PushBanner(name string) {
 	}
 	c.finalizeOthers(nil)
 	c.l.Append(NewBannerItem(c.common, c.md, "── Stage: "+name, c.current, c.primary, c.driver))
+}
+
+func (c *Chat) PushAssistant(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	c.finalizeOthers(nil)
+	c.l.Append(NewAssistantItem(c.common, c.md, c.current).Restore(text))
 }
 
 func (c *Chat) AppendAssistant(text string) {

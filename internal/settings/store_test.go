@@ -10,6 +10,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
 func open(t *testing.T, dir string) *settings.Store {
@@ -33,8 +34,8 @@ func TestSetRoundTripsEveryKind(t *testing.T) {
 		raw  string
 		want string
 	}{
-		{"driver", "api", "api"},
-		{"driver.command", "  my-agent --flag  ", "my-agent --flag"},
+		{"agy.path", "  /opt/agy  ", "/opt/agy"},
+		{"tui.mouse", " off ", "off"},
 		{"default.model", "zai/glm-5.4", "zai/glm-5.4"},
 		{"web.max_runs", "4", "4"},
 		{"fs.advertise", "TRUE", "true"},
@@ -89,7 +90,7 @@ func TestTypedHelpers(t *testing.T) {
 	if got, err := store.String("default.model"); err != nil || got != "" {
 		t.Fatalf("String = %q, %v", got, err)
 	}
-	if _, err := store.Int("driver"); err == nil {
+	if _, err := store.Int("agy.path"); err == nil {
 		t.Fatal("Int on a string key must fail")
 	}
 }
@@ -98,7 +99,8 @@ func TestRejectsInvalidValuesWithoutWriting(t *testing.T) {
 	dir := t.TempDir()
 	store := open(t, dir)
 	cases := []struct{ key, raw string }{
-		{"driver", "nope"},
+		{"log.level", "trace"},
+		{"tui.mouse", "sometimes"},
 		{"permission.timeout", "soon"},
 		{"permission.timeout", "-1s"},
 		{"web.max_runs", "many"},
@@ -169,28 +171,28 @@ func TestDefaultsAndUnset(t *testing.T) {
 func TestOverlayPrecedence(t *testing.T) {
 	dir := t.TempDir()
 	store := open(t, dir)
-	if err := store.Set("driver", "api"); err != nil {
+	if err := store.Set("log.level", "warn"); err != nil {
 		t.Fatalf("Set err = %v", err)
 	}
-	overlay, err := store.WithOverlay(map[string]string{"driver": "acp", "web.max_runs": "3"})
+	overlay, err := store.WithOverlay(map[string]string{"log.level": "debug", "web.max_runs": "3"})
 	if err != nil {
 		t.Fatalf("WithOverlay err = %v", err)
 	}
-	entry, err := overlay.Get("driver")
+	entry, err := overlay.Get("log.level")
 	if err != nil {
 		t.Fatalf("Get err = %v", err)
 	}
-	if entry.Value != "acp" || entry.Source != settings.SourceFlag {
+	if entry.Value != "debug" || entry.Source != settings.SourceFlag {
 		t.Fatalf("overlay = %+v", entry)
 	}
-	entry, err = store.Get("driver")
+	entry, err = store.Get("log.level")
 	if err != nil {
 		t.Fatalf("Get err = %v", err)
 	}
-	if entry.Value != "api" || entry.Source != settings.SourceDB {
+	if entry.Value != "warn" || entry.Source != settings.SourceDB {
 		t.Fatalf("base = %+v", entry)
 	}
-	if _, err := store.WithOverlay(map[string]string{"driver": "nope"}); err == nil {
+	if _, err := store.WithOverlay(map[string]string{"log.level": "trace"}); err == nil {
 		t.Fatal("WithOverlay must validate")
 	}
 	if _, err := store.WithOverlay(map[string]string{"nope": "x"}); err == nil {
@@ -211,6 +213,56 @@ func TestSecondHandleSeesWrites(t *testing.T) {
 	}
 	if value != "high" {
 		t.Fatalf("second handle = %q", value)
+	}
+}
+
+func TestDeprecatedKeysAreIgnored(t *testing.T) {
+	dir := t.TempDir()
+	db, err := workflowdb.Open(filepath.Join(dir, settings.DBName))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if err := db.Update(func(tx *workflowdb.Tx) error {
+		if err := tx.Put("values", "driver", []byte("acp")); err != nil {
+			return err
+		}
+		return tx.Put("values", "driver.command", []byte("npx agent"))
+	}); err != nil {
+		t.Fatalf("seed legacy rows: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
+	}
+	store := open(t, dir)
+	for _, key := range []string{"driver", "driver.command"} {
+		if !settings.Deprecated(key) {
+			t.Fatalf("%q must be reported as deprecated", key)
+		}
+		entry, err := store.Get(key)
+		if err != nil {
+			t.Fatalf("Get(%q) err = %v, want stale rows to be readable", key, err)
+		}
+		if entry.Value != "" || entry.Source != settings.SourceDefault {
+			t.Fatalf("Get(%q) = %+v, want a stale row ignored", key, entry)
+		}
+	}
+	if err := store.Set("driver", "api"); err != nil {
+		t.Fatalf("Set on a deprecated key err = %v, want it ignored", err)
+	}
+	if err := store.Unset("driver.command"); err != nil {
+		t.Fatalf("Unset on a deprecated key err = %v", err)
+	}
+	entries, err := store.Entries()
+	if err != nil {
+		t.Fatalf("Entries err = %v", err)
+	}
+	for _, entry := range entries {
+		if settings.Deprecated(entry.Key) {
+			t.Fatalf("Entries listed the deprecated key %q", entry.Key)
+		}
+	}
+	if _, err := store.WithOverlay(map[string]string{"driver": "api"}); err != nil {
+		t.Fatalf("WithOverlay with a deprecated key err = %v, want it ignored", err)
 	}
 }
 

@@ -95,11 +95,6 @@ func (a *ui) providersCommand() tea.Cmd {
 		agyMark = "✓"
 	}
 	rows = append(rows, blockRow{mark: agyMark, label: agyProvider, value: agyValue, good: agyMark == "✓"})
-	driver := a.settingValue("driver")
-	if driver == "" {
-		driver = "default"
-	}
-	rows = append(rows, blockRow{label: "driver", value: driver})
 	styled, plain := renderInfoBlock(a.st, "Providers", rows)
 	a.tr.PushNote(plain, styled)
 	return a.commitCmd()

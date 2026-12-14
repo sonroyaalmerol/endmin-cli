@@ -99,6 +99,47 @@ func TestTryLockFailsWhenHeld(t *testing.T) {
 	}
 }
 
+func TestIsLockedDoesNotCreateAndReportsState(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.lock")
+
+	locked, err := IsLocked(path)
+	if err != nil || locked {
+		t.Fatalf("IsLocked(missing) = %v, %v; want false, nil", locked, err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("IsLocked created the lock file: stat = %v", err)
+	}
+
+	unlock, err := Lock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if locked, err := IsLocked(path); err != nil || !locked {
+		t.Fatalf("IsLocked(held) = %v, %v; want true, nil", locked, err)
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if locked, err := IsLocked(path); err != nil || locked {
+		t.Fatalf("IsLocked(released) = %v, %v; want false, nil", locked, err)
+	}
+
+	release, err := TryLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if locked, err := IsLocked(path); err != nil || !locked {
+		t.Fatalf("IsLocked(TryLock held) = %v, %v; want true, nil", locked, err)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	if locked, err := IsLocked(path); err != nil || locked {
+		t.Fatalf("IsLocked(after TryLock release) = %v, %v; want false, nil", locked, err)
+	}
+}
+
 func TestTryLockAndLockAreMutuallyExclusive(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.lock")
 	release, err := Lock(path)

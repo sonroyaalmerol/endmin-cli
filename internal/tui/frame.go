@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
@@ -25,13 +26,9 @@ func (a *ui) header() string {
 		a.st.Base.Dim.Render(common.Hints(content, " · ", "esc interrupt", "ctrl+c clear/exit", "/ commands", "@ files", "ctrl+l model", "shift+tab effort", "ctrl+o tools")),
 	}
 	if a.opts.Config != nil {
-		driver := a.settingValue("driver")
-		if driver == "" {
-			driver = "default"
-		}
-		line := "driver " + driver
-		if !lay.Compact && a.opts.AgentDir != "" {
-			line += " · settings " + filepath.Join(a.opts.AgentDir, "settings.db")
+		line := "settings " + filepath.Join(a.opts.AgentDir, "settings.db")
+		if a.opts.AgentDir == "" {
+			line = "settings"
 		}
 		lines = append(lines, a.st.Base.Dim.Render(common.Fit(line, content)))
 	}
@@ -104,6 +101,7 @@ func (a *ui) commitCmd() tea.Cmd {
 	if text := a.tr.RenderSettled(a.width); text != "" {
 		a.committed = append(a.committed, text)
 	}
+	a.trimTranscript()
 	return nil
 }
 
@@ -115,6 +113,9 @@ func (a *ui) view() string {
 	}
 	if len(lines) > a.viewH {
 		lines = lines[:a.viewH]
+	}
+	if a.selecting && a.dragged {
+		lines = a.highlightSelection(lines, a.viewportTop())
 	}
 	parts := append([]string{strings.Join(lines, "\n"), ""}, a.chrome(a.level)...)
 	return strings.Join(parts, "\n")
@@ -142,8 +143,11 @@ func (a *ui) click(mouse tea.Mouse) tea.Cmd {
 	if mouse.Y < 0 || mouse.Y >= a.viewH {
 		return nil
 	}
+	return a.toggleRow(a.viewportTop() + mouse.Y)
+}
+
+func (a *ui) toggleRow(row int) tea.Cmd {
 	_, spans, _ := a.tr.RenderView(a.width, 0, 0)
-	row := a.viewportTop() + mouse.Y
 	for _, span := range spans {
 		if row < span.Start || row >= span.End {
 			continue
@@ -154,6 +158,195 @@ func (a *ui) click(mouse tea.Mouse) tea.Cmd {
 		return nil
 	}
 	return nil
+}
+
+func (a *ui) clearSelection() {
+	a.selAnchor = cell{}
+	a.selEnd = cell{}
+	a.selecting = false
+	a.dragged = false
+}
+
+func (a *ui) mousePress(mouse tea.Mouse) tea.Cmd {
+	if mouse.Button != tea.MouseLeft || a.overlay.Top() != nil {
+		return nil
+	}
+	if mouse.Y < 0 || mouse.Y >= a.viewH {
+		return nil
+	}
+	at := cell{row: a.viewportTop() + mouse.Y, col: clamp(mouse.X, 0, max(a.width-1, 0))}
+	a.selAnchor = at
+	a.selEnd = at
+	a.selecting = true
+	a.dragged = false
+	return nil
+}
+
+func (a *ui) mouseMotion(mouse tea.Mouse) tea.Cmd {
+	if !a.selecting {
+		return nil
+	}
+	y := clamp(mouse.Y, 0, max(a.viewH-1, 0))
+	x := clamp(mouse.X, 0, max(a.width-1, 0))
+	a.selEnd = cell{row: a.viewportTop() + y, col: x}
+	if a.selEnd != a.selAnchor {
+		a.dragged = true
+	}
+	return nil
+}
+
+func (a *ui) mouseRelease(mouse tea.Mouse) tea.Cmd {
+	if !a.selecting {
+		return nil
+	}
+	wasDragged := a.dragged
+	anchor := a.selAnchor
+	end := a.selEnd
+	a.clearSelection()
+	if !wasDragged {
+		return a.toggleRow(anchor.row)
+	}
+	return a.copySelection(anchor, end)
+}
+
+func (a *ui) copySelection(anchor, end cell) tea.Cmd {
+	start, stop := anchor, end
+	if stop.row < start.row || (stop.row == start.row && stop.col < start.col) {
+		start, stop = stop, start
+	}
+	_, _, total := a.tr.RenderView(a.width, 0, 0)
+	if total == 0 {
+		return nil
+	}
+	start.row = clamp(start.row, 0, total-1)
+	stop.row = clamp(stop.row, 0, total-1)
+	start.col = max(start.col, 0)
+	stop.col = max(stop.col, 0)
+	if start.row > stop.row {
+		return nil
+	}
+	raw, _, _ := a.tr.RenderView(a.width, start.row, stop.row-start.row+1)
+	if raw == "" {
+		return nil
+	}
+	rows := strings.Split(raw, "\n")
+	lines := make([]string, 0, len(rows))
+	for offset, row := range rows {
+		from, to := 0, max(a.width-1, 0)
+		switch {
+		case start.row == stop.row:
+			from, to = start.col, stop.col
+		case offset == 0:
+			from, to = start.col, max(a.width-1, 0)
+		case offset == len(rows)-1:
+			from, to = 0, stop.col
+		}
+		lines = append(lines, strings.TrimRight(sliceColumns(ansi.Strip(row), from, to), " "))
+	}
+	text := strings.TrimRight(strings.Join(lines, "\n"), "\n")
+	if text == "" {
+		return nil
+	}
+	return tea.SetClipboard(text)
+}
+
+// sliceColumns returns the display-width column span [from, to] of text.
+func sliceColumns(text string, from, to int) string {
+	if to < from || to < 0 {
+		return ""
+	}
+	from = max(from, 0)
+	out := make([]rune, 0, len(text))
+	col := 0
+	for _, r := range text {
+		width := ansi.StringWidth(string(r))
+		next := col + width
+		if next > from && col <= to {
+			out = append(out, r)
+		}
+		col = next
+		if col > to {
+			break
+		}
+	}
+	return string(out)
+}
+
+var selectionStyle = lipgloss.NewStyle().Reverse(true)
+
+// highlightSelection reverses the selected column span on each visible row.
+func (a *ui) highlightSelection(lines []string, top int) []string {
+	start, stop := a.selAnchor, a.selEnd
+	if stop.row < start.row || (stop.row == start.row && stop.col < start.col) {
+		start, stop = stop, start
+	}
+	out := make([]string, len(lines))
+	copy(out, lines)
+	for i := range out {
+		row := top + i
+		if row < start.row || row > stop.row {
+			continue
+		}
+		from, to := 0, max(a.width-1, 0)
+		switch {
+		case start.row == stop.row:
+			from, to = start.col, stop.col
+		case row == start.row:
+			from, to = start.col, max(a.width-1, 0)
+		case row == stop.row:
+			from, to = 0, stop.col
+		}
+		out[i] = highlightSpan(out[i], from, to)
+	}
+	return out
+}
+
+func highlightSpan(line string, from, to int) string {
+	width := ansi.StringWidth(line)
+	if width == 0 {
+		return line
+	}
+	from = clamp(from, 0, width-1)
+	to = clamp(to, 0, width-1)
+	if to < from {
+		return line
+	}
+	left := ansi.Cut(line, 0, from)
+	mid := ansi.Cut(line, from, to+1)
+	right := ansi.Cut(line, to+1, width)
+	if mid == "" {
+		return line
+	}
+	rendered := selectionStyle.Render(mid)
+	return left + rendered + right
+}
+
+func (a *ui) trimTranscript() {
+	if len(a.committed) > savedBlockLimit {
+		a.committed = append([]string(nil), a.committed[len(a.committed)-savedBlockLimit:]...)
+	}
+	measure := !a.follow && a.width > 0
+	oldTotal := 0
+	if measure {
+		_, _, oldTotal = a.tr.RenderView(a.width, 0, 0)
+	}
+	dropped := a.tr.Trim(savedBlockLimit)
+	if dropped == 0 {
+		return
+	}
+	a.clearSelection()
+	if measure {
+		_, _, newTotal := a.tr.RenderView(a.width, 0, 0)
+		a.top = max(a.top-(oldTotal-newTotal), 0)
+		a.total = newTotal
+	}
+}
+
+func clamp(value, low, high int) int {
+	if high < low {
+		return low
+	}
+	return min(max(value, low), high)
 }
 
 func (a *ui) wheel(mouse tea.Mouse) tea.Cmd {

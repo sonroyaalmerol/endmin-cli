@@ -71,7 +71,6 @@ type Config struct {
 	Providers        map[string]Provider    `json:"providers,omitempty"`
 	Scope            *Scope                 `json:"scope,omitempty"`
 	Skills           *Skills                `json:"skills,omitempty"`
-	Driver           string                 `json:"driver,omitempty"`
 	Evidence         *Evidence              `json:"evidence,omitempty"`
 	ShellGuard       *ShellGuard            `json:"shellGuard,omitempty"`
 	FastBreaker      *FastBreaker           `json:"fastBreaker,omitempty"`
@@ -119,10 +118,12 @@ type layer struct {
 	Decider          json.RawMessage      `json:"decider"`
 	Scope            *Scope               `json:"scope"`
 	Skills           *Skills              `json:"skills"`
-	Driver           *string              `json:"driver"`
-	Evidence         *Evidence            `json:"evidence"`
-	ShellGuard       *ShellGuard          `json:"shellGuard"`
-	FastBreaker      *FastBreaker         `json:"fastBreaker"`
+	// Driver is the deprecated way to pick a transport. Models now name their
+	// provider directly, so the key stays decodable and is ignored.
+	Driver      *string      `json:"driver"`
+	Evidence    *Evidence    `json:"evidence"`
+	ShellGuard  *ShellGuard  `json:"shellGuard"`
+	FastBreaker *FastBreaker `json:"fastBreaker"`
 }
 
 type Skills struct {
@@ -296,10 +297,10 @@ func (c *Config) apply(raw []byte, subject string) error {
 		return fmt.Errorf("%s: %w", subject, err)
 	}
 	if l.MaxTokens != nil {
-		c.MaxTokens = *l.MaxTokens
+		c.MaxTokens = normalizeKeyMap(*l.MaxTokens)
 	}
 	if l.ContextWindows != nil {
-		c.ContextWindows = *l.ContextWindows
+		c.ContextWindows = normalizeKeyMap(*l.ContextWindows)
 	}
 	if err := c.applyRoles(l, subject); err != nil {
 		return err
@@ -309,7 +310,7 @@ func (c *Config) apply(raw []byte, subject string) error {
 			c.Stages = make(map[string][]string, len(l.Stages))
 		}
 		for stage, list := range l.Stages {
-			c.Stages[stage] = list
+			c.Stages[stage] = NormalizeModelKeys(list)
 		}
 	}
 	if l.Preferences != nil && len(*l.Preferences) > 0 && len(c.Chain(role.Primary)) == 0 {
@@ -338,9 +339,6 @@ func (c *Config) apply(raw []byte, subject string) error {
 	if l.Skills != nil {
 		c.Skills = l.Skills
 	}
-	if l.Driver != nil {
-		c.Driver = *l.Driver
-	}
 	if l.Evidence != nil {
 		c.Evidence = l.Evidence
 	}
@@ -357,7 +355,44 @@ func (c *Config) setChain(r role.Role, chain []string) {
 	if c.Roles == nil {
 		c.Roles = make(map[role.Role][]string)
 	}
-	c.Roles[r] = chain
+	c.Roles[r] = NormalizeModelKeys(chain)
+}
+
+// NormalizeModelKey addresses a bare model id the way a user means it: as an
+// Antigravity model. A key that already names a provider keeps its provider
+// and any nested id path.
+func NormalizeModelKey(key string) string {
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" || strings.Contains(trimmed, "/") {
+		return trimmed
+	}
+	return ProviderAntigravity + "/" + trimmed
+}
+
+// NormalizeModelKeys normalizes every key in a model list, preserving order
+// and dropping blanks.
+func NormalizeModelKeys(keys []string) []string {
+	if len(keys) == 0 {
+		return keys
+	}
+	out := make([]string, len(keys))
+	for i, key := range keys {
+		out[i] = NormalizeModelKey(key)
+	}
+	return out
+}
+
+// normalizeKeyMap rewrites a per-model map so its keys are canonical too; an
+// entry written as a bare id addresses the Antigravity model of that name.
+func normalizeKeyMap(values map[string]int) map[string]int {
+	if len(values) == 0 {
+		return values
+	}
+	out := make(map[string]int, len(values))
+	for key, value := range values {
+		out[NormalizeModelKey(key)] = value
+	}
+	return out
 }
 
 func (c Config) Chain(r role.Role) []string {
@@ -445,18 +480,18 @@ func (c Config) ContextWindowFor(model string) int {
 func (c Config) Validate() error {
 	for key, limit := range c.MaxTokens {
 		if err := checkKey(key); err != nil {
-			return fmt.Errorf("maxTokens: %q: %w", key, err)
+			return fmt.Errorf("maxTokens: %q: %w", NormalizeModelKey(key), err)
 		}
 		if limit <= 0 {
-			return fmt.Errorf("maxTokens: %q: must be positive", key)
+			return fmt.Errorf("maxTokens: %q: must be positive", NormalizeModelKey(key))
 		}
 	}
 	for key, window := range c.ContextWindows {
 		if err := checkKey(key); err != nil {
-			return fmt.Errorf("contextWindows: %q: %w", key, err)
+			return fmt.Errorf("contextWindows: %q: %w", NormalizeModelKey(key), err)
 		}
 		if window <= 0 {
-			return fmt.Errorf("contextWindows: %q: must be positive", key)
+			return fmt.Errorf("contextWindows: %q: must be positive", NormalizeModelKey(key))
 		}
 	}
 	seenProviders := make(map[string]bool, len(c.ExcludeProviders))
@@ -484,7 +519,8 @@ func (c Config) Validate() error {
 	}
 	for _, r := range role.All {
 		seen := make(map[string]bool, len(c.Chain(r)))
-		for _, key := range c.Chain(r) {
+		for _, raw := range c.Chain(r) {
+			key := NormalizeModelKey(raw)
 			err := checkKey(key)
 			switch {
 			case err != nil:
@@ -504,7 +540,8 @@ func (c Config) Validate() error {
 			return fmt.Errorf("stages: %q: unknown stage", stage)
 		}
 		seen := make(map[string]bool, len(c.Stages[stage]))
-		for _, key := range c.Stages[stage] {
+		for _, raw := range c.Stages[stage] {
+			key := NormalizeModelKey(raw)
 			err := checkKey(key)
 			switch {
 			case err != nil:
@@ -575,7 +612,7 @@ func (c Config) Validate() error {
 }
 
 func checkKey(key string) error {
-	provider, id, ok := strings.Cut(key, "/")
+	provider, id, ok := strings.Cut(NormalizeModelKey(key), "/")
 	if !ok || provider == "" || id == "" {
 		return errors.New("must be provider/id with both parts non-empty")
 	}

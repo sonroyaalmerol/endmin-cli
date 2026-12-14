@@ -259,6 +259,7 @@ func (a *ui) closedDialog(closed dialog.Dialog) tea.Cmd {
 		return a.respondUI(request, "", false)
 	case id == dialogResume:
 		a.pick = pickState{}
+		a.startupPin = false
 		a.removeDialog(id)
 		if prompt := a.takePickPrompt(); prompt != "" {
 			return a.submit(prompt, false)

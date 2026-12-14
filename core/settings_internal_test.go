@@ -178,7 +178,13 @@ func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
 		want []string
 	}{
 		{name: "no pin without a flag", want: []string{"zai/glm-5.4", "zai/next"}},
-		{name: "the flag model", opts: []Option{WithModel("flag/model")}, want: []string{"zai/glm-5.4", "zai/next"}},
+		{
+			name: "the flag model",
+			// The flag model must not be pinned into the role chain. It names the
+			// antigravity provider so the run starts the fake agent it was given.
+			opts: []Option{WithModel("antigravity/flag-model")},
+			want: []string{"zai/glm-5.4", "zai/next"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -209,7 +215,7 @@ func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
 			}
 			wantModel := ""
 			if len(tt.opts) > 0 {
-				wantModel = "flag/model"
+				wantModel = "antigravity/flag-model"
 			}
 			if run.model != wantModel {
 				t.Fatalf("run model = %q, want %q", run.model, wantModel)

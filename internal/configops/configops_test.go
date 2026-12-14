@@ -178,12 +178,12 @@ func TestResetAllChains(t *testing.T) {
 
 func TestSetAndUnsetReportRestart(t *testing.T) {
 	s := newService(t)
-	restart, err := s.Set("driver", "acp")
+	restart, err := s.Set("log.level", "warn")
 	if err != nil {
-		t.Fatalf("Set driver: %v", err)
+		t.Fatalf("Set log.level: %v", err)
 	}
 	if !restart {
-		t.Fatal("driver does not report a restart")
+		t.Fatal("log.level does not report a restart")
 	}
 	restart, err = s.Set("default.model", "zai/a")
 	if err != nil {
@@ -213,12 +213,12 @@ func TestSetAndUnsetReportRestart(t *testing.T) {
 	if entry.Source != settings.SourceDefault {
 		t.Fatalf("default.model = %+v after unset", entry)
 	}
-	restart, err = s.Unset("driver")
+	restart, err = s.Unset("log.level")
 	if err != nil {
-		t.Fatalf("Unset driver: %v", err)
+		t.Fatalf("Unset log.level: %v", err)
 	}
 	if !restart {
-		t.Fatal("unset driver does not report a restart")
+		t.Fatal("unset log.level does not report a restart")
 	}
 	if _, err := s.Set("bogus", "x"); err == nil {
 		t.Fatal("Set accepted an unknown key")

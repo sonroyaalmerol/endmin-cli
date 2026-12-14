@@ -19,10 +19,10 @@ import (
 )
 
 type stageData struct {
-	Stage  int    `json:"stage"`
-	Name   string `json:"name,omitempty"`
-	Live   bool   `json:"live"`
-	Driver string `json:"driver,omitempty"`
+	Stage    int    `json:"stage"`
+	Name     string `json:"name,omitempty"`
+	Live     bool   `json:"live"`
+	Provider string `json:"provider,omitempty"`
 }
 
 func (h *Host) SessionID() string {
@@ -90,8 +90,8 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 		Mode:         modeForStage(stage, live),
 		Effort:       h.sess.desiredEffort(),
 	}
-	offsets := make(map[*hostRuntime]int64, len(h.runtimes))
-	for _, hr := range h.runtimes {
+	offsets := make(map[*hostRuntime]int64, len(h.runtimeOrder))
+	for _, hr := range h.allRuntimes() {
 		if profile := hr.profileOf(); profile != nil {
 			offsets[hr] = h.logSize(profile.LogFile)
 		}
@@ -108,22 +108,14 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 	case spec.ResumeID != "":
 		options.ResumeID = spec.ResumeID
 		options.Model = h.sess.desiredModel()
-		hr = h.runtimes[0]
-		if options.Model != "" {
-			hr, err = h.runtimeFor(ctx, h.kindOf(options.Model))
-		}
-		if err == nil {
+		if hr, err = h.sessionRuntime(ctx, options.Model); err == nil {
 			session, err = hr.newSession(ctx, options)
 		}
 	case len(list) > 0:
 		chosen, session, hr, err = h.startStage(ctx, options, list, stageTitle(stage, live))
 	default:
 		options.Model = h.sess.desiredModel()
-		hr = h.runtimes[0]
-		if options.Model != "" {
-			hr, err = h.runtimeFor(ctx, h.kindOf(options.Model))
-		}
-		if err == nil {
+		if hr, err = h.sessionRuntime(ctx, options.Model); err == nil {
 			session, err = hr.newSession(ctx, options)
 		}
 	}
@@ -168,7 +160,7 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 		h.sess.setKickoff(spec.Send.Text)
 		h.SendUserMessage(spec.Send.Text, spec.Send.Opts)
 	}
-	h.emit(EventSessionStart, session.ID(), stageData{Stage: stage, Name: stageLabel(stage, live), Live: live, Driver: hr.driver})
+	h.emit(EventSessionStart, session.ID(), stageData{Stage: stage, Name: stageLabel(stage, live), Live: live, Provider: runtimeProvider(hr)})
 	return false, nil
 }
 
@@ -199,16 +191,16 @@ func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, lis
 		Runnable: h.opts.Runnable,
 		Ledger:   h.ledger,
 		Try: func(model string) error {
-			options.Model = model
-			hr, err := h.runtimeFor(ctx, h.kindOf(model))
+			hr, wire, err := h.runtimeForModel(ctx, model)
 			if err != nil {
 				return failover.With(failover.StartFailed, err)
 			}
+			options.Model = wire
 			session, err := hr.newSession(ctx, options)
 			if err != nil {
 				return failover.With(failover.StartFailed, err)
 			}
-			if err := h.confirmModel(ctx, hr, session, model); err != nil {
+			if err := h.confirmModel(ctx, hr, session, wire); err != nil {
 				h.closeSession(ctx, session)
 				return err
 			}
@@ -231,8 +223,8 @@ func (h *Host) confirmModel(ctx context.Context, hr *hostRuntime, session *agent
 	if models == nil || models.CurrentModelID == model {
 		return nil
 	}
-	if hr.driver != DriverAPI && len(models.AvailableModels) > 0 && !available(models, model) {
-		return failover.With(failover.Rejected, fmt.Errorf("model %q is not offered by the driver", model))
+	if len(models.AvailableModels) > 0 && !available(models, model) {
+		return failover.With(failover.Rejected, fmt.Errorf("model %q is not offered by the runtime", model))
 	}
 	if err := session.SetModel(ctx, model); err != nil {
 		return failover.With(failover.Rejected, err)
@@ -264,10 +256,10 @@ func (h *Host) configureFallbacks(ctx context.Context, session *agent.Session, l
 	if !advertisesFallbacks(session) {
 		return
 	}
-	kind := h.kindOf(chosen)
+	chosenKey, chosenOK := h.runtimeKeyFor(chosen)
 	candidates := make([]string, 0, len(list))
 	for _, model := range h.usableAfter(list, chosen) {
-		if h.kindOf(model) == kind {
+		if key, ok := h.runtimeKeyFor(model); ok && chosenOK && key == chosenKey {
 			candidates = append(candidates, model)
 		}
 	}

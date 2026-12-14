@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -106,6 +107,47 @@ func TestDecodeUIRequest(t *testing.T) {
 	want := uiRequestData{RequestID: "ui-1", Kind: "select", Title: "Which stage?", Options: []string{"plan", "execute"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("decode = %#v, want %#v", got, want)
+	}
+}
+
+func TestDecodeOutputAccepted(t *testing.T) {
+	ev := core.Event{Type: eventOutputAccepted, Data: map[string]any{
+		"stage":    "research",
+		"path":     ".endmin/runs/run-1/research.md",
+		"outcome":  "advance",
+		"markdown": "# Findings",
+	}}
+	got := decode(ev)
+	want := outputAcceptedData{
+		Stage:    "research",
+		Path:     ".endmin/runs/run-1/research.md",
+		Outcome:  "advance",
+		Markdown: "# Findings",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("decode = %#v, want %#v", got, want)
+	}
+}
+
+func TestDecodeOutputAcceptedWithoutMarkdown(t *testing.T) {
+	ev := core.Event{Type: eventOutputAccepted, Data: map[string]any{
+		"stage":   "research",
+		"path":    ".endmin/runs/run-1/research.md",
+		"outcome": "advance",
+	}}
+	got, ok := decode(ev).(outputAcceptedData)
+	if !ok {
+		t.Fatalf("decode returned %T", decode(ev))
+	}
+	if got.Stage != "research" || got.Outcome != "advance" || got.Markdown != "" {
+		t.Fatalf("decode = %#v", got)
+	}
+	raw, err := json.Marshal(outputAcceptedData{Stage: "research", Outcome: "advance"})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(raw), "markdown") {
+		t.Fatalf("empty markdown should be omitted: %s", raw)
 	}
 }
 

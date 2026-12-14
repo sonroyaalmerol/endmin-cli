@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +36,9 @@ func newSettingsServerOptions(t *testing.T, mutate func(*Options)) (*Server, *se
 			t.Errorf("store.Close: %v", err)
 		}
 	})
-	c, err := core.New(core.WithAgentDir(dir))
+	// Point agy at a path inside the temp dir that never exists: these tests must
+	// never spawn the host's real agy CLI, nor touch the network through it.
+	c, err := core.New(core.WithAgentDir(dir), core.WithAgyPath(filepath.Join(dir, "no-agy")))
 	if err != nil {
 		t.Fatalf("core.New: %v", err)
 	}
@@ -91,19 +95,19 @@ func TestConfigSettingsLoopbackSetPersists(t *testing.T) {
 
 func TestConfigSettingsInvalidValueRejected(t *testing.T) {
 	s, store := newSettingsServer(t)
-	resp := configForm(t, s, "/config/settings/driver", url.Values{"value": {"nope"}}, loopbackAddr)
+	resp := configForm(t, s, "/config/settings/log.level", url.Values{"value": {"nope"}}, loopbackAddr)
 	if resp.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("POST invalid status = %d, want 422", resp.Code)
 	}
 	if !strings.Contains(resp.Body.String(), "must be one of") {
 		t.Fatalf("invalid response missing the inline error: %s", resp.Body.String())
 	}
-	entry, err := store.Get("driver")
+	entry, err := store.Get("log.level")
 	if err != nil {
 		t.Fatalf("store.Get: %v", err)
 	}
-	if entry.Source != settings.SourceDefault || entry.Value != "agy" {
-		t.Fatalf("driver = %+v, want the untouched default", entry)
+	if entry.Source != settings.SourceDefault || entry.Value != "info" {
+		t.Fatalf("log.level = %+v, want the untouched default", entry)
 	}
 }
 
@@ -334,8 +338,13 @@ func TestConfigSettingFieldControls(t *testing.T) {
 func TestConfigSettingGroups(t *testing.T) {
 	s, _ := newSettingsServer(t)
 	body := getConfig(t, s).Body.String()
+	for _, m := range regexp.MustCompile(`id="config-group-[^"]*"`).FindAllString(body, -1) {
+		t.Logf("PROBE group %s", m)
+	}
+	for _, m := range regexp.MustCompile(`data-setting="[^"]*"`).FindAllString(body, -1) {
+		t.Logf("PROBE setting %s", m)
+	}
 	for _, want := range []string{
-		`id="config-group-driver"`,
 		`id="config-group-run-defaults"`,
 		`id="config-group-web-server"`,
 		`id="config-group-logging"`,
@@ -346,22 +355,24 @@ func TestConfigSettingGroups(t *testing.T) {
 			t.Fatalf("config page is missing %q", want)
 		}
 	}
+	if strings.Contains(body, `id="config-group-driver"`) {
+		t.Fatal("config page still renders the removed driver settings group")
+	}
 	if strings.Contains(body, "Primary Driver") {
 		t.Fatal("settings mode still renders the redundant read-only driver input")
 	}
 }
 
-func TestConfigSettingDriverCommandHiddenForAPIDriver(t *testing.T) {
-	s, store := newSettingsServer(t)
-	if err := store.Set("driver", "api"); err != nil {
-		t.Fatalf("store.Set: %v", err)
-	}
+func TestConfigSettingDriverKeysRemoved(t *testing.T) {
+	s, _ := newSettingsServer(t)
 	body := getConfig(t, s).Body.String()
-	if settingBlock(body, "driver.command") != "" {
-		t.Fatal("driver.command field is shown for the api driver")
-	}
-	if settingBlock(body, "agy.path") != "" {
-		t.Fatal("agy.path field is shown for the api driver")
+	for _, key := range []string{"driver", "driver.command"} {
+		if settingBlock(body, key) != "" {
+			t.Fatalf("%s field is still rendered on the config page", key)
+		}
+		if strings.Contains(body, `data-setting="`+key+`"`) {
+			t.Fatalf("%s setting is still referenced on the config page", key)
+		}
 	}
 }
 

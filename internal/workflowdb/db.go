@@ -67,11 +67,7 @@ func (db *DB) View(fn func(*Tx) error) error {
 	if !fresh {
 		db.mu.RUnlock()
 		db.mu.Lock()
-		if db.closed {
-			err = ErrClosed
-		} else {
-			err = db.refresh(false)
-		}
+		err = db.refreshLocked()
 		db.mu.Unlock()
 		if err != nil {
 			return err
@@ -118,6 +114,23 @@ func (db *DB) Update(fn func(*Tx) error) (err error) {
 		return nil
 	}
 	return db.commit(tx)
+}
+
+// refreshLocked reloads the database from disk while holding the cross-process
+// lock, so a concurrent endmin-cli process can never expose a partial append or a
+// half-written compaction file. db.mu must be held for writing.
+func (db *DB) refreshLocked() (err error) {
+	if db.closed {
+		return ErrClosed
+	}
+	unlock, err := filelock.Lock(db.path + ".lock")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, unlock())
+	}()
+	return db.refresh(false)
 }
 
 func (db *DB) Close() (err error) {

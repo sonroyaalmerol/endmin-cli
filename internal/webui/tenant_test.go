@@ -35,7 +35,6 @@ func newTenantServer(t *testing.T, mutate func(*Options)) (*Server, *settings.St
 	c, err := core.New(
 		core.WithAgentDir(agentDir),
 		core.WithLogger(slog.New(slog.DiscardHandler)),
-		core.WithDriver(core.APIDriver(core.APIOptions{Models: []string{"zai/glm-5"}})),
 	)
 	if err != nil {
 		t.Fatalf("core.New: %v", err)
@@ -165,10 +164,16 @@ func TestTenantStartRunRejectsOutsideRoot(t *testing.T) {
 
 func TestTenantConfigAllowlist(t *testing.T) {
 	s, _, _ := newTenantServer(t, nil)
-	for _, key := range []string{"default.model", "web.addr", "log.level", "driver", "agy.path", "add_dirs", "web.remote_config_writes", "fs.advertise"} {
+	for _, key := range []string{"default.model", "web.addr", "log.level", "agy.path", "add_dirs", "web.remote_config_writes", "fs.advertise"} {
 		resp := configForm(t, s, "/config/settings/"+key, url.Values{"value": {"x"}}, loopbackAddr)
 		if resp.Code != http.StatusForbidden {
 			t.Fatalf("POST %s status = %d, want 403", key, resp.Code)
+		}
+	}
+	for _, key := range []string{"driver", "driver.command"} {
+		resp := configForm(t, s, "/config/settings/"+key, url.Values{"value": {"x"}}, loopbackAddr)
+		if resp.Code == http.StatusSeeOther {
+			t.Fatalf("POST removed setting %s succeeded instead of failing", key)
 		}
 	}
 	writable := map[string]string{
@@ -210,12 +215,11 @@ func TestTenantConfigAllowlist(t *testing.T) {
 
 func TestTenantModelConfigRestrictions(t *testing.T) {
 	s, store, _ := newTenantServer(t, nil)
-	base := []byte(`{"driver":"api","preferences":["zai/glm-5"],"roles":{"reviewer":["zai/glm-5"]},"providers":{"proxy":{"baseURL":"https://proxy.example/v1","apiKeyEnv":"PROXY_KEY"}}}`)
+	base := []byte(`{"preferences":["zai/glm-5"],"roles":{"reviewer":["zai/glm-5"]},"providers":{"proxy":{"baseURL":"https://proxy.example/v1","apiKeyEnv":"PROXY_KEY"}}}`)
 	if err := store.SetModelConfig(base); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
-	driver := configForm(t, s, "/config/models", url.Values{
-		"driver":                    {"agy"},
+	saved := configForm(t, s, "/config/models", url.Values{
 		"role.primary":              {"zai/glm-5", "antigravity/gemini-x"},
 		"role.reviewer":             {"antigravity/gemini-x"},
 		"provider.row":              {"p0"},
@@ -228,15 +232,12 @@ func TestTenantModelConfigRestrictions(t *testing.T) {
 		"evidence.enabled":          {""},
 		"evidence.preExecuteChecks": {""},
 	}, loopbackAddr)
-	if driver.Code != http.StatusSeeOther {
-		t.Fatalf("model save status = %d: %s", driver.Code, driver.Body.String())
+	if saved.Code != http.StatusSeeOther {
+		t.Fatalf("model save status = %d: %s", saved.Code, saved.Body.String())
 	}
 	stored, err := store.ModelConfig()
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
-	}
-	if stored.Driver != "agy" {
-		t.Fatalf("driver = %q, want agy", stored.Driver)
 	}
 	if !slices.Contains(stored.Chain(role.Primary), "antigravity/gemini-x") {
 		t.Fatalf("primary = %v, want the antigravity entry", stored.Chain(role.Primary))
@@ -244,30 +245,30 @@ func TestTenantModelConfigRestrictions(t *testing.T) {
 	if !slices.Contains(stored.Chain(role.Reviewer), "antigravity/gemini-x") {
 		t.Fatalf("reviewer chain = %v, want the antigravity entry", stored.Chain(role.Reviewer))
 	}
-	acp := configForm(t, s, "/config/models", url.Values{"doc": {`{"driver":"acp"}`}}, loopbackAddr)
+	for name, provider := range stored.Providers {
+		if provider.Kind != "" && provider.Kind != "api" {
+			t.Fatalf("tenant form stored provider %q with kind %q", name, provider.Kind)
+		}
+	}
+	acp := configForm(t, s, "/config/models", url.Values{"doc": {`{"providers":{"tenant-acp":{"kind":"acp","command":"acp"}}}`}}, loopbackAddr)
 	if acp.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("acp raw status = %d, want 422: %s", acp.Code, acp.Body.String())
 	}
-	if !strings.Contains(acp.Body.String(), "driver") || !strings.Contains(acp.Body.String(), "acp") {
-		t.Fatalf("acp rejection missing the field: %s", acp.Body.String())
+	body := acp.Body.String()
+	if !strings.Contains(body, "providers.tenant-acp") || !strings.Contains(body, "acp") {
+		t.Fatalf("acp rejection missing the provider and kind: %s", body)
 	}
-	acpForm := configForm(t, s, "/config/models", url.Values{"driver": {"acp"}}, loopbackAddr)
-	if acpForm.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("acp form status = %d, want 422: %s", acpForm.Code, acpForm.Body.String())
+	if stored, err := store.ModelConfig(); err != nil {
+		t.Fatalf("ModelConfig: %v", err)
+	} else if _, ok := stored.Providers["tenant-acp"]; ok {
+		t.Fatal("the rejected acp provider was stored")
 	}
-	page := get(t, s, "/config", nil)
-	body := page.Body.String()
-	if strings.Contains(body, "API key env") {
+	page := get(t, s, "/config", nil).Body.String()
+	if strings.Contains(page, "API key env") {
 		t.Fatal("tenant config page exposes the API key env input")
 	}
-	if !strings.Contains(body, `name="driver"`) {
-		t.Fatal("tenant config page hides the driver control")
-	}
-	if !strings.Contains(body, `value="agy"`) {
-		t.Fatal("tenant config page hides the agy driver option")
-	}
-	if strings.Contains(body, `value="acp"`) {
-		t.Fatal("tenant config page exposes the acp driver option")
+	if strings.Contains(page, `value="acp"`) {
+		t.Fatal("tenant config page exposes the acp provider kind")
 	}
 }
 
@@ -284,7 +285,6 @@ func TestTenantProviderEgressGuard(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := configForm(t, s, "/config/models", url.Values{
-				"driver":              {"api"},
 				"provider.row":        {"p0"},
 				"provider.p0.name":    {"local"},
 				"provider.p0.baseURL": {tc.baseURL},
@@ -299,7 +299,7 @@ func TestTenantProviderEgressGuard(t *testing.T) {
 		})
 	}
 	raw := configForm(t, s, "/config/models", url.Values{
-		"doc": {`{"driver":"api","providers":{"local":{"baseURL":"http://127.0.0.1:11434/v1"}}}`},
+		"doc": {`{"providers":{"local":{"baseURL":"http://127.0.0.1:11434/v1"}}}`},
 	}, loopbackAddr)
 	if raw.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("raw doc status = %d, want 422: %s", raw.Code, raw.Body.String())
@@ -308,7 +308,6 @@ func TestTenantProviderEgressGuard(t *testing.T) {
 		t.Fatalf("raw doc rejection missing the field: %s", raw.Body.String())
 	}
 	saved := configForm(t, s, "/config/models", url.Values{
-		"driver":              {"api"},
 		"provider.row":        {"p0"},
 		"provider.p0.name":    {"remote"},
 		"provider.p0.baseURL": {"https://api.example.com/v1"},
@@ -328,7 +327,6 @@ func TestTenantProviderEgressGuard(t *testing.T) {
 func TestNonTenantProviderBaseURLIsNotGuarded(t *testing.T) {
 	s, store := newSettingsServer(t)
 	resp := configForm(t, s, "/config/models", url.Values{
-		"driver":              {"api"},
 		"provider.row":        {"p0"},
 		"provider.p0.name":    {"local"},
 		"provider.p0.baseURL": {"http://127.0.0.1:11434/v1"},
@@ -363,19 +361,19 @@ func TestTenantAntigravityOffBlocksAgyModels(t *testing.T) {
 	if !strings.Contains(rawReject.Body.String(), "roles.primary") {
 		t.Fatalf("raw rejection missing the field: %s", rawReject.Body.String())
 	}
-	driverReject := configForm(t, s, "/config/models", url.Values{"doc": {`{"driver":"agy"}`}}, loopbackAddr)
-	if driverReject.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("driver reject status = %d, want 422", driverReject.Code)
+	acpReject := configForm(t, s, "/config/models", url.Values{"doc": {`{"providers":{"tenant-acp":{"kind":"acp","command":"acp"}}}`}}, loopbackAddr)
+	if acpReject.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("acp reject status = %d, want 422", acpReject.Code)
 	}
-	if !strings.Contains(driverReject.Body.String(), "driver") {
-		t.Fatalf("driver rejection missing the field: %s", driverReject.Body.String())
+	if !strings.Contains(acpReject.Body.String(), "providers.tenant-acp") {
+		t.Fatalf("acp rejection missing the field: %s", acpReject.Body.String())
 	}
 	body := get(t, s, "/config", nil).Body.String()
-	if !strings.Contains(body, `name="driver"`) {
-		t.Fatal("tenant config page hides the driver control")
-	}
 	if strings.Contains(body, `value="agy"`) {
 		t.Fatal("tenant config page exposes the agy driver option while antigravity is off")
+	}
+	if strings.Contains(body, `value="acp"`) {
+		t.Fatal("tenant config page exposes the acp provider kind while antigravity is off")
 	}
 	if strings.Contains(body, "data-antigravity-card") {
 		t.Fatal("tenant config page renders the login card while antigravity is off")
@@ -390,12 +388,12 @@ func TestTenantConfigRestartUsesTheHook(t *testing.T) {
 			return nil
 		}
 	})
-	if err := store.SetModelConfig([]byte(`{"driver":"api"}`)); err != nil {
-		t.Fatalf("SetModelConfig: %v", err)
+	if err := store.Set("web.addr", "127.0.0.1:9999"); err != nil {
+		t.Fatalf("store.Set: %v", err)
 	}
 	page := get(t, s, "/config", nil)
 	body := page.Body.String()
-	if !strings.Contains(body, "Restart required") || !strings.Contains(body, "models.driver") {
+	if !strings.Contains(body, "Restart required") || !strings.Contains(body, "web.addr") {
 		t.Fatalf("tenant restart banner missing: %s", body)
 	}
 	if !strings.Contains(body, "Restart workspace") || strings.Contains(body, "Restart endmin-web") {
