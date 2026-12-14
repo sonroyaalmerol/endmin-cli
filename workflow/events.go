@@ -11,6 +11,11 @@ type ErrorData struct {
 	Message string `json:"message"`
 }
 
+type UserMessageData struct {
+	Text string `json:"text"`
+	Kind string `json:"kind"`
+}
+
 type AgentFallback struct {
 	Agent   string `json:"agent,omitempty"`
 	LogFile string `json:"logFile,omitempty"`
@@ -32,6 +37,9 @@ const (
 	EventUIStatus        EventType = "ui_status"
 	EventUIWidget        EventType = "ui_widget"
 	EventUIRequest       EventType = "ui_request"
+	EventQueueUpdate     EventType = "queue_update"
+	EventQueueRestored   EventType = "queue_restored"
+	EventUserMessage     EventType = "user_message"
 	EventOutputRejected  EventType = endmin.EventOutputRejected
 	EventOutputAccepted  EventType = endmin.EventOutputAccepted
 	EventVerdict         EventType = endmin.EventVerdict

@@ -58,6 +58,7 @@ var (
 	ErrAgentDirPath  = errors.New("workflow: the path is inside the harness agent directory")
 	ErrNoWorkspace   = errors.New("workflow: the cwd workspace tools are unavailable; the custom agent cannot advertise them")
 	ErrNilContext    = errors.New("workflow: nil context")
+	ErrDeliveryMode  = errors.New("workflow: invalid delivery mode")
 )
 
 var commandNames = map[string]bool{
@@ -117,8 +118,10 @@ type Options struct {
 	// Registry is the single provider registry every model is resolved through.
 	// It is handed to the engine (and through it to workers) so api, antigravity
 	// and acp models behave identically above the transport.
-	Registry *backend.Registry
-	Resume   *Resume
+	Registry     *backend.Registry
+	Resume       *Resume
+	SteeringMode string
+	FollowUpMode string
 }
 
 type Resume struct {
@@ -142,15 +145,18 @@ type resumeState struct {
 }
 
 type State struct {
-	SessionID string `json:"sessionId,omitempty"`
-	Stage     int    `json:"stage"`
-	StageName string `json:"stageName,omitempty"`
-	Live      bool   `json:"live"`
-	Idle      bool   `json:"idle"`
-	Queue     int    `json:"queue"`
-	Mode      string `json:"mode,omitempty"`
-	Model     string `json:"model,omitempty"`
-	Effort    string `json:"effort,omitempty"`
+	SessionID    string `json:"sessionId,omitempty"`
+	Stage        int    `json:"stage"`
+	StageName    string `json:"stageName,omitempty"`
+	Live         bool   `json:"live"`
+	Idle         bool   `json:"idle"`
+	Queue        int    `json:"queue"`
+	SteeringMode string `json:"steeringMode"`
+	FollowUpMode string `json:"followUpMode"`
+	Pending      Queue  `json:"pending"`
+	Mode         string `json:"mode,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Effort       string `json:"effort,omitempty"`
 }
 
 type queueItem struct {
@@ -160,6 +166,8 @@ type queueItem struct {
 	steer      bool
 	governance bool
 	resume     bool
+	user       bool
+	followUp   bool
 }
 
 type uiAnswer struct {
@@ -242,6 +250,14 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	if opts.UITimeout <= 0 {
 		opts.UITimeout = defaultUITimeout
 	}
+	steerMode, err := ParseDeliveryMode(opts.SteeringMode)
+	if err != nil {
+		return nil, err
+	}
+	followMode, err := ParseDeliveryMode(opts.FollowUpMode)
+	if err != nil {
+		return nil, err
+	}
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
@@ -274,7 +290,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		systemPrompt: opts.SystemPrompt,
 		agentRoot:    pathguard.ResolveLenient(agentDir),
 		driverDone:   make(chan struct{}),
-		queue:        &runQueue{wake: make(chan struct{}, 1), idle: closedChannel()},
+		queue:        &runQueue{wake: make(chan struct{}, 1), idle: closedChannel(), steerMode: steerMode, followMode: followMode},
 		sess:         &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort, pin: opts.Pin},
 		tools:        &toolState{},
 		ui:           &uiWaiters{wait: map[string]chan uiAnswer{}},
@@ -417,19 +433,99 @@ func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
 	res := h.engine.OnInput(ctx, endmin.InputEvent{Text: text, Source: "rpc"})
 	switch res.Action {
 	case endmin.InputHandled:
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
 		if res.SendAfter != nil {
-			h.SendUserMessage(res.SendAfter.Text, res.SendAfter.Opts)
+			h.sendInput(res.SendAfter.Text, res.SendAfter.Opts, false)
 		}
 	case endmin.InputTransform:
 		opts := endmin.SendOpts{DeliverAs: deliverAs}
 		if res.SendAfter != nil {
 			opts = res.SendAfter.Opts
 		}
-		h.SendUserMessage(res.Text, opts)
+		h.sendInput(res.Text, opts, true)
 	default:
-		h.SendUserMessage(text, endmin.SendOpts{DeliverAs: deliverAs})
+		h.sendInput(text, endmin.SendOpts{DeliverAs: deliverAs}, true)
 	}
 	return nil
+}
+
+func kindForDeliverAs(deliverAs string) string {
+	if deliverAs == endmin.DeliverAsSteer {
+		return "steer"
+	}
+	if deliverAs == "followUp" {
+		return "followUp"
+	}
+	return "prompt"
+}
+
+func itemKind(item queueItem) string {
+	if item.steer {
+		return "steer"
+	}
+	if item.followUp {
+		return "followUp"
+	}
+	return "prompt"
+}
+
+func (h *Host) sendInput(text string, opts endmin.SendOpts, user bool) {
+	h.queue.recordSent(text)
+	item := queueItem{text: text, steer: opts.DeliverAs == endmin.DeliverAsSteer, user: user, followUp: user && opts.DeliverAs != endmin.DeliverAsSteer}
+	if !user {
+		h.enqueue(item)
+		return
+	}
+	if h.queue.push(item) {
+		h.emitQueue()
+	}
+}
+
+func (h *Host) emitQueue() {
+	h.emit(EventQueueUpdate, h.SessionID(), h.queue.snapshot())
+}
+
+func (h *Host) Queue() Queue {
+	return h.queue.snapshot()
+}
+
+func (h *Host) ClearQueue() Queue {
+	removed := h.queue.clearUser()
+	h.emitQueue()
+	return removed
+}
+
+func (h *Host) SetSteeringMode(mode string) error {
+	parsed, err := ParseDeliveryMode(mode)
+	if err != nil {
+		return err
+	}
+	h.queue.setSteeringMode(parsed)
+	return nil
+}
+
+func (h *Host) SetFollowUpMode(mode string) error {
+	parsed, err := ParseDeliveryMode(mode)
+	if err != nil {
+		return err
+	}
+	h.queue.setFollowUpMode(parsed)
+	return nil
+}
+
+func (h *Host) takeSteering(sessionID string) []string {
+	texts := h.queue.takeSteer(sessionID)
+	if len(texts) == 0 {
+		return nil
+	}
+	for _, text := range texts {
+		h.queue.recordSent(text)
+	}
+	for _, text := range texts {
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: "steer"})
+	}
+	h.emitQueue()
+	return texts
 }
 
 func (h *Host) Abort(ctx context.Context) error {
@@ -437,7 +533,11 @@ func (h *Host) Abort(ctx context.Context) error {
 		return ErrNilContext
 	}
 	h.cancelJobs()
-	session, prompting := h.queue.abort()
+	session, prompting, removed := h.queue.abort()
+	if len(removed) > 0 {
+		h.emit(EventQueueRestored, h.SessionID(), queueFromItems(removed))
+		h.emitQueue()
+	}
 	if !prompting || session == nil {
 		return nil
 	}
@@ -460,6 +560,10 @@ func (h *Host) State() State {
 	state := h.sess.state()
 	state.Idle = h.queue.isIdle()
 	state.Queue = h.queue.pending()
+	steerMode, followMode := h.queue.modes()
+	state.SteeringMode = string(steerMode)
+	state.FollowUpMode = string(followMode)
+	state.Pending = h.queue.snapshot()
 	return state
 }
 
@@ -550,6 +654,10 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 	if item.resume {
 		return h.resumeRun(ctx)
 	}
+	if item.user {
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: item.text, Kind: itemKind(item)})
+		h.emitQueue()
+	}
 	if item.command == "" {
 		if name, args, ok := parseCommand(item.text); ok {
 			item.command = name
@@ -590,6 +698,13 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	list := h.primaryList()
 	original := text
 	h.beginPrompt(session)
+	if h.queue.takeAborted() {
+		h.endPrompt()
+		if ctx.Err() == nil {
+			h.engine.OnAgentSettled(ctx, endmin.SettledEvent{Aborted: true})
+		}
+		return nil
+	}
 	stop, promptErr := session.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(text)})
 	terminate := h.queue.takeTerminate()
 	violation := h.queue.takeViolation()
@@ -627,6 +742,10 @@ func (h *Host) turn(ctx context.Context, text string) error {
 			}
 			h.queue.setActive(session)
 			prompt = h.switchPrompt(original)
+			if mid := h.queue.midTurnTexts(); len(mid) > 0 {
+				parts := append([]string{prompt}, mid...)
+				prompt = strings.Join(parts, "\n\n")
+			}
 		} else {
 			h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s)", stageTitle(stage, live), current, next, failover.Label(kind)))
 			if err := h.setTurnModel(ctx, session, next); err != nil {

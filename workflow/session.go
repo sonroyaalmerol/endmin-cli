@@ -69,8 +69,7 @@ func (h *Host) AppendEntry(customType string, data any) {
 }
 
 func (h *Host) SendUserMessage(text string, opts endmin.SendOpts) {
-	h.queue.recordSent(text)
-	h.enqueue(queueItem{text: text, steer: opts.DeliverAs == endmin.DeliverAsSteer})
+	h.sendInput(text, opts, false)
 }
 
 func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool, error) {

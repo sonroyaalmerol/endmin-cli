@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -28,24 +29,51 @@ type runQueue struct {
 	notice     string
 	guardHits  int
 	tools      int
+	steerMode  DeliveryMode
+	followMode DeliveryMode
+	claimed    *queueItem
+	restored   []queueItem
+	midTurn    []string
 }
 
-func (q *runQueue) push(item queueItem) {
+func itemClass(item queueItem) int {
+	if item.governance {
+		return 0
+	}
+	if item.steer {
+		return 1
+	}
+	return 2
+}
+
+func isCommandText(text string) bool {
+	_, _, ok := parseCommand(text)
+	return ok
+}
+
+func (q *runQueue) push(item queueItem) bool {
 	q.mu.Lock()
 	if q.closed {
 		q.mu.Unlock()
-		return
+		return false
 	}
-	if !item.governance && !item.steer {
-		q.items = append(q.items, item)
-	} else {
-		q.items = append([]queueItem{item}, q.items...)
+	class := itemClass(item)
+	index := len(q.items)
+	for i, existing := range q.items {
+		if itemClass(existing) > class {
+			index = i
+			break
+		}
 	}
+	q.items = append(q.items, queueItem{})
+	copy(q.items[index+1:], q.items[index:])
+	q.items[index] = item
 	q.mu.Unlock()
 	select {
 	case q.wake <- struct{}{}:
 	default:
 	}
+	return item.user
 }
 
 func (q *runQueue) next() (queueItem, bool) {
@@ -57,6 +85,27 @@ func (q *runQueue) next() (queueItem, bool) {
 	item := q.items[0]
 	q.items[0] = queueItem{}
 	q.items = q.items[1:]
+	if item.user && !item.governance && !isCommandText(item.text) {
+		mode := normalizeDeliveryMode(q.followMode)
+		if item.steer {
+			mode = normalizeDeliveryMode(q.steerMode)
+		}
+		if mode == DeliveryAll {
+			texts := []string{item.text}
+			for len(q.items) > 0 {
+				following := q.items[0]
+				if !following.user || following.governance || following.steer != item.steer || following.followUp != item.followUp || isCommandText(following.text) {
+					break
+				}
+				q.items[0] = queueItem{}
+				q.items = q.items[1:]
+				texts = append(texts, following.text)
+			}
+			item.text = strings.Join(texts, "\n\n")
+		}
+	}
+	claimed := item
+	q.claimed = &claimed
 	return item, true
 }
 
@@ -71,15 +120,30 @@ func (q *runQueue) close() bool {
 	return true
 }
 
-func (q *runQueue) abort() (*agent.Session, bool) {
+func (q *runQueue) abort() (*agent.Session, bool, []queueItem) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.items = nil
-	if !q.prompting {
-		return q.active, false
+	removed := make([]queueItem, 0, len(q.items)+1)
+	if q.claimed != nil && q.claimed.user {
+		removed = append(removed, *q.claimed)
 	}
-	q.aborted = true
-	return q.active, true
+	for _, item := range q.items {
+		if item.user {
+			removed = append(removed, item)
+		}
+	}
+	q.restored = append(q.restored, removed...)
+	q.items = nil
+	prompting := q.prompting
+	hadClaim := q.claimed != nil
+	if prompting || hadClaim {
+		q.aborted = true
+	}
+	q.claimed = nil
+	if !prompting {
+		return q.active, false, removed
+	}
+	return q.active, true, removed
 }
 
 func (q *runQueue) activeState() (*agent.Session, bool) {
@@ -100,6 +164,8 @@ func (q *runQueue) beginPrompt(session *agent.Session) {
 	q.active = session
 	q.tools = 0
 	q.idle = make(chan struct{})
+	q.claimed = nil
+	q.midTurn = nil
 	q.mu.Unlock()
 }
 
@@ -143,6 +209,98 @@ func (q *runQueue) pending() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return len(q.items)
+}
+
+func (q *runQueue) snapshot() Queue {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return queueFromItems(q.items)
+}
+
+func (q *runQueue) clearUser() Queue {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	removed := slices.Clone(q.restored)
+	q.restored = nil
+	kept := make([]queueItem, 0, len(q.items))
+	for _, item := range q.items {
+		if item.user {
+			removed = append(removed, item)
+			continue
+		}
+		kept = append(kept, item)
+	}
+	q.items = kept
+	return queueFromItems(removed)
+}
+
+func (q *runQueue) takeSteer(sessionID string) []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.prompting || q.active == nil || q.active.ID() != sessionID {
+		return nil
+	}
+	index := 0
+	for index < len(q.items) && q.items[index].governance {
+		index++
+	}
+	if index >= len(q.items) {
+		return nil
+	}
+	head := q.items[index]
+	if !head.user || !head.steer || isCommandText(head.text) {
+		return nil
+	}
+	count := 1
+	if normalizeDeliveryMode(q.steerMode) == DeliveryAll {
+		count = 0
+		for index+count < len(q.items) {
+			item := q.items[index+count]
+			if !item.user || !item.steer || isCommandText(item.text) {
+				break
+			}
+			count++
+		}
+	}
+	popped := slices.Clone(q.items[index : index+count])
+	q.items = append(q.items[:index], q.items[index+count:]...)
+	texts := make([]string, 0, len(popped))
+	for _, item := range popped {
+		texts = append(texts, item.text)
+	}
+	q.midTurn = append(q.midTurn, texts...)
+	return texts
+}
+
+func (q *runQueue) midTurnTexts() []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.Clone(q.midTurn)
+}
+
+func (q *runQueue) setModes(steerMode, followMode DeliveryMode) {
+	q.mu.Lock()
+	q.steerMode = normalizeDeliveryMode(steerMode)
+	q.followMode = normalizeDeliveryMode(followMode)
+	q.mu.Unlock()
+}
+
+func (q *runQueue) setSteeringMode(mode DeliveryMode) {
+	q.mu.Lock()
+	q.steerMode = normalizeDeliveryMode(mode)
+	q.mu.Unlock()
+}
+
+func (q *runQueue) setFollowUpMode(mode DeliveryMode) {
+	q.mu.Lock()
+	q.followMode = normalizeDeliveryMode(mode)
+	q.mu.Unlock()
+}
+
+func (q *runQueue) modes() (DeliveryMode, DeliveryMode) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return normalizeDeliveryMode(q.steerMode), normalizeDeliveryMode(q.followMode)
 }
 
 func (q *runQueue) hasPendingPrompt() bool {
