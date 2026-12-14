@@ -356,6 +356,11 @@ func (e *Engine) OnAgentSettled(ctx context.Context, ev SettledEvent) {
 
 func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 	host := e.host
+	if aborted && e.hasQueued() {
+		e.setQueued(nil)
+		host.Notify(ports.LevelWarning, workflow.NotifyTurnInterrupted)
+		return
+	}
 	if e.hasQueued() {
 		host.SendUserMessage(DispatchWorkflow, ports.SendOpts{ExpandTemplates: true})
 		return

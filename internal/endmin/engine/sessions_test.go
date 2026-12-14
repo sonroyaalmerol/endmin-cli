@@ -983,6 +983,27 @@ func TestGuardrails_AutoStartViaInput(t *testing.T) {
 	e.expectActive("read", "bash", "edit", "write", "workflow_start", "discover_worker", "implement_worker")
 }
 
+func TestGuardrails_AbortedSettleDropsQueuedWorkflow(t *testing.T) {
+	e := newEnv(t)
+	res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: startPrompt, Source: "interactive"})
+	if res.Action != engine.InputHandled || res.SendAfter == nil {
+		t.Fatalf("OnInput = %+v, want handled with a deferred /workflow", res)
+	}
+	e.expectNotify("info", "Opening a fresh Endmin Research session.")
+	if len(e.messages()) != 0 {
+		t.Fatalf("the dispatch must be deferred until the handler returns: %+v", e.messages())
+	}
+	e.settleAborted()
+	if len(e.messages()) != 0 {
+		t.Fatalf("an aborted settle must not dispatch the queued workflow: %+v", e.messages())
+	}
+	e.expectNotify("warning", workflow.NotifyTurnInterrupted)
+	again := e.engine.OnInput(e.ctx, engine.InputEvent{Text: startPrompt, Source: "interactive"})
+	if again.Action != engine.InputHandled || again.SendAfter == nil {
+		t.Fatalf("OnInput after aborted settle = %+v, want the queue cleared", again)
+	}
+}
+
 func TestGuardrails_NudgesCapAtTwo(t *testing.T) {
 	e := newEnv(t)
 	e.fake.SetCurrentModel(&ports.Current{Provider: "fake", ID: "echo"})
