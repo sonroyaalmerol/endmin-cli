@@ -123,6 +123,15 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
+		Key:            "default.workflow",
+		Doc:            "Workflow type a new run uses unless the run picks one.",
+		Kind:           KindEnum,
+		Default:        "coding",
+		Enum:           []string{"coding"},
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
 		Key:            "queue.steeringMode",
 		Doc:            "How queued steering messages are delivered: one at a time or all at once.",
 		Kind:           KindEnum,
