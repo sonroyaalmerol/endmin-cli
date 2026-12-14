@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -41,7 +42,7 @@ func TestGuardrails_WriteWorkerArtifact(t *testing.T) {
 	for _, path := range []string{firstPass, secondPass} {
 		info, err := store.Stat(path)
 		must(t, err)
-		if perm := info.Mode().Perm(); perm != 0o600 {
+		if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
 			t.Fatalf("%s mode = %o, want 0600", path, perm)
 		}
 	}
@@ -521,7 +522,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	if prompt := e.lastLLMPrompt(); !strings.Contains(prompt, "Stage contract (follow the worker instructions only; endmin-cli handles approvals and saves your response):\nDISCOVER CONTRACT.") || strings.Contains(prompt, "Implementation handoff") {
 		t.Fatalf("discover task = %q", prompt)
 	}
-	if info, err := store.Stat(scoutPath); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := store.Stat(scoutPath); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("scout.md mode: %v %v", info, err)
 	}
 

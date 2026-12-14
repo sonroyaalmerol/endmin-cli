@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -626,10 +627,10 @@ func TestFeedAndWidgets(t *testing.T) {
 	if lines[0] != "# Scout m" || !strings.HasPrefix(lines[1], "# started 20") || len(lines) != 7 || !stampRe.MatchString(strings.SplitN(lines[2], " ", 2)[0]) || !strings.HasSuffix(lines[2], " first line") || !strings.HasSuffix(lines[3], " second line   with   spaces") || lines[4] != strings.SplitN(lines[2], " ", 2)[0]+" " || !strings.HasPrefix(lines[5], "# finished 20") || !strings.HasSuffix(lines[5], " (0s): done") || lines[6] != "" {
 		t.Fatalf("log = %q", lines)
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(path); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("log mode: %v %v", info, err)
 	}
-	if dirInfo, err := os.Stat(filepath.Dir(path)); err != nil || dirInfo.Mode().Perm() != 0o700 {
+	if dirInfo, err := os.Stat(filepath.Dir(path)); err != nil || (runtime.GOOS != "windows" && dirInfo.Mode().Perm() != 0o700) {
 		t.Fatalf("log dir mode: %v %v", dirInfo, err)
 	}
 	if len(updates) != 2 || updates[0] != "Scout m · 0s · 0 steps\nlog: "+path || updates[1] != "Scout m · 0s · 3 steps\nfirst line\nsecond line   with   spaces\n\nlog: "+path {

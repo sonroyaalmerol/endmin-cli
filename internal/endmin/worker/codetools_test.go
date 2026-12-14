@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -133,12 +134,22 @@ func TestGetSymbolsRejects(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "outside.go")
 	must(t, os.WriteFile(outside, []byte("package outside\n"), 0o600))
 	link := filepath.Join(repo, "link.go")
-	must(t, os.Symlink(outside, link))
+	if err := os.Symlink(outside, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		t.Fatal(err)
+	}
 	if _, err := callGetSymbols(t, repo, `{"path":"link.go"}`); err == nil || err.Error() != worker.ErrGetSymbolsEscape {
 		t.Fatalf("symlink escape = %v", err)
 	}
 	dirLink := filepath.Join(repo, "outdir")
-	must(t, os.Symlink(filepath.Dir(outside), dirLink))
+	if err := os.Symlink(filepath.Dir(outside), dirLink); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		t.Fatal(err)
+	}
 	if _, err := callGetSymbols(t, repo, `{"path":"outdir/outside.go"}`); err == nil || err.Error() != worker.ErrGetSymbolsEscape {
 		t.Fatalf("symlink dir escape = %v", err)
 	}

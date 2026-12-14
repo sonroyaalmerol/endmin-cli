@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 type wtRunner struct {
@@ -87,7 +89,7 @@ func TestDiscoveryRootUsesGitTopLevel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := discoveryRoot(context.Background(), ExecRunner{}, sub); got != abs {
+	if got := discoveryRoot(context.Background(), ExecRunner{}, sub); pathguard.ResolveLenient(got) != pathguard.ResolveLenient(abs) {
 		t.Fatalf("discoveryRoot = %q, want %q", got, abs)
 	}
 }

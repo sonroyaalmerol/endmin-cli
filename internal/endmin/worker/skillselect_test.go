@@ -22,7 +22,11 @@ func (e *env) installAgentSkill(t *testing.T, name, description string) string {
 	t.Helper()
 	dir := filepath.Join(e.agentDir, "skills", name)
 	write(t, filepath.Join(dir, "SKILL.md"), "---\nname: "+name+"\ndescription: "+description+"\n---\n"+skillBodySentinel+"\n")
-	return dir
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
 }
 
 func (e *env) useConfig(models modelconfig.Config) {
@@ -83,7 +87,7 @@ func TestSkillsReachTheScout(t *testing.T) {
 
 func TestSkillsReachTheReviewerAndDiff(t *testing.T) {
 	e := newEnv(t)
-	e.installAgentSkill(t, "golang", "Go style, modules and tests")
+	dir := e.installAgentSkill(t, "golang", "Go style, modules and tests")
 	e.stagedRun(true)
 	ctx := context.Background()
 	e.set(func() { e.failedReview = true })
@@ -103,7 +107,7 @@ func TestSkillsReachTheReviewerAndDiff(t *testing.T) {
 	if block < 0 || diff < 0 || block > diff {
 		t.Fatalf("the skills block must come before the scoped diff:\n%s", task)
 	}
-	if !strings.Contains(task, filepath.Join(e.agentDir, "skills", "golang", "SKILL.md")) {
+	if !strings.Contains(task, filepath.Join(dir, "SKILL.md")) {
 		t.Fatalf("review task = %q", task)
 	}
 	e.assertNoSkillBodies(t)

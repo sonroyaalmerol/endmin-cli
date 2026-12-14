@@ -3,6 +3,7 @@ package worker_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -15,7 +16,9 @@ func installSkill(t *testing.T) string {
 	write(t, filepath.Join(root, "golang", "SKILL.md"), "---\nname: golang\ndescription: Go style and tests\n---\n# Go\nUse gofmt.\n")
 	write(t, filepath.Join(root, "golang", "references", "x.md"), "line one\nline two\nline three\n")
 	write(t, filepath.Join(root, "react", "SKILL.md"), "---\nname: react\ndescription: React components\n---\n")
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("ENDMIN_SKILL_ROOTS", root)
 	t.Setenv("ENDMIN_SKILLS", "")
@@ -56,7 +59,12 @@ func TestScoutSkillRejectsUnsafeInput(t *testing.T) {
 	root := installSkill(t)
 	outside := filepath.Join(t.TempDir(), "outside.md")
 	write(t, outside, "secret\n")
-	must(t, os.Symlink(outside, filepath.Join(root, "golang", "escape.md")))
+	if err := os.Symlink(outside, filepath.Join(root, "golang", "escape.md")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported: %v", err)
+		}
+		t.Fatal(err)
+	}
 
 	cases := []struct {
 		name      string
@@ -107,7 +115,9 @@ func TestScoutSkillReadsLargeSkillFiles(t *testing.T) {
 }
 
 func TestScoutSkillDiscoversTheAgentDir(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("ENDMIN_SKILL_ROOTS", "")
 	t.Setenv("ENDMIN_SKILLS", "")
 	agentDir := t.TempDir()

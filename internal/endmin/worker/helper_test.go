@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -26,6 +27,19 @@ import (
 )
 
 const forbiddenBinary = "p" + "i"
+
+func writeAgyStub(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	name, body := "agy", "#!/bin/sh\nexit 0\n"
+	if runtime.GOOS == "windows" {
+		name, body = "agy.cmd", "@exit /b 0\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+		t.Fatalf("write stub agy: %v", err)
+	}
+	return dir
+}
 
 const (
 	runID       = "run-abc123"
@@ -85,10 +99,10 @@ const defaultAgyListing = "gemini-4-hydrogen-low\tGemini 4 Hydrogen Low\ngemini-
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
-	binDir := t.TempDir()
-	must(t, os.WriteFile(filepath.Join(binDir, "agy"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
-	path := binDir
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := writeAgyStub(t)
 	if existing := os.Getenv("PATH"); existing != "" {
 		path += string(os.PathListSeparator) + existing
 	}
@@ -333,16 +347,6 @@ func expectResultError(t *testing.T, res worker.ToolResult, err error, contains 
 	}
 }
 
-func widgetLineCalls(e *env) [][]string {
-	var out [][]string
-	for _, call := range e.fake.Widgets {
-		if call.Key == worker.WidgetKey {
-			out = append(out, call.Lines)
-		}
-	}
-	return out
-}
-
 func initRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
@@ -370,8 +374,4 @@ func commitAll(t *testing.T, repo string) {
 	t.Helper()
 	endmintest.Git(t, repo, "add", "-A")
 	endmintest.Git(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "snapshot")
-}
-
-func hasLabel(labels []string, prefix string) bool {
-	return slices.ContainsFunc(labels, func(label string) bool { return strings.HasPrefix(label, prefix) })
 }
