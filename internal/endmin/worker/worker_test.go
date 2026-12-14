@@ -3,6 +3,7 @@ package worker_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -729,6 +730,51 @@ func TestReviewChangesLoopCap(t *testing.T) {
 	must(t, err)
 	if !blocked.IsError || blocked.Text != worker.ReviewLoopStopText {
 		t.Fatalf("a third change round must stop the implementer: %+v", blocked)
+	}
+}
+
+func TestRunScoutMaxTurnsAdvice(t *testing.T) {
+	e := newEnv(t)
+	repo := initRepo(t)
+	write(t, filepath.Join(repo, "retry.go"), "package retry\n")
+	commitAll(t, repo)
+	e.llmScript = func(int, map[string]any) string {
+		return endmintest.LLMToolCall("call_read", "scout_read", `{"path":"retry.go","line":1,"limit":5}`)
+	}
+	result, output, err := worker.RunScout(context.Background(), worker.ExecRunner{}, worker.Config{}, worker.ScoutParams{
+		Client:  e.client(),
+		Model:   ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
+		Task:    "task",
+		Cwd:     repo,
+		MaxTurn: 2,
+	})
+	must(t, err)
+	if output != nil || result.Killed || result.Code == 0 {
+		t.Fatalf("result = %+v output = %+v", result, output)
+	}
+	if result.Stderr != fmt.Sprintf(worker.MaxTurnsAdviceFmt, 2) || !strings.Contains(result.Stderr, "narrow the scope") {
+		t.Fatalf("stderr = %q", result.Stderr)
+	}
+}
+
+func TestImplementWorkerMaxTurnsAdvice(t *testing.T) {
+	e := newEnv(t)
+	e.repo = initRepo(t)
+	e.fake.SetCwd(e.repo)
+	write(t, filepath.Join(e.repo, "retry.go"), "package retry\n")
+	commitAll(t, e.repo)
+	prepareImplementRun(e, runID)
+	cfg := endmintest.TestPrefs()
+	cfg.Roles[role.Implementer] = []string{"zai/glm-5.4"}
+	e.impl = worker.NewImplementWorker(e.deps(cfg))
+	e.llmScript = func(int, map[string]any) string {
+		return endmintest.LLMToolCall("call_read", "read_file", `{"path":"retry.go"}`)
+	}
+	result, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "Fix retry", RunID: runID}, nil)
+	must(t, err)
+	want := fmt.Sprintf(worker.MaxTurnsAdviceFmt, llm.DefaultMaxTurns)
+	if !result.IsError || result.Text != want {
+		t.Fatalf("result = %+v, want error %q", result, want)
 	}
 }
 

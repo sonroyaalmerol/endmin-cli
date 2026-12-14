@@ -3,6 +3,7 @@ package worker_test
 import (
 	"context"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,25 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 )
+
+func TestDiscoverWorkerMaxTurnsAdvice(t *testing.T) {
+	e := newEnv(t)
+	e.repo = initRepo(t)
+	e.fake.SetCwd(e.repo)
+	write(t, filepath.Join(e.repo, "retry.go"), "package retry\n")
+	commitAll(t, e.repo)
+	cfg := endmintest.TestPrefs()
+	cfg.Roles[role.Scout] = []string{"zai/glm-5.3-flash"}
+	e.discover = worker.NewDiscoverWorker(e.deps(cfg))
+	e.llmScript = func(int, map[string]any) string {
+		return endmintest.LLMToolCall("call_read", "scout_read", `{"path":"retry.go","line":1,"limit":5}`)
+	}
+	scout, err := e.discover.Execute(context.Background(), worker.DiscoverParams{Prompt: "Map the retry code"}, nil)
+	must(t, err)
+	if !scout.IsError || !strings.Contains(scout.Text, "narrow the scope") {
+		t.Fatalf("scout = %+v", scout)
+	}
+}
 
 func TestDiscoverWorkerSkipsUnrunnableModels(t *testing.T) {
 	e := newEnv(t)

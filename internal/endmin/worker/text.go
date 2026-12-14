@@ -140,6 +140,7 @@ const (
 	ImplementerOverloadRetryFmt = "implementer: %s is overloaded; retrying in %s"
 	ErrImplementerTimedOut      = "Implementation worker timed out."
 	ErrImplementerUnfinished    = "Implementation worker did not finish."
+	MaxTurnsAdviceFmt           = "The worker used all %d turns without submitting. Retrying the same prompt will fail again: narrow the scope or split the task. Failed dispatches count toward this stage's limit."
 	ProviderSkippedNote         = " Its provider is skipped for later passes, so calling again uses the next model in the chain."
 	NoWorkingTreeChanges        = "(no working-tree changes)"
 	ImplementerFailedFmt        = "%s did not finish: %s%s Activity log: %s\n\nWorking tree:\n%s"

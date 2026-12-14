@@ -393,6 +393,13 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			}
 			return ToolResult{}, ctxErr
 		}
+		if lastRunErr != nil && errors.Is(lastRunErr, llm.ErrMaxTurns) {
+			details := map[string]any{"model": model}
+			if len(notes) > 0 {
+				details["notes"] = notes
+			}
+			return ToolResult{Text: fmt.Sprintf(MaxTurnsAdviceFmt, llm.DefaultMaxTurns), Details: details, IsError: true}, nil
+		}
 		if lastRunErr != nil && errors.Is(walkErr, lastRunErr) {
 			return ToolResult{}, lastRunErr
 		}

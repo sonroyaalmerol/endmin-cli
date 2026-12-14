@@ -291,6 +291,9 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams
 			result.Stderr = ""
 			result.Code = 0
 		}
+		if errors.Is(err, llm.ErrMaxTurns) {
+			result.Stderr = fmt.Sprintf(MaxTurnsAdviceFmt, loop.MaxTurns)
+		}
 		return result, nil, nil
 	}
 	result := Result{Stdout: VerifyCitations(output.Markdown, evidence)}
