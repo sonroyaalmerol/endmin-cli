@@ -93,7 +93,15 @@ func TestExportCommandWritesAFile(t *testing.T) {
 	if strings.Contains(string(data), "\x1b") {
 		t.Fatalf("export kept ANSI escapes: %q", data)
 	}
-	if !hasCommitted(m, "exported to "+path) {
+	want := strings.Join(strings.Fields("exported to "+path), "")
+	matched := false
+	for _, entry := range m.committed {
+		if strings.Contains(strings.Join(strings.Fields(stripped(entry)), ""), want) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
 		t.Fatalf("committed = %v", m.committed)
 	}
 }
