@@ -445,6 +445,58 @@ func TestContinueInUseSessionNotices(t *testing.T) {
 	}
 }
 
+// TestContinueTOCTOUOpenRaceNotices covers the window between the advisory
+// Latest/InUse probe and the real open: the listing sees a free journal, another
+// process takes the lock before resumeFrom runs, and Store.Open must still
+// report ErrInUse instead of starting a run on someone else's journal.
+func TestContinueTOCTOUOpenRaceNotices(t *testing.T) {
+	store := &session.Store{Dir: t.TempDir()}
+	cwd := t.TempDir()
+	journal, err := store.Create(cwd, nil, "busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(true); err != nil {
+		t.Fatal(err)
+	}
+
+	latest, err := store.Latest(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest == nil {
+		t.Fatal("Latest = nil, want the seeded journal")
+	}
+	if latest.InUse {
+		t.Fatal("an unlocked journal must not be reported in use")
+	}
+
+	// Take the exclusive lock after the probe: this is the race window.
+	held, _, err := store.Open(latest.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := held.Close(false); err != nil {
+			t.Errorf("close held journal: %v", err)
+		}
+	})
+
+	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd, Continue: true})
+	for _, msg := range execCmds(m.resumeFrom(latest.Path)) {
+		m = step(t, m, msg)
+	}
+	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "session is open in another endmin-cli") {
+		t.Fatalf("committed = %#v, want the in-use notice", m.committed)
+	}
+	if len(backend.starts()) != 0 {
+		t.Fatalf("starts = %d, a journal locked mid-flight must not start a run", len(backend.starts()))
+	}
+	if m.journal != nil {
+		t.Fatalf("journal = %q, want the resume to leave no journal attached", m.journal.Path())
+	}
+}
+
 func TestResumeSelectorEmpty(t *testing.T) {
 	store := &session.Store{Dir: t.TempDir()}
 	m, _, _ := newPersistApp(t, Options{Sessions: store})

@@ -140,6 +140,56 @@ func TestIsLockedDoesNotCreateAndReportsState(t *testing.T) {
 	}
 }
 
+func TestIsLockedConcurrentProbesDoNotContend(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.lock")
+	unlock, err := Lock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+
+	const goroutines, iterations = 8, 100
+	var wg sync.WaitGroup
+	for range goroutines {
+		wg.Go(func() {
+			for range iterations {
+				locked, err := IsLocked(path)
+				if err != nil {
+					t.Errorf("IsLocked on an unlocked file: %v", err)
+					return
+				}
+				if locked {
+					t.Error("IsLocked reported locked while only shared probes were held")
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+
+	for _, tc := range []struct {
+		name string
+		hold func(string) (func() error, error)
+	}{
+		{"Lock", Lock},
+		{"TryLock", TryLock},
+	} {
+		release, err := tc.hold(path)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		locked, err := IsLocked(path)
+		if err != nil || !locked {
+			t.Fatalf("IsLocked while %s held = %v, %v; want true, nil", tc.name, locked, err)
+		}
+		if err := release(); err != nil {
+			t.Fatalf("%s release: %v", tc.name, err)
+		}
+	}
+}
+
 func TestTryLockAndLockAreMutuallyExclusive(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.lock")
 	release, err := Lock(path)

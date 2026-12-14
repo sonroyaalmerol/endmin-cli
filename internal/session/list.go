@@ -165,10 +165,12 @@ func readHeader(path string) (Header, error) {
 }
 
 // journalInUse reports whether another handle holds the journal's lock. It
-// probes without creating the lock file, so listing a directory of journals
-// never leaves .lock files behind, and it never takes the lock it is asking
-// about. A concurrent open between this probe and a later Store.Open is still
-// caught there, because Open takes filelock.TryLock itself.
+// asks filelock.IsLocked for a non-blocking shared probe, so concurrent listings
+// do not contend with one another, the probe never creates the lock file (so
+// listing a directory of journals leaves no .lock artifacts behind) and it never
+// takes the exclusive lock it is asking about. This is only advisory: Store.Open
+// takes filelock.TryLock itself and stays the authoritative exclusive check, so
+// a concurrent open between this probe and a later Open is still caught there.
 func journalInUse(path string) bool {
 	locked, err := filelock.IsLocked(path + lockSuffix)
 	if err != nil {

@@ -302,10 +302,6 @@ func (a *ui) initialResume() tea.Cmd {
 		a.notice("info", "no previous session; starting new")
 		return a.commitCmd()
 	}
-	if latest.InUse {
-		a.resumeErr(session.ErrInUse)
-		return a.commitCmd()
-	}
 	return a.resumeFrom(latest.Path)
 }
 
