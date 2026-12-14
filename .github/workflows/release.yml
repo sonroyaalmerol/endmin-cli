@@ -34,38 +34,29 @@ jobs:
             "linux arm64"
             "darwin amd64"
             "darwin arm64"
-            "windows amd64"
           )
 
           for target in "${targets[@]}"; do
             read -r goos goarch <<< "$target"
-            ext=""
-            if [ "$goos" = "windows" ]; then
-              ext=".exe"
-            fi
 
             stage="dist/endmin-${VERSION}-${goos}-${goarch}"
             mkdir -p "$stage"
 
             GOOS="$goos" GOARCH="$goarch" go build -trimpath \
               -ldflags "-s -w -X main.version=${VERSION}" \
-              -o "${stage}/endmin-cli${ext}" ./cmd/endmin-cli
+              -o "${stage}/endmin-cli" ./cmd/endmin-cli
 
             GOOS="$goos" GOARCH="$goarch" go build -trimpath \
               -ldflags "-s -w" \
-              -o "${stage}/endmin-web${ext}" ./cmd/endmin-web
+              -o "${stage}/endmin-web" ./cmd/endmin-web
 
             cp README.md "${stage}/"
 
-            if [ "$goos" = "windows" ]; then
-              (cd dist && zip -rq "endmin-${VERSION}-${goos}-${goarch}.zip" "endmin-${VERSION}-${goos}-${goarch}")
-            else
-              tar -C dist -czf "dist/endmin-${VERSION}-${goos}-${goarch}.tar.gz" "endmin-${VERSION}-${goos}-${goarch}"
-            fi
+            tar -C dist -czf "dist/endmin-${VERSION}-${goos}-${goarch}.tar.gz" "endmin-${VERSION}-${goos}-${goarch}"
             rm -rf "$stage"
           done
 
-          (cd dist && sha256sum *.tar.gz *.zip > checksums.txt)
+          (cd dist && sha256sum *.tar.gz > checksums.txt)
 
       - name: Publish GitHub Release
         env:
