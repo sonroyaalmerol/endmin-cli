@@ -30,6 +30,12 @@ func resolve(path string, lenient bool) (string, error) {
 			if suffix == "" {
 				return resolved, nil
 			}
+			if !lenient {
+				info, statErr := os.Stat(resolved)
+				if statErr != nil || !info.IsDir() {
+					return "", &fs.PathError{Op: "stat", Path: path, Err: errors.New("not a directory")}
+				}
+			}
 			return filepath.Join(resolved, suffix), nil
 		}
 		if !lenient && !errors.Is(err, fs.ErrNotExist) {
@@ -62,11 +68,10 @@ func Within(root, path string) bool {
 
 // pathKey normalises a path for comparison. filepath.Clean already resolves the
 // separator, and Windows additionally needs a case fold because `C:\Temp` and
-// `c:\temp` name the same directory there.
 func pathKey(path string) string {
 	cleaned := filepath.Clean(path)
 	if runtime.GOOS == "windows" {
-		return strings.ToLower(cleaned)
+		return strings.ToLower(filepath.Clean(ResolveLenient(cleaned)))
 	}
 	return cleaned
 }

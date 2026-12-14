@@ -12,6 +12,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 var (
@@ -269,10 +270,7 @@ func ResolveInput(cwd, raw string) string {
 }
 
 func canonicalPath(p string) string {
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		return real
-	}
-	return filepath.Clean(p)
+	return pathguard.ResolveLenient(p)
 }
 
 // trimDirPrefix returns path relative to dir and reports whether path is a

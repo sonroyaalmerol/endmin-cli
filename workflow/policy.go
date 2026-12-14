@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -404,6 +405,10 @@ func (h *Host) stageForbids(kind string) bool {
 	return h.sess.forbids(kind)
 }
 
+func rootedLikeUnix(path string) bool {
+	return strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\`)
+}
+
 func (h *Host) pathAllowed(tool, path string) bool {
 	if path == "" {
 		return true
@@ -411,7 +416,11 @@ func (h *Host) pathAllowed(tool, path string) bool {
 	cwd, dirs := h.paths()
 	candidate := path
 	if !filepath.IsAbs(candidate) {
-		candidate = filepath.Join(cwd, candidate)
+		if runtime.GOOS == "windows" && rootedLikeUnix(candidate) {
+			candidate = filepath.Join(filepath.VolumeName(cwd)+string(filepath.Separator), candidate)
+		} else {
+			candidate = filepath.Join(cwd, candidate)
+		}
 	}
 	absolute, err := filepath.Abs(candidate)
 	if err != nil {

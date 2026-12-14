@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
@@ -155,6 +156,11 @@ func (w workspace) resolve(arg string, mustExist bool) (string, error) {
 
 func (w workspace) relative(path string) string {
 	relative, err := filepath.Rel(w.root, path)
+	if runtime.GOOS == "windows" && (err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator))) {
+		if retried, retryErr := filepath.Rel(pathguard.ResolveLenient(w.root), pathguard.ResolveLenient(path)); retryErr == nil {
+			relative, err = retried, nil
+		}
+	}
 	if err != nil {
 		return path
 	}

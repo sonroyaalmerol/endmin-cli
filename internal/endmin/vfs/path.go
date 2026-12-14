@@ -4,8 +4,11 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 var ErrOutside = errors.New("vfs: path outside the virtual root")
@@ -50,20 +53,53 @@ func (f *FS) Rel(abs string) (string, bool) {
 	}
 	cleaned := filepath.Clean(abs)
 	for _, root := range f.roots {
-		rel, err := filepath.Rel(root, cleaned)
-		if err != nil {
+		if rel, ok := relativeTo(root, cleaned); ok {
+			return rel, true
+		}
+	}
+	if runtime.GOOS != "windows" {
+		return "", false
+	}
+	resolved := pathguard.ResolveLenient(cleaned)
+	for _, root := range f.roots {
+		resolvedRoot := filepath.Clean(pathguard.ResolveLenient(root))
+		if !pathguard.Within(resolvedRoot, resolved) {
 			continue
 		}
-		rel = filepath.ToSlash(rel)
-		switch {
-		case rel == ".":
-			return "", true
-		case rel == "..", strings.HasPrefix(rel, "../"):
-			continue
+		if rel, ok := relFromPrefix(resolvedRoot, resolved); ok {
+			return rel, true
 		}
-		return rel, true
 	}
 	return "", false
+}
+
+func relFromPrefix(root, path string) (string, bool) {
+	rootParts := strings.Split(strings.TrimRight(filepath.Clean(root), `/\`), string(filepath.Separator))
+	pathParts := strings.Split(strings.TrimRight(filepath.Clean(path), `/\`), string(filepath.Separator))
+	if len(pathParts) < len(rootParts) {
+		return "", false
+	}
+	for i := range rootParts {
+		if !strings.EqualFold(pathParts[i], rootParts[i]) {
+			return "", false
+		}
+	}
+	return strings.Join(pathParts[len(rootParts):], "/"), true
+}
+
+func relativeTo(root, path string) (string, bool) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return "", false
+	}
+	rel = filepath.ToSlash(rel)
+	switch {
+	case rel == ".":
+		return "", true
+	case rel == "..", strings.HasPrefix(rel, "../"):
+		return "", false
+	}
+	return rel, true
 }
 
 func (f *FS) key(name string) (string, error) {

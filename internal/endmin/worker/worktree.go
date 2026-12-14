@@ -22,7 +22,6 @@ const (
 
 var (
 	errWalkLimitReached = errors.New("source walk limit reached")
-	errSourceFound      = errors.New("source found")
 )
 
 func discoveryRoot(ctx context.Context, runner Runner, cwd string) string {
@@ -41,7 +40,7 @@ func discoveryRoot(ctx context.Context, runner Runner, cwd string) string {
 	if root == "" {
 		return abs
 	}
-	return root
+	return filepath.Clean(filepath.FromSlash(root))
 }
 
 func skipDir(part string) bool {
