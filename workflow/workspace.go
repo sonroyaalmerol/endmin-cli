@@ -40,6 +40,7 @@ func workspaceCallable(name string) bool {
 func BridgeToolNames() []string {
 	names := append(endmin.ExposedToolNames(), WorkspaceToolNames...)
 	names = append(names, PassthroughToolNames...)
+	names = append(names, WaitToolName)
 	slices.Sort(names)
 	return slices.Compact(names)
 }

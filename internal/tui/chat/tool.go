@@ -18,7 +18,7 @@ import (
 
 const toolPreviewLines = 5
 
-var toolArgKeys = []string{"path", "file_path", "command", "cmd", "query", "pattern", "url", "prompt", "name"}
+var toolArgKeys = []string{"path", "file_path", "command", "cmd", "query", "pattern", "url", "prompt", "name", "job"}
 
 type toolNameRule struct {
 	prefix string

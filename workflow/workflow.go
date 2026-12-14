@@ -196,11 +196,13 @@ type Host struct {
 
 	passthrough map[string]llm.Tool
 
-	bridge *bridge
-	now    func() time.Time
-	wg     sync.WaitGroup
-	goMu   sync.Mutex
-	goDone bool
+	bridge     *bridge
+	jobs       jobTable
+	callBudget time.Duration
+	now        func() time.Time
+	wg         sync.WaitGroup
+	goMu       sync.Mutex
+	goDone     bool
 
 	fallbackWait   time.Duration
 	unverifiedOnce sync.Once
@@ -433,6 +435,7 @@ func (h *Host) Abort(ctx context.Context) error {
 	if ctx == nil {
 		return ErrNilContext
 	}
+	h.cancelJobs()
 	session, prompting := h.queue.abort()
 	if !prompting || session == nil {
 		return nil
@@ -736,6 +739,7 @@ func (h *Host) sessionReplaced(ctx context.Context, previous string) {
 }
 
 func (h *Host) endPrompt() {
+	h.cancelJobs()
 	h.queue.endPrompt()
 }
 

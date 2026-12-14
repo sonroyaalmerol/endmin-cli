@@ -162,6 +162,7 @@ func (b *bridgeHandler) Tools() []endmin.MCPTool {
 	for name, tool := range b.host.passthrough {
 		specs[name] = endmin.MCPTool{Name: name, Description: tool.Description, InputSchema: tool.Parameters}
 	}
+	specs[WaitToolName] = waitTool()
 	names := BridgeToolNames()
 	tools := make([]endmin.MCPTool, 0, len(names))
 	for _, name := range names {
@@ -173,6 +174,12 @@ func (b *bridgeHandler) Tools() []endmin.MCPTool {
 }
 
 func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (endmin.MCPResult, error) {
+	if res, busy := b.busy(name); busy {
+		return res, nil
+	}
+	if name == WaitToolName {
+		return b.wait(ctx, args, progress)
+	}
 	if workspaceCallable(name) {
 		return b.callWorkspace(ctx, name, args)
 	}
@@ -204,18 +211,7 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 	if progress == nil {
 		progress = func(string) {}
 	}
-	result, err := b.host.engine.Execute(ctx, name, b.host.NewID(), params, progress)
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return endmin.MCPResult{}, ctxErr
-		}
-		return endmin.MCPResult{IsError: true, Text: err.Error()}, nil
-	}
-	if result.Terminate {
-		b.host.queue.setTerminate()
-		b.host.spawn(b.host.cancelTurn)
-	}
-	return endmin.MCPResult{Text: result.Text, IsError: result.IsError}, nil
+	return b.startJob(ctx, name, params, progress)
 }
 
 func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, stdout io.Writer) (err error) {

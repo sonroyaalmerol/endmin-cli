@@ -373,7 +373,7 @@ func VerdictTone(verdict string) string {
 	}
 }
 
-var toolTargetKeys = []string{"path", "file_path", "filePath", "pattern", "query", "command", "url", "task", "prompt"}
+var toolTargetKeys = []string{"path", "file_path", "filePath", "pattern", "query", "command", "url", "task", "prompt", "job"}
 
 func ToolDisplay(it StreamItem) (string, string) {
 	if it.Tool == nil {
@@ -465,6 +465,10 @@ func mcpToolVerb(name string) string {
 	case "edit", "write", "apply_patch":
 		return "Edited"
 	case "web_fetch", "fetch_content", "ollama_web_fetch":
+	case "implement_worker":
+		return "Delegated to implementer"
+	case "worker_wait":
+		return "Waited on worker"
 		return "Fetched"
 	case "discover_worker":
 		return "Delegated to scout"
