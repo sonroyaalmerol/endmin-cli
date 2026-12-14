@@ -203,8 +203,13 @@ func (e *Engine) nativeVirtual(ev ToolCallEvent) string {
 }
 
 func (e *Engine) reserveScoutCall(id string) string {
+	failCapped := false
 	counted := false
 	if _, err := e.store.UpdateState(id, func(s *workflow.State) {
+		if s.ScoutFailures >= workflow.MaxScoutFailures {
+			failCapped = true
+			return
+		}
 		if s.ScoutCalls >= workflow.MaxScoutCalls {
 			return
 		}
@@ -213,13 +218,16 @@ func (e *Engine) reserveScoutCall(id string) string {
 	}); err != nil {
 		return ""
 	}
+	if failCapped {
+		return fmt.Sprintf(workflow.ErrScoutFailCapFmt, workflow.MaxScoutFailures)
+	}
 	if !counted {
 		return fmt.Sprintf(workflow.ErrScoutCapFmt, workflow.MaxScoutCalls)
 	}
 	return ""
 }
 
-func (e *Engine) refundScoutCall(id string) {
+func (e *Engine) recordScoutFailure(id string) {
 	marker, live := e.liveMarker()
 	if !live || marker.Stage != workflow.StageResearch || marker.ID != id {
 		return
@@ -228,6 +236,7 @@ func (e *Engine) refundScoutCall(id string) {
 		if s.ScoutCalls > 0 {
 			s.ScoutCalls--
 		}
+		s.ScoutFailures++
 	})
 	if err != nil {
 		return

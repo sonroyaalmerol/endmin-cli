@@ -122,6 +122,18 @@ func TestGuardrails_HandoffProblem(t *testing.T) {
 	if got := HandoffProblem(3, OutcomeDone, true, true, false); got != "" {
 		t.Fatalf("HandoffProblem(3, done, true, true, false) = %q, want empty", got)
 	}
+	if got := HandoffProblem(0, OutcomeBlocked, false, false, false); got != ErrResearchNeedsDiscover {
+		t.Fatalf("HandoffProblem(0, blocked, false, false, false) = %q, want %q", got, ErrResearchNeedsDiscover)
+	}
+	if got := HandoffProblem(0, OutcomeBlocked, false, false, true); got != "" {
+		t.Fatalf("HandoffProblem(0, blocked, false, false, true) = %q, want empty", got)
+	}
+	if got := HandoffProblem(0, OutcomeAdvance, false, false, true); got != ErrResearchNeedsDiscover {
+		t.Fatalf("HandoffProblem(0, advance, false, false, true) = %q, want %q", got, ErrResearchNeedsDiscover)
+	}
+	if got := HandoffProblem(0, OutcomeFast, false, false, true); got != ErrResearchNeedsDiscover {
+		t.Fatalf("HandoffProblem(0, fast, false, false, true) = %q, want %q", got, ErrResearchNeedsDiscover)
+	}
 }
 
 func TestGuardrails_FastProblem(t *testing.T) {

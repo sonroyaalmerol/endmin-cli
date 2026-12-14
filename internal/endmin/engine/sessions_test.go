@@ -1334,6 +1334,102 @@ func TestGuardrails_ScoutCallCapRefundsFailedDispatch(t *testing.T) {
 	}
 }
 
+func TestGuardrails_ScoutFailureCap(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	call := func() (*workflow.Block, map[string]any) {
+		t.Helper()
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+	}
+	dispatch := func() (engine.ToolResult, error) {
+		t.Helper()
+		return e.engine.Execute(e.ctx, "discover_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":"Map the scheduler","stage":"discover","runId":%q}`, id)), nil)
+	}
+	e.set(func() { e.llmStatus = 500 })
+	for i := range workflow.MaxScoutFailures {
+		if blk, _ := call(); blk != nil {
+			t.Fatalf("scout call %d before the failure cap = %+v", i+1, blk)
+		}
+		res, err := dispatch()
+		if err == nil && !res.IsError {
+			t.Fatalf("failed dispatch %d = %+v %v, want an error", i+1, res, err)
+		}
+	}
+	if got := e.readState(id).ScoutFailures; got != workflow.MaxScoutFailures {
+		t.Fatalf("persisted scout failures = %d, want %d", got, workflow.MaxScoutFailures)
+	}
+	if got := e.readState(id).ScoutCalls; got != 0 {
+		t.Fatalf("persisted scout calls = %d, want 0", got)
+	}
+	want := fmt.Sprintf(workflow.ErrScoutFailCapFmt, workflow.MaxScoutFailures)
+	blk, mutated := call()
+	if blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
+		t.Fatalf("scout call past the failure cap = %+v %v, want block %q", blk, mutated, want)
+	}
+	e.set(func() { e.llmStatus = 0 })
+	res := e.handoff("# Blocked on scout failures", "blocked")
+	if res.IsError || !res.Terminate {
+		t.Fatalf("blocked handoff after the failure cap = %+v", res)
+	}
+	if st := e.readState(id); st.Outcome != workflow.OutcomeBlocked {
+		t.Fatalf("state after the blocked handoff = %+v", st)
+	}
+}
+
+func TestGuardrails_ScoutFailureCapResetsOnNewResearchPass(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	call := func() (*workflow.Block, map[string]any) {
+		t.Helper()
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "discover_worker", Input: map[string]any{"prompt": "Map the scheduler"}})
+	}
+	dispatch := func() (engine.ToolResult, error) {
+		t.Helper()
+		return e.engine.Execute(e.ctx, "discover_worker", "call-fail", json.RawMessage(fmt.Sprintf(`{"prompt":"Map the scheduler","stage":"discover","runId":%q}`, id)), nil)
+	}
+	e.set(func() { e.llmStatus = 500 })
+	for i := range workflow.MaxScoutFailures {
+		if blk, _ := call(); blk != nil {
+			t.Fatalf("scout call %d = %+v", i+1, blk)
+		}
+		if res, err := dispatch(); err == nil && !res.IsError {
+			t.Fatalf("failed dispatch %d = %+v %v", i+1, res, err)
+		}
+	}
+	if blk, _ := call(); blk == nil || !blk.Block {
+		t.Fatalf("scout call past the failure cap = %+v", blk)
+	}
+	_, err := e.execute("workflow_control", `{"action":"jump","stage":"design","brief":"Use approach B"}`)
+	must(t, err)
+	e.nextAuto()
+	e.beginStage()
+	if marker := e.marker(); marker.Stage != workflow.StageDesign {
+		t.Fatalf("marker = %+v, want Design", marker)
+	}
+	_, err = e.execute("workflow_control", `{"action":"jump","stage":"research","brief":"Redo with focus"}`)
+	must(t, err)
+	e.nextAuto()
+	e.beginStage()
+	if marker := e.marker(); marker.Stage != workflow.StageResearch {
+		t.Fatalf("marker = %+v, want Research", marker)
+	}
+	st := e.readState(id)
+	if st.ScoutFailures != 0 || st.ScoutCalls != 0 {
+		t.Fatalf("scout counters on the new Research pass = %d/%d, want 0/0", st.ScoutCalls, st.ScoutFailures)
+	}
+	e.set(func() { e.llmStatus = 0 })
+	if blk, mutated := call(); blk != nil || mutated == nil {
+		t.Fatalf("new pass scout call = %+v %v", blk, mutated)
+	}
+}
+
+func TestGuardrails_ScoutBlockedHandoffNeedsDiscoverBeforeCap(t *testing.T) {
+	e := newEnv(t)
+	e.startResearch(startPrompt)
+	_, err := e.execute("workflow_handoff", `{"markdown":"# Blocked","outcome":"blocked"}`)
+	expectError(t, err, workflow.ErrResearchNeedsDiscover)
+}
+
 func TestGuardrails_ScoutCallCapResetsOnNewResearchPass(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)

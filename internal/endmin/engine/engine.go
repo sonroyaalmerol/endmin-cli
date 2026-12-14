@@ -229,7 +229,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		}
 		res, err := e.discover.Execute(ctx, p, onUpdate)
 		if err != nil || res.IsError {
-			e.refundScoutCall(p.RunID)
+			e.recordScoutFailure(p.RunID)
 		}
 		if err == nil && !res.IsError && p.Stage == string(role.Scout.Spec().Stage) && p.RunID != "" {
 			e.indexKnowledge(ctx, p.RunID)
