@@ -541,7 +541,7 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 		if read.Content != want {
 			t.Fatalf("acp read(%s) = %d bytes, want %d bytes", path, len(read.Content), len(want))
 		}
-		block, _ := f.host.engine.OnToolCall(context.Background(), endmin.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": path}})
+		block, _ := f.host.driver.OnToolCall(context.Background(), endmin.ToolCallEvent{ToolName: "read", Input: map[string]any{"path": path}})
 		if block == nil || !block.Block || !strings.Contains(block.Reason, "workflow_read") {
 			t.Fatalf("native read(%s) = %+v, want a block naming workflow_read", path, block)
 		}

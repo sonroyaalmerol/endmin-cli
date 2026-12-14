@@ -29,12 +29,15 @@ type (
 	Config             = engine.Config
 	Description        = engine.Description
 	InputEvent         = engine.InputEvent
+	InputResult        = engine.InputResult
 	ToolCallEvent      = engine.ToolCallEvent
 	UsageEvent         = engine.UsageEvent
 	AgentEndEvent      = engine.AgentEndEvent
 	AssistantMessage   = engine.AssistantMessage
 	SettledEvent       = engine.SettledEvent
 	ResumeEvent        = engine.ResumeEvent
+	ToolResult         = engine.ToolResult
+	Update             = engine.Update
 	Block              = workflow.Block
 	Runner             = worker.Runner
 	ExecRunner         = worker.ExecRunner

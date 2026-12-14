@@ -37,7 +37,7 @@ func (h *Host) observe(event agent.Event) {
 		if !ok || usage.Meta == nil {
 			return
 		}
-		h.engine.OnUsage(h.driverCtx, endmin.UsageEvent{PromptTokens: usage.Meta.PromptTokens, CompletionTokens: usage.Meta.CompletionTokens, ContextWindow: usage.Size})
+		h.driver.OnUsage(h.driverCtx, endmin.UsageEvent{PromptTokens: usage.Meta.PromptTokens, CompletionTokens: usage.Meta.CompletionTokens, ContextWindow: usage.Size})
 		return
 	}
 	var call acp.ToolCallUpdate

@@ -153,7 +153,7 @@ func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args j
 	if err != nil {
 		return endmin.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
-	block, rewritten := host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: name, Input: input})
+	block, rewritten := host.driver.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: name, Input: input})
 	if block != nil && block.Block {
 		return endmin.MCPResult{IsError: true, Text: block.Reason}, nil
 	}

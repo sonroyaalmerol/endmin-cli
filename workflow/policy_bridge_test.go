@@ -207,7 +207,7 @@ func TestStagePolicyBareEditFileHonorsEngineBlock(t *testing.T) {
 	if err := store.SaveState(marker.ID, endminworkflow.State{SessionID: host.SessionID(), Stage: endmin.StageExecute}); err != nil {
 		t.Fatal(err)
 	}
-	block, _ := host.engine.OnToolCall(context.Background(), endmin.ToolCallEvent{ToolName: llm.EditToolName, Input: map[string]any{"path": "main.go"}})
+	block, _ := host.driver.OnToolCall(context.Background(), endmin.ToolCallEvent{ToolName: llm.EditToolName, Input: map[string]any{"path": "main.go"}})
 	if block == nil || !block.Block || !strings.Contains(block.Reason, endminworkflow.ErrExecuteDirectWrite) {
 		t.Fatalf("engine edit = %+v, want the direct-write block", block)
 	}

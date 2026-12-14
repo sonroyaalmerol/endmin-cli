@@ -153,7 +153,7 @@ func (b *bridgeHandler) startJob(ctx context.Context, name string, params json.R
 		defer close(job.done)
 		defer cancel()
 		defer stop()
-		result, err := host.engine.Execute(jobCtx, name, job.id, params, job.progress)
+		result, err := host.driver.Execute(jobCtx, name, job.id, params, job.progress)
 		job.out = jobOutcome{text: result.Text, isError: result.IsError, terminate: result.Terminate, err: err}
 	})
 	if !started {

@@ -76,8 +76,8 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 			return rejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), path))
 		}
 	}
-	if p.host.engine != nil {
-		block, _ := p.host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ID: call.ToolCallID, ToolName: name, Input: input})
+	if p.host.driver != nil {
+		block, _ := p.host.driver.OnToolCall(ctx, endmin.ToolCallEvent{ID: call.ToolCallID, ToolName: name, Input: input})
 		if block != nil && block.Block {
 			return rejectDecision(block.Reason)
 		}
@@ -106,8 +106,8 @@ func (p *StagePolicy) bareBridgeCheck(ctx context.Context, tool string, input ma
 			return rejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), path)), false
 		}
 	}
-	if host.engine != nil {
-		block, _ := host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ID: call.ToolCallID, ToolName: canonical, Input: input})
+	if host.driver != nil {
+		block, _ := host.driver.OnToolCall(ctx, endmin.ToolCallEvent{ID: call.ToolCallID, ToolName: canonical, Input: input})
 		if block != nil && block.Block {
 			return rejectDecision(block.Reason), false
 		}

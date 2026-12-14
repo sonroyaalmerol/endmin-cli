@@ -209,7 +209,7 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 	if err != nil {
 		return endmin.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
-	block, rewritten := host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: workspaceCanonical(name), Input: input})
+	block, rewritten := host.driver.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: workspaceCanonical(name), Input: input})
 	if block != nil && block.Block {
 		return endmin.MCPResult{IsError: true, Text: block.Reason}, nil
 	}

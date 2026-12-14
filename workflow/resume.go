@@ -23,7 +23,7 @@ func (h *Host) resumeRun(ctx context.Context) error {
 		h.Notify(LevelWarning, "could not reattach the agent session; continuing in a new one")
 	}
 	before := h.SessionID()
-	cont := h.engine.OnResume(ctx, endmin.ResumeEvent{Reattached: h.resume.reattached, Interrupted: h.resume.interrupted})
+	cont := h.driver.OnResume(ctx, endmin.ResumeEvent{Reattached: h.resume.reattached, Interrupted: h.resume.interrupted})
 	if cont {
 		if _, ok := endmin.StageMarker(h); ok {
 			h.SendUserMessage(continuationPrompt, endmin.SendOpts{})
@@ -32,7 +32,7 @@ func (h *Host) resumeRun(ctx context.Context) error {
 		}
 	}
 	if after := h.SessionID(); after != before {
-		h.engine.OnSessionStart(ctx)
+		h.driver.OnSessionStart(ctx)
 	}
 	return nil
 }

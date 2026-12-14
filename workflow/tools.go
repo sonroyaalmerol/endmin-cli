@@ -39,14 +39,14 @@ func (h *Host) stageInfo() (int, string) {
 }
 
 func (h *Host) hasKnowledgeMap() bool {
-	if h.engine == nil {
+	if h.driver == nil {
 		return false
 	}
 	marker, ok := endminworkflow.StageMarker(h)
 	if !ok {
 		return false
 	}
-	return h.engine.HasKnowledgeMap(marker.ID)
+	return h.driver.HasKnowledgeMap(marker.ID)
 }
 
 func (h *Host) inactiveTool(name string) string {

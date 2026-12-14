@@ -206,7 +206,7 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 	if err != nil {
 		return endmin.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
-	block, rewritten := b.host.engine.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: name, Input: input})
+	block, rewritten := b.host.driver.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: name, Input: input})
 	if block != nil && block.Block {
 		return endmin.MCPResult{IsError: true, Text: block.Reason}, nil
 	}

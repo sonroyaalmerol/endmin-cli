@@ -180,7 +180,7 @@ type Host struct {
 	runtimes     map[string]*hostRuntime
 	runtimeOrder []string
 
-	engine *endmin.Engine
+	driver Driver
 	opts   Options
 	log    *slog.Logger
 
@@ -328,7 +328,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		return nil, err
 	}
 	judge := endmin.NewJudge(opts.Models, host)
-	host.engine = endmin.New(host, opts.Runner, opts.Doer, endmin.Config{
+	host.driver = endmin.New(host, opts.Runner, opts.Doer, endmin.Config{
 		AgentDir:  opts.AgentDir,
 		Models:    opts.Models,
 		Secrets:   opts.Secrets,
@@ -342,7 +342,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		},
 	})
 	if err := host.checkToolCollision(); err != nil {
-		return nil, errors.Join(err, host.bridge.close(ctx), host.engine.Close())
+		return nil, errors.Join(err, host.bridge.close(ctx), host.driver.Close())
 	}
 	if rt != nil {
 		host.attach(rt, opts.AgentProfile)
@@ -397,21 +397,21 @@ func (h *Host) emitError(sessionID, message string) {
 }
 
 func (h *Host) Contains(path string) bool {
-	if h.engine == nil {
+	if h.driver == nil {
 		return false
 	}
-	return h.engine.ContainsVirtual(path)
+	return h.driver.ContainsVirtual(path)
 }
 
 func (h *Host) ReadFile(path string) ([]byte, error) {
-	if h.engine == nil {
+	if h.driver == nil {
 		return nil, ErrNoRuntime
 	}
-	return h.engine.ReadVirtual(path)
+	return h.driver.ReadVirtual(path)
 }
 
 func (h *Host) describe() endmin.Description {
-	return h.engine.Describe()
+	return h.driver.Describe()
 }
 
 func (h *Host) Start(task string) error {
@@ -430,7 +430,7 @@ func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	res := h.engine.OnInput(ctx, endmin.InputEvent{Text: text, Source: "rpc"})
+	res := h.driver.OnInput(ctx, endmin.InputEvent{Text: text, Source: "rpc"})
 	switch res.Action {
 	case endmin.InputHandled:
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
@@ -603,8 +603,8 @@ func (h *Host) Close(ctx context.Context) error {
 	if h.bridge != nil {
 		err = errors.Join(err, h.bridge.close(ctx))
 	}
-	if h.engine != nil {
-		err = errors.Join(err, h.engine.Close())
+	if h.driver != nil {
+		err = errors.Join(err, h.driver.Close())
 	}
 	done := make(chan struct{})
 	go func() {
@@ -668,9 +668,9 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 	}
 	if item.command != "" {
 		before := h.SessionID()
-		err := h.engine.RunCommand(ctx, item.command, item.args)
+		err := h.driver.RunCommand(ctx, item.command, item.args)
 		if after := h.SessionID(); after != before {
-			h.engine.OnSessionStart(ctx)
+			h.driver.OnSessionStart(ctx)
 		}
 		return err
 	}
@@ -703,7 +703,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	if h.queue.takeAborted() {
 		h.endPrompt()
 		if ctx.Err() == nil {
-			h.engine.OnAgentSettled(ctx, endmin.SettledEvent{Aborted: true})
+			h.driver.OnAgentSettled(ctx, endmin.SettledEvent{Aborted: true})
 		}
 		return nil
 	}
@@ -767,7 +767,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	h.endPrompt()
 	h.enqueueNotice(ctx)
 	if ctx.Err() == nil && !h.hasPendingPrompt() {
-		h.engine.OnAgentSettled(ctx, endmin.SettledEvent{Aborted: aborted})
+		h.driver.OnAgentSettled(ctx, endmin.SettledEvent{Aborted: aborted})
 	}
 	return nil
 }
@@ -852,8 +852,8 @@ func (h *Host) replaceFailedSession(ctx context.Context) (*agent.Session, error)
 }
 
 func (h *Host) sessionReplaced(ctx context.Context, previous string) {
-	if h.engine != nil {
-		h.engine.OnSessionReplaced(ctx, previous)
+	if h.driver != nil {
+		h.driver.OnSessionReplaced(ctx, previous)
 	}
 }
 
