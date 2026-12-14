@@ -179,6 +179,12 @@ func (s *Server) handle(cmd command) {
 		s.input(cmd, true)
 	case CommandFollowUp:
 		s.input(cmd, false)
+	case CommandClearQueue:
+		s.clearQueue(cmd)
+	case CommandSetSteeringMode:
+		s.setSteeringMode(cmd)
+	case CommandSetFollowUpMode:
+		s.setFollowUpMode(cmd)
 	case CommandPermissionRespond:
 		s.permission(cmd)
 	case CommandUIResponse:
@@ -294,6 +300,26 @@ func (s *Server) input(cmd command, steer bool) {
 			return run.Steer(ctx, text)
 		}
 		return run.FollowUp(ctx, text)
+	})
+}
+
+func (s *Server) clearQueue(cmd command) {
+	s.withRun(cmd, func(run *core.Run) (any, error) {
+		ctx, cancel := context.WithTimeout(s.ctx, abortTimeout)
+		defer cancel()
+		return run.ClearQueue(ctx)
+	})
+}
+
+func (s *Server) setSteeringMode(cmd command) {
+	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run *core.Run) error {
+		return run.SetSteeringMode(ctx, cmd.Mode)
+	})
+}
+
+func (s *Server) setFollowUpMode(cmd command) {
+	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run *core.Run) error {
+		return run.SetFollowUpMode(ctx, cmd.Mode)
 	})
 }
 

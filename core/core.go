@@ -253,6 +253,8 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Model:         run.model,
 		Pin:           task.Pin,
 		Effort:        run.effort,
+		SteeringMode:  defaults.steeringMode,
+		FollowUpMode:  defaults.followUpMode,
 		BridgeCommand: c.opts.bridge,
 		Logger:        c.opts.logger,
 		Events:        run.workflowEvent,
@@ -737,6 +739,40 @@ func (r *Run) FollowUp(ctx context.Context, text string) error {
 
 func (r *Run) Abort(ctx context.Context) error {
 	return r.host.Abort(ctx)
+}
+
+func (r *Run) Queue() workflow.Queue {
+	return r.host.Queue()
+}
+
+func (r *Run) ClearQueue(ctx context.Context) (workflow.Queue, error) {
+	if ctx == nil {
+		return workflow.Queue{}, ErrNilContext
+	}
+	if err := ctx.Err(); err != nil {
+		return workflow.Queue{}, err
+	}
+	return r.host.ClearQueue(), nil
+}
+
+func (r *Run) SetSteeringMode(ctx context.Context, mode string) error {
+	if ctx == nil {
+		return ErrNilContext
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return r.host.SetSteeringMode(mode)
+}
+
+func (r *Run) SetFollowUpMode(ctx context.Context, mode string) error {
+	if ctx == nil {
+		return ErrNilContext
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return r.host.SetFollowUpMode(mode)
 }
 
 func (r *Run) RespondPermission(requestID, optionID string) error {

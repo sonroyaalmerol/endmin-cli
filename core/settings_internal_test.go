@@ -57,12 +57,16 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 				addDirs:           []string{settingDir},
 				permissionTimeout: time.Minute,
 				cancelGrace:       time.Second,
+				steeringMode:      "all",
+				followUpMode:      "all",
 			},
 			want: runDefaults{
 				effort:            "high",
 				addDirs:           []string{settingDir},
 				permissionTimeout: time.Minute,
 				cancelGrace:       time.Second,
+				steeringMode:      "all",
+				followUpMode:      "all",
 			},
 		},
 		{
@@ -79,6 +83,8 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 				addDirs:           []string{settingDir},
 				permissionTimeout: time.Minute,
 				cancelGrace:       time.Second,
+				steeringMode:      "all",
+				followUpMode:      "all",
 			},
 			want: runDefaults{
 				model:             "flag/model",
@@ -86,6 +92,8 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 				addDirs:           []string{flagDir, settingDir},
 				permissionTimeout: 2 * time.Minute,
 				cancelGrace:       2 * time.Second,
+				steeringMode:      "all",
+				followUpMode:      "all",
 			},
 		},
 		{
@@ -134,6 +142,9 @@ func TestSettingValuesReadTheStorePerCall(t *testing.T) {
 	if empty.effort != "" || len(empty.addDirs) != 0 || empty.permissionTimeout != 0 || empty.cancelGrace != 0 {
 		t.Fatalf("values = %+v, want the empty defaults", empty)
 	}
+	if empty.steeringMode != "one-at-a-time" || empty.followUpMode != "one-at-a-time" {
+		t.Fatalf("values = %+v, want the default delivery modes", empty)
+	}
 	if err := store.Set("default.effort", "high"); err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +157,12 @@ func TestSettingValuesReadTheStorePerCall(t *testing.T) {
 	if err := store.Set("add_dirs", filepath.Join(t.TempDir(), "shared")); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.Set("queue.steeringMode", "all"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Set("queue.followUpMode", "all"); err != nil {
+		t.Fatal(err)
+	}
 	got := c.settingValues()
 	if got.effort != "high" {
 		t.Fatalf("values = %+v, want the stored effort", got)
@@ -155,6 +172,9 @@ func TestSettingValuesReadTheStorePerCall(t *testing.T) {
 	}
 	if len(got.addDirs) != 1 {
 		t.Fatalf("addDirs = %v, want one directory", got.addDirs)
+	}
+	if got.steeringMode != "all" || got.followUpMode != "all" {
+		t.Fatalf("values = %+v, want the stored delivery modes", got)
 	}
 	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["zai/other"]}}`)); err != nil {
 		t.Fatal(err)

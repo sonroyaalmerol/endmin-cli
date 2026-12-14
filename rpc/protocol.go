@@ -11,6 +11,9 @@ const (
 	CommandAbort             = "abort"
 	CommandSteer             = "steer"
 	CommandFollowUp          = "follow_up"
+	CommandClearQueue        = "clear_queue"
+	CommandSetSteeringMode   = "set_steering_mode"
+	CommandSetFollowUpMode   = "set_follow_up_mode"
 	CommandPermissionRespond = "permission_response"
 	CommandUIResponse        = "ui_response"
 	CommandGetState          = "get_state"
@@ -43,6 +46,7 @@ type command struct {
 	AddDirs   []string        `json:"addDirs,omitempty"`
 	Model     string          `json:"model,omitempty"`
 	Effort    string          `json:"effort,omitempty"`
+	Mode      string          `json:"mode,omitempty"`
 	RequestID string          `json:"requestId,omitempty"`
 	OptionID  string          `json:"optionId,omitempty"`
 	Key       string          `json:"key,omitempty"`

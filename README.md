@@ -103,7 +103,7 @@ An API key resolves in this order: the provider's `apiKeyEnv`, then `<PROVIDER>_
 Every output is capped at 16 KiB, must be valid UTF-8, and must not be a tool transcript in place of prose. A `fast` research handoff skips Design and Plan and runs Execute under a circuit breaker on context pressure, tool turns and spend.
 
 - **Virtual workflow store.** Run files and stage contracts are keys in an embedded store, not files on disk: `workflow.Open(<agentDir>)` opens `<agentDir>/workflow-store.db` and serves it as a standard-library `vfs.FS` rooted at `<agentDir>/workflows/workflow`. The contracts come read-only from `internal/endmin/assets`. `workflow-locks` and `workflow-logs` stay on disk.
-- **Governance.** Prompts originate only in the engine. The permission chain is `StagePolicy` → extension policies → `WithPolicy` → frontend `RespondPermission`; a frontend that does not answer in time is treated as a reject and cancellation always wins. `StagePolicy` rejects tools inactive in the stage, rejects writes, deletes, moves and command execution outside Execute, and rejects paths outside the working directory plus additional directories. Inbound `steer` text is queued at the front and delivered when the turn settles (agy has no mid-turn steer); `follow_up` is queued at the back; `abort` sends ACP `session/cancel`, resolves pending permissions as cancelled and kills the process once the cancel grace expires.
+- **Governance.** Prompts originate only in the engine. The permission chain is `StagePolicy` → extension policies → `WithPolicy` → frontend `RespondPermission`; a frontend that does not answer in time is treated as a reject and cancellation always wins. `StagePolicy` rejects tools inactive in the stage, rejects writes, deletes, moves and command execution outside Execute, and rejects paths outside the working directory plus additional directories. Inbound `steer` text is queued in FIFO order and delivered between tool rounds when the active agent supports mid-turn steering, otherwise when the turn settles; `follow_up` is delivered after all pending work; the `queue.steeringMode` and `queue.followUpMode` settings choose one-at-a-time or all-at-once delivery; `abort` sends ACP `session/cancel`, returns queued user messages to the frontend, resolves pending permissions as cancelled and kills the process once the cancel grace expires.
 - **Verification and knowledge.** `workflow_check` runs only detected project checks — `go.mod`, `package.json` scripts, `Cargo.toml` and `Makefile`/`Taskfile.yml` targets — or the array in `<cwd>/.endmin/checks.json`; it never accepts free-form commands. Outside Execute it runs in a detached worktree at HEAD, and in Execute it executes in the working tree and diffs against a cached baseline (`new`, `pre-existing`, `fixed`, `flaky`). Accepted Research and Discover handoffs are indexed, and `workflow_knowledge_search` runs cosine search over the current run or every run with the same working directory.
 
 ## RPC Mode
@@ -116,6 +116,9 @@ Every output is capped at 16 KiB, must be valid UTF-8, and must not be a tool tr
 | `abort` | `runId` | `{runId}` |
 | `steer` | `runId`, `message` | `{runId}` |
 | `follow_up` | `runId`, `message` | `{runId}` |
+| `clear_queue` | `runId` | `{steering, followUp}` |
+| `set_steering_mode` | `runId`, `mode` | `{runId}` |
+| `set_follow_up_mode` | `runId`, `mode` | `{runId}` |
 | `permission_response` | `runId`, `requestId`, `optionId?` | `{runId}` |
 | `ui_response` | `runId`, `id` or `requestId`, `value?`, `ok?` | `{runId}` |
 | `get_state` | `runId?` | one state, or `{runs}` for all |

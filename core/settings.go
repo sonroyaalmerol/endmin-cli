@@ -14,6 +14,8 @@ type runDefaults struct {
 	addDirs           []string
 	permissionTimeout time.Duration
 	cancelGrace       time.Duration
+	steeringMode      string
+	followUpMode      string
 }
 
 type settingValues struct {
@@ -21,6 +23,8 @@ type settingValues struct {
 	addDirs           []string
 	permissionTimeout time.Duration
 	cancelGrace       time.Duration
+	steeringMode      string
+	followUpMode      string
 }
 
 func resolveRunDefaults(task Task, opt options, values settingValues) runDefaults {
@@ -30,6 +34,8 @@ func resolveRunDefaults(task Task, opt options, values settingValues) runDefault
 		addDirs:           pathguard.NormalizeDirs(opt.addDirs, values.addDirs, task.AddDirs),
 		permissionTimeout: firstDuration(opt.permissionTimeout, values.permissionTimeout, agent.DefaultPermissionTimeout),
 		cancelGrace:       firstDuration(opt.cancelGrace, values.cancelGrace, agent.DefaultCancelGrace),
+		steeringMode:      values.steeringMode,
+		followUpMode:      values.followUpMode,
 	}
 }
 
@@ -60,6 +66,8 @@ func (c *Core) settingValues() settingValues {
 		addDirs:           c.settingList("add_dirs"),
 		permissionTimeout: c.settingDuration("permission.timeout"),
 		cancelGrace:       c.settingDuration("cancel.grace"),
+		steeringMode:      c.settingString("queue.steeringMode"),
+		followUpMode:      c.settingString("queue.followUpMode"),
 	}
 }
 

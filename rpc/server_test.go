@@ -255,3 +255,136 @@ func TestParseUnknownAndPrompt(t *testing.T) {
 	h.send(map[string]any{"id": "s1", "type": "shutdown"})
 	h.wait(5*time.Second, "the shutdown response", response("shutdown"))
 }
+
+func TestQueueCommands(t *testing.T) {
+	gate := make(chan struct{})
+	closed := false
+	closeGate := func() {
+		if closed {
+			return
+		}
+		closed = true
+		close(gate)
+	}
+	defer closeGate()
+	starter := acptest.NewHost()
+	starter.SetScript(acptest.Script{
+		Delay: 5 * time.Millisecond,
+		PromptHook: func(ctx context.Context, p acp.PromptParams) {
+			select {
+			case <-gate:
+			case <-ctx.Done():
+			}
+		},
+	})
+	h := newHarnessWithStarter(t, starter)
+	h.send(map[string]any{"id": "1", "type": "start_run", "message": "Ship the parser rewrite", "cwd": acptest.GitRepo(t)})
+	start := h.wait(10*time.Second, "the start_run response", response("start_run"))
+	if success, _ := start["success"].(bool); !success {
+		t.Fatalf("start_run response = %v", start)
+	}
+	runID, _ := dataOf(t, start)["runId"].(string)
+	if runID == "" {
+		t.Fatal("start_run response has no run id")
+	}
+
+	initial := dataOf(t, h.request(map[string]any{"id": "2", "type": "get_state", "runId": runID}, "get_state"))
+	workflowState, ok := initial["workflow"].(map[string]any)
+	if !ok {
+		t.Fatalf("get_state workflow = %v", initial["workflow"])
+	}
+	if workflowState["steeringMode"] != "one-at-a-time" || workflowState["followUpMode"] != "one-at-a-time" {
+		t.Fatalf("initial modes = %v, %v", workflowState["steeringMode"], workflowState["followUpMode"])
+	}
+
+	steeringAll := h.request(map[string]any{"id": "3", "type": "set_steering_mode", "runId": runID, "mode": "all"}, "set_steering_mode")
+	if success, _ := steeringAll["success"].(bool); !success {
+		t.Fatalf("set_steering_mode all = %v", steeringAll)
+	}
+	steeringBad := h.request(map[string]any{"id": "4", "type": "set_steering_mode", "runId": runID, "mode": "bogus"}, "set_steering_mode")
+	if success, _ := steeringBad["success"].(bool); success {
+		t.Fatalf("set_steering_mode bogus = %v", steeringBad)
+	}
+	if text, _ := steeringBad["error"].(string); !strings.Contains(text, "invalid delivery mode") {
+		t.Fatalf("set_steering_mode bogus error = %q", text)
+	}
+	followAll := h.request(map[string]any{"id": "5", "type": "set_follow_up_mode", "runId": runID, "mode": "all"}, "set_follow_up_mode")
+	if success, _ := followAll["success"].(bool); !success {
+		t.Fatalf("set_follow_up_mode all = %v", followAll)
+	}
+	followBad := h.request(map[string]any{"id": "6", "type": "set_follow_up_mode", "runId": runID, "mode": "bogus"}, "set_follow_up_mode")
+	if success, _ := followBad["success"].(bool); success {
+		t.Fatalf("set_follow_up_mode bogus = %v", followBad)
+	}
+
+	empty := dataOf(t, h.request(map[string]any{"id": "7", "type": "clear_queue", "runId": runID}, "clear_queue"))
+	for _, key := range []string{"steering", "followUp"} {
+		if items, ok := empty[key].([]any); !ok || len(items) != 0 {
+			t.Fatalf("clear_queue %s = %v, want an empty array", key, empty[key])
+		}
+	}
+
+	h.send(map[string]any{"id": "8", "type": "steer", "runId": runID, "message": "focus on tests"})
+	steer := h.wait(10*time.Second, "the steer response", response("steer"))
+	if success, _ := steer["success"].(bool); !success {
+		t.Fatalf("steer response = %v", steer)
+	}
+	h.send(map[string]any{"id": "9", "type": "follow_up", "runId": runID, "message": "then summarize"})
+	follow := h.wait(10*time.Second, "the follow_up response", response("follow_up"))
+	if success, _ := follow["success"].(bool); !success {
+		t.Fatalf("follow_up response = %v", follow)
+	}
+
+	queued := dataOf(t, h.request(map[string]any{"id": "10", "type": "get_state", "runId": runID}, "get_state"))
+	workflowState, ok = queued["workflow"].(map[string]any)
+	if !ok {
+		t.Fatalf("get_state workflow = %v", queued["workflow"])
+	}
+	if workflowState["steeringMode"] != "all" || workflowState["followUpMode"] != "all" {
+		t.Fatalf("modes = %v, %v, want all", workflowState["steeringMode"], workflowState["followUpMode"])
+	}
+	pending, ok := workflowState["pending"].(map[string]any)
+	if !ok {
+		t.Fatalf("get_state pending = %v", workflowState["pending"])
+	}
+	steering, ok := pending["steering"].([]any)
+	if !ok || len(steering) != 1 || steering[0] != "focus on tests" {
+		t.Fatalf("pending steering = %v", pending["steering"])
+	}
+	followUps, ok := pending["followUp"].([]any)
+	if !ok || len(followUps) != 1 || followUps[0] != "then summarize" {
+		t.Fatalf("pending followUp = %v", pending["followUp"])
+	}
+
+	cleared := dataOf(t, h.request(map[string]any{"id": "11", "type": "clear_queue", "runId": runID}, "clear_queue"))
+	steering, ok = cleared["steering"].([]any)
+	if !ok || len(steering) != 1 || steering[0] != "focus on tests" {
+		t.Fatalf("cleared steering = %v", cleared["steering"])
+	}
+	followUps, ok = cleared["followUp"].([]any)
+	if !ok || len(followUps) != 1 || followUps[0] != "then summarize" {
+		t.Fatalf("cleared followUp = %v", cleared["followUp"])
+	}
+	after := dataOf(t, h.request(map[string]any{"id": "12", "type": "get_state", "runId": runID}, "get_state"))
+	workflowState, ok = after["workflow"].(map[string]any)
+	if !ok {
+		t.Fatalf("get_state workflow = %v", after["workflow"])
+	}
+	pending, ok = workflowState["pending"].(map[string]any)
+	if !ok {
+		t.Fatalf("get_state pending = %v", workflowState["pending"])
+	}
+	if items, ok := pending["steering"].([]any); !ok || len(items) != 0 {
+		t.Fatalf("pending steering after clear = %v", pending["steering"])
+	}
+	if items, ok := pending["followUp"].([]any); !ok || len(items) != 0 {
+		t.Fatalf("pending followUp after clear = %v", pending["followUp"])
+	}
+
+	closeGate()
+	h.send(map[string]any{"id": "13", "type": "shutdown"})
+	shutdown := h.wait(5*time.Second, "the shutdown response", response("shutdown"))
+	if success, _ := shutdown["success"].(bool); !success {
+		t.Fatalf("shutdown = %v", shutdown)
+	}
+}

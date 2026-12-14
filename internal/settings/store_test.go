@@ -531,3 +531,46 @@ func TestConcurrentHandles(t *testing.T) {
 		t.Fatalf("Int err = %v", err)
 	}
 }
+
+func TestQueueDeliveryModeSettings(t *testing.T) {
+	store := open(t, t.TempDir())
+	for _, key := range []string{"queue.steeringMode", "queue.followUpMode"} {
+		entry, err := store.Get(key)
+		if err != nil {
+			t.Fatalf("Get(%q) err = %v", key, err)
+		}
+		if entry.Value != "one-at-a-time" || entry.Source != settings.SourceDefault {
+			t.Fatalf("%s default = %+v, want one-at-a-time from default", key, entry)
+		}
+		if err := store.Set(key, "all"); err != nil {
+			t.Fatalf("Set(%q, all) err = %v", key, err)
+		}
+		entry, err = store.Get(key)
+		if err != nil {
+			t.Fatalf("Get(%q) err = %v", key, err)
+		}
+		if entry.Value != "all" || entry.Source != settings.SourceDB {
+			t.Fatalf("%s = %+v, want all from db", key, entry)
+		}
+		if err := store.Set(key, "bogus"); err == nil {
+			t.Fatalf("Set(%q, bogus) must fail", key)
+		}
+		entry, err = store.Get(key)
+		if err != nil {
+			t.Fatalf("Get(%q) err = %v", key, err)
+		}
+		if entry.Value != "all" {
+			t.Fatalf("%s = %q after a rejected write, want all", key, entry.Value)
+		}
+		if err := store.Unset(key); err != nil {
+			t.Fatalf("Unset(%q) err = %v", key, err)
+		}
+		entry, err = store.Get(key)
+		if err != nil {
+			t.Fatalf("Get(%q) err = %v", key, err)
+		}
+		if entry.Value != "one-at-a-time" || entry.Source != settings.SourceDefault {
+			t.Fatalf("%s after unset = %+v, want the default", key, entry)
+		}
+	}
+}
