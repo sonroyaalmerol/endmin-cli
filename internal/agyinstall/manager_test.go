@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -405,6 +406,9 @@ func TestResolveFallsBackToTheOfficialDefaultPath(t *testing.T) {
 		}
 	})
 	t.Run("linux non executable is ignored", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows cannot represent a non-executable regular file")
+		}
 		h := newHost(t, "linux")
 		mustWriteFile(t, filepath.Join(h.home, ".local", "bin", "agy"), 0o644)
 		cfg := h.config()

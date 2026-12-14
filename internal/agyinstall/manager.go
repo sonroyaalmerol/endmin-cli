@@ -356,13 +356,12 @@ func (m *Manager) defaultPaths(logger *slog.Logger) []string {
 }
 
 // isExecutable reports whether path is a regular file that can be executed. On
-// Windows the executable bit carries no meaning, so a regular file is enough.
 func (m *Manager) isExecutable(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	if m.GOOS == goosWindows {
+	if m.GOOS == goosWindows || runtime.GOOS == goosWindows {
 		return true
 	}
 	return info.Mode().Perm()&0o111 != 0

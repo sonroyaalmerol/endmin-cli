@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -163,7 +164,7 @@ func TestInstallNativeFromARawBinary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat %s: %v", dest, err)
 	}
-	if info.Mode().Perm()&0o111 == 0 {
+	if info.Mode().Perm()&0o111 == 0 && runtime.GOOS != "windows" {
 		t.Fatalf("mode = %v, want an executable binary", info.Mode())
 	}
 	if paths := h.requestedPaths(); len(paths) != 2 || paths[0] != "/manifests/linux_amd64.json" {
