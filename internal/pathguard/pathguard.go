@@ -68,6 +68,7 @@ func Within(root, path string) bool {
 
 // pathKey normalises a path for comparison. filepath.Clean already resolves the
 // separator, and Windows additionally needs a case fold because `C:\Temp` and
+// `c:\temp` name the same directory there.
 func pathKey(path string) string {
 	cleaned := filepath.Clean(path)
 	if runtime.GOOS == "windows" {
