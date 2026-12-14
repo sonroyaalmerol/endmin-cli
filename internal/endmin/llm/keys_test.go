@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
@@ -65,6 +66,9 @@ func TestKeyResolutionOrder(t *testing.T) {
 }
 
 func TestKeyFileMustBePrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits do not exist on Windows")
+	}
 	dir := t.TempDir()
 	writeKey(t, dir, "zai", "file-key", 0o644)
 	resolver := llm.KeyResolver{AgentDir: dir, Env: func(string) string { return "" }}

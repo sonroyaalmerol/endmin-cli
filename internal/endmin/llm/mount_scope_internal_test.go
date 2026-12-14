@@ -19,7 +19,7 @@ func TestRunMountIsScopedToOneRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	fsys, err := vfs.New(db, prefix, nil, nil)
 	if err != nil {
 		t.Fatal(err)

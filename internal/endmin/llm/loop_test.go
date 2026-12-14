@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -314,6 +315,9 @@ func TestLoopRejectsPathsOutsideTheWorkspace(t *testing.T) {
 	}
 	link := filepath.Join(workspace, "link.txt")
 	if err := os.Symlink(outside, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported: %v", err)
+		}
 		t.Fatal(err)
 	}
 	srv, hts := newScript(t, func(index int, _ map[string]any) string {

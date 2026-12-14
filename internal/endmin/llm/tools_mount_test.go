@@ -2,6 +2,7 @@ package llm_test
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,7 +20,7 @@ func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	fsys, err := vfs.New(db, prefix, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -33,12 +34,12 @@ func TestWorkspaceMountServesTheStoreReadOnly(t *testing.T) {
 		tool string
 		args string
 	}{
-		{llm.ReadFileToolName, `{"path":"` + taskPath + `","offset":2,"limit":1}`},
-		{llm.ListToolName, `{"path":"` + filepath.Dir(taskPath) + `"}`},
-		{llm.GrepSearchToolName, `{"pattern":"beta","path":"` + filepath.Join(prefix, "runs") + `"}`},
-		{llm.GlobFilesToolName, `{"pattern":"*.md","path":"` + filepath.Join(prefix, "runs", "run-abc123") + `"}`},
-		{llm.EditFileToolName, `{"path":"` + taskPath + `","old":"alpha","new":"gamma"}`},
-		{llm.WriteToolName, `{"path":"` + taskPath + `","content":"gone"}`},
+		{llm.ReadFileToolName, fmt.Sprintf(`{"path":%q,"offset":2,"limit":1}`, taskPath)},
+		{llm.ListToolName, fmt.Sprintf(`{"path":%q}`, filepath.Dir(taskPath))},
+		{llm.GrepSearchToolName, fmt.Sprintf(`{"pattern":"beta","path":%q}`, filepath.Join(prefix, "runs"))},
+		{llm.GlobFilesToolName, fmt.Sprintf(`{"pattern":"*.md","path":%q}`, filepath.Join(prefix, "runs", "run-abc123"))},
+		{llm.EditFileToolName, fmt.Sprintf(`{"path":%q,"old":"alpha","new":"gamma"}`, taskPath)},
+		{llm.WriteToolName, fmt.Sprintf(`{"path":%q,"content":"gone"}`, taskPath)},
 	}
 	srv, hts := newScript(t, func(index int, _ map[string]any) string {
 		if index < len(steps) {

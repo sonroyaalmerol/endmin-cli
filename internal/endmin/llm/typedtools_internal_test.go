@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -95,9 +96,15 @@ func TestTypedToolsRejectTraversal(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(root, "escape-file")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported: %v", err)
+		}
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outsideDir, filepath.Join(root, "escape-dir")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported: %v", err)
+		}
 		t.Fatal(err)
 	}
 	w := workspace{root: root}
@@ -335,7 +342,7 @@ func TestEditFileErrorsAndGoldenDiff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if info.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
 		t.Fatalf("mode = %v, want 0600", info.Mode().Perm())
 	}
 	write("missing.txt", "func doThing() {\n}\n")
@@ -398,7 +405,7 @@ func TestTypedToolsReadTheMount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 	fsys, err := vfs.New(db, prefix, nil, nil)
 	if err != nil {
 		t.Fatal(err)

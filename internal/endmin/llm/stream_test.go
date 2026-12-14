@@ -68,12 +68,14 @@ func TestStreamDeliversDeltasLive(t *testing.T) {
 		})
 		done <- outcome{response: response, err: err}
 	}()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
 	select {
 	case delta := <-deltas:
 		if delta.Reasoning != "think" || delta.Content != "" {
 			t.Fatalf("first delta = %+v, want the reasoning fragment", delta)
 		}
-	case <-time.After(5 * time.Second):
+	case <-timer.C:
 		t.Fatal("no delta arrived before the stream finished")
 	}
 	close(gate)

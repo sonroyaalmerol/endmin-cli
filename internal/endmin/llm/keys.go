@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
@@ -83,7 +84,7 @@ func (r KeyResolver) fileKey(provider string) (string, error) {
 		return "", fmt.Errorf("llm: stat the key file for %s: %w", provider, err)
 	case !info.Mode().IsRegular():
 		return "", fmt.Errorf("llm: the key file for %s is not a regular file", provider)
-	case info.Mode().Perm()&permOtherBits != 0:
+	case runtime.GOOS != "windows" && info.Mode().Perm()&permOtherBits != 0:
 		return "", fmt.Errorf("%w: %s is %04o, want %04o", ErrKeyFileMode, path, info.Mode().Perm(), keyFilePerm)
 	}
 	data, err := os.ReadFile(path)
