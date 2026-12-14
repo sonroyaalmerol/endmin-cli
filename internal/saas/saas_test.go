@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -77,7 +78,7 @@ func requireDir(t *testing.T, dir string) {
 	if !info.IsDir() {
 		t.Fatalf("%s is not a directory", dir)
 	}
-	if perm := info.Mode().Perm(); perm != 0o700 {
+	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o700 {
 		t.Fatalf("%s permissions = %o, want 700", dir, perm)
 	}
 }
@@ -345,7 +346,7 @@ func TestManagerValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm&0o077 != 0 {
 		t.Fatalf("data directory permissions = %o", perm)
 	}
 }
@@ -784,12 +785,12 @@ func TestSettingsStoreIsPerTenant(t *testing.T) {
 	if err != nil {
 		t.Fatalf("settings.Open: %v", err)
 	}
-	defer first.Close()
+	defer func() { _ = first.Close() }()
 	second, err := settings.Open(filepath.Join(dir, "two"))
 	if err != nil {
 		t.Fatalf("settings.Open: %v", err)
 	}
-	defer second.Close()
+	defer func() { _ = second.Close() }()
 	if err := first.Set("default.model", "one/model"); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
