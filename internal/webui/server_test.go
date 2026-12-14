@@ -356,6 +356,23 @@ func TestWorkspaceQueueListRendersGroups(t *testing.T) {
 	}
 }
 
+func TestWorkspaceRunRendersQueueRestoreSignalTarget(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	addSyntheticRecord(t, s, "run-restore",
+		core.Event{Type: eventQueueUpdate, Time: time.Now(), Data: core.Queue{
+			Steering: []string{"steer alpha"},
+		}},
+	)
+	page := get(t, s, "/workspace/run-restore", nil)
+	if page.Code != http.StatusOK {
+		t.Fatalf("GET workspace status = %d", page.Code)
+	}
+	body := page.Body.String()
+	if !strings.Contains(body, `<div id="queue-restored-signal" hidden></div>`) {
+		t.Fatal("workspace body missing queue restore signal placeholder")
+	}
+}
+
 func TestClearQueueEndpointReturnsTexts(t *testing.T) {
 	env := newLiveEnv(t, acptest.Script{Delay: 2 * time.Second, MessageChunks: []string{"working"}})
 	id := env.startRun(liveTaskText)

@@ -709,14 +709,6 @@ func normalizeQueue(q core.Queue) core.Queue {
 	}
 }
 
-func (r *record) addUser(text, mode string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.seq++
-	r.addUserLocked(time.Now(), text, mode)
-	r.notifyLocked()
-}
-
 func (r *record) addUserLocked(at time.Time, text, mode string) {
 	text = strings.TrimSpace(text)
 	if text == "" {

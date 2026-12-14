@@ -239,7 +239,11 @@ func TestRecordUserItem(t *testing.T) {
 		items, _, _, _ := rec.snapshot(0)
 		return len(items) == 1 && items[0].Kind == string(kindAssistant)
 	})
-	rec.addUser("do the thing", core.DeliverAsSteer)
+	ch <- core.Event{Type: eventUserMessage, Data: map[string]any{"text": "do the thing", "kind": core.DeliverAsSteer}}
+	eventually(t, func() bool {
+		items, _, _, _ := rec.snapshot(0)
+		return len(items) == 2 && items[1].Kind == string(kindUser)
+	})
 	items, _, _, _ := rec.snapshot(0)
 	if len(items) != 2 {
 		t.Fatalf("items = %d, want 2", len(items))
