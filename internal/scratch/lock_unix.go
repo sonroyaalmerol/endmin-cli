@@ -10,6 +10,15 @@ import (
 
 const ownerLocksSupported = true
 
+func closeAndRemove(path string, lock *os.File) error {
+	removeErr := removeAll(path)
+	var closeErr error
+	if lock != nil {
+		closeErr = lock.Close()
+	}
+	return errors.Join(removeErr, closeErr)
+}
+
 func lockFile(f *os.File) (bool, error) {
 	for {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)

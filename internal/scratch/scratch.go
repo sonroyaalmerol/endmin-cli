@@ -41,13 +41,13 @@ func New(parent string) (*Dir, error) {
 	if err != nil {
 		return nil, err
 	}
-	lock, err := createOwnerLock(staging)
-	if err != nil {
-		return nil, errors.Join(err, removeAll(staging))
-	}
 	path := filepath.Join(parent, fmt.Sprintf("%d-%s", pid, strings.TrimPrefix(filepath.Base(staging), prefix)))
 	if err := os.Rename(staging, path); err != nil {
-		return nil, errors.Join(err, removeAll(staging), lock.Close())
+		return nil, errors.Join(err, removeAll(staging))
+	}
+	lock, err := createOwnerLock(path)
+	if err != nil {
+		return nil, errors.Join(err, removeAll(path))
 	}
 	return &Dir{path: path, lock: lock}, nil
 }
@@ -117,7 +117,7 @@ func sweepStaging(entry fs.DirEntry, path string) error {
 	})
 }
 
-func sweepEntry(path string, lockless func() error) (err error) {
+func sweepEntry(path string, lockless func() error) error {
 	lock, err := os.OpenFile(filepath.Join(path, ownerLockName), os.O_RDWR, 0)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -125,14 +125,11 @@ func sweepEntry(path string, lockless func() error) (err error) {
 		}
 		return lockless()
 	}
-	defer func() {
-		err = errors.Join(err, lock.Close())
-	}()
 	acquired, lockErr := lockFile(lock)
 	if lockErr != nil || !acquired {
-		return nil
+		return lock.Close()
 	}
-	return removeAll(path)
+	return closeAndRemove(path, lock)
 }
 
 func sweepLockless(entry fs.DirEntry, path string, pid int) error {
@@ -199,12 +196,7 @@ func (d *Dir) Map(path string) (string, bool) {
 
 func (d *Dir) Close() error {
 	d.once.Do(func() {
-		removeErr := removeAll(d.path)
-		var closeErr error
-		if d.lock != nil {
-			closeErr = d.lock.Close()
-		}
-		d.err = errors.Join(removeErr, closeErr)
+		d.err = closeAndRemove(d.path, d.lock)
 	})
 	return d.err
 }
