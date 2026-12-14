@@ -32,12 +32,14 @@ func TestCancelTimeoutFailsOnlyTheStuckSession(t *testing.T) {
 	if err := stuck.Cancel(context.Background()); !errors.Is(err, agent.ErrCancelTimeout) {
 		t.Fatalf("cancel error = %v, want ErrCancelTimeout", err)
 	}
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
 	select {
 	case out := <-results:
 		if !errors.Is(out.err, agent.ErrCancelTimeout) {
 			t.Fatalf("prompt error = %v, want ErrCancelTimeout", out.err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-timer.C:
 		t.Fatal("prompt did not return after the cancel timeout")
 	}
 	waitState(t, stuck, agent.StateFailed)

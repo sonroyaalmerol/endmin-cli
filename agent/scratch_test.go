@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -59,8 +60,21 @@ func TestScratchRedirectsTempFileSystem(t *testing.T) {
 	if string(localData) != "workspace" {
 		t.Fatalf("workspace content = %q", localData)
 	}
-	if _, err := os.Stat(filepath.Join(root, session.Cwd(), "local.txt")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("the workspace file was redirected: %v", err)
+	redirected := false
+	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && d.Name() == "local.txt" {
+			redirected = true
+			return filepath.SkipAll
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if redirected {
+		t.Fatal("the workspace file was redirected")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -84,6 +98,9 @@ func TestScratchRejectsSymlinkEscape(t *testing.T) {
 	}
 	outside := t.TempDir()
 	if err := os.Symlink(outside, filepath.Join(rt.ScratchDir(), unique, "escape")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported on Windows: %v", err)
+		}
 		t.Fatal(err)
 	}
 	target := filepath.Join(os.TempDir(), unique, "escape", "x.txt")

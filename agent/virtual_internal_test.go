@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -28,10 +29,13 @@ func (f fakeVirtual) ReadFile(path string) ([]byte, error) {
 }
 
 func TestVirtualFSReadAndWrite(t *testing.T) {
+	root := t.TempDir()
+	workDir := filepath.Join(root, "work")
+	agentDir := filepath.Join(root, "agent")
 	runtime := &Runtime{sessions: map[string]*Session{}}
-	session := &Session{rt: runtime, id: "s1", cwd: "/work"}
+	session := &Session{rt: runtime, id: "s1", cwd: workDir}
 	runtime.sessions["s1"] = session
-	path := "/agent/workflows/endmin/runs/run-abc123/task.md"
+	path := filepath.Join(agentDir, "workflows", "endmin", "runs", "run-abc123", "task.md")
 	runtime.SetVirtualFS(fakeVirtual{files: map[string][]byte{path: []byte("one\ntwo\nthree\n")}})
 
 	full, err := runtime.readTextFile(context.Background(), acp.ReadTextFileParams{SessionID: "s1", Path: path})
@@ -54,7 +58,7 @@ func TestVirtualFSReadAndWrite(t *testing.T) {
 	if err == nil || !errors.Is(err, ErrVirtualWrite) || !strings.Contains(err.Error(), "workflow_read") {
 		t.Fatalf("virtual write = %v, want ErrVirtualWrite naming workflow_read", err)
 	}
-	if _, err := runtime.readTextFile(context.Background(), acp.ReadTextFileParams{SessionID: "s1", Path: "/agent/workflows/endmin/missing.md"}); err == nil {
+	if _, err := runtime.readTextFile(context.Background(), acp.ReadTextFileParams{SessionID: "s1", Path: filepath.Join(agentDir, "workflows", "endmin", "missing.md")}); err == nil {
 		t.Fatal("a missing virtual file must not fall through to the disk read")
 	}
 }

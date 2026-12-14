@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +77,9 @@ func TestFileSystemDeniesPathEscape(t *testing.T) {
 	}
 	link := filepath.Join(session.Cwd(), "escape")
 	if err := os.Symlink(outside, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported on Windows: %v", err)
+		}
 		t.Fatal(err)
 	}
 	if err := fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: "escape/secret.txt"}, &read); err == nil {
