@@ -196,13 +196,14 @@ type Host struct {
 
 	passthrough map[string]llm.Tool
 
-	bridge     *bridge
-	jobs       jobTable
-	callBudget time.Duration
-	now        func() time.Time
-	wg         sync.WaitGroup
-	goMu       sync.Mutex
-	goDone     bool
+	bridge      *bridge
+	jobs        jobTable
+	callBudget  time.Duration
+	maxJobWaits int
+	now         func() time.Time
+	wg          sync.WaitGroup
+	goMu        sync.Mutex
+	goDone      bool
 
 	fallbackWait   time.Duration
 	unverifiedOnce sync.Once

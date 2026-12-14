@@ -25,6 +25,43 @@ func slowJob(h *Host, id string, release <-chan struct{}) *bridgeJob {
 	return job
 }
 
+func TestBridgeJobWaitLimitCancelsJob(t *testing.T) {
+	f := newFixture(t, nil)
+	f.host.callBudget = 5 * time.Millisecond
+	f.host.maxJobWaits = 2
+	handler := &bridgeHandler{host: f.host}
+	job := slowJob(f.host, "job-limit", make(chan struct{}))
+
+	first, err := handler.await(context.Background(), job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.IsError || !strings.Contains(first.Text, "wait 1 of 2") {
+		t.Fatalf("first pending result = %+v", first)
+	}
+	second, err := handler.Call(context.Background(), WaitToolName, json.RawMessage(`{"job":"job-limit"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !second.IsError || !strings.Contains(second.Text, "exceeded the wait limit") {
+		t.Fatalf("abandoned result = %+v", second)
+	}
+	select {
+	case <-job.done:
+	case <-time.After(time.Second):
+		t.Fatal("job kept running after the wait limit")
+	}
+	if job.out.err == nil {
+		t.Fatal("job did not observe context cancellation")
+	}
+	f.host.jobs.mu.Lock()
+	pending := len(f.host.jobs.jobs)
+	f.host.jobs.mu.Unlock()
+	if pending != 0 || f.host.jobs.pending() != nil {
+		t.Fatalf("jobs remain tracked after the wait limit: %d", pending)
+	}
+}
+
 func TestBridgeJobOutlivesCallBudget(t *testing.T) {
 	f := newFixture(t, nil)
 	f.host.callBudget = 20 * time.Millisecond

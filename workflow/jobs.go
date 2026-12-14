@@ -14,9 +14,12 @@ import (
 const (
 	WaitToolName        = "worker_wait"
 	defaultCallBudget   = 150 * time.Second
+	defaultMaxJobWaits  = 8
+	jobAbandonWait      = 10 * time.Second
 	waitToolDescription = "Keep waiting for a bridge tool call that is still running in the background, such as implement_worker or discover_worker, and return its result once it finishes. Pass the job id from the pending notice."
 	waitToolSchema      = `{"type":"object","additionalProperties":false,"required":["job"],"properties":{"job":{"type":"string","description":"The job id from the still-running notice."}}}`
-	jobPendingFmt       = "%s is still running in the background as job %s after %s. Call %s with {\"job\":%q} to keep waiting for its result. Other tools are unavailable until it finishes."
+	jobPendingFmt       = "%s is still running in the background as job %s after %s (wait %d of %d). Call %s with {\"job\":%q} to keep waiting for its result. Other tools are unavailable until it finishes."
+	jobAbandonedFmt     = "%s exceeded the wait limit (%d waits of %s) and was cancelled. Edits it made remain in the working tree; inspect them with read-only tools before dispatching again with a narrower prompt."
 	jobBusyFmt          = "%s is still running as job %s. Call %s with {\"job\":%q} first."
 	jobUnknownFmt       = "no running job %q; it already finished or was cancelled"
 )
@@ -37,6 +40,7 @@ type bridgeJob struct {
 
 	sinkMu sync.Mutex
 	sink   func(string)
+	waits  int
 }
 
 func (j *bridgeJob) progress(message string) {
@@ -109,6 +113,13 @@ func (h *Host) callBudgetValue() time.Duration {
 	return defaultCallBudget
 }
 
+func (h *Host) maxJobWaitsValue() int {
+	if h.maxJobWaits > 0 {
+		return h.maxJobWaits
+	}
+	return defaultMaxJobWaits
+}
+
 func (h *Host) cancelJobs() {
 	h.jobs.cancelAll()
 }
@@ -172,6 +183,7 @@ func (b *bridgeHandler) wait(ctx context.Context, args json.RawMessage, progress
 
 func (b *bridgeHandler) await(ctx context.Context, job *bridgeJob) (endmin.MCPResult, error) {
 	budget := b.host.callBudgetValue()
+	max := b.host.maxJobWaitsValue()
 	timer := time.NewTimer(budget)
 	defer timer.Stop()
 	select {
@@ -185,7 +197,20 @@ func (b *bridgeHandler) await(ctx context.Context, job *bridgeJob) (endmin.MCPRe
 		return endmin.MCPResult{}, ctx.Err()
 	case <-timer.C:
 		job.setSink(nil)
-		return endmin.MCPResult{Text: fmt.Sprintf(jobPendingFmt, job.tool, job.id, budget, WaitToolName, job.id)}, nil
+		job.waits++
+		if job.waits >= max {
+			b.host.jobs.remove(job.id)
+			job.cancel()
+			waitTimer := time.NewTimer(jobAbandonWait)
+			defer waitTimer.Stop()
+			select {
+			case <-job.done:
+			case <-ctx.Done():
+			case <-waitTimer.C:
+			}
+			return endmin.MCPResult{IsError: true, Text: fmt.Sprintf(jobAbandonedFmt, job.tool, max, budget)}, nil
+		}
+		return endmin.MCPResult{Text: fmt.Sprintf(jobPendingFmt, job.tool, job.id, budget, job.waits, max, WaitToolName, job.id)}, nil
 	}
 }
 
