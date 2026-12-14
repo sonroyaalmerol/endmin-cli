@@ -39,6 +39,14 @@ func applyEvent(c *chat.Chat, ev core.Event) bool {
 		c.ApplyPlan(plan.Entries)
 	case eventTurnEnd:
 		c.FinishTurn()
+	case eventUserMessage:
+		value, ok := data.(userMessageData)
+		if !ok {
+			return false
+		}
+		if value.Text != "" {
+			c.PushUser(value.Text)
+		}
 	case eventError:
 		if value, ok := data.(errorData); ok {
 			c.PushNotice("error", value.Message)
@@ -196,7 +204,14 @@ func (a *ui) handleEvent(ev core.Event) {
 		if a.turns == 1 {
 			a.beginTurn()
 		}
-		a.movePending()
+	case eventQueueUpdate:
+		if value, ok := data.(queueData); ok {
+			a.applyQueue(value)
+		}
+	case eventQueueRestored:
+		if value, ok := data.(queueData); ok {
+			a.restoreQueue(value)
+		}
 	case eventTurnEnd:
 		if a.turns > 0 {
 			a.turns--
@@ -296,13 +311,6 @@ func (a *ui) setPrimary(model string) {
 		a.sessionModels[a.activeSession] = model
 	}
 	a.tr.SetModelContext(model, a.primary, a.driver)
-}
-
-func (a *ui) movePending() {
-	for _, item := range a.pending {
-		a.tr.PushUser(item.text)
-	}
-	a.pending = nil
 }
 
 type eventMsg struct {

@@ -15,6 +15,7 @@ type Runner interface {
 	Subscribe() *core.Subscription
 	Steer(ctx context.Context, text string) error
 	FollowUp(ctx context.Context, text string) error
+	ClearQueue(ctx context.Context) (core.Queue, error)
 	Abort(ctx context.Context) error
 	RespondPermission(requestID, optionID string) error
 	RespondUI(id, value string, ok bool) error

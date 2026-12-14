@@ -9,6 +9,9 @@ import (
 
 const (
 	eventTurnStart          = "turn_start"
+	eventQueueUpdate        = "queue_update"
+	eventQueueRestored      = "queue_restored"
+	eventUserMessage        = "user_message"
 	eventTurnEnd            = "turn_end"
 	eventMessageChunk       = "message_chunk"
 	eventThoughtChunk       = "thought_chunk"
@@ -53,6 +56,13 @@ type turnStartData struct {
 type turnEndData struct {
 	StopReason   string `json:"stopReason"`
 	ErrorMessage string `json:"errorMessage"`
+}
+
+type queueData = core.Queue
+
+type userMessageData struct {
+	Text string `json:"text"`
+	Kind string `json:"kind"`
 }
 
 type contentBlockData = chat.ContentBlock
@@ -247,6 +257,10 @@ func decode(ev core.Event) any {
 		return decodeInto[turnStartData](raw, fallback)
 	case eventTurnEnd:
 		return decodeInto[turnEndData](raw, fallback)
+	case eventQueueUpdate, eventQueueRestored:
+		return decodeInto[queueData](raw, fallback)
+	case eventUserMessage:
+		return decodeInto[userMessageData](raw, fallback)
 	case eventMessageChunk, eventThoughtChunk:
 		return decodeInto[textChunkData](raw, fallback)
 	case eventToolCall, eventToolCallUpdate:

@@ -317,6 +317,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.ui.turns = 0
 			m.ui.startPend = false
 			m.ui.activeRun = false
+			m.ui.pending = nil
 			m.ui.syncWork()
 		}
 		return m, nil
@@ -349,6 +350,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.ui.files = msg.files
 		m.ui.comp.setFiles(msg.files)
+		return m, nil
+	case queueRestoredMsg:
+		m.ui.restoreQueue(msg.queue)
 		return m, nil
 	case actionErrMsg:
 		m.ui.notice("error", msg.op+": "+msg.err.Error())
@@ -552,6 +556,8 @@ func (a *ui) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		return a.submit(a.ed.value(), true)
+	case key.Matches(msg, km.Global.Dequeue):
+		return a.dequeue()
 	case key.Matches(msg, km.Global.Interrupt):
 		return a.escape()
 	case key.Matches(msg, km.Global.Quit):
@@ -605,7 +611,7 @@ func (a *ui) escape() tea.Cmd {
 	if !a.working() {
 		return nil
 	}
-	return a.abort()
+	return tea.Sequence(a.clearQueueCmd(), a.abort())
 }
 
 func (a *ui) ctrlC() tea.Cmd {

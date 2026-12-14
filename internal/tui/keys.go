@@ -11,6 +11,7 @@ type GlobalKeys struct {
 	Quit           key.Binding
 	QuitEmpty      key.Binding
 	FollowUp       key.Binding
+	Dequeue        key.Binding
 	SelectModel    key.Binding
 	NextModel      key.Binding
 	PrevModel      key.Binding
@@ -78,7 +79,8 @@ func newKeyMap() KeyMap {
 			Interrupt:      key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "abort")),
 			Quit:           key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "clear or quit")),
 			QuitEmpty:      key.NewBinding(key.WithKeys("ctrl+d"), key.WithHelp("ctrl+d", "quit")),
-			FollowUp:       key.NewBinding(key.WithKeys("alt+enter")),
+			FollowUp:       key.NewBinding(key.WithKeys("alt+enter", "ctrl+q")),
+			Dequeue:        key.NewBinding(key.WithKeys("alt+up", "alt+q"), key.WithHelp("alt+up", "restore queued")),
 			SelectModel:    key.NewBinding(key.WithKeys("ctrl+l"), key.WithHelp("ctrl+l", "choose the model")),
 			NextModel:      key.NewBinding(key.WithKeys("ctrl+p"), key.WithHelp("ctrl+p / ctrl+shift+p", "cycle models")),
 			PrevModel:      key.NewBinding(key.WithKeys("ctrl+shift+p", "alt+p")),

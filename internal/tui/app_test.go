@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -81,6 +82,25 @@ func step(t *testing.T, m Model, msg tea.Msg) Model {
 	return drain(t, m, cmd)
 }
 
+func sequenceCommands(msg tea.Msg) ([]tea.Cmd, bool) {
+	if msg == nil {
+		return nil, false
+	}
+	kind := reflect.TypeOf(msg)
+	if kind.Kind() != reflect.Slice || !strings.HasSuffix(kind.String(), ".sequenceMsg") {
+		return nil, false
+	}
+	value := reflect.ValueOf(msg)
+	cmds := make([]tea.Cmd, 0, value.Len())
+	for i := 0; i < value.Len(); i++ {
+		cmd, ok := value.Index(i).Interface().(tea.Cmd)
+		if ok {
+			cmds = append(cmds, cmd)
+		}
+	}
+	return cmds, true
+}
+
 func drain(t *testing.T, m Model, cmd tea.Cmd) Model {
 	t.Helper()
 	if cmd == nil {
@@ -92,6 +112,12 @@ func drain(t *testing.T, m Model, cmd tea.Cmd) Model {
 	defer timer.Stop()
 	select {
 	case msg := <-result:
+		if cmds, ok := sequenceCommands(msg); ok {
+			for _, nested := range cmds {
+				m = drain(t, m, nested)
+			}
+			return m
+		}
 		switch value := msg.(type) {
 		case nil:
 			return m
@@ -158,8 +184,27 @@ func TestSubmitSemantics(t *testing.T) {
 	if len(follows) != 1 || follows[0] != "follow me" {
 		t.Fatalf("follows = %#v", follows)
 	}
-	if view := stripped(m.View().Content); !strings.Contains(view, "queued") {
-		t.Fatalf("view = %q, want the queue", view)
+	committed := stripped(strings.Join(m.committed, "\n"))
+	if strings.Contains(committed, "steer me") || strings.Contains(committed, "follow me") {
+		t.Fatalf("committed = %q, want no queued lines before delivery", committed)
+	}
+	m = step(t, m, eventMsg{ev: core.Event{
+		Type: eventQueueUpdate,
+		Data: core.Queue{Steering: []string{"steer me"}, FollowUp: []string{"follow me"}},
+	}})
+	view := stripped(m.View().Content)
+	for _, want := range []string{"Steering", "Follow-up", "steer me", "follow me"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view = %q, want %q", view, want)
+		}
+	}
+	m = step(t, m, eventMsg{ev: core.Event{
+		Type: eventUserMessage,
+		Data: map[string]any{"text": "steer me", "kind": "steer"},
+	}})
+	committed = stripped(strings.Join(m.committed, "\n"))
+	if strings.Count(committed, "steer me") != 1 {
+		t.Fatalf("committed = %q, want one delivered steer", committed)
 	}
 
 	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
@@ -582,6 +627,13 @@ func execCmds(cmd tea.Cmd) []tea.Msg {
 		return nil
 	}
 	msg := cmd()
+	if cmds, ok := sequenceCommands(msg); ok {
+		var out []tea.Msg
+		for _, nested := range cmds {
+			out = append(out, execCmds(nested)...)
+		}
+		return out
+	}
 	if batch, ok := msg.(tea.BatchMsg); ok {
 		var out []tea.Msg
 		for _, nested := range batch {
@@ -645,6 +697,12 @@ func TestSecondSubmitWhileStartingQueuesFollowUp(t *testing.T) {
 	if starts := backend.starts(); len(starts) != 1 {
 		t.Fatalf("starts = %d, want 1", len(starts))
 	}
+	if len(m.pending) != 1 || m.pending[0].text != "second" {
+		t.Fatalf("pending = %#v, want the local queued prompt", m.pending)
+	}
+	if committed := stripped(strings.Join(m.committed, "\n")); strings.Contains(committed, "second") {
+		t.Fatalf("committed = %q, want no local line before delivery", committed)
+	}
 	for _, msg := range msgs {
 		if _, ok := msg.(runStartedMsg); ok {
 			m = step(t, m, msg)
@@ -656,6 +714,16 @@ func TestSecondSubmitWhileStartingQueuesFollowUp(t *testing.T) {
 	_, follows, _, _, _ := m.run.(*fakeRun).recorded()
 	if len(follows) != 1 || follows[0] != "second" {
 		t.Fatalf("follows = %#v", follows)
+	}
+	if committed := stripped(strings.Join(m.committed, "\n")); strings.Contains(committed, "second") {
+		t.Fatalf("committed = %q, want no local line after flush", committed)
+	}
+	m = step(t, m, eventMsg{ev: core.Event{
+		Type: eventUserMessage,
+		Data: map[string]any{"text": "second", "kind": "followUp"},
+	}})
+	if committed := stripped(strings.Join(m.committed, "\n")); strings.Count(committed, "second") != 1 {
+		t.Fatalf("committed = %q, want one delivered follow-up", committed)
 	}
 }
 

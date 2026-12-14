@@ -74,27 +74,24 @@ func (a *ui) submit(text string, followUp bool) tea.Cmd {
 	if a.journal == nil && a.run == nil {
 		a.openJournal(text)
 	}
-	a.tr.PushUser(text)
-	cmds := []tea.Cmd{a.commitCmd()}
 	if a.run == nil {
 		if a.startPend {
 			a.pending = append(a.pending, pendingInput{text: text, kind: pendingFollow})
-			return tea.Batch(cmds...)
+			return a.commitCmd()
 		}
+		a.tr.PushUser(text)
+		cmds := []tea.Cmd{a.commitCmd()}
 		a.startPend = true
 		return tea.Batch(append(cmds, a.startRun(text))...)
 	}
 	if a.working() {
-		kind := pendingSteer
 		next := a.steerCmd(text)
 		if followUp {
-			kind = pendingFollow
 			next = a.followUpCmd(text)
 		}
-		a.pending = append(a.pending, pendingInput{text: text, kind: kind})
-		return tea.Batch(append(cmds, next)...)
+		return tea.Batch(a.commitCmd(), next)
 	}
-	return tea.Batch(append(cmds, a.followUpCmd(text))...)
+	return tea.Batch(a.commitCmd(), a.followUpCmd(text))
 }
 
 func (a *ui) startRun(text string) tea.Cmd {

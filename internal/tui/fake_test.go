@@ -66,6 +66,9 @@ type fakeRun struct {
 	unpins      int
 	efforts     []string
 	closeCalls  int
+	clearCalls  int
+	queue       core.Queue
+	ops         []string
 	state       core.State
 	checkpoint  core.Checkpoint
 }
@@ -94,10 +97,33 @@ func (r *fakeRun) FollowUp(ctx context.Context, text string) error {
 	return nil
 }
 
+func (r *fakeRun) ClearQueue(ctx context.Context) (core.Queue, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.clearCalls++
+	r.ops = append(r.ops, "clear")
+	queue := r.queue
+	r.queue = core.Queue{Steering: []string{}, FollowUp: []string{}}
+	return queue, nil
+}
+
+func (r *fakeRun) setQueue(queue core.Queue) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.queue = queue
+}
+
+func (r *fakeRun) recordedClearCalls() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.clearCalls
+}
+
 func (r *fakeRun) Abort(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.aborts++
+	r.ops = append(r.ops, "abort")
 	return nil
 }
 
@@ -175,6 +201,12 @@ func (r *fakeRun) recorded() (steers, follows, models, efforts []string, aborts 
 	defer r.mu.Unlock()
 	return append([]string(nil), r.steers...), append([]string(nil), r.follows...),
 		append([]string(nil), r.models...), append([]string(nil), r.efforts...), r.aborts
+}
+
+func (r *fakeRun) recordedOps() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.ops...)
 }
 
 func (r *fakeRun) recordedFollowErrs() []error {

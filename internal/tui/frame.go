@@ -416,11 +416,46 @@ func (a *ui) completerView(level int) string {
 	return a.comp.view(a.lay, a.st, rows)
 }
 
+func queuedCounts(items []pendingInput) (int, int) {
+	steering := 0
+	followUp := 0
+	for _, item := range items {
+		if item.kind == pendingSteer {
+			steering++
+			continue
+		}
+		followUp++
+	}
+	return steering, followUp
+}
+
+func orderedPending(items []pendingInput) []pendingInput {
+	ordered := make([]pendingInput, 0, len(items))
+	for _, item := range items {
+		if item.kind == pendingSteer {
+			ordered = append(ordered, item)
+		}
+	}
+	for _, item := range items {
+		if item.kind != pendingSteer {
+			ordered = append(ordered, item)
+		}
+	}
+	return ordered
+}
+
 func (a *ui) queuedSummary() string {
 	if len(a.pending) == 0 {
 		return ""
 	}
 	line := fmt.Sprintf("↳ %d queued", len(a.pending))
+	steering, followUp := queuedCounts(a.pending)
+	if steering > 0 {
+		line += fmt.Sprintf(" · %d steering", steering)
+	}
+	if followUp > 0 {
+		line += fmt.Sprintf(" · %d follow-up", followUp)
+	}
 	return common.Indent(a.st.Base.Dim.Render(common.Fit(line, a.lay.Content())), styles.Gutter)
 }
 
@@ -485,17 +520,18 @@ func (a *ui) queuedView() string {
 		return ""
 	}
 	content := a.lay.Content()
-	limit := len(a.pending)
+	items := orderedPending(a.pending)
+	limit := len(items)
 	more := 0
-	if a.lay.Short && len(a.pending) > 2 {
+	if a.lay.Short && len(items) > 2 {
 		limit = 2
-		more = len(a.pending) - limit
+		more = len(items) - limit
 	}
 	lines := make([]string, 0, limit+1)
-	for _, item := range a.pending[:limit] {
-		label := "queued"
+	for _, item := range items[:limit] {
+		label := "Steering"
 		if item.kind == pendingFollow {
-			label = "queued follow-up"
+			label = "Follow-up"
 		}
 		line := a.st.Base.Dim.Render(common.Fit("↳ "+label+": "+item.text, content))
 		lines = append(lines, common.Indent(line, styles.Gutter))

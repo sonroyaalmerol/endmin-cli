@@ -645,6 +645,16 @@ func TestResumePromptWaitsForPicker(t *testing.T) {
 	if len(follows) != 1 || follows[0] != "do it now" {
 		t.Fatalf("follows = %#v, want the stashed prompt", follows)
 	}
+	if committed := stripped(strings.Join(m.committed, "\n")); strings.Contains(committed, "do it now") {
+		t.Fatalf("committed = %q, want no local line before delivery", committed)
+	}
+	m = step(t, m, eventMsg{ev: core.Event{
+		Type: eventUserMessage,
+		Data: map[string]any{"text": "do it now", "kind": "followUp"},
+	}})
+	if committed := stripped(strings.Join(m.committed, "\n")); strings.Count(committed, "do it now") != 1 {
+		t.Fatalf("committed = %q, want one delivered resume prompt", committed)
+	}
 }
 
 func TestResumePromptSubmitsWhenPickerCancelled(t *testing.T) {
