@@ -383,9 +383,10 @@ func (a *ui) resumeFrom(path string) tea.Cmd {
 		Pin:     a.pinned,
 		Effort:  a.effort,
 		Resume: &core.Resume{
-			SessionID:   checkpoint.Checkpoint.SessionID,
-			Entries:     checkpoint.Checkpoint.Entries,
-			Interrupted: log.Interrupted,
+			SessionID:    checkpoint.Checkpoint.SessionID,
+			Entries:      checkpoint.Checkpoint.Entries,
+			Interrupted:  log.Interrupted,
+			WorkflowType: checkpoint.Checkpoint.WorkflowType,
 		},
 	}
 	cmds = append(cmds, a.startTask(task), a.loadFiles(), a.commitCmd())

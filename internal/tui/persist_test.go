@@ -249,10 +249,11 @@ func TestContinueReplaysAndResumes(t *testing.T) {
 	}
 	checkpoint, err := json.Marshal(savedCheckpoint{
 		Checkpoint: core.Checkpoint{
-			SessionID: "sess-1",
-			Stage:     2,
-			Live:      true,
-			Entries:   []core.Entry{{Type: "marker", Data: json.RawMessage(`{"id":"run-1","stage":2}`)}},
+			SessionID:    "sess-1",
+			Stage:        2,
+			Live:         true,
+			Entries:      []core.Entry{{Type: "marker", Data: json.RawMessage(`{"id":"run-1","stage":2}`)}},
+			WorkflowType: "coding",
 		},
 		Model:  "test/one",
 		Effort: "high",
@@ -296,6 +297,9 @@ func TestContinueReplaysAndResumes(t *testing.T) {
 	}
 	if !task.Resume.Interrupted {
 		t.Fatal("the saved turn was interrupted")
+	}
+	if task.Resume.WorkflowType != "coding" {
+		t.Fatalf("resume workflow type = %q, want coding", task.Resume.WorkflowType)
 	}
 	if len(task.Resume.Entries) != 1 || task.Resume.Entries[0].Type != "marker" {
 		t.Fatalf("resume entries = %#v", task.Resume.Entries)

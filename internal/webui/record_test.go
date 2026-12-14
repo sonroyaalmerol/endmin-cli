@@ -37,6 +37,14 @@ func textEvent(eventType, text string) core.Event {
 	return core.Event{Type: eventType, Data: agent.TextChunk{Content: acp.ContentBlock{Type: "text", Text: text}}}
 }
 
+func TestRecordKeepsTaskWorkflowType(t *testing.T) {
+	ch := make(chan core.Event)
+	rec := newRecord(ch, nil, "run-workflow", core.Task{Text: "task", WorkflowType: "coding"}, time.Now())
+	if rec.task.WorkflowType != "coding" {
+		t.Fatalf("record workflow type = %q, want coding", rec.task.WorkflowType)
+	}
+}
+
 func TestRecordCoalescesChunks(t *testing.T) {
 	rec, ch := startRecord(t, "run-1")
 	ch <- textEvent(eventMessageChunk, "Hel")
