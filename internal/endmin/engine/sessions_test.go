@@ -977,7 +977,7 @@ func TestGuardrails_AutoStartViaInput(t *testing.T) {
 	e.beginStage()
 	e.expectStatus("Endmin " + id + ": Research")
 
-	e.execute("workflow_control", `{"action":"stop"}`)
+	_, _ = e.execute("workflow_control", `{"action":"stop"}`)
 	e.engine.OnSessionStart(e.ctx)
 	e.expectActive("read", "bash", "edit", "write", "workflow_start", "discover_worker", "implement_worker")
 }

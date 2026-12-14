@@ -76,7 +76,7 @@ func TestKnowledgeMapFollowsResearchHandoff(t *testing.T) {
 	}
 	res, err = e.execute(engine.ToolWorkflowKnowledgeSearch, `{"query":"quantum flux capacitor"}`)
 	must(t, err)
-	if !strings.Contains(res.Text, "quantum flux capacitor") || !strings.Contains(res.Text, "knowledge/chunks/") {
+	if !strings.Contains(res.Text, "quantum flux capacitor") || !strings.Contains(filepath.ToSlash(res.Text), "knowledge/chunks/") {
 		t.Fatalf("knowledge search = %q", res.Text)
 	}
 	res, err = e.execute(engine.ToolWorkflowKnowledgeSearch, `{"query":"quantum flux capacitor","scope":"project","k":3}`)
@@ -122,7 +122,7 @@ func TestKnowledgeSearchDropsOtherRunPaths(t *testing.T) {
 	if !strings.Contains(res.Text, "quantum flux capacitor") {
 		t.Fatalf("other-run hit = %q, want the chunk text", res.Text)
 	}
-	if strings.Contains(res.Text, e.store.RunDir("run-other1")) || strings.Contains(res.Text, "/knowledge/chunks/") {
+	if strings.Contains(res.Text, e.store.RunDir("run-other1")) || strings.Contains(filepath.ToSlash(res.Text), "/knowledge/chunks/") {
 		t.Fatalf("other-run hit leaked an unreadable path: %q", res.Text)
 	}
 }
@@ -155,7 +155,7 @@ func knowledgePaths(text string) []string {
 	var paths []string
 	for line := range strings.SplitSeq(text, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) > 0 && strings.Contains(fields[0], "/knowledge/chunks/") {
+		if len(fields) > 0 && strings.Contains(filepath.ToSlash(fields[0]), "/knowledge/chunks/") {
 			paths = append(paths, fields[0])
 		}
 	}

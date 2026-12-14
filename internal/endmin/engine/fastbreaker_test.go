@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -740,6 +741,9 @@ func TestFastStopReportNotesTruncatedWindow(t *testing.T) {
 }
 
 func TestFastStopReportRendersControlCharBaselineUntracked(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows filenames cannot contain tab or newline control characters")
+	}
 	e := newEnv(t)
 	paths := []string{"tab\tname.txt", "line\nname.txt"}
 	for _, path := range paths {

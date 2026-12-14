@@ -1,6 +1,8 @@
 package engine_test
 
 import (
+	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -128,7 +130,7 @@ func TestGuidanceMissingWorkspaceFile(t *testing.T) {
 func TestWorkflowLsOnAFileKey(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
-	res, err := e.execute(engine.ToolWorkflowLs, `{"path":"`+e.store.RunDir(id)+`/.run"}`)
+	res, err := e.execute(engine.ToolWorkflowLs, fmt.Sprintf(`{"path":%q}`, filepath.Join(e.store.RunDir(id), ".run")))
 	must(t, err)
 	text := strings.TrimSpace(res.Text)
 	if strings.Contains(text, "\n") {
