@@ -218,6 +218,47 @@ func (h *harness) request(command map[string]any, name string) map[string]any {
 	return h.wait(10*time.Second, "the "+name+" response", response(name))
 }
 
+func TestStartRunWorkflowType(t *testing.T) {
+	h := newHarness(t, acptest.Script{Delay: 5 * time.Millisecond})
+	bad := h.request(map[string]any{
+		"id":           "w1",
+		"type":         "start_run",
+		"message":      "Ship the parser rewrite",
+		"cwd":          acptest.GitRepo(t),
+		"workflowType": "nope",
+	}, "start_run")
+	if success, _ := bad["success"].(bool); success {
+		t.Fatalf("unknown workflowType response = %v", bad)
+	}
+	if text, _ := bad["error"].(string); !strings.Contains(text, "unknown workflow type") {
+		t.Fatalf("unknown workflowType error = %q", text)
+	}
+	coding := h.request(map[string]any{
+		"id":           "w2",
+		"type":         "start_run",
+		"message":      "Ship the parser rewrite",
+		"cwd":          acptest.GitRepo(t),
+		"workflowType": "coding",
+	}, "start_run")
+	if success, _ := coding["success"].(bool); !success {
+		t.Fatalf("coding workflowType response = %v", coding)
+	}
+	runID, _ := dataOf(t, coding)["runId"].(string)
+	if runID == "" {
+		t.Fatal("start_run response has no run id")
+	}
+	state := dataOf(t, h.request(map[string]any{"id": "w3", "type": "get_state", "runId": runID}, "get_state"))
+	workflowState, ok := state["workflow"].(map[string]any)
+	if !ok {
+		t.Fatalf("get_state workflow = %v", state["workflow"])
+	}
+	if workflowState["workflowType"] != "coding" {
+		t.Fatalf("workflowType = %v, want coding", workflowState["workflowType"])
+	}
+	h.send(map[string]any{"id": "w4", "type": "shutdown"})
+	h.wait(5*time.Second, "the shutdown response", response("shutdown"))
+}
+
 func TestParseUnknownAndPrompt(t *testing.T) {
 	h := newHarness(t, acptest.Script{Delay: 5 * time.Millisecond})
 	h.sendRaw(`{"type":`)

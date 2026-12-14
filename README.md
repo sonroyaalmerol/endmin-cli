@@ -112,7 +112,7 @@ Every output is capped at 16 KiB, must be valid UTF-8, and must not be a tool tr
 
 | Command | Fields | Data |
 |---|---|---|
-| `start_run` | `text` or `message`, `cwd?`, `addDirs?`, `model?`, `effort?` | `{runId}` |
+| `start_run` | `text` or `message`, `cwd?`, `addDirs?`, `model?`, `effort?`, `workflowType?` | `{runId}` |
 | `abort` | `runId` | `{runId}` |
 | `steer` | `runId`, `message` | `{runId}` |
 | `follow_up` | `runId`, `message` | `{runId}` |
@@ -128,6 +128,8 @@ Every output is capped at 16 KiB, must be valid UTF-8, and must not be a tool tr
 | `get_models` | – | `{models}` |
 | `close_run` | `runId` | `{runId}` |
 | `shutdown` | – | `{status}` |
+
+`workflowType` on `start_run` is optional. `coding` is currently the only workflow type; an empty value uses the `default.workflow` setting, or `coding` when resuming a legacy run.
 
 The settings commands `get_config`, `set_config`, `unset_config`, `set_secret`, `delete_secret`, `get_model_config` and `set_model_config` work the same way. `prompt` is rejected with `success:false` because there is no raw-prompt path. Malformed JSON yields a `parse` error response without an id and the server keeps serving; EOF on stdin closes all runs and exits.
 

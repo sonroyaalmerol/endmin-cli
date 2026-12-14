@@ -235,12 +235,13 @@ func (s *Server) startRun(cmd command) {
 		pin = s.model
 	}
 	run, err := s.core.StartRun(s.ctx, core.Task{
-		Text:    text,
-		Cwd:     cmd.Cwd,
-		AddDirs: cmd.AddDirs,
-		Model:   model,
-		Pin:     pin,
-		Effort:  cmd.Effort,
+		Text:         text,
+		Cwd:          cmd.Cwd,
+		AddDirs:      cmd.AddDirs,
+		Model:        model,
+		Pin:          pin,
+		Effort:       cmd.Effort,
+		WorkflowType: cmd.WorkflowType,
 	})
 	if err != nil {
 		s.respondError(cmd, err)

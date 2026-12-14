@@ -37,22 +37,23 @@ const (
 const responseType = "response"
 
 type command struct {
-	ID        json.RawMessage `json:"id,omitempty"`
-	Type      string          `json:"type"`
-	Text      string          `json:"text,omitempty"`
-	Message   string          `json:"message,omitempty"`
-	RunID     string          `json:"runId,omitempty"`
-	Cwd       string          `json:"cwd,omitempty"`
-	AddDirs   []string        `json:"addDirs,omitempty"`
-	Model     string          `json:"model,omitempty"`
-	Effort    string          `json:"effort,omitempty"`
-	Mode      string          `json:"mode,omitempty"`
-	RequestID string          `json:"requestId,omitempty"`
-	OptionID  string          `json:"optionId,omitempty"`
-	Key       string          `json:"key,omitempty"`
-	Name      string          `json:"name,omitempty"`
-	Value     string          `json:"value,omitempty"`
-	OK        *bool           `json:"ok,omitempty"`
+	ID           json.RawMessage `json:"id,omitempty"`
+	Type         string          `json:"type"`
+	Text         string          `json:"text,omitempty"`
+	Message      string          `json:"message,omitempty"`
+	RunID        string          `json:"runId,omitempty"`
+	Cwd          string          `json:"cwd,omitempty"`
+	AddDirs      []string        `json:"addDirs,omitempty"`
+	Model        string          `json:"model,omitempty"`
+	Effort       string          `json:"effort,omitempty"`
+	WorkflowType string          `json:"workflowType,omitempty"`
+	Mode         string          `json:"mode,omitempty"`
+	RequestID    string          `json:"requestId,omitempty"`
+	OptionID     string          `json:"optionId,omitempty"`
+	Key          string          `json:"key,omitempty"`
+	Name         string          `json:"name,omitempty"`
+	Value        string          `json:"value,omitempty"`
+	OK           *bool           `json:"ok,omitempty"`
 }
 
 func (c command) text() string {
