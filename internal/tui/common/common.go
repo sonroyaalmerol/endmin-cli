@@ -52,9 +52,6 @@ func Truncate(text string, width int) string {
 
 func BgCodes(bg lipgloss.Style) (string, string) {
 	background := bg.GetBackground()
-	if background == nil {
-		return "", ""
-	}
 	rendered := lipgloss.NewStyle().Background(background).Render(" ")
 	idx := strings.Index(rendered, " ")
 	if idx < 0 {

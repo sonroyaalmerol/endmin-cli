@@ -57,7 +57,7 @@ func TestSettingsEnumEdit(t *testing.T) {
 	if !hasCommitted(m, "saved log.level=warn; restart endmin to apply") {
 		t.Fatalf("committed = %v", m.committed)
 	}
-	if m.ui.topSelector() == nil || m.ui.topSelector() == nil {
+	if m.ui.topSelector() == nil || m.ui.overlay.Top() == nil {
 		t.Fatalf("selector = %#v dialog = %#v", m.ui.topSelector(), m.ui.overlay.Top())
 	}
 	m = step(t, m, escKey())
@@ -98,7 +98,7 @@ func TestSettingsBoolCyclesOnSpace(t *testing.T) {
 	if got := cfg.value("fs.advertise"); got != "true" {
 		t.Fatalf("fs.advertise = %q", got)
 	}
-	if m.ui.topSelector() == nil || m.ui.topSelector() == nil {
+	if m.ui.topSelector() == nil || m.ui.overlay.Top() == nil {
 		t.Fatalf("selector = %#v", m.ui.topSelector())
 	}
 	item, ok := m.ui.topSelector().Selected()
@@ -141,7 +141,7 @@ func TestSettingsModelValidationKeepsTheAsk(t *testing.T) {
 		t.Fatalf("view = %q", view)
 	}
 	m = step(t, m, escKey())
-	if m.ui.topSelector() == nil || m.ui.topSelector() == nil {
+	if m.ui.topSelector() == nil || m.ui.overlay.Top() == nil {
 		t.Fatalf("selector = %#v", m.ui.topSelector())
 	}
 	if m.ui.topSelector().Query() != "default.effort" {
@@ -190,7 +190,7 @@ func TestSettingsCtrlRUnsets(t *testing.T) {
 	if !hasCommitted(m, "reset agy.path") {
 		t.Fatalf("committed = %v", m.committed)
 	}
-	if m.ui.topSelector() == nil || m.ui.topSelector() == nil {
+	if m.ui.topSelector() == nil || m.ui.overlay.Top() == nil {
 		t.Fatalf("selector = %#v", m.ui.topSelector())
 	}
 }
@@ -274,7 +274,7 @@ func TestSettingsListEdit(t *testing.T) {
 		t.Fatalf("editor = %q", m.ed.value())
 	}
 	m.ed.setValue("skill-three,skill-four")
-	m = step(t, m, enterKey())
+	step(t, m, enterKey())
 	if !hasCall(cfg, "set skills.enabled=skill-three,skill-four") {
 		t.Fatalf("calls = %v", cfg.callsMade())
 	}

@@ -150,11 +150,6 @@ func (e *editor) update(msg tea.KeyPressMsg) tea.Cmd {
 	return cmd
 }
 
-func (e *editor) insertNewline() {
-	e.ta.InsertString("\n")
-	e.hindex = -1
-}
-
 func (e *editor) atFirstLine() bool {
 	return e.ta.Line() <= 0
 }

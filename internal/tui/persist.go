@@ -506,10 +506,6 @@ func (a *ui) restoreItems(blocks []savedBlock) []list.Item {
 	return a.restoreContext().items(blocks)
 }
 
-func (a *ui) restoreItem(saved savedBlock) list.Item {
-	return a.restoreContext().item(saved)
-}
-
 func (a *ui) resetSession() {
 	a.closeDone()
 	a.ctx, a.cancel = context.WithCancel(a.parent)

@@ -57,10 +57,6 @@ type turnEndData struct {
 
 type contentBlockData = chat.ContentBlock
 
-type toolContentData = chat.ToolContent
-
-type toolLocationData = chat.ToolLocation
-
 type toolCallData = chat.ToolCall
 
 type textChunkData struct {

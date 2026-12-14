@@ -151,7 +151,7 @@ func TestEditorCommand(t *testing.T) {
 		t.Fatalf("editorCommand = %q", got)
 	}
 	t.Setenv("EDITOR", "")
-	if got := editorCommand(); got != "vi" {
+	if got := editorCommand(); got != defaultEditorCommand {
 		t.Fatalf("editorCommand = %q", got)
 	}
 }

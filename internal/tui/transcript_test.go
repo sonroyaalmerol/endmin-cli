@@ -118,10 +118,6 @@ func (t *testChat) pushNotice(level, text string) {
 	t.Chat.PushNotice(level, text)
 }
 
-func (t *testChat) pushBlock(text, rendered string) {
-	t.Chat.PushNote(text, rendered)
-}
-
 func (t *testChat) pushBanner(name string) {
 	t.Chat.PushBanner(name)
 }

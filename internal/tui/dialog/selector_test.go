@@ -10,7 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
-var ansiPattern = regexp.MustCompile("\\x1b\\[[0-9;?]*[a-zA-Z]")
+var ansiPattern = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]`)
 
 func stripped(s string) string {
 	return ansiPattern.ReplaceAllString(s, "")

@@ -136,16 +136,6 @@ func (a *ui) viewportTop() int {
 	return a.top
 }
 
-func (a *ui) click(mouse tea.Mouse) tea.Cmd {
-	if mouse.Button != tea.MouseLeft || a.overlay.Top() != nil {
-		return nil
-	}
-	if mouse.Y < 0 || mouse.Y >= a.viewH {
-		return nil
-	}
-	return a.toggleRow(a.viewportTop() + mouse.Y)
-}
-
 func (a *ui) toggleRow(row int) tea.Cmd {
 	_, spans, _ := a.tr.RenderView(a.width, 0, 0)
 	for _, span := range spans {

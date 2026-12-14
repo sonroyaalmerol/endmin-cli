@@ -623,10 +623,3 @@ func (a *ui) ctrlC() tea.Cmd {
 		return exitArmExpiredMsg{}
 	}))
 }
-
-func (a *ui) driverName() string {
-	if a.opts.Driver != "" {
-		return a.opts.Driver
-	}
-	return a.settingValue("driver")
-}

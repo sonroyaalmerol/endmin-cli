@@ -147,15 +147,6 @@ func modelDoc(row modelRow) string {
 	return strings.Join(parts, " ")
 }
 
-func rowByID(rows []modelRow, id string) (modelRow, bool) {
-	for _, row := range rows {
-		if row.ID == id {
-			return row, true
-		}
-	}
-	return modelRow{}, false
-}
-
 // primaryChain is the configured primary pool. It is empty when the settings
 // store is unavailable, so callers fall back to the session model.
 func (a *ui) primaryChain() []string {
@@ -279,10 +270,6 @@ func (a *ui) loadModels() tea.Cmd {
 		}
 		return modelsMsg{gen: gen, rows: rows, err: joined}
 	}
-}
-
-func (a *ui) reloadModels() tea.Cmd {
-	return tea.Batch(a.loadModels())
 }
 
 func (a *ui) refreshOpenModelLists() {

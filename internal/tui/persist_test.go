@@ -54,6 +54,8 @@ func newPersistApp(t *testing.T, opts Options) (Model, *fakeBackend, *fakeRun) {
 	m.models = backend.models
 	m.ed.focus()
 	t.Cleanup(func() { run.sendClosed() })
+	u := m.ui
+	t.Cleanup(func() { u.closeJournal(false) })
 	return m, backend, run
 }
 

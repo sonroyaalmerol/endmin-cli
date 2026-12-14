@@ -100,7 +100,7 @@ func TestClickTogglesOneBlock(t *testing.T) {
 	if !tools[1].Expanded() {
 		t.Fatal("a chrome click changed a block")
 	}
-	m = clickCell(t, m, 3, last.Start-top)
+	clickCell(t, m, 3, last.Start-top)
 	if tools[1].Expanded() {
 		t.Fatal("the second click did not collapse the block")
 	}

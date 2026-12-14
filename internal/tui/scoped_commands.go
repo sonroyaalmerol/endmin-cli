@@ -4,7 +4,6 @@ import (
 	"strconv"
 	"strings"
 
-	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
@@ -27,9 +26,9 @@ const (
 	scopedDone      = "done"
 	scopedKeyFormat = "provider/id"
 
-	dialogScoped    = "scoped"
+	dialogScoped     = "scoped"
 	dialogScopedSlot = "scoped-slot"
-	dialogScopedAdd = "scoped-add"
+	dialogScopedAdd  = "scoped-add"
 )
 
 // scopedLabel is the task-oriented label shown for one scoped pool.
@@ -420,15 +419,4 @@ func appendModel(list []string, id string) []string {
 func validScopedKey(key string) bool {
 	provider, id, ok := strings.Cut(key, "/")
 	return ok && provider != "" && id != "" && !strings.ContainsAny(key, " \t\r\n")
-}
-
-// scopedKeys keeps esc working on the pool list and pool menus.
-func (a *ui) scopedKeys() func(tea.KeyPressMsg) (tea.Cmd, bool) {
-	return func(msg tea.KeyPressMsg) (tea.Cmd, bool) {
-		if key.Matches(msg, a.keys.Dialog.Cancel) {
-			a.cancelDialog()
-			return nil, true
-		}
-		return nil, false
-	}
 }

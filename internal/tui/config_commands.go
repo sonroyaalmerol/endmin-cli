@@ -309,41 +309,6 @@ func listText(raw string) string {
 	return strings.Join(items, ",")
 }
 
-func (a *ui) saveSetting(key, value string) tea.Cmd {
-	svc := a.opts.Config
-	if svc == nil {
-		return a.configUnavailable()
-	}
-	value = strings.TrimSpace(value)
-	if value == "" {
-		restart, err := svc.Unset(key)
-		return a.settingResult(key, "", restart, err)
-	}
-	restart, err := svc.Set(key, value)
-	return a.settingResult(key, value, restart, err)
-}
-
-func (a *ui) settingResult(key, value string, restart bool, err error) tea.Cmd {
-	if err != nil {
-		a.notice("error", "settings: "+err.Error())
-		return a.commitCmd()
-	}
-	text := "reset " + key
-	if value != "" {
-		text = "saved " + key + "=" + value
-	}
-	if restart {
-		a.notice("warning", text+"; restart endmin to apply")
-	} else {
-		a.notice("success", text)
-	}
-	cmds := []tea.Cmd{a.commitCmd()}
-	if key == "tui.mouse" {
-		a.mouse = a.settingValue("tui.mouse") != "off"
-	}
-	return tea.Batch(cmds...)
-}
-
 func (a *ui) settingValue(key string) string {
 	svc := a.opts.Config
 	if svc == nil {
@@ -386,12 +351,4 @@ func (a *ui) reloadCommand() tea.Cmd {
 	a.notice("info", "reloaded; restart-scoped settings need a restart")
 	cmds = append(cmds, a.commitCmd())
 	return tea.Batch(cmds...)
-}
-
-func listItems(raw string) []string {
-	var items []string
-	if err := json.Unmarshal([]byte(raw), &items); err != nil {
-		return nil
-	}
-	return items
 }

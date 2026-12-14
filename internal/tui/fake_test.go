@@ -154,12 +154,6 @@ func (r *fakeRun) Checkpoint() core.Checkpoint {
 	return r.checkpoint
 }
 
-func (r *fakeRun) setCheckpoint(cp core.Checkpoint) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.checkpoint = cp
-}
-
 func (r *fakeRun) Close(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

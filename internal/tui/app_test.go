@@ -88,6 +88,8 @@ func drain(t *testing.T, m Model, cmd tea.Cmd) Model {
 	}
 	result := make(chan tea.Msg, 1)
 	go func() { result <- cmd() }()
+	timer := time.NewTimer(100 * time.Millisecond)
+	defer timer.Stop()
 	select {
 	case msg := <-result:
 		switch value := msg.(type) {
@@ -103,7 +105,7 @@ func drain(t *testing.T, m Model, cmd tea.Cmd) Model {
 		default:
 			return step(t, m, msg)
 		}
-	case <-time.After(100 * time.Millisecond):
+	case <-timer.C:
 		return m
 	}
 }
@@ -162,7 +164,7 @@ func TestSubmitSemantics(t *testing.T) {
 
 	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
 	m.ed.setValue("next")
-	m = step(t, m, enterKey())
+	step(t, m, enterKey())
 	_, follows, _, _, _ = run.recorded()
 	if len(follows) != 2 || follows[1] != "next" {
 		t.Fatalf("follows = %#v", follows)
@@ -360,7 +362,7 @@ func TestUIRequests(t *testing.T) {
 		"title":     "Pick",
 		"options":   []string{"a"},
 	}}})
-	m = step(t, m, escKey())
+	step(t, m, escKey())
 	calls = run.recordedUI()
 	if len(calls) != 3 || calls[2].id != "ui-3" || calls[2].value != "" || calls[2].ok {
 		t.Fatalf("ui calls = %#v", calls)
@@ -370,14 +372,14 @@ func TestUIRequests(t *testing.T) {
 func TestEscapeAbortsBusyRun(t *testing.T) {
 	m, _, run := newTestApp(t)
 	m = startTestRun(t, m)
-	m = step(t, m, escKey())
+	step(t, m, escKey())
 	_, _, _, _, aborts := run.recorded()
 	if aborts != 1 {
 		t.Fatalf("aborts = %d, want 1", aborts)
 	}
 
 	idle, _, idleRun := newTestApp(t)
-	idle = step(t, idle, escKey())
+	step(t, idle, escKey())
 	_, _, _, _, aborts = idleRun.recorded()
 	if aborts != 0 {
 		t.Fatalf("idle aborts = %d, want 0", aborts)
@@ -568,7 +570,7 @@ func TestInitSubmitsPrompt(t *testing.T) {
 	})
 	m.listenHook = nil
 	t.Cleanup(func() { run.sendClosed() })
-	m = drain(t, m, m.Init())
+	drain(t, m, m.Init())
 	starts := backend.starts()
 	if len(starts) != 1 || starts[0].Text != "do the thing" {
 		t.Fatalf("starts = %#v", starts)
@@ -624,7 +626,7 @@ func TestFollowUpUsesTheContextAtCreation(t *testing.T) {
 	m = startTestRun(t, m)
 	m.ed.setValue("next")
 	_, cmd := m.Update(altEnterKey())
-	m = drain(t, m, m.newSession())
+	drain(t, m, m.newSession())
 	execCmds(cmd)
 	errs := run.recordedFollowErrs()
 	if len(errs) != 1 || errs[0] == nil {
@@ -784,7 +786,7 @@ func TestCompletionMidTextDoesNotOpen(t *testing.T) {
 	if m.comp.active() {
 		t.Fatal("slash completion should not open mid-text")
 	}
-	m = step(t, m, enterKey())
+	step(t, m, enterKey())
 	starts := backend.starts()
 	if len(starts) != 1 {
 		t.Fatalf("starts = %d, want 1", len(starts))

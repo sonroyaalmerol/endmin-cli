@@ -71,16 +71,6 @@ func (a *ui) selectorByID(id string) *dialog.Selector {
 	return sel
 }
 
-func (a *ui) selectorByTitlePrefix(prefix string) *dialog.Selector {
-	for i := a.overlay.Len() - 1; i >= 0; i-- {
-		sel, ok := a.overlay.At(i).(*dialog.Selector)
-		if ok && strings.HasPrefix(sel.Title(), prefix) {
-			return sel
-		}
-	}
-	return nil
-}
-
 func (a *ui) promptPending() bool {
 	if a.uiActive != nil {
 		return true
@@ -139,14 +129,6 @@ func (a *ui) openAsk(state askState, initial string) tea.Cmd {
 	a.ed.setPlaceholder("")
 	a.ed.setValue(initial)
 	return nil
-}
-
-func (a *ui) cancelDialog() {
-	a.pick = pickState{}
-	if top := a.overlay.Top(); top != nil {
-		a.overlay.Remove(top.ID())
-	}
-	a.dialogRemoved()
 }
 
 func (a *ui) cancelAsk(id string) tea.Cmd {
