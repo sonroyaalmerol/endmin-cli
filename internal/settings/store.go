@@ -51,12 +51,12 @@ func (s Source) String() string {
 }
 
 // Deprecated reports whether key is a setting that older releases stored and
-// that backends now express through model config providers. Rows carrying these
-// keys may still live in existing stores; they never fail a read or a list, and
-// writes drop them instead of storing them again.
+// that backends now express through model config role chains. Rows carrying
+// these keys may still live in existing stores; they never fail a read or a
+// list, and writes drop them instead of storing them again.
 func Deprecated(key string) bool {
 	switch key {
-	case "driver", "driver.command":
+	case "driver", "driver.command", "default.model", "models.cycle":
 		return true
 	default:
 		return false

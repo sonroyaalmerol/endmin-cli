@@ -1,36 +1,156 @@
 package tui
 
 import (
-	"fmt"
-	"slices"
+	"strconv"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 const (
-	scopedTitle    = "Model Configuration"
-	scopedSubtitle = "Session-only. Ctrl+S to save to settings."
-	scopedHint     = "enter/space toggle • ctrl+p provider • ctrl+a all • ctrl+x none • ctrl+s save • esc apply to session"
+	scopedTitle    = "Scoped models"
+	scopedSubtitle = "primary runs the main thread; each scoped pool feeds the matching worker tool."
+	scopedHint     = "enter pick a pool · esc close"
+	scopedResetAll = "reset"
+
+	scopedCustom    = "\x00custom"
+	scopedAdd       = "add"
+	scopedRemove    = "remove"
+	scopedUp        = "up"
+	scopedDown      = "down"
+	scopedReset     = "reset"
+	scopedDone      = "done"
+	scopedKeyFormat = "provider/id"
+
+	dialogScoped    = "scoped"
+	dialogScopedSlot = "scoped-slot"
+	dialogScopedAdd = "scoped-add"
 )
 
-type scopedState struct {
-	enabled []string
+// scopedLabel is the task-oriented label shown for one scoped pool.
+func scopedLabel(r role.Role) string {
+	switch r {
+	case role.Primary:
+		return "Primary (main thread)"
+	case role.Scout:
+		return "Scout (research)"
+	case role.Implementer:
+		return "Implementer (write code)"
+	case role.Reviewer:
+		return "Reviewer (review a change)"
+	case role.Compactor:
+		return "Compactor (summarize long runs)"
+	case role.Classifier:
+		return "Classifier (scope check)"
+	}
+	return r.String()
 }
 
-func (a *ui) scopedModelsCommand() tea.Cmd {
-	if a.opts.Config == nil {
+func slotByRole(slots []configops.Slot, r role.Role) (configops.Slot, bool) {
+	for _, slot := range slots {
+		if slot.Name == r.String() {
+			return slot, true
+		}
+	}
+	return configops.Slot{}, false
+}
+
+// scopedInherits reports the pool a role falls back to when its own chain is
+// empty: classifier cascades through reviewer to primary, the rest to primary.
+func scopedInherits(r role.Role) (role.Role, bool) {
+	switch r {
+	case role.Primary:
+		return "", false
+	case role.Classifier:
+		return role.Reviewer, true
+	default:
+		return role.Primary, true
+	}
+}
+
+func scopedEffective(r role.Role, slots []configops.Slot, session string) string {
+	if slot, ok := slotByRole(slots, r); ok && len(slot.List) > 0 {
+		return strings.Join(slot.List, " → ")
+	}
+	switch r {
+	case role.Primary:
+		model := session
+		if model == "" {
+			model = "none"
+		}
+		return "falls back to the session model (" + model + ")"
+	case role.Classifier:
+		if slot, ok := slotByRole(slots, role.Reviewer); ok && len(slot.List) > 0 {
+			return "inherits reviewer: " + strings.Join(slot.List, " → ")
+		}
+	}
+	if slot, ok := slotByRole(slots, role.Primary); ok && len(slot.List) > 0 {
+		return "inherits primary: " + strings.Join(slot.List, " → ")
+	}
+	return "inherits primary (unset)"
+}
+
+func scopedHintFor(r role.Role) string {
+	if parent, ok := scopedInherits(r); ok {
+		return "Falls back to the " + parent.String() + " pool when empty."
+	}
+	return "Runs the main thread; Ctrl+P cycles this pool."
+}
+
+// scopedSlots reads the scoped pools from the model config.
+func (a *ui) scopedSlots() []configops.Slot {
+	svc := a.opts.Config
+	if svc == nil {
+		return nil
+	}
+	slots, err := svc.Chains()
+	if err != nil {
+		return nil
+	}
+	return slots
+}
+
+// scopedListItems renders one row per canonical scope with its effective chain.
+func (a *ui) scopedListItems() []selectorItem {
+	return scopedItems(a.scopedSlots(), a.model)
+}
+
+func (a *ui) scopedModelsCommand(arg string) tea.Cmd {
+	svc := a.opts.Config
+	if svc == nil {
 		return a.configUnavailable()
 	}
-	state := &scopedState{enabled: dedupeIDs(a.cycle)}
-	a.openScopedSelector(state, "")
+	if strings.TrimSpace(arg) == scopedResetAll {
+		a.choose("Reset all scoped models", selectorItemsFromStrings([]string{"yes", "no"}), false, func(item selectorItem) tea.Cmd {
+			if item.ID != "yes" {
+				return nil
+			}
+			return a.resetAllChains()
+		})
+		return nil
+	}
+	slots, err := svc.Chains()
+	if err != nil {
+		a.notice("error", "scoped models: "+err.Error())
+		return a.commitCmd()
+	}
+	a.openScopedList(slots, "")
 	return nil
 }
 
-func (a *ui) openScopedSelector(state *scopedState, cursorID string) {
-	a.chooseKeepID(dialogScoped, scopedTitle, scopedItems(a.modelRows(), state.enabled), true, func(selectorItem) tea.Cmd {
-		return nil
+func (a *ui) openScopedList(slots []configops.Slot, cursor string) {
+	a.scopedName = ""
+	a.chooseKeepID(dialogScoped, scopedTitle, scopedItems(slots, a.model), true, func(item selectorItem) tea.Cmd {
+		r, ok := role.Parse(item.ID)
+		if !ok {
+			return nil
+		}
+		return a.openScopedMenu(r)
 	})
 	sel := a.selectorByID(dialogScoped)
 	if sel == nil {
@@ -38,239 +158,277 @@ func (a *ui) openScopedSelector(state *scopedState, cursorID string) {
 	}
 	sel.SetSubtitle(scopedSubtitle)
 	sel.SetHint(scopedHint)
-	sel.SetEmpty(a.modelSelectorEmpty())
-	sel.SetStatus(scopedStatus(len(dedupeIDs(state.enabled)), len(a.modelRows())))
-	a.pick.keys = a.scopedKeys(state)
-	if cursorID != "" {
-		sel.SetCursorID(cursorID)
+	if cursor != "" {
+		sel.SetCursorID(cursor)
 	}
 }
 
-func (a *ui) scopedKeys(state *scopedState) func(tea.KeyPressMsg) (tea.Cmd, bool) {
-	return func(msg tea.KeyPressMsg) (tea.Cmd, bool) {
-		km := a.keys.Dialog
-		switch {
-		case key.Matches(msg, km.Select, km.Space):
-			a.toggleScoped(state)
-			return nil, true
-		case key.Matches(msg, km.ToggleProvider):
-			a.toggleScopedProvider(state)
-			return nil, true
-		case key.Matches(msg, km.SelectAll):
-			state.enabled = scopedAllIDs(a.modelRows())
-			a.refreshScoped(state, "")
-			return nil, true
-		case key.Matches(msg, km.SelectNone):
-			state.enabled = nil
-			a.refreshScoped(state, "")
-			return nil, true
-		case key.Matches(msg, km.MoveUp):
-			a.moveScoped(state, -1)
-			return nil, true
-		case key.Matches(msg, km.MoveDown):
-			a.moveScoped(state, 1)
-			return nil, true
-		case key.Matches(msg, km.Save):
-			return a.saveScoped(state), true
-		case key.Matches(msg, km.Cancel):
-			a.applyScoped(state)
-			return nil, true
-		}
-		return nil, false
-	}
-}
-
-func (a *ui) applyScoped(state *scopedState) {
-	a.cycle = dedupeIDs(state.enabled)
-	a.cancelDialog()
-}
-
-func (a *ui) toggleScoped(state *scopedState) {
-	sel := a.topSelector()
-	if sel == nil {
-		return
-	}
-	item, ok := sel.Selected()
-	if !ok {
-		return
-	}
-	if i := slices.Index(state.enabled, item.ID); i >= 0 {
-		state.enabled = append(state.enabled[:i], state.enabled[i+1:]...)
-	} else {
-		state.enabled = append(state.enabled, item.ID)
-	}
-	a.refreshScoped(state, item.ID)
-}
-
-func (a *ui) toggleScopedProvider(state *scopedState) {
-	sel := a.topSelector()
-	if sel == nil {
-		return
-	}
-	item, ok := sel.Selected()
-	if !ok {
-		return
-	}
-	row, found := rowByID(a.modelRows(), item.ID)
-	if !found || row.Provider == "" {
-		a.toggleScoped(state)
-		return
-	}
-	ids := make([]string, 0, len(a.modelRows()))
-	for _, other := range a.modelRows() {
-		if other.Provider == row.Provider && !other.Unavailable {
-			ids = append(ids, other.ID)
-		}
-	}
-	all := true
-	for _, id := range ids {
-		if !slices.Contains(state.enabled, id) {
-			all = false
-			break
-		}
-	}
-	if all {
-		state.enabled = slices.DeleteFunc(state.enabled, func(id string) bool {
-			return slices.Contains(ids, id)
-		})
-	} else {
-		for _, id := range ids {
-			if !slices.Contains(state.enabled, id) {
-				state.enabled = append(state.enabled, id)
-			}
-		}
-	}
-	a.refreshScoped(state, item.ID)
-}
-
-func (a *ui) moveScoped(state *scopedState, delta int) {
-	sel := a.topSelector()
-	if sel == nil {
-		return
-	}
-	item, ok := sel.Selected()
-	if !ok {
-		return
-	}
-	i := slices.Index(state.enabled, item.ID)
-	if i < 0 {
-		return
-	}
-	j := i + delta
-	if j < 0 || j >= len(state.enabled) {
-		return
-	}
-	state.enabled[i], state.enabled[j] = state.enabled[j], state.enabled[i]
-	a.refreshScoped(state, item.ID)
-}
-
-func (a *ui) refreshScoped(state *scopedState, cursorID string) {
-	sel := a.topSelector()
-	if sel == nil {
-		return
-	}
-	if cursorID == "" {
-		if item, ok := sel.Selected(); ok {
-			cursorID = item.ID
-		}
-	}
-	query := sel.Query()
-	rows := a.modelRows()
-	sel.SetItemsKeep(scopedItems(rows, state.enabled))
-	sel.SetSubtitle(scopedSubtitle)
-	sel.SetHint(scopedHint)
-	sel.SetEmpty(a.modelSelectorEmpty())
-	sel.SetStatus(scopedStatus(len(dedupeIDs(state.enabled)), len(rows)))
-	sel.SetQuery(query)
-	sel.Refilter()
-	if cursorID != "" {
-		sel.SetCursorID(cursorID)
-	}
-	a.pick.keys = a.scopedKeys(state)
-}
-
-func (a *ui) saveScoped(state *scopedState) tea.Cmd {
+// returnToScopedList refills the open pool list with the chains on disk.
+func (a *ui) returnToScopedList(cursor string) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
 	}
-	ids := dedupeIDs(state.enabled)
-	var err error
-	if len(ids) == 0 {
-		_, err = svc.Unset("models.cycle")
-	} else {
-		_, err = svc.Set("models.cycle", strings.Join(ids, ","))
-	}
+	slots, err := svc.Chains()
 	if err != nil {
-		a.notice("error", "settings: "+err.Error())
+		a.notice("error", "scoped models: "+err.Error())
 		return a.commitCmd()
 	}
-	a.cycle = ids
-	a.cancelDialog()
-	a.notice("success", "saved models.cycle")
-	return a.commitCmd()
+	if sel := a.selectorByID(dialogScoped); sel != nil {
+		query := sel.Query()
+		sel.SetItemsKeep(scopedItems(slots, a.model))
+		sel.SetQuery(query)
+		sel.Refilter()
+		if cursor != "" {
+			sel.SetCursorID(cursor)
+		}
+		return nil
+	}
+	a.openScopedList(slots, cursor)
+	return nil
 }
 
-func scopedItems(rows []modelRow, enabled []string) []selectorItem {
-	items := make([]selectorItem, 0, len(rows)+len(enabled))
-	seen := make(map[string]bool, len(rows)+len(enabled))
-	add := func(id string) {
-		if id == "" || seen[id] {
-			return
-		}
-		seen[id] = true
-		row, ok := rowByID(rows, id)
-		if !ok {
-			row = modelRow{ID: id}
-		}
+func scopedItems(slots []configops.Slot, session string) []selectorItem {
+	items := make([]selectorItem, 0, len(role.All))
+	for _, r := range role.All {
 		items = append(items, selectorItem{
-			ID:      row.ID,
-			Label:   modelLabel(row),
-			Tag:     modelTag(row),
-			Doc:     modelDoc(row),
-			Current: slices.Contains(enabled, id),
-			Search:  row.ID + " " + row.Name + " " + row.Description,
+			ID:     r.String(),
+			Label:  scopedLabel(r),
+			Tag:    "[" + r.String() + "]",
+			Value:  scopedEffective(r, slots, session),
+			Doc:    scopedHintFor(r),
+			Search: r.String() + " " + scopedLabel(r),
 		})
-	}
-	for _, id := range enabled {
-		add(id)
-	}
-	for _, row := range rows {
-		if row.Unavailable {
-			continue
-		}
-		add(row.ID)
 	}
 	return items
 }
 
-func scopedStatus(enabled, total int) string {
-	if total == 0 || enabled == 0 || enabled >= total {
-		return "all enabled"
+// scopedSlotRole reports the pool whose menu is currently open.
+func (a *ui) scopedSlotRole() (role.Role, bool) {
+	if a.scopedName == "" {
+		return "", false
 	}
-	return fmt.Sprintf("%d of %d enabled", enabled, total)
+	return role.Parse(a.scopedName)
 }
 
-func scopedAllIDs(rows []modelRow) []string {
-	out := make([]string, 0, len(rows))
+// scopedMenuItems lists the actions available for one pool. The pool menu is
+// rebuilt whenever the models or the pool change.
+func (a *ui) scopedMenuItems(r role.Role) []selectorItem {
+	return []selectorItem{
+		{ID: scopedAdd, Label: "add model", Doc: "append a model to " + r.String()},
+		{ID: scopedRemove, Label: "remove model"},
+		{ID: scopedUp, Label: "move up"},
+		{ID: scopedDown, Label: "move down"},
+		{ID: scopedReset, Label: "reset to the inherited pool"},
+		{ID: scopedDone, Label: "done"},
+	}
+}
+
+func (a *ui) openScopedMenu(r role.Role) tea.Cmd {
+	svc := a.opts.Config
+	if svc == nil {
+		return a.configUnavailable()
+	}
+	slots, err := svc.Chains()
+	if err != nil {
+		a.notice("error", "scoped models: "+err.Error())
+		return a.commitCmd()
+	}
+	a.scopedName = r.String()
+	items := a.scopedMenuItems(r)
+	a.chooseKeepID(dialogScopedSlot, scopedLabel(r), items, false, func(item selectorItem) tea.Cmd {
+		return a.scopedAction(r, item.ID)
+	})
+	sel := a.selectorByID(dialogScopedSlot)
+	if sel == nil {
+		return nil
+	}
+	sel.SetSubtitle(scopedEffective(r, slots, a.model))
+	sel.SetHint(scopedHintFor(r))
+	return nil
+}
+
+func (a *ui) scopedAction(r role.Role, action string) tea.Cmd {
+	svc := a.opts.Config
+	if svc == nil {
+		return a.configUnavailable()
+	}
+	slots, err := svc.Chains()
+	if err != nil {
+		a.notice("error", "scoped models: "+err.Error())
+		return a.commitCmd()
+	}
+	slot, _ := slotByRole(slots, r)
+	switch action {
+	case scopedDone:
+		return a.returnToScopedList(r.String())
+	case scopedAdd:
+		return a.chooseScopedAdd(r, slot)
+	case scopedRemove, scopedUp, scopedDown:
+		return a.chooseScopedEntry(r, slot, action)
+	case scopedReset:
+		if err := svc.ResetChain(r.String()); err != nil {
+			a.notice("error", "scoped models: "+err.Error())
+			return a.commitCmd()
+		}
+		return a.scopedSaved("reset "+r.String(), r)
+	}
+	return nil
+}
+
+// scopedCandidates lists the models a pool may hold. Only antigravity pools
+// may carry antigravity models, matching modelconfig.Validate.
+func (a *ui) scopedCandidates(r role.Role) []modelRow {
+	rows := a.modelRows()
+	out := make([]modelRow, 0, len(rows))
 	for _, row := range rows {
-		if row.Unavailable {
+		if modelconfig.IsAntigravity(row.ID) != r.Spec().Antigravity {
 			continue
 		}
-		out = append(out, row.ID)
-	}
-	return dedupeIDs(out)
-}
-
-func dedupeIDs(ids []string) []string {
-	out := make([]string, 0, len(ids))
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		out = append(out, id)
+		out = append(out, row)
 	}
 	return out
+}
+
+func scopedAddItems(rows []modelRow) []selectorItem {
+	items := make([]selectorItem, 0, len(rows)+1)
+	for _, row := range rows {
+		items = append(items, selectorItem{
+			ID:     row.ID,
+			Label:  modelLabel(row),
+			Tag:    modelTag(row),
+			Doc:    modelDoc(row),
+			Search: row.ID + " " + row.Name + " " + row.Description,
+		})
+	}
+	items = append(items, selectorItem{ID: scopedCustom, Label: "custom…", Doc: "type a provider/id"})
+	return items
+}
+
+func scopedKeyError(r role.Role) string {
+	if r.Spec().Antigravity {
+		return "model must be " + scopedKeyFormat + " and served by antigravity"
+	}
+	return "model must be " + scopedKeyFormat + " and must not be an antigravity model"
+}
+
+func (a *ui) chooseScopedAdd(r role.Role, slot configops.Slot) tea.Cmd {
+	a.scopedName = r.String()
+	items := scopedAddItems(a.scopedCandidates(r))
+	a.chooseKeepID(dialogScopedAdd, "Add to "+scopedLabel(r), items, true, func(item selectorItem) tea.Cmd {
+		if item.ID == scopedCustom {
+			a.ask("model "+scopedKeyFormat, false, "", func(value string) tea.Cmd {
+				value = strings.TrimSpace(value)
+				if !validScopedKey(value) || modelconfig.IsAntigravity(value) != r.Spec().Antigravity {
+					return func() tea.Msg {
+						return configResultMsg{level: "error", text: scopedKeyError(r), next: func() tea.Cmd {
+							return a.openScopedMenu(r)
+						}}
+					}
+				}
+				return a.setChainList(r, appendModel(slot.List, value))
+			})
+			return nil
+		}
+		return a.setChainList(r, appendModel(slot.List, item.ID))
+	})
+	return nil
+}
+
+func (a *ui) chooseScopedEntry(r role.Role, slot configops.Slot, action string) tea.Cmd {
+	if len(slot.List) == 0 {
+		a.notice("info", scopedLabel(r)+" has no models")
+		return a.commitCmd()
+	}
+	title := "Move up"
+	switch action {
+	case scopedRemove:
+		title = "Remove model"
+	case scopedDown:
+		title = "Move down"
+	}
+	items := make([]selectorItem, 0, len(slot.List))
+	for i, id := range slot.List {
+		items = append(items, selectorItem{ID: strconv.Itoa(i), Label: id})
+	}
+	a.scopedName = r.String()
+	a.choose(title, items, false, func(item selectorItem) tea.Cmd {
+		index, err := strconv.Atoi(item.ID)
+		if err != nil || index < 0 || index >= len(slot.List) {
+			return nil
+		}
+		list := append([]string(nil), slot.List...)
+		switch action {
+		case scopedRemove:
+			list = append(list[:index], list[index+1:]...)
+		case scopedUp:
+			if index == 0 {
+				return nil
+			}
+			list[index-1], list[index] = list[index], list[index-1]
+		case scopedDown:
+			if index == len(list)-1 {
+				return nil
+			}
+			list[index+1], list[index] = list[index], list[index+1]
+		}
+		return a.setChainList(r, list)
+	})
+	return nil
+}
+
+func (a *ui) setChainList(r role.Role, list []string) tea.Cmd {
+	svc := a.opts.Config
+	if svc == nil {
+		return a.configUnavailable()
+	}
+	if err := svc.SetChain(r.String(), list); err != nil {
+		a.notice("error", "scoped models: "+err.Error())
+		return a.commitCmd()
+	}
+	return a.scopedSaved("saved "+r.String(), r)
+}
+
+// scopedSaved reports the write and reopens the pool menu so the user can keep
+// editing the same chain.
+func (a *ui) scopedSaved(text string, r role.Role) tea.Cmd {
+	return func() tea.Msg {
+		return configResultMsg{level: "success", text: text, next: func() tea.Cmd {
+			return a.openScopedMenu(r)
+		}}
+	}
+}
+
+func (a *ui) resetAllChains() tea.Cmd {
+	svc := a.opts.Config
+	if svc == nil {
+		return a.configUnavailable()
+	}
+	if err := svc.ResetAllChains(); err != nil {
+		a.notice("error", "scoped models: "+err.Error())
+		return a.commitCmd()
+	}
+	return func() tea.Msg {
+		return configResultMsg{level: "success", text: "reset all scoped models"}
+	}
+}
+
+func appendModel(list []string, id string) []string {
+	return append(append([]string(nil), list...), id)
+}
+
+func validScopedKey(key string) bool {
+	provider, id, ok := strings.Cut(key, "/")
+	return ok && provider != "" && id != "" && !strings.ContainsAny(key, " \t\r\n")
+}
+
+// scopedKeys keeps esc working on the pool list and pool menus.
+func (a *ui) scopedKeys() func(tea.KeyPressMsg) (tea.Cmd, bool) {
+	return func(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+		if key.Matches(msg, a.keys.Dialog.Cancel) {
+			a.cancelDialog()
+			return nil, true
+		}
+		return nil, false
+	}
 }

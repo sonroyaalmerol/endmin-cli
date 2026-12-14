@@ -9,25 +9,16 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
-const (
-	SlotStage = "stage"
-	SlotRole  = "role"
-)
-
+// Slot is one scoped model pool the worker tools choose from.
 type Slot struct {
-	Kind    string
 	Name    string
 	List    []string
 	Default bool
 }
 
-var stages = []string{
-	modelconfig.StageResearch,
-	modelconfig.StageDesign,
-	modelconfig.StagePlan,
-	modelconfig.StageExecute,
-}
-
+// Chains reports every scoped model pool in canonical role order. A slot is
+// marked Default when the config names no chain of its own, so the caller can
+// show that it inherits another pool at run time.
 func (s *Service) Chains() ([]Slot, error) {
 	doc, err := s.Store.ModelConfigDoc()
 	if err != nil {
@@ -37,20 +28,10 @@ func (s *Service) Chains() ([]Slot, error) {
 	if err != nil {
 		return nil, fmt.Errorf("configops: model config: %w", err)
 	}
-	out := make([]Slot, 0, len(stages)+len(role.All))
-	for _, stage := range stages {
-		_, ok := cfg.Stages[stage]
-		out = append(out, Slot{
-			Kind:    SlotStage,
-			Name:    stage,
-			List:    append([]string(nil), cfg.StageList(stage)...),
-			Default: !ok,
-		})
-	}
+	out := make([]Slot, 0, len(role.All))
 	for _, r := range role.All {
 		_, ok := cfg.Roles[r]
 		out = append(out, Slot{
-			Kind:    SlotRole,
 			Name:    r.String(),
 			List:    append([]string(nil), cfg.Chain(r)...),
 			Default: !ok,
@@ -59,8 +40,10 @@ func (s *Service) Chains() ([]Slot, error) {
 	return out, nil
 }
 
-func (s *Service) SetChain(kind, name string, list []string) error {
-	if err := checkSlot(kind, name); err != nil {
+// SetChain replaces the pool of one scoped role. The name must be one of the
+// canonical role keys.
+func (s *Service) SetChain(name string, list []string) error {
+	if err := checkRole(name); err != nil {
 		return err
 	}
 	for _, key := range list {
@@ -76,15 +59,61 @@ func (s *Service) SetChain(kind, name string, list []string) error {
 	if err != nil {
 		return err
 	}
-	key := topKey(kind)
-	chains, err := decodeChains(top[key])
+	chains, err := decodeChains(top["roles"])
 	if err != nil {
 		return err
 	}
 	chains[name] = append([]string(nil), list...)
-	if err := setValue(top, key, chains); err != nil {
+	if err := setValue(top, "roles", chains); err != nil {
 		return err
 	}
+	return s.saveDoc(top)
+}
+
+// ResetChain drops one scoped role so it goes back to its inherited pool.
+func (s *Service) ResetChain(name string) error {
+	if err := checkRole(name); err != nil {
+		return err
+	}
+	doc, err := s.Store.ModelConfigDoc()
+	if err != nil {
+		return err
+	}
+	top, err := decodeDoc(doc)
+	if err != nil {
+		return err
+	}
+	chains, err := decodeChains(top["roles"])
+	if err != nil {
+		return err
+	}
+	delete(chains, name)
+	if err := setValue(top, "roles", chains); err != nil {
+		return err
+	}
+	return s.saveDoc(top)
+}
+
+// ResetAllChains drops every scoped pool, including the deprecated stage pool
+// older releases wrote.
+func (s *Service) ResetAllChains() error {
+	doc, err := s.Store.ModelConfigDoc()
+	if err != nil {
+		return err
+	}
+	top, err := decodeDoc(doc)
+	if err != nil {
+		return err
+	}
+	delete(top, "stages")
+	delete(top, "roles")
+	return s.saveDoc(top)
+}
+
+// saveDoc writes the model config back after stripping the keys scoped pools
+// replaced, so a save always leaves a config the current release understands.
+func (s *Service) saveDoc(top map[string]json.RawMessage) error {
+	delete(top, "stages")
 	delete(top, "preferences")
 	delete(top, "router")
 	delete(top, "decider")
@@ -95,85 +124,12 @@ func (s *Service) SetChain(kind, name string, list []string) error {
 	if _, err := modelconfig.Parse(out, nil); err != nil {
 		return fmt.Errorf("configops: model config: %w", err)
 	}
-	if err := s.Store.SetModelConfig(out); err != nil {
-		return err
-	}
-	if kind == SlotRole && name == role.Primary.String() {
-		if err := s.Store.Unset("default.model"); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *Service) ResetChain(kind, name string) error {
-	if err := checkSlot(kind, name); err != nil {
-		return err
-	}
-	doc, err := s.Store.ModelConfigDoc()
-	if err != nil {
-		return err
-	}
-	top, err := decodeDoc(doc)
-	if err != nil {
-		return err
-	}
-	key := topKey(kind)
-	chains, err := decodeChains(top[key])
-	if err != nil {
-		return err
-	}
-	delete(chains, name)
-	if err := setValue(top, key, chains); err != nil {
-		return err
-	}
-	return s.saveDoc(top)
-}
-
-func (s *Service) ResetAllChains() error {
-	doc, err := s.Store.ModelConfigDoc()
-	if err != nil {
-		return err
-	}
-	top, err := decodeDoc(doc)
-	if err != nil {
-		return err
-	}
-	delete(top, topKey(SlotStage))
-	delete(top, topKey(SlotRole))
-	return s.saveDoc(top)
-}
-
-func (s *Service) saveDoc(top map[string]json.RawMessage) error {
-	out, err := json.MarshalIndent(top, "", "  ")
-	if err != nil {
-		return fmt.Errorf("configops: encode the model config: %w", err)
-	}
-	if _, err := modelconfig.Parse(out, nil); err != nil {
-		return fmt.Errorf("configops: model config: %w", err)
-	}
 	return s.Store.SetModelConfig(out)
 }
 
-func topKey(kind string) string {
-	if kind == SlotStage {
-		return "stages"
-	}
-	return "roles"
-}
-
-func checkSlot(kind, name string) error {
-	switch kind {
-	case SlotStage:
-		if !modelconfig.ValidStage(name) {
-			return fmt.Errorf("configops: unknown stage %q", name)
-		}
-	case SlotRole:
-		if _, ok := role.Parse(name); !ok {
-			return fmt.Errorf("configops: unknown role %q", name)
-		}
-	default:
-		return fmt.Errorf("configops: unknown model slot kind %q", kind)
+func checkRole(name string) error {
+	if _, ok := role.Parse(name); !ok {
+		return fmt.Errorf("configops: unknown role %q", name)
 	}
 	return nil
 }

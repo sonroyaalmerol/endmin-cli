@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
@@ -413,42 +414,30 @@ func pinList(pin string, list []string) []string {
 	return out
 }
 
-// preflightStagesWithRegistry checks that every workflow stage has at least one
-// runnable model. Every model key is answered by the same runnable predicate, so
-// an api, antigravity and acp model are all just models here.
-func preflightStagesWithRegistry(ctx context.Context, cfg modelconfig.Config, pin string, runnable failover.Runnable) error {
+// preflightPrimaryWithRegistry checks that the primary model pool has at least
+// one runnable model. Every model key is answered by the same runnable
+// predicate, so an api, antigravity and acp model are all just models here.
+func preflightPrimaryWithRegistry(ctx context.Context, cfg modelconfig.Config, pin string, runnable failover.Runnable) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if runnable == nil {
 		runnable = func(string) (bool, string) { return true, "" }
 	}
-	for _, stage := range []string{
-		modelconfig.StageResearch,
-		modelconfig.StageDesign,
-		modelconfig.StagePlan,
-		modelconfig.StageExecute,
-	} {
-		list := pinList(pin, cfg.StageList(stage))
-		if len(list) == 0 {
-			return &ErrStageModel{Stage: stage}
-		}
-		attempts := make([]failover.Attempt, 0, len(list))
-		usable := false
-		for _, model := range list {
-			if modelconfig.IsPattern(model) {
-				continue
-			}
-			if ok, reason := runnable(model); ok {
-				usable = true
-				break
-			} else {
-				attempts = append(attempts, failover.Attempt{Model: model, Reason: reason})
-			}
-		}
-		if !usable {
-			return &ErrStageModel{Stage: stage, Attempts: attempts}
-		}
+	list := pinList(pin, cfg.Chain(role.Primary))
+	if len(list) == 0 {
+		return &ErrPrimaryModel{}
 	}
-	return nil
+	attempts := make([]failover.Attempt, 0, len(list))
+	for _, model := range list {
+		if modelconfig.IsPattern(model) {
+			continue
+		}
+		ok, reason := runnable(model)
+		if ok {
+			return nil
+		}
+		attempts = append(attempts, failover.Attempt{Model: model, Reason: reason})
+	}
+	return &ErrPrimaryModel{Attempts: attempts}
 }

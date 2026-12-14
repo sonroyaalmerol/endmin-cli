@@ -244,17 +244,14 @@ func TestConfigSettingsMissingStore(t *testing.T) {
 func TestConfigDefaultModelNotEditable(t *testing.T) {
 	s, store := newSettingsServer(t)
 	resp := configForm(t, s, "/config/settings/default.model", url.Values{"value": {"zai/glm-5"}}, loopbackAddr)
-	if resp.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("POST default.model status = %d, want 422: %s", resp.Code, resp.Body.String())
-	}
-	if !strings.Contains(resp.Body.String(), "model assignments card") {
-		t.Fatalf("rejection is missing the assignments hint: %s", resp.Body.String())
+	if resp.Code != http.StatusNotFound {
+		t.Fatalf("POST default.model status = %d, want 404: %s", resp.Code, resp.Body.String())
 	}
 	entry, err := store.Get("default.model")
 	if err != nil {
 		t.Fatalf("store.Get: %v", err)
 	}
-	if entry.Source != settings.SourceDefault {
+	if entry.Value != "" || entry.Source != settings.SourceDefault {
 		t.Fatalf("default.model write persisted: %+v", entry)
 	}
 	if strings.Contains(getConfig(t, s).Body.String(), `data-setting="default.model"`) {
@@ -264,19 +261,19 @@ func TestConfigDefaultModelNotEditable(t *testing.T) {
 
 func TestWorkspaceComposerUsesLiveDefaults(t *testing.T) {
 	s, store := newSettingsServer(t)
-	if err := store.Set("default.model", "deepseek-live"); err != nil {
-		t.Fatalf("store.Set: %v", err)
+	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["deepseek/live"]}}`)); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
 	}
 	body := get(t, s, "/workspace", nil).Body.String()
-	if !strings.Contains(body, "deepseek-live") {
-		t.Fatal("new-run composer does not use the live default model")
+	if !strings.Contains(body, "deepseek/live") {
+		t.Fatal("new-run composer does not use the live primary model")
 	}
-	if err := store.Set("default.model", "deepseek-next"); err != nil {
-		t.Fatalf("store.Set: %v", err)
+	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["deepseek/next"]}}`)); err != nil {
+		t.Fatalf("SetModelConfig: %v", err)
 	}
 	body = get(t, s, "/workspace", nil).Body.String()
-	if !strings.Contains(body, "deepseek-next") {
-		t.Fatal("new-run composer did not pick up the updated default model")
+	if !strings.Contains(body, "deepseek/next") {
+		t.Fatal("new-run composer did not pick up the updated primary model")
 	}
 }
 

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -125,12 +126,7 @@ func TestResumeInterruptedSameSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	acptest.WaitFor(t, 10*time.Second, func() bool {
-		for _, prompt := range acptest.PromptTexts(f.fake.Prompts()) {
-			if prompt == continuationPrompt {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(acptest.PromptTexts(f.fake.Prompts()), continuationPrompt)
 	}, "the continuation prompt")
 	count := 0
 	for _, prompt := range acptest.PromptTexts(f.fake.Prompts()) {

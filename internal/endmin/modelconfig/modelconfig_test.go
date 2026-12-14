@@ -28,15 +28,12 @@ func TestLoadWithoutFileHasNoPreferences(t *testing.T) {
 	}
 }
 
-func TestConfigJSONHoldsOnlyRolesStagesAndScope(t *testing.T) {
+func TestConfigJSONHoldsOnlyRolesAndScope(t *testing.T) {
 	cfg := modelconfig.Config{
 		Roles: map[role.Role][]string{
 			role.Primary:  {"zai/glm-5.4"},
 			role.Scout:    {"zai/glm-5.3-flash"},
 			role.Reviewer: {"antigravity/gemini-x", "zai/glm-5.4"},
-		},
-		Stages: map[string][]string{
-			modelconfig.StageDesign: {"zai/glm-5.4"},
 		},
 		Scope: &modelconfig.Scope{Mode: modelconfig.ScopeWarn, EveryTurns: 3},
 	}
@@ -44,12 +41,12 @@ func TestConfigJSONHoldsOnlyRolesStagesAndScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, banned := range []string{"preferences", "router", "alias", "label", "providerLabel", "tiers", "provider", "original", "alternate", "model\""} {
+	for _, banned := range []string{"preferences", "router", "alias", "label", "providerLabel", "tiers", "provider", "original", "alternate", "model\"", "stages"} {
 		if strings.Contains(string(raw), banned) {
 			t.Fatalf("the policy file must not carry %q: %s", banned, raw)
 		}
 	}
-	if !strings.Contains(string(raw), `"stages":`) || !strings.Contains(string(raw), `"scope":`) {
+	if !strings.Contains(string(raw), `"roles":`) || !strings.Contains(string(raw), `"scope":`) {
 		t.Fatalf("json lacks the new schema: %s", raw)
 	}
 	if raw, err := json.Marshal(modelconfig.Config{}); err != nil || string(raw) != `{}` {
@@ -635,8 +632,10 @@ func TestBareModelKeysBecomeAntigravity(t *testing.T) {
 	if got := cfg.Chain(role.Reviewer); len(got) != 1 || got[0] != "zai/glm-5" {
 		t.Fatalf("reviewer = %v", got)
 	}
-	if got := cfg.StageList(modelconfig.StageResearch); len(got) != 1 || got[0] != "antigravity/gemini-4-carbon" {
-		t.Fatalf("research = %v", got)
+	// The legacy "stages" pool decodes without error but selects nothing: the
+	// primary chain is the only model pool for main-thread stages now.
+	if got := cfg.Chain(role.Primary); len(got) != 1 || got[0] != "antigravity/gemini-4-neon-high" {
+		t.Fatalf("a legacy stages pool must not affect the primary chain: %v", got)
 	}
 	for key, want := range map[string]string{
 		"gemini-4-neon-high":  "antigravity/gemini-4-neon-high",

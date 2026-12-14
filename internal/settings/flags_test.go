@@ -67,7 +67,7 @@ func TestOverlayIgnoresUnmappedAndUnvisitedFlags(t *testing.T) {
 
 func TestFlagOverlayPrecedence(t *testing.T) {
 	base := open(t, t.TempDir())
-	if err := base.Set("default.model", "db-model"); err != nil {
+	if err := base.Set("agy.path", "/db-agy"); err != nil {
 		t.Fatal(err)
 	}
 	if err := base.Set("add_dirs", "/db-dir"); err != nil {
@@ -82,8 +82,8 @@ func TestFlagOverlayPrecedence(t *testing.T) {
 	}{
 		{name: "default", key: "default.effort", want: "", source: settings.SourceDefault},
 		{name: "default addr", key: "web.addr", want: "127.0.0.1:7878", source: settings.SourceDefault},
-		{name: "db", key: "default.model", want: "db-model", source: settings.SourceDB},
-		{name: "flag", key: "default.model", args: []string{"--model", "flag-model"}, want: "flag-model", source: settings.SourceFlag},
+		{name: "db", key: "agy.path", want: "/db-agy", source: settings.SourceDB},
+		{name: "flag", key: "agy.path", args: []string{"--agy", "/flag-agy"}, want: "/flag-agy", source: settings.SourceFlag},
 		{name: "db list", key: "add_dirs", want: `["/db-dir"]`, source: settings.SourceDB},
 		{name: "flag list", key: "add_dirs", args: []string{"--add-dir", "/flag-dir"}, want: `["/flag-dir"]`, source: settings.SourceFlag},
 	}
@@ -109,15 +109,15 @@ func TestFlagOverlayPrecedence(t *testing.T) {
 			}
 		})
 	}
-	if err := base.Set("default.model", "other"); err != nil {
+	if err := base.Set("agy.path", "/other-agy"); err != nil {
 		t.Fatal(err)
 	}
-	entry, err := base.Get("default.model")
+	entry, err := base.Get("agy.path")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if entry.Value != "other" {
-		t.Fatalf("the db value changed to %q, want other", entry.Value)
+	if entry.Value != "/other-agy" {
+		t.Fatalf("the db value changed to %q, want /other-agy", entry.Value)
 	}
 }
 

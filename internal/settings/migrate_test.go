@@ -327,12 +327,22 @@ func contains(list []string, want string) bool {
 }
 
 func TestMigrateLegacyDefaultModelPrependsPrimary(t *testing.T) {
-	store := open(t, t.TempDir())
+	dir := t.TempDir()
+	store := open(t, dir)
 	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["a/b"]}}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
-	if err := store.Set("default.model", "foo/bar"); err != nil {
-		t.Fatalf("Set: %v", err)
+	db, err := workflowdb.Open(filepath.Join(dir, settings.DBName))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if err := db.Update(func(tx *workflowdb.Tx) error {
+		return tx.Put("values", "default.model", []byte("foo/bar"))
+	}); err != nil {
+		t.Fatalf("seed legacy row: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close db: %v", err)
 	}
 	model, err := store.MigrateLegacyDefaultModel()
 	if err != nil {

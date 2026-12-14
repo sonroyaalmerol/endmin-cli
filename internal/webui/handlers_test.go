@@ -515,7 +515,7 @@ func TestConversationsEndpointSharesState(t *testing.T) {
 	}
 }
 
-func TestStartRunShowsTheStageModelErrorInTheComposer(t *testing.T) {
+func TestStartRunShowsThePrimaryModelErrorInTheComposer(t *testing.T) {
 	dir := t.TempDir()
 	store, err := settings.Open(dir)
 	if err != nil {
@@ -526,10 +526,7 @@ func TestStartRunShowsTheStageModelErrorInTheComposer(t *testing.T) {
 			t.Errorf("close store: %v", err)
 		}
 	})
-	if err := store.SetModelConfig([]byte(`{"stages":{"design":["ollama-cloud/glm-5"]},"roles":{"primary":["openai/gpt-5"]}}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetSecret("provider/openai", "test-key"); err != nil {
+	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["ollama-cloud/glm-5"]}}`)); err != nil {
 		t.Fatal(err)
 	}
 	logger := slog.New(slog.DiscardHandler)
@@ -564,7 +561,7 @@ func TestStartRunShowsTheStageModelErrorInTheComposer(t *testing.T) {
 		t.Fatalf("HX-Retarget = %q, want #composer", got)
 	}
 	body := recorder.Body.String()
-	want := "Design stage: no runnable model — ollama-cloud/glm-5: no API key (Settings → Providers → Ollama Cloud)"
+	want := "Primary model: no runnable model — ollama-cloud/glm-5: no API key (Settings → Providers → Ollama Cloud)"
 	for _, fragment := range []string{`id="composer"`, `role="alert"`, want, "plan the rewrite"} {
 		if !strings.Contains(body, fragment) {
 			t.Fatalf("composer body missing %q", fragment)

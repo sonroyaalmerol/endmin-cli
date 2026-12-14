@@ -1096,7 +1096,6 @@ type ConfigFastDefaults struct {
 type AssignmentsCard struct {
 	Slots    []AssignmentsSlot
 	Listings []ProviderListingNote
-	Legacy   string
 	Writable bool
 	Error    string
 	Saved    bool
@@ -1113,7 +1112,6 @@ type AssignmentsSlot struct {
 	Name  string
 	Label string
 	Hint  string
-	Stage bool
 	Rows  []AssignmentsRow
 }
 
@@ -1135,19 +1133,17 @@ type AssignmentSlotSpec struct {
 	Name  string
 	Label string
 	Hint  string
-	Stage bool
 }
 
+// AssignmentSlotSpecs lists the scoped model pools the worker tools choose
+// from, in canonical role order. primary leads the main thread; the rest are
+// task pools that fall back to primary when they carry no chain of their own.
 func AssignmentSlotSpecs() []AssignmentSlotSpec {
 	return []AssignmentSlotSpec{
-		{Name: modelconfig.StageResearch, Label: "Research", Hint: "The research stage runs this list in order.", Stage: true},
-		{Name: modelconfig.StageDesign, Label: "Design", Hint: "The design stage runs this list in order.", Stage: true},
-		{Name: modelconfig.StagePlan, Label: "Plan", Hint: "The plan stage runs this list in order.", Stage: true},
-		{Name: modelconfig.StageExecute, Label: "Execute", Hint: "The execute stage runs this list in order.", Stage: true},
-		{Name: role.Primary.String(), Label: "Primary (fallback for stages)", Hint: "Used by stages without their own list, and by the primary worker role."},
-		{Name: role.Scout.String(), Label: "Scout", Hint: "Used by the discover stage in the worker."},
-		{Name: role.Reviewer.String(), Label: "Reviewer", Hint: "Used by the review stage in the worker."},
-		{Name: role.Implementer.String(), Label: "Implementer", Hint: "Used by execute and implement in the worker."},
+		{Name: role.Primary.String(), Label: "Primary", Hint: "Runs the main thread; scoped pools without their own list inherit it."},
+		{Name: role.Scout.String(), Label: "Scout (research)", Hint: "Investigates the repo during research scouting."},
+		{Name: role.Implementer.String(), Label: "Implementer", Hint: "Writes the code for an implementation task."},
+		{Name: role.Reviewer.String(), Label: "Reviewer", Hint: "Reviews a change before it lands."},
 		{Name: role.Compactor.String(), Label: "Compactor", Hint: "Summarizes long runs when the context fills up."},
 		{Name: role.Classifier.String(), Label: "Classifier (scope check)", Hint: "Judges whether a turn stays inside the stage contract."},
 	}

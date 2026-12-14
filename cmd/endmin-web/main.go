@@ -22,6 +22,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/saas"
@@ -307,9 +308,13 @@ func run(args []string) (err error) {
 	if err != nil {
 		cwd = ""
 	}
-	defaultModel, err := store.String("default.model")
+	modelCfg, err := store.ModelConfig()
 	if err != nil {
 		return err
+	}
+	defaultModel := ""
+	if primary := modelCfg.Chain(role.Primary); len(primary) > 0 {
+		defaultModel = primary[0]
 	}
 	defaultEffort, err := store.String("default.effort")
 	if err != nil {

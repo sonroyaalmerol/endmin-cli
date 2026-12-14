@@ -119,9 +119,6 @@ func TestSettingValuesReadTheStorePerCall(t *testing.T) {
 	if empty.effort != "" || len(empty.addDirs) != 0 || empty.permissionTimeout != 0 || empty.cancelGrace != 0 {
 		t.Fatalf("values = %+v, want the empty defaults", empty)
 	}
-	if err := store.Set("default.model", "zai/glm-5.4"); err != nil {
-		t.Fatal(err)
-	}
 	if err := store.Set("default.effort", "high"); err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +141,7 @@ func TestSettingValuesReadTheStorePerCall(t *testing.T) {
 	if len(got.addDirs) != 1 {
 		t.Fatalf("addDirs = %v, want one directory", got.addDirs)
 	}
-	if err := store.Set("default.model", "zai/other"); err != nil {
+	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["zai/other"]}}`)); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := c.modelConfig()
@@ -166,10 +163,7 @@ func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
 			t.Errorf("close: %v", err)
 		}
 	})
-	if err := store.Set("default.model", "zai/glm-5.4"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["zai/next"]}}`)); err != nil {
+	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["antigravity/next"]}}`)); err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {
@@ -177,13 +171,13 @@ func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
 		opts []Option
 		want []string
 	}{
-		{name: "no pin without a flag", want: []string{"zai/glm-5.4", "zai/next"}},
+		{name: "no pin without a flag", want: []string{"antigravity/next"}},
 		{
 			name: "the flag model",
 			// The flag model must not be pinned into the role chain. It names the
 			// antigravity provider so the run starts the fake agent it was given.
 			opts: []Option{WithModel("antigravity/flag-model")},
-			want: []string{"zai/glm-5.4", "zai/next"},
+			want: []string{"antigravity/next"},
 		},
 	}
 	for _, tt := range tests {

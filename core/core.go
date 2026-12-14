@@ -274,7 +274,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 	}
 	hostOpts.Runnable = reg.Runnable(runCtx)
 	if c.opts.starter == nil && strings.TrimSpace(task.Model) == "" {
-		if err := preflightStagesWithRegistry(runCtx, c.mergeExtraProviders(cfg), task.Pin, hostOpts.Runnable); err != nil {
+		if err := preflightPrimaryWithRegistry(runCtx, c.mergeExtraProviders(cfg), task.Pin, hostOpts.Runnable); err != nil {
 			return nil, cleanup(err)
 		}
 	}

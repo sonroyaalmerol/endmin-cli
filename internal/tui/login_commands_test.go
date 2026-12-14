@@ -321,7 +321,7 @@ func TestProvidersShowsConnectedWithoutIdentity(t *testing.T) {
 func TestLoginCommandsUnavailable(t *testing.T) {
 	m := New(t.Context(), Options{Cwd: "/home/tester/project"})
 	m.listenHook = nil
-	for _, command := range []string{"/login", "/logout", "/providers", "/stage-models"} {
+	for _, command := range []string{"/login", "/logout", "/providers", "/scoped-models"} {
 		m = runCommand(t, m, command)
 		if !hasCommitted(m, "settings are not available") {
 			t.Fatalf("%s committed = %v", command, m.committed)

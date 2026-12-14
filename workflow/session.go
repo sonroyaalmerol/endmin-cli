@@ -96,7 +96,7 @@ func (h *Host) NewSession(ctx context.Context, spec endmin.NewSessionSpec) (bool
 			offsets[hr] = h.logSize(profile.LogFile)
 		}
 	}
-	list := h.stageList(stage, live)
+	list := h.primaryList()
 	if first := h.sess.takeForceFirst(); first != "" {
 		list = leadModel(list, first)
 	}
@@ -177,7 +177,7 @@ func (h *Host) announcedModel(session *agent.Session, chosen string) string {
 func stageTitle(stage int, live bool) string {
 	label := stageLabel(stage, live)
 	if label == "" {
-		return ""
+		return "Primary"
 	}
 	return strings.ToUpper(label[:1]) + label[1:]
 }

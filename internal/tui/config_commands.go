@@ -2,7 +2,6 @@ package tui
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -224,9 +223,6 @@ func (a *ui) finishSetting(entry settings.Entry, value string, warn string, rest
 		}
 	}
 	cmds := []tea.Cmd{a.commitCmd(), a.openSettingsList(query, key)}
-	if entry.Key == "default.model" {
-		cmds = append(cmds, a.loadModels())
-	}
 	if entry.Key == "tui.mouse" {
 		a.mouse = a.settingValue("tui.mouse") != "off"
 	}
@@ -288,18 +284,6 @@ func validateSetting(key, value string, models []modelRow) (string, error) {
 		return "", nil
 	}
 	switch key {
-	case "default.model":
-		provider, rest, ok := splitModelID(value)
-		if !ok || provider == "" || rest == "" {
-			return "", errors.New("default.model must be provider/id")
-		}
-		if len(models) == 0 {
-			return "", nil
-		}
-		if row, ok := rowByID(models, value); ok && !row.Unavailable {
-			return "", nil
-		}
-		return "not in the current model list", nil
 	case "default.effort":
 		if !slices.Contains(effortLevels, value) {
 			return "", fmt.Errorf("default.effort must be one of %s", strings.Join(effortLevels, ", "))
@@ -354,8 +338,8 @@ func (a *ui) settingResult(key, value string, restart bool, err error) tea.Cmd {
 		a.notice("success", text)
 	}
 	cmds := []tea.Cmd{a.commitCmd()}
-	if key == "default.model" {
-		cmds = append(cmds, a.loadModels())
+	if key == "tui.mouse" {
+		a.mouse = a.settingValue("tui.mouse") != "off"
 	}
 	return tea.Batch(cmds...)
 }
@@ -389,15 +373,14 @@ func (a *ui) reloadCommand() tea.Cmd {
 		}
 		for _, entry := range entries {
 			switch entry.Key {
-			case "default.model":
-				a.setPrimary(entry.Value)
 			case "default.effort":
 				a.effort = entry.Value
-			case "models.cycle":
-				a.cycle = listItems(entry.Value)
 			case "tui.mouse":
 				a.mouse = entry.Value != "off"
 			}
+		}
+		if primary := a.primaryModel(); primary != "" {
+			a.model = primary
 		}
 	}
 	a.notice("info", "reloaded; restart-scoped settings need a restart")

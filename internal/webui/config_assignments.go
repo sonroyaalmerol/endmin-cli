@@ -22,7 +22,6 @@ import (
 const (
 	assignmentSlotPrefix       = "slot."
 	assignmentAddPrefix        = "add."
-	assignmentSettingKey       = "default.model"
 	assignmentAgyRuntimeReason = "checked by the agy CLI at run time"
 	agyModelsTimeout           = 3 * time.Second
 	assignmentOptionsPerGroup  = 50
@@ -38,15 +37,15 @@ type assignmentState struct {
 
 type assignmentCatalog struct {
 	entries  []views.AssignmentModel
-	check    func(string, bool) (bool, string)
+	check    func(string, role.Role) (bool, string)
 	listings []inventory.ProviderListing
 }
 
-func (c assignmentCatalog) runnable(key string, stage bool) (bool, string) {
+func (c assignmentCatalog) runnable(key string, r role.Role) (bool, string) {
 	if c.check == nil {
 		return false, "no model inventory is available"
 	}
-	return c.check(key, stage)
+	return c.check(key, r)
 }
 
 func (s *Server) modelConfig() modelconfig.Config {
@@ -72,19 +71,21 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 	api := inventory.APIRunnable(ctx, cfg, resolver)
 	var agyIDs map[string]bool
 	var agyErr error
-	check := func(key string, stage bool) (bool, string) {
+	check := func(key string, r role.Role) (bool, string) {
 		key = strings.TrimSpace(key)
 		switch {
 		case key == "":
 			return false, "empty model key"
 		case modelconfig.IsPattern(key):
 			return false, "a pattern is not a model"
+		case modelconfig.IsAntigravity(key) && !r.Spec().Antigravity:
+			return false, "antigravity models are not allowed for " + r.String()
 		case modelconfig.IsAntigravity(key):
 			if s.opts.AgyModels == nil {
 				return false, "antigravity models need the agy CLI, which is not available here"
 			}
 			if agyErr != nil {
-				if stage {
+				if r == role.Primary {
 					return false, "the agy CLI could not list its models: " + agyErr.Error()
 				}
 				return true, assignmentAgyRuntimeReason
@@ -144,11 +145,6 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 			}
 		}
 	}
-	for _, stage := range []string{modelconfig.StageResearch, modelconfig.StageDesign, modelconfig.StagePlan, modelconfig.StageExecute} {
-		for _, key := range cfg.Stages[stage] {
-			add(key)
-		}
-	}
 	for _, r := range role.All {
 		for _, key := range cfg.Chain(r) {
 			add(key)
@@ -178,11 +174,7 @@ func (s *Server) configAssignments(r *http.Request) views.AssignmentsCard {
 	if s.opts.Settings != nil {
 		if cfg, err := s.opts.Settings.ModelConfig(); err == nil {
 			for _, spec := range views.AssignmentSlotSpecs() {
-				if spec.Stage {
-					lists[spec.Name] = cfg.Stages[spec.Name]
-				} else {
-					lists[spec.Name] = cfg.Chain(role.Role(spec.Name))
-				}
+				lists[spec.Name] = cfg.Chain(role.Role(spec.Name))
 			}
 		}
 	}
@@ -191,12 +183,12 @@ func (s *Server) configAssignments(r *http.Request) views.AssignmentsCard {
 
 func (s *Server) assignmentsCard(r *http.Request, lists map[string][]string, state assignmentState) views.AssignmentsCard {
 	cat := s.assignmentCatalog(r.Context())
-	card := views.AssignmentsCard{Listings: assignmentListings(cat.listings), Legacy: s.legacyDefaultModel(), Writable: s.remoteConfigWritable(r), Error: state.Error, Saved: state.Saved, Dirty: state.Dirty}
+	card := views.AssignmentsCard{Listings: assignmentListings(cat.listings), Writable: s.remoteConfigWritable(r), Error: state.Error, Saved: state.Saved, Dirty: state.Dirty}
 	for _, spec := range views.AssignmentSlotSpecs() {
 		list := lists[spec.Name]
 		rows := make([]views.AssignmentsRow, 0, len(list))
 		for i, key := range list {
-			ok, reason := cat.runnable(key, spec.Stage)
+			ok, reason := cat.runnable(key, role.Role(spec.Name))
 			rows = append(rows, views.AssignmentsRow{
 				Position: i + 1,
 				Key:      key,
@@ -206,7 +198,7 @@ func (s *Server) assignmentsCard(r *http.Request, lists map[string][]string, sta
 				CanDown:  i < len(list)-1,
 			})
 		}
-		card.Slots = append(card.Slots, views.AssignmentsSlot{Name: spec.Name, Label: spec.Label, Hint: spec.Hint, Stage: spec.Stage, Rows: rows})
+		card.Slots = append(card.Slots, views.AssignmentsSlot{Name: spec.Name, Label: spec.Label, Hint: spec.Hint, Rows: rows})
 	}
 	return card
 }
@@ -221,18 +213,6 @@ func assignmentListings(listings []inventory.ProviderListing) []views.ProviderLi
 		out = append(out, views.ProviderListingNote{Label: label, Count: len(listing.Models), Err: listing.Err})
 	}
 	return out
-}
-
-func (s *Server) legacyDefaultModel() string {
-	if s.opts.Settings == nil {
-		return ""
-	}
-	value, err := s.opts.Settings.String(assignmentSettingKey)
-	if err != nil {
-		s.log.Warn("settings: read the default model", "error", err)
-		return ""
-	}
-	return strings.TrimSpace(value)
 }
 
 func (s *Server) assignmentGate(w http.ResponseWriter, r *http.Request) bool {
@@ -399,23 +379,15 @@ func (s *Server) handleConfigAssignments(w http.ResponseWriter, r *http.Request)
 		s.renderAssignments(w, r, assignmentStatus(r, http.StatusUnprocessableEntity), lists, assignmentState{Error: err.Error(), Dirty: true}, "", "")
 		return
 	}
-	stages := map[string][]string{}
 	roles := map[string][]string{}
 	for name, list := range lists {
-		if modelconfig.ValidStage(name) {
-			stages[name] = list
-			continue
-		}
 		roles[name] = list
-	}
-	if err := setModelValue(top, "stages", stages); err != nil {
-		s.renderAssignments(w, r, assignmentStatus(r, http.StatusUnprocessableEntity), lists, assignmentState{Error: err.Error(), Dirty: true}, "", "")
-		return
 	}
 	if err := setModelValue(top, "roles", roles); err != nil {
 		s.renderAssignments(w, r, assignmentStatus(r, http.StatusUnprocessableEntity), lists, assignmentState{Error: err.Error(), Dirty: true}, "", "")
 		return
 	}
+	delete(top, "stages")
 	delete(top, "preferences")
 	delete(top, "router")
 	delete(top, "decider")
@@ -435,9 +407,6 @@ func (s *Server) handleConfigAssignments(w http.ResponseWriter, r *http.Request)
 	if err := s.opts.Settings.SetModelConfig(out); err != nil {
 		s.renderAssignments(w, r, assignmentStatus(r, http.StatusUnprocessableEntity), lists, assignmentState{Error: err.Error(), Dirty: true}, "", "")
 		return
-	}
-	if err := s.opts.Settings.Unset(assignmentSettingKey); err != nil {
-		s.log.Warn("settings: drop the default model", "error", err)
 	}
 	s.modelsMu.Lock()
 	s.modelsLoaded = false
@@ -460,7 +429,7 @@ func (s *Server) validateAssignments(lists map[string][]string, cat assignmentCa
 		runnable := false
 		reason := ""
 		for _, key := range list {
-			ok, why := cat.runnable(key, spec.Stage)
+			ok, why := cat.runnable(key, role.Role(spec.Name))
 			if ok {
 				runnable = true
 				break
@@ -531,7 +500,7 @@ func (s *Server) handleConfigAssignmentOptions(w http.ResponseWriter, r *http.Re
 		if current[entry.Key] {
 			continue
 		}
-		if runnable, _ := cat.runnable(entry.Key, spec.Stage); !runnable {
+		if runnable, _ := cat.runnable(entry.Key, role.Role(spec.Name)); !runnable {
 			continue
 		}
 		if query != "" && !strings.Contains(strings.ToLower(entry.Key), query) && !strings.Contains(strings.ToLower(entry.Label), query) {
@@ -564,7 +533,7 @@ func (s *Server) handleConfigAssignmentOptions(w http.ResponseWriter, r *http.Re
 		}
 		limit := min(len(entries), assignmentOptionsPerGroup, remaining)
 		for _, entry := range entries[:limit] {
-			_, reason := cat.runnable(entry.Key, spec.Stage)
+			_, reason := cat.runnable(entry.Key, role.Role(spec.Name))
 			options = append(options, primitives.ComboboxOption{Value: entry.Key, Label: entry.Key, Meta: assignmentOptionMeta(entry, reason), Group: group})
 		}
 		hidden += len(entries) - limit

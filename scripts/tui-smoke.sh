@@ -45,7 +45,7 @@ fi
 /tmp/fakeacp --emit-script "$dir/fake-expand-script.jsonl" expand
 /tmp/fakeacp --emit-script "$dir/fake-think-script.jsonl" think
 /tmp/fakeacp --emit-script "$dir/fake-idle-script.jsonl" idle
-printf '%s\n' '{"stages":{"research":["antigravity/gemini-4-neon-high"]}}' >"$dir/stage-models.json"
+printf '%s\n' '{"roles":{"primary":["antigravity/gemini-4-neon-high"]}}' >"$dir/stage-models.json"
 
 ensure_default() {
 	session=$default_session
@@ -348,19 +348,19 @@ scenario_settings_invalid() {
 	send '/settings'
 	send Enter
 	expect 'type to search'
-	send 'default.model'
-	if ! wait_for '^ ?> default\.model'; then
+	send 'default.effort'
+	if ! wait_for '^ ?> default\.effort'; then
 		fail "the settings search field did not take the query"
 	fi
 	send Enter
 	if ! wait_for 'empty resets'; then
-		fail "the default.model ask did not open with its hint"
+		fail "the default.effort ask did not open with its hint"
 	fi
 	send C-u
 	send 'foo'
 	send Enter
-	if ! wait_for 'must be provider/id'; then
-		fail "the invalid default.model did not show a validation error"
+	if ! wait_for 'default\.effort must be one of'; then
+		fail "the invalid default.effort did not show a validation error"
 	fi
 	snap settings-invalid
 	if capture | grep -Fq 'Type a message'; then
@@ -405,22 +405,47 @@ scenario_scoped_models() {
 	expect 'Type a message'
 	send '/scoped-models'
 	send Enter
-	if ! wait_for 'Model Configuration'; then
-		fail "the scoped models selector did not open"
+	if ! wait_for '^ ?Scoped models'; then
+		fail "the scoped models list did not open"
 	fi
-	if ! wait_for 'Session-only\. Ctrl\+S to save to settings\.'; then
-		fail "the scoped models subtitle is missing"
+	if ! wait_for '\[primary\]'; then
+		fail "the scoped models list has no primary role tag"
 	fi
-	if ! wait_for 'all enabled|of [0-9]+ enabled'; then
-		fail "the scoped models status is missing"
-	fi
-	if ! capture | grep -Eq 'no models — /login a provider or edit /stage-models|\[.*\]'; then
-		fail "the scoped models list showed neither rows nor the empty message"
+	if ! wait_for 'falls back to the session model|inherits primary|→'; then
+		fail "the scoped models list has no effective chains"
 	fi
 	snap scoped-models
+	send Enter
+	if ! wait_for '^ ?Primary \(main thread\)'; then
+		fail "the primary role menu did not open"
+	fi
+	send Enter
+	if ! wait_for 'custom…'; then
+		fail "the add picker has no custom row"
+	fi
+	send 'custom'
+	send Enter
+	if ! wait_for 'model provider/id'; then
+		fail "the custom model prompt did not open"
+	fi
+	send 'demo/one'
+	send Enter
+	if ! wait_for '^ ?Primary \(main thread\)'; then
+		fail "the role menu did not reopen after adding a model"
+	fi
 	send Escape
-	if ! wait_for_gone 'Model Configuration'; then
-		fail "esc did not close the scoped models selector"
+	if ! wait_for_gone '^ ?Primary \(main thread\)'; then
+		fail "esc did not close the role menu"
+	fi
+	send '/scoped-models'
+	send Enter
+	if ! wait_for 'inherits primary: demo/one'; then
+		fail "worker roles did not inherit the primary chain"
+	fi
+	snap scoped-models-inherited
+	send Escape
+	if ! wait_for_gone '^ ?Scoped models'; then
+		fail "esc did not close the reopened scoped models list"
 	fi
 }
 
@@ -508,63 +533,6 @@ scenario_providers() {
 	fi
 	snap providers
 	expect_footer_cwd
-}
-
-scenario_stage_models() {
-	scenario=stage-models
-	expect 'Type a message'
-	send '/stage-models'
-	send Enter
-	if ! wait_for '\[stage\]'; then
-		fail "the stage list has no kind tags"
-	fi
-	if ! wait_for 'inherits primary|uses session model|→'; then
-		fail "the stage list has no effective chains"
-	fi
-	snap stage-models
-	send Escape
-	if ! wait_for_gone '^ ?Stage models'; then
-		fail "esc did not close the stage list"
-	fi
-	send '/stage-models'
-	send Enter
-	expect '^ ?Stage models'
-	send Down
-	send Down
-	send Down
-	send Down
-	send Enter
-	if ! wait_for '^ ?role primary'; then
-		fail "the primary slot menu did not open"
-	fi
-	send Enter
-	if ! wait_for 'custom…'; then
-		fail "the add picker has no custom row"
-	fi
-	send 'custom'
-	send Enter
-	if ! wait_for 'model provider/id'; then
-		fail "the custom model prompt did not open"
-	fi
-	send 'demo/one'
-	send Enter
-	if ! wait_for '^ ?role primary'; then
-		fail "the slot menu did not reopen after adding a model"
-	fi
-	send Escape
-	if ! wait_for_gone '^ ?role primary'; then
-		fail "esc did not close the slot menu"
-	fi
-	send '/stage-models'
-	send Enter
-	if ! wait_for 'inherits primary: demo/one'; then
-		fail "stages did not inherit the primary chain"
-	fi
-	snap stage-models-inherited
-	send Escape
-	if ! wait_for_gone '^ ?Stage models'; then
-		fail "esc did not close the reopened stage list"
-	fi
 }
 
 scenario_hotkeys() {
@@ -1009,20 +977,19 @@ run_scenario() {
 	scoped-models) scenario_scoped_models ;;
 	login) scenario_login ;;
 	providers) scenario_providers ;;
-	stage-models) scenario_stage_models ;;
 	hotkeys) scenario_hotkeys ;;
 	completion-esc) scenario_completion_esc ;;
 	many) scenario_many ;;
 	quit) scenario_quit ;;
 	*)
-		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, login, providers, stage-models, hotkeys, completion-esc, many, quit, stream, thinking, busy, tools, long-output, banner, agy-footer, stage-model, expand, gap, click, thinking-toggle, interrupt or resize)" >&2
+		echo "tui-smoke: unknown scenario: $1 (try all, startup, completion, model-enter, model-list, settings-cycle, settings-invalid, settings-override, scoped-models, login, providers, hotkeys, completion-esc, many, quit, stream, thinking, busy, tools, long-output, banner, agy-footer, stage-model, expand, gap, click, thinking-toggle, interrupt or resize)" >&2
 		exit 2
 		;;
 	esac
 }
 
 if [[ "$scenarios" == "all" ]]; then
-	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models login providers stage-models hotkeys completion-esc many quit stream thinking busy tools long-output banner agy-footer stage-model expand gap click thinking-toggle interrupt resize
+	set -- startup completion model-enter model-list settings-cycle settings-invalid settings-override scoped-models login providers hotkeys completion-esc many quit stream thinking busy tools long-output banner agy-footer stage-model expand gap click thinking-toggle interrupt resize
 	for size in $SMOKE_SIZES; do
 		set_size "$size"
 		if [[ "$size" == "$first_size" ]]; then

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,11 +39,6 @@ const (
 	FastStageDesign = "design"
 	FastStagePlan   = "plan"
 
-	StageResearch = "research"
-	StageDesign   = "design"
-	StagePlan     = "plan"
-	StageExecute  = "execute"
-
 	ScopeOff     = "off"
 	ScopeWarn    = "warn"
 	ScopeEnforce = "enforce"
@@ -66,7 +60,6 @@ type Config struct {
 	ContextWindows   map[string]int         `json:"contextWindows,omitempty"`
 	Presets          []Preset               `json:"presets,omitempty"`
 	Roles            map[role.Role][]string `json:"roles,omitempty"`
-	Stages           map[string][]string    `json:"stages,omitempty"`
 	ExcludeProviders []string               `json:"excludeProviders,omitempty"`
 	Providers        map[string]Provider    `json:"providers,omitempty"`
 	Scope            *Scope                 `json:"scope,omitempty"`
@@ -110,7 +103,6 @@ type layer struct {
 	ContextWindows   *map[string]int      `json:"contextWindows"`
 	Presets          *json.RawMessage     `json:"presets"`
 	Roles            map[string][]string  `json:"roles"`
-	Stages           map[string][]string  `json:"stages"`
 	Preferences      *[]string            `json:"preferences"`
 	ExcludeProviders *[]string            `json:"excludeProviders"`
 	Providers        *map[string]Provider `json:"providers"`
@@ -120,10 +112,13 @@ type layer struct {
 	Skills           *Skills              `json:"skills"`
 	// Driver is the deprecated way to pick a transport. Models now name their
 	// provider directly, so the key stays decodable and is ignored.
-	Driver      *string      `json:"driver"`
-	Evidence    *Evidence    `json:"evidence"`
-	ShellGuard  *ShellGuard  `json:"shellGuard"`
-	FastBreaker *FastBreaker `json:"fastBreaker"`
+	Driver *string `json:"driver"`
+	// Stages is the deprecated per-stage model pool. Scoped role pools
+	// replaced it, so the key stays decodable and is ignored.
+	Stages      map[string][]string `json:"stages"`
+	Evidence    *Evidence           `json:"evidence"`
+	ShellGuard  *ShellGuard         `json:"shellGuard"`
+	FastBreaker *FastBreaker        `json:"fastBreaker"`
 }
 
 type Skills struct {
@@ -305,14 +300,6 @@ func (c *Config) apply(raw []byte, subject string) error {
 	if err := c.applyRoles(l, subject); err != nil {
 		return err
 	}
-	if l.Stages != nil {
-		if c.Stages == nil {
-			c.Stages = make(map[string][]string, len(l.Stages))
-		}
-		for stage, list := range l.Stages {
-			c.Stages[stage] = NormalizeModelKeys(list)
-		}
-	}
 	if l.Preferences != nil && len(*l.Preferences) > 0 && len(c.Chain(role.Primary)) == 0 {
 		if _, ok := l.Roles[role.Primary.String()]; !ok {
 			c.setChain(role.Primary, *l.Preferences)
@@ -399,13 +386,6 @@ func (c Config) Chain(r role.Role) []string {
 	return c.Roles[r]
 }
 
-func (c Config) StageList(stage string) []string {
-	if list := c.Stages[stage]; len(list) > 0 {
-		return list
-	}
-	return c.Chain(role.Primary)
-}
-
 func (c Config) ScopeList() []string {
 	if list := c.Chain(role.Classifier); len(list) > 0 {
 		return list
@@ -428,14 +408,6 @@ func (c Config) ScopeConfig() Scope {
 		out.EveryTurns = c.Scope.EveryTurns
 	}
 	return out
-}
-
-func ValidStage(stage string) bool {
-	switch stage {
-	case StageResearch, StageDesign, StagePlan, StageExecute:
-		return true
-	}
-	return false
 }
 
 func (c Config) AntigravityIDs(r role.Role) []string {
@@ -531,27 +503,6 @@ func (c Config) Validate() error {
 			}
 			if err != nil {
 				return fmt.Errorf("roles.%s: %q: %w", r, key, err)
-			}
-			seen[key] = true
-		}
-	}
-	for _, stage := range slices.Sorted(maps.Keys(c.Stages)) {
-		if !ValidStage(stage) {
-			return fmt.Errorf("stages: %q: unknown stage", stage)
-		}
-		seen := make(map[string]bool, len(c.Stages[stage]))
-		for _, raw := range c.Stages[stage] {
-			key := NormalizeModelKey(raw)
-			err := checkKey(key)
-			switch {
-			case err != nil:
-			case IsPattern(key):
-				err = errors.New("patterns are not allowed")
-			case seen[key]:
-				err = errors.New("duplicate entry")
-			}
-			if err != nil {
-				return fmt.Errorf("stages.%s: %q: %w", stage, key, err)
 			}
 			seen[key] = true
 		}

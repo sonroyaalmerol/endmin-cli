@@ -17,6 +17,7 @@ import (
 	"github.com/a-h/templ"
 	"github.com/sonroyaalmerol/endmin-cli/internal/atomicfile"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
@@ -44,6 +45,8 @@ type liveDefaults struct {
 	CancelGrace       time.Duration
 }
 
+// liveDefaults reads the run defaults from the settings store on every call so an
+// edit in the CLI or TUI shows up on the next rendered page.
 func (s *Server) liveDefaults() liveDefaults {
 	out := liveDefaults{
 		Model:             s.opts.DefaultModel,
@@ -56,10 +59,8 @@ func (s *Server) liveDefaults() liveDefaults {
 	if store == nil {
 		return out
 	}
-	if value, err := store.String("default.model"); err != nil {
-		s.log.Warn("settings: read the default model", "error", err)
-	} else {
-		out.Model = value
+	if chain := s.modelConfig().Chain(role.Primary); len(chain) > 0 {
+		out.Model = chain[0]
 	}
 	if value, err := store.String("default.effort"); err != nil {
 		s.log.Warn("settings: read the default effort", "error", err)
@@ -269,10 +270,6 @@ func (s *Server) configGuard(w http.ResponseWriter, r *http.Request, key string)
 	}
 	if !s.configWritable(r, key) {
 		s.fail(w, r, http.StatusForbidden, "Config writes are not allowed for this client")
-		return false
-	}
-	if key == assignmentSettingKey {
-		s.fail(w, r, http.StatusUnprocessableEntity, "The default model is set from the model assignments card")
 		return false
 	}
 	return true

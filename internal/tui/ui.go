@@ -44,7 +44,6 @@ type Options struct {
 	Resume   bool
 	AgentDir string
 	Config   Config
-	Cycle    []string
 }
 
 type pendingKind int
@@ -96,7 +95,7 @@ type modelState struct {
 	activeSession string
 	driver        string
 	effort        string
-	cycle         []string
+	scopedName    string
 }
 
 type sessionState struct {
@@ -180,7 +179,6 @@ func New(ctx context.Context, opts Options) Model {
 		model:         opts.Model,
 		primary:       opts.Model,
 		effort:        opts.Effort,
-		cycle:         append([]string(nil), opts.Cycle...),
 		statuses:      map[string]string{},
 		widgets:       map[string][]string{},
 		sessionModels: map[string]string{},
@@ -434,9 +432,7 @@ func (a *ui) local(name, arg string) tea.Cmd {
 	case "/thinking", "/effort":
 		a.openEffortSelector()
 	case "/scoped-models":
-		return a.scopedModelsCommand()
-	case "/stage-models":
-		return a.stageModelsCommand(arg)
+		return a.scopedModelsCommand(arg)
 	case "/new":
 		return a.newSession()
 	case "/resume":

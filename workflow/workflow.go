@@ -583,7 +583,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 		h.queue.setActive(session)
 	}
 	stage, live := h.sess.stageInfo()
-	list := h.stageList(stage, live)
+	list := h.primaryList()
 	original := text
 	h.beginPrompt(session)
 	stop, promptErr := session.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(text)})

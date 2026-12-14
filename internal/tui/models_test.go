@@ -107,16 +107,16 @@ func TestLoginReloadsModels(t *testing.T) {
 	}
 }
 
-func TestDefaultModelSettingReloadsModels(t *testing.T) {
-	m, backend, _ := newTestApp(t)
-	m.ui.opts.Config = newFakeConfig()
-	before := backend.modelsCall
-	m = drain(t, m, m.ui.saveSetting("default.model", "test/two"))
-	if backend.modelsCall <= before {
-		t.Fatalf("models were not reloaded: %d", backend.modelsCall)
+func TestSaveDefaultModelPromotesPrimaryHead(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	cfg := newFakeConfig().seedChain("primary", "test/one", "test/three")
+	m.ui.opts.Config = cfg
+	m = drain(t, m, m.ui.saveDefaultModel("test/two"))
+	if !hasCall(cfg, "setchain primary=test/two,test/one,test/three") {
+		t.Fatalf("calls = %v", cfg.callsMade())
 	}
-	if m.ui.modelsLoading {
-		t.Fatal("loading should be cleared")
+	if m.ui.model != "test/two" {
+		t.Fatalf("model = %q", m.ui.model)
 	}
 }
 
@@ -207,7 +207,7 @@ func TestModelSelectorRows(t *testing.T) {
 	m.ui.models = rowsToModels(m.ui.rows)
 	m.ui.model = "zai/glm"
 	m.ui.pinned = "zai/glm"
-	m.ui.opts.Config = newFakeConfig().seed("default.model", "openai/gpt")
+	m.ui.opts.Config = newFakeConfig().seedChain("primary", "openai/gpt")
 	m.ui.openModelSelector()
 	view := stripped(m.ui.topSelector().Render(80))
 	for _, want := range []string{autoModelLabel, "→ ✓ glm", "[zai]", "default", "Model Name: GLM", "fast", "(2/3)", modelSelectorHint} {

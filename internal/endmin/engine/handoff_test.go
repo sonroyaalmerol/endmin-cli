@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -389,13 +390,13 @@ func lastOutputAccepted(t *testing.T, e *env) engine.OutputAcceptedData {
 	t.Helper()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for i := len(e.events) - 1; i >= 0; i-- {
-		if e.events[i].Kind != engine.EventOutputAccepted {
+	for _, v := range slices.Backward(e.events) {
+		if v.Kind != engine.EventOutputAccepted {
 			continue
 		}
-		data, ok := e.events[i].Data.(engine.OutputAcceptedData)
+		data, ok := v.Data.(engine.OutputAcceptedData)
 		if !ok {
-			t.Fatalf("output_accepted data = %T", e.events[i].Data)
+			t.Fatalf("output_accepted data = %T", v.Data)
 		}
 		return data
 	}

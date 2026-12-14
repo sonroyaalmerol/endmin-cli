@@ -75,6 +75,9 @@ func (s *Service) Settings() ([]settings.Entry, error) {
 }
 
 func (s *Service) Set(key, value string) (bool, error) {
+	if settings.Deprecated(key) {
+		return false, nil
+	}
 	def, ok := settings.Lookup(key)
 	if !ok {
 		return false, fmt.Errorf("configops: unknown setting %q", key)
@@ -89,6 +92,12 @@ func (s *Service) Set(key, value string) (bool, error) {
 }
 
 func (s *Service) Unset(key string) (bool, error) {
+	if settings.Deprecated(key) {
+		if s.Store == nil {
+			return false, fmt.Errorf("configops: the settings store is required")
+		}
+		return false, s.Store.Unset(key)
+	}
 	def, ok := settings.Lookup(key)
 	if !ok {
 		return false, fmt.Errorf("configops: unknown setting %q", key)

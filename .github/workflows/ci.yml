@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build binaries
+        run: |
+          go build ./cmd/endmin-cli
+          go build ./cmd/endmin-web
+
+      - name: Check pipeline stdlib-only invariant
+        run: |
+          pipeline=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./internal/endmin/pipeline |
+            grep -v '^$' | grep -v '^github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline$' || true)
+          if [ -n "$pipeline" ]; then
+            printf 'forbidden dependencies in internal/endmin/pipeline:\n%s\n' "$pipeline" >&2
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test (with acpcheck)
+        run: go test -count=1 -tags acpcheck ./...

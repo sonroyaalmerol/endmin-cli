@@ -164,13 +164,13 @@ func TestTenantStartRunRejectsOutsideRoot(t *testing.T) {
 
 func TestTenantConfigAllowlist(t *testing.T) {
 	s, _, _ := newTenantServer(t, nil)
-	for _, key := range []string{"default.model", "web.addr", "log.level", "agy.path", "add_dirs", "web.remote_config_writes", "fs.advertise"} {
+	for _, key := range []string{"web.addr", "log.level", "agy.path", "add_dirs", "web.remote_config_writes", "fs.advertise"} {
 		resp := configForm(t, s, "/config/settings/"+key, url.Values{"value": {"x"}}, loopbackAddr)
 		if resp.Code != http.StatusForbidden {
 			t.Fatalf("POST %s status = %d, want 403", key, resp.Code)
 		}
 	}
-	for _, key := range []string{"driver", "driver.command"} {
+	for _, key := range []string{"default.model", "driver", "driver.command"} {
 		resp := configForm(t, s, "/config/settings/"+key, url.Values{"value": {"x"}}, loopbackAddr)
 		if resp.Code == http.StatusSeeOther {
 			t.Fatalf("POST removed setting %s succeeded instead of failing", key)

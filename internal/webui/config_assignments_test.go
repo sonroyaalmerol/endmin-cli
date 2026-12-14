@@ -58,38 +58,38 @@ func assignmentKeys(body, slot string) []string {
 
 func TestConfigAssignmentsEditRoundTrips(t *testing.T) {
 	s, store := assignmentServer(t)
-	values := assignmentValues(map[string][]string{"design": {"zai/glm-5", "ollama-cloud/qwen3"}})
+	values := assignmentValues(map[string][]string{"reviewer": {"zai/glm-5", "ollama-cloud/qwen3"}})
 
-	down := configFormHeaders(t, s, "/config/models/assignments/edit?slot=design&op=down&index=0", values, loopbackAddr, map[string]string{"HX-Request": "true"})
+	down := configFormHeaders(t, s, "/config/models/assignments/edit?slot=reviewer&op=down&index=0", values, loopbackAddr, map[string]string{"HX-Request": "true"})
 	if down.Code != http.StatusOK {
 		t.Fatalf("down status = %d: %s", down.Code, down.Body.String())
 	}
-	if got := assignmentKeys(down.Body.String(), "design"); !slices.Equal(got, []string{"ollama-cloud/qwen3", "zai/glm-5"}) {
+	if got := assignmentKeys(down.Body.String(), "reviewer"); !slices.Equal(got, []string{"ollama-cloud/qwen3", "zai/glm-5"}) {
 		t.Fatalf("down order = %v", got)
 	}
 	if !strings.Contains(down.Body.String(), "Unsaved changes") {
 		t.Fatal("the edited card does not report unsaved changes")
 	}
 
-	up := configFormHeaders(t, s, "/config/models/assignments/edit?slot=design&op=up&index=1", assignmentValues(map[string][]string{"design": {"ollama-cloud/qwen3", "zai/glm-5"}}), loopbackAddr, map[string]string{"HX-Request": "true"})
-	if got := assignmentKeys(up.Body.String(), "design"); !slices.Equal(got, []string{"zai/glm-5", "ollama-cloud/qwen3"}) {
+	up := configFormHeaders(t, s, "/config/models/assignments/edit?slot=reviewer&op=up&index=1", assignmentValues(map[string][]string{"reviewer": {"ollama-cloud/qwen3", "zai/glm-5"}}), loopbackAddr, map[string]string{"HX-Request": "true"})
+	if got := assignmentKeys(up.Body.String(), "reviewer"); !slices.Equal(got, []string{"zai/glm-5", "ollama-cloud/qwen3"}) {
 		t.Fatalf("up order = %v", got)
 	}
 
-	addValues := assignmentValues(map[string][]string{"design": {"zai/glm-5"}})
-	addValues.Set("add.design", "zai/glm-4")
-	add := configFormHeaders(t, s, "/config/models/assignments/edit?slot=design&op=add", addValues, loopbackAddr, map[string]string{"HX-Request": "true"})
-	if got := assignmentKeys(add.Body.String(), "design"); !slices.Equal(got, []string{"zai/glm-5", "zai/glm-4"}) {
+	addValues := assignmentValues(map[string][]string{"reviewer": {"zai/glm-5"}})
+	addValues.Set("add.reviewer", "zai/glm-4")
+	add := configFormHeaders(t, s, "/config/models/assignments/edit?slot=reviewer&op=add", addValues, loopbackAddr, map[string]string{"HX-Request": "true"})
+	if got := assignmentKeys(add.Body.String(), "reviewer"); !slices.Equal(got, []string{"zai/glm-5", "zai/glm-4"}) {
 		t.Fatalf("add order = %v", got)
 	}
 
-	duplicate := configFormHeaders(t, s, "/config/models/assignments/edit?slot=design&op=add", addValues, loopbackAddr, map[string]string{"HX-Request": "true"})
-	if got := assignmentKeys(duplicate.Body.String(), "design"); len(got) != 2 {
+	duplicate := configFormHeaders(t, s, "/config/models/assignments/edit?slot=reviewer&op=add", addValues, loopbackAddr, map[string]string{"HX-Request": "true"})
+	if got := assignmentKeys(duplicate.Body.String(), "reviewer"); len(got) != 2 {
 		t.Fatalf("duplicate add order = %v", got)
 	}
 
-	remove := configFormHeaders(t, s, "/config/models/assignments/edit?slot=design&op=remove&index=1", values, loopbackAddr, map[string]string{"HX-Request": "true"})
-	if got := assignmentKeys(remove.Body.String(), "design"); !slices.Equal(got, []string{"zai/glm-5"}) {
+	remove := configFormHeaders(t, s, "/config/models/assignments/edit?slot=reviewer&op=remove&index=1", values, loopbackAddr, map[string]string{"HX-Request": "true"})
+	if got := assignmentKeys(remove.Body.String(), "reviewer"); !slices.Equal(got, []string{"zai/glm-5"}) {
 		t.Fatalf("remove order = %v", got)
 	}
 
@@ -97,11 +97,8 @@ func TestConfigAssignmentsEditRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if len(cfg.Stages["design"]) != 0 {
-		t.Fatalf("an unsaved edit reached the config: %v", cfg.Stages["design"])
-	}
-	if got := cfg.Stages["plan"]; !slices.Equal(got, []string{"zai/glm-5"}) {
-		t.Fatalf("plan stage = %v", got)
+	if got := cfg.Chain(role.Reviewer); !slices.Equal(got, []string{"zai/glm-5"}) {
+		t.Fatalf("an unsaved edit reached the reviewer pool: %v", got)
 	}
 }
 
@@ -117,16 +114,12 @@ func TestConfigAssignmentsEditRejectsUnknownSlot(t *testing.T) {
 	}
 }
 
-func TestConfigAssignmentsSaveWritesStagesAndRoles(t *testing.T) {
+func TestConfigAssignmentsSaveWritesRolesAndStripsLegacyKeys(t *testing.T) {
 	s, store := assignmentServer(t)
-	if err := store.Set("default.model", "zai/glm-5"); err != nil {
-		t.Fatalf("Set default.model: %v", err)
-	}
 	values := assignmentValues(map[string][]string{
-		"design":  {"zai/glm-5", "ollama-cloud/qwen3"},
-		"execute": {"zai/glm-5"},
-		"primary": {"ollama-cloud/qwen3", "zai/glm-5"},
-		"scout":   {"zai/glm-5"},
+		"scout":    {"zai/glm-5", "ollama-cloud/qwen3"},
+		"primary":  {"ollama-cloud/qwen3", "zai/glm-5"},
+		"reviewer": {"zai/glm-5"},
 	})
 	resp := configFormHeaders(t, s, "/config/models/assignments", values, loopbackAddr, map[string]string{"HX-Request": "true"})
 	if resp.Code != http.StatusOK {
@@ -142,42 +135,35 @@ func TestConfigAssignmentsSaveWritesStagesAndRoles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := cfg.Stages["design"]; !slices.Equal(got, []string{"zai/glm-5", "ollama-cloud/qwen3"}) {
-		t.Fatalf("design stage = %v", got)
+	if got := cfg.Chain(role.Scout); !slices.Equal(got, []string{"zai/glm-5", "ollama-cloud/qwen3"}) {
+		t.Fatalf("scout pool = %v", got)
 	}
-	if got := cfg.Stages["execute"]; !slices.Equal(got, []string{"zai/glm-5"}) {
-		t.Fatalf("execute stage = %v", got)
-	}
-	if len(cfg.Stages["plan"]) != 0 {
-		t.Fatalf("plan stage was not cleared: %v", cfg.Stages["plan"])
+	if got := cfg.Chain(role.Implementer); len(got) != 0 {
+		t.Fatalf("implementer pool was not cleared: %v", got)
 	}
 	if got := cfg.Chain(role.Primary); !slices.Equal(got, []string{"ollama-cloud/qwen3", "zai/glm-5"}) {
 		t.Fatalf("primary chain = %v", got)
 	}
-	if got := cfg.Chain(role.Scout); !slices.Equal(got, []string{"zai/glm-5"}) {
-		t.Fatalf("scout chain = %v", got)
+	if got := cfg.Chain(role.Reviewer); !slices.Equal(got, []string{"zai/glm-5"}) {
+		t.Fatalf("reviewer chain = %v", got)
 	}
-	if len(cfg.Chain(role.Reviewer)) != 0 {
-		t.Fatalf("reviewer chain was not cleared: %v", cfg.Chain(role.Reviewer))
+	if got := cfg.Chain(role.Compactor); len(got) != 0 {
+		t.Fatalf("compactor pool was not cleared: %v", got)
+	}
+	if got := cfg.Chain(role.Classifier); len(got) != 0 {
+		t.Fatalf("classifier pool was not cleared: %v", got)
 	}
 	doc, err := store.ModelConfigDoc()
 	if err != nil {
 		t.Fatalf("ModelConfigDoc: %v", err)
 	}
-	for _, legacy := range []string{"preferences", "router", "decider"} {
+	for _, legacy := range []string{"stages", "preferences", "router", "decider"} {
 		if strings.Contains(string(doc), legacy) {
 			t.Fatalf("the saved doc still holds %q: %s", legacy, doc)
 		}
 	}
-	value, err := store.String("default.model")
-	if err != nil {
-		t.Fatalf("String: %v", err)
-	}
-	if value != "" {
-		t.Fatalf("default.model = %q, want it cleared", value)
-	}
 	page := getConfig(t, s).Body.String()
-	for _, want := range []string{`name="slot.design" value="zai/glm-5"`, `name="slot.design" value="ollama-cloud/qwen3"`, `name="slot.primary" value="ollama-cloud/qwen3"`} {
+	for _, want := range []string{`name="slot.scout" value="zai/glm-5"`, `name="slot.scout" value="ollama-cloud/qwen3"`, `name="slot.primary" value="ollama-cloud/qwen3"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("config page is missing %q", want)
 		}
@@ -189,12 +175,12 @@ func TestConfigAssignmentsSaveRejectsSlotWithoutRunnableModel(t *testing.T) {
 	if err := store.SetModelConfig([]byte(`{"driver":"api"}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
-	resp := configForm(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"design": {"ollama-cloud/qwen3"}}), loopbackAddr)
+	resp := configForm(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"scout": {"ollama-cloud/qwen3"}}), loopbackAddr)
 	if resp.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422: %s", resp.Code, resp.Body.String())
 	}
 	body := resp.Body.String()
-	for _, want := range []string{"Design", "none of these models can run", "no API key"} {
+	for _, want := range []string{"Scout", "none of these models can run", "no API key"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("rejection is missing %q: %s", want, body)
 		}
@@ -203,17 +189,17 @@ func TestConfigAssignmentsSaveRejectsSlotWithoutRunnableModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if len(cfg.Stages["design"]) != 0 {
-		t.Fatalf("rejected save wrote the stage: %v", cfg.Stages["design"])
+	if got := cfg.Chain(role.Scout); len(got) != 0 {
+		t.Fatalf("rejected save wrote the scout pool: %v", got)
 	}
 }
 
-func TestConfigAssignmentsSaveAcceptsMixedStageUnderAgyDriver(t *testing.T) {
+func TestConfigAssignmentsSaveAcceptsMixedReviewerPool(t *testing.T) {
 	s, store := assignmentServer(t)
 	if err := store.SetModelConfig([]byte(`{"driver":"acp"}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
-	values := assignmentValues(map[string][]string{"research": {"zai/glm-5", "antigravity/x"}})
+	values := assignmentValues(map[string][]string{"reviewer": {"zai/glm-5", "antigravity/x"}})
 	resp := configFormHeaders(t, s, "/config/models/assignments", values, loopbackAddr, map[string]string{"HX-Request": "true"})
 	if resp.Code != http.StatusOK {
 		t.Fatalf("save status = %d: %s", resp.Code, resp.Body.String())
@@ -225,8 +211,8 @@ func TestConfigAssignmentsSaveAcceptsMixedStageUnderAgyDriver(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := cfg.Stages["research"]; !slices.Equal(got, []string{"zai/glm-5", "antigravity/x"}) {
-		t.Fatalf("research stage = %v", got)
+	if got := cfg.Chain(role.Reviewer); !slices.Equal(got, []string{"zai/glm-5", "antigravity/x"}) {
+		t.Fatalf("reviewer pool = %v", got)
 	}
 }
 
@@ -260,17 +246,17 @@ func TestConfigAssignmentsSaveAcceptsAgyWorkerRoleUnderAPIDriver(t *testing.T) {
 	}
 }
 
-func TestConfigAssignmentsSaveRejectsAgyStageUnderAPIDriver(t *testing.T) {
+func TestConfigAssignmentsSaveRejectsAgyModelInNonAntigravityPool(t *testing.T) {
 	s, store := newSettingsServer(t)
 	if err := store.SetModelConfig([]byte(`{"driver":"api"}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
-	resp := configForm(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"research": {"antigravity/gemini-3-pro"}}), loopbackAddr)
+	resp := configForm(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"scout": {"antigravity/gemini-3-pro"}}), loopbackAddr)
 	if resp.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422: %s", resp.Code, resp.Body.String())
 	}
 	body := resp.Body.String()
-	for _, want := range []string{"Research", "antigravity/gemini-3-pro", "antigravity models need the agy CLI, which is not available here"} {
+	for _, want := range []string{"Scout", "antigravity/gemini-3-pro", "antigravity models are not allowed for scout"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("rejection is missing %q: %s", want, body)
 		}
@@ -279,34 +265,30 @@ func TestConfigAssignmentsSaveRejectsAgyStageUnderAPIDriver(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if len(cfg.Stages["research"]) != 0 {
-		t.Fatalf("rejected save wrote the stage: %v", cfg.Stages["research"])
+	if got := cfg.Chain(role.Scout); len(got) != 0 {
+		t.Fatalf("rejected save wrote the scout pool: %v", got)
 	}
 }
 
-func TestConfigAssignmentsCardShowsLegacyDefaultModel(t *testing.T) {
+func TestConfigAssignmentsCardHasNoLegacyDefaultModelNote(t *testing.T) {
 	s, store := assignmentServer(t)
-	if err := store.Set("default.model", "zai/glm-5"); err != nil {
-		t.Fatalf("Set default.model: %v", err)
-	}
 	body := getConfig(t, s).Body.String()
-	for _, want := range []string{"A legacy default model", "zai/glm-5", "saving assignments clears it"} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("assignment card is missing %q", want)
-		}
+	if strings.Contains(body, "A legacy default model") {
+		t.Fatal("the assignment card still renders the legacy default model note")
 	}
 	if strings.Contains(body, `data-setting="default.model"`) {
 		t.Fatal("config page still renders default.model as an editable field")
 	}
-	resp := configFormHeaders(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"design": {"zai/glm-5"}}), loopbackAddr, map[string]string{"HX-Request": "true"})
+	resp := configFormHeaders(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"scout": {"zai/glm-5"}}), loopbackAddr, map[string]string{"HX-Request": "true"})
 	if resp.Code != http.StatusOK {
 		t.Fatalf("save status = %d: %s", resp.Code, resp.Body.String())
 	}
-	if strings.Contains(resp.Body.String(), "A legacy default model") {
-		t.Fatal("the legacy note survives a save")
+	doc, err := store.ModelConfigDoc()
+	if err != nil {
+		t.Fatalf("ModelConfigDoc: %v", err)
 	}
-	if value, err := store.String("default.model"); err != nil || value != "" {
-		t.Fatalf("default.model = (%q, %v), want it cleared", value, err)
+	if strings.Contains(string(doc), `"stages"`) {
+		t.Fatalf("the saved doc still holds the legacy stages key: %s", doc)
 	}
 }
 
@@ -315,7 +297,7 @@ func TestConfigAssignmentsHTMXRejectionSwapsCard(t *testing.T) {
 	if err := store.SetModelConfig([]byte(`{"driver":"api"}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
-	resp := configFormHeaders(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"design": {"ollama-cloud/qwen3"}}), loopbackAddr, map[string]string{"HX-Request": "true"})
+	resp := configFormHeaders(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"scout": {"ollama-cloud/qwen3"}}), loopbackAddr, map[string]string{"HX-Request": "true"})
 	if resp.Code != http.StatusOK {
 		t.Fatalf("htmx rejection status = %d, want 200: %s", resp.Code, resp.Body.String())
 	}
@@ -326,11 +308,11 @@ func TestConfigAssignmentsHTMXRejectionSwapsCard(t *testing.T) {
 
 func TestConfigPageRendersAssignmentCardWithReasons(t *testing.T) {
 	s, store := newSettingsServer(t)
-	if err := store.SetModelConfig([]byte(`{"driver":"api","stages":{"design":["ollama-cloud/qwen3"]}}`)); err != nil {
+	if err := store.SetModelConfig([]byte(`{"driver":"api","roles":{"scout":["ollama-cloud/qwen3"]}}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
 	body := getConfig(t, s).Body.String()
-	for _, want := range []string{`id="model-assignments"`, "Model assignments", "Design", "ollama-cloud/qwen3", "not runnable", "no API key", "Classifier (scope check)", "Primary (fallback for stages)"} {
+	for _, want := range []string{`id="model-assignments"`, "Model assignments", "Scout (research)", "ollama-cloud/qwen3", "not runnable", "no API key", "Classifier (scope check)", "Primary"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("config page is missing %q", want)
 		}
@@ -360,12 +342,12 @@ func TestProviderQuickSavePrependsPrimaryWithoutLegacyWrites(t *testing.T) {
 	if strings.Contains(string(doc), "preferences") {
 		t.Fatalf("the quick card wrote preferences: %s", doc)
 	}
-	value, err := s.opts.Settings.String("default.model")
+	entry, err := s.opts.Settings.Get("default.model")
 	if err != nil {
-		t.Fatalf("String: %v", err)
+		t.Fatalf("Get: %v", err)
 	}
-	if value != "" {
-		t.Fatalf("the quick card wrote default.model = %q", value)
+	if entry.Value != "" || entry.Source != settings.SourceDefault {
+		t.Fatalf("the quick card wrote default.model = %+v", entry)
 	}
 }
 
@@ -379,7 +361,7 @@ func seedCachedModels(s *Server, models ...core.Model) {
 
 func TestModelOptionsAntigravityNoDuplicates(t *testing.T) {
 	s, store := newSettingsServer(t)
-	if err := store.SetModelConfig([]byte(`{"driver":"agy","stages":{"research":["antigravity/a"]}}`)); err != nil {
+	if err := store.SetModelConfig([]byte(`{"driver":"agy","roles":{"primary":["antigravity/a"]}}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
 	if err := store.SetSecret(settings.ProviderSecretName("zai"), "zai-test-key"); err != nil {
@@ -403,7 +385,7 @@ func TestModelOptionsAntigravityNoDuplicates(t *testing.T) {
 
 func TestModelOptionsIncludeAntigravityModels(t *testing.T) {
 	s, store := newSettingsServer(t)
-	if err := store.SetModelConfig([]byte(`{"driver":"api","stages":{"research":["antigravity/a"]}}`)); err != nil {
+	if err := store.SetModelConfig([]byte(`{"driver":"api","roles":{"primary":["antigravity/a"]}}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
 	seedCachedModels(s, core.Model{ID: "a", Name: "Alpha"}, core.Model{ID: "b", Name: "Beta"})
@@ -421,7 +403,7 @@ func TestModelOptionsIncludeAntigravityModels(t *testing.T) {
 
 func TestAssignmentCatalogLabelsNeverRepeatTheKey(t *testing.T) {
 	s, store := assignmentServer(t)
-	if err := store.SetModelConfig([]byte(`{"driver":"api","stages":{"plan":["zai/glm-5"]},"roles":{"reviewer":["antigravity/x"]}}`)); err != nil {
+	if err := store.SetModelConfig([]byte(`{"driver":"api","roles":{"scout":["zai/glm-5"],"reviewer":["antigravity/x"]}}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
 	cat := s.assignmentCatalog(t.Context())
@@ -480,7 +462,7 @@ func TestAssignmentCatalogListsProviderModels(t *testing.T) {
 		if _, ok := entries[key]; !ok {
 			t.Fatalf("the catalog is missing %q: %+v", key, cat.entries)
 		}
-		if ok, reason := cat.runnable(key, false); !ok {
+		if ok, reason := cat.runnable(key, role.Primary); !ok {
 			t.Fatalf("%q is not runnable: %s", key, reason)
 		}
 	}
@@ -512,7 +494,7 @@ func TestAssignmentSaveInvalidatesProviderListings(t *testing.T) {
 	if body := getConfig(t, s).Body.String(); !strings.Contains(body, "Fake · 2 models") {
 		t.Fatalf("the first render is missing the listing note: %s", body)
 	}
-	values := assignmentValues(map[string][]string{"design": {"fake/m1"}})
+	values := assignmentValues(map[string][]string{"scout": {"fake/m1"}})
 	resp := configForm(t, s, "/config/models/assignments", values, loopbackAddr)
 	if resp.Code != http.StatusSeeOther {
 		t.Fatalf("save status = %d: %s", resp.Code, resp.Body.String())
@@ -555,14 +537,14 @@ func TestAssignmentCatalogChecksAgyModelsUnderAPIDriver(t *testing.T) {
 	})
 	seedListingProvider(t, store, "http://127.0.0.1:1", "fake")
 	cat := s.assignmentCatalog(t.Context())
-	if ok, reason := cat.runnable("antigravity/x", false); !ok {
+	if ok, reason := cat.runnable("antigravity/x", role.Primary); !ok {
 		t.Fatalf("antigravity/x is not runnable: %s", reason)
 	}
-	if ok, reason := cat.runnable("antigravity/z", false); ok || reason != "the agy CLI does not list this model" {
+	if ok, reason := cat.runnable("antigravity/z", role.Primary); ok || reason != "the agy CLI does not list this model" {
 		t.Fatalf("antigravity/z = (%v, %q)", ok, reason)
 	}
-	if ok, reason := cat.runnable("antigravity/x", true); !ok {
-		t.Fatalf("stage antigravity/x = (%v, %q)", ok, reason)
+	if ok, reason := cat.runnable("antigravity/x", role.Scout); ok || reason != "antigravity models are not allowed for scout" {
+		t.Fatalf("scout antigravity/x = (%v, %q)", ok, reason)
 	}
 	keys := make([]string, 0, len(cat.entries))
 	for _, entry := range cat.entries {
@@ -579,11 +561,11 @@ func TestAssignmentCatalogAgyListingFailureFallsBackToRuntimeCheck(t *testing.T)
 	})
 	seedListingProvider(t, store, "http://127.0.0.1:1", "fake")
 	cat := s.assignmentCatalog(t.Context())
-	if ok, reason := cat.runnable("antigravity/z", false); !ok || reason != assignmentAgyRuntimeReason {
+	if ok, reason := cat.runnable("antigravity/z", role.Reviewer); !ok || reason != assignmentAgyRuntimeReason {
 		t.Fatalf("antigravity/z = (%v, %q)", ok, reason)
 	}
-	if ok, reason := cat.runnable("antigravity/z", true); ok || reason != "the agy CLI could not list its models: agy: boom" {
-		t.Fatalf("stage antigravity/z = (%v, %q)", ok, reason)
+	if ok, reason := cat.runnable("antigravity/z", role.Primary); ok || reason != "the agy CLI could not list its models: agy: boom" {
+		t.Fatalf("primary antigravity/z = (%v, %q)", ok, reason)
 	}
 }
 
@@ -599,11 +581,11 @@ func TestAssignmentCatalogIncludesAgyModelsWithoutADriverGate(t *testing.T) {
 	if got := hits.Load(); got == 0 {
 		t.Fatal("agy listings = 0, want the antigravity catalog to be probed")
 	}
-	if ok, reason := cat.runnable("antigravity/x", false); !ok {
+	if ok, reason := cat.runnable("antigravity/x", role.Primary); !ok {
 		t.Fatalf("antigravity/x is not runnable: %s", reason)
 	}
-	if ok, reason := cat.runnable("antigravity/x", true); !ok {
-		t.Fatalf("stage antigravity/x = (%v, %q)", ok, reason)
+	if ok, reason := cat.runnable("antigravity/x", role.Implementer); !ok {
+		t.Fatalf("implementer antigravity/x = (%v, %q)", ok, reason)
 	}
 }
 
@@ -640,7 +622,7 @@ func assignmentOptionsServer(t *testing.T) (*Server, *httptest.Server) {
 
 func TestAssignmentOptionsGroupByProvider(t *testing.T) {
 	s, _ := assignmentOptionsServer(t)
-	values := url.Values{"slot": {"research"}, "slot.research": {"antigravity/a"}}
+	values := url.Values{"slot": {"primary"}, "slot.primary": {"antigravity/a"}}
 	resp := assignmentOptionsRequest(t, s, values)
 	if resp.Code != http.StatusOK {
 		t.Fatalf("options status = %d: %s", resp.Code, resp.Body.String())
@@ -661,7 +643,7 @@ func TestAssignmentOptionsGroupByProvider(t *testing.T) {
 
 func TestAssignmentOptionsFilterByQuery(t *testing.T) {
 	s, _ := assignmentOptionsServer(t)
-	resp := assignmentOptionsRequest(t, s, url.Values{"slot": {"research"}, "add.research": {"m1"}})
+	resp := assignmentOptionsRequest(t, s, url.Values{"slot": {"primary"}, "add.primary": {"m1"}})
 	if resp.Code != http.StatusOK {
 		t.Fatalf("options status = %d: %s", resp.Code, resp.Body.String())
 	}
@@ -678,7 +660,7 @@ func TestAssignmentOptionsFilterByQuery(t *testing.T) {
 
 func TestAssignmentOptionsCustomRow(t *testing.T) {
 	s, _ := assignmentOptionsServer(t)
-	custom := assignmentOptionsRequest(t, s, url.Values{"slot": {"research"}, "add.research": {"foo/bar"}})
+	custom := assignmentOptionsRequest(t, s, url.Values{"slot": {"primary"}, "add.primary": {"foo/bar"}})
 	if custom.Code != http.StatusOK {
 		t.Fatalf("options status = %d: %s", custom.Code, custom.Body.String())
 	}
@@ -686,7 +668,7 @@ func TestAssignmentOptionsCustomRow(t *testing.T) {
 	if !strings.Contains(body, assignmentCustomGroup) || !strings.Contains(body, `data-value="foo/bar"`) {
 		t.Fatalf("the custom row is missing: %s", body)
 	}
-	plain := assignmentOptionsRequest(t, s, url.Values{"slot": {"research"}, "add.research": {"foo"}})
+	plain := assignmentOptionsRequest(t, s, url.Values{"slot": {"primary"}, "add.primary": {"foo"}})
 	if strings.Contains(plain.Body.String(), assignmentCustomGroup) {
 		t.Fatalf("a bare id produced a custom row: %s", plain.Body.String())
 	}
@@ -694,7 +676,7 @@ func TestAssignmentOptionsCustomRow(t *testing.T) {
 
 func TestAssignmentOptionsEmptyState(t *testing.T) {
 	s, _ := assignmentOptionsServer(t)
-	resp := assignmentOptionsRequest(t, s, url.Values{"slot": {"research"}, "add.research": {"nothing-matches"}})
+	resp := assignmentOptionsRequest(t, s, url.Values{"slot": {"primary"}, "add.primary": {"nothing-matches"}})
 	if resp.Code != http.StatusOK {
 		t.Fatalf("options status = %d: %s", resp.Code, resp.Body.String())
 	}
@@ -718,7 +700,7 @@ func TestAssignmentOptionsRejectsUnknownSlot(t *testing.T) {
 func TestConfigPageAssignmentsRenderPicker(t *testing.T) {
 	s, _ := assignmentOptionsServer(t)
 	body := getConfig(t, s).Body.String()
-	for _, want := range []string{`data-ui-combo-submit="assignment-add-research"`, `id="assignment-add-research"`, `name="add.research"`, `hx-get="/config/models/assignments/options?slot=research"`} {
+	for _, want := range []string{`data-ui-combo-submit="assignment-add-primary"`, `id="assignment-add-primary"`, `name="add.primary"`, `hx-get="/config/models/assignments/options?slot=primary"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("the assignment card is missing %q: %s", want, body)
 		}

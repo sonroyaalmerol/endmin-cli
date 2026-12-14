@@ -36,7 +36,6 @@ func TestSetRoundTripsEveryKind(t *testing.T) {
 	}{
 		{"agy.path", "  /opt/agy  ", "/opt/agy"},
 		{"tui.mouse", " off ", "off"},
-		{"default.model", "zai/glm-5.4", "zai/glm-5.4"},
 		{"web.max_runs", "4", "4"},
 		{"fs.advertise", "TRUE", "true"},
 		{"permission.timeout", "1500ms", "1.5s"},
@@ -223,10 +222,18 @@ func TestDeprecatedKeysAreIgnored(t *testing.T) {
 		t.Fatalf("open db: %v", err)
 	}
 	if err := db.Update(func(tx *workflowdb.Tx) error {
-		if err := tx.Put("values", "driver", []byte("acp")); err != nil {
-			return err
+		rows := map[string]string{
+			"driver":        "acp",
+			"driver.command": "npx agent",
+			"default.model": "zai/glm-5.4",
+			"models.cycle":  `["zai/a"]`,
 		}
-		return tx.Put("values", "driver.command", []byte("npx agent"))
+		for key, value := range rows {
+			if err := tx.Put("values", key, []byte(value)); err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		t.Fatalf("seed legacy rows: %v", err)
 	}
@@ -234,7 +241,7 @@ func TestDeprecatedKeysAreIgnored(t *testing.T) {
 		t.Fatalf("close db: %v", err)
 	}
 	store := open(t, dir)
-	for _, key := range []string{"driver", "driver.command"} {
+	for _, key := range []string{"driver", "driver.command", "default.model", "models.cycle"} {
 		if !settings.Deprecated(key) {
 			t.Fatalf("%q must be reported as deprecated", key)
 		}

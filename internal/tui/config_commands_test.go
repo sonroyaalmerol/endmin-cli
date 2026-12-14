@@ -109,13 +109,13 @@ func TestSettingsBoolCyclesOnSpace(t *testing.T) {
 
 func TestSettingsModelValidationKeepsTheAsk(t *testing.T) {
 	m, cfg := newDialogApp(t)
-	cfg.seed("default.model", "test/one")
+	cfg.seed("default.effort", "high")
 	m.ui.models = []core.Model{{ID: "test/one"}}
 	m.ui.rows = []modelRow{{ID: "test/one", Provider: "test"}}
 	m = runCommand(t, m, "/settings")
-	m.ui.topSelector().SetQuery("default.model")
+	m.ui.topSelector().SetQuery("default.effort")
 	m.ui.topSelector().Refilter()
-	m = pickItem(t, m, "default.model")
+	m = pickItem(t, m, "default.effort")
 	if askTop(m) == nil {
 		t.Fatal("expected an ask")
 	}
@@ -130,11 +130,11 @@ func TestSettingsModelValidationKeepsTheAsk(t *testing.T) {
 	if m.ed.value() != "foo" {
 		t.Fatalf("editor = %q", m.ed.value())
 	}
-	if cfg.value("default.model") != "test/one" {
-		t.Fatalf("default.model = %q", cfg.value("default.model"))
+	if cfg.value("default.effort") != "high" {
+		t.Fatalf("default.effort = %q", cfg.value("default.effort"))
 	}
 	view := stripped(m.view())
-	if !strings.Contains(view, "provider/id") {
+	if !strings.Contains(view, askTop(m).Err()) {
 		t.Fatalf("view = %q", view)
 	}
 	if strings.Contains(view, "Type a message") {
@@ -144,7 +144,7 @@ func TestSettingsModelValidationKeepsTheAsk(t *testing.T) {
 	if m.ui.topSelector() == nil || m.ui.topSelector() == nil {
 		t.Fatalf("selector = %#v", m.ui.topSelector())
 	}
-	if m.ui.topSelector().Query() != "default.model" {
+	if m.ui.topSelector().Query() != "default.effort" {
 		t.Fatalf("query = %q", m.ui.topSelector().Query())
 	}
 }
@@ -252,30 +252,30 @@ func TestSettingsTextEditRestart(t *testing.T) {
 
 func TestSettingsReset(t *testing.T) {
 	m, cfg := newDialogApp(t)
-	cfg.seed("default.model", "test/one")
+	cfg.seed("default.effort", "high")
 	m = runCommand(t, m, "/settings")
-	m = pickItem(t, m, "default.model")
+	m = pickItem(t, m, "default.effort")
 	m.ed.setValue("")
 	m = step(t, m, enterKey())
-	if !hasCall(cfg, "unset default.model") {
+	if !hasCall(cfg, "unset default.effort") {
 		t.Fatalf("calls = %v", cfg.callsMade())
 	}
-	if !hasCommitted(m, "reset default.model") {
+	if !hasCommitted(m, "reset default.effort") {
 		t.Fatalf("committed = %v", m.committed)
 	}
 }
 
 func TestSettingsListEdit(t *testing.T) {
 	m, cfg := newDialogApp(t)
-	cfg.seed("models.cycle", `["a/one","b/two"]`)
+	cfg.seed("skills.enabled", `["skill-one","skill-two"]`)
 	m = runCommand(t, m, "/settings")
-	m = pickItem(t, m, "models.cycle")
-	if m.ed.value() != "a/one,b/two" {
+	m = pickItem(t, m, "skills.enabled")
+	if m.ed.value() != "skill-one,skill-two" {
 		t.Fatalf("editor = %q", m.ed.value())
 	}
-	m.ed.setValue("c/three,d/four")
+	m.ed.setValue("skill-three,skill-four")
 	m = step(t, m, enterKey())
-	if !hasCall(cfg, "set models.cycle=c/three,d/four") {
+	if !hasCall(cfg, "set skills.enabled=skill-three,skill-four") {
 		t.Fatalf("calls = %v", cfg.callsMade())
 	}
 }
@@ -291,17 +291,13 @@ func TestConfigCommandsUnavailable(t *testing.T) {
 
 func TestReloadRefreshesDefaultsAndModels(t *testing.T) {
 	m, cfg := newDialogApp(t)
-	cfg.seed("default.model", "new/model")
+	cfg.seedChain("primary", "new/model", "b/two")
 	cfg.seed("default.effort", "high")
-	cfg.seed("models.cycle", `["a/one","b/two"]`)
 	m.ui.models = []core.Model{{ID: "old/model"}}
 	m.ui.opts.Backend = &fakeBackend{models: []core.Model{{ID: "new/model"}}}
 	m = runCommand(t, m, "/reload")
 	if m.model != "new/model" || m.effort != "high" {
 		t.Fatalf("model = %q effort = %q", m.model, m.effort)
-	}
-	if !slices.Equal(m.cycle, []string{"a/one", "b/two"}) {
-		t.Fatalf("cycle = %v", m.cycle)
 	}
 	if len(m.models) != 1 || m.models[0].ID != "new/model" {
 		t.Fatalf("models = %#v", m.models)

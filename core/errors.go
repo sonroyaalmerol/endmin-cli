@@ -2,7 +2,6 @@ package core
 
 import (
 	"errors"
-	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 )
@@ -18,30 +17,19 @@ var (
 	ErrNoPrimaryModel = errors.New("core: no model is available")
 )
 
-type ErrStageModel struct {
-	Stage    string
+// ErrPrimaryModel reports that the primary model pool has no runnable model, so
+// the run cannot start at all.
+type ErrPrimaryModel struct {
 	Attempts []failover.Attempt
 }
 
-func (e *ErrStageModel) Error() string {
+func (e *ErrPrimaryModel) Error() string {
 	if e == nil {
 		return ""
 	}
-	subject := "The stage"
-	if label := StageLabel(e.Stage); label != "" {
-		subject = label + " stage"
-	}
-	msg := subject + ": no runnable model"
+	msg := "Primary model: no runnable model"
 	if len(e.Attempts) > 0 {
 		msg += " — " + failover.FmtAttempts(e.Attempts)
 	}
 	return msg
-}
-
-func StageLabel(stage string) string {
-	trimmed := strings.TrimSpace(stage)
-	if trimmed == "" {
-		return ""
-	}
-	return strings.ToUpper(trimmed[:1]) + trimmed[1:]
 }

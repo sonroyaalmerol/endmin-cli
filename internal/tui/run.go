@@ -302,6 +302,8 @@ func (a *ui) cycleModel(delta int) tea.Cmd {
 	return a.applyModel(ids[next])
 }
 
+// cycleModels is the Ctrl+P ring: the primary pool first, every available
+// model when the pool names fewer than two runnable entries.
 func (a *ui) cycleModels() []string {
 	if len(a.models) == 0 {
 		return nil
@@ -312,18 +314,16 @@ func (a *ui) cycleModels() []string {
 		all = append(all, model.ID)
 		known[model.ID] = true
 	}
-	if len(a.cycle) > 0 {
-		seen := make(map[string]bool, len(a.cycle))
-		cycled := make([]string, 0, len(a.cycle))
-		for _, id := range a.cycle {
-			if known[id] && !seen[id] {
-				cycled = append(cycled, id)
-				seen[id] = true
-			}
+	seen := make(map[string]bool, len(a.primaryChain()))
+	primary := make([]string, 0, len(a.primaryChain()))
+	for _, id := range a.primaryChain() {
+		if known[id] && !seen[id] {
+			primary = append(primary, id)
+			seen[id] = true
 		}
-		if len(cycled) > 0 {
-			return cycled
-		}
+	}
+	if len(primary) >= 2 {
+		return primary
 	}
 	return all
 }

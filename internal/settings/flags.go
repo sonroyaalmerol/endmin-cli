@@ -11,7 +11,6 @@ func StartupMapping() map[string]string {
 		"effort":             "default.effort",
 		"fs":                 "fs.advertise",
 		"log-level":          "log.level",
-		"model":              "default.model",
 		"permission-timeout": "permission.timeout",
 	}
 }

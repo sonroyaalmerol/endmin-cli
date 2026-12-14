@@ -1,13 +1,10 @@
 package core
 
 import (
-	"maps"
-	"strings"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
@@ -94,14 +91,7 @@ func (c *Core) settingList(key string) []string {
 }
 
 func (c *Core) modelConfig() (modelconfig.Config, error) {
-	cfg, err := c.opts.settings.ModelConfig()
-	if err != nil {
-		return modelconfig.Config{}, err
-	}
-	if legacy := strings.TrimSpace(c.settingString("default.model")); legacy != "" {
-		cfg.Roles = prependPrimary(cfg.Roles, legacy)
-	}
-	return cfg, nil
+	return c.opts.settings.ModelConfig()
 }
 
 func (c *Core) modelConfigLoader() func() (modelconfig.Config, error) {
@@ -109,22 +99,4 @@ func (c *Core) modelConfigLoader() func() (modelconfig.Config, error) {
 		return nil
 	}
 	return c.modelConfig
-}
-
-func prependPrimary(roles map[role.Role][]string, model string) map[role.Role][]string {
-	roles = maps.Clone(roles)
-	if roles == nil {
-		roles = make(map[role.Role][]string)
-	}
-	out := make([]string, 0, len(roles[role.Primary])+1)
-	seen := make(map[string]bool, len(roles[role.Primary])+1)
-	for _, key := range append([]string{model}, roles[role.Primary]...) {
-		if key == "" || seen[key] {
-			continue
-		}
-		seen[key] = true
-		out = append(out, key)
-	}
-	roles[role.Primary] = out
-	return roles
 }

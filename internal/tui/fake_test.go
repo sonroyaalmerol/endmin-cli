@@ -252,8 +252,8 @@ func (f *fakeConfig) seedFlag(key, value, flag string) *fakeConfig {
 	return f
 }
 
-func (f *fakeConfig) seedChain(kind, name string, list ...string) *fakeConfig {
-	f.chains = append(f.chains, configops.Slot{Kind: kind, Name: name, List: append([]string(nil), list...)})
+func (f *fakeConfig) seedChain(name string, list ...string) *fakeConfig {
+	f.chains = append(f.chains, configops.Slot{Name: name, List: append([]string(nil), list...)})
 	return f
 }
 
@@ -314,12 +314,12 @@ func (f *fakeConfig) Chains() ([]configops.Slot, error) {
 	return append([]configops.Slot(nil), f.chains...), nil
 }
 
-func (f *fakeConfig) SetChain(kind, name string, list []string) error {
+func (f *fakeConfig) SetChain(name string, list []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("setchain " + kind + " " + name + "=" + strings.Join(list, ","))
+	f.record("setchain " + name + "=" + strings.Join(list, ","))
 	for i := range f.chains {
-		if f.chains[i].Kind == kind && f.chains[i].Name == name {
+		if f.chains[i].Name == name {
 			f.chains[i].List = append([]string(nil), list...)
 			f.chains[i].Default = false
 		}
@@ -327,12 +327,12 @@ func (f *fakeConfig) SetChain(kind, name string, list []string) error {
 	return nil
 }
 
-func (f *fakeConfig) ResetChain(kind, name string) error {
+func (f *fakeConfig) ResetChain(name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("resetchain " + kind + " " + name)
+	f.record("resetchain " + name)
 	for i := range f.chains {
-		if f.chains[i].Kind == kind && f.chains[i].Name == name {
+		if f.chains[i].Name == name {
 			f.chains[i].List = nil
 			f.chains[i].Default = true
 		}

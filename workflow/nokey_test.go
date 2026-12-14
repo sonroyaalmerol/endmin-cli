@@ -14,7 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
-func TestStageListSkipsNoKeyModel(t *testing.T) {
+func TestPrimaryListSkipsNoKeyModel(t *testing.T) {
 	server, srv := newChatServer(t, func(int, map[string]any) string {
 		return chatReply("done", false)
 	})
@@ -22,8 +22,7 @@ func TestStageListSkipsNoKeyModel(t *testing.T) {
 	agentDir := t.TempDir()
 	cfg := endmin.ModelConfig{
 		Providers: map[string]modelconfig.Provider{"fake": {BaseURL: srv.URL, Tools: true}},
-		Stages:    map[string][]string{modelconfig.StageDesign: {"ollama-cloud/x", "fake/y"}},
-		Roles:     map[role.Role][]string{role.Primary: {"fake/y"}},
+		Roles:     map[role.Role][]string{role.Primary: {"ollama-cloud/x", "fake/y"}},
 	}
 	secrets := stubSecrets{"provider/fake": "fake-key"}
 	var log eventLog
@@ -36,7 +35,7 @@ func TestStageListSkipsNoKeyModel(t *testing.T) {
 	})
 	fx.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
 	usable := make([]string, 0, 2)
-	for _, model := range fx.host.stageList(endmin.StageDesign, true) {
+	for _, model := range fx.host.primaryList() {
 		if ok, _ := fx.host.opts.Runnable(model); ok {
 			usable = append(usable, model)
 		}

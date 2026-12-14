@@ -2,7 +2,6 @@ package modelconfig_test
 
 import (
 	"encoding/json"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -44,9 +43,6 @@ func TestPreferencesMigrateToPrimary(t *testing.T) {
 	if got := cfg.Chain(role.Primary); !slices.Equal(got, want) {
 		t.Fatalf("primary = %v, want %v", got, want)
 	}
-	if got := cfg.StageList(modelconfig.StageResearch); !slices.Equal(got, want) {
-		t.Fatalf("StageList = %v, want %v", got, want)
-	}
 }
 
 func TestExplicitPrimaryWinsOverPreferences(t *testing.T) {
@@ -59,18 +55,49 @@ func TestExplicitPrimaryWinsOverPreferences(t *testing.T) {
 	}
 }
 
-func TestStageListFallsBackToPrimary(t *testing.T) {
-	cfg, err := modelconfig.Parse([]byte(`{"roles":{"primary":["zai/a"]},"stages":{"design":["zai/b","zai/c"]}}`), nil)
+func TestLegacyStagesAreIgnored(t *testing.T) {
+	doc := []byte(`{"roles":{"primary":["zai/a"]},"stages":{"research":["zai/r"],"design":["zai/b","zai/c"],"plan":["zai/d"],"execute":["zai/e"]}}`)
+	cfg, err := modelconfig.Parse(doc, nil)
 	if err != nil {
-		t.Fatalf("Parse err = %v", err)
+		t.Fatalf("a legacy stages pool must still decode: %v", err)
 	}
-	if got := cfg.StageList(modelconfig.StageDesign); !slices.Equal(got, []string{"zai/b", "zai/c"}) {
-		t.Fatalf("design = %v", got)
+	if got := cfg.Chain(role.Primary); !slices.Equal(got, []string{"zai/a"}) {
+		t.Fatalf("primary = %v, want the primary chain untouched by stages", got)
 	}
-	for _, stage := range []string{modelconfig.StageResearch, modelconfig.StagePlan, modelconfig.StageExecute} {
-		if got := cfg.StageList(stage); !slices.Equal(got, []string{"zai/a"}) {
-			t.Fatalf("%s = %v, want the primary chain", stage, got)
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("Marshal err = %v", err)
+	}
+	if strings.Contains(string(raw), "stages") {
+		t.Fatalf("marshal kept the deprecated stages key: %s", raw)
+	}
+
+	// An override carrying stages decodes too, and is likewise ignored.
+	cfg, err = modelconfig.Parse(nil, json.RawMessage(`{"stages":{"design":["zai/z"]}}`))
+	if err != nil {
+		t.Fatalf("a legacy stages override must still decode: %v", err)
+	}
+	if got := cfg.Chain(role.Primary); len(got) != 0 {
+		t.Fatalf("primary = %v, want empty", got)
+	}
+}
+
+func TestStagesNoLongerValidateModelKeys(t *testing.T) {
+	// The stages validator is gone: malformed entries in the deprecated pool
+	// no longer fail a load, while role chains still do.
+	for _, doc := range []string{
+		`{"stages":{"discover":["zai/a"]}}`,
+		`{"stages":{"design":["glm/"]}}`,
+		`{"stages":{"design":["zai/*"]}}`,
+		`{"stages":{"design":["zai/a","zai/a"]}}`,
+	} {
+		if _, err := modelconfig.Parse([]byte(doc), nil); err != nil {
+			t.Errorf("Parse(%s) err = %v, want nil", doc, err)
 		}
+	}
+	_, err := modelconfig.Parse([]byte(`{"roles":{"primary":["glm/"]}}`), nil)
+	if err == nil || !strings.Contains(err.Error(), "roles.primary") {
+		t.Fatalf("err = %v, want a roles.primary error", err)
 	}
 }
 
@@ -108,51 +135,5 @@ func TestScopeConfigDefaults(t *testing.T) {
 	}
 	if got := cfg.ScopeConfig(); got != (modelconfig.Scope{Mode: modelconfig.ScopeEnforce, EveryTurns: 5}) {
 		t.Fatalf("ScopeConfig = %+v", got)
-	}
-}
-
-func TestStagesValidate(t *testing.T) {
-	bad := []struct {
-		name string
-		doc  string
-		want string
-	}{
-		{"unknown stage", `{"stages":{"discover":["zai/a"]}}`, `stages: "discover": unknown stage`},
-		{"bad key", `{"stages":{"design":["glm/"]}}`, `stages.design: "glm/": must be provider/id`},
-		{"pattern", `{"stages":{"design":["zai/*"]}}`, `stages.design: "zai/*": patterns are not allowed`},
-		{"duplicate", `{"stages":{"design":["zai/a","zai/a"]}}`, `stages.design: "zai/a": duplicate entry`},
-		{"bad scope mode", `{"scope":{"mode":"loud"}}`, `scope: "loud"`},
-	}
-	for _, tt := range bad {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := modelconfig.Parse([]byte(tt.doc), nil)
-			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("err = %v, want it to contain %q", err, tt.want)
-			}
-		})
-	}
-	good := `{"stages":{"research":["zai/a"],"design":["antigravity/gemini-x","zai/b"],"plan":["zai/c"],"execute":["zai/d"]},"scope":{"mode":"off","everyTurns":2}}`
-	cfg, err := modelconfig.Parse([]byte(good), nil)
-	if err != nil {
-		t.Fatalf("Parse err = %v", err)
-	}
-	if !reflect.DeepEqual(cfg.Stages[modelconfig.StageDesign], []string{"antigravity/gemini-x", "zai/b"}) {
-		t.Fatalf("design = %v", cfg.Stages[modelconfig.StageDesign])
-	}
-}
-
-func TestStagesMergePerKey(t *testing.T) {
-	cfg, err := modelconfig.Parse(
-		[]byte(`{"stages":{"design":["zai/a"],"plan":["zai/b"]}}`),
-		json.RawMessage(`{"stages":{"design":["zai/c"]}}`),
-	)
-	if err != nil {
-		t.Fatalf("Parse err = %v", err)
-	}
-	if got := cfg.Stages[modelconfig.StageDesign]; !slices.Equal(got, []string{"zai/c"}) {
-		t.Fatalf("design = %v", got)
-	}
-	if got := cfg.Stages[modelconfig.StagePlan]; !slices.Equal(got, []string{"zai/b"}) {
-		t.Fatalf("plan = %v", got)
 	}
 }

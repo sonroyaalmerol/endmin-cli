@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
@@ -430,7 +431,7 @@ func (s *Server) modelOptions(ctx context.Context) []views.ModelOption {
 		if seen[entry.Key] {
 			continue
 		}
-		if ok, _ := cat.runnable(entry.Key, true); !ok {
+		if ok, _ := cat.runnable(entry.Key, role.Primary); !ok {
 			continue
 		}
 		seen[entry.Key] = true
@@ -483,8 +484,8 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, status int, messag
 }
 
 func (s *Server) composerError(w http.ResponseWriter, r *http.Request, task core.Task, err error) bool {
-	var stageErr *core.ErrStageModel
-	if !errors.As(err, &stageErr) && !errors.Is(err, core.ErrNoPrimaryModel) {
+	var primaryErr *core.ErrPrimaryModel
+	if !errors.As(err, &primaryErr) && !errors.Is(err, core.ErrNoPrimaryModel) {
 		return false
 	}
 	if r.Header.Get("HX-Request") != "true" {
@@ -512,9 +513,9 @@ func (s *Server) composerError(w http.ResponseWriter, r *http.Request, task core
 }
 
 func statusFor(err error) int {
-	var stageErr *core.ErrStageModel
+	var primaryErr *core.ErrPrimaryModel
 	switch {
-	case errors.As(err, &stageErr):
+	case errors.As(err, &primaryErr):
 		return http.StatusBadRequest
 	case errors.Is(err, workflow.ErrEmptyTask),
 		errors.Is(err, core.ErrInvalidOption),

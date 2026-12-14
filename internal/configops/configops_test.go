@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -44,7 +45,7 @@ func TestSetChainPreservesOtherKeys(t *testing.T) {
 	if err := s.Store.SetModelConfig([]byte(base)); err != nil {
 		t.Fatalf("seed model config: %v", err)
 	}
-	if err := s.SetChain(configops.SlotRole, "primary", []string{"zai/a", "zai/b"}); err != nil {
+	if err := s.SetChain("primary", []string{"zai/a", "zai/b"}); err != nil {
 		t.Fatalf("SetChain: %v", err)
 	}
 	top := topOf(t, s)
@@ -60,40 +61,44 @@ func TestSetChainPreservesOtherKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("model config: %v", err)
 	}
-	if got := cfg.Chain("primary"); len(got) != 2 || got[0] != "zai/a" || got[1] != "zai/b" {
+	if got := cfg.Chain(role.Primary); len(got) != 2 || got[0] != "zai/a" || got[1] != "zai/b" {
 		t.Fatalf("primary chain = %v", got)
 	}
-	if got := cfg.Chain("reviewer"); len(got) != 1 || got[0] != "zai/r" {
+	if got := cfg.Chain(role.Reviewer); len(got) != 1 || got[0] != "zai/r" {
 		t.Fatalf("reviewer chain = %v", got)
 	}
 }
 
-func TestSetChainPrimaryUnsetsDefaultModel(t *testing.T) {
+func TestSetChainStripsLegacyStagePool(t *testing.T) {
 	s := newService(t)
-	if err := s.Store.Set("default.model", "zai/legacy"); err != nil {
-		t.Fatalf("set default.model: %v", err)
+	base := `{"stages":{"research":["zai/old"]},"roles":{"primary":["zai/a"]}}`
+	if err := s.Store.SetModelConfig([]byte(base)); err != nil {
+		t.Fatalf("seed model config: %v", err)
 	}
-	if err := s.SetChain(configops.SlotRole, "primary", []string{"zai/a"}); err != nil {
+	slots, err := s.Chains()
+	if err != nil {
+		t.Fatalf("Chains: %v", err)
+	}
+	if len(slots) != len(role.All) {
+		t.Fatalf("slots = %d, want %d", len(slots), len(role.All))
+	}
+	if err := s.SetChain("reviewer", []string{"zai/r"}); err != nil {
 		t.Fatalf("SetChain: %v", err)
 	}
-	entry, err := s.Store.Get("default.model")
-	if err != nil {
-		t.Fatalf("get default.model: %v", err)
-	}
-	if entry.Source != settings.SourceDefault || entry.Value != "" {
-		t.Fatalf("default.model = %+v, want the default", entry)
+	if top := topOf(t, s); top["stages"] != nil {
+		t.Fatalf("SetChain kept stages: %s", top["stages"])
 	}
 }
 
-func TestResetChainFallsBackToPrimary(t *testing.T) {
+func TestResetChainRestoresInheritance(t *testing.T) {
 	s := newService(t)
-	if err := s.SetChain(configops.SlotRole, "primary", []string{"zai/a"}); err != nil {
+	if err := s.SetChain("primary", []string{"zai/a"}); err != nil {
 		t.Fatalf("SetChain primary: %v", err)
 	}
-	if err := s.SetChain(configops.SlotStage, "design", []string{"zai/b"}); err != nil {
-		t.Fatalf("SetChain design: %v", err)
+	if err := s.SetChain("reviewer", []string{"zai/b"}); err != nil {
+		t.Fatalf("SetChain reviewer: %v", err)
 	}
-	if err := s.ResetChain(configops.SlotStage, "design"); err != nil {
+	if err := s.ResetChain("reviewer"); err != nil {
 		t.Fatalf("ResetChain: %v", err)
 	}
 	slots, err := s.Chains()
@@ -101,39 +106,41 @@ func TestResetChainFallsBackToPrimary(t *testing.T) {
 		t.Fatalf("Chains: %v", err)
 	}
 	for _, slot := range slots {
-		if slot.Kind != configops.SlotStage || slot.Name != "design" {
+		if slot.Name != "reviewer" {
 			continue
 		}
-		if !slot.Default {
-			t.Fatal("design is not marked as the default")
+		if !slot.Default || len(slot.List) != 0 {
+			t.Fatalf("reviewer slot = %+v, want an empty inherited default", slot)
 		}
-		if len(slot.List) != 1 || slot.List[0] != "zai/a" {
-			t.Fatalf("design list = %v, want the primary chain", slot.List)
-		}
+		return
 	}
+	t.Fatal("Chains did not report the reviewer slot")
 }
 
 func TestSetChainRejectsInvalidAssignments(t *testing.T) {
 	s := newService(t)
 	cases := []struct {
 		name string
-		kind string
 		slot string
 		list []string
 	}{
-		{"unknown stage", configops.SlotStage, "discover", []string{"zai/a"}},
-		{"unknown role", configops.SlotRole, "boss", []string{"zai/a"}},
-		{"unknown kind", "slot", "primary", []string{"zai/a"}},
-		{"missing id", configops.SlotRole, "primary", []string{"zai/"}},
-		{"missing provider", configops.SlotRole, "primary", []string{"/a"}},
-		{"whitespace", configops.SlotRole, "primary", []string{"zai/a b"}},
+		{"unknown role", "boss", []string{"zai/a"}},
+		{"legacy stage name", "research", []string{"zai/a"}},
+		{"missing id", "primary", []string{"zai/"}},
+		{"missing provider", "primary", []string{"/a"}},
+		{"whitespace", "primary", []string{"zai/a b"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := s.SetChain(tc.kind, tc.slot, tc.list); err == nil {
-				t.Fatalf("SetChain accepted %+v", tc)
+			if err := s.SetChain(tc.slot, tc.list); err == nil {
+				t.Fatalf("SetChain accepted %q %v", tc.slot, tc.list)
 			}
 		})
+	}
+	for _, name := range []string{"boss", "research"} {
+		if err := s.ResetChain(name); err == nil {
+			t.Fatalf("ResetChain accepted %q", name)
+		}
 	}
 }
 
@@ -143,26 +150,26 @@ func TestChainsOrderAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Chains: %v", err)
 	}
-	if len(slots) != 10 {
-		t.Fatalf("slots = %d, want 10", len(slots))
+	if len(slots) != len(role.All) {
+		t.Fatalf("slots = %d, want %d", len(slots), len(role.All))
 	}
-	for i, want := range []string{"research", "design", "plan", "execute"} {
-		if slots[i].Kind != configops.SlotStage || slots[i].Name != want {
-			t.Fatalf("slot %d = %+v, want stage %s", i, slots[i], want)
+	for i, want := range role.All {
+		if slots[i].Name != want.String() {
+			t.Fatalf("slot %d = %+v, want role %s", i, slots[i], want)
 		}
 		if !slots[i].Default {
 			t.Fatalf("%s is not marked as the default", want)
 		}
-	}
-	if slots[4].Kind != configops.SlotRole || slots[4].Name != "primary" {
-		t.Fatalf("slot 4 = %+v, want role primary", slots[4])
+		if len(slots[i].List) != 0 {
+			t.Fatalf("%s list = %v, want empty", want, slots[i].List)
+		}
 	}
 }
 
 func TestResetAllChains(t *testing.T) {
 	s := newService(t)
-	if err := s.SetChain(configops.SlotRole, "primary", []string{"zai/a"}); err != nil {
-		t.Fatalf("SetChain: %v", err)
+	if err := s.Store.SetModelConfig([]byte(`{"stages":{"plan":["zai/old"]},"roles":{"primary":["zai/a"]}}`)); err != nil {
+		t.Fatalf("seed model config: %v", err)
 	}
 	if err := s.ResetAllChains(); err != nil {
 		t.Fatalf("ResetAllChains: %v", err)
@@ -185,34 +192,6 @@ func TestSetAndUnsetReportRestart(t *testing.T) {
 	if !restart {
 		t.Fatal("log.level does not report a restart")
 	}
-	restart, err = s.Set("default.model", "zai/a")
-	if err != nil {
-		t.Fatalf("Set default.model: %v", err)
-	}
-	if restart {
-		t.Fatal("default.model reports a restart")
-	}
-	entry, err := s.Store.Get("default.model")
-	if err != nil {
-		t.Fatalf("get default.model: %v", err)
-	}
-	if entry.Value != "zai/a" || entry.Source != settings.SourceDB {
-		t.Fatalf("default.model = %+v", entry)
-	}
-	restart, err = s.Unset("default.model")
-	if err != nil {
-		t.Fatalf("Unset default.model: %v", err)
-	}
-	if restart {
-		t.Fatal("unset default.model reports a restart")
-	}
-	entry, err = s.Store.Get("default.model")
-	if err != nil {
-		t.Fatalf("get default.model: %v", err)
-	}
-	if entry.Source != settings.SourceDefault {
-		t.Fatalf("default.model = %+v after unset", entry)
-	}
 	restart, err = s.Unset("log.level")
 	if err != nil {
 		t.Fatalf("Unset log.level: %v", err)
@@ -225,5 +204,33 @@ func TestSetAndUnsetReportRestart(t *testing.T) {
 	}
 	if _, err := s.Unset("bogus"); err == nil {
 		t.Fatal("Unset accepted an unknown key")
+	}
+}
+
+func TestDeprecatedKeysAreNoOps(t *testing.T) {
+	s := newService(t)
+	for _, key := range []string{"default.model", "models.cycle"} {
+		if !settings.Deprecated(key) {
+			t.Fatalf("%q must be reported as deprecated", key)
+		}
+		if _, err := s.Set(key, "zai/a"); err != nil {
+			t.Fatalf("Set(%q): %v", key, err)
+		}
+		entry, err := s.Store.Get(key)
+		if err != nil {
+			t.Fatalf("Get(%q): %v", key, err)
+		}
+		if entry.Source != settings.SourceDefault || entry.Value != "" {
+			t.Fatalf("%q = %+v, want the empty default", key, entry)
+		}
+	}
+	entries, err := s.Store.Entries()
+	if err != nil {
+		t.Fatalf("Entries: %v", err)
+	}
+	for _, entry := range entries {
+		if settings.Deprecated(entry.Key) {
+			t.Fatalf("Entries listed the deprecated key %q", entry.Key)
+		}
 	}
 }

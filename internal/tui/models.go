@@ -12,6 +12,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 const (
@@ -20,8 +21,8 @@ const (
 	modelSelectorHint  = "Enter to select · Ctrl+S to set as default · Esc to cancel"
 	modelSelectorTitle = "Model"
 	autoModelID        = "auto"
-	autoModelLabel     = "auto (stage models)"
-	autoModelDoc       = "follow the model configured for each workflow stage"
+	autoModelLabel     = "auto (primary model)"
+	autoModelDoc       = "follow the configured primary model pool"
 )
 
 type modelRow struct {
@@ -155,9 +156,36 @@ func rowByID(rows []modelRow, id string) (modelRow, bool) {
 	return modelRow{}, false
 }
 
+// primaryChain is the configured primary pool. It is empty when the settings
+// store is unavailable, so callers fall back to the session model.
+func (a *ui) primaryChain() []string {
+	svc := a.opts.Config
+	if svc == nil {
+		return nil
+	}
+	slots, err := svc.Chains()
+	if err != nil {
+		return nil
+	}
+	slot, ok := slotByRole(slots, role.Primary)
+	if !ok {
+		return nil
+	}
+	return slot.List
+}
+
+// primaryModel is the head of the primary pool: the model the main thread
+// starts on when nothing is pinned.
+func (a *ui) primaryModel() string {
+	if list := a.primaryChain(); len(list) > 0 {
+		return list[0]
+	}
+	return ""
+}
+
 func (a *ui) modelSelectorItems() []selectorItem {
 	rows := a.modelRows()
-	saved := strings.TrimSpace(a.settingValue("default.model"))
+	saved := strings.TrimSpace(a.primaryModel())
 	items := make([]selectorItem, 0, len(rows)+1)
 	if len(rows) > 0 {
 		items = append(items, selectorItem{
@@ -186,7 +214,7 @@ func (a *ui) modelSelectorItems() []selectorItem {
 }
 
 func modelSelectorGuidance() string {
-	return "no models — /login a provider or edit /stage-models"
+	return "no models — /login a provider or edit /scoped-models"
 }
 
 func (a *ui) modelSelectorEmpty() string {
@@ -213,7 +241,7 @@ func (a *ui) loadModels() tea.Cmd {
 	a.refreshOpenModelLists()
 	backend := a.opts.Backend
 	svc := a.opts.Config
-	pin := strings.TrimSpace(a.settingValue("default.model"))
+	pin := strings.TrimSpace(a.primaryModel())
 	if pin == "" {
 		pin = a.model
 	}
@@ -264,26 +292,23 @@ func (a *ui) refreshOpenModelLists() {
 		return
 	}
 	if sel := a.selectorByID(dialogScoped); sel != nil {
-		enabled := scopedEnabledIDs(sel.Items())
-		sel.SetItemsKeep(scopedItems(a.modelRows(), enabled))
-		sel.SetEmpty(a.modelSelectorEmpty())
-		sel.SetStatus(scopedStatus(len(enabled), len(a.modelRows())))
-		a.pick.keys = a.scopedKeys(&scopedState{enabled: enabled})
+		query := sel.Query()
+		sel.SetItemsKeep(a.scopedListItems())
+		sel.SetQuery(query)
+		sel.Refilter()
 		return
 	}
-	if sel := a.selectorByTitlePrefix("Add to "); sel != nil {
-		sel.SetItemsKeep(stageAddItems(a.modelRows()))
+	r, ok := a.scopedSlotRole()
+	if !ok {
+		return
 	}
-}
-
-func scopedEnabledIDs(items []selectorItem) []string {
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		if item.Current {
-			out = append(out, item.ID)
-		}
+	if sel := a.selectorByID(dialogScopedSlot); sel != nil {
+		sel.SetItemsKeep(a.scopedMenuItems(r))
+		return
 	}
-	return out
+	if sel := a.selectorByID(dialogScopedAdd); sel != nil {
+		sel.SetItemsKeep(scopedAddItems(a.scopedCandidates(r)))
+	}
 }
 
 type modelsMsg struct {

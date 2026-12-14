@@ -2,10 +2,12 @@ package core
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 // testSecrets answers every API key lookup, so an api provider is runnable
@@ -33,16 +35,13 @@ func uniformConfig() modelconfig.Config {
 	}
 }
 
-// TestPreflightStagesUniformAcrossBackends checks that preflight treats api,
-// antigravity and acp models identically: one runnable model anywhere in a stage
-// list is enough, and a stage with none reports *ErrStageModel.
-func TestPreflightStagesUniformAcrossBackends(t *testing.T) {
+// TestPreflightPrimaryUniformAcrossBackends checks that preflight treats api,
+// antigravity and acp models identically: one runnable model anywhere in the
+// primary pool is enough, and a pool with none reports *ErrPrimaryModel.
+func TestPreflightPrimaryUniformAcrossBackends(t *testing.T) {
 	cfg := uniformConfig()
-	cfg.Stages = map[string][]string{
-		modelconfig.StageResearch: {"api-prov/api-model"},
-		modelconfig.StageDesign:   {"antigravity/gemini-4-neon-high"},
-		modelconfig.StagePlan:     {"claude-acp/sonnet"},
-		modelconfig.StageExecute:  {"api-prov/api-model", "antigravity/gemini-4-neon-high", "claude-acp/sonnet"},
+	cfg.Roles = map[role.Role][]string{
+		role.Primary: {"api-prov/api-model", "antigravity/gemini-4-neon-high", "claude-acp/sonnet"},
 	}
 	registry := backend.NewRegistry(backend.Deps{
 		Config:  cfg,
@@ -53,26 +52,31 @@ func TestPreflightStagesUniformAcrossBackends(t *testing.T) {
 	})
 	runnable := registry.Runnable(t.Context())
 
-	if err := preflightStagesWithRegistry(t.Context(), cfg, "", runnable); err != nil {
+	if err := preflightPrimaryWithRegistry(t.Context(), cfg, "", runnable); err != nil {
 		t.Fatalf("preflight across api, antigravity and acp models: %v", err)
 	}
 
-	// A stage whose only model resolves to an unknown provider has nothing
-	// runnable, whichever transport the other stages use.
+	// A primary pool whose only model resolves to an unknown provider has
+	// nothing runnable.
 	broken := cfg
-	broken.Stages = map[string][]string{
-		modelconfig.StageResearch: cfg.Stages[modelconfig.StageResearch],
-		modelconfig.StageDesign:   cfg.Stages[modelconfig.StageDesign],
-		modelconfig.StagePlan:     {"nobody/no-such-model"},
-		modelconfig.StageExecute:  cfg.Stages[modelconfig.StageExecute],
+	broken.Roles = map[role.Role][]string{role.Primary: {"nobody/no-such-model"}}
+	err := preflightPrimaryWithRegistry(t.Context(), broken, "", runnable)
+	var primaryErr *ErrPrimaryModel
+	if !errors.As(err, &primaryErr) {
+		t.Fatalf("preflight with no runnable model: got %v, want *ErrPrimaryModel", err)
 	}
-	err := preflightStagesWithRegistry(t.Context(), broken, "", runnable)
-	var stageErr *ErrStageModel
-	if !errors.As(err, &stageErr) {
-		t.Fatalf("preflight with no runnable model: got %v, want *ErrStageModel", err)
+	if len(primaryErr.Attempts) != 1 || primaryErr.Attempts[0].Model != "nobody/no-such-model" {
+		t.Fatalf("attempts: %+v", primaryErr.Attempts)
 	}
-	if stageErr.Stage != modelconfig.StagePlan {
-		t.Fatalf("stage: got %q, want %q", stageErr.Stage, modelconfig.StagePlan)
+	if !strings.Contains(err.Error(), "Primary model: no runnable model") {
+		t.Fatalf("error = %q", err.Error())
+	}
+
+	// An empty pool is a preflight failure too, reported without attempts.
+	failed := preflightPrimaryWithRegistry(t.Context(), uniformConfig(), "", runnable)
+	var emptyErr *ErrPrimaryModel
+	if !errors.As(failed, &emptyErr) || len(emptyErr.Attempts) != 0 {
+		t.Fatalf("empty pool: got %v, want *ErrPrimaryModel without attempts", failed)
 	}
 }
 

@@ -24,7 +24,7 @@ func TestConfigLsShowsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config ls: %v", err)
 	}
-	for _, want := range []string{"KEY", "VALUE", "SOURCE", "APPLY", "agy.path", "default", "log.level", "info", "models.cycle"} {
+	for _, want := range []string{"KEY", "VALUE", "SOURCE", "APPLY", "agy.path", "default", "log.level", "info", "default.effort"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("config ls output has no %q:\n%s", want, out)
 		}
@@ -67,7 +67,7 @@ func TestConfigSetGetUnset(t *testing.T) {
 
 func TestConfigSetLiveKeySkipsRestartNotice(t *testing.T) {
 	agentDir := t.TempDir()
-	out, err := configRun(t, "", "set", "--agent-dir", agentDir, "default.model", "zai/glm-5.4")
+	out, err := configRun(t, "", "set", "--agent-dir", agentDir, "default.effort", "high")
 	if err != nil {
 		t.Fatalf("config set: %v", err)
 	}

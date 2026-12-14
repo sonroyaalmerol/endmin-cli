@@ -14,17 +14,15 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 const failoverRunID = "run-abcdef"
 
-func stageModelConfig(stages map[string][]string, primary []string) func() (endmin.ModelConfig, error) {
+func primaryModelConfig(primary []string) func() (endmin.ModelConfig, error) {
 	return func() (endmin.ModelConfig, error) {
 		return endmin.ModelConfig{
-			Roles:  map[role.Role][]string{role.Primary: primary},
-			Stages: stages,
+			Roles: map[role.Role][]string{role.Primary: primary},
 		}, nil
 	}
 }
@@ -56,9 +54,7 @@ func TestNewSessionSkipsAKeylessModel(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
 		opts.Runnable = runnable
 		opts.Events = log.sink
-		opts.ModelConfig = stageModelConfig(map[string][]string{
-			modelconfig.StageDesign: {"zai/missing", "zai/working"},
-		}, []string{"zai/working"})
+		opts.ModelConfig = primaryModelConfig([]string{"zai/missing", "zai/working"})
 	})
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
 	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageDesign)); err != nil {
@@ -68,29 +64,19 @@ func TestNewSessionSkipsAKeylessModel(t *testing.T) {
 	log.find(t, "Design: skipped zai/missing — no API key (Settings → Providers → Z.ai)")
 }
 
-func TestNewSessionUsesTheStageList(t *testing.T) {
+func TestNewSessionUsesThePrimaryList(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
-		opts.ModelConfig = stageModelConfig(map[string][]string{
-			modelconfig.StageResearch: {"antigravity/gemini-4-neon-low"},
-			modelconfig.StageDesign:   {"antigravity/gemini-4-neon-high"},
-			modelconfig.StageExecute:  {"antigravity/gemini-4-neon-low"},
-		}, []string{"antigravity/gemini-4-carbon"})
+		opts.ModelConfig = primaryModelConfig([]string{
+			"antigravity/gemini-4-neon-high",
+			"antigravity/gemini-4-neon-low",
+		})
 	})
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
-	tests := []struct {
-		stage int
-		want  string
-	}{
-		{endmin.StageResearch, "antigravity/gemini-4-neon-low"},
-		{endmin.StageDesign, "antigravity/gemini-4-neon-high"},
-		{endmin.StagePlan, "antigravity/gemini-4-carbon"},
-		{endmin.StageExecute, "antigravity/gemini-4-neon-low"},
-	}
-	for _, tt := range tests {
-		if _, err := f.host.NewSession(t.Context(), stageSpec(t, tt.stage)); err != nil {
-			t.Fatalf("stage %d: %v", tt.stage, err)
+	for _, stage := range []int{endmin.StageResearch, endmin.StageDesign, endmin.StagePlan, endmin.StageExecute} {
+		if _, err := f.host.NewSession(t.Context(), stageSpec(t, stage)); err != nil {
+			t.Fatalf("stage %d: %v", stage, err)
 		}
-		expectModel(t, f.host, tt.want, fmt.Sprintf("stage %d", tt.stage))
+		expectModel(t, f.host, "antigravity/gemini-4-neon-high", fmt.Sprintf("stage %d", stage))
 	}
 }
 
@@ -98,9 +84,10 @@ func TestNewSessionWalksPastARejectedStart(t *testing.T) {
 	log := &eventLog{}
 	f := newFixture(t, func(opts *Options) {
 		opts.Events = log.sink
-		opts.ModelConfig = stageModelConfig(map[string][]string{
-			modelconfig.StageResearch: {"antigravity/gemini-4-ghost", "antigravity/gemini-4-neon-low"},
-		}, []string{"antigravity/gemini-4-neon-high"})
+		opts.ModelConfig = primaryModelConfig([]string{
+			"antigravity/gemini-4-ghost",
+			"antigravity/gemini-4-neon-low",
+		})
 	})
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, RejectModels: []string{"antigravity/gemini-4-ghost"}})
 	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
@@ -110,13 +97,14 @@ func TestNewSessionWalksPastARejectedStart(t *testing.T) {
 	log.find(t, "Research: skipped antigravity/gemini-4-ghost — session start failed")
 }
 
-func TestNewSessionExhaustsTheStageList(t *testing.T) {
+func TestNewSessionExhaustsThePrimaryList(t *testing.T) {
 	log := &eventLog{}
 	f := newFixture(t, func(opts *Options) {
 		opts.Events = log.sink
-		opts.ModelConfig = stageModelConfig(map[string][]string{
-			modelconfig.StageResearch: {"antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-low"},
-		}, []string{"antigravity/gemini-4-neon-high"})
+		opts.ModelConfig = primaryModelConfig([]string{
+			"antigravity/gemini-4-neon-high",
+			"antigravity/gemini-4-neon-low",
+		})
 	})
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, NewSessionErr: "session start failed", NewSessionFail: 2})
 	_, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch))
@@ -140,9 +128,10 @@ func TestTurnFailoverRepromptsOnTheNextModel(t *testing.T) {
 	log := &eventLog{}
 	f := newFixture(t, func(opts *Options) {
 		opts.Events = log.sink
-		opts.ModelConfig = stageModelConfig(map[string][]string{
-			modelconfig.StageResearch: {"antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-low"},
-		}, []string{"antigravity/gemini-4-neon-high"})
+		opts.ModelConfig = primaryModelConfig([]string{
+			"antigravity/gemini-4-neon-high",
+			"antigravity/gemini-4-neon-low",
+		})
 	})
 	f.fake.SetScript(acptest.Script{
 		Delay:         5 * time.Millisecond,
@@ -173,9 +162,10 @@ func TestTurnFailoverStopsWhenTheListIsExhausted(t *testing.T) {
 	log := &eventLog{}
 	f := newFixture(t, func(opts *Options) {
 		opts.Events = log.sink
-		opts.ModelConfig = stageModelConfig(map[string][]string{
-			modelconfig.StageResearch: {"antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-low"},
-		}, []string{"antigravity/gemini-4-neon-high"})
+		opts.ModelConfig = primaryModelConfig([]string{
+			"antigravity/gemini-4-neon-high",
+			"antigravity/gemini-4-neon-low",
+		})
 	})
 	f.fake.SetScript(acptest.Script{
 		Delay:         5 * time.Millisecond,
@@ -203,12 +193,9 @@ func TestTurnFailoverStopsWhenTheListIsExhausted(t *testing.T) {
 	}
 }
 
-func TestPinSurvivesStagesAndEngineSetModelDoesNotPin(t *testing.T) {
+func TestPinSurvivesStageTransitionsAndEngineSetModelDoesNotPin(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
-		opts.ModelConfig = stageModelConfig(map[string][]string{
-			modelconfig.StageDesign: {"antigravity/gemini-4-neon-high"},
-			modelconfig.StagePlan:   {"antigravity/gemini-4-neon-high"},
-		}, []string{"antigravity/gemini-4-neon-high"})
+		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon-high"})
 	})
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
 	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageDesign)); err != nil {
@@ -234,13 +221,13 @@ func TestPinSurvivesStagesAndEngineSetModelDoesNotPin(t *testing.T) {
 	expectModel(t, f.host, "antigravity/gemini-4-carbon", "plan")
 }
 
-func TestExplicitModelPinLeadsEveryStage(t *testing.T) {
+func TestExplicitModelPinLeadsEverySession(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
 		opts.Pin = "antigravity/gemini-4-carbon"
-		opts.ModelConfig = stageModelConfig(map[string][]string{
-			modelconfig.StageResearch: {"antigravity/gemini-4-neon-low"},
-			modelconfig.StageDesign:   {"antigravity/gemini-4-neon-high"},
-		}, []string{"antigravity/gemini-4-neon-high"})
+		opts.ModelConfig = primaryModelConfig([]string{
+			"antigravity/gemini-4-neon-high",
+			"antigravity/gemini-4-neon-low",
+		})
 	})
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
 	for _, stage := range []int{endmin.StageResearch, endmin.StageDesign} {
@@ -254,40 +241,30 @@ func TestExplicitModelPinLeadsEveryStage(t *testing.T) {
 func TestDefaultModelDoesNotPin(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
 		opts.Model = "antigravity/gemini-4-carbon"
-		opts.ModelConfig = stageModelConfig(map[string][]string{
-			modelconfig.StageResearch: {"antigravity/gemini-4-neon-low"},
-			modelconfig.StageDesign:   {"antigravity/gemini-4-neon-high"},
-		}, []string{"antigravity/gemini-4-neon-high"})
+		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon-high"})
 	})
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
-	stages := map[int]string{
-		endmin.StageResearch: "antigravity/gemini-4-neon-low",
-		endmin.StageDesign:   "antigravity/gemini-4-neon-high",
-	}
 	for _, stage := range []int{endmin.StageResearch, endmin.StageDesign} {
 		if _, err := f.host.NewSession(t.Context(), stageSpec(t, stage)); err != nil {
 			t.Fatalf("stage %d: %v", stage, err)
 		}
-		expectModel(t, f.host, stages[stage], "stage")
+		expectModel(t, f.host, "antigravity/gemini-4-neon-high", "stage")
 	}
 }
 
-func TestStageStartAnnouncesTheModelBeforeTheSession(t *testing.T) {
+func TestPrimaryStartAnnouncesTheModelBeforeTheSession(t *testing.T) {
 	log := &eventLog{}
 	f := newFixture(t, func(opts *Options) {
 		opts.Events = log.sink
-		opts.ModelConfig = stageModelConfig(map[string][]string{
-			modelconfig.StageResearch: {"antigravity/gemini-4-neon-low"},
-			modelconfig.StageDesign:   {"antigravity/gemini-4-neon-high"},
-		}, []string{"antigravity/gemini-4-carbon"})
+		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-carbon"})
 	})
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
 	for _, tt := range []struct {
 		stage int
 		want  string
 	}{
-		{endmin.StageResearch, "antigravity/gemini-4-neon-low"},
-		{endmin.StageDesign, "antigravity/gemini-4-neon-high"},
+		{endmin.StageResearch, "antigravity/gemini-4-carbon"},
+		{endmin.StageDesign, "antigravity/gemini-4-carbon"},
 	} {
 		log.mu.Lock()
 		log.events = nil
@@ -323,12 +300,9 @@ func TestStageStartAnnouncesTheModelBeforeTheSession(t *testing.T) {
 	}
 }
 
-func TestUnpinRestoresStageList(t *testing.T) {
+func TestUnpinRestoresThePrimaryList(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
-		opts.ModelConfig = stageModelConfig(map[string][]string{
-			modelconfig.StageResearch: {"antigravity/gemini-4-neon-low"},
-			modelconfig.StageDesign:   {"antigravity/gemini-4-neon-high"},
-		}, []string{"antigravity/gemini-4-neon-high"})
+		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon-high"})
 	})
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
 	if !f.host.PinModel("antigravity/gemini-4-carbon") {
@@ -345,11 +319,11 @@ func TestUnpinRestoresStageList(t *testing.T) {
 	expectModel(t, f.host, "antigravity/gemini-4-neon-high", "unpinned stage")
 }
 
-func TestStageListWithoutAConfigKeepsTheDesiredModel(t *testing.T) {
+func TestPrimaryListWithoutAConfigKeepsTheDesiredModel(t *testing.T) {
 	f := newFixture(t, nil)
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
-	if list := f.host.stageList(endmin.StageDesign, true); len(list) != 0 {
-		t.Fatalf("stage list = %v, want empty without a config", list)
+	if list := f.host.primaryList(); len(list) != 0 {
+		t.Fatalf("primary list = %v, want empty without a config", list)
 	}
 	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageDesign)); err != nil {
 		t.Fatal(err)
@@ -361,16 +335,14 @@ func TestStageListWithoutAConfigKeepsTheDesiredModel(t *testing.T) {
 
 func TestAntigravityPinKeepsCanonicalPrefix(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
-		opts.ModelConfig = stageModelConfig(map[string][]string{
-			modelconfig.StageDesign: {"antigravity/a", "antigravity/b"},
-		}, []string{"antigravity/a"})
+		opts.ModelConfig = primaryModelConfig([]string{"antigravity/a", "antigravity/b"})
 	})
 	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
 	if !f.host.PinModel("antigravity/a") {
 		t.Fatal("PinModel failed")
 	}
-	list := f.host.stageList(endmin.StageDesign, true)
+	list := f.host.primaryList()
 	if len(list) != 2 || list[0] != "antigravity/a" || list[1] != "antigravity/b" {
-		t.Fatalf("stage list = %v, want [antigravity/a antigravity/b]", list)
+		t.Fatalf("primary list = %v, want [antigravity/a antigravity/b]", list)
 	}
 }

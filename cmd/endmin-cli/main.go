@@ -20,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/session"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -328,19 +329,19 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 		}
 		cwd = value
 	}
-	model, err := store.String("default.model")
+	cfg, err := store.ModelConfig()
 	if err != nil {
 		return err
+	}
+	model := ""
+	if primary := cfg.Chain(role.Primary); len(primary) > 0 {
+		model = primary[0]
 	}
 	effort, err := store.String("default.effort")
 	if err != nil {
 		return err
 	}
 	addDirs, err := store.List("add_dirs")
-	if err != nil {
-		return err
-	}
-	cycle, err := store.List("models.cycle")
 	if err != nil {
 		return err
 	}
@@ -372,7 +373,6 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 		Resume:   res,
 		AgentDir: agentDir,
 		Config:   service,
-		Cycle:    cycle,
 	}, os.Stdin, os.Stdout)
 }
 

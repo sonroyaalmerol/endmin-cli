@@ -6,6 +6,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
 )
@@ -14,9 +15,7 @@ const (
 	dialogModel    = "model"
 	dialogEffort   = "effort"
 	dialogSettings = "settings"
-	dialogScoped   = "scoped"
 	dialogResume   = "resume"
-	dialogStage    = "stage"
 	dialogChoose   = "choose"
 	dialogAsk      = "ask"
 	dialogUI       = "ui"
@@ -410,17 +409,11 @@ func (a *ui) saveSelectorDefault() tea.Cmd {
 	}
 	kind := sel.ID()
 	a.removeDialog(kind)
-	if kind == dialogModel && item.ID == autoModelID {
-		return a.applyAutoModel()
+	if kind == dialogModel {
+		return a.saveDefaultModel(item.ID)
 	}
-	key := "default.model"
-	var apply tea.Cmd
-	if kind == dialogEffort {
-		key = "default.effort"
-		apply = a.applyEffort(item.ID)
-	} else {
-		apply = a.applyModel(item.ID)
-	}
+	key := "default.effort"
+	apply := a.applyEffort(item.ID)
 	svc := a.opts.Config
 	if svc == nil {
 		return tea.Batch(apply, a.configUnavailable())
@@ -431,6 +424,40 @@ func (a *ui) saveSelectorDefault() tea.Cmd {
 	}
 	a.notice("success", "saved as default")
 	return tea.Batch(apply, a.commitCmd())
+}
+
+// saveDefaultModel makes the selected model the head of the primary pool and
+// keeps the rest of the pool as fallbacks.
+func (a *ui) saveDefaultModel(id string) tea.Cmd {
+	if id == autoModelID {
+		return a.applyAutoModel()
+	}
+	apply := a.applyModel(id)
+	svc := a.opts.Config
+	if svc == nil {
+		return tea.Batch(apply, a.configUnavailable())
+	}
+	next := promoteModel(a.primaryChain(), id)
+	if err := svc.SetChain(role.Primary.String(), next); err != nil {
+		a.notice("error", "models: "+err.Error())
+		return tea.Batch(apply, a.commitCmd())
+	}
+	a.notice("success", "saved as primary model")
+	return tea.Batch(apply, a.commitCmd())
+}
+
+// promoteModel moves id to the head of list, keeping every other entry as a
+// trailing fallback and dropping duplicates.
+func promoteModel(list []string, id string) []string {
+	next := make([]string, 0, len(list)+1)
+	next = append(next, id)
+	for _, entry := range list {
+		if entry == id {
+			continue
+		}
+		next = append(next, entry)
+	}
+	return next
 }
 
 func (a *ui) openModelSelector() {

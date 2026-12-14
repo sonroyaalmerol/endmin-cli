@@ -76,23 +76,9 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
-		Key:            "default.model",
-		Doc:            "Model used by a run unless the run picks one.",
-		Kind:           KindString,
-		Apply:          ApplyLive,
-		RemoteWritable: true,
-	},
-	{
 		Key:            "default.effort",
 		Doc:            "Reasoning effort used by a run unless the run picks one.",
 		Kind:           KindString,
-		Apply:          ApplyLive,
-		RemoteWritable: true,
-	},
-	{
-		Key:            "models.cycle",
-		Doc:            "Models cycled with ctrl+p in the terminal UI.",
-		Kind:           KindList,
 		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},
