@@ -84,9 +84,11 @@ func TestBridgeJobCancelledWithCall(t *testing.T) {
 	if _, err := handler.await(ctx, job); !errors.Is(err, context.Canceled) {
 		t.Fatalf("await err = %v, want canceled", err)
 	}
+	firstTimer := time.NewTimer(time.Second)
+	defer firstTimer.Stop()
 	select {
 	case <-job.done:
-	case <-time.After(time.Second):
+	case <-firstTimer.C:
 		t.Fatal("job kept running after its call was cancelled")
 	}
 	if f.host.jobs.get("job-2") != nil {
@@ -98,9 +100,11 @@ func TestBridgeJobsCancelledAtTurnEnd(t *testing.T) {
 	f := newFixture(t, nil)
 	job := slowJob(f.host, "job-3", make(chan struct{}))
 	f.host.endPrompt()
+	secondTimer := time.NewTimer(time.Second)
+	defer secondTimer.Stop()
 	select {
 	case <-job.done:
-	case <-time.After(time.Second):
+	case <-secondTimer.C:
 		t.Fatal("job outlived the turn")
 	}
 	if f.host.jobs.pending() != nil {

@@ -18,7 +18,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
-	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 )
 
 const bridgeDirPattern = "endmin-cli-bridge-"
@@ -34,21 +33,6 @@ func bridgeNetwork(addr string) string {
 		return "tcp"
 	}
 	return "unix"
-}
-
-// listenBridgeTCP publishes the bridge on an ephemeral loopback TCP port. The
-// endpoint ("host:port") is passed to the bridge client and the first line of
-// every connection must carry the bridge token.
-func listenBridgeTCP() (*bridge, error) {
-	token, err := idgen.RandomHex(16)
-	if err != nil {
-		return nil, err
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
-	return &bridge{path: ln.Addr().String(), token: token, ln: ln}, nil
 }
 
 // closeListener releases the listener and, on Unix, the private directory that

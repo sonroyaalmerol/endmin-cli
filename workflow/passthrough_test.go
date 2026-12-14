@@ -258,10 +258,10 @@ func newWebFixture(t *testing.T) (*hostFixture, *httptest.Server) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/search":
-			fmt.Fprint(w, `<a class="result__a" href="https://ddg.test/">DDG</a><a class="result__snippet">ddg hit</a>`)
+			_, _ = fmt.Fprint(w, `<a class="result__a" href="https://ddg.test/">DDG</a><a class="result__snippet">ddg hit</a>`)
 		case "/page":
 			w.Header().Set("Content-Type", "text/html")
-			fmt.Fprint(w, `<html><body><p>Page body</p></body></html>`)
+			_, _ = fmt.Fprint(w, `<html><body><p>Page body</p></body></html>`)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
