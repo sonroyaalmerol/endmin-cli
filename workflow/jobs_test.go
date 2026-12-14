@@ -46,9 +46,11 @@ func TestBridgeJobWaitLimitCancelsJob(t *testing.T) {
 	if !second.IsError || !strings.Contains(second.Text, "exceeded the wait limit") {
 		t.Fatalf("abandoned result = %+v", second)
 	}
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
 	select {
 	case <-job.done:
-	case <-time.After(time.Second):
+	case <-timer.C:
 		t.Fatal("job kept running after the wait limit")
 	}
 	if job.out.err == nil {
