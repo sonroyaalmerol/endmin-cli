@@ -32,7 +32,6 @@ type runQueue struct {
 	steerMode  DeliveryMode
 	followMode DeliveryMode
 	claimed    *queueItem
-	restored   []queueItem
 	midTurn    []string
 }
 
@@ -132,7 +131,6 @@ func (q *runQueue) abort() (*agent.Session, bool, []queueItem) {
 			removed = append(removed, item)
 		}
 	}
-	q.restored = append(q.restored, removed...)
 	q.items = nil
 	prompting := q.prompting
 	hadClaim := q.claimed != nil
@@ -211,6 +209,15 @@ func (q *runQueue) pending() int {
 	return len(q.items)
 }
 
+func (q *runQueue) release() {
+	q.mu.Lock()
+	q.claimed = nil
+	if !q.prompting {
+		q.aborted = false
+	}
+	q.mu.Unlock()
+}
+
 func (q *runQueue) snapshot() Queue {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -220,8 +227,7 @@ func (q *runQueue) snapshot() Queue {
 func (q *runQueue) clearUser() Queue {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	removed := slices.Clone(q.restored)
-	q.restored = nil
+	removed := make([]queueItem, 0, len(q.items))
 	kept := make([]queueItem, 0, len(q.items))
 	for _, item := range q.items {
 		if item.user {

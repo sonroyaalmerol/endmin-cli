@@ -172,8 +172,32 @@ func TestQueueAbortRestoresClaimedItem(t *testing.T) {
 		t.Fatal("abort after claim did not set the aborted flag")
 	}
 	cleared := q.clearUser()
-	if !slices.Equal(cleared.FollowUp, []string{"claimed follow"}) {
-		t.Fatalf("restored queue = %+v", cleared)
+	if len(cleared.Steering) != 0 || len(cleared.FollowUp) != 0 {
+		t.Fatalf("queue after abort = %+v, want empty", cleared)
+	}
+}
+
+func TestQueueReleaseClearsStaleClaimAndAbort(t *testing.T) {
+	q := newTestQueue()
+	q.push(queueItem{text: "claimed follow", user: true, followUp: true})
+	if _, ok := q.next(); !ok {
+		t.Fatal("next did not pop the queued item")
+	}
+	q.abort()
+	if !q.takeAborted() {
+		t.Fatal("abort did not set the aborted flag")
+	}
+	q.release()
+	q.push(queueItem{text: "next prompt", user: true})
+	if _, ok := q.next(); !ok {
+		t.Fatal("next did not pop the next prompt")
+	}
+	if q.takeAborted() {
+		t.Fatal("release left the aborted flag set")
+	}
+	q.release()
+	if _, prompting, removed := q.abort(); prompting || len(removed) != 0 {
+		t.Fatalf("abort after release = %v, %+v", prompting, removed)
 	}
 }
 
@@ -224,6 +248,31 @@ func TestHostAbortRestoresClaimedAndSkipsPrompt(t *testing.T) {
 	if got := len(f.fake.Prompts()); got != before {
 		t.Fatalf("prompts = %d, want %d", got, before)
 	}
+}
+
+func TestHostAbortIdleAfterCommandReleaseDoesNotSkipPrompt(t *testing.T) {
+	var log eventLog
+	f := newFixture(t, func(opts *Options) { opts.Events = log.sink })
+	host := f.host
+	host.sendInput("/workflow-next", endmin.SendOpts{}, true)
+	acptest.WaitFor(t, 5*time.Second, func() bool {
+		host.queue.mu.Lock()
+		defer host.queue.mu.Unlock()
+		return len(host.queue.items) == 0 && host.queue.claimed == nil && !host.queue.prompting
+	}, "the command run to settle")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := host.Abort(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if log.count(EventQueueRestored) != 0 {
+		t.Fatal("idle abort restored an already finished command")
+	}
+	before := len(f.fake.Prompts())
+	host.sendInput("hello", endmin.SendOpts{}, true)
+	acptest.WaitFor(t, 5*time.Second, func() bool {
+		return len(f.fake.Prompts()) > before
+	}, "the prompt after an idle abort")
 }
 
 func TestHostTakeSteeringRequiresActiveSession(t *testing.T) {

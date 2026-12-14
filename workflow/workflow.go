@@ -640,7 +640,9 @@ func (h *Host) drive(ctx context.Context) {
 				return
 			}
 		}
-		if err := h.run(ctx, item); err != nil {
+		err := h.run(ctx, item)
+		h.queue.release()
+		if err != nil {
 			h.log.Debug("workflow: driver", "error", err)
 			h.emitError(h.SessionID(), err.Error())
 		}
