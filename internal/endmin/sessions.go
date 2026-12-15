@@ -78,7 +78,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 		return block, nil
 	}
 	switch ev.ToolName {
-	case ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowKnowledgeSearch,
+	case ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowKnowledgeSearch,
 		ToolWorkflowCheck, ToolWorkflowEvidence,
 		ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact:
 		return nil, nil

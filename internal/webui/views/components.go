@@ -455,7 +455,7 @@ func mcpToolVerb(name string) string {
 		return "Listed"
 	case "grep", "grep_search", "workflow_grep", "web_search", "ollama_web_search", "get_search_content", "code_symbols", "code_callers", "code_callees", "code_definition", "code_impact", "get_symbols":
 		return "Searched"
-	case "read", "read_file", "workflow_read":
+	case "read", "read_file", "workflow_read", "workflow_handoff_read":
 		return "Read"
 	case "bash":
 		return "Ran"

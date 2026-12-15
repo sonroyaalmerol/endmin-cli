@@ -6,16 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 type workflowReadParams struct {
@@ -52,6 +54,45 @@ func (e *Engine) workflowRead(raw json.RawMessage) (ToolResult, error) {
 		return ToolResult{}, err
 	}
 	return ToolResult{Text: windowWorkflowLines(string(data), params.Offset, params.Limit)}, nil
+}
+
+// workflowHandoffRead reads a stage handoff of the active run by stage name,
+// defaulting to the latest one before the current stage, through the same
+// readability gate and line window as workflow_read.
+func (e *Engine) workflowHandoffRead(raw json.RawMessage) (ToolResult, error) {
+	var params struct {
+		Stage  string `json:"stage"`
+		Offset int    `json:"offset"`
+		Limit  int    `json:"limit"`
+	}
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return ToolResult{}, err
+	}
+	marker, ok := e.liveMarker()
+	if !ok {
+		return ToolResult{}, errors.New(ErrNoActiveStage)
+	}
+	stage := -1
+	if name := strings.ToLower(strings.TrimSpace(params.Stage)); name != "" {
+		if stage = slices.Index(workflow.StageNames, name); stage < 0 {
+			return ToolResult{}, fmt.Errorf(ErrUnknownHandoffStageFmt, params.Stage)
+		}
+	} else {
+		for s := marker.Stage - 1; s >= 0; s-- {
+			if _, err := e.store.ReadFile(e.store.ArtifactPath(marker.ID, s)); err == nil {
+				stage = s
+				break
+			}
+		}
+		if stage < 0 {
+			return ToolResult{}, errors.New(ErrNoHandoffYet)
+		}
+	}
+	read, err := json.Marshal(workflowReadParams{Path: e.store.ArtifactPath(marker.ID, stage), Offset: params.Offset, Limit: params.Limit})
+	if err != nil {
+		return ToolResult{}, err
+	}
+	return e.workflowRead(read)
 }
 
 func windowWorkflowLines(text string, offset, limit int) string {

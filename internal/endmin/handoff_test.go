@@ -275,3 +275,26 @@ func handoffEnum(t *testing.T, desc endmin.Description) []string {
 func equalStrings(a, b []string) bool {
 	return strings.Join(a, ",") == strings.Join(b, ",")
 }
+
+func TestWorkflowHandoffReadResolvesStagesByName(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.execute("workflow_handoff_read", `{}`); err == nil {
+		t.Fatal("read a handoff with no active stage")
+	}
+	e.startResearch(startPrompt)
+	if _, err := e.execute("workflow_handoff_read", `{}`); err == nil || err.Error() != endmin.ErrNoHandoffYet {
+		t.Fatalf("research default = %v, want %q", err, endmin.ErrNoHandoffYet)
+	}
+	e.advanceTo(workflow.StagePlan)
+	latest, err := e.execute("workflow_handoff_read", `{}`)
+	if err != nil || !strings.Contains(latest.Text, "Handoff design") {
+		t.Fatalf("default = %+v, %v; want the design handoff", latest, err)
+	}
+	research, err := e.execute("workflow_handoff_read", `{"stage":"research"}`)
+	if err != nil || !strings.Contains(research.Text, "Handoff research") {
+		t.Fatalf("research = %+v, %v", research, err)
+	}
+	if _, err := e.execute("workflow_handoff_read", `{"stage":"review"}`); err == nil {
+		t.Fatal("an unknown stage was accepted")
+	}
+}

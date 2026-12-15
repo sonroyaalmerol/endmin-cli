@@ -15,10 +15,10 @@ var _ ListItem = (*ToolItem)(nil)
 
 func TestToolDisplayName(t *testing.T) {
 	cases := map[string]string{
-		"Run mcp_workflow_workflow_read":            "workflow_read",
-		"mcp_fs_read_file":                          "read_file",
-		"Run ls -la":                                "Run ls -la",
-		"Edit foo.go":                               "Edit foo.go",
+		"Run mcp_workflow_workflow_read": "workflow_read",
+		"mcp_fs_read_file":               "read_file",
+		"Run ls -la":                     "Run ls -la",
+		"Edit foo.go":                    "Edit foo.go",
 		"Run mcp_workflow_workflow_read /README.md": "workflow_read /README.md",
 	}
 	for input, want := range cases {

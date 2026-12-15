@@ -5,14 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type Config struct {
@@ -51,8 +52,8 @@ type InputEvent struct {
 }
 
 type InputResult struct {
-	Action    InputAction       `json:"action,omitempty"`
-	Text      string            `json:"text,omitempty"`
+	Action    InputAction    `json:"action,omitempty"`
+	Text      string         `json:"text,omitempty"`
 	SendAfter *spec.SendSpec `json:"sendAfter,omitempty"`
 }
 
@@ -181,6 +182,8 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return e.workflowHandoff(ctx, params)
 	case ToolWorkflowRead:
 		return e.workflowRead(params)
+	case ToolWorkflowHandoffRead:
+		return e.workflowHandoffRead(params)
 	case ToolWorkflowLs:
 		return e.workflowLs(params)
 	case ToolWorkflowGrep:
@@ -510,23 +513,23 @@ func ToolSets(desc Description) (all, active []string) {
 func StageTools(stage int) []string {
 	switch stage {
 	case workflow.StageResearch:
-		wanted := []string{"read", "read_file", ToolDiscoverWorkerName, ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep}
+		wanted := []string{"read", "read_file", ToolDiscoverWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
 		wanted = append(wanted, ResearchListTools...)
 		wanted = append(wanted, ResearchWebTools...)
 		return wanted
 	case workflow.StageDesign, workflow.StagePlan:
-		wanted := []string{"read", "read_file", ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep}
+		wanted := []string{"read", "read_file", llm.GitInspectToolName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
 		wanted = append(wanted, ResearchListTools...)
 		return wanted
 	case workflow.StageExecute:
-		return []string{"bash", "read", "read_file", "glob_files", "grep_search", "ls", "grep", "find", ToolImplementWorkerName, ToolRefineWorkerName, ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep}
+		return []string{"bash", llm.GitInspectToolName, llm.GoCheckToolName, "read", "read_file", "glob_files", "grep_search", "ls", "grep", "find", ToolImplementWorkerName, ToolRefineWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
 	}
 	return nil
 }
 
-var exposedToolNames = []string{ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowKnowledgeSearch, ToolWorkflowCheck, ToolWorkflowEvidence, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolRefineWorkerName}
+var exposedToolNames = []string{ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowKnowledgeSearch, ToolWorkflowCheck, ToolWorkflowEvidence, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolRefineWorkerName}
 
-var ownToolNames = []string{ToolImplementWorkerName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
+var ownToolNames = []string{ToolImplementWorkerName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
 
 var nativeToolNames = map[string]string{
 	"read_file":                  "read",
@@ -629,23 +632,24 @@ const (
 )
 
 const (
-	schemaWorkflowStart     = `{"type":"object","required":["task"],"properties":{"task":{"type":"string","minLength":1,"maxLength":%d},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"context":{"type":"string","maxLength":%d,"description":%s}}}`
-	schemaWorkflowControl   = `{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["jump","pause","resume","stop"]},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"brief":{"type":"string","maxLength":%d,"description":%s}}}`
-	schemaWorkflowHandoff   = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":%s,"description":%s}}}`
-	schemaDiscoverWorker    = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":8000,"description":%s},"model":{"type":"string","minLength":1,"maxLength":200,"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s}},"additionalProperties":false}`
-	schemaImplementWorker   = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":16384,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
-	schemaRefineWorker      = `{"type":"object","properties":{"focus":{"type":"string","maxLength":4000,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
-	schemaWorkflowRead      = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
-	schemaWorkflowLs        = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1}}}`
-	schemaWorkflowGrep      = `{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string","minLength":1},"path":{"type":"string"}}}`
-	schemaWorkflowKnowledge = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":500},"k":{"type":"integer","minimum":1,"maximum":10},"scope":{"type":"string","enum":["run","project"]}}}`
-	schemaCodeSymbols       = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":200},"limit":{"type":"integer","minimum":1,"maximum":100}}}`
-	schemaGetSymbols        = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`
-	schemaCodeSymbol        = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300}}}`
-	schemaCodeGraph         = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5}}}`
-	schemaCodeImpact        = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"symbols":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"diff":{"type":"boolean"}}}`
-	schemaWorkflowCheck     = `{"type":"object","additionalProperties":false,"properties":{"checks":{"type":"array","items":{"type":"string","minLength":1,"maxLength":80},"maxItems":16},"scope":{"type":"string","enum":["impacted","all"]},"coverage":{"type":"boolean"}}}`
-	schemaWorkflowEvidence  = `{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","minLength":1,"maxLength":80}}}`
+	schemaWorkflowStart       = `{"type":"object","required":["task"],"properties":{"task":{"type":"string","minLength":1,"maxLength":%d},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"context":{"type":"string","maxLength":%d,"description":%s}}}`
+	schemaWorkflowControl     = `{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["jump","pause","resume","stop"]},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"brief":{"type":"string","maxLength":%d,"description":%s}}}`
+	schemaWorkflowHandoff     = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":%s,"description":%s}}}`
+	schemaDiscoverWorker      = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":8000,"description":%s},"model":{"type":"string","minLength":1,"maxLength":200,"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s}},"additionalProperties":false}`
+	schemaImplementWorker     = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":16384,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
+	schemaRefineWorker        = `{"type":"object","properties":{"focus":{"type":"string","maxLength":4000,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
+	schemaWorkflowHandoffRead = `{"type":"object","additionalProperties":false,"properties":{"stage":{"type":"string","enum":["research","design","plan","execute"]},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
+	schemaWorkflowRead        = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
+	schemaWorkflowLs          = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1}}}`
+	schemaWorkflowGrep        = `{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string","minLength":1},"path":{"type":"string"}}}`
+	schemaWorkflowKnowledge   = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":500},"k":{"type":"integer","minimum":1,"maximum":10},"scope":{"type":"string","enum":["run","project"]}}}`
+	schemaCodeSymbols         = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":200},"limit":{"type":"integer","minimum":1,"maximum":100}}}`
+	schemaGetSymbols          = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`
+	schemaCodeSymbol          = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300}}}`
+	schemaCodeGraph           = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5}}}`
+	schemaCodeImpact          = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"symbols":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"diff":{"type":"boolean"}}}`
+	schemaWorkflowCheck       = `{"type":"object","additionalProperties":false,"properties":{"checks":{"type":"array","items":{"type":"string","minLength":1,"maxLength":80},"maxItems":16},"scope":{"type":"string","enum":["impacted","all"]},"coverage":{"type":"boolean"}}}`
+	schemaWorkflowEvidence    = `{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","minLength":1,"maxLength":80}}}`
 )
 
 func jsonString(text string) string {
@@ -735,6 +739,13 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 			Description:   ToolWorkflowReadDesc,
 			DefaultActive: inactive(),
 			Parameters:    json.RawMessage(schemaWorkflowRead),
+		},
+		{
+			Name:          ToolWorkflowHandoffRead,
+			Label:         ToolWorkflowHandoffReadLabel,
+			Description:   ToolWorkflowHandoffReadDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaWorkflowHandoffRead),
 		},
 		{
 			Name:          ToolWorkflowLs,

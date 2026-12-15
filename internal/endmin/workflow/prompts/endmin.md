@@ -76,6 +76,16 @@ error to retry.
 - Runs live under `ENDMIN_DIR/workflows/endmin/runs/<run id>/`; read a stage's
   saved handoff there when the user asks what was decided.
 
+## Tools over shell
+
+- Use the dedicated tool whenever one exists, never its shell equivalent: `read_file` over
+  cat/head/tail/sed -n, `grep_search` over grep/rg, `glob_files` and `ls` over find,
+  `edit_file` and `write` over shell rewrites, `git_inspect` over git status/diff/log/show,
+  `go_check` over go build/vet/test, and `workflow_handoff_read` (by stage name) over
+  building handoff paths for `workflow_read`.
+- Keep `bash` for what no tool expresses: formatters, other toolchains, flags a tool lacks.
+  Do not chain commands with `echo` separators; issue independent tool calls together.
+
 ## Token economy
 
 - Do not restate the task, narrate upcoming steps, or recap tool results the user can see.

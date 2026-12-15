@@ -2,18 +2,21 @@ package llm
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -22,6 +25,13 @@ const (
 	EditToolName  = "edit"
 	WriteToolName = "write"
 	BashToolName  = "bash"
+
+	GitInspectToolName = "git_inspect"
+	GoCheckToolName    = "go_check"
+
+	defaultGitLogLimit = 20
+	maxGitLogLimit     = 200
+	maxCheckFailLines  = 200
 
 	maxGrepFileBytes = 1 << 20
 	maxListingLines  = 2000
@@ -182,6 +192,8 @@ func builtinTools(w workspace) []Tool {
 		globFilesTool(localTools),
 		grepSearchTool(localTools),
 		editFileTool(writeTools),
+		gitInspectTool(localTools),
+		goCheckTool(writeTools),
 	}
 }
 
@@ -396,7 +408,7 @@ type bashArgs struct {
 func bashTool(w workspace) Tool {
 	return Tool{
 		Name:        BashToolName,
-		Description: "Run a bash command in the workspace root. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The workflow store mount is not visible to bash. Use it for builds, tests, formatters and git; read, search and edit files with read_file, glob_files, grep_search and edit_file, because the shell guard warns about or refuses shell file work.",
+		Description: "Run a bash command in the workspace root. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The workflow store mount is not visible to bash. Use it only for what no dedicated tool expresses: inspect git with git_inspect, run Go build, vet and test with go_check, and read, search and edit files with read_file, glob_files, grep_search and edit_file. The shell guard warns about or refuses shell work a tool covers.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var parsed bashArgs
@@ -515,4 +527,182 @@ func ScopeTruncatePrompt(prompt string, maxChars int) string {
 	}
 	head := maxChars - promptTailChars - len(ellipsis)
 	return string(runes[:head]) + promptEllipsis + string(runes[len(runes)-promptTailChars:])
+}
+
+type gitInspectArgs struct {
+	Action string   `json:"action"`
+	Ref    string   `json:"ref,omitempty"`
+	Paths  []string `json:"paths,omitempty"`
+	Staged bool     `json:"staged,omitempty"`
+	Stat   bool     `json:"stat,omitempty"`
+	Limit  int      `json:"limit,omitempty"`
+}
+
+// gitInspectTool answers the read-only git questions workers otherwise ask
+// through bash: status, diff, log and show. It runs git directly, never
+// through a shell, and disables external diff, textconv and fsmonitor
+// programs so inspecting a repository cannot execute anything it configures.
+func gitInspectTool(w workspace) Tool {
+	return Tool{
+		ToolSpec: ToolSpec{
+			Name:        GitInspectToolName,
+			Description: "Inspect the repository with git, read-only. status: short status with branch. diff: working tree changes (staged for the index, ref to compare against a commit, stat for a summary). log: one line per commit, newest first (limit, default 20). show: one commit (ref, default HEAD), as a stat summary unless paths narrow it. paths restricts any action to those files or directories.",
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["status","diff","log","show"]},"ref":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"staged":{"type":"boolean"},"stat":{"type":"boolean"},"limit":{"type":"integer","minimum":1}}}`),
+		},
+		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
+			var args gitInspectArgs
+			if err := DecodeArgs(raw, &args); err != nil {
+				return "", err
+			}
+			argv, err := gitInspectArgv(args)
+			if err != nil {
+				return "", err
+			}
+			result, err := base.RunCommand(ctx, w.root, argv, w.env, defaultBashTimeout, maxToolTextBytes)
+			if err != nil {
+				return "", err
+			}
+			if result.Code != 0 {
+				return bashReport(result), nil
+			}
+			out := strings.TrimRight(result.Stdout, "\n")
+			if out == "" {
+				return "(no output)", nil
+			}
+			return ClipToolText(out), nil
+		},
+	}
+}
+
+func gitInspectArgv(args gitInspectArgs) ([]string, error) {
+	ref := strings.TrimSpace(args.Ref)
+	if strings.HasPrefix(ref, "-") {
+		return nil, errors.New("ref must name a commit, not an option")
+	}
+	argv := []string{"git", "--no-pager", "-c", "core.fsmonitor=false", "-c", "diff.external=", "-c", "color.ui=never"}
+	switch args.Action {
+	case "status":
+		argv = append(argv, "status", "--short", "--branch")
+	case "diff":
+		argv = append(argv, "diff", "--no-ext-diff", "--no-textconv")
+		if args.Staged {
+			argv = append(argv, "--cached")
+		}
+		if args.Stat {
+			argv = append(argv, "--stat")
+		}
+		if ref != "" {
+			argv = append(argv, ref)
+		}
+	case "log":
+		limit := args.Limit
+		if limit <= 0 {
+			limit = defaultGitLogLimit
+		}
+		argv = append(argv, "log", "--oneline", "--decorate=short", "-n", strconv.Itoa(min(limit, maxGitLogLimit)))
+		if ref != "" {
+			argv = append(argv, ref)
+		}
+	case "show":
+		argv = append(argv, "show", "--no-ext-diff", "--no-textconv")
+		if args.Stat || len(args.Paths) == 0 {
+			argv = append(argv, "--stat")
+		}
+		argv = append(argv, cmp.Or(ref, "HEAD"))
+	default:
+		return nil, fmt.Errorf("unknown action %q: use status, diff, log or show", args.Action)
+	}
+	if len(args.Paths) > 0 {
+		argv = append(argv, "--")
+		argv = append(argv, args.Paths...)
+	}
+	return argv, nil
+}
+
+type goCheckArgs struct {
+	Kind      string   `json:"kind"`
+	Packages  []string `json:"packages,omitempty"`
+	Run       string   `json:"run,omitempty"`
+	TimeoutMS int      `json:"timeoutMs,omitempty"`
+}
+
+// goCheckTool runs go build, vet or test and reports only what failed, so a
+// passing check costs one line instead of the whole compiler or test output.
+func goCheckTool(w workspace) Tool {
+	return Tool{
+		ToolSpec: ToolSpec{
+			Name:        GoCheckToolName,
+			Description: "Run a Go check in the workspace root: build, vet or test. packages defaults to ./...; run is a go test -run pattern. Reports a one-line pass, or only the failing lines (compiler and vet diagnostics, failing tests and their output, panics).",
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["build","vet","test"]},"packages":{"type":"array","items":{"type":"string"}},"run":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1}}}`),
+		},
+		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
+			var args goCheckArgs
+			if err := DecodeArgs(raw, &args); err != nil {
+				return "", err
+			}
+			argv, err := goCheckArgv(args)
+			if err != nil {
+				return "", err
+			}
+			timeout := defaultBashTimeout
+			if args.TimeoutMS > 0 {
+				timeout = min(time.Duration(args.TimeoutMS)*time.Millisecond, maxBashTimeout)
+			}
+			result, err := base.RunCommand(ctx, w.root, argv, w.env, timeout, maxToolTextBytes)
+			if err != nil {
+				return "", err
+			}
+			return goCheckReport(strings.Join(argv, " "), result), nil
+		},
+	}
+}
+
+func goCheckArgv(args goCheckArgs) ([]string, error) {
+	packages := args.Packages
+	if len(packages) == 0 {
+		packages = []string{"./..."}
+	}
+	for _, pkg := range packages {
+		if strings.HasPrefix(strings.TrimSpace(pkg), "-") {
+			return nil, errors.New("packages must be import paths or patterns, not flags")
+		}
+	}
+	var argv []string
+	switch args.Kind {
+	case "build", "vet":
+		argv = []string{"go", args.Kind}
+	case "test":
+		argv = []string{"go", "test", "-count=1"}
+		if run := strings.TrimSpace(args.Run); run != "" {
+			argv = append(argv, "-run", run)
+		}
+	default:
+		return nil, fmt.Errorf("unknown kind %q: use build, vet or test", args.Kind)
+	}
+	return append(argv, packages...), nil
+}
+
+// goCheckReport keeps the lines that explain a failure: diagnostics, failing
+// tests with their output, panics and FAIL summaries. ok and no-test-files
+// lines are dropped.
+func goCheckReport(command string, result base.RunResult) string {
+	if result.Code == 0 && result.ContextErr == nil {
+		return command + ": pass"
+	}
+	lines := make([]string, 0, 32)
+	for _, line := range strings.Split(result.Stdout+"\n"+result.Stderr, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "ok ") || strings.HasPrefix(trimmed, "ok\t") || strings.HasPrefix(trimmed, "?") || strings.HasPrefix(trimmed, "=== RUN") || strings.HasPrefix(trimmed, "--- PASS") || strings.HasPrefix(trimmed, "PASS") {
+			continue
+		}
+		lines = append(lines, line)
+		if len(lines) == maxCheckFailLines {
+			lines = append(lines, "[more failure lines omitted]")
+			break
+		}
+	}
+	if errors.Is(result.ContextErr, context.DeadlineExceeded) {
+		lines = append(lines, "command killed: timeout")
+	}
+	return fmt.Sprintf("%s: fail (exit %d)\n%s", command, result.Code, strings.Join(lines, "\n"))
 }

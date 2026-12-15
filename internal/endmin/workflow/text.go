@@ -138,9 +138,9 @@ const (
 	ErrNoSavedHandoff     = "This stage has not saved a handoff yet"
 	ErrReadHandoffInvalid = "Expected a nonempty Markdown handoff"
 
-	ErrReadNotExist         = "That file does not exist. Check the path; earlier handoffs live under the run's NN_stage/output/ folders."
+	ErrReadNotExist         = "That file does not exist. Check the path, or read earlier handoffs with workflow_handoff_read by stage name."
 	ErrWorkspaceNotExistFmt = "No such file in the workspace: %s. Use discover_worker to locate files."
-	ErrRunNotExistFmt       = "No such file: %s. Check the path; earlier handoffs live under the run's NN_stage/output/ folders."
+	ErrRunNotExistFmt       = "No such file: %s. Check the path, or read earlier handoffs with workflow_handoff_read by stage name."
 	ErrReadResearchBlocked  = "Research reads repository source through discover_worker"
 	ErrReadStageBlocked     = "That path is not readable in this stage; readable are the task, run notes, earlier handoffs and project files"
 	ErrListResearchBlocked  = "Research lists only paths outside the repository and its parent directories"
@@ -148,7 +148,7 @@ const (
 
 	NextDiscover        = `call discover_worker {"task":"<what you need>"}`
 	NextResearchOutside = "use read/ls on paths outside the workspace or the web tools; note in your handoff that source discovery was unavailable"
-	NextResearchHandoff = "read the research handoff with workflow_read 01_research/output/"
+	NextResearchHandoff = "read the research handoff with workflow_handoff_read stage research"
 	NextExecuteWrites   = "writes happen in Execute; record the intended change in your handoff"
 	NextRunFilesFmt     = "read this run's files with workflow_read runs/%s/01_research/output/"
 

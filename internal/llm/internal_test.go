@@ -15,6 +15,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestEditFileDiffLineCountChanges(t *testing.T) {
@@ -700,5 +701,75 @@ func TestSearchToolsReturnWalkErrors(t *testing.T) {
 				t.Fatalf("err = %v, want context.Canceled", err)
 			}
 		})
+	}
+}
+
+func TestGitInspectArgvRejectsOptionInjection(t *testing.T) {
+	if _, err := gitInspectArgv(gitInspectArgs{Action: "diff", Ref: "--output=/tmp/x"}); err == nil {
+		t.Fatal("a ref that is an option was accepted")
+	}
+	if _, err := gitInspectArgv(gitInspectArgs{Action: "push"}); err == nil {
+		t.Fatal("an unknown action was accepted")
+	}
+	argv, err := gitInspectArgv(gitInspectArgs{Action: "diff", Paths: []string{"-p"}})
+	if err != nil || argv[len(argv)-2] != "--" {
+		t.Fatalf("paths are not separated by --: %v %v", argv, err)
+	}
+	if _, err := goCheckArgv(goCheckArgs{Kind: "test", Packages: []string{"-exec=sh"}}); err == nil {
+		t.Fatal("a package that is a flag was accepted")
+	}
+}
+
+func TestGitInspectToolReadsARepository(t *testing.T) {
+	testkit.RequireGit(t)
+	dir := t.TempDir()
+	testkit.Git(t, dir, "init", "-q")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Git(t, dir, "add", "-A")
+	testkit.Git(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first commit")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("two\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tool := gitInspectTool(workspace{root: dir})
+	for action, want := range map[string]string{"status": " M a.txt", "diff": "+two", "log": "first commit", "show": "a.txt"} {
+		out, err := tool.Run(t.Context(), json.RawMessage(`{"action":"`+action+`"}`))
+		if err != nil || !strings.Contains(out, want) {
+			t.Fatalf("%s = %q, %v; want %q", action, out, err, want)
+		}
+	}
+}
+
+func TestGoCheckReportKeepsOnlyFailures(t *testing.T) {
+	if got := goCheckReport("go test ./...", base.RunResult{Stdout: "ok  \tpkg/a\t0.1s\n"}); got != "go test ./...: pass" {
+		t.Fatalf("pass report = %q", got)
+	}
+	got := goCheckReport("go test ./...", base.RunResult{Code: 1, Stdout: "ok  \tpkg/a\t0.1s\n?   \tpkg/b\t[no test files]\n--- FAIL: TestX (0.00s)\n    x_test.go:9: boom\nFAIL\tpkg/c\t0.2s\n"})
+	if strings.Contains(got, "pkg/a") || strings.Contains(got, "pkg/b") || !strings.Contains(got, "x_test.go:9: boom") || !strings.Contains(got, "FAIL\tpkg/c") {
+		t.Fatalf("fail report = %q", got)
+	}
+}
+
+func TestShellGuardRedirectsOnlyExpressibleDevCommands(t *testing.T) {
+	for command, want := range map[string]string{
+		"git status":               "git_inspect",
+		"git diff --stat -- a.go":  "git_inspect",
+		"go test -run TestX ./pkg": "go_check",
+		"go vet ./...":             "go_check",
+		"go test -race ./...":      "",
+		"git diff --name-only":     "",
+		"git diff | head":          "",
+		"go build ./... && go vet": "",
+		"git commit -m x":          "",
+	} {
+		notices := shellGuardNotices(command)
+		got := ""
+		if len(notices) > 0 {
+			got = notices[0]
+		}
+		if (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Fatalf("%q notices = %v, want %q", command, notices, want)
+		}
 	}
 }

@@ -580,7 +580,7 @@ func messageBytes(messages []Message) int {
 }
 
 func gatedTool(name string) bool {
-	return name == WriteToolName || name == EditToolName || name == EditFileToolName || name == BashToolName
+	return name == WriteToolName || name == EditToolName || name == EditFileToolName || name == BashToolName || name == GoCheckToolName
 }
 
 func toolText(err error) string {

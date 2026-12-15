@@ -39,7 +39,13 @@ func ShellGuardCheck(mode, command string) ([]string, bool) {
 
 func shellGuardNotices(command string) []string {
 	notices := make([]string, 0, maxShellGuardNotices)
-	collectShellGuardNotices(splitShellSegments(command), 0, &notices)
+	segments := splitShellSegments(command)
+	if len(segments) == 1 {
+		if tool, ok := devToolFor(segments[0]); ok {
+			return append(notices, "[shell-guard] `"+clipShellSegment(segments[0].text)+"`: use "+tool+" instead")
+		}
+	}
+	collectShellGuardNotices(segments, 0, &notices)
 	return notices
 }
 
@@ -756,4 +762,47 @@ func onlyMutatingFind(args []string) bool {
 		}
 	}
 	return mutating
+}
+
+// devToolFor names the dedicated tool for a command that is only a git
+// inspection or a Go check the tool can express exactly. Pipelines, compound
+// commands and flags the tool lacks (-race, -tags, --name-only) are left to
+// bash.
+func devToolFor(segment shellSegment) (string, bool) {
+	fields := shellFields(segment.text)
+	if segment.piped || len(fields) < 2 {
+		return "", false
+	}
+	argv0, args := shellBaseName(fields[0]), fields[1:]
+	switch argv0 {
+	case "git":
+		switch args[0] {
+		case "status", "diff", "log", "show":
+			return GitInspectToolName, onlyFlags(args[1:], "--short", "-s", "--branch", "-b", "--cached", "--staged", "--stat", "--oneline", "-n", "--")
+		}
+	case "go":
+		switch args[0] {
+		case "build", "vet", "test":
+			return GoCheckToolName, onlyFlags(args[1:], "-run", "-count=1", "-v")
+		}
+	}
+	return "", false
+}
+
+// onlyFlags reports whether every flag in args is one of allowed. -n and -run
+// take a value, which is not itself checked as a flag.
+func onlyFlags(args []string, allowed ...string) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if !slices.Contains(allowed, arg) {
+			return false
+		}
+		if arg == "-n" || arg == "-run" {
+			i++
+		}
+	}
+	return true
 }
