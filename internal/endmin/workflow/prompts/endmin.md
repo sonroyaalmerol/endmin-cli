@@ -75,3 +75,14 @@ error to retry.
   `stop`.
 - Runs live under `ENDMIN_DIR/workflows/endmin/runs/<run id>/`; read a stage's
   saved handoff there when the user asks what was decided.
+
+## Token economy
+
+- Do not restate the task, narrate upcoming steps, or recap tool results the user can see.
+- Locate before reading: search or list symbols first, then read only the line ranges you
+  need. Do not re-read unchanged files.
+- Issue independent tool calls together in one turn.
+- Brief workers with what they need and nothing else: the step, its constraints, file
+  paths and line references, not pasted file contents or diffs.
+- Keep handoffs and final replies to terse bullets: results, evidence by path and line,
+  open risks. No filler, hedging or closing pleasantries.

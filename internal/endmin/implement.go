@@ -487,7 +487,7 @@ const (
 	implementerPromptPlanFmt         = "Plan (context only; implement only the step or fix assigned in Orchestrator instructions below):\n%s"
 	implementerPromptInstructionsFmt = "Orchestrator instructions (these take precedence for this pass):\n%s"
 	implementerPromptDirect          = "Make the changes directly: do not write a plan document, ask for approval, or start subagents, background tasks, or timers."
-	implementerPromptReport          = "Finish with a concise report (at most 400 words): files changed, checks run with results, deviations from the plan and why, and anything unfinished or uncertain. Do not claim checks you did not run."
+	implementerPromptReport          = "Finish with a terse bullet report (at most 200 words): files changed, checks run with results, deviations from the plan and why, and anything unfinished or uncertain. Do not claim checks you did not run."
 )
 
 func ImplementerPrompt(task, plan, instructions string) string {
