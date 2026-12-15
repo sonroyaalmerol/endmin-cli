@@ -8,8 +8,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 type commandDef struct {
@@ -148,7 +148,7 @@ func commandList() []compItem {
 	for _, command := range localCommands {
 		commands = append(commands, compItem{name: command.name, desc: command.desc})
 	}
-	for _, name := range workflow.Commands() {
+	for _, name := range core.Commands() {
 		commands = append(commands, compItem{name: "/" + name})
 	}
 	return commands
@@ -182,7 +182,7 @@ func workflowCommand(text string) (string, bool) {
 	if len(fields) == 0 {
 		return "", false
 	}
-	for _, name := range workflow.Commands() {
+	for _, name := range core.Commands() {
 		if fields[0] == "/"+name {
 			return fields[0], true
 		}

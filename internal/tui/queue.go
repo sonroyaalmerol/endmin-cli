@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-
 	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 

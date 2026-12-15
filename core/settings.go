@@ -6,7 +6,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 type runDefaults struct {
@@ -45,12 +44,12 @@ func resolveRunDefaults(task Task, opt options, values settingValues) runDefault
 
 func resolveWorkflowType(task Task, setting string) string {
 	if task.WorkflowType != "" {
-		return workflow.NormalizeType(task.WorkflowType)
+		return NormalizeType(task.WorkflowType)
 	}
 	if task.Resume != nil {
-		return workflow.NormalizeType(task.Resume.WorkflowType)
+		return NormalizeType(task.Resume.WorkflowType)
 	}
-	return workflow.NormalizeType(setting)
+	return NormalizeType(setting)
 }
 
 func firstNonEmpty(values ...string) string {

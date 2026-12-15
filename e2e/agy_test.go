@@ -12,7 +12,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 func TestAgyResearchTurn(t *testing.T) {
@@ -36,7 +35,7 @@ func TestAgyResearchTurn(t *testing.T) {
 	c, err := core.New(
 		core.WithAgentDir(t.TempDir()),
 		core.WithAgyPath("agy"),
-		core.WithBridgeCommand(workflow.BridgeCommand{Path: bin, Args: []string{"mcp-bridge"}}),
+		core.WithBridgeCommand(core.BridgeCommand{Path: bin, Args: []string{"mcp-bridge"}}),
 		core.WithLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))),
 	)
 	if err != nil {

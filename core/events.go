@@ -4,10 +4,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
-
-type Queue = workflow.Queue
 
 type Subscription = base.Subscription[Event]
 

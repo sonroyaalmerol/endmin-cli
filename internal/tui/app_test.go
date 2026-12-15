@@ -16,7 +16,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 func newStyles() styles.Styles {
@@ -495,7 +494,7 @@ func TestCommandsAndFileCompletion(t *testing.T) {
 	}
 
 	m.ed.reset()
-	names := workflow.Commands()
+	names := core.Commands()
 	m = step(t, m, typeKey('/', "/"))
 	for _, char := range "workflow" {
 		m = step(t, m, typeKey(char, string(char)))

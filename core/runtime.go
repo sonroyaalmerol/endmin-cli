@@ -14,7 +14,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 // backendBuffer bounds what one backend subprocess may report back, mirroring the
@@ -122,7 +121,7 @@ func (c *Core) commandRunner() agent.BackendCommandRunner {
 // backendCommandRunner runs one captured subprocess for a backend that needs a
 // command: an agy model listing or an agy worker turn.
 type backendCommandRunner struct {
-	runner workflow.Runner
+	runner Runner
 }
 
 // Run executes the command and returns its captured output, forwarding stdin so a
@@ -154,7 +153,7 @@ type runtimeManager struct {
 	onStart func(*agent.Runtime)
 }
 
-var _ workflow.RuntimeManager = (*runtimeManager)(nil)
+var _ RuntimeManager = (*runtimeManager)(nil)
 
 // Resolve maps a model key to the runtime that serves it and the model id the
 // transport expects.
@@ -172,21 +171,21 @@ func (m *runtimeManager) Resolve(modelKey string) (string, string, error) {
 // model — the first session of a run that picks its model later — the first
 // policy-allowed backend starts, preferring antigravity, and the returned handle
 // names the key it started so the host can reuse it.
-func (m *runtimeManager) Start(ctx context.Context, runtimeKey string, modelKey string) (workflow.RuntimeHandle, error) {
+func (m *runtimeManager) Start(ctx context.Context, runtimeKey string, modelKey string) (RuntimeHandle, error) {
 	b, err := m.backend(runtimeKey, modelKey)
 	if err != nil {
-		return workflow.RuntimeHandle{}, err
+		return RuntimeHandle{}, err
 	}
 	spec, err := b.PrepareRuntime(ctx, m.runtimeEnv())
 	if err != nil {
-		return workflow.RuntimeHandle{}, err
+		return RuntimeHandle{}, err
 	}
 	rt, err := m.core.newRuntimeFromSpec(ctx, spec, m.cwd, m.addDirs)
 	if err != nil {
 		if spec.Cleanup != nil {
 			spec.Cleanup()
 		}
-		return workflow.RuntimeHandle{}, err
+		return RuntimeHandle{}, err
 	}
 	// The run attaches here, so a runtime started by a model switch mid-run is
 	// subscribed and can answer permissions like the first one. A runtime started
@@ -194,7 +193,7 @@ func (m *runtimeManager) Start(ctx context.Context, runtimeKey string, modelKey 
 	if cb := m.callback(); cb != nil {
 		cb(rt)
 	}
-	return workflow.RuntimeHandle{
+	return RuntimeHandle{
 		Runtime: rt,
 		Profile: profileForSpec(spec),
 		Cleanup: spec.Cleanup,
@@ -244,14 +243,14 @@ func (m *runtimeManager) backend(runtimeKey, modelKey string) (agent.Backend, er
 		if b, ok := m.defaultBackend(); ok {
 			return b, nil
 		}
-		return nil, fmt.Errorf("%w: no backend is allowed for this run", workflow.ErrNoRuntime)
+		return nil, fmt.Errorf("%w: no backend is allowed for this run", ErrNoRuntime)
 	}
 	for _, b := range m.reg.Backends() {
 		if b.RuntimeKey() == key {
 			return b, nil
 		}
 	}
-	return nil, fmt.Errorf("%w: no backend serves the runtime %q", workflow.ErrNoRuntime, key)
+	return nil, fmt.Errorf("%w: no backend serves the runtime %q", ErrNoRuntime, key)
 }
 
 // defaultBackend is the backend a run starts when it has no model to resolve.
@@ -293,7 +292,7 @@ func (c *Core) probeRuntime(ctx context.Context, dir string) (*agent.Runtime, fu
 	}
 	b, ok := defaultBackendFor(c.registry(cfg))
 	if !ok {
-		return nil, nil, fmt.Errorf("%w: no backend is allowed for this run", workflow.ErrNoRuntime)
+		return nil, nil, fmt.Errorf("%w: no backend is allowed for this run", ErrNoRuntime)
 	}
 	spec, err := b.PrepareRuntime(ctx, c.probeEnv(dir))
 	if err != nil {
@@ -322,7 +321,7 @@ func (c *Core) probeEnv(dir string) agent.RuntimeEnv {
 		Home:        c.opts.home,
 		Cwd:         dir,
 		Env:         c.env(),
-		AgentSpec:   workflow.AgentSpec(),
+		AgentSpec:   AgentSpec(),
 		ModelConfig: c.modelConfigLoader(),
 		Secrets:     c.secrets(),
 		Doer:        c.opts.doer,
@@ -340,7 +339,7 @@ func (m *runtimeManager) runtimeEnv() agent.RuntimeEnv {
 		Cwd:         m.cwd,
 		AddDirs:     slices.Clone(m.addDirs),
 		Env:         m.core.env(),
-		AgentSpec:   workflow.AgentSpec(),
+		AgentSpec:   AgentSpec(),
 		ModelConfig: m.core.modelConfigLoader(),
 		Secrets:     m.core.secrets(),
 		Doer:        m.core.opts.doer,

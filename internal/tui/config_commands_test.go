@@ -1,11 +1,10 @@
 package tui
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/core"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 func runCommand(t *testing.T, m Model, text string) Model {

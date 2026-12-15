@@ -6,7 +6,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 type Entry struct {
@@ -49,11 +48,11 @@ func (r *Run) Checkpoint() Checkpoint {
 	}
 }
 
-func fromResume(resume *Resume) *workflow.Resume {
+func fromResume(resume *Resume) *HostResume {
 	if resume == nil {
 		return nil
 	}
-	return &workflow.Resume{
+	return &HostResume{
 		SessionID:   resume.SessionID,
 		Entries:     toEntries(resume.Entries),
 		Interrupted: resume.Interrupted,

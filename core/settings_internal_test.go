@@ -15,7 +15,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 func writeAgyStub(t *testing.T) string {
@@ -49,7 +48,7 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 				addDirs:           []string{},
 				permissionTimeout: agent.DefaultPermissionTimeout,
 				cancelGrace:       agent.DefaultCancelGrace,
-				workflowType:      workflow.TypeCoding,
+				workflowType:      TypeCoding,
 			},
 		},
 		{
@@ -69,7 +68,7 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 				cancelGrace:       time.Second,
 				steeringMode:      "all",
 				followUpMode:      "all",
-				workflowType:      workflow.TypeCoding,
+				workflowType:      TypeCoding,
 			},
 		},
 		{
@@ -97,7 +96,7 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 				cancelGrace:       2 * time.Second,
 				steeringMode:      "all",
 				followUpMode:      "all",
-				workflowType:      workflow.TypeCoding,
+				workflowType:      TypeCoding,
 			},
 		},
 		{
@@ -118,7 +117,7 @@ func TestResolveRunDefaultsPrecedence(t *testing.T) {
 				addDirs:           []string{flagDir, settingDir, taskDir},
 				permissionTimeout: agent.DefaultPermissionTimeout,
 				cancelGrace:       agent.DefaultCancelGrace,
-				workflowType:      workflow.TypeCoding,
+				workflowType:      TypeCoding,
 			},
 		},
 	}
@@ -172,8 +171,8 @@ func TestSettingValuesReadTheStorePerCall(t *testing.T) {
 	if empty.steeringMode != "one-at-a-time" || empty.followUpMode != "one-at-a-time" {
 		t.Fatalf("values = %+v, want the default delivery modes", empty)
 	}
-	if empty.workflowType != workflow.TypeCoding {
-		t.Fatalf("workflowType = %q, want %q", empty.workflowType, workflow.TypeCoding)
+	if empty.workflowType != TypeCoding {
+		t.Fatalf("workflowType = %q, want %q", empty.workflowType, TypeCoding)
 	}
 	if err := store.Set("default.effort", "high"); err != nil {
 		t.Fatal(err)

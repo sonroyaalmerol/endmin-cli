@@ -16,7 +16,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 func (s *Server) handleWorkspace(w http.ResponseWriter, r *http.Request) {
@@ -560,7 +559,7 @@ func statusFor(err error) int {
 	switch {
 	case errors.As(err, &primaryErr):
 		return http.StatusBadRequest
-	case errors.Is(err, workflow.ErrEmptyTask),
+	case errors.Is(err, core.ErrEmptyTask),
 		errors.Is(err, core.ErrInvalidOption),
 		errors.Is(err, agent.ErrInvalidOption),
 		errors.Is(err, core.ErrNilContext):
@@ -569,7 +568,7 @@ func statusFor(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, core.ErrNotFound),
 		errors.Is(err, agent.ErrNotFound),
-		errors.Is(err, workflow.ErrUIRequest):
+		errors.Is(err, core.ErrUIRequest):
 		return http.StatusNotFound
 	default:
 		return http.StatusInternalServerError

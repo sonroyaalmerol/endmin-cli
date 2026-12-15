@@ -19,7 +19,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 const (
@@ -58,9 +57,9 @@ type State struct {
 	// Driver is deprecated and always empty: every provider is just a model now,
 	// so a run no longer has one transport. It stays in the payload until the
 	// remaining UI readers stop asking for it.
-	Driver   string         `json:"driver,omitempty"`
-	Status   string         `json:"status"`
-	Workflow workflow.State `json:"workflow"`
+	Driver   string    `json:"driver,omitempty"`
+	Status   string    `json:"status"`
+	Workflow HostState `json:"workflow"`
 }
 
 type Core struct {
@@ -81,7 +80,7 @@ type Core struct {
 type Run struct {
 	id         string
 	core       *Core
-	host       *workflow.Host
+	host       *Host
 	runtimes   []*agent.Runtime
 	runtimeSub []*agent.Subscription
 	bus        *basepkg.Bus[Event]
@@ -170,7 +169,7 @@ func DefaultAgentDir() (string, error) {
 func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 	text := strings.TrimSpace(task.Text)
 	if text == "" && task.Resume == nil {
-		return nil, workflow.ErrEmptyTask
+		return nil, ErrEmptyTask
 	}
 	if ctx == nil {
 		return nil, ErrNilContext
@@ -189,7 +188,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		return nil, err
 	}
 	defaults := resolveRunDefaults(task, c.opts, c.settingValues())
-	if _, err := workflow.LookupType(defaults.workflowType); err != nil {
+	if _, err := LookupType(defaults.workflowType); err != nil {
 		return nil, err
 	}
 	addDirs := defaults.addDirs
@@ -245,7 +244,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 			c.opts.logger.Warn("core: attach runtime", "run", r.id, "error", err)
 		}
 	})
-	hostOpts := workflow.Options{
+	hostOpts := Options{
 		AgentDir:      c.opts.agentDir,
 		Cwd:           cwd,
 		AddDirs:       addDirs,
@@ -281,7 +280,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 			return nil, cleanup(err)
 		}
 	}
-	host, err := workflow.New(runCtx, nil, hostOpts)
+	host, err := NewHost(runCtx, nil, hostOpts)
 	if err != nil {
 		return nil, cleanup(err)
 	}
@@ -342,13 +341,13 @@ func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, default
 	return run, nil
 }
 
-func (c *Core) runner() workflow.Runner {
+func (c *Core) runner() Runner {
 	if c.opts.runner != nil {
 		return c.opts.runner
 	}
-	var base workflow.Runner
+	var base Runner
 	if env := c.env(); env != nil {
-		base = workflow.ExecRunner(env)
+		base = ExecRunner(env)
 	}
 	// A configured agy path that is not on PATH still has to reach every place
 	// that spawns agy, so the runner rewrites the bare command name instead of
@@ -365,7 +364,7 @@ func (c *Core) runner() workflow.Runner {
 // agyPathRunner points every `agy` invocation at the configured binary path and
 // forwards every other command unchanged to base.
 type agyPathRunner struct {
-	base    workflow.Runner
+	base    Runner
 	agyPath string
 }
 
@@ -741,16 +740,16 @@ func (r *Run) Abort(ctx context.Context) error {
 	return r.host.Abort(ctx)
 }
 
-func (r *Run) Queue() workflow.Queue {
+func (r *Run) Queue() Queue {
 	return r.host.Queue()
 }
 
-func (r *Run) ClearQueue(ctx context.Context) (workflow.Queue, error) {
+func (r *Run) ClearQueue(ctx context.Context) (Queue, error) {
 	if ctx == nil {
-		return workflow.Queue{}, ErrNilContext
+		return Queue{}, ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
-		return workflow.Queue{}, err
+		return Queue{}, err
 	}
 	return r.host.ClearQueue(), nil
 }
@@ -926,7 +925,7 @@ func (r *Run) Close(ctx context.Context) error {
 	return err
 }
 
-func (r *Run) workflowEvent(event workflow.Event) {
+func (r *Run) workflowEvent(event HostEvent) {
 	r.publishEvent(event.Type, event.SessionID, event.Time, event.Data)
 }
 

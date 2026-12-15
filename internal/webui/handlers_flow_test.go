@@ -2,11 +2,10 @@ package webui
 
 import (
 	"encoding/json"
+	"github.com/sonroyaalmerol/endmin-cli/core"
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 func TestFlowJSONEndpoint(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/core"
+	corepkg "github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -39,7 +39,7 @@ type Options struct {
 }
 
 type Server struct {
-	core    *core.Core
+	core    *corepkg.Core
 	opts    Options
 	log     *slog.Logger
 	store   *store
@@ -54,7 +54,7 @@ type Server struct {
 	providerTestMu sync.Mutex
 
 	modelsMu     sync.Mutex
-	models       []core.Model
+	models       []corepkg.Model
 	modelsLoaded bool
 	modelsAt     time.Time
 	now          func() time.Time
@@ -65,7 +65,7 @@ type Server struct {
 	restartSnapshot map[string]string
 }
 
-func New(c *core.Core, o Options) *Server {
+func New(c *corepkg.Core, o Options) *Server {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
@@ -266,11 +266,11 @@ func (s *Server) invalidateProviderModels() {
 	}
 }
 
-func (s *Server) cachedModels(ctx context.Context) []core.Model {
+func (s *Server) cachedModels(ctx context.Context) []corepkg.Model {
 	s.modelsMu.Lock()
 	defer s.modelsMu.Unlock()
 	if s.modelsLoaded && s.now().Sub(s.modelsAt) < time.Minute {
-		return append([]core.Model(nil), s.models...)
+		return append([]corepkg.Model(nil), s.models...)
 	}
 	models, err := s.core.Models(ctx)
 	if err != nil {
@@ -280,5 +280,5 @@ func (s *Server) cachedModels(ctx context.Context) []core.Model {
 	s.models = models
 	s.modelsLoaded = true
 	s.modelsAt = s.now()
-	return append([]core.Model(nil), models...)
+	return append([]corepkg.Model(nil), models...)
 }

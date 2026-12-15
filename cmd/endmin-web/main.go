@@ -28,7 +28,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 type stringList []string
@@ -232,7 +231,7 @@ func parseAllow(values []string) ([]netip.Prefix, error) {
 }
 
 func run(args []string) (err error) {
-	if len(args) > 0 && args[0] == workflow.BridgeSubcommand {
+	if len(args) > 0 && args[0] == core.BridgeSubcommand {
 		return runBridge(args[1:])
 	}
 	cfg, flags, err := parseFlags(args)
@@ -455,7 +454,7 @@ func openSettings(agentDir string, flags *flag.FlagSet) (*settings.Store, error)
 }
 
 func runBridge(args []string) error {
-	flags := flag.NewFlagSet(workflow.BridgeSubcommand, flag.ContinueOnError)
+	flags := flag.NewFlagSet(core.BridgeSubcommand, flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	socket := flags.String("socket", "", "bridge unix socket path")
 	if err := flags.Parse(args); err != nil {
@@ -466,7 +465,7 @@ func runBridge(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), bridgeSignals()...)
 	defer stop()
-	return workflow.RunBridge(ctx, *socket, os.Getenv(workflow.BridgeTokenEnv), os.Stdin, os.Stdout)
+	return core.RunBridge(ctx, *socket, os.Getenv(core.BridgeTokenEnv), os.Stdin, os.Stdout)
 }
 
 func warnAddress(logger *slog.Logger, addr string) {

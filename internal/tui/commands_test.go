@@ -5,8 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 const (
@@ -19,7 +18,7 @@ func TestCommandList(t *testing.T) {
 	if !slices.Contains(commands, "/model") || !slices.Contains(commands, "/quit") {
 		t.Fatalf("missing local commands: %v", commands)
 	}
-	for _, command := range workflow.Commands() {
+	for _, command := range core.Commands() {
 		if !slices.Contains(commands, "/"+command) {
 			t.Fatalf("missing workflow command %q", "/"+command)
 		}

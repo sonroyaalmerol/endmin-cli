@@ -24,8 +24,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui"
-	"github.com/sonroyaalmerol/endmin-cli/rpc"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 var version = "dev"
@@ -311,7 +309,7 @@ func runServe(args []string) (err error) {
 	} else {
 		done := make(chan error, 1)
 		go func() {
-			done <- rpc.ServeWithOptions(ctx, os.Stdin, os.Stdout, c, rpc.Options{Settings: store, Model: flagModel})
+			done <- core.ServeRPC(ctx, os.Stdin, os.Stdout, c, core.RPCOptions{Settings: store, Model: flagModel})
 		}()
 		select {
 		case err = <-done:
@@ -451,10 +449,10 @@ func runBridge(args []string) error {
 	if *socket == "" {
 		return errors.New("mcp-bridge: --socket is required")
 	}
-	token := os.Getenv(workflow.BridgeTokenEnv)
+	token := os.Getenv(core.BridgeTokenEnv)
 	ctx, stop := signal.NotifyContext(context.Background(), bridgeSignals()...)
 	defer stop()
-	return workflow.RunBridge(ctx, *socket, token, os.Stdin, os.Stdout)
+	return core.RunBridge(ctx, *socket, token, os.Stdin, os.Stdout)
 }
 
 func newLogger(level string, out io.Writer) (*slog.Logger, error) {

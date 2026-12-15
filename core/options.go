@@ -10,14 +10,13 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 type options struct {
 	agyPath            string
 	agentDir           string
 	home               string
-	bridge             workflow.BridgeCommand
+	bridge             BridgeCommand
 	policy             agent.PermissionPolicy
 	logger             *slog.Logger
 	extensions         []Extension
@@ -36,8 +35,8 @@ type options struct {
 	env                []string
 	envSet             bool
 	starter            acp.Starter
-	runner             workflow.Runner
-	doer               workflow.Doer
+	runner             Runner
+	doer               Doer
 }
 
 type Option func(*options)
@@ -70,7 +69,7 @@ func WithEnv(env []string) Option {
 	}
 }
 
-func WithBridgeCommand(command workflow.BridgeCommand) Option {
+func WithBridgeCommand(command BridgeCommand) Option {
 	return func(o *options) { o.bridge = command }
 }
 
@@ -157,10 +156,10 @@ func WithStarter(starter acp.Starter) Option {
 	return func(o *options) { o.starter = starter }
 }
 
-func WithRunner(runner workflow.Runner) Option {
+func WithRunner(runner Runner) Option {
 	return func(o *options) { o.runner = runner }
 }
 
-func WithDoer(doer workflow.Doer) Option {
+func WithDoer(doer Doer) Option {
 	return func(o *options) { o.doer = doer }
 }

@@ -11,7 +11,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 func TestCheckpointWorkflowTypeJSON(t *testing.T) {
@@ -50,7 +49,7 @@ func TestStartRunRejectsUnknownWorkflowType(t *testing.T) {
 		Cwd:          testkit.GitRepo(t),
 		WorkflowType: "nope",
 	})
-	if !errors.Is(err, workflow.ErrUnknownType) {
+	if !errors.Is(err, core.ErrUnknownType) {
 		t.Fatalf("error = %v, want ErrUnknownType", err)
 	}
 	if runs := c.Runs(); len(runs) != 0 {
@@ -69,11 +68,11 @@ func TestStartRunDefaultsWorkflowTypeToCoding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := run.State().Workflow.WorkflowType; got != workflow.TypeCoding {
-		t.Fatalf("state workflowType = %q, want %q", got, workflow.TypeCoding)
+	if got := run.State().Workflow.WorkflowType; got != core.TypeCoding {
+		t.Fatalf("state workflowType = %q, want %q", got, core.TypeCoding)
 	}
-	if got := run.Checkpoint().WorkflowType; got != workflow.TypeCoding {
-		t.Fatalf("checkpoint workflowType = %q, want %q", got, workflow.TypeCoding)
+	if got := run.Checkpoint().WorkflowType; got != core.TypeCoding {
+		t.Fatalf("checkpoint workflowType = %q, want %q", got, core.TypeCoding)
 	}
 }
 
@@ -95,7 +94,7 @@ func TestStartRunUnknownWorkflowTypeCreatesNothing(t *testing.T) {
 		Cwd:          testkit.GitRepo(t),
 		WorkflowType: "nope",
 	})
-	if !errors.Is(err, workflow.ErrUnknownType) {
+	if !errors.Is(err, core.ErrUnknownType) {
 		t.Fatalf("error = %v, want ErrUnknownType", err)
 	}
 	if starter.Fake() != nil {

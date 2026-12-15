@@ -1,9 +1,8 @@
 package tui
 
 import (
-	"testing"
-
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"testing"
 )
 
 func TestListenDeliversEvents(t *testing.T) {

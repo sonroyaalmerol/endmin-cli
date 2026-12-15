@@ -12,7 +12,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 func resumeCore(t *testing.T, starter *testkit.ACPHost, agentDir string) *core.Core {
@@ -127,7 +126,7 @@ func TestStartRunRejectsEmptyTaskWithoutResume(t *testing.T) {
 	if err == nil {
 		t.Fatal("empty task was accepted")
 	}
-	if !errors.Is(err, workflow.ErrEmptyTask) {
+	if !errors.Is(err, core.ErrEmptyTask) {
 		t.Fatalf("error = %v, want ErrEmptyTask", err)
 	}
 }

@@ -17,7 +17,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 func newCore(t *testing.T, starter *testkit.ACPHost, opts ...core.Option) *core.Core {
@@ -175,7 +174,7 @@ func TestWorkflowErrorKeepsRunActive(t *testing.T) {
 	if got := run.State().Status; got == core.StatusFailed {
 		t.Fatalf("status = %q, want a workflow error to leave the run active", got)
 	}
-	if _, ok := event.Data.(workflow.ErrorData); !ok {
+	if _, ok := event.Data.(core.ErrorData); !ok {
 		t.Fatalf("error data = %T, want workflow.ErrorData", event.Data)
 	}
 }
