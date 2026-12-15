@@ -766,8 +766,7 @@ func onlyMutatingFind(args []string) bool {
 
 // devToolFor names the dedicated tool for a command that is only a git
 // inspection or a Go check the tool can express exactly. Pipelines, compound
-// commands and flags the tool lacks (-race, -tags, --name-only) are left to
-// bash.
+// commands and flags the tool lacks (-tags, --name-only) are left to bash.
 func devToolFor(segment shellSegment) (string, bool) {
 	fields := shellFields(segment.text)
 	if segment.piped || len(fields) < 2 {
@@ -783,7 +782,7 @@ func devToolFor(segment shellSegment) (string, bool) {
 	case "go":
 		switch args[0] {
 		case "build", "vet", "test":
-			return GoCheckToolName, onlyFlags(args[1:], "-run", "-count=1", "-v")
+			return GoCheckToolName, onlyFlags(args[1:], "-run", "-count=1", "-v", "-race")
 		}
 	}
 	return "", false

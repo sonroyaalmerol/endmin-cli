@@ -626,6 +626,7 @@ type goCheckArgs struct {
 	Kind      string   `json:"kind"`
 	Packages  []string `json:"packages,omitempty"`
 	Run       string   `json:"run,omitempty"`
+	Race      bool     `json:"race,omitempty"`
 	TimeoutMS int      `json:"timeoutMs,omitempty"`
 }
 
@@ -635,8 +636,8 @@ func goCheckTool(w workspace) Tool {
 	return Tool{
 		ToolSpec: ToolSpec{
 			Name:        GoCheckToolName,
-			Description: "Run a Go check in the workspace root: build, vet or test. packages defaults to ./...; run is a go test -run pattern. Reports a one-line pass, or only the failing lines (compiler and vet diagnostics, failing tests and their output, panics).",
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["build","vet","test"]},"packages":{"type":"array","items":{"type":"string"}},"run":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1}}}`),
+			Description: "Run a Go check in the workspace root: build, vet or test. packages defaults to ./...; run is a go test -run pattern; race adds the race detector to build or test. Reports a one-line pass, a warning when run matched no test, or only the failing lines (compiler and vet diagnostics, failing tests and their output, panics).",
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["build","vet","test"]},"packages":{"type":"array","items":{"type":"string"}},"run":{"type":"string"},"race":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		},
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var args goCheckArgs
@@ -682,7 +683,30 @@ func goCheckArgv(args goCheckArgs) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("unknown kind %q: use build, vet or test", args.Kind)
 	}
+	if args.Race {
+		if args.Kind == "vet" {
+			return nil, errors.New("race applies to build and test; go vet has no race detector")
+		}
+		argv = append(argv, "-race")
+	}
 	return append(argv, packages...), nil
+}
+
+// noTestRan reports whether go test ran no test in any package: each ok line
+// carries [no tests to run], which a -run pattern that matches nothing gives.
+func noTestRan(stdout string) bool {
+	matched := false
+	for _, line := range strings.Split(stdout, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "ok") {
+			continue
+		}
+		if !strings.Contains(trimmed, "[no tests to run]") {
+			return false
+		}
+		matched = true
+	}
+	return matched
 }
 
 // goCheckReport keeps the lines that explain a failure: diagnostics, failing
@@ -690,6 +714,9 @@ func goCheckArgv(args goCheckArgs) ([]string, error) {
 // lines are dropped.
 func goCheckReport(command string, result base.RunResult) string {
 	if result.Code == 0 && result.ContextErr == nil {
+		if noTestRan(result.Stdout) {
+			return command + ": pass, but no test matched: check the run pattern"
+		}
 		return command + ": pass"
 	}
 	lines := make([]string, 0, 32)

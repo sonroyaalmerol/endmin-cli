@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -757,7 +758,7 @@ func TestShellGuardRedirectsOnlyExpressibleDevCommands(t *testing.T) {
 		"git diff --stat -- a.go":  "git_inspect",
 		"go test -run TestX ./pkg": "go_check",
 		"go vet ./...":             "go_check",
-		"go test -race ./...":      "",
+		"go test -race ./...":      "go_check",
 		"git diff --name-only":     "",
 		"git diff | head":          "",
 		"go build ./... && go vet": "",
@@ -771,5 +772,32 @@ func TestShellGuardRedirectsOnlyExpressibleDevCommands(t *testing.T) {
 		if (want == "") != (got == "") || !strings.Contains(got, want) {
 			t.Fatalf("%q notices = %v, want %q", command, notices, want)
 		}
+	}
+}
+
+func TestGoCheckRaceAddsTheFlagToBuildAndTest(t *testing.T) {
+	for _, kind := range []string{"build", "test"} {
+		argv, err := goCheckArgv(goCheckArgs{Kind: kind, Race: true})
+		if err != nil || !slices.Contains(argv, "-race") {
+			t.Fatalf("go_check %s with race = %v, %v; want -race in the command", kind, argv, err)
+		}
+		argv, err = goCheckArgv(goCheckArgs{Kind: kind})
+		if err != nil || slices.Contains(argv, "-race") {
+			t.Fatalf("go_check %s without race = %v, %v; want no -race", kind, argv, err)
+		}
+	}
+	if _, err := goCheckArgv(goCheckArgs{Kind: "vet", Race: true}); err == nil {
+		t.Fatal("go_check vet with race was accepted; go vet has no race detector")
+	}
+}
+
+func TestGoCheckReportFlagsARunPatternThatMatchedNothing(t *testing.T) {
+	none := goCheckReport("go test -count=1 -run TestTypo ./...", base.RunResult{Stdout: "ok  \tpkg/a\t0.1s [no tests to run]\n?   \tpkg/b\t[no test files]\n"})
+	if !strings.Contains(none, "no test matched") {
+		t.Fatalf("report when no test ran = %q, want it to say no test matched", none)
+	}
+	some := goCheckReport("go test -count=1 -run TestX ./...", base.RunResult{Stdout: "ok  \tpkg/a\t0.1s [no tests to run]\nok  \tpkg/c\t0.2s\n"})
+	if some != "go test -count=1 -run TestX ./...: pass" {
+		t.Fatalf("report when one package ran a test = %q, want a plain pass", some)
 	}
 }
