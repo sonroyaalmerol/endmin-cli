@@ -1,10 +1,11 @@
 package endmin
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"io/fs"
 	"path/filepath"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func TestDepsMountIsScopedToTheRun(t *testing.T) {

@@ -1,10 +1,11 @@
 package endmin_test
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func TestStoreKeepsEveryRunFileOffDisk(t *testing.T) {

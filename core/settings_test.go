@@ -2,8 +2,9 @@ package core
 
 import (
 	"context"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 type stubSecrets map[string]string

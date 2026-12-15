@@ -2,12 +2,13 @@ package core
 
 import (
 	"context"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"log/slog"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 func newHomeCore(t *testing.T, home string) *Core {

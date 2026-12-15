@@ -3,13 +3,14 @@ package endmin
 import (
 	"context"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 type wtRunner struct {

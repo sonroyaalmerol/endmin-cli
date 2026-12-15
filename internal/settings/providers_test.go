@@ -9,20 +9,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
-func newTestService(t *testing.T) *settings.ConfigService {
-	t.Helper()
-	store, err := settings.Open(t.TempDir())
-	if err != nil {
-		t.Fatalf("open settings: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Errorf("close settings: %v", err)
-		}
-	})
-	return settings.NewConfigService(store, t.TempDir(), t.TempDir(), nil)
-}
-
 func statusOf(t *testing.T, statuses []settings.ProviderStatus, name string) settings.ProviderStatus {
 	t.Helper()
 	for _, status := range statuses {
@@ -35,7 +21,7 @@ func statusOf(t *testing.T, statuses []settings.ProviderStatus, name string) set
 }
 
 func TestLoginLogoutRoundTrip(t *testing.T) {
-	s := newTestService(t)
+	s := newService(t)
 	if err := s.Login("zai", "  sk-test-value  "); err != nil {
 		t.Fatalf("Login: %v", err)
 	}
@@ -62,7 +48,7 @@ func TestLoginLogoutRoundTrip(t *testing.T) {
 }
 
 func TestStoredProviders(t *testing.T) {
-	s := newTestService(t)
+	s := newService(t)
 	if err := s.Login("zai", "one"); err != nil {
 		t.Fatalf("Login zai: %v", err)
 	}
@@ -140,7 +126,7 @@ func TestProvidersReportSources(t *testing.T) {
 }
 
 func TestProvidersReportKindAndLocalCommandStatus(t *testing.T) {
-	s := newTestService(t)
+	s := newService(t)
 	found := map[string]bool{"agy": true}
 	s.LookPath = func(command string) (string, error) {
 		if found[command] {
@@ -184,7 +170,7 @@ func TestProvidersReportKindAndLocalCommandStatus(t *testing.T) {
 }
 
 func TestSaveACPProvider(t *testing.T) {
-	s := newTestService(t)
+	s := newService(t)
 	s.LookPath = func(command string) (string, error) {
 		if command == "claude-code-acp" {
 			return "/usr/local/bin/claude-code-acp", nil
@@ -257,7 +243,7 @@ func TestSaveACPProvider(t *testing.T) {
 }
 
 func TestProvidersIncludeConfiguredProviders(t *testing.T) {
-	s := newTestService(t)
+	s := newService(t)
 	doc := `{"providers":{"proxy":{"baseURL":"https://proxy.test/v1","apiKeyEnv":"PROXY_KEY"}}}`
 	if err := s.Store.SetModelConfig([]byte(doc)); err != nil {
 		t.Fatalf("set model config: %v", err)

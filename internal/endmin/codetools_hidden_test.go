@@ -2,10 +2,11 @@ package endmin_test
 
 import (
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 func TestGetSymbolsHiddenPaths(t *testing.T) {

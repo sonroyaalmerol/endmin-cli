@@ -2,8 +2,9 @@ package endmin_test
 
 import (
 	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 func TestExecuteAndCommandDispatch(t *testing.T) {

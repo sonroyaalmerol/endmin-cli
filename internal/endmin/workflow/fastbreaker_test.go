@@ -2,9 +2,10 @@ package workflow
 
 import (
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestFastPressureSignals(t *testing.T) {

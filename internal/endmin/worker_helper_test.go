@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -23,19 +22,6 @@ import (
 )
 
 const workerForbiddenBinary = "p" + "i"
-
-func workerWriteAgyStub(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	name, body := "agy", "#!/bin/sh\nexit 0\n"
-	if runtime.GOOS == "windows" {
-		name, body = "agy.cmd", "@exit /b 0\r\n"
-	}
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
-		t.Fatalf("write stub agy: %v", err)
-	}
-	return dir
-}
 
 const (
 	runID            = "run-abc123"
@@ -98,7 +84,7 @@ func workerNewEnv(t *testing.T) *workerEnv {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	path := workerWriteAgyStub(t)
+	path := testkit.WriteAgyStub(t)
 	if existing := os.Getenv("PATH"); existing != "" {
 		path += string(os.PathListSeparator) + existing
 	}

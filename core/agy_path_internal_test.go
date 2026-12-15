@@ -2,12 +2,13 @@ package core
 
 import (
 	"context"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 // recordingRunner records the command names it is asked to run and answers with

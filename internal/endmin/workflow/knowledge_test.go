@@ -3,12 +3,13 @@ package workflow
 import (
 	"context"
 	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io/fs"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (

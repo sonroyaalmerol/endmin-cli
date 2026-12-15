@@ -3,10 +3,11 @@ package workflow
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestPresetBehavior(t *testing.T) {

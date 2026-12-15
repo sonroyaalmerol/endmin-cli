@@ -1,8 +1,9 @@
 package core
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"slices"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 )
 
 func (h *Host) governanceNotices() []string {

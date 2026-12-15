@@ -3,11 +3,12 @@ package workflow_test
 import (
 	"context"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func TestImpactedNarrowsGoTests(t *testing.T) {

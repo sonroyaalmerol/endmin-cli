@@ -3,7 +3,6 @@ package workflow_test
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -11,13 +10,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
-
-func requireGit(t *testing.T) {
-	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git is not on PATH")
-	}
-}
 
 func initRepo(t *testing.T) string {
 	t.Helper()
@@ -56,7 +48,7 @@ func listing(t *testing.T, root string) []string {
 }
 
 func TestWorktreeBaseline(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	root := initRepo(t)
 	agentDir := t.TempDir()
 	before := listing(t, root)
@@ -97,7 +89,7 @@ func TestWorktreeBaseline(t *testing.T) {
 }
 
 func TestWorktreeBaselineNeedsGit(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	root := t.TempDir()
 	err := workflow.WithBaseline(context.Background(), root, t.TempDir(), nil, func(string) error {
 		t.Fatal("the callback must not run without a repository")

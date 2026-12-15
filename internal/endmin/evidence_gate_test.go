@@ -46,7 +46,7 @@ func executeDone(t *testing.T, e *env) string {
 }
 
 func TestEvidenceGateStrictRejectsStale(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	e := strictEnv(t)
 	initGoProject(t, e.project)
 	id := executeDone(t, e)
@@ -63,7 +63,7 @@ func TestEvidenceGateStrictRejectsStale(t *testing.T) {
 }
 
 func TestEvidenceGateStrictRejectsUnmentionedRegression(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	e := strictEnv(t)
 	initGoProject(t, e.project)
 	id := executeDone(t, e)
@@ -84,7 +84,7 @@ func TestEvidenceGateStrictRejectsUnmentionedRegression(t *testing.T) {
 }
 
 func TestEvidenceGateStrictAcceptsClean(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	e := strictEnv(t)
 	initGoProject(t, e.project)
 	id := executeDone(t, e)
@@ -103,7 +103,7 @@ func TestEvidenceGateStrictAcceptsClean(t *testing.T) {
 }
 
 func TestEvidenceGateStrictAcceptsMentionedRegression(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	e := strictEnv(t)
 	initGoProject(t, e.project)
 	id := executeDone(t, e)
@@ -123,7 +123,7 @@ func TestEvidenceGateStrictAcceptsMentionedRegression(t *testing.T) {
 }
 
 func TestEvidenceGateStrictRejectsSubsetScopeAll(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	e := strictEnv(t)
 	initGoProject(t, e.project)
 	id := executeDone(t, e)
@@ -145,7 +145,7 @@ func TestEvidenceGateStrictRejectsSubsetScopeAll(t *testing.T) {
 }
 
 func TestEvidenceGateStrictAcceptsSubsetAfterFullRun(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	e := strictEnv(t)
 	initGoProject(t, e.project)
 	id := executeDone(t, e)
@@ -181,7 +181,7 @@ func TestEvidenceGateStrictNoDetectedChecks(t *testing.T) {
 }
 
 func TestEvidenceGateStrictRejectsInvalidOverride(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	e := strictEnv(t)
 	initGoProject(t, e.project)
 	id := executeDone(t, e)
@@ -198,7 +198,7 @@ func TestEvidenceGateStrictRejectsInvalidOverride(t *testing.T) {
 }
 
 func TestEvidenceGateDisabledAcceptsWithoutEvents(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	enabled := false
 	models := testkit.TestPrefs()
 	models.Evidence = &spec.EvidenceConfig{Enabled: &enabled, Gate: spec.GateStrict}
@@ -218,7 +218,7 @@ func TestEvidenceGateDisabledAcceptsWithoutEvents(t *testing.T) {
 }
 
 func TestEvidenceGateWarnAcceptsAndReports(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	e := newEnv(t)
 	initGoProject(t, e.project)
 	executeDone(t, e)
@@ -359,7 +359,7 @@ func TestWorkflowCheckDisabled(t *testing.T) {
 }
 
 func TestWorkflowCheckCoverageDefault(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	models := testkit.TestPrefs()
 	models.Evidence = &spec.EvidenceConfig{Coverage: true}
 	e := newEnvWithModels(t, models)

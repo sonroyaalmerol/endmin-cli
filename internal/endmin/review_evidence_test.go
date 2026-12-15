@@ -2,9 +2,10 @@ package endmin_test
 
 import (
 	"context"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 func TestAppendReviewEvidenceGolden(t *testing.T) {

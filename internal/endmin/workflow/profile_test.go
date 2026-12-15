@@ -2,12 +2,13 @@ package workflow_test
 
 import (
 	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func write(t *testing.T, path, body string) {

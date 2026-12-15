@@ -2,12 +2,13 @@ package workflow_test
 
 import (
 	"context"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func TestDiffCoverage(t *testing.T) {

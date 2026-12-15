@@ -2,11 +2,12 @@ package workflow
 
 import (
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io/fs"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestStageContractsMatchPipelineSchemas(t *testing.T) {

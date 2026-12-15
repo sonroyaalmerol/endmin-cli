@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -23,19 +22,6 @@ import (
 )
 
 const forbiddenBinary = "p" + "i"
-
-func writeAgyStub(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	name, body := "agy", "#!/bin/sh\nexit 0\n"
-	if runtime.GOOS == "windows" {
-		name, body = "agy.cmd", "@exit /b 0\r\n"
-	}
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
-		t.Fatalf("write stub agy: %v", err)
-	}
-	return dir
-}
 
 const (
 	mockKey      = "mock-key"
@@ -88,7 +74,7 @@ func newEnvWithModels(t *testing.T, models spec.ModelConfig) *env {
 
 func newEnvWith(t *testing.T, models spec.ModelConfig, contracts bool) *env {
 	t.Helper()
-	t.Setenv("PATH", writeAgyStub(t)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("PATH", testkit.WriteAgyStub(t)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	agentDir := t.TempDir()
 	if contracts {
 		copyContracts(t, agentDir)

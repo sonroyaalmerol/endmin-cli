@@ -1,12 +1,13 @@
 package endmin_test
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 func TestCodeToolsDuringResearch(t *testing.T) {

@@ -2,7 +2,6 @@ package endmin_test
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,13 +11,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
-
-func requireGit(t *testing.T) {
-	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git is not on PATH")
-	}
-}
 
 func initGoProject(t *testing.T, root string) {
 	t.Helper()
@@ -35,7 +27,7 @@ func initGoProject(t *testing.T, root string) {
 }
 
 func TestWorkflowCheckStoresEvidence(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	e := newEnv(t)
 	initGoProject(t, e.project)
 	id := e.startResearch(startPrompt)
@@ -70,7 +62,7 @@ func TestWorkflowCheckStoresEvidence(t *testing.T) {
 }
 
 func TestWorkflowCheckCachesBaseline(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	e := newEnv(t)
 	initGoProject(t, e.project)
 	e.startResearch(startPrompt)
@@ -87,7 +79,7 @@ func TestWorkflowCheckCachesBaseline(t *testing.T) {
 }
 
 func TestWorkflowCheckBaselineKeyedByCommands(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	e := newEnv(t)
 	initGoProject(t, e.project)
 	e.startResearch(startPrompt)
@@ -104,7 +96,7 @@ func TestWorkflowCheckBaselineKeyedByCommands(t *testing.T) {
 }
 
 func TestWorkflowCheckStoresCoverage(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	e := newEnv(t)
 	initGoProject(t, e.project)
 	e.startResearch(startPrompt)
@@ -117,7 +109,7 @@ func TestWorkflowCheckStoresCoverage(t *testing.T) {
 }
 
 func TestWorkflowCheckRejectsProjectChecksOutsideExecute(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	e := newEnv(t)
 	if err := os.MkdirAll(filepath.Join(e.project, ".endmin"), 0o700); err != nil {
 		t.Fatal(err)
@@ -134,7 +126,7 @@ func TestWorkflowCheckRejectsProjectChecksOutsideExecute(t *testing.T) {
 }
 
 func TestWorkflowCheckRejectsInvalidOverride(t *testing.T) {
-	requireGit(t)
+	testkit.RequireGit(t)
 	e := newEnv(t)
 	if err := os.MkdirAll(filepath.Join(e.project, ".endmin"), 0o700); err != nil {
 		t.Fatal(err)

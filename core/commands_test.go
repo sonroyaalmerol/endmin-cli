@@ -1,9 +1,10 @@
 package core
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"slices"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 func TestCommands(t *testing.T) {

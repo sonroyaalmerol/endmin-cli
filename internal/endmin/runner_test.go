@@ -2,11 +2,12 @@ package endmin_test
 
 import (
 	"context"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 func TestExecRunnerKillsAfterStdioClosed(t *testing.T) {

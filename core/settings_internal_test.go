@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -16,19 +15,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
-
-func writeAgyStub(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	name, body := "agy", "#!/bin/sh\nexit 0\n"
-	if runtime.GOOS == "windows" {
-		name, body = "agy.cmd", "@exit /b 0\r\n"
-	}
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
-		t.Fatalf("write stub agy: %v", err)
-	}
-	return dir
-}
 
 func TestResolveRunDefaultsPrecedence(t *testing.T) {
 	dir := t.TempDir()
@@ -218,7 +204,7 @@ func TestSettingValuesReadTheStorePerCall(t *testing.T) {
 }
 
 func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
-	binDir := writeAgyStub(t)
+	binDir := testkit.WriteAgyStub(t)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	store, err := settings.Open(t.TempDir())
 	if err != nil {

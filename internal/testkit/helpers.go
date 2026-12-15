@@ -3,7 +3,10 @@ package testkit
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -196,3 +199,26 @@ type NopWriteCloser struct{}
 func (NopWriteCloser) Write(p []byte) (int, error) { return len(p), nil }
 
 func (NopWriteCloser) Close() error { return nil }
+
+// WriteAgyStub writes an agy executable that exits cleanly into a new temp dir
+// and returns the dir, for tests that only need agy to be resolvable.
+func WriteAgyStub(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	name, body := "agy", "#!/bin/sh\nexit 0\n"
+	if runtime.GOOS == "windows" {
+		name, body = "agy.cmd", "@exit /b 0\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+		t.Fatalf("write stub agy: %v", err)
+	}
+	return dir
+}
+
+// RequireGit skips the test when git is not on PATH.
+func RequireGit(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+}
