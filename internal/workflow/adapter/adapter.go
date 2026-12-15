@@ -65,6 +65,22 @@ type Deps struct {
 	Memory *memory.Store
 	// Events forwards a driver event to the host's clients.
 	Events func(kind string, data any)
+	// Vault holds the secrets the user typed in this session.
+	Vault Vault
+}
+
+// Vault holds secrets the user typed for this session. Values live only in
+// host memory: a model sees a secret as its placeholder, {{secret:NAME}}, a
+// tool binds the value into the process it starts, and every tool result the
+// host returns has the values replaced by their placeholders again.
+type Vault interface {
+	// Ask prompts the user for the secret name with masked input, saying
+	// why it is needed, unless the session already holds it.
+	Ask(ctx context.Context, name, purpose string) error
+	// Value is the secret's value, for a tool to bind into a process.
+	Value(name string) (string, bool)
+	// Redact replaces every held value in text with its placeholder.
+	Redact(text string) string
 }
 
 // Driver runs one session of a workflow type. The host calls it on every

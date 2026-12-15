@@ -191,8 +191,10 @@ type Host struct {
 	// touched only on the queue loop.
 	router        workflowRouter
 	declinedTypes map[string]bool
-	opts          Options
-	log           *slog.Logger
+	// vault holds the secrets the user typed; it is never written anywhere.
+	vault *secretVault
+	opts  Options
+	log   *slog.Logger
 
 	addDirs    []string
 	workspaces []workspaceSet
@@ -323,6 +325,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		ledger:        llm.NewFailoverLedger(nil),
 		now:           time.Now,
 	}
+	host.vault = newSecretVault(host)
 	if rt != nil {
 		host.runtimes[primaryRuntimeKey] = &hostRuntime{profile: opts.AgentProfile, rt: rt}
 		host.runtimeOrder = append(host.runtimeOrder, primaryRuntimeKey)

@@ -421,6 +421,41 @@ func TestQuestionsReadLikeClaudeCode(t *testing.T) {
 	}
 }
 
+// TestSecretRequestsAreMaskedAndLeaveNoTrace covers the secret prompt: the
+// value is masked while typed, goes only to the host, and neither stays in
+// the editor nor enters the prompt history.
+func TestSecretRequestsAreMaskedAndLeaveNoTrace(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
+	m.ed.setValue("my draft")
+
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventUIRequest, Data: map[string]any{
+		"requestId": "s-1",
+		"kind":      "secret",
+		"title":     "Secret db_password: log in to the replica",
+	}}})
+	if !m.ed.mask {
+		t.Fatal("the secret must be typed with masking on")
+	}
+	m.ed.setValue("hunter2-very-secret")
+	if view := stripped(m.View().Content); strings.Contains(view, "hunter2-very-secret") {
+		t.Fatalf("the typed secret is visible:\n%s", view)
+	}
+	m = step(t, m, enterKey())
+	calls := run.recordedUI()
+	if len(calls) != 1 || calls[0].id != "s-1" || calls[0].value != "hunter2-very-secret" || !calls[0].ok {
+		t.Fatalf("ui calls = %#v, want the secret answered to the host", calls)
+	}
+	if m.ed.mask || m.ed.value() != "my draft" {
+		t.Fatalf("editor = %q (mask %v), want the draft back unmasked", m.ed.value(), m.ed.mask)
+	}
+	for _, entry := range m.ed.history {
+		if strings.Contains(entry, "hunter2") {
+			t.Fatal("the secret entered the prompt history")
+		}
+	}
+}
+
 func TestEscapeAbortsBusyRun(t *testing.T) {
 	m, _, run := newTestApp(t)
 	m = startTestRun(t, m)

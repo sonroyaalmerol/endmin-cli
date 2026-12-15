@@ -604,6 +604,20 @@ func (a *ui) showUIRequest(request uiRequestData) {
 	id := dialogUI + ":" + request.RequestID
 	a.uiActive = &request
 	switch request.Kind {
+	case "secret":
+		// Masked like /login: the value is typed into the editor with
+		// masking on, answered straight to the host, and the draft comes
+		// back afterwards, so it never reaches history or the transcript.
+		a.uiDraft = a.ed.value()
+		d := NewAsk(&a.st, id, request.Title, true)
+		d.Doc = secretDoc
+		d.Hint = secretHint
+		d.Value = a.ed.value
+		a.overlay.Push(d)
+		a.comp.close()
+		a.ed.mask = true
+		a.ed.setPlaceholder("")
+		a.ed.setValue("")
 	case "editor":
 		a.uiDraft = a.ed.value()
 		a.ed.setValue(request.Content)
@@ -642,10 +656,14 @@ func (a *ui) releaseUI() {
 	if a.uiActive == nil {
 		return
 	}
-	if a.uiActive.Kind == "editor" {
+	switch a.uiActive.Kind {
+	case "editor":
 		a.ed.setValue(a.uiDraft)
 		a.uiDraft = ""
 		a.refreshCompletion()
+	case "secret":
+		a.restoreAfterAsk(a.uiDraft)
+		a.uiDraft = ""
 	}
 	a.uiActive = nil
 }
@@ -980,6 +998,8 @@ const (
 	otherAnswerID    = "\x00other"
 	otherAnswerLabel = "Type your own answer…"
 	questionTitle    = "Question"
+	secretDoc        = "The agent never sees this value: it gets a placeholder, and the value is kept in memory only for this session."
+	secretHint       = "enter save · esc cancel"
 	selectorMaxRows  = 10
 )
 

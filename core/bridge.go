@@ -167,6 +167,7 @@ func (b *bridgeHandler) Tools() []coding.MCPTool {
 
 func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (coding.MCPResult, error) {
 	result, err := b.call(ctx, name, args, progress)
+	result.Text = b.host.vault.Redact(result.Text)
 	if err != nil {
 		return result, err
 	}

@@ -122,6 +122,7 @@ func (h *Host) newDriver(wt Type) (Driver, error) {
 		Env:      h.opts.Env,
 		Registry: h.opts.Registry,
 		Memory:   h.memoryStore(),
+		Vault:    h.vault,
 		Events: func(kind string, data any) {
 			h.emit(EventType(kind), h.SessionID(), data)
 		},
