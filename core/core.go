@@ -19,6 +19,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -348,6 +349,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		WorkflowType:  defaults.workflowType,
 		TypeChosen:    task.WorkflowType != "",
 		HasUI:         task.Interactive,
+		ToModel:       c.opts.toModel,
 	}
 	if c.opts.settings != nil {
 		client := llm.NewWebClient()
@@ -1137,6 +1139,7 @@ type PolicyExtension interface {
 }
 
 type options struct {
+	toModel            []modelio.Middleware
 	agyPath            string
 	agentDir           string
 	home               string
@@ -1282,6 +1285,14 @@ func WithStarter(starter acp.Starter) Option {
 
 func WithRunner(runner Runner) Option {
 	return func(o *options) { o.runner = runner }
+}
+
+// WithModelInput adds middleware for everything the models of every run read.
+// It sees text after secrets were taken out.
+func WithModelInput(stages ...modelio.Middleware) Option {
+	return func(o *options) {
+		o.toModel = append(o.toModel, stages...)
+	}
 }
 
 func WithDoer(doer Doer) Option {

@@ -216,7 +216,7 @@ func TestReviewDiffWithGit(t *testing.T) {
 
 func (e *workerEnv) client() *llm.Client {
 	deps := e.deps(testkit.TestPrefs())
-	return llm.NewClient(deps.Config.Models, llm.KeyResolver{Providers: deps.Config.Models.Providers, AgentDir: e.agentDir}, deps.Doer)
+	return llm.NewClient(deps.Config.Models, llm.KeyResolver{Providers: deps.Config.Models.Providers, AgentDir: e.agentDir}, deps.Doer, nil)
 }
 
 func TestRunImplementerShellGuardMode(t *testing.T) {

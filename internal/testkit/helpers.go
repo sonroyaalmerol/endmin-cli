@@ -47,9 +47,15 @@ func GitRepo(t *testing.T) string {
 	return dir
 }
 
+// quietGit keeps a commit from starting git's maintenance in the background,
+// which goes on changing .git while a test compares it.
+func quietGit() []string {
+	return []string{"-c", "maintenance.auto=false", "-c", "gc.auto=0"}
+}
+
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	cmd := exec.Command("git", append(quietGit(), args...)...)
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)

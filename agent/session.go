@@ -14,6 +14,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -100,6 +101,7 @@ func (r *Runtime) NewSession(ctx context.Context, opts SessionOptions) (*Session
 		AdditionalDirectories: opts.AddDirs,
 		McpServers:            opts.McpServers,
 	}
+	opts.SystemPrompt = r.modelGate().ToModel(ctx, modelio.Input{Source: "the system prompt", Text: opts.SystemPrompt, Urgent: true})
 	if opts.SystemPrompt != "" {
 		params.Meta = &acp.SessionMeta{Antigravity: &acp.AntigravityMeta{SystemPrompt: &acp.SystemPromptMeta{Append: opts.SystemPrompt}}}
 	}
@@ -280,6 +282,7 @@ func (s *Session) LastAssistantText() string {
 }
 
 func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock) (acp.StopReason, error) {
+	blocks = s.rt.gateBlocks(ctx, "your message", blocks)
 	s.mu.Lock()
 	switch s.state {
 	case StateClosed, StateFailed:

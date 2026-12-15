@@ -14,9 +14,12 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"time"
 )
 
 const bridgeDirPattern = "endmin-cli-bridge-"
@@ -93,8 +96,7 @@ func (b *bridge) handle(ctx context.Context, conn net.Conn) {
 		b.host.emit(EventBridgeReject, "", map[string]any{"reason": ErrBridgeToken.Error()})
 		return
 	}
-	handler := &bridgeHandler{host: b.host}
-	if err := coding.MCPServe(ctx, reader, conn, handler, coding.MCPServerInfo{Name: "endmin-cli", Version: "1"}); err != nil && !errors.Is(err, io.EOF) {
+	if err := coding.MCPServe(ctx, reader, conn, b.host.toolHandler(), coding.MCPServerInfo{Name: "endmin-cli", Version: "1"}); err != nil && !errors.Is(err, io.EOF) {
 		b.host.log.Debug("workflow: bridge", "error", err)
 	}
 }
@@ -136,6 +138,36 @@ type bridgeHandler struct {
 	host *Host
 }
 
+// toolHandler is the bridge's side of every tool call: the tools behind the
+// gate to the model.
+func (h *Host) toolHandler() llm.MCPHandler {
+	return &gatedTools{MCPHandler: &bridgeHandler{host: h}, gate: h.toModel, patience: h.callBudgetValue}
+}
+
+// gatedTools passes everything a tool call returns through a gate.
+type gatedTools struct {
+	llm.MCPHandler
+	gate *modelio.Gate
+	// patience is how long an agent waits for a call. A middleware that is
+	// still waiting for the user then has to do without the answer.
+	patience func() time.Duration
+}
+
+func (g *gatedTools) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (llm.MCPResult, error) {
+	source := llm.CallSource(name, args)
+	var report func(string)
+	if progress != nil {
+		report = func(text string) {
+			progress(g.gate.ToModel(ctx, modelio.Input{Source: source, Text: text, Urgent: true}))
+		}
+	}
+	result, err := g.MCPHandler.Call(ctx, name, args, report)
+	ctx, cancel := context.WithTimeout(ctx, g.patience())
+	defer cancel()
+	result.Text = g.gate.ToModel(ctx, modelio.Input{Source: source, Text: result.Text})
+	return result, g.gate.Err(ctx, source, err)
+}
+
 func (b *bridgeHandler) Tools() []coding.MCPTool {
 	desc := b.host.describe()
 	exposed := b.host.driver.tools()
@@ -172,7 +204,6 @@ func (b *bridgeHandler) Tools() []coding.MCPTool {
 
 func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (coding.MCPResult, error) {
 	result, err := b.call(ctx, name, args, progress)
-	result.Text = b.host.vault.Redact(result.Text)
 	if err != nil {
 		return result, err
 	}

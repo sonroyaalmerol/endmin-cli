@@ -108,6 +108,7 @@ type wireStreamChunk struct {
 }
 
 func (c *Client) Stream(ctx context.Context, req ChatRequest, onDelta func(Delta)) (ChatResponse, error) {
+	req.Messages = gateMessages(ctx, c.Gate, req.Model, req.Messages)
 	if onDelta == nil {
 		onDelta = func(Delta) {}
 	}

@@ -13,15 +13,18 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
 type Config struct {
-	AgentDir  string
-	Models    spec.ModelConfig
-	Secrets   llm.SecretSource
+	AgentDir string
+	Models   spec.ModelConfig
+	Secrets  llm.SecretSource
+	// ToModel is what everything the workers read passes.
+	ToModel   *modelio.Gate
 	Skills    SkillSource
 	Events    func(kind string, data any)
 	Scope     ScopeJudge
@@ -87,7 +90,7 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 		Runner:   runner,
 		Doer:     doer,
 		Store:    workflow.New(agentDir, Contracts()),
-		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, Skills: cfg.Skills, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
+		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, Skills: cfg.Skills, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
 		Agy:      NewAgyCatalog(runner),
 		Loop:     NewReviewLoop(),
 		Registry: cfg.Registry,

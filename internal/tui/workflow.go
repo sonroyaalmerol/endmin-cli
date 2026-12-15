@@ -19,6 +19,8 @@ const (
 	workflowPickedFmt   = "The next message starts in the %s workflow."
 	switchWorkflowSlash = "/" + core.CmdSwitchWorkflow
 	switchWorkflowDesc  = "switch between workflows, such as coding and ops"
+	secretsSlash        = "/" + core.CmdSecrets
+	secretsDesc         = "review what is hidden from the models and change it"
 	opsWorkflow         = "ops"
 )
 

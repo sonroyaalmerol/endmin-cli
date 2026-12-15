@@ -1,0 +1,395 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+)
+
+// operator answers questions about secrets: replies are tried in order, each
+// as a prefix of an option; the last one repeats.
+type operator struct {
+	mu        sync.Mutex
+	host      *Host
+	replies   []string
+	typed     string
+	questions []string
+	hold      bool
+}
+
+func (o *operator) sink(event HostEvent) {
+	request, ok := event.Data.(uiRequest)
+	if event.Type != EventUIRequest || !ok {
+		return
+	}
+	o.mu.Lock()
+	o.questions = append(o.questions, request.Title)
+	host, reply, hold := o.host, o.replies[0], o.hold
+	if request.Kind == "select" && len(o.replies) > 1 {
+		o.replies = o.replies[1:]
+	}
+	o.mu.Unlock()
+	if hold {
+		return
+	}
+	answer, given := o.typed, true
+	if request.Kind == "select" {
+		answer, given = "", false
+		for _, option := range request.Options {
+			if strings.HasPrefix(option, reply) {
+				answer, given = option, true
+			}
+		}
+	}
+	if err := host.RespondUI(request.RequestID, answer, given); err != nil {
+		panic(err)
+	}
+}
+
+func (o *operator) asked() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.questions)
+}
+
+func (o *operator) reply(replies ...string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.replies = replies
+}
+
+func screened(t *testing.T, mutate func(*Options), replies ...string) (*hostFixture, *operator) {
+	t.Helper()
+	o := &operator{replies: replies}
+	f := newFixture(t, func(opts *Options) {
+		opts.HasUI, opts.Events = true, o.sink
+		if mutate != nil {
+			mutate(opts)
+		}
+	})
+	o.mu.Lock()
+	o.host = f.host
+	o.mu.Unlock()
+	return f, o
+}
+
+func (f *hostFixture) callTool(t *testing.T, name string, args map[string]any) string {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := f.host.toolHandler().Call(t.Context(), name, raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result.Text
+}
+
+func (f *hostFixture) file(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(f.host.opts.Cwd, name)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+const envFile = "PORT=8080\nDB_PASSWORD=tr0ub4dor-3x\n"
+
+func TestAToolResultIsHiddenUntilTheUserDecides(t *testing.T) {
+	f, o := screened(t, nil, hideOne)
+	f.file(t, ".env", envFile)
+	got := f.callTool(t, "read_file", map[string]any{"path": ".env"})
+	if strings.Contains(got, "tr0ub4dor") || !strings.Contains(got, "DB_PASSWORD={{secret:db_password}}") || !strings.Contains(got, "PORT=8080") {
+		t.Fatalf("the model got:\n%s", got)
+	}
+	asked := o.asked()
+	if len(asked) != 1 || !strings.Contains(asked[0], "read_file .env") || !strings.Contains(asked[0], "DB_PASSWORD=••••") || strings.Contains(asked[0], "tr0ub4dor-3x") {
+		t.Fatalf("questions = %q", asked)
+	}
+	// Once decided: no second question, and hidden in every form and place.
+	f.file(t, "notes.txt", "the pass is tr0ub4dor-3x, or dHIwdWI0ZG9yLTN4 in base64\n")
+	if got := f.callTool(t, "read_file", map[string]any{"path": "notes.txt"}); strings.Contains(got, "tr0ub4dor") || strings.Contains(got, "dHIwdWI0") {
+		t.Fatalf("the model got:\n%s", got)
+	}
+	if got := len(o.asked()); got != 1 {
+		t.Fatalf("asked %d times", got)
+	}
+}
+
+func TestNotASecretIsRememberedAcrossSessionsWithoutItsValue(t *testing.T) {
+	dir := t.TempDir()
+	inDir := func(opts *Options) { opts.AgentDir = dir }
+	f, _ := screened(t, inDir, allowOne)
+	f.file(t, ".env", envFile)
+	if got := f.callTool(t, "read_file", map[string]any{"path": ".env"}); !strings.Contains(got, "tr0ub4dor-3x") {
+		t.Fatalf("an allowed string is still hidden:\n%s", got)
+	}
+	saved, err := os.ReadFile(filepath.Join(dir, notSecretsFile))
+	if err != nil || strings.Contains(string(saved), "tr0ub4dor") {
+		t.Fatalf("saved %s, %v", saved, err)
+	}
+	vault := newSecretVault(f.host) // what the next session starts with
+	if got := vault.ToModel(t.Context(), modelio.Input{Text: envFile, Urgent: true}); got != envFile {
+		t.Fatalf("the next session hides it again: %q", got)
+	}
+}
+
+func TestSeveralStringsAreOneQuestion(t *testing.T) {
+	f, o := screened(t, nil, askEach, hideOne, allowOne)
+	f.file(t, ".env", "DB_PASSWORD=tr0ub4dor-3x\nAPI_KEY=k3y-9fA2bC7dQ\n")
+	got := f.callTool(t, "read_file", map[string]any{"path": ".env"})
+	if strings.Contains(got, "tr0ub4dor") || !strings.Contains(got, "k3y-9fA2bC7dQ") {
+		t.Fatalf("the model got:\n%s", got)
+	}
+	if asked := o.asked(); len(asked) != 3 || !strings.Contains(asked[0], "Are these 2 strings secrets?") {
+		t.Fatalf("questions = %q", asked)
+	}
+}
+
+func TestNoAnswerMeansHidden(t *testing.T) {
+	t.Run("nobody to ask", func(t *testing.T) {
+		f := newFixture(t, nil)
+		f.file(t, ".env", envFile)
+		if got := f.callTool(t, "read_file", map[string]any{"path": ".env"}); strings.Contains(got, "tr0ub4dor") {
+			t.Fatalf("the model got:\n%s", got)
+		}
+	})
+	t.Run("question left open, answered later", func(t *testing.T) {
+		f, o := screened(t, nil, allowOne)
+		o.hold = true
+		f.host.callBudget = 50 * time.Millisecond
+		f.file(t, ".env", envFile)
+		if got := f.callTool(t, "read_file", map[string]any{"path": ".env"}); strings.Contains(got, "tr0ub4dor") {
+			t.Fatalf("the model got:\n%s", got)
+		}
+		f.host.ui.mu.Lock()
+		var id string
+		for id = range f.host.ui.wait {
+		}
+		f.host.ui.mu.Unlock()
+		if err := f.host.RespondUI(id, allowOne, true); err != nil {
+			t.Fatal(err)
+		}
+		testkit.WaitFor(t, 5*time.Second, func() bool {
+			return strings.Contains(f.callTool(t, "read_file", map[string]any{"path": ".env"}), "tr0ub4dor-3x")
+		}, "the late answer to count")
+	})
+}
+
+func TestErrorsAndPromptsAreScreenedToo(t *testing.T) {
+	f, o := screened(t, func(opts *Options) { opts.TypeChosen = true }, hideOne)
+	if got := f.callTool(t, "read_file", map[string]any{"path": "password=tr0ub4dor-3x"}); strings.Contains(got, "tr0ub4dor") {
+		t.Fatalf("an error reached the model with the value: %s", got)
+	}
+	if err := f.host.Input(t.Context(), "log in with password: hunter-22-x", DeliverAsFollowUp); err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the prompt to reach the agent")
+	raw, err := json.Marshal(f.fake.Prompts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "hunter-22-x") || !strings.Contains(string(raw), "{{secret:password") {
+		t.Fatalf("the agent was prompted with %s", raw)
+	}
+	if asked := o.asked(); !strings.Contains(asked[len(asked)-1], "your message") {
+		t.Fatalf("questions = %q", asked)
+	}
+}
+
+func TestWritingKeepsTheValueInItsFileAndOutOfOthers(t *testing.T) {
+	f, _ := screened(t, nil, hideOne)
+	f.host.setEntries(stageEntries(3)) // Execute, where files may change
+	path := f.file(t, ".env", envFile)
+	f.callTool(t, "read_file", map[string]any{"path": ".env"})
+
+	f.callTool(t, "edit_file", map[string]any{"path": ".env", "old": "PORT=8080\nDB_PASSWORD={{secret:db_password}}", "new": "PORT=9090\nDB_PASSWORD={{secret:db_password}}"})
+	if data, err := os.ReadFile(path); err != nil || string(data) != "PORT=9090\nDB_PASSWORD=tr0ub4dor-3x\n" {
+		t.Fatalf(".env is now %q, %v", data, err)
+	}
+	got := f.callTool(t, "write", map[string]any{"path": "main.go", "content": `const pw = "{{secret:db_password}}"`})
+	if _, err := os.Stat(filepath.Join(f.host.opts.Cwd, "main.go")); err == nil || !strings.Contains(got, "does not copy secrets into other files") {
+		t.Fatalf("a secret was written to another file, or its placeholder was: %s", got)
+	}
+}
+
+func TestProviderKeysAreHiddenWithoutAsking(t *testing.T) {
+	t.Setenv("ZAI_API_KEY", "plainlookingkeyvalue")
+	f, o := screened(t, nil, allowOne)
+	f.file(t, "log.txt", "sent plainlookingkeyvalue\n")
+	if got := f.callTool(t, "read_file", map[string]any{"path": "log.txt"}); strings.Contains(got, "plainlooking") || len(o.asked()) != 0 {
+		t.Fatalf("the model got %q after %d questions", got, len(o.asked()))
+	}
+}
+
+func TestAFoundSecretIsNotUsableInCommandsUntilAllowed(t *testing.T) {
+	f, o := screened(t, nil, hideOne)
+	f.host.vault.ToModel(t.Context(), modelio.Input{Source: "x", Text: envFile})
+	if _, ok := f.host.vault.Value("db_password"); ok {
+		t.Fatal("a value found in output can be used in commands")
+	}
+	o.reply(keepHidden)
+	if err := f.host.vault.Ask(t.Context(), "db_password", "log in"); err == nil {
+		t.Fatal("declined, yet usable")
+	}
+	o.reply(useSecret)
+	if err := f.host.vault.Ask(t.Context(), "db_password", "log in"); err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := f.host.vault.Value("db_password"); !ok || value != "tr0ub4dor-3x" {
+		t.Fatalf("Value = %q, %v", value, ok)
+	}
+}
+
+func TestSecretsCommandChangesADecision(t *testing.T) {
+	f, o := screened(t, nil, hideOne)
+	screen := func() string {
+		return f.host.vault.ToModel(context.Background(), modelio.Input{Source: "x", Text: envFile})
+	}
+	screen()
+	run := func(replies ...string) {
+		t.Helper()
+		before := len(o.asked())
+		o.reply(append(replies, secretsDone)...)
+		if err := f.host.Input(t.Context(), "/secrets", DeliverAsFollowUp); err != nil {
+			t.Fatal(err)
+		}
+		testkit.WaitFor(t, 5*time.Second, func() bool { return len(o.asked()) > before && !f.host.reviewing.Load() }, "/secrets to close")
+	}
+	run("db_password", secretsShow)
+	if got := screen(); got != envFile {
+		t.Fatalf("shown again, yet the model gets %q", got)
+	}
+	run("db_password", secretsHide)
+	if got := screen(); strings.Contains(got, "tr0ub4dor") {
+		t.Fatalf("hidden again, yet the model gets %q", got)
+	}
+	if newSecretVault(f.host).ToModel(t.Context(), modelio.Input{Text: envFile, Urgent: true}) == envFile {
+		t.Fatal("the earlier answer is still remembered")
+	}
+	o.typed = "Project Bluebird"
+	run(secretsAddOption)
+	if got := f.host.vault.Redact("codename Project Bluebird"); got != "codename {{secret:hidden}}" {
+		t.Fatalf("a string hidden by hand: %q", got)
+	}
+}
+
+func TestParallelReadersWaitForOneAnswer(t *testing.T) {
+	f, o := screened(t, nil, allowOne)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if got := f.host.vault.ToModel(t.Context(), modelio.Input{Source: "x", Text: envFile}); got != envFile {
+				t.Errorf("got %q", got)
+			}
+		})
+	}
+	wg.Wait()
+	if n := len(o.asked()); n != 1 {
+		t.Fatalf("asked %d times", n)
+	}
+}
+
+func BenchmarkScreenCleanHistory(b *testing.B) {
+	vault := newSecretVault(&Host{})
+	text := strings.Repeat("plain output line 42 with nothing of note in it at all\n", 1000)
+	b.SetBytes(int64(len(text)))
+	b.ReportAllocs()
+	for b.Loop() {
+		vault.ToModel(b.Context(), modelio.Input{Text: text, Urgent: true})
+	}
+}
+
+func TestHelperCallsAndTheSystemPromptAreScreened(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		body = string(raw)
+		if _, err := io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("HELPER_KEY", "k")
+	f, _ := screened(t, func(opts *Options) {
+		opts.SystemPrompt = "Use password: tr0ub4dor-3x to log in."
+		opts.Models = spec.ModelConfig{Providers: map[string]spec.Provider{"helper": {BaseURL: srv.URL, APIKeyEnv: "HELPER_KEY"}}}
+	}, hideOne)
+	if _, err := f.host.Complete(t.Context(), spec.CompleteRequest{Model: spec.ModelRef{Provider: "helper", ID: "m"}, Messages: []spec.Message{{Role: "user", Content: "summarise password: hunter-22-x"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(body, "hunter-22-x") || !strings.Contains(body, "{{secret:") {
+		t.Fatalf("the helper model was sent %s", body)
+	}
+	raw, err := json.Marshal(f.fake.NewSessions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "tr0ub4dor") || !strings.Contains(string(raw), "{{secret:") {
+		t.Fatalf("the session was opened with %s", raw)
+	}
+}
+
+// leaky is a tool handler whose progress, result and error all hold a secret.
+type leaky struct{ llm.MCPHandler }
+
+func (leaky) Call(_ context.Context, _ string, _ json.RawMessage, progress func(string)) (llm.MCPResult, error) {
+	progress("trying password=hunter-22-x")
+	return llm.MCPResult{Text: "used password=hunter-22-x"}, errors.New("password=hunter-22-x was refused")
+}
+
+func TestEverythingAToolCallReturnsIsScreened(t *testing.T) {
+	f, _ := screened(t, nil, hideOne)
+	tools := &gatedTools{MCPHandler: leaky{}, gate: f.host.toModel, patience: f.host.callBudgetValue}
+	var progress string
+	result, err := tools.Call(t.Context(), "x", nil, func(text string) { progress = text })
+	for what, got := range map[string]string{"progress": progress, "result": result.Text, "error": err.Error()} {
+		if strings.Contains(got, "hunter-22-x") || !strings.Contains(got, "{{secret:") {
+			t.Errorf("%s = %q", what, got)
+		}
+	}
+}
+
+func TestAStringHiddenInAHurryIsAskedAboutLater(t *testing.T) {
+	f, o := screened(t, nil, allowOne)
+	hurried := f.host.vault.ToModel(t.Context(), modelio.Input{Text: envFile, Urgent: true})
+	if strings.Contains(hurried, "tr0ub4dor") || len(o.asked()) != 0 {
+		t.Fatalf("got %q after %d questions", hurried, len(o.asked()))
+	}
+	if got := f.host.vault.ToModel(t.Context(), modelio.Input{Source: "x", Text: envFile}); got != envFile {
+		t.Fatalf("allowed, yet the model gets %q", got)
+	}
+}
+
+// TestAWorkflowTypeGetsTheGate keeps a type's workers from running without one.
+func TestAWorkflowTypeGetsTheGate(t *testing.T) {
+	f := newFixture(t, nil)
+	var got adapter.Deps
+	if _, err := f.host.newDriver(Type{New: func(deps adapter.Deps) (adapter.Driver, error) { got = deps; return &opsDriver{}, nil }}); err != nil {
+		t.Fatal(err)
+	}
+	if got.ToModel == nil || got.ToModel != f.host.toModel {
+		t.Fatal("the type has no gate to the models")
+	}
+}

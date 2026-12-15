@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -641,5 +642,31 @@ func TestAPIQuotaReadsEachPlanEndpoint(t *testing.T) {
 	}), nil)
 	if groups, err := other.Quota(context.Background()); err != nil || groups != nil {
 		t.Fatalf("other provider = %+v, %v", groups, err)
+	}
+}
+
+func TestWhatASessionHandsItsModelPassesTheGate(t *testing.T) {
+	runtime := &Runtime{sessions: map[string]*Session{}}
+	dir := t.TempDir()
+	runtime.sessions["s1"] = &Session{rt: runtime, id: "s1", cwd: dir}
+	runtime.SetGate(modelio.NewGate(modelio.Func(func(_ context.Context, in modelio.Input) string {
+		return strings.ReplaceAll(in.Text, "s3cret", "hidden")
+	})))
+	path := filepath.Join(dir, "a.env")
+	if err := os.WriteFile(path, []byte("KEY=s3cret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := runtime.readTextFile(t.Context(), acp.ReadTextFileParams{SessionID: "s1", Path: path})
+	if err != nil || file.Content != "KEY=hidden" {
+		t.Errorf("file = %q, %v", file.Content, err)
+	}
+	runtime.SetSteeringSource(func(string) []string { return []string{"use s3cret"} })
+	steering, err := runtime.handleSteering(t.Context(), acp.TakeSteeringParams{SessionID: "s1"})
+	if err != nil || steering.Messages[0] != "use hidden" {
+		t.Errorf("steering = %q, %v", steering.Messages, err)
+	}
+	blocks := []acp.ContentBlock{acp.TextBlock("log in with s3cret")}
+	if got := runtime.gateBlocks(t.Context(), "", blocks); got[0].Text != "log in with hidden" || blocks[0].Text != "log in with s3cret" {
+		t.Errorf("prompt = %q; the caller's blocks = %q", got[0].Text, blocks[0].Text)
 	}
 }

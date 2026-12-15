@@ -26,6 +26,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
@@ -98,6 +99,9 @@ func (r Result) OK() bool { return r.Code == 0 && !r.TimedOut }
 type Executor struct {
 	Runner adapter.Runner
 	Vault  adapter.Vault
+	// ToModel is what output passes before a tool shortens it. It passes again
+	// on its way out of the host, but by then a string may have been cut.
+	ToModel *modelio.Gate
 	// Askpass is the program ssh runs to read a password; see RunAskpass.
 	Askpass []string
 	// Approver decides whether to trust a host key ssh does not; without one
@@ -129,6 +133,7 @@ func (e *Executor) Run(ctx context.Context, target Target, command string, timeo
 	if err != nil {
 		return Result{}, err
 	}
+	asked := command
 	command, bound, err := e.bindSecrets(profile.Dialect, command)
 	if err != nil {
 		return Result{}, err
@@ -138,8 +143,11 @@ func (e *Executor) Run(ctx context.Context, target Target, command string, timeo
 		return Result{}, err
 	}
 	result, err := e.runScript(ctx, target, profile.Dialect, profile.Dialect.script(bound, prelude, command), timeout)
-	result.Stdout = e.Vault.Redact(result.Stdout)
-	result.Stderr = e.Vault.Redact(result.Stderr)
+	// Screened before a tool shortens it: a secret cut in half would no longer
+	// be recognised.
+	source := "output on " + target.String() + " of " + shorten(asked)
+	result.Stdout = e.ToModel.ToModel(ctx, modelio.Input{Source: source, Text: e.Vault.Redact(result.Stdout)})
+	result.Stderr = e.ToModel.ToModel(ctx, modelio.Input{Source: source, Text: e.Vault.Redact(result.Stderr)})
 	return result, err
 }
 
@@ -462,6 +470,15 @@ func quoteState(command string, at int, escape byte) (single, double bool) {
 		}
 	}
 	return single, double
+}
+
+// shorten is command on one line, cut for a question to the user.
+func shorten(command string) string {
+	line := strings.Join(strings.Fields(command), " ")
+	if runes := []rune(line); len(runes) > 80 {
+		return string(runes[:80]) + "…"
+	}
+	return line
 }
 
 // Placeholder is how a secret named name appears to the model.

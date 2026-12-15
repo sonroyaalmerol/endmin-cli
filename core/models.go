@@ -207,7 +207,7 @@ func (h *Host) keys() llm.KeyResolver {
 }
 
 func (h *Host) client() *llm.Client {
-	return llm.NewClient(h.opts.Models, h.keys(), h.opts.Doer)
+	return llm.NewClient(h.opts.Models, h.keys(), h.opts.Doer, h.toModel)
 }
 
 func (h *Host) APIKey(ctx context.Context, provider string) (string, error) {

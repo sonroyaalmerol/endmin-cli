@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io"
 	"net/http"
@@ -171,14 +172,19 @@ type Client struct {
 	Providers map[string]spec.Provider
 	Keys      KeySource
 	Doer      Doer
-	Wait      func(ctx context.Context, delay time.Duration) error
+	// Gate is what every message passes on its way out. Loops on this client
+	// pass their tool results through it too, where the source is known.
+	Gate *modelio.Gate
+	Wait func(ctx context.Context, delay time.Duration) error
 	// StreamIdleTimeout bounds the silence between two SSE events. A zero value
 	// selects DefaultStreamIdleTimeout.
 	StreamIdleTimeout time.Duration
 }
 
-func NewClient(cfg spec.ModelConfig, keys KeySource, doer Doer) *Client {
-	return &Client{Providers: cfg.Providers, Keys: keys, Doer: doer}
+// NewClient asks for the gate so that no client is built without a thought for
+// it; nil is for clients whose input already passed one.
+func NewClient(cfg spec.ModelConfig, keys KeySource, doer Doer, gate *modelio.Gate) *Client {
+	return &Client{Gate: gate, Providers: cfg.Providers, Keys: keys, Doer: doer}
 }
 
 // preparedRequest is everything one request needs beyond the caller's
@@ -280,6 +286,7 @@ func joinEndpoint(base, path string) (string, error) {
 }
 
 func (c *Client) Complete(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	req.Messages = gateMessages(ctx, c.Gate, req.Model, req.Messages)
 	prepared, err := c.prepare(ctx, req, false)
 	if err != nil {
 		return ChatResponse{}, err

@@ -481,6 +481,11 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 	if err != nil {
 		return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
+	// Placeholders in what it writes become values again here.
+	params, err = llm.RestoreArgs(host.toModel, set.root, name, params)
+	if err != nil {
+		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
+	}
 	text, err := tool.Run(ctx, params)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {

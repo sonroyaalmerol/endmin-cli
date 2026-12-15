@@ -390,6 +390,7 @@ func (b *acpBackend) ExecuteWorker(ctx context.Context, req WorkerRequest) (Work
 			b.logger.Warn("backend: closing the worker runtime failed", "provider", b.name, "error", err)
 		}
 	}()
+	runtime.SetGate(req.Gate)
 	session, err := runtime.NewSession(ctx, SessionOptions{Cwd: cwd, AddDirs: dirs})
 	if err != nil {
 		result.Killed = errors.Is(ctx.Err(), context.DeadlineExceeded)

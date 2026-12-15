@@ -7,6 +7,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"path/filepath"
@@ -80,9 +81,9 @@ func RunImplementer(ctx context.Context, runner Runner, cfg WorkerConfig, client
 	}
 	switch b.Kind() {
 	case agent.KindAntigravity:
-		return runAntigravityImplementer(ctx, runner, ref.ID, in.Prompt, in.Cwd, in.Feed)
+		return runAntigravityImplementer(ctx, runner, cfg.ToModel, ref.ID, in.Prompt, in.Cwd, in.Feed)
 	case agent.KindACP:
-		return runACPImplementer(ctx, b, ref, in)
+		return runACPImplementer(ctx, b, ref, cfg.ToModel, in)
 	default:
 		return runLLMImplementer(ctx, client, ref, in, cfg.Models.ShellGuardConfig().Mode, cfg.Env)
 	}
@@ -90,13 +91,14 @@ func RunImplementer(ctx context.Context, runner Runner, cfg WorkerConfig, client
 
 // runACPImplementer drives one unattended ACP worker turn through the backend,
 // so acp models reach implementer parity with agy and api ones.
-func runACPImplementer(ctx context.Context, b agent.Backend, ref spec.ModelRef, in ImplementInput) (ImplementResult, error) {
+func runACPImplementer(ctx context.Context, b agent.Backend, ref spec.ModelRef, gate *modelio.Gate, in ImplementInput) (ImplementResult, error) {
 	res, err := b.ExecuteWorker(ctx, agent.WorkerRequest{
 		Model:    ref.ID,
 		Prompt:   in.Prompt,
 		RunID:    in.RunID,
 		Cwd:      in.Cwd,
 		ReadOnly: false,
+		Gate:     gate,
 	})
 	if err != nil {
 		return ImplementResult{}, err
@@ -183,7 +185,7 @@ func implementerFailureSummary(failures []implementerFailure) string {
 	return strings.Join(parts, "; ")
 }
 
-func runAntigravityImplementer(ctx context.Context, runner Runner, id, prompt, cwd string, feed *Feed) (ImplementResult, error) {
+func runAntigravityImplementer(ctx context.Context, runner Runner, gate *modelio.Gate, id, prompt, cwd string, feed *Feed) (ImplementResult, error) {
 	col := &agyCollector{}
 	var onLine func(string)
 	if feed != nil {
@@ -204,7 +206,7 @@ func runAntigravityImplementer(ctx context.Context, runner Runner, id, prompt, c
 			"--print", prompt,
 		}
 	}
-	output, result, err := RunAgyHandoff(ctx, runner, args, prompt, spec.StageImplement, schema, RunOpts{Cwd: cwd, Timeout: implementerAgyTimeout, MaxBuffer: implementerMaxBuffer}, onLine)
+	output, result, err := RunAgyHandoff(ctx, runner, gate, args, prompt, spec.StageImplement, schema, RunOpts{Cwd: cwd, Timeout: implementerAgyTimeout, MaxBuffer: implementerMaxBuffer}, onLine)
 	if err != nil {
 		return ImplementResult{}, err
 	}

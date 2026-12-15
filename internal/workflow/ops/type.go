@@ -80,7 +80,7 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 	if runner == nil {
 		runner = execrun.Runner{Env: deps.Env}
 	}
-	executor := &remote.Executor{Runner: runner, Vault: deps.Vault}
+	executor := &remote.Executor{Runner: runner, Vault: deps.Vault, ToModel: deps.ToModel}
 	if self, err := os.Executable(); err == nil {
 		executor.Askpass = []string{self}
 	}
@@ -138,7 +138,7 @@ func build(executor *remote.Executor, deps adapter.Deps) toolSets {
 	}
 	var client *llm.Client
 	if executor != nil {
-		client = llm.NewClient(deps.Models, llm.KeyResolver{Providers: deps.Models.Providers, AgentDir: deps.AgentDir, Secrets: deps.Secrets}, deps.Doer)
+		client = llm.NewClient(deps.Models, llm.KeyResolver{Providers: deps.Models.Providers, AgentDir: deps.AgentDir, Secrets: deps.Secrets}, deps.Doer, deps.ToModel)
 	}
 	delegation := delegate.Tool(delegate.Config{
 		Spec: adapter.ToolSpec{

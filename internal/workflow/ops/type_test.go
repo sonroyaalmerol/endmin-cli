@@ -1,10 +1,18 @@
 package ops_test
 
 import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/ops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/remote/remotetest"
@@ -50,5 +58,42 @@ func TestOpsSessionsRefuseTheAgentsOwnShellAndEdits(t *testing.T) {
 	}
 	if block, _ := driver.OnToolCall(t.Context(), adapter.ToolCallEvent{ToolName: "ops_exec"}); block != nil {
 		t.Error("ops_exec is blocked")
+	}
+}
+
+func TestTheOpsWorkersRequestsAreScreened(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		body += string(raw)
+		if _, err := io.WriteString(w, testkit.LLMSubmit("## Findings\nx\n\n## Changes\nNone\n\n## Next\nNone\n", "done")); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("OPS_TEST_KEY", "k")
+	driver, err := ops.New(adapter.Deps{
+		Runner: &remotetest.Host{},
+		Vault:  remotetest.NewVault(nil),
+		ToModel: modelio.NewGate(modelio.Func(func(_ context.Context, in modelio.Input) string {
+			return strings.ReplaceAll(in.Text, "s3cret-value", "{{secret:x}}")
+		})),
+		Models: spec.ModelConfig{
+			Providers: map[string]spec.Provider{"test": {BaseURL: srv.URL, APIKeyEnv: "OPS_TEST_KEY", Tools: spec.BoolPtr(true)}},
+			Roles:     map[spec.Role][]string{spec.Implementer: {"test/worker"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := driver.Execute(t.Context(), ops.WorkerName, "", json.RawMessage(`{"task":"log in with s3cret-value"}`), nil)
+	if err != nil || result.IsError {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	if strings.Contains(body, "s3cret-value") || !strings.Contains(body, "{{secret:x}}") {
+		t.Fatalf("the worker was sent %s", body)
 	}
 }

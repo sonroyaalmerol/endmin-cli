@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io"
 	"net"
@@ -170,6 +171,9 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 	if err != nil {
 		return spec.StageOutput{}, err
 	}
+	for i, tool := range tools {
+		tools[i] = Gated(l.Client.Gate, workspace.root, tool)
+	}
 	tools = append(tools, submitTool(schema))
 	index := make(map[string]Tool, len(tools))
 	specs := make([]ToolSpec, 0, len(tools))
@@ -185,7 +189,7 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 	if strings.TrimSpace(l.SystemPrompt) != "" {
 		messages = append(messages, Message{Role: "system", Content: l.SystemPrompt})
 	}
-	messages = append(messages, Message{Role: "user", Content: l.Prompt})
+	messages = append(messages, Message{Role: "user", Content: l.Client.Gate.ToModel(ctx, modelio.Input{Source: fmt.Sprintf("the task for the %s worker", l.Stage), Text: l.Prompt})})
 	// One cache key per run and provider: every turn of the run repeats the
 	// same prefix, so the provider can serve it from its prompt cache. The key
 	// ignores compaction on purpose. Providers match a prefix byte for byte, so

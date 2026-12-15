@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 	"strings"
 	"sync"
@@ -155,6 +157,11 @@ func (b *bridgeHandler) startJob(ctx context.Context, name string, params json.R
 		defer cancel()
 		defer stop()
 		result, err := host.driver.Execute(jobCtx, name, job.id, params, job.progress)
+		// Screened here, where a question to the user can take its time: the
+		// agent's call waits on the job and is told it is still running.
+		source := llm.CallSource(name, params)
+		result.Text = host.toModel.ToModel(jobCtx, modelio.Input{Source: source, Text: result.Text})
+		err = host.toModel.Err(jobCtx, source, err)
 		job.out = jobOutcome{text: result.Text, isError: result.IsError, terminate: result.Terminate, err: err}
 	})
 	if !started {

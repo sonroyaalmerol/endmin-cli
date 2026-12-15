@@ -304,7 +304,9 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 	models := b.apiModels(cfg)
 	keys := b.keys(cfg, env.AgentDir, env.Secrets)
 	starter := APIStarter(APIOptions{
-		Client:         llm.NewClient(cfg, keys, b.httpClient(env.Doer)),
+		// The runtime this agent runs in gates its prompts, and the bridge its
+		// tool results.
+		Client:         llm.NewClient(cfg, keys, b.httpClient(env.Doer), nil),
 		Models:         models,
 		Default:        b.defaultModel(models),
 		Logger:         env.Logger,
@@ -403,7 +405,7 @@ func (b *apiBackend) ExecuteWorker(ctx context.Context, req WorkerRequest) (Work
 		ctx, cancel = context.WithTimeout(ctx, req.Timeout)
 		defer cancel()
 	}
-	client := llm.NewClient(b.cfg, b.keys(b.cfg, b.agentDir, nil), b.httpClient(nil))
+	client := llm.NewClient(b.cfg, b.keys(b.cfg, b.agentDir, nil), b.httpClient(nil), req.Gate)
 	response, err := client.Complete(ctx, llm.ChatRequest{
 		Provider:  b.name,
 		Model:     strings.TrimPrefix(key, b.name+"/"),

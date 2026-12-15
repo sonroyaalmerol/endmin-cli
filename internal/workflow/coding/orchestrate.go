@@ -10,6 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"io/fs"
@@ -39,6 +40,7 @@ var errStageAttempt = errors.New("worker stage attempt failed")
 type WorkerConfig struct {
 	Models   spec.ModelConfig
 	Secrets  llm.SecretSource
+	ToModel  *modelio.Gate
 	Skills   SkillSource
 	Env      []string
 	Registry *agent.BackendRegistry
@@ -111,7 +113,7 @@ func (d Deps) client() *llm.Client {
 	if d.LLM != nil {
 		return d.LLM
 	}
-	return llm.NewClient(d.Config.Models, llm.KeyResolver{Providers: d.Config.Models.Providers, AgentDir: d.Store.AgentDir, Secrets: d.Config.Secrets}, d.Doer)
+	return llm.NewClient(d.Config.Models, llm.KeyResolver{Providers: d.Config.Models.Providers, AgentDir: d.Store.AgentDir, Secrets: d.Config.Secrets}, d.Doer, d.Config.ToModel)
 }
 
 func NewAgyCatalog(runner Runner) *spec.AgyCatalog {
@@ -403,6 +405,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 					Stdin:    "",
 					Timeout:  reviewTimeout,
 					ReadOnly: true,
+					Gate:     w.deps.Config.ToModel,
 				})
 				result = Result{Stdout: workerResult.Stdout, Stderr: workerResult.Stderr, Code: workerResult.Code, Killed: workerResult.Killed, Truncated: workerResult.Truncated}
 				err = workerErr
@@ -438,7 +441,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 				}
 			}
 			var output spec.StageOutput
-			output, result, err = RunAgyHandoff(ctx, w.deps.Runner, args, task, spec.StageReview, schema, RunOpts{Cwd: cwd, Timeout: reviewTimeout, MaxBuffer: reviewMaxBuffer}, JSONLines(NewAgyParser().Parse, feed))
+			output, result, err = RunAgyHandoff(ctx, w.deps.Runner, w.deps.Config.ToModel, args, task, spec.StageReview, schema, RunOpts{Cwd: cwd, Timeout: reviewTimeout, MaxBuffer: reviewMaxBuffer}, JSONLines(NewAgyParser().Parse, feed))
 			if err == nil && result.Code == 0 && !result.Killed {
 				handoff = &output
 			}

@@ -45,6 +45,7 @@ var localCommands = []commandDef{
 
 var hotkeyCommandRows = [][2]string{
 	{switchWorkflowSlash, switchWorkflowDesc},
+	{secretsSlash, secretsDesc},
 	{"/model", "choose the model"},
 	{"/thinking, /effort", "choose the effort"},
 	{"/scoped-models", "configure primary and scoped task model pools"},
@@ -155,8 +156,11 @@ func commandList() []compItem {
 	}
 	for _, name := range core.Commands() {
 		item := compItem{name: "/" + name}
-		if item.name == switchWorkflowSlash {
+		switch item.name {
+		case switchWorkflowSlash:
 			item.desc = switchWorkflowDesc
+		case secretsSlash:
+			item.desc = secretsDesc
 		}
 		commands = append(commands, item)
 	}

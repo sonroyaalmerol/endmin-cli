@@ -21,6 +21,7 @@ import (
 	"unicode"
 
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -529,11 +530,13 @@ func (b *antigravityBackend) ExecuteWorker(ctx context.Context, req WorkerReques
 		ctx, cancel = context.WithTimeout(ctx, req.Timeout)
 		defer cancel()
 	}
+	prompt = req.Gate.ToModel(ctx, modelio.Input{Source: "the task for a worker", Text: prompt})
+	stdin := req.Gate.ToModel(ctx, modelio.Input{Source: "the task for a worker", Text: req.Stdin})
 	runner := b.runner
 	if runner == nil {
 		runner = agyExecRunner{}
 	}
-	stdout, stderr, err := runner.Run(ctx, b.command(), b.workerArgs(req, model, prompt), req.Cwd, req.Stdin)
+	stdout, stderr, err := runner.Run(ctx, b.command(), b.workerArgs(req, model, prompt), req.Cwd, stdin)
 	result := WorkerResult{
 		Model:  model,
 		Text:   stdout,

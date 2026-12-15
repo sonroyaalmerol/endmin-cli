@@ -22,6 +22,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
@@ -64,6 +65,7 @@ var commandNames = map[string]bool{
 	coding.CmdWorkflowContinue: true,
 	coding.CmdWorkflowOverride: true,
 	CmdSwitchWorkflow:          true,
+	CmdSecrets:                 true,
 }
 
 type BridgeCommand struct {
@@ -93,7 +95,10 @@ type Options struct {
 	HasUI         bool
 	// TypeChosen says the caller picked WorkflowType for this session, so the
 	// first message must not move it to another type.
-	TypeChosen      bool
+	TypeChosen bool
+	// ToModel is further middleware for what the models read; it sees text
+	// after the secret filter.
+	ToModel         []modelio.Middleware
 	UITimeout       time.Duration
 	BypassToolGuard bool
 	AgentProfile    *agent.AgyProfile
@@ -202,6 +207,8 @@ type Host struct {
 	// touched only on the queue loop.
 	router        workflowRouter
 	declinedTypes map[string]bool
+	// toModel is what everything passes that a model of this session reads.
+	toModel *modelio.Gate
 	// vault holds the secrets the user typed; it is never written anywhere.
 	vault *secretVault
 	opts  Options
@@ -238,6 +245,8 @@ type Host struct {
 
 	bridge *bridge
 	jobs   jobTable
+	// reviewing is set while /secrets is open.
+	reviewing atomic.Bool
 	// switching is set while a /switch-workflow question is on screen.
 	switching atomic.Bool
 	// routeFailed shows a failing classifier once, not on every prompt.
@@ -344,6 +353,8 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		now:           time.Now,
 	}
 	host.vault = newSecretVault(host)
+	host.vault.protectProviderKeys()
+	host.toModel = modelio.NewGate(append([]modelio.Middleware{host.vault}, opts.ToModel...)...)
 	if rt != nil {
 		host.runtimes[primaryRuntimeKey] = &hostRuntime{profile: opts.AgentProfile, rt: rt}
 		host.runtimeOrder = append(host.runtimeOrder, primaryRuntimeKey)
@@ -461,9 +472,15 @@ func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	if name, args, ok := parseCommand(text); ok && name == CmdSwitchWorkflow {
+	// These two open questions of their own and work during a turn, so they do
+	// not wait in the queue.
+	if name, args, ok := parseCommand(text); ok && (name == CmdSwitchWorkflow || name == CmdSecrets) {
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
-		h.requestSwitch(args)
+		if name == CmdSecrets {
+			h.requestSecrets()
+		} else {
+			h.requestSwitch(args)
+		}
 		return nil
 	}
 	if h.shouldRoute(text) {

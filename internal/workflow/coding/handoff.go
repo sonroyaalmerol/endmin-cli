@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"io/fs"
@@ -460,7 +461,10 @@ func HandoffViolationText(violations []spec.Violation) string {
 	return strings.Join(lines, "\n")
 }
 
-func RunAgyHandoff(ctx context.Context, runner Runner, args func(prompt string) []string, prompt string, stage spec.StageID, schema spec.Schema, opts RunOpts, onLine func(string)) (spec.StageOutput, Result, error) {
+// RunAgyHandoff runs an agy process on prompt, which passes gate first: the
+// process reads its model's input from its arguments.
+func RunAgyHandoff(ctx context.Context, runner Runner, gate *modelio.Gate, args func(prompt string) []string, prompt string, stage spec.StageID, schema spec.Schema, opts RunOpts, onLine func(string)) (spec.StageOutput, Result, error) {
+	prompt = gate.ToModel(ctx, modelio.Input{Source: "the task for a worker", Text: prompt})
 	var violations []spec.Violation
 	for attempt := 0; ; attempt++ {
 		col := &agyCollector{}

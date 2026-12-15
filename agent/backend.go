@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"log/slog"
 	"os/exec"
@@ -146,6 +147,8 @@ type WorkerRequest struct {
 	// what scout and discover workers need.
 	ReadOnly bool
 	Policy   PermissionPolicy
+	// Gate is what the prompt passes on its way to the worker's model.
+	Gate *modelio.Gate
 }
 
 // WorkerResult is the transport-neutral outcome of a worker turn.

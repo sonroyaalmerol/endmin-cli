@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -67,6 +68,9 @@ type Deps struct {
 	Events func(kind string, data any)
 	// Vault holds the secrets the user typed in this session.
 	Vault Vault
+	// ToModel is what everything the type hands a model directly, such as a
+	// worker's prompt, has to pass. Tool results pass it on their way out.
+	ToModel *modelio.Gate
 }
 
 // Vault holds secrets the user typed for this session. Values live only in

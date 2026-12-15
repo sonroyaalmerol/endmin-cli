@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
@@ -70,6 +71,9 @@ func (h *Host) typeHasCommand(name string) bool {
 // without answers the message directly.
 func (h *Host) startTask(ctx context.Context, text string) error {
 	h.lastRequest.Store(&text)
+	// Settled before the classifier and the run store get the text, while the
+	// source can still be named.
+	text = h.toModel.ToModel(ctx, modelio.Input{Source: "your message", Text: text})
 	current := h.driver.typeName()
 	if !h.opts.TypeChosen && h.canRoute(text) {
 		if pick, reason := h.route(ctx, text); pick != current {

@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -90,6 +92,7 @@ type Runtime struct {
 
 	virtualMu sync.RWMutex
 	virtual   VirtualFS
+	gate      *modelio.Gate
 
 	scratch *base.ScratchDir
 }
@@ -106,6 +109,38 @@ func (r *Runtime) SetSteeringSource(fn func(sessionID string) []string) {
 		return
 	}
 	r.steering.Store(&fn)
+}
+
+// SetGate installs what everything the runtime's sessions hand their model
+// passes: system prompts, prompts, steering and files read through the host.
+func (r *Runtime) SetGate(gate *modelio.Gate) {
+	r.mu.Lock()
+	r.gate = gate
+	r.mu.Unlock()
+}
+
+func (r *Runtime) modelGate() *modelio.Gate {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.gate
+}
+
+// gateBlocks passes the text of a prompt through the gate. The blocks are
+// copied only when one changes.
+func (r *Runtime) gateBlocks(ctx context.Context, source string, blocks []acp.ContentBlock) []acp.ContentBlock {
+	gate := r.modelGate()
+	copied := false
+	for i := range blocks {
+		text := gate.ToModel(ctx, modelio.Input{Source: source, Text: blocks[i].Text})
+		if text == blocks[i].Text {
+			continue
+		}
+		if !copied {
+			blocks, copied = slices.Clone(blocks), true
+		}
+		blocks[i].Text = text
+	}
+	return blocks
 }
 
 func (r *Runtime) virtualFS() VirtualFS {
@@ -361,7 +396,7 @@ func (r *Runtime) handlePermission(ctx context.Context, req acp.PermissionReques
 	return r.approve(ctx, r.wrapRequest(req))
 }
 
-func (r *Runtime) handleSteering(_ context.Context, req acp.TakeSteeringParams) (acp.TakeSteeringResult, error) {
+func (r *Runtime) handleSteering(ctx context.Context, req acp.TakeSteeringParams) (acp.TakeSteeringResult, error) {
 	source := r.steering.Load()
 	if source == nil || *source == nil {
 		return acp.TakeSteeringResult{}, &acp.RPCError{Code: acp.CodeMethodNotFound, Message: "steering unsupported"}
@@ -369,6 +404,12 @@ func (r *Runtime) handleSteering(_ context.Context, req acp.TakeSteeringParams) 
 	messages := (*source)(req.SessionID)
 	if messages == nil {
 		messages = []string{}
+	}
+	// The agent asks between two steps and waits only seconds, and the messages
+	// have left the queue: there is no time for a question.
+	gate := r.modelGate()
+	for i, text := range messages {
+		messages[i] = gate.ToModel(ctx, modelio.Input{Source: "your message", Text: text, Urgent: true})
 	}
 	return acp.TakeSteeringResult{Messages: messages}, nil
 }
@@ -434,7 +475,13 @@ func (r *Runtime) RespondPermission(requestID, optionID string) error {
 	return r.perms.respond(requestID, optionID)
 }
 
-func (r *Runtime) readTextFile(_ context.Context, req acp.ReadTextFileParams) (acp.ReadTextFileResult, error) {
+func (r *Runtime) readTextFile(ctx context.Context, req acp.ReadTextFileParams) (acp.ReadTextFileResult, error) {
+	result, err := r.readFile(req)
+	result.Content = r.modelGate().ToModel(ctx, modelio.Input{Source: "file " + req.Path, Text: result.Content})
+	return result, err
+}
+
+func (r *Runtime) readFile(req acp.ReadTextFileParams) (acp.ReadTextFileResult, error) {
 	session, err := r.Session(req.SessionID)
 	if err != nil {
 		return acp.ReadTextFileResult{}, err
@@ -543,6 +590,16 @@ func (r *Runtime) writeTextFile(ctx context.Context, req acp.WriteTextFileParams
 	path, err := session.resolvePath(req.Path)
 	if err != nil {
 		return err
+	}
+	if gate := r.modelGate(); gate != nil {
+		// An unreadable file holds no value a placeholder could stand for.
+		current, readErr := os.ReadFile(path)
+		if readErr != nil {
+			current = nil
+		}
+		if req.Content, err = gate.FromModel(req.Content, unsafe.String(unsafe.SliceData(current), len(current))); err != nil {
+			return err
+		}
 	}
 	outcome, err := r.approve(ctx, session.writeRequest(path))
 	if err != nil {
