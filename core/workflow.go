@@ -6,6 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"log/slog"
 	"maps"
 	"os"
@@ -15,12 +21,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 const (
@@ -931,4 +931,305 @@ func decodeInput(raw json.RawMessage) (map[string]any, error) {
 
 func Commands() []string {
 	return slices.Sorted(maps.Keys(commandNames))
+}
+
+type EventType = agent.EventType
+
+type ErrorData struct {
+	Message string `json:"message"`
+}
+
+type UserMessageData struct {
+	Text string `json:"text"`
+	Kind string `json:"kind"`
+}
+
+type AgentFallback struct {
+	Agent   string `json:"agent,omitempty"`
+	LogFile string `json:"logFile,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+const (
+	EventError           EventType = "error"
+	EventStageUpdate     EventType = "stage_update"
+	EventSessionStart    EventType = "session_start"
+	EventModelUpdate     EventType = "model_update"
+	EventEffortUpdate    EventType = "effort_update"
+	EventToolsUpdate     EventType = "tools_update"
+	EventPolicyViolation EventType = "policy_violation"
+	EventAgentFallback   EventType = "agent_fallback"
+	EventAgentUnverified EventType = "agent_unverified"
+	EventBridgeReject    EventType = "bridge_reject"
+	EventUINotify        EventType = "ui_notify"
+	EventUIStatus        EventType = "ui_status"
+	EventUIWidget        EventType = "ui_widget"
+	EventUIRequest       EventType = "ui_request"
+	EventQueueUpdate     EventType = "queue_update"
+	EventQueueRestored   EventType = "queue_restored"
+	EventUserMessage     EventType = "user_message"
+	EventOutputRejected  EventType = endmin.EventOutputRejected
+	EventOutputAccepted  EventType = endmin.EventOutputAccepted
+	EventVerdict         EventType = endmin.EventVerdict
+)
+
+func (h *Host) Resume() error {
+	h.enqueue(queueItem{resume: true})
+	return nil
+}
+
+func (h *Host) Snapshot() Snapshot {
+	snapshot := h.sess.snapshot()
+	snapshot.WorkflowType = h.workflowType
+	return snapshot
+}
+
+func (h *Host) resumeRun(ctx context.Context) error {
+	if h.resume == nil {
+		return nil
+	}
+	if !h.resume.reattached {
+		h.Notify(LevelWarning, "could not reattach the agent session; continuing in a new one")
+	}
+	before := h.SessionID()
+	cont := h.driver.OnResume(ctx, endmin.ResumeEvent{Reattached: h.resume.reattached, Interrupted: h.resume.interrupted})
+	if cont {
+		if _, ok := endmin.StageMarker(h); ok {
+			h.SendUserMessage(continuationPrompt, endmin.SendOpts{})
+		} else {
+			h.Notify(LevelInfo, "previous turn was interrupted; send a message to continue")
+		}
+	}
+	if after := h.SessionID(); after != before {
+		h.driver.OnSessionStart(ctx)
+	}
+	return nil
+}
+
+type Entry struct {
+	Type string          `json:"type"`
+	Data json.RawMessage `json:"data"`
+}
+
+type Resume struct {
+	SessionID    string  `json:"sessionId"`
+	Entries      []Entry `json:"entries"`
+	Interrupted  bool    `json:"interrupted"`
+	WorkflowType string  `json:"workflowType,omitempty"`
+}
+
+type Checkpoint struct {
+	SessionID     string  `json:"sessionId"`
+	WorkflowRunID string  `json:"workflowRunId,omitempty"`
+	Stage         int     `json:"stage"`
+	Live          bool    `json:"live"`
+	Model         string  `json:"model,omitempty"`
+	Effort        string  `json:"effort,omitempty"`
+	Entries       []Entry `json:"entries,omitempty"`
+	WorkflowType  string  `json:"workflowType,omitempty"`
+}
+
+func (r *Run) Checkpoint() Checkpoint {
+	if r.host == nil {
+		return Checkpoint{}
+	}
+	snapshot := r.host.Snapshot()
+	return Checkpoint{
+		SessionID:     snapshot.SessionID,
+		WorkflowRunID: markerRunID(snapshot.Entries),
+		Stage:         snapshot.Stage,
+		Live:          snapshot.Live,
+		Model:         snapshot.Model,
+		Effort:        snapshot.Effort,
+		Entries:       fromEntries(snapshot.Entries),
+		WorkflowType:  snapshot.WorkflowType,
+	}
+}
+
+func fromResume(resume *Resume) *HostResume {
+	if resume == nil {
+		return nil
+	}
+	return &HostResume{
+		SessionID:   resume.SessionID,
+		Entries:     toEntries(resume.Entries),
+		Interrupted: resume.Interrupted,
+	}
+}
+
+func toEntries(entries []Entry) []endmin.Entry {
+	if entries == nil {
+		return nil
+	}
+	out := make([]endmin.Entry, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, endmin.Entry{Type: entry.Type, Data: entry.Data})
+	}
+	return out
+}
+
+func fromEntries(entries []endmin.Entry) []Entry {
+	if entries == nil {
+		return nil
+	}
+	out := make([]Entry, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, Entry{Type: entry.Type, Data: entry.Data})
+	}
+	return out
+}
+
+func markerRunID(entries []endmin.Entry) string {
+	type rawMarker struct {
+		ID    *string `json:"id"`
+		Stage *int    `json:"stage"`
+	}
+	for _, entry := range slices.Backward(entries) {
+		if entry.Type != endmin.MarkerType {
+			continue
+		}
+		var marker rawMarker
+		if err := json.Unmarshal(entry.Data, &marker); err != nil {
+			continue
+		}
+		if marker.ID == nil || !endminworkflow.ValidRunID(*marker.ID) || marker.Stage == nil {
+			continue
+		}
+		return *marker.ID
+	}
+	return ""
+}
+
+type DeliveryMode string
+
+const (
+	DeliveryOneAtATime DeliveryMode = "one-at-a-time"
+	DeliveryAll        DeliveryMode = "all"
+)
+
+func ParseDeliveryMode(value string) (DeliveryMode, error) {
+	switch DeliveryMode(value) {
+	case "", DeliveryOneAtATime:
+		return DeliveryOneAtATime, nil
+	case DeliveryAll:
+		return DeliveryAll, nil
+	default:
+		return "", ErrDeliveryMode
+	}
+}
+
+func normalizeDeliveryMode(mode DeliveryMode) DeliveryMode {
+	if mode == "" {
+		return DeliveryOneAtATime
+	}
+	return mode
+}
+
+type Queue struct {
+	Steering []string `json:"steering"`
+	FollowUp []string `json:"followUp"`
+}
+
+// Text joins every queued message, steering first, as the composer restores it.
+func (q Queue) Text() string {
+	return strings.Join(append(slices.Clone(q.Steering), q.FollowUp...), "\n\n")
+}
+
+func queueFromItems(items []queueItem) Queue {
+	queue := Queue{Steering: []string{}, FollowUp: []string{}}
+	for _, item := range items {
+		if !item.user {
+			continue
+		}
+		if item.steer {
+			queue.Steering = append(queue.Steering, item.text)
+			continue
+		}
+		queue.FollowUp = append(queue.FollowUp, item.text)
+	}
+	return queue
+}
+
+type uiNotify struct {
+	Level   string `json:"level"`
+	Message string `json:"message"`
+}
+
+type uiStatus struct {
+	Key  string `json:"key"`
+	Text string `json:"text"`
+}
+
+type uiWidget struct {
+	Key   string   `json:"key"`
+	Lines []string `json:"lines"`
+}
+
+type uiRequest struct {
+	RequestID string   `json:"requestId"`
+	Kind      string   `json:"kind"`
+	Title     string   `json:"title"`
+	Options   []string `json:"options,omitempty"`
+	Content   string   `json:"content,omitempty"`
+}
+
+func (h *Host) Notify(level, message string) {
+	h.emit(EventUINotify, h.SessionID(), uiNotify{Level: level, Message: message})
+}
+
+func (h *Host) SetStatus(key, text string) {
+	h.emit(EventUIStatus, h.SessionID(), uiStatus{Key: key, Text: text})
+}
+
+func (h *Host) SetWidget(key string, lines []string) {
+	h.emit(EventUIWidget, h.SessionID(), uiWidget{Key: key, Lines: append([]string(nil), lines...)})
+}
+
+func (h *Host) HasUI() bool {
+	return h.opts.HasUI
+}
+
+func (h *Host) Select(ctx context.Context, title string, options []string) (string, bool) {
+	if !h.opts.HasUI {
+		return "", false
+	}
+	answer, ok := h.requestUI(ctx, "select", func(id string) uiRequest {
+		return uiRequest{RequestID: id, Kind: "select", Title: title, Options: append([]string(nil), options...)}
+	})
+	if !ok {
+		return "", false
+	}
+	return answer.value, answer.ok
+}
+
+func (h *Host) Editor(ctx context.Context, title, content string) {
+	if !h.opts.HasUI {
+		return
+	}
+	h.requestUI(ctx, "editor", func(id string) uiRequest {
+		return uiRequest{RequestID: id, Kind: "editor", Title: title, Content: content}
+	})
+}
+
+func (h *Host) requestUI(ctx context.Context, kind string, build func(id string) uiRequest) (uiAnswer, bool) {
+	waiter := make(chan uiAnswer, 1)
+	id := h.ui.add(waiter)
+	h.emit(EventUIRequest, h.SessionID(), build(id))
+	timer := time.NewTimer(h.opts.UITimeout)
+	defer timer.Stop()
+	select {
+	case answer := <-waiter:
+		h.forgetUI(id)
+		return answer, true
+	case <-timer.C:
+		h.forgetUI(id)
+		return uiAnswer{}, false
+	case <-ctx.Done():
+		h.forgetUI(id)
+		return uiAnswer{}, false
+	}
+}
+
+func (h *Host) forgetUI(id string) {
+	h.ui.forget(id)
 }

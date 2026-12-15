@@ -1,13 +1,20 @@
 package workflow
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"io/fs"
+	"os/exec"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestPresetBehavior(t *testing.T) {
@@ -764,5 +771,825 @@ func TestGuardrails_IsVague(t *testing.T) {
 		if IsVague(input) {
 			t.Errorf("IsVague(%q) = true, want false", input)
 		}
+	}
+}
+
+var embedded = []string{
+	"prompts/endmin.md",
+	"workflows/endmin/CONTEXT.md",
+	"workflows/endmin/stages/01_research/CONTEXT.md",
+	"workflows/endmin/stages/02_design/CONTEXT.md",
+	"workflows/endmin/stages/03_plan/CONTEXT.md",
+	"workflows/endmin/stages/04_execute/CONTEXT.md",
+	"workflows/endmin/workers/discover.md",
+	"workflows/endmin/workers/review.md",
+}
+
+func TestFilesEmbedsTheContractsAndTheSystemPrompt(t *testing.T) {
+	var got []string
+	err := fs.WalkDir(AssetFS, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		got = append(got, path)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, embedded) {
+		t.Fatalf("embedded files = %s, want %s", strings.Join(got, " "), strings.Join(embedded, " "))
+	}
+	for _, path := range embedded {
+		info, err := fs.Stat(AssetFiles(), path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			t.Errorf("fs.Stat(Files(), %q) = %+v, %v, want a non-empty regular file", path, info, err)
+		}
+	}
+	for _, path := range []string{"adapters", "workflows/endmin/runs", "adapters/pi"} {
+		if _, err := fs.Stat(AssetFS, path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("fs.Stat(FS, %q) = %v, want %v", path, err, fs.ErrNotExist)
+		}
+	}
+}
+
+func embeddedContracts(t *testing.T) map[string][]byte {
+	t.Helper()
+	root := contractsRoot + "/workers"
+	out := make(map[string][]byte)
+	err := fs.WalkDir(AssetFiles(), root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		data, readErr := fs.ReadFile(AssetFiles(), path)
+		if readErr != nil {
+			return readErr
+		}
+		out[strings.TrimPrefix(path, contractsRoot+"/")] = data
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk embedded contracts: %v", err)
+	}
+	if len(out) == 0 {
+		t.Fatal("no embedded worker contracts found")
+	}
+	return out
+}
+
+func TestOpenSeedsWorkerContracts(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("Open err = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("Close err = %v", err)
+		}
+	})
+
+	for rel, want := range embeddedContracts(t) {
+		got, err := store.FS.ReadFile(rel)
+		if err != nil {
+			t.Fatalf("ReadFile(%q) err = %v", rel, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("ReadFile(%q) = %q, want the embedded bytes", rel, got)
+		}
+	}
+}
+
+func TestOpenKeepsExistingAndRestoresMissingContracts(t *testing.T) {
+	contracts := embeddedContracts(t)
+	keys := make([]string, 0, len(contracts))
+	for rel := range contracts {
+		keys = append(keys, rel)
+	}
+	slices.Sort(keys)
+	kept := keys[0]
+	var restored string
+	if len(keys) > 1 {
+		restored = keys[1]
+	}
+
+	dir := t.TempDir()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open err = %v", err)
+	}
+	if err := store.FS.WriteFile(kept, []byte("custom"), 0o644); err != nil {
+		t.Fatalf("WriteFile(%q) err = %v", kept, err)
+	}
+	if restored != "" {
+		if err := store.FS.Remove(restored); err != nil {
+			t.Fatalf("Remove(%q) err = %v", restored, err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("Close err = %v", err)
+	}
+
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatalf("reopen err = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := reopened.Close(); err != nil {
+			t.Errorf("Close err = %v", err)
+		}
+	})
+
+	got, err := reopened.FS.ReadFile(kept)
+	if err != nil {
+		t.Fatalf("ReadFile(%q) err = %v", kept, err)
+	}
+	if string(got) != "custom" {
+		t.Fatalf("ReadFile(%q) = %q, want the custom bytes to survive", kept, got)
+	}
+	if restored == "" {
+		t.Skip("only one embedded contract; nothing to restore")
+	}
+	got, err = reopened.FS.ReadFile(restored)
+	if err != nil {
+		t.Fatalf("ReadFile(%q) err = %v", restored, err)
+	}
+	if !bytes.Equal(got, contracts[restored]) {
+		t.Fatalf("ReadFile(%q) = %q, want the embedded bytes to be restored", restored, got)
+	}
+}
+
+func TestNextStepInResearchWithoutDiscoverWorker(t *testing.T) {
+	got := NextStep("grep_search", StageResearch, []string{"read", "ls"})
+	if got != NextResearchOutside {
+		t.Fatalf("research next step = %q, want %q", got, NextResearchOutside)
+	}
+	if got == NextResearchHandoff {
+		t.Fatalf("research next step %q points at the research handoff", got)
+	}
+	withWorker := NextStep("grep_search", StageResearch, []string{"read", "discover_worker"})
+	if withWorker != NextDiscover {
+		t.Fatalf("research next step with discover_worker = %q, want %q", withWorker, NextDiscover)
+	}
+	design := NextStep("grep_search", StageDesign, []string{"read"})
+	if design != NextResearchHandoff {
+		t.Fatalf("design next step = %q, want %q", design, NextResearchHandoff)
+	}
+}
+
+// TestIndexRegexFileStripsCRLF pins Windows line-ending handling in the regex
+// indexer: every declaration pattern is anchored at `^`, and a trailing `\r`
+// would not stop the match but would leak into the recorded line text, so the
+// parsed declaration must be identical to the LF version of the same file.
+func TestIndexRegexFileStripsCRLF(t *testing.T) {
+	lf := "message Foo {\n  string name = 1;\n}\n"
+	crlf := "message Foo {\r\n  string name = 1;\r\n}\r\n"
+	want := indexRegexFile("a.proto", []byte(lf))
+	if len(want) != 1 {
+		t.Fatalf("decls = %+v, want one", want)
+	}
+	got := indexRegexFile("a.proto", []byte(crlf))
+	if !slices.Equal(got, want) {
+		t.Fatalf("CRLF decls = %+v, want %+v", got, want)
+	}
+	if len(got) != 0 && got[0].Line != want[0].Line {
+		t.Fatalf("line = %d, want %d", got[0].Line, want[0].Line)
+	}
+}
+
+func TestFastPressureSignals(t *testing.T) {
+	limits := spec.FastBreaker{YellowTokens: 32000, RedTokens: 64000, YellowTurns: 12, RedTurns: 24, SpendBudget: 1000}
+	cases := []struct {
+		name   string
+		st     State
+		window int64
+		level  FastLevel
+		reason string
+	}{
+		{"none", State{FastTokens: 100, FastTurns: 1, FastContext: 1000}, 0, FastNone, ""},
+		{"context yellow", State{FastContext: 32000}, 0, FastYellow, "context reached 32000 tokens, the 32000-token yellow limit"},
+		{"context red", State{FastContext: 64000}, 0, FastRed, "context reached 64000 tokens, the 64000-token red limit"},
+		{"turns yellow", State{FastTurns: 12}, 0, FastYellow, "12 tool turns, the 12-turn yellow limit"},
+		{"turns red", State{FastTurns: 24}, 0, FastRed, "24 tool turns, the 24-turn red limit"},
+		{"spend yellow", State{FastTokens: 500}, 0, FastYellow, "500 tokens spent, half of the 1000-token budget"},
+		{"spend red", State{FastTokens: 1000}, 0, FastRed, "1000 tokens spent, the 1000-token budget"},
+		{"window yellow", State{FastContext: 16000}, 32000, FastYellow, "context reached 16000 tokens, the 16000-token yellow limit"},
+		{"window red", State{FastContext: 25600}, 32000, FastRed, "context reached 25600 tokens, the 25600-token red limit"},
+		{"widest window wins", State{FastContext: 25600}, 100000, FastNone, ""},
+		{"highest signal wins", State{FastContext: 32000, FastTurns: 24}, 0, FastRed, "24 tool turns, the 24-turn red limit"},
+	}
+	for _, tc := range cases {
+		level, reason := FastPressure(tc.st, limits, tc.window)
+		if level != tc.level || reason != tc.reason {
+			t.Errorf("%s: FastPressure = %v %q, want %v %q", tc.name, level, reason, tc.level, tc.reason)
+		}
+	}
+}
+
+func TestFastPressureIgnoresDisabledSignals(t *testing.T) {
+	level, reason := FastPressure(State{FastContext: 1, FastTurns: 1, FastTokens: 1}, spec.FastBreaker{}, 0)
+	if level != FastNone || reason != "" {
+		t.Fatalf("zero limits = %v %q, want none", level, reason)
+	}
+	if got := FastRed.String(); got != "red" {
+		t.Fatalf("FastRed.String() = %q", got)
+	}
+	if got := FastYellow.String(); !strings.Contains(got, "yellow") {
+		t.Fatalf("FastYellow.String() = %q", got)
+	}
+}
+
+func fastTunedBase() spec.FastBreaker {
+	base := (spec.ModelConfig{}).FastBreakerConfig()
+	base.AutoTune = true
+	return base
+}
+
+func fastCompleteHistory(peaks []int64, turns []int) []FastHistoryEntry {
+	entries := make([]FastHistoryEntry, 0, len(peaks))
+	for i := range peaks {
+		entries = append(entries, FastHistoryEntry{Run: fmt.Sprintf("run-%02d", i), Outcome: FastOutcomeComplete, PeakContext: peaks[i], Turns: turns[i]})
+	}
+	return entries
+}
+
+func fastFlatHistory(count int, peak int64, turns int) []FastHistoryEntry {
+	peaks := make([]int64, count)
+	turnsOut := make([]int, count)
+	for i := range peaks {
+		peaks[i] = peak
+		turnsOut[i] = turns
+	}
+	return fastCompleteHistory(peaks, turnsOut)
+}
+
+func TestTuneFastBreakerNeedsSamplesAndAutoTune(t *testing.T) {
+	base := fastTunedBase()
+	base.AutoTune = false
+	if got, samples := TuneFastBreaker(base, spec.FastBreaker{}, fastFlatHistory(20, 40000, 20)); got != base || samples != 0 {
+		t.Fatalf("auto-tune off = %+v (%d samples), want the base config", got, samples)
+	}
+	base.AutoTune = true
+	if got, samples := TuneFastBreaker(base, spec.FastBreaker{}, fastFlatHistory(fastTuneSamples-1, 40000, 20)); got != base || samples != 0 {
+		t.Fatalf("nine samples = %+v (%d samples), want the base config", got, samples)
+	}
+	entries := append(fastFlatHistory(fastTuneSamples-1, 40000, 20), FastHistoryEntry{Outcome: FastOutcomeTripped, PeakContext: 90000, Turns: 40})
+	if got, samples := TuneFastBreaker(base, spec.FastBreaker{}, entries); got != base || samples != 0 {
+		t.Fatalf("trips must not count as samples: %+v (%d samples)", got, samples)
+	}
+}
+
+func TestTuneFastBreakerDerivesThresholds(t *testing.T) {
+	base := fastTunedBase()
+	cases := []struct {
+		name   string
+		peak   int64
+		turns  int
+		yellow int
+		red    int
+		yturns int
+		rturns int
+	}{
+		{"p90 in range", 40000, 20, 44000, 88000, 22, 44},
+		{"clamped high", 1000000, 1000, 64000, 128000, 24, 48},
+		{"clamped low", 100, 1, 16000, 32000, 6, 12},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, samples := TuneFastBreaker(base, spec.FastBreaker{}, fastFlatHistory(10, tc.peak, tc.turns))
+			if samples != 10 {
+				t.Fatalf("samples = %d, want 10", samples)
+			}
+			if got.YellowTokens != tc.yellow || got.RedTokens != tc.red || got.YellowTurns != tc.yturns || got.RedTurns != tc.rturns {
+				t.Fatalf("tuned = %+v, want yellow %d red %d turns %d/%d", got, tc.yellow, tc.red, tc.yturns, tc.rturns)
+			}
+			if got.SpendBudget != int64(got.YellowTokens)*int64(got.RedTurns) {
+				t.Fatalf("spend budget = %d, want the derived value", got.SpendBudget)
+			}
+			if got.RedTokens < got.YellowTokens || got.RedTurns <= got.YellowTurns {
+				t.Fatalf("tuned limits violate red > yellow: %+v", got)
+			}
+		})
+	}
+}
+
+func TestTuneFastBreakerPercentileUsesSortedPeaks(t *testing.T) {
+	base := fastTunedBase()
+	peaks := []int64{10000, 20000, 30000, 40000, 40000, 40000, 40000, 40000, 40000, 200000}
+	turns := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 20}
+	got, _ := TuneFastBreaker(base, spec.FastBreaker{}, fastCompleteHistory(peaks, turns))
+	if got.YellowTokens != 44000 {
+		t.Fatalf("yellow tokens = %d, want the p90 peak (40000) with margin", got.YellowTokens)
+	}
+	if got.YellowTurns != 10 {
+		t.Fatalf("yellow turns = %d, want the p90 turn count (9) with margin", got.YellowTurns)
+	}
+}
+
+func TestTuneFastBreakerKeepsExplicitValues(t *testing.T) {
+	cfg := spec.ModelConfig{FastBreaker: &spec.FastBreaker{
+		AutoTune:     true,
+		YellowTokens: 20000,
+		RedTurns:     30,
+	}}
+	base := cfg.FastBreakerConfig()
+	got, samples := TuneFastBreaker(base, cfg.FastBreakerOverrides(), fastFlatHistory(10, 40000, 20))
+	if samples != 10 {
+		t.Fatalf("samples = %d, want 10", samples)
+	}
+	if got.YellowTokens != 20000 || got.RedTurns != 30 {
+		t.Fatalf("tuned = %+v, want the explicit 20000 tokens and 30 red turns", got)
+	}
+	if got.RedTokens != 40000 {
+		t.Fatalf("red tokens = %d, want the default 40000 derived from the explicit yellow", got.RedTokens)
+	}
+	if got.YellowTurns != 22 {
+		t.Fatalf("yellow turns = %d, want the tuned 22", got.YellowTurns)
+	}
+}
+
+func TestTuneFastBreakerNeverInvertsRed(t *testing.T) {
+	cfg := spec.ModelConfig{FastBreaker: &spec.FastBreaker{
+		AutoTune:     true,
+		YellowTokens: 32000,
+		RedTokens:    32000,
+		YellowTurns:  10,
+		RedTurns:     10,
+	}}
+	base := cfg.FastBreakerConfig()
+	got, _ := TuneFastBreaker(base, spec.FastBreaker{}, fastFlatHistory(10, 100, 1))
+	if got.YellowTurns != 5 || got.RedTurns != 10 {
+		t.Fatalf("tuned turns = %d/%d, want 5/10 with red above yellow", got.YellowTurns, got.RedTurns)
+	}
+	if got.YellowTokens != 16000 || got.RedTokens != 32000 {
+		t.Fatalf("tuned tokens = %d/%d, want 16000/32000", got.YellowTokens, got.RedTokens)
+	}
+	if got.RedTurns <= got.YellowTurns || got.RedTokens < got.YellowTokens {
+		t.Fatalf("tuned limits = %+v, want red above yellow", got)
+	}
+}
+
+func TestTuneFastBreakerIgnoresUnknownOutcomesAndZeroPeaks(t *testing.T) {
+	base := fastTunedBase()
+	entries := fastFlatHistory(10, 0, 0)
+	entries = append(entries, fastCompleteHistory([]int64{900000}, []int{100})...)
+	got, samples := TuneFastBreaker(base, spec.FastBreaker{}, entries)
+	if samples != 11 {
+		t.Fatalf("samples = %d, want 11", samples)
+	}
+	if got.YellowTokens != 32000 || got.YellowTurns != 12 {
+		t.Fatalf("zero peaks and turns must keep the base tokens and turns: %+v", got)
+	}
+}
+
+func TestStageContractsMatchPipelineSchemas(t *testing.T) {
+	stages := []spec.StageID{
+		spec.StageResearch,
+		spec.StageDesign,
+		spec.StagePlan,
+		spec.StageExecute,
+	}
+	for i, stage := range stages {
+		path := fmt.Sprintf("workflows/endmin/stages/%02d_%s/CONTEXT.md", i+1, stage)
+		data, err := fs.ReadFile(AssetFiles(), path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		headings, outcomes := outputSection(t, path, string(data))
+		schema, ok := spec.LookupSchema(stage)
+		if !ok {
+			t.Fatalf("pipeline.Lookup(%q) missing", stage)
+		}
+		if !slices.Equal(headings, schema.Headings) {
+			t.Errorf("%s headings = %v, want %v", path, headings, schema.Headings)
+		}
+		if want := schema.OutcomeEnum(); !slices.Equal(outcomes, want) {
+			t.Errorf("%s outcomes = %v, want %v", path, outcomes, want)
+		}
+	}
+}
+
+func outputSection(t *testing.T, path, doc string) ([]string, []string) {
+	t.Helper()
+	var headings, outcomes []string
+	found := false
+	for line := range strings.SplitSeq(doc, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "## ") {
+			if found {
+				break
+			}
+			if strings.EqualFold(strings.TrimSpace(trimmed[3:]), "output") {
+				found = true
+			}
+			continue
+		}
+		if !found || trimmed == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(trimmed, "- Headings:"):
+			if headings != nil {
+				t.Fatalf("%s has duplicate Headings lines", path)
+			}
+			headings = splitSectionList(strings.TrimPrefix(trimmed, "- Headings:"))
+		case strings.HasPrefix(trimmed, "- Outcomes:"):
+			if outcomes != nil {
+				t.Fatalf("%s has duplicate Outcomes lines", path)
+			}
+			outcomes = splitSectionList(strings.TrimPrefix(trimmed, "- Outcomes:"))
+		default:
+			t.Fatalf("%s has an unexpected line in ## Output: %q", path, trimmed)
+		}
+	}
+	if !found {
+		t.Fatalf("%s has no ## Output section", path)
+	}
+	if headings == nil || outcomes == nil {
+		t.Fatalf("%s: headings = %v, outcomes = %v", path, headings, outcomes)
+	}
+	return headings, outcomes
+}
+
+func splitSectionList(value string) []string {
+	var out []string
+	for part := range strings.SplitSeq(value, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func TestSelfGraph(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("the self graph walks the whole module")
+	}
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go is not on PATH")
+	}
+	graph, err := BuildCodeGraph(context.Background(), "../../..", CodeGraphOptions{})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if len(graph.Decls) < 100 {
+		t.Fatalf("decls = %d, want a populated module graph", len(graph.Decls))
+	}
+	var decode Decl
+	found := false
+	for _, decl := range graph.Symbols("DecodeArgs", 20) {
+		if decl.Name != "DecodeArgs" {
+			continue
+		}
+		decode = decl
+		found = true
+		break
+	}
+	if !found {
+		t.Fatal("llm.DecodeArgs is missing from the graph")
+	}
+	if !strings.HasPrefix(decode.File, "internal/llm/") {
+		t.Fatalf("DecodeArgs file = %q", decode.File)
+	}
+	scout, err := graph.Definition("ScoutSearch")
+	if err != nil {
+		candidates := graph.Symbols("Scout", 20)
+		for _, candidate := range candidates {
+			callers, callErr := graph.Callers(candidate.ID, 1)
+			if callErr == nil && len(callers) > 0 {
+				scout = candidate
+				err = nil
+				break
+			}
+		}
+	}
+	if err != nil {
+		t.Fatalf("no worker scout symbol with callers: %v", err)
+	}
+	callers, err := graph.Callers(scout.ID, 1)
+	if err != nil {
+		t.Fatalf("callers: %v", err)
+	}
+	if len(callers) == 0 {
+		t.Fatalf("%s has no callers", scout.ID)
+	}
+}
+
+const (
+	testRun      = "run-abc123"
+	testCwd      = "/repo/project"
+	uniquePhrase = "quantum flux capacitor"
+)
+
+func openDB(t *testing.T) *base.DB {
+	t.Helper()
+	db, err := base.OpenDB(filepath.Join(t.TempDir(), "store.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close db: %v", err)
+		}
+	})
+	return db
+}
+
+func fixtureDocs() []KnowledgeDoc {
+	return []KnowledgeDoc{{
+		Stage: "research",
+		File:  "01_research/output/research.md",
+		Markdown: "# Findings\n\n" +
+			"## Evidence\n\n" +
+			"- retry.go:4 runs the retry loop in Scheduler.Run.\n" +
+			"- retry.go:40 caps backoff; the " + uniquePhrase + " gates retries during cold start.\n\n" +
+			"## Open questions\n\n" +
+			"- Does `RetryPolicy` cover the cold start path?\n",
+	}}
+}
+
+func TestIndexBuildsChunksEntitiesAndVectors(t *testing.T) {
+	db := openDB(t)
+	stats, err := NewKnowledgeIndexer(db).Index(context.Background(), testRun, testCwd, fixtureDocs())
+	if err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	if stats.Chunks == 0 || stats.Entities == 0 {
+		t.Fatalf("stats = %+v, want chunks and entities", stats)
+	}
+	counts := map[string]int{}
+	err = db.View(func(tx *base.Tx) error {
+		for _, bucket := range []string{KnowledgeChunkBucket, KnowledgeEntityBucket, KnowledgeVectorBucket} {
+			if err := tx.Scan(bucket, testRun+"/", func(string, []byte) error {
+				counts[bucket]++
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if counts[KnowledgeChunkBucket] != stats.Chunks || counts[KnowledgeVectorBucket] != stats.Chunks {
+		t.Fatalf("counts = %+v, chunks with vectors = %d", counts, stats.Chunks)
+	}
+	if counts[KnowledgeEntityBucket] != stats.Entities {
+		t.Fatalf("entity count = %d, want %d", counts[KnowledgeEntityBucket], stats.Entities)
+	}
+	entities, err := NewKnowledgeOverlay(db).entities(testRun)
+	if err != nil {
+		t.Fatalf("entities: %v", err)
+	}
+	for _, key := range []string{"file:retry.go", "sym:Scheduler.Run", "sym:RetryPolicy"} {
+		if _, ok := entities[key]; !ok {
+			t.Fatalf("missing entity %q in %v", key, entities)
+		}
+	}
+	if entities["file:retry.go"].Count != 2 {
+		t.Fatalf("file:retry.go count = %d, want 2", entities["file:retry.go"].Count)
+	}
+}
+
+func TestIndexReplacesPriorKeys(t *testing.T) {
+	db := openDB(t)
+	indexer := NewKnowledgeIndexer(db)
+	first, err := indexer.Index(context.Background(), testRun, testCwd, fixtureDocs())
+	if err != nil {
+		t.Fatalf("first index: %v", err)
+	}
+	second, err := indexer.Index(context.Background(), testRun, testCwd, fixtureDocs())
+	if err != nil {
+		t.Fatalf("second index: %v", err)
+	}
+	if first != second {
+		t.Fatalf("reindex stats = %+v, want %+v", second, first)
+	}
+	var chunks int
+	err = db.View(func(tx *base.Tx) error {
+		return tx.Scan(KnowledgeChunkBucket, testRun+"/", func(string, []byte) error {
+			chunks++
+			return nil
+		})
+	})
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if chunks != first.Chunks {
+		t.Fatalf("chunks after reindex = %d, want %d", chunks, first.Chunks)
+	}
+}
+
+func TestSearchUniquePhraseTopOne(t *testing.T) {
+	db := openDB(t)
+	if _, err := NewKnowledgeIndexer(db).Index(context.Background(), testRun, testCwd, fixtureDocs()); err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	hits, err := KnowledgeSearch(context.Background(), db, uniquePhrase, KnowledgeScopeRun, testRun, testCwd, 3)
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if len(hits) == 0 {
+		t.Fatal("no hits")
+	}
+	top := hits[0]
+	if top.Heading != "Findings > Evidence" || !strings.Contains(top.Text, uniquePhrase) {
+		t.Fatalf("top hit = %+v, want the chunk containing %q", top, uniquePhrase)
+	}
+	if top.File != "01_research/output/research.md" || top.Stage != "research" {
+		t.Fatalf("top hit source = %+v", top)
+	}
+}
+
+func TestProjectScopeFiltersByCwd(t *testing.T) {
+	db := openDB(t)
+	indexer := NewKnowledgeIndexer(db)
+	ctx := context.Background()
+	other := []KnowledgeDoc{{Stage: "research", File: "01_research/output/research.md", Markdown: "## Evidence\n\n- alpha beta gamma delta.\n"}}
+	foreign := []KnowledgeDoc{{Stage: "research", File: "01_research/output/research.md", Markdown: "## Evidence\n\n- the " + uniquePhrase + " lives elsewhere.\n"}}
+	if _, err := indexer.Index(ctx, "run-aaa111", testCwd, fixtureDocs()); err != nil {
+		t.Fatalf("index a: %v", err)
+	}
+	if _, err := indexer.Index(ctx, "run-bbb222", testCwd, other); err != nil {
+		t.Fatalf("index b: %v", err)
+	}
+	if _, err := indexer.Index(ctx, "run-ccc333", "/elsewhere", foreign); err != nil {
+		t.Fatalf("index c: %v", err)
+	}
+	project, err := KnowledgeSearch(ctx, db, uniquePhrase, KnowledgeScopeProject, "run-bbb222", testCwd, 10)
+	if err != nil {
+		t.Fatalf("project search: %v", err)
+	}
+	if len(project) != 1 || project[0].Run != "run-aaa111" {
+		t.Fatalf("project hits = %+v, want only run-aaa111", project)
+	}
+	run, err := KnowledgeSearch(ctx, db, uniquePhrase, KnowledgeScopeRun, "run-bbb222", testCwd, 10)
+	if err != nil {
+		t.Fatalf("run search: %v", err)
+	}
+	if len(run) != 0 {
+		t.Fatalf("run hits = %+v, want none", run)
+	}
+	if _, err := KnowledgeSearch(ctx, db, uniquePhrase, KnowledgeScopeProject, "run-bbb222", "/other-cwd", 10); err != nil {
+		t.Fatalf("empty project search: %v", err)
+	}
+}
+
+func TestOverlayRendersKnowledge(t *testing.T) {
+	db := openDB(t)
+	if _, err := NewKnowledgeIndexer(db).Index(context.Background(), testRun, testCwd, fixtureDocs()); err != nil {
+		t.Fatalf("index: %v", err)
+	}
+	overlay := NewKnowledgeOverlay(db)
+	index, ok := overlay.Synthesize("runs/" + testRun + "/knowledge/index.md")
+	if !ok {
+		t.Fatal("missing knowledge index")
+	}
+	if !strings.Contains(string(index), "file:retry.go") {
+		t.Fatalf("index = %q, want the Evidence file entity", index)
+	}
+	entity, ok := overlay.Synthesize("runs/" + testRun + "/knowledge/entities/" + slug("file:retry.go") + ".md")
+	if !ok || !strings.Contains(string(entity), "retry.go") {
+		t.Fatalf("entity page = %q, %v", entity, ok)
+	}
+	chunk, ok := overlay.Synthesize("runs/" + testRun + "/knowledge/chunks/1.md")
+	if !ok || !strings.Contains(string(chunk), uniquePhrase) {
+		t.Fatalf("chunk page = %q, %v", chunk, ok)
+	}
+	entries := overlay.List("runs/" + testRun)
+	if names := dirNames(entries); names != "knowledge" {
+		t.Fatalf("run listing = %v, want knowledge", names)
+	}
+	entries = overlay.List("runs/" + testRun + "/knowledge")
+	if names := dirNames(entries); names != "index.md,entities,chunks" {
+		t.Fatalf("knowledge listing = %v", names)
+	}
+	if _, ok := overlay.Synthesize("runs/run-missing/knowledge/index.md"); ok {
+		t.Fatal("synthesized an index for a run without one")
+	}
+}
+
+func TestReindexKeepsProjectStatsAndScores(t *testing.T) {
+	db := openDB(t)
+	indexer := NewKnowledgeIndexer(db)
+	ctx := context.Background()
+	if _, err := indexer.Index(ctx, testRun, testCwd, fixtureDocs()); err != nil {
+		t.Fatalf("index once: %v", err)
+	}
+	onceStats := projectCorpusOf(t, db, testCwd)
+	onceHits, err := KnowledgeSearch(ctx, db, uniquePhrase, KnowledgeScopeRun, testRun, testCwd, 3)
+	if err != nil {
+		t.Fatalf("search once: %v", err)
+	}
+	for i := range 2 {
+		if _, err := indexer.Index(ctx, testRun, testCwd, fixtureDocs()); err != nil {
+			t.Fatalf("reindex %d: %v", i, err)
+		}
+	}
+	againStats := projectCorpusOf(t, db, testCwd)
+	if !reflect.DeepEqual(onceStats, againStats) {
+		t.Fatalf("project stats after reindex = %+v, want %+v", againStats, onceStats)
+	}
+	againHits, err := KnowledgeSearch(ctx, db, uniquePhrase, KnowledgeScopeRun, testRun, testCwd, 3)
+	if err != nil {
+		t.Fatalf("search after reindex: %v", err)
+	}
+	if len(againHits) != len(onceHits) {
+		t.Fatalf("hits after reindex = %+v, want %+v", againHits, onceHits)
+	}
+	for i := range onceHits {
+		if onceHits[i] != againHits[i] {
+			t.Fatalf("hits after reindex = %+v, want %+v", againHits, onceHits)
+		}
+	}
+}
+
+func TestReindexKeepsOtherRunContribution(t *testing.T) {
+	db := openDB(t)
+	indexer := NewKnowledgeIndexer(db)
+	ctx := context.Background()
+	other := []KnowledgeDoc{{Stage: "research", File: "01_research/output/research.md", Markdown: "## Evidence\n\n- the holographic lattice guards the parser.\n"}}
+	if _, err := indexer.Index(ctx, "run-aaa111", testCwd, fixtureDocs()); err != nil {
+		t.Fatalf("index a: %v", err)
+	}
+	if _, err := indexer.Index(ctx, "run-bbb222", testCwd, other); err != nil {
+		t.Fatalf("index b: %v", err)
+	}
+	before := projectCorpusOf(t, db, testCwd)
+	if _, err := indexer.Index(ctx, "run-aaa111", testCwd, fixtureDocs()); err != nil {
+		t.Fatalf("reindex a: %v", err)
+	}
+	after := projectCorpusOf(t, db, testCwd)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("project stats after reindex = %+v, want %+v", after, before)
+	}
+	hits, err := KnowledgeSearch(ctx, db, "holographic lattice", KnowledgeScopeProject, "run-aaa111", testCwd, 5)
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if len(hits) == 0 || hits[0].Run != "run-bbb222" {
+		t.Fatalf("hits = %+v, want run-bbb222 from the other contribution", hits)
+	}
+}
+
+func projectCorpusOf(t *testing.T, db *base.DB, cwd string) corpus {
+	t.Helper()
+	var got corpus
+	var found bool
+	err := db.View(func(tx *base.Tx) error {
+		raw, ok := tx.Get(KnowledgeVectorBucket, corpusKey(cwd))
+		found = ok
+		if !ok {
+			return nil
+		}
+		return json.Unmarshal(raw, &got)
+	})
+	if err != nil {
+		t.Fatalf("load project corpus: %v", err)
+	}
+	if !found {
+		t.Fatalf("missing project corpus for %s", cwd)
+	}
+	return got
+}
+
+func TestIndexerWithoutStore(t *testing.T) {
+	if _, err := NewKnowledgeIndexer(nil).Index(context.Background(), testRun, testCwd, nil); err == nil {
+		t.Fatal("index without a store must fail")
+	}
+	if _, err := KnowledgeSearch(context.Background(), nil, "q", KnowledgeScopeRun, testRun, testCwd, 1); err == nil {
+		t.Fatal("search without a store must fail")
+	}
+}
+
+func dirNames(entries []fs.DirEntry) string {
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = entry.Name()
+	}
+	return strings.Join(names, ",")
+}
+
+func TestVectorRoundTrip(t *testing.T) {
+	value := encodeVector(embedderID, []float32{0.5, -0.25, 1})
+	id, vector, err := decodeVector(value)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if id != embedderID || len(vector) != 3 || vector[0] != 0.5 || vector[1] != -0.25 || vector[2] != 1 {
+		t.Fatalf("round trip = %q %v", id, vector)
+	}
+	if _, _, err := decodeVector([]byte("no-terminator")); err == nil {
+		t.Fatal("decode of a corrupt vector must fail")
+	}
+	if got := len(terms("One two three")); got != 5 {
+		t.Fatalf("terms = %d, want 5 unigrams and bigrams", got)
+	}
+	if raw, err := json.Marshal(corpus{Docs: 1, DF: []int{1}}); err != nil || len(raw) == 0 {
+		t.Fatalf("corpus marshal = %q, %v", raw, err)
 	}
 }

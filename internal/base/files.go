@@ -1,0 +1,482 @@
+package base
+
+import (
+	"bufio"
+	"errors"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+)
+
+func WriteFileAtomic(path string, data []byte, perm fs.FileMode) (err error) {
+	dir := filepath.Dir(path)
+	base := filepath.Base(path)
+	f, err := os.CreateTemp(dir, "."+base+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() {
+		if err != nil && tmp != "" {
+			err = errors.Join(err, os.Remove(tmp))
+		}
+	}()
+	if _, err = f.Write(data); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	if err = f.Sync(); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	if err = chmodFile(f, perm); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	if err = ReplaceFile(tmp, path); err != nil {
+		return err
+	}
+	tmp = ""
+	if err = syncDir(dir); err != nil {
+		return err
+	}
+	return nil
+}
+
+var secretPartRe = regexp.MustCompile(`(?i)^(?:node_modules|vendor|secrets?|credentials?|private[-_]?keys?)(?:[._-]|$)`)
+
+var pseudoRoots = []string{"/proc", "/sys", "/dev", "/run"}
+
+func SkipPathPart(part string) bool {
+	return strings.HasPrefix(part, ".") || secretPartRe.MatchString(part)
+}
+
+func SkipPath(path string) bool {
+	for part := range strings.SplitSeq(filepath.ToSlash(path), "/") {
+		if part == "" {
+			continue
+		}
+		if SkipPathPart(part) {
+			return true
+		}
+	}
+	return false
+}
+
+func OutsideReadable(path string) bool {
+	if SkipPath(path) {
+		return false
+	}
+	cleaned := filepath.ToSlash(filepath.Clean(path))
+	for _, root := range pseudoRoots {
+		if cleaned == root || strings.HasPrefix(cleaned, root+"/") {
+			return false
+		}
+	}
+	return true
+}
+
+func ResolveExisting(path string) (string, error) {
+	return resolve(path, false)
+}
+
+func ResolveLenient(path string) string {
+	resolved, err := resolve(path, true)
+	if err != nil {
+		return path
+	}
+	return resolved
+}
+
+func resolve(path string, lenient bool) (string, error) {
+	suffix := ""
+	current := path
+	for {
+		resolved, err := filepath.EvalSymlinks(current)
+		if err == nil {
+			if suffix == "" {
+				return resolved, nil
+			}
+			if !lenient {
+				info, statErr := os.Stat(resolved)
+				if statErr != nil || !info.IsDir() {
+					return "", &fs.PathError{Op: "stat", Path: path, Err: errors.New("not a directory")}
+				}
+			}
+			return filepath.Join(resolved, suffix), nil
+		}
+		if !lenient && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return path, nil
+		}
+		suffix = filepath.Join(filepath.Base(current), suffix)
+		current = parent
+	}
+}
+
+// Within reports whether path is root or lives below it. The comparison honours
+// the host filesystem: on Windows, where paths are case-insensitive and may use
+// either separator, both sides are folded before filepath.Rel is asked.
+func Within(root, path string) bool {
+	root = pathKey(root)
+	path = pathKey(path)
+	relative, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	if filepath.IsAbs(relative) {
+		return false
+	}
+	return relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+}
+
+// pathKey normalises a path for comparison. filepath.Clean already resolves the
+// separator, and Windows additionally needs a case fold because `C:\Temp` and
+// `c:\temp` name the same directory there.
+func pathKey(path string) string {
+	cleaned := filepath.Clean(path)
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(filepath.Clean(ResolveLenient(cleaned)))
+	}
+	return cleaned
+}
+
+func Cwd(explicit string) (string, error) {
+	dir := explicit
+	if dir == "" {
+		current, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		dir = current
+	}
+	return filepath.Abs(dir)
+}
+
+func NormalizeDirs(groups ...[]string) []string {
+	total := 0
+	for _, group := range groups {
+		total += len(group)
+	}
+	seen := make(map[string]bool, total)
+	out := make([]string, 0, total)
+	for _, group := range groups {
+		for _, dir := range group {
+			trimmed := strings.TrimSpace(dir)
+			if trimmed == "" {
+				continue
+			}
+			abs, err := filepath.Abs(trimmed)
+			if err != nil {
+				continue
+			}
+			key := pathKey(abs)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, abs)
+		}
+	}
+	return out
+}
+
+type rule struct {
+	base     string
+	pattern  string
+	negate   bool
+	dirOnly  bool
+	anchored bool
+}
+
+type IgnoreMatcher struct {
+	root     string
+	exclude  []rule
+	cache    map[string][]rule
+	combined map[string][]rule
+	dirs     map[string]bool
+}
+
+func NewIgnoreMatcher(root string) *IgnoreMatcher {
+	matcher := &IgnoreMatcher{
+		root:     root,
+		cache:    make(map[string][]rule),
+		combined: make(map[string][]rule),
+		dirs:     make(map[string]bool),
+	}
+	if data, err := os.ReadFile(filepath.Join(root, ".git", "info", "exclude")); err == nil {
+		matcher.exclude = parseRules(data, "")
+	}
+	return matcher
+}
+
+func (m *IgnoreMatcher) Ignored(rel string, isDir bool) bool {
+	rel = clean(rel)
+	if rel == "" {
+		return false
+	}
+	parts := strings.Split(rel, "/")
+	if slices.Contains(parts, ".git") {
+		return true
+	}
+	for i := 1; i < len(parts); i++ {
+		ancestor := strings.Join(parts[:i], "/")
+		if m.dirIgnored(ancestor) {
+			return true
+		}
+	}
+	return m.ignoredFor(rel, isDir)
+}
+
+func (m *IgnoreMatcher) dirIgnored(rel string) bool {
+	if ignored, ok := m.dirs[rel]; ok {
+		return ignored
+	}
+	ignored := m.ignoredFor(rel, true)
+	m.dirs[rel] = ignored
+	return ignored
+}
+
+func (m *IgnoreMatcher) ignoredFor(rel string, isDir bool) bool {
+	dir := path.Dir(rel)
+	if dir == "." {
+		dir = ""
+	}
+	rules := m.rulesForDir(dir)
+	ignored := false
+	for _, item := range rules {
+		if item.matches(rel, isDir) {
+			ignored = !item.negate
+		}
+	}
+	return ignored
+}
+
+func (m *IgnoreMatcher) rulesForDir(dir string) []rule {
+	if rules, ok := m.combined[dir]; ok {
+		return rules
+	}
+	rules := make([]rule, 0, len(m.exclude)+8)
+	rules = append(rules, m.exclude...)
+	for _, current := range sourceDirs(dir) {
+		rules = append(rules, m.rulesFor(current)...)
+	}
+	m.combined[dir] = rules
+	return rules
+}
+
+func sourceDirs(dir string) []string {
+	dirs := []string{""}
+	if dir == "" {
+		return dirs
+	}
+	parts := strings.Split(dir, "/")
+	current := ""
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		if current == "" {
+			current = part
+		} else {
+			current += "/" + part
+		}
+		dirs = append(dirs, current)
+	}
+	return dirs
+}
+
+func (m *IgnoreMatcher) rulesFor(dir string) []rule {
+	if rules, ok := m.cache[dir]; ok {
+		return rules
+	}
+	target := filepath.Join(m.root, filepath.FromSlash(dir), ".gitignore")
+	data, err := os.ReadFile(target)
+	if err != nil {
+		m.cache[dir] = nil
+		return nil
+	}
+	rules := parseRules(data, dir)
+	m.cache[dir] = rules
+	return rules
+}
+
+func MatchIgnore(pattern, rel string) bool {
+	item, ok := parseRule(pattern, "")
+	if !ok {
+		return false
+	}
+	item.negate = false
+	return item.matches(clean(rel), true)
+}
+
+func clean(rel string) string {
+	rel = filepath.ToSlash(rel)
+	rel = strings.TrimPrefix(rel, "./")
+	rel = strings.Trim(rel, "/")
+	if rel == "." {
+		return ""
+	}
+	return rel
+}
+
+func parseRules(data []byte, base string) []rule {
+	rules := make([]rule, 0, 8)
+	reader := bufio.NewReader(strings.NewReader(string(data)))
+	for {
+		line, err := reader.ReadString('\n')
+		if line != "" {
+			if item, ok := parseRule(trimLine(line), base); ok {
+				rules = append(rules, item)
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	return rules
+}
+
+func trimLine(line string) string {
+	line = strings.TrimSuffix(line, "\n")
+	line = strings.TrimSuffix(line, "\r")
+	for len(line) > 0 && line[len(line)-1] == ' ' {
+		backslashes := 0
+		for i := len(line) - 2; i >= 0 && line[i] == '\\'; i-- {
+			backslashes++
+		}
+		if backslashes%2 == 1 {
+			break
+		}
+		line = line[:len(line)-1]
+	}
+	return line
+}
+
+func parseRule(line, base string) (rule, bool) {
+	item := rule{base: base}
+	if line == "" {
+		return item, false
+	}
+	if strings.HasPrefix(line, `\#`) {
+		line = line[1:]
+	} else if strings.HasPrefix(line, "#") {
+		return item, false
+	}
+	if strings.HasPrefix(line, `\!`) {
+		line = line[1:]
+	} else if strings.HasPrefix(line, "!") {
+		item.negate = true
+		line = line[1:]
+	}
+	if line == "" {
+		return item, false
+	}
+	if strings.HasSuffix(line, "/") {
+		item.dirOnly = true
+		line = strings.TrimRight(line, "/")
+	}
+	if line == "" {
+		return item, false
+	}
+	if strings.HasPrefix(line, "/") {
+		item.anchored = true
+		line = strings.TrimLeft(line, "/")
+	}
+	if line == "" {
+		return item, false
+	}
+	if strings.Contains(line, "/") {
+		item.anchored = true
+	}
+	item.pattern = line
+	return item, true
+}
+
+func (r rule) matches(rel string, isDir bool) bool {
+	rel = clean(rel)
+	if rel == "" {
+		return false
+	}
+	if r.base != "" {
+		if rel == r.base || !strings.HasPrefix(rel, r.base+"/") {
+			return false
+		}
+		rel = rel[len(r.base)+1:]
+	}
+	if rel == "" {
+		return false
+	}
+	if !r.anchored {
+		parts := strings.Split(rel, "/")
+		for i, part := range parts {
+			if matchSegment(r.pattern, part) {
+				if !r.dirOnly || i < len(parts)-1 || isDir {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	parts := strings.Split(rel, "/")
+	if matchGlob(r.pattern, rel) {
+		if !r.dirOnly || isDir {
+			return true
+		}
+	}
+	for i := 1; i < len(parts); i++ {
+		prefix := strings.Join(parts[:i], "/")
+		if matchGlob(r.pattern, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchGlob(pattern, rel string) bool {
+	patternParts := strings.Split(pattern, "/")
+	relParts := strings.Split(rel, "/")
+	var walk func(int, int) bool
+	walk = func(pi, ri int) bool {
+		if pi == len(patternParts) {
+			return ri == len(relParts)
+		}
+		part := patternParts[pi]
+		if part == "**" {
+			if pi == len(patternParts)-1 {
+				return ri < len(relParts)
+			}
+			for i := ri; i <= len(relParts); i++ {
+				if walk(pi+1, i) {
+					return true
+				}
+			}
+			return false
+		}
+		if ri >= len(relParts) {
+			return false
+		}
+		if !matchSegment(part, relParts[ri]) {
+			return false
+		}
+		return walk(pi+1, ri+1)
+	}
+	return walk(0, 0)
+}
+
+func matchSegment(pattern, segment string) bool {
+	pattern = strings.ReplaceAll(pattern, "[!", "[^")
+	matched, err := path.Match(pattern, segment)
+	if err != nil {
+		return false
+	}
+	return matched
+}

@@ -2,8 +2,21 @@ package core
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	settingspkg "github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,13 +25,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -984,4 +990,361 @@ func (r *Run) markFailed() {
 	r.mu.Lock()
 	r.failed = true
 	r.mu.Unlock()
+}
+
+func (h *Host) AgentDir() string {
+	return h.opts.AgentDir
+}
+
+func (h *Host) Now() time.Time {
+	return h.now()
+}
+
+func (h *Host) NewID() string {
+	id, err := base.RandomHex(8)
+	if err != nil {
+		return hex.EncodeToString([]byte(time.Now().String()))
+	}
+	return id
+}
+
+var (
+	ErrNotFound         = errors.New("core: not found")
+	ErrClosed           = errors.New("core: closed")
+	ErrNilContext       = errors.New("core: nil context")
+	ErrInvalidOption    = errors.New("core: invalid option")
+	ErrInvalidExtension = errors.New("core: invalid extension")
+	// ErrNoPrimaryModel reports that no model could be resolved for a request.
+	// Every provider is just a model now, so the name is kept for compatibility.
+	ErrNoPrimaryModel = errors.New("core: no model is available")
+)
+
+// ErrPrimaryModel reports that the primary model pool has no runnable model, so
+// the run cannot start at all.
+type ErrPrimaryModel struct {
+	Attempts []llm.FailoverAttempt
+}
+
+func (e *ErrPrimaryModel) Error() string {
+	if e == nil {
+		return ""
+	}
+	msg := "Primary model: no runnable model"
+	if len(e.Attempts) > 0 {
+		msg += " — " + llm.FailoverFmtAttempts(e.Attempts)
+	}
+	return msg
+}
+
+type Subscription = base.Subscription[Event]
+
+type Event struct {
+	RunID     string    `json:"runId"`
+	Type      string    `json:"type"`
+	SessionID string    `json:"sessionId,omitempty"`
+	Time      time.Time `json:"time"`
+	Data      any       `json:"data,omitempty"`
+}
+
+type Extension interface {
+	Name() string
+	OnEvent(Event)
+}
+
+type PolicyExtension interface {
+	PermissionPolicy() agent.PermissionPolicy
+}
+
+type options struct {
+	agyPath            string
+	agentDir           string
+	home               string
+	bridge             BridgeCommand
+	policy             agent.PermissionPolicy
+	logger             *slog.Logger
+	extensions         []Extension
+	permissionTimeout  time.Duration
+	cancelGrace        time.Duration
+	model              string
+	effort             string
+	addDirs            []string
+	settings           *settingspkg.Store
+	fileSystem         bool
+	withoutScratch     bool
+	withoutAntigravity bool
+	withoutACP         bool
+	extraProviders     map[string]spec.Provider
+	homeSet            bool
+	env                []string
+	envSet             bool
+	starter            acp.Starter
+	runner             Runner
+	doer               Doer
+}
+
+type Option func(*options)
+
+func WithAgyPath(path string) Option {
+	return func(o *options) { o.agyPath = path }
+}
+
+func WithAgentDir(dir string) Option {
+	return func(o *options) { o.agentDir = dir }
+}
+
+func WithHome(home string) Option {
+	return func(o *options) {
+		if strings.TrimSpace(home) == "" {
+			return
+		}
+		o.home = home
+		o.homeSet = true
+	}
+}
+
+func WithEnv(env []string) Option {
+	return func(o *options) {
+		o.env = slices.Clone(env)
+		if o.env == nil {
+			o.env = []string{}
+		}
+		o.envSet = true
+	}
+}
+
+func WithBridgeCommand(command BridgeCommand) Option {
+	return func(o *options) { o.bridge = command }
+}
+
+func WithPolicy(policy agent.PermissionPolicy) Option {
+	return func(o *options) { o.policy = policy }
+}
+
+func WithLogger(logger *slog.Logger) Option {
+	return func(o *options) { o.logger = logger }
+}
+
+func WithExtension(ext Extension) Option {
+	return func(o *options) {
+		if ext != nil {
+			o.extensions = append(o.extensions, ext)
+		}
+	}
+}
+
+func WithPermissionTimeout(timeout time.Duration) Option {
+	return func(o *options) {
+		if timeout > 0 {
+			o.permissionTimeout = timeout
+		}
+	}
+}
+
+func WithCancelGrace(grace time.Duration) Option {
+	return func(o *options) {
+		if grace > 0 {
+			o.cancelGrace = grace
+		}
+	}
+}
+
+func WithModel(model string) Option {
+	return func(o *options) { o.model = model }
+}
+
+func WithSettings(store *settingspkg.Store) Option {
+	return func(o *options) {
+		if store != nil {
+			o.settings = store
+		}
+	}
+}
+
+func WithFileSystem(enabled bool) Option {
+	return func(o *options) { o.fileSystem = enabled }
+}
+
+func WithoutScratch() Option {
+	return func(o *options) { o.withoutScratch = true }
+}
+
+func WithoutAntigravity() Option {
+	return func(o *options) { o.withoutAntigravity = true }
+}
+
+// WithoutACP hides and refuses every acp provider, including the ones registered
+// from the command line. It exists so a deployment can keep tenants away from
+// arbitrary agent subprocesses.
+func WithoutACP() Option {
+	return func(o *options) { o.withoutACP = true }
+}
+
+// WithProvider registers one more provider for this Core only, which is how the
+// CLI turns --acp-command and --acp-arg into an ACP provider without writing the
+// agent into the persisted model configuration. Providers named here win over the
+// ones loaded from settings.
+func WithProvider(name string, p spec.Provider) Option {
+	return func(o *options) {
+		if strings.TrimSpace(name) == "" {
+			return
+		}
+		if o.extraProviders == nil {
+			o.extraProviders = make(map[string]spec.Provider, 1)
+		}
+		o.extraProviders[name] = p
+	}
+}
+
+func WithStarter(starter acp.Starter) Option {
+	return func(o *options) { o.starter = starter }
+}
+
+func WithRunner(runner Runner) Option {
+	return func(o *options) { o.runner = runner }
+}
+
+func WithDoer(doer Doer) Option {
+	return func(o *options) { o.doer = doer }
+}
+
+type Driver interface {
+	OnToolCall(ctx context.Context, ev endmin.ToolCallEvent) (*endmin.Block, map[string]any)
+	OnUsage(ctx context.Context, ev endmin.UsageEvent)
+	OnAgentSettled(ctx context.Context, ev endmin.SettledEvent)
+	OnInput(ctx context.Context, ev endmin.InputEvent) endmin.InputResult
+	OnResume(ctx context.Context, ev endmin.ResumeEvent) bool
+	OnSessionStart(ctx context.Context)
+	OnSessionReplaced(ctx context.Context, previous string)
+	HasKnowledgeMap(id string) bool
+	ContainsVirtual(path string) bool
+	ReadVirtual(path string) ([]byte, error)
+	Describe() endmin.Description
+	Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate endmin.Update) (endmin.ToolResult, error)
+	RunCommand(ctx context.Context, name, args string) error
+	Close() error
+}
+
+type Type struct {
+	Name         string
+	Title        string
+	SystemPrompt func() (string, error)
+	Describe     func(endmin.ModelConfig) endmin.Description
+	New          func(*Host, Options) (Driver, error)
+}
+
+const (
+	TypeCoding  = "coding"
+	DefaultType = TypeCoding
+)
+
+var ErrUnknownType = errors.New("workflow: unknown workflow type")
+
+var builtinTypes = []Type{codingType()}
+
+func NormalizeType(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return DefaultType
+	}
+	return name
+}
+
+func LookupType(name string) (Type, error) {
+	normalized := NormalizeType(name)
+	for _, t := range builtinTypes {
+		if t.Name == normalized {
+			return t, nil
+		}
+	}
+	return Type{}, fmt.Errorf("%w: %q", ErrUnknownType, name)
+}
+
+func Types() []Type {
+	return slices.Clone(builtinTypes)
+}
+
+var _ Driver = (*endmin.Engine)(nil)
+
+func codingType() Type {
+	return Type{
+		Name:  TypeCoding,
+		Title: "Coding",
+		SystemPrompt: func() (string, error) {
+			data, err := fs.ReadFile(workflow.AssetFiles(), SystemPromptAsset)
+			if err != nil {
+				return "", err
+			}
+			return string(data), nil
+		},
+		Describe: endmin.Describe,
+		New: func(host *Host, opts Options) (Driver, error) {
+			judge := llm.NewScopeChecker(opts.Models, host)
+			return endmin.New(host, opts.Runner, opts.Doer, endmin.Config{
+				AgentDir:  opts.AgentDir,
+				Models:    opts.Models,
+				Secrets:   opts.Secrets,
+				Skills:    opts.Skills,
+				Env:       opts.Env,
+				Registry:  opts.Registry,
+				Scope:     judge,
+				ScopeTurn: judge,
+				Events: func(kind string, data any) {
+					host.emit(EventType(kind), host.SessionID(), data)
+				},
+			}), nil
+		},
+	}
+}
+
+const (
+	ModeDefault     = "default"
+	ModePlan        = "plan"
+	ModeAcceptEdits = "accept-edits"
+)
+
+func modeForStage(stage int, live bool) string {
+	if !live {
+		return ModeDefault
+	}
+	if stage < endmin.StageExecute {
+		return ModePlan
+	}
+	return ModeDefault
+}
+
+func stageOf(entries []endmin.Entry) (int, bool) {
+	marker, ok := endmin.StageMarker(entrySet(entries))
+	if !ok {
+		return 0, false
+	}
+	return marker.Stage, true
+}
+
+func stageLabel(stage int, live bool) string {
+	if !live {
+		return ""
+	}
+	switch stage {
+	case endmin.StageResearch:
+		return "research"
+	case endmin.StageDesign:
+		return "design"
+	case endmin.StagePlan:
+		return "plan"
+	case endmin.StageExecute:
+		return "execute"
+	}
+	return ""
+}
+
+type entrySet []endmin.Entry
+
+func (e entrySet) CustomEntries(customType string) []json.RawMessage {
+	var out []json.RawMessage
+	for _, entry := range e {
+		if entry.Type == customType {
+			out = append(out, slices.Clone(entry.Data))
+		}
+	}
+	return out
 }
