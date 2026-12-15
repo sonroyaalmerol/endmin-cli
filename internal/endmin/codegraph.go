@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -69,7 +70,9 @@ type codeGraphParams struct {
 type codeImpactParams struct {
 	Files   []string `json:"files,omitempty"`
 	Symbols []string `json:"symbols,omitempty"`
-	Diff    bool     `json:"diff,omitempty"`
+	// Symbol is the singular the other code tools take; models carry it over.
+	Symbol string `json:"symbol,omitempty"`
+	Diff   bool   `json:"diff,omitempty"`
 }
 
 func (e *Engine) codeGraphOptions() workflow.CodeGraphOptions {
@@ -212,6 +215,9 @@ func (e *Engine) codeImpact(ctx context.Context, raw json.RawMessage) (ToolResul
 	var params codeImpactParams
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return ToolResult{}, err
+	}
+	if symbol := strings.TrimSpace(params.Symbol); symbol != "" && !slices.Contains(params.Symbols, symbol) {
+		params.Symbols = append(params.Symbols, symbol)
 	}
 	graph, err := e.codeGraph(ctx)
 	if err != nil {
