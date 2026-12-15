@@ -47,6 +47,8 @@ func Type() adapter.Type {
 		Prompt:      prompt,
 		Contracts:   Contracts(),
 		Describe:    Describe,
+		Tools:       ExposedToolNames(),
+		ToolSets:    ToolSets,
 		New: func(deps adapter.Deps) (adapter.Driver, error) {
 			judge := llm.NewScopeChecker(deps.Models, deps.Host)
 			return New(deps.Host, deps.Runner, deps.Doer, Config{

@@ -290,7 +290,7 @@ func bridgeToolName(value string) (string, bool) {
 	if name == "" {
 		return "", false
 	}
-	if slices.Contains(coding.ExposedToolNames(), name) {
+	if slices.Contains(typeToolNames(), name) {
 		return name, true
 	}
 	lower := strings.ToLower(name)

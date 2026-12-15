@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 // flowDriver is the workflow type a session is running. The host holds this
@@ -14,7 +13,7 @@ import (
 // switchWorkflow can replace the type underneath it between turns.
 type flowDriver struct {
 	mu     sync.RWMutex
-	name   string
+	typ    Type
 	prompt string
 	driver Driver
 }
@@ -30,7 +29,14 @@ func (f *flowDriver) current() Driver {
 func (f *flowDriver) typeName() string {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	return f.name
+	return f.typ.Name
+}
+
+// tools are the bridge tools of the type running now.
+func (f *flowDriver) tools() []string {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.typ.Tools
 }
 
 // systemPrompt is the routing prompt new agent sessions start with.
@@ -41,11 +47,11 @@ func (f *flowDriver) systemPrompt() string {
 }
 
 // swap makes driver the running type and returns the one it replaced.
-func (f *flowDriver) swap(name, prompt string, driver Driver) Driver {
+func (f *flowDriver) swap(typ Type, prompt string, driver Driver) Driver {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	old := f.driver
-	f.name, f.prompt, f.driver = name, prompt, driver
+	f.typ, f.prompt, f.driver = typ, prompt, driver
 	return old
 }
 
@@ -130,7 +136,11 @@ func (h *Host) useType(wt Type, driver Driver) Driver {
 	if prompt == "" {
 		prompt = wt.Prompt
 	}
-	known, active := coding.ToolSets(wt.Describe(h.opts.Models))
+	sets := wt.ToolSets
+	if sets == nil {
+		sets = adapter.DescribedToolSets
+	}
+	known, active := sets(wt.Describe(h.opts.Models))
 	h.tools.setSets(known, active)
-	return h.driver.swap(wt.Name, prompt, driver)
+	return h.driver.swap(wt, prompt, driver)
 }

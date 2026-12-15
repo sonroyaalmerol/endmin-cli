@@ -138,7 +138,7 @@ type bridgeHandler struct {
 
 func (b *bridgeHandler) Tools() []coding.MCPTool {
 	desc := b.host.describe()
-	exposed := coding.ExposedToolNames()
+	exposed := b.host.driver.tools()
 	specs := make(map[string]coding.MCPTool, len(desc.Tools)+len(WorkspaceToolNames)+len(PassthroughToolNames))
 	for _, spec := range desc.Tools {
 		if !slices.Contains(exposed, spec.Name) {
@@ -189,7 +189,7 @@ func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMess
 	if slices.Contains(PassthroughToolNames, name) {
 		return b.callPassthrough(ctx, name, args)
 	}
-	if !slices.Contains(coding.ExposedToolNames(), name) {
+	if !slices.Contains(b.host.driver.tools(), name) {
 		return coding.MCPResult{}, fmt.Errorf("%w: %s", ErrUnknownTool, name)
 	}
 	if !b.host.toolActive(name) {

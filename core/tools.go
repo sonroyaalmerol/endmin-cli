@@ -244,8 +244,21 @@ func workspaceCallable(name string) bool {
 	return slices.Contains(WorkspaceToolNames, name)
 }
 
+// typeToolNames are the bridge tools of every workflow type, so a tool name is
+// recognised whichever type a session runs.
+func typeToolNames() []string {
+	var names []string
+	for _, t := range Types() {
+		names = append(names, t.Tools...)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// BridgeToolNames are all the tools the bridge can serve: every workflow
+// type's own tools plus the host's.
 func BridgeToolNames() []string {
-	names := append(coding.ExposedToolNames(), WorkspaceToolNames...)
+	names := append(typeToolNames(), WorkspaceToolNames...)
 	names = append(names, PassthroughToolNames...)
 	names = append(names, WaitToolName)
 	slices.Sort(names)

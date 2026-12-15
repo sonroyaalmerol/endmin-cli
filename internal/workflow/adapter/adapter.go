@@ -36,6 +36,13 @@ type Type struct {
 	Contracts fs.FS
 	// Describe lists the tools and commands the type offers, without a session.
 	Describe func(spec.ModelConfig) Description
+	// Tools are the names of the type's own tools the host serves over the
+	// bridge; Describe gives their schemas.
+	Tools []string
+	// ToolSets lists the tools a session of this type knows and those enabled
+	// when it starts. Nil means every described tool, enabled unless its
+	// spec says otherwise.
+	ToolSets func(Description) (known, active []string)
 	// New builds the driver for one session.
 	New func(Deps) (Driver, error)
 }
@@ -89,3 +96,15 @@ type SkillSource interface {
 
 // Update reports progress text while a tool runs.
 type Update func(text string)
+
+// DescribedToolSets is the default ToolSets: every described tool is known,
+// and enabled unless its spec turns it off.
+func DescribedToolSets(desc Description) (known, active []string) {
+	for _, tool := range desc.Tools {
+		known = append(known, tool.Name)
+		if tool.DefaultActive == nil || *tool.DefaultActive {
+			active = append(active, tool.Name)
+		}
+	}
+	return known, active
+}
