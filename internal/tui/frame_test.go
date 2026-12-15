@@ -540,7 +540,7 @@ func TestClickExpandsHorizontallyClippedTool(t *testing.T) {
 	if !tools[0].Expanded() {
 		t.Fatal("the click did not expand the clipped block")
 	}
-	m = clickCell(t, m, 3, last.Start-m.viewportTop())
+	clickCell(t, m, 3, last.Start-m.viewportTop())
 	if tools[0].Expanded() {
 		t.Fatal("the second click did not collapse the block")
 	}

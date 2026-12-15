@@ -22,7 +22,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	corepkg "github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -32,7 +31,7 @@ const liveTaskText = "ship the integration parser"
 type liveEnv struct {
 	t       *testing.T
 	server  *Server
-	core    *corepkg.Core
+	core    *core.Core
 	starter *testkit.ACPHost
 	repo    string
 	http    *httptest.Server
@@ -50,11 +49,11 @@ func newLiveEnvWithStarter(t *testing.T, starter *testkit.ACPHost) *liveEnv {
 	dir := t.TempDir()
 	repo := testkit.GitRepo(t)
 	logger := slog.New(slog.DiscardHandler)
-	c, err := corepkg.New(
-		corepkg.WithAgentDir(dir),
-		corepkg.WithStarter(starter.Starter()),
-		corepkg.WithLogger(logger),
-		corepkg.WithCancelGrace(500*time.Millisecond),
+	c, err := core.New(
+		core.WithAgentDir(dir),
+		core.WithStarter(starter.Starter()),
+		core.WithLogger(logger),
+		core.WithCancelGrace(500*time.Millisecond),
 	)
 	if err != nil {
 		t.Fatalf("core.New: %v", err)
@@ -255,7 +254,7 @@ func TestLiveInputAndErrors(t *testing.T) {
 	env := newLiveEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
 	id := env.startRun(liveTaskText)
 
-	steer := env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"focus on tests"}, "mode": {corepkg.DeliverAsSteer}})
+	steer := env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"focus on tests"}, "mode": {core.DeliverAsSteer}})
 	steerResp := env.do(steer)
 	steerBody, _ := io.ReadAll(steerResp.Body)
 	_ = steerResp.Body.Close()
@@ -263,7 +262,7 @@ func TestLiveInputAndErrors(t *testing.T) {
 		t.Fatalf("steer status = %d body = %s", steerResp.StatusCode, steerBody)
 	}
 
-	followUp := env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"then summarize"}, "mode": {corepkg.DeliverAsFollowUp}})
+	followUp := env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"then summarize"}, "mode": {core.DeliverAsFollowUp}})
 	followResp := env.do(followUp)
 	followBody, _ := io.ReadAll(followResp.Body)
 	_ = followResp.Body.Close()
@@ -298,7 +297,7 @@ func waitActivePrompt(t *testing.T, env *liveEnv) {
 func TestWorkspaceRunRendersQueueRestoreSignalTarget(t *testing.T) {
 	s, _, _ := newTestServer(t)
 	addSyntheticRecord(t, s, "run-restore",
-		corepkg.Event{Type: eventQueueUpdate, Time: time.Now(), Data: corepkg.Queue{
+		core.Event{Type: eventQueueUpdate, Time: time.Now(), Data: core.Queue{
 			Steering: []string{"steer alpha"},
 		}},
 	)
@@ -317,12 +316,12 @@ func TestClearQueueEndpointReturnsTexts(t *testing.T) {
 	id := env.startRun(liveTaskText)
 	waitActivePrompt(t, env)
 
-	steer := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"steer one"}, "mode": {corepkg.DeliverAsSteer}}))
+	steer := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"steer one"}, "mode": {core.DeliverAsSteer}}))
 	_ = steer.Body.Close()
 	if steer.StatusCode != http.StatusOK {
 		t.Fatalf("steer status = %d", steer.StatusCode)
 	}
-	follow := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"follow one"}, "mode": {corepkg.DeliverAsFollowUp}}))
+	follow := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"follow one"}, "mode": {core.DeliverAsFollowUp}}))
 	_ = follow.Body.Close()
 	if follow.StatusCode != http.StatusOK {
 		t.Fatalf("follow-up status = %d", follow.StatusCode)
@@ -343,7 +342,7 @@ func TestClearQueueEndpointReturnsTexts(t *testing.T) {
 	if clear.StatusCode != http.StatusOK {
 		t.Fatalf("clear status = %d body = %s", clear.StatusCode, body)
 	}
-	var got corepkg.Queue
+	var got core.Queue
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatalf("decode clear response %q: %v", body, err)
 	}
@@ -360,9 +359,9 @@ func TestAbortReturnsQueueTexts(t *testing.T) {
 	id := env.startRun(liveTaskText)
 	waitActivePrompt(t, env)
 
-	steer := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"steer abort"}, "mode": {corepkg.DeliverAsSteer}}))
+	steer := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"steer abort"}, "mode": {core.DeliverAsSteer}}))
 	_ = steer.Body.Close()
-	follow := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"follow abort"}, "mode": {corepkg.DeliverAsFollowUp}}))
+	follow := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"follow abort"}, "mode": {core.DeliverAsFollowUp}}))
 	_ = follow.Body.Close()
 
 	abort := env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/abort", nil)
@@ -377,7 +376,7 @@ func TestAbortReturnsQueueTexts(t *testing.T) {
 		t.Fatalf("abort status = %d body = %s", resp.StatusCode, body)
 	}
 	header := resp.Header.Get("X-Queue-Restored")
-	var got corepkg.Queue
+	var got core.Queue
 	if err := json.Unmarshal([]byte(header), &got); err != nil {
 		t.Fatalf("decode abort header %q: %v", header, err)
 	}
@@ -399,7 +398,7 @@ func TestAbortReturnsQueueTexts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read json abort response: %v", err)
 	}
-	var plain corepkg.Queue
+	var plain core.Queue
 	if err := json.Unmarshal(jsonBody, &plain); err != nil {
 		t.Fatalf("decode json abort response %q: %v", jsonBody, err)
 	}
@@ -412,7 +411,7 @@ func TestUserMessageAppendsSingleTranscriptLine(t *testing.T) {
 	env := newLiveEnv(t, testkit.Script{Delay: 200 * time.Millisecond, MessageChunks: []string{"working"}})
 	id := env.startRun(liveTaskText)
 	waitActivePrompt(t, env)
-	resp := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"focus on tests"}, "mode": {corepkg.DeliverAsSteer}}))
+	resp := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"focus on tests"}, "mode": {core.DeliverAsSteer}}))
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("steer status = %d", resp.StatusCode)

@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 func TestIgnoreClosed(t *testing.T) {
@@ -670,22 +669,22 @@ func TestResolveLenientWalksUpOnNonNotExistErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	nested := filepath.Join(file, "child")
-	if _, err := basepkg.ResolveExisting(nested); err == nil {
+	if _, err := base.ResolveExisting(nested); err == nil {
 		t.Fatal("ResolveExisting resolved a path through a regular file")
 	}
 	resolvedFile, err := filepath.EvalSymlinks(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := basepkg.ResolveLenient(nested), filepath.Join(resolvedFile, "child"); got != want {
+	if got, want := base.ResolveLenient(nested), filepath.Join(resolvedFile, "child"); got != want {
 		t.Fatalf("lenient = %q, want %q", got, want)
 	}
 }
 
 func TestWithinRejectsSymlinkEscape(t *testing.T) {
-	base := t.TempDir()
-	root := filepath.Join(base, "root")
-	outside := filepath.Join(base, "outside")
+	dir := t.TempDir()
+	root := filepath.Join(dir, "root")
+	outside := filepath.Join(dir, "outside")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -697,18 +696,18 @@ func TestWithinRejectsSymlinkEscape(t *testing.T) {
 	}
 	link := filepath.Join(root, "escape")
 	symlink(t, outside, link)
-	resolved, err := basepkg.ResolveExisting(filepath.Join(link, "secret.txt"))
+	resolved, err := base.ResolveExisting(filepath.Join(link, "secret.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if basepkg.Within(root, resolved) {
+	if base.Within(root, resolved) {
 		t.Fatalf("resolved %q is within %q", resolved, root)
 	}
-	resolvedLink, err := basepkg.ResolveExisting(link)
+	resolvedLink, err := base.ResolveExisting(link)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if basepkg.Within(root, resolvedLink) {
+	if base.Within(root, resolvedLink) {
 		t.Fatalf("resolved %q is within %q", resolvedLink, root)
 	}
 }
@@ -730,7 +729,7 @@ func TestNormalizeDirs(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := basepkg.NormalizeDirs(tt.groups...)
+			got := base.NormalizeDirs(tt.groups...)
 			if len(got) != len(tt.want) {
 				t.Fatalf("dirs = %v, want %v", got, tt.want)
 			}
@@ -751,16 +750,16 @@ func TestWithinAndNormalizeDirsAreCaseInsensitiveOnWindows(t *testing.T) {
 		t.Skip("case-insensitive path comparison is Windows only")
 	}
 	root := filepath.Join(t.TempDir(), "Root")
-	if !basepkg.Within(root, filepath.Join(root, "Child")) {
+	if !base.Within(root, filepath.Join(root, "Child")) {
 		t.Fatalf("a child of %q was rejected", root)
 	}
-	if !basepkg.Within(strings.ToUpper(root), filepath.Join(root, "Child")) {
+	if !base.Within(strings.ToUpper(root), filepath.Join(root, "Child")) {
 		t.Fatalf("an upper-cased root was rejected")
 	}
-	if basepkg.Within(root, filepath.Join(root, "..", "Outside")) {
+	if base.Within(root, filepath.Join(root, "..", "Outside")) {
 		t.Fatalf("an escape from %q was accepted", root)
 	}
-	dirs := basepkg.NormalizeDirs(
+	dirs := base.NormalizeDirs(
 		[]string{filepath.Join(root, "One")},
 		[]string{strings.ToUpper(filepath.Join(root, "One"))},
 	)
@@ -995,9 +994,9 @@ func TestMatcherConformance(t *testing.T) {
 	}
 }
 
-func newDir(t *testing.T) *basepkg.ScratchDir {
+func newDir(t *testing.T) *base.ScratchDir {
 	t.Helper()
-	dir, err := basepkg.NewScratchDir(t.TempDir())
+	dir, err := base.NewScratchDir(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1071,7 +1070,7 @@ func TestCloseRemovesNestedFilesWithReadOnlyDirs(t *testing.T) {
 		t.Skip("read-only directories need POSIX permission bits")
 	}
 	parent := t.TempDir()
-	dir, err := basepkg.NewScratchDir(parent)
+	dir, err := base.NewScratchDir(parent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1115,7 +1114,7 @@ func TestSweepRemovesDeadProcessDirs(t *testing.T) {
 	if err := os.WriteFile(deadFile, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := basepkg.SweepScratch(parent); err != nil {
+	if err := base.SweepScratch(parent); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dead); !errors.Is(err, fs.ErrNotExist) {
@@ -1142,7 +1141,7 @@ func TestSweepKeepsFreshLocklessDir(t *testing.T) {
 	if err := os.Chtimes(stale, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if err := basepkg.SweepScratch(parent); err != nil {
+	if err := base.SweepScratch(parent); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(fresh); err != nil {
@@ -1162,7 +1161,7 @@ func TestSweepRemovesUnlockedLockFileWithLivePID(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(path, ".owner.lock"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := basepkg.SweepScratch(parent); err != nil {
+	if err := base.SweepScratch(parent); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
@@ -1184,7 +1183,7 @@ func TestSweepRemovesStalePendingDirs(t *testing.T) {
 	if err := os.Chtimes(stale, old, old); err != nil {
 		t.Fatal(err)
 	}
-	if err := basepkg.SweepScratch(parent); err != nil {
+	if err := base.SweepScratch(parent); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(fresh); err != nil {

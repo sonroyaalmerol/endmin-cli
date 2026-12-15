@@ -14,12 +14,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	acppkg "github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -87,32 +85,6 @@ func TestRuntimeAgentDirMatchesDefault(t *testing.T) {
 	if runtimeStore.AgentDir != commandStore.AgentDir {
 		t.Fatalf("runtime store dir = %q, command store dir = %q", runtimeStore.AgentDir, commandStore.AgentDir)
 	}
-}
-
-type argvRecorder struct {
-	mu    sync.Mutex
-	argvs [][]string
-}
-
-func (r *argvRecorder) starter(base acp.Starter) acp.Starter {
-	return func(ctx context.Context, cfg acp.Config, args []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
-		r.mu.Lock()
-		r.argvs = append(r.argvs, slices.Clone(args))
-		r.mu.Unlock()
-		return base(ctx, cfg, args)
-	}
-}
-
-func (r *argvRecorder) first(t *testing.T) []string {
-	t.Helper()
-	testkit.WaitFor(t, 10*time.Second, func() bool {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		return len(r.argvs) > 0
-	}, "the agy process")
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Clone(r.argvs[0])
 }
 
 // recordingRunner records the command names it is asked to run and answers with
@@ -324,7 +296,7 @@ func TestWithEnvScrubsTheDriverStarter(t *testing.T) {
 	}
 	t.Setenv(envSentinel, "operator-secret")
 	var captured []string
-	starter := func(_ context.Context, cfg acppkg.Config, _ []string) (io.ReadCloser, io.WriteCloser, acppkg.Command, error) {
+	starter := func(_ context.Context, cfg acp.Config, _ []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
 		captured = append([]string(nil), cfg.Env...)
 		return nil, nil, nil, errors.New("starter stopped")
 	}

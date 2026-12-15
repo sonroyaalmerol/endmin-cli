@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io"
 	"net"
@@ -891,7 +890,7 @@ func fetchModelList(ctx context.Context, doer Doer, target, key string) (models 
 	if err != nil {
 		return nil, 0, err
 	}
-	defer basepkg.JoinErr(&err, resp.Body.Close)
+	defer base.JoinErr(&err, resp.Body.Close)
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, resp.StatusCode, nil
 	}

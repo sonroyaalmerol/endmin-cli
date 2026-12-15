@@ -216,12 +216,6 @@ func TestOverlayPushPopAndRouting(t *testing.T) {
 	}
 }
 
-type valueError struct{}
-
-func (*valueError) Error() string {
-	return "bad value"
-}
-
 func testStyles() *Styles {
 	st := NewStyles()
 	return &st

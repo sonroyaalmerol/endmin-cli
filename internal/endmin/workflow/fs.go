@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"io/fs"
 	"maps"
@@ -786,9 +785,9 @@ func removeWorktree(parent context.Context, root, dir string, env []string) erro
 	return err
 }
 
-func git(ctx context.Context, dir string, env []string, args ...string) (basepkg.RunResult, error) {
+func git(ctx context.Context, dir string, env []string, args ...string) (base.RunResult, error) {
 	argv := append([]string{"git"}, args...)
-	result, err := basepkg.RunCommand(ctx, dir, argv, env, worktreeTimeout, worktreeCap)
+	result, err := base.RunCommand(ctx, dir, argv, env, worktreeTimeout, worktreeCap)
 	if err != nil {
 		return result, err
 	}

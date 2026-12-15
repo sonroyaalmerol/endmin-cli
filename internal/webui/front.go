@@ -8,7 +8,6 @@ import (
 	"github.com/a-h/templ"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -531,7 +530,7 @@ type SaaSOptions struct {
 	AntigravityOAuth *settings.AgySource
 	MaxRuns          int
 	FileSystem       bool
-	Egress           *basepkg.NetPolicy
+	Egress           *base.NetPolicy
 	Build            func(SaaSTenantSpec) (*SaaSTenant, error)
 }
 
@@ -548,7 +547,7 @@ type SaaSTenantSpec struct {
 	AntigravityOAuth *settings.AgySource
 	MaxRuns          int
 	FileSystem       bool
-	Egress           *basepkg.NetPolicy
+	Egress           *base.NetPolicy
 	Env              []string
 	Logger           *slog.Logger
 	Restart          func() error
@@ -643,7 +642,7 @@ func OpenSaaS(ctx context.Context, opts SaaSOptions) (*SaaSManager, error) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	if opts.Egress == nil {
-		opts.Egress = &basepkg.NetPolicy{}
+		opts.Egress = &base.NetPolicy{}
 	}
 	if opts.AntigravityMode == SaaSAntigravityShared {
 		log.Warn("saas: shared antigravity mode: admins use the operator's account; other users use their own")

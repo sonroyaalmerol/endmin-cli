@@ -489,21 +489,6 @@ func TestBrowseLogsEmpty(t *testing.T) {
 	}
 }
 
-type recordUI struct {
-	widgets []testkit.WidgetCall
-}
-
-func (u *recordUI) Notify(level, msg string)   {}
-func (u *recordUI) SetStatus(key, text string) {}
-func (u *recordUI) SetWidget(key string, lines []string) {
-	u.widgets = append(u.widgets, testkit.WidgetCall{Key: key, Lines: lines})
-}
-func (u *recordUI) Select(ctx context.Context, title string, options []string) (string, bool) {
-	return "", false
-}
-func (u *recordUI) Editor(ctx context.Context, title, content string) {}
-func (u *recordUI) HasUI() bool                                       { return true }
-
 func TestExecRunnerEnv(t *testing.T) {
 	runner := endmin.ExecRunner{Env: []string{"ENDMIN_TEST_VALUE=from-env"}}
 	result, err := runner.Run(context.Background(), "sh", []string{"-c", "printf %s \"$ENDMIN_TEST_VALUE\""}, endmin.RunOpts{}, nil)

@@ -436,10 +436,6 @@ func (t *testChat) commitAll() (string, []ListItem, bool) {
 	return t.Chat.RenderSettled(t.width), items, true
 }
 
-func (t *testChat) pushUser(text string) {
-	t.Chat.PushUser(text)
-}
-
 func (t *testChat) pushNotice(level, text string) {
 	t.Chat.PushNotice(level, text)
 }
@@ -456,20 +452,12 @@ func (t *testChat) tick() bool {
 	return t.Chat.Tick()
 }
 
-func (t *testChat) backlog() bool {
-	return t.Chat.Backlog()
-}
-
 func (t *testChat) revealAll() {
 	t.Chat.RevealAll()
 }
 
 func (t *testChat) finishTurn() {
 	t.Chat.FinishTurn()
-}
-
-func (t *testChat) empty() bool {
-	return t.Chat.Empty()
 }
 
 func (t *testChat) len() int {

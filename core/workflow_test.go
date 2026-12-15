@@ -1457,12 +1457,6 @@ func (m *staticRuntimeManager) started(key string) int {
 	return m.starts[key]
 }
 
-func (m *staticRuntimeManager) cleaned(key string) int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.cleanup[key]
-}
-
 // newPoolHost builds a host that owns no runtime of its own and starts every
 // backend through the manager.
 func newPoolHost(t *testing.T, mgr *staticRuntimeManager) *Host {

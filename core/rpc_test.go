@@ -5,16 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	corepkg "github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"io"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func newConfigHarness(t *testing.T) (*harness, *settings.Store) {
@@ -184,7 +184,7 @@ func TestConfigUnavailable(t *testing.T) {
 
 type harness struct {
 	t      *testing.T
-	core   *corepkg.Core
+	core   *core.Core
 	in     *io.PipeWriter
 	frames chan map[string]any
 	done   chan error
@@ -317,17 +317,17 @@ func TestScriptedRun(t *testing.T) {
 	}
 }
 
-func newHarnessWithStarter(t *testing.T, starter *testkit.ACPHost, opts ...corepkg.RPCOptions) *harness {
+func newHarnessWithStarter(t *testing.T, starter *testkit.ACPHost, opts ...core.RPCOptions) *harness {
 	t.Helper()
-	options := corepkg.RPCOptions{}
+	options := core.RPCOptions{}
 	if len(opts) > 0 {
 		options = opts[0]
 	}
-	c, err := corepkg.New(
-		corepkg.WithAgentDir(t.TempDir()),
-		corepkg.WithStarter(starter.Starter()),
-		corepkg.WithLogger(slog.New(slog.DiscardHandler)),
-		corepkg.WithCancelGrace(500*time.Millisecond),
+	c, err := core.New(
+		core.WithAgentDir(t.TempDir()),
+		core.WithStarter(starter.Starter()),
+		core.WithLogger(slog.New(slog.DiscardHandler)),
+		core.WithCancelGrace(500*time.Millisecond),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -337,7 +337,7 @@ func newHarnessWithStarter(t *testing.T, starter *testkit.ACPHost, opts ...corep
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		err := corepkg.ServeRPC(ctx, inR, outW, c, options)
+		err := core.ServeRPC(ctx, inR, outW, c, options)
 		_ = outW.Close()
 		done <- err
 	}()

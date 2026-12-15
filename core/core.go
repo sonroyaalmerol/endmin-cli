@@ -9,11 +9,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	settingspkg "github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io/fs"
@@ -85,7 +83,7 @@ type Run struct {
 	host       *Host
 	runtimes   []*agent.Runtime
 	runtimeSub []*agent.Subscription
-	bus        *basepkg.Bus[Event]
+	bus        *base.Bus[Event]
 	sub        *Subscription
 	stop       context.CancelFunc
 	model      string
@@ -185,7 +183,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		return nil, ErrClosed
 	}
 	c.mu.Unlock()
-	cwd, err := basepkg.Cwd(task.Cwd)
+	cwd, err := base.Cwd(task.Cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -326,14 +324,14 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 }
 
 func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, defaults runDefaults) (*Run, error) {
-	id, err := basepkg.RandomHex(8)
+	id, err := base.RandomHex(8)
 	if err != nil {
 		return nil, err
 	}
 	run := &Run{
 		id:     id,
 		core:   c,
-		bus:    basepkg.NewBus[Event](basepkg.DefaultBusBuffer),
+		bus:    base.NewBus[Event](base.DefaultBusBuffer),
 		model:  defaults.model,
 		effort: defaults.effort,
 	}
@@ -650,7 +648,7 @@ func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
 	if err != nil {
 		return nil, err
 	}
-	defer basepkg.JoinErr(&err, func() error {
+	defer base.JoinErr(&err, func() error {
 		return os.RemoveAll(dir)
 	})
 	rt, cleanup, err := c.probeRuntime(ctx, dir)
@@ -660,7 +658,7 @@ func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
 	defer cleanup()
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 	defer cancel()
-	defer basepkg.JoinErr(&err, func() error {
+	defer base.JoinErr(&err, func() error {
 		return rt.Close(closeCtx)
 	})
 	session, err := rt.NewSession(ctx, agent.SessionOptions{Cwd: dir})
@@ -1068,7 +1066,7 @@ type options struct {
 	model              string
 	effort             string
 	addDirs            []string
-	settings           *settingspkg.Store
+	settings           *settings.Store
 	fileSystem         bool
 	withoutScratch     bool
 	withoutAntigravity bool
@@ -1152,7 +1150,7 @@ func WithModel(model string) Option {
 	return func(o *options) { o.model = model }
 }
 
-func WithSettings(store *settingspkg.Store) Option {
+func WithSettings(store *settings.Store) Option {
 	return func(o *options) {
 		if store != nil {
 			o.settings = store

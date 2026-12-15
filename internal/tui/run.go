@@ -5,7 +5,6 @@ import (
 	"context"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	corepkg "github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"io/fs"
 	"os/exec"
@@ -362,35 +361,35 @@ type actionErrMsg struct {
 type exitArmExpiredMsg struct{}
 
 type Backend interface {
-	StartRun(ctx context.Context, task corepkg.Task) (Runner, error)
-	Models(ctx context.Context) ([]corepkg.Model, error)
+	StartRun(ctx context.Context, task core.Task) (Runner, error)
+	Models(ctx context.Context) ([]core.Model, error)
 }
 
 type Runner interface {
-	Subscribe() *corepkg.Subscription
+	Subscribe() *core.Subscription
 	Steer(ctx context.Context, text string) error
 	FollowUp(ctx context.Context, text string) error
-	ClearQueue(ctx context.Context) (corepkg.Queue, error)
+	ClearQueue(ctx context.Context) (core.Queue, error)
 	Abort(ctx context.Context) error
 	RespondPermission(requestID, optionID string) error
 	RespondUI(id, value string, ok bool) error
 	SetModel(ctx context.Context, model string) error
 	Unpin(ctx context.Context) error
 	SetEffort(ctx context.Context, effort string) error
-	State() corepkg.State
-	Checkpoint() corepkg.Checkpoint
+	State() core.State
+	Checkpoint() core.Checkpoint
 	Close(ctx context.Context) error
 }
 
 type coreBackend struct {
-	core *corepkg.Core
+	core *core.Core
 }
 
-func CoreBackend(c *corepkg.Core) Backend {
+func CoreBackend(c *core.Core) Backend {
 	return coreBackend{core: c}
 }
 
-func (b coreBackend) StartRun(ctx context.Context, task corepkg.Task) (Runner, error) {
+func (b coreBackend) StartRun(ctx context.Context, task core.Task) (Runner, error) {
 	run, err := b.core.StartRun(ctx, task)
 	if err != nil {
 		return nil, err
@@ -398,11 +397,11 @@ func (b coreBackend) StartRun(ctx context.Context, task corepkg.Task) (Runner, e
 	return run, nil
 }
 
-func (b coreBackend) Models(ctx context.Context) ([]corepkg.Model, error) {
+func (b coreBackend) Models(ctx context.Context) ([]core.Model, error) {
 	return b.core.Models(ctx)
 }
 
-var _ Runner = (*corepkg.Run)(nil)
+var _ Runner = (*core.Run)(nil)
 var _ Backend = coreBackend{}
 
 type Config interface {

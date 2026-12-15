@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 	"net/http"
@@ -642,24 +641,24 @@ type assignmentState struct {
 
 type assignmentCatalog struct {
 	entries  []views.AssignmentModel
-	check    func(string, specpkg.Role) (bool, string)
+	check    func(string, spec.Role) (bool, string)
 	listings []llm.ProviderListing
 }
 
-func (c assignmentCatalog) runnable(key string, r specpkg.Role) (bool, string) {
+func (c assignmentCatalog) runnable(key string, r spec.Role) (bool, string) {
 	if c.check == nil {
 		return false, "no model inventory is available"
 	}
 	return c.check(key, r)
 }
 
-func (s *Server) modelConfig() specpkg.ModelConfig {
+func (s *Server) modelConfig() spec.ModelConfig {
 	if s.opts.Settings == nil {
-		return specpkg.ModelConfig{}
+		return spec.ModelConfig{}
 	}
 	cfg, err := s.opts.Settings.ModelConfig()
 	if err != nil {
-		return specpkg.ModelConfig{}
+		return spec.ModelConfig{}
 	}
 	return cfg
 }
@@ -676,27 +675,27 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 	api := llm.APIRunnable(ctx, cfg, resolver)
 	var agyIDs map[string]bool
 	var agyErr error
-	check := func(key string, r specpkg.Role) (bool, string) {
+	check := func(key string, r spec.Role) (bool, string) {
 		key = strings.TrimSpace(key)
 		switch {
 		case key == "":
 			return false, "empty model key"
-		case specpkg.IsPattern(key):
+		case spec.IsPattern(key):
 			return false, "a pattern is not a model"
-		case specpkg.IsAntigravity(key) && !r.Spec().Antigravity:
+		case spec.IsAntigravity(key) && !r.Spec().Antigravity:
 			return false, "antigravity models are not allowed for " + r.String()
-		case specpkg.IsAntigravity(key):
+		case spec.IsAntigravity(key):
 			if s.opts.AgyModels == nil {
 				return false, "antigravity models need the agy CLI, which is not available here"
 			}
 			if agyErr != nil {
-				if r == specpkg.Primary {
+				if r == spec.Primary {
 					return false, "the agy CLI could not list its models: " + agyErr.Error()
 				}
 				return true, assignmentAgyRuntimeReason
 			}
 			if agyIDs != nil {
-				if agyIDs[specpkg.AntigravityID(key)] {
+				if agyIDs[spec.AntigravityID(key)] {
 					return true, ""
 				}
 				return false, "the agy CLI does not list this model"
@@ -727,12 +726,12 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 			agyIDs = make(map[string]bool, len(models))
 			for _, model := range models {
 				agyIDs[model.ID] = true
-				add(specpkg.AntigravityKey(model.ID))
+				add(spec.AntigravityKey(model.ID))
 			}
 		}
 	}
 	for _, model := range s.cachedModels(ctx) {
-		key := specpkg.NormalizeModelKey(model.ID)
+		key := spec.NormalizeModelKey(model.ID)
 		if key == "" || !strings.Contains(key, "/") {
 			continue
 		}
@@ -750,7 +749,7 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 			}
 		}
 	}
-	for _, r := range specpkg.AllRoles {
+	for _, r := range spec.AllRoles {
 		for _, key := range cfg.Chain(r) {
 			add(key)
 		}
@@ -778,8 +777,8 @@ func (s *Server) configAssignments(r *http.Request) views.AssignmentsCard {
 	lists := map[string][]string{}
 	if s.opts.Settings != nil {
 		if cfg, err := s.opts.Settings.ModelConfig(); err == nil {
-			for _, spec := range views.AssignmentSlotSpecs() {
-				lists[spec.Name] = cfg.Chain(specpkg.Role(spec.Name))
+			for _, slot := range views.AssignmentSlotSpecs() {
+				lists[slot.Name] = cfg.Chain(spec.Role(slot.Name))
 			}
 		}
 	}
@@ -789,11 +788,11 @@ func (s *Server) configAssignments(r *http.Request) views.AssignmentsCard {
 func (s *Server) assignmentsCard(r *http.Request, lists map[string][]string, state assignmentState) views.AssignmentsCard {
 	cat := s.assignmentCatalog(r.Context())
 	card := views.AssignmentsCard{Listings: assignmentListings(cat.listings), Writable: s.remoteConfigWritable(r), Error: state.Error, Saved: state.Saved, Dirty: state.Dirty}
-	for _, spec := range views.AssignmentSlotSpecs() {
-		list := lists[spec.Name]
+	for _, slot := range views.AssignmentSlotSpecs() {
+		list := lists[slot.Name]
 		rows := make([]views.AssignmentsRow, 0, len(list))
 		for i, key := range list {
-			ok, reason := cat.runnable(key, specpkg.Role(spec.Name))
+			ok, reason := cat.runnable(key, spec.Role(slot.Name))
 			rows = append(rows, views.AssignmentsRow{
 				Position: i + 1,
 				Key:      key,
@@ -803,7 +802,7 @@ func (s *Server) assignmentsCard(r *http.Request, lists map[string][]string, sta
 				CanDown:  i < len(list)-1,
 			})
 		}
-		card.Slots = append(card.Slots, views.AssignmentsSlot{Name: spec.Name, Label: spec.Label, Hint: spec.Hint, Rows: rows})
+		card.Slots = append(card.Slots, views.AssignmentsSlot{Name: slot.Name, Label: slot.Label, Hint: slot.Hint, Rows: rows})
 	}
 	return card
 }
@@ -1028,15 +1027,15 @@ func (s *Server) handleConfigAssignments(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) validateAssignments(lists map[string][]string, cat assignmentCatalog) error {
-	for _, spec := range views.AssignmentSlotSpecs() {
-		list := lists[spec.Name]
+	for _, slot := range views.AssignmentSlotSpecs() {
+		list := lists[slot.Name]
 		if len(list) == 0 {
 			continue
 		}
 		runnable := false
 		reason := ""
 		for _, key := range list {
-			ok, why := cat.runnable(key, specpkg.Role(spec.Name))
+			ok, why := cat.runnable(key, spec.Role(slot.Name))
 			if ok {
 				runnable = true
 				break
@@ -1046,7 +1045,7 @@ func (s *Server) validateAssignments(lists map[string][]string, cat assignmentCa
 			}
 		}
 		if !runnable {
-			return modelFormError{field: assignmentSlotPrefix + spec.Name, detail: spec.Label + ": none of these models can run. " + reason}
+			return modelFormError{field: assignmentSlotPrefix + slot.Name, detail: slot.Label + ": none of these models can run. " + reason}
 		}
 	}
 	return nil
@@ -1062,9 +1061,9 @@ func assignmentGroupLabel(key string) string {
 }
 
 func assignmentSlotSpec(name string) (views.AssignmentSlotSpec, bool) {
-	for _, spec := range views.AssignmentSlotSpecs() {
-		if spec.Name == name {
-			return spec, true
+	for _, slot := range views.AssignmentSlotSpecs() {
+		if slot.Name == name {
+			return slot, true
 		}
 	}
 	return views.AssignmentSlotSpec{}, false
@@ -1085,7 +1084,7 @@ func (s *Server) handleConfigAssignmentOptions(w http.ResponseWriter, r *http.Re
 		return
 	}
 	slot := strings.TrimSpace(r.URL.Query().Get("slot"))
-	spec, ok := assignmentSlotSpec(slot)
+	slotSpec, ok := assignmentSlotSpec(slot)
 	if !ok {
 		s.fail(w, r, http.StatusNotFound, "unknown assignment slot")
 		return
@@ -1107,7 +1106,7 @@ func (s *Server) handleConfigAssignmentOptions(w http.ResponseWriter, r *http.Re
 		if current[entry.Key] {
 			continue
 		}
-		if runnable, _ := cat.runnable(entry.Key, specpkg.Role(spec.Name)); !runnable {
+		if runnable, _ := cat.runnable(entry.Key, spec.Role(slotSpec.Name)); !runnable {
 			continue
 		}
 		if query != "" && !strings.Contains(strings.ToLower(entry.Key), query) && !strings.Contains(strings.ToLower(entry.Label), query) {
@@ -1121,7 +1120,7 @@ func (s *Server) handleConfigAssignmentOptions(w http.ResponseWriter, r *http.Re
 		groups = append(groups, group)
 	}
 	sort.Strings(groups)
-	if first := llm.ProviderLabel(specpkg.DriverProvider); first != "" {
+	if first := llm.ProviderLabel(spec.DriverProvider); first != "" {
 		if index := slices.Index(groups, first); index > 0 {
 			groups = append([]string{first}, append(groups[:index], groups[index+1:]...)...)
 		}
@@ -1140,7 +1139,7 @@ func (s *Server) handleConfigAssignmentOptions(w http.ResponseWriter, r *http.Re
 		}
 		limit := min(len(entries), assignmentOptionsPerGroup, remaining)
 		for _, entry := range entries[:limit] {
-			_, reason := cat.runnable(entry.Key, specpkg.Role(spec.Name))
+			_, reason := cat.runnable(entry.Key, spec.Role(slotSpec.Name))
 			options = append(options, ui.ComboboxOption{Value: entry.Key, Label: entry.Key, Meta: assignmentOptionMeta(entry, reason), Group: group})
 		}
 		hidden += len(entries) - limit

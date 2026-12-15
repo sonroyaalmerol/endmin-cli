@@ -8,7 +8,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"strings"
@@ -18,7 +17,7 @@ import (
 
 type Config struct {
 	AgentDir  string
-	Models    specpkg.ModelConfig
+	Models    spec.ModelConfig
 	Secrets   llm.SecretSource
 	Skills    SkillSource
 	Events    func(kind string, data any)
@@ -30,7 +29,7 @@ type Config struct {
 }
 
 type ScopeJudge interface {
-	Judge(ctx context.Context, task string, o specpkg.StageOutput) (specpkg.Verdict, string, error)
+	Judge(ctx context.Context, task string, o spec.StageOutput) (spec.Verdict, string, error)
 }
 
 type ScopeTurn interface {
@@ -54,7 +53,7 @@ type InputEvent struct {
 type InputResult struct {
 	Action    InputAction       `json:"action,omitempty"`
 	Text      string            `json:"text,omitempty"`
-	SendAfter *specpkg.SendSpec `json:"sendAfter,omitempty"`
+	SendAfter *spec.SendSpec `json:"sendAfter,omitempty"`
 }
 
 type ToolCallEvent struct {
@@ -89,7 +88,7 @@ type queuedTask struct {
 }
 
 type Engine struct {
-	host     specpkg.Host
+	host     spec.Host
 	runner   Runner
 	cfg      Config
 	agentDir string
@@ -110,7 +109,7 @@ type Engine struct {
 	scopeTurns     map[string]*scopeTurnState
 }
 
-func New(host specpkg.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
+func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 	agentDir := cfg.AgentDir
 	if agentDir == "" && host != nil {
 		agentDir = host.AgentDir()
@@ -148,7 +147,7 @@ func New(host specpkg.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 	}
 }
 
-func Describe(models specpkg.ModelConfig) Description {
+func Describe(models spec.ModelConfig) Description {
 	return Description{Tools: toolSpecs(models), Commands: commandSpecs()}
 }
 
@@ -158,7 +157,7 @@ func (e *Engine) Describe() Description {
 	if !live {
 		return desc
 	}
-	schema, ok := specpkg.LookupSchema(stageID(marker.Stage))
+	schema, ok := spec.LookupSchema(stageID(marker.Stage))
 	if !ok {
 		return desc
 	}
@@ -216,7 +215,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		if err != nil || res.IsError {
 			e.recordScoutFailure(p.RunID)
 		}
-		if err == nil && !res.IsError && p.Stage == string(specpkg.Scout.Spec().Stage) && p.RunID != "" {
+		if err == nil && !res.IsError && p.Stage == string(spec.Scout.Spec().Stage) && p.RunID != "" {
 			e.indexKnowledge(ctx, p.RunID)
 		}
 		return res, err
@@ -273,10 +272,10 @@ func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
 }
 
 func reviewWorkerCall(p DiscoverParams) bool {
-	if p.Stage == string(specpkg.Reviewer.Spec().Stage) || len(p.ReviewPaths) > 0 {
+	if p.Stage == string(spec.Reviewer.Spec().Stage) || len(p.ReviewPaths) > 0 {
 		return true
 	}
-	return p.Stage == "" && specpkg.IsAntigravity(p.Model)
+	return p.Stage == "" && spec.IsAntigravity(p.Model)
 }
 
 func (e *Engine) inGit(ctx context.Context, cwd string) bool {

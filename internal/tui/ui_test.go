@@ -1092,12 +1092,6 @@ func (r *fakeRun) setQueue(queue core.Queue) {
 	r.queue = queue
 }
 
-func (r *fakeRun) recordedClearCalls() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.clearCalls
-}
-
 func (r *fakeRun) Abort(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1186,12 +1180,6 @@ func (r *fakeRun) recordedOps() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.ops...)
-}
-
-func (r *fakeRun) recordedFollowErrs() []error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]error(nil), r.followErrs...)
 }
 
 func (r *fakeRun) recordedPermissions() [][2]string {

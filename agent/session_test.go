@@ -374,25 +374,6 @@ func TestPromptPullsSteeringAfterToolRound(t *testing.T) {
 	}
 }
 
-type steeringNotFoundHandler struct {
-	acp.ClientHandlers
-	mu    sync.Mutex
-	calls int
-}
-
-func (h *steeringNotFoundHandler) TakeSteering(context.Context, acp.TakeSteeringParams) (acp.TakeSteeringResult, error) {
-	h.mu.Lock()
-	h.calls++
-	h.mu.Unlock()
-	return acp.TakeSteeringResult{}, &acp.RPCError{Code: acp.CodeMethodNotFound, Message: "steering unsupported"}
-}
-
-func (h *steeringNotFoundHandler) Calls() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.calls
-}
-
 func TestCancelResolvesPendingPermission(t *testing.T) {
 	rt, fake := newRuntime(t, func(o *agent.Options) {
 		o.CancelGrace = 2 * time.Second

@@ -23,10 +23,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func newTenantServer(t *testing.T, mutate func(*Options)) (*Server, *settings.Store, string) {
@@ -290,7 +288,7 @@ func TestTenantModelConfigRestrictions(t *testing.T) {
 
 func TestTenantProviderEgressGuard(t *testing.T) {
 	s, store, _ := newTenantServer(t, func(o *Options) {
-		o.Tenant.Egress = &basepkg.NetPolicy{}
+		o.Tenant.Egress = &base.NetPolicy{}
 	})
 	for _, tc := range []struct {
 		name    string
@@ -942,8 +940,8 @@ func TestEveryTenantDisablesACP(t *testing.T) {
 			}
 			entry.inflight.Add(-1)
 			defer m.Evict(user.ID)
-			cfg := specpkg.ModelConfig{Providers: map[string]specpkg.Provider{
-				"tenant-agent": {Kind: specpkg.ProviderKindACP, Command: "/bin/sh"},
+			cfg := spec.ModelConfig{Providers: map[string]spec.Provider{
+				"tenant-agent": {Kind: spec.ProviderKindACP, Command: "/bin/sh"},
 			}}
 			registry := entry.tenant.Core.Registry(cfg)
 			if !registry.Policy().DisableACP {
@@ -1569,7 +1567,7 @@ func TestTenantRegistryTreatsEveryKindAsAModel(t *testing.T) {
 	}
 	entry.inflight.Add(-1)
 	defer m.Evict(user.ID)
-	cfg := specpkg.ModelConfig{Providers: map[string]specpkg.Provider{
+	cfg := spec.ModelConfig{Providers: map[string]spec.Provider{
 		"local-api": {BaseURL: "https://api.example.test/v1", APIKeyEnv: "LOCAL_API_KEY"},
 	}}
 	registry := entry.tenant.Core.Registry(cfg)
@@ -1577,7 +1575,7 @@ func TestTenantRegistryTreatsEveryKindAsAModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if apiBackend.Kind() != specpkg.ProviderKindAPI {
+	if apiBackend.Kind() != spec.ProviderKindAPI {
 		t.Fatalf("kind = %q, want api", apiBackend.Kind())
 	}
 	if ref.Provider != "local-api" || ref.ID != "some-model" {
@@ -1587,15 +1585,15 @@ func TestTenantRegistryTreatsEveryKindAsAModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if antigravityBackend.Kind() != specpkg.ProviderKindAntigravity {
+	if antigravityBackend.Kind() != spec.ProviderKindAntigravity {
 		t.Fatalf("kind = %q, want antigravity", antigravityBackend.Kind())
 	}
-	if ref.Provider != specpkg.ProviderAntigravity || ref.ID != "some-model" {
+	if ref.Provider != spec.ProviderAntigravity || ref.ID != "some-model" {
 		t.Fatalf("ref = %+v", ref)
 	}
 	if _, ref, err := registry.Resolve("some-model"); err != nil {
 		t.Fatalf("Resolve bare id: %v", err)
-	} else if ref.Provider != specpkg.ProviderAntigravity {
+	} else if ref.Provider != spec.ProviderAntigravity {
 		t.Fatalf("bare id provider = %q, want antigravity", ref.Provider)
 	}
 }

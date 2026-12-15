@@ -9,7 +9,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"maps"
 	"os/exec"
 	"path/filepath"
@@ -41,13 +40,13 @@ func (c *Core) policy() agent.BackendPolicy {
 // mergeExtraProviders overlays the providers registered through WithProvider on
 // top of the configured ones. The clone keeps the loaded configuration a caller
 // handed in untouched, so a Core never mutates shared state.
-func (c *Core) mergeExtraProviders(cfg specpkg.ModelConfig) specpkg.ModelConfig {
+func (c *Core) mergeExtraProviders(cfg spec.ModelConfig) spec.ModelConfig {
 	if len(c.opts.extraProviders) == 0 {
 		return cfg
 	}
 	cfg.Providers = maps.Clone(cfg.Providers)
 	if cfg.Providers == nil {
-		cfg.Providers = make(map[string]specpkg.Provider, len(c.opts.extraProviders))
+		cfg.Providers = make(map[string]spec.Provider, len(c.opts.extraProviders))
 	}
 	for name, provider := range c.opts.extraProviders {
 		cfg.Providers[name] = provider
@@ -58,7 +57,7 @@ func (c *Core) mergeExtraProviders(cfg specpkg.ModelConfig) specpkg.ModelConfig 
 // registry builds the provider table for one configuration: every api,
 // antigravity and acp provider the config knows about, gated by the run policy, so
 // the rest of a run can treat them all as models.
-func (c *Core) registry(cfg specpkg.ModelConfig) *agent.BackendRegistry {
+func (c *Core) registry(cfg spec.ModelConfig) *agent.BackendRegistry {
 	return agent.NewBackendRegistry(agent.BackendDeps{
 		Config:     c.mergeExtraProviders(cfg),
 		Policy:     c.policy(),
@@ -81,9 +80,9 @@ func (c *Core) registry(cfg specpkg.ModelConfig) *agent.BackendRegistry {
 // real host `agy` to ask, and the registry must not spawn one. Discovery answers
 // empty instead, which lets Core.Models fall back to the fake starter's own
 // advertised models and never touch the host binary.
-func (c *Core) agyCatalogDiscovery() func(context.Context) ([]specpkg.Model, error) {
+func (c *Core) agyCatalogDiscovery() func(context.Context) ([]spec.Model, error) {
 	if c.opts.starter != nil && c.opts.runner == nil {
-		return func(context.Context) ([]specpkg.Model, error) { return nil, nil }
+		return func(context.Context) ([]spec.Model, error) { return nil, nil }
 	}
 	cmd := c.opts.agyPath
 	if cmd == "" {
@@ -94,7 +93,7 @@ func (c *Core) agyCatalogDiscovery() func(context.Context) ([]specpkg.Model, err
 	// the catalog it already has. What matters is that nothing is ever spawned from
 	// $PATH on behalf of a path the caller explicitly chose.
 	if _, err := exec.LookPath(cmd); err != nil {
-		return func(context.Context) ([]specpkg.Model, error) { return nil, nil }
+		return func(context.Context) ([]spec.Model, error) { return nil, nil }
 	}
 	catalog := c.AgyCatalog()
 	return catalog.Models
@@ -220,7 +219,7 @@ func (m *runtimeManager) setCallback(cb func(*agent.Runtime)) {
 }
 
 // Models lists every model the run may use.
-func (m *runtimeManager) Models(ctx context.Context) ([]specpkg.Model, error) {
+func (m *runtimeManager) Models(ctx context.Context) ([]spec.Model, error) {
 	return m.reg.Models(ctx)
 }
 
@@ -413,20 +412,20 @@ func pinList(pin string, list []string) []string {
 // preflightPrimaryWithRegistry checks that the primary model pool has at least
 // one runnable model. Every model key is answered by the same runnable
 // predicate, so an api, antigravity and acp model are all just models here.
-func preflightPrimaryWithRegistry(ctx context.Context, cfg specpkg.ModelConfig, pin string, runnable llm.FailoverRunnable) error {
+func preflightPrimaryWithRegistry(ctx context.Context, cfg spec.ModelConfig, pin string, runnable llm.FailoverRunnable) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if runnable == nil {
 		runnable = func(string) (bool, string) { return true, "" }
 	}
-	list := pinList(pin, cfg.Chain(specpkg.Primary))
+	list := pinList(pin, cfg.Chain(spec.Primary))
 	if len(list) == 0 {
 		return &ErrPrimaryModel{}
 	}
 	attempts := make([]llm.FailoverAttempt, 0, len(list))
 	for _, model := range list {
-		if specpkg.IsPattern(model) {
+		if spec.IsPattern(model) {
 			continue
 		}
 		ok, reason := runnable(model)
