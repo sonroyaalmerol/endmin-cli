@@ -784,6 +784,9 @@ func devToolFor(segment shellSegment) (string, bool) {
 		case "build", "vet", "test":
 			return GoCheckToolName, onlyFlags(args[1:], "-run", "-count=1", "-v", "-race")
 		}
+	case "gofmt":
+		// Listing and diffing are what go_check fmt does; -w rewrites files.
+		return GoCheckToolName, onlyFlags(args, "-l", "-d") && slices.ContainsFunc(args, func(arg string) bool { return arg == "-l" || arg == "-d" })
 	}
 	return "", false
 }

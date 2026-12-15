@@ -759,6 +759,8 @@ func TestShellGuardRedirectsOnlyExpressibleDevCommands(t *testing.T) {
 		"go test -run TestX ./pkg": "go_check",
 		"go vet ./...":             "go_check",
 		"go test -race ./...":      "go_check",
+		"gofmt -l .":               "go_check",
+		"gofmt -w a.go":            "",
 		"git diff --name-only":     "",
 		"git diff | head":          "",
 		"go build ./... && go vet": "",
@@ -810,5 +812,43 @@ func TestGoCheckTakesActionLikeGitInspect(t *testing.T) {
 	argv, err := goCheckArgv(args)
 	if err != nil || strings.Join(argv, " ") != "go vet ./..." {
 		t.Fatalf("go_check action vet = %v, %v; want go vet ./...", argv, err)
+	}
+}
+
+func TestGoCheckFmtListsUnformattedFilesWithTheirDiff(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\nfunc  A( ) {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.go"), []byte("package a\n\nfunc B() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tool := goCheckTool(workspace{root: dir})
+	out, err := tool.Run(t.Context(), json.RawMessage(`{"kind":"fmt"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "fail") || !strings.Contains(out, "a.go") || !strings.Contains(out, "+func A() {}") {
+		t.Fatalf("go_check fmt with an unformatted a.go = %q, want a failure naming a.go with its diff", out)
+	}
+	if strings.Contains(out, "b.go") {
+		t.Fatalf("go_check fmt = %q, want only the unformatted file named", out)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n\nfunc A() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = tool.Run(t.Context(), json.RawMessage(`{"kind":"fmt"}`))
+	if err != nil || !strings.HasSuffix(out, ": pass") {
+		t.Fatalf("go_check fmt on formatted files = %q, %v; want a pass", out, err)
+	}
+}
+
+func TestGoCheckFmtTurnsPackagePatternsIntoDirectories(t *testing.T) {
+	argv, err := goCheckArgv(goCheckArgs{Kind: "fmt", Packages: []string{"./...", "./internal/x/..."}})
+	if err != nil || strings.Join(argv, " ") != "gofmt -l -d . ./internal/x" {
+		t.Fatalf("go_check fmt argv = %v, %v; want gofmt -l -d . ./internal/x", argv, err)
+	}
+	if _, err := goCheckArgv(goCheckArgs{Kind: "fmt", Race: true}); err == nil {
+		t.Fatal("go_check fmt with race was accepted")
 	}
 }

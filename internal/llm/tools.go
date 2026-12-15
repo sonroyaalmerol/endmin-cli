@@ -639,8 +639,8 @@ func goCheckTool(w workspace) Tool {
 	return Tool{
 		ToolSpec: ToolSpec{
 			Name:        GoCheckToolName,
-			Description: "Run a Go check in the workspace root: build, vet or test. packages defaults to ./...; run is a go test -run pattern; race adds the race detector to build or test. Reports a one-line pass, a warning when run matched no test, or only the failing lines (compiler and vet diagnostics, failing tests and their output, panics).",
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["build","vet","test"]},"packages":{"type":"array","items":{"type":"string"}},"run":{"type":"string"},"race":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
+			Description: "Run a Go check in the workspace root: build, vet, test, or fmt (gofmt, read-only: lists unformatted files with their diff). packages defaults to ./...; run is a go test -run pattern; race adds the race detector to build or test. Reports a one-line pass, a warning when run matched no test, or only the failing lines (compiler and vet diagnostics, failing tests and their output, panics).",
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["build","vet","test","fmt"]},"packages":{"type":"array","items":{"type":"string"}},"run":{"type":"string"},"race":{"type":"boolean"},"timeoutMs":{"type":"integer","minimum":1}}}`),
 		},
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var args goCheckArgs
@@ -686,8 +686,23 @@ func goCheckArgv(args goCheckArgs) ([]string, error) {
 		if run := strings.TrimSpace(args.Run); run != "" {
 			argv = append(argv, "-run", run)
 		}
+	case "fmt":
+		if args.Race {
+			return nil, errors.New("race applies to build and test; gofmt has no race detector")
+		}
+		// gofmt takes directories and walks them, so a ./... pattern names
+		// the directory it starts from.
+		argv = []string{"gofmt", "-l", "-d"}
+		for _, pkg := range packages {
+			dir := strings.TrimSuffix(strings.TrimSpace(pkg), "/...")
+			if dir == "" {
+				dir = "."
+			}
+			argv = append(argv, dir)
+		}
+		return argv, nil
 	default:
-		return nil, fmt.Errorf("unknown kind %q: use build, vet or test", args.Kind)
+		return nil, fmt.Errorf("unknown kind %q: use build, vet, test or fmt", args.Kind)
 	}
 	if args.Race {
 		if args.Kind == "vet" {
