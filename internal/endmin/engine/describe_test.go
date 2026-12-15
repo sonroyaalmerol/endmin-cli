@@ -41,7 +41,7 @@ func parseSchema(t *testing.T, raw json.RawMessage) schema {
 
 func TestDescribeTools(t *testing.T) {
 	desc := engine.New(newEnv(t).fake, nil, nil, engine.Config{}).Describe()
-	want := []string{"workflow_start", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker", "workflow_read", "workflow_ls", "workflow_grep", "workflow_knowledge_search", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact"}
+	want := []string{"workflow_start", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker", "refine_worker", "workflow_read", "workflow_ls", "workflow_grep", "workflow_knowledge_search", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact"}
 	var names []string
 	byName := map[string]engine.ToolSpec{}
 	for _, tool := range desc.Tools {
@@ -60,7 +60,7 @@ func TestDescribeTools(t *testing.T) {
 	if byName["workflow_handoff"].Label != workflow.ToolWorkflowHandoffLabel || byName["workflow_handoff"].Description != workflow.ToolWorkflowHandoffDesc {
 		t.Fatalf("workflow_handoff = %+v", byName["workflow_handoff"])
 	}
-	for _, name := range []string{"workflow_control", "workflow_handoff", "implement_worker", "workflow_read", "workflow_ls", "workflow_grep", "workflow_knowledge_search", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact"} {
+	for _, name := range []string{"workflow_control", "workflow_handoff", "implement_worker", "refine_worker", "workflow_read", "workflow_ls", "workflow_grep", "workflow_knowledge_search", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact"} {
 		active := byName[name].DefaultActive
 		if active == nil || *active {
 			t.Fatalf("%s defaultActive = %v, want false", name, active)
@@ -172,7 +172,8 @@ func TestDescribeSchemasMatchTypeBoxShape(t *testing.T) {
 		"workflow_start":   `{"type":"object","required":["task"],"properties":{"task":{"type":"string","minLength":1,"maxLength":16384},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":"Entry stage; defaults to research. Use execute for small, concrete changes when context holds the plan."},"context":{"type":"string","maxLength":16384,"description":"Required after research: findings, decisions, or plan the entry stage builds on."}}}`,
 		"workflow_control": `{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["jump","pause","resume","stop"]},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":"Target stage for jump."},"brief":{"type":"string","maxLength":16384,"description":"For jump: when skipping ahead, everything the target stage relies on; when going back, what to change or redo."}}}`,
 		"workflow_handoff": `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":["advance","fast","done","blocked"],"description":"advance: continue to the next stage. fast: Research only: the change is small and concrete; skip Design and Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach."}}}`,
-		"implement_worker": `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":16384,"description":"What to implement or fix in this pass."},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":"Filled in automatically in the Execute stage."}}}`,
+		"implement_worker": `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":16384,"description":"Focused instructions for this pass: name the single plan step or targeted fix to implement and its scope. Do not bundle all plan tasks or several unrelated steps into one prompt."},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":"Filled in automatically in the Execute stage."}}}`,
+		"refine_worker":    `{"type":"object","properties":{"focus":{"type":"string","maxLength":4000,"description":"Optional: files or concerns the refinement pass should focus on."},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":"Filled in automatically in the Execute stage."}}}`,
 	}
 	for _, tool := range desc.Tools {
 		if want[tool.Name] == "" {
@@ -207,7 +208,7 @@ func TestDescribeWithoutEngine(t *testing.T) {
 	}
 	var desc engine.Description
 	must(t, json.Unmarshal(raw, &desc))
-	if len(desc.Tools) != 17 || len(desc.Commands) != 7 {
+	if len(desc.Tools) != 18 || len(desc.Commands) != 7 {
 		t.Fatalf("Describe() listed %d tools and %d commands", len(desc.Tools), len(desc.Commands))
 	}
 }
@@ -238,7 +239,7 @@ func TestDescribeCommands(t *testing.T) {
 	must(t, err)
 	var round map[string]any
 	must(t, json.Unmarshal(raw, &round))
-	if len(round["tools"].([]any)) != 17 || len(round["commands"].([]any)) != 7 {
+	if len(round["tools"].([]any)) != 18 || len(round["commands"].([]any)) != 7 {
 		t.Fatalf("json = %s", raw)
 	}
 }

@@ -1491,6 +1491,32 @@ func TestGuardrails_ScoutCallCapResetsOnNewResearchPass(t *testing.T) {
 	}
 }
 
+func TestGuardrails_RefineCallCap(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	call := func() (*workflow.Block, map[string]any) {
+		t.Helper()
+		return e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "refine_worker", Input: map[string]any{}})
+	}
+	if blk, _ := call(); blk == nil || blk.Reason != workflow.ErrImplementWorkerStage {
+		t.Fatalf("refine call outside Execute = %+v, want stage block", blk)
+	}
+	e.advanceTo(workflow.StageExecute)
+	for i := range workflow.MaxRefineCalls {
+		blk, mutated := call()
+		if blk != nil || mutated == nil || mutated["runId"] != id {
+			t.Fatalf("refine call %d = %+v %v", i+1, blk, mutated)
+		}
+	}
+	want := fmt.Sprintf(workflow.ErrRefineCapFmt, workflow.MaxRefineCalls)
+	if blk, mutated := call(); blk == nil || !blk.Block || blk.Reason != want || mutated != nil {
+		t.Fatalf("refine call past the cap = %+v %v, want block %q", blk, mutated, want)
+	}
+	if got := e.readState(id); got.RefineCalls != workflow.MaxRefineCalls || got.ImplementCalls != 0 {
+		t.Fatalf("refine calls = %d, implement calls = %d; want %d and 0", got.RefineCalls, got.ImplementCalls, workflow.MaxRefineCalls)
+	}
+}
+
 func TestGuardrails_ImplementCallCap(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)

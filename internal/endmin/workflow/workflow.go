@@ -22,8 +22,9 @@ const (
 	MaxNudges            = 2
 	MaxScoutCalls        = 8
 	MaxScoutFailures     = 3
-	MaxImplementCalls    = 10
+	MaxImplementCalls    = 20
 	MaxImplementFailures = 3
+	MaxRefineCalls       = 2
 
 	StageResearch = 0
 	StageDesign   = 1

@@ -43,6 +43,12 @@ type ImplementParams struct {
 	RunID  string `json:"runId,omitempty"`
 }
 
+// RefineParams configure the refinement pass that reviews the complete change.
+type RefineParams struct {
+	Focus string `json:"focus,omitempty"`
+	RunID string `json:"runId,omitempty"`
+}
+
 type ImplementResult struct {
 	OK     bool
 	Killed bool
@@ -302,6 +308,20 @@ func (w *ImplementWorker) walk(ctx context.Context, ledger *failover.Ledger, not
 }
 
 func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, onUpdate Update) (ToolResult, error) {
+	return w.execute(ctx, params, ImplementNextHint, onUpdate)
+}
+
+// Refine runs one implementation pass whose instructions are the review of the
+// complete body of work, so cleanup never needs an open-ended implement loop.
+func (w *ImplementWorker) Refine(ctx context.Context, params RefineParams, onUpdate Update) (ToolResult, error) {
+	prompt := RefineInstructions
+	if focus := strings.TrimSpace(params.Focus); focus != "" {
+		prompt += fmt.Sprintf(RefineFocusFmt, focus)
+	}
+	return w.execute(ctx, ImplementParams{Prompt: prompt, RunID: params.RunID}, RefineNextHint, onUpdate)
+}
+
+func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, next string, onUpdate Update) (ToolResult, error) {
 	host := w.deps.Host
 	store := w.deps.Store
 	runner := w.deps.Runner
@@ -454,7 +474,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 		"model":    model,
 	})
 	return ToolResult{
-		Text:    fmt.Sprintf(ImplementationDoneFmt, model, result.Edits, artifact, feed.Path(), report, changed),
+		Text:    fmt.Sprintf(ImplementationDoneFmt, model, result.Edits, artifact, feed.Path(), report, changed, next),
 		Details: details,
 	}, nil
 }

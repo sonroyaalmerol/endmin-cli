@@ -30,6 +30,11 @@ error to retry.
   (goal, allowed tools, required output). Follow it in this conversation, use
   `discover_worker` and `implement_worker` only as it allows, and write the stage's output
   to the run directory the result names.
+- In Execute, once `implement_worker` has finished every plan step, call `refine_worker` once
+  to review the complete body of work: apply missed opportunities for simplicity, reuse code
+  that makes sense to share, remove code that is now dead, find leftovers from previous
+  attempts, and redo shortcuts properly. Do not loop `implement_worker` for this cleanup;
+  `refine_worker` is capped, and after it reports nothing left to change, finish Execute.
 - When a result contains "Next stage instructions", follow them now, in this
   conversation: they are the kickoff of the stage that just opened.
 - End the stage with `workflow_handoff`: `markdown` is the handoff document the contract

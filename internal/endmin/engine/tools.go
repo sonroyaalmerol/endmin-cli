@@ -51,7 +51,7 @@ func StageTools(stage int) []string {
 		wanted = append(wanted, ResearchListTools...)
 		return wanted
 	case workflow.StageExecute:
-		return []string{"bash", "read", "read_file", "glob_files", "grep_search", "ls", "grep", "find", worker.ToolImplementWorkerName, ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep}
+		return []string{"bash", "read", "read_file", "glob_files", "grep_search", "ls", "grep", "find", worker.ToolImplementWorkerName, worker.ToolRefineWorkerName, ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep}
 	}
 	return nil
 }

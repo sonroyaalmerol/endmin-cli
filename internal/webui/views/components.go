@@ -467,6 +467,8 @@ func mcpToolVerb(name string) string {
 		return "Delegated to scout"
 	case "implement_worker":
 		return "Delegated to implementer"
+	case "refine_worker":
+		return "Delegated refinement"
 	case "worker_wait":
 		return "Waited on worker"
 	case "workflow_handoff":

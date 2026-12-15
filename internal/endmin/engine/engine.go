@@ -246,6 +246,21 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 			}
 		}
 		res, err := e.impl.Execute(ctx, p, onUpdate)
+		if calls, ok := e.recordImplementResult(p.RunID, err != nil || res.IsError); ok && err == nil {
+			res.Text += fmt.Sprintf(workflow.ImplementBudgetFmt, calls, workflow.MaxImplementCalls)
+		}
+		return adapt(res, err)
+	case worker.ToolRefineWorkerName:
+		var p worker.RefineParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return ToolResult{}, err
+		}
+		if p.RunID == "" {
+			if marker, live := e.liveMarker(); live {
+				p.RunID = marker.ID
+			}
+		}
+		res, err := e.impl.Refine(ctx, p, onUpdate)
 		e.recordImplementResult(p.RunID, err != nil || res.IsError)
 		return adapt(res, err)
 	}

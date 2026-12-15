@@ -4,7 +4,9 @@
 
 Choose an approach. Compare meaningful alternatives, document trade-offs, describe interfaces and constraints, and state how to tell if the design works. Decide consequential choices yourself, favoring the safest option that meets the task, and record the reasoning. When the run has a research knowledge map, search it with `workflow_knowledge_search` before choosing. Use `get_symbols` and `code_impact` for the files or symbols the design touches and name the affected tests in Acceptance criteria. Operator overrides win over your preference.
 
-Save `design.md` (at most 16 KiB) with the chosen design, supporting paths and symbols from research, risks, and acceptance criteria. Do not plan individual edits or change project files. Outcome: `advance`; `blocked` only when research lacks evidence required for any safe design, naming exactly what Research must establish.
+Structure the chosen approach into small increments that a human can review independently: each increment covers one cohesive concern, names the interfaces and dependency order between increments, and keeps its diff limited to a few closely related files. Avoid monolithic designs that only work as one indivisible change.
+
+Save `design.md` (at most 16 KiB) with the chosen design, its increments and their ordering, supporting paths and symbols from research, risks, and acceptance criteria. Do not plan individual edits or change project files. Outcome: `advance`; `blocked` only when research lacks evidence required for any safe design, naming exactly what Research must establish.
 
 ## Output
 

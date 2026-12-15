@@ -70,6 +70,7 @@ const (
 	schemaWorkflowHandoff   = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":%s,"description":%s}}}`
 	schemaDiscoverWorker    = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":8000,"description":%s},"model":{"type":"string","minLength":1,"maxLength":200,"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s}},"additionalProperties":false}`
 	schemaImplementWorker   = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":16384,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
+	schemaRefineWorker      = `{"type":"object","properties":{"focus":{"type":"string","maxLength":4000,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
 	schemaWorkflowRead      = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
 	schemaWorkflowLs        = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1}}}`
 	schemaWorkflowGrep      = `{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string","minLength":1},"path":{"type":"string"}}}`
@@ -155,6 +156,14 @@ func toolSpecs(models modelconfig.Config) []ToolSpec {
 			PromptSnippet: worker.ToolImplementWorkerSnippet,
 			DefaultActive: inactive(),
 			Parameters:    schema(schemaImplementWorker, worker.ParamImplementPromptDesc, worker.ParamImplementRunIDDesc),
+		},
+		{
+			Name:          worker.ToolRefineWorkerName,
+			Label:         worker.ToolRefineWorkerLabel,
+			Description:   worker.ToolRefineWorkerDescription,
+			PromptSnippet: worker.ToolRefineWorkerSnippet,
+			DefaultActive: inactive(),
+			Parameters:    schema(schemaRefineWorker, worker.ParamRefineFocusDesc, worker.ParamImplementRunIDDesc),
 		},
 		{
 			Name:          ToolWorkflowRead,

@@ -97,11 +97,15 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 			return &workflow.Block{Block: true, Reason: reason}, nil
 		}
 		return nil, input
-	case worker.ToolImplementWorkerName:
+	case worker.ToolImplementWorkerName, worker.ToolRefineWorkerName:
 		if marker.Stage != workflow.StageExecute {
 			return &workflow.Block{Block: true, Reason: workflow.ErrImplementWorkerStage}, nil
 		}
-		if reason := e.reserveImplementCall(marker.ID); reason != "" {
+		reserve := e.reserveImplementCall
+		if ev.ToolName == worker.ToolRefineWorkerName {
+			reserve = e.reserveRefineCall
+		}
+		if reason := reserve(marker.ID); reason != "" {
 			return &workflow.Block{Block: true, Reason: reason}, nil
 		}
 		input := cloneInput(ev.Input)
@@ -247,28 +251,54 @@ func (e *Engine) recordScoutFailure(id string) {
 }
 
 func (e *Engine) reserveImplementCall(id string) string {
-	capped := false
-	if _, err := e.store.UpdateState(id, func(s *workflow.State) {
-		if s.ImplementCalls >= workflow.MaxImplementCalls || s.ImplementFailures >= workflow.MaxImplementFailures {
-			capped = true
-			return
+	if e.reservePass(id, func(s *workflow.State) *int {
+		if s.ImplementFailures >= workflow.MaxImplementFailures {
+			return nil
 		}
-		s.ImplementCalls++
-	}); err != nil {
-		return ""
-	}
-	if capped {
+		return &s.ImplementCalls
+	}, workflow.MaxImplementCalls) {
 		return fmt.Sprintf(workflow.ErrImplementCapFmt, workflow.MaxImplementCalls, workflow.MaxImplementFailures)
 	}
 	return ""
 }
 
-func (e *Engine) recordImplementResult(id string, failed bool) {
+func (e *Engine) reserveRefineCall(id string) string {
+	if e.reservePass(id, func(s *workflow.State) *int {
+		if s.ImplementFailures >= workflow.MaxImplementFailures {
+			return nil
+		}
+		return &s.RefineCalls
+	}, workflow.MaxRefineCalls) {
+		return fmt.Sprintf(workflow.ErrRefineCapFmt, workflow.MaxRefineCalls)
+	}
+	return ""
+}
+
+// reservePass takes one worker pass from the counter count picks, unless the
+// counter is at limit or count returns nil, and reports whether it was capped.
+func (e *Engine) reservePass(id string, count func(*workflow.State) *int, limit int) bool {
+	capped := false
+	if _, err := e.store.UpdateState(id, func(s *workflow.State) {
+		n := count(s)
+		if n == nil || *n >= limit {
+			capped = true
+			return
+		}
+		*n++
+	}); err != nil {
+		return false
+	}
+	return capped
+}
+
+// recordImplementResult updates the failure streak of the live Execute stage
+// and reports how many passes it has used.
+func (e *Engine) recordImplementResult(id string, failed bool) (int, bool) {
 	marker, live := e.liveMarker()
 	if !live || marker.Stage != workflow.StageExecute || marker.ID != id {
-		return
+		return 0, false
 	}
-	_, err := e.store.UpdateState(id, func(s *workflow.State) {
+	st, err := e.store.UpdateState(id, func(s *workflow.State) {
 		if failed {
 			s.ImplementFailures++
 			return
@@ -276,8 +306,9 @@ func (e *Engine) recordImplementResult(id string, failed bool) {
 		s.ImplementFailures = 0
 	})
 	if err != nil {
-		return
+		return 0, false
 	}
+	return st.ImplementCalls, true
 }
 
 func bindStageWorker(marker ports.Marker, input map[string]any) (*workflow.Block, map[string]any) {
@@ -340,6 +371,7 @@ func (e *Engine) onInputSessions(ctx context.Context, ev InputEvent) InputResult
 	if ev.Source == SourceExtension || ev.HasImages || e.hasQueued() || !host.IsIdle() || len(ev.Text) > workflow.HandoffBytes || !e.wantsWorkflow(ev.Text) {
 		return InputResult{}
 	}
+	e.emitTransition(true, workflow.Stages[workflow.StageResearch].Label)
 	e.setQueued(&queuedTask{Task: ev.Text, SessionID: host.SessionID(), Prior: e.priorContext()})
 	e.host.Notify(ports.LevelInfo, workflow.NotifyAutoStartResearch)
 	return InputResult{Action: InputHandled, SendAfter: dispatchSpec()}
@@ -358,6 +390,7 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 	host := e.host
 	if aborted && e.hasQueued() {
 		e.setQueued(nil)
+		e.endTransition()
 		host.Notify(ports.LevelWarning, workflow.NotifyTurnInterrupted)
 		return
 	}
@@ -372,6 +405,7 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 	session := host.SessionID()
 	if e.takeHandoffReady(session) {
 		if aborted {
+			e.endTransition()
 			host.Notify(ports.LevelWarning, workflow.NotifyTurnInterrupted)
 			return
 		}
@@ -394,9 +428,15 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 		if saved.FastSent {
 			return
 		}
+		if !workflow.ValidStage(*saved.Jump) {
+			e.endTransition()
+			return
+		}
+		e.emitTransition(true, workflow.Stages[*saved.Jump].Label)
 		host.SendUserMessage(NextAuto, ports.SendOpts{ExpandTemplates: true})
 		return
 	}
+	e.emitTransition(true, workflow.Stages[marker.Stage].Label)
 	e.repairMissingHandoff(ctx, host, marker, saved)
 }
 
@@ -586,7 +626,12 @@ func (e *Engine) startStage(ctx context.Context, marker ports.Marker, carry work
 		},
 		Send: &ports.SendSpec{Text: BeginCommand, Opts: ports.SendOpts{ExpandTemplates: true}},
 	}
-	return e.host.NewSession(ctx, spec)
+	cancelled, err := e.host.NewSession(ctx, spec)
+	if err != nil || cancelled {
+		// No new stage session means no turn to take over the loading indicator.
+		e.endTransition()
+	}
+	return cancelled, err
 }
 
 func (e *Engine) nextAttempt(id string) (int, error) {
@@ -635,14 +680,14 @@ func (e *Engine) cmdWorkflow(ctx context.Context, args string) error {
 	if context != nil {
 		seed = *context
 	}
+	e.emitTransition(true, workflow.Stages[entry].Label)
 	id, root, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: host.Cwd(), Task: task, Context: seed, Stage: entry, Prior: prior})
-	if err != nil {
-		return err
+	if err == nil && entry > 0 {
+		err = e.storeBrief(root, seed)
 	}
-	if entry > 0 {
-		if err := e.storeBrief(root, seed); err != nil {
-			return err
-		}
+	if err != nil {
+		e.endTransition()
+		return err
 	}
 	cancelled, err := e.startStage(ctx, ports.Marker{ID: id, Stage: entry}, workflow.State{})
 	if err != nil {
@@ -660,6 +705,7 @@ func (e *Engine) cmdWorkflowBegin(ctx context.Context, args string) error {
 	if !ok {
 		return nil
 	}
+	sent := false
 	err := func() error {
 		if _, err := e.store.AssertActive(marker, host.SessionID()); err != nil {
 			return err
@@ -692,10 +738,15 @@ func (e *Engine) cmdWorkflowBegin(ctx context.Context, args string) error {
 			return err
 		}
 		host.SendUserMessage(kickoff, ports.SendOpts{})
+		sent = true
 		return nil
 	}()
 	if err != nil {
 		host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCouldNotStartFmt, err))
+	}
+	if !sent {
+		// No kickoff means no new turn to carry the loading indicator.
+		e.endTransition()
 	}
 	return nil
 }
@@ -713,10 +764,28 @@ func (e *Engine) cmdWorkflowNext(ctx context.Context, args string) error {
 
 func (e *Engine) transition(ctx context.Context, marker ports.Marker, auto bool) {
 	host := e.host
+	e.announceTransition(marker)
 	err := e.transitionLocked(ctx, marker, auto)
 	if err != nil {
+		e.endTransition()
 		host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
 	}
+}
+
+// transitionState reads the saved state for the label only, so a transition
+// announcement can name the stage it is moving toward before the work starts.
+func (e *Engine) transitionState(marker ports.Marker) workflow.State {
+	saved, err := e.store.ReadState(marker.ID)
+	if err != nil {
+		return workflow.State{Stage: marker.Stage}
+	}
+	return saved
+}
+
+// announceTransition opens the handover gap for a stage marker so a front end
+// keeps its loading indicator alive until the next turn starts.
+func (e *Engine) announceTransition(marker ports.Marker) {
+	e.emitTransition(true, transitionLabel(marker.Stage, e.transitionState(marker)))
 }
 
 func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto bool) (err error) {
@@ -745,6 +814,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 		return errors.New(workflow.ErrNoSavedHandoff)
 	}
 	if auto && saved.Paused {
+		e.endTransition()
 		host.SetStatus(workflow.StatusKey, workflow.StatusPausedAfter(marker.ID, marker.Stage))
 		host.Notify(ports.LevelInfo, fmt.Sprintf(NotifyPausedFmt, workflow.Stages[marker.Stage].Label))
 		return nil
@@ -762,6 +832,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 	})
 	switch verdict {
 	case pipeline.VerdictHalt:
+		e.endTransition()
 		return e.haltWorkflow(marker, reason)
 	case pipeline.VerdictRevise:
 		if saved.Revises < pipeline.ReviseCap {
@@ -788,6 +859,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Completed = true; st.Escalated = false }); err != nil {
 			return err
 		}
+		e.endTransition()
 		host.SetStatus(workflow.StatusKey, workflow.StatusComplete(marker.ID))
 		host.Notify(ports.LevelInfo, fmt.Sprintf(NotifyCompleteFmt, path))
 		return nil
@@ -795,6 +867,7 @@ func (e *Engine) transitionLocked(ctx context.Context, marker ports.Marker, auto
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Escalated = true }); err != nil {
 			return err
 		}
+		e.endTransition()
 		host.SetStatus(workflow.StatusKey, workflow.StatusEscalated(marker.ID))
 		host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyEscalatedFmt, workflow.MaxRecoveries, path))
 		return nil
@@ -951,6 +1024,7 @@ func (e *Engine) workflowStart(ctx context.Context, raw json.RawMessage) (ToolRe
 		}
 		text += "\n\n" + NoteExecuteNeedsGit
 	}
+	e.emitTransition(true, workflow.Stages[entry].Label)
 	e.setQueued(&queuedTask{Task: brief, SessionID: host.SessionID(), Prior: e.priorContext(), Stage: entry, Context: context})
 	return ToolResult{Text: text, Terminate: true}, nil
 }
@@ -988,6 +1062,7 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (Tool
 			return ToolResult{}, err
 		}
 		if saved.Outcome != "" {
+			e.emitTransition(true, transitionLabel(marker.Stage, saved))
 			e.setHandoffReady(session)
 			return reply(ReplyResumingNow, true)
 		}
@@ -1021,6 +1096,7 @@ func (e *Engine) workflowControl(ctx context.Context, raw json.RawMessage) (Tool
 	if err := e.jumpLocked(marker, target, p.Brief); err != nil {
 		return ToolResult{}, err
 	}
+	e.emitTransition(true, workflow.Stages[target].Label)
 	e.setHandoffReady(session)
 	return reply(fmt.Sprintf(ReplySwitchingFmt, workflow.Stages[target].Label), true)
 }
@@ -1098,6 +1174,10 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 		return ToolResult{}, err
 	}
 	e.emit(EventOutputAccepted, OutputAcceptedData{Stage: stageName(marker.Stage), Path: path, Outcome: string(outcome), Markdown: strings.TrimSpace(p.Markdown)})
+	// The handoff ends this turn but the workflow keeps going, so open the
+	// handover gap before the turn settles.
+	saved.Outcome = outcome
+	e.emitTransition(true, transitionLabel(marker.Stage, saved))
 	if marker.Stage == workflow.StageResearch {
 		e.indexKnowledge(ctx, marker.ID)
 	}

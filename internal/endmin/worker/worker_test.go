@@ -445,6 +445,32 @@ func countNamedCalls(calls []workertest.Call, name string) int {
 	return count
 }
 
+func TestImplementerPromptSinglePassScoping(t *testing.T) {
+	prompt := worker.ImplementerPrompt("  Fix retry  ", "\n1. edit retry.go\n2. edit backoff.go\n", "  Only step 1  ")
+	if !strings.Contains(prompt, "Plan (context only; implement only the step or fix assigned in Orchestrator instructions below):\n1. edit retry.go\n2. edit backoff.go") {
+		t.Fatalf("plan section = %q", prompt)
+	}
+	if !strings.Contains(prompt, "Implement only the scope assigned in the Orchestrator instructions for this pass") || !strings.Contains(prompt, "leave unassigned plan steps untouched") {
+		t.Fatalf("rules = %q", prompt)
+	}
+	if !strings.Contains(prompt, "Orchestrator instructions (these take precedence for this pass):\nOnly step 1") {
+		t.Fatalf("instructions = %q", prompt)
+	}
+	if !strings.Contains(prompt, "Task:\nFix retry\n\n") {
+		t.Fatalf("task = %q", prompt)
+	}
+	for _, rule := range []string{"Do not commit, push, or switch branches", "Do not touch unrelated files or revert changes you did not make", "Follow the repository's conventions"} {
+		if !strings.Contains(prompt, rule) {
+			t.Fatalf("prompt is missing %q: %q", rule, prompt)
+		}
+	}
+	for _, rule := range []string{"Implement only the task, step, or fix assigned in the orchestrator instructions for the current pass", "never implement unassigned or later plan steps"} {
+		if !strings.Contains(worker.ImplementerSystemPrompt, rule) {
+			t.Fatalf("system prompt is missing %q: %q", rule, worker.ImplementerSystemPrompt)
+		}
+	}
+}
+
 func TestImplementWorker(t *testing.T) {
 	e := newEnv(t)
 	store := workflow.New(e.agentDir)
@@ -480,7 +506,7 @@ func TestImplementWorker(t *testing.T) {
 	if !strings.HasPrefix(done.Text, "Implementation by antigravity/gemini-4-carbon-medium (0 edits). Report: "+artifact) {
 		t.Fatalf("done text = %q", done.Text)
 	}
-	if !strings.Contains(done.Text, "## Changes\nDone.\n\n## Checks\nnone") || !strings.HasSuffix(done.Text, "\n\nWorking tree:\nM retry.go\n\nVerify before finishing: inspect the diff and run the plan's checks.") {
+	if !strings.Contains(done.Text, "## Changes\nDone.\n\n## Checks\nnone") || !strings.HasSuffix(done.Text, "\n\nWorking tree:\nM retry.go\n\nVerify before finishing: inspect the diff and run the plan's checks."+worker.ImplementNextHint) {
 		t.Fatalf("done text = %q", done.Text)
 	}
 	content, err := store.ReadFile(artifact)
