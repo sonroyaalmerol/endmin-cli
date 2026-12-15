@@ -32,6 +32,29 @@ type Profile struct {
 	Dialect    Dialect // the language commands are run in
 	Sudo       string  // one of the Sudo constants; empty on Windows
 	Tools      []string
+	// Appliance is true for a firewall, router or switch: a system whose
+	// configuration is generated from a store of its own.
+	Appliance bool
+}
+
+// Platform is the kind of system a target is, which decides who works on it.
+type Platform string
+
+const (
+	PlatformLinux   Platform = "linux" // and the other Unix systems
+	PlatformWindows Platform = "windows"
+	PlatformNetwork Platform = "network"
+)
+
+// Platform is the kind of system p describes.
+func (p Profile) Platform() Platform {
+	switch {
+	case p.Dialect == PowerShell:
+		return PlatformWindows
+	case p.Appliance:
+		return PlatformNetwork
+	}
+	return PlatformLinux
 }
 
 // Summary is the profile in one line, as the model sees it.
@@ -42,6 +65,9 @@ func (p Profile) Summary() string {
 		b.Add(p.Release + " ")
 	}
 	b.Addf("(%s %s)", p.OS, p.Arch)
+	if p.Appliance {
+		b.Add(", a network appliance")
+	}
 	if p.User != "" {
 		b.Add(", user " + p.User)
 	}
@@ -73,10 +99,10 @@ func (p Profile) Summary() string {
 
 // probedTools are the programs a profile reports when installed.
 var probedTools = []string{
-	"systemctl", "journalctl", "service", "docker", "podman", "kubectl", "helm", "crictl", "k3s",
+	"systemctl", "journalctl", "service", "docker", "podman", "kubectl", "helm", "argocd", "flux", "kustomize", "crictl", "k3s",
 	"nginx", "apachectl", "haproxy", "caddy", "psql", "mysql", "redis-cli", "git", "curl", "wget",
 	"ss", "netstat", "ip", "iptables", "nft", "ufw", "firewall-cmd", "apt", "dnf", "yum", "apk", "pacman", "zypper",
-	"pfctl", "sockstat", "ifconfig", "sysrc", "pkg", "configctl", "pluginctl",
+	"pfctl", "sockstat", "ifconfig", "sysrc", "pkg", "configctl", "pluginctl", "uci", "vtysh", "nv",
 	"terraform", "ansible", "aws", "gcloud", "az", "zfs", "lvm", "mdadm", "jq",
 }
 
@@ -95,8 +121,12 @@ const shellProbe = `echo ` + probeMarker + `%OS%:$SHELL`
 var shFacts = `echo "os=$(uname -s | tr 'A-Z' 'a-z')"
 echo "arch=$(uname -m)"
 echo "user=$(id -un 2>/dev/null || whoami)"
+ID=
 if command -v opnsense-version >/dev/null 2>&1; then echo "release=$(opnsense-version) on $(uname -sr)"; elif [ -r /etc/os-release ]; then . /etc/os-release; echo "release=$PRETTY_NAME"; elif command -v sw_vers >/dev/null 2>&1; then echo "release=macOS $(sw_vers -productVersion)"; else echo "release=$(uname -sr)"; fi
 if [ "$(id -u)" = 0 ]; then echo sudo=root; elif ! command -v sudo >/dev/null 2>&1; then echo sudo=none; elif sudo -n true 2>/dev/null; then echo sudo=passwordless; elif sudo -n -l >/dev/null 2>&1 || sudo -n true 2>&1 | grep -qi password; then echo sudo=password; else echo sudo=none; fi
+case "$ID" in openwrt|vyos|cumulus-linux) appliance=yes;; *) appliance=no;; esac
+if command -v opnsense-version >/dev/null 2>&1 || [ -e /usr/local/sbin/pfSsh.php ] || [ -d /opt/vyatta ] || [ -d /etc/sonic ]; then appliance=yes; fi
+echo "appliance=$appliance"
 printf 'tools='; for t in ` + strings.Join(probedTools, " ") + `; do command -v "$t" >/dev/null 2>&1 && printf '%s ' "$t"; done; echo`
 
 var psFacts = `'os=windows'
@@ -216,6 +246,8 @@ func parseFacts(profile *Profile, stdout string) bool {
 			profile.Release = value
 		case "sudo":
 			profile.Sudo = value
+		case "appliance":
+			profile.Appliance = value == "yes"
 		case "tools":
 			profile.Tools = strings.Fields(value)
 		}

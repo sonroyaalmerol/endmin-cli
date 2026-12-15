@@ -172,7 +172,7 @@ func TestPlansAreRefusedBeforeTheUserSeesThem(t *testing.T) {
 func TestRisksCatchTheOperationsAWorkerMustHandUp(t *testing.T) {
 	for _, command := range []string{
 		"rm -rf /srv/data", "mkfs.ext4 /dev/sdb1", "dd if=img of=/dev/sda", "sudo reboot", "systemctl poweroff",
-		"psql -c 'DROP DATABASE app'", "kubectl delete namespace web", "kubectl drain node-1", "helm uninstall api",
+		"psql -c 'DROP DATABASE app'", "kubectl delete namespace web", "kubectl drain node-1", "helm uninstall api", "helm -n web uninstall api", "argocd app delete web", "argocd app sync web --prune", "flux uninstall", "kubectl -n argocd delete application web",
 		"terraform destroy", "iptables -F", "ufw enable", "sed -i s/yes/no/ /etc/ssh/sshd_config", "userdel bob",
 		"docker volume rm data", "zfs destroy tank/x", "aws ec2 terminate-instances --instance-ids i-1",
 		"Remove-Item C:\\data -Recurse -Force", "Restart-Computer",

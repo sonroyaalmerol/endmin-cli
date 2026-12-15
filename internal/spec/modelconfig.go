@@ -794,33 +794,64 @@ const (
 	Scout       Role = "scout"
 	Reviewer    Role = "reviewer"
 	Implementer Role = "implementer"
-	Compactor   Role = "compactor"
-	Classifier  Role = "classifier"
+	// Technician works on live systems; the others are the specialists for
+	// one platform.
+	Technician           Role = "technician"
+	LinuxTechnician      Role = "technician-linux"
+	WindowsTechnician    Role = "technician-windows"
+	NetworkTechnician    Role = "technician-network"
+	KubernetesTechnician Role = "technician-kubernetes"
+	Compactor            Role = "compactor"
+	Classifier           Role = "classifier"
 )
 
-var AllRoles = []Role{Primary, Scout, Reviewer, Implementer, Compactor, Classifier}
-
+// RoleSpec is everything there is to know about a role. A new role is a new
+// entry of roleSpecs; the settings and both UIs list what is there.
 type RoleSpec struct {
-	Role        Role
-	Stage       StageID
+	Role Role
+	// Stage is the report a worker of this role hands in.
+	Stage StageID
+	// Antigravity says whether the role may use agy models.
 	Antigravity bool
 	Replaceable bool
+	// Inherits is the role whose models stand in while this one has none;
+	// empty for the primary role.
+	Inherits Role
+	Label    string
+	// Hint says what the role does.
+	Hint string
 }
 
+// roleSpecs are the roles in the order the user sees them.
+var roleSpecs = []RoleSpec{
+	{Role: Primary, Antigravity: true, Replaceable: true, Label: "Primary", Hint: "Runs the main thread."},
+	{Role: Scout, Stage: StageDiscover, Replaceable: true, Inherits: Primary, Label: "Scout", Hint: "Researches the repo for a coding task."},
+	{Role: Reviewer, Stage: StageReview, Antigravity: true, Replaceable: true, Inherits: Primary, Label: "Reviewer", Hint: "Reviews a code change before it lands."},
+	{Role: Implementer, Stage: StageImplement, Antigravity: true, Inherits: Primary, Label: "Implementer", Hint: "Writes the code for a coding task."},
+	{Role: Technician, Stage: StageOperate, Antigravity: true, Inherits: Implementer, Label: "Technician", Hint: "Does ops work that spans platforms."},
+	{Role: LinuxTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Label: "Linux technician", Hint: "Does ops work on Linux and other Unix servers."},
+	{Role: WindowsTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Label: "Windows technician", Hint: "Does ops work on Windows hosts."},
+	{Role: NetworkTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Label: "Network technician", Hint: "Does ops work on firewalls and routers."},
+	{Role: KubernetesTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Label: "Kubernetes technician", Hint: "Does ops work on clusters, plain or run with Helm, Argo CD or Flux."},
+	{Role: Compactor, Replaceable: true, Inherits: Primary, Label: "Compactor", Hint: "Summarizes long runs when the context fills up."},
+	{Role: Classifier, Replaceable: true, Inherits: Reviewer, Label: "Classifier", Hint: "Checks that a turn stays in scope."},
+}
+
+// AllRoles are the roles of roleSpecs, in the same order.
+var AllRoles = func() []Role {
+	roles := make([]Role, len(roleSpecs))
+	for i, s := range roleSpecs {
+		roles[i] = s.Role
+	}
+	return roles
+}()
+
+// Spec describes r; an unknown role has only its name.
 func (r Role) Spec() RoleSpec {
-	switch r {
-	case Primary:
-		return RoleSpec{Role: Primary, Antigravity: true, Replaceable: true}
-	case Scout:
-		return RoleSpec{Role: Scout, Stage: StageDiscover, Replaceable: true}
-	case Reviewer:
-		return RoleSpec{Role: Reviewer, Stage: StageReview, Antigravity: true, Replaceable: true}
-	case Implementer:
-		return RoleSpec{Role: Implementer, Stage: StageImplement, Antigravity: true}
-	case Compactor:
-		return RoleSpec{Role: Compactor, Replaceable: true}
-	case Classifier:
-		return RoleSpec{Role: Classifier, Replaceable: true}
+	for _, s := range roleSpecs {
+		if s.Role == r {
+			return s
+		}
 	}
 	return RoleSpec{Role: r}
 }

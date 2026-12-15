@@ -165,17 +165,17 @@ func excerpt(text, topic string) string {
 
 // consult records that the manual of program was read on target.
 func (k *kit) consult(target remote.Target, dialect remote.Dialect, program string) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	k.consulted[manualKey(target, dialect, program)] = true
+	k.consulted.mu.Lock()
+	defer k.consulted.mu.Unlock()
+	k.consulted.read[manualKey(target, dialect, program)] = true
 }
 
 // Consulted says whether the manual of program was read on target in this
 // session.
 func (k *kit) Consulted(target remote.Target, dialect remote.Dialect, program string) bool {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return k.consulted[manualKey(target, dialect, program)]
+	k.consulted.mu.Lock()
+	defer k.consulted.mu.Unlock()
+	return k.consulted.read[manualKey(target, dialect, program)]
 }
 
 func manualKey(target remote.Target, dialect remote.Dialect, program string) string {

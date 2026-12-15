@@ -208,7 +208,7 @@ func checkPowerShellSegment(words []string) error {
 		case slices.Contains(psReadVerbs, verb) || slices.Contains(psExtra, name):
 			return nil
 		}
-		return fmt.Errorf("%s is not a read-only cmdlet; propose it as a step of ops_plan instead", words[0])
+		return fmt.Errorf("%s is not a read-only cmdlet; propose it as a step of change_plan instead", words[0])
 	}
 	return checkWindowsProgram(words)
 }
@@ -232,10 +232,10 @@ func webRequestRule(args []string) error {
 				value = strings.ToLower(args[i+1])
 			}
 			if value != "get" && value != "head" {
-				return fmt.Errorf("-Method %s would change something; propose it as a step of ops_plan", value)
+				return fmt.Errorf("-Method %s would change something; propose it as a step of change_plan", value)
 			}
 		case "-body", "-infile", "-outfile", "-form", "-sessionvariable":
-			return fmt.Errorf("%s sends data or writes a file; propose it as a step of ops_plan", arg)
+			return fmt.Errorf("%s sends data or writes a file; propose it as a step of change_plan", arg)
 		}
 	}
 	return nil
@@ -275,7 +275,7 @@ func checkWindowsProgram(words []string) error {
 	if _, ok := rules[name]; ok && !slices.Contains([]string{"sort", "where", "hostname", "ping", "netstat"}, name) {
 		return checkSegment(append([]string{name}, words[1:]...))
 	}
-	return fmt.Errorf("%s is not a command known to be read-only; propose it as a step of ops_plan instead", words[0])
+	return fmt.Errorf("%s is not a command known to be read-only; propose it as a step of change_plan instead", words[0])
 }
 
 func windowsRequire(flags ...string) rule {

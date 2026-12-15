@@ -1,0 +1,129 @@
+package ops
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/delegate"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
+)
+
+// WorkerName is the tool the primary model hands tasks to a technician with.
+const WorkerName = "ops_worker"
+
+const (
+	workerMaxTurns = 60
+	workerDeadline = 45 * time.Minute
+)
+
+// workerPrompt is what every technician is told; the platform notes follow.
+//
+//go:embed worker.md
+var workerPrompt string
+
+//go:embed platforms/linux.md
+var linuxNotes string
+
+//go:embed platforms/windows.md
+var windowsNotes string
+
+//go:embed platforms/network.md
+var networkNotes string
+
+//go:embed platforms/kubernetes.md
+var kubernetesNotes string
+
+// technicians are the workers, one for each platform a survey can find.
+var technicians = delegate.Team{
+	General: spec.Technician,
+	Prompt:  workerPrompt,
+	Specialists: []delegate.Specialist{
+		{Kind: string(remote.PlatformLinux), Role: spec.LinuxTechnician, Notes: linuxNotes},
+		{Kind: string(remote.PlatformWindows), Role: spec.WindowsTechnician, Notes: windowsNotes},
+		{Kind: string(remote.PlatformNetwork), Role: spec.NetworkTechnician, Notes: networkNotes},
+		{Kind: string(opstools.PlatformKubernetes), Role: spec.KubernetesTechnician, Notes: kubernetesNotes},
+	},
+}
+
+// workerTool hands a task to the technician for its targets. tools makes the
+// tools of one worker from its own copy of kit.
+func workerTool(deps adapter.Deps, kit opstools.Kit, tools func(opstools.Kit) []toolkit.Tool) toolkit.Tool {
+	workspace := os.TempDir()
+	if deps.Host != nil && deps.Host.Cwd() != "" {
+		workspace = deps.Host.Cwd()
+	}
+	base := delegate.Config{
+		Client:    llm.NewClient(deps.Models, llm.KeyResolver{Providers: deps.Models.Providers, AgentDir: deps.AgentDir, Secrets: deps.Secrets}, deps.Doer, deps.ToModel),
+		AgentLoop: deps.AgentLoop,
+		Ledger:    llm.NewFailoverLedger(nil),
+		Stage:     spec.StageOperate,
+		Workspace: workspace,
+		MaxTurns:  workerMaxTurns,
+		Deadline:  workerDeadline,
+	}
+	if deps.Registry != nil {
+		base.Runnable = deps.Registry.Runnable
+	}
+	return toolkit.Tool{
+		Spec: adapter.ToolSpec{
+			Name:  WorkerName,
+			Label: "Hand a task to an ops technician",
+			Description: "Hand an ops task to a worker model, which is much cheaper than you: it investigates with the read-only tools, " +
+				"reads manuals, and proposes and applies change plans the user approves. It cannot propose extremely risky plans; " +
+				"those come back to you with its evidence. Give it the whole task in one message; it reports Findings, Changes and Next. " +
+				"The harness checks what each target is and picks the technician for it: Linux and Unix, Windows, network, or Kubernetes. " +
+				"Give systems of different platforms separate tasks unless the problem spans them.",
+			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["task"],"properties":{` +
+				`"task":{"type":"string","description":"The whole task: the goal, what is already known and what to report. The worker sees nothing else."},` +
+				opstools.SystemsProperties + `}}`),
+		},
+		Run: func(ctx context.Context, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error) {
+			var args struct {
+				Task string `json:"task"`
+				opstools.Systems
+			}
+			if err := toolkit.Decode(params, &args); err != nil {
+				return toolkit.Fail("%v", err), nil
+			}
+			if strings.TrimSpace(args.Task) == "" {
+				return toolkit.Fail("give the worker a task"), nil
+			}
+			own := kit.Again()
+			survey, err := own.Survey(ctx, args.Systems)
+			switch {
+			case ctx.Err() != nil:
+				return adapter.ToolResult{}, ctx.Err()
+			case err != nil:
+				return toolkit.Fail("no worker was started: %v", err), nil
+			}
+			kinds := make([]string, len(survey.Platforms))
+			for i, platform := range survey.Platforms {
+				kinds[i] = string(platform)
+			}
+			cfg := base
+			cfg.Role, cfg.SystemPrompt = technicians.For(kinds...)
+			cfg.Models = delegate.Chain(deps.Models, cfg.Role)
+			if len(cfg.Models) == 0 {
+				return toolkit.Fail("no model is configured for the %s role; do this task yourself with the read-only tools and change_plan", cfg.Role), nil
+			}
+			cfg.Tools = tools(own)
+			output, model, err := delegate.Run(ctx, cfg, survey.Introduction+"\n"+args.Task, update)
+			switch {
+			case err != nil && ctx.Err() != nil:
+				return adapter.ToolResult{}, ctx.Err()
+			case err != nil:
+				return toolkit.Fail("The worker could not finish: %v", err), nil
+			}
+			return delegate.Report(model, output), nil
+		},
+	}
+}

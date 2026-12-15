@@ -16,7 +16,7 @@ templ AssignmentCard(c AssignmentsCard) {
 		<div class="flex min-w-0 flex-wrap items-start justify-between gap-gutter-sm">
 			<div class="flex min-w-0 flex-col gap-gutter-xs">
 				<span class="font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">Model assignments</span>
-				<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">The primary pool runs the main thread; each scoped task pool (scout, implementer, reviewer, compactor, classifier) picks its worker models from its own list, falling back to primary. A run tries its list in order and moves to the next model when one has no key, returns an error, runs out of quota or rejects the model.</p>
+				<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">The primary pool runs the main thread; each other pool feeds the workers of one kind of task, and uses the pool it names when it is empty. A run tries its list in order and moves to the next model when one has no key, returns an error, runs out of quota or rejects the model.</p>
 			</div>
 			<div class="flex flex-wrap items-center gap-gutter-sm">
 				if c.Dirty {

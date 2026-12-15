@@ -1141,18 +1141,18 @@ type AssignmentSlotSpec struct {
 	Hint  string
 }
 
-// AssignmentSlotSpecs lists the scoped model pools the worker tools choose
-// from, in canonical role order. primary leads the main thread; the rest are
-// task pools that fall back to primary when they carry no chain of their own.
+// AssignmentSlotSpecs are the model pools, one per role.
 func AssignmentSlotSpecs() []AssignmentSlotSpec {
-	return []AssignmentSlotSpec{
-		{Name: specpkg.Primary.String(), Label: "Primary", Hint: "Runs the main thread; scoped pools without their own list inherit it."},
-		{Name: specpkg.Scout.String(), Label: "Scout (research)", Hint: "Investigates the repo during research scouting."},
-		{Name: specpkg.Implementer.String(), Label: "Implementer", Hint: "Writes the code for an implementation task."},
-		{Name: specpkg.Reviewer.String(), Label: "Reviewer", Hint: "Reviews a change before it lands."},
-		{Name: specpkg.Compactor.String(), Label: "Compactor", Hint: "Summarizes long runs when the context fills up."},
-		{Name: specpkg.Classifier.String(), Label: "Classifier (scope check)", Hint: "Judges whether a turn stays inside the stage contract."},
+	slots := make([]AssignmentSlotSpec, 0, len(specpkg.AllRoles))
+	for _, role := range specpkg.AllRoles {
+		about := role.Spec()
+		hint := about.Hint
+		if about.Inherits != "" {
+			hint += " Uses the " + about.Inherits.String() + " pool when empty."
+		}
+		slots = append(slots, AssignmentSlotSpec{Name: role.String(), Label: about.Label, Hint: hint})
 	}
+	return slots
 }
 
 func AssignmentSlotNames() []string {

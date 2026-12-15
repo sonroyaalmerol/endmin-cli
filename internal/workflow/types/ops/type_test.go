@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/command"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote/remotetest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
@@ -34,6 +36,10 @@ func TestThePrimaryModelDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 	primary := names(typ.Describe(withWorker))
 	if want := []string{"ops_worker", "ops_targets", "ops_manual", "change_plan", "secret_request"}; !slices.Equal(primary, want) {
 		t.Fatalf("with a worker the primary model gets %v, want %v", primary, want)
+	}
+	partly := names(typ.Describe(spec.ModelConfig{Roles: map[spec.Role][]string{spec.WindowsTechnician: {"ollama-cloud/deepseek-v4.1-flash"}}}))
+	if !slices.Contains(partly, "ops_worker") || !slices.Contains(partly, "ops_exec") {
+		t.Fatalf("with a worker for one platform only, the primary model gets %v", partly)
 	}
 	alone := names(typ.Describe(spec.ModelConfig{}))
 	if want := []string{"ops_targets", "ops_manual", "ops_exec", "kubectl_read", "http_check", "net_check", "change_plan", "secret_request"}; !slices.Equal(alone, want) {
@@ -89,11 +95,103 @@ func TestTheOpsWorkersRequestsAreScreened(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := driver.Execute(t.Context(), ops.WorkerName, "", json.RawMessage(`{"task":"log in with s3cret-value"}`), nil)
+	result, err := driver.Execute(t.Context(), ops.WorkerName, "", json.RawMessage(`{"task":"log in with s3cret-value","targets":["local"]}`), nil)
 	if err != nil || result.IsError {
 		t.Fatalf("%+v, %v", result, err)
 	}
 	if strings.Contains(body, "s3cret-value") || !strings.Contains(body, "{{secret:x}}") {
 		t.Fatalf("the worker was sent %s", body)
+	}
+}
+
+const clusterFacts = "os=linux\nuser=me\nsudo=none\nappliance=no\ntools=kubectl \n"
+
+// clusterHost answers kubectl for a cluster run by Argo CD.
+func clusterHost() *remotetest.Host {
+	return &remotetest.Host{Facts: clusterFacts, Respond: func(script string) command.Result {
+		switch {
+		case strings.Contains(script, "get-contexts"):
+			return command.Result{Stdout: "prod\nstaging\n"}
+		case strings.Contains(script, "current-context"):
+			return command.Result{Stdout: "prod\n"}
+		case strings.Contains(script, "'version'"):
+			return command.Result{Stdout: `{"serverVersion":{"gitVersion":"v1.34.1+k3s1"}}`}
+		case strings.Contains(script, "api-resources"):
+			return command.Result{Stdout: "pods\napplications.argoproj.io\n", Code: 1}
+		}
+		return command.Result{}
+	}}
+}
+
+func TestTheTechnicianFitsTheSystemsOfTheTask(t *testing.T) {
+	roles := map[spec.Role][]string{}
+	for _, role := range []spec.Role{spec.Technician, spec.LinuxTechnician, spec.WindowsTechnician, spec.NetworkTechnician, spec.KubernetesTechnician} {
+		roles[role] = []string{"antigravity/" + role.String()}
+	}
+	network := &remotetest.Host{Facts: "os=freebsd\nrelease=OPNsense 26.1\nsudo=root\nappliance=yes\ntools=pfctl \n"}
+	for name, tc := range map[string]struct {
+		host   *remotetest.Host
+		params string
+		role   spec.Role
+		notes  []string
+		prompt string
+	}{
+		"a server":             {&remotetest.Host{}, `"targets":["local","web-1"]`, spec.LinuxTechnician, []string{"## Linux"}, "Target web-1: Ubuntu"},
+		"a firewall":           {network, `"targets":["root@fw"]`, spec.NetworkTechnician, []string{"## Firewalls"}, "a network appliance"},
+		"a cluster":            {clusterHost(), `"clusters":[{}]`, spec.KubernetesTechnician, []string{"## Kubernetes"}, "Cluster prod (kubectl context on local): Kubernetes v1.34.1+k3s1. Installed: Argo CD"},
+		"a server and cluster": {clusterHost(), `"targets":["web-1"],"clusters":[{"context":"staging"}]`, spec.Technician, []string{"## Linux", "## Kubernetes"}, "Cluster staging"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var model string
+			var loop *llm.Loop
+			driver, err := ops.New(adapter.Deps{Runner: tc.host, Vault: remotetest.NewVault(nil), Models: spec.ModelConfig{Roles: roles},
+				AgentLoop: func(_ context.Context, key string, l *llm.Loop) (spec.StageOutput, error) {
+					model, loop = key, l
+					return spec.StageOutput{Outcome: spec.OutcomeDone, Markdown: "ok"}, nil
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := driver.Execute(t.Context(), ops.WorkerName, "", json.RawMessage(`{"task":"look",`+tc.params+`}`), nil)
+			if err != nil || result.IsError {
+				t.Fatalf("%+v, %v", result, err)
+			}
+			if model != "antigravity/"+tc.role.String() {
+				t.Errorf("%s did it, want %s", model, tc.role)
+			}
+			if got := strings.Count(loop.SystemPrompt, "\n## Linux") + strings.Count(loop.SystemPrompt, "\n## Windows") + strings.Count(loop.SystemPrompt, "\n## Firewalls") + strings.Count(loop.SystemPrompt, "\n## Kubernetes"); got != len(tc.notes) {
+				t.Errorf("told the notes of %d platforms, want %d", got, len(tc.notes))
+			}
+			for _, notes := range tc.notes {
+				if !strings.Contains(loop.SystemPrompt, notes) {
+					t.Errorf("not told %q", notes)
+				}
+			}
+			if !strings.Contains(loop.Prompt, tc.prompt) || !strings.HasSuffix(loop.Prompt, "look") {
+				t.Errorf("the task reads:\n%s", loop.Prompt)
+			}
+		})
+	}
+}
+
+func TestNoTechnicianStartsOnWhatCannotBeSurveyed(t *testing.T) {
+	driver, err := ops.New(adapter.Deps{Runner: clusterHost(), Vault: remotetest.NewVault(nil),
+		Models: spec.ModelConfig{Roles: map[spec.Role][]string{spec.WindowsTechnician: {"antigravity/x"}}},
+		AgentLoop: func(context.Context, string, *llm.Loop) (spec.StageOutput, error) {
+			t.Error("a worker ran")
+			return spec.StageOutput{}, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for params, want := range map[string]string{
+		`{"task":"look"}`: "name the targets or clusters",
+		`{"task":"look","clusters":[{"context":"prdo"}]}`: `no kubeconfig context "prdo"; it has: prod, staging`,
+		`{"task":"look","targets":["local"]}`:             "no model is configured for the technician-linux role",
+	} {
+		result, err := driver.Execute(t.Context(), ops.WorkerName, "", json.RawMessage(params), nil)
+		if err != nil || !result.IsError || !strings.Contains(result.Text, want) {
+			t.Errorf("%s: %+v, %v; want %q", params, result, err, want)
+		}
 	}
 }

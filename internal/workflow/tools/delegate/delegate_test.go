@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -83,22 +84,23 @@ func TestTheWorkerDoesTheTaskWithItsToolsAndFailsOver(t *testing.T) {
 			return toolkit.Fail("web-1 refused: read the manual first"), nil
 		},
 	}
-	tool := delegate.Tool(delegate.Config{
-		Spec:         adapter.ToolSpec{Name: "ops_worker"},
+	cfg := delegate.Config{
+		Role:         spec.Technician,
 		Client:       client,
-		Models:       []spec.ModelRef{{Provider: "test", ID: "busy"}, {Provider: "test", ID: "worker"}},
+		Models:       []string{"test/busy", "test/worker"},
 		SystemPrompt: "You are a worker.",
 		Tools:        []toolkit.Tool{uptime},
 		Stage:        spec.StageOperate,
 		Workspace:    t.TempDir(),
 		MaxTurns:     5,
-	})
+	}
 	var updates []string
-	result, err := tool.Run(t.Context(), json.RawMessage(`{"task":"Is web-1 up?"}`), func(text string) { updates = append(updates, text) })
+	output, model, err := delegate.Run(t.Context(), cfg, "Is web-1 up?", func(text string) { updates = append(updates, text) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.IsError || !strings.Contains(result.Text, "Worker worker finished with outcome done") || !strings.Contains(result.Text, "web-1 is up 3 days") {
+	result := delegate.Report(model, output)
+	if result.IsError || !strings.Contains(result.Text, "test/worker finished with outcome done") || !strings.Contains(result.Text, "web-1 is up 3 days") {
 		t.Fatalf("result:\n%s", result.Text)
 	}
 	if len(ran) != 1 || !strings.Contains(ran[0], "web-1") {
@@ -110,17 +112,45 @@ func TestTheWorkerDoesTheTaskWithItsToolsAndFailsOver(t *testing.T) {
 	if (*models)[0] != "busy" || (*models)[len(*models)-1] != "worker" {
 		t.Fatalf("models asked: %v, want busy first and then the next worker", *models)
 	}
-	if !strings.Contains(strings.Join(updates, "\n"), "worker worker: uptime") {
+	if !strings.Contains(strings.Join(updates, "\n"), "technician worker: uptime") {
 		t.Fatalf("updates = %q", updates)
 	}
 }
 
-func TestModelsSkipsAgentBackends(t *testing.T) {
-	models := spec.ModelConfig{
-		Roles: map[spec.Role][]string{spec.Implementer: {"antigravity/gemini-4-neon-medium", "ollama-cloud/deepseek-v4.1-flash", "broken"}},
+func TestAnAgyWorkerRunsInTheHostsAgentLoop(t *testing.T) {
+	var ran string
+	cfg := delegate.Config{
+		Role: spec.Technician, Models: []string{"antigravity/gemini-x"}, Client: &llm.Client{}, Stage: spec.StageOperate,
+		Tools: []toolkit.Tool{{Spec: adapter.ToolSpec{Name: "uptime"}}},
+		AgentLoop: func(_ context.Context, model string, loop *llm.Loop) (spec.StageOutput, error) {
+			ran = model + " " + loop.Tools[0].Name
+			return spec.StageOutput{Outcome: spec.OutcomeDone}, nil
+		},
 	}
-	got := delegate.Models(models, spec.Implementer)
-	if len(got) != 1 || got[0].ID != "deepseek-v4.1-flash" {
-		t.Fatalf("Models = %v", got)
+	if _, model, err := delegate.Run(t.Context(), cfg, "task", nil); err != nil || model != "antigravity/gemini-x" || ran != "antigravity/gemini-x uptime" {
+		t.Fatalf("model = %q, ran = %q, err = %v", model, ran, err)
+	}
+	cfg.AgentLoop = nil
+	if _, _, err := delegate.Run(t.Context(), cfg, "task", nil); err == nil {
+		t.Fatal("an agy worker ran without the host's agent loop")
+	}
+}
+
+func TestAPoolFallsBackToTheOneItInherits(t *testing.T) {
+	const api, agy = "ollama-cloud/deepseek-v4.1-flash", "antigravity/gemini-x"
+	for name, tc := range map[string]struct {
+		roles map[spec.Role][]string
+		want  []string
+	}{
+		"its own":                      {map[spec.Role][]string{spec.LinuxTechnician: {agy}, spec.Technician: {api}}, []string{agy}},
+		"the technician's":             {map[spec.Role][]string{spec.Technician: {api}, spec.Implementer: {agy}}, []string{api}},
+		"the implementer's":            {map[spec.Role][]string{spec.Implementer: {agy, api}}, []string{agy, api}},
+		"never the primary's":          {map[spec.Role][]string{spec.Primary: {api}}, nil},
+		"past what cannot be a worker": {map[spec.Role][]string{spec.LinuxTechnician: {"custom/agent", "broken", "openai/*"}, spec.Technician: {api}}, []string{api}},
+	} {
+		models := spec.ModelConfig{Roles: tc.roles, Providers: map[string]spec.Provider{"custom": {Kind: spec.ProviderKindACP}}}
+		if got := delegate.Chain(models, spec.LinuxTechnician); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
 	}
 }

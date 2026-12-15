@@ -31,7 +31,13 @@ type Kit struct{ *kit }
 
 // New builds the tools of one session.
 func New(deps Deps) Kit {
-	return Kit{&kit{deps: deps, introduced: map[string]bool{}, consulted: map[string]bool{}}}
+	return Kit{&kit{deps: deps, introduced: map[string]bool{}, consulted: &manuals{read: map[string]bool{}}}}
+}
+
+// Again is the kit for another model of the session. What was learned about
+// manuals carries over; which targets a model was introduced to does not.
+func (k Kit) Again() Kit {
+	return Kit{&kit{deps: k.deps, introduced: map[string]bool{}, consulted: k.consulted}}
 }
 
 // Tools are the read-only ops tools, in the order the model sees them.
@@ -44,7 +50,13 @@ type kit struct {
 	deps       Deps
 	mu         sync.Mutex
 	introduced map[string]bool
-	consulted  map[string]bool
+	consulted  *manuals
+}
+
+// manuals are the manuals read in a session, by target and program.
+type manuals struct {
+	mu   sync.Mutex
+	read map[string]bool
 }
 
 // target resolves a target name and returns its profile, with the

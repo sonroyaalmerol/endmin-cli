@@ -659,25 +659,6 @@ const (
 	dialogScopedAdd  = "scoped-add"
 )
 
-// scopedLabel is the task-oriented label shown for one scoped pool.
-func scopedLabel(r spec.Role) string {
-	switch r {
-	case spec.Primary:
-		return "Primary (main thread)"
-	case spec.Scout:
-		return "Scout (research)"
-	case spec.Implementer:
-		return "Implementer (write code)"
-	case spec.Reviewer:
-		return "Reviewer (review a change)"
-	case spec.Compactor:
-		return "Compactor (summarize long runs)"
-	case spec.Classifier:
-		return "Classifier (scope check)"
-	}
-	return r.String()
-}
-
 func slotByRole(slots []settings.ConfigSlot, r spec.Role) (settings.ConfigSlot, bool) {
 	for _, slot := range slots {
 		if slot.Name == r.String() {
@@ -687,46 +668,30 @@ func slotByRole(slots []settings.ConfigSlot, r spec.Role) (settings.ConfigSlot, 
 	return settings.ConfigSlot{}, false
 }
 
-// scopedInherits reports the pool a role falls back to when its own chain is
-// empty: classifier cascades through reviewer to primary, the rest to primary.
-func scopedInherits(r spec.Role) (spec.Role, bool) {
-	switch r {
-	case spec.Primary:
-		return "", false
-	case spec.Classifier:
-		return spec.Reviewer, true
-	default:
-		return spec.Primary, true
-	}
-}
-
 func scopedEffective(r spec.Role, slots []settings.ConfigSlot, session string) string {
 	if slot, ok := slotByRole(slots, r); ok && len(slot.List) > 0 {
 		return strings.Join(slot.List, " → ")
 	}
-	switch r {
-	case spec.Primary:
-		model := session
-		if model == "" {
-			model = "none"
+	if r == spec.Primary {
+		if session == "" {
+			session = "none"
 		}
-		return "falls back to the session model (" + model + ")"
-	case spec.Classifier:
-		if slot, ok := slotByRole(slots, spec.Reviewer); ok && len(slot.List) > 0 {
-			return "inherits reviewer: " + strings.Join(slot.List, " → ")
-		}
+		return "falls back to the session model (" + session + ")"
 	}
-	if slot, ok := slotByRole(slots, spec.Primary); ok && len(slot.List) > 0 {
-		return "inherits primary: " + strings.Join(slot.List, " → ")
+	for parent := r.Spec().Inherits; parent != ""; parent = parent.Spec().Inherits {
+		if slot, found := slotByRole(slots, parent); found && len(slot.List) > 0 {
+			return "inherits " + parent.String() + ": " + strings.Join(slot.List, " → ")
+		}
 	}
 	return "inherits primary (unset)"
 }
 
 func scopedHintFor(r spec.Role) string {
-	if parent, ok := scopedInherits(r); ok {
-		return "Falls back to the " + parent.String() + " pool when empty."
+	about := r.Spec()
+	if about.Inherits == "" {
+		return about.Hint + " Ctrl+P cycles this pool."
 	}
-	return "Runs the main thread; Ctrl+P cycles this pool."
+	return about.Hint + " Falls back to the " + about.Inherits.String() + " pool when empty."
 }
 
 // scopedSlots reads the scoped pools from the model config.
@@ -820,11 +785,11 @@ func scopedItems(slots []settings.ConfigSlot, session string) []DialogItem {
 	for _, r := range spec.AllRoles {
 		items = append(items, DialogItem{
 			ID:     r.String(),
-			Label:  scopedLabel(r),
+			Label:  r.Spec().Label,
 			Tag:    "[" + r.String() + "]",
 			Value:  scopedEffective(r, slots, session),
 			Doc:    scopedHintFor(r),
-			Search: r.String() + " " + scopedLabel(r),
+			Search: r.String() + " " + r.Spec().Label,
 		})
 	}
 	return items
@@ -863,7 +828,7 @@ func (a *ui) openScopedMenu(r spec.Role) tea.Cmd {
 	}
 	a.scopedName = r.String()
 	items := a.scopedMenuItems(r)
-	a.chooseKeepID(dialogScopedSlot, scopedLabel(r), items, false, func(item DialogItem) tea.Cmd {
+	a.chooseKeepID(dialogScopedSlot, r.Spec().Label, items, false, func(item DialogItem) tea.Cmd {
 		return a.scopedAction(r, item.ID)
 	})
 	sel := a.selectorByID(dialogScopedSlot)
@@ -942,7 +907,7 @@ func scopedKeyError(r spec.Role) string {
 func (a *ui) chooseScopedAdd(r spec.Role, slot settings.ConfigSlot) tea.Cmd {
 	a.scopedName = r.String()
 	items := scopedAddItems(a.scopedCandidates(r))
-	a.chooseKeepID(dialogScopedAdd, "Add to "+scopedLabel(r), items, true, func(item DialogItem) tea.Cmd {
+	a.chooseKeepID(dialogScopedAdd, "Add to "+r.Spec().Label, items, true, func(item DialogItem) tea.Cmd {
 		if item.ID == scopedCustom {
 			a.ask("model "+scopedKeyFormat, false, "", func(value string) tea.Cmd {
 				value = strings.TrimSpace(value)
@@ -964,7 +929,7 @@ func (a *ui) chooseScopedAdd(r spec.Role, slot settings.ConfigSlot) tea.Cmd {
 
 func (a *ui) chooseScopedEntry(r spec.Role, slot settings.ConfigSlot, action string) tea.Cmd {
 	if len(slot.List) == 0 {
-		a.notice("info", scopedLabel(r)+" has no models")
+		a.notice("info", r.Spec().Label+" has no models")
 		return a.commitCmd()
 	}
 	title := "Move up"

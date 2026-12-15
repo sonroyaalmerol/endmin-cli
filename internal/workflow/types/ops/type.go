@@ -16,10 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/delegate"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
@@ -46,19 +42,6 @@ var blocked = map[string]string{
 	"edit":  "The ops workflow changes files only through an approved change_plan step.",
 }
 
-// WorkerName is the tool the primary model hands tasks to the worker with.
-const WorkerName = "ops_worker"
-
-// workerPrompt is the system prompt of the ops worker.
-//
-//go:embed worker.md
-var workerPrompt string
-
-const (
-	workerMaxTurns = 60
-	workerDeadline = 45 * time.Minute
-)
-
 // Type is the ops workflow as the host sees it.
 func Type() adapter.Type {
 	return adapter.Type{
@@ -67,7 +50,7 @@ func Type() adapter.Type {
 		Description: "Operating live systems: inspecting and changing servers, containers, Kubernetes clusters, networks and cloud services over ssh, kubectl and similar tools.",
 		Prompt:      prompt,
 		Describe: func(models spec.ModelConfig) adapter.Description {
-			return toolkit.Describe(build(nil, adapter.Deps{Models: models}).primary)
+			return toolkit.Describe(build(nil, adapter.Deps{Models: models}))
 		},
 		Tools: allToolNames(),
 		New:   New,
@@ -94,21 +77,15 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 	if deps.Vault != nil {
 		options.Redact = deps.Vault.Redact
 	}
-	return toolkit.NewDriver(build(executor, deps).primary, options)
+	return toolkit.NewDriver(build(executor, deps), options)
 }
 
-// toolSets are the tools of the primary model and of its worker.
-type toolSets struct {
-	primary []toolkit.Tool
-	worker  []toolkit.Tool
-}
-
-// build puts the session's tools together. With a worker model, the primary
-// model keeps only what judgement needs, delegation, targets, manuals,
-// plans and secrets, and the worker gets every read tool and a change_plan
-// that refuses extremely risky plans. Without one, the primary model gets
-// the worker's tools itself.
-func build(executor *remote.Executor, deps adapter.Deps) toolSets {
+// build puts the primary model's tools together. With a worker model it keeps
+// only what judgement needs: delegation, targets, manuals, plans and secrets.
+// The workers get every read tool and a change_plan that refuses extremely
+// risky plans. Where some platform has no worker, the primary model has the
+// read tools as well.
+func build(executor *remote.Executor, deps adapter.Deps) []toolkit.Tool {
 	sshConfig := ""
 	if home, err := os.UserHomeDir(); err == nil {
 		sshConfig = filepath.Join(home, ".ssh", "config")
@@ -122,54 +99,26 @@ func build(executor *remote.Executor, deps adapter.Deps) toolSets {
 		plans.Approver = deps.Host
 	}
 	secrets := toolkit.SecretRequest(deps.Vault)
-	reads := kit.Tools()
-
-	workers := delegate.Models(deps.Models, spec.Implementer)
-	if len(workers) == 0 {
-		return toolSets{primary: append(slices.Clone(reads), changeplan.Tool(plans), secrets)}
+	tools := kit.Tools()
+	some, all := technicians.Staffed(deps.Models)
+	if some {
+		gated := plans
+		gated.Gate = changeplan.WorkerGate
+		worker := workerTool(deps, kit, func(own opstools.Kit) []toolkit.Tool {
+			return append(own.Tools(), changeplan.Tool(gated), secrets)
+		})
+		if all {
+			tools = slices.DeleteFunc(tools, func(tool toolkit.Tool) bool {
+				return tool.Spec.Name != opstools.TargetsName && tool.Spec.Name != opstools.ManualName
+			})
+		}
+		tools = slices.Insert(tools, 0, worker)
 	}
-	gated := plans
-	gated.Gate = changeplan.WorkerGate
-	worker := append(slices.Clone(reads), changeplan.Tool(gated), secrets)
-
-	workspace := os.TempDir()
-	if deps.Host != nil && deps.Host.Cwd() != "" {
-		workspace = deps.Host.Cwd()
-	}
-	var client *llm.Client
-	if executor != nil {
-		client = llm.NewClient(deps.Models, llm.KeyResolver{Providers: deps.Models.Providers, AgentDir: deps.AgentDir, Secrets: deps.Secrets}, deps.Doer, deps.ToModel)
-	}
-	delegation := delegate.Tool(delegate.Config{
-		Spec: adapter.ToolSpec{
-			Name:  WorkerName,
-			Label: "Hand a task to the ops worker",
-			Description: "Hand an ops task to the worker model, which is much cheaper than you: it investigates with the read-only tools, " +
-				"reads manuals, and proposes and applies change plans the user approves. It cannot propose extremely risky plans; " +
-				"those come back to you with its evidence. Give it the whole task in one message; it reports Findings, Changes and Next.",
-		},
-		Client:       client,
-		Models:       workers,
-		SystemPrompt: workerPrompt,
-		Tools:        worker,
-		Stage:        spec.StageOperate,
-		Workspace:    workspace,
-		MaxTurns:     workerMaxTurns,
-		Deadline:     workerDeadline,
-	})
-	byName := map[string]toolkit.Tool{}
-	for _, tool := range reads {
-		byName[tool.Spec.Name] = tool
-	}
-	return toolSets{
-		primary: []toolkit.Tool{delegation, byName[opstools.TargetsName], byName[opstools.ManualName], changeplan.Tool(plans), secrets},
-		worker:  worker,
-	}
+	return append(tools, changeplan.Tool(plans), secrets)
 }
 
 // allToolNames are every tool an ops session may offer, with or without a
 // worker, for the host to serve.
 func allToolNames() []string {
-	names := toolkit.Names(build(nil, adapter.Deps{}).primary)
-	return append(names, WorkerName)
+	return append(toolkit.Names(build(nil, adapter.Deps{})), WorkerName)
 }

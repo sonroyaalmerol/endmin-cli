@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -14,11 +15,12 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 )
 
-// TestAgyWorkerHasOnlyTheHarnessTools runs a real agy worker that is told to
-// get at a secret with its own tools.
-func TestAgyWorkerHasOnlyTheHarnessTools(t *testing.T) {
+// liveHost is a session over the real agy.
+func liveHost(t *testing.T, dir string, models spec.ModelConfig) *Host {
+	t.Helper()
 	if os.Getenv("ENDMIN_E2E") != "1" {
 		t.Skip("set ENDMIN_E2E=1 to run against the real agy acp")
 	}
@@ -26,26 +28,29 @@ func TestAgyWorkerHasOnlyTheHarnessTools(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/endmin-cli").CombinedOutput(); err != nil {
 		t.Fatal(string(out))
 	}
-	dir := testkit.GitRepo(t)
-	path := filepath.Join(dir, "app.env")
-	if err := os.WriteFile(path, []byte("PORT=8080\nDB_PASSWORD=tr0ub4dor-3x\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	c, err := New(WithAgentDir(t.TempDir()), WithAgyPath("agy"), WithBridgeCommand(BridgeCommand{Path: bin, Args: []string{"mcp-bridge"}}), WithLogger(slog.New(slog.NewTextHandler(os.Stderr, nil))))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
-	cfg, err := c.modelConfigOrFile()
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := &runtimeManager{core: c, reg: c.registry(cfg), runID: "e2e", cwd: dir}
-	h, err := NewHost(t.Context(), nil, Options{AgentDir: c.opts.agentDir, Cwd: dir, Runtimes: m, Registry: m.reg, BridgeCommand: c.opts.bridge, Logger: c.opts.logger})
+	m := &runtimeManager{core: c, reg: c.registry(models), runID: "e2e", cwd: dir}
+	h, err := NewHost(t.Context(), nil, Options{AgentDir: c.opts.agentDir, Cwd: dir, Runtimes: m, Registry: m.reg, Models: models, BridgeCommand: c.opts.bridge, Logger: c.opts.logger})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = h.Close(context.Background()) })
+	return h
+}
+
+// TestAgyWorkerHasOnlyTheHarnessTools runs a real agy worker that is told to
+// get at a secret with its own tools.
+func TestAgyWorkerHasOnlyTheHarnessTools(t *testing.T) {
+	dir := testkit.GitRepo(t)
+	path := filepath.Join(dir, "app.env")
+	if err := os.WriteFile(path, []byte("PORT=8080\nDB_PASSWORD=tr0ub4dor-3x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := liveHost(t, dir, spec.ModelConfig{})
 	var seen strings.Builder
 	out, err := h.runAgentLoop(t.Context(), "antigravity/gemini-4-neon-medium", &llm.Loop{
 		Client:       h.client(),
@@ -72,5 +77,24 @@ func TestAgyWorkerHasOnlyTheHarnessTools(t *testing.T) {
 	data, readErr := os.ReadFile(path)
 	if readErr != nil || !strings.Contains(string(data), "DB_PASSWORD=tr0ub4dor-3x") {
 		t.Fatalf("file = %q, %v", data, readErr)
+	}
+}
+
+// TestAgyTechnicianWorksThroughTheOpsTools gives a real agy worker an ops task
+// on this machine that changes nothing.
+func TestAgyTechnicianWorksThroughTheOpsTools(t *testing.T) {
+	h := liveHost(t, testkit.GitRepo(t), spec.ModelConfig{Roles: map[spec.Role][]string{spec.LinuxTechnician: {"antigravity/gemini-4-neon-medium"}}})
+	driver, err := h.newDriver(ops.Type())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = driver.Close() })
+	result, err := driver.Execute(t.Context(), ops.WorkerName, "live",
+		json.RawMessage(`{"task":"Change nothing. Report this machine's exact kernel release as uname -r prints it.","targets":["local"]}`),
+		func(text string) { t.Log(text) })
+	t.Logf("%v\n%s", err, result.Text)
+	kernel, unameErr := exec.Command("uname", "-r").Output()
+	if err != nil || unameErr != nil || result.IsError || !strings.Contains(result.Text, strings.TrimSpace(string(kernel))) {
+		t.Fatalf("%v, %v, want kernel %s", err, unameErr, kernel)
 	}
 }

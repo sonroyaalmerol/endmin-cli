@@ -23,7 +23,7 @@ func checkSegment(words []string) error {
 	name := path.Base(words[0])
 	check, ok := rules[name]
 	if !ok {
-		return fmt.Errorf("%s is not a command known to be read-only; propose it as a step of ops_plan instead", name)
+		return fmt.Errorf("%s is not a command known to be read-only; propose it as a step of change_plan instead", name)
 	}
 	if err := check(words[1:]); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
@@ -293,13 +293,13 @@ func curlRule(args []string) error {
 			if m := strings.ToUpper(method); m == "GET" || m == "HEAD" {
 				continue
 			}
-			return fmt.Errorf("-X %s would change something; propose it as a step of ops_plan", method)
+			return fmt.Errorf("-X %s would change something; propose it as a step of change_plan", method)
 		}
 		if (name == "-o" || name == "--output") && (value == "/dev/null" || !hasValue && i+1 < len(args) && args[i+1] == "/dev/null") {
 			continue // discarding the body only reads
 		}
 		if slices.Contains(curlWriteFlags, name) {
-			return fmt.Errorf("%s sends data or writes a file; propose it as a step of ops_plan", name)
+			return fmt.Errorf("%s sends data or writes a file; propose it as a step of change_plan", name)
 		}
 	}
 	return nil
@@ -405,6 +405,17 @@ func cloudRule(verbs ...string) rule {
 
 var kubectlValueFlags = []string{"-n", "--namespace", "--context", "--cluster", "--user", "--kubeconfig", "-l", "--selector", "-o", "--output", "-c", "--container", "--field-selector", "--sort-by", "--tail", "--since", "--since-time", "-f", "--filename", "--request-timeout", "--chunk-size", "--template", "-L", "--label-columns", "--server", "-s"}
 
+var (
+	helmValueFlags   = []string{"-n", "--namespace", "--kube-context", "--kubeconfig", "-o", "--output", "--revision"}
+	argocdValueFlags = []string{"--server", "--argocd-context", "--config", "--kube-context", "-N", "--app-namespace", "-o", "--output"}
+)
+
+// releaseSecrets refuses the parts of helm get that print the Secrets a
+// release contains.
+func releaseSecrets([]string) error {
+	return fmt.Errorf("this prints the release's Secret data; read the live objects with kubectl, or use helm get values, notes or metadata")
+}
+
 func kubectlRule(args []string) error {
 	if err := refuse("-f", "--follow", "-w", "--watch", "--watch-only", "-i", "--stdin", "-t", "--tty")(args); err != nil {
 		return err
@@ -490,7 +501,17 @@ var rules = map[string]rule{
 	"haproxy": require("-c", "-v", "-vv"), "caddy": subcommands([]string{"validate", "version", "list-modules", "fmt"}, nil, nil), "certbot": subcommands([]string{"certificates"}, nil, nil),
 	"docker": all(dockerFollow, dockerRule), "podman": all(dockerFollow, dockerRule),
 	"crictl":  all(refuse("-f", "--follow"), subcommands([]string{"ps", "pods", "images", "inspect", "inspecti", "inspectp", "logs", "stats", "statsp", "info", "version", "img"}, nil, nil)),
-	"kubectl": kubectlRule, "helm": subcommands([]string{"list", "ls", "status", "history", "get", "show", "version", "env", "search", "template", "lint"}, []string{"-n", "--namespace", "--kube-context", "--kubeconfig", "-o", "--output"}, nil),
+	"kubectl": kubectlRule, "helm": subcommands([]string{"list", "ls", "status", "history", "show", "version", "env", "search", "template", "lint"}, helmValueFlags, map[string]rule{
+		"get": subcommands([]string{"values", "notes", "metadata"}, helmValueFlags, map[string]rule{"all": releaseSecrets, "manifest": releaseSecrets, "hooks": releaseSecrets}),
+	}),
+	"argocd": all(refuse("-f", "--follow", "--refresh", "--hard-refresh"), subcommands([]string{"version"}, argocdValueFlags, map[string]rule{
+		"app":     subcommands([]string{"list", "get", "diff", "history", "logs", "resources"}, argocdValueFlags, nil),
+		"appset":  subcommands([]string{"list", "get"}, argocdValueFlags, nil),
+		"proj":    subcommands([]string{"list", "get"}, argocdValueFlags, nil),
+		"repo":    subcommands([]string{"list", "get"}, argocdValueFlags, nil),
+		"cluster": subcommands([]string{"list", "get"}, argocdValueFlags, nil),
+	})),
+	"flux":      all(refuse("-w", "--watch", "-f", "--follow"), subcommands([]string{"get", "events", "logs", "stats", "tree", "trace", "check", "version", "diff"}, kubectlValueFlags, nil)),
 	"terraform": subcommands([]string{"version", "show", "output", "providers", "validate", "graph"}, nil, map[string]rule{"state": subcommands([]string{"list", "show"}, nil, nil), "plan": refuse("-out", "-destroy", "-replace")}),
 	"git": subcommands([]string{"status", "log", "diff", "show", "describe", "rev-parse", "ls-files", "ls-remote", "blame", "shortlog"}, []string{"-C", "-c"}, map[string]rule{
 		// With a name these would create a branch, a tag or a remote.
