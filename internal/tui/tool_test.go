@@ -16,10 +16,10 @@ var _ ListItem = (*ToolItem)(nil)
 
 func TestToolDisplayName(t *testing.T) {
 	cases := map[string]string{
-		"Run mcp_workflow_workflow_read":            "workflow_read",
-		"mcp_fs_read_file":                          "read_file",
-		"Run ls -la":                                "Run ls -la",
-		"Edit foo.go":                               "Edit foo.go",
+		"Run mcp_workflow_workflow_read": "workflow_read",
+		"mcp_fs_read_file":               "read_file",
+		"Run ls -la":                     "Run ls -la",
+		"Edit foo.go":                    "Edit foo.go",
 		"Run mcp_workflow_workflow_read /README.md": "workflow_read /README.md",
 	}
 	for input, want := range cases {
@@ -198,5 +198,32 @@ func TestFailedToolOutputIsNeverRenderedAsADiff(t *testing.T) {
 	c.ApplyTool(ToolCall{ToolCallID: "1", Title: "edit_file", Status: acp.ToolStatusFailed, RawOutput: raw}, time.Time{})
 	if text := plain(c.Render(80)); strings.Contains(text, "Updated") || !strings.Contains(text, "@@ -1 +1 @@") {
 		t.Fatalf("render = %q", text)
+	}
+}
+
+func TestWorkerActivityRoutesEachRunToItsOwnBlock(t *testing.T) {
+	c := NewChat(testCommon())
+	apply := func(worker string, activity workerActivityData) {
+		activity.Worker, activity.Label = worker, "Scout "+worker
+		c.ApplyWorker(activity, time.Time{})
+	}
+	apply("a", workerActivityData{Kind: "tool", ID: "1", Name: "scout_read", Text: `{"path":"a.go"}`})
+	apply("b", workerActivityData{Kind: "tool", ID: "1", Name: "scout_read", Text: `{"path":"b.go"}`})
+	apply("a", workerActivityData{Kind: "result", ID: "1", Text: "alpha body"})
+	apply("b", workerActivityData{Done: true, Failed: true, Summary: "failed: out of turns"})
+	if c.Len() != 2 {
+		t.Fatalf("items = %d, want one block per worker", c.Len())
+	}
+	a, b := c.Items()[0].(*WorkerItem), c.Items()[1].(*WorkerItem)
+	if text := plain(a.Render(80)); a.Final() || !strings.Contains(text, "alpha body") || !strings.Contains(text, "scout_read(a.go)") {
+		t.Fatalf("worker a = %q", text)
+	}
+	rendered := b.Render(80)
+	if !b.Final() || strings.Contains(plain(rendered), "alpha body") || !strings.Contains(rendered, testCommon().Styles.Base.Error.Render("●")) {
+		t.Fatalf("worker b = %q, want a finished failed block without a's output", rendered)
+	}
+	apply("b", workerActivityData{Kind: "text", Text: "late step"})
+	if c.Len() != 3 {
+		t.Fatalf("items = %d, a step after the run ended must open a new block", c.Len())
 	}
 }

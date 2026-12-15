@@ -961,3 +961,34 @@ func TestBlockedOutcomeSkipsTheJudge(t *testing.T) {
 		t.Fatalf("a blocked outcome routes itself: %d calls", classifier.count())
 	}
 }
+
+type workerSinkUI struct {
+	*testkit.FakePorts
+	got []endmin.WorkerActivity
+}
+
+func (u *workerSinkUI) WorkerActivity(activity endmin.WorkerActivity) {
+	u.got = append(u.got, activity)
+}
+
+func TestFeedStreamsTaggedStepsAndAFailedFinish(t *testing.T) {
+	dir := t.TempDir()
+	ui := &workerSinkUI{FakePorts: testkit.NewFakePorts(dir, dir)}
+	feed := endmin.CreateFeed(ui, endmin.NewWidgets(), "Scout x", filepath.Join(dir, "scout.log"), nil)
+	huge := strings.Repeat("line of output\n", 4000)
+	feed.Event(llm.LoopEvent{Kind: llm.LoopToolResult, ID: "1", Text: huge})
+	feed.Finish("failed: out of turns")
+	if len(ui.got) != 2 {
+		t.Fatalf("activity = %+v", ui.got)
+	}
+	step, done := ui.got[0], ui.got[1]
+	if step.Worker == "" || step.Worker != done.Worker || step.Label != "Scout x" {
+		t.Fatalf("steps of one run must share its id and label: %+v / %+v", step, done)
+	}
+	if len(step.Text) >= len(huge) || !strings.HasSuffix(step.Text, "line of output\n"+endmin.Ellipsis) {
+		t.Fatalf("oversized text must be cut on a line boundary, got %d bytes ending %q", len(step.Text), step.Text[len(step.Text)-20:])
+	}
+	if !done.Done || !done.Failed || done.Summary != "failed: out of turns" {
+		t.Fatalf("done = %+v", done)
+	}
+}

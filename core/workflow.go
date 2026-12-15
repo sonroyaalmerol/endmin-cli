@@ -6,12 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"log/slog"
 	"maps"
 	"os"
@@ -21,6 +15,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 const (
@@ -964,6 +965,7 @@ const (
 	EventUINotify        EventType = "ui_notify"
 	EventUIStatus        EventType = "ui_status"
 	EventUIWidget        EventType = "ui_widget"
+	EventWorkerActivity  EventType = "worker_activity"
 	EventUIRequest       EventType = "ui_request"
 	EventQueueUpdate     EventType = "queue_update"
 	EventQueueRestored   EventType = "queue_restored"
@@ -1183,6 +1185,11 @@ func (h *Host) SetStatus(key, text string) {
 
 func (h *Host) SetWidget(key string, lines []string) {
 	h.emit(EventUIWidget, h.SessionID(), uiWidget{Key: key, Lines: append([]string(nil), lines...)})
+}
+
+// WorkerActivity streams one live step of a worker run to the UI.
+func (h *Host) WorkerActivity(activity endmin.WorkerActivity) {
+	h.emit(EventWorkerActivity, h.SessionID(), activity)
 }
 
 func (h *Host) HasUI() bool {

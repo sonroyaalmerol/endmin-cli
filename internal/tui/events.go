@@ -35,6 +35,12 @@ func applyEvent(c *Chat, ev core.Event) bool {
 			return false
 		}
 		c.ApplyPlan(plan.Entries)
+	case eventWorkerActivity:
+		activity, ok := data.(workerActivityData)
+		if !ok {
+			return false
+		}
+		c.ApplyWorker(activity, ev.Time)
 	case eventTurnEnd:
 		c.FinishTurn()
 	case eventUserMessage:
@@ -187,7 +193,7 @@ func (a *ui) handleEvent(ev core.Event) {
 		a.exitArmed = false
 	}
 	switch ev.Type {
-	case eventMessageChunk, eventThoughtChunk, eventToolCall, eventToolCallUpdate, eventPlan:
+	case eventMessageChunk, eventThoughtChunk, eventToolCall, eventToolCallUpdate, eventPlan, eventWorkerActivity:
 		if a.run != nil {
 			a.activeRun = true
 		}
@@ -372,6 +378,7 @@ const (
 	eventThoughtChunk       = "thought_chunk"
 	eventToolCall           = "tool_call"
 	eventToolCallUpdate     = "tool_call_update"
+	eventWorkerActivity     = "worker_activity"
 	eventPlan               = "plan"
 	eventModeUpdate         = "mode_update"
 	eventUsage              = "usage"
@@ -529,6 +536,19 @@ type statusData struct {
 	Text string `json:"text"`
 }
 
+// workerActivityData is one live step of a worker run.
+type workerActivityData struct {
+	Worker  string `json:"worker"`
+	Label   string `json:"label"`
+	Done    bool   `json:"done"`
+	Summary string `json:"summary"`
+	Kind    string `json:"kind"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Text    string `json:"text"`
+	Failed  bool   `json:"failed"`
+}
+
 type widgetData struct {
 	Key   string   `json:"key"`
 	Lines []string `json:"lines"`
@@ -664,6 +684,8 @@ func decode(ev core.Event) any {
 		return decodeInto[statusData](raw, fallback)
 	case eventUIWidget:
 		return decodeInto[widgetData](raw, fallback)
+	case eventWorkerActivity:
+		return decodeInto[workerActivityData](raw, fallback)
 	case eventUIRequest:
 		return decodeInto[uiRequestData](raw, fallback)
 	case eventCheckStarted:

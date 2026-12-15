@@ -875,11 +875,7 @@ func RunScout(ctx context.Context, runner Runner, cfg WorkerConfig, params Scout
 		Env:          cfg.Env,
 		MaxTurns:     params.MaxTurn,
 		Deadline:     scoutTimeout,
-		OnTool: func(name, arguments string) {
-			if params.Feed != nil {
-				params.Feed.Add(Arrow + name + " " + clip(arguments, 120))
-			}
-		},
+		OnEvent:      params.Feed.Event,
 	}
 	if loop.MaxTurns <= 0 {
 		loop.MaxTurns = scoutMaxTurns

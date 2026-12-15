@@ -259,8 +259,8 @@ func NewStyles() Styles {
 			ListBullet:      fg(HexMDListBullet),
 		},
 		Diff: DiffStyles{
-			Added:   fg(HexDiffAdded),
-			Removed: fg(HexDiffRemoved),
+			Added:     fg(HexDiffAdded),
+			Removed:   fg(HexDiffRemoved),
 			Context:   fg(HexDiffContext),
 			AddedBg:   bg(HexDiffAddedBg),
 			RemovedBg: bg(HexDiffRemovedBg),

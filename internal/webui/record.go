@@ -133,6 +133,11 @@ func (r *record) finish() {
 }
 
 func (r *record) apply(ev core.Event) {
+	// Live worker steps are a terminal view; the web record keeps the
+	// orchestrator's history and would otherwise fill up with them.
+	if ev.Type == string(core.EventWorkerActivity) {
+		return
+	}
 	data := decodeEvent(ev)
 	r.mu.Lock()
 	defer r.mu.Unlock()

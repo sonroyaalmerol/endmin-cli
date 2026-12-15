@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -15,6 +14,9 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type Update func(text string)
@@ -169,8 +171,55 @@ func (f *Feed) Add(line string) {
 	}
 }
 
+// WorkerSink is implemented by a UI that shows worker output live.
+type WorkerSink interface {
+	WorkerActivity(WorkerActivity)
+}
+
+// WorkerActivity is one live step of a worker run, tagged with the run it
+// belongs to. Done marks the run's end, with Summary as its outcome.
+type WorkerActivity struct {
+	Worker  string `json:"worker"`
+	Label   string `json:"label"`
+	Done    bool   `json:"done,omitempty"`
+	Summary string `json:"summary,omitempty"`
+	llm.LoopEvent
+}
+
+// workerEventTextMax caps the text one live event carries: enough for a
+// full diff preview, small enough to keep the event stream light.
+const workerEventTextMax = 16 << 10
+
+// Event records one loop step: tool calls go to the activity log, and every
+// step reaches a UI that shows worker output live. A nil feed ignores it.
+func (f *Feed) Event(event llm.LoopEvent) {
+	if f == nil {
+		return
+	}
+	if event.Kind == llm.LoopToolStart {
+		f.Add(Arrow + event.Name + " " + clip(event.Text, 120))
+	}
+	if len(event.Text) > workerEventTextMax {
+		cut := strings.LastIndexByte(event.Text[:workerEventTextMax], '\n')
+		event.Text = event.Text[:max(cut, 0)] + "\n" + Ellipsis
+	}
+	f.sendActivity(WorkerActivity{LoopEvent: event})
+}
+
+func (f *Feed) sendActivity(activity WorkerActivity) {
+	sink, ok := f.ui.(WorkerSink)
+	if !ok {
+		return
+	}
+	activity.Worker, activity.Label = f.id, f.label
+	sink.WorkerActivity(activity)
+}
+
 func (f *Feed) Finish(summary string) {
-	f.finishOnce.Do(func() { f.finish(summary) })
+	f.finishOnce.Do(func() {
+		f.finish(summary)
+		f.sendActivity(WorkerActivity{Done: true, Summary: summary, LoopEvent: llm.LoopEvent{Failed: summary != FeedDone}})
+	})
 }
 
 func (f *Feed) finish(summary string) {

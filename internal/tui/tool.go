@@ -447,7 +447,7 @@ func (i *ToolItem) Render(width int) string {
 		if !i.expanded {
 			hint := ""
 			if remaining := len(rows) - limit; remaining > 0 {
-				more := fmt.Sprintf("… %d more lines", remaining)
+				more := "… " + plural(remaining, "more line", "more lines")
 				hint = FirstFit(body, more+" (click or ctrl+o)", more)
 			} else if headerClipped || rowsClipped {
 				hint = FirstFit(body, "… (click or ctrl+o)", "… ctrl+o", "…")
@@ -724,4 +724,161 @@ func syntaxStyle(t chroma.TokenType) (lipgloss.Style, bool) {
 		return color(HexCodeNumber)
 	}
 	return lipgloss.Style{}, true
+}
+
+// workerTailRows is how much of a running worker's transcript a collapsed
+// block shows: enough to follow along without pushing the rest off screen.
+const workerTailRows = 12
+
+// WorkerItem is one worker run shown live: its reasoning, text and tool calls
+// rendered by a nested transcript with the same blocks as the main one.
+type WorkerItem struct {
+	chatBase
+	worker   string
+	label    string
+	inner    *Chat
+	tools    int
+	summary  string
+	done     bool
+	failed   bool
+	started  time.Time
+	ended    time.Time
+	now      time.Time
+	expanded bool
+}
+
+func NewWorkerItem(c *Common, md *Markdown, model string, activity workerActivityData, expanded, hideThinking bool, at time.Time) *WorkerItem {
+	inner := NewChat(c)
+	inner.SetGap(0)
+	inner.SetOptions(expanded, hideThinking)
+	return &WorkerItem{chatBase: newBase(c, md, model), worker: activity.Worker, label: activity.Label, inner: inner, started: at, now: at, expanded: expanded}
+}
+
+func (i *WorkerItem) Kind() string {
+	return "worker"
+}
+
+func (i *WorkerItem) Text() string {
+	return i.label + "\n" + i.summary
+}
+
+// Apply adds one worker step to the nested transcript.
+func (i *WorkerItem) Apply(activity workerActivityData, at time.Time) {
+	i.now = at
+	i.inner.SetNow(at)
+	switch {
+	case activity.Done:
+		i.done, i.failed, i.summary, i.ended = true, activity.Failed, activity.Summary, at
+		i.inner.FinishTurn()
+		i.SetFinal(true)
+	case activity.Kind == "thinking":
+		i.inner.AppendThinking(activity.Text)
+	case activity.Kind == "text":
+		i.inner.PushAssistant(activity.Text)
+	case activity.Kind == "tool":
+		i.tools++
+		i.inner.ApplyTool(ToolCall{ToolCallID: activity.ID, Title: activity.Name, Status: acp.ToolStatusInProgress, RawInput: rawArgs(activity.Text)}, at)
+	case activity.Kind == "result":
+		status := acp.ToolStatusCompleted
+		if activity.Failed {
+			status = acp.ToolStatusFailed
+		}
+		output, err := json.Marshal(activity.Text)
+		if err != nil {
+			return
+		}
+		i.inner.ApplyTool(ToolCall{ToolCallID: activity.ID, Status: status, RawOutput: output}, at)
+	}
+	i.inner.RevealAll()
+	i.Bump()
+}
+
+// rawArgs keeps a model's tool arguments when they are a JSON object, so the
+// header can show the key argument; anything else is dropped.
+func rawArgs(text string) json.RawMessage {
+	if !json.Valid([]byte(text)) || !strings.HasPrefix(strings.TrimSpace(text), "{") {
+		return nil
+	}
+	return json.RawMessage(text)
+}
+
+func (i *WorkerItem) CanFinalize() bool {
+	return i.done
+}
+
+func (i *WorkerItem) Spinning() bool {
+	return !i.done
+}
+
+func (i *WorkerItem) Advance(now time.Time) {
+	i.now = now
+	i.inner.Advance(now)
+	i.Bump()
+}
+
+func (i *WorkerItem) SetExpanded(expanded bool) {
+	if i.expanded == expanded {
+		return
+	}
+	i.expanded = expanded
+	i.inner.SetOptions(expanded, i.inner.hideThink)
+	i.Bump()
+}
+
+func (i *WorkerItem) Toggle() bool {
+	i.SetExpanded(!i.expanded)
+	return true
+}
+
+func (i *WorkerItem) Render(width int) string {
+	return i.render(width, func(w int) string {
+		st := i.common.Styles
+		icon := st.Base.Accent.Render(SpinnerFrame(i.now))
+		if i.done {
+			icon = st.Base.Success.Render("●")
+			if i.failed {
+				icon = st.Base.Error.Render("●")
+			}
+		}
+		end := i.now
+		if i.done {
+			end = i.ended
+		}
+		stats := fmt.Sprintf(" · %s · %.0fs", plural(i.tools, "tool use", "tool uses"), max(end.Sub(i.started), 0).Seconds())
+		lines := []string{Fit(icon+" "+st.Tool.Title.Render(i.label)+st.Base.Dim.Render(stats), w)}
+		body := toolBodyWidth(w)
+		pad := strings.Repeat(" ", ansi.StringWidth(toolConnector))
+		var rows []string
+		if transcript := i.inner.Render(body + Gutter); transcript != "" && (i.expanded || !i.done) {
+			for _, row := range strings.Split(transcript, "\n") {
+				rows = append(rows, strings.TrimPrefix(row, strings.Repeat(" ", Gutter)))
+			}
+		}
+		hidden := 0
+		if !i.expanded && len(rows) > workerTailRows {
+			hidden = len(rows) - workerTailRows
+			rows = rows[hidden:]
+		}
+		if hidden > 0 {
+			rows = append([]string{st.Base.Dim.Render(Fit(fmt.Sprintf("… %d earlier lines (click or ctrl+o)", hidden), body))}, rows...)
+		}
+		if i.done {
+			summary := st.Tool.Preview
+			if i.failed {
+				summary = st.Base.Error
+			}
+			rows = append(rows, summary.Render(Fit(i.summary, body)))
+			if !i.expanded && i.inner.Len() > 0 {
+				rows = append(rows, st.Base.Dim.Render(Fit("… (click or ctrl+o)", body)))
+			}
+		}
+		for n, row := range rows {
+			lead := pad
+			if n == 0 {
+				lead = st.Base.Dim.Render(toolConnector)
+			}
+			lines = append(lines, lead+row)
+		}
+		return strings.Join(lines, "\n")
+	})
 }

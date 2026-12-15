@@ -565,3 +565,29 @@ func TestFetchCancelled(t *testing.T) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
 }
+
+func TestLoopReportsEachToolCallAndItsFailure(t *testing.T) {
+	_, hts := newScript(t, func(index int, _ map[string]any) string {
+		if index == 0 {
+			return toolReply("call_a", llm.ReadFileToolName, `{"path":"missing.txt"}`)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	var events []llm.LoopEvent
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *llm.Loop) {
+		l.OnEvent = func(event llm.LoopEvent) { events = append(events, event) }
+	})
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("events = %+v, want the call and its result", events)
+	}
+	start, result := events[0], events[1]
+	if start.Kind != llm.LoopToolStart || start.ID != "call_a" || start.Text != `{"path":"missing.txt"}` {
+		t.Fatalf("start = %+v", start)
+	}
+	if result.Kind != llm.LoopToolResult || result.ID != "call_a" || !result.Failed || result.Text == "" {
+		t.Fatalf("result = %+v, want a failed result for the same call", result)
+	}
+}

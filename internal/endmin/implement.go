@@ -241,13 +241,11 @@ func runLLMImplementer(ctx context.Context, client *llm.Client, ref spec.ModelRe
 		ShellGuard:   guard,
 		MaxTurns:     llm.DefaultMaxTurns,
 		Deadline:     implementerTimeout,
-		OnTool: func(name, arguments string) {
-			if name == llm.WriteToolName || name == llm.EditToolName || name == llm.EditFileToolName {
+		OnEvent: func(event llm.LoopEvent) {
+			if event.Kind == llm.LoopToolStart && (event.Name == llm.WriteToolName || event.Name == llm.EditToolName || event.Name == llm.EditFileToolName) {
 				edits++
 			}
-			if feed != nil {
-				feed.Add(Arrow + name + " " + clip(arguments, 120))
-			}
+			feed.Event(event)
 		},
 	}
 	output, err := loop.Run(ctx)

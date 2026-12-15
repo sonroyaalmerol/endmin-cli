@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -518,5 +521,34 @@ func TestGoldenToolDiff(t *testing.T) {
 			}))
 			checkGolden(t, goldenName("tool-diff", width), tr.render())
 		})
+	}
+}
+
+func TestGoldenWorker(t *testing.T) {
+	steps := []endmin.WorkerActivity{
+		{LoopEvent: llm.LoopEvent{Kind: llm.LoopThinking, Text: "Find where the retry loop checks the context."}},
+		{LoopEvent: llm.LoopEvent{Kind: llm.LoopToolStart, ID: "1", Name: "scout_read", Text: `{"path":"retry.go"}`}},
+		{LoopEvent: llm.LoopEvent{Kind: llm.LoopToolResult, ID: "1", Text: "package retry\n\nfunc Do(ctx context.Context) error {\n\treturn nil\n}"}},
+		{LoopEvent: llm.LoopEvent{Kind: llm.LoopText, Text: "The loop never checks **ctx**."}},
+		{LoopEvent: llm.LoopEvent{Kind: llm.LoopToolStart, ID: "2", Name: "scout_search", Text: `{"query":"ctx.Err"}`}},
+	}
+	for _, done := range []bool{false, true} {
+		name := map[bool]string{false: "worker-live", true: "worker-done"}[done]
+		for _, width := range goldenWidths {
+			t.Run(goldenName(name, width), func(t *testing.T) {
+				tr := newGoldenTranscript(width)
+				at := fixedNow()
+				events := slices.Clone(steps)
+				if done {
+					events = append(events, endmin.WorkerActivity{Done: true, Summary: "failed: out of turns", LoopEvent: llm.LoopEvent{Failed: true}})
+				}
+				for _, step := range events {
+					step.Worker, step.Label = "scout-1", "Scout glm-5.3"
+					at = at.Add(time.Second)
+					tr.apply(core.Event{Type: eventWorkerActivity, Time: at, Data: step})
+				}
+				checkGolden(t, goldenName(name, width), tr.render())
+			})
+		}
 	}
 }

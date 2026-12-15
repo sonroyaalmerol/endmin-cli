@@ -76,6 +76,40 @@ func AllowAll(context.Context, ToolCall) error {
 	return nil
 }
 
+// LoopEvent kinds.
+const (
+	LoopThinking   = "thinking"
+	LoopText       = "text"
+	LoopToolStart  = "tool"
+	LoopToolResult = "result"
+)
+
+// LoopEvent is one step of a worker run: the model's reasoning or text, a
+// tool call it made, or that call's result.
+type LoopEvent struct {
+	Kind   string `json:"kind"`
+	ID     string `json:"id,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Text   string `json:"text,omitempty"`
+	Failed bool   `json:"failed,omitempty"`
+}
+
+func (l *Loop) emit(event LoopEvent) {
+	if l.OnEvent != nil {
+		l.OnEvent(event)
+	}
+}
+
+// emitResponse reports what the model said in a turn, before its tool calls.
+func (l *Loop) emitResponse(response ChatResponse) {
+	if text := strings.TrimSpace(response.Reasoning); text != "" {
+		l.emit(LoopEvent{Kind: LoopThinking, Text: text})
+	}
+	if text := strings.TrimSpace(response.Content); text != "" {
+		l.emit(LoopEvent{Kind: LoopText, Text: text})
+	}
+}
+
 type Loop struct {
 	Client       *Client
 	Model        spec.ModelRef
@@ -89,10 +123,11 @@ type Loop struct {
 	Env          []string
 	Gate         Gate
 	ShellGuard   string
-	OnTool       func(name, arguments string)
-	MaxTurns     int
-	MaxTokens    int
-	Deadline     time.Duration
+	// OnEvent receives each step of the run as it happens, for live display.
+	OnEvent   func(LoopEvent)
+	MaxTurns  int
+	MaxTokens int
+	Deadline  time.Duration
 	// CacheRetention selects the prompt cache lifetime for every turn of the
 	// run. A zero value keeps the short-lived default.
 	CacheRetention string
@@ -177,6 +212,7 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 			return spec.StageOutput{}, err
 		}
 		ids.normalize(response.ToolCalls)
+		l.emitResponse(response)
 		messages = append(messages, assistantMessage(response))
 		if len(response.ToolCalls) == 0 {
 			messages = append(messages, submitNudge())
@@ -339,30 +375,37 @@ func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.S
 	if !ok {
 		return spec.StageOutput{}, false, toolText(fmt.Errorf("%w: %s", ErrUnknownTool, call.Name)), nil
 	}
-	if l.OnTool != nil {
-		l.OnTool(call.Name, call.Arguments)
+	l.emit(LoopEvent{Kind: LoopToolStart, ID: call.ID, Name: call.Name, Text: call.Arguments})
+	text, err := l.execTool(ctx, tool, call)
+	if err != nil {
+		text = toolText(err)
+	} else {
+		text = ClipToolText(text)
 	}
+	l.emit(LoopEvent{Kind: LoopToolResult, ID: call.ID, Name: call.Name, Text: text, Failed: err != nil})
+	return spec.StageOutput{}, false, text, nil
+}
+
+// execTool runs one call past the shell guard and the gate; every refusal
+// comes back as an error the model reads as the tool's result.
+func (l *Loop) execTool(ctx context.Context, tool Tool, call ToolCall) (string, error) {
 	if call.Name == BashToolName {
 		var parsed bashArgs
 		if err := DecodeArgs(json.RawMessage(call.Arguments), &parsed); err == nil && strings.TrimSpace(parsed.Command) != "" {
 			if notices, deny := ShellGuardCheck(l.ShellGuard, parsed.Command); deny {
-				return spec.StageOutput{}, false, toolText(errors.New(strings.Join(notices, "\n"))), nil
+				return "", errors.New(strings.Join(notices, "\n"))
 			}
 		}
 	}
 	if gatedTool(call.Name) {
 		if l.Gate == nil {
-			return spec.StageOutput{}, false, toolText(ErrToolNotPermitted), nil
+			return "", ErrToolNotPermitted
 		}
 		if err := l.Gate(ctx, call); err != nil {
-			return spec.StageOutput{}, false, toolText(err), nil
+			return "", err
 		}
 	}
-	text, err := tool.Run(ctx, json.RawMessage(call.Arguments))
-	if err != nil {
-		return spec.StageOutput{}, false, toolText(err), nil
-	}
-	return spec.StageOutput{}, false, ClipToolText(text), nil
+	return tool.Run(ctx, json.RawMessage(call.Arguments))
 }
 
 func (l *Loop) submit(schema spec.Schema, call ToolCall, repairs *int) (spec.StageOutput, bool, string, error) {

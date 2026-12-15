@@ -324,6 +324,24 @@ func (c *Chat) ApplyTool(call ToolCall, at time.Time) {
 	c.Append(item)
 }
 
+// ApplyWorker routes one live worker step to that worker's block, opening a
+// new block when the run has none still live.
+func (c *Chat) ApplyWorker(activity workerActivityData, at time.Time) {
+	at = eventTime(at)
+	for _, item := range slices.Backward(c.l.Items()) {
+		if worker, ok := item.(*WorkerItem); ok && !worker.Final() && worker.worker == activity.Worker {
+			worker.Apply(activity, at)
+			return
+		}
+	}
+	if activity.Done {
+		return
+	}
+	worker := NewWorkerItem(c.common, c.md, c.current, activity, c.expand, c.hideThink, at)
+	worker.Apply(activity, at)
+	c.Append(worker)
+}
+
 func (c *Chat) latestTool(requireEmptyID bool) *ToolItem {
 	items := c.l.Items()
 	for _, item := range slices.Backward(items) {
