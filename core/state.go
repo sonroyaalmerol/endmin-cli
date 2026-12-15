@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 type runQueue struct {

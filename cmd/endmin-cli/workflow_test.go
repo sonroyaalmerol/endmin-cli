@@ -11,7 +11,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 type treeFile struct {

@@ -8,7 +8,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"maps"
 	"os/exec"
 	"path/filepath"

@@ -17,10 +17,10 @@ import (
 	"github.com/mattn/go-isatty"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	tuipkg "github.com/sonroyaalmerol/endmin-cli/internal/tui"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/remote"
 )
 
 var version = "dev"

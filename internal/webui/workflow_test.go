@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 const workflowSeedTask = "inspect the workflow store\n\nsecond line"

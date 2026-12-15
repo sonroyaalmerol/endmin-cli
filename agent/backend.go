@@ -1,4 +1,5 @@
-// Package backend treats every model source as the same thing: a provider of
+// Package agent runs the models a session talks to. It treats every model
+// source as the same thing: a provider of
 // models that can list what it offers, say whether a model is runnable, build a
 // runtime for it and run a worker on it. Antigravity, plain HTTP APIs and ACP
 // subprocess agents differ only in how those four questions are answered, so

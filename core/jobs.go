@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"strings"
 	"sync"
 	"time"

@@ -16,8 +16,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/ops"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 )
 
 const opsPrompt = "You run the ops workflow."

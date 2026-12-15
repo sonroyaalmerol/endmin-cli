@@ -59,18 +59,22 @@ Every flag overrides its setting for one process only; the settings database sta
 - `acp` — ACP transport, types, client handlers and process hosting.
 - `agent` — per-session runtimes and backends (`acp`, `agy`, in-process `api`): prompt lifecycle, event bus, permission policy chain, file access confinement.
 - `core` — public embeddable API and workflow host: runs, events, steering, follow-ups, permissions, stage policy, the JSON-RPC stdio server.
-- `internal/workflow` — the runtime every workflow type shares: run store, virtual file system, checks and code graph.
-- `internal/workflow/adapter` — the contract between the host and a workflow type: `Type`, `Deps` and the `Driver` the host talks to.
-- `internal/workflow/stages/*` — reusable stages (`research`, `design`, `plan`, `execute`), each with its name, handoff file and contract.
-- `internal/workflow/coding` — the coding workflow: Research → Design → Plan → Execute over a Git repository. Its engine owns the tools, commands, stage transitions, the output judge, the discovery, implementation and refine workers, the worker briefs and the routing prompt.
-- `internal/workflow/ops` — the ops workflow: operating live systems, this machine or hosts over ssh. It has no stages and only puts the reusable pieces below together.
-- `internal/workflow/toolkit` — turns a list of tools into a `Driver`, blocks agent tool kinds such as `bash` under any alias, and compacts command output; also the `secret_request` tool.
-- `internal/workflow/remote` — runs commands on a target, local or over ssh: profiles each target's OS, login shell, dialect (POSIX sh or PowerShell), sudo mode and installed tools; binds secrets on standard input; handles ssh passwords through an askpass helper and sudo passwords through the vault.
-- `internal/workflow/readonly` — the strict read-only check for sh and PowerShell command lines, and the list of programs a command runs.
-- `internal/workflow/opstools` — read-only tools over `remote`: `ops_targets`, `ops_manual`, `ops_exec`, `kubectl_read`, `http_check`, `net_check`.
-- `internal/workflow/changeplan` — `change_plan`, the one path for changes: approval, step-by-step apply with checks, rollback, risk gate and audit log.
-- `internal/workflow/delegate` — hands a task to a worker model running its own tool loop over any toolkit tools, with failover down the worker chain.
-- `internal/workflow/execrun` — the local process runner every workflow uses.
+- `internal/workflow` — workflows:
+  - `adapter` — the contract between the host and a workflow type: `Type`, `Deps` and the `Driver` the host talks to.
+  - `types/coding` — Research → Design → Plan → Execute over a Git repository. Its engine owns the tools, commands, stage transitions, the output judge, the discovery, implementation and refine workers, the worker briefs and the routing prompt.
+  - `types/ops` — operating live systems, this machine or hosts over ssh. It has no stages and only puts the reusable pieces below together.
+  - `stages/*` — reusable stages (`research`, `design`, `plan`, `execute`), each with its name, handoff file and contract.
+  - `tools/toolkit` — turns a list of tools into a `Driver`, blocks agent tool kinds such as `bash` under any alias, and compacts command output; also the `secret_request` tool.
+  - `tools/opstools` — read-only tools over `command/remote`: `ops_targets`, `ops_manual`, `ops_exec`, `kubectl_read`, `http_check`, `net_check`.
+  - `tools/changeplan` — `change_plan`, the one path for changes: approval, step-by-step apply with checks, rollback, risk gate and audit log.
+  - `tools/delegate` — hands a task to a worker model running its own tool loop over any toolkit tools, with failover down the worker chain.
+  - the package itself is the runtime of staged runs: run store, virtual file system, checks and code graph.
+- `internal/command` — running programs:
+  - `execrun` — processes on this machine.
+  - `remote` — shell commands on a target, local or over ssh: profiles each target's OS, login shell, dialect (POSIX sh or PowerShell), sudo mode and installed tools; binds secrets on standard input; settles host keys, ssh passwords and sudo passwords with the user.
+  - `readonly` — the strict read-only check for sh and PowerShell command lines, and the list of programs a command runs.
+- `internal/modelio` — the one gate everything a model reads passes, and the `Middleware` interface to add to it.
+- `internal/secrets` — the middleware that keeps secrets out of what models read, and the session's vault; `scan` finds strings that look like secrets.
 - `internal/memory` — persistent user and repo memory: curated instructions and rules, an auto-learned topic index, the run journal and its consolidator, and the compaction-surviving renderer.
 - `internal/spec` — stage graph, schemas, model config and ports. Standard library only.
 - `internal/llm` — in-process OpenAI-compatible and Anthropic clients, worker tools, failover and the MCP server.
@@ -79,9 +83,9 @@ Every flag overrides its setting for one process only; the settings database sta
 - `internal/tui`, `internal/webui` — the terminal and web frontends.
 - `cmd/endmin-cli`, `cmd/endmin-web` — the two binaries.
 
-`internal/spec` is a stdlib-only leaf. `acp` depends only on `internal/base`; `agent` never imports a workflow type, and only `core` imports the workflow types, through the one registry line in `core/core.go`. The ops building blocks import neither workflow type, so any type can offer them.
+`internal/spec` is a stdlib-only leaf. `acp` depends only on `internal/base`; `agent` never imports a workflow type, and only `core` imports the workflow types, through the one registry line in `core/core.go`. `internal/command`, `internal/secrets` and `internal/modelio` know nothing of workflows, and `workflow/tools` nothing of the types that use it. `internal/lint` fails the tests when a package points the wrong way or lacks a description.
 
-**Adding a workflow type.** A new type, such as a sysadmin or R&D workflow, is a package under `internal/workflow` whose `Type()` returns an `adapter.Type`: a name, a routing prompt, a contract tree built with `workflow.ContractFS` from the stages it reuses and its own worker briefs, and a `New` that builds its `adapter.Driver`. Add it to `builtinTypes` in `core/core.go`, and it is selectable with the `default.workflow` setting, a task's `workflowType`, or `/switch-workflow <type>` in a session (with no type it lists them). Give it a one-sentence `Description`: the classifier model reads it to decide where a request belongs. A session's first message moves to a clearly better type by itself, with a notice saying why and how to go back; a later message asks first, because a switch starts a fresh agent session without the conversation so far, and a type the user turned down is not offered again. Neither happens when the caller chose the type or the session is not interactive. The footer always names the current type. `/switch-workflow` works before the first message and during a run, where it offers to stop the run and carry the request over. Every switch restarts the agent process, because agents such as agy read the tool list once per process. The run store and run state still assume the four standard stages, in that order; a type with a different sequence needs those generalised first.
+**Adding a workflow type.** A new type, such as a sysadmin or R&D workflow, is a package under `internal/workflow/types` whose `Type()` returns an `adapter.Type`: a name, a routing prompt, a contract tree built with `workflow.ContractFS` from the stages it reuses and its own worker briefs, and a `New` that builds its `adapter.Driver`. Add it to `builtinTypes` in `core/core.go`, and it is selectable with the `default.workflow` setting, a task's `workflowType`, or `/switch-workflow <type>` in a session (with no type it lists them). Give it a one-sentence `Description`: the classifier model reads it to decide where a request belongs. A session's first message moves to a clearly better type by itself, with a notice saying why and how to go back; a later message asks first, because a switch starts a fresh agent session without the conversation so far, and a type the user turned down is not offered again. Neither happens when the caller chose the type or the session is not interactive. The footer always names the current type. `/switch-workflow` works before the first message and during a run, where it offers to stop the run and carry the request over. Every switch restarts the agent process, because agents such as agy read the tool list once per process. The run store and run state still assume the four standard stages, in that order; a type with a different sequence needs those generalised first.
 
 ## Providers & Configuration
 
@@ -111,6 +115,18 @@ A first message that is clearly ops work, `/switch-workflow ops`, or `default.wo
 - **The worker does the work.** When the `implementer` role has an API model, the primary model gets only `ops_worker`, `ops_targets`, `ops_manual`, `change_plan` and `secret_request`, and hands tasks to the worker, which has every read tool and its own `change_plan`. The worker's plans still need the user's approval, and it cannot propose extremely risky ones (deleting data, disks or volumes, rebooting, cutting network or login access, destroying cloud or cluster resources): those come back to the primary model with the worker's evidence. Without a worker model the primary model gets the read tools itself.
 - **Secrets never reach the model.** `secret_request` asks the user in a masked dialog; the model writes `{{secret:NAME}}`, the value is bound as a shell variable on the script's standard input, never in arguments, and every tool result has it replaced by the placeholder again. Values live in memory for the session only; `ENDMIN_SECRET_<NAME>` supplies one without a UI. When an ssh host refuses keys and the agent, the user is asked for the password and `endmin-cli` serves it to ssh as its askpass program; when sudo needs a password, it is checked before the command runs and fed to `sudo -S`. A password is kept for the session once accepted; a refused one is forgotten and asked for again, three times at most. Connections to a host are shared for five minutes under `<agentDir>/ssh`.
 - **Host keys are the user's call.** When ssh does not know a host, or the host's key has changed, the harness asks before anything is sent: it shows the fingerprint the host presents next to the saved one, offers refusing first when the key changed, and on approval saves exactly that key in the user's `known_hosts` (`ssh-keygen` keeps the previous file as `known_hosts.old`). Without someone to ask, the host is refused.
+
+## Secrets and the Models
+
+Everything a model reads passes one gate (`internal/modelio`), installed where text leaves the harness: the model API client, agent sessions (system prompt, prompts, steering, file reads), the tool bridge (results, errors, progress) and the prompts of worker processes. `core.WithModelInput` adds middleware of your own; the first one is always the secret filter, which works by fixed rules and never asks a model:
+
+- **Known secrets are replaced** by a placeholder, `{{secret:NAME}}`: what you typed into a secret prompt, the harness's own provider keys, and what you confirmed. Base64, URL and JSON forms of a value are covered, and the single lines of a private key.
+- **Strings that look like secrets are put to you.** The rules know the key formats of some 440 services (from [betterleaks](https://github.com/betterleaks/betterleaks), MIT; its scripts that send a key to its provider are left out), private keys, password hashes, passwords in URLs, headers and command lines, and values assigned to names such as `password`. The question shows where the string is and a masked preview. Until you answer, or when nobody can, the string is hidden.
+- **"It is not a secret" is remembered** for later sessions as a keyed hash in `<agentDir>/not-secrets.json`. Secrets are never written to disk.
+- **`/secrets`** lists what was flagged and changes any answer, hides a string the rules missed, and forgets the remembered answers.
+- **Files stay intact.** When a model edits a file it saw with placeholders, the real values are put back, but only in a file that already holds them. A value found in output cannot be used in commands until you allow it.
+
+Two limits: a random string with nothing around it to say what it is, such as a bare hash, is not flagged, and an agy worker of the coding workflow reads files with its own tools, where the harness sees only the prompt.
 
 ## Workflow Pipeline & Governance
 

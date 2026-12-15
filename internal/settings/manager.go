@@ -1,4 +1,6 @@
-// Package agyinstall keeps the agy CLI installed and up to date through the
+// Package settings is what the user configured, in one database under the agent
+// directory: settings, provider keys, models and saved sessions. Its Manager
+// keeps the agy CLI installed and up to date through the
 // official installer published at https://antigravity.google/cli.
 //
 // It deliberately avoids reimplementing the manifest and tarball logic of the

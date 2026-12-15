@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,14 +18,15 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
 
-// operator answers questions about secrets: replies are tried in order, each
+// answerer answers questions about secrets: replies are tried in order, each
 // as a prefix of an option; the last one repeats.
-type operator struct {
+type answerer struct {
 	mu        sync.Mutex
 	host      *Host
 	replies   []string
@@ -33,7 +35,7 @@ type operator struct {
 	hold      bool
 }
 
-func (o *operator) sink(event HostEvent) {
+func (o *answerer) sink(event HostEvent) {
 	request, ok := event.Data.(uiRequest)
 	if event.Type != EventUIRequest || !ok {
 		return
@@ -62,21 +64,35 @@ func (o *operator) sink(event HostEvent) {
 	}
 }
 
-func (o *operator) asked() []string {
+func (o *answerer) asked() []string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return slices.Clone(o.questions)
 }
 
-func (o *operator) reply(replies ...string) {
+func (o *answerer) reply(replies ...string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.replies = replies
 }
 
-func screened(t *testing.T, mutate func(*Options), replies ...string) (*hostFixture, *operator) {
+// The answers, as the questions offer them.
+const (
+	hideOne          = "Hide it from the model"
+	allowOne         = "It is not a secret"
+	askEach          = "Decide one by one"
+	useSecret        = "Allow it in commands"
+	keepHidden       = "Don't allow it"
+	secretsShow      = "Let the model see it"
+	secretsHide      = "Hide it from the model"
+	secretsAddOption = "Hide another string"
+	secretsDone      = "Done"
+	notSecretsFile   = "not-secrets.json"
+)
+
+func screened(t *testing.T, mutate func(*Options), replies ...string) (*hostFixture, *answerer) {
 	t.Helper()
-	o := &operator{replies: replies}
+	o := &answerer{replies: replies}
 	f := newFixture(t, func(opts *Options) {
 		opts.HasUI, opts.Events = true, o.sink
 		if mutate != nil {
@@ -146,7 +162,7 @@ func TestNotASecretIsRememberedAcrossSessionsWithoutItsValue(t *testing.T) {
 	if err != nil || strings.Contains(string(saved), "tr0ub4dor") {
 		t.Fatalf("saved %s, %v", saved, err)
 	}
-	vault := newSecretVault(f.host) // what the next session starts with
+	vault := newVault(f.host) // what the next session starts with
 	if got := vault.ToModel(t.Context(), modelio.Input{Text: envFile, Urgent: true}); got != envFile {
 		t.Fatalf("the next session hides it again: %q", got)
 	}
@@ -282,7 +298,7 @@ func TestSecretsCommandChangesADecision(t *testing.T) {
 	if got := screen(); strings.Contains(got, "tr0ub4dor") {
 		t.Fatalf("hidden again, yet the model gets %q", got)
 	}
-	if newSecretVault(f.host).ToModel(t.Context(), modelio.Input{Text: envFile, Urgent: true}) == envFile {
+	if newVault(f.host).ToModel(t.Context(), modelio.Input{Text: envFile, Urgent: true}) == envFile {
 		t.Fatal("the earlier answer is still remembered")
 	}
 	o.typed = "Project Bluebird"
@@ -309,7 +325,7 @@ func TestParallelReadersWaitForOneAnswer(t *testing.T) {
 }
 
 func BenchmarkScreenCleanHistory(b *testing.B) {
-	vault := newSecretVault(&Host{})
+	vault := secrets.NewKeeper(nil, b.TempDir(), slog.New(slog.DiscardHandler))
 	text := strings.Repeat("plain output line 42 with nothing of note in it at all\n", 1000)
 	b.SetBytes(int64(len(text)))
 	b.ReportAllocs()

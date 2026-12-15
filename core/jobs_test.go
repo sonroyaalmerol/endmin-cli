@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 func slowJob(h *Host, id string, release <-chan struct{}) *bridgeJob {

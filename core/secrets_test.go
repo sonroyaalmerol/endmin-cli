@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"strings"
 	"sync"
 	"testing"
@@ -29,7 +30,7 @@ func (a *secretAnswerer) sink(event HostEvent) {
 	}
 }
 
-func vaultFixture(t *testing.T, value string) (*secretVault, *secretAnswerer) {
+func vaultFixture(t *testing.T, value string) (*secrets.Keeper, *secretAnswerer) {
 	t.Helper()
 	answers := &secretAnswerer{value: value}
 	f := newFixture(t, func(opts *Options) { opts.HasUI = true; opts.Events = answers.sink })
@@ -50,7 +51,7 @@ func TestVaultAsksOnceAndRedactsTheValue(t *testing.T) {
 		t.Fatalf("asked %d times, want once per session", answers.asked)
 	}
 	got := vault.Redact("psql: password s3cr3t-pass rejected")
-	if strings.Contains(got, "s3cr3t-pass") || !strings.Contains(got, SecretPlaceholder("db_password")) {
+	if strings.Contains(got, "s3cr3t-pass") || !strings.Contains(got, secrets.Placeholder("db_password")) {
 		t.Fatalf("Redact = %q", got)
 	}
 }
@@ -70,7 +71,7 @@ func TestVaultRejectsValuesItCannotRedactSafely(t *testing.T) {
 	for _, tc := range []struct {
 		value string
 		want  error
-	}{{"abc", ErrSecretShort}, {"two\nlines", ErrSecretNewline}} {
+	}{{"abc", secrets.ErrSecretShort}, {"two\nlines", secrets.ErrSecretNewline}} {
 		vault, _ := vaultFixture(t, tc.value)
 		if err := vault.Ask(t.Context(), "pw", "test"); !errors.Is(err, tc.want) {
 			t.Fatalf("Ask(%q) err = %v, want %v", tc.value, err, tc.want)
@@ -80,7 +81,7 @@ func TestVaultRejectsValuesItCannotRedactSafely(t *testing.T) {
 		}
 	}
 	vault, _ := vaultFixture(t, "fine-value")
-	if err := vault.Ask(t.Context(), "bad name!", "test"); !errors.Is(err, ErrSecretName) {
+	if err := vault.Ask(t.Context(), "bad name!", "test"); !errors.Is(err, secrets.ErrSecretName) {
 		t.Fatalf("Ask with a bad name err = %v", err)
 	}
 }

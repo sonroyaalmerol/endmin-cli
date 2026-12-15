@@ -1,11 +1,9 @@
 package adapter
 
 import (
-	"context"
 	"encoding/json"
-	"io"
-	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/command"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -89,26 +87,10 @@ type CommandSpec struct {
 	Description string `json:"description"`
 }
 
-// RunOpts configures one command a Runner starts.
-type RunOpts struct {
-	Env       []string
-	Cwd       string
-	Stdin     io.Reader
-	Timeout   time.Duration
-	Idle      time.Duration
-	MaxBuffer int
-}
-
-// Result is how a command a Runner started ended.
-type Result struct {
-	Stdout    string
-	Stderr    string
-	Code      int
-	Killed    bool
-	Truncated bool
-}
-
-// Runner starts the commands a workflow needs, such as git and test runs.
-type Runner interface {
-	Run(ctx context.Context, name string, args []string, opts RunOpts, onLine func(string)) (Result, error)
-}
+// The types a Runner works with, so that a workflow type needs only this
+// package.
+type (
+	Runner  = command.Runner
+	RunOpts = command.RunOpts
+	Result  = command.Result
+)

@@ -23,8 +23,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 const (
@@ -210,7 +211,7 @@ type Host struct {
 	// toModel is what everything passes that a model of this session reads.
 	toModel *modelio.Gate
 	// vault holds the secrets the user typed; it is never written anywhere.
-	vault *secretVault
+	vault *secrets.Keeper
 	opts  Options
 	log   *slog.Logger
 
@@ -352,8 +353,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		ledger:        llm.NewFailoverLedger(nil),
 		now:           time.Now,
 	}
-	host.vault = newSecretVault(host)
-	host.vault.protectProviderKeys()
+	host.vault = newVault(host)
 	host.toModel = modelio.NewGate(append([]modelio.Middleware{host.vault}, opts.ToModel...)...)
 	if rt != nil {
 		host.runtimes[primaryRuntimeKey] = &hostRuntime{profile: opts.AgentProfile, rt: rt}

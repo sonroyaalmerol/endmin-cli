@@ -4,7 +4,7 @@
 // a workflow type decides what a session works through: its stages, tools and
 // routing prompt. A type plugs in by returning a Type whose New builds a
 // Driver, and the host only ever talks to that Driver. The coding workflow in
-// internal/workflow/coding is one such type; another workflow lives in its own
+// internal/workflow/types/coding is one such type; another workflow lives in its own
 // package beside it and reuses the stage packages under internal/workflow/stages.
 package adapter
 
@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
@@ -67,27 +68,10 @@ type Deps struct {
 	// Events forwards a driver event to the host's clients.
 	Events func(kind string, data any)
 	// Vault holds the secrets the user typed in this session.
-	Vault Vault
+	Vault secrets.Vault
 	// ToModel is what everything the type hands a model directly, such as a
 	// worker's prompt, has to pass. Tool results pass it on their way out.
 	ToModel *modelio.Gate
-}
-
-// Vault holds secrets the user typed for this session. Values live only in
-// host memory: a model sees a secret as its placeholder, {{secret:NAME}}, a
-// tool binds the value into the process it starts, and every tool result the
-// host returns has the values replaced by their placeholders again.
-type Vault interface {
-	// Ask prompts the user for the secret name with masked input, saying
-	// why it is needed, unless the session already holds it.
-	Ask(ctx context.Context, name, purpose string) error
-	// Value is the secret's value, for a tool to bind into a process.
-	Value(name string) (string, bool)
-	// Forget drops a value that turned out to be wrong, so the next Ask
-	// prompts again.
-	Forget(name string)
-	// Redact replaces every held value in text with its placeholder.
-	Redact(text string) string
 }
 
 // Driver runs one session of a workflow type. The host calls it on every
