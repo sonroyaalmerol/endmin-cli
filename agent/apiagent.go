@@ -74,7 +74,10 @@ type APIOptions struct {
 	MaxTurns      int
 	Logger        *slog.Logger
 	ContextWindow func(model string) int
-	Dial          func(ctx context.Context, server acp.McpServer, cwd string) (io.ReadCloser, io.WriteCloser, func() error, error)
+	// Now is the clock the prompt-cache TTL is measured with. Nil means
+	// time.Now; tests inject one to step past the TTL.
+	Now  func() time.Time
+	Dial func(ctx context.Context, server acp.McpServer, cwd string) (io.ReadCloser, io.WriteCloser, func() error, error)
 }
 
 type Completer interface {
@@ -128,6 +131,9 @@ type session struct {
 	// compactionGen grows on every history compaction. The client reads it
 	// through the ACP compaction update to re-inject persistent memory.
 	compactionGen int
+	// cache tracks when the provider prompt cache was last used, so a request
+	// that is bound to miss it can trim stale history for free.
+	cache promptCache
 	// callSeq mints session-scoped monotonic tool-call ids.
 	callSeq uint64
 }
@@ -1037,10 +1043,16 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 		tools := slices.Clone(s.toolList)
 		s.mu.Unlock()
 		size := contextSize(opts.ContextWindow, model)
+		sentAt := opts.now()
+		// A cold cache rewrites the whole prompt anyway, so stale tool output
+		// is dropped before that rewrite rather than after the next one.
+		if s.cacheCold(sentAt, model) {
+			messages, _ = s.maskColdHistory()
+		}
 		if s.promptTokens()*100 >= size*80 {
 			messages = s.compactHistory(size)
 		}
-		response, _, err := s.completeWithFailover(ctx, opts, messages, tools, effort, model, size)
+		response, used, err := s.completeWithFailover(ctx, opts, messages, tools, effort, model, size)
 		if err != nil {
 			if ctx.Err() != nil {
 				return s.stopReason(err)
@@ -1050,6 +1062,8 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 		if err := ctx.Err(); err != nil {
 			return s.stopReason(err)
 		}
+		cacheUsage, _ := llm.ParseUsage(response.Usage)
+		s.recordCacheUse(sentAt, used, cacheUsage)
 		if usage, ok := parseUsage(response.Usage, messages, tools); ok {
 			s.recordPromptTokens(usage.Meta.PromptTokens)
 			usage.Size = size
