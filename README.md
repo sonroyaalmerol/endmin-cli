@@ -55,17 +55,19 @@ Every flag overrides its setting for one process only; the settings database sta
 
 ## Architecture
 
-- `acp` — ACP transport, types, client handlers and process hosting. Standard library only.
-- `agent` — per-session runtime: prompt lifecycle, event bus, permission policy chain, file access confinement.
-- `workflow` — host binding for the in-tree engine: stage settings, stage policy, run lifecycle.
-- `core` — public embeddable API: runs, events, steering, follow-ups, permissions, extensions.
-- `rpc` — JSON-RPC stdio server.
-- `internal/endmin` — the workflow engine: `pipeline` (stage kernel), `engine` (tools, commands, transitions), `scope` (output judge), `worker` (discovery, implementation, review), `llm` (in-process OpenAI-compatible workers), `workflow` (run store), `modelconfig`, `vfs`, `checks`, `knowledge`, plus small packages for inventory, skills, roles, ports and assets.
-- `internal/agyagent`, `internal/apiagent` — the `agy` custom-agent backend and the in-process `api` backend.
-- `internal/workflowdb` — the embedded append-only store behind the workflow workspace.
+- `acp` — ACP transport, types, client handlers and process hosting.
+- `agent` — per-session runtimes and backends (`acp`, `agy`, in-process `api`): prompt lifecycle, event bus, permission policy chain, file access confinement.
+- `core` — public embeddable API and workflow host: runs, events, steering, follow-ups, permissions, stage policy, the JSON-RPC stdio server.
+- `internal/endmin` — the workflow engine: tools, commands, stage transitions, the output judge, and the discovery, implementation and refine workers.
+- `internal/endmin/workflow` — run store, virtual file system, stage contracts and prompts, checks, code graph and knowledge index.
+- `internal/spec` — stage graph, schemas, model config and ports. Standard library only.
+- `internal/llm` — in-process OpenAI-compatible and Anthropic clients, worker tools, failover and the MCP server.
+- `internal/settings` — settings store, provider catalog and the agy install lifecycle.
+- `internal/base` — shared OS utilities: atomic files, locks, process trees, the embedded append-only store, scratch dirs, path and network guards.
+- `internal/tui`, `internal/webui` — the terminal and web frontends.
 - `cmd/endmin-cli`, `cmd/endmin-web` — the two binaries.
 
-`internal/endmin/pipeline` is a stdlib-only leaf. Only `workflow` and `core` import the `internal/endmin` facade; `acp`, `agent` and `rpc` do not.
+`internal/spec` is a stdlib-only leaf. `acp` depends only on `internal/base`; `agent` never imports the engine, and only `core` imports `internal/endmin`.
 
 ## Providers & Configuration
 
@@ -73,11 +75,11 @@ A model names its provider, and the provider `kind` picks the transport. Every m
 
 - `antigravity` — the built-in default. Runs `agy acp` with the harness-owned `endmin` custom agent in an isolated `--gemini-dir`.
 - `acp` — any ACP agent command, declared under `providers` with `command`, `args` and `env`, or registered for one process with `--acp-command`/`--acp-arg`. Models read `acp/<id>`; `acp/default` lets the agent choose.
-- `api` — the default kind when nothing is declared. An in-process ACP agent (`internal/apiagent`) over any OpenAI-compatible endpoint, without the agy CLI.
+- `api` — the default kind when nothing is declared. An in-process ACP agent (`agent`) over any OpenAI-compatible endpoint, without the agy CLI.
 
 Without `--model`, a run starts `antigravity` when allowed, otherwise the first allowed provider.
 
-Settings live in `<agent-dir>/settings.db` (`internal/settings/store.go`), where `<agent-dir>` is `--agent-dir`, then `ENDMIN_DIR`, then `~/.endmin-cli`. Keys are edited with `endmin-cli config` or the Web UI `/config`; secrets are write-only.
+Settings live in `<agent-dir>/settings.db` (`internal/settings`), where `<agent-dir>` is `--agent-dir`, then `ENDMIN_DIR`, then `~/.endmin-cli`. Keys are edited with `endmin-cli config` or the Web UI `/config`; secrets are write-only.
 
 Model routing lives in `<agent-dir>/workflow-models.json`. `roles` holds one `provider/model` chain per pool — `primary`, `scout`, `reviewer`, `implementer`, `compactor`, `classifier` — and every chain is a failover order that may use glob patterns such as `provider/*`. The top-level feature blocks are `providers`, `evidence`, `shellGuard` and `fastBreaker`; `maxTokens`, `contextWindows`, `presets`, `excludeProviders` and `skills` also live there. A legacy `driver` or `stages` key is decoded and ignored. The `providers` map adds or overrides a provider with `baseURL`, `apiKeyEnv`, `jsonSchema` and `tools`.
 
@@ -87,7 +89,7 @@ An API key resolves in this order: the provider's `apiKeyEnv`, then `<PROVIDER>_
 
 ## Workflow Pipeline & Governance
 
-`internal/endmin/pipeline` is the kernel: a stage is an input string and one schema-validated output. Verdicts are a closed set — `accept`, `revise`, `recover`, `halt`. `revise` repeats a stage and is capped at 2 revisions, `recover` restarts research, and `halt` ends the run.
+`internal/spec` holds the kernel: a stage is an input string and one schema-validated output. Verdicts are a closed set — `accept`, `revise`, `recover`, `halt`. `revise` repeats a stage and is capped at 2 revisions, `recover` restarts research, and `halt` ends the run.
 
 | Stage | Output file | Required headings | Outcomes |
 |---|---|---|---|
@@ -102,7 +104,7 @@ An API key resolves in this order: the provider's `apiKeyEnv`, then `<PROVIDER>_
 
 Every output is capped at 16 KiB, must be valid UTF-8, and must not be a tool transcript in place of prose. A `fast` research handoff skips Design and Plan and runs Execute under a circuit breaker on context pressure, tool turns and spend.
 
-- **Virtual workflow store.** Run files and stage contracts are keys in an embedded store, not files on disk: `workflow.Open(<agentDir>)` opens `<agentDir>/workflow-store.db` and serves it as a standard-library `vfs.FS` rooted at `<agentDir>/workflows/workflow`. The contracts come read-only from `internal/endmin/assets`. `workflow-locks` and `workflow-logs` stay on disk.
+- **Virtual workflow store.** Run files and stage contracts are keys in an embedded store, not files on disk: `workflow.Open(<agentDir>)` opens `<agentDir>/workflow-store.db` and serves it as a standard-library `vfs.FS` rooted at `<agentDir>/workflows/workflow`. The contracts come read-only from `internal/endmin/workflow`. `workflow-locks` and `workflow-logs` stay on disk.
 - **Governance.** Prompts originate only in the engine. The permission chain is `StagePolicy` → extension policies → `WithPolicy` → frontend `RespondPermission`; a frontend that does not answer in time is treated as a reject and cancellation always wins. `StagePolicy` rejects tools inactive in the stage, rejects writes, deletes, moves and command execution outside Execute, and rejects paths outside the working directory plus additional directories. Inbound `steer` text is queued in FIFO order and delivered between tool rounds when the active agent supports mid-turn steering, otherwise when the turn settles; `follow_up` is delivered after all pending work; the `queue.steeringMode` and `queue.followUpMode` settings choose one-at-a-time or all-at-once delivery; `abort` sends ACP `session/cancel`, returns queued user messages to the frontend, resolves pending permissions as cancelled and kills the process once the cancel grace expires.
 - **Verification and knowledge.** `workflow_check` runs only detected project checks — `go.mod`, `package.json` scripts, `Cargo.toml` and `Makefile`/`Taskfile.yml` targets — or the array in `<cwd>/.endmin/checks.json`; it never accepts free-form commands. Outside Execute it runs in a detached worktree at HEAD, and in Execute it executes in the working tree and diffs against a cached baseline (`new`, `pre-existing`, `fixed`, `flaky`). Accepted Research and Discover handoffs are indexed, and `workflow_knowledge_search` runs cosine search over the current run or every run with the same working directory.
 
@@ -217,6 +219,6 @@ done
 
 Cross-compilation proves the build, but the Win32 paths (Job Objects, `LockFileEx`, `FILE_SHARE_DELETE` compaction, NTFS junctions, `CTRL_BREAK_EVENT`) need a Windows host or a `windows-latest` CI runner to exercise at runtime.
 
-`acp.Conn` borrows rather than copies the inbound line: `params`, `result` and `sessionUpdate` raw bytes handed to handlers are read-only slices of that line and stay valid indefinitely, so a handler that keeps or mutates them must copy first. `acp/borrow.go` probes at startup whether `encoding/json` still aliases, and `internal/borrowcheck/on.go` hashes a borrowed buffer across each synchronous handler call under `-tags acpcheck`, panicking on mutation.
+`acp.Conn` borrows rather than copies the inbound line: `params`, `result` and `sessionUpdate` raw bytes handed to handlers are read-only slices of that line and stay valid indefinitely, so a handler that keeps or mutates them must copy first. `acp/types.go` probes at startup whether `encoding/json` still aliases, and `internal/base/borrowcheck_on.go` hashes a borrowed buffer across each synchronous handler call under `-tags acpcheck`, panicking on mutation.
 
 The `e2e` test is opt-in, consumes real `agy` quota and waits up to five minutes for the first Research turn.
