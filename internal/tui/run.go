@@ -12,7 +12,14 @@ import (
 )
 
 func (a *ui) working() bool {
-	return a.startPend || a.turns > 0 || a.activeRun
+	return a.startPend || a.turns > 0 || a.activeRun || a.transitioning
+}
+
+// clearTransition closes the stage handover gap so the loading indicator stops
+// once the workflow settles without starting a new turn.
+func (a *ui) clearTransition() {
+	a.transitioning = false
+	a.transitionLabel = ""
 }
 
 func (a *ui) currentTime() time.Time {

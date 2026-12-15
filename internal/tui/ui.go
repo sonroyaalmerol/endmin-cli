@@ -78,8 +78,12 @@ type runState struct {
 	turns     int
 	startPend bool
 	activeRun bool
-	workStart time.Time
-	pending   []pendingInput
+	// transitioning keeps the loading indicator alive across the gap between
+	// two workflow turns, and transitionLabel names the stage it waits for.
+	transitioning   bool
+	transitionLabel string
+	workStart       time.Time
+	pending         []pendingInput
 }
 
 type modelState struct {
@@ -302,6 +306,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.ui.startPend = false
 		m.ui.turns = 0
+		m.ui.clearTransition()
 		m.ui.run = msg.run
 		m.ui.sub = msg.sub
 		m.ui.listening = false
@@ -317,6 +322,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.ui.turns = 0
 			m.ui.startPend = false
 			m.ui.activeRun = false
+			m.ui.clearTransition()
 			m.ui.pending = nil
 			m.ui.syncWork()
 		}
@@ -328,6 +334,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ui.startPend = false
 		m.ui.turns = 0
 		m.ui.activeRun = false
+		m.ui.clearTransition()
 		m.ui.syncWork()
 		m.ui.notice("error", msg.err.Error())
 		return m, m.ui.commitCmd()

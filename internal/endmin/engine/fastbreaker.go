@@ -238,6 +238,7 @@ func (e *Engine) fastBreakerStep(ctx context.Context, marker ports.Marker, cfg m
 		return out
 	}
 	session := e.host.SessionID()
+	e.emitTransition(true, workflow.Stages[target].Label)
 	e.setHandoffReady(session)
 	if !steer && e.host.IsIdle() && e.takeHandoffReady(session) {
 		e.markFastSent(marker.ID)

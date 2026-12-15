@@ -484,11 +484,20 @@ func (a *ui) rule() string {
 		if elapsed < 0 {
 			elapsed = 0
 		}
-		labels = append(labels, fmt.Sprintf("Working… %ds", elapsed))
-		if a.run != nil {
-			labels = append([]string{fmt.Sprintf("Working… %ds · esc to interrupt", elapsed)}, labels...)
+		// A transition keeps the spinner alive between two turns: name the stage
+		// the workflow waits for until the next turn takes the label over.
+		status := "Working…"
+		if a.transitioning && a.turns == 0 {
+			status = "Transitioning…"
+			if a.transitionLabel != "" {
+				status = "Transitioning to " + a.transitionLabel + "…"
+			}
 		}
-		labels = append(labels, fmt.Sprintf("%ds", elapsed))
+		status = fmt.Sprintf("%s %ds", status, elapsed)
+		if a.run != nil {
+			labels = append(labels, status+" · esc to interrupt")
+		}
+		labels = append(labels, status, fmt.Sprintf("%ds", elapsed))
 	}
 	if !a.follow {
 		labels = append(labels, "↓ more")

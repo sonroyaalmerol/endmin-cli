@@ -994,6 +994,151 @@ func TestWorkingRuleShowsElapsed(t *testing.T) {
 	}
 }
 
+func transitionEvent(active bool, label string) eventMsg {
+	return eventMsg{ev: core.Event{Type: eventTransition, Data: map[string]any{
+		"active": active,
+		"label":  label,
+	}}}
+}
+
+func TestTransitionKeepsTheLoaderAliveBetweenTurns(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	base := time.Unix(1700000000, 0)
+	m.now = func() time.Time { return base }
+	m = startTestRun(t, m)
+	if m.turns != 1 {
+		t.Fatalf("turns = %d, want 1", m.turns)
+	}
+	started := m.workStart
+	if !started.Equal(base) {
+		t.Fatalf("workStart = %v, want %v", started, m.workStart)
+	}
+
+	m = step(t, m, transitionEvent(true, "Design"))
+	if !m.transitioning || m.transitionLabel != "Design" {
+		t.Fatalf("transitioning = %v label = %q, want the announced stage", m.transitioning, m.transitionLabel)
+	}
+
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+	if m.turns != 0 {
+		t.Fatalf("turns = %d, want 0", m.turns)
+	}
+	if !m.working() {
+		t.Fatal("the loading indicator stopped during the transition gap")
+	}
+	if !m.workStart.Equal(started) {
+		t.Fatalf("workStart = %v, want the original %v", m.workStart, started)
+	}
+	if !m.transitioning || m.transitionLabel != "Design" {
+		t.Fatalf("turn end lost the transition: %v %q", m.transitioning, m.transitionLabel)
+	}
+
+	m.now = func() time.Time { return base.Add(5 * time.Second) }
+	got := stripped(m.rule())
+	if !strings.Contains(got, "Transitioning to Design… 5s") {
+		t.Fatalf("rule = %q, want the transition label", got)
+	}
+	if strings.Contains(got, "Working") {
+		t.Fatalf("rule = %q, want no working label during the gap", got)
+	}
+
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
+	if m.transitioning || m.transitionLabel != "" {
+		t.Fatalf("turn start kept the transition: %v %q", m.transitioning, m.transitionLabel)
+	}
+	if !m.working() {
+		t.Fatal("turn start should keep working")
+	}
+	if !m.workStart.Equal(started) {
+		t.Fatalf("workStart = %v, want the original %v across the transition", m.workStart, started)
+	}
+	if got := stripped(m.rule()); !strings.Contains(got, "Working… 5s") {
+		t.Fatalf("rule = %q, want the working label back", got)
+	}
+}
+
+func TestTransitionRuleFallsBackWithoutLabel(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	base := time.Unix(1700000000, 0)
+	m.now = func() time.Time { return base }
+	m = startTestRun(t, m)
+	m = step(t, m, transitionEvent(true, ""))
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+	m.now = func() time.Time { return base.Add(3 * time.Second) }
+	if got := stripped(m.rule()); !strings.Contains(got, "Transitioning… 3s") {
+		t.Fatalf("rule = %q, want the unlabelled transition", got)
+	}
+}
+
+func TestTransitionRuleFallsBackOnNarrowWidths(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	base := time.Unix(1700000000, 0)
+	m.now = func() time.Time { return base }
+	m = startTestRun(t, m)
+	m = step(t, m, transitionEvent(true, "Design"))
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+	m.now = func() time.Time { return base.Add(5 * time.Second) }
+	m.resize(styles.MinWidth)
+	m.lay = testLayout(styles.MinWidth, 20)
+	got := m.rule()
+	if rows := common.VisualRows(got, styles.MinWidth); rows != 1 {
+		t.Fatalf("rule rows = %d, want 1", rows)
+	}
+	if text := stripped(got); !strings.Contains(text, "5s") {
+		t.Fatalf("rule = %q, want the elapsed fallback", text)
+	}
+	if text := stripped(got); strings.Contains(text, "Transitioning to Design") {
+		t.Fatalf("rule = %q, want a narrower label", text)
+	}
+}
+
+func TestTransitionClearsOnNonAdvancingExits(t *testing.T) {
+	exits := []struct {
+		name string
+		msg  func(m Model) tea.Msg
+	}{
+		{name: "transition false", msg: func(Model) tea.Msg { return transitionEvent(false, "") }},
+		{name: "event error", msg: func(Model) tea.Msg {
+			return eventMsg{ev: core.Event{Type: eventError, Data: map[string]any{"message": "boom"}}}
+		}},
+		{name: "ui request", msg: func(Model) tea.Msg {
+			return eventMsg{ev: core.Event{Type: eventUIRequest, Data: map[string]any{
+				"requestId": "ui-1",
+				"kind":      "select",
+				"title":     "Pick",
+				"options":   []string{"a"},
+			}}}
+		}},
+		{name: "run closed", msg: func(m Model) tea.Msg { return runClosedMsg{sub: m.sub} }},
+		{name: "run error", msg: func(m Model) tea.Msg {
+			return runErrMsg{err: errors.New("boom"), gen: m.gen}
+		}},
+	}
+	for _, exit := range exits {
+		t.Run(exit.name, func(t *testing.T) {
+			m, _, _ := newTestApp(t)
+			base := time.Unix(1700000000, 0)
+			m.now = func() time.Time { return base }
+			m = startTestRun(t, m)
+			m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+			m = step(t, m, transitionEvent(true, "Design"))
+			if !m.working() || !m.transitioning {
+				t.Fatalf("working = %v transitioning = %v, want the gap to load", m.working(), m.transitioning)
+			}
+			m = step(t, m, exit.msg(m))
+			if m.transitioning || m.transitionLabel != "" {
+				t.Fatalf("transitioning = %v label = %q, want a cleared gap", m.transitioning, m.transitionLabel)
+			}
+			if m.working() {
+				t.Fatal("the loading indicator kept running after a non-advancing exit")
+			}
+			if !m.workStart.IsZero() {
+				t.Fatalf("workStart = %v, want a reset timer", m.workStart)
+			}
+		})
+	}
+}
+
 func TestContentRowsEqualBusyAndIdle(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m.resize(120)

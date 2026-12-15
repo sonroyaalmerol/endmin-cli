@@ -516,6 +516,7 @@ func (a *ui) resetSession() {
 	a.listening = false
 	a.turns = 0
 	a.startPend = false
+	a.clearTransition()
 	a.pending = nil
 	a.pick = pickState{}
 	a.askSpec = askHooks{}

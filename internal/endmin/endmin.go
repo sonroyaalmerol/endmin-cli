@@ -50,6 +50,7 @@ type (
 	OutputRejectedData = engine.OutputRejectedData
 	OutputAcceptedData = engine.OutputAcceptedData
 	VerdictData        = engine.VerdictData
+	TransitionData     = engine.TransitionData
 	MCPServerInfo      = mcp.ServerInfo
 
 	KnowledgeIndexedData = engine.KnowledgeIndexedData
@@ -69,6 +70,7 @@ const (
 	EventOutputRejected = engine.EventOutputRejected
 	EventOutputAccepted = engine.EventOutputAccepted
 	EventVerdict        = engine.EventVerdict
+	EventTransition     = engine.EventTransition
 
 	EventKnowledgeIndexed = engine.EventKnowledgeIndexed
 	EventKnowledgeFailed  = engine.EventKnowledgeFailed

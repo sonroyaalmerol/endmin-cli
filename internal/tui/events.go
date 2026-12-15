@@ -201,6 +201,9 @@ func (a *ui) handleEvent(ev core.Event) {
 		}
 		a.startPend = false
 		a.turns++
+		// The new turn now carries the loading indicator, so the transition
+		// gap closes without a flicker: workStart stays untouched.
+		a.clearTransition()
 		if a.turns == 1 {
 			a.beginTurn()
 		}
@@ -223,6 +226,7 @@ func (a *ui) handleEvent(ev core.Event) {
 		}
 	case eventError:
 		a.activeRun = false
+		a.clearTransition()
 	case eventModelUpdate:
 		if value, ok := data.(modelUpdateData); ok && value.Model != "" {
 			a.applyActiveModel(ev.SessionID, value.Model)
@@ -257,6 +261,16 @@ func (a *ui) handleEvent(ev core.Event) {
 			a.queueUI(value)
 		}
 		a.activeRun = false
+		a.clearTransition()
+	case eventTransition:
+		value, ok := data.(transitionData)
+		if !ok {
+			return
+		}
+		a.clearTransition()
+		if value.Active {
+			a.transitioning, a.transitionLabel = true, value.Label
+		}
 	case eventUIStatus:
 		if value, ok := data.(statusData); ok {
 			if value.Key == "" {

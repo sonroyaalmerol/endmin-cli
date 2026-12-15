@@ -23,6 +23,7 @@ const (
 	EventOutputRejected = "output_rejected"
 	EventOutputAccepted = "output_accepted"
 	EventVerdict        = "verdict"
+	EventTransition     = "transition"
 
 	VerdictReasonOutcome     = "outcome route"
 	NotifyCannotJudgeFmt     = "The workflow could not read the task for the classifier: %v"
@@ -51,6 +52,15 @@ type VerdictData struct {
 	Reason  string `json:"reason"`
 }
 
+// TransitionData announces a gap between turns while the workflow hands one
+// stage over to the next. Active flips true while the gap is open and false as
+// soon as the workflow settles without starting a new turn, so a front end can
+// keep its loading indicator alive across the handover.
+type TransitionData struct {
+	Active bool   `json:"active"`
+	Label  string `json:"label,omitempty"`
+}
+
 func stageID(stage int) pipeline.StageID {
 	if !workflow.ValidStage(stage) {
 		return ""
@@ -65,11 +75,39 @@ func stageName(stage int) string {
 	return string(stageID(stage))
 }
 
+// transitionLabel names the stage a saved handoff moves toward, so a front end
+// can say what it is waiting for while the handover runs. It falls back to the
+// current stage when the transition does not open a new one.
+func transitionLabel(stage int, saved workflow.State) string {
+	if !workflow.ValidStage(stage) {
+		return ""
+	}
+	switch step := workflow.PlanTransition(stage, saved.Outcome, saved.Recoveries, false); step.Kind {
+	case workflow.TransitionAdvance:
+		if workflow.ValidStage(step.Stage) {
+			return workflow.Stages[step.Stage].Label
+		}
+	case workflow.TransitionRecover:
+		return workflow.Stages[workflow.StageResearch].Label
+	}
+	return workflow.Stages[stage].Label
+}
+
 func (e *Engine) emit(kind string, data any) {
 	if e.cfg.Events == nil {
 		return
 	}
 	e.cfg.Events(kind, data)
+}
+
+// emitTransition opens a stage handover gap for the front end.
+func (e *Engine) emitTransition(active bool, label string) {
+	e.emit(EventTransition, TransitionData{Active: active, Label: label})
+}
+
+// endTransition closes the handover gap when no new turn will follow.
+func (e *Engine) endTransition() {
+	e.emitTransition(false, "")
 }
 
 func (e *Engine) run(id string) pipeline.Run {
@@ -213,6 +251,14 @@ func (e *Engine) repairMissingHandoff(ctx context.Context, sess ports.Session, m
 }
 
 func (e *Engine) finalizeMissingHandoff(ctx context.Context, marker ports.Marker, saved workflow.State) {
+	// Every exit that does not dispatch the next turn closes the handover gap so
+	// a front end does not keep a loading indicator alive for a dead transition.
+	dispatched := false
+	defer func() {
+		if !dispatched {
+			e.endTransition()
+		}
+	}()
 	if e.host == nil {
 		return
 	}
@@ -248,6 +294,7 @@ func (e *Engine) finalizeMissingHandoff(ctx context.Context, marker ports.Marker
 		Markdown: strings.TrimSpace(markdown),
 	})
 	e.setHandoffReady(e.host.SessionID())
+	dispatched = true
 	e.host.SendUserMessage(NextAuto, ports.SendOpts{ExpandTemplates: true})
 }
 

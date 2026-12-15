@@ -349,7 +349,16 @@ func TestHandoffEmitsEvents(t *testing.T) {
 	got := append([]string(nil), kinds...)
 	data := accepted
 	mu.Unlock()
-	want := []string{engine.EventOutputRejected, engine.EventOutputAccepted, engine.EventKnowledgeIndexed, engine.EventVerdict}
+	want := []string{
+		engine.EventTransition,
+		engine.EventTransition,
+		engine.EventOutputRejected,
+		engine.EventOutputAccepted,
+		engine.EventTransition,
+		engine.EventKnowledgeIndexed,
+		engine.EventTransition,
+		engine.EventVerdict,
+	}
 	if !equalStrings(got, want) {
 		t.Fatalf("events = %v, want %v", got, want)
 	}
@@ -359,6 +368,164 @@ func TestHandoffEmitsEvents(t *testing.T) {
 	if data.Path != e.store.ArtifactPath(id, workflow.StageResearch) {
 		t.Fatalf("accepted path = %q", data.Path)
 	}
+}
+
+func TestTransitionEvents(t *testing.T) {
+	t.Run("advance opens the next stage", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+		base := len(transitionEvents(t, e))
+		if res := e.handoff("# Findings", "advance"); res.IsError {
+			t.Fatalf("handoff = %+v", res)
+		}
+		e.nextAuto()
+		e.beginStage()
+		if got := e.marker().Stage; got != workflow.StageDesign {
+			t.Fatalf("stage after advance = %d, want Design", got)
+		}
+		opened := transitionEvents(t, e)[base:]
+		if len(opened) == 0 {
+			t.Fatal("an accepted handoff must open a transition")
+		}
+		for _, value := range opened {
+			if !value.Active || value.Label != workflow.Stages[workflow.StageDesign].Label {
+				t.Fatalf("transition = %+v, want an active handover to Design", value)
+			}
+		}
+	})
+
+	t.Run("pause closes the transition", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		must(t, e.engine.RunCommand(e.ctx, "workflow-pause", ""))
+		e.advanceWithReceipt("advance")
+		base := len(transitionEvents(t, e))
+		e.nextAuto()
+		if value := lastTransition(t, e); value.Active {
+			t.Fatalf("transition after a paused advance = %+v, want it closed", value)
+		}
+		if got := transitionEvents(t, e)[base:]; len(got) < 2 || !got[0].Active {
+			t.Fatalf("transitions = %+v, want the handover to open then close", got)
+		}
+		if st := e.readState(id); !st.Paused || st.Stage != workflow.StageResearch {
+			t.Fatalf("state while paused = %+v", st)
+		}
+	})
+
+	t.Run("finish closes the transition", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+		e.handoff("# Findings", "done")
+		e.nextAuto()
+		if value := lastTransition(t, e); value.Active {
+			t.Fatalf("transition after finish = %+v, want it closed", value)
+		}
+		if st := e.readState(id); !st.Completed {
+			t.Fatalf("state after finish = %+v", st)
+		}
+	})
+
+	t.Run("escalate closes the transition", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+		_, err := e.store.UpdateState(id, func(st *workflow.State) { st.Recoveries = workflow.MaxRecoveries })
+		must(t, err)
+		base := len(transitionEvents(t, e))
+		e.handoff("# Blocked out", "blocked")
+		e.nextAuto()
+		if value := lastTransition(t, e); value.Active {
+			t.Fatalf("transition after escalation = %+v, want it closed", value)
+		}
+		if got := transitionEvents(t, e)[base:]; len(got) < 2 || !got[0].Active {
+			t.Fatalf("transitions = %+v, want the handover to open then close", got)
+		}
+		if st := e.readState(id); !st.Escalated {
+			t.Fatalf("state after escalation = %+v", st)
+		}
+	})
+
+	t.Run("abort closes the transition", func(t *testing.T) {
+		e := newEnv(t)
+		res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: startPrompt, Source: "interactive"})
+		if res.Action != engine.InputHandled || res.SendAfter == nil {
+			t.Fatalf("OnInput = %+v, want a queued workflow", res)
+		}
+		if value := lastTransition(t, e); !value.Active {
+			t.Fatalf("transition while queued = %+v, want it open", value)
+		}
+		e.settleAborted()
+		if value := lastTransition(t, e); value.Active {
+			t.Fatalf("transition after an aborted settle = %+v, want it closed", value)
+		}
+		if len(e.messages()) != 0 {
+			t.Fatalf("an aborted settle must not dispatch the queued workflow: %+v", e.messages())
+		}
+	})
+
+	t.Run("error path closes the transition", func(t *testing.T) {
+		e := newEnv(t)
+		e.startResearch(startPrompt)
+		must(t, e.engine.RunCommand(e.ctx, "workflow-next", ""))
+		if value := lastTransition(t, e); value.Active {
+			t.Fatalf("transition after a refused advance = %+v, want it closed", value)
+		}
+		e.expectNotify("warning", fmt.Sprintf(engine.NotifyCannotAdvanceFmt, workflow.ErrNoSavedHandoff))
+	})
+
+	t.Run("finalizeMissingHandoff escalation closes the transition", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		for range 3 {
+			e.settle()
+		}
+		e.nextAuto()
+		e.beginStage()
+		for range 2 {
+			e.settle()
+			e.expectMessage(e.repairMessage(), false)
+		}
+		base := len(transitionEvents(t, e))
+		e.settle()
+		if value := lastTransition(t, e); value.Active {
+			t.Fatalf("transition after the exhausted repair budget = %+v, want it closed", value)
+		}
+		if got := transitionEvents(t, e)[base:]; len(got) < 2 || !got[0].Active {
+			t.Fatalf("transitions = %+v, want the handover to open then close", got)
+		}
+		if st := e.readState(id); !st.Escalated {
+			t.Fatalf("state after the exhausted repair budget = %+v, want the halt", st)
+		}
+	})
+}
+
+func transitionEvents(t *testing.T, e *env) []engine.TransitionData {
+	t.Helper()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []engine.TransitionData
+	for _, event := range e.events {
+		if event.Kind != engine.EventTransition {
+			continue
+		}
+		data, ok := event.Data.(engine.TransitionData)
+		if !ok {
+			t.Fatalf("transition data = %T", event.Data)
+		}
+		out = append(out, data)
+	}
+	return out
+}
+
+func lastTransition(t *testing.T, e *env) engine.TransitionData {
+	t.Helper()
+	all := transitionEvents(t, e)
+	if len(all) == 0 {
+		t.Fatal("no transition event")
+	}
+	return all[len(all)-1]
 }
 
 func TestMissingHandoffEmitsTheSyntheticMarkdown(t *testing.T) {

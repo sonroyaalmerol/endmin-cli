@@ -43,6 +43,7 @@ const (
 	EventOutputRejected  EventType = endmin.EventOutputRejected
 	EventOutputAccepted  EventType = endmin.EventOutputAccepted
 	EventVerdict         EventType = endmin.EventVerdict
+	EventTransition      EventType = endmin.EventTransition
 
 	EventKnowledgeIndexed EventType = endmin.EventKnowledgeIndexed
 	EventKnowledgeFailed  EventType = endmin.EventKnowledgeFailed
@@ -55,6 +56,7 @@ type (
 	OutputRejectedData = endmin.OutputRejectedData
 	OutputAcceptedData = endmin.OutputAcceptedData
 	VerdictData        = endmin.VerdictData
+	TransitionData     = endmin.TransitionData
 
 	KnowledgeIndexedData = endmin.KnowledgeIndexedData
 	KnowledgeFailedData  = endmin.KnowledgeFailedData
