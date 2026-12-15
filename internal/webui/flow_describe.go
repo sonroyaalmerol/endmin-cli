@@ -156,11 +156,6 @@ func toolEnvelope(value toolCallData) (server, name string, args map[string]any)
 	return server, name, args
 }
 
-func toolArgs(value toolCallData) (string, map[string]any) {
-	_, name, args := toolEnvelope(value)
-	return strings.ToLower(strings.TrimSpace(name)), args
-}
-
 func argString(args map[string]any, keys ...string) string {
 	for _, key := range keys {
 		value, ok := args[key]

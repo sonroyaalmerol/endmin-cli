@@ -50,7 +50,6 @@ var (
 	gitTargetRe      = regexp.MustCompile(`(?i)^\s*(?:to|into|on|onto)\s+(?:the\s+)?[\w./-]+`)
 	gitConjRe        = regexp.MustCompile(`(?i)^\s*(?:,\s*)?(?:and|then)\s+`)
 	controlRe        = regexp.MustCompile(actionPrefix + controlVerbPattern)
-	stageMoveRe      = regexp.MustCompile(actionPrefix + stageMovePattern + `\b`)
 	questionOpenRe   = regexp.MustCompile(`(?i)^(?:what|why|which|is there|are there|is it|does|do (?:we|you|i)|did|has|have you|should (?:we|i|you|it|this|that)|how (?:do|does|did|is|are|was|can|could|should|would|come|many|much)|(?:when|where) (?:is|are|was|does|do|did|will|should|can)|considering .* is there)\b`)
 	requestOpenRe    = regexp.MustCompile(`(?i)^(?:can|could|would|will) you \w+`)
 	imperativeTailRe = regexp.MustCompile(`(?i)[,;]\s*(?:please\s+|now\s+|also\s+|then\s+|just\s+)?(?:add|build|change|clean up|debug|design|fix|implement|improve|investigate|make|migrate|optimize|remove|refactor|replace|resolve|rewrite|solve|update|wire)\b`)
@@ -126,10 +125,6 @@ func isGitClause(clause string) bool {
 
 func IsWorkflowControl(input string) bool {
 	return findAt(controlRe, normalize(input)) != nil
-}
-
-func RequestsStageMove(input string) bool {
-	return findAt(stageMoveRe, normalize(input)) != nil
 }
 
 func NeverStarts(input string) bool {

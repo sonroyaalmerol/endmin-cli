@@ -109,9 +109,6 @@ func TestDetectOverrideRejectsInvalid(t *testing.T) {
 			if _, err := checks.DetectWithError(root); err == nil {
 				t.Fatal("an invalid override must fail")
 			}
-			if list := checks.Detect(root); list != nil {
-				t.Fatalf("Detect = %+v, want nil", list)
-			}
 		})
 	}
 }

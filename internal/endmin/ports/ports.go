@@ -241,10 +241,6 @@ type ClassifyResult struct {
 	ErrorMessage string                      `json:"errorMessage,omitempty"`
 }
 
-type ModelClassifier interface {
-	Classify(ctx context.Context, req ClassifyRequest) (ClassifyResult, error)
-}
-
 type Tools interface {
 	All() []string
 	Active() []string

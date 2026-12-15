@@ -13,12 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 const (
 	maxCacheEntries  = 8
-	gitProbeTimeout  = 5 * time.Second
 	walkSignatureCap = 4000
 )
 

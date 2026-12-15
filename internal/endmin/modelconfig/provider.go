@@ -48,7 +48,7 @@ var (
 	envNameRE        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	providerNameRE   = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 	builtinProviders struct {
-		once sync.Once
+		once   sync.Once
 		byName map[string]Provider
 	}
 )
@@ -65,12 +65,12 @@ type Provider struct {
 	// JSONSchema and Tools are tri-state so a configured provider can switch a
 	// builtin capability off: nil inherits the builtin default, a non-nil value
 	// wins.
-	JSONSchema *bool      `json:"jsonSchema,omitempty"`
-	Tools      *bool      `json:"tools,omitempty"`
-	Command    string     `json:"command,omitempty"`
-	Args       []string   `json:"args,omitempty"`
-	Env        []string   `json:"env,omitempty"`
-	Models     []string   `json:"models,omitempty"`
+	JSONSchema *bool    `json:"jsonSchema,omitempty"`
+	Tools      *bool    `json:"tools,omitempty"`
+	Command    string   `json:"command,omitempty"`
+	Args       []string `json:"args,omitempty"`
+	Env        []string `json:"env,omitempty"`
+	Models     []string `json:"models,omitempty"`
 }
 
 // ProviderCompat overrides the per-provider compatibility defaults the LLM

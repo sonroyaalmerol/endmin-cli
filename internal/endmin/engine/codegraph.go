@@ -41,7 +41,6 @@ const (
 	ErrCodeDiff     = "Could not read the pending diff from the run working directory."
 	ErrCodeMissing  = "No declaration matches that symbol."
 	codeMaxDepth    = codegraph.MaxDepth
-	codeMaxLimit    = 100
 	codeDefaultHits = 20
 	codeDiffTimeout = 10 * time.Second
 	codeDiffBuffer  = 2 << 20

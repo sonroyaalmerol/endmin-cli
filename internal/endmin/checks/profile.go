@@ -48,14 +48,6 @@ var (
 	overrideKinds = []string{KindBuild, KindTest, KindLint, KindTrace}
 )
 
-func Detect(root string) []Check {
-	list, err := DetectWithError(root)
-	if err != nil {
-		return nil
-	}
-	return list
-}
-
 func DetectWithError(root string) ([]Check, error) {
 	if list, ok, err := loadOverride(root); ok || err != nil {
 		return list, err

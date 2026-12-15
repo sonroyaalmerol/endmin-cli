@@ -62,13 +62,3 @@ func Parse(s string) (Role, bool) {
 	}
 	return "", false
 }
-
-func Replaceable() []Role {
-	var out []Role
-	for _, r := range All {
-		if r.Spec().Replaceable {
-			out = append(out, r)
-		}
-	}
-	return out
-}

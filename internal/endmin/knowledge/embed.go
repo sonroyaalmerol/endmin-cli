@@ -20,11 +20,6 @@ var (
 	ErrNoStore       = errors.New("knowledge: missing store")
 )
 
-type Embedder interface {
-	ID() string
-	Embed(ctx context.Context, texts []string) ([][]float32, error)
-}
-
 type corpus struct {
 	Docs int   `json:"docs"`
 	DF   []int `json:"df"`

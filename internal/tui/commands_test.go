@@ -2,7 +2,6 @@ package tui
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -57,12 +56,5 @@ func TestWorkflowCommand(t *testing.T) {
 	}
 	if _, ok := workflowCommand("workflow-next"); ok {
 		t.Fatal("workflow commands need the leading slash")
-	}
-}
-
-func TestHotkeysText(t *testing.T) {
-	text := hotkeysText()
-	if !strings.Contains(text, "ctrl+o") || !strings.Contains(text, "/model") {
-		t.Fatalf("hotkeys = %q", text)
 	}
 }

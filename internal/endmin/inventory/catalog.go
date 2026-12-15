@@ -9,13 +9,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 )
 
 const (
-	SourceWorker = "worker"
-	SourceAgy    = "antigravity"
-
 	settingsPath = "Settings"
 )
 
@@ -30,63 +26,6 @@ var providerLabels = map[string]string{
 	modelconfig.ProviderMoonshot:    "Moonshot",
 	"anthropic":                     "Anthropic",
 	"gemini":                        "Google Gemini",
-}
-
-type Entry struct {
-	Key      string
-	Provider string
-	ID       string
-	Label    string
-	Source   string
-	Runnable bool
-	Reason   string
-}
-
-func Catalog(set Set, runnable failover.Runnable) []Entry {
-	entries := make([]Entry, 0, len(set.Worker)+len(set.Agy))
-	for _, group := range []struct {
-		source string
-		models []ports.Model
-	}{
-		{SourceWorker, set.Worker},
-		{SourceAgy, set.Agy},
-	} {
-		entries = append(entries, catalogEntries(group.models, group.source, runnable)...)
-	}
-	return entries
-}
-
-// CatalogFromModels builds catalog entries from any canonical model list. It is
-// the uniform path: api, antigravity and acp models are all just models, so the
-// source of an entry is its provider rather than the transport that listed it.
-func CatalogFromModels(models []ports.Model, runnable failover.Runnable) []Entry {
-	return catalogEntries(models, "", runnable)
-}
-
-// catalogEntries renders one model list as catalog entries. A non-empty source
-// overrides the per-model provider so legacy callers keep their grouping label.
-func catalogEntries(models []ports.Model, source string, runnable failover.Runnable) []Entry {
-	entries := make([]Entry, 0, len(models))
-	for _, model := range models {
-		if model.ID == "" {
-			continue
-		}
-		key := model.Key()
-		entry := Entry{Key: key, Provider: model.Provider, ID: model.ID, Source: model.Provider}
-		if source != "" {
-			entry.Source = source
-		}
-		entry.Label = strings.TrimSpace(model.Name)
-		if entry.Label == "" {
-			entry.Label = key
-		}
-		entry.Runnable = true
-		if runnable != nil {
-			entry.Runnable, entry.Reason = runnable(key)
-		}
-		entries = append(entries, entry)
-	}
-	return entries
 }
 
 func APIRunnable(ctx context.Context, cfg modelconfig.Config, keys llm.KeySource) failover.Runnable {

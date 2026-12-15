@@ -40,7 +40,6 @@ const (
 var (
 	availabilityFailureRe = regexp.MustCompile(`(?i)\b(?:401|402|403|404|408|429|50[0234]|quota|rate[- ]limit(?:ed)?|resource[_ -]exhausted|insufficient balance|no resource package|model (?:not found|unavailable)|authentication|unauthori[sz]ed|service unavailable|timed? ?out|connection (?:closed|refused|reset))\b`)
 	quotaFailureRe        = regexp.MustCompile(`(?i)\b(?:402|quota|rate[- ]limit(?:ed)?|resource[_ -]exhausted|insufficient balance|no resource package)\b`)
-	statusCodeRe          = regexp.MustCompile(`\b(?:401|402|403|404|408|429|50[0234])\b`)
 
 	noKeyTextRe         = regexp.MustCompile(`(?i)\bno (?:api[ _-]?)?(?:key|token|credential)\b|\bmissing (?:api[ _-]?)?(?:key|token|credential)\b|\bcredential(?:s)? (?:missing|unavailable|not configured)\b|\bkey (?:is )?not configured\b|\bnot authenticated\b`)
 	authTextRe          = regexp.MustCompile(`(?i)\b(?:401|403)\b|\bunauthori[sz]ed\b|\bforbidden\b|\bauthentication\b|\binvalid (?:api[ _-]?)?key\b|\bincorrect (?:api[ _-]?)?key\b`)
@@ -191,27 +190,8 @@ func Label(kind Kind) string {
 	return ""
 }
 
-func AvailabilityFailure(text string) bool {
-	return availabilityFailureRe.MatchString(text)
-}
-
 func QuotaFailure(text string) bool {
 	return quotaFailureRe.MatchString(text)
-}
-
-func FailureLabel(text string) string {
-	if code := statusCodeRe.FindString(text); code != "" {
-		return code
-	}
-	if QuotaFailure(text) {
-		return LabelQuotaText
-	}
-	return LabelProviderText
-}
-
-func ProviderOf(key string) string {
-	provider, _, _ := strings.Cut(key, "/")
-	return provider
 }
 
 func FmtAttempts(attempts []Attempt) string {

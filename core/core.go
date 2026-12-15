@@ -52,20 +52,6 @@ type Task struct {
 	WorkflowType string   `json:"workflowType,omitempty"`
 }
 
-type WorkflowType struct {
-	Name  string `json:"name"`
-	Title string `json:"title"`
-}
-
-func WorkflowTypes() []WorkflowType {
-	types := workflow.Types()
-	out := make([]WorkflowType, 0, len(types))
-	for _, t := range types {
-		out = append(out, WorkflowType{Name: t.Name, Title: t.Title})
-	}
-	return out
-}
-
 type Model struct {
 	ID          string `json:"id"`
 	Name        string `json:"name,omitempty"`

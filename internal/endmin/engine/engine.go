@@ -75,15 +75,6 @@ type UsageEvent struct {
 	ContextWindow    int64
 }
 
-type AssistantMessage struct {
-	StopReason   string
-	ErrorMessage string
-}
-
-type AgentEndEvent struct {
-	LastAssistant AssistantMessage
-}
-
 type SettledEvent struct {
 	Aborted bool
 }

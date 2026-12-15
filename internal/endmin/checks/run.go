@@ -2,11 +2,9 @@ package checks
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/procexec"
@@ -189,38 +187,3 @@ func clipResult(result *Result) {
 func isGoTest(argv []string) bool {
 	return len(argv) >= 2 && filepath.Base(argv[0]) == "go" && argv[1] == "test"
 }
-
-func Summary(report Report) string {
-	passed, failed := report.Counts()
-	lines := []string{fmt.Sprintf("checks=%d passed=%d failed=%d", len(report.Results), passed, failed)}
-	for _, result := range report.Results {
-		status := "pass"
-		if !result.Passed {
-			status = "fail"
-		}
-		if result.TimedOut {
-			status = "timeout"
-		} else if result.Error != "" && result.Code < 0 {
-			status = "error"
-		}
-		lines = append(lines, fmt.Sprintf("%s %s %dms %s", status, result.Name, result.ElapsedMS, strings.Join(result.Argv, " ")))
-		for _, test := range result.Tests {
-			if test.Action != "fail" {
-				continue
-			}
-			lines = append(lines, "  test "+test.Name)
-		}
-		for _, diag := range result.Diags {
-			lines = append(lines, fmt.Sprintf("  %s:%d %s", diag.File, diag.Line, diag.Msg))
-		}
-		for _, frame := range result.Frames {
-			lines = append(lines, fmt.Sprintf("  frame %s:%d", frame.File, frame.Line))
-		}
-		if result.Error != "" {
-			lines = append(lines, "  error "+result.Error)
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
-var ErrNoChecks = errors.New("checks: nothing to run")

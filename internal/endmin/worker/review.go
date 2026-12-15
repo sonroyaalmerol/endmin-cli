@@ -15,7 +15,6 @@ const (
 	HandoffLimit        = 4096
 	reviewDiffMaxBuffer = 48 * 1024
 	reviewMaxPaths      = 16
-	committedProbeTime  = 2500 * time.Millisecond
 )
 
 func AppendReviewEvidence(task, evidence string) string {

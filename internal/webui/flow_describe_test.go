@@ -108,17 +108,6 @@ func TestDescribeTool(t *testing.T) {
 	}
 }
 
-func TestDescribeToolArgs(t *testing.T) {
-	value := toolCallData{Title: "mcp_workflow_workflow_read", RawInput: json.RawMessage(`{"server":"workflow","tool":"workflow_read","arguments":{"path":"a.txt"}}`)}
-	name, args := toolArgs(value)
-	if name != "read" {
-		t.Fatalf("name = %q, want read", name)
-	}
-	if got := argString(args, "path"); got != "a.txt" {
-		t.Fatalf("path = %q, want a.txt", got)
-	}
-}
-
 func TestToolOutcome(t *testing.T) {
 	cases := []struct {
 		name    string

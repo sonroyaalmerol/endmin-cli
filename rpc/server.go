@@ -79,10 +79,6 @@ type Server struct {
 	stopErrs error
 }
 
-func Serve(ctx context.Context, r io.Reader, w io.Writer, c *core.Core) error {
-	return ServeWithOptions(ctx, r, w, c, Options{})
-}
-
 func ServeWithOptions(ctx context.Context, r io.Reader, w io.Writer, c *core.Core, opts Options) error {
 	if c == nil {
 		return ErrNoCore

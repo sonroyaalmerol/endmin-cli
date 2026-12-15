@@ -203,8 +203,3 @@ func localCommand(text string) (string, string, bool) {
 	}
 	return "", "", false
 }
-
-func hotkeysText() string {
-	_, plain := renderInfoBlock(styles.Styles{}, "Hotkeys", hotkeyBlockRows())
-	return plain
-}

@@ -700,19 +700,6 @@ func TestIsWorkflowControl(t *testing.T) {
 	}
 }
 
-func TestRequestsStageMove(t *testing.T) {
-	for _, input := range []string{"skip to execute", "go back to the previous stage", "redo the plan", "jump to design"} {
-		if !RequestsStageMove(input) {
-			t.Errorf("RequestsStageMove(%q) = false, want true", input)
-		}
-	}
-	for _, input := range []string{"pause", "pause the workflow", "stop the run", "resume", "continue the workflow", "abort the run"} {
-		if RequestsStageMove(input) {
-			t.Errorf("RequestsStageMove(%q) = true, want false", input)
-		}
-	}
-}
-
 func TestNeverStarts(t *testing.T) {
 	cases := []struct {
 		input string

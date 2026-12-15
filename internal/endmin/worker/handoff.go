@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,8 +13,6 @@ const (
 	agyRepairs       = 2
 	agyOutcomePrefix = "OUTCOME:"
 )
-
-var ErrAgyHandoff = errors.New("worker: the agy result is not a valid stage handoff")
 
 func AgyContract(schema pipeline.Schema) string {
 	headings := "no headings are required"

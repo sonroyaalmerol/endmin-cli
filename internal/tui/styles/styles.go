@@ -14,10 +14,7 @@ const (
 	HexGreen  = "#68b78d"
 	HexRed    = "#ea7f81"
 	HexYellow = "#cd9a22"
-	HexBlueBg = "#213b49"
 	HexViolet = "#a798d7"
-	HexOrange = "#de8d5a"
-	HexTeal   = "#5db3ba"
 
 	HexBorder       = "#5fa8cc"
 	HexBorderAccent = "#a08ed5"

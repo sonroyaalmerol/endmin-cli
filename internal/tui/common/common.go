@@ -46,10 +46,6 @@ func VisualRows(text string, width int) int {
 	return rows
 }
 
-func Truncate(text string, width int) string {
-	return Fit(text, width)
-}
-
 func BgCodes(bg lipgloss.Style) (string, string) {
 	background := bg.GetBackground()
 	rendered := lipgloss.NewStyle().Background(background).Render(" ")

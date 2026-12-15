@@ -42,13 +42,6 @@ func TestCheckpointWorkflowTypeJSON(t *testing.T) {
 	}
 }
 
-func TestWorkflowTypesListsCoding(t *testing.T) {
-	types := core.WorkflowTypes()
-	if len(types) != 1 || types[0].Name != workflow.TypeCoding || types[0].Title != "Coding" {
-		t.Fatalf("WorkflowTypes = %+v, want coding", types)
-	}
-}
-
 func TestStartRunRejectsUnknownWorkflowType(t *testing.T) {
 	starter := acptest.NewHost()
 	c := resumeCore(t, starter, t.TempDir())

@@ -32,8 +32,6 @@ type (
 	InputResult        = engine.InputResult
 	ToolCallEvent      = engine.ToolCallEvent
 	UsageEvent         = engine.UsageEvent
-	AgentEndEvent      = engine.AgentEndEvent
-	AssistantMessage   = engine.AssistantMessage
 	SettledEvent       = engine.SettledEvent
 	ResumeEvent        = engine.ResumeEvent
 	ToolResult         = engine.ToolResult
@@ -50,14 +48,7 @@ type (
 	OutputRejectedData = engine.OutputRejectedData
 	OutputAcceptedData = engine.OutputAcceptedData
 	VerdictData        = engine.VerdictData
-	TransitionData     = engine.TransitionData
 	MCPServerInfo      = mcp.ServerInfo
-
-	KnowledgeIndexedData = engine.KnowledgeIndexedData
-	KnowledgeFailedData  = engine.KnowledgeFailedData
-	CheckStartedData     = engine.CheckStartedData
-	CheckFinishedData    = engine.CheckFinishedData
-	EvidenceReportData   = engine.EvidenceReportData
 )
 
 const (
@@ -70,13 +61,6 @@ const (
 	EventOutputRejected = engine.EventOutputRejected
 	EventOutputAccepted = engine.EventOutputAccepted
 	EventVerdict        = engine.EventVerdict
-	EventTransition     = engine.EventTransition
-
-	EventKnowledgeIndexed = engine.EventKnowledgeIndexed
-	EventKnowledgeFailed  = engine.EventKnowledgeFailed
-	EventCheckStarted     = engine.EventCheckStarted
-	EventCheckFinished    = engine.EventCheckFinished
-	EventEvidenceReport   = engine.EventEvidence
 
 	VerdictReasonUnavailable = engine.VerdictReasonUnavailable
 

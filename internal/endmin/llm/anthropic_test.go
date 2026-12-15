@@ -506,7 +506,7 @@ func TestAnthropicReasoningEffortEnablesThinking(t *testing.T) {
 			t.Fatalf("%q: %v", effort, err)
 		}
 		if _, ok := srv.call(srv.count() - 1).Body["thinking"]; ok {
-			t.Fatalf("%q sent a thinking config: %v", effort, srv.call(srv.count()-1).Body["thinking"])
+			t.Fatalf("%q sent a thinking config: %v", effort, srv.call(srv.count() - 1).Body["thinking"])
 		}
 	}
 }

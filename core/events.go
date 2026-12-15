@@ -7,15 +7,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
-const (
-	EventQueueUpdate   = string(workflow.EventQueueUpdate)
-	EventQueueRestored = string(workflow.EventQueueRestored)
-	EventUserMessage   = string(workflow.EventUserMessage)
-)
-
 type Queue = workflow.Queue
-
-type UserMessageData = workflow.UserMessageData
 
 type Subscription = pubsub.Subscription[Event]
 

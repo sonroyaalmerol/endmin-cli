@@ -30,10 +30,6 @@ type SkillSource interface {
 	SkillAllowlist() []string
 }
 
-func ScoutSkill(name, path string, line, limit int) (string, error) {
-	return ScoutSkillWith(nil, name, path, line, limit)
-}
-
 func ScoutSkillWith(source SkillSource, name, path string, line, limit int) (string, error) {
 	roots, allowlist := scoutSkillConfig(source)
 	found, ok := findSkill(skills.Discover(roots), name)

@@ -3,13 +3,11 @@ package inventory_test
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 )
 
 type stubKeys map[string]string
@@ -65,37 +63,6 @@ func TestAPIRunnableAcceptsBuiltinProviders(t *testing.T) {
 	}
 }
 
-func TestCatalogMarksSourcesAndRunnability(t *testing.T) {
-	set := inventory.NewSet(
-		[]ports.Model{
-			{Provider: "zai", ID: "glm-5", Name: "GLM-5"},
-			{Provider: "ollama-cloud", ID: "kimi"},
-		},
-		nil,
-		[]ports.Model{{ID: "gemini-4-hydrogen-low"}},
-		nil,
-	)
-	entries := inventory.Catalog(set, inventory.APIRunnable(t.Context(), modelconfig.Config{}, stubKeys{"zai": "key"}))
-	if len(entries) != 3 {
-		t.Fatalf("catalog = %+v", entries)
-	}
-	if !entries[0].Runnable || entries[0].Label != "GLM-5" || entries[0].Source != inventory.SourceWorker || entries[0].Key != "zai/glm-5" {
-		t.Fatalf("keyed entry = %+v", entries[0])
-	}
-	if entries[1].Runnable || !strings.Contains(entries[1].Reason, "no API key") || entries[1].Label != "ollama-cloud/kimi" {
-		t.Fatalf("keyless entry = %+v", entries[1])
-	}
-	if entries[2].Source != inventory.SourceAgy || entries[2].Provider != modelconfig.DriverProvider || entries[2].Runnable {
-		t.Fatalf("antigravity entry = %+v", entries[2])
-	}
-	everything := inventory.Catalog(set, nil)
-	for _, entry := range everything {
-		if !entry.Runnable || entry.Reason != "" {
-			t.Fatalf("a nil predicate marks everything runnable: %+v", entry)
-		}
-	}
-}
-
 func TestProviderLabel(t *testing.T) {
 	cases := map[string]string{
 		"ollama-cloud": "Ollama Cloud",
@@ -135,41 +102,3 @@ func TestAPIRunnableRejectsNonAPITransportKinds(t *testing.T) {
 		t.Fatalf("an explicit api provider with a key must be runnable: %q", reason)
 	}
 }
-
-func TestCatalogFromModelsTreatsEveryProviderAlike(t *testing.T) {
-	models := []ports.Model{
-		{Provider: "zai", ID: "glm-5", Name: "GLM-5"},
-		{Provider: modelconfig.ProviderAntigravity, ID: "gemini-4-hydrogen-low"},
-		{Provider: "claude-agent", ID: "sonnet", Name: "Sonnet"},
-		{Provider: "zai", ID: ""},
-	}
-	entries := inventory.CatalogFromModels(models, nil)
-	if len(entries) != 3 {
-		t.Fatalf("catalog = %+v", entries)
-	}
-	want := []struct{ key, provider, source, label string }{
-		{"zai/glm-5", "zai", "zai", "GLM-5"},
-		{"antigravity/gemini-4-hydrogen-low", "antigravity", "antigravity", "antigravity/gemini-4-hydrogen-low"},
-		{"claude-agent/sonnet", "claude-agent", "claude-agent", "Sonnet"},
-	}
-	for i, w := range want {
-		entry := entries[i]
-		if entry.Key != w.key || entry.Provider != w.provider || entry.Source != w.source || entry.Label != w.label || !entry.Runnable || entry.Reason != "" {
-			t.Fatalf("entry %d = %+v, want %+v", i, entry, w)
-		}
-	}
-
-	entries = inventory.CatalogFromModels(models, func(model string) (bool, string) {
-		if model == "claude-agent/sonnet" {
-			return false, "no key"
-		}
-		return true, ""
-	})
-	if !entries[0].Runnable || !entries[1].Runnable || entries[2].Runnable || entries[2].Reason != "no key" {
-		t.Fatalf("runnability = %+v", entries)
-	}
-	if got := inventory.CatalogFromModels(nil, nil); len(got) != 0 {
-		t.Fatalf("an empty catalog = %+v", got)
-	}
-}
-

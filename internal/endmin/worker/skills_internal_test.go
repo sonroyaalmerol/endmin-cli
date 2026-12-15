@@ -73,10 +73,4 @@ func TestScoutSkillWithUsesTheSource(t *testing.T) {
 	if _, err := ScoutSkillWith(stubSkillSource{roots: []string{other}}, "golang", "", 0, 0); err == nil || err.Error() != ErrScoutSkillName {
 		t.Fatalf("err = %v, want the source roots to be used", err)
 	}
-	if _, err := ScoutSkill("golang", "", 0, 0); err == nil || err.Error() != ErrScoutSkillName {
-		t.Fatalf("env roots err = %v, want no skill", err)
-	}
-	if _, err := ScoutSkill("react", "", 0, 0); err != nil {
-		t.Fatalf("env allowlist err = %v, want react", err)
-	}
 }

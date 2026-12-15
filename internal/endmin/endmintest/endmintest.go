@@ -31,14 +31,6 @@ func Git(t testing.TB, dir string, args ...string) string {
 	return string(out)
 }
 
-func LabelsFrom(options []string) []string {
-	out := make([]string, 0, len(options))
-	for _, option := range options {
-		out = append(out, strings.SplitN(option, " — ", 2)[0])
-	}
-	return out
-}
-
 func TestPrefs() modelconfig.Config {
 	return modelconfig.Config{
 		Roles: map[role.Role][]string{

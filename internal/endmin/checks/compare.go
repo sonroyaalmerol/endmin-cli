@@ -2,7 +2,6 @@ package checks
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -214,5 +213,3 @@ func DescribeFailure(failure Failure) string {
 	}
 	return failure.Check + " " + failure.Msg
 }
-
-var ErrNoBaseline = errors.New("checks: no baseline report")

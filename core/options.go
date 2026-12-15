@@ -110,20 +110,12 @@ func WithModel(model string) Option {
 	return func(o *options) { o.model = model }
 }
 
-func WithEffort(effort string) Option {
-	return func(o *options) { o.effort = effort }
-}
-
 func WithSettings(store *settings.Store) Option {
 	return func(o *options) {
 		if store != nil {
 			o.settings = store
 		}
 	}
-}
-
-func WithAddDirs(dirs ...string) Option {
-	return func(o *options) { o.addDirs = append(o.addDirs, dirs...) }
 }
 
 func WithFileSystem(enabled bool) Option {

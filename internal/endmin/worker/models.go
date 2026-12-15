@@ -17,22 +17,6 @@ func WorkerModels(ctx context.Context, cfg modelconfig.Config, agentDir string, 
 	return workerModelsFor(ctx, cfg, newRegistry(cfg, agentDir, secrets))
 }
 
-// WorkerModelsWithRegistry lists every runnable model across all backends
-// (api, antigravity and acp) using a pre-built registry.
-func WorkerModelsWithRegistry(ctx context.Context, reg *backend.Registry) ([]ports.Model, error) {
-	if reg == nil {
-		return nil, errors.New(ErrNoWorkerModels + inventory.WorkerHint)
-	}
-	models, err := reg.Models(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(models) == 0 {
-		return nil, errors.New(ErrNoWorkerModels + inventory.WorkerHint)
-	}
-	return models, nil
-}
-
 func newRegistry(cfg modelconfig.Config, agentDir string, secrets llm.SecretSource) *backend.Registry {
 	return backend.NewRegistry(backend.Deps{Config: cfg, AgentDir: agentDir, Secrets: secrets})
 }

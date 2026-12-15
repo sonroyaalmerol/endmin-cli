@@ -1,7 +1,6 @@
 package role_test
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
@@ -61,7 +60,7 @@ func TestSpecs(t *testing.T) {
 	}
 }
 
-func TestValidAndReplaceable(t *testing.T) {
+func TestValid(t *testing.T) {
 	for _, r := range role.All {
 		if !r.Valid() {
 			t.Errorf("%s.Valid() = false", r)
@@ -69,8 +68,5 @@ func TestValidAndReplaceable(t *testing.T) {
 	}
 	if role.Role("bogus").Valid() || role.Role("research").Valid() {
 		t.Error("non-canonical roles must not be valid")
-	}
-	if want := []role.Role{role.Primary, role.Scout, role.Reviewer, role.Compactor, role.Classifier}; !slices.Equal(role.Replaceable(), want) {
-		t.Errorf("Replaceable() = %v, want %v", role.Replaceable(), want)
 	}
 }
