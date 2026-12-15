@@ -76,6 +76,8 @@ func TestGuardrails_Kickoff(t *testing.T) {
 		t.Fatalf("unexpected prior run in kickoff: %q", recovering)
 	}
 
+	// A leftover prior.md from an older run must be inert: carry-forward is now
+	// persistent memory, not a run file.
 	if _, err := store.WriteNote(id, "prior.md", "audit\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -83,14 +85,10 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(withPrior, "continues an earlier run; its findings are in "+filepath.Join(kickRun, "prior.md")) {
-		t.Fatalf("missing prior.md in kickoff: %q", withPrior)
-	}
 	wantFull := "Endmin Research (run-kick01). Read this stage contract: " +
 		filepath.Join(agentDir, "workflows", "workflow", "stages", "01_research", "CONTEXT.md") +
 		". Task: " + filepath.Join(kickRun, "task.md") + ". " +
 		"Recovery pass: earlier attempts were blocked. Read " + filepath.Join(kickRun, "recovery-1.md") + " and find a different safe approach that resolves those blockers; do not repeat a rejected approach. " +
-		"This continues an earlier run; its findings are in " + filepath.Join(kickRun, "prior.md") + ". " +
 		"Operator overrides take precedence over contract defaults: read " + filepath.Join(kickRun, "overrides.md") + ". " +
 		fmt.Sprintf(KickoffStoreFmt, store.Workspace()) + " " + fmt.Sprintf(KickoffOutcomesFmt, "advance, fast, done, blocked") + " " + KickoffTail
 	if withPrior != wantFull {
@@ -230,15 +228,12 @@ func TestGuardrails_VirtualPaths(t *testing.T) {
 	other := "run-virt02"
 	root := store.RunDir(id)
 	paths := map[string]string{
-		filepath.Join(root, "cwd.txt"):                                project,
-		filepath.Join(root, "state.json"):                             "{}\n",
-		filepath.Join(root, "task.md"):                                "task\n",
-		filepath.Join(root, "01_research", "output", "research.md"):   "findings\n",
-		filepath.Join(root, "02_design", "output", "design.md"):       "design\n",
-		filepath.Join(root, "knowledge", "index.md"):                  "map\n",
-		filepath.Join(root, "knowledge", "entities", "file-store.md"): "entity\n",
-		filepath.Join(root, "knowledge", "chunks", "1.md"):            "chunk\n",
-		filepath.Join(store.RunDir(other), "task.md"):                 "other\n",
+		filepath.Join(root, "cwd.txt"):                              project,
+		filepath.Join(root, "state.json"):                           "{}\n",
+		filepath.Join(root, "task.md"):                              "task\n",
+		filepath.Join(root, "01_research", "output", "research.md"): "findings\n",
+		filepath.Join(root, "02_design", "output", "design.md"):     "design\n",
+		filepath.Join(store.RunDir(other), "task.md"):               "other\n",
 	}
 	for path, body := range paths {
 		if err := store.WriteFile(path, []byte(body), 0o600); err != nil {
@@ -253,9 +248,6 @@ func TestGuardrails_VirtualPaths(t *testing.T) {
 		"@" + filepath.Join(root, "task.md"),
 		filepath.Join(root, "01_research", "output", "research.md"),
 		filepath.Join(root, "02_design", "output", "design.md"),
-		filepath.Join(root, "knowledge", "index.md"),
-		filepath.Join(root, "knowledge", "entities", "file-store.md"),
-		filepath.Join(root, "knowledge", "chunks", "1.md"),
 		store.ContractPath(StagePlan),
 	} {
 		if got := store.StageReadProblem(project, planMarker, allowed); got != "" {
@@ -301,7 +293,7 @@ func TestGuardrails_VirtualPaths(t *testing.T) {
 		t.Fatalf("VirtualReadProblem(missing) = %q, want %q", got, ErrReadNotExist)
 	}
 
-	for _, allowed := range []string{root, filepath.Join(root, "knowledge"), filepath.Join(store.Workspace(), "stages"), filepath.Join(store.Workspace(), "stages", "03_plan")} {
+	for _, allowed := range []string{root, filepath.Join(store.Workspace(), "stages"), filepath.Join(store.Workspace(), "stages", "03_plan")} {
 		if got := store.StageListProblem(project, planMarker, "ls", allowed); got != "" {
 			t.Fatalf("StageListProblem(%q) = %q, want empty", allowed, got)
 		}
@@ -470,7 +462,6 @@ func TestCreateRunAndNotes(t *testing.T) {
 		Task:    "Fix retry handling",
 		Context: "  Findings from audit  ",
 		Stage:   StageDesign,
-		Prior:   &PriorRef{ID: "run-5cMuph", Path: priorFile},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -491,13 +482,14 @@ func TestCreateRunAndNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantTask := "Fix retry handling\n\nFollow-up to run-5cMuph. Its final handoff is in prior.md; resolve references such as \"it\" or \"those\" against it.\n"
+	wantTask := "Fix retry handling\n"
 	if string(taskData) != wantTask {
 		t.Fatalf("task.md = %q, want %q", taskData, wantTask)
 	}
-	priorData, err := store.ReadFile(filepath.Join(root, "prior.md"))
-	if err != nil || string(priorData) != "prior findings\n" {
-		t.Fatalf("prior.md = %q, err = %v", priorData, err)
+	// A run never carries a prior handoff file any more: persistent memory is
+	// the carry-forward mechanism and it lives outside the project.
+	if _, err := store.ReadFile(filepath.Join(root, "prior.md")); err == nil {
+		t.Fatalf("CreateRun must not write prior.md")
 	}
 	seedData, err := store.ReadFile(store.ArtifactPath(id, StageResearch))
 	if err != nil || string(seedData) != "Findings from audit\n" {

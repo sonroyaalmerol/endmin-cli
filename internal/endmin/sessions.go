@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -28,6 +29,41 @@ func (e *Engine) stagePreset(marker specpkg.Marker) specpkg.Preset {
 		return e.presetFor(marker.Primary)
 	}
 	return e.currentPreset()
+}
+
+// kickoffExtra is the preset's stage notes plus a pointer to the persistent
+// memory the session already carries in its system prompt. The pointer is one
+// line: the block itself must not be duplicated into every stage kickoff.
+func (e *Engine) kickoffExtra(cur *specpkg.Current) []string {
+	extra := slices.Clone(e.presetFor(cur).KickoffExtra)
+	if line := e.memoryKickoffLine(); line != "" {
+		extra = append(extra, line)
+	}
+	return extra
+}
+
+// memoryKickoffLine summarizes the curated rules of both scopes for the kickoff.
+func (e *Engine) memoryKickoffLine() string {
+	store := e.memoryStore()
+	if store == nil {
+		return ""
+	}
+	snap, err := store.Snapshot()
+	if err != nil {
+		return ""
+	}
+	rules := slices.Concat(snap.UserRules, snap.RepoRules)
+	if len(rules) == 0 {
+		return ""
+	}
+	names := make([]string, 0, 4)
+	for _, rule := range rules {
+		if len(names) == 4 {
+			break
+		}
+		names = append(names, rule.Name)
+	}
+	return fmt.Sprintf(workflow.KickoffMemoryFmt, len(rules), strings.Join(names, ", "))
 }
 
 func (e *Engine) OnSessionStart(ctx context.Context) {
@@ -78,8 +114,8 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 		return block, nil
 	}
 	switch ev.ToolName {
-	case ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowKnowledgeSearch,
-		ToolWorkflowCheck, ToolWorkflowEvidence,
+	case ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep,
+		ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite,
 		ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact:
 		return nil, nil
 	}
@@ -368,7 +404,7 @@ func (e *Engine) onInputSessions(ctx context.Context, ev InputEvent) InputResult
 		return InputResult{}
 	}
 	e.emitTransition(true, workflow.Stages[workflow.StageResearch].Label)
-	e.setQueued(&queuedTask{Task: ev.Text, SessionID: host.SessionID(), Prior: e.priorContext()})
+	e.setQueued(&queuedTask{Task: ev.Text, SessionID: host.SessionID()})
 	e.host.Notify(specpkg.LevelInfo, workflow.NotifyAutoStartResearch)
 	return InputResult{Action: InputHandled, SendAfter: dispatchSpec()}
 }
@@ -510,9 +546,6 @@ func (e *Engine) activateStage(marker specpkg.Marker) {
 		}
 		wanted = uniqueTools(append(slices.DeleteFunc(slices.Clone(base), func(name string) bool { return name == ToolWorkflowStart }), wanted...))
 	}
-	if e.hasKnowledgeMap(marker.ID) {
-		wanted = append(wanted, ToolWorkflowKnowledgeSearch)
-	}
 	wanted = append(wanted, codeTools...)
 	wanted = append(wanted, ToolWorkflowCheck, ToolWorkflowEvidence)
 	available := host.All()
@@ -575,24 +608,6 @@ func (e *Engine) wantsWorkflow(text string) bool {
 	return workflow.ShouldStartWorkflowWith(text, verbs) || (e.afterCompletedRun() && workflow.ShouldStartFollowUpWith(text, verbs))
 }
 
-func (e *Engine) priorContext() *workflow.PriorRef {
-	marker, ok := workflow.StageMarker(e.host)
-	if !ok {
-		return nil
-	}
-	saved, err := e.store.ReadState(marker.ID)
-	if err != nil || !workflow.ValidStage(saved.Stage) {
-		return nil
-	}
-	for stage := saved.Stage; stage >= 0; stage-- {
-		path := e.store.ArtifactPath(marker.ID, stage)
-		if info, err := e.store.Stat(path); err == nil && info.Mode().IsRegular() {
-			return &workflow.PriorRef{ID: marker.ID, Path: path}
-		}
-	}
-	return nil
-}
-
 func (e *Engine) startStage(ctx context.Context, marker specpkg.Marker, carry workflow.State) (bool, error) {
 	data, err := json.Marshal(specpkg.Marker{ID: marker.ID, Stage: marker.Stage, Primary: e.host.Current()})
 	if err != nil {
@@ -644,17 +659,13 @@ func (e *Engine) nextAttempt(id string) (int, error) {
 func (e *Engine) cmdWorkflow(ctx context.Context, args string) error {
 	host := e.host
 	mine := e.queuedFor(host.SessionID())
-	var prior *workflow.PriorRef
 	entry := 0
 	var deferred string
 	var context *string
 	if mine != nil {
 		deferred = mine.Task
-		prior = mine.Prior
 		entry = mine.Stage
 		context = mine.Context
-	} else {
-		prior = e.priorContext()
 	}
 	e.clearQueued()
 	task := strings.TrimSpace(args)
@@ -677,7 +688,7 @@ func (e *Engine) cmdWorkflow(ctx context.Context, args string) error {
 		seed = *context
 	}
 	e.emitTransition(true, workflow.Stages[entry].Label)
-	id, root, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: host.Cwd(), Task: task, Context: seed, Stage: entry, Prior: prior})
+	id, root, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: host.Cwd(), Task: task, Context: seed, Stage: entry})
 	if err == nil && entry > 0 {
 		err = e.storeBrief(root, seed)
 	}
@@ -729,7 +740,7 @@ func (e *Engine) cmdWorkflowBegin(ctx context.Context, args string) error {
 			return nil
 		}
 		host.AppendEntry(workflow.StageStartedType, map[string]any{"id": marker.ID, "stage": marker.Stage})
-		kickoff, err := e.store.Kickoff(marker.ID, marker.Stage, e.presetFor(current).KickoffExtra)
+		kickoff, err := e.store.Kickoff(marker.ID, marker.Stage, e.kickoffExtra(current))
 		if err != nil {
 			return err
 		}
@@ -1021,7 +1032,7 @@ func (e *Engine) workflowStart(ctx context.Context, raw json.RawMessage) (ToolRe
 		text += "\n\n" + NoteExecuteNeedsGit
 	}
 	e.emitTransition(true, workflow.Stages[entry].Label)
-	e.setQueued(&queuedTask{Task: brief, SessionID: host.SessionID(), Prior: e.priorContext(), Stage: entry, Context: context})
+	e.setQueued(&queuedTask{Task: brief, SessionID: host.SessionID(), Stage: entry, Context: context})
 	return ToolResult{Text: text, Terminate: true}, nil
 }
 
@@ -1174,10 +1185,32 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 	// handover gap before the turn settles.
 	saved.Outcome = outcome
 	e.emitTransition(true, transitionLabel(marker.Stage, saved))
-	if marker.Stage == workflow.StageResearch {
-		e.indexKnowledge(ctx, marker.ID)
-	}
+	e.recordMemoryObservation(marker, outcome, p.Markdown)
 	e.emitFastBreakerComplete(marker, saved, outcome)
 	e.setHandoffReady(host.SessionID())
 	return ToolResult{Text: fmt.Sprintf(ReplyHandoffSavedFmt, path, outcome), Terminate: true}, nil
+}
+
+// recordMemoryObservation journals a finished stage so the background
+// consolidation pass has something to learn from. A run is counted once, on the
+// handoff that ends it: a finished Execute, or a Research audit that ends the
+// workflow. An append failure never fails the handoff, because memory is an
+// enhancement and the run's own files are the source of truth.
+func (e *Engine) recordMemoryObservation(marker specpkg.Marker, outcome workflow.Outcome, markdown string) {
+	store := e.memoryStore()
+	if store == nil || outcome != workflow.OutcomeDone {
+		return
+	}
+	if marker.Stage != workflow.StageExecute && marker.Stage != workflow.StageResearch {
+		return
+	}
+	obs := memory.Observation{
+		RunID:   marker.ID,
+		Stage:   stageName(marker.Stage),
+		Summary: handoffSummary(markdown),
+		Paths:   handoffPaths(markdown),
+	}
+	if err := store.AppendObservation(obs, true); err != nil {
+		e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyMemoryJournalFmt, err))
+	}
 }

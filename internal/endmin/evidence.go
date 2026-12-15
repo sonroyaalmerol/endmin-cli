@@ -548,7 +548,6 @@ func (e *Engine) workflowCheck(ctx context.Context, raw json.RawMessage) (ToolRe
 		finished.Flaky = len(delta.Flaky)
 	}
 	e.emit(EventCheckFinished, finished)
-	e.indexKnowledge(ctx, marker.ID)
 	text := summary
 	if delta != nil {
 		text += "\n\n" + delta.Summary()

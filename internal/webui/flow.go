@@ -1105,20 +1105,6 @@ func (b *flowBuilder) apply(seq uint64, at time.Time, evType string, data any) {
 			setTitle(node, "Bridge rejected")
 		}
 		b.activity = "Bridge rejected"
-	case knowledgeIndexedData:
-		detail := flowFieldValue("Chunks", strconv.Itoa(value.Chunks), false)
-		detail = setFlowField(detail, "Entities", strconv.Itoa(value.Entities), false)
-		if node := b.addStep(seq, at, "notice", "", "info", "", detail); node != nil {
-			node.Verb = "notice"
-			setTitle(node, "Knowledge indexed")
-		}
-		b.activity = "Knowledge indexed"
-	case knowledgeFailedData:
-		if node := b.addStep(seq, at, "notice", "", "failed", value.Error, flowFieldValue("Error", value.Error, true)); node != nil {
-			node.Verb = "notice"
-			setTitle(node, "Knowledge indexing failed")
-		}
-		b.activity = "Knowledge indexing failed"
 	case widgetData:
 		lines := strings.Join(value.Lines, "\n")
 		if node := b.addStep(seq, at, "notice", "", "info", lines, flowFieldValue("Lines", lines, true)); node != nil {

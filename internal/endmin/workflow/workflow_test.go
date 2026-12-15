@@ -7,12 +7,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -932,143 +930,5 @@ func TestSelfGraph(t *testing.T) {
 	}
 	if len(callers) == 0 {
 		t.Fatalf("%s has no callers", scout.ID)
-	}
-}
-
-const (
-	testRun      = "run-abc123"
-	testCwd      = "/repo/project"
-	uniquePhrase = "quantum flux capacitor"
-)
-
-func openDB(t *testing.T) *base.DB {
-	t.Helper()
-	db, err := base.OpenDB(filepath.Join(t.TempDir(), "store.db"))
-	if err != nil {
-		t.Fatalf("open db: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Errorf("close db: %v", err)
-		}
-	})
-	return db
-}
-
-func fixtureDocs() []KnowledgeDoc {
-	return []KnowledgeDoc{{
-		Stage: "research",
-		File:  "01_research/output/research.md",
-		Markdown: "# Findings\n\n" +
-			"## Evidence\n\n" +
-			"- retry.go:4 runs the retry loop in Scheduler.Run.\n" +
-			"- retry.go:40 caps backoff; the " + uniquePhrase + " gates retries during cold start.\n\n" +
-			"## Open questions\n\n" +
-			"- Does `RetryPolicy` cover the cold start path?\n",
-	}}
-}
-
-func TestProjectScopeFiltersByCwd(t *testing.T) {
-	db := openDB(t)
-	indexer := NewKnowledgeIndexer(db)
-	ctx := context.Background()
-	other := []KnowledgeDoc{{Stage: "research", File: "01_research/output/research.md", Markdown: "## Evidence\n\n- alpha beta gamma delta.\n"}}
-	foreign := []KnowledgeDoc{{Stage: "research", File: "01_research/output/research.md", Markdown: "## Evidence\n\n- the " + uniquePhrase + " lives elsewhere.\n"}}
-	if _, err := indexer.Index(ctx, "run-aaa111", testCwd, fixtureDocs()); err != nil {
-		t.Fatalf("index a: %v", err)
-	}
-	if _, err := indexer.Index(ctx, "run-bbb222", testCwd, other); err != nil {
-		t.Fatalf("index b: %v", err)
-	}
-	if _, err := indexer.Index(ctx, "run-ccc333", "/elsewhere", foreign); err != nil {
-		t.Fatalf("index c: %v", err)
-	}
-	project, err := KnowledgeSearch(ctx, db, uniquePhrase, KnowledgeScopeProject, "run-bbb222", testCwd, 10)
-	if err != nil {
-		t.Fatalf("project search: %v", err)
-	}
-	if len(project) != 1 || project[0].Run != "run-aaa111" {
-		t.Fatalf("project hits = %+v, want only run-aaa111", project)
-	}
-	run, err := KnowledgeSearch(ctx, db, uniquePhrase, KnowledgeScopeRun, "run-bbb222", testCwd, 10)
-	if err != nil {
-		t.Fatalf("run search: %v", err)
-	}
-	if len(run) != 0 {
-		t.Fatalf("run hits = %+v, want none", run)
-	}
-	if _, err := KnowledgeSearch(ctx, db, uniquePhrase, KnowledgeScopeProject, "run-bbb222", "/other-cwd", 10); err != nil {
-		t.Fatalf("empty project search: %v", err)
-	}
-}
-
-func TestOverlayRendersKnowledge(t *testing.T) {
-	db := openDB(t)
-	if _, err := NewKnowledgeIndexer(db).Index(context.Background(), testRun, testCwd, fixtureDocs()); err != nil {
-		t.Fatalf("index: %v", err)
-	}
-	overlay := NewKnowledgeOverlay(db)
-	index, ok := overlay.Synthesize("runs/" + testRun + "/knowledge/index.md")
-	if !ok {
-		t.Fatal("missing knowledge index")
-	}
-	if !strings.Contains(string(index), "file:retry.go") {
-		t.Fatalf("index = %q, want the Evidence file entity", index)
-	}
-	entity, ok := overlay.Synthesize("runs/" + testRun + "/knowledge/entities/" + slug("file:retry.go") + ".md")
-	if !ok || !strings.Contains(string(entity), "retry.go") {
-		t.Fatalf("entity page = %q, %v", entity, ok)
-	}
-	chunk, ok := overlay.Synthesize("runs/" + testRun + "/knowledge/chunks/1.md")
-	if !ok || !strings.Contains(string(chunk), uniquePhrase) {
-		t.Fatalf("chunk page = %q, %v", chunk, ok)
-	}
-	entries := overlay.List("runs/" + testRun)
-	if names := dirNames(entries); names != "knowledge" {
-		t.Fatalf("run listing = %v, want knowledge", names)
-	}
-	entries = overlay.List("runs/" + testRun + "/knowledge")
-	if names := dirNames(entries); names != "index.md,entities,chunks" {
-		t.Fatalf("knowledge listing = %v", names)
-	}
-	if _, ok := overlay.Synthesize("runs/run-missing/knowledge/index.md"); ok {
-		t.Fatal("synthesized an index for a run without one")
-	}
-}
-
-func TestIndexerWithoutStore(t *testing.T) {
-	if _, err := NewKnowledgeIndexer(nil).Index(context.Background(), testRun, testCwd, nil); err == nil {
-		t.Fatal("index without a store must fail")
-	}
-	if _, err := KnowledgeSearch(context.Background(), nil, "q", KnowledgeScopeRun, testRun, testCwd, 1); err == nil {
-		t.Fatal("search without a store must fail")
-	}
-}
-
-func dirNames(entries []fs.DirEntry) string {
-	names := make([]string, len(entries))
-	for i, entry := range entries {
-		names[i] = entry.Name()
-	}
-	return strings.Join(names, ",")
-}
-
-func TestVectorRoundTrip(t *testing.T) {
-	value := encodeVector(embedderID, []float32{0.5, -0.25, 1})
-	id, vector, err := decodeVector(value)
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if id != embedderID || len(vector) != 3 || vector[0] != 0.5 || vector[1] != -0.25 || vector[2] != 1 {
-		t.Fatalf("round trip = %q %v", id, vector)
-	}
-	if _, _, err := decodeVector([]byte("no-terminator")); err == nil {
-		t.Fatal("decode of a corrupt vector must fail")
-	}
-	if got := len(terms("One two three")); got != 5 {
-		t.Fatalf("terms = %d, want 5 unigrams and bigrams", got)
-	}
-	if raw, err := json.Marshal(corpus{Docs: 1, DF: []int{1}}); err != nil || len(raw) == 0 {
-		t.Fatalf("corpus marshal = %q, %v", raw, err)
 	}
 }

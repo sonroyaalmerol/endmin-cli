@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -24,9 +25,12 @@ type Config struct {
 	Events    func(kind string, data any)
 	Scope     ScopeJudge
 	ScopeTurn ScopeTurn
-	Knowledge Indexer
-	Env       []string
-	Registry  *agent.BackendRegistry
+	// Memory is the persistent user and repo memory store, opened by the host
+	// under the agent directory. A nil store degrades every memory tool to a
+	// clean error instead of failing the session.
+	Memory   *memory.Store
+	Env      []string
+	Registry *agent.BackendRegistry
 }
 
 type ScopeJudge interface {
@@ -83,7 +87,6 @@ type ToolResult struct {
 type queuedTask struct {
 	Task      string
 	SessionID string
-	Prior     *workflow.PriorRef
 	Stage     int
 	Context   *string
 }
@@ -126,13 +129,11 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 		Runner:   runner,
 		Doer:     doer,
 		Store:    workflow.New(agentDir),
-		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, Skills: cfg.Skills, Env: cfg.Env, Registry: cfg.Registry},
+		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, Skills: cfg.Skills, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
 		Agy:      NewAgyCatalog(runner),
 		Loop:     NewReviewLoop(),
 		Registry: cfg.Registry,
-	}
-	if cfg.Knowledge == nil {
-		cfg.Knowledge = workflow.NewKnowledgeIndexer(deps.Store.DB())
+		Memory:   cfg.Memory,
 	}
 	return &Engine{
 		host:           host,
@@ -188,12 +189,14 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return e.workflowLs(params)
 	case ToolWorkflowGrep:
 		return e.workflowGrep(ctx, params)
-	case ToolWorkflowKnowledgeSearch:
-		return e.workflowKnowledgeSearch(ctx, params)
 	case ToolWorkflowCheck:
 		return e.workflowCheck(ctx, params)
 	case ToolWorkflowEvidence:
 		return e.workflowEvidence(ctx, params)
+	case ToolMemoryRead:
+		return e.memoryRead(params)
+	case ToolMemoryWrite:
+		return e.memoryWrite(ctx, params)
 	case ToolGetSymbols:
 		return e.getSymbols(ctx, params)
 	case ToolCodeSymbols:
@@ -217,9 +220,6 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		res, err := e.discover.Execute(ctx, p, onUpdate)
 		if err != nil || res.IsError {
 			e.recordScoutFailure(p.RunID)
-		}
-		if err == nil && !res.IsError && p.Stage == string(spec.Scout.Spec().Stage) && p.RunID != "" {
-			e.indexKnowledge(ctx, p.RunID)
 		}
 		return res, err
 	case ToolImplementWorkerName:
@@ -513,23 +513,25 @@ func ToolSets(desc Description) (all, active []string) {
 func StageTools(stage int) []string {
 	switch stage {
 	case workflow.StageResearch:
-		wanted := []string{"read", "read_file", ToolDiscoverWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
+		wanted := []string{"read", "read_file", ToolMemoryRead, ToolDiscoverWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
 		wanted = append(wanted, ResearchListTools...)
 		wanted = append(wanted, ResearchWebTools...)
 		return wanted
 	case workflow.StageDesign, workflow.StagePlan:
-		wanted := []string{"read", "read_file", llm.GitInspectToolName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
+		wanted := []string{"read", "read_file", ToolMemoryRead, llm.GitInspectToolName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
 		wanted = append(wanted, ResearchListTools...)
 		return wanted
 	case workflow.StageExecute:
-		return []string{"bash", llm.GitInspectToolName, llm.GoCheckToolName, "read", "read_file", "glob_files", "grep_search", "ls", "grep", "find", ToolImplementWorkerName, ToolRefineWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
+		// memory_write is Execute-only: earlier stages must not curate memory, so
+		// research and planning can never rewrite a durable lesson by accident.
+		return []string{"bash", ToolMemoryRead, ToolMemoryWrite, llm.GitInspectToolName, llm.GoCheckToolName, "read", "read_file", "glob_files", "grep_search", "ls", "grep", "find", ToolImplementWorkerName, ToolRefineWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
 	}
 	return nil
 }
 
-var exposedToolNames = []string{ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowKnowledgeSearch, ToolWorkflowCheck, ToolWorkflowEvidence, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolRefineWorkerName}
+var exposedToolNames = []string{ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolRefineWorkerName}
 
-var ownToolNames = []string{ToolImplementWorkerName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
+var ownToolNames = []string{ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
 
 var nativeToolNames = map[string]string{
 	"read_file":                  "read",
@@ -642,7 +644,6 @@ const (
 	schemaWorkflowRead        = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
 	schemaWorkflowLs          = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1}}}`
 	schemaWorkflowGrep        = `{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string","minLength":1},"path":{"type":"string"}}}`
-	schemaWorkflowKnowledge   = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":500},"k":{"type":"integer","minimum":1,"maximum":10},"scope":{"type":"string","enum":["run","project"]}}}`
 	schemaCodeSymbols         = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":200},"limit":{"type":"integer","minimum":1,"maximum":100}}}`
 	schemaGetSymbols          = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`
 	schemaCodeSymbol          = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"body":{"type":"boolean"}}}`
@@ -762,13 +763,6 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 			Parameters:    json.RawMessage(schemaWorkflowGrep),
 		},
 		{
-			Name:          ToolWorkflowKnowledgeSearch,
-			Label:         ToolWorkflowKnowledgeSearchLabel,
-			Description:   ToolWorkflowKnowledgeSearchDesc,
-			DefaultActive: inactive(),
-			Parameters:    json.RawMessage(schemaWorkflowKnowledge),
-		},
-		{
 			Name:          ToolWorkflowCheck,
 			Label:         ToolWorkflowCheckLabel,
 			Description:   ToolWorkflowCheckDesc,
@@ -781,6 +775,18 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 			Description:   ToolWorkflowEvidenceDesc,
 			DefaultActive: inactive(),
 			Parameters:    json.RawMessage(schemaWorkflowEvidence),
+		},
+		{
+			Name:        ToolMemoryRead,
+			Label:       ToolMemoryReadLabel,
+			Description: ToolMemoryReadDesc,
+			Parameters:  json.RawMessage(schemaMemoryRead),
+		},
+		{
+			Name:        ToolMemoryWrite,
+			Label:       ToolMemoryWriteLabel,
+			Description: ToolMemoryWriteDesc,
+			Parameters:  json.RawMessage(schemaMemoryWrite),
 		},
 		{
 			Name:          ToolGetSymbols,

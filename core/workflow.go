@@ -22,6 +22,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 )
 
 const (
@@ -108,6 +109,9 @@ type Options struct {
 	Skills       endmin.SkillSource
 	Web          *llm.WebClient
 	Runnable     llm.FailoverRunnable
+	// Memory overrides the persistent memory store opened by the host. Tests and
+	// the CLI use it to point at a store they already own.
+	Memory *memory.Store
 	// Registry is the single provider registry every model is resolved through.
 	// It is handed to the engine (and through it to workers) so api, antigravity
 	// and acp models behave identically above the transport.
@@ -198,6 +202,16 @@ type Host struct {
 
 	ledger *llm.FailoverLedger
 	resume *resumeState
+
+	// mem is the persistent user and repo memory opened under the agent
+	// directory. It is closed with the host and never touches the repository.
+	mem      *memory.Store
+	memOwned bool
+	memRepo  memory.RepoIdentity
+	memMu    sync.Mutex
+	track    memoryTrack
+	// consolidating holds at most one background consolidation pass at a time.
+	consolidating bool
 
 	passthrough map[string]llm.Tool
 
@@ -306,6 +320,9 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		host.runtimeOrder = append(host.runtimeOrder, primaryRuntimeKey)
 	}
 	host.workspaces = newWorkspaceSets(host.log, opts.Cwd, opts.AgentDir, opts.AddDirs, opts.Models.ShellGuardConfig().Mode, host.outsideReadable)
+	if err := host.openMemory(); err != nil {
+		return nil, err
+	}
 	if opts.AgentProfile != nil {
 		if _, ok := host.cwdWorkspace(); !ok {
 			return nil, ErrNoWorkspace
@@ -619,7 +636,52 @@ func (h *Host) Close(ctx context.Context) error {
 		err = errors.Join(err, context.DeadlineExceeded)
 	}
 	err = errors.Join(err, h.closeRuntimes(ctx))
+	if h.mem != nil && h.memOwned {
+		err = errors.Join(err, h.mem.Close())
+	}
 	return err
+}
+
+// openMemory opens the persistent user and repo memory store under the agent
+// directory. Memory never lives inside the project: the only file it owns is
+// <agentDir>/memory.db, and an unreadable working tree degrades to a
+// directory-based identity instead of failing the session.
+func (h *Host) openMemory() error {
+	if h.opts.Memory != nil {
+		// A caller-provided store stays owned by the caller: the host must not
+		// close a handle it did not open.
+		h.mem = h.opts.Memory
+		h.memRepo = h.mem.Repo()
+		return nil
+	}
+	identity, err := memory.ResolveRepoID(h.opts.Cwd)
+	if err != nil {
+		h.log.Warn("workflow: resolve the repository identity; repo memory is unavailable", "error", err)
+	} else {
+		h.memRepo = identity
+	}
+	store, err := memory.Open(h.opts.AgentDir, h.memRepo)
+	if err != nil {
+		h.log.Warn("workflow: open persistent memory; memory tools are unavailable this session", "error", err)
+		return nil
+	}
+	h.mem = store
+	h.memOwned = true
+	return nil
+}
+
+// memoryStore is the host's persistent memory, or nil when it could not open.
+func (h *Host) memoryStore() *memory.Store {
+	return h.mem
+}
+
+// agentSession is the live agent session, or nil when the host has none yet.
+func (h *Host) agentSession() *agent.Session {
+	session, err := h.sess.currentSession()
+	if err != nil {
+		return nil
+	}
+	return session
 }
 
 func (h *Host) enqueue(item queueItem) {
@@ -767,6 +829,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	if ctx.Err() == nil && !h.hasPendingPrompt() {
 		h.driver.OnAgentSettled(ctx, endmin.SettledEvent{Aborted: aborted})
 	}
+	h.maybeConsolidateMemory()
 	return nil
 }
 
@@ -826,17 +889,22 @@ func (h *Host) switchSession(ctx context.Context, next, reason string) (*agent.S
 	return h.sess.currentSession()
 }
 
+// switchPrompt rebuilds the prompt of a turn that was interrupted by a model or
+// driver switch. A new session means the previous system prompt is gone, so the
+// current persistent memory block is appended again: it is the one thing that
+// must survive both a failover and compaction.
 func (h *Host) switchPrompt(original string) string {
 	kickoff := h.sess.kickoffText()
-	parts := make([]string, 0, 3)
+	parts := make([]string, 0, 4)
 	if kickoff != "" {
 		parts = append(parts, kickoff)
 	}
 	parts = append(parts, continuationPrompt)
-	if original != "" && original != kickoff && original != continuationPrompt {
+	if original != "" && original != kickoff && original != continuationPrompt && !memory.HasBlock(original) {
 		parts = append(parts, original)
 	}
-	return strings.Join(parts, "\n\n")
+	h.resetMemory()
+	return h.withMemory(strings.Join(parts, "\n\n"), nil)
 }
 
 func (h *Host) replaceFailedSession(ctx context.Context) (*agent.Session, error) {

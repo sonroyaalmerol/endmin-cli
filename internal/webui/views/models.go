@@ -775,13 +775,11 @@ type WorkflowPage struct {
 
 type WorkflowRunPage struct {
 	Page
-	Run            WorkflowRun
-	Files          []WorkflowFile
-	KnowledgeFiles []WorkflowFile
-	StateJSON      string
-	StateOK        bool
-	Error          string
-	Knowledge      bool
+	Run       WorkflowRun
+	Files     []WorkflowFile
+	StateJSON string
+	StateOK   bool
+	Error     string
 }
 
 type WorkflowFilePage struct {

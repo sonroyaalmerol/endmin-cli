@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -44,6 +45,7 @@ type env struct {
 	fake     *testkit.FakePorts
 	runner   *Runner
 	engine   *endmin.Engine
+	memory   *memory.Store
 
 	mu           sync.Mutex
 	failedReview bool
@@ -104,7 +106,15 @@ func newEnvWith(t *testing.T, models spec.ModelConfig, contracts bool) *env {
 	}
 	e.runner = &Runner{}
 	e.runner.Handler = e.route
-	e.engine = endmin.New(e.fake, e.runner, llm.DefaultDoer(), endmin.Config{AgentDir: agentDir, Models: e.withLLM(models), Events: e.captureEvent})
+	mem, err := memory.Open(agentDir, memory.RepoIdentity{ID: "testrepo01", CanonicalRoot: project})
+	must(t, err)
+	t.Cleanup(func() {
+		if err := mem.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	e.memory = mem
+	e.engine = endmin.New(e.fake, e.runner, llm.DefaultDoer(), endmin.Config{AgentDir: agentDir, Models: e.withLLM(models), Memory: mem, Events: e.captureEvent})
 	return e
 }
 

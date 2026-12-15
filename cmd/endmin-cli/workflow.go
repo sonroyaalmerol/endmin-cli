@@ -17,14 +17,13 @@ import (
 )
 
 const workflowUsage = `workflow commands:
-  endmin-cli workflow export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>
+  endmin-cli workflow export [--all] [--agent-dir <path>] <run-id> <dir>
   endmin-cli workflow ls [--agent-dir <path>] <vpath>
   endmin-cli workflow cat [--agent-dir <path>] <vpath>
 
 The store lives in the agent directory (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).
 A vpath is an absolute path under <agent-dir>/workflows/endmin or a workspace-relative key.
-export writes the stored run files byte-for-byte with their modes and refuses to overwrite.
-Persisted files only are exported; --knowledge also writes the synthesized knowledge overlay.`
+export writes the stored run files byte-for-byte with their modes and refuses to overwrite.`
 
 func runWorkflow(args []string) error {
 	if len(args) == 0 {
@@ -67,7 +66,6 @@ func runWorkflowExport(args []string) (err error) {
 	flags := flag.NewFlagSet("workflow export", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	all := flags.Bool("all", false, "export every run")
-	knowledge := flags.Bool("knowledge", false, "also export the synthesized knowledge overlay")
 	agentDir := flags.String("agent-dir", "", "agent state directory")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -80,7 +78,7 @@ func runWorkflowExport(args []string) (err error) {
 	case !*all && len(rest) == 2:
 		runID, target = rest[0], rest[1]
 	default:
-		return errors.New("workflow export: usage: endmin-cli workflow export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>")
+		return errors.New("workflow export: usage: endmin-cli workflow export [--all] [--agent-dir <path>] <run-id> <dir>")
 	}
 	store, err := openWorkflowStore(*agentDir)
 	if err != nil {
@@ -89,10 +87,10 @@ func runWorkflowExport(args []string) (err error) {
 	defer func() {
 		err = errors.Join(err, store.Close())
 	}()
-	return exportStore(store, runID, *all, *knowledge, target)
+	return exportStore(store, runID, *all, target)
 }
 
-func exportStore(store workflow.Store, runID string, all, knowledge bool, target string) error {
+func exportStore(store workflow.Store, runID string, all bool, target string) error {
 	ids, err := exportRunIDs(store, runID, all)
 	if err != nil {
 		return err
@@ -103,7 +101,7 @@ func exportStore(store workflow.Store, runID string, all, knowledge bool, target
 	}
 	var plan []planned
 	for _, id := range ids {
-		entries, err := runEntries(store, id, knowledge)
+		entries, err := runEntries(store, id)
 		if err != nil {
 			return err
 		}
@@ -169,33 +167,8 @@ func exportRunIDs(store workflow.Store, runID string, all bool) ([]string, error
 	return ids, nil
 }
 
-func runEntries(store workflow.Store, id string, knowledge bool) ([]workflow.VFSEntry, error) {
-	entries, err := store.FS.Stored("runs/" + id)
-	if err != nil {
-		return nil, err
-	}
-	if !knowledge {
-		return entries, nil
-	}
-	synth, err := store.FS.Walk("runs/" + id + "/knowledge")
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return entries, nil
-		}
-		return nil, err
-	}
-	seen := make(map[string]bool, len(entries))
-	for _, entry := range entries {
-		seen[entry.Path] = true
-	}
-	for _, entry := range synth {
-		if seen[entry.Path] {
-			continue
-		}
-		entries = append(entries, entry)
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
-	return entries, nil
+func runEntries(store workflow.Store, id string) ([]workflow.VFSEntry, error) {
+	return store.FS.Stored("runs/" + id)
 }
 
 func writeExport(target string, data []byte, mode fs.FileMode) (err error) {

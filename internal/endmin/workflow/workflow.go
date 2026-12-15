@@ -290,7 +290,6 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 	}
 	var recoveries []string
 	var overrides []string
-	var earlier string
 	var fastStop string
 	for _, p := range notes {
 		base := filepath.Base(p)
@@ -299,8 +298,6 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 			recoveries = append(recoveries, p)
 		case base == "overrides.md":
 			overrides = append(overrides, p)
-		case base == "prior.md" && earlier == "":
-			earlier = p
 		case base == "fast-stop.md":
 			fastStop = p
 		}
@@ -318,20 +315,11 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 	if len(recoveries) > 0 {
 		parts = append(parts, fmt.Sprintf(KickoffRecoveryFmt, strings.Join(recoveries, ", ")))
 	}
-	if earlier != "" {
-		parts = append(parts, fmt.Sprintf(KickoffPriorRunFmt, earlier))
-	}
 	if fastStop != "" {
 		parts = append(parts, fmt.Sprintf(KickoffFastStopFmt, fastStop))
 	}
 	if len(overrides) > 0 {
 		parts = append(parts, fmt.Sprintf(KickoffOverridesFmt, overrides[0]))
-	}
-	if stage >= StageDesign {
-		index := filepath.Join(s.RunDir(id), "knowledge", "index.md")
-		if _, err := s.Stat(index); err == nil {
-			parts = append(parts, fmt.Sprintf(KickoffKnowledgeFmt, index))
-		}
 	}
 	parts = append(parts, fmt.Sprintf(KickoffStoreFmt, s.Workspace()))
 	if stageSchema, ok := spec.LookupSchema(spec.StageID(Stages[stage].Name)); ok {

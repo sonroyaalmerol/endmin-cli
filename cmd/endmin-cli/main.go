@@ -57,6 +57,8 @@ func run(args []string) error {
 			return runWorkflow(args[1:])
 		case "config":
 			return runConfig(args[1:], os.Stdin, os.Stdout)
+		case "memory":
+			return runMemory(args[1:], os.Stdin, os.Stdout)
 		case "version":
 			return printVersion()
 		case "help", "-h", "--help":
@@ -74,15 +76,18 @@ func printVersion() error {
 func usage() error {
 	_, err := fmt.Fprintln(os.Stderr, `usage: endmin-cli [flags] [prompt]
        endmin-cli mcp-bridge --socket <path>
-       endmin-cli workflow export [--all] [--knowledge] [--agent-dir <path>] <run-id> <dir>
+       endmin-cli workflow export [--all] [--agent-dir <path>] <run-id> <dir>
        endmin-cli workflow ls [--agent-dir <path>] <vpath>
        endmin-cli workflow cat [--agent-dir <path>] <vpath>
        endmin-cli config ls|get|set|unset|secret|models|import [--agent-dir <path>]
+       endmin-cli memory show|set-instructions|set-rule|consolidate|clear [--agent-dir <path>]
        endmin-cli version
 
 The settings live in <agent-dir>/settings.db (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).
 Every flag overrides its setting for this process only; the db stays the source of truth.
 The config subcommand reads and writes those settings; run endmin-cli config help for details.
+The memory subcommand reads and curates the persistent user and repo memory in
+<agent-dir>/memory.db, which never lives inside a project repository.
 The interactive UI starts when stdin and stdout are both terminals; otherwise endmin-cli speaks JSON-RPC.
 
 flags:

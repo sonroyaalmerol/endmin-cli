@@ -1,8 +1,6 @@
 package main
 
 import (
-	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -29,7 +27,6 @@ func storeFixture(t *testing.T) (string, string, map[string]string) {
 		filepath.Join(runDir, ".run"):                                         "",
 		filepath.Join(runDir, "cwd.txt"):                                      "/repo",
 		filepath.Join(runDir, "task.md"):                                      "Keep retries bounded\n",
-		filepath.Join(runDir, "prior.md"):                                     "Earlier findings\n",
 		filepath.Join(runDir, "state.json"):                                   `{"sessionId":"sess-1","stage":1}`,
 		filepath.Join(runDir, "01_research", "output", "research.md"):         "# Findings\n\n## Evidence\n\nretry.go:4\n",
 		filepath.Join(runDir, "01_research", "output", "research.md.outcome"): "advance\n",
@@ -94,14 +91,6 @@ func TestWorkflowExportMatchesStoredTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	docs := []workflow.KnowledgeDoc{{
-		Stage:    "research",
-		File:     "01_research/output/research.md",
-		Markdown: "# Findings\n\n## Evidence\n\nretry.go:4\n",
-	}}
-	if _, err := workflow.NewKnowledgeIndexer(store.DB()).Index(context.Background(), "run-abc123", "/repo", docs); err != nil {
-		t.Fatal(err)
-	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -137,21 +126,6 @@ func TestWorkflowExportMatchesStoredTree(t *testing.T) {
 		if actual.data != expected.data || (runtime.GOOS != "windows" && actual.mode != expected.mode) {
 			t.Fatalf("%s = %q %v, want %q %v", name, actual.data, actual.mode, expected.data, expected.mode)
 		}
-	}
-	if _, err := os.Stat(filepath.Join(out, "runs", "run-abc123", "knowledge")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("default export must skip the knowledge overlay: %v", err)
-	}
-
-	withKnowledge := t.TempDir()
-	if err := run([]string{"workflow", "export", "--all", "--knowledge", "--agent-dir", agentDir, withKnowledge}); err != nil {
-		t.Fatal(err)
-	}
-	index, err := os.ReadFile(filepath.Join(withKnowledge, "runs", "run-abc123", "knowledge", "index.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(index), "retry.go") {
-		t.Fatalf("knowledge index = %q, want the file citation", index)
 	}
 }
 

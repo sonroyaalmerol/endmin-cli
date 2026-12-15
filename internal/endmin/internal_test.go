@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 )
 
 var Inventory = (Deps).inventory
@@ -382,6 +383,53 @@ func TestReadSourceRejectsBinaryAndOversize(t *testing.T) {
 	}
 	if _, err := readSource(root, "missing.go"); err == nil {
 		t.Fatal("a missing file must be rejected")
+	}
+}
+
+// TestWorkerToolsReadMemoryButNeverWriteIt guards the delegated-pass contract:
+// scouts and implementers get a read-only tool set and the bounded memory slice,
+// so a worker can never curate persistent memory.
+func TestWorkerToolsReadMemoryButNeverWriteIt(t *testing.T) {
+	agentDir := t.TempDir()
+	store, err := memory.Open(agentDir, memory.RepoIdentity{ID: "testrepo01", CanonicalRoot: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.SetInstructions(memory.ScopeRepo, "Always run gofmt."); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetRule(memory.ScopeRepo, memory.Rule{Name: "tests", Globs: []string{"**/*_test.go"}, Content: "table tests only"}); err != nil {
+		t.Fatal(err)
+	}
+
+	tools := implementerTools(t.TempDir(), store, nil)
+	names := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		names = append(names, tool.Name)
+	}
+	if !slices.Contains(names, ToolMemoryRead) {
+		t.Fatalf("implementer tools = %v, want memory_read", names)
+	}
+	if slices.Contains(names, ToolMemoryWrite) {
+		t.Fatalf("implementer tools = %v, want no memory_write", names)
+	}
+	// A nil store leaves the tool set untouched.
+	for _, tool := range implementerTools(t.TempDir(), nil, nil) {
+		if tool.Name == ToolMemoryRead {
+			t.Fatal("a pass without a store must not advertise memory_read")
+		}
+	}
+
+	block := workerMemoryBlock(store, []string{"internal/endmin/store_test.go"})
+	if !strings.Contains(block, "Always run gofmt.") || !strings.Contains(block, "table tests only") {
+		t.Fatalf("worker block = %q, want the instructions and the matching rule", block)
+	}
+	if !strings.Contains(block, "<persistent-memory>") || len(block) > memory.BudgetWorker {
+		t.Fatalf("worker block = %d bytes, want a bounded <persistent-memory> block", len(block))
+	}
+	if other := workerMemoryBlock(store, []string{"internal/endmin/store.go"}); strings.Contains(other, "table tests only") {
+		t.Fatalf("a non-matching pass must not get the rule: %q", other)
 	}
 }
 

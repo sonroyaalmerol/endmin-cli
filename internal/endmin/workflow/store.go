@@ -58,7 +58,7 @@ func Open(agentDir string) (Store, error) {
 	if err != nil {
 		return Store{}, err
 	}
-	fsys, err := NewVFS(db, filepath.Join(abs, "workflows", "workflow"), AssetFiles(), NewKnowledgeOverlay(db))
+	fsys, err := NewVFS(db, filepath.Join(abs, "workflows", "workflow"), AssetFiles(), nil)
 	if err != nil {
 		return Store{}, errors.Join(err, releaseDB(dbPath))
 	}
@@ -192,17 +192,11 @@ func (s Store) ready() error {
 	return nil
 }
 
-type PriorRef struct {
-	ID   string
-	Path string
-}
-
 type CreateRunOpts struct {
 	Cwd     string
 	Task    string
 	Context string
 	Stage   int
-	Prior   *PriorRef
 }
 
 func (s Store) CreateRun(opts CreateRunOpts) (string, string, error) {
@@ -214,21 +208,8 @@ func (s Store) CreateRun(opts CreateRunOpts) (string, string, error) {
 		return "", "", err
 	}
 	if opts.Task != "" {
-		taskBody := opts.Task + "\n"
-		if opts.Prior != nil {
-			taskBody += fmt.Sprintf(FollowUpNoteFmt, opts.Prior.ID)
-		}
-		if err := s.writeFileMode(filepath.Join(root, "task.md"), []byte(taskBody), 0o600); err != nil {
+		if err := s.writeFileMode(filepath.Join(root, "task.md"), []byte(opts.Task+"\n"), 0o600); err != nil {
 			return "", "", err
-		}
-		if opts.Prior != nil {
-			priorBytes, err := s.ReadFile(opts.Prior.Path)
-			if err != nil {
-				return "", "", err
-			}
-			if err := s.writeFileMode(filepath.Join(root, "prior.md"), priorBytes, 0o600); err != nil {
-				return "", "", err
-			}
 		}
 		if opts.Stage > 0 {
 			if !ValidStage(opts.Stage) {
@@ -424,7 +405,7 @@ func (s Store) stageNotes(id string) ([]string, error) {
 	var names []string
 	for _, entry := range entries {
 		name := entry.Name()
-		if recoveryNoteRe.MatchString(name) || name == "overrides.md" || name == "prior.md" || name == "fast-stop.md" {
+		if recoveryNoteRe.MatchString(name) || name == "overrides.md" || name == "fast-stop.md" {
 			names = append(names, name)
 		}
 	}

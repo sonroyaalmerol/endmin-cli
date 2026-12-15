@@ -10,6 +10,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io/fs"
 	"maps"
@@ -41,6 +42,9 @@ type WorkerConfig struct {
 	Skills   SkillSource
 	Env      []string
 	Registry *agent.BackendRegistry
+	// Memory is readable persistent memory. The zero value is fine: a worker
+	// then gets no memory tools and no memory slice.
+	Memory *memory.Store
 }
 
 type Deps struct {
@@ -54,6 +58,9 @@ type Deps struct {
 	LLM      *llm.Client
 	Loop     *ReviewLoop
 	Registry *agent.BackendRegistry
+	// Memory is the persistent memory store. Workers only ever read it: a
+	// delegated pass must never curate memory on its own.
+	Memory *memory.Store
 }
 
 type DiscoverParams struct {
@@ -308,6 +315,12 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			skillAccess = spec.SkillAccessScoutTool
 		}
 		built := base + skillText(skillSel, skillAccess)
+		// A delegated pass gets the read-only memory slice: the curated
+		// repository instructions, the rules matching the paths it is handed and
+		// the topic index it can pull with memory_read.
+		if block := w.memoryBlock(reviewPaths); block != "" {
+			built += "\n\n" + block
+		}
 		if workerRole == spec.Reviewer {
 			built = AppendReviewEvidence(built, params.Evidence)
 		}
@@ -862,7 +875,11 @@ func RunScout(ctx context.Context, runner Runner, cfg WorkerConfig, params Scout
 	if params.Diff != "" {
 		maps.Copy(evidence, DiffCitations(params.Diff))
 	}
+	// A scout reads curated repository memory but never writes it.
 	tools := scoutTools(cwd, evidence, cfg.Skills, cfg.Env)
+	if cfg.Memory != nil {
+		tools = append(tools, memoryReadTool(cfg.Memory))
+	}
 	loop := &llm.Loop{
 		Client:       params.Client,
 		Model:        params.Model,

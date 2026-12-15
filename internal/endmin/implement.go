@@ -7,6 +7,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"path/filepath"
 	"regexp"
@@ -57,6 +58,9 @@ type ImplementInput struct {
 	Cwd    string
 	Feed   *Feed
 	Mount  *llm.Mount
+	// Memory is the read-only persistent memory a delegated pass may consult. A
+	// nil store gives the pass no memory tool and no memory slice.
+	Memory *memory.Store
 }
 
 func RunImplementer(ctx context.Context, runner Runner, cfg WorkerConfig, client *llm.Client, in ImplementInput) (ImplementResult, error) {
@@ -80,7 +84,7 @@ func RunImplementer(ctx context.Context, runner Runner, cfg WorkerConfig, client
 	case agent.KindACP:
 		return runACPImplementer(ctx, b, ref, in)
 	default:
-		return runLLMImplementer(ctx, client, ref, in.Prompt, in.Cwd, in.Feed, in.Mount, cfg.Models.ShellGuardConfig().Mode, cfg.Env)
+		return runLLMImplementer(ctx, client, ref, in, cfg.Models.ShellGuardConfig().Mode, cfg.Env)
 	}
 }
 
@@ -221,20 +225,21 @@ func runAntigravityImplementer(ctx context.Context, runner Runner, id, prompt, c
 	return out, nil
 }
 
-func runLLMImplementer(ctx context.Context, client *llm.Client, ref spec.ModelRef, prompt, cwd string, feed *Feed, mount *llm.Mount, guard string, env []string) (ImplementResult, error) {
+func runLLMImplementer(ctx context.Context, client *llm.Client, ref spec.ModelRef, in ImplementInput, guard string, env []string) (ImplementResult, error) {
 	if client == nil {
 		return ImplementResult{}, llm.ErrNoClient
 	}
 	edits := 0
+	tools := implementerTools(in.Cwd, in.Memory, env)
 	loop := &llm.Loop{
 		Client:       client,
 		Model:        ref,
 		Stage:        spec.StageImplement,
 		SystemPrompt: ImplementerSystemPrompt,
-		Prompt:       prompt,
-		Workspace:    cwd,
-		Mount:        mount,
-		Tools:        implementerCodeTools(cwd, env),
+		Prompt:       in.Prompt,
+		Workspace:    in.Cwd,
+		Mount:        in.Mount,
+		Tools:        tools,
 		Builtins:     ImplementerBuiltins,
 		Gate:         llm.AllowAll,
 		Env:          env,
@@ -245,7 +250,7 @@ func runLLMImplementer(ctx context.Context, client *llm.Client, ref spec.ModelRe
 			if event.Kind == llm.LoopToolStart && (event.Name == llm.WriteToolName || event.Name == llm.EditToolName || event.Name == llm.EditFileToolName) {
 				edits++
 			}
-			feed.Event(event)
+			in.Feed.Event(event)
 		},
 	}
 	output, err := loop.Run(ctx)
@@ -351,6 +356,11 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
 	skillSel, _ := w.deps.selectSkills(brief, cwd)
 	prompt += skillText(skillSel, spec.SkillAccessRead)
+	// The implementer gets the read-only memory slice for the paths the step
+	// names, so a durable rule reaches the pass that writes the code.
+	if block := workerMemoryBlock(w.deps.Memory, handoffPaths(brief)); block != "" {
+		prompt += "\n\n" + block
+	}
 	var (
 		model      string
 		notes      []string
@@ -376,7 +386,7 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 			feed.Add(note)
 		}
 		model = candidate
-		result, lastRunErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID)})
+		result, lastRunErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory})
 		feed.Finish(implementFeedSummary(result, lastRunErr))
 		if lastRunErr != nil {
 			failures = append(failures, implementerFailure{model: candidate, err: lastRunErr.Error()})

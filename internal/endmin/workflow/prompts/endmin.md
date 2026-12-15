@@ -67,6 +67,17 @@ error to retry.
   `discover_worker`; Execute edits only inside the run directory). Change course instead of
   retrying.
 
+## Persistent memory
+
+- Durable lessons live outside the repository in `<ENDMIN_DIR>/memory.db` and are injected
+  into the system prompt as a `<persistent-memory>` block, so they survive compaction. Treat
+  that block as standing instructions.
+- `memory_read` is available in every stage and to workers: `scope` is `user` or `repo`, and
+  `target` is `index` (the learned topic slugs, the default), `topic` (one entry by slug),
+  `instructions` or `rules`. Read a topic before working in the area it names.
+- `memory_write` exists only in Execute. Use it for a durable rule or topic the next run needs,
+  never for facts already recorded in the run's own files. It never writes into the project.
+
 ## Steering
 
 - Use `workflow_control` only when the user asks to change course: `jump` with the target

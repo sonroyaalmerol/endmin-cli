@@ -15,12 +15,8 @@ func workflowFileHref(key string) string {
 	return "/workflow/file?path=" + url.QueryEscape(key)
 }
 
-func workflowExportHref(id string, knowledge bool) string {
-	href := "/workflow/runs/" + url.PathEscape(id) + "/export"
-	if knowledge {
-		href += "?knowledge=1"
-	}
-	return href
+func workflowExportHref(id string) string {
+	return "/workflow/runs/" + url.PathEscape(id) + "/export"
 }
 
 func workflowRunStatus(run WorkflowRun) string {
@@ -182,8 +178,7 @@ templ WorkflowRunPageView(w WorkflowRunPage) {
 				</div>
 				<div class="flex flex-wrap items-center gap-gutter-sm">
 					<a class="btn btn-secondary" href="/workflow">All runs</a>
-					<a class="btn btn-primary" href={ templ.URL(workflowExportHref(w.Run.ID, false)) }>Export</a>
-					<a class="btn btn-secondary" href={ templ.URL(workflowExportHref(w.Run.ID, true)) }>Export + knowledge</a>
+					<a class="btn btn-primary" href={ templ.URL(workflowExportHref(w.Run.ID)) }>Export</a>
 				</div>
 			</div>
 			if w.Error != "" {
@@ -216,23 +211,6 @@ templ WorkflowRunPageView(w WorkflowRunPage) {
 								</tr>
 							}
 						}
-					}
-					if len(w.KnowledgeFiles) > 0 {
-						<details class="min-w-0 rounded-xs border border-light-outline-variant bg-light-surface-container-low dark:border-dark-outline-variant dark:bg-dark-surface-container-low" data-knowledge-group>
-							<summary class="flex cursor-pointer list-none items-center gap-gutter-sm px-gutter-lg py-gutter-md font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-								<span class="material-symbols-outlined shrink-0 text-body-md ef-accent-on" aria-hidden="true">folder</span>
-								<span class="min-w-0 flex-1 truncate normal-case">{ "knowledge · " + strconv.Itoa(len(w.KnowledgeFiles)) + " files" }</span>
-								<span data-chevron class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">expand_more</span>
-							</summary>
-							<ul class="flex min-w-0 flex-col gap-0.5 border-t border-light-outline-variant px-gutter-lg py-gutter-sm dark:border-dark-outline-variant">
-								for _, file := range w.KnowledgeFiles {
-									<li class="flex min-w-0 items-baseline gap-gutter-sm">
-										<a class="min-w-0 flex-1 truncate font-mono text-mono-sm normal-case text-light-primary hover:underline dark:text-dark-primary" href={ templ.URL(workflowFileHref(file.Key)) } title={ file.Key }>{ file.Name }</a>
-										<span class="shrink-0 whitespace-nowrap font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ file.SizeLabel() }</span>
-									</li>
-								}
-							</ul>
-						</details>
 					}
 				</section>
 				<aside class="flex min-w-0 flex-col gap-gutter-md">

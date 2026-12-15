@@ -1,0 +1,304 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+)
+
+// Persistent memory injection.
+//
+// Memory is injected in four places because no single one survives every
+// backend: the session system prompt (pinned at history[0] on the API backend),
+// a fresh block on every model or driver switch, a pointer line in each stage
+// kickoff, and a one-shot <memory-reminder> on a tool result. The reminder is
+// what covers a compaction the agent performed silently: ACP cannot rewind a
+// model's context, so the next tool result carries the block again.
+
+const (
+	// memoryReminderOpen and memoryReminderClose delimit the block appended to a
+	// tool result, so an injected reminder is distinguishable from tool output.
+	memoryReminderOpen  = "<memory-reminder>"
+	memoryReminderClose = "</memory-reminder>"
+	// memoryReminderNote explains why the block reappeared.
+	memoryReminderNote = "Persistent memory was refreshed: the conversation was compacted or persistent memory changed. Treat it as standing instructions again."
+	// memoryRulesFmt is the one-shot form for rules that became relevant because
+	// this tool call touched matching paths.
+	memoryRulesFmt = "Rules for the paths this call touched:\n%s"
+	// memoryKickoffFmt is the concise stage-kickoff pointer. The full block lives
+	// in the system prompt, so a kickoff only points at it: duplicating 24 KiB per
+	// stage would crowd out the handoff.
+	memoryKickoffFmt = "Persistent memory already lists %d rules for this repository (%s); read a topic with memory_read before working in its area."
+)
+
+// memoryTrack is the per-session injection state. It records what the model has
+// already been given, so each reminder fires once instead of on every tool call.
+type memoryTrack struct {
+	injected  bool
+	version   uint64
+	compacted uint64
+	seen      map[string]bool
+}
+
+// resetMemory clears the tracking, which a new session does so a fresh agent
+// receives the block again.
+func (h *Host) resetMemory() {
+	if h.mem == nil {
+		return
+	}
+	h.memMu.Lock()
+	h.track = memoryTrack{}
+	h.memMu.Unlock()
+}
+
+// memoryBlock renders the current block and records it as injected.
+func (h *Host) memoryBlock(paths []string, mode string) string {
+	if h.mem == nil {
+		return ""
+	}
+	block, version := h.mem.RenderFor(paths, mode)
+	if block == "" {
+		return ""
+	}
+	h.memMu.Lock()
+	h.track.injected = true
+	h.track.version = version
+	h.memMu.Unlock()
+	return block
+}
+
+// withMemory appends the block to a base prompt. The base text stays first so
+// the operator-visible prompt prefix does not move.
+func (h *Host) withMemory(base string, paths []string) string {
+	block := h.memoryBlock(paths, memory.ModeMain)
+	switch {
+	case block == "":
+		return base
+	case base == "":
+		return block
+	}
+	return base + "\n\n" + block
+}
+
+// memoryRules returns the curated rules of both scopes with their scope labels.
+func (h *Host) memoryRules() []scopedRule {
+	if h.mem == nil {
+		return nil
+	}
+	snap, err := h.mem.Snapshot()
+	if err != nil {
+		return nil
+	}
+	out := make([]scopedRule, 0, len(snap.UserRules)+len(snap.RepoRules))
+	for _, rule := range snap.UserRules {
+		out = append(out, scopedRule{scope: memory.ScopeUser, rule: rule})
+	}
+	for _, rule := range snap.RepoRules {
+		out = append(out, scopedRule{scope: memory.ScopeRepo, rule: rule})
+	}
+	return out
+}
+
+type scopedRule struct {
+	scope string
+	rule  memory.Rule
+}
+
+func (r scopedRule) key() string { return r.scope + "\x00" + r.rule.Name }
+
+func (r scopedRule) line() string {
+	line := "- [" + r.scope + "] " + r.rule.Name
+	if len(r.rule.Globs) > 0 {
+		line += " (" + strings.Join(r.rule.Globs, ", ") + ")"
+	}
+	return line + ": " + strings.Join(strings.Fields(strings.TrimSpace(r.rule.Content)), " ")
+}
+
+// memoryReminder returns the one-shot memory text to append to a tool result, or
+// "" when the model already has everything relevant. It fires on a compaction
+// the agent reported, on any memory write, or on the first tool call touching a
+// path that an unseen rule covers.
+func (h *Host) memoryReminder(session *agent.Session, toolName string, args json.RawMessage) string {
+	if h.mem == nil {
+		return ""
+	}
+	h.memMu.Lock()
+	injected := h.track.injected
+	h.memMu.Unlock()
+	if !injected {
+		return ""
+	}
+	paths := memoryPaths(toolName, args)
+	rules := h.memoryRules()
+	version := h.mem.Version()
+	var compaction uint64
+	if session != nil {
+		compaction = session.CompactionGen()
+	}
+	h.memMu.Lock()
+	stale := version != h.track.version
+	compacted := compaction > h.track.compacted
+	unseen := h.unseenRules(rules, paths)
+	h.memMu.Unlock()
+	switch {
+	case compacted || stale:
+		if block := h.memoryBlock(paths, memory.ModeMain); block != "" {
+			h.markSeen(unseen)
+			h.memMu.Lock()
+			h.track.compacted = compaction
+			h.track.seen = nil
+			h.memMu.Unlock()
+			return memoryReminderOpen + "\n" + memoryReminderNote + "\n" + block + memoryReminderClose
+		}
+		return ""
+	case len(unseen) > 0:
+		h.markSeen(unseen)
+		lines := make([]string, 0, len(unseen))
+		for _, rule := range unseen {
+			lines = append(lines, rule.line())
+		}
+		return memoryReminderOpen + "\n" + fmt.Sprintf(memoryRulesFmt, strings.Join(lines, "\n")) + "\n" + memoryReminderClose
+	}
+	return ""
+}
+
+// unseenRules returns the rules matching paths whose name this session has not
+// surfaced yet, ordered by scope and name so the output is deterministic.
+func (h *Host) unseenRules(rules []scopedRule, paths []string) []scopedRule {
+	if len(rules) == 0 {
+		return nil
+	}
+	matched := make([]scopedRule, 0, len(rules))
+	for _, rule := range rules {
+		if len(rule.rule.Globs) == 0 {
+			// An unconditional rule is already in the injected block.
+			continue
+		}
+		if slices.ContainsFunc(paths, func(p string) bool {
+			return slices.ContainsFunc(rule.rule.Globs, func(glob string) bool {
+				return memory.MatchGlob(glob, p)
+			})
+		}) {
+			matched = append(matched, rule)
+		}
+	}
+	out := matched[:0]
+	for _, rule := range matched {
+		if h.track.seen[rule.key()] {
+			continue
+		}
+		out = append(out, rule)
+	}
+	slices.SortFunc(out, func(a, b scopedRule) int { return strings.Compare(a.key(), b.key()) })
+	return out
+}
+
+func (h *Host) markSeen(rules []scopedRule) {
+	if len(rules) == 0 {
+		return
+	}
+	h.memMu.Lock()
+	if h.track.seen == nil {
+		h.track.seen = make(map[string]bool, len(rules))
+	}
+	for _, rule := range rules {
+		h.track.seen[rule.key()] = true
+	}
+	h.memMu.Unlock()
+}
+
+// memoryPaths extracts the paths a tool call touches so a path-scoped rule can be
+// surfaced exactly when its area is first opened.
+func memoryPaths(toolName string, args json.RawMessage) []string {
+	if len(args) == 0 {
+		return nil
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(args, &raw); err != nil {
+		return nil
+	}
+	var out []string
+	for _, key := range []string{"path", "file", "files", "paths", "reviewPaths", "symbol"} {
+		switch value := raw[key].(type) {
+		case string:
+			if value != "" {
+				out = append(out, value)
+			}
+		case []any:
+			for _, item := range value {
+				if text, ok := item.(string); ok && text != "" {
+					out = append(out, text)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// memoryConsolidatorProvider is implemented by a driver that can back a
+// background consolidation with a model chain. A driver without it still gets the
+// deterministic fallback, because the store treats a nil Consolidator as "trim".
+type memoryConsolidatorProvider interface {
+	MemoryConsolidator() memory.Consolidator
+}
+
+// maybeConsolidateMemory spawns one background consolidation pass when the
+// repository is due. It is fire-and-forget: the pass runs on its own goroutine,
+// is cancelled with the host, and a failure only logs, because memory must never
+// block a turn.
+func (h *Host) maybeConsolidateMemory() {
+	if h.mem == nil || h.driverCtx == nil {
+		return
+	}
+	due, err := h.mem.ConsolidationDue(h.now())
+	if err != nil || !due {
+		return
+	}
+	h.memMu.Lock()
+	if h.consolidating {
+		h.memMu.Unlock()
+		return
+	}
+	h.consolidating = true
+	h.memMu.Unlock()
+	var consolidator memory.Consolidator
+	if provider, ok := h.driver.(memoryConsolidatorProvider); ok {
+		consolidator = provider.MemoryConsolidator()
+	}
+	store, ctx := h.mem, h.driverCtx
+	spawned := h.spawn(func() {
+		defer func() {
+			h.memMu.Lock()
+			h.consolidating = false
+			h.memMu.Unlock()
+		}()
+		if err := store.Consolidate(ctx, "", consolidator); err != nil {
+			h.log.Warn("workflow: consolidate persistent memory", "error", err)
+		}
+	})
+	if !spawned {
+		h.memMu.Lock()
+		h.consolidating = false
+		h.memMu.Unlock()
+	}
+}
+
+// memoryKickoffLine is the concise stage-kickoff pointer to persistent memory.
+func (h *Host) memoryKickoffLine() string {
+	rules := h.memoryRules()
+	if len(rules) == 0 {
+		return ""
+	}
+	names := make([]string, 0, 4)
+	for _, rule := range rules {
+		if len(names) == 4 {
+			break
+		}
+		names = append(names, rule.rule.Name)
+	}
+	return fmt.Sprintf(memoryKickoffFmt, len(rules), strings.Join(names, ", "))
+}

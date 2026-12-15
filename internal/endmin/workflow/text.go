@@ -152,17 +152,14 @@ const (
 	NextExecuteWrites   = "writes happen in Execute; record the intended change in your handoff"
 	NextRunFilesFmt     = "read this run's files with workflow_read runs/%s/01_research/output/"
 
-	FollowUpNoteFmt = "\nFollow-up to %s. Its final handoff is in prior.md; resolve references such as \"it\" or \"those\" against it.\n"
-
 	KickoffHeadFmt         = "Endmin %s (%s). Read this stage contract: %s. Task: %s%s."
 	KickoffPriorHandoffFmt = "; previous handoff: %s"
 	KickoffRecoveryFmt     = "Recovery pass: earlier attempts were blocked. Read %s and find a different safe approach that resolves those blockers; do not repeat a rejected approach."
-	KickoffPriorRunFmt     = "This continues an earlier run; its findings are in %s."
 	KickoffFastStopFmt     = "The fast Execute path was stopped before finishing; read %s first: it records why, what was already changed in the working tree, and what remains."
 	KickoffOverridesFmt    = "Operator overrides take precedence over contract defaults: read %s."
 	KickoffStoreFmt        = "Run files under %s live in the workflow store; read them with workflow_read / workflow_ls / workflow_grep."
 	KickoffOutcomesFmt     = "Allowed workflow_handoff outcomes for this stage: %s."
-	KickoffKnowledgeFmt    = "The research knowledge map is in %s; search it with workflow_knowledge_search."
+	KickoffMemoryFmt       = "Persistent memory already lists %d rules for this repository (%s); read a topic with memory_read before working in its area."
 	KickoffTail            = "Work autonomously; never wait for the operator. Answer operator questions directly and keep going. If the operator asks to change course (skip ahead, go back, redo a stage, pause, resume, or stop the workflow), call workflow_control. Complete only this stage, then call workflow_handoff with its outcome and stop."
 )
 

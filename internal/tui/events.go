@@ -421,8 +421,6 @@ const (
 	eventOutputRejected     = "output_rejected"
 	eventOutputAccepted     = "output_accepted"
 	eventEvidenceReport     = "evidence_report"
-	eventKnowledgeIndexed   = "knowledge_indexed"
-	eventKnowledgeFailed    = "knowledge_failed"
 	eventTransition         = "transition"
 	eventSessionStart       = "session_start"
 	eventSessionUpdate      = "session_update"
@@ -622,17 +620,6 @@ type evidenceReportData struct {
 	Reasons    []string `json:"reasons"`
 }
 
-type knowledgeIndexedData struct {
-	Run      string `json:"run"`
-	Chunks   int    `json:"chunks"`
-	Entities int    `json:"entities"`
-}
-
-type knowledgeFailedData struct {
-	Run   string `json:"run"`
-	Error string `json:"error"`
-}
-
 // transitionData mirrors the engine's stage handover announcement: Active marks
 // the gap between turns and Label names the stage the workflow moves toward.
 type transitionData struct {
@@ -721,10 +708,6 @@ func decode(ev core.Event) any {
 		return decodeInto[outputAcceptedData](raw, fallback)
 	case eventEvidenceReport:
 		return decodeInto[evidenceReportData](raw, fallback)
-	case eventKnowledgeIndexed:
-		return decodeInto[knowledgeIndexedData](raw, fallback)
-	case eventKnowledgeFailed:
-		return decodeInto[knowledgeFailedData](raw, fallback)
 	case eventTransition:
 		return decodeInto[transitionData](raw, fallback)
 	}

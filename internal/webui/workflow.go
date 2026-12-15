@@ -133,100 +133,16 @@ func workflowContracts(store workflow.Store) ([]views.WorkflowFile, error) {
 	return workflowFileViews(entries), nil
 }
 
-func workflowRunEntries(store workflow.Store, id string, knowledge bool) ([]workflow.VFSEntry, error) {
-	entries, err := store.FS.Stored("runs/" + id)
-	if err != nil {
-		return nil, err
-	}
-	if !knowledge {
-		return entries, nil
-	}
-	synth, err := store.FS.Walk("runs/" + id + "/knowledge")
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return entries, nil
-		}
-		return nil, err
-	}
-	seen := make(map[string]bool, len(entries))
-	for _, entry := range entries {
-		seen[entry.Path] = true
-	}
-	for _, entry := range synth {
-		if seen[entry.Path] {
-			continue
-		}
-		entries = append(entries, entry)
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
-	return entries, nil
+func workflowRunEntries(store workflow.Store, id string) ([]workflow.VFSEntry, error) {
+	return store.FS.Stored("runs/" + id)
 }
 
-func workflowRunFiles(store workflow.Store, id string, knowledge bool) ([]views.WorkflowFile, error) {
+func workflowRunFiles(store workflow.Store, id string) ([]views.WorkflowFile, error) {
 	stored, err := store.FS.Stored("runs/" + id)
 	if err != nil {
 		return nil, err
 	}
-	files := workflowFileViews(stored)
-	if !knowledge {
-		return files, nil
-	}
-	synth, err := walkWorkflowStat(store.FS, "runs/"+id+"/knowledge")
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return files, nil
-		}
-		return nil, err
-	}
-	seen := make(map[string]bool, len(files))
-	for _, file := range files {
-		seen[file.Key] = true
-	}
-	for _, file := range synth {
-		if seen[file.Key] {
-			continue
-		}
-		files = append(files, file)
-	}
-	sort.Slice(files, func(i, j int) bool { return files[i].Key < files[j].Key })
-	return files, nil
-}
-
-func walkWorkflowStat(fsys *workflow.VFS, root string) ([]views.WorkflowFile, error) {
-	info, err := fsys.Stat(root)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return []views.WorkflowFile{workflowFileView(root, info.Size(), info.Mode(), info.ModTime())}, nil
-	}
-	out := []views.WorkflowFile{}
-	var walk func(string) error
-	walk = func(dir string) error {
-		entries, err := fsys.ReadDir(dir)
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			child := path.Join(dir, entry.Name())
-			info, err := entry.Info()
-			if err != nil {
-				return err
-			}
-			if info.IsDir() {
-				if err := walk(child); err != nil {
-					return err
-				}
-				continue
-			}
-			out = append(out, workflowFileView(child, info.Size(), info.Mode(), info.ModTime()))
-		}
-		return nil
-	}
-	if err := walk(root); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return workflowFileViews(stored), nil
 }
 
 func workflowFileViews(entries []workflow.VFSEntry) []views.WorkflowFile {
@@ -437,7 +353,7 @@ func (s *Server) handleWorkflowRun(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusNotFound, "Workflow run not found")
 		return
 	}
-	files, err := workflowRunFiles(store, id, true)
+	files, err := workflowRunFiles(store, id)
 	if err != nil {
 		page.Error = workflowStoreMessage(err)
 		s.render(w, r, http.StatusOK, views.WorkflowRunPageView(page))
@@ -451,15 +367,7 @@ func (s *Server) handleWorkflowRun(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	knowledgePrefix := "runs/" + id + "/knowledge/"
-	for _, file := range files {
-		if strings.HasPrefix(file.Key, knowledgePrefix) {
-			page.KnowledgeFiles = append(page.KnowledgeFiles, file)
-			continue
-		}
-		page.Files = append(page.Files, file)
-	}
-	page.Knowledge = len(page.KnowledgeFiles) > 0
+	page.Files = files
 	if data, readErr := store.FS.ReadFile("runs/" + id + "/state.json"); readErr == nil {
 		page.StateJSON, page.StateOK = workflowPrettyJSON(data)
 	}
@@ -552,12 +460,7 @@ func (s *Server) handleWorkflowExport(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusNotFound, "Workflow run not found")
 		return
 	}
-	knowledge := false
-	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("knowledge"))) {
-	case "1", "true", "yes":
-		knowledge = true
-	}
-	entries, err := workflowRunEntries(store, id, knowledge)
+	entries, err := workflowRunEntries(store, id)
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, workflowStoreMessage(err))
 		return

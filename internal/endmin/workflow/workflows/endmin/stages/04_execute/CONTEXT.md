@@ -12,6 +12,8 @@ You orchestrate and review; the implementation worker writes the code. endmin-cl
 
 Do not commit unless the task or an override asks for it.
 
+`memory_write` is available in this stage only. Use it for a durable lesson the next run needs and the repository cannot record on its own: `target: "instructions"` for a short standing rule, `target: "rule"` with `globs` for one that applies only to a path pattern, or `target: "topic"` for a longer explanation the index can point at. It writes under `ENDMIN_DIR`, never into the project.
+
 Finish with `workflow_handoff` (at most 16 KiB): behavior changed, exact files, checks and results, your review findings and how each was resolved, deviations, and remaining risks. Name any accepted regression in Deviations. Outcome: `done` after an implemented, reviewed, verified change. `blocked` when the approach cannot be implemented safely or no implementation model is available: have the worker undo its partial edits, and record the evidence and what a different approach must solve. endmin-cli starts a recovery pass automatically.
 
 ## Output

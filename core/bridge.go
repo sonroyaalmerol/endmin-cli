@@ -140,12 +140,8 @@ func (b *bridgeHandler) Tools() []endmin.MCPTool {
 	desc := b.host.describe()
 	exposed := endmin.ExposedToolNames()
 	specs := make(map[string]endmin.MCPTool, len(desc.Tools)+len(WorkspaceToolNames)+len(PassthroughToolNames))
-	knowledge := b.host.hasKnowledgeMap()
 	for _, spec := range desc.Tools {
 		if !slices.Contains(exposed, spec.Name) {
-			continue
-		}
-		if spec.Name == endmin.ToolWorkflowKnowledgeSearch && !knowledge {
 			continue
 		}
 		specs[spec.Name] = endmin.MCPTool{Name: spec.Name, Description: spec.Description, InputSchema: spec.Parameters}
@@ -173,6 +169,9 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 	result, err := b.call(ctx, name, args, progress)
 	if err != nil {
 		return result, err
+	}
+	if memory := b.host.memoryReminder(b.host.agentSession(), name, args); memory != "" {
+		result.Text += "\n\n" + memory
 	}
 	return b.withSteering(result), nil
 }

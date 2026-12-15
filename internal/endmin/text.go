@@ -16,8 +16,6 @@ const (
 	ToolWorkflowLs          = "workflow_ls"
 	ToolWorkflowGrep        = "workflow_grep"
 
-	ToolWorkflowKnowledgeSearch = "workflow_knowledge_search"
-
 	ToolWorkflowReadLabel        = "Read workflow run file"
 	ToolWorkflowHandoffReadLabel = "Read stage handoff"
 	ToolWorkflowHandoffReadDesc  = "Read a stage handoff of the active run by stage name (research, design, plan or execute), without building its path. Without stage it reads the latest handoff before the current stage. Optionally a window of lines; output is capped at 2000 lines."
@@ -28,9 +26,6 @@ const (
 	ToolWorkflowLsDesc           = "List a workflow run directory. Directories carry a trailing slash."
 	ToolWorkflowGrepLabel        = "Search workflow run files"
 	ToolWorkflowGrepDesc         = "Search workflow run files with a regular expression and return key:line: text. At most 200 matches."
-
-	ToolWorkflowKnowledgeSearchLabel = "Search workflow knowledge map"
-	ToolWorkflowKnowledgeSearchDesc  = "Search the run's knowledge map for chunks matching a query. scope run (default) searches this run; project searches earlier runs for the same working directory. Returns at most k chunks."
 
 	CmdWorkflow         = "workflow"
 	CmdWorkflowBegin    = "workflow-begin"
@@ -66,9 +61,6 @@ const (
 	ErrUnknownToolFmt    = "unknown tool %q"
 	ErrUnknownCommandFmt = "unknown command %q"
 	ErrInvalidStageFmt   = "unknown stage %q"
-	ErrKnowledgeQuery    = "A knowledge search needs a nonempty query."
-	ErrKnowledgeScope    = "scope must be run or project."
-	ErrKnowledgeEmpty    = "No knowledge matches."
 
 	ErrStageAlreadyActive = "A workflow stage is already active here; use workflow_control to change course."
 	ErrWorkflowQueued     = "A workflow is already queued."
@@ -94,6 +86,7 @@ const (
 	NotifyCannotRecordFmt   = "Cannot record override: %s"
 	NotifyResumeReadFmt     = "Could not read the workflow state on resume: %s"
 	NotifyResumeRestartFmt  = "Restarting %s of %s in a new agent session."
+	NotifyMemoryJournalFmt  = "Could not record this run in persistent memory: %s"
 
 	OverrideNoteFmt = "- (%s) %s\n"
 	SteerOverride   = "Operator override: %s"

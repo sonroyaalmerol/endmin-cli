@@ -1290,7 +1290,6 @@ type Driver interface {
 	OnResume(ctx context.Context, ev endmin.ResumeEvent) bool
 	OnSessionStart(ctx context.Context)
 	OnSessionReplaced(ctx context.Context, previous string)
-	HasKnowledgeMap(id string) bool
 	ContainsVirtual(path string) bool
 	ReadVirtual(path string) ([]byte, error)
 	Describe() endmin.Description
@@ -1363,6 +1362,7 @@ func codingType() Type {
 				Registry:  opts.Registry,
 				Scope:     judge,
 				ScopeTurn: judge,
+				Memory:    host.memoryStore(),
 				Events: func(kind string, data any) {
 					host.emit(EventType(kind), host.SessionID(), data)
 				},

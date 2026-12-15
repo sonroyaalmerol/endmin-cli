@@ -54,12 +54,6 @@ func TestWorkflowCheckStoresEvidence(t *testing.T) {
 	if !strings.Contains(record.Text, id) {
 		t.Fatalf("evidence must name the run: %q", record.Text)
 	}
-
-	hits, err := e.execute("workflow_knowledge_search", `{"query":"baseline evidence"}`)
-	must(t, err)
-	if !strings.Contains(hits.Text, "evidence") {
-		t.Fatalf("knowledge search = %q", hits.Text)
-	}
 }
 
 func TestWorkflowCheckCachesBaseline(t *testing.T) {

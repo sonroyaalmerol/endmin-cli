@@ -293,9 +293,7 @@ func TestBridgeToolSurface(t *testing.T) {
 		}
 		return out
 	}
-	wantList := slices.DeleteFunc(slices.Clone(want), func(name string) bool {
-		return name == endmin.ToolWorkflowKnowledgeSearch
-	})
+	wantList := slices.Clone(want)
 	if got := names(); !slices.Equal(got, wantList) {
 		t.Fatalf("tools/list = %v, want %v", got, wantList)
 	}

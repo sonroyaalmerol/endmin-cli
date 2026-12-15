@@ -245,12 +245,11 @@ func TestGuardrails_WorkflowHandoffFinishAndFollowUp(t *testing.T) {
 		next = runs[1]
 	}
 	root := e.store.RunDir(next)
-	wantTask := "Fix the remaining flaky test\n" + fmt.Sprintf(workflow.FollowUpNoteFmt, id)
-	if got := e.readFile(filepath.Join(root, "task.md")); got != wantTask {
-		t.Fatalf("task.md = %q, want %q", got, wantTask)
+	if got := e.readFile(filepath.Join(root, "task.md")); got != "Fix the remaining flaky test\n" {
+		t.Fatalf("task.md = %q", got)
 	}
-	if got := e.readFile(filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
-		t.Fatalf("prior.md = %q", got)
+	if _, err := e.store.Stat(filepath.Join(root, "prior.md")); !os.IsNotExist(err) {
+		t.Fatalf("a follow-up run must not copy a prior handoff into the run: %v", err)
 	}
 	if marker := e.marker(); marker.ID != next || marker.Stage != workflow.StageResearch {
 		t.Fatalf("marker = %+v, want a Research follow-up for %s", marker, next)
@@ -259,7 +258,7 @@ func TestGuardrails_WorkflowHandoffFinishAndFollowUp(t *testing.T) {
 	e.expectStatus("Endmin " + next + ": Research")
 	e.expectActive("read", "discover_worker", "workflow_handoff", "workflow_control")
 	kickoff := e.lastMessage().Text
-	if !strings.Contains(kickoff, fmt.Sprintf("Endmin Research (%s). ", next)) || !strings.Contains(kickoff, "This continues an earlier run; its findings are in "+filepath.Join(root, "prior.md")+".") || strings.Contains(kickoff, "previous handoff") {
+	if !strings.Contains(kickoff, fmt.Sprintf("Endmin Research (%s). ", next)) || strings.Contains(kickoff, "previous handoff") || strings.Contains(kickoff, "continues an earlier run") {
 		t.Fatalf("follow-up kickoff = %q", kickoff)
 	}
 }
@@ -285,12 +284,11 @@ func TestGuardrails_FollowUpAfterCompletedRunStartsNewWorkflow(t *testing.T) {
 		next = runs[1]
 	}
 	root := e.store.RunDir(next)
-	wantTask := prompt + "\n" + fmt.Sprintf(workflow.FollowUpNoteFmt, id)
-	if got := e.readFile(filepath.Join(root, "task.md")); got != wantTask {
-		t.Fatalf("task.md = %q, want %q", got, wantTask)
+	if got := e.readFile(filepath.Join(root, "task.md")); got != prompt+"\n" {
+		t.Fatalf("task.md = %q", got)
 	}
-	if got := e.readFile(filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
-		t.Fatalf("prior.md = %q", got)
+	if _, err := e.store.Stat(filepath.Join(root, "prior.md")); !os.IsNotExist(err) {
+		t.Fatalf("a follow-up run must not copy a prior handoff into the run: %v", err)
 	}
 
 	stopped := newEnv(t)
@@ -338,11 +336,11 @@ func TestGuardrails_ShortFollowUpRouting(t *testing.T) {
 			next = runs[1]
 		}
 		root := e.store.RunDir(next)
-		if got := e.readFile(filepath.Join(root, "task.md")); got != prompt+"\n"+fmt.Sprintf(workflow.FollowUpNoteFmt, id) {
+		if got := e.readFile(filepath.Join(root, "task.md")); got != prompt+"\n" {
 			t.Fatalf("task.md = %q", got)
 		}
-		if got := e.readFile(filepath.Join(root, "prior.md")); got != handoffMarkdown(t, workflow.StageExecute, "# Executed")+"\n" {
-			t.Fatalf("prior.md = %q", got)
+		if _, err := e.store.Stat(filepath.Join(root, "prior.md")); !os.IsNotExist(err) {
+			t.Fatalf("a follow-up run must not copy a prior handoff into the run: %v", err)
 		}
 	})
 

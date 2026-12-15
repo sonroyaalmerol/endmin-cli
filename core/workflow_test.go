@@ -1047,12 +1047,12 @@ func TestInactiveToolGuidanceNamesOnlyActiveTools(t *testing.T) {
 	f := newFixture(t, nil)
 	f.host.setEntries(stageEntries(endmin.StageResearch))
 	f.host.SetActive([]string{llm.ReadToolName, "workflow_handoff"})
-	result, err := callBridgeTool(t, f.host, endmin.ToolWorkflowKnowledgeSearch, map[string]any{"query": "scheduler", "path": "knowledge/index.md"})
+	result, err := callBridgeTool(t, f.host, endmin.ToolCodeSymbols, map[string]any{"query": "scheduler"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !result.IsError {
-		t.Fatalf("inactive knowledge search = %+v, want an error", result)
+		t.Fatalf("inactive code search = %+v, want an error", result)
 	}
 	text := result.Text
 	if !strings.Contains(text, ErrInactiveTool.Error()) {

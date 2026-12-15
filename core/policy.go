@@ -30,6 +30,9 @@ func (p *StagePolicy) Decide(ctx context.Context, req agent.PermissionRequest) (
 }
 
 func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolved, denied []string) agent.Decision {
+	if reason := p.memoryStageReason(call); reason != "" {
+		return rejectDecision(reason)
+	}
 	if call.Kind == acp.ToolKindThink {
 		return agent.Decision{Verdict: agent.VerdictAllow}
 	}
@@ -111,6 +114,29 @@ func (p *StagePolicy) bareBridgeCheck(ctx context.Context, tool string, input ma
 		}
 	}
 	return agent.Decision{}, true
+}
+
+// memoryStageReason enforces the memory tool stage matrix. memory_read is
+// allowed everywhere; memory_write exists only in Execute, so Research, Design
+// and Plan can never curate persistent memory. Outside a live stage both are
+// governed by the active-tool set alone.
+func (p *StagePolicy) memoryStageReason(call acp.ToolCallUpdate) string {
+	name, _ := canonicalCall(call)
+	switch name {
+	case endmin.ToolMemoryRead:
+		return ""
+	case endmin.ToolMemoryWrite:
+	default:
+		return ""
+	}
+	stage, _ := p.host.stageInfo()
+	if stage < 0 {
+		return ""
+	}
+	if stage != endmin.StageExecute {
+		return fmt.Sprintf("%s: %s runs only in the Execute stage", ErrPolicyReject.Error(), endmin.ToolMemoryWrite)
+	}
+	return ""
 }
 
 func rejectDecision(reason string) agent.Decision {

@@ -244,10 +244,6 @@ func (r *record) apply(ev core.Event) {
 		r.addNoticeLocked(at, "notice", "Output accepted", value.Path)
 	case evidenceReportData:
 		r.addNoticeLocked(at, "notice", "Evidence report", strings.Join(value.Reasons, "\n"))
-	case knowledgeIndexedData:
-		r.addNoticeLocked(at, "notice", "Knowledge indexed", strconv.Itoa(value.Chunks)+" chunks, "+strconv.Itoa(value.Entities)+" entities")
-	case knowledgeFailedData:
-		r.addNoticeLocked(at, "warning", "Knowledge indexing failed", value.Error)
 	case rawEventData:
 		r.addNoticeLocked(at, "notice", "Event: "+ev.Type, value.Raw)
 	}
@@ -1154,8 +1150,6 @@ const (
 	eventOutputRejected     = "output_rejected"
 	eventOutputAccepted     = "output_accepted"
 	eventEvidenceReport     = "evidence_report"
-	eventKnowledgeIndexed   = "knowledge_indexed"
-	eventKnowledgeFailed    = "knowledge_failed"
 	eventSessionStart       = "session_start"
 	eventSessionUpdate      = "session_update"
 )
@@ -1383,17 +1377,6 @@ type evidenceReportData struct {
 	Reasons    []string `json:"reasons"`
 }
 
-type knowledgeIndexedData struct {
-	Run      string `json:"run"`
-	Chunks   int    `json:"chunks"`
-	Entities int    `json:"entities"`
-}
-
-type knowledgeFailedData struct {
-	Run   string `json:"run"`
-	Error string `json:"error"`
-}
-
 type rawEventData struct {
 	Type string
 	Raw  string
@@ -1471,10 +1454,6 @@ func decodeEvent(ev core.Event) any {
 		return decodeInto[outputAcceptedData](raw, fallback)
 	case eventEvidenceReport:
 		return decodeInto[evidenceReportData](raw, fallback)
-	case eventKnowledgeIndexed:
-		return decodeInto[knowledgeIndexedData](raw, fallback)
-	case eventKnowledgeFailed:
-		return decodeInto[knowledgeFailedData](raw, fallback)
 	default:
 		return fallback
 	}

@@ -47,8 +47,9 @@ go build ./cmd/endmin-web
 Subcommands:
 
 - `mcp-bridge --socket <path>` — the bridge helper the workflow host advertises to the agent; the token comes from `ENDMIN_BRIDGE_TOKEN`.
-- `workflow ls|cat <vpath>` and `workflow export [--all] [--knowledge] <run-id> <dir>` — inspect and export the virtual workflow store.
+- `workflow ls|cat <vpath>` and `workflow export [--all] <run-id> <dir>` — inspect and export the virtual workflow store.
 - `config ls|get|set|unset|secret|models|import` — read and write the settings database (`config secret set` takes the value on stdin and never echoes it).
+- `memory show|set-instructions|set-rule|consolidate|clear` — read and curate the persistent user and repo memory in `<agent-dir>/memory.db`, which never lives inside a project repository.
 - `version` — print the build version.
 
 Every flag overrides its setting for one process only; the settings database stays the source of truth.
@@ -59,7 +60,8 @@ Every flag overrides its setting for one process only; the settings database sta
 - `agent` — per-session runtimes and backends (`acp`, `agy`, in-process `api`): prompt lifecycle, event bus, permission policy chain, file access confinement.
 - `core` — public embeddable API and workflow host: runs, events, steering, follow-ups, permissions, stage policy, the JSON-RPC stdio server.
 - `internal/endmin` — the workflow engine: tools, commands, stage transitions, the output judge, and the discovery, implementation and refine workers.
-- `internal/endmin/workflow` — run store, virtual file system, stage contracts and prompts, checks, code graph and knowledge index.
+- `internal/endmin/workflow` — run store, virtual file system, stage contracts and prompts, checks and code graph.
+- `internal/memory` — persistent user and repo memory: curated instructions and rules, an auto-learned topic index, the run journal and its consolidator, and the compaction-surviving renderer.
 - `internal/spec` — stage graph, schemas, model config and ports. Standard library only.
 - `internal/llm` — in-process OpenAI-compatible and Anthropic clients, worker tools, failover and the MCP server.
 - `internal/settings` — settings store, provider catalog and the agy install lifecycle.
@@ -106,7 +108,8 @@ Every output is capped at 16 KiB, must be valid UTF-8, and must not be a tool tr
 
 - **Virtual workflow store.** Run files and stage contracts are keys in an embedded store, not files on disk: `workflow.Open(<agentDir>)` opens `<agentDir>/workflow-store.db` and serves it as a standard-library `vfs.FS` rooted at `<agentDir>/workflows/workflow`. The contracts come read-only from `internal/endmin/workflow`. `workflow-locks` and `workflow-logs` stay on disk.
 - **Governance.** Prompts originate only in the engine. The permission chain is `StagePolicy` → extension policies → `WithPolicy` → frontend `RespondPermission`; a frontend that does not answer in time is treated as a reject and cancellation always wins. `StagePolicy` rejects tools inactive in the stage, rejects writes, deletes, moves and command execution outside Execute, and rejects paths outside the working directory plus additional directories. Inbound `steer` text is queued in FIFO order and delivered between tool rounds when the active agent supports mid-turn steering, otherwise when the turn settles; `follow_up` is delivered after all pending work; the `queue.steeringMode` and `queue.followUpMode` settings choose one-at-a-time or all-at-once delivery; `abort` sends ACP `session/cancel`, returns queued user messages to the frontend, resolves pending permissions as cancelled and kills the process once the cancel grace expires.
-- **Verification and knowledge.** `workflow_check` runs only detected project checks — `go.mod`, `package.json` scripts, `Cargo.toml` and `Makefile`/`Taskfile.yml` targets — or the array in `<cwd>/.endmin/checks.json`; it never accepts free-form commands. Outside Execute it runs in a detached worktree at HEAD, and in Execute it executes in the working tree and diffs against a cached baseline (`new`, `pre-existing`, `fixed`, `flaky`). Accepted Research and Discover handoffs are indexed, and `workflow_knowledge_search` runs cosine search over the current run or every run with the same working directory.
+- **Verification and memory.** `workflow_check` runs only detected project checks — `go.mod`, `package.json` scripts, `Cargo.toml` and `Makefile`/`Taskfile.yml` targets — or the array in `<cwd>/.endmin/checks.json`; it never accepts free-form commands. Outside Execute it runs in a detached worktree at HEAD, and in Execute it executes in the working tree and diffs against a cached baseline (`new`, `pre-existing`, `fixed`, `flaky`).
+- **Persistent memory.** Curated instructions and path-scoped rules, an auto-learned topic index and a journal of finished runs live in `<agentDir>/memory.db` — one file, never inside the project — and are injected as a `<persistent-memory>` block in the session system prompt, so compaction cannot drop them. `memory_read` works in every stage and every worker; `memory_write` is Execute-only and writes outside the repository. When three runs have finished and an hour has passed, or the journal outgrew its cap, a background pass folds the journal into topics without touching curated memory.
 
 ## RPC Mode
 

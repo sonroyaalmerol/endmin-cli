@@ -50,17 +50,6 @@ func (h *Host) stageInfo() (int, string) {
 	return -1, workflow.StageName(-1)
 }
 
-func (h *Host) hasKnowledgeMap() bool {
-	if h.driver == nil {
-		return false
-	}
-	marker, ok := workflow.StageMarker(h)
-	if !ok {
-		return false
-	}
-	return h.driver.HasKnowledgeMap(marker.ID)
-}
-
 func (h *Host) inactiveTool(name string) string {
 	stage, label := h.stageInfo()
 	allowed := h.ActiveTools()
