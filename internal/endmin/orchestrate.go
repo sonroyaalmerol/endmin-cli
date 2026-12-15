@@ -829,7 +829,7 @@ func ScoutRead(ctx context.Context, cwd, path string, line, limit int) (string, 
 
 const (
 	scoutTimeout    = 10 * time.Minute
-	scoutMaxTurns   = 40
+	scoutMaxTurns   = 100
 	scoutFilesTool  = "scout_files"
 	scoutSearchTool = "scout_search"
 	scoutReadTool   = "scout_read"

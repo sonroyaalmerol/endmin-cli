@@ -605,7 +605,7 @@ func TestDiscoverWorkerMaxTurnsAdvice(t *testing.T) {
 	}
 	scout, err := e.discover.Execute(context.Background(), endmin.DiscoverParams{Prompt: "Map the retry code"}, nil)
 	workerMust(t, err)
-	if !scout.IsError || !strings.Contains(scout.Text, "narrow the scope") {
+	if !scout.IsError || !strings.Contains(scout.Text, "narrower follow-up") {
 		t.Fatalf("scout = %+v", scout)
 	}
 }

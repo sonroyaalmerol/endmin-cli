@@ -20,7 +20,16 @@ import (
 )
 
 const (
-	DefaultMaxTurns = 50
+	// DefaultMaxTurns is generous on purpose: a worker making progress should
+	// finish its job, and history compaction keeps long runs inside the prompt
+	// budget. The wrap-up notice and forced submissions bound the tail.
+	DefaultMaxTurns = 150
+	// maxForcedSubmits is how many times a worker out of turns is asked to
+	// submit, each attempt told why the previous one was rejected.
+	maxForcedSubmits = 3
+	// minWrapUpTurns is the smallest warning a worker gets before its turns
+	// run out; longer budgets warn a tenth of the way from the end.
+	minWrapUpTurns = 5
 	// maxToolTextBytes caps one tool result in the prompt. 32 KiB keeps a full
 	// file read useful while leaving room for the rest of the turn.
 	maxToolTextBytes = 32 << 10
@@ -157,7 +166,11 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 	cacheKey := func() string {
 		return fmt.Sprintf("%s:%s:g%d", runID, l.Model.Provider, generation)
 	}
+	wrapUpAt := maxTurns - max(minWrapUpTurns, maxTurns/10)
 	for turn := 0; turn < maxTurns; turn++ {
+		if turn == wrapUpAt && turn > 0 {
+			messages = append(messages, wrapUpNotice(maxTurns-turn))
+		}
 		messages, generation = compactHistory(messages, budget, generation)
 		response, err := l.call(ctx, messages, specs, nil, cacheKey())
 		if err != nil {
@@ -200,26 +213,42 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 			messages = append(messages, Message{Role: "tool", ToolCallID: call.ID, Content: text})
 		}
 	}
-	messages, _ = compactHistory(messages, budget, generation)
-	messages = append(messages, submitNudge())
-	forced, err := l.call(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
-	if err != nil {
-		return spec.StageOutput{}, err
-	}
-	ids.normalize(forced.ToolCalls)
-	for _, call := range forced.ToolCalls {
-		if call.Name != SubmitToolName {
-			continue
-		}
-		output, done, _, err := l.runCall(ctx, index, schema, call, &repairs)
+	// Out of turns: ask for the submission, feeding each rejection back so a
+	// worker with useful findings is not discarded over one malformed answer.
+	for attempt := 0; attempt < maxForcedSubmits; attempt++ {
+		messages, generation = compactHistory(messages, budget, generation)
+		messages = append(messages, submitNudge())
+		forced, err := l.call(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
 		if err != nil {
 			return spec.StageOutput{}, err
 		}
-		if done {
-			return output, nil
+		ids.normalize(forced.ToolCalls)
+		messages = append(messages, assistantMessage(forced))
+		for _, call := range forced.ToolCalls {
+			text := toolText(fmt.Errorf("%w: only %s is permitted here", ErrToolNotPermitted, SubmitToolName))
+			if call.Name == SubmitToolName {
+				output, done, reply, err := l.runCall(ctx, index, schema, call, &repairs)
+				if err != nil {
+					return spec.StageOutput{}, err
+				}
+				if done {
+					return output, nil
+				}
+				text = reply
+			}
+			messages = append(messages, Message{Role: "tool", ToolCallID: call.ID, Content: text})
 		}
 	}
 	return spec.StageOutput{}, ErrMaxTurns
+}
+
+// wrapUpNotice tells a worker its turns are nearly spent, so it submits what
+// it has instead of being cut off mid-investigation.
+func wrapUpNotice(left int) Message {
+	return Message{
+		Role:    "user",
+		Content: fmt.Sprintf("Turn budget: %d turns left. Stop exploring, finish the step in hand, and call %s with what you have; note anything left unverified.", left, SubmitToolName),
+	}
 }
 
 // forcedSubmitChoice is the tool_choice that forces the submission tool.

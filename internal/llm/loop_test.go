@@ -22,6 +22,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 type script struct {
@@ -655,5 +656,34 @@ func TestProviderListerSurvivesParentCancellation(t *testing.T) {
 	}
 	if got := state.requests.Load(); got != 1 {
 		t.Fatalf("requests = %d, want the cancelled result to be cached", got)
+	}
+}
+
+func TestLoopWarnsBeforeTheLimitAndRetriesForcedSubmissions(t *testing.T) {
+	const turns = 10
+	srv, hts := newScript(t, func(index int, request map[string]any) string {
+		switch {
+		case request["tool_choice"] == "auto":
+			return testkit.LLMToolCall(fmt.Sprintf("call_%d", index), llm.ListToolName, `{"path":"."}`)
+		case index == turns:
+			return submitReply("no headings at all", "advance")
+		default:
+			return submitReply(discoverMarkdown(), "advance")
+		}
+	})
+	loop := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, func(l *llm.Loop) { l.MaxTurns = turns })
+	output, err := loop.Run(context.Background())
+	if err != nil || output.Outcome != spec.OutcomeAdvance {
+		t.Fatalf("output = %+v, err = %v; want the retried submission accepted", output, err)
+	}
+	if srv.count() != turns+2 {
+		t.Fatalf("requests = %d, want %d turns and two forced submissions", srv.count(), turns+2)
+	}
+	warned := func(index int) bool {
+		body, _ := json.Marshal(srv.request(index)["messages"])
+		return strings.Contains(string(body), "Turn budget: 5 turns left")
+	}
+	if warned(4) || !warned(5) {
+		t.Fatalf("the wrap-up notice should first appear on turn 5 of %d", turns)
 	}
 }
