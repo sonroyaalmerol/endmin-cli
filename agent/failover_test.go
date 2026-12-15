@@ -1,4 +1,4 @@
-package apiagent_test
+package agent_test
 
 import (
 	"context"
@@ -10,13 +10,12 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/apiagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
-func failoverSession(t *testing.T, comp apiagent.Completer, models, fallbacks []string) (*agent.Runtime, *agent.Session, *agent.Subscription) {
+func failoverSession(t *testing.T, comp agent.Completer, models, fallbacks []string) (*agent.Runtime, *agent.Session, *agent.Subscription) {
 	t.Helper()
-	rt := newRuntime(t, apiagent.Options{Client: comp, Models: models, Default: models[0]}, &fakeMCP{tools: testTools()})
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Models: models, Default: models[0]}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	t.Cleanup(sub.Unsubscribe)
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
@@ -174,9 +173,9 @@ const rejectedBody = "invalid_params"
 // clippingSession mirrors failoverSession but pins a small context window so
 // compaction has something to shrink. ContextWindow is not part of the shared
 // helper because every other failover test relies on the default window.
-func clippingSession(t *testing.T, comp apiagent.Completer, models, fallbacks []string, window int) (*agent.Runtime, *agent.Session, *agent.Subscription) {
+func clippingSession(t *testing.T, comp agent.Completer, models, fallbacks []string, window int) (*agent.Runtime, *agent.Session, *agent.Subscription) {
 	t.Helper()
-	rt := newRuntime(t, apiagent.Options{
+	rt := apiagentNewRuntime(t, agent.APIOptions{
 		Client:        comp,
 		Models:        models,
 		Default:       models[0],
@@ -368,7 +367,7 @@ func TestPromptCompactsProactivelyAtTheWatermark(t *testing.T) {
 	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
 		return llm.MCPResult{Text: strings.Repeat("x", 4000)}, nil
 	}}
-	rt := newRuntime(t, apiagent.Options{Client: comp, ContextWindow: func(string) int { return 400 }}, handler)
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 400 }}, handler)
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -439,7 +438,7 @@ func TestSetConfigRejectsUnlistedModelsAndBadFallbacks(t *testing.T) {
 }
 
 func TestConfigOptionsAdvertiseFallbacks(t *testing.T) {
-	rt := newRuntime(t, apiagent.Options{Client: &fakeCompleter{}, Models: []string{"openai/gpt-5"}, Default: "openai/gpt-5"}, &fakeMCP{tools: testTools()})
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: &fakeCompleter{}, Models: []string{"openai/gpt-5"}, Default: "openai/gpt-5"}, &fakeMCP{tools: testTools()})
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)

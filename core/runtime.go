@@ -11,8 +11,6 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -32,8 +30,8 @@ const defaultRuntimeKey = "default"
 // policy is the run policy every backend of this Core is built with. Antigravity
 // and acp are the only transports a deployment may forbid, and the registry
 // enforces the answer for catalogs, runnability, runtimes and workers alike.
-func (c *Core) policy() backend.Policy {
-	return backend.Policy{
+func (c *Core) policy() agent.BackendPolicy {
+	return agent.BackendPolicy{
 		DisableAntigravity: c.opts.withoutAntigravity,
 		DisableACP:         c.opts.withoutACP,
 	}
@@ -59,8 +57,8 @@ func (c *Core) mergeExtraProviders(cfg specpkg.ModelConfig) specpkg.ModelConfig 
 // registry builds the provider table for one configuration: every api,
 // antigravity and acp provider the config knows about, gated by the run policy, so
 // the rest of a run can treat them all as models.
-func (c *Core) registry(cfg specpkg.ModelConfig) *backend.Registry {
-	return backend.NewRegistry(backend.Deps{
+func (c *Core) registry(cfg specpkg.ModelConfig) *agent.BackendRegistry {
+	return agent.NewBackendRegistry(agent.BackendDeps{
 		Config:     c.mergeExtraProviders(cfg),
 		Policy:     c.policy(),
 		AgentDir:   c.opts.agentDir,
@@ -113,7 +111,7 @@ func (c *Core) secrets() llm.SecretSource {
 // commandRunner adapts the workflow runner to the narrow command runner the
 // backends use. It returns nil when no runner is configured, which lets the
 // backends fall back to running real subprocesses.
-func (c *Core) commandRunner() backend.CommandRunner {
+func (c *Core) commandRunner() agent.BackendCommandRunner {
 	runner := c.runner()
 	if runner == nil {
 		return nil
@@ -143,7 +141,7 @@ func (r backendCommandRunner) Run(ctx context.Context, name string, args []strin
 // transport answered.
 type runtimeManager struct {
 	core    *Core
-	reg     *backend.Registry
+	reg     *agent.BackendRegistry
 	runID   string
 	cwd     string
 	addDirs []string
@@ -234,7 +232,7 @@ func (m *runtimeManager) Runnable(ctx context.Context) llm.FailoverRunnable {
 // runtime key when the caller only knows which runtime it needs. With neither, the
 // run's default backend answers: antigravity when the policy allows it, otherwise
 // the first allowed backend, so a run always has somewhere to start.
-func (m *runtimeManager) backend(runtimeKey, modelKey string) (backend.Backend, error) {
+func (m *runtimeManager) backend(runtimeKey, modelKey string) (agent.Backend, error) {
 	if strings.TrimSpace(modelKey) != "" {
 		b, _, err := m.reg.Resolve(modelKey)
 		return b, err
@@ -257,23 +255,23 @@ func (m *runtimeManager) backend(runtimeKey, modelKey string) (backend.Backend, 
 }
 
 // defaultBackend is the backend a run starts when it has no model to resolve.
-func (m *runtimeManager) defaultBackend() (backend.Backend, bool) {
+func (m *runtimeManager) defaultBackend() (agent.Backend, bool) {
 	return defaultBackendFor(m.reg)
 }
 
 // defaultBackendFor is the backend a run uses when it has no model to resolve.
 // Antigravity leads because it is the historical default, and every other allowed
 // backend follows in registry order so a run without agy still starts.
-func defaultBackendFor(reg *backend.Registry) (backend.Backend, bool) {
+func defaultBackendFor(reg *agent.BackendRegistry) (agent.Backend, bool) {
 	backends := reg.Backends()
-	allowed := func(b backend.Backend) bool {
+	allowed := func(b agent.Backend) bool {
 		if ok, _ := reg.Policy().IsAllowed(b.Name(), b.Kind()); !ok {
 			return false
 		}
 		return !reg.Config().Excluded(b.Name())
 	}
 	for _, b := range backends {
-		if b.Kind() == backend.KindAntigravity && allowed(b) {
+		if b.Kind() == agent.KindAntigravity && allowed(b) {
 			return b, true
 		}
 	}
@@ -318,8 +316,8 @@ func (c *Core) probeRuntime(ctx context.Context, dir string) (*agent.Runtime, fu
 // probeEnv is the runtime environment a model probe hands a backend. RunID is
 // empty on purpose: a probe only lists models, so no backend may install a custom
 // agent profile for it.
-func (c *Core) probeEnv(dir string) backend.RuntimeEnv {
-	return backend.RuntimeEnv{
+func (c *Core) probeEnv(dir string) agent.RuntimeEnv {
+	return agent.RuntimeEnv{
 		AgentDir:    c.opts.agentDir,
 		Home:        c.opts.home,
 		Cwd:         dir,
@@ -334,8 +332,8 @@ func (c *Core) probeEnv(dir string) backend.RuntimeEnv {
 }
 
 // runtimeEnv is what a backend may need to prepare this run's runtime.
-func (m *runtimeManager) runtimeEnv() backend.RuntimeEnv {
-	return backend.RuntimeEnv{
+func (m *runtimeManager) runtimeEnv() agent.RuntimeEnv {
+	return agent.RuntimeEnv{
 		RunID:       m.runID,
 		AgentDir:    m.core.opts.agentDir,
 		Home:        m.core.opts.home,
@@ -354,17 +352,17 @@ func (m *runtimeManager) runtimeEnv() backend.RuntimeEnv {
 // profileForSpec recovers the agent profile a backend installed for this run, so
 // the host can verify that agy did not fall back to its default agent. Backends
 // without a profile return nil.
-func profileForSpec(spec backend.RuntimeSpec) *agyagent.Profile {
+func profileForSpec(spec agent.RuntimeSpec) *agent.AgyProfile {
 	if strings.TrimSpace(spec.Agent) == "" && strings.TrimSpace(spec.LogFile) == "" {
 		return nil
 	}
-	return &agyagent.Profile{Name: spec.Agent, GeminiDir: spec.GeminiDir, LogFile: spec.LogFile}
+	return &agent.AgyProfile{Name: spec.Agent, GeminiDir: spec.GeminiDir, LogFile: spec.LogFile}
 }
 
 // newRuntimeFromSpec starts one agent runtime from a transport-neutral backend
 // spec. It is the single place a run turns a runtime key into a process, so api,
 // antigravity and acp runtimes are started identically.
-func (c *Core) newRuntimeFromSpec(ctx context.Context, spec backend.RuntimeSpec, cwd string, addDirs []string) (*agent.Runtime, error) {
+func (c *Core) newRuntimeFromSpec(ctx context.Context, spec agent.RuntimeSpec, cwd string, addDirs []string) (*agent.Runtime, error) {
 	defaults := resolveRunDefaults(Task{}, c.opts, c.settingValues())
 	starter := spec.Starter
 	if starter == nil {

@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -29,7 +29,7 @@ type Service struct {
 	// Policy decides which backends and providers are visible here. It is the
 	// same policy the run itself enforces, so a disabled backend cannot appear
 	// in a catalog the rest of the system would refuse to use.
-	Policy backend.Policy
+	Policy agent.BackendPolicy
 	// AgyCatalog replaces Antigravity model discovery. It is an optional test
 	// hook; when nil the agy catalog is used.
 	AgyCatalog func(context.Context) ([]spec.Model, error)

@@ -1,4 +1,4 @@
-package backend
+package agent
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/apiagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -47,7 +46,7 @@ type apiBackend struct {
 	name     string
 	provider spec.Provider
 	cfg      spec.ModelConfig
-	policy   Policy
+	policy   BackendPolicy
 	agentDir string
 	secrets  llm.SecretSource
 	doer     llm.Doer
@@ -68,7 +67,7 @@ func newAPIBackend(
 	name string,
 	provider spec.Provider,
 	cfg spec.ModelConfig,
-	policy Policy,
+	policy BackendPolicy,
 	agentDir string,
 	secrets llm.SecretSource,
 	doer llm.Doer,
@@ -90,7 +89,7 @@ func newAPIBackend(
 func (b *apiBackend) Name() string { return b.name }
 
 // Kind is always KindAPI: this backend speaks the HTTP model API directly.
-func (b *apiBackend) Kind() Kind { return KindAPI }
+func (b *apiBackend) Kind() BackendKind { return KindAPI }
 
 // RuntimeKey is the single shared API runtime key.
 func (b *apiBackend) RuntimeKey() string { return apiRuntimeKey }
@@ -299,7 +298,7 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 	}
 	models := b.apiModels(cfg)
 	keys := b.keys(cfg, env.AgentDir, env.Secrets)
-	starter := apiagent.Starter(apiagent.Options{
+	starter := APIStarter(APIOptions{
 		Client:        llm.NewClient(cfg, keys, b.httpClient(env.Doer)),
 		Models:        models,
 		Default:       b.defaultModel(models),

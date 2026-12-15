@@ -6,7 +6,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
@@ -92,14 +91,14 @@ func (h *Host) observe(event agent.Event) {
 	h.spawn(h.cancelTurn)
 }
 
-func (h *Host) failFallback(sessionID string, profile *agyagent.Profile, tool string) {
+func (h *Host) failFallback(sessionID string, profile *agent.AgyProfile, tool string) {
 	if profile == nil {
 		return
 	}
 	reason := "native tool " + tool
 	h.fallbackOnce.Do(func() {
 		h.emit(EventAgentFallback, sessionID, AgentFallback{Agent: profile.Name, LogFile: profile.LogFile, Reason: reason})
-		h.emitError(sessionID, fmt.Sprintf("%s: %s", agyagent.ErrAgentFallback.Error(), reason))
+		h.emitError(sessionID, fmt.Sprintf("%s: %s", agent.ErrAgyAgentFallback.Error(), reason))
 		h.spawn(h.cancelTurn)
 		if h.driverCancel != nil {
 			h.driverCancel()

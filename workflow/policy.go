@@ -10,7 +10,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -18,7 +17,7 @@ import (
 
 type StagePolicy struct {
 	host    *Host
-	profile *agyagent.Profile
+	profile *agent.AgyProfile
 }
 
 type PolicyViolation struct {
@@ -55,7 +54,7 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 		}
 		if tool, native := nativeAgyTool(call); native {
 			p.host.failFallback(p.host.SessionID(), p.profile, tool)
-			return rejectDecision(fmt.Sprintf("%s: native tool %s", agyagent.ErrAgentFallback.Error(), tool))
+			return rejectDecision(fmt.Sprintf("%s: native tool %s", agent.ErrAgyAgentFallback.Error(), tool))
 		}
 	}
 	if p.host.toolKnown(name) {

@@ -12,7 +12,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -226,7 +225,7 @@ func TestStagePolicyBareEditFileHonorsEngineBlock(t *testing.T) {
 
 func TestStagePolicyNativeShapedEditFileFallsBack(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
-		opts.AgentProfile = &agyagent.Profile{Name: agyagent.AgentName}
+		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName}
 	})
 	f.host.fallbackWait = time.Millisecond
 	call := acp.ToolCallUpdate{ToolCallID: "call-native", Name: llm.EditFileToolName, RawInput: []byte(`{"TargetFile":"a.go","CodeEdit":"x"}`)}
@@ -237,7 +236,7 @@ func TestStagePolicyNativeShapedEditFileFallsBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, agyagent.ErrAgentFallback.Error()) {
+	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, agent.ErrAgyAgentFallback.Error()) {
 		t.Fatalf("decision = %d (%s), want the agent fallback rejection", decision.Verdict, decision.Reason)
 	}
 }
@@ -246,7 +245,7 @@ func TestObserveIgnoresBridgeShapedBareEditFile(t *testing.T) {
 	var events eventLog
 	f := newFixture(t, func(opts *Options) {
 		opts.Events = events.sink
-		opts.AgentProfile = &agyagent.Profile{Name: agyagent.AgentName}
+		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName}
 	})
 	f.host.observe(agent.Event{Type: agent.EventToolCall, SessionID: f.host.SessionID(), Data: acp.ToolCallUpdate{
 		ToolCallID: "call-observe",

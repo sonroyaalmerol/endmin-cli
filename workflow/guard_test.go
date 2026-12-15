@@ -13,7 +13,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
@@ -289,7 +288,7 @@ func newProfileFixture(t *testing.T, events *eventLog) *hostFixture {
 		t.Fatal(err)
 	}
 	f := newFixture(t, func(opts *Options) {
-		opts.AgentProfile = &agyagent.Profile{Name: agyagent.AgentName, LogFile: logFile}
+		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName, LogFile: logFile}
 		opts.Events = events.sink
 	})
 	f.host.fallbackWait = time.Millisecond

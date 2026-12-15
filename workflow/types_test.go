@@ -3,10 +3,9 @@ package workflow
 import (
 	"context"
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"reflect"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/agent"
 )
 
 func TestTypesReturnsCodingOnly(t *testing.T) {

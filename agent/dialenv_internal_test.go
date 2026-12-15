@@ -1,4 +1,4 @@
-package apiagent
+package agent
 
 import (
 	"os"

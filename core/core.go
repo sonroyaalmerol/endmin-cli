@@ -15,7 +15,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -567,7 +566,7 @@ func (c *Core) Runs() []*Run {
 // Registry returns the provider registry built from cfg for this Core. Callers
 // that hold a loaded configuration can ask it for models, runnability and
 // workers without knowing which transport serves a model.
-func (c *Core) Registry(cfg spec.ModelConfig) *backend.Registry {
+func (c *Core) Registry(cfg spec.ModelConfig) *agent.BackendRegistry {
 	return c.registry(cfg)
 }
 

@@ -3,7 +3,7 @@
 // runtime for it and run a worker on it. Antigravity, plain HTTP APIs and ACP
 // subprocess agents differ only in how those four questions are answered, so
 // callers never need to branch on the transport again.
-package backend
+package agent
 
 import (
 	"context"
@@ -11,29 +11,27 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // Kind is the transport a provider uses to answer model questions.
-type Kind string
+type BackendKind string
 
 const (
 	// KindAPI is an HTTP model API spoken directly through llm.Client.
-	KindAPI Kind = spec.ProviderKindAPI
+	KindAPI BackendKind = spec.ProviderKindAPI
 	// KindAntigravity is the agy subprocess agent.
-	KindAntigravity Kind = spec.ProviderKindAntigravity
+	KindAntigravity BackendKind = spec.ProviderKindAntigravity
 	// KindACP is any agent speaking the Agent Client Protocol over stdio.
-	KindACP Kind = spec.ProviderKindACP
+	KindACP BackendKind = spec.ProviderKindACP
 )
 
 // String returns the wire name of the kind.
-func (k Kind) String() string { return string(k) }
+func (k BackendKind) String() string { return string(k) }
 
 // Valid reports whether the kind names a transport this package implements.
-func (k Kind) Valid() bool {
+func (k BackendKind) Valid() bool {
 	switch k {
 	case KindAPI, KindAntigravity, KindACP:
 		return true
@@ -45,7 +43,7 @@ func (k Kind) Valid() bool {
 // enforced uniformly by the registry for catalog listing, runnability checks,
 // runtime preparation and worker execution, so a disabled backend cannot leak
 // models or spawn processes through any other path.
-type Policy struct {
+type BackendPolicy struct {
 	// DisableAntigravity hides and refuses every antigravity provider.
 	DisableAntigravity bool
 	// DisableACP hides and refuses every acp provider, including ephemeral
@@ -58,7 +56,7 @@ type Policy struct {
 
 // IsAllowed reports whether provider of the given kind may be used. When it may
 // not, the returned reason explains why in one sentence suitable for a warning.
-func (p Policy) IsAllowed(provider string, kind Kind) (bool, string) {
+func (p BackendPolicy) IsAllowed(provider string, kind BackendKind) (bool, string) {
 	switch {
 	case !kind.Valid():
 		return false, "unknown backend kind " + kind.String()
@@ -76,7 +74,7 @@ func (p Policy) IsAllowed(provider string, kind Kind) (bool, string) {
 // deliberately narrower than worker.Runner and agycatalog.CommandRunner so
 // either can adapt to it without this package importing them, which would
 // create an import cycle once worker depends on backend.
-type CommandRunner interface {
+type BackendCommandRunner interface {
 	Run(ctx context.Context, name string, args []string, cwd string, stdin string) (stdout string, stderr string, err error)
 }
 
@@ -93,11 +91,11 @@ type RuntimeEnv struct {
 	// AgentSpec is the agent definition the antigravity backend installs for
 	// this run. It lives here so the backend needs no reference to the workflow
 	// package that renders it, keeping the import graph acyclic.
-	AgentSpec   agyagent.Spec
+	AgentSpec   AgyAgentSpec
 	ModelConfig func() (spec.ModelConfig, error)
 	Secrets     llm.SecretSource
 	Doer        llm.Doer
-	Runner      CommandRunner
+	Runner      BackendCommandRunner
 	// ProviderName, when set, overrides the user-facing runtime label.
 	ProviderName string
 	AgyAvailable bool
@@ -139,7 +137,7 @@ type WorkerRequest struct {
 	// ReadOnly asks an agent backend to grant read-only tool access, which is
 	// what scout and discover workers need.
 	ReadOnly bool
-	Policy   agent.PermissionPolicy
+	Policy   PermissionPolicy
 }
 
 // WorkerResult is the transport-neutral outcome of a worker turn.
@@ -159,7 +157,7 @@ type Backend interface {
 	// Name is the provider name used as the first half of a model key.
 	Name() string
 	// Kind is the transport this backend speaks.
-	Kind() Kind
+	Kind() BackendKind
 	// RuntimeKey identifies the runtime instance this backend needs. Models
 	// sharing a runtime key share one subprocess or client session.
 	RuntimeKey() string

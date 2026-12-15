@@ -1,8 +1,9 @@
-package agyagent_test
+package agent_test
 
 import (
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,13 +11,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 )
 
-func testSpec() agyagent.Spec {
-	return agyagent.Spec{
-		Name:        agyagent.AgentName,
+func testSpec() agent.AgyAgentSpec {
+	return agent.AgyAgentSpec{
+		Name:        agent.AgyAgentName,
 		Description: "Endmin harness driver.",
 		Server:      "workflow",
 		Tools:       []string{"workflow_read", "workflow_bash", "read"},
@@ -25,7 +24,7 @@ func testSpec() agyagent.Spec {
 }
 
 func TestRenderGolden(t *testing.T) {
-	got, err := agyagent.Render(testSpec())
+	got, err := agent.RenderAgyAgent(testSpec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,21 +55,21 @@ Only the mcp_workflow_* tools are available.
 func TestRenderRejectsInvalidSpecs(t *testing.T) {
 	tests := []struct {
 		name   string
-		mutate func(*agyagent.Spec)
+		mutate func(*agent.AgyAgentSpec)
 	}{
-		{"empty name", func(s *agyagent.Spec) { s.Name = "" }},
-		{"name with space", func(s *agyagent.Spec) { s.Name = "endmin cli" }},
-		{"server with slash", func(s *agyagent.Spec) { s.Server = "workflow/tools" }},
-		{"empty tool", func(s *agyagent.Spec) { s.Tools = []string{""} }},
-		{"tool with colon", func(s *agyagent.Spec) { s.Tools = []string{"workflow:read"} }},
-		{"empty description", func(s *agyagent.Spec) { s.Description = "  " }},
-		{"multiline description", func(s *agyagent.Spec) { s.Description = "two\nlines" }},
+		{"empty name", func(s *agent.AgyAgentSpec) { s.Name = "" }},
+		{"name with space", func(s *agent.AgyAgentSpec) { s.Name = "endmin cli" }},
+		{"server with slash", func(s *agent.AgyAgentSpec) { s.Server = "workflow/tools" }},
+		{"empty tool", func(s *agent.AgyAgentSpec) { s.Tools = []string{""} }},
+		{"tool with colon", func(s *agent.AgyAgentSpec) { s.Tools = []string{"workflow:read"} }},
+		{"empty description", func(s *agent.AgyAgentSpec) { s.Description = "  " }},
+		{"multiline description", func(s *agent.AgyAgentSpec) { s.Description = "two\nlines" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			spec := testSpec()
 			tt.mutate(&spec)
-			if _, err := agyagent.Render(spec); err == nil {
+			if _, err := agent.RenderAgyAgent(spec); err == nil {
 				t.Fatal("expected an error")
 			}
 		})
@@ -80,7 +79,7 @@ func TestRenderRejectsInvalidSpecs(t *testing.T) {
 func TestRenderDeduplicatesTools(t *testing.T) {
 	spec := testSpec()
 	spec.Tools = []string{"read", "read", "bash"}
-	out, err := agyagent.Render(spec)
+	out, err := agent.RenderAgyAgent(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +95,7 @@ func TestInstallWritesAgentAndLinksAppData(t *testing.T) {
 	if err := os.MkdirAll(target, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	profile, err := agyagent.Install(agentDir, home, testSpec(), "run-1")
+	profile, err := agent.InstallAgyAgent(agentDir, home, testSpec(), "run-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +112,7 @@ func TestInstallWritesAgentAndLinksAppData(t *testing.T) {
 	if len(profile.Warnings) != 0 {
 		t.Fatalf("warnings = %v", profile.Warnings)
 	}
-	rendered, err := agyagent.Render(testSpec())
+	rendered, err := agent.RenderAgyAgent(testSpec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +164,7 @@ func TestInstallReplacesStaleSymlink(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	profile, err := agyagent.Install(agentDir, home, testSpec(), "run-2")
+	profile, err := agent.InstallAgyAgent(agentDir, home, testSpec(), "run-2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +184,7 @@ func TestInstallRejectsRealPath(t *testing.T) {
 	if err := os.MkdirAll(link, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agyagent.Install(agentDir, home, testSpec(), "run-3"); err == nil {
+	if _, err := agent.InstallAgyAgent(agentDir, home, testSpec(), "run-3"); err == nil {
 		t.Fatal("expected an error")
 	}
 }
@@ -193,7 +192,7 @@ func TestInstallRejectsRealPath(t *testing.T) {
 func TestInstallAllowsDanglingSymlink(t *testing.T) {
 	agentDir := t.TempDir()
 	home := t.TempDir()
-	profile, err := agyagent.Install(agentDir, home, testSpec(), "run-4")
+	profile, err := agent.InstallAgyAgent(agentDir, home, testSpec(), "run-4")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +202,7 @@ func TestInstallAllowsDanglingSymlink(t *testing.T) {
 }
 
 func TestInstallRejectsInvalidRunID(t *testing.T) {
-	if _, err := agyagent.Install(t.TempDir(), t.TempDir(), testSpec(), "../escape"); err == nil {
+	if _, err := agent.InstallAgyAgent(t.TempDir(), t.TempDir(), testSpec(), "../escape"); err == nil {
 		t.Fatal("expected an error")
 	}
 }
@@ -212,12 +211,12 @@ func TestInstallConcurrent(t *testing.T) {
 	agentDir := t.TempDir()
 	home := t.TempDir()
 	const agents = 16
-	profiles := make([]agyagent.Profile, agents)
+	profiles := make([]agent.AgyProfile, agents)
 	errs := make([]error, agents)
 	var wg sync.WaitGroup
 	for i := range agents {
 		wg.Go(func() {
-			profiles[i], errs[i] = agyagent.Install(agentDir, home, testSpec(), fmt.Sprintf("run-%d", i))
+			profiles[i], errs[i] = agent.InstallAgyAgent(agentDir, home, testSpec(), fmt.Sprintf("run-%d", i))
 		})
 	}
 	wg.Wait()
@@ -236,7 +235,7 @@ func TestInstallConcurrent(t *testing.T) {
 		logFiles[profiles[i].LogFile] = true
 	}
 	wantAgent := filepath.Join(agentDir, "agy", "gemini", "config", "agents", "endmin", "agent.md")
-	rendered, err := agyagent.Render(testSpec())
+	rendered, err := agent.RenderAgyAgent(testSpec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,8 +256,8 @@ func TestInstallConcurrent(t *testing.T) {
 }
 
 func TestProfileArgs(t *testing.T) {
-	profile := agyagent.Profile{
-		Name:      agyagent.AgentName,
+	profile := agent.AgyProfile{
+		Name:      agent.AgyAgentName,
 		GeminiDir: "/tmp/agent/gemini",
 		LogFile:   "/tmp/agent/logs/acp-run.log",
 	}
@@ -267,7 +266,7 @@ func TestProfileArgs(t *testing.T) {
 	if got != want {
 		t.Fatalf("args = %q, want %q", got, want)
 	}
-	if args := (agyagent.Profile{}).Args(); len(args) != 0 {
+	if args := (agent.AgyProfile{}).Args(); len(args) != 0 {
 		t.Fatalf("empty profile args = %v", args)
 	}
 }
@@ -279,7 +278,7 @@ func TestFallbackSince(t *testing.T) {
 	if err := os.WriteFile(logFile, []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fell, next, err := agyagent.FallbackSince(logFile, agyagent.AgentName, 0)
+	fell, next, err := agent.AgyFallbackSince(logFile, agent.AgyAgentName, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +291,7 @@ func TestFallbackSince(t *testing.T) {
 	if err := os.WriteFile(logFile, []byte("Agent \"other\" not found, falling back to default\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fell, _, err = agyagent.FallbackSince(logFile, agyagent.AgentName, 0)
+	fell, _, err = agent.AgyFallbackSince(logFile, agent.AgyAgentName, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,10 +308,10 @@ func TestFallbackSinceHonoursOffset(t *testing.T) {
 		t.Fatal(err)
 	}
 	offset := int64(len(first))
-	if _, next, err := agyagent.FallbackSince(logFile, agyagent.AgentName, 0); err != nil || next != offset {
+	if _, next, err := agent.AgyFallbackSince(logFile, agent.AgyAgentName, 0); err != nil || next != offset {
 		t.Fatalf("next = %d, err = %v", next, err)
 	}
-	fell, next, err := agyagent.FallbackSince(logFile, agyagent.AgentName, offset)
+	fell, next, err := agent.AgyFallbackSince(logFile, agent.AgyAgentName, offset)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +331,7 @@ func TestFallbackSinceHonoursOffset(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	fell, next, err = agyagent.FallbackSince(logFile, agyagent.AgentName, offset)
+	fell, next, err = agent.AgyFallbackSince(logFile, agent.AgyAgentName, offset)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +345,7 @@ func TestFallbackSinceHonoursOffset(t *testing.T) {
 
 func TestFallbackSinceMissingFile(t *testing.T) {
 	logFile := filepath.Join(t.TempDir(), "missing.log")
-	fell, next, err := agyagent.FallbackSince(logFile, agyagent.AgentName, 7)
+	fell, next, err := agent.AgyFallbackSince(logFile, agent.AgyAgentName, 7)
 	if err == nil {
 		t.Fatal("expected an error")
 	}

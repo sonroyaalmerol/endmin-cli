@@ -1,4 +1,4 @@
-package backend
+package agent
 
 import (
 	"context"
@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -55,7 +54,7 @@ type acpBackend struct {
 	name     string
 	provider spec.Provider
 	cfg      spec.ModelConfig
-	policy   Policy
+	policy   BackendPolicy
 	// lookPath answers whether the agent command is runnable. It is a field so
 	// tests can answer without touching the machine.
 	lookPath func(string) (string, error)
@@ -83,7 +82,7 @@ func newACPBackend(
 	name string,
 	provider spec.Provider,
 	cfg spec.ModelConfig,
-	policy Policy,
+	policy BackendPolicy,
 	starters ...acp.Starter,
 ) *acpBackend {
 	b := &acpBackend{
@@ -102,7 +101,7 @@ func newACPBackend(
 func (b *acpBackend) Name() string { return b.name }
 
 // Kind is always KindACP: this backend drives an agent subprocess.
-func (b *acpBackend) Kind() Kind { return KindACP }
+func (b *acpBackend) Kind() BackendKind { return KindACP }
 
 // RuntimeKey is the per-provider ACP runtime key. Every model of one acp
 // provider shares its agent process; another provider gets another process.
@@ -223,7 +222,7 @@ func (b *acpBackend) probe(ctx context.Context) ([]spec.Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	runtime, err := agent.New(probeCtx, agent.Options{
+	runtime, err := New(probeCtx, Options{
 		Path:    b.command(),
 		Args:    slices.Clone(b.provider.Args),
 		RawArgs: true,
@@ -244,7 +243,7 @@ func (b *acpBackend) probe(ctx context.Context) ([]spec.Model, error) {
 			b.logger.Warn("backend: closing the probe runtime failed", "provider", b.name, "error", err)
 		}
 	}()
-	session, err := runtime.NewSession(probeCtx, agent.SessionOptions{Cwd: cwd})
+	session, err := runtime.NewSession(probeCtx, SessionOptions{Cwd: cwd})
 	if err != nil {
 		return nil, err
 	}
@@ -368,7 +367,7 @@ func (b *acpBackend) ExecuteWorker(ctx context.Context, req WorkerRequest) (Work
 		return WorkerResult{Model: model}, fmt.Errorf("backend: %s: %w", b.name, err)
 	}
 	result := WorkerResult{Model: model}
-	runtime, err := agent.New(ctx, agent.Options{
+	runtime, err := New(ctx, Options{
 		Path:    b.command(),
 		Args:    slices.Clone(b.provider.Args),
 		RawArgs: true,
@@ -391,7 +390,7 @@ func (b *acpBackend) ExecuteWorker(ctx context.Context, req WorkerRequest) (Work
 			b.logger.Warn("backend: closing the worker runtime failed", "provider", b.name, "error", err)
 		}
 	}()
-	session, err := runtime.NewSession(ctx, agent.SessionOptions{Cwd: cwd, AddDirs: dirs})
+	session, err := runtime.NewSession(ctx, SessionOptions{Cwd: cwd, AddDirs: dirs})
 	if err != nil {
 		result.Killed = errors.Is(ctx.Err(), context.DeadlineExceeded)
 		return result, err
@@ -436,36 +435,36 @@ func (b *acpBackend) wireKey(model string) string {
 // decides first when the request carries one, then the workspace scope decides,
 // and anything still undecided is rejected because an unattended worker must
 // never wait for input.
-func workerPolicy(cwd string, dirs []string, req WorkerRequest) agent.PermissionPolicy {
-	chains := make([]agent.PermissionPolicy, 0, 3)
+func workerPolicy(cwd string, dirs []string, req WorkerRequest) PermissionPolicy {
+	chains := make([]PermissionPolicy, 0, 3)
 	if req.Policy != nil {
 		chains = append(chains, req.Policy)
 	}
 	chains = append(chains, scopedPolicy(cwd, dirs, req.ReadOnly), rejectAllPolicy{reason: "the worker runs unattended"})
-	return agent.NewChain(chains...)
+	return NewChain(chains...)
 }
 
 // scopedPolicy allows reading anywhere and writing only inside the workspace, so
 // a worker can inspect the repository but cannot edit outside it.
-func scopedPolicy(cwd string, dirs []string, readOnly bool) agent.PermissionPolicy {
+func scopedPolicy(cwd string, dirs []string, readOnly bool) PermissionPolicy {
 	roots := resolveRoots(base.NormalizeDirs([]string{cwd}, dirs))
-	return agent.PolicyFunc(func(_ context.Context, req agent.PermissionRequest) (agent.Decision, error) {
+	return PolicyFunc(func(_ context.Context, req PermissionRequest) (Decision, error) {
 		switch req.Kind() {
 		case acp.ToolKindRead, acp.ToolKindSearch, acp.ToolKindThink, acp.ToolKindFetch:
-			return agent.Decision{Verdict: agent.VerdictAllow, Reason: "read-only tool"}, nil
+			return Decision{Verdict: VerdictAllow, Reason: "read-only tool"}, nil
 		}
 		if readOnly {
-			return agent.Decision{Verdict: agent.VerdictReject, Reason: "the worker may only read"}, nil
+			return Decision{Verdict: VerdictReject, Reason: "the worker may only read"}, nil
 		}
 		if len(req.Denied) > 0 {
-			return agent.Decision{Verdict: agent.VerdictReject, Reason: "path outside the workspace"}, nil
+			return Decision{Verdict: VerdictReject, Reason: "path outside the workspace"}, nil
 		}
 		for _, path := range req.Paths {
 			if !withinAny(roots, path) {
-				return agent.Decision{Verdict: agent.VerdictReject, Reason: "path outside the workspace"}, nil
+				return Decision{Verdict: VerdictReject, Reason: "path outside the workspace"}, nil
 			}
 		}
-		return agent.Decision{Verdict: agent.VerdictAllow, Reason: "workspace tool"}, nil
+		return Decision{Verdict: VerdictAllow, Reason: "workspace tool"}, nil
 	})
 }
 
@@ -497,6 +496,6 @@ type rejectAllPolicy struct {
 }
 
 // Decide rejects the request.
-func (p rejectAllPolicy) Decide(context.Context, agent.PermissionRequest) (agent.Decision, error) {
-	return agent.Decision{Verdict: agent.VerdictReject, Reason: p.reason}, nil
+func (p rejectAllPolicy) Decide(context.Context, PermissionRequest) (Decision, error) {
+	return Decision{Verdict: VerdictReject, Reason: p.reason}, nil
 }

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -63,7 +63,7 @@ type ImplementInput struct {
 func RunImplementer(ctx context.Context, runner Runner, cfg Config, client *llm.Client, in ImplementInput) (ImplementResult, error) {
 	reg := cfg.Registry
 	if reg == nil {
-		reg = backend.NewRegistry(backend.Deps{
+		reg = agent.NewBackendRegistry(agent.BackendDeps{
 			Config:  cfg.Models,
 			Secrets: cfg.Secrets,
 		})
@@ -76,9 +76,9 @@ func RunImplementer(ctx context.Context, runner Runner, cfg Config, client *llm.
 		return ImplementResult{}, err
 	}
 	switch b.Kind() {
-	case backend.KindAntigravity:
+	case agent.KindAntigravity:
 		return runAntigravityImplementer(ctx, runner, ref.ID, in.Prompt, in.Cwd, in.Feed)
-	case backend.KindACP:
+	case agent.KindACP:
 		return runACPImplementer(ctx, b, ref, in)
 	default:
 		return runLLMImplementer(ctx, client, ref, in.Prompt, in.Cwd, in.Feed, in.Mount, cfg.Models.ShellGuardConfig().Mode, cfg.Env)
@@ -87,8 +87,8 @@ func RunImplementer(ctx context.Context, runner Runner, cfg Config, client *llm.
 
 // runACPImplementer drives one unattended ACP worker turn through the backend,
 // so acp models reach implementer parity with agy and api ones.
-func runACPImplementer(ctx context.Context, b backend.Backend, ref spec.ModelRef, in ImplementInput) (ImplementResult, error) {
-	res, err := b.ExecuteWorker(ctx, backend.WorkerRequest{
+func runACPImplementer(ctx context.Context, b agent.Backend, ref spec.ModelRef, in ImplementInput) (ImplementResult, error) {
+	res, err := b.ExecuteWorker(ctx, agent.WorkerRequest{
 		Model:    ref.ID,
 		Prompt:   in.Prompt,
 		RunID:    in.RunID,

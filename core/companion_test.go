@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -42,7 +42,7 @@ func TestPreflightPrimaryUniformAcrossBackends(t *testing.T) {
 	cfg.Roles = map[spec.Role][]string{
 		spec.Primary: {"api-prov/api-model", "antigravity/gemini-4-neon-high", "claude-acp/sonnet"},
 	}
-	registry := backend.NewRegistry(backend.Deps{
+	registry := agent.NewBackendRegistry(agent.BackendDeps{
 		Config:  cfg,
 		Secrets: testSecrets{},
 		LookPath: func(string) (string, error) {
@@ -101,7 +101,7 @@ func TestWithProviderRegistersACPBackend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve claude-acp/sonnet: %v", err)
 	}
-	if b.Kind() != backend.KindACP || b.Name() != "claude-acp" {
+	if b.Kind() != agent.KindACP || b.Name() != "claude-acp" {
 		t.Fatalf("backend: got %s/%s, want acp/claude-acp", b.Name(), b.Kind())
 	}
 	if ref.Provider != "claude-acp" || ref.ID != "sonnet" {

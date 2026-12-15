@@ -1,4 +1,4 @@
-package apiagent_test
+package agent_test
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/apiagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
@@ -25,7 +24,7 @@ func TestPromptPullsSteeringAfterToolRound(t *testing.T) {
 		return llm.ChatResponse{Content: "finished", FinishReason: "stop"}, nil
 	}}
 	handler := &fakeMCP{tools: testTools()}
-	rt := newRuntime(t, apiagent.Options{Client: comp}, handler)
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, handler)
 	var mu sync.Mutex
 	var sessions []string
 	rt.SetSteeringSource(func(sessionID string) []string {
@@ -117,13 +116,13 @@ func TestPromptStopsPullingSteeringWhenMethodNotFound(t *testing.T) {
 		return llm.ChatResponse{Content: "finished", FinishReason: "stop"}, nil
 	}}
 	handler := &steeringNotFoundHandler{}
-	opts := apiagent.Options{
+	opts := agent.APIOptions{
 		Client:  comp,
 		Models:  []string{"openai/gpt-5"},
 		Default: "openai/gpt-5",
 		Dial:    pipeDial(&fakeMCP{tools: testTools()}),
 	}
-	proc, err := acp.Spawn(t.Context(), acp.Config{Starter: apiagent.Starter(opts), Handler: handler})
+	proc, err := acp.Spawn(t.Context(), acp.Config{Starter: agent.APIStarter(opts), Handler: handler})
 	if err != nil {
 		t.Fatal(err)
 	}

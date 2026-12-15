@@ -14,7 +14,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
@@ -89,7 +88,7 @@ func TestNewFailsOnAgentFallback(t *testing.T) {
 			t.Errorf("open the log: %v", err)
 			return
 		}
-		_, writeErr := fmt.Fprintf(file, "Agent %q not found, falling back to default\n", agyagent.AgentName)
+		_, writeErr := fmt.Fprintf(file, "Agent %q not found, falling back to default\n", agent.AgyAgentName)
 		closeErr := file.Close()
 		if writeErr != nil {
 			t.Errorf("write the log: %v", writeErr)
@@ -109,9 +108,9 @@ func TestNewFailsOnAgentFallback(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	profile := &agyagent.Profile{Name: agyagent.AgentName, LogFile: logFile}
+	profile := &agent.AgyProfile{Name: agent.AgyAgentName, LogFile: logFile}
 	opts := Options{AgentDir: t.TempDir(), Cwd: acptest.GitRepo(t), Events: events.sink, AgentProfile: profile}
-	if _, err := New(context.Background(), rt, opts); !errors.Is(err, agyagent.ErrAgentFallback) {
+	if _, err := New(context.Background(), rt, opts); !errors.Is(err, agent.ErrAgyAgentFallback) {
 		t.Fatalf("New error = %v, want ErrAgentFallback", err)
 	}
 	event, ok := events.first(EventAgentFallback)
@@ -119,7 +118,7 @@ func TestNewFailsOnAgentFallback(t *testing.T) {
 		t.Fatal("no agent_fallback event")
 	}
 	payload, ok := event.Data.(AgentFallback)
-	if !ok || payload.Agent != agyagent.AgentName || payload.LogFile != logFile {
+	if !ok || payload.Agent != agent.AgyAgentName || payload.LogFile != logFile {
 		t.Fatalf("agent_fallback payload = %+v", event.Data)
 	}
 	if events.count(EventError) == 0 {
@@ -132,7 +131,7 @@ func TestNewSessionEmitsAgentUnverified(t *testing.T) {
 	logFile := filepath.Join(t.TempDir(), "missing.log")
 	f := newFixture(t, func(opts *Options) {
 		opts.Events = events.sink
-		opts.AgentProfile = &agyagent.Profile{Name: agyagent.AgentName, LogFile: logFile}
+		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName, LogFile: logFile}
 	})
 	f.host.fallbackWait = time.Millisecond
 	if got := events.count(EventAgentUnverified); got != 1 {
@@ -140,7 +139,7 @@ func TestNewSessionEmitsAgentUnverified(t *testing.T) {
 	}
 	event, _ := events.first(EventAgentUnverified)
 	payload, ok := event.Data.(AgentFallback)
-	if !ok || payload.Agent != agyagent.AgentName || payload.LogFile != logFile {
+	if !ok || payload.Agent != agent.AgyAgentName || payload.LogFile != logFile {
 		t.Fatalf("agent_unverified payload = %+v", event.Data)
 	}
 	if _, err := f.host.NewSession(context.Background(), endmin.NewSessionSpec{}); err != nil {
@@ -159,7 +158,7 @@ func TestNativeToolCallStopsRun(t *testing.T) {
 	}
 	f := newFixture(t, func(opts *Options) {
 		opts.Events = events.sink
-		opts.AgentProfile = &agyagent.Profile{Name: agyagent.AgentName, LogFile: logFile}
+		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName, LogFile: logFile}
 	})
 	f.host.fallbackWait = time.Millisecond
 	f.fake.SetScript(acptest.Script{
@@ -174,7 +173,7 @@ func TestNativeToolCallStopsRun(t *testing.T) {
 	acptest.WaitFor(t, 10*time.Second, func() bool { return events.count(EventAgentFallback) == 1 }, "the agent_fallback event")
 	event, _ := events.first(EventAgentFallback)
 	payload, ok := event.Data.(AgentFallback)
-	if !ok || payload.Reason != "native tool run_command" || payload.Agent != agyagent.AgentName {
+	if !ok || payload.Reason != "native tool run_command" || payload.Agent != agent.AgyAgentName {
 		t.Fatalf("agent_fallback payload = %+v", event.Data)
 	}
 	acptest.WaitFor(t, 5*time.Second, func() bool { return f.host.IsIdle() }, "the cancelled turn")

@@ -3,12 +3,11 @@ package agent_test
 import (
 	"bytes"
 	"context"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/agent"
 )
 
 func TestRuntimeVersionWarningFollowsExpectVersion(t *testing.T) {

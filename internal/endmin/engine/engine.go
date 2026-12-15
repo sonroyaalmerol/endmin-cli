@@ -7,7 +7,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -24,7 +24,7 @@ type Config struct {
 	ScopeTurn ScopeTurn
 	Knowledge Indexer
 	Env       []string
-	Registry  *backend.Registry
+	Registry  *agent.BackendRegistry
 }
 
 type ScopeJudge interface {

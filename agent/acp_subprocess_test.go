@@ -1,4 +1,4 @@
-package backend_test
+package agent_test
 
 import (
 	"bufio"
@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -301,9 +301,9 @@ func subprocessProvider(t *testing.T, extra ...string) specpkg.Provider {
 
 // subprocessBackend builds a registry whose one provider is "sub". The registry
 // keeps Starter nil so the acp backend really spawns the helper over OS pipes.
-func subprocessBackend(t *testing.T, provider specpkg.Provider) backend.Backend {
+func subprocessBackend(t *testing.T, provider specpkg.Provider) agent.Backend {
 	t.Helper()
-	registry := backend.NewRegistry(backend.Deps{
+	registry := agent.NewBackendRegistry(agent.BackendDeps{
 		Config: specpkg.ModelConfig{Providers: map[string]specpkg.Provider{"sub": provider}},
 	})
 	b, ok := registry.Backend("sub")
@@ -372,7 +372,7 @@ func TestACPBackendSubprocessPrepareRuntime(t *testing.T) {
 
 	provider := subprocessProvider(t)
 	b := subprocessBackend(t, provider)
-	spec, err := b.PrepareRuntime(ctx, backend.RuntimeEnv{})
+	spec, err := b.PrepareRuntime(ctx, agent.RuntimeEnv{})
 	if err != nil {
 		t.Fatalf("PrepareRuntime err = %v", err)
 	}
@@ -441,7 +441,7 @@ func TestACPBackendSubprocessExecuteWorker(t *testing.T) {
 			defer cancel()
 
 			b := subprocessBackend(t, subprocessProvider(t, backendACPPermPathEnv+"="+tc.permPath))
-			result, err := b.ExecuteWorker(ctx, backend.WorkerRequest{
+			result, err := b.ExecuteWorker(ctx, agent.WorkerRequest{
 				Model:    "beta",
 				Prompt:   "edit the file",
 				Cwd:      workDir,
@@ -463,7 +463,7 @@ func TestACPBackendSubprocessExecuteWorker(t *testing.T) {
 			// A worker turn must not leave the agent process running: the session
 			// is closed before ExecuteWorker returns, so a second turn spawns a
 			// fresh helper and still succeeds.
-			second, err := b.ExecuteWorker(ctx, backend.WorkerRequest{
+			second, err := b.ExecuteWorker(ctx, agent.WorkerRequest{
 				Model:   "beta",
 				Prompt:  "again",
 				Cwd:     workDir,

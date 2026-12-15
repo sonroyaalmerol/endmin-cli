@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 )
 
 type argvRecorder struct {
@@ -82,7 +82,7 @@ func TestStartRunInstallsCustomAgent(t *testing.T) {
 	args := recorder.first(t)
 	wantGemini := filepath.Join(agentDir, "agy", "gemini")
 	wantLog := filepath.Join(agentDir, "agy", "logs", "acp-"+run.ID()+".log")
-	if got := flagValue(args, "--agent"); got != agyagent.AgentName {
+	if got := flagValue(args, "--agent"); got != agent.AgyAgentName {
 		t.Fatalf("--agent = %q in %v", got, args)
 	}
 	if got := flagValue(args, "--gemini-dir"); got != wantGemini {
@@ -96,7 +96,7 @@ func TestStartRunInstallsCustomAgent(t *testing.T) {
 			t.Fatalf("%s = %q, want an absolute path", flag, value)
 		}
 	}
-	agentFile := filepath.Join(wantGemini, "config", "agents", agyagent.AgentName, "agent.md")
+	agentFile := filepath.Join(wantGemini, "config", "agents", agent.AgyAgentName, "agent.md")
 	data, err := os.ReadFile(agentFile)
 	if err != nil {
 		t.Fatal(err)

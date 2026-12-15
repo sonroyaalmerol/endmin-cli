@@ -1,4 +1,4 @@
-package apiagent
+package agent
 
 import (
 	"context"
@@ -61,13 +61,13 @@ const (
 )
 
 var (
-	ErrNoClient        = errors.New("apiagent: no completer")
+	ErrNoAPIClient     = errors.New("apiagent: no completer")
 	ErrSessionNotFound = errors.New("apiagent: session not found")
 	ErrSessionClosed   = errors.New("apiagent: the session is closed")
 	ErrPromptBusy      = errors.New("apiagent: the session is already prompting")
 )
 
-type Options struct {
+type APIOptions struct {
 	Client        Completer
 	Models        []string
 	Default       string
@@ -86,7 +86,7 @@ type StreamCompleter interface {
 }
 
 type agent struct {
-	opts    Options
+	opts    APIOptions
 	conn    *acp.Conn
 	log     *slog.Logger
 	baseEnv []string
@@ -181,10 +181,10 @@ type sessionUpdateEnvelope struct {
 	Update    any    `json:"update"`
 }
 
-func Starter(opts Options) acp.Starter {
+func APIStarter(opts APIOptions) acp.Starter {
 	return func(ctx context.Context, cfg acp.Config, _ []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
 		if opts.Client == nil {
-			return nil, nil, nil, ErrNoClient
+			return nil, nil, nil, ErrNoAPIClient
 		}
 		clientToAgentR, clientToAgentW := io.Pipe()
 		agentToClientR, agentToClientW := io.Pipe()
@@ -205,7 +205,7 @@ func Starter(opts Options) acp.Starter {
 	}
 }
 
-func newAgent(opts Options) *agent {
+func newAgent(opts APIOptions) *agent {
 	if opts.MaxTurns <= 0 {
 		opts.MaxTurns = defaultMaxTurns
 	}
@@ -1026,7 +1026,7 @@ func estimatePromptTokens(history []llm.Message) int64 {
 	return estimatePromptBytes(history) / 4
 }
 
-func (s *session) run(ctx context.Context, opts Options) (acp.StopReason, error) {
+func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, error) {
 	for turn := 0; turn < opts.MaxTurns; turn++ {
 		if err := ctx.Err(); err != nil {
 			return s.stopReason(err)
@@ -1112,7 +1112,7 @@ func (s *session) pullSteering(ctx context.Context) []string {
 	return result.Messages
 }
 
-func (s *session) completeWithFailover(ctx context.Context, opts Options, messages []llm.Message, tools []llm.ToolSpec, effort, model string, size int64) (llm.ChatResponse, string, error) {
+func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, messages []llm.Message, tools []llm.ToolSpec, effort, model string, size int64) (llm.ChatResponse, string, error) {
 	attempts := make([]llm.FailoverAttempt, 0, 1)
 	compacted := false
 	for {

@@ -13,7 +13,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
@@ -317,7 +316,7 @@ func (h *Host) logSize(path string) int64 {
 	return info.Size()
 }
 
-func (h *Host) checkFallback(ctx context.Context, profile *agyagent.Profile, offset int64) error {
+func (h *Host) checkFallback(ctx context.Context, profile *agent.AgyProfile, offset int64) error {
 	fell, err := h.pollFallback(ctx, profile, offset)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -336,18 +335,18 @@ func (h *Host) checkFallback(ctx context.Context, profile *agyagent.Profile, off
 		return nil
 	}
 	h.emit(EventAgentFallback, h.SessionID(), AgentFallback{Agent: profile.Name, LogFile: profile.LogFile, Reason: "agy fell back to the default agent"})
-	h.emitError(h.SessionID(), agyagent.ErrAgentFallback.Error())
-	return agyagent.ErrAgentFallback
+	h.emitError(h.SessionID(), agent.ErrAgyAgentFallback.Error())
+	return agent.ErrAgyAgentFallback
 }
 
-func (h *Host) pollFallback(ctx context.Context, profile *agyagent.Profile, offset int64) (bool, error) {
+func (h *Host) pollFallback(ctx context.Context, profile *agent.AgyProfile, offset int64) (bool, error) {
 	wait := h.fallbackWait
 	if wait <= 0 {
 		wait = defaultFallbackWait
 	}
 	var lastErr error
 	for attempt := range fallbackPolls {
-		fell, _, err := agyagent.FallbackSince(profile.LogFile, profile.Name, offset)
+		fell, _, err := agent.AgyFallbackSince(profile.LogFile, profile.Name, offset)
 		switch {
 		case err != nil:
 			lastErr = err

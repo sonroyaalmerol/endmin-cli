@@ -10,7 +10,7 @@ import (
 	"slices"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
@@ -44,9 +44,9 @@ func BridgeToolNames() []string {
 	return slices.Compact(names)
 }
 
-func AgentSpec() agyagent.Spec {
-	return agyagent.Spec{
-		Name:        agyagent.AgentName,
+func AgentSpec() agent.AgyAgentSpec {
+	return agent.AgyAgentSpec{
+		Name:        agent.AgyAgentName,
 		Description: agentDescription,
 		Server:      BridgeServerURL,
 		Tools:       BridgeToolNames(),

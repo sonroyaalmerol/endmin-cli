@@ -1,4 +1,4 @@
-package agyagent
+package agent
 
 import (
 	"bufio"
@@ -16,16 +16,16 @@ import (
 	"strings"
 )
 
-const AgentName = "endmin"
+const AgyAgentName = "endmin"
 
 var (
-	ErrAgentFallback = errors.New("agyagent: agy could not load the custom agent and fell back to the default")
+	ErrAgyAgentFallback = errors.New("agyagent: agy could not load the custom agent and fell back to the default")
 
 	namePattern  = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	runIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 
-type Spec struct {
+type AgyAgentSpec struct {
 	Name        string
 	Description string
 	Server      string
@@ -33,7 +33,7 @@ type Spec struct {
 	Body        string
 }
 
-type Profile struct {
+type AgyProfile struct {
 	Name      string
 	GeminiDir string
 	AgentFile string
@@ -41,7 +41,7 @@ type Profile struct {
 	Warnings  []string
 }
 
-func (p Profile) Args() []string {
+func (p AgyProfile) Args() []string {
 	args := make([]string, 0, 6)
 	if p.Name != "" {
 		args = append(args, "--agent", p.Name)
@@ -55,7 +55,7 @@ func (p Profile) Args() []string {
 	return args
 }
 
-func Render(spec Spec) ([]byte, error) {
+func RenderAgyAgent(spec AgyAgentSpec) ([]byte, error) {
 	if !namePattern.MatchString(spec.Name) {
 		return nil, fmt.Errorf("agyagent: invalid agent name %q", spec.Name)
 	}
@@ -120,35 +120,35 @@ func normalizeTools(tools []string) ([]string, error) {
 // Install renders the agent definition into the shared agent directory and links
 // the agy app data. Concurrent endmin-cli processes share that directory, so the
 // symlink replacement and the agent file write happen under an exclusive lock.
-func Install(agentDir, home string, spec Spec, runID string) (profile Profile, err error) {
-	data, err := Render(spec)
+func InstallAgyAgent(agentDir, home string, spec AgyAgentSpec, runID string) (profile AgyProfile, err error) {
+	data, err := RenderAgyAgent(spec)
 	if err != nil {
-		return Profile{}, err
+		return AgyProfile{}, err
 	}
 	if strings.TrimSpace(agentDir) == "" {
-		return Profile{}, errors.New("agyagent: the agent directory is required")
+		return AgyProfile{}, errors.New("agyagent: the agent directory is required")
 	}
 	if strings.TrimSpace(home) == "" {
-		return Profile{}, errors.New("agyagent: the home directory is required")
+		return AgyProfile{}, errors.New("agyagent: the home directory is required")
 	}
 	if !runIDPattern.MatchString(runID) {
-		return Profile{}, fmt.Errorf("agyagent: invalid run id %q", runID)
+		return AgyProfile{}, fmt.Errorf("agyagent: invalid run id %q", runID)
 	}
 	base, err := filepath.Abs(agentDir)
 	if err != nil {
-		return Profile{}, fmt.Errorf("agyagent: resolve the agent directory: %w", err)
+		return AgyProfile{}, fmt.Errorf("agyagent: resolve the agent directory: %w", err)
 	}
 	homeAbs, err := filepath.Abs(home)
 	if err != nil {
-		return Profile{}, fmt.Errorf("agyagent: resolve the home directory: %w", err)
+		return AgyProfile{}, fmt.Errorf("agyagent: resolve the home directory: %w", err)
 	}
 	installDir := filepath.Join(base, "agy")
 	if err := os.MkdirAll(installDir, 0o700); err != nil {
-		return Profile{}, fmt.Errorf("agyagent: create %s: %w", installDir, err)
+		return AgyProfile{}, fmt.Errorf("agyagent: create %s: %w", installDir, err)
 	}
 	unlock, err := basepkg.LockFile(filepath.Join(installDir, "install.lock"))
 	if err != nil {
-		return Profile{}, fmt.Errorf("agyagent: lock %s: %w", installDir, err)
+		return AgyProfile{}, fmt.Errorf("agyagent: lock %s: %w", installDir, err)
 	}
 	defer func() {
 		err = errors.Join(err, unlock())
@@ -158,10 +158,10 @@ func Install(agentDir, home string, spec Spec, runID string) (profile Profile, e
 	logsDir := filepath.Join(base, "agy", "logs")
 	for _, dir := range []string{agentsDir, logsDir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return Profile{}, fmt.Errorf("agyagent: create %s: %w", dir, err)
+			return AgyProfile{}, fmt.Errorf("agyagent: create %s: %w", dir, err)
 		}
 	}
-	profile = Profile{
+	profile = AgyProfile{
 		Name:      spec.Name,
 		GeminiDir: geminiDir,
 		AgentFile: filepath.Join(agentsDir, "agent.md"),
@@ -169,18 +169,18 @@ func Install(agentDir, home string, spec Spec, runID string) (profile Profile, e
 	}
 	warnings, err := linkAppData(filepath.Join(geminiDir, "antigravity-cli"), filepath.Join(homeAbs, ".gemini", "antigravity-cli"))
 	if err != nil {
-		return Profile{}, err
+		return AgyProfile{}, err
 	}
 	profile.Warnings = warnings
 	if err := basepkg.WriteFileAtomic(profile.AgentFile, data, 0o600); err != nil {
-		return Profile{}, fmt.Errorf("agyagent: write %s: %w", profile.AgentFile, err)
+		return AgyProfile{}, fmt.Errorf("agyagent: write %s: %w", profile.AgentFile, err)
 	}
 	installed, err := os.ReadFile(profile.AgentFile)
 	if err != nil {
-		return Profile{}, fmt.Errorf("agyagent: verify %s: %w", profile.AgentFile, err)
+		return AgyProfile{}, fmt.Errorf("agyagent: verify %s: %w", profile.AgentFile, err)
 	}
 	if !bytes.Equal(installed, data) {
-		return Profile{}, fmt.Errorf("agyagent: %s does not match the rendered agent", profile.AgentFile)
+		return AgyProfile{}, fmt.Errorf("agyagent: %s does not match the rendered agent", profile.AgentFile)
 	}
 	return profile, nil
 }
@@ -216,7 +216,7 @@ func linkAppData(link, target string) ([]string, error) {
 	return nil, nil
 }
 
-func FallbackSince(logFile, name string, offset int64) (fell bool, next int64, err error) {
+func AgyFallbackSince(logFile, name string, offset int64) (fell bool, next int64, err error) {
 	file, err := os.Open(logFile)
 	if err != nil {
 		return false, offset, err

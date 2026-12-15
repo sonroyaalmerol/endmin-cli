@@ -1,4 +1,4 @@
-package apiagent_test
+package agent_test
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/apiagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
@@ -15,8 +14,8 @@ func TestSessionIDsAreUniqueAcrossAgents(t *testing.T) {
 	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
 		return llm.MCPResult{Text: "ok"}, nil
 	}}
-	first := newRuntime(t, apiagent.Options{Client: &fakeCompleter{}}, handler)
-	second := newRuntime(t, apiagent.Options{Client: &fakeCompleter{}}, handler)
+	first := apiagentNewRuntime(t, agent.APIOptions{Client: &fakeCompleter{}}, handler)
+	second := apiagentNewRuntime(t, agent.APIOptions{Client: &fakeCompleter{}}, handler)
 	firstSession, err := first.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)

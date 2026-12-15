@@ -1,6 +1,6 @@
 //go:build windows
 
-package agyagent
+package agent
 
 import (
 	"errors"

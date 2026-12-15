@@ -12,7 +12,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 )
 
 func newScratchCore(t *testing.T, opts ...Option) (*Core, string) {
@@ -49,7 +48,7 @@ func closeRuntime(t *testing.T, rt *agent.Runtime) {
 
 func TestRuntimeScratchDir(t *testing.T) {
 	c, agentDir := newScratchCore(t)
-	rt, err := c.newRuntimeFromSpec(t.Context(), backend.RuntimeSpec{}, t.TempDir(), nil)
+	rt, err := c.newRuntimeFromSpec(t.Context(), agent.RuntimeSpec{}, t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +65,7 @@ func TestRuntimeScratchDir(t *testing.T) {
 
 func TestWithoutScratchDisablesScratchDir(t *testing.T) {
 	c, _ := newScratchCore(t, WithoutScratch())
-	rt, err := c.newRuntimeFromSpec(t.Context(), backend.RuntimeSpec{}, t.TempDir(), nil)
+	rt, err := c.newRuntimeFromSpec(t.Context(), agent.RuntimeSpec{}, t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

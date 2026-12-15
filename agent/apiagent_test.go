@@ -1,4 +1,4 @@
-package apiagent_test
+package agent_test
 
 import (
 	"bytes"
@@ -15,7 +15,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/apiagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
@@ -109,7 +108,7 @@ func pipeDial(handler llm.MCPHandler) func(ctx context.Context, server acp.McpSe
 	}
 }
 
-func newRuntime(t *testing.T, opts apiagent.Options, handler llm.MCPHandler) *agent.Runtime {
+func apiagentNewRuntime(t *testing.T, opts agent.APIOptions, handler llm.MCPHandler) *agent.Runtime {
 	t.Helper()
 	if opts.Client == nil {
 		opts.Client = &fakeCompleter{}
@@ -124,7 +123,7 @@ func newRuntime(t *testing.T, opts apiagent.Options, handler llm.MCPHandler) *ag
 		opts.Dial = pipeDial(handler)
 	}
 	rt, err := agent.New(t.Context(), agent.Options{
-		Starter: apiagent.Starter(opts),
+		Starter: agent.APIStarter(opts),
 		Logger:  opts.Logger,
 	})
 	if err != nil {
@@ -187,7 +186,7 @@ func TestPromptUsesSystemPromptToolsAndMCP(t *testing.T) {
 	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
 		return llm.MCPResult{Text: "file contents"}, nil
 	}}
-	rt := newRuntime(t, apiagent.Options{Client: comp, Logger: logger}, handler)
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Logger: logger}, handler)
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), SystemPrompt: "be brief", McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
@@ -282,7 +281,7 @@ func TestPromptCancelDuringToolCall(t *testing.T) {
 		<-ctx.Done()
 		return llm.MCPResult{}, ctx.Err()
 	}}
-	rt := newRuntime(t, apiagent.Options{Client: comp, MaxTurns: 4}, handler)
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, MaxTurns: 4}, handler)
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -355,7 +354,7 @@ func TestUnknownToolEmitsNoToolEvents(t *testing.T) {
 		}
 		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
 	}}
-	rt := newRuntime(t, apiagent.Options{Client: comp}, &fakeMCP{tools: testTools()})
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
@@ -396,7 +395,7 @@ func TestUnknownToolEmitsNoToolEvents(t *testing.T) {
 
 func TestSetModelAndEffortReachTheRequest(t *testing.T) {
 	comp := &fakeCompleter{}
-	rt := newRuntime(t, apiagent.Options{Client: comp}, &fakeMCP{tools: testTools()})
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -441,7 +440,7 @@ func TestPromptEmitsUsageUpdate(t *testing.T) {
 			Usage:        json.RawMessage(`{"prompt_tokens":11,"completion_tokens":5,"total_tokens":16}`),
 		}, nil
 	}}
-	rt := newRuntime(t, apiagent.Options{Client: comp}, &fakeMCP{tools: testTools()})
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
@@ -477,7 +476,7 @@ func TestPromptSkipsUsageUpdateWhenEmpty(t *testing.T) {
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
 	}}
-	rt := newRuntime(t, apiagent.Options{Client: comp}, &fakeMCP{tools: testTools()})
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
@@ -501,7 +500,7 @@ func TestPromptStopsAtMaxTurns(t *testing.T) {
 			FinishReason: "tool_calls",
 		}, nil
 	}}
-	rt := newRuntime(t, apiagent.Options{Client: comp, MaxTurns: 2}, &fakeMCP{tools: testTools()})
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, MaxTurns: 2}, &fakeMCP{tools: testTools()})
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -519,13 +518,13 @@ func TestPromptStopsAtMaxTurns(t *testing.T) {
 }
 
 func TestNewSessionFailsWhenMCPDialFails(t *testing.T) {
-	opts := apiagent.Options{
+	opts := agent.APIOptions{
 		Client: &fakeCompleter{},
 		Dial: func(context.Context, acp.McpServer, string) (io.ReadCloser, io.WriteCloser, func() error, error) {
 			return nil, nil, nil, errors.New("no server")
 		},
 	}
-	rt := newRuntime(t, opts, nil)
+	rt := apiagentNewRuntime(t, opts, nil)
 	_, err := rt.NewSession(t.Context(), agent.SessionOptions{
 		Cwd:        t.TempDir(),
 		McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}},
@@ -543,7 +542,7 @@ func TestPromptUsageUpdateCarriesContextWindow(t *testing.T) {
 			Usage:        json.RawMessage(`{"prompt_tokens":11,"completion_tokens":5,"total_tokens":16}`),
 		}, nil
 	}}
-	rt := newRuntime(t, apiagent.Options{
+	rt := apiagentNewRuntime(t, agent.APIOptions{
 		Client: comp,
 		ContextWindow: func(model string) int {
 			if model == "openai/gpt-5" {

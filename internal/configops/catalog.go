@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -113,7 +113,7 @@ func (s *Service) appendAPIModels(ctx context.Context, cfg spec.ModelConfig, out
 // whole catalog. An agent that is installed but errors while listing is
 // reported as a provider failure, like an API provider with a bad endpoint.
 func (s *Service) appendBackendModels(ctx context.Context, cfg spec.ModelConfig, out *[]Model, failures *[]error) {
-	reg := backend.NewRegistry(backend.Deps{
+	reg := agent.NewBackendRegistry(agent.BackendDeps{
 		Config:     cfg,
 		Policy:     s.Policy,
 		AgentDir:   s.AgentDir,
@@ -124,7 +124,7 @@ func (s *Service) appendBackendModels(ctx context.Context, cfg spec.ModelConfig,
 	})
 	for _, b := range reg.Backends() {
 		kind := b.Kind()
-		if kind != backend.KindAntigravity && kind != backend.KindACP {
+		if kind != agent.KindAntigravity && kind != agent.KindACP {
 			continue
 		}
 		name := b.Name()
@@ -168,7 +168,7 @@ func (s *Service) allowedAPIProvider(cfg spec.ModelConfig, name string) bool {
 			return false
 		}
 	}
-	ok, _ := s.Policy.IsAllowed(name, backend.KindAPI)
+	ok, _ := s.Policy.IsAllowed(name, agent.KindAPI)
 	return ok
 }
 
@@ -177,8 +177,8 @@ func (s *Service) allowedAPIProvider(cfg spec.ModelConfig, name string) bool {
 // is not listed just because it exists: like an API provider without an
 // endpoint, a provider the configuration never declares contributes nothing, so
 // the catalog reports what was set up rather than everything on the PATH.
-func (s *Service) agentConfigured(cfg spec.ModelConfig, name string, kind backend.Kind) bool {
-	if kind != backend.KindAntigravity && kind != backend.KindACP {
+func (s *Service) agentConfigured(cfg spec.ModelConfig, name string, kind agent.BackendKind) bool {
+	if kind != agent.KindAntigravity && kind != agent.KindACP {
 		return false
 	}
 	_, declared := cfg.Providers[name]

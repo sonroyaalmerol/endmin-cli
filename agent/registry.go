@@ -1,4 +1,4 @@
-package backend
+package agent
 
 import (
 	"context"
@@ -18,13 +18,13 @@ import (
 // Deps is everything every backend in a registry may need. One struct covers
 // all three transports so a caller builds a registry once per run instead of
 // wiring each backend separately.
-type Deps struct {
+type BackendDeps struct {
 	// Config is the model configuration the run resolved. It drives the
 	// provider list, model declarations, exclusions and per-model limits.
 	Config spec.ModelConfig
 	// Policy decides which providers may be used at all. It is applied here and
 	// again by every backend, so no code path can bypass it.
-	Policy Policy
+	Policy BackendPolicy
 	// AgentDir is where per-run agent state and API key files live.
 	AgentDir string
 	// Secrets resolves API keys beyond environment and files. It may be nil.
@@ -35,7 +35,7 @@ type Deps struct {
 	// AgyPath overrides the agy executable for antigravity providers.
 	AgyPath string
 	// Runner executes subprocesses for agy catalogs and agy workers.
-	Runner CommandRunner
+	Runner BackendCommandRunner
 	// Starter overrides ACP process creation. It is a test seam: production
 	// callers leave it nil and real agent binaries are spawned.
 	Starter acp.Starter
@@ -57,9 +57,9 @@ type Deps struct {
 // backends. Callers resolve a model key here and then talk to the backend
 // without ever asking which transport it speaks. A registry is immutable once
 // built, so it is safe to resolve and list from several worker goroutines.
-type Registry struct {
+type BackendRegistry struct {
 	cfg    spec.ModelConfig
-	policy Policy
+	policy BackendPolicy
 	logger *slog.Logger
 
 	// byName and ordered are built once by NewRegistry and never mutated, so
@@ -72,8 +72,8 @@ type Registry struct {
 // about, including the built-in ones nobody configured explicitly. Providers of
 // an unknown transport kind are skipped rather than guessed, because a typo in
 // a kind must not silently become an HTTP provider.
-func NewRegistry(deps Deps) *Registry {
-	r := &Registry{
+func NewBackendRegistry(deps BackendDeps) *BackendRegistry {
+	r := &BackendRegistry{
 		cfg:    deps.Config,
 		policy: deps.Policy,
 		logger: deps.Logger,
@@ -140,15 +140,15 @@ func providerNames(cfg spec.ModelConfig) []string {
 
 // Policy is the run policy every backend was built with. Callers consult it for
 // messages and for deciding what to offer, never to branch on a transport.
-func (r *Registry) Policy() Policy {
+func (r *BackendRegistry) Policy() BackendPolicy {
 	if r == nil {
-		return Policy{}
+		return BackendPolicy{}
 	}
 	return r.policy
 }
 
 // Config is the model configuration every backend was built with.
-func (r *Registry) Config() spec.ModelConfig {
+func (r *BackendRegistry) Config() spec.ModelConfig {
 	if r == nil {
 		return spec.ModelConfig{}
 	}
@@ -157,7 +157,7 @@ func (r *Registry) Config() spec.ModelConfig {
 
 // Backend returns the backend serving a provider, reporting false when the
 // provider is unknown.
-func (r *Registry) Backend(provider string) (Backend, bool) {
+func (r *BackendRegistry) Backend(provider string) (Backend, bool) {
 	if r == nil {
 		return nil, false
 	}
@@ -167,7 +167,7 @@ func (r *Registry) Backend(provider string) (Backend, bool) {
 
 // Backends returns every backend in the run, sorted by provider name so listings
 // and diagnostics are stable.
-func (r *Registry) Backends() []Backend {
+func (r *BackendRegistry) Backends() []Backend {
 	if r == nil {
 		return nil
 	}
@@ -177,7 +177,7 @@ func (r *Registry) Backends() []Backend {
 // Resolve maps a model key to the backend that serves it and its canonical
 // provider/id parts. Bare ids are addressed the way a user means them, as
 // Antigravity models, so a caller never has to guess the provider.
-func (r *Registry) Resolve(modelKey string) (Backend, spec.ModelRef, error) {
+func (r *BackendRegistry) Resolve(modelKey string) (Backend, spec.ModelRef, error) {
 	key := spec.NormalizeModelKey(modelKey)
 	provider, id, ok := strings.Cut(key, "/")
 	if !ok || provider == "" || id == "" {
@@ -197,7 +197,7 @@ func (r *Registry) Resolve(modelKey string) (Backend, spec.ModelRef, error) {
 // so one slow agent cannot serialize the catalog. Individual failures are logged
 // and skipped: a run with one broken provider still sees the others. The result
 // is deduplicated by model key and sorted so callers get a stable list.
-func (r *Registry) Models(ctx context.Context) ([]spec.Model, error) {
+func (r *BackendRegistry) Models(ctx context.Context) ([]spec.Model, error) {
 	if r == nil {
 		return nil, nil
 	}
@@ -252,7 +252,7 @@ func (r *Registry) Models(ctx context.Context) ([]spec.Model, error) {
 // Runnable returns a failover predicate for the whole run. Every model key is
 // normalized, resolved and gated by the same policy, so failover walks across
 // api, antigravity and acp models identically.
-func (r *Registry) Runnable(ctx context.Context) llm.FailoverRunnable {
+func (r *BackendRegistry) Runnable(ctx context.Context) llm.FailoverRunnable {
 	if r == nil {
 		return func(model string) (bool, string) {
 			return false, "no model backends are configured"

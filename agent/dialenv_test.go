@@ -1,4 +1,4 @@
-package apiagent_test
+package agent_test
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/apiagent"
 )
 
 const (
@@ -32,7 +31,7 @@ func TestMCPEnvHelperProcess(t *testing.T) {
 func TestStarterPassesEnvToMCPDial(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "env")
 	rt, err := agent.New(t.Context(), agent.Options{
-		Starter: apiagent.Starter(apiagent.Options{
+		Starter: agent.APIStarter(agent.APIOptions{
 			Client:  &fakeCompleter{},
 			Models:  []string{"openai/gpt-5"},
 			Default: "openai/gpt-5",

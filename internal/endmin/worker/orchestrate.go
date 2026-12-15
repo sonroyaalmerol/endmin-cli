@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -35,7 +35,7 @@ type Config struct {
 	Secrets  llm.SecretSource
 	Skills   SkillSource
 	Env      []string
-	Registry *backend.Registry
+	Registry *agent.BackendRegistry
 }
 
 type Deps struct {
@@ -48,7 +48,7 @@ type Deps struct {
 	Widgets  *Widgets
 	LLM      *llm.Client
 	Loop     *ReviewLoop
-	Registry *backend.Registry
+	Registry *agent.BackendRegistry
 }
 
 type ToolResult struct {
@@ -142,7 +142,7 @@ func CommandRunner(runner Runner) spec.CommandRunner {
 	})
 }
 
-func (d Deps) registry() *backend.Registry {
+func (d Deps) registry() *agent.BackendRegistry {
 	if d.Registry != nil {
 		return d.Registry
 	}
@@ -153,7 +153,7 @@ func (d Deps) registry() *backend.Registry {
 	if d.Store.FS != nil {
 		agentDir = d.Store.AgentDir
 	}
-	return backend.NewRegistry(backend.Deps{
+	return agent.NewBackendRegistry(agent.BackendDeps{
 		Config:   d.Config.Models,
 		AgentDir: agentDir,
 		Secrets:  d.Config.Secrets,
@@ -348,7 +348,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		b, ref, resolveErr := reg.Resolve(candidate)
 		selected = candidate
 		modelID = spec.AntigravityID(candidate)
-		useReviewer = workerRole == spec.Reviewer && resolveErr == nil && b.Kind() == backend.KindAPI
+		useReviewer = workerRole == spec.Reviewer && resolveErr == nil && b.Kind() == agent.KindAPI
 		committedOnly = useReviewer && stage == "" && len(reviewPaths) == 0
 		workerName = WorkerAntigravity
 		switch {
@@ -397,8 +397,8 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 				feed.Finish(FeedFailed)
 				return llm.FailoverWith(llm.FailoverUnavailable, resolveErr)
 			}
-			if b.Kind() == backend.KindACP {
-				workerResult, workerErr := b.ExecuteWorker(ctx, backend.WorkerRequest{
+			if b.Kind() == agent.KindACP {
+				workerResult, workerErr := b.ExecuteWorker(ctx, agent.WorkerRequest{
 					Model:    ref.ID,
 					Prompt:   task,
 					RunID:    runID,

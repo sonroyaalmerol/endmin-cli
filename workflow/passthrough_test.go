@@ -14,7 +14,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -105,7 +104,7 @@ func TestPassthroughBridgeSurface(t *testing.T) {
 }
 
 func TestPassthroughAgentSpec(t *testing.T) {
-	rendered, err := agyagent.Render(AgentSpec())
+	rendered, err := agent.RenderAgyAgent(AgentSpec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,7 +324,7 @@ func TestPrefixedPassthroughCallsAreAllowed(t *testing.T) {
 	var events eventLog
 	f := newFixture(t, func(opts *Options) {
 		opts.Events = events.sink
-		opts.AgentProfile = &agyagent.Profile{Name: agyagent.AgentName}
+		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName}
 	})
 	for _, name := range []string{"mcp_workflow_web_search", "mcp_workflow_ask_user", "mcp_workflow_todo", "mcp_workflow_fetch_content"} {
 		decision, err := f.host.policy().Decide(context.Background(), agent.PermissionRequest{
@@ -350,7 +349,7 @@ func TestBareNativePassthroughNamesStillFallBack(t *testing.T) {
 			var events eventLog
 			f := newFixture(t, func(opts *Options) {
 				opts.Events = events.sink
-				opts.AgentProfile = &agyagent.Profile{Name: agyagent.AgentName}
+				opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName}
 			})
 			decision, err := f.host.policy().Decide(context.Background(), agent.PermissionRequest{
 				SessionID: f.host.SessionID(),

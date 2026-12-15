@@ -18,10 +18,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
@@ -92,7 +90,7 @@ type Options struct {
 	HasUI           bool
 	UITimeout       time.Duration
 	BypassToolGuard bool
-	AgentProfile    *agyagent.Profile
+	AgentProfile    *agent.AgyProfile
 	// Runtimes starts a runtime per model backend on first use. When it is set
 	// the host may be created without a runtime at all, because every model
 	// resolves to a runtime the manager starts lazily.
@@ -113,7 +111,7 @@ type Options struct {
 	// Registry is the single provider registry every model is resolved through.
 	// It is handed to the engine (and through it to workers) so api, antigravity
 	// and acp models behave identically above the transport.
-	Registry     *backend.Registry
+	Registry     *agent.BackendRegistry
 	Resume       *Resume
 	SteeringMode string
 	FollowUpMode string

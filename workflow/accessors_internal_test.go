@@ -1,9 +1,8 @@
 package workflow
 
 import (
-	"slices"
-
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"slices"
 )
 
 func (h *Host) governanceNotices() []string {

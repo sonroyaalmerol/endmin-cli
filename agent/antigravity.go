@@ -1,4 +1,4 @@
-package backend
+package agent
 
 import (
 	"context"
@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -48,9 +46,9 @@ type antigravityBackend struct {
 	name     string
 	provider specpkg.Provider
 	cfg      specpkg.ModelConfig
-	policy   Policy
+	policy   BackendPolicy
 	agyPath  string
-	runner   CommandRunner
+	runner   BackendCommandRunner
 	// lookPath answers whether the agy binary is runnable. It is a field so tests
 	// can answer without touching the machine.
 	lookPath func(string) (string, error)
@@ -71,9 +69,9 @@ func newAntigravityBackend(
 	name string,
 	provider specpkg.Provider,
 	cfg specpkg.ModelConfig,
-	policy Policy,
+	policy BackendPolicy,
 	agyPath string,
-	runner CommandRunner,
+	runner BackendCommandRunner,
 ) *antigravityBackend {
 	return &antigravityBackend{
 		name:     name,
@@ -89,7 +87,7 @@ func newAntigravityBackend(
 func (b *antigravityBackend) Name() string { return b.name }
 
 // Kind is always KindAntigravity: this backend drives the agy CLI.
-func (b *antigravityBackend) Kind() Kind { return KindAntigravity }
+func (b *antigravityBackend) Kind() BackendKind { return KindAntigravity }
 
 // RuntimeKey is the single shared Antigravity runtime key.
 func (b *antigravityBackend) RuntimeKey() string { return antigravityRuntimeKey }
@@ -208,13 +206,13 @@ func (b *antigravityBackend) PrepareRuntime(_ context.Context, env RuntimeEnv) (
 	spec := RuntimeSpec{
 		Key:           antigravityRuntimeKey,
 		Path:          b.command(),
-		ExpectVersion: agent.VerifiedAgyVersion,
+		ExpectVersion: VerifiedAgyVersion,
 		ProviderName:  providerName,
 	}
 	if strings.TrimSpace(env.RunID) == "" {
 		return spec, nil
 	}
-	profile, err := agyagent.Install(env.AgentDir, env.Home, env.AgentSpec, env.RunID)
+	profile, err := InstallAgyAgent(env.AgentDir, env.Home, env.AgentSpec, env.RunID)
 	if err != nil {
 		return RuntimeSpec{}, fmt.Errorf("backend: %s: %w", b.name, err)
 	}

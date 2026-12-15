@@ -1,4 +1,4 @@
-package backend_test
+package agent_test
 
 import (
 	"context"
@@ -15,8 +15,6 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -147,13 +145,13 @@ func TestRegistryResolveAndWireModel(t *testing.T) {
 	cfg := specpkg.ModelConfig{Providers: map[string]specpkg.Provider{
 		"acpagent": {Kind: specpkg.ProviderKindACP, Command: "agent-bin", Models: []string{"fast"}},
 	}}
-	registry := backend.NewRegistry(backend.Deps{Config: cfg, LookPath: lookupFound})
+	registry := agent.NewBackendRegistry(agent.BackendDeps{Config: cfg, LookPath: lookupFound})
 
 	tests := []struct {
 		name          string
 		key           string
 		wantBackend   string
-		wantKind      backend.Kind
+		wantKind      agent.BackendKind
 		wantProvider  string
 		wantID        string
 		wantRuntime   string
@@ -163,35 +161,35 @@ func TestRegistryResolveAndWireModel(t *testing.T) {
 		{
 			name:        "api provider",
 			key:         "openrouter/anthropic/claude",
-			wantBackend: "openrouter", wantKind: backend.KindAPI,
+			wantBackend: "openrouter", wantKind: agent.KindAPI,
 			wantProvider: "openrouter", wantID: "anthropic/claude",
 			wantRuntime: "api", wantWireModel: "openrouter/anthropic/claude",
 		},
 		{
 			name:        "antigravity canonical",
 			key:         "antigravity/gemini-3",
-			wantBackend: "antigravity", wantKind: backend.KindAntigravity,
+			wantBackend: "antigravity", wantKind: agent.KindAntigravity,
 			wantProvider: "antigravity", wantID: "gemini-3",
 			wantRuntime: "antigravity", wantWireModel: "gemini-3",
 		},
 		{
 			name:        "antigravity bare id",
 			key:         "gemini-3",
-			wantBackend: "antigravity", wantKind: backend.KindAntigravity,
+			wantBackend: "antigravity", wantKind: agent.KindAntigravity,
 			wantProvider: "antigravity", wantID: "gemini-3",
 			wantRuntime: "antigravity", wantWireModel: "gemini-3",
 		},
 		{
 			name:        "acp default model",
 			key:         "acpagent/default",
-			wantBackend: "acpagent", wantKind: backend.KindACP,
+			wantBackend: "acpagent", wantKind: agent.KindACP,
 			wantProvider: "acpagent", wantID: "default",
 			wantRuntime: "acp:acpagent", wantWireModel: "",
 		},
 		{
 			name:        "acp named model",
 			key:         "acpagent/fast",
-			wantBackend: "acpagent", wantKind: backend.KindACP,
+			wantBackend: "acpagent", wantKind: agent.KindACP,
 			wantProvider: "acpagent", wantID: "fast",
 			wantRuntime: "acp:acpagent", wantWireModel: "fast",
 		},
@@ -259,28 +257,28 @@ func TestPolicyGating(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		policy     backend.Policy
+		policy     agent.BackendPolicy
 		wantModels []string
 		refused    []string
 		reason     string
 	}{
 		{
 			name:       "disable antigravity",
-			policy:     backend.Policy{DisableAntigravity: true},
+			policy:     agent.BackendPolicy{DisableAntigravity: true},
 			wantModels: []string{"acpagent/fast", "openai/gpt-x"},
 			refused:    []string{"antigravity/agy-1", "agy-1"},
 			reason:     "disabled",
 		},
 		{
 			name:       "disable acp",
-			policy:     backend.Policy{DisableACP: true},
+			policy:     agent.BackendPolicy{DisableACP: true},
 			wantModels: []string{"antigravity/agy-1", "openai/gpt-x"},
 			refused:    []string{"acpagent/fast", "acpagent/default"},
 			reason:     "disabled",
 		},
 		{
 			name:       "allowed providers",
-			policy:     backend.Policy{AllowedProviders: map[string]bool{"openai": true}},
+			policy:     agent.BackendPolicy{AllowedProviders: map[string]bool{"openai": true}},
 			wantModels: []string{"openai/gpt-x"},
 			refused:    []string{"antigravity/agy-1", "acpagent/fast", "zai/glm-4"},
 			reason:     "not allowed",
@@ -288,7 +286,7 @@ func TestPolicyGating(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			registry := backend.NewRegistry(backend.Deps{
+			registry := agent.NewBackendRegistry(agent.BackendDeps{
 				Config:     cfg,
 				Policy:     tc.policy,
 				Secrets:    secretSource{},
@@ -321,8 +319,8 @@ func TestPolicyGating(t *testing.T) {
 					t.Fatalf("Backend(%q) is missing", name)
 				}
 				allowed, _ := tc.policy.IsAllowed(b.Name(), b.Kind())
-				_, runtimeErr := b.PrepareRuntime(ctx, backend.RuntimeEnv{})
-				_, workerErr := b.ExecuteWorker(ctx, backend.WorkerRequest{Model: name + "/x", Prompt: "hi"})
+				_, runtimeErr := b.PrepareRuntime(ctx, agent.RuntimeEnv{})
+				_, workerErr := b.ExecuteWorker(ctx, agent.WorkerRequest{Model: name + "/x", Prompt: "hi"})
 				if allowed {
 					if runtimeErr != nil && strings.Contains(runtimeErr.Error(), "not allowed") {
 						t.Errorf("%s PrepareRuntime refused an allowed backend: %v", name, runtimeErr)
@@ -347,7 +345,7 @@ func TestRegistryModelsParallelAndRunnable(t *testing.T) {
 		"zai":      {Models: []string{"glm-4"}},
 		"acpagent": {Kind: specpkg.ProviderKindACP, Command: "agent-bin", Models: []string{"fast", "slow"}},
 	}}
-	registry := backend.NewRegistry(backend.Deps{
+	registry := agent.NewBackendRegistry(agent.BackendDeps{
 		Config: cfg,
 		Secrets: secretSource{
 			"provider/zai": "zai-key",
@@ -405,7 +403,7 @@ func TestRegistryModelsParallelAndRunnable(t *testing.T) {
 	}
 
 	// A backend whose executable cannot be found must report why, not panic.
-	missing := backend.NewRegistry(backend.Deps{
+	missing := agent.NewBackendRegistry(agent.BackendDeps{
 		Config:   cfg,
 		LookPath: func(string) (string, error) { return "", errors.New("not found") },
 		AgyCatalog: func(context.Context) ([]specpkg.Model, error) {
@@ -431,7 +429,7 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 	secrets := secretSource{"provider/zai": "zai-key"}
 	agy := &runner{stdout: "worker said hi\n", stderr: "note"}
 	httpDoer := &doer{reply: `{"choices":[{"message":{"role":"assistant","content":"api said hi"},"finish_reason":"stop"}]}`}
-	registry := backend.NewRegistry(backend.Deps{
+	registry := agent.NewBackendRegistry(agent.BackendDeps{
 		Config:   cfg,
 		Secrets:  secrets,
 		Doer:     httpDoer,
@@ -445,7 +443,7 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		spec, err := b.PrepareRuntime(ctx, backend.RuntimeEnv{})
+		spec, err := b.PrepareRuntime(ctx, agent.RuntimeEnv{})
 		if err != nil {
 			t.Fatalf("PrepareRuntime err = %v", err)
 		}
@@ -456,12 +454,12 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 			t.Fatalf("ref = %+v", ref)
 		}
 		// The policy gate must come before any work.
-		blocked := backend.NewRegistry(backend.Deps{Config: cfg, Policy: backend.Policy{AllowedProviders: map[string]bool{"antigravity": true}}})
+		blocked := agent.NewBackendRegistry(agent.BackendDeps{Config: cfg, Policy: agent.BackendPolicy{AllowedProviders: map[string]bool{"antigravity": true}}})
 		apiBackend, ok := blocked.Backend("zai")
 		if !ok {
 			t.Fatal("Backend(zai) is missing")
 		}
-		if _, err := apiBackend.PrepareRuntime(ctx, backend.RuntimeEnv{}); err == nil {
+		if _, err := apiBackend.PrepareRuntime(ctx, agent.RuntimeEnv{}); err == nil {
 			t.Fatal("PrepareRuntime for a refused provider must fail")
 		}
 	})
@@ -471,7 +469,7 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 		if !ok {
 			t.Fatal("Backend(antigravity) is missing")
 		}
-		spec, err := b.PrepareRuntime(ctx, backend.RuntimeEnv{})
+		spec, err := b.PrepareRuntime(ctx, agent.RuntimeEnv{})
 		if err != nil {
 			t.Fatalf("PrepareRuntime err = %v", err)
 		}
@@ -481,7 +479,7 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 
 		dir := t.TempDir()
 		home := t.TempDir()
-		spec, err = b.PrepareRuntime(ctx, backend.RuntimeEnv{
+		spec, err = b.PrepareRuntime(ctx, agent.RuntimeEnv{
 			RunID:     "run-1",
 			AgentDir:  dir,
 			Home:      home,
@@ -507,7 +505,7 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 		if !ok {
 			t.Fatal("Backend(acpagent) is missing")
 		}
-		spec, err := b.PrepareRuntime(ctx, backend.RuntimeEnv{})
+		spec, err := b.PrepareRuntime(ctx, agent.RuntimeEnv{})
 		if err != nil {
 			t.Fatalf("PrepareRuntime err = %v", err)
 		}
@@ -524,7 +522,7 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 		if !ok {
 			t.Fatal("Backend(antigravity) is missing")
 		}
-		result, err := b.ExecuteWorker(ctx, backend.WorkerRequest{
+		result, err := b.ExecuteWorker(ctx, agent.WorkerRequest{
 			Model:  "antigravity/gemini-3",
 			Prompt: "summarize",
 			Cwd:    t.TempDir(),
@@ -556,7 +554,7 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 	})
 
 	t.Run("execute antigravity worker failure", func(t *testing.T) {
-		failing := backend.NewRegistry(backend.Deps{
+		failing := agent.NewBackendRegistry(agent.BackendDeps{
 			Config:   cfg,
 			LookPath: lookupFound,
 			Runner:   &runner{stderr: "boom", err: errors.New("exit status 3")},
@@ -565,7 +563,7 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 		if !ok {
 			t.Fatal("Backend(antigravity) is missing")
 		}
-		result, err := b.ExecuteWorker(ctx, backend.WorkerRequest{Model: "gemini-3", Prompt: "go"})
+		result, err := b.ExecuteWorker(ctx, agent.WorkerRequest{Model: "gemini-3", Prompt: "go"})
 		if err == nil {
 			t.Fatal("ExecuteWorker must report a failed subprocess")
 		}
@@ -579,7 +577,7 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 		if !ok {
 			t.Fatal("Backend(zai) is missing")
 		}
-		result, err := b.ExecuteWorker(ctx, backend.WorkerRequest{Model: "zai/model-x", Prompt: "hello"})
+		result, err := b.ExecuteWorker(ctx, agent.WorkerRequest{Model: "zai/model-x", Prompt: "hello"})
 		if err != nil {
 			t.Fatalf("ExecuteWorker err = %v", err)
 		}
@@ -593,19 +591,19 @@ func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
 		if got := bodies[0]["model"]; got != "model-x" {
 			t.Errorf("wire model = %v, want model-x", got)
 		}
-		if _, err := b.ExecuteWorker(ctx, backend.WorkerRequest{Model: "openai/gpt-x", Prompt: "hello"}); err == nil {
+		if _, err := b.ExecuteWorker(ctx, agent.WorkerRequest{Model: "openai/gpt-x", Prompt: "hello"}); err == nil {
 			t.Fatal("an api backend must refuse another provider's model")
 		}
-		if _, err := b.ExecuteWorker(ctx, backend.WorkerRequest{Model: "zai/model-x"}); err == nil {
+		if _, err := b.ExecuteWorker(ctx, agent.WorkerRequest{Model: "zai/model-x"}); err == nil {
 			t.Fatal("an empty worker prompt must be refused")
 		}
 	})
 }
 
 // agySpec is the agent definition the antigravity backend installs.
-func agySpec() agyagent.Spec {
-	return agyagent.Spec{
-		Name:        agyagent.AgentName,
+func agySpec() agent.AgyAgentSpec {
+	return agent.AgyAgentSpec{
+		Name:        agent.AgyAgentName,
 		Description: "Endmin harness driver.",
 		Server:      "workflow",
 		Tools:       []string{"workflow_read"},

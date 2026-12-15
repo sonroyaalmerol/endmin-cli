@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -14,11 +14,11 @@ func WorkerModels(ctx context.Context, cfg spec.ModelConfig, agentDir string, se
 	return workerModelsFor(ctx, cfg, newRegistry(cfg, agentDir, secrets))
 }
 
-func newRegistry(cfg spec.ModelConfig, agentDir string, secrets llm.SecretSource) *backend.Registry {
-	return backend.NewRegistry(backend.Deps{Config: cfg, AgentDir: agentDir, Secrets: secrets})
+func newRegistry(cfg spec.ModelConfig, agentDir string, secrets llm.SecretSource) *agent.BackendRegistry {
+	return agent.NewBackendRegistry(agent.BackendDeps{Config: cfg, AgentDir: agentDir, Secrets: secrets})
 }
 
-func workerModelsFor(ctx context.Context, cfg spec.ModelConfig, reg *backend.Registry) ([]spec.Model, error) {
+func workerModelsFor(ctx context.Context, cfg spec.ModelConfig, reg *agent.BackendRegistry) ([]spec.Model, error) {
 	runnable := reg.Runnable(ctx)
 	var keys []string
 	for _, r := range spec.AllRoles {
@@ -35,7 +35,7 @@ func workerModelsFor(ctx context.Context, cfg spec.ModelConfig, reg *backend.Reg
 			continue
 		}
 		b, _, err := reg.Resolve(key)
-		if err != nil || b.Kind() != backend.KindAPI {
+		if err != nil || b.Kind() != agent.KindAPI {
 			continue
 		}
 		seen[key] = true

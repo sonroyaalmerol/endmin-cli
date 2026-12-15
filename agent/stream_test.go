@@ -1,4 +1,4 @@
-package apiagent_test
+package agent_test
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/apiagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
@@ -64,7 +63,7 @@ func TestPromptStreamsReasoningAndContent(t *testing.T) {
 		onDelta(llm.Delta{Content: "answer"})
 		return llm.ChatResponse{Content: "final answer", Reasoning: "weigh options", FinishReason: "stop"}, nil
 	}}
-	rt := newRuntime(t, apiagent.Options{Client: comp}, &fakeMCP{tools: testTools()})
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
@@ -116,7 +115,7 @@ func TestPromptEmitsReasoningFromAPlainCompleter(t *testing.T) {
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		return llm.ChatResponse{Content: "answer", Reasoning: "why", FinishReason: "stop"}, nil
 	}}
-	rt := newRuntime(t, apiagent.Options{Client: comp}, &fakeMCP{tools: testTools()})
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
@@ -154,7 +153,7 @@ func TestPromptStreamsEachTurn(t *testing.T) {
 		onDelta(llm.Delta{Content: "done"})
 		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
 	}
-	rt := newRuntime(t, apiagent.Options{Client: comp}, &fakeMCP{tools: testTools()})
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
 	sub := rt.Subscribe()
 	defer sub.Unsubscribe()
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})

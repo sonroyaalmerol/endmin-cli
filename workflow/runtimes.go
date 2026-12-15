@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -33,7 +32,7 @@ const defaultRuntimeKey = "default"
 // (a default runtime) be filed under the key later model lookups use.
 type RuntimeHandle struct {
 	Runtime *agent.Runtime
-	Profile *agyagent.Profile
+	Profile *agent.AgyProfile
 	Cleanup func()
 	Key     string
 }
@@ -60,7 +59,7 @@ type hostRuntime struct {
 	mu      sync.Mutex
 	once    sync.Once
 	rt      *agent.Runtime
-	profile *agyagent.Profile
+	profile *agent.AgyProfile
 	cleanup func()
 	sub     *agent.Subscription
 	// resolved is the runtime key the manager reported for this entry when it
@@ -102,7 +101,7 @@ func (hr *hostRuntime) runtime() *agent.Runtime {
 	return hr.rt
 }
 
-func (hr *hostRuntime) profileOf() *agyagent.Profile {
+func (hr *hostRuntime) profileOf() *agent.AgyProfile {
 	hr.mu.Lock()
 	defer hr.mu.Unlock()
 	return hr.profile
@@ -124,7 +123,7 @@ func (hr *hostRuntime) takeSub() *agent.Subscription {
 
 // release hands out the started resources once so Close can free them exactly
 // once, even when several callers race to shut the host down.
-func (hr *hostRuntime) release() (*agent.Runtime, *agyagent.Profile, func()) {
+func (hr *hostRuntime) release() (*agent.Runtime, *agent.AgyProfile, func()) {
 	hr.mu.Lock()
 	defer hr.mu.Unlock()
 	rt, profile, cleanup := hr.rt, hr.profile, hr.cleanup
@@ -149,7 +148,7 @@ func (hr *hostRuntime) newSession(ctx context.Context, options agent.SessionOpti
 	return rt.NewSession(ctx, options)
 }
 
-func (h *Host) attach(rt *agent.Runtime, profile *agyagent.Profile) {
+func (h *Host) attach(rt *agent.Runtime, profile *agent.AgyProfile) {
 	if rt == nil {
 		return
 	}
@@ -411,7 +410,7 @@ func (h *Host) normalizeModel(id string) (string, bool) {
 	return key, true
 }
 
-func (h *Host) profileFor(sessionID string) *agyagent.Profile {
+func (h *Host) profileFor(sessionID string) *agent.AgyProfile {
 	for _, hr := range h.allRuntimes() {
 		rt := hr.runtime()
 		profile := hr.profileOf()

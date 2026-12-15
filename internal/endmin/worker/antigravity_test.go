@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -27,9 +27,9 @@ func (r backendRunner) Run(ctx context.Context, name string, args []string, cwd 
 // antigravity provider, the way core.WithoutAntigravity() does for a real run.
 func noAntigravityDeps(e *env, models spec.ModelConfig) worker.Deps {
 	deps := e.deps(models)
-	deps.Registry = backend.NewRegistry(backend.Deps{
+	deps.Registry = agent.NewBackendRegistry(agent.BackendDeps{
 		Config: deps.Config.Models,
-		Policy: backend.Policy{DisableAntigravity: true},
+		Policy: agent.BackendPolicy{DisableAntigravity: true},
 		Runner: backendRunner{runner: e.runner},
 	})
 	return deps
@@ -89,8 +89,8 @@ func TestNoAntigravityRefusesTheAgyImplementer(t *testing.T) {
 	e := newEnv(t)
 	e.runner.Reset()
 	_, err := worker.RunImplementer(context.Background(), e.runner, worker.Config{
-		Registry: backend.NewRegistry(backend.Deps{
-			Policy: backend.Policy{DisableAntigravity: true},
+		Registry: agent.NewBackendRegistry(agent.BackendDeps{
+			Policy: agent.BackendPolicy{DisableAntigravity: true},
 			Runner: backendRunner{runner: e.runner},
 		}),
 	}, nil, worker.ImplementInput{

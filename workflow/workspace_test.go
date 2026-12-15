@@ -12,7 +12,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -53,7 +52,7 @@ func TestBridgeToolSurface(t *testing.T) {
 	if got := names(); !slices.Equal(got, wantList) {
 		t.Fatalf("tools/list in a strict stage = %v, want %v", got, wantList)
 	}
-	rendered, err := agyagent.Render(AgentSpec())
+	rendered, err := agent.RenderAgyAgent(AgentSpec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +273,7 @@ func TestNewRequiresCwdWorkspaceWithAgentProfile(t *testing.T) {
 	opts := Options{
 		AgentDir:     t.TempDir(),
 		Cwd:          filepath.Join(t.TempDir(), "missing"),
-		AgentProfile: &agyagent.Profile{Name: agyagent.AgentName},
+		AgentProfile: &agent.AgyProfile{Name: agent.AgyAgentName},
 	}
 	if _, err := New(context.Background(), rt, opts); !errors.Is(err, ErrNoWorkspace) {
 		t.Fatalf("New error = %v, want ErrNoWorkspace", err)
