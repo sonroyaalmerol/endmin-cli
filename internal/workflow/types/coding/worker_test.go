@@ -295,47 +295,18 @@ func TestRunImplementerLoopsInProcess(t *testing.T) {
 	runner.Handler = func(Call) (coding.Result, error) {
 		return OK(`{"event":"result","result":{"status":"SUCCESS","response":"## Changes\nDone.\n\n## Checks\nnone\n\nOUTCOME: done"}}`), nil
 	}
-	agy, err := coding.RunImplementer(context.Background(), runner, coding.WorkerConfig{}, nil, coding.ImplementInput{Key: "antigravity/gemini-4-carbon-medium", Prompt: "prompt", Cwd: repo})
+	input := coding.ImplementInput{Key: "antigravity/gemini-4-carbon-medium", Prompt: "prompt", Cwd: repo}
+	agy, err := coding.RunImplementer(context.Background(), runner, coding.WorkerConfig{AgentLoop: agentLoop(runner)}, e.client(), input)
 	workerMust(t, err)
 	if !agy.OK || agy.Text != "## Changes\nDone.\n\n## Checks\nnone" {
 		t.Fatalf("agy result = %+v", agy)
 	}
-	call, _ := runner.Last()
-	want := []string{"--model", "gemini-4-carbon-medium", "--dangerously-skip-permissions", "--output-format", "stream-json", "--print-timeout", "2400s", "--print"}
-	if !slices.Equal(call.Args[:len(want)], want) || !strings.Contains(call.Args[len(call.Args)-1], "OUTCOME:") {
-		t.Fatalf("agy argv = %q", call.Args)
-	}
-
+	// Without a way to restrict the agent's process there is no worker: it
+	// must not run with tools of its own.
 	runner.Reset()
-	runner.Handler = func(Call) (coding.Result, error) {
-		return OK(`{"event":"result","result":{"status":"SUCCESS","response":"no headings at all"}}`), nil
+	if _, err := coding.RunImplementer(context.Background(), runner, coding.WorkerConfig{}, e.client(), input); !errors.Is(err, coding.ErrNoAgentLoop) || len(runner.Calls()) != 0 {
+		t.Fatalf("err = %v after %d commands, want ErrNoAgentLoop and none", err, len(runner.Calls()))
 	}
-	_, err = coding.RunImplementer(context.Background(), runner, coding.WorkerConfig{}, nil, coding.ImplementInput{Key: "antigravity/gemini-4-carbon-medium", Prompt: "prompt", Cwd: repo})
-	if !errors.Is(err, spec.ErrInvalidOutput) {
-		t.Fatalf("invalid handoff err = %v, want ErrInvalidOutput", err)
-	}
-	if count := countNamedCalls(runner.Calls(), "agy"); count != 3 {
-		t.Fatalf("agy calls = %d, want one attempt and two repairs", count)
-	}
-
-	runner.Handler = func(Call) (coding.Result, error) {
-		return coding.Result{Code: 1, Stderr: "some " + strings.Repeat("e", 2000)}, nil
-	}
-	result, err = coding.RunImplementer(context.Background(), runner, coding.WorkerConfig{}, nil, coding.ImplementInput{Key: "antigravity/gemini-4-carbon-medium", Prompt: "prompt", Cwd: repo})
-	workerMust(t, err)
-	if result.OK || len([]rune(result.Error)) != 1500 || !strings.HasSuffix(result.Error, "eeee") {
-		t.Fatalf("stderr tail = %q", result.Error)
-	}
-}
-
-func countNamedCalls(calls []Call, name string) int {
-	count := 0
-	for _, call := range calls {
-		if call.Name == name {
-			count++
-		}
-	}
-	return count
 }
 
 func TestImplementWorker(t *testing.T) {
@@ -392,7 +363,7 @@ func TestImplementWorker(t *testing.T) {
 		t.Fatalf("commands = %v", names)
 	}
 	agyCall := e.runner.Calls()[0]
-	if !slices.Equal(agyCall.Args[:7], []string{"--model", "gemini-4-carbon-medium", "--dangerously-skip-permissions", "--output-format", "stream-json", "--print-timeout", "2400s"}) || !strings.Contains(agyCall.Args[len(agyCall.Args)-1], "OUTCOME:") {
+	if !slices.Equal(agyCall.Args[:2], []string{"--model", "gemini-4-carbon-medium"}) {
 		t.Fatalf("agy argv = %q", agyCall.Args)
 	}
 }

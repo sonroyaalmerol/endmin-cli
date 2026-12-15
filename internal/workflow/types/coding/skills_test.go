@@ -44,7 +44,7 @@ func (e *workerEnv) assertNoSkillBodies(t *testing.T) {
 
 func printCall(e *workerEnv, name string) (Call, bool) {
 	for _, call := range e.runner.Calls() {
-		if call.Name == name && slices.Contains(call.Args, "--print") {
+		if call.Name == name {
 			return call, true
 		}
 	}
@@ -126,7 +126,7 @@ func TestSkillsReachTheAntigravityReviewer(t *testing.T) {
 		t.Fatalf("antigravity review expected: %v", e.runner.Names())
 	}
 	prompt := agy.Args[len(agy.Args)-1]
-	block := strings.Index(prompt, spec.SkillBlockReadEntry)
+	block := strings.Index(prompt, spec.SkillBlockScoutEntry)
 	diff := strings.Index(prompt, "Review only the following scoped diff")
 	if block < 0 || diff < 0 || block > diff {
 		t.Fatalf("the skills block must come before the scoped diff:\n%s", prompt)

@@ -347,36 +347,6 @@ func TestGuardrails_Citations(t *testing.T) {
 	}
 }
 
-func TestGuardrails_EventParsers(t *testing.T) {
-	parse := func(line string) map[string]any {
-		var event map[string]any
-		workerMust(t, json.Unmarshal([]byte(line), &event))
-		return event
-	}
-	agyLines := coding.NewAgyParser()
-	if got := agyLines.Parse(parse(`{"event":"step_update","step_update":{"step_type":"agent_response","state":"ACTIVE","text_delta":"No "}}`)); got != nil {
-		t.Fatalf("agy active delta = %q", got)
-	}
-	if got := agyLines.Parse(parse(`{"event":"step_update","step_update":{"step_type":"agent_response","state":"DONE","text_delta":"findings."}}`)); !slices.Equal(got, []string{"💬 No findings."}) {
-		t.Fatalf("agy done delta = %q", got)
-	}
-	if got := agyLines.Parse(parse(`{"event":"step_update","step_update":{"step_type":"agent_response","state":"DONE","text_delta":"   "}}`)); got != nil {
-		t.Fatalf("agy blank = %q", got)
-	}
-	if got := agyLines.Parse(parse(`{"event":"result","result":{"status":"SUCCESS"}}`)); !slices.Equal(got, []string{"■ SUCCESS"}) {
-		t.Fatalf("agy result = %q", got)
-	}
-	if got := agyLines.Parse(parse(`{"event":"result","result":{}}`)); !slices.Equal(got, []string{"■ finished"}) {
-		t.Fatalf("agy result default = %q", got)
-	}
-	if got := agyLines.Parse(parse(`{"event":"step_update","step_update":{"step_type":"tool","state":"ERROR","tool_name":"view_file"}}`)); !slices.Equal(got, []string{"✗ view_file failed"}) {
-		t.Fatalf("agy tool error = %q", got)
-	}
-	if got := agyLines.Parse(parse(`{"event":"other"}`)); got != nil {
-		t.Fatalf("agy other = %q", got)
-	}
-}
-
 func TestGuardrails_ExecStream(t *testing.T) {
 	type seen struct {
 		line string
@@ -540,12 +510,7 @@ func TestGuardrails_DiscoverWorkerStagedReview(t *testing.T) {
 		t.Fatalf("no last command")
 	}
 	agyArgs := last.Args
-	for _, flag := range []string{"plan", "--sandbox", "stream-json", "170s"} {
-		if !slices.Contains(agyArgs, flag) {
-			t.Fatalf("agy args missing %q: %q", flag, agyArgs)
-		}
-	}
-	if !strings.Contains(agyArgs[len(agyArgs)-1], workerReviewDiff) || !strings.Contains(agyArgs[len(agyArgs)-1], "OUTCOME:") {
+	if !strings.Contains(agyArgs[len(agyArgs)-1], workerReviewDiff) {
 		t.Fatalf("agy prompt = %q", agyArgs[len(agyArgs)-1])
 	}
 }
@@ -589,9 +554,10 @@ func TestGuardrails_DiscoverWorkerStandalone(t *testing.T) {
 		e.failedReview = false
 		e.agyResponse = ""
 	})
-	_, err = e.discover.Execute(ctx, standaloneParams(), nil)
-	if err == nil || !strings.Contains(err.Error(), "invalid output") {
-		t.Fatalf("empty handoff err = %v, want an invalid output", err)
+	empty, err := e.discover.Execute(ctx, standaloneParams(), nil)
+	workerMust(t, err)
+	if !empty.IsError {
+		t.Fatalf("a review without a report counts as done: %+v", empty)
 	}
 }
 
@@ -656,21 +622,13 @@ func TestGuardrails_DiscoverWorkerTimeout(t *testing.T) {
 	}
 }
 
-func TestDiscoverWorkerTruncatedAndKilled(t *testing.T) {
+func TestDiscoverWorkerKilledAndFailed(t *testing.T) {
 	e := workerNewEnv(t)
 	ctx := context.Background()
-	e.set(func() {
-		e.agyFailure = &coding.Result{Code: 0, Stdout: `{"event":"result","result":{"status":"SUCCESS","response":"## Verdict\napprove\n\n## Findings\ndone\n\nOUTCOME: approve"}}`, Stderr: "err-text", Truncated: true}
-	})
-	truncated, err := e.discover.Execute(ctx, standaloneParams(), nil)
-	workerMust(t, err)
-	if truncated.IsError || !strings.HasPrefix(truncated.Text, "## Verdict\napprove\n\n## Findings\ndone\nActivity log: ") || truncated.Details["truncated"] != true {
-		t.Fatalf("truncated = %+v", truncated)
-	}
 	e.set(func() { e.agyFailure = &coding.Result{Code: 1, Killed: true, Stderr: "x"} })
 	killed, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	workerMust(t, err)
-	if !killed.IsError || !strings.HasPrefix(killed.Text, "Antigravity timed out.\nActivity log: ") {
+	if !killed.IsError || !strings.HasPrefix(killed.Text, "gemini-4-hydrogen-low reviewer timed out.\nActivity log: ") {
 		t.Fatalf("killed = %+v", killed)
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
@@ -681,13 +639,13 @@ func TestDiscoverWorkerTruncatedAndKilled(t *testing.T) {
 	cancelledResult, err := e.discover.Execute(cancelled, standaloneParams(), nil)
 	workerMust(t, err)
 	e.set(func() { e.onAgy = nil })
-	if !cancelledResult.IsError || !strings.HasPrefix(cancelledResult.Text, "Antigravity was cancelled.\nActivity log: ") {
+	if !cancelledResult.IsError || !strings.HasPrefix(cancelledResult.Text, "gemini-4-hydrogen-low reviewer was cancelled.\nActivity log: ") {
 		t.Fatalf("cancelled = %+v", cancelledResult)
 	}
-	e.set(func() { e.agyFailure = &coding.Result{Code: 7} })
+	e.set(func() { e.agyFailure = &coding.Result{Code: 7, Stderr: "boom"} })
 	exited, err := e.discover.Execute(ctx, standaloneParams(), nil)
 	workerMust(t, err)
-	if !exited.IsError || !strings.HasPrefix(exited.Text, "Antigravity exited with code 7.\nActivity log: ") {
+	if !exited.IsError || !strings.HasPrefix(exited.Text, "boom\nActivity log: ") {
 		t.Fatalf("exited = %+v", exited)
 	}
 	e.set(func() { e.agyFailure = nil })
@@ -733,7 +691,7 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	if store.HasWorkerReceipt(e.fake, "run-unman1", "review") {
 		t.Fatalf("unmanaged runs record no receipt")
 	}
-	if !slices.Equal(e.runner.Names(), []string{"git", "git", "git", "agy"}) {
+	if !slices.Equal(e.runner.Names(), []string{"git", "git", "git", "git", "agy"}) {
 		t.Fatalf("commands = %v", e.runner.Names())
 	}
 	last, _ := e.runner.Last()
@@ -1139,131 +1097,5 @@ func TestStagePreset(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-const (
-	agyFiller = `{"event":"step_update","step_update":{"step_type":"agent_response","state":"ACTIVE","text_delta":"x"}}` + "\n"
-	agyReview = "## Verdict\napprove\n\n## Findings\ndone after overflow\n"
-	agyImpl   = "## Changes\ndone after overflow\n\n## Checks\nnone\n"
-	overflowN = 200
-)
-
-func linesOf(stream string) []string {
-	return strings.Split(strings.TrimSuffix(stream, "\n"), "\n")
-}
-
-type streamRunner struct {
-	inner  coding.Runner
-	match  func(call Call) bool
-	lines  []string
-	result coding.Result
-}
-
-func (r *streamRunner) Run(ctx context.Context, name string, args []string, opts coding.RunOpts, onLine func(string)) (coding.Result, error) {
-	call := Call{Name: name, Args: slices.Clone(args), Opts: opts}
-	if r.match == nil || !r.match(call) {
-		if r.inner == nil {
-			return coding.Result{}, nil
-		}
-		return r.inner.Run(ctx, name, args, opts, onLine)
-	}
-	if onLine != nil {
-		for _, line := range r.lines {
-			onLine(line)
-		}
-	}
-	return r.result, nil
-}
-
-func TestAgyReviewOutputOverflowKeepsFinalAnswer(t *testing.T) {
-	e := workerNewEnv(t)
-	run := e.stagedRun(true)
-	store := workflow.New(e.agentDir, coding.Contracts())
-	ctx := context.Background()
-	filler := strings.Repeat(agyFiller, overflowN)
-	reviewFinal := fmt.Sprintf(`{"event":"result","result":{"status":"SUCCESS","response":%q}}`, agyReview+"\nOUTCOME: approve")
-	sr := &streamRunner{
-		inner:  e.runner,
-		match:  isWorker("agy"),
-		lines:  append(linesOf(filler), reviewFinal),
-		result: coding.Result{Stdout: filler, Truncated: true},
-	}
-	deps := e.deps(testkit.TestPrefs())
-	deps.Runner, deps.Store = sr, store
-	discover := coding.NewDiscoverWorker(deps)
-
-	review, err := discover.Execute(ctx, reviewParams("retry.go"), nil)
-	workerMust(t, err)
-	reviewPath := filepath.Join(run, "04_execute", "output", "review.md")
-	content, err := store.ReadFile(reviewPath)
-	workerMust(t, err)
-	if review.IsError || review.Details["truncated"] != true || review.Text != fmt.Sprintf("Endmin review complete. Run ID: %s\nHandoff: %s", runID, reviewPath) || string(content) != agyReview {
-		t.Fatalf("staged review = %+v, artifact = %q", review, content)
-	}
-	if !store.HasWorkerReceipt(e.fake, runID, "review") {
-		t.Fatalf("expected a review receipt")
-	}
-
-	sr.lines = nil
-	sr.result = coding.Result{Stdout: filler + reviewFinal + "\n", Truncated: true}
-	standalone, err := discover.Execute(ctx, standaloneParams(), nil)
-	workerMust(t, err)
-	if standalone.IsError || standalone.Details["truncated"] != true || !strings.HasPrefix(standalone.Text, agyReview+"Activity log: ") {
-		t.Fatalf("standalone review = %+v", standalone)
-	}
-}
-
-func TestImplementerOutputOverflowKeepsFinalAnswer(t *testing.T) {
-	ctx := context.Background()
-	agyEdits := []string{
-		`{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"write_file"}}`,
-		`{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"replace_file_content"}}`,
-		`{"event":"step_update","step_update":{"step_type":"tool","state":"ERROR","tool_name":"write_file"}}`,
-		`{"event":"step_update","step_update":{"step_type":"tool","state":"DONE","tool_name":"view_file"}}`,
-	}
-	cases := []struct {
-		name   string
-		model  string
-		events []string
-		final  string
-		text   string
-		stream bool
-	}{
-		{"agy streamed", "antigravity/gemini-4-carbon-medium", agyEdits, "## Changes\ndone after overflow\n\n## Checks\nnone\n\nOUTCOME: done", agyImpl, true},
-		{"agy stdout tail", "antigravity/gemini-4-carbon-medium", agyEdits, "## Changes\ndone after overflow\n\n## Checks\nnone\n\nOUTCOME: done", agyImpl, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			filler := strings.Repeat(agyFiller, overflowN)
-			sr := &streamRunner{match: isWorker("agy")}
-			var feed *coding.Feed
-			final := fmt.Sprintf(`{"event":"result","result":{"status":"SUCCESS","response":%q}}`, tc.final)
-			if tc.stream {
-				sr.lines = append(linesOf(filler), slices.Clone(tc.events)...)
-				sr.lines = append(sr.lines, final)
-				sr.result = coding.Result{Stdout: filler, Truncated: true}
-				feed = coding.CreateFeed(nil, coding.NewWidgets(), "Implementer x", filepath.Join(t.TempDir(), "implement.log"), nil)
-			} else {
-				sr.result = coding.Result{Stdout: filler + strings.Join(tc.events, "\n") + "\n" + final + "\n", Truncated: true}
-			}
-			result, err := coding.RunImplementer(ctx, sr, coding.WorkerConfig{}, nil, coding.ImplementInput{Key: tc.model, Prompt: "prompt", Cwd: "/cwd", Feed: feed})
-			if feed != nil {
-				feed.Finish(coding.FeedDone)
-			}
-			workerMust(t, err)
-			if !result.OK || result.Killed || strings.TrimSpace(result.Text) != strings.TrimSpace(tc.text) || result.Error != "" {
-				t.Fatalf("result = %+v", result)
-			}
-		})
-	}
-}
-
-func isWorker(names ...string) func(call Call) bool {
-	return func(call Call) bool {
-		if !slices.Contains(names, call.Name) {
-			return false
-		}
-		return call.Name != "agy" || (len(call.Args) > 0 && call.Args[0] != "usage")
 	}
 }

@@ -18,17 +18,15 @@ import (
 )
 
 const (
-	SummaryLimit          = 6144
-	implementerAgyTimeout = 2410 * time.Second
-	implementerTimeout    = 40 * time.Minute
-	implementerMaxBuffer  = 64 * 1024 * 1024
-	errorTailRunes        = 1500
+	SummaryLimit         = 6144
+	implementerTimeout   = 40 * time.Minute
+	implementerMaxBuffer = 64 * 1024 * 1024
+	errorTailRunes       = 1500
 )
 
 var (
 	implementerQuotaRe         = regexp.MustCompile(`(?i)\b(?:402|429|quota|rate[- ]limit|insufficient balance|resource[_ -]exhausted)\b`)
 	implementerOverloadRe      = regexp.MustCompile(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded\b|\boverload\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b`)
-	implementerEditRe          = regexp.MustCompile(`(?i)write|edit|replace|create_file|patch`)
 	implementerOverloadBackoff = []time.Duration{2 * time.Second, 5 * time.Second}
 	errImplementerStop         = errors.New("implementer: stop")
 )
@@ -80,12 +78,10 @@ func RunImplementer(ctx context.Context, runner Runner, cfg WorkerConfig, client
 		return ImplementResult{}, err
 	}
 	switch b.Kind() {
-	case agent.KindAntigravity:
-		return runAntigravityImplementer(ctx, runner, cfg.ToModel, ref.ID, in.Prompt, in.Cwd, in.Feed)
 	case agent.KindACP:
 		return runACPImplementer(ctx, b, ref, cfg.ToModel, in)
 	default:
-		return runLLMImplementer(ctx, client, ref, in, cfg.Models.ShellGuardConfig().Mode, cfg.Env)
+		return runLoopImplementer(ctx, cfg, client, b.Kind(), ref, in)
 	}
 }
 
@@ -185,54 +181,28 @@ func implementerFailureSummary(failures []implementerFailure) string {
 	return strings.Join(parts, "; ")
 }
 
-func runAntigravityImplementer(ctx context.Context, runner Runner, gate *modelio.Gate, id, prompt, cwd string, feed *Feed) (ImplementResult, error) {
-	col := &agyCollector{}
-	var onLine func(string)
-	if feed != nil {
-		onLine = teeLines(col.line, JSONLines(NewAgyParser().Parse, feed))
-	} else {
-		onLine = col.line
+// ErrNoAgentLoop says the session has no way to run a worker on an agent model.
+var ErrNoAgentLoop = errors.New("endmin: this session cannot run workers on agent models such as agy")
+
+// runWorkerLoop runs a worker's loop on its model: in this process for a model
+// with an API, in a process of its own for agy. Either way the worker has the
+// same tools, behind the same gate.
+func runWorkerLoop(ctx context.Context, cfg WorkerConfig, kind agent.BackendKind, key string, loop *llm.Loop) (spec.StageOutput, error) {
+	if kind != agent.KindAntigravity {
+		return loop.Run(ctx)
 	}
-	schema, ok := spec.LookupSchema(spec.StageImplement)
-	if !ok {
-		return ImplementResult{}, spec.ErrUnknownStage
+	if cfg.AgentLoop == nil {
+		return spec.StageOutput{}, ErrNoAgentLoop
 	}
-	args := func(prompt string) []string {
-		return []string{
-			"--model", id,
-			"--dangerously-skip-permissions",
-			"--output-format", "stream-json",
-			"--print-timeout", "2400s",
-			"--print", prompt,
-		}
-	}
-	output, result, err := RunAgyHandoff(ctx, runner, gate, args, prompt, spec.StageImplement, schema, RunOpts{Cwd: cwd, Timeout: implementerAgyTimeout, MaxBuffer: implementerMaxBuffer}, onLine)
-	if err != nil {
-		return ImplementResult{}, err
-	}
-	out := ImplementResult{Killed: result.Killed, Edits: col.edits, Text: output.Markdown}
-	if result.Code == 0 && !result.Killed {
-		out.OK = true
-		return out, nil
-	}
-	out.Error = strings.TrimSpace(result.Stderr)
-	if out.Error == "" {
-		if result.Killed {
-			out.Error = ErrImplementerTimedOut
-		} else {
-			out.Error = ErrImplementerUnfinished
-		}
-	}
-	out.Error = tailRunes(out.Error, errorTailRunes)
-	return out, nil
+	return cfg.AgentLoop(ctx, key, loop)
 }
 
-func runLLMImplementer(ctx context.Context, client *llm.Client, ref spec.ModelRef, in ImplementInput, guard string, env []string) (ImplementResult, error) {
+func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Client, kind agent.BackendKind, ref spec.ModelRef, in ImplementInput) (ImplementResult, error) {
 	if client == nil {
 		return ImplementResult{}, llm.ErrNoClient
 	}
 	edits := 0
-	tools := implementerTools(in.Cwd, in.Memory, env)
+	tools := implementerTools(in.Cwd, in.Memory, cfg.Env)
 	loop := &llm.Loop{
 		Client:       client,
 		Model:        ref,
@@ -244,8 +214,8 @@ func runLLMImplementer(ctx context.Context, client *llm.Client, ref spec.ModelRe
 		Tools:        tools,
 		Builtins:     ImplementerBuiltins,
 		Gate:         llm.AllowAll,
-		Env:          env,
-		ShellGuard:   guard,
+		Env:          cfg.Env,
+		ShellGuard:   cfg.Models.ShellGuardConfig().Mode,
 		MaxTurns:     llm.DefaultMaxTurns,
 		Deadline:     implementerTimeout,
 		OnEvent: func(event llm.LoopEvent) {
@@ -255,7 +225,7 @@ func runLLMImplementer(ctx context.Context, client *llm.Client, ref spec.ModelRe
 			in.Feed.Event(event)
 		},
 	}
-	output, err := loop.Run(ctx)
+	output, err := runWorkerLoop(ctx, cfg, kind, in.Key, loop)
 	if err != nil {
 		return ImplementResult{Edits: edits, Error: err.Error()}, err
 	}

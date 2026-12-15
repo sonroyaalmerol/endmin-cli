@@ -1,0 +1,49 @@
+package llm_test
+
+import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+)
+
+// slowTools answers after release is closed.
+type slowTools struct {
+	llm.MCPHandler
+	release chan struct{}
+}
+
+func (s slowTools) Tools() []llm.MCPTool { return nil }
+
+func (s slowTools) Call(ctx context.Context, _ string, _ json.RawMessage, _ func(string)) (llm.MCPResult, error) {
+	select {
+	case <-s.release:
+		return llm.MCPResult{Text: "finished"}, nil
+	case <-ctx.Done():
+		return llm.MCPResult{}, ctx.Err()
+	}
+}
+
+func TestASlowCallGoesOnInTheBackground(t *testing.T) {
+	slow := slowTools{release: make(chan struct{})}
+	tools := llm.WithWaiting(t.Context(), slow, "wait", 20*time.Millisecond)
+	call, cancel := context.WithCancel(t.Context())
+	first, err := tools.Call(call, "test", nil, nil)
+	cancel() // the agent is done with that call; the work is not
+	if err != nil || !strings.Contains(first.Text, "still running as job") {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	job := regexp.MustCompile(`job (\w+)\.`).FindStringSubmatch(first.Text)[1]
+	close(slow.release)
+	second, err := tools.Call(t.Context(), "wait", json.RawMessage(`{"job":"`+job+`"}`), nil)
+	if err != nil || second.Text != "finished" {
+		t.Fatalf("second = %+v, %v", second, err)
+	}
+	if again, err := tools.Call(t.Context(), "wait", json.RawMessage(`{"job":"`+job+`"}`), nil); err != nil || !again.IsError {
+		t.Fatalf("again = %+v, %v", again, err)
+	}
+}

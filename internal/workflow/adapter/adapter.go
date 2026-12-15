@@ -72,7 +72,14 @@ type Deps struct {
 	// ToModel is what everything the type hands a model directly, such as a
 	// worker's prompt, has to pass. Tool results pass it on their way out.
 	ToModel *modelio.Gate
+	// AgentLoop runs a loop on a model that comes as an agent process.
+	AgentLoop AgentLoop
 }
+
+// AgentLoop does what loop.Run does, for a model that comes as an agent
+// process with a loop of its own, such as agy: the process gets the loop's
+// tools and no others. model is the model's key.
+type AgentLoop func(ctx context.Context, model string, loop *llm.Loop) (spec.StageOutput, error)
 
 // Driver runs one session of a workflow type. The host calls it on every
 // session event and routes the type's tools and commands to it.

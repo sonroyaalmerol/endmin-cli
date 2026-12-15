@@ -56,6 +56,7 @@ func Type() adapter.Type {
 				Models:    deps.Models,
 				Secrets:   deps.Secrets,
 				ToModel:   deps.ToModel,
+				AgentLoop: deps.AgentLoop,
 				Skills:    deps.Skills,
 				Env:       deps.Env,
 				Registry:  deps.Registry,

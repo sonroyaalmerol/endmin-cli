@@ -2,7 +2,6 @@ package coding
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -328,97 +327,6 @@ func tailOf(items []string, n int) []string {
 		return items
 	}
 	return items[len(items)-n:]
-}
-
-func JSONLines(parse func(map[string]any) []string, feed *Feed) func(string) {
-	return func(line string) {
-		if !strings.HasPrefix(line, "{") {
-			return
-		}
-		var event map[string]any
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			return
-		}
-		for _, text := range parse(event) {
-			feed.Add(text)
-		}
-	}
-}
-
-type AgyParser struct {
-	text string
-}
-
-func NewAgyParser() *AgyParser {
-	return &AgyParser{}
-}
-
-func (p *AgyParser) Parse(event map[string]any) []string {
-	step, _ := event["step_update"].(map[string]any)
-	if event["event"] == "result" {
-		status := FinishedText
-		if result, ok := event["result"].(map[string]any); ok && str(result["status"]) != "" {
-			status = str(result["status"])
-		}
-		return []string{ResultMark + status}
-	}
-	if step == nil {
-		return nil
-	}
-	switch {
-	case step["step_type"] == "tool" && step["state"] == "ACTIVE":
-		info, _ := step["tool_info"].(map[string]any)
-		var params any
-		if info != nil {
-			params = info["parameters"]
-		}
-		return []string{Arrow + str(step["tool_name"]) + " " + clip(argsSummary(params), 120)}
-	case step["step_type"] == "tool" && step["state"] == "ERROR":
-		return []string{Cross + fmt.Sprintf(ToolFailedPlainFmt, str(step["tool_name"]))}
-	case step["step_type"] == "agent_response":
-		p.text += str(step["text_delta"])
-		if step["state"] != "DONE" {
-			return nil
-		}
-		said := strings.TrimSpace(p.text)
-		p.text = ""
-		if said == "" {
-			return nil
-		}
-		return []string{Chat + clip(said, clipWidth)}
-	}
-	return nil
-}
-
-var argsSummaryKeys = []string{"command", "CommandLine", "path", "Path", "pattern", "query", "file", "AbsolutePath", "DirectoryPath", "SearchPath"}
-
-func argsSummary(args any) string {
-	value, ok := args.(map[string]any)
-	if !ok {
-		return ""
-	}
-	for _, key := range argsSummaryKeys {
-		pick, exists := value[key]
-		if !exists || pick == nil {
-			continue
-		}
-		if s, ok := pick.(string); ok {
-			return s
-		}
-		break
-	}
-	var buf strings.Builder
-	encoder := json.NewEncoder(&buf)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return ""
-	}
-	return strings.TrimRight(buf.String(), "\n")
-}
-
-func str(value any) string {
-	s, _ := value.(string)
-	return s
 }
 
 func isJSSpace(r rune) bool {

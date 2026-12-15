@@ -37,22 +37,30 @@ func (b *bridge) closeListener() error {
 	return err
 }
 
+// bridge serves tools to an agent process, which reaches them through the
+// mcp-bridge subcommand and a private socket.
 type bridge struct {
 	host  *Host
+	name  string // the MCP server's name, as the agent knows it
+	tools llm.MCPHandler
 	dir   string
 	path  string
 	token string
 	ln    net.Listener
 	once  sync.Once
 	wg    sync.WaitGroup
+	// hangUp ends the connections: an agent keeps its own open for as long as
+	// it lives, and close must not wait for that.
+	hangUp context.CancelFunc
 }
 
-func newBridge(ctx context.Context, host *Host) (*bridge, error) {
+func newBridge(ctx context.Context, host *Host, name string, tools llm.MCPHandler) (*bridge, error) {
 	b, err := listenBridge()
 	if err != nil {
 		return nil, err
 	}
-	b.host = host
+	b.host, b.name, b.tools = host, name, tools
+	ctx, b.hangUp = context.WithCancel(ctx)
 	b.wg.Go(func() {
 		b.serve(ctx)
 	})
@@ -96,7 +104,7 @@ func (b *bridge) handle(ctx context.Context, conn net.Conn) {
 		b.host.emit(EventBridgeReject, "", map[string]any{"reason": ErrBridgeToken.Error()})
 		return
 	}
-	if err := coding.MCPServe(ctx, reader, conn, b.host.toolHandler(), coding.MCPServerInfo{Name: "endmin-cli", Version: "1"}); err != nil && !errors.Is(err, io.EOF) {
+	if err := coding.MCPServe(ctx, reader, conn, b.tools, coding.MCPServerInfo{Name: "endmin-cli", Version: "1"}); err != nil && !errors.Is(err, io.EOF) {
 		b.host.log.Debug("workflow: bridge", "error", err)
 	}
 }
@@ -113,12 +121,13 @@ func (b *bridge) server() acp.McpServer {
 		}
 		env = append(env, acp.EnvVar{Name: name, Value: value})
 	}
-	return acp.McpServer{Name: BridgeServerURL, Command: command.Path, Args: args, Env: env}
+	return acp.McpServer{Name: b.name, Command: command.Path, Args: args, Env: env}
 }
 
 func (b *bridge) close(ctx context.Context) error {
 	var err error
 	b.once.Do(func() {
+		b.hangUp()
 		err = errors.Join(err, b.closeListener())
 		done := make(chan struct{})
 		go func() {

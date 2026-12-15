@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"io/fs"
 	"maps"
 	"os"
@@ -38,12 +39,14 @@ const (
 var errStageAttempt = errors.New("worker stage attempt failed")
 
 type WorkerConfig struct {
-	Models   spec.ModelConfig
-	Secrets  llm.SecretSource
-	ToModel  *modelio.Gate
-	Skills   SkillSource
-	Env      []string
-	Registry *agent.BackendRegistry
+	Models  spec.ModelConfig
+	Secrets llm.SecretSource
+	ToModel *modelio.Gate
+	// AgentLoop runs workers on models that come as an agent process.
+	AgentLoop adapter.AgentLoop
+	Skills    SkillSource
+	Env       []string
+	Registry  *agent.BackendRegistry
 	// Memory is readable persistent memory. The zero value is fine: a worker
 	// then gets no memory tools and no memory slice.
 	Memory *memory.Store
@@ -345,8 +348,12 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		reg := w.deps.registry()
 		b, ref, resolveErr := reg.Resolve(candidate)
 		selected = candidate
+		kind := agent.KindAPI
+		if resolveErr == nil {
+			kind = b.Kind()
+		}
 		modelID = spec.AntigravityID(candidate)
-		useReviewer = workerRole == spec.Reviewer && resolveErr == nil && b.Kind() == agent.KindAPI
+		useReviewer = workerRole == spec.Reviewer && resolveErr == nil && kind != agent.KindACP
 		committedOnly = useReviewer && stage == "" && len(reviewPaths) == 0
 		workerName = WorkerAntigravity
 		switch {
@@ -382,6 +389,8 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			result, scoutOutput, err = RunScout(ctx, w.deps.Runner, w.deps.Config, ScoutParams{
 				Client: w.deps.client(),
 				Model:  ref,
+				Key:    candidate,
+				Kind:   kind,
 				Task:   task,
 				Cwd:    cwd,
 				Diff:   diff,
@@ -391,12 +400,11 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			})
 			handoff = scoutOutput
 		} else {
-			disabled := reg.Policy().DisableAntigravity
 			if resolveErr != nil {
 				feed.Finish(FeedFailed)
 				return llm.FailoverWith(llm.FailoverUnavailable, resolveErr)
 			}
-			if b.Kind() == agent.KindACP {
+			if kind == agent.KindACP {
 				workerResult, workerErr := b.ExecuteWorker(ctx, agent.WorkerRequest{
 					Model:    ref.ID,
 					Prompt:   task,
@@ -421,30 +429,8 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 				}
 				return nil
 			}
-			if disabled {
-				feed.Finish(FeedFailed)
-				return llm.FailoverWith(llm.FailoverUnavailable, spec.ErrAntigravityDisabled)
-			}
-			schema, ok := spec.LookupSchema(spec.StageReview)
-			if !ok {
-				feed.Finish(FeedFailed)
-				return llm.FailoverWith(llm.FailoverUnavailable, errors.New(ErrAgyNoResult))
-			}
-			args := func(prompt string) []string {
-				return []string{
-					"--model", modelID,
-					"--mode", "plan",
-					"--sandbox",
-					"--output-format", "stream-json",
-					"--print-timeout", "170s",
-					"--print", prompt + AgyPromptSuffix,
-				}
-			}
-			var output spec.StageOutput
-			output, result, err = RunAgyHandoff(ctx, w.deps.Runner, w.deps.Config.ToModel, args, task, spec.StageReview, schema, RunOpts{Cwd: cwd, Timeout: reviewTimeout, MaxBuffer: reviewMaxBuffer}, JSONLines(NewAgyParser().Parse, feed))
-			if err == nil && result.Code == 0 && !result.Killed {
-				handoff = &output
-			}
+			feed.Finish(FeedFailed)
+			return llm.FailoverWith(llm.FailoverUnavailable, fmt.Errorf("no reviewer runs on a %s model", kind))
 		}
 		attemptErr = err
 		feed.Finish(feedSummary(err, result))
@@ -854,8 +840,12 @@ const (
 )
 
 type ScoutParams struct {
-	Client  *llm.Client
-	Model   spec.ModelRef
+	Client *llm.Client
+	Model  spec.ModelRef
+	// Key and Kind name the model and what runs it, for models that come as an
+	// agent process.
+	Key     string
+	Kind    agent.BackendKind
 	Task    string
 	Cwd     string
 	Diff    string
@@ -901,7 +891,7 @@ func RunScout(ctx context.Context, runner Runner, cfg WorkerConfig, params Scout
 	if loop.MaxTurns <= 0 {
 		loop.MaxTurns = scoutMaxTurns
 	}
-	output, err := loop.Run(ctx)
+	output, err := runWorkerLoop(ctx, cfg, params.Kind, params.Key, loop)
 	if err != nil {
 		result := Result{Code: 1, Stderr: err.Error()}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

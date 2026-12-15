@@ -2,6 +2,8 @@ package coding_test
 
 import (
 	"context"
+	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -151,11 +153,12 @@ func TestImplementWorkerCustomChain(t *testing.T) {
 	runner.Handler = func(Call) (coding.Result, error) {
 		return coding.Result{Code: 1, Killed: true}, nil
 	}
-	if _, err := coding.RunImplementer(ctx, runner, coding.WorkerConfig{}, nil, coding.ImplementInput{Key: "antigravity/gemini-x", Prompt: "prompt", Cwd: e.repo}); err != nil {
-		t.Fatal(err)
+	killed, err := coding.RunImplementer(ctx, runner, coding.WorkerConfig{AgentLoop: agentLoop(runner)}, &llm.Client{}, coding.ImplementInput{Key: "antigravity/gemini-x", Prompt: "prompt", Cwd: e.repo})
+	if !errors.Is(err, context.DeadlineExceeded) || killed.OK {
+		t.Fatalf("a worker that ran out of time: %+v, %v", killed, err)
 	}
 	call, _ := runner.Last()
-	if call.Name != "agy" || !slices.Equal(call.Args[:7], []string{"--model", "gemini-x", "--dangerously-skip-permissions", "--output-format", "stream-json", "--print-timeout", "2400s"}) {
+	if call.Name != "agy" || !slices.Equal(call.Args[:2], []string{"--model", "gemini-x"}) {
 		t.Fatalf("an Antigravity key runs agy: %q", call.Args)
 	}
 }

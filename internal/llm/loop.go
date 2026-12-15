@@ -138,6 +138,40 @@ type Loop struct {
 	PromptByteBudget int
 }
 
+// prepare builds the tools of the loop, each behind the gate, and the one that
+// submits the report.
+func (l *Loop) prepare() (spec.Schema, map[string]Tool, []ToolSpec, error) {
+	if l.Client == nil {
+		return spec.Schema{}, nil, nil, ErrNoClient
+	}
+	schema, ok := spec.LookupSchema(l.Stage)
+	if !ok {
+		return spec.Schema{}, nil, nil, fmt.Errorf("%w: %q", ErrUnknownStage, l.Stage)
+	}
+	workspace, err := newWorkspace(l.Workspace)
+	if err != nil {
+		return spec.Schema{}, nil, nil, err
+	}
+	workspace = workspace.withMount(l.Mount)
+	workspace.guard = l.ShellGuard
+	workspace.env = l.Env
+	tools, err := l.assemble(workspace)
+	if err != nil {
+		return spec.Schema{}, nil, nil, err
+	}
+	for i, tool := range tools {
+		tools[i] = Gated(l.Client.Gate, workspace.root, tool)
+	}
+	tools = append(tools, submitTool(schema))
+	index := make(map[string]Tool, len(tools))
+	specs := make([]ToolSpec, 0, len(tools))
+	for _, tool := range tools {
+		index[tool.Name] = tool
+		specs = append(specs, tool.ToolSpec)
+	}
+	return schema, index, specs, nil
+}
+
 func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 	if ctx == nil {
 		return spec.StageOutput{}, ErrNilContext
@@ -151,35 +185,14 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 	if strings.TrimSpace(l.Model.Provider) == "" || strings.TrimSpace(l.Model.ID) == "" {
 		return spec.StageOutput{}, fmt.Errorf("%w: the model reference is incomplete", ErrInvalidRequest)
 	}
-	schema, ok := spec.LookupSchema(l.Stage)
-	if !ok {
-		return spec.StageOutput{}, fmt.Errorf("%w: %q", ErrUnknownStage, l.Stage)
-	}
-	workspace, err := newWorkspace(l.Workspace)
-	if err != nil {
-		return spec.StageOutput{}, err
-	}
-	workspace = workspace.withMount(l.Mount)
-	workspace.guard = l.ShellGuard
-	workspace.env = l.Env
 	if l.Deadline > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, l.Deadline)
 		defer cancel()
 	}
-	tools, err := l.assemble(workspace)
+	schema, index, specs, err := l.prepare()
 	if err != nil {
 		return spec.StageOutput{}, err
-	}
-	for i, tool := range tools {
-		tools[i] = Gated(l.Client.Gate, workspace.root, tool)
-	}
-	tools = append(tools, submitTool(schema))
-	index := make(map[string]Tool, len(tools))
-	specs := make([]ToolSpec, 0, len(tools))
-	for _, tool := range tools {
-		index[tool.Name] = tool
-		specs = append(specs, tool.ToolSpec)
 	}
 	maxTurns := l.MaxTurns
 	if maxTurns <= 0 {

@@ -112,18 +112,19 @@ var _ Driver = (*flowDriver)(nil)
 // newDriver builds a session driver of type wt over this host.
 func (h *Host) newDriver(wt Type) (Driver, error) {
 	return wt.New(adapter.Deps{
-		Host:     h,
-		Runner:   h.opts.Runner,
-		Doer:     h.opts.Doer,
-		AgentDir: h.opts.AgentDir,
-		Models:   h.opts.Models,
-		Secrets:  h.opts.Secrets,
-		Skills:   h.opts.Skills,
-		Env:      h.opts.Env,
-		Registry: h.opts.Registry,
-		Memory:   h.memoryStore(),
-		Vault:    h.vault,
-		ToModel:  h.toModel,
+		Host:      h,
+		Runner:    h.opts.Runner,
+		Doer:      h.opts.Doer,
+		AgentDir:  h.opts.AgentDir,
+		Models:    h.opts.Models,
+		Secrets:   h.opts.Secrets,
+		Skills:    h.opts.Skills,
+		Env:       h.opts.Env,
+		Registry:  h.opts.Registry,
+		Memory:    h.memoryStore(),
+		Vault:     h.vault,
+		ToModel:   h.toModel,
+		AgentLoop: h.runAgentLoop,
 		Events: func(kind string, data any) {
 			h.emit(EventType(kind), h.SessionID(), data)
 		},

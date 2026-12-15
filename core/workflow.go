@@ -373,7 +373,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		client = llm.NewWebClient()
 	}
 	host.passthrough = newPassthrough(host, client)
-	host.bridge, err = newBridge(ctx, host)
+	host.bridge, err = newBridge(ctx, host, BridgeServerURL, host.toolHandler())
 	if err != nil {
 		return nil, err
 	}

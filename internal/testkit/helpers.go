@@ -68,7 +68,8 @@ func BridgeFrom(sessions []acp.NewSessionParams) (string, string, bool) {
 	}
 	params := sessions[len(sessions)-1]
 	for _, server := range params.McpServers {
-		if server.Name != bridgeServerName {
+		// The main session's server, or one of a worker.
+		if server.Name != bridgeServerName && !strings.HasPrefix(server.Name, "endmin-") {
 			continue
 		}
 		path := ""

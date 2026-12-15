@@ -24,7 +24,9 @@ type Config struct {
 	Models   spec.ModelConfig
 	Secrets  llm.SecretSource
 	// ToModel is what everything the workers read passes.
-	ToModel   *modelio.Gate
+	ToModel *modelio.Gate
+	// AgentLoop runs workers on models that come as an agent process.
+	AgentLoop adapter.AgentLoop
 	Skills    SkillSource
 	Events    func(kind string, data any)
 	Scope     ScopeJudge
@@ -90,7 +92,7 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 		Runner:   runner,
 		Doer:     doer,
 		Store:    workflow.New(agentDir, Contracts()),
-		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, Skills: cfg.Skills, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
+		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Skills: cfg.Skills, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
 		Agy:      NewAgyCatalog(runner),
 		Loop:     NewReviewLoop(),
 		Registry: cfg.Registry,

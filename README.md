@@ -126,7 +126,9 @@ Everything a model reads passes one gate (`internal/modelio`), installed where t
 - **`/secrets`** lists what was flagged and changes any answer, hides a string the rules missed, and forgets the remembered answers.
 - **Files stay intact.** When a model edits a file it saw with placeholders, the real values are put back, but only in a file that already holds them. A value found in output cannot be used in commands until you allow it.
 
-Two limits: a random string with nothing around it to say what it is, such as a bare hash, is not flagged, and an agy worker of the coding workflow reads files with its own tools, where the harness sees only the prompt.
+Workers on agy models are covered the same way. Each runs in an `agy acp` process of its own with every native tool off, and gets the tools an API worker gets, behind the gate. When agy does not load that restricted definition, or a worker calls a tool of agy's own, the worker is stopped (`core/agentworker.go`). The harness does not control the tools of other ACP agents: for a worker on one of those, only the prompt passes the gate.
+
+One limit: a random string with nothing around it to say what it is, such as a bare hash, is not flagged.
 
 ## Workflow Pipeline & Governance
 

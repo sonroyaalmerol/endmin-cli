@@ -202,6 +202,33 @@ func (m *runtimeManager) Start(ctx context.Context, runtimeKey string, modelKey 
 	}, nil
 }
 
+// StartWorker starts a process of its own for an agent worker. It is not
+// reported to the run, whose events are those of the main session.
+func (m *runtimeManager) StartWorker(ctx context.Context, modelKey, cwd string, agentSpec agent.AgyAgentSpec) (RuntimeHandle, string, error) {
+	b, ref, err := m.reg.Resolve(modelKey)
+	if err != nil {
+		return RuntimeHandle{}, "", err
+	}
+	id, err := base.RandomHex(4)
+	if err != nil {
+		return RuntimeHandle{}, "", err
+	}
+	env := m.runtimeEnv()
+	env.RunID, env.AgentSpec, env.Cwd, env.AddDirs = m.runID+id, agentSpec, cwd, nil
+	spec, err := b.PrepareRuntime(ctx, env)
+	if err != nil {
+		return RuntimeHandle{}, "", err
+	}
+	rt, err := m.core.newRuntimeFromSpec(ctx, spec, cwd, nil)
+	if err != nil {
+		if spec.Cleanup != nil {
+			spec.Cleanup()
+		}
+		return RuntimeHandle{}, "", err
+	}
+	return RuntimeHandle{Runtime: rt, Profile: profileForSpec(spec), Cleanup: spec.Cleanup, Key: b.RuntimeKey()}, b.WireModel(ref.ID), nil
+}
+
 // callback is the start hook the owning run installed, read under the manager
 // lock so a run can install it while a runtime is starting.
 func (m *runtimeManager) callback() func(*agent.Runtime) {

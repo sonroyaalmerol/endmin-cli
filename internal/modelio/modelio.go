@@ -9,8 +9,7 @@
 //   - agent.Runtime: an agent session's system prompt, prompts, steering and
 //     the files it reads and writes through the host
 //   - the host's tool bridge: every tool result, error and progress line
-//   - agent.WorkerRequest and coding.RunAgyHandoff: the prompts of worker
-//     processes
+//   - agent.WorkerRequest: the prompts of worker processes
 package modelio
 
 import (

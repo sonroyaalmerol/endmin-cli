@@ -408,4 +408,7 @@ func TestAWorkflowTypeGetsTheGate(t *testing.T) {
 	if got.ToModel == nil || got.ToModel != f.host.toModel {
 		t.Fatal("the type has no gate to the models")
 	}
+	if got.AgentLoop == nil {
+		t.Fatal("the type cannot run workers on agent models")
+	}
 }
