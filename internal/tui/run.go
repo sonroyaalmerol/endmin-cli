@@ -76,6 +76,9 @@ func (a *ui) submit(text string, followUp bool) tea.Cmd {
 	if name, arg, ok := localCommand(text); ok {
 		return a.local(name, arg)
 	}
+	if name, ok := workflowCommand(text); ok && name == switchWorkflowSlash && a.run == nil && !a.startPend {
+		return a.pickWorkflow(strings.ToLower(strings.TrimSpace(strings.TrimPrefix(text, name))))
+	}
 	if _, ok := workflowCommand(text); ok && a.run == nil {
 		a.notice("warning", "start a task first")
 		return a.commitCmd()
@@ -111,10 +114,14 @@ func (a *ui) startRun(text string) tea.Cmd {
 		Model:   a.primary,
 		Pin:     a.pinned,
 		Effort:  a.effort,
+
+		WorkflowType: a.workflowPick,
 	})
 }
 
 func (a *ui) startTask(task core.Task) tea.Cmd {
+	// The person at this terminal answers the host's questions.
+	task.Interactive = true
 	backend := a.opts.Backend
 	if backend == nil {
 		a.startPend = false

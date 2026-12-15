@@ -473,3 +473,22 @@ func TestNewRequiresCwdWorkspaceWithAgentProfile(t *testing.T) {
 		t.Fatalf("New error = %v, want ErrNoWorkspace", err)
 	}
 }
+
+func TestOpsDoesNotOfferToolsItRefuses(t *testing.T) {
+	f := newFixture(t, func(opts *Options) { opts.WorkflowType = ops.Name })
+	handler := &bridgeHandler{host: f.host}
+	var names []string
+	for _, tool := range handler.Tools() {
+		names = append(names, tool.Name)
+	}
+	for _, name := range WorkspaceToolNames {
+		if slices.Contains(names, name) {
+			t.Errorf("ops offers %s, which it refuses", name)
+		}
+	}
+	for _, name := range []string{"change_plan", "secret_request", AskUserToolName} {
+		if !slices.Contains(names, name) {
+			t.Errorf("ops does not offer %s; it has %v", name, names)
+		}
+	}
+}

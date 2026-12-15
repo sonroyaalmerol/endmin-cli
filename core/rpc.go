@@ -231,6 +231,7 @@ type command struct {
 	Model        string          `json:"model,omitempty"`
 	Effort       string          `json:"effort,omitempty"`
 	WorkflowType string          `json:"workflowType,omitempty"`
+	Interactive  bool            `json:"interactive,omitempty"`
 	Mode         string          `json:"mode,omitempty"`
 	RequestID    string          `json:"requestId,omitempty"`
 	OptionID     string          `json:"optionId,omitempty"`
@@ -536,6 +537,7 @@ func (s *RPCServer) startRun(cmd command) {
 		Pin:          pin,
 		Effort:       cmd.Effort,
 		WorkflowType: cmd.WorkflowType,
+		Interactive:  cmd.Interactive,
 	})
 	if err != nil {
 		s.respondError(cmd, err)

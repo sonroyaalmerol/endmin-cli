@@ -47,7 +47,7 @@ templ ConversationHeaderBody(c Chrome) {
 			@ThreadFilterChips()
 		</div>
 		<div class="flex min-w-0 flex-wrap items-center gap-x-gutter-md gap-y-gutter-xs font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-			<span id="conversation-stage" class="min-w-0 truncate text-light-on-surface dark:text-dark-on-surface">{ c.Status.StageTitle() }</span>
+			<span id="conversation-stage" class="min-w-0 truncate text-light-on-surface dark:text-dark-on-surface">{ c.Status.WorkflowStage() }</span>
 			<span class="hidden h-3 w-px shrink-0 bg-light-outline-variant dark:bg-dark-outline-variant sm:inline"></span>
 			<span id="conversation-status" class={ "inline-flex min-w-0 max-w-full items-center gap-gutter-xs", state.TextClass }>
 				<span class={ "h-1.5 w-1.5 shrink-0 rounded-full", state.DotClass, templ.KV("ef-pulse", state.Pulse || activity.Pulse) } aria-hidden="true"></span>

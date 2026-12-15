@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -26,7 +27,9 @@ import (
 )
 
 const (
-	defaultUITimeout = 5 * time.Minute
+	// defaultUITimeout is long because a question waits for a person who may
+	// be away; giving up early would read as a refusal they never made.
+	defaultUITimeout = time.Hour
 	defaultTimeout   = 30 * time.Second
 
 	BridgeTokenEnv   = "ENDMIN_BRIDGE_TOKEN"
@@ -79,15 +82,18 @@ type HostEvent struct {
 type EventSink func(HostEvent)
 
 type Options struct {
-	AgentDir        string
-	Cwd             string
-	AddDirs         []string
-	Model           string
-	Pin             string
-	Effort          string
-	SystemPrompt    string
-	BridgeCommand   BridgeCommand
-	HasUI           bool
+	AgentDir      string
+	Cwd           string
+	AddDirs       []string
+	Model         string
+	Pin           string
+	Effort        string
+	SystemPrompt  string
+	BridgeCommand BridgeCommand
+	HasUI         bool
+	// TypeChosen says the caller picked WorkflowType for this session, so the
+	// first message must not move it to another type.
+	TypeChosen      bool
 	UITimeout       time.Duration
 	BypassToolGuard bool
 	AgentProfile    *agent.AgyProfile
@@ -161,7 +167,12 @@ type HostState struct {
 type queueItem struct {
 	// route is a typed prompt to check against the other workflow types
 	// before it is delivered as deliverAs.
-	route      bool
+	route bool
+	// start is the session's first message.
+	start bool
+	// switchTo names a workflow type the user already agreed to switch to,
+	// ending any run; text, when set, is the request to carry over.
+	switchTo   string
 	deliverAs  string
 	command    string
 	args       string
@@ -225,8 +236,15 @@ type Host struct {
 
 	passthrough map[string]llm.Tool
 
-	bridge      *bridge
-	jobs        jobTable
+	bridge *bridge
+	jobs   jobTable
+	// switching is set while a /switch-workflow question is on screen.
+	switching atomic.Bool
+	// routeFailed shows a failing classifier once, not on every prompt.
+	routeFailed sync.Once
+	// lastRequest is what the user last asked for, to carry into another
+	// workflow type.
+	lastRequest atomic.Pointer[string]
 	callBudget  time.Duration
 	maxJobWaits int
 	now         func() time.Time
@@ -353,6 +371,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		return nil, errors.Join(err, host.bridge.close(ctx))
 	}
 	host.useType(wt, driver)
+	host.emitWorkflow()
 	if err := host.checkToolCollision(); err != nil {
 		return nil, errors.Join(err, host.bridge.close(ctx), host.driver.Close())
 	}
@@ -431,7 +450,7 @@ func (h *Host) Start(task string) error {
 	if text == "" {
 		return ErrEmptyTask
 	}
-	h.enqueue(queueItem{command: coding.CmdWorkflow, args: text})
+	h.enqueue(queueItem{start: true, text: text})
 	return nil
 }
 
@@ -440,6 +459,11 @@ func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
 		return ErrNilContext
 	}
 	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	if name, args, ok := parseCommand(text); ok && name == CmdSwitchWorkflow {
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
+		h.requestSwitch(args)
 		return nil
 	}
 	if h.shouldRoute(text) {
@@ -453,6 +477,7 @@ func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
 // deliverInput hands a typed prompt to the workflow type and queues what it
 // asks for.
 func (h *Host) deliverInput(ctx context.Context, text, deliverAs string) {
+	h.lastRequest.Store(&text)
 	res := h.driver.OnInput(ctx, coding.InputEvent{Text: text, Source: "rpc"})
 	switch res.Action {
 	case coding.InputHandled:
@@ -728,6 +753,12 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 	if item.resume {
 		return h.resumeRun(ctx)
 	}
+	if item.start {
+		return h.startTask(ctx, item.text)
+	}
+	if item.switchTo != "" {
+		return h.finishSwitch(ctx, item.switchTo, item.text)
+	}
 	if item.route {
 		h.routeInput(ctx, item.text, item.deliverAs)
 		return nil
@@ -742,18 +773,23 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 			item.args = args
 		}
 	}
-	if item.command == CmdSwitchWorkflow {
-		return h.switchWorkflowCommand(ctx, item.args)
-	}
 	if item.command != "" {
-		before := h.SessionID()
-		err := h.driver.RunCommand(ctx, item.command, item.args)
-		if after := h.SessionID(); after != before {
-			h.driver.OnSessionStart(ctx)
-		}
-		return err
+		return h.runCommand(ctx, item.command, item.args)
 	}
 	return h.turn(ctx, item.text)
+}
+
+// runCommand runs one of the current workflow type's slash commands.
+func (h *Host) runCommand(ctx context.Context, name, args string) error {
+	if !h.typeHasCommand(name) {
+		return fmt.Errorf(foreignCommandFmt, name, titleOf(h.driver.typeName()), CmdSwitchWorkflow)
+	}
+	before := h.SessionID()
+	err := h.driver.RunCommand(ctx, name, args)
+	if after := h.SessionID(); after != before {
+		h.driver.OnSessionStart(ctx)
+	}
+	return err
 }
 
 func (h *Host) turn(ctx context.Context, text string) error {
@@ -1039,8 +1075,11 @@ type AgentFallback struct {
 }
 
 const (
-	EventError           EventType = "error"
-	EventStageUpdate     EventType = "stage_update"
+	EventError       EventType = "error"
+	EventStageUpdate EventType = "stage_update"
+	// EventWorkflowUpdate says which workflow type the session runs, when it
+	// opens and after every switch.
+	EventWorkflowUpdate  EventType = "workflow_update"
 	EventSessionStart    EventType = "session_start"
 	EventModelUpdate     EventType = "model_update"
 	EventEffortUpdate    EventType = "effort_update"

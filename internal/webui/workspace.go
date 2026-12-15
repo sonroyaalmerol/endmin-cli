@@ -84,6 +84,8 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		AddDirs: parseAddDirs(r.FormValue("add_dirs")),
 		Model:   strings.TrimSpace(r.FormValue("model")),
 		Effort:  strings.TrimSpace(r.FormValue("effort")),
+		// The run page shows the host's questions as cards to answer.
+		Interactive: true,
 	}
 	if s.opts.Tenant != nil {
 		cwd, err := s.tenantDir(task.Cwd)

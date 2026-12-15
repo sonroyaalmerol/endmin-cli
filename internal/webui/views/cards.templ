@@ -88,7 +88,7 @@ templ UIRequestCardView(it StreamItem, runID string, live bool) {
 				}
 				<span class="ml-auto shrink-0 font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
 			</div>
-			<div class="mt-gutter-xs font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">{ fallback(it.UI.Title, "Operator input") }</div>
+			<div class="mt-gutter-xs break-words whitespace-pre-wrap font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">{ fallback(it.UI.Title, "Operator input") }</div>
 			if it.UI.Resolved {
 				if it.UI.Value != "" {
 					<div class="mt-gutter-xs break-words whitespace-pre-wrap font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ it.UI.Value }</div>
@@ -118,14 +118,20 @@ templ UIRequestCardView(it StreamItem, runID string, live bool) {
 							Attributes: templ.Attributes{"name": "ok", "value": "false"},
 						})
 					</form>
-				} else {
+				}
+				if it.UI.Kind != "select" || it.UI.Other {
 					<form
 						class="mt-gutter-sm flex flex-col gap-gutter-sm"
+						autocomplete="off"
 						hx-post={ templ.URL("/runs/" + url.PathEscape(runID) + "/ui/" + url.PathEscape(it.UI.RequestID)) }
 						hx-target={ "#item-" + it.ID }
 						hx-swap="outerHTML"
 					>
-						@ui.Textarea(ui.TextareaProps{Name: "value", Rows: 4, Value: it.UI.Content})
+						if it.UI.Kind == "secret" {
+							@ui.Input(ui.InputProps{Name: "value", Type: "password", HelperText: "The agent never sees this value. It is kept in memory for this session only.", Attributes: templ.Attributes{"autocomplete": "off"}})
+						} else {
+							@ui.Textarea(ui.TextareaProps{Name: "value", Rows: 4, Value: it.UI.Content})
+						}
 						<div class="flex items-center justify-end gap-gutter-sm">
 							@ui.Button(ui.ButtonProps{
 								Label:      "Cancel",

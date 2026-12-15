@@ -509,7 +509,7 @@ var defs = []Def{
 		Doc:            "Workflow type a new run uses unless the run picks one.",
 		Kind:           KindEnum,
 		Default:        "coding",
-		Enum:           []string{"coding"},
+		Enum:           []string{"coding", "ops"},
 		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},

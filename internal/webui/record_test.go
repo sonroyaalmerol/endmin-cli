@@ -9,6 +9,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
 func eventually(t *testing.T, cond func() bool) {
@@ -536,5 +537,26 @@ func TestDecodeUnknownType(t *testing.T) {
 	}
 	if got.Type != "custom_event" || got.Raw == "" {
 		t.Fatalf("unexpected raw event %+v", got)
+	}
+}
+
+func TestASecretAnswerIsNotKeptOnThePage(t *testing.T) {
+	rec, ch := startRecord(t, "run-1")
+	ch <- core.Event{Type: eventUIRequest, Data: map[string]any{"requestId": "s1", "kind": "secret", "title": "Secret db"}}
+	eventually(t, func() bool {
+		_, status, _, _ := rec.snapshot(0)
+		return status.Status.Pending == 1
+	})
+	items, _, _, _ := rec.snapshot(0)
+	var page strings.Builder
+	if err := views.UIRequestCardView(items[0], "run-1", true).Render(t.Context(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(page.String(), `type="password"`) || strings.Contains(page.String(), "<textarea") {
+		t.Fatalf("the secret is typed in the open: %s", page.String())
+	}
+	view, ok := rec.resolveUI("s1", "hunter2-xyz", true)
+	if !ok || view.UI.Value != "" {
+		t.Fatalf("resolved card = %+v, want no value", view.UI)
 	}
 }

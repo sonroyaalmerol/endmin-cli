@@ -347,6 +347,9 @@ func (a *ui) reloadCommand() tea.Cmd {
 		if primary := a.primaryModel(); primary != "" {
 			a.model = primary
 		}
+		if a.run == nil && a.workflowPick == "" {
+			a.resetWorkflow()
+		}
 	}
 	a.notice("info", "reloaded; restart-scoped settings need a restart")
 	cmds = append(cmds, a.commitCmd())

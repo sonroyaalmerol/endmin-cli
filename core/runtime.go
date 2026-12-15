@@ -850,6 +850,24 @@ func (h *Host) profileFor(sessionID string) *agent.AgyProfile {
 
 // closeRuntimes unsubscribes every runtime the run started and closes them,
 // releasing backend-owned resources once per runtime.
+// restartRuntimes ends every agent process the manager started, so the next
+// session starts a new one. Agents such as agy read the bridge's tool list
+// once per process; a process kept across a workflow switch would go on
+// showing the model the tools of the type before it.
+func (h *Host) restartRuntimes(ctx context.Context) error {
+	if h.opts.Runtimes == nil {
+		return nil
+	}
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTimeout)
+	defer cancel()
+	err := h.closeRuntimes(closeCtx)
+	h.runtimesMu.Lock()
+	h.runtimes = make(map[string]*hostRuntime, 2)
+	h.runtimeOrder = nil
+	h.runtimesMu.Unlock()
+	return err
+}
+
 func (h *Host) closeRuntimes(ctx context.Context) error {
 	entries := h.allRuntimes()
 	for _, hr := range entries {

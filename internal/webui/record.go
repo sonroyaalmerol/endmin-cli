@@ -41,6 +41,7 @@ type record struct {
 	uiRequests      map[string]*item
 	stage           int
 	stageName       string
+	workflow        string
 	mode            string
 	model           string
 	effort          string
@@ -208,6 +209,9 @@ func (r *record) apply(ev core.Event) {
 		r.addNoticeLocked(at, "session", sessionStartTitle(value), "")
 	case sessionUpdateData:
 		r.applySessionUpdateLocked(at, value)
+	case core.WorkflowInfo:
+		r.workflow = value.Title
+		r.stageName = ""
 	case modelUpdateData:
 		r.model = value.Model
 	case effortUpdateData:
@@ -625,6 +629,7 @@ func (r *record) applyUIRequestLocked(at time.Time, value uiRequestData) {
 		Title:     value.Title,
 		Content:   value.Content,
 		Options:   append([]string(nil), value.Options...),
+		Other:     value.Other,
 	}
 	it.Time = at
 	it.Updated = r.seq
@@ -746,6 +751,10 @@ func (r *record) resolveUI(reqID, value string, ok bool) (itemView, bool) {
 	it.UI.Resolved = true
 	it.UI.Cancelled = !ok
 	it.UI.Value = value
+	if it.UI.Kind == uiKindSecret {
+		// The host's vault holds the secret; the page must not.
+		it.UI.Value = ""
+	}
 	it.UI.Expired = false
 	delete(r.uiRequests, reqID)
 	r.seq++
@@ -846,6 +855,7 @@ func (r *record) statusLocked() statusView {
 		RunID:            r.runID,
 		Stage:            r.stage,
 		StageName:        r.stageName,
+		Workflow:         r.workflow,
 		Mode:             r.mode,
 		Model:            r.model,
 		Effort:           r.effort,
@@ -1133,6 +1143,7 @@ const (
 	eventPermissionResolved = "permission_resolved"
 	eventError              = "error"
 	eventStageUpdate        = "stage_update"
+	eventWorkflowUpdate     = "workflow_update"
 	eventModelUpdate        = "model_update"
 	eventEffortUpdate       = "effort_update"
 	eventToolsUpdate        = "tools_update"
@@ -1335,7 +1346,11 @@ type uiRequestData struct {
 	Title     string   `json:"title"`
 	Options   []string `json:"options"`
 	Content   string   `json:"content"`
+	Other     bool     `json:"other"`
 }
+
+// uiKindSecret is a request for a value that is never shown or kept here.
+const uiKindSecret = "secret"
 
 type checkStartedData struct {
 	Run    string   `json:"run"`
@@ -1418,6 +1433,8 @@ func decodeEvent(ev core.Event) any {
 		return decodeInto[modeUpdateData](raw, fallback)
 	case eventStageUpdate:
 		return decodeInto[stageUpdateData](raw, fallback)
+	case eventWorkflowUpdate:
+		return decodeInto[core.WorkflowInfo](raw, fallback)
 	case eventSessionStart:
 		return decodeInto[sessionStartData](raw, fallback)
 	case eventSessionUpdate:

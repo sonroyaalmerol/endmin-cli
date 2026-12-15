@@ -92,6 +92,7 @@ type StatusView struct {
 	Status           string
 	Stage            int
 	StageName        string
+	Workflow         string
 	Mode             string
 	Model            string
 	Effort           string
@@ -483,6 +484,8 @@ type UIRequestCard struct {
 	Title     string
 	Content   string
 	Options   []string
+	// Other lets the operator type an answer instead of picking an option.
+	Other     bool
 	Resolved  bool
 	Cancelled bool
 	Expired   bool
@@ -561,6 +564,18 @@ func (s StatusView) StageTitle() string {
 		return "—"
 	}
 	return strings.ToUpper(name[:1]) + name[1:]
+}
+
+// WorkflowStage names the workflow type and, when it has stages, the current
+// one: "Coding · Research" or "Ops".
+func (s StatusView) WorkflowStage() string {
+	switch {
+	case s.Workflow == "":
+		return s.StageTitle()
+	case strings.TrimSpace(s.StageName) == "":
+		return s.Workflow
+	}
+	return s.Workflow + " · " + s.StageTitle()
 }
 
 func (s StatusView) TokensLabel() string {

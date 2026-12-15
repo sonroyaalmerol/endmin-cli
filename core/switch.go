@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -21,13 +22,24 @@ var (
 
 const (
 	switchedFmt       = "Switched to the %s workflow. A new session started with its tools and instructions."
+	autoSwitchedFmt   = "Using the %s workflow: %s\n/" + CmdSwitchWorkflow + " %s to go back."
 	alreadyFmt        = "Already in the %s workflow."
 	onlyTypeFmt       = "The %s workflow is the only one available."
+	foreignCommandFmt = "/%s is not a command of the %s workflow; use /%s to change workflows"
 	pickTypeTitle     = "Switch to which workflow?"
-	suggestTitleFmt   = "This request fits the %s workflow better: %s\nSwitch from the %s workflow?"
+	suggestTitleFmt   = "This request fits the %s workflow better: %s\nSwitch from the %s workflow? A new session starts there, without this conversation."
 	suggestSwitchFmt  = "Switch to %s"
 	suggestStayFmt    = "Stay in %s"
-	routeMinimumWords = 4
+	confirmTitleFmt   = "%s is still working. Stop it and switch to %s?"
+	confirmCarryFmt   = "Stop, and continue this request in %s"
+	confirmSwitchFmt  = "Stop, and switch without the request"
+	typeOptionFmt     = "%s: %s"
+	routeFailedFmt    = "Could not check which workflow fits, so this stays in %s: %s\nUse /%s to change it."
+	routeStatusKey    = "workflow-route"
+	routeStatusText   = "choosing the workflow…"
+	// routeMinimumWords is the shortest later prompt worth a classifier call;
+	// shorter ones are answers such as "yes" or "go on".
+	routeMinimumWords = 3
 )
 
 // workflowRouter picks the workflow type that best fits a request; see
@@ -36,91 +48,247 @@ type workflowRouter interface {
 	Route(ctx context.Context, task, current string, choices []llm.RouteChoice) (string, string, error)
 }
 
+// WorkflowInfo is the workflow type a session runs, as EventWorkflowUpdate
+// reports it.
+type WorkflowInfo struct {
+	Name  string `json:"name"`
+	Title string `json:"title"`
+}
+
+func (h *Host) emitWorkflow() {
+	name := h.driver.typeName()
+	h.emit(EventWorkflowUpdate, h.SessionID(), WorkflowInfo{Name: name, Title: titleOf(name)})
+}
+
+func (h *Host) typeHasCommand(name string) bool {
+	return slices.ContainsFunc(h.describe().Commands, func(c coding.CommandSpec) bool { return c.Name == name })
+}
+
+// startTask begins the session's first message. Nothing is lost by moving
+// now, so when another workflow type clearly fits better the session switches
+// without asking and says why. A type with a run command starts a run; one
+// without answers the message directly.
+func (h *Host) startTask(ctx context.Context, text string) error {
+	h.lastRequest.Store(&text)
+	current := h.driver.typeName()
+	if !h.opts.TypeChosen && h.canRoute(text) {
+		if pick, reason := h.route(ctx, text); pick != current {
+			if err := h.switchWorkflow(ctx, pick, false); err != nil {
+				h.Notify(LevelWarning, err.Error())
+			} else {
+				h.Notify(LevelInfo, fmt.Sprintf(autoSwitchedFmt, titleOf(pick), reason, current))
+			}
+		}
+	}
+	if h.typeHasCommand(coding.CmdWorkflow) {
+		return h.runCommand(ctx, coding.CmdWorkflow, text)
+	}
+	h.queue.recordSent(text)
+	return h.turn(ctx, text)
+}
+
 // switchWorkflow moves the session to the workflow type named name. It runs
-// on the queue loop between turns, refuses while a run or worker is active,
-// and starts a fresh agent session so the new type's prompt and tools apply.
-func (h *Host) switchWorkflow(ctx context.Context, name string) error {
+// on the queue loop between turns and starts a fresh agent session so the new
+// type's prompt and tools apply. It refuses while a run or worker is active
+// unless the user agreed to end it. When the new session cannot start, the
+// session stays in the type it was in.
+func (h *Host) switchWorkflow(ctx context.Context, name string, endRun bool) error {
 	wt, err := LookupType(name)
 	if err != nil {
 		return err
 	}
-	if wt.Name == h.driver.typeName() {
-		h.Notify("info", fmt.Sprintf(alreadyFmt, wt.Title))
+	previous := h.driver.typeName()
+	if wt.Name == previous {
 		return nil
 	}
-	if h.sess.state().Live {
-		return ErrSwitchDuringRun
+	if !endRun {
+		if h.sess.state().Live {
+			return ErrSwitchDuringRun
+		}
+		if h.jobs.pending() != nil {
+			return ErrSwitchDuringJob
+		}
 	}
-	if h.jobs.pending() != nil {
-		return ErrSwitchDuringJob
+	oldType, err := LookupType(previous)
+	if err != nil {
+		return err
 	}
 	driver, err := h.newDriver(wt)
 	if err != nil {
 		return err
 	}
-	closeErr := h.useType(wt, driver).Close()
+	old := h.useType(wt, driver)
+	// Frontends drop the old type's stage and status on this event, so it
+	// goes out before the new session reports its own.
+	h.emitWorkflow()
+	if err := h.restartRuntimes(ctx); err != nil {
+		h.log.Warn("workflow: stop the agent before switching", "error", err)
+	}
 	if _, err := h.NewSession(ctx, coding.NewSessionSpec{}); err != nil {
-		return errors.Join(closeErr, err)
+		failed := h.useType(oldType, old)
+		h.emitWorkflow()
+		_, backErr := h.NewSession(ctx, coding.NewSessionSpec{})
+		return errors.Join(err, backErr, failed.Close())
 	}
 	h.driver.OnSessionStart(ctx)
-	h.Notify("info", fmt.Sprintf(switchedFmt, wt.Title))
-	return closeErr
+	return old.Close()
 }
 
-// switchWorkflowCommand runs /switch-workflow. Without a type it lets the user
-// pick one.
-func (h *Host) switchWorkflowCommand(ctx context.Context, args string) error {
-	name := strings.TrimSpace(args)
-	if name != "" {
-		return h.switchWorkflow(ctx, name)
+// finishSwitch carries out a switch the user agreed to, and hands request to
+// the new type when there is one.
+func (h *Host) finishSwitch(ctx context.Context, name, request string) error {
+	previous := h.driver.typeName()
+	if err := h.switchWorkflow(ctx, name, true); err != nil {
+		return err
 	}
-	types := Types()
+	// The user left that type on purpose, so do not offer to go back to it.
+	h.declinedTypes[previous] = true
+	delete(h.declinedTypes, name)
+	h.Notify("success", fmt.Sprintf(switchedFmt, titleOf(name)))
+	if request != "" {
+		h.deliverInput(ctx, request, DeliverAsFollowUp)
+	}
+	return nil
+}
+
+// requestSwitch answers /switch-workflow. It runs beside the queue loop, so
+// the question shows at once even in the middle of a turn; the switch itself
+// is queued. A second request while the first is on screen is ignored.
+func (h *Host) requestSwitch(args string) {
+	if !h.switching.CompareAndSwap(false, true) {
+		return
+	}
+	started := h.spawn(func() {
+		defer h.switching.Store(false)
+		if err := h.askSwitch(h.driverCtx, strings.ToLower(strings.TrimSpace(args))); err != nil {
+			h.emitError(h.SessionID(), err.Error())
+		}
+	})
+	if !started {
+		h.switching.Store(false)
+	}
+}
+
+func (h *Host) askSwitch(ctx context.Context, name string) error {
 	current := h.driver.typeName()
-	if len(types) < 2 {
-		h.Notify("info", fmt.Sprintf(onlyTypeFmt, titleOf(current)))
+	if name == "" {
+		pick, ok := h.pickType(ctx, current)
+		if !ok {
+			return nil
+		}
+		name = pick
+	}
+	wt, err := LookupType(name)
+	if err != nil {
+		return err
+	}
+	if wt.Name == current {
+		h.Notify(LevelInfo, fmt.Sprintf(alreadyFmt, wt.Title))
 		return nil
+	}
+	item := queueItem{switchTo: wt.Name}
+	if h.sess.state().Live || h.jobs.pending() != nil || !h.queue.isIdle() {
+		if !h.HasUI() {
+			return ErrSwitchDuringRun
+		}
+		carry := fmt.Sprintf(confirmCarryFmt, wt.Title)
+		answer, ok := h.Select(ctx, fmt.Sprintf(confirmTitleFmt, titleOf(current), wt.Title),
+			[]string{carry, confirmSwitchFmt, fmt.Sprintf(suggestStayFmt, titleOf(current))})
+		if !ok || (answer != carry && answer != confirmSwitchFmt) {
+			return nil
+		}
+		if request := h.lastRequest.Load(); answer == carry && request != nil {
+			item.text = *request
+		}
+		if err := h.Abort(ctx); err != nil {
+			return err
+		}
+	}
+	h.enqueue(item)
+	return nil
+}
+
+// pickType lets the user choose a workflow type from a list that says what
+// each is for.
+func (h *Host) pickType(ctx context.Context, current string) (string, bool) {
+	types := Types()
+	if len(types) < 2 {
+		h.Notify(LevelInfo, fmt.Sprintf(onlyTypeFmt, titleOf(current)))
+		return "", false
 	}
 	options := make([]string, 0, len(types))
 	for _, t := range types {
-		label := t.Name
-		if t.Name == current {
-			label += " (current)"
-		}
-		options = append(options, label)
+		options = append(options, TypeLabel(t, current))
 	}
 	answer, ok := h.Select(ctx, pickTypeTitle, options)
 	if !ok {
-		return nil
+		return "", false
 	}
-	return h.switchWorkflow(ctx, strings.TrimSuffix(answer, " (current)"))
+	if i := slices.Index(options, answer); i >= 0 {
+		return types[i].Name, true
+	}
+	return "", false
 }
 
-// shouldRoute says whether a typed prompt is worth asking the classifier
-// about: there is another type to move to, someone to ask, no run to
-// interrupt, and enough words to judge.
-func (h *Host) shouldRoute(text string) bool {
-	trimmed := strings.TrimSpace(text)
+// TypeLabel is how a workflow type reads in a list to pick from.
+func TypeLabel(t Type, current string) string {
+	title := t.Title
+	if t.Name == current {
+		title += " (current)"
+	}
+	return fmt.Sprintf(typeOptionFmt, title, t.Description)
+}
+
+// canRoute says whether text is worth asking the classifier about: there is
+// another type to move to, someone to see the switch, and no run to
+// interrupt.
+func (h *Host) canRoute(text string) bool {
 	return len(Types()) > 1 &&
 		h.HasUI() &&
-		!strings.HasPrefix(trimmed, "/") &&
-		len(strings.Fields(trimmed)) >= routeMinimumWords &&
+		!strings.HasPrefix(strings.TrimSpace(text), "/") &&
 		!h.sess.state().Live
 }
 
-// routeInput asks the classifier whether another workflow type fits text
-// better, offers the switch when it does, and then delivers text as typed.
-// A type the user turned down is not offered again in this session.
+// shouldRoute is canRoute for a later prompt, which also needs enough words
+// to be a request of its own.
+func (h *Host) shouldRoute(text string) bool {
+	return h.canRoute(text) && len(strings.Fields(text)) >= routeMinimumWords
+}
+
+// route asks the classifier which type fits text, showing that it is being
+// asked. The current type is the answer whenever the classifier fails.
+func (h *Host) route(ctx context.Context, text string) (pick, reason string) {
+	current := h.driver.typeName()
+	h.SetStatus(routeStatusKey, routeStatusText)
+	defer h.SetStatus(routeStatusKey, "")
+	pick, reason, err := h.workflowRouter().Route(ctx, text, current, routeChoices())
+	if err != nil {
+		h.log.Warn("workflow: choose the workflow type", "error", err)
+		h.routeFailed.Do(func() {
+			h.Notify(LevelWarning, fmt.Sprintf(routeFailedFmt, titleOf(current), err, CmdSwitchWorkflow))
+		})
+		return current, ""
+	}
+	h.log.Info("workflow: chose the workflow type", "current", current, "pick", pick, "reason", reason)
+	return pick, reason
+}
+
+// routeInput checks a later prompt against the other workflow types. A
+// switch would drop the conversation so far, so it asks first, and a type the
+// user turned down is not offered again in this session.
 func (h *Host) routeInput(ctx context.Context, text, deliverAs string) {
 	current := h.driver.typeName()
-	pick, reason, err := h.workflowRouter().Route(ctx, text, current, routeChoices())
-	if err == nil && pick != current && !h.declinedTypes[pick] {
+	pick, reason := h.route(ctx, text)
+	if pick != current && !h.declinedTypes[pick] {
 		switchTo := fmt.Sprintf(suggestSwitchFmt, titleOf(pick))
 		answer, ok := h.Select(ctx, fmt.Sprintf(suggestTitleFmt, titleOf(pick), reason, titleOf(current)),
 			[]string{switchTo, fmt.Sprintf(suggestStayFmt, titleOf(current))})
 		switch {
 		case ok && answer == switchTo:
-			if err := h.switchWorkflow(ctx, pick); err != nil {
+			if err := h.switchWorkflow(ctx, pick, false); err != nil {
 				h.emitError(h.SessionID(), err.Error())
+			} else {
+				h.Notify("success", fmt.Sprintf(switchedFmt, titleOf(pick)))
 			}
 		default:
 			h.declinedTypes[pick] = true

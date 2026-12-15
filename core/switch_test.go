@@ -3,16 +3,21 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/ops"
 )
 
 const opsPrompt = "You run the ops workflow."
@@ -226,5 +231,169 @@ func TestRoutingNeedsAnotherWorkflowType(t *testing.T) {
 	f.host.router = router
 	if f.host.shouldRoute("restart the nginx service on the staging box") {
 		t.Fatal("a session with one workflow type must not ask the classifier")
+	}
+}
+
+// classifierServer is an OpenAI-compatible provider whose model routes every
+// request to pick.
+func classifierServer(t *testing.T, pick string) string {
+	t.Helper()
+	reply, err := json.Marshal(map[string]any{"choices": []any{map[string]any{
+		"finish_reason": "stop",
+		"message":       map[string]any{"role": "assistant", "content": `{"workflow":"` + pick + `","confident":true,"reason":"it logs in to a server"}`},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write(reply); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// startRouted starts a run the way a frontend does, through Core, with a
+// classifier that answers ops.
+func startRouted(t *testing.T, mutate func(*Task)) (*Run, *testkit.ACPHost) {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := settings.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	config, err := json.Marshal(map[string]any{
+		"providers": map[string]any{"router": map[string]any{"baseURL": classifierServer(t, "ops")}},
+		"roles":     map[string]any{"classifier": []string{"router/small"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetModelConfig(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetSecret(settings.ProviderSecretName("router"), "test-key"); err != nil {
+		t.Fatal(err)
+	}
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: time.Millisecond})
+	c, err := New(WithAgentDir(dir), WithSettings(store), WithStarter(starter.Starter()), WithCancelGrace(500*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close(context.Background()) })
+	task := Task{Text: "i want you to ssh into root@router.example", Cwd: testkit.GitRepo(t), Interactive: true}
+	if mutate != nil {
+		mutate(&task)
+	}
+	run, err := c.StartRun(t.Context(), task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 20*time.Second, func() bool { return len(starter.Fake().Prompts()) > 0 }, "the first message to reach an agent")
+	return run, starter
+}
+
+func TestTheFirstMessageMovesTheSessionToTheWorkflowItFits(t *testing.T) {
+	run, starter := startRouted(t, nil)
+	if got := run.State().Workflow.WorkflowType; got != ops.Name {
+		t.Fatalf("workflow type = %q, want ops", got)
+	}
+	sessions := starter.Fake().NewSessions()
+	last := sessions[len(sessions)-1].Meta
+	if last == nil || last.Antigravity == nil || !strings.Contains(last.Antigravity.SystemPrompt.Append, "# Ops workflow") {
+		t.Fatalf("the session answering the message does not have the ops prompt: %+v", last)
+	}
+	if starter.Starts() != 2 {
+		t.Fatalf("agent processes = %d, want a new one so the model gets the ops tool list", starter.Starts())
+	}
+	if got := run.Checkpoint().WorkflowType; got != ops.Name {
+		t.Fatalf("checkpoint workflow type = %q, want ops so a resume returns to it", got)
+	}
+	if got := run.State().Status; got == StatusFailed {
+		t.Fatal("stopping the first agent process marked the run failed")
+	}
+	// The frontend learns the starting type and then the switch.
+	var seen []string
+	timeout := time.After(10 * time.Second)
+	for len(seen) < 2 {
+		select {
+		case event := <-run.Events():
+			if info, ok := event.Data.(WorkflowInfo); ok {
+				seen = append(seen, info.Title)
+			}
+		case <-timeout:
+			t.Fatalf("workflow updates = %v, want Coding then Ops", seen)
+		}
+	}
+	if !slices.Equal(seen, []string{"Coding", "Ops"}) {
+		t.Fatalf("workflow updates = %v", seen)
+	}
+}
+
+func TestTheFirstMessageStaysWhereTheCallerPutIt(t *testing.T) {
+	for name, mutate := range map[string]func(*Task){
+		"a chosen type":   func(task *Task) { task.WorkflowType = TypeCoding },
+		"nobody watching": func(task *Task) { task.Interactive = false },
+	} {
+		t.Run(name, func(t *testing.T) {
+			run, _ := startRouted(t, mutate)
+			if got := run.State().Workflow.WorkflowType; got != TypeCoding {
+				t.Fatalf("workflow type = %q, want coding", got)
+			}
+		})
+	}
+}
+
+func TestASessionCanStartInOps(t *testing.T) {
+	run, starter := startRouted(t, func(task *Task) { task.WorkflowType = ops.Name })
+	if got := run.State().Workflow.WorkflowType; got != ops.Name {
+		t.Fatalf("workflow type = %q, want ops", got)
+	}
+	if prompts := starter.Fake().Prompts(); len(prompts) != 1 {
+		t.Fatalf("prompts = %d, want the message once", len(prompts))
+	}
+}
+
+func TestSwitchingMidRunStopsItAndCarriesTheRequest(t *testing.T) {
+	driver := withOpsType(t)
+	answers := &selectAnswerer{prefix: "Stop, and continue"}
+	f := newFixture(t, func(opts *Options) { opts.HasUI = true; opts.TypeChosen = true; opts.Events = answers.sink })
+	answers.mu.Lock()
+	answers.host = f.host
+	answers.mu.Unlock()
+	if err := f.host.Start("ssh into the router"); err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 10*time.Second, func() bool { return f.host.sess.state().Live }, "the coding run to start")
+
+	if err := f.host.Input(t.Context(), "/switch-workflow ops", DeliverAsSteer); err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 10*time.Second, func() bool { inputs, _ := driver.snapshot(); return len(inputs) == 1 }, "the request to reach ops")
+	if inputs, _ := driver.snapshot(); inputs[0] != "ssh into the router" {
+		t.Fatalf("ops received %q", inputs[0])
+	}
+	if f.host.sess.state().Live {
+		t.Fatal("the coding run is still live")
+	}
+	if shown := answers.shown(); len(shown) != 1 || !strings.Contains(shown[0], "Coding is still working") {
+		t.Fatalf("questions = %q", shown)
+	}
+}
+
+func TestTheWorkflowSettingOffersEveryType(t *testing.T) {
+	store, err := settings.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	for _, typ := range Types() {
+		if err := store.Set("default.workflow", typ.Name); err != nil {
+			t.Errorf("default.workflow = %s: %v", typ.Name, err)
+		}
 	}
 }

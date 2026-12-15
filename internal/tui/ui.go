@@ -124,43 +124,47 @@ type ui struct {
 	total  int
 	follow bool
 
-	tr          *Chat
-	common      *Common
-	md          *Markdown
-	ed          editor
-	comp        *completer
-	overlay     Overlay
-	pick        pickState
-	askSpec     askHooks
-	permPrompt  *permissionPromptData
-	prompts     []promptRequest
-	uiActive    *uiRequestData
-	uiDraft     string
-	filesFn     func(ctx context.Context, cwd string) ([]string, error)
-	branchFn    func(cwd string) string
-	listenHook  func(sub *core.Subscription) tea.Cmd
-	parent      context.Context
-	cancel      context.CancelFunc
-	animArmed   bool
-	animGen     int
-	now         func() time.Time
-	files       []string
-	branch      string
-	stage       string
-	usage       *usageData
-	cacheExpiry time.Time
-	cacheWake   time.Time
-	quota       []core.Quota
-	efforts     map[string][]string
-	quotaWarned map[string]int
-	quotaKey    string
-	workerModel string
-	expandTools bool
-	hideThink   bool
-	exitArmed   bool
-	quitting    bool
-	mouse       bool
-	startupPin  bool
+	tr         *Chat
+	common     *Common
+	md         *Markdown
+	ed         editor
+	comp       *completer
+	overlay    Overlay
+	pick       pickState
+	askSpec    askHooks
+	permPrompt *permissionPromptData
+	prompts    []promptRequest
+	uiActive   *uiRequestData
+	uiDraft    string
+	filesFn    func(ctx context.Context, cwd string) ([]string, error)
+	branchFn   func(cwd string) string
+	listenHook func(sub *core.Subscription) tea.Cmd
+	parent     context.Context
+	cancel     context.CancelFunc
+	animArmed  bool
+	animGen    int
+	now        func() time.Time
+	files      []string
+	branch     string
+	stage      string
+	// workflow is the type the session runs, or will start in; workflowPick
+	// is set when the user chose it for the session not started yet.
+	workflow     string
+	workflowPick string
+	usage        *usageData
+	cacheExpiry  time.Time
+	cacheWake    time.Time
+	quota        []core.Quota
+	efforts      map[string][]string
+	quotaWarned  map[string]int
+	quotaKey     string
+	workerModel  string
+	expandTools  bool
+	hideThink    bool
+	exitArmed    bool
+	quitting     bool
+	mouse        bool
+	startupPin   bool
 
 	selAnchor cell
 	selEnd    cell
@@ -217,6 +221,7 @@ func New(ctx context.Context, opts Options) Model {
 	}
 	a.branch = a.branchFn(a.opts.Cwd)
 	a.mouse = a.settingValue("tui.mouse") != "off"
+	a.resetWorkflow()
 	a.common = &Common{Styles: &a.st, Cwd: a.opts.Cwd, Home: a.opts.Home}
 	a.md = NewMarkdown(a.st)
 	a.tr = NewChat(a.common)

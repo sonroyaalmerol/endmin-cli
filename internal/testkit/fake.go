@@ -480,6 +480,7 @@ func nonNegative(d time.Duration) time.Duration {
 type ACPHost struct {
 	mu             sync.Mutex
 	fake           *FakeACP
+	starts         int
 	script         *Script
 	resumeDisabled bool
 }
@@ -492,6 +493,13 @@ func (h *ACPHost) Fake() *FakeACP {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.fake
+}
+
+// Starts is how many agent processes were started.
+func (h *ACPHost) Starts() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.starts
 }
 
 func (h *ACPHost) DisableResume() {
@@ -522,6 +530,7 @@ func (h *ACPHost) Starter() acp.Starter {
 		fake := NewFakeACP(conn)
 		h.mu.Lock()
 		h.fake = fake
+		h.starts++
 		script := h.script
 		resumeDisabled := h.resumeDisabled
 		h.mu.Unlock()

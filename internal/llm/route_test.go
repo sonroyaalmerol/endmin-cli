@@ -25,8 +25,8 @@ func routeWith(t *testing.T, replies ...string) (string, string, int) {
 	}
 	checker := llm.NewScopeChecker(scopeConfig("zai/router"), models)
 	pick, reason, err := checker.Route(t.Context(), "restart nginx on staging", "coding", routeChoices)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil && pick != "coding" {
+		t.Fatalf("Route = %q with error %v; a failed check must keep the current type", pick, err)
 	}
 	return pick, reason, calls
 }

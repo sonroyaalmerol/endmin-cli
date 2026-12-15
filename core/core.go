@@ -49,6 +49,10 @@ type Task struct {
 	Effort       string   `json:"effort,omitempty"`
 	Resume       *Resume  `json:"resume,omitempty"`
 	WorkflowType string   `json:"workflowType,omitempty"`
+	// Interactive says someone is there to answer questions: the frontend
+	// shows ui_request events and answers them with RespondUI. Without it
+	// every question, approval and secret prompt is refused at once.
+	Interactive bool `json:"interactive,omitempty"`
 }
 
 type Model struct {
@@ -342,6 +346,8 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		Runtimes:      rm,
 		Registry:      reg,
 		WorkflowType:  defaults.workflowType,
+		TypeChosen:    task.WorkflowType != "",
+		HasUI:         task.Interactive,
 	}
 	if c.opts.settings != nil {
 		client := llm.NewWebClient()

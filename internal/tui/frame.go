@@ -575,6 +575,7 @@ func (a *ui) footerState() footerState {
 		home:     a.opts.Home,
 		branch:   a.branch,
 		stage:    a.stage,
+		workflow: a.workflow,
 		model:    a.model,
 		primary:  a.primary,
 		effort:   a.effort,
@@ -591,6 +592,7 @@ type footerState struct {
 	home       string
 	branch     string
 	stage      string
+	workflow   string
 	model      string
 	primary    string
 	effort     string
@@ -631,7 +633,21 @@ func (f footerState) render(lay Layout, st Styles) string {
 	return strings.Join(lines, "\n")
 }
 
+// cwdLine leads with the workflow type, which stays when the width is too
+// small for the rest.
 func (f footerState) cwdLine(compact bool, width int, st Styles) string {
+	badge := f.workflowBadge(st)
+	if badge == "" {
+		return f.placeLine(compact, width, st)
+	}
+	rest := width - ansi.StringWidth(badge) - ColumnGap
+	if rest < 1 {
+		return Fit(badge, width)
+	}
+	return badge + strings.Repeat(" ", ColumnGap) + f.placeLine(compact, rest, st)
+}
+
+func (f footerState) placeLine(compact bool, width int, st Styles) string {
 	short := ShortenHome(f.cwd, f.home)
 	withBranch := short
 	if f.branch != "" {
@@ -649,6 +665,9 @@ func (f footerState) cwdLine(compact bool, width int, st Styles) string {
 
 func (f footerState) shortLine(width int, st Styles) string {
 	left := st.Footer.Cwd.Render(ShortenHome(f.cwd, f.home))
+	if badge := f.workflowBadge(st); badge != "" {
+		left = badge + strings.Repeat(" ", ColumnGap) + left
+	}
 	right := f.modelLabel()
 	text, style := f.context(st)
 	if text != "" {

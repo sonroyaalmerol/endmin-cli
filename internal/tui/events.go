@@ -261,6 +261,10 @@ func (a *ui) handleEvent(ev core.Event) {
 		if value, ok := data.(cacheStateData); ok && value.ExpiresAt > 0 {
 			a.cacheExpiry = value.expiry()
 		}
+	case eventWorkflowUpdate:
+		if value, ok := data.(workflowUpdateData); ok && value.Name != "" {
+			a.applyWorkflow(value)
+		}
 	case eventStageUpdate:
 		if value, ok := data.(stageUpdateData); ok && value.Name != "" {
 			a.stage = value.Name
@@ -404,6 +408,7 @@ const (
 	eventPermissionResolved = "permission_resolved"
 	eventError              = "error"
 	eventStageUpdate        = "stage_update"
+	eventWorkflowUpdate     = "workflow_update"
 	eventModelUpdate        = "model_update"
 	eventEffortUpdate       = "effort_update"
 	eventToolsUpdate        = "tools_update"
@@ -672,6 +677,8 @@ func decode(ev core.Event) any {
 		return decodeInto[modeUpdateData](raw, fallback)
 	case eventStageUpdate:
 		return decodeInto[stageUpdateData](raw, fallback)
+	case eventWorkflowUpdate:
+		return decodeInto[workflowUpdateData](raw, fallback)
 	case eventSessionStart:
 		return decodeInto[sessionStartData](raw, fallback)
 	case eventSessionUpdate:

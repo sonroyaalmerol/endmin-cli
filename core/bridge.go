@@ -148,6 +148,11 @@ func (b *bridgeHandler) Tools() []coding.MCPTool {
 	}
 	if set, ok := b.host.cwdWorkspace(); ok {
 		for _, tool := range set.tools {
+			// A type that never uses a workspace tool, such as ops and its
+			// shell, does not offer it only to refuse the call.
+			if !b.host.toolKnown(workspaceCanonical(tool.Name)) {
+				continue
+			}
 			specs[tool.Name] = coding.MCPTool{Name: tool.Name, Description: tool.Description, InputSchema: tool.Parameters}
 		}
 	}

@@ -41,9 +41,9 @@ type routePick struct {
 }
 
 // Route asks the classifier which of choices best fits task while the
-// session runs the type named current. It returns current, with no error,
-// whenever the classifier is unavailable or unsure, so a failed check never
-// moves a session.
+// session runs the type named current. It returns current whenever the
+// classifier is unavailable or unsure, so a failed check never moves a
+// session; the error then says why it failed.
 func (c *ScopeChecker) Route(ctx context.Context, task, current string, choices []RouteChoice) (string, string, error) {
 	if c == nil || c.Models == nil || len(choices) < 2 {
 		return current, "", nil
@@ -82,7 +82,7 @@ func (c *ScopeChecker) Route(ctx context.Context, task, current string, choices 
 		},
 	})
 	if err != nil {
-		return current, "", nil
+		return current, "", err
 	}
 	return pick, reason, nil
 }

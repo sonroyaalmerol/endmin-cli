@@ -286,6 +286,9 @@ func (a *ui) selectedDialog(closed Dialog, action ActionSelect) tea.Cmd {
 	case id == dialogEffort:
 		a.removeDialog(id)
 		return a.applyEffort(action.Value)
+	case id == dialogWorkflow:
+		a.removeDialog(id)
+		return a.pickWorkflow(action.Value)
 	case id == dialogResume:
 		a.removeDialog(id)
 		a.pick = pickState{}

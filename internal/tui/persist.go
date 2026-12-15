@@ -370,6 +370,7 @@ func (a *ui) resumeFrom(path string) tea.Cmd {
 		a.journalFailed(journal.TurnEnd())
 		a.inTurn = false
 	}
+	a.workflow = core.NormalizeType(checkpoint.Checkpoint.WorkflowType)
 	task := core.Task{
 		Cwd:     a.opts.Cwd,
 		AddDirs: append([]string(nil), a.opts.AddDirs...),
@@ -520,6 +521,9 @@ func (a *ui) resetSession() {
 	a.uiDraft = ""
 	a.usage = nil
 	a.stage = ""
+	a.statuses = map[string]string{}
+	a.widgets = map[string][]string{}
+	a.resetWorkflow()
 	a.inTurn = false
 	a.sessionName = ""
 	a.pendingName = ""
@@ -596,6 +600,7 @@ func relativeTime(at time.Time) string {
 
 func (a *ui) sessionInfo() string {
 	lines := make([]string, 0, 10)
+	lines = append(lines, "workflow: "+workflowTitleOf(a.workflow))
 	if a.sessionName != "" {
 		lines = append(lines, "name: "+a.sessionName)
 	}
