@@ -7,12 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	settingspkg "github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"io"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 const (
@@ -59,13 +58,13 @@ type runHandle struct {
 }
 
 type RPCOptions struct {
-	Settings *settings.Store
+	Settings *settingspkg.Store
 	Model    string
 }
 
 type RPCServer struct {
 	core     *Core
-	settings *settings.Store
+	settings *settingspkg.Store
 	model    string
 	out      *encoder
 	ctx      context.Context

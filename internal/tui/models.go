@@ -11,7 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -41,7 +41,7 @@ func splitModelID(id string) (string, string, bool) {
 	return provider, rest, true
 }
 
-func mergeModels(backend []core.Model, catalog []configops.Model, pin, driver string) []modelRow {
+func mergeModels(backend []core.Model, catalog []settings.ConfigModel, pin, driver string) []modelRow {
 	rows := make([]modelRow, 0, len(backend)+len(catalog)+1)
 	seen := make(map[string]bool, len(backend)+len(catalog)+1)
 	add := func(id, name, description, provider string) {
@@ -69,8 +69,8 @@ func mergeModels(backend []core.Model, catalog []configops.Model, pin, driver st
 	for _, model := range backend {
 		add(model.ID, model.Name, model.Description, "")
 	}
-	sorted := append([]configops.Model(nil), catalog...)
-	slices.SortFunc(sorted, func(a, b configops.Model) int {
+	sorted := append([]settings.ConfigModel(nil), catalog...)
+	slices.SortFunc(sorted, func(a, b settings.ConfigModel) int {
 		if order := strings.Compare(a.Provider, b.Provider); order != 0 {
 			return order
 		}
@@ -244,7 +244,7 @@ func (a *ui) loadModels() tea.Cmd {
 		var (
 			backendModels []core.Model
 			backendErr    error
-			catalog       []configops.Model
+			catalog       []settings.ConfigModel
 			catalogErr    error
 			wg            sync.WaitGroup
 		)

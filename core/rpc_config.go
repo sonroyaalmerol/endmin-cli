@@ -1,9 +1,8 @@
 package core
 
 import (
-	"strings"
-
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"strings"
 )
 
 func (s *RPCServer) configStore(cmd command) (*settings.Store, bool) {

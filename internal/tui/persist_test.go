@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/session"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 )
@@ -59,11 +59,11 @@ func newPersistApp(t *testing.T, opts Options) (Model, *fakeBackend, *fakeRun) {
 	return m, backend, run
 }
 
-func waitForLog(t *testing.T, path string, cond func(session.Log) bool) session.Log {
+func waitForLog(t *testing.T, path string, cond func(settings.SessionLog) bool) settings.SessionLog {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		log, err := session.Read(path)
+		log, err := settings.ReadSession(path)
 		if err != nil {
 			t.Fatalf("session.Read: %v", err)
 		}
@@ -88,9 +88,9 @@ func appendSentinel(t *testing.T, m Model, text string) {
 	}
 }
 
-func waitSentinel(t *testing.T, path, text string) session.Log {
+func waitSentinel(t *testing.T, path, text string) settings.SessionLog {
 	t.Helper()
-	return waitForLog(t, path, func(log session.Log) bool {
+	return waitForLog(t, path, func(log settings.SessionLog) bool {
 		if len(log.Blocks) == 0 {
 			return false
 		}
@@ -100,7 +100,7 @@ func waitSentinel(t *testing.T, path, text string) session.Log {
 
 func savedBlocksOf(t *testing.T, path string) []savedBlock {
 	t.Helper()
-	log, err := session.Read(path)
+	log, err := settings.ReadSession(path)
 	if err != nil {
 		t.Fatalf("session.Read: %v", err)
 	}
@@ -116,7 +116,7 @@ func savedBlocksOf(t *testing.T, path string) []savedBlock {
 }
 
 func TestPersistFirstSubmitCreatesJournal(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	m, _, _ := newPersistApp(t, Options{Sessions: store})
 
 	m.ed.setValue("ship the parser")
@@ -126,7 +126,7 @@ func TestPersistFirstSubmitCreatesJournal(t *testing.T) {
 	}
 	path := m.journal.Path()
 
-	log := waitForLog(t, path, func(log session.Log) bool {
+	log := waitForLog(t, path, func(log settings.SessionLog) bool {
 		return len(log.Blocks) > 0 && len(log.Checkpoint) > 0
 	})
 	if log.Header.Title != "ship the parser" {
@@ -151,7 +151,7 @@ func TestPersistFirstSubmitCreatesJournal(t *testing.T) {
 	if m.journal != nil {
 		t.Fatal("/new should close the journal")
 	}
-	log = waitForLog(t, path, func(log session.Log) bool {
+	log = waitForLog(t, path, func(log settings.SessionLog) bool {
 		return log.Clean
 	})
 	if !log.Clean {
@@ -173,7 +173,7 @@ func TestPersistFirstSubmitCreatesJournal(t *testing.T) {
 }
 
 func TestPersistOutputAcceptedHandoff(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	m, _, _ := newPersistApp(t, Options{Sessions: store})
 	m.ed.setValue("ship the parser")
 	m = step(t, m, enterKey())
@@ -184,7 +184,7 @@ func TestPersistOutputAcceptedHandoff(t *testing.T) {
 	m = step(t, m, eventMsg{ev: outputAccepted(handoff)})
 	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
 
-	blocks := waitForLog(t, path, func(log session.Log) bool {
+	blocks := waitForLog(t, path, func(log settings.SessionLog) bool {
 		return len(log.Blocks) > 0 && savedBlocksContain(log.Blocks, "the handoff body")
 	}).Blocks
 	found := false
@@ -233,7 +233,7 @@ func savedBlocksContain(raws []json.RawMessage, want string) bool {
 }
 
 func TestContinueReplaysAndResumes(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	cwd := t.TempDir()
 	journal, err := store.Create(cwd, nil, "earlier prompt")
 	if err != nil {
@@ -316,7 +316,7 @@ func TestContinueReplaysAndResumes(t *testing.T) {
 }
 
 func TestResumeSelectorAndScope(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	cwdA := t.TempDir()
 	cwdB := t.TempDir()
 	first, err := store.Create(cwdA, nil, "alpha")
@@ -370,7 +370,7 @@ func TestResumeSelectorAndScope(t *testing.T) {
 }
 
 func TestResumeInUseSessionNotices(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	cwd := t.TempDir()
 	journal, err := store.Create(cwd, nil, "busy")
 	if err != nil {
@@ -409,7 +409,7 @@ func TestResumeInUseSessionNotices(t *testing.T) {
 }
 
 func TestContinueInUseSessionNotices(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	cwd := t.TempDir()
 	journal, err := store.Create(cwd, nil, "busy")
 	if err != nil {
@@ -454,7 +454,7 @@ func TestContinueInUseSessionNotices(t *testing.T) {
 // process takes the lock before resumeFrom runs, and Store.Open must still
 // report ErrInUse instead of starting a run on someone else's journal.
 func TestContinueTOCTOUOpenRaceNotices(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	cwd := t.TempDir()
 	journal, err := store.Create(cwd, nil, "busy")
 	if err != nil {
@@ -502,7 +502,7 @@ func TestContinueTOCTOUOpenRaceNotices(t *testing.T) {
 }
 
 func TestResumeSelectorEmpty(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	m, _, _ := newPersistApp(t, Options{Sessions: store})
 	m.ed.setValue("/resume")
 	m = step(t, m, enterKey())
@@ -515,7 +515,7 @@ func TestResumeSelectorEmpty(t *testing.T) {
 }
 
 func TestShutdownDuringTurnKeepsInterrupted(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	m, _, _ := newPersistApp(t, Options{Sessions: store})
 	m.ed.setValue("long task")
 	m = step(t, m, enterKey())
@@ -525,7 +525,7 @@ func TestShutdownDuringTurnKeepsInterrupted(t *testing.T) {
 	if m.journal != nil {
 		t.Fatal("shutdown should close the journal")
 	}
-	log := waitForLog(t, path, func(log session.Log) bool {
+	log := waitForLog(t, path, func(log settings.SessionLog) bool {
 		return log.Interrupted && log.Clean
 	})
 	if !log.Interrupted {
@@ -537,7 +537,7 @@ func TestShutdownDuringTurnKeepsInterrupted(t *testing.T) {
 }
 
 func TestResumeInUseKeepsCurrentSession(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	cwd := t.TempDir()
 	m, backend, run := newPersistApp(t, Options{Sessions: store, Cwd: cwd})
 	m.ed.setValue("current task")
@@ -602,7 +602,7 @@ func TestResumeInUseKeepsCurrentSession(t *testing.T) {
 }
 
 func TestNestedTurnsKeepJournalInterrupted(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	m, _, _ := newPersistApp(t, Options{Sessions: store})
 	m.ed.setValue("nested turns")
 	m = step(t, m, enterKey())
@@ -622,7 +622,7 @@ func TestNestedTurnsKeepJournalInterrupted(t *testing.T) {
 }
 
 func TestResumePromptWaitsForPicker(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	cwd := t.TempDir()
 	journal, err := store.Create(cwd, nil, "earlier prompt")
 	if err != nil {
@@ -662,7 +662,7 @@ func TestResumePromptWaitsForPicker(t *testing.T) {
 }
 
 func TestResumePromptSubmitsWhenPickerCancelled(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	cwd := t.TempDir()
 	journal, err := store.Create(cwd, nil, "earlier prompt")
 	if err != nil {
@@ -698,7 +698,7 @@ func TestSessionInfoCommand(t *testing.T) {
 		t.Fatalf("committed = %#v", m.committed)
 	}
 
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	m, _, _ = newPersistApp(t, Options{Sessions: store})
 	m.ed.setValue("hello")
 	m = step(t, m, enterKey())
@@ -720,7 +720,7 @@ func TestJournalCreateFailureNotices(t *testing.T) {
 	if err := os.WriteFile(blocked, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	store := &session.Store{Dir: blocked}
+	store := &settings.SessionStore{Dir: blocked}
 	m, backend, _ := newPersistApp(t, Options{Sessions: store})
 	m.ed.setValue("hello")
 	m = step(t, m, enterKey())
@@ -760,7 +760,7 @@ func TestIntegrationContinueReattachesTheSession(t *testing.T) {
 		}
 	})
 	cwd := testkit.GitRepo(t)
-	store := &session.Store{Dir: filepath.Join(agentDir, "sessions")}
+	store := &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")}
 	options := Options{
 		Backend:  CoreBackend(c),
 		Cwd:      cwd,

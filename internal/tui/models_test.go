@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 func modelIDsOf(rows []modelRow) []string {
@@ -24,7 +24,7 @@ func TestMergeModelsOrderAndDedupe(t *testing.T) {
 		{ID: "zai/next", Name: "Duplicate"},
 		{ID: "foo", Name: "foo"},
 	}
-	catalog := []configops.Model{
+	catalog := []settings.ConfigModel{
 		{ID: "zai/glm", Provider: "zai"},
 		{ID: "openai/gpt", Provider: "openai"},
 	}

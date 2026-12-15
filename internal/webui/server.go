@@ -9,7 +9,6 @@ import (
 	"time"
 
 	corepkg "github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -31,7 +30,7 @@ type Options struct {
 	Settings          *settings.Store
 	Restart           func() error
 	Tenant            *Tenant
-	AntigravityOAuth  *agyoauth.Source
+	AntigravityOAuth  *settings.AgySource
 	ProviderModels    *llm.ProviderLister
 	AgyModels         interface {
 		Models(context.Context) ([]spec.Model, error)
@@ -50,7 +49,7 @@ type Server struct {
 	tenantRoot string
 
 	agyMu          sync.Mutex
-	agyPending     *agyoauth.Pending
+	agyPending     *settings.AgyPending
 	providerTestMu sync.Mutex
 
 	modelsMu     sync.Mutex

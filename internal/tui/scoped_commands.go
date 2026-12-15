@@ -6,7 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -49,13 +49,13 @@ func scopedLabel(r spec.Role) string {
 	return r.String()
 }
 
-func slotByRole(slots []configops.Slot, r spec.Role) (configops.Slot, bool) {
+func slotByRole(slots []settings.ConfigSlot, r spec.Role) (settings.ConfigSlot, bool) {
 	for _, slot := range slots {
 		if slot.Name == r.String() {
 			return slot, true
 		}
 	}
-	return configops.Slot{}, false
+	return settings.ConfigSlot{}, false
 }
 
 // scopedInherits reports the pool a role falls back to when its own chain is
@@ -71,7 +71,7 @@ func scopedInherits(r spec.Role) (spec.Role, bool) {
 	}
 }
 
-func scopedEffective(r spec.Role, slots []configops.Slot, session string) string {
+func scopedEffective(r spec.Role, slots []settings.ConfigSlot, session string) string {
 	if slot, ok := slotByRole(slots, r); ok && len(slot.List) > 0 {
 		return strings.Join(slot.List, " → ")
 	}
@@ -101,7 +101,7 @@ func scopedHintFor(r spec.Role) string {
 }
 
 // scopedSlots reads the scoped pools from the model config.
-func (a *ui) scopedSlots() []configops.Slot {
+func (a *ui) scopedSlots() []settings.ConfigSlot {
 	svc := a.opts.Config
 	if svc == nil {
 		return nil
@@ -141,7 +141,7 @@ func (a *ui) scopedModelsCommand(arg string) tea.Cmd {
 	return nil
 }
 
-func (a *ui) openScopedList(slots []configops.Slot, cursor string) {
+func (a *ui) openScopedList(slots []settings.ConfigSlot, cursor string) {
 	a.scopedName = ""
 	a.chooseKeepID(dialogScoped, scopedTitle, scopedItems(slots, a.model), true, func(item selectorItem) tea.Cmd {
 		r, ok := spec.ParseRole(item.ID)
@@ -186,7 +186,7 @@ func (a *ui) returnToScopedList(cursor string) tea.Cmd {
 	return nil
 }
 
-func scopedItems(slots []configops.Slot, session string) []selectorItem {
+func scopedItems(slots []settings.ConfigSlot, session string) []selectorItem {
 	items := make([]selectorItem, 0, len(spec.AllRoles))
 	for _, r := range spec.AllRoles {
 		items = append(items, selectorItem{
@@ -310,7 +310,7 @@ func scopedKeyError(r spec.Role) string {
 	return "model must be " + scopedKeyFormat + " and must not be an antigravity model"
 }
 
-func (a *ui) chooseScopedAdd(r spec.Role, slot configops.Slot) tea.Cmd {
+func (a *ui) chooseScopedAdd(r spec.Role, slot settings.ConfigSlot) tea.Cmd {
 	a.scopedName = r.String()
 	items := scopedAddItems(a.scopedCandidates(r))
 	a.chooseKeepID(dialogScopedAdd, "Add to "+scopedLabel(r), items, true, func(item selectorItem) tea.Cmd {
@@ -333,7 +333,7 @@ func (a *ui) chooseScopedAdd(r spec.Role, slot configops.Slot) tea.Cmd {
 	return nil
 }
 
-func (a *ui) chooseScopedEntry(r spec.Role, slot configops.Slot, action string) tea.Cmd {
+func (a *ui) chooseScopedEntry(r spec.Role, slot settings.ConfigSlot, action string) tea.Cmd {
 	if len(slot.List) == 0 {
 		a.notice("info", scopedLabel(r)+" has no models")
 		return a.commitCmd()

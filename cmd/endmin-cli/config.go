@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"io"
 	"log/slog"
 	"maps"
@@ -13,8 +14,6 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 const configUsage = `config commands:

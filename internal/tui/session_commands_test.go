@@ -10,11 +10,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/session"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 func TestNameCommandPersists(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	m, _, _ := newPersistApp(t, Options{Sessions: store})
 	m = runCommand(t, m, "/name First name")
 	if m.ui.pendingName != "First name" {
@@ -38,7 +38,7 @@ func TestNameCommandPersists(t *testing.T) {
 		t.Fatalf("committed = %v", m.committed)
 	}
 	path := m.journal.Path()
-	log := waitForLog(t, path, func(log session.Log) bool {
+	log := waitForLog(t, path, func(log settings.SessionLog) bool {
 		return log.Header.Title == "Second name"
 	})
 	if log.Header.Title != "Second name" {
@@ -63,7 +63,7 @@ func TestNameCommandNeedsATitle(t *testing.T) {
 }
 
 func TestSessionInfoShowsNameDriverAndSettings(t *testing.T) {
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	m, _, _ := newPersistApp(t, Options{Sessions: store, AgentDir: t.TempDir()})
 	m = runCommand(t, m, "/name Named session")
 	m = runCommand(t, m, "/session")
@@ -108,7 +108,7 @@ func TestExportCommandWritesAFile(t *testing.T) {
 
 func TestExportDefaultPathRefusesOverwrite(t *testing.T) {
 	cwd := t.TempDir()
-	store := &session.Store{Dir: t.TempDir()}
+	store := &settings.SessionStore{Dir: t.TempDir()}
 	journal, err := store.Create(cwd, nil, "title")
 	if err != nil {
 		t.Fatalf("create journal: %v", err)

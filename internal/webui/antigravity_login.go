@@ -10,28 +10,28 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 const antigravityLoginTTL = 10 * time.Minute
 
-func (s *Server) agyLoginGate(w http.ResponseWriter, r *http.Request) (string, agyoauth.Credentials, bool) {
+func (s *Server) agyLoginGate(w http.ResponseWriter, r *http.Request) (string, settings.AgyCredentials, bool) {
 	home := s.antigravityHome()
 	if home == "" {
 		s.fail(w, r, http.StatusNotFound, "Antigravity sign-in is not available")
-		return "", agyoauth.Credentials{}, false
+		return "", settings.AgyCredentials{}, false
 	}
 	if !s.remoteConfigWritable(r) {
 		s.fail(w, r, http.StatusForbidden, "Config writes are not allowed for this client")
-		return "", agyoauth.Credentials{}, false
+		return "", settings.AgyCredentials{}, false
 	}
 	if s.opts.AntigravityOAuth == nil {
-		return home, agyoauth.Credentials{}, false
+		return home, settings.AgyCredentials{}, false
 	}
 	creds, err := s.opts.AntigravityOAuth.Credentials()
 	if err != nil {
-		return home, agyoauth.Credentials{}, false
+		return home, settings.AgyCredentials{}, false
 	}
 	return home, creds, true
 }
@@ -64,10 +64,10 @@ func (s *Server) antigravityIdentity(home string) string {
 	if json.Unmarshal(data, &payload) != nil {
 		return ""
 	}
-	return agyoauth.Email(payload.IDToken)
+	return settings.AgyEmail(payload.IDToken)
 }
 
-func (s *Server) antigravityDoer() agyoauth.Doer {
+func (s *Server) antigravityDoer() settings.AgyDoer {
 	if s.opts.Tenant != nil && s.opts.Tenant.Egress != nil {
 		return s.opts.Tenant.Egress.Client()
 	}
@@ -78,15 +78,15 @@ func (s *Server) antigravityDoer() agyoauth.Doer {
 	}
 }
 
-func (s *Server) antigravityPending() (agyoauth.Pending, bool) {
+func (s *Server) antigravityPending() (settings.AgyPending, bool) {
 	s.agyMu.Lock()
 	defer s.agyMu.Unlock()
 	if s.agyPending == nil {
-		return agyoauth.Pending{}, false
+		return settings.AgyPending{}, false
 	}
 	if s.agyPending.Expired(s.now()) {
 		s.agyPending = nil
-		return agyoauth.Pending{}, false
+		return settings.AgyPending{}, false
 	}
 	return *s.agyPending, true
 }
@@ -101,13 +101,13 @@ func (s *Server) clearAntigravityPending(state string) {
 
 func agyLoginMessage(err error) (string, string) {
 	switch {
-	case errors.Is(err, agyoauth.ErrStateMismatch):
+	case errors.Is(err, settings.ErrAgyStateMismatch):
 		return "This code belongs to a different sign-in attempt", "state"
-	case errors.Is(err, agyoauth.ErrCodeRejected):
+	case errors.Is(err, settings.ErrAgyCodeRejected):
 		return "Google rejected the code (expired or already used)", "rejected"
-	case errors.Is(err, agyoauth.ErrUnavailable):
+	case errors.Is(err, settings.ErrAgyUnavailable):
 		return "Google sign-in is not configured on this server; ask the operator.", "unavailable"
-	case errors.Is(err, agyoauth.ErrNoRefreshToken):
+	case errors.Is(err, settings.ErrAgyNoRefreshToken):
 		return "Google did not return a refresh token; sign in again", "refresh"
 	default:
 		return "Could not reach Google", "network"
@@ -125,7 +125,7 @@ func (s *Server) handleAntigravityLogin(w http.ResponseWriter, r *http.Request) 
 		http.Redirect(w, r, "/config?agy=unavailable", http.StatusSeeOther)
 		return
 	}
-	pending, err := agyoauth.NewPending(s.now(), antigravityLoginTTL)
+	pending, err := settings.NewAgyPending(s.now(), antigravityLoginTTL)
 	if err != nil {
 		s.log.Warn("antigravity google sign-in failed", "kind", "pending")
 		http.Redirect(w, r, "/config?agy=unavailable", http.StatusSeeOther)
@@ -134,7 +134,7 @@ func (s *Server) handleAntigravityLogin(w http.ResponseWriter, r *http.Request) 
 	s.agyMu.Lock()
 	s.agyPending = &pending
 	s.agyMu.Unlock()
-	http.Redirect(w, r, agyoauth.AuthCodeURL(creds, pending), http.StatusFound)
+	http.Redirect(w, r, settings.AgyAuthCodeURL(creds, pending), http.StatusFound)
 }
 
 func (s *Server) handleAntigravityLoginComplete(w http.ResponseWriter, r *http.Request) {
@@ -155,13 +155,13 @@ func (s *Server) handleAntigravityLoginComplete(w http.ResponseWriter, r *http.R
 		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "Sign-in expired, click Sign in with Google again", "")
 		return
 	}
-	code, err := agyoauth.NormalizeCode(r.FormValue("code"), pending.State)
+	code, err := settings.AgyNormalizeCode(r.FormValue("code"), pending.State)
 	if err != nil {
-		if errors.Is(err, agyoauth.ErrCodeRejected) {
+		if errors.Is(err, settings.ErrAgyCodeRejected) {
 			s.clearAntigravityPending(pending.State)
 		}
 		message, kind := agyLoginMessage(err)
-		if !errors.Is(err, agyoauth.ErrStateMismatch) && !errors.Is(err, agyoauth.ErrCodeRejected) {
+		if !errors.Is(err, settings.ErrAgyStateMismatch) && !errors.Is(err, settings.ErrAgyCodeRejected) {
 			message = "Paste the code shown after signing in."
 			kind = "code"
 		}
@@ -171,9 +171,9 @@ func (s *Server) handleAntigravityLoginComplete(w http.ResponseWriter, r *http.R
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	token, err := agyoauth.Exchange(ctx, s.antigravityDoer(), creds, code, pending.Verifier)
+	token, err := settings.AgyExchange(ctx, s.antigravityDoer(), creds, code, pending.Verifier)
 	if err != nil {
-		if errors.Is(err, agyoauth.ErrCodeRejected) {
+		if errors.Is(err, settings.ErrAgyCodeRejected) {
 			s.clearAntigravityPending(pending.State)
 		}
 		message, kind := agyLoginMessage(err)
@@ -204,7 +204,7 @@ func (s *Server) handleAntigravityLoginComplete(w http.ResponseWriter, r *http.R
 		return
 	}
 	message := "Connected."
-	if email := agyoauth.Email(token.IDToken); email != "" {
+	if email := settings.AgyEmail(token.IDToken); email != "" {
 		message = "Connected as " + email + "."
 	}
 	s.renderAntigravityCard(w, r, http.StatusOK, "", message)

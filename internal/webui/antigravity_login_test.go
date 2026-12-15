@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
-func newAntigravityLoginServer(t *testing.T, source *agyoauth.Source) *Server {
+func newAntigravityLoginServer(t *testing.T, source *settings.AgySource) *Server {
 	t.Helper()
 	s, _, _ := newTenantServer(t, func(o *Options) {
 		o.AntigravityOAuth = source
@@ -26,9 +26,9 @@ func newAntigravityLoginServer(t *testing.T, source *agyoauth.Source) *Server {
 	return s
 }
 
-func staticAntigravitySource(t *testing.T) *agyoauth.Source {
+func staticAntigravitySource(t *testing.T) *settings.AgySource {
 	t.Helper()
-	return agyoauth.NewStaticSource(agyoauth.Credentials{ClientID: "test-client", Secrets: []string{"test-secret"}})
+	return settings.NewAgyStaticSource(settings.AgyCredentials{ClientID: "test-client", Secrets: []string{"test-secret"}})
 }
 
 func TestAntigravityLoginRedirectsWithState(t *testing.T) {
@@ -125,7 +125,7 @@ func TestAntigravityLoginUnavailable(t *testing.T) {
 
 func TestAntigravityLoginCompleteRejectsWrongState(t *testing.T) {
 	s := newAntigravityLoginServer(t, staticAntigravitySource(t))
-	s.agyPending = &agyoauth.Pending{State: "expected-state", Verifier: "verifier", Expires: time.Now().Add(time.Minute)}
+	s.agyPending = &settings.AgyPending{State: "expected-state", Verifier: "verifier", Expires: time.Now().Add(time.Minute)}
 	rec := configFormHeaders(t, s, "/config/antigravity/login/complete", url.Values{"code": {"code=abc&state=other-state"}}, loopbackAddr, map[string]string{"HX-Request": "true"})
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422: %s", rec.Code, rec.Body.String())
@@ -143,7 +143,7 @@ func TestAntigravityLoginCompleteRejectsWrongState(t *testing.T) {
 
 func TestAntigravityLoginCompleteRejectsExpiredPending(t *testing.T) {
 	s := newAntigravityLoginServer(t, staticAntigravitySource(t))
-	s.agyPending = &agyoauth.Pending{State: "state", Verifier: "verifier", Expires: time.Now().Add(-time.Second)}
+	s.agyPending = &settings.AgyPending{State: "state", Verifier: "verifier", Expires: time.Now().Add(-time.Second)}
 	rec := configFormHeaders(t, s, "/config/antigravity/login/complete", url.Values{"code": {"abc"}}, loopbackAddr, map[string]string{"HX-Request": "true"})
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422: %s", rec.Code, rec.Body.String())
@@ -176,12 +176,12 @@ func TestAntigravityLoginCompleteSuccess(t *testing.T) {
 		})
 	}))
 	t.Cleanup(tokenServer.Close)
-	creds := agyoauth.Credentials{ClientID: "test-client", Secrets: []string{"test-secret"}}.WithTokenURL(tokenServer.URL)
+	creds := settings.AgyCredentials{ClientID: "test-client", Secrets: []string{"test-secret"}}.WithTokenURL(tokenServer.URL)
 	s, _, _ := newTenantServer(t, func(o *Options) {
-		o.AntigravityOAuth = agyoauth.NewStaticSource(creds)
+		o.AntigravityOAuth = settings.NewAgyStaticSource(creds)
 		o.Tenant.Egress = &base.NetPolicy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}
 	})
-	s.agyPending = &agyoauth.Pending{State: "state-value", Verifier: "verifier-value", Expires: time.Now().Add(time.Minute)}
+	s.agyPending = &settings.AgyPending{State: "state-value", Verifier: "verifier-value", Expires: time.Now().Add(time.Minute)}
 	rec := configFormHeaders(t, s, "/config/antigravity/login/complete", url.Values{"code": {"code-value"}}, loopbackAddr, map[string]string{"HX-Request": "true"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
@@ -210,7 +210,7 @@ func TestAntigravityLoginCompleteSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read token: %v", err)
 	}
-	var parsed agyoauth.TokenFile
+	var parsed settings.AgyTokenFile
 	if err := json.Unmarshal(stored, &parsed); err != nil {
 		t.Fatalf("unmarshal token: %v", err)
 	}

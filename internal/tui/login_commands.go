@@ -5,8 +5,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 const (
@@ -15,14 +14,14 @@ const (
 	loginAPIKey  = "api-key"
 )
 
-func providerLabel(status configops.ProviderStatus) string {
+func providerLabel(status settings.ProviderStatus) string {
 	if status.Label != "" && status.Label != status.Name {
 		return status.Label
 	}
 	return status.Name
 }
 
-func providerSourceText(status configops.ProviderStatus) string {
+func providerSourceText(status settings.ProviderStatus) string {
 	if !status.Configured {
 		if status.EnvVar != "" {
 			return "not configured ($" + status.EnvVar + ")"
@@ -43,7 +42,7 @@ func providerSourceText(status configops.ProviderStatus) string {
 	return "configured"
 }
 
-func providerStatusValue(status configops.ProviderStatus) string {
+func providerStatusValue(status settings.ProviderStatus) string {
 	if !status.Configured {
 		return "• not configured"
 	}
@@ -60,7 +59,7 @@ func (a *ui) providersCommand() tea.Cmd {
 		a.notice("error", "providers: "+err.Error())
 		return a.commitCmd()
 	}
-	slices.SortStableFunc(statuses, func(left, right configops.ProviderStatus) int {
+	slices.SortStableFunc(statuses, func(left, right settings.ProviderStatus) int {
 		switch {
 		case left.Configured == right.Configured:
 			return 0
@@ -131,7 +130,7 @@ func (a *ui) loginCommand(arg string) tea.Cmd {
 	return nil
 }
 
-func (a *ui) openLoginProviders(statuses []configops.ProviderStatus) {
+func (a *ui) openLoginProviders(statuses []settings.ProviderStatus) {
 	items := make([]selectorItem, 0, len(statuses)+1)
 	for _, status := range statuses {
 		if status.Name == agyProvider {
@@ -208,7 +207,7 @@ func (a *ui) agyLogin() tea.Cmd {
 		a.ask("paste the "+agyProvider+" token", true, "", func(raw string) tea.Cmd {
 			return func() tea.Msg {
 				if err := svc.AgySaveToken(raw); err != nil {
-					return configResultMsg{level: "error", text: configops.AgyErrorMessage(err)}
+					return configResultMsg{level: "error", text: settings.AgyErrorMessage(err)}
 				}
 				return configResultMsg{level: "success", text: "saved the " + agyProvider + " token", next: a.loadModels}
 			}
@@ -217,7 +216,7 @@ func (a *ui) agyLogin() tea.Cmd {
 	}
 	url, err := svc.AgyStart()
 	if err != nil {
-		a.notice("error", configops.AgyErrorMessage(err))
+		a.notice("error", settings.AgyErrorMessage(err))
 		return a.commitCmd()
 	}
 	a.notice("info", "open this URL, then paste the code:\n"+url)
@@ -225,7 +224,7 @@ func (a *ui) agyLogin() tea.Cmd {
 		return func() tea.Msg {
 			email, err := svc.AgyComplete(a.ctx, code)
 			if err != nil {
-				return configResultMsg{level: "error", text: configops.AgyErrorMessage(err)}
+				return configResultMsg{level: "error", text: settings.AgyErrorMessage(err)}
 			}
 			return configResultMsg{level: "success", text: "Connected as " + email, next: a.loadModels}
 		}

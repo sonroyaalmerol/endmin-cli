@@ -6,12 +6,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
 )
 
 var _ Config = (*fakeConfig)(nil)
-var _ Config = (*configops.Service)(nil)
+var _ Config = (*settings.ConfigService)(nil)
 
 func newDialogApp(t *testing.T) (Model, *fakeConfig) {
 	t.Helper()

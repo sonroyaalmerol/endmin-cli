@@ -1,10 +1,9 @@
 package tui
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"strings"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
 )
 
 func TestLoginSecretNeverLeaks(t *testing.T) {
@@ -51,7 +50,7 @@ func TestLoginSecretNeverLeaks(t *testing.T) {
 
 func TestLoginProviderListStatus(t *testing.T) {
 	m, cfg := newDialogApp(t)
-	cfg.providers = []configops.ProviderStatus{
+	cfg.providers = []settings.ProviderStatus{
 		{Name: "anthropic", Label: "Anthropic", EnvVar: "ANTHROPIC_API_KEY", Configured: true, Source: "secret"},
 		{Name: "openai", Label: "OpenAI", EnvVar: "OPENAI_API_KEY", Configured: true, Source: "env"},
 		{Name: "google", Label: "Google", EnvVar: "GOOGLE_API_KEY", Configured: true, Source: "file"},
@@ -102,7 +101,7 @@ func TestLoginProviderListStatus(t *testing.T) {
 
 func TestLoginMethodChooserOnlyWhenAgyAvailable(t *testing.T) {
 	m, cfg := newDialogApp(t)
-	cfg.providers = []configops.ProviderStatus{{Name: "anthropic", Label: "Anthropic"}}
+	cfg.providers = []settings.ProviderStatus{{Name: "anthropic", Label: "Anthropic"}}
 	m = runCommand(t, m, "/login")
 	if m.ui.topSelector() == nil {
 		t.Fatal("expected the provider list")
@@ -114,7 +113,7 @@ func TestLoginMethodChooserOnlyWhenAgyAvailable(t *testing.T) {
 	}
 	m, cfg = newDialogApp(t)
 	cfg.agyReady = true
-	cfg.providers = []configops.ProviderStatus{{Name: "anthropic", Label: "Anthropic"}}
+	cfg.providers = []settings.ProviderStatus{{Name: "anthropic", Label: "Anthropic"}}
 	m = runCommand(t, m, "/login")
 	if m.ui.topSelector() == nil || len(m.ui.topSelector().Visible()) != 2 {
 		t.Fatalf("items = %#v", m.ui.topSelector())
@@ -232,7 +231,7 @@ func TestLogoutIncludesAntigravityIdentity(t *testing.T) {
 func TestLogoutNotesRemainingSource(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.stored = []string{"anthropic"}
-	cfg.providers = []configops.ProviderStatus{{Name: "anthropic", Configured: true, Source: "env"}}
+	cfg.providers = []settings.ProviderStatus{{Name: "anthropic", Configured: true, Source: "env"}}
 	m = runCommand(t, m, "/logout")
 	m = pickItem(t, m, "anthropic")
 	if !hasCommitted(m, "logged out anthropic; still configured via env") {
@@ -250,7 +249,7 @@ func TestLogoutNothingStored(t *testing.T) {
 
 func TestProvidersCommandShowsStatus(t *testing.T) {
 	m, cfg := newDialogApp(t)
-	cfg.providers = []configops.ProviderStatus{
+	cfg.providers = []settings.ProviderStatus{
 		{Name: "anthropic", Label: "Anthropic", Configured: true, Source: "secret"},
 		{Name: "openai", EnvVar: "OPENAI_API_KEY"},
 	}

@@ -2,16 +2,13 @@ package main
 
 import (
 	"context"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyinstall"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 func newStore(t *testing.T) *settings.Store {
@@ -80,7 +77,7 @@ func TestEnsureAgySkipsWhenLifecycleDisabled(t *testing.T) {
 			t.Fatalf("ensureAgy = %q, want an existing binary or the empty default: %v", agyPath, statErr)
 		}
 	}
-	if _, statErr := os.Stat(filepath.Join(agentDir, agyinstall.StateFileName)); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(agentDir, settings.AgyInstallStateFile)); !os.IsNotExist(statErr) {
 		t.Fatalf("ensureAgy wrote lifecycle state with both steps disabled: %v", statErr)
 	}
 }
@@ -191,7 +188,7 @@ func TestParseFlagsAntigravityOAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseFlags: %v", err)
 	}
-	if cfg.agyClientID != agyoauth.ConsumerClientID || cfg.agySecret != "" {
+	if cfg.agyClientID != settings.AgyConsumerClientID || cfg.agySecret != "" {
 		t.Fatalf("antigravity oauth = %q, %q", cfg.agyClientID, cfg.agySecret)
 	}
 	t.Setenv(antigravityClientIDEnv, "env-client")

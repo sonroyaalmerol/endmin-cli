@@ -9,7 +9,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -233,9 +232,9 @@ var _ Runner = (*fakeRun)(nil)
 type fakeConfig struct {
 	mu         sync.Mutex
 	entries    map[string]settings.Entry
-	chains     []configops.Slot
-	providers  []configops.ProviderStatus
-	catalog    []configops.Model
+	chains     []settings.ConfigSlot
+	providers  []settings.ProviderStatus
+	catalog    []settings.ConfigModel
 	catalogErr error
 	stored     []string
 	token      string
@@ -279,7 +278,7 @@ func (f *fakeConfig) seedFlag(key, value, flag string) *fakeConfig {
 }
 
 func (f *fakeConfig) seedChain(name string, list ...string) *fakeConfig {
-	f.chains = append(f.chains, configops.Slot{Name: name, List: append([]string(nil), list...)})
+	f.chains = append(f.chains, settings.ConfigSlot{Name: name, List: append([]string(nil), list...)})
 	return f
 }
 
@@ -334,10 +333,10 @@ func (f *fakeConfig) Unset(key string) (bool, error) {
 	return def.Apply == settings.ApplyRestart, nil
 }
 
-func (f *fakeConfig) Chains() ([]configops.Slot, error) {
+func (f *fakeConfig) Chains() ([]settings.ConfigSlot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]configops.Slot(nil), f.chains...), nil
+	return append([]settings.ConfigSlot(nil), f.chains...), nil
 }
 
 func (f *fakeConfig) SetChain(name string, list []string) error {
@@ -374,17 +373,17 @@ func (f *fakeConfig) ResetAllChains() error {
 	return nil
 }
 
-func (f *fakeConfig) Providers() ([]configops.ProviderStatus, error) {
+func (f *fakeConfig) Providers() ([]settings.ProviderStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]configops.ProviderStatus(nil), f.providers...), nil
+	return append([]settings.ProviderStatus(nil), f.providers...), nil
 }
 
-func (f *fakeConfig) Catalog(context.Context) ([]configops.Model, error) {
+func (f *fakeConfig) Catalog(context.Context) ([]settings.ConfigModel, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("catalog")
-	return append([]configops.Model(nil), f.catalog...), f.catalogErr
+	return append([]settings.ConfigModel(nil), f.catalog...), f.catalogErr
 }
 
 func (f *fakeConfig) StoredProviders() ([]string, error) {

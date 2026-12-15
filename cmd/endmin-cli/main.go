@@ -16,11 +16,7 @@ import (
 
 	"github.com/mattn/go-isatty"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyinstall"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
-	"github.com/sonroyaalmerol/endmin-cli/internal/session"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui"
@@ -360,10 +356,10 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 	}
 	clientID := strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_ID"))
 	if clientID == "" {
-		clientID = agyoauth.ConsumerClientID
+		clientID = settings.AgyConsumerClientID
 	}
 	secret := strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_SECRET"))
-	service := configops.New(store, agentDir, home, agyoauth.NewSource(clientID, secret, agyPath))
+	service := settings.NewConfigService(store, agentDir, home, settings.NewAgySource(clientID, secret, agyPath))
 	return tui.Run(ctx, tui.Options{
 		Backend:  tui.CoreBackend(c),
 		Cwd:      cwd,
@@ -373,7 +369,7 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 		Effort:   effort,
 		Prompt:   prompt,
 		Version:  version,
-		Sessions: &session.Store{Dir: filepath.Join(agentDir, "sessions")},
+		Sessions: &settings.SessionStore{Dir: filepath.Join(agentDir, "sessions")},
 		Continue: cont,
 		Resume:   res,
 		AgentDir: agentDir,
@@ -410,7 +406,7 @@ func ensureAgy(ctx context.Context, agentDir string, store *settings.Store, logg
 	if err != nil {
 		return "", err
 	}
-	result := agyinstall.NewManager().Ensure(ctx, agyinstall.Config{
+	result := settings.NewAgyInstallManager().Ensure(ctx, settings.AgyInstallConfig{
 		AgentDir:       agentDir,
 		AgyPath:        agyPath,
 		AutoInstall:    autoInstall,

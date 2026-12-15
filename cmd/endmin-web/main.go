@@ -18,13 +18,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyinstall"
-	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
-	"github.com/sonroyaalmerol/endmin-cli/internal/saas"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
@@ -164,7 +159,7 @@ func parseFlags(args []string) (config, *flag.FlagSet, error) {
 		cfg.agyClientID = strings.TrimSpace(os.Getenv(antigravityClientIDEnv))
 	}
 	if cfg.agyClientID == "" {
-		cfg.agyClientID = agyoauth.ConsumerClientID
+		cfg.agyClientID = settings.AgyConsumerClientID
 	}
 	agySecret, err := readSecret(flags.Lookup("antigravity-client-secret-file").Value.String(), antigravitySecretEnv)
 	if err != nil {
@@ -209,7 +204,7 @@ func validateConfig(cfg config) error {
 	if cfg.sessionTTL <= 0 {
 		return errors.New("--session-ttl must be positive")
 	}
-	if _, err := saas.ParseAntigravity(cfg.antigravity); err != nil {
+	if _, err := webui.SaaSParseAntigravity(cfg.antigravity); err != nil {
 		return err
 	}
 	if _, err := parseAllow(cfg.providerAllow); err != nil {
@@ -424,7 +419,7 @@ func ensureAgy(ctx context.Context, agentDir string, store *settings.Store, logg
 	if err != nil {
 		return "", err
 	}
-	result := agyinstall.NewManager().Ensure(ctx, agyinstall.Config{
+	result := settings.NewAgyInstallManager().Ensure(ctx, settings.AgyInstallConfig{
 		AgentDir:       agentDir,
 		AgyPath:        agyPath,
 		AutoInstall:    autoInstall,
@@ -505,14 +500,14 @@ func newLogger(level string) (*slog.Logger, error) {
 }
 
 func runMultiUser(ctx context.Context, cfg config, agentDir string, store *settings.Store, logger *slog.Logger) (err error) {
-	mode, err := saas.ParseAntigravity(cfg.antigravity)
+	mode, err := webui.SaaSParseAntigravity(cfg.antigravity)
 	if err != nil {
 		return err
 	}
 	// AntigravityOff deployments never touch agy, so they also skip the install
 	// and update lifecycle entirely and keep whatever path the settings name.
 	agyPath := ""
-	if mode == saas.AntigravityOff {
+	if mode == webui.SaaSAntigravityOff {
 		agyPath, err = store.String("agy.path")
 		if err != nil {
 			return err
@@ -526,9 +521,9 @@ func runMultiUser(ctx context.Context, cfg config, agentDir string, store *setti
 			return nil
 		}
 	}
-	var agyOAuth *agyoauth.Source
-	if mode == saas.AntigravityOwn || mode == saas.AntigravityShared {
-		agyOAuth = agyoauth.NewSource(cfg.agyClientID, cfg.agySecret, agyPath)
+	var agyOAuth *settings.AgySource
+	if mode == webui.SaaSAntigravityOwn || mode == webui.SaaSAntigravityShared {
+		agyOAuth = settings.NewAgySource(cfg.agyClientID, cfg.agySecret, agyPath)
 		logger.Info("antigravity google sign-in", "client_secret", cfg.agySecret != "")
 	}
 	maxRuns, err := store.Int("web.max_runs")
@@ -551,7 +546,7 @@ func runMultiUser(ctx context.Context, cfg config, agentDir string, store *setti
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return fmt.Errorf("create the data directory: %w", err)
 	}
-	accountStore, err := accounts.Open(filepath.Join(dataDir, "accounts.db"))
+	accountStore, err := webui.OpenAccountStore(filepath.Join(dataDir, "accounts.db"))
 	if err != nil {
 		return err
 	}
@@ -559,7 +554,7 @@ func runMultiUser(ctx context.Context, cfg config, agentDir string, store *setti
 		err = errors.Join(err, accountStore.Close())
 	}()
 	managerCtx, cancelManager := context.WithCancel(context.Background())
-	manager, err := saas.Open(managerCtx, saas.Options{
+	manager, err := webui.OpenSaaS(managerCtx, webui.SaaSOptions{
 		DataDir:          dataDir,
 		Accounts:         accountStore,
 		Logger:           logger,
@@ -580,8 +575,8 @@ func runMultiUser(ctx context.Context, cfg config, agentDir string, store *setti
 	}()
 	baseURL := strings.TrimRight(strings.TrimSpace(cfg.externalURL), "/")
 	discoveryCtx, cancelDiscovery := context.WithTimeout(context.Background(), discoveryTimeout)
-	auth, err := oidcauth.New(discoveryCtx, oidcauth.Options{
-		Config: oidcauth.Config{
+	auth, err := webui.NewOIDC(discoveryCtx, webui.OIDCOptions{
+		Config: webui.OIDCConfig{
 			Issuer:                cfg.oidcIssuer,
 			ClientID:              cfg.oidcClientID,
 			ClientSecret:          cfg.oidcSecret,
@@ -610,7 +605,7 @@ func runMultiUser(ctx context.Context, cfg config, agentDir string, store *setti
 	if err != nil {
 		return err
 	}
-	front := saas.NewFront(saas.FrontOptions{
+	front := webui.NewSaaSFront(webui.SaaSFrontOptions{
 		Accounts:   accountStore,
 		Auth:       auth,
 		Manager:    manager,

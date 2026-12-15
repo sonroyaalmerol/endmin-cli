@@ -8,7 +8,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	settingspkg "github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -25,7 +25,7 @@ type options struct {
 	model              string
 	effort             string
 	addDirs            []string
-	settings           *settings.Store
+	settings           *settingspkg.Store
 	fileSystem         bool
 	withoutScratch     bool
 	withoutAntigravity bool
@@ -109,7 +109,7 @@ func WithModel(model string) Option {
 	return func(o *options) { o.model = model }
 }
 
-func WithSettings(store *settings.Store) Option {
+func WithSettings(store *settingspkg.Store) Option {
 	return func(o *options) {
 		if store != nil {
 			o.settings = store

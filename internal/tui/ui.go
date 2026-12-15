@@ -12,7 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/session"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
@@ -39,7 +39,7 @@ type Options struct {
 	Files    func(ctx context.Context, cwd string) ([]string, error)
 	Branch   func(cwd string) string
 	Home     string
-	Sessions *session.Store
+	Sessions *settings.SessionStore
 	Continue bool
 	Resume   bool
 	AgentDir string
@@ -104,7 +104,7 @@ type modelState struct {
 
 type sessionState struct {
 	committed     []string
-	journal       *session.Journal
+	journal       *settings.SessionJournal
 	lastCP        []byte
 	journalErr    bool
 	blockCount    int

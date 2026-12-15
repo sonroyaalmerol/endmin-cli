@@ -14,7 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/session"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
@@ -394,14 +394,14 @@ func (a *ui) resumeFrom(path string) tea.Cmd {
 }
 
 func (a *ui) resumeErr(err error) {
-	if errors.Is(err, session.ErrInUse) {
+	if errors.Is(err, settings.ErrSessionInUse) {
 		a.notice("error", "session is open in another endmin-cli")
 		return
 	}
 	a.notice("error", "resume: "+err.Error())
 }
 
-func (a *ui) applySessionHeader(header session.Header) {
+func (a *ui) applySessionHeader(header settings.SessionHeader) {
 	if header.Cwd != "" {
 		a.opts.Cwd = header.Cwd
 	}
@@ -575,7 +575,7 @@ func (a *ui) toggleResumeScope() {
 	a.openResumeSelector(all)
 }
 
-func sessionLabel(info session.Info) string {
+func sessionLabel(info settings.SessionInfo) string {
 	title := strings.TrimSpace(info.Title)
 	if title == "" {
 		title = "untitled"
