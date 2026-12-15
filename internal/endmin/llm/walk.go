@@ -2,12 +2,10 @@ package llm
 
 import (
 	"context"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io/fs"
 	"os"
 	"path/filepath"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/ignore"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 const maxWalkEntries = 100_000
@@ -21,9 +19,9 @@ type walkStats struct {
 
 func walkFiles(ctx context.Context, w workspace, root string, includeIgnored bool, visit func(abs, rel string, info fs.FileInfo) error) (walkStats, error) {
 	var stats walkStats
-	var matcher *ignore.Matcher
+	var matcher *base.IgnoreMatcher
 	if !includeIgnored {
-		matcher = ignore.New(w.root)
+		matcher = base.NewIgnoreMatcher(w.root)
 	}
 	err := filepath.WalkDir(root, func(current string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -56,11 +54,11 @@ func walkFiles(ctx context.Context, w workspace, root string, includeIgnored boo
 			return nil
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
-			resolved, err := pathguard.ResolveExisting(current)
+			resolved, err := base.ResolveExisting(current)
 			if err != nil {
 				return nil
 			}
-			if !pathguard.Within(w.root, resolved) {
+			if !base.Within(w.root, resolved) {
 				stats.escaped++
 				return nil
 			}

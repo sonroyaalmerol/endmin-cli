@@ -11,11 +11,10 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathfilter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 const (
@@ -62,17 +61,17 @@ type workspaceSet struct {
 }
 
 func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, guard string, allow func(string) bool) []workspaceSet {
-	agentRoot := pathguard.ResolveLenient(agentDir)
-	roots := append([]string{cwd}, pathguard.NormalizeDirs(addDirs)...)
+	agentRoot := basepkg.ResolveLenient(agentDir)
+	roots := append([]string{cwd}, basepkg.NormalizeDirs(addDirs)...)
 	seen := make(map[string]bool, len(roots))
 	sets := make([]workspaceSet, 0, len(roots))
 	for _, root := range roots {
-		resolved := pathguard.ResolveLenient(root)
+		resolved := basepkg.ResolveLenient(root)
 		if seen[resolved] {
 			continue
 		}
 		seen[resolved] = true
-		if pathguard.Within(agentRoot, resolved) {
+		if basepkg.Within(agentRoot, resolved) {
 			log.Debug("workflow: skipping a workspace root inside the agent directory", "root", root)
 			continue
 		}
@@ -91,7 +90,7 @@ func newWorkspaceSets(log *slog.Logger, cwd, agentDir string, addDirs []string, 
 }
 
 func (h *Host) cwdWorkspace() (workspaceSet, bool) {
-	root := pathguard.ResolveLenient(h.opts.Cwd)
+	root := basepkg.ResolveLenient(h.opts.Cwd)
 	for _, set := range h.workspaces {
 		if set.root == root {
 			return set, true
@@ -117,12 +116,12 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 	if err != nil {
 		return workspaceSet{}, fmt.Errorf("%w: %s", llm.ErrPathEscape, path)
 	}
-	resolved := pathguard.ResolveLenient(absolute)
-	if h.agentRoot != "" && pathguard.Within(h.agentRoot, resolved) {
+	resolved := basepkg.ResolveLenient(absolute)
+	if h.agentRoot != "" && basepkg.Within(h.agentRoot, resolved) {
 		return workspaceSet{}, fmt.Errorf("%w: %s; use workflow_read", ErrAgentDirPath, path)
 	}
 	for _, candidate := range h.workspaces {
-		if pathguard.Within(candidate.root, resolved) {
+		if basepkg.Within(candidate.root, resolved) {
 			return candidate, nil
 		}
 	}
@@ -150,15 +149,15 @@ func (h *Host) outsideReadable(resolved string) bool {
 	if stage != endminworkflow.StageResearch {
 		return false
 	}
-	if h.agentRoot != "" && pathguard.Within(h.agentRoot, resolved) {
+	if h.agentRoot != "" && basepkg.Within(h.agentRoot, resolved) {
 		return false
 	}
 	for _, set := range h.workspaces {
-		if pathguard.Within(set.root, resolved) {
+		if basepkg.Within(set.root, resolved) {
 			return false
 		}
 	}
-	return pathfilter.OutsideReadable(resolved)
+	return basepkg.OutsideReadable(resolved)
 }
 
 func workspaceParams(input map[string]any, root string) map[string]any {

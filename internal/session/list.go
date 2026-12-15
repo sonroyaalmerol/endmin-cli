@@ -5,13 +5,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
 )
 
 func (s *Store) List(cwd string, all bool) ([]Info, error) {
@@ -170,7 +169,7 @@ func readHeader(path string) (Header, error) {
 // takes filelock.TryLock itself and stays the authoritative exclusive check, so
 // a concurrent open between this probe and a later Open is still caught there.
 func journalInUse(path string) bool {
-	locked, err := filelock.IsLocked(path + lockSuffix)
+	locked, err := base.IsLocked(path + lockSuffix)
 	if err != nil {
 		return false
 	}

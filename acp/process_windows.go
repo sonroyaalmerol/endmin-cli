@@ -7,15 +7,14 @@ import (
 	"os"
 	"os/exec"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"golang.org/x/sys/windows"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/proctree"
 )
 
 // setProcAttr puts the command in its own process group so a console control
 // event can target the tree instead of the entire console.
 func setProcAttr(cmd *exec.Cmd) {
-	proctree.Prepare(cmd)
+	base.PrepareCmd(cmd)
 }
 
 // termTree asks the command to shut down gracefully. Windows has no SIGTERM, so
@@ -52,7 +51,7 @@ func killProcessGroup(proc *os.Process) error {
 	if proc == nil {
 		return nil
 	}
-	tree, err := proctree.Attach(proc)
+	tree, err := base.AttachProcTree(proc)
 	if err != nil {
 		return err
 	}

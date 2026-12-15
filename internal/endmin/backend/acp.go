@@ -13,9 +13,9 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 const (
@@ -220,7 +220,7 @@ func (b *acpBackend) probe(ctx context.Context) ([]ports.Model, error) {
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, acpProbeTimeout)
 	defer cancel()
-	cwd, err := pathguard.Cwd("")
+	cwd, err := base.Cwd("")
 	if err != nil {
 		return nil, err
 	}
@@ -363,8 +363,8 @@ func (b *acpBackend) ExecuteWorker(ctx context.Context, req WorkerRequest) (Work
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	dirs := pathguard.NormalizeDirs(req.AddDirs)
-	cwd, err := pathguard.Cwd(req.Cwd)
+	dirs := base.NormalizeDirs(req.AddDirs)
+	cwd, err := base.Cwd(req.Cwd)
 	if err != nil {
 		return WorkerResult{Model: model}, fmt.Errorf("backend: %s: %w", b.name, err)
 	}
@@ -449,7 +449,7 @@ func workerPolicy(cwd string, dirs []string, req WorkerRequest) agent.Permission
 // scopedPolicy allows reading anywhere and writing only inside the workspace, so
 // a worker can inspect the repository but cannot edit outside it.
 func scopedPolicy(cwd string, dirs []string, readOnly bool) agent.PermissionPolicy {
-	roots := resolveRoots(pathguard.NormalizeDirs([]string{cwd}, dirs))
+	roots := resolveRoots(base.NormalizeDirs([]string{cwd}, dirs))
 	return agent.PolicyFunc(func(_ context.Context, req agent.PermissionRequest) (agent.Decision, error) {
 		switch req.Kind() {
 		case acp.ToolKindRead, acp.ToolKindSearch, acp.ToolKindThink, acp.ToolKindFetch:
@@ -475,16 +475,16 @@ func scopedPolicy(cwd string, dirs []string, readOnly bool) agent.PermissionPoli
 func resolveRoots(roots []string) []string {
 	out := make([]string, 0, len(roots))
 	for _, root := range roots {
-		out = append(out, pathguard.ResolveLenient(root))
+		out = append(out, base.ResolveLenient(root))
 	}
 	return out
 }
 
 // withinAny reports whether path lies inside one of the roots.
 func withinAny(roots []string, path string) bool {
-	resolved := pathguard.ResolveLenient(path)
+	resolved := base.ResolveLenient(path)
 	for _, root := range roots {
-		if pathguard.Within(root, resolved) {
+		if base.Within(root, resolved) {
 			return true
 		}
 	}

@@ -5,10 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"strings"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/procexec"
 )
 
 const (
@@ -56,14 +55,14 @@ func (w workspace) bash(ctx context.Context, args bashArgs) (string, error) {
 		timeout = time.Duration(args.TimeoutMS) * time.Millisecond
 	}
 	timeout = min(timeout, maxBashTimeout)
-	result, err := procexec.Run(ctx, w.root, shellCommand(args.Command), w.env, timeout, maxToolTextBytes)
+	result, err := base.RunCommand(ctx, w.root, shellCommand(args.Command), w.env, timeout, maxToolTextBytes)
 	if err != nil {
 		return "", err
 	}
 	return bashReport(result), nil
 }
 
-func bashReport(result procexec.Result) string {
+func bashReport(result base.RunResult) string {
 	parts := make([]string, 0, 4)
 	if out := strings.TrimRight(result.Stdout, "\n"); out != "" {
 		parts = append(parts, out)

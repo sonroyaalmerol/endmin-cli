@@ -12,14 +12,14 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/assets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/vfs"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
-func openStore(t *testing.T) *workflowdb.DB {
+func openStore(t *testing.T) *base.DB {
 	t.Helper()
-	db, err := workflowdb.Open(filepath.Join(t.TempDir(), "store.db"))
+	db, err := base.OpenDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -31,7 +31,7 @@ func openStore(t *testing.T) *workflowdb.DB {
 	return db
 }
 
-func newFS(t *testing.T, db *workflowdb.DB, prefix string, overlay fs.FS, synth vfs.Synth) *vfs.FS {
+func newFS(t *testing.T, db *base.DB, prefix string, overlay fs.FS, synth vfs.Synth) *vfs.FS {
 	t.Helper()
 	fsys, err := vfs.New(db, prefix, overlay, synth)
 	if err != nil {

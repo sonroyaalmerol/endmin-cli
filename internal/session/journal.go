@@ -4,15 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
-	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 )
 
 type headerRecord struct {
@@ -80,7 +78,7 @@ func (s *Store) Create(cwd string, addDirs []string, title string) (*Journal, er
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	id, err := idgen.RandomHex(8)
+	id, err := base.RandomHex(8)
 	if err != nil {
 		return nil, err
 	}
@@ -303,9 +301,9 @@ func truncateTitle(title string) string {
 }
 
 func lockJournal(path string) (func() error, error) {
-	unlock, err := filelock.TryLock(path + lockSuffix)
+	unlock, err := base.TryLockFile(path + lockSuffix)
 	if err != nil {
-		if errors.Is(err, filelock.ErrLocked) {
+		if errors.Is(err, base.ErrLocked) {
 			return nil, ErrInUse
 		}
 		return nil, err

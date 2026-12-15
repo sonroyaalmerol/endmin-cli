@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathfilter"
 )
 
 const (
@@ -152,7 +152,7 @@ func validSkillPath(path string) bool {
 		return false
 	}
 	for part := range strings.SplitSeq(path, "/") {
-		if part == "" || pathfilter.SkipPart(part) {
+		if part == "" || base.SkipPathPart(part) {
 			return false
 		}
 	}

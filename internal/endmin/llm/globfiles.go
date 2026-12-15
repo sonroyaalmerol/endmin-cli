@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io/fs"
 	"path"
 	"slices"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/ignore"
 )
 
 const (
@@ -98,14 +97,14 @@ func globFilesTool(w workspace) Tool {
 }
 
 func globMatches(pattern, root, rel string) bool {
-	if ignore.Match(pattern, rel) {
+	if base.MatchIgnore(pattern, rel) {
 		return true
 	}
 	local := localRelative(root, rel)
 	if local == rel {
 		return false
 	}
-	return ignore.Match(pattern, local)
+	return base.MatchIgnore(pattern, local)
 }
 
 func localRelative(root, rel string) string {

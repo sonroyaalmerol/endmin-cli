@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
 func open(t *testing.T, dir string) *settings.Store {
@@ -341,11 +341,11 @@ func TestSecondHandleSeesWrites(t *testing.T) {
 
 func TestDeprecatedKeysAreIgnored(t *testing.T) {
 	dir := t.TempDir()
-	db, err := workflowdb.Open(filepath.Join(dir, settings.DBName))
+	db, err := basepkg.OpenDB(filepath.Join(dir, settings.DBName))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.Update(func(tx *workflowdb.Tx) error {
+	if err := db.Update(func(tx *basepkg.Tx) error {
 		rows := map[string]string{
 			"driver":         "acp",
 			"driver.command": "npx agent",

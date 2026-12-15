@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io/fs"
 	"os"
 	"regexp"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/ignore"
 )
 
 const (
@@ -55,7 +54,7 @@ func (c *grepCollector) allowedAny(names ...string) bool {
 		matched := false
 		for _, pattern := range c.include {
 			for _, name := range names {
-				if ignore.Match(pattern, name) {
+				if base.MatchIgnore(pattern, name) {
 					matched = true
 					break
 				}
@@ -67,7 +66,7 @@ func (c *grepCollector) allowedAny(names ...string) bool {
 	}
 	for _, pattern := range c.exclude {
 		for _, name := range names {
-			if ignore.Match(pattern, name) {
+			if base.MatchIgnore(pattern, name) {
 				return false
 			}
 		}

@@ -7,8 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -18,7 +17,7 @@ type Tenant struct {
 	Admin           bool
 	AntigravityOff  bool
 	AntigravityHome string
-	Egress          *netguard.Policy
+	Egress          *base.NetPolicy
 }
 
 var errTenantOutsideRoot = errors.New("the path is outside your home directory")
@@ -71,7 +70,7 @@ func resolveExistingPath(path string) (string, error) {
 }
 
 func withinRoot(root, path string) bool {
-	return pathguard.Within(root, path)
+	return base.Within(root, path)
 }
 
 func (s *Server) tenantPath(raw string) string {

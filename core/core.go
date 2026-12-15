@@ -14,14 +14,11 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
-	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/web"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
@@ -89,7 +86,7 @@ type Run struct {
 	host       *workflow.Host
 	runtimes   []*agent.Runtime
 	runtimeSub []*agent.Subscription
-	bus        *pubsub.Bus[Event]
+	bus        *basepkg.Bus[Event]
 	sub        *Subscription
 	stop       context.CancelFunc
 	model      string
@@ -189,7 +186,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		return nil, ErrClosed
 	}
 	c.mu.Unlock()
-	cwd, err := pathguard.Cwd(task.Cwd)
+	cwd, err := basepkg.Cwd(task.Cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -330,14 +327,14 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 }
 
 func (c *Core) newRun(ctx context.Context, cwd string, addDirs []string, defaults runDefaults) (*Run, error) {
-	id, err := idgen.RandomHex(8)
+	id, err := basepkg.RandomHex(8)
 	if err != nil {
 		return nil, err
 	}
 	run := &Run{
 		id:     id,
 		core:   c,
-		bus:    pubsub.New[Event](pubsub.DefaultBuffer),
+		bus:    basepkg.NewBus[Event](basepkg.DefaultBusBuffer),
 		model:  defaults.model,
 		effort: defaults.effort,
 	}
@@ -654,7 +651,7 @@ func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
 	if err != nil {
 		return nil, err
 	}
-	defer errs.Join(&err, func() error {
+	defer basepkg.JoinErr(&err, func() error {
 		return os.RemoveAll(dir)
 	})
 	rt, cleanup, err := c.probeRuntime(ctx, dir)
@@ -664,7 +661,7 @@ func (c *Core) probeModels(ctx context.Context) (models []Model, err error) {
 	defer cleanup()
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 	defer cancel()
-	defer errs.Join(&err, func() error {
+	defer basepkg.JoinErr(&err, func() error {
 		return rt.Close(closeCtx)
 	})
 	session, err := rt.NewSession(ctx, agent.SessionOptions{Cwd: dir})

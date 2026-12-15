@@ -19,9 +19,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 )
@@ -52,7 +52,7 @@ type Options struct {
 	AntigravityOAuth *agyoauth.Source
 	MaxRuns          int
 	FileSystem       bool
-	Egress           *netguard.Policy
+	Egress           *basepkg.NetPolicy
 	Build            func(TenantSpec) (*Tenant, error)
 }
 
@@ -69,7 +69,7 @@ type TenantSpec struct {
 	AntigravityOAuth *agyoauth.Source
 	MaxRuns          int
 	FileSystem       bool
-	Egress           *netguard.Policy
+	Egress           *basepkg.NetPolicy
 	Env              []string
 	Logger           *slog.Logger
 	Restart          func() error
@@ -164,7 +164,7 @@ func Open(ctx context.Context, opts Options) (*Manager, error) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	if opts.Egress == nil {
-		opts.Egress = &netguard.Policy{}
+		opts.Egress = &basepkg.NetPolicy{}
 	}
 	if opts.AntigravityMode == AntigravityShared {
 		log.Warn("saas: shared antigravity mode: admins use the operator's account; other users use their own")

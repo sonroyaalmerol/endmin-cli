@@ -5,10 +5,10 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pubsub"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
-type Subscription = pubsub.Subscription[Event]
+type Subscription = base.Subscription[Event]
 
 type EventType string
 

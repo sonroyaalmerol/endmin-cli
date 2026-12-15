@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/vfs"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
 func toolFor(t *testing.T, w workspace, name string) Tool {
@@ -401,7 +401,7 @@ func TestEditFileDiffIsCapped(t *testing.T) {
 func TestTypedToolsReadTheMount(t *testing.T) {
 	agentDir := t.TempDir()
 	prefix := filepath.Join(agentDir, "workflows", "workflow")
-	db, err := workflowdb.Open(filepath.Join(agentDir, "store.db"))
+	db, err := base.OpenDB(filepath.Join(agentDir, "store.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

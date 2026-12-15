@@ -11,9 +11,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 type StagePolicy struct {
@@ -426,14 +426,14 @@ func (h *Host) pathAllowed(tool, path string) bool {
 	if err != nil {
 		return false
 	}
-	resolved := pathguard.ResolveLenient(absolute)
+	resolved := base.ResolveLenient(absolute)
 	for i := -1; i < len(dirs); i++ {
 		root := cwd
 		if i >= 0 {
 			root = dirs[i]
 		}
-		rootResolved := pathguard.ResolveLenient(root)
-		if pathguard.Within(rootResolved, resolved) {
+		rootResolved := base.ResolveLenient(root)
+		if base.Within(rootResolved, resolved) {
 			return true
 		}
 	}

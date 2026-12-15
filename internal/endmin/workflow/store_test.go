@@ -11,9 +11,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
 )
 
 func TestGuardrails_Kickoff(t *testing.T) {
@@ -666,7 +666,7 @@ func TestAdvanceLock(t *testing.T) {
 		t.Fatalf("advance.lock mode = %o, want 0600", info.Mode().Perm())
 	}
 
-	if _, err := store.AcquireAdvanceLock(id); !errors.Is(err, filelock.ErrLocked) {
+	if _, err := store.AcquireAdvanceLock(id); !errors.Is(err, base.ErrLocked) {
 		t.Fatalf("expected ErrLocked on held lock, got %v", err)
 	}
 	if err := release(); err != nil {

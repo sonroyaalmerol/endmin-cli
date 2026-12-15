@@ -7,14 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"math"
 	"strconv"
 	"sync"
 	"unicode/utf8"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/borrowcheck"
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 )
 
 type RequestHandler func(ctx context.Context, method string, params json.RawMessage) (any, *RPCError)
@@ -521,7 +519,7 @@ func (c *Conn) writeLoop() {
 			releaseBuffer(buf)
 			if err != nil {
 				c.report(err)
-				if closeErr := errs.IgnoreClosed(c.Close()); closeErr != nil {
+				if closeErr := base.IgnoreClosed(c.Close()); closeErr != nil {
 					c.report(closeErr)
 				}
 				return
@@ -532,7 +530,7 @@ func (c *Conn) writeLoop() {
 
 func (c *Conn) readLoop() {
 	defer func() {
-		if err := errs.IgnoreClosed(c.Close()); err != nil {
+		if err := base.IgnoreClosed(c.Close()); err != nil {
 			c.report(err)
 		}
 	}()
@@ -566,7 +564,7 @@ func (c *Conn) handleLine(line []byte) {
 			method := string(env.Method)
 			params := json.RawMessage(env.Params)
 			c.wg.Go(func() {
-				defer errs.Recover(func(err error) { c.report(err) })
+				defer base.Recover(func(err error) { c.report(err) })
 				c.serveRequest(id, method, params)
 			})
 			return
@@ -576,7 +574,7 @@ func (c *Conn) handleLine(line []byte) {
 		c.mu.Unlock()
 		if h != nil {
 			params := json.RawMessage(env.Params)
-			done := borrowcheck.Guard("notification params", params)
+			done := base.BorrowGuard("notification params", params)
 			h(c.ctx, string(env.Method), params)
 			done()
 		}
@@ -641,7 +639,7 @@ func parseID(data []byte) (int64, error) {
 }
 
 func (c *Conn) serveRequest(id json.RawMessage, method string, params json.RawMessage) {
-	done := borrowcheck.Guard("request params", params)
+	done := base.BorrowGuard("request params", params)
 	defer done()
 	c.mu.Lock()
 	h := c.requests

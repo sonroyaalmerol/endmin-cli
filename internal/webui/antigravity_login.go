@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
-	"github.com/sonroyaalmerol/endmin-cli/internal/atomicfile"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const antigravityLoginTTL = 10 * time.Minute
@@ -193,7 +193,7 @@ func (s *Server) handleAntigravityLoginComplete(w http.ResponseWriter, r *http.R
 		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "Could not prepare the token folder: "+err.Error(), "")
 		return
 	}
-	if err := atomicfile.Write(path, data, 0o600); err != nil {
+	if err := base.WriteFileAtomic(path, data, 0o600); err != nil {
 		s.log.Warn("antigravity google sign-in failed", "kind", "write")
 		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "Could not save the token: "+err.Error(), "")
 		return

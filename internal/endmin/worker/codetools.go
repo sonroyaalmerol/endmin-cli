@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 const (
@@ -152,7 +152,7 @@ func GetSymbols(ctx context.Context, cwd string, opts codegraph.Options, args js
 	if path == "" {
 		return "", errors.New(ErrGetSymbolsPath)
 	}
-	root, err := pathguard.ResolveExisting(cwd)
+	root, err := base.ResolveExisting(cwd)
 	if err != nil {
 		return "", err
 	}
@@ -161,7 +161,7 @@ func GetSymbols(ctx context.Context, cwd string, opts codegraph.Options, args js
 		target = filepath.Join(root, target)
 	}
 	target = filepath.Clean(target)
-	if !pathguard.Within(root, target) {
+	if !base.Within(root, target) {
 		return "", errors.New(ErrGetSymbolsEscape)
 	}
 	unresolved, err := filepath.Rel(root, target)
@@ -171,11 +171,11 @@ func GetSymbols(ctx context.Context, cwd string, opts codegraph.Options, args js
 	if hiddenOutlinePath(filepath.ToSlash(unresolved)) {
 		return "", errors.New(ErrGetSymbolsHidden)
 	}
-	resolved, err := pathguard.ResolveExisting(target)
+	resolved, err := base.ResolveExisting(target)
 	if err != nil {
 		return "", err
 	}
-	if !pathguard.Within(root, resolved) {
+	if !base.Within(root, resolved) {
 		return "", errors.New(ErrGetSymbolsEscape)
 	}
 	rel, err := filepath.Rel(root, resolved)

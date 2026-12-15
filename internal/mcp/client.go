@@ -7,14 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"net/url"
 	"path/filepath"
 	"strconv"
 	"sync"
 	"sync/atomic"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 )
 
 const (
@@ -318,10 +317,10 @@ func (c *Conn) shutdown() {
 		}
 		var err error
 		if c.w != nil {
-			err = errors.Join(err, errs.IgnoreClosed(c.w.Close()))
+			err = errors.Join(err, base.IgnoreClosed(c.w.Close()))
 		}
 		if closer, ok := c.r.(io.Closer); ok {
-			err = errors.Join(err, errs.IgnoreClosed(closer.Close()))
+			err = errors.Join(err, base.IgnoreClosed(closer.Close()))
 		}
 		c.err = err
 	})

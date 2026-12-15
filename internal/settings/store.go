@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
 const (
@@ -86,7 +86,7 @@ type Entry struct {
 }
 
 type Store struct {
-	db       *workflowdb.DB
+	db       *base.DB
 	agentDir string
 	overlay  map[string]string
 }
@@ -96,7 +96,7 @@ func Open(agentDir string) (*Store, error) {
 		return nil, fmt.Errorf("settings: the agent directory is required")
 	}
 	path := filepath.Join(agentDir, DBName)
-	db, err := workflowdb.Open(path)
+	db, err := base.OpenDB(path)
 	if err != nil {
 		return nil, fmt.Errorf("settings: open %s: %w", path, err)
 	}
@@ -113,7 +113,7 @@ func (s *Store) Close() error {
 	return closeStore(s.db)
 }
 
-func closeStore(db *workflowdb.DB) error {
+func closeStore(db *base.DB) error {
 	if db == nil {
 		return nil
 	}
@@ -155,7 +155,7 @@ func (s *Store) Get(key string) (Entry, error) {
 	}
 	var stored string
 	found := false
-	err := s.db.View(func(tx *workflowdb.Tx) error {
+	err := s.db.View(func(tx *base.Tx) error {
 		value, ok := tx.Get(nsValues, key)
 		if ok {
 			stored = string(value)
@@ -244,7 +244,7 @@ func (s *Store) Set(key, raw string) error {
 	if err != nil {
 		return fmt.Errorf("settings: %w", err)
 	}
-	if err := s.db.Update(func(tx *workflowdb.Tx) error {
+	if err := s.db.Update(func(tx *base.Tx) error {
 		return tx.Put(nsValues, key, []byte(value))
 	}); err != nil {
 		return fmt.Errorf("settings: write %s: %w", key, err)
@@ -254,14 +254,14 @@ func (s *Store) Set(key, raw string) error {
 
 func (s *Store) Unset(key string) error {
 	if Deprecated(key) {
-		return s.db.Update(func(tx *workflowdb.Tx) error {
+		return s.db.Update(func(tx *base.Tx) error {
 			return tx.Delete(nsValues, key)
 		})
 	}
 	if _, ok := lookup(key); !ok {
 		return fmt.Errorf("settings: unknown key %q", key)
 	}
-	if err := s.db.Update(func(tx *workflowdb.Tx) error {
+	if err := s.db.Update(func(tx *base.Tx) error {
 		return tx.Delete(nsValues, key)
 	}); err != nil {
 		return fmt.Errorf("settings: delete %s: %w", key, err)
@@ -292,7 +292,7 @@ func (s *Store) Secret(name string) (string, bool, error) {
 	}
 	var value string
 	found := false
-	err := s.db.View(func(tx *workflowdb.Tx) error {
+	err := s.db.View(func(tx *base.Tx) error {
 		raw, ok := tx.Get(nsSecrets, name)
 		if ok {
 			value = string(raw)
@@ -313,7 +313,7 @@ func (s *Store) SetSecret(name, value string) error {
 	if strings.TrimSpace(value) == "" {
 		return fmt.Errorf("settings: secret %s must not be empty", name)
 	}
-	if err := s.db.Update(func(tx *workflowdb.Tx) error {
+	if err := s.db.Update(func(tx *base.Tx) error {
 		return tx.Put(nsSecrets, name, []byte(value))
 	}); err != nil {
 		return fmt.Errorf("settings: write secret %s: %w", name, err)
@@ -325,7 +325,7 @@ func (s *Store) DeleteSecret(name string) error {
 	if err := checkSecretName(name); err != nil {
 		return err
 	}
-	if err := s.db.Update(func(tx *workflowdb.Tx) error {
+	if err := s.db.Update(func(tx *base.Tx) error {
 		return tx.Delete(nsSecrets, name)
 	}); err != nil {
 		return fmt.Errorf("settings: delete secret %s: %w", name, err)
@@ -346,7 +346,7 @@ func (s *Store) SecretStatus(name string) (bool, string) {
 
 func (s *Store) SecretNames() ([]string, error) {
 	names := []string{}
-	err := s.db.View(func(tx *workflowdb.Tx) error {
+	err := s.db.View(func(tx *base.Tx) error {
 		return tx.Scan(nsSecrets, "", func(key string, _ []byte) error {
 			names = append(names, key)
 			return nil
@@ -375,7 +375,7 @@ func (s *Store) SecretStatuses() (map[string]string, error) {
 
 func (s *Store) ModelConfigDoc() ([]byte, error) {
 	var doc []byte
-	err := s.db.View(func(tx *workflowdb.Tx) error {
+	err := s.db.View(func(tx *base.Tx) error {
 		raw, ok := tx.Get(nsDocs, modelDocKey)
 		if ok {
 			doc = append([]byte(nil), raw...)
@@ -404,7 +404,7 @@ func (s *Store) SetModelConfig(raw []byte) error {
 	if _, err := modelconfig.Parse(raw, nil); err != nil {
 		return fmt.Errorf("settings: model config: %w", err)
 	}
-	if err := s.db.Update(func(tx *workflowdb.Tx) error {
+	if err := s.db.Update(func(tx *base.Tx) error {
 		if blankDoc(raw) {
 			return tx.Delete(nsDocs, modelDocKey)
 		}

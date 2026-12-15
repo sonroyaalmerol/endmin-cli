@@ -4,15 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/ignore"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathfilter"
 )
 
 const (
@@ -44,11 +42,11 @@ func discoveryRoot(ctx context.Context, runner Runner, cwd string) string {
 }
 
 func skipDir(part string) bool {
-	return pathfilter.SkipPart(part)
+	return base.SkipPathPart(part)
 }
 
 func walkSources(ctx context.Context, root string, fn func(rel string) error) error {
-	matcher := ignore.New(root)
+	matcher := base.NewIgnoreMatcher(root)
 	visited := 0
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {

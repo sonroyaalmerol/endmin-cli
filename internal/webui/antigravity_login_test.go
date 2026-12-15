@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
-	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 func newAntigravityLoginServer(t *testing.T, source *agyoauth.Source) *Server {
@@ -179,7 +179,7 @@ func TestAntigravityLoginCompleteSuccess(t *testing.T) {
 	creds := agyoauth.Credentials{ClientID: "test-client", Secrets: []string{"test-secret"}}.WithTokenURL(tokenServer.URL)
 	s, _, _ := newTenantServer(t, func(o *Options) {
 		o.AntigravityOAuth = agyoauth.NewStaticSource(creds)
-		o.Tenant.Egress = &netguard.Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}
+		o.Tenant.Egress = &base.NetPolicy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}
 	})
 	s.agyPending = &agyoauth.Pending{State: "state-value", Verifier: "verifier-value", Expires: time.Now().Add(time.Minute)}
 	rec := configFormHeaders(t, s, "/config/antigravity/login/complete", url.Values{"code": {"code-value"}}, loopbackAddr, map[string]string{"HX-Request": "true"})

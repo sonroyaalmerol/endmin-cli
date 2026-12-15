@@ -3,13 +3,12 @@
 package workflow
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"net"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 )
 
 func listenBridgeTCP() (*bridge, error) {
-	token, err := idgen.RandomHex(16)
+	token, err := base.RandomHex(16)
 	if err != nil {
 		return nil, err
 	}

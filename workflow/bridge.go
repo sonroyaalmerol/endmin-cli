@@ -14,10 +14,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 )
 
 const bridgeDirPattern = "endmin-cli-bridge-"
@@ -40,7 +40,7 @@ func bridgeNetwork(addr string) string {
 func (b *bridge) closeListener() error {
 	var err error
 	if b.ln != nil {
-		err = errors.Join(err, errs.IgnoreClosed(b.ln.Close()))
+		err = errors.Join(err, base.IgnoreClosed(b.ln.Close()))
 	}
 	if b.dir != "" {
 		err = errors.Join(err, os.RemoveAll(b.dir))
@@ -74,7 +74,7 @@ func (b *bridge) serve(ctx context.Context) {
 	for {
 		conn, err := b.ln.Accept()
 		if err != nil {
-			if acceptErr := errs.IgnoreClosed(err); acceptErr != nil {
+			if acceptErr := base.IgnoreClosed(err); acceptErr != nil {
 				b.host.log.Debug("workflow: bridge accept", "error", acceptErr)
 			}
 			return
@@ -87,13 +87,13 @@ func (b *bridge) serve(ctx context.Context) {
 
 func (b *bridge) handle(ctx context.Context, conn net.Conn) {
 	stop := context.AfterFunc(ctx, func() {
-		if err := errs.IgnoreClosed(conn.Close()); err != nil {
+		if err := base.IgnoreClosed(conn.Close()); err != nil {
 			b.host.log.Debug("workflow: bridge", "error", err)
 		}
 	})
 	defer stop()
 	defer func() {
-		if err := errs.IgnoreClosed(conn.Close()); err != nil {
+		if err := base.IgnoreClosed(conn.Close()); err != nil {
 			b.host.log.Debug("workflow: bridge", "error", err)
 		}
 	}()
@@ -233,8 +233,8 @@ func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, s
 	if err != nil {
 		return err
 	}
-	defer errs.Join(&err, func() error {
-		return errs.IgnoreClosed(conn.Close())
+	defer base.JoinErr(&err, func() error {
+		return base.IgnoreClosed(conn.Close())
 	})
 	if _, err := fmt.Fprintf(conn, "%s\n", token); err != nil {
 		return err
@@ -259,14 +259,14 @@ func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, s
 		err = copyErr
 	case <-ctx.Done():
 		err = ctx.Err()
-		if closeErr := errs.IgnoreClosed(conn.Close()); closeErr != nil {
+		if closeErr := base.IgnoreClosed(conn.Close()); closeErr != nil {
 			err = errors.Join(err, closeErr)
 		}
 		wg.Wait()
 	}
 	select {
 	case copyErr := <-copyErrCh:
-		err = errors.Join(err, errs.IgnoreClosed(copyErr))
+		err = errors.Join(err, base.IgnoreClosed(copyErr))
 	default:
 	}
 	return err

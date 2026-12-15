@@ -3,10 +3,9 @@
 package acp
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"os"
 	"os/exec"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/proctree"
 )
 
 // setProcAttr is a no-op: this platform has no process groups.
@@ -33,5 +32,5 @@ func killProcessGroup(proc *os.Process) error {
 	if proc == nil {
 		return nil
 	}
-	return proctree.KillGroup(proc.Pid)
+	return base.KillPIDGroup(proc.Pid)
 }

@@ -4,8 +4,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -34,7 +34,7 @@ func resolveRunDefaults(task Task, opt options, values settingValues) runDefault
 	return runDefaults{
 		model:             firstNonEmpty(task.Model, opt.model),
 		effort:            firstNonEmpty(task.Effort, opt.effort, values.effort),
-		addDirs:           pathguard.NormalizeDirs(opt.addDirs, values.addDirs, task.AddDirs),
+		addDirs:           base.NormalizeDirs(opt.addDirs, values.addDirs, task.AddDirs),
 		permissionTimeout: firstDuration(opt.permissionTimeout, values.permissionTimeout, agent.DefaultPermissionTimeout),
 		cancelGrace:       firstDuration(opt.cancelGrace, values.cancelGrace, agent.DefaultCancelGrace),
 		steeringMode:      values.steeringMode,

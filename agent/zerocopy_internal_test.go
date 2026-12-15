@@ -10,12 +10,12 @@ import (
 	"unsafe"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/raceflag"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 func skipAllocProofUnderRace(t *testing.T) {
 	t.Helper()
-	if raceflag.Enabled {
+	if base.RaceEnabled {
 		t.Skip("sync.Pool is unreliable under -race")
 	}
 }

@@ -3,13 +3,13 @@ package core
 import (
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/pubsub"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
 type Queue = workflow.Queue
 
-type Subscription = pubsub.Subscription[Event]
+type Subscription = base.Subscription[Event]
 
 type Event struct {
 	RunID     string    `json:"runId"`

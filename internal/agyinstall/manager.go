@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -23,10 +24,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/atomicfile"
-	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
-	"github.com/sonroyaalmerol/endmin-cli/internal/procexec"
 )
 
 const (
@@ -87,7 +84,7 @@ type Result struct {
 }
 
 // RunFunc is the procexec shape the manager runs installers and updaters with.
-type RunFunc func(ctx context.Context, dir string, argv []string, env []string, timeout time.Duration, capBytes int) (procexec.Result, error)
+type RunFunc func(ctx context.Context, dir string, argv []string, env []string, timeout time.Duration, capBytes int) (basepkg.RunResult, error)
 
 // Manager finds, installs and updates the agy CLI. Every side effect it needs is
 // a field, so the whole lifecycle can be exercised without a network or a real
@@ -128,7 +125,7 @@ func NewManager() *Manager {
 		GOARCH:               runtime.GOARCH,
 		HTTPClient:           http.DefaultClient,
 		LookPath:             exec.LookPath,
-		RunCommand:           procexec.Run,
+		RunCommand:           basepkg.RunCommand,
 		Now:                  time.Now,
 		UserHomeDir:          os.UserHomeDir,
 		Getenv:               os.Getenv,
@@ -161,7 +158,7 @@ func (m *Manager) withDefaults() *Manager {
 		out.LookPath = exec.LookPath
 	}
 	if out.RunCommand == nil {
-		out.RunCommand = procexec.Run
+		out.RunCommand = basepkg.RunCommand
 	}
 	if out.Now == nil {
 		out.Now = time.Now
@@ -414,7 +411,7 @@ func lockAgentDir(agentDir string, logger *slog.Logger) (func(), error) {
 	if err := os.MkdirAll(agentDir, 0o700); err != nil {
 		return nil, err
 	}
-	unlock, err := filelock.Lock(filepath.Join(agentDir, LockFileName))
+	unlock, err := basepkg.LockFile(filepath.Join(agentDir, LockFileName))
 	if err != nil {
 		return nil, err
 	}
@@ -585,7 +582,7 @@ func (m *Manager) download(ctx context.Context, scriptURL, path string) (data []
 	if err := validateScript(scriptURL, resp.Header.Get("Content-Type"), data); err != nil {
 		return nil, err
 	}
-	if err := atomicfile.Write(path, data, 0o700); err != nil {
+	if err := basepkg.WriteFileAtomic(path, data, 0o700); err != nil {
 		return nil, err
 	}
 	return data, nil
@@ -616,9 +613,9 @@ func (m *Manager) update(ctx context.Context, cfg Config, logger *slog.Logger, r
 		return Result{AgyPath: resolved, Skipped: true}
 	}
 	if agentDir != "" {
-		unlock, err := filelock.TryLock(filepath.Join(agentDir, LockFileName))
+		unlock, err := basepkg.TryLockFile(filepath.Join(agentDir, LockFileName))
 		if err != nil {
-			if errors.Is(err, filelock.ErrLocked) {
+			if errors.Is(err, basepkg.ErrLocked) {
 				logger.Debug("another process is managing agy", "path", resolved)
 			} else {
 				logger.Warn("cannot lock the agy manager", "error", err)
@@ -715,7 +712,7 @@ func saveUpdateState(path string, state updateState, logger *slog.Logger) {
 // whether the last failure was that lock (so the caller can log the exact
 // reason) and whether the caller context was cancelled while waiting for a
 // retry, which must not count as a failure.
-func (m *Manager) runUpdate(ctx context.Context, resolved string) (res procexec.Result, attempts int, locked, cancelled bool, err error) {
+func (m *Manager) runUpdate(ctx context.Context, resolved string) (res basepkg.RunResult, attempts int, locked, cancelled bool, err error) {
 	attempts = 1
 	for attempt := 0; ; attempt++ {
 		res, err = m.RunCommand(ctx, "", []string{resolved, "update"}, nil, m.UpdateTimeout, scriptCapBytes)
@@ -725,7 +722,7 @@ func (m *Manager) runUpdate(ctx context.Context, resolved string) (res procexec.
 		}
 		delay := m.UpdateLockRetryDelay << attempt
 		if sleepErr := m.Sleep(ctx, delay); sleepErr != nil {
-			return procexec.Result{}, attempts, false, true, nil
+			return basepkg.RunResult{}, attempts, false, true, nil
 		}
 		attempts++
 	}
@@ -736,7 +733,7 @@ func (m *Manager) runUpdate(ctx context.Context, resolved string) (res procexec.
 // the write against a binary that is still running or held by a scanner. Both a
 // syscall error and the stderr text of the official updater are recognised,
 // because the updater reports the failure as a plain message.
-func isWindowsLockError(err error, res procexec.Result) bool {
+func isWindowsLockError(err error, res basepkg.RunResult) bool {
 	if isWindowsOSLockError(err) {
 		return true
 	}

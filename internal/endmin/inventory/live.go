@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 )
 
 const (
@@ -269,7 +269,7 @@ func fetchModelList(ctx context.Context, doer llm.Doer, target, key string) (mod
 	if err != nil {
 		return nil, 0, err
 	}
-	defer errs.Join(&err, resp.Body.Close)
+	defer basepkg.JoinErr(&err, resp.Body.Close)
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, resp.StatusCode, nil
 	}

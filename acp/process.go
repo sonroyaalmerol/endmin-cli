@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 )
 
 const (
@@ -209,7 +208,7 @@ func (p *Process) Close(ctx context.Context) error {
 func (p *Process) close(ctx context.Context) error {
 	var err error
 	if p.stdin != nil {
-		err = errors.Join(err, errs.IgnoreClosed(p.stdin.Close()))
+		err = errors.Join(err, base.IgnoreClosed(p.stdin.Close()))
 	}
 	exited, waitErr := p.waitExit(ctx, closeStdinWait)
 	if !exited {
@@ -223,7 +222,7 @@ func (p *Process) close(ctx context.Context) error {
 			}
 		}
 	}
-	err = errors.Join(err, errs.IgnoreClosed(p.Conn.Close()))
+	err = errors.Join(err, base.IgnoreClosed(p.Conn.Close()))
 	err = errors.Join(err, p.Conn.Wait(ctx))
 	return err
 }
@@ -254,14 +253,14 @@ func (p *Process) terminate() error {
 	if p.command == nil {
 		return nil
 	}
-	return errs.IgnoreClosed(termTree(p.command))
+	return base.IgnoreClosed(termTree(p.command))
 }
 
 func (p *Process) kill() error {
 	if p.command == nil {
 		return nil
 	}
-	return errs.IgnoreClosed(killTree(p.command))
+	return base.IgnoreClosed(killTree(p.command))
 }
 
 func (p *Process) Kill() error {
@@ -321,7 +320,7 @@ func ExecStarter(ctx context.Context, cfg Config, args []string) (io.ReadCloser,
 		return nil, nil, nil, errors.Join(err, stdoutR.Close(), stdoutW.Close(), stdinR.Close(), stdinW.Close())
 	}
 	if err := errors.Join(stdoutW.Close(), stdinR.Close()); err != nil {
-		return nil, nil, nil, errors.Join(err, stdoutR.Close(), stdinW.Close(), errs.IgnoreClosed(cmd.Process.Kill()), errs.IgnoreClosed(cmd.Wait()))
+		return nil, nil, nil, errors.Join(err, stdoutR.Close(), stdinW.Close(), base.IgnoreClosed(cmd.Process.Kill()), base.IgnoreClosed(cmd.Wait()))
 	}
 	return stdoutR, stdinW, execCommand{cmd: cmd}, nil
 }

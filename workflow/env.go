@@ -2,9 +2,8 @@ package workflow
 
 import (
 	"encoding/hex"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 )
 
 func (h *Host) AgentDir() string {
@@ -16,7 +15,7 @@ func (h *Host) Now() time.Time {
 }
 
 func (h *Host) NewID() string {
-	id, err := idgen.RandomHex(8)
+	id, err := base.RandomHex(8)
 	if err != nil {
 		return hex.EncodeToString([]byte(time.Now().String()))
 	}

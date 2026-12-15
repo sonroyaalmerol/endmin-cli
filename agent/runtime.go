@@ -13,9 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/borrowcheck"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pubsub"
-	"github.com/sonroyaalmerol/endmin-cli/internal/scratch"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (
@@ -72,7 +70,7 @@ type Options struct {
 
 type Runtime struct {
 	proc *acp.Process
-	bus  *pubsub.Bus[Event]
+	bus  *basepkg.Bus[Event]
 
 	cancelGrace time.Duration
 	logger      *slog.Logger
@@ -92,7 +90,7 @@ type Runtime struct {
 	virtualMu sync.RWMutex
 	virtual   VirtualFS
 
-	scratch *scratch.Dir
+	scratch *basepkg.ScratchDir
 }
 
 func (r *Runtime) SetVirtualFS(v VirtualFS) {
@@ -161,7 +159,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	r := &Runtime{
-		bus:         pubsub.New[Event](opts.Buffer),
+		bus:         basepkg.NewBus[Event](opts.Buffer),
 		cancelGrace: opts.CancelGrace,
 		logger:      opts.Logger,
 		ctx:         ctx,
@@ -173,7 +171,7 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 	r.SetPolicy(opts.Policy)
 	env := opts.Env
 	if opts.ScratchDir != "" {
-		dir, err := scratch.New(opts.ScratchDir)
+		dir, err := basepkg.NewScratchDir(opts.ScratchDir)
 		if err != nil {
 			cancel()
 			return nil, err
@@ -345,7 +343,7 @@ func (r *Runtime) log(ctx context.Context, level slog.Level, msg string, args ..
 }
 
 func (r *Runtime) handleUpdate(_ context.Context, envelope acp.SessionUpdateEnvelope) {
-	defer borrowcheck.Guard("session update", envelope.Update.Raw)()
+	defer basepkg.BorrowGuard("session update", envelope.Update.Raw)()
 	session, err := r.Session(envelope.SessionID)
 	if err != nil {
 		r.emit(Event{

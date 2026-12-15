@@ -6,10 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"slices"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
 const (
@@ -47,10 +46,10 @@ type runMeta struct {
 }
 
 type Indexer struct {
-	db *workflowdb.DB
+	db *base.DB
 }
 
-func NewIndexer(db *workflowdb.DB) *Indexer {
+func NewIndexer(db *base.DB) *Indexer {
 	return &Indexer{db: db}
 }
 
@@ -112,7 +111,7 @@ func (x *Indexer) Index(ctx context.Context, runID, cwd string, docs []Doc) (Sta
 		}
 	}
 	stats := Stats{Chunks: len(chunks), Entities: len(entities)}
-	err := x.db.Update(func(tx *workflowdb.Tx) error {
+	err := x.db.Update(func(tx *base.Tx) error {
 		prior, hadPrior := runMetaOf(tx, runID)
 		for _, bucket := range []string{ChunkBucket, EntityBucket, EdgeBucket, VectorBucket} {
 			if err := clearRun(tx, bucket, runID); err != nil {
@@ -188,7 +187,7 @@ func addEdge(edges map[string]*Edge, next Edge) {
 	edges[key] = &next
 }
 
-func clearRun(tx *workflowdb.Tx, bucket, runID string) error {
+func clearRun(tx *base.Tx, bucket, runID string) error {
 	var stale []string
 	if err := tx.Scan(bucket, runID+"/", func(key string, _ []byte) error {
 		stale = append(stale, key)
@@ -204,7 +203,7 @@ func clearRun(tx *workflowdb.Tx, bucket, runID string) error {
 	return nil
 }
 
-func putJSON(tx *workflowdb.Tx, bucket, key string, value any) error {
+func putJSON(tx *base.Tx, bucket, key string, value any) error {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err
@@ -232,7 +231,7 @@ func contributionKey(runID string) string {
 	return "df/" + runID
 }
 
-func runMetaOf(tx *workflowdb.Tx, runID string) (runMeta, bool) {
+func runMetaOf(tx *base.Tx, runID string) (runMeta, bool) {
 	raw, ok := tx.Get(VectorBucket, metaKey(runID))
 	if !ok {
 		return runMeta{}, false
@@ -244,7 +243,7 @@ func runMetaOf(tx *workflowdb.Tx, runID string) (runMeta, bool) {
 	return meta, true
 }
 
-func recomputeCorpus(tx *workflowdb.Tx, cwd string) (corpus, error) {
+func recomputeCorpus(tx *base.Tx, cwd string) (corpus, error) {
 	project := newCorpus()
 	err := tx.Scan(VectorBucket, "run/", func(key string, value []byte) error {
 		var meta runMeta
@@ -271,7 +270,7 @@ func recomputeCorpus(tx *workflowdb.Tx, cwd string) (corpus, error) {
 	return project, nil
 }
 
-func writeCorpus(tx *workflowdb.Tx, cwd string) error {
+func writeCorpus(tx *base.Tx, cwd string) error {
 	project, err := recomputeCorpus(tx, cwd)
 	if err != nil {
 		return err
@@ -284,7 +283,7 @@ func corpusKey(cwd string) string {
 	return "idf/" + hex.EncodeToString(sum[:8])
 }
 
-func loadCorpus(tx *workflowdb.Tx, cwd string) corpus {
+func loadCorpus(tx *base.Tx, cwd string) corpus {
 	project := newCorpus()
 	if cwd == "" {
 		return project

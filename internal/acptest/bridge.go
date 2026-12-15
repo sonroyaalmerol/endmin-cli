@@ -6,11 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"net"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 )
 
 type BridgeResult struct {
@@ -37,8 +36,8 @@ func CallBridge(ctx context.Context, socketPath, token, tool string, args map[st
 	if err != nil {
 		return BridgeResult{}, fmt.Errorf("dial bridge: %w", err)
 	}
-	defer errs.Join(&err, func() error {
-		return errs.IgnoreClosed(conn.Close())
+	defer base.JoinErr(&err, func() error {
+		return base.IgnoreClosed(conn.Close())
 	})
 	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		return BridgeResult{}, err

@@ -4,10 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"strings"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
 )
 
 const (
@@ -32,7 +31,7 @@ const (
 )
 
 var (
-	ErrInUse   = fmt.Errorf("session: journal is open in another process: %w", filelock.ErrLocked)
+	ErrInUse   = fmt.Errorf("session: journal is open in another process: %w", base.ErrLocked)
 	ErrInvalid = errors.New("session: invalid journal")
 	ErrNoDir   = errors.New("session: store directory is required")
 )

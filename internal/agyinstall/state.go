@@ -3,11 +3,10 @@ package agyinstall
 import (
 	"encoding/json"
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io/fs"
 	"os"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/atomicfile"
 )
 
 const (
@@ -58,5 +57,5 @@ func saveState(path string, state updateState) error {
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(path, append(data, '\n'), 0o600)
+	return base.WriteFileAtomic(path, append(data, '\n'), 0o600)
 }

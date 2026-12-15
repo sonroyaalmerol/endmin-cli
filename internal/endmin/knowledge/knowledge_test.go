@@ -3,13 +3,12 @@ package knowledge
 import (
 	"context"
 	"encoding/json"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io/fs"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
 const (
@@ -18,9 +17,9 @@ const (
 	uniquePhrase = "quantum flux capacitor"
 )
 
-func openDB(t *testing.T) *workflowdb.DB {
+func openDB(t *testing.T) *base.DB {
 	t.Helper()
-	db, err := workflowdb.Open(filepath.Join(t.TempDir(), "store.db"))
+	db, err := base.OpenDB(filepath.Join(t.TempDir(), "store.db"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
@@ -55,7 +54,7 @@ func TestIndexBuildsChunksEntitiesAndVectors(t *testing.T) {
 		t.Fatalf("stats = %+v, want chunks and entities", stats)
 	}
 	counts := map[string]int{}
-	err = db.View(func(tx *workflowdb.Tx) error {
+	err = db.View(func(tx *base.Tx) error {
 		for _, bucket := range []string{ChunkBucket, EntityBucket, VectorBucket} {
 			if err := tx.Scan(bucket, testRun+"/", func(string, []byte) error {
 				counts[bucket]++
@@ -104,7 +103,7 @@ func TestIndexReplacesPriorKeys(t *testing.T) {
 		t.Fatalf("reindex stats = %+v, want %+v", second, first)
 	}
 	var chunks int
-	err = db.View(func(tx *workflowdb.Tx) error {
+	err = db.View(func(tx *base.Tx) error {
 		return tx.Scan(ChunkBucket, testRun+"/", func(string, []byte) error {
 			chunks++
 			return nil
@@ -270,11 +269,11 @@ func TestReindexKeepsOtherRunContribution(t *testing.T) {
 	}
 }
 
-func projectCorpusOf(t *testing.T, db *workflowdb.DB, cwd string) corpus {
+func projectCorpusOf(t *testing.T, db *base.DB, cwd string) corpus {
 	t.Helper()
 	var got corpus
 	var found bool
-	err := db.View(func(tx *workflowdb.Tx) error {
+	err := db.View(func(tx *base.Tx) error {
 		raw, ok := tx.Get(VectorBucket, corpusKey(cwd))
 		found = ok
 		if !ok {

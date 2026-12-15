@@ -8,8 +8,8 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pubsub"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -54,7 +54,7 @@ type fakeUICall struct {
 
 type fakeRun struct {
 	mu          sync.Mutex
-	bus         *pubsub.Bus[core.Event]
+	bus         *base.Bus[core.Event]
 	sub         *core.Subscription
 	steers      []string
 	follows     []string
@@ -74,7 +74,7 @@ type fakeRun struct {
 }
 
 func newFakeRun() *fakeRun {
-	bus := pubsub.New[core.Event](64)
+	bus := base.NewBus[core.Event](64)
 	return &fakeRun{bus: bus, sub: bus.Subscribe()}
 }
 

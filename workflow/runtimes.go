@@ -9,9 +9,9 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 )
 
 // primaryRuntimeKey addresses the runtime the host was created with. Every
@@ -165,7 +165,7 @@ func (h *Host) subscribe(hr *hostRuntime, rt *agent.Runtime) {
 	sub := rt.Subscribe()
 	hr.setSub(sub)
 	if !h.spawn(func() {
-		defer errs.Recover(func(err error) { h.emitError(h.SessionID(), err.Error()) })
+		defer base.Recover(func(err error) { h.emitError(h.SessionID(), err.Error()) })
 		h.watch(sub)
 	}) {
 		sub.Unsubscribe()

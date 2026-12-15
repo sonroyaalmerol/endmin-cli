@@ -14,7 +14,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"golang.org/x/oauth2"
 )
 
@@ -208,7 +208,7 @@ func (p *Provider) fetchUserInfo(ctx context.Context, token *oauth2.Token) (clai
 	if err != nil {
 		return nil, fmt.Errorf("oidcauth: fetch userinfo: %w", err)
 	}
-	defer errs.Join(&err, resp.Body.Close)
+	defer base.JoinErr(&err, resp.Body.Close)
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if readErr != nil {
 		return nil, fmt.Errorf("oidcauth: read userinfo: %w", readErr)

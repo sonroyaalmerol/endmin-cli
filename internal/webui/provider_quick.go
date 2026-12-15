@@ -14,11 +14,10 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
-	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
@@ -262,7 +261,7 @@ func providerRequest(ctx context.Context, doer *http.Client, method, target, key
 	if err != nil {
 		return 0, nil, err
 	}
-	defer errs.Join(&err, resp.Body.Close)
+	defer base.JoinErr(&err, resp.Body.Close)
 	data, err = io.ReadAll(io.LimitReader(resp.Body, quickTestMaxBody))
 	if err != nil {
 		return resp.StatusCode, nil, err
@@ -274,7 +273,7 @@ func providerTestError(err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "The test timed out."
-	case errors.Is(err, netguard.ErrBlocked):
+	case errors.Is(err, base.ErrBlocked):
 		return "The provider address is blocked by the egress guard; ask the operator to allow it."
 	}
 	var netErr net.Error

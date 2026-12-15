@@ -3,13 +3,12 @@ package checks
 import (
 	"context"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/procexec"
 )
 
 const (
@@ -110,7 +109,7 @@ func rerunPasses(ctx context.Context, root string, env []string, result Result, 
 	argv := append([]string(nil), result.Argv...)
 	argv = append(argv, "-run", "^"+regexp.QuoteMeta(name)+"$")
 	timeout := time.Duration(rerunTimeoutMS) * time.Millisecond
-	raw, err := procexec.Run(ctx, root, argv, env, timeout, DefaultCheckCap)
+	raw, err := base.RunCommand(ctx, root, argv, env, timeout, DefaultCheckCap)
 	if err != nil {
 		return false
 	}

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"io/fs"
 	"os"
@@ -13,10 +14,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/atomicfile"
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
-	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
 )
 
 const AgentName = "endmin"
@@ -149,7 +146,7 @@ func Install(agentDir, home string, spec Spec, runID string) (profile Profile, e
 	if err := os.MkdirAll(installDir, 0o700); err != nil {
 		return Profile{}, fmt.Errorf("agyagent: create %s: %w", installDir, err)
 	}
-	unlock, err := filelock.Lock(filepath.Join(installDir, "install.lock"))
+	unlock, err := basepkg.LockFile(filepath.Join(installDir, "install.lock"))
 	if err != nil {
 		return Profile{}, fmt.Errorf("agyagent: lock %s: %w", installDir, err)
 	}
@@ -175,7 +172,7 @@ func Install(agentDir, home string, spec Spec, runID string) (profile Profile, e
 		return Profile{}, err
 	}
 	profile.Warnings = warnings
-	if err := atomicfile.Write(profile.AgentFile, data, 0o600); err != nil {
+	if err := basepkg.WriteFileAtomic(profile.AgentFile, data, 0o600); err != nil {
 		return Profile{}, fmt.Errorf("agyagent: write %s: %w", profile.AgentFile, err)
 	}
 	installed, err := os.ReadFile(profile.AgentFile)
@@ -224,7 +221,7 @@ func FallbackSince(logFile, name string, offset int64) (fell bool, next int64, e
 	if err != nil {
 		return false, offset, err
 	}
-	defer errs.Join(&err, file.Close)
+	defer basepkg.JoinErr(&err, file.Close)
 	info, err := file.Stat()
 	if err != nil {
 		return false, offset, err

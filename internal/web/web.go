@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 )
 
 const (
@@ -182,7 +182,7 @@ func (c *Client) braveSearch(ctx context.Context, query string, count int) (out 
 	if err != nil {
 		return "", err
 	}
-	defer errs.Join(&err, func() error { return resp.Body.Close() })
+	defer base.JoinErr(&err, func() error { return resp.Body.Close() })
 	var payload braveResponse
 	if err = json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return "", err
@@ -229,7 +229,7 @@ func (c *Client) send(req *http.Request) (resp *http.Response, err error) {
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		code := resp.StatusCode
-		errs.Join(&err, func() error { return resp.Body.Close() })
+		base.JoinErr(&err, func() error { return resp.Body.Close() })
 		return nil, errors.Join(err, fmt.Errorf("%w: %d", ErrStatus, code))
 	}
 	return resp, nil
@@ -268,7 +268,7 @@ func (c *Client) trim(text string) string {
 }
 
 func readBody(body io.ReadCloser, limit int64) (data []byte, err error) {
-	defer errs.Join(&err, func() error { return body.Close() })
+	defer base.JoinErr(&err, func() error { return body.Close() })
 	return io.ReadAll(io.LimitReader(body, limit))
 }
 

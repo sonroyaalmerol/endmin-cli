@@ -3,11 +3,10 @@ package checks
 import (
 	"context"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"os"
 	"path/filepath"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/procexec"
 )
 
 const (
@@ -133,7 +132,7 @@ func runCheck(ctx context.Context, root string, check Check, opts Opts) Result {
 		env = append(env, "GOTRACEBACK=all")
 	}
 	started := time.Now()
-	raw, err := procexec.Run(ctx, root, argv, env, timeout, capBytes)
+	raw, err := base.RunCommand(ctx, root, argv, env, timeout, capBytes)
 	result.ElapsedMS = time.Since(started).Milliseconds()
 	if err != nil {
 		result.Error = err.Error()

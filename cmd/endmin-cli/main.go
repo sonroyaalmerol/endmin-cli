@@ -18,10 +18,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyinstall"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/session"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui"
@@ -327,7 +327,7 @@ func runServe(args []string) (err error) {
 	}
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer shutdownCancel()
-	defer errs.Join(&err, func() error {
+	defer basepkg.JoinErr(&err, func() error {
 		return c.Close(shutdownCtx)
 	})
 	return err

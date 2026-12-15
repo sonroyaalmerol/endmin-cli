@@ -5,13 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 const (
@@ -111,11 +110,11 @@ func (w workspace) mountKey(arg string) (string, fs.FS, bool) {
 }
 
 func newWorkspace(dir string) (workspace, error) {
-	abs, err := pathguard.Cwd(dir)
+	abs, err := base.Cwd(dir)
 	if err != nil {
 		return workspace{}, fmt.Errorf("llm: resolve the workspace: %w", err)
 	}
-	resolved, err := pathguard.ResolveExisting(abs)
+	resolved, err := base.ResolveExisting(abs)
 	if err != nil {
 		return workspace{}, fmt.Errorf("%w: %s: %w", ErrNoWorkspace, dir, err)
 	}
@@ -138,17 +137,17 @@ func (w workspace) resolve(arg string, mustExist bool) (string, error) {
 		target = filepath.Join(w.root, target)
 	}
 	if mustExist {
-		resolved, err := pathguard.ResolveExisting(target)
+		resolved, err := base.ResolveExisting(target)
 		if err != nil {
 			return "", err
 		}
-		if !pathguard.Within(w.root, resolved) && !w.outsideAllowed(resolved) {
+		if !base.Within(w.root, resolved) && !w.outsideAllowed(resolved) {
 			return "", fmt.Errorf("%w: %s; the allowed root is %s", ErrPathEscape, arg, w.root)
 		}
 		return resolved, nil
 	}
-	resolved := pathguard.ResolveLenient(target)
-	if !pathguard.Within(w.root, resolved) && !w.outsideAllowed(resolved) {
+	resolved := base.ResolveLenient(target)
+	if !base.Within(w.root, resolved) && !w.outsideAllowed(resolved) {
 		return "", fmt.Errorf("%w: %s; the allowed root is %s", ErrPathEscape, arg, w.root)
 	}
 	return resolved, nil
@@ -157,7 +156,7 @@ func (w workspace) resolve(arg string, mustExist bool) (string, error) {
 func (w workspace) relative(path string) string {
 	relative, err := filepath.Rel(w.root, path)
 	if runtime.GOOS == "windows" && (err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator))) {
-		if retried, retryErr := filepath.Rel(pathguard.ResolveLenient(w.root), pathguard.ResolveLenient(path)); retryErr == nil {
+		if retried, retryErr := filepath.Rel(base.ResolveLenient(w.root), base.ResolveLenient(path)); retryErr == nil {
 			relative, err = retried, nil
 		}
 	}

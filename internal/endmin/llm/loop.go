@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 )
 
 const (
@@ -290,7 +290,7 @@ func (l *Loop) cacheRetention() string {
 // together. A fallback keeps a run working when the system entropy source
 // fails rather than dropping the cache hint.
 func runCacheKey() string {
-	key, err := idgen.RandomHex(16)
+	key, err := base.RandomHex(16)
 	if err != nil {
 		return fmt.Sprintf("run-%d", time.Now().UnixNano())
 	}

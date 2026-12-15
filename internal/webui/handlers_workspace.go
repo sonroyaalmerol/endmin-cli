@@ -13,9 +13,9 @@ import (
 	"github.com/a-h/templ"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
@@ -228,7 +228,7 @@ func (s *Server) abortRun(parent context.Context, rec *record, run aborter) core
 	}
 	s.wg.Go(func() {
 		defer cancel()
-		defer errs.Recover(report)
+		defer base.Recover(report)
 		if err := run.Abort(ctx); err != nil {
 			report(err)
 		}

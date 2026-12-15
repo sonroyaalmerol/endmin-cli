@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/session"
 )
 
@@ -176,7 +176,7 @@ func TestJournalSecondOpenIsInUse(t *testing.T) {
 	if _, _, err := store.Open(path); !errors.Is(err, session.ErrInUse) {
 		t.Fatalf("open error = %v, want ErrInUse", err)
 	}
-	if _, _, err := store.Open(path); !errors.Is(err, filelock.ErrLocked) {
+	if _, _, err := store.Open(path); !errors.Is(err, basepkg.ErrLocked) {
 		t.Fatalf("wrapped error = %v, want filelock.ErrLocked", err)
 	}
 	if err := journal.Close(true); err != nil {

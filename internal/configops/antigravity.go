@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
-	"github.com/sonroyaalmerol/endmin-cli/internal/atomicfile"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (
@@ -126,7 +126,7 @@ func (s *Service) AgyComplete(ctx context.Context, code string) (string, error) 
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", fmt.Errorf("configops: prepare the token folder: %w", err)
 	}
-	if err := atomicfile.Write(path, data, 0o600); err != nil {
+	if err := base.WriteFileAtomic(path, data, 0o600); err != nil {
 		return "", fmt.Errorf("configops: save the token: %w", err)
 	}
 	s.clearAgyPending(pending.State, nil)
@@ -148,7 +148,7 @@ func (s *Service) AgySaveToken(raw string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("configops: prepare the token folder: %w", err)
 	}
-	if err := atomicfile.Write(path, []byte(value), 0o600); err != nil {
+	if err := base.WriteFileAtomic(path, []byte(value), 0o600); err != nil {
 		return fmt.Errorf("configops: save the token: %w", err)
 	}
 	return nil

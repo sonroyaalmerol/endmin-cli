@@ -4,11 +4,10 @@ package workflow
 
 import (
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"net"
 	"os"
 	"path/filepath"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 )
 
 // listenBridge creates a Unix domain socket inside a private temporary
@@ -22,7 +21,7 @@ func listenBridge() (*bridge, error) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, errors.Join(err, os.RemoveAll(dir))
 	}
-	token, err := idgen.RandomHex(16)
+	token, err := base.RandomHex(16)
 	if err != nil {
 		return nil, errors.Join(err, os.RemoveAll(dir))
 	}

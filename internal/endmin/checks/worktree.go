@@ -6,12 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/procexec"
 )
 
 const (
@@ -70,9 +69,9 @@ func removeWorktree(parent context.Context, root, dir string, env []string) erro
 	return err
 }
 
-func git(ctx context.Context, dir string, env []string, args ...string) (procexec.Result, error) {
+func git(ctx context.Context, dir string, env []string, args ...string) (basepkg.RunResult, error) {
 	argv := append([]string{"git"}, args...)
-	result, err := procexec.Run(ctx, dir, argv, env, worktreeTimeout, worktreeCap)
+	result, err := basepkg.RunCommand(ctx, dir, argv, env, worktreeTimeout, worktreeCap)
 	if err != nil {
 		return result, err
 	}

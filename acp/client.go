@@ -4,9 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"sync"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/borrowcheck"
 )
 
 type ClientHandler interface {
@@ -251,7 +250,7 @@ func (a *Agent) handleNotification(ctx context.Context, method string, params js
 	if method != MethodSessionUpdate || a.handler == nil {
 		return
 	}
-	done := borrowcheck.Guard("session update params", params)
+	done := base.BorrowGuard("session update params", params)
 	defer done()
 	var envelope struct {
 		SessionID string   `json:"sessionId"`
@@ -268,7 +267,7 @@ func (a *Agent) handleNotification(ctx context.Context, method string, params js
 		}
 		kind = decoded
 	}
-	updateDone := borrowcheck.Guard("session update", envelope.Update)
+	updateDone := base.BorrowGuard("session update", envelope.Update)
 	a.handler.SessionUpdate(ctx, SessionUpdateEnvelope{
 		SessionID: envelope.SessionID,
 		Update:    SessionUpdate{Kind: kind, Raw: json.RawMessage(envelope.Update)},

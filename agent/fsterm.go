@@ -10,7 +10,7 @@ import (
 	"unsafe"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 func (r *Runtime) readTextFile(_ context.Context, req acp.ReadTextFileParams) (acp.ReadTextFileResult, error) {
@@ -212,22 +212,22 @@ func (r *Runtime) scratchTarget(session *Session, raw string) (string, bool, err
 	if !ok {
 		return "", false, nil
 	}
-	resolved, err := pathguard.ResolveExisting(mapped)
+	resolved, err := base.ResolveExisting(mapped)
 	if err != nil {
 		return "", false, err
 	}
-	root, err := pathguard.ResolveExisting(r.scratch.Path())
+	root, err := base.ResolveExisting(r.scratch.Path())
 	if err != nil {
 		return "", false, err
 	}
-	if !pathguard.Within(root, resolved) {
+	if !base.Within(root, resolved) {
 		return "", false, fmt.Errorf("%w: %s", ErrPathDenied, raw)
 	}
 	return resolved, true, nil
 }
 
 func (s *Session) withinWorkspace(path string) bool {
-	resolved, err := pathguard.ResolveExisting(path)
+	resolved, err := base.ResolveExisting(path)
 	if err != nil {
 		return false
 	}
@@ -240,11 +240,11 @@ func (s *Session) withinWorkspace(path string) bool {
 		if err != nil {
 			continue
 		}
-		rootResolved, err := pathguard.ResolveExisting(rootAbsolute)
+		rootResolved, err := base.ResolveExisting(rootAbsolute)
 		if err != nil {
 			continue
 		}
-		if pathguard.Within(rootResolved, resolved) {
+		if base.Within(rootResolved, resolved) {
 			return true
 		}
 	}
@@ -262,7 +262,7 @@ func (s *Session) resolvePath(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	resolved, err := pathguard.ResolveExisting(absolute)
+	resolved, err := base.ResolveExisting(absolute)
 	if err != nil {
 		return "", err
 	}
@@ -275,11 +275,11 @@ func (s *Session) resolvePath(path string) (string, error) {
 		if err != nil {
 			continue
 		}
-		rootResolved, err := pathguard.ResolveExisting(rootAbsolute)
+		rootResolved, err := base.ResolveExisting(rootAbsolute)
 		if err != nil {
 			continue
 		}
-		if pathguard.Within(rootResolved, resolved) {
+		if base.Within(rootResolved, resolved) {
 			return resolved, nil
 		}
 	}

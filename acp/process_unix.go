@@ -4,17 +4,16 @@ package acp
 
 import (
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"os"
 	"os/exec"
 	"syscall"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/proctree"
 )
 
 // setProcAttr puts the command in its own process group so the whole tree can
 // be signalled or killed as a unit.
 func setProcAttr(cmd *exec.Cmd) {
-	proctree.Prepare(cmd)
+	base.PrepareCmd(cmd)
 }
 
 // termTree asks the command to shut down gracefully. Unix delivers SIGTERM to
@@ -42,7 +41,7 @@ func killProcessGroup(proc *os.Process) error {
 	if proc == nil {
 		return nil
 	}
-	tree, err := proctree.Attach(proc)
+	tree, err := base.AttachProcTree(proc)
 	if err != nil {
 		return proc.Kill()
 	}

@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
-	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -281,7 +281,7 @@ func TestTenantModelConfigRestrictions(t *testing.T) {
 
 func TestTenantProviderEgressGuard(t *testing.T) {
 	s, store, _ := newTenantServer(t, func(o *Options) {
-		o.Tenant.Egress = &netguard.Policy{}
+		o.Tenant.Egress = &basepkg.NetPolicy{}
 	})
 	for _, tc := range []struct {
 		name    string

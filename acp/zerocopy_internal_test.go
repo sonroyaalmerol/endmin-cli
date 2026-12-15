@@ -4,11 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"runtime"
 	"testing"
 	"unsafe"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/raceflag"
 )
 
 func aliasedBytes(line, part []byte) bool {
@@ -23,7 +22,7 @@ func aliasedBytes(line, part []byte) bool {
 
 func skipUnderRace(t *testing.T) {
 	t.Helper()
-	if raceflag.Enabled {
+	if base.RaceEnabled {
 		t.Skip("sync.Pool is unreliable under -race")
 	}
 }

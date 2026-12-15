@@ -9,14 +9,14 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pubsub"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 func newBenchRuntime(tb testing.TB) (*Runtime, *Session) {
 	tb.Helper()
 	done := make(chan struct{})
 	rt := &Runtime{
-		bus:      pubsub.New[Event](256),
+		bus:      base.NewBus[Event](256),
 		done:     done,
 		sessions: make(map[string]*Session),
 	}

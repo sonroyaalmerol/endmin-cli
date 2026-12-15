@@ -2,13 +2,12 @@ package vfs
 
 import (
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io/fs"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 )
 
 var ErrOutside = errors.New("vfs: path outside the virtual root")
@@ -60,10 +59,10 @@ func (f *FS) Rel(abs string) (string, bool) {
 	if runtime.GOOS != "windows" {
 		return "", false
 	}
-	resolved := pathguard.ResolveLenient(cleaned)
+	resolved := base.ResolveLenient(cleaned)
 	for _, root := range f.roots {
-		resolvedRoot := filepath.Clean(pathguard.ResolveLenient(root))
-		if !pathguard.Within(resolvedRoot, resolved) {
+		resolvedRoot := filepath.Clean(base.ResolveLenient(root))
+		if !base.Within(resolvedRoot, resolved) {
 			continue
 		}
 		if rel, ok := relFromPrefix(resolvedRoot, resolved); ok {

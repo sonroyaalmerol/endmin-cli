@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
 const (
@@ -284,7 +284,7 @@ func (m *legacyImport) skip(reason string) {
 
 func (s *Store) migratedLegacy() (bool, error) {
 	done := false
-	err := s.db.View(func(tx *workflowdb.Tx) error {
+	err := s.db.View(func(tx *base.Tx) error {
 		_, done = tx.Get(nsMeta, migratedMeta)
 		return nil
 	})
@@ -300,7 +300,7 @@ func (s *Store) markLegacyMigrated() error {
 
 func (s *Store) migratedBuiltinEnv() (bool, error) {
 	done := false
-	err := s.db.View(func(tx *workflowdb.Tx) error {
+	err := s.db.View(func(tx *base.Tx) error {
 		_, done = tx.Get(nsMeta, migratedBuiltinEnvMeta)
 		return nil
 	})
@@ -316,7 +316,7 @@ func (s *Store) markBuiltinEnvMigrated() error {
 
 func (s *Store) markMigrated(key string) error {
 	stamp := []byte(time.Now().UTC().Format(time.RFC3339))
-	if err := s.db.Update(func(tx *workflowdb.Tx) error {
+	if err := s.db.Update(func(tx *base.Tx) error {
 		return tx.Put(nsMeta, key, stamp)
 	}); err != nil {
 		return fmt.Errorf("settings: write the migration marker: %w", err)
@@ -382,7 +382,7 @@ func (s *Store) MigrateLegacyDefaultModel() (string, error) {
 
 func (s *Store) storedValue(key string) (string, error) {
 	var value string
-	err := s.db.View(func(tx *workflowdb.Tx) error {
+	err := s.db.View(func(tx *base.Tx) error {
 		raw, ok := tx.Get(nsValues, key)
 		if ok {
 			value = string(raw)

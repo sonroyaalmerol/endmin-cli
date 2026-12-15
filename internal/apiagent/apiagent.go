@@ -17,10 +17,9 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
-	"github.com/sonroyaalmerol/endmin-cli/internal/idgen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/mcp"
 )
 
@@ -224,7 +223,7 @@ func newAgent(opts Options) *agent {
 }
 
 func sessionToken() string {
-	token, err := idgen.RandomHex(4)
+	token, err := basepkg.RandomHex(4)
 	if err != nil {
 		return fmt.Sprintf("%08x", time.Now().UnixNano()&0xffffffff)
 	}
@@ -526,9 +525,9 @@ func (a *agent) close(clientToAgentR io.Closer, clientToAgentW io.WriteCloser, a
 		err = errors.Join(err, a.conn.Close())
 	}
 	err = errors.Join(err,
-		errs.IgnoreClosed(clientToAgentR.Close()),
-		errs.IgnoreClosed(clientToAgentW.Close()),
-		errs.IgnoreClosed(agentToClientW.Close()),
+		basepkg.IgnoreClosed(clientToAgentR.Close()),
+		basepkg.IgnoreClosed(clientToAgentW.Close()),
+		basepkg.IgnoreClosed(agentToClientW.Close()),
 	)
 	return err
 }
@@ -1498,10 +1497,10 @@ func execDial(_ context.Context, server acp.McpServer, cwd string, baseEnv []str
 			waitErr = nil
 		}
 		return errors.Join(
-			errs.IgnoreClosed(killErr),
+			basepkg.IgnoreClosed(killErr),
 			waitErr,
-			errs.IgnoreClosed(stdin.Close()),
-			errs.IgnoreClosed(stdout.Close()),
+			basepkg.IgnoreClosed(stdin.Close()),
+			basepkg.IgnoreClosed(stdout.Close()),
 		)
 	}
 	return stdout, stdin, closer, nil

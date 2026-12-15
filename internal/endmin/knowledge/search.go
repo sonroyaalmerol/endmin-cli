@@ -3,11 +3,10 @@ package knowledge
 import (
 	"context"
 	"encoding/json"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
 const (
@@ -32,7 +31,7 @@ type Hit struct {
 	Score   float64
 }
 
-func Search(ctx context.Context, db *workflowdb.DB, query string, scope Scope, runID, cwd string, k int) ([]Hit, error) {
+func Search(ctx context.Context, db *base.DB, query string, scope Scope, runID, cwd string, k int) ([]Hit, error) {
 	if db == nil {
 		return nil, ErrNoStore
 	}
@@ -43,7 +42,7 @@ func Search(ctx context.Context, db *workflowdb.DB, query string, scope Scope, r
 		k = searchMax
 	}
 	project := newCorpus()
-	if err := db.View(func(tx *workflowdb.Tx) error {
+	if err := db.View(func(tx *base.Tx) error {
 		project = loadCorpus(tx, cwd)
 		return nil
 	}); err != nil {
@@ -86,9 +85,9 @@ func Search(ctx context.Context, db *workflowdb.DB, query string, scope Scope, r
 	return hits, nil
 }
 
-func runHits(db *workflowdb.DB, runID string, query []float32) ([]Hit, error) {
+func runHits(db *base.DB, runID string, query []float32) ([]Hit, error) {
 	var hits []Hit
-	err := db.View(func(tx *workflowdb.Tx) error {
+	err := db.View(func(tx *base.Tx) error {
 		return tx.Scan(VectorBucket, runID+"/vec/", func(key string, value []byte) error {
 			id, vector, err := decodeVector(value)
 			if err != nil || id != embedderID {
@@ -128,9 +127,9 @@ func runHits(db *workflowdb.DB, runID string, query []float32) ([]Hit, error) {
 	return hits, nil
 }
 
-func projectRuns(db *workflowdb.DB, cwd string) ([]string, error) {
+func projectRuns(db *base.DB, cwd string) ([]string, error) {
 	var runs []string
-	err := db.View(func(tx *workflowdb.Tx) error {
+	err := db.View(func(tx *base.Tx) error {
 		return tx.Scan(VectorBucket, "run/", func(key string, value []byte) error {
 			var meta runMeta
 			if err := json.Unmarshal(value, &meta); err != nil {

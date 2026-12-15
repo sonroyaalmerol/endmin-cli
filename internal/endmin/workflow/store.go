@@ -13,11 +13,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/knowledge"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/vfs"
-	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
 const (
@@ -32,7 +31,7 @@ type Store struct {
 	AgentDir string
 	FS       *vfs.FS
 
-	db      *workflowdb.DB
+	db      *base.DB
 	dbPath  string
 	openErr error
 }
@@ -77,7 +76,7 @@ func (s Store) Close() error {
 	return releaseDB(s.dbPath)
 }
 
-func (s Store) DB() *workflowdb.DB {
+func (s Store) DB() *base.DB {
 	return s.db
 }
 
@@ -367,7 +366,7 @@ func (s Store) lock(id, kind string) (func() error, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return filelock.Lock(filepath.Join(dir, id+"."+kind+".lock"))
+	return base.LockFile(filepath.Join(dir, id+"."+kind+".lock"))
 }
 
 func (s Store) AcquireAdvanceLock(id string) (func() error, error) {
@@ -375,7 +374,7 @@ func (s Store) AcquireAdvanceLock(id string) (func() error, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return filelock.TryLock(filepath.Join(dir, id+".advance.lock"))
+	return base.TryLockFile(filepath.Join(dir, id+".advance.lock"))
 }
 
 func (s Store) WriteNote(id, name, content string) (string, error) {
@@ -462,7 +461,7 @@ func (s Store) writeFileMode(path string, data []byte, perm fs.FileMode) error {
 }
 
 type dbHandle struct {
-	db   *workflowdb.DB
+	db   *base.DB
 	refs int
 }
 
@@ -471,14 +470,14 @@ var dbHandles = struct {
 	entries map[string]*dbHandle
 }{entries: make(map[string]*dbHandle)}
 
-func acquireDB(path string) (*workflowdb.DB, error) {
+func acquireDB(path string) (*base.DB, error) {
 	dbHandles.Lock()
 	defer dbHandles.Unlock()
 	if handle, ok := dbHandles.entries[path]; ok {
 		handle.refs++
 		return handle.db, nil
 	}
-	db, err := workflowdb.Open(path)
+	db, err := base.OpenDB(path)
 	if err != nil {
 		return nil, err
 	}

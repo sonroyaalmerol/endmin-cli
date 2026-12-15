@@ -19,12 +19,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/web"
 )
 
@@ -244,7 +243,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		return nil, err
 	}
 	opts.WorkflowType = wt.Name
-	cwd, err := pathguard.Cwd(opts.Cwd)
+	cwd, err := base.Cwd(opts.Cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -294,9 +293,9 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		opts:         opts,
 		log:          opts.Logger,
 		workflowType: wt.Name,
-		addDirs:      pathguard.NormalizeDirs(append(append([]string{}, opts.AddDirs...), opts.AgentDir)),
+		addDirs:      base.NormalizeDirs(append(append([]string{}, opts.AddDirs...), opts.AgentDir)),
 		systemPrompt: opts.SystemPrompt,
-		agentRoot:    pathguard.ResolveLenient(agentDir),
+		agentRoot:    base.ResolveLenient(agentDir),
 		driverDone:   make(chan struct{}),
 		queue:        &runQueue{wake: make(chan struct{}, 1), idle: closedChannel(), steerMode: steerMode, followMode: followMode},
 		sess:         &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort, pin: opts.Pin},
@@ -371,7 +370,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		host.subscribe(host.primaryRuntime(), rt)
 	}
 	host.wg.Go(func() {
-		defer errs.Recover(func(err error) { host.emitError(host.SessionID(), err.Error()) })
+		defer base.Recover(func(err error) { host.emitError(host.SessionID(), err.Error()) })
 		host.drive(host.driverCtx)
 	})
 	return host, nil

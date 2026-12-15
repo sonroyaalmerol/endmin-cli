@@ -12,8 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/errs"
-	"github.com/sonroyaalmerol/endmin-cli/internal/pathguard"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 type State int
@@ -83,7 +82,7 @@ type promptResult struct {
 }
 
 func (r *Runtime) NewSession(ctx context.Context, opts SessionOptions) (*Session, error) {
-	cwd, err := pathguard.Cwd(opts.Cwd)
+	cwd, err := base.Cwd(opts.Cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +293,7 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock) (acp.St
 			close(done)
 			results <- out
 		}()
-		defer errs.Recover(func(err error) { out = promptResult{err: err} })
+		defer base.Recover(func(err error) { out = promptResult{err: err} })
 		result, err := s.rt.proc.Agent.Prompt(s.rt.ctx, acp.PromptParams{SessionID: s.id, Prompt: blocks})
 		out = promptResult{result: result, err: err}
 	})
@@ -388,7 +387,7 @@ func (s *Session) Cancel(ctx context.Context) error {
 	case <-timer.C:
 		cancelErr := s.rt.proc.Agent.Cancel(s.id)
 		s.fail(ErrCancelTimeout)
-		return errors.Join(ErrCancelTimeout, errs.IgnoreClosed(cancelErr))
+		return errors.Join(ErrCancelTimeout, base.IgnoreClosed(cancelErr))
 	case <-ctx.Done():
 		return ctx.Err()
 	}

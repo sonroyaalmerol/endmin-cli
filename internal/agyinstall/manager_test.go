@@ -19,8 +19,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyinstall"
-	"github.com/sonroyaalmerol/endmin-cli/internal/filelock"
-	"github.com/sonroyaalmerol/endmin-cli/internal/procexec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (
@@ -67,7 +66,7 @@ type testHost struct {
 	lookPath map[string]string
 	runs     []runCall
 	sleeps   []time.Duration
-	execute  func(context.Context, runCall) (procexec.Result, error)
+	execute  func(context.Context, runCall) (base.RunResult, error)
 	requests int
 	paths    []string
 	serve    func(http.ResponseWriter, *http.Request)
@@ -251,13 +250,13 @@ func (h *testHost) setServe(serve func(http.ResponseWriter, *http.Request)) {
 	h.serve = serve
 }
 
-func (h *testHost) setExecute(fn func(context.Context, runCall) (procexec.Result, error)) {
+func (h *testHost) setExecute(fn func(context.Context, runCall) (base.RunResult, error)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.execute = fn
 }
 
-func (h *testHost) runCommand(ctx context.Context, dir string, argv []string, env []string, timeout time.Duration, _ int) (procexec.Result, error) {
+func (h *testHost) runCommand(ctx context.Context, dir string, argv []string, env []string, timeout time.Duration, _ int) (base.RunResult, error) {
 	call := runCall{dir: dir, argv: append([]string(nil), argv...), env: env, timeout: timeout}
 	h.mu.Lock()
 	h.runs = append(h.runs, call)
@@ -266,7 +265,7 @@ func (h *testHost) runCommand(ctx context.Context, dir string, argv []string, en
 	if execute != nil {
 		return execute(ctx, call)
 	}
-	return procexec.Result{}, nil
+	return base.RunResult{}, nil
 }
 
 func (h *testHost) calls() []runCall {
@@ -359,9 +358,9 @@ func TestEnsureUsesTheExplicitAgyPath(t *testing.T) {
 		t.Error("LookPath must not run for an explicit agy.path")
 		return "", errors.New("unexpected")
 	}
-	h.manager.RunCommand = func(context.Context, string, []string, []string, time.Duration, int) (procexec.Result, error) {
+	h.manager.RunCommand = func(context.Context, string, []string, []string, time.Duration, int) (base.RunResult, error) {
 		t.Error("RunCommand must not run for an explicit agy.path")
-		return procexec.Result{}, errors.New("unexpected")
+		return base.RunResult{}, errors.New("unexpected")
 	}
 	cfg := h.config()
 	cfg.AgyPath = "  /opt/agy  "
@@ -460,16 +459,16 @@ func TestEnsureInstallsWithTheOfficialShellInstaller(t *testing.T) {
 			h := newHost(t, goosName)
 			agyPath := filepath.Join(h.home, ".local", "bin", "agy")
 			var downloaded string
-			h.setExecute(func(_ context.Context, call runCall) (procexec.Result, error) {
+			h.setExecute(func(_ context.Context, call runCall) (base.RunResult, error) {
 				if len(call.argv) != 2 || call.argv[0] != "bash" {
-					return procexec.Result{}, fmt.Errorf("unexpected installer argv %q", call.argv)
+					return base.RunResult{}, fmt.Errorf("unexpected installer argv %q", call.argv)
 				}
 				data, err := os.ReadFile(call.argv[1])
 				if err != nil {
-					return procexec.Result{}, err
+					return base.RunResult{}, err
 				}
 				downloaded = string(data)
-				return procexec.Result{}, ensureFile(agyPath, 0o755)
+				return base.RunResult{}, ensureFile(agyPath, 0o755)
 			})
 
 			res := h.ensure(h.config())
@@ -552,9 +551,9 @@ func TestEnsureInstallsOnWindows(t *testing.T) {
 			}
 			agyPath := filepath.Join(local, "agy", "bin", "agy.exe")
 			var gotArgv []string
-			h.setExecute(func(_ context.Context, call runCall) (procexec.Result, error) {
+			h.setExecute(func(_ context.Context, call runCall) (base.RunResult, error) {
 				gotArgv = call.argv
-				return procexec.Result{}, ensureFile(agyPath, 0o644)
+				return base.RunResult{}, ensureFile(agyPath, 0o644)
 			})
 
 			res := h.ensure(h.config())
@@ -579,8 +578,8 @@ func TestEnsureAcceptsAny2xxScriptResponse(t *testing.T) {
 		}
 	})
 	agyPath := filepath.Join(h.home, ".local", "bin", "agy")
-	h.setExecute(func(context.Context, runCall) (procexec.Result, error) {
-		return procexec.Result{}, ensureFile(agyPath, 0o755)
+	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
+		return base.RunResult{}, ensureFile(agyPath, 0o755)
 	})
 	res := h.ensure(h.config())
 	if !res.Installed || res.AgyPath != agyPath {
@@ -592,11 +591,11 @@ func TestEnsureSerializesConcurrentInstalls(t *testing.T) {
 	h := newHost(t, "linux")
 	agyPath := filepath.Join(h.home, ".local", "bin", "agy")
 	var installs atomic.Int64
-	h.setExecute(func(context.Context, runCall) (procexec.Result, error) {
+	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
 		installs.Add(1)
 		// Hold the manage lock long enough for the second caller to wait on it.
 		time.Sleep(50 * time.Millisecond)
-		return procexec.Result{}, ensureFile(agyPath, 0o755)
+		return base.RunResult{}, ensureFile(agyPath, 0o755)
 	})
 
 	var wg sync.WaitGroup
@@ -653,16 +652,16 @@ func TestInstallDoesNotClaimABinaryItDidNotInstall(t *testing.T) {
 	agyPath := filepath.Join(h.home, ".local", "bin", "agy")
 	prior := h.currentTime().Add(-48 * time.Hour)
 	writeStateFile(t, h.agent, persistedState{LastAttemptAt: prior, LastSuccessAt: prior})
-	h.manager.RunCommand = func(context.Context, string, []string, []string, time.Duration, int) (procexec.Result, error) {
+	h.manager.RunCommand = func(context.Context, string, []string, []string, time.Duration, int) (base.RunResult, error) {
 		t.Error("the official installer must not run when agy is present")
-		return procexec.Result{}, errors.New("unexpected")
+		return base.RunResult{}, errors.New("unexpected")
 	}
 	if err := os.MkdirAll(h.agent, 0o700); err != nil {
 		t.Fatalf("mkdir agent dir: %v", err)
 	}
 	// A peer process holds the manage lock while it installs agy, so this
 	// process waits and then finds the binary when it finally gets the lock.
-	unlock, err := filelock.Lock(filepath.Join(h.agent, agyinstall.LockFileName))
+	unlock, err := base.LockFile(filepath.Join(h.agent, agyinstall.LockFileName))
 	if err != nil {
 		t.Fatalf("hold the manage lock: %v", err)
 	}
@@ -780,7 +779,7 @@ func TestUpdateSkipsWhenAnotherProcessHoldsTheLock(t *testing.T) {
 	if err := os.MkdirAll(h.agent, 0o700); err != nil {
 		t.Fatalf("mkdir agent dir: %v", err)
 	}
-	unlock, err := filelock.Lock(filepath.Join(h.agent, agyinstall.LockFileName))
+	unlock, err := base.LockFile(filepath.Join(h.agent, agyinstall.LockFileName))
 	if err != nil {
 		t.Fatalf("hold the manage lock: %v", err)
 	}
@@ -804,8 +803,8 @@ func TestFailedUpdateKeepsThePreviousSuccess(t *testing.T) {
 	h.find("agy", "/usr/bin/agy")
 	prior := h.currentTime().Add(-72 * time.Hour)
 	writeStateFile(t, h.agent, persistedState{LastSuccessAt: prior})
-	h.setExecute(func(context.Context, runCall) (procexec.Result, error) {
-		return procexec.Result{Code: 3, Stderr: "network is unreachable"}, nil
+	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
+		return base.RunResult{Code: 3, Stderr: "network is unreachable"}, nil
 	})
 
 	res := h.ensure(h.config())
@@ -868,8 +867,8 @@ func TestInstallFailuresDegradeToWarnings(t *testing.T) {
 		{
 			name: "exec error",
 			setup: func(h *testHost) {
-				h.setExecute(func(context.Context, runCall) (procexec.Result, error) {
-					return procexec.Result{}, errors.New("bash: not found")
+				h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
+					return base.RunResult{}, errors.New("bash: not found")
 				})
 			},
 			wantCalls: 1,
@@ -877,8 +876,8 @@ func TestInstallFailuresDegradeToWarnings(t *testing.T) {
 		{
 			name: "non-zero exit",
 			setup: func(h *testHost) {
-				h.setExecute(func(context.Context, runCall) (procexec.Result, error) {
-					return procexec.Result{Code: 2, Stderr: "curl: (6) could not resolve host"}, nil
+				h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
+					return base.RunResult{Code: 2, Stderr: "curl: (6) could not resolve host"}, nil
 				})
 			},
 			wantCalls: 1,
@@ -886,8 +885,8 @@ func TestInstallFailuresDegradeToWarnings(t *testing.T) {
 		{
 			name: "timeout",
 			setup: func(h *testHost) {
-				h.setExecute(func(context.Context, runCall) (procexec.Result, error) {
-					return procexec.Result{TimedOut: true, ContextErr: context.DeadlineExceeded}, nil
+				h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
+					return base.RunResult{TimedOut: true, ContextErr: context.DeadlineExceeded}, nil
 				})
 			},
 			wantCalls: 1,
@@ -975,8 +974,8 @@ func TestEnsureHonoursTheOptOuts(t *testing.T) {
 func TestEnsureWorksWithoutAnAgentDir(t *testing.T) {
 	h := newHost(t, "linux")
 	agyPath := filepath.Join(h.home, ".local", "bin", "agy")
-	h.setExecute(func(context.Context, runCall) (procexec.Result, error) {
-		return procexec.Result{}, ensureFile(agyPath, 0o755)
+	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
+		return base.RunResult{}, ensureFile(agyPath, 0o755)
 	})
 	cfg := h.config()
 	cfg.AgentDir = ""
@@ -1011,11 +1010,11 @@ func windowsHost(t *testing.T) *testHost {
 func TestUpdateRetriesAWindowsBinaryLock(t *testing.T) {
 	h := windowsHost(t)
 	var runs atomic.Int64
-	h.setExecute(func(context.Context, runCall) (procexec.Result, error) {
+	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
 		if runs.Add(1) == 1 {
-			return procexec.Result{Code: 1, Stderr: lockedStderr}, nil
+			return base.RunResult{Code: 1, Stderr: lockedStderr}, nil
 		}
-		return procexec.Result{}, nil
+		return base.RunResult{}, nil
 	})
 
 	res := h.ensure(h.config())
@@ -1037,8 +1036,8 @@ func TestUpdateExhaustsTheWindowsBinaryLockRetries(t *testing.T) {
 	h := windowsHost(t)
 	prior := h.currentTime().Add(-72 * time.Hour)
 	writeStateFile(t, h.agent, persistedState{LastSuccessAt: prior})
-	h.setExecute(func(context.Context, runCall) (procexec.Result, error) {
-		return procexec.Result{Code: 1, Stderr: lockedStderr}, nil
+	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
+		return base.RunResult{Code: 1, Stderr: lockedStderr}, nil
 	})
 
 	res := h.ensure(h.config())
@@ -1078,8 +1077,8 @@ func TestUpdateLockRetryCancellationDoesNotCountAsFailure(t *testing.T) {
 		cancel()
 		return ctx.Err()
 	}
-	h.setExecute(func(context.Context, runCall) (procexec.Result, error) {
-		return procexec.Result{Code: 1, Stderr: lockedStderr}, nil
+	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
+		return base.RunResult{Code: 1, Stderr: lockedStderr}, nil
 	})
 
 	res := h.manager.Ensure(ctx, h.config())
@@ -1284,13 +1283,13 @@ func TestEnsureResolvesAfterInstallingOnAPathLookup(t *testing.T) {
 	h := newHost(t, "linux")
 	installDir := t.TempDir()
 	agyPath := filepath.Join(installDir, "agy")
-	h.setExecute(func(context.Context, runCall) (procexec.Result, error) {
+	h.setExecute(func(context.Context, runCall) (base.RunResult, error) {
 		if err := ensureFile(agyPath, 0o755); err != nil {
-			return procexec.Result{}, err
+			return base.RunResult{}, err
 		}
 		// The official installer puts agy on PATH for the next login.
 		h.find("agy", agyPath)
-		return procexec.Result{}, nil
+		return base.RunResult{}, nil
 	})
 	res := h.ensure(h.config())
 	if !res.Installed || res.AgyPath != agyPath {

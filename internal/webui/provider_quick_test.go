@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
-	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -23,7 +23,7 @@ const quickTestKey = "sk-TESTSECRET123"
 func quickTestOperatorServer(t *testing.T) *Server {
 	t.Helper()
 	s, _, _ := newTenantServer(t, func(o *Options) {
-		o.Tenant.Egress = &netguard.Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}
+		o.Tenant.Egress = &base.NetPolicy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}
 	})
 	s.opts.Tenant = nil
 	return s
@@ -51,7 +51,7 @@ func TestProviderTestTenantEgressBlocksCustomEndpoint(t *testing.T) {
 	}))
 	t.Cleanup(fake.Close)
 	s, _, _ := newTenantServer(t, func(o *Options) {
-		o.Tenant.Egress = &netguard.Policy{}
+		o.Tenant.Egress = &base.NetPolicy{}
 	})
 	form := url.Values{"preset": {"custom"}, "name": {"private"}, "baseURL": {fake.URL}, "key": {quickTestKey}}
 	rec := quickTestForm(t, s, form)
@@ -310,7 +310,7 @@ func TestProviderQuickSaveCustomKeepsExistingFlags(t *testing.T) {
 
 func TestProviderQuickSaveTenantRejectsInternalBaseURL(t *testing.T) {
 	s, store, _ := newTenantServer(t, func(o *Options) {
-		o.Tenant.Egress = &netguard.Policy{}
+		o.Tenant.Egress = &base.NetPolicy{}
 	})
 	form := url.Values{"preset": {"custom"}, "name": {"private"}, "baseURL": {"http://127.0.0.1:9"}, "key": {quickTestKey}, "model": {"model-x"}, "default": {"true"}}
 	rec := quickTestSave(t, s, form)
@@ -389,7 +389,7 @@ func TestProviderQuickSaveTenantAllowsGuardedEndpoint(t *testing.T) {
 	}))
 	t.Cleanup(fake.Close)
 	s, store, _ := newTenantServer(t, func(o *Options) {
-		o.Tenant.Egress = &netguard.Policy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}
+		o.Tenant.Egress = &base.NetPolicy{Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}
 	})
 	form := url.Values{"preset": {"custom"}, "name": {"local"}, "baseURL": {fake.URL}, "key": {quickTestKey}, "model": {"model-x"}, "default": {"true"}}
 	rec := quickTestSave(t, s, form)

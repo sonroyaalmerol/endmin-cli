@@ -3,20 +3,19 @@ package knowledge
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io/fs"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
 type Overlay struct {
-	DB *workflowdb.DB
+	DB *base.DB
 }
 
-func NewOverlay(db *workflowdb.DB) Overlay {
+func NewOverlay(db *base.DB) Overlay {
 	return Overlay{DB: db}
 }
 
@@ -158,7 +157,7 @@ func (o Overlay) renderIndex(runID string) ([]byte, bool) {
 		return nil, false
 	}
 	grouped := make(map[string][]Entity)
-	err = o.DB.View(func(tx *workflowdb.Tx) error {
+	err = o.DB.View(func(tx *base.Tx) error {
 		return tx.Scan(EntityBucket, runID+"/", func(key string, value []byte) error {
 			var entity Entity
 			if err := json.Unmarshal(value, &entity); err != nil {
@@ -216,7 +215,7 @@ func (o Overlay) renderEntity(runID, name string) ([]byte, bool) {
 	}
 	var cited []int
 	var related []string
-	err = o.DB.View(func(tx *workflowdb.Tx) error {
+	err = o.DB.View(func(tx *base.Tx) error {
 		return tx.Scan(EdgeBucket, runID+"/", func(_ string, value []byte) error {
 			var edge Edge
 			if err := json.Unmarshal(value, &edge); err != nil {
@@ -272,7 +271,7 @@ func (o Overlay) renderEntity(runID, name string) ([]byte, bool) {
 func (o Overlay) renderChunk(runID string, ordinal int) ([]byte, bool) {
 	var raw []byte
 	var found bool
-	if err := o.DB.View(func(tx *workflowdb.Tx) error {
+	if err := o.DB.View(func(tx *base.Tx) error {
 		raw, found = tx.Get(ChunkBucket, chunkKey(runID, ordinal))
 		return nil
 	}); err != nil || !found {
@@ -292,7 +291,7 @@ func (o Overlay) renderChunk(runID string, ordinal int) ([]byte, bool) {
 
 func (o Overlay) chunks(runID string) ([]Chunk, error) {
 	var chunks []Chunk
-	err := o.DB.View(func(tx *workflowdb.Tx) error {
+	err := o.DB.View(func(tx *base.Tx) error {
 		return tx.Scan(ChunkBucket, runID+"/", func(_ string, value []byte) error {
 			var chunk Chunk
 			if err := json.Unmarshal(value, &chunk); err != nil {
@@ -311,7 +310,7 @@ func (o Overlay) chunks(runID string) ([]Chunk, error) {
 
 func (o Overlay) entities(runID string) (map[string]Entity, error) {
 	out := make(map[string]Entity)
-	err := o.DB.View(func(tx *workflowdb.Tx) error {
+	err := o.DB.View(func(tx *base.Tx) error {
 		return tx.Scan(EntityBucket, runID+"/", func(_ string, value []byte) error {
 			var entity Entity
 			if err := json.Unmarshal(value, &entity); err != nil {
@@ -329,7 +328,7 @@ func (o Overlay) entities(runID string) (map[string]Entity, error) {
 
 func (o Overlay) counts(runID string) (int, int, error) {
 	var chunks, entities int
-	err := o.DB.View(func(tx *workflowdb.Tx) error {
+	err := o.DB.View(func(tx *base.Tx) error {
 		if err := tx.Scan(ChunkBucket, runID+"/", func(_ string, _ []byte) error {
 			chunks++
 			return nil

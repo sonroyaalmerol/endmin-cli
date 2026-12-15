@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"io/fs"
 	"maps"
@@ -12,8 +13,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
 const (
@@ -36,13 +35,13 @@ type Entry struct {
 }
 
 type FS struct {
-	db      *workflowdb.DB
+	db      *base.DB
 	roots   []string
 	overlay *overlay
 	synth   Synth
 }
 
-func New(db *workflowdb.DB, prefix string, assets fs.FS, synth Synth) (*FS, error) {
+func New(db *base.DB, prefix string, assets fs.FS, synth Synth) (*FS, error) {
 	if db == nil {
 		return nil, ErrNoStore
 	}
@@ -92,7 +91,7 @@ func (f *FS) WriteTree(entries []Entry) error {
 	if len(batch) == 0 {
 		return nil
 	}
-	return f.db.Update(func(tx *workflowdb.Tx) error {
+	return f.db.Update(func(tx *base.Tx) error {
 		for _, item := range batch {
 			if err := tx.Put(Bucket, item.key, item.value); err != nil {
 				return err
@@ -111,7 +110,7 @@ func (f *FS) Stored(prefix string) ([]Entry, error) {
 		key += "/"
 	}
 	var out []Entry
-	err = f.db.View(func(tx *workflowdb.Tx) error {
+	err = f.db.View(func(tx *base.Tx) error {
 		return tx.Scan(Bucket, key, func(k string, value []byte) error {
 			data, perm, mtime, err := decodeValue(value)
 			if err != nil {
@@ -135,7 +134,7 @@ func (f *FS) AppendFile(name string, data []byte, perm fs.FileMode) error {
 	if err := f.writable(key); err != nil {
 		return &fs.PathError{Op: "append", Path: name, Err: err}
 	}
-	err = f.db.Update(func(tx *workflowdb.Tx) error {
+	err = f.db.Update(func(tx *base.Tx) error {
 		mode := perm
 		var existing []byte
 		if value, ok := tx.Get(Bucket, key); ok {
@@ -165,7 +164,7 @@ func (f *FS) CreateExclusive(name string, data []byte, perm fs.FileMode) error {
 	if err := f.writable(key); err != nil {
 		return &fs.PathError{Op: "create", Path: name, Err: err}
 	}
-	err = f.db.Update(func(tx *workflowdb.Tx) error {
+	err = f.db.Update(func(tx *base.Tx) error {
 		if _, ok := tx.Get(Bucket, key); ok {
 			return fs.ErrExist
 		}
@@ -188,7 +187,7 @@ func (f *FS) Remove(name string) error {
 	if err := f.writable(key); err != nil {
 		return &fs.PathError{Op: "remove", Path: name, Err: err}
 	}
-	err = f.db.Update(func(tx *workflowdb.Tx) error {
+	err = f.db.Update(func(tx *base.Tx) error {
 		removed := false
 		if _, ok := tx.Get(Bucket, key); ok {
 			if err := tx.Delete(Bucket, key); err != nil {
@@ -311,7 +310,7 @@ func (f *FS) put(name string, data []byte, perm fs.FileMode, op string) error {
 	if err := f.writable(key); err != nil {
 		return &fs.PathError{Op: op, Path: name, Err: err}
 	}
-	err = f.db.Update(func(tx *workflowdb.Tx) error {
+	err = f.db.Update(func(tx *base.Tx) error {
 		return tx.Put(Bucket, key, encodeValue(data, perm, time.Now()))
 	})
 	if err != nil {
@@ -356,7 +355,7 @@ func (f *FS) readKey(key string) ([]byte, error) {
 	}
 	var out []byte
 	var found bool
-	err := f.db.View(func(tx *workflowdb.Tx) error {
+	err := f.db.View(func(tx *base.Tx) error {
 		value, ok := tx.Get(Bucket, key)
 		if !ok {
 			return nil
@@ -394,7 +393,7 @@ func (f *FS) statKey(key string) (fs.FileInfo, error) {
 	}
 	var value []byte
 	var found bool
-	err := f.db.View(func(tx *workflowdb.Tx) error {
+	err := f.db.View(func(tx *base.Tx) error {
 		value, found = tx.Get(Bucket, key)
 		return nil
 	})
@@ -444,7 +443,7 @@ func (f *FS) children(key string) (map[string]fs.FileInfo, error) {
 		prefix = key + "/"
 	}
 	out := make(map[string]fs.FileInfo)
-	err := f.db.View(func(tx *workflowdb.Tx) error {
+	err := f.db.View(func(tx *base.Tx) error {
 		return tx.Scan(Bucket, prefix, func(k string, value []byte) error {
 			rest := strings.TrimPrefix(k, prefix)
 			if rest == "" {

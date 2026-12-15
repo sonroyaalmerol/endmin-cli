@@ -21,9 +21,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyinstall"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
-	"github.com/sonroyaalmerol/endmin-cli/internal/netguard"
 	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/saas"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -222,7 +222,7 @@ func validateConfig(cfg config) error {
 func parseAllow(values []string) ([]netip.Prefix, error) {
 	prefixes := make([]netip.Prefix, 0, len(values))
 	for _, value := range values {
-		prefix, err := netguard.ParsePrefix(value)
+		prefix, err := basepkg.ParsePrefix(value)
 		if err != nil {
 			return nil, fmt.Errorf("--provider-allow-cidr %q: %w", value, err)
 		}
@@ -569,7 +569,7 @@ func runMultiUser(ctx context.Context, cfg config, agentDir string, store *setti
 		AntigravityOAuth: agyOAuth,
 		MaxRuns:          maxRuns,
 		FileSystem:       fileSystem,
-		Egress:           &netguard.Policy{Allow: allow},
+		Egress:           &basepkg.NetPolicy{Allow: allow},
 	})
 	if err != nil {
 		cancelManager()

@@ -6,11 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflowdb"
 )
 
 const (
@@ -61,7 +60,7 @@ type SessionData struct {
 }
 
 type Store struct {
-	db  *workflowdb.DB
+	db  *base.DB
 	now func() time.Time
 }
 
@@ -69,7 +68,7 @@ func Open(path string) (*Store, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("accounts: the database path is required")
 	}
-	db, err := workflowdb.Open(path)
+	db, err := base.OpenDB(path)
 	if err != nil {
 		return nil, fmt.Errorf("accounts: open %s: %w", path, err)
 	}
@@ -86,7 +85,7 @@ func (s *Store) Close() error {
 	return closeDB(s.db)
 }
 
-func closeDB(db *workflowdb.DB) error {
+func closeDB(db *base.DB) error {
 	if db == nil {
 		return nil
 	}
@@ -130,7 +129,7 @@ func (s *Store) UpsertIdentity(identity Identity) (User, error) {
 	now := s.now().UTC()
 	username := displayUsername(identity.Username, identity.Email, subject)
 	var user User
-	err := s.db.Update(func(tx *workflowdb.Tx) error {
+	err := s.db.Update(func(tx *base.Tx) error {
 		raw, ok := tx.Get(nsUsers, id)
 		if !ok {
 			record := userRecord{
@@ -194,7 +193,7 @@ func (s *Store) User(id string) (User, error) {
 	}
 	var record userRecord
 	found := false
-	err := s.db.View(func(tx *workflowdb.Tx) error {
+	err := s.db.View(func(tx *base.Tx) error {
 		raw, ok := tx.Get(nsUsers, id)
 		if !ok {
 			return nil
@@ -216,7 +215,7 @@ func (s *Store) User(id string) (User, error) {
 
 func (s *Store) Users() ([]User, error) {
 	records := []userRecord{}
-	err := s.db.View(func(tx *workflowdb.Tx) error {
+	err := s.db.View(func(tx *base.Tx) error {
 		return tx.Scan(nsUsers, "", func(key string, raw []byte) error {
 			var record userRecord
 			if err := json.Unmarshal(raw, &record); err != nil {
@@ -241,7 +240,7 @@ func (s *Store) Users() ([]User, error) {
 
 func (s *Store) Count() (int, error) {
 	count := 0
-	err := s.db.View(func(tx *workflowdb.Tx) error {
+	err := s.db.View(func(tx *base.Tx) error {
 		return tx.Scan(nsUsers, "", func(string, []byte) error {
 			count++
 			return nil
@@ -254,7 +253,7 @@ func (s *Store) Count() (int, error) {
 }
 
 func (s *Store) SetDisabled(id string, disabled bool) error {
-	return s.db.Update(func(tx *workflowdb.Tx) error {
+	return s.db.Update(func(tx *base.Tx) error {
 		record, err := loadUser(tx, id)
 		if err != nil {
 			return err
@@ -279,7 +278,7 @@ func (s *Store) SetDisabled(id string, disabled bool) error {
 }
 
 func (s *Store) SetAdmin(id string, admin bool) error {
-	return s.db.Update(func(tx *workflowdb.Tx) error {
+	return s.db.Update(func(tx *base.Tx) error {
 		record, err := loadUser(tx, id)
 		if err != nil {
 			return err
@@ -297,7 +296,7 @@ func (s *Store) SetAdmin(id string, admin bool) error {
 	})
 }
 
-func ensureOtherAdmin(tx *workflowdb.Tx, id string, admin bool) error {
+func ensureOtherAdmin(tx *base.Tx, id string, admin bool) error {
 	if !admin {
 		return nil
 	}
@@ -324,7 +323,7 @@ func ensureOtherAdmin(tx *workflowdb.Tx, id string, admin bool) error {
 	return nil
 }
 
-func loadUser(tx *workflowdb.Tx, id string) (userRecord, error) {
+func loadUser(tx *base.Tx, id string) (userRecord, error) {
 	raw, ok := tx.Get(nsUsers, id)
 	if !ok {
 		return userRecord{}, ErrNotFound
@@ -336,7 +335,7 @@ func loadUser(tx *workflowdb.Tx, id string) (userRecord, error) {
 	return record, nil
 }
 
-func putJSON(tx *workflowdb.Tx, bucket, key string, value any) error {
+func putJSON(tx *base.Tx, bucket, key string, value any) error {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return fmt.Errorf("accounts: encode %s: %w", key, err)

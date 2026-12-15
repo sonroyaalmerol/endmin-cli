@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
-	"github.com/sonroyaalmerol/endmin-cli/internal/atomicfile"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
@@ -595,7 +595,7 @@ func (s *Server) handleAntigravityToken(w http.ResponseWriter, r *http.Request) 
 		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "Could not prepare the token folder: "+err.Error(), "")
 		return
 	}
-	if err := atomicfile.Write(path, []byte(token), 0o600); err != nil {
+	if err := basepkg.WriteFileAtomic(path, []byte(token), 0o600); err != nil {
 		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "Could not save the token: "+err.Error(), "")
 		return
 	}
