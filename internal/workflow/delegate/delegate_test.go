@@ -117,8 +117,7 @@ func TestTheWorkerDoesTheTaskWithItsToolsAndFailsOver(t *testing.T) {
 
 func TestModelsSkipsAgentBackends(t *testing.T) {
 	models := spec.ModelConfig{
-		Providers: map[string]spec.Provider{"ollama-cloud": {}},
-		Roles:     map[spec.Role][]string{spec.Implementer: {"antigravity/gemini-4-neon-medium", "ollama-cloud/deepseek-v4.1-flash", "broken"}},
+		Roles: map[spec.Role][]string{spec.Implementer: {"antigravity/gemini-4-neon-medium", "ollama-cloud/deepseek-v4.1-flash", "broken"}},
 	}
 	got := delegate.Models(models, spec.Implementer)
 	if len(got) != 1 || got[0].ID != "deepseek-v4.1-flash" {

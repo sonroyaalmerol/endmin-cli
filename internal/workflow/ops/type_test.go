@@ -20,8 +20,7 @@ func names(desc adapter.Description) []string {
 
 func TestThePrimaryModelDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 	withWorker := spec.ModelConfig{
-		Providers: map[string]spec.Provider{"ollama-cloud": {}},
-		Roles:     map[spec.Role][]string{spec.Implementer: {"ollama-cloud/deepseek-v4.1-flash"}},
+		Roles: map[spec.Role][]string{spec.Implementer: {"ollama-cloud/deepseek-v4.1-flash"}},
 	}
 	typ := ops.Type()
 	primary := names(typ.Describe(withWorker))

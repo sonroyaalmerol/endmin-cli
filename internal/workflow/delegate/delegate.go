@@ -52,10 +52,12 @@ func Models(models spec.ModelConfig, role spec.Role) []spec.ModelRef {
 	var refs []spec.ModelRef
 	for _, key := range models.Chain(role) {
 		provider, id, ok := strings.Cut(key, "/")
-		if !ok || provider == "" || id == "" {
+		if !ok || provider == "" || id == "" || spec.IsAntigravity(key) {
 			continue
 		}
-		if _, api := models.Providers[provider]; api {
+		// Provider also knows the built-in API providers, which a config
+		// names in its roles without declaring.
+		if _, api := models.Provider(provider); api {
 			refs = append(refs, spec.ModelRef{Provider: provider, ID: id})
 		}
 	}

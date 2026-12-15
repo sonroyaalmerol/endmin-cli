@@ -257,3 +257,14 @@ func TestWholePlanApprovalAsksOnce(t *testing.T) {
 		t.Fatalf("asked %d times with %v", len(ui.questions), ui.options)
 	}
 }
+
+func TestAOneStepPlanAsksOnce(t *testing.T) {
+	host := &remotetest.Host{Respond: failing()}
+	ui := &approver{choices: []string{"Apply it"}}
+	plan := threeSteps()
+	plan.Steps = plan.Steps[:1]
+	result := run(t, changeplan.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), Approver: ui}, plan)
+	if len(ui.questions) != 1 || !strings.Contains(result.Text, "Applied 1 of 1") {
+		t.Fatalf("asked %d times; result:\n%s", len(ui.questions), result.Text)
+	}
+}

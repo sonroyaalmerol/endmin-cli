@@ -36,6 +36,7 @@ const (
 
 	optionStepByStep = "Approve each step as it comes"
 	optionApply      = "Apply every step"
+	optionApplyOne   = "Apply it"
 	optionReject     = "Don't apply it"
 	optionRunStep    = "Run this step"
 	optionRunRest    = "Run this and the remaining steps"
@@ -159,8 +160,12 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 		return toolkit.Fail("Applying a plan needs a person to approve it, and this session has none."), nil
 	}
 	options := []string{optionStepByStep, optionApply, optionReject}
-	if a.deps.Approval == ApprovePlan {
+	if a.deps.Approval == ApprovePlan || len(plan.Steps) == 1 {
+		// Approving a one-step plan already approves its only step.
 		options = []string{optionApply, optionReject}
+	}
+	if len(plan.Steps) == 1 {
+		options[0] = optionApplyOne
 	}
 	choice, ok := a.deps.Approver.Select(ctx, describe(plan, targets), options)
 	if !ok || choice == optionReject {
