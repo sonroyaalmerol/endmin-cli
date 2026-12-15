@@ -387,35 +387,58 @@ func (db *DB) compactLocked() error {
 	return db.install(size, index)
 }
 
+// snapshotRecord is one live value waiting to be copied out of the log.
+type snapshotRecord struct {
+	bucket string
+	key    string
+	entry  entry
+}
+
 func (db *DB) snapshot(file *os.File) (int64, map[string]map[string]entry, error) {
-	buckets := make([]string, 0, len(db.index))
-	for bucket := range db.index {
-		buckets = append(buckets, bucket)
+	return db.snapshotFrom(file, db.file.ReadAt)
+}
+
+// snapshotFrom writes every live record to file in ascending source-offset
+// order, reading through readAt so a test can observe the access pattern.
+func (db *DB) snapshotFrom(file *os.File, readAt func([]byte, int64) (int, error)) (int64, map[string]map[string]entry, error) {
+	records := make([]snapshotRecord, 0, len(db.index))
+	for bucket, keys := range db.index {
+		for key, e := range keys {
+			records = append(records, snapshotRecord{bucket: bucket, key: key, entry: e})
+		}
 	}
-	slices.Sort(buckets)
-	index := make(map[string]map[string]entry, len(buckets))
-	var buf []byte
+	// Sort by the on-disk offset so the source reads run in file order.
+	// Compaction runs on HDDs with very weak random IOPS, where every seek
+	// costs milliseconds: one ascending sweep with the OS readahead is far
+	// cheaper than seeking back and forth per key. Bucket and key only
+	// tie-break, which keeps the output deterministic.
+	slices.SortFunc(records, func(a, b snapshotRecord) int {
+		if a.entry.off != b.entry.off {
+			if a.entry.off < b.entry.off {
+				return -1
+			}
+			return 1
+		}
+		if a.bucket != b.bucket {
+			return strings.Compare(a.bucket, b.bucket)
+		}
+		return strings.Compare(a.key, b.key)
+	})
+	index := make(map[string]map[string]entry, len(db.index))
+	buf := make([]byte, 0, max(db.live, 0)+int64(recordPrefix("", "")))
 	var offset int64
-	for _, bucket := range buckets {
-		keys := make([]string, 0, len(db.index[bucket]))
-		for key := range db.index[bucket] {
-			keys = append(keys, key)
+	for _, rec := range records {
+		value := make([]byte, rec.entry.length)
+		if _, err := readAt(value, rec.entry.off); err != nil {
+			return 0, nil, err
 		}
-		slices.Sort(keys)
-		for _, key := range keys {
-			e := db.index[bucket][key]
-			value := make([]byte, e.length)
-			if _, err := db.file.ReadAt(value, e.off); err != nil {
-				return 0, nil, err
-			}
-			valueOff := offset + int64(recordPrefix(bucket, key))
-			buf = append(buf, encodeRecord(opPut, bucket, key, value)...)
-			offset += int64(recordPrefix(bucket, key) + len(value))
-			if index[bucket] == nil {
-				index[bucket] = make(map[string]entry)
-			}
-			index[bucket][key] = entry{off: valueOff, length: len(value)}
+		valueOff := offset + int64(recordPrefix(rec.bucket, rec.key))
+		buf = append(buf, encodeRecord(opPut, rec.bucket, rec.key, value)...)
+		offset += int64(recordPrefix(rec.bucket, rec.key) + len(value))
+		if index[rec.bucket] == nil {
+			index[rec.bucket] = make(map[string]entry)
 		}
+		index[rec.bucket][rec.key] = entry{off: valueOff, length: len(value)}
 	}
 	buf = append(buf, encodeRecord(opCommit, "", "", nil)...)
 	offset += int64(recordPrefix("", ""))
