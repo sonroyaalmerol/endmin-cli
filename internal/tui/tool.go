@@ -551,8 +551,13 @@ func parseUnifiedDiff(text string) ([]fileDiff, bool) {
 			}
 		case current != nil && hunkHeader.MatchString(line):
 			match := hunkHeader.FindStringSubmatch(line)
-			oldLine, _ = strconv.Atoi(match[1])
-			newLine, _ = strconv.Atoi(match[2])
+			oldStart, oldErr := strconv.Atoi(match[1])
+			newStart, newErr := strconv.Atoi(match[2])
+			if oldErr != nil || newErr != nil {
+				inHunk = false
+				continue
+			}
+			oldLine, newLine = oldStart, newStart
 			if len(current.lines) > 0 {
 				current.lines = append(current.lines, diffLine{kind: '~'})
 			}
@@ -668,29 +673,26 @@ func highlightLines(path string, lines []string) []string {
 	if err != nil {
 		return out
 	}
-	var b strings.Builder
-	row := 0
+	current, row := "", 0
 	flush := func() {
 		if row < len(out) {
-			out[row] = b.String()
+			out[row] = current
 		}
-		b.Reset()
+		current = ""
 		row++
 	}
 	for _, token := range tokens.Tokens() {
 		style, plain := syntaxStyle(token.Type)
-		parts := strings.Split(token.Value, "\n")
-		for k, part := range parts {
+		for k, part := range strings.Split(token.Value, "\n") {
 			if k > 0 {
 				flush()
 			}
-			if part == "" {
-				continue
-			}
-			if plain {
-				b.WriteString(part)
-			} else {
-				b.WriteString(style.Render(part))
+			switch {
+			case part == "":
+			case plain:
+				current += part
+			default:
+				current += style.Render(part)
 			}
 		}
 	}
