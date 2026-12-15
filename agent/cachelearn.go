@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -92,10 +93,11 @@ func (l *CacheLearner) TTL(model string, floor time.Duration) time.Duration {
 
 // Observe records that a request sent gap after the previous one to model hit
 // the cache or not. A gap under floor is not recorded: the provider is
-// expected to keep the entry that long, so it shows nothing new.
-func (l *CacheLearner) Observe(model string, floor, gap time.Duration, hit bool) {
+// expected to keep the entry that long, so it shows nothing new. The error is
+// a failed save: the observation still counts for this process.
+func (l *CacheLearner) Observe(model string, floor, gap time.Duration, hit bool) error {
 	if l == nil || model == "" || gap < floor {
-		return
+		return nil
 	}
 	l.mu.Lock()
 	l.loadLocked()
@@ -110,10 +112,16 @@ func (l *CacheLearner) Observe(model string, floor, gap time.Duration, hit bool)
 	data, err := json.Marshal(cacheLearnState{Models: l.models})
 	path := l.path
 	l.mu.Unlock()
-	if path != "" && err == nil {
-		// A lost write only costs what this run learned.
-		_ = base.WriteFileAtomic(path, data, 0o600)
+	if err != nil {
+		return fmt.Errorf("agent: encode learned cache gaps: %w", err)
 	}
+	if path == "" {
+		return nil
+	}
+	if err := base.WriteFileAtomic(path, data, 0o600); err != nil {
+		return fmt.Errorf("agent: save learned cache gaps: %w", err)
+	}
+	return nil
 }
 
 // cacheLearnState is the file format of the learned gaps.

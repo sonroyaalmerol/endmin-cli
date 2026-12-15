@@ -99,7 +99,11 @@ func (s *session) recordCacheUse(sentAt time.Time, model, retention string, assu
 	floor := llm.CacheTTL(retention)
 	hit := usage.CacheReadTokens > 0
 	if s.cache.active && !assumed && s.cache.model == model && !s.cache.usedAt.IsZero() && (hit || s.cache.generation == s.compactionGen) {
-		learner.Observe(model, floor, sentAt.Sub(s.cache.usedAt), hit)
+		// A failed save keeps the observation for this process; the next one
+		// retries the write.
+		if err := learner.Observe(model, floor, sentAt.Sub(s.cache.usedAt), hit); err != nil && s.logger != nil {
+			s.logger.Debug("apiagent: learned cache TTL not saved", "error", err)
+		}
 	}
 	if assumed || hit || usage.CacheWriteTokens > 0 {
 		s.cache.active = true
