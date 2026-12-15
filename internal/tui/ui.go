@@ -149,6 +149,7 @@ type ui struct {
 	stage       string
 	usage       *usageData
 	quota       []core.Quota
+	quotaWarned map[string]int
 	quotaKey    string
 	workerModel string
 	expandTools bool

@@ -141,12 +141,18 @@ func CreateFeed(ui spec.UI, widgets *Widgets, label, logPath string, onUpdate Up
 	return f
 }
 
-// SetModel records the model key the worker runs on, so its live steps can
-// say which model they draw from.
+// WorkerStarted is the kind of the activity a feed sends once it knows its
+// model, so a UI learns of every worker, including ones that stream no
+// steps, such as agy subprocesses.
+const WorkerStarted = "start"
+
+// SetModel records the model key the worker runs on and announces the
+// worker with it.
 func (f *Feed) SetModel(key string) {
 	f.mu.Lock()
 	f.model = key
 	f.mu.Unlock()
+	f.sendActivity(WorkerActivity{LoopEvent: llm.LoopEvent{Kind: WorkerStarted}})
 }
 
 func (f *Feed) Path() string {

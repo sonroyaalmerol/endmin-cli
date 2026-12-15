@@ -1540,7 +1540,9 @@ func TestFooterShowsQuotaForThePrimaryAndTheLatestWorkerModel(t *testing.T) {
 		{Model: "agy/gemini-4-neon", Group: "agy/Gemini", Buckets: []agent.QuotaBucket{{Window: "5h", Remaining: 0.5}}},
 	}
 	m = startTestRun(t, m)
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventWorkerActivity, Data: endmin.WorkerActivity{Worker: "w1", Label: "Scout", Model: "agy/gemini-4-neon", LoopEvent: llm.LoopEvent{Kind: llm.LoopText, Text: "hi"}}}})
+	// An agy worker streams no steps; its start announcement alone must
+	// bring its model's quota into the footer.
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventWorkerActivity, Data: endmin.WorkerActivity{Worker: "w1", Label: "Scout", Model: "agy/gemini-4-neon", LoopEvent: llm.LoopEvent{Kind: endmin.WorkerStarted}}}})
 
 	backend.mu.Lock()
 	asked := backend.quotaAsked[len(backend.quotaAsked)-1]
@@ -1557,5 +1559,23 @@ func TestFooterShowsQuotaForThePrimaryAndTheLatestWorkerModel(t *testing.T) {
 	}
 	if !strings.Contains(footer, m.st.Footer.Warning.Render("wk 80%")) {
 		t.Fatalf("footer = %q, want a nearly spent limit in the warning style", footer)
+	}
+
+	warnings := func() int {
+		return strings.Count(stripped(m.tr.RenderAll(200)), "Approaching the weekly usage limit for test plan")
+	}
+	if warnings() != 1 {
+		t.Fatalf("transcript = %q, want one warning for the weekly limit past 75%%", stripped(m.tr.RenderAll(200)))
+	}
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+	if warnings() != 1 {
+		t.Fatal("a refresh at the same level must not warn again")
+	}
+	backend.mu.Lock()
+	backend.quota[0].Buckets[1].Remaining = 0.05
+	backend.mu.Unlock()
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
+	if warnings() != 2 || !strings.Contains(stripped(m.tr.RenderAll(200)), "(95% used)") {
+		t.Fatalf("transcript = %q, want a second warning past 90%%", stripped(m.tr.RenderAll(200)))
 	}
 }

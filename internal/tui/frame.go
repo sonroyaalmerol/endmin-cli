@@ -942,6 +942,7 @@ func (a *ui) refreshQuota(due, explicit bool) tea.Cmd {
 func (a *ui) applyQuota(msg quotaMsg) {
 	if msg.key == a.quotaKey {
 		a.quota = msg.quota
+		a.warnQuota(time.Now())
 	}
 	if !msg.explicit {
 		return
@@ -964,6 +965,85 @@ func quotaWindowRank(window string) int {
 
 // minCwdColumns is the narrowest cwd the footer keeps next to the quota.
 const minCwdColumns = 20
+
+// quotaWarnLevels are the shares used at which a limit is announced once:
+// approaching, close, and reached.
+var quotaWarnLevels = []int{75, 90, 100}
+
+// warnQuota posts a notice the first time a limit passes each warn level,
+// naming the pool and when it resets. A limit that drops back below a level,
+// because its window reset, is armed for that level again.
+func (a *ui) warnQuota(now time.Time) {
+	if a.quotaWarned == nil {
+		a.quotaWarned = map[string]int{}
+	}
+	seen := map[string]bool{}
+	for _, quota := range a.quota {
+		for _, bucket := range quota.Buckets {
+			key := quota.Group + "\x00" + bucket.Window
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			used := quotaUsed(bucket)
+			level := 0
+			for _, threshold := range quotaWarnLevels {
+				if used >= threshold {
+					level = threshold
+				}
+			}
+			if level <= a.quotaWarned[key] {
+				a.quotaWarned[key] = level
+				continue
+			}
+			a.quotaWarned[key] = level
+			a.notice(quotaNoticeLevel(level), quotaWarning(quota, bucket, used, now))
+		}
+	}
+}
+
+func quotaUsed(bucket agent.QuotaBucket) int {
+	return int(math.Round((1 - bucket.Remaining) * 100))
+}
+
+func quotaNoticeLevel(level int) string {
+	if level >= 100 {
+		return "error"
+	}
+	return "warning"
+}
+
+// quotaWarning reads like "Approaching the 5h usage limit for antigravity
+// Gemini Models (91% used) · resets 5:03am".
+func quotaWarning(quota core.Quota, bucket agent.QuotaBucket, used int, now time.Time) string {
+	window := bucket.Window
+	if short, ok := quotaWindowLabels[window]; ok && short != "wk" && short != "mo" {
+		window = short
+	}
+	pool := strings.Replace(quota.Group, "/", " ", 1)
+	text := fmt.Sprintf("Approaching the %s usage limit for %s (%d%% used)", window, pool, used)
+	if used >= 100 {
+		text = fmt.Sprintf("%s usage limit reached for %s", strings.ToUpper(window[:1])+window[1:], pool)
+	}
+	if !bucket.Reset.IsZero() {
+		text += " · resets " + quotaResetTime(bucket.Reset, now)
+	}
+	return text
+}
+
+// quotaResetTime names a reset in local time: the clock time today, the
+// weekday within a week, the date beyond.
+func quotaResetTime(reset, now time.Time) string {
+	reset = reset.In(now.Location())
+	switch {
+	case reset.YearDay() == now.YearDay() && reset.Year() == now.Year():
+		return reset.Format("3:04pm")
+	case reset.Sub(now) < 7*24*time.Hour:
+		return reset.Format("Mon 3:04pm")
+	default:
+		return reset.Format("Jan 2 3:04pm")
+	}
+}
 
 // quotaWindowLabels shortens bucket windows for the footer.
 var quotaWindowLabels = map[string]string{"session": "5h", "weekly": "wk", "monthly": "mo"}
@@ -996,7 +1076,7 @@ func (f footerState) quotaText(st Styles) string {
 			if short, ok := quotaWindowLabels[label]; ok {
 				label = short
 			}
-			used := int(math.Round((1 - bucket.Remaining) * 100))
+			used := quotaUsed(bucket)
 			style := st.Footer.Stats
 			switch {
 			case used >= 90:
