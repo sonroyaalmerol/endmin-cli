@@ -259,7 +259,7 @@ func (s *Server) configGroups(r *http.Request) ([]views.ConfigGroup, []views.Con
 		}
 		byKey[entry.Key] = configEntry(entry, s.configEntryWritable(r, entry.Key))
 	}
-	hidden := map[string]bool{"driver": true, "driver.command": true, "agy.path": true}
+	hidden := map[string]bool{"agy.path": true}
 	used := map[string]bool{}
 	groups := make([]views.ConfigGroup, 0, len(configGroupSpecs)+1)
 	for _, spec := range configGroupSpecs {

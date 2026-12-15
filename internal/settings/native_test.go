@@ -645,9 +645,6 @@ func TestMigrateLegacyDefaultModelPrependsPrimary(t *testing.T) {
 	if got := cfg.Chain(spec.Primary); strings.Join(got, ",") != "foo/bar,a/b" {
 		t.Fatalf("primary = %v", got)
 	}
-	if got, err := store.String("default.model"); err != nil || got != "" {
-		t.Fatalf("default.model = %q, %v", got, err)
-	}
 	second, err := store.MigrateLegacyDefaultModel()
 	if err != nil {
 		t.Fatalf("second MigrateLegacyDefaultModel: %v", err)

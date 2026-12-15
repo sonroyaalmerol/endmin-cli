@@ -1350,14 +1350,14 @@ func TestSettingsStoreIsPerTenant(t *testing.T) {
 		t.Fatalf("settings.Open: %v", err)
 	}
 	defer func() { _ = second.Close() }()
-	if err := first.Set("default.model", "one/model"); err != nil {
+	if err := first.Set("default.effort", "high"); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
-	value, err := second.String("default.model")
+	value, err := second.String("default.effort")
 	if err != nil {
 		t.Fatalf("String: %v", err)
 	}
-	if value == "one/model" {
+	if value == "high" {
 		t.Fatal("settings stores are not isolated")
 	}
 }

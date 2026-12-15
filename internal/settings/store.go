@@ -55,36 +55,6 @@ func (s Source) String() string {
 	}
 }
 
-// Deprecated reports whether key is a setting that older releases stored and
-// that backends now express through model config role chains. Rows carrying
-// these keys may still live in existing stores; they never fail a read or a
-// list, and writes drop them instead of storing them again.
-func Deprecated(key string) bool {
-	switch key {
-	case "driver", "driver.command", "default.model", "models.cycle":
-		return true
-	default:
-		return false
-	}
-}
-
-// lookup resolves key against the live definitions, falling back to a stub
-// definition for deprecated keys so that stale rows stay readable.
-func lookup(key string) (Def, bool) {
-	if def, ok := Lookup(key); ok {
-		return def, true
-	}
-	if Deprecated(key) {
-		return Def{
-			Key:   key,
-			Doc:   "Deprecated and ignored; configure providers in the model config.",
-			Kind:  KindString,
-			Apply: ApplyRestart,
-		}, true
-	}
-	return Def{}, false
-}
-
 type Entry struct {
 	Def
 	Value  string
@@ -109,7 +79,11 @@ func Open(agentDir string) (*Store, error) {
 	if err := base.RestrictFilePerm(path, filePerm); err != nil {
 		return nil, errors.Join(fmt.Errorf("settings: restrict %s: %w", path, err), closeStore(db))
 	}
-	return &Store{db: db, agentDir: agentDir}, nil
+	store := &Store{db: db, agentDir: agentDir}
+	if err := store.retire(); err != nil {
+		return nil, errors.Join(err, closeStore(db))
+	}
+	return store, nil
 }
 
 func (s *Store) Close() error {
@@ -132,10 +106,7 @@ func closeStore(db *base.DB) error {
 func (s *Store) WithOverlay(overlay map[string]string) (*Store, error) {
 	normalized := make(map[string]string, len(overlay))
 	for key, raw := range overlay {
-		if Deprecated(key) {
-			continue
-		}
-		def, ok := lookup(key)
+		def, ok := Lookup(key)
 		if !ok {
 			return nil, fmt.Errorf("settings: unknown key %q", key)
 		}
@@ -149,12 +120,9 @@ func (s *Store) WithOverlay(overlay map[string]string) (*Store, error) {
 }
 
 func (s *Store) Get(key string) (Entry, error) {
-	def, ok := lookup(key)
+	def, ok := Lookup(key)
 	if !ok {
 		return Entry{}, fmt.Errorf("settings: unknown key %q", key)
-	}
-	if Deprecated(key) {
-		return Entry{Def: def, Source: SourceDefault}, nil
 	}
 	if raw, ok := s.overlay[key]; ok {
 		return Entry{Def: def, Value: raw, Source: SourceFlag}, nil
@@ -239,10 +207,7 @@ func (s *Store) List(key string) ([]string, error) {
 }
 
 func (s *Store) Set(key, raw string) error {
-	if Deprecated(key) {
-		return nil
-	}
-	def, ok := lookup(key)
+	def, ok := Lookup(key)
 	if !ok {
 		return fmt.Errorf("settings: unknown key %q", key)
 	}
@@ -259,12 +224,7 @@ func (s *Store) Set(key, raw string) error {
 }
 
 func (s *Store) Unset(key string) error {
-	if Deprecated(key) {
-		return s.db.Update(func(tx *base.Tx) error {
-			return tx.Delete(nsValues, key)
-		})
-	}
-	if _, ok := lookup(key); !ok {
+	if _, ok := Lookup(key); !ok {
 		return fmt.Errorf("settings: unknown key %q", key)
 	}
 	if err := s.db.Update(func(tx *base.Tx) error {

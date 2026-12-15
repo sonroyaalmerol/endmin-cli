@@ -328,9 +328,6 @@ func applyModelForm(doc map[string]json.RawMessage, form views.ConfigModelForm) 
 	if err := applyModelFastBreaker(doc, form); err != nil {
 		return err
 	}
-	// The model config no longer carries a driver: every model key names its
-	// provider, so drop any legacy value instead of writing it back.
-	delete(doc, "driver")
 	return setModelJSONField(doc, "presets", form.PresetsJSON)
 }
 
@@ -993,7 +990,6 @@ func (s *Server) handleConfigAssignments(w http.ResponseWriter, r *http.Request)
 		s.renderAssignments(w, r, assignmentStatus(r, http.StatusUnprocessableEntity), lists, assignmentState{Error: err.Error(), Dirty: true}, "", "")
 		return
 	}
-	delete(top, "stages")
 	delete(top, "preferences")
 	delete(top, "router")
 	delete(top, "decider")

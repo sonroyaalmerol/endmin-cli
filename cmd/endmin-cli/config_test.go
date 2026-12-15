@@ -152,7 +152,7 @@ func TestConfigSecretRejectsBadNamesAndEmptyValues(t *testing.T) {
 
 func TestConfigModelsRoundTrip(t *testing.T) {
 	agentDir := t.TempDir()
-	const doc = `{"driver":"api"}`
+	const doc = `{"maxTokens":{"zai/glm-5":100}}`
 	out, err := configRun(t, doc, "models", "import", "--agent-dir", agentDir, "-")
 	if err != nil {
 		t.Fatalf("models import: %v", err)
@@ -182,7 +182,7 @@ func TestConfigModelsRoundTrip(t *testing.T) {
 
 func TestConfigModelsRejectsInvalidJSON(t *testing.T) {
 	agentDir := t.TempDir()
-	if _, err := configRun(t, `{"driver":`, "models", "import", "--agent-dir", agentDir, "-"); err == nil {
+	if _, err := configRun(t, `{"maxTokens":`, "models", "import", "--agent-dir", agentDir, "-"); err == nil {
 		t.Fatal("models import accepted invalid json")
 	}
 	out, err := configRun(t, "", "models", "export", "--agent-dir", agentDir, "-")

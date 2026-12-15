@@ -103,6 +103,12 @@ func (m *legacyImport) importModelConfig() error {
 		m.skip(fmt.Sprintf("%s: %v", spec.ModelConfigFileName, err))
 		return nil
 	}
+	// A file an older release wrote may still carry retired keys.
+	data, _, err = dropRetiredModelKeys(data)
+	if err != nil {
+		m.skip(fmt.Sprintf("%s: %v", spec.ModelConfigFileName, err))
+		return nil
+	}
 	if _, err := spec.ParseModelConfig(data, nil); err != nil {
 		m.skip(fmt.Sprintf("%s: %v", spec.ModelConfigFileName, err))
 		return nil
@@ -373,7 +379,7 @@ func (s *Store) MigrateLegacyDefaultModel() (string, error) {
 	if err := s.SetModelConfig(out); err != nil {
 		return "", err
 	}
-	if err := s.Unset(legacyDefaultModelKey); err != nil {
+	if err := s.deleteValue(legacyDefaultModelKey); err != nil {
 		return "", err
 	}
 	return model, nil

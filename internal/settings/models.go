@@ -307,8 +307,7 @@ func (s *ConfigService) ResetChain(name string) error {
 	return s.saveDoc(top)
 }
 
-// ResetAllChains drops every scoped pool, including the deprecated stage pool
-// older releases wrote.
+// ResetAllChains drops every scoped pool.
 func (s *ConfigService) ResetAllChains() error {
 	doc, err := s.Store.ModelConfigDoc()
 	if err != nil {
@@ -318,7 +317,6 @@ func (s *ConfigService) ResetAllChains() error {
 	if err != nil {
 		return err
 	}
-	delete(top, "stages")
 	delete(top, "roles")
 	return s.saveDoc(top)
 }
@@ -326,7 +324,6 @@ func (s *ConfigService) ResetAllChains() error {
 // saveDoc writes the model config back after stripping the keys scoped pools
 // replaced, so a save always leaves a config the current release understands.
 func (s *ConfigService) saveDoc(top map[string]json.RawMessage) error {
-	delete(top, "stages")
 	delete(top, "preferences")
 	delete(top, "router")
 	delete(top, "decider")

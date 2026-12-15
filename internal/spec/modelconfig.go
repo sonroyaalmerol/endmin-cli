@@ -112,15 +112,9 @@ type layer struct {
 	Decider          json.RawMessage      `json:"decider"`
 	Scope            *ScopeConfig         `json:"scope"`
 	Skills           *SkillsConfig        `json:"skills"`
-	// Driver is the deprecated way to pick a transport. Models now name their
-	// provider directly, so the key stays decodable and is ignored.
-	Driver *string `json:"driver"`
-	// Stages is the deprecated per-stage model pool. Scoped role pools
-	// replaced it, so the key stays decodable and is ignored.
-	Stages      map[string][]string `json:"stages"`
-	Evidence    *EvidenceConfig     `json:"evidence"`
-	ShellGuard  *ShellGuard         `json:"shellGuard"`
-	FastBreaker *FastBreaker        `json:"fastBreaker"`
+	Evidence         *EvidenceConfig      `json:"evidence"`
+	ShellGuard       *ShellGuard          `json:"shellGuard"`
+	FastBreaker      *FastBreaker         `json:"fastBreaker"`
 }
 
 type SkillsConfig struct {

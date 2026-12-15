@@ -1255,8 +1255,6 @@ func ConfigEntryHint(entry ConfigEntry) string {
 }
 
 var configLabels = map[string]string{
-	"driver":                   "Driver",
-	"driver.command":           "Driver command",
 	"agy.path":                 "agy binary path",
 	"default.effort":           "Default effort",
 	"permission.timeout":       "Permission timeout",
@@ -1287,9 +1285,6 @@ func ConfigInputID(key string) string {
 }
 
 func ConfigFormTarget(entry ConfigEntry) string {
-	if entry.Key == "driver" {
-		return "#config-group-driver"
-	}
 	return "closest form"
 }
 

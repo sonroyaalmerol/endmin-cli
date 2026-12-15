@@ -20,6 +20,7 @@ import (
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func open(t *testing.T, dir string) *settings.Store {
@@ -94,9 +95,6 @@ func TestTypedHelpers(t *testing.T) {
 	}
 	if got, err := store.List("skills.roots"); err != nil || len(got) != 2 || got[0] != "/a" {
 		t.Fatalf("List = %v, %v", got, err)
-	}
-	if got, err := store.String("default.model"); err != nil || got != "" {
-		t.Fatalf("String = %q, %v", got, err)
 	}
 	if _, err := store.Int("agy.path"); err == nil {
 		t.Fatal("Int on a string key must fail")
@@ -204,61 +202,123 @@ func TestOverlayPrecedence(t *testing.T) {
 	}
 }
 
-func TestDeprecatedKeysAreIgnored(t *testing.T) {
-	dir := t.TempDir()
+// seedRaw writes rows straight into a settings db, as an older release left it.
+func seedRaw(t *testing.T, dir string, rows map[string]string, doc string) {
+	t.Helper()
 	db, err := basepkg.OpenDB(filepath.Join(dir, settings.DBName))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
 	if err := db.Update(func(tx *basepkg.Tx) error {
-		rows := map[string]string{
-			"driver":         "acp",
-			"driver.command": "npx agent",
-			"default.model":  "zai/glm-5.4",
-			"models.cycle":   `["zai/a"]`,
-		}
 		for key, value := range rows {
 			if err := tx.Put("values", key, []byte(value)); err != nil {
 				return err
 			}
 		}
+		if doc != "" {
+			return tx.Put("docs", "modelconfig", []byte(doc))
+		}
 		return nil
 	}); err != nil {
-		t.Fatalf("seed legacy rows: %v", err)
+		t.Fatalf("seed rows: %v", err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatalf("close db: %v", err)
 	}
-	store := open(t, dir)
-	for _, key := range []string{"driver", "driver.command", "default.model", "models.cycle"} {
-		if !settings.Deprecated(key) {
-			t.Fatalf("%q must be reported as deprecated", key)
-		}
-		entry, err := store.Get(key)
-		if err != nil {
-			t.Fatalf("Get(%q) err = %v, want stale rows to be readable", key, err)
-		}
-		if entry.Value != "" || entry.Source != settings.SourceDefault {
-			t.Fatalf("Get(%q) = %+v, want a stale row ignored", key, entry)
-		}
-	}
-	if err := store.Set("driver", "api"); err != nil {
-		t.Fatalf("Set on a deprecated key err = %v, want it ignored", err)
-	}
-	if err := store.Unset("driver.command"); err != nil {
-		t.Fatalf("Unset on a deprecated key err = %v", err)
-	}
-	entries, err := store.Entries()
+}
+
+// rawValue reads a stored row without the settings layer.
+func rawValue(t *testing.T, dir, key string) (string, bool) {
+	t.Helper()
+	db, err := basepkg.OpenDB(filepath.Join(dir, settings.DBName))
 	if err != nil {
-		t.Fatalf("Entries err = %v", err)
+		t.Fatalf("open db: %v", err)
 	}
-	for _, entry := range entries {
-		if settings.Deprecated(entry.Key) {
-			t.Fatalf("Entries listed the deprecated key %q", entry.Key)
+	defer db.Close()
+	var value string
+	found := false
+	if err := db.View(func(tx *basepkg.Tx) error {
+		raw, ok := tx.Get("values", key)
+		value, found = string(raw), ok
+		return nil
+	}); err != nil {
+		t.Fatalf("read %s: %v", key, err)
+	}
+	return value, found
+}
+
+func TestOpenDropsRetiredKeys(t *testing.T) {
+	dir := t.TempDir()
+	seedRaw(t, dir, map[string]string{
+		"driver":         "acp",
+		"driver.command": "npx agent",
+		"models.cycle":   `["zai/a"]`,
+		"default.model":  "zai/glm-5.4",
+	}, `{"driver":"api","stages":{"plan":["zai/old"]},"roles":{"primary":["zai/a"]}}`)
+	store := open(t, dir)
+	cfg, err := store.ModelConfig()
+	if err != nil {
+		t.Fatalf("ModelConfig after open = %v, want the retired keys gone so the strict parser accepts it", err)
+	}
+	if got := cfg.Chain(spec.Primary); len(got) != 1 || got[0] != "zai/a" {
+		t.Fatalf("primary chain = %v, want the roles kept", got)
+	}
+	doc, err := store.ModelConfigDoc()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(doc), "stages") || strings.Contains(string(doc), "driver") {
+		t.Fatalf("model config still carries a retired key: %s", doc)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"driver", "driver.command", "models.cycle"} {
+		if _, found := rawValue(t, dir, key); found {
+			t.Fatalf("row %q survived the open", key)
 		}
 	}
-	if _, err := store.WithOverlay(map[string]string{"driver": "api"}); err != nil {
-		t.Fatalf("WithOverlay with a deprecated key err = %v, want it ignored", err)
+	// default.model is not retired: MigrateLegacyDefaultModel moves it into
+	// the primary role and needs the row to still be there.
+	if value, found := rawValue(t, dir, "default.model"); !found || value != "zai/glm-5.4" {
+		t.Fatalf("default.model = %q, %v; want the row kept for its migration", value, found)
+	}
+}
+
+func TestOpenWithoutRetiredKeysDoesNotWrite(t *testing.T) {
+	dir := t.TempDir()
+	seedRaw(t, dir, map[string]string{"default.effort": "high"}, `{"roles":{"primary":["zai/a"]}}`)
+	before, err := os.Stat(filepath.Join(dir, settings.DBName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := open(t, dir).Close(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(filepath.Join(dir, settings.DBName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Size() != before.Size() {
+		t.Fatalf("db grew from %d to %d bytes on an open with nothing to retire", before.Size(), after.Size())
+	}
+}
+
+func TestRetiredKeysAreUnknown(t *testing.T) {
+	store := open(t, t.TempDir())
+	for _, key := range []string{"driver", "driver.command", "models.cycle", "default.model"} {
+		if _, err := store.Get(key); err == nil {
+			t.Fatalf("Get(%q) succeeded, want an unknown key", key)
+		}
+		if err := store.Set(key, "x"); err == nil {
+			t.Fatalf("Set(%q) succeeded, want an unknown key", key)
+		}
+		if _, err := store.WithOverlay(map[string]string{key: "x"}); err == nil {
+			t.Fatalf("WithOverlay(%q) succeeded, want an unknown key", key)
+		}
+	}
+	if err := store.SetModelConfig([]byte(`{"stages":{"plan":["zai/a"]}}`)); err == nil {
+		t.Fatal("SetModelConfig accepted a retired stages key")
 	}
 }
 
@@ -1121,16 +1181,13 @@ func TestSetChainRejectsInvalidAssignments(t *testing.T) {
 
 func TestResetAllChains(t *testing.T) {
 	s := newService(t)
-	if err := s.Store.SetModelConfig([]byte(`{"stages":{"plan":["zai/old"]},"roles":{"primary":["zai/a"]}}`)); err != nil {
+	if err := s.Store.SetModelConfig([]byte(`{"roles":{"primary":["zai/a"]}}`)); err != nil {
 		t.Fatalf("seed model config: %v", err)
 	}
 	if err := s.ResetAllChains(); err != nil {
 		t.Fatalf("ResetAllChains: %v", err)
 	}
 	top := topOf(t, s)
-	if _, ok := top["stages"]; ok {
-		t.Fatal("ResetAllChains kept stages")
-	}
 	if _, ok := top["roles"]; ok {
 		t.Fatal("ResetAllChains kept roles")
 	}
@@ -1157,33 +1214,5 @@ func TestSetAndUnsetReportRestart(t *testing.T) {
 	}
 	if _, err := s.Unset("bogus"); err == nil {
 		t.Fatal("Unset accepted an unknown key")
-	}
-}
-
-func TestDeprecatedKeysAreNoOps(t *testing.T) {
-	s := newService(t)
-	for _, key := range []string{"default.model", "models.cycle"} {
-		if !settings.Deprecated(key) {
-			t.Fatalf("%q must be reported as deprecated", key)
-		}
-		if _, err := s.Set(key, "zai/a"); err != nil {
-			t.Fatalf("Set(%q): %v", key, err)
-		}
-		entry, err := s.Store.Get(key)
-		if err != nil {
-			t.Fatalf("Get(%q): %v", key, err)
-		}
-		if entry.Source != settings.SourceDefault || entry.Value != "" {
-			t.Fatalf("%q = %+v, want the empty default", key, entry)
-		}
-	}
-	entries, err := s.Store.Entries()
-	if err != nil {
-		t.Fatalf("Entries: %v", err)
-	}
-	for _, entry := range entries {
-		if settings.Deprecated(entry.Key) {
-			t.Fatalf("Entries listed the deprecated key %q", entry.Key)
-		}
 	}
 }

@@ -221,7 +221,7 @@ func TestConfigModelsRejectsBadJSON(t *testing.T) {
 
 func TestConfigModelsPersists(t *testing.T) {
 	s, store := newSettingsServer(t)
-	doc := `{"driver":"api","providers":{"openai":{"apiKeyEnv":"OPENAI_API_KEY"}}}`
+	doc := `{"providers":{"openai":{"apiKeyEnv":"OPENAI_API_KEY"}}}`
 	resp := configForm(t, s, "/config/models", url.Values{"doc": {doc}}, loopbackAddr)
 	if resp.Code != http.StatusSeeOther {
 		t.Fatalf("models POST status = %d, want 303", resp.Code)
@@ -429,7 +429,7 @@ func structuredModelValues() url.Values {
 }
 
 func TestModelDocFromFormOmitsEmptyValues(t *testing.T) {
-	base := []byte(`{"preferences":["zai/glm-5"],"maxTokens":{"zai/glm-5":100},"driver":"api","roles":{"primary":["zai/glm-5"]}}`)
+	base := []byte(`{"preferences":["zai/glm-5"],"maxTokens":{"zai/glm-5":100},"roles":{"primary":["zai/glm-5"]}}`)
 	doc, err := modelDocFromForm(base, url.Values{})
 	if err != nil {
 		t.Fatalf("modelDocFromForm: %v", err)
@@ -691,7 +691,7 @@ func TestConfigModelsTenantRejectsACPProvider(t *testing.T) {
 	}
 }
 
-const assignmentLegacyDoc = `{"driver":"api","preferences":["zai/glm-5"],"router":{"mode":"on"},"decider":"legacy","stages":{"plan":["zai/glm-5"]},"roles":{"reviewer":["zai/glm-5"]}}`
+const assignmentLegacyDoc = `{"preferences":["zai/glm-5"],"router":{"mode":"on"},"decider":"legacy","roles":{"reviewer":["zai/glm-5"]}}`
 
 func assignmentServer(t *testing.T) (*Server, *settings.Store) {
 	t.Helper()
@@ -788,7 +788,7 @@ func TestConfigAssignmentsEditRejectsUnknownSlot(t *testing.T) {
 
 func TestConfigAssignmentsSaveRejectsSlotWithoutRunnableModel(t *testing.T) {
 	s, store := newSettingsServer(t)
-	if err := store.SetModelConfig([]byte(`{"driver":"api"}`)); err != nil {
+	if err := store.SetModelConfig([]byte(`{}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
 	resp := configForm(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"scout": {"ollama-cloud/qwen3"}}), loopbackAddr)
@@ -814,7 +814,7 @@ func TestConfigAssignmentsSaveAcceptsAgyWorkerRoleUnderAPIDriver(t *testing.T) {
 	s, store := newSettingsServerOptions(t, func(o *Options) {
 		o.AgyModels = stubAgyModels{err: fmt.Errorf("agy: boom")}
 	})
-	if err := store.SetModelConfig([]byte(`{"driver":"api"}`)); err != nil {
+	if err := store.SetModelConfig([]byte(`{}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
 	values := assignmentValues(map[string][]string{"reviewer": {"antigravity/gemini-3-pro"}})
@@ -842,7 +842,7 @@ func TestConfigAssignmentsSaveAcceptsAgyWorkerRoleUnderAPIDriver(t *testing.T) {
 
 func TestConfigAssignmentsSaveRejectsAgyModelInNonAntigravityPool(t *testing.T) {
 	s, store := newSettingsServer(t)
-	if err := store.SetModelConfig([]byte(`{"driver":"api"}`)); err != nil {
+	if err := store.SetModelConfig([]byte(`{}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
 	resp := configForm(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"scout": {"antigravity/gemini-3-pro"}}), loopbackAddr)
@@ -866,7 +866,7 @@ func TestConfigAssignmentsSaveRejectsAgyModelInNonAntigravityPool(t *testing.T) 
 
 func TestConfigAssignmentsHTMXRejectionSwapsCard(t *testing.T) {
 	s, store := newSettingsServer(t)
-	if err := store.SetModelConfig([]byte(`{"driver":"api"}`)); err != nil {
+	if err := store.SetModelConfig([]byte(`{}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
 	resp := configFormHeaders(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"scout": {"ollama-cloud/qwen3"}}), loopbackAddr, map[string]string{"HX-Request": "true"})
@@ -898,13 +898,6 @@ func TestProviderQuickSavePrependsPrimaryWithoutLegacyWrites(t *testing.T) {
 	if strings.Contains(string(doc), "preferences") {
 		t.Fatalf("the quick card wrote preferences: %s", doc)
 	}
-	entry, err := s.opts.Settings.Get("default.model")
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	if entry.Value != "" || entry.Source != settings.SourceDefault {
-		t.Fatalf("the quick card wrote default.model = %+v", entry)
-	}
 }
 
 func seedCachedModels(s *Server, models ...core.Model) {
@@ -917,7 +910,7 @@ func seedCachedModels(s *Server, models ...core.Model) {
 
 func TestAssignmentCatalogLabelsNeverRepeatTheKey(t *testing.T) {
 	s, store := assignmentServer(t)
-	if err := store.SetModelConfig([]byte(`{"driver":"api","roles":{"scout":["zai/glm-5"],"reviewer":["antigravity/x"]}}`)); err != nil {
+	if err := store.SetModelConfig([]byte(`{"roles":{"scout":["zai/glm-5"],"reviewer":["antigravity/x"]}}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}
 	cat := s.assignmentCatalog(t.Context())
@@ -941,7 +934,7 @@ func TestAssignmentCatalogLabelsNeverRepeatTheKey(t *testing.T) {
 
 func seedListingProvider(t *testing.T, store *settings.Store, baseURL, name string) {
 	t.Helper()
-	doc := fmt.Sprintf(`{"driver":"api","providers":{%q:{"baseURL":%q}}}`, name, baseURL)
+	doc := fmt.Sprintf(`{"providers":{%q:{"baseURL":%q}}}`, name, baseURL)
 	if err := store.SetModelConfig([]byte(doc)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
 	}

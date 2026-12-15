@@ -146,7 +146,7 @@ func TestConfigSecretsAreMasked(t *testing.T) {
 
 func TestModelConfigCommands(t *testing.T) {
 	h, store := newConfigHarness(t)
-	const doc = `{"driver":"api"}`
+	const doc = `{"maxTokens":{"zai/glm-5":100}}`
 
 	set := h.request(map[string]any{"id": "m1", "type": "set_model_config", "value": doc}, "set_model_config")
 	if got, _ := entryOf(t, set)["doc"].(string); got != doc {
@@ -156,7 +156,7 @@ func TestModelConfigCommands(t *testing.T) {
 	if got, _ := entryOf(t, get)["doc"].(string); got != doc {
 		t.Fatalf("get_model_config doc = %q", got)
 	}
-	invalid := h.request(map[string]any{"id": "m3", "type": "set_model_config", "value": `{"driver":`}, "set_model_config")
+	invalid := h.request(map[string]any{"id": "m3", "type": "set_model_config", "value": `{"maxTokens":`}, "set_model_config")
 	if success, _ := invalid["success"].(bool); success {
 		t.Fatalf("set_model_config accepted invalid json: %v", invalid)
 	}
