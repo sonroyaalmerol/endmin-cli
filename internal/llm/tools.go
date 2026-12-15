@@ -194,6 +194,7 @@ func builtinTools(w workspace) []Tool {
 		editFileTool(writeTools),
 		gitInspectTool(localTools),
 		goCheckTool(writeTools),
+		goBreakCheckTool(writeTools),
 	}
 }
 
