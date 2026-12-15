@@ -1,15 +1,14 @@
 package tui
 
 import (
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
-
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 )
 
 func (a *ui) header() string {
@@ -577,4 +576,304 @@ func (a *ui) footerState() footerState {
 		usage:    usage,
 		statuses: a.statuses,
 	}
+}
+
+type footerState struct {
+	cwd        string
+	home       string
+	branch     string
+	stage      string
+	model      string
+	primary    string
+	effort     string
+	usage      *usageData
+	statuses   map[string]string
+	hideStatus bool
+}
+
+func (f footerState) render(lay Layout, st Styles) string {
+	content := lay.Content()
+	lines := make([]string, 0, 3)
+	if lay.Short {
+		lines = append(lines, f.shortLine(content, st))
+	} else {
+		lines = append(lines, f.cwdLine(lay.Compact, content, st))
+		if stats := f.statsLine(lay.Compact, content, st); stats != "" {
+			lines = append(lines, stats)
+		}
+	}
+	if !f.hideStatus {
+		if status := f.statusLine(content, st); status != "" {
+			lines = append(lines, status)
+		}
+	}
+	for i := range lines {
+		lines[i] = Indent(Fit(lines[i], content), Gutter)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (f footerState) cwdLine(compact bool, width int, st Styles) string {
+	short := ShortenHome(f.cwd, f.home)
+	withBranch := short
+	if f.branch != "" {
+		withBranch += " (" + f.branch + ")"
+	}
+	full := withBranch
+	if f.stage != "" {
+		full += " • " + f.stage
+	}
+	if compact {
+		return st.Footer.Cwd.Render(FirstFit(width, full, withBranch, short, filepath.Base(f.cwd)))
+	}
+	return st.Footer.Cwd.Render(Fit(full, width))
+}
+
+func (f footerState) shortLine(width int, st Styles) string {
+	left := st.Footer.Cwd.Render(ShortenHome(f.cwd, f.home))
+	right := f.modelLabel()
+	text, style := f.context(st)
+	if text != "" {
+		if right == "" {
+			right = style.Render(text)
+		} else {
+			right += " " + style.Render(text)
+		}
+	}
+	return Columns(left, right, width)
+}
+
+func (f footerState) statsLine(compact bool, width int, st Styles) string {
+	left := f.statsLeft(st)
+	right := f.modelLabel()
+	if !compact && f.primary != "" && f.model != "" && f.model != f.primary {
+		right = "stage " + right
+	}
+	if f.effort != "" {
+		if right == "" {
+			right = f.effort
+		} else {
+			right += " • " + f.effort
+		}
+	}
+	if right == "" {
+		return Fit(left, width)
+	}
+	return Columns(left, st.Footer.Stats.Render(right), width)
+}
+
+func (f footerState) modelLabel() string {
+	return ProviderModelLabel(f.model)
+}
+
+func (f footerState) statsLeft(st Styles) string {
+	parts := make([]string, 0, 2)
+	if f.usage != nil && f.usage.Meta != nil {
+		if f.usage.Meta.PromptTokens > 0 {
+			parts = append(parts, "↑"+FormatTokens(int(f.usage.Meta.PromptTokens)))
+		}
+		if f.usage.Meta.CompletionTokens > 0 {
+			parts = append(parts, "↓"+FormatTokens(int(f.usage.Meta.CompletionTokens)))
+		}
+	}
+	left := st.Footer.Stats.Render(strings.Join(parts, " "))
+	text, style := f.context(st)
+	context := style.Render(text)
+	if len(parts) == 0 {
+		return context
+	}
+	return left + " " + context
+}
+
+func (f footerState) context(st Styles) (string, lipgloss.Style) {
+	if f.usage == nil || f.usage.Size <= 0 {
+		return "0%", st.Footer.Stats
+	}
+	percent := f.usage.Used * 100 / f.usage.Size
+	text := fmt.Sprintf("%d%%/%s", percent, FormatTokens(int(f.usage.Size)))
+	switch {
+	case f.usage.Used*100 > 90*f.usage.Size:
+		return text, st.Footer.Error
+	case f.usage.Used*100 > 70*f.usage.Size:
+		return text, st.Footer.Warning
+	default:
+		return text, st.Footer.Context
+	}
+}
+
+func (f footerState) statusLine(width int, st Styles) string {
+	if len(f.statuses) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(f.statuses))
+	for key := range f.statuses {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	texts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		text := strings.TrimSpace(f.statuses[key])
+		if text == "" {
+			continue
+		}
+		texts = append(texts, text)
+	}
+	if len(texts) == 0 {
+		return ""
+	}
+	return Fit(st.Footer.Status.Render(strings.Join(texts, " ")), width)
+}
+
+type Layout struct {
+	Width   int
+	Height  int
+	Compact bool
+	Short   bool
+}
+
+func NewLayout(width, height int) Layout {
+	w := WidthOr(width)
+	if w < MinWidth {
+		w = MinWidth
+	}
+	if height < 0 {
+		height = 0
+	}
+	return Layout{Width: w, Height: height, Compact: w < CompactWidth, Short: height < ShortHeight}
+}
+
+func (l Layout) Content() int {
+	return ContentWidth(l.Width)
+}
+
+func WidthOr(width int) int {
+	if width <= 0 {
+		return DefaultWidth
+	}
+	return width
+}
+
+func ContentWidth(width int) int {
+	return max(1, WidthOr(width)-2*Gutter)
+}
+
+func InnerWidth(total int, st lipgloss.Style) int {
+	return max(1, total-st.GetHorizontalFrameSize())
+}
+
+func Fit(line string, width int) string {
+	if width < 0 {
+		width = 0
+	}
+	return ansi.Truncate(line, width, Ellipsis)
+}
+
+func FitBlock(block string, width int) string {
+	if block == "" {
+		return ""
+	}
+	lines := strings.Split(block, "\n")
+	for i := range lines {
+		lines[i] = Fit(lines[i], width)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func Clip(line string, width int) string {
+	if width < 0 {
+		width = 0
+	}
+	return ansi.Truncate(line, width, "")
+}
+
+func Indent(block string, n int) string {
+	if n <= 0 || block == "" {
+		return block
+	}
+	pad := strings.Repeat(" ", n)
+	lines := strings.Split(block, "\n")
+	for i, line := range lines {
+		if line == "" {
+			continue
+		}
+		lines[i] = pad + line
+	}
+	return strings.Join(lines, "\n")
+}
+
+func Hang(prefix, text string, width int) string {
+	width = WidthOr(width)
+	pad := ansi.StringWidth(prefix)
+	if pad == 0 {
+		return FitBlock(text, width)
+	}
+	rows := WrapRows(text, max(width-pad, 1))
+	hang := strings.Repeat(" ", pad)
+	out := make([]string, 0, len(rows))
+	for i, row := range rows {
+		switch {
+		case i == 0:
+			out = append(out, prefix+row)
+		case row == "":
+			out = append(out, "")
+		default:
+			out = append(out, hang+row)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func FirstFit(width int, candidates ...string) string {
+	for _, candidate := range candidates {
+		if ansi.StringWidth(candidate) <= width {
+			return candidate
+		}
+	}
+	if len(candidates) == 0 {
+		return ""
+	}
+	return Fit(candidates[len(candidates)-1], width)
+}
+
+func Hints(width int, sep string, hints ...string) string {
+	out := ""
+	for _, hint := range hints {
+		if hint == "" {
+			continue
+		}
+		next := hint
+		if out != "" {
+			next = out + sep + hint
+		}
+		if ansi.StringWidth(next) > width {
+			if out == "" {
+				return Fit(hint, width)
+			}
+			return out
+		}
+		out = next
+	}
+	return out
+}
+
+func Columns(left, right string, width int) string {
+	width = WidthOr(width)
+	if right == "" {
+		return Fit(left, width)
+	}
+	rightWidth := ansi.StringWidth(right)
+	if ansi.StringWidth(left)+ColumnGap+rightWidth > width {
+		if rightWidth >= width-ColumnGap {
+			return Fit(right, width)
+		}
+		left = Fit(left, max(width-rightWidth-ColumnGap, 0))
+	}
+	if left == "" {
+		return right
+	}
+	padding := width - ansi.StringWidth(left) - rightWidth
+	if padding < ColumnGap {
+		padding = ColumnGap
+	}
+	return left + strings.Repeat(" ", padding) + right
 }

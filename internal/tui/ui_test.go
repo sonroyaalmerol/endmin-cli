@@ -1,18 +1,23 @@
 package tui
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"context"
 	"errors"
-	"reflect"
-	"strings"
-	"testing"
-	"time"
-
-	tea "charm.land/bubbletea/v2"
-
+	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"log/slog"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
 )
 
 func newStyles() Styles {
@@ -1291,5 +1296,665 @@ func TestQueuedPromptsKeepArrivalOrder(t *testing.T) {
 	calls := run.recordedUI()
 	if len(calls) != 2 || calls[0].id != "ui-first" || calls[1].id != "ui-second" {
 		t.Fatalf("ui calls = %#v", calls)
+	}
+}
+
+type pump struct {
+	msgs chan tea.Msg
+	done chan struct{}
+	wg   sync.WaitGroup
+}
+
+func newPump() *pump {
+	return &pump{msgs: make(chan tea.Msg, 128), done: make(chan struct{})}
+}
+
+func (p *pump) exec(cmds ...tea.Cmd) {
+	for _, cmd := range cmds {
+		if cmd == nil {
+			continue
+		}
+		p.wg.Add(1)
+		go func(c tea.Cmd) {
+			defer p.wg.Done()
+			msg := c()
+			if msg == nil {
+				return
+			}
+			select {
+			case p.msgs <- msg:
+			case <-p.done:
+			}
+		}(cmd)
+	}
+}
+
+func (p *pump) stop() {
+	select {
+	case <-p.done:
+	default:
+		close(p.done)
+	}
+	p.wg.Wait()
+}
+
+func (p *pump) update(m Model, msg tea.Msg) Model {
+	_, cmd := m.Update(msg)
+	p.exec(cmd)
+	return m
+}
+
+func (p *pump) wait(t *testing.T, m Model, cond func(Model) bool, timeout time.Duration) Model {
+	t.Helper()
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for {
+		if cond(m) {
+			return m
+		}
+		select {
+		case msg := <-p.msgs:
+			if batch, ok := msg.(tea.BatchMsg); ok {
+				p.exec(batch...)
+				continue
+			}
+			m = p.update(m, msg)
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for the run; busy=%v committed=%q view=%q", m.working(), stripped(strings.Join(m.committed, "\n")), stripped(m.View().Content))
+			return m
+		}
+	}
+}
+
+func TestIntegrationRealCoreRun(t *testing.T) {
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{
+		Delay:         5 * time.Millisecond,
+		MessageChunks: []string{"Hello", " from the agent"},
+	})
+	c, err := core.New(
+		core.WithAgentDir(t.TempDir()),
+		core.WithStarter(starter.Starter()),
+		core.WithLogger(slog.New(slog.DiscardHandler)),
+		core.WithCancelGrace(500*time.Millisecond),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := c.Close(ctx); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+
+	m := New(t.Context(), Options{
+		Backend: CoreBackend(c),
+		Cwd:     testkit.GitRepo(t),
+		Home:    t.TempDir(),
+		Files: func(context.Context, string) ([]string, error) {
+			return []string{"main.go"}, nil
+		},
+		Branch: func(string) string { return "main" },
+	})
+	m.ed.focus()
+
+	p := newPump()
+	t.Cleanup(p.stop)
+	t.Cleanup(m.shutdown)
+
+	m.ed.setValue("Ship the parser rewrite")
+	m = p.update(m, enterKey())
+
+	m = p.wait(t, m, func(model Model) bool {
+		committed := stripped(strings.Join(model.committed, "\n"))
+		return !model.working() && strings.Contains(committed, "Hello from the agent")
+	}, 20*time.Second)
+
+	if got := len(c.Runs()); got != 1 {
+		t.Fatalf("runs = %d, want 1", got)
+	}
+	if m.run == nil {
+		t.Fatal("the run should still be attached")
+	}
+	committed := stripped(strings.Join(m.committed, "\n"))
+	if !strings.Contains(committed, "Ship the parser rewrite") {
+		t.Fatalf("committed = %q", committed)
+	}
+	if !strings.Contains(committed, "Hello from the agent") {
+		t.Fatalf("committed = %q", committed)
+	}
+}
+
+type fakeBackend struct {
+	mu         sync.Mutex
+	startCalls []core.Task
+	startErr   error
+	run        *fakeRun
+	models     []core.Model
+	modelsErr  error
+	modelsCall int
+}
+
+func (b *fakeBackend) StartRun(ctx context.Context, task core.Task) (Runner, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.startCalls = append(b.startCalls, task)
+	if b.startErr != nil {
+		return nil, b.startErr
+	}
+	return b.run, nil
+}
+
+func (b *fakeBackend) Models(ctx context.Context) ([]core.Model, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.modelsCall++
+	return b.models, b.modelsErr
+}
+
+func (b *fakeBackend) starts() []core.Task {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]core.Task(nil), b.startCalls...)
+}
+
+type fakeUICall struct {
+	id    string
+	value string
+	ok    bool
+}
+
+type fakeRun struct {
+	mu          sync.Mutex
+	bus         *base.Bus[core.Event]
+	sub         *core.Subscription
+	steers      []string
+	follows     []string
+	followErrs  []error
+	aborts      int
+	permissions [][2]string
+	uiCalls     []fakeUICall
+	models      []string
+	unpins      int
+	efforts     []string
+	closeCalls  int
+	clearCalls  int
+	queue       core.Queue
+	ops         []string
+	state       core.State
+	checkpoint  core.Checkpoint
+}
+
+func newFakeRun() *fakeRun {
+	bus := base.NewBus[core.Event](64)
+	return &fakeRun{bus: bus, sub: bus.Subscribe()}
+}
+
+func (r *fakeRun) Subscribe() *core.Subscription {
+	return r.sub
+}
+
+func (r *fakeRun) Steer(ctx context.Context, text string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.steers = append(r.steers, text)
+	return nil
+}
+
+func (r *fakeRun) FollowUp(ctx context.Context, text string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.follows = append(r.follows, text)
+	r.followErrs = append(r.followErrs, ctx.Err())
+	return nil
+}
+
+func (r *fakeRun) ClearQueue(ctx context.Context) (core.Queue, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.clearCalls++
+	r.ops = append(r.ops, "clear")
+	queue := r.queue
+	r.queue = core.Queue{Steering: []string{}, FollowUp: []string{}}
+	return queue, nil
+}
+
+func (r *fakeRun) setQueue(queue core.Queue) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.queue = queue
+}
+
+func (r *fakeRun) recordedClearCalls() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.clearCalls
+}
+
+func (r *fakeRun) Abort(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.aborts++
+	r.ops = append(r.ops, "abort")
+	return nil
+}
+
+func (r *fakeRun) RespondPermission(requestID, optionID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.permissions = append(r.permissions, [2]string{requestID, optionID})
+	return nil
+}
+
+func (r *fakeRun) RespondUI(id, value string, ok bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.uiCalls = append(r.uiCalls, fakeUICall{id: id, value: value, ok: ok})
+	return nil
+}
+
+func (r *fakeRun) SetModel(ctx context.Context, model string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.models = append(r.models, model)
+	return nil
+}
+
+func (r *fakeRun) Unpin(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.unpins++
+	return nil
+}
+
+func (r *fakeRun) recordedUnpins() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.unpins
+}
+
+func (r *fakeRun) SetEffort(ctx context.Context, effort string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.efforts = append(r.efforts, effort)
+	return nil
+}
+
+func (r *fakeRun) State() core.State {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.state
+}
+
+func (r *fakeRun) Checkpoint() core.Checkpoint {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.checkpoint
+}
+
+func (r *fakeRun) Close(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closeCalls++
+	r.bus.Close()
+	return nil
+}
+
+func (r *fakeRun) send(ev core.Event) {
+	r.bus.Publish(ev)
+}
+
+func (r *fakeRun) sendClosed() {
+	r.bus.Close()
+}
+
+func (r *fakeRun) recorded() (steers, follows, models, efforts []string, aborts int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.steers...), append([]string(nil), r.follows...),
+		append([]string(nil), r.models...), append([]string(nil), r.efforts...), r.aborts
+}
+
+func (r *fakeRun) recordedOps() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.ops...)
+}
+
+func (r *fakeRun) recordedFollowErrs() []error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]error(nil), r.followErrs...)
+}
+
+func (r *fakeRun) recordedPermissions() [][2]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([][2]string(nil), r.permissions...)
+}
+
+func (r *fakeRun) recordedUI() []fakeUICall {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]fakeUICall(nil), r.uiCalls...)
+}
+
+var _ Backend = (*fakeBackend)(nil)
+var _ Runner = (*fakeRun)(nil)
+
+type fakeConfig struct {
+	mu         sync.Mutex
+	entries    map[string]settings.Entry
+	chains     []settings.ConfigSlot
+	providers  []settings.ProviderStatus
+	catalog    []settings.ConfigModel
+	catalogErr error
+	stored     []string
+	token      string
+	identity   string
+	connected  bool
+	agyReady   bool
+	agyURL     string
+	agyEmail   string
+	calls      []string
+}
+
+func newFakeConfig() *fakeConfig {
+	return &fakeConfig{entries: map[string]settings.Entry{}}
+}
+
+func (f *fakeConfig) seed(key, value string) *fakeConfig {
+	def, ok := settings.Lookup(key)
+	if !ok {
+		panic("unknown setting " + key)
+	}
+	f.entries[key] = settings.Entry{Def: def, Value: value, Source: settings.SourceDB}
+	return f
+}
+
+func (f *fakeConfig) seedDefault(key string) *fakeConfig {
+	def, ok := settings.Lookup(key)
+	if !ok {
+		panic("unknown setting " + key)
+	}
+	f.entries[key] = settings.Entry{Def: def, Source: settings.SourceDefault}
+	return f
+}
+
+func (f *fakeConfig) seedFlag(key, value, flag string) *fakeConfig {
+	def, ok := settings.Lookup(key)
+	if !ok {
+		panic("unknown setting " + key)
+	}
+	f.entries[key] = settings.Entry{Def: def, Value: value, Source: settings.SourceFlag}
+	return f
+}
+
+func (f *fakeConfig) seedChain(name string, list ...string) *fakeConfig {
+	f.chains = append(f.chains, settings.ConfigSlot{Name: name, List: append([]string(nil), list...)})
+	return f
+}
+
+func (f *fakeConfig) record(call string) {
+	f.calls = append(f.calls, call)
+}
+
+func (f *fakeConfig) callsMade() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+func (f *fakeConfig) value(key string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.entries[key].Value
+}
+
+func (f *fakeConfig) Settings() ([]settings.Entry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]settings.Entry, 0, len(f.entries))
+	for _, entry := range f.entries {
+		out = append(out, entry)
+	}
+	slices.SortFunc(out, func(a, b settings.Entry) int { return strings.Compare(a.Key, b.Key) })
+	return out, nil
+}
+
+func (f *fakeConfig) Set(key, value string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("set " + key + "=" + value)
+	def, ok := settings.Lookup(key)
+	if !ok {
+		return false, fmt.Errorf("unknown setting %q", key)
+	}
+	f.entries[key] = settings.Entry{Def: def, Value: value, Source: settings.SourceDB}
+	return def.Apply == settings.ApplyRestart, nil
+}
+
+func (f *fakeConfig) Unset(key string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("unset " + key)
+	def, ok := settings.Lookup(key)
+	if !ok {
+		return false, fmt.Errorf("unknown setting %q", key)
+	}
+	delete(f.entries, key)
+	return def.Apply == settings.ApplyRestart, nil
+}
+
+func (f *fakeConfig) Chains() ([]settings.ConfigSlot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]settings.ConfigSlot(nil), f.chains...), nil
+}
+
+func (f *fakeConfig) SetChain(name string, list []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("setchain " + name + "=" + strings.Join(list, ","))
+	for i := range f.chains {
+		if f.chains[i].Name == name {
+			f.chains[i].List = append([]string(nil), list...)
+			f.chains[i].Default = false
+		}
+	}
+	return nil
+}
+
+func (f *fakeConfig) ResetChain(name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("resetchain " + name)
+	for i := range f.chains {
+		if f.chains[i].Name == name {
+			f.chains[i].List = nil
+			f.chains[i].Default = true
+		}
+	}
+	return nil
+}
+
+func (f *fakeConfig) ResetAllChains() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("resetall")
+	f.chains = nil
+	return nil
+}
+
+func (f *fakeConfig) Providers() ([]settings.ProviderStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]settings.ProviderStatus(nil), f.providers...), nil
+}
+
+func (f *fakeConfig) Catalog(context.Context) ([]settings.ConfigModel, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("catalog")
+	return append([]settings.ConfigModel(nil), f.catalog...), f.catalogErr
+}
+
+func (f *fakeConfig) StoredProviders() ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.stored...), nil
+}
+
+func (f *fakeConfig) Login(provider, key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("login " + provider)
+	f.stored = append(f.stored, provider)
+	slices.Sort(f.stored)
+	return nil
+}
+
+func (f *fakeConfig) Logout(provider string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("logout " + provider)
+	kept := f.stored[:0]
+	for _, name := range f.stored {
+		if name != provider {
+			kept = append(kept, name)
+		}
+	}
+	f.stored = kept
+	return nil
+}
+
+func (f *fakeConfig) AgyLoginAvailable() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.agyReady
+}
+
+func (f *fakeConfig) AgyStart() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("agystart")
+	return f.agyURL, nil
+}
+
+func (f *fakeConfig) AgyComplete(ctx context.Context, code string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("agycomplete " + code)
+	return f.agyEmail, nil
+}
+
+func (f *fakeConfig) AgySaveToken(raw string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("agytoken")
+	if strings.TrimSpace(raw) == "" {
+		return fmt.Errorf("configops: paste the antigravity token first")
+	}
+	f.token = raw
+	f.connected = true
+	return nil
+}
+
+func (f *fakeConfig) AgyConnected() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.connected
+}
+
+func (f *fakeConfig) AgyIdentity() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.identity
+}
+
+func (f *fakeConfig) AgyLogout() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("agylogout")
+	f.token = ""
+	f.identity = ""
+	f.connected = false
+	return nil
+}
+
+func TestListenDeliversEvents(t *testing.T) {
+	run := newFakeRun()
+	want := core.Event{Type: eventMessageChunk}
+	run.send(want)
+	msg := listen(run.Subscribe(), nil)()
+	got, ok := msg.(eventsMsg)
+	if !ok {
+		t.Fatalf("listen returned %T", msg)
+	}
+	if len(got.evs) != 1 || got.evs[0].Type != eventMessageChunk {
+		t.Fatalf("listen returned %#v", got.evs)
+	}
+}
+
+func TestListenBatchesQueuedEvents(t *testing.T) {
+	run := newFakeRun()
+	run.send(core.Event{Type: eventMessageChunk})
+	run.send(core.Event{Type: eventThoughtChunk})
+	run.send(core.Event{Type: eventTurnEnd})
+	msg := listen(run.Subscribe(), nil)()
+	got, ok := msg.(eventsMsg)
+	if !ok {
+		t.Fatalf("listen returned %T", msg)
+	}
+	if len(got.evs) != 3 {
+		t.Fatalf("events = %d, want 3", len(got.evs))
+	}
+	if got.evs[0].Type != eventMessageChunk || got.evs[1].Type != eventThoughtChunk || got.evs[2].Type != eventTurnEnd {
+		t.Fatalf("events = %#v", got.evs)
+	}
+}
+
+func TestListenDeliversBatchBeforeClose(t *testing.T) {
+	run := newFakeRun()
+	run.send(core.Event{Type: eventMessageChunk})
+	run.sendClosed()
+	msg := listen(run.Subscribe(), nil)()
+	got, ok := msg.(eventsMsg)
+	if !ok {
+		t.Fatalf("listen returned %T, want the drained batch", msg)
+	}
+	if len(got.evs) != 1 {
+		t.Fatalf("events = %d, want 1", len(got.evs))
+	}
+	msg = listen(run.Subscribe(), nil)()
+	if _, ok := msg.(runClosedMsg); !ok {
+		t.Fatalf("second listen returned %T, want runClosedMsg", msg)
+	}
+}
+
+func TestListenReportsClosedRun(t *testing.T) {
+	run := newFakeRun()
+	run.sendClosed()
+	msg := listen(run.Subscribe(), nil)()
+	if _, ok := msg.(runClosedMsg); !ok {
+		t.Fatalf("listen returned %T", msg)
+	}
+}
+
+func TestFakeBackendRecordsStart(t *testing.T) {
+	run := newFakeRun()
+	backend := &fakeBackend{run: run}
+	got, err := backend.StartRun(t.Context(), core.Task{Text: "hello", Model: "test/model"})
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	if got != run {
+		t.Fatalf("StartRun returned %T", got)
+	}
+	starts := backend.starts()
+	if len(starts) != 1 || starts[0].Text != "hello" || starts[0].Model != "test/model" {
+		t.Fatalf("starts = %#v", starts)
 	}
 }

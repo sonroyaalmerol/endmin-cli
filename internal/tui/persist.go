@@ -2,19 +2,17 @@ package tui
 
 import (
 	"bytes"
+	tea "charm.land/bubbletea/v2"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	tea "charm.land/bubbletea/v2"
-
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 const (
@@ -635,4 +633,76 @@ func (a *ui) sessionInfo() string {
 		lines = append(lines, "model: "+model+" • "+effort)
 	}
 	return strings.Join(lines, "\n")
+}
+
+type queueRestoredMsg struct {
+	queue core.Queue
+}
+
+func pendingFromQueue(q core.Queue) []pendingInput {
+	items := make([]pendingInput, 0, len(q.Steering)+len(q.FollowUp))
+	for _, text := range q.Steering {
+		items = append(items, pendingInput{text: text, kind: pendingSteer})
+	}
+	for _, text := range q.FollowUp {
+		items = append(items, pendingInput{text: text, kind: pendingFollow})
+	}
+	return items
+}
+
+func queueFromPending(items []pendingInput) core.Queue {
+	queue := core.Queue{Steering: []string{}, FollowUp: []string{}}
+	for _, item := range items {
+		if item.kind == pendingSteer {
+			queue.Steering = append(queue.Steering, item.text)
+			continue
+		}
+		queue.FollowUp = append(queue.FollowUp, item.text)
+	}
+	return queue
+}
+
+func (a *ui) applyQueue(q core.Queue) {
+	a.pending = pendingFromQueue(q)
+}
+
+func (a *ui) restoreQueue(q core.Queue) {
+	a.pending = nil
+	text := q.Text()
+	if text == "" {
+		return
+	}
+	if existing := a.ed.value(); existing != "" {
+		text += "\n\n" + existing
+	}
+	a.ed.setValue(text)
+	a.comp.close()
+	a.refreshCompletion()
+	a.ed.focus()
+}
+
+func (a *ui) clearQueueCmd() tea.Cmd {
+	run := a.run
+	if run == nil {
+		if len(a.pending) == 0 {
+			return nil
+		}
+		q := queueFromPending(a.pending)
+		a.pending = nil
+		return func() tea.Msg {
+			return queueRestoredMsg{queue: q}
+		}
+	}
+	ctx := a.ctx
+	return func() tea.Msg {
+		q, err := run.ClearQueue(ctx)
+		if err != nil {
+			return actionErrMsg{op: "restore queue", err: err}
+		}
+		return queueRestoredMsg{queue: q}
+	}
+}
+
+func (a *ui) dequeue() tea.Cmd {
+	return a.clearQueueCmd()
 }

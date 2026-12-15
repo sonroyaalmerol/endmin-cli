@@ -1,0 +1,591 @@
+package tui
+
+import (
+	"charm.land/lipgloss/v2"
+	"encoding/json"
+	"fmt"
+	"github.com/charmbracelet/x/ansi"
+	"strings"
+	"sync/atomic"
+	"unicode/utf8"
+)
+
+type GroupRole int
+
+const (
+	RoleNeutral GroupRole = iota
+	RoleReset
+	RoleMember
+)
+
+type Modeled interface {
+	Model() string
+}
+
+type Grouped interface {
+	GroupRole() GroupRole
+}
+
+type Revealer interface {
+	RevealAll()
+	RevealTick()
+	Revealed() bool
+}
+
+type Finalizable interface {
+	ListFinalizable
+	SetFinal(bool)
+	CanFinalize() bool
+}
+
+type hiddenSetter interface {
+	SetHidden(bool)
+}
+
+type Paneled interface {
+	Panel() lipgloss.Style
+}
+
+var itemSeq atomic.Uint64
+
+func newID() string {
+	return fmt.Sprintf("chat-%d", itemSeq.Add(1))
+}
+
+type cachedRender struct {
+	width   int
+	version uint64
+	text    string
+	valid   bool
+}
+
+func (c *cachedRender) render(width int, version uint64, build func(int) string) string {
+	width = WidthOr(width)
+	if c.valid && c.width == width && c.version == version {
+		return c.text
+	}
+	c.text = build(width)
+	c.width = width
+	c.version = version
+	c.valid = true
+	return c.text
+}
+
+type chatBase struct {
+	*Versioned
+	common *Common
+	md     *Markdown
+	id     string
+	model  string
+	final  bool
+	cache  cachedRender
+}
+
+func newBase(c *Common, md *Markdown, model string) chatBase {
+	return chatBase{Versioned: &Versioned{}, common: c, md: md, id: newID(), model: model}
+}
+
+func (b *chatBase) ID() string {
+	return b.id
+}
+
+func (b *chatBase) Model() string {
+	return b.model
+}
+
+func (b *chatBase) Final() bool {
+	return b.final
+}
+
+func (b *chatBase) SetFinal(value bool) {
+	if b.final == value {
+		return
+	}
+	b.final = value
+	b.Bump()
+}
+
+func (b *chatBase) CanFinalize() bool {
+	return true
+}
+
+func (b *chatBase) render(width int, build func(int) string) string {
+	return b.cache.render(width, b.Version(), build)
+}
+
+// streamItem is the streamed text both assistant and thinking items reveal a
+// few runes per tick.
+type streamItem struct {
+	chatBase
+	text  string
+	shown int
+}
+
+func (s *streamItem) Text() string { return s.text }
+func (s *streamItem) Shown() int   { return s.shown }
+
+func (s *streamItem) SetShown(shown int) {
+	if s.shown == shown {
+		return
+	}
+	s.shown = shown
+	s.Bump()
+}
+
+func (s *streamItem) Append(text string) {
+	if text == "" {
+		return
+	}
+	s.text += text
+	s.Bump()
+}
+
+// restore fills the item with finished text that needs no reveal.
+func (s *streamItem) restore(text string) {
+	s.text = text
+	s.shown = len(text)
+	s.final = true
+	s.Bump()
+}
+
+func (s *streamItem) RevealAll() {
+	if s.shown != len(s.text) {
+		s.shown = len(s.text)
+		s.Bump()
+	}
+}
+
+func (s *streamItem) RevealTick() {
+	if s.shown >= len(s.text) {
+		return
+	}
+	remaining := utf8.RuneCountInString(s.text[s.shown:])
+	step := max(minRevealRunes, remaining/revealDivisor)
+	for i := 0; i < step && s.shown < len(s.text); i++ {
+		_, size := utf8.DecodeRuneInString(s.text[s.shown:])
+		s.shown += max(size, 1)
+	}
+	s.Bump()
+}
+
+func (s *streamItem) Revealed() bool { return s.shown >= len(s.text) }
+
+// visible is the revealed prefix of the text.
+func (s *streamItem) visible() string { return s.text[:min(s.shown, len(s.text))] }
+
+type AssistantItem struct {
+	streamItem
+}
+
+func NewAssistantItem(c *Common, md *Markdown, model string) *AssistantItem {
+	return &AssistantItem{streamItem{chatBase: newBase(c, md, model)}}
+}
+
+func (i *AssistantItem) GroupRole() GroupRole {
+	return RoleMember
+}
+
+func (i *AssistantItem) Kind() string {
+	return "assistant"
+}
+
+func (i *AssistantItem) Restore(text string) *AssistantItem {
+	i.restore(text)
+	return i
+}
+
+func (i *AssistantItem) Render(width int) string {
+	text := i.visible()
+	if text == "" {
+		return ""
+	}
+	return i.render(width, func(w int) string {
+		if !i.final && len(text) > liveRenderBytes {
+			return i.md.Render(liveTail(text), w)
+		}
+		return i.md.Render(text, w)
+	})
+}
+
+func liveTail(text string) string {
+	if len(text) <= liveRenderBytes {
+		return text
+	}
+	start := len(text) - liveTailBytes
+	if boundary := paragraphBoundary(text, start); boundary >= 0 {
+		start = boundary
+	}
+	return text[start:]
+}
+
+func paragraphBoundary(text string, start int) int {
+	fence := false
+	for i := 0; i < len(text); {
+		end := strings.IndexByte(text[i:], '\n')
+		if end < 0 {
+			return -1
+		}
+		end += i
+		if strings.HasPrefix(strings.TrimSpace(text[i:end]), "```") {
+			fence = !fence
+		}
+		if !fence && end >= start && strings.TrimSpace(text[i:end]) == "" {
+			return end + 1
+		}
+		i = end + 1
+	}
+	return -1
+}
+
+type ThinkingItem struct {
+	streamItem
+	hidden   bool
+	override *bool
+}
+
+func NewThinkingItem(c *Common, md *Markdown, model string) *ThinkingItem {
+	return &ThinkingItem{streamItem: streamItem{chatBase: newBase(c, md, model)}}
+}
+
+func (i *ThinkingItem) GroupRole() GroupRole {
+	return RoleMember
+}
+
+func (i *ThinkingItem) Kind() string {
+	return "thinking"
+}
+
+func (i *ThinkingItem) SetHidden(hidden bool) {
+	i.override = nil
+	if i.hidden == hidden {
+		return
+	}
+	i.hidden = hidden
+	i.Bump()
+}
+
+func (i *ThinkingItem) Hidden() bool {
+	if i.override != nil {
+		return *i.override
+	}
+	return i.hidden
+}
+
+func (i *ThinkingItem) Toggle() bool {
+	hidden := !i.hidden
+	i.override = &hidden
+	i.hidden = hidden
+	i.Bump()
+	return true
+}
+
+func (i *ThinkingItem) Restore(text string) *ThinkingItem {
+	i.restore(text)
+	return i
+}
+
+func (i *ThinkingItem) Render(width int) string {
+	style := i.common.Styles.Chat.ThinkingText
+	if i.hidden {
+		return style.Render("Thinking…")
+	}
+	text := i.visible()
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	return i.render(width, func(w int) string {
+		return style.Render(ansi.Wrap(strings.TrimRight(text, "\n"), max(w, 1), ""))
+	})
+}
+
+type BannerItem struct {
+	chatBase
+	text    string
+	current string
+	primary string
+}
+
+func NewBannerItem(c *Common, md *Markdown, text, model, primary string) *BannerItem {
+	item := &BannerItem{chatBase: newBase(c, md, model), text: text, current: model, primary: primary}
+	item.final = true
+	return item
+}
+
+func (i *BannerItem) GroupRole() GroupRole {
+	return RoleReset
+}
+
+func (i *BannerItem) Kind() string {
+	return "banner"
+}
+
+func (i *BannerItem) Text() string {
+	return i.text
+}
+
+func (i *BannerItem) SetModelContext(current, primary string) {
+	if i.current == current && i.primary == primary {
+		return
+	}
+	i.current = current
+	i.primary = primary
+	i.Bump()
+}
+
+func (i *BannerItem) Render(width int) string {
+	return i.render(width, func(w int) string {
+		text := i.text
+		if i.current != "" && i.primary != "" && i.current != i.primary {
+			text += " · " + ProviderModelLabel(i.current)
+		}
+		label := Fit(text+" ", w)
+		fill := strings.Repeat("─", max(w-ansi.StringWidth(label), 0))
+		return i.common.Styles.Base.Accent.Render(label + fill)
+	})
+}
+
+type UserItem struct {
+	chatBase
+	text string
+}
+
+func NewUserItem(c *Common, md *Markdown, text string) *UserItem {
+	item := &UserItem{chatBase: newBase(c, md, ""), text: text}
+	item.final = true
+	return item
+}
+
+func (i *UserItem) GroupRole() GroupRole {
+	return RoleReset
+}
+
+func (i *UserItem) Kind() string {
+	return "user"
+}
+
+func (i *UserItem) Text() string {
+	return i.text
+}
+
+func (i *UserItem) Render(width int) string {
+	return i.render(width, func(w int) string {
+		return i.md.Render(i.text, w)
+	})
+}
+
+func (i *UserItem) Panel() lipgloss.Style {
+	return i.common.Styles.Chat.UserMessage
+}
+
+type NoticeItem struct {
+	chatBase
+	level    string
+	text     string
+	rendered string
+}
+
+func NewNoticeItem(c *Common, md *Markdown, level, text, rendered string) *NoticeItem {
+	item := &NoticeItem{chatBase: newBase(c, md, ""), level: level, text: text, rendered: rendered}
+	item.final = true
+	return item
+}
+
+func (i *NoticeItem) GroupRole() GroupRole {
+	return RoleNeutral
+}
+
+func (i *NoticeItem) Kind() string {
+	return "notice"
+}
+
+func (i *NoticeItem) Text() string {
+	return i.text
+}
+
+func (i *NoticeItem) Level() string {
+	return i.level
+}
+
+func (i *NoticeItem) Render(width int) string {
+	return i.render(width, func(w int) string {
+		if i.rendered != "" {
+			return FitBlock(i.rendered, w)
+		}
+		return i.body(w)
+	})
+}
+
+func (i *NoticeItem) body(width int) string {
+	st := i.common.Styles
+	marker := "• "
+	style := st.Chat.NoticeInfo
+	switch i.level {
+	case "success":
+		marker = "✓ "
+		style = st.Base.Success
+	case "warning":
+		marker = "! "
+		style = st.Chat.NoticeWarn
+	case "error":
+		marker = "✗ "
+		style = st.Chat.NoticeError
+	}
+	lines := make([]string, 0, 4)
+	prefix := marker
+	hang := strings.Repeat(" ", ansi.StringWidth(marker))
+	for source := range strings.SplitSeq(i.text, "\n") {
+		for line := range strings.SplitSeq(Hang(prefix, source, width), "\n") {
+			lines = append(lines, style.Render(line))
+		}
+		prefix = hang
+	}
+	return strings.Join(lines, "\n")
+}
+
+type PlanItem struct {
+	chatBase
+	entries []PlanEntry
+}
+
+func NewPlanItem(c *Common, md *Markdown, model string) *PlanItem {
+	return &PlanItem{chatBase: newBase(c, md, model)}
+}
+
+func (i *PlanItem) GroupRole() GroupRole {
+	return RoleMember
+}
+
+func (i *PlanItem) Kind() string {
+	return "plan"
+}
+
+func (i *PlanItem) Plan() []PlanEntry {
+	return i.entries
+}
+
+func (i *PlanItem) SetEntries(entries []PlanEntry) {
+	i.entries = entries
+	i.Bump()
+}
+
+func (i *PlanItem) Restore(entries []PlanEntry) *PlanItem {
+	i.entries = append([]PlanEntry(nil), entries...)
+	i.final = true
+	i.Bump()
+	return i
+}
+
+func (i *PlanItem) Render(width int) string {
+	if len(i.entries) == 0 {
+		return ""
+	}
+	return i.render(width, func(w int) string {
+		st := i.common.Styles
+		lines := make([]string, 0, len(i.entries))
+		for _, entry := range i.entries {
+			icon := st.Base.Dim.Render("○")
+			text := st.Base.Muted.Render(entry.Content)
+			switch entry.Status {
+			case "completed":
+				icon = st.Base.Success.Render("✓")
+			case "in_progress":
+				icon = st.Base.Warning.Render("◐")
+				text = st.Base.Text.Render(entry.Content)
+			}
+			lines = append(lines, Hang(icon+" ", text, w))
+		}
+		return strings.Join(lines, "\n")
+	})
+}
+
+type HeaderItem struct {
+	chatBase
+	text string
+}
+
+func NewHeaderItem(c *Common, md *Markdown, text string) *HeaderItem {
+	item := &HeaderItem{chatBase: newBase(c, md, ""), text: text}
+	item.final = true
+	return item
+}
+
+func (i *HeaderItem) GroupRole() GroupRole {
+	return RoleNeutral
+}
+
+func (i *HeaderItem) Kind() string {
+	return "header"
+}
+
+func (i *HeaderItem) Text() string {
+	return i.text
+}
+
+func (i *HeaderItem) SetText(text string) {
+	if i.text == text {
+		return
+	}
+	i.text = text
+	i.Bump()
+}
+
+func (i *HeaderItem) Render(width int) string {
+	return i.render(width, func(w int) string {
+		return FitBlock(i.text, w)
+	})
+}
+
+const (
+	Gutter        = 1
+	IndentCols    = 2
+	BlockGap      = 1
+	ColumnGap     = 2
+	Ellipsis      = "…"
+	DefaultWidth  = 80
+	DefaultHeight = 24
+	MinWidth      = 20
+
+	CompactWidth      = 60
+	ShortHeight       = 24
+	LiveMinRows       = 3
+	EditorMaxRows     = 10
+	CompleterMaxRows  = 8
+	DialogMaxWidth    = 100
+	EditorPromptWidth = 2
+)
+
+type ContentBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type ToolContent struct {
+	Type    string        `json:"type"`
+	Content *ContentBlock `json:"content"`
+	Path    string        `json:"path"`
+	OldText *string       `json:"oldText"`
+	NewText string        `json:"newText"`
+}
+
+type ToolLocation struct {
+	Path string `json:"path"`
+	Line *int   `json:"line"`
+}
+
+type ToolCall struct {
+	ToolCallID string        `json:"toolCallId"`
+	Title      string        `json:"title"`
+	Name       string        `json:"name"`
+	Kind       string        `json:"kind"`
+	Status     string        `json:"status"`
+	Content    []ToolContent `json:"content"`
+	Locations  []ToolLocation
+	RawInput   json.RawMessage `json:"rawInput"`
+	RawOutput  json.RawMessage `json:"rawOutput"`
+}
+
+type PlanEntry struct {
+	Content  string `json:"content"`
+	Priority string `json:"priority"`
+	Status   string `json:"status"`
+}

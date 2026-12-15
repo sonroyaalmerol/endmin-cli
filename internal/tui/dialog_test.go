@@ -1,12 +1,10 @@
 package tui
 
 import (
+	tea "charm.land/bubbletea/v2"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"strings"
 	"testing"
-
-	tea "charm.land/bubbletea/v2"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 var _ Config = (*fakeConfig)(nil)
@@ -272,4 +270,392 @@ func TestPermissionShownBeforeQueuedUI(t *testing.T) {
 	if got := topDialogID(m); got != dialogUI+":ui-1" {
 		t.Fatalf("top = %q", got)
 	}
+}
+
+var (
+	_ Dialog = (*Selector)(nil)
+	_ Dialog = (*Ask)(nil)
+	_ Dialog = (*Prompt)(nil)
+)
+
+type stubDialog struct {
+	id     string
+	action DialogAction
+	text   string
+}
+
+func (s *stubDialog) ID() string {
+	return s.id
+}
+
+func (s *stubDialog) HandleMsg(tea.Msg) DialogAction {
+	return s.action
+}
+
+func (s *stubDialog) Render(width int) string {
+	return s.text
+}
+
+func TestOverlayPushPopAndRouting(t *testing.T) {
+	var o Overlay
+	if o.Top() != nil || o.Len() != 0 {
+		t.Fatal("an empty overlay has a top")
+	}
+	first := &stubDialog{id: "first", action: ActionNone{}, text: "first"}
+	second := &stubDialog{id: "second", action: ActionClose{}, text: "second"}
+	o.Push(first)
+	o.Push(second)
+	if o.Len() != 2 || o.Top() != second || !o.Contains("first") || o.Contains("missing") {
+		t.Fatalf("overlay = %#v", o)
+	}
+	if got := o.Render(80); got != "second" {
+		t.Fatalf("render = %q", got)
+	}
+	if _, ok := o.HandleMsg(nil).(ActionClose); !ok {
+		t.Fatal("routing did not reach the top dialog")
+	}
+	if o.Len() != 1 || o.Top() != first {
+		t.Fatalf("close did not pop the top: len = %d", o.Len())
+	}
+	if o.Pop() != first || o.Len() != 0 || o.Pop() != nil {
+		t.Fatal("pop did not unwind the stack")
+	}
+}
+
+func TestOverlayClear(t *testing.T) {
+	o := &Overlay{}
+	o.Push(&stubDialog{id: "a", action: ActionNone{}})
+	o.Push(&stubDialog{id: "b", action: ActionNone{}})
+	o.Clear()
+	if o.Len() != 0 || o.Top() != nil {
+		t.Fatalf("len = %d", o.Len())
+	}
+}
+
+func TestAskValidationAndAnswer(t *testing.T) {
+	st := testStyles()
+	a := NewAsk(st, "ask", "Value", false)
+	a.Value = func() string { return "bad" }
+	a.Validate = func(value string) error {
+		if value != "good" {
+			return errValue
+		}
+		return nil
+	}
+	if _, ok := a.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter}).(ActionNone); !ok {
+		t.Fatal("invalid input should not answer")
+	}
+	if a.Err() != "bad value" {
+		t.Fatalf("err = %q", a.Err())
+	}
+	a.Value = func() string { return "good" }
+	action, ok := a.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter}).(ActionAnswer)
+	if !ok || action.Value != "good" || action.Cancel {
+		t.Fatalf("action = %#v", action)
+	}
+	action, ok = a.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEscape}).(ActionAnswer)
+	if !ok || !action.Cancel {
+		t.Fatalf("cancel = %#v", action)
+	}
+}
+
+var errValue = &valueError{}
+
+type valueError struct{}
+
+func (*valueError) Error() string {
+	return "bad value"
+}
+
+func TestPromptAnswer(t *testing.T) {
+	p := NewPrompt(testStyles(), "ui:1", "Edit")
+	p.Value = func() string { return "draft" }
+	action, ok := p.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter}).(ActionAnswer)
+	if !ok || action.Value != "draft" {
+		t.Fatalf("action = %#v", action)
+	}
+	view := stripped(p.Render(80))
+	if !strings.Contains(view, "Edit") {
+		t.Fatalf("view = %q", view)
+	}
+}
+
+func TestOverlayRemove(t *testing.T) {
+	var o Overlay
+	first := &stubDialog{id: "first", action: ActionNone{}}
+	second := &stubDialog{id: "second", action: ActionNone{}}
+	third := &stubDialog{id: "third", action: ActionNone{}}
+	o.Push(first)
+	o.Push(second)
+	o.Push(third)
+	if o.Remove("missing") != nil {
+		t.Fatal("removed a dialog that was not there")
+	}
+	if got := o.Remove("second"); got != second {
+		t.Fatalf("removed = %#v", got)
+	}
+	if o.Len() != 2 || o.At(0) != first || o.At(1) != third {
+		t.Fatalf("stack = %#v", o)
+	}
+	if o.Remove("third") != third || o.Top() != first || o.Len() != 1 {
+		t.Fatal("remove did not keep the remaining stack")
+	}
+	if o.Remove("first") != first || o.Len() != 0 || o.Top() != nil {
+		t.Fatal("remove did not empty the stack")
+	}
+}
+
+func testStyles() *Styles {
+	st := NewStyles()
+	return &st
+}
+
+func dialogPressKey(code rune) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: code}
+}
+
+func dialogTypeKey(code rune, text string) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: code, Text: text}
+}
+
+func testSelector() *Selector {
+	return NewSelector(testStyles(), "test", "Models", []DialogItem{
+		{ID: "alpha", Label: "alpha"},
+		{ID: "beta", Label: "beta", Detail: "fast"},
+		{ID: "gamma", Label: "gamma"},
+	}, true)
+}
+
+func TestSelectorNavigation(t *testing.T) {
+	s := testSelector()
+	if item, ok := s.Selected(); !ok || item.ID != "alpha" {
+		t.Fatalf("selected = %#v", item)
+	}
+	if _, _, handled := s.update(dialogPressKey(tea.KeyDown)); !handled {
+		t.Fatal("down should be handled")
+	}
+	if item, _ := s.Selected(); item.ID != "beta" {
+		t.Fatalf("selected = %#v", item)
+	}
+	s.update(dialogPressKey(tea.KeyDown))
+	s.update(dialogPressKey(tea.KeyDown))
+	if item, _ := s.Selected(); item.ID != "alpha" {
+		t.Fatalf("expected wrapping, got %#v", item)
+	}
+	s.update(dialogPressKey(tea.KeyUp))
+	if item, _ := s.Selected(); item.ID != "gamma" {
+		t.Fatalf("expected upward wrapping, got %#v", item)
+	}
+}
+
+func TestSelectorFilter(t *testing.T) {
+	s := testSelector()
+	s.update(dialogTypeKey('b', "b"))
+	s.update(dialogTypeKey('e', "e"))
+	if len(s.visible) != 1 || s.visible[0].ID != "beta" {
+		t.Fatalf("visible = %#v", s.visible)
+	}
+	s.update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if len(s.visible) != 1 || s.visible[0].ID != "beta" {
+		t.Fatalf("visible after backspace = %#v", s.visible)
+	}
+	s.update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if len(s.visible) != 3 {
+		t.Fatalf("visible after clearing = %#v", s.visible)
+	}
+}
+
+func TestSelectorEnterAndCancel(t *testing.T) {
+	s := testSelector()
+	s.update(dialogPressKey(tea.KeyDown))
+	item, cancel, handled := s.update(dialogPressKey(tea.KeyEnter))
+	if !handled || cancel || item == nil || item.ID != "beta" {
+		t.Fatalf("enter = %#v %v %v", item, cancel, handled)
+	}
+	item, cancel, handled = s.update(dialogPressKey(tea.KeyEscape))
+	if !handled || !cancel || item != nil {
+		t.Fatalf("esc = %#v %v %v", item, cancel, handled)
+	}
+	if action, ok := s.HandleMsg(dialogPressKey(tea.KeyEscape)).(ActionClose); !ok {
+		t.Fatalf("handle esc = %#v", action)
+	}
+}
+
+func TestSelectorPaging(t *testing.T) {
+	items := make([]DialogItem, 0, 20)
+	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"} {
+		items = append(items, DialogItem{ID: name, Label: name})
+	}
+	s := NewSelector(testStyles(), "test", "pick", items, false)
+	s.update(dialogPressKey(tea.KeyPgDown))
+	if item, _ := s.Selected(); item.ID != "k" {
+		t.Fatalf("selected after pgdown = %#v", item)
+	}
+	s.update(dialogPressKey(tea.KeyPgUp))
+	if item, _ := s.Selected(); item.ID != "a" {
+		t.Fatalf("selected after pgup = %#v", item)
+	}
+}
+
+func TestSelectorView(t *testing.T) {
+	s := testSelector()
+	s.update(dialogPressKey(tea.KeyDown))
+	view := stripped(s.Render(60))
+	for _, want := range []string{"Models", "→ beta", "alpha", "↑↓ navigate · enter select · esc cancel"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view missing %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestSelectorCollapsesHints(t *testing.T) {
+	s := testSelector()
+	view := stripped(s.Render(30))
+	if !strings.Contains(view, "↑↓ navigate") {
+		t.Fatalf("view = %q", view)
+	}
+	if strings.Contains(view, "esc cancel") {
+		t.Fatalf("view = %q, want the trailing hint dropped", view)
+	}
+}
+
+func TestSelectorItemsFromStrings(t *testing.T) {
+	items := DialogItemsFromStrings([]string{"/model", "/new"})
+	if len(items) != 2 || items[0].Label != "/model" {
+		t.Fatalf("items = %#v", items)
+	}
+}
+
+func TestSelectorFilterDuplicateLabels(t *testing.T) {
+	s := NewSelector(testStyles(), "test", "pick", []DialogItem{
+		{ID: "a", Label: "same", Search: "alpha"},
+		{ID: "b", Label: "same", Search: "beta"},
+	}, true)
+	s.update(dialogTypeKey('b', "b"))
+	if len(s.visible) != 1 || s.visible[0].ID != "b" {
+		t.Fatalf("visible = %#v", s.visible)
+	}
+}
+
+func TestSelectorSetItemsKeepCursor(t *testing.T) {
+	s := testSelector()
+	s.SetCursorID("beta")
+	s.SetItemsKeep([]DialogItem{
+		{ID: "gamma", Label: "gamma"},
+		{ID: "beta", Label: "beta"},
+	})
+	item, ok := s.Selected()
+	if !ok || item.ID != "beta" {
+		t.Fatalf("selected = %#v", item)
+	}
+}
+
+func TestSelectorRichView(t *testing.T) {
+	items := make([]DialogItem, 0, 12)
+	for i := 0; i < 12; i++ {
+		item := DialogItem{ID: string(rune('a' + i)), Label: string(rune('a' + i))}
+		if i == 2 {
+			item.Current = true
+			item.Doc = "the doc line"
+			item.Value = "default"
+			item.Tag = "[test]"
+		}
+		items = append(items, item)
+	}
+	s := NewSelector(testStyles(), "test", "Models", items, true)
+	s.SetCursorID("c")
+	view := stripped(s.Render(60))
+	for _, want := range []string{"→ ✓ c", "default", "[test]", "(3/12)", "the doc line", "type to search"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view missing %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestSelectorEmptyMessage(t *testing.T) {
+	s := NewSelector(testStyles(), "test", "Models", nil, true)
+	s.SetEmpty("no models")
+	view := stripped(s.Render(60))
+	if !strings.Contains(view, "no models") {
+		t.Fatalf("view = %q", view)
+	}
+	if strings.Contains(view, "(0/0)") {
+		t.Fatalf("view = %q", view)
+	}
+}
+
+func askTop(m Model) *Ask {
+	ask, _ := m.ui.overlay.Top().(*Ask)
+	return ask
+}
+
+func topDialogID(m Model) string {
+	d := m.ui.overlay.Top()
+	if d == nil {
+		return ""
+	}
+	return d.ID()
+}
+
+func spacingDialogs() map[string]Dialog {
+	label := strings.Repeat("a-long-selector-label-that-needs-truncation ", 3)
+	doc := strings.Repeat("the dialog documentation wraps inside the chrome ", 4)
+	sel := NewSelector(testStyles(), "test", "A very long selector title that must fit", []DialogItem{
+		{ID: "one", Label: label, Detail: strings.Repeat("detail ", 8), Tag: "[tag]", Current: true, Doc: doc},
+		{ID: "two", Label: "short", Detail: "fast"},
+	}, true)
+	sel.SetSubtitle(label)
+	sel.SetStatus(label)
+	ask := NewAsk(testStyles(), "ask", "A very long question that must fit the dialog width", false)
+	ask.Doc = doc
+	ask.Hint = "enter save · esc cancel · empty resets"
+	ask.SetErr(label)
+	prompt := NewPrompt(testStyles(), "prompt", strings.Repeat("A long prompt title that wraps across rows ", 4))
+	return map[string]Dialog{"selector": sel, "ask": ask, "prompt": prompt}
+}
+
+func TestDialogsFitTheWidth(t *testing.T) {
+	for _, width := range []int{20, 40, 60, 120} {
+		for name, d := range spacingDialogs() {
+			assertFits(t, name, d.Render(width), width)
+		}
+	}
+}
+
+func TestDialogTitlesStartAtTheGutter(t *testing.T) {
+	for _, width := range []int{20, 40, 60, 120} {
+		for name, d := range spacingDialogs() {
+			out := stripped(d.Render(width))
+			first := strings.Split(out, "\n")[0]
+			if !strings.HasPrefix(first, strings.Repeat(" ", Gutter)) {
+				t.Fatalf("%s at %d title = %q", name, width, first)
+			}
+			if strings.HasPrefix(first, strings.Repeat(" ", Gutter+1)) {
+				t.Fatalf("%s at %d title = %q", name, width, first)
+			}
+		}
+	}
+}
+
+type longDialog struct {
+	id   string
+	text string
+}
+
+func (d *longDialog) ID() string {
+	return d.id
+}
+
+func (d *longDialog) HandleMsg(tea.Msg) DialogAction {
+	return ActionNone{}
+}
+
+func (d *longDialog) Render(int) string {
+	return d.text
+}
+
+func TestOverlayClipsToTheWidth(t *testing.T) {
+	var o Overlay
+	o.Push(&longDialog{id: "long", text: strings.Repeat("x", 200)})
+	assertFits(t, "overlay", o.Render(20), 20)
 }

@@ -2,13 +2,12 @@ package tui
 
 import (
 	"encoding/json"
-	"reflect"
-	"strings"
-	"testing"
-
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"reflect"
+	"strings"
+	"testing"
 )
 
 func TestDecodeMessageChunk(t *testing.T) {
