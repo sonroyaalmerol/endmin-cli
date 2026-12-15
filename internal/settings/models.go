@@ -1,0 +1,721 @@
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type ConfigModel struct {
+	ID          string
+	Provider    string
+	Name        string
+	Description string
+}
+
+type catalogKeys struct {
+	resolver llm.KeyResolver
+	secrets  llm.SecretSource
+}
+
+func (c catalogKeys) APIKey(ctx context.Context, provider string) (string, error) {
+	key, err := c.resolver.APIKey(ctx, provider)
+	if err == nil && strings.TrimSpace(key) != "" {
+		return key, nil
+	}
+	if c.secrets != nil {
+		value, ok, secretErr := c.secrets.Secret(ProviderSecretName(provider))
+		if secretErr != nil {
+			return "", secretErr
+		}
+		if ok && strings.TrimSpace(value) != "" {
+			return value, nil
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	return "", fmt.Errorf("%w: %s", llm.ErrNoKey, provider)
+}
+
+// Catalog lists every model this installation can use, whichever transport
+// serves it. API providers keep their live HTTP listing because it is the only
+// path that reports per-provider failures to the caller; antigravity and acp
+// providers are listed through the same backend registry a run resolves models
+// against, so the catalog and the run never disagree about what exists. The
+// run policy is applied here exactly as it is applied at run time: a disabled or
+// unlisted provider contributes no models at all.
+func (s *ConfigService) Catalog(ctx context.Context) ([]ConfigModel, error) {
+	if s.Store == nil {
+		return nil, fmt.Errorf("configops: the settings store is required")
+	}
+	cfg, err := s.Store.ModelConfig()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ConfigModel, 0, 16)
+	failures := make([]error, 0, 8)
+	s.appendAPIModels(ctx, cfg, &out, &failures)
+	s.appendBackendModels(ctx, cfg, &out, &failures)
+
+	out = dedupeModels(out)
+	slices.SortFunc(out, func(a, b ConfigModel) int {
+		if order := strings.Compare(a.Provider, b.Provider); order != 0 {
+			return order
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	if len(out) == 0 && len(failures) > 0 {
+		return nil, errors.Join(failures...)
+	}
+	return out, nil
+}
+
+// appendAPIModels lists the configured API providers through the live lister.
+// Unconfigured providers stay silent and provider failures are reported, which
+// is what an operator sees when a key or an endpoint is wrong.
+func (s *ConfigService) appendAPIModels(ctx context.Context, cfg spec.ModelConfig, out *[]ConfigModel, failures *[]error) {
+	keys := catalogKeys{
+		resolver: llm.KeyResolver{Providers: cfg.Providers, AgentDir: s.AgentDir, Env: s.Getenv},
+		secrets:  s.Store,
+	}
+	listings := llm.NewProviderLister().Models(ctx, s.Doer, cfg, keys)
+	for _, listing := range listings {
+		if !s.allowedAPIProvider(cfg, listing.Provider) {
+			continue
+		}
+		if listing.Err != "" {
+			*failures = append(*failures, fmt.Errorf("%s: %s", listing.Provider, listing.Err))
+			continue
+		}
+		for _, id := range listing.Models {
+			id = strings.TrimSpace(id)
+			if id == "" {
+				continue
+			}
+			*out = append(*out, ConfigModel{ID: listing.Provider + "/" + id, Provider: listing.Provider})
+		}
+	}
+}
+
+// appendBackendModels lists the agent-backed providers (antigravity and acp)
+// through the backend registry, which is the same table a run resolves model
+// keys against. Only configured, allowed, non-excluded providers whose command
+// exists are asked: a provider that was never declared, that the policy hides,
+// or whose agent is not installed contributes nothing instead of failing the
+// whole catalog. An agent that is installed but errors while listing is
+// reported as a provider failure, like an API provider with a bad endpoint.
+func (s *ConfigService) appendBackendModels(ctx context.Context, cfg spec.ModelConfig, out *[]ConfigModel, failures *[]error) {
+	reg := agent.NewBackendRegistry(agent.BackendDeps{
+		Config:     cfg,
+		Policy:     s.Policy,
+		AgentDir:   s.AgentDir,
+		Secrets:    s.Store,
+		Doer:       s.Doer,
+		LookPath:   s.LookPath,
+		AgyCatalog: s.AgyCatalog,
+	})
+	for _, b := range reg.Backends() {
+		kind := b.Kind()
+		if kind != agent.KindAntigravity && kind != agent.KindACP {
+			continue
+		}
+		name := b.Name()
+		if !s.agentConfigured(cfg, name, kind) {
+			continue
+		}
+		if cfg.Excluded(name) {
+			continue
+		}
+		if ok, _ := s.Policy.IsAllowed(name, kind); !ok {
+			continue
+		}
+		if !s.providerCommandAvailable(cfg, name) {
+			continue
+		}
+		models, err := b.Models(ctx)
+		if err != nil {
+			*failures = append(*failures, fmt.Errorf("%s: %w", name, err))
+			continue
+		}
+		for _, model := range models {
+			key := strings.TrimSpace(model.Key())
+			if key == "" {
+				continue
+			}
+			*out = append(*out, ConfigModel{ID: key, Provider: model.Provider, Name: model.Name})
+		}
+	}
+}
+
+// allowedAPIProvider reports whether an API provider may be listed. The kind is
+// taken from the merged definition so an explicit "kind": "api" and an unset
+// kind are treated identically.
+func (s *ConfigService) allowedAPIProvider(cfg spec.ModelConfig, name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" || cfg.Excluded(name) {
+		return false
+	}
+	if provider, ok := spec.LookupProvider(cfg.Providers, name); ok {
+		if provider.TransportKind() != spec.ProviderKindAPI {
+			return false
+		}
+	}
+	ok, _ := s.Policy.IsAllowed(name, agent.KindAPI)
+	return ok
+}
+
+// agentConfigured reports whether an agent-backed provider is part of this
+// installation's configuration. A built-in agent whose binary happens to exist
+// is not listed just because it exists: like an API provider without an
+// endpoint, a provider the configuration never declares contributes nothing, so
+// the catalog reports what was set up rather than everything on the PATH.
+func (s *ConfigService) agentConfigured(cfg spec.ModelConfig, name string, kind agent.BackendKind) bool {
+	if kind != agent.KindAntigravity && kind != agent.KindACP {
+		return false
+	}
+	_, declared := cfg.Providers[name]
+	return declared
+}
+
+// providerCommandAvailable reports whether the executable an agent-backed
+// provider runs can be found. Providers without a command are never listed: an
+// acp provider without a command cannot start anything.
+func (s *ConfigService) providerCommandAvailable(cfg spec.ModelConfig, name string) bool {
+	provider, ok := spec.LookupProvider(cfg.Providers, name)
+	if !ok {
+		return false
+	}
+	command := strings.TrimSpace(provider.Command)
+	if command == "" {
+		return false
+	}
+	if s.LookPath == nil {
+		return true
+	}
+	_, err := s.LookPath(command)
+	return err == nil
+}
+
+// dedupeModels drops repeated model keys while keeping the first record, so a
+// provider listed by two sources appears once.
+func dedupeModels(models []ConfigModel) []ConfigModel {
+	seen := make(map[string]bool, len(models))
+	out := make([]ConfigModel, 0, len(models))
+	for _, model := range models {
+		id := strings.TrimSpace(model.ID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		model.ID = id
+		out = append(out, model)
+	}
+	return out
+}
+
+// Slot is one scoped model pool the worker tools choose from.
+type ConfigSlot struct {
+	Name    string
+	List    []string
+	Default bool
+}
+
+// Chains reports every scoped model pool in canonical role order. A slot is
+// marked Default when the config names no chain of its own, so the caller can
+// show that it inherits another pool at run time.
+func (s *ConfigService) Chains() ([]ConfigSlot, error) {
+	doc, err := s.Store.ModelConfigDoc()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := spec.ParseModelConfig(doc, nil)
+	if err != nil {
+		return nil, fmt.Errorf("configops: model config: %w", err)
+	}
+	out := make([]ConfigSlot, 0, len(spec.AllRoles))
+	for _, r := range spec.AllRoles {
+		_, ok := cfg.Roles[r]
+		out = append(out, ConfigSlot{
+			Name:    r.String(),
+			List:    append([]string(nil), cfg.Chain(r)...),
+			Default: !ok,
+		})
+	}
+	return out, nil
+}
+
+// SetChain replaces the pool of one scoped role. The name must be one of the
+// canonical role keys.
+func (s *ConfigService) SetChain(name string, list []string) error {
+	if err := checkRole(name); err != nil {
+		return err
+	}
+	for _, key := range list {
+		if !validAssignmentKey(key) {
+			return fmt.Errorf("configops: %q must be provider/id", key)
+		}
+	}
+	doc, err := s.Store.ModelConfigDoc()
+	if err != nil {
+		return err
+	}
+	top, err := decodeDoc(doc)
+	if err != nil {
+		return err
+	}
+	chains, err := decodeChains(top["roles"])
+	if err != nil {
+		return err
+	}
+	chains[name] = append([]string(nil), list...)
+	if err := setValue(top, "roles", chains); err != nil {
+		return err
+	}
+	return s.saveDoc(top)
+}
+
+// ResetChain drops one scoped role so it goes back to its inherited pool.
+func (s *ConfigService) ResetChain(name string) error {
+	if err := checkRole(name); err != nil {
+		return err
+	}
+	doc, err := s.Store.ModelConfigDoc()
+	if err != nil {
+		return err
+	}
+	top, err := decodeDoc(doc)
+	if err != nil {
+		return err
+	}
+	chains, err := decodeChains(top["roles"])
+	if err != nil {
+		return err
+	}
+	delete(chains, name)
+	if err := setValue(top, "roles", chains); err != nil {
+		return err
+	}
+	return s.saveDoc(top)
+}
+
+// ResetAllChains drops every scoped pool, including the deprecated stage pool
+// older releases wrote.
+func (s *ConfigService) ResetAllChains() error {
+	doc, err := s.Store.ModelConfigDoc()
+	if err != nil {
+		return err
+	}
+	top, err := decodeDoc(doc)
+	if err != nil {
+		return err
+	}
+	delete(top, "stages")
+	delete(top, "roles")
+	return s.saveDoc(top)
+}
+
+// saveDoc writes the model config back after stripping the keys scoped pools
+// replaced, so a save always leaves a config the current release understands.
+func (s *ConfigService) saveDoc(top map[string]json.RawMessage) error {
+	delete(top, "stages")
+	delete(top, "preferences")
+	delete(top, "router")
+	delete(top, "decider")
+	out, err := json.MarshalIndent(top, "", "  ")
+	if err != nil {
+		return fmt.Errorf("configops: encode the model config: %w", err)
+	}
+	if _, err := spec.ParseModelConfig(out, nil); err != nil {
+		return fmt.Errorf("configops: model config: %w", err)
+	}
+	return s.Store.SetModelConfig(out)
+}
+
+func checkRole(name string) error {
+	if _, ok := spec.ParseRole(name); !ok {
+		return fmt.Errorf("configops: unknown role %q", name)
+	}
+	return nil
+}
+
+func decodeDoc(doc []byte) (map[string]json.RawMessage, error) {
+	top := map[string]json.RawMessage{}
+	trimmed := strings.TrimSpace(string(doc))
+	if trimmed == "" || trimmed == "null" {
+		return top, nil
+	}
+	if err := json.Unmarshal(doc, &top); err != nil {
+		return nil, fmt.Errorf("configops: the stored model config is not a JSON object")
+	}
+	if top == nil {
+		top = map[string]json.RawMessage{}
+	}
+	return top, nil
+}
+
+func decodeChains(raw json.RawMessage) (map[string][]string, error) {
+	chains := map[string][]string{}
+	if len(raw) == 0 {
+		return chains, nil
+	}
+	if err := json.Unmarshal(raw, &chains); err != nil {
+		return nil, fmt.Errorf("configops: the stored model config has invalid chains: %w", err)
+	}
+	if chains == nil {
+		chains = map[string][]string{}
+	}
+	return chains, nil
+}
+
+func setValue[T any](top map[string]json.RawMessage, key string, value T) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Errorf("configops: encode %s: %w", key, err)
+	}
+	if string(raw) == "{}" || string(raw) == "null" {
+		delete(top, key)
+		return nil
+	}
+	top[key] = raw
+	return nil
+}
+
+func validAssignmentKey(key string) bool {
+	provider, id, ok := strings.Cut(key, "/")
+	return ok && provider != "" && id != "" && !strings.ContainsAny(key, " \t\r\n")
+}
+
+type Kind int
+
+const (
+	KindString Kind = iota
+	KindInt
+	KindBool
+	KindDuration
+	KindEnum
+	KindList
+)
+
+func (k Kind) String() string {
+	switch k {
+	case KindString:
+		return "string"
+	case KindInt:
+		return "int"
+	case KindBool:
+		return "bool"
+	case KindDuration:
+		return "duration"
+	case KindEnum:
+		return "enum"
+	case KindList:
+		return "list"
+	default:
+		return "unknown"
+	}
+}
+
+type Apply int
+
+const (
+	ApplyLive Apply = iota
+	ApplyRestart
+)
+
+func (a Apply) String() string {
+	switch a {
+	case ApplyLive:
+		return "live"
+	case ApplyRestart:
+		return "restart"
+	default:
+		return "unknown"
+	}
+}
+
+type Def struct {
+	Key            string
+	Doc            string
+	Kind           Kind
+	Default        string
+	Enum           []string
+	Apply          Apply
+	RemoteWritable bool
+}
+
+var defs = []Def{
+	{
+		Key:            "agy.path",
+		Doc:            "Path to the agy binary.",
+		Kind:           KindString,
+		Apply:          ApplyRestart,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "agy.auto_install",
+		Doc:            "Install the official agy CLI on startup when no binary is found.",
+		Kind:           KindBool,
+		Default:        "true",
+		Apply:          ApplyRestart,
+		RemoteWritable: false,
+	},
+	{
+		Key:            "agy.auto_update",
+		Doc:            "Update agy with the official updater on startup.",
+		Kind:           KindBool,
+		Default:        "true",
+		Apply:          ApplyRestart,
+		RemoteWritable: false,
+	},
+	{
+		Key:            "agy.update_interval",
+		Doc:            "Minimum time between two agy update attempts, 0s for every start.",
+		Kind:           KindDuration,
+		Default:        "24h",
+		Apply:          ApplyRestart,
+		RemoteWritable: false,
+	},
+	{
+		Key:            "agy.retry_interval",
+		Doc:            "First backoff delay after a failed agy install or update; it doubles on each consecutive failure up to agy.update_interval. 0s uses 15m.",
+		Kind:           KindDuration,
+		Default:        "15m",
+		Apply:          ApplyRestart,
+		RemoteWritable: false,
+	},
+	{
+		Key:            "agy.install_base_url",
+		Doc:            "Base URL the agy installer and update probe are fetched from, empty for the official one.",
+		Kind:           KindString,
+		Default:        "",
+		Apply:          ApplyRestart,
+		RemoteWritable: false,
+	},
+	{
+		Key:            "default.effort",
+		Doc:            "Reasoning effort used by a run unless the run picks one.",
+		Kind:           KindString,
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "default.workflow",
+		Doc:            "Workflow type a new run uses unless the run picks one.",
+		Kind:           KindEnum,
+		Default:        "coding",
+		Enum:           []string{"coding"},
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "queue.steeringMode",
+		Doc:            "How queued steering messages are delivered: one at a time or all at once.",
+		Kind:           KindEnum,
+		Default:        "one-at-a-time",
+		Enum:           []string{"one-at-a-time", "all"},
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "queue.followUpMode",
+		Doc:            "How queued follow-up messages are delivered: one at a time or all at once.",
+		Kind:           KindEnum,
+		Default:        "one-at-a-time",
+		Enum:           []string{"one-at-a-time", "all"},
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "permission.timeout",
+		Doc:            "How long a permission prompt waits.",
+		Kind:           KindDuration,
+		Default:        "0s",
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "cancel.grace",
+		Doc:            "Grace period before a cancelled run is killed.",
+		Kind:           KindDuration,
+		Default:        "0s",
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "fs.advertise",
+		Doc:            "Advertise filesystem tools to the agent.",
+		Kind:           KindBool,
+		Default:        "false",
+		Apply:          ApplyRestart,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "log.level",
+		Doc:            "Log level: debug, info, warn or error.",
+		Kind:           KindEnum,
+		Default:        "info",
+		Enum:           []string{"debug", "info", "warn", "error"},
+		Apply:          ApplyRestart,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "add_dirs",
+		Doc:            "Extra directories every run may read.",
+		Kind:           KindList,
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "web.addr",
+		Doc:            "Listen address of the web UI.",
+		Kind:           KindString,
+		Default:        "127.0.0.1:7878",
+		Apply:          ApplyRestart,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "web.max_runs",
+		Doc:            "Maximum number of concurrent runs, 0 for the built-in limit.",
+		Kind:           KindInt,
+		Default:        "0",
+		Apply:          ApplyRestart,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "web.remote_config_writes",
+		Doc:            "Allow config writes from non-loopback clients.",
+		Kind:           KindBool,
+		Default:        "false",
+		Apply:          ApplyLive,
+		RemoteWritable: false,
+	},
+	{
+		Key:            "tui.mouse",
+		Doc:            "Mouse clicks and wheel scrolling in the terminal UI: on or off.",
+		Kind:           KindEnum,
+		Default:        "on",
+		Enum:           []string{"on", "off"},
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "skills.roots",
+		Doc:            "Directories scanned for skills.",
+		Kind:           KindList,
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "skills.enabled",
+		Doc:            "Skills allowed to run, empty for every discovered skill.",
+		Kind:           KindList,
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+}
+
+func Defs() []Def {
+	out := make([]Def, len(defs))
+	for i, def := range defs {
+		def.Enum = slices.Clone(def.Enum)
+		out[i] = def
+	}
+	return out
+}
+
+func Lookup(key string) (Def, bool) {
+	for _, def := range defs {
+		if def.Key == key {
+			def.Enum = slices.Clone(def.Enum)
+			return def, true
+		}
+	}
+	return Def{}, false
+}
+
+func parse(def Def, raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	switch def.Kind {
+	case KindString:
+		return trimmed, nil
+	case KindInt:
+		value, err := strconv.Atoi(trimmed)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", def.Key, err)
+		}
+		if value < 0 {
+			return "", fmt.Errorf("%s: %d must not be negative", def.Key, value)
+		}
+		return strconv.Itoa(value), nil
+	case KindBool:
+		value, err := strconv.ParseBool(trimmed)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", def.Key, err)
+		}
+		return strconv.FormatBool(value), nil
+	case KindDuration:
+		value, err := time.ParseDuration(trimmed)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", def.Key, err)
+		}
+		if value < 0 {
+			return "", fmt.Errorf("%s: %s must not be negative", def.Key, value)
+		}
+		return value.String(), nil
+	case KindEnum:
+		if !slices.Contains(def.Enum, trimmed) {
+			return "", fmt.Errorf("%s: %q must be one of %s", def.Key, trimmed, strings.Join(def.Enum, ", "))
+		}
+		return trimmed, nil
+	case KindList:
+		items := []string{}
+		if strings.HasPrefix(trimmed, "[") {
+			if err := json.Unmarshal([]byte(trimmed), &items); err != nil {
+				return "", fmt.Errorf("%s: %w", def.Key, err)
+			}
+			if items == nil {
+				items = []string{}
+			}
+		} else {
+			items = splitList(trimmed)
+		}
+		encoded, err := json.Marshal(items)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", def.Key, err)
+		}
+		return string(encoded), nil
+	default:
+		return "", fmt.Errorf("%s: unsupported kind", def.Key)
+	}
+}
+
+func splitList(raw string) []string {
+	items := []string{}
+	for _, item := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' }) {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		items = append(items, item)
+	}
+	return items
+}
+
+func normalizeDefault(def Def) (string, error) {
+	if def.Default == "" {
+		if def.Kind == KindList {
+			return "[]", nil
+		}
+		return "", nil
+	}
+	return parse(def, def.Default)
+}

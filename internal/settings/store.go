@@ -1,16 +1,22 @@
 package settings
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -441,4 +447,388 @@ func checkSecretName(name string) error {
 		}
 	}
 	return nil
+}
+
+const (
+	// StateFileName is where the manager remembers its last install and update
+	// attempts inside the agent dir.
+	AgyInstallStateFile = "agy-update-state.json"
+	// LockFileName serializes installs and updates across processes.
+	LockFileName = "agy-manage.lock"
+)
+
+// updateState is what survives a restart: when the manager last attempted an
+// update and when that attempt last succeeded. A failed attempt still records
+// LastAttemptAt, so an offline host does not pay a timeout on every start.
+type updateState struct {
+	LastAttemptAt time.Time `json:"last_attempt_at"`
+	LastSuccessAt time.Time `json:"last_success_at"`
+	// ConsecutiveFailures counts failed installs and updates since the last
+	// success, so the next attempt can be delayed exponentially. It is omitted
+	// from the JSON when zero, which keeps files written by older releases
+	// byte-identical.
+	ConsecutiveFailures int `json:"consecutive_failures,omitempty"`
+	// NextRetryAt is the earliest time the backoff allows another attempt.
+	NextRetryAt time.Time `json:"next_retry_at,omitempty"`
+}
+
+// loadState reads the persisted state. A missing file is not an error: it means
+// the manager never ran here. A corrupt file is reported so the caller can log
+// it, but it is treated as the zero state so a broken file never blocks a start.
+func loadState(path string) (updateState, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return updateState{}, nil
+		}
+		return updateState{}, err
+	}
+	var state updateState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return updateState{}, err
+	}
+	return state, nil
+}
+
+// saveState persists the state atomically, so an interrupted write leaves the
+// previous timestamps intact instead of a truncated file.
+func saveState(path string, state updateState) error {
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	return base.WriteFileAtomic(path, append(data, '\n'), 0o600)
+}
+
+const (
+	recordHeader     = "header"
+	recordBlock      = "block"
+	recordCheckpoint = "checkpoint"
+	recordTurn       = "turn"
+	recordClose      = "close"
+	recordName       = "name"
+
+	turnStart = "start"
+	turnEnd   = "end"
+
+	headerVersion = 1
+	titleLimit    = 120
+	channelBuffer = 1024
+	listLimit     = 500
+	lockSuffix    = ".lock"
+	journalSuffix = ".jsonl"
+	dirPrefix     = "--"
+	dirSeparator  = "-"
+)
+
+var (
+	ErrSessionInUse = fmt.Errorf("session: journal is open in another process: %w", base.ErrLocked)
+	ErrInvalid      = errors.New("session: invalid journal")
+	ErrNoDir        = errors.New("session: store directory is required")
+)
+
+var dirNameReplacer = strings.NewReplacer("/", dirSeparator, `\`, dirSeparator, ":", "")
+
+type SessionHeader struct {
+	Version int       `json:"v"`
+	ID      string    `json:"id"`
+	Created time.Time `json:"created"`
+	Cwd     string    `json:"cwd"`
+	AddDirs []string  `json:"addDirs,omitempty"`
+	Title   string    `json:"title,omitempty"`
+}
+
+type SessionLog struct {
+	Header      SessionHeader
+	Blocks      []json.RawMessage
+	Checkpoint  json.RawMessage
+	Interrupted bool
+	Clean       bool
+}
+
+type SessionInfo struct {
+	Path     string
+	ID       string
+	Cwd      string
+	Title    string
+	Created  time.Time
+	Modified time.Time
+	Size     int64
+	InUse    bool
+}
+
+type SessionStore struct {
+	Dir string
+}
+
+func EnvFunc(store *Store, base func(string) string) func(string) string {
+	if base == nil {
+		base = os.Getenv
+	}
+	return func(key string) string {
+		if store == nil || key != llm.WebBraveKeyEnv {
+			return base(key)
+		}
+		value, ok, err := store.Secret(SecretBrave)
+		if err != nil || !ok {
+			return base(key)
+		}
+		return strings.TrimSpace(value)
+	}
+}
+
+func StartupMapping() map[string]string {
+	return map[string]string{
+		"addr":               "web.addr",
+		"add-dir":            "add_dirs",
+		"agy":                "agy.path",
+		"cancel-grace":       "cancel.grace",
+		"effort":             "default.effort",
+		"fs":                 "fs.advertise",
+		"log-level":          "log.level",
+		"permission-timeout": "permission.timeout",
+	}
+}
+
+func Overlay(fs *flag.FlagSet, mapping map[string]string) map[string]string {
+	out := make(map[string]string, len(mapping))
+	if fs == nil {
+		return out
+	}
+	fs.Visit(func(f *flag.Flag) {
+		key, ok := mapping[f.Name]
+		if !ok {
+			return
+		}
+		out[key] = f.Value.String()
+	})
+	return out
+}
+
+// hasScriptTools reports whether the host has everything the official installer
+// script needs: a shell plus the download, checksum and archive helpers it calls
+// internally. When one is missing the script would fail halfway through, so the
+// caller installs from the release manifest instead.
+func (m *AgyInstallManager) hasScriptTools() bool {
+	switch m.GOOS {
+	case goosLinux, goosDarwin:
+		return m.hasTool("bash") &&
+			(m.hasTool("curl") || m.hasTool("wget")) &&
+			(m.hasTool("sha512sum") || m.hasTool("shasum")) &&
+			m.hasTool("tar")
+	case goosWindows:
+		if m.powerShell() != "" {
+			// The PowerShell installer downloads with curl and verifies the
+			// checksum with certutil, so both are still required.
+			return (m.hasTool("curl") || m.hasTool("curl.exe")) && m.hasTool("certutil")
+		}
+		return m.hasTool("cmd.exe") &&
+			(m.hasTool("curl") || m.hasTool("curl.exe")) &&
+			m.hasTool("findstr") &&
+			m.hasTool("certutil")
+	default:
+		return false
+	}
+}
+
+// hasTool reports whether name resolves on PATH.
+func (m *AgyInstallManager) hasTool(name string) bool {
+	path, err := m.LookPath(name)
+	return err == nil && strings.TrimSpace(path) != ""
+}
+
+func (s *Store) SkillRoots() []string {
+	if s != nil {
+		roots, err := s.List("skills.roots")
+		if err == nil && len(roots) > 0 {
+			return roots
+		}
+	}
+	home := ""
+	if dir, err := os.UserHomeDir(); err == nil {
+		home = dir
+	}
+	cwd := ""
+	if dir, err := os.Getwd(); err == nil {
+		cwd = dir
+	}
+	agentDir := ""
+	if s != nil {
+		agentDir = s.agentDir
+	}
+	return spec.SkillRoots(agentDir, home, cwd)
+}
+
+func (s *Store) SkillAllowlist() []string {
+	if s == nil {
+		return nil
+	}
+	items, err := s.List("skills.enabled")
+	if err != nil || len(items) == 0 {
+		return nil
+	}
+	return items
+}
+
+func (s *SessionStore) List(cwd string, all bool) ([]SessionInfo, error) {
+	if strings.TrimSpace(s.Dir) == "" {
+		return nil, ErrNoDir
+	}
+	groups, err := os.ReadDir(s.Dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	infos := make([]SessionInfo, 0, len(groups))
+	for _, group := range groups {
+		if !group.IsDir() {
+			continue
+		}
+		dir := filepath.Join(s.Dir, group.Name())
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if strings.HasSuffix(name, lockSuffix) || !strings.HasSuffix(name, journalSuffix) {
+				continue
+			}
+			path := filepath.Join(dir, name)
+			info, err := readInfo(path, entry)
+			if err != nil {
+				continue
+			}
+			if !all && info.Cwd != cwd {
+				continue
+			}
+			info.Title = readTitle(path, info.Title)
+			infos = append(infos, info)
+		}
+	}
+	sort.Slice(infos, func(i, j int) bool {
+		if !infos[i].Modified.Equal(infos[j].Modified) {
+			return infos[i].Modified.After(infos[j].Modified)
+		}
+		return infos[i].Path < infos[j].Path
+	})
+	if len(infos) > listLimit {
+		infos = infos[:listLimit]
+	}
+	return infos, nil
+}
+
+func (s *SessionStore) Latest(cwd string) (*SessionInfo, error) {
+	infos, err := s.List(cwd, false)
+	if err != nil {
+		return nil, err
+	}
+	if len(infos) == 0 {
+		return nil, nil
+	}
+	return &infos[0], nil
+}
+
+func readInfo(path string, entry fs.DirEntry) (SessionInfo, error) {
+	header, err := readHeader(path)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	stat, err := entry.Info()
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	return SessionInfo{
+		Path:     path,
+		ID:       header.ID,
+		Cwd:      header.Cwd,
+		Title:    header.Title,
+		Created:  header.Created,
+		Modified: stat.ModTime(),
+		Size:     stat.Size(),
+		InUse:    journalInUse(path),
+	}, nil
+}
+
+var nameMarker = []byte(`"` + recordName + `"`)
+
+func readTitle(path, fallback string) string {
+	file, err := os.Open(path)
+	if err != nil {
+		return fallback
+	}
+	reader := bufio.NewReaderSize(file, 8192)
+	title := fallback
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		if bytes.Contains(line, nameMarker) {
+			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) > 0 && json.Valid(trimmed) {
+				var kind struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal(trimmed, &kind) == nil && kind.Type == recordName {
+					var record nameRecord
+					if json.Unmarshal(trimmed, &record) == nil {
+						title = record.Title
+					}
+				}
+			}
+		}
+		if readErr != nil {
+			break
+		}
+	}
+	if err := file.Close(); err != nil {
+		return fallback
+	}
+	return title
+}
+
+func readHeader(path string) (SessionHeader, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return SessionHeader{}, err
+	}
+	reader := bufio.NewReaderSize(file, 8192)
+	line, readErr := reader.ReadBytes('\n')
+	closeErr := file.Close()
+	if readErr != nil && len(line) == 0 {
+		return SessionHeader{}, errors.Join(readErr, closeErr)
+	}
+	var record headerRecord
+	if err := json.Unmarshal(line, &record); err != nil {
+		return SessionHeader{}, errors.Join(err, closeErr)
+	}
+	if record.Type != recordHeader || record.ID == "" {
+		return SessionHeader{}, errors.Join(ErrInvalid, closeErr)
+	}
+	return SessionHeader{
+		Version: record.Version,
+		ID:      record.ID,
+		Created: record.Created,
+		Cwd:     record.Cwd,
+		AddDirs: record.AddDirs,
+		Title:   record.Title,
+	}, closeErr
+}
+
+// journalInUse reports whether another handle holds the journal's lock. It
+// asks filelock.IsLocked for a non-blocking shared probe, so concurrent listings
+// do not contend with one another, the probe never creates the lock file (so
+// listing a directory of journals leaves no .lock artifacts behind) and it never
+// takes the exclusive lock it is asking about. This is only advisory: Store.Open
+// takes filelock.TryLock itself and stays the authoritative exclusive check, so
+// a concurrent open between this probe and a later Open is still caught there.
+func journalInUse(path string) bool {
+	locked, err := base.IsLocked(path + lockSuffix)
+	if err != nil {
+		return false
+	}
+	return locked
 }

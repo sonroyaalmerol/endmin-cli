@@ -2,6 +2,7 @@ package spec
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 )
 
@@ -690,4 +693,258 @@ func JoinOr(items []string) string {
 		return items[0] + " or " + items[1]
 	}
 	return strings.Join(items[:len(items)-1], ", ") + ", or " + items[len(items)-1]
+}
+
+// CapMaxTokens clamps a requested completion limit against the model's own
+// output cap and its context window. Either bound may be missing (<= 0); the
+// surviving bound still applies, so a model that only publishes a context
+// window is not treated as unbounded.
+func CapMaxTokens(models Models, ref ModelRef, limit int) int {
+	if models == nil {
+		return limit
+	}
+	informer, ok := models.(ModelInfoer)
+	if !ok {
+		return limit
+	}
+	info, ok := informer.Info(ref.Provider, ref.ID)
+	if !ok {
+		return limit
+	}
+	capped := limit
+	if info.MaxTokens > 0 {
+		capped = min(capped, info.MaxTokens)
+	}
+	if info.ContextWindow > 0 {
+		capped = min(capped, info.ContextWindow)
+	}
+	return capped
+}
+
+const (
+	selectCandidates    = 12
+	SkillSourceFallback = "fallback"
+	SkillSourceOff      = "off"
+)
+
+type SkillSelection struct {
+	Skills []Skill
+	Full   bool
+	Source string
+}
+
+func SkillSelect(prompt string, all []Skill, sc SkillsConfig) SkillSelection {
+	if sc.Mode == SkillsOff || len(all) == 0 {
+		return SkillSelection{Source: SkillSourceOff}
+	}
+	cands := SkillLexical(prompt, all, selectCandidates)
+	if len(cands) > 0 {
+		return SkillSelection{Skills: limitSkills(cands, sc.Max), Source: SkillSourceFallback}
+	}
+	return SkillSelection{Skills: all, Full: true, Source: SkillSourceFallback}
+}
+
+func limitSkills(list []Skill, max int) []Skill {
+	if max <= 0 || max > len(list) {
+		return list
+	}
+	return list[:max]
+}
+
+type Role string
+
+const (
+	Primary     Role = "primary"
+	Scout       Role = "scout"
+	Reviewer    Role = "reviewer"
+	Implementer Role = "implementer"
+	Compactor   Role = "compactor"
+	Classifier  Role = "classifier"
+)
+
+var AllRoles = []Role{Primary, Scout, Reviewer, Implementer, Compactor, Classifier}
+
+type RoleSpec struct {
+	Role        Role
+	Stage       StageID
+	Antigravity bool
+	Replaceable bool
+}
+
+func (r Role) Spec() RoleSpec {
+	switch r {
+	case Primary:
+		return RoleSpec{Role: Primary, Antigravity: true, Replaceable: true}
+	case Scout:
+		return RoleSpec{Role: Scout, Stage: StageDiscover, Replaceable: true}
+	case Reviewer:
+		return RoleSpec{Role: Reviewer, Stage: StageReview, Antigravity: true, Replaceable: true}
+	case Implementer:
+		return RoleSpec{Role: Implementer, Stage: StageImplement, Antigravity: true}
+	case Compactor:
+		return RoleSpec{Role: Compactor, Replaceable: true}
+	case Classifier:
+		return RoleSpec{Role: Classifier, Replaceable: true}
+	}
+	return RoleSpec{Role: r}
+}
+
+func (r Role) String() string {
+	return string(r)
+}
+
+func (r Role) Valid() bool {
+	return slices.Contains(AllRoles, r)
+}
+
+func ParseRole(s string) (Role, bool) {
+	trimmed := strings.TrimSpace(s)
+	for _, r := range AllRoles {
+		if trimmed == r.String() {
+			return r, true
+		}
+	}
+	return "", false
+}
+
+const (
+	AgyModelsTimeout = 20 * time.Second
+	AgyCatalogTTL    = 10 * time.Minute
+	AgyErrorTTL      = 30 * time.Second
+	AgyProviderName  = "Antigravity"
+
+	DetailAntigravityDisabled = "antigravity is disabled on this server"
+
+	agyModelsArgs = "models"
+	agyDiagnostic = 200
+)
+
+var (
+	ErrNoAgyModels         = errors.New("agy lists no models")
+	ErrAntigravityDisabled = errors.New("agycatalog: " + DetailAntigravityDisabled)
+)
+
+func ParseAgyModels(stdout string) []Model {
+	var out []Model
+	seen := map[string]bool{}
+	for line := range strings.SplitSeq(stdout, "\n") {
+		id, name, ok := strings.Cut(strings.TrimRight(line, "\r"), "\t")
+		id = strings.TrimSpace(id)
+		if !ok || id == "" || strings.ContainsAny(id, " \t") || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, Model{Provider: DriverProvider, ID: id, Name: strings.TrimSpace(name), ProviderName: AgyProviderName})
+	}
+	return out
+}
+
+type CommandOutput struct {
+	Stdout string
+	Stderr string
+	Code   int
+}
+
+type CommandRunner interface {
+	RunCommand(ctx context.Context, name string, args []string) (CommandOutput, error)
+}
+
+type CommandFunc func(ctx context.Context, name string, args []string) (CommandOutput, error)
+
+func (f CommandFunc) RunCommand(ctx context.Context, name string, args []string) (CommandOutput, error) {
+	return f(ctx, name, args)
+}
+
+type AgyCatalog struct {
+	runner CommandRunner
+	now    func() time.Time
+
+	mu      sync.Mutex
+	models  []Model
+	fetched time.Time
+	err     error
+	loaded  bool
+}
+
+func NewAgyCatalog(runner CommandRunner) *AgyCatalog {
+	return &AgyCatalog{runner: runner, now: time.Now}
+}
+
+func (c *AgyCatalog) SetNow(now func() time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = now
+}
+
+func (c *AgyCatalog) Models(ctx context.Context) ([]Model, error) {
+	if c == nil {
+		return nil, errors.New("the Antigravity inventory is not available here")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	now := c.now
+	if c.loaded && now().Sub(c.fetched) < c.ttl(c.err) {
+		models, err := slices.Clone(c.models), c.err
+		c.mu.Unlock()
+		return models, err
+	}
+	c.mu.Unlock()
+
+	models, err := AgyModels(ctx, c.runner)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.models, c.err, c.fetched, c.loaded = models, err, c.now(), true
+	return slices.Clone(c.models), c.err
+}
+
+func (c *AgyCatalog) ttl(err error) time.Duration {
+	if err != nil {
+		return AgyErrorTTL
+	}
+	return AgyCatalogTTL
+}
+
+func AgyModels(ctx context.Context, runner CommandRunner) ([]Model, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if runner == nil {
+		return nil, errors.New("agy models: the agy CLI runner is not available here")
+	}
+	runCtx, cancel := context.WithTimeout(ctx, AgyModelsTimeout)
+	defer cancel()
+	out, err := runner.RunCommand(runCtx, "agy", []string{agyModelsArgs})
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return nil, fmt.Errorf("agy models: %w", err)
+	}
+	models := ParseAgyModels(out.Stdout)
+	if out.Code != 0 && len(models) == 0 {
+		return nil, fmt.Errorf("agy models: exited with code %d%s", out.Code, agyTail(out.Stderr))
+	}
+	if len(models) == 0 {
+		return nil, ErrNoAgyModels
+	}
+	return models, nil
+}
+
+func agyTail(stderr string) string {
+	last := ""
+	for line := range strings.SplitSeq(stderr, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			last = trimmed
+		}
+	}
+	if last == "" {
+		return ""
+	}
+	runes := []rune(last)
+	if len(runes) > agyDiagnostic {
+		last = string(runes[:agyDiagnostic])
+	}
+	return ": " + last
 }

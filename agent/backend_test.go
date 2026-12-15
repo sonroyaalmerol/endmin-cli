@@ -4,18 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // secretSource is a static llm.SecretSource keyed by the "provider/<name>"
@@ -608,5 +614,954 @@ func agySpec() agent.AgyAgentSpec {
 		Server:      "workflow",
 		Tools:       []string{"workflow_read"},
 		Body:        "Only the mcp_workflow_* tools are available.",
+	}
+}
+
+func permissionScript() testkit.Script {
+	return testkit.Script{
+		Permission: &acp.PermissionRequest{
+			ToolCall: acp.ToolCallUpdate{
+				ToolCallID: "tc1",
+				Kind:       acp.ToolKindEdit,
+				Title:      "Edit a.txt",
+				Locations:  []acp.ToolCallLocation{{Path: "a.txt"}},
+			},
+			Options: []acp.PermissionOption{
+				{OptionID: "allow-once", Name: "Allow once", Kind: acp.PermissionAllowOnce},
+				{OptionID: "reject-once", Name: "Reject once", Kind: acp.PermissionRejectOnce},
+			},
+		},
+	}
+}
+
+func TestChainOrder(t *testing.T) {
+	var order []string
+	first := agent.PolicyFunc(func(_ context.Context, _ agent.PermissionRequest) (agent.Decision, error) {
+		order = append(order, "first")
+		return agent.Decision{Verdict: agent.VerdictDefer}, nil
+	})
+	second := agent.PolicyFunc(func(_ context.Context, _ agent.PermissionRequest) (agent.Decision, error) {
+		order = append(order, "second")
+		return agent.Decision{Verdict: agent.VerdictAllow}, nil
+	})
+	third := agent.PolicyFunc(func(_ context.Context, _ agent.PermissionRequest) (agent.Decision, error) {
+		order = append(order, "third")
+		return agent.Decision{Verdict: agent.VerdictReject}, nil
+	})
+	decision, err := agent.NewChain(first, second, third).Decide(context.Background(), agent.PermissionRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Verdict != agent.VerdictAllow {
+		t.Fatalf("verdict = %d", decision.Verdict)
+	}
+	if len(order) != 2 || order[0] != "first" || order[1] != "second" {
+		t.Fatalf("order = %v", order)
+	}
+}
+
+func TestChainAllDefer(t *testing.T) {
+	decision, err := agent.NewChain().Decide(context.Background(), agent.PermissionRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Verdict != agent.VerdictDefer {
+		t.Fatalf("verdict = %d", decision.Verdict)
+	}
+}
+
+func TestPolicyAllowSelectsFirstAllowOnce(t *testing.T) {
+	rt, fake := newRuntime(t, func(o *agent.Options) {
+		o.Policy = agent.PolicyFunc(func(_ context.Context, _ agent.PermissionRequest) (agent.Decision, error) {
+			return agent.Decision{Verdict: agent.VerdictAllow}, nil
+		})
+	})
+	session := newSession(t, rt)
+	fake.SetScript(permissionScript())
+	sub := rt.Subscribe()
+	t.Cleanup(func() { sub.Unsubscribe() })
+	if _, err := session.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("edit")}); err != nil {
+		t.Fatal(err)
+	}
+	outcomes := fake.Outcomes()
+	if len(outcomes) != 1 || outcomes[0].Outcome != acp.PermissionSelected || outcomes[0].OptionID != "allow-once" {
+		t.Fatalf("outcomes = %+v", outcomes)
+	}
+	event := waitEvent(t, sub, agent.EventPermissionResolved, time.Second)
+	resolved, ok := event.Data.(agent.PermissionResolved)
+	if !ok || resolved.OptionID != "allow-once" || resolved.Kind != acp.PermissionAllowOnce {
+		t.Fatalf("resolved = %+v", event.Data)
+	}
+}
+
+func TestPolicyRejectSelectsRejectOption(t *testing.T) {
+	rt, fake := newRuntime(t, func(o *agent.Options) {
+		o.Policy = agent.PolicyFunc(func(_ context.Context, _ agent.PermissionRequest) (agent.Decision, error) {
+			return agent.Decision{Verdict: agent.VerdictReject}, nil
+		})
+	})
+	session := newSession(t, rt)
+	fake.SetScript(permissionScript())
+	if _, err := session.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("edit")}); err != nil {
+		t.Fatal(err)
+	}
+	outcomes := fake.Outcomes()
+	if len(outcomes) != 1 || outcomes[0].OptionID != "reject-once" {
+		t.Fatalf("outcomes = %+v", outcomes)
+	}
+}
+
+func TestPolicyInvalidOptionIsRejected(t *testing.T) {
+	rt, fake := newRuntime(t, func(o *agent.Options) {
+		o.Policy = agent.PolicyFunc(func(_ context.Context, _ agent.PermissionRequest) (agent.Decision, error) {
+			return agent.Decision{Verdict: agent.VerdictAllow, OptionID: "bogus"}, nil
+		})
+	})
+	session := newSession(t, rt)
+	fake.SetScript(permissionScript())
+	if _, err := session.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("edit")}); err == nil {
+		t.Fatal("expected error for invalid option")
+	}
+	if outcomes := fake.Outcomes(); len(outcomes) != 0 {
+		t.Fatalf("outcomes = %+v", outcomes)
+	}
+}
+
+func TestPermissionTimeoutRejects(t *testing.T) {
+	rt, fake := newRuntime(t, func(o *agent.Options) {
+		o.PermissionTimeout = 50 * time.Millisecond
+	})
+	session := newSession(t, rt)
+	fake.SetScript(permissionScript())
+	sub := rt.Subscribe()
+	t.Cleanup(func() { sub.Unsubscribe() })
+	if _, err := session.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("edit")}); err != nil {
+		t.Fatal(err)
+	}
+	outcomes := fake.Outcomes()
+	if len(outcomes) != 1 || outcomes[0].OptionID != "reject-once" {
+		t.Fatalf("outcomes = %+v", outcomes)
+	}
+	waitEvent(t, sub, agent.EventPermissionRequest, time.Second)
+	resolved := waitEvent(t, sub, agent.EventPermissionResolved, time.Second)
+	data, ok := resolved.Data.(agent.PermissionResolved)
+	if !ok || data.OptionID != "reject-once" || data.Cancelled {
+		t.Fatalf("resolved = %+v", resolved.Data)
+	}
+}
+
+func TestRespondPermissionFlow(t *testing.T) {
+	rt, fake := newRuntime(t, nil)
+	session := newSession(t, rt)
+	fake.SetScript(permissionScript())
+	sub := rt.Subscribe()
+	t.Cleanup(func() { sub.Unsubscribe() })
+	type result struct {
+		stop acp.StopReason
+		err  error
+	}
+	results := make(chan result, 1)
+	go func() {
+		stop, err := session.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("edit")})
+		results <- result{stop: stop, err: err}
+	}()
+	event := waitEvent(t, sub, agent.EventPermissionRequest, 2*time.Second)
+	prompt, ok := event.Data.(agent.PermissionPrompt)
+	if !ok {
+		t.Fatalf("permission prompt = %+v", event.Data)
+	}
+	if prompt.RequestID == "" || prompt.ToolCall.ToolCallID != "tc1" || len(prompt.Options) != 2 {
+		t.Fatalf("permission prompt = %+v", prompt)
+	}
+	if err := rt.RespondPermission(prompt.RequestID, "bogus"); !errors.Is(err, agent.ErrInvalidOption) {
+		t.Fatalf("error = %v", err)
+	}
+	if err := rt.RespondPermission("missing", "allow-once"); !errors.Is(err, agent.ErrNotFound) {
+		t.Fatalf("error = %v", err)
+	}
+	if err := rt.RespondPermission(prompt.RequestID, "allow-once"); err != nil {
+		t.Fatal(err)
+	}
+	out := <-results
+	if out.err != nil || out.stop != acp.StopEndTurn {
+		t.Fatalf("result = %+v", out)
+	}
+	outcomes := fake.Outcomes()
+	if len(outcomes) != 1 || outcomes[0].OptionID != "allow-once" {
+		t.Fatalf("outcomes = %+v", outcomes)
+	}
+	resolved := waitEvent(t, sub, agent.EventPermissionResolved, time.Second)
+	data, ok := resolved.Data.(agent.PermissionResolved)
+	if !ok || data.RequestID != prompt.RequestID || data.OptionID != "allow-once" {
+		t.Fatalf("resolved = %+v", resolved.Data)
+	}
+}
+
+func allowAll() agent.PermissionPolicy {
+	return agent.PolicyFunc(func(_ context.Context, _ agent.PermissionRequest) (agent.Decision, error) {
+		return agent.Decision{Verdict: agent.VerdictAllow}, nil
+	})
+}
+
+func TestFileSystemReadAndWrite(t *testing.T) {
+	rt, fake := newRuntime(t, func(o *agent.Options) { o.Policy = allowAll() })
+	session := newSession(t, rt)
+	source := filepath.Join(session.Cwd(), "notes.txt")
+	if err := os.WriteFile(source, []byte("a\nb\nc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var read acp.ReadTextFileResult
+	if err := fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: "notes.txt"}, &read); err != nil {
+		t.Fatal(err)
+	}
+	if read.Content != "a\nb\nc\n" {
+		t.Fatalf("content = %q", read.Content)
+	}
+	line, limit := 2, 1
+	if err := fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: "notes.txt", Line: &line, Limit: &limit}, &read); err != nil {
+		t.Fatal(err)
+	}
+	if read.Content != "b" {
+		t.Fatalf("content = %q", read.Content)
+	}
+	if err := fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: "sub/new.txt", Content: "hi"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(filepath.Join(session.Cwd(), "sub", "new.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(written) != "hi" {
+		t.Fatalf("written = %q", written)
+	}
+}
+
+func TestFileSystemDeniesPathEscape(t *testing.T) {
+	rt, fake := newRuntime(t, func(o *agent.Options) { o.Policy = allowAll() })
+	session := newSession(t, rt)
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secret, []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var read acp.ReadTextFileResult
+	if err := fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: secret}, &read); err == nil {
+		t.Fatal("absolute escape allowed")
+	}
+	if err := fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: "../secret.txt"}, &read); err == nil {
+		t.Fatal("relative escape allowed")
+	}
+	if err := fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: filepath.Join(outside, "x.txt"), Content: "x"}, nil); err == nil {
+		t.Fatal("write escape allowed")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "x.txt")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("escaped write happened: %v", err)
+	}
+	link := filepath.Join(session.Cwd(), "escape")
+	if err := os.Symlink(outside, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported on Windows: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if err := fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: "escape/secret.txt"}, &read); err == nil {
+		t.Fatal("symlink escape allowed")
+	}
+	if err := fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: "escape/new.txt", Content: "x"}, nil); err == nil {
+		t.Fatal("symlink write escape allowed")
+	}
+}
+
+func TestFileSystemAllowsAddDirs(t *testing.T) {
+	shared := t.TempDir()
+	file := filepath.Join(shared, "shared.txt")
+	if err := os.WriteFile(file, []byte("shared"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt, fake := newRuntime(t, func(o *agent.Options) { o.Policy = allowAll() })
+	session, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), AddDirs: []string{shared}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read acp.ReadTextFileResult
+	if err := fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: file}, &read); err != nil {
+		t.Fatal(err)
+	}
+	if read.Content != "shared" {
+		t.Fatalf("content = %q", read.Content)
+	}
+}
+
+func TestWriteRequiresPermission(t *testing.T) {
+	rt, fake := newRuntime(t, func(o *agent.Options) {
+		o.PermissionTimeout = 50 * time.Millisecond
+	})
+	session := newSession(t, rt)
+	err := fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: "denied.txt", Content: "x"}, nil)
+	if err == nil {
+		t.Fatal("write without permission allowed")
+	}
+	if !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(session.Cwd(), "denied.txt")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("denied write happened: %v", err)
+	}
+}
+
+const (
+	envHelperOut    = "APIAGENT_TEST_ENV_OUT"
+	envHelperServer = "APIAGENT_TEST_SERVER_ENV"
+)
+
+func TestMCPEnvHelperProcess(t *testing.T) {
+	path := os.Getenv(envHelperOut)
+	if path == "" {
+		return
+	}
+	data := os.Getenv("TMPDIR") + "\n" + os.Getenv(envHelperServer) + "\n"
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+func TestStarterPassesEnvToMCPDial(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "env")
+	rt, err := agent.New(t.Context(), agent.Options{
+		Starter: agent.APIStarter(agent.APIOptions{
+			Client:  &fakeCompleter{},
+			Models:  []string{"openai/gpt-5"},
+			Default: "openai/gpt-5",
+		}),
+		Env: []string{"TMPDIR=/scratch-tmp"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := rt.Close(ctx); err != nil {
+			t.Errorf("close runtime: %v", err)
+		}
+	})
+	_, err = rt.NewSession(t.Context(), agent.SessionOptions{
+		Cwd: t.TempDir(),
+		McpServers: []acp.McpServer{{
+			Name:    "env",
+			Command: os.Args[0],
+			Args:    []string{"-test.run=TestMCPEnvHelperProcess"},
+			Env: []acp.EnvVar{
+				{Name: envHelperOut, Value: out},
+				{Name: envHelperServer, Value: "server"},
+			},
+		}},
+	})
+	if err == nil {
+		t.Fatal("expected the helper process to fail the MCP handshake")
+	}
+	data, readErr := os.ReadFile(out)
+	if readErr != nil {
+		t.Fatalf("read helper output: %v (session error: %v)", readErr, err)
+	}
+	if got, want := string(data), "/scratch-tmp\nserver\n"; got != want {
+		t.Fatalf("helper env = %q, want %q", got, want)
+	}
+}
+
+func TestScratchRedirectsTempFileSystem(t *testing.T) {
+	rt, fake := newRuntime(t, func(o *agent.Options) {
+		o.Policy = allowAll()
+		o.ScratchDir = t.TempDir()
+	})
+	root := rt.ScratchDir()
+	if root == "" {
+		t.Fatal("scratch dir is not configured")
+	}
+	session := newSession(t, rt)
+	unique := fmt.Sprintf("endmin-scratch-%d", time.Now().UnixNano())
+	real := filepath.Join(os.TempDir(), unique, "a.txt")
+	if err := fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: real, Content: "hello"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(os.TempDir(), unique)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the real temp path was written: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, unique, "a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "hello" {
+		t.Fatalf("content = %q", data)
+	}
+	var read acp.ReadTextFileResult
+	if err := fake.Call(context.Background(), acp.MethodReadTextFile, acp.ReadTextFileParams{SessionID: session.ID(), Path: real}, &read); err != nil {
+		t.Fatal(err)
+	}
+	if read.Content != "hello" {
+		t.Fatalf("content = %q", read.Content)
+	}
+	local := filepath.Join(session.Cwd(), "local.txt")
+	if err := fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: local, Content: "workspace"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	localData, err := os.ReadFile(local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(localData) != "workspace" {
+		t.Fatalf("workspace content = %q", localData)
+	}
+	redirected := false
+	if err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && d.Name() == "local.txt" {
+			redirected = true
+			return filepath.SkipAll
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if redirected {
+		t.Fatal("the workspace file was redirected")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := rt.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(root); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the scratch dir survived close: %v", err)
+	}
+}
+
+func TestScratchRejectsSymlinkEscape(t *testing.T) {
+	rt, fake := newRuntime(t, func(o *agent.Options) {
+		o.Policy = allowAll()
+		o.ScratchDir = t.TempDir()
+	})
+	session := newSession(t, rt)
+	unique := fmt.Sprintf("endmin-scratch-%d", time.Now().UnixNano())
+	if err := os.MkdirAll(filepath.Join(rt.ScratchDir(), unique), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(rt.ScratchDir(), unique, "escape")); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("symlink unsupported on Windows: %v", err)
+		}
+		t.Fatal(err)
+	}
+	target := filepath.Join(os.TempDir(), unique, "escape", "x.txt")
+	err := fake.Call(context.Background(), acp.MethodWriteTextFile, acp.WriteTextFileParams{SessionID: session.ID(), Path: target, Content: "x"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "path outside workspace") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "x.txt")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the symlink escape happened: %v", err)
+	}
+}
+
+func TestScratchDisabledByDefault(t *testing.T) {
+	rt, _ := newRuntime(t, nil)
+	if root := rt.ScratchDir(); root != "" {
+		t.Fatalf("scratch dir = %q, want empty", root)
+	}
+}
+
+func TestScratchCleanedOnSpawnFailure(t *testing.T) {
+	parent := t.TempDir()
+	starter := func(context.Context, acp.Config, []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
+		return nil, nil, nil, errors.New("spawn failed")
+	}
+	if _, err := agent.New(t.Context(), agent.Options{ScratchDir: parent, Starter: starter}); err == nil {
+		t.Fatal("spawn failure was ignored")
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("scratch entries remain after a spawn failure: %v", entries)
+	}
+}
+
+func failoverSession(t *testing.T, comp agent.Completer, models, fallbacks []string) (*agent.Runtime, *agent.Session, *agent.Subscription) {
+	t.Helper()
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Models: models, Default: models[0]}, &fakeMCP{tools: testTools()})
+	sub := rt.Subscribe()
+	t.Cleanup(sub.Unsubscribe)
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fallbacks != nil {
+		payload, err := json.Marshal(fallbacks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := session.SetConfig(t.Context(), "model_fallbacks", string(payload)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return rt, session, sub
+}
+
+func TestPromptFailsOverOnClassifiedErrors(t *testing.T) {
+	cases := []struct {
+		name   string
+		err    error
+		reason string
+	}{
+		{"rate limit", &llm.HTTPError{Status: 429}, "rate limited"},
+		{"no key", fmt.Errorf("%w: openai", llm.ErrNoKey), "no API key"},
+		{"auth", fmt.Errorf("%w: openai", llm.ErrAuth), "authentication failed"},
+		{"provider", &llm.HTTPError{Status: 500}, "provider unavailable"},
+		{"quota", &llm.HTTPError{Status: 402}, "quota exhausted"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+				if n == 1 {
+					return llm.ChatResponse{}, tc.err
+				}
+				return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+			}}
+			_, session, sub := failoverSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"})
+			stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+			if err != nil {
+				t.Fatalf("prompt: %v", err)
+			}
+			if stop != acp.StopEndTurn {
+				t.Fatalf("stop = %q, want end_turn", stop)
+			}
+			requests := comp.Requests()
+			if len(requests) != 2 {
+				t.Fatalf("requests = %d, want 2", len(requests))
+			}
+			if requests[1].Provider != "zai" || requests[1].Model != "glm-5" {
+				t.Fatalf("retry provider/model = %q/%q, want zai/glm-5", requests[1].Provider, requests[1].Model)
+			}
+			users := 0
+			for _, message := range requests[1].Messages {
+				if message.Role == "user" {
+					users++
+				}
+			}
+			if users != 1 {
+				t.Fatalf("retry history holds %d user messages, want 1: %+v", users, requests[1].Messages)
+			}
+			want := "Switched to zai/glm-5 (openai/gpt-5: " + tc.reason + ")"
+			var notices []string
+			var updates []acp.ConfigOptionUpdate
+			for _, event := range drain(sub) {
+				switch event.Type {
+				case agent.EventMessageChunk:
+					if chunk, ok := event.Data.(agent.TextChunk); ok {
+						notices = append(notices, chunk.Content.Text)
+					}
+				case agent.EventSessionUpdate:
+					data, ok := event.Data.(agent.SessionUpdateData)
+					if !ok || data.Kind != acp.UpdateConfigOption {
+						continue
+					}
+					var update acp.ConfigOptionUpdate
+					if err := json.Unmarshal(data.Update, &update); err != nil {
+						t.Fatalf("config update: %v", err)
+					}
+					updates = append(updates, update)
+				}
+			}
+			if !contains(notices, want) {
+				t.Fatalf("notices = %q, want %q", notices, want)
+			}
+			if len(updates) != 1 || len(updates[0].ConfigOptions) != 1 {
+				t.Fatalf("config updates = %+v", updates)
+			}
+			if option := updates[0].ConfigOptions[0]; option.ID != "model" || option.CurrentValue != "zai/glm-5" {
+				t.Fatalf("config option = %+v", option)
+			}
+			if got := session.Model(); got != "zai/glm-5" {
+				t.Fatalf("session model = %q, want zai/glm-5", got)
+			}
+		})
+	}
+}
+
+func TestPromptFailoverStopsAtExhaustion(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{}, &llm.HTTPError{Status: 429, Body: "slow down"}
+	}}
+	_, session, _ := failoverSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5", "openai/gpt-5"})
+	_, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	if err == nil {
+		t.Fatal("an exhausted fallback list must fail the turn")
+	}
+	want := "model: all models exhausted - openai/gpt-5: rate limited; zai/glm-5: rate limited"
+	if !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %q, want it to hold %q", err.Error(), want)
+	}
+	if got := len(comp.Requests()); got != 2 {
+		t.Fatalf("requests = %d, want 2", got)
+	}
+}
+
+func TestPromptWithoutFallbacksKeepsTheError(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{}, &llm.HTTPError{Status: 429}
+	}}
+	_, session, _ := failoverSession(t, comp, []string{"openai/gpt-5"}, nil)
+	_, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	if err == nil || !strings.Contains(err.Error(), "all models exhausted") {
+		t.Fatalf("err = %v", err)
+	}
+	if got := len(comp.Requests()); got != 1 {
+		t.Fatalf("requests = %d, want 1", got)
+	}
+}
+
+func TestPromptDoesNotFailOverWhenCancelled(t *testing.T) {
+	comp := &fakeCompleter{hook: func(ctx context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{}, context.Canceled
+	}}
+	_, session, _ := failoverSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := session.Prompt(ctx, []acp.ContentBlock{acp.TextBlock("go")}); err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("prompt err = %v", err)
+	}
+	if got := len(comp.Requests()); got != 0 {
+		t.Fatalf("requests = %d, want 0", got)
+	}
+}
+
+// overflowBody is the provider wording that both failover.Classify and
+// failover.IsContextOverflow treat as a context-window rejection.
+const overflowBody = "maximum context length exceeded"
+
+// rejectedBody is a request rejection that is not about the context window, so
+// compaction cannot help and the model has to be benched instead.
+const rejectedBody = "invalid_params"
+
+// clippingSession mirrors failoverSession but pins a small context window so
+// compaction has something to shrink. ContextWindow is not part of the shared
+// helper because every other failover test relies on the default window.
+func clippingSession(t *testing.T, comp agent.Completer, models, fallbacks []string, window int) (*agent.Runtime, *agent.Session, *agent.Subscription) {
+	t.Helper()
+	rt := apiagentNewRuntime(t, agent.APIOptions{
+		Client:        comp,
+		Models:        models,
+		Default:       models[0],
+		ContextWindow: func(string) int { return window },
+	}, &fakeMCP{tools: testTools()})
+	sub := rt.Subscribe()
+	t.Cleanup(sub.Unsubscribe)
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fallbacks != nil {
+		payload, err := json.Marshal(fallbacks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := session.SetConfig(t.Context(), "model_fallbacks", string(payload)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return rt, session, sub
+}
+
+// requestBytes is the replayable size of one request, the unit compaction
+// shrinks.
+func requestBytes(request llm.ChatRequest) int64 {
+	var total int64
+	for _, message := range request.Messages {
+		total += int64(len(message.Content) + len(message.ToolCallID))
+		for _, call := range message.ToolCalls {
+			total += int64(len(call.Arguments))
+		}
+	}
+	return total
+}
+
+// generation is the trailing :g<n> segment of a cache key, which is what moves
+// when compaction rewrites the prompt. The provider segment changes on a model
+// switch, so comparing whole keys would not isolate the generation.
+func generation(cacheKey string) string {
+	index := strings.LastIndex(cacheKey, ":g")
+	if index < 0 {
+		return ""
+	}
+	return cacheKey[index:]
+}
+
+func TestPromptCompactsAndRetriesTheSameModelOnContextOverflow(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n == 1 {
+			return llm.ChatResponse{}, &llm.HTTPError{Status: 400, Body: overflowBody}
+		}
+		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+	}}
+	_, session, sub := clippingSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"}, 400)
+	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 4000))})
+	if err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if stop != acp.StopEndTurn {
+		t.Fatalf("stop = %q, want end_turn", stop)
+	}
+	requests := comp.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("requests = %d, want a single same-model retry", len(requests))
+	}
+	// A context overflow is our own prompt's fault, so the retry must stay on the
+	// same model instead of benching it and switching.
+	if requests[1].Provider != requests[0].Provider || requests[1].Model != requests[0].Model {
+		t.Fatalf("retry provider/model = %q/%q, want the same openai/gpt-5", requests[1].Provider, requests[1].Model)
+	}
+	if got, want := requestBytes(requests[1]), requestBytes(requests[0]); got >= want {
+		t.Fatalf("retry messages are %d bytes, want fewer than the original %d", got, want)
+	}
+	if !strings.HasSuffix(requests[0].CacheKey, ":g0") {
+		t.Fatalf("first cache key = %q, want the :g0 generation", requests[0].CacheKey)
+	}
+	if !strings.HasSuffix(requests[1].CacheKey, ":g1") {
+		t.Fatalf("retry cache key = %q, want the compacted :g1 generation", requests[1].CacheKey)
+	}
+	for _, chunk := range chunkText(drain(sub), agent.EventMessageChunk) {
+		if strings.Contains(chunk, "Switched to") {
+			t.Fatalf("an overflow retry must not announce a model switch, got %q", chunk)
+		}
+	}
+}
+
+func TestPromptCompactsOnlyOncePerTurn(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n <= 2 {
+			return llm.ChatResponse{}, &llm.HTTPError{Status: 400, Body: overflowBody}
+		}
+		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+	}}
+	_, session, _ := clippingSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"}, 400)
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 4000))}); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	requests := comp.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("requests = %d, want 3 (compact once, then fail over)", len(requests))
+	}
+	if requests[1].Model != requests[0].Model {
+		t.Fatalf("the first retry switched model to %q, want the same model compacted", requests[1].Model)
+	}
+	if requests[2].Provider != "zai" || requests[2].Model != "glm-5" {
+		t.Fatalf("second retry provider/model = %q/%q, want zai/glm-5", requests[2].Provider, requests[2].Model)
+	}
+}
+
+func TestPromptExhaustsAfterARepeatedContextOverflow(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{}, &llm.HTTPError{Status: 400, Body: overflowBody}
+	}}
+	_, session, _ := clippingSession(t, comp, []string{"openai/gpt-5"}, nil, 400)
+	_, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 4000))})
+	if err == nil {
+		t.Fatal("a repeated context overflow with no fallback must fail the turn")
+	}
+	// The exhausted error crosses the ACP boundary, so the slot and the attempt
+	// list surface in the RPC message rather than as a *failover.ExhaustedError.
+	if !strings.Contains(err.Error(), "model: all models exhausted - openai/gpt-5: request rejected") {
+		t.Fatalf("err = %q, want the model slot exhausted after one compaction", err.Error())
+	}
+	if got := len(comp.Requests()); got != 2 {
+		t.Fatalf("requests = %d, want 2 (one compacted retry, then exhaustion)", got)
+	}
+}
+
+func TestPromptFailsOverWithoutCompactingOnANonOverflowRejection(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n == 1 {
+			return llm.ChatResponse{}, &llm.HTTPError{Status: 400, Body: rejectedBody}
+		}
+		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
+	}}
+	_, session, _ := clippingSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"}, 400)
+	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 4000))})
+	if err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if stop != acp.StopEndTurn {
+		t.Fatalf("stop = %q, want end_turn", stop)
+	}
+	requests := comp.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("requests = %d, want 2", len(requests))
+	}
+	// A rejection that is not about the context window cannot be fixed by
+	// compacting, so no same-model retry happens and the generation stays put.
+	if generation(requests[1].CacheKey) != generation(requests[0].CacheKey) {
+		t.Fatalf("generation = %q, want it unchanged at %q", generation(requests[1].CacheKey), generation(requests[0].CacheKey))
+	}
+	if !strings.HasSuffix(requests[1].CacheKey, ":g0") {
+		t.Fatalf("cache key = %q, want the :g0 generation", requests[1].CacheKey)
+	}
+	if requests[1].Provider != "zai" || requests[1].Model != "glm-5" {
+		t.Fatalf("retry provider/model = %q/%q, want the zai/glm-5 fallback", requests[1].Provider, requests[1].Model)
+	}
+}
+
+func TestPromptExhaustsOnANonOverflowRejectionWithoutFallbacks(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
+		return llm.ChatResponse{}, &llm.HTTPError{Status: 400, Body: rejectedBody}
+	}}
+	_, session, _ := clippingSession(t, comp, []string{"openai/gpt-5"}, nil, 400)
+	_, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	if err == nil || !strings.Contains(err.Error(), "model: all models exhausted") {
+		t.Fatalf("err = %v, want the model slot exhausted", err)
+	}
+	if got := len(comp.Requests()); got != 1 {
+		t.Fatalf("requests = %d, want 1 (no same-model retry)", got)
+	}
+}
+
+func TestPromptCompactsProactivelyAtTheWatermark(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n == 1 {
+			return llm.ChatResponse{
+				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}},
+				FinishReason: "tool_calls",
+				// A prompt count past 80% of the 400-token window moves the
+				// watermark even though the request itself succeeded.
+				Usage: json.RawMessage(`{"prompt_tokens":1000,"completion_tokens":5}`),
+			}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
+		return llm.MCPResult{Text: strings.Repeat("x", 4000)}, nil
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 400 }}, handler)
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	if err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if stop != acp.StopEndTurn {
+		t.Fatalf("stop = %q, want end_turn", stop)
+	}
+	requests := comp.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("requests = %d, want 2", len(requests))
+	}
+	if !strings.HasSuffix(requests[0].CacheKey, ":g0") {
+		t.Fatalf("first cache key = %q, want the :g0 generation", requests[0].CacheKey)
+	}
+	if !strings.HasSuffix(requests[1].CacheKey, ":g1") {
+		t.Fatalf("second cache key = %q, want the compacted :g1 generation", requests[1].CacheKey)
+	}
+	toolOutput := ""
+	for _, message := range requests[1].Messages {
+		if message.Role == "tool" {
+			toolOutput = message.Content
+		}
+	}
+	if toolOutput == "" {
+		t.Fatalf("the compacted turn lost its tool result: %+v", requests[1].Messages)
+	}
+	// Pass 3 clips the single oversized blob, so the tool result no longer
+	// replays in full.
+	if len(toolOutput) >= 4000 || strings.Contains(toolOutput, strings.Repeat("x", 4000)) {
+		t.Fatalf("tool output = %d bytes, want it clipped", len(toolOutput))
+	}
+	if !strings.HasSuffix(toolOutput, "\n[truncated]\n") {
+		t.Fatalf("clipped tool output = %q, want the truncation note", toolOutput[len(toolOutput)-40:])
+	}
+}
+
+func TestSetModelRejectsUnlistedModels(t *testing.T) {
+	comp := &fakeCompleter{}
+	_, session, _ := failoverSession(t, comp, []string{"openai/gpt-5"}, nil)
+	err := session.SetModel(t.Context(), "nobody/model")
+	if err == nil || !strings.Contains(err.Error(), "not available") {
+		t.Fatalf("SetModel err = %v", err)
+	}
+	if err := session.SetModel(t.Context(), "openai/gpt-5"); err != nil {
+		t.Fatalf("listed model rejected: %v", err)
+	}
+}
+
+func TestSetConfigRejectsUnlistedModelsAndBadFallbacks(t *testing.T) {
+	comp := &fakeCompleter{}
+	_, session, _ := failoverSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"})
+	if err := session.SetConfig(t.Context(), "model", "nobody/model"); err == nil {
+		t.Fatal("setConfig accepted an unlisted model")
+	}
+	if err := session.SetConfig(t.Context(), "model_fallbacks", "zai/glm-5"); err == nil {
+		t.Fatal("setConfig accepted a non-array fallback list")
+	}
+	if err := session.SetConfig(t.Context(), "model_fallbacks", `["zai/glm-5","broken"]`); err == nil {
+		t.Fatal("setConfig accepted a fallback without provider/id")
+	}
+	if err := session.SetConfig(t.Context(), "model_fallbacks", `["zai/glm-5"]`); err != nil {
+		t.Fatalf("valid fallbacks rejected: %v", err)
+	}
+}
+
+func TestConfigOptionsAdvertiseFallbacks(t *testing.T) {
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: &fakeCompleter{}, Models: []string{"openai/gpt-5"}, Default: "openai/gpt-5"}, &fakeMCP{tools: testTools()})
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, option := range session.ConfigOptions() {
+		if option.ID == "model_fallbacks" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("config options = %+v", session.ConfigOptions())
+	}
+}
+
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestPromptDiscardsPartialReplyOnFailover(t *testing.T) {
+	comp := &fakeStreamer{hook: func(_ context.Context, req llm.ChatRequest, onDelta func(llm.Delta)) (llm.ChatResponse, error) {
+		if req.Provider == "openai" {
+			onDelta(llm.Delta{Content: "Hel"})
+			return llm.ChatResponse{}, &llm.HTTPError{Status: 429}
+		}
+		onDelta(llm.Delta{Content: "Hello"})
+		return llm.ChatResponse{Content: "Hello", FinishReason: "stop"}, nil
+	}}
+	_, session, sub := failoverSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"})
+	_, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")})
+	if err == nil || !strings.Contains(err.Error(), "429") {
+		t.Fatalf("prompt err = %v, want the 429 surfaced because text already reached the client", err)
+	}
+	// The partial reply is already on screen, so failover must not happen: a
+	// second model would interleave a fresh answer with the visible prefix.
+	if got := len(comp.Requests()); got != 1 {
+		t.Fatalf("requests = %d, want 1 (no fallback after a partial reply)", got)
+	}
+	for _, message := range chunkText(drain(sub), agent.EventMessageChunk) {
+		if strings.Contains(message, "discarded") || strings.Contains(message, "Switched to") {
+			t.Fatalf("a partial reply must not emit a failover notice, got %q", message)
+		}
 	}
 }

@@ -1,16 +1,19 @@
 package llm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 const (
@@ -301,4 +304,215 @@ func WorkspaceTools(root string, opts ...WorkspaceOption) ([]Tool, error) {
 		}
 	}
 	return builtinTools(workspace), nil
+}
+
+const (
+	SubmitToolName = "submit_output"
+	submitRepairs  = 2
+)
+
+type Submission struct {
+	Markdown string `json:"markdown"`
+	Outcome  string `json:"outcome"`
+}
+
+type ViolationError struct {
+	Violations []spec.Violation
+}
+
+func (e *ViolationError) Error() string {
+	lines := make([]string, 0, len(e.Violations))
+	for _, violation := range e.Violations {
+		lines = append(lines, "- "+violation.Detail)
+	}
+	return "submit_output was rejected:\n" + strings.Join(lines, "\n")
+}
+
+func submitTool(schema spec.Schema) Tool {
+	return Tool{
+		Name:        SubmitToolName,
+		Description: submitDescription(schema),
+		Parameters:  submitParameters(schema),
+	}
+}
+
+func submitDescription(schema spec.Schema) string {
+	headings := "no headings are required"
+	if len(schema.Headings) > 0 {
+		headings = "the markdown must hold a non-empty `## " + strings.Join(schema.Headings, "`, `## ") + "` section"
+	}
+	return fmt.Sprintf(
+		"Finish the stage by submitting its output. The output is saved only when the %s schema accepts it; %s and the outcome must be one of: %s.",
+		schema.Name, headings, strings.Join(schema.OutcomeEnum(), ", "),
+	)
+}
+
+func submitParameters(schema spec.Schema) json.RawMessage {
+	enum, err := json.Marshal(schema.OutcomeEnum())
+	if err != nil {
+		enum = []byte("[]")
+	}
+	return json.RawMessage(fmt.Sprintf(
+		`{"type":"object","additionalProperties":false,"required":["markdown","outcome"],"properties":{"markdown":{"type":"string"},"outcome":{"type":"string","enum":%s}}}`,
+		enum,
+	))
+}
+
+func submitRepairHint(schema spec.Schema) string {
+	if len(schema.Headings) == 0 {
+		return fmt.Sprintf("Submit again with an allowed outcome (%s).", strings.Join(schema.OutcomeEnum(), ", "))
+	}
+	return fmt.Sprintf(
+		"Submit again with the headings %s and an allowed outcome (%s).",
+		strings.Join(schema.Headings, ", "),
+		strings.Join(schema.OutcomeEnum(), ", "),
+	)
+}
+
+func decodeSubmission(args json.RawMessage) (Submission, error) {
+	var submission Submission
+	trimmed := bytes.TrimSpace(args)
+	if len(trimmed) == 0 {
+		trimmed = []byte("{}")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&submission); err != nil {
+		return Submission{}, fmt.Errorf("the submit_output arguments are not valid: %w", err)
+	}
+	return submission, nil
+}
+
+const (
+	defaultBashTimeout = 2 * time.Minute
+	maxBashTimeout     = 10 * time.Minute
+)
+
+type bashArgs struct {
+	Command   string `json:"command"`
+	TimeoutMS int    `json:"timeoutMs,omitempty"`
+}
+
+func bashTool(w workspace) Tool {
+	return Tool{
+		Name:        BashToolName,
+		Description: "Run a bash command in the workspace root. The whole process group is killed on timeout or cancellation, and the output is truncated to 64 KiB. The workflow store mount is not visible to bash. Use it for builds, tests, formatters and git; read, search and edit files with read_file, glob_files, grep_search and edit_file, because the shell guard warns about or refuses shell file work.",
+		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["command"],"properties":{"command":{"type":"string"},"timeoutMs":{"type":"integer","minimum":1}}}`),
+		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+			var parsed bashArgs
+			if err := DecodeArgs(args, &parsed); err != nil {
+				return "", err
+			}
+			if strings.TrimSpace(parsed.Command) == "" {
+				return "", errors.New("the command is empty")
+			}
+			notices, deny := ShellGuardCheck(w.guard, parsed.Command)
+			if deny {
+				return "", errors.New(strings.Join(notices, "\n"))
+			}
+			output, err := w.bash(ctx, parsed)
+			if err != nil {
+				return "", err
+			}
+			if len(notices) > 0 {
+				return ClipToolText(strings.Join(notices, "\n") + "\n" + output), nil
+			}
+			return output, nil
+		},
+	}
+}
+
+func (w workspace) bash(ctx context.Context, args bashArgs) (string, error) {
+	timeout := defaultBashTimeout
+	if args.TimeoutMS > 0 {
+		timeout = time.Duration(args.TimeoutMS) * time.Millisecond
+	}
+	timeout = min(timeout, maxBashTimeout)
+	result, err := base.RunCommand(ctx, w.root, shellCommand(args.Command), w.env, timeout, maxToolTextBytes)
+	if err != nil {
+		return "", err
+	}
+	return bashReport(result), nil
+}
+
+func bashReport(result base.RunResult) string {
+	parts := make([]string, 0, 4)
+	if out := strings.TrimRight(result.Stdout, "\n"); out != "" {
+		parts = append(parts, out)
+	}
+	if errOut := strings.TrimRight(result.Stderr, "\n"); errOut != "" {
+		parts = append(parts, "stderr:\n"+errOut)
+	}
+	if errors.Is(result.ContextErr, context.DeadlineExceeded) {
+		parts = append(parts, "command killed: timeout")
+	} else if result.ContextErr != nil {
+		parts = append(parts, "command killed: "+result.ContextErr.Error())
+	}
+	if result.Dropped {
+		parts = append(parts, "[output truncated at 64 KiB]")
+	}
+	parts = append(parts, fmt.Sprintf("exit code: %d", result.Code))
+	return strings.Join(parts, "\n")
+}
+
+const (
+	judgeMaxTokens   = 300
+	judgeTaskChars   = 2000
+	judgeOutputChars = 6000
+	judgeRetention   = "short"
+
+	contractChars = 2000
+	summaryChars  = 12000
+
+	promptTailChars = 300
+	promptEllipsis  = "\n...\n"
+)
+
+const ScopeSystemPrompt = `You judge whether the saved output of one stage of a staged engineering workflow conforms to the stage contract and fits the task. Do not rewrite the output.
+The stage contract names what the stage must produce; the recorded outcome says how the stage ended.
+Reply with exactly one verdict from this closed set:
+accept: the output conforms to the stage contract and fits the task; the stage's recorded outcome decides what happens next.
+revise: the output does not conform to the stage contract or does not fit the task; the same stage must be redone and the reason states what to fix.
+recover: the premise is wrong, so the work must restart from research; the reason states why.
+halt: the work cannot continue; the reason states the blocker.
+Reply JSON only: {"verdict":"accept|revise|recover|halt","reason":"<at most 280 characters>"}`
+
+const ScopeTurnSystemPrompt = `You judge whether the agent of one stage of a staged engineering workflow is still working inside its stage contract. The contract names the work this stage allows and the artifact it saves; the activity summary lists the agent's recent tool calls.
+Drift is work that belongs to another stage: Research, Design or Plan editing project source files, or Execute redesigning or replanning instead of carrying out the plan. Reading, searching, listing and read-only checks are never drift.
+Reply JSON only: {"inScope":true|false,"reason":"<at most 280 characters>"}. Use inScope false only for drift, and then the reason names the work the agent left.`
+
+const verdictSchema = `{"type":"object","additionalProperties":false,"required":["verdict","reason"],"properties":{"verdict":{"type":"string","enum":["accept","revise","recover","halt"]},"reason":{"type":"string","minLength":1,"maxLength":280}}}`
+
+const turnSchema = `{"type":"object","additionalProperties":false,"required":["inScope","reason"],"properties":{"inScope":{"type":"boolean"},"reason":{"type":"string","minLength":1,"maxLength":280}}}`
+
+func content(task string, o spec.StageOutput) string {
+	parts := []string{
+		"Task:\n" + ScopeTruncatePrompt(strings.TrimSpace(task), judgeTaskChars),
+		"Stage: " + string(o.Stage),
+		"Recorded outcome: " + string(o.Outcome),
+		"Output:\n" + ScopeTruncatePrompt(o.Markdown, judgeOutputChars),
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func turnContent(stage, contract, summary string) string {
+	parts := []string{
+		"Stage: " + stage,
+		"Stage contract:\n" + ScopeTruncatePrompt(strings.TrimSpace(contract), contractChars),
+		"Recent agent tool calls:\n" + ScopeTruncatePrompt(strings.TrimSpace(summary), summaryChars),
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func ScopeTruncatePrompt(prompt string, maxChars int) string {
+	runes := []rune(prompt)
+	if maxChars <= 0 || len(runes) <= maxChars {
+		return prompt
+	}
+	ellipsis := []rune(promptEllipsis)
+	if maxChars <= promptTailChars+len(ellipsis) {
+		return string(runes[:maxChars])
+	}
+	head := maxChars - promptTailChars - len(ellipsis)
+	return string(runes[:head]) + promptEllipsis + string(runes[len(runes)-promptTailChars:])
 }

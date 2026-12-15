@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -791,4 +793,83 @@ type WriteTextFileParams struct {
 	SessionID string `json:"sessionId"`
 	Path      string `json:"path"`
 	Content   string `json:"content"`
+}
+
+var (
+	ErrClosed       = errors.New("acp: connection closed")
+	ErrRelativePath = errors.New("acp: the path must be absolute")
+)
+
+const (
+	CodeParseError     = -32700
+	CodeInvalidRequest = -32600
+	CodeMethodNotFound = -32601
+	CodeInvalidParams  = -32602
+	CodeInternalError  = -32603
+	CodeCancelled      = -32800
+	CodeAuthRequired   = -32000
+	CodeNotFound       = -32002
+)
+
+type RPCError struct {
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
+}
+
+func (e *RPCError) Error() string {
+	if e == nil {
+		return "acp: rpc error"
+	}
+	if len(e.Data) == 0 {
+		return fmt.Sprintf("acp: rpc error %d: %s", e.Code, e.Message)
+	}
+	return fmt.Sprintf("acp: rpc error %d: %s (%s)", e.Code, e.Message, string(e.Data))
+}
+
+func errorf(code int, format string, args ...any) *RPCError {
+	return &RPCError{Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+type borrowed []byte
+
+func (b *borrowed) UnmarshalJSON(data []byte) error {
+	*b = retain(data, aliasesInput())
+	return nil
+}
+
+type probeCapture struct {
+	data []byte
+}
+
+func (p *probeCapture) UnmarshalJSON(data []byte) error {
+	p.data = data
+	return nil
+}
+
+var aliasesInput = sync.OnceValue(probeAliasing)
+
+func probeAliasing() bool {
+	buf := []byte(`{"v":{}}`)
+	var probe struct {
+		V probeCapture `json:"v"`
+	}
+	if err := json.Unmarshal(buf, &probe); err != nil || len(probe.V.data) == 0 {
+		return false
+	}
+	pos := bytes.LastIndexByte(buf, '{')
+	if pos < 0 || pos+1 >= len(buf) {
+		return false
+	}
+	buf[pos] = '['
+	aliased := probe.V.data[0] == '['
+	buf[pos] = '{'
+	return aliased
+}
+
+func retain(data []byte, alias bool) []byte {
+	if alias {
+		return data
+	}
+	return append([]byte(nil), data...)
 }

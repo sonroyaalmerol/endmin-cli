@@ -694,3 +694,456 @@ func TestEvidenceConfigDefaultsAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestParse(t *testing.T) {
+	for _, tt := range []struct {
+		input string
+		want  spec.Role
+		ok    bool
+	}{
+		{"primary", spec.Primary, true},
+		{" scout ", spec.Scout, true},
+		{"reviewer", spec.Reviewer, true},
+		{"implementer", spec.Implementer, true},
+		{"compactor", spec.Compactor, true},
+		{"classifier", spec.Classifier, true},
+		{"research", "", false},
+		{"scouts", "", false},
+		{"review", "", false},
+		{"implementers", "", false},
+		{"compaction", "", false},
+		{"", "", false},
+		{"bogus", "", false},
+		{"Research", "", false},
+		{"worker", "", false},
+	} {
+		got, ok := spec.ParseRole(tt.input)
+		if got != tt.want || ok != tt.ok {
+			t.Errorf("Parse(%q) = (%q, %v), want (%q, %v)", tt.input, got, ok, tt.want, tt.ok)
+		}
+	}
+}
+
+func TestSpecs(t *testing.T) {
+	for _, tt := range []struct {
+		r           spec.Role
+		stage       spec.StageID
+		antigravity bool
+		replaceable bool
+	}{
+		{spec.Primary, "", true, true},
+		{spec.Scout, spec.StageDiscover, false, true},
+		{spec.Reviewer, spec.StageReview, true, true},
+		{spec.Implementer, spec.StageImplement, true, false},
+		{spec.Compactor, "", false, true},
+		{spec.Classifier, "", false, true},
+	} {
+		got := tt.r.Spec()
+		if got.Role != tt.r || got.Stage != tt.stage || got.Antigravity != tt.antigravity || got.Replaceable != tt.replaceable {
+			t.Errorf("%s.Spec() = %+v", tt.r, got)
+		}
+	}
+	if got := (spec.Role("bogus")).Spec(); got.Role != "bogus" || got.Stage != "" || got.Antigravity || got.Replaceable {
+		t.Errorf("unknown Spec() = %+v", got)
+	}
+}
+
+func TestValid(t *testing.T) {
+	for _, r := range spec.AllRoles {
+		if !r.Valid() {
+			t.Errorf("%s.Valid() = false", r)
+		}
+	}
+	if spec.Role("bogus").Valid() || spec.Role("research").Valid() {
+		t.Error("non-canonical roles must not be valid")
+	}
+}
+
+func TestApplyGlobs(t *testing.T) {
+	listed := []string{"opencode-go/kimi-k2.6", "ollama-cloud/kimi-k2.6", "ollama-cloud/glm-5"}
+	for _, tt := range []struct {
+		name               string
+		prefs, want, stale []string
+	}{
+		{"empty", nil, listed, nil},
+		{"expand", []string{"ollama-cloud/*", "opencode-go/*"}, []string{listed[1], listed[2], listed[0]}, nil},
+		{"deduplicate", []string{listed[2], "ollama-cloud/*", listed[1]}, []string{listed[2], listed[1]}, nil},
+		{"stale", []string{"missing/*", listed[0]}, listed[:1], []string{"missing/*"}},
+		{"bare", []string{"gemini-*", "gemini-pro"}, nil, []string{"gemini-*", "gemini-pro"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, stale := spec.ApplyModelPrefs(tt.prefs, listed)
+			if !slices.Equal(got, tt.want) || !slices.Equal(stale, tt.stale) {
+				t.Fatalf("Apply = %v, %v; want %v, %v", got, stale, tt.want, tt.stale)
+			}
+		})
+	}
+	for _, tt := range []struct {
+		pattern, key string
+		want         bool
+	}{
+		{"ollama-cloud/*", listed[1], true},
+		{"ollama-cloud/*", listed[0], false},
+		{listed[0], listed[0], true},
+		{"gemini-*", "gemini-pro", true},
+		{"gemini-?", "gemini-x", false},
+	} {
+		if got := spec.MatchKey(tt.pattern, tt.key); got != tt.want {
+			t.Errorf("MatchKey(%q, %q) = %v", tt.pattern, tt.key, got)
+		}
+	}
+}
+
+func TestLegacyKeysParse(t *testing.T) {
+	doc := []byte(`{
+		"router":{"enabled":true,"decider":"zai/glm-5.4","primary":{"enabled":true}},
+		"decider":"zai/glm-5.4",
+		"preferences":["zai/glm-5.4","ollama-cloud/mimo"],
+		"roles":{"scout":["zai/glm-5.3-flash"]}
+	}`)
+	cfg, err := spec.ParseModelConfig(doc, nil)
+	if err != nil {
+		t.Fatalf("Parse err = %v", err)
+	}
+	want := []string{"zai/glm-5.4", "ollama-cloud/mimo"}
+	if got := cfg.Chain(spec.Primary); !slices.Equal(got, want) {
+		t.Fatalf("primary = %v, want %v", got, want)
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("Marshal err = %v", err)
+	}
+	if strings.Contains(string(raw), "preferences") || strings.Contains(string(raw), "router") || strings.Contains(string(raw), "decider") {
+		t.Fatalf("marshal kept a legacy key: %s", raw)
+	}
+}
+
+func TestPreferencesMigrateToPrimary(t *testing.T) {
+	cfg, err := spec.ParseModelConfig([]byte(`{"preferences":["zai/a","zai/b"]}`), nil)
+	if err != nil {
+		t.Fatalf("Parse err = %v", err)
+	}
+	want := []string{"zai/a", "zai/b"}
+	if got := cfg.Chain(spec.Primary); !slices.Equal(got, want) {
+		t.Fatalf("primary = %v, want %v", got, want)
+	}
+}
+
+func TestExplicitPrimaryWinsOverPreferences(t *testing.T) {
+	cfg, err := spec.ParseModelConfig([]byte(`{"preferences":["zai/a"],"roles":{"primary":["zai/b"]}}`), nil)
+	if err != nil {
+		t.Fatalf("Parse err = %v", err)
+	}
+	if got := cfg.Chain(spec.Primary); !slices.Equal(got, []string{"zai/b"}) {
+		t.Fatalf("primary = %v, want [zai/b]", got)
+	}
+}
+
+func TestLegacyStagesAreIgnored(t *testing.T) {
+	doc := []byte(`{"roles":{"primary":["zai/a"]},"stages":{"research":["zai/r"],"design":["zai/b","zai/c"],"plan":["zai/d"],"execute":["zai/e"]}}`)
+	cfg, err := spec.ParseModelConfig(doc, nil)
+	if err != nil {
+		t.Fatalf("a legacy stages pool must still decode: %v", err)
+	}
+	if got := cfg.Chain(spec.Primary); !slices.Equal(got, []string{"zai/a"}) {
+		t.Fatalf("primary = %v, want the primary chain untouched by stages", got)
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("Marshal err = %v", err)
+	}
+	if strings.Contains(string(raw), "stages") {
+		t.Fatalf("marshal kept the deprecated stages key: %s", raw)
+	}
+
+	// An override carrying stages decodes too, and is likewise ignored.
+	cfg, err = spec.ParseModelConfig(nil, json.RawMessage(`{"stages":{"design":["zai/z"]}}`))
+	if err != nil {
+		t.Fatalf("a legacy stages override must still decode: %v", err)
+	}
+	if got := cfg.Chain(spec.Primary); len(got) != 0 {
+		t.Fatalf("primary = %v, want empty", got)
+	}
+}
+
+func TestStagesNoLongerValidateModelKeys(t *testing.T) {
+	// The stages validator is gone: malformed entries in the deprecated pool
+	// no longer fail a load, while role chains still do.
+	for _, doc := range []string{
+		`{"stages":{"discover":["zai/a"]}}`,
+		`{"stages":{"design":["glm/"]}}`,
+		`{"stages":{"design":["zai/*"]}}`,
+		`{"stages":{"design":["zai/a","zai/a"]}}`,
+	} {
+		if _, err := spec.ParseModelConfig([]byte(doc), nil); err != nil {
+			t.Errorf("Parse(%s) err = %v, want nil", doc, err)
+		}
+	}
+	_, err := spec.ParseModelConfig([]byte(`{"roles":{"primary":["glm/"]}}`), nil)
+	if err == nil || !strings.Contains(err.Error(), "roles.primary") {
+		t.Fatalf("err = %v, want a roles.primary error", err)
+	}
+}
+
+func TestScopeListOrder(t *testing.T) {
+	cfg, err := spec.ParseModelConfig([]byte(`{"roles":{"reviewer":["zai/r"],"primary":["zai/p"]}}`), nil)
+	if err != nil {
+		t.Fatalf("Parse err = %v", err)
+	}
+	if got := cfg.ScopeList(); !slices.Equal(got, []string{"zai/r"}) {
+		t.Fatalf("ScopeList = %v, want the reviewer chain", got)
+	}
+	cfg, err = spec.ParseModelConfig([]byte(`{"roles":{"reviewer":["zai/r"],"primary":["zai/p"],"classifier":["zai/c"]}}`), nil)
+	if err != nil {
+		t.Fatalf("Parse err = %v", err)
+	}
+	if got := cfg.ScopeList(); !slices.Equal(got, []string{"zai/c"}) {
+		t.Fatalf("ScopeList = %v, want the classifier chain", got)
+	}
+	cfg, err = spec.ParseModelConfig([]byte(`{"roles":{"primary":["zai/p"]}}`), nil)
+	if err != nil {
+		t.Fatalf("Parse err = %v", err)
+	}
+	if got := cfg.ScopeList(); !slices.Equal(got, []string{"zai/p"}) {
+		t.Fatalf("ScopeList = %v, want the primary chain", got)
+	}
+}
+
+func TestScopeConfigDefaults(t *testing.T) {
+	if got := (spec.ModelConfig{}).ScopeConfig(); got != (spec.ScopeConfig{Mode: spec.ScopeWarn, EveryTurns: 3}) {
+		t.Fatalf("ScopeConfig = %+v", got)
+	}
+	cfg, err := spec.ParseModelConfig([]byte(`{"scope":{"mode":"enforce","everyTurns":5}}`), nil)
+	if err != nil {
+		t.Fatalf("Parse err = %v", err)
+	}
+	if got := cfg.ScopeConfig(); got != (spec.ScopeConfig{Mode: spec.ScopeEnforce, EveryTurns: 5}) {
+		t.Fatalf("ScopeConfig = %+v", got)
+	}
+}
+
+func TestParseDocumentAndOverride(t *testing.T) {
+	doc := []byte(`{"roles":{"scout":["zai/file-flash"]}}`)
+	cfg, err := spec.ParseModelConfig(doc, nil)
+	if err != nil {
+		t.Fatalf("Parse err = %v", err)
+	}
+	if got := cfg.Chain(spec.Scout); len(got) != 1 || got[0] != "zai/file-flash" {
+		t.Fatalf("Parse chain = %v", got)
+	}
+	cfg, err = spec.ParseModelConfig(doc, json.RawMessage(`{"roles":{"scout":["zai/override-flash"]}}`))
+	if err != nil {
+		t.Fatalf("Parse with override err = %v", err)
+	}
+	if got := cfg.Chain(spec.Scout); len(got) != 1 || got[0] != "zai/override-flash" {
+		t.Fatalf("Parse override chain = %v", got)
+	}
+	for _, blank := range [][]byte{nil, []byte(""), []byte("  "), []byte("null")} {
+		if _, err := spec.ParseModelConfig(blank, nil); err != nil {
+			t.Fatalf("Parse(%q) err = %v", blank, err)
+		}
+	}
+}
+
+func TestParseRejectsBadDocuments(t *testing.T) {
+	cases := []struct{ doc, want string }{
+		{`{"bogus":1}`, `settings: json: unknown field "bogus"`},
+		{`{"roles":{"research":["zai/a"]}}`, `settings: roles: "research": unknown role`},
+		{`{`, `settings: empty or incomplete JSON`},
+		{`{} {}`, `settings: unexpected data after the JSON object`},
+	}
+	for _, tc := range cases {
+		_, err := spec.ParseModelConfig([]byte(tc.doc), nil)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("Parse(%s) err = %v, want %q", tc.doc, err, tc.want)
+		}
+	}
+	_, err := spec.ParseModelConfig(nil, json.RawMessage(`{"bogus":1}`))
+	if err == nil || !strings.Contains(err.Error(), `models: json: unknown field "bogus"`) {
+		t.Errorf("Parse with a bad override err = %v", err)
+	}
+}
+
+func TestBuiltinProviders(t *testing.T) {
+	cfg := spec.ModelConfig{}
+	for _, name := range []string{
+		spec.ProviderZAI,
+		spec.ProviderOllamaCloud,
+		spec.ProviderOpenCodeGo,
+		spec.ProviderOpenAI,
+		spec.ProviderDeepSeek,
+		spec.ProviderOpenRouter,
+	} {
+		provider, ok := cfg.Provider(name)
+		if !ok {
+			t.Fatalf("Provider(%q) is missing", name)
+		}
+		if !strings.HasPrefix(provider.BaseURL, "https://") {
+			t.Errorf("Provider(%q).BaseURL = %q", name, provider.BaseURL)
+		}
+		if !provider.SupportsTools() {
+			t.Errorf("Provider(%q) must support tools", name)
+		}
+		if provider.APIKeyEnv == "" {
+			t.Errorf("Provider(%q) has no API key env", name)
+		}
+	}
+	for _, name := range []string{"anthropic", "google", "unknown"} {
+		if provider, ok := cfg.Provider(name); ok {
+			t.Errorf("Provider(%q) = %+v, want absent", name, provider)
+		}
+	}
+	// Antigravity is a provider like any other, so it answers the same
+	// inventory questions its models do.
+	provider, ok := cfg.Provider(spec.ProviderAntigravity)
+	if !ok {
+		t.Fatalf("Provider(%q) is missing", spec.ProviderAntigravity)
+	}
+	if provider.TransportKind() != spec.ProviderKindAntigravity || provider.Command == "" {
+		t.Fatalf("the antigravity provider = %+v", provider)
+	}
+}
+
+func TestConfiguredProvidersOverrideBuiltins(t *testing.T) {
+	cfg := spec.ModelConfig{Providers: map[string]spec.Provider{
+		spec.ProviderZAI: {BaseURL: "https://proxy.test/v1", APIKeyEnv: "PROXY_KEY"},
+		"selfhosted":     {BaseURL: "http://127.0.0.1:8080/v1", Tools: spec.BoolPtr(true)},
+	}}
+	provider, ok := cfg.Provider(spec.ProviderZAI)
+	if !ok {
+		t.Fatal("the configured provider is absent")
+	}
+	if provider.BaseURL != "https://proxy.test/v1" || provider.APIKeyEnv != "PROXY_KEY" {
+		t.Fatalf("provider = %+v, want the configured entry", provider)
+	}
+	if !provider.SupportsTools() {
+		t.Fatal("a configured entry keeps the builtin capabilities it does not set")
+	}
+	if _, ok := cfg.Provider("selfhosted"); !ok {
+		t.Fatal("the custom provider is absent")
+	}
+}
+
+func TestProviderConfigLoadsFromFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"providers":{"proxy":{"baseURL":"https://proxy.test/v1","apiKeyEnv":"PROXY_KEY","tools":true,"jsonSchema":true}}}`)
+	cfg, err := spec.LoadModelConfig(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, ok := cfg.Provider("proxy")
+	if !ok {
+		t.Fatal("the file provider is absent")
+	}
+	if provider.BaseURL != "https://proxy.test/v1" || !provider.SupportsJSONSchema() || !provider.SupportsTools() {
+		t.Fatalf("provider = %+v", provider)
+	}
+	overridden, err := spec.LoadModelConfig(dir, []byte(`{"providers":{"proxy":{"baseURL":"https://other.test/v1"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, _ = overridden.Provider("proxy")
+	if provider.BaseURL != "https://other.test/v1" || provider.APIKeyEnv != "" {
+		t.Fatalf("override provider = %+v, want the override layer whole", provider)
+	}
+	if _, ok := overridden.Provider(spec.ProviderOpenAI); !ok {
+		t.Fatal("the builtin providers must stay available")
+	}
+}
+
+func TestProviderValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		providers map[string]spec.Provider
+		want      string
+	}{
+		{"valid", map[string]spec.Provider{"x": {BaseURL: "https://example.test/v1", APIKeyEnv: "X_KEY", Tools: spec.BoolPtr(true)}}, ""},
+		{"bad scheme", map[string]spec.Provider{"x": {BaseURL: "ftp://example.test/v1"}}, "scheme \"ftp\" is not http or https"},
+		{"no host", map[string]spec.Provider{"x": {BaseURL: "https:///v1"}}, "must name a host"},
+		{"bad env", map[string]spec.Provider{"x": {APIKeyEnv: "not a name"}}, "is not an environment variable name"},
+		{"slash in name", map[string]spec.Provider{"a/b": {}}, "must not contain a path separator"},
+		{"blank name", map[string]spec.Provider{" ": {}}, "must not contain whitespace"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := (spec.ModelConfig{Providers: tc.providers}).Validate()
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("Validate err = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestProviderConfigRejectsUnknownFields(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"providers":{"proxy":{"baseURL":"https://proxy.test/v1","unknown":true}}}`)
+	_, err := spec.LoadModelConfig(dir, nil)
+	if err == nil {
+		t.Fatal("Load accepted an unknown provider field")
+	}
+	if !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAPIKeyEnvName(t *testing.T) {
+	for provider, want := range map[string]string{
+		"zai":          "ZAI_API_KEY",
+		"ollama-cloud": "OLLAMA_CLOUD_API_KEY",
+		"opencode-go":  "OPENCODE_GO_API_KEY",
+		"Mixed.Case":   "MIXED_CASE_API_KEY",
+	} {
+		if got := spec.APIKeyEnvName(provider); got != want {
+			t.Errorf("APIKeyEnvName(%q) = %q, want %q", provider, got, want)
+		}
+	}
+}
+
+func TestBuiltinPresetSelection(t *testing.T) {
+	for key, want := range map[string]string{"anthropic/claude-opus": "claude", "fake/echo": "claude", "/": "claude", "deepseek/deepseek-reasoner": "deepseek", "openrouter/deepseek/deepseek-r1": "deepseek", "OpenAI/GPT-5": "openai", "opencode-go/gpt-oss-120b": "openweights", "openai/gpt-5": "openai", "deepseek/deepseek-chat": "deepseek", "google/gemini-2.5-pro": "google", "local/qwen3-coder": "openweights", "moonshot/kimi-k2": "openweights", "zai/glm-4.6": "openweights"} {
+		provider, id, _ := strings.Cut(key, "/")
+		p := spec.ModelConfig{}.PresetFor(provider, id)
+		if p.Name != want || p.LenientArgs != (want != "claude") {
+			t.Errorf("%s: %+v", key, p)
+		}
+	}
+}
+
+func TestPresetLayers(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"presets":[{"name":"deepseek","nudge":"retry {stage}","maxNudges":0}]}`)
+	cfg, err := spec.LoadModelConfig(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.PresetFor("relay", "deepseek-v3")
+	if p.LenientArgs || p.Nudges() != 0 || p.NudgeText("Plan") != "retry Plan" {
+		t.Fatal(p)
+	}
+	cfg, err = spec.LoadModelConfig(dir, []byte(`{"presets":[{"name":"first","match":["*"]},{"name":"claude","match":["*"]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = cfg.PresetFor("deepseek", "r1")
+	if len(cfg.Presets) != 2 || p.Name != "first" || p.Nudges() != 2 || cfg.PresetFor("", "").Name != "claude" {
+		t.Fatal(cfg, p)
+	}
+	if got := p.NudgeText("Plan"); got != "The Plan stage is not finished. Continue autonomously; do not wait for the operator. When done, call workflow_handoff with outcome advance, done, or blocked as the stage contract defines." {
+		t.Fatal(got)
+	}
+}
+
+func TestInvalidPresets(t *testing.T) {
+	line := `"` + strings.Repeat("a", 1000) + `"`
+	for _, body := range []string{`{"name":"x","match":["a"],"bogus":1}`, `{"name":"claude"},{"name":"claude"}`, `{"name":"x"}`, `{"name":"claude","match":[""]}`, `{"name":"claude","maxNudges":6}`, `{"name":"claude","maxNudges":-1}`, `{"name":"claude","kickoffExtra":["` + strings.Repeat("x", 1001) + `"]}`, `{"name":"claude","kickoffExtra":[` + strings.Repeat(line+",", 4) + line + `]}`, `{"name":"claude","intentVerbs":["Bad verb"]}`} {
+		_, err := spec.LoadModelConfig("", []byte(`{"presets":[`+body+`]}`))
+		if err == nil || !strings.Contains(err.Error(), "presets:") {
+			t.Errorf("expected preset error, got %v", err)
+		}
+	}
+}

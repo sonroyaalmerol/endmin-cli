@@ -1,14 +1,18 @@
 package webui
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
+	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 var maxFlowNodes = 5000
@@ -1268,4 +1272,259 @@ func (b *flowBuilder) delta(since uint64, runID string, seq uint64, ended, faile
 	result.Nodes = nodes
 	result.Edges = edges
 	return result
+}
+
+func flowScripts() []string {
+	return []string{"/static/flow.js"}
+}
+
+func flowStyles() []string {
+	return []string{"/static/flow.css"}
+}
+
+func (s *Server) handleFlowList(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, http.StatusOK, views.FlowListPageView(s.flowListPage(r.Context())))
+}
+
+func (s *Server) flowListPage(ctx context.Context) views.FlowListPage {
+	page := views.FlowListPage{
+		Page:   s.page(ctx, "Endmin // Flows", "flows"),
+		Banner: historyBanner,
+	}
+	for _, rec := range s.store.list() {
+		st := rec.status()
+		page.Runs = append(page.Runs, views.RunSummary{
+			ID:        rec.runID,
+			Task:      rec.taskText(),
+			Model:     st.ModelLabel(),
+			Tokens:    st.TotalTokensLabel(),
+			State:     st.State(),
+			Started:   st.Started.Format("2006-01-02 15:04:05"),
+			StartedAt: st.Started,
+			EndedAt:   st.StopAt(),
+			Duration:  st.DurationLabel(),
+		})
+	}
+	return page
+}
+
+func (s *Server) handleFlowPage(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	rec, ok := s.store.get(id)
+	if !ok {
+		s.fail(w, r, http.StatusNotFound, "Run not found")
+		return
+	}
+	st := rec.status()
+	page := s.page(r.Context(), "Endmin // Flow "+id, "flows")
+	page.Scripts = flowScripts()
+	page.Styles = flowStyles()
+	s.render(w, r, http.StatusOK, views.FlowPageView(views.FlowPage{
+		Page:         page,
+		RunID:        rec.runID,
+		Task:         rec.taskText(),
+		Model:        st.ModelLabel(),
+		State:        st.State(),
+		Duration:     st.DurationLabel(),
+		Live:         !rec.isEnded(),
+		StartedAt:    st.Started,
+		EndedAt:      st.StopAt(),
+		SnapshotURL:  "/runs/" + url.PathEscape(rec.runID) + "/flow",
+		StreamURL:    "/runs/" + url.PathEscape(rec.runID) + "/flow/stream",
+		TraceURL:     "/history/" + url.PathEscape(rec.runID),
+		WorkspaceURL: "/workspace/" + url.PathEscape(rec.runID),
+	}))
+}
+
+func (s *Server) handleFlowJSON(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.store.get(r.PathValue("id"))
+	if !ok {
+		s.fail(w, r, http.StatusNotFound, "Run not found")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-cache")
+	if err := json.NewEncoder(w).Encode(rec.flowSnapshot(flowQuerySeq(r))); err != nil {
+		s.log.Warn("flow json encode failed", "error", err)
+	}
+}
+
+func (s *Server) handleFlowStream(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.store.get(r.PathValue("id"))
+	if !ok {
+		s.fail(w, r, http.StatusNotFound, "Run not found")
+		return
+	}
+	controller := http.NewResponseController(w)
+	headers := w.Header()
+	headers.Set("Content-Type", "text/event-stream")
+	headers.Set("Cache-Control", "no-cache")
+	headers.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	if err := controller.Flush(); err != nil {
+		s.log.Warn("flow stream flush failed", "error", err)
+		return
+	}
+
+	last := flowCursor(r)
+	lastActivity := ""
+	waiter, unregister := rec.wait()
+	defer unregister()
+	timer := time.NewTimer(sseHeartbeat)
+	defer timer.Stop()
+
+	for {
+		delta := rec.flowSnapshot(last)
+		if len(delta.Nodes)+len(delta.Edges) > 0 || delta.Activity != lastActivity {
+			payload, err := json.Marshal(delta)
+			if err != nil {
+				s.log.Error("encode flow delta failed", "error", err)
+				return
+			}
+			if err := writeSSE(w, controller, "flow", strconv.FormatUint(delta.Seq, 10), string(payload)); err != nil {
+				return
+			}
+			lastActivity = delta.Activity
+		}
+		last = delta.Seq
+		if delta.Ended {
+			if err := writeSSE(w, controller, "end", strconv.FormatUint(delta.Seq, 10), "ended"); err != nil {
+				s.log.Debug("flow stream end write failed", "error", err)
+			}
+			return
+		}
+		select {
+		case <-waiter:
+		case <-timer.C:
+			if err := writeHeartbeat(w, controller); err != nil {
+				return
+			}
+			timer.Reset(sseHeartbeat)
+			continue
+		case <-r.Context().Done():
+			return
+		case <-s.done:
+			return
+		}
+		coalesce := time.NewTimer(sseCoalesce)
+		select {
+		case <-coalesce.C:
+		case <-r.Context().Done():
+			coalesce.Stop()
+			return
+		case <-s.done:
+			coalesce.Stop()
+			return
+		}
+	}
+}
+
+func flowCursor(r *http.Request) uint64 {
+	if value := strings.TrimSpace(r.Header.Get("Last-Event-ID")); value != "" {
+		if seq, err := strconv.ParseUint(value, 10, 64); err == nil {
+			return seq
+		}
+	}
+	return flowQuerySeq(r)
+}
+
+func flowQuerySeq(r *http.Request) uint64 {
+	seq, err := strconv.ParseUint(strings.TrimSpace(r.URL.Query().Get("seq")), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return seq
+}
+
+const (
+	diffContext = "ctx"
+	diffAdd     = "add"
+	diffDel     = "del"
+
+	diffCellCap = 4000
+)
+
+type diffLine = views.DiffLine
+
+func diffLines(oldText *string, newText string) []diffLine {
+	if oldText == nil {
+		return addedLines(newText)
+	}
+	oldLines := splitLines(*oldText)
+	newLines := splitLines(newText)
+	if len(oldLines) > diffCellCap || len(newLines) > diffCellCap {
+		return appendedLines(oldLines, newLines)
+	}
+	return lcsDiff(oldLines, newLines)
+}
+
+func splitLines(text string) []string {
+	if text == "" {
+		return nil
+	}
+	trimmed := strings.TrimSuffix(text, "\n")
+	if trimmed == "" {
+		return []string{""}
+	}
+	return strings.Split(trimmed, "\n")
+}
+
+func addedLines(text string) []diffLine {
+	lines := splitLines(text)
+	out := make([]diffLine, 0, len(lines))
+	for i, line := range lines {
+		out = append(out, diffLine{Op: diffAdd, New: i + 1, Text: line})
+	}
+	return out
+}
+
+func appendedLines(oldLines, newLines []string) []diffLine {
+	out := make([]diffLine, 0, len(oldLines)+len(newLines))
+	for i, line := range oldLines {
+		out = append(out, diffLine{Op: diffDel, Old: i + 1, Text: line})
+	}
+	for i, line := range newLines {
+		out = append(out, diffLine{Op: diffAdd, New: i + 1, Text: line})
+	}
+	return out
+}
+
+func lcsDiff(oldLines, newLines []string) []diffLine {
+	n, m := len(oldLines), len(newLines)
+	table := make([][]int, n+1)
+	for i := range table {
+		table[i] = make([]int, m+1)
+	}
+	for i := n - 1; i >= 0; i-- {
+		for j := m - 1; j >= 0; j-- {
+			if oldLines[i] == newLines[j] {
+				table[i][j] = table[i+1][j+1] + 1
+				continue
+			}
+			table[i][j] = max(table[i+1][j], table[i][j+1])
+		}
+	}
+	out := make([]diffLine, 0, n+m)
+	i, j := 0, 0
+	for i < n && j < m {
+		switch {
+		case oldLines[i] == newLines[j]:
+			out = append(out, diffLine{Op: diffContext, Old: i + 1, New: j + 1, Text: oldLines[i]})
+			i++
+			j++
+		case table[i+1][j] >= table[i][j+1]:
+			out = append(out, diffLine{Op: diffDel, Old: i + 1, Text: oldLines[i]})
+			i++
+		default:
+			out = append(out, diffLine{Op: diffAdd, New: j + 1, Text: newLines[j]})
+			j++
+		}
+	}
+	for ; i < n; i++ {
+		out = append(out, diffLine{Op: diffDel, Old: i + 1, Text: oldLines[i]})
+	}
+	for ; j < m; j++ {
+		out = append(out, diffLine{Op: diffAdd, New: j + 1, Text: newLines[j]})
+	}
+	return out
 }

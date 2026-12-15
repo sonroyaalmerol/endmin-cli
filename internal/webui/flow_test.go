@@ -2,14 +2,14 @@ package webui
 
 import (
 	"encoding/json"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 func flowRecord(t *testing.T) *record {
@@ -518,5 +518,496 @@ func TestFlowStageTurnDetail(t *testing.T) {
 	}
 	if got := flowDetailValue(stages[0].Detail, "Mode"); got != "code" {
 		t.Fatalf("stage mode = %q, want code", got)
+	}
+}
+
+func TestFlowJSONEndpoint(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	addSyntheticRecord(t, s, "run-flow", core.Event{Type: "policy_violation", Data: map[string]any{"reason": "writes outside cwd"}})
+	resp := get(t, s, "/runs/run-flow/flow", nil)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("GET flow status = %d", resp.Code)
+	}
+	if ct := resp.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("content type = %q", ct)
+	}
+	var delta flowDelta
+	if err := json.Unmarshal(resp.Body.Bytes(), &delta); err != nil {
+		t.Fatalf("decode flow delta: %v", err)
+	}
+	if delta.RunID != "run-flow" {
+		t.Fatalf("run id = %q", delta.RunID)
+	}
+	if len(delta.Nodes) < 1 {
+		t.Fatalf("nodes = %d, want >= 1", len(delta.Nodes))
+	}
+	if !delta.Ended {
+		t.Fatal("delta ended = false")
+	}
+	if !strings.Contains(resp.Body.String(), `"title"`) {
+		t.Fatalf("flow snapshot missing title field: %s", resp.Body.String())
+	}
+	unknown := get(t, s, "/runs/missing/flow", nil)
+	if unknown.Code != http.StatusNotFound {
+		t.Fatalf("unknown flow status = %d", unknown.Code)
+	}
+}
+
+func TestFlowPages(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	addSyntheticRecord(t, s, "run-flow")
+	list := get(t, s, "/flows", nil)
+	if list.Code != http.StatusOK {
+		t.Fatalf("GET /flows status = %d", list.Code)
+	}
+	body := list.Body.String()
+	for _, want := range []string{"Agent Flows", historyBanner, "run-flow", "/flows/run-flow"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("flow list missing %q", want)
+		}
+	}
+	page := get(t, s, "/flows/run-flow", nil)
+	if page.Code != http.StatusOK {
+		t.Fatalf("GET /flows/run-flow status = %d", page.Code)
+	}
+	pageBody := page.Body.String()
+	for _, want := range []string{"data-flow-run", "data-flow-snapshot=\"/runs/run-flow/flow\"", "data-flow-stream=\"/runs/run-flow/flow/stream\"", "id=\"flow-app\"", "class=\"flow-app\"", "id=\"flow-duration\"", "data-started", "/static/flow.js", "/static/flow.css"} {
+		if !strings.Contains(pageBody, want) {
+			t.Fatalf("flow page missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"vendor/cytoscape", "id=\"flow-canvas\"", "flow-swatch-running"} {
+		if strings.Contains(pageBody, unwanted) {
+			t.Fatalf("flow page still contains %q", unwanted)
+		}
+	}
+	unknown := get(t, s, "/flows/missing", nil)
+	if unknown.Code != http.StatusNotFound {
+		t.Fatalf("unknown flow page status = %d", unknown.Code)
+	}
+}
+
+func TestFlowStreamEndsForFinishedRun(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	addSyntheticRecord(t, s, "run-flow", core.Event{Type: "tools_update", Data: map[string]any{"tools": []string{"read_file"}}})
+	resp := get(t, s, "/runs/run-flow/flow/stream", map[string]string{"Last-Event-ID": "0"})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("GET flow stream status = %d", resp.Code)
+	}
+	body := resp.Body.String()
+	if !strings.Contains(body, "event: flow") {
+		t.Fatalf("stream missing flow event: %q", body)
+	}
+	if !strings.Contains(body, "event: end") {
+		t.Fatalf("stream missing end event: %q", body)
+	}
+	data := ""
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "data: ") && strings.Contains(line, "runId") {
+			data = strings.TrimPrefix(line, "data: ")
+			break
+		}
+	}
+	if data == "" {
+		t.Fatalf("stream missing flow payload: %q", body)
+	}
+	var delta flowDelta
+	if err := json.Unmarshal([]byte(data), &delta); err != nil {
+		t.Fatalf("decode stream payload: %v", err)
+	}
+	if len(delta.Nodes) < 1 {
+		t.Fatalf("stream nodes = %d, want >= 1", len(delta.Nodes))
+	}
+}
+
+func TestFlowPagesKeepCSP(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	resp := get(t, s, "/flows", nil)
+	const want = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'"
+	if got := resp.Header().Get("Content-Security-Policy"); got != want {
+		t.Fatalf("CSP = %q", got)
+	}
+}
+
+func TestFlowAssets(t *testing.T) {
+	s, _, _ := newTestServer(t)
+	css := get(t, s, "/static/flow.css", nil)
+	if css.Code != http.StatusOK {
+		t.Fatalf("GET /static/flow.css status = %d", css.Code)
+	}
+	if ct := css.Header().Get("Content-Type"); !strings.Contains(ct, "text/css") {
+		t.Fatalf("flow.css content type = %q", ct)
+	}
+	if css.Body.Len() == 0 {
+		t.Fatal("flow.css body empty")
+	}
+	js := get(t, s, "/static/flow.js", nil)
+	if js.Code != http.StatusOK {
+		t.Fatalf("GET /static/flow.js status = %d", js.Code)
+	}
+	if ct := js.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Fatalf("flow.js content type = %q", ct)
+	}
+	if js.Body.Len() == 0 {
+		t.Fatal("flow.js body empty")
+	}
+}
+
+func TestDiffLinesAddedOnly(t *testing.T) {
+	lines := diffLines(nil, "a\nb\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d, want 2", len(lines))
+	}
+	for i, line := range lines {
+		if line.Op != diffAdd {
+			t.Fatalf("line %d op = %q, want add", i, line.Op)
+		}
+		if line.New != i+1 {
+			t.Fatalf("line %d number = %d, want %d", i, line.New, i+1)
+		}
+	}
+	if lines[0].Text != "a" || lines[1].Text != "b" {
+		t.Fatalf("unexpected text %+v", lines)
+	}
+}
+
+func TestDiffLinesModify(t *testing.T) {
+	old := "a\nb\nc\n"
+	lines := diffLines(&old, "a\nB\nc\n")
+	var added, removed, context int
+	for _, line := range lines {
+		switch line.Op {
+		case diffAdd:
+			added++
+			if line.Text != "B" {
+				t.Fatalf("added text = %q, want B", line.Text)
+			}
+		case diffDel:
+			removed++
+			if line.Text != "b" {
+				t.Fatalf("removed text = %q, want b", line.Text)
+			}
+		case diffContext:
+			context++
+		default:
+			t.Fatalf("unknown op %q", line.Op)
+		}
+	}
+	if added != 1 || removed != 1 || context != 2 {
+		t.Fatalf("add/del/ctx = %d/%d/%d, want 1/1/2", added, removed, context)
+	}
+}
+
+func TestDiffLinesCapFallback(t *testing.T) {
+	old := strings.Repeat("x\n", diffCellCap+1)
+	lines := diffLines(&old, "y\n")
+	removed := 0
+	added := 0
+	for _, line := range lines {
+		switch line.Op {
+		case diffDel:
+			removed++
+		case diffAdd:
+			added++
+		}
+	}
+	if removed != diffCellCap+1 || added != 1 {
+		t.Fatalf("removed/added = %d/%d, want %d/1", removed, added, diffCellCap+1)
+	}
+}
+
+func TestDiffLinesEmptyInputs(t *testing.T) {
+	empty := ""
+	if lines := diffLines(&empty, ""); len(lines) != 0 {
+		t.Fatalf("lines = %d, want 0", len(lines))
+	}
+	if lines := diffLines(nil, ""); len(lines) != 0 {
+		t.Fatalf("lines = %d, want 0", len(lines))
+	}
+}
+
+func TestDescribeTool(t *testing.T) {
+	cases := []struct {
+		name  string
+		value toolCallData
+		verb  string
+		title string
+	}{
+		{
+			name:  "mcp read",
+			value: toolCallData{Title: "mcp_workflow_workflow_read", Kind: "read", RawInput: json.RawMessage(`{"server":"workflow","tool":"workflow_read","arguments":{"path":"stages/01_research/CONTEXT.md"}}`)},
+			verb:  "read",
+			title: "Read stages/01_research/CONTEXT.md",
+		},
+		{
+			name:  "list",
+			value: toolCallData{Title: "mcp_workflow_workflow_ls", Kind: "search", RawInput: json.RawMessage(`{"server":"workflow","tool":"workflow_ls","arguments":{"path":"/tmp/flowtest/ws"}}`)},
+			verb:  "list",
+			title: "Listed /tmp/flowtest/ws",
+		},
+		{
+			name:  "run",
+			value: toolCallData{Name: "bash", Kind: "execute", RawInput: json.RawMessage(`{"command":"go test ./..."}`)},
+			verb:  "run",
+			title: "Ran `go test ./...`",
+		},
+		{
+			name:  "line range",
+			value: toolCallData{Name: "read_file", Kind: "read", RawInput: json.RawMessage(`{"path":"main.go","offset":10,"limit":20}`)},
+			verb:  "read",
+			title: "Read main.go (lines 10–29)",
+		},
+		{
+			name:  "search",
+			value: toolCallData{Name: "grep_search", Kind: "search", RawInput: json.RawMessage(`{"pattern":"func main","path":"src"}`)},
+			verb:  "search",
+			title: "Searched for `func main` in src",
+		},
+		{
+			name:  "edit",
+			value: toolCallData{Name: "edit_file", Kind: "edit", RawInput: json.RawMessage(`{"path":"main.go"}`)},
+			verb:  "edit",
+			title: "Edited main.go",
+		},
+		{
+			name:  "write",
+			value: toolCallData{Name: "write_file", Kind: "edit", RawInput: json.RawMessage(`{"path":"out.txt"}`)},
+			verb:  "write",
+			title: "Wrote out.txt",
+		},
+		{
+			name:  "delete",
+			value: toolCallData{Name: "delete", Kind: "delete", RawInput: json.RawMessage(`{"path":"tmp"}`)},
+			verb:  "delete",
+			title: "Deleted tmp",
+		},
+		{
+			name:  "fetch",
+			value: toolCallData{Name: "web_fetch", Kind: "fetch", RawInput: json.RawMessage(`{"url":"https://example.com"}`)},
+			verb:  "fetch",
+			title: "Fetched https://example.com",
+		},
+		{
+			name:  "web search",
+			value: toolCallData{Name: "web_search", Kind: "search", RawInput: json.RawMessage(`{"query":"golang"}`)},
+			verb:  "web",
+			title: `Searched the web for "golang"`,
+		},
+		{
+			name:  "workflow handoff",
+			value: toolCallData{Title: "mcp_workflow_workflow_handoff", Kind: "other", RawInput: json.RawMessage(`{"server":"workflow","tool":"workflow_handoff","arguments":{"outcome":"advance"}}`)},
+			verb:  "workflow",
+			title: "Handed off the stage (outcome: advance)",
+		},
+		{
+			name:  "human title",
+			value: toolCallData{Title: "Run the tests", Kind: "execute"},
+			verb:  "run",
+			title: "Run the tests",
+		},
+		{
+			name:  "unknown mcp tool",
+			value: toolCallData{Title: "mcp_github_get_file"},
+			verb:  "mcp",
+			title: "Called github › Get file",
+		},
+		{
+			name:  "unknown plain tool",
+			value: toolCallData{Name: "list_issues"},
+			verb:  "tool",
+			title: "Called List issues",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			verb, title := describeTool(tc.value)
+			if verb != tc.verb || title != tc.title {
+				t.Fatalf("describeTool = (%q, %q), want (%q, %q)", verb, title, tc.verb, tc.title)
+			}
+		})
+	}
+}
+
+func TestToolOutcome(t *testing.T) {
+	cases := []struct {
+		name    string
+		value   toolCallData
+		verb    string
+		outcome string
+		failed  bool
+	}{
+		{
+			name:    "failed run with exit code",
+			value:   toolCallData{Status: "failed", RawOutput: json.RawMessage(`{"exitCode":1,"stderr":"FAIL\nboom"}`)},
+			verb:    "run",
+			outcome: "failed (exit 1): FAIL",
+			failed:  true,
+		},
+		{
+			name:    "completed run exit zero",
+			value:   toolCallData{Status: "completed", RawOutput: json.RawMessage(`{"exitCode":0}`)},
+			verb:    "run",
+			outcome: "ok (exit 0)",
+			failed:  false,
+		},
+		{
+			name:    "completed run non zero",
+			value:   toolCallData{Status: "completed", RawOutput: json.RawMessage(`{"exitCode":2,"stderr":"bad"}`)},
+			verb:    "run",
+			outcome: "failed (exit 2): bad",
+			failed:  true,
+		},
+		{
+			name:    "completed non run",
+			value:   toolCallData{Status: "completed"},
+			verb:    "read",
+			outcome: "ok",
+			failed:  false,
+		},
+		{
+			name:    "running",
+			value:   toolCallData{Status: "in_progress"},
+			verb:    "run",
+			outcome: "",
+			failed:  false,
+		},
+		{
+			name:    "failed with content exit text",
+			value:   toolCallData{Status: "failed", Content: []toolContentData{{Content: &contentBlockData{Text: "boom\nexit code: 3"}}}},
+			verb:    "run",
+			outcome: "failed (exit 3): boom",
+			failed:  true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			outcome, failed := toolOutcome(tc.value, tc.verb)
+			if outcome != tc.outcome || failed != tc.failed {
+				t.Fatalf("toolOutcome = (%q, %t), want (%q, %t)", outcome, failed, tc.outcome, tc.failed)
+			}
+		})
+	}
+}
+
+func TestFirstSentence(t *testing.T) {
+	cases := []struct {
+		text  string
+		limit int
+		want  string
+	}{
+		{"The task is trivial, skip scouting. More text follows.", 160, "The task is trivial, skip scouting"},
+		{"First line\nsecond line", 160, "First line"},
+		{"Is it ready? Yes it is.", 160, "Is it ready"},
+		{"  padded  ", 160, "padded"},
+		{"", 160, ""},
+	}
+	for _, tc := range cases {
+		if got := firstSentence(tc.text, tc.limit); got != tc.want {
+			t.Fatalf("firstSentence(%q) = %q, want %q", tc.text, got, tc.want)
+		}
+	}
+	long := firstSentence(strings.Repeat("a", 400), 160)
+	if count := len([]rune(long)); count > 160 {
+		t.Fatalf("clipped sentence has %d runes, want <= 160", count)
+	}
+	if !strings.HasSuffix(long, "…") {
+		t.Fatalf("clipped sentence = %q, want ellipsis", long)
+	}
+}
+
+func TestHumanize(t *testing.T) {
+	cases := map[string]string{
+		"read_file":     "Read file",
+		"workflow_read": "Workflow read",
+		"":              "",
+	}
+	for input, want := range cases {
+		if got := humanize(input); got != want {
+			t.Fatalf("humanize(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestFirstLine(t *testing.T) {
+	if got := firstLine("\n  first  \nsecond"); got != "first" {
+		t.Fatalf("firstLine = %q, want first", got)
+	}
+	if got := firstLine("   "); got != "" {
+		t.Fatalf("firstLine = %q, want empty", got)
+	}
+}
+
+func addClosedRecord(t *testing.T, s *store, id string) *record {
+	t.Helper()
+	ch := make(chan core.Event)
+	rec := newRecord(ch, nil, id, core.Task{Text: id}, time.Now())
+	close(ch)
+	s.add(rec)
+	eventually(t, rec.isEnded)
+	return rec
+}
+
+func TestStoreListNewestFirst(t *testing.T) {
+	s := newStore(10)
+	defer s.close()
+	addClosedRecord(t, s, "run-1")
+	addClosedRecord(t, s, "run-2")
+	addClosedRecord(t, s, "run-3")
+	list := s.list()
+	if len(list) != 3 {
+		t.Fatalf("runs = %d, want 3", len(list))
+	}
+	for i, want := range []string{"run-3", "run-2", "run-1"} {
+		if list[i].runID != want {
+			t.Fatalf("run %d = %q, want %q", i, list[i].runID, want)
+		}
+	}
+}
+
+func TestStoreEvictsEndedRuns(t *testing.T) {
+	s := newStore(2)
+	addClosedRecord(t, s, "run-1")
+	addClosedRecord(t, s, "run-2")
+	addClosedRecord(t, s, "run-3")
+	eventually(t, func() bool {
+		list := s.list()
+		if len(list) != 2 {
+			return false
+		}
+		if _, ok := s.get("run-1"); ok {
+			return false
+		}
+		return list[0].runID == "run-3" && list[1].runID == "run-2"
+	})
+	s.close()
+}
+
+func TestStoreKeepsRunningRuns(t *testing.T) {
+	s := newStore(1)
+	ch := make(chan core.Event)
+	rec := newRecord(ch, nil, "run-live", core.Task{Text: "live"}, time.Now())
+	s.add(rec)
+	defer func() {
+		close(ch)
+		s.close()
+	}()
+	eventually(t, func() bool {
+		_, ok := s.get("run-live")
+		return ok
+	})
+	other := addClosedRecord(t, s, "run-done")
+	if _, ok := s.get(other.runID); !ok {
+		t.Fatal("closed run missing")
+	}
+	if _, ok := s.get("run-live"); !ok {
+		t.Fatal("running run evicted")
+	}
+}
+
+func TestStoreGetUnknown(t *testing.T) {
+	s := newStore(1)
+	defer s.close()
+	if _, ok := s.get("missing"); ok {
+		t.Fatal("expected miss")
 	}
 }
