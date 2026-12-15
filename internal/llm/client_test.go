@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -410,15 +411,47 @@ func TestCompleteMarksOpenRouterAnthropicContentParts(t *testing.T) {
 	if !marked(0) {
 		t.Fatalf("system prompt = %v, want a cache_control part", messages[0])
 	}
-	if !marked(3) {
-		t.Fatalf("last user message = %v, want a cache_control part", messages[3])
+	// The tail is cached by OpenRouter's top-level automatic breakpoint, so no
+	// message after the system prompt takes an explicit marker.
+	if marked(1) || marked(2) || marked(3) {
+		t.Fatalf("only the system prompt takes an explicit marker: %v", messages)
 	}
-	if marked(1) || marked(2) {
-		t.Fatalf("only the system prompt and last user message take a marker: %v", messages)
+	control, ok := srv.call(0).Body["cache_control"].(map[string]any)
+	if !ok || control["type"] != "ephemeral" {
+		t.Fatalf("top-level cache_control = %v, want an ephemeral automatic breakpoint", srv.call(0).Body["cache_control"])
 	}
-	control := messages[3].(map[string]any)["content"].([]any)[0].(map[string]any)["cache_control"].(map[string]any)
-	if control["type"] != "ephemeral" {
-		t.Fatalf("cache_control = %v", control)
+}
+
+// TestCompleteCachesTheOpenRouterToolLoopTail guards the tool-loop case: the
+// newest messages are tool results, which the automatic breakpoint covers
+// without a content part on a tool message.
+func TestCompleteCachesTheOpenRouterToolLoopTail(t *testing.T) {
+	srv, hts := newServer(t)
+	client := compatClient(hts.URL, spec.ProviderOpenRouter, nil)
+	if _, err := client.Complete(context.Background(), llm.ChatRequest{
+		Provider:       spec.ProviderOpenRouter,
+		Model:          "anthropic/claude-sonnet-4.5",
+		CacheRetention: "long",
+		Messages: []llm.Message{
+			{Role: "system", Content: "be brief"},
+			{Role: "user", Content: "go"},
+			{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "a", Name: "read", Arguments: `{}`}}},
+			{Role: "tool", ToolCallID: "a", Content: "result"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := srv.call(0).Body
+	control, ok := body["cache_control"].(map[string]any)
+	if !ok || control["ttl"] != "1h" {
+		t.Fatalf("top-level cache_control = %v, want the long retention on the automatic breakpoint", body["cache_control"])
+	}
+	messages := body["messages"].([]any)
+	if content, ok := messages[3].(map[string]any)["content"].(string); !ok || content != "result" {
+		t.Fatalf("tool message = %v, want plain string content", messages[3])
+	}
+	if _, ok := messages[1].(map[string]any)["content"].(string); !ok {
+		t.Fatalf("user message = %v, want plain string content", messages[1])
 	}
 }
 
@@ -1057,7 +1090,7 @@ func TestAnthropicReasoningEffortEnablesThinking(t *testing.T) {
 	}
 }
 
-func TestAnthropicCacheBreakpointsSkipToolResults(t *testing.T) {
+func TestAnthropicCacheBreakpointsFollowTheConversationTail(t *testing.T) {
 	srv, hts := newAnthropicServer(t)
 	req := anthropicRequest()
 	req.CacheRetention = "short"
@@ -1067,7 +1100,9 @@ func TestAnthropicCacheBreakpointsSkipToolResults(t *testing.T) {
 		{Role: "user", Content: "go"},
 		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "a", Name: "read", Arguments: `{"path":"a.go"}`}}},
 		{Role: "tool", ToolCallID: "a", Content: "first"},
+		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "b", Name: "read", Arguments: `{"path":"b.go"}`}, {ID: "c", Name: "read", Arguments: `{"path":"c.go"}`}}},
 		{Role: "tool", ToolCallID: "b", Content: "second"},
+		{Role: "tool", ToolCallID: "c", Content: "third"},
 	}
 	req.Tools = append(req.Tools, llm.ToolSpec{
 		Name:        "write",
@@ -1078,38 +1113,59 @@ func TestAnthropicCacheBreakpointsSkipToolResults(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := srv.call(0).Body
-	marked := 0
-	for _, raw := range body["system"].([]any) {
-		if _, ok := raw.(map[string]any)["cache_control"].(map[string]any); ok {
-			marked++
-		}
+	has := func(raw any) bool {
+		_, ok := raw.(map[string]any)["cache_control"].(map[string]any)
+		return ok
 	}
+	system := body["system"].([]any)
+	if !has(system[len(system)-1]) {
+		t.Fatalf("last system block = %v, want the prefix breakpoint", system[len(system)-1])
+	}
+	// Tools render before the system prompt, so the system marker covers them.
 	for _, raw := range body["tools"].([]any) {
-		if _, ok := raw.(map[string]any)["cache_control"].(map[string]any); ok {
-			marked++
+		if has(raw) {
+			t.Fatalf("tool %v carries a breakpoint the system marker already covers", raw)
 		}
 	}
-	for _, raw := range body["messages"].([]any) {
-		for _, block := range raw.(map[string]any)["content"].([]any) {
-			typed := block.(map[string]any)
-			control, ok := typed["cache_control"].(map[string]any)
-			if !ok {
-				continue
+	type position struct{ message, block int }
+	var marked []position
+	messages := body["messages"].([]any)
+	for i, raw := range messages {
+		for j, block := range raw.(map[string]any)["content"].([]any) {
+			if has(block) {
+				marked = append(marked, position{i, j})
 			}
-			if typed["type"] == "tool_result" {
-				t.Fatalf("a tool_result block carries cache_control: %v", typed)
-			}
-			if control["type"] != "ephemeral" {
-				t.Fatalf("cache_control = %v", control)
-			}
-			marked++
 		}
 	}
-	if marked > 4 {
-		t.Fatalf("cache breakpoints = %d, want at most 4", marked)
+	// Messages: user "go", assistant a, user [result a], assistant b+c,
+	// user [result b, result c]. The newest block writes this turn's entry and
+	// the previous user turn is where the last request wrote its entry.
+	want := []position{{2, 0}, {4, 1}}
+	if !slices.Equal(marked, want) {
+		t.Fatalf("message breakpoints = %v, want %v", marked, want)
 	}
-	if marked < 3 {
-		t.Fatalf("cache breakpoints = %d, want the system, tool and user anchors", marked)
+	if got := len(marked) + 1; got > 4 {
+		t.Fatalf("cache breakpoints = %d, want at most 4", got)
+	}
+}
+
+func TestAnthropicCacheMarksTheToolsWithoutASystemPrompt(t *testing.T) {
+	srv, hts := newAnthropicServer(t)
+	req := anthropicRequest()
+	req.CacheRetention = "short"
+	req.Messages = []llm.Message{{Role: "user", Content: "go"}}
+	req.Tools = append(req.Tools, llm.ToolSpec{Name: "write", Parameters: json.RawMessage(`{"type":"object","properties":{}}`)})
+	if _, err := anthropicClient(hts.URL).Complete(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	body := srv.call(0).Body
+	tools := body["tools"].([]any)
+	if _, ok := tools[len(tools)-1].(map[string]any)["cache_control"].(map[string]any); !ok {
+		t.Fatalf("last tool = %v, want the prefix breakpoint when there is no system prompt", tools[len(tools)-1])
+	}
+	content := body["messages"].([]any)[0].(map[string]any)["content"].([]any)
+	if _, ok := content[len(content)-1].(map[string]any)["cache_control"].(map[string]any); !ok {
+		t.Fatalf("only user block = %v, want the tail breakpoint", content[len(content)-1])
 	}
 }
 

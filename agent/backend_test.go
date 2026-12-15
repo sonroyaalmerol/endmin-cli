@@ -1223,15 +1223,19 @@ func requestBytes(request llm.ChatRequest) int64 {
 	return total
 }
 
-// generation is the trailing :g<n> segment of a cache key, which is what moves
-// when compaction rewrites the prompt. The provider segment changes on a model
-// switch, so comparing whole keys would not isolate the generation.
-func generation(cacheKey string) string {
-	index := strings.LastIndex(cacheKey, ":g")
-	if index < 0 {
-		return ""
+// sameCacheKey fails the test unless every request shares the first one's
+// cache key. Compaction leaves the system prompt and tool list unchanged, so the
+// key that routes the session to its cache must survive it.
+func sameCacheKey(t *testing.T, requests []llm.ChatRequest) {
+	t.Helper()
+	if len(requests) == 0 || requests[0].CacheKey == "" {
+		t.Fatalf("the first request carries no cache key: %+v", requests)
 	}
-	return cacheKey[index:]
+	for i, request := range requests {
+		if request.CacheKey != requests[0].CacheKey {
+			t.Fatalf("request %d cache key = %q, want %q across compaction", i, request.CacheKey, requests[0].CacheKey)
+		}
+	}
 }
 
 func TestPromptCompactsAndRetriesTheSameModelOnContextOverflow(t *testing.T) {
@@ -1261,12 +1265,7 @@ func TestPromptCompactsAndRetriesTheSameModelOnContextOverflow(t *testing.T) {
 	if got, want := requestBytes(requests[1]), requestBytes(requests[0]); got >= want {
 		t.Fatalf("retry messages are %d bytes, want fewer than the original %d", got, want)
 	}
-	if !strings.HasSuffix(requests[0].CacheKey, ":g0") {
-		t.Fatalf("first cache key = %q, want the :g0 generation", requests[0].CacheKey)
-	}
-	if !strings.HasSuffix(requests[1].CacheKey, ":g1") {
-		t.Fatalf("retry cache key = %q, want the compacted :g1 generation", requests[1].CacheKey)
-	}
+	sameCacheKey(t, requests)
 	for _, chunk := range chunkText(drain(sub), agent.EventMessageChunk) {
 		if strings.Contains(chunk, "Switched to") {
 			t.Fatalf("an overflow retry must not announce a model switch, got %q", chunk)
@@ -1313,12 +1312,13 @@ func TestPromptFailsOverWithoutCompactingOnANonOverflowRejection(t *testing.T) {
 		t.Fatalf("requests = %d, want 2", len(requests))
 	}
 	// A rejection that is not about the context window cannot be fixed by
-	// compacting, so no same-model retry happens and the generation stays put.
-	if generation(requests[1].CacheKey) != generation(requests[0].CacheKey) {
-		t.Fatalf("generation = %q, want it unchanged at %q", generation(requests[1].CacheKey), generation(requests[0].CacheKey))
+	// compacting, so the fallback replays the same history uncompacted.
+	if got, want := requestBytes(requests[1]), requestBytes(requests[0]); got != want {
+		t.Fatalf("fallback messages are %d bytes, want the uncompacted %d", got, want)
 	}
-	if !strings.HasSuffix(requests[1].CacheKey, ":g0") {
-		t.Fatalf("cache key = %q, want the :g0 generation", requests[1].CacheKey)
+	// The cache key follows the provider, whose cache is a different one.
+	if !strings.HasSuffix(requests[1].CacheKey, ":zai") {
+		t.Fatalf("fallback cache key = %q, want it scoped to the zai provider", requests[1].CacheKey)
 	}
 	if requests[1].Provider != "zai" || requests[1].Model != "glm-5" {
 		t.Fatalf("retry provider/model = %q/%q, want the zai/glm-5 fallback", requests[1].Provider, requests[1].Model)
@@ -1371,12 +1371,7 @@ func TestPromptCompactsProactivelyAtTheWatermark(t *testing.T) {
 	if len(requests) != 2 {
 		t.Fatalf("requests = %d, want 2", len(requests))
 	}
-	if !strings.HasSuffix(requests[0].CacheKey, ":g0") {
-		t.Fatalf("first cache key = %q, want the :g0 generation", requests[0].CacheKey)
-	}
-	if !strings.HasSuffix(requests[1].CacheKey, ":g1") {
-		t.Fatalf("second cache key = %q, want the compacted :g1 generation", requests[1].CacheKey)
-	}
+	sameCacheKey(t, requests)
 	toolOutput := ""
 	for _, message := range requests[1].Messages {
 		if message.Role == "tool" {

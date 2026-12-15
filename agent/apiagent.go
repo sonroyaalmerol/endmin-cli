@@ -125,9 +125,8 @@ type session struct {
 	// the history watermark: below 80% of the context window the prompt prefix
 	// stays byte-identical so the provider cache keeps hitting.
 	lastPromptTokens int64
-	// compactionGen grows on every history compaction. It scopes the prompt
-	// cache key, because a compacted prefix is a different prompt and must not
-	// be matched against the cache entry of the old one.
+	// compactionGen grows on every history compaction. The client reads it
+	// through the ACP compaction update to re-inject persistent memory.
 	compactionGen int
 	// callSeq mints session-scoped monotonic tool-call ids.
 	callSeq uint64
@@ -792,8 +791,8 @@ func (s *session) compactHistory(size int64) []llm.Message {
 	}
 	compacted = clipOversizedTurns(compacted, target)
 	if !slices.EqualFunc(compacted, s.history, sameMessage) {
-		// A compacted prefix is a different prompt, so the cache key has to
-		// move with it or the provider would match the old entry.
+		// The generation tells the client that the prompt it injected may be
+		// gone. It stays out of the cache key: see cacheKey.
 		s.compactionGen++
 	}
 	s.history = compacted
@@ -1126,10 +1125,9 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 			Messages:        messages,
 			Tools:           tools,
 			ReasoningEffort: effort,
-			// One cache key per session, provider and compaction generation:
-			// the system prompt, the tool list and the earlier turns are the
-			// prefix the provider can cache, and a compacted prefix is a
-			// different prompt that must not match the old entry.
+			// One cache key per session and provider: the system prompt,
+			// the tool list and the earlier turns are the prefix the
+			// provider can cache.
 			CacheKey:       s.cacheKey(provider),
 			CacheRetention: "short",
 		})
@@ -1170,12 +1168,15 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 	}
 }
 
-// cacheKey scopes the prompt cache key to the session, the provider and the
-// compaction generation.
+// cacheKey scopes the prompt cache key to the session and the provider. It
+// deliberately ignores the compaction generation. Providers match a cached
+// prefix byte for byte, so an entry for the old prompt can never answer the
+// compacted one; the key only routes the request to the machine that holds
+// the session's entries. Compaction keeps the system prompt, the tool list and
+// every message before the first placeholder unchanged, and a new key would
+// send the request away from the cache that still holds them.
 func (s *session) cacheKey(provider string) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return fmt.Sprintf("%s:%s:g%d", s.id, provider, s.compactionGen)
+	return fmt.Sprintf("%s:%s", s.id, provider)
 }
 
 // retryAfterHint extracts the delay a provider asked us to wait so the ledger

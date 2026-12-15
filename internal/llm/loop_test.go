@@ -324,21 +324,6 @@ func messageText(message map[string]any) string {
 	return ""
 }
 
-// cacheGeneration reads the g<gen> suffix the loop appends to its cache key.
-func cacheGeneration(t *testing.T, request map[string]any) int {
-	t.Helper()
-	key, _ := request["prompt_cache_key"].(string)
-	index := strings.LastIndex(key, ":g")
-	if index < 0 {
-		return -1
-	}
-	gen, err := strconv.Atoi(key[index+2:])
-	if err != nil {
-		t.Fatalf("cache key %q carries no generation", key)
-	}
-	return gen
-}
-
 func TestLoopCompactsHistoryUnderThePromptBudget(t *testing.T) {
 	workspace := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workspace, "big.txt"), []byte(strings.Repeat("a", 8<<10)+"\n"), 0o644); err != nil {
@@ -372,24 +357,16 @@ func TestLoopCompactsHistoryUnderThePromptBudget(t *testing.T) {
 		t.Fatalf("requests = %d, want %d", got, turns+1)
 	}
 
-	// The first request has nothing to compact yet.
-	if gen := cacheGeneration(t, srv.request(0)); gen != 0 {
-		t.Fatalf("first cache generation = %d, want 0", gen)
+	// Compaction keeps the system prompt and the task byte-identical, so the
+	// key that routes the run to its cache must not move when it happens.
+	key, _ := srv.request(0)["prompt_cache_key"].(string)
+	if key == "" {
+		t.Fatalf("first request carries no prompt_cache_key: %+v", srv.request(0))
 	}
-	compacted := false
-	previous := 0
 	for index := range turns + 1 {
-		gen := cacheGeneration(t, srv.request(index))
-		if gen < previous {
-			t.Fatalf("request %d cache generation went backwards: %d after %d", index, gen, previous)
+		if got, _ := srv.request(index)["prompt_cache_key"].(string); got != key {
+			t.Fatalf("request %d cache key = %q, want %q for the whole run", index, got, key)
 		}
-		if gen > 0 {
-			compacted = true
-		}
-		previous = gen
-	}
-	if !compacted {
-		t.Fatal("the cache key never moved past g0, so no compaction happened")
 	}
 
 	last := requestMessages(t, srv.request(turns))
@@ -427,7 +404,7 @@ func TestLoopCompactsHistoryUnderThePromptBudget(t *testing.T) {
 		t.Fatalf("last request holds no tool result: %+v", last)
 	}
 	if tools >= turns && !placeholder {
-		t.Fatalf("last request still holds every tool result unclipped: %d results, %+v", tools, last)
+		t.Fatalf("no compaction happened: the last request holds every tool result unclipped: %d results, %+v", tools, last)
 	}
 }
 

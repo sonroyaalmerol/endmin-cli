@@ -530,6 +530,7 @@ type wireRequest struct {
 	ReasoningEffort      string              `json:"reasoning_effort,omitempty"`
 	PromptCacheKey       string              `json:"prompt_cache_key,omitempty"`
 	PromptCacheRetention string              `json:"prompt_cache_retention,omitempty"`
+	CacheControl         *wireCacheControl   `json:"cache_control,omitempty"`
 	Stream               bool                `json:"stream,omitempty"`
 	StreamOptions        *wireStreamOptions  `json:"stream_options,omitempty"`
 }
@@ -585,9 +586,18 @@ func wireRequestFrom(req ChatRequest, compat providerCompat) wireRequest {
 		out.PromptCacheRetention = "24h"
 	}
 	marker := cacheMarker{enabled: compat.supportsCacheControl && retention != "none", retention: retention}
-	// Cache breakpoints only sit on stable prefix boundaries: the system prompt
-	// and the newest non-tool user turn. A tool result is never a boundary —
-	// its content changes on every call, so a breakpoint there never hits.
+	// The system prompt always takes an explicit marker, so the expensive
+	// shared prefix has a read point whatever happens later in the messages.
+	// Where the endpoint documents top-level automatic caching, that field
+	// caches the growing tail: it moves the breakpoint onto the last cacheable
+	// block every turn, tool results included, so each turn of a tool loop
+	// reads the previous one. Elsewhere the newest non-tool user turn takes the
+	// second marker, because an arbitrary endpoint may reject content parts on
+	// a tool message.
+	automatic := marker.enabled && compat.supportsAutomaticCache
+	if automatic {
+		out.CacheControl = marker.control()
+	}
 	lastSystem := -1
 	lastUser := -1
 	if marker.enabled {
@@ -598,7 +608,7 @@ func wireRequestFrom(req ChatRequest, compat providerCompat) wireRequest {
 					lastSystem = i
 				}
 			case "user":
-				if message.Content != "" {
+				if message.Content != "" && !automatic {
 					lastUser = i
 				}
 			}
@@ -732,7 +742,11 @@ type providerCompat struct {
 	supportsAnthropicCache bool
 	// supportsCacheControl enables OpenRouter cache_control content parts,
 	// which only Claude models accept.
-	supportsCacheControl         bool
+	supportsCacheControl bool
+	// supportsAutomaticCache enables OpenRouter's top-level cache_control,
+	// which places the conversation-tail breakpoint on the last cacheable
+	// block of every request.
+	supportsAutomaticCache       bool
 	supportsPromptCacheKey       bool
 	supportsPromptCacheRetention bool
 	// supportsReasoningEffort gates the reasoning_effort field: a provider
@@ -771,6 +785,7 @@ func resolveCompat(providerName string, provider spec.Provider, model string) pr
 		// OpenRouter only accepts cache_control content parts on Claude
 		// models; other models reject the marked content parts.
 		compat.supportsCacheControl = isAnthropicModel(model)
+		compat.supportsAutomaticCache = compat.supportsCacheControl
 		compat.supportsReasoningEffort = true
 	case name == spec.ProviderOpenAI || host == "api.openai.com":
 		compat.supportsPromptCacheKey = true

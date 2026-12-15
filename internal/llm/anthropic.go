@@ -148,22 +148,25 @@ func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool) (
 			if retention == "long" {
 				control.TTL = "1h"
 			}
-			// At most four breakpoints are allowed. Anchoring the system
-			// prompt, the tool list and the newest user turn covers the
-			// stable prefix plus everything the model just read. A tool_result
-			// block is never a breakpoint: its content changes on every call,
-			// so a marker there never hits the cache.
-			marked := 0
-			if len(out.System) > 0 && marked < maxCacheBreakpoints {
+			// The prompt renders tools, then system, then messages, so one
+			// marker on the last system block caches the tool list too; the
+			// tool list takes the marker only when there is no system prompt.
+			// The conversation tail takes two more: the last block of this
+			// request, which writes the entry the next turn reads, and the last
+			// block of the previous user turn, which is where the previous
+			// request wrote its entry. That second anchor is a guaranteed read
+			// point even when one turn appends more blocks than the 20-block
+			// lookback reaches. Both are usually tool_result blocks in a tool
+			// loop, and that is fine: an entry is keyed by the prefix up to the
+			// marker, and the next request repeats that prefix unchanged.
+			switch {
+			case len(out.System) > 0:
 				out.System[len(out.System)-1].CacheControl = control
-				marked++
-			}
-			if len(out.Tools) > 0 && marked < maxCacheBreakpoints {
+			case len(out.Tools) > 0:
 				out.Tools[len(out.Tools)-1].CacheControl = control
-				marked++
 			}
-			if i, j := out.lastCacheableUserBlock(); i >= 0 && marked < maxCacheBreakpoints {
-				out.Messages[i].Content[j].CacheControl = control
+			for _, anchor := range out.cacheAnchors() {
+				out.Messages[anchor[0]].Content[anchor[1]].CacheControl = control
 			}
 		}
 	}
@@ -212,22 +215,49 @@ func (r *anthropicRequest) appendAssistantBlocks(blocks []anthropicBlock) {
 	r.Messages = append(r.Messages, anthropicMessage{Role: "assistant", Content: blocks})
 }
 
-// lastCacheableUserBlock finds the newest user block that is not a tool
-// result. A tool_result arrives on every call, so a cache breakpoint on it
-// would never match; the last plain user turn is the real stable boundary.
-func (r anthropicRequest) lastCacheableUserBlock() (msg, block int) {
-	for i := len(r.Messages) - 1; i >= 0; i-- {
+// cacheAnchors returns the message and block indexes of the conversation-tail
+// cache breakpoints: the last markable block of the newest message, then the
+// last markable block of the user turn before the newest assistant turn. The
+// second is omitted when it does not exist or is the same block.
+func (r anthropicRequest) cacheAnchors() [][2]int {
+	anchors := make([][2]int, 0, 2)
+	last := len(r.Messages) - 1
+	if last < 0 {
+		return anchors
+	}
+	if block := lastMarkableBlock(r.Messages[last].Content); block >= 0 {
+		anchors = append(anchors, [2]int{last, block})
+	}
+	assistant := -1
+	for i := last; i >= 0; i-- {
+		if r.Messages[i].Role == "assistant" {
+			assistant = i
+			break
+		}
+	}
+	for i := assistant - 1; i >= 0; i-- {
 		if r.Messages[i].Role != "user" {
 			continue
 		}
-		content := r.Messages[i].Content
-		for j := len(content) - 1; j >= 0; j-- {
-			if content[j].Type != "tool_result" {
-				return i, j
-			}
+		if block := lastMarkableBlock(r.Messages[i].Content); block >= 0 {
+			anchors = append(anchors, [2]int{i, block})
 		}
+		break
 	}
-	return -1, -1
+	return anchors
+}
+
+// lastMarkableBlock returns the index of the newest block that may carry
+// cache_control. Thinking blocks cannot, so the search walks back past them.
+func lastMarkableBlock(content []anthropicBlock) int {
+	for j := len(content) - 1; j >= 0; j-- {
+		switch content[j].Type {
+		case "thinking", "redacted_thinking":
+			continue
+		}
+		return j
+	}
+	return -1
 }
 
 func anthropicToolInput(arguments string) json.RawMessage {

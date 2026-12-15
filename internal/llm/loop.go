@@ -186,10 +186,12 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 		messages = append(messages, Message{Role: "system", Content: l.SystemPrompt})
 	}
 	messages = append(messages, Message{Role: "user", Content: l.Prompt})
-	// One cache key per run: every turn of the run repeats the same prefix, so
-	// the provider can serve it from its prompt cache. The key is scoped by
-	// provider and by the compaction generation, because a compacted prefix is
-	// a different prompt and must not be matched against the old one.
+	// One cache key per run and provider: every turn of the run repeats the
+	// same prefix, so the provider can serve it from its prompt cache. The key
+	// ignores compaction on purpose. Providers match a prefix byte for byte, so
+	// an entry for the old prompt can never answer the compacted one, and the
+	// key only routes the request to the machine holding the run's entries,
+	// including the system prompt and task that compaction never touches.
 	runID := runCacheKey()
 	budget := l.PromptByteBudget
 	if budget <= 0 {
@@ -197,16 +199,15 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 	}
 	ids := &toolCallIDs{}
 	repairs := 0
-	generation := 0
 	cacheKey := func() string {
-		return fmt.Sprintf("%s:%s:g%d", runID, l.Model.Provider, generation)
+		return fmt.Sprintf("%s:%s", runID, l.Model.Provider)
 	}
 	wrapUpAt := maxTurns - max(minWrapUpTurns, maxTurns/10)
 	for turn := 0; turn < maxTurns; turn++ {
 		if turn == wrapUpAt && turn > 0 {
 			messages = append(messages, wrapUpNotice(maxTurns-turn))
 		}
-		messages, generation = compactHistory(messages, budget, generation)
+		messages = compactHistory(messages, budget)
 		response, err := l.call(ctx, messages, specs, nil, cacheKey())
 		if err != nil {
 			return spec.StageOutput{}, err
@@ -252,7 +253,7 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 	// Out of turns: ask for the submission, feeding each rejection back so a
 	// worker with useful findings is not discarded over one malformed answer.
 	for attempt := 0; attempt < maxForcedSubmits; attempt++ {
-		messages, generation = compactHistory(messages, budget, generation)
+		messages = compactHistory(messages, budget)
 		messages = append(messages, submitNudge())
 		forced, err := l.call(ctx, messages, specs, forcedSubmitChoice(), cacheKey())
 		if err != nil {
@@ -483,24 +484,19 @@ func (ids *toolCallIDs) mint() string {
 // the tool output of the older turns with a placeholder, which leaves every role
 // and every tool_call_id pair intact, and then drops the oldest complete turn
 // groups when the prompt is still too large. The system prompt, the initial task
-// and the newest turns are always retained. The generation counter grows
-// whenever the prompt changes, because a compacted prefix is a different prompt
-// and must not be matched against a cache entry of the old one.
-func compactHistory(messages []Message, budget, generation int) ([]Message, int) {
+// and the newest turns are always retained. A single turn still over budget
+// after both passes has its largest message clipped.
+func compactHistory(messages []Message, budget int) []Message {
 	if budget <= 0 || len(messages) == 0 || messageBytes(messages) <= budget {
-		return messages, generation
+		return messages
 	}
-	out, changed := clipOldToolOutput(messages, compactRecentTurns)
+	out, _ := clipOldToolOutput(messages, compactRecentTurns)
 	if messageBytes(out) > budget {
 		if trimmed, dropped := dropOldTurns(out, budget); dropped {
-			out, changed = trimmed, true
+			out = trimmed
 		}
 	}
-	out = clipOversizedMessages(out, budget)
-	if !changed {
-		return messages, generation
-	}
-	return out, generation + 1
+	return clipOversizedMessages(out, budget)
 }
 
 // clipOldToolOutput replaces the content of every tool message that predates the
