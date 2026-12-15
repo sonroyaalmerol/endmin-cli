@@ -368,6 +368,7 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 		lastLog = stamp
 		logPath := filepath.Join(LogDirectory(w.deps.Store.AgentDir), fmt.Sprintf(ImplementLogFmt, stamp))
 		feed = CreateFeed(host, w.deps.Widgets, fmt.Sprintf(ImplementerFeedLabelFmt, candidate), logPath, onUpdate)
+		feed.SetModel(candidate)
 		if note := skillNote(skillSel); note != "" {
 			feed.Add(note)
 		}

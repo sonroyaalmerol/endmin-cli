@@ -1,11 +1,13 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/core"
+	"slices"
 	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 func applyEvent(c *Chat, ev core.Event) bool {
@@ -169,8 +171,12 @@ func (a *ui) events(evs []core.Event) tea.Cmd {
 			checkpoint = true
 		}
 	}
-	cmds := make([]tea.Cmd, 0, 3)
+	cmds := make([]tea.Cmd, 0, 4)
 	if cmd := a.commitCmd(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
+	turnEnded := slices.ContainsFunc(evs, func(ev core.Event) bool { return ev.Type == eventTurnEnd })
+	if cmd := a.refreshQuota(turnEnded, false); cmd != nil {
 		cmds = append(cmds, cmd)
 	}
 	if checkpoint {
@@ -199,6 +205,10 @@ func (a *ui) handleEvent(ev core.Event) {
 		}
 	}
 	switch ev.Type {
+	case eventWorkerActivity:
+		if value, ok := data.(workerActivityData); ok && value.Model != "" {
+			a.workerModel = value.Model
+		}
 	case eventTurnStart:
 		if value, ok := data.(turnStartData); ok && value.Model != "" {
 			a.applyActiveModel(ev.SessionID, value.Model)
@@ -540,6 +550,7 @@ type statusData struct {
 type workerActivityData struct {
 	Worker  string `json:"worker"`
 	Label   string `json:"label"`
+	Model   string `json:"model"`
 	Done    bool   `json:"done"`
 	Summary string `json:"summary"`
 	Kind    string `json:"kind"`

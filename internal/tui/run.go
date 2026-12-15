@@ -363,6 +363,7 @@ type exitArmExpiredMsg struct{}
 type Backend interface {
 	StartRun(ctx context.Context, task core.Task) (Runner, error)
 	Models(ctx context.Context) ([]core.Model, error)
+	Quota(ctx context.Context, models []string, fresh bool) ([]core.Quota, error)
 }
 
 type Runner interface {
@@ -399,6 +400,10 @@ func (b coreBackend) StartRun(ctx context.Context, task core.Task) (Runner, erro
 
 func (b coreBackend) Models(ctx context.Context) ([]core.Model, error) {
 	return b.core.Models(ctx)
+}
+
+func (b coreBackend) Quota(ctx context.Context, models []string, fresh bool) ([]core.Quota, error) {
+	return b.core.Quota(ctx, models, fresh)
 }
 
 var _ Runner = (*core.Run)(nil)

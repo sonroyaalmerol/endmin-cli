@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
+	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestToolKind(t *testing.T) {
@@ -536,5 +540,106 @@ func TestVirtualFSReadAndWrite(t *testing.T) {
 	}
 	if _, err := runtime.readTextFile(context.Background(), acp.ReadTextFileParams{SessionID: "s1", Path: filepath.Join(agentDir, "workflows", "endmin", "missing.md")}); err == nil {
 		t.Fatal("a missing virtual file must not fall through to the disk read")
+	}
+}
+
+// agyUsageJSON is the shape `agy usage --json` printed for a real account.
+const agyUsageJSON = `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[` +
+	`{"name":"Gemini Models","description":"Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Orchestrator (Neon), Orchestrator (Carbon)","buckets":[` +
+	`{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.538,"reset_time":"2026-12-19T22:12:06Z"},` +
+	`{"id":"gemini-5h","window":"5h","remaining_fraction":0.867,"reset_time":"2026-12-15T05:03:46Z"}]},` +
+	`{"name":"Claude and GPT models","description":"Models within this group: Claude Opus 5.5, Claude Sonnet 5.5","buckets":[` +
+	`{"id":"3p-weekly","window":"weekly","remaining_fraction":1},{"id":"3p-5h","window":"5h","remaining_fraction":1}]}]}}}`
+
+func TestAgyQuotaMatchesModelIdsToTheirGroup(t *testing.T) {
+	groups, err := parseAgyQuota([]byte(agyUsageJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"gemini-4-neon-high":           "Gemini Models",
+		"gemini-pro-orchestrator-neon": "Gemini Models",
+		// Listed only as "Orchestrator (Carbon)": the group name's family word
+		// still places it.
+		"gemini-pro-orchestrator": "Gemini Models",
+		"claude-opus-5-5-low":     "Claude and GPT models",
+		"gpt-6-mini":              "Claude and GPT models",
+	}
+	for id, want := range cases {
+		group, ok := QuotaFor(groups, id)
+		if !ok || group.Name != want {
+			t.Errorf("QuotaFor(%q) = %q, %v; want %q", id, group.Name, ok, want)
+		}
+	}
+	if _, ok := QuotaFor(groups, "llama-5"); ok {
+		t.Error("a model of no listed family must have no quota")
+	}
+	gemini, _ := QuotaFor(groups, "gemini-4-neon-high")
+	if len(gemini.Buckets) != 2 || gemini.Buckets[1].Window != "5h" || gemini.Buckets[1].Remaining != 0.867 || gemini.Buckets[1].Reset.IsZero() {
+		t.Fatalf("buckets = %+v", gemini.Buckets)
+	}
+}
+
+type quotaDoer func(*http.Request) (*http.Response, error)
+
+func (d quotaDoer) Do(req *http.Request) (*http.Response, error) { return d(req) }
+
+type quotaSecrets map[string]string
+
+func (s quotaSecrets) Secret(name string) (string, bool, error) {
+	value, ok := s[name]
+	return value, ok, nil
+}
+
+func TestAPIQuotaReadsEachPlanEndpoint(t *testing.T) {
+	cases := []struct {
+		name, baseURL, wantURL, body string
+		want                         []QuotaBucket
+	}{
+		{
+			name:    "ollama-cloud",
+			baseURL: "https://ollama.com/v1",
+			wantURL: "https://ollama.com/api/balance",
+			body:    `{"included":{"session":{"remaining_percent":96.5,"resets_at":"2026-12-15T07:00:00Z"},"weekly":{"remaining_percent":69.4,"resets_at":"2026-12-21T00:00:00Z"}},"purchased":{"balance_usd":0}}`,
+			want:    []QuotaBucket{{Window: "session", Remaining: 0.965}, {Window: "weekly", Remaining: 0.694}},
+		},
+		{
+			name:    "opencode-go",
+			baseURL: "https://opencode.ai/inference/go/v1",
+			wantURL: "https://opencode.ai/zen/go/v1/usage",
+			body:    `{"usage":{"rolling":{"status":"ok","percent":98,"resetsAt":"2026-10-07T22:03:52.000Z"},"weekly":{"status":"ok","percent":39,"resetsAt":"2026-10-12T00:00:00.000Z"},"monthly":{"status":"ok","percent":19,"resetsAt":"2026-10-22T18:11:46.000Z"}}}`,
+			want:    []QuotaBucket{{Window: "5h", Remaining: 0.02}, {Window: "weekly", Remaining: 0.61}, {Window: "monthly", Remaining: 0.81}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doer := quotaDoer(func(req *http.Request) (*http.Response, error) {
+				if req.URL.String() != tc.wantURL || req.Header.Get("Authorization") != "Bearer k-"+tc.name {
+					t.Errorf("request = %s %q", req.URL, req.Header.Get("Authorization"))
+				}
+				return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})
+			backend := newAPIBackend(tc.name, spec.Provider{BaseURL: tc.baseURL}, spec.ModelConfig{}, BackendPolicy{}, t.TempDir(), quotaSecrets{"provider/" + tc.name: "k-" + tc.name}, doer, nil)
+			groups, err := backend.Quota(context.Background())
+			if err != nil || len(groups) != 1 {
+				t.Fatalf("groups = %+v, err = %v", groups, err)
+			}
+			got := groups[0].Buckets
+			if len(got) != len(tc.want) {
+				t.Fatalf("buckets = %+v", got)
+			}
+			for i, want := range tc.want {
+				if got[i].Window != want.Window || math.Abs(got[i].Remaining-want.Remaining) > 1e-9 || got[i].Reset.IsZero() {
+					t.Errorf("bucket %d = %+v, want %+v", i, got[i], want)
+				}
+			}
+		})
+	}
+	other := newAPIBackend("zai", spec.Provider{BaseURL: "https://api.z.ai/v1"}, spec.ModelConfig{}, BackendPolicy{}, t.TempDir(), nil, quotaDoer(func(*http.Request) (*http.Response, error) {
+		t.Fatal("a provider without a plan endpoint must not be called")
+		return nil, nil
+	}), nil)
+	if groups, err := other.Quota(context.Background()); err != nil || groups != nil {
+		t.Fatalf("other provider = %+v, %v", groups, err)
 	}
 }

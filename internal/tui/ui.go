@@ -148,6 +148,9 @@ type ui struct {
 	branch      string
 	stage       string
 	usage       *usageData
+	quota       []core.Quota
+	quotaKey    string
+	workerModel string
 	expandTools bool
 	hideThink   bool
 	exitArmed   bool
@@ -245,7 +248,7 @@ func Run(ctx context.Context, opts Options, in io.Reader, out io.Writer) error {
 }
 
 func (m Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.ui.ed.focus(), m.ui.loadModels(), m.ui.loadFiles()}
+	cmds := []tea.Cmd{m.ui.ed.focus(), m.ui.loadModels(), m.ui.loadFiles(), m.ui.refreshQuota(false, false)}
 	if resume := m.ui.initialResume(); resume != nil {
 		cmds = append(cmds, resume)
 	}
@@ -327,6 +330,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ui.clearTransition()
 		m.ui.syncWork()
 		m.ui.notice("error", msg.err.Error())
+		return m, m.ui.commitCmd()
+	case quotaMsg:
+		m.ui.applyQuota(msg)
 		return m, m.ui.commitCmd()
 	case modelsMsg:
 		if msg.gen != m.ui.modelsGen {
@@ -460,6 +466,8 @@ func (a *ui) local(name, arg string) tea.Cmd {
 		return a.copyCommand()
 	case "/hotkeys":
 		return a.hotkeysCommand()
+	case "/usage":
+		return a.refreshQuota(true, true)
 	case "/mouse":
 		a.mouse = !a.mouse
 		state := "off"

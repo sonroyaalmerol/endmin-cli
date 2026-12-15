@@ -95,6 +95,7 @@ type Feed struct {
 	onUpdate   Update
 	id         string
 	label      string
+	model      string
 	path       string
 	started    time.Time
 	recent     []string
@@ -140,6 +141,14 @@ func CreateFeed(ui spec.UI, widgets *Widgets, label, logPath string, onUpdate Up
 	return f
 }
 
+// SetModel records the model key the worker runs on, so its live steps can
+// say which model they draw from.
+func (f *Feed) SetModel(key string) {
+	f.mu.Lock()
+	f.model = key
+	f.mu.Unlock()
+}
+
 func (f *Feed) Path() string {
 	return f.path
 }
@@ -181,6 +190,7 @@ type WorkerSink interface {
 type WorkerActivity struct {
 	Worker  string `json:"worker"`
 	Label   string `json:"label"`
+	Model   string `json:"model,omitempty"`
 	Done    bool   `json:"done,omitempty"`
 	Summary string `json:"summary,omitempty"`
 	llm.LoopEvent
@@ -211,7 +221,9 @@ func (f *Feed) sendActivity(activity WorkerActivity) {
 	if !ok {
 		return
 	}
-	activity.Worker, activity.Label = f.id, f.label
+	f.mu.Lock()
+	activity.Worker, activity.Label, activity.Model = f.id, f.label, f.model
+	f.mu.Unlock()
 	sink.WorkerActivity(activity)
 }
 

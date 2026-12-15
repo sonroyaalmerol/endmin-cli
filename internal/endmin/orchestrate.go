@@ -349,6 +349,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			workerLabel = LabelScout
 		}
 		feed = CreateFeed(host, w.deps.Widgets, workerLabel+" "+modelID, StandaloneLogPath(store.AgentDir, time.Now(), workerRole), onUpdate)
+		feed.SetModel(candidate)
 		if note := skillNote(skillSel); note != "" {
 			feed.Add(note)
 		}

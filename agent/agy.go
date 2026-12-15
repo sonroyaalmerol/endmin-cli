@@ -4,10 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io"
 	"io/fs"
 	"os"
@@ -19,6 +18,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const AgyAgentName = "endmin"
@@ -616,4 +619,103 @@ func exitCode(err error) (int, bool) {
 		return exitError.ExitCode(), true
 	}
 	return 0, false
+}
+
+// QuotaGroup is one agy quota pool: models in it share each bucket.
+type QuotaGroup struct {
+	Name    string
+	Models  []string
+	Buckets []QuotaBucket
+}
+
+// QuotaBucket is one rolling limit of a quota group.
+type QuotaBucket struct {
+	Window    string    `json:"window"`
+	Remaining float64   `json:"remaining_fraction"`
+	Reset     time.Time `json:"reset_time"`
+}
+
+// QuotaSource is a backend that can report account quota.
+type QuotaSource interface {
+	Quota(ctx context.Context) ([]QuotaGroup, error)
+}
+
+var _ QuotaSource = (*antigravityBackend)(nil)
+
+// agyGroupModelsPrefix introduces the model list in a group description.
+const agyGroupModelsPrefix = "Models within this group:"
+
+// Quota asks agy for the account's quota, the data behind its usage command.
+func (b *antigravityBackend) Quota(ctx context.Context) ([]QuotaGroup, error) {
+	if ok, why := b.allowed(); !ok {
+		return nil, fmt.Errorf("backend: %s: %s", b.name, why)
+	}
+	out, err := agyCatalogRunner{backend: b}.RunCommand(ctx, "", []string{"usage", "--json"})
+	if err != nil {
+		return nil, fmt.Errorf("backend: %s: agy usage: %w", b.name, err)
+	}
+	return parseAgyQuota([]byte(out.Stdout))
+}
+
+func parseAgyQuota(data []byte) ([]QuotaGroup, error) {
+	var report struct {
+		Command struct {
+			Data struct {
+				Groups []struct {
+					Name        string        `json:"name"`
+					Description string        `json:"description"`
+					Buckets     []QuotaBucket `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal(data, &report); err != nil {
+		return nil, fmt.Errorf("agy usage: %w", err)
+	}
+	groups := make([]QuotaGroup, 0, len(report.Command.Data.Groups))
+	for _, group := range report.Command.Data.Groups {
+		var models []string
+		if _, list, ok := strings.Cut(group.Description, agyGroupModelsPrefix); ok {
+			for _, name := range strings.Split(list, ",") {
+				if name = strings.TrimSpace(name); name != "" {
+					models = append(models, name)
+				}
+			}
+		}
+		groups = append(groups, QuotaGroup{Name: group.Name, Models: models, Buckets: group.Buckets})
+	}
+	return groups, nil
+}
+
+// QuotaFor finds the group a model id draws from: a group listing the model's
+// name first, then a group whose own name names the model's family.
+func QuotaFor(groups []QuotaGroup, modelID string) (QuotaGroup, bool) {
+	// A provider with one plan-wide pool, like Ollama Cloud, lists no models.
+	if len(groups) == 1 && len(groups[0].Models) == 0 {
+		return groups[0], true
+	}
+	id := quotaSlug(modelID)
+	for _, group := range groups {
+		for _, name := range group.Models {
+			if slug := quotaSlug(name); slug != "" && strings.Contains(id, slug) {
+				return group, true
+			}
+		}
+	}
+	for _, group := range groups {
+		for _, word := range strings.Fields(strings.ToLower(group.Name)) {
+			if word != "models" && word != "and" && strings.Contains(id, quotaSlug(word)) {
+				return group, true
+			}
+		}
+	}
+	return QuotaGroup{}, false
+}
+
+// quotaSlug lowercases a name and joins its words with dashes, the shape agy
+// gives its model ids: "Claude Opus 5.5" becomes "claude-opus-5-5".
+func quotaSlug(name string) string {
+	return strings.Join(strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}), "-")
 }

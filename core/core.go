@@ -6,14 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -23,6 +15,15 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -75,6 +76,79 @@ type Core struct {
 	// instead of building a new catalog — and a new subprocess — per request.
 	agyCatalogOnce sync.Once
 	agyCatalog     *spec.AgyCatalog
+
+	// quota caches each provider's quota report, so a footer refreshing
+	// after every turn does not run the provider's usage command each time.
+	quotaMu sync.Mutex
+	quota   map[string]quotaReport
+}
+
+// quotaTTL is how long a provider's quota report is reused.
+const quotaTTL = time.Minute
+
+type quotaReport struct {
+	groups  []agent.QuotaGroup
+	fetched time.Time
+}
+
+// Quota is the account quota a model draws from.
+type Quota struct {
+	Model   string
+	Group   string
+	Buckets []agent.QuotaBucket
+}
+
+// Quota reports the quota each model draws from. Models whose provider has
+// no quota, or that match no quota group, are left out; a provider that fails
+// does not hide the others, and its error is returned with what was found.
+// fresh skips the cached reports.
+func (c *Core) Quota(ctx context.Context, models []string, fresh bool) ([]Quota, error) {
+	if ctx == nil {
+		return nil, ErrNilContext
+	}
+	cfg, err := c.modelConfigOrFile()
+	if err != nil {
+		return nil, err
+	}
+	registry := c.registry(cfg)
+	out := make([]Quota, 0, len(models))
+	var errs []error
+	for _, model := range models {
+		backend, ref, err := registry.Resolve(model)
+		if err != nil {
+			continue
+		}
+		source, ok := backend.(agent.QuotaSource)
+		if !ok {
+			continue
+		}
+		groups, err := c.quotaGroups(ctx, backend.Name(), source, fresh)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if group, ok := agent.QuotaFor(groups, ref.ID); ok {
+			out = append(out, Quota{Model: model, Group: backend.Name() + "/" + group.Name, Buckets: group.Buckets})
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
+func (c *Core) quotaGroups(ctx context.Context, provider string, source agent.QuotaSource, fresh bool) ([]agent.QuotaGroup, error) {
+	c.quotaMu.Lock()
+	defer c.quotaMu.Unlock()
+	if report, ok := c.quota[provider]; ok && !fresh && time.Since(report.fetched) < quotaTTL {
+		return report.groups, nil
+	}
+	groups, err := source.Quota(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if c.quota == nil {
+		c.quota = map[string]quotaReport{}
+	}
+	c.quota[provider] = quotaReport{groups: groups, fetched: time.Now()}
+	return groups, nil
 }
 
 type Run struct {

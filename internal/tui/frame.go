@@ -1,14 +1,19 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"fmt"
-	"github.com/charmbracelet/x/ansi"
+	"math"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 func (a *ui) header() string {
@@ -574,6 +579,7 @@ func (a *ui) footerState() footerState {
 		primary:  a.primary,
 		effort:   a.effort,
 		usage:    usage,
+		quota:    a.quota,
 		statuses: a.statuses,
 	}
 }
@@ -587,6 +593,7 @@ type footerState struct {
 	primary    string
 	effort     string
 	usage      *usageData
+	quota      []core.Quota
 	statuses   map[string]string
 	hideStatus bool
 }
@@ -597,7 +604,14 @@ func (f footerState) render(lay Layout, st Styles) string {
 	if lay.Short {
 		lines = append(lines, f.shortLine(content, st))
 	} else {
-		lines = append(lines, f.cwdLine(lay.Compact, content, st))
+		// Quota sits right of the cwd, which has the spare room; on a width
+		// too narrow for both the cwd wins.
+		quota := f.quotaText(st)
+		cwdWidth := content - ansi.StringWidth(quota) - ColumnGap
+		if quota == "" || cwdWidth < minCwdColumns {
+			quota, cwdWidth = "", content
+		}
+		lines = append(lines, Columns(f.cwdLine(lay.Compact, cwdWidth, st), quota, content))
 		if stats := f.statsLine(lay.Compact, content, st); stats != "" {
 			lines = append(lines, stats)
 		}
@@ -679,10 +693,10 @@ func (f footerState) statsLeft(st Styles) string {
 	left := st.Footer.Stats.Render(strings.Join(parts, " "))
 	text, style := f.context(st)
 	context := style.Render(text)
-	if len(parts) == 0 {
-		return context
+	if len(parts) > 0 {
+		context = left + " " + context
 	}
-	return left + " " + context
+	return context
 }
 
 func (f footerState) context(st Styles) (string, lipgloss.Style) {
@@ -876,4 +890,123 @@ func Columns(left, right string, width int) string {
 		padding = ColumnGap
 	}
 	return left + strings.Repeat(" ", padding) + right
+}
+
+// quotaMsg carries a quota report; explicit marks a /usage request, which
+// says so when there is nothing to show.
+type quotaMsg struct {
+	key      string
+	quota    []core.Quota
+	err      error
+	explicit bool
+}
+
+// quotaModels are the models whose plan quota the footer shows: the primary
+// and the model the latest worker ran on.
+func (a *ui) quotaModels() []string {
+	primary := a.primary
+	if primary == "" {
+		primary = a.model
+	}
+	models := make([]string, 0, 2)
+	for _, model := range []string{primary, a.workerModel} {
+		if model != "" && !slices.Contains(models, model) {
+			models = append(models, model)
+		}
+	}
+	return models
+}
+
+// refreshQuota asks for quota when the models changed, when due (after a
+// turn spent some), or when the user asked; fresh bypasses the cache.
+func (a *ui) refreshQuota(due, explicit bool) tea.Cmd {
+	models := a.quotaModels()
+	key := strings.Join(models, ",")
+	if key == a.quotaKey && !due && !explicit {
+		return nil
+	}
+	a.quotaKey = key
+	if len(models) == 0 || a.opts.Backend == nil {
+		if explicit {
+			a.notice("info", "no model selected yet")
+		}
+		return nil
+	}
+	backend, ctx := a.opts.Backend, a.ctx
+	return func() tea.Msg {
+		quota, err := backend.Quota(ctx, models, explicit)
+		return quotaMsg{key: key, quota: quota, err: err, explicit: explicit}
+	}
+}
+
+func (a *ui) applyQuota(msg quotaMsg) {
+	if msg.key == a.quotaKey {
+		a.quota = msg.quota
+	}
+	if !msg.explicit {
+		return
+	}
+	switch {
+	case msg.err != nil:
+		a.notice("warning", "usage: "+msg.err.Error())
+	case len(msg.quota) == 0:
+		a.notice("info", "usage: these models' providers report no plan quota")
+	}
+}
+
+// quotaWindowRank orders windows shortest first, unknown ones last.
+func quotaWindowRank(window string) int {
+	if rank := slices.Index([]string{"5h", "session", "weekly", "monthly"}, window); rank >= 0 {
+		return rank
+	}
+	return 4
+}
+
+// minCwdColumns is the narrowest cwd the footer keeps next to the quota.
+const minCwdColumns = 20
+
+// quotaWindowLabels shortens bucket windows for the footer.
+var quotaWindowLabels = map[string]string{"session": "5h", "weekly": "wk", "monthly": "mo"}
+
+// quotaText renders the share of each plan limit used, primary first; a
+// worker drawing from another pool gets its own labelled segment.
+func (f footerState) quotaText(st Styles) string {
+	if len(f.quota) == 0 {
+		return ""
+	}
+	groups := make([]core.Quota, 0, len(f.quota))
+	for _, quota := range f.quota {
+		if !slices.ContainsFunc(groups, func(seen core.Quota) bool { return seen.Group == quota.Group }) {
+			groups = append(groups, quota)
+		}
+	}
+	segments := make([]string, 0, len(groups))
+	for _, quota := range groups {
+		parts := make([]string, 0, len(quota.Buckets)+1)
+		if len(groups) > 1 {
+			_, id, _ := strings.Cut(quota.Model, "/")
+			parts = append(parts, st.Footer.Stats.Render(id))
+		}
+		buckets := slices.Clone(quota.Buckets)
+		slices.SortStableFunc(buckets, func(a, b agent.QuotaBucket) int {
+			return quotaWindowRank(a.Window) - quotaWindowRank(b.Window)
+		})
+		for _, bucket := range buckets {
+			label := bucket.Window
+			if short, ok := quotaWindowLabels[label]; ok {
+				label = short
+			}
+			used := int(math.Round((1 - bucket.Remaining) * 100))
+			style := st.Footer.Stats
+			switch {
+			case used >= 90:
+				style = st.Footer.Error
+			case used >= 70:
+				style = st.Footer.Warning
+			}
+			parts = append(parts, style.Render(fmt.Sprintf("%s %d%%", label, used)))
+		}
+		segments = append(segments, strings.Join(parts, " "))
+	}
+	return strings.Join(segments, st.Footer.Stats.Render(" │ "))
 }

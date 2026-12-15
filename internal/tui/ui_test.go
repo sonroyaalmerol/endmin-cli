@@ -17,6 +17,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
@@ -1000,6 +1002,8 @@ type fakeBackend struct {
 	models     []core.Model
 	modelsErr  error
 	modelsCall int
+	quota      []core.Quota
+	quotaAsked [][]string
 }
 
 func (b *fakeBackend) StartRun(ctx context.Context, task core.Task) (Runner, error) {
@@ -1017,6 +1021,19 @@ func (b *fakeBackend) Models(ctx context.Context) ([]core.Model, error) {
 	defer b.mu.Unlock()
 	b.modelsCall++
 	return b.models, b.modelsErr
+}
+
+func (b *fakeBackend) Quota(ctx context.Context, models []string, fresh bool) ([]core.Quota, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.quotaAsked = append(b.quotaAsked, slices.Clone(models))
+	var out []core.Quota
+	for _, quota := range b.quota {
+		if slices.Contains(models, quota.Model) {
+			out = append(out, quota)
+		}
+	}
+	return out, nil
 }
 
 func (b *fakeBackend) starts() []core.Task {
@@ -1513,5 +1530,32 @@ func TestIntegrationRealCoreRun(t *testing.T) {
 	}
 	if !strings.Contains(committed, "Hello from the agent") {
 		t.Fatalf("committed = %q", committed)
+	}
+}
+
+func TestFooterShowsQuotaForThePrimaryAndTheLatestWorkerModel(t *testing.T) {
+	m, backend, _ := newTestApp(t)
+	backend.quota = []core.Quota{
+		{Model: "test/one", Group: "test/plan", Buckets: []agent.QuotaBucket{{Window: "5h", Remaining: 0.87}, {Window: "weekly", Remaining: 0.2}}},
+		{Model: "agy/gemini-4-neon", Group: "agy/Gemini", Buckets: []agent.QuotaBucket{{Window: "5h", Remaining: 0.5}}},
+	}
+	m = startTestRun(t, m)
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventWorkerActivity, Data: endmin.WorkerActivity{Worker: "w1", Label: "Scout", Model: "agy/gemini-4-neon", LoopEvent: llm.LoopEvent{Kind: llm.LoopText, Text: "hi"}}}})
+
+	backend.mu.Lock()
+	asked := backend.quotaAsked[len(backend.quotaAsked)-1]
+	backend.mu.Unlock()
+	if !slices.Equal(asked, []string{"test/one", "agy/gemini-4-neon"}) {
+		t.Fatalf("quota asked for %q, want the primary and the worker model", asked)
+	}
+	footer := m.footerState().render(m.lay, m.st)
+	text := stripped(footer)
+	for _, want := range []string{"5h 13% wk 80%", "5h 50%", "│"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("footer = %q, want %q", text, want)
+		}
+	}
+	if !strings.Contains(footer, m.st.Footer.Warning.Render("wk 80%")) {
+		t.Fatalf("footer = %q, want a nearly spent limit in the warning style", footer)
 	}
 }
