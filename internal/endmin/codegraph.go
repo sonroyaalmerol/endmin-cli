@@ -31,7 +31,7 @@ const (
 	ToolCodeSymbolsLabel    = "Search code graph symbols"
 	ToolCodeSymbolsDesc     = "Search the static code graph for declarations whose name or id starts with, or contains, the query. Returns file, line span, kind and symbol id."
 	ToolCodeDefinitionLabel = "Locate a code definition"
-	ToolCodeDefinitionDesc  = "Resolve a symbol to its declaration with file and line span from the static code graph. Accepts a bare name, a package-qualified name or a full declaration id."
+	ToolCodeDefinitionDesc  = "Resolve a symbol to its declaration with file and line span from the static code graph. Accepts a bare name, a package-qualified name or a full declaration id. With body true it also returns the declaration's source lines: read one function this way instead of its whole file."
 	ToolCodeCallersLabel    = "Find code callers"
 	ToolCodeCallersDesc     = "List the transitive callers of a symbol from the static code graph, up to depth 5. Every edge is labelled exact or heuristic."
 	ToolCodeCalleesLabel    = "Find code callees"
@@ -60,6 +60,8 @@ type codeSymbolsParams struct {
 
 type codeSymbolParams struct {
 	Symbol string `json:"symbol"`
+	// Body asks code_definition for the declaration's source lines too.
+	Body bool `json:"body,omitempty"`
 }
 
 type codeGraphParams struct {
@@ -158,7 +160,15 @@ func (e *Engine) codeDefinition(ctx context.Context, raw json.RawMessage) (ToolR
 		}
 		return ToolResult{}, err
 	}
-	return ToolResult{Text: llm.ClipToolText(workflow.FormatDecl(decl) + "\n\n" + workflow.FormatSummary(graph))}, nil
+	text := workflow.FormatDecl(decl)
+	if params.Body {
+		source, err := workflow.DeclSource(graph.Root, decl)
+		if err != nil {
+			return ToolResult{}, err
+		}
+		text += "\n" + strings.TrimSuffix(source, "\n")
+	}
+	return ToolResult{Text: llm.ClipToolText(text + "\n\n" + workflow.FormatSummary(graph))}, nil
 }
 
 func (e *Engine) codeCallers(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
@@ -300,10 +310,11 @@ func workerCodeTools(cwd string, env []string) []llm.Tool {
 		{
 			Name:        CodeDefinitionTool,
 			Description: CodeDefinitionDesc,
-			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"}}}`),
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"},"body":{"type":"boolean"}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				var parsed struct {
 					Symbol string `json:"symbol"`
+					Body   bool   `json:"body"`
 				}
 				if err := json.Unmarshal(args, &parsed); err != nil {
 					return "", err
@@ -319,7 +330,14 @@ func workerCodeTools(cwd string, env []string) []llm.Tool {
 				if err != nil {
 					return "", err
 				}
-				return workflow.FormatDecl(decl), nil
+				if !parsed.Body {
+					return workflow.FormatDecl(decl), nil
+				}
+				source, err := workflow.DeclSource(graph.Root, decl)
+				if err != nil {
+					return "", err
+				}
+				return llm.ClipToolText(workflow.FormatDecl(decl) + "\n" + source), nil
 			},
 		},
 		{

@@ -178,7 +178,7 @@ const (
 	ScoutSkillDesc          = "Read a focused range of an installed agent skill by name, with real line numbers. Only SKILL.md and its Markdown or text references are readable."
 	GetSymbolsDesc          = "List the declarations a workspace file or directory defines, grouped by file with line spans, kinds and names. Prefer this over a text search when you need an outline. Filter with kinds (func, method, type) or a case-insensitive name query."
 	CodeSymbolsDesc         = "Search the static code graph for declarations whose name or id matches the query. Returns file, line span, kind and symbol id."
-	CodeDefinitionDesc      = "Resolve a symbol to one declaration with file and line span from the static code graph."
+	CodeDefinitionDesc      = "Resolve a symbol to one declaration with file and line span from the static code graph. With body true it also returns the declaration's source lines: read one function this way instead of its whole file."
 	CodeCallersDesc         = "List transitive callers of a symbol from the static code graph, up to depth 5. Edges are labelled exact or heuristic."
 	CodeCalleesDesc         = "List transitive callees of a symbol from the static code graph, up to depth 5. Edges are labelled exact or heuristic."
 	CodeImpactDesc          = "Estimate the declarations, packages and tests affected by files or symbols using reverse call edges."
