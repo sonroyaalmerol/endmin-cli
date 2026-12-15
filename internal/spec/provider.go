@@ -32,6 +32,12 @@ const (
 	DialectOpenAICompletions = "openai-completions"
 	DialectAnthropicMessages = "anthropic-messages"
 
+	// CacheRetention* are the prompt-cache lifetimes a provider can be asked
+	// for. An empty retention means CacheRetentionShort.
+	CacheRetentionShort = "short"
+	CacheRetentionLong  = "long"
+	CacheRetentionNone  = "none"
+
 	ProviderZAI         = "zai"
 	ProviderOllamaCloud = "ollama-cloud"
 	ProviderOpenCodeGo  = "opencode-go"
@@ -63,6 +69,15 @@ type Provider struct {
 	APIKeyEnv string          `json:"apiKeyEnv,omitempty"`
 	API       string          `json:"api,omitempty"`
 	Compat    *ProviderCompat `json:"compat,omitempty"`
+	// CacheRetention is the prompt-cache lifetime an API session asks this
+	// provider for: "short" (the default, a 5-minute entry), "long" (a 1-hour
+	// entry, or 24 hours where the provider offers it, at a higher write price)
+	// or "none" to send no cache hints.
+	CacheRetention string `json:"cacheRetention,omitempty"`
+	// PromptCache says the provider reuses cached prompt prefixes even though
+	// its usage reports no cached tokens, so a session treats its cache as
+	// live from the first request. Nil inherits the builtin default.
+	PromptCache *bool `json:"promptCache,omitempty"`
 	// JSONSchema and Tools are tri-state so a configured provider can switch a
 	// builtin capability off: nil inherits the builtin default, a non-nil value
 	// wins.
@@ -123,7 +138,10 @@ func BuiltinProviders() map[string]Provider {
 		builtinProviders.byName = map[string]Provider{
 			ProviderAntigravity: {Kind: ProviderKindAntigravity, Command: antigravityCommand},
 			ProviderZAI:         {BaseURL: "https://api.z.ai/api/paas/v4", APIKeyEnv: "ZAI_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
-			ProviderOllamaCloud: {BaseURL: "https://ollama.com/v1", APIKeyEnv: "OLLAMA_CLOUD_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
+			// Ollama keeps a loaded model's KV cache for a matching prefix but its
+			// OpenAI-compatible usage has no cached-token field, so the cache is
+			// assumed rather than observed.
+			ProviderOllamaCloud: {BaseURL: "https://ollama.com/v1", APIKeyEnv: "OLLAMA_CLOUD_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true), PromptCache: BoolPtr(true)},
 			ProviderOpenCodeGo:  {BaseURL: "https://opencode.ai/inference/go/v1", APIKeyEnv: "OPENCODE_GO_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
 			ProviderOpenAI:      {BaseURL: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true), JSONSchema: BoolPtr(true)},
 			ProviderDeepSeek:    {BaseURL: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
@@ -172,6 +190,12 @@ func LookupProvider(providers map[string]Provider, name string) (Provider, bool)
 	}
 	if configured.Compat != nil {
 		merged.Compat = mergeCompat(merged.Compat, configured.Compat)
+	}
+	if configured.CacheRetention != "" {
+		merged.CacheRetention = configured.CacheRetention
+	}
+	if configured.PromptCache != nil {
+		merged.PromptCache = configured.PromptCache
 	}
 	if configured.Command != "" {
 		merged.Command = configured.Command
@@ -321,6 +345,11 @@ func checkProvider(name string, provider Provider) error {
 	case "", DialectOpenAICompletions, DialectAnthropicMessages:
 	default:
 		return fmt.Errorf("api: %q is not %q or %q", provider.API, DialectOpenAICompletions, DialectAnthropicMessages)
+	}
+	switch provider.CacheRetention {
+	case "", CacheRetentionShort, CacheRetentionLong, CacheRetentionNone:
+	default:
+		return fmt.Errorf("cacheRetention: %q is not %q, %q or %q", provider.CacheRetention, CacheRetentionShort, CacheRetentionLong, CacheRetentionNone)
 	}
 	// A provider declares one transport; fields that only make sense for
 	// another transport are rejected so a typo cannot silently select it.

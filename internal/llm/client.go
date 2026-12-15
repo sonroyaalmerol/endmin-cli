@@ -879,6 +879,19 @@ func cacheRetention(value string) string {
 	}
 }
 
+// CacheTTL is how long a prompt cache entry outlives its last use under a
+// retention. Long retention is an hour on Anthropic and OpenRouter and up to a
+// day on OpenAI, so an hour is the bound every provider honours; short and an
+// unhinted cache are Anthropic's 5 minutes, the lower bound of OpenAI's
+// in-memory retention. Erring short only costs one cache write on a cache that
+// was still warm.
+func CacheTTL(retention string) time.Duration {
+	if cacheRetention(retention) == "long" {
+		return time.Hour
+	}
+	return 5 * time.Minute
+}
+
 const (
 	KeysDirName   = "keys"
 	keyFilePerm   = 0o600

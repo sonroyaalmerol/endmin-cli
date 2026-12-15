@@ -182,7 +182,7 @@ func (a *ui) endTurn() {
 
 func checkpointEvent(kind string) bool {
 	switch kind {
-	case eventMessageChunk, eventThoughtChunk, eventToolCallUpdate, eventUsage, eventWorkerActivity:
+	case eventMessageChunk, eventThoughtChunk, eventToolCallUpdate, eventUsage, eventCacheState, eventWorkerActivity:
 		return false
 	}
 	return true

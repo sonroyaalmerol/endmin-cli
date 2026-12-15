@@ -189,6 +189,9 @@ func (a *ui) events(evs []core.Event) tea.Cmd {
 	if tick := a.ensureAnim(); tick != nil {
 		cmds = append(cmds, tick)
 	}
+	if wake := a.cacheWakeCmd(); wake != nil {
+		cmds = append(cmds, wake)
+	}
 	return tea.Batch(cmds...)
 }
 
@@ -253,6 +256,10 @@ func (a *ui) handleEvent(ev core.Event) {
 		if value, ok := data.(usageData); ok {
 			usage := value
 			a.usage = &usage
+		}
+	case eventCacheState:
+		if value, ok := data.(cacheStateData); ok && value.ExpiresAt > 0 {
+			a.cacheExpiry = value.expiry()
 		}
 	case eventStageUpdate:
 		if value, ok := data.(stageUpdateData); ok && value.Name != "" {
@@ -392,6 +399,7 @@ const (
 	eventPlan               = "plan"
 	eventModeUpdate         = "mode_update"
 	eventUsage              = "usage"
+	eventCacheState         = "cache_state"
 	eventPermissionRequest  = "permission_request"
 	eventPermissionResolved = "permission_resolved"
 	eventError              = "error"
@@ -667,6 +675,8 @@ func decode(ev core.Event) any {
 		return decodeInto[errorData](raw, fallback)
 	case eventUsage:
 		return decodeInto[usageData](raw, fallback)
+	case eventCacheState:
+		return decodeInto[cacheStateData](raw, fallback)
 	case eventPlan:
 		return decodeInto[planData](raw, fallback)
 	case eventModeUpdate:

@@ -259,6 +259,20 @@ type PromptParams struct {
 
 type PromptResult struct {
 	StopReason StopReason `json:"stopReason"`
+	// Usage is the token usage of the turn, when the agent reports it.
+	Usage *PromptUsage `json:"usage,omitempty"`
+}
+
+// PromptUsage is the per-turn token usage an agent may return with its prompt
+// response. The cache counts say whether the turn read or wrote the provider's
+// prompt cache.
+type PromptUsage struct {
+	TotalTokens       int64 `json:"totalTokens,omitempty"`
+	InputTokens       int64 `json:"inputTokens,omitempty"`
+	OutputTokens      int64 `json:"outputTokens,omitempty"`
+	ThoughtTokens     int64 `json:"thoughtTokens,omitempty"`
+	CachedReadTokens  int64 `json:"cachedReadTokens,omitempty"`
+	CachedWriteTokens int64 `json:"cachedWriteTokens,omitempty"`
 }
 
 type TakeSteeringParams struct {
@@ -619,6 +633,11 @@ type UsageMeta struct {
 	// cache and CacheWriteTokens counts the ones it stored for a later hit.
 	CacheReadTokens  int64 `json:"cacheReadTokens,omitempty"`
 	CacheWriteTokens int64 `json:"cacheWriteTokens,omitempty"`
+	// CacheExpiresAt is when the provider's prompt cache entry for this
+	// session expires, in Unix milliseconds. A request sent later misses the
+	// cache and pays to write the whole prompt again. Zero means the provider
+	// has reported no cache.
+	CacheExpiresAt int64 `json:"cacheExpiresAt,omitempty"`
 }
 
 type UsageUpdate struct {

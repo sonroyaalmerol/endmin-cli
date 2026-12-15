@@ -76,8 +76,14 @@ type APIOptions struct {
 	ContextWindow func(model string) int
 	// Now is the clock the prompt-cache TTL is measured with. Nil means
 	// time.Now; tests inject one to step past the TTL.
-	Now  func() time.Time
-	Dial func(ctx context.Context, server acp.McpServer, cwd string) (io.ReadCloser, io.WriteCloser, func() error, error)
+	Now func() time.Time
+	// CacheRetention reports the prompt-cache retention configured for a
+	// model's provider. Nil means the short retention for every model.
+	CacheRetention func(model string) string
+	// AssumeCache reports whether a model's provider caches prompt prefixes
+	// without reporting cached tokens, such as Ollama Cloud.
+	AssumeCache func(model string) bool
+	Dial        func(ctx context.Context, server acp.McpServer, cwd string) (io.ReadCloser, io.WriteCloser, func() error, error)
 }
 
 type Completer interface {
@@ -1047,7 +1053,7 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 		// A cold cache rewrites the whole prompt anyway, so stale tool output
 		// is dropped before that rewrite rather than after the next one.
 		if s.cacheCold(sentAt, model) {
-			messages, _ = s.maskColdHistory()
+			messages = s.maskColdHistory(size)
 		}
 		if s.promptTokens()*100 >= size*80 {
 			messages = s.compactHistory(size)
@@ -1063,10 +1069,15 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 			return s.stopReason(err)
 		}
 		cacheUsage, _ := llm.ParseUsage(response.Usage)
-		s.recordCacheUse(sentAt, used, cacheUsage)
+		expiresAt := s.recordCacheUse(sentAt, used, opts.retention(used), opts.assumeCache(used), cacheUsage, contextSize(opts.ContextWindow, used), opts.now())
 		if usage, ok := parseUsage(response.Usage, messages, tools); ok {
 			s.recordPromptTokens(usage.Meta.PromptTokens)
 			usage.Size = size
+			if !expiresAt.IsZero() {
+				// The client cannot see the cache go cold while the session is
+				// idle, so it is told when that happens instead.
+				usage.Meta.CacheExpiresAt = expiresAt.UnixMilli()
+			}
 			if err := s.emit(usageUpdate{SessionUpdate: acp.UpdateUsage, UsageUpdate: usage}); err != nil {
 				s.logger.Debug("apiagent: session update", "error", err)
 			}
@@ -1143,7 +1154,7 @@ func (s *session) completeWithFailover(ctx context.Context, opts APIOptions, mes
 			// the tool list and the earlier turns are the prefix the
 			// provider can cache.
 			CacheKey:       s.cacheKey(provider),
-			CacheRetention: "short",
+			CacheRetention: opts.retention(model),
 		})
 		if err == nil {
 			return response, model, nil
@@ -1370,6 +1381,7 @@ func (s *session) close() error {
 	servers := s.servers
 	s.servers = nil
 	s.mu.Unlock()
+	s.stopColdTimer()
 	if cancel != nil {
 		cancel()
 	}

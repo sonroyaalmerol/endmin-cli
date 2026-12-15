@@ -148,6 +148,8 @@ type ui struct {
 	branch      string
 	stage       string
 	usage       *usageData
+	cacheExpiry time.Time
+	cacheWake   time.Time
 	quota       []core.Quota
 	efforts     map[string][]string
 	quotaWarned map[string]int
@@ -373,6 +375,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case exitArmExpiredMsg:
 		m.ui.exitArmed = false
+		return m, nil
+	case cacheExpiredMsg:
+		// Nothing changes but the clock: the redraw is what shows the cold
+		// cache in the footer.
 		return m, nil
 	case animTickMsg:
 		if !m.ui.animArmed || msg.gen != m.ui.animGen {

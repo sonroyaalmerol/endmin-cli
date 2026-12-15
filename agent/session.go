@@ -75,6 +75,9 @@ type Session struct {
 	turnDone     chan struct{}
 	dead         chan struct{}
 	deadOnce     sync.Once
+
+	// cacheSeen is set once a turn reported prompt-cache reads or writes.
+	cacheSeen bool
 }
 
 type promptResult struct {
@@ -355,6 +358,8 @@ func (s *Session) finish(out promptResult) (acp.StopReason, error) {
 		if !failed {
 			s.rt.emit(Event{Type: EventError, SessionID: s.id, Data: ErrorData{Message: errorMessage}})
 		}
+	} else if state, ok := s.turnCacheState(out.result, time.Now()); ok {
+		s.rt.emit(Event{Type: EventCacheState, SessionID: s.id, Data: state})
 	}
 	s.rt.emit(Event{
 		Type:      EventTurnEnd,
@@ -669,6 +674,9 @@ func (s *Session) applyUpdate(update acp.SessionUpdate) {
 			return
 		}
 		s.rt.emit(Event{Type: EventUsage, SessionID: s.id, Data: usage})
+		if state, ok := usageCacheState(usage); ok {
+			s.rt.emit(Event{Type: EventCacheState, SessionID: s.id, Data: state})
+		}
 	case acp.UpdateConfigOption:
 		options, ok := update.Config()
 		if !ok {

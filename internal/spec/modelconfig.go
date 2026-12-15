@@ -506,6 +506,30 @@ func (c ModelConfig) ContextWindowFor(model string) int {
 	return c.ContextWindows[NormalizeModelKey(model)]
 }
 
+// CacheRetentionFor reports the prompt-cache retention configured on a model's
+// provider, defaulting to CacheRetentionShort.
+func (c ModelConfig) CacheRetentionFor(model string) string {
+	name, _, ok := strings.Cut(NormalizeModelKey(model), "/")
+	if !ok {
+		return CacheRetentionShort
+	}
+	if provider, found := c.Provider(name); found && provider.CacheRetention != "" {
+		return provider.CacheRetention
+	}
+	return CacheRetentionShort
+}
+
+// AssumesPromptCache reports whether a model's provider is declared to cache
+// prompt prefixes without reporting cached tokens in its usage.
+func (c ModelConfig) AssumesPromptCache(model string) bool {
+	name, _, ok := strings.Cut(NormalizeModelKey(model), "/")
+	if !ok {
+		return false
+	}
+	provider, found := c.Provider(name)
+	return found && provider.PromptCache != nil && *provider.PromptCache
+}
+
 func (c ModelConfig) Validate() error {
 	for key, limit := range c.MaxTokens {
 		if err := checkKey(key); err != nil {

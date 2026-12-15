@@ -579,6 +579,8 @@ func (a *ui) footerState() footerState {
 		primary:  a.primary,
 		effort:   a.effort,
 		usage:    usage,
+		now:      a.currentTime(),
+		cache:    a.cacheExpiry,
 		quota:    a.quota,
 		statuses: a.statuses,
 	}
@@ -593,6 +595,8 @@ type footerState struct {
 	primary    string
 	effort     string
 	usage      *usageData
+	now        time.Time
+	cache      time.Time
 	quota      []core.Quota
 	statuses   map[string]string
 	hideStatus bool
@@ -695,6 +699,9 @@ func (f footerState) statsLeft(st Styles) string {
 	context := style.Render(text)
 	if len(parts) > 0 {
 		context = left + " " + context
+	}
+	if f.cacheCold() {
+		context += " " + st.Footer.Warning.Render(cacheColdLabel)
 	}
 	return context
 }

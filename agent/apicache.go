@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // Provider prompt-cache warmth.
@@ -12,29 +13,56 @@ import (
 // A provider keeps a prompt cache entry for a fixed time after its last use.
 // Once that time has passed, or the session has moved to another model, the
 // next request misses and rewrites the whole prompt at the cache-write price.
-// That makes it the one moment when trimming the history costs no cache hit,
-// so stale tool output outside the recent window is masked then instead of
-// waiting for the context watermark.
+// That makes it the one moment when trimming the history costs no cache hit.
+// Trimming earlier would forfeit a cache that might still be read, so the
+// session waits for the expiry: an idle session compacts the moment its cache
+// goes cold, and a request that finds the cache cold compacts before it is
+// sent, which covers an expiry in the middle of a long turn.
+//
+// The compaction is just enough: the oldest stale tool output is masked one
+// result at a time until the prompt fits coldTarget, so a session already
+// under it keeps its whole history.
 
-const (
-	// promptCacheTTL is the lifetime of a cache entry under the short retention
-	// the session requests: Anthropic's 5-minute TTL, and the lower bound of
-	// OpenAI's in-memory retention. Guessing cold on a cache that is still warm
-	// only costs one rewrite of the tail, so the shorter bound is the safe one.
-	promptCacheTTL = 5 * time.Minute
-	// coldMaskMinTokens is the smallest saving worth masking on a cold cache.
-	// Below it the model loses tool output for a negligible prompt reduction.
-	coldMaskMinTokens = 1024
-)
+// coldTargetTokens caps the prompt a cold cache is rewritten at. Cost grows
+// with every token replayed on every later turn, not with the context window,
+// so a large window does not raise it.
+const coldTargetTokens = 64_000
+
+// afterFunc schedules the cold-cache compaction. Tests replace it to fire the
+// timer without waiting for the TTL.
+var afterFunc = time.AfterFunc
 
 // promptCache records when and on which model the provider cache was last
 // used. It is guarded by the session mutex.
 type promptCache struct {
-	// active is set once a provider reports cache reads or writes. A provider
-	// that never caches has nothing to go cold, so its history is left alone.
+	// active is set once a provider reports cache reads or writes, or from the
+	// first request on a provider declared to cache without reporting it. A
+	// provider that never caches has nothing to go cold, so its history is left
+	// alone.
 	active bool
 	usedAt time.Time
 	model  string
+	// ttl is how long the entry outlives usedAt under the retention the
+	// request asked for (llm.CacheTTL).
+	ttl time.Duration
+	// timer fires the idle compaction when the entry expires.
+	timer *time.Timer
+}
+
+// retention resolves the prompt-cache retention a model's provider is
+// configured for, defaulting to the short one.
+func (o APIOptions) retention(model string) string {
+	if o.CacheRetention != nil {
+		if value := o.CacheRetention(model); value != "" {
+			return value
+		}
+	}
+	return spec.CacheRetentionShort
+}
+
+// assumeCache reports whether a model's provider caches without reporting it.
+func (o APIOptions) assumeCache(model string) bool {
+	return o.AssumeCache != nil && o.AssumeCache(model)
 }
 
 // now returns the session clock: the injected one in tests, the wall clock
@@ -46,17 +74,46 @@ func (o APIOptions) now() time.Time {
 	return time.Now()
 }
 
-// recordCacheUse notes a successful completion. sentAt is when the request was
-// sent: the provider refreshes the entry when it reads the prompt, so the send
-// time is the conservative start of the TTL.
-func (s *session) recordCacheUse(sentAt time.Time, model string, usage llm.Usage) {
+// coldTarget is the prompt size, in tokens, a cold cache is compacted to.
+func coldTarget(size int64) int64 {
+	return min(size/2, coldTargetTokens)
+}
+
+// recordCacheUse notes a successful completion and returns when its cache
+// entry expires, or the zero time while the provider has never reported a
+// cache. sentAt is when the request was sent: the provider refreshes the entry
+// when it reads the prompt, so the send time is the conservative start of the
+// TTL. It also arms the idle compaction for that expiry.
+func (s *session) recordCacheUse(sentAt time.Time, model, retention string, assumed bool, usage llm.Usage, size int64, now time.Time) time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if usage.CacheReadTokens > 0 || usage.CacheWriteTokens > 0 {
+	if assumed || usage.CacheReadTokens > 0 || usage.CacheWriteTokens > 0 {
 		s.cache.active = true
 	}
 	s.cache.usedAt = sentAt
 	s.cache.model = model
+	s.cache.ttl = llm.CacheTTL(retention)
+	if !s.cache.active {
+		return time.Time{}
+	}
+	expiresAt := sentAt.Add(s.cache.ttl)
+	if s.cache.timer != nil {
+		s.cache.timer.Stop()
+	}
+	if !s.closed {
+		s.cache.timer = afterFunc(max(expiresAt.Sub(now), 0), func() { s.compactWhenIdle(size) })
+	}
+	return expiresAt
+}
+
+// stopColdTimer disarms the idle compaction, which a closing session does.
+func (s *session) stopColdTimer() {
+	s.mu.Lock()
+	if s.cache.timer != nil {
+		s.cache.timer.Stop()
+		s.cache.timer = nil
+	}
+	s.mu.Unlock()
 }
 
 // cacheCold reports whether the next request to model will miss the provider
@@ -67,29 +124,77 @@ func (s *session) cacheCold(now time.Time, model string) bool {
 	if !s.cache.active || s.cache.usedAt.IsZero() {
 		return false
 	}
-	return s.cache.model != model || now.Sub(s.cache.usedAt) >= promptCacheTTL
+	return s.cache.model != model || now.Sub(s.cache.usedAt) >= s.cache.ttl
 }
 
-// maskColdHistory masks the tool output outside the recent window once the
-// cache is cold. It returns the history to send and whether it changed. A
-// saving below coldMaskMinTokens leaves the history as it is.
-func (s *session) maskColdHistory() ([]llm.Message, bool) {
+// compactWhenIdle is the expiry timer: an idle session compacts the moment its
+// cache goes cold, so the next prompt is sent already trimmed. A running turn
+// is left alone; its next request finds the cache cold and compacts then.
+func (s *session) compactWhenIdle(size int64) {
 	s.mu.Lock()
-	masked := compactToolOutput(s.history, recentTurnStart(s.history))
-	saved := estimatePromptTokens(s.history) - estimatePromptTokens(masked)
-	if saved < coldMaskMinTokens {
-		out := slices.Clone(s.history)
+	if s.running || s.closed {
 		s.mu.Unlock()
-		return out, false
+		return
 	}
-	s.history = masked
-	s.compactionGen++
-	generation := s.compactionGen
-	s.lastPromptTokens = max(s.lastPromptTokens-saved, 0)
+	saved, generation := s.maskColdLocked(size)
+	s.mu.Unlock()
+	s.announceColdCompaction(saved, generation)
+}
+
+// maskColdHistory compacts a history whose cache is cold and returns the
+// history to send.
+func (s *session) maskColdHistory(size int64) []llm.Message {
+	s.mu.Lock()
+	saved, generation := s.maskColdLocked(size)
 	out := slices.Clone(s.history)
 	s.mu.Unlock()
-	if s.logger != nil {
-		s.logger.Debug("apiagent: masked stale tool output on a cold prompt cache", "session", s.id, "tokens", saved, "generation", generation)
+	s.announceColdCompaction(saved, generation)
+	return out
+}
+
+// maskColdLocked masks the oldest tool output outside the recent window, one
+// result at a time, until the prompt fits coldTarget. It returns the tokens
+// saved, zero when nothing was masked, and the compaction generation. The
+// caller holds the session mutex.
+func (s *session) maskColdLocked(size int64) (int64, int) {
+	framing := toolSchemaBytes(s.toolList) / bytesPerToken
+	target := coldTarget(size)
+	before := estimatePromptTokens(s.history)
+	if before+framing <= target {
+		return 0, s.compactionGen
 	}
-	return out, true
+	recent := recentTurnStart(s.history)
+	history := slices.Clone(s.history)
+	masked := false
+	// The byte total is kept incrementally so the walk stays linear.
+	budget := (target - framing) * bytesPerToken
+	total := estimatePromptBytes(history)
+	for i := 0; i < recent && total > budget; i++ {
+		message := history[i]
+		if message.Role != "tool" || message.Content == compactedToolPlaceholder || len(message.Content) <= compactMinToolBytes {
+			continue
+		}
+		total -= int64(len(message.Content) - len(compactedToolPlaceholder))
+		message.Content = compactedToolPlaceholder
+		history[i] = message
+		masked = true
+	}
+	if !masked {
+		return 0, s.compactionGen
+	}
+	s.history = history
+	s.compactionGen++
+	after := estimatePromptTokens(s.history)
+	s.lastPromptTokens = after + framing
+	return before - after, s.compactionGen
+}
+
+// announceColdCompaction logs a cold-cache compaction, outside the lock.
+func (s *session) announceColdCompaction(saved int64, generation int) {
+	if saved <= 0 {
+		return
+	}
+	if s.logger != nil {
+		s.logger.Debug("apiagent: compacted stale tool output on a cold prompt cache", "session", s.id, "tokens", saved, "generation", generation)
+	}
 }

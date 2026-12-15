@@ -304,11 +304,13 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 	models := b.apiModels(cfg)
 	keys := b.keys(cfg, env.AgentDir, env.Secrets)
 	starter := APIStarter(APIOptions{
-		Client:        llm.NewClient(cfg, keys, b.httpClient(env.Doer)),
-		Models:        models,
-		Default:       b.defaultModel(models),
-		Logger:        env.Logger,
-		ContextWindow: cfg.ContextWindowFor,
+		Client:         llm.NewClient(cfg, keys, b.httpClient(env.Doer)),
+		Models:         models,
+		Default:        b.defaultModel(models),
+		Logger:         env.Logger,
+		ContextWindow:  cfg.ContextWindowFor,
+		CacheRetention: cfg.CacheRetentionFor,
+		AssumeCache:    cfg.AssumesPromptCache,
 	})
 	return RuntimeSpec{
 		Key:          apiRuntimeKey,

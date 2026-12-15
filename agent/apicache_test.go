@@ -18,7 +18,12 @@ const (
 	cachedUsage   = `{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":80}}`
 	uncachedUsage = `{"prompt_tokens":100,"completion_tokens":5}`
 	maskedText    = "[earlier tool output compacted]"
-	toolTurns     = 5
+	// toolTurns tool calls of about 2k tokens each: the newest four turns stay
+	// verbatim, so results 1 to 5 are stale.
+	toolTurns = 8
+	// tightWindow puts the cold target at 13k tokens, about 3k under the
+	// history, so two of the five stale results have to go.
+	tightWindow = 26_000
 )
 
 // fakeClock is a settable clock for the prompt-cache TTL.
@@ -39,26 +44,43 @@ func (c *fakeClock) advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
+type cacheSetup struct {
+	usage     string
+	window    int
+	retention string
+	assume    bool
+}
+
 // coldCacheSession runs a first prompt of toolTurns tool calls, each returning
-// about 2k tokens, so the oldest results fall outside the verbatim window. Every
-// response reports usage, cached or not, as given.
-func coldCacheSession(t *testing.T, usage string) (*fakeCompleter, *agent.Session, *fakeClock) {
+// about 2k tokens. The cold-cache timer is captured: fire runs it on demand.
+func coldCacheSession(t *testing.T, setup cacheSetup) (*fakeCompleter, *agent.Session, *fakeClock, func() int) {
 	t.Helper()
+	fire, restore := agent.CaptureColdTimers()
+	t.Cleanup(restore)
 	clock := &fakeClock{now: time.Unix(1_000_000, 0)}
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
 		if n <= toolTurns {
 			return llm.ChatResponse{
 				ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: `{"path":"a.go"}`}},
 				FinishReason: "tool_calls",
-				Usage:        json.RawMessage(usage),
+				Usage:        json.RawMessage(setup.usage),
 			}, nil
 		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop", Usage: json.RawMessage(usage)}, nil
+		return llm.ChatResponse{Content: "done", FinishReason: "stop", Usage: json.RawMessage(setup.usage)}, nil
 	}}
 	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
 		return llm.MCPResult{Text: strings.Repeat("x", 8000)}, nil
 	}}
-	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, Now: clock.Now}, handler)
+	opts := agent.APIOptions{
+		Client:         comp,
+		Now:            clock.Now,
+		CacheRetention: func(string) string { return setup.retention },
+		AssumeCache:    func(string) bool { return setup.assume },
+	}
+	if setup.window > 0 {
+		opts.ContextWindow = func(string) int { return setup.window }
+	}
+	rt := apiagentNewRuntime(t, opts, handler)
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -66,63 +88,124 @@ func coldCacheSession(t *testing.T, usage string) (*fakeCompleter, *agent.Sessio
 	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
 		t.Fatalf("first prompt: %v", err)
 	}
-	return comp, session, clock
+	return comp, session, clock, fire
 }
 
-// lastRequestMasked reports whether the newest request replays any tool output
-// as the compaction placeholder.
-func lastRequestMasked(t *testing.T, comp *fakeCompleter) bool {
-	t.Helper()
+// maskedResults returns, in order, whether each tool result of the newest
+// request was replayed as the compaction placeholder.
+func maskedResults(comp *fakeCompleter) []bool {
 	requests := comp.Requests()
+	var masked []bool
 	for _, message := range requests[len(requests)-1].Messages {
-		if message.Role == "tool" && message.Content == maskedText {
-			return true
+		if message.Role == "tool" {
+			masked = append(masked, message.Content == maskedText)
 		}
 	}
-	return false
+	return masked
 }
 
-func TestColdPromptCacheMasksStaleToolOutput(t *testing.T) {
-	comp, session, clock := coldCacheSession(t, cachedUsage)
-	clock.advance(6 * time.Minute)
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("next")}); err != nil {
-		t.Fatalf("second prompt: %v", err)
-	}
-	if !lastRequestMasked(t, comp) {
-		t.Fatal("a request after the cache TTL still replays the stale tool output in full")
-	}
-	// The newest turns stay verbatim: only output outside the window is masked.
-	requests := comp.Requests()
-	last := requests[len(requests)-1].Messages
-	verbatim := 0
-	for _, message := range last {
-		if message.Role == "tool" && message.Content != maskedText {
-			verbatim++
+func countMasked(masked []bool) int {
+	count := 0
+	for _, value := range masked {
+		if value {
+			count++
 		}
 	}
-	if verbatim == 0 {
-		t.Fatalf("every tool result was masked, want the recent window kept: %+v", last)
+	return count
+}
+
+func prompt(t *testing.T, session *agent.Session) {
+	t.Helper()
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("next")}); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+}
+
+func TestColdPromptCacheMasksJustEnoughStaleOutput(t *testing.T) {
+	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow})
+	clock.advance(6 * time.Minute)
+	prompt(t, session)
+	masked := maskedResults(comp)
+	if len(masked) != toolTurns {
+		t.Fatalf("tool results = %d, want %d", len(masked), toolTurns)
+	}
+	// Oldest first, and only until the prompt fits: the first two of the five
+	// stale results go, the rest and the recent window stay verbatim.
+	want := []bool{true, true, false, false, false, false, false, false}
+	for i := range want {
+		if masked[i] != want[i] {
+			t.Fatalf("masked results = %v, want %v", masked, want)
+		}
+	}
+}
+
+func TestColdPromptCacheUnderTheTargetKeepsTheHistory(t *testing.T) {
+	// The default 128k window puts the target at 64k tokens, far above the
+	// 16k history, so a cold cache costs nothing to keep everything.
+	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage})
+	clock.advance(6 * time.Minute)
+	prompt(t, session)
+	if got := countMasked(maskedResults(comp)); got != 0 {
+		t.Fatalf("masked %d results of a history already under the cold target", got)
 	}
 }
 
 func TestWarmPromptCacheKeepsTheHistory(t *testing.T) {
-	comp, session, clock := coldCacheSession(t, cachedUsage)
+	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow})
 	clock.advance(time.Minute)
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("next")}); err != nil {
-		t.Fatalf("second prompt: %v", err)
+	prompt(t, session)
+	if got := countMasked(maskedResults(comp)); got != 0 {
+		t.Fatalf("a request inside the cache TTL masked %d results and lost the cache hit", got)
 	}
-	if lastRequestMasked(t, comp) {
-		t.Fatal("a request inside the cache TTL rewrote the history and lost the cache hit")
+}
+
+func TestLongRetentionKeepsTheCacheWarmForAnHour(t *testing.T) {
+	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow, retention: "long"})
+	if got := comp.Requests()[0].CacheRetention; got != "long" {
+		t.Fatalf("request retention = %q, want the provider's long retention", got)
+	}
+	clock.advance(30 * time.Minute)
+	prompt(t, session)
+	if got := countMasked(maskedResults(comp)); got != 0 {
+		t.Fatalf("a long-retention cache 30 minutes idle was treated as cold: %d masked", got)
+	}
+	clock.advance(61 * time.Minute)
+	prompt(t, session)
+	if got := countMasked(maskedResults(comp)); got == 0 {
+		t.Fatal("a long-retention cache past its hour was treated as warm")
 	}
 }
 
 func TestUncachedProviderNeverMasksOnIdle(t *testing.T) {
-	comp, session, clock := coldCacheSession(t, uncachedUsage)
-	clock.advance(time.Hour)
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("next")}); err != nil {
-		t.Fatalf("second prompt: %v", err)
+	comp, session, clock, fire := coldCacheSession(t, cacheSetup{usage: uncachedUsage, window: tightWindow})
+	if got := fire(); got != 0 {
+		t.Fatalf("armed %d cold-cache timers for a provider that never cached", got)
 	}
-	if lastRequestMasked(t, comp) {
-		t.Fatal("a provider that never reported a cache had its history masked on idle")
+	clock.advance(time.Hour)
+	prompt(t, session)
+	if got := countMasked(maskedResults(comp)); got != 0 {
+		t.Fatalf("a provider that never reported a cache had %d results masked on idle", got)
+	}
+}
+
+func TestAssumedCacheGoesColdWithoutReportedTokens(t *testing.T) {
+	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: uncachedUsage, window: tightWindow, assume: true})
+	clock.advance(6 * time.Minute)
+	prompt(t, session)
+	if got := countMasked(maskedResults(comp)); got == 0 {
+		t.Fatal("a provider declared to cache was never treated as cold")
+	}
+}
+
+func TestIdleSessionCompactsWhenTheCacheExpires(t *testing.T) {
+	comp, session, _, fire := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow})
+	if got := fire(); got == 0 {
+		t.Fatal("no cold-cache timer was armed after a cached turn")
+	}
+	// The clock has not moved, so the next request does not see a cold cache
+	// itself: the history it sends was already trimmed by the timer.
+	prompt(t, session)
+	if got := countMasked(maskedResults(comp)); got != 2 {
+		t.Fatalf("masked %d results, want the 2 the expiry timer trimmed", got)
 	}
 }
