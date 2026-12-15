@@ -22,11 +22,11 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 const validHandoff = `## Findings
@@ -59,17 +59,17 @@ The parser edge cases stay untested.
 
 func TestCommandInterception(t *testing.T) {
 	f := newFixture(t, nil)
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	if err := f.host.Start("Write a design doc for the parser"); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
-	for _, prompt := range acptest.PromptTexts(f.fake.Prompts()) {
+	testkit.WaitFor(t, 5*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
+	for _, prompt := range testkit.PromptTexts(f.fake.Prompts()) {
 		if strings.HasPrefix(strings.TrimSpace(prompt), "/workflow") {
 			t.Fatalf("command reached the agent as a prompt: %q", prompt)
 		}
 	}
-	first := acptest.PromptTexts(f.fake.Prompts())[0]
+	first := testkit.PromptTexts(f.fake.Prompts())[0]
 	if !strings.Contains(first, "Endmin Research (") {
 		t.Fatalf("first prompt = %q, want the research kickoff", first)
 	}
@@ -90,8 +90,8 @@ func TestCommandInterception(t *testing.T) {
 
 func TestHostKeepsRunFilesInStore(t *testing.T) {
 	f := newFixture(t, nil)
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, PromptHook: func(_ context.Context, prompt acp.PromptParams) {
-		if !strings.Contains(acptest.PromptText(prompt), "Endmin Research (") {
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond, PromptHook: func(_ context.Context, prompt acp.PromptParams) {
+		if !strings.Contains(testkit.PromptText(prompt), "Endmin Research (") {
 			return
 		}
 		f.errs.Add(appendReceipt(f.host, "discover"))
@@ -100,7 +100,7 @@ func TestHostKeepsRunFilesInStore(t *testing.T) {
 	if err := f.host.Start("Ship the parser rewrite"); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
 	if err := f.errs.First(); err != nil {
 		t.Fatal(err)
 	}
@@ -136,8 +136,8 @@ func TestFullRunStageOrder(t *testing.T) {
 	host := f.host
 	socket := host.bridge.path
 	token := host.bridge.token
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
-		text := acptest.PromptText(prompt)
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond, PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
+		text := testkit.PromptText(prompt)
 		switch {
 		case strings.Contains(text, "Endmin Research ("):
 			f.errs.Add(appendReceipt(host, "discover"))
@@ -152,7 +152,7 @@ func TestFullRunStageOrder(t *testing.T) {
 	if err := host.Start("Ship the parser rewrite"); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 20*time.Second, func() bool {
+	testkit.WaitFor(t, 20*time.Second, func() bool {
 		mu.Lock()
 		reached := false
 		for _, stage := range stages {
@@ -185,7 +185,7 @@ func TestFullRunStageOrder(t *testing.T) {
 		t.Fatalf("modes = %v, want %v", modes, wantModes)
 	}
 	sent := host.lastSent()
-	for _, prompt := range acptest.PromptTexts(f.fake.Prompts()) {
+	for _, prompt := range testkit.PromptTexts(f.fake.Prompts()) {
 		if !slices.Contains(sent, prompt) {
 			t.Fatalf("prompt %q was not produced by the engine", prompt)
 		}
@@ -211,12 +211,12 @@ func TestHandoffEvents(t *testing.T) {
 	host := f.host
 	socket := host.bridge.path
 	token := host.bridge.token
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, PromptHook: func(_ context.Context, prompt acp.PromptParams) {
-		if !strings.Contains(acptest.PromptText(prompt), "Endmin Research (") {
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond, PromptHook: func(_ context.Context, prompt acp.PromptParams) {
+		if !strings.Contains(testkit.PromptText(prompt), "Endmin Research (") {
 			return
 		}
 		f.errs.Add(appendReceipt(host, "discover"))
-		invalid, err := acptest.CallBridge(context.Background(), socket, token, "workflow_handoff", map[string]any{"markdown": "# Findings", "outcome": "advance"})
+		invalid, err := testkit.CallBridge(context.Background(), socket, token, "workflow_handoff", map[string]any{"markdown": "# Findings", "outcome": "advance"})
 		if err != nil {
 			f.errs.Add(err)
 			return
@@ -230,7 +230,7 @@ func TestHandoffEvents(t *testing.T) {
 	if err := host.Start("Ship the parser rewrite"); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 20*time.Second, func() bool {
+	testkit.WaitFor(t, 20*time.Second, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return len(got) >= 3
@@ -265,7 +265,7 @@ func TestHandoffEvents(t *testing.T) {
 }
 
 func handoff(socketPath, token, outcome string) error {
-	result, err := acptest.CallBridge(context.Background(), socketPath, token, "workflow_handoff", map[string]any{"markdown": validHandoff, "outcome": outcome})
+	result, err := testkit.CallBridge(context.Background(), socketPath, token, "workflow_handoff", map[string]any{"markdown": validHandoff, "outcome": outcome})
 	if err != nil {
 		return err
 	}
@@ -277,17 +277,17 @@ func handoff(socketPath, token, outcome string) error {
 
 func TestAbortCancelsAndDropsQueue(t *testing.T) {
 	f := newFixture(t, nil)
-	f.fake.SetScript(acptest.Script{Delay: 2 * time.Second})
+	f.fake.SetScript(testkit.Script{Delay: 2 * time.Second})
 	if err := f.host.Start("Ship the parser rewrite"); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 5*time.Second, func() bool { return f.fake.ActivePrompts() == 1 }, "the research prompt")
+	testkit.WaitFor(t, 5*time.Second, func() bool { return f.fake.ActivePrompts() == 1 }, "the research prompt")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := f.host.Abort(ctx); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 5*time.Second, func() bool { return f.host.IsIdle() }, "the aborted turn")
+	testkit.WaitFor(t, 5*time.Second, func() bool { return f.host.IsIdle() }, "the aborted turn")
 	if got := f.host.LastAssistantStop(); got != endmin.StopReasonAborted {
 		t.Fatalf("stop reason = %q, want %q", got, endmin.StopReasonAborted)
 	}
@@ -366,7 +366,7 @@ func TestBridgeRejectsInactiveToolAndBadToken(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
 	host.SetActive([]string{"read"})
-	result, err := acptest.CallBridge(context.Background(), host.bridge.path, host.bridge.token, "workflow_handoff", map[string]any{"markdown": "x", "outcome": "advance"})
+	result, err := testkit.CallBridge(context.Background(), host.bridge.path, host.bridge.token, "workflow_handoff", map[string]any{"markdown": "x", "outcome": "advance"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +525,7 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 	mounted := mountedReads(t, f.host.Cwd(), llm.WithMount(store.RunDir(marker.ID), sub), runFiles)
 	for index, path := range paths {
 		want := wants[index]
-		bridge, err := acptest.CallBridge(context.Background(), f.host.bridge.path, f.host.bridge.token, "workflow_read", map[string]any{"path": path})
+		bridge, err := testkit.CallBridge(context.Background(), f.host.bridge.path, f.host.bridge.token, "workflow_read", map[string]any{"path": path})
 		if err != nil {
 			t.Fatal(err)
 		}

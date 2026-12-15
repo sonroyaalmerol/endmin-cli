@@ -2,9 +2,8 @@ package workflow
 
 import (
 	"encoding/json"
-	"slices"
-
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"slices"
 )
 
 const (

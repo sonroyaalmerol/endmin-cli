@@ -8,14 +8,14 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestCancelTimeoutFailsOnlyTheStuckSession(t *testing.T) {
 	rt, fake := newRuntime(t, func(o *agent.Options) {
 		o.CancelGrace = 50 * time.Millisecond
 	})
-	fake.SetScript(acptest.Script{IgnoreCancel: true, Delay: 10 * time.Second})
+	fake.SetScript(testkit.Script{IgnoreCancel: true, Delay: 10 * time.Second})
 	stuck := newSession(t, rt)
 	healthy := newSession(t, rt)
 
@@ -47,7 +47,7 @@ func TestCancelTimeoutFailsOnlyTheStuckSession(t *testing.T) {
 		t.Fatalf("failed session prompt error = %v, want ErrClosed", err)
 	}
 
-	fake.SetScript(acptest.Script{})
+	fake.SetScript(testkit.Script{})
 	stop, err := healthy.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("short")})
 	if err != nil {
 		t.Fatalf("healthy prompt error = %v", err)
@@ -67,7 +67,7 @@ func TestCancelTimeoutLeavesRuntimeUsable(t *testing.T) {
 	rt, fake := newRuntime(t, func(o *agent.Options) {
 		o.CancelGrace = 50 * time.Millisecond
 	})
-	fake.SetScript(acptest.Script{IgnoreCancel: true, Delay: 10 * time.Second})
+	fake.SetScript(testkit.Script{IgnoreCancel: true, Delay: 10 * time.Second})
 	stuck := newSession(t, rt)
 	go func() {
 		_, _ = stuck.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("long")})
@@ -76,7 +76,7 @@ func TestCancelTimeoutLeavesRuntimeUsable(t *testing.T) {
 	if err := stuck.Cancel(context.Background()); !errors.Is(err, agent.ErrCancelTimeout) {
 		t.Fatalf("cancel error = %v, want ErrCancelTimeout", err)
 	}
-	fake.SetScript(acptest.Script{})
+	fake.SetScript(testkit.Script{})
 	replacement := newSession(t, rt)
 	if _, err := replacement.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("next")}); err != nil {
 		t.Fatalf("replacement prompt error = %v", err)

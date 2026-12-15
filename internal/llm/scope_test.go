@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func scopeTextReply(text string) spec.CompleteResponse {
@@ -30,7 +30,7 @@ func scopeOutput() spec.StageOutput {
 }
 
 func TestJudgeReturnsAReviseVerdict(t *testing.T) {
-	models := portstest.New("", "")
+	models := testkit.NewFakePorts("", "")
 	var calls []spec.CompleteRequest
 	models.CompleteFn = func(_ context.Context, req spec.CompleteRequest) (spec.CompleteResponse, error) {
 		calls = append(calls, req)
@@ -56,7 +56,7 @@ func TestJudgeReturnsAReviseVerdict(t *testing.T) {
 }
 
 func TestJudgeAcceptsAndNotifiesOnceWithoutAScopeModel(t *testing.T) {
-	models := portstest.New("", "")
+	models := testkit.NewFakePorts("", "")
 	var notices []string
 	checker := llm.NewScopeChecker(spec.ModelConfig{}, models)
 	checker.Notify = func(msg string) { notices = append(notices, msg) }
@@ -75,7 +75,7 @@ func TestJudgeAcceptsAndNotifiesOnceWithoutAScopeModel(t *testing.T) {
 }
 
 func TestJudgeWalksPastARateLimitedModel(t *testing.T) {
-	models := portstest.New("", "")
+	models := testkit.NewFakePorts("", "")
 	var tried []string
 	models.CompleteFn = func(_ context.Context, req spec.CompleteRequest) (spec.CompleteResponse, error) {
 		tried = append(tried, req.Model.Key())

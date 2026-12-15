@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 const (
@@ -19,12 +19,12 @@ const (
 
 func waitEvents(t *testing.T, log *eventLog, kind EventType, base int) {
 	t.Helper()
-	acptest.WaitFor(t, 10*time.Second, func() bool { return log.count(kind) > base }, string(kind))
+	testkit.WaitFor(t, 10*time.Second, func() bool { return log.count(kind) > base }, string(kind))
 }
 
-func resumeFixture(t *testing.T, log *eventLog, prepare func(*acptest.Host), mutate func(*Options)) *hostFixture {
+func resumeFixture(t *testing.T, log *eventLog, prepare func(*testkit.ACPHost), mutate func(*Options)) *hostFixture {
 	t.Helper()
-	fakeHost := acptest.NewHost()
+	fakeHost := testkit.NewACPHost()
 	if prepare != nil {
 		prepare(fakeHost)
 	}
@@ -68,14 +68,14 @@ func seedResumeRun(t *testing.T, store workflow.Store, state workflow.State) {
 	}
 }
 
-func knownResumeHost(fakeHost *acptest.Host) {
-	fakeHost.SetScript(acptest.Script{Delay: 5 * time.Millisecond, KnownSessions: []string{resumeSession}})
+func knownResumeHost(fakeHost *testkit.ACPHost) {
+	fakeHost.SetScript(testkit.Script{Delay: 5 * time.Millisecond, KnownSessions: []string{resumeSession}})
 }
 
 func waitState(t *testing.T, store workflow.Store, check func(workflow.State) bool) workflow.State {
 	t.Helper()
 	var got workflow.State
-	acptest.WaitFor(t, 10*time.Second, func() bool {
+	testkit.WaitFor(t, 10*time.Second, func() bool {
 		state, err := store.ReadState(resumeRun)
 		if err != nil {
 			return false
@@ -105,7 +105,7 @@ func TestResumeSameSessionIdle(t *testing.T) {
 	}
 	waitEvents(t, log, EventUIStatus, base)
 	if prompts := f.fake.Prompts(); len(prompts) != 0 {
-		t.Fatalf("prompts = %v, want none", acptest.PromptTexts(prompts))
+		t.Fatalf("prompts = %v, want none", testkit.PromptTexts(prompts))
 	}
 	snapshot := f.host.Snapshot()
 	if snapshot.SessionID != resumeSession || snapshot.Stage != endmin.StageResearch || !snapshot.Live {
@@ -125,11 +125,11 @@ func TestResumeInterruptedSameSession(t *testing.T) {
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 10*time.Second, func() bool {
-		return slices.Contains(acptest.PromptTexts(f.fake.Prompts()), continuationPrompt)
+	testkit.WaitFor(t, 10*time.Second, func() bool {
+		return slices.Contains(testkit.PromptTexts(f.fake.Prompts()), continuationPrompt)
 	}, "the continuation prompt")
 	count := 0
-	for _, prompt := range acptest.PromptTexts(f.fake.Prompts()) {
+	for _, prompt := range testkit.PromptTexts(f.fake.Prompts()) {
 		if prompt == continuationPrompt {
 			count++
 		}
@@ -144,8 +144,8 @@ func TestResumeInterruptedSameSession(t *testing.T) {
 
 func TestResumeDisabledRestartsStage(t *testing.T) {
 	log := &eventLog{}
-	f := resumeFixture(t, log, func(fakeHost *acptest.Host) {
-		fakeHost.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	f := resumeFixture(t, log, func(fakeHost *testkit.ACPHost) {
+		fakeHost.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 		fakeHost.DisableResume()
 	}, func(opts *Options) {
 		opts.Resume = &Resume{SessionID: resumeSession, Entries: stageEntries(endmin.StageResearch)}
@@ -159,18 +159,18 @@ func TestResumeDisabledRestartsStage(t *testing.T) {
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the kickoff prompt")
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the kickoff prompt")
 	state := waitState(t, store, func(state workflow.State) bool {
 		return state.SessionID == f.host.SessionID() && state.Attempt == 1
 	})
 	if state.Stage != endmin.StageResearch {
 		t.Fatalf("stage = %d, want research", state.Stage)
 	}
-	prompts := acptest.PromptTexts(f.fake.Prompts())
+	prompts := testkit.PromptTexts(f.fake.Prompts())
 	if !strings.Contains(prompts[0], "Endmin Research (") {
 		t.Fatalf("prompts = %q, want the research kickoff", prompts)
 	}
-	acptest.WaitFor(t, 10*time.Second, func() bool { return log.count(EventUINotify) > notices }, "the reattach warning")
+	testkit.WaitFor(t, 10*time.Second, func() bool { return log.count(EventUINotify) > notices }, "the reattach warning")
 }
 
 func TestResumeCompletedRun(t *testing.T) {
@@ -186,7 +186,7 @@ func TestResumeCompletedRun(t *testing.T) {
 	}
 	waitEvents(t, log, EventUIStatus, base)
 	if prompts := f.fake.Prompts(); len(prompts) != 0 {
-		t.Fatalf("prompts = %v, want none", acptest.PromptTexts(prompts))
+		t.Fatalf("prompts = %v, want none", testkit.PromptTexts(prompts))
 	}
 	if got := f.host.SessionID(); got != resumeSession {
 		t.Fatalf("session = %q, want %q", got, resumeSession)
@@ -206,16 +206,16 @@ func TestResumeSavedOutcomeAdvances(t *testing.T) {
 	if state.Outcome != "" {
 		t.Fatalf("outcome after advancing = %q, want empty", state.Outcome)
 	}
-	acptest.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the design kickoff")
-	prompts := acptest.PromptTexts(f.fake.Prompts())
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the design kickoff")
+	prompts := testkit.PromptTexts(f.fake.Prompts())
 	if !strings.Contains(prompts[0], "Endmin Design (") {
 		t.Fatalf("prompts = %q, want the design kickoff", prompts)
 	}
 }
 
 func TestResumeSavedOutcomeRebinds(t *testing.T) {
-	f := resumeFixture(t, nil, func(fakeHost *acptest.Host) {
-		fakeHost.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	f := resumeFixture(t, nil, func(fakeHost *testkit.ACPHost) {
+		fakeHost.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 		fakeHost.DisableResume()
 	}, func(opts *Options) {
 		opts.Resume = &Resume{SessionID: resumeSession, Entries: stageEntries(endmin.StageResearch)}

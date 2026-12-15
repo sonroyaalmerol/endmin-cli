@@ -8,7 +8,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestCancelResolvesPendingPermission(t *testing.T) {
@@ -66,7 +66,7 @@ func TestCancelGraceExpiryKillsProcess(t *testing.T) {
 		o.CancelGrace = 50 * time.Millisecond
 	})
 	session := newSession(t, rt)
-	fake.SetScript(acptest.Script{IgnoreCancel: true, Delay: 10 * time.Second})
+	fake.SetScript(testkit.Script{IgnoreCancel: true, Delay: 10 * time.Second})
 	type result struct {
 		stop acp.StopReason
 		err  error

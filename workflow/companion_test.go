@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 // poolDefaultKey is the placeholder runtime key the host asks for when it opens
@@ -24,7 +24,7 @@ const poolDefaultKey = defaultRuntimeKey
 // once when the run ends.
 type staticRuntimeManager struct {
 	mu      sync.Mutex
-	hosts   map[string]*acptest.Host
+	hosts   map[string]*testkit.ACPHost
 	starts  map[string]int
 	cleanup map[string]int
 }
@@ -32,12 +32,12 @@ type staticRuntimeManager struct {
 func newStaticRuntimeManager(t *testing.T, keys ...string) *staticRuntimeManager {
 	t.Helper()
 	mgr := &staticRuntimeManager{
-		hosts:   make(map[string]*acptest.Host, len(keys)),
+		hosts:   make(map[string]*testkit.ACPHost, len(keys)),
 		starts:  make(map[string]int, len(keys)),
 		cleanup: make(map[string]int, len(keys)),
 	}
 	for _, key := range keys {
-		mgr.hosts[key] = acptest.NewHost()
+		mgr.hosts[key] = testkit.NewACPHost()
 	}
 	return mgr
 }

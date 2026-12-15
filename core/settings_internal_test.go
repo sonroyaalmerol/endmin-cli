@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -249,8 +249,8 @@ func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			starter := acptest.NewHost()
-			starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+			starter := testkit.NewACPHost()
+			starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 			opts := append([]Option{
 				WithAgentDir(t.TempDir()),
 				WithStarter(starter.Starter()),
@@ -270,7 +270,7 @@ func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
 					t.Errorf("close: %v", err)
 				}
 			})
-			run, err := c.StartRun(context.Background(), Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)})
+			run, err := c.StartRun(context.Background(), Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -8,11 +8,11 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
-func permissionScript() acptest.Script {
-	return acptest.Script{
+func permissionScript() testkit.Script {
+	return testkit.Script{
 		Permission: &acp.PermissionRequest{
 			ToolCall: acp.ToolCallUpdate{
 				ToolCallID: "tc1",

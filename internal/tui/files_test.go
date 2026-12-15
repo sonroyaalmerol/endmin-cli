@@ -2,12 +2,11 @@ package tui
 
 import (
 	"context"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 )
 
 func TestDefaultFilesWalkFallback(t *testing.T) {
@@ -29,7 +28,7 @@ func TestDefaultFilesWalkFallback(t *testing.T) {
 }
 
 func TestDefaultFilesGit(t *testing.T) {
-	dir := acptest.GitRepo(t)
+	dir := testkit.GitRepo(t)
 	writeFile(t, filepath.Join(dir, "a.txt"), "a")
 	writeFile(t, filepath.Join(dir, "ignored.txt"), "b")
 	writeFile(t, filepath.Join(dir, ".gitignore"), "ignored.txt\n")
@@ -56,7 +55,7 @@ func TestDefaultFilesCancelled(t *testing.T) {
 }
 
 func TestDefaultBranch(t *testing.T) {
-	dir := acptest.GitRepo(t)
+	dir := testkit.GitRepo(t)
 	branch := defaultBranch(dir)
 	if branch == "" || branch == "HEAD" {
 		t.Fatalf("defaultBranch = %q", branch)

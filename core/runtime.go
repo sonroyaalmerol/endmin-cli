@@ -11,7 +11,7 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
@@ -128,7 +128,7 @@ type backendCommandRunner struct {
 // Run executes the command and returns its captured output, forwarding stdin so a
 // prompt can travel either way.
 func (r backendCommandRunner) Run(ctx context.Context, name string, args []string, cwd string, stdin string) (string, string, error) {
-	opts := worker.RunOpts{Cwd: cwd, MaxBuffer: backendBuffer}
+	opts := endmin.RunOpts{Cwd: cwd, MaxBuffer: backendBuffer}
 	if stdin != "" {
 		opts.Stdin = strings.NewReader(stdin)
 	}

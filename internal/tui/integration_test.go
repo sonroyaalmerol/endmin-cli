@@ -11,7 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 type pump struct {
@@ -82,8 +82,8 @@ func (p *pump) wait(t *testing.T, m Model, cond func(Model) bool, timeout time.D
 }
 
 func TestIntegrationRealCoreRun(t *testing.T) {
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{
 		Delay:         5 * time.Millisecond,
 		MessageChunks: []string{"Hello", " from the agent"},
 	})
@@ -106,7 +106,7 @@ func TestIntegrationRealCoreRun(t *testing.T) {
 
 	m := New(t.Context(), Options{
 		Backend: CoreBackend(c),
-		Cwd:     acptest.GitRepo(t),
+		Cwd:     testkit.GitRepo(t),
 		Home:    t.TempDir(),
 		Files: func(context.Context, string) ([]string, error) {
 			return []string{"main.go"}, nil

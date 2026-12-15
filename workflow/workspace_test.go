@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestBridgeToolSurface(t *testing.T) {
@@ -186,9 +186,9 @@ func TestWorkspaceBridgeStageGating(t *testing.T) {
 	}
 }
 
-func callBridgeTool(t *testing.T, host *Host, tool string, args map[string]any) (acptest.BridgeResult, error) {
+func callBridgeTool(t *testing.T, host *Host, tool string, args map[string]any) (testkit.BridgeResult, error) {
 	t.Helper()
-	return acptest.CallBridge(t.Context(), host.bridge.path, host.bridge.token, tool, args)
+	return testkit.CallBridge(t.Context(), host.bridge.path, host.bridge.token, tool, args)
 }
 
 func TestBridgeShellGuardMode(t *testing.T) {
@@ -258,7 +258,7 @@ func TestWorkspaceBridgeRelativePathsResolveAgainstCwd(t *testing.T) {
 }
 
 func TestNewRequiresCwdWorkspaceWithAgentProfile(t *testing.T) {
-	fakeHost := acptest.NewHost()
+	fakeHost := testkit.NewACPHost()
 	rt, err := agent.New(t.Context(), agent.Options{Starter: fakeHost.Starter(), FileSystem: true, CancelGrace: 500 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)

@@ -12,12 +12,12 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
-func newRuntime(t *testing.T, mutate func(*agent.Options)) (*agent.Runtime, *acptest.Fake) {
+func newRuntime(t *testing.T, mutate func(*agent.Options)) (*agent.Runtime, *testkit.FakeACP) {
 	t.Helper()
-	host := acptest.NewHost()
+	host := testkit.NewACPHost()
 	opts := agent.Options{Starter: host.Starter(), FileSystem: true}
 	if mutate != nil {
 		mutate(&opts)
@@ -209,7 +209,7 @@ func TestNewSessionSendsSystemPromptMeta(t *testing.T) {
 
 func TestAgentProfileArgsAreForwarded(t *testing.T) {
 	var gotArgs []string
-	host := acptest.NewHost()
+	host := testkit.NewACPHost()
 	starter := func(ctx context.Context, _ acp.Config, args []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
 		gotArgs = append([]string(nil), args...)
 		return host.Starter()(ctx, acp.Config{}, args)
@@ -240,7 +240,7 @@ func TestAgentProfileArgsAreForwarded(t *testing.T) {
 func TestPromptStreamsEventsAndTracksText(t *testing.T) {
 	rt, fake := newRuntime(t, nil)
 	session := newSession(t, rt)
-	fake.SetScript(acptest.Script{
+	fake.SetScript(testkit.Script{
 		MessageChunks: []string{"hel", "lo"},
 		ThoughtChunks: []string{"thinking"},
 		ToolCalls:     []acp.ToolCall{{ToolCallID: "tc1", Kind: acp.ToolKindRead, Title: "read"}},
@@ -295,7 +295,7 @@ func TestPromptStreamsEventsAndTracksText(t *testing.T) {
 func TestPromptReturnsBusyWhenRunning(t *testing.T) {
 	rt, fake := newRuntime(t, nil)
 	session := newSession(t, rt)
-	fake.SetScript(acptest.Script{Delay: 200 * time.Millisecond})
+	fake.SetScript(testkit.Script{Delay: 200 * time.Millisecond})
 	errs := make(chan error, 1)
 	go func() {
 		_, err := session.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("long")})
@@ -314,7 +314,7 @@ func TestPromptReturnsBusyWhenRunning(t *testing.T) {
 func TestQuotaErrorRecorded(t *testing.T) {
 	rt, fake := newRuntime(t, nil)
 	session := newSession(t, rt)
-	fake.SetScript(acptest.Script{MessageChunks: []string{"\nRESOURCE_EXHAUSTED (code 429): Individual quota reached.\n"}})
+	fake.SetScript(testkit.Script{MessageChunks: []string{"\nRESOURCE_EXHAUSTED (code 429): Individual quota reached.\n"}})
 	sub := rt.Subscribe()
 	t.Cleanup(func() { sub.Unsubscribe() })
 	stop, err := session.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("hi")})
@@ -362,7 +362,7 @@ func TestResumeSessionKeepsID(t *testing.T) {
 	rt, fake := newRuntime(t, nil)
 	dir := t.TempDir()
 	created := newSession(t, rt)
-	fake.SetScript(acptest.Script{MessageChunks: []string{"continued"}})
+	fake.SetScript(testkit.Script{MessageChunks: []string{"continued"}})
 	resumed, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: dir, ResumeID: created.ID()})
 	if err != nil {
 		t.Fatal(err)
@@ -388,7 +388,7 @@ func TestResumeSessionKeepsID(t *testing.T) {
 }
 
 func TestResumeSessionUnsupported(t *testing.T) {
-	host := acptest.NewHost()
+	host := testkit.NewACPHost()
 	host.DisableResume()
 	rt, err := agent.New(t.Context(), agent.Options{Starter: host.Starter(), FileSystem: true})
 	if err != nil {

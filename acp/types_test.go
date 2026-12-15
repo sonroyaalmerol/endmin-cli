@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestFlagsIncludeAgentProfile(t *testing.T) {
@@ -108,7 +108,7 @@ func TestAgentCapabilitiesSystemPromptAppend(t *testing.T) {
 }
 
 func TestInitializeSendsProtocolVersion(t *testing.T) {
-	host := acptest.NewHost()
+	host := testkit.NewACPHost()
 	process, err := acp.Spawn(context.Background(), acp.Config{
 		Starter: host.Starter(),
 		Handler: acp.ClientHandlers{},

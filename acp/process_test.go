@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestSpawnUsesACPArgsAndStarter(t *testing.T) {
@@ -23,8 +23,8 @@ func TestSpawnUsesACPArgsAndStarter(t *testing.T) {
 		gotArgs = append([]string(nil), args...)
 		clientToAgentR, clientToAgentW := io.Pipe()
 		agentToClientR, agentToClientW := io.Pipe()
-		acptest.New(acp.NewConn(ctx, clientToAgentR, agentToClientW))
-		return agentToClientR, clientToAgentW, acptest.NewCommand(nil), nil
+		testkit.NewFakeACP(acp.NewConn(ctx, clientToAgentR, agentToClientW))
+		return agentToClientR, clientToAgentW, testkit.NewCommand(nil), nil
 	}
 	process, err := acp.Spawn(context.Background(), acp.Config{
 		Starter: starter,
@@ -87,7 +87,7 @@ func TestExecStarterDeliversOutputBeforeDone(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn := acp.NewConn(t.Context(), stdout, stdin)
-	t.Cleanup(func() { acptest.Close(t, conn) })
+	t.Cleanup(func() { testkit.Close(t, conn) })
 	var mu sync.Mutex
 	var received []string
 	conn.SetNotificationHandler(func(_ context.Context, method string, params json.RawMessage) {
@@ -129,7 +129,7 @@ func TestSpawnTeesStderrIntoRingAndWriter(t *testing.T) {
 		if cfg.Stderr != nil {
 			_, _ = cfg.Stderr.Write([]byte("boom"))
 		}
-		return io.NopCloser(strings.NewReader("")), acptest.NopWriteCloser{}, acptest.NewCommand(nil), nil
+		return io.NopCloser(strings.NewReader("")), testkit.NopWriteCloser{}, testkit.NewCommand(nil), nil
 	}
 	process, err := acp.Spawn(context.Background(), acp.Config{Starter: starter, Stderr: &user})
 	if err != nil {
@@ -160,7 +160,7 @@ func TestProcessCloseHonoursContext(t *testing.T) {
 	command := stuckCommand{done: make(chan struct{})}
 	defer close(command.done)
 	starter := func(context.Context, acp.Config, []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
-		return io.NopCloser(strings.NewReader("")), acptest.NopWriteCloser{}, command, nil
+		return io.NopCloser(strings.NewReader("")), testkit.NopWriteCloser{}, command, nil
 	}
 	process, err := acp.Spawn(t.Context(), acp.Config{Starter: starter})
 	if err != nil {

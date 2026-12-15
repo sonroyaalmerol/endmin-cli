@@ -16,7 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestDemoServer(t *testing.T) {
@@ -26,9 +26,9 @@ func TestDemoServer(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	repo := acptest.GitRepo(t)
+	repo := testkit.GitRepo(t)
 	logger := slog.New(slog.DiscardHandler)
-	starter := acptest.NewHost()
+	starter := testkit.NewACPHost()
 	c, err := core.New(
 		core.WithAgentDir(dir),
 		core.WithStarter(starter.Starter()),
@@ -58,7 +58,7 @@ func TestDemoServer(t *testing.T) {
 	}()
 
 	base := "http://" + listener.Addr().String()
-	seed := func(text string, script acptest.Script, usage usageTotals, failed bool) string {
+	seed := func(text string, script testkit.Script, usage usageTotals, failed bool) string {
 		starter.SetScript(script)
 		id := demoStartRun(t, base, repo, text)
 		demoWaitIdle(t, s, id)
@@ -78,7 +78,7 @@ func TestDemoServer(t *testing.T) {
 		return id
 	}
 
-	seed("Refactor the SSE resume path so reconnects replay the pending item buffer", acptest.Script{
+	seed("Refactor the SSE resume path so reconnects replay the pending item buffer", testkit.Script{
 		Delay:         20 * time.Millisecond,
 		MessageChunks: []string{"Reconnect handling now tracks the last sequence and replays the tail."},
 		ToolCalls: []acp.ToolCall{
@@ -90,7 +90,7 @@ func TestDemoServer(t *testing.T) {
 		},
 	}, usageTotals{Used: 48213, Size: 131072, Prompt: 1820, Completion: 340}, false)
 
-	seed("Add decode coverage for permission, check and policy events", acptest.Script{
+	seed("Add decode coverage for permission, check and policy events", testkit.Script{
 		Delay:         20 * time.Millisecond,
 		MessageChunks: []string{"Covered the remaining decode paths with table tests."},
 		ToolCalls: []acp.ToolCall{
@@ -100,7 +100,7 @@ func TestDemoServer(t *testing.T) {
 		},
 	}, usageTotals{Used: 31044, Size: 131072, Prompt: 990, Completion: 210}, false)
 
-	seed("Verify the templ regeneration stays clean in CI", acptest.Script{
+	seed("Verify the templ regeneration stays clean in CI", testkit.Script{
 		Delay:         20 * time.Millisecond,
 		MessageChunks: []string{"The generated templates diverged; the check failed."},
 		ToolCalls: []acp.ToolCall{
@@ -109,7 +109,7 @@ func TestDemoServer(t *testing.T) {
 		},
 	}, usageTotals{Used: 12003, Size: 131072, Prompt: 300, Completion: 80}, true)
 
-	liveScript := acptest.Script{
+	liveScript := testkit.Script{
 		Delay: 30 * time.Minute,
 		MessageChunks: []string{
 			"I'll audit the workspace layout, then ",

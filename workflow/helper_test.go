@@ -12,22 +12,22 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 type hostFixture struct {
 	host *Host
-	fake *acptest.Fake
-	errs *acptest.Errors
+	fake *testkit.FakeACP
+	errs *testkit.Errors
 }
 
 func newFixture(t *testing.T, mutate func(*Options)) *hostFixture {
 	t.Helper()
-	return newFixtureWith(t, acptest.NewHost(), mutate)
+	return newFixtureWith(t, testkit.NewACPHost(), mutate)
 }
 
-func newFixtureWith(t *testing.T, fakeHost *acptest.Host, mutate func(*Options)) *hostFixture {
+func newFixtureWith(t *testing.T, fakeHost *testkit.ACPHost, mutate func(*Options)) *hostFixture {
 	t.Helper()
 	rt, err := agent.New(t.Context(), agent.Options{Starter: fakeHost.Starter(), FileSystem: true, CancelGrace: 500 * time.Millisecond})
 	if err != nil {
@@ -40,7 +40,7 @@ func newFixtureWith(t *testing.T, fakeHost *acptest.Host, mutate func(*Options))
 			t.Error(err)
 		}
 	})
-	opts := Options{AgentDir: t.TempDir(), Cwd: acptest.GitRepo(t)}
+	opts := Options{AgentDir: t.TempDir(), Cwd: testkit.GitRepo(t)}
 	if mutate != nil {
 		mutate(&opts)
 	}
@@ -59,7 +59,7 @@ func newFixtureWith(t *testing.T, fakeHost *acptest.Host, mutate func(*Options))
 	if fake == nil {
 		t.Fatal("fake agent not started")
 	}
-	return &hostFixture{host: host, fake: fake, errs: &acptest.Errors{}}
+	return &hostFixture{host: host, fake: fake, errs: &testkit.Errors{}}
 }
 
 func modeIDs(calls []acp.SetModeParams) []string {
@@ -99,12 +99,12 @@ type promptGate struct {
 	session chan string
 }
 
-func holdResearchPrompt(t *testing.T, fake *acptest.Fake) *promptGate {
+func holdResearchPrompt(t *testing.T, fake *testkit.FakeACP) *promptGate {
 	t.Helper()
 	gate := &promptGate{release: make(chan struct{}), session: make(chan string, 1)}
 	t.Cleanup(gate.open)
-	fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
-		if !strings.Contains(acptest.PromptText(prompt), "Endmin Research (") {
+	fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond, PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
+		if !strings.Contains(testkit.PromptText(prompt), "Endmin Research (") {
 			return
 		}
 		select {
@@ -122,7 +122,7 @@ func holdResearchPrompt(t *testing.T, fake *acptest.Fake) *promptGate {
 func (g *promptGate) wait(t *testing.T) string {
 	t.Helper()
 	var session string
-	acptest.WaitFor(t, 5*time.Second, func() bool {
+	testkit.WaitFor(t, 5*time.Second, func() bool {
 		select {
 		case session = <-g.session:
 			return true

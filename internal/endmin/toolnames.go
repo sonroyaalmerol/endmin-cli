@@ -3,14 +3,11 @@ package endmin
 import (
 	"slices"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 )
 
-var exposedToolNames = []string{engine.ToolWorkflowStart, engine.ToolWorkflowControl, engine.ToolWorkflowHandoff, engine.ToolWorkflowRead, engine.ToolWorkflowLs, engine.ToolWorkflowGrep, engine.ToolWorkflowKnowledgeSearch, engine.ToolWorkflowCheck, engine.ToolWorkflowEvidence, engine.ToolGetSymbols, engine.ToolCodeSymbols, engine.ToolCodeDefinition, engine.ToolCodeCallers, engine.ToolCodeCallees, engine.ToolCodeImpact, worker.ToolDiscoverWorkerName, worker.ToolImplementWorkerName, worker.ToolRefineWorkerName}
+var exposedToolNames = []string{ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowKnowledgeSearch, ToolWorkflowCheck, ToolWorkflowEvidence, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolRefineWorkerName}
 
-var ownToolNames = []string{worker.ToolImplementWorkerName, worker.ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", worker.ToolDiscoverWorkerName, "workflow_start"}
+var ownToolNames = []string{ToolImplementWorkerName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
 
 var nativeToolNames = map[string]string{
 	"read_file":                  "read",

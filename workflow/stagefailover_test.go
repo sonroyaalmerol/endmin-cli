@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 const failoverRunID = "run-abcdef"
@@ -56,7 +56,7 @@ func TestNewSessionSkipsAKeylessModel(t *testing.T) {
 		opts.Events = log.sink
 		opts.ModelConfig = primaryModelConfig([]string{"zai/missing", "zai/working"})
 	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageDesign)); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestNewSessionUsesThePrimaryList(t *testing.T) {
 			"antigravity/gemini-4-neon-low",
 		})
 	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	for _, stage := range []int{endmin.StageResearch, endmin.StageDesign, endmin.StagePlan, endmin.StageExecute} {
 		if _, err := f.host.NewSession(t.Context(), stageSpec(t, stage)); err != nil {
 			t.Fatalf("stage %d: %v", stage, err)
@@ -89,7 +89,7 @@ func TestNewSessionWalksPastARejectedStart(t *testing.T) {
 			"antigravity/gemini-4-neon-low",
 		})
 	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, RejectModels: []string{"antigravity/gemini-4-ghost"}})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond, RejectModels: []string{"antigravity/gemini-4-ghost"}})
 	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestNewSessionExhaustsThePrimaryList(t *testing.T) {
 			"antigravity/gemini-4-neon-low",
 		})
 	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond, NewSessionErr: "session start failed", NewSessionFail: 2})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond, NewSessionErr: "session start failed", NewSessionFail: 2})
 	_, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch))
 	if err == nil {
 		t.Fatal("NewSession succeeded on an exhausted list")
@@ -133,19 +133,19 @@ func TestTurnFailoverRepromptsOnTheNextModel(t *testing.T) {
 			"antigravity/gemini-4-neon-low",
 		})
 	})
-	f.fake.SetScript(acptest.Script{
+	f.fake.SetScript(testkit.Script{
 		Delay:         5 * time.Millisecond,
 		MessageChunks: []string{"resource_exhausted: quota exceeded"},
 		PromptHook: func(context.Context, acp.PromptParams) {
-			once.Do(func() { f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond}) })
+			once.Do(func() { f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond}) })
 		},
 	})
 	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
 		t.Fatal(err)
 	}
 	f.host.SendUserMessage("continue the research", endmin.SendOpts{})
-	acptest.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 2 && f.host.IsIdle() }, "the failed prompt and the retry")
-	prompts := acptest.PromptTexts(f.fake.Prompts())
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 2 && f.host.IsIdle() }, "the failed prompt and the retry")
+	prompts := testkit.PromptTexts(f.fake.Prompts())
 	if prompts[1] != "continue the research" {
 		t.Fatalf("retry prompt = %q, want the original text", prompts[1])
 	}
@@ -167,7 +167,7 @@ func TestTurnFailoverStopsWhenTheListIsExhausted(t *testing.T) {
 			"antigravity/gemini-4-neon-low",
 		})
 	})
-	f.fake.SetScript(acptest.Script{
+	f.fake.SetScript(testkit.Script{
 		Delay:         5 * time.Millisecond,
 		MessageChunks: []string{"resource_exhausted: quota exceeded"},
 	})
@@ -175,8 +175,8 @@ func TestTurnFailoverStopsWhenTheListIsExhausted(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.host.SendUserMessage("continue the research", endmin.SendOpts{})
-	acptest.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 2 && f.host.IsIdle() }, "the retry")
-	acptest.WaitFor(t, 5*time.Second, func() bool {
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 2 && f.host.IsIdle() }, "the retry")
+	testkit.WaitFor(t, 5*time.Second, func() bool {
 		for _, notice := range log.notices() {
 			if strings.Contains(notice, "switching antigravity/gemini-4-neon-high → antigravity/gemini-4-neon-low") {
 				return true
@@ -197,7 +197,7 @@ func TestPinSurvivesStageTransitionsAndEngineSetModelDoesNotPin(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
 		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon-high"})
 	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageDesign)); err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestExplicitModelPinLeadsEverySession(t *testing.T) {
 			"antigravity/gemini-4-neon-low",
 		})
 	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	for _, stage := range []int{endmin.StageResearch, endmin.StageDesign} {
 		if _, err := f.host.NewSession(t.Context(), stageSpec(t, stage)); err != nil {
 			t.Fatalf("stage %d: %v", stage, err)
@@ -243,7 +243,7 @@ func TestDefaultModelDoesNotPin(t *testing.T) {
 		opts.Model = "antigravity/gemini-4-carbon"
 		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon-high"})
 	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	for _, stage := range []int{endmin.StageResearch, endmin.StageDesign} {
 		if _, err := f.host.NewSession(t.Context(), stageSpec(t, stage)); err != nil {
 			t.Fatalf("stage %d: %v", stage, err)
@@ -258,7 +258,7 @@ func TestPrimaryStartAnnouncesTheModelBeforeTheSession(t *testing.T) {
 		opts.Events = log.sink
 		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-carbon"})
 	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	for _, tt := range []struct {
 		stage int
 		want  string
@@ -304,7 +304,7 @@ func TestUnpinRestoresThePrimaryList(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
 		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon-high"})
 	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	if !f.host.PinModel("antigravity/gemini-4-carbon") {
 		t.Fatal("PinModel failed")
 	}
@@ -321,7 +321,7 @@ func TestUnpinRestoresThePrimaryList(t *testing.T) {
 
 func TestPrimaryListWithoutAConfigKeepsTheDesiredModel(t *testing.T) {
 	f := newFixture(t, nil)
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	if list := f.host.primaryList(); len(list) != 0 {
 		t.Fatalf("primary list = %v, want empty without a config", list)
 	}
@@ -337,7 +337,7 @@ func TestAntigravityPinKeepsCanonicalPrefix(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
 		opts.ModelConfig = primaryModelConfig([]string{"antigravity/a", "antigravity/b"})
 	})
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	if !f.host.PinModel("antigravity/a") {
 		t.Fatal("PinModel failed")
 	}

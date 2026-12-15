@@ -4,11 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 const (

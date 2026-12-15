@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -163,7 +163,7 @@ func decode(t *testing.T, raw json.RawMessage, target any) {
 	}
 }
 
-func toolsOf(t *testing.T, desc engine.Description) []llm.MCPTool {
+func toolsOf(t *testing.T, desc endmin.Description) []llm.MCPTool {
 	t.Helper()
 	tools := make([]llm.MCPTool, 0, len(desc.Tools))
 	for _, spec := range desc.Tools {
@@ -295,7 +295,7 @@ func TestToolsList(t *testing.T) {
 }
 
 func TestToolsListFromEngineDescribe(t *testing.T) {
-	desc := engine.Describe(specpkg.ModelConfig{})
+	desc := endmin.Describe(specpkg.ModelConfig{})
 	if len(desc.Tools) != 18 {
 		t.Fatalf("engine describes %d tools", len(desc.Tools))
 	}

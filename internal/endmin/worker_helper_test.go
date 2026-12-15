@@ -1,0 +1,373 @@
+package endmin_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+)
+
+const workerForbiddenBinary = "p" + "i"
+
+func workerWriteAgyStub(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	name, body := "agy", "#!/bin/sh\nexit 0\n"
+	if runtime.GOOS == "windows" {
+		name, body = "agy.cmd", "@exit /b 0\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+		t.Fatalf("write stub agy: %v", err)
+	}
+	return dir
+}
+
+const (
+	runID            = "run-abc123"
+	workerReviewDiff = "diff --git a/retry.go b/retry.go\n--- a/retry.go\n+++ b/retry.go\n@@ -4 +4 @@\n-old\n+new\n"
+	reviewTask       = "Review retry change"
+	deadlineErr      = `AGY_ERROR: {"short_error":"print timeout after 1m30s while the agent was waiting on 1 background task(s)","status":"DEADLINE_EXCEEDED","reason":"print_timeout"}`
+)
+
+type workerEnv struct {
+	t        *testing.T
+	agentDir string
+	repo     string
+	llmURL   string
+	fake     *testkit.FakePorts
+	runner   *Runner
+	discover *endmin.DiscoverWorker
+	impl     *endmin.ImplementWorker
+	widgets  *endmin.Widgets
+
+	mu           sync.Mutex
+	failedReview bool
+	agyFailure   *endmin.Result
+	agyResponse  string
+	llmMarkdown  string
+	llmOutcome   string
+	llmStatus    int
+	llmScript    func(index int, request map[string]any) string
+	llmRequests  []map[string]any
+	llmModel     string
+	llmPrompt    string
+	prompts      [][]string
+	onAgy        context.CancelFunc
+	agyListing   string
+}
+
+func workerTestPiInventory() []string {
+	return []string{
+		"zai/glm-5.3-flash",
+		"ollama-cloud/mimo-v2.6-flash",
+		"opencode-go/mimo-v2.6-flash",
+		"zai/glm-5.4",
+		"ollama-cloud/kimi-k2.7-code",
+		"opencode-go/deepseek-v4.1-flash",
+	}
+}
+
+func workerListModels(keys ...string) func(context.Context) ([]spec.Model, error) {
+	models := make([]spec.Model, 0, len(keys))
+	for _, key := range keys {
+		provider, id, _ := strings.Cut(key, "/")
+		models = append(models, spec.Model{Provider: provider, ID: id})
+	}
+	return func(context.Context) ([]spec.Model, error) { return models, nil }
+}
+
+const defaultAgyListing = "gemini-4-hydrogen-low\tGemini 4 Hydrogen Low\ngemini-4-carbon-medium\tGemini 4 Carbon Medium\n"
+
+func workerNewEnv(t *testing.T) *workerEnv {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path := workerWriteAgyStub(t)
+	if existing := os.Getenv("PATH"); existing != "" {
+		path += string(os.PathListSeparator) + existing
+	}
+	t.Setenv("PATH", path)
+	agentDir := t.TempDir()
+	t.Setenv("ENDMIN_DIR", agentDir)
+	repo := t.TempDir()
+	e := &workerEnv{
+		t:           t,
+		agentDir:    agentDir,
+		repo:        repo,
+		agyListing:  defaultAgyListing,
+		agyResponse: "No actionable findings.",
+	}
+	e.startLLMServer()
+	e.fake = testkit.NewFakePorts(agentDir, repo)
+	e.fake.FindFn = func(provider, id string) (spec.ModelRef, bool) {
+		return spec.ModelRef{Provider: provider, ID: id}, true
+	}
+	e.fake.APIKeyFn = func(context.Context, string) (string, error) {
+		return "mock-key", nil
+	}
+	e.fake.AvailableFn = workerListModels(workerTestPiInventory()...)
+	e.runner = &Runner{}
+	e.runner.Handler = e.exec
+	e.widgets = endmin.NewWidgets()
+	shared := e.deps(testkit.TestPrefs())
+	e.discover = endmin.NewDiscoverWorker(shared)
+	e.impl = endmin.NewImplementWorker(shared)
+	e.fake.SelectFn = func(_ context.Context, _ string, options []string) (string, bool) {
+		e.mu.Lock()
+		e.prompts = append(e.prompts, options)
+		e.mu.Unlock()
+		return options[0], true
+	}
+	return e
+}
+
+func (e *workerEnv) deps(models spec.ModelConfig) endmin.Deps {
+	e.t.Helper()
+	catalog := spec.NewAgyCatalog(endmin.CommandRunner(e.runner))
+	_, _ = catalog.Models(context.Background())
+	e.runner.Reset()
+	if models.Providers == nil {
+		models.Providers = map[string]spec.Provider{}
+	}
+	for _, provider := range []string{"zai", "ollama-cloud", "opencode-go", "anthropic", "custom"} {
+		if _, ok := models.Providers[provider]; !ok {
+			models.Providers[provider] = spec.Provider{Tools: spec.BoolPtr(true)}
+		}
+	}
+	for name, provider := range models.Providers {
+		if strings.TrimSpace(provider.BaseURL) == "" {
+			provider.BaseURL = e.llmURL
+			models.Providers[name] = provider
+		}
+		e.t.Setenv(spec.APIKeyEnvName(name), "test-key")
+	}
+	return endmin.Deps{
+		Host:    e.fake,
+		Runner:  e.runner,
+		Agy:     catalog,
+		Doer:    llm.DefaultDoer(),
+		Store:   workflow.New(e.agentDir),
+		Widgets: e.widgets,
+		Config:  endmin.WorkerConfig{Models: models},
+		Loop:    endmin.NewReviewLoop(),
+	}
+}
+
+func (e *workerEnv) agyHandoff(prompt string) string {
+	return testkit.AgyHandoff(e.agyResponse, prompt)
+}
+
+func (e *workerEnv) startLLMServer() {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			e.t.Errorf("read llm body: %v", err)
+			return
+		}
+		var request map[string]any
+		if err := json.Unmarshal(body, &request); err != nil {
+			e.t.Errorf("decode llm body: %v", err)
+		}
+		e.mu.Lock()
+		index := len(e.llmRequests)
+		e.llmRequests = append(e.llmRequests, request)
+		if model, ok := request["model"].(string); ok {
+			e.llmModel = model
+		}
+		if messages, ok := request["messages"].([]any); ok {
+			for _, message := range slices.Backward(messages) {
+				message, _ := message.(map[string]any)
+				if message["role"] == "user" {
+					if content, ok := message["content"].(string); ok {
+						e.llmPrompt = content
+						break
+					}
+				}
+			}
+		}
+		status := e.llmStatus
+		script := e.llmScript
+		markdown, outcome := e.llmMarkdown, e.llmOutcome
+		e.mu.Unlock()
+		if status != 0 {
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, `{"error":{"message":"refused"}}`)
+			return
+		}
+		reply := ""
+		if script != nil {
+			reply = script(index, request)
+		}
+		if reply == "" {
+			stage := testkit.LLMStage(request)
+			if markdown == "" {
+				markdown = testkit.DefaultLLMMarkdown(stage)
+			}
+			if outcome == "" {
+				outcome = testkit.DefaultLLMOutcome(stage)
+			}
+			reply = testkit.LLMSubmit(markdown, outcome)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, reply)
+	}))
+	e.t.Cleanup(srv.Close)
+	e.llmURL = srv.URL
+}
+
+func (e *workerEnv) llmModels() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]string, 0, len(e.llmRequests))
+	for _, request := range e.llmRequests {
+		model, _ := request["model"].(string)
+		out = append(out, model)
+	}
+	return out
+}
+
+func (e *workerEnv) lastLLMPrompt() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.llmPrompt
+}
+
+func (e *workerEnv) resetLLM() {
+	e.mu.Lock()
+	e.llmRequests = nil
+	e.llmModel = ""
+	e.llmPrompt = ""
+	e.mu.Unlock()
+}
+
+func (e *workerEnv) exec(call Call) (endmin.Result, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	switch {
+	case call.Name == "agy" && call.Args[0] == "models":
+		return OK(e.agyListing), nil
+	case call.Name == "agy":
+		if e.onAgy != nil {
+			e.onAgy()
+		}
+		if e.agyFailure != nil {
+			return *e.agyFailure, nil
+		}
+		if e.failedReview {
+			return endmin.Result{Code: 3, Stderr: "429 quota"}, nil
+		}
+		return OK(`{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"view_file","tool_info":{"parameters":{"AbsolutePath":"retry.go"}}}}` + "\n" + fmt.Sprintf(`{"event":"result","result":{"status":"SUCCESS","response":%q}}`, e.agyHandoff(call.Args[len(call.Args)-1]))), nil
+	case len(call.Args) > 0 && call.Args[0] == "rev-parse":
+		return OK(e.repo), nil
+	case slices.Contains(call.Args, "diff"):
+		return OK(workerReviewDiff), nil
+	}
+	return OK(""), nil
+}
+
+func (e *workerEnv) set(fn func()) {
+	e.mu.Lock()
+	fn()
+	e.mu.Unlock()
+}
+
+func (e *workerEnv) promptLabels() [][]string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.prompts)
+}
+
+func (e *workerEnv) resetPrompts() {
+	e.mu.Lock()
+	e.prompts = nil
+	e.mu.Unlock()
+}
+
+func (e *workerEnv) stagedRun(state bool) string {
+	t := e.t
+	store := workflow.New(e.agentDir)
+	run := store.RunDir(runID)
+	workerMust(t, store.WriteFile(filepath.Join(run, "cwd.txt"), []byte(e.repo), 0o600))
+	if state {
+		workerMust(t, store.WriteFile(filepath.Join(run, "state.json"), []byte("{}"), 0o600))
+	}
+	workerMust(t, store.WriteFile(filepath.Join(run, "04_execute", "output", "execution.md"), []byte("Test scope: retry.go"), 0o600))
+	workerMust(t, store.WriteFile(filepath.Join(store.Workspace(), "workers", "review.md"), []byte("REVIEW CONTRACT: review only."), 0o600))
+	workerMust(t, store.WriteFile(filepath.Join(store.Workspace(), "workers", "discover.md"), []byte("DISCOVER CONTRACT."), 0o600))
+	return run
+}
+
+func reviewParams(paths ...string) endmin.DiscoverParams {
+	return endmin.DiscoverParams{Prompt: reviewTask, Stage: "review", RunID: runID, ReviewPaths: paths}
+}
+
+func standaloneParams() endmin.DiscoverParams {
+	return endmin.DiscoverParams{Prompt: "Audit the retry logic", Model: "gemini-4-hydrogen-low"}
+}
+
+var workerMust = testkit.Must
+
+func workerExpectError(t *testing.T, err error, contains string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected an error containing %q, got nil", contains)
+	}
+	if !strings.Contains(err.Error(), contains) {
+		t.Fatalf("error = %q, want it to contain %q", err.Error(), contains)
+	}
+}
+
+func expectResultError(t *testing.T, res endmin.ToolResult, err error, contains string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected an error containing %q, got result %+v", contains, res)
+	}
+	if !strings.Contains(err.Error(), contains) {
+		t.Fatalf("error = %q, want it to contain %q", err.Error(), contains)
+	}
+}
+
+func workerInitRepo(t *testing.T) string {
+	t.Helper()
+	repo := t.TempDir()
+	testkit.Git(t, repo, "init", "-q")
+	testkit.Git(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
+	return repo
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	workerMust(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	workerMust(t, os.WriteFile(path, []byte(content), 0o600))
+}
+
+func writeRun(t *testing.T, store workflow.Store, path, content string) {
+	t.Helper()
+	if store.FS != nil && store.FS.Contains(path) {
+		workerMust(t, store.WriteFile(path, []byte(content), 0o600))
+		return
+	}
+	write(t, path, content)
+}
+
+func commitAll(t *testing.T, repo string) {
+	t.Helper()
+	testkit.Git(t, repo, "add", "-A")
+	testkit.Git(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "snapshot")
+}

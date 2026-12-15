@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 type chatServer struct {
@@ -228,11 +228,11 @@ func TestJudgeUsesAConfiguredWorkerModel(t *testing.T) {
 
 func TestAvailableNamesTheConfiguredProvider(t *testing.T) {
 	f := newFixture(t, func(opts *Options) { opts.ProviderName = "ACP" })
-	f.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	if err := f.host.Start("Ship the parser rewrite"); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.NewSessions()) > 0 }, "the research session")
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.NewSessions()) > 0 }, "the research session")
 	models, err := f.host.Available(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -246,11 +246,11 @@ func TestAvailableNamesTheConfiguredProvider(t *testing.T) {
 		}
 	}
 	defaults := newFixture(t, nil)
-	defaults.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	defaults.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	if err := defaults.host.Start("Ship the parser rewrite"); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 10*time.Second, func() bool { return len(defaults.fake.NewSessions()) > 0 }, "the default research session")
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(defaults.fake.NewSessions()) > 0 }, "the default research session")
 	models, err = defaults.host.Available(context.Background())
 	if err != nil {
 		t.Fatal(err)

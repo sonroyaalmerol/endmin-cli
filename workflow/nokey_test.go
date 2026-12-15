@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestPrimaryListSkipsNoKeyModel(t *testing.T) {
@@ -31,7 +31,7 @@ func TestPrimaryListSkipsNoKeyModel(t *testing.T) {
 		opts.Events = log.sink
 		opts.Runnable = llm.APIRunnable(context.Background(), cfg, llm.KeyResolver{Providers: cfg.Providers, AgentDir: agentDir, Secrets: secrets})
 	})
-	fx.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	fx.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	usable := make([]string, 0, 2)
 	for _, model := range fx.host.primaryList() {
 		if ok, _ := fx.host.opts.Runnable(model); ok {

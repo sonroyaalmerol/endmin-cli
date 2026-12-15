@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func newTestQueue() *runQueue {
@@ -255,7 +255,7 @@ func TestHostAbortIdleAfterCommandReleaseDoesNotSkipPrompt(t *testing.T) {
 	f := newFixture(t, func(opts *Options) { opts.Events = log.sink })
 	host := f.host
 	host.sendInput("/workflow-next", endmin.SendOpts{}, true)
-	acptest.WaitFor(t, 5*time.Second, func() bool {
+	testkit.WaitFor(t, 5*time.Second, func() bool {
 		host.queue.mu.Lock()
 		defer host.queue.mu.Unlock()
 		return len(host.queue.items) == 0 && host.queue.claimed == nil && !host.queue.prompting
@@ -270,7 +270,7 @@ func TestHostAbortIdleAfterCommandReleaseDoesNotSkipPrompt(t *testing.T) {
 	}
 	before := len(f.fake.Prompts())
 	host.sendInput("hello", endmin.SendOpts{}, true)
-	acptest.WaitFor(t, 5*time.Second, func() bool {
+	testkit.WaitFor(t, 5*time.Second, func() bool {
 		return len(f.fake.Prompts()) > before
 	}, "the prompt after an idle abort")
 }
@@ -352,7 +352,7 @@ func TestHostQueueStateAndClear(t *testing.T) {
 }
 
 func TestNewRejectsInvalidDeliveryMode(t *testing.T) {
-	fakeHost := acptest.NewHost()
+	fakeHost := testkit.NewACPHost()
 	rt, err := agent.New(t.Context(), agent.Options{Starter: fakeHost.Starter(), FileSystem: true})
 	if err != nil {
 		t.Fatal(err)
@@ -364,7 +364,7 @@ func TestNewRejectsInvalidDeliveryMode(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	_, err = New(t.Context(), rt, Options{AgentDir: t.TempDir(), Cwd: acptest.GitRepo(t), SteeringMode: "bogus"})
+	_, err = New(t.Context(), rt, Options{AgentDir: t.TempDir(), Cwd: testkit.GitRepo(t), SteeringMode: "bogus"})
 	if !errors.Is(err, ErrDeliveryMode) {
 		t.Fatalf("New error = %v, want ErrDeliveryMode", err)
 	}

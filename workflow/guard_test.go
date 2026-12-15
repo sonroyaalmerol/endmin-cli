@@ -12,8 +12,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestBridgeCallDetection(t *testing.T) {
@@ -218,7 +218,7 @@ func TestGuardRecovery(t *testing.T) {
 	}
 	f := newFixture(t, func(opts *Options) { opts.Events = sink })
 	host := f.host
-	f.fake.SetScript(acptest.Script{
+	f.fake.SetScript(testkit.Script{
 		Delay: 5 * time.Millisecond,
 		ToolCalls: []acp.ToolCall{
 			{ToolCallID: "call-edit", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress, Locations: []acp.ToolCallLocation{{Path: "main.go"}}},
@@ -227,10 +227,10 @@ func TestGuardRecovery(t *testing.T) {
 	if err := host.Start("Ship the parser rewrite"); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 10*time.Second, func() bool {
+	testkit.WaitFor(t, 10*time.Second, func() bool {
 		return len(host.governanceNotices()) >= maxGuardNotices && host.IsIdle()
 	}, "the governance notices and a settled run")
-	acptest.WaitFor(t, 5*time.Second, func() bool {
+	testkit.WaitFor(t, 5*time.Second, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return errors > 0
@@ -244,7 +244,7 @@ func TestGuardRecovery(t *testing.T) {
 			t.Fatalf("notice = %q", notice)
 		}
 	}
-	prompts := acptest.PromptTexts(f.fake.Prompts())
+	prompts := testkit.PromptTexts(f.fake.Prompts())
 	if len(prompts) != maxGuardNotices+1 {
 		t.Fatalf("prompts = %d, want %d", len(prompts), maxGuardNotices+1)
 	}

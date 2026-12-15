@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/rpc"
 )
 
@@ -22,7 +22,7 @@ func newConfigHarness(t *testing.T) (*harness, *settings.Store) {
 			t.Errorf("close settings: %v", err)
 		}
 	})
-	h := newHarnessWithStarter(t, acptest.NewHost(), rpc.Options{Settings: store})
+	h := newHarnessWithStarter(t, testkit.NewACPHost(), rpc.Options{Settings: store})
 	return h, store
 }
 
@@ -164,7 +164,7 @@ func TestModelConfigCommands(t *testing.T) {
 }
 
 func TestConfigUnavailable(t *testing.T) {
-	h := newHarness(t, acptest.Script{Delay: 5 * time.Millisecond})
+	h := newHarness(t, testkit.Script{Delay: 5 * time.Millisecond})
 	frame := h.request(map[string]any{"id": "n1", "type": "get_config"}, "get_config")
 	if success, _ := frame["success"].(bool); success {
 		t.Fatalf("get_config without a store succeeded: %v", frame)

@@ -15,12 +15,12 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
-func newCore(t *testing.T, starter *acptest.Host, opts ...core.Option) *core.Core {
+func newCore(t *testing.T, starter *testkit.ACPHost, opts ...core.Option) *core.Core {
 	t.Helper()
 	base := []core.Option{
 		core.WithAgentDir(t.TempDir()),
@@ -38,19 +38,19 @@ func newCore(t *testing.T, starter *acptest.Host, opts ...core.Option) *core.Cor
 
 func waitEvent(t *testing.T, run *core.Run, timeout time.Duration, what string, match func(core.Event) bool) core.Event {
 	t.Helper()
-	return acptest.WaitEvent(t, run.Events(), timeout, what, func(event core.Event) string { return event.Type }, match)
+	return testkit.WaitEvent(t, run.Events(), timeout, what, func(event core.Event) string { return event.Type }, match)
 }
 
 func eventType(kind string) func(core.Event) bool {
 	return func(event core.Event) bool { return event.Type == kind }
 }
 
-func executeRun(t *testing.T, starter *acptest.Host, opts ...core.Option) (*core.Run, *acptest.Fake, *acptest.Errors) {
+func executeRun(t *testing.T, starter *testkit.ACPHost, opts ...core.Option) (*core.Run, *testkit.FakeACP, *testkit.Errors) {
 	t.Helper()
-	script, errs := acptest.ProbeScript(5*time.Millisecond, "call-exec", starter)
+	script, errs := testkit.ProbeScript(5*time.Millisecond, "call-exec", starter)
 	starter.SetScript(script)
 	c := newCore(t, starter, opts...)
-	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)})
+	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func executeRun(t *testing.T, starter *acptest.Host, opts ...core.Option) (*core
 	if fake == nil {
 		t.Fatal("fake agent was not started")
 	}
-	acptest.WaitFor(t, 20*time.Second, func() bool {
+	testkit.WaitFor(t, 20*time.Second, func() bool {
 		return len(fake.NewSessions()) >= 2 && len(fake.Prompts()) >= 2
 	}, "the execute stage")
 	if err := errs.First(); err != nil {
@@ -68,10 +68,10 @@ func executeRun(t *testing.T, starter *acptest.Host, opts ...core.Option) (*core
 }
 
 func TestLifecycle(t *testing.T) {
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	c := newCore(t, starter)
-	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)})
+	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,11 +110,11 @@ func TestLifecycle(t *testing.T) {
 }
 
 func TestStartRunSurvivesRequestContext(t *testing.T) {
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	c := newCore(t, starter)
 	ctx, cancel := context.WithCancel(context.Background())
-	run, err := c.StartRun(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)})
+	run, err := c.StartRun(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,10 +130,10 @@ func TestStartRunSurvivesRequestContext(t *testing.T) {
 }
 
 func TestAbortCancelsTurn(t *testing.T) {
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{Delay: 2 * time.Second})
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: 2 * time.Second})
 	c := newCore(t, starter)
-	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)})
+	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestAbortCancelsTurn(t *testing.T) {
 	if fake == nil {
 		t.Fatal("fake agent not started")
 	}
-	acptest.WaitFor(t, 5*time.Second, func() bool { return fake.ActivePrompts() == 1 }, "the running prompt")
+	testkit.WaitFor(t, 5*time.Second, func() bool { return fake.ActivePrompts() == 1 }, "the running prompt")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := run.Abort(ctx); err != nil {
@@ -159,15 +159,15 @@ func TestAbortCancelsTurn(t *testing.T) {
 }
 
 func TestWorkflowErrorKeepsRunActive(t *testing.T) {
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{
 		Delay: 5 * time.Millisecond,
 		ToolCalls: []acp.ToolCall{
 			{ToolCallID: "call-native", Name: "run_command", Kind: acp.ToolKindExecute, Status: acp.ToolStatusInProgress},
 		},
 	})
 	c := newCore(t, starter)
-	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)})
+	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestWorkflowErrorKeepsRunActive(t *testing.T) {
 }
 
 func TestUnknownRun(t *testing.T) {
-	starter := acptest.NewHost()
+	starter := testkit.NewACPHost()
 	c := newCore(t, starter)
 	if _, err := c.Run("missing"); err == nil {
 		t.Fatal("expected an error for an unknown run")
@@ -191,15 +191,15 @@ func TestUnknownRun(t *testing.T) {
 }
 
 func TestStartRunAfterClose(t *testing.T) {
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{Delay: time.Millisecond})
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: time.Millisecond})
 	c := newCore(t, starter)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := c.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	run, err := c.StartRun(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)})
+	run, err := c.StartRun(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if run != nil {
 		t.Fatalf("run = %v, want nil", run)
 	}
@@ -209,8 +209,8 @@ func TestStartRunAfterClose(t *testing.T) {
 }
 
 func TestModels(t *testing.T) {
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{Delay: time.Millisecond})
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: time.Millisecond})
 	c := newCore(t, starter)
 	models, err := c.Models(context.Background())
 	if err != nil {
@@ -222,7 +222,7 @@ func TestModels(t *testing.T) {
 }
 
 func TestPermissionRoundTrip(t *testing.T) {
-	starter := acptest.NewHost()
+	starter := testkit.NewACPHost()
 	run, fake, _ := executeRun(t, starter)
 	event := waitEvent(t, run, 10*time.Second, "permission_request", eventType("permission_request"))
 	prompt, ok := event.Data.(agent.PermissionPrompt)
@@ -232,8 +232,8 @@ func TestPermissionRoundTrip(t *testing.T) {
 	if err := run.RespondPermission(prompt.RequestID, "allow-once"); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 5*time.Second, func() bool { return len(fake.Outcomes()) > 0 }, "the permission outcome")
-	acptest.WaitFor(t, 5*time.Second, func() bool {
+	testkit.WaitFor(t, 5*time.Second, func() bool { return len(fake.Outcomes()) > 0 }, "the permission outcome")
+	testkit.WaitFor(t, 5*time.Second, func() bool {
 		for _, outcome := range fake.Outcomes() {
 			if outcome.Outcome == acp.PermissionSelected && outcome.OptionID == "allow-once" {
 				return true
@@ -278,7 +278,7 @@ func (e *recordingExtension) count() int {
 }
 
 func TestExtensionPolicyChain(t *testing.T) {
-	starter := acptest.NewHost()
+	starter := testkit.NewACPHost()
 	ext := &recordingExtension{decide: agent.Decision{Verdict: agent.VerdictDefer}}
 	var mu sync.Mutex
 	var order []string
@@ -289,7 +289,7 @@ func TestExtensionPolicyChain(t *testing.T) {
 		return agent.Decision{Verdict: agent.VerdictAllow}, nil
 	})
 	run, fake, _ := executeRun(t, starter, core.WithExtension(ext), core.WithPolicy(user))
-	acptest.WaitFor(t, 10*time.Second, func() bool {
+	testkit.WaitFor(t, 10*time.Second, func() bool {
 		ext.mu.Lock()
 		consulted := ext.consult
 		ext.mu.Unlock()
@@ -298,7 +298,7 @@ func TestExtensionPolicyChain(t *testing.T) {
 		mu.Unlock()
 		return consulted > 0 && decided > 0
 	}, "the extension and user policies")
-	acptest.WaitFor(t, 5*time.Second, func() bool {
+	testkit.WaitFor(t, 5*time.Second, func() bool {
 		outcomes := fake.Outcomes()
 		return len(outcomes) > 0 && outcomes[len(outcomes)-1].OptionID == "allow-once"
 	}, "the allowed permission outcome")
@@ -333,10 +333,10 @@ func TestExtensionPolicyChain(t *testing.T) {
 }
 
 func TestSetModelAndEffort(t *testing.T) {
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{Delay: 2 * time.Second})
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: 2 * time.Second})
 	c := newCore(t, starter)
-	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)})
+	run, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestSetModelAndEffort(t *testing.T) {
 	if err := run.SetEffort(context.Background(), "medium"); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 5*time.Second, func() bool {
+	testkit.WaitFor(t, 5*time.Second, func() bool {
 		seen := map[string]string{}
 		for _, call := range fake.ConfigCalls() {
 			seen[call.ConfigID] = call.Value
@@ -439,8 +439,8 @@ func TestWithoutAntigravityFiltersAntigravityModels(t *testing.T) {
 }
 
 func TestWithHomeSetsTheDriverProcessEnv(t *testing.T) {
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	inner := starter.Starter()
 	var mu sync.Mutex
 	var envs [][]string
@@ -452,10 +452,10 @@ func TestWithHomeSetsTheDriverProcessEnv(t *testing.T) {
 	}
 	home := t.TempDir()
 	c := newCore(t, starter, core.WithHome(home), core.WithStarter(capture))
-	if _, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)}); err != nil {
+	if _, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)}); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 10*time.Second, func() bool {
+	testkit.WaitFor(t, 10*time.Second, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return len(envs) > 0
@@ -477,8 +477,8 @@ func TestWithoutHomeLeavesTheDriverEnvAlone(t *testing.T) {
 	if err := os.Unsetenv("XDG_CONFIG_HOME"); err != nil {
 		t.Fatalf("unset XDG_CONFIG_HOME: %v", err)
 	}
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	inner := starter.Starter()
 	var mu sync.Mutex
 	var envs [][]string
@@ -489,10 +489,10 @@ func TestWithoutHomeLeavesTheDriverEnvAlone(t *testing.T) {
 		return inner(ctx, cfg, args)
 	}
 	c := newCore(t, starter, core.WithStarter(capture))
-	if _, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)}); err != nil {
+	if _, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)}); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 10*time.Second, func() bool {
+	testkit.WaitFor(t, 10*time.Second, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return len(envs) > 0

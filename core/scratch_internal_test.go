@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func newScratchCore(t *testing.T, opts ...Option) (*Core, string) {
@@ -20,7 +20,7 @@ func newScratchCore(t *testing.T, opts ...Option) (*Core, string) {
 	options := []Option{
 		WithAgentDir(agentDir),
 		WithHome(t.TempDir()),
-		WithStarter(acptest.NewHost().Starter()),
+		WithStarter(testkit.NewACPHost().Starter()),
 	}
 	options = append(options, opts...)
 	c, err := New(options...)

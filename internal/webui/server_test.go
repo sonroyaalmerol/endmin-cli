@@ -15,7 +15,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 const liveTaskText = "ship the integration parser"
@@ -24,22 +24,22 @@ type liveEnv struct {
 	t       *testing.T
 	server  *Server
 	core    *core.Core
-	starter *acptest.Host
+	starter *testkit.ACPHost
 	repo    string
 	http    *httptest.Server
 }
 
-func newLiveEnv(t *testing.T, script acptest.Script) *liveEnv {
+func newLiveEnv(t *testing.T, script testkit.Script) *liveEnv {
 	t.Helper()
-	starter := acptest.NewHost()
+	starter := testkit.NewACPHost()
 	starter.SetScript(script)
 	return newLiveEnvWithStarter(t, starter)
 }
 
-func newLiveEnvWithStarter(t *testing.T, starter *acptest.Host) *liveEnv {
+func newLiveEnvWithStarter(t *testing.T, starter *testkit.ACPHost) *liveEnv {
 	t.Helper()
 	dir := t.TempDir()
-	repo := acptest.GitRepo(t)
+	repo := testkit.GitRepo(t)
 	logger := slog.New(slog.DiscardHandler)
 	c, err := core.New(
 		core.WithAgentDir(dir),
@@ -136,7 +136,7 @@ func getBody(t *testing.T, env *liveEnv, path string) string {
 }
 
 func TestLiveStartRunAndWorkspace(t *testing.T) {
-	env := newLiveEnv(t, acptest.Script{Delay: 5 * time.Millisecond})
+	env := newLiveEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
 	id := env.startRun(liveTaskText)
 	body := getBody(t, env, "/workspace/"+url.PathEscape(id))
 	if !strings.Contains(body, liveTaskText) {
@@ -148,7 +148,7 @@ func TestLiveStartRunAndWorkspace(t *testing.T) {
 }
 
 func TestLiveStreamEmitsItems(t *testing.T) {
-	env := newLiveEnv(t, acptest.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"streamed integration answer"}})
+	env := newLiveEnv(t, testkit.Script{Delay: 5 * time.Millisecond, MessageChunks: []string{"streamed integration answer"}})
 	id := env.startRun(liveTaskText)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -192,14 +192,14 @@ func TestLiveStreamEmitsItems(t *testing.T) {
 }
 
 func TestLivePermissionRoundTrip(t *testing.T) {
-	starter := acptest.NewHost()
-	script, errs := acptest.ProbeScript(5*time.Millisecond, "call-exec", starter)
+	starter := testkit.NewACPHost()
+	script, errs := testkit.ProbeScript(5*time.Millisecond, "call-exec", starter)
 	starter.SetScript(script)
 	env := newLiveEnvWithStarter(t, starter)
 	id := env.startRun(liveTaskText)
 	rec := env.record(id)
 
-	acptest.WaitFor(t, 20*time.Second, func() bool {
+	testkit.WaitFor(t, 20*time.Second, func() bool {
 		return rec.status().Pending > 0
 	}, "the pending permission")
 
@@ -238,7 +238,7 @@ func TestLivePermissionRoundTrip(t *testing.T) {
 	if fake == nil {
 		t.Fatal("fake agent not started")
 	}
-	acptest.WaitFor(t, 10*time.Second, func() bool {
+	testkit.WaitFor(t, 10*time.Second, func() bool {
 		for _, outcome := range fake.Outcomes() {
 			if outcome.Outcome == acp.PermissionSelected && outcome.OptionID == "allow-once" {
 				return true
@@ -255,7 +255,7 @@ func mustSnapshot(t *testing.T, rec *record) []itemView {
 }
 
 func TestLiveInputAndErrors(t *testing.T) {
-	env := newLiveEnv(t, acptest.Script{Delay: 5 * time.Millisecond})
+	env := newLiveEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
 	id := env.startRun(liveTaskText)
 
 	steer := env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"focus on tests"}, "mode": {core.DeliverAsSteer}})
@@ -291,7 +291,7 @@ func TestLiveInputAndErrors(t *testing.T) {
 }
 
 func TestLiveInputKeepsSubmittedMode(t *testing.T) {
-	env := newLiveEnv(t, acptest.Script{Delay: 5 * time.Millisecond})
+	env := newLiveEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
 	id := env.startRun(liveTaskText)
 
 	req := env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"then summarize"}, "mode": {"followup"}})
@@ -309,7 +309,7 @@ func TestLiveInputKeepsSubmittedMode(t *testing.T) {
 	if !ok {
 		t.Fatal("record not found")
 	}
-	acptest.WaitFor(t, 10*time.Second, func() bool {
+	testkit.WaitFor(t, 10*time.Second, func() bool {
 		for _, item := range mustSnapshot(t, rec) {
 			if item.Kind == "user" && item.Text == "then summarize" && item.Mode == core.DeliverAsFollowUp {
 				return true
@@ -321,7 +321,7 @@ func TestLiveInputKeepsSubmittedMode(t *testing.T) {
 
 func waitActivePrompt(t *testing.T, env *liveEnv) {
 	t.Helper()
-	acptest.WaitFor(t, 10*time.Second, func() bool {
+	testkit.WaitFor(t, 10*time.Second, func() bool {
 		fake := env.starter.Fake()
 		return fake != nil && fake.ActivePrompts() > 0
 	}, "the active prompt")
@@ -374,7 +374,7 @@ func TestWorkspaceRunRendersQueueRestoreSignalTarget(t *testing.T) {
 }
 
 func TestClearQueueEndpointReturnsTexts(t *testing.T) {
-	env := newLiveEnv(t, acptest.Script{Delay: 2 * time.Second, MessageChunks: []string{"working"}})
+	env := newLiveEnv(t, testkit.Script{Delay: 2 * time.Second, MessageChunks: []string{"working"}})
 	id := env.startRun(liveTaskText)
 	waitActivePrompt(t, env)
 
@@ -417,7 +417,7 @@ func TestClearQueueEndpointReturnsTexts(t *testing.T) {
 }
 
 func TestAbortReturnsQueueTexts(t *testing.T) {
-	env := newLiveEnv(t, acptest.Script{Delay: 2 * time.Second, MessageChunks: []string{"working"}})
+	env := newLiveEnv(t, testkit.Script{Delay: 2 * time.Second, MessageChunks: []string{"working"}})
 	id := env.startRun(liveTaskText)
 	waitActivePrompt(t, env)
 
@@ -449,7 +449,7 @@ func TestAbortReturnsQueueTexts(t *testing.T) {
 		t.Fatalf("follow-up = %#v", got.FollowUp)
 	}
 
-	env2 := newLiveEnv(t, acptest.Script{Delay: 2 * time.Second, MessageChunks: []string{"working"}})
+	env2 := newLiveEnv(t, testkit.Script{Delay: 2 * time.Second, MessageChunks: []string{"working"}})
 	id2 := env2.startRun(liveTaskText)
 	waitActivePrompt(t, env2)
 	queued := env2.do(env2.form(http.MethodPost, "/runs/"+url.PathEscape(id2)+"/input", url.Values{"text": {"plain abort"}}))
@@ -470,7 +470,7 @@ func TestAbortReturnsQueueTexts(t *testing.T) {
 }
 
 func TestUserMessageAppendsSingleTranscriptLine(t *testing.T) {
-	env := newLiveEnv(t, acptest.Script{Delay: 200 * time.Millisecond, MessageChunks: []string{"working"}})
+	env := newLiveEnv(t, testkit.Script{Delay: 200 * time.Millisecond, MessageChunks: []string{"working"}})
 	id := env.startRun(liveTaskText)
 	waitActivePrompt(t, env)
 	resp := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"focus on tests"}, "mode": {core.DeliverAsSteer}}))
@@ -479,7 +479,7 @@ func TestUserMessageAppendsSingleTranscriptLine(t *testing.T) {
 		t.Fatalf("steer status = %d", resp.StatusCode)
 	}
 	rec := env.record(id)
-	acptest.WaitFor(t, 10*time.Second, func() bool {
+	testkit.WaitFor(t, 10*time.Second, func() bool {
 		for _, item := range mustSnapshot(t, rec) {
 			if item.Kind == "user" && item.Text == "focus on tests" {
 				return true

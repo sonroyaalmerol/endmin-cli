@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 type updates struct {
@@ -31,11 +31,11 @@ func handlerWith(u *updates) acp.ClientHandlers {
 	return acp.ClientHandlers{Update: u.SessionUpdate}
 }
 
-func newAgent(t *testing.T, handler acp.ClientHandler) (*acp.Agent, *acptest.Fake) {
+func newAgent(t *testing.T, handler acp.ClientHandler) (*acp.Agent, *testkit.FakeACP) {
 	t.Helper()
-	conn, fake := acptest.NewPair(t.Context())
+	conn, fake := testkit.NewFakeACPPair(t.Context())
 	t.Cleanup(func() {
-		acptest.Close(t, conn, fake.Conn())
+		testkit.Close(t, conn, fake.Conn())
 	})
 	return acp.NewAgent(conn, handler), fake
 }
@@ -74,7 +74,7 @@ func TestAgentInitializeSessionAndPrompt(t *testing.T) {
 	if len(result.ConfigOptions) != 1 || result.ConfigOptions[0].CurrentValue != "medium" {
 		t.Fatalf("config options = %+v", result.ConfigOptions)
 	}
-	fake.SetScript(acptest.Script{MessageChunks: []string{"hello", " world"}})
+	fake.SetScript(testkit.Script{MessageChunks: []string{"hello", " world"}})
 	prompted, err := agent.Prompt(ctx, acp.PromptParams{SessionID: session.SessionID, Prompt: []acp.ContentBlock{acp.TextBlock("hi")}})
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +82,7 @@ func TestAgentInitializeSessionAndPrompt(t *testing.T) {
 	if prompted.StopReason != acp.StopEndTurn {
 		t.Fatalf("stop reason = %q", prompted.StopReason)
 	}
-	acptest.WaitFor(t, 3*time.Second, func() bool {
+	testkit.WaitFor(t, 3*time.Second, func() bool {
 		u.mu.Lock()
 		defer u.mu.Unlock()
 		return len(u.texts) == 2
@@ -118,7 +118,7 @@ func TestPermissionRequestAnswered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake.SetScript(acptest.Script{
+	fake.SetScript(testkit.Script{
 		Permission: &acp.PermissionRequest{ToolCall: acp.ToolCallUpdate{ToolCallID: "tc1", Kind: acp.ToolKindEdit}},
 	})
 	if _, err := agent.Prompt(ctx, acp.PromptParams{SessionID: session.SessionID, Prompt: []acp.ContentBlock{acp.TextBlock("edit")}}); err != nil {
@@ -144,7 +144,7 @@ func TestCancelResolvesPromptAsCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake.SetScript(acptest.Script{Delay: 10 * time.Second, MessageChunks: []string{"working"}})
+	fake.SetScript(testkit.Script{Delay: 10 * time.Second, MessageChunks: []string{"working"}})
 	resultCh := make(chan acp.PromptResult, 1)
 	errCh := make(chan error, 1)
 	go func() {
@@ -152,7 +152,7 @@ func TestCancelResolvesPromptAsCancelled(t *testing.T) {
 		resultCh <- result
 		errCh <- err
 	}()
-	acptest.WaitFor(t, 3*time.Second, func() bool { return fake.ActivePrompts() == 1 }, "active prompt")
+	testkit.WaitFor(t, 3*time.Second, func() bool { return fake.ActivePrompts() == 1 }, "active prompt")
 	if err := agent.Cancel(session.SessionID); err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestAgentResumeSession(t *testing.T) {
 	if resumes[0].McpServers == nil {
 		t.Fatal("resume must send an empty mcpServers list")
 	}
-	fake.SetScript(acptest.Script{MessageChunks: []string{"continued"}})
+	fake.SetScript(testkit.Script{MessageChunks: []string{"continued"}})
 	if _, err := agent.Prompt(ctx, acp.PromptParams{SessionID: created.SessionID, Prompt: []acp.ContentBlock{acp.TextBlock("hi")}}); err != nil {
 		t.Fatal(err)
 	}

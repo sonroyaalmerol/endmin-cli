@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -43,11 +43,11 @@ func TestCheckpointWorkflowTypeJSON(t *testing.T) {
 }
 
 func TestStartRunRejectsUnknownWorkflowType(t *testing.T) {
-	starter := acptest.NewHost()
+	starter := testkit.NewACPHost()
 	c := resumeCore(t, starter, t.TempDir())
 	_, err := c.StartRun(context.Background(), core.Task{
 		Text:         "Ship the parser rewrite",
-		Cwd:          acptest.GitRepo(t),
+		Cwd:          testkit.GitRepo(t),
 		WorkflowType: "nope",
 	})
 	if !errors.Is(err, workflow.ErrUnknownType) {
@@ -59,12 +59,12 @@ func TestStartRunRejectsUnknownWorkflowType(t *testing.T) {
 }
 
 func TestStartRunDefaultsWorkflowTypeToCoding(t *testing.T) {
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	c := resumeCore(t, starter, t.TempDir())
 	run, err := c.StartRun(context.Background(), core.Task{
 		Text: "Ship the parser rewrite",
-		Cwd:  acptest.GitRepo(t),
+		Cwd:  testkit.GitRepo(t),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestStartRunDefaultsWorkflowTypeToCoding(t *testing.T) {
 }
 
 func TestStartRunUnknownWorkflowTypeCreatesNothing(t *testing.T) {
-	starter := acptest.NewHost()
+	starter := testkit.NewACPHost()
 	agentDir := t.TempDir()
 	c, err := core.New(
 		core.WithAgentDir(agentDir),
@@ -92,7 +92,7 @@ func TestStartRunUnknownWorkflowTypeCreatesNothing(t *testing.T) {
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
 	_, err = c.StartRun(context.Background(), core.Task{
 		Text:         "Ship the parser rewrite",
-		Cwd:          acptest.GitRepo(t),
+		Cwd:          testkit.GitRepo(t),
 		WorkflowType: "nope",
 	})
 	if !errors.Is(err, workflow.ErrUnknownType) {

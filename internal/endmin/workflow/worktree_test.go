@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func requireGit(t *testing.T) {
@@ -22,12 +22,12 @@ func requireGit(t *testing.T) {
 func initRepo(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	endmintest.Git(t, root, "init", "-q")
-	endmintest.Git(t, root, "config", "core.autocrlf", "false")
+	testkit.Git(t, root, "init", "-q")
+	testkit.Git(t, root, "config", "core.autocrlf", "false")
 	write(t, filepath.Join(root, "a.txt"), "alpha\n")
 	write(t, filepath.Join(root, "pkg", "b.txt"), "beta\n")
-	endmintest.Git(t, root, "add", "-A")
-	endmintest.Git(t, root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init")
+	testkit.Git(t, root, "add", "-A")
+	testkit.Git(t, root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init")
 	return root
 }
 
@@ -60,7 +60,7 @@ func TestWorktreeBaseline(t *testing.T) {
 	root := initRepo(t)
 	agentDir := t.TempDir()
 	before := listing(t, root)
-	status := endmintest.Git(t, root, "status", "--porcelain")
+	status := testkit.Git(t, root, "status", "--porcelain")
 	var seen string
 	err := workflow.WithBaseline(context.Background(), root, agentDir, nil, func(dir string) error {
 		seen = dir
@@ -85,7 +85,7 @@ func TestWorktreeBaseline(t *testing.T) {
 	if _, err := os.Stat(seen); !os.IsNotExist(err) {
 		t.Fatalf("the worktree must be removed: %v", err)
 	}
-	if got := endmintest.Git(t, root, "status", "--porcelain"); got != status {
+	if got := testkit.Git(t, root, "status", "--porcelain"); got != status {
 		t.Fatalf("working tree status changed: %q, want %q", got, status)
 	}
 	if got := listing(t, root); !slices.Equal(got, before) {

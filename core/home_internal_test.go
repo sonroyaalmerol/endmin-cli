@@ -2,13 +2,12 @@ package core
 
 import (
 	"context"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"log/slog"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 )
 
 func newHomeCore(t *testing.T, home string) *Core {
@@ -109,7 +108,7 @@ func TestWorkerRunnerUsesTenantHome(t *testing.T) {
 	if runner == nil {
 		t.Fatal("runner is nil with an explicit home")
 	}
-	result, err := runner.Run(context.Background(), "sh", []string{"-c", `printf '%s' "$HOME"`}, worker.RunOpts{}, nil)
+	result, err := runner.Run(context.Background(), "sh", []string{"-c", `printf '%s' "$HOME"`}, endmin.RunOpts{}, nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 const (
@@ -17,7 +17,7 @@ const (
 )
 
 func TestTurnReturnsDrift(t *testing.T) {
-	models := portstest.New("", "")
+	models := testkit.NewFakePorts("", "")
 	var calls []spec.CompleteRequest
 	models.CompleteFn = func(_ context.Context, req spec.CompleteRequest) (spec.CompleteResponse, error) {
 		calls = append(calls, req)
@@ -52,7 +52,7 @@ func TestTurnReturnsDrift(t *testing.T) {
 }
 
 func TestTurnFallsBackToAToolCall(t *testing.T) {
-	models := portstest.New("", "")
+	models := testkit.NewFakePorts("", "")
 	var calls []spec.CompleteRequest
 	models.CompleteFn = func(_ context.Context, req spec.CompleteRequest) (spec.CompleteResponse, error) {
 		calls = append(calls, req)
@@ -78,7 +78,7 @@ func TestTurnFallsBackToAToolCall(t *testing.T) {
 }
 
 func TestTurnIsInScopeAndNotifiesOnceWithoutAScopeModel(t *testing.T) {
-	models := portstest.New("", "")
+	models := testkit.NewFakePorts("", "")
 	var notices []string
 	checker := llm.NewScopeChecker(spec.ModelConfig{}, models)
 	checker.Notify = func(msg string) { notices = append(notices, msg) }

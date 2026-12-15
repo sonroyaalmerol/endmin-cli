@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/session"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 )
 
@@ -737,8 +737,8 @@ func TestJournalCreateFailureNotices(t *testing.T) {
 
 func TestIntegrationContinueReattachesTheSession(t *testing.T) {
 	agentDir := t.TempDir()
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{
 		Delay:         5 * time.Millisecond,
 		MessageChunks: []string{"Hi", " there"},
 		KnownSessions: []string{"session-1"},
@@ -759,7 +759,7 @@ func TestIntegrationContinueReattachesTheSession(t *testing.T) {
 			t.Errorf("Close: %v", err)
 		}
 	})
-	cwd := acptest.GitRepo(t)
+	cwd := testkit.GitRepo(t)
 	store := &session.Store{Dir: filepath.Join(agentDir, "sessions")}
 	options := Options{
 		Backend:  CoreBackend(c),
@@ -792,7 +792,7 @@ func TestIntegrationContinueReattachesTheSession(t *testing.T) {
 		t.Fatal("the first run should have an agent session")
 	}
 	m.shutdown()
-	starter.SetScript(acptest.Script{
+	starter.SetScript(testkit.Script{
 		Delay:         5 * time.Millisecond,
 		MessageChunks: []string{"More"},
 		KnownSessions: []string{first},

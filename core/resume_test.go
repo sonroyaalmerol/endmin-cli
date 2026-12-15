@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
-func resumeCore(t *testing.T, starter *acptest.Host, agentDir string) *core.Core {
+func resumeCore(t *testing.T, starter *testkit.ACPHost, agentDir string) *core.Core {
 	t.Helper()
 	c, err := core.New(
 		core.WithAgentDir(agentDir),
@@ -49,17 +49,17 @@ func countDirs(t *testing.T, dir string) int {
 }
 
 func TestResumeRunReattachesTheSession(t *testing.T) {
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	agentDir := t.TempDir()
-	cwd := acptest.GitRepo(t)
+	cwd := testkit.GitRepo(t)
 	first := resumeCore(t, starter, agentDir)
 	run, err := first.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var checkpoint core.Checkpoint
-	acptest.WaitFor(t, 20*time.Second, func() bool {
+	testkit.WaitFor(t, 20*time.Second, func() bool {
 		checkpoint = run.Checkpoint()
 		return checkpoint.WorkflowRunID != "" && checkpoint.SessionID != ""
 	}, "the workflow checkpoint")
@@ -77,7 +77,7 @@ func TestResumeRunReattachesTheSession(t *testing.T) {
 	}
 	runsDir := filepath.Join(agentDir, "workflows", "workflow", "runs")
 	before := countDirs(t, runsDir)
-	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond, KnownSessions: []string{checkpoint.SessionID}})
+	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond, KnownSessions: []string{checkpoint.SessionID}})
 	second := resumeCore(t, starter, agentDir)
 	resumed, err := second.StartRun(context.Background(), core.Task{
 		Cwd:    cwd,
@@ -103,10 +103,10 @@ func TestResumeRunReattachesTheSession(t *testing.T) {
 }
 
 func TestResumeRunFallsBackToANewSession(t *testing.T) {
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	agentDir := t.TempDir()
-	cwd := acptest.GitRepo(t)
+	cwd := testkit.GitRepo(t)
 	c := resumeCore(t, starter, agentDir)
 	run, err := c.StartRun(context.Background(), core.Task{
 		Cwd:    cwd,
@@ -121,7 +121,7 @@ func TestResumeRunFallsBackToANewSession(t *testing.T) {
 }
 
 func TestStartRunRejectsEmptyTaskWithoutResume(t *testing.T) {
-	starter := acptest.NewHost()
+	starter := testkit.NewACPHost()
 	c := resumeCore(t, starter, t.TempDir())
 	_, err := c.StartRun(context.Background(), core.Task{Text: "   "})
 	if err == nil {

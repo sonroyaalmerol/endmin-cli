@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	acppkg "github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -194,7 +194,7 @@ func TestWithEnvScrubsTheWorkerRunner(t *testing.T) {
 	if runner == nil {
 		t.Fatal("runner is nil with WithEnv")
 	}
-	result, err := runner.Run(context.Background(), "sh", []string{"-c", `printf '%s' "${` + envSentinel + `:-unset}"`}, worker.RunOpts{}, nil)
+	result, err := runner.Run(context.Background(), "sh", []string{"-c", `printf '%s' "${` + envSentinel + `:-unset}"`}, endmin.RunOpts{}, nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}

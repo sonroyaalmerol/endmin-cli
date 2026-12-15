@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -31,7 +31,7 @@ func TestAgyResearchTurn(t *testing.T) {
 		t.Fatalf("build endmin-cli: %v: %s", err, out)
 	}
 
-	cwd := acptest.GitRepo(t)
+	cwd := testkit.GitRepo(t)
 
 	c, err := core.New(
 		core.WithAgentDir(t.TempDir()),

@@ -4,11 +4,11 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestFacadeBuildsEngine(t *testing.T) {
-	host := portstest.New(t.TempDir(), t.TempDir())
+	host := testkit.NewFakePorts(t.TempDir(), t.TempDir())
 	var _ endmin.Host = host
 	var runner endmin.Runner = endmin.ExecRunner{}
 	var doer endmin.Doer = endmin.DefaultDoer()

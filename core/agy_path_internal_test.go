@@ -2,13 +2,12 @@ package core
 
 import (
 	"context"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 )
 
 // recordingRunner records the command names it is asked to run and answers with
@@ -17,18 +16,18 @@ type recordingRunner struct {
 	names []string
 }
 
-func (r *recordingRunner) Run(_ context.Context, name string, _ []string, _ worker.RunOpts, _ func(string)) (worker.Result, error) {
+func (r *recordingRunner) Run(_ context.Context, name string, _ []string, _ endmin.RunOpts, _ func(string)) (endmin.Result, error) {
 	r.names = append(r.names, name)
-	return worker.Result{Stdout: name}, nil
+	return endmin.Result{Stdout: name}, nil
 }
 
 func TestAgyPathRunnerRewritesOnlyAgy(t *testing.T) {
 	base := &recordingRunner{}
 	runner := agyPathRunner{base: base, agyPath: "/opt/agy/bin/agy"}
-	if _, err := runner.Run(context.Background(), "agy", []string{"models"}, worker.RunOpts{}, nil); err != nil {
+	if _, err := runner.Run(context.Background(), "agy", []string{"models"}, endmin.RunOpts{}, nil); err != nil {
 		t.Fatalf("Run(agy): %v", err)
 	}
-	if _, err := runner.Run(context.Background(), "git", []string{"status"}, worker.RunOpts{}, nil); err != nil {
+	if _, err := runner.Run(context.Background(), "git", []string{"status"}, endmin.RunOpts{}, nil); err != nil {
 		t.Fatalf("Run(git): %v", err)
 	}
 	want := []string{"/opt/agy/bin/agy", "git"}
@@ -61,7 +60,7 @@ func TestRunnerWrapsTheConfiguredAgyPath(t *testing.T) {
 	if wrapped.agyPath != fakeAgy {
 		t.Fatalf("agyPath = %q, want the trimmed configured path", wrapped.agyPath)
 	}
-	result, err := runner.Run(context.Background(), "agy", []string{"models"}, worker.RunOpts{}, nil)
+	result, err := runner.Run(context.Background(), "agy", []string{"models"}, endmin.RunOpts{}, nil)
 	if err != nil {
 		t.Fatalf("Run(agy): %v", err)
 	}
@@ -78,7 +77,7 @@ func TestRunnerKeepsTheInjectedRunner(t *testing.T) {
 	if runner := c.runner(); runner != injected {
 		t.Fatalf("runner = %T, want the injected runner unwrapped", runner)
 	}
-	if _, err := c.runner().Run(context.Background(), "agy", nil, worker.RunOpts{}, nil); err != nil {
+	if _, err := c.runner().Run(context.Background(), "agy", nil, endmin.RunOpts{}, nil); err != nil {
 		t.Fatalf("Run(agy): %v", err)
 	}
 	if want := []string{"agy"}; !slices.Equal(injected.names, want) {

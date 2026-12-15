@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestGuardrails_Kickoff(t *testing.T) {
@@ -407,7 +407,7 @@ func TestResolveInputExpandsHome(t *testing.T) {
 func TestGuardrails_ReceiptsAndResearchInputs(t *testing.T) {
 	agentDir := t.TempDir()
 	store := New(agentDir)
-	fake := portstest.New(agentDir, t.TempDir())
+	fake := testkit.NewFakePorts(agentDir, t.TempDir())
 	id := "run-abc123"
 
 	if store.HasWorkerReceipt(fake, id, "discover") {
@@ -751,7 +751,7 @@ func TestSaveAndReadHandoff(t *testing.T) {
 }
 
 func TestStageMarker(t *testing.T) {
-	fake := portstest.New(t.TempDir(), t.TempDir())
+	fake := testkit.NewFakePorts(t.TempDir(), t.TempDir())
 	if _, ok := StageMarker(fake); ok {
 		t.Fatal("expected no marker initially")
 	}

@@ -2,9 +2,8 @@ package workflow
 
 import (
 	"context"
-	"testing"
-
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"testing"
 )
 
 type stubSecrets map[string]string

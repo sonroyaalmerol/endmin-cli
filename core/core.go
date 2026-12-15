@@ -15,7 +15,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -355,7 +355,7 @@ func (c *Core) runner() workflow.Runner {
 	// mutating the process PATH.
 	if agyPath := strings.TrimSpace(c.opts.agyPath); agyPath != "" {
 		if base == nil {
-			base = worker.ExecRunner{}
+			base = endmin.ExecRunner{}
 		}
 		return agyPathRunner{base: base, agyPath: agyPath}
 	}
@@ -369,7 +369,7 @@ type agyPathRunner struct {
 	agyPath string
 }
 
-func (r agyPathRunner) Run(ctx context.Context, name string, args []string, opts worker.RunOpts, onLine func(string)) (worker.Result, error) {
+func (r agyPathRunner) Run(ctx context.Context, name string, args []string, opts endmin.RunOpts, onLine func(string)) (endmin.Result, error) {
 	if name == "agy" {
 		name = r.agyPath
 	}
@@ -383,9 +383,9 @@ func (c *Core) AgyCatalog() *spec.AgyCatalog {
 	c.agyCatalogOnce.Do(func() {
 		runner := c.runner()
 		if runner == nil {
-			runner = worker.ExecRunner{}
+			runner = endmin.ExecRunner{}
 		}
-		c.agyCatalog = worker.NewAgyCatalog(runner)
+		c.agyCatalog = endmin.NewAgyCatalog(runner)
 	})
 	return c.agyCatalog
 }

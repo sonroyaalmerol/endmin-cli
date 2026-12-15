@@ -16,8 +16,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func newTestServer(t *testing.T) (*Server, *core.Core, string) {
@@ -255,7 +255,7 @@ func TestStreamSendsPaneUpdates(t *testing.T) {
 }
 
 func TestStartRunParsesAddDirs(t *testing.T) {
-	env := newLiveEnv(t, acptest.Script{Delay: 5 * time.Millisecond})
+	env := newLiveEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
 	extra := t.TempDir()
 	value := env.repo + "/one\n" + extra + ",\n" + env.repo + "/two\n\n"
 	req := env.form(http.MethodPost, "/runs", url.Values{

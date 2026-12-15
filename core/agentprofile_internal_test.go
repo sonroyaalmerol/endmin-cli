@@ -14,7 +14,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 type argvRecorder struct {
@@ -33,7 +33,7 @@ func (r *argvRecorder) starter(base acp.Starter) acp.Starter {
 
 func (r *argvRecorder) first(t *testing.T) []string {
 	t.Helper()
-	acptest.WaitFor(t, 10*time.Second, func() bool {
+	testkit.WaitFor(t, 10*time.Second, func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		return len(r.argvs) > 0
@@ -53,8 +53,8 @@ func flagValue(args []string, flag string) string {
 }
 
 func TestStartRunInstallsCustomAgent(t *testing.T) {
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	agentDir := t.TempDir()
 	home := t.TempDir()
 	recorder := &argvRecorder{}
@@ -75,7 +75,7 @@ func TestStartRunInstallsCustomAgent(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	run, err := c.StartRun(context.Background(), Task{Text: "Ship the parser rewrite", Cwd: acptest.GitRepo(t)})
+	run, err := c.StartRun(context.Background(), Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,8 +116,8 @@ func TestStartRunInstallsCustomAgent(t *testing.T) {
 }
 
 func TestProbeModelsSkipsCustomAgent(t *testing.T) {
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
 	recorder := &argvRecorder{}
 	c, err := New(
 		WithAgentDir(t.TempDir()),

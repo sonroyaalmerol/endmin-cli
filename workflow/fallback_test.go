@@ -13,8 +13,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 type eventLog struct {
@@ -68,7 +68,7 @@ func (l *eventLog) notices() []string {
 
 func (l *eventLog) find(t *testing.T, text string) {
 	t.Helper()
-	acptest.WaitFor(t, 5*time.Second, func() bool {
+	testkit.WaitFor(t, 5*time.Second, func() bool {
 		for _, notice := range l.notices() {
 			if strings.Contains(notice, text) {
 				return true
@@ -81,8 +81,8 @@ func (l *eventLog) find(t *testing.T, text string) {
 func TestNewFailsOnAgentFallback(t *testing.T) {
 	var events eventLog
 	logFile := filepath.Join(t.TempDir(), "acp.log")
-	fakeHost := acptest.NewHost()
-	fakeHost.SetScript(acptest.Script{NewSessionHook: func(context.Context, acp.NewSessionParams) {
+	fakeHost := testkit.NewACPHost()
+	fakeHost.SetScript(testkit.Script{NewSessionHook: func(context.Context, acp.NewSessionParams) {
 		file, err := os.OpenFile(logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
 			t.Errorf("open the log: %v", err)
@@ -109,7 +109,7 @@ func TestNewFailsOnAgentFallback(t *testing.T) {
 		}
 	})
 	profile := &agent.AgyProfile{Name: agent.AgyAgentName, LogFile: logFile}
-	opts := Options{AgentDir: t.TempDir(), Cwd: acptest.GitRepo(t), Events: events.sink, AgentProfile: profile}
+	opts := Options{AgentDir: t.TempDir(), Cwd: testkit.GitRepo(t), Events: events.sink, AgentProfile: profile}
 	if _, err := New(context.Background(), rt, opts); !errors.Is(err, agent.ErrAgyAgentFallback) {
 		t.Fatalf("New error = %v, want ErrAgentFallback", err)
 	}
@@ -161,7 +161,7 @@ func TestNativeToolCallStopsRun(t *testing.T) {
 		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName, LogFile: logFile}
 	})
 	f.host.fallbackWait = time.Millisecond
-	f.fake.SetScript(acptest.Script{
+	f.fake.SetScript(testkit.Script{
 		Delay: 2 * time.Second,
 		ToolCalls: []acp.ToolCall{
 			{ToolCallID: "call-native", Name: "run_command", Kind: acp.ToolKindExecute, Status: acp.ToolStatusInProgress},
@@ -170,14 +170,14 @@ func TestNativeToolCallStopsRun(t *testing.T) {
 	if err := f.host.Start("Ship the parser rewrite"); err != nil {
 		t.Fatal(err)
 	}
-	acptest.WaitFor(t, 10*time.Second, func() bool { return events.count(EventAgentFallback) == 1 }, "the agent_fallback event")
+	testkit.WaitFor(t, 10*time.Second, func() bool { return events.count(EventAgentFallback) == 1 }, "the agent_fallback event")
 	event, _ := events.first(EventAgentFallback)
 	payload, ok := event.Data.(AgentFallback)
 	if !ok || payload.Reason != "native tool run_command" || payload.Agent != agent.AgyAgentName {
 		t.Fatalf("agent_fallback payload = %+v", event.Data)
 	}
-	acptest.WaitFor(t, 5*time.Second, func() bool { return f.host.IsIdle() }, "the cancelled turn")
-	acptest.WaitFor(t, 5*time.Second, func() bool {
+	testkit.WaitFor(t, 5*time.Second, func() bool { return f.host.IsIdle() }, "the cancelled turn")
+	testkit.WaitFor(t, 5*time.Second, func() bool {
 		select {
 		case <-f.host.driverDone:
 			return true

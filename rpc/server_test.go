@@ -13,7 +13,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/rpc"
 )
 
@@ -26,9 +26,9 @@ type harness struct {
 	cancel context.CancelFunc
 }
 
-func newHarness(t *testing.T, script acptest.Script) *harness {
+func newHarness(t *testing.T, script testkit.Script) *harness {
 	t.Helper()
-	starter := acptest.NewHost()
+	starter := testkit.NewACPHost()
 	starter.SetScript(script)
 	return newHarnessWithStarter(t, starter)
 }
@@ -53,7 +53,7 @@ func (h *harness) sendRaw(line string) {
 
 func (h *harness) wait(timeout time.Duration, what string, match func(map[string]any) bool) map[string]any {
 	h.t.Helper()
-	return acptest.WaitEvent(h.t, h.frames, timeout, what, func(frame map[string]any) string {
+	return testkit.WaitEvent(h.t, h.frames, timeout, what, func(frame map[string]any) string {
 		kind, _ := frame["type"].(string)
 		return kind
 	}, match)
@@ -84,11 +84,11 @@ func dataOf(t *testing.T, frame map[string]any) map[string]any {
 }
 
 func TestScriptedRun(t *testing.T) {
-	starter := acptest.NewHost()
-	script, errs := acptest.ProbeScript(2*time.Second, "call-edit", starter)
+	starter := testkit.NewACPHost()
+	script, errs := testkit.ProbeScript(2*time.Second, "call-edit", starter)
 	starter.SetScript(script)
 	h := newHarnessWithStarter(t, starter)
-	h.send(map[string]any{"id": "1", "type": "start_run", "message": "Ship the parser rewrite", "cwd": acptest.GitRepo(t)})
+	h.send(map[string]any{"id": "1", "type": "start_run", "message": "Ship the parser rewrite", "cwd": testkit.GitRepo(t)})
 
 	start := h.wait(10*time.Second, "the start_run response", response("start_run"))
 	if start["id"] != "1" {
@@ -152,7 +152,7 @@ func TestScriptedRun(t *testing.T) {
 	}
 }
 
-func newHarnessWithStarter(t *testing.T, starter *acptest.Host, opts ...rpc.Options) *harness {
+func newHarnessWithStarter(t *testing.T, starter *testkit.ACPHost, opts ...rpc.Options) *harness {
 	t.Helper()
 	options := rpc.Options{}
 	if len(opts) > 0 {
@@ -219,12 +219,12 @@ func (h *harness) request(command map[string]any, name string) map[string]any {
 }
 
 func TestStartRunWorkflowType(t *testing.T) {
-	h := newHarness(t, acptest.Script{Delay: 5 * time.Millisecond})
+	h := newHarness(t, testkit.Script{Delay: 5 * time.Millisecond})
 	bad := h.request(map[string]any{
 		"id":           "w1",
 		"type":         "start_run",
 		"message":      "Ship the parser rewrite",
-		"cwd":          acptest.GitRepo(t),
+		"cwd":          testkit.GitRepo(t),
 		"workflowType": "nope",
 	}, "start_run")
 	if success, _ := bad["success"].(bool); success {
@@ -237,7 +237,7 @@ func TestStartRunWorkflowType(t *testing.T) {
 		"id":           "w2",
 		"type":         "start_run",
 		"message":      "Ship the parser rewrite",
-		"cwd":          acptest.GitRepo(t),
+		"cwd":          testkit.GitRepo(t),
 		"workflowType": "coding",
 	}, "start_run")
 	if success, _ := coding["success"].(bool); !success {
@@ -260,7 +260,7 @@ func TestStartRunWorkflowType(t *testing.T) {
 }
 
 func TestParseUnknownAndPrompt(t *testing.T) {
-	h := newHarness(t, acptest.Script{Delay: 5 * time.Millisecond})
+	h := newHarness(t, testkit.Script{Delay: 5 * time.Millisecond})
 	h.sendRaw(`{"type":`)
 	parse := h.wait(5*time.Second, "the parse error", response("parse"))
 	if success, _ := parse["success"].(bool); success {
@@ -308,8 +308,8 @@ func TestQueueCommands(t *testing.T) {
 		close(gate)
 	}
 	defer closeGate()
-	starter := acptest.NewHost()
-	starter.SetScript(acptest.Script{
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{
 		Delay: 5 * time.Millisecond,
 		PromptHook: func(ctx context.Context, p acp.PromptParams) {
 			select {
@@ -319,7 +319,7 @@ func TestQueueCommands(t *testing.T) {
 		},
 	})
 	h := newHarnessWithStarter(t, starter)
-	h.send(map[string]any{"id": "1", "type": "start_run", "message": "Ship the parser rewrite", "cwd": acptest.GitRepo(t)})
+	h.send(map[string]any{"id": "1", "type": "start_run", "message": "Ship the parser rewrite", "cwd": testkit.GitRepo(t)})
 	start := h.wait(10*time.Second, "the start_run response", response("start_run"))
 	if success, _ := start["success"].(bool); !success {
 		t.Fatalf("start_run response = %v", start)
