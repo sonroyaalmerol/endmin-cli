@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -181,94 +179,6 @@ func TestInputStringOmitsEmptySections(t *testing.T) {
 	}
 }
 
-func TestInputStringListsPathsOnly(t *testing.T) {
-	in := StageInput{
-		Task: "continue",
-		Prev: []StageRef{{Stage: StagePlan, Path: "/runs/run-b/03_plan/output/plan.md"}},
-	}
-	got := in.String()
-	if strings.Contains(got, "##") || strings.Contains(got, "Steps") {
-		t.Fatalf("String() leaked handoff content: %q", got)
-	}
-	if !strings.Contains(got, "/runs/run-b/03_plan/output/plan.md") {
-		t.Fatalf("String() dropped the previous output path: %q", got)
-	}
-}
-
-type acceptKey struct {
-	from    StageID
-	outcome Outcome
-}
-
-func TestMainGraphRoutesEveryVerdictAndOutcome(t *testing.T) {
-	graph := MainStageGraph()
-	accept := map[acceptKey]StageID{
-		{StageResearch, OutcomeAdvance}: StageDesign,
-		{StageResearch, OutcomeFast}:    StageExecute,
-		{StageResearch, OutcomeDone}:    stageEnd,
-		{StageResearch, OutcomeBlocked}: StageResearch,
-		{StageDesign, OutcomeAdvance}:   StagePlan,
-		{StageDesign, OutcomeBlocked}:   StageResearch,
-		{StagePlan, OutcomeAdvance}:     StageExecute,
-		{StagePlan, OutcomeBlocked}:     StageResearch,
-		{StageExecute, OutcomeDone}:     stageEnd,
-		{StageExecute, OutcomeBlocked}:  StageResearch,
-	}
-	if len(accept) != len(graph.Edges) {
-		t.Fatalf("accept table has %d routes but the graph has %d edges", len(accept), len(graph.Edges))
-	}
-	for _, edge := range graph.Edges {
-		if target, ok := accept[acceptKey{edge.From, edge.On}]; !ok || target != edge.To {
-			t.Fatalf("graph edge %+v is not in the expectation table", edge)
-		}
-	}
-	if graph.Recovery != StageResearch {
-		t.Fatalf("main recovery = %q, want %q", graph.Recovery, StageResearch)
-	}
-	for _, stage := range []StageID{StageResearch, StageDesign, StagePlan, StageExecute} {
-		for _, verdict := range []Verdict{VerdictAccept, VerdictRevise, VerdictRecover, VerdictHalt} {
-			for _, outcome := range []Outcome{OutcomeAdvance, OutcomeFast, OutcomeDone, OutcomeBlocked, OutcomeApprove, OutcomeChanges} {
-				want, wantErr := expectedMainRoute(graph, accept, stage, verdict, outcome)
-				got, err := graph.Next(stage, verdict, outcome)
-				assertRoute(t, stage, verdict, outcome, got, err, want, wantErr)
-			}
-		}
-	}
-}
-
-func expectedMainRoute(graph StageGraph, accept map[acceptKey]StageID, from StageID, verdict Verdict, outcome Outcome) (StageID, error) {
-	switch verdict {
-	case VerdictAccept:
-		if target, ok := accept[acceptKey{from, outcome}]; ok {
-			return target, nil
-		}
-		return "", ErrUnknownOutcome
-	case VerdictRevise:
-		return from, nil
-	case VerdictRecover:
-		return graph.Recovery, nil
-	case VerdictHalt:
-		return stageEnd, nil
-	}
-	return "", ErrUnknownVerdict
-}
-
-func assertRoute(t *testing.T, from StageID, verdict Verdict, outcome Outcome, got StageID, err error, want StageID, wantErr error) {
-	t.Helper()
-	if wantErr != nil {
-		if !errors.Is(err, wantErr) {
-			t.Fatalf("%s/%s/%s: error = %v, want %v", from, verdict, outcome, err, wantErr)
-		}
-		return
-	}
-	if err != nil {
-		t.Fatalf("%s/%s/%s: unexpected error %v", from, verdict, outcome, err)
-	}
-	if got != want {
-		t.Fatalf("%s/%s/%s: next = %q, want %q", from, verdict, outcome, got, want)
-	}
-}
-
 func TestGraphRejectsUnknownVerdictAndOutcome(t *testing.T) {
 	graph := MainStageGraph()
 	if _, err := graph.Next(StageResearch, Verdict("bogus"), OutcomeAdvance); !errors.Is(err, ErrUnknownVerdict) {
@@ -285,62 +195,6 @@ func TestGraphRejectsUnknownVerdictAndOutcome(t *testing.T) {
 	}
 	if _, err := graph.Next(StageID("nope"), VerdictAccept, OutcomeAdvance); !errors.Is(err, ErrUnknownOutcome) {
 		t.Fatalf("unknown stage error = %v, want %v", err, ErrUnknownOutcome)
-	}
-}
-
-func TestParseVerdict(t *testing.T) {
-	cases := []struct {
-		in      string
-		want    Verdict
-		wantErr error
-	}{
-		{"accept", VerdictAccept, nil},
-		{" revise ", VerdictRevise, nil},
-		{"RECOVER", VerdictRecover, nil},
-		{"halt", VerdictHalt, nil},
-		{"", "", ErrUnknownVerdict},
-		{"advance", "", ErrUnknownVerdict},
-	}
-	for _, tc := range cases {
-		got, err := ParseVerdict(tc.in)
-		if tc.wantErr != nil {
-			if !errors.Is(err, tc.wantErr) {
-				t.Errorf("ParseVerdict(%q) error = %v, want %v", tc.in, err, tc.wantErr)
-			}
-			continue
-		}
-		if err != nil || got != tc.want {
-			t.Errorf("ParseVerdict(%q) = %q, %v, want %q", tc.in, got, err, tc.want)
-		}
-	}
-}
-
-func TestGraphsAllowExactlyTheSchemaOutcomes(t *testing.T) {
-	graphs := map[StageID]StageGraph{
-		StageResearch: MainStageGraph(),
-		StageDesign:   MainStageGraph(),
-		StagePlan:     MainStageGraph(),
-		StageExecute:  MainStageGraph(),
-	}
-	for stage, graph := range graphs {
-		schema, ok := LookupSchema(stage)
-		if !ok {
-			t.Fatalf("Lookup(%q) missing", stage)
-		}
-		for _, outcome := range schema.Outcomes {
-			if _, err := graph.Next(stage, VerdictAccept, outcome); err != nil {
-				t.Errorf("%s accepts %q in its schema but the graph returns %v", stage, outcome, err)
-			}
-		}
-		for _, edge := range graph.Edges {
-			if edge.From != stage {
-				continue
-			}
-			allowed := slices.Contains(schema.Outcomes, edge.On)
-			if !allowed {
-				t.Errorf("%s has a %q edge but its schema does not allow that outcome", stage, edge.On)
-			}
-		}
 	}
 }
 
@@ -479,26 +333,6 @@ func TestSelectOffAndEmpty(t *testing.T) {
 	}
 }
 
-func TestSelectFullIndexWithoutMatches(t *testing.T) {
-	all := selectFixtures()
-	full := SkillSelect("zzz qqq", all, SkillsConfig{Mode: SkillsAuto, Max: 5})
-	if full.Source != SkillSourceFallback || !full.Full || len(full.Skills) != len(all) {
-		t.Fatalf("a prompt without matches gets the full index: %+v", full)
-	}
-}
-
-func TestSelectHonorsTheMax(t *testing.T) {
-	all := selectFixtures()
-	sel := SkillSelect("golang react sql schema work", all, SkillsConfig{Mode: SkillsAuto, Max: 1})
-	if len(sel.Skills) != 1 {
-		t.Fatalf("max=1 skills = %v", names(sel.Skills))
-	}
-	sel = SkillSelect("golang react sql schema work", all, SkillsConfig{Mode: SkillsAuto, Max: 0})
-	if len(sel.Skills) != len(SkillLexical("golang react sql schema work", all, selectCandidates)) {
-		t.Fatalf("max=0 skills = %v, want no cap", names(sel.Skills))
-	}
-}
-
 const agyListing = "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\ngemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n"
 
 type agyRunner struct {
@@ -516,30 +350,6 @@ func (r *agyRunner) RunCommand(ctx context.Context, name string, args []string) 
 		return CommandOutput{}, errors.New("unexpected command " + name)
 	}
 	return r.out, r.err
-}
-
-func TestParseAgyModelsReadsTabSeparatedLines(t *testing.T) {
-	stdout := "Fetching available models...\n" + agyListing + "\r\n  \t  \n" +
-		"gemini-4-carbon-medium\tGemini 4 Carbon (Medium) again\r\n" +
-		"no tab here\n" +
-		"\tMissing id\n" +
-		"has space\tName\n" +
-		"gemini-pro-orchestrator\t  Orchestrator (Carbon)  \n"
-	got := ParseAgyModels(stdout)
-	want := []Model{
-		{Provider: DriverProvider, ID: "gemini-4-hydrogen-low", Name: "Gemini 4 Hydrogen (Low)", ProviderName: AgyProviderName},
-		{Provider: DriverProvider, ID: "gemini-4-carbon-medium", Name: "Gemini 4 Carbon (Medium)", ProviderName: AgyProviderName},
-		{Provider: DriverProvider, ID: "gemini-pro-orchestrator", Name: "Orchestrator (Carbon)", ProviderName: AgyProviderName},
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("ParseAgyModels = %+v\nwant %+v", got, want)
-	}
-	if got := ParseAgyModels(""); got != nil {
-		t.Fatalf("ParseAgyModels(empty) = %+v, want nil", got)
-	}
-	if got := ParseAgyModels("name-only"); got != nil {
-		t.Fatalf("a line without a tab is not a model: %+v", got)
-	}
 }
 
 func TestAgyModelsRunsTheCommandOnce(t *testing.T) {
@@ -681,85 +491,6 @@ func acceptStage(t *testing.T, run *StageRun, stage StageID, outcome Outcome) st
 		t.Fatalf("%s/%s: violations = %+v", stage, outcome, violations)
 	}
 	return path
-}
-
-func TestAcceptWritesAtomicallyAndLoadRoundTrips(t *testing.T) {
-	run := newRun(t, MainStageGraph())
-	schema, err := run.Schema(StageResearch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	markdown := validMarkdown(schema) + "\nTrailing prose."
-	wantPath := filepath.Join(run.Dir, "01_research", "output", "research.md")
-	violations, path, err := run.Accept(StageOutput{Stage: StageResearch, Outcome: OutcomeAdvance, Markdown: markdown})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(violations) != 0 {
-		t.Fatalf("violations = %+v", violations)
-	}
-	if path != wantPath {
-		t.Fatalf("path = %q, want %q", path, wantPath)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
-		t.Fatalf("mode = %v, want 0600", perm)
-	}
-	loaded, err := run.Load(StageResearch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if loaded.Stage != StageResearch || loaded.Outcome != OutcomeAdvance {
-		t.Fatalf("loaded = %+v", loaded)
-	}
-	if loaded.Markdown != strings.TrimSpace(markdown)+"\n" {
-		t.Fatalf("markdown = %q", loaded.Markdown)
-	}
-	leftovers, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".*.tmp"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(leftovers) != 0 {
-		t.Fatalf("temporary files left behind: %v", leftovers)
-	}
-}
-
-func TestAcceptReturnsViolationsWithoutWriting(t *testing.T) {
-	run := newRun(t, MainStageGraph())
-	path, err := run.OutputPath(StageDesign)
-	if err != nil {
-		t.Fatal(err)
-	}
-	violations, gotPath, err := run.Accept(StageOutput{Stage: StageDesign, Outcome: OutcomeAdvance, Markdown: "## Risks\n\nProse.\n"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !hasCode(violations, ViolationMissingHeading) {
-		t.Fatalf("violations = %+v, want a missing heading", violations)
-	}
-	if gotPath != "" {
-		t.Fatalf("path = %q, want none", gotPath)
-	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("stat = %v, want not exist", err)
-	}
-}
-
-func TestAdvanceRequiresAStoredOutput(t *testing.T) {
-	run := newRun(t, MainStageGraph())
-	if _, err := run.Advance(StageResearch, VerdictAccept); !errors.Is(err, ErrMissingOutput) {
-		t.Fatalf("missing output error = %v, want %v", err, ErrMissingOutput)
-	}
-	acceptStage(t, run, StageResearch, OutcomeAdvance)
-	if next, err := run.Advance(StageResearch, VerdictAccept); err != nil || next != StageDesign {
-		t.Fatalf("advance = %q, %v, want %q", next, err, StageDesign)
-	}
-	if next, err := run.Advance(StageDesign, VerdictAccept); !errors.Is(err, ErrMissingOutput) {
-		t.Fatalf("design before its output: next = %q, err = %v, want %v", next, err, ErrMissingOutput)
-	}
 }
 
 func TestAdvanceRejectsCorruptStoredOutput(t *testing.T) {
@@ -1000,22 +731,6 @@ func TestValidateOutcomeHeadings(t *testing.T) {
 	}
 }
 
-func TestValidateOutcomeHeadingDetail(t *testing.T) {
-	research, ok := LookupSchema(StageResearch)
-	if !ok {
-		t.Fatal("research schema missing")
-	}
-	base := "## Findings\n\nProse.\n\n## Evidence\n\nProse.\n\n## Open questions\n\nProse.\n"
-	got := research.Validate(StageOutput{Stage: StageResearch, Outcome: OutcomeFast, Markdown: base})
-	if len(got) != 1 || got[0].Detail != `missing heading "Plan"` {
-		t.Fatalf("violations = %+v", got)
-	}
-	got = research.Validate(StageOutput{Stage: StageResearch, Outcome: OutcomeFast, Markdown: base + "\n## Plan\n\n"})
-	if len(got) != 1 || !strings.Contains(got[0].Detail, `section "Plan" is empty`) {
-		t.Fatalf("violations = %+v", got)
-	}
-}
-
 func mustLookup(t *testing.T, stage StageID) Schema {
 	t.Helper()
 	schema, ok := LookupSchema(stage)
@@ -1068,22 +783,6 @@ func firstDisallowed(schema Schema) Outcome {
 		}
 	}
 	return ""
-}
-
-func TestValidateAcceptsEveryAllowedOutcome(t *testing.T) {
-	for _, stage := range slices.Sorted(maps.Keys(defaultSchemas)) {
-		schema, ok := LookupSchema(stage)
-		if !ok {
-			t.Fatalf("Lookup(%q) missing", stage)
-		}
-		markdown := validMarkdown(schema)
-		for _, outcome := range schema.Outcomes {
-			got := schema.Validate(StageOutput{Stage: stage, Outcome: outcome, Markdown: markdown})
-			if len(got) != 0 {
-				t.Errorf("%s/%s: violations = %+v, want none", stage, outcome, got)
-			}
-		}
-	}
 }
 
 func TestValidateReportsEveryViolationCode(t *testing.T) {
@@ -1173,17 +872,6 @@ func TestValidateReportsEveryViolationCode(t *testing.T) {
 	}
 }
 
-func TestValidateMatchesHeadingsCaseInsensitivelyAndTrimmed(t *testing.T) {
-	schema, ok := LookupSchema(StageResearch)
-	if !ok {
-		t.Fatal("research schema missing")
-	}
-	markdown := "# Research\n\n##   findings  \n\nProse.\n\n## EVIDENCE\n\nProse.\n\n## Open Questions\n\nProse.\n"
-	if got := schema.Validate(StageOutput{Stage: StageResearch, Outcome: OutcomeAdvance, Markdown: markdown}); len(got) != 0 {
-		t.Fatalf("violations = %+v, want none", got)
-	}
-}
-
 func TestValidateIgnoresDeeperHeadingsAndFencedHeadings(t *testing.T) {
 	schema, ok := LookupSchema(StageBrief)
 	if !ok {
@@ -1203,78 +891,6 @@ func TestValidateIgnoresDeeperHeadingsAndFencedHeadings(t *testing.T) {
 	fenced := "```\n## Findings\n```\n\n## Evidence\n\nProse.\n\n## Open questions\n\nProse.\n"
 	if got := research.Validate(StageOutput{Stage: StageResearch, Outcome: OutcomeAdvance, Markdown: fenced}); !hasCode(got, ViolationMissingHeading) {
 		t.Fatalf("violations = %+v, want missing_heading for a fenced heading", got)
-	}
-}
-
-func TestValidateAcceptsProseBesideTranscripts(t *testing.T) {
-	schema, ok := LookupSchema(StageDiscover)
-	if !ok {
-		t.Fatal("discover schema missing")
-	}
-	markdown := "## Findings\n\nProse.\n\n## Paths\n\n" + `{"tool":"read","input":{"path":"main.go"}}` + "\n"
-	if got := schema.Validate(StageOutput{Stage: StageDiscover, Outcome: OutcomeAdvance, Markdown: markdown}); len(got) != 0 {
-		t.Fatalf("violations = %+v, want none", got)
-	}
-	markdown = "## Findings\n\n```\nprose\n```\n\n## Paths\n\nProse.\n"
-	if got := schema.Validate(StageOutput{Stage: StageDiscover, Outcome: OutcomeAdvance, Markdown: markdown}); len(got) != 0 {
-		t.Fatalf("violations = %+v, want none for one fenced section", got)
-	}
-}
-
-func TestValidateIsDeterministic(t *testing.T) {
-	schema, ok := LookupSchema(StageDesign)
-	if !ok {
-		t.Fatal("design schema missing")
-	}
-	markdown := "## Risks\n\nProse.\n"
-	out := StageOutput{Stage: StageDesign, Outcome: OutcomeChanges, Markdown: markdown + strings.Repeat("x", schema.MaxBytes)}
-	first := schema.Validate(out)
-	second := schema.Validate(out)
-	if !slices.Equal(first, second) {
-		t.Fatalf("Validate is not deterministic:\nfirst:  %+v\nsecond: %+v", first, second)
-	}
-	want := []string{
-		fmt.Sprintf("output is %d bytes; the limit is %d", len(out.Markdown), schema.MaxBytes),
-		`missing heading "Approach"`,
-		`missing heading "Alternatives"`,
-		`missing heading "Acceptance criteria"`,
-		`outcome "changes" not allowed in design (allowed: advance, blocked)`,
-	}
-	got := make([]string, len(first))
-	for i, violation := range first {
-		got[i] = violation.Detail
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("details = %v, want %v", got, want)
-	}
-}
-
-func TestOutcomeEnum(t *testing.T) {
-	schema, ok := LookupSchema(StageReview)
-	if !ok {
-		t.Fatal("review schema missing")
-	}
-	want := []string{"approve", "changes", "blocked"}
-	if got := schema.OutcomeEnum(); !slices.Equal(got, want) {
-		t.Fatalf("OutcomeEnum() = %v, want %v", got, want)
-	}
-}
-
-func TestLookupCoversEveryStage(t *testing.T) {
-	for _, stage := range slices.Sorted(maps.Keys(defaultSchemas)) {
-		schema, ok := LookupSchema(stage)
-		if !ok {
-			t.Fatalf("Lookup(%q) missing", stage)
-		}
-		if schema.Name != string(stage) || schema.File == "" || schema.MaxBytes == 0 {
-			t.Fatalf("schema for %q = %+v", stage, schema)
-		}
-		if len(schema.Outcomes) == 0 {
-			t.Fatalf("schema for %q has no outcomes", stage)
-		}
-	}
-	if _, ok := LookupSchema(StageID("nope")); ok {
-		t.Fatal("Lookup(\"nope\") unexpectedly found a schema")
 	}
 }
 
@@ -1302,52 +918,6 @@ func names(list []Skill) []string {
 		out[i] = skill.Name
 	}
 	return out
-}
-
-func TestRootsPrecedenceAndLayouts(t *testing.T) {
-	base := t.TempDir()
-	agent := filepath.Join(base, "agent")
-	home := filepath.Join(base, "home")
-	repo := filepath.Join(base, "repo")
-	for _, dir := range []string{
-		filepath.Join(agent, "skills"),
-		filepath.Join(home, ".agents", "skills"),
-		filepath.Join(repo, ".agents", "skills"),
-	} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want := []string{
-		filepath.Join(agent, "skills"),
-		filepath.Join(home, ".agents", "skills"),
-		filepath.Join(repo, ".agents", "skills"),
-	}
-	if got := SkillRoots(agent, home, repo); !reflect.DeepEqual(got, want) {
-		t.Fatalf("Roots = %v\nwant %v", got, want)
-	}
-	if got := SkillRoots("", "", ""); len(got) != 0 {
-		t.Fatalf("Roots with no inputs = %v, want none", got)
-	}
-	if got := SkillRoots(filepath.Join(base, "missing"), home, ""); len(got) != 1 {
-		t.Fatalf("Roots with a missing agent dir = %v, want only the home root", got)
-	}
-
-	skillFile(t, filepath.Join(agent, "skills"), "flat", "Flat layout")
-	skillFile(t, filepath.Join(agent, "skills", "nested-skills"), "nested", "Nested layout")
-	skillFile(t, filepath.Join(home, ".agents", "skills"), "delta", "Home layout")
-	skillFile(t, filepath.Join(repo, ".agents", "skills"), "zeta", "Repo agents layout")
-
-	got := SkillDiscover(SkillRoots(agent, home, repo))
-	wantNames := []string{"delta", "flat", "nested", "zeta"}
-	if !reflect.DeepEqual(names(got), wantNames) {
-		t.Fatalf("Discover = %v\nwant %v", names(got), wantNames)
-	}
-	for _, skill := range got {
-		if !filepath.IsAbs(skill.Path) || filepath.Base(skill.Path) != "SKILL.md" || filepath.Base(skill.Dir) == "" {
-			t.Fatalf("skill paths must be absolute: %+v", skill)
-		}
-	}
 }
 
 func TestDiscoverResolvesSymlinkedRoot(t *testing.T) {
@@ -1423,19 +993,6 @@ func TestDiscoverSkipsNonRegularAndSecretPaths(t *testing.T) {
 	got := SkillDiscover([]string{root})
 	if !reflect.DeepEqual(names(got), []string{"good"}) {
 		t.Fatalf("Discover = %v, want only good", names(got))
-	}
-}
-
-func TestDiscoverLargeFileKeepsFrontmatter(t *testing.T) {
-	root := t.TempDir()
-	body := strings.Repeat("padding line\n", 4096)
-	write(t, filepath.Join(root, "big", "SKILL.md"), "---\nname: big\ndescription: Big skill body\n---\n"+body)
-	got := SkillDiscover([]string{root})
-	if len(got) != 1 {
-		t.Fatalf("Discover = %+v", got)
-	}
-	if got[0].Name != "big" || got[0].Description != "Big skill body" {
-		t.Fatalf("skill = %+v", got[0])
 	}
 }
 

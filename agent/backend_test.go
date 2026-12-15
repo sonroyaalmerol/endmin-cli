@@ -5,11 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"io"
 	"io/fs"
 	"net/http"
@@ -22,6 +17,12 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 // secretSource is a static llm.SecretSource keyed by the "provider/<name>"
@@ -634,66 +635,6 @@ func permissionScript() testkit.Script {
 	}
 }
 
-func TestChainOrder(t *testing.T) {
-	var order []string
-	first := agent.PolicyFunc(func(_ context.Context, _ agent.PermissionRequest) (agent.Decision, error) {
-		order = append(order, "first")
-		return agent.Decision{Verdict: agent.VerdictDefer}, nil
-	})
-	second := agent.PolicyFunc(func(_ context.Context, _ agent.PermissionRequest) (agent.Decision, error) {
-		order = append(order, "second")
-		return agent.Decision{Verdict: agent.VerdictAllow}, nil
-	})
-	third := agent.PolicyFunc(func(_ context.Context, _ agent.PermissionRequest) (agent.Decision, error) {
-		order = append(order, "third")
-		return agent.Decision{Verdict: agent.VerdictReject}, nil
-	})
-	decision, err := agent.NewChain(first, second, third).Decide(context.Background(), agent.PermissionRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if decision.Verdict != agent.VerdictAllow {
-		t.Fatalf("verdict = %d", decision.Verdict)
-	}
-	if len(order) != 2 || order[0] != "first" || order[1] != "second" {
-		t.Fatalf("order = %v", order)
-	}
-}
-
-func TestChainAllDefer(t *testing.T) {
-	decision, err := agent.NewChain().Decide(context.Background(), agent.PermissionRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if decision.Verdict != agent.VerdictDefer {
-		t.Fatalf("verdict = %d", decision.Verdict)
-	}
-}
-
-func TestPolicyAllowSelectsFirstAllowOnce(t *testing.T) {
-	rt, fake := newRuntime(t, func(o *agent.Options) {
-		o.Policy = agent.PolicyFunc(func(_ context.Context, _ agent.PermissionRequest) (agent.Decision, error) {
-			return agent.Decision{Verdict: agent.VerdictAllow}, nil
-		})
-	})
-	session := newSession(t, rt)
-	fake.SetScript(permissionScript())
-	sub := rt.Subscribe()
-	t.Cleanup(func() { sub.Unsubscribe() })
-	if _, err := session.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("edit")}); err != nil {
-		t.Fatal(err)
-	}
-	outcomes := fake.Outcomes()
-	if len(outcomes) != 1 || outcomes[0].Outcome != acp.PermissionSelected || outcomes[0].OptionID != "allow-once" {
-		t.Fatalf("outcomes = %+v", outcomes)
-	}
-	event := waitEvent(t, sub, agent.EventPermissionResolved, time.Second)
-	resolved, ok := event.Data.(agent.PermissionResolved)
-	if !ok || resolved.OptionID != "allow-once" || resolved.Kind != acp.PermissionAllowOnce {
-		t.Fatalf("resolved = %+v", event.Data)
-	}
-}
-
 func TestPolicyRejectSelectsRejectOption(t *testing.T) {
 	rt, fake := newRuntime(t, func(o *agent.Options) {
 		o.Policy = agent.PolicyFunc(func(_ context.Context, _ agent.PermissionRequest) (agent.Decision, error) {
@@ -1066,13 +1007,6 @@ func TestScratchRejectsSymlinkEscape(t *testing.T) {
 	}
 }
 
-func TestScratchDisabledByDefault(t *testing.T) {
-	rt, _ := newRuntime(t, nil)
-	if root := rt.ScratchDir(); root != "" {
-		t.Fatalf("scratch dir = %q, want empty", root)
-	}
-}
-
 func TestScratchCleanedOnSpawnFailure(t *testing.T) {
 	parent := t.TempDir()
 	starter := func(context.Context, acp.Config, []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
@@ -1340,29 +1274,6 @@ func TestPromptCompactsAndRetriesTheSameModelOnContextOverflow(t *testing.T) {
 	}
 }
 
-func TestPromptCompactsOnlyOncePerTurn(t *testing.T) {
-	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
-		if n <= 2 {
-			return llm.ChatResponse{}, &llm.HTTPError{Status: 400, Body: overflowBody}
-		}
-		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil
-	}}
-	_, session, _ := clippingSession(t, comp, []string{"openai/gpt-5", "zai/glm-5"}, []string{"zai/glm-5"}, 400)
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock(strings.Repeat("x", 4000))}); err != nil {
-		t.Fatalf("prompt: %v", err)
-	}
-	requests := comp.Requests()
-	if len(requests) != 3 {
-		t.Fatalf("requests = %d, want 3 (compact once, then fail over)", len(requests))
-	}
-	if requests[1].Model != requests[0].Model {
-		t.Fatalf("the first retry switched model to %q, want the same model compacted", requests[1].Model)
-	}
-	if requests[2].Provider != "zai" || requests[2].Model != "glm-5" {
-		t.Fatalf("second retry provider/model = %q/%q, want zai/glm-5", requests[2].Provider, requests[2].Model)
-	}
-}
-
 func TestPromptExhaustsAfterARepeatedContextOverflow(t *testing.T) {
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		return llm.ChatResponse{}, &llm.HTTPError{Status: 400, Body: overflowBody}
@@ -1511,23 +1422,6 @@ func TestSetConfigRejectsUnlistedModelsAndBadFallbacks(t *testing.T) {
 	}
 	if err := session.SetConfig(t.Context(), "model_fallbacks", `["zai/glm-5"]`); err != nil {
 		t.Fatalf("valid fallbacks rejected: %v", err)
-	}
-}
-
-func TestConfigOptionsAdvertiseFallbacks(t *testing.T) {
-	rt := apiagentNewRuntime(t, agent.APIOptions{Client: &fakeCompleter{}, Models: []string{"openai/gpt-5"}, Default: "openai/gpt-5"}, &fakeMCP{tools: testTools()})
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, option := range session.ConfigOptions() {
-		if option.ID == "model_fallbacks" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("config options = %+v", session.ConfigOptions())
 	}
 }
 

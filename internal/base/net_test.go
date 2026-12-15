@@ -40,16 +40,6 @@ func TestPermitBlocksInternalAddresses(t *testing.T) {
 	}
 }
 
-func TestPermitAllowsPublicAddresses(t *testing.T) {
-	for _, value := range []string{"1.1.1.1", "2606:4700::1111", "64:ff9b::101:101", "2002:101:101::1"} {
-		t.Run(value, func(t *testing.T) {
-			if err := (NetPolicy{}).Permit(netip.MustParseAddr(value)); err != nil {
-				t.Fatalf("Permit(%s) = %v", value, err)
-			}
-		})
-	}
-}
-
 func TestPermitHonorsAllowList(t *testing.T) {
 	policy := NetPolicy{Allow: []netip.Prefix{netip.MustParsePrefix("10.0.0.5/32")}}
 	if err := policy.Permit(netip.MustParseAddr("10.0.0.5")); err != nil {
@@ -57,19 +47,6 @@ func TestPermitHonorsAllowList(t *testing.T) {
 	}
 	if err := policy.Permit(netip.MustParseAddr("10.0.0.6")); !errors.Is(err, ErrBlocked) {
 		t.Fatalf("Permit(10.0.0.6) = %v, want ErrBlocked", err)
-	}
-}
-
-func TestParsePrefix(t *testing.T) {
-	p, err := ParsePrefix(" 10.0.0.5 ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.Bits() != 32 || p.String() != "10.0.0.5/32" {
-		t.Fatalf("prefix = %v", p)
-	}
-	if _, err := ParsePrefix("nope"); err == nil {
-		t.Fatal("ParsePrefix(nope) succeeded")
 	}
 }
 

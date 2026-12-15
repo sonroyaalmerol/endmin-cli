@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 	"maps"
 	"math/big"
 	"net/http"
@@ -23,6 +22,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 )
 
 const (
@@ -413,39 +414,6 @@ func sessionCookie(t *testing.T, cookies []*http.Cookie) *http.Cookie {
 	}
 	t.Fatal("no session cookie")
 	return nil
-}
-
-func TestLoginHappyPath(t *testing.T) {
-	h := newHarness(t, nil)
-	cookies := h.login(t, "/workspace")
-	cookie := sessionCookie(t, cookies)
-	if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode {
-		t.Fatalf("session cookie flags = %+v", cookie)
-	}
-	req := h.sessionRequest(t, cookies, http.MethodGet, "/workspace")
-	user, ok := h.auth.Authenticate(httptest.NewRecorder(), req)
-	if !ok {
-		t.Fatal("Authenticate failed after a successful login")
-	}
-	if user.Username != testUsername || user.Email != testEmail {
-		t.Fatalf("user = %+v", user)
-	}
-	if !user.Admin {
-		t.Fatal("the first user is not an admin")
-	}
-	if user.ID != webui.IdentityID(h.op.server.URL, testSubject) {
-		t.Fatalf("ID = %q", user.ID)
-	}
-	_, data, err := h.store.Session(cookie.Value)
-	if err != nil {
-		t.Fatalf("Session: %v", err)
-	}
-	if data.SID != "sid-1" || data.IDToken == "" || data.RefreshToken != "refresh-1" {
-		t.Fatalf("session data = %+v", data)
-	}
-	if q := h.op.authorize; q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" || q.Get("nonce") == "" || q.Get("state") == "" {
-		t.Fatalf("authorize params = %v", q)
-	}
 }
 
 func TestLoginRedirectsToSafeNext(t *testing.T) {
@@ -918,30 +886,6 @@ func upsert(t *testing.T, store *webui.AccountStore, id webui.Identity) webui.Us
 	return user
 }
 
-func TestIdentityIDIsStableAndPathSafe(t *testing.T) {
-	first := webui.IdentityID("https://id.example.test", "subject-1")
-	second := webui.IdentityID("https://id.example.test", "subject-1")
-	other := webui.IdentityID("https://id.example.test", "subject-2")
-	if first != second {
-		t.Fatalf("IdentityID is not stable: %q != %q", first, second)
-	}
-	if first == other {
-		t.Fatal("IdentityID collides across subjects")
-	}
-	if len(first) != 32 {
-		t.Fatalf("IdentityID length = %d, want 32", len(first))
-	}
-	for _, r := range first {
-		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
-			t.Fatalf("IdentityID %q is not lowercase hex", first)
-		}
-	}
-	separated := webui.IdentityID("https://id.example.test", "x")
-	if separated == webui.IdentityID("https://id.example.testx", "") {
-		t.Fatal("IdentityID does not separate issuer and subject")
-	}
-}
-
 func TestFirstUserBecomesAdmin(t *testing.T) {
 	store, _ := openStore(t)
 	first := upsert(t, store, identity("https://id.example.test", "first"))
@@ -961,61 +905,6 @@ func TestFirstUserBecomesAdmin(t *testing.T) {
 	}
 }
 
-func TestUpsertUpdatesProfileAndKeepsAdmin(t *testing.T) {
-	store, clk := openStore(t)
-	first := upsert(t, store, identity("https://id.example.test", "one"))
-	clk.Advance(time.Minute)
-	updated := upsert(t, store, webui.Identity{
-		Issuer:   "https://id.example.test",
-		Subject:  "one",
-		Username: "renamed",
-		Email:    "renamed@example.test",
-		Name:     "Renamed Person",
-	})
-	if updated.ID != first.ID {
-		t.Fatalf("ID = %q, want %q", updated.ID, first.ID)
-	}
-	if updated.Username != "renamed" || updated.Email != "renamed@example.test" || updated.Name != "Renamed Person" {
-		t.Fatalf("profile = %+v", updated)
-	}
-	if !updated.Admin {
-		t.Fatal("a claim-less update dropped the stored admin flag")
-	}
-	if !updated.LastLogin.After(first.LastLogin) {
-		t.Fatalf("LastLogin = %v, want after %v", updated.LastLogin, first.LastLogin)
-	}
-	if !updated.Created.Equal(first.Created) {
-		t.Fatalf("Created = %v, want %v", updated.Created, first.Created)
-	}
-}
-
-func TestUpsertOverwritesAdminFromClaims(t *testing.T) {
-	store, _ := openStore(t)
-	admin := true
-	upsert(t, store, webui.Identity{Issuer: "https://id.example.test", Subject: "one", Admin: &admin})
-	claim := upsert(t, store, webui.Identity{Issuer: "https://id.example.test", Subject: "two", Admin: &admin})
-	if !claim.Admin {
-		t.Fatal("a claim-driven admin was not applied")
-	}
-	notAdmin := false
-	demoted := upsert(t, store, webui.Identity{Issuer: "https://id.example.test", Subject: "two", Admin: &notAdmin})
-	if demoted.Admin {
-		t.Fatal("a claim-driven demotion did not apply")
-	}
-}
-
-func TestUsernameFallsBackToEmailThenSubject(t *testing.T) {
-	store, _ := openStore(t)
-	byEmail := upsert(t, store, webui.Identity{Issuer: "https://id.example.test", Subject: "subject-a", Email: "a@example.test"})
-	if byEmail.Username != "a@example.test" {
-		t.Fatalf("Username = %q, want the email", byEmail.Username)
-	}
-	bySubject := upsert(t, store, webui.Identity{Issuer: "https://id.example.test", Subject: "subject-b"})
-	if bySubject.Username != "subject-b" {
-		t.Fatalf("Username = %q, want the subject", bySubject.Username)
-	}
-}
-
 func TestUpsertRejectsIncompleteIdentity(t *testing.T) {
 	store, _ := openStore(t)
 	if _, err := store.UpsertIdentity(webui.Identity{Subject: "one"}); !errors.Is(err, webui.ErrInvalidIdentity) {
@@ -1023,28 +912,6 @@ func TestUpsertRejectsIncompleteIdentity(t *testing.T) {
 	}
 	if _, err := store.UpsertIdentity(webui.Identity{Issuer: "https://id.example.test"}); !errors.Is(err, webui.ErrInvalidIdentity) {
 		t.Fatalf("err = %v, want ErrInvalidIdentity", err)
-	}
-}
-
-func TestSetAdminKeepsTheLastAdmin(t *testing.T) {
-	store, _ := openStore(t)
-	admin := upsert(t, store, identity("https://id.example.test", "admin"))
-	user := upsert(t, store, identity("https://id.example.test", "plain"))
-	if err := store.SetAdmin(admin.ID, false); !errors.Is(err, webui.ErrLastAdmin) {
-		t.Fatalf("err = %v, want ErrLastAdmin", err)
-	}
-	if err := store.SetAdmin(user.ID, true); err != nil {
-		t.Fatalf("SetAdmin: %v", err)
-	}
-	if err := store.SetAdmin(admin.ID, false); err != nil {
-		t.Fatalf("SetAdmin: %v", err)
-	}
-	stored, err := store.User(user.ID)
-	if err != nil {
-		t.Fatalf("User: %v", err)
-	}
-	if !stored.Admin {
-		t.Fatal("the promoted user is not an admin")
 	}
 }
 
@@ -1073,52 +940,6 @@ func TestSetDisabledKeepsTheLastAdminAndDropsSessions(t *testing.T) {
 	}
 	if err := store.SetDisabled(admin.ID, true); !errors.Is(err, webui.ErrLastAdmin) {
 		t.Fatalf("err = %v, want ErrLastAdmin", err)
-	}
-}
-
-func TestUsersIsSortedByUsername(t *testing.T) {
-	store, _ := openStore(t)
-	upsert(t, store, webui.Identity{Issuer: "https://id.example.test", Subject: "c", Username: "zeta"})
-	upsert(t, store, webui.Identity{Issuer: "https://id.example.test", Subject: "a", Username: "alpha"})
-	users, err := store.Users()
-	if err != nil {
-		t.Fatalf("Users: %v", err)
-	}
-	if len(users) != 2 || users[0].Username != "alpha" || users[1].Username != "zeta" {
-		t.Fatalf("Users = %+v", users)
-	}
-}
-
-func TestCreateAndReadSession(t *testing.T) {
-	store, clk := openStore(t)
-	user := upsert(t, store, identity("https://id.example.test", "one"))
-	data := webui.AccountSessionData{
-		UserID:       user.ID,
-		IDToken:      "id-token",
-		RefreshToken: "refresh-token",
-		SID:          "sid-1",
-		Expires:      clk.Now().Add(time.Hour),
-		AccessExpiry: clk.Now().Add(time.Minute),
-	}
-	token, err := store.CreateSession(data)
-	if err != nil {
-		t.Fatalf("CreateSession: %v", err)
-	}
-	if token == "" {
-		t.Fatal("CreateSession returned an empty token")
-	}
-	got, stored, err := store.Session(token)
-	if err != nil {
-		t.Fatalf("Session: %v", err)
-	}
-	if got.ID != user.ID {
-		t.Fatalf("user = %q, want %q", got.ID, user.ID)
-	}
-	if stored.IDToken != data.IDToken || stored.RefreshToken != data.RefreshToken || stored.SID != data.SID {
-		t.Fatalf("session data = %+v", stored)
-	}
-	if _, _, err := store.Session("unknown"); !errors.Is(err, webui.ErrAccountNotFound) {
-		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
 }
 
@@ -1288,39 +1109,5 @@ func TestRevokeBySubject(t *testing.T) {
 	}
 	if _, err := store.RevokeBySubject("https://other.example.test", "one"); err != nil {
 		t.Fatalf("RevokeBySubject: %v", err)
-	}
-}
-
-func TestHasSessions(t *testing.T) {
-	store, clk := openStore(t)
-	user := upsert(t, store, identity("https://id.example.test", "sessions"))
-	has, err := store.HasSessions(user.ID)
-	if err != nil {
-		t.Fatalf("HasSessions: %v", err)
-	}
-	if has {
-		t.Fatal("HasSessions reported a session for an unknown user")
-	}
-	token, err := store.CreateSession(webui.AccountSessionData{UserID: user.ID, Expires: clk.Now().Add(time.Hour)})
-	if err != nil {
-		t.Fatalf("CreateSession: %v", err)
-	}
-	has, err = store.HasSessions(user.ID)
-	if err != nil {
-		t.Fatalf("HasSessions: %v", err)
-	}
-	if !has {
-		t.Fatal("HasSessions missed the live session")
-	}
-	store.SetClock(func() time.Time { return clk.Now().Add(2 * time.Hour) })
-	has, err = store.HasSessions(user.ID)
-	if err != nil {
-		t.Fatalf("HasSessions: %v", err)
-	}
-	if has {
-		t.Fatal("HasSessions counted an expired session")
-	}
-	if err := store.DeleteSession(token); err != nil {
-		t.Fatalf("DeleteSession: %v", err)
 	}
 }

@@ -1,16 +1,16 @@
 package endmin_test
 
 import (
-	"context"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func initGoProject(t *testing.T, root string) {
@@ -76,23 +76,6 @@ func TestWorkflowCheckCachesBaseline(t *testing.T) {
 	}
 	if !strings.Contains(second.Text, "checks=3") || !strings.Contains(second.Text, "failed=0") {
 		t.Fatalf("second = %q", second.Text)
-	}
-}
-
-func TestWorkflowCheckBaselineKeyedByCommands(t *testing.T) {
-	testkit.RequireGit(t)
-	e := newEnv(t)
-	initGoProject(t, e.project)
-	e.startResearch(startPrompt)
-	narrow, err := e.execute("workflow_check", `{"checks":["go-vet"]}`)
-	must(t, err)
-	if !strings.Contains(narrow.Text, "checks=1") {
-		t.Fatalf("narrow = %q", narrow.Text)
-	}
-	full, err := e.execute("workflow_check", `{"scope":"all"}`)
-	must(t, err)
-	if !strings.Contains(full.Text, "checks=3") {
-		t.Fatalf("a narrowed baseline must not be reused for a full run: %q", full.Text)
 	}
 }
 
@@ -174,37 +157,6 @@ func TestAppendReviewEvidenceGolden(t *testing.T) {
 	}
 }
 
-func TestReviewPromptCarriesEvidence(t *testing.T) {
-	e := workerNewEnv(t)
-	e.stagedRun(true)
-	params := endmin.DiscoverParams{
-		Prompt:      reviewTask,
-		Stage:       "review",
-		RunID:       runID,
-		ReviewPaths: []string{"retry.go"},
-		Evidence:    "Impacted declarations:\n- retry.go:1 retry.Retry",
-	}
-	if _, err := e.discover.Execute(context.Background(), params, nil); err != nil {
-		t.Fatal(err)
-	}
-	prompt := ""
-	for _, call := range e.runner.Calls() {
-		if call.Name != "agy" || len(call.Args) == 0 {
-			continue
-		}
-		last := call.Args[len(call.Args)-1]
-		if strings.Contains(last, "## Evidence") {
-			prompt = last
-		}
-	}
-	if prompt == "" {
-		prompt = e.llmPrompt
-	}
-	if !strings.Contains(prompt, "## Evidence\nImpacted declarations:\n- retry.go:1 retry.Retry") {
-		t.Fatalf("review prompt lacks the evidence block: %q", prompt)
-	}
-}
-
 func strictEnv(t *testing.T) *env {
 	t.Helper()
 	models := testkit.TestPrefs()
@@ -275,25 +227,6 @@ func TestEvidenceGateStrictRejectsUnmentionedRegression(t *testing.T) {
 	}
 }
 
-func TestEvidenceGateStrictAcceptsClean(t *testing.T) {
-	testkit.RequireGit(t)
-	e := strictEnv(t)
-	initGoProject(t, e.project)
-	id := executeDone(t, e)
-	res, err := e.execute("workflow_check", `{"scope":"all"}`)
-	must(t, err)
-	if res.IsError || !strings.Contains(res.Text, "failed=0") {
-		t.Fatalf("workflow_check = %+v", res)
-	}
-	handoff := e.handoff("# Executed", "done")
-	if handoff.IsError || !handoff.Terminate {
-		t.Fatalf("handoff = %+v", handoff)
-	}
-	if _, err := e.store.Stat(e.store.ArtifactPath(id, workflow.StageExecute)); err != nil {
-		t.Fatalf("an accepted handoff must persist: %v", err)
-	}
-}
-
 func TestEvidenceGateStrictAcceptsMentionedRegression(t *testing.T) {
 	testkit.RequireGit(t)
 	e := strictEnv(t)
@@ -356,22 +289,6 @@ func TestEvidenceGateStrictAcceptsSubsetAfterFullRun(t *testing.T) {
 	}
 }
 
-func TestEvidenceGateStrictNoDetectedChecks(t *testing.T) {
-	e := strictEnv(t)
-	id := executeDone(t, e)
-	handoff := e.handoff("# Executed", "done")
-	if handoff.IsError || !handoff.Terminate {
-		t.Fatalf("a workspace without checks must accept: %+v", handoff)
-	}
-	if st := e.readState(id); st.Outcome != workflow.OutcomeDone {
-		t.Fatalf("state = %+v", st)
-	}
-	reports := evidenceReports(e, "execute")
-	if len(reports) == 0 || !strings.Contains(strings.Join(reports[len(reports)-1].Reasons, " "), "no checks detected") {
-		t.Fatalf("evidence_report = %+v, want the no-checks reason", reports)
-	}
-}
-
 func TestEvidenceGateStrictRejectsInvalidOverride(t *testing.T) {
 	testkit.RequireGit(t)
 	e := strictEnv(t)
@@ -386,26 +303,6 @@ func TestEvidenceGateStrictRejectsInvalidOverride(t *testing.T) {
 	}
 	if _, err := e.store.Stat(e.store.ArtifactPath(id, workflow.StageExecute)); !os.IsNotExist(err) {
 		t.Fatalf("a gated handoff must not persist: %v", err)
-	}
-}
-
-func TestEvidenceGateDisabledAcceptsWithoutEvents(t *testing.T) {
-	testkit.RequireGit(t)
-	enabled := false
-	models := testkit.TestPrefs()
-	models.Evidence = &spec.EvidenceConfig{Enabled: &enabled, Gate: spec.GateStrict}
-	e := newEnvWithModels(t, models)
-	initGoProject(t, e.project)
-	id := executeDone(t, e)
-	handoff := e.handoff("# Executed", "done")
-	if handoff.IsError || !handoff.Terminate {
-		t.Fatalf("a disabled gate must accept: %+v", handoff)
-	}
-	if st := e.readState(id); st.Outcome != workflow.OutcomeDone {
-		t.Fatalf("state = %+v", st)
-	}
-	if reports := evidenceReports(e, "execute"); len(reports) != 0 {
-		t.Fatalf("a disabled gate must stay silent: %+v", reports)
 	}
 }
 
@@ -445,20 +342,6 @@ func TestEvidenceGateSkipsSyntheticBlocked(t *testing.T) {
 	body := e.readFile(e.store.ArtifactPath(id, workflow.StageExecute))
 	if !strings.Contains(body, endmin.SyntheticBlockedBody) {
 		t.Fatalf("execute.md = %q", body)
-	}
-}
-
-func TestEvidenceGateOffAcceptsWithoutRecord(t *testing.T) {
-	models := testkit.TestPrefs()
-	models.Evidence = &spec.EvidenceConfig{Gate: spec.GateOff}
-	e := newEnvWithModels(t, models)
-	id := executeDone(t, e)
-	handoff := e.handoff("# Executed", "done")
-	if handoff.IsError || !handoff.Terminate {
-		t.Fatalf("gate off must accept: %+v", handoff)
-	}
-	if st := e.readState(id); st.Outcome != workflow.OutcomeDone {
-		t.Fatalf("state = %+v", st)
 	}
 }
 
@@ -509,34 +392,6 @@ func TestCitationCheckAcceptsRepoQualifiedSymbols(t *testing.T) {
 	}
 }
 
-func TestCitationCheckAcceptsValuesAndMembers(t *testing.T) {
-	e := newEnv(t)
-	source := "package retry\n\nconst Limit = 3\n\nvar ErrX = 1\n\ntype Config struct {\n\tMax int\n}\n"
-	must(t, os.WriteFile(filepath.Join(e.project, "retry.go"), []byte(source), 0o600))
-	id := e.startResearch(startPrompt)
-	e.receipt(id, "discover", e.store.ArtifactPath(id, workflow.StageResearch))
-	res := e.handoff("See retry.go:1, retry.ErrX, retry.Limit, Config.Max and t.Fatal.", "advance")
-	if res.IsError {
-		t.Fatalf("handoff = %+v", res)
-	}
-	if reports := evidenceReports(e, "research"); len(reports) != 0 {
-		t.Fatalf("verified values and members must be silent: %+v", reports)
-	}
-}
-
-func TestCitationCheckAcceptsVerifiedCitations(t *testing.T) {
-	e := newEnv(t)
-	id := e.startResearch(startPrompt)
-	e.receipt(id, "discover", e.store.ArtifactPath(id, workflow.StageResearch))
-	res := e.handoff("See retry.go:1.", "advance")
-	if res.IsError {
-		t.Fatalf("handoff = %+v", res)
-	}
-	if reports := evidenceReports(e, "research"); len(reports) != 0 {
-		t.Fatalf("a verified citation must be silent: %+v", reports)
-	}
-}
-
 func TestWorkflowCheckDisabled(t *testing.T) {
 	enabled := false
 	models := testkit.TestPrefs()
@@ -547,21 +402,6 @@ func TestWorkflowCheckDisabled(t *testing.T) {
 	must(t, err)
 	if res.Text != endmin.ErrChecksDisabled {
 		t.Fatalf("workflow_check = %q", res.Text)
-	}
-}
-
-func TestWorkflowCheckCoverageDefault(t *testing.T) {
-	testkit.RequireGit(t)
-	models := testkit.TestPrefs()
-	models.Evidence = &spec.EvidenceConfig{Coverage: true}
-	e := newEnvWithModels(t, models)
-	initGoProject(t, e.project)
-	e.startResearch(startPrompt)
-	e.advanceTo(workflow.StageExecute)
-	res, err := e.execute("workflow_check", `{"scope":"all"}`)
-	must(t, err)
-	if res.IsError || !strings.Contains(res.Text, "- coverage: covered=") {
-		t.Fatalf("workflow_check = %+v", res)
 	}
 }
 

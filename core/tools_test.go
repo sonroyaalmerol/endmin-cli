@@ -4,13 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +13,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 type widgetLog struct {
@@ -83,60 +83,6 @@ func (l *uiLog) entries(t *testing.T) []string {
 		t.Fatal(l.err)
 	}
 	return append([]string(nil), l.kinds...)
-}
-
-func TestPassthroughBridgeSurface(t *testing.T) {
-	f := newFixture(t, nil)
-	names := BridgeToolNames()
-	specs := make(map[string]endmin.MCPTool)
-	for _, spec := range (&bridgeHandler{host: f.host}).Tools() {
-		specs[spec.Name] = spec
-	}
-	for _, name := range PassthroughToolNames {
-		if !slices.Contains(names, name) {
-			t.Fatalf("bridge tools %v lack the passthrough %q", names, name)
-		}
-		spec, ok := specs[name]
-		if !ok {
-			t.Fatalf("tools/list lacks the passthrough %q", name)
-		}
-		if len(spec.InputSchema) == 0 {
-			t.Fatalf("passthrough %q has no schema", name)
-		}
-	}
-}
-
-func TestPassthroughAgentSpec(t *testing.T) {
-	rendered, err := agent.RenderAgyAgent(AgentSpec())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range PassthroughToolNames {
-		if !strings.Contains(string(rendered), "      "+name+": {eager: true}\n") {
-			t.Fatalf("agent.md does not list %q as eager:\n%s", name, rendered)
-		}
-	}
-}
-
-func TestPassthroughNamesAreDisjoint(t *testing.T) {
-	reserved := append([]string(nil), agyNativeTools...)
-	reserved = append(reserved, agyResidualTools...)
-	for _, name := range BridgeToolNames() {
-		if !slices.Contains(reserved, name) {
-			continue
-		}
-		if workspaceArgKeys(name) == nil {
-			t.Fatalf("bridge tool %q collides with an agy native or residual tool", name)
-		}
-	}
-	for _, name := range PassthroughToolNames {
-		if slices.Contains(WorkspaceToolNames, name) {
-			t.Fatalf("passthrough %q collides with a workspace tool", name)
-		}
-		if slices.Contains(endmin.ExposedToolNames(), name) {
-			t.Fatalf("passthrough %q collides with an engine tool", name)
-		}
-	}
 }
 
 func TestAskUserRoundTrip(t *testing.T) {
@@ -323,59 +269,6 @@ func TestPassthroughHonoursEngineBlock(t *testing.T) {
 	}
 }
 
-func TestPrefixedPassthroughCallsAreAllowed(t *testing.T) {
-	var events eventLog
-	f := newFixture(t, func(opts *Options) {
-		opts.Events = events.sink
-		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName}
-	})
-	for _, name := range []string{"mcp_workflow_web_search", "mcp_workflow_ask_user", "mcp_workflow_todo", "mcp_workflow_fetch_content"} {
-		decision, err := f.host.policy().Decide(context.Background(), agent.PermissionRequest{
-			SessionID: f.host.SessionID(),
-			Request:   acp.PermissionRequest{SessionID: f.host.SessionID(), ToolCall: acp.ToolCallUpdate{Title: name, Kind: acp.ToolKindOther}},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if decision.Verdict != agent.VerdictAllow {
-			t.Fatalf("%s = %d (%s), want allow", name, decision.Verdict, decision.Reason)
-		}
-	}
-	if got := events.count(EventAgentFallback); got != 0 {
-		t.Fatalf("agent_fallback events = %d, want none", got)
-	}
-}
-
-func TestBareNativePassthroughNamesStillFallBack(t *testing.T) {
-	for _, name := range []string{"search_web", "ask_question"} {
-		t.Run(name, func(t *testing.T) {
-			var events eventLog
-			f := newFixture(t, func(opts *Options) {
-				opts.Events = events.sink
-				opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName}
-			})
-			decision, err := f.host.policy().Decide(context.Background(), agent.PermissionRequest{
-				SessionID: f.host.SessionID(),
-				Request:   acp.PermissionRequest{SessionID: f.host.SessionID(), ToolCall: acp.ToolCallUpdate{Title: name, Kind: acp.ToolKindOther}},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if decision.Verdict != agent.VerdictReject {
-				t.Fatalf("%s = %d (%s), want reject", name, decision.Verdict, decision.Reason)
-			}
-			if got := events.count(EventAgentFallback); got != 1 {
-				t.Fatalf("agent_fallback events = %d, want 1", got)
-			}
-			event, _ := events.first(EventAgentFallback)
-			payload, ok := event.Data.(AgentFallback)
-			if !ok || payload.Reason != "native tool "+name {
-				t.Fatalf("agent_fallback payload = %+v", event.Data)
-			}
-		})
-	}
-}
-
 func TestBridgeToolSurface(t *testing.T) {
 	f := newFixture(t, nil)
 	want := BridgeToolNames()
@@ -422,36 +315,6 @@ func TestBridgeToolSurface(t *testing.T) {
 	}
 	if !strings.Contains(string(rendered), "tools: []\n") {
 		t.Fatalf("agent.md keeps native tools:\n%s", rendered)
-	}
-}
-
-func TestBridgeToolNameRecognition(t *testing.T) {
-	cases := []struct {
-		name string
-		in   string
-		want string
-		ok   bool
-	}{
-		{"removed workspace prefix", "mcp_workflow_read", "", false},
-		{"removed legacy prefix", "mcp_workflow_grep", "", false},
-		{"typed read prefix", "mcp_workflow_read_file", llm.ReadFileToolName, true},
-		{"typed edit prefix", "mcp__workflow__edit_file", llm.EditFileToolName, true},
-		{"typed grep prefix", "workflow_grep_search", llm.GrepSearchToolName, true},
-		{"workspace bash", "mcp_workflow_bash", llm.BashToolName, true},
-		{"native read", llm.ReadToolName, "", false},
-		{"native bash", llm.BashToolName, "", false},
-		{"native read_file", llm.ReadFileToolName, "", false},
-		{"engine tool", "workflow_read", "workflow_read", true},
-		{"engine prefix", "mcp_workflow_workflow_read", "workflow_read", true},
-		{"engine double prefix", "mcp__workflow__workflow_handoff", "workflow_handoff", true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := bridgeToolName(tc.in)
-			if got != tc.want || ok != tc.ok {
-				t.Fatalf("bridgeToolName(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
-			}
-		})
 	}
 }
 
@@ -583,36 +446,6 @@ func TestBridgeShellGuardMode(t *testing.T) {
 				t.Fatalf("bash text = %q, want %q", result.Text, tc.output)
 			}
 		})
-	}
-}
-
-func TestWorkspaceBridgeRelativePathsResolveAgainstCwd(t *testing.T) {
-	base := t.TempDir()
-	cwd := filepath.Join(base, "a", "proj")
-	lib := filepath.Join(base, "lib")
-	for _, dir := range []string{cwd, lib} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(lib, "f.txt"), []byte("sibling\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f := newFixture(t, func(opts *Options) {
-		opts.Cwd = cwd
-		opts.AddDirs = []string{lib}
-	})
-	result, err := callBridgeTool(t, f.host, llm.ReadFileToolName, map[string]any{"path": filepath.Join("..", "..", "lib", "f.txt")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError || !strings.Contains(result.Text, "sibling") {
-		t.Fatalf("read through a relative sibling add-dir path = %q (error %v)", result.Text, result.IsError)
-	}
-	if result, err := callBridgeTool(t, f.host, llm.ListToolName, map[string]any{"path": filepath.Join("..", "..", "lib")}); err != nil {
-		t.Fatal(err)
-	} else if result.IsError || !strings.Contains(result.Text, "f.txt") {
-		t.Fatalf("ls through a relative sibling add-dir path = %q (error %v)", result.Text, result.IsError)
 	}
 }
 

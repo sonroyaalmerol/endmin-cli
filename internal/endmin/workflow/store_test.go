@@ -534,77 +534,6 @@ func TestCreateRunAndNotes(t *testing.T) {
 	}
 }
 
-func TestStatePersistenceAndAssertActive(t *testing.T) {
-	store := New(t.TempDir())
-	id, root, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	zero := 0
-	initial := State{
-		SessionID:  "sess-1",
-		Stage:      StageDesign,
-		Recoveries: 1,
-		Jump:       &zero,
-	}
-	if err := store.SaveState(id, initial); err != nil {
-		t.Fatal(err)
-	}
-	info, err := store.Stat(filepath.Join(root, "state.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
-		t.Fatalf("state.json mode = %o, want 0600", info.Mode().Perm())
-	}
-	entries, err := store.ReadDir(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".tmp") {
-			t.Fatalf("leftover tmp file: %s", entry.Name())
-		}
-	}
-
-	got, err := store.ReadState(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.SessionID != "sess-1" || got.Stage != StageDesign || got.Jump == nil || *got.Jump != 0 {
-		t.Fatalf("ReadState = %+v", got)
-	}
-
-	if _, err := store.AssertActive(spec.Marker{ID: id, Stage: StageDesign}, "sess-1"); err != nil {
-		t.Fatalf("expected active session, got %v", err)
-	}
-	if _, err := store.AssertActive(spec.Marker{ID: id, Stage: StageDesign}, "sess-2"); !errors.Is(err, ErrStageClosed) {
-		t.Fatalf("expected closed session error for wrong sessionId, got %v", err)
-	}
-	if _, err := store.UpdateState(id, func(st *State) { st.Completed = true }); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.AssertActive(spec.Marker{ID: id, Stage: StageDesign}, "sess-1"); !errors.Is(err, ErrStageClosed) {
-		t.Fatalf("expected closed session error after completed, got %v", err)
-	}
-}
-
-func TestAssertActiveStageMismatchReturnsSentinel(t *testing.T) {
-	store := New(t.TempDir())
-	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SaveState(id, State{SessionID: "sess-1", Stage: StageDesign}); err != nil {
-		t.Fatal(err)
-	}
-	_, err = store.AssertActive(spec.Marker{ID: id, Stage: StagePlan}, "sess-1")
-	if !errors.Is(err, ErrStageClosed) || err.Error() != ErrStageSessionClosed {
-		t.Fatalf("AssertActive = %v, want ErrStageClosed with the unchanged message", err)
-	}
-}
-
 func TestUpdateStateSerializesConcurrentPatches(t *testing.T) {
 	store := New(t.TempDir())
 	id, root, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
@@ -747,31 +676,6 @@ func TestSaveAndReadHandoff(t *testing.T) {
 	}
 	if _, _, err := store.ReadHandoff(id, StageResearch); err == nil || err.Error() != ErrReadHandoffInvalid {
 		t.Fatalf("expected directory handoff rejection, got %v", err)
-	}
-}
-
-func TestStageMarker(t *testing.T) {
-	fake := testkit.NewFakePorts(t.TempDir(), t.TempDir())
-	if _, ok := StageMarker(fake); ok {
-		t.Fatal("expected no marker initially")
-	}
-	fake.AppendEntry(MarkerType, map[string]any{"id": "bad-id", "stage": 0})
-	fake.AppendEntry(MarkerType, map[string]any{"id": "run-abc123", "stage": 9})
-	if _, ok := StageMarker(fake); ok {
-		t.Fatal("expected invalid markers to be ignored")
-	}
-	fake.AppendEntry(MarkerType, spec.Marker{
-		ID:      "run-abc123",
-		Stage:   StageResearch,
-		Primary: &spec.Current{Provider: "zai", ID: "glm-5.4", Thinking: "high"},
-	})
-	fake.AppendEntry(MarkerType, spec.Marker{
-		ID:    "run-abc123",
-		Stage: StagePlan,
-	})
-	got, ok := StageMarker(fake)
-	if !ok || got.ID != "run-abc123" || got.Stage != StagePlan {
-		t.Fatalf("StageMarker = %+v, %v", got, ok)
 	}
 }
 

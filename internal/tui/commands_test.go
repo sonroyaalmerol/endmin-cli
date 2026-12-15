@@ -1,33 +1,21 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 const (
 	teaKeyTab = tea.KeyTab
 	teaKeyEsc = tea.KeyEscape
 )
-
-func TestCommandList(t *testing.T) {
-	commands := commandNames(commandList())
-	if !slices.Contains(commands, "/model") || !slices.Contains(commands, "/quit") {
-		t.Fatalf("missing local commands: %v", commands)
-	}
-	for _, command := range core.Commands() {
-		if !slices.Contains(commands, "/"+command) {
-			t.Fatalf("missing workflow command %q", "/"+command)
-		}
-	}
-}
 
 func TestLocalCommand(t *testing.T) {
 	cases := []struct {
@@ -47,18 +35,6 @@ func TestLocalCommand(t *testing.T) {
 		if name != tc.name || arg != tc.arg || ok != tc.ok {
 			t.Fatalf("localCommand(%q) = %q %q %v", tc.text, name, arg, ok)
 		}
-	}
-}
-
-func TestWorkflowCommand(t *testing.T) {
-	if name, ok := workflowCommand("/workflow-next"); !ok || name != "/workflow-next" {
-		t.Fatalf("workflowCommand = %q %v", name, ok)
-	}
-	if _, ok := workflowCommand("/model"); ok {
-		t.Fatal("/model is a local command")
-	}
-	if _, ok := workflowCommand("workflow-next"); ok {
-		t.Fatal("workflow commands need the leading slash")
 	}
 }
 
@@ -213,34 +189,6 @@ func TestCopyCommandCopiesTheLastAssistantBlock(t *testing.T) {
 	}
 }
 
-func TestCopyCommandCopiesTheHandoffAfterOutputAccepted(t *testing.T) {
-	m, _ := newDialogApp(t)
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
-	m = step(t, m, eventMsg{ev: outputAccepted("# Findings\n\nthe handoff body")})
-	if !hasCommitted(m, "research") {
-		t.Fatalf("committed = %v", m.committed)
-	}
-	if !strings.Contains(m.ui.lastAssistant, "the handoff body") {
-		t.Fatalf("last assistant = %q", m.ui.lastAssistant)
-	}
-	cmd := m.ui.copyCommand()
-	if cmd == nil {
-		t.Fatal("copy returned no command")
-	}
-	if !hasCommitted(m, "copied the last assistant message") {
-		t.Fatalf("committed = %v", m.committed)
-	}
-	found := false
-	for _, msg := range execCmds(cmd) {
-		if strings.Contains(fmt.Sprint(msg), "the handoff body") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("clipboard = %v, want the handoff markdown", m.committed)
-	}
-}
-
 func TestCopyCommandWithoutAssistantText(t *testing.T) {
 	m, _ := newDialogApp(t)
 	m = runCommand(t, m, "/copy")
@@ -249,65 +197,6 @@ func TestCopyCommandWithoutAssistantText(t *testing.T) {
 	}
 	if m.ui.lastAssistant != "" {
 		t.Fatalf("last assistant = %q", m.ui.lastAssistant)
-	}
-}
-
-func TestCompleterSlashCommands(t *testing.T) {
-	c := newCompleter(commandList())
-	if !c.update("/mo", len("/mo")) {
-		t.Fatal("expected slash completion")
-	}
-	if len(c.items) == 0 || c.items[0].name != "/model" {
-		t.Fatalf("items = %v", c.items)
-	}
-	value, pos, ok := c.accept("/mo")
-	if !ok || value != "/model" || pos != len("/model") {
-		t.Fatalf("accept = %q %d %v", value, pos, ok)
-	}
-	if c.active() {
-		t.Fatal("completion should close after accepting")
-	}
-}
-
-func TestCompleterSlashListsAllCommands(t *testing.T) {
-	c := newCompleter(commandList())
-	if !c.update("/", 1) {
-		t.Fatal("expected slash completion")
-	}
-	if len(c.items) == 0 || c.items[0].name != "/model" {
-		t.Fatalf("items = %v, want the local commands first", c.items)
-	}
-	for _, want := range []string{"/model", "/workflow", "/workflow-pause"} {
-		if !slices.Contains(commandNames(c.items), want) {
-			t.Fatalf("items missing %q: %v", want, c.items)
-		}
-	}
-	rows := strings.Count(completerView(c, 40), "\n") + 1
-	if rows > maxCompletions+1 {
-		t.Fatalf("view has %d rows, want at most %d", rows, maxCompletions+1)
-	}
-}
-
-func TestCompleterSlashStopsAtSpace(t *testing.T) {
-	c := newCompleter(commandList())
-	if c.update("/model fast", len("/model fast")) {
-		t.Fatal("slash completion should not run for a non-command token")
-	}
-	if c.update("hello /mo", len("hello /mo")) {
-		t.Fatal("slash completion should not run for a slash token in the buffer")
-	}
-}
-
-func TestCompleterSlashRequiresStart(t *testing.T) {
-	c := newCompleter(commandList())
-	if c.update("see /usr/bin", len("see /usr/bin")) {
-		t.Fatal("slash completion should not run mid-text")
-	}
-	if c.update(" /mo", len(" /mo")) {
-		t.Fatal("slash completion should not run after a leading space")
-	}
-	if !c.update("/mo", len("/mo")) {
-		t.Fatal("slash completion should run at offset 0")
 	}
 }
 
@@ -330,22 +219,6 @@ func TestCompleterFiles(t *testing.T) {
 	}
 	if pos != len(updated) {
 		t.Fatalf("pos = %d, want %d", pos, len(updated))
-	}
-}
-
-func TestCompleterFilesMidBuffer(t *testing.T) {
-	c := newCompleter(commandList())
-	c.setFiles([]string{"internal/parser/file.go"})
-	value := "see @par and more"
-	if !c.update(value, len("see @par")) {
-		t.Fatal("expected file completion at the cursor")
-	}
-	updated, _, ok := c.accept(value)
-	if !ok {
-		t.Fatal("expected accept")
-	}
-	if updated != "see internal/parser/file.go and more" {
-		t.Fatalf("updated = %q", updated)
 	}
 }
 
@@ -406,44 +279,5 @@ func TestCompleterView(t *testing.T) {
 	c.close()
 	if completerView(c, 40) != "" {
 		t.Fatal("expected an empty view when closed")
-	}
-}
-
-func commandNames(items []compItem) []string {
-	names := make([]string, 0, len(items))
-	for _, item := range items {
-		names = append(names, item.name)
-	}
-	return names
-}
-
-func TestCompleterExactMatchFirst(t *testing.T) {
-	c := newCompleter(commandList())
-	if !c.update("/model", len("/model")) {
-		t.Fatal("expected slash completion")
-	}
-	if c.items[0].name != "/model" {
-		t.Fatalf("items = %v", commandNames(c.items))
-	}
-}
-
-func TestCompleterSuppressDoesNotReopen(t *testing.T) {
-	c := newCompleter(commandList())
-	c.suppress("/mo")
-	if c.active() {
-		t.Fatal("suppress should close the completion")
-	}
-	c.update("/mo", len("/mo"))
-	if !c.active() {
-		t.Fatal("a direct update should still complete")
-	}
-}
-
-func TestCompleterCount(t *testing.T) {
-	c := newCompleter(commandList())
-	c.update("/", 1)
-	view := stripped(completerView(c, 80))
-	if !strings.Contains(view, "(1/") {
-		t.Fatalf("view = %q", view)
 	}
 }

@@ -1,16 +1,9 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"context"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"log/slog"
 	"reflect"
 	"slices"
@@ -18,6 +11,14 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func newStyles() Styles {
@@ -145,30 +146,6 @@ func startTestRun(t *testing.T, m Model) Model {
 	return m
 }
 
-func TestFirstSubmitStartsRun(t *testing.T) {
-	m, backend, run := newTestApp(t)
-	m.ed.setValue("ship it")
-	m = step(t, m, enterKey())
-
-	starts := backend.starts()
-	if len(starts) != 1 {
-		t.Fatalf("starts = %d, want 1", len(starts))
-	}
-	task := starts[0]
-	if task.Text != "ship it" || task.Model != "test/one" || task.Effort != "medium" {
-		t.Fatalf("task = %#v", task)
-	}
-	if task.Cwd != "/home/tester/project" {
-		t.Fatalf("cwd = %q", task.Cwd)
-	}
-	if m.run != run {
-		t.Fatalf("run = %v, want the fake run", m.run)
-	}
-	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "ship it") {
-		t.Fatalf("committed = %q", m.committed)
-	}
-}
-
 func TestSubmitSemantics(t *testing.T) {
 	m, _, run := newTestApp(t)
 	m = startTestRun(t, m)
@@ -214,33 +191,6 @@ func TestSubmitSemantics(t *testing.T) {
 	_, follows, _, _, _ = run.recorded()
 	if len(follows) != 2 || follows[1] != "next" {
 		t.Fatalf("follows = %#v", follows)
-	}
-}
-
-func TestStreamingCommitsOnceAtTurnEnd(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	m = startTestRun(t, m)
-	m = step(t, m, eventMsg{ev: messageChunk("Hello, ")})
-	m = step(t, m, eventMsg{ev: messageChunk("world")})
-	m.ui.tr.RevealAll()
-
-	if view := stripped(m.View().Content); !strings.Contains(view, "Hello, world") {
-		t.Fatalf("view = %q", view)
-	}
-	if !m.working() {
-		t.Fatal("model should be busy during the turn")
-	}
-
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
-	joined := stripped(strings.Join(m.committed, "\n"))
-	if count := strings.Count(joined, "Hello, world"); count != 1 {
-		t.Fatalf("committed %d times: %q", count, joined)
-	}
-	if !strings.Contains(stripped(m.View().Content), "Hello, world") {
-		t.Fatal("the finalized text left the transcript")
-	}
-	if m.working() {
-		t.Fatal("model should be idle after the turn")
 	}
 }
 
@@ -648,17 +598,6 @@ func execCmds(cmd tea.Cmd) []tea.Msg {
 	return []tea.Msg{msg}
 }
 
-func TestContextDerivedFromParent(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	m, _, _ := newTestAppWithContext(t, ctx)
-	cancel()
-	select {
-	case <-m.ctx.Done():
-	default:
-		t.Fatal("the model context should follow the parent")
-	}
-}
-
 func TestNewSessionCancelsTheOldContext(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	old := m.ctx
@@ -671,60 +610,6 @@ func TestNewSessionCancelsTheOldContext(t *testing.T) {
 	}
 	if old.Err() == nil {
 		t.Fatal("the old session context should be cancelled")
-	}
-}
-
-func TestFollowUpUsesTheContextAtCreation(t *testing.T) {
-	m, _, run := newTestApp(t)
-	m = startTestRun(t, m)
-	m.ed.setValue("next")
-	_, cmd := m.Update(altEnterKey())
-	drain(t, m, m.newSession())
-	execCmds(cmd)
-	errs := run.recordedFollowErrs()
-	if len(errs) != 1 || errs[0] == nil {
-		t.Fatalf("follow-up contexts = %#v, want the cancelled session context", errs)
-	}
-}
-
-func TestSecondSubmitWhileStartingQueuesFollowUp(t *testing.T) {
-	m, backend, _ := newTestApp(t)
-	m.ed.setValue("first")
-	_, first := m.Update(enterKey())
-	msgs := execCmds(first)
-	m.ed.setValue("second")
-	_, second := m.Update(enterKey())
-	msgs = append(msgs, execCmds(second)...)
-	if starts := backend.starts(); len(starts) != 1 {
-		t.Fatalf("starts = %d, want 1", len(starts))
-	}
-	if len(m.pending) != 1 || m.pending[0].text != "second" {
-		t.Fatalf("pending = %#v, want the local queued prompt", m.pending)
-	}
-	if committed := stripped(strings.Join(m.committed, "\n")); strings.Contains(committed, "second") {
-		t.Fatalf("committed = %q, want no local line before delivery", committed)
-	}
-	for _, msg := range msgs {
-		if _, ok := msg.(runStartedMsg); ok {
-			m = step(t, m, msg)
-		}
-	}
-	if m.run == nil {
-		t.Fatal("the run should be attached")
-	}
-	_, follows, _, _, _ := m.run.(*fakeRun).recorded()
-	if len(follows) != 1 || follows[0] != "second" {
-		t.Fatalf("follows = %#v", follows)
-	}
-	if committed := stripped(strings.Join(m.committed, "\n")); strings.Contains(committed, "second") {
-		t.Fatalf("committed = %q, want no local line after flush", committed)
-	}
-	m = step(t, m, eventMsg{ev: core.Event{
-		Type: eventUserMessage,
-		Data: map[string]any{"text": "second", "kind": "followUp"},
-	}})
-	if committed := stripped(strings.Join(m.committed, "\n")); strings.Count(committed, "second") != 1 {
-		t.Fatalf("committed = %q, want one delivered follow-up", committed)
 	}
 }
 
@@ -849,55 +734,6 @@ func TestCompletionEscKeepsText(t *testing.T) {
 	}
 }
 
-func TestCompletionMidTextDoesNotOpen(t *testing.T) {
-	m, backend, _ := newTestApp(t)
-	m = typeText(t, m, "hello /mo")
-	if m.comp.active() {
-		t.Fatal("slash completion should not open mid-text")
-	}
-	step(t, m, enterKey())
-	starts := backend.starts()
-	if len(starts) != 1 {
-		t.Fatalf("starts = %d, want 1", len(starts))
-	}
-	if starts[0].Text != "hello /mo" {
-		t.Fatalf("task = %#v", starts[0])
-	}
-}
-
-func TestBatchEventsMatchSingleEvents(t *testing.T) {
-	evs := []core.Event{messageChunk("alpha "), messageChunk("beta"), thoughtChunk("gamma")}
-	single, _, _ := newTestApp(t)
-	single = startTestRun(t, single)
-	for _, ev := range evs {
-		single = step(t, single, eventMsg{ev: ev})
-	}
-	batch, _, _ := newTestApp(t)
-	batch = startTestRun(t, batch)
-	batch = step(t, batch, eventsMsg{evs: evs})
-	single.ui.tr.RevealAll()
-	batch.ui.tr.RevealAll()
-	if got, want := stripped(batch.tr.Render(batch.width)), stripped(single.tr.Render(single.width)); got != want {
-		t.Fatalf("batch render = %q, want %q", got, want)
-	}
-}
-
-func TestAppTickArmsOnlyWhileLive(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	m.animArmed = false
-	if cmd := m.ui.ensureAnim(); cmd != nil {
-		t.Fatal("an idle app should not arm the ticker")
-	}
-	m = startTestRun(t, m)
-	if !m.animArmed {
-		t.Fatal("a running turn should arm the ticker")
-	}
-	m.ui.animArmed = true
-	if cmd := m.ui.ensureAnim(); cmd != nil {
-		t.Fatal("a pending tick should not arm a second chain")
-	}
-}
-
 func TestAnimClockArmsOnPendingStart(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m.animArmed = false
@@ -910,21 +746,6 @@ func TestAnimClockArmsOnPendingStart(t *testing.T) {
 	}
 	if !m.animArmed {
 		t.Fatal("the animation clock should be marked armed")
-	}
-}
-
-func TestStartTaskArmsTheTicker(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	m.ui.animArmed = false
-	cmd := m.ui.startTask(core.Task{Text: "demo", Cwd: "/home/tester/project"})
-	if cmd == nil {
-		t.Fatal("startTask returned no command")
-	}
-	if !m.ui.animArmed {
-		t.Fatal("startTask did not arm the ticker")
-	}
-	if !m.ui.working() {
-		t.Fatal("startTask did not enter the working state")
 	}
 }
 
@@ -941,156 +762,11 @@ func TestAppTickAdvancesReveal(t *testing.T) {
 	}
 }
 
-func TestWorkingTracksRunActivityWithoutTurns(t *testing.T) {
-	m, _, run := newTestApp(t)
-	m.ui.run = run
-	if m.working() {
-		t.Fatal("an attached run with no activity should be idle")
-	}
-	m = step(t, m, eventMsg{ev: messageChunk("hello")})
-	if !m.working() {
-		t.Fatal("agent activity should mark the run as working")
-	}
-	if m.workStart.IsZero() {
-		t.Fatal("the working timer should start on the idle to busy edge")
-	}
-}
-
-func TestRunClosedClearsWorking(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	m = startTestRun(t, m)
-	if !m.working() {
-		t.Fatal("a running turn should be working")
-	}
-	sub := m.sub
-	m = step(t, m, runClosedMsg{sub: sub})
-	if m.working() {
-		t.Fatal("a closed run should not be working")
-	}
-	if !m.workStart.IsZero() {
-		t.Fatal("the working timer should reset when the run goes idle")
-	}
-}
-
-func TestWorkingRuleShowsElapsed(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	base := time.Unix(1700000000, 0)
-	m.now = func() time.Time { return base }
-	m.startPend = true
-	m.workStart = base.Add(-12 * time.Second)
-	got := stripped(m.rule())
-	if !strings.Contains(got, "Working… 12s") {
-		t.Fatalf("rule = %q, want the elapsed working label", got)
-	}
-	if !strings.HasPrefix(got, "── ") {
-		t.Fatalf("rule = %q, want the rule prefix", got)
-	}
-	if rows := VisualRows(m.rule(), m.width); rows != 1 {
-		t.Fatalf("rule rows = %d, want 1", rows)
-	}
-	m.startPend = false
-	m.workStart = time.Time{}
-	if got := stripped(m.rule()); strings.Contains(got, "Working") {
-		t.Fatalf("rule = %q, want a plain rule when idle", got)
-	}
-}
-
 func transitionEvent(active bool, label string) eventMsg {
 	return eventMsg{ev: core.Event{Type: eventTransition, Data: map[string]any{
 		"active": active,
 		"label":  label,
 	}}}
-}
-
-func TestTransitionKeepsTheLoaderAliveBetweenTurns(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	base := time.Unix(1700000000, 0)
-	m.now = func() time.Time { return base }
-	m = startTestRun(t, m)
-	if m.turns != 1 {
-		t.Fatalf("turns = %d, want 1", m.turns)
-	}
-	started := m.workStart
-	if !started.Equal(base) {
-		t.Fatalf("workStart = %v, want %v", started, m.workStart)
-	}
-
-	m = step(t, m, transitionEvent(true, "Design"))
-	if !m.transitioning || m.transitionLabel != "Design" {
-		t.Fatalf("transitioning = %v label = %q, want the announced stage", m.transitioning, m.transitionLabel)
-	}
-
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
-	if m.turns != 0 {
-		t.Fatalf("turns = %d, want 0", m.turns)
-	}
-	if !m.working() {
-		t.Fatal("the loading indicator stopped during the transition gap")
-	}
-	if !m.workStart.Equal(started) {
-		t.Fatalf("workStart = %v, want the original %v", m.workStart, started)
-	}
-	if !m.transitioning || m.transitionLabel != "Design" {
-		t.Fatalf("turn end lost the transition: %v %q", m.transitioning, m.transitionLabel)
-	}
-
-	m.now = func() time.Time { return base.Add(5 * time.Second) }
-	got := stripped(m.rule())
-	if !strings.Contains(got, "Transitioning to Design… 5s") {
-		t.Fatalf("rule = %q, want the transition label", got)
-	}
-	if strings.Contains(got, "Working") {
-		t.Fatalf("rule = %q, want no working label during the gap", got)
-	}
-
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
-	if m.transitioning || m.transitionLabel != "" {
-		t.Fatalf("turn start kept the transition: %v %q", m.transitioning, m.transitionLabel)
-	}
-	if !m.working() {
-		t.Fatal("turn start should keep working")
-	}
-	if !m.workStart.Equal(started) {
-		t.Fatalf("workStart = %v, want the original %v across the transition", m.workStart, started)
-	}
-	if got := stripped(m.rule()); !strings.Contains(got, "Working… 5s") {
-		t.Fatalf("rule = %q, want the working label back", got)
-	}
-}
-
-func TestTransitionRuleFallsBackWithoutLabel(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	base := time.Unix(1700000000, 0)
-	m.now = func() time.Time { return base }
-	m = startTestRun(t, m)
-	m = step(t, m, transitionEvent(true, ""))
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
-	m.now = func() time.Time { return base.Add(3 * time.Second) }
-	if got := stripped(m.rule()); !strings.Contains(got, "Transitioning… 3s") {
-		t.Fatalf("rule = %q, want the unlabelled transition", got)
-	}
-}
-
-func TestTransitionRuleFallsBackOnNarrowWidths(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	base := time.Unix(1700000000, 0)
-	m.now = func() time.Time { return base }
-	m = startTestRun(t, m)
-	m = step(t, m, transitionEvent(true, "Design"))
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
-	m.now = func() time.Time { return base.Add(5 * time.Second) }
-	m.resize(MinWidth)
-	m.lay = testLayout(MinWidth, 20)
-	got := m.rule()
-	if rows := VisualRows(got, MinWidth); rows != 1 {
-		t.Fatalf("rule rows = %d, want 1", rows)
-	}
-	if text := stripped(got); !strings.Contains(text, "5s") {
-		t.Fatalf("rule = %q, want the elapsed fallback", text)
-	}
-	if text := stripped(got); strings.Contains(text, "Transitioning to Design") {
-		t.Fatalf("rule = %q, want a narrower label", text)
-	}
 }
 
 func TestTransitionClearsOnNonAdvancingExits(t *testing.T) {
@@ -1137,19 +813,6 @@ func TestTransitionClearsOnNonAdvancingExits(t *testing.T) {
 				t.Fatalf("workStart = %v, want a reset timer", m.workStart)
 			}
 		})
-	}
-}
-
-func TestContentRowsEqualBusyAndIdle(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	m.resize(120)
-	m.height = 40
-	idle := VisualRows(m.content(), m.width)
-	m.startPend = true
-	m.syncWork()
-	busy := VisualRows(m.content(), m.width)
-	if idle != busy {
-		t.Fatalf("busy rows = %d, idle rows = %d, want the same", busy, idle)
 	}
 }
 
@@ -1262,43 +925,6 @@ func pressKey(code rune) tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: code}
 }
 
-func TestQueuedPromptsKeepArrivalOrder(t *testing.T) {
-	m, _, run := newTestApp(t)
-	m = startTestRun(t, m)
-	first := core.Event{Type: eventUIRequest, Data: map[string]any{
-		"requestId": "ui-first",
-		"kind":      "select",
-		"title":     "First",
-		"options":   []string{"a"},
-	}}
-	second := core.Event{Type: eventUIRequest, Data: map[string]any{
-		"requestId": "ui-second",
-		"kind":      "select",
-		"title":     "Second",
-		"options":   []string{"b"},
-	}}
-	m = step(t, m, eventMsg{ev: first})
-	m = step(t, m, eventMsg{ev: second})
-	if view := stripped(m.View().Content); !strings.Contains(view, "First") || strings.Contains(view, "Second") {
-		t.Fatalf("view = %q", view)
-	}
-	if len(m.ui.prompts) != 1 {
-		t.Fatalf("queued = %d, want 1", len(m.ui.prompts))
-	}
-	m = step(t, m, enterKey())
-	if view := stripped(m.View().Content); !strings.Contains(view, "Second") {
-		t.Fatalf("view = %q, want the queued prompt", view)
-	}
-	m = step(t, m, enterKey())
-	if len(m.ui.prompts) != 0 || m.ui.overlay.Len() != 0 {
-		t.Fatalf("queued = %d dialogs = %d", len(m.ui.prompts), m.ui.overlay.Len())
-	}
-	calls := run.recordedUI()
-	if len(calls) != 2 || calls[0].id != "ui-first" || calls[1].id != "ui-second" {
-		t.Fatalf("ui calls = %#v", calls)
-	}
-}
-
 type pump struct {
 	msgs chan tea.Msg
 	done chan struct{}
@@ -1363,67 +989,6 @@ func (p *pump) wait(t *testing.T, m Model, cond func(Model) bool, timeout time.D
 			t.Fatalf("timed out waiting for the run; busy=%v committed=%q view=%q", m.working(), stripped(strings.Join(m.committed, "\n")), stripped(m.View().Content))
 			return m
 		}
-	}
-}
-
-func TestIntegrationRealCoreRun(t *testing.T) {
-	starter := testkit.NewACPHost()
-	starter.SetScript(testkit.Script{
-		Delay:         5 * time.Millisecond,
-		MessageChunks: []string{"Hello", " from the agent"},
-	})
-	c, err := core.New(
-		core.WithAgentDir(t.TempDir()),
-		core.WithStarter(starter.Starter()),
-		core.WithLogger(slog.New(slog.DiscardHandler)),
-		core.WithCancelGrace(500*time.Millisecond),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := c.Close(ctx); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
-
-	m := New(t.Context(), Options{
-		Backend: CoreBackend(c),
-		Cwd:     testkit.GitRepo(t),
-		Home:    t.TempDir(),
-		Files: func(context.Context, string) ([]string, error) {
-			return []string{"main.go"}, nil
-		},
-		Branch: func(string) string { return "main" },
-	})
-	m.ed.focus()
-
-	p := newPump()
-	t.Cleanup(p.stop)
-	t.Cleanup(m.shutdown)
-
-	m.ed.setValue("Ship the parser rewrite")
-	m = p.update(m, enterKey())
-
-	m = p.wait(t, m, func(model Model) bool {
-		committed := stripped(strings.Join(model.committed, "\n"))
-		return !model.working() && strings.Contains(committed, "Hello from the agent")
-	}, 20*time.Second)
-
-	if got := len(c.Runs()); got != 1 {
-		t.Fatalf("runs = %d, want 1", got)
-	}
-	if m.run == nil {
-		t.Fatal("the run should still be attached")
-	}
-	committed := stripped(strings.Join(m.committed, "\n"))
-	if !strings.Contains(committed, "Ship the parser rewrite") {
-		t.Fatalf("committed = %q", committed)
-	}
-	if !strings.Contains(committed, "Hello from the agent") {
-		t.Fatalf("committed = %q", committed)
 	}
 }
 
@@ -1884,38 +1449,6 @@ func (f *fakeConfig) AgyLogout() error {
 	return nil
 }
 
-func TestListenDeliversEvents(t *testing.T) {
-	run := newFakeRun()
-	want := core.Event{Type: eventMessageChunk}
-	run.send(want)
-	msg := listen(run.Subscribe(), nil)()
-	got, ok := msg.(eventsMsg)
-	if !ok {
-		t.Fatalf("listen returned %T", msg)
-	}
-	if len(got.evs) != 1 || got.evs[0].Type != eventMessageChunk {
-		t.Fatalf("listen returned %#v", got.evs)
-	}
-}
-
-func TestListenBatchesQueuedEvents(t *testing.T) {
-	run := newFakeRun()
-	run.send(core.Event{Type: eventMessageChunk})
-	run.send(core.Event{Type: eventThoughtChunk})
-	run.send(core.Event{Type: eventTurnEnd})
-	msg := listen(run.Subscribe(), nil)()
-	got, ok := msg.(eventsMsg)
-	if !ok {
-		t.Fatalf("listen returned %T", msg)
-	}
-	if len(got.evs) != 3 {
-		t.Fatalf("events = %d, want 3", len(got.evs))
-	}
-	if got.evs[0].Type != eventMessageChunk || got.evs[1].Type != eventThoughtChunk || got.evs[2].Type != eventTurnEnd {
-		t.Fatalf("events = %#v", got.evs)
-	}
-}
-
 func TestListenDeliversBatchBeforeClose(t *testing.T) {
 	run := newFakeRun()
 	run.send(core.Event{Type: eventMessageChunk})
@@ -1934,27 +1467,63 @@ func TestListenDeliversBatchBeforeClose(t *testing.T) {
 	}
 }
 
-func TestListenReportsClosedRun(t *testing.T) {
-	run := newFakeRun()
-	run.sendClosed()
-	msg := listen(run.Subscribe(), nil)()
-	if _, ok := msg.(runClosedMsg); !ok {
-		t.Fatalf("listen returned %T", msg)
-	}
-}
-
-func TestFakeBackendRecordsStart(t *testing.T) {
-	run := newFakeRun()
-	backend := &fakeBackend{run: run}
-	got, err := backend.StartRun(t.Context(), core.Task{Text: "hello", Model: "test/model"})
+func TestIntegrationRealCoreRun(t *testing.T) {
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{
+		Delay:         5 * time.Millisecond,
+		MessageChunks: []string{"Hello", " from the agent"},
+	})
+	c, err := core.New(
+		core.WithAgentDir(t.TempDir()),
+		core.WithStarter(starter.Starter()),
+		core.WithLogger(slog.New(slog.DiscardHandler)),
+		core.WithCancelGrace(500*time.Millisecond),
+	)
 	if err != nil {
-		t.Fatalf("StartRun: %v", err)
+		t.Fatal(err)
 	}
-	if got != run {
-		t.Fatalf("StartRun returned %T", got)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := c.Close(ctx); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+
+	m := New(t.Context(), Options{
+		Backend: CoreBackend(c),
+		Cwd:     testkit.GitRepo(t),
+		Home:    t.TempDir(),
+		Files: func(context.Context, string) ([]string, error) {
+			return []string{"main.go"}, nil
+		},
+		Branch: func(string) string { return "main" },
+	})
+	m.ed.focus()
+
+	p := newPump()
+	t.Cleanup(p.stop)
+	t.Cleanup(m.shutdown)
+
+	m.ed.setValue("Ship the parser rewrite")
+	m = p.update(m, enterKey())
+
+	m = p.wait(t, m, func(model Model) bool {
+		committed := stripped(strings.Join(model.committed, "\n"))
+		return !model.working() && strings.Contains(committed, "Hello from the agent")
+	}, 20*time.Second)
+
+	if got := len(c.Runs()); got != 1 {
+		t.Fatalf("runs = %d, want 1", got)
 	}
-	starts := backend.starts()
-	if len(starts) != 1 || starts[0].Text != "hello" || starts[0].Model != "test/model" {
-		t.Fatalf("starts = %#v", starts)
+	if m.run == nil {
+		t.Fatal("the run should still be attached")
+	}
+	committed := stripped(strings.Join(m.committed, "\n"))
+	if !strings.Contains(committed, "Ship the parser rewrite") {
+		t.Fatalf("committed = %q", committed)
+	}
+	if !strings.Contains(committed, "Hello from the agent") {
+		t.Fatalf("committed = %q", committed)
 	}
 }

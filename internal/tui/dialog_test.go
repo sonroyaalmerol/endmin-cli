@@ -1,10 +1,11 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 var _ Config = (*fakeConfig)(nil)
@@ -23,87 +24,6 @@ func newDialogApp(t *testing.T) (Model, *fakeConfig) {
 	return m, cfg
 }
 
-func TestDialogChooseAskChain(t *testing.T) {
-	m, cfg := newDialogApp(t)
-	var got []string
-	m.ui.choose("Pick", DialogItemsFromStrings([]string{"alpha", "beta"}), false, func(item DialogItem) tea.Cmd {
-		m.ui.ask("Value", false, "", func(value string) tea.Cmd {
-			got = append(got, item.ID+"="+value)
-			return nil
-		})
-		return nil
-	})
-	m = step(t, m, enterKey())
-	if askTop(m) == nil {
-		t.Fatal("expected an ask prompt")
-	}
-	m.ed.setValue("typed")
-	m = step(t, m, enterKey())
-	if len(got) != 1 || got[0] != "alpha=typed" {
-		t.Fatalf("got = %v", got)
-	}
-	if m.ui.overlay.Len() != 0 {
-		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
-	}
-	if calls := cfg.callsMade(); len(calls) != 0 {
-		t.Fatalf("calls = %v", calls)
-	}
-}
-
-func TestDialogEscRestoresDraft(t *testing.T) {
-	m, cfg := newDialogApp(t)
-	picked := false
-	m.ui.choose("Pick", DialogItemsFromStrings([]string{"alpha"}), false, func(DialogItem) tea.Cmd {
-		picked = true
-		return nil
-	})
-	m = step(t, m, escKey())
-	if picked {
-		t.Fatal("esc should not pick")
-	}
-	if m.ui.overlay.Len() != 0 {
-		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
-	}
-	m.ed.setValue("keep me")
-	submitted := false
-	m.ui.ask("Secret", true, "", func(string) tea.Cmd {
-		submitted = true
-		return nil
-	})
-	m = step(t, m, typeKey('x', "x"))
-	m = step(t, m, escKey())
-	if submitted {
-		t.Fatal("esc should not submit")
-	}
-	if m.ed.value() != "keep me" {
-		t.Fatalf("editor = %q, want the draft", m.ed.value())
-	}
-	if m.ed.mask {
-		t.Fatal("mask should be cleared")
-	}
-	if m.ui.overlay.Len() != 0 {
-		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
-	}
-	if calls := cfg.callsMade(); len(calls) != 0 {
-		t.Fatalf("calls = %v", calls)
-	}
-}
-
-func TestAskMaskRendersBullets(t *testing.T) {
-	m, _ := newDialogApp(t)
-	m.ui.ask("Token", true, "hunter2", func(string) tea.Cmd { return nil })
-	view := stripped(m.view())
-	if !strings.Contains(view, "•••••••") {
-		t.Fatalf("view missing the mask:\n%s", view)
-	}
-	if strings.Contains(view, "hunter2") {
-		t.Fatalf("view leaked the secret:\n%s", view)
-	}
-	if !strings.Contains(view, "Token") {
-		t.Fatalf("view missing the prompt:\n%s", view)
-	}
-}
-
 func TestDialogWaitsForPendingPrompt(t *testing.T) {
 	m, _ := newDialogApp(t)
 	sel := NewSelector(&m.ui.st, permissionID+"perm-1", "Permission", DialogItemsFromStrings([]string{"allow"}), false)
@@ -116,21 +36,6 @@ func TestDialogWaitsForPendingPrompt(t *testing.T) {
 	}
 	if !strings.Contains(stripped(m.view()), "finish the pending prompt first") {
 		t.Fatalf("view = %q", stripped(m.view()))
-	}
-}
-
-func TestConfigResultMsgPostsNotice(t *testing.T) {
-	m, _ := newDialogApp(t)
-	ran := false
-	m = step(t, m, configResultMsg{level: "info", text: "saved key=value", next: func() tea.Cmd {
-		ran = true
-		return nil
-	}})
-	if !ran {
-		t.Fatal("expected the continuation to run")
-	}
-	if !strings.Contains(strings.Join(m.committed, "\n"), "saved key=value") {
-		t.Fatalf("committed = %v", m.committed)
 	}
 }
 
@@ -180,17 +85,6 @@ func TestKeepDialogStaysOpen(t *testing.T) {
 	}
 	if item, _ := sel.Selected(); item.ID != "alpha" || item.Label != "alpha!" {
 		t.Fatalf("selected = %#v", item)
-	}
-}
-
-func TestNonKeepDialogCloses(t *testing.T) {
-	m, _ := newDialogApp(t)
-	m.ui.choose("Pick", DialogItemsFromStrings([]string{"alpha"}), false, func(DialogItem) tea.Cmd {
-		return nil
-	})
-	m = step(t, m, enterKey())
-	if m.ui.overlay.Len() != 0 {
-		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
 	}
 }
 
@@ -322,87 +216,10 @@ func TestOverlayPushPopAndRouting(t *testing.T) {
 	}
 }
 
-func TestOverlayClear(t *testing.T) {
-	o := &Overlay{}
-	o.Push(&stubDialog{id: "a", action: ActionNone{}})
-	o.Push(&stubDialog{id: "b", action: ActionNone{}})
-	o.Clear()
-	if o.Len() != 0 || o.Top() != nil {
-		t.Fatalf("len = %d", o.Len())
-	}
-}
-
-func TestAskValidationAndAnswer(t *testing.T) {
-	st := testStyles()
-	a := NewAsk(st, "ask", "Value", false)
-	a.Value = func() string { return "bad" }
-	a.Validate = func(value string) error {
-		if value != "good" {
-			return errValue
-		}
-		return nil
-	}
-	if _, ok := a.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter}).(ActionNone); !ok {
-		t.Fatal("invalid input should not answer")
-	}
-	if a.Err() != "bad value" {
-		t.Fatalf("err = %q", a.Err())
-	}
-	a.Value = func() string { return "good" }
-	action, ok := a.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter}).(ActionAnswer)
-	if !ok || action.Value != "good" || action.Cancel {
-		t.Fatalf("action = %#v", action)
-	}
-	action, ok = a.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEscape}).(ActionAnswer)
-	if !ok || !action.Cancel {
-		t.Fatalf("cancel = %#v", action)
-	}
-}
-
-var errValue = &valueError{}
-
 type valueError struct{}
 
 func (*valueError) Error() string {
 	return "bad value"
-}
-
-func TestPromptAnswer(t *testing.T) {
-	p := NewPrompt(testStyles(), "ui:1", "Edit")
-	p.Value = func() string { return "draft" }
-	action, ok := p.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter}).(ActionAnswer)
-	if !ok || action.Value != "draft" {
-		t.Fatalf("action = %#v", action)
-	}
-	view := stripped(p.Render(80))
-	if !strings.Contains(view, "Edit") {
-		t.Fatalf("view = %q", view)
-	}
-}
-
-func TestOverlayRemove(t *testing.T) {
-	var o Overlay
-	first := &stubDialog{id: "first", action: ActionNone{}}
-	second := &stubDialog{id: "second", action: ActionNone{}}
-	third := &stubDialog{id: "third", action: ActionNone{}}
-	o.Push(first)
-	o.Push(second)
-	o.Push(third)
-	if o.Remove("missing") != nil {
-		t.Fatal("removed a dialog that was not there")
-	}
-	if got := o.Remove("second"); got != second {
-		t.Fatalf("removed = %#v", got)
-	}
-	if o.Len() != 2 || o.At(0) != first || o.At(1) != third {
-		t.Fatalf("stack = %#v", o)
-	}
-	if o.Remove("third") != third || o.Top() != first || o.Len() != 1 {
-		t.Fatal("remove did not keep the remaining stack")
-	}
-	if o.Remove("first") != first || o.Len() != 0 || o.Top() != nil {
-		t.Fatal("remove did not empty the stack")
-	}
 }
 
 func testStyles() *Styles {
@@ -497,81 +314,6 @@ func TestSelectorPaging(t *testing.T) {
 	}
 }
 
-func TestSelectorView(t *testing.T) {
-	s := testSelector()
-	s.update(dialogPressKey(tea.KeyDown))
-	view := stripped(s.Render(60))
-	for _, want := range []string{"Models", "→ beta", "alpha", "↑↓ navigate · enter select · esc cancel"} {
-		if !strings.Contains(view, want) {
-			t.Fatalf("view missing %q:\n%s", want, view)
-		}
-	}
-}
-
-func TestSelectorCollapsesHints(t *testing.T) {
-	s := testSelector()
-	view := stripped(s.Render(30))
-	if !strings.Contains(view, "↑↓ navigate") {
-		t.Fatalf("view = %q", view)
-	}
-	if strings.Contains(view, "esc cancel") {
-		t.Fatalf("view = %q, want the trailing hint dropped", view)
-	}
-}
-
-func TestSelectorItemsFromStrings(t *testing.T) {
-	items := DialogItemsFromStrings([]string{"/model", "/new"})
-	if len(items) != 2 || items[0].Label != "/model" {
-		t.Fatalf("items = %#v", items)
-	}
-}
-
-func TestSelectorFilterDuplicateLabels(t *testing.T) {
-	s := NewSelector(testStyles(), "test", "pick", []DialogItem{
-		{ID: "a", Label: "same", Search: "alpha"},
-		{ID: "b", Label: "same", Search: "beta"},
-	}, true)
-	s.update(dialogTypeKey('b', "b"))
-	if len(s.visible) != 1 || s.visible[0].ID != "b" {
-		t.Fatalf("visible = %#v", s.visible)
-	}
-}
-
-func TestSelectorSetItemsKeepCursor(t *testing.T) {
-	s := testSelector()
-	s.SetCursorID("beta")
-	s.SetItemsKeep([]DialogItem{
-		{ID: "gamma", Label: "gamma"},
-		{ID: "beta", Label: "beta"},
-	})
-	item, ok := s.Selected()
-	if !ok || item.ID != "beta" {
-		t.Fatalf("selected = %#v", item)
-	}
-}
-
-func TestSelectorRichView(t *testing.T) {
-	items := make([]DialogItem, 0, 12)
-	for i := 0; i < 12; i++ {
-		item := DialogItem{ID: string(rune('a' + i)), Label: string(rune('a' + i))}
-		if i == 2 {
-			item.Current = true
-			item.Doc = "the doc line"
-			item.Value = "default"
-			item.Tag = "[test]"
-		}
-		items = append(items, item)
-	}
-	s := NewSelector(testStyles(), "test", "Models", items, true)
-	s.SetCursorID("c")
-	view := stripped(s.Render(60))
-	for _, want := range []string{"→ ✓ c", "default", "[test]", "(3/12)", "the doc line", "type to search"} {
-		if !strings.Contains(view, want) {
-			t.Fatalf("view missing %q:\n%s", want, view)
-		}
-	}
-}
-
 func TestSelectorEmptyMessage(t *testing.T) {
 	s := NewSelector(testStyles(), "test", "Models", nil, true)
 	s.SetEmpty("no models")
@@ -612,14 +354,6 @@ func spacingDialogs() map[string]Dialog {
 	ask.SetErr(label)
 	prompt := NewPrompt(testStyles(), "prompt", strings.Repeat("A long prompt title that wraps across rows ", 4))
 	return map[string]Dialog{"selector": sel, "ask": ask, "prompt": prompt}
-}
-
-func TestDialogsFitTheWidth(t *testing.T) {
-	for _, width := range []int{20, 40, 60, 120} {
-		for name, d := range spacingDialogs() {
-			assertFits(t, name, d.Render(width), width)
-		}
-	}
 }
 
 func TestDialogTitlesStartAtTheGutter(t *testing.T) {

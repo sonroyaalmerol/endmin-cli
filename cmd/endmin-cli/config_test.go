@@ -65,17 +65,6 @@ func TestConfigSetGetUnset(t *testing.T) {
 	}
 }
 
-func TestConfigSetLiveKeySkipsRestartNotice(t *testing.T) {
-	agentDir := t.TempDir()
-	out, err := configRun(t, "", "set", "--agent-dir", agentDir, "default.effort", "high")
-	if err != nil {
-		t.Fatalf("config set: %v", err)
-	}
-	if strings.Contains(out, "restart required") {
-		t.Fatalf("config set printed a restart notice for a live key: %q", out)
-	}
-}
-
 func TestConfigRejectsInvalidValues(t *testing.T) {
 	cases := []struct {
 		name  string

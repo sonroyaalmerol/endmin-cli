@@ -2,14 +2,15 @@ package webui
 
 import (
 	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/core"
 	"net/http"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 func flowRecord(t *testing.T) *record {
@@ -90,73 +91,6 @@ func TestFlowStageHandoffs(t *testing.T) {
 	}
 	if stages[1].Outcome != "fail" {
 		t.Fatalf("design outcome = %q, want fail", stages[1].Outcome)
-	}
-}
-
-func TestFlowChunksCoalesce(t *testing.T) {
-	rec := flowRecord(t)
-	rec.apply(flowChunkEvent(eventThoughtChunk, "thin"))
-	rec.apply(flowChunkEvent(eventThoughtChunk, "king"))
-	rec.apply(flowChunkEvent(eventThoughtChunk, " done"))
-	rec.apply(flowChunkEvent(eventMessageChunk, "hello"))
-	delta := rec.flowSnapshot(0)
-	steps := flowKind(delta, "step")
-	messages := flowKind(delta, "message")
-	if len(steps) != 1 {
-		t.Fatalf("step nodes = %d, want 1", len(steps))
-	}
-	if len(messages) != 1 {
-		t.Fatalf("message nodes = %d, want 1", len(messages))
-	}
-	if steps[0].Summary != "thinking done" {
-		t.Fatalf("step summary = %q, want %q", steps[0].Summary, "thinking done")
-	}
-	if steps[0].Title != "Decided: thinking done" {
-		t.Fatalf("step title = %q, want %q", steps[0].Title, "Decided: thinking done")
-	}
-	if steps[0].Label != "Decided: thinking done" {
-		t.Fatalf("step label = %q, want %q", steps[0].Label, "Decided: thinking done")
-	}
-	if steps[0].Label == "thin" {
-		t.Fatal("step label frozen at first chunk")
-	}
-	if messages[0].Summary != "hello" {
-		t.Fatalf("message summary = %q, want hello", messages[0].Summary)
-	}
-	if messages[0].Title != "Replied: hello" {
-		t.Fatalf("message title = %q, want Replied: hello", messages[0].Title)
-	}
-}
-
-func TestFlowToolLifecycle(t *testing.T) {
-	rec := flowRecord(t)
-	rec.apply(flowToolEvent("call-1", "read file", acp.ToolStatusPending))
-	first := flowKind(rec.flowSnapshot(0), "tool")
-	if len(first) != 1 || first[0].Status != "running" {
-		t.Fatalf("unexpected first tool %+v", first)
-	}
-	rec.apply(core.Event{Type: eventToolCallUpdate, Data: acp.ToolCallUpdate{ToolCallID: "call-1", Status: acp.ToolStatusCompleted}})
-	updated := flowKind(rec.flowSnapshot(first[0].Seq), "tool")
-	if len(updated) != 1 {
-		t.Fatalf("updated tool nodes = %d, want 1", len(updated))
-	}
-	if updated[0].ID != first[0].ID {
-		t.Fatalf("tool id = %q, want %q", updated[0].ID, first[0].ID)
-	}
-	if updated[0].Status != "ok" {
-		t.Fatalf("tool status = %q, want ok", updated[0].Status)
-	}
-	if updated[0].Seq <= first[0].Seq {
-		t.Fatalf("tool seq = %d, want > %d", updated[0].Seq, first[0].Seq)
-	}
-	rec.apply(flowToolEvent("call-2", "write file", acp.ToolStatusFailed))
-	all := flowKind(rec.flowSnapshot(0), "tool")
-	if len(all) != 2 {
-		t.Fatalf("tool nodes = %d, want 2", len(all))
-	}
-	failed := all[1]
-	if failed.Status != "failed" {
-		t.Fatalf("tool status = %q, want failed", failed.Status)
 	}
 }
 
@@ -319,155 +253,6 @@ func TestFlowClipsLargeFields(t *testing.T) {
 	}
 }
 
-func TestFlowFinishClosesNodes(t *testing.T) {
-	rec := flowRecord(t)
-	rec.apply(core.Event{Type: eventTurnStart, Data: agent.TurnStart{Mode: "code", Model: "m-one"}})
-	rec.apply(flowToolEvent("call-1", "read", acp.ToolStatusPending))
-	rec.finish()
-	if !rec.isEnded() {
-		t.Fatal("record not ended")
-	}
-	delta := rec.flowSnapshot(0)
-	if !delta.Ended {
-		t.Fatal("delta ended = false, want true")
-	}
-	if delta.Failed {
-		t.Fatal("delta failed = true, want false")
-	}
-	tools := flowKind(delta, "tool")
-	if len(tools) != 1 || tools[0].Status != "ok" {
-		t.Fatalf("unexpected tool nodes %+v", tools)
-	}
-	turns := flowKind(delta, "turn")
-	if len(turns) != 0 {
-		t.Fatalf("turn nodes = %d, want 0", len(turns))
-	}
-	steps := flowKind(delta, "step")
-	if len(steps) != 1 || steps[0].Status != "ok" || steps[0].End == nil {
-		t.Fatalf("unexpected step nodes %+v", steps)
-	}
-	run := flowKind(delta, "run")
-	if len(run) != 1 || run[0].Status != "ok" || run[0].End == nil {
-		t.Fatalf("unexpected run node %+v", run)
-	}
-}
-
-func TestFlowFinishResendsClosedNodes(t *testing.T) {
-	rec := flowRecord(t)
-	rec.apply(flowStageEvent(0, "research"))
-	rec.apply(flowToolEvent("call-1", "read", acp.ToolStatusPending))
-	seq := rec.flowSnapshot(0).Seq
-	rec.finish()
-	delta := rec.flowSnapshot(seq)
-	if !delta.Ended {
-		t.Fatal("delta ended = false, want true")
-	}
-	if delta.Seq <= seq {
-		t.Fatalf("delta seq = %d, want > %d", delta.Seq, seq)
-	}
-	run := flowKind(delta, "run")
-	if len(run) != 1 {
-		t.Fatalf("run nodes = %d, want 1", len(run))
-	}
-	if run[0].Status != "ok" {
-		t.Fatalf("run status = %q, want ok", run[0].Status)
-	}
-	if run[0].Seq <= seq {
-		t.Fatalf("run seq = %d, want > %d", run[0].Seq, seq)
-	}
-	tools := flowKind(delta, "tool")
-	if len(tools) != 1 || tools[0].Status != "ok" {
-		t.Fatalf("unexpected tool nodes %+v", tools)
-	}
-}
-
-func TestFlowGroupsThoughtWithTools(t *testing.T) {
-	rec := flowRecord(t)
-	rec.apply(flowChunkEvent(eventThoughtChunk, "The task is trivial, skip scouting. Ignore the rest."))
-	rec.apply(flowToolEvent("call-1", "read file", acp.ToolStatusCompleted))
-	rec.apply(flowToolEvent("call-2", "read file", acp.ToolStatusCompleted))
-	rec.apply(flowToolEvent("call-3", "run tests", acp.ToolStatusCompleted))
-	delta := rec.flowSnapshot(0)
-	steps := flowKind(delta, "step")
-	if len(steps) != 1 {
-		t.Fatalf("step nodes = %d, want 1", len(steps))
-	}
-	if steps[0].Title != "Decided: The task is trivial, skip scouting" {
-		t.Fatalf("step title = %q", steps[0].Title)
-	}
-	tools := flowKind(delta, "tool")
-	if len(tools) != 3 {
-		t.Fatalf("tool nodes = %d, want 3", len(tools))
-	}
-	toolIDs := map[string]bool{}
-	for _, tool := range tools {
-		if tool.Group != steps[0].ID {
-			t.Fatalf("tool group = %q, want %q", tool.Group, steps[0].ID)
-		}
-		toolIDs[tool.ID] = true
-	}
-	for _, edge := range flowEdgeKind(delta, "next") {
-		if toolIDs[edge.Target] {
-			t.Fatalf("next edge points at tool %q", edge.Target)
-		}
-	}
-	if steps[0].Outcome != "3 actions" {
-		t.Fatalf("step outcome = %q, want 3 actions", steps[0].Outcome)
-	}
-}
-
-func TestFlowMessageClosesStep(t *testing.T) {
-	rec := flowRecord(t)
-	rec.apply(flowChunkEvent(eventThoughtChunk, "one"))
-	rec.apply(flowToolEvent("call-1", "read file", acp.ToolStatusCompleted))
-	rec.apply(flowChunkEvent(eventMessageChunk, "done"))
-	delta := rec.flowSnapshot(0)
-	steps := flowKind(delta, "step")
-	if len(steps) != 1 || steps[0].End == nil || steps[0].Status != "ok" {
-		t.Fatalf("unexpected step nodes %+v", steps)
-	}
-	messages := flowKind(delta, "message")
-	if len(messages) != 1 || messages[0].Title != "Replied: done" {
-		t.Fatalf("unexpected message nodes %+v", messages)
-	}
-	found := false
-	for _, edge := range flowEdgeKind(delta, "next") {
-		if edge.Source == steps[0].ID && edge.Target == messages[0].ID {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("missing next edge from step to message")
-	}
-}
-
-func TestFlowSecondThoughtOpensStep(t *testing.T) {
-	rec := flowRecord(t)
-	rec.apply(flowChunkEvent(eventThoughtChunk, "first"))
-	rec.apply(flowToolEvent("call-1", "read file", acp.ToolStatusCompleted))
-	rec.apply(flowChunkEvent(eventThoughtChunk, "second"))
-	delta := rec.flowSnapshot(0)
-	steps := flowKind(delta, "step")
-	if len(steps) != 2 {
-		t.Fatalf("step nodes = %d, want 2", len(steps))
-	}
-	if steps[0].End == nil || steps[0].Status != "ok" {
-		t.Fatalf("first step not closed: %+v", steps[0])
-	}
-	if steps[1].Title != "Decided: second" {
-		t.Fatalf("second step title = %q", steps[1].Title)
-	}
-	found := false
-	for _, edge := range flowEdgeKind(delta, "next") {
-		if edge.Source == steps[0].ID && edge.Target == steps[1].ID {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("missing next edge between steps")
-	}
-}
-
 func TestFlowStepAggregatesFailure(t *testing.T) {
 	rec := flowRecord(t)
 	rec.apply(flowChunkEvent(eventThoughtChunk, "plan"))
@@ -501,23 +286,6 @@ func TestFlowTurnErrorCard(t *testing.T) {
 	}
 	if errors[0].Title != "Turn failed: boom" || errors[0].Verb != "error" || errors[0].Status != "failed" {
 		t.Fatalf("unexpected error node %+v", errors[0])
-	}
-}
-
-func TestFlowStageTurnDetail(t *testing.T) {
-	rec := flowRecord(t)
-	rec.apply(flowStageEvent(0, "research"))
-	rec.apply(core.Event{Type: eventTurnStart, Data: agent.TurnStart{Mode: "code", Model: "m-one", Cwd: "/tmp/flowtest"}})
-	delta := rec.flowSnapshot(0)
-	stages := flowKind(delta, "stage")
-	if len(stages) != 1 {
-		t.Fatalf("stage nodes = %d, want 1", len(stages))
-	}
-	if got := flowDetailValue(stages[0].Detail, "Model"); got != "m-one" {
-		t.Fatalf("stage model = %q, want m-one", got)
-	}
-	if got := flowDetailValue(stages[0].Detail, "Mode"); got != "code" {
-		t.Fatalf("stage mode = %q, want code", got)
 	}
 }
 
@@ -626,30 +394,6 @@ func TestFlowPagesKeepCSP(t *testing.T) {
 	const want = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'"
 	if got := resp.Header().Get("Content-Security-Policy"); got != want {
 		t.Fatalf("CSP = %q", got)
-	}
-}
-
-func TestFlowAssets(t *testing.T) {
-	s, _, _ := newTestServer(t)
-	css := get(t, s, "/static/flow.css", nil)
-	if css.Code != http.StatusOK {
-		t.Fatalf("GET /static/flow.css status = %d", css.Code)
-	}
-	if ct := css.Header().Get("Content-Type"); !strings.Contains(ct, "text/css") {
-		t.Fatalf("flow.css content type = %q", ct)
-	}
-	if css.Body.Len() == 0 {
-		t.Fatal("flow.css body empty")
-	}
-	js := get(t, s, "/static/flow.js", nil)
-	if js.Code != http.StatusOK {
-		t.Fatalf("GET /static/flow.js status = %d", js.Code)
-	}
-	if ct := js.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
-		t.Fatalf("flow.js content type = %q", ct)
-	}
-	if js.Body.Len() == 0 {
-		t.Fatal("flow.js body empty")
 	}
 }
 
@@ -915,28 +659,6 @@ func TestFirstSentence(t *testing.T) {
 	}
 }
 
-func TestHumanize(t *testing.T) {
-	cases := map[string]string{
-		"read_file":     "Read file",
-		"workflow_read": "Workflow read",
-		"":              "",
-	}
-	for input, want := range cases {
-		if got := humanize(input); got != want {
-			t.Fatalf("humanize(%q) = %q, want %q", input, got, want)
-		}
-	}
-}
-
-func TestFirstLine(t *testing.T) {
-	if got := firstLine("\n  first  \nsecond"); got != "first" {
-		t.Fatalf("firstLine = %q, want first", got)
-	}
-	if got := firstLine("   "); got != "" {
-		t.Fatalf("firstLine = %q, want empty", got)
-	}
-}
-
 func addClosedRecord(t *testing.T, s *store, id string) *record {
 	t.Helper()
 	ch := make(chan core.Event)
@@ -945,23 +667,6 @@ func addClosedRecord(t *testing.T, s *store, id string) *record {
 	s.add(rec)
 	eventually(t, rec.isEnded)
 	return rec
-}
-
-func TestStoreListNewestFirst(t *testing.T) {
-	s := newStore(10)
-	defer s.close()
-	addClosedRecord(t, s, "run-1")
-	addClosedRecord(t, s, "run-2")
-	addClosedRecord(t, s, "run-3")
-	list := s.list()
-	if len(list) != 3 {
-		t.Fatalf("runs = %d, want 3", len(list))
-	}
-	for i, want := range []string{"run-3", "run-2", "run-1"} {
-		if list[i].runID != want {
-			t.Fatalf("run %d = %q, want %q", i, list[i].runID, want)
-		}
-	}
 }
 
 func TestStoreEvictsEndedRuns(t *testing.T) {

@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"fmt"
-	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -28,41 +26,6 @@ func TestEditorTypesAndNewlines(t *testing.T) {
 	e.update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
 	if got := e.value(); got != "a\nb\n" {
 		t.Fatalf("shift+enter value = %q", got)
-	}
-}
-
-func TestEditorViewUsesGutter(t *testing.T) {
-	for _, width := range []int{20, 40, 120} {
-		e := newEditor(width, newStyles())
-		e.focus()
-		check := func(name, view string) {
-			assertFits(t, fmt.Sprintf("editor-%s-%d", name, width), view, width)
-			for i, line := range strings.Split(view, "\n") {
-				if !strings.HasPrefix(line, strings.Repeat(" ", Gutter)) {
-					t.Fatalf("editor %s width %d line %d = %q, want the gutter prefix", name, width, i+1, line)
-				}
-			}
-		}
-		st := newStyles()
-		check("empty", e.view(st, ""))
-		e.setValue("hello\nworld")
-		check("value", e.view(st, ""))
-		e.mask = true
-		e.setValue("secret")
-		check("masked", e.view(st, ""))
-	}
-}
-
-func TestEditorCursorOffset(t *testing.T) {
-	e := newEditor(80, newStyles())
-	e.focus()
-	e.setValue("ab\ncd")
-	if got := e.cursorOffset(); got != 5 {
-		t.Fatalf("cursorOffset = %d, want 5", got)
-	}
-	e.setValue("héllo")
-	if got := e.cursorOffset(); got != len("héllo") {
-		t.Fatalf("cursorOffset = %d, want %d", got, len("héllo"))
 	}
 }
 

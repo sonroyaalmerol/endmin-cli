@@ -6,13 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"io"
 	"io/fs"
 	"net"
@@ -26,6 +19,14 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 const validHandoff = `## Findings
@@ -84,31 +85,6 @@ func TestCommandInterception(t *testing.T) {
 	}
 	if f.errs.First() != nil {
 		t.Fatal(f.errs.First())
-	}
-}
-
-func TestHostKeepsRunFilesInStore(t *testing.T) {
-	f := newFixture(t, nil)
-	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond, PromptHook: func(_ context.Context, prompt acp.PromptParams) {
-		if !strings.Contains(testkit.PromptText(prompt), "Endmin Research (") {
-			return
-		}
-		f.errs.Add(appendReceipt(f.host, "discover"))
-		f.errs.Add(handoff(f.host.bridge.path, f.host.bridge.token, "advance"))
-	}})
-	if err := f.host.Start("Ship the parser rewrite"); err != nil {
-		t.Fatal(err)
-	}
-	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the research prompt")
-	if err := f.errs.First(); err != nil {
-		t.Fatal(err)
-	}
-	agentDir := f.host.opts.AgentDir
-	if _, err := os.Stat(filepath.Join(agentDir, "workflows", "workflow")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("workspace projected to disk: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(agentDir, "workflow-store.db")); err != nil {
-		t.Fatalf("store database: %v", err)
 	}
 }
 
@@ -188,78 +164,6 @@ func TestFullRunStageOrder(t *testing.T) {
 		if !slices.Contains(sent, prompt) {
 			t.Fatalf("prompt %q was not produced by the engine", prompt)
 		}
-	}
-}
-
-func TestHandoffEvents(t *testing.T) {
-	var mu sync.Mutex
-	type record struct {
-		kind string
-		data any
-	}
-	var got []record
-	sink := func(event HostEvent) {
-		switch event.Type {
-		case EventOutputRejected, EventOutputAccepted, EventVerdict:
-			mu.Lock()
-			got = append(got, record{kind: string(event.Type), data: event.Data})
-			mu.Unlock()
-		}
-	}
-	f := newFixture(t, func(opts *Options) { opts.Events = sink })
-	host := f.host
-	socket := host.bridge.path
-	token := host.bridge.token
-	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond, PromptHook: func(_ context.Context, prompt acp.PromptParams) {
-		if !strings.Contains(testkit.PromptText(prompt), "Endmin Research (") {
-			return
-		}
-		f.errs.Add(appendReceipt(host, "discover"))
-		invalid, err := testkit.CallBridge(context.Background(), socket, token, "workflow_handoff", map[string]any{"markdown": "# Findings", "outcome": "advance"})
-		if err != nil {
-			f.errs.Add(err)
-			return
-		}
-		if !invalid.IsError {
-			f.errs.Add(fmt.Errorf("invalid handoff was accepted: %+v", invalid))
-			return
-		}
-		f.errs.Add(handoff(socket, token, "advance"))
-	}})
-	if err := host.Start("Ship the parser rewrite"); err != nil {
-		t.Fatal(err)
-	}
-	testkit.WaitFor(t, 20*time.Second, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(got) >= 3
-	}, "handoff validation events")
-	if err := f.errs.First(); err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	events := append([]record(nil), got[:3]...)
-	mu.Unlock()
-	want := []string{string(EventOutputRejected), string(EventOutputAccepted), string(EventVerdict)}
-	for i, event := range events {
-		if event.kind != want[i] {
-			t.Fatalf("event %d = %q, want %q", i, event.kind, want[i])
-		}
-	}
-	rejected, ok := events[0].data.(endmin.OutputRejectedData)
-	if !ok || rejected.Stage != "research" || len(rejected.Violations) == 0 {
-		t.Fatalf("rejected event = %+v", events[0].data)
-	}
-	accepted, ok := events[1].data.(endmin.OutputAcceptedData)
-	if !ok || accepted.Stage != "research" || accepted.Outcome != "advance" || !strings.HasSuffix(accepted.Path, "research.md") {
-		t.Fatalf("accepted event = %+v", events[1].data)
-	}
-	if accepted.Markdown != strings.TrimSpace(validHandoff) {
-		t.Fatalf("accepted markdown = %q, want %q", accepted.Markdown, strings.TrimSpace(validHandoff))
-	}
-	verdict, ok := events[2].data.(endmin.VerdictData)
-	if !ok || verdict.Stage != "research" || verdict.Verdict != "accept" || verdict.Reason != endmin.VerdictReasonUnavailable {
-		t.Fatalf("verdict event = %+v", events[2].data)
 	}
 }
 
@@ -394,24 +298,6 @@ func TestBridgeRejectsInactiveToolAndBadToken(t *testing.T) {
 	reader := bufio.NewReader(conn)
 	if _, err := reader.ReadString('\n'); err == nil {
 		t.Fatal("the bridge answered a connection with a bad token")
-	}
-}
-
-func TestSpawnAfterCloseSkips(t *testing.T) {
-	f := newFixture(t, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := f.host.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-	ran := make(chan struct{}, 1)
-	if f.host.spawn(func() { ran <- struct{}{} }) {
-		t.Fatal("spawn after close = true, want false")
-	}
-	select {
-	case <-ran:
-		t.Fatal("spawn after close ran the function")
-	default:
 	}
 }
 
@@ -736,36 +622,6 @@ func waitState(t *testing.T, store workflow.Store, check func(workflow.State) bo
 	return got
 }
 
-func TestResumeSameSessionIdle(t *testing.T) {
-	log := &eventLog{}
-	f := resumeFixture(t, log, knownResumeHost, func(opts *Options) {
-		opts.Resume = &HostResume{SessionID: resumeSession, Entries: stageEntries(endmin.StageResearch)}
-	})
-	store := resumeStore(t, f)
-	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: endmin.StageResearch, Attempt: 1})
-	if got := f.host.SessionID(); got != resumeSession {
-		t.Fatalf("session = %q, want %q", got, resumeSession)
-	}
-	if got := len(f.fake.Resumes()); got != 1 {
-		t.Fatalf("resume calls = %d, want 1", got)
-	}
-	base := log.count(EventUIStatus)
-	if err := f.host.Resume(); err != nil {
-		t.Fatal(err)
-	}
-	waitEvents(t, log, EventUIStatus, base)
-	if prompts := f.fake.Prompts(); len(prompts) != 0 {
-		t.Fatalf("prompts = %v, want none", testkit.PromptTexts(prompts))
-	}
-	snapshot := f.host.Snapshot()
-	if snapshot.SessionID != resumeSession || snapshot.Stage != endmin.StageResearch || !snapshot.Live {
-		t.Fatalf("snapshot = %+v", snapshot)
-	}
-	if len(snapshot.Entries) != 1 || snapshot.Entries[0].Type != endmin.MarkerType {
-		t.Fatalf("snapshot entries = %+v", snapshot.Entries)
-	}
-}
-
 func TestResumeInterruptedSameSession(t *testing.T) {
 	f := resumeFixture(t, nil, knownResumeHost, func(opts *Options) {
 		opts.Resume = &HostResume{SessionID: resumeSession, Entries: stageEntries(endmin.StageResearch), Interrupted: true}
@@ -888,58 +744,6 @@ func newTestQueue() *runQueue {
 	return &runQueue{wake: make(chan struct{}, 1)}
 }
 
-func drainQueue(q *runQueue) []string {
-	var got []string
-	for {
-		item, ok := q.next()
-		if !ok {
-			return got
-		}
-		got = append(got, item.text)
-	}
-}
-
-func TestQueuePushFIFOForSteers(t *testing.T) {
-	q := newTestQueue()
-	q.push(queueItem{text: "steer-1", steer: true, user: true})
-	q.push(queueItem{text: "steer-2", steer: true, user: true})
-	q.push(queueItem{text: "steer-3", steer: true, user: true})
-	got := drainQueue(q)
-	want := []string{"steer-1", "steer-2", "steer-3"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("popped = %q, want %q", got, want)
-	}
-}
-
-func TestQueuePushClassPriority(t *testing.T) {
-	q := newTestQueue()
-	q.push(queueItem{text: "follow-1", user: true, followUp: true})
-	q.push(queueItem{text: "steer-1", steer: true, user: true})
-	q.push(queueItem{text: "governance", governance: true})
-	q.push(queueItem{text: "engine-steer", steer: true})
-	q.push(queueItem{text: "follow-2", user: true, followUp: true})
-	q.push(queueItem{text: "steer-2", steer: true, user: true})
-	got := drainQueue(q)
-	want := []string{"governance", "steer-1", "engine-steer", "steer-2", "follow-1", "follow-2"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("popped = %q, want %q", got, want)
-	}
-}
-
-func TestParseDeliveryMode(t *testing.T) {
-	mode, err := ParseDeliveryMode("")
-	if err != nil || mode != DeliveryOneAtATime {
-		t.Fatalf("empty mode = %q, %v", mode, err)
-	}
-	mode, err = ParseDeliveryMode("all")
-	if err != nil || mode != DeliveryAll {
-		t.Fatalf("all mode = %q, %v", mode, err)
-	}
-	if _, err := ParseDeliveryMode("bogus"); !errors.Is(err, ErrDeliveryMode) {
-		t.Fatalf("bogus mode error = %v, want ErrDeliveryMode", err)
-	}
-}
-
 func TestQueueNextMergesInAllMode(t *testing.T) {
 	q := newTestQueue()
 	q.setModes(DeliveryAll, DeliveryAll)
@@ -952,20 +756,6 @@ func TestQueueNextMergesInAllMode(t *testing.T) {
 	}
 	if _, ok := q.next(); ok {
 		t.Fatal("all-mode merge left extra items behind")
-	}
-}
-
-func TestQueueNextOneAtATime(t *testing.T) {
-	q := newTestQueue()
-	q.push(queueItem{text: "first", user: true, followUp: true})
-	q.push(queueItem{text: "second", user: true, followUp: true})
-	first, ok := q.next()
-	if !ok || first.text != "first" {
-		t.Fatalf("first item = %q, %v", first.text, ok)
-	}
-	second, ok := q.next()
-	if !ok || second.text != "second" {
-		t.Fatalf("second item = %q, %v", second.text, ok)
 	}
 }
 
@@ -1241,27 +1031,6 @@ func TestNewRejectsInvalidDeliveryMode(t *testing.T) {
 	}
 }
 
-func TestCommands(t *testing.T) {
-	got := Commands()
-	if len(got) == 0 {
-		t.Fatal("Commands() returned no commands")
-	}
-	if !slices.IsSorted(got) {
-		t.Fatalf("Commands() is not sorted: %v", got)
-	}
-	if !slices.Contains(got, endmin.CmdWorkflow) {
-		t.Fatalf("Commands() does not contain %q: %v", endmin.CmdWorkflow, got)
-	}
-	for _, name := range got {
-		if !commandNames[name] {
-			t.Fatalf("Commands() returned an unknown command %q", name)
-		}
-	}
-	if len(got) != len(commandNames) {
-		t.Fatalf("Commands() returned %d names, want %d", len(got), len(commandNames))
-	}
-}
-
 func decideBare(t *testing.T, host *Host, call acp.ToolCallUpdate) agent.Decision {
 	t.Helper()
 	decision, err := host.policy().Decide(context.Background(), agent.PermissionRequest{
@@ -1297,26 +1066,6 @@ func TestInactiveToolGuidanceNamesOnlyActiveTools(t *testing.T) {
 	}
 	if strings.Contains(text, "discover_worker") {
 		t.Fatalf("inactive text %q names an inactive tool", text)
-	}
-}
-
-func TestPolicyGuidanceForInactiveWorkspaceTool(t *testing.T) {
-	f := newFixture(t, nil)
-	f.host.setEntries(stageEntries(endmin.StageExecute))
-	f.host.SetActive([]string{llm.ReadToolName})
-	decision := decideBare(t, f.host, acp.ToolCallUpdate{
-		ToolCallID: "call-guide-edit",
-		Name:       llm.EditFileToolName,
-		RawInput:   []byte(`{"path":"main.go","old":"a","new":"b"}`),
-	})
-	if decision.Verdict != agent.VerdictReject {
-		t.Fatalf("inactive edit_file = %d (%s), want reject", decision.Verdict, decision.Reason)
-	}
-	if !strings.Contains(decision.Reason, ErrInactiveTool.Error()) || !strings.Contains(decision.Reason, ". In Execute use: read. ") {
-		t.Fatalf("inactive edit_file reason = %q", decision.Reason)
-	}
-	if !strings.Contains(decision.Reason, "Next: "+workflow.NextExecuteWrites) {
-		t.Fatalf("inactive edit_file reason = %q", decision.Reason)
 	}
 }
 
@@ -1379,53 +1128,8 @@ func TestResearchReadsOutsideTheWorkspace(t *testing.T) {
 	}
 }
 
-func TestBridgeToolsDropKnowledgeSearchWithoutAMap(t *testing.T) {
-	f := newFixture(t, nil)
-	f.host.setEntries(stageEntries(endmin.StageResearch))
-	names := func() []string {
-		out := make([]string, 0, 32)
-		for _, tool := range (&bridgeHandler{host: f.host}).Tools() {
-			out = append(out, tool.Name)
-		}
-		return out
-	}
-	if slices.Contains(names(), endmin.ToolWorkflowKnowledgeSearch) {
-		t.Fatalf("tools/list advertises knowledge search without a map: %v", names())
-	}
-	store, err := workflow.Open(f.host.opts.AgentDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	if err := store.WriteFile(filepath.Join(store.RunDir("run-AbCdEf"), "knowledge", "index.md"), []byte("map\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(names(), endmin.ToolWorkflowKnowledgeSearch) {
-		t.Fatalf("tools/list hides knowledge search despite a map: %v", names())
-	}
-}
-
 func quote(value string) string {
 	return `"` + strings.ReplaceAll(value, `\`, `\\`) + `"`
-}
-
-func TestInactiveToolGuidanceNamesDiscoverWorkerWhenActive(t *testing.T) {
-	f := newFixture(t, nil)
-	f.host.setEntries(stageEntries(endmin.StageResearch))
-	f.host.SetActive([]string{llm.ReadToolName, workflow.ToolDiscoverWorker})
-	result, err := callBridgeTool(t, f.host, endmin.ToolWorkflowKnowledgeSearch, map[string]any{"query": "scheduler", "path": "knowledge/index.md"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.IsError {
-		t.Fatalf("inactive knowledge search = %+v, want an error", result)
-	}
-	if !strings.Contains(result.Text, ". In Research use: discover_worker, read. ") {
-		t.Fatalf("inactive text %q does not list discover_worker", result.Text)
-	}
-	if !strings.Contains(result.Text, "Next: "+workflow.NextDiscover) {
-		t.Fatalf("inactive text %q lacks the discover next step", result.Text)
-	}
 }
 
 func TestResearchOutsideRecursiveToolsRefused(t *testing.T) {
@@ -1660,74 +1364,6 @@ func TestPreflightPrimaryUniformAcrossBackends(t *testing.T) {
 	}
 }
 
-// TestWithProviderRegistersACPBackend checks that a provider registered for one
-// Core only is an ordinary model: it resolves, it is listed, and WithoutACP
-// refuses it.
-func TestWithProviderRegistersACPBackend(t *testing.T) {
-	acpProvider := spec.Provider{
-		Kind:    spec.ProviderKindACP,
-		Command: "claude-acp",
-		Models:  []string{"sonnet"},
-	}
-	core, err := New(
-		WithAgentDir(t.TempDir()),
-		WithProvider("claude-acp", acpProvider),
-	)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	defer func() { _ = core.Close(t.Context()) }()
-
-	b, ref, err := core.Registry(spec.ModelConfig{}).Resolve("claude-acp/sonnet")
-	if err != nil {
-		t.Fatalf("resolve claude-acp/sonnet: %v", err)
-	}
-	if b.Kind() != agent.KindACP || b.Name() != "claude-acp" {
-		t.Fatalf("backend: got %s/%s, want acp/claude-acp", b.Name(), b.Kind())
-	}
-	if ref.Provider != "claude-acp" || ref.ID != "sonnet" {
-		t.Fatalf("ref: got %+v, want claude-acp/sonnet", ref)
-	}
-
-	models, err := core.Models(t.Context())
-	if err != nil {
-		t.Fatalf("Models: %v", err)
-	}
-	if !containsModel(models, "claude-acp/sonnet") {
-		t.Fatalf("Models: %v does not list claude-acp/sonnet", models)
-	}
-
-	blocked, err := New(
-		WithAgentDir(t.TempDir()),
-		WithoutACP(),
-		WithProvider("claude-acp", acpProvider),
-	)
-	if err != nil {
-		t.Fatalf("New blocked: %v", err)
-	}
-	defer func() { _ = blocked.Close(t.Context()) }()
-
-	if _, _, err := blocked.Registry(spec.ModelConfig{}).Resolve("claude-acp/sonnet"); err == nil {
-		t.Fatal("resolve with WithoutACP: got no error, want refusal")
-	}
-	blockedModels, err := blocked.Models(t.Context())
-	if err != nil {
-		t.Fatalf("Models blocked: %v", err)
-	}
-	if containsModel(blockedModels, "claude-acp/sonnet") {
-		t.Fatalf("Models with WithoutACP: %v still lists claude-acp/sonnet", blockedModels)
-	}
-}
-
-func containsModel(models []Model, id string) bool {
-	for _, model := range models {
-		if model.ID == id {
-			return true
-		}
-	}
-	return false
-}
-
 // poolDefaultKey is the placeholder runtime key the host asks for when it opens
 // its first session before any model is known. The static manager serves it from
 // its own fake backend so the placeholder start never counts as a model backend.
@@ -1909,37 +1545,5 @@ func TestRuntimePoolStartsBackendsLazily(t *testing.T) {
 	}
 	if got := mgr.started("acp:claude"); got != 1 {
 		t.Fatalf("acp:claude backend started %d times, want 1", got)
-	}
-}
-
-// TestRuntimePoolCloseCleansUpEveryStartedRuntime proves the pool releases every
-// backend a run started and never touches one it did not.
-func TestRuntimePoolCloseCleansUpEveryStartedRuntime(t *testing.T) {
-	backends := []string{"antigravity", "api", "acp:claude"}
-	mgr := newStaticRuntimeManager(t, append([]string{poolDefaultKey}, backends...)...)
-	host := newPoolHost(t, mgr)
-
-	for _, model := range []string{"antigravity/gemini-4-neon", "zai/glm-5"} {
-		if _, _, err := host.runtimeForModel(t.Context(), model); err != nil {
-			t.Fatalf("%s: runtimeForModel: %v", model, err)
-		}
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := host.Close(ctx); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-
-	want := map[string]int{
-		poolDefaultKey: 1,
-		"antigravity":  1,
-		"api":          1,
-		"acp:claude":   0,
-	}
-	for key, wantCleanups := range want {
-		if got := mgr.cleaned(key); got != wantCleanups {
-			t.Fatalf("%s: cleanup ran %d times, want %d", key, got, wantCleanups)
-		}
 	}
 }

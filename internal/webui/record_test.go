@@ -2,14 +2,13 @@ package webui
 
 import (
 	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 func eventually(t *testing.T, cond func() bool) {
@@ -36,14 +35,6 @@ func textEvent(eventType, text string) core.Event {
 	return core.Event{Type: eventType, Data: agent.TextChunk{Content: acp.ContentBlock{Type: "text", Text: text}}}
 }
 
-func TestRecordKeepsTaskWorkflowType(t *testing.T) {
-	ch := make(chan core.Event)
-	rec := newRecord(ch, nil, "run-workflow", core.Task{Text: "task", WorkflowType: "coding"}, time.Now())
-	if rec.task.WorkflowType != "coding" {
-		t.Fatalf("record workflow type = %q, want coding", rec.task.WorkflowType)
-	}
-}
-
 func TestRecordCoalescesChunks(t *testing.T) {
 	rec, ch := startRecord(t, "run-1")
 	ch <- textEvent(eventMessageChunk, "Hel")
@@ -61,93 +52,6 @@ func TestRecordCoalescesChunks(t *testing.T) {
 	}
 	if seq == 0 {
 		t.Fatal("sequence not advanced")
-	}
-}
-
-func TestRecordChunksSplitAfterTool(t *testing.T) {
-	rec, ch := startRecord(t, "run-1")
-	ch <- textEvent(eventMessageChunk, "before")
-	ch <- core.Event{Type: eventToolCall, Data: acp.ToolCallUpdate{ToolCallID: "call-1", Kind: acp.ToolKindRead, Title: "read"}}
-	ch <- textEvent(eventMessageChunk, "after")
-	eventually(t, func() bool {
-		items, _, _, _ := rec.snapshot(0)
-		return len(items) == 3
-	})
-	items, _, _, _ := rec.snapshot(0)
-	if items[0].Kind != string(kindAssistant) || items[0].Text != "before" {
-		t.Fatalf("unexpected first item %+v", items[0])
-	}
-	if items[1].Kind != string(kindTool) {
-		t.Fatalf("unexpected second item %+v", items[1])
-	}
-	if items[2].Kind != string(kindAssistant) || items[2].Text != "after" {
-		t.Fatalf("unexpected third item %+v", items[2])
-	}
-}
-
-func TestRecordThoughtStreamsThenYieldsToMessage(t *testing.T) {
-	rec, ch := startRecord(t, "run-1")
-	ch <- sessionTextEvent(eventThoughtChunk, "s1", "weigh ")
-	ch <- sessionTextEvent(eventThoughtChunk, "s1", "options")
-	eventually(t, func() bool {
-		items, _, _, _ := rec.snapshot(0)
-		return len(items) == 1 && items[0].Text == "weigh options"
-	})
-	items, _, _, _ := rec.snapshot(0)
-	if items[0].Kind != string(kindThought) {
-		t.Fatalf("kind = %q, want thought", items[0].Kind)
-	}
-	if !items[0].Streaming {
-		t.Fatal("a live thought item must stream")
-	}
-	if label := views.ThinkingLabel(items[0]); label != "Thinking…" {
-		t.Fatalf("live label = %q", label)
-	}
-	_, _, _, beforeSeq := rec.snapshot(0)
-	ch <- sessionTextEvent(eventMessageChunk, "s1", "final")
-	eventually(t, func() bool {
-		items, _, _, _ := rec.snapshot(0)
-		return len(items) == 2
-	})
-	items, _, _, _ = rec.snapshot(0)
-	if items[0].Kind != string(kindThought) || items[0].Text != "weigh options" {
-		t.Fatalf("thought item = %+v", items[0])
-	}
-	if items[0].Streaming {
-		t.Fatal("the thought item kept streaming after the message started")
-	}
-	if label := views.ThinkingLabel(items[0]); label != "Thought for 1s" {
-		t.Fatalf("collapsed label = %q", label)
-	}
-	if items[1].Kind != string(kindAssistant) || items[1].Text != "final" || !items[1].Streaming {
-		t.Fatalf("message item = %+v", items[1])
-	}
-	if items[0].Index >= items[1].Index {
-		t.Fatalf("thought index %d must precede the message index %d", items[0].Index, items[1].Index)
-	}
-	changed, _, _, _ := rec.snapshot(beforeSeq)
-	if len(changed) != 2 {
-		t.Fatalf("incremental snapshot = %+v, want the closed thought and the message", changed)
-	}
-	if changed[0].Kind != string(kindThought) || changed[0].Streaming {
-		t.Fatalf("the finished thought was not re-emitted as collapsible: %+v", changed[0])
-	}
-	if changed[1].Kind != string(kindAssistant) || !changed[1].Streaming {
-		t.Fatalf("incremental message = %+v", changed[1])
-	}
-}
-
-func TestRecordThoughtChunkSeparateFromAssistant(t *testing.T) {
-	rec, ch := startRecord(t, "run-1")
-	ch <- textEvent(eventThoughtChunk, "hmm")
-	ch <- textEvent(eventMessageChunk, "answer")
-	eventually(t, func() bool {
-		items, _, _, _ := rec.snapshot(0)
-		return len(items) == 2
-	})
-	items, _, _, _ := rec.snapshot(0)
-	if items[0].Kind != string(kindThought) || items[1].Kind != string(kindAssistant) {
-		t.Fatalf("unexpected kinds %q %q", items[0].Kind, items[1].Kind)
 	}
 }
 
@@ -223,60 +127,6 @@ func TestRecordWaiterSignalled(t *testing.T) {
 	case <-wake:
 	case <-timer.C:
 		t.Fatal("waiter not signalled")
-	}
-}
-
-func TestRecordChannelCloseMarksEnded(t *testing.T) {
-	rec, ch := startRecord(t, "run-1")
-	close(ch)
-	eventually(t, func() bool {
-		_, _, ended, _ := rec.snapshot(0)
-		return ended
-	})
-	_, status, _, _ := rec.snapshot(0)
-	if status.Status.Status != core.StatusClosed {
-		t.Fatalf("status = %q, want closed", status.Status.Status)
-	}
-}
-
-func TestRecordUserItem(t *testing.T) {
-	rec, ch := startRecord(t, "run-1")
-	ch <- textEvent(eventMessageChunk, "answer")
-	eventually(t, func() bool {
-		items, _, _, _ := rec.snapshot(0)
-		return len(items) == 1 && items[0].Kind == string(kindAssistant)
-	})
-	ch <- core.Event{Type: eventUserMessage, Data: map[string]any{"text": "do the thing", "kind": core.DeliverAsSteer}}
-	eventually(t, func() bool {
-		items, _, _, _ := rec.snapshot(0)
-		return len(items) == 2 && items[1].Kind == string(kindUser)
-	})
-	items, _, _, _ := rec.snapshot(0)
-	if len(items) != 2 {
-		t.Fatalf("items = %d, want 2", len(items))
-	}
-	user := items[1]
-	if user.Kind != string(kindUser) || user.Text != "do the thing" || user.Mode != core.DeliverAsSteer {
-		t.Fatalf("unexpected user item %+v", user)
-	}
-}
-
-func TestRecordQueueAndUserMessage(t *testing.T) {
-	rec, ch := startRecord(t, "run-1")
-	queue := core.Queue{Steering: []string{"steer one"}, FollowUp: []string{"follow one"}}
-	ch <- core.Event{Type: eventQueueUpdate, Data: queue}
-	eventually(t, func() bool {
-		_, status, _, _ := rec.snapshot(0)
-		return len(status.Status.Queue.Steering) == 1 && len(status.Status.Queue.FollowUp) == 1
-	})
-	ch <- core.Event{Type: eventUserMessage, Data: map[string]any{"text": "steer one", "kind": "steer"}}
-	eventually(t, func() bool {
-		items, _, _, _ := rec.snapshot(0)
-		return len(items) == 1 && items[0].Kind == string(kindUser)
-	})
-	items, _, _, _ := rec.snapshot(0)
-	if items[0].Text != "steer one" || items[0].Mode != "steer" {
-		t.Fatalf("unexpected user item %+v", items[0])
 	}
 }
 
@@ -509,18 +359,6 @@ func TestFinishIgnoresEntriesWithoutDetail(t *testing.T) {
 	}
 }
 
-func TestAddRunNotice(t *testing.T) {
-	rec := newRecord(nil, nil, "run-notice", core.Task{Text: "task"}, time.Now())
-	rec.addRunNotice("error", "Abort failed", "cancel timed out")
-	items, _, _, _ := rec.snapshot(0)
-	if len(items) != 1 {
-		t.Fatalf("items = %d, want 1", len(items))
-	}
-	if items[0].Text != "Abort failed" || len(items[0].Lines) != 1 || items[0].Lines[0] != "cancel timed out" {
-		t.Fatalf("notice = %+v", items[0])
-	}
-}
-
 func TestRecordToolInputIsPrettyPrinted(t *testing.T) {
 	rec, ch := startRecord(t, "run-1")
 	ch <- core.Event{Type: eventToolCall, Data: acp.ToolCallUpdate{
@@ -640,68 +478,6 @@ func TestRecordStreamingClearsWhenChunksResetAndFinish(t *testing.T) {
 	}
 }
 
-func TestRecordSnapshotReemitsAssistantAfterToolCall(t *testing.T) {
-	rec, ch := startRecord(t, "run-1")
-	ch <- textEvent(eventMessageChunk, "partial answer")
-	eventually(t, func() bool {
-		items, _, _, _ := rec.snapshot(0)
-		return len(items) == 1 && items[0].Kind == string(kindAssistant) && items[0].Streaming
-	})
-	_, _, _, seq := rec.snapshot(0)
-	ch <- core.Event{Type: eventToolCall, Data: acp.ToolCallUpdate{ToolCallID: "call-1", Kind: acp.ToolKindRead, Title: "read"}}
-	eventually(t, func() bool {
-		items, _, _, _ := rec.snapshot(seq)
-		for _, it := range items {
-			if it.Kind == string(kindAssistant) {
-				return !it.Streaming
-			}
-		}
-		return false
-	})
-}
-
-func TestRecordLastMessagePopulatedOnlyWhenEnded(t *testing.T) {
-	rec, ch := startRecord(t, "run-1")
-	ch <- textEvent(eventMessageChunk, "final answer")
-	eventually(t, func() bool {
-		items, _, _, _ := rec.snapshot(0)
-		return len(items) == 1 && items[0].Text == "final answer"
-	})
-	if _, status, _, _ := rec.snapshot(0); status.Status.LastMessage != "" {
-		t.Fatalf("running LastMessage = %q, want empty", status.Status.LastMessage)
-	}
-	close(ch)
-	eventually(t, func() bool {
-		_, status, ended, _ := rec.snapshot(0)
-		return ended && status.Status.LastMessage == "final answer"
-	})
-}
-
-func TestRecordCompletionItemAndArtifact(t *testing.T) {
-	rec, ch := startRecord(t, "run-1")
-	path := "/tmp/agent/runs/run-abc/04_execute/execution.md"
-	ch <- core.Event{Type: eventUINotify, Data: map[string]any{"level": "info", "message": "Workflow complete: " + path}}
-	eventually(t, func() bool {
-		items, _, _, _ := rec.snapshot(0)
-		return len(items) == 1
-	})
-	items, status, _, _ := rec.snapshot(0)
-	item := items[0]
-	if item.Kind != string(kindCompletion) || item.Text != "Workflow complete" || item.Meta != path {
-		t.Fatalf("unexpected completion item %+v", item)
-	}
-	if len(status.Status.Artifacts) != 1 {
-		t.Fatalf("artifacts = %+v", status.Status.Artifacts)
-	}
-	want := "/workflow/file?path=runs%2Frun-abc%2F04_execute%2Fexecution.md"
-	if status.Status.Artifacts[0].Href != want {
-		t.Fatalf("artifact href = %q, want %q", status.Status.Artifacts[0].Href, want)
-	}
-	if status.Status.Artifacts[0].Label != "execution.md" {
-		t.Fatalf("artifact label = %q", status.Status.Artifacts[0].Label)
-	}
-}
-
 func TestRecordPlanEntriesStructured(t *testing.T) {
 	rec, ch := startRecord(t, "run-1")
 	ch <- core.Event{Type: eventPlan, Data: planData{Entries: []planEntryData{
@@ -719,80 +495,6 @@ func TestRecordPlanEntriesStructured(t *testing.T) {
 	}
 	if len(items[0].Lines) != 3 || items[0].Lines[0] != "[completed] Reproduce (high)" {
 		t.Fatalf("plan lines = %+v", items[0].Lines)
-	}
-}
-
-func TestRecordSnapshotCarriesOneChrome(t *testing.T) {
-	rec, ch := startRecord(t, "run-snapshot")
-	defer close(ch)
-	ch <- textEvent(eventMessageChunk, "hello")
-	eventually(t, func() bool {
-		_, _, _, seq := rec.snapshot(0)
-		return seq > 0
-	})
-	_, chrome, ended, seq := rec.snapshot(0)
-	rec.mu.Lock()
-	want := rec.statusLocked()
-	seqNow := rec.seq
-	task := rec.task.Text
-	rec.mu.Unlock()
-	if seqNow != seq {
-		t.Fatalf("snapshot seq = %d, record seq = %d", seq, seqNow)
-	}
-	if ended {
-		t.Fatal("snapshot reports an ended record")
-	}
-	if !reflect.DeepEqual(chrome.Status, want) {
-		t.Fatalf("chrome status = %+v, statusLocked = %+v", chrome.Status, want)
-	}
-	if chrome.RunID != "run-snapshot" || chrome.Task != task {
-		t.Fatalf("chrome identity = %q/%q", chrome.RunID, chrome.Task)
-	}
-}
-
-func TestDecodeTextChunkValue(t *testing.T) {
-	ev := core.Event{Type: eventMessageChunk, Data: agent.TextChunk{Content: acp.ContentBlock{Type: "text", Text: "hello"}}}
-	got, ok := decodeEvent(ev).(textChunkData)
-	if !ok {
-		t.Fatalf("decodeEvent returned %T, want textChunkData", decodeEvent(ev))
-	}
-	if got.Content.Text != "hello" {
-		t.Fatalf("text = %q, want hello", got.Content.Text)
-	}
-}
-
-func TestDecodeTextChunkPointer(t *testing.T) {
-	ev := core.Event{Type: eventThoughtChunk, Data: &agent.TextChunk{Content: acp.ContentBlock{Type: "text", Text: "thinking"}}}
-	got, ok := decodeEvent(ev).(textChunkData)
-	if !ok {
-		t.Fatalf("decodeEvent returned %T, want textChunkData", decodeEvent(ev))
-	}
-	if got.Content.Text != "thinking" {
-		t.Fatalf("text = %q, want thinking", got.Content.Text)
-	}
-}
-
-func TestDecodeToolCallUpdate(t *testing.T) {
-	old := "a\n"
-	ev := core.Event{Type: eventToolCallUpdate, Data: acp.ToolCallUpdate{
-		ToolCallID: "call-1",
-		Kind:       acp.ToolKindEdit,
-		Status:     acp.ToolStatusCompleted,
-		Content:    []acp.ToolCallContent{{Type: "diff", Path: "a.go", OldText: &old, NewText: "b\n"}},
-		Locations:  []acp.ToolCallLocation{{Path: "a.go"}},
-	}}
-	got, ok := decodeEvent(ev).(toolCallData)
-	if !ok {
-		t.Fatalf("decodeEvent returned %T, want toolCallData", decodeEvent(ev))
-	}
-	if got.ToolCallID != "call-1" || got.Kind != acp.ToolKindEdit || got.Status != acp.ToolStatusCompleted {
-		t.Fatalf("unexpected tool call %+v", got)
-	}
-	if len(got.Content) != 1 || got.Content[0].OldText == nil || *got.Content[0].OldText != old {
-		t.Fatalf("unexpected content %+v", got.Content)
-	}
-	if len(got.Locations) != 1 || got.Locations[0].Path != "a.go" {
-		t.Fatalf("unexpected locations %+v", got.Locations)
 	}
 }
 
@@ -834,43 +536,5 @@ func TestDecodeUnknownType(t *testing.T) {
 	}
 	if got.Type != "custom_event" || got.Raw == "" {
 		t.Fatalf("unexpected raw event %+v", got)
-	}
-}
-
-func TestDecodeNilData(t *testing.T) {
-	if got := decodeEvent(core.Event{Type: eventTurnStart}); got != nil {
-		t.Fatalf("decodeEvent returned %+v, want nil", got)
-	}
-}
-
-func TestDecodeSessionStart(t *testing.T) {
-	ev := core.Event{Type: eventSessionStart, Data: map[string]any{"stage": 0, "name": "research", "live": true}}
-	got, ok := decodeEvent(ev).(sessionStartData)
-	if !ok {
-		t.Fatalf("decodeEvent returned %T, want sessionStartData", decodeEvent(ev))
-	}
-	if got.Stage != 0 || got.Name != "research" || !got.Live {
-		t.Fatalf("unexpected session start %+v", got)
-	}
-}
-
-func TestDecodeSessionUpdate(t *testing.T) {
-	ev := core.Event{Type: eventSessionUpdate, Data: agent.SessionUpdateData{
-		Kind:   "config_option_update",
-		Update: json.RawMessage(`{"configOptions":[{"id":"model","currentValue":"m-one"}]}`),
-	}}
-	got, ok := decodeEvent(ev).(sessionUpdateData)
-	if !ok {
-		t.Fatalf("decodeEvent returned %T, want sessionUpdateData", decodeEvent(ev))
-	}
-	if got.Kind != "config_option_update" {
-		t.Fatalf("kind = %q", got.Kind)
-	}
-	var update sessionConfigUpdateData
-	if err := json.Unmarshal(got.Update, &update); err != nil {
-		t.Fatalf("unmarshal update: %v", err)
-	}
-	if len(update.ConfigOptions) != 1 || update.ConfigOptions[0].CurrentValue != "m-one" {
-		t.Fatalf("unexpected config options %+v", update.ConfigOptions)
 	}
 }

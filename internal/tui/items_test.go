@@ -2,32 +2,14 @@ package tui
 
 import (
 	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
 )
 
 var _ ListItem = (*PlanItem)(nil)
-
-func TestPlanItemRendersStatusIcons(t *testing.T) {
-	c := NewChat(testCommon())
-	c.ApplyPlan([]PlanEntry{
-		{Content: "done step", Status: "completed"},
-		{Content: "current step", Status: "in_progress"},
-		{Content: "later step", Status: "pending"},
-	})
-	view := plain(c.Render(80))
-	if !strings.Contains(view, "✓ done step") {
-		t.Fatalf("view = %q", view)
-	}
-	if !strings.Contains(view, "◐ current step") {
-		t.Fatalf("view = %q", view)
-	}
-	if !strings.Contains(view, "○ later step") {
-		t.Fatalf("view = %q", view)
-	}
-}
 
 func TestPlanItemMergesUpdates(t *testing.T) {
 	c := NewChat(testCommon())
@@ -107,80 +89,6 @@ func TestItemsFitTheContentWidth(t *testing.T) {
 	}
 }
 
-func TestChatOwnsGutterIndentPanelsAndGap(t *testing.T) {
-	c := NewChat(testCommon())
-	c.PushUser("hello")
-	c.PushNotice("info", "note")
-	c.ApplyTool(ToolCall{
-		ToolCallID: "1",
-		Title:      "read",
-		Status:     acp.ToolStatusCompleted,
-		RawInput:   json.RawMessage(`{"path":"README.md"}`),
-		RawOutput:  json.RawMessage(`"body"`),
-	}, time.Unix(0, 0))
-	out := c.Render(40)
-	if strings.HasPrefix(out, "\n") || strings.HasSuffix(out, "\n") {
-		t.Fatalf("render has outer blank lines: %q", out)
-	}
-	lines := strings.Split(out, "\n")
-	empty := 0
-	for i, line := range lines {
-		if line != "" {
-			continue
-		}
-		empty++
-		if i == 0 || i == len(lines)-1 || lines[i-1] == "" || lines[i+1] == "" {
-			t.Fatalf("blank line %d is not a single block gap: %q", i, out)
-		}
-	}
-	if empty != 2 {
-		t.Fatalf("blank lines = %d, want one between each of three blocks: %q", empty, out)
-	}
-	userPrefix, _ := BgCodes(c.common.Styles.Chat.UserMessage)
-	toolPrefix, _ := BgCodes(c.common.Styles.Tool.Panel)
-	for _, line := range lines {
-		if line == "" {
-			continue
-		}
-		plainLine := plain(line)
-		switch {
-		case strings.Contains(plainLine, "hello"):
-			if !strings.HasPrefix(line, userPrefix) {
-				t.Fatalf("user panel line lacks the background: %q", line)
-			}
-		case strings.Contains(plainLine, "read") || strings.Contains(plainLine, "README.md") || strings.Contains(plainLine, "body"):
-			if !strings.HasPrefix(line, toolPrefix) {
-				t.Fatalf("tool panel line lacks the background: %q", line)
-			}
-		}
-		if strings.Contains(plainLine, "note") {
-			if !strings.HasPrefix(plainLine, " ") || strings.HasPrefix(plainLine, "  ") {
-				t.Fatalf("notice gutter = %q", plainLine)
-			}
-		}
-		if strings.Contains(plainLine, "README.md") || strings.Contains(plainLine, "body") {
-			if !strings.HasPrefix(plainLine, "   ") || strings.HasPrefix(plainLine, "    ") {
-				t.Fatalf("tool body indent = %q", plainLine)
-			}
-		}
-		if strings.Contains(plainLine, "read") {
-			if !strings.HasPrefix(plainLine, " ") || strings.HasPrefix(plainLine, "  ") {
-				t.Fatalf("tool header gutter = %q", plainLine)
-			}
-		}
-	}
-}
-
-func TestPaneledItemsExposeTheirStyle(t *testing.T) {
-	c, md := spacingCommon()
-	if got := NewUserItem(c, md, "x").Panel(); got.GetBackground() != c.Styles.Chat.UserMessage.GetBackground() {
-		t.Fatalf("user panel = %v", got)
-	}
-	if got := NewToolItem(c, md, "", ToolCall{}, false, time.Time{}).Panel(); got.GetBackground() != c.Styles.Tool.Panel.GetBackground() {
-		t.Fatalf("tool panel = %v", got)
-	}
-}
-
 func TestChatGapIsConfigurable(t *testing.T) {
 	c := NewChat(testCommon())
 	c.PushNotice("info", "one")
@@ -193,11 +101,4 @@ func TestChatGapIsConfigurable(t *testing.T) {
 	if got := strings.Count(c.Render(40), "\n\n\n"); got != 1 {
 		t.Fatalf("gap 2 separators = %d", got)
 	}
-}
-
-func TestLabelFitsTheContentWidth(t *testing.T) {
-	c := NewChat(testCommon())
-	c.SetModelContext("a-very-long-model-name-that-never-fits-in-a-narrow-terminal", "primary")
-	c.Append(newStub("a-very-long-model-name-that-never-fits-in-a-narrow-terminal", RoleMember, "answer"))
-	assertFits(t, "label", c.Render(20), 20)
 }

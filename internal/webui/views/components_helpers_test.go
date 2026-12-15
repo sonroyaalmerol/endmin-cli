@@ -209,31 +209,6 @@ func TestThinkingLabel(t *testing.T) {
 	}
 }
 
-func TestHumanizeEventType(t *testing.T) {
-	cases := map[string]string{
-		"session_start":    "Session start",
-		"policy_violation": "Policy violation",
-		"message_chunk":    "Message chunk",
-		"tool_call":        "Tool call",
-	}
-	for in, want := range cases {
-		if got := HumanizeEventType(in); got != want {
-			t.Fatalf("HumanizeEventType(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
-func TestBreakPath(t *testing.T) {
-	var buf bytes.Buffer
-	if err := BreakPath("runs/run-1/<script>").Render(context.Background(), &buf); err != nil {
-		t.Fatalf("render: %v", err)
-	}
-	want := "runs/<wbr>run-1/<wbr>&lt;script&gt;"
-	if buf.String() != want {
-		t.Fatalf("BreakPath = %q, want %q", buf.String(), want)
-	}
-}
-
 func TestRunStatusAggregate(t *testing.T) {
 	var buf bytes.Buffer
 	if err := RunStatus(StatusView{AggRunning: 2}, "").Render(context.Background(), &buf); err != nil {

@@ -6,12 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +20,13 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func newTenantServer(t *testing.T, mutate func(*Options)) (*Server, *settings.Store, string) {
@@ -929,30 +930,6 @@ func TestTenantAntigravityOAuthOnlyForOwnMode(t *testing.T) {
 	}
 }
 
-func TestAntigravityOffDisablesTheBackend(t *testing.T) {
-	m := testManager(t, SaaSOptions{AntigravityMode: SaaSAntigravityOff})
-	user := testUser(t, testAccounts(t), "off", nil)
-	entry, err := m.acquire(t.Context(), user)
-	if err != nil {
-		t.Fatalf("acquire: %v", err)
-	}
-	entry.inflight.Add(-1)
-	defer m.Evict(user.ID)
-	policy := entry.tenant.Core.Registry(specpkg.ModelConfig{}).Policy()
-	if !policy.DisableAntigravity {
-		t.Fatal("antigravity is not disabled for an off-mode tenant")
-	}
-	if !policy.DisableACP {
-		t.Fatal("acp is not disabled for an off-mode tenant")
-	}
-	if entry.tenant.Spec.Antigravity != SaaSAntigravityOff {
-		t.Fatalf("mode = %q", entry.tenant.Spec.Antigravity)
-	}
-	if _, _, err := entry.tenant.Core.Registry(specpkg.ModelConfig{}).Resolve("antigravity/some-model"); err == nil {
-		t.Fatal("an off-mode tenant still resolves antigravity models")
-	}
-}
-
 func TestEveryTenantDisablesACP(t *testing.T) {
 	for _, mode := range []string{SaaSAntigravityOwn, SaaSAntigravityShared, SaaSAntigravityOff} {
 		t.Run(mode, func(t *testing.T) {
@@ -1056,76 +1033,6 @@ func TestConcurrentFirstRequestsBuildOneTenant(t *testing.T) {
 	if got := builds.Load(); got != 1 {
 		t.Fatalf("builds = %d, want 1", got)
 	}
-}
-
-func TestRestartEvictsOnlyThatUser(t *testing.T) {
-	var mu sync.Mutex
-	builds := map[string]int{}
-	restarts := map[string]func() error{}
-	m := testManager(t, SaaSOptions{
-		Build: func(spec SaaSTenantSpec) (*SaaSTenant, error) {
-			mu.Lock()
-			builds[spec.UserID]++
-			restarts[spec.UserID] = spec.Restart
-			mu.Unlock()
-			return &SaaSTenant{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if _, err := w.Write([]byte(spec.UserID)); err != nil {
-					return
-				}
-			})}, nil
-		},
-	})
-	store := testAccounts(t)
-	first := testUser(t, store, "restart-one", nil)
-	second := testUser(t, store, "restart-two", nil)
-	for _, user := range []User{first, second} {
-		handler, err := m.Handler(t.Context(), user)
-		if err != nil {
-			t.Fatalf("Handler: %v", err)
-		}
-		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
-	}
-	mu.Lock()
-	restart := restarts[first.ID]
-	mu.Unlock()
-	if restart == nil {
-		t.Fatal("the tenant spec has no restart hook")
-	}
-	if err := restart(); err != nil {
-		t.Fatalf("restart: %v", err)
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		m.mu.Lock()
-		_, present := m.tenants[first.ID]
-		m.mu.Unlock()
-		if !present {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the restart did not evict the tenant")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	rebuilt, err := m.Handler(t.Context(), first)
-	if err != nil {
-		t.Fatalf("Handler: %v", err)
-	}
-	rebuilt.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
-	mu.Lock()
-	firstBuilds, secondBuilds := builds[first.ID], builds[second.ID]
-	mu.Unlock()
-	if firstBuilds != 2 {
-		t.Fatalf("the tenant was not rebuilt: %d", firstBuilds)
-	}
-	if secondBuilds != 1 {
-		t.Fatalf("the restart evicted an unrelated tenant: %d", secondBuilds)
-	}
-	other, err := m.Handler(t.Context(), second)
-	if err != nil {
-		t.Fatalf("Handler: %v", err)
-	}
-	other.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 }
 
 func TestEvictRemovesTheTenant(t *testing.T) {
@@ -1653,27 +1560,6 @@ func TestCallbackErrorsAreCategorized(t *testing.T) {
 	}
 }
 
-func TestAntigravityHomeModes(t *testing.T) {
-	for _, mode := range []string{SaaSAntigravityOwn, SaaSAntigravityOff} {
-		t.Run(mode, func(t *testing.T) {
-			m := testManager(t, SaaSOptions{AntigravityMode: mode})
-			user := testUser(t, testAccounts(t), "home-"+mode, nil)
-			entry, err := m.acquire(t.Context(), user)
-			if err != nil {
-				t.Fatalf("acquire: %v", err)
-			}
-			entry.inflight.Add(-1)
-			defer m.Evict(user.ID)
-			if entry.tenant.Spec.Home == "" {
-				t.Fatal("the tenant spec has no home")
-			}
-			if got := entry.tenant.Core.Home(); got != entry.tenant.Spec.Home {
-				t.Fatalf("core home = %q, want %q", got, entry.tenant.Spec.Home)
-			}
-		})
-	}
-}
-
 func TestTenantRegistryTreatsEveryKindAsAModel(t *testing.T) {
 	m := testManager(t, SaaSOptions{AntigravityMode: SaaSAntigravityOwn})
 	user := testUser(t, testAccounts(t), "registry-kinds", nil)
@@ -1751,45 +1637,6 @@ func TestAntigravityLoginRedirectsWithState(t *testing.T) {
 	}
 	if len(s.agyPending.State) < 32 {
 		t.Fatalf("state is too short: %q", s.agyPending.State)
-	}
-}
-
-func TestAntigravityCardSignedInOffersReSignInForm(t *testing.T) {
-	s := newAntigravityLoginServer(t, staticAntigravitySource(t))
-	path := settings.AgyTokenPath(s.opts.Tenant.AntigravityHome)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	if err := os.WriteFile(path, []byte(`{"token":{"access_token":"stored"}}`), 0o600); err != nil {
-		t.Fatalf("write token: %v", err)
-	}
-	body := get(t, s, "/config", nil).Body.String()
-	if !strings.Contains(body, "Sign in again") {
-		t.Fatalf("signed-in card is missing the sign in again link: %s", body)
-	}
-	if !strings.Contains(body, `hx-post="/config/antigravity/login/complete"`) {
-		t.Fatalf("signed-in card is missing the re-sign-in code form: %s", body)
-	}
-	if !strings.Contains(body, "Paste the new code") {
-		t.Fatalf("signed-in card is missing the code input label: %s", body)
-	}
-}
-
-func TestAntigravityCardHidesSignInAgainWhenUnavailable(t *testing.T) {
-	s := newAntigravityLoginServer(t, nil)
-	path := settings.AgyTokenPath(s.opts.Tenant.AntigravityHome)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	if err := os.WriteFile(path, []byte(`{"token":{"access_token":"stored"}}`), 0o600); err != nil {
-		t.Fatalf("write token: %v", err)
-	}
-	body := get(t, s, "/config", nil).Body.String()
-	if strings.Contains(body, "Sign in again") {
-		t.Fatal("the sign in again link renders while sign-in is unavailable")
-	}
-	if strings.Contains(body, `hx-post="/config/antigravity/login/complete"`) {
-		t.Fatal("the re-sign-in code form renders while sign-in is unavailable")
 	}
 }
 

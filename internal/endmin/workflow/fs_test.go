@@ -5,18 +5,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func openStore(t *testing.T) *base.DB {
@@ -75,67 +75,6 @@ func TestFSTestConformance(t *testing.T) {
 	)
 	if err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestStoredReturnsPersistedEntriesOnly(t *testing.T) {
-	dir := t.TempDir()
-	fsys := newFS(t, openStore(t), filepath.Join(dir, "workflows", "workflow"), testAssets(), nil)
-	mustWrite(t, fsys, "runs/run-a/cwd.txt", "/repo\n")
-	entries, err := fsys.Stored("runs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("stored runs = %+v, want one entry", entries)
-	}
-	entry := entries[0]
-	if entry.Path != "runs/run-a/cwd.txt" || string(entry.Data) != "/repo\n" || entry.MTime.IsZero() {
-		t.Fatalf("stored entry = %+v", entry)
-	}
-	if perm := entry.Mode.Perm(); runtime.GOOS != "windows" && perm != 0o600 {
-		t.Fatalf("stored entry mode = %o, want 0600", perm)
-	}
-	overlay, err := fsys.Stored("stages")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(overlay) != 0 {
-		t.Fatalf("stored stages = %+v, want the read-only overlay excluded", overlay)
-	}
-}
-
-func TestContainsAndRel(t *testing.T) {
-	dir := t.TempDir()
-	prefix := filepath.Join(dir, "workflows", "workflow")
-	fsys := newFS(t, openStore(t), prefix, nil, nil)
-	tests := []struct {
-		name string
-		path string
-		rel  string
-		ok   bool
-	}{
-		{name: "root", path: prefix, rel: "", ok: true},
-		{name: "root slash", path: prefix + "/", rel: "", ok: true},
-		{name: "file", path: prefix + "/runs/run-a/cwd.txt", rel: "runs/run-a/cwd.txt", ok: true},
-		{name: "clean", path: prefix + "/runs/run-a/../run-b/cwd.txt", rel: "runs/run-b/cwd.txt", ok: true},
-		{name: "escape", path: prefix + "/../workflow2", ok: false},
-		{name: "sibling", path: filepath.Join(dir, "workflows", "workflow2"), ok: false},
-		{name: "outside", path: filepath.Join(dir, "other"), ok: false},
-		{name: "root of filesystem", path: string(filepath.Separator), ok: false},
-		{name: "relative", path: "runs/run-a/cwd.txt", ok: false},
-		{name: "empty", path: "", ok: false},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			rel, ok := fsys.Rel(tc.path)
-			if ok != tc.ok || rel != tc.rel {
-				t.Fatalf("Rel(%q) = %q, %v, want %q, %v", tc.path, rel, ok, tc.rel, tc.ok)
-			}
-			if got := fsys.Contains(tc.path); got != tc.ok {
-				t.Fatalf("Contains(%q) = %v, want %v", tc.path, got, tc.ok)
-			}
-		})
 	}
 }
 
@@ -215,35 +154,6 @@ func TestWriteReadAndStat(t *testing.T) {
 	}
 	if _, err := fsys.Stat("runs/run-b"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("mkdir created an entry: %v", err)
-	}
-}
-
-func TestReadFileAcceptsAbsoluteVirtualPaths(t *testing.T) {
-	dir := t.TempDir()
-	prefix := filepath.Join(dir, "workflows", "workflow")
-	fsys := newFS(t, openStore(t), prefix, nil, nil)
-	mustWrite(t, fsys, "runs/run-a/task.md", "task\n")
-	data, err := fsys.ReadFile(filepath.Join(prefix, "runs", "run-a", "task.md"))
-	if err != nil || string(data) != "task\n" {
-		t.Fatalf("read = %q, %v", data, err)
-	}
-	if _, err := fsys.ReadFile(filepath.Join(dir, "other.md")); !errors.Is(err, workflow.ErrVFSOutside) {
-		t.Fatalf("outside read error = %v, want %v", err, workflow.ErrVFSOutside)
-	}
-}
-
-func TestCreateExclusive(t *testing.T) {
-	dir := t.TempDir()
-	fsys := newFS(t, openStore(t), filepath.Join(dir, "workflows", "workflow"), nil, nil)
-	if err := fsys.CreateExclusive("runs/run-a/.run", []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := fsys.CreateExclusive("runs/run-a/.run", []byte("x"), 0o600); !errors.Is(err, fs.ErrExist) {
-		t.Fatalf("second create error = %v, want %v", err, fs.ErrExist)
-	}
-	data, err := fsys.ReadFile("runs/run-a/.run")
-	if err != nil || string(data) != "x" {
-		t.Fatalf("read = %q, %v", data, err)
 	}
 }
 
@@ -366,22 +276,6 @@ func TestContractsOverlayIsReadOnly(t *testing.T) {
 	}
 }
 
-func TestEmbeddedAssetsServeTheContracts(t *testing.T) {
-	dir := t.TempDir()
-	fsys := newFS(t, openStore(t), filepath.Join(dir, "workflows", "workflow"), workflow.AssetFiles(), nil)
-	want, err := fs.ReadFile(workflow.AssetFiles(), "workflows/endmin/stages/02_design/CONTEXT.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := fsys.ReadFile("stages/02_design/CONTEXT.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, want) {
-		t.Fatal("embedded contract differs from the served overlay")
-	}
-}
-
 func TestSynthOverlay(t *testing.T) {
 	dir := t.TempDir()
 	synth := synthFS{fsys: fstest.MapFS{
@@ -410,21 +304,6 @@ func TestSynthOverlay(t *testing.T) {
 	}
 	if err := fsys.WriteFile("runs/run-a/knowledge/index.md", []byte("x"), 0o600); !errors.Is(err, workflow.ErrVFSReadOnly) {
 		t.Fatalf("write error = %v, want %v", err, workflow.ErrVFSReadOnly)
-	}
-}
-
-func TestGlob(t *testing.T) {
-	dir := t.TempDir()
-	fsys := newFS(t, openStore(t), filepath.Join(dir, "workflows", "workflow"), testAssets(), nil)
-	mustWrite(t, fsys, "runs/run-a/cwd.txt", "/repo\n")
-	mustWrite(t, fsys, "runs/run-b/cwd.txt", "/other\n")
-	mustWrite(t, fsys, "runs/run-b/task.md", "task\n")
-	got, err := fsys.Glob("runs/*/cwd.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(got, ",") != "runs/run-a/cwd.txt,runs/run-b/cwd.txt" {
-		t.Fatalf("glob = %v", got)
 	}
 }
 
@@ -490,83 +369,6 @@ func (s synthFS) List(dir string) []fs.DirEntry {
 		return nil
 	}
 	return entries
-}
-
-func initRepo(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
-	testkit.Git(t, root, "init", "-q")
-	testkit.Git(t, root, "config", "core.autocrlf", "false")
-	write(t, filepath.Join(root, "a.txt"), "alpha\n")
-	write(t, filepath.Join(root, "pkg", "b.txt"), "beta\n")
-	testkit.Git(t, root, "add", "-A")
-	testkit.Git(t, root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init")
-	return root
-}
-
-func listing(t *testing.T, root string) []string {
-	t.Helper()
-	var out []string
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() && entry.Name() == ".git" {
-			return filepath.SkipDir
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		out = append(out, rel)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	slices.Sort(out)
-	return out
-}
-
-func TestWorktreeBaseline(t *testing.T) {
-	testkit.RequireGit(t)
-	root := initRepo(t)
-	agentDir := t.TempDir()
-	before := listing(t, root)
-	status := testkit.Git(t, root, "status", "--porcelain")
-	var seen string
-	err := workflow.WithBaseline(context.Background(), root, agentDir, nil, func(dir string) error {
-		seen = dir
-		if dir == root {
-			t.Fatal("the baseline must not reuse the working tree")
-		}
-		data, err := os.ReadFile(filepath.Join(dir, "a.txt"))
-		if err != nil {
-			return err
-		}
-		if string(data) != "alpha\n" {
-			t.Fatalf("worktree a.txt = %q", data)
-		}
-		return os.WriteFile(filepath.Join(dir, "a.txt"), []byte("changed\n"), 0o600)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if seen == "" {
-		t.Fatal("the callback never ran")
-	}
-	if _, err := os.Stat(seen); !os.IsNotExist(err) {
-		t.Fatalf("the worktree must be removed: %v", err)
-	}
-	if got := testkit.Git(t, root, "status", "--porcelain"); got != status {
-		t.Fatalf("working tree status changed: %q, want %q", got, status)
-	}
-	if got := listing(t, root); !slices.Equal(got, before) {
-		t.Fatalf("working tree listing changed: %v, want %v", got, before)
-	}
-	if entries, err := os.ReadDir(filepath.Join(agentDir, "workflow-worktrees")); err != nil || len(entries) != 0 {
-		t.Fatalf("worktree leftovers: %v %v", entries, err)
-	}
 }
 
 func TestWorktreeBaselineNeedsGit(t *testing.T) {

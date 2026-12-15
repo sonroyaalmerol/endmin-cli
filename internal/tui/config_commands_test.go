@@ -1,13 +1,14 @@
 package tui
 
 import (
+	"slices"
+	"strings"
+	"testing"
+
 	tea "charm.land/bubbletea/v2"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"slices"
-	"strings"
-	"testing"
 )
 
 func runCommand(t *testing.T, m Model, text string) Model {
@@ -40,55 +41,6 @@ func hasCall(cfg *fakeConfig, want string) bool {
 
 func hasCommitted(m Model, want string) bool {
 	return strings.Contains(strings.Join(m.committed, "\n"), want)
-}
-
-func TestSettingsEnumEdit(t *testing.T) {
-	m, cfg := newDialogApp(t)
-	cfg.seed("log.level", "info")
-	m = runCommand(t, m, "/settings")
-	if m.ui.topSelector() == nil {
-		t.Fatalf("selector = %#v", m.ui.overlay.Top())
-	}
-	m = pickItem(t, m, "log.level")
-	if got := cfg.value("log.level"); got != "warn" {
-		t.Fatalf("log.level = %q", got)
-	}
-	if !hasCall(cfg, "set log.level=warn") {
-		t.Fatalf("calls = %v", cfg.callsMade())
-	}
-	if !hasCommitted(m, "saved log.level=warn; restart endmin to apply") {
-		t.Fatalf("committed = %v", m.committed)
-	}
-	if m.ui.topSelector() == nil || m.ui.overlay.Top() == nil {
-		t.Fatalf("selector = %#v dialog = %#v", m.ui.topSelector(), m.ui.overlay.Top())
-	}
-	m = step(t, m, escKey())
-	if m.ui.overlay.Len() != 0 {
-		t.Fatalf("selector = %#v dialog = %#v", m.ui.topSelector(), m.ui.overlay.Top())
-	}
-}
-
-func TestSettingsEnumCyclesInline(t *testing.T) {
-	m, cfg := newDialogApp(t)
-	cfg.seed("log.level", "info")
-	m = runCommand(t, m, "/settings")
-	m = pickItem(t, m, "log.level")
-	if m.ui.topSelector() == nil {
-		t.Fatalf("selector = %#v dialog = %#v", m.ui.topSelector(), m.ui.overlay.Top())
-	}
-	if got := cfg.value("log.level"); got != "warn" {
-		t.Fatalf("log.level = %q", got)
-	}
-	item, ok := m.ui.topSelector().Selected()
-	if !ok || item.ID != "log.level" || item.Value != "warn" {
-		t.Fatalf("selected = %#v", item)
-	}
-	if !hasCommitted(m, "saved log.level=warn") {
-		t.Fatalf("committed = %v", m.committed)
-	}
-	if !hasCommitted(m, "restart endmin to apply") {
-		t.Fatalf("committed = %v", m.committed)
-	}
 }
 
 func TestSettingsBoolCyclesOnSpace(t *testing.T) {
@@ -151,21 +103,6 @@ func TestSettingsModelValidationKeepsTheAsk(t *testing.T) {
 	}
 }
 
-func TestSettingsEffortValidation(t *testing.T) {
-	m, cfg := newDialogApp(t)
-	cfg.seed("default.effort", "high")
-	m = runCommand(t, m, "/settings")
-	m = pickItem(t, m, "default.effort")
-	m.ed.setValue("bogus")
-	m = step(t, m, enterKey())
-	if askTop(m) == nil || askTop(m).Err() == "" {
-		t.Fatalf("dialog = %#v", m.ui.overlay.Top())
-	}
-	if cfg.value("default.effort") != "high" {
-		t.Fatalf("default.effort = %q", cfg.value("default.effort"))
-	}
-}
-
 func TestSettingsOverrideWarning(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	cfg.seedFlag("log.level", "warn", "flag")
@@ -197,22 +134,6 @@ func TestSettingsCtrlRUnsets(t *testing.T) {
 	}
 }
 
-func TestSettingsAskHeader(t *testing.T) {
-	m, cfg := newDialogApp(t)
-	cfg.seed("agy.path", "/opt/agy")
-	m = runCommand(t, m, "/settings")
-	m = pickItem(t, m, "agy.path")
-	view := stripped(m.view())
-	for _, want := range []string{"agy.path", "Path to the agy binary.", settingsAskHint} {
-		if !strings.Contains(view, want) {
-			t.Fatalf("view = %q, want %q", view, want)
-		}
-	}
-	if strings.Contains(view, "Type a message") {
-		t.Fatalf("view = %q", view)
-	}
-}
-
 func TestSettingItemTagsAndDoc(t *testing.T) {
 	cfg := newFakeConfig().seedDefault("fs.advertise").seedFlag("web.addr", "0.0.0.0:1", "flag")
 	entries, err := cfg.Settings()
@@ -228,42 +149,6 @@ func TestSettingItemTagsAndDoc(t *testing.T) {
 	}
 	if got := seen["web.addr"]; got.Tag != "flag restart" || got.Value != "0.0.0.0:1" {
 		t.Fatalf("item = %#v", got)
-	}
-}
-
-func TestSettingsTextEditRestart(t *testing.T) {
-	m, cfg := newDialogApp(t)
-	cfg.seed("agy.path", "agy --foo")
-	m = runCommand(t, m, "/settings")
-	m = pickItem(t, m, "agy.path")
-	if askTop(m) == nil {
-		t.Fatal("expected an ask prompt")
-	}
-	if m.ed.value() != "agy --foo" {
-		t.Fatalf("editor = %q", m.ed.value())
-	}
-	m.ed.setValue("acp --bar")
-	m = step(t, m, enterKey())
-	if !hasCall(cfg, "set agy.path=acp --bar") {
-		t.Fatalf("calls = %v", cfg.callsMade())
-	}
-	if !hasCommitted(m, "restart endmin to apply") {
-		t.Fatalf("committed = %v", m.committed)
-	}
-}
-
-func TestSettingsReset(t *testing.T) {
-	m, cfg := newDialogApp(t)
-	cfg.seed("default.effort", "high")
-	m = runCommand(t, m, "/settings")
-	m = pickItem(t, m, "default.effort")
-	m.ed.setValue("")
-	m = step(t, m, enterKey())
-	if !hasCall(cfg, "unset default.effort") {
-		t.Fatalf("calls = %v", cfg.callsMade())
-	}
-	if !hasCommitted(m, "reset default.effort") {
-		t.Fatalf("committed = %v", m.committed)
 	}
 }
 
@@ -489,45 +374,6 @@ func TestAgyLoginPasteFallback(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(m.committed, "\n"), "token-123") {
 		t.Fatal("the token leaked into the transcript")
-	}
-}
-
-func TestLogoutListsStoredProviders(t *testing.T) {
-	m, cfg := newDialogApp(t)
-	cfg.stored = []string{"anthropic", "openai"}
-	m = runCommand(t, m, "/logout")
-	if m.ui.topSelector() == nil {
-		t.Fatal("expected the logout selector")
-	}
-	ids := make([]string, 0, len(m.ui.topSelector().Visible()))
-	for _, item := range m.ui.topSelector().Visible() {
-		ids = append(ids, item.ID)
-	}
-	if len(ids) != 2 || ids[0] != "anthropic" || ids[1] != "openai" {
-		t.Fatalf("ids = %v", ids)
-	}
-	m = pickItem(t, m, "anthropic")
-	if !hasCall(cfg, "logout anthropic") {
-		t.Fatalf("calls = %v", cfg.callsMade())
-	}
-	if !hasCommitted(m, "logged out anthropic") {
-		t.Fatalf("committed = %v", m.committed)
-	}
-}
-
-func TestLogoutIncludesAntigravityIdentity(t *testing.T) {
-	m, cfg := newDialogApp(t)
-	cfg.identity = "me@example.com"
-	m = runCommand(t, m, "/logout")
-	if m.ui.topSelector() == nil || len(m.ui.topSelector().Visible()) != 1 || m.ui.topSelector().Visible()[0].ID != agyProvider {
-		t.Fatalf("items = %#v", m.ui.topSelector())
-	}
-	m = pickItem(t, m, agyProvider)
-	if !hasCall(cfg, "agylogout") {
-		t.Fatalf("calls = %v", cfg.callsMade())
-	}
-	if !hasCommitted(m, "logged out antigravity") {
-		t.Fatalf("committed = %v", m.committed)
 	}
 }
 

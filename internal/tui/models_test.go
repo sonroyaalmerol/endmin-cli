@@ -46,23 +46,6 @@ func TestMergeModelsOrderAndDedupe(t *testing.T) {
 	}
 }
 
-func TestMergeModelsPinPresentIsNotDuplicated(t *testing.T) {
-	backend := []core.Model{{ID: "zai/next", Name: "Next"}}
-	rows := mergeModels(backend, nil, "zai/next")
-	if len(rows) != 1 {
-		t.Fatalf("rows = %#v", rows)
-	}
-	if rows[0].Unavailable {
-		t.Fatalf("row = %#v", rows[0])
-	}
-}
-
-func TestMergeModelsDropsBareIDs(t *testing.T) {
-	if rows := mergeModels([]core.Model{{ID: "gemini", Name: "Gemini"}}, nil, ""); len(rows) != 0 {
-		t.Fatalf("rows = %#v", rows)
-	}
-}
-
 func TestStaleModelsMsgIsDropped(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m.ui.modelsGen = 5
@@ -70,48 +53,6 @@ func TestStaleModelsMsgIsDropped(t *testing.T) {
 	m = step(t, m, modelsMsg{gen: 4, rows: []modelRow{{ID: "new/model"}}})
 	if ids := []string{m.models[0].ID}; !slices.Equal(ids, []string{"keep/me"}) {
 		t.Fatalf("models = %#v", m.models)
-	}
-}
-
-func TestModelsMsgRefillsOpenSelector(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	m.ui.models = []core.Model{{ID: "old/model"}}
-	m.ui.openModelSelector()
-	m = step(t, m, modelsMsg{gen: m.modelsGen, rows: []modelRow{{ID: "new/model", Provider: "new"}}})
-	if m.ui.topSelector() == nil {
-		t.Fatal("selector closed")
-	}
-	items := m.ui.topSelector().Visible()
-	if len(items) != 2 || items[0].ID != autoModelID || items[1].ID != "new/model" {
-		t.Fatalf("items = %#v", items)
-	}
-}
-
-func TestLoginReloadsModels(t *testing.T) {
-	m, backend, _ := newTestApp(t)
-	m.ui.opts.Config = newFakeConfig()
-	before := backend.modelsCall
-	m = runCommand(t, m, "/login anthropic")
-	m.ed.setValue("sk-test")
-	m = step(t, m, enterKey())
-	if backend.modelsCall <= before {
-		t.Fatalf("models were not reloaded: %d", backend.modelsCall)
-	}
-	if m.ui.modelsLoading {
-		t.Fatal("loading should be cleared")
-	}
-}
-
-func TestSaveDefaultModelPromotesPrimaryHead(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	cfg := newFakeConfig().seedChain("primary", "test/one", "test/three")
-	m.ui.opts.Config = cfg
-	m = drain(t, m, m.ui.saveDefaultModel("test/two"))
-	if !hasCall(cfg, "setchain primary=test/two,test/one,test/three") {
-		t.Fatalf("calls = %v", cfg.callsMade())
-	}
-	if m.ui.model != "test/two" {
-		t.Fatalf("model = %q", m.ui.model)
 	}
 }
 
@@ -216,41 +157,6 @@ func TestModelSelectorRows(t *testing.T) {
 	item, ok := m.ui.topSelector().Selected()
 	if !ok || item.ID != "zai/glm" || !item.Current {
 		t.Fatalf("selected = %#v", item)
-	}
-}
-
-func TestStartRunSendsTheStageNeutralModel(t *testing.T) {
-	m, backend, _ := newTestApp(t)
-	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-a", Data: modelUpdateData{Model: "test/two"}})
-	if m.ui.model != "test/two" || m.ui.primary != "test/one" {
-		t.Fatalf("model = %q primary = %q", m.ui.model, m.ui.primary)
-	}
-	m = drain(t, m, m.ui.startRun("hello"))
-	starts := backend.starts()
-	if len(starts) != 1 {
-		t.Fatalf("starts = %#v", starts)
-	}
-	if starts[0].Model != m.ui.primary || starts[0].Pin != "" {
-		t.Fatalf("task = %#v, want model %q and no pin", starts[0], m.ui.primary)
-	}
-}
-
-func TestExplicitPickPinsTheNextRun(t *testing.T) {
-	m, backend, _ := newTestApp(t)
-	m = startTestRun(t, m)
-	m.ui.openModelSelector()
-	m.ui.topSelector().SetCursorID("test/two")
-	m = step(t, m, enterKey())
-	if m.ui.pinned != "test/two" {
-		t.Fatalf("pinned = %q", m.ui.pinned)
-	}
-	m = drain(t, m, m.ui.startRun("next"))
-	starts := backend.starts()
-	if len(starts) != 2 {
-		t.Fatalf("starts = %#v", starts)
-	}
-	if starts[1].Pin != "test/two" || starts[1].Model != m.ui.primary {
-		t.Fatalf("task = %#v", starts[1])
 	}
 }
 

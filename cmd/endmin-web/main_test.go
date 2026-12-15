@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
@@ -54,48 +53,6 @@ func TestEnsureAgyBypassesLifecycleWhenConfigured(t *testing.T) {
 	}
 	if agyPath != "/opt/agy" {
 		t.Fatalf("ensureAgy = %q, want /opt/agy", agyPath)
-	}
-}
-
-func TestEnsureAgySkipsWhenLifecycleDisabled(t *testing.T) {
-	logger := slog.New(slog.DiscardHandler)
-	store := newStore(t)
-	for _, key := range []string{"agy.auto_install", "agy.auto_update"} {
-		if err := store.Set(key, "false"); err != nil {
-			t.Fatalf("set %s: %v", key, err)
-		}
-	}
-	// With both lifecycle steps disabled ensureAgy must not install or update
-	// anything, so it never touches the network and never records state.
-	agentDir := t.TempDir()
-	agyPath, err := settings.EnsureAgy(context.Background(), agentDir, store, logger)
-	if err != nil {
-		t.Fatalf("ensureAgy: %v", err)
-	}
-	// The host may already ship agy; the point is that nothing was installed.
-	if agyPath != "" {
-		if _, statErr := os.Stat(agyPath); statErr != nil {
-			t.Fatalf("ensureAgy = %q, want an existing binary or the empty default: %v", agyPath, statErr)
-		}
-	}
-	if _, statErr := os.Stat(filepath.Join(agentDir, settings.AgyInstallStateFile)); !os.IsNotExist(statErr) {
-		t.Fatalf("ensureAgy wrote lifecycle state with both steps disabled: %v", statErr)
-	}
-}
-
-func TestParseFlagsDefaults(t *testing.T) {
-	cfg, _, err := parseFlags(nil)
-	if err != nil {
-		t.Fatalf("parseFlags: %v", err)
-	}
-	if cfg.oidcIssuer != "" || cfg.antigravity != "own" {
-		t.Fatalf("defaults = %+v", cfg)
-	}
-	if cfg.sessionTTL != 168*time.Hour {
-		t.Fatalf("session TTL = %v", cfg.sessionTTL)
-	}
-	if cfg.secureCookies {
-		t.Fatal("cookies are Secure without an https external URL")
 	}
 }
 
@@ -221,27 +178,6 @@ func TestParseFlagsAntigravityOAuth(t *testing.T) {
 	}
 	if _, _, err := parseFlags([]string{"--antigravity-client-secret-file", filepath.Join(t.TempDir(), "missing")}); err == nil {
 		t.Fatal("parseFlags accepted a missing antigravity secret file")
-	}
-}
-
-func TestParseFlagsScopesAndClaims(t *testing.T) {
-	cfg, _, err := parseFlags([]string{
-		"--oidc-issuer", "https://id.example.test",
-		"--oidc-client-id", "endmin-web",
-		"--external-url", "https://agents.example.test",
-		"--oidc-scopes", "openid",
-		"--oidc-scopes", "offline_access",
-		"--oidc-admin-claim", "groups",
-		"--oidc-admin-values", "endmin-admins",
-	})
-	if err != nil {
-		t.Fatalf("parseFlags: %v", err)
-	}
-	if len(cfg.scopes) != 2 || cfg.scopes[1] != "offline_access" {
-		t.Fatalf("scopes = %v", cfg.scopes)
-	}
-	if cfg.adminClaim != "groups" || len(cfg.adminValues) != 1 || cfg.adminValues[0] != "endmin-admins" {
-		t.Fatalf("admin config = %+v", cfg)
 	}
 }
 

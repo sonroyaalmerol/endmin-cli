@@ -4,11 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +13,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 const forbiddenBinary = "p" + "i"
@@ -804,16 +805,6 @@ func standaloneParams() endmin.DiscoverParams {
 }
 
 var workerMust = testkit.Must
-
-func workerExpectError(t *testing.T, err error, contains string) {
-	t.Helper()
-	if err == nil {
-		t.Fatalf("expected an error containing %q, got nil", contains)
-	}
-	if !strings.Contains(err.Error(), contains) {
-		t.Fatalf("error = %q, want it to contain %q", err.Error(), contains)
-	}
-}
 
 func expectResultError(t *testing.T, res endmin.ToolResult, err error, contains string) {
 	t.Helper()

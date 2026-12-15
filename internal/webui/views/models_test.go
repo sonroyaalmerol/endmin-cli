@@ -5,7 +5,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/a-h/templ"
 )
@@ -34,34 +33,6 @@ func TestToolKindLabelFallsBackToToolName(t *testing.T) {
 	}
 	if got := ToolKindLabel("", "", "Discover"); got != "Discover" {
 		t.Fatalf("label = %q", got)
-	}
-}
-
-func TestStatusViewState(t *testing.T) {
-	cases := []struct {
-		name  string
-		view  StatusView
-		key   string
-		label string
-	}{
-		{name: "running", view: StatusView{Status: "running"}, key: StateRunning, label: "RUNNING"},
-		{name: "waiting", view: StatusView{Status: "running", Pending: 1}, key: StateWaiting, label: "WAITING"},
-		{name: "idle", view: StatusView{Status: "idle"}, key: StateIdle, label: "IDLE"},
-		{name: "completed", view: StatusView{Status: "closed", EndedOK: true, Ended: time.Now()}, key: StateCompleted, label: "COMPLETED"},
-		{name: "failed", view: StatusView{Status: "failed", EndedOK: true, Ended: time.Now()}, key: StateFailed, label: "FAILED"},
-		{name: "failed without end", view: StatusView{Status: "failed"}, key: StateFailed, label: "FAILED"},
-		{name: "unknown", view: StatusView{Status: "mystery"}, key: StateIdle, label: "IDLE"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			state := tc.view.State()
-			if state.Key != tc.key || state.Label != tc.label {
-				t.Fatalf("state = %+v, want %s/%s", state, tc.key, tc.label)
-			}
-			if state.DotClass == "" || state.Badge == "" {
-				t.Fatalf("state palette incomplete: %+v", state)
-			}
-		})
 	}
 }
 

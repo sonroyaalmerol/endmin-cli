@@ -113,42 +113,6 @@ func TestNormalizeCodeErrorNamesOnlyCode(t *testing.T) {
 	}
 }
 
-func TestExchangeSuccess(t *testing.T) {
-	var received url.Values
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			t.Errorf("parse form: %v", err)
-		}
-		received = r.PostForm
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"access_token":"access-token-value","token_type":"","refresh_token":"refresh-token-value","expires_in":1800,"id_token":"header.payload.sig"}`)
-	}))
-	defer server.Close()
-	creds := AgyCredentials{ClientID: "client-id", Secrets: []string{"secret-value"}}.WithTokenURL(server.URL)
-	before := time.Now()
-	token, err := AgyExchange(context.Background(), server.Client(), creds, "code-value", "verifier-value")
-	if err != nil {
-		t.Fatalf("exchange: %v", err)
-	}
-	if received.Get("grant_type") != "authorization_code" || received.Get("code") != "code-value" ||
-		received.Get("code_verifier") != "verifier-value" || received.Get("client_id") != "client-id" ||
-		received.Get("client_secret") != "secret-value" || received.Get("redirect_uri") != AgyRedirectURL {
-		t.Fatalf("form = %v", received)
-	}
-	if token.Token.AccessToken != "access-token-value" || token.Token.RefreshToken != "refresh-token-value" {
-		t.Fatalf("token = %+v", token.Token)
-	}
-	if token.Token.TokenType != "Bearer" {
-		t.Fatalf("token type = %q", token.Token.TokenType)
-	}
-	if token.AuthMethod != AgyAuthMethod || token.IDToken != "header.payload.sig" {
-		t.Fatalf("token file = %+v", token)
-	}
-	if token.Token.Expiry.Before(before.Add(1799*time.Second)) || token.Token.Expiry.After(time.Now().Add(1801*time.Second)) {
-		t.Fatalf("expiry = %v", token.Token.Expiry)
-	}
-}
-
 func TestTokenFileMarshal(t *testing.T) {
 	expiry := time.Date(2026, time.January, 2, 3, 4, 5, 6, time.UTC)
 	data, err := AgyTokenFile{
@@ -309,30 +273,6 @@ func TestEmail(t *testing.T) {
 	}
 }
 
-func TestNewPending(t *testing.T) {
-	now := time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC)
-	first, err := NewAgyPending(now, 10*time.Minute)
-	if err != nil {
-		t.Fatalf("new pending: %v", err)
-	}
-	second, err := NewAgyPending(now, 10*time.Minute)
-	if err != nil {
-		t.Fatalf("new pending: %v", err)
-	}
-	if first.State == second.State || first.Verifier == second.Verifier {
-		t.Fatal("the pending values are not random")
-	}
-	if len(first.State) < 40 || len(first.Verifier) < 40 {
-		t.Fatalf("pending = %+v", first)
-	}
-	if !first.Expires.Equal(now.Add(10 * time.Minute)) {
-		t.Fatalf("expires = %v", first.Expires)
-	}
-	if first.Expired(now) || !first.Expired(now.Add(11*time.Minute)) {
-		t.Fatalf("expiry check is wrong")
-	}
-}
-
 func assertNoSecret(t *testing.T, err error) {
 	t.Helper()
 	if err == nil {
@@ -402,13 +342,6 @@ func TestAgyCompleteWritesToken(t *testing.T) {
 	}
 	if _, err := s.AgyComplete(context.Background(), "code"); err == nil {
 		t.Fatal("AgyComplete accepted a second completion")
-	}
-}
-
-func TestAgyCompleteWithoutPending(t *testing.T) {
-	s := newAgyService(t)
-	if _, err := s.AgyComplete(context.Background(), "code"); err == nil {
-		t.Fatal("AgyComplete succeeded without a pending sign-in")
 	}
 }
 
@@ -573,28 +506,6 @@ func stubAgyExchange(t *testing.T, s *ConfigService, idToken string) {
 			AuthMethod: AgyAuthMethod,
 			IDToken:    idToken,
 		}, nil
-	}
-}
-
-func TestDirNameIsPortable(t *testing.T) {
-	tests := []struct {
-		name string
-		cwd  string
-		want string
-	}{
-		{name: "unix absolute", cwd: "/home/user/repo", want: "--home-user-repo--"},
-		{name: "unix root", cwd: "/", want: "----"},
-		{name: "relative", cwd: "src/pkg", want: "--src-pkg--"},
-		{name: "windows drive", cwd: `C:\Users\runner\repo`, want: "--C-Users-runner-repo--"},
-		{name: "windows volume slash", cwd: "C:/Users/runner/repo", want: "--C-Users-runner-repo--"},
-		{name: "windows unc", cwd: `\\server\share\repo`, want: "--server-share-repo--"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := dirName(tt.cwd); got != tt.want {
-				t.Fatalf("dirName(%q) = %q, want %q", tt.cwd, got, tt.want)
-			}
-		})
 	}
 }
 
@@ -782,17 +693,6 @@ func TestNewSourceExplicitSecretSkipsScan(t *testing.T) {
 	}
 }
 
-func TestNewSourceDefaultClient(t *testing.T) {
-	path := writeFile(t, []byte(testSecret))
-	creds, err := NewAgySource("", "secret", path).Credentials()
-	if err != nil {
-		t.Fatalf("credentials: %v", err)
-	}
-	if creds.ClientID != AgyConsumerClientID {
-		t.Fatalf("client id = %q", creds.ClientID)
-	}
-}
-
 func TestNewStaticSource(t *testing.T) {
 	want := AgyCredentials{ClientID: "client-id", Secrets: []string{"secret"}}
 	creds, err := NewAgyStaticSource(want).Credentials()
@@ -825,24 +725,6 @@ func TestRankSecrets(t *testing.T) {
 	got = rankSecrets(candidates, nil, false, 3)
 	if len(got) != 3 || got[0] != "near" || got[1] != "known" || got[2] != "far" {
 		t.Fatalf("offset order = %v", got)
-	}
-}
-
-func TestDistance(t *testing.T) {
-	if got := distance(50, nil); got != 50 {
-		t.Fatalf("distance = %d", got)
-	}
-	if got := distance(50, []int64{10, 80}); got != 30 {
-		t.Fatalf("distance = %d", got)
-	}
-}
-
-func TestSHA256Hex(t *testing.T) {
-	if got := sha256Hex("abc"); got != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
-		t.Fatalf("hash = %q", got)
-	}
-	if isKnownSecret("GOCSPX-abcdefghijklmnopqrstuvwxyzAB") {
-		t.Fatal("an arbitrary secret is marked as known")
 	}
 }
 

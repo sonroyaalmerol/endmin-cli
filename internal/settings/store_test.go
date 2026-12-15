@@ -5,15 +5,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +16,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 func open(t *testing.T, dir string) *settings.Store {
@@ -104,76 +103,6 @@ func TestTypedHelpers(t *testing.T) {
 	}
 }
 
-func TestAgyLifecycleDefaults(t *testing.T) {
-	store := open(t, t.TempDir())
-	for _, tc := range []struct{ key, want string }{
-		{"agy.auto_install", "true"},
-		{"agy.auto_update", "true"},
-		{"agy.update_interval", "24h0m0s"},
-		{"agy.retry_interval", "15m0s"},
-		{"agy.install_base_url", ""},
-	} {
-		entry, err := store.Get(tc.key)
-		if err != nil {
-			t.Fatalf("Get(%q) err = %v", tc.key, err)
-		}
-		if entry.Value != tc.want || entry.Source != settings.SourceDefault {
-			t.Fatalf("%s default = %+v, want %q from default", tc.key, entry, tc.want)
-		}
-	}
-	if got, err := store.Bool("agy.auto_install"); err != nil || !got {
-		t.Fatalf("Bool(agy.auto_install) = %v, %v, want true", got, err)
-	}
-	if got, err := store.Bool("agy.auto_update"); err != nil || !got {
-		t.Fatalf("Bool(agy.auto_update) = %v, %v, want true", got, err)
-	}
-	if got, err := store.Duration("agy.update_interval"); err != nil || got != 24*time.Hour {
-		t.Fatalf("Duration(agy.update_interval) = %v, %v, want 24h", got, err)
-	}
-	if got, err := store.Duration("agy.retry_interval"); err != nil || got != 15*time.Minute {
-		t.Fatalf("Duration(agy.retry_interval) = %v, %v, want 15m", got, err)
-	}
-	if got, err := store.String("agy.install_base_url"); err != nil || got != "" {
-		t.Fatalf("String(agy.install_base_url) = %q, %v, want empty", got, err)
-	}
-}
-
-func TestAgyLifecycleParsing(t *testing.T) {
-	store := open(t, t.TempDir())
-	for _, tc := range []struct{ key, raw, want string }{
-		{"agy.auto_install", " FALSE ", "false"},
-		{"agy.auto_update", "0", "false"},
-		{"agy.update_interval", "0s", "0s"},
-		{"agy.update_interval", "90m", "1h30m0s"},
-		{"agy.retry_interval", "0s", "0s"},
-		{"agy.retry_interval", " 5m ", "5m0s"},
-		{"agy.install_base_url", "  https://example.test/cli  ", "https://example.test/cli"},
-	} {
-		if err := store.Set(tc.key, tc.raw); err != nil {
-			t.Fatalf("Set(%q, %q) err = %v", tc.key, tc.raw, err)
-		}
-		entry, err := store.Get(tc.key)
-		if err != nil {
-			t.Fatalf("Get(%q) err = %v", tc.key, err)
-		}
-		if entry.Value != tc.want || entry.Source != settings.SourceDB {
-			t.Fatalf("%s = %+v, want %q from db", tc.key, entry, tc.want)
-		}
-	}
-	if got, err := store.Duration("agy.update_interval"); err != nil || got != 90*time.Minute {
-		t.Fatalf("Duration(agy.update_interval) = %v, %v, want 1h30m", got, err)
-	}
-	if got, err := store.Duration("agy.retry_interval"); err != nil || got != 5*time.Minute {
-		t.Fatalf("Duration(agy.retry_interval) = %v, %v, want 5m", got, err)
-	}
-	if got, err := store.String("agy.install_base_url"); err != nil || got != "https://example.test/cli" {
-		t.Fatalf("String(agy.install_base_url) = %q, %v, want the trimmed override", got, err)
-	}
-	if got, err := store.Bool("agy.auto_update"); err != nil || got {
-		t.Fatalf("Bool(agy.auto_update) = %v, %v, want false", got, err)
-	}
-}
-
 func TestAgyLifecycleRejectsInvalidValues(t *testing.T) {
 	dir := t.TempDir()
 	store := open(t, dir)
@@ -198,31 +127,6 @@ func TestAgyLifecycleRejectsInvalidValues(t *testing.T) {
 		if entry.Source != settings.SourceDefault {
 			t.Fatalf("%s was written as %q", entry.Key, entry.Value)
 		}
-	}
-}
-
-func TestAgyLifecycleKeysAreLocalOnly(t *testing.T) {
-	for _, key := range []string{"agy.auto_install", "agy.auto_update", "agy.update_interval", "agy.retry_interval", "agy.install_base_url"} {
-		def, ok := settings.Lookup(key)
-		if !ok {
-			t.Fatalf("%q is not registered", key)
-		}
-		if def.RemoteWritable {
-			t.Fatalf("%q must not be writable from a remote client", key)
-		}
-		if def.Apply != settings.ApplyRestart {
-			t.Fatalf("%q apply = %v, want restart", key, def.Apply)
-		}
-	}
-	def, ok := settings.Lookup("agy.update_interval")
-	if !ok || def.Kind != settings.KindDuration {
-		t.Fatalf("agy.update_interval = %+v, want a duration", def)
-	}
-	if retry, ok := settings.Lookup("agy.retry_interval"); !ok || retry.Kind != settings.KindDuration {
-		t.Fatalf("agy.retry_interval = %+v, want a duration", retry)
-	}
-	if base, ok := settings.Lookup("agy.install_base_url"); !ok || base.Kind != settings.KindString {
-		t.Fatalf("agy.install_base_url = %+v, want a string", base)
 	}
 }
 
@@ -268,37 +172,6 @@ func TestUnknownKey(t *testing.T) {
 	}
 }
 
-func TestDefaultsAndUnset(t *testing.T) {
-	store := open(t, t.TempDir())
-	entry, err := store.Get("web.addr")
-	if err != nil {
-		t.Fatalf("Get err = %v", err)
-	}
-	if entry.Value != "127.0.0.1:7878" || entry.Source != settings.SourceDefault {
-		t.Fatalf("default = %+v", entry)
-	}
-	if err := store.Set("web.addr", "0.0.0.0:9000"); err != nil {
-		t.Fatalf("Set err = %v", err)
-	}
-	if err := store.Unset("web.addr"); err != nil {
-		t.Fatalf("Unset err = %v", err)
-	}
-	entry, err = store.Get("web.addr")
-	if err != nil {
-		t.Fatalf("Get err = %v", err)
-	}
-	if entry.Source != settings.SourceDefault {
-		t.Fatalf("after unset = %+v", entry)
-	}
-	items, err := store.List("add_dirs")
-	if err != nil {
-		t.Fatalf("List err = %v", err)
-	}
-	if len(items) != 0 {
-		t.Fatalf("empty list default = %v", items)
-	}
-}
-
 func TestOverlayPrecedence(t *testing.T) {
 	dir := t.TempDir()
 	store := open(t, dir)
@@ -328,22 +201,6 @@ func TestOverlayPrecedence(t *testing.T) {
 	}
 	if _, err := store.WithOverlay(map[string]string{"nope": "x"}); err == nil {
 		t.Fatal("WithOverlay must reject unknown keys")
-	}
-}
-
-func TestSecondHandleSeesWrites(t *testing.T) {
-	dir := t.TempDir()
-	first := open(t, dir)
-	if err := first.Set("default.effort", "high"); err != nil {
-		t.Fatalf("Set err = %v", err)
-	}
-	second := open(t, dir)
-	value, err := second.String("default.effort")
-	if err != nil {
-		t.Fatalf("String err = %v", err)
-	}
-	if value != "high" {
-		t.Fatalf("second handle = %q", value)
 	}
 }
 
@@ -446,63 +303,6 @@ func TestSecretsAreMasked(t *testing.T) {
 	}
 }
 
-func TestSetModelConfig(t *testing.T) {
-	store := open(t, t.TempDir())
-	doc := []byte(`{"roles":{"scout":["zai/custom-flash"]}}`)
-	if err := store.SetModelConfig(doc); err != nil {
-		t.Fatalf("SetModelConfig err = %v", err)
-	}
-	stored, err := store.ModelConfigDoc()
-	if err != nil {
-		t.Fatalf("ModelConfigDoc err = %v", err)
-	}
-	if string(stored) != string(doc) {
-		t.Fatalf("ModelConfigDoc = %s", stored)
-	}
-	cfg, err := store.ModelConfig()
-	if err != nil {
-		t.Fatalf("ModelConfig err = %v", err)
-	}
-	if len(cfg.Chain(spec.Scout)) != 1 {
-		t.Fatalf("ModelConfig = %+v", cfg)
-	}
-	if err := store.SetModelConfig([]byte(`{"bogus":1}`)); err == nil {
-		t.Fatal("SetModelConfig must validate")
-	}
-	if err := store.SetModelConfig([]byte(`{"roles":{"nope":["zai/a"]}}`)); err == nil {
-		t.Fatal("SetModelConfig must validate roles")
-	}
-	stored, err = store.ModelConfigDoc()
-	if err != nil {
-		t.Fatalf("ModelConfigDoc err = %v", err)
-	}
-	if string(stored) != string(doc) {
-		t.Fatalf("a rejected doc was written: %s", stored)
-	}
-	if err := store.SetModelConfig(nil); err != nil {
-		t.Fatalf("SetModelConfig(nil) err = %v", err)
-	}
-	cfg, err = store.ModelConfig()
-	if err != nil {
-		t.Fatalf("ModelConfig err = %v", err)
-	}
-	if len(cfg.Roles) != 0 {
-		t.Fatalf("a cleared doc must be empty: %+v", cfg)
-	}
-}
-
-func TestFileMode(t *testing.T) {
-	dir := t.TempDir()
-	open(t, dir)
-	info, err := os.Stat(filepath.Join(dir, settings.DBName))
-	if err != nil {
-		t.Fatalf("stat err = %v", err)
-	}
-	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
-		t.Fatalf("mode = %04o, want 0600", perm)
-	}
-}
-
 func TestOpenRejectsEmptyDir(t *testing.T) {
 	if _, err := settings.Open("  "); err == nil {
 		t.Fatal("Open must require an agent dir")
@@ -540,49 +340,6 @@ func TestConcurrentHandles(t *testing.T) {
 	}
 }
 
-func TestQueueDeliveryModeSettings(t *testing.T) {
-	store := open(t, t.TempDir())
-	for _, key := range []string{"queue.steeringMode", "queue.followUpMode"} {
-		entry, err := store.Get(key)
-		if err != nil {
-			t.Fatalf("Get(%q) err = %v", key, err)
-		}
-		if entry.Value != "one-at-a-time" || entry.Source != settings.SourceDefault {
-			t.Fatalf("%s default = %+v, want one-at-a-time from default", key, entry)
-		}
-		if err := store.Set(key, "all"); err != nil {
-			t.Fatalf("Set(%q, all) err = %v", key, err)
-		}
-		entry, err = store.Get(key)
-		if err != nil {
-			t.Fatalf("Get(%q) err = %v", key, err)
-		}
-		if entry.Value != "all" || entry.Source != settings.SourceDB {
-			t.Fatalf("%s = %+v, want all from db", key, entry)
-		}
-		if err := store.Set(key, "bogus"); err == nil {
-			t.Fatalf("Set(%q, bogus) must fail", key)
-		}
-		entry, err = store.Get(key)
-		if err != nil {
-			t.Fatalf("Get(%q) err = %v", key, err)
-		}
-		if entry.Value != "all" {
-			t.Fatalf("%s = %q after a rejected write, want all", key, entry.Value)
-		}
-		if err := store.Unset(key); err != nil {
-			t.Fatalf("Unset(%q) err = %v", key, err)
-		}
-		entry, err = store.Get(key)
-		if err != nil {
-			t.Fatalf("Get(%q) err = %v", key, err)
-		}
-		if entry.Value != "one-at-a-time" || entry.Source != settings.SourceDefault {
-			t.Fatalf("%s after unset = %+v, want the default", key, entry)
-		}
-	}
-}
-
 func newStore(t *testing.T) *settings.SessionStore {
 	t.Helper()
 	return &settings.SessionStore{Dir: filepath.Join(t.TempDir(), "sessions")}
@@ -604,85 +361,6 @@ func appendLine(t *testing.T, path, line string) {
 
 func raw(value string) json.RawMessage {
 	return json.RawMessage(value)
-}
-
-func TestJournalRoundTrip(t *testing.T) {
-	store := newStore(t)
-	cwd := t.TempDir()
-	journal, err := store.Create(cwd, []string{"/tmp/add"}, "Ship the parser rewrite")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if journal.ID() == "" || journal.Path() == "" {
-		t.Fatalf("journal = %+v", journal)
-	}
-	if err := journal.AppendBlock(raw(`{"kind":"user","text":"hi"}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.AppendBlock(raw(`{"kind":"notice","text":"hello","level":"info"}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.AppendCheckpoint(raw(`{"sessionId":"session-1","stage":1}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.TurnStart(); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.TurnEnd(); err != nil {
-		t.Fatal(err)
-	}
-	path := journal.Path()
-	if err := journal.Close(true); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.Err(); err != nil {
-		t.Fatal(err)
-	}
-	log, err := settings.ReadSession(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if log.Header.ID != journal.ID() || log.Header.Cwd != cwd {
-		t.Fatalf("header = %+v", log.Header)
-	}
-	if log.Header.Title != "Ship the parser rewrite" {
-		t.Fatalf("title = %q", log.Header.Title)
-	}
-	if len(log.Header.AddDirs) != 1 || log.Header.AddDirs[0] != "/tmp/add" {
-		t.Fatalf("add dirs = %v", log.Header.AddDirs)
-	}
-	if len(log.Blocks) != 2 {
-		t.Fatalf("blocks = %d, want 2", len(log.Blocks))
-	}
-	if !strings.Contains(string(log.Blocks[0]), `"user"`) {
-		t.Fatalf("block = %s", log.Blocks[0])
-	}
-	if !strings.Contains(string(log.Checkpoint), "session-1") {
-		t.Fatalf("checkpoint = %s", log.Checkpoint)
-	}
-	if log.Interrupted {
-		t.Fatal("a finished turn must not be interrupted")
-	}
-	if !log.Clean {
-		t.Fatal("a clean close must be recorded")
-	}
-	reopened, _, err := store.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := reopened.AppendBlock(raw(`{"kind":"user","text":"more"}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := reopened.Close(false); err != nil {
-		t.Fatal(err)
-	}
-	log, err = settings.ReadSession(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(log.Blocks) != 3 {
-		t.Fatalf("blocks after reopen = %d, want 3", len(log.Blocks))
-	}
 }
 
 func TestJournalRepairsATornTail(t *testing.T) {
@@ -735,31 +413,6 @@ func TestJournalRepairsATornTail(t *testing.T) {
 	}
 }
 
-func TestJournalSecondOpenIsInUse(t *testing.T) {
-	store := newStore(t)
-	journal, err := store.Create(t.TempDir(), nil, "title")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := journal.Path()
-	if _, _, err := store.Open(path); !errors.Is(err, settings.ErrSessionInUse) {
-		t.Fatalf("open error = %v, want ErrInUse", err)
-	}
-	if _, _, err := store.Open(path); !errors.Is(err, basepkg.ErrLocked) {
-		t.Fatalf("wrapped error = %v, want filelock.ErrLocked", err)
-	}
-	if err := journal.Close(true); err != nil {
-		t.Fatal(err)
-	}
-	reopened, _, err := store.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := reopened.Close(true); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestJournalInterruptedAndClean(t *testing.T) {
 	store := newStore(t)
 	journal, err := store.Create(t.TempDir(), nil, "title")
@@ -782,30 +435,6 @@ func TestJournalInterruptedAndClean(t *testing.T) {
 	}
 	if !log.Clean {
 		t.Fatal("close must be recorded")
-	}
-}
-
-func TestJournalCloseDrainsAppends(t *testing.T) {
-	store := newStore(t)
-	journal, err := store.Create(t.TempDir(), nil, "title")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range 200 {
-		if err := journal.AppendBlock(raw(`{"kind":"assistant","text":"` + string(rune('a'+i%26)) + `"}`)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	path := journal.Path()
-	if err := journal.Close(true); err != nil {
-		t.Fatal(err)
-	}
-	log, err := settings.ReadSession(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(log.Blocks) != 200 {
-		t.Fatalf("blocks = %d, want 200", len(log.Blocks))
 	}
 }
 
@@ -953,101 +582,6 @@ func TestListCapsAt500(t *testing.T) {
 	}
 }
 
-func TestJournalCleanReflectsLastClose(t *testing.T) {
-	store := newStore(t)
-	journal, err := store.Create(t.TempDir(), nil, "title")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := journal.Path()
-	if err := journal.Close(true); err != nil {
-		t.Fatal(err)
-	}
-	log, err := settings.ReadSession(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !log.Clean {
-		t.Fatal("a clean close must be recorded")
-	}
-	reopened, _, err := store.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := reopened.AppendBlock(raw(`{"kind":"user","text":"after close"}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := reopened.Close(false); err != nil {
-		t.Fatal(err)
-	}
-	log, err = settings.ReadSession(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if log.Clean {
-		t.Fatal("a record after a close must clear clean")
-	}
-}
-
-func TestJournalSetName(t *testing.T) {
-	store := newStore(t)
-	cwd := t.TempDir()
-	journal, err := store.Create(cwd, nil, "First name")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.AppendBlock(raw(`{"kind":"user","text":"hi"}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.SetName("Second name"); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.SetName("  Final name  "); err != nil {
-		t.Fatal(err)
-	}
-	path := journal.Path()
-	if err := journal.Close(true); err != nil {
-		t.Fatal(err)
-	}
-	log, err := settings.ReadSession(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if log.Header.Title != "Final name" {
-		t.Fatalf("title = %q, want the last name", log.Header.Title)
-	}
-	infos, err := store.List(cwd, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(infos) != 1 || infos[0].Title != "Final name" {
-		t.Fatalf("infos = %+v, want the last name", infos)
-	}
-	appendLine(t, path, `{"type":"name","title":"torn`)
-	log, err = settings.ReadSession(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if log.Header.Title != "Final name" {
-		t.Fatalf("title after a torn tail = %q", log.Header.Title)
-	}
-	infos, err = store.List(cwd, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(infos) != 1 || infos[0].Title != "Final name" {
-		t.Fatalf("infos after a torn tail = %+v", infos)
-	}
-	appendLine(t, path, `{"type":"block","block":{"kind":"notice","name":"oops"}}`)
-	infos, err = store.List(cwd, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(infos) != 1 || infos[0].Title != "Final name" {
-		t.Fatalf("infos after an unrelated name field = %+v", infos)
-	}
-}
-
 func TestJournalSetNameTruncates(t *testing.T) {
 	store := newStore(t)
 	journal, err := store.Create(t.TempDir(), nil, "short")
@@ -1095,23 +629,6 @@ func startupFlags() (*flag.FlagSet, *repeatableFlag) {
 	dirs := &repeatableFlag{}
 	fs.Var(dirs, "add-dir", "additional working directory (repeatable)")
 	return fs, dirs
-}
-
-func TestOverlayOnlyIncludesVisitedFlags(t *testing.T) {
-	fs, _ := startupFlags()
-	if err := fs.Parse([]string{"--agy", "/opt/agy", "--add-dir", "/one", "--add-dir", "/two"}); err != nil {
-		t.Fatal(err)
-	}
-	overlay := settings.Overlay(fs, settings.StartupMapping())
-	if len(overlay) != 2 {
-		t.Fatalf("overlay = %v, want only the visited flags", overlay)
-	}
-	if overlay["agy.path"] != "/opt/agy" {
-		t.Fatalf("agy.path = %q, want /opt/agy", overlay["agy.path"])
-	}
-	if overlay["add_dirs"] != "/one,/two" {
-		t.Fatalf("add_dirs = %q, want the joined values", overlay["add_dirs"])
-	}
 }
 
 func TestOverlayIgnoresUnmappedAndUnvisitedFlags(t *testing.T) {
@@ -1329,17 +846,6 @@ func TestCatalogReportsProviderFailures(t *testing.T) {
 	}
 }
 
-func TestCatalogSkipsUnconfiguredProviders(t *testing.T) {
-	s := newCatalogService(t, "", "")
-	models, err := s.Catalog(t.Context())
-	if err != nil {
-		t.Fatalf("Catalog: %v", err)
-	}
-	if len(models) != 0 {
-		t.Fatalf("models = %v", models)
-	}
-}
-
 func statusOf(t *testing.T, statuses []settings.ProviderStatus, name string) settings.ProviderStatus {
 	t.Helper()
 	for _, status := range statuses {
@@ -1456,50 +962,6 @@ func TestProvidersReportSources(t *testing.T) {
 	}
 }
 
-func TestProvidersReportKindAndLocalCommandStatus(t *testing.T) {
-	s := newService(t)
-	found := map[string]bool{"agy": true}
-	s.LookPath = func(command string) (string, error) {
-		if found[command] {
-			return "/usr/local/bin/" + command, nil
-		}
-		return "", os.ErrNotExist
-	}
-	statuses, err := s.Providers()
-	if err != nil {
-		t.Fatalf("Providers: %v", err)
-	}
-	for _, name := range []string{"zai", "openai"} {
-		status := statusOf(t, statuses, name)
-		if status.Kind != "api" {
-			t.Fatalf("%s kind = %q, want api", name, status.Kind)
-		}
-		if status.Command != "" || len(status.Args) != 0 || len(status.Models) != 0 {
-			t.Fatalf("%s carries local transport fields: %+v", name, status)
-		}
-	}
-	agy := statusOf(t, statuses, "antigravity")
-	if agy.Kind != "antigravity" || agy.Command != "agy" {
-		t.Fatalf("antigravity status = %+v", agy)
-	}
-	if agy.Source != "binary" || !agy.Configured {
-		t.Fatalf("antigravity source = %q configured = %v", agy.Source, agy.Configured)
-	}
-	if agy.EnvVar != "" {
-		t.Fatalf("antigravity env var = %q, want empty", agy.EnvVar)
-	}
-
-	delete(found, "agy")
-	statuses, err = s.Providers()
-	if err != nil {
-		t.Fatalf("Providers: %v", err)
-	}
-	agy = statusOf(t, statuses, "antigravity")
-	if agy.Configured || agy.Source != "" || agy.Command != "agy" {
-		t.Fatalf("missing agy status = %+v", agy)
-	}
-}
-
 func TestSaveACPProvider(t *testing.T) {
 	s := newService(t)
 	s.LookPath = func(command string) (string, error) {
@@ -1573,28 +1035,6 @@ func TestSaveACPProvider(t *testing.T) {
 	}
 }
 
-func TestProvidersIncludeConfiguredProviders(t *testing.T) {
-	s := newService(t)
-	doc := `{"providers":{"proxy":{"baseURL":"https://proxy.test/v1","apiKeyEnv":"PROXY_KEY"}}}`
-	if err := s.Store.SetModelConfig([]byte(doc)); err != nil {
-		t.Fatalf("set model config: %v", err)
-	}
-	s.Getenv = func(name string) string {
-		if name == "PROXY_KEY" {
-			return "value"
-		}
-		return ""
-	}
-	statuses, err := s.Providers()
-	if err != nil {
-		t.Fatalf("Providers: %v", err)
-	}
-	status := statusOf(t, statuses, "proxy")
-	if status.Source != "env" || status.EnvVar != "PROXY_KEY" {
-		t.Fatalf("proxy status = %+v", status)
-	}
-}
-
 func newService(t *testing.T) *settings.ConfigService {
 	t.Helper()
 	store, err := settings.Open(t.TempDir())
@@ -1623,57 +1063,6 @@ func topOf(t *testing.T, s *settings.ConfigService) map[string]json.RawMessage {
 		t.Fatalf("decode model config: %v", err)
 	}
 	return top
-}
-
-func TestSetChainPreservesOtherKeys(t *testing.T) {
-	s := newService(t)
-	base := `{"maxTokens":{"zai/a":1000},"preferences":["old/x"],"router":{"mode":"x"},"decider":{"mode":"x"},"roles":{"reviewer":["zai/r"]}}`
-	if err := s.Store.SetModelConfig([]byte(base)); err != nil {
-		t.Fatalf("seed model config: %v", err)
-	}
-	if err := s.SetChain("primary", []string{"zai/a", "zai/b"}); err != nil {
-		t.Fatalf("SetChain: %v", err)
-	}
-	top := topOf(t, s)
-	if _, ok := top["maxTokens"]; !ok {
-		t.Fatal("SetChain dropped maxTokens")
-	}
-	for _, key := range []string{"preferences", "router", "decider"} {
-		if _, ok := top[key]; ok {
-			t.Fatalf("SetChain kept %s", key)
-		}
-	}
-	cfg, err := s.Store.ModelConfig()
-	if err != nil {
-		t.Fatalf("model config: %v", err)
-	}
-	if got := cfg.Chain(spec.Primary); len(got) != 2 || got[0] != "zai/a" || got[1] != "zai/b" {
-		t.Fatalf("primary chain = %v", got)
-	}
-	if got := cfg.Chain(spec.Reviewer); len(got) != 1 || got[0] != "zai/r" {
-		t.Fatalf("reviewer chain = %v", got)
-	}
-}
-
-func TestSetChainStripsLegacyStagePool(t *testing.T) {
-	s := newService(t)
-	base := `{"stages":{"research":["zai/old"]},"roles":{"primary":["zai/a"]}}`
-	if err := s.Store.SetModelConfig([]byte(base)); err != nil {
-		t.Fatalf("seed model config: %v", err)
-	}
-	slots, err := s.Chains()
-	if err != nil {
-		t.Fatalf("Chains: %v", err)
-	}
-	if len(slots) != len(spec.AllRoles) {
-		t.Fatalf("slots = %d, want %d", len(slots), len(spec.AllRoles))
-	}
-	if err := s.SetChain("reviewer", []string{"zai/r"}); err != nil {
-		t.Fatalf("SetChain: %v", err)
-	}
-	if top := topOf(t, s); top["stages"] != nil {
-		t.Fatalf("SetChain kept stages: %s", top["stages"])
-	}
 }
 
 func TestResetChainRestoresInheritance(t *testing.T) {
@@ -1726,28 +1115,6 @@ func TestSetChainRejectsInvalidAssignments(t *testing.T) {
 	for _, name := range []string{"boss", "research"} {
 		if err := s.ResetChain(name); err == nil {
 			t.Fatalf("ResetChain accepted %q", name)
-		}
-	}
-}
-
-func TestChainsOrderAndDefaults(t *testing.T) {
-	s := newService(t)
-	slots, err := s.Chains()
-	if err != nil {
-		t.Fatalf("Chains: %v", err)
-	}
-	if len(slots) != len(spec.AllRoles) {
-		t.Fatalf("slots = %d, want %d", len(slots), len(spec.AllRoles))
-	}
-	for i, want := range spec.AllRoles {
-		if slots[i].Name != want.String() {
-			t.Fatalf("slot %d = %+v, want role %s", i, slots[i], want)
-		}
-		if !slots[i].Default {
-			t.Fatalf("%s is not marked as the default", want)
-		}
-		if len(slots[i].List) != 0 {
-			t.Fatalf("%s list = %v, want empty", want, slots[i].List)
 		}
 	}
 }

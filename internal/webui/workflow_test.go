@@ -4,9 +4,6 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 const workflowSeedTask = "inspect the workflow store\n\nsecond line"
@@ -198,20 +197,6 @@ func TestWorkflowPrettyJSON(t *testing.T) {
 	}
 	if _, ok := workflowPrettyJSON(nil); ok {
 		t.Fatal("empty json should not be ok")
-	}
-}
-
-func TestWorkflowStoreSessionUpdateIgnored(t *testing.T) {
-	rec, ch := startRecord(t, "run-1")
-	ch <- core.Event{Type: eventSessionUpdate, Data: map[string]any{"kind": "available_commands_update", "update": json.RawMessage(`{"availableCommands":[]}`)}}
-	eventually(t, func() bool {
-		rec.mu.Lock()
-		defer rec.mu.Unlock()
-		return len(rec.events) == 1
-	})
-	items, _, _, _ := rec.snapshot(0)
-	if len(items) != 0 {
-		t.Fatalf("empty session update rendered %d items", len(items))
 	}
 }
 

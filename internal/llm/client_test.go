@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +14,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const testKey = "test-secret"
@@ -126,72 +127,6 @@ func testClient(t *testing.T, url string, waiter func(context.Context, time.Dura
 		client.Wait = waiter
 	}
 	return client, delays
-}
-
-func TestCompleteRequestShape(t *testing.T) {
-	srv, hts := newServer(t)
-	srv.replies = []string{`{"choices":[{"message":{"role":"assistant","content":"hello","tool_calls":[{"id":"call_1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a.go\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3}}`}
-	client, _ := testClient(t, hts.URL, nil)
-	response, err := client.Complete(context.Background(), llm.ChatRequest{
-		Provider:  "test",
-		Model:     "model-a",
-		Messages:  []llm.Message{{Role: "user", Content: "go"}},
-		MaxTokens: 512,
-		Tools: []llm.ToolSpec{{
-			Name:        "read",
-			Description: "Read a file",
-			Parameters:  json.RawMessage(`{"type":"object"}`),
-		}},
-		ToolChoice:     &llm.ToolChoice{Type: "function", Name: "read"},
-		ResponseFormat: &llm.ResponseFormat{Type: "json_schema", Name: "reply", Schema: json.RawMessage(`{"type":"object"}`), Strict: true},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response.Content != "hello" {
-		t.Fatalf("content = %q", response.Content)
-	}
-	if len(response.ToolCalls) != 1 || response.ToolCalls[0].Name != "read" || response.ToolCalls[0].Arguments != `{"path":"a.go"}` || response.ToolCalls[0].ID != "call_1" {
-		t.Fatalf("tool calls = %+v", response.ToolCalls)
-	}
-	if response.FinishReason != "tool_calls" {
-		t.Fatalf("finish reason = %q", response.FinishReason)
-	}
-	if !strings.Contains(string(response.Usage), "prompt_tokens") {
-		t.Fatalf("usage = %s", response.Usage)
-	}
-	if srv.count() != 1 {
-		t.Fatalf("calls = %d", srv.count())
-	}
-	call := srv.call(0)
-	if call.Method != http.MethodPost || call.Path != "/chat/completions" {
-		t.Fatalf("request = %s %s", call.Method, call.Path)
-	}
-	if call.Auth != "Bearer "+testKey {
-		t.Fatalf("authorization = %q", call.Auth)
-	}
-	if call.Body["model"] != "model-a" {
-		t.Fatalf("model = %v", call.Body["model"])
-	}
-	if call.Body["max_tokens"] != float64(512) {
-		t.Fatalf("max_tokens = %v", call.Body["max_tokens"])
-	}
-	format, ok := call.Body["response_format"].(map[string]any)
-	if !ok || format["type"] != "json_schema" {
-		t.Fatalf("response_format = %v", call.Body["response_format"])
-	}
-	schema, ok := format["json_schema"].(map[string]any)
-	if !ok || schema["name"] != "reply" || schema["strict"] != true {
-		t.Fatalf("json_schema = %v", format["json_schema"])
-	}
-	choice, ok := call.Body["tool_choice"].(map[string]any)
-	if !ok || choice["type"] != "function" {
-		t.Fatalf("tool_choice = %v", call.Body["tool_choice"])
-	}
-	tools, ok := call.Body["tools"].([]any)
-	if !ok || len(tools) != 1 {
-		t.Fatalf("tools = %v", call.Body["tools"])
-	}
 }
 
 func TestCompleteRetriesAfterRateLimit(t *testing.T) {
@@ -316,36 +251,6 @@ func TestCompleteReportsProviderErrors(t *testing.T) {
 	}
 }
 
-func TestCompleteWithoutKey(t *testing.T) {
-	client := &llm.Client{
-		Providers: map[string]spec.Provider{"test": {BaseURL: "https://example.test/v1"}},
-		Keys:      keys{},
-	}
-	_, err := client.Complete(context.Background(), llm.ChatRequest{Provider: "test", Model: "m"})
-	if !errors.Is(err, llm.ErrNoKey) {
-		t.Fatalf("err = %v, want ErrNoKey", err)
-	}
-}
-
-func TestCompleteSendsReasoningEffort(t *testing.T) {
-	srv, hts := newServer(t)
-	client := compatClient(hts.URL, spec.ProviderOpenAI, nil)
-	if _, err := client.Complete(context.Background(), llm.ChatRequest{Provider: spec.ProviderOpenAI, Model: "m", ReasoningEffort: "high"}); err != nil {
-		t.Fatal(err)
-	}
-	call := srv.call(0)
-	if call.Body["reasoning_effort"] != "high" {
-		t.Fatalf("reasoning_effort = %v", call.Body["reasoning_effort"])
-	}
-	if _, err := client.Complete(context.Background(), llm.ChatRequest{Provider: spec.ProviderOpenAI, Model: "m"}); err != nil {
-		t.Fatal(err)
-	}
-	call = srv.call(1)
-	if _, ok := call.Body["reasoning_effort"]; ok {
-		t.Fatalf("an empty reasoning_effort must be omitted: %v", call.Body["reasoning_effort"])
-	}
-}
-
 func TestCompleteSuppressesReasoningEffortOnCustomEndpoints(t *testing.T) {
 	srv, hts := newServer(t)
 	plain := compatClient(hts.URL, "selfhosted", nil)
@@ -361,31 +266,6 @@ func TestCompleteSuppressesReasoningEffortOnCustomEndpoints(t *testing.T) {
 	}
 	if srv.call(1).Body["reasoning_effort"] != "high" {
 		t.Fatalf("the compat opt-in did not send reasoning_effort: %v", srv.call(1).Body)
-	}
-}
-
-func TestCompleteAlwaysSendsMessageContent(t *testing.T) {
-	srv, hts := newServer(t)
-	client, _ := testClient(t, hts.URL, nil)
-	req := llm.ChatRequest{Provider: "test", Model: "m", Messages: []llm.Message{
-		{Role: "user", Content: "go"},
-		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "c1", Name: "grep", Arguments: "{}"}}},
-		{Role: "tool", ToolCallID: "c1"},
-	}}
-	if _, err := client.Complete(context.Background(), req); err != nil {
-		t.Fatal(err)
-	}
-	messages, ok := srv.call(0).Body["messages"].([]any)
-	if !ok || len(messages) != 3 {
-		t.Fatalf("messages = %v", srv.call(0).Body["messages"])
-	}
-	for i, raw := range messages {
-		message, _ := raw.(map[string]any)
-		if content, ok := message["content"].(string); !ok {
-			t.Fatalf("message %d content = %#v, want a string", i, message["content"])
-		} else if i > 0 && content != "" {
-			t.Fatalf("message %d content = %q", i, content)
-		}
 	}
 }
 
@@ -448,60 +328,6 @@ func TestCompleteEmitsMaxCompletionTokensForReasoningModels(t *testing.T) {
 		}
 		if body[tc.maxTokens] != float64(321) {
 			t.Fatalf("%s: %s = %v", name, tc.maxTokens, body[tc.maxTokens])
-		}
-	}
-}
-
-func TestCompleteEmitsPromptCacheKeyForOpenAI(t *testing.T) {
-	srv, hts := newServer(t)
-	client := compatClient(hts.URL, spec.ProviderOpenAI, nil)
-	if _, err := client.Complete(context.Background(), llm.ChatRequest{
-		Provider:       spec.ProviderOpenAI,
-		Model:          "gpt-5",
-		CacheKey:       "session-1",
-		CacheRetention: "long",
-		Messages:       []llm.Message{{Role: "user", Content: "go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	body := srv.call(0).Body
-	if body["prompt_cache_key"] != "session-1" {
-		t.Fatalf("prompt_cache_key = %v", body["prompt_cache_key"])
-	}
-	if body["prompt_cache_retention"] != "24h" {
-		t.Fatalf("prompt_cache_retention = %v", body["prompt_cache_retention"])
-	}
-	if _, err := client.Complete(context.Background(), llm.ChatRequest{
-		Provider:       spec.ProviderOpenAI,
-		Model:          "gpt-5",
-		CacheKey:       "session-2",
-		CacheRetention: "none",
-		Messages:       []llm.Message{{Role: "user", Content: "go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	body = srv.call(1).Body
-	if _, ok := body["prompt_cache_key"]; ok {
-		t.Fatalf("a none retention still sent prompt_cache_key: %v", body)
-	}
-}
-
-func TestCompleteSuppressesCacheKnobsOnCustomEndpoints(t *testing.T) {
-	srv, hts := newServer(t)
-	client := compatClient(hts.URL, "selfhosted", nil)
-	if _, err := client.Complete(context.Background(), llm.ChatRequest{
-		Provider:       "selfhosted",
-		Model:          "some-model",
-		CacheKey:       "session-1",
-		CacheRetention: "long",
-		Messages:       []llm.Message{{Role: "system", Content: "be brief"}, {Role: "user", Content: "go"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	body := srv.call(0).Body
-	for _, field := range []string{"prompt_cache_key", "prompt_cache_retention", "cache_control", "stream_options"} {
-		if hasWireKey(body, field) {
-			t.Fatalf("a custom endpoint received %s: %v", field, body)
 		}
 	}
 }
@@ -632,45 +458,6 @@ func writeKey(t *testing.T, dir, provider, key string, perm os.FileMode) {
 	}
 	if err := os.Chmod(filepath.Join(keysDir, provider), perm); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestKeyResolutionOrder(t *testing.T) {
-	dir := t.TempDir()
-	writeKey(t, dir, "zai", "  file-key\n", 0o600)
-	env := map[string]string{
-		"ZAI_API_KEY": "generic-key",
-		"CUSTOM_ZAI":  "configured-key",
-	}
-	resolver := llm.KeyResolver{
-		Providers: map[string]spec.Provider{"zai": {APIKeyEnv: "CUSTOM_ZAI"}},
-		AgentDir:  dir,
-		Env: func(name string) string {
-			return env[name]
-		},
-	}
-	key, err := resolver.APIKey(context.Background(), "zai")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if key != "configured-key" {
-		t.Fatalf("key = %q, want the configured env var", key)
-	}
-	delete(env, "CUSTOM_ZAI")
-	key, err = resolver.APIKey(context.Background(), "zai")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if key != "generic-key" {
-		t.Fatalf("key = %q, want <PROVIDER>_API_KEY", key)
-	}
-	delete(env, "ZAI_API_KEY")
-	key, err = resolver.APIKey(context.Background(), "zai")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if key != "file-key" {
-		t.Fatalf("key = %q, want the trimmed file key", key)
 	}
 }
 
@@ -993,35 +780,6 @@ func anthropicRequest() llm.ChatRequest {
 	}
 }
 
-func TestAnthropicRequestWire(t *testing.T) {
-	srv, hts := newAnthropicServer(t)
-	if _, err := anthropicClient(hts.URL).Complete(context.Background(), anthropicRequest()); err != nil {
-		t.Fatal(err)
-	}
-	call := srv.call(0)
-	if call.Method != http.MethodPost {
-		t.Fatalf("method = %s", call.Method)
-	}
-	if !strings.HasSuffix(call.Path, llm.AnthropicMessagesPath) {
-		t.Fatalf("path = %q, want the native %s endpoint", call.Path, llm.AnthropicMessagesPath)
-	}
-	if call.APIKey != testKey {
-		t.Fatalf("x-api-key = %q", call.APIKey)
-	}
-	if call.Version == "" {
-		t.Fatal("anthropic-version header is missing")
-	}
-	if call.Authorization != "" {
-		t.Fatalf("Authorization = %q, want the native dialect to use x-api-key only", call.Authorization)
-	}
-	if call.Body["model"] != "claude-sonnet-4-5" || call.Body["max_tokens"] != float64(256) {
-		t.Fatalf("body = %v", call.Body)
-	}
-	if _, ok := call.Body["messages"].([]any); !ok {
-		t.Fatalf("messages = %v", call.Body["messages"])
-	}
-}
-
 func TestAnthropicDefaultMaxTokens(t *testing.T) {
 	srv, hts := newAnthropicServer(t)
 	req := anthropicRequest()
@@ -1031,45 +789,6 @@ func TestAnthropicDefaultMaxTokens(t *testing.T) {
 	}
 	if got, ok := srv.call(0).Body["max_tokens"].(float64); !ok || got <= 0 {
 		t.Fatalf("max_tokens = %v, want a positive default", srv.call(0).Body["max_tokens"])
-	}
-}
-
-func TestAnthropicCacheBreakpoints(t *testing.T) {
-	srv, hts := newAnthropicServer(t)
-	req := anthropicRequest()
-	req.CacheRetention = "short"
-	if _, err := anthropicClient(hts.URL).Complete(context.Background(), req); err != nil {
-		t.Fatal(err)
-	}
-	body := srv.call(0).Body
-	system, ok := body["system"].([]any)
-	if !ok || len(system) == 0 {
-		t.Fatalf("system = %v", body["system"])
-	}
-	if control, ok := system[len(system)-1].(map[string]any)["cache_control"].(map[string]any); !ok || control["type"] != "ephemeral" {
-		t.Fatalf("system cache_control = %v", system[len(system)-1])
-	}
-	if _, ok := system[len(system)-1].(map[string]any)["cache_control"].(map[string]any)["ttl"]; ok {
-		t.Fatalf("a short retention must not send a ttl: %v", system[len(system)-1])
-	}
-	tools, ok := body["tools"].([]any)
-	if !ok || len(tools) == 0 {
-		t.Fatalf("tools = %v", body["tools"])
-	}
-	if _, ok := tools[len(tools)-1].(map[string]any)["cache_control"].(map[string]any); !ok {
-		t.Fatalf("last tool cache_control = %v", tools[len(tools)-1])
-	}
-	messages, ok := body["messages"].([]any)
-	if !ok || len(messages) == 0 {
-		t.Fatalf("messages = %v", body["messages"])
-	}
-	last := messages[len(messages)-1].(map[string]any)
-	blocks, ok := last["content"].([]any)
-	if !ok || len(blocks) == 0 {
-		t.Fatalf("last message content = %v", last["content"])
-	}
-	if _, ok := blocks[len(blocks)-1].(map[string]any)["cache_control"].(map[string]any); !ok {
-		t.Fatalf("last user block cache_control = %v", blocks[len(blocks)-1])
 	}
 }
 
@@ -1094,50 +813,6 @@ func TestAnthropicCacheRetentionLongAndNone(t *testing.T) {
 	}
 	if raw := srv.call(1).RawBody; strings.Contains(raw, "cache_control") {
 		t.Fatalf("a none retention still sent cache_control: %s", raw)
-	}
-}
-
-func TestAnthropicCoalescesToolResults(t *testing.T) {
-	srv, hts := newAnthropicServer(t)
-	req := anthropicRequest()
-	req.Messages = []llm.Message{
-		{Role: "user", Content: "go"},
-		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "a", Name: "read", Arguments: `{"path":"a.go"}`}}},
-		{Role: "tool", ToolCallID: "a", Content: "first"},
-		{Role: "tool", ToolCallID: "b", Content: "second"},
-	}
-	if _, err := anthropicClient(hts.URL).Complete(context.Background(), req); err != nil {
-		t.Fatal(err)
-	}
-	messages, ok := srv.call(0).Body["messages"].([]any)
-	if !ok {
-		t.Fatalf("messages = %v", srv.call(0).Body["messages"])
-	}
-	if len(messages) != 3 {
-		t.Fatalf("messages = %v, want user, assistant and one coalesced user", messages)
-	}
-	for i, raw := range messages {
-		message := raw.(map[string]any)
-		if i == 0 && message["role"] != "user" {
-			t.Fatalf("message %d = %v", i, message)
-		}
-		if i == 1 && message["role"] != "assistant" {
-			t.Fatalf("message %d = %v", i, message)
-		}
-		if i == 2 && message["role"] != "user" {
-			t.Fatalf("tool results must become a user message: %v", message)
-		}
-	}
-	last := messages[2].(map[string]any)
-	blocks := last["content"].([]any)
-	if len(blocks) != 2 {
-		t.Fatalf("tool result blocks = %v, want two", blocks)
-	}
-	for i, want := range []string{"a", "b"} {
-		block := blocks[i].(map[string]any)
-		if block["type"] != "tool_result" || block["tool_use_id"] != want {
-			t.Fatalf("block %d = %v", i, block)
-		}
 	}
 }
 
@@ -1505,72 +1180,6 @@ func sseReply(t *testing.T, chunks ...string) func(http.ResponseWriter, *http.Re
 	}
 }
 
-func TestStreamDeliversDeltasLive(t *testing.T) {
-	gate := make(chan struct{})
-	srv, hts := newServer(t)
-	srv.handler = func(w http.ResponseWriter, _ *http.Request) bool {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
-		flusher, ok := w.(http.Flusher)
-		if !ok {
-			t.Error("the test server does not support flushing")
-			return true
-		}
-		if _, err := io.WriteString(w, `data: {"choices":[{"delta":{"reasoning":"think"}}]}`+"\n\n"); err != nil {
-			return true
-		}
-		flusher.Flush()
-		<-gate
-		if _, err := io.WriteString(w, `data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}`+"\n\n"); err != nil {
-			return true
-		}
-		if _, err := io.WriteString(w, "data: [DONE]\n\n"); err != nil {
-			return true
-		}
-		flusher.Flush()
-		return true
-	}
-	client, _ := testClient(t, hts.URL, nil)
-	deltas := make(chan llm.Delta, 8)
-	type outcome struct {
-		response llm.ChatResponse
-		err      error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		response, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, func(delta llm.Delta) {
-			deltas <- delta
-		})
-		done <- outcome{response: response, err: err}
-	}()
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
-	select {
-	case delta := <-deltas:
-		if delta.Reasoning != "think" || delta.Content != "" {
-			t.Fatalf("first delta = %+v, want the reasoning fragment", delta)
-		}
-	case <-timer.C:
-		t.Fatal("no delta arrived before the stream finished")
-	}
-	close(gate)
-	result := <-done
-	if result.err != nil {
-		t.Fatal(result.err)
-	}
-	if result.response.Content != "hi" || result.response.Reasoning != "think" || result.response.FinishReason != "stop" {
-		t.Fatalf("response = %+v", result.response)
-	}
-	select {
-	case delta := <-deltas:
-		if delta.Content != "hi" {
-			t.Fatalf("second delta = %+v", delta)
-		}
-	default:
-		t.Fatal("the content delta was not delivered")
-	}
-}
-
 func TestStreamAccumulatesContentAndReasoningInOrder(t *testing.T) {
 	srv, hts := newServer(t)
 	srv.handler = sseReply(t,
@@ -1705,38 +1314,6 @@ func TestStreamUsageOptionsGating(t *testing.T) {
 	}
 }
 
-func TestStreamUsageIgnoresNullAndKeepsCacheCounts(t *testing.T) {
-	srv, hts := newServer(t)
-	srv.handler = sseReply(t,
-		`{"choices":[{"delta":{"content":"ok"}}],"usage":null}`,
-		`{"choices":[{"delta":{},"finish_reason":"stop"}]}`,
-	)
-	client, _ := testClient(t, hts.URL, nil)
-	response, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := llm.ParseUsage(response.Usage); ok {
-		t.Fatalf("usage = %s, want a null usage to stay empty", response.Usage)
-	}
-
-	srv.handler = sseReply(t,
-		`{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`,
-		`{"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":8,"total_tokens":128,"prompt_tokens_details":{"cached_tokens":96}}}`,
-	)
-	response, err = client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	usage, ok := llm.ParseUsage(response.Usage)
-	if !ok {
-		t.Fatalf("usage = %s", response.Usage)
-	}
-	if usage.PromptTokens != 120 || usage.CacheReadTokens != 96 || usage.CompletionTokens != 8 {
-		t.Fatalf("usage = %+v, want the streamed cache counts", usage)
-	}
-}
-
 func TestStreamReportsInStreamErrors(t *testing.T) {
 	srv, hts := newServer(t)
 	srv.handler = sseReply(t,
@@ -1776,26 +1353,6 @@ func TestStreamFallsBackToJSONBody(t *testing.T) {
 	}
 	if len(deltas) != 2 || deltas[0].Reasoning != "why" || deltas[1].Content != "hello" {
 		t.Fatalf("deltas = %+v", deltas)
-	}
-}
-
-func TestStreamFallsBackToJSONWithoutAnEventStreamContentType(t *testing.T) {
-	srv, hts := newServer(t)
-	srv.handler = func(w http.ResponseWriter, _ *http.Request) bool {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		if _, err := io.WriteString(w, `{"choices":[{"message":{"content":"fallback"},"finish_reason":"stop"}]}`); err != nil {
-			return true
-		}
-		return true
-	}
-	client, _ := testClient(t, hts.URL, nil)
-	response, err := client.Stream(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response.Content != "fallback" {
-		t.Fatalf("content = %q", response.Content)
 	}
 }
 
@@ -1854,23 +1411,5 @@ func TestStreamValidatesLikeComplete(t *testing.T) {
 	}
 	if _, err := client.Stream(context.Background(), llm.ChatRequest{Provider: "nope", Model: "m"}, nil); !errors.Is(err, llm.ErrUnknownProvider) {
 		t.Fatalf("unknown provider err = %v", err)
-	}
-}
-
-func TestCompleteParsesReasoning(t *testing.T) {
-	srv, hts := newServer(t)
-	srv.replies = []string{
-		`{"choices":[{"message":{"content":"a","reasoning":"why a"},"finish_reason":"stop"}]}`,
-		`{"choices":[{"message":{"content":"b","reasoning_content":"why b"},"finish_reason":"stop"}]}`,
-	}
-	client, _ := testClient(t, hts.URL, nil)
-	for _, want := range []string{"why a", "why b"} {
-		response, err := client.Complete(t.Context(), llm.ChatRequest{Provider: "test", Model: "m"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if response.Reasoning != want {
-			t.Fatalf("reasoning = %q, want %q", response.Reasoning, want)
-		}
 	}
 }

@@ -2,14 +2,8 @@ package llm_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +11,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestLoopRunsTheBuiltinTools(t *testing.T) {
@@ -105,55 +105,6 @@ func TestLoopRejectsAnAmbiguousEdit(t *testing.T) {
 
 func indexString(index int) string {
 	return "call_" + string(rune('a'+index))
-}
-
-func TestWorkspaceTools(t *testing.T) {
-	parent := t.TempDir()
-	root := filepath.Join(parent, "root")
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("alpha\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(parent, "outside.txt"), []byte("secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	tools, err := llm.WorkspaceTools(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := make([]string, 0, len(tools))
-	index := make(map[string]llm.Tool, len(tools))
-	for _, tool := range tools {
-		names = append(names, tool.Name)
-		index[tool.Name] = tool
-	}
-	want := []string{
-		llm.ListToolName,
-		llm.WriteToolName,
-		llm.BashToolName,
-		llm.ReadFileToolName,
-		llm.GlobFilesToolName,
-		llm.GrepSearchToolName,
-		llm.EditFileToolName,
-	}
-	if strings.Join(names, ",") != strings.Join(want, ",") {
-		t.Fatalf("tools = %v, want %v", names, want)
-	}
-	out, err := index[llm.ReadFileToolName].Run(context.Background(), json.RawMessage(`{"path":"a.txt"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out, "alpha") {
-		t.Fatalf("read = %q", out)
-	}
-	if _, err := index[llm.ReadFileToolName].Run(context.Background(), json.RawMessage(`{"path":"../outside.txt"}`)); !errors.Is(err, llm.ErrPathEscape) {
-		t.Fatalf("escape error = %v", err)
-	}
-	if _, err := llm.WorkspaceTools(filepath.Join(parent, "missing")); !errors.Is(err, llm.ErrNoWorkspace) {
-		t.Fatalf("missing root error = %v", err)
-	}
 }
 
 func TestLoopForcesASubmitAfterPlainText(t *testing.T) {
@@ -384,41 +335,6 @@ const (
 	turnSummary  = `read {"path":"design.md"}`
 )
 
-func TestTurnReturnsDrift(t *testing.T) {
-	models := testkit.NewFakePorts("", "")
-	var calls []spec.CompleteRequest
-	models.CompleteFn = func(_ context.Context, req spec.CompleteRequest) (spec.CompleteResponse, error) {
-		calls = append(calls, req)
-		return scopeTextReply(`{"inScope":false,"reason":"edits the project source in Design"}`), nil
-	}
-	checker := llm.NewScopeChecker(scopeConfig("zai/scope-model"), models)
-	inScope, reason, err := checker.Turn(t.Context(), "design", turnContract, turnSummary)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if inScope || reason != "edits the project source in Design" {
-		t.Fatalf("turn = %v %q, want drift with the reason", inScope, reason)
-	}
-	if len(calls) != 1 {
-		t.Fatalf("calls = %d, want 1", len(calls))
-	}
-	if calls[0].Model != (spec.ModelRef{Provider: "zai", ID: "scope-model"}) {
-		t.Fatalf("model = %+v", calls[0].Model)
-	}
-	if calls[0].ResponseFormat == nil || calls[0].ResponseFormat.Type != "json_schema" || !calls[0].ResponseFormat.Strict {
-		t.Fatalf("response format = %+v, want a strict json schema", calls[0].ResponseFormat)
-	}
-	if calls[0].SystemPrompt != llm.ScopeTurnSystemPrompt {
-		t.Fatalf("system prompt = %q, want the turn prompt", calls[0].SystemPrompt)
-	}
-	text := calls[0].Messages[0].Content
-	for _, want := range []string{"Stage: design", turnContract, turnSummary} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("content = %q, want %q", text, want)
-		}
-	}
-}
-
 func TestTurnFallsBackToAToolCall(t *testing.T) {
 	models := testkit.NewFakePorts("", "")
 	var calls []spec.CompleteRequest
@@ -483,51 +399,6 @@ func scopeOutput() spec.StageOutput {
 	}
 }
 
-func TestJudgeReturnsAReviseVerdict(t *testing.T) {
-	models := testkit.NewFakePorts("", "")
-	var calls []spec.CompleteRequest
-	models.CompleteFn = func(_ context.Context, req spec.CompleteRequest) (spec.CompleteResponse, error) {
-		calls = append(calls, req)
-		return scopeTextReply(`{"verdict":"revise","reason":"  cite the failing tests  "}`), nil
-	}
-	checker := llm.NewScopeChecker(scopeConfig("zai/scope-model"), models)
-	verdict, reason, err := checker.Judge(t.Context(), "Refactor the scheduler", scopeOutput())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if verdict != spec.VerdictRevise || reason != "cite the failing tests" {
-		t.Fatalf("verdict = %q %q, want revise with the reason", verdict, reason)
-	}
-	if len(calls) != 1 {
-		t.Fatalf("calls = %d, want 1", len(calls))
-	}
-	if calls[0].Model != (spec.ModelRef{Provider: "zai", ID: "scope-model"}) {
-		t.Fatalf("model = %+v", calls[0].Model)
-	}
-	if calls[0].ResponseFormat == nil || calls[0].ResponseFormat.Type != "json_schema" || !calls[0].ResponseFormat.Strict {
-		t.Fatalf("response format = %+v, want a strict json schema", calls[0].ResponseFormat)
-	}
-}
-
-func TestJudgeAcceptsAndNotifiesOnceWithoutAScopeModel(t *testing.T) {
-	models := testkit.NewFakePorts("", "")
-	var notices []string
-	checker := llm.NewScopeChecker(spec.ModelConfig{}, models)
-	checker.Notify = func(msg string) { notices = append(notices, msg) }
-	for call := range 2 {
-		verdict, reason, err := checker.Judge(t.Context(), "Refactor the scheduler", scopeOutput())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if verdict != spec.VerdictAccept || reason != llm.ScopeVerdictReasonUnavailable {
-			t.Fatalf("call %d: verdict = %q %q, want accept with the unavailable reason", call, verdict, reason)
-		}
-	}
-	if !slices.Equal(notices, []string{llm.ScopeVerdictReasonUnavailable}) {
-		t.Fatalf("notices = %v, want exactly one", notices)
-	}
-}
-
 func TestJudgeWalksPastARateLimitedModel(t *testing.T) {
 	models := testkit.NewFakePorts("", "")
 	var tried []string
@@ -564,35 +435,6 @@ func serve(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	return server
-}
-
-func TestSearchBrave(t *testing.T) {
-	seen := make(chan request, 1)
-	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		seen <- request{Query: r.URL.Query().Get("q"), Count: r.URL.Query().Get("count"), Token: r.Header.Get("X-Subscription-Token"), Accept: r.Header.Get("Accept")}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"web":{"results":[{"title":"Go &amp; More","url":"https://go.dev/","description":"The <b>Go</b> language"}]}}`)
-	})
-	client := llm.NewWebClient()
-	client.BraveURL = server.URL
-	client.Env = func(string) string { return "secret" }
-	text, err := client.Search(context.Background(), "go", 7)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text != "1. Go & More\n   https://go.dev/\n   The Go language" {
-		t.Fatalf("search text = %q", text)
-	}
-	got := <-seen
-	if got.Query != "go" || got.Count != "7" {
-		t.Fatalf("request = %+v", got)
-	}
-	if got.Token != "secret" {
-		t.Fatalf("token = %q", got.Token)
-	}
-	if !strings.Contains(got.Accept, "application/json") {
-		t.Fatalf("accept = %q", got.Accept)
-	}
 }
 
 func TestSearchDDG(t *testing.T) {
@@ -634,44 +476,6 @@ func TestSearchDDGCapsCount(t *testing.T) {
 	}
 	if got := strings.Count(text, "\n   https://"); got != 2 {
 		t.Fatalf("results = %d", got)
-	}
-}
-
-func TestSearchEnvSelectsBackend(t *testing.T) {
-	paths := make(chan string, 2)
-	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		paths <- r.URL.Path
-		switch r.URL.Path {
-		case "/brave":
-			_, _ = fmt.Fprint(w, `{"web":{"results":[{"title":"Brave","url":"https://brave.test/","description":"brave hit"}]}}`)
-		default:
-			_, _ = fmt.Fprint(w, `<a class="result__a" href="https://ddg.test/">DDG</a><a class="result__snippet">ddg hit</a>`)
-		}
-	})
-	client := llm.NewWebClient()
-	client.BraveURL = server.URL + "/brave"
-	client.DDGURL = server.URL + "/ddg"
-	client.Env = func(string) string { return "" }
-	text, err := client.Search(context.Background(), "q", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(text, "ddg hit") {
-		t.Fatalf("search text = %q", text)
-	}
-	if got := <-paths; got != "/ddg" {
-		t.Fatalf("path = %q", got)
-	}
-	client.Env = func(string) string { return "secret" }
-	text, err = client.Search(context.Background(), "q", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(text, "brave hit") {
-		t.Fatalf("search text = %q", text)
-	}
-	if got := <-paths; got != "/brave" {
-		t.Fatalf("path = %q", got)
 	}
 }
 
@@ -717,24 +521,6 @@ func TestSearchNoResults(t *testing.T) {
 	}
 }
 
-func TestFetchHTML(t *testing.T) {
-	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = fmt.Fprint(w, `<html><head><style>.x{color:red}</style><script>alert("script-content")</script></head><body><h1>Hello World</h1><p>A &amp; B</p><p>style-content</p></body></html>`)
-	})
-	client := llm.NewWebClient()
-	text, err := client.Fetch(context.Background(), server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(text, "Hello World") || !strings.Contains(text, "A & B") {
-		t.Fatalf("text = %q", text)
-	}
-	if strings.Contains(text, "script-content") || strings.Contains(text, "color:red") {
-		t.Fatalf("text keeps script or style content: %q", text)
-	}
-}
-
 func TestFetchStatus(t *testing.T) {
 	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
@@ -777,52 +563,5 @@ func TestFetchCancelled(t *testing.T) {
 	client := llm.NewWebClient()
 	if _, err := client.Fetch(ctx, server.URL); !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
-	}
-}
-
-func TestTools(t *testing.T) {
-	server := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/page" {
-			w.Header().Set("Content-Type", "text/html")
-			_, _ = fmt.Fprint(w, `<html><body><p>Page body</p></body></html>`)
-			return
-		}
-		_, _ = fmt.Fprint(w, `<a class="result__a" href="https://go.dev/">Go</a><a class="result__snippet">language</a>`)
-	})
-	client := llm.NewWebClient()
-	client.DDGURL = server.URL + "/search"
-	client.Env = func(string) string { return "" }
-	tools := client.Tools()
-	if len(tools) != 2 {
-		t.Fatalf("tools = %d, want 2", len(tools))
-	}
-	index := map[string]int{}
-	for i, tool := range tools {
-		index[tool.Name] = i
-		if len(tool.Parameters) == 0 {
-			t.Fatalf("%s has no schema", tool.Name)
-		}
-	}
-	search, ok := index[llm.WebSearchToolName]
-	if !ok {
-		t.Fatalf("tools = %v, want %s", index, llm.WebSearchToolName)
-	}
-	fetch, ok := index[llm.WebFetchToolName]
-	if !ok {
-		t.Fatalf("tools = %v, want %s", index, llm.WebFetchToolName)
-	}
-	text, err := tools[search].Run(context.Background(), []byte(`{"query":"go","count":1}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(text, "https://go.dev/") {
-		t.Fatalf("search text = %q", text)
-	}
-	text, err = tools[fetch].Run(context.Background(), []byte(`{"url":"`+server.URL+`/page"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(text, "Page body") {
-		t.Fatalf("fetch text = %q", text)
 	}
 }

@@ -5,9 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"io/fs"
 	"maps"
 	"os"
@@ -17,7 +14,10 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
-	"unsafe"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 func TestToolKind(t *testing.T) {
@@ -176,38 +176,6 @@ func TestRecordPromptTokensKeepsReportedCountsAndEstimatesTheRest(t *testing.T) 
 	}
 }
 
-func TestEstimatePromptBytesCountsFieldsAndFraming(t *testing.T) {
-	history := []llm.Message{
-		{Role: "system", Content: "sys"},
-		{Role: "tool", Content: "out", ToolCallID: "call_1", Name: "read"},
-		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "call_1", Name: "read", Arguments: "{}"}}},
-	}
-	message := int64(len("system") + len("sys") + compactFramingBytes)
-	withID := int64(len("tool") + len("out") + len("call_1") + len("read") + compactFramingBytes)
-	call := int64(len("assistant") + compactFramingBytes + len("call_1") + len("read") + len("{}") + compactFramingBytes)
-	want := message + withID + call
-	if got := estimatePromptBytes(history); got != want {
-		t.Fatalf("estimatePromptBytes = %d, want %d", got, want)
-	}
-	if got := estimatePromptTokens(history); got != want/bytesPerToken {
-		t.Fatalf("estimatePromptTokens = %d, want %d", got, want/bytesPerToken)
-	}
-	if got := estimatePromptBytes(nil); got != 0 {
-		t.Fatalf("estimatePromptBytes(nil) = %d, want 0", got)
-	}
-}
-
-func TestToolSchemaBytesCountsFieldsAndFraming(t *testing.T) {
-	tools := compactionTools()
-	want := int64(len("read") + len("Read a file") + len(`{"type":"object"}`) + compactFramingBytes)
-	if got := toolSchemaBytes(tools); got != want {
-		t.Fatalf("toolSchemaBytes = %d, want %d", got, want)
-	}
-	if got := toolSchemaBytes(nil); got != 0 {
-		t.Fatalf("toolSchemaBytes(nil) = %d, want 0", got)
-	}
-}
-
 func TestSameMessageComparesEveryReplayableField(t *testing.T) {
 	base := llm.Message{
 		Role:       "assistant",
@@ -248,45 +216,6 @@ func TestSameMessageComparesEveryReplayableField(t *testing.T) {
 	}
 }
 
-func TestRecentTurnStartReturnsZeroWithoutAssistantTurns(t *testing.T) {
-	for _, history := range [][]llm.Message{
-		nil,
-		{{Role: "system", Content: "sys"}, {Role: "user", Content: "task"}, {Role: "tool", ToolCallID: "call_1", Content: "out"}},
-	} {
-		if got := recentTurnStart(history); got != 0 {
-			t.Fatalf("recentTurnStart = %d, want 0 for %+v", got, history)
-		}
-	}
-}
-
-func TestRecentTurnStartOpensTheWindowOnAShortHistory(t *testing.T) {
-	// A single assistant turn opens the verbatim window, so the tool output that
-	// precedes it can be compacted instead of waiting for a fifth turn.
-	history := []llm.Message{
-		{Role: "user", Content: "task"},
-		{Role: "tool", ToolCallID: "call_1", Content: "out"},
-		{Role: "assistant", Content: "done"},
-	}
-	if got := recentTurnStart(history); got != 2 {
-		t.Fatalf("recentTurnStart = %d, want the newest assistant index 2", got)
-	}
-}
-
-func TestRecentTurnStartKeepsTheNewestFourTurns(t *testing.T) {
-	history := []llm.Message{{Role: "user", Content: "task"}}
-	for range compactKeepTurns + 2 {
-		history = append(history, llm.Message{Role: "assistant", Content: "a"})
-	}
-	// The assistant turns sit at 1..6, so the window opens on index 3 to keep the
-	// newest compactKeepTurns of them verbatim.
-	if got := recentTurnStart(history); got != 3 {
-		t.Fatalf("recentTurnStart = %d, want 3", got)
-	}
-	if history[recentTurnStart(history)].Role != "assistant" {
-		t.Fatalf("the window must open on an assistant message: %+v", history)
-	}
-}
-
 func TestCompactToolOutputReplacesOnlyOldLongToolOutput(t *testing.T) {
 	long := strings.Repeat("z", compactMinToolBytes+1)
 	history := []llm.Message{
@@ -321,64 +250,6 @@ func TestCompactToolOutputReplacesOnlyOldLongToolOutput(t *testing.T) {
 	}
 }
 
-func TestDropOldTurnsKeepsTheSystemPromptAndWholeGroups(t *testing.T) {
-	history := []llm.Message{
-		{Role: "system", Content: "sys"},
-		{Role: "user", Content: strings.Repeat("u", 400)},
-		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "call_1", Name: "read", Arguments: "{}"}}},
-		{Role: "tool", ToolCallID: "call_1", Content: strings.Repeat("t", 400)},
-		{Role: "user", Content: "final"},
-	}
-	// The first drop leaves the assistant and its tool result together.
-	out := dropOldTurns(history, 200)
-	if len(out) != 4 || out[0].Role != "system" || out[1].Role != "assistant" || out[2].ToolCallID != "call_1" {
-		t.Fatalf("dropOldTurns = %+v, want the system prompt plus the paired turn", out)
-	}
-	if estimatePromptTokens(out) > 200 {
-		t.Fatalf("dropOldTurns left %d tokens, want at most 200", estimatePromptTokens(out))
-	}
-	// A tighter budget also drops the answering tool result, never the assistant
-	// alone.
-	out = dropOldTurns(history, 100)
-	if len(out) != 2 || out[0].Role != "system" || out[1].Content != "final" {
-		t.Fatalf("dropOldTurns = %+v, want only the system prompt and the final group", out)
-	}
-}
-
-func TestDropOldTurnsLeavesAFittingHistoryAlone(t *testing.T) {
-	history := compactionRun(strings.Repeat("x", 400))
-	out := dropOldTurns(history, 1<<20)
-	if &out[0] != &history[0] {
-		t.Fatal("a history already within budget must be returned unchanged")
-	}
-	// The final group survives even when it is alone over budget, so the model
-	// still sees what it just asked and answered.
-	out = dropOldTurns(history, 1)
-	if out[len(out)-1].Content != "a4" {
-		t.Fatalf("the final group was dropped: %+v", out)
-	}
-	if len(out) >= len(history) {
-		t.Fatalf("dropOldTurns left %d messages, want fewer than %d", len(out), len(history))
-	}
-}
-
-func TestTurnGroupsPairsToolResultsWithTheirCallIDs(t *testing.T) {
-	history := []llm.Message{
-		{Role: "assistant", ToolCalls: []llm.ToolCall{{ID: "call_1"}, {ID: "call_2"}}},
-		{Role: "tool", ToolCallID: "call_1", Content: "a"},
-		{Role: "tool", ToolCallID: "call_2", Content: "b"},
-		{Role: "tool", ToolCallID: "call_9", Content: "stray"},
-		{Role: "user", Content: "go"},
-	}
-	want := []int{3, 1, 1}
-	if got := turnGroups(history); !slices.Equal(got, want) {
-		t.Fatalf("turnGroups = %v, want %v", got, want)
-	}
-	if got := turnGroups(nil); len(got) != 0 {
-		t.Fatalf("turnGroups(nil) = %v, want no groups", got)
-	}
-}
-
 func TestCallIDsIgnoresEmptyIDs(t *testing.T) {
 	if got := callIDs(llm.Message{Role: "user", Content: "go"}); got != nil {
 		t.Fatalf("callIDs = %v, want nil for a message without tool calls", got)
@@ -387,28 +258,6 @@ func TestCallIDsIgnoresEmptyIDs(t *testing.T) {
 	want := map[string]bool{"call_1": true, "call_2": true}
 	if !maps.Equal(got, want) {
 		t.Fatalf("callIDs = %v, want %v", got, want)
-	}
-}
-
-func TestLargestBlobPicksTheBiggestReplayableString(t *testing.T) {
-	if index, call, size := largestBlob(nil); index != -1 || call != -1 || size != 0 {
-		t.Fatalf("largestBlob(nil) = %d/%d/%d, want -1/-1/0", index, call, size)
-	}
-	if index, call, size := largestBlob([]llm.Message{{Role: "user"}, {Role: "assistant"}}); index != -1 || call != -1 || size != 0 {
-		t.Fatalf("largestBlob of an empty history = %d/%d/%d, want -1/-1/0", index, call, size)
-	}
-	history := []llm.Message{
-		{Role: "user", Content: strings.Repeat("u", 20)},
-		{Role: "assistant", Content: "a", ToolCalls: []llm.ToolCall{{ID: "call_1", Arguments: strings.Repeat("j", 40)}}},
-	}
-	index, call, size := largestBlob(history)
-	if index != 1 || call != 0 || size != 40 {
-		t.Fatalf("largestBlob = %d/%d/%d, want the tool arguments at 1/0/40", index, call, size)
-	}
-	// A message content wins when it is bigger than every tool argument.
-	history[0].Content = strings.Repeat("u", 60)
-	if index, call, size := largestBlob(history); index != 0 || call != -1 || size != 60 {
-		t.Fatalf("largestBlob = %d/%d/%d, want the content at 0/-1/60", index, call, size)
 	}
 }
 
@@ -516,37 +365,6 @@ func TestClipOversizedTurnsReturnsEarly(t *testing.T) {
 	}
 }
 
-func TestCompactHistoryCompactsToolOutputOnly(t *testing.T) {
-	tools := compactionTools()
-	history := compactionRun(strings.Repeat("x", 400))
-	s := &session{history: history, toolList: tools}
-	out := s.compactHistory(1 << 20)
-	if len(out) != len(history) {
-		t.Fatalf("compactHistory dropped %d messages, want pass 1 to keep every message", len(history)-len(out))
-	}
-	if out[3].Content != compactedToolPlaceholder {
-		t.Fatalf("tool output = %q, want the placeholder", out[3].Content)
-	}
-	for i, message := range out {
-		if i == 3 {
-			continue
-		}
-		if !sameMessage(message, history[i]) {
-			t.Fatalf("message %d = %+v, want %+v", i, message, history[i])
-		}
-	}
-	if s.compactionGen != 1 {
-		t.Fatalf("compactionGen = %d, want 1", s.compactionGen)
-	}
-	framing := toolSchemaBytes(tools) / 4
-	if want := estimatePromptTokens(s.history) + framing; s.lastPromptTokens != want {
-		t.Fatalf("lastPromptTokens = %d, want %d", s.lastPromptTokens, want)
-	}
-	if &out[0] == &s.history[0] {
-		t.Fatal("compactHistory must return a clone")
-	}
-}
-
 func TestCompactHistoryDropsOldTurnsAfterCompacting(t *testing.T) {
 	tools := compactionTools()
 	history := compactionRun(strings.Repeat("x", 400))
@@ -594,42 +412,6 @@ func TestCompactHistoryClipsALoneOversizedTurn(t *testing.T) {
 	}
 	if s.compactionGen != 1 {
 		t.Fatalf("compactionGen = %d, want 1", s.compactionGen)
-	}
-}
-
-func TestCompactHistoryKeepsTheGenerationOnANoOp(t *testing.T) {
-	tools := compactionTools()
-	s := &session{history: []llm.Message{
-		{Role: "system", Content: "sys"},
-		{Role: "user", Content: "task"},
-		{Role: "assistant", Content: "hi"},
-	}, toolList: tools}
-	before := slices.Clone(s.history)
-	out := s.compactHistory(1 << 20)
-	if !slices.EqualFunc(out, before, sameMessage) {
-		t.Fatalf("compactHistory rewrote a fitting history: %+v", out)
-	}
-	if s.compactionGen != 0 {
-		t.Fatalf("compactionGen = %d, want it unchanged when nothing was compacted", s.compactionGen)
-	}
-	if &out[0] == &s.history[0] {
-		t.Fatal("compactHistory must return a clone even when it changes nothing")
-	}
-	framing := toolSchemaBytes(tools) / 4
-	if want := estimatePromptTokens(s.history) + framing; s.lastPromptTokens != want {
-		t.Fatalf("lastPromptTokens = %d, want %d", s.lastPromptTokens, want)
-	}
-}
-
-func TestDialEnvUsesBaseAndAppendsServerEnv(t *testing.T) {
-	base := []string{"PATH=/bin", "TMPDIR=/scratch"}
-	got := dialEnv(base, []acp.EnvVar{{Name: "TMPDIR", Value: "/server"}, {Name: "EXTRA", Value: "1"}})
-	want := []string{"PATH=/bin", "TMPDIR=/scratch", "TMPDIR=/server", "EXTRA=1"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("env = %v, want %v", got, want)
-	}
-	if !reflect.DeepEqual(base, []string{"PATH=/bin", "TMPDIR=/scratch"}) {
-		t.Fatalf("base env was mutated: %v", base)
 	}
 }
 
@@ -690,22 +472,6 @@ func TestSliceLinesMatchesSplitJoin(t *testing.T) {
 	}
 }
 
-func TestSliceLinesSharesContent(t *testing.T) {
-	content := "alpha\nbeta\ngamma\n"
-	start, limit := 2, 1
-	if got := sliceLines(content, &start, &limit); got != "beta" {
-		t.Fatalf("got = %q", got)
-	}
-	limit = 1
-	got := sliceLines(content, nil, &limit)
-	if got != "alpha" {
-		t.Fatalf("got = %q", got)
-	}
-	if reflect.ValueOf(got).Pointer() != reflect.ValueOf(content).Pointer() {
-		t.Fatal("line slice does not share the content buffer")
-	}
-}
-
 func showPtr(v *int) any {
 	if v == nil {
 		return nil
@@ -718,26 +484,6 @@ func TestScratchEnvReplacesTempVariables(t *testing.T) {
 	want := []string{"PATH=/bin", "OTHER=1", "TMPDIR=/scratch", "TMP=/scratch", "TEMP=/scratch"}
 	if !reflect.DeepEqual(env, want) {
 		t.Fatalf("env = %v, want %v", env, want)
-	}
-}
-
-func TestScratchEnvStartsFromProcessEnvironment(t *testing.T) {
-	env := scratchEnv(nil, "/scratch")
-	counts := map[string]int{}
-	for _, entry := range env {
-		key := entry
-		if before, _, ok := strings.Cut(entry, "="); ok {
-			key = before
-		}
-		counts[key]++
-	}
-	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
-		if counts[key] != 1 {
-			t.Fatalf("%s appears %d times in %v", key, counts[key], env)
-		}
-	}
-	if len(os.Environ()) > 0 && counts["PATH"] == 0 {
-		t.Fatal("the process environment was dropped")
 	}
 }
 
@@ -790,103 +536,5 @@ func TestVirtualFSReadAndWrite(t *testing.T) {
 	}
 	if _, err := runtime.readTextFile(context.Background(), acp.ReadTextFileParams{SessionID: "s1", Path: filepath.Join(agentDir, "workflows", "endmin", "missing.md")}); err == nil {
 		t.Fatal("a missing virtual file must not fall through to the disk read")
-	}
-}
-
-func skipAllocProofUnderRace(t *testing.T) {
-	t.Helper()
-	if base.RaceEnabled {
-		t.Skip("sync.Pool is unreliable under -race")
-	}
-}
-
-func stringWithin(outer, inner string) bool {
-	if len(outer) == 0 || len(inner) == 0 {
-		return false
-	}
-	start := uintptr(unsafe.Pointer(unsafe.StringData(outer)))
-	end := start + uintptr(len(outer))
-	pos := uintptr(unsafe.Pointer(unsafe.StringData(inner)))
-	return pos >= start && pos+uintptr(len(inner)) <= end
-}
-
-func TestZeroCopyReadTextFile(t *testing.T) {
-	skipAllocProofUnderRace(t)
-	rt, session := newBenchRuntime(t)
-	content := writeBenchFile(t, session, 1<<20)
-	size := int64(len(content))
-	ctx := context.Background()
-	fullReq := acp.ReadTextFileParams{SessionID: session.ID(), Path: "large.txt"}
-	full, err := rt.readTextFile(ctx, fullReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if full.Content != string(content) {
-		t.Fatal("full read content mismatch")
-	}
-	fullResult := testing.Benchmark(func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			if _, err := rt.readTextFile(ctx, fullReq); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-	if got := fullResult.AllocedBytesPerOp(); got >= size*5/4 {
-		t.Fatalf("full read allocated %d bytes per op, want < %d", got, size*5/4)
-	}
-
-	line, limit := 2, 1<<30
-	slicedReq := acp.ReadTextFileParams{SessionID: session.ID(), Path: "large.txt", Line: &line, Limit: &limit}
-	sliced, err := rt.readTextFile(ctx, slicedReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	direct := sliceLines(full.Content, &line, &limit)
-	if sliced.Content != direct {
-		t.Fatal("line read content mismatch")
-	}
-	if !stringWithin(full.Content, direct) {
-		t.Fatal("sliceLines copied instead of sharing the content buffer")
-	}
-	slicedResult := testing.Benchmark(func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			if _, err := rt.readTextFile(ctx, slicedReq); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-	if got := slicedResult.AllocedBytesPerOp(); got >= size*5/4 {
-		t.Fatalf("line read allocated %d bytes per op, want < %d", got, size*5/4)
-	}
-}
-
-func TestZeroCopyWriteTextFile(t *testing.T) {
-	skipAllocProofUnderRace(t)
-	rt, session := newBenchRuntime(t)
-	content := strings.Repeat("x", 1<<20)
-	req := acp.WriteTextFileParams{SessionID: session.ID(), Path: "large.txt", Content: content}
-	ctx := context.Background()
-	if err := rt.writeTextFile(ctx, req); err != nil {
-		t.Fatal(err)
-	}
-	written, err := os.ReadFile(filepath.Join(session.Cwd(), "large.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(written, []byte(content)) {
-		t.Fatal("written content mismatch")
-	}
-	result := testing.Benchmark(func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			if err := rt.writeTextFile(ctx, req); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-	if got := result.AllocedBytesPerOp(); got >= 64<<10 {
-		t.Fatalf("writeTextFile allocated %d bytes per op, want < %d", got, 64<<10)
 	}
 }

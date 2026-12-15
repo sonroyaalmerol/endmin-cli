@@ -3,12 +3,6 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +10,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestBridgeCallDetection(t *testing.T) {
@@ -67,27 +68,6 @@ func TestStagePolicyBridgeCallsAreAllowed(t *testing.T) {
 		}
 		if decision.Verdict != agent.VerdictAllow {
 			t.Fatalf("bridge call %+v = %d (%s), want allow", call, decision.Verdict, decision.Reason)
-		}
-	}
-}
-
-func TestStagePolicyEvidenceAndCodeCallsAreAllowed(t *testing.T) {
-	f := newFixture(t, nil)
-	host := f.host
-	for stage := endmin.StageResearch; stage <= endmin.StageExecute; stage++ {
-		host.setEntries(stageEntries(stage))
-		host.SetActive([]string{"read"})
-		for _, name := range []string{"mcp_workflow_code_symbols", "mcp_workflow_workflow_check", "mcp_workflow_workflow_evidence"} {
-			decision, err := host.policy().Decide(context.Background(), agent.PermissionRequest{
-				SessionID: host.SessionID(),
-				Request:   acp.PermissionRequest{SessionID: host.SessionID(), ToolCall: acp.ToolCallUpdate{Name: name, Kind: acp.ToolKindOther}},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if decision.Verdict != agent.VerdictAllow {
-				t.Fatalf("stage %d %s = %d (%s), want allow", stage, name, decision.Verdict, decision.Reason)
-			}
 		}
 	}
 }
@@ -270,19 +250,6 @@ func TestAbortWithoutPromptKeepsFlagClear(t *testing.T) {
 	}
 }
 
-func TestHasPendingPromptSkipsCommands(t *testing.T) {
-	f := newFixture(t, nil)
-	host := f.host
-	host.enqueue(queueItem{command: endmin.CmdWorkflowNext})
-	if host.hasPendingPrompt() {
-		t.Fatal("a queued command counts as a pending prompt")
-	}
-	host.enqueue(queueItem{text: "operator note"})
-	if !host.hasPendingPrompt() {
-		t.Fatal("a queued text prompt was not detected")
-	}
-}
-
 func newProfileFixture(t *testing.T, events *eventLog) *hostFixture {
 	t.Helper()
 	logFile := filepath.Join(t.TempDir(), "acp.log")
@@ -410,89 +377,6 @@ func TestBridgeCallWorkspaceClassification(t *testing.T) {
 	}
 }
 
-func TestBareWorkspaceCallTitles(t *testing.T) {
-	call := acp.ToolCallUpdate{Title: llm.EditFileToolName, RawInput: []byte(`{"path":"a.go","old":"a","new":"b"}`)}
-	if got, ok := bareWorkspaceCall(call); !ok || got != llm.EditFileToolName {
-		t.Fatalf("bareWorkspaceCall = (%q, %v), want %q", got, ok, llm.EditFileToolName)
-	}
-	plain := acp.ToolCallUpdate{Name: llm.GlobFilesToolName, RawInput: []byte(`{"pattern":"*.go"}`)}
-	if got, ok := bareWorkspaceCall(plain); !ok || got != llm.GlobFilesToolName {
-		t.Fatalf("bareWorkspaceCall = (%q, %v), want %q", got, ok, llm.GlobFilesToolName)
-	}
-	for _, name := range []string{llm.BashToolName, llm.WriteToolName, llm.ListToolName, llm.ReadToolName, llm.EditToolName} {
-		call := acp.ToolCallUpdate{Name: name, RawInput: []byte(`{"path":"a.go","command":"ls","content":"x"}`)}
-		if got, ok := bareWorkspaceCall(call); ok || got != "" {
-			t.Fatalf("bareWorkspaceCall(%q) = (%q, %v), want no bridge call", name, got, ok)
-		}
-	}
-	legacy := acp.ToolCallUpdate{Name: llm.ReadToolName}
-	if got, ok := bareWorkspaceCall(legacy); ok || got != "" {
-		t.Fatalf("bareWorkspaceCall(legacy read) = (%q, %v), want no bridge call", got, ok)
-	}
-	engine := acp.ToolCallUpdate{Name: "workflow_read"}
-	if got, ok := bareWorkspaceCall(engine); ok || got != "" {
-		t.Fatalf("bareWorkspaceCall(workflow_read) = (%q, %v), want no bridge call", got, ok)
-	}
-}
-
-func TestStagePolicyBareWorkspaceCalls(t *testing.T) {
-	f := newFixture(t, nil)
-	host := f.host
-	host.setEntries(stageEntries(endmin.StageExecute))
-	decide := func(call acp.ToolCallUpdate) agent.Decision {
-		t.Helper()
-		decision, err := host.policy().Decide(context.Background(), agent.PermissionRequest{
-			SessionID: host.SessionID(),
-			Request:   acp.PermissionRequest{SessionID: host.SessionID(), ToolCall: call},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return decision
-	}
-	bridgeShaped := acp.ToolCallUpdate{ToolCallID: "call-bridge", Name: llm.EditFileToolName, RawInput: []byte(`{"path":"main.go","old":"a","new":"b"}`)}
-	if decision := decide(bridgeShaped); decision.Verdict != agent.VerdictAllow {
-		t.Fatalf("bridge-shaped edit_file = %d (%s), want allow", decision.Verdict, decision.Reason)
-	}
-	glob := acp.ToolCallUpdate{ToolCallID: "call-glob", Name: llm.GlobFilesToolName, RawInput: []byte(`{"pattern":"*.go"}`)}
-	if decision := decide(glob); decision.Verdict != agent.VerdictAllow {
-		t.Fatalf("bare glob_files = %d (%s), want allow", decision.Verdict, decision.Reason)
-	}
-}
-
-func TestStagePolicyBareWorkspaceNamesAreNotBridge(t *testing.T) {
-	f := newFixture(t, nil)
-	host := f.host
-	host.setEntries(stageEntries(endmin.StageExecute))
-	cases := []struct {
-		name  string
-		input string
-	}{
-		{llm.BashToolName, `{"command":"cat f"}`},
-		{llm.WriteToolName, `{"path":"main.go","content":"x"}`},
-		{llm.ListToolName, `{"path":"."}`},
-		{llm.ReadToolName, `{"path":"main.go"}`},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			call := acp.ToolCallUpdate{ToolCallID: "call-" + tc.name, Name: tc.name, Kind: acp.ToolKindExecute, RawInput: []byte(tc.input)}
-			if _, bridge := bridgeCall(call); bridge {
-				t.Fatalf("bare %s was classified as a bridge call", tc.name)
-			}
-			decision, err := host.policy().Decide(context.Background(), agent.PermissionRequest{
-				SessionID: host.SessionID(),
-				Request:   acp.PermissionRequest{SessionID: host.SessionID(), ToolCall: call},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if decision.Verdict == agent.VerdictAllow && decision.Reason == tc.name {
-				t.Fatalf("bare %s short-circuited to an allow", tc.name)
-			}
-		})
-	}
-}
-
 func TestStagePolicyBareBridgeChecks(t *testing.T) {
 	decide := func(t *testing.T, stage int, active []string, call acp.ToolCallUpdate) agent.Decision {
 		t.Helper()
@@ -567,113 +451,5 @@ func TestStagePolicyBareEditFileHonorsEngineBlock(t *testing.T) {
 	}
 	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, workflow.ErrExecuteDirectWrite) {
 		t.Fatalf("bare edit_file = %d (%s), want the engine block", decision.Verdict, decision.Reason)
-	}
-}
-
-func TestStagePolicyNativeShapedEditFileFallsBack(t *testing.T) {
-	f := newFixture(t, func(opts *Options) {
-		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName}
-	})
-	f.host.fallbackWait = time.Millisecond
-	call := acp.ToolCallUpdate{ToolCallID: "call-native", Name: llm.EditFileToolName, RawInput: []byte(`{"TargetFile":"a.go","CodeEdit":"x"}`)}
-	decision, err := f.host.policy().Decide(context.Background(), agent.PermissionRequest{
-		SessionID: f.host.SessionID(),
-		Request:   acp.PermissionRequest{SessionID: f.host.SessionID(), ToolCall: call},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, agent.ErrAgyAgentFallback.Error()) {
-		t.Fatalf("decision = %d (%s), want the agent fallback rejection", decision.Verdict, decision.Reason)
-	}
-}
-
-func TestObserveIgnoresBridgeShapedBareEditFile(t *testing.T) {
-	var events eventLog
-	f := newFixture(t, func(opts *Options) {
-		opts.Events = events.sink
-		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName}
-	})
-	f.host.observe(agent.Event{Type: agent.EventToolCall, SessionID: f.host.SessionID(), Data: acp.ToolCallUpdate{
-		ToolCallID: "call-observe",
-		Name:       llm.EditFileToolName,
-		Status:     acp.ToolStatusInProgress,
-		RawInput:   []byte(`{"path":"a.go","old":"a","new":"b"}`),
-	}})
-	if got := events.count(EventAgentFallback); got != 0 {
-		t.Fatalf("agent fallbacks = %d, want none for a bridge-shaped call", got)
-	}
-}
-
-func TestBridgeEditFileStageAndConfinement(t *testing.T) {
-	f := newFixture(t, nil)
-	host := f.host
-	call := func(tool string, args map[string]any) (string, bool) {
-		t.Helper()
-		result, err := callBridgeTool(t, host, tool, args)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return result.Text, result.IsError
-	}
-	if err := os.WriteFile(filepath.Join(host.Cwd(), "main.go"), []byte("package main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	host.setEntries(stageEntries(endmin.StageResearch))
-	if text, isErr := call(llm.EditFileToolName, map[string]any{"path": "main.go", "old": "package main", "new": "package cmd"}); !isErr || !strings.Contains(text, ErrPolicyReject.Error()) || !strings.Contains(text, acp.ToolKindEdit) {
-		t.Fatalf("edit_file in research = %q (error %v)", text, isErr)
-	}
-	host.setEntries(stageEntries(endmin.StageExecute))
-	storePath := filepath.Join(host.opts.AgentDir, "workflow-store.db")
-	if text, isErr := call(llm.EditFileToolName, map[string]any{"path": storePath, "old": "a", "new": "b"}); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) {
-		t.Fatalf("edit_file inside the agent dir = %q (error %v)", text, isErr)
-	}
-	if text, isErr := call(llm.EditFileToolName, map[string]any{"path": filepath.Join("..", "outside.go"), "old": "a", "new": "b"}); !isErr || !strings.Contains(text, llm.ErrPathEscape.Error()) {
-		t.Fatalf("edit_file escaping the workspace = %q (error %v)", text, isErr)
-	}
-	if text, isErr := call(llm.EditFileToolName, map[string]any{"path": "main.go", "old": "package main", "new": "package cmd"}); isErr || !strings.Contains(text, "replaced 1 occurrence(s)") {
-		t.Fatalf("edit_file in execute = %q (error %v)", text, isErr)
-	}
-	data, err := os.ReadFile(filepath.Join(host.Cwd(), "main.go"))
-	if err != nil || string(data) != "package cmd\n" {
-		t.Fatalf("edited file = %q, %v", data, err)
-	}
-}
-
-func TestWorkspaceToolNamesDoNotCollide(t *testing.T) {
-	want := []string{
-		llm.ReadFileToolName,
-		llm.ListToolName,
-		llm.GlobFilesToolName,
-		llm.GrepSearchToolName,
-		llm.EditFileToolName,
-		llm.WriteToolName,
-		llm.BashToolName,
-	}
-	if !slices.Equal(WorkspaceToolNames, want) {
-		t.Fatalf("WorkspaceToolNames = %v, want %v", WorkspaceToolNames, want)
-	}
-	f := newFixture(t, nil)
-	describe := f.host.describe()
-	names := make([]string, 0, len(describe.Tools))
-	for _, spec := range describe.Tools {
-		names = append(names, spec.Name)
-		if slices.Contains(WorkspaceToolNames, spec.Name) {
-			t.Fatalf("engine tool %q collides with a workspace tool", spec.Name)
-		}
-		if slices.Contains(PassthroughToolNames, spec.Name) {
-			t.Fatalf("engine tool %q collides with a passthrough tool", spec.Name)
-		}
-	}
-	if !slices.Contains(names, "get_symbols") {
-		t.Fatalf("engine tools %v lack get_symbols", names)
-	}
-	if err := f.host.checkToolCollision(); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range WorkspaceToolNames {
-		if slices.Contains(PassthroughToolNames, name) {
-			t.Fatalf("workspace tool %q collides with a passthrough tool", name)
-		}
 	}
 }

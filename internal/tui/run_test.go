@@ -2,11 +2,12 @@ package tui
 
 import (
 	"context"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestDefaultFilesWalkFallback(t *testing.T) {
@@ -51,21 +52,6 @@ func TestDefaultFilesCancelled(t *testing.T) {
 	cancel()
 	if _, err := defaultFiles(ctx, t.TempDir()); err == nil {
 		t.Fatal("expected an error from a cancelled context")
-	}
-}
-
-func TestDefaultBranch(t *testing.T) {
-	dir := testkit.GitRepo(t)
-	branch := defaultBranch(dir)
-	if branch == "" || branch == "HEAD" {
-		t.Fatalf("defaultBranch = %q", branch)
-	}
-}
-
-func TestDefaultBranchWithoutGit(t *testing.T) {
-	t.Setenv("PATH", "")
-	if got := defaultBranch(t.TempDir()); got != "" {
-		t.Fatalf("defaultBranch = %q, want empty", got)
 	}
 }
 

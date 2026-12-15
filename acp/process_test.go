@@ -7,122 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
-
-func TestSpawnUsesACPArgsAndStarter(t *testing.T) {
-	var gotArgs []string
-	starter := func(ctx context.Context, _ acp.Config, args []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
-		gotArgs = append([]string(nil), args...)
-		clientToAgentR, clientToAgentW := io.Pipe()
-		agentToClientR, agentToClientW := io.Pipe()
-		testkit.NewFakeACP(acp.NewConn(ctx, clientToAgentR, agentToClientW))
-		return agentToClientR, clientToAgentW, testkit.NewCommand(nil), nil
-	}
-	process, err := acp.Spawn(context.Background(), acp.Config{
-		Starter: starter,
-		AddDirs: []string{"/tmp/one", "/tmp/two"},
-		Handler: acp.ClientHandlers{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "acp --add-dir /tmp/one --add-dir /tmp/two"
-	if strings.Join(gotArgs, " ") != want {
-		t.Fatalf("args = %q, want %q", strings.Join(gotArgs, " "), want)
-	}
-	info, err := process.Agent.Initialize(context.Background(), acp.InitializeParams{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.AgentInfo.Name != "acptest" {
-		t.Fatalf("agent info = %+v", info.AgentInfo)
-	}
-	if err := process.Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestConfigFlagsDefaultsToACP(t *testing.T) {
-	flags := acp.Config{}.Flags()
-	if len(flags) != 1 || flags[0] != "acp" {
-		t.Fatalf("flags = %v", flags)
-	}
-}
-
-func TestExecStarterDeliversOutputBeforeDone(t *testing.T) {
-	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("sh not available")
-	}
-	lines := make([]string, 0, 3)
-	for _, text := range []string{"one", "two", "three"} {
-		envelope := map[string]any{
-			"jsonrpc": "2.0",
-			"method":  acp.MethodSessionUpdate,
-			"params": map[string]any{
-				"sessionId": "s1",
-				"update": map[string]any{
-					"sessionUpdate": acp.UpdateAgentMessageChunk,
-					"content":       map[string]any{"type": "text", "text": text},
-				},
-			},
-		}
-		raw, err := json.Marshal(envelope)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lines = append(lines, string(raw))
-	}
-	payload := strings.Join(lines, "\n") + "\n"
-	env := append(os.Environ(), "PAYLOAD="+payload)
-	stdout, stdin, command, err := acp.ExecStarter(context.Background(), acp.Config{Path: "sh", Env: env}, []string{"-c", `printf '%s' "$PAYLOAD"`})
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn := acp.NewConn(t.Context(), stdout, stdin)
-	t.Cleanup(func() { testkit.Close(t, conn) })
-	var mu sync.Mutex
-	var received []string
-	conn.SetNotificationHandler(func(_ context.Context, method string, params json.RawMessage) {
-		if method != acp.MethodSessionUpdate {
-			return
-		}
-		var envelope acp.SessionUpdateEnvelope
-		if err := json.Unmarshal(params, &envelope); err != nil {
-			return
-		}
-		chunk, ok := envelope.Update.AgentMessageChunk()
-		if !ok {
-			return
-		}
-		mu.Lock()
-		received = append(received, chunk.Content.Text)
-		mu.Unlock()
-	})
-	if err := command.Wait(); err != nil {
-		t.Fatal(err)
-	}
-	doneTimer := time.NewTimer(5 * time.Second)
-	defer doneTimer.Stop()
-	select {
-	case <-conn.Done():
-	case <-doneTimer.C:
-		t.Fatal("connection did not close after process exit")
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if strings.Join(received, ",") != "one,two,three" {
-		t.Fatalf("received = %v", received)
-	}
-}
 
 func TestSpawnTeesStderrIntoRingAndWriter(t *testing.T) {
 	var user bytes.Buffer

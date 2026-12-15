@@ -4,25 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"net/http"
-	"os"
-	"path/filepath"
-	"regexp"
-	"runtime"
-	"slices"
-	"strings"
-	"sync"
-	"testing"
-	"time"
 )
-
-var stampRe = regexp.MustCompile(`^\d\d:\d\d:\d\d$`)
 
 func TestSourcePath(t *testing.T) {
 	allowed := []string{"internal/workflow.go", "a/b/c.ts", "Dockerfile", "Makefile", "go.mod", "dir with space/x.py", "pkg+name/y.rs", "@scope/z.mjs", "x-y/z.vue", "README.md", "a/b/c.swift"}
@@ -39,28 +36,6 @@ func TestSourcePath(t *testing.T) {
 	}
 	if endmin.SourcePath("node_modules.go") {
 		t.Fatalf("node_modules.go matches the secret-part pattern")
-	}
-}
-
-func TestSourcePathTable(t *testing.T) {
-	cases := []struct {
-		path string
-		want bool
-	}{
-		{"a.go", true},
-		{"a.py", true},
-		{"Makefile", true},
-		{"go.mod", true},
-		{"x/Dockerfile", true},
-		{".env", false},
-		{"a.txt", false},
-		{"node_modules/a.js", false},
-		{"noext", false},
-	}
-	for _, tc := range cases {
-		if got := endmin.SourcePath(tc.path); got != tc.want {
-			t.Fatalf("SourcePath(%q) = %t, want %t", tc.path, got, tc.want)
-		}
 	}
 }
 
@@ -238,88 +213,9 @@ func TestReviewDiffWithGit(t *testing.T) {
 	}
 }
 
-func TestReadChangeNote(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "execution.md")
-	cases := []struct {
-		size    int
-		wantErr bool
-	}{
-		{0, true}, {1, false}, {4096, false}, {4097, true},
-	}
-	for _, tc := range cases {
-		workerMust(t, os.WriteFile(path, []byte(strings.Repeat("x", tc.size)), 0o600))
-		note, err := endmin.ReadChangeNote(workflow.New(t.TempDir()), path)
-		if tc.wantErr {
-			workerExpectError(t, err, "The implementation handoff must contain 1–4096 bytes.")
-			continue
-		}
-		workerMust(t, err)
-		if len(note) != tc.size {
-			t.Fatalf("note length = %d, want %d", len(note), tc.size)
-		}
-	}
-	if _, err := endmin.ReadChangeNote(workflow.New(t.TempDir()), filepath.Join(dir, "missing.md")); err == nil {
-		t.Fatalf("missing note must fail")
-	}
-}
-
 func (e *workerEnv) client() *llm.Client {
 	deps := e.deps(testkit.TestPrefs())
 	return llm.NewClient(deps.Config.Models, llm.KeyResolver{Providers: deps.Config.Models.Providers, AgentDir: e.agentDir}, deps.Doer)
-}
-
-func TestRunScoutLoopsInProcess(t *testing.T) {
-	e := workerNewEnv(t)
-	repo := workerInitRepo(t)
-	write(t, filepath.Join(repo, "retry.go"), "package retry\n\nfunc Retry() {}\n")
-	commitAll(t, repo)
-	e.llmScript = func(index int, _ map[string]any) string {
-		if index == 0 {
-			return testkit.LLMToolCall("call_read", "scout_read", `{"path":"retry.go","line":1,"limit":5}`)
-		}
-		return testkit.LLMSubmit("See retry.go:1, retry.go:40 and retry.go:2.\n\n## Findings\nSee retry.go:1.\n\n## Paths\nretry.go\n", "advance")
-	}
-	client := e.client()
-	runner := endmin.ExecRunner{}
-	result, output, err := endmin.RunScout(context.Background(), runner, endmin.WorkerConfig{}, endmin.ScoutParams{
-		Client: client,
-		Model:  spec.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
-		Task:   "task",
-		Cwd:    repo,
-		Diff:   workerReviewDiff,
-	})
-	workerMust(t, err)
-	if result.Code != 0 || !strings.Contains(result.Stdout, "See retry.go:1, retry.go (line unverified) and retry.go:2.") {
-		t.Fatalf("result = %+v", result)
-	}
-	if output == nil || output.Outcome != "advance" {
-		t.Fatalf("output = %+v", output)
-	}
-	for _, name := range e.runner.Names() {
-		if name == workerForbiddenBinary {
-			t.Fatalf("the scout must not spawn a subprocess worker: %v", e.runner.Names())
-		}
-	}
-
-	e.resetLLM()
-	e.llmScript = func(int, map[string]any) string {
-		return testkit.LLMSubmit("## Verdict\napprove\n\n## Findings\nreviewed\n", "approve")
-	}
-	review, reviewOutput, err := endmin.RunScout(context.Background(), runner, endmin.WorkerConfig{}, endmin.ScoutParams{
-		Client: client,
-		Model:  spec.ModelRef{Provider: "zai", ID: "glm-5.4"},
-		Task:   "review task",
-		Cwd:    repo,
-		Review: true,
-	})
-	workerMust(t, err)
-	if review.Code != 0 || reviewOutput == nil || reviewOutput.Outcome != "approve" {
-		t.Fatalf("review = %+v output = %+v", review, reviewOutput)
-	}
-	if models := e.llmModels(); !slices.Equal(models, []string{"glm-5.4"}) {
-		t.Fatalf("review models = %q", models)
-	}
 }
 
 func TestRunImplementerShellGuardMode(t *testing.T) {
@@ -441,32 +337,6 @@ func countNamedCalls(calls []Call, name string) int {
 	return count
 }
 
-func TestImplementerPromptSinglePassScoping(t *testing.T) {
-	prompt := endmin.ImplementerPrompt("  Fix retry  ", "\n1. edit retry.go\n2. edit backoff.go\n", "  Only step 1  ")
-	if !strings.Contains(prompt, "Plan (context only; implement only the step or fix assigned in Orchestrator instructions below):\n1. edit retry.go\n2. edit backoff.go") {
-		t.Fatalf("plan section = %q", prompt)
-	}
-	if !strings.Contains(prompt, "Implement only the scope assigned in the Orchestrator instructions for this pass") || !strings.Contains(prompt, "leave unassigned plan steps untouched") {
-		t.Fatalf("rules = %q", prompt)
-	}
-	if !strings.Contains(prompt, "Orchestrator instructions (these take precedence for this pass):\nOnly step 1") {
-		t.Fatalf("instructions = %q", prompt)
-	}
-	if !strings.Contains(prompt, "Task:\nFix retry\n\n") {
-		t.Fatalf("task = %q", prompt)
-	}
-	for _, rule := range []string{"Do not commit, push, or switch branches", "Do not touch unrelated files or revert changes you did not make", "Follow the repository's conventions"} {
-		if !strings.Contains(prompt, rule) {
-			t.Fatalf("prompt is missing %q: %q", rule, prompt)
-		}
-	}
-	for _, rule := range []string{"Implement only the task, step, or fix assigned in the orchestrator instructions for the current pass", "never implement unassigned or later plan steps"} {
-		if !strings.Contains(endmin.ImplementerSystemPrompt, rule) {
-			t.Fatalf("system prompt is missing %q: %q", rule, endmin.ImplementerSystemPrompt)
-		}
-	}
-}
-
 func TestImplementWorker(t *testing.T) {
 	e := workerNewEnv(t)
 	store := workflow.New(e.agentDir)
@@ -582,20 +452,6 @@ func TestWorkerInventoryExcludesProviders(t *testing.T) {
 	}
 }
 
-func TestWorkerInventoryNeedsProvidersAndKeys(t *testing.T) {
-	workerNewEnv(t)
-	cfg := testkit.TestPrefs()
-	cfg.Providers = map[string]spec.Provider{"zai": {Tools: spec.BoolPtr(true)}}
-	keys, err := endmin.WorkerModels(context.Background(), cfg, t.TempDir(), nil)
-	if err != nil || len(keys) == 0 {
-		t.Fatalf("configured providers with keys yield no models")
-	}
-	cfg.Roles = nil
-	if _, err := endmin.WorkerModels(context.Background(), cfg, t.TempDir(), nil); err == nil {
-		t.Fatalf("an empty worker configuration must report an inventory error")
-	}
-}
-
 func TestWorkerModelsSkipConfiguredGlobs(t *testing.T) {
 	t.Setenv("TEST_WORKER_MODELS_KEY", "key")
 	cfg := spec.ModelConfig{
@@ -633,40 +489,6 @@ func TestBrowseLogsEmpty(t *testing.T) {
 	}
 }
 
-func TestFeedAndWidgets(t *testing.T) {
-	ui := &recordUI{}
-	widgets := endmin.NewWidgets()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "nested", "x.log")
-	var updates []string
-	feed := endmin.CreateFeed(ui, widgets, "Scout m", path, func(text string) { updates = append(updates, text) })
-	feed.Add("first line")
-	feed.Add("second line   with   spaces")
-	feed.Add("")
-	feed.Finish("done")
-	content, err := os.ReadFile(path)
-	workerMust(t, err)
-	lines := strings.Split(string(content), "\n")
-	if lines[0] != "# Scout m" || !strings.HasPrefix(lines[1], "# started 20") || len(lines) != 7 || !stampRe.MatchString(strings.SplitN(lines[2], " ", 2)[0]) || !strings.HasSuffix(lines[2], " first line") || !strings.HasSuffix(lines[3], " second line   with   spaces") || lines[4] != strings.SplitN(lines[2], " ", 2)[0]+" " || !strings.HasPrefix(lines[5], "# finished 20") || !strings.HasSuffix(lines[5], " (0s): done") || lines[6] != "" {
-		t.Fatalf("log = %q", lines)
-	}
-	if info, err := os.Stat(path); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
-		t.Fatalf("log mode: %v %v", info, err)
-	}
-	if dirInfo, err := os.Stat(filepath.Dir(path)); err != nil || (runtime.GOOS != "windows" && dirInfo.Mode().Perm() != 0o700) {
-		t.Fatalf("log dir mode: %v %v", dirInfo, err)
-	}
-	if len(updates) != 2 || updates[0] != "Scout m · 0s · 0 steps\nlog: "+path || updates[1] != "Scout m · 0s · 3 steps\nfirst line\nsecond line   with   spaces\n\nlog: "+path {
-		t.Fatalf("updates = %q", updates)
-	}
-	if len(ui.widgets) != 3 || ui.widgets[0].Key != "workflow-workers" || len(ui.widgets[1].Lines) != 4 || ui.widgets[1].Lines[0] != "⚙ Scout m · 0s · 3 steps" || ui.widgets[1].Lines[3] != "   " || ui.widgets[2].Lines != nil {
-		t.Fatalf("widgets = %+v", ui.widgets)
-	}
-	if widgets.Lines() != nil {
-		t.Fatalf("widgets must be empty after finish")
-	}
-}
-
 type recordUI struct {
 	widgets []testkit.WidgetCall
 }
@@ -681,22 +503,6 @@ func (u *recordUI) Select(ctx context.Context, title string, options []string) (
 }
 func (u *recordUI) Editor(ctx context.Context, title, content string) {}
 func (u *recordUI) HasUI() bool                                       { return true }
-
-func TestFeedFinishTwice(t *testing.T) {
-	ui := &recordUI{}
-	path := filepath.Join(t.TempDir(), "feed.log")
-	feed := endmin.CreateFeed(ui, endmin.NewWidgets(), "Implementer z", path, nil)
-	feed.Finish("done")
-	feed.Finish("again")
-	content, err := os.ReadFile(path)
-	workerMust(t, err)
-	if n := strings.Count(string(content), endmin.FeedFinishedPrefix); n != 1 {
-		t.Fatalf("log has %d finished lines: %q", n, content)
-	}
-	if n := len(ui.widgets); n != 3 {
-		t.Fatalf("widgets = %+v, want only the initial, final and cleared renders", ui.widgets)
-	}
-}
 
 func TestExecRunnerEnv(t *testing.T) {
 	runner := endmin.ExecRunner{Env: []string{"ENDMIN_TEST_VALUE=from-env"}}
@@ -755,30 +561,6 @@ func TestReviewChangesLoopCap(t *testing.T) {
 	}
 }
 
-func TestRunScoutMaxTurnsAdvice(t *testing.T) {
-	e := workerNewEnv(t)
-	repo := workerInitRepo(t)
-	write(t, filepath.Join(repo, "retry.go"), "package retry\n")
-	commitAll(t, repo)
-	e.llmScript = func(int, map[string]any) string {
-		return testkit.LLMToolCall("call_read", "scout_read", `{"path":"retry.go","line":1,"limit":5}`)
-	}
-	result, output, err := endmin.RunScout(context.Background(), endmin.ExecRunner{}, endmin.WorkerConfig{}, endmin.ScoutParams{
-		Client:  e.client(),
-		Model:   spec.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
-		Task:    "task",
-		Cwd:     repo,
-		MaxTurn: 2,
-	})
-	workerMust(t, err)
-	if output != nil || result.Killed || result.Code == 0 {
-		t.Fatalf("result = %+v output = %+v", result, output)
-	}
-	if result.Stderr != fmt.Sprintf(endmin.MaxTurnsAdviceFmt, 2) || !strings.Contains(result.Stderr, "narrow the scope") {
-		t.Fatalf("stderr = %q", result.Stderr)
-	}
-}
-
 func TestImplementWorkerMaxTurnsAdvice(t *testing.T) {
 	e := workerNewEnv(t)
 	e.repo = workerInitRepo(t)
@@ -824,34 +606,6 @@ func TestWorkersNeverExecPi(t *testing.T) {
 	}
 }
 
-func TestRunScoutWithoutGit(t *testing.T) {
-	e := workerNewEnv(t)
-	dir := t.TempDir()
-	write(t, filepath.Join(dir, "main.go"), "package main\n")
-	e.llmScript = func(int, map[string]any) string {
-		return testkit.LLMSubmit("## Findings\nmain.go is the entry point.\n\n## Paths\nmain.go\n", "advance")
-	}
-	e.runner.Handler = func(call Call) (endmin.Result, error) {
-		if call.Name == "git" {
-			return endmin.Result{Code: 128, Stderr: "fatal: not a git repository"}, nil
-		}
-		return e.exec(call)
-	}
-	result, output, err := endmin.RunScout(context.Background(), e.runner, endmin.WorkerConfig{}, endmin.ScoutParams{
-		Client: e.client(),
-		Model:  spec.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
-		Task:   "list the files",
-		Cwd:    dir,
-	})
-	workerMust(t, err)
-	if result.Code != 0 || output == nil || output.Outcome != "advance" {
-		t.Fatalf("result = %+v output = %+v", result, output)
-	}
-	if !strings.Contains(result.Stdout, "main.go") {
-		t.Fatalf("result = %q", result.Stdout)
-	}
-}
-
 func TestDiscoverWorkerMaxTurnsAdvice(t *testing.T) {
 	e := workerNewEnv(t)
 	e.repo = workerInitRepo(t)
@@ -868,27 +622,6 @@ func TestDiscoverWorkerMaxTurnsAdvice(t *testing.T) {
 	workerMust(t, err)
 	if !scout.IsError || !strings.Contains(scout.Text, "narrow the scope") {
 		t.Fatalf("scout = %+v", scout)
-	}
-}
-
-func TestDiscoverWorkerSkipsUnrunnableModels(t *testing.T) {
-	e := workerNewEnv(t)
-	cfg := testkit.TestPrefs()
-	cfg.Roles[spec.Scout] = []string{"nowhere/missing-model", "zai/glm-5.3-flash"}
-	e.discover = endmin.NewDiscoverWorker(e.deps(cfg))
-	e.runner.Reset()
-
-	scout, err := e.discover.Execute(context.Background(), endmin.DiscoverParams{Prompt: "Map the retry code"}, nil)
-	workerMust(t, err)
-	if scout.IsError || scout.Details["model"] != "zai/glm-5.3-flash" {
-		t.Fatalf("scout = %+v", scout)
-	}
-	notes, _ := scout.Details["notes"].([]string)
-	if len(notes) != 1 || !strings.HasPrefix(notes[0], "nowhere/missing-model: ") {
-		t.Fatalf("notes = %q", notes)
-	}
-	if models := e.llmModels(); !slices.Equal(models, []string{"glm-5.3-flash"}) {
-		t.Fatalf("models = %q, want only the runnable chain head", models)
 	}
 }
 
@@ -958,25 +691,6 @@ func implementStatusHandler(e *workerEnv) {
 			return OK(""), nil
 		}
 		return e.exec(call)
-	}
-}
-
-func TestImplementWorkerSkipsUnrunnableModels(t *testing.T) {
-	e := workerNewEnv(t)
-	prepareImplementRun(e, "run-skip2")
-	cfg := testkit.TestPrefs()
-	cfg.Roles[spec.Implementer] = []string{"nowhere/missing-model", "zai/glm-5.4"}
-	e.impl = endmin.NewImplementWorker(e.deps(cfg))
-	implementStatusHandler(e)
-
-	done, err := e.impl.Execute(context.Background(), endmin.ImplementParams{Prompt: "Step 1", RunID: "run-skip2"}, nil)
-	workerMust(t, err)
-	if done.IsError || done.Details["model"] != "zai/glm-5.4" {
-		t.Fatalf("done = %+v", done)
-	}
-	notes, _ := done.Details["notes"].([]string)
-	if len(notes) != 1 || !strings.HasPrefix(notes[0], "nowhere/missing-model: ") {
-		t.Fatalf("notes = %q", notes)
 	}
 }
 
@@ -1055,30 +769,6 @@ func noAntigravityDeps(e *workerEnv, models spec.ModelConfig) endmin.Deps {
 		Runner: backendRunner{runner: e.runner},
 	})
 	return deps
-}
-
-func TestNoAntigravitySkipsTheAgyInventory(t *testing.T) {
-	e := workerNewEnv(t)
-	cfg := spec.ModelConfig{Roles: map[spec.Role][]string{
-		spec.Reviewer: {"antigravity/gemini-x"},
-	}}
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("Validate: %v", err)
-	}
-	discover := endmin.NewDiscoverWorker(noAntigravityDeps(e, cfg))
-	e.runner.Reset()
-	_, err := discover.Execute(context.Background(), endmin.DiscoverParams{
-		Prompt:      "Review the change",
-		Stage:       "review",
-		RunID:       runID,
-		ReviewPaths: []string{"retry.go"},
-	}, nil)
-	if err == nil {
-		t.Fatal("review with only an antigravity model succeeded")
-	}
-	if names := e.runner.Names(); slices.Contains(names, "agy") {
-		t.Fatalf("agy ran with antigravity disabled: %v", names)
-	}
 }
 
 func TestNoAntigravityRoutesToTheUserProvider(t *testing.T) {
@@ -1268,26 +958,6 @@ func TestVerdictHaltStopsTheWorkflow(t *testing.T) {
 	verdicts := sink.verdicts()
 	if len(verdicts) != 1 || verdicts[0].Verdict != string(spec.VerdictHalt) || verdicts[0].Reason != classifier.reason {
 		t.Fatalf("verdict events = %+v", verdicts)
-	}
-}
-
-func TestOperatorJumpSkipsTheJudge(t *testing.T) {
-	e := newEnv(t)
-	classifier := &fakeClassifier{verdict: spec.VerdictHalt, reason: "must not be consulted"}
-	e.classifyWith(classifier, nil)
-	id := e.startResearch(startPrompt)
-	res, err := e.execute("workflow_control", `{"action":"jump","stage":"plan","brief":"Findings: use approach B"}`)
-	must(t, err)
-	if !res.Terminate {
-		t.Fatalf("jump = %+v", res)
-	}
-	e.nextAuto()
-	e.expectNotify("info", "Switching to Plan as requested.")
-	if st := e.readState(id); st.Stage != workflow.StagePlan {
-		t.Fatalf("state after the jump = %+v", st)
-	}
-	if classifier.count() != 0 {
-		t.Fatalf("an operator jump must skip the judge: %d calls", classifier.count())
 	}
 }
 

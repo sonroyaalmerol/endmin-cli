@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +19,9 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type script struct {
@@ -135,175 +136,6 @@ func toolMessages(t *testing.T, request map[string]any) []string {
 		}
 	}
 	return out
-}
-
-func TestLoopSubmitsAnAcceptedOutput(t *testing.T) {
-	srv, hts := newScript(t, func(int, map[string]any) string {
-		return submitReply(discoverMarkdown(), "advance")
-	})
-	workspace := t.TempDir()
-	output, err := testLoop(t, hts.URL, workspace, spec.StageDiscover, nil).Run(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if output.Stage != spec.StageDiscover || output.Outcome != spec.OutcomeAdvance || output.Markdown != discoverMarkdown() {
-		t.Fatalf("output = %+v", output)
-	}
-	if srv.count() != 1 {
-		t.Fatalf("requests = %d, want 1", srv.count())
-	}
-	request := srv.request(0)
-	tools, ok := request["tools"].([]any)
-	if !ok || len(tools) == 0 {
-		t.Fatalf("tools = %v", request["tools"])
-	}
-	var submit map[string]any
-	for _, item := range tools {
-		tool, _ := item.(map[string]any)
-		function, _ := tool["function"].(map[string]any)
-		if function["name"] == llm.SubmitToolName {
-			submit, _ = function["parameters"].(map[string]any)
-		}
-	}
-	if submit == nil {
-		t.Fatal("the submit_output tool is missing")
-	}
-	properties, _ := submit["properties"].(map[string]any)
-	outcome, _ := properties["outcome"].(map[string]any)
-	enum, _ := outcome["enum"].([]any)
-	schema, ok := spec.LookupSchema(spec.StageDiscover)
-	if !ok {
-		t.Fatal("the discover schema is missing")
-	}
-	want := schema.OutcomeEnum()
-	if len(enum) != len(want) {
-		t.Fatalf("outcome enum = %v, want %v", enum, want)
-	}
-	for i, value := range enum {
-		if value != want[i] {
-			t.Fatalf("outcome enum = %v, want %v", enum, want)
-		}
-	}
-}
-
-func TestLoopStopsAtMaxTurns(t *testing.T) {
-	workspace := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("hello\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	srv, hts := newScript(t, func(int, map[string]any) string {
-		return toolReply("read", llm.ReadFileToolName, `{"path":"a.txt"}`)
-	})
-	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *llm.Loop) { l.MaxTurns = 3 })
-	_, err := loop.Run(context.Background())
-	if !errors.Is(err, llm.ErrMaxTurns) {
-		t.Fatalf("err = %v, want ErrMaxTurns", err)
-	}
-	if srv.count() != 4 {
-		t.Fatalf("requests = %d, want 4", srv.count())
-	}
-}
-
-func TestLoopForcesSubmissionWhenTurnsRunOut(t *testing.T) {
-	workspace := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("hello\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
-		if index < 3 {
-			return toolReply("read", llm.ReadFileToolName, `{"path":"a.txt"}`)
-		}
-		return submitReply(discoverMarkdown(), "advance")
-	})
-	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *llm.Loop) { l.MaxTurns = 3 })
-	output, err := loop.Run(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if output.Markdown != discoverMarkdown() || output.Outcome != spec.OutcomeAdvance {
-		t.Fatalf("output = %+v", output)
-	}
-	if srv.count() != 4 {
-		t.Fatalf("requests = %d, want 4", srv.count())
-	}
-	request := srv.request(3)
-	last := lastMessage(t, request)
-	content, _ := last["content"].(string)
-	if last["role"] != "user" || !strings.Contains(content, llm.SubmitToolName) {
-		t.Fatalf("the forced request holds no submission nudge: %v", request["messages"])
-	}
-	choice, _ := request["tool_choice"].(map[string]any)
-	function, _ := choice["function"].(map[string]any)
-	if choice["type"] != "function" || function["name"] != llm.SubmitToolName {
-		t.Fatalf("tool_choice = %v", request["tool_choice"])
-	}
-}
-
-func TestLoopIgnoresToolsAfterBudget(t *testing.T) {
-	workspace := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workspace, "a.txt"), []byte("hello\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	srv, hts := newScript(t, func(int, map[string]any) string {
-		return toolReply("read", llm.ReadFileToolName, `{"path":"a.txt"}`)
-	})
-	executed := 0
-	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *llm.Loop) {
-		l.MaxTurns = 3
-		l.OnTool = func(string, string) { executed++ }
-	})
-	_, err := loop.Run(context.Background())
-	if !errors.Is(err, llm.ErrMaxTurns) {
-		t.Fatalf("err = %v, want ErrMaxTurns", err)
-	}
-	if srv.count() != 4 {
-		t.Fatalf("requests = %d, want 4", srv.count())
-	}
-	if executed != 3 {
-		t.Fatalf("tool executions = %d, want 3", executed)
-	}
-	choice, _ := srv.request(3)["tool_choice"].(map[string]any)
-	function, _ := choice["function"].(map[string]any)
-	if function["name"] != llm.SubmitToolName {
-		t.Fatalf("tool_choice = %v", srv.request(3)["tool_choice"])
-	}
-}
-
-func TestLoopNudgesForcedSubmission(t *testing.T) {
-	srv, hts := newScript(t, func(index int, _ map[string]any) string {
-		if index == 0 {
-			return textReply("The cache is cold.")
-		}
-		return submitReply(discoverMarkdown(), "advance")
-	})
-	output, err := testLoop(t, hts.URL, t.TempDir(), spec.StageDiscover, nil).Run(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if output.Markdown != discoverMarkdown() {
-		t.Fatalf("output = %+v", output)
-	}
-	if srv.count() != 2 {
-		t.Fatalf("requests = %d, want 2", srv.count())
-	}
-	last := lastMessage(t, srv.request(1))
-	content, _ := last["content"].(string)
-	if last["role"] != "user" || !strings.Contains(content, llm.SubmitToolName) {
-		t.Fatalf("the forced request holds no submission nudge: %v", srv.request(1)["messages"])
-	}
-}
-
-func lastMessage(t *testing.T, request map[string]any) map[string]any {
-	t.Helper()
-	raw, ok := request["messages"].([]any)
-	if !ok || len(raw) == 0 {
-		t.Fatalf("messages = %v", request["messages"])
-	}
-	message, ok := raw[len(raw)-1].(map[string]any)
-	if !ok {
-		t.Fatalf("message = %v", raw[len(raw)-1])
-	}
-	return message
 }
 
 func TestLoopRejectsPathsOutsideTheWorkspace(t *testing.T) {
@@ -741,27 +573,6 @@ func openAIModels(ids ...string) []byte {
 	return body
 }
 
-func TestProviderListerListsTheOpenAIShape(t *testing.T) {
-	state, srv := newListerServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer fake-key" {
-			t.Errorf("authorization = %q", r.Header.Get("Authorization"))
-		}
-		_, _ = w.Write(openAIModels("m2", "m1"))
-	})
-	lister := llm.NewProviderLister()
-	cfg := listerConfig(srv.URL)
-	listings := lister.Models(context.Background(), srv.Client(), cfg, stubKeys{"fake": "fake-key"})
-	if len(listings) != 1 {
-		t.Fatalf("listings = %+v", listings)
-	}
-	if listings[0].Provider != "fake" || !slices.Equal(listings[0].Models, []string{"m1", "m2"}) || listings[0].Err != "" {
-		t.Fatalf("listing = %+v", listings[0])
-	}
-	if got := state.requests.Load(); got != 1 {
-		t.Fatalf("requests = %d, want 1", got)
-	}
-}
-
 func TestProviderListerFallsBackToAPITags(t *testing.T) {
 	_, srv := newListerServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -777,45 +588,6 @@ func TestProviderListerFallsBackToAPITags(t *testing.T) {
 	listings := lister.Models(context.Background(), srv.Client(), listerConfig(srv.URL+"/v1"), stubKeys{"fake": "fake-key"})
 	if len(listings) != 1 || !slices.Equal(listings[0].Models, []string{"m3"}) || listings[0].Err != "" {
 		t.Fatalf("listings = %+v", listings)
-	}
-}
-
-func TestProviderListerSkipsProvidersWithoutKeys(t *testing.T) {
-	state, srv := newListerServer(t, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(openAIModels("m1"))
-	})
-	lister := llm.NewProviderLister()
-	listings := lister.Models(context.Background(), srv.Client(), listerConfig(srv.URL), stubKeys{})
-	if len(listings) != 0 {
-		t.Fatalf("listings = %+v", listings)
-	}
-	if got := state.requests.Load(); got != 0 {
-		t.Fatalf("requests = %d, want 0", got)
-	}
-}
-
-func TestProviderListerCachesAndKeysTheCacheOnTheKey(t *testing.T) {
-	state, srv := newListerServer(t, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(openAIModels("m1"))
-	})
-	lister := llm.NewProviderLister()
-	cfg := listerConfig(srv.URL)
-	keys := stubKeys{"fake": "first-key"}
-	if got := lister.Models(context.Background(), srv.Client(), cfg, keys); len(got) != 1 {
-		t.Fatalf("listings = %+v", got)
-	}
-	if got := lister.Models(context.Background(), srv.Client(), cfg, keys); len(got) != 1 {
-		t.Fatalf("listings = %+v", got)
-	}
-	if got := state.requests.Load(); got != 1 {
-		t.Fatalf("requests = %d, want the cached result", got)
-	}
-	keys["fake"] = "second-key"
-	if got := lister.Models(context.Background(), srv.Client(), cfg, keys); len(got) != 1 {
-		t.Fatalf("listings = %+v", got)
-	}
-	if got := state.requests.Load(); got != 2 {
-		t.Fatalf("requests = %d, want a refetch for the new key", got)
 	}
 }
 

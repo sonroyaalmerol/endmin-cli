@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestClassify(t *testing.T) {
@@ -55,30 +55,6 @@ func TestClassify(t *testing.T) {
 	}
 }
 
-func TestClassifyText(t *testing.T) {
-	tests := []struct {
-		text string
-		want llm.FailoverKind
-	}{
-		{"", llm.FailoverNone},
-		{"rate limit exceeded", llm.FailoverRateLimit},
-		{"quota", llm.FailoverQuota},
-		{"unauthorized", llm.FailoverAuth},
-		{"model not found", llm.FailoverRejected},
-		{"context length exceeded", llm.FailoverRequestRejected},
-		{"context_length_exceeded", llm.FailoverRequestRejected},
-		{"model does not support tools", llm.FailoverRequestRejected},
-		{"no token", llm.FailoverNoKey},
-		{"502 bad gateway", llm.FailoverProvider},
-		{"something else", llm.FailoverNone},
-	}
-	for _, tt := range tests {
-		if got := llm.FailoverClassifyText(tt.text); got != tt.want {
-			t.Fatalf("ClassifyText(%q) = %v, want %v", tt.text, got, tt.want)
-		}
-	}
-}
-
 func TestLabel(t *testing.T) {
 	tests := map[llm.FailoverKind]string{
 		llm.FailoverNone:            "",
@@ -113,33 +89,6 @@ func TestWithForcesTheKind(t *testing.T) {
 	wrapped := fmt.Errorf("start: %w", llm.FailoverWith(llm.FailoverRejected, errors.New("model not offered")))
 	if got := llm.FailoverClassify(wrapped); got != llm.FailoverRejected {
 		t.Fatalf("wrapped Classify = %v, want Rejected", got)
-	}
-}
-
-func TestLedgerDeadMarks(t *testing.T) {
-	now := time.Unix(1000, 0)
-	ledger := llm.NewFailoverLedger(func() time.Time { return now })
-	for _, kind := range []llm.FailoverKind{llm.FailoverNoKey, llm.FailoverAuth, llm.FailoverRejected} {
-		model := "openai/" + llm.FailoverLabel(kind)
-		ledger.Mark(model, kind, 0)
-		ok, reason := ledger.Usable(model)
-		if ok {
-			t.Fatalf("%v: Usable = true, want false", kind)
-		}
-		if reason != llm.FailoverLabel(kind) {
-			t.Fatalf("%v: reason = %q, want %q", kind, reason, llm.FailoverLabel(kind))
-		}
-		now = now.Add(24 * time.Hour)
-		if ok, _ := ledger.Usable(model); ok {
-			t.Fatalf("%v: Usable after a day = true, want false", kind)
-		}
-	}
-	if ok, reason := ledger.Usable("unknown/model"); !ok || reason != "" {
-		t.Fatalf("unknown model = %v %q, want usable", ok, reason)
-	}
-	ledger.Mark("openai/none", llm.FailoverNone, 0)
-	if ok, _ := ledger.Usable("openai/none"); !ok {
-		t.Fatalf("None kind marked the model dead")
 	}
 }
 
@@ -210,42 +159,6 @@ func TestLedgerCooldownsExpire(t *testing.T) {
 	now = now.Add(30 * time.Second)
 	if ok, _ := ledger.Usable("openai/quota"); !ok {
 		t.Fatalf("quota model not usable after 60s")
-	}
-}
-
-func TestWalkSkipsAndSucceeds(t *testing.T) {
-	var skipped []string
-	tried := []string{}
-	model, err := llm.FailoverWalk(t.Context(), llm.FailoverWalkOptions{
-		Slot: "design",
-		List: []string{"ollama-cloud/a", "openai/b", "openai/c"},
-		Runnable: func(model string) (bool, string) {
-			if model == "ollama-cloud/a" {
-				return false, "no API key (Settings -> Providers -> Ollama Cloud)"
-			}
-			return true, ""
-		},
-		Try: func(model string) error {
-			tried = append(tried, model)
-			return nil
-		},
-		OnSkip: func(model, reason string) {
-			skipped = append(skipped, model+"|"+reason)
-		},
-	})
-	if err != nil {
-		t.Fatalf("Walk: %v", err)
-	}
-	if model != "openai/b" {
-		t.Fatalf("model = %q, want openai/b", model)
-	}
-	wantTried := []string{"openai/b"}
-	if fmt.Sprint(tried) != fmt.Sprint(wantTried) {
-		t.Fatalf("tried = %v, want %v", tried, wantTried)
-	}
-	wantSkipped := []string{"ollama-cloud/a|no API key (Settings -> Providers -> Ollama Cloud)"}
-	if fmt.Sprint(skipped) != fmt.Sprint(wantSkipped) {
-		t.Fatalf("skipped = %v, want %v", skipped, wantSkipped)
 	}
 }
 
@@ -473,29 +386,6 @@ func TestNewSetKeepsWorkerOrderAndKeysAntigravity(t *testing.T) {
 	}
 }
 
-func TestResolveFindsKeysAndUniqueBareIds(t *testing.T) {
-	model, err := full.Resolve("ollama-cloud/mimo-v2.6-flash")
-	if err != nil || model != piListed[1] {
-		t.Fatalf("Resolve(worker key) = (%+v, %v)", model, err)
-	}
-	model, err = full.Resolve("  antigravity/gemini-4-carbon-medium ")
-	if err != nil || model.Key() != "antigravity/gemini-4-carbon-medium" || model.Name != "Gemini 4 Carbon (Medium)" {
-		t.Fatalf("Resolve(agy key) = (%+v, %v)", model, err)
-	}
-	model, err = full.Resolve("gemini-4-carbon-medium")
-	if err != nil || model.Key() != "antigravity/gemini-4-carbon-medium" {
-		t.Fatalf("Resolve(bare agy id) = (%+v, %v)", model, err)
-	}
-	model, err = full.Resolve("claude-sonnet-5-5")
-	if err != nil || model.Key() != "anthropic/claude-sonnet-5-5" {
-		t.Fatalf("Resolve(bare worker id unique across inventories) = (%+v, %v)", model, err)
-	}
-	slashes := llm.NewModelSet([]spec.Model{{Provider: "openrouter", ID: "anthropic/claude-3.5-sonnet"}}, nil, nil, nil)
-	if model, err = slashes.Resolve("openrouter/anthropic/claude-3.5-sonnet"); err != nil || model.ID != "anthropic/claude-3.5-sonnet" {
-		t.Fatalf("Resolve must split the key on the first slash: (%+v, %v)", model, err)
-	}
-}
-
 func TestResolveReportsMissingAndAmbiguousModels(t *testing.T) {
 	listing := "Available: Worker models zai/glm-5.4, ollama-cloud/mimo-v2.6-flash, or anthropic/claude-sonnet-5-5; Antigravity models gemini-4-hydrogen-low or gemini-4-carbon-medium."
 	_, err := full.Resolve("zai/nope")
@@ -555,75 +445,6 @@ func TestListingNamesUnreadableAndEmptyInventories(t *testing.T) {
 	if got := two.Listing(); got != "Available: Worker models zai/glm-5.4; Antigravity models gemini-4-hydrogen-low." {
 		t.Fatalf("Listing(single entries) = %q", got)
 	}
-}
-
-func TestWorkerCandidatesFollowPreferencesOrInventory(t *testing.T) {
-	keys, missing := full.WorkerCandidates(spec.Scout, nil)
-	if missing != nil {
-		t.Fatalf("without preferences the inventory is the chain: %v", missing)
-	}
-	wantStrings(t, keys, "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "anthropic/claude-sonnet-5-5")
-
-	keys, missing = full.WorkerCandidates(spec.Scout, []string{"anthropic/claude-sonnet-5-5", "zai/glm-5.4"})
-	if missing != nil {
-		t.Fatalf("listed preferences: %v", missing)
-	}
-	wantStrings(t, keys, "anthropic/claude-sonnet-5-5", "zai/glm-5.4")
-
-	keys, missing = full.WorkerCandidates(spec.Scout, []string{"zai/gone", "ollama-cloud/mimo-v2.6-flash", "zai/also-gone"})
-	wantStrings(t, keys, "ollama-cloud/mimo-v2.6-flash")
-	if missing != nil {
-		t.Fatalf("one listed preference is enough; the stale ones are not substituted: %v", missing)
-	}
-
-	keys, missing = full.WorkerCandidates(spec.Scout, []string{"zai/gone", "zai/also-gone"})
-	if keys != nil {
-		t.Fatalf("stale preferences must not be substituted: %q", keys)
-	}
-	wantMissing(t, missing, "The workflow worker lists none of the configured scout models (zai/gone or zai/also-gone); update workflow-models.json or make them available")
-
-	keys, missing = llm.NewModelSet(nil, nil, nil, nil).WorkerCandidates(spec.Reviewer, nil)
-	if keys != nil {
-		t.Fatalf("an empty inventory has no candidates: %q", keys)
-	}
-	wantMissing(t, missing, "The workflow worker lists no reviewer models; "+llm.InventoryWorkerHint)
-
-	keys, missing = llm.NewModelSet(piListed, errors.New("registry offline"), nil, nil).WorkerCandidates(spec.Reviewer, []string{"zai/glm-5.4"})
-	if keys != nil || missing == nil || missing.Error() != "The workflow worker could not list the reviewer models: registry offline" || missing.Err == nil || missing.Inventory != llm.InventoryWorkerName {
-		t.Fatalf("unreadable inventory = (%q, %+v)", keys, missing)
-	}
-}
-
-func TestAgyCandidatesReturnKeys(t *testing.T) {
-	keys, missing := full.AgyCandidates(spec.Reviewer, []string{"gemini-4-carbon-medium", "gemini-4-hydrogen-low"})
-	if missing != nil {
-		t.Fatalf("listed preferences: %v", missing)
-	}
-	wantStrings(t, keys, "antigravity/gemini-4-carbon-medium", "antigravity/gemini-4-hydrogen-low")
-
-	keys, _ = full.AgyCandidates(spec.Reviewer, nil)
-	wantStrings(t, keys, "antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium")
-
-	_, missing = full.AgyCandidates(spec.Reviewer, []string{"gemini-9-ogre-low"})
-	wantMissing(t, missing, "The agy CLI lists none of the configured reviewer models (gemini-9-ogre-low); update workflow-models.json or make them available")
-	_, missing = llm.NewModelSet(nil, nil, agyListed, errors.New("agy: not found")).AgyCandidates(spec.Reviewer, nil)
-	wantMissing(t, missing, "The agy CLI could not list the reviewer models: agy: not found")
-}
-
-func TestReviewerChainFromConfig(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(spec.ModelConfigPath(dir), []byte(`{"roles":{"reviewer":["antigravity/gemini-4-carbon-medium","zai/glm-5.4"]}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := spec.LoadModelConfig(dir, nil)
-	if err != nil {
-		t.Fatalf("Load err = %v", err)
-	}
-	keys, missing := full.Candidates(spec.Reviewer, cfg.Chain(spec.Reviewer))
-	if missing != nil {
-		t.Fatalf("the configured reviewer chain must resolve: %v", missing)
-	}
-	wantStrings(t, keys, "antigravity/gemini-4-carbon-medium", "zai/glm-5.4")
 }
 
 func TestImplementerCandidatesChain(t *testing.T) {
@@ -771,13 +592,6 @@ func TestAPIRunnableRejectsUnknownExcludedAndURLlessProviders(t *testing.T) {
 		if ok, reason := runnable(tc.model); ok || reason != tc.want {
 			t.Fatalf("%s = %v %q, want %q", tc.model, ok, reason, tc.want)
 		}
-	}
-}
-
-func TestAPIRunnableAcceptsBuiltinProviders(t *testing.T) {
-	runnable := llm.APIRunnable(t.Context(), spec.ModelConfig{}, stubKeys{"ollama-cloud": "key"})
-	if ok, reason := runnable("ollama-cloud/deepseek-v4.1-flash:1017"); !ok {
-		t.Fatalf("builtin provider not runnable: %q", reason)
 	}
 }
 

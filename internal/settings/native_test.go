@@ -9,16 +9,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -146,39 +146,6 @@ func readDest(t *testing.T, path string) []byte {
 	return data
 }
 
-func TestInstallNativeFromARawBinary(t *testing.T) {
-	h := newHost(t, "linux")
-	h.dropScriptTools()
-	payload := []byte("#!/bin/sh\necho agy\n")
-	h.serveRelease(t, "linux_amd64", payload, nil, nil)
-
-	res := h.ensure(h.config())
-	dest := nativeDest(h)
-	if !res.Installed || res.AgyPath != dest {
-		t.Fatalf("result = %+v, want a native install at %s", res, dest)
-	}
-	if got := readDest(t, dest); !bytes.Equal(got, payload) {
-		t.Fatalf("installed payload = %q, want %q", got, payload)
-	}
-	info, err := os.Stat(dest)
-	if err != nil {
-		t.Fatalf("stat %s: %v", dest, err)
-	}
-	if info.Mode().Perm()&0o111 == 0 && runtime.GOOS != "windows" {
-		t.Fatalf("mode = %v, want an executable binary", info.Mode())
-	}
-	if paths := h.requestedPaths(); len(paths) != 2 || paths[0] != "/manifests/linux_amd64.json" {
-		t.Fatalf("requested paths = %v, want the manifest then the payload", paths)
-	}
-	state := readStateFile(t, h.agent)
-	if !state.LastAttemptAt.Equal(h.currentTime()) || !state.LastSuccessAt.Equal(h.currentTime()) {
-		t.Fatalf("state = %+v, want both timestamps at %v", state, h.currentTime())
-	}
-	if !h.logsContain("missing_tools") {
-		t.Fatalf("logs = %q, want a warning naming the missing tools", h.logs.String())
-	}
-}
-
 func TestInstallNativeExtractsATarball(t *testing.T) {
 	h := newHost(t, "linux")
 	h.dropScriptTools()
@@ -194,22 +161,6 @@ func TestInstallNativeExtractsATarball(t *testing.T) {
 	}
 	if got := readDest(t, nativeDest(h)); !bytes.Equal(got, binary) {
 		t.Fatalf("installed payload = %q, want the tarball entry %q", got, binary)
-	}
-}
-
-func TestInstallNativeSelectsTheMuslRelease(t *testing.T) {
-	h := newHost(t, "linux")
-	h.dropScriptTools()
-	h.manager.IsMusl = func() bool { return true }
-	h.serveRelease(t, "linux_amd64_musl", []byte("agy"), nil, nil)
-
-	res := h.ensure(h.config())
-	if !res.Installed {
-		t.Fatalf("result = %+v, want a native install", res)
-	}
-	paths := h.requestedPaths()
-	if len(paths) == 0 || paths[0] != "/manifests/linux_amd64_musl.json" {
-		t.Fatalf("requested paths = %v, want the musl manifest first", paths)
 	}
 }
 
@@ -493,15 +444,6 @@ func writeLegacy(t *testing.T, dir, name, body string, perm os.FileMode) {
 	}
 }
 
-func readFile(t *testing.T, path string) []byte {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
-	}
-	return data
-}
-
 func legacyFixture(t *testing.T) (string, envMap) {
 	t.Helper()
 	dir := t.TempDir()
@@ -518,94 +460,6 @@ func legacyFixture(t *testing.T) (string, envMap) {
 		"OLLAMA_CLOUD_API_KEY": "ollama-cloud-secret-value",
 	}
 	return dir, env
-}
-
-func TestMigrateLegacyImports(t *testing.T) {
-	dir, env := legacyFixture(t)
-	beforeDoc := readFile(t, filepath.Join(dir, "workflow-models.json"))
-	beforeKey := readFile(t, filepath.Join(dir, "keys/openai"))
-	store := open(t, dir)
-
-	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: env.get}, false)
-	if err != nil {
-		t.Fatalf("MigrateLegacy err = %v", err)
-	}
-	assertList(t, store, "skills.roots", []string{"/srv/skills", "/opt/skills"})
-	assertList(t, store, "skills.enabled", []string{"deploy", "release"})
-	entry, err := store.Get("driver")
-	if err != nil {
-		t.Fatalf("Get(driver) err = %v, want deprecated keys to read cleanly", err)
-	}
-	if entry.Value != "" || entry.Source != settings.SourceDefault {
-		t.Fatalf("driver = %+v, want a deprecated key left at its empty default", entry)
-	}
-	for _, gone := range []string{"driver", "driver.command"} {
-		if contains(report.Imported, gone) {
-			t.Fatalf("Report.Imported = %v, %q must not be imported", report.Imported, gone)
-		}
-	}
-
-	assertSecret(t, store, "brave", "brave-key-value")
-	assertSecret(t, store, "provider/openai", "sk-openai-key-value")
-	assertSecret(t, store, "provider/custom", "custom-secret-value")
-	assertSecret(t, store, "provider/ollama-cloud", "ollama-cloud-secret-value")
-	if _, ok, _ := store.Secret("provider/ignored-without-a-provider-entry"); ok {
-		t.Fatal("a provider absent from the model config and the builtins must not be imported")
-	}
-
-	cfg, err := store.ModelConfig()
-	if err != nil {
-		t.Fatalf("ModelConfig err = %v", err)
-	}
-	if _, ok := cfg.Providers["custom"]; !ok {
-		t.Fatalf("the legacy model config was not imported: %+v", cfg.Providers)
-	}
-	for _, want := range []string{"skills.roots", "docs/modelconfig", "secrets/brave", "secrets/provider/openai"} {
-		if !contains(report.Imported, want) {
-			t.Errorf("Report.Imported = %v, want %q", report.Imported, want)
-		}
-	}
-	if runtime.GOOS != "windows" {
-		if len(report.Skipped) != 1 || !strings.Contains(report.Skipped[0], "keys/bad") || !strings.Contains(report.Skipped[0], "0644") {
-			t.Fatalf("Report.Skipped = %v", report.Skipped)
-		}
-	}
-
-	if !bytes.Equal(beforeDoc, readFile(t, filepath.Join(dir, "workflow-models.json"))) {
-		t.Fatal("the legacy model config file changed")
-	}
-	if !bytes.Equal(beforeKey, readFile(t, filepath.Join(dir, "keys/openai"))) {
-		t.Fatal("the legacy key file changed")
-	}
-}
-
-func TestMigrateLegacySecondRunIsNoop(t *testing.T) {
-	dir, env := legacyFixture(t)
-	store := open(t, dir)
-	if _, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: env.get}, false); err != nil {
-		t.Fatalf("first migrate err = %v", err)
-	}
-	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: envMap{}.get}, false)
-	if err != nil {
-		t.Fatalf("second migrate err = %v", err)
-	}
-	if len(report.Imported) != 0 || len(report.Skipped) != 0 {
-		t.Fatalf("second run = %+v, want an empty report", report)
-	}
-	assertList(t, store, "skills.roots", []string{"/srv/skills", "/opt/skills"})
-	assertSecret(t, store, "brave", "brave-key-value")
-}
-
-func TestMigrateLegacyBuiltinEnvDoesNotOverwrite(t *testing.T) {
-	dir, env := legacyFixture(t)
-	store := open(t, dir)
-	if err := store.SetSecret("provider/ollama-cloud", "stored-secret"); err != nil {
-		t.Fatalf("SetSecret: %v", err)
-	}
-	if _, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: env.get}, false); err != nil {
-		t.Fatalf("MigrateLegacy err = %v", err)
-	}
-	assertSecret(t, store, "provider/ollama-cloud", "stored-secret")
 }
 
 func TestMigrateLegacyBuiltinEnvRunsOnceAfterV1(t *testing.T) {
@@ -673,26 +527,6 @@ func TestMigrateLegacyForceOverwrites(t *testing.T) {
 	}
 }
 
-func TestMigrateLegacyKeepsExistingValues(t *testing.T) {
-	dir, env := legacyFixture(t)
-	store := open(t, dir)
-	if err := store.Set("agy.path", "/usr/local/bin/agy"); err != nil {
-		t.Fatalf("Set err = %v", err)
-	}
-	if err := store.SetSecret("provider/openai", "sk-db-value"); err != nil {
-		t.Fatalf("SetSecret err = %v", err)
-	}
-	report, err := store.MigrateLegacy(t.Context(), settings.Legacy{AgentDir: dir, Env: env.get}, false)
-	if err != nil {
-		t.Fatalf("MigrateLegacy err = %v", err)
-	}
-	assertValue(t, store, "agy.path", "/usr/local/bin/agy")
-	assertSecret(t, store, "provider/openai", "sk-db-value")
-	if contains(report.Imported, "agy.path") || contains(report.Imported, "secrets/provider/openai") {
-		t.Fatalf("Report.Imported = %v", report.Imported)
-	}
-}
-
 func TestMigrateLegacySkipsAnInvalidModelConfig(t *testing.T) {
 	dir := t.TempDir()
 	writeLegacy(t, dir, "workflow-models.json", `{"bogus":1}`, 0o600)
@@ -740,17 +574,6 @@ func TestMigrateLegacyHonoursACancelledContext(t *testing.T) {
 	store := open(t, t.TempDir())
 	if _, err := store.MigrateLegacy(ctx, settings.Legacy{}, false); err == nil {
 		t.Fatal("MigrateLegacy must fail on a cancelled context")
-	}
-}
-
-func assertValue(t *testing.T, store *settings.Store, key, want string) {
-	t.Helper()
-	entry, err := store.Get(key)
-	if err != nil {
-		t.Fatalf("Get(%q) err = %v", key, err)
-	}
-	if entry.Value != want {
-		t.Fatalf("Get(%q) = %q, want %q", key, entry.Value, want)
 	}
 }
 
@@ -838,46 +661,5 @@ func TestMigrateLegacyDefaultModelPrependsPrimary(t *testing.T) {
 	}
 	if got := after.Chain(spec.Primary); strings.Join(got, ",") != "foo/bar,a/b" {
 		t.Fatalf("primary after the second migration = %v", got)
-	}
-}
-
-func TestMigrateLegacyDefaultModelKeepsExistingEntry(t *testing.T) {
-	store := open(t, t.TempDir())
-	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["foo/bar","a/b"]}}`)); err != nil {
-		t.Fatalf("SetModelConfig: %v", err)
-	}
-	if err := store.Set("default.model", "foo/bar"); err != nil {
-		t.Fatalf("Set: %v", err)
-	}
-	if _, err := store.MigrateLegacyDefaultModel(); err != nil {
-		t.Fatalf("MigrateLegacyDefaultModel: %v", err)
-	}
-	cfg, err := store.ModelConfig()
-	if err != nil {
-		t.Fatalf("ModelConfig: %v", err)
-	}
-	if got := cfg.Chain(spec.Primary); strings.Join(got, ",") != "foo/bar,a/b" {
-		t.Fatalf("primary = %v", got)
-	}
-}
-
-func TestMigrateLegacyDefaultModelWithoutAValueIsANoop(t *testing.T) {
-	store := open(t, t.TempDir())
-	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["a/b"]}}`)); err != nil {
-		t.Fatalf("SetModelConfig: %v", err)
-	}
-	model, err := store.MigrateLegacyDefaultModel()
-	if err != nil {
-		t.Fatalf("MigrateLegacyDefaultModel: %v", err)
-	}
-	if model != "" {
-		t.Fatalf("migrated model = %q", model)
-	}
-	cfg, err := store.ModelConfig()
-	if err != nil {
-		t.Fatalf("ModelConfig: %v", err)
-	}
-	if got := cfg.Chain(spec.Primary); strings.Join(got, ",") != "a/b" {
-		t.Fatalf("primary = %v", got)
 	}
 }

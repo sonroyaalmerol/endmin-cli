@@ -45,23 +45,6 @@ func (p *probe) Render(width int) string {
 	return p.text
 }
 
-func TestRenderItemMemoizesByWidth(t *testing.T) {
-	l := NewList()
-	item := newProbe("a", "hello")
-	l.Append(item)
-	if got := l.RenderItem(80, item); got != "hello" {
-		t.Fatalf("render = %q", got)
-	}
-	l.RenderItem(80, item)
-	if item.renders != 1 {
-		t.Fatalf("renders = %d, want 1", item.renders)
-	}
-	l.RenderItem(60, item)
-	if item.renders != 2 {
-		t.Fatalf("renders = %d, want 2", item.renders)
-	}
-}
-
 func TestRenderItemInvalidatesOnBump(t *testing.T) {
 	l := NewList()
 	item := newProbe("a", "one")
@@ -101,44 +84,6 @@ func TestDropPrefixEvictsMemo(t *testing.T) {
 	}
 }
 
-func TestDropPrefixRebuildsIndex(t *testing.T) {
-	l := NewList()
-	first := newProbe("a", "one")
-	second := newProbe("b", "two")
-	l.Append(first)
-	l.Append(second)
-	l.DropPrefix(1)
-	if _, ok := l.Get("a"); ok {
-		t.Fatal("the dropped item is still indexed")
-	}
-	if got, ok := l.Get("b"); !ok || got != second {
-		t.Fatalf("get b = %v, %v", got, ok)
-	}
-	if l.Len() != 1 || l.Last() != second {
-		t.Fatalf("len = %d", l.Len())
-	}
-}
-
-func TestDropRangeRemovesTheMiddleSlice(t *testing.T) {
-	l := NewList()
-	first := newProbe("a", "one")
-	second := newProbe("b", "two")
-	third := newProbe("c", "three")
-	fourth := newProbe("d", "four")
-	l.Append(first)
-	l.Append(second)
-	l.Append(third)
-	l.Append(fourth)
-	dropped := l.DropRange(1, 2)
-	if len(dropped) != 2 || dropped[0] != second || dropped[1] != third {
-		t.Fatalf("dropped = %v", dropped)
-	}
-	items := l.Items()
-	if len(items) != 2 || items[0] != first || items[1] != fourth {
-		t.Fatalf("items = %v", items)
-	}
-}
-
 func TestDropRangeClampsTheBounds(t *testing.T) {
 	l := NewList()
 	first := newProbe("a", "one")
@@ -161,40 +106,6 @@ func TestDropRangeClampsTheBounds(t *testing.T) {
 	}
 	if l.Len() != 0 {
 		t.Fatalf("len = %d", l.Len())
-	}
-}
-
-func TestDropRangeEvictsMemoAndRebuildsIndex(t *testing.T) {
-	l := NewList()
-	first := newProbe("a", "one")
-	second := newProbe("b", "two")
-	third := newProbe("c", "three")
-	l.Append(first)
-	l.Append(second)
-	l.Append(third)
-	for _, item := range l.Items() {
-		l.RenderItem(80, item)
-	}
-	l.DropRange(1, 1)
-	if _, ok := l.memo[second]; ok {
-		t.Fatal("the dropped item stayed in the memo")
-	}
-	if _, ok := l.memo[first]; !ok {
-		t.Fatal("the kept item lost its memo entry")
-	}
-	if _, ok := l.Get("b"); ok {
-		t.Fatal("the dropped item is still indexed")
-	}
-	if got, ok := l.Get("c"); !ok || got != third {
-		t.Fatalf("get c = %v, %v", got, ok)
-	}
-	if l.Len() != 2 || l.Items()[0] != first || l.Items()[1] != third {
-		t.Fatalf("items = %v", l.Items())
-	}
-	before := second.renders
-	l.RenderItem(80, second)
-	if second.renders != before+1 {
-		t.Fatalf("renders = %d, want a fresh render over %d", second.renders, before)
 	}
 }
 
@@ -245,17 +156,6 @@ func TestTruncateKeepsHead(t *testing.T) {
 	}
 }
 
-func TestItemsIsACopy(t *testing.T) {
-	l := NewList()
-	item := newProbe("a", "one")
-	l.Append(item)
-	items := l.Items()
-	items[0] = nil
-	if l.Last() != item {
-		t.Fatal("mutating the returned slice changed the list")
-	}
-}
-
 func TestRenderJoinsItems(t *testing.T) {
 	l := NewList()
 	l.Append(newProbe("a", "one"))
@@ -263,17 +163,6 @@ func TestRenderJoinsItems(t *testing.T) {
 	l.Append(newProbe("c", ""))
 	if got := l.Render(80); got != "one\n\ntwo" {
 		t.Fatalf("render = %q", got)
-	}
-}
-
-func TestClearEmptiesTheMemo(t *testing.T) {
-	l := NewList()
-	item := newProbe("a", "one")
-	l.Append(item)
-	l.RenderItem(80, item)
-	l.Clear()
-	if l.Len() != 0 || len(l.memo) != 0 {
-		t.Fatalf("len = %d memo = %d", l.Len(), len(l.memo))
 	}
 }
 

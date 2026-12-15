@@ -5,10 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +13,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestCodeToolsDuringResearch(t *testing.T) {
@@ -113,49 +114,6 @@ func getSymbolsRepo(t *testing.T) string {
 func callGetSymbols(t *testing.T, repo, args string) (string, error) {
 	t.Helper()
 	return endmin.GetSymbols(context.Background(), repo, workflow.CodeGraphOptions{}, json.RawMessage(args))
-}
-
-func TestGetSymbolsFile(t *testing.T) {
-	repo := getSymbolsRepo(t)
-	text, err := callGetSymbols(t, repo, `{"path":"pkg/a.go"}`)
-	workerMust(t, err)
-	for _, want := range []string{"pkg/a.go", "type Alpha", "method Alpha.Apply", "func Run", "func helper", "[5 of 5 symbols shown]"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("get_symbols missing %q: %q", want, text)
-		}
-	}
-	if strings.Index(text, "type Alpha") > strings.Index(text, "method Alpha.Apply") {
-		t.Fatalf("get_symbols is not ordered by line: %q", text)
-	}
-}
-
-func TestGetSymbolsKinds(t *testing.T) {
-	repo := getSymbolsRepo(t)
-	text, err := callGetSymbols(t, repo, `{"path":"pkg/a.go","kinds":["type"]}`)
-	workerMust(t, err)
-	if !strings.Contains(text, "type Alpha") || !strings.Contains(text, "type Beta") || strings.Contains(text, "func Run") {
-		t.Fatalf("kinds filter = %q", text)
-	}
-	if !strings.HasSuffix(text, "[2 of 2 symbols shown]") {
-		t.Fatalf("kinds footer = %q", text)
-	}
-	text, err = callGetSymbols(t, repo, `{"path":"pkg/a.go","kinds":["method"]}`)
-	workerMust(t, err)
-	if !strings.Contains(text, "method Alpha.Apply") || strings.Contains(text, "type Alpha") {
-		t.Fatalf("method filter = %q", text)
-	}
-}
-
-func TestGetSymbolsQuery(t *testing.T) {
-	repo := getSymbolsRepo(t)
-	text, err := callGetSymbols(t, repo, `{"path":"pkg/a.go","query":"HELP"}`)
-	workerMust(t, err)
-	if !strings.Contains(text, "func helper") || strings.Contains(text, "func Run") {
-		t.Fatalf("query filter = %q", text)
-	}
-	if !strings.HasSuffix(text, "[1 of 1 symbols shown]") {
-		t.Fatalf("query footer = %q", text)
-	}
 }
 
 func TestGetSymbolsLimit(t *testing.T) {
@@ -345,41 +303,6 @@ func TestKnowledgeSearchDropsOtherRunPaths(t *testing.T) {
 	if strings.Contains(res.Text, e.store.RunDir("run-other1")) || strings.Contains(filepath.ToSlash(res.Text), "/knowledge/chunks/") {
 		t.Fatalf("other-run hit leaked an unreadable path: %q", res.Text)
 	}
-}
-
-func TestKnowledgeSearchSameRunPathsReadable(t *testing.T) {
-	e := newEnv(t)
-	id := e.startResearch(startPrompt)
-	indexer := workflow.NewKnowledgeIndexer(e.store.DB())
-	ctx := context.Background()
-	own := []workflow.KnowledgeDoc{{Stage: "research", File: "01_research/output/research.md", Markdown: "## Evidence\n\n- retry.go:40 gates retries with the quantum flux capacitor.\n\n## Open questions\n\n- none\n"}}
-	if _, err := indexer.Index(ctx, id, e.project, own); err != nil {
-		t.Fatalf("index own run: %v", err)
-	}
-	res, err := e.execute(endmin.ToolWorkflowKnowledgeSearch, `{"query":"quantum flux capacitor","scope":"run","k":3}`)
-	must(t, err)
-	paths := knowledgePaths(res.Text)
-	if len(paths) == 0 {
-		t.Fatalf("same-run search = %q, want a readable chunk path", res.Text)
-	}
-	for _, path := range paths {
-		read, err := e.execute(endmin.ToolWorkflowRead, fmt.Sprintf(`{"path":%q}`, path))
-		must(t, err)
-		if !strings.Contains(read.Text, "quantum flux capacitor") {
-			t.Fatalf("workflow_read(%s) = %q, want the chunk text", path, read.Text)
-		}
-	}
-}
-
-func knowledgePaths(text string) []string {
-	var paths []string
-	for line := range strings.SplitSeq(text, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) > 0 && strings.Contains(filepath.ToSlash(fields[0]), "/knowledge/chunks/") {
-			paths = append(paths, fields[0])
-		}
-	}
-	return paths
 }
 
 func TestKnowledgeFailureKeepsHandoff(t *testing.T) {

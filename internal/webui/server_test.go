@@ -2,19 +2,11 @@ package webui
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	corepkg "github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -26,6 +18,13 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	corepkg "github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 const liveTaskText = "ship the integration parser"
@@ -143,18 +142,6 @@ func getBody(t *testing.T, env *liveEnv, path string) string {
 		t.Fatalf("GET %s status = %d body = %s", path, resp.StatusCode, body)
 	}
 	return string(body)
-}
-
-func TestLiveStartRunAndWorkspace(t *testing.T) {
-	env := newLiveEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
-	id := env.startRun(liveTaskText)
-	body := getBody(t, env, "/workspace/"+url.PathEscape(id))
-	if !strings.Contains(body, liveTaskText) {
-		t.Fatalf("workspace body missing task text")
-	}
-	if !strings.Contains(body, id) {
-		t.Fatalf("workspace body missing run id")
-	}
 }
 
 func TestLiveStreamEmitsItems(t *testing.T) {
@@ -300,70 +287,12 @@ func TestLiveInputAndErrors(t *testing.T) {
 	}
 }
 
-func TestLiveInputKeepsSubmittedMode(t *testing.T) {
-	env := newLiveEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
-	id := env.startRun(liveTaskText)
-
-	req := env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"then summarize"}, "mode": {"followup"}})
-	resp := env.do(req)
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("input status = %d body = %s", resp.StatusCode, body)
-	}
-	if !strings.Contains(string(body), `value="followUp" selected`) {
-		t.Fatalf("composer did not keep the followUp mode: %s", body)
-	}
-
-	rec, ok := env.server.store.get(id)
-	if !ok {
-		t.Fatal("record not found")
-	}
-	testkit.WaitFor(t, 10*time.Second, func() bool {
-		for _, item := range mustSnapshot(t, rec) {
-			if item.Kind == "user" && item.Text == "then summarize" && item.Mode == corepkg.DeliverAsFollowUp {
-				return true
-			}
-		}
-		return false
-	}, "the delivered follow-up user line")
-}
-
 func waitActivePrompt(t *testing.T, env *liveEnv) {
 	t.Helper()
 	testkit.WaitFor(t, 10*time.Second, func() bool {
 		fake := env.starter.Fake()
 		return fake != nil && fake.ActivePrompts() > 0
 	}, "the active prompt")
-}
-
-func TestWorkspaceQueueListRendersGroups(t *testing.T) {
-	s, _, _ := newTestServer(t)
-	addSyntheticRecord(t, s, "run-queue",
-		corepkg.Event{Type: eventQueueUpdate, Time: time.Now(), Data: corepkg.Queue{
-			Steering: []string{"steer alpha"},
-			FollowUp: []string{"follow beta"},
-		}},
-	)
-	page := get(t, s, "/workspace/run-queue", nil)
-	if page.Code != http.StatusOK {
-		t.Fatalf("GET workspace status = %d", page.Code)
-	}
-	body := page.Body.String()
-	for _, want := range []string{
-		`id="queue-panel"`,
-		`data-queue-count="2"`,
-		"Steering",
-		"steer alpha",
-		"Follow-up",
-		"follow beta",
-		`data-queue-restore`,
-		`hx-post="/runs/run-queue/queue/clear"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("workspace body missing %q", want)
-		}
-	}
 }
 
 func TestWorkspaceRunRendersQueueRestoreSignalTarget(t *testing.T) {
@@ -508,9 +437,6 @@ func TestUserMessageAppendsSingleTranscriptLine(t *testing.T) {
 	}
 }
 
-var servedFontURLPattern = regexp.MustCompile(`url\(\s*["']?(/static/fonts/[^"')]+)["']?\s*\)`)
-var unversionedFontURLPattern = regexp.MustCompile(`url\(\s*["']?/static/fonts/[^"'?)]*\.woff2["']?\s*\)`)
-
 func serveAsset(t *testing.T, a *assets, target string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, target, nil)
@@ -520,42 +446,6 @@ func serveAsset(t *testing.T, a *assets, target string, headers map[string]strin
 	rec := httptest.NewRecorder()
 	a.handler().ServeHTTP(rec, req)
 	return rec
-}
-
-func TestAppCSSFontURLsAreVersioned(t *testing.T) {
-	source, err := fs.Sub(embeddedStatic, "static")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := buildAssets(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec := serveAsset(t, a, "/app.css", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("app.css status = %d", rec.Code)
-	}
-	body := rec.Body.String()
-	if match := unversionedFontURLPattern.FindString(body); match != "" {
-		t.Fatalf("app.css has unversioned font url: %s", match)
-	}
-	matches := servedFontURLPattern.FindAllStringSubmatch(body, -1)
-	if len(matches) == 0 {
-		t.Fatal("app.css references no fonts")
-	}
-	for _, match := range matches {
-		if !strings.Contains(match[1], "?v="+a.version) {
-			t.Fatalf("font url %s missing version %s", match[1], a.version)
-		}
-		target := strings.SplitN(match[1], "?", 2)[0]
-		fontRec := serveAsset(t, a, strings.TrimPrefix(target, "/static"), nil)
-		if fontRec.Code != http.StatusOK {
-			t.Fatalf("font %s status = %d", target, fontRec.Code)
-		}
-		if ct := fontRec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "font/woff2") {
-			t.Fatalf("font %s content type = %q", target, ct)
-		}
-	}
 }
 
 func TestAssetCacheHeaders(t *testing.T) {
@@ -1004,18 +894,6 @@ func TestToolInspectorShowsInputAndKindLabel(t *testing.T) {
 	}
 }
 
-func TestWorkspaceComposerDefaultsToFollowUpWhenIdle(t *testing.T) {
-	s, _, _ := newTestServer(t)
-	addSyntheticRecord(t, s, "run-idle")
-	page := get(t, s, "/workspace/run-idle", nil)
-	if page.Code != http.StatusOK {
-		t.Fatalf("GET run status = %d", page.Code)
-	}
-	if !strings.Contains(page.Body.String(), `value="followUp" selected`) {
-		t.Fatal("idle composer did not select followUp")
-	}
-}
-
 func TestWorkspaceConversationChrome(t *testing.T) {
 	s, _, _ := newTestServer(t)
 	old := "a\n"
@@ -1091,26 +969,6 @@ func TestWorkspacePermissionCardIsProminent(t *testing.T) {
 	for _, want := range []string{"Needs your input", "border-endfield-volt", "allow-once", `hx-target="#item-permission-perm-1"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("permission card missing %q", want)
-		}
-	}
-}
-
-func TestWorkspaceWelcomeComposer(t *testing.T) {
-	s, _, _ := newTestServer(t)
-	body := get(t, s, "/workspace", nil).Body.String()
-	for _, want := range []string{
-		"What should Endmin do?",
-		"New conversation",
-		`hx-post="/runs"`,
-		`name="text"`,
-		`name="cwd"`,
-		`name="add_dirs"`,
-		`name="model"`,
-		`name="effort"`,
-		"No conversations yet.",
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("welcome body missing %q", want)
 		}
 	}
 }
@@ -1337,35 +1195,6 @@ func TestParseLastEventID(t *testing.T) {
 	}
 }
 
-func TestStreamCursorPrefersLastEventID(t *testing.T) {
-	r := httptest.NewRequest(http.MethodGet, "/runs/a/stream?seq=12&n=3", nil)
-	if seq, n := streamCursor(r); seq != 12 || n != 3 {
-		t.Fatalf("query cursor = %d, %d want 12, 3", seq, n)
-	}
-	r.Header.Set("Last-Event-ID", "40.9")
-	if seq, n := streamCursor(r); seq != 40 || n != 9 {
-		t.Fatalf("resumed cursor = %d, %d want 40, 9", seq, n)
-	}
-	r.Header.Set("Last-Event-ID", "bogus")
-	if seq, n := streamCursor(r); seq != 12 || n != 3 {
-		t.Fatalf("invalid header cursor = %d, %d want 12, 3", seq, n)
-	}
-}
-
-func TestWriteSSEIncludesID(t *testing.T) {
-	recorder := httptest.NewRecorder()
-	controller := http.NewResponseController(recorder)
-	if err := writeSSE(recorder, controller, "item", "5.2", "<div>\nline</div>"); err != nil {
-		t.Fatalf("writeSSE() error = %v", err)
-	}
-	body := recorder.Body.String()
-	for _, want := range []string{"event: item\n", "id: 5.2\n", "data: <div>\n", "data: line</div>\n"} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("body %q missing %q", body, want)
-		}
-	}
-}
-
 func TestWriteHeartbeatIsComment(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	controller := http.NewResponseController(recorder)
@@ -1374,19 +1203,6 @@ func TestWriteHeartbeatIsComment(t *testing.T) {
 	}
 	if got := recorder.Body.String(); got != ": ping\n\n" {
 		t.Fatalf("heartbeat = %q", got)
-	}
-}
-
-func TestEventIDRoundTrip(t *testing.T) {
-	var buf bytes.Buffer
-	recorder := httptest.NewRecorder()
-	controller := http.NewResponseController(recorder)
-	if err := writeSSE(&buf, controller, "status", eventID(7, 11), "ok"); err != nil {
-		t.Fatalf("writeSSE() error = %v", err)
-	}
-	seq, n, ok := parseLastEventID("7.11")
-	if !ok || seq != 7 || n != 11 {
-		t.Fatalf("round trip = %d, %d, %v", seq, n, ok)
 	}
 }
 

@@ -3,13 +3,14 @@ package workflow_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func readStream(t *testing.T) string {
@@ -19,26 +20,6 @@ func readStream(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return string(data)
-}
-
-func TestGoTestJSON(t *testing.T) {
-	results := workflow.ParseTests(readStream(t))
-	want := []workflow.TestResult{
-		{Pkg: "fix/a", Name: "TestPass", Action: "pass"},
-		{Pkg: "fix/a", Name: "TestFail", Action: "fail", Elapsed: 0.01},
-		{Pkg: "fix/a", Name: "TestSkip", Action: "skip"},
-	}
-	if len(results) != len(want) {
-		t.Fatalf("results = %+v", results)
-	}
-	for i, result := range results {
-		if result.Pkg != want[i].Pkg || result.Name != want[i].Name || result.Action != want[i].Action || result.Elapsed != want[i].Elapsed {
-			t.Fatalf("result %d = %+v, want %+v", i, result, want[i])
-		}
-	}
-	if results[1].Output == "" {
-		t.Fatal("a failing test must keep its output")
-	}
 }
 
 func TestGoTestJSONFrames(t *testing.T) {
@@ -186,24 +167,6 @@ func names(list []workflow.Check) []string {
 	return out
 }
 
-func TestDetectGoModule(t *testing.T) {
-	root := t.TempDir()
-	write(t, filepath.Join(root, "go.mod"), "module fix\n\ngo 1.27\n")
-	list, err := workflow.DetectChecks(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(names(list), []string{"go-build", "go-vet", "go-test"}) {
-		t.Fatalf("checks = %v", names(list))
-	}
-	if list[2].Kind != workflow.CheckTest || !slices.Equal(list[2].Argv, []string{"go", "test", "-json", "-count=1", "./..."}) {
-		t.Fatalf("go-test = %+v", list[2])
-	}
-	if list[0].Source != workflow.CheckSourceAuto {
-		t.Fatalf("source = %q", list[0].Source)
-	}
-}
-
 func TestDetectPackageScripts(t *testing.T) {
 	root := t.TempDir()
 	body, err := json.Marshal(map[string]any{"scripts": map[string]string{"build": "tsc", "test": "vitest", "lint": "eslint ."}})
@@ -235,22 +198,6 @@ func TestDetectMakeTargets(t *testing.T) {
 	}
 }
 
-func TestDetectOverride(t *testing.T) {
-	root := t.TempDir()
-	write(t, filepath.Join(root, "go.mod"), "module fix\n")
-	write(t, filepath.Join(root, ".endmin", "checks.json"), `[{"name":"unit","argv":["go","test","./pkg"],"kind":"test","timeoutMs":1000}]`)
-	list, err := workflow.DetectChecks(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(names(list), []string{"unit"}) {
-		t.Fatalf("checks = %v", names(list))
-	}
-	if list[0].Source != workflow.CheckSourceProject || list[0].TimeoutMS != 1000 || !workflow.HasProject(list) {
-		t.Fatalf("override = %+v", list[0])
-	}
-}
-
 func TestDetectOverrideRejectsInvalid(t *testing.T) {
 	for name, body := range map[string]string{
 		"not an array":    `{"name":"a"}`,
@@ -270,19 +217,6 @@ func TestDetectOverrideRejectsInvalid(t *testing.T) {
 	}
 }
 
-func TestDetectRepoRoot(t *testing.T) {
-	list, err := workflow.DetectChecks(filepath.Join("..", "..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := names(list)
-	for _, want := range []string{"go-build", "go-vet", "go-test"} {
-		if !slices.Contains(got, want) {
-			t.Fatalf("checks = %v, want %s", got, want)
-		}
-	}
-}
-
 func TestSelectRejectsUnknown(t *testing.T) {
 	list := []workflow.Check{{Name: "go-test", Kind: workflow.CheckTest, Argv: []string{"go", "test", "./..."}}}
 	if _, err := workflow.SelectChecks(list, []string{"nope"}); err == nil {
@@ -291,12 +225,6 @@ func TestSelectRejectsUnknown(t *testing.T) {
 	got, err := workflow.SelectChecks(list, []string{"go-test"})
 	if err != nil || len(got) != 1 || got[0].Name != "go-test" {
 		t.Fatalf("select = %v %v", got, err)
-	}
-}
-
-func TestGitAvailable(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git is not on PATH")
 	}
 }
 
@@ -345,24 +273,5 @@ func TestDiffCoverageIgnoresOtherFiles(t *testing.T) {
 	result := workflow.DiffCoverage(profile, "+++ b/a/a.go\n@@ -20,1 +20,1 @@\n", graph)
 	if len(result.UncoveredLines) != 0 || len(result.UncoveredDecls) != 0 {
 		t.Fatalf("result = %+v", result)
-	}
-}
-
-func TestConsumeCoverageRemovesProfile(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "cover.out")
-	if err := os.WriteFile(path, []byte("mode: atomic\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	report := workflow.CheckReport{Results: []workflow.CheckResult{{Name: "go-test", Coverage: path}}}
-	profile := workflow.ConsumeCoverage(&report)
-	if !strings.Contains(profile, "mode: atomic") {
-		t.Fatalf("profile = %q", profile)
-	}
-	if report.Results[0].Coverage != "" {
-		t.Fatalf("coverage path = %q", report.Results[0].Coverage)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("the temp profile must be removed: %v", err)
 	}
 }

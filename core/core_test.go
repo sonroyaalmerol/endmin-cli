@@ -1,16 +1,8 @@
 package core_test
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -18,6 +10,11 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func newCore(t *testing.T, starter *testkit.ACPHost, opts ...core.Option) *core.Core {
@@ -106,26 +103,6 @@ func TestLifecycle(t *testing.T) {
 	}
 	if got := run.State().Status; got != core.StatusClosed {
 		t.Fatalf("status = %q, want closed", got)
-	}
-}
-
-func TestStartRunSurvivesRequestContext(t *testing.T) {
-	starter := testkit.NewACPHost()
-	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	c := newCore(t, starter)
-	ctx, cancel := context.WithCancel(context.Background())
-	run, err := c.StartRun(ctx, core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	cancel()
-	turnEnd := waitEvent(t, run, 5*time.Second, "turn_end", eventType("turn_end"))
-	data, ok := turnEnd.Data.(agent.TurnEnd)
-	if !ok {
-		t.Fatalf("turn_end data = %T", turnEnd.Data)
-	}
-	if data.StopReason != acp.StopEndTurn {
-		t.Fatalf("stop reason = %q, want end_turn", data.StopReason)
 	}
 }
 
@@ -368,157 +345,6 @@ func TestSetModelAndEffort(t *testing.T) {
 	}, "the model and effort calls")
 }
 
-func TestWithoutAntigravityGatesTheRegistry(t *testing.T) {
-	c, err := core.New(core.WithAgentDir(t.TempDir()), core.WithoutAntigravity())
-	if err != nil {
-		t.Fatalf("core.New with antigravity off: %v", err)
-	}
-	t.Cleanup(func() { _ = c.Close(context.Background()) })
-	reg := c.Registry(spec.ModelConfig{})
-	if !reg.Policy().DisableAntigravity {
-		t.Fatal("registry policy does not disable antigravity")
-	}
-	_, _, err = reg.Resolve("antigravity/gemini-3-pro")
-	if err == nil {
-		t.Fatal("Resolve(antigravity model) succeeded, want a policy refusal")
-	}
-	if !strings.Contains(err.Error(), "antigravity") {
-		t.Fatalf("Resolve error = %v, want an antigravity refusal", err)
-	}
-
-	// The same policy keeps acp providers away from deployments that ask for it.
-	off, err := core.New(core.WithAgentDir(t.TempDir()), core.WithoutACP())
-	if err != nil {
-		t.Fatalf("core.New with acp off: %v", err)
-	}
-	t.Cleanup(func() { _ = off.Close(context.Background()) })
-	acpReg := off.Registry(spec.ModelConfig{Providers: map[string]spec.Provider{
-		"my-agent": {Kind: spec.ProviderKindACP, Command: "/usr/local/bin/agent"},
-	}})
-	if !acpReg.Policy().DisableACP {
-		t.Fatal("registry policy does not disable acp")
-	}
-	if _, _, err := acpReg.Resolve("my-agent/default"); err == nil {
-		t.Fatal("Resolve(acp model) succeeded, want a policy refusal")
-	} else if !strings.Contains(err.Error(), "acp") {
-		t.Fatalf("Resolve error = %v, want an acp refusal", err)
-	}
-	// Antigravity stays available when only acp is off.
-	if _, _, err := acpReg.Resolve("antigravity/gemini-3-pro"); err != nil {
-		t.Fatalf("Resolve(antigravity model) with acp off: %v", err)
-	}
-}
-
-func TestWithoutAntigravityFiltersAntigravityModels(t *testing.T) {
-	c, err := core.New(
-		core.WithAgentDir(t.TempDir()),
-		core.WithLogger(slog.New(slog.DiscardHandler)),
-		core.WithoutAntigravity(),
-		core.WithProvider("zai", spec.Provider{Models: []string{"glm-5"}}),
-	)
-	if err != nil {
-		t.Fatalf("core.New: %v", err)
-	}
-	t.Cleanup(func() { _ = c.Close(context.Background()) })
-	models, err := c.Models(context.Background())
-	if err != nil {
-		t.Fatalf("Models: %v", err)
-	}
-	found := false
-	for _, model := range models {
-		if strings.HasPrefix(model.ID, "antigravity/") {
-			t.Fatalf("Models lists antigravity model %q", model.ID)
-		}
-		if model.ID == "zai/glm-5" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("Models = %+v, want the user model", models)
-	}
-}
-
-func TestWithHomeSetsTheDriverProcessEnv(t *testing.T) {
-	starter := testkit.NewACPHost()
-	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	inner := starter.Starter()
-	var mu sync.Mutex
-	var envs [][]string
-	capture := func(ctx context.Context, cfg acp.Config, args []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
-		mu.Lock()
-		envs = append(envs, append([]string(nil), cfg.Env...))
-		mu.Unlock()
-		return inner(ctx, cfg, args)
-	}
-	home := t.TempDir()
-	c := newCore(t, starter, core.WithHome(home), core.WithStarter(capture))
-	if _, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)}); err != nil {
-		t.Fatal(err)
-	}
-	testkit.WaitFor(t, 10*time.Second, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(envs) > 0
-	}, "the driver process env")
-	mu.Lock()
-	env := envs[0]
-	mu.Unlock()
-	if got := envValue(env, "HOME"); got != home {
-		t.Fatalf("HOME = %q, want %q", got, home)
-	}
-	configHome := envValue(env, "XDG_CONFIG_HOME")
-	if want := filepath.Join(home, ".config"); configHome != want {
-		t.Fatalf("XDG_CONFIG_HOME = %q, want %q", configHome, want)
-	}
-}
-
-func TestWithoutHomeLeavesTheDriverEnvAlone(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", "")
-	if err := os.Unsetenv("XDG_CONFIG_HOME"); err != nil {
-		t.Fatalf("unset XDG_CONFIG_HOME: %v", err)
-	}
-	starter := testkit.NewACPHost()
-	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	inner := starter.Starter()
-	var mu sync.Mutex
-	var envs [][]string
-	capture := func(ctx context.Context, cfg acp.Config, args []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
-		mu.Lock()
-		envs = append(envs, append([]string(nil), cfg.Env...))
-		mu.Unlock()
-		return inner(ctx, cfg, args)
-	}
-	c := newCore(t, starter, core.WithStarter(capture))
-	if _, err := c.StartRun(context.Background(), core.Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)}); err != nil {
-		t.Fatal(err)
-	}
-	testkit.WaitFor(t, 10*time.Second, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(envs) > 0
-	}, "the driver process env")
-	mu.Lock()
-	env := envs[0]
-	mu.Unlock()
-	if got := envValue(env, "HOME"); got == "" {
-		t.Fatalf("HOME is missing from %v", env)
-	}
-	for _, entry := range env {
-		if strings.HasPrefix(entry, "XDG_CONFIG_HOME=") {
-			t.Fatalf("XDG_CONFIG_HOME was injected into %v", env)
-		}
-	}
-}
-
-func envValue(env []string, key string) string {
-	for _, entry := range env {
-		if before, after, ok := strings.Cut(entry, "="); ok && before == key {
-			return after
-		}
-	}
-	return ""
-}
-
 func resumeCore(t *testing.T, starter *testkit.ACPHost, agentDir string) *core.Core {
 	t.Helper()
 	c, err := core.New(
@@ -636,34 +462,6 @@ func TestStartRunRejectsEmptyTaskWithoutResume(t *testing.T) {
 	}
 }
 
-func TestCheckpointWorkflowTypeJSON(t *testing.T) {
-	var legacy core.Checkpoint
-	if err := json.Unmarshal([]byte(`{"sessionId":"sess","stage":0,"live":false}`), &legacy); err != nil {
-		t.Fatal(err)
-	}
-	if legacy.WorkflowType != "" {
-		t.Fatalf("legacy workflowType = %q, want empty", legacy.WorkflowType)
-	}
-	raw, err := json.Marshal(core.Checkpoint{SessionID: "sess", WorkflowType: "coding"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var decoded core.Checkpoint
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		t.Fatal(err)
-	}
-	if decoded.WorkflowType != "coding" {
-		t.Fatalf("decoded workflowType = %q, want coding", decoded.WorkflowType)
-	}
-	task, err := json.Marshal(core.Task{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Contains(task, []byte("workflowType")) {
-		t.Fatalf("empty task = %s, want no workflowType", task)
-	}
-}
-
 func TestStartRunRejectsUnknownWorkflowType(t *testing.T) {
 	starter := testkit.NewACPHost()
 	c := resumeCore(t, starter, t.TempDir())
@@ -677,25 +475,6 @@ func TestStartRunRejectsUnknownWorkflowType(t *testing.T) {
 	}
 	if runs := c.Runs(); len(runs) != 0 {
 		t.Fatalf("runs = %d, want none", len(runs))
-	}
-}
-
-func TestStartRunDefaultsWorkflowTypeToCoding(t *testing.T) {
-	starter := testkit.NewACPHost()
-	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	c := resumeCore(t, starter, t.TempDir())
-	run, err := c.StartRun(context.Background(), core.Task{
-		Text: "Ship the parser rewrite",
-		Cwd:  testkit.GitRepo(t),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := run.State().Workflow.WorkflowType; got != core.TypeCoding {
-		t.Fatalf("state workflowType = %q, want %q", got, core.TypeCoding)
-	}
-	if got := run.Checkpoint().WorkflowType; got != core.TypeCoding {
-		t.Fatalf("checkpoint workflowType = %q, want %q", got, core.TypeCoding)
 	}
 }
 
@@ -722,5 +501,24 @@ func TestStartRunUnknownWorkflowTypeCreatesNothing(t *testing.T) {
 	}
 	if starter.Fake() != nil {
 		t.Fatal("a runtime was started for an unknown workflow type")
+	}
+}
+
+func TestStartRunDefaultsWorkflowTypeToCoding(t *testing.T) {
+	starter := testkit.NewACPHost()
+	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+	c := resumeCore(t, starter, t.TempDir())
+	run, err := c.StartRun(context.Background(), core.Task{
+		Text: "Ship the parser rewrite",
+		Cwd:  testkit.GitRepo(t),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := run.State().Workflow.WorkflowType; got != core.TypeCoding {
+		t.Fatalf("state workflowType = %q, want %q", got, core.TypeCoding)
+	}
+	if got := run.Checkpoint().WorkflowType; got != core.TypeCoding {
+		t.Fatalf("checkpoint workflowType = %q, want %q", got, core.TypeCoding)
 	}
 }

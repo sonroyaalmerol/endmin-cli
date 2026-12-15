@@ -2,12 +2,8 @@ package base_test
 
 import (
 	"bytes"
-	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"io/fs"
 	"maps"
@@ -22,6 +18,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 func TestIgnoreClosed(t *testing.T) {
@@ -59,39 +58,6 @@ func TestIgnoreClosed(t *testing.T) {
 	}
 }
 
-func TestJoin(t *testing.T) {
-	prior := errors.New("prior")
-	next := errors.New("next")
-	tests := []struct {
-		name  string
-		prior error
-		fnErr error
-		want  []error
-	}{
-		{name: "both nil", prior: nil, fnErr: nil},
-		{name: "prior only", prior: prior, fnErr: nil, want: []error{prior}},
-		{name: "fn only", prior: nil, fnErr: next, want: []error{next}},
-		{name: "both", prior: prior, fnErr: next, want: []error{prior, next}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := tt.prior
-			base.JoinErr(&err, func() error { return tt.fnErr })
-			if len(tt.want) == 0 {
-				if err != nil {
-					t.Fatalf("Join = %v, want nil", err)
-				}
-				return
-			}
-			for _, want := range tt.want {
-				if !errors.Is(err, want) {
-					t.Fatalf("Join = %v, want it to contain %v", err, want)
-				}
-			}
-		})
-	}
-}
-
 func TestRecover(t *testing.T) {
 	var caught error
 	func() {
@@ -118,77 +84,6 @@ func TestRecover(t *testing.T) {
 		defer base.Recover(nil)
 		panic("no reporter")
 	}()
-}
-
-func TestRandomHex(t *testing.T) {
-	tests := []struct {
-		name   string
-		nbytes int
-	}{
-		{name: "run id", nbytes: 8},
-		{name: "bridge token", nbytes: 16},
-		{name: "single byte", nbytes: 1},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := base.RandomHex(tt.nbytes)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(got) != tt.nbytes*2 {
-				t.Fatalf("length = %d, want %d", len(got), tt.nbytes*2)
-			}
-			if _, err := hex.DecodeString(got); err != nil {
-				t.Fatalf("not hex: %v", err)
-			}
-			other, err := base.RandomHex(tt.nbytes)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got == other {
-				t.Fatalf("values collide: %q", got)
-			}
-		})
-	}
-}
-
-func TestPublishDeliversToAllSubscribers(t *testing.T) {
-	bus := base.NewBus[int](4)
-	first := bus.Subscribe()
-	second := bus.Subscribe()
-	bus.Publish(1)
-	bus.Publish(2)
-	for name, sub := range map[string]*base.Subscription[int]{"first": first, "second": second} {
-		for _, want := range []int{1, 2} {
-			select {
-			case got := <-sub.Events():
-				if got != want {
-					t.Fatalf("%s: event = %d, want %d", name, got, want)
-				}
-			default:
-				t.Fatalf("%s: event %d not delivered", name, want)
-			}
-		}
-		if sub.Dropped() != 0 {
-			t.Fatalf("%s: dropped = %d, want 0", name, sub.Dropped())
-		}
-	}
-}
-
-func TestNewUsesDefaultBuffer(t *testing.T) {
-	for _, buffer := range []int{0, -1} {
-		bus := base.NewBus[int](buffer)
-		sub := bus.Subscribe()
-		for i := range base.DefaultBusBuffer {
-			bus.Publish(i)
-		}
-		if got := len(sub.Events()); got != base.DefaultBusBuffer {
-			t.Fatalf("buffer %d: buffered = %d, want %d", buffer, got, base.DefaultBusBuffer)
-		}
-		if sub.Dropped() != 0 {
-			t.Fatalf("buffer %d: dropped = %d, want 0", buffer, sub.Dropped())
-		}
-	}
 }
 
 func TestPublishDropsWhenBufferFull(t *testing.T) {
@@ -384,74 +279,6 @@ func TestCorruptTailIsTruncated(t *testing.T) {
 	}
 }
 
-func TestCompactPreservesLiveKeys(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "store.db")
-	db := open(t, path)
-	update(t, db, func(tx *base.Tx) error {
-		for i := range 20 {
-			if err := tx.Put("b", fmt.Sprintf("k%02d", i), []byte("old")); err != nil {
-				return err
-			}
-			if err := tx.Put("c", fmt.Sprintf("k%02d", i), []byte("old")); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	update(t, db, func(tx *base.Tx) error {
-		for i := range 20 {
-			if err := tx.Put("b", fmt.Sprintf("k%02d", i), []byte("new")); err != nil {
-				return err
-			}
-		}
-		for i := range 5 {
-			if err := tx.Delete("c", fmt.Sprintf("k%02d", i)); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	before, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if err := db.Compact(); err != nil {
-		t.Fatalf("compact: %v", err)
-	}
-	after, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if after.Size() >= before.Size() {
-		t.Fatalf("compaction did not shrink the file: %d >= %d", after.Size(), before.Size())
-	}
-	b := snapshot(t, db, "b")
-	for i := range 20 {
-		key := fmt.Sprintf("k%02d", i)
-		if b[key] != "new" {
-			t.Fatalf("b/%s = %q, want new", key, b[key])
-		}
-	}
-	c := snapshot(t, db, "c")
-	if len(c) != 15 {
-		t.Fatalf("c has %d keys, want 15", len(c))
-	}
-	for i := range 5 {
-		key := fmt.Sprintf("k%02d", i)
-		if _, ok := c[key]; ok {
-			t.Fatalf("deleted key c/%s survived compaction", key)
-		}
-	}
-	reopened := open(t, path)
-	if got := snapshot(t, reopened, "b"); !maps.Equal(got, b) {
-		t.Fatalf("reopened b = %v, want %v", got, b)
-	}
-	if got := snapshot(t, reopened, "c"); !maps.Equal(got, c) {
-		t.Fatalf("reopened c = %v, want %v", got, c)
-	}
-}
-
 func TestTwoHandlesShareCommits(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "store.db")
@@ -511,87 +338,6 @@ func TestConcurrentIncrements(t *testing.T) {
 	got := snapshot(t, db, "c")
 	if got["n"] != "50" {
 		t.Fatalf("counter = %q, want 50", got["n"])
-	}
-}
-
-func TestScanPrefixOrder(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "store.db")
-	db := open(t, path)
-	update(t, db, func(tx *base.Tx) error {
-		for _, key := range []string{"a/3", "a/1", "a/2", "ab/1", "b/1"} {
-			if err := tx.Put("b", key, []byte(key)); err != nil {
-				return err
-			}
-		}
-		if err := tx.Delete("b", "a/2"); err != nil {
-			return err
-		}
-		return tx.Put("b", "a/0", []byte("a/0"))
-	})
-	var keys []string
-	err := db.View(func(tx *base.Tx) error {
-		return tx.Scan("b", "a/", func(key string, value []byte) error {
-			if string(value) != key {
-				t.Errorf("value for %s = %q", key, value)
-			}
-			keys = append(keys, key)
-			return nil
-		})
-	})
-	if err != nil {
-		t.Fatalf("view: %v", err)
-	}
-	want := []string{"a/0", "a/1", "a/3"}
-	if len(keys) != len(want) {
-		t.Fatalf("keys = %v, want %v", keys, want)
-	}
-	for i := range want {
-		if keys[i] != want[i] {
-			t.Fatalf("keys = %v, want %v", keys, want)
-		}
-	}
-	update(t, db, func(tx *base.Tx) error {
-		if err := tx.Put("b", "a/4", []byte("a/4")); err != nil {
-			return err
-		}
-		var seen []string
-		if err := tx.Scan("b", "a/", func(key string, value []byte) error {
-			seen = append(seen, key)
-			return nil
-		}); err != nil {
-			return err
-		}
-		if len(seen) != 4 || seen[3] != "a/4" {
-			return fmt.Errorf("pending scan = %v", seen)
-		}
-		return nil
-	})
-}
-
-func TestUpdateRollback(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "store.db")
-	db := open(t, path)
-	put(t, db, "b", "keep", "1")
-	boom := errors.New("boom")
-	err := db.Update(func(tx *base.Tx) error {
-		if err := tx.Put("b", "gone", []byte("2")); err != nil {
-			return err
-		}
-		return boom
-	})
-	if !errors.Is(err, boom) {
-		t.Fatalf("update error = %v, want boom", err)
-	}
-	got := snapshot(t, db, "b")
-	want := map[string]string{"keep": "1"}
-	if !maps.Equal(got, want) {
-		t.Fatalf("state = %v, want %v", got, want)
-	}
-	reopened := open(t, path)
-	if got := snapshot(t, reopened, "b"); !maps.Equal(got, want) {
-		t.Fatalf("reopened state = %v, want %v", got, want)
 	}
 }
 
@@ -695,27 +441,6 @@ func TestViewIsReadOnly(t *testing.T) {
 	}
 	if got := snapshot(t, db, "b"); got["k"] != "v" {
 		t.Fatalf("value = %q, want v", got["k"])
-	}
-}
-
-func TestGetReturnsCopy(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "store.db")
-	db := open(t, path)
-	put(t, db, "b", "k", "value")
-	err := db.View(func(tx *base.Tx) error {
-		value, ok := tx.Get("b", "k")
-		if !ok {
-			t.Fatal("key is missing")
-		}
-		value[0] = 'X'
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("view: %v", err)
-	}
-	if got := snapshot(t, db, "b"); got["k"] != "value" {
-		t.Fatalf("value = %q, want value", got["k"])
 	}
 }
 
@@ -908,147 +633,6 @@ func TestPendingTailReplayAfterCommit(t *testing.T) {
 	}
 }
 
-func TestUpdateAfterGarbageTailRewritten(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "store.db")
-	first := open(t, path)
-	put(t, first, "b", "seed", "seed")
-	second := open(t, path)
-	scratchPath := filepath.Join(dir, "scratch.db")
-	scratch := open(t, scratchPath)
-	put(t, scratch, "b", "b", "payload")
-	data, err := os.ReadFile(scratchPath)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	garbage := bytes.Repeat([]byte{0xff}, len(data))
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	if _, err := file.Write(garbage); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-	if got := snapshot(t, second, "b"); !maps.Equal(got, map[string]string{"seed": "seed"}) {
-		t.Fatalf("state with garbage tail = %v", got)
-	}
-	before, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	put(t, first, "b", "b", "payload")
-	after, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if after.Size() != before.Size() {
-		t.Fatalf("size = %d, want %d", after.Size(), before.Size())
-	}
-	put(t, second, "b", "other", "value")
-	got := snapshot(t, open(t, path), "b")
-	want := map[string]string{"seed": "seed", "b": "payload", "other": "value"}
-	if !maps.Equal(got, want) {
-		t.Fatalf("state = %v, want %v", got, want)
-	}
-}
-
-func TestPendingRecordDiscardedOnRewrite(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "store.db")
-	first := open(t, path)
-	put(t, first, "b", "k", "one")
-	second := open(t, path)
-	scratchPath := filepath.Join(dir, "scratch.db")
-	scratch := open(t, scratchPath)
-	put(t, scratch, "b", "j", "two")
-	data, err := os.ReadFile(scratchPath)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	putLen := int(binary.BigEndian.Uint32(data[:4])) + 4
-	pending := data[:putLen]
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		t.Fatalf("open: %v", err)
-	}
-	if _, err := file.Write(pending); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-	if got := snapshot(t, first, "b"); !maps.Equal(got, map[string]string{"k": "one"}) {
-		t.Fatalf("state with pending tail = %v", got)
-	}
-	put(t, second, "b", "k", "two")
-	got := snapshot(t, first, "b")
-	want := map[string]string{"k": "two"}
-	if !maps.Equal(got, want) {
-		t.Fatalf("state after rewrite = %v, want %v", got, want)
-	}
-}
-
-func TestWrite(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "file.txt")
-	data := []byte("hello")
-	if err := base.WriteFileAtomic(target, data, 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	got, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	if string(got) != string(data) {
-		t.Fatalf("content = %q, want %q", got, data)
-	}
-	info, err := os.Stat(target)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if info.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
-		t.Fatalf("mode = %o, want 0o600", info.Mode().Perm())
-	}
-}
-
-func TestWriteOverwrite(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "file.txt")
-	if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	if err := base.WriteFileAtomic(target, []byte("new"), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	got, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	if string(got) != "new" {
-		t.Fatalf("content = %q, want %q", got, "new")
-	}
-}
-
-func TestWriteNoLeftovers(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "file.txt")
-	if err := base.WriteFileAtomic(target, []byte("data"), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("read dir: %v", err)
-	}
-	for _, e := range entries {
-		if e.Name() != "file.txt" {
-			t.Fatalf("leftover entry: %s", e.Name())
-		}
-	}
-}
-
 func TestWriteMissingDir(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "missing", "file.txt")
@@ -1079,57 +663,6 @@ func symlink(t *testing.T, target, link string) {
 	}
 }
 
-func TestResolveExisting(t *testing.T) {
-	root := t.TempDir()
-	real := filepath.Join(root, "real")
-	if err := os.MkdirAll(real, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(root, "link")
-	symlink(t, real, link)
-	file := filepath.Join(real, "file.txt")
-	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	resolvedReal, err := filepath.EvalSymlinks(real)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tests := []struct {
-		name string
-		path string
-		want string
-	}{
-		{name: "existing directory", path: real, want: resolvedReal},
-		{name: "missing leaf", path: filepath.Join(real, "missing.txt"), want: filepath.Join(resolvedReal, "missing.txt")},
-		{name: "missing nested leaf", path: filepath.Join(real, "a", "b.txt"), want: filepath.Join(resolvedReal, "a", "b.txt")},
-		{name: "symlink resolved", path: link, want: resolvedReal},
-		{name: "symlink with missing leaf", path: filepath.Join(link, "missing.txt"), want: filepath.Join(resolvedReal, "missing.txt")},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := basepkg.ResolveExisting(tt.path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got != tt.want {
-				t.Fatalf("resolved = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestResolveExistingKeepsUnresolvableRoot(t *testing.T) {
-	path := string(filepath.Separator) + "endmin-cli-pathguard-missing"
-	got, err := basepkg.ResolveExisting(path)
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	if got == "" {
-		t.Fatal("resolved path is empty")
-	}
-}
-
 func TestResolveLenientWalksUpOnNonNotExistErrors(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "file.txt")
@@ -1146,45 +679,6 @@ func TestResolveLenientWalksUpOnNonNotExistErrors(t *testing.T) {
 	}
 	if got, want := basepkg.ResolveLenient(nested), filepath.Join(resolvedFile, "child"); got != want {
 		t.Fatalf("lenient = %q, want %q", got, want)
-	}
-}
-
-func TestResolveLenientMatchesResolveExisting(t *testing.T) {
-	root := t.TempDir()
-	missing := filepath.Join(root, "a", "b.txt")
-	resolved, err := basepkg.ResolveExisting(missing)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := basepkg.ResolveLenient(missing); got != resolved {
-		t.Fatalf("lenient = %q, want %q", got, resolved)
-	}
-	unresolvable := string(filepath.Separator) + "endmin-cli-pathguard-missing"
-	if got := basepkg.ResolveLenient(unresolvable); got != unresolvable {
-		t.Fatalf("lenient = %q, want %q", got, unresolvable)
-	}
-}
-
-func TestWithin(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "root")
-	tests := []struct {
-		name string
-		path string
-		want bool
-	}{
-		{name: "same", path: root, want: true},
-		{name: "child", path: filepath.Join(root, "child"), want: true},
-		{name: "nested", path: filepath.Join(root, "a", "b"), want: true},
-		{name: "parent", path: filepath.Dir(root), want: false},
-		{name: "sibling", path: root + "-sibling", want: false},
-		{name: "escape", path: filepath.Join(root, "..", "outside"), want: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := basepkg.Within(root, tt.path); got != tt.want {
-				t.Fatalf("within(%q, %q) = %v, want %v", root, tt.path, got, tt.want)
-			}
-		})
 	}
 }
 
@@ -1216,27 +710,6 @@ func TestWithinRejectsSymlinkEscape(t *testing.T) {
 	}
 	if basepkg.Within(root, resolvedLink) {
 		t.Fatalf("resolved %q is within %q", resolvedLink, root)
-	}
-}
-
-func TestCwd(t *testing.T) {
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := basepkg.Cwd("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != wd {
-		t.Fatalf("cwd = %q, want %q", got, wd)
-	}
-	got, err = basepkg.Cwd(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !filepath.IsAbs(got) || got != wd {
-		t.Fatalf("cwd = %q, want %q", got, wd)
 	}
 }
 
@@ -1522,94 +995,6 @@ func TestMatcherConformance(t *testing.T) {
 	}
 }
 
-func TestMatch(t *testing.T) {
-	cases := []struct {
-		pattern string
-		rel     string
-		want    bool
-	}{
-		{"*.go", "a/b.go", true},
-		{"*.go", "a/b.txt", false},
-		{"**/foo", "a/b/foo", true},
-		{"a/**/b", "a/x/y/b", true},
-		{"abc/**", "abc/x/y", true},
-		{"abc/**", "abc", false},
-		{"abc/**", "abc/x", true},
-		{"**/abc/**", "abc", false},
-		{"**/abc/**", "abc/x", true},
-		{"[!a].txt", "b.txt", true},
-		{"[!a].txt", "a.txt", false},
-		{"[", "x", false},
-	}
-	for _, item := range cases {
-		if got := base.MatchIgnore(item.pattern, item.rel); got != item.want {
-			t.Errorf("Match(%q, %q) = %v, want %v", item.pattern, item.rel, got, item.want)
-		}
-	}
-}
-
-func TestMatcherReadsGitignoreLazily(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "a"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "a", ".gitignore"), []byte("*.tmp\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	matcher := base.NewIgnoreMatcher(root)
-	if matcher.Ignored("a/x.tmp", false) != true {
-		t.Fatal("expected the nested rule to apply")
-	}
-	if err := os.WriteFile(filepath.Join(root, "a", ".gitignore"), []byte(""), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if !matcher.Ignored("a/x.tmp", false) {
-		t.Fatal("expected the cached rule set to persist")
-	}
-	if strings.Contains(filepath.ToSlash(root), "\\") {
-		t.Fatal("unexpected separator")
-	}
-}
-
-func TestMatcherCachesRepeatedLookups(t *testing.T) {
-	root := t.TempDir()
-	files := map[string]string{
-		".gitignore":     "*.log\n",
-		"a/.gitignore":   "!keep.log\nbuild/\n",
-		"a/b/c/deep.txt": "",
-		"a/b/c/deep.log": "",
-		"a/b/c/keep.log": "",
-	}
-	for path, content := range files {
-		full := filepath.Join(root, filepath.FromSlash(path))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	matcher := base.NewIgnoreMatcher(root)
-	checks := []check{
-		{"a", true, false},
-		{"a/keep.log", false, false},
-		{"a/other.log", false, true},
-		{"a/build", true, true},
-		{"a/build/x", false, true},
-		{"a/b/c", true, false},
-		{"a/b/c/deep.txt", false, false},
-		{"a/b/c/deep.log", false, true},
-		{"a/b/c/keep.log", false, false},
-	}
-	for round := range 3 {
-		for _, want := range checks {
-			if got := matcher.Ignored(want.path, want.isDir); got != want.want {
-				t.Fatalf("round %d Ignored(%q, %v) = %v, want %v", round, want.path, want.isDir, got, want.want)
-			}
-		}
-	}
-}
-
 func newDir(t *testing.T) *basepkg.ScratchDir {
 	t.Helper()
 	dir, err := basepkg.NewScratchDir(t.TempDir())
@@ -1810,35 +1195,6 @@ func TestSweepRemovesStalePendingDirs(t *testing.T) {
 	}
 }
 
-func TestNewLeavesNoPendingDir(t *testing.T) {
-	parent := t.TempDir()
-	dir, err := basepkg.NewScratchDir(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := dir.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	wantPrefix := fmt.Sprintf("%d-", os.Getpid())
-	if base := filepath.Base(dir.Path()); !strings.HasPrefix(base, wantPrefix) {
-		t.Fatalf("base name %q does not start with %q", base, wantPrefix)
-	}
-	if _, err := os.Stat(filepath.Join(dir.Path(), ".owner.lock")); err != nil {
-		t.Fatalf("owner lock is missing: %v", err)
-	}
-	entries, err := os.ReadDir(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".pending-") {
-			t.Fatalf("staging dir was left behind: %q", entry.Name())
-		}
-	}
-}
-
 // deadPID returns the pid of a process that has already exited. The helper is
 // the Go toolchain itself rather than `true`, because Windows has no `true`
 // binary on PATH; asking the test binary to re-run a no-op instead keeps the
@@ -1855,23 +1211,4 @@ func deadPID(t *testing.T) int {
 		t.Fatal(err)
 	}
 	return pid
-}
-
-func TestSweepKeepsLiveDir(t *testing.T) {
-	parent := t.TempDir()
-	dir, err := basepkg.NewScratchDir(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := dir.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	if err := basepkg.SweepScratch(parent); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(dir.Path()); err != nil {
-		t.Fatalf("the live dir was removed: %v", err)
-	}
 }

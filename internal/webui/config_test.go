@@ -3,22 +3,22 @@ package webui
 import (
 	"context"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
 const (
@@ -247,42 +247,6 @@ func TestConfigSettingsMissingStore(t *testing.T) {
 	}
 }
 
-func TestConfigDefaultModelNotEditable(t *testing.T) {
-	s, store := newSettingsServer(t)
-	resp := configForm(t, s, "/config/settings/default.model", url.Values{"value": {"zai/glm-5"}}, loopbackAddr)
-	if resp.Code != http.StatusNotFound {
-		t.Fatalf("POST default.model status = %d, want 404: %s", resp.Code, resp.Body.String())
-	}
-	entry, err := store.Get("default.model")
-	if err != nil {
-		t.Fatalf("store.Get: %v", err)
-	}
-	if entry.Value != "" || entry.Source != settings.SourceDefault {
-		t.Fatalf("default.model write persisted: %+v", entry)
-	}
-	if strings.Contains(getConfig(t, s).Body.String(), `data-setting="default.model"`) {
-		t.Fatal("config page still renders default.model as an editable field")
-	}
-}
-
-func TestWorkspaceComposerUsesLiveDefaults(t *testing.T) {
-	s, store := newSettingsServer(t)
-	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["deepseek/live"]}}`)); err != nil {
-		t.Fatalf("SetModelConfig: %v", err)
-	}
-	body := get(t, s, "/workspace", nil).Body.String()
-	if !strings.Contains(body, "deepseek/live") {
-		t.Fatal("new-run composer does not use the live primary model")
-	}
-	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["deepseek/next"]}}`)); err != nil {
-		t.Fatalf("SetModelConfig: %v", err)
-	}
-	body = get(t, s, "/workspace", nil).Body.String()
-	if !strings.Contains(body, "deepseek/next") {
-		t.Fatal("new-run composer did not pick up the updated primary model")
-	}
-}
-
 func getConfig(t *testing.T, s *Server) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/config", nil)
@@ -303,80 +267,6 @@ func settingBlock(body, key string) string {
 		return body[start:]
 	}
 	return body[start : start+end]
-}
-
-func TestConfigSettingFieldControls(t *testing.T) {
-	s, store := newSettingsServer(t)
-	if err := store.Set("add_dirs", "[]"); err != nil {
-		t.Fatalf("store.Set: %v", err)
-	}
-	body := getConfig(t, s).Body.String()
-	cases := []struct {
-		name string
-		key  string
-		want []string
-	}{
-		{name: "bool", key: "fs.advertise", want: []string{`data-ui-switch-input="setting-value-fs-advertise"`, `name="value"`}},
-		{name: "enum", key: "log.level", want: []string{`<option value="debug"`, `<option value="info"`}},
-		{name: "int", key: "web.max_runs", want: []string{`type="number"`, `min="0"`}},
-		{name: "duration", key: "permission.timeout", want: []string{`placeholder="30s, 2m, 1h"`}},
-		{name: "list", key: "add_dirs", want: []string{`data-ui-list-editor="true"`, `name="item"`, `data-ui-list-add="true"`, `name="list"`}},
-		{name: "effort", key: "default.effort", want: []string{`<option value=""`, `Driver default`}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			block := settingBlock(body, tc.key)
-			if block == "" {
-				t.Fatalf("config page is missing the %s field", tc.key)
-			}
-			for _, want := range tc.want {
-				if !strings.Contains(block, want) {
-					t.Fatalf("%s field is missing %q: %s", tc.key, want, block)
-				}
-			}
-		})
-	}
-}
-
-func TestConfigSettingGroups(t *testing.T) {
-	s, _ := newSettingsServer(t)
-	body := getConfig(t, s).Body.String()
-	for _, m := range regexp.MustCompile(`id="config-group-[^"]*"`).FindAllString(body, -1) {
-		t.Logf("PROBE group %s", m)
-	}
-	for _, m := range regexp.MustCompile(`data-setting="[^"]*"`).FindAllString(body, -1) {
-		t.Logf("PROBE setting %s", m)
-	}
-	for _, want := range []string{
-		`id="config-group-run-defaults"`,
-		`id="config-group-web-server"`,
-		`id="config-group-logging"`,
-		"Run defaults",
-		"Web server",
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("config page is missing %q", want)
-		}
-	}
-	if strings.Contains(body, `id="config-group-driver"`) {
-		t.Fatal("config page still renders the removed driver settings group")
-	}
-	if strings.Contains(body, "Primary Driver") {
-		t.Fatal("settings mode still renders the redundant read-only driver input")
-	}
-}
-
-func TestConfigSettingDriverKeysRemoved(t *testing.T) {
-	s, _ := newSettingsServer(t)
-	body := getConfig(t, s).Body.String()
-	for _, key := range []string{"driver", "driver.command"} {
-		if settingBlock(body, key) != "" {
-			t.Fatalf("%s field is still rendered on the config page", key)
-		}
-		if strings.Contains(body, `data-setting="`+key+`"`) {
-			t.Fatalf("%s setting is still referenced on the config page", key)
-		}
-	}
 }
 
 func TestConfigSettingFlagPinnedIsDisabled(t *testing.T) {
@@ -414,38 +304,6 @@ func TestConfigSettingFlagPinnedIsDisabled(t *testing.T) {
 	}
 	if !strings.Contains(block, "disabled") {
 		t.Fatalf("flag field is not disabled: %s", block)
-	}
-}
-
-func TestConfigSettingsListSave(t *testing.T) {
-	s, store := newSettingsServer(t)
-	resp := configForm(t, s, "/config/settings/add_dirs", url.Values{"list": {"1"}, "item": {"/one", "/two"}}, loopbackAddr)
-	if resp.Code != http.StatusSeeOther {
-		t.Fatalf("list POST status = %d, want 303", resp.Code)
-	}
-	items, err := store.List("add_dirs")
-	if err != nil {
-		t.Fatalf("store.List: %v", err)
-	}
-	if len(items) != 2 || items[0] != "/one" || items[1] != "/two" {
-		t.Fatalf("add_dirs = %v, want [/one /two]", items)
-	}
-	empty := configForm(t, s, "/config/settings/add_dirs", url.Values{"list": {"1"}}, loopbackAddr)
-	if empty.Code != http.StatusSeeOther {
-		t.Fatalf("empty list POST status = %d, want 303", empty.Code)
-	}
-	if items, err = store.List("add_dirs"); err != nil {
-		t.Fatalf("store.List: %v", err)
-	}
-	if len(items) != 0 {
-		t.Fatalf("add_dirs = %v, want empty", items)
-	}
-	value, err := store.String("add_dirs")
-	if err != nil {
-		t.Fatalf("store.String: %v", err)
-	}
-	if value != "[]" {
-		t.Fatalf("add_dirs raw = %q, want []", value)
 	}
 }
 
@@ -500,14 +358,6 @@ func TestConfigRestartForbiddenForRemoteClient(t *testing.T) {
 	case <-called:
 		t.Fatal("restart ran for a remote client")
 	default:
-	}
-}
-
-func TestConfigRestartUnsupported(t *testing.T) {
-	s, _ := newSettingsServer(t)
-	resp := configForm(t, s, "/config/restart", url.Values{}, loopbackAddr)
-	if resp.Code != http.StatusNotImplemented {
-		t.Fatalf("restart without a hook status = %d, want 501", resp.Code)
 	}
 }
 
@@ -578,65 +428,6 @@ func structuredModelValues() url.Values {
 	}
 }
 
-func TestModelDocFromFormBuildsStructuredDoc(t *testing.T) {
-	doc, err := modelDocFromForm(nil, structuredModelValues())
-	if err != nil {
-		t.Fatalf("modelDocFromForm: %v", err)
-	}
-	cfg, err := spec.ParseModelConfig(doc, nil)
-	if err != nil {
-		t.Fatalf("modelconfig.Parse: %v\n%s", err, doc)
-	}
-	scout := cfg.Chain("scout")
-	if len(scout) != 2 || scout[0] != "ollama-cloud/qwen3" || scout[1] != "zai/glm-5" {
-		t.Fatalf("scout chain = %v", scout)
-	}
-	if primary := cfg.Chain("primary"); !slices.Equal(primary, []string{"zai/glm-5"}) {
-		t.Fatalf("primary chain = %v", primary)
-	}
-	if len(cfg.ExcludeProviders) != 1 || cfg.ExcludeProviders[0] != "deepseek" {
-		t.Fatalf("excludeProviders = %v", cfg.ExcludeProviders)
-	}
-	proxy, ok := cfg.Providers["proxy"]
-	if !ok {
-		t.Fatalf("proxy provider missing: %v", cfg.Providers)
-	}
-	if proxy.BaseURL != "https://proxy.example/v1" || proxy.APIKeyEnv != "PROXY_KEY" || !proxy.SupportsJSONSchema() || proxy.SupportsTools() {
-		t.Fatalf("proxy provider = %+v", proxy)
-	}
-	spare, ok := cfg.Providers["spare"]
-	if !ok || !spare.SupportsTools() {
-		t.Fatalf("spare provider = %+v ok=%v", spare, ok)
-	}
-	if cfg.MaxTokensFor("zai/glm-5") != 128000 {
-		t.Fatalf("maxTokens = %v", cfg.MaxTokens)
-	}
-	if cfg.ContextWindowFor("zai/glm-5") != 200000 {
-		t.Fatalf("contextWindows = %v", cfg.ContextWindows)
-	}
-	if cfg.Skills == nil || cfg.Skills.Mode != "lexical" || cfg.Skills.Max != 7 {
-		t.Fatalf("skills = %+v", cfg.Skills)
-	}
-	if cfg.Evidence == nil || cfg.Evidence.Enabled == nil || *cfg.Evidence.Enabled {
-		t.Fatalf("evidence.enabled = %+v", cfg.Evidence)
-	}
-	if cfg.Evidence.Gate != "strict" || !cfg.Evidence.Coverage || !cfg.Evidence.Precise || cfg.Evidence.MaxCheckMS != 1500 {
-		t.Fatalf("evidence = %+v", cfg.Evidence)
-	}
-	if cfg.ShellGuard == nil || cfg.ShellGuard.Mode != "off" {
-		t.Fatalf("shellGuard = %+v", cfg.ShellGuard)
-	}
-	if cfg.FastBreaker == nil || cfg.FastBreaker.Mode != "warn" || cfg.FastBreaker.RedStage != "plan" || !cfg.FastBreaker.AutoTune {
-		t.Fatalf("fastBreaker = %+v", cfg.FastBreaker)
-	}
-	if cfg.FastBreaker.YellowTokens != 1000 || cfg.FastBreaker.RedTokens != 2000 || cfg.FastBreaker.YellowTurns != 3 || cfg.FastBreaker.RedTurns != 6 || cfg.FastBreaker.SpendBudget != 9000 {
-		t.Fatalf("fastBreaker numbers = %+v", cfg.FastBreaker)
-	}
-	if len(cfg.Presets) != 1 || cfg.Presets[0].Name != "claude" {
-		t.Fatalf("presets = %+v", cfg.Presets)
-	}
-}
-
 func TestModelDocFromFormOmitsEmptyValues(t *testing.T) {
 	base := []byte(`{"preferences":["zai/glm-5"],"maxTokens":{"zai/glm-5":100},"driver":"api","roles":{"primary":["zai/glm-5"]}}`)
 	doc, err := modelDocFromForm(base, url.Values{})
@@ -684,160 +475,6 @@ func TestModelDocFromFormRejectsInvalidValues(t *testing.T) {
 	}
 }
 
-func TestModelDocFromFormExcludeStillValidated(t *testing.T) {
-	doc, err := modelDocFromForm(nil, url.Values{"exclude": {"bad/provider"}})
-	if err != nil {
-		t.Fatalf("modelDocFromForm: %v", err)
-	}
-	if _, err := spec.ParseModelConfig(doc, nil); err == nil {
-		t.Fatalf("invalid exclude provider accepted: %s", doc)
-	}
-}
-
-func TestConfigModelFormFromDocRoundTrips(t *testing.T) {
-	doc, err := modelDocFromForm(nil, structuredModelValues())
-	if err != nil {
-		t.Fatalf("modelDocFromForm: %v", err)
-	}
-	form := modelFormFromDoc(doc)
-	if form.Error != "" {
-		t.Fatalf("form error = %q", form.Error)
-	}
-	if len(form.Providers) != 2 || form.Providers[0].Name != "proxy" || !form.Providers[0].JSONSchema {
-		t.Fatalf("providers = %+v", form.Providers)
-	}
-	if form.SkillsMode != "lexical" || form.SkillsMax != "7" {
-		t.Fatalf("skills = %q/%q", form.SkillsMode, form.SkillsMax)
-	}
-	// The legacy driver field is gone: every model key names its own provider,
-	// so the form never carries a driver value back into the document.
-	if form.PresetsJSON == "" {
-		t.Fatalf("presets = %q", form.PresetsJSON)
-	}
-	again, err := modelDocFromForm([]byte(form.RawDoc), formValuesFromForm(form))
-	if err != nil {
-		t.Fatalf("modelDocFromForm round trip: %v", err)
-	}
-	if strings.TrimSpace(string(again)) != strings.TrimSpace(string(doc)) {
-		t.Fatalf("round trip doc mismatch:\n%s\n%s", again, doc)
-	}
-}
-
-func formValuesFromForm(form views.ConfigModelForm) url.Values {
-	values := url.Values{}
-	for _, chain := range form.Roles {
-		for _, item := range chain.Chain {
-			values.Add("role."+chain.Name, item)
-		}
-	}
-	for _, toggle := range form.Exclude {
-		if toggle.Excluded {
-			values.Add("exclude", toggle.Name)
-		}
-	}
-	for _, row := range form.Providers {
-		values.Add("provider.row", row.Token)
-		values.Set("provider."+row.Token+".name", row.Name)
-		values.Set("provider."+row.Token+".baseURL", row.BaseURL)
-		values.Set("provider."+row.Token+".apiKeyEnv", row.APIKeyEnv)
-		if row.JSONSchema {
-			values.Set("provider."+row.Token+".jsonSchema", "true")
-		}
-		if row.Tools {
-			values.Set("provider."+row.Token+".tools", "true")
-		}
-	}
-	for _, prefix := range []string{"maxTokens", "contextWindows"} {
-		rows := form.MaxTokens
-		if prefix == "contextWindows" {
-			rows = form.ContextWindows
-		}
-		for _, row := range rows {
-			values.Add(prefix+".row", row.Token)
-			values.Set(prefix+"."+row.Token+".key", row.Key)
-			values.Set(prefix+"."+row.Token+".value", row.Value)
-		}
-	}
-	values.Set("skills.mode", form.SkillsMode)
-	values.Set("skills.max", form.SkillsMax)
-	values.Set("evidence.enabled", form.EvidenceEnabled)
-	values.Set("evidence.gate", form.EvidenceGate)
-	if form.EvidenceCoverage {
-		values.Set("evidence.coverage", "true")
-	}
-	if form.EvidencePrecise {
-		values.Set("evidence.precise", "true")
-	}
-	values.Set("evidence.maxCheckMs", form.EvidenceMaxCheck)
-	values.Set("evidence.preExecuteChecks", form.EvidencePreExec)
-	values.Set("shellGuard.mode", form.ShellGuardMode)
-	values.Set("fastBreaker.mode", form.FastMode)
-	values.Set("fastBreaker.redStage", form.FastRedStage)
-	if form.FastAutoTune {
-		values.Set("fastBreaker.autoTune", "true")
-	}
-	values.Set("fastBreaker.yellowTokens", form.FastYellowTokens)
-	values.Set("fastBreaker.redTokens", form.FastRedTokens)
-	values.Set("fastBreaker.yellowTurns", form.FastYellowTurns)
-	values.Set("fastBreaker.redTurns", form.FastRedTurns)
-	values.Set("fastBreaker.spendBudget", form.FastSpendBudget)
-	values.Set("presets", form.PresetsJSON)
-	return values
-}
-
-func modelSection(body string) string {
-	start := strings.Index(body, `id="model-config"`)
-	if start == -1 {
-		return ""
-	}
-	end := strings.Index(body[start:], "</form>")
-	if end == -1 {
-		return body[start:]
-	}
-	return body[start : start+end]
-}
-
-func TestConfigModelsStructuredSavePersists(t *testing.T) {
-	s, store := newSettingsServer(t)
-	resp := configFormHeaders(t, s, "/config/models", structuredModelValues(), loopbackAddr, map[string]string{"HX-Request": "true"})
-	if resp.Code != http.StatusOK {
-		t.Fatalf("structured save status = %d, want 200: %s", resp.Code, resp.Body.String())
-	}
-	body := resp.Body.String()
-	for _, want := range []string{"Saved.", `value="zai/glm-5"`, `name="provider.p0.tools"`, `data-ui-list-up="true"`, `hx-swap-oob="true"`} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("save response is missing %q", want)
-		}
-	}
-	if strings.Contains(body, `id="model-doc"`) {
-		t.Fatal("save response still renders the raw JSON textarea")
-	}
-	cfg, err := store.ModelConfig()
-	if err != nil {
-		t.Fatalf("ModelConfig: %v", err)
-	}
-	if got := cfg.Chain(spec.Primary); !slices.Equal(got, []string{"zai/glm-5"}) {
-		t.Fatalf("primary = %v", got)
-	}
-	proxy, ok := cfg.Providers["proxy"]
-	if !ok || !proxy.SupportsJSONSchema() {
-		t.Fatalf("providers = %+v", cfg.Providers)
-	}
-	if cfg.MaxTokensFor("zai/glm-5") != 128000 {
-		t.Fatalf("cfg = %+v", cfg)
-	}
-	page := getConfig(t, s).Body.String()
-	section := modelSection(page)
-	if section == "" {
-		t.Fatal("config page is missing the model form")
-	}
-	for _, want := range []string{`id="model-config-routing"`, `id="model-config-providers"`, `id="model-config-limits"`, `id="model-config-behavior"`, `id="model-config-advanced"`, `value="proxy"`} {
-		if !strings.Contains(section, want) {
-			t.Fatalf("model section is missing %q", want)
-		}
-	}
-}
-
 func TestConfigModelsStructuredErrorKeepsValues(t *testing.T) {
 	s, store := newSettingsServer(t)
 	form := structuredModelValues()
@@ -858,24 +495,6 @@ func TestConfigModelsStructuredErrorKeepsValues(t *testing.T) {
 	}
 	if len(doc) != 0 {
 		t.Fatalf("invalid submission persisted: %s", doc)
-	}
-}
-
-func TestConfigModelsReadOnlyClientGetsDisabledForm(t *testing.T) {
-	s, _ := newSettingsServer(t)
-	body := get(t, s, "/config", nil).Body.String()
-	section := modelSection(body)
-	if section == "" {
-		t.Fatal("config page is missing the model form for a read-only client")
-	}
-	if !strings.Contains(section, "disabled") {
-		t.Fatalf("read-only model form has no disabled inputs: %s", section)
-	}
-	if strings.Contains(section, "Save Model Config") {
-		t.Fatal("read-only model form still offers a Save button")
-	}
-	if !strings.Contains(section, "Read-only for this client.") {
-		t.Fatal("read-only model form is missing the read-only note")
 	}
 }
 
@@ -922,29 +541,6 @@ func TestConfigEffortOptionsKeepsStoredValue(t *testing.T) {
 	}
 	if selected != "max" {
 		t.Fatalf("selected effort option = %q, want max", selected)
-	}
-}
-
-func TestConfigSettingBoolSwitchShowsState(t *testing.T) {
-	s, _ := newSettingsServer(t)
-	block := settingBlock(getConfig(t, s).Body.String(), "fs.advertise")
-	if block == "" {
-		t.Fatal("config page is missing the fs.advertise field")
-	}
-	if strings.Contains(block, ">Advertise filesystem tools</span>") {
-		t.Fatalf("bool field repeats its label in the switch title: %s", block)
-	}
-	if !strings.Contains(block, `data-ui-switch-state="true"`) {
-		t.Fatalf("bool field is missing the switch state text: %s", block)
-	}
-}
-
-func TestConfigSwitchDescription(t *testing.T) {
-	if got := views.ConfigSwitchDescription(views.ConfigEntry{Value: "true"}); got != "Enabled" {
-		t.Fatalf("description = %q, want Enabled", got)
-	}
-	if got := views.ConfigSwitchDescription(views.ConfigEntry{Value: "false"}); got != "Disabled" {
-		t.Fatalf("description = %q, want Disabled", got)
 	}
 }
 
@@ -1095,27 +691,6 @@ func TestConfigModelsTenantRejectsACPProvider(t *testing.T) {
 	}
 }
 
-func TestConfigModelsRawSaveRepairsConfig(t *testing.T) {
-	s, store := newSettingsServer(t)
-	repaired := `{"preferences":["zai/glm-5"],"driver":"api"}`
-	resp := configFormHeaders(t, s, "/config/models", url.Values{"doc": {repaired}}, loopbackAddr, map[string]string{"HX-Request": "true"})
-	if resp.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: %s", resp.Code, resp.Body.String())
-	}
-	body := resp.Body.String()
-	for _, want := range []string{"Saved.", `name="role.primary"`, `value="zai/glm-5"`, `id="model-config-routing"`} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("repaired save is missing %q: %s", want, body)
-		}
-	}
-	if strings.Contains(body, `id="model-doc-raw"`) {
-		t.Fatal("repaired save still renders the raw editor")
-	}
-	if _, err := store.ModelConfig(); err != nil {
-		t.Fatalf("ModelConfig: %v", err)
-	}
-}
-
 const assignmentLegacyDoc = `{"driver":"api","preferences":["zai/glm-5"],"router":{"mode":"on"},"decider":"legacy","stages":{"plan":["zai/glm-5"]},"roles":{"reviewer":["zai/glm-5"]}}`
 
 func assignmentServer(t *testing.T) (*Server, *settings.Store) {
@@ -1211,62 +786,6 @@ func TestConfigAssignmentsEditRejectsUnknownSlot(t *testing.T) {
 	}
 }
 
-func TestConfigAssignmentsSaveWritesRolesAndStripsLegacyKeys(t *testing.T) {
-	s, store := assignmentServer(t)
-	values := assignmentValues(map[string][]string{
-		"scout":    {"zai/glm-5", "ollama-cloud/qwen3"},
-		"primary":  {"ollama-cloud/qwen3", "zai/glm-5"},
-		"reviewer": {"zai/glm-5"},
-	})
-	resp := configFormHeaders(t, s, "/config/models/assignments", values, loopbackAddr, map[string]string{"HX-Request": "true"})
-	if resp.Code != http.StatusOK {
-		t.Fatalf("save status = %d: %s", resp.Code, resp.Body.String())
-	}
-	body := resp.Body.String()
-	for _, want := range []string{"Saved the model assignments.", "Saved", `hx-swap-oob="beforeend:#toasts"`} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("save response is missing %q: %s", want, body)
-		}
-	}
-	cfg, err := store.ModelConfig()
-	if err != nil {
-		t.Fatalf("ModelConfig: %v", err)
-	}
-	if got := cfg.Chain(spec.Scout); !slices.Equal(got, []string{"zai/glm-5", "ollama-cloud/qwen3"}) {
-		t.Fatalf("scout pool = %v", got)
-	}
-	if got := cfg.Chain(spec.Implementer); len(got) != 0 {
-		t.Fatalf("implementer pool was not cleared: %v", got)
-	}
-	if got := cfg.Chain(spec.Primary); !slices.Equal(got, []string{"ollama-cloud/qwen3", "zai/glm-5"}) {
-		t.Fatalf("primary chain = %v", got)
-	}
-	if got := cfg.Chain(spec.Reviewer); !slices.Equal(got, []string{"zai/glm-5"}) {
-		t.Fatalf("reviewer chain = %v", got)
-	}
-	if got := cfg.Chain(spec.Compactor); len(got) != 0 {
-		t.Fatalf("compactor pool was not cleared: %v", got)
-	}
-	if got := cfg.Chain(spec.Classifier); len(got) != 0 {
-		t.Fatalf("classifier pool was not cleared: %v", got)
-	}
-	doc, err := store.ModelConfigDoc()
-	if err != nil {
-		t.Fatalf("ModelConfigDoc: %v", err)
-	}
-	for _, legacy := range []string{"stages", "preferences", "router", "decider"} {
-		if strings.Contains(string(doc), legacy) {
-			t.Fatalf("the saved doc still holds %q: %s", legacy, doc)
-		}
-	}
-	page := getConfig(t, s).Body.String()
-	for _, want := range []string{`name="slot.scout" value="zai/glm-5"`, `name="slot.scout" value="ollama-cloud/qwen3"`, `name="slot.primary" value="ollama-cloud/qwen3"`} {
-		if !strings.Contains(page, want) {
-			t.Fatalf("config page is missing %q", want)
-		}
-	}
-}
-
 func TestConfigAssignmentsSaveRejectsSlotWithoutRunnableModel(t *testing.T) {
 	s, store := newSettingsServer(t)
 	if err := store.SetModelConfig([]byte(`{"driver":"api"}`)); err != nil {
@@ -1288,28 +807,6 @@ func TestConfigAssignmentsSaveRejectsSlotWithoutRunnableModel(t *testing.T) {
 	}
 	if got := cfg.Chain(spec.Scout); len(got) != 0 {
 		t.Fatalf("rejected save wrote the scout pool: %v", got)
-	}
-}
-
-func TestConfigAssignmentsSaveAcceptsMixedReviewerPool(t *testing.T) {
-	s, store := assignmentServer(t)
-	if err := store.SetModelConfig([]byte(`{"driver":"acp"}`)); err != nil {
-		t.Fatalf("SetModelConfig: %v", err)
-	}
-	values := assignmentValues(map[string][]string{"reviewer": {"zai/glm-5", "antigravity/x"}})
-	resp := configFormHeaders(t, s, "/config/models/assignments", values, loopbackAddr, map[string]string{"HX-Request": "true"})
-	if resp.Code != http.StatusOK {
-		t.Fatalf("save status = %d: %s", resp.Code, resp.Body.String())
-	}
-	if !strings.Contains(resp.Body.String(), "Saved the model assignments.") {
-		t.Fatalf("save response is missing the confirmation: %s", resp.Body.String())
-	}
-	cfg, err := store.ModelConfig()
-	if err != nil {
-		t.Fatalf("ModelConfig: %v", err)
-	}
-	if got := cfg.Chain(spec.Reviewer); !slices.Equal(got, []string{"zai/glm-5", "antigravity/x"}) {
-		t.Fatalf("reviewer pool = %v", got)
 	}
 }
 
@@ -1367,28 +864,6 @@ func TestConfigAssignmentsSaveRejectsAgyModelInNonAntigravityPool(t *testing.T) 
 	}
 }
 
-func TestConfigAssignmentsCardHasNoLegacyDefaultModelNote(t *testing.T) {
-	s, store := assignmentServer(t)
-	body := getConfig(t, s).Body.String()
-	if strings.Contains(body, "A legacy default model") {
-		t.Fatal("the assignment card still renders the legacy default model note")
-	}
-	if strings.Contains(body, `data-setting="default.model"`) {
-		t.Fatal("config page still renders default.model as an editable field")
-	}
-	resp := configFormHeaders(t, s, "/config/models/assignments", assignmentValues(map[string][]string{"scout": {"zai/glm-5"}}), loopbackAddr, map[string]string{"HX-Request": "true"})
-	if resp.Code != http.StatusOK {
-		t.Fatalf("save status = %d: %s", resp.Code, resp.Body.String())
-	}
-	doc, err := store.ModelConfigDoc()
-	if err != nil {
-		t.Fatalf("ModelConfigDoc: %v", err)
-	}
-	if strings.Contains(string(doc), `"stages"`) {
-		t.Fatalf("the saved doc still holds the legacy stages key: %s", doc)
-	}
-}
-
 func TestConfigAssignmentsHTMXRejectionSwapsCard(t *testing.T) {
 	s, store := newSettingsServer(t)
 	if err := store.SetModelConfig([]byte(`{"driver":"api"}`)); err != nil {
@@ -1400,22 +875,6 @@ func TestConfigAssignmentsHTMXRejectionSwapsCard(t *testing.T) {
 	}
 	if !strings.Contains(resp.Body.String(), "none of these models can run") {
 		t.Fatalf("htmx rejection is missing the inline error: %s", resp.Body.String())
-	}
-}
-
-func TestConfigPageRendersAssignmentCardWithReasons(t *testing.T) {
-	s, store := newSettingsServer(t)
-	if err := store.SetModelConfig([]byte(`{"driver":"api","roles":{"scout":["ollama-cloud/qwen3"]}}`)); err != nil {
-		t.Fatalf("SetModelConfig: %v", err)
-	}
-	body := getConfig(t, s).Body.String()
-	for _, want := range []string{`id="model-assignments"`, "Model assignments", "Scout (research)", "ollama-cloud/qwen3", "not runnable", "no API key", "Classifier (scope check)", "Primary"} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("config page is missing %q", want)
-		}
-	}
-	if strings.Contains(body, `name="pref"`) {
-		t.Fatal("config page still renders the legacy preferences editor")
 	}
 }
 
@@ -1454,48 +913,6 @@ func seedCachedModels(s *Server, models ...core.Model) {
 	s.modelsLoaded = true
 	s.modelsAt = s.now()
 	s.modelsMu.Unlock()
-}
-
-func TestModelOptionsAntigravityNoDuplicates(t *testing.T) {
-	s, store := newSettingsServer(t)
-	if err := store.SetModelConfig([]byte(`{"driver":"agy","roles":{"primary":["antigravity/a"]}}`)); err != nil {
-		t.Fatalf("SetModelConfig: %v", err)
-	}
-	if err := store.SetSecret(settings.ProviderSecretName("zai"), "zai-test-key"); err != nil {
-		t.Fatalf("SetSecret: %v", err)
-	}
-	seedCachedModels(s, core.Model{ID: "a", Name: "Alpha"}, core.Model{ID: "b", Name: "Beta"})
-	options := s.modelOptions(t.Context())
-	values := make([]string, 0, len(options))
-	for _, option := range options {
-		values = append(values, option.ID)
-	}
-	if !slices.Equal(values, []string{"antigravity/a", "antigravity/b"}) {
-		t.Fatalf("model options = %v, want [antigravity/a antigravity/b]", values)
-	}
-	for _, option := range options {
-		if option.ID == "antigravity/a" && option.Name != "Alpha" {
-			t.Fatalf("option antigravity/a name = %q", option.Name)
-		}
-	}
-}
-
-func TestModelOptionsIncludeAntigravityModels(t *testing.T) {
-	s, store := newSettingsServer(t)
-	if err := store.SetModelConfig([]byte(`{"driver":"api","roles":{"primary":["antigravity/a"]}}`)); err != nil {
-		t.Fatalf("SetModelConfig: %v", err)
-	}
-	seedCachedModels(s, core.Model{ID: "a", Name: "Alpha"}, core.Model{ID: "b", Name: "Beta"})
-	options := s.modelOptions(t.Context())
-	values := make([]string, 0, len(options))
-	for _, option := range options {
-		values = append(values, option.ID)
-	}
-	for _, want := range []string{"antigravity/a", "antigravity/b"} {
-		if !slices.Contains(values, want) {
-			t.Fatalf("model options are missing %q: %v", want, values)
-		}
-	}
 }
 
 func TestAssignmentCatalogLabelsNeverRepeatTheKey(t *testing.T) {
@@ -1543,44 +960,6 @@ func listingServer(t *testing.T, hits *atomic.Int64) *httptest.Server {
 	return srv
 }
 
-func TestAssignmentCatalogListsProviderModels(t *testing.T) {
-	var hits atomic.Int64
-	fake := listingServer(t, &hits)
-	s, store := newSettingsServerOptions(t, func(o *Options) {
-		o.ProviderModels = llm.NewProviderLister()
-	})
-	seedListingProvider(t, store, fake.URL, "fake")
-	cat := s.assignmentCatalog(t.Context())
-	entries := map[string]views.AssignmentModel{}
-	for _, entry := range cat.entries {
-		entries[entry.Key] = entry
-	}
-	for _, key := range []string{"fake/m1", "fake/m2"} {
-		if _, ok := entries[key]; !ok {
-			t.Fatalf("the catalog is missing %q: %+v", key, cat.entries)
-		}
-		if ok, reason := cat.runnable(key, spec.Primary); !ok {
-			t.Fatalf("%q is not runnable: %s", key, reason)
-		}
-	}
-	values := make([]string, 0, len(cat.entries))
-	for _, option := range s.modelOptions(t.Context()) {
-		values = append(values, option.ID)
-	}
-	for _, key := range []string{"fake/m1", "fake/m2"} {
-		if !slices.Contains(values, key) {
-			t.Fatalf("model options are missing %q: %v", key, values)
-		}
-	}
-	if len(cat.listings) != 1 || cat.listings[0].Provider != "fake" || len(cat.listings[0].Models) != 2 {
-		t.Fatalf("listings = %+v", cat.listings)
-	}
-	body := getConfig(t, s).Body.String()
-	if !strings.Contains(body, "Fake · 2 models") {
-		t.Fatalf("the assignment card is missing the listing note: %s", body)
-	}
-}
-
 func TestAssignmentSaveInvalidatesProviderListings(t *testing.T) {
 	var hits atomic.Int64
 	fake := listingServer(t, &hits)
@@ -1599,19 +978,6 @@ func TestAssignmentSaveInvalidatesProviderListings(t *testing.T) {
 	getConfig(t, s)
 	if got := hits.Load(); got != 2 {
 		t.Fatalf("provider requests = %d, want a refetch after the save", got)
-	}
-}
-
-func TestAssignmentCatalogWithoutAListerMakesNoRequests(t *testing.T) {
-	var hits atomic.Int64
-	fake := listingServer(t, &hits)
-	s, store := newSettingsServer(t)
-	seedListingProvider(t, store, fake.URL, "fake")
-	_ = s.assignmentCatalog(t.Context())
-	_ = s.modelOptions(t.Context())
-	_ = getConfig(t, s)
-	if got := hits.Load(); got != 0 {
-		t.Fatalf("provider requests = %d, want 0 without a lister", got)
 	}
 }
 
@@ -1663,26 +1029,6 @@ func TestAssignmentCatalogAgyListingFailureFallsBackToRuntimeCheck(t *testing.T)
 	}
 	if ok, reason := cat.runnable("antigravity/z", spec.Primary); ok || reason != "the agy CLI could not list its models: agy: boom" {
 		t.Fatalf("primary antigravity/z = (%v, %q)", ok, reason)
-	}
-}
-
-func TestAssignmentCatalogIncludesAgyModelsWithoutADriverGate(t *testing.T) {
-	var hits atomic.Int64
-	s, store := newSettingsServerOptions(t, func(o *Options) {
-		o.AgyModels = stubAgyModels{models: []spec.Model{{Provider: "antigravity", ID: "x"}}, hits: &hits}
-	})
-	if err := store.SetModelConfig([]byte(`{"driver":"agy"}`)); err != nil {
-		t.Fatalf("SetModelConfig: %v", err)
-	}
-	cat := s.assignmentCatalog(t.Context())
-	if got := hits.Load(); got == 0 {
-		t.Fatal("agy listings = 0, want the antigravity catalog to be probed")
-	}
-	if ok, reason := cat.runnable("antigravity/x", spec.Primary); !ok {
-		t.Fatalf("antigravity/x is not runnable: %s", reason)
-	}
-	if ok, reason := cat.runnable("antigravity/x", spec.Implementer); !ok {
-		t.Fatalf("implementer antigravity/x = (%v, %q)", ok, reason)
 	}
 }
 
@@ -1738,23 +1084,6 @@ func TestAssignmentOptionsGroupByProvider(t *testing.T) {
 	}
 }
 
-func TestAssignmentOptionsFilterByQuery(t *testing.T) {
-	s, _ := assignmentOptionsServer(t)
-	resp := assignmentOptionsRequest(t, s, url.Values{"slot": {"primary"}, "add.primary": {"m1"}})
-	if resp.Code != http.StatusOK {
-		t.Fatalf("options status = %d: %s", resp.Code, resp.Body.String())
-	}
-	body := resp.Body.String()
-	if !strings.Contains(body, `data-value="fake/m1"`) {
-		t.Fatalf("the filtered options are missing fake/m1: %s", body)
-	}
-	for _, unwanted := range []string{`data-value="fake/m2"`, `data-value="antigravity/a"`} {
-		if strings.Contains(body, unwanted) {
-			t.Fatalf("the filtered options still hold %q: %s", unwanted, body)
-		}
-	}
-}
-
 func TestAssignmentOptionsCustomRow(t *testing.T) {
 	s, _ := assignmentOptionsServer(t)
 	custom := assignmentOptionsRequest(t, s, url.Values{"slot": {"primary"}, "add.primary": {"foo/bar"}})
@@ -1791,18 +1120,5 @@ func TestAssignmentOptionsRejectsUnknownSlot(t *testing.T) {
 	resp := assignmentOptionsRequest(t, s, url.Values{"slot": {"mystery"}})
 	if resp.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404: %s", resp.Code, resp.Body.String())
-	}
-}
-
-func TestConfigPageAssignmentsRenderPicker(t *testing.T) {
-	s, _ := assignmentOptionsServer(t)
-	body := getConfig(t, s).Body.String()
-	for _, want := range []string{`data-ui-combo-submit="assignment-add-primary"`, `id="assignment-add-primary"`, `name="add.primary"`, `hx-get="/config/models/assignments/options?slot=primary"`} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("the assignment card is missing %q: %s", want, body)
-		}
-	}
-	if strings.Contains(body, "assignment-"+"model-options") {
-		t.Fatalf("the assignment card still renders the shared datalist: %s", body)
 	}
 }

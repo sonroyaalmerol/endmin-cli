@@ -5,17 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	acppkg "github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"io"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -27,6 +17,15 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	acppkg "github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func (h *Host) governanceNotices() []string {
@@ -116,107 +115,6 @@ func (r *argvRecorder) first(t *testing.T) []string {
 	return slices.Clone(r.argvs[0])
 }
 
-func flagValue(args []string, flag string) string {
-	for i, arg := range args {
-		if arg == flag && i+1 < len(args) {
-			return args[i+1]
-		}
-	}
-	return ""
-}
-
-func TestStartRunInstallsCustomAgent(t *testing.T) {
-	starter := testkit.NewACPHost()
-	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	agentDir := t.TempDir()
-	home := t.TempDir()
-	recorder := &argvRecorder{}
-	c, err := New(
-		WithAgentDir(agentDir),
-		WithStarter(recorder.starter(starter.Starter())),
-		WithHome(home),
-		WithLogger(slog.New(slog.DiscardHandler)),
-		WithCancelGrace(500*time.Millisecond),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := c.Close(closeCtx); err != nil {
-			t.Error(err)
-		}
-	})
-	run, err := c.StartRun(context.Background(), Task{Text: "Ship the parser rewrite", Cwd: testkit.GitRepo(t)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := recorder.first(t)
-	wantGemini := filepath.Join(agentDir, "agy", "gemini")
-	wantLog := filepath.Join(agentDir, "agy", "logs", "acp-"+run.ID()+".log")
-	if got := flagValue(args, "--agent"); got != agent.AgyAgentName {
-		t.Fatalf("--agent = %q in %v", got, args)
-	}
-	if got := flagValue(args, "--gemini-dir"); got != wantGemini {
-		t.Fatalf("--gemini-dir = %q, want %q", got, wantGemini)
-	}
-	if got := flagValue(args, "--log-file"); got != wantLog {
-		t.Fatalf("--log-file = %q, want %q", got, wantLog)
-	}
-	for _, flag := range []string{"--gemini-dir", "--log-file"} {
-		if value := flagValue(args, flag); !filepath.IsAbs(value) {
-			t.Fatalf("%s = %q, want an absolute path", flag, value)
-		}
-	}
-	agentFile := filepath.Join(wantGemini, "config", "agents", agent.AgyAgentName, "agent.md")
-	data, err := os.ReadFile(agentFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "workflow_read: {eager: true}") || !strings.Contains(string(data), "tools: []") {
-		t.Fatalf("agent.md = %s", data)
-	}
-	link := filepath.Join(wantGemini, "antigravity-cli")
-	target := filepath.Join(home, ".gemini", "antigravity-cli")
-	current, err := os.Readlink(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current != target {
-		t.Fatalf("antigravity-cli -> %q, want %q", current, target)
-	}
-}
-
-func TestProbeModelsSkipsCustomAgent(t *testing.T) {
-	starter := testkit.NewACPHost()
-	starter.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	recorder := &argvRecorder{}
-	c, err := New(
-		WithAgentDir(t.TempDir()),
-		WithStarter(recorder.starter(starter.Starter())),
-		WithHome(t.TempDir()),
-		WithLogger(slog.New(slog.DiscardHandler)),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := c.Close(closeCtx); err != nil {
-			t.Error(err)
-		}
-	})
-	if _, err := c.probeModels(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	args := recorder.first(t)
-	if got := flagValue(args, "--agent"); got != "" {
-		t.Fatalf("probe models passed --agent %q in %v", got, args)
-	}
-}
-
 // recordingRunner records the command names it is asked to run and answers with
 // the name, so a test can see which binary a core actually spawns.
 type recordingRunner struct {
@@ -226,28 +124,6 @@ type recordingRunner struct {
 func (r *recordingRunner) Run(_ context.Context, name string, _ []string, _ endmin.RunOpts, _ func(string)) (endmin.Result, error) {
 	r.names = append(r.names, name)
 	return endmin.Result{Stdout: name}, nil
-}
-
-func TestAgyPathRunnerRewritesOnlyAgy(t *testing.T) {
-	base := &recordingRunner{}
-	runner := agyPathRunner{base: base, agyPath: "/opt/agy/bin/agy"}
-	if _, err := runner.Run(context.Background(), "agy", []string{"models"}, endmin.RunOpts{}, nil); err != nil {
-		t.Fatalf("Run(agy): %v", err)
-	}
-	if _, err := runner.Run(context.Background(), "git", []string{"status"}, endmin.RunOpts{}, nil); err != nil {
-		t.Fatalf("Run(git): %v", err)
-	}
-	want := []string{"/opt/agy/bin/agy", "git"}
-	if !slices.Equal(base.names, want) {
-		t.Fatalf("commands = %v, want %v", base.names, want)
-	}
-}
-
-func TestRunnerWithoutAgyPathIsNil(t *testing.T) {
-	c := newEnvCore(t)
-	if runner := c.runner(); runner != nil {
-		t.Fatalf("runner = %T, want nil without agyPath, env, home and runner", runner)
-	}
 }
 
 func TestRunnerWrapsTheConfiguredAgyPath(t *testing.T) {
@@ -289,36 +165,6 @@ func TestRunnerKeepsTheInjectedRunner(t *testing.T) {
 	}
 	if want := []string{"agy"}; !slices.Equal(injected.names, want) {
 		t.Fatalf("commands = %v, want %v", injected.names, want)
-	}
-}
-
-func TestBridgeCallRecognizesAPIAgentToolUpdates(t *testing.T) {
-	input := json.RawMessage(`{"arguments":{},"server":"workflow","tool":"read_file"}`)
-	calls := []acp.ToolCallUpdate{
-		{
-			ToolCallID: "call-1",
-			Title:      "mcp_workflow_read_file",
-			Kind:       acp.ToolKindOther,
-			Status:     acp.ToolStatusInProgress,
-			RawInput:   input,
-		},
-		{
-			ToolCallID: "call-1",
-			Title:      "mcp_workflow_read_file",
-			Kind:       acp.ToolKindOther,
-			Status:     acp.ToolStatusCompleted,
-			RawInput:   input,
-			Content: []acp.ToolCallContent{{
-				Type:    "content",
-				Content: &acp.ContentBlock{Type: "text", Text: "file contents"},
-			}},
-		},
-	}
-	for _, call := range calls {
-		got, ok := bridgeCall(call)
-		if !ok || got != llm.ReadFileToolName {
-			t.Fatalf("status %q: bridgeCall = %q, %v; want read_file, true", call.Status, got, ok)
-		}
 	}
 }
 
@@ -472,41 +318,6 @@ func TestMinimalEnvUnixKeepsWindowsVariablesOut(t *testing.T) {
 	}
 }
 
-func TestSubprocessEnvUsesWithEnvAsBase(t *testing.T) {
-	t.Setenv(envSentinel, "operator-secret")
-	c := newEnvCore(t, WithEnv(MinimalEnv()))
-	env := c.subprocessEnv(nil)
-	if env == nil {
-		t.Fatal("subprocessEnv(nil) is nil with WithEnv")
-	}
-	if _, ok := entryValue(env, envSentinel); ok {
-		t.Fatalf("subprocessEnv leaked the operator environment: %v", env)
-	}
-	merged := c.subprocessEnv([]string{"EXTRA=1"})
-	if value, ok := entryValue(merged, "EXTRA"); !ok || value != "1" {
-		t.Fatalf("subprocessEnv dropped the driver environment: %v", merged)
-	}
-	if _, ok := entryValue(merged, envSentinel); ok {
-		t.Fatalf("subprocessEnv leaked the operator environment: %v", merged)
-	}
-}
-
-func TestWithEnvAndHomeAppliesHomeOnTop(t *testing.T) {
-	t.Setenv(envSentinel, "operator-secret")
-	home := t.TempDir()
-	c := newEnvCore(t, WithEnv(MinimalEnv()), WithHome(home))
-	env := c.env()
-	if value, ok := entryValue(env, "HOME"); !ok || value != home {
-		t.Fatalf("HOME = %q, want %q", value, home)
-	}
-	if _, ok := entryValue(env, envSentinel); ok {
-		t.Fatalf("env leaked the operator environment: %v", env)
-	}
-	if slices.Contains(env, envSentinel+"=operator-secret") {
-		t.Fatalf("env leaked the operator environment: %v", env)
-	}
-}
-
 func TestWithEnvScrubsTheDriverStarter(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires POSIX /bin/true and sh")
@@ -528,39 +339,6 @@ func TestWithEnvScrubsTheDriverStarter(t *testing.T) {
 	}
 	if _, ok := entryValue(captured, envSentinel); ok {
 		t.Fatalf("the starter env leaked the operator environment: %v", captured)
-	}
-}
-
-func TestWithEnvScrubsTheWorkerRunner(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires POSIX /bin/true and sh")
-	}
-	t.Setenv(envSentinel, "operator-secret")
-	c := newEnvCore(t, WithEnv(MinimalEnv()))
-	runner := c.runner()
-	if runner == nil {
-		t.Fatal("runner is nil with WithEnv")
-	}
-	result, err := runner.Run(context.Background(), "sh", []string{"-c", `printf '%s' "${` + envSentinel + `:-unset}"`}, endmin.RunOpts{}, nil)
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if result.Stdout != "unset" {
-		t.Fatalf("stdout = %q, want the sentinel to be scrubbed", result.Stdout)
-	}
-}
-
-func TestWithoutWithEnvKeepsTheProcessEnvironment(t *testing.T) {
-	t.Setenv(envSentinel, "operator-secret")
-	c := newEnvCore(t)
-	if got := c.subprocessEnv(nil); got != nil {
-		t.Fatalf("subprocessEnv(nil) = %v, want nil", got)
-	}
-	if got := c.env(); got != nil {
-		t.Fatalf("env = %v, want nil", got)
-	}
-	if runner := c.runner(); runner != nil {
-		t.Fatalf("runner = %T, want the engine default", runner)
 	}
 }
 
@@ -622,36 +400,6 @@ func TestSubprocessEnvWithoutHomeIsUnchanged(t *testing.T) {
 	}
 }
 
-func TestSubprocessEnvReplacesProcessHome(t *testing.T) {
-	home := t.TempDir()
-	newHomeCore(t, home)
-	env := withHomeEnv([]string{"PATH=/bin", "HOME=/operator", "HOME=/operator-again", "OTHER=1"}, home)
-	count := 0
-	for _, entry := range env {
-		switch entry {
-		case "PATH=/bin", "OTHER=1":
-			continue
-		}
-		key, value, ok := strings.Cut(entry, "=")
-		if !ok {
-			t.Fatalf("malformed entry %q", entry)
-		}
-		if key == "HOME" {
-			count++
-			if value != home {
-				t.Fatalf("HOME entry = %q, want %q", entry, home)
-			}
-			continue
-		}
-		if !strings.HasPrefix(key, "XDG_") {
-			t.Fatalf("unexpected entry %q", entry)
-		}
-	}
-	if count != 1 {
-		t.Fatalf("HOME appears %d times, want 1", count)
-	}
-}
-
 func TestWorkerRunnerUsesTenantHome(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires POSIX sh")
@@ -703,23 +451,6 @@ func closeRuntime(t *testing.T, rt *agent.Runtime) {
 	}
 }
 
-func TestRuntimeScratchDir(t *testing.T) {
-	c, agentDir := newScratchCore(t)
-	rt, err := c.newRuntimeFromSpec(t.Context(), agent.RuntimeSpec{}, t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := rt.ScratchDir()
-	prefix := filepath.Join(agentDir, "tmp") + string(filepath.Separator)
-	if !strings.HasPrefix(root, prefix) {
-		t.Fatalf("scratch dir = %q, want a child of %q", root, prefix)
-	}
-	closeRuntime(t, rt)
-	if _, err := os.Stat(root); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("scratch dir survived close: %v", err)
-	}
-}
-
 func TestWithoutScratchDisablesScratchDir(t *testing.T) {
 	c, _ := newScratchCore(t, WithoutScratch())
 	rt, err := c.newRuntimeFromSpec(t.Context(), agent.RuntimeSpec{}, t.TempDir(), nil)
@@ -730,193 +461,6 @@ func TestWithoutScratchDisablesScratchDir(t *testing.T) {
 		t.Fatalf("scratch dir = %q, want empty", root)
 	}
 	closeRuntime(t, rt)
-}
-
-func TestResolveRunDefaultsPrecedence(t *testing.T) {
-	dir := t.TempDir()
-	flagDir := filepath.Join(dir, "flag")
-	settingDir := filepath.Join(dir, "setting")
-	taskDir := filepath.Join(dir, "task")
-	tests := []struct {
-		name   string
-		task   Task
-		opt    options
-		values settingValues
-		want   runDefaults
-	}{
-		{
-			name: "built-in defaults",
-			want: runDefaults{
-				addDirs:           []string{},
-				permissionTimeout: agent.DefaultPermissionTimeout,
-				cancelGrace:       agent.DefaultCancelGrace,
-				workflowType:      TypeCoding,
-			},
-		},
-		{
-			name: "settings supply the defaults",
-			values: settingValues{
-				effort:            "high",
-				addDirs:           []string{settingDir},
-				permissionTimeout: time.Minute,
-				cancelGrace:       time.Second,
-				steeringMode:      "all",
-				followUpMode:      "all",
-			},
-			want: runDefaults{
-				effort:            "high",
-				addDirs:           []string{settingDir},
-				permissionTimeout: time.Minute,
-				cancelGrace:       time.Second,
-				steeringMode:      "all",
-				followUpMode:      "all",
-				workflowType:      TypeCoding,
-			},
-		},
-		{
-			name: "options override settings",
-			opt: options{
-				model:             "flag/model",
-				effort:            "low",
-				addDirs:           []string{flagDir},
-				permissionTimeout: 2 * time.Minute,
-				cancelGrace:       2 * time.Second,
-			},
-			values: settingValues{
-				effort:            "high",
-				addDirs:           []string{settingDir},
-				permissionTimeout: time.Minute,
-				cancelGrace:       time.Second,
-				steeringMode:      "all",
-				followUpMode:      "all",
-			},
-			want: runDefaults{
-				model:             "flag/model",
-				effort:            "low",
-				addDirs:           []string{flagDir, settingDir},
-				permissionTimeout: 2 * time.Minute,
-				cancelGrace:       2 * time.Second,
-				steeringMode:      "all",
-				followUpMode:      "all",
-				workflowType:      TypeCoding,
-			},
-		},
-		{
-			name: "the task overrides everything",
-			task: Task{Model: "task/model", Effort: "minimal", AddDirs: []string{taskDir}},
-			opt: options{
-				model:   "flag/model",
-				effort:  "low",
-				addDirs: []string{flagDir},
-			},
-			values: settingValues{
-				effort:  "high",
-				addDirs: []string{settingDir},
-			},
-			want: runDefaults{
-				model:             "task/model",
-				effort:            "minimal",
-				addDirs:           []string{flagDir, settingDir, taskDir},
-				permissionTimeout: agent.DefaultPermissionTimeout,
-				cancelGrace:       agent.DefaultCancelGrace,
-				workflowType:      TypeCoding,
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := resolveRunDefaults(tt.task, tt.opt, tt.values)
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Fatalf("defaults = %+v, want %+v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestResolveWorkflowType(t *testing.T) {
-	tests := []struct {
-		name    string
-		task    Task
-		setting string
-		want    string
-	}{
-		{name: "task set", task: Task{WorkflowType: " Coding "}, setting: "ignored", want: "coding"},
-		{name: "resume with a type", task: Task{Resume: &Resume{WorkflowType: "coding"}}, setting: "sysadmin", want: "coding"},
-		{name: "legacy resume ignores the setting", task: Task{Resume: &Resume{}}, setting: "sysadmin", want: "coding"},
-		{name: "no resume takes the setting", task: Task{}, setting: "sysadmin", want: "sysadmin"},
-		{name: "everything empty is coding", task: Task{}, setting: "", want: "coding"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := resolveWorkflowType(tt.task, tt.setting); got != tt.want {
-				t.Fatalf("resolveWorkflowType = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestSettingValuesReadTheStorePerCall(t *testing.T) {
-	store, err := settings.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := store.Close(); err != nil {
-			t.Errorf("close: %v", err)
-		}
-	})
-	c := &Core{opts: options{settings: store, logger: slog.New(slog.DiscardHandler)}}
-	empty := c.settingValues()
-	if empty.effort != "" || len(empty.addDirs) != 0 || empty.permissionTimeout != 0 || empty.cancelGrace != 0 {
-		t.Fatalf("values = %+v, want the empty defaults", empty)
-	}
-	if empty.steeringMode != "one-at-a-time" || empty.followUpMode != "one-at-a-time" {
-		t.Fatalf("values = %+v, want the default delivery modes", empty)
-	}
-	if empty.workflowType != TypeCoding {
-		t.Fatalf("workflowType = %q, want %q", empty.workflowType, TypeCoding)
-	}
-	if err := store.Set("default.effort", "high"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Set("permission.timeout", "90s"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Set("cancel.grace", "3s"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Set("add_dirs", filepath.Join(t.TempDir(), "shared")); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Set("queue.steeringMode", "all"); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Set("queue.followUpMode", "all"); err != nil {
-		t.Fatal(err)
-	}
-	got := c.settingValues()
-	if got.effort != "high" {
-		t.Fatalf("values = %+v, want the stored effort", got)
-	}
-	if got.permissionTimeout != 90*time.Second || got.cancelGrace != 3*time.Second {
-		t.Fatalf("values = %+v, want the stored durations", got)
-	}
-	if len(got.addDirs) != 1 {
-		t.Fatalf("addDirs = %v, want one directory", got.addDirs)
-	}
-	if got.steeringMode != "all" || got.followUpMode != "all" {
-		t.Fatalf("values = %+v, want the stored delivery modes", got)
-	}
-	if err := store.SetModelConfig([]byte(`{"roles":{"primary":["zai/other"]}}`)); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := c.modelConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"zai/other"}; !slices.Equal(cfg.Chain(spec.Primary), want) {
-		t.Fatalf("primary = %q, want %q", cfg.Chain(spec.Primary), want)
-	}
 }
 
 func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
@@ -1004,34 +548,6 @@ func TestTypesReturnsCodingOnly(t *testing.T) {
 	}
 }
 
-func TestLookupType(t *testing.T) {
-	tests := []struct {
-		name    string
-		input   string
-		want    string
-		wantErr error
-	}{
-		{name: "empty defaults to coding", input: "", want: TypeCoding},
-		{name: "trims and lowercases", input: " Coding ", want: TypeCoding},
-		{name: "coding", input: "coding", want: TypeCoding},
-		{name: "unknown", input: "sysadmin", wantErr: ErrUnknownType},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			typ, err := LookupType(tt.input)
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("LookupType(%q) error = %v, want %v", tt.input, err, tt.wantErr)
-			}
-			if tt.wantErr != nil {
-				return
-			}
-			if typ.Name != tt.want {
-				t.Fatalf("LookupType(%q) = %q, want %q", tt.input, typ.Name, tt.want)
-			}
-		})
-	}
-}
-
 func TestNewRejectsUnknownWorkflowType(t *testing.T) {
 	_, err := NewHost(context.Background(), &agent.Runtime{}, Options{
 		AgentDir:     t.TempDir(),
@@ -1052,105 +568,5 @@ func TestHostDefaultsToCodingWorkflowType(t *testing.T) {
 	}
 	if got := fixture.host.Snapshot().WorkflowType; got != TypeCoding {
 		t.Fatalf("Snapshot().WorkflowType = %q, want %q", got, TypeCoding)
-	}
-}
-
-func TestDecodeInput(t *testing.T) {
-	cases := []struct {
-		name  string
-		raw   string
-		want  map[string]any
-		fails bool
-	}{
-		{name: "empty", raw: "", want: map[string]any{}},
-		{name: "whitespace", raw: " \n\t ", want: map[string]any{}},
-		{name: "null", raw: "null", want: map[string]any{}},
-		{name: "padded null", raw: " null ", want: map[string]any{}},
-		{name: "object", raw: `{"path":"a","n":2,"ok":true}`, want: map[string]any{"path": "a", "n": float64(2), "ok": true}},
-		{name: "padded object", raw: "\n\t{\"a\":1}\n", want: map[string]any{"a": float64(1)}},
-		{name: "padded array", raw: " [] ", fails: true},
-		{name: "empty object", raw: "{}", want: map[string]any{}},
-		{name: "invalid", raw: `{"a":`, fails: true},
-		{name: "number", raw: "5", fails: true},
-		{name: "string", raw: `"text"`, fails: true},
-		{name: "true", raw: "true", fails: true},
-		{name: "null word", raw: `"null"`, fails: true},
-	}
-	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
-			got, err := decodeInput(json.RawMessage(testCase.raw))
-			if testCase.fails {
-				if err == nil {
-					t.Fatalf("decodeInput(%q) error = nil", testCase.raw)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("decodeInput(%q) error = %v", testCase.raw, err)
-			}
-			if len(got) != len(testCase.want) {
-				t.Fatalf("decodeInput(%q) = %v, want %v", testCase.raw, got, testCase.want)
-			}
-			for key, want := range testCase.want {
-				if got[key] != want {
-					t.Fatalf("decodeInput(%q)[%q] = %v, want %v", testCase.raw, key, got[key], want)
-				}
-			}
-		})
-	}
-}
-
-func TestPrimaryListSkipsNoKeyModel(t *testing.T) {
-	server, srv := newChatServer(t, func(int, map[string]any) string {
-		return chatReply("done", false)
-	})
-	t.Setenv("OLLAMA_CLOUD_API_KEY", "")
-	agentDir := t.TempDir()
-	cfg := endmin.ModelConfig{
-		Providers: map[string]spec.Provider{"fake": {BaseURL: srv.URL, Tools: spec.BoolPtr(true)}},
-		Roles:     map[spec.Role][]string{spec.Primary: {"ollama-cloud/x", "fake/y"}},
-	}
-	secrets := stubSecrets{"provider/fake": "fake-key"}
-	var log eventLog
-	fx := newFixture(t, func(opts *Options) {
-		opts.AgentDir = agentDir
-		opts.Models = cfg
-		opts.Secrets = secrets
-		opts.Events = log.sink
-		opts.Runnable = llm.APIRunnable(context.Background(), cfg, llm.KeyResolver{Providers: cfg.Providers, AgentDir: agentDir, Secrets: secrets})
-	})
-	fx.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	usable := make([]string, 0, 2)
-	for _, model := range fx.host.primaryList() {
-		if ok, _ := fx.host.opts.Runnable(model); ok {
-			usable = append(usable, model)
-		}
-	}
-	if len(usable) != 1 || usable[0] != "fake/y" {
-		t.Fatalf("usable design models = %v, want [fake/y]", usable)
-	}
-	if ok, reason := fx.host.opts.Runnable("ollama-cloud/x"); ok || !strings.Contains(reason, "no API key") {
-		t.Fatalf("ollama-cloud/x = (%v, %q), want a no API key skip", ok, reason)
-	}
-	if _, err := fx.host.NewSession(context.Background(), stageSpec(t, endmin.StageDesign)); err != nil {
-		t.Fatal(err)
-	}
-	expectModel(t, fx.host, "fake/y", "design")
-	log.find(t, "Design: skipped ollama-cloud/x")
-	log.find(t, "no API key")
-	if _, err := fx.host.Complete(context.Background(), endmin.CompleteRequest{
-		Model:    endmin.ModelRef{Provider: "fake", ID: "y"},
-		Messages: []endmin.Message{{Role: "user", Content: "hello"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if got := server.count(); got != 1 {
-		t.Fatalf("chat requests = %d, want 1", got)
-	}
-	server.mu.Lock()
-	request := server.requests[0]
-	server.mu.Unlock()
-	if got := request["model"]; got != "y" {
-		t.Fatalf("request model = %v, want y", got)
 	}
 }

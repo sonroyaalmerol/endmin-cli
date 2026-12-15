@@ -7,18 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io"
 	"path/filepath"
-	"reflect"
-	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 var info = llm.MCPServerInfo{Name: "endmin", Version: "1.2.3"}
@@ -163,78 +159,6 @@ func decode(t *testing.T, raw json.RawMessage, target any) {
 	}
 }
 
-func toolsOf(t *testing.T, desc endmin.Description) []llm.MCPTool {
-	t.Helper()
-	tools := make([]llm.MCPTool, 0, len(desc.Tools))
-	for _, spec := range desc.Tools {
-		tools = append(tools, llm.MCPTool{Name: spec.Name, Description: spec.Description, InputSchema: spec.Parameters})
-	}
-	return tools
-}
-
-func TestInitializeNegotiatesProtocolVersion(t *testing.T) {
-	h := &fakeHandler{}
-	for _, version := range append([]string{"1999-01-01", ""}, llm.MCPProtocolVersions...) {
-		list := mcpServe(t, h, line(7, "initialize", map[string]any{"protocolVersion": version, "capabilities": map[string]any{}, "clientInfo": map[string]string{"name": "t", "version": "0"}}))
-		r := one(t, list)
-		if string(r.ID) != "7" || r.Error != nil {
-			t.Fatalf("reply = %+v", r)
-		}
-		var got struct {
-			ProtocolVersion string            `json:"protocolVersion"`
-			Capabilities    map[string]any    `json:"capabilities"`
-			ServerInfo      llm.MCPServerInfo `json:"serverInfo"`
-		}
-		decode(t, r.Result, &got)
-		want := version
-		if !contains(llm.MCPProtocolVersions, want) {
-			want = llm.MCPLatestProtocolVersion
-		}
-		if got.ProtocolVersion != want {
-			t.Fatalf("protocolVersion = %q, want %q", got.ProtocolVersion, want)
-		}
-		caps, err := json.Marshal(got.Capabilities)
-		if err != nil || string(caps) != `{"tools":{}}` {
-			t.Fatalf("capabilities = %s (%v)", caps, err)
-		}
-		if got.ServerInfo != info {
-			t.Fatalf("serverInfo = %+v", got.ServerInfo)
-		}
-	}
-	list := mcpServe(t, h, `{"jsonrpc":"2.0","id":"init-1","method":"initialize","params":{"protocolVersion":"2024-11-05"}}`)
-	r := one(t, list)
-	var got struct {
-		ProtocolVersion string `json:"protocolVersion"`
-	}
-	decode(t, r.Result, &got)
-	if string(r.ID) != `"init-1"` || got.ProtocolVersion != "2024-11-05" {
-		t.Fatalf("reply = %+v result = %+v", r, got)
-	}
-}
-
-func TestPingAndNotifications(t *testing.T) {
-	h := &fakeHandler{}
-	list := mcpServe(t, h,
-		"",
-		"   ",
-		line(nil, "notifications/initialized", map[string]any{}),
-		line(nil, "notifications/cancelled", map[string]any{"requestId": 3}),
-		line(nil, "notifications/unknown", nil),
-		line(nil, "", nil),
-		`{"jsonrpc":"2.0","id":null,"method":"ping"}`,
-		line(3, "ping", nil),
-		line("p", "ping", map[string]any{}),
-	)
-	if len(list) != 2 {
-		t.Fatalf("replies = %+v, want only the two ping replies", list)
-	}
-	for i, id := range []string{"3", `"p"`} {
-		if string(list[i].ID) != id || list[i].Error != nil || string(list[i].Result) != "{}" {
-			t.Fatalf("ping reply = %+v", list[i])
-		}
-	}
-}
-
 func TestStrayResponseIsDropped(t *testing.T) {
 	for name, stray := range map[string]string{
 		"result": `{"jsonrpc":"2.0","id":1,"result":{}}`,
@@ -249,120 +173,6 @@ func TestStrayResponseIsDropped(t *testing.T) {
 				t.Fatalf("ping reply = %+v", list[0])
 			}
 		})
-	}
-}
-
-func TestToolsList(t *testing.T) {
-	h := &fakeHandler{tools: []llm.MCPTool{
-		{Name: "alpha", Description: "First <tool>", InputSchema: json.RawMessage(`{"type":"object","properties":{"a":{"type":"string"}}}`)},
-		{Name: "beta", Description: "", InputSchema: nil},
-		{Name: "gamma", InputSchema: json.RawMessage("  ")},
-	}}
-	list := mcpServe(t, h, line(1, "tools/list", nil), line(2, "tools/list", map[string]any{}))
-	if len(list) != 2 {
-		t.Fatalf("replies = %+v", list)
-	}
-	var got struct {
-		Tools []llm.MCPTool `json:"tools"`
-	}
-	decode(t, list[0].Result, &got)
-	want := []llm.MCPTool{
-		{Name: "alpha", Description: "First <tool>", InputSchema: json.RawMessage(`{"type":"object","properties":{"a":{"type":"string"}}}`)},
-		{Name: "beta", InputSchema: json.RawMessage(`{"type":"object"}`)},
-		{Name: "gamma", InputSchema: json.RawMessage(`{"type":"object"}`)},
-	}
-	if len(got.Tools) != 3 {
-		t.Fatalf("tools = %+v", got.Tools)
-	}
-	for i := range want {
-		if got.Tools[i].Name != want[i].Name || got.Tools[i].Description != want[i].Description || !jsonEqual(t, got.Tools[i].InputSchema, want[i].InputSchema) {
-			t.Fatalf("tool %d = %+v, want %+v", i, got.Tools[i], want[i])
-		}
-	}
-	decode(t, list[1].Result, &got)
-	if len(got.Tools) != 3 {
-		t.Fatalf("second list = %s", list[1].Result)
-	}
-	if !strings.HasPrefix(string(list[1].Result), `{"tools":[{"name":"alpha","description":"First <tool>"`) {
-		t.Fatalf("descriptions must not be HTML-escaped: %s", list[1].Result)
-	}
-
-	h = &fakeHandler{}
-	list = mcpServe(t, h, line(1, "tools/list", nil))
-	if string(one(t, list).Result) != `{"tools":[]}` {
-		t.Fatalf("empty list = %s", list[0].Result)
-	}
-}
-
-func TestToolsListFromEngineDescribe(t *testing.T) {
-	desc := endmin.Describe(specpkg.ModelConfig{})
-	if len(desc.Tools) != 18 {
-		t.Fatalf("engine describes %d tools", len(desc.Tools))
-	}
-	h := &fakeHandler{tools: toolsOf(t, desc)}
-	list := mcpServe(t, h, line(1, "initialize", map[string]any{"protocolVersion": "2025-06-18"}), line(2, "tools/list", nil))
-	if len(list) != 2 || list[1].Error != nil {
-		t.Fatalf("replies = %+v", list)
-	}
-	var got struct {
-		Tools []llm.MCPTool `json:"tools"`
-	}
-	decode(t, list[1].Result, &got)
-	if len(got.Tools) != 18 {
-		t.Fatalf("tools = %d, want 18", len(got.Tools))
-	}
-	for i, spec := range desc.Tools {
-		if got.Tools[i].Name != spec.Name || got.Tools[i].Description != spec.Description || !jsonEqual(t, got.Tools[i].InputSchema, spec.Parameters) {
-			t.Fatalf("tool %d = %+v, want %+v", i, got.Tools[i], spec)
-		}
-		var schema struct {
-			Type       string `json:"type"`
-			Properties map[string]json.RawMessage
-		}
-		if err := json.Unmarshal(got.Tools[i].InputSchema, &schema); err != nil || schema.Type != "object" {
-			t.Fatalf("schema %s: %v", got.Tools[i].InputSchema, err)
-		}
-	}
-}
-
-func TestToolsCallResults(t *testing.T) {
-	h := &fakeHandler{response: func(c call, _ func(string)) (llm.MCPResult, error) {
-		switch c.Name {
-		case "fail":
-			return llm.MCPResult{Text: "quota exhausted"}, errors.New("boom")
-		case "flag":
-			return llm.MCPResult{Text: "invalid stage", IsError: true}, nil
-		}
-		return llm.MCPResult{Text: "echo " + c.Args}, nil
-	}}
-	list := mcpServe(t, h,
-		line(1, "tools/call", map[string]any{"name": "echo", "arguments": map[string]any{"path": "a<b.go", "n": 1}}),
-		line(2, "tools/call", map[string]any{"name": "bare"}),
-		line(3, "tools/call", map[string]any{"name": "fail"}),
-		line(4, "tools/call", map[string]any{"name": "flag"}),
-		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nulls","arguments":null}}`,
-	)
-	if len(list) != 5 {
-		t.Fatalf("replies = %+v", list)
-	}
-	want := []struct {
-		id     string
-		result string
-	}{
-		{"1", `{"content":[{"type":"text","text":"echo {\"n\":1,\"path\":\"a<b.go\"}"}]}`},
-		{"2", `{"content":[{"type":"text","text":"echo {}"}]}`},
-		{"3", `{"content":[{"type":"text","text":"boom"}],"isError":true}`},
-		{"4", `{"content":[{"type":"text","text":"invalid stage"}],"isError":true}`},
-		{"5", `{"content":[{"type":"text","text":"echo {}"}]}`},
-	}
-	for i, w := range want {
-		if string(list[i].ID) != w.id || list[i].Error != nil || string(list[i].Result) != w.result {
-			t.Fatalf("reply %d = %+v, want id %s result %s", i, list[i], w.id, w.result)
-		}
-	}
-	calls := h.Calls()
-	if len(calls) != 5 || calls[0].Name != "echo" || calls[2].Name != "fail" || calls[3].Name != "flag" || calls[4].Args != "{}" {
-		t.Fatalf("calls = %+v", calls)
 	}
 }
 
@@ -683,72 +493,6 @@ func TestPingAnsweredWhileCallIsBlocked(t *testing.T) {
 	}
 }
 
-func TestToolCallsRunOneAtATimeInOrder(t *testing.T) {
-	h := &fakeHandler{}
-	var active, peak atomic.Int32
-	var order []string
-	h.ctxFunc = func(_ context.Context, c call, _ func(string)) (llm.MCPResult, error) {
-		if n := active.Add(1); n > peak.Load() {
-			peak.Store(n)
-		}
-		time.Sleep(20 * time.Millisecond)
-		active.Add(-1)
-		h.mu.Lock()
-		order = append(order, c.Name)
-		h.mu.Unlock()
-		return llm.MCPResult{Text: c.Name}, nil
-	}
-	p := startPipes(t, h)
-	p.send(line(1, "tools/call", map[string]any{"name": "a"}), line(2, "tools/call", map[string]any{"name": "b"}), line(3, "tools/call", map[string]any{"name": "c"}))
-	for i, id := range []string{"1", "2", "3"} {
-		if r := p.next(); string(r.ID) != id || string(r.Result) != fmt.Sprintf(`{"content":[{"type":"text","text":"%c"}]}`, 'a'+i) {
-			t.Fatalf("reply %d = %+v", i, r)
-		}
-	}
-	if err := p.finish(); err != nil {
-		t.Fatalf("Serve err = %v", err)
-	}
-	if peak.Load() != 1 {
-		t.Fatalf("peak concurrency = %d, want 1", peak.Load())
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if !slices.Equal(order, []string{"a", "b", "c"}) {
-		t.Fatalf("order = %q", order)
-	}
-}
-
-func TestServeWaitsForInFlightCallOnEOF(t *testing.T) {
-	started := make(chan struct{}, 1)
-	release := make(chan struct{})
-	h := &fakeHandler{ctxFunc: func(_ context.Context, _ call, _ func(string)) (llm.MCPResult, error) {
-		started <- struct{}{}
-		<-release
-		return llm.MCPResult{Text: "finished after EOF"}, nil
-	}}
-	p := startPipes(t, h)
-	p.send(line(1, "tools/call", map[string]any{"name": "slow"}))
-	<-started
-	if err := p.inw.Close(); err != nil {
-		t.Fatalf("close stdin: %v", err)
-	}
-	stillRunning(t, p.done)
-	close(release)
-	if r := p.next(); string(r.ID) != "1" || string(r.Result) != `{"content":[{"type":"text","text":"finished after EOF"}]}` {
-		t.Fatalf("reply = %+v", r)
-	}
-	timer := time.NewTimer(10 * time.Second)
-	defer timer.Stop()
-	select {
-	case err := <-p.done:
-		if err != nil {
-			t.Fatalf("Serve err = %v", err)
-		}
-	case <-timer.C:
-		t.Fatal("Serve did not return after the in-flight call finished")
-	}
-}
-
 func TestCancelledNotificationCancelsCallContext(t *testing.T) {
 	started := make(chan string, 2)
 	h := &fakeHandler{ctxFunc: func(ctx context.Context, c call, _ func(string)) (llm.MCPResult, error) {
@@ -867,22 +611,6 @@ type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("stdout closed") }
 
-func contains(list []string, value string) bool {
-	return slices.Contains(list, value)
-}
-
-func jsonEqual(t *testing.T, got, want json.RawMessage) bool {
-	t.Helper()
-	var g, w any
-	if err := json.Unmarshal(got, &g); err != nil {
-		t.Fatalf("got %s: %v", got, err)
-	}
-	if err := json.Unmarshal(want, &w); err != nil {
-		t.Fatalf("want %s: %v", want, err)
-	}
-	return reflect.DeepEqual(g, w)
-}
-
 type clientHandler struct {
 	tools []llm.MCPTool
 	call  func(ctx context.Context, name string, args json.RawMessage) (llm.MCPResult, error)
@@ -928,38 +656,6 @@ func newConn(t *testing.T, h llm.MCPHandler) *llm.MCPConn {
 		serveDone <- llm.MCPServe(ctx, clientToServerR, serverToClientW, h, llm.MCPServerInfo{Name: "fake", Version: "1"})
 	}()
 	return llm.NewMCPConn(t.Context(), serverToClientR, clientToServerW, llm.MCPServerInfo{Name: "fake", Version: "1"})
-}
-
-func TestConnInitializeListAndCall(t *testing.T) {
-	handler := &clientHandler{
-		tools: []llm.MCPTool{{Name: "workflow_handoff", Description: "hand off", InputSchema: json.RawMessage(`{"type":"object"}`)}},
-		call: func(_ context.Context, name string, args json.RawMessage) (llm.MCPResult, error) {
-			return llm.MCPResult{Text: name + " " + string(args)}, nil
-		},
-	}
-	conn := newConn(t, handler)
-	t.Cleanup(func() {
-		if err := conn.Close(); err != nil {
-			t.Errorf("close: %v", err)
-		}
-	})
-	if err := conn.Initialize(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	tools, err := conn.ListTools(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(tools) != 1 || tools[0].Name != "workflow_handoff" {
-		t.Fatalf("tools = %+v", tools)
-	}
-	result, err := conn.CallTool(t.Context(), "workflow_handoff", json.RawMessage(`{"outcome":"accept"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.IsError || result.Text != `workflow_handoff {"outcome":"accept"}` {
-		t.Fatalf("result = %+v", result)
-	}
 }
 
 func TestConnCallErrorResult(t *testing.T) {

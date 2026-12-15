@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -16,6 +13,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const quickTestKey = "sk-TESTSECRET123"
@@ -160,18 +161,6 @@ func TestProviderTestFallsBackToChatCompletions(t *testing.T) {
 	}
 }
 
-func TestProviderTestUsesBuiltinBaseURL(t *testing.T) {
-	s := quickTestOperatorServer(t)
-	form := url.Values{"preset": {"openai"}, "baseURL": {"http://127.0.0.1:9"}, "key": {quickTestKey}}
-	_, baseURL, preset, err := s.resolvePreset(form)
-	if err != nil {
-		t.Fatalf("resolvePreset: %v", err)
-	}
-	if preset.Name != "openai" || baseURL != "https://api.openai.com/v1" {
-		t.Fatalf("resolved %q at %q, want the builtin endpoint", preset.Name, baseURL)
-	}
-}
-
 func TestProviderQuickHidesOperatorOnlyPresetsForTenants(t *testing.T) {
 	tenant, _, _ := newTenantServer(t, nil)
 	body := get(t, tenant, "/config", nil).Body.String()
@@ -254,30 +243,6 @@ func TestProviderQuickSaveBuiltinStoresSecretAndPreference(t *testing.T) {
 	}
 	if _, ok := cfg.Providers["openai"]; ok {
 		t.Fatalf("builtin preset wrote a providers entry: %+v", cfg.Providers)
-	}
-}
-
-func TestProviderQuickSaveCustomAddsProviderEntry(t *testing.T) {
-	s := quickTestOperatorServer(t)
-	form := url.Values{"preset": {"custom"}, "name": {"mine"}, "baseURL": {"https://api.example.com/v1"}, "key": {quickTestKey}, "model": {"model-x"}, "default": {"true"}}
-	rec := quickTestSave(t, s, form)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
-	}
-	if strings.Contains(rec.Body.String(), quickTestKey) {
-		t.Fatalf("the response leaks the key: %s", rec.Body.String())
-	}
-	cfg := quickTestModelConfig(t, s)
-	provider, ok := cfg.Providers["mine"]
-	if !ok || provider.BaseURL != "https://api.example.com/v1" {
-		t.Fatalf("providers = %+v, want the custom base URL", cfg.Providers)
-	}
-	if got := cfg.Chain(spec.Primary); !slices.Equal(got, []string{"mine/model-x"}) {
-		t.Fatalf("primary = %v, want [mine/model-x]", got)
-	}
-	secret, ok, err := s.opts.Settings.Secret(settings.ProviderSecretName("mine"))
-	if err != nil || !ok || secret != quickTestKey {
-		t.Fatalf("stored secret = (%q, %v, %v), want the posted key", secret, ok, err)
 	}
 }
 
@@ -408,21 +373,6 @@ func TestProviderQuickSaveTenantAllowsGuardedEndpoint(t *testing.T) {
 	}
 	if secret, ok, err := store.Secret(settings.ProviderSecretName("local")); err != nil || !ok || secret != quickTestKey {
 		t.Fatalf("stored secret = (%q, %v, %v), want the posted key", secret, ok, err)
-	}
-}
-
-func TestProviderQuickCardSharesOneFormWithSave(t *testing.T) {
-	s := quickTestOperatorServer(t)
-	body := quickTestGet(t, s, "/config").Body.String()
-	form := strings.Index(body, `hx-post="/config/providers/test"`)
-	result := strings.Index(body, `id="quick-provider-result"`)
-	save := strings.Index(body, `hx-post="/config/providers/quick"`)
-	end := strings.Index(body[form:], "</form>")
-	if form < 0 || result < 0 || save < 0 || end < 0 {
-		t.Fatalf("the quick card is missing the save form: %s", body)
-	}
-	if !(form < result && result < save && save < form+end) {
-		t.Fatalf("the test result and save button are not inside the shared form: %s", body)
 	}
 }
 

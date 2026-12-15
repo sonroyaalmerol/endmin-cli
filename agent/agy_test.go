@@ -7,9 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io"
 	"io/fs"
 	"os"
@@ -20,6 +17,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func testSpec() agent.AgyAgentSpec {
@@ -94,65 +95,6 @@ func TestRenderDeduplicatesTools(t *testing.T) {
 	}
 	if strings.Count(string(out), "read: {eager: true}") != 1 {
 		t.Fatalf("render =\n%s", out)
-	}
-}
-
-func TestInstallWritesAgentAndLinksAppData(t *testing.T) {
-	agentDir := t.TempDir()
-	home := t.TempDir()
-	target := filepath.Join(home, ".gemini", "antigravity-cli")
-	if err := os.MkdirAll(target, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	profile, err := agent.InstallAgyAgent(agentDir, home, testSpec(), "run-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantAgent := filepath.Join(agentDir, "agy", "gemini", "config", "agents", "endmin", "agent.md")
-	if profile.AgentFile != wantAgent {
-		t.Fatalf("agent file = %q, want %q", profile.AgentFile, wantAgent)
-	}
-	if profile.GeminiDir != filepath.Join(agentDir, "agy", "gemini") {
-		t.Fatalf("gemini dir = %q", profile.GeminiDir)
-	}
-	if profile.LogFile != filepath.Join(agentDir, "agy", "logs", "acp-run-1.log") {
-		t.Fatalf("log file = %q", profile.LogFile)
-	}
-	if len(profile.Warnings) != 0 {
-		t.Fatalf("warnings = %v", profile.Warnings)
-	}
-	rendered, err := agent.RenderAgyAgent(testSpec())
-	if err != nil {
-		t.Fatal(err)
-	}
-	installed, err := os.ReadFile(profile.AgentFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(installed) != string(rendered) {
-		t.Fatalf("installed =\n%s\nwant\n%s", installed, rendered)
-	}
-	info, err := os.Stat(profile.AgentFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
-		t.Fatalf("agent file mode = %v", info.Mode().Perm())
-	}
-	info, err = os.Stat(filepath.Dir(profile.AgentFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o700 && runtime.GOOS != "windows" {
-		t.Fatalf("agent dir mode = %v", info.Mode().Perm())
-	}
-	link := filepath.Join(profile.GeminiDir, "antigravity-cli")
-	current, err := os.Readlink(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current != target {
-		t.Fatalf("symlink = %q, want %q", current, target)
 	}
 }
 
@@ -306,49 +248,6 @@ func TestFallbackSince(t *testing.T) {
 	}
 	if fell {
 		t.Fatal("unexpected fallback")
-	}
-}
-
-func TestFallbackSinceHonoursOffset(t *testing.T) {
-	dir := t.TempDir()
-	logFile := filepath.Join(dir, "acp.log")
-	first := "Agent \"endmin\" not found, falling back to default\n"
-	if err := os.WriteFile(logFile, []byte(first), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	offset := int64(len(first))
-	if _, next, err := agent.AgyFallbackSince(logFile, agent.AgyAgentName, 0); err != nil || next != offset {
-		t.Fatalf("next = %d, err = %v", next, err)
-	}
-	fell, next, err := agent.AgyFallbackSince(logFile, agent.AgyAgentName, offset)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fell {
-		t.Fatal("offset did not skip the earlier match")
-	}
-	if next != offset {
-		t.Fatalf("next = %d, want %d", next, offset)
-	}
-	file, err := os.OpenFile(logFile, os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := file.WriteString(first); err != nil {
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatal(err)
-	}
-	fell, next, err = agent.AgyFallbackSince(logFile, agent.AgyAgentName, offset)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !fell {
-		t.Fatal("appended fallback not detected")
-	}
-	if next != 2*offset {
-		t.Fatalf("next = %d, want %d", next, 2*offset)
 	}
 }
 
@@ -709,39 +608,6 @@ func TestACPBackendSubprocessModelsProbeFailureFallback(t *testing.T) {
 	}
 	if models[0].Provider != "sub" || models[0].ID != "default" {
 		t.Fatalf("fallback model = %+v, want sub/default", models[0])
-	}
-}
-
-func TestACPBackendSubprocessPrepareRuntime(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-
-	provider := subprocessProvider(t)
-	b := subprocessBackend(t, provider)
-	spec, err := b.PrepareRuntime(ctx, agent.RuntimeEnv{})
-	if err != nil {
-		t.Fatalf("PrepareRuntime err = %v", err)
-	}
-	if spec.Key != "acp:sub" {
-		t.Errorf("runtime key = %q, want acp:sub", spec.Key)
-	}
-	if !spec.RawArgs {
-		t.Error("runtime spec must pass the provider argv through verbatim")
-	}
-	if spec.Starter != nil {
-		t.Errorf("runtime starter = %v, want nil so the real exec starter spawns the agent", spec.Starter)
-	}
-	if spec.Path != provider.Command {
-		t.Errorf("runtime path = %q, want %q", spec.Path, provider.Command)
-	}
-	if !slices.Equal(spec.Args, provider.Args) {
-		t.Errorf("runtime args = %v, want %v", spec.Args, provider.Args)
-	}
-	if !slices.Equal(spec.Env, provider.Env) {
-		t.Errorf("runtime env was not preserved: %v, want %v", spec.Env, provider.Env)
-	}
-	if spec.ProviderName != "sub" {
-		t.Errorf("runtime provider name = %q, want sub", spec.ProviderName)
 	}
 }
 

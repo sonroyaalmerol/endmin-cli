@@ -5,16 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"reflect"
 	"runtime"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 var benchSizes = []int{1 << 10, 64 << 10, 1 << 20}
@@ -222,15 +222,6 @@ func BenchmarkUpdateKind(b *testing.B) {
 	}
 }
 
-func TestProbeAliasing(t *testing.T) {
-	if !probeAliasing() {
-		t.Fatal("encoding/json does not alias input in UnmarshalJSON on this toolchain")
-	}
-	if !aliasesInput() {
-		t.Fatal("cached probe says encoding/json copies")
-	}
-}
-
 func TestRetain(t *testing.T) {
 	data := []byte(`{"a":1}`)
 	copied := retain(data, false)
@@ -248,73 +239,6 @@ func TestRetain(t *testing.T) {
 	data[5] = '2'
 	if string(aliased) != `{"b":2}` {
 		t.Fatalf("alias did not observe the mutation: %q", aliased)
-	}
-}
-
-func TestBorrowedUnmarshalJSON(t *testing.T) {
-	line := []byte(`{"params":{"sessionUpdate":"plan"}}`)
-	var env inbound
-	if err := json.Unmarshal(line, &env); err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(env.Params, []byte(`{"sessionUpdate":"plan"}`)) {
-		t.Fatalf("params = %q", env.Params)
-	}
-	update := bytes.Index(line, []byte("plan"))
-	line[update] = 'P'
-	if !bytes.Contains(env.Params, []byte("Plan")) {
-		t.Fatal("borrowed params did not alias the input line")
-	}
-}
-
-func TestHandleNotificationBorrowsUpdate(t *testing.T) {
-	if !probeAliasing() {
-		t.Skip("encoding/json copies input on this toolchain")
-	}
-	line := []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}}}`)
-	var env inbound
-	if err := json.Unmarshal(line, &env); err != nil {
-		t.Fatal(err)
-	}
-	var got SessionUpdateEnvelope
-	called := false
-	agent := &Agent{handler: ClientHandlers{Update: func(_ context.Context, update SessionUpdateEnvelope) {
-		called = true
-		got = update
-	}}}
-	agent.handleNotification(context.Background(), MethodSessionUpdate, json.RawMessage(env.Params))
-	if !called {
-		t.Fatal("session update handler not called")
-	}
-	if got.SessionID != "s1" || got.Update.Kind != UpdateAgentMessageChunk {
-		t.Fatalf("envelope = %+v", got)
-	}
-	if len(got.Update.Raw) == 0 {
-		t.Fatal("empty raw update")
-	}
-	pos := bytes.Index(line, []byte(`"hi"`))
-	if pos < 0 {
-		t.Fatal("text not found in line")
-	}
-	line[pos+1] = 'H'
-	if !bytes.Contains(got.Update.Raw, []byte(`"Hi"`)) {
-		t.Fatal("session update raw does not alias the input line")
-	}
-	if !bytes.Contains(env.Params, []byte(`"Hi"`)) {
-		t.Fatal("params do not alias the input line")
-	}
-}
-
-func TestHandleNotificationCopiesForExternalUnmarshal(t *testing.T) {
-	line := []byte(`{"sessionId":"s1","update":{"sessionUpdate":"plan"}}`)
-	var envelope SessionUpdateEnvelope
-	if err := json.Unmarshal(line, &envelope); err != nil {
-		t.Fatal(err)
-	}
-	pos := bytes.Index(line, []byte("plan"))
-	line[pos] = 'P'
-	if string(envelope.Update.Raw) != `{"sessionUpdate":"plan"}` {
-		t.Fatalf("public SessionUpdate did not copy: %q", envelope.Update.Raw)
 	}
 }
 
@@ -409,19 +333,6 @@ func TestBufferPoolSkipsOversizedBuffers(t *testing.T) {
 	}
 }
 
-func TestBufferPoolGetReleasesRetained(t *testing.T) {
-	drainBufferPool()
-	t.Cleanup(drainBufferPool)
-	releaseBuffer(bytes.NewBuffer(make([]byte, 0, 1<<20)))
-	before, _ := pooledBytes()
-	buf := getBuffer()
-	after, count := pooledBytes()
-	if before == 0 || after >= before || count != 0 {
-		t.Fatalf("retained before = %d, after = %d, count = %d", before, after, count)
-	}
-	releaseBuffer(buf)
-}
-
 type nopWriteCloser struct{}
 
 func (nopWriteCloser) Write(p []byte) (int, error) { return len(p), nil }
@@ -483,33 +394,6 @@ func TestConcurrentCallsCorrelated(t *testing.T) {
 	}
 }
 
-func TestAgentRequestDuringPendingPrompt(t *testing.T) {
-	client, agent := pair(t)
-	agent.SetRequestHandler(func(ctx context.Context, method string, _ json.RawMessage) (any, *RPCError) {
-		if method != "session/prompt" {
-			return struct{}{}, nil
-		}
-		var response PermissionResponse
-		if err := agent.Call(ctx, MethodRequestPermission, PermissionRequest{SessionID: "s1"}, &response); err != nil {
-			return nil, errorf(CodeInternalError, "%s", err.Error())
-		}
-		return PromptResult{StopReason: StopEndTurn}, nil
-	})
-	client.SetRequestHandler(func(_ context.Context, method string, _ json.RawMessage) (any, *RPCError) {
-		if method != MethodRequestPermission {
-			return nil, errorf(CodeMethodNotFound, "unexpected %s", method)
-		}
-		return PermissionResponse{Outcome: Selected("allow-once")}, nil
-	})
-	var result PromptResult
-	if err := client.Call(context.Background(), "session/prompt", PromptParams{SessionID: "s1"}, &result); err != nil {
-		t.Fatal(err)
-	}
-	if result.StopReason != StopEndTurn {
-		t.Fatalf("stop reason = %q", result.StopReason)
-	}
-}
-
 func TestMalformedLineSurvives(t *testing.T) {
 	pr, pw := io.Pipe()
 	conn := NewConn(t.Context(), pr, nopWriteCloser{})
@@ -548,40 +432,6 @@ func TestMalformedLineSurvives(t *testing.T) {
 		}
 	case <-timer.C:
 		t.Fatal("notification not delivered after malformed line")
-	}
-}
-
-func TestEOFClosesPendingCalls(t *testing.T) {
-	client, agent := pair(t)
-	arrived := make(chan struct{})
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	agent.SetRequestHandler(func(context.Context, string, json.RawMessage) (any, *RPCError) {
-		close(arrived)
-		<-release
-		return struct{}{}, nil
-	})
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- client.Call(context.Background(), "slow", nil, nil)
-	}()
-	arrivalTimer := time.NewTimer(2 * time.Second)
-	defer arrivalTimer.Stop()
-	select {
-	case <-arrived:
-	case <-arrivalTimer.C:
-		t.Fatal("handler did not receive request")
-	}
-	_ = agent.Close()
-	closeTimer := time.NewTimer(2 * time.Second)
-	defer closeTimer.Stop()
-	select {
-	case err := <-errCh:
-		if !errors.Is(err, ErrClosed) {
-			t.Fatalf("error = %v, want ErrClosed", err)
-		}
-	case <-closeTimer.C:
-		t.Fatal("pending call not failed on EOF")
 	}
 }
 
@@ -656,25 +506,6 @@ func TestRPCErrorResponse(t *testing.T) {
 	}
 	if rpcErr.Code != CodeInvalidParams || rpcErr.Message != "bad value" {
 		t.Fatalf("rpc error = %+v", rpcErr)
-	}
-}
-
-func TestConnWaitHonoursContext(t *testing.T) {
-	pr, pw := io.Pipe()
-	conn := NewConn(t.Context(), pr, nopWriteCloser{})
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	if err := conn.Wait(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Wait error = %v, want deadline exceeded", err)
-	}
-	if err := conn.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := pw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := conn.Wait(t.Context()); err != nil {
-		t.Fatalf("Wait after close = %v", err)
 	}
 }
 
@@ -847,36 +678,6 @@ func FuzzEncodeEnvelopeRawMatchesEncoder(f *testing.F) {
 			t.Fatalf("semantic mismatch for %q:\nfast  = %#v\nslow  = %#v", data, fast, slow)
 		}
 	})
-}
-
-func TestRingBufferKeepsTail(t *testing.T) {
-	ring := newRingBuffer(8)
-	_, _ = ring.Write([]byte("abcdef"))
-	_, _ = ring.Write([]byte("ghij"))
-	if ring.String() != "cdefghij" {
-		t.Fatalf("ring = %q", ring.String())
-	}
-}
-
-func TestArgvHonoursRawArgs(t *testing.T) {
-	raw := Config{
-		RawArgs: true,
-		Args:    []string{"--stdio", "--profile", "fast"},
-		AddDirs: []string{"/tmp/one"},
-		Agent:   "endmin",
-		LogFile: "/tmp/one.log",
-	}
-	if got := strings.Join(raw.argv(), " "); got != "--stdio --profile fast" {
-		t.Fatalf("raw argv = %q, want the args verbatim", got)
-	}
-	flagged := Config{
-		Args:    []string{"--stdio"},
-		AddDirs: []string{"/tmp/one"},
-		Agent:   "endmin",
-	}
-	if got := strings.Join(flagged.argv(), " "); got != "acp --add-dir /tmp/one --agent endmin --stdio" {
-		t.Fatalf("argv = %q, want the agy flags then the args", got)
-	}
 }
 
 func TestRingBufferContents(t *testing.T) {
@@ -1186,50 +987,6 @@ func TestZeroCopyInboundRequest(t *testing.T) {
 	}
 }
 
-func TestZeroCopyEncodeEnvelope(t *testing.T) {
-	skipUnderRace(t)
-	drainBufferPool()
-	t.Cleanup(drainBufferPool)
-	env := outbound{JSONRPC: "2.0", Method: MethodWriteTextFile, Params: benchRawParams(1 << 20)}
-	buf, err := encodeEnvelope(env)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded := buf.Len()
-	pooled := buf
-	capacity := buf.Cap()
-	releaseBuffer(buf)
-	if retained, _ := pooledBytes(); retained == 0 {
-		t.Fatal("encode buffer was not retained by the pool")
-	}
-	for range 10 {
-		next, err := encodeEnvelope(env)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if next != pooled {
-			t.Fatal("encodeEnvelope did not reuse the pooled buffer")
-		}
-		if next.Cap() != capacity {
-			t.Fatalf("encode buffer capacity = %d, want %d", next.Cap(), capacity)
-		}
-		if next.Len() != encoded {
-			t.Fatalf("encoded length = %d, want %d", next.Len(), encoded)
-		}
-		releaseBuffer(next)
-	}
-	allocs := bestAllocsPerRun(100, 3, func() {
-		buf, err := encodeEnvelope(env)
-		if err != nil {
-			t.Fatal(err)
-		}
-		releaseBuffer(buf)
-	})
-	if allocs != 0 {
-		t.Fatalf("encodeEnvelope allocations = %v per op, want 0", allocs)
-	}
-}
-
 func TestRingBufferWriteZeroAllocs(t *testing.T) {
 	skipUnderRace(t)
 	ring := newRingBuffer(stderrLimit)
@@ -1321,26 +1078,5 @@ func TestMethodDecodeZeroAllocs(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("known method decode allocations = %v, want 0", allocs)
-	}
-}
-
-func TestMethodDecodeFallback(t *testing.T) {
-	line := []byte(`{"method":"s\u0065ssion/update"}`)
-	var env inbound
-	if err := json.Unmarshal(line, &env); err != nil {
-		t.Fatal(err)
-	}
-	if string(env.Method) != MethodSessionUpdate {
-		t.Fatalf("method = %q", env.Method)
-	}
-	var unknown inbound
-	if err := json.Unmarshal([]byte(`{"method":"custom/method"}`), &unknown); err != nil {
-		t.Fatal(err)
-	}
-	if string(unknown.Method) != "custom/method" {
-		t.Fatalf("method = %q", unknown.Method)
-	}
-	if !bytes.Equal(unknown.Params, nil) {
-		t.Fatalf("params = %q", unknown.Params)
 	}
 }

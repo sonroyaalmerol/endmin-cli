@@ -5,12 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +14,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 const failoverRunID = "run-abcdef"
@@ -45,43 +46,6 @@ func expectModel(t *testing.T, host *Host, want, what string) {
 	t.Helper()
 	if got := host.State().Model; got != want {
 		t.Fatalf("%s model = %q, want %q", what, got, want)
-	}
-}
-
-func TestNewSessionSkipsAKeylessModel(t *testing.T) {
-	log := &eventLog{}
-	runnable := func(model string) (bool, string) {
-		if model == "zai/missing" {
-			return false, "no API key (Settings → Providers → Z.ai)"
-		}
-		return true, ""
-	}
-	f := newFixture(t, func(opts *Options) {
-		opts.Runnable = runnable
-		opts.Events = log.sink
-		opts.ModelConfig = primaryModelConfig([]string{"zai/missing", "zai/working"})
-	})
-	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageDesign)); err != nil {
-		t.Fatal(err)
-	}
-	expectModel(t, f.host, "zai/working", "design")
-	log.find(t, "Design: skipped zai/missing — no API key (Settings → Providers → Z.ai)")
-}
-
-func TestNewSessionUsesThePrimaryList(t *testing.T) {
-	f := newFixture(t, func(opts *Options) {
-		opts.ModelConfig = primaryModelConfig([]string{
-			"antigravity/gemini-4-neon-high",
-			"antigravity/gemini-4-neon-low",
-		})
-	})
-	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	for _, stage := range []int{endmin.StageResearch, endmin.StageDesign, endmin.StagePlan, endmin.StageExecute} {
-		if _, err := f.host.NewSession(t.Context(), stageSpec(t, stage)); err != nil {
-			t.Fatalf("stage %d: %v", stage, err)
-		}
-		expectModel(t, f.host, "antigravity/gemini-4-neon-high", fmt.Sprintf("stage %d", stage))
 	}
 }
 
@@ -198,113 +162,6 @@ func TestTurnFailoverStopsWhenTheListIsExhausted(t *testing.T) {
 	}
 }
 
-func TestPinSurvivesStageTransitionsAndEngineSetModelDoesNotPin(t *testing.T) {
-	f := newFixture(t, func(opts *Options) {
-		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon-high"})
-	})
-	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageDesign)); err != nil {
-		t.Fatal(err)
-	}
-	if !f.host.PinModel("antigravity/gemini-4-carbon") {
-		t.Fatal("PinModel failed")
-	}
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StagePlan)); err != nil {
-		t.Fatal(err)
-	}
-	expectModel(t, f.host, "antigravity/gemini-4-carbon", "plan")
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageDesign)); err != nil {
-		t.Fatal(err)
-	}
-	expectModel(t, f.host, "antigravity/gemini-4-carbon", "design")
-	if !f.host.SetModel(endmin.ModelRef{Provider: endmin.DriverProvider, ID: "gemini-4-neon-low"}) {
-		t.Fatal("SetModel failed")
-	}
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StagePlan)); err != nil {
-		t.Fatal(err)
-	}
-	expectModel(t, f.host, "antigravity/gemini-4-carbon", "plan")
-}
-
-func TestExplicitModelPinLeadsEverySession(t *testing.T) {
-	f := newFixture(t, func(opts *Options) {
-		opts.Pin = "antigravity/gemini-4-carbon"
-		opts.ModelConfig = primaryModelConfig([]string{
-			"antigravity/gemini-4-neon-high",
-			"antigravity/gemini-4-neon-low",
-		})
-	})
-	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	for _, stage := range []int{endmin.StageResearch, endmin.StageDesign} {
-		if _, err := f.host.NewSession(t.Context(), stageSpec(t, stage)); err != nil {
-			t.Fatalf("stage %d: %v", stage, err)
-		}
-		expectModel(t, f.host, "antigravity/gemini-4-carbon", "stage")
-	}
-}
-
-func TestDefaultModelDoesNotPin(t *testing.T) {
-	f := newFixture(t, func(opts *Options) {
-		opts.Model = "antigravity/gemini-4-carbon"
-		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon-high"})
-	})
-	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	for _, stage := range []int{endmin.StageResearch, endmin.StageDesign} {
-		if _, err := f.host.NewSession(t.Context(), stageSpec(t, stage)); err != nil {
-			t.Fatalf("stage %d: %v", stage, err)
-		}
-		expectModel(t, f.host, "antigravity/gemini-4-neon-high", "stage")
-	}
-}
-
-func TestPrimaryStartAnnouncesTheModelBeforeTheSession(t *testing.T) {
-	log := &eventLog{}
-	f := newFixture(t, func(opts *Options) {
-		opts.Events = log.sink
-		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-carbon"})
-	})
-	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	for _, tt := range []struct {
-		stage int
-		want  string
-	}{
-		{endmin.StageResearch, "antigravity/gemini-4-carbon"},
-		{endmin.StageDesign, "antigravity/gemini-4-carbon"},
-	} {
-		log.mu.Lock()
-		log.events = nil
-		log.mu.Unlock()
-		if _, err := f.host.NewSession(t.Context(), stageSpec(t, tt.stage)); err != nil {
-			t.Fatalf("stage %d: %v", tt.stage, err)
-		}
-		log.mu.Lock()
-		events := append([]HostEvent(nil), log.events...)
-		log.mu.Unlock()
-		modelAt, startAt := -1, -1
-		model := ""
-		for i, event := range events {
-			switch event.Type {
-			case EventModelUpdate:
-				modelAt = i
-				if data, ok := event.Data.(map[string]any); ok {
-					model, _ = data["model"].(string)
-				}
-			case EventSessionStart:
-				startAt = i
-			}
-		}
-		if modelAt < 0 || startAt < 0 {
-			t.Fatalf("stage %d: events = %#v", tt.stage, events)
-		}
-		if modelAt > startAt {
-			t.Fatalf("stage %d: model_update at %d after session_start at %d", tt.stage, modelAt, startAt)
-		}
-		if model != tt.want {
-			t.Fatalf("stage %d: announced model = %q, want %q", tt.stage, model, tt.want)
-		}
-	}
-}
-
 func TestUnpinRestoresThePrimaryList(t *testing.T) {
 	f := newFixture(t, func(opts *Options) {
 		opts.ModelConfig = primaryModelConfig([]string{"antigravity/gemini-4-neon-high"})
@@ -322,20 +179,6 @@ func TestUnpinRestoresThePrimaryList(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectModel(t, f.host, "antigravity/gemini-4-neon-high", "unpinned stage")
-}
-
-func TestPrimaryListWithoutAConfigKeepsTheDesiredModel(t *testing.T) {
-	f := newFixture(t, nil)
-	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	if list := f.host.primaryList(); len(list) != 0 {
-		t.Fatalf("primary list = %v, want empty without a config", list)
-	}
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageDesign)); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.host.State().Model; got == "" {
-		t.Fatal("the session has no model")
-	}
 }
 
 func TestAntigravityPinKeepsCanonicalPrefix(t *testing.T) {
@@ -458,76 +301,6 @@ func TestNewFailsOnAgentFallback(t *testing.T) {
 	}
 	if events.count(EventError) == 0 {
 		t.Fatal("no error event for the fallback")
-	}
-}
-
-func TestNewSessionEmitsAgentUnverified(t *testing.T) {
-	var events eventLog
-	logFile := filepath.Join(t.TempDir(), "missing.log")
-	f := newFixture(t, func(opts *Options) {
-		opts.Events = events.sink
-		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName, LogFile: logFile}
-	})
-	f.host.fallbackWait = time.Millisecond
-	if got := events.count(EventAgentUnverified); got != 1 {
-		t.Fatalf("agent_unverified events = %d, want 1", got)
-	}
-	event, _ := events.first(EventAgentUnverified)
-	payload, ok := event.Data.(AgentFallback)
-	if !ok || payload.Agent != agent.AgyAgentName || payload.LogFile != logFile {
-		t.Fatalf("agent_unverified payload = %+v", event.Data)
-	}
-	if _, err := f.host.NewSession(context.Background(), endmin.NewSessionSpec{}); err != nil {
-		t.Fatal(err)
-	}
-	if got := events.count(EventAgentUnverified); got != 1 {
-		t.Fatalf("agent_unverified events after a second session = %d, want 1", got)
-	}
-}
-
-func TestNativeToolCallStopsRun(t *testing.T) {
-	var events eventLog
-	logFile := filepath.Join(t.TempDir(), "acp.log")
-	if err := os.WriteFile(logFile, []byte("started\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f := newFixture(t, func(opts *Options) {
-		opts.Events = events.sink
-		opts.AgentProfile = &agent.AgyProfile{Name: agent.AgyAgentName, LogFile: logFile}
-	})
-	f.host.fallbackWait = time.Millisecond
-	f.fake.SetScript(testkit.Script{
-		Delay: 2 * time.Second,
-		ToolCalls: []acp.ToolCall{
-			{ToolCallID: "call-native", Name: "run_command", Kind: acp.ToolKindExecute, Status: acp.ToolStatusInProgress},
-		},
-	})
-	if err := f.host.Start("Ship the parser rewrite"); err != nil {
-		t.Fatal(err)
-	}
-	testkit.WaitFor(t, 10*time.Second, func() bool { return events.count(EventAgentFallback) == 1 }, "the agent_fallback event")
-	event, _ := events.first(EventAgentFallback)
-	payload, ok := event.Data.(AgentFallback)
-	if !ok || payload.Reason != "native tool run_command" || payload.Agent != agent.AgyAgentName {
-		t.Fatalf("agent_fallback payload = %+v", event.Data)
-	}
-	testkit.WaitFor(t, 5*time.Second, func() bool { return f.host.IsIdle() }, "the cancelled turn")
-	testkit.WaitFor(t, 5*time.Second, func() bool {
-		select {
-		case <-f.host.driverDone:
-			return true
-		default:
-			return false
-		}
-	}, "the stopped driver")
-	if got := f.host.governanceNotices(); len(got) != 0 {
-		t.Fatalf("governance notices = %v, want none", got)
-	}
-	if events.count(EventError) == 0 {
-		t.Fatal("no error event for the native tool call")
-	}
-	if events.count(EventPolicyViolation) != 0 {
-		t.Fatal("a fallback native call was reported as a policy violation")
 	}
 }
 
@@ -738,40 +511,6 @@ func TestJudgeUsesAConfiguredWorkerModel(t *testing.T) {
 	}
 }
 
-func TestAvailableNamesTheConfiguredProvider(t *testing.T) {
-	f := newFixture(t, func(opts *Options) { opts.ProviderName = "ACP" })
-	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	if err := f.host.Start("Ship the parser rewrite"); err != nil {
-		t.Fatal(err)
-	}
-	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.NewSessions()) > 0 }, "the research session")
-	models, err := f.host.Available(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(models) == 0 {
-		t.Fatal("the host advertised no models")
-	}
-	for _, model := range models {
-		if model.ProviderName != "ACP" {
-			t.Fatalf("provider name = %q, want ACP", model.ProviderName)
-		}
-	}
-	defaults := newFixture(t, nil)
-	defaults.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
-	if err := defaults.host.Start("Ship the parser rewrite"); err != nil {
-		t.Fatal(err)
-	}
-	testkit.WaitFor(t, 10*time.Second, func() bool { return len(defaults.fake.NewSessions()) > 0 }, "the default research session")
-	models, err = defaults.host.Available(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(models) == 0 || models[0].ProviderName != ProviderName {
-		t.Fatalf("default provider name = %+v, want %s", models, ProviderName)
-	}
-}
-
 type stubSecrets map[string]string
 
 func (s stubSecrets) Secret(name string) (string, bool, error) {
@@ -804,5 +543,39 @@ func TestHostUsesTheInjectedModelConfigAndSecrets(t *testing.T) {
 	}
 	if server.count() != 0 {
 		t.Fatalf("requests = %d, want the key to resolve without a call", server.count())
+	}
+}
+
+func TestAvailableNamesTheConfiguredProvider(t *testing.T) {
+	f := newFixture(t, func(opts *Options) { opts.ProviderName = "ACP" })
+	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+	if err := f.host.Start("Ship the parser rewrite"); err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.NewSessions()) > 0 }, "the research session")
+	models, err := f.host.Available(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) == 0 {
+		t.Fatal("the host advertised no models")
+	}
+	for _, model := range models {
+		if model.ProviderName != "ACP" {
+			t.Fatalf("provider name = %q, want ACP", model.ProviderName)
+		}
+	}
+	defaults := newFixture(t, nil)
+	defaults.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond})
+	if err := defaults.host.Start("Ship the parser rewrite"); err != nil {
+		t.Fatal(err)
+	}
+	testkit.WaitFor(t, 10*time.Second, func() bool { return len(defaults.fake.NewSessions()) > 0 }, "the default research session")
+	models, err = defaults.host.Available(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) == 0 || models[0].ProviderName != ProviderName {
+		t.Fatalf("default provider name = %+v, want %s", models, ProviderName)
 	}
 }

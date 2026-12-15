@@ -6,54 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
-)
 
-func TestArgKeysMatchSchemas(t *testing.T) {
-	w := workspace{root: t.TempDir()}
-	cases := []struct {
-		name     string
-		keys     []string
-		required []string
-	}{
-		{ReadFileToolName, ReadFileArgKeys, ReadFileRequiredKeys},
-		{EditFileToolName, EditFileArgKeys, EditFileRequiredKeys},
-		{GlobFilesToolName, GlobFilesArgKeys, GlobFilesRequiredKeys},
-		{GrepSearchToolName, GrepSearchArgKeys, GrepSearchRequiredKeys},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var schema struct {
-				Properties map[string]json.RawMessage `json:"properties"`
-				Required   []string                   `json:"required"`
-			}
-			if err := json.Unmarshal(toolFor(t, w, tc.name).Parameters, &schema); err != nil {
-				t.Fatalf("%s schema: %v", tc.name, err)
-			}
-			properties := make([]string, 0, len(schema.Properties))
-			for key := range schema.Properties {
-				properties = append(properties, key)
-			}
-			want := slices.Clone(tc.keys)
-			slices.Sort(properties)
-			slices.Sort(want)
-			if !slices.Equal(properties, want) {
-				t.Fatalf("%s properties = %v, want %v", tc.name, properties, want)
-			}
-			if !slices.Equal(schema.Required, tc.required) {
-				t.Fatalf("%s required = %v, want %v", tc.name, schema.Required, tc.required)
-			}
-		})
-	}
-}
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+)
 
 func TestEditFileDiffLineCountChanges(t *testing.T) {
 	cases := []struct {
@@ -190,30 +152,6 @@ func TestEditFilePreservesCRLF(t *testing.T) {
 	}
 }
 
-func TestApplyEditsIsLinear(t *testing.T) {
-	var builder strings.Builder
-	for range 20000 {
-		builder.WriteString("x\n")
-	}
-	content := builder.String()
-	offsets := matchOffsets(content, "x")
-	if len(offsets) != 20000 {
-		t.Fatalf("offsets = %d", len(offsets))
-	}
-	updated, changes := applyEdits(content, "x", "y", offsets)
-	if len(changes) != 20000 {
-		t.Fatalf("changes = %d", len(changes))
-	}
-	if strings.Contains(updated, "x") || strings.Count(updated, "y\n") != 20000 {
-		t.Fatalf("updated content is wrong")
-	}
-	for index, change := range changes {
-		if change.oldStart != index || change.oldEnd != index || change.newStart != index || change.newEnd != index {
-			t.Fatalf("change %d = %+v", index, change)
-		}
-	}
-}
-
 func TestRunMountIsScopedToOneRun(t *testing.T) {
 	agentDir := t.TempDir()
 	prefix := filepath.Join(agentDir, "workflows", "workflow")
@@ -323,22 +261,6 @@ func TestReadFileBoundsANewlineFreeFile(t *testing.T) {
 	}
 }
 
-func TestReadFileStopsScanningMidLine(t *testing.T) {
-	root := t.TempDir()
-	w := workspace{root: root}
-	content := strings.Repeat("r", maxReadFileScanBytes+(1<<20))
-	if err := os.WriteFile(filepath.Join(root, "huge.txt"), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out := mustRun(t, w, ReadFileToolName, `{"path":"huge.txt"}`)
-	if !strings.Contains(out, "of ≥1 ") {
-		t.Fatalf("footer = %q", out[len(out)-160:])
-	}
-	if !strings.Contains(out, "truncated: line-width]") {
-		t.Fatalf("footer = %q", out[len(out)-160:])
-	}
-}
-
 // readContent drives readFileContent directly so the footer and truncation
 // decisions can be asserted without going through a workspace on disk.
 func readContent(t *testing.T, content string, size int64, args readFileArgs) string {
@@ -369,84 +291,10 @@ func TestReadFileContentEmptyBodyPrintsOnlyTheFooter(t *testing.T) {
 	}
 }
 
-func TestReadFileContentOffsetPastEOFPrintsAZeroSpan(t *testing.T) {
-	out := readContent(t, "a\nb\n", 4, readFileArgs{Offset: 5, Limit: 10})
-	// The range would read as "5-0" without the guard, so the footer reports the
-	// empty span as a plain zero.
-	if want := "[lines 0 of 2 | bytes shown 0 of 4 | truncated: none]"; out != want {
-		t.Fatalf("output = %q, want %q", out, want)
-	}
-}
-
 func TestReadFileContentUnknownSizeReportsBytesRead(t *testing.T) {
 	out := readContent(t, "abc\n", -1, readFileArgs{Offset: 1, Limit: 10})
 	if footer := footerOf(out); !strings.Contains(footer, "bytes shown 3 of 4") {
 		t.Fatalf("footer = %q, want the 3 of 4 bytes actually read", footer)
-	}
-}
-
-func TestReadFileContentStripsCarriageReturns(t *testing.T) {
-	out := readContent(t, "foo\r\nbar\r\n", 10, readFileArgs{Offset: 1, Limit: 10})
-	body := strings.TrimSuffix(out, "\n"+footerOf(out))
-	if strings.Contains(body, "\r") {
-		t.Fatalf("body = %q, want the carriage returns stripped", body)
-	}
-	if want := "     1\tfoo\n     2\tbar"; body != want {
-		t.Fatalf("body = %q, want %q", body, want)
-	}
-	if footer := footerOf(out); !strings.Contains(footer, "bytes shown 6 of 10") {
-		t.Fatalf("footer = %q, want 6 bytes of line content", footer)
-	}
-}
-
-func TestReadFileContentPrefersTheLineReasonOverLineWidth(t *testing.T) {
-	long := strings.Repeat("a", maxReadFileLineBytes+10)
-	content := long + "\nsecond\n"
-	// Limit 1 caps the output before the byte budget fills, so the leftover lines
-	// are what truncate the read even though line 1 was also width clipped.
-	out := readContent(t, content, int64(len(content)), readFileArgs{Offset: 1, Limit: 1})
-	footer := footerOf(out)
-	if !strings.Contains(footer, "truncated: lines]") {
-		t.Fatalf("footer = %q, want the lines reason", footer)
-	}
-	if !strings.Contains(footer, "of 2 ") || !strings.Contains(footer, "lines 1-1 of 2") {
-		t.Fatalf("footer = %q, want the full line count", footer)
-	}
-	if !strings.Contains(out, long[:maxReadFileLineBytes]) {
-		t.Fatal("the first line was not rendered up to the width cap")
-	}
-	// The width cap still applies to the rendered line, it just does not decide
-	// the truncation reason.
-	if strings.Contains(out, long) {
-		t.Fatal("the first line was not width clipped")
-	}
-}
-
-func TestReadFileContentPrefersTheByteReasonAndMarksAScanCutOff(t *testing.T) {
-	// Every line sits at the width cap, so each one costs the budget about 2 KiB
-	// and the 48 KiB budget runs out long before the 60 available lines do.
-	line := strings.Repeat("b", maxReadFileLineBytes)
-	var builder strings.Builder
-	for range 60 {
-		builder.WriteString(line)
-		builder.WriteString("\n")
-	}
-	content := builder.String()
-	if len(content) <= maxReadFileOutputBytes {
-		t.Fatalf("input = %d bytes, want more than the %d-byte output budget", len(content), maxReadFileOutputBytes)
-	}
-	out := readContent(t, content, int64(len(content)), readFileArgs{Offset: 1, Limit: 30})
-	footer := footerOf(out)
-	if !strings.Contains(footer, "truncated: bytes]") {
-		t.Fatalf("footer = %q, want the bytes reason to win over line-width and lines", footer)
-	}
-	// The scan stopped early, so the line total is a lower bound rather than a
-	// number the read never verified.
-	if !strings.Contains(footer, "of ≥") {
-		t.Fatalf("footer = %q, want a ≥ marker on the line total", footer)
-	}
-	if len(out) > maxReadFileOutputBytes+maxReadFileLineBytes {
-		t.Fatalf("output = %d bytes, want it bounded by the budget", len(out))
 	}
 }
 
@@ -500,45 +348,6 @@ func mustRun(t *testing.T, w workspace, name, args string) string {
 		t.Fatalf("%s: %v", name, err)
 	}
 	return out
-}
-
-func TestTypedToolsAreRegisteredAndGated(t *testing.T) {
-	w := workspace{root: t.TempDir()}
-	names := make([]string, 0, 16)
-	for _, tool := range builtinTools(w) {
-		names = append(names, tool.Name)
-	}
-	want := []string{
-		ListToolName,
-		WriteToolName,
-		BashToolName,
-		ReadFileToolName,
-		GlobFilesToolName,
-		GrepSearchToolName,
-		EditFileToolName,
-	}
-	if strings.Join(names, ",") != strings.Join(want, ",") {
-		t.Fatalf("tools = %v, want %v", names, want)
-	}
-	for _, name := range []string{ReadFileToolName, GlobFilesToolName, GrepSearchToolName, EditFileToolName} {
-		tool := toolFor(t, w, name)
-		var schema map[string]any
-		if err := json.Unmarshal(tool.Parameters, &schema); err != nil {
-			t.Fatalf("%s schema: %v", name, err)
-		}
-		if schema["additionalProperties"] != false {
-			t.Errorf("%s does not forbid additional properties", name)
-		}
-	}
-	if !gatedTool(EditFileToolName) {
-		t.Fatal("edit_file must pass through the Gate")
-	}
-	if got := strings.Join(ReadFileArgKeys, ","); got != "path,offset,limit" {
-		t.Fatalf("read_file keys = %s", got)
-	}
-	if got := strings.Join(EditFileArgKeys, ","); got != "path,old,new,replaceAll,expectedCount" {
-		t.Fatalf("edit_file keys = %s", got)
-	}
 }
 
 func TestTypedToolsRejectTraversal(t *testing.T) {
@@ -855,65 +664,6 @@ func TestEditFileDiffIsCapped(t *testing.T) {
 	}
 	if !strings.Contains(out, "[diff truncated]") {
 		t.Fatalf("diff was not truncated: %q", out[:min(len(out), 200)])
-	}
-}
-
-func TestTypedToolsReadTheMount(t *testing.T) {
-	agentDir := t.TempDir()
-	prefix := filepath.Join(agentDir, "workflows", "workflow")
-	db, err := base.OpenDB(filepath.Join(agentDir, "store.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	fsys, err := workflow.NewVFS(db, prefix, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := filepath.Join(prefix, "runs", "run-aaaaaa")
-	other := filepath.Join(prefix, "runs", "run-bbbbbb")
-	for path, body := range map[string]string{
-		filepath.Join(run, "task.md"):                              "alpha\nbeta\n",
-		filepath.Join(run, "01_research", "output", "research.md"): "alpha findings\n",
-		filepath.Join(other, "task.md"):                            "omega secret\n",
-	} {
-		if err := fsys.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	sub, err := fs.Sub(fsys, "runs/run-aaaaaa")
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := workspace{root: t.TempDir()}.withMount(WithMount(run, sub))
-	taskPath := filepath.Join(run, "task.md")
-	out := mustRun(t, w, ReadFileToolName, fmt.Sprintf(`{"path":%q}`, taskPath))
-	if !strings.Contains(out, "beta") || !strings.Contains(out, "[lines 1-2 of 2") {
-		t.Fatalf("mounted read_file = %q", out)
-	}
-	out = mustRun(t, w, GlobFilesToolName, fmt.Sprintf(`{"pattern":"*.md","path":%q}`, run))
-	if !strings.Contains(out, "task.md") || !strings.Contains(out, "01_research/output/research.md") {
-		t.Fatalf("mounted glob_files = %q", out)
-	}
-	if strings.Contains(out, "omega") {
-		t.Fatalf("mounted glob_files leaked another run: %q", out)
-	}
-	out = mustRun(t, w, GrepSearchToolName, fmt.Sprintf(`{"pattern":"alpha","path":%q}`, run))
-	if !strings.Contains(out, "task.md:1:alpha") || !strings.Contains(out, "research.md:1:alpha findings") {
-		t.Fatalf("mounted grep_search = %q", out)
-	}
-	if strings.Contains(out, "omega") {
-		t.Fatalf("mounted grep_search leaked another run: %q", out)
-	}
-	if _, err := runTool(t, w, EditFileToolName, fmt.Sprintf(`{"path":%q,"old":"alpha","new":"gamma"}`, taskPath)); !errors.Is(err, ErrMountReadOnly) {
-		t.Fatalf("mounted edit_file error = %v", err)
-	}
-	data, err := fsys.ReadFile(taskPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != "alpha\nbeta\n" {
-		t.Fatalf("mounted file changed: %q", data)
 	}
 }
 

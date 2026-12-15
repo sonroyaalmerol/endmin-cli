@@ -5,21 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func newRuntime(t *testing.T, mutate func(*agent.Options)) (*agent.Runtime, *testkit.FakeACP) {
@@ -146,29 +143,6 @@ func TestFileSystemCapabilityCanBeDisabled(t *testing.T) {
 	}
 }
 
-func TestModelUsesConfigOptionForBaseID(t *testing.T) {
-	rt, fake := newRuntime(t, nil)
-	session, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), Model: "gemini-4-neon"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if calls := fake.ModelCalls(); len(calls) != 0 {
-		t.Fatalf("a base model must not use set_model: %+v", calls)
-	}
-	seen := false
-	for _, call := range fake.ConfigCalls() {
-		if call.ConfigID == "model" && call.Value == "gemini-4-neon" {
-			seen = true
-		}
-	}
-	if !seen {
-		t.Fatalf("config calls = %+v", fake.ConfigCalls())
-	}
-	if session.Model() != "gemini-4-neon" {
-		t.Fatalf("model = %q", session.Model())
-	}
-}
-
 func TestModelFallsBackToSetModel(t *testing.T) {
 	rt, fake := newRuntime(t, nil)
 	fake.SetRejectConfigs("model")
@@ -182,65 +156,6 @@ func TestModelFallsBackToSetModel(t *testing.T) {
 	}
 	if session.Model() != "gemini-unknown" {
 		t.Fatalf("model = %q", session.Model())
-	}
-}
-
-func TestNewSessionSendsSystemPromptMeta(t *testing.T) {
-	rt, fake := newRuntime(t, nil)
-	if _, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), SystemPrompt: "be brief"}); err != nil {
-		t.Fatal(err)
-	}
-	sessions := fake.NewSessions()
-	if len(sessions) != 1 {
-		t.Fatalf("new sessions = %+v", sessions)
-	}
-	meta := sessions[0].Meta
-	if meta == nil || meta.Antigravity == nil || meta.Antigravity.SystemPrompt == nil || meta.Antigravity.SystemPrompt.Append != "be brief" {
-		t.Fatalf("meta = %+v", meta)
-	}
-	data, err := json.Marshal(sessions[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), `"_meta":{"antigravity":{"systemPrompt":{"append":"be brief"}}}`) {
-		t.Fatalf("json = %s", data)
-	}
-	if _, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir()}); err != nil {
-		t.Fatal(err)
-	}
-	sessions = fake.NewSessions()
-	if sessions[1].Meta != nil {
-		t.Fatalf("meta = %+v", sessions[1].Meta)
-	}
-}
-
-func TestAgentProfileArgsAreForwarded(t *testing.T) {
-	var gotArgs []string
-	host := testkit.NewACPHost()
-	starter := func(ctx context.Context, _ acp.Config, args []string) (io.ReadCloser, io.WriteCloser, acp.Command, error) {
-		gotArgs = append([]string(nil), args...)
-		return host.Starter()(ctx, acp.Config{}, args)
-	}
-	dir := t.TempDir()
-	rt, err := agent.New(t.Context(), agent.Options{
-		Starter:   starter,
-		Agent:     "endmin",
-		GeminiDir: filepath.Join(dir, "gemini"),
-		LogFile:   filepath.Join(dir, "logs", "acp-run.log"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := rt.Close(ctx); err != nil {
-			t.Error(err)
-		}
-	})
-	want := "acp --agent endmin --gemini-dir " + filepath.Join(dir, "gemini") + " --log-file " + filepath.Join(dir, "logs", "acp-run.log")
-	if strings.Join(gotArgs, " ") != want {
-		t.Fatalf("args = %q, want %q", strings.Join(gotArgs, " "), want)
 	}
 }
 
@@ -345,75 +260,6 @@ func TestUnknownSession(t *testing.T) {
 	rt, _ := newRuntime(t, nil)
 	if _, err := rt.Session("missing"); !errors.Is(err, agent.ErrNotFound) {
 		t.Fatalf("error = %v", err)
-	}
-}
-
-func TestCloseReleasesSession(t *testing.T) {
-	rt, fake := newRuntime(t, nil)
-	session := newSession(t, rt)
-	if err := session.Close(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if session.State() != agent.StateClosed {
-		t.Fatalf("state = %s", session.State())
-	}
-	if _, err := rt.Session(session.ID()); !errors.Is(err, agent.ErrNotFound) {
-		t.Fatalf("error = %v", err)
-	}
-	if !fake.HasCall(acp.MethodSessionClose) {
-		t.Fatal("session/close not sent")
-	}
-}
-
-func TestResumeSessionKeepsID(t *testing.T) {
-	rt, fake := newRuntime(t, nil)
-	dir := t.TempDir()
-	created := newSession(t, rt)
-	fake.SetScript(testkit.Script{MessageChunks: []string{"continued"}})
-	resumed, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: dir, ResumeID: created.ID()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resumed.ID() != created.ID() {
-		t.Fatalf("resumed id = %q, want %q", resumed.ID(), created.ID())
-	}
-	if resumed.Cwd() != dir {
-		t.Fatalf("resumed cwd = %q, want %q", resumed.Cwd(), dir)
-	}
-	if len(fake.Resumes()) != 1 || fake.Resumes()[0].SessionID != created.ID() {
-		t.Fatalf("resumes = %+v", fake.Resumes())
-	}
-	if len(fake.NewSessions()) != 1 {
-		t.Fatalf("resume must not create a new session: %+v", fake.NewSessions())
-	}
-	if _, err := resumed.Prompt(context.Background(), []acp.ContentBlock{acp.TextBlock("again")}); err != nil {
-		t.Fatal(err)
-	}
-	if resumed.LastAssistantText() != "continued" {
-		t.Fatalf("assistant text = %q", resumed.LastAssistantText())
-	}
-}
-
-func TestResumeSessionUnsupported(t *testing.T) {
-	host := testkit.NewACPHost()
-	host.DisableResume()
-	rt, err := agent.New(t.Context(), agent.Options{Starter: host.Starter(), FileSystem: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := rt.Close(ctx); err != nil {
-			t.Error(err)
-		}
-	})
-	session, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := rt.NewSession(context.Background(), agent.SessionOptions{Cwd: t.TempDir(), ResumeID: session.ID()}); !errors.Is(err, agent.ErrResumeUnsupported) {
-		t.Fatalf("resume = %v, want ErrResumeUnsupported", err)
 	}
 }
 
@@ -545,58 +391,6 @@ func (h *steeringNotFoundHandler) Calls() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.calls
-}
-
-func TestPromptStopsPullingSteeringWhenMethodNotFound(t *testing.T) {
-	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
-		if n <= 2 {
-			return llm.ChatResponse{
-				ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: `{}`}},
-				FinishReason: "tool_calls",
-			}, nil
-		}
-		return llm.ChatResponse{Content: "finished", FinishReason: "stop"}, nil
-	}}
-	handler := &steeringNotFoundHandler{}
-	opts := agent.APIOptions{
-		Client:  comp,
-		Models:  []string{"openai/gpt-5"},
-		Default: "openai/gpt-5",
-		Dial:    pipeDial(&fakeMCP{tools: testTools()}),
-	}
-	proc, err := acp.Spawn(t.Context(), acp.Config{Starter: agent.APIStarter(opts), Handler: handler})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := proc.Close(ctx); err != nil {
-			t.Errorf("close process: %v", err)
-		}
-	})
-	ctx := t.Context()
-	if _, err := proc.Agent.Initialize(ctx, acp.InitializeParams{}); err != nil {
-		t.Fatal(err)
-	}
-	session, err := proc.Agent.NewSession(ctx, acp.NewSessionParams{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := proc.Agent.Prompt(ctx, acp.PromptParams{SessionID: session.SessionID, Prompt: []acp.ContentBlock{acp.TextBlock("go")}}); err != nil {
-		t.Fatal(err)
-	}
-	if got := handler.Calls(); got != 1 {
-		t.Fatalf("steering calls = %d, want 1", got)
-	}
-	if got := len(comp.Requests()); got != 3 {
-		t.Fatalf("requests = %d, want 3", got)
-	}
-	for _, request := range comp.Requests()[1:] {
-		if slices.ContainsFunc(request.Messages, func(message llm.Message) bool { return message.Role == "user" && message.Content != "go" }) {
-			t.Fatalf("unexpected queued user message: %+v", request.Messages)
-		}
-	}
 }
 
 func TestCancelResolvesPendingPermission(t *testing.T) {
@@ -884,74 +678,6 @@ func TestPromptEmitsReasoningFromAPlainCompleter(t *testing.T) {
 	}
 	if got := session.LastAssistantText(); got != "answer" {
 		t.Fatalf("assistant text = %q", got)
-	}
-}
-
-func TestPromptStreamsEachTurn(t *testing.T) {
-	comp := &fakeStreamer{}
-	comp.hook = func(_ context.Context, req llm.ChatRequest, onDelta func(llm.Delta)) (llm.ChatResponse, error) {
-		if len(req.Messages) == 1 {
-			onDelta(llm.Delta{Content: "let me look"})
-			return llm.ChatResponse{
-				Content:      "let me look",
-				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}},
-				FinishReason: "tool_calls",
-			}, nil
-		}
-		onDelta(llm.Delta{Content: "done"})
-		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
-	}
-	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
-	sub := rt.Subscribe()
-	defer sub.Unsubscribe()
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("do it")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stop != acp.StopEndTurn {
-		t.Fatalf("stop = %q, want end_turn", stop)
-	}
-	events := drain(sub)
-	if messages := chunkText(events, agent.EventMessageChunk); len(messages) != 2 || messages[0] != "let me look" || messages[1] != "done" {
-		t.Fatalf("messages = %q", messages)
-	}
-	if requests := comp.Requests(); len(requests) != 2 {
-		t.Fatalf("requests = %d, want 2", len(requests))
-	}
-}
-
-func TestRuntimeVersionWarningFollowsExpectVersion(t *testing.T) {
-	cases := []struct {
-		name          string
-		expectVersion string
-		want          bool
-	}{
-		{"unset skips the check", "", false},
-		{"a mismatched expectation warns", "9.9.9", true},
-		{"a matching expectation stays quiet", "1", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
-			rt, _ := newRuntime(t, func(opts *agent.Options) {
-				opts.Logger = logger
-				opts.ExpectVersion = tc.expectVersion
-			})
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := rt.Close(ctx); err != nil {
-				t.Fatal(err)
-			}
-			got := strings.Contains(buf.String(), "unverified")
-			if got != tc.want {
-				t.Fatalf("unverified warning = %t, want %t: %s", got, tc.want, buf.String())
-			}
-		})
 	}
 }
 

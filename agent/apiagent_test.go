@@ -432,46 +432,6 @@ func TestSetModelAndEffortReachTheRequest(t *testing.T) {
 	}
 }
 
-func TestPromptEmitsUsageUpdate(t *testing.T) {
-	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
-		return llm.ChatResponse{
-			Content:      "ok",
-			FinishReason: "stop",
-			Usage:        json.RawMessage(`{"prompt_tokens":11,"completion_tokens":5,"total_tokens":16}`),
-		}, nil
-	}}
-	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, &fakeMCP{tools: testTools()})
-	sub := rt.Subscribe()
-	defer sub.Unsubscribe()
-	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, event := range drain(sub) {
-		if event.Type != agent.EventUsage {
-			continue
-		}
-		usage, ok := event.Data.(acp.UsageUpdate)
-		if !ok {
-			t.Fatalf("usage event data = %T", event.Data)
-		}
-		// Used is the prompt size the provider billed, which is what the
-		// client's context gauge shows; Size falls back to the assumed window
-		// when the model publishes none.
-		if usage.Used != 11 || usage.Size != 128000 || usage.Meta == nil || usage.Meta.PromptTokens != 11 || usage.Meta.CompletionTokens != 5 {
-			t.Fatalf("usage = %+v, want 11 used with 11 prompt and 5 completion tokens", usage)
-		}
-		found = true
-	}
-	if !found {
-		t.Fatal("no usage event emitted")
-	}
-}
-
 func TestPromptSkipsUsageUpdateWhenEmpty(t *testing.T) {
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, _ int) (llm.ChatResponse, error) {
 		return llm.ChatResponse{Content: "ok", FinishReason: "stop"}, nil

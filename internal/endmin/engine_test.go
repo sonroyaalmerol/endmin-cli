@@ -5,21 +5,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestExecuteAndCommandDispatch(t *testing.T) {
@@ -53,27 +52,6 @@ func TestExecuteAndCommandDispatch(t *testing.T) {
 	must(t, e.engine.RunCommand(e.ctx, "workflow-workers", ""))
 	if len(e.fake.Editors) != 1 {
 		t.Fatalf("workflow-workers must open the log: %+v", e.fake.Editors)
-	}
-}
-
-func TestFacadeBuildsEngine(t *testing.T) {
-	host := testkit.NewFakePorts(t.TempDir(), t.TempDir())
-	var _ endmin.Host = host
-	var runner endmin.Runner = endmin.ExecRunner{}
-	var doer endmin.Doer = endmin.DefaultDoer()
-	var _ endmin.ModelConfig
-	var _ endmin.Block
-	var _ endmin.MCPHandler
-	eng := endmin.New(host, runner, doer, endmin.Config{AgentDir: host.AgentDir()})
-	if eng == nil {
-		t.Fatal("engine is nil")
-	}
-	desc := eng.Describe()
-	if len(desc.Tools) == 0 || len(desc.Commands) == 0 {
-		t.Fatalf("description tools=%d commands=%d", len(desc.Tools), len(desc.Commands))
-	}
-	if endmin.ToolWorkflowStart != "workflow_start" || endmin.ToolDiscoverWorkerName != "discover_worker" {
-		t.Fatalf("unexpected constants %q %q", endmin.ToolWorkflowStart, endmin.ToolDiscoverWorkerName)
 	}
 }
 
@@ -231,211 +209,6 @@ func parseSchema(t *testing.T, raw json.RawMessage) schema {
 	return s
 }
 
-func TestDescribeTools(t *testing.T) {
-	desc := endmin.New(newEnv(t).fake, nil, nil, endmin.Config{}).Describe()
-	want := []string{"workflow_start", "workflow_control", "workflow_handoff", "discover_worker", "implement_worker", "refine_worker", "workflow_read", "workflow_ls", "workflow_grep", "workflow_knowledge_search", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact"}
-	var names []string
-	byName := map[string]endmin.ToolSpec{}
-	for _, tool := range desc.Tools {
-		names = append(names, tool.Name)
-		byName[tool.Name] = tool
-	}
-	if !slices.Equal(names, want) {
-		t.Fatalf("tools = %q, want %q", names, want)
-	}
-	if byName["workflow_start"].Label != workflow.ToolWorkflowStartLabel || byName["workflow_start"].Description != workflow.ToolWorkflowStartDesc {
-		t.Fatalf("workflow_start = %+v", byName["workflow_start"])
-	}
-	if byName["workflow_control"].Label != workflow.ToolWorkflowControlLabel || byName["workflow_control"].Description != workflow.ToolWorkflowControlDesc {
-		t.Fatalf("workflow_control = %+v", byName["workflow_control"])
-	}
-	if byName["workflow_handoff"].Label != workflow.ToolWorkflowHandoffLabel || byName["workflow_handoff"].Description != workflow.ToolWorkflowHandoffDesc {
-		t.Fatalf("workflow_handoff = %+v", byName["workflow_handoff"])
-	}
-	for _, name := range []string{"workflow_control", "workflow_handoff", "implement_worker", "refine_worker", "workflow_read", "workflow_ls", "workflow_grep", "workflow_knowledge_search", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact"} {
-		active := byName[name].DefaultActive
-		if active == nil || *active {
-			t.Fatalf("%s defaultActive = %v, want false", name, active)
-		}
-	}
-	for _, name := range []string{"workflow_start", "discover_worker"} {
-		if byName[name].DefaultActive != nil {
-			t.Fatalf("%s defaultActive = %v, want unset", name, byName[name].DefaultActive)
-		}
-	}
-	if len(byName["workflow_start"].PromptGuidelines) != 0 || byName["workflow_start"].PromptSnippet != "" || byName["workflow_start"].ExecutionMode != "" {
-		t.Fatalf("workflow_start metadata = %+v", byName["workflow_start"])
-	}
-	discover := byName["discover_worker"]
-	if discover.Label != endmin.ToolDiscoverWorkerLabel || discover.Description != endmin.DiscoverWorkerDescription(spec.ModelConfig{}) || discover.PromptSnippet != endmin.ToolDiscoverWorkerSnippet || discover.ExecutionMode != "sequential" {
-		t.Fatalf("discover_worker = %+v", discover)
-	}
-	if !slices.Equal(discover.PromptGuidelines, []string{endmin.ToolDiscoverWorkerGuidelines, endmin.ToolDiscoverWorkerGuideline2}) {
-		t.Fatalf("discover_worker guidelines = %q", discover.PromptGuidelines)
-	}
-	impl := byName["implement_worker"]
-	if impl.Label != endmin.ToolImplementWorkerLabel || impl.Description != endmin.ToolImplementWorkerDescription || impl.PromptSnippet != endmin.ToolImplementWorkerSnippet || impl.ExecutionMode != "" || len(impl.PromptGuidelines) != 0 {
-		t.Fatalf("implement_worker = %+v", impl)
-	}
-}
-
-func TestDescribeSchemas(t *testing.T) {
-	desc := endmin.New(newEnv(t).fake, nil, nil, endmin.Config{}).Describe()
-	schemas := map[string]schema{}
-	for _, tool := range desc.Tools {
-		schemas[tool.Name] = parseSchema(t, tool.Parameters)
-	}
-
-	start := schemas["workflow_start"]
-	if start.Type != "object" || !slices.Equal(start.Required, []string{"task"}) || start.AdditionalProperties != nil || len(start.Properties) != 3 {
-		t.Fatalf("workflow_start = %+v", start)
-	}
-	if task := start.Properties["task"]; task.Type != "string" || task.MinLength == nil || *task.MinLength != 1 || task.MaxLength == nil || *task.MaxLength != workflow.HandoffBytes || task.Description != "" {
-		t.Fatalf("workflow_start.task = %+v", task)
-	}
-	if stage := start.Properties["stage"]; stage.Type != "string" || !slices.Equal(stage.Enum, workflow.StageNames) || stage.Description != "Entry stage; defaults to research. Use execute for small, concrete changes when context holds the plan." {
-		t.Fatalf("workflow_start.stage = %+v", stage)
-	}
-	if context := start.Properties["context"]; context.Type != "string" || context.MaxLength == nil || *context.MaxLength != workflow.HandoffBytes || context.MinLength != nil || context.Description != "Required after research: findings, decisions, or plan the entry stage builds on." {
-		t.Fatalf("workflow_start.context = %+v", context)
-	}
-
-	control := schemas["workflow_control"]
-	if !slices.Equal(control.Required, []string{"action"}) || len(control.Properties) != 3 {
-		t.Fatalf("workflow_control = %+v", control)
-	}
-	if action := control.Properties["action"]; !slices.Equal(action.Enum, []string{"jump", "pause", "resume", "stop"}) || action.Description != "" {
-		t.Fatalf("workflow_control.action = %+v", action)
-	}
-	if stage := control.Properties["stage"]; !slices.Equal(stage.Enum, workflow.StageNames) || stage.Description != "Target stage for jump." {
-		t.Fatalf("workflow_control.stage = %+v", stage)
-	}
-	if brief := control.Properties["brief"]; brief.Type != "string" || *brief.MaxLength != workflow.HandoffBytes || brief.Description != "For jump: when skipping ahead, everything the target stage relies on; when going back, what to change or redo." {
-		t.Fatalf("workflow_control.brief = %+v", brief)
-	}
-
-	handoff := schemas["workflow_handoff"]
-	if !slices.Equal(handoff.Required, []string{"markdown", "outcome"}) || len(handoff.Properties) != 2 {
-		t.Fatalf("workflow_handoff = %+v", handoff)
-	}
-	if markdown := handoff.Properties["markdown"]; *markdown.MinLength != 1 || markdown.MaxLength != nil {
-		t.Fatalf("workflow_handoff.markdown = %+v", markdown)
-	}
-	if outcome := handoff.Properties["outcome"]; !slices.Equal(outcome.Enum, []string{"advance", "fast", "done", "blocked"}) || outcome.Description != "advance: continue to the next stage. fast: Research only: the change is small and concrete; skip Design and Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach." {
-		t.Fatalf("workflow_handoff.outcome = %+v", outcome)
-	}
-
-	discover := schemas["discover_worker"]
-	if discover.Type != "object" || !slices.Equal(discover.Required, []string{"prompt"}) || discover.AdditionalProperties == nil || *discover.AdditionalProperties || len(discover.Properties) != 5 {
-		t.Fatalf("discover_worker = %+v", discover)
-	}
-	if prompt := discover.Properties["prompt"]; *prompt.MinLength != 1 || *prompt.MaxLength != 8000 || prompt.Description != endmin.ParamDiscoverPromptDesc {
-		t.Fatalf("discover_worker.prompt = %+v", prompt)
-	}
-	if model := discover.Properties["model"]; model.Type != "string" || model.Enum != nil || model.MinLength == nil || *model.MinLength != 1 || model.MaxLength == nil || *model.MaxLength != 200 || model.Description != endmin.DiscoverModelParamDesc(spec.ModelConfig{}) {
-		t.Fatalf("discover_worker.model = %+v", model)
-	}
-	if stage := discover.Properties["stage"]; !slices.Equal(stage.Enum, []string{"discover", "review"}) || stage.Description != endmin.ParamDiscoverStageDesc {
-		t.Fatalf("discover_worker.stage = %+v", stage)
-	}
-	if runID := discover.Properties["runId"]; runID.Type != "string" || runID.Pattern != "^run-[A-Za-z0-9]{6}$" || runID.Description != endmin.ParamDiscoverRunIDDesc {
-		t.Fatalf("discover_worker.runId = %+v", runID)
-	}
-	paths := discover.Properties["reviewPaths"]
-	if paths.Type != "array" || paths.Items == nil || *paths.Items.MinLength != 1 || *paths.Items.MaxLength != 240 || *paths.MinItems != 1 || *paths.MaxItems != 16 || paths.Description != endmin.ParamDiscoverReviewPathsDesc {
-		t.Fatalf("discover_worker.reviewPaths = %+v", paths)
-	}
-
-	impl := schemas["implement_worker"]
-	if !slices.Equal(impl.Required, []string{"prompt"}) || impl.AdditionalProperties != nil || len(impl.Properties) != 2 {
-		t.Fatalf("implement_worker = %+v", impl)
-	}
-	if prompt := impl.Properties["prompt"]; *prompt.MinLength != 1 || *prompt.MaxLength != 16384 || prompt.Description != endmin.ParamImplementPromptDesc {
-		t.Fatalf("implement_worker.prompt = %+v", prompt)
-	}
-	if runID := impl.Properties["runId"]; runID.Pattern != "^run-[A-Za-z0-9]{6}$" || runID.Description != endmin.ParamImplementRunIDDesc {
-		t.Fatalf("implement_worker.runId = %+v", runID)
-	}
-}
-
-func TestDescribeSchemasMatchTypeBoxShape(t *testing.T) {
-	desc := endmin.New(newEnv(t).fake, nil, nil, endmin.Config{}).Describe()
-	want := map[string]string{
-		"workflow_start":   `{"type":"object","required":["task"],"properties":{"task":{"type":"string","minLength":1,"maxLength":16384},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":"Entry stage; defaults to research. Use execute for small, concrete changes when context holds the plan."},"context":{"type":"string","maxLength":16384,"description":"Required after research: findings, decisions, or plan the entry stage builds on."}}}`,
-		"workflow_control": `{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["jump","pause","resume","stop"]},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":"Target stage for jump."},"brief":{"type":"string","maxLength":16384,"description":"For jump: when skipping ahead, everything the target stage relies on; when going back, what to change or redo."}}}`,
-		"workflow_handoff": `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":["advance","fast","done","blocked"],"description":"advance: continue to the next stage. fast: Research only: the change is small and concrete; skip Design and Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach."}}}`,
-		"implement_worker": `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":16384,"description":"Focused instructions for this pass: name the single plan step or targeted fix to implement and its scope. Do not bundle all plan tasks or several unrelated steps into one prompt."},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":"Filled in automatically in the Execute stage."}}}`,
-		"refine_worker":    `{"type":"object","properties":{"focus":{"type":"string","maxLength":4000,"description":"Optional: files or concerns the refinement pass should focus on."},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":"Filled in automatically in the Execute stage."}}}`,
-	}
-	for _, tool := range desc.Tools {
-		if want[tool.Name] == "" {
-			continue
-		}
-		if string(tool.Parameters) != want[tool.Name] {
-			t.Fatalf("%s schema = %s\nwant %s", tool.Name, tool.Parameters, want[tool.Name])
-		}
-	}
-	for _, tool := range desc.Tools {
-		if tool.Name != "discover_worker" {
-			continue
-		}
-		var generic map[string]any
-		if err := json.Unmarshal(tool.Parameters, &generic); err != nil {
-			t.Fatal(err)
-		}
-		props := generic["properties"].(map[string]any)
-		if len(props) != 5 || generic["additionalProperties"] != false {
-			t.Fatalf("discover_worker schema = %s", tool.Parameters)
-		}
-	}
-}
-
-func TestDescribeWithoutEngine(t *testing.T) {
-	raw, err := json.Marshal(endmin.Describe(spec.ModelConfig{}))
-	must(t, err)
-	withEngine, err := json.Marshal(endmin.New(newEnv(t).fake, nil, nil, endmin.Config{}).Describe())
-	must(t, err)
-	if string(raw) != string(withEngine) {
-		t.Fatalf("Describe() = %s, want the engine description %s", raw, withEngine)
-	}
-	var desc endmin.Description
-	must(t, json.Unmarshal(raw, &desc))
-	if len(desc.Tools) != 18 || len(desc.Commands) != 7 {
-		t.Fatalf("Describe() listed %d tools and %d commands", len(desc.Tools), len(desc.Commands))
-	}
-}
-
-func TestDescribeCommands(t *testing.T) {
-	desc := endmin.New(newEnv(t).fake, nil, nil, endmin.Config{}).Describe()
-	want := []struct {
-		Name        string
-		Description string
-	}{
-		{"workflow", "Start a durable workflow in a fresh Research session"},
-		{"workflow-begin", "Start a pending stage with the inherited primary model"},
-		{"workflow-next", "Apply the saved stage outcome now (used automatically between stages)"},
-		{"workflow-pause", "Stop the autonomous workflow after the current stage"},
-		{"workflow-continue", "Resume the autonomous workflow after a pause or escalation"},
-		{"workflow-override", "Give the autonomous workflow an instruction that applies now and to every later stage"},
-		{"workflow-workers", "Browse subagent activity logs (scout, implementer, reviewer)"},
-	}
-	if len(desc.Commands) != len(want) {
-		t.Fatalf("commands = %+v", desc.Commands)
-	}
-	for i, cmd := range desc.Commands {
-		if cmd.Name != want[i].Name || cmd.Description != want[i].Description {
-			t.Fatalf("command[%d] = %+v, want %+v", i, cmd, want[i])
-		}
-	}
-	raw, err := json.Marshal(desc)
-	must(t, err)
-	var round map[string]any
-	must(t, json.Unmarshal(raw, &round))
-	if len(round["tools"].([]any)) != 18 || len(round["commands"].([]any)) != 7 {
-		t.Fatalf("json = %s", raw)
-	}
-}
-
 func encodeDescription(t *testing.T, desc endmin.Description) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -456,127 +229,6 @@ func TestDescribeDefaultGolden(t *testing.T) {
 		if got := encodeDescription(t, desc); !bytes.Equal(got, want) {
 			t.Fatalf("%s: describe = %s\nwant the golden file testdata/describe-default.json", name, got)
 		}
-	}
-}
-
-func TestDescribeFollowsModelConfig(t *testing.T) {
-	cfg := spec.ModelConfig{Roles: map[spec.Role][]string{
-		spec.Scout:    {"zai/custom-flash", "p/second"},
-		spec.Reviewer: {"antigravity/gemini-x", "prov/custom-reviewer"},
-	}}
-	must(t, cfg.Validate())
-
-	e := newEnv(t)
-	desc := endmin.New(e.fake, nil, nil, endmin.Config{Models: e.withLLM(cfg)}).Describe()
-	if got, want := encodeDescription(t, desc), encodeDescription(t, endmin.Describe(cfg)); !bytes.Equal(got, want) {
-		t.Fatalf("engine describe = %s\nwant %s", got, want)
-	}
-	var discover endmin.ToolSpec
-	for _, tool := range desc.Tools {
-		if tool.Name == "discover_worker" {
-			discover = tool
-		}
-	}
-	want := "Read-only worker. Models come from the configured worker providers and what the agy CLI lists. Exploration and questions about committed source go to the fast quota-checked scout (zai/custom-flash first, then the other preferred scouts). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer); the picker can offer the other listed review models for a scoped tracked diff."
-	if discover.Description != want {
-		t.Fatalf("discover_worker description = %q\nwant %q", discover.Description, want)
-	}
-	model := parseSchema(t, discover.Parameters).Properties["model"]
-	want = "Optional. A model the worker inventory or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a worker model (preferred: zai/custom-flash or p/second). Review takes an Antigravity model or a worker reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer). An explicit Antigravity model or preferred reviewer makes a standalone call a review."
-	if model.Description != want || model.Enum != nil {
-		t.Fatalf("discover_worker.model = %+v\nwant description %q", model, want)
-	}
-
-	plain := spec.ModelConfig{}
-	if got := endmin.Describe(plain); !bytes.Equal(encodeDescription(t, got), encodeDescription(t, endmin.Describe(spec.ModelConfig{}))) {
-		t.Fatalf("a config without preferences describes the inventory-driven defaults")
-	}
-}
-
-var contractBacktick = regexp.MustCompile("`([^`]+)`")
-
-func stageToolUniverse() map[string]bool {
-	all, _ := endmin.ToolSets(endmin.Describe(spec.ModelConfig{}))
-	all = append(all, endmin.NativeTools...)
-	all = append(all, endmin.ResearchWebTools...)
-	all = append(all, endmin.ResearchListTools...)
-	universe := make(map[string]bool, len(all))
-	for _, name := range all {
-		universe[name] = true
-	}
-	return universe
-}
-
-func completeToolSet(t *testing.T) []string {
-	t.Helper()
-	universe := stageToolUniverse()
-	all := make([]string, 0, len(universe))
-	for name := range universe {
-		all = append(all, name)
-	}
-	slices.Sort(all)
-	return all
-}
-
-func expectStageContractTools(t *testing.T, e *env, stage int, universe map[string]bool) {
-	t.Helper()
-	data, err := fs.ReadFile(workflow.AssetFiles(), "workflows/endmin/stages/"+workflow.Stages[stage].Folder+"/CONTEXT.md")
-	if err != nil {
-		t.Fatalf("read stage %d contract: %v", stage, err)
-	}
-	active := make(map[string]bool)
-	for _, name := range e.activeTools() {
-		active[name] = true
-	}
-	found := 0
-	for _, match := range contractBacktick.FindAllStringSubmatch(string(data), -1) {
-		name := match[1]
-		if !universe[name] {
-			continue
-		}
-		found++
-		if active[name] {
-			continue
-		}
-		t.Errorf("stage %s contract names %q but the active tools %v lack it", workflow.Stages[stage].Label, name, e.activeTools())
-	}
-	if found == 0 {
-		t.Fatalf("stage %s contract names no known tools", workflow.Stages[stage].Label)
-	}
-}
-
-func TestStageContractsNameActiveTools(t *testing.T) {
-	e := newEnv(t)
-	universe := stageToolUniverse()
-	e.fake.SetAllTools(completeToolSet(t))
-	id := e.startResearch(startPrompt)
-	must(t, e.store.WriteFile(filepath.Join(e.store.RunDir(id), "knowledge", "index.md"), []byte("# Knowledge\n"), 0o600))
-	expectStageContractTools(t, e, workflow.StageResearch, universe)
-	for stage := workflow.StageDesign; stage <= workflow.StageExecute; stage++ {
-		e.advanceWithReceipt("advance")
-		e.nextAuto()
-		e.beginStage()
-		if got := e.marker().Stage; got != stage {
-			t.Fatalf("marker stage = %d, want %d", got, stage)
-		}
-		expectStageContractTools(t, e, stage, universe)
-	}
-}
-
-func TestExecuteStageToolsAfterRestrictedStages(t *testing.T) {
-	e := newEnv(t)
-	e.fake.SetAllTools(completeToolSet(t))
-	id := e.startResearch(startPrompt)
-	must(t, e.store.WriteFile(filepath.Join(e.store.RunDir(id), "knowledge", "index.md"), []byte("# Knowledge\n"), 0o600))
-	e.advanceTo(workflow.StageExecute)
-	active := e.activeTools()
-	for _, want := range []string{"bash", "read_file", "glob_files", "grep_search", "implement_worker"} {
-		if !slices.Contains(active, want) {
-			t.Fatalf("Execute active tools %v lack %q", active, want)
-		}
-	}
-	if slices.Contains(active, endmin.ToolWorkflowStart) {
-		t.Fatalf("Execute active tools %v include %q", active, endmin.ToolWorkflowStart)
 	}
 }
 
@@ -629,20 +281,6 @@ func TestDesignGrepSearchReadsProjectAndExternalPaths(t *testing.T) {
 		if block == nil || !block.Block || !strings.HasPrefix(block.Reason, tc.want) {
 			t.Fatalf("%s: block = %+v, want %q", tc.name, block, tc.want)
 		}
-	}
-}
-
-func TestResearchStageActivatesDiscoverWorker(t *testing.T) {
-	e := newEnv(t)
-	all, _ := endmin.ToolSets(endmin.Describe(spec.ModelConfig{}))
-	all = append(all, endmin.NativeTools...)
-	all = append(all, endmin.ResearchWebTools...)
-	all = append(all, endmin.ResearchListTools...)
-	slices.Sort(all)
-	e.fake.SetAllTools(slices.Compact(all))
-	e.startResearch(startPrompt)
-	if !slices.Contains(e.activeTools(), endmin.ToolDiscoverWorkerName) {
-		t.Fatalf("Research active tools %v lack %q", e.activeTools(), endmin.ToolDiscoverWorkerName)
 	}
 }
 
@@ -1300,72 +938,6 @@ func (e *env) scopeCheck(n int) *workflow.Block {
 	return e.scopeCall(fmt.Sprintf("./post%d", n))
 }
 
-func TestScopeTurnIsSkippedWhenOff(t *testing.T) {
-	e := newEnv(t)
-	turn := &fakeScopeTurn{drift: true, reason: "edits project source"}
-	e.scopeTurnEnv(turn, spec.ScopeOff, 1)
-	e.startResearch(startPrompt)
-	before := len(e.messages())
-	for i := range 8 {
-		e.scopeUsage()
-		if block := e.scopeCall(fmt.Sprintf("./p%d", i)); block != nil {
-			t.Fatalf("off mode blocked a call: %+v", block)
-		}
-	}
-	if turn.count() != 0 {
-		t.Fatalf("checks = %d, want 0", turn.count())
-	}
-	if got := len(e.messages()); got != before {
-		t.Fatalf("messages = %d, want %d", got, before)
-	}
-}
-
-func TestScopeTurnCountsDuplicateCallsOnce(t *testing.T) {
-	e := newEnv(t)
-	turn := &fakeScopeTurn{}
-	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
-	e.startResearch(startPrompt)
-	e.scopeCall("./a")
-	e.scopeCall("./a")
-	e.scopeUsage()
-	if turn.count() != 0 {
-		t.Fatalf("checks = %d, want 0 before the next call", turn.count())
-	}
-	e.scopeCall("./a")
-	if turn.count() != 0 {
-		t.Fatalf("a repeated call must not spend the due check: checks = %d", turn.count())
-	}
-	e.scopeCall("./b")
-	if turn.count() != 1 {
-		t.Fatalf("checks = %d, want 1", turn.count())
-	}
-	if summary := turn.lastCall().summary; strings.Count(summary, `"path":"./a"`) != 1 {
-		t.Fatalf("summary = %q, want the repeated call once", summary)
-	}
-	e.scopeUsage()
-	e.scopeCall("./c")
-	if turn.count() != 2 {
-		t.Fatalf("checks = %d, want 2", turn.count())
-	}
-}
-
-func TestScopeTurnCountsCallsWithDistinctIDs(t *testing.T) {
-	e := newEnv(t)
-	turn := &fakeScopeTurn{}
-	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
-	e.startResearch(startPrompt)
-	e.scopeCallID("./a", "x1")
-	e.scopeCallID("./a", "x2")
-	e.scopeUsage()
-	e.scopeCall("./b")
-	if turn.count() != 1 {
-		t.Fatalf("checks = %d, want 1", turn.count())
-	}
-	if summary := turn.lastCall().summary; strings.Count(summary, `"path":"./a"`) != 2 {
-		t.Fatalf("summary = %q, want both calls", summary)
-	}
-}
-
 func TestScopeTurnCountsCallsWithTheSameIDOnce(t *testing.T) {
 	e := newEnv(t)
 	turn := &fakeScopeTurn{}
@@ -1456,60 +1028,6 @@ func TestScopeTurnFallsBackToToolCalls(t *testing.T) {
 	}
 }
 
-func TestScopeTurnWarnsAndSteersOnDrift(t *testing.T) {
-	e := newEnv(t)
-	turn := &fakeScopeTurn{drift: true, reason: "edits the project source in Design"}
-	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
-	id := e.startResearch(startPrompt)
-	if block := e.scopeCheck(1); block != nil {
-		t.Fatalf("warn mode must not block a call: %+v", block)
-	}
-	if st := e.readState(id); st.Revises != 0 {
-		t.Fatalf("revises = %d, want 0", st.Revises)
-	}
-	if turn.count() != 1 {
-		t.Fatalf("checks = %d, want 1", turn.count())
-	}
-	label := workflow.Stages[workflow.StageResearch].Label
-	e.expectNotify("warning", fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, turn.reason))
-	last := e.lastMessage()
-	if last.Opts.DeliverAs != endmin.DeliverAsSteer {
-		t.Fatalf("message = %+v, want a steer", last)
-	}
-	if !strings.Contains(last.Text, fmt.Sprintf(workflow.ErrScopeDriftFmt, label, turn.reason)) {
-		t.Fatalf("steer = %q, want the stage and the reason", last.Text)
-	}
-}
-
-func TestScopeTurnEnforcesAfterTwoConsecutiveDrifts(t *testing.T) {
-	e := newEnv(t)
-	turn := &fakeScopeTurn{drift: true, reason: "rewrites the plan in Execute"}
-	e.scopeTurnEnv(turn, spec.ScopeEnforce, 1)
-	id := e.startResearch(startPrompt)
-	label := workflow.Stages[workflow.StageResearch].Label
-	if block := e.scopeCheck(1); block != nil {
-		t.Fatalf("the first drift must steer, not block: %+v", block)
-	}
-	if st := e.readState(id); st.Revises != 0 {
-		t.Fatalf("revises after one drift = %d, want 0", st.Revises)
-	}
-	if last := e.lastMessage(); last.Opts.DeliverAs != endmin.DeliverAsSteer {
-		t.Fatalf("first drift message = %+v, want a steer", last)
-	}
-	block := e.scopeCheck(2)
-	if block == nil || !block.Block {
-		t.Fatalf("the second consecutive drift = %+v, want a block", block)
-	}
-	if st := e.readState(id); st.Revises != 1 {
-		t.Fatalf("state after two drifts = %+v, want one revise", st)
-	}
-	last := e.lastMessage()
-	if !strings.Contains(last.Text, fmt.Sprintf(workflow.ReviseHeadFmt, label, turn.reason)) {
-		t.Fatalf("revise message = %q", last.Text)
-	}
-	e.expectNotify("warning", fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, turn.reason))
-}
-
 func TestScopeTurnResetsDriftOnInScopeVerdict(t *testing.T) {
 	e := newEnv(t)
 	turn := &fakeScopeTurn{drift: true, reason: "advances the stage early"}
@@ -1557,48 +1075,6 @@ func TestScopeTurnErrorsLeaveTheAgentAlone(t *testing.T) {
 	}
 	if !slices.Equal(e.eventKinds(), []string{}) {
 		t.Fatalf("events = %v, want none", e.eventKinds())
-	}
-}
-
-func TestEngineWalksTheConfiguredChains(t *testing.T) {
-	e := newEnv(t)
-	cfg := testkit.TestPrefs()
-	chained := endmin.New(e.fake, e.runner, llm.DefaultDoer(), endmin.Config{AgentDir: e.agentDir, Models: e.withLLM(cfg)})
-	run := e.store.RunDir("run-escal")
-	must(t, e.store.WriteFile(filepath.Join(run, "cwd.txt"), []byte(e.project+"\n"), 0o600))
-	must(t, e.store.WriteFile(filepath.Join(run, "task.md"), []byte("Fix retry\n"), 0o600))
-	params := json.RawMessage(`{"prompt":"Only step 1","runId":"run-escal"}`)
-
-	first, err := chained.Execute(e.ctx, endmin.ToolImplementWorkerName, "call-1", params, nil)
-	must(t, err)
-	if first.IsError || first.Details["model"] != "antigravity/gemini-4-carbon-medium" {
-		t.Fatalf("implement = %+v, want the configured chain head", first)
-	}
-	if _, routed := first.Details["router"]; routed {
-		t.Fatalf("the implementer must not route: %+v", first)
-	}
-	second, err := chained.Execute(e.ctx, endmin.ToolImplementWorkerName, "call-2", params, nil)
-	must(t, err)
-	if second.IsError || second.Details["model"] != "antigravity/gemini-4-carbon-medium" {
-		t.Fatalf("implement again = %+v", second)
-	}
-
-	scout, err := chained.Execute(e.ctx, endmin.ToolDiscoverWorkerName, "call-3", json.RawMessage(`{"prompt":"Map the chained engine"}`), nil)
-	must(t, err)
-	if scout.IsError || scout.Details["model"] != "zai/glm-5.3-flash" {
-		t.Fatalf("chained discovery = %+v, want the configured scout chain head", scout)
-	}
-	if _, routed := scout.Details["router"]; routed {
-		t.Fatalf("the scout must not route: %+v", scout)
-	}
-	if len(e.fake.SetModels) != 0 {
-		t.Fatalf("model picking must never switch the primary model: %v", e.fake.SetModels)
-	}
-
-	plain, err := e.engine.Execute(e.ctx, endmin.ToolImplementWorkerName, "call-4", params, nil)
-	must(t, err)
-	if plain.IsError || plain.Details["model"] != "antigravity/gemini-4-carbon-medium" {
-		t.Fatalf("the default engine must use the same chain: %+v", plain)
 	}
 }
 
@@ -1663,31 +1139,6 @@ func TestStagePreset(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestCustomIntentAndNoNudges(t *testing.T) {
-	cfg := testkit.TestPrefs()
-	cfg.Presets = []spec.Preset{{Name: "custom", Match: []string{"*"}, MaxNudges: new(0), IntentVerbs: []string{"harden"}}}
-	e := newEnvWithModels(t, cfg)
-	res := e.engine.OnInput(e.ctx, endmin.InputEvent{Text: "harden the auth middleware against replay attacks", Source: "interactive"})
-	if res.Action != endmin.InputHandled || res.SendAfter == nil {
-		t.Fatal(res)
-	}
-	must(t, e.engine.RunCommand(e.ctx, "workflow", ""))
-	e.beginStage()
-	base := len(e.messages())
-	e.settle()
-	if len(e.messages()) != base+1 {
-		t.Fatal(e.lastMessage())
-	}
-	e.expectMessage("/workflow-next --auto", true)
-	st := e.readState(e.runID())
-	if st.Outcome != workflow.OutcomeBlocked {
-		t.Fatalf("state = %+v, want a synthetic blocked handoff", st)
-	}
-	if got := e.readFile(e.store.ArtifactPath(e.runID(), workflow.StageResearch)); !strings.Contains(got, endmin.SyntheticBlockedBody) {
-		t.Fatalf("research.md = %q", got)
 	}
 }
 

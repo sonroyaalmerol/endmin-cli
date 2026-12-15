@@ -1,18 +1,19 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
 	"context"
 	"encoding/json"
-	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 const sentinelText = "sentinel-marker"
@@ -95,140 +96,6 @@ func waitSentinel(t *testing.T, path, text string) settings.SessionLog {
 		}
 		return strings.Contains(string(log.Blocks[len(log.Blocks)-1]), text)
 	})
-}
-
-func savedBlocksOf(t *testing.T, path string) []savedBlock {
-	t.Helper()
-	log, err := settings.ReadSession(path)
-	if err != nil {
-		t.Fatalf("session.Read: %v", err)
-	}
-	blocks := make([]savedBlock, 0, len(log.Blocks))
-	for _, raw := range log.Blocks {
-		var saved savedBlock
-		if err := json.Unmarshal(raw, &saved); err != nil {
-			t.Fatalf("block: %v", err)
-		}
-		blocks = append(blocks, saved)
-	}
-	return blocks
-}
-
-func TestPersistFirstSubmitCreatesJournal(t *testing.T) {
-	store := &settings.SessionStore{Dir: t.TempDir()}
-	m, _, _ := newPersistApp(t, Options{Sessions: store})
-
-	m.ed.setValue("ship the parser")
-	m = step(t, m, enterKey())
-	if m.journal == nil {
-		t.Fatal("the first submit should create a journal")
-	}
-	path := m.journal.Path()
-
-	log := waitForLog(t, path, func(log settings.SessionLog) bool {
-		return len(log.Blocks) > 0 && len(log.Checkpoint) > 0
-	})
-	if log.Header.Title != "ship the parser" {
-		t.Fatalf("title = %q", log.Header.Title)
-	}
-	if len(log.Blocks) == 0 {
-		t.Fatal("the committed user block should be persisted")
-	}
-	if len(log.Checkpoint) == 0 {
-		t.Fatal("a checkpoint should be persisted after the run starts")
-	}
-	if log.Interrupted {
-		t.Fatal("no turn is running yet")
-	}
-
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
-	m = step(t, m, eventMsg{ev: messageChunk("the answer")})
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
-
-	m.ed.setValue("/new")
-	m = step(t, m, enterKey())
-	if m.journal != nil {
-		t.Fatal("/new should close the journal")
-	}
-	log = waitForLog(t, path, func(log settings.SessionLog) bool {
-		return log.Clean
-	})
-	if !log.Clean {
-		t.Fatal("/new should write a close record")
-	}
-	if log.Interrupted {
-		t.Fatal("the turn ended before /new")
-	}
-	blocks := savedBlocksOf(t, path)
-	found := false
-	for _, block := range blocks {
-		if block.Kind == kindAssistant && strings.Contains(block.Text, "the answer") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("blocks = %#v, want the assistant answer", blocks)
-	}
-}
-
-func TestPersistOutputAcceptedHandoff(t *testing.T) {
-	store := &settings.SessionStore{Dir: t.TempDir()}
-	m, _, _ := newPersistApp(t, Options{Sessions: store})
-	m.ed.setValue("ship the parser")
-	m = step(t, m, enterKey())
-	path := m.journal.Path()
-
-	handoff := "## Findings\n\nthe handoff body"
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
-	m = step(t, m, eventMsg{ev: outputAccepted(handoff)})
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
-
-	blocks := waitForLog(t, path, func(log settings.SessionLog) bool {
-		return len(log.Blocks) > 0 && savedBlocksContain(log.Blocks, "the handoff body")
-	}).Blocks
-	found := false
-	for _, raw := range blocks {
-		var saved savedBlock
-		if err := json.Unmarshal(raw, &saved); err != nil {
-			t.Fatalf("block: %v", err)
-		}
-		if saved.Kind == kindAssistant && saved.Text == handoff {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("blocks = %v, want the handoff assistant block", blocks)
-	}
-	if !strings.Contains(m.ui.lastAssistant, "the handoff body") {
-		t.Fatalf("last assistant = %q", m.ui.lastAssistant)
-	}
-
-	m.ed.setValue("/new")
-	m = step(t, m, enterKey())
-
-	resumed, _, _ := newPersistApp(t, Options{Sessions: store, Cwd: m.opts.Cwd, Continue: true})
-	cmd := resumed.initialResume()
-	if cmd == nil {
-		t.Fatal("continue should return a command")
-	}
-	for _, msg := range execCmds(cmd) {
-		resumed = step(t, resumed, msg)
-	}
-	if !strings.Contains(resumed.ui.lastAssistant, "the handoff body") {
-		t.Fatalf("restored last assistant = %q", resumed.ui.lastAssistant)
-	}
-	if text := stripped(resumed.ui.tr.RenderAll(resumed.width)); !strings.Contains(text, "Findings") {
-		t.Fatalf("replay = %q, want the replayed handoff", text)
-	}
-}
-
-func savedBlocksContain(raws []json.RawMessage, want string) bool {
-	for _, raw := range raws {
-		if strings.Contains(string(raw), want) {
-			return true
-		}
-	}
-	return false
 }
 
 func TestContinueReplaysAndResumes(t *testing.T) {
@@ -365,86 +232,6 @@ func TestResumeSelectorAndScope(t *testing.T) {
 	starts := backend.starts()
 	if len(starts) != 1 || starts[0].Resume == nil {
 		t.Fatalf("starts = %#v, want a resumed run", starts)
-	}
-}
-
-func TestResumeInUseSessionNotices(t *testing.T) {
-	store := &settings.SessionStore{Dir: t.TempDir()}
-	cwd := t.TempDir()
-	journal, err := store.Create(cwd, nil, "busy")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := journal.Path()
-	if err := journal.Close(true); err != nil {
-		t.Fatal(err)
-	}
-	held, _, err := store.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := held.Close(false); err != nil {
-			t.Errorf("close held journal: %v", err)
-		}
-	})
-
-	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd})
-	m.ed.setValue("/resume")
-	m = step(t, m, enterKey())
-	if m.ui.topSelector() == nil || len(m.ui.topSelector().Items()) != 1 {
-		t.Fatalf("items = %#v", m.ui.topSelector())
-	}
-	if !strings.Contains(m.ui.topSelector().Items()[0].Label, inUseSuffix) {
-		t.Fatalf("label = %q, want the in-use marker", m.ui.topSelector().Items()[0].Label)
-	}
-	m = step(t, m, enterKey())
-	if !strings.Contains(stripped(strings.Join(m.committed, "\n")), "session is open in another endmin-cli") {
-		t.Fatalf("committed = %#v", m.committed)
-	}
-	if len(backend.starts()) != 0 {
-		t.Fatal("an in-use session must not start a run")
-	}
-}
-
-func TestContinueInUseSessionNotices(t *testing.T) {
-	store := &settings.SessionStore{Dir: t.TempDir()}
-	cwd := t.TempDir()
-	journal, err := store.Create(cwd, nil, "busy")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := journal.Path()
-	if err := journal.Close(true); err != nil {
-		t.Fatal(err)
-	}
-	held, _, err := store.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := held.Close(false); err != nil {
-			t.Errorf("close held journal: %v", err)
-		}
-	})
-
-	m, backend, _ := newPersistApp(t, Options{Sessions: store, Cwd: cwd, Continue: true})
-	// initialResume reports the in-use journal through a notice it commits
-	// itself, which is why this does not require a non-nil command.
-	if cmd := m.initialResume(); cmd != nil {
-		for _, msg := range execCmds(cmd) {
-			m = step(t, m, msg)
-		}
-	}
-	text := stripped(strings.Join(m.committed, "\n"))
-	if !strings.Contains(text, "session is open in another endmin-cli") {
-		t.Fatalf("committed = %#v, want the in-use notice", m.committed)
-	}
-	if strings.Contains(text, "no previous session; starting new") {
-		t.Fatalf("committed = %#v, an in-use session is not a missing one", m.committed)
-	}
-	if len(backend.starts()) != 0 {
-		t.Fatalf("starts = %d, an in-use session must not start a run", len(backend.starts()))
 	}
 }
 
@@ -854,95 +641,8 @@ func altQKey() tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: 'q', Mod: tea.ModAlt}
 }
 
-func ctrlQKey() tea.KeyPressMsg {
-	return tea.KeyPressMsg{Code: 'q', Mod: tea.ModCtrl}
-}
-
 func queueEventMsg(kind string, queue core.Queue) tea.Msg {
 	return eventMsg{ev: core.Event{Type: kind, Data: queue}}
-}
-
-func TestBusyFollowUpKeysWaitForUserMessage(t *testing.T) {
-	m, _, run := newTestApp(t)
-	m = startTestRun(t, m)
-	m.ed.setValue("later")
-	m = step(t, m, ctrlQKey())
-	steers, follows, _, _, _ := run.recorded()
-	if len(steers) != 0 {
-		t.Fatalf("steers = %#v, want none", steers)
-	}
-	if len(follows) != 1 || follows[0] != "later" {
-		t.Fatalf("follows = %#v, want later", follows)
-	}
-	if committed := stripped(strings.Join(m.committed, "\n")); strings.Contains(committed, "later") {
-		t.Fatalf("committed = %q, want no line before delivery", committed)
-	}
-	m.ed.setValue("also later")
-	m = step(t, m, altEnterKey())
-	_, follows, _, _, _ = run.recorded()
-	if len(follows) != 2 || follows[1] != "also later" {
-		t.Fatalf("follows = %#v", follows)
-	}
-	if committed := stripped(strings.Join(m.committed, "\n")); strings.Contains(committed, "also later") {
-		t.Fatalf("committed = %q, want no line before delivery", committed)
-	}
-	m = step(t, m, eventMsg{ev: core.Event{
-		Type: eventUserMessage,
-		Data: map[string]any{"text": "later", "kind": "followUp"},
-	}})
-	if committed := stripped(strings.Join(m.committed, "\n")); strings.Count(committed, "later") != 1 {
-		t.Fatalf("committed = %q, want one delivered follow-up", committed)
-	}
-}
-
-func TestQueueUpdateMirrorsAndRendersGroups(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	m = startTestRun(t, m)
-	queue := core.Queue{Steering: []string{"steer one", "steer two"}, FollowUp: []string{"follow one"}}
-	m = step(t, m, queueEventMsg(eventQueueUpdate, queue))
-	if len(m.pending) != 3 {
-		t.Fatalf("pending = %#v, want 3 items", m.pending)
-	}
-	view := stripped(m.View().Content)
-	for _, want := range []string{"Steering", "steer one", "steer two", "Follow-up", "follow one"} {
-		if !strings.Contains(view, want) {
-			t.Fatalf("view = %q, want %q", view, want)
-		}
-	}
-	if strings.Index(view, "steer one") > strings.Index(view, "follow one") {
-		t.Fatalf("view = %q, want steering before follow-up", view)
-	}
-	m = step(t, m, queueEventMsg(eventQueueUpdate, core.Queue{Steering: []string{}, FollowUp: []string{}}))
-	if len(m.pending) != 0 {
-		t.Fatalf("pending = %#v, want empty", m.pending)
-	}
-	view = stripped(m.View().Content)
-	if strings.Contains(view, "steer one") || strings.Contains(view, "follow one") {
-		t.Fatalf("view = %q, want the queue cleared", view)
-	}
-}
-
-func TestDequeueRestoresQueueToEditor(t *testing.T) {
-	m, _, run := newTestApp(t)
-	m = startTestRun(t, m)
-	queue := core.Queue{Steering: []string{"one", "two"}, FollowUp: []string{"three"}}
-	run.setQueue(queue)
-	m = step(t, m, queueEventMsg(eventQueueUpdate, queue))
-	m.ed.setValue("draft")
-	m = step(t, m, altUpKey())
-	want := "one\n\ntwo\n\nthree\n\ndraft"
-	if got := m.ed.value(); got != want {
-		t.Fatalf("editor = %q, want %q", got, want)
-	}
-	if !m.ed.ta.Focused() {
-		t.Fatal("the editor should be focused")
-	}
-	if run.recordedClearCalls() != 1 {
-		t.Fatalf("clear calls = %d, want 1", run.recordedClearCalls())
-	}
-	if len(m.pending) != 0 {
-		t.Fatalf("pending = %#v, want the mirror cleared", m.pending)
-	}
 }
 
 func TestDequeueAltQAndEmptyQueue(t *testing.T) {

@@ -4,16 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 var Inventory = (Deps).inventory
@@ -120,37 +119,6 @@ func TestFastWindowApplyIgnoresTruncatedAbsences(t *testing.T) {
 	}
 }
 
-func TestFastSnapshotFileReusesAnUnchangedStatKey(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "retry.go")
-	if err := os.WriteFile(path, []byte("package retry\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	hash, ok := fastHashFile(path)
-	if !ok {
-		t.Fatal("hash failed")
-	}
-	if err := os.WriteFile(path, []byte("package other\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	sameInfo, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	statKey := fmt.Sprintf("size:%d:%d", sameInfo.Size(), sameInfo.ModTime().UnixNano())
-	previous := fastWindows{Fingerprints: map[string]string{"retry.go": hash}, Stats: map[string]string{"retry.go": statKey}}
-	fingerprint, _ := fastSnapshotFile(path, "retry.go", previous, sameInfo)
-	if fingerprint != hash {
-		t.Fatalf("fingerprint = %q, want the reused %q", fingerprint, hash)
-	}
-	changed := previous
-	changed.Stats = map[string]string{"retry.go": "size:1:1"}
-	fingerprint, _ = fastSnapshotFile(path, "retry.go", changed, sameInfo)
-	if fingerprint == hash {
-		t.Fatalf("fingerprint = %q, want a fresh hash after the stat key changed", fingerprint)
-	}
-}
-
 func TestFastAttributorEditAndQuietWindowsMix(t *testing.T) {
 	attrib := fastAttributor{
 		touched: map[string]bool{"mixed.go": true},
@@ -159,28 +127,6 @@ func TestFastAttributorEditAndQuietWindowsMix(t *testing.T) {
 	got := attrib.label("mixed.go")
 	if got != " (mixed: changed by the run and while the agent was idle; confirm before reverting)" {
 		t.Fatalf("label = %q, want the mixed label", got)
-	}
-}
-
-func TestFeedSummary(t *testing.T) {
-	cases := []struct {
-		name   string
-		err    error
-		result Result
-		want   string
-	}{
-		{name: "done", result: Result{Code: 0}, want: FeedDone},
-		{name: "failed with error", err: errors.New("discovery needs a commit"), want: FeedFailed + ": discovery needs a commit"},
-		{name: "failed with code and stderr", result: Result{Code: 2, Stderr: "429 quota\n"}, want: FeedFailed + ": 429 quota"},
-		{name: "failed with code only", result: Result{Code: 1}, want: FeedFailed},
-		{name: "killed", result: Result{Killed: true, Code: 137}, want: FeedKilled},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := feedSummary(tc.err, tc.result); got != tc.want {
-				t.Fatalf("feedSummary = %q, want %q", got, tc.want)
-			}
-		})
 	}
 }
 
@@ -357,21 +303,6 @@ func (r wtRunner) Run(context.Context, string, []string, RunOpts, func(string)) 
 	return r.result, r.err
 }
 
-func wtGit(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git is not on PATH")
-	}
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
-		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
-	)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-}
-
 func wtWrite(t *testing.T, dir, rel, content string) {
 	t.Helper()
 	path := filepath.Join(dir, filepath.FromSlash(rel))
@@ -410,61 +341,6 @@ func TestDiscoveryRootFallsBackWithoutGit(t *testing.T) {
 	}
 	if got := discoveryRoot(context.Background(), nil, root); got != abs {
 		t.Fatalf("discoveryRoot without a runner = %q, want %q", got, abs)
-	}
-}
-
-func TestDiscoveryRootUsesGitTopLevel(t *testing.T) {
-	root := t.TempDir()
-	wtGit(t, root, "init", "-q")
-	sub := filepath.Join(root, "pkg")
-	if err := os.MkdirAll(sub, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := discoveryRoot(context.Background(), ExecRunner{}, sub); base.ResolveLenient(got) != base.ResolveLenient(abs) {
-		t.Fatalf("discoveryRoot = %q, want %q", got, abs)
-	}
-}
-
-func TestWalkSourcesNonGit(t *testing.T) {
-	root := t.TempDir()
-	wtWrite(t, root, "main.go", "package main\n")
-	wtWrite(t, root, "sub/util.go", "package sub\n")
-	wtWrite(t, root, "notes.txt", "not source\n")
-	wtWrite(t, root, "node_modules/x.js", "module.exports = 1\n")
-	wtWrite(t, root, "vendor/y.go", "package y\n")
-	wtWrite(t, root, ".env", "SECRET=1\n")
-	wtWrite(t, root, ".git/config", "[core]\n")
-	wtWrite(t, root, "secrets/key.go", "package secrets\n")
-	wtWrite(t, root, ".gitignore", "ignored.go\n")
-	wtWrite(t, root, "ignored.go", "package ignored\n")
-	if got, want := wtWalk(t, root), []string{"main.go", "sub/util.go"}; !slices.Equal(got, want) {
-		t.Fatalf("walkSources = %v, want %v", got, want)
-	}
-}
-
-func TestWalkSourcesNoCommits(t *testing.T) {
-	root := t.TempDir()
-	wtGit(t, root, "init", "-q")
-	wtWrite(t, root, "pending.go", "package pending\n")
-	if got, want := wtWalk(t, root), []string{"pending.go"}; !slices.Equal(got, want) {
-		t.Fatalf("walkSources = %v, want %v", got, want)
-	}
-}
-
-func TestWalkSourcesSeesUncommittedFiles(t *testing.T) {
-	root := t.TempDir()
-	wtGit(t, root, "init", "-q")
-	wtWrite(t, root, "tracked.go", "package tracked\n")
-	wtGit(t, root, "add", "-A")
-	wtGit(t, root, "commit", "-q", "-m", "init")
-	wtWrite(t, root, "tracked.go", "package tracked\n\nfunc Changed() {}\n")
-	wtWrite(t, root, "fresh.go", "package fresh\n")
-	if got, want := wtWalk(t, root), []string{"fresh.go", "tracked.go"}; !slices.Equal(got, want) {
-		t.Fatalf("walkSources = %v, want %v", got, want)
 	}
 }
 

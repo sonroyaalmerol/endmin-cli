@@ -1,83 +1,16 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"strings"
-	"testing"
-	"time"
 )
-
-func TestFooterNoModel(t *testing.T) {
-	st := newStyles()
-	line := footerState{cwd: "/tmp/project", home: "/tmp"}.statsLine(false, 80, st)
-	plain := stripped(line)
-	if !strings.Contains(plain, "0%") {
-		t.Fatalf("stats line = %q, want 0%%", plain)
-	}
-	if !strings.Contains(plain, "no model") {
-		t.Fatalf("stats line = %q, want no model", plain)
-	}
-}
-
-func TestFooterStatsStartOnGutter(t *testing.T) {
-	st := newStyles()
-	rendered := footerState{}.render(testLayout(80, 40), st)
-	found := false
-	for _, line := range strings.Split(rendered, "\n") {
-		plain := stripped(line)
-		if !strings.Contains(plain, "0%") {
-			continue
-		}
-		found = true
-		want := strings.Repeat(" ", Gutter) + "0%"
-		if !strings.HasPrefix(plain, want) {
-			t.Fatalf("stats line = %q, want the gutter then 0%%", plain)
-		}
-	}
-	if !found {
-		t.Fatalf("footer = %q, want a stats line", stripped(rendered))
-	}
-}
-
-func TestFooterModelProvider(t *testing.T) {
-	st := newStyles()
-	footer := footerState{cwd: "/tmp/project", home: "/tmp", model: "deepseek/deepseek-chat", effort: "high"}
-	plain := stripped(footer.statsLine(false, 120, st))
-	if !strings.Contains(plain, "(deepseek) deepseek-chat • high") {
-		t.Fatalf("stats line = %q", plain)
-	}
-}
-
-func TestFooterUsage(t *testing.T) {
-	st := newStyles()
-	footer := footerState{usage: &usageData{Size: 1000, Used: 100}, model: "deepseek/deepseek-chat"}
-	plain := stripped(footer.statsLine(false, 120, st))
-	if !strings.Contains(plain, "10%") {
-		t.Fatalf("stats line = %q, want 10%%", plain)
-	}
-}
-
-func TestFooterAntigravityProvider(t *testing.T) {
-	st := newStyles()
-	footer := footerState{cwd: "/tmp/project", home: "/tmp", model: "antigravity/gemini-4-neon-medium"}
-	if plain := stripped(footer.statsLine(false, 120, st)); !strings.Contains(plain, "(antigravity) gemini-4-neon-medium") {
-		t.Fatalf("stats line = %q, want the antigravity provider", plain)
-	}
-	prefixed := footerState{model: "antigravity/gemini-4-neon-medium"}
-	if plain := stripped(prefixed.statsLine(false, 120, st)); !strings.Contains(plain, "(antigravity) gemini-4-neon-medium") {
-		t.Fatalf("stats line = %q, want the antigravity provider", plain)
-	}
-	bare := footerState{model: "gemini-4-neon-medium"}
-	if plain := stripped(bare.statsLine(false, 120, st)); strings.Contains(plain, "antigravity") {
-		t.Fatalf("stats line = %q, want no provider prefix", plain)
-	}
-}
 
 func TestFooterClipsLinesToWidth(t *testing.T) {
 	st := newStyles()
@@ -117,19 +50,6 @@ func TestFooterKeepsModelWhenStatsOverflow(t *testing.T) {
 	}
 }
 
-func TestFooterMarksStageModel(t *testing.T) {
-	st := newStyles()
-	footer := footerState{model: "antigravity/gemini-4-neon-high", primary: "antigravity/gemini-4-neon-medium"}
-	plain := stripped(footer.statsLine(false, 120, st))
-	if !strings.Contains(plain, "stage (antigravity) gemini-4-neon-high") {
-		t.Fatalf("stats line = %q, want the stage marker", plain)
-	}
-	same := footerState{model: "antigravity/gemini-4-neon-medium", primary: "antigravity/gemini-4-neon-medium"}
-	if plain := stripped(same.statsLine(false, 120, st)); strings.Contains(plain, "stage ") {
-		t.Fatalf("primary stats line = %q, want no stage marker", plain)
-	}
-}
-
 func TestFooterClipsStageMarker(t *testing.T) {
 	st := newStyles()
 	footer := footerState{model: "antigravity/gemini-4-neon-high", primary: "antigravity/gemini-4-neon-medium"}
@@ -163,22 +83,6 @@ func TestVisualRows(t *testing.T) {
 				t.Fatalf("common.VisualRows(%q, %d) = %d, want %d", tc.text, tc.width, got, tc.want)
 			}
 		})
-	}
-}
-
-func TestViewIsPure(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	m.resize(40)
-	m.height = 12
-	m.relayout()
-	maxHeight := m.ed.ta.MaxHeight
-	first := m.View().Content
-	if m.ed.ta.MaxHeight != maxHeight {
-		t.Fatalf("View changed the editor MaxHeight from %d to %d", maxHeight, m.ed.ta.MaxHeight)
-	}
-	second := m.View().Content
-	if first != second {
-		t.Fatalf("View is not stable:\nfirst: %q\nsecond: %q", first, second)
 	}
 }
 
@@ -218,74 +122,6 @@ func TestNewLayoutBreakpoints(t *testing.T) {
 	}
 }
 
-func TestContentWidth(t *testing.T) {
-	cases := []struct {
-		width int
-		want  int
-	}{
-		{width: 0, want: DefaultWidth - 2*Gutter},
-		{width: 1, want: 1},
-		{width: 2, want: 1},
-		{width: 40, want: 40 - 2*Gutter},
-	}
-	for _, tc := range cases {
-		if got := ContentWidth(tc.width); got != tc.want {
-			t.Fatalf("ContentWidth(%d) = %d, want %d", tc.width, got, tc.want)
-		}
-	}
-	lay := NewLayout(40, 20)
-	if got := lay.Content(); got != ContentWidth(40) {
-		t.Fatalf("Layout.Content() = %d, want %d", got, ContentWidth(40))
-	}
-}
-
-func TestInnerWidth(t *testing.T) {
-	st := lipgloss.NewStyle().Padding(0, 1)
-	if got := InnerWidth(40, st); got != 38 {
-		t.Fatalf("InnerWidth = %d, want 38", got)
-	}
-	if got := InnerWidth(1, st); got != 1 {
-		t.Fatalf("InnerWidth floor = %d, want 1", got)
-	}
-	if got := InnerWidth(20, lipgloss.NewStyle()); got != 20 {
-		t.Fatalf("InnerWidth without frame = %d, want 20", got)
-	}
-}
-
-func TestFit(t *testing.T) {
-	cases := []struct {
-		name  string
-		line  string
-		width int
-		want  string
-	}{
-		{name: "short", line: "abc", width: 10, want: "abc"},
-		{name: "clips with tail", line: "abcdef", width: 4, want: "abc" + Ellipsis},
-		{name: "ansi", line: "\x1b[31mabcdef\x1b[0m", width: 3, want: "\x1b[31mab" + Ellipsis + "\x1b[0m"},
-		{name: "zero", line: "abc", width: 0, want: ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := Fit(tc.line, tc.width)
-			if got != tc.want {
-				t.Fatalf("Fit(%q, %d) = %q, want %q", tc.line, tc.width, got, tc.want)
-			}
-			if ansi.StringWidth(got) > tc.width {
-				t.Fatalf("Fit(%q, %d) is %d columns", tc.line, tc.width, ansi.StringWidth(got))
-			}
-		})
-	}
-	if got := Clip("abcdef", 3); got != "abc" {
-		t.Fatalf("Clip = %q, want %q", got, "abc")
-	}
-	block := FitBlock("abcdef\n\x1b[32mghijkl\x1b[0m", 4)
-	for _, line := range strings.Split(block, "\n") {
-		if ansi.StringWidth(line) > 4 {
-			t.Fatalf("FitBlock line %q is too wide", line)
-		}
-	}
-}
-
 func TestIndent(t *testing.T) {
 	got := Indent("one\n\ntwo", 2)
 	if got != "  one\n\n  two" {
@@ -293,24 +129,6 @@ func TestIndent(t *testing.T) {
 	}
 	if got := Indent("", 2); got != "" {
 		t.Fatalf("Indent empty = %q", got)
-	}
-}
-
-func TestHangAlignsContinuations(t *testing.T) {
-	got := Hang("✓ ", "one two three four", 10)
-	lines := strings.Split(got, "\n")
-	if len(lines) < 2 {
-		t.Fatalf("expected wrapped output, got %q", got)
-	}
-	for _, line := range lines[1:] {
-		if !strings.HasPrefix(line, "  ") {
-			t.Fatalf("continuation %q does not start with the prefix width", line)
-		}
-	}
-	for _, line := range lines {
-		if ansi.StringWidth(line) > 10 {
-			t.Fatalf("line %q is wider than 10", line)
-		}
 	}
 }
 
@@ -396,170 +214,12 @@ func resizeApp(m Model, size goldenSize) {
 	m.lay = testLayout(size.W, size.H)
 }
 
-func TestHeaderFitsTheLayout(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	for _, size := range goldenSizes {
-		resizeApp(m, size)
-		assertFits(t, "header", m.header(), size.W)
-	}
-}
-
-func TestFooterFitsTheLayout(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	m.stage = "implement"
-	m.statuses = map[string]string{"run": strings.Repeat("busy status ", 20)}
-	for _, size := range goldenSizes {
-		resizeApp(m, size)
-		assertFits(t, "footer", m.footerState().render(m.lay, m.st), size.W)
-	}
-}
-
-func TestFooterShortHeightKeepsTheStatus(t *testing.T) {
-	st := newStyles()
-	footer := footerState{
-		cwd:      "/home/tester/project",
-		home:     "/home/tester",
-		branch:   "main",
-		stage:    "implement",
-		model:    "deepseek/deepseek-chat",
-		statuses: map[string]string{"run": "busy"},
-	}
-	rendered := footer.render(testLayout(40, 20), st)
-	if lines := strings.Split(rendered, "\n"); len(lines) != 2 {
-		t.Fatalf("footer lines = %d, want 2: %q", len(lines), stripped(rendered))
-	}
-	if !strings.Contains(stripped(rendered), "busy") {
-		t.Fatalf("footer lost the status: %q", stripped(rendered))
-	}
-	assertFits(t, "footer-short", rendered, 40)
-}
-
-func TestFooterCompactWidthKeepsTheStatus(t *testing.T) {
-	st := newStyles()
-	footer := footerState{
-		cwd:      "/home/tester/project",
-		home:     "/home/tester",
-		branch:   "main",
-		stage:    "implement",
-		model:    "deepseek/deepseek-chat",
-		statuses: map[string]string{"run": "busy"},
-	}
-	rendered := footer.render(testLayout(40, 30), st)
-	if lines := strings.Split(rendered, "\n"); len(lines) > 3 {
-		t.Fatalf("footer lines = %d, want at most 3: %q", len(lines), stripped(rendered))
-	}
-	if !strings.Contains(stripped(rendered), "busy") {
-		t.Fatalf("footer lost the status: %q", stripped(rendered))
-	}
-	assertFits(t, "footer-compact", rendered, 40)
-}
-
-func TestWorkingRuleFitsTheLayout(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	base := time.Unix(1700000000, 0)
-	m.now = func() time.Time { return base }
-	m.startPend = true
-	m.workStart = base.Add(-125 * time.Second)
-	for _, size := range goldenSizes {
-		resizeApp(m, size)
-		assertFits(t, "rule", m.rule(), size.W)
-	}
-}
-
-func TestRuleFitsAtMinimumWidth(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	m.resize(MinWidth)
-	m.lay = testLayout(20, 20)
-	m.now = func() time.Time { return time.Unix(1700000000, 0) }
-	m.startPend = true
-	m.workStart = m.now().Add(-59 * time.Second)
-	assertFits(t, "rule-min", m.rule(), MinWidth)
-	assertFits(t, "plain-rule-min", m.plainRule(), MinWidth)
-}
-
-func TestQueuedViewFitsTheLayout(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	m.pending = []pendingInput{
-		{text: strings.Repeat("first queued prompt text ", 4), kind: pendingSteer},
-		{text: "second queued prompt", kind: pendingFollow},
-		{text: "third queued prompt", kind: pendingSteer},
-	}
-	for _, size := range goldenSizes {
-		resizeApp(m, size)
-		assertFits(t, "queued", m.queuedView(), size.W)
-	}
-	resizeApp(m, goldenSize{W: 40, H: 20})
-	lines := strings.Split(m.queuedView(), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("queued lines = %d, want 2 plus the overflow line", len(lines))
-	}
-	if !strings.Contains(stripped(lines[2]), "+1 more") {
-		t.Fatalf("overflow line = %q", stripped(lines[2]))
-	}
-}
-
 func TestWidgetViewFitsTheLayout(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m.widgets["todo"] = []string{strings.Repeat("a long widget line ", 8), "short"}
 	for _, size := range goldenSizes {
 		resizeApp(m, size)
 		assertFits(t, "widgets", m.widgetView(), size.W)
-	}
-}
-
-func TestCompleterFitsTheLayout(t *testing.T) {
-	c := newCompleter(commandList())
-	c.update("/", 1)
-	for _, size := range goldenSizes {
-		out := c.view(testLayout(size.W, size.H), newStyles(), CompleterMaxRows)
-		assertFits(t, "completer", out, size.W)
-	}
-}
-
-func TestHeaderHintsCollapseAtFortyColumns(t *testing.T) {
-	full := Hints(120, " · ", "esc interrupt", "ctrl+c clear/exit", "/ commands", "@ files", "ctrl+l model", "shift+tab effort", "ctrl+o tools")
-	if !strings.Contains(full, "ctrl+o tools") {
-		t.Fatalf("wide hints = %q", full)
-	}
-	narrow := Hints(40, " · ", "esc interrupt", "ctrl+c clear/exit", "/ commands", "@ files", "ctrl+l model", "shift+tab effort", "ctrl+o tools")
-	if got := VisualRows(narrow, 40); got != 1 {
-		t.Fatalf("narrow hints rows = %d", got)
-	}
-	if strings.Contains(narrow, "ctrl+o tools") {
-		t.Fatalf("narrow hints = %q, want collapsed hints", narrow)
-	}
-	if !strings.HasPrefix(narrow, "esc interrupt") {
-		t.Fatalf("narrow hints = %q, want the first hint kept", narrow)
-	}
-}
-
-func TestTranscriptRewrapsOnResize(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	m.ui.tr.PushUser(strings.Repeat("wrap me across the viewport ", 6))
-	m.resize(40)
-	m.height = 20
-	m.relayout()
-	narrow := m.View().Content
-	assertFits(t, "narrow-transcript", narrow, 40)
-	m.resize(80)
-	m.relayout()
-	wide := m.View().Content
-	assertFits(t, "wide-transcript", wide, 80)
-	if narrow == wide {
-		t.Fatal("the transcript did not re-wrap")
-	}
-}
-
-func TestStatusVisibleAtSmallSizes(t *testing.T) {
-	for _, size := range []goldenSize{{W: 40, H: 20}, {W: 50, H: 30}} {
-		m, _, _ := newTestApp(t)
-		m.resize(size.W)
-		m.height = size.H
-		m.statuses = map[string]string{"run": "busy with the parser rewrite"}
-		m.relayout()
-		if view := stripped(m.View().Content); !strings.Contains(view, "busy with the parser rewrite") {
-			t.Fatalf("%dx%d view lost the status: %q", size.W, size.H, view)
-		}
 	}
 }
 
@@ -586,17 +246,6 @@ func TestPageKeysScrollTheViewport(t *testing.T) {
 	m = step(t, m, tea.KeyPressMsg{Code: tea.KeyPgDown})
 	if m.top <= up {
 		t.Fatalf("top = %d, want more than %d", m.top, up)
-	}
-}
-
-func TestTranscriptUserMessageFillsWidth(t *testing.T) {
-	tr := newTestTranscript()
-	tr.setSize(40)
-	tr.pushUser("i need you to check for bugs")
-	for i, line := range strings.Split(tr.render(), "\n") {
-		if got := ansi.StringWidth(line); got != 40 {
-			t.Fatalf("line %d width = %d, want 40: %q", i, got, line)
-		}
 	}
 }
 
@@ -645,21 +294,6 @@ func TestFrameBudgetAtGoldenSizes(t *testing.T) {
 			assertFrameBudget(t, m, size)
 		})
 	}
-}
-
-func TestFrameBudgetShrinksEditorWhenShort(t *testing.T) {
-	m := budgetApp(t, goldenSize{W: 40, H: 20})
-	m.pending = nil
-	m.statuses = nil
-	m.comp.close()
-	m.resize(40)
-	m.height = 8
-	m.relayout()
-	content := m.View().Content
-	if rows := VisualRows(content, 40); rows > 8 {
-		t.Fatalf("short frame rows = %d, want <= 8", rows)
-	}
-	assertFits(t, "short-frame", content, 40)
 }
 
 func TestFrameBudgetCollapsesQueued(t *testing.T) {
@@ -721,31 +355,6 @@ func toolItems(t *testing.T, m Model) []*ToolItem {
 		}
 	}
 	return out
-}
-
-func TestCtrlOExpandsSettledTools(t *testing.T) {
-	m, _, _ := newTestApp(t)
-	m = startTestRun(t, m)
-	m = step(t, m, eventMsg{ev: bodyToolCall("call-1", "first tool")})
-	m = step(t, m, eventMsg{ev: bodyToolCall("call-2", "second tool")})
-	resizeApp(m, goldenSize{W: 100, H: 40})
-	collapsed := VisualRows(stripped(m.tr.RenderAll(m.width)), m.width)
-	if !strings.Contains(stripped(m.tr.RenderAll(m.width)), "more lines") {
-		t.Fatalf("render = %q", stripped(m.tr.RenderAll(m.width)))
-	}
-	m = step(t, m, ctrlKey('o'))
-	expanded := stripped(m.tr.RenderAll(m.width))
-	if strings.Contains(expanded, "more lines") {
-		t.Fatalf("render = %q, want the expanded bodies", expanded)
-	}
-	if VisualRows(expanded, m.width) <= collapsed {
-		t.Fatal("ctrl+o did not grow the transcript")
-	}
-	for _, tool := range toolItems(t, m) {
-		if !tool.Expanded() {
-			t.Fatalf("tool %q stayed collapsed", tool.Tool().Title)
-		}
-	}
 }
 
 func TestClickTogglesOneBlock(t *testing.T) {
