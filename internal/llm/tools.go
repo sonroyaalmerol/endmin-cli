@@ -418,6 +418,9 @@ func bashTool(w workspace) Tool {
 			if strings.TrimSpace(parsed.Command) == "" {
 				return "", errors.New("the command is empty")
 			}
+			if segment, discards := discardingGit(parsed.Command); discards {
+				return "", fmt.Errorf(discardRefusal, segment)
+			}
 			notices, deny := ShellGuardCheck(w.guard, parsed.Command)
 			if deny {
 				return "", errors.New(strings.Join(notices, "\n"))
