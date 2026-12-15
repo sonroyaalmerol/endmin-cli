@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -101,21 +102,25 @@ func TestNewSessionAppliesConfiguration(t *testing.T) {
 	if calls := fake.ModeCalls(); len(calls) != 1 || calls[0].ModeID != "plan" {
 		t.Fatalf("mode calls = %+v", calls)
 	}
-	configIDs := map[string]bool{}
+	// The agent offers the base model and its effort as two settings, so the
+	// effort variant becomes both; the explicit effort is applied last and wins.
+	var configs []string
 	for _, call := range fake.ConfigCalls() {
-		configIDs[call.ConfigID] = true
+		configs = append(configs, call.ConfigID+"="+call.Value)
 	}
-	if configIDs["model"] {
-		t.Fatalf("a suffixed model must not use set_config_option: %+v", fake.ConfigCalls())
+	if !slices.Equal(configs, []string{"model=gemini-4-neon", "thought_level=low", "thought_level=high"}) {
+		t.Fatalf("config calls = %q", configs)
 	}
-	if !configIDs["thought_level"] {
-		t.Fatalf("config calls = %+v", fake.ConfigCalls())
+	if calls := fake.ModelCalls(); len(calls) != 0 {
+		t.Fatalf("model calls = %+v, want the config option used instead", calls)
 	}
-	if calls := fake.ModelCalls(); len(calls) != 1 || calls[0].ModelID != "gemini-4-neon-low" {
-		t.Fatalf("model calls = %+v", calls)
-	}
-	if session.Mode() != "plan" || session.Model() != "gemini-4-neon-low" || session.Effort() != "high" {
+	if session.Mode() != "plan" || session.Model() != "gemini-4-neon" || session.Effort() != "high" {
 		t.Fatalf("session config = %s %s %s", session.Mode(), session.Model(), session.Effort())
+	}
+	for model, want := range map[string]bool{"gemini-4-neon": true, "gemini-4-neon-low": true, "gemini-9-none": false} {
+		if session.Offers(model) != want {
+			t.Errorf("Offers(%q) = %v, want %v", model, !want, want)
+		}
 	}
 	if session.Models() == nil || len(session.Models().AvailableModels) == 0 {
 		t.Fatal("models not exposed")

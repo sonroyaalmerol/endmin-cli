@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -355,7 +356,7 @@ func (r *agyRunner) RunCommand(ctx context.Context, name string, args []string) 
 func TestAgyModelsRunsTheCommandOnce(t *testing.T) {
 	runner := &agyRunner{out: CommandOutput{Stdout: agyListing}}
 	models, err := AgyModels(context.Background(), runner)
-	if err != nil || len(models) != 2 || models[0].Key() != "antigravity/gemini-4-hydrogen-low" || models[1].ID != "gemini-4-carbon-medium" {
+	if err != nil || len(models) != 2 || models[0].Key() != "antigravity/gemini-4-hydrogen" || models[1].ID != "gemini-4-carbon" {
 		t.Fatalf("AgyModels = (%+v, %v)", models, err)
 	}
 	if runner.calls != 1 {
@@ -1131,5 +1132,38 @@ func TestBlockIndexCap(t *testing.T) {
 	}
 	if !strings.HasPrefix(index, SkillIndexHeader) {
 		t.Fatalf("index = %q", index)
+	}
+}
+
+func TestParseAgyModelsFoldsEffortVariantsIntoOneModel(t *testing.T) {
+	listing := strings.Join([]string{
+		"gemini-4-neon-high\tGemini 4 Neon (High)",
+		"gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+		"gemini-4-neon-low\tGemini 4 Neon (Low)",
+		"gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+		// The id ends like an effort but the name does not say so: it is a
+		// model of its own.
+		"tiny-max\tTiny Max",
+		"claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)",
+	}, "\n")
+	models := ParseAgyModels(listing)
+	got := make([]string, 0, len(models))
+	for _, model := range models {
+		got = append(got, fmt.Sprintf("%s|%s|%s", model.ID, model.Name, strings.Join(model.Efforts, ",")))
+	}
+	want := []string{
+		"gemini-4-neon|Gemini 4 Neon|low,high,xhigh",
+		"gemini-pro-orchestrator-neon|Orchestrator (Neon)|",
+		"tiny-max|Tiny Max|",
+		"claude-opus-5-5|Claude Opus 5.5|medium",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("models = %q, want %q", got, want)
+	}
+	neon := models[0]
+	for id, want := range map[string]bool{"gemini-4-neon": true, "gemini-4-neon-xhigh": true, "gemini-4-neon-medium": false, "gemini-4-neo": false} {
+		if neon.Matches(id) != want {
+			t.Errorf("Matches(%q) = %v, want %v", id, !want, want)
+		}
 	}
 }

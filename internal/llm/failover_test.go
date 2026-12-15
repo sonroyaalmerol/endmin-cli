@@ -373,8 +373,12 @@ func TestNewSetKeepsWorkerOrderAndKeysAntigravity(t *testing.T) {
 	if !set.WorkerListed("zai/glm") || !set.WorkerListed("anthropic/claude") || set.WorkerListed("antigravity/gemini-x") || set.WorkerListed("orphan") {
 		t.Fatalf("WorkerListed mismatch: %q", set.WorkerKeys())
 	}
-	if !set.AgyListed("gemini-x") || !set.AgyListed("antigravity/gemini-y") || set.AgyListed("zai/glm") || set.AgyListed("") {
-		t.Fatalf("AgyListed mismatch: %q", set.AgyKeys())
+	variants := llm.NewModelSet(nil, nil, []spec.Model{{Provider: "antigravity", ID: "gemini-4-neon", Efforts: []string{"high"}}}, nil)
+	if model, err := variants.Resolve("antigravity/gemini-4-neon-high"); err != nil || model.ID != "gemini-4-neon-high" {
+		t.Fatalf("Resolve(effort variant) = %+v, %v; want the variant id kept", model, err)
+	}
+	if _, err := variants.Resolve("gemini-4-neon-low"); !errors.Is(err, llm.ErrModelNotListed) {
+		t.Fatalf("Resolve(unlisted effort) = %v, want not listed", err)
 	}
 	if got := full.Worker[0].Name; got != "GLM-5.4" {
 		t.Fatalf("the harness entry must keep its name: %+v", full.Worker[0])

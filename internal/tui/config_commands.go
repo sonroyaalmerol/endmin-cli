@@ -1,15 +1,16 @@
 package tui
 
 import (
-	"charm.land/bubbles/v2/key"
-	tea "charm.land/bubbletea/v2"
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"strconv"
 	"strings"
+
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -284,8 +285,8 @@ func validateSetting(key, value string, models []modelRow) (string, error) {
 	}
 	switch key {
 	case "default.effort":
-		if !slices.Contains(effortLevels, value) {
-			return "", fmt.Errorf("default.effort must be one of %s", strings.Join(effortLevels, ", "))
+		if !slices.Contains(spec.AgyEfforts, value) {
+			return "", fmt.Errorf("default.effort must be one of %s", strings.Join(spec.AgyEfforts, ", "))
 		}
 	}
 	return "", nil

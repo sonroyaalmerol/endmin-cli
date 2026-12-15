@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const listingLimit = 40
@@ -131,17 +132,19 @@ func (s ModelSet) WorkerListed(key string) bool {
 	return slices.Contains(s.WorkerKeys(), key)
 }
 
-func (s ModelSet) AgyListed(model string) bool {
-	return slices.Contains(s.AgyKeys(), model) || slices.Contains(s.AgyIDs(), model)
-}
-
 func (s ModelSet) Resolve(requested string) (spec.Model, error) {
 	requested = strings.TrimSpace(requested)
 	provider, id, keyed := strings.Cut(requested, "/")
 	var matches []spec.Model
+	if !keyed {
+		id = requested
+	}
 	for _, group := range [][]spec.Model{s.Worker, s.Agy} {
 		for _, m := range group {
-			if keyed && m.Provider == provider && m.ID == id || !keyed && m.ID == requested {
+			if (!keyed || m.Provider == provider) && m.Matches(id) {
+				// An effort variant keeps its id, so the effort it names
+				// reaches the worker.
+				m.ID = id
 				matches = append(matches, m)
 			}
 		}

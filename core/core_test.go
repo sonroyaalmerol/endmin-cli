@@ -333,15 +333,9 @@ func TestSetModelAndEffort(t *testing.T) {
 		for _, call := range fake.ConfigCalls() {
 			seen[call.ConfigID] = call.Value
 		}
-		if seen["thought_level"] != "medium" {
-			return false
-		}
-		for _, call := range fake.ModelCalls() {
-			if call.ModelID == "gemini-4-neon-low" {
-				return true
-			}
-		}
-		return seen["model"] == "gemini-4-neon-low"
+		// The effort variant is set as the base model plus its effort, and
+		// the effort chosen after it wins.
+		return seen["model"] == "gemini-4-neon" && seen["thought_level"] == "medium"
 	}, "the model and effort calls")
 }
 

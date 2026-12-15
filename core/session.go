@@ -5,17 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"io/fs"
-	"os"
-	"slices"
-	"strings"
-	"time"
 )
 
 type stageData struct {
@@ -222,22 +223,13 @@ func (h *Host) confirmModel(ctx context.Context, hr *hostRuntime, session *agent
 	if models == nil || models.CurrentModelID == model {
 		return nil
 	}
-	if len(models.AvailableModels) > 0 && !available(models, model) {
+	if !session.Offers(model) {
 		return llm.FailoverWith(llm.FailoverRejected, fmt.Errorf("model %q is not offered by the runtime", model))
 	}
 	if err := session.SetModel(ctx, model); err != nil {
 		return llm.FailoverWith(llm.FailoverRejected, err)
 	}
 	return nil
-}
-
-func available(models *acp.SessionModels, model string) bool {
-	for _, candidate := range models.AvailableModels {
-		if candidate.ModelID == model {
-			return true
-		}
-	}
-	return false
 }
 
 func (h *Host) closeSession(ctx context.Context, session *agent.Session) {

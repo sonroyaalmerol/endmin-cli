@@ -149,6 +149,7 @@ type ui struct {
 	stage       string
 	usage       *usageData
 	quota       []core.Quota
+	efforts     map[string][]string
 	quotaWarned map[string]int
 	quotaKey    string
 	workerModel string
@@ -341,6 +342,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.ui.modelsLoading = false
 		m.ui.rows = msg.rows
+		m.ui.efforts = msg.efforts
 		m.ui.models = rowsToModels(msg.rows)
 		m.ui.modelsErr = nil
 		if len(m.ui.models) == 0 {

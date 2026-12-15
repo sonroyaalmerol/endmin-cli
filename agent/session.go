@@ -13,6 +13,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type State int
@@ -411,6 +412,7 @@ func (s *Session) SetModel(ctx context.Context, model string) error {
 	configs := slices.Clone(s.configs)
 	models := s.models
 	s.mu.Unlock()
+	model, effort := effortVariant(configs, model)
 	if modelMethod(configs, models, model) == acp.MethodSessionSetModel {
 		if err := s.rt.proc.Agent.SetModel(ctx, s.id, model); err != nil {
 			return err
@@ -431,7 +433,54 @@ func (s *Session) SetModel(ctx context.Context, model string) error {
 		s.models.CurrentModelID = model
 	}
 	s.mu.Unlock()
+	if effort != "" {
+		return s.SetEffort(ctx, effort)
+	}
 	return nil
+}
+
+// effortVariant splits a model id such as gemini-4-neon-high into the base
+// model and its effort when the agent offers them as two settings, as agy
+// does with its model and thought_level options. An agent that offers the
+// variant id itself keeps it whole.
+func effortVariant(configs []acp.ConfigOption, model string) (string, string) {
+	base, effort := spec.SplitAgyEffort(model)
+	if effort == "" || configOffers(configs, "model", model) || !configOffers(configs, "model", base) || !configOffers(configs, "thought_level", effort) {
+		return model, ""
+	}
+	return base, effort
+}
+
+// Offers reports whether the agent can run model: as listed in its model
+// config option or its model list, or as an effort variant of a listed base.
+// An agent that lists no models offers whatever it is asked for.
+func (s *Session) Offers(model string) bool {
+	s.mu.Lock()
+	configs := slices.Clone(s.configs)
+	models := s.models
+	s.mu.Unlock()
+	listed := false
+	for _, config := range configs {
+		listed = listed || config.ID == "model" && len(config.Options) > 0
+	}
+	if models != nil && len(models.AvailableModels) > 0 {
+		listed = true
+		if slices.ContainsFunc(models.AvailableModels, func(m acp.SessionModel) bool { return m.ModelID == model }) {
+			return true
+		}
+	}
+	base, _ := effortVariant(configs, model)
+	return !listed || configOffers(configs, "model", base)
+}
+
+// configOffers reports whether the agent's config option id offers value.
+func configOffers(configs []acp.ConfigOption, id, value string) bool {
+	for _, config := range configs {
+		if config.ID == id && slices.ContainsFunc(config.Options, func(option acp.ConfigOptionValue) bool { return option.Value == value }) {
+			return true
+		}
+	}
+	return false
 }
 
 func modelMethod(configs []acp.ConfigOption, models *acp.SessionModels, model string) string {
@@ -487,6 +536,11 @@ func (s *Session) setConfigs(options []acp.ConfigOption) {
 		for i := range s.configs {
 			if s.configs[i].ID != update.ID {
 				continue
+			}
+			// An update that only moves the current value keeps the
+			// choices already known.
+			if len(update.Options) == 0 {
+				update.Options = s.configs[i].Options
 			}
 			s.configs[i] = update
 			found = true

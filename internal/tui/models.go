@@ -262,7 +262,13 @@ func (a *ui) loadModels() tea.Cmd {
 		if len(rows) > 0 {
 			joined = nil
 		}
-		return modelsMsg{gen: gen, rows: rows, err: joined}
+		efforts := map[string][]string{}
+		for _, model := range backendModels {
+			if len(model.Efforts) > 0 {
+				efforts[model.ID] = model.Efforts
+			}
+		}
+		return modelsMsg{gen: gen, rows: rows, efforts: efforts, err: joined}
 	}
 }
 
@@ -293,7 +299,8 @@ func (a *ui) refreshOpenModelLists() {
 }
 
 type modelsMsg struct {
-	gen  int
-	rows []modelRow
-	err  error
+	gen     int
+	rows    []modelRow
+	efforts map[string][]string
+	err     error
 }

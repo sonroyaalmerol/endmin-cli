@@ -55,6 +55,9 @@ type Model struct {
 	ID          string `json:"id"`
 	Name        string `json:"name,omitempty"`
 	Description string `json:"description,omitempty"`
+	// Efforts are the effort levels the model offers, when its provider
+	// lists them; empty means the usual ones.
+	Efforts []string `json:"efforts,omitempty"`
 }
 
 type State struct {
@@ -686,7 +689,7 @@ func (c *Core) Models(ctx context.Context) ([]Model, error) {
 	}
 	out := make([]Model, 0, len(models))
 	for _, model := range models {
-		out = append(out, Model{ID: model.Key(), Name: model.Name})
+		out = append(out, Model{ID: model.Key(), Name: model.Name, Efforts: model.Efforts})
 	}
 	return out, nil
 }

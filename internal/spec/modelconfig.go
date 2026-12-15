@@ -824,17 +824,53 @@ var (
 	ErrAntigravityDisabled = errors.New("agycatalog: " + DetailAntigravityDisabled)
 )
 
+// AgyEfforts are agy's effort levels, lowest first.
+var AgyEfforts = []string{"none", "low", "medium", "high", "xhigh", "max"}
+
+// SplitAgyEffort splits a trailing effort level off an agy model id:
+// gemini-4-neon-high is gemini-4-neon at high. An id without one comes back
+// whole with no effort.
+func SplitAgyEffort(id string) (base, effort string) {
+	cut := strings.LastIndexByte(id, '-')
+	if cut <= 0 || !slices.Contains(AgyEfforts, id[cut+1:]) {
+		return id, ""
+	}
+	return id[:cut], id[cut+1:]
+}
+
+// ParseAgyModels reads `agy models`. agy lists each effort level of a model
+// as its own id, "gemini-4-neon-high  Gemini 4 Neon (High)"; those collapse
+// into one model carrying its efforts, since effort is a setting of its own.
+// A suffix only counts when the display name names the same level, so a
+// model whose id merely ends like an effort keeps its id.
 func ParseAgyModels(stdout string) []Model {
 	var out []Model
-	seen := map[string]bool{}
+	index := map[string]int{}
 	for line := range strings.SplitSeq(stdout, "\n") {
 		id, name, ok := strings.Cut(strings.TrimRight(line, "\r"), "\t")
-		id = strings.TrimSpace(id)
-		if !ok || id == "" || strings.ContainsAny(id, " \t") || seen[id] {
+		id, name = strings.TrimSpace(id), strings.TrimSpace(name)
+		if !ok || id == "" || strings.ContainsAny(id, " \t") {
 			continue
 		}
-		seen[id] = true
-		out = append(out, Model{Provider: DriverProvider, ID: id, Name: strings.TrimSpace(name), ProviderName: AgyProviderName})
+		base, effort := SplitAgyEffort(id)
+		suffix := " (" + effort + ")"
+		if effort != "" && len(name) > len(suffix) && strings.EqualFold(name[len(name)-len(suffix):], suffix) {
+			name = name[:len(name)-len(suffix)]
+		} else {
+			base, effort = id, ""
+		}
+		at, seen := index[base]
+		if !seen {
+			at = len(out)
+			index[base] = at
+			out = append(out, Model{Provider: DriverProvider, ID: base, Name: name, ProviderName: AgyProviderName})
+		}
+		if effort != "" && !slices.Contains(out[at].Efforts, effort) {
+			out[at].Efforts = append(out[at].Efforts, effort)
+			slices.SortFunc(out[at].Efforts, func(a, b string) int {
+				return slices.Index(AgyEfforts, a) - slices.Index(AgyEfforts, b)
+			})
+		}
 	}
 	return out
 }

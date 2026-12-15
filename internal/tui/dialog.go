@@ -1,12 +1,14 @@
 package tui
 
 import (
+	"fmt"
+	"slices"
+	"strings"
+
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"strings"
 )
 
 const (
@@ -451,8 +453,14 @@ func (a *ui) openModelSelector() {
 	}
 }
 
+// effortChoices are the current model's effort levels when its provider
+// lists them, the usual ones otherwise, plus the active level if neither has
+// it.
 func (a *ui) effortChoices() []string {
 	choices := append([]string(nil), effortLevels...)
+	if listed := a.efforts[spec.NormalizeModelKey(a.model)]; len(listed) > 0 {
+		choices = slices.Clone(listed)
+	}
 	if a.effort == "" {
 		return choices
 	}

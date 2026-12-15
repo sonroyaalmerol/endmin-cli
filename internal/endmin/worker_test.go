@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -462,7 +463,7 @@ func TestWorkerModelsSkipConfiguredGlobs(t *testing.T) {
 	}
 	models, err := endmin.WorkerModels(context.Background(), cfg, t.TempDir(), nil)
 	workerMust(t, err)
-	if want := []spec.Model{{Provider: "zai", ID: "glm-5.4"}}; !slices.Equal(models, want) {
+	if want := []spec.Model{{Provider: "zai", ID: "glm-5.4"}}; !reflect.DeepEqual(models, want) {
 		t.Fatalf("models = %+v, want %+v", models, want)
 	}
 }

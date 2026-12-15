@@ -3,6 +3,7 @@ package spec
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -29,6 +30,19 @@ type Model struct {
 	ID           string `json:"id"`
 	Name         string `json:"name,omitempty"`
 	ProviderName string `json:"providerName,omitempty"`
+	// Efforts are the effort levels the model runs at, when its provider
+	// lists each level as its own model id, as agy does.
+	Efforts []string `json:"efforts,omitempty"`
+}
+
+// Matches reports whether id names this model, either directly or as one of
+// its effort variants, such as gemini-4-neon-high for gemini-4-neon.
+func (m Model) Matches(id string) bool {
+	if id == m.ID {
+		return true
+	}
+	base, effort := SplitAgyEffort(id)
+	return effort != "" && base == m.ID && slices.Contains(m.Efforts, effort)
 }
 
 func (m Model) Ref() ModelRef {
