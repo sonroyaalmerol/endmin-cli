@@ -2,14 +2,13 @@ package workflow
 
 import (
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"strings"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 )
 
 func TestFastPressureSignals(t *testing.T) {
-	limits := modelconfig.FastBreaker{YellowTokens: 32000, RedTokens: 64000, YellowTurns: 12, RedTurns: 24, SpendBudget: 1000}
+	limits := spec.FastBreaker{YellowTokens: 32000, RedTokens: 64000, YellowTurns: 12, RedTurns: 24, SpendBudget: 1000}
 	cases := []struct {
 		name   string
 		st     State
@@ -38,7 +37,7 @@ func TestFastPressureSignals(t *testing.T) {
 }
 
 func TestFastPressureIgnoresDisabledSignals(t *testing.T) {
-	level, reason := FastPressure(State{FastContext: 1, FastTurns: 1, FastTokens: 1}, modelconfig.FastBreaker{}, 0)
+	level, reason := FastPressure(State{FastContext: 1, FastTurns: 1, FastTokens: 1}, spec.FastBreaker{}, 0)
 	if level != FastNone || reason != "" {
 		t.Fatalf("zero limits = %v %q, want none", level, reason)
 	}
@@ -50,8 +49,8 @@ func TestFastPressureIgnoresDisabledSignals(t *testing.T) {
 	}
 }
 
-func fastTunedBase() modelconfig.FastBreaker {
-	base := (modelconfig.Config{}).FastBreakerConfig()
+func fastTunedBase() spec.FastBreaker {
+	base := (spec.ModelConfig{}).FastBreakerConfig()
 	base.AutoTune = true
 	return base
 }
@@ -77,15 +76,15 @@ func fastFlatHistory(count int, peak int64, turns int) []FastHistoryEntry {
 func TestTuneFastBreakerNeedsSamplesAndAutoTune(t *testing.T) {
 	base := fastTunedBase()
 	base.AutoTune = false
-	if got, samples := TuneFastBreaker(base, modelconfig.FastBreaker{}, fastFlatHistory(20, 40000, 20)); got != base || samples != 0 {
+	if got, samples := TuneFastBreaker(base, spec.FastBreaker{}, fastFlatHistory(20, 40000, 20)); got != base || samples != 0 {
 		t.Fatalf("auto-tune off = %+v (%d samples), want the base config", got, samples)
 	}
 	base.AutoTune = true
-	if got, samples := TuneFastBreaker(base, modelconfig.FastBreaker{}, fastFlatHistory(fastTuneSamples-1, 40000, 20)); got != base || samples != 0 {
+	if got, samples := TuneFastBreaker(base, spec.FastBreaker{}, fastFlatHistory(fastTuneSamples-1, 40000, 20)); got != base || samples != 0 {
 		t.Fatalf("nine samples = %+v (%d samples), want the base config", got, samples)
 	}
 	entries := append(fastFlatHistory(fastTuneSamples-1, 40000, 20), FastHistoryEntry{Outcome: FastOutcomeTripped, PeakContext: 90000, Turns: 40})
-	if got, samples := TuneFastBreaker(base, modelconfig.FastBreaker{}, entries); got != base || samples != 0 {
+	if got, samples := TuneFastBreaker(base, spec.FastBreaker{}, entries); got != base || samples != 0 {
 		t.Fatalf("trips must not count as samples: %+v (%d samples)", got, samples)
 	}
 }
@@ -107,7 +106,7 @@ func TestTuneFastBreakerDerivesThresholds(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, samples := TuneFastBreaker(base, modelconfig.FastBreaker{}, fastFlatHistory(10, tc.peak, tc.turns))
+			got, samples := TuneFastBreaker(base, spec.FastBreaker{}, fastFlatHistory(10, tc.peak, tc.turns))
 			if samples != 10 {
 				t.Fatalf("samples = %d, want 10", samples)
 			}
@@ -128,7 +127,7 @@ func TestTuneFastBreakerPercentileUsesSortedPeaks(t *testing.T) {
 	base := fastTunedBase()
 	peaks := []int64{10000, 20000, 30000, 40000, 40000, 40000, 40000, 40000, 40000, 200000}
 	turns := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 20}
-	got, _ := TuneFastBreaker(base, modelconfig.FastBreaker{}, fastCompleteHistory(peaks, turns))
+	got, _ := TuneFastBreaker(base, spec.FastBreaker{}, fastCompleteHistory(peaks, turns))
 	if got.YellowTokens != 44000 {
 		t.Fatalf("yellow tokens = %d, want the p90 peak (40000) with margin", got.YellowTokens)
 	}
@@ -138,7 +137,7 @@ func TestTuneFastBreakerPercentileUsesSortedPeaks(t *testing.T) {
 }
 
 func TestTuneFastBreakerKeepsExplicitValues(t *testing.T) {
-	cfg := modelconfig.Config{FastBreaker: &modelconfig.FastBreaker{
+	cfg := spec.ModelConfig{FastBreaker: &spec.FastBreaker{
 		AutoTune:     true,
 		YellowTokens: 20000,
 		RedTurns:     30,
@@ -160,7 +159,7 @@ func TestTuneFastBreakerKeepsExplicitValues(t *testing.T) {
 }
 
 func TestTuneFastBreakerNeverInvertsRed(t *testing.T) {
-	cfg := modelconfig.Config{FastBreaker: &modelconfig.FastBreaker{
+	cfg := spec.ModelConfig{FastBreaker: &spec.FastBreaker{
 		AutoTune:     true,
 		YellowTokens: 32000,
 		RedTokens:    32000,
@@ -168,7 +167,7 @@ func TestTuneFastBreakerNeverInvertsRed(t *testing.T) {
 		RedTurns:     10,
 	}}
 	base := cfg.FastBreakerConfig()
-	got, _ := TuneFastBreaker(base, modelconfig.FastBreaker{}, fastFlatHistory(10, 100, 1))
+	got, _ := TuneFastBreaker(base, spec.FastBreaker{}, fastFlatHistory(10, 100, 1))
 	if got.YellowTurns != 5 || got.RedTurns != 10 {
 		t.Fatalf("tuned turns = %d/%d, want 5/10 with red above yellow", got.YellowTurns, got.RedTurns)
 	}
@@ -184,7 +183,7 @@ func TestTuneFastBreakerIgnoresUnknownOutcomesAndZeroPeaks(t *testing.T) {
 	base := fastTunedBase()
 	entries := fastFlatHistory(10, 0, 0)
 	entries = append(entries, fastCompleteHistory([]int64{900000}, []int{100})...)
-	got, samples := TuneFastBreaker(base, modelconfig.FastBreaker{}, entries)
+	got, samples := TuneFastBreaker(base, spec.FastBreaker{}, entries)
 	if samples != 11 {
 		t.Fatalf("samples = %d, want 11", samples)
 	}

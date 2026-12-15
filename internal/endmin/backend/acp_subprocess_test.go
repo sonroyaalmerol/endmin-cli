@@ -17,7 +17,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -289,10 +289,10 @@ func helperEnv(extra ...string) []string {
 
 // subprocessProvider is the acp provider every subprocess test starts: this test
 // binary re-executed as the helper.
-func subprocessProvider(t *testing.T, extra ...string) modelconfig.Provider {
+func subprocessProvider(t *testing.T, extra ...string) specpkg.Provider {
 	t.Helper()
-	return modelconfig.Provider{
-		Kind:    modelconfig.ProviderKindACP,
+	return specpkg.Provider{
+		Kind:    specpkg.ProviderKindACP,
 		Command: helperBinary(t),
 		Args:    []string{"-test.run=^TestBackendACPSubprocessHelper$"},
 		Env:     helperEnv(append([]string{backendACPHelperEnv + "=1"}, extra...)...),
@@ -301,10 +301,10 @@ func subprocessProvider(t *testing.T, extra ...string) modelconfig.Provider {
 
 // subprocessBackend builds a registry whose one provider is "sub". The registry
 // keeps Starter nil so the acp backend really spawns the helper over OS pipes.
-func subprocessBackend(t *testing.T, provider modelconfig.Provider) backend.Backend {
+func subprocessBackend(t *testing.T, provider specpkg.Provider) backend.Backend {
 	t.Helper()
 	registry := backend.NewRegistry(backend.Deps{
-		Config: modelconfig.Config{Providers: map[string]modelconfig.Provider{"sub": provider}},
+		Config: specpkg.ModelConfig{Providers: map[string]specpkg.Provider{"sub": provider}},
 	})
 	b, ok := registry.Backend("sub")
 	if !ok {

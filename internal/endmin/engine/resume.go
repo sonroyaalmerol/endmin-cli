@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type ResumeEvent struct {
@@ -23,11 +23,11 @@ func (e *Engine) OnResume(ctx context.Context, ev ResumeEvent) bool {
 	}
 	saved, err := e.store.ReadState(marker.ID)
 	if err != nil {
-		e.host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyResumeReadFmt, err))
+		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyResumeReadFmt, err))
 		return false
 	}
 	if !workflow.ValidStage(saved.Stage) {
-		e.host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyResumeReadFmt, fmt.Sprintf("invalid stage %d", saved.Stage)))
+		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyResumeReadFmt, fmt.Sprintf("invalid stage %d", saved.Stage)))
 		return false
 	}
 	if saved.Completed || saved.Cancelled || saved.Escalated {
@@ -45,15 +45,15 @@ func (e *Engine) OnResume(ctx context.Context, ev ResumeEvent) bool {
 	m2.Stage = saved.Stage
 	same := ev.Reattached && saved.SessionID == e.host.SessionID()
 	if !same && saved.Outcome == "" {
-		e.host.Notify(ports.LevelInfo, fmt.Sprintf(NotifyResumeRestartFmt, workflow.Stages[m2.Stage].Label, m2.ID))
+		e.host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyResumeRestartFmt, workflow.Stages[m2.Stage].Label, m2.ID))
 		if _, err := e.startStage(ctx, m2, carryState(saved)); err != nil {
-			e.host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCouldNotStartFmt, err))
+			e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCouldNotStartFmt, err))
 		}
 		return false
 	}
 	if !same && saved.Outcome != "" {
 		if err := e.rebindSession(m2.ID); err != nil {
-			e.host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+			e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
 			return false
 		}
 		if marker.Stage != saved.Stage {

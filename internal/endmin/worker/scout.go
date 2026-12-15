@@ -12,10 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/codegraph"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 var (
@@ -35,7 +34,7 @@ func SourcePath(path string) bool {
 			return false
 		}
 	}
-	return codegraph.IsSourceFile(parts[len(parts)-1])
+	return workflow.IsSourceFile(parts[len(parts)-1])
 }
 
 func VerifyCitations(text string, evidence map[string]bool) string {
@@ -237,7 +236,7 @@ const (
 
 type ScoutParams struct {
 	Client  *llm.Client
-	Model   ports.ModelRef
+	Model   spec.ModelRef
 	Task    string
 	Cwd     string
 	Diff    string
@@ -247,13 +246,13 @@ type ScoutParams struct {
 	MaxTurn int
 }
 
-func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams) (Result, *pipeline.Output, error) {
+func RunScout(ctx context.Context, runner Runner, cfg Config, params ScoutParams) (Result, *spec.StageOutput, error) {
 	cwd := discoveryRoot(ctx, runner, params.Cwd)
-	stage := pipeline.StageDiscover
+	stage := spec.StageDiscover
 	if params.Review {
-		stage = pipeline.StageReview
+		stage = spec.StageReview
 	}
-	if _, ok := pipeline.Lookup(stage); !ok {
+	if _, ok := spec.LookupSchema(stage); !ok {
 		return Result{}, nil, fmt.Errorf("%w: %s", llm.ErrUnknownStage, stage)
 	}
 	evidence := map[string]bool{}

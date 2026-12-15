@@ -2,10 +2,9 @@ package workflow
 
 import (
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"path/filepath"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 )
 
 func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
@@ -66,7 +65,7 @@ func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 		}
 	}
 	parts = append(parts, fmt.Sprintf(KickoffStoreFmt, s.Workspace()))
-	if stageSchema, ok := pipeline.Lookup(pipeline.StageID(Stages[stage].Name)); ok {
+	if stageSchema, ok := spec.LookupSchema(spec.StageID(Stages[stage].Name)); ok {
 		parts = append(parts, fmt.Sprintf(KickoffOutcomesFmt, strings.Join(stageSchema.OutcomeEnum(), ", ")))
 	}
 	parts = append(parts, KickoffTail)

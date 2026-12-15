@@ -14,7 +14,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/vfs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
@@ -133,7 +132,7 @@ func workflowContracts(store workflow.Store) ([]views.WorkflowFile, error) {
 	return workflowFileViews(entries), nil
 }
 
-func workflowRunEntries(store workflow.Store, id string, knowledge bool) ([]vfs.Entry, error) {
+func workflowRunEntries(store workflow.Store, id string, knowledge bool) ([]workflow.VFSEntry, error) {
 	entries, err := store.FS.Stored("runs/" + id)
 	if err != nil {
 		return nil, err
@@ -192,7 +191,7 @@ func workflowRunFiles(store workflow.Store, id string, knowledge bool) ([]views.
 	return files, nil
 }
 
-func walkWorkflowStat(fsys *vfs.FS, root string) ([]views.WorkflowFile, error) {
+func walkWorkflowStat(fsys *workflow.VFS, root string) ([]views.WorkflowFile, error) {
 	info, err := fsys.Stat(root)
 	if err != nil {
 		return nil, err
@@ -229,7 +228,7 @@ func walkWorkflowStat(fsys *vfs.FS, root string) ([]views.WorkflowFile, error) {
 	return out, nil
 }
 
-func walkWorkflowVirtual(fsys *vfs.FS, root string) ([]vfs.Entry, error) {
+func walkWorkflowVirtual(fsys *workflow.VFS, root string) ([]workflow.VFSEntry, error) {
 	info, err := fsys.Stat(root)
 	if err != nil {
 		return nil, err
@@ -239,9 +238,9 @@ func walkWorkflowVirtual(fsys *vfs.FS, root string) ([]vfs.Entry, error) {
 		if err != nil {
 			return nil, err
 		}
-		return []vfs.Entry{{Path: root, Data: data, Mode: info.Mode().Perm(), MTime: info.ModTime()}}, nil
+		return []workflow.VFSEntry{{Path: root, Data: data, Mode: info.Mode().Perm(), MTime: info.ModTime()}}, nil
 	}
-	var out []vfs.Entry
+	var out []workflow.VFSEntry
 	var walk func(string) error
 	walk = func(dir string) error {
 		entries, err := fsys.ReadDir(dir)
@@ -264,7 +263,7 @@ func walkWorkflowVirtual(fsys *vfs.FS, root string) ([]vfs.Entry, error) {
 			if err != nil {
 				return err
 			}
-			out = append(out, vfs.Entry{Path: child, Data: data, Mode: info.Mode().Perm(), MTime: info.ModTime()})
+			out = append(out, workflow.VFSEntry{Path: child, Data: data, Mode: info.Mode().Perm(), MTime: info.ModTime()})
 		}
 		return nil
 	}
@@ -274,7 +273,7 @@ func walkWorkflowVirtual(fsys *vfs.FS, root string) ([]vfs.Entry, error) {
 	return out, nil
 }
 
-func workflowFileViews(entries []vfs.Entry) []views.WorkflowFile {
+func workflowFileViews(entries []workflow.VFSEntry) []views.WorkflowFile {
 	out := make([]views.WorkflowFile, 0, len(entries))
 	for _, entry := range entries {
 		out = append(out, workflowFileView(entry.Path, int64(len(entry.Data)), entry.Mode, entry.MTime))
@@ -352,7 +351,7 @@ func workflowPrettyJSON(data []byte) (string, bool) {
 	return pretty.String(), true
 }
 
-func writeWorkflowArchive(w io.Writer, entries []vfs.Entry) error {
+func writeWorkflowArchive(w io.Writer, entries []workflow.VFSEntry) error {
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	for _, entry := range entries {
@@ -377,7 +376,7 @@ func writeWorkflowArchive(w io.Writer, entries []vfs.Entry) error {
 	return errors.Join(tw.Close(), gz.Close())
 }
 
-func workflowDirectoryEntries(fsys *vfs.FS, key string) ([]views.WorkflowFile, error) {
+func workflowDirectoryEntries(fsys *workflow.VFS, key string) ([]views.WorkflowFile, error) {
 	entries, err := fsys.ReadDir(key)
 	if err != nil {
 		return nil, err

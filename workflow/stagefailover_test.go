@@ -13,8 +13,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const failoverRunID = "run-abcdef"
@@ -22,7 +22,7 @@ const failoverRunID = "run-abcdef"
 func primaryModelConfig(primary []string) func() (endmin.ModelConfig, error) {
 	return func() (endmin.ModelConfig, error) {
 		return endmin.ModelConfig{
-			Roles: map[role.Role][]string{role.Primary: primary},
+			Roles: map[spec.Role][]string{spec.Primary: primary},
 		}, nil
 	}
 }
@@ -111,7 +111,7 @@ func TestNewSessionExhaustsThePrimaryList(t *testing.T) {
 	if err == nil {
 		t.Fatal("NewSession succeeded on an exhausted list")
 	}
-	var exhausted *failover.ExhaustedError
+	var exhausted *llm.FailoverExhaustedError
 	if !errors.As(err, &exhausted) {
 		t.Fatalf("error = %v, want an ExhaustedError", err)
 	}

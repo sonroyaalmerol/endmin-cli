@@ -3,13 +3,11 @@ package endmintest
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 func Must(t testing.TB, err error) {
@@ -31,14 +29,14 @@ func Git(t testing.TB, dir string, args ...string) string {
 	return string(out)
 }
 
-func TestPrefs() modelconfig.Config {
-	return modelconfig.Config{
-		Roles: map[role.Role][]string{
-			role.Scout:       {"zai/glm-5.3-flash", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
-			role.Implementer: {"antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"},
-			role.Reviewer:    {"antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium", "zai/glm-5.4"},
-			role.Compactor:   {"zai/glm-5.3-flash", "zai/glm-5.4"},
-			role.Primary:     {"zai/glm-5.3-flash", "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
+func TestPrefs() spec.ModelConfig {
+	return spec.ModelConfig{
+		Roles: map[spec.Role][]string{
+			spec.Scout:       {"zai/glm-5.3-flash", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
+			spec.Implementer: {"antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"},
+			spec.Reviewer:    {"antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium", "zai/glm-5.4"},
+			spec.Compactor:   {"zai/glm-5.3-flash", "zai/glm-5.4"},
+			spec.Primary:     {"zai/glm-5.3-flash", "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
 		},
 	}
 }

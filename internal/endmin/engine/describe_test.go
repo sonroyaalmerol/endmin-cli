@@ -9,10 +9,9 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type schema struct {
@@ -75,7 +74,7 @@ func TestDescribeTools(t *testing.T) {
 		t.Fatalf("workflow_start metadata = %+v", byName["workflow_start"])
 	}
 	discover := byName["discover_worker"]
-	if discover.Label != worker.ToolDiscoverWorkerLabel || discover.Description != worker.DiscoverWorkerDescription(modelconfig.Config{}) || discover.PromptSnippet != worker.ToolDiscoverWorkerSnippet || discover.ExecutionMode != "sequential" {
+	if discover.Label != worker.ToolDiscoverWorkerLabel || discover.Description != worker.DiscoverWorkerDescription(spec.ModelConfig{}) || discover.PromptSnippet != worker.ToolDiscoverWorkerSnippet || discover.ExecutionMode != "sequential" {
 		t.Fatalf("discover_worker = %+v", discover)
 	}
 	if !slices.Equal(discover.PromptGuidelines, []string{worker.ToolDiscoverWorkerGuidelines, worker.ToolDiscoverWorkerGuideline2}) {
@@ -140,7 +139,7 @@ func TestDescribeSchemas(t *testing.T) {
 	if prompt := discover.Properties["prompt"]; *prompt.MinLength != 1 || *prompt.MaxLength != 8000 || prompt.Description != worker.ParamDiscoverPromptDesc {
 		t.Fatalf("discover_worker.prompt = %+v", prompt)
 	}
-	if model := discover.Properties["model"]; model.Type != "string" || model.Enum != nil || model.MinLength == nil || *model.MinLength != 1 || model.MaxLength == nil || *model.MaxLength != 200 || model.Description != worker.DiscoverModelParamDesc(modelconfig.Config{}) {
+	if model := discover.Properties["model"]; model.Type != "string" || model.Enum != nil || model.MinLength == nil || *model.MinLength != 1 || model.MaxLength == nil || *model.MaxLength != 200 || model.Description != worker.DiscoverModelParamDesc(spec.ModelConfig{}) {
 		t.Fatalf("discover_worker.model = %+v", model)
 	}
 	if stage := discover.Properties["stage"]; !slices.Equal(stage.Enum, []string{"discover", "review"}) || stage.Description != worker.ParamDiscoverStageDesc {
@@ -199,7 +198,7 @@ func TestDescribeSchemasMatchTypeBoxShape(t *testing.T) {
 }
 
 func TestDescribeWithoutEngine(t *testing.T) {
-	raw, err := json.Marshal(engine.Describe(modelconfig.Config{}))
+	raw, err := json.Marshal(engine.Describe(spec.ModelConfig{}))
 	must(t, err)
 	withEngine, err := json.Marshal(engine.New(newEnv(t).fake, nil, nil, engine.Config{}).Describe())
 	must(t, err)
@@ -257,7 +256,7 @@ func TestDescribeDefaultGolden(t *testing.T) {
 	want, err := os.ReadFile(filepath.Join("testdata", "describe-default.json"))
 	must(t, err)
 	cases := map[string]engine.Description{
-		"package func with a zero config": engine.Describe(modelconfig.Config{}),
+		"package func with a zero config": engine.Describe(spec.ModelConfig{}),
 		"engine with a zero config":       engine.New(newEnv(t).fake, nil, nil, engine.Config{}).Describe(),
 	}
 	for name, desc := range cases {
@@ -268,9 +267,9 @@ func TestDescribeDefaultGolden(t *testing.T) {
 }
 
 func TestDescribeFollowsModelConfig(t *testing.T) {
-	cfg := modelconfig.Config{Roles: map[role.Role][]string{
-		role.Scout:    {"zai/custom-flash", "p/second"},
-		role.Reviewer: {"antigravity/gemini-x", "prov/custom-reviewer"},
+	cfg := spec.ModelConfig{Roles: map[spec.Role][]string{
+		spec.Scout:    {"zai/custom-flash", "p/second"},
+		spec.Reviewer: {"antigravity/gemini-x", "prov/custom-reviewer"},
 	}}
 	must(t, cfg.Validate())
 
@@ -295,8 +294,8 @@ func TestDescribeFollowsModelConfig(t *testing.T) {
 		t.Fatalf("discover_worker.model = %+v\nwant description %q", model, want)
 	}
 
-	plain := modelconfig.Config{}
-	if got := engine.Describe(plain); !bytes.Equal(encodeDescription(t, got), encodeDescription(t, engine.Describe(modelconfig.Config{}))) {
+	plain := spec.ModelConfig{}
+	if got := engine.Describe(plain); !bytes.Equal(encodeDescription(t, got), encodeDescription(t, engine.Describe(spec.ModelConfig{}))) {
 		t.Fatalf("a config without preferences describes the inventory-driven defaults")
 	}
 }

@@ -8,12 +8,10 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const skillBodySentinel = "ENDMIN-SKILL-BODY-SENTINEL-4f19"
@@ -29,7 +27,7 @@ func (e *env) installAgentSkill(t *testing.T, name, description string) string {
 	return resolved
 }
 
-func (e *env) useConfig(models modelconfig.Config) {
+func (e *env) useConfig(models spec.ModelConfig) {
 	e.discover = worker.NewDiscoverWorker(e.deps(models))
 	e.impl = worker.NewImplementWorker(e.deps(models))
 }
@@ -54,9 +52,9 @@ func printCall(e *env, name string) (workertest.Call, bool) {
 	return workertest.Call{}, false
 }
 
-func skillConfig(mode string) modelconfig.Config {
+func skillConfig(mode string) spec.ModelConfig {
 	cfg := endmintest.TestPrefs()
-	cfg.Skills = &modelconfig.Skills{Mode: mode}
+	cfg.Skills = &spec.SkillsConfig{Mode: mode}
 	return cfg
 }
 
@@ -75,7 +73,7 @@ func TestSkillsReachTheScout(t *testing.T) {
 		t.Fatalf("scout models = %q", models)
 	}
 	task := e.lastLLMPrompt()
-	for _, want := range []string{skills.BlockScoutEntry, "- golang: Go style, modules and tests (" + filepath.Join(dir, "SKILL.md") + ")"} {
+	for _, want := range []string{spec.SkillBlockScoutEntry, "- golang: Go style, modules and tests (" + filepath.Join(dir, "SKILL.md") + ")"} {
 		if !strings.Contains(task, want) {
 			t.Fatalf("scout task lacks %q:\n%s", want, task)
 		}
@@ -102,7 +100,7 @@ func TestSkillsReachTheReviewerAndDiff(t *testing.T) {
 		t.Fatalf("reviewer models = %q", models)
 	}
 	task := e.lastLLMPrompt()
-	block := strings.Index(task, skills.BlockScoutEntry)
+	block := strings.Index(task, spec.SkillBlockScoutEntry)
 	diff := strings.Index(task, "Review only the following scoped diff")
 	if block < 0 || diff < 0 || block > diff {
 		t.Fatalf("the skills block must come before the scoped diff:\n%s", task)
@@ -129,7 +127,7 @@ func TestSkillsReachTheAntigravityReviewer(t *testing.T) {
 		t.Fatalf("antigravity review expected: %v", e.runner.Names())
 	}
 	prompt := agy.Args[len(agy.Args)-1]
-	block := strings.Index(prompt, skills.BlockReadEntry)
+	block := strings.Index(prompt, spec.SkillBlockReadEntry)
 	diff := strings.Index(prompt, "Review only the following scoped diff")
 	if block < 0 || diff < 0 || block > diff {
 		t.Fatalf("the skills block must come before the scoped diff:\n%s", prompt)
@@ -155,7 +153,7 @@ func TestSkillsReachTheImplementer(t *testing.T) {
 	writeRun(t, store, filepath.Join(run, "cwd.txt"), e.repo+"\n")
 	writeRun(t, store, filepath.Join(run, "task.md"), "Fix the golang retry\n")
 	cfg := endmintest.TestPrefs()
-	cfg.Roles[role.Implementer] = []string{"zai/glm-5.4"}
+	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4"}
 	e.impl = worker.NewImplementWorker(e.deps(cfg))
 	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
 		if len(call.Args) > 0 && call.Args[0] == "status" {
@@ -171,7 +169,7 @@ func TestSkillsReachTheImplementer(t *testing.T) {
 		t.Fatalf("implementer = %+v", done)
 	}
 	prompt := e.lastLLMPrompt()
-	if !strings.Contains(prompt, skills.BlockReadEntry) || !strings.Contains(prompt, filepath.Join(dir, "SKILL.md")) {
+	if !strings.Contains(prompt, spec.SkillBlockReadEntry) || !strings.Contains(prompt, filepath.Join(dir, "SKILL.md")) {
 		t.Fatalf("implementer prompt = %q", prompt)
 	}
 	if strings.Contains(prompt, skillBodySentinel) {
@@ -204,7 +202,7 @@ func TestSkillsReachTheAntigravityImplementer(t *testing.T) {
 		t.Fatalf("antigravity implementer expected: %v", e.runner.Names())
 	}
 	prompt := agy.Args[len(agy.Args)-1]
-	if !strings.Contains(prompt, skills.BlockReadEntry) || !strings.Contains(prompt, filepath.Join(dir, "SKILL.md")) {
+	if !strings.Contains(prompt, spec.SkillBlockReadEntry) || !strings.Contains(prompt, filepath.Join(dir, "SKILL.md")) {
 		t.Fatalf("implementer prompt = %q", prompt)
 	}
 	e.assertNoSkillBodies(t)
@@ -219,7 +217,7 @@ func TestSkillsFullIndexWhenNothingMatches(t *testing.T) {
 	_, err := e.discover.Execute(ctx, worker.DiscoverParams{Prompt: "Map the parser"}, nil)
 	must(t, err)
 	task := e.lastLLMPrompt()
-	if !strings.Contains(task, skills.IndexScoutEntry) || !strings.Contains(task, "- golang ("+filepath.Join(dir, "SKILL.md")+")") {
+	if !strings.Contains(task, spec.SkillIndexScoutEntry) || !strings.Contains(task, "- golang ("+filepath.Join(dir, "SKILL.md")+")") {
 		t.Fatalf("full index task = %q", task)
 	}
 }
@@ -227,7 +225,7 @@ func TestSkillsFullIndexWhenNothingMatches(t *testing.T) {
 func TestSkillsOffInjectsNothing(t *testing.T) {
 	e := newEnv(t)
 	e.installAgentSkill(t, "golang", "Go style, modules and tests")
-	e.useConfig(skillConfig(modelconfig.SkillsOff))
+	e.useConfig(skillConfig(spec.SkillsOff))
 	ctx := context.Background()
 	e.runner.Reset()
 
@@ -260,8 +258,8 @@ func TestSkillsKeepTheSameModel(t *testing.T) {
 		model, _ := done.Details["model"].(string)
 		return model, done.IsError
 	}
-	auto, autoFailed := pick(t, modelconfig.SkillsAuto)
-	off, offFailed := pick(t, modelconfig.SkillsOff)
+	auto, autoFailed := pick(t, spec.SkillsAuto)
+	off, offFailed := pick(t, spec.SkillsOff)
 	if auto == "" || autoFailed != offFailed || auto != off {
 		t.Fatalf("model selection changed with skills: auto = %q (%v), off = %q (%v)", auto, autoFailed, off, offFailed)
 	}

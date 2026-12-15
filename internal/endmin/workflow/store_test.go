@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestGuardrails_Kickoff(t *testing.T) {
@@ -154,7 +154,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	planMarker := ports.Marker{ID: id, Stage: 2}
+	planMarker := spec.Marker{ID: id, Stage: 2}
 	for _, allowed := range []string{
 		filepath.Join(kickRun, "01_research", "output", "research.md"),
 		filepath.Join(kickRun, "01_research", "output", "scout-1.md"),
@@ -169,7 +169,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 		}
 	}
 
-	if got := store.StageReadProblem(project, ports.Marker{ID: id, Stage: 1}, filepath.Join(project, "internal", "workflow.go")); got != "" {
+	if got := store.StageReadProblem(project, spec.Marker{ID: id, Stage: 1}, filepath.Join(project, "internal", "workflow.go")); got != "" {
 		t.Fatalf("Design StageReadProblem(project file) = %q, want empty", got)
 	}
 
@@ -193,7 +193,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 		t.Fatalf("Plan StageReadProblem(missing) = %q, want %q", got, ErrReadNotExist)
 	}
 
-	resMarker := ports.Marker{ID: id, Stage: 0}
+	resMarker := spec.Marker{ID: id, Stage: 0}
 	if got := store.StageReadProblem(project, resMarker, "internal/workflow.go"); !strings.Contains(got, "through discover_worker") || got != ErrReadResearchBlocked {
 		t.Fatalf("Research StageReadProblem(source) = %q, want %q", got, ErrReadResearchBlocked)
 	}
@@ -203,7 +203,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 	if got := store.StageReadProblem(project, resMarker, store.ContractPath(0)); got != "" {
 		t.Fatalf("Research StageReadProblem(contract) = %q, want empty", got)
 	}
-	for _, marker := range []ports.Marker{resMarker, {ID: id, Stage: StageDesign}, planMarker} {
+	for _, marker := range []spec.Marker{resMarker, {ID: id, Stage: StageDesign}, planMarker} {
 		if got := store.StageReadProblem(project, marker, filepath.Join(outside, "secret.txt")); got != "" {
 			t.Fatalf("Stage %d StageReadProblem(a file outside the project) = %q, want empty", marker.Stage, got)
 		}
@@ -212,7 +212,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 	if err := store.WriteFile(otherRun, []byte("other\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, marker := range []ports.Marker{{ID: id, Stage: StageDesign}, planMarker} {
+	for _, marker := range []spec.Marker{{ID: id, Stage: StageDesign}, planMarker} {
 		if got := store.StageReadProblem(project, marker, otherRun); got != ErrReadStageBlocked {
 			t.Fatalf("Stage %d StageReadProblem(another run's task) = %q, want %q", marker.Stage, got, ErrReadStageBlocked)
 		}
@@ -245,8 +245,8 @@ func TestGuardrails_VirtualPaths(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	planMarker := ports.Marker{ID: id, Stage: StagePlan}
-	researchMarker := ports.Marker{ID: id, Stage: StageResearch}
+	planMarker := spec.Marker{ID: id, Stage: StagePlan}
+	researchMarker := spec.Marker{ID: id, Stage: StageResearch}
 
 	for _, allowed := range []string{
 		filepath.Join(root, "task.md"),
@@ -340,7 +340,7 @@ func TestGuardrails_StageListProblem(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	marker := ports.Marker{ID: id, Stage: StageResearch}
+	marker := spec.Marker{ID: id, Stage: StageResearch}
 	tests := []struct {
 		name  string
 		tool  string
@@ -371,7 +371,7 @@ func TestGuardrails_StageListProblem(t *testing.T) {
 		})
 	}
 	for _, stage := range []int{StageDesign, StagePlan, StageExecute} {
-		if got := store.StageListProblem(project, ports.Marker{ID: id, Stage: stage}, "ls", outside); got != ErrReadStageBlocked {
+		if got := store.StageListProblem(project, spec.Marker{ID: id, Stage: stage}, "ls", outside); got != ErrReadStageBlocked {
 			t.Fatalf("Stage %d StageListProblem(ls outside) = %q, want %q", stage, got, ErrReadStageBlocked)
 		}
 	}
@@ -576,16 +576,16 @@ func TestStatePersistenceAndAssertActive(t *testing.T) {
 		t.Fatalf("ReadState = %+v", got)
 	}
 
-	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: StageDesign}, "sess-1"); err != nil {
+	if _, err := store.AssertActive(spec.Marker{ID: id, Stage: StageDesign}, "sess-1"); err != nil {
 		t.Fatalf("expected active session, got %v", err)
 	}
-	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: StageDesign}, "sess-2"); !errors.Is(err, ErrStageClosed) {
+	if _, err := store.AssertActive(spec.Marker{ID: id, Stage: StageDesign}, "sess-2"); !errors.Is(err, ErrStageClosed) {
 		t.Fatalf("expected closed session error for wrong sessionId, got %v", err)
 	}
 	if _, err := store.UpdateState(id, func(st *State) { st.Completed = true }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: StageDesign}, "sess-1"); !errors.Is(err, ErrStageClosed) {
+	if _, err := store.AssertActive(spec.Marker{ID: id, Stage: StageDesign}, "sess-1"); !errors.Is(err, ErrStageClosed) {
 		t.Fatalf("expected closed session error after completed, got %v", err)
 	}
 }
@@ -599,7 +599,7 @@ func TestAssertActiveStageMismatchReturnsSentinel(t *testing.T) {
 	if err := store.SaveState(id, State{SessionID: "sess-1", Stage: StageDesign}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.AssertActive(ports.Marker{ID: id, Stage: StagePlan}, "sess-1")
+	_, err = store.AssertActive(spec.Marker{ID: id, Stage: StagePlan}, "sess-1")
 	if !errors.Is(err, ErrStageClosed) || err.Error() != ErrStageSessionClosed {
 		t.Fatalf("AssertActive = %v, want ErrStageClosed with the unchanged message", err)
 	}
@@ -760,12 +760,12 @@ func TestStageMarker(t *testing.T) {
 	if _, ok := StageMarker(fake); ok {
 		t.Fatal("expected invalid markers to be ignored")
 	}
-	fake.AppendEntry(MarkerType, ports.Marker{
+	fake.AppendEntry(MarkerType, spec.Marker{
 		ID:      "run-abc123",
 		Stage:   StageResearch,
-		Primary: &ports.Current{Provider: "zai", ID: "glm-5.4", Thinking: "high"},
+		Primary: &spec.Current{Provider: "zai", ID: "glm-5.4", Thinking: "high"},
 	})
-	fake.AppendEntry(MarkerType, ports.Marker{
+	fake.AppendEntry(MarkerType, spec.Marker{
 		ID:    "run-abc123",
 		Stage: StagePlan,
 	})

@@ -13,9 +13,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // Kind is the transport a provider uses to answer model questions.
@@ -23,11 +22,11 @@ type Kind string
 
 const (
 	// KindAPI is an HTTP model API spoken directly through llm.Client.
-	KindAPI Kind = modelconfig.ProviderKindAPI
+	KindAPI Kind = spec.ProviderKindAPI
 	// KindAntigravity is the agy subprocess agent.
-	KindAntigravity Kind = modelconfig.ProviderKindAntigravity
+	KindAntigravity Kind = spec.ProviderKindAntigravity
 	// KindACP is any agent speaking the Agent Client Protocol over stdio.
-	KindACP Kind = modelconfig.ProviderKindACP
+	KindACP Kind = spec.ProviderKindACP
 )
 
 // String returns the wire name of the kind.
@@ -95,7 +94,7 @@ type RuntimeEnv struct {
 	// this run. It lives here so the backend needs no reference to the workflow
 	// package that renders it, keeping the import graph acyclic.
 	AgentSpec   agyagent.Spec
-	ModelConfig func() (modelconfig.Config, error)
+	ModelConfig func() (spec.ModelConfig, error)
 	Secrets     llm.SecretSource
 	Doer        llm.Doer
 	Runner      CommandRunner
@@ -168,7 +167,7 @@ type Backend interface {
 	// returns "" when the transport selects a model itself.
 	WireModel(id string) string
 	// Models lists the models this backend offers.
-	Models(ctx context.Context) ([]ports.Model, error)
+	Models(ctx context.Context) ([]spec.Model, error)
 	// Runnable reports whether the model can run now, and why not when it
 	// cannot.
 	Runnable(ctx context.Context, modelID string) (bool, string)

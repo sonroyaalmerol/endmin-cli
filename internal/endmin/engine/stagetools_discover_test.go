@@ -5,13 +5,13 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestResearchStageActivatesDiscoverWorker(t *testing.T) {
 	e := newEnv(t)
-	all, _ := engine.ToolSets(engine.Describe(modelconfig.Config{}))
+	all, _ := engine.ToolSets(engine.Describe(spec.ModelConfig{}))
 	all = append(all, engine.NativeTools...)
 	all = append(all, engine.ResearchWebTools...)
 	all = append(all, engine.ResearchListTools...)

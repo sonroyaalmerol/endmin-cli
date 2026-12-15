@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -32,7 +32,7 @@ type SkillSource interface {
 
 func ScoutSkillWith(source SkillSource, name, path string, line, limit int) (string, error) {
 	roots, allowlist := scoutSkillConfig(source)
-	found, ok := findSkill(skills.Discover(roots), name)
+	found, ok := findSkill(spec.SkillDiscover(roots), name)
 	if !ok || !skillAllowed(allowlist, name) {
 		return "", errors.New(ErrScoutSkillName)
 	}
@@ -106,7 +106,7 @@ func scoutSkillRoots() []string {
 	if wd, err := os.Getwd(); err == nil {
 		cwd = wd
 	}
-	return skills.Roots(agentDir, home, cwd)
+	return spec.SkillRoots(agentDir, home, cwd)
 }
 
 func readSkillFile(path string) ([]byte, error) {
@@ -122,13 +122,13 @@ func readSkillFile(path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(file, skillFileLimit))
 }
 
-func findSkill(all []skills.Skill, name string) (skills.Skill, bool) {
+func findSkill(all []spec.Skill, name string) (spec.Skill, bool) {
 	for _, skill := range all {
 		if skill.Name == name {
 			return skill, true
 		}
 	}
-	return skills.Skill{}, false
+	return spec.Skill{}, false
 }
 
 func skillAllowed(allowlist []string, name string) bool {

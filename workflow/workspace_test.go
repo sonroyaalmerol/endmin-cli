@@ -14,8 +14,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestBridgeToolSurface(t *testing.T) {
@@ -199,14 +199,14 @@ func TestBridgeShellGuardMode(t *testing.T) {
 		isErr  bool
 		output string
 	}{
-		{"strict", modelconfig.GateStrict, true, ""},
-		{"warn", modelconfig.GateWarn, false, "package main"},
-		{"off", modelconfig.GateOff, false, "package main"},
+		{"strict", spec.GateStrict, true, ""},
+		{"warn", spec.GateWarn, false, "package main"},
+		{"off", spec.GateOff, false, "package main"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t, func(opts *Options) {
-				opts.Models = modelconfig.Config{ShellGuard: &modelconfig.ShellGuard{Mode: tc.mode}}
+				opts.Models = spec.ModelConfig{ShellGuard: &spec.ShellGuard{Mode: tc.mode}}
 			})
 			if err := os.WriteFile(filepath.Join(f.host.Cwd(), "main.go"), []byte("package main\n"), 0o644); err != nil {
 				t.Fatal(err)

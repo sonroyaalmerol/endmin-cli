@@ -16,8 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/apiagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 // defaultContextWindow mirrors the package's assumed context window, which the
@@ -50,16 +49,16 @@ func (f *fakeCompleter) Requests() []llm.ChatRequest {
 
 type fakeMCP struct {
 	mu    sync.Mutex
-	tools []mcp.Tool
+	tools []llm.MCPTool
 	calls []string
-	hook  func(ctx context.Context, name string, args json.RawMessage) (mcp.Result, error)
+	hook  func(ctx context.Context, name string, args json.RawMessage) (llm.MCPResult, error)
 }
 
-func (f *fakeMCP) Tools() []mcp.Tool {
+func (f *fakeMCP) Tools() []llm.MCPTool {
 	return f.tools
 }
 
-func (f *fakeMCP) Call(ctx context.Context, name string, args json.RawMessage, _ func(string)) (mcp.Result, error) {
+func (f *fakeMCP) Call(ctx context.Context, name string, args json.RawMessage, _ func(string)) (llm.MCPResult, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, name)
 	hook := f.hook
@@ -67,7 +66,7 @@ func (f *fakeMCP) Call(ctx context.Context, name string, args json.RawMessage, _
 	if hook != nil {
 		return hook(ctx, name, args)
 	}
-	return mcp.Result{Text: "ok"}, nil
+	return llm.MCPResult{Text: "ok"}, nil
 }
 
 func (f *fakeMCP) Calls() []string {
@@ -76,15 +75,15 @@ func (f *fakeMCP) Calls() []string {
 	return append([]string(nil), f.calls...)
 }
 
-func testTools() []mcp.Tool {
-	return []mcp.Tool{{
+func testTools() []llm.MCPTool {
+	return []llm.MCPTool{{
 		Name:        "read",
 		Description: "Read a file",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}}}`),
 	}}
 }
 
-func pipeDial(handler mcp.Handler) func(ctx context.Context, server acp.McpServer, cwd string) (io.ReadCloser, io.WriteCloser, func() error, error) {
+func pipeDial(handler llm.MCPHandler) func(ctx context.Context, server acp.McpServer, cwd string) (io.ReadCloser, io.WriteCloser, func() error, error) {
 	return func(ctx context.Context, server acp.McpServer, _ string) (io.ReadCloser, io.WriteCloser, func() error, error) {
 		name := server.Name
 		if name == "" {
@@ -95,7 +94,7 @@ func pipeDial(handler mcp.Handler) func(ctx context.Context, server acp.McpServe
 		serveCtx, cancel := context.WithCancel(ctx)
 		done := make(chan error, 1)
 		go func() {
-			done <- mcp.Serve(serveCtx, clientToServerR, serverToClientW, handler, mcp.ServerInfo{Name: name, Version: "1"})
+			done <- llm.MCPServe(serveCtx, clientToServerR, serverToClientW, handler, llm.MCPServerInfo{Name: name, Version: "1"})
 		}()
 		closer := func() error {
 			cancel()
@@ -110,7 +109,7 @@ func pipeDial(handler mcp.Handler) func(ctx context.Context, server acp.McpServe
 	}
 }
 
-func newRuntime(t *testing.T, opts apiagent.Options, handler mcp.Handler) *agent.Runtime {
+func newRuntime(t *testing.T, opts apiagent.Options, handler llm.MCPHandler) *agent.Runtime {
 	t.Helper()
 	if opts.Client == nil {
 		opts.Client = &fakeCompleter{}
@@ -185,8 +184,8 @@ func TestPromptUsesSystemPromptToolsAndMCP(t *testing.T) {
 		}
 		return llm.ChatResponse{Content: "finished", FinishReason: "stop"}, nil
 	}}
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
-		return mcp.Result{Text: "file contents"}, nil
+	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
+		return llm.MCPResult{Text: "file contents"}, nil
 	}}
 	rt := newRuntime(t, apiagent.Options{Client: comp, Logger: logger}, handler)
 	sub := rt.Subscribe()
@@ -278,10 +277,10 @@ func TestPromptCancelDuringToolCall(t *testing.T) {
 		}
 		return llm.ChatResponse{Content: "recovered", FinishReason: "stop"}, nil
 	}}
-	handler := &fakeMCP{tools: testTools(), hook: func(ctx context.Context, _ string, _ json.RawMessage) (mcp.Result, error) {
+	handler := &fakeMCP{tools: testTools(), hook: func(ctx context.Context, _ string, _ json.RawMessage) (llm.MCPResult, error) {
 		once.Do(func() { close(started) })
 		<-ctx.Done()
-		return mcp.Result{}, ctx.Err()
+		return llm.MCPResult{}, ctx.Err()
 	}}
 	rt := newRuntime(t, apiagent.Options{Client: comp, MaxTurns: 4}, handler)
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})

@@ -8,10 +8,9 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type Model struct {
@@ -82,12 +81,12 @@ func (s *Service) Catalog(ctx context.Context) ([]Model, error) {
 // appendAPIModels lists the configured API providers through the live lister.
 // Unconfigured providers stay silent and provider failures are reported, which
 // is what an operator sees when a key or an endpoint is wrong.
-func (s *Service) appendAPIModels(ctx context.Context, cfg modelconfig.Config, out *[]Model, failures *[]error) {
+func (s *Service) appendAPIModels(ctx context.Context, cfg spec.ModelConfig, out *[]Model, failures *[]error) {
 	keys := catalogKeys{
 		resolver: llm.KeyResolver{Providers: cfg.Providers, AgentDir: s.AgentDir, Env: s.Getenv},
 		secrets:  s.Store,
 	}
-	listings := inventory.NewProviderLister().Models(ctx, s.Doer, cfg, keys)
+	listings := llm.NewProviderLister().Models(ctx, s.Doer, cfg, keys)
 	for _, listing := range listings {
 		if !s.allowedAPIProvider(cfg, listing.Provider) {
 			continue
@@ -113,7 +112,7 @@ func (s *Service) appendAPIModels(ctx context.Context, cfg modelconfig.Config, o
 // or whose agent is not installed contributes nothing instead of failing the
 // whole catalog. An agent that is installed but errors while listing is
 // reported as a provider failure, like an API provider with a bad endpoint.
-func (s *Service) appendBackendModels(ctx context.Context, cfg modelconfig.Config, out *[]Model, failures *[]error) {
+func (s *Service) appendBackendModels(ctx context.Context, cfg spec.ModelConfig, out *[]Model, failures *[]error) {
 	reg := backend.NewRegistry(backend.Deps{
 		Config:     cfg,
 		Policy:     s.Policy,
@@ -159,13 +158,13 @@ func (s *Service) appendBackendModels(ctx context.Context, cfg modelconfig.Confi
 // allowedAPIProvider reports whether an API provider may be listed. The kind is
 // taken from the merged definition so an explicit "kind": "api" and an unset
 // kind are treated identically.
-func (s *Service) allowedAPIProvider(cfg modelconfig.Config, name string) bool {
+func (s *Service) allowedAPIProvider(cfg spec.ModelConfig, name string) bool {
 	name = strings.TrimSpace(name)
 	if name == "" || cfg.Excluded(name) {
 		return false
 	}
-	if provider, ok := modelconfig.LookupProvider(cfg.Providers, name); ok {
-		if provider.TransportKind() != modelconfig.ProviderKindAPI {
+	if provider, ok := spec.LookupProvider(cfg.Providers, name); ok {
+		if provider.TransportKind() != spec.ProviderKindAPI {
 			return false
 		}
 	}
@@ -178,7 +177,7 @@ func (s *Service) allowedAPIProvider(cfg modelconfig.Config, name string) bool {
 // is not listed just because it exists: like an API provider without an
 // endpoint, a provider the configuration never declares contributes nothing, so
 // the catalog reports what was set up rather than everything on the PATH.
-func (s *Service) agentConfigured(cfg modelconfig.Config, name string, kind backend.Kind) bool {
+func (s *Service) agentConfigured(cfg spec.ModelConfig, name string, kind backend.Kind) bool {
 	if kind != backend.KindAntigravity && kind != backend.KindACP {
 		return false
 	}
@@ -189,8 +188,8 @@ func (s *Service) agentConfigured(cfg modelconfig.Config, name string, kind back
 // providerCommandAvailable reports whether the executable an agent-backed
 // provider runs can be found. Providers without a command are never listed: an
 // acp provider without a command cannot start anything.
-func (s *Service) providerCommandAvailable(cfg modelconfig.Config, name string) bool {
-	provider, ok := modelconfig.LookupProvider(cfg.Providers, name)
+func (s *Service) providerCommandAvailable(cfg spec.ModelConfig, name string) bool {
+	provider, ok := spec.LookupProvider(cfg.Providers, name)
 	if !ok {
 		return false
 	}

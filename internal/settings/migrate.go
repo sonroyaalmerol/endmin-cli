@@ -14,8 +14,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -95,17 +94,17 @@ func (m *legacyImport) importModelConfig() error {
 	if strings.TrimSpace(m.legacy.AgentDir) == "" {
 		return nil
 	}
-	path := modelconfig.Path(m.legacy.AgentDir)
+	path := spec.ModelConfigPath(m.legacy.AgentDir)
 	data, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return nil
 	case err != nil:
-		m.skip(fmt.Sprintf("%s: %v", modelconfig.FileName, err))
+		m.skip(fmt.Sprintf("%s: %v", spec.ModelConfigFileName, err))
 		return nil
 	}
-	if _, err := modelconfig.Parse(data, nil); err != nil {
-		m.skip(fmt.Sprintf("%s: %v", modelconfig.FileName, err))
+	if _, err := spec.ParseModelConfig(data, nil); err != nil {
+		m.skip(fmt.Sprintf("%s: %v", spec.ModelConfigFileName, err))
 		return nil
 	}
 	existing, err := m.store.ModelConfigDoc()
@@ -116,7 +115,7 @@ func (m *legacyImport) importModelConfig() error {
 		return nil
 	}
 	if err := m.store.SetModelConfig(data); err != nil {
-		m.skip(fmt.Sprintf("%s: %v", modelconfig.FileName, err))
+		m.skip(fmt.Sprintf("%s: %v", spec.ModelConfigFileName, err))
 		return nil
 	}
 	m.report.Imported = append(m.report.Imported, modelDocLabel)
@@ -153,7 +152,7 @@ func (m *legacyImport) importKeyFiles() error {
 			m.skip(fmt.Sprintf("%s: %04o is accessible by group or others", label, perm))
 			continue
 		}
-		if err := modelconfig.CheckProviderName(name); err != nil {
+		if err := spec.CheckProviderName(name); err != nil {
 			m.skip(fmt.Sprintf("%s: %v", label, err))
 			continue
 		}
@@ -193,8 +192,8 @@ func (m *legacyImport) importBuiltinEnv() error {
 	return m.importProviderEnv(nil)
 }
 
-func (m *legacyImport) importProviderEnv(configured map[string]modelconfig.Provider) error {
-	builtin := modelconfig.BuiltinProviders()
+func (m *legacyImport) importProviderEnv(configured map[string]spec.Provider) error {
+	builtin := spec.BuiltinProviders()
 	names := make([]string, 0, len(builtin)+len(configured))
 	for name := range builtin {
 		names = append(names, name)
@@ -206,7 +205,7 @@ func (m *legacyImport) importProviderEnv(configured map[string]modelconfig.Provi
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		provider, ok := modelconfig.LookupProvider(configured, name)
+		provider, ok := spec.LookupProvider(configured, name)
 		if !ok {
 			continue
 		}
@@ -218,7 +217,7 @@ func (m *legacyImport) importProviderEnv(configured map[string]modelconfig.Provi
 				continue
 			}
 		}
-		if raw := m.envVar(modelconfig.APIKeyEnvName(name)); raw != "" {
+		if raw := m.envVar(spec.APIKeyEnvName(name)); raw != "" {
 			if err := m.setSecret(secretPrefix+name, raw); err != nil {
 				m.skip(fmt.Sprintf("%s/%s: %v", secretPrefix, name, err))
 			}
@@ -352,16 +351,16 @@ func (s *Store) MigrateLegacyDefaultModel() (string, error) {
 			return "", fmt.Errorf("settings: model config roles: %w", err)
 		}
 	}
-	primary := make([]string, 0, len(roles[string(role.Primary)])+1)
-	seen := make(map[string]bool, len(roles[string(role.Primary)])+1)
-	for _, key := range append([]string{model}, roles[string(role.Primary)]...) {
+	primary := make([]string, 0, len(roles[string(spec.Primary)])+1)
+	seen := make(map[string]bool, len(roles[string(spec.Primary)])+1)
+	for _, key := range append([]string{model}, roles[string(spec.Primary)]...) {
 		if key == "" || seen[key] {
 			continue
 		}
 		seen[key] = true
 		primary = append(primary, key)
 	}
-	roles[string(role.Primary)] = primary
+	roles[string(spec.Primary)] = primary
 	rawRoles, err := json.Marshal(roles)
 	if err != nil {
 		return "", fmt.Errorf("settings: model config roles: %w", err)

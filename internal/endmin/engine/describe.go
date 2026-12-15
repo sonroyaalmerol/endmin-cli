@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type Description struct {
@@ -110,7 +110,7 @@ func inactive() *bool {
 	return &value
 }
 
-func toolSpecs(models modelconfig.Config) []ToolSpec {
+func toolSpecs(models spec.ModelConfig) []ToolSpec {
 	return []ToolSpec{
 		{
 			Name:        ToolWorkflowStart,

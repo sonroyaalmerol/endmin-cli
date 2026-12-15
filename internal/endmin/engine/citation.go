@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/codegraph"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 var (
@@ -18,7 +18,7 @@ var (
 	citationSymRe  = regexp.MustCompile(`\b[A-Za-z_]\w*\.[A-Z]\w*`)
 )
 
-func (e *Engine) verifyCitations(ctx context.Context, marker ports.Marker, markdown string) {
+func (e *Engine) verifyCitations(ctx context.Context, marker spec.Marker, markdown string) {
 	files := citationFileRe.FindAllStringSubmatch(markdown, -1)
 	symbols := citationSymRe.FindAllString(markdown, -1)
 	if len(files) == 0 && len(symbols) == 0 {
@@ -53,7 +53,7 @@ func (e *Engine) verifyCitations(ctx context.Context, marker ports.Marker, markd
 		}
 	}
 	if len(symbols) > 0 {
-		graph, err := codegraph.Build(ctx, cwd, e.codeGraphOptions())
+		graph, err := workflow.BuildCodeGraph(ctx, cwd, e.codeGraphOptions())
 		if err == nil {
 			for _, symbol := range symbols {
 				qual, name, ok := strings.Cut(symbol, ".")

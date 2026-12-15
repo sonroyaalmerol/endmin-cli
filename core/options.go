@@ -8,8 +8,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -31,7 +31,7 @@ type options struct {
 	withoutScratch     bool
 	withoutAntigravity bool
 	withoutACP         bool
-	extraProviders     map[string]modelconfig.Provider
+	extraProviders     map[string]spec.Provider
 	homeSet            bool
 	env                []string
 	envSet             bool
@@ -141,13 +141,13 @@ func WithoutACP() Option {
 // CLI turns --acp-command and --acp-arg into an ACP provider without writing the
 // agent into the persisted model configuration. Providers named here win over the
 // ones loaded from settings.
-func WithProvider(name string, p modelconfig.Provider) Option {
+func WithProvider(name string, p spec.Provider) Option {
 	return func(o *options) {
 		if strings.TrimSpace(name) == "" {
 			return
 		}
 		if o.extraProviders == nil {
-			o.extraProviders = make(map[string]modelconfig.Provider, 1)
+			o.extraProviders = make(map[string]spec.Provider, 1)
 		}
 		o.extraProviders[name] = p
 	}

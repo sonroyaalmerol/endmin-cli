@@ -15,12 +15,11 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/web"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -77,7 +76,7 @@ type Core struct {
 	// cached `agy models` result, so listing models must reuse this instance
 	// instead of building a new catalog — and a new subprocess — per request.
 	agyCatalogOnce sync.Once
-	agyCatalog     *agycatalog.AgyCatalog
+	agyCatalog     *spec.AgyCatalog
 }
 
 type Run struct {
@@ -270,7 +269,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		WorkflowType:  defaults.workflowType,
 	}
 	if c.opts.settings != nil {
-		client := web.New()
+		client := llm.NewWebClient()
 		client.Env = settings.EnvFunc(c.opts.settings, c.settingEnv())
 		hostOpts.ModelConfig = c.modelConfig
 		hostOpts.Secrets = c.opts.settings
@@ -381,7 +380,7 @@ func (r agyPathRunner) Run(ctx context.Context, name string, args []string, opts
 // AgyCatalog returns the agy model catalog of this Core. The catalog caches the
 // `agy models` result, so it is built once and reused: building a fresh catalog on
 // every call would spawn a fresh `agy models` subprocess on every call.
-func (c *Core) AgyCatalog() *agycatalog.AgyCatalog {
+func (c *Core) AgyCatalog() *spec.AgyCatalog {
 	c.agyCatalogOnce.Do(func() {
 		runner := c.runner()
 		if runner == nil {
@@ -568,18 +567,18 @@ func (c *Core) Runs() []*Run {
 // Registry returns the provider registry built from cfg for this Core. Callers
 // that hold a loaded configuration can ask it for models, runnability and
 // workers without knowing which transport serves a model.
-func (c *Core) Registry(cfg modelconfig.Config) *backend.Registry {
+func (c *Core) Registry(cfg spec.ModelConfig) *backend.Registry {
 	return c.registry(cfg)
 }
 
 // modelConfigOrFile loads the model configuration of this Core: the settings
 // store when one is configured, the workflow-models.json file in the agent dir
 // otherwise. It lets unified registry mode work with or without a settings store.
-func (c *Core) modelConfigOrFile() (modelconfig.Config, error) {
+func (c *Core) modelConfigOrFile() (spec.ModelConfig, error) {
 	if c.opts.settings != nil {
 		return c.modelConfig()
 	}
-	return modelconfig.Load(c.opts.agentDir, nil)
+	return spec.LoadModelConfig(c.opts.agentDir, nil)
 }
 
 func (c *Core) Home() string {

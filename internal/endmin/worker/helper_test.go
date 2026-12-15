@@ -15,15 +15,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const forbiddenBinary = "p" + "i"
@@ -86,13 +84,13 @@ func testPiInventory() []string {
 	}
 }
 
-func listModels(keys ...string) func(context.Context) ([]ports.Model, error) {
-	models := make([]ports.Model, 0, len(keys))
+func listModels(keys ...string) func(context.Context) ([]spec.Model, error) {
+	models := make([]spec.Model, 0, len(keys))
 	for _, key := range keys {
 		provider, id, _ := strings.Cut(key, "/")
-		models = append(models, ports.Model{Provider: provider, ID: id})
+		models = append(models, spec.Model{Provider: provider, ID: id})
 	}
-	return func(context.Context) ([]ports.Model, error) { return models, nil }
+	return func(context.Context) ([]spec.Model, error) { return models, nil }
 }
 
 const defaultAgyListing = "gemini-4-hydrogen-low\tGemini 4 Hydrogen Low\ngemini-4-carbon-medium\tGemini 4 Carbon Medium\n"
@@ -119,8 +117,8 @@ func newEnv(t *testing.T) *env {
 	}
 	e.startLLMServer()
 	e.fake = portstest.New(agentDir, repo)
-	e.fake.FindFn = func(provider, id string) (ports.ModelRef, bool) {
-		return ports.ModelRef{Provider: provider, ID: id}, true
+	e.fake.FindFn = func(provider, id string) (spec.ModelRef, bool) {
+		return spec.ModelRef{Provider: provider, ID: id}, true
 	}
 	e.fake.APIKeyFn = func(context.Context, string) (string, error) {
 		return "mock-key", nil
@@ -141,17 +139,17 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
-func (e *env) deps(models modelconfig.Config) worker.Deps {
+func (e *env) deps(models spec.ModelConfig) worker.Deps {
 	e.t.Helper()
-	catalog := agycatalog.NewAgyCatalog(worker.CommandRunner(e.runner))
+	catalog := spec.NewAgyCatalog(worker.CommandRunner(e.runner))
 	_, _ = catalog.Models(context.Background())
 	e.runner.Reset()
 	if models.Providers == nil {
-		models.Providers = map[string]modelconfig.Provider{}
+		models.Providers = map[string]spec.Provider{}
 	}
 	for _, provider := range []string{"zai", "ollama-cloud", "opencode-go", "anthropic", "custom"} {
 		if _, ok := models.Providers[provider]; !ok {
-			models.Providers[provider] = modelconfig.Provider{Tools: modelconfig.BoolPtr(true)}
+			models.Providers[provider] = spec.Provider{Tools: spec.BoolPtr(true)}
 		}
 	}
 	for name, provider := range models.Providers {
@@ -159,7 +157,7 @@ func (e *env) deps(models modelconfig.Config) worker.Deps {
 			provider.BaseURL = e.llmURL
 			models.Providers[name] = provider
 		}
-		e.t.Setenv(modelconfig.APIKeyEnvName(name), "test-key")
+		e.t.Setenv(spec.APIKeyEnvName(name), "test-key")
 	}
 	return worker.Deps{
 		Host:    e.fake,

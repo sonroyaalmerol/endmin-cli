@@ -8,21 +8,15 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/checks"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/knowledge"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type Config struct {
 	AgentDir  string
-	Models    modelconfig.Config
+	Models    specpkg.ModelConfig
 	Secrets   llm.SecretSource
 	Skills    worker.SkillSource
 	Events    func(kind string, data any)
@@ -34,7 +28,7 @@ type Config struct {
 }
 
 type ScopeJudge interface {
-	Judge(ctx context.Context, task string, o pipeline.Output) (pipeline.Verdict, string, error)
+	Judge(ctx context.Context, task string, o specpkg.StageOutput) (specpkg.Verdict, string, error)
 }
 
 type ScopeTurn interface {
@@ -58,9 +52,9 @@ type InputEvent struct {
 }
 
 type InputResult struct {
-	Action    InputAction     `json:"action,omitempty"`
-	Text      string          `json:"text,omitempty"`
-	SendAfter *ports.SendSpec `json:"sendAfter,omitempty"`
+	Action    InputAction       `json:"action,omitempty"`
+	Text      string            `json:"text,omitempty"`
+	SendAfter *specpkg.SendSpec `json:"sendAfter,omitempty"`
 }
 
 type ToolCallEvent struct {
@@ -95,14 +89,14 @@ type queuedTask struct {
 }
 
 type Engine struct {
-	host     ports.Host
+	host     specpkg.Host
 	runner   worker.Runner
 	cfg      Config
 	agentDir string
 	store    workflow.Store
 	discover *worker.DiscoverWorker
 	impl     *worker.ImplementWorker
-	ledger   *failover.Ledger
+	ledger   *llm.FailoverLedger
 
 	mu             sync.Mutex
 	fastWindowMu   sync.Mutex
@@ -112,11 +106,11 @@ type Engine struct {
 	handoffRejects map[string]int
 	baseTools      []string
 	adhoc          map[string]struct{}
-	baselines      map[string]checks.Report
+	baselines      map[string]workflow.CheckReport
 	scopeTurns     map[string]*scopeTurnState
 }
 
-func New(host ports.Host, runner worker.Runner, doer llm.Doer, cfg Config) *Engine {
+func New(host specpkg.Host, runner worker.Runner, doer llm.Doer, cfg Config) *Engine {
 	agentDir := cfg.AgentDir
 	if agentDir == "" && host != nil {
 		agentDir = host.AgentDir()
@@ -138,7 +132,7 @@ func New(host ports.Host, runner worker.Runner, doer llm.Doer, cfg Config) *Engi
 		Registry: cfg.Registry,
 	}
 	if cfg.Knowledge == nil {
-		cfg.Knowledge = knowledge.NewIndexer(deps.Store.DB())
+		cfg.Knowledge = workflow.NewKnowledgeIndexer(deps.Store.DB())
 	}
 	return &Engine{
 		host:           host,
@@ -148,13 +142,13 @@ func New(host ports.Host, runner worker.Runner, doer llm.Doer, cfg Config) *Engi
 		store:          deps.Store,
 		discover:       worker.NewDiscoverWorker(deps),
 		impl:           worker.NewImplementWorker(deps),
-		ledger:         failover.NewLedger(nil),
+		ledger:         llm.NewFailoverLedger(nil),
 		handoffRejects: map[string]int{},
-		baselines:      map[string]checks.Report{},
+		baselines:      map[string]workflow.CheckReport{},
 	}
 }
 
-func Describe(models modelconfig.Config) Description {
+func Describe(models specpkg.ModelConfig) Description {
 	return Description{Tools: toolSpecs(models), Commands: commandSpecs()}
 }
 
@@ -164,7 +158,7 @@ func (e *Engine) Describe() Description {
 	if !live {
 		return desc
 	}
-	schema, ok := pipeline.Lookup(stageID(marker.Stage))
+	schema, ok := specpkg.LookupSchema(stageID(marker.Stage))
 	if !ok {
 		return desc
 	}
@@ -222,7 +216,7 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		if err != nil || res.IsError {
 			e.recordScoutFailure(p.RunID)
 		}
-		if err == nil && !res.IsError && p.Stage == string(role.Scout.Spec().Stage) && p.RunID != "" {
+		if err == nil && !res.IsError && p.Stage == string(specpkg.Scout.Spec().Stage) && p.RunID != "" {
 			e.indexKnowledge(ctx, p.RunID)
 		}
 		return adapt(res, err)
@@ -279,10 +273,10 @@ func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
 }
 
 func reviewWorkerCall(p worker.DiscoverParams) bool {
-	if p.Stage == string(role.Reviewer.Spec().Stage) || len(p.ReviewPaths) > 0 {
+	if p.Stage == string(specpkg.Reviewer.Spec().Stage) || len(p.ReviewPaths) > 0 {
 		return true
 	}
-	return p.Stage == "" && modelconfig.IsAntigravity(p.Model)
+	return p.Stage == "" && specpkg.IsAntigravity(p.Model)
 }
 
 func adapt(res worker.ToolResult, err error) (ToolResult, error) {

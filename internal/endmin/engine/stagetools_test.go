@@ -9,16 +9,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/assets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 var contractBacktick = regexp.MustCompile("`([^`]+)`")
 
 func stageToolUniverse() map[string]bool {
-	all, _ := engine.ToolSets(engine.Describe(modelconfig.Config{}))
+	all, _ := engine.ToolSets(engine.Describe(spec.ModelConfig{}))
 	all = append(all, engine.NativeTools...)
 	all = append(all, engine.ResearchWebTools...)
 	all = append(all, engine.ResearchListTools...)
@@ -42,7 +41,7 @@ func completeToolSet(t *testing.T) []string {
 
 func expectStageContractTools(t *testing.T, e *env, stage int, universe map[string]bool) {
 	t.Helper()
-	data, err := fs.ReadFile(assets.Files(), "workflows/endmin/stages/"+workflow.Stages[stage].Folder+"/CONTEXT.md")
+	data, err := fs.ReadFile(workflow.AssetFiles(), "workflows/endmin/stages/"+workflow.Stages[stage].Folder+"/CONTEXT.md")
 	if err != nil {
 		t.Fatalf("read stage %d contract: %v", stage, err)
 	}

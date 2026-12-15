@@ -3,9 +3,8 @@ package workflow
 import (
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 )
 
 const (
@@ -117,7 +116,7 @@ func StatusClosed(id string) string {
 }
 
 func RepairText(stage int, path string) string {
-	schema, ok := pipeline.Lookup(pipeline.StageID(Stages[stage].Name))
+	schema, ok := spec.LookupSchema(spec.StageID(Stages[stage].Name))
 	if !ok {
 		return fmt.Sprintf(HandoffRepairFmt, Stages[stage].Label, path, "", "")
 	}

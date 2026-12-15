@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 const (

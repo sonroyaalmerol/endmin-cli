@@ -2,11 +2,10 @@ package core
 
 import (
 	"context"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"log/slog"
 	"path/filepath"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func TestRuntimeAgentDirMatchesDefault(t *testing.T) {

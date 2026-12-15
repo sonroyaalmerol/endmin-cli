@@ -13,8 +13,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -213,8 +213,8 @@ func TestSettingValuesReadTheStorePerCall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"zai/other"}; !slices.Equal(cfg.Chain(role.Primary), want) {
-		t.Fatalf("primary = %q, want %q", cfg.Chain(role.Primary), want)
+	if want := []string{"zai/other"}; !slices.Equal(cfg.Chain(spec.Primary), want) {
+		t.Fatalf("primary = %q, want %q", cfg.Chain(spec.Primary), want)
 	}
 }
 
@@ -285,8 +285,8 @@ func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(cfg.Chain(role.Primary), tt.want) {
-				t.Fatalf("primary = %q, want %q", cfg.Chain(role.Primary), tt.want)
+			if !slices.Equal(cfg.Chain(spec.Primary), tt.want) {
+				t.Fatalf("primary = %q, want %q", cfg.Chain(spec.Primary), tt.want)
 			}
 		})
 	}

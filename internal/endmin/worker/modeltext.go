@@ -2,18 +2,16 @@ package worker
 
 import (
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 func preferred(keys ...string) string {
 	if len(keys) == 0 {
 		return ""
 	}
-	return " (preferred: " + modelconfig.JoinOr(keys) + ")"
+	return " (preferred: " + spec.JoinOr(keys) + ")"
 }
 
 func scoutLead(scouts []string) string {
@@ -33,10 +31,10 @@ func reviewLead(antigravity, reviewers []string) string {
 func reviewPrefs(antigravity, reviewers []string) string {
 	var parts []string
 	if len(antigravity) > 0 {
-		parts = append(parts, "Antigravity "+modelconfig.JoinOr(antigravity))
+		parts = append(parts, "Antigravity "+spec.JoinOr(antigravity))
 	}
 	if len(reviewers) > 0 {
-		parts = append(parts, "reviewer "+modelconfig.JoinOr(reviewers))
+		parts = append(parts, "reviewer "+spec.JoinOr(reviewers))
 	}
 	return "(" + strings.Join(parts, "; ") + ")"
 }
@@ -45,18 +43,18 @@ func scoutChoices(scouts []string) string {
 	if len(scouts) == 0 {
 		return "any configured worker model (provider/id)"
 	}
-	return modelconfig.JoinOr(scouts)
+	return spec.JoinOr(scouts)
 }
 
 func reviewChoices(antigravity, reviewers []string) string {
 	var parts []string
 	if len(antigravity) > 0 {
-		parts = append(parts, "Antigravity "+modelconfig.JoinOr(antigravity))
+		parts = append(parts, "Antigravity "+spec.JoinOr(antigravity))
 	} else {
 		parts = append(parts, "an Antigravity model id (agy models)")
 	}
 	if len(reviewers) > 0 {
-		parts = append(parts, "the reviewer "+modelconfig.JoinOr(reviewers))
+		parts = append(parts, "the reviewer "+spec.JoinOr(reviewers))
 	} else {
 		parts = append(parts, "any configured worker model (provider/id)")
 	}
@@ -66,25 +64,25 @@ func reviewChoices(antigravity, reviewers []string) string {
 // isAPIModel reports whether key addresses a model served by an "api" kind
 // provider. Model keys are canonical ("<provider>/<id>"), so the provider is
 // resolved from the configuration rather than guessed from the key shape.
-func isAPIModel(cfg modelconfig.Config, key string) bool {
-	norm := modelconfig.NormalizeModelKey(key)
+func isAPIModel(cfg spec.ModelConfig, key string) bool {
+	norm := spec.NormalizeModelKey(key)
 	provider, _, ok := strings.Cut(norm, "/")
 	if !ok {
 		return false
 	}
-	p, ok := modelconfig.LookupProvider(cfg.Providers, provider)
+	p, ok := spec.LookupProvider(cfg.Providers, provider)
 	if !ok {
 		// Unconfigured providers fall back to the default "api" kind so that
 		// legacy configurations keep treating their model keys as API models.
 		return true
 	}
-	return p.TransportKind() == modelconfig.ProviderKindAPI
+	return p.TransportKind() == spec.ProviderKindAPI
 }
 
-func reviewerChains(cfg modelconfig.Config) (agyIDs, reviewerKeys []string) {
-	agyIDs = cfg.AntigravityIDs(role.Reviewer)
-	for _, key := range cfg.Chain(role.Reviewer) {
-		if !isAPIModel(cfg, key) || modelconfig.IsPattern(key) {
+func reviewerChains(cfg spec.ModelConfig) (agyIDs, reviewerKeys []string) {
+	agyIDs = cfg.AntigravityIDs(spec.Reviewer)
+	for _, key := range cfg.Chain(spec.Reviewer) {
+		if !isAPIModel(cfg, key) || spec.IsPattern(key) {
 			continue
 		}
 		reviewerKeys = append(reviewerKeys, key)
@@ -92,19 +90,19 @@ func reviewerChains(cfg modelconfig.Config) (agyIDs, reviewerKeys []string) {
 	return agyIDs, reviewerKeys
 }
 
-func DiscoverWorkerDescription(cfg modelconfig.Config) string {
+func DiscoverWorkerDescription(cfg spec.ModelConfig) string {
 	agyIDs, reviewers := reviewerChains(cfg)
-	return fmt.Sprintf(ToolDiscoverWorkerDescriptionFmt, scoutLead(cfg.Chain(role.Scout)), reviewLead(agyIDs, reviewers))
+	return fmt.Sprintf(ToolDiscoverWorkerDescriptionFmt, scoutLead(cfg.Chain(spec.Scout)), reviewLead(agyIDs, reviewers))
 }
 
-func DiscoverModelParamDesc(cfg modelconfig.Config) string {
+func DiscoverModelParamDesc(cfg spec.ModelConfig) string {
 	agyIDs, reviewers := reviewerChains(cfg)
-	return fmt.Sprintf(ParamDiscoverModelDescFmt, preferred(cfg.Chain(role.Scout)...), reviewLead(agyIDs, reviewers))
+	return fmt.Sprintf(ParamDiscoverModelDescFmt, preferred(cfg.Chain(spec.Scout)...), reviewLead(agyIDs, reviewers))
 }
 
-func DiscoverModelChoiceText(cfg modelconfig.Config) string {
+func DiscoverModelChoiceText(cfg spec.ModelConfig) string {
 	agyIDs, reviewers := reviewerChains(cfg)
-	return fmt.Sprintf(ErrDiscoverModelChoiceFmt, scoutChoices(cfg.Chain(role.Scout)), reviewChoices(agyIDs, reviewers))
+	return fmt.Sprintf(ErrDiscoverModelChoiceFmt, scoutChoices(cfg.Chain(spec.Scout)), reviewChoices(agyIDs, reviewers))
 }
 
 func ReviewerWorkerName(key string) string {
@@ -112,10 +110,10 @@ func ReviewerWorkerName(key string) string {
 	return fmt.Sprintf(ReviewerWorkerFmt, id)
 }
 
-func isReviewer(cfg modelconfig.Config, key string) bool {
-	return slices.Contains(cfg.Chain(role.Reviewer), key)
+func isReviewer(cfg spec.ModelConfig, key string) bool {
+	return slices.Contains(cfg.Chain(spec.Reviewer), key)
 }
 
-func researchModel(cfg modelconfig.Config, key string) bool {
+func researchModel(cfg spec.ModelConfig, key string) bool {
 	return key != "" && isAPIModel(cfg, key) && !isReviewer(cfg, key)
 }

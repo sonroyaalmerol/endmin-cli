@@ -16,8 +16,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func newTenantServer(t *testing.T, mutate func(*Options)) (*Server, *settings.Store, string) {
@@ -246,11 +246,11 @@ func TestTenantModelConfigRestrictions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if !slices.Contains(stored.Chain(role.Primary), "antigravity/gemini-x") {
-		t.Fatalf("primary = %v, want the antigravity entry", stored.Chain(role.Primary))
+	if !slices.Contains(stored.Chain(spec.Primary), "antigravity/gemini-x") {
+		t.Fatalf("primary = %v, want the antigravity entry", stored.Chain(spec.Primary))
 	}
-	if !slices.Contains(stored.Chain(role.Reviewer), "antigravity/gemini-x") {
-		t.Fatalf("reviewer chain = %v, want the antigravity entry", stored.Chain(role.Reviewer))
+	if !slices.Contains(stored.Chain(spec.Reviewer), "antigravity/gemini-x") {
+		t.Fatalf("reviewer chain = %v, want the antigravity entry", stored.Chain(spec.Reviewer))
 	}
 	for name, provider := range stored.Providers {
 		if provider.Kind != "" && provider.Kind != "api" {

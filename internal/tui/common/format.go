@@ -2,10 +2,9 @@ package common
 
 import (
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"strconv"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 )
 
 const agyDriverName = "agy"
@@ -49,8 +48,8 @@ func ProviderModelLabel(model, driver string) string {
 	if index := strings.Index(model, "/"); index > 0 {
 		return "(" + model[:index] + ") " + model[index+1:]
 	}
-	if driver == agyDriverName || modelconfig.IsAntigravity(model) {
-		return "(" + modelconfig.DriverProvider + ") " + model
+	if driver == agyDriverName || spec.IsAntigravity(model) {
+		return "(" + spec.DriverProvider + ") " + model
 	}
 	return model
 }

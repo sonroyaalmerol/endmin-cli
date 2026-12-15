@@ -12,8 +12,6 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/knowledge"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/vfs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
@@ -46,9 +44,9 @@ func storeFixture(t *testing.T) (string, string, map[string]string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries := make([]vfs.Entry, 0, len(names))
+	entries := make([]workflow.VFSEntry, 0, len(names))
 	for _, name := range names {
-		entries = append(entries, vfs.Entry{Path: name, Data: []byte(files[name]), Mode: 0o640})
+		entries = append(entries, workflow.VFSEntry{Path: name, Data: []byte(files[name]), Mode: 0o640})
 	}
 	if err := store.FS.WriteTree(entries); err != nil {
 		t.Fatal(err)
@@ -96,12 +94,12 @@ func TestWorkflowExportMatchesStoredTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	docs := []knowledge.Doc{{
+	docs := []workflow.KnowledgeDoc{{
 		Stage:    "research",
 		File:     "01_research/output/research.md",
 		Markdown: "# Findings\n\n## Evidence\n\nretry.go:4\n",
 	}}
-	if _, err := knowledge.NewIndexer(store.DB()).Index(context.Background(), "run-abc123", "/repo", docs); err != nil {
+	if _, err := workflow.NewKnowledgeIndexer(store.DB()).Index(context.Background(), "run-abc123", "/repo", docs); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {

@@ -12,10 +12,9 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -97,7 +96,7 @@ func TestConfigAssignmentsEditRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := cfg.Chain(role.Reviewer); !slices.Equal(got, []string{"zai/glm-5"}) {
+	if got := cfg.Chain(spec.Reviewer); !slices.Equal(got, []string{"zai/glm-5"}) {
 		t.Fatalf("an unsaved edit reached the reviewer pool: %v", got)
 	}
 }
@@ -135,22 +134,22 @@ func TestConfigAssignmentsSaveWritesRolesAndStripsLegacyKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := cfg.Chain(role.Scout); !slices.Equal(got, []string{"zai/glm-5", "ollama-cloud/qwen3"}) {
+	if got := cfg.Chain(spec.Scout); !slices.Equal(got, []string{"zai/glm-5", "ollama-cloud/qwen3"}) {
 		t.Fatalf("scout pool = %v", got)
 	}
-	if got := cfg.Chain(role.Implementer); len(got) != 0 {
+	if got := cfg.Chain(spec.Implementer); len(got) != 0 {
 		t.Fatalf("implementer pool was not cleared: %v", got)
 	}
-	if got := cfg.Chain(role.Primary); !slices.Equal(got, []string{"ollama-cloud/qwen3", "zai/glm-5"}) {
+	if got := cfg.Chain(spec.Primary); !slices.Equal(got, []string{"ollama-cloud/qwen3", "zai/glm-5"}) {
 		t.Fatalf("primary chain = %v", got)
 	}
-	if got := cfg.Chain(role.Reviewer); !slices.Equal(got, []string{"zai/glm-5"}) {
+	if got := cfg.Chain(spec.Reviewer); !slices.Equal(got, []string{"zai/glm-5"}) {
 		t.Fatalf("reviewer chain = %v", got)
 	}
-	if got := cfg.Chain(role.Compactor); len(got) != 0 {
+	if got := cfg.Chain(spec.Compactor); len(got) != 0 {
 		t.Fatalf("compactor pool was not cleared: %v", got)
 	}
-	if got := cfg.Chain(role.Classifier); len(got) != 0 {
+	if got := cfg.Chain(spec.Classifier); len(got) != 0 {
 		t.Fatalf("classifier pool was not cleared: %v", got)
 	}
 	doc, err := store.ModelConfigDoc()
@@ -189,7 +188,7 @@ func TestConfigAssignmentsSaveRejectsSlotWithoutRunnableModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := cfg.Chain(role.Scout); len(got) != 0 {
+	if got := cfg.Chain(spec.Scout); len(got) != 0 {
 		t.Fatalf("rejected save wrote the scout pool: %v", got)
 	}
 }
@@ -211,7 +210,7 @@ func TestConfigAssignmentsSaveAcceptsMixedReviewerPool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := cfg.Chain(role.Reviewer); !slices.Equal(got, []string{"zai/glm-5", "antigravity/x"}) {
+	if got := cfg.Chain(spec.Reviewer); !slices.Equal(got, []string{"zai/glm-5", "antigravity/x"}) {
 		t.Fatalf("reviewer pool = %v", got)
 	}
 }
@@ -241,7 +240,7 @@ func TestConfigAssignmentsSaveAcceptsAgyWorkerRoleUnderAPIDriver(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := cfg.Chain(role.Reviewer); !slices.Equal(got, []string{"antigravity/gemini-3-pro"}) {
+	if got := cfg.Chain(spec.Reviewer); !slices.Equal(got, []string{"antigravity/gemini-3-pro"}) {
 		t.Fatalf("reviewer chain = %v", got)
 	}
 }
@@ -265,7 +264,7 @@ func TestConfigAssignmentsSaveRejectsAgyModelInNonAntigravityPool(t *testing.T) 
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := cfg.Chain(role.Scout); len(got) != 0 {
+	if got := cfg.Chain(spec.Scout); len(got) != 0 {
 		t.Fatalf("rejected save wrote the scout pool: %v", got)
 	}
 }
@@ -332,7 +331,7 @@ func TestProviderQuickSavePrependsPrimaryWithoutLegacyWrites(t *testing.T) {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
 	cfg := quickTestModelConfig(t, s)
-	if got := cfg.Chain(role.Primary); !slices.Equal(got, []string{"openai/gpt-5", "zai/glm-5"}) {
+	if got := cfg.Chain(spec.Primary); !slices.Equal(got, []string{"openai/gpt-5", "zai/glm-5"}) {
 		t.Fatalf("primary = %v", got)
 	}
 	doc, err := s.opts.Settings.ModelConfigDoc()
@@ -450,7 +449,7 @@ func TestAssignmentCatalogListsProviderModels(t *testing.T) {
 	var hits atomic.Int64
 	fake := listingServer(t, &hits)
 	s, store := newSettingsServerOptions(t, func(o *Options) {
-		o.ProviderModels = inventory.NewProviderLister()
+		o.ProviderModels = llm.NewProviderLister()
 	})
 	seedListingProvider(t, store, fake.URL, "fake")
 	cat := s.assignmentCatalog(t.Context())
@@ -462,7 +461,7 @@ func TestAssignmentCatalogListsProviderModels(t *testing.T) {
 		if _, ok := entries[key]; !ok {
 			t.Fatalf("the catalog is missing %q: %+v", key, cat.entries)
 		}
-		if ok, reason := cat.runnable(key, role.Primary); !ok {
+		if ok, reason := cat.runnable(key, spec.Primary); !ok {
 			t.Fatalf("%q is not runnable: %s", key, reason)
 		}
 	}
@@ -488,7 +487,7 @@ func TestAssignmentSaveInvalidatesProviderListings(t *testing.T) {
 	var hits atomic.Int64
 	fake := listingServer(t, &hits)
 	s, store := newSettingsServerOptions(t, func(o *Options) {
-		o.ProviderModels = inventory.NewProviderLister()
+		o.ProviderModels = llm.NewProviderLister()
 	})
 	seedListingProvider(t, store, fake.URL, "fake")
 	if body := getConfig(t, s).Body.String(); !strings.Contains(body, "Fake · 2 models") {
@@ -519,12 +518,12 @@ func TestAssignmentCatalogWithoutAListerMakesNoRequests(t *testing.T) {
 }
 
 type stubAgyModels struct {
-	models []ports.Model
+	models []spec.Model
 	err    error
 	hits   *atomic.Int64
 }
 
-func (s stubAgyModels) Models(context.Context) ([]ports.Model, error) {
+func (s stubAgyModels) Models(context.Context) ([]spec.Model, error) {
 	if s.hits != nil {
 		s.hits.Add(1)
 	}
@@ -533,17 +532,17 @@ func (s stubAgyModels) Models(context.Context) ([]ports.Model, error) {
 
 func TestAssignmentCatalogChecksAgyModelsUnderAPIDriver(t *testing.T) {
 	s, store := newSettingsServerOptions(t, func(o *Options) {
-		o.AgyModels = stubAgyModels{models: []ports.Model{{Provider: "antigravity", ID: "x", Name: "X"}}}
+		o.AgyModels = stubAgyModels{models: []spec.Model{{Provider: "antigravity", ID: "x", Name: "X"}}}
 	})
 	seedListingProvider(t, store, "http://127.0.0.1:1", "fake")
 	cat := s.assignmentCatalog(t.Context())
-	if ok, reason := cat.runnable("antigravity/x", role.Primary); !ok {
+	if ok, reason := cat.runnable("antigravity/x", spec.Primary); !ok {
 		t.Fatalf("antigravity/x is not runnable: %s", reason)
 	}
-	if ok, reason := cat.runnable("antigravity/z", role.Primary); ok || reason != "the agy CLI does not list this model" {
+	if ok, reason := cat.runnable("antigravity/z", spec.Primary); ok || reason != "the agy CLI does not list this model" {
 		t.Fatalf("antigravity/z = (%v, %q)", ok, reason)
 	}
-	if ok, reason := cat.runnable("antigravity/x", role.Scout); ok || reason != "antigravity models are not allowed for scout" {
+	if ok, reason := cat.runnable("antigravity/x", spec.Scout); ok || reason != "antigravity models are not allowed for scout" {
 		t.Fatalf("scout antigravity/x = (%v, %q)", ok, reason)
 	}
 	keys := make([]string, 0, len(cat.entries))
@@ -561,10 +560,10 @@ func TestAssignmentCatalogAgyListingFailureFallsBackToRuntimeCheck(t *testing.T)
 	})
 	seedListingProvider(t, store, "http://127.0.0.1:1", "fake")
 	cat := s.assignmentCatalog(t.Context())
-	if ok, reason := cat.runnable("antigravity/z", role.Reviewer); !ok || reason != assignmentAgyRuntimeReason {
+	if ok, reason := cat.runnable("antigravity/z", spec.Reviewer); !ok || reason != assignmentAgyRuntimeReason {
 		t.Fatalf("antigravity/z = (%v, %q)", ok, reason)
 	}
-	if ok, reason := cat.runnable("antigravity/z", role.Primary); ok || reason != "the agy CLI could not list its models: agy: boom" {
+	if ok, reason := cat.runnable("antigravity/z", spec.Primary); ok || reason != "the agy CLI could not list its models: agy: boom" {
 		t.Fatalf("primary antigravity/z = (%v, %q)", ok, reason)
 	}
 }
@@ -572,7 +571,7 @@ func TestAssignmentCatalogAgyListingFailureFallsBackToRuntimeCheck(t *testing.T)
 func TestAssignmentCatalogIncludesAgyModelsWithoutADriverGate(t *testing.T) {
 	var hits atomic.Int64
 	s, store := newSettingsServerOptions(t, func(o *Options) {
-		o.AgyModels = stubAgyModels{models: []ports.Model{{Provider: "antigravity", ID: "x"}}, hits: &hits}
+		o.AgyModels = stubAgyModels{models: []spec.Model{{Provider: "antigravity", ID: "x"}}, hits: &hits}
 	})
 	if err := store.SetModelConfig([]byte(`{"driver":"agy"}`)); err != nil {
 		t.Fatalf("SetModelConfig: %v", err)
@@ -581,10 +580,10 @@ func TestAssignmentCatalogIncludesAgyModelsWithoutADriverGate(t *testing.T) {
 	if got := hits.Load(); got == 0 {
 		t.Fatal("agy listings = 0, want the antigravity catalog to be probed")
 	}
-	if ok, reason := cat.runnable("antigravity/x", role.Primary); !ok {
+	if ok, reason := cat.runnable("antigravity/x", spec.Primary); !ok {
 		t.Fatalf("antigravity/x is not runnable: %s", reason)
 	}
-	if ok, reason := cat.runnable("antigravity/x", role.Implementer); !ok {
+	if ok, reason := cat.runnable("antigravity/x", spec.Implementer); !ok {
 		t.Fatalf("implementer antigravity/x = (%v, %q)", ok, reason)
 	}
 }
@@ -603,8 +602,8 @@ func assignmentOptionsServer(t *testing.T) (*Server, *httptest.Server) {
 	var hits atomic.Int64
 	fake := listingServer(t, &hits)
 	s, store := newSettingsServerOptions(t, func(o *Options) {
-		o.ProviderModels = inventory.NewProviderLister()
-		o.AgyModels = stubAgyModels{models: []ports.Model{
+		o.ProviderModels = llm.NewProviderLister()
+		o.AgyModels = stubAgyModels{models: []spec.Model{
 			{Provider: "antigravity", ID: "a", Name: "Alpha"},
 			{Provider: "antigravity", ID: "b", Name: "Beta"},
 		}}

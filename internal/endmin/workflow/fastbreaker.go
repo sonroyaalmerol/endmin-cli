@@ -2,9 +2,8 @@ package workflow
 
 import (
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 )
 
 type FastLevel int
@@ -43,7 +42,7 @@ func (l FastLevel) String() string {
 	return "none"
 }
 
-func FastThresholds(cfg modelconfig.FastBreaker, window int64) (int64, int64) {
+func FastThresholds(cfg spec.FastBreaker, window int64) (int64, int64) {
 	yellowTokens := int64(cfg.YellowTokens)
 	redTokens := int64(cfg.RedTokens)
 	if window > 0 {
@@ -53,7 +52,7 @@ func FastThresholds(cfg modelconfig.FastBreaker, window int64) (int64, int64) {
 	return yellowTokens, redTokens
 }
 
-func FastPressure(st State, cfg modelconfig.FastBreaker, window int64) (FastLevel, string) {
+func FastPressure(st State, cfg spec.FastBreaker, window int64) (FastLevel, string) {
 	level, reason := FastNone, ""
 	consider := func(candidate FastLevel, text string) {
 		if candidate > level {
@@ -82,7 +81,7 @@ func FastPressure(st State, cfg modelconfig.FastBreaker, window int64) (FastLeve
 	return level, reason
 }
 
-func TuneFastBreaker(base, overrides modelconfig.FastBreaker, history []FastHistoryEntry) (modelconfig.FastBreaker, int) {
+func TuneFastBreaker(base, overrides spec.FastBreaker, history []FastHistoryEntry) (spec.FastBreaker, int) {
 	if !base.AutoTune {
 		return base, 0
 	}

@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/vfs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
@@ -99,7 +98,7 @@ func exportStore(store workflow.Store, runID string, all, knowledge bool, target
 		return err
 	}
 	type planned struct {
-		entry  vfs.Entry
+		entry  workflow.VFSEntry
 		target string
 	}
 	var plan []planned
@@ -170,7 +169,7 @@ func exportRunIDs(store workflow.Store, runID string, all bool) ([]string, error
 	return ids, nil
 }
 
-func runEntries(store workflow.Store, id string, knowledge bool) ([]vfs.Entry, error) {
+func runEntries(store workflow.Store, id string, knowledge bool) ([]workflow.VFSEntry, error) {
 	entries, err := store.FS.Stored("runs/" + id)
 	if err != nil {
 		return nil, err
@@ -199,7 +198,7 @@ func runEntries(store workflow.Store, id string, knowledge bool) ([]vfs.Entry, e
 	return entries, nil
 }
 
-func walkVirtual(fsys *vfs.FS, root string) ([]vfs.Entry, error) {
+func walkVirtual(fsys *workflow.VFS, root string) ([]workflow.VFSEntry, error) {
 	info, err := fsys.Stat(root)
 	if err != nil {
 		return nil, err
@@ -209,9 +208,9 @@ func walkVirtual(fsys *vfs.FS, root string) ([]vfs.Entry, error) {
 		if err != nil {
 			return nil, err
 		}
-		return []vfs.Entry{{Path: root, Data: data, Mode: info.Mode().Perm(), MTime: info.ModTime()}}, nil
+		return []workflow.VFSEntry{{Path: root, Data: data, Mode: info.Mode().Perm(), MTime: info.ModTime()}}, nil
 	}
-	var out []vfs.Entry
+	var out []workflow.VFSEntry
 	var walk func(string) error
 	walk = func(dir string) error {
 		entries, err := fsys.ReadDir(dir)
@@ -234,7 +233,7 @@ func walkVirtual(fsys *vfs.FS, root string) ([]vfs.Entry, error) {
 			if err != nil {
 				return err
 			}
-			out = append(out, vfs.Entry{Path: child, Data: data, Mode: info.Mode().Perm(), MTime: info.ModTime()})
+			out = append(out, workflow.VFSEntry{Path: child, Data: data, Mode: info.Mode().Perm(), MTime: info.ModTime()})
 		}
 		return nil
 	}

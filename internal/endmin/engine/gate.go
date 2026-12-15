@@ -7,14 +7,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/checks"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
-	ViolationEvidence = pipeline.ViolationCode("evidence")
+	ViolationEvidence = spec.ViolationCode("evidence")
 
 	ErrEvidenceStale      = "no full workflow_check run matches the current workspace; run workflow_check scope=all"
 	ErrEvidencePartial    = "the latest workflow_check scope=all run did not cover every detected check; run workflow_check scope=all"
@@ -27,14 +25,14 @@ const (
 
 func (e *Engine) evidenceGateEnabled() bool {
 	cfg := e.cfg.Models.EvidenceConfig()
-	return cfg.Enabled != nil && *cfg.Enabled && cfg.Gate != modelconfig.GateOff
+	return cfg.Enabled != nil && *cfg.Enabled && cfg.Gate != spec.GateOff
 }
 
 func (e *Engine) evidenceGateMode() string {
 	return e.cfg.Models.EvidenceConfig().Gate
 }
 
-func (e *Engine) evidenceGate(ctx context.Context, marker ports.Marker, markdown string) ([]pipeline.Violation, error) {
+func (e *Engine) evidenceGate(ctx context.Context, marker spec.Marker, markdown string) ([]spec.Violation, error) {
 	cwd, err := e.runCwd(marker.ID)
 	if err != nil || strings.TrimSpace(cwd) == "" {
 		return nil, nil
@@ -44,12 +42,12 @@ func (e *Engine) evidenceGate(ctx context.Context, marker ports.Marker, markdown
 		e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Reasons: []string{evidenceGateSkip}})
 		return nil, nil
 	}
-	detected, err := checks.DetectWithError(cwd)
+	detected, err := workflow.DetectChecks(cwd)
 	if err != nil {
 		reason := ErrEvidenceOverride + ": " + err.Error()
 		e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Reasons: []string{reason}})
-		if e.evidenceGateMode() == modelconfig.GateStrict {
-			return []pipeline.Violation{{Code: ViolationEvidence, Detail: reason}}, nil
+		if e.evidenceGateMode() == spec.GateStrict {
+			return []spec.Violation{{Code: ViolationEvidence, Detail: reason}}, nil
 		}
 		return nil, nil
 	}
@@ -59,10 +57,10 @@ func (e *Engine) evidenceGate(ctx context.Context, marker ports.Marker, markdown
 	}
 	tree, _ := e.treeState(ctx, cwd)
 	records := e.checkRecords(marker.ID, tree)
-	wanted := checks.Names(detected)
+	wanted := workflow.CheckNames(detected)
 	record, ok := pickCheckRecord(records, wanted)
 	if !ok {
-		return []pipeline.Violation{{Code: ViolationEvidence, Detail: evidenceGapDetail(records, wanted)}}, nil
+		return []spec.Violation{{Code: ViolationEvidence, Detail: evidenceGapDetail(records, wanted)}}, nil
 	}
 	if record.Delta == nil || len(record.Delta.New) == 0 {
 		return nil, nil
@@ -73,12 +71,12 @@ func (e *Engine) evidenceGate(ctx context.Context, marker ports.Marker, markdown
 		if failureMentioned(body, failure) {
 			continue
 		}
-		missing = append(missing, checks.DescribeFailure(failure))
+		missing = append(missing, workflow.DescribeFailure(failure))
 	}
 	if len(missing) == 0 {
 		return nil, nil
 	}
-	return []pipeline.Violation{{Code: ViolationEvidence, Detail: ErrEvidenceDeviations + ": " + strings.Join(missing, ", ")}}, nil
+	return []spec.Violation{{Code: ViolationEvidence, Detail: ErrEvidenceDeviations + ": " + strings.Join(missing, ", ")}}, nil
 }
 
 func pickCheckRecord(records []evidenceRecord, wanted []string) (evidenceRecord, bool) {
@@ -193,7 +191,7 @@ func (e *Engine) latestCheckRecord(runID string) (evidenceRecord, bool) {
 	return best, bestSeq >= 0
 }
 
-func failureMentioned(body string, failure checks.Failure) bool {
+func failureMentioned(body string, failure workflow.CheckFailure) bool {
 	switch {
 	case failure.Name != "":
 		return strings.Contains(body, failure.Name)

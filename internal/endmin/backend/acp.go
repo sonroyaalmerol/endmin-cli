@@ -14,8 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -54,8 +53,8 @@ const (
 // non-interactive ACP session.
 type acpBackend struct {
 	name     string
-	provider modelconfig.Provider
-	cfg      modelconfig.Config
+	provider spec.Provider
+	cfg      spec.ModelConfig
 	policy   Policy
 	// lookPath answers whether the agent command is runnable. It is a field so
 	// tests can answer without touching the machine.
@@ -69,7 +68,7 @@ type acpBackend struct {
 
 	// mu guards the model cache, which remembers what the agent advertised.
 	mu           sync.Mutex
-	cachedModels []ports.Model
+	cachedModels []spec.Model
 	cacheExpires time.Time
 }
 
@@ -82,8 +81,8 @@ var _ Backend = (*acpBackend)(nil)
 // agent binary; production callers pass none.
 func newACPBackend(
 	name string,
-	provider modelconfig.Provider,
-	cfg modelconfig.Config,
+	provider spec.Provider,
+	cfg spec.ModelConfig,
 	policy Policy,
 	starters ...acp.Starter,
 ) *acpBackend {
@@ -150,7 +149,7 @@ func (b *acpBackend) lookup() (string, error) {
 // because they are explicit and cost nothing. Otherwise the agent is probed once
 // and the answer is cached; an agent that cannot be probed still exposes the
 // model it selects by itself, so its models never disappear from the catalog.
-func (b *acpBackend) Models(ctx context.Context) ([]ports.Model, error) {
+func (b *acpBackend) Models(ctx context.Context) ([]spec.Model, error) {
 	if ok, _ := b.allowed(); !ok {
 		return nil, nil
 	}
@@ -172,28 +171,28 @@ func (b *acpBackend) Models(ctx context.Context) ([]ports.Model, error) {
 
 // declaredModels turns the provider's configured model ids into model records,
 // dropping blanks, patterns and duplicates while preserving order.
-func (b *acpBackend) declaredModels() []ports.Model {
-	out := make([]ports.Model, 0, len(b.provider.Models))
+func (b *acpBackend) declaredModels() []spec.Model {
+	out := make([]spec.Model, 0, len(b.provider.Models))
 	seen := make(map[string]bool, len(b.provider.Models))
 	for _, id := range b.provider.Models {
 		trimmed := strings.TrimSpace(id)
-		if trimmed == "" || modelconfig.IsPattern(trimmed) || seen[trimmed] {
+		if trimmed == "" || spec.IsPattern(trimmed) || seen[trimmed] {
 			continue
 		}
 		seen[trimmed] = true
-		out = append(out, ports.Model{Provider: b.name, ID: trimmed, Name: trimmed})
+		out = append(out, spec.Model{Provider: b.name, ID: trimmed, Name: trimmed})
 	}
 	return out
 }
 
 // defaultModels is the fallback listing for an agent whose models are unknown:
 // one entry that lets the agent choose, which is always runnable.
-func (b *acpBackend) defaultModels() []ports.Model {
-	return []ports.Model{{Provider: b.name, ID: acpDefaultModelID, Name: b.name + " (default)"}}
+func (b *acpBackend) defaultModels() []spec.Model {
+	return []spec.Model{{Provider: b.name, ID: acpDefaultModelID, Name: b.name + " (default)"}}
 }
 
 // cache returns the remembered listing when it is still fresh.
-func (b *acpBackend) cache() ([]ports.Model, bool) {
+func (b *acpBackend) cache() ([]spec.Model, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.cachedModels == nil || !time.Now().Before(b.cacheExpires) {
@@ -203,7 +202,7 @@ func (b *acpBackend) cache() ([]ports.Model, bool) {
 }
 
 // store remembers a listing for the given time to live.
-func (b *acpBackend) store(models []ports.Model, ttl time.Duration) {
+func (b *acpBackend) store(models []spec.Model, ttl time.Duration) {
 	cloned := slices.Clone(models)
 	b.mu.Lock()
 	b.cachedModels = cloned
@@ -214,7 +213,7 @@ func (b *acpBackend) store(models []ports.Model, ttl time.Duration) {
 // probe starts the agent for one short turn and asks its session which models it
 // offers. Any failure is returned so the caller can fall back to the default
 // model, and the process is always closed.
-func (b *acpBackend) probe(ctx context.Context) ([]ports.Model, error) {
+func (b *acpBackend) probe(ctx context.Context) ([]spec.Model, error) {
 	if b.starter == nil && b.command() == "" {
 		return nil, fmt.Errorf("backend: %s: no command", b.name)
 	}
@@ -253,7 +252,7 @@ func (b *acpBackend) probe(ctx context.Context) ([]ports.Model, error) {
 	if models == nil {
 		return nil, nil
 	}
-	out := make([]ports.Model, 0, len(models.AvailableModels))
+	out := make([]spec.Model, 0, len(models.AvailableModels))
 	seen := make(map[string]bool, len(models.AvailableModels))
 	for _, available := range models.AvailableModels {
 		id := strings.TrimSpace(available.ModelID)
@@ -265,7 +264,7 @@ func (b *acpBackend) probe(ctx context.Context) ([]ports.Model, error) {
 		if name == "" {
 			name = id
 		}
-		out = append(out, ports.Model{Provider: b.name, ID: id, Name: name})
+		out = append(out, spec.Model{Provider: b.name, ID: id, Name: name})
 	}
 	return out, nil
 }
@@ -295,7 +294,7 @@ func (b *acpBackend) Runnable(_ context.Context, modelID string) (bool, string) 
 	if ok, why := b.allowed(); !ok {
 		return false, why
 	}
-	if modelconfig.IsPattern(modelID) {
+	if spec.IsPattern(modelID) {
 		return false, "model " + modelID + " is a pattern, not a model"
 	}
 	if b.starter != nil {

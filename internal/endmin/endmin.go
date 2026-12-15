@@ -2,29 +2,26 @@ package endmin
 
 import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/scope"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type (
-	Host               = ports.Host
-	ModelRef           = ports.ModelRef
-	Marker             = ports.Marker
-	Model              = ports.Model
-	Current            = ports.Current
-	SendOpts           = ports.SendOpts
-	Entry              = ports.Entry
-	NewSessionSpec     = ports.NewSessionSpec
-	Message            = ports.Message
-	CompleteRequest    = ports.CompleteRequest
-	CompleteResponse   = ports.CompleteResponse
-	ContentBlock       = ports.ContentBlock
-	ToolCall           = ports.ToolCall
+	Host               = spec.Host
+	ModelRef           = spec.ModelRef
+	Marker             = spec.Marker
+	Model              = spec.Model
+	Current            = spec.Current
+	SendOpts           = spec.SendOpts
+	Entry              = spec.Entry
+	NewSessionSpec     = spec.NewSessionSpec
+	Message            = spec.Message
+	CompleteRequest    = spec.CompleteRequest
+	CompleteResponse   = spec.CompleteResponse
+	ContentBlock       = spec.ContentBlock
+	ToolCall           = spec.ToolCall
 	Engine             = engine.Engine
 	Config             = engine.Config
 	Description        = engine.Description
@@ -40,15 +37,15 @@ type (
 	Runner             = worker.Runner
 	ExecRunner         = worker.ExecRunner
 	Doer               = llm.Doer
-	ModelConfig        = modelconfig.Config
+	ModelConfig        = spec.ModelConfig
 	SkillSource        = worker.SkillSource
-	MCPHandler         = mcp.Handler
-	MCPTool            = mcp.Tool
-	MCPResult          = mcp.Result
+	MCPHandler         = llm.MCPHandler
+	MCPTool            = llm.MCPTool
+	MCPResult          = llm.MCPResult
 	OutputRejectedData = engine.OutputRejectedData
 	OutputAcceptedData = engine.OutputAcceptedData
 	VerdictData        = engine.VerdictData
-	MCPServerInfo      = mcp.ServerInfo
+	MCPServerInfo      = llm.MCPServerInfo
 )
 
 const (
@@ -86,19 +83,19 @@ const (
 	StopReasonError   = engine.StopReasonError
 	StopReasonAborted = engine.StopReasonAborted
 
-	DriverProvider = modelconfig.DriverProvider
+	DriverProvider = spec.DriverProvider
 )
 
 var (
 	New         = engine.New
 	Describe    = engine.Describe
 	DefaultDoer = llm.DefaultDoer
-	Load        = modelconfig.Load
-	MCPServe    = mcp.Serve
+	Load        = spec.LoadModelConfig
+	MCPServe    = llm.MCPServe
 	StageMarker = workflow.StageMarker
 	ToolSets    = engine.ToolSets
 )
 
-func NewJudge(cfg ModelConfig, models ports.Models) *scope.Checker {
-	return scope.NewChecker(cfg, models)
+func NewJudge(cfg ModelConfig, models spec.Models) *llm.ScopeChecker {
+	return llm.NewScopeChecker(cfg, models)
 }

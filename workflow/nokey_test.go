@@ -8,10 +8,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestPrimaryListSkipsNoKeyModel(t *testing.T) {
@@ -21,8 +19,8 @@ func TestPrimaryListSkipsNoKeyModel(t *testing.T) {
 	t.Setenv("OLLAMA_CLOUD_API_KEY", "")
 	agentDir := t.TempDir()
 	cfg := endmin.ModelConfig{
-		Providers: map[string]modelconfig.Provider{"fake": {BaseURL: srv.URL, Tools: modelconfig.BoolPtr(true)}},
-		Roles:     map[role.Role][]string{role.Primary: {"ollama-cloud/x", "fake/y"}},
+		Providers: map[string]spec.Provider{"fake": {BaseURL: srv.URL, Tools: spec.BoolPtr(true)}},
+		Roles:     map[spec.Role][]string{spec.Primary: {"ollama-cloud/x", "fake/y"}},
 	}
 	secrets := stubSecrets{"provider/fake": "fake-key"}
 	var log eventLog
@@ -31,7 +29,7 @@ func TestPrimaryListSkipsNoKeyModel(t *testing.T) {
 		opts.Models = cfg
 		opts.Secrets = secrets
 		opts.Events = log.sink
-		opts.Runnable = inventory.APIRunnable(context.Background(), cfg, llm.KeyResolver{Providers: cfg.Providers, AgentDir: agentDir, Secrets: secrets})
+		opts.Runnable = llm.APIRunnable(context.Background(), cfg, llm.KeyResolver{Providers: cfg.Providers, AgentDir: agentDir, Secrets: secrets})
 	})
 	fx.fake.SetScript(acptest.Script{Delay: 5 * time.Millisecond})
 	usable := make([]string, 0, 2)

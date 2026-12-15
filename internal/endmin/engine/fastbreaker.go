@@ -18,10 +18,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const EventFastBreaker = "fast_breaker"
@@ -143,7 +142,7 @@ func (e *Engine) OnUsage(ctx context.Context, ev UsageEvent) {
 		return
 	}
 	base := e.cfg.Models.FastBreakerConfig()
-	if base.Mode == modelconfig.GateOff {
+	if base.Mode == spec.GateOff {
 		return
 	}
 	current, err := e.store.ReadState(marker.ID)
@@ -153,7 +152,7 @@ func (e *Engine) OnUsage(ctx context.Context, ev UsageEvent) {
 	e.fastBreakerStep(ctx, marker, e.fastBreakerConfig(current), fastSample{prompt: prompt, completion: completion, window: ev.ContextWindow, context: true}, false)
 }
 
-func (e *Engine) fastBreakerStep(ctx context.Context, marker ports.Marker, cfg modelconfig.FastBreaker, sample fastSample, steer bool) fastStep {
+func (e *Engine) fastBreakerStep(ctx context.Context, marker spec.Marker, cfg spec.FastBreaker, sample fastSample, steer bool) fastStep {
 	var out fastStep
 	st, err := e.store.UpdateState(marker.ID, func(st *workflow.State) {
 		if !st.Fast {
@@ -185,7 +184,7 @@ func (e *Engine) fastBreakerStep(ctx context.Context, marker ports.Marker, cfg m
 			previous := st.FastReason
 			st.FastReason = reason
 			out.reason = reason
-			if cfg.Mode == modelconfig.FastEnforce {
+			if cfg.Mode == spec.FastEnforce {
 				st.FastTripped = true
 				out.trip = true
 				details.Target = workflow.Stages[target].Name
@@ -219,7 +218,7 @@ func (e *Engine) fastBreakerStep(ctx context.Context, marker ports.Marker, cfg m
 		return fastStep{}
 	}
 	if out.notify != "" {
-		e.host.Notify(ports.LevelWarning, out.notify)
+		e.host.Notify(spec.LevelWarning, out.notify)
 	}
 	if out.event != nil {
 		e.emit(EventFastBreaker, *out.event)
@@ -242,12 +241,12 @@ func (e *Engine) fastBreakerStep(ctx context.Context, marker ports.Marker, cfg m
 	e.setHandoffReady(session)
 	if !steer && e.host.IsIdle() && e.takeHandoffReady(session) {
 		e.markFastSent(marker.ID)
-		e.host.SendUserMessage(NextAuto, ports.SendOpts{ExpandTemplates: true})
+		e.host.SendUserMessage(NextAuto, spec.SendOpts{ExpandTemplates: true})
 	}
 	return out
 }
 
-func (e *Engine) emitFastBreakerComplete(marker ports.Marker, st workflow.State, outcome workflow.Outcome) {
+func (e *Engine) emitFastBreakerComplete(marker spec.Marker, st workflow.State, outcome workflow.Outcome) {
 	if !st.Fast || marker.Stage != workflow.StageExecute {
 		return
 	}
@@ -261,7 +260,7 @@ func (e *Engine) emitFastBreakerComplete(marker ports.Marker, st workflow.State,
 	e.emit(EventFastBreaker, fastBreakerDetails(marker, st, e.fastBreakerConfig(st), "complete", reason))
 }
 
-func fastBreakerDetails(marker ports.Marker, st workflow.State, cfg modelconfig.FastBreaker, level, reason string) FastBreakerData {
+func fastBreakerDetails(marker spec.Marker, st workflow.State, cfg spec.FastBreaker, level, reason string) FastBreakerData {
 	yellowTokens, redTokens := workflow.FastThresholds(cfg, st.FastWindow)
 	return FastBreakerData{
 		Stage:        stageName(marker.Stage),
@@ -280,7 +279,7 @@ func fastBreakerDetails(marker ports.Marker, st workflow.State, cfg modelconfig.
 	}
 }
 
-func (e *Engine) fastBreakerConfig(st workflow.State) modelconfig.FastBreaker {
+func (e *Engine) fastBreakerConfig(st workflow.State) spec.FastBreaker {
 	cfg := e.cfg.Models.FastBreakerConfig()
 	if st.FastYellowTokens > 0 {
 		cfg.YellowTokens = int(st.FastYellowTokens)
@@ -304,7 +303,7 @@ func (e *Engine) fastHistoryPath() string {
 	return filepath.Join(e.store.RunsDir(), fastHistoryName)
 }
 
-func (e *Engine) fastTunedConfig() (modelconfig.FastBreaker, int) {
+func (e *Engine) fastTunedConfig() (spec.FastBreaker, int) {
 	return workflow.TuneFastBreaker(e.cfg.Models.FastBreakerConfig(), e.cfg.Models.FastBreakerOverrides(), e.readFastHistory())
 }
 
@@ -361,15 +360,15 @@ func (e *Engine) markFastSent(id string) {
 }
 
 func (e *Engine) fastBookkeepingFailed(err error) {
-	e.host.Notify(ports.LevelWarning, fmt.Sprintf(FastBookkeepingFailedFmt, err))
+	e.host.Notify(spec.LevelWarning, fmt.Sprintf(FastBookkeepingFailedFmt, err))
 }
 
-func (e *Engine) fastBreakerBlock(ctx context.Context, marker ports.Marker, tool string, input map[string]any) *workflow.Block {
+func (e *Engine) fastBreakerBlock(ctx context.Context, marker spec.Marker, tool string, input map[string]any) *workflow.Block {
 	if marker.Stage != workflow.StageExecute {
 		return nil
 	}
 	cfg := e.cfg.Models.FastBreakerConfig()
-	if cfg.Mode == modelconfig.GateOff {
+	if cfg.Mode == spec.GateOff {
 		return nil
 	}
 	current, err := e.store.ReadState(marker.ID)
@@ -396,7 +395,7 @@ func (e *Engine) fastReturnLabel(st workflow.State) string {
 	return workflow.Stages[fastReturnStage(st, e.fastBreakerConfig(st))].Label
 }
 
-func fastReturnStage(st workflow.State, cfg modelconfig.FastBreaker) int {
+func fastReturnStage(st workflow.State, cfg spec.FastBreaker) int {
 	if st.Jump != nil && workflow.ValidStage(*st.Jump) {
 		return *st.Jump
 	}
@@ -404,9 +403,9 @@ func fastReturnStage(st workflow.State, cfg modelconfig.FastBreaker) int {
 	return target
 }
 
-func fastTarget(cfg modelconfig.FastBreaker) (int, string) {
+func fastTarget(cfg spec.FastBreaker) (int, string) {
 	target := workflow.StageDesign
-	if cfg.RedStage == modelconfig.FastStagePlan {
+	if cfg.RedStage == spec.FastStagePlan {
 		target = workflow.StagePlan
 	}
 	return target, workflow.Stages[target].Label
@@ -837,7 +836,7 @@ func fastTouchedPaths(cwd string, input map[string]any) []string {
 	return out
 }
 
-func (e *Engine) recordFastTouched(marker ports.Marker, tool string, input map[string]any) {
+func (e *Engine) recordFastTouched(marker spec.Marker, tool string, input map[string]any) {
 	if !fastMutatingTool(tool) || len(input) == 0 {
 		return
 	}
@@ -874,7 +873,7 @@ func (e *Engine) fastBaseline(id string) (*fastBaseline, error) {
 	return &baseline, nil
 }
 
-func (e *Engine) writeFastStopReport(ctx context.Context, marker ports.Marker, st workflow.State, target int, brief string, agent bool) string {
+func (e *Engine) writeFastStopReport(ctx context.Context, marker spec.Marker, st workflow.State, target int, brief string, agent bool) string {
 	path := e.fastStopPath(marker.ID)
 	e.fastWindowStep(ctx, marker.ID, fastWindowIdle)
 	number := 1
@@ -894,7 +893,7 @@ func (e *Engine) writeFastStopReport(ctx context.Context, marker ports.Marker, s
 	return path
 }
 
-func (e *Engine) fastStopSection(ctx context.Context, marker ports.Marker, st workflow.State, target int, brief string, agent bool, number int) string {
+func (e *Engine) fastStopSection(ctx context.Context, marker spec.Marker, st workflow.State, target int, brief string, agent bool, number int) string {
 	cfg := e.fastBreakerConfig(st)
 	level, _ := workflow.FastPressure(st, cfg, st.FastWindow)
 	yellowTokens, redTokens := workflow.FastThresholds(cfg, st.FastWindow)

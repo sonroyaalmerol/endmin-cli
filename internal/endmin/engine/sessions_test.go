@@ -11,11 +11,9 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestGuardrails_WorkflowStart(t *testing.T) {
@@ -61,7 +59,7 @@ func TestGuardrails_WorkflowStart(t *testing.T) {
 		t.Fatalf("state after start = %+v", st)
 	}
 	marker := e.marker()
-	if marker.ID != id || marker.Stage != 0 || marker.Primary == nil || *marker.Primary != (ports.Current{Provider: "zai", ID: "glm-5.4"}) {
+	if marker.ID != id || marker.Stage != 0 || marker.Primary == nil || *marker.Primary != (spec.Current{Provider: "zai", ID: "glm-5.4"}) {
 		t.Fatalf("marker = %+v, want Research for %s with the zai/glm-5.4 primary", marker, id)
 	}
 	if got := e.lastMarkerEntry(); got != fmt.Sprintf(`{"id":%q,"stage":0,"primary":{"provider":"zai","id":"glm-5.4"}}`, id) {
@@ -90,7 +88,7 @@ func TestGuardrails_WorkflowStart(t *testing.T) {
 
 func TestGuardrails_WorkflowStartEntryStageAndUsage(t *testing.T) {
 	e := newEnv(t)
-	e.fake.SetCurrentModel(&ports.Current{Provider: "anthropic", ID: "claude"})
+	e.fake.SetCurrentModel(&spec.Current{Provider: "anthropic", ID: "claude"})
 	must(t, e.engine.RunCommand(e.ctx, "workflow", ""))
 	e.expectNotify("warning", "Usage: /workflow <task> (up to 16 KiB)")
 	must(t, e.engine.RunCommand(e.ctx, "workflow", strings.Repeat("a", workflow.HandoffBytes+1)))
@@ -277,7 +275,7 @@ func TestGuardrails_FollowUpAfterCompletedRunStartsNewWorkflow(t *testing.T) {
 	e.fake.SetIdle(true)
 
 	prompt := "Refactor the scheduler to inject a clock and add deterministic tests."
-	expectInput(t, e.engine.OnInput(e.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}), engine.InputResult{Action: engine.InputHandled, SendAfter: &ports.SendSpec{Text: "/workflow", Opts: ports.SendOpts{ExpandTemplates: true}}})
+	expectInput(t, e.engine.OnInput(e.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}), engine.InputResult{Action: engine.InputHandled, SendAfter: &spec.SendSpec{Text: "/workflow", Opts: spec.SendOpts{ExpandTemplates: true}}})
 	must(t, e.engine.RunCommand(e.ctx, "workflow", ""))
 	runs := e.runIDs()
 	if len(runs) != 2 {
@@ -330,7 +328,7 @@ func TestGuardrails_ShortFollowUpRouting(t *testing.T) {
 	t.Run("short follow-up starts a run", func(t *testing.T) {
 		e, id := finished(t)
 		prompt := "resolve all risks"
-		expectInput(t, e.engine.OnInput(e.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}), engine.InputResult{Action: engine.InputHandled, SendAfter: &ports.SendSpec{Text: "/workflow", Opts: ports.SendOpts{ExpandTemplates: true}}})
+		expectInput(t, e.engine.OnInput(e.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}), engine.InputResult{Action: engine.InputHandled, SendAfter: &spec.SendSpec{Text: "/workflow", Opts: spec.SendOpts{ExpandTemplates: true}}})
 		must(t, e.engine.RunCommand(e.ctx, "workflow", ""))
 		runs := e.runIDs()
 		if len(runs) != 2 {
@@ -959,7 +957,7 @@ func TestGuardrails_AutoStartViaInput(t *testing.T) {
 	}
 
 	res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: startPrompt, Source: "interactive"})
-	if res.Action != engine.InputHandled || res.Text != "" || res.SendAfter == nil || *res.SendAfter != (ports.SendSpec{Text: "/workflow", Opts: ports.SendOpts{ExpandTemplates: true}}) {
+	if res.Action != engine.InputHandled || res.Text != "" || res.SendAfter == nil || *res.SendAfter != (spec.SendSpec{Text: "/workflow", Opts: spec.SendOpts{ExpandTemplates: true}}) {
 		t.Fatalf("OnInput = %+v, want handled with a deferred /workflow", res)
 	}
 	e.expectNotify("info", "Opening a fresh Endmin Research session.")
@@ -1006,7 +1004,7 @@ func TestGuardrails_AbortedSettleDropsQueuedWorkflow(t *testing.T) {
 
 func TestGuardrails_NudgesCapAtTwo(t *testing.T) {
 	e := newEnv(t)
-	e.fake.SetCurrentModel(&ports.Current{Provider: "fake", ID: "echo"})
+	e.fake.SetCurrentModel(&spec.Current{Provider: "fake", ID: "echo"})
 	id := e.startResearch(startPrompt)
 	base := len(e.messages())
 	count := func() int { return len(e.messages()) - base }
@@ -1067,13 +1065,13 @@ func TestGuardrails_WorkflowBeginInherit(t *testing.T) {
 	if len(e.messages()) != 0 {
 		t.Fatalf("no marker, no kickoff: %+v", e.messages())
 	}
-	e.fake.SetCurrentModel(&ports.Current{Provider: "zai", ID: "glm-5.4", Thinking: "high"})
+	e.fake.SetCurrentModel(&spec.Current{Provider: "zai", ID: "glm-5.4", Thinking: "high"})
 	e.settle()
 	must(t, e.engine.RunCommand(e.ctx, "workflow", "Manual task"))
 	id := e.runID()
-	e.fake.SetCurrentModel(&ports.Current{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"})
+	e.fake.SetCurrentModel(&spec.Current{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"})
 	must(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
-	if len(e.fake.SetModels) != 1 || e.fake.SetModels[0] != (ports.ModelRef{Provider: "zai", ID: "glm-5.4"}) {
+	if len(e.fake.SetModels) != 1 || e.fake.SetModels[0] != (spec.ModelRef{Provider: "zai", ID: "glm-5.4"}) {
 		t.Fatalf("setModel calls = %+v", e.fake.SetModels)
 	}
 	if !slices.Equal(e.fake.ThinkingLevels, []string{"high"}) {
@@ -1102,13 +1100,13 @@ func TestGuardrails_WorkflowBeginFailures(t *testing.T) {
 		e := newEnv(t)
 		e.settle()
 		must(t, e.engine.RunCommand(e.ctx, "workflow", "Manual task"))
-		e.fake.FindFn = func(provider, id string) (ports.ModelRef, bool) {
+		e.fake.FindFn = func(provider, id string) (spec.ModelRef, bool) {
 			if provider == "zai" {
-				return ports.ModelRef{}, false
+				return spec.ModelRef{}, false
 			}
-			return ports.ModelRef{Provider: provider, ID: id}, true
+			return spec.ModelRef{Provider: provider, ID: id}, true
 		}
-		e.fake.SetCurrentModel(&ports.Current{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"})
+		e.fake.SetCurrentModel(&spec.Current{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"})
 		must(t, e.engine.RunCommand(e.ctx, "workflow-begin", "--inherit"))
 		e.expectNotify("warning", "Could not inherit zai/glm-5.4. No prompt was sent. Choose a model with /model, then run /workflow-begin.")
 		if len(e.fake.Messages) != 1 {
@@ -1178,10 +1176,10 @@ func TestGuardrails_CommandsOutsideStage(t *testing.T) {
 }
 
 func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
-	e := newEnvWithModels(t, modelconfig.Config{Roles: map[role.Role][]string{
-		role.Reviewer: {"antigravity/gemini-4-hydrogen-low"},
-		role.Scout:    {"zai/glm-5.3-flash"},
-		role.Primary:  {"zai/glm-5.3-flash"},
+	e := newEnvWithModels(t, spec.ModelConfig{Roles: map[spec.Role][]string{
+		spec.Reviewer: {"antigravity/gemini-4-hydrogen-low"},
+		spec.Scout:    {"zai/glm-5.3-flash"},
+		spec.Primary:  {"zai/glm-5.3-flash"},
 	}})
 	e.set(func() { e.failedReview = true })
 	e.runner.Reset()

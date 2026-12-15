@@ -11,8 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/apiagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 func failoverSession(t *testing.T, comp apiagent.Completer, models, fallbacks []string) (*agent.Runtime, *agent.Session, *agent.Subscription) {
@@ -366,8 +365,8 @@ func TestPromptCompactsProactivelyAtTheWatermark(t *testing.T) {
 		}
 		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
 	}}
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
-		return mcp.Result{Text: strings.Repeat("x", 4000)}, nil
+	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
+		return llm.MCPResult{Text: strings.Repeat("x", 4000)}, nil
 	}}
 	rt := newRuntime(t, apiagent.Options{Client: comp, ContextWindow: func(string) int { return 400 }}, handler)
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})

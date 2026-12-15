@@ -11,8 +11,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type Service struct {
@@ -32,7 +32,7 @@ type Service struct {
 	Policy backend.Policy
 	// AgyCatalog replaces Antigravity model discovery. It is an optional test
 	// hook; when nil the agy catalog is used.
-	AgyCatalog func(context.Context) ([]ports.Model, error)
+	AgyCatalog func(context.Context) ([]spec.Model, error)
 
 	mu       sync.Mutex
 	pending  *agyoauth.Pending

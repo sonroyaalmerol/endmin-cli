@@ -2,8 +2,7 @@ package core
 
 import (
 	"errors"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 var (
@@ -20,7 +19,7 @@ var (
 // ErrPrimaryModel reports that the primary model pool has no runnable model, so
 // the run cannot start at all.
 type ErrPrimaryModel struct {
-	Attempts []failover.Attempt
+	Attempts []llm.FailoverAttempt
 }
 
 func (e *ErrPrimaryModel) Error() string {
@@ -29,7 +28,7 @@ func (e *ErrPrimaryModel) Error() string {
 	}
 	msg := "Primary model: no runnable model"
 	if len(e.Attempts) > 0 {
-		msg += " — " + failover.FmtAttempts(e.Attempts)
+		msg += " — " + llm.FailoverFmtAttempts(e.Attempts)
 	}
 	return msg
 }

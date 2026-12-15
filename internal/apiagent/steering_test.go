@@ -11,7 +11,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/apiagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 func TestPromptPullsSteeringAfterToolRound(t *testing.T) {

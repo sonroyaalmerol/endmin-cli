@@ -9,14 +9,14 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func strictEnv(t *testing.T) *env {
 	t.Helper()
 	models := endmintest.TestPrefs()
-	models.Evidence = &modelconfig.Evidence{Gate: modelconfig.GateStrict}
+	models.Evidence = &spec.EvidenceConfig{Gate: spec.GateStrict}
 	return newEnvWithModels(t, models)
 }
 
@@ -201,7 +201,7 @@ func TestEvidenceGateDisabledAcceptsWithoutEvents(t *testing.T) {
 	requireGit(t)
 	enabled := false
 	models := endmintest.TestPrefs()
-	models.Evidence = &modelconfig.Evidence{Enabled: &enabled, Gate: modelconfig.GateStrict}
+	models.Evidence = &spec.EvidenceConfig{Enabled: &enabled, Gate: spec.GateStrict}
 	e := newEnvWithModels(t, models)
 	initGoProject(t, e.project)
 	id := executeDone(t, e)
@@ -258,7 +258,7 @@ func TestEvidenceGateSkipsSyntheticBlocked(t *testing.T) {
 
 func TestEvidenceGateOffAcceptsWithoutRecord(t *testing.T) {
 	models := endmintest.TestPrefs()
-	models.Evidence = &modelconfig.Evidence{Gate: modelconfig.GateOff}
+	models.Evidence = &spec.EvidenceConfig{Gate: spec.GateOff}
 	e := newEnvWithModels(t, models)
 	id := executeDone(t, e)
 	handoff := e.handoff("# Executed", "done")
@@ -348,7 +348,7 @@ func TestCitationCheckAcceptsVerifiedCitations(t *testing.T) {
 func TestWorkflowCheckDisabled(t *testing.T) {
 	enabled := false
 	models := endmintest.TestPrefs()
-	models.Evidence = &modelconfig.Evidence{Enabled: &enabled}
+	models.Evidence = &spec.EvidenceConfig{Enabled: &enabled}
 	e := newEnvWithModels(t, models)
 	e.startResearch(startPrompt)
 	res, err := e.execute("workflow_check", `{}`)
@@ -361,7 +361,7 @@ func TestWorkflowCheckDisabled(t *testing.T) {
 func TestWorkflowCheckCoverageDefault(t *testing.T) {
 	requireGit(t)
 	models := endmintest.TestPrefs()
-	models.Evidence = &modelconfig.Evidence{Coverage: true}
+	models.Evidence = &spec.EvidenceConfig{Coverage: true}
 	e := newEnvWithModels(t, models)
 	initGoProject(t, e.project)
 	e.startResearch(startPrompt)

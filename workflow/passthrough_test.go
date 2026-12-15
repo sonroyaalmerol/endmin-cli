@@ -16,8 +16,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/web"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 type widgetLog struct {
@@ -267,7 +267,7 @@ func newWebFixture(t *testing.T) (*hostFixture, *httptest.Server) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	client := web.New()
+	client := llm.NewWebClient()
 	client.DDGURL = server.URL + "/search"
 	client.Env = func(string) string { return "" }
 	f := newFixture(t, func(opts *Options) { opts.Web = client })
@@ -276,7 +276,7 @@ func newWebFixture(t *testing.T) (*hostFixture, *httptest.Server) {
 
 func TestWebToolsStageGating(t *testing.T) {
 	f, _ := newWebFixture(t)
-	result, err := callBridgeTool(t, f.host, web.WebSearchToolName, map[string]any{"query": "go", "count": 1})
+	result, err := callBridgeTool(t, f.host, llm.WebSearchToolName, map[string]any{"query": "go", "count": 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,15 +287,15 @@ func TestWebToolsStageGating(t *testing.T) {
 
 func TestWebToolsRunWhenActive(t *testing.T) {
 	f, server := newWebFixture(t)
-	f.host.SetActive(append(f.host.Active(), web.WebSearchToolName, web.FetchToolName))
-	result, err := callBridgeTool(t, f.host, web.WebSearchToolName, map[string]any{"query": "go", "count": 1})
+	f.host.SetActive(append(f.host.Active(), llm.WebSearchToolName, llm.WebFetchToolName))
+	result, err := callBridgeTool(t, f.host, llm.WebSearchToolName, map[string]any{"query": "go", "count": 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.IsError || !strings.Contains(result.Text, "https://ddg.test/") {
 		t.Fatalf("search = %q (error %v)", result.Text, result.IsError)
 	}
-	result, err = callBridgeTool(t, f.host, web.FetchToolName, map[string]any{"url": server.URL + "/page"})
+	result, err = callBridgeTool(t, f.host, llm.WebFetchToolName, map[string]any{"url": server.URL + "/page"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestPassthroughHonoursEngineBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.IsError || !strings.Contains(result.Text, endminworkflow.ErrPreExecuteToolBlocked) {
+	if !result.IsError || !strings.Contains(result.Text, workflow.ErrPreExecuteToolBlocked) {
 		t.Fatalf("blocked ask_user = %q (error %v)", result.Text, result.IsError)
 	}
 }

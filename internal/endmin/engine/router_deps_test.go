@@ -7,8 +7,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 func TestEngineWalksTheConfiguredChains(t *testing.T) {

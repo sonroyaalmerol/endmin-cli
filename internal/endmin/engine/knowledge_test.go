@@ -12,15 +12,14 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/knowledge"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 type failingIndexer struct{}
 
-func (failingIndexer) Index(context.Context, string, string, []knowledge.Doc) (knowledge.Stats, error) {
-	return knowledge.Stats{}, errors.New("indexer down")
+func (failingIndexer) Index(context.Context, string, string, []workflow.KnowledgeDoc) (workflow.KnowledgeStats, error) {
+	return workflow.KnowledgeStats{}, errors.New("indexer down")
 }
 
 func knowledgeEvents(t *testing.T) (func(string, any), func() []string) {
@@ -104,10 +103,10 @@ func TestKnowledgeMapFollowsResearchHandoff(t *testing.T) {
 func TestKnowledgeSearchDropsOtherRunPaths(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
-	indexer := knowledge.NewIndexer(e.store.DB())
+	indexer := workflow.NewKnowledgeIndexer(e.store.DB())
 	ctx := context.Background()
-	own := []knowledge.Doc{{Stage: "research", File: "01_research/output/research.md", Markdown: "## Evidence\n\n- retry.go:4 drives the scheduler loop.\n"}}
-	other := []knowledge.Doc{{Stage: "research", File: "01_research/output/research.md", Markdown: "## Evidence\n\n- the quantum flux capacitor lives in another run.\n"}}
+	own := []workflow.KnowledgeDoc{{Stage: "research", File: "01_research/output/research.md", Markdown: "## Evidence\n\n- retry.go:4 drives the scheduler loop.\n"}}
+	other := []workflow.KnowledgeDoc{{Stage: "research", File: "01_research/output/research.md", Markdown: "## Evidence\n\n- the quantum flux capacitor lives in another run.\n"}}
 	if _, err := indexer.Index(ctx, id, e.project, own); err != nil {
 		t.Fatalf("index own run: %v", err)
 	}
@@ -130,9 +129,9 @@ func TestKnowledgeSearchDropsOtherRunPaths(t *testing.T) {
 func TestKnowledgeSearchSameRunPathsReadable(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
-	indexer := knowledge.NewIndexer(e.store.DB())
+	indexer := workflow.NewKnowledgeIndexer(e.store.DB())
 	ctx := context.Background()
-	own := []knowledge.Doc{{Stage: "research", File: "01_research/output/research.md", Markdown: "## Evidence\n\n- retry.go:40 gates retries with the quantum flux capacitor.\n\n## Open questions\n\n- none\n"}}
+	own := []workflow.KnowledgeDoc{{Stage: "research", File: "01_research/output/research.md", Markdown: "## Evidence\n\n- retry.go:40 gates retries with the quantum flux capacitor.\n\n## Open questions\n\n- none\n"}}
 	if _, err := indexer.Index(ctx, id, e.project, own); err != nil {
 		t.Fatalf("index own run: %v", err)
 	}

@@ -2,13 +2,10 @@ package workflow
 
 import (
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 )
 
 const (
@@ -173,9 +170,9 @@ func JumpProblem(cur, target int, brief *string) string {
 	return ""
 }
 
-func BindStageWorker(marker ports.Marker, params *WorkerParams) *Block {
+func BindStageWorker(marker spec.Marker, params *WorkerParams) *Block {
 	if marker.Stage == StageExecute {
-		if params.Stage != nil || params.ReviewPaths != nil || (params.Model != nil && modelconfig.IsAntigravity(*params.Model)) {
+		if params.Stage != nil || params.ReviewPaths != nil || (params.Model != nil && spec.IsAntigravity(*params.Model)) {
 			return &Block{Block: true, Reason: ErrExecuteWorkerReview}
 		}
 		params.RunID = nil
@@ -184,7 +181,7 @@ func BindStageWorker(marker ports.Marker, params *WorkerParams) *Block {
 	if marker.Stage != StageResearch {
 		return &Block{Block: true, Reason: ErrWorkerResearchOnly}
 	}
-	discover := string(pipeline.StageDiscover)
+	discover := string(spec.StageDiscover)
 	if (params.Stage != nil && *params.Stage != discover) || (params.RunID != nil && *params.RunID != marker.ID) {
 		return &Block{Block: true, Reason: ErrWorkerResearchOnly}
 	}

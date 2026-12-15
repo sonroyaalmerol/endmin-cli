@@ -3,10 +3,9 @@ package worker
 import (
 	"context"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 )
 
 const (
@@ -14,7 +13,7 @@ const (
 	agyOutcomePrefix = "OUTCOME:"
 )
 
-func AgyContract(schema pipeline.Schema) string {
+func AgyContract(schema spec.Schema) string {
 	headings := "no headings are required"
 	if len(schema.Headings) > 0 {
 		headings = "`## " + strings.Join(schema.Headings, "`, `## ") + "`"
@@ -27,9 +26,9 @@ func AgyContract(schema pipeline.Schema) string {
 	)
 }
 
-func ParseAgyHandoff(text string, stage pipeline.StageID, schema pipeline.Schema) (pipeline.Output, []pipeline.Violation) {
+func ParseAgyHandoff(text string, stage spec.StageID, schema spec.Schema) (spec.StageOutput, []spec.Violation) {
 	lines := strings.Split(strings.TrimRight(text, "\r\n"), "\n")
-	outcome := pipeline.Outcome("")
+	outcome := spec.Outcome("")
 	end := len(lines)
 	for index, line := range slices.Backward(lines) {
 		line := strings.TrimSpace(line)
@@ -37,16 +36,16 @@ func ParseAgyHandoff(text string, stage pipeline.StageID, schema pipeline.Schema
 			continue
 		}
 		if rest, ok := strings.CutPrefix(line, agyOutcomePrefix); ok {
-			outcome = pipeline.Outcome(strings.ToLower(strings.TrimSpace(rest)))
+			outcome = spec.Outcome(strings.ToLower(strings.TrimSpace(rest)))
 			end = index
 		}
 		break
 	}
-	output := pipeline.Output{Stage: stage, Outcome: outcome, Markdown: strings.TrimSpace(strings.Join(lines[:end], "\n"))}
+	output := spec.StageOutput{Stage: stage, Outcome: outcome, Markdown: strings.TrimSpace(strings.Join(lines[:end], "\n"))}
 	return output, schema.Validate(output)
 }
 
-func HandoffViolationText(violations []pipeline.Violation) string {
+func HandoffViolationText(violations []spec.Violation) string {
 	lines := make([]string, 0, len(violations))
 	for _, violation := range violations {
 		lines = append(lines, "- "+violation.Detail)
@@ -54,8 +53,8 @@ func HandoffViolationText(violations []pipeline.Violation) string {
 	return strings.Join(lines, "\n")
 }
 
-func RunAgyHandoff(ctx context.Context, runner Runner, args func(prompt string) []string, prompt string, stage pipeline.StageID, schema pipeline.Schema, opts RunOpts, onLine func(string)) (pipeline.Output, Result, error) {
-	var violations []pipeline.Violation
+func RunAgyHandoff(ctx context.Context, runner Runner, args func(prompt string) []string, prompt string, stage spec.StageID, schema spec.Schema, opts RunOpts, onLine func(string)) (spec.StageOutput, Result, error) {
+	var violations []spec.Violation
 	for attempt := 0; ; attempt++ {
 		col := &agyCollector{}
 		streamed := func(line string) {
@@ -70,10 +69,10 @@ func RunAgyHandoff(ctx context.Context, runner Runner, args func(prompt string) 
 		}
 		result, err := runner.Run(ctx, "agy", args(text), opts, streamed)
 		if err != nil {
-			return pipeline.Output{}, result, err
+			return spec.StageOutput{}, result, err
 		}
 		if result.Killed || result.Code != 0 {
-			return pipeline.Output{}, result, nil
+			return spec.StageOutput{}, result, nil
 		}
 		col.fromStdout(result.Stdout)
 		response, ok := col.final["response"].(string)
@@ -87,14 +86,14 @@ func RunAgyHandoff(ctx context.Context, runner Runner, args func(prompt string) 
 			}
 			result.Code = 1
 			result.Stderr = diagnostic
-			return pipeline.Output{}, result, nil
+			return spec.StageOutput{}, result, nil
 		}
 		output, found := ParseAgyHandoff(response, stage, schema)
 		if len(found) == 0 {
 			return output, result, nil
 		}
 		if attempt >= agyRepairs {
-			return pipeline.Output{}, result, fmt.Errorf("%w: %s", pipeline.ErrInvalidOutput, HandoffViolationText(found))
+			return spec.StageOutput{}, result, fmt.Errorf("%w: %s", spec.ErrInvalidOutput, HandoffViolationText(found))
 		}
 		violations = found
 		result.Stdout = ""

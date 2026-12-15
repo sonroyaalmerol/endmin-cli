@@ -6,7 +6,7 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
 )
@@ -420,7 +420,7 @@ func (a *ui) saveDefaultModel(id string) tea.Cmd {
 		return tea.Batch(apply, a.configUnavailable())
 	}
 	next := promoteModel(a.primaryChain(), id)
-	if err := svc.SetChain(role.Primary.String(), next); err != nil {
+	if err := svc.SetChain(spec.Primary.String(), next); err != nil {
 		a.notice("error", "models: "+err.Error())
 		return tea.Batch(apply, a.commitCmd())
 	}

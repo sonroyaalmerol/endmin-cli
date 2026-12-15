@@ -11,8 +11,8 @@ import (
 	"time"
 
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func open(t *testing.T, dir string) *settings.Store {
@@ -455,7 +455,7 @@ func TestSetModelConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig err = %v", err)
 	}
-	if len(cfg.Chain(role.Scout)) != 1 {
+	if len(cfg.Chain(spec.Scout)) != 1 {
 		t.Fatalf("ModelConfig = %+v", cfg)
 	}
 	if err := store.SetModelConfig([]byte(`{"bogus":1}`)); err == nil {

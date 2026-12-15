@@ -24,11 +24,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const validHandoff = `## Findings
@@ -496,7 +494,7 @@ func TestKickoffFilesServeTheSameBytesOnEveryChannel(t *testing.T) {
 	if !ok {
 		t.Fatal("no stage marker after the kickoff")
 	}
-	store, err := endminworkflow.Open(f.host.opts.AgentDir)
+	store, err := workflow.Open(f.host.opts.AgentDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -563,7 +561,7 @@ func indexOf(paths []string, want string) int {
 	return -1
 }
 
-func kickoffFiles(t *testing.T, store endminworkflow.Store, marker ports.Marker) []string {
+func kickoffFiles(t *testing.T, store workflow.Store, marker spec.Marker) []string {
 	t.Helper()
 	kickoff, err := store.Kickoff(marker.ID, marker.Stage, nil)
 	if err != nil {
@@ -628,11 +626,11 @@ func mountedReads(t *testing.T, project string, mount *llm.Mount, paths []string
 	t.Cleanup(srv.Close)
 	loop := &llm.Loop{
 		Client: &llm.Client{
-			Providers: map[string]modelconfig.Provider{"test": {BaseURL: srv.URL, Tools: modelconfig.BoolPtr(true), JSONSchema: modelconfig.BoolPtr(true)}},
+			Providers: map[string]spec.Provider{"test": {BaseURL: srv.URL, Tools: spec.BoolPtr(true), JSONSchema: spec.BoolPtr(true)}},
 			Keys:      channelKeys{},
 		},
-		Model:        ports.ModelRef{Provider: "test", ID: "test-model"},
-		Stage:        pipeline.StageDiscover,
+		Model:        spec.ModelRef{Provider: "test", ID: "test-model"},
+		Stage:        spec.StageDiscover,
 		SystemPrompt: "You are a worker.",
 		Prompt:       "Read the run files.",
 		Workspace:    project,

@@ -3,10 +3,8 @@ package configops
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 // Slot is one scoped model pool the worker tools choose from.
@@ -24,12 +22,12 @@ func (s *Service) Chains() ([]Slot, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := modelconfig.Parse(doc, nil)
+	cfg, err := spec.ParseModelConfig(doc, nil)
 	if err != nil {
 		return nil, fmt.Errorf("configops: model config: %w", err)
 	}
-	out := make([]Slot, 0, len(role.All))
-	for _, r := range role.All {
+	out := make([]Slot, 0, len(spec.AllRoles))
+	for _, r := range spec.AllRoles {
 		_, ok := cfg.Roles[r]
 		out = append(out, Slot{
 			Name:    r.String(),
@@ -121,14 +119,14 @@ func (s *Service) saveDoc(top map[string]json.RawMessage) error {
 	if err != nil {
 		return fmt.Errorf("configops: encode the model config: %w", err)
 	}
-	if _, err := modelconfig.Parse(out, nil); err != nil {
+	if _, err := spec.ParseModelConfig(out, nil); err != nil {
 		return fmt.Errorf("configops: model config: %w", err)
 	}
 	return s.Store.SetModelConfig(out)
 }
 
 func checkRole(name string) error {
-	if _, ok := role.Parse(name); !ok {
+	if _, ok := spec.ParseRole(name); !ok {
 		return fmt.Errorf("configops: unknown role %q", name)
 	}
 	return nil

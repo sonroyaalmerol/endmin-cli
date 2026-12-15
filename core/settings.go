@@ -5,7 +5,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -113,11 +113,11 @@ func (c *Core) settingList(key string) []string {
 	return value
 }
 
-func (c *Core) modelConfig() (modelconfig.Config, error) {
+func (c *Core) modelConfig() (spec.ModelConfig, error) {
 	return c.opts.settings.ModelConfig()
 }
 
-func (c *Core) modelConfigLoader() func() (modelconfig.Config, error) {
+func (c *Core) modelConfigLoader() func() (spec.ModelConfig, error) {
 	if c.opts.settings == nil {
 		return nil
 	}

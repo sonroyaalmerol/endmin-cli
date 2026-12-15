@@ -1,10 +1,9 @@
 package settings
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"os"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/web"
 )
 
 func EnvFunc(store *Store, base func(string) string) func(string) string {
@@ -12,7 +11,7 @@ func EnvFunc(store *Store, base func(string) string) func(string) string {
 		base = os.Getenv
 	}
 	return func(key string) string {
-		if store == nil || key != web.BraveKeyEnv {
+		if store == nil || key != llm.WebBraveKeyEnv {
 			return base(key)
 		}
 		value, ok, err := store.Secret(SecretBrave)

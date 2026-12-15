@@ -10,8 +10,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // primaryRuntimeKey addresses the runtime the host was created with. Every
@@ -46,8 +46,8 @@ type RuntimeHandle struct {
 type RuntimeManager interface {
 	Resolve(modelKey string) (runtimeKey string, wireModel string, err error)
 	Start(ctx context.Context, runtimeKey string, modelKey string) (RuntimeHandle, error)
-	Models(ctx context.Context) ([]ports.Model, error)
-	Runnable(ctx context.Context) failover.Runnable
+	Models(ctx context.Context) ([]spec.Model, error)
+	Runnable(ctx context.Context) llm.FailoverRunnable
 }
 
 // hostRuntime is one lazily started entry of the runtime pool. Entries are

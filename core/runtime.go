@@ -13,12 +13,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -45,13 +42,13 @@ func (c *Core) policy() backend.Policy {
 // mergeExtraProviders overlays the providers registered through WithProvider on
 // top of the configured ones. The clone keeps the loaded configuration a caller
 // handed in untouched, so a Core never mutates shared state.
-func (c *Core) mergeExtraProviders(cfg modelconfig.Config) modelconfig.Config {
+func (c *Core) mergeExtraProviders(cfg specpkg.ModelConfig) specpkg.ModelConfig {
 	if len(c.opts.extraProviders) == 0 {
 		return cfg
 	}
 	cfg.Providers = maps.Clone(cfg.Providers)
 	if cfg.Providers == nil {
-		cfg.Providers = make(map[string]modelconfig.Provider, len(c.opts.extraProviders))
+		cfg.Providers = make(map[string]specpkg.Provider, len(c.opts.extraProviders))
 	}
 	for name, provider := range c.opts.extraProviders {
 		cfg.Providers[name] = provider
@@ -62,7 +59,7 @@ func (c *Core) mergeExtraProviders(cfg modelconfig.Config) modelconfig.Config {
 // registry builds the provider table for one configuration: every api,
 // antigravity and acp provider the config knows about, gated by the run policy, so
 // the rest of a run can treat them all as models.
-func (c *Core) registry(cfg modelconfig.Config) *backend.Registry {
+func (c *Core) registry(cfg specpkg.ModelConfig) *backend.Registry {
 	return backend.NewRegistry(backend.Deps{
 		Config:     c.mergeExtraProviders(cfg),
 		Policy:     c.policy(),
@@ -85,9 +82,9 @@ func (c *Core) registry(cfg modelconfig.Config) *backend.Registry {
 // real host `agy` to ask, and the registry must not spawn one. Discovery answers
 // empty instead, which lets Core.Models fall back to the fake starter's own
 // advertised models and never touch the host binary.
-func (c *Core) agyCatalogDiscovery() func(context.Context) ([]ports.Model, error) {
+func (c *Core) agyCatalogDiscovery() func(context.Context) ([]specpkg.Model, error) {
 	if c.opts.starter != nil && c.opts.runner == nil {
-		return func(context.Context) ([]ports.Model, error) { return nil, nil }
+		return func(context.Context) ([]specpkg.Model, error) { return nil, nil }
 	}
 	cmd := c.opts.agyPath
 	if cmd == "" {
@@ -98,7 +95,7 @@ func (c *Core) agyCatalogDiscovery() func(context.Context) ([]ports.Model, error
 	// the catalog it already has. What matters is that nothing is ever spawned from
 	// $PATH on behalf of a path the caller explicitly chose.
 	if _, err := exec.LookPath(cmd); err != nil {
-		return func(context.Context) ([]ports.Model, error) { return nil, nil }
+		return func(context.Context) ([]specpkg.Model, error) { return nil, nil }
 	}
 	catalog := c.AgyCatalog()
 	return catalog.Models
@@ -224,12 +221,12 @@ func (m *runtimeManager) setCallback(cb func(*agent.Runtime)) {
 }
 
 // Models lists every model the run may use.
-func (m *runtimeManager) Models(ctx context.Context) ([]ports.Model, error) {
+func (m *runtimeManager) Models(ctx context.Context) ([]specpkg.Model, error) {
 	return m.reg.Models(ctx)
 }
 
 // Runnable is the failover predicate for every model of the run.
-func (m *runtimeManager) Runnable(ctx context.Context) failover.Runnable {
+func (m *runtimeManager) Runnable(ctx context.Context) llm.FailoverRunnable {
 	return m.reg.Runnable(ctx)
 }
 
@@ -417,27 +414,27 @@ func pinList(pin string, list []string) []string {
 // preflightPrimaryWithRegistry checks that the primary model pool has at least
 // one runnable model. Every model key is answered by the same runnable
 // predicate, so an api, antigravity and acp model are all just models here.
-func preflightPrimaryWithRegistry(ctx context.Context, cfg modelconfig.Config, pin string, runnable failover.Runnable) error {
+func preflightPrimaryWithRegistry(ctx context.Context, cfg specpkg.ModelConfig, pin string, runnable llm.FailoverRunnable) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if runnable == nil {
 		runnable = func(string) (bool, string) { return true, "" }
 	}
-	list := pinList(pin, cfg.Chain(role.Primary))
+	list := pinList(pin, cfg.Chain(specpkg.Primary))
 	if len(list) == 0 {
 		return &ErrPrimaryModel{}
 	}
-	attempts := make([]failover.Attempt, 0, len(list))
+	attempts := make([]llm.FailoverAttempt, 0, len(list))
 	for _, model := range list {
-		if modelconfig.IsPattern(model) {
+		if specpkg.IsPattern(model) {
 			continue
 		}
 		ok, reason := runnable(model)
 		if ok {
 			return nil
 		}
-		attempts = append(attempts, failover.Attempt{Model: model, Reason: reason})
+		attempts = append(attempts, llm.FailoverAttempt{Model: model, Reason: reason})
 	}
 	return &ErrPrimaryModel{Attempts: attempts}
 }

@@ -14,8 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
@@ -459,7 +458,7 @@ func (s *Server) modelOptions(ctx context.Context) []views.ModelOption {
 	out := make([]views.ModelOption, 0, len(models))
 	seen := map[string]bool{}
 	for _, model := range models {
-		key := modelconfig.NormalizeModelKey(model.ID)
+		key := spec.NormalizeModelKey(model.ID)
 		if key == "" || seen[key] {
 			continue
 		}
@@ -475,7 +474,7 @@ func (s *Server) modelOptions(ctx context.Context) []views.ModelOption {
 		if seen[entry.Key] {
 			continue
 		}
-		if ok, _ := cat.runnable(entry.Key, role.Primary); !ok {
+		if ok, _ := cat.runnable(entry.Key, spec.Primary); !ok {
 			continue
 		}
 		seen[entry.Key] = true
@@ -486,7 +485,7 @@ func (s *Server) modelOptions(ctx context.Context) []views.ModelOption {
 		out = append(out, views.ModelOption{ID: entry.Key, Name: name})
 	}
 	if def := strings.TrimSpace(s.liveDefaults().Model); def != "" {
-		key := modelconfig.NormalizeModelKey(def)
+		key := spec.NormalizeModelKey(def)
 		if key != "" && !seen[key] {
 			out = append(out, views.ModelOption{ID: key, Name: key})
 		}

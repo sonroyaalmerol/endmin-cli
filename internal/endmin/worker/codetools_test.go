@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/codegraph"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 const getSymbolsSource = `package pkg
@@ -43,7 +43,7 @@ func getSymbolsRepo(t *testing.T) string {
 
 func callGetSymbols(t *testing.T, repo, args string) (string, error) {
 	t.Helper()
-	return worker.GetSymbols(context.Background(), repo, codegraph.Options{}, json.RawMessage(args))
+	return worker.GetSymbols(context.Background(), repo, workflow.CodeGraphOptions{}, json.RawMessage(args))
 }
 
 func TestGetSymbolsFile(t *testing.T) {

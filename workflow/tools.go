@@ -2,8 +2,7 @@ package workflow
 
 import (
 	"fmt"
-
-	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func (h *Host) All() []string {
@@ -28,21 +27,21 @@ func (h *Host) toolKnown(name string) bool {
 }
 
 func (h *Host) ActiveTools() []string {
-	return endminworkflow.SortedTools(h.tools.enabled())
+	return workflow.SortedTools(h.tools.enabled())
 }
 
 func (h *Host) stageInfo() (int, string) {
-	if marker, ok := endminworkflow.StageMarker(h); ok {
-		return marker.Stage, endminworkflow.StageName(marker.Stage)
+	if marker, ok := workflow.StageMarker(h); ok {
+		return marker.Stage, workflow.StageName(marker.Stage)
 	}
-	return -1, endminworkflow.StageName(-1)
+	return -1, workflow.StageName(-1)
 }
 
 func (h *Host) hasKnowledgeMap() bool {
 	if h.driver == nil {
 		return false
 	}
-	marker, ok := endminworkflow.StageMarker(h)
+	marker, ok := workflow.StageMarker(h)
 	if !ok {
 		return false
 	}
@@ -53,5 +52,5 @@ func (h *Host) inactiveTool(name string) string {
 	stage, label := h.stageInfo()
 	allowed := h.ActiveTools()
 	reason := fmt.Sprintf("%s: %s", ErrInactiveTool.Error(), name)
-	return endminworkflow.RefusalText(reason, label, allowed, endminworkflow.NextStep(name, stage, allowed))
+	return workflow.RefusalText(reason, label, allowed, workflow.NextStep(name, stage, allowed))
 }

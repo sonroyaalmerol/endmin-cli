@@ -9,8 +9,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // poolDefaultKey is the placeholder runtime key the host asks for when it opens
@@ -91,12 +91,12 @@ func (m *staticRuntimeManager) Start(ctx context.Context, runtimeKey, _ string) 
 }
 
 // Models returns no model table: these tests exercise runtime routing only.
-func (m *staticRuntimeManager) Models(context.Context) ([]ports.Model, error) {
+func (m *staticRuntimeManager) Models(context.Context) ([]spec.Model, error) {
 	return nil, nil
 }
 
 // Runnable accepts every model so the host never filters a key under test.
-func (m *staticRuntimeManager) Runnable(context.Context) failover.Runnable {
+func (m *staticRuntimeManager) Runnable(context.Context) llm.FailoverRunnable {
 	return nil
 }
 

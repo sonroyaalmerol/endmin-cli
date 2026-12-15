@@ -12,7 +12,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -158,7 +158,7 @@ func (a *ui) primaryChain() []string {
 	if err != nil {
 		return nil
 	}
-	slot, ok := slotByRole(slots, role.Primary)
+	slot, ok := slotByRole(slots, spec.Primary)
 	if !ok {
 		return nil
 	}

@@ -13,9 +13,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const quickTestKey = "sk-TESTSECRET123"
@@ -214,13 +213,13 @@ func quickTestSave(t *testing.T, s *Server, form url.Values) *httptest.ResponseR
 	return configFormHeaders(t, s, "/config/providers/quick", form, loopbackAddr, map[string]string{"HX-Request": "true"})
 }
 
-func quickTestModelConfig(t *testing.T, s *Server) modelconfig.Config {
+func quickTestModelConfig(t *testing.T, s *Server) spec.ModelConfig {
 	t.Helper()
 	doc, err := s.opts.Settings.ModelConfigDoc()
 	if err != nil {
 		t.Fatalf("ModelConfigDoc: %v", err)
 	}
-	cfg, err := modelconfig.Parse(doc, nil)
+	cfg, err := spec.ParseModelConfig(doc, nil)
 	if err != nil {
 		t.Fatalf("modelconfig.Parse: %v", err)
 	}
@@ -249,7 +248,7 @@ func TestProviderQuickSaveBuiltinStoresSecretAndPreference(t *testing.T) {
 		t.Fatalf("stored secret = (%q, %v), want the posted key", secret, ok)
 	}
 	cfg := quickTestModelConfig(t, s)
-	if got := cfg.Chain(role.Primary); !slices.Equal(got, []string{"openai/gpt-5"}) {
+	if got := cfg.Chain(spec.Primary); !slices.Equal(got, []string{"openai/gpt-5"}) {
 		t.Fatalf("primary = %v, want [openai/gpt-5]", got)
 	}
 	if _, ok := cfg.Providers["openai"]; ok {
@@ -272,7 +271,7 @@ func TestProviderQuickSaveCustomAddsProviderEntry(t *testing.T) {
 	if !ok || provider.BaseURL != "https://api.example.com/v1" {
 		t.Fatalf("providers = %+v, want the custom base URL", cfg.Providers)
 	}
-	if got := cfg.Chain(role.Primary); !slices.Equal(got, []string{"mine/model-x"}) {
+	if got := cfg.Chain(spec.Primary); !slices.Equal(got, []string{"mine/model-x"}) {
 		t.Fatalf("primary = %v, want [mine/model-x]", got)
 	}
 	secret, ok, err := s.opts.Settings.Secret(settings.ProviderSecretName("mine"))
@@ -351,7 +350,7 @@ func TestProviderQuickSavePreservesUnknownKeys(t *testing.T) {
 		t.Fatalf("the save dropped an unrelated key: %s", doc)
 	}
 	cfg := quickTestModelConfig(t, s)
-	if got := cfg.Chain(role.Primary); !slices.Equal(got, []string{"extra/m2", "zai/glm-5"}) {
+	if got := cfg.Chain(spec.Primary); !slices.Equal(got, []string{"extra/m2", "zai/glm-5"}) {
 		t.Fatalf("primary = %v, want [extra/m2 zai/glm-5]", got)
 	}
 }
@@ -403,7 +402,7 @@ func TestProviderQuickSaveTenantAllowsGuardedEndpoint(t *testing.T) {
 	if provider, ok := cfg.Providers["local"]; !ok || provider.BaseURL != fake.URL {
 		t.Fatalf("providers = %+v, want the tenant provider", cfg.Providers)
 	}
-	if got := cfg.Chain(role.Primary); !slices.Equal(got, []string{"local/model-x"}) {
+	if got := cfg.Chain(spec.Primary); !slices.Equal(got, []string{"local/model-x"}) {
 		t.Fatalf("primary = %v, want [local/model-x]", got)
 	}
 	if secret, ok, err := store.Secret(settings.ProviderSecretName("local")); err != nil || !ok || secret != quickTestKey {

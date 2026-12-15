@@ -14,11 +14,10 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/vfs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func startFastExecute(t *testing.T, e *env) string {
@@ -48,7 +47,7 @@ func startFastExecuteWith(t *testing.T, e *env, before func()) string {
 	return id
 }
 
-func newFastBreakerEnv(t *testing.T, breaker modelconfig.FastBreaker) *env {
+func newFastBreakerEnv(t *testing.T, breaker spec.FastBreaker) *env {
 	t.Helper()
 	models := endmintest.TestPrefs()
 	models.FastBreaker = &breaker
@@ -250,7 +249,7 @@ func TestFastBreakerRedByTurnsWithoutUsage(t *testing.T) {
 }
 
 func TestFastBreakerTripsOnSpendBudget(t *testing.T) {
-	e := newFastBreakerEnv(t, modelconfig.FastBreaker{SpendBudget: 1000})
+	e := newFastBreakerEnv(t, spec.FastBreaker{SpendBudget: 1000})
 	id := startFastExecute(t, e)
 	e.engine.OnUsage(e.ctx, engine.UsageEvent{PromptTokens: 500})
 	st := e.readState(id)
@@ -268,7 +267,7 @@ func TestFastBreakerTripsOnSpendBudget(t *testing.T) {
 }
 
 func TestFastBreakerRedStagePlan(t *testing.T) {
-	e := newFastBreakerEnv(t, modelconfig.FastBreaker{RedStage: modelconfig.FastStagePlan})
+	e := newFastBreakerEnv(t, spec.FastBreaker{RedStage: spec.FastStagePlan})
 	id := startFastExecute(t, e)
 	e.engine.OnUsage(e.ctx, engine.UsageEvent{PromptTokens: 64000})
 	reason := "context reached 64000 tokens, the 64000-token red limit"
@@ -315,7 +314,7 @@ func TestFastBreakerPersistsWindowForToolPath(t *testing.T) {
 }
 
 func TestFastBreakerWarnModeNeverTrips(t *testing.T) {
-	e := newFastBreakerEnv(t, modelconfig.FastBreaker{Mode: modelconfig.GateWarn})
+	e := newFastBreakerEnv(t, spec.FastBreaker{Mode: spec.GateWarn})
 	id := startFastExecute(t, e)
 	e.engine.OnUsage(e.ctx, engine.UsageEvent{PromptTokens: 32000})
 	yellow := "context reached 32000 tokens, the 32000-token yellow limit"
@@ -341,7 +340,7 @@ func TestFastBreakerWarnModeNeverTrips(t *testing.T) {
 }
 
 func TestFastBreakerOffModeDoesNothing(t *testing.T) {
-	e := newFastBreakerEnv(t, modelconfig.FastBreaker{Mode: modelconfig.GateOff})
+	e := newFastBreakerEnv(t, spec.FastBreaker{Mode: spec.GateOff})
 	id := startFastExecute(t, e)
 	e.engine.OnUsage(e.ctx, engine.UsageEvent{PromptTokens: 64000})
 	for range 30 {
@@ -381,7 +380,7 @@ func TestFastBreakerLeavesNonFastExecuteUntouched(t *testing.T) {
 }
 
 func TestFastBreakerHonorsConfigOverrides(t *testing.T) {
-	e := newFastBreakerEnv(t, modelconfig.FastBreaker{YellowTokens: 100, RedTokens: 200, YellowTurns: 2, RedTurns: 4, SpendBudget: 10000})
+	e := newFastBreakerEnv(t, spec.FastBreaker{YellowTokens: 100, RedTokens: 200, YellowTurns: 2, RedTurns: 4, SpendBudget: 10000})
 	id := startFastExecute(t, e)
 	e.engine.OnUsage(e.ctx, engine.UsageEvent{PromptTokens: 100})
 	if st := e.readState(id); !st.FastYellow || st.FastTripped {
@@ -393,7 +392,7 @@ func TestFastBreakerHonorsConfigOverrides(t *testing.T) {
 }
 
 func TestFastBreakerHonorsTurnOverrides(t *testing.T) {
-	e := newFastBreakerEnv(t, modelconfig.FastBreaker{YellowTurns: 2, RedTurns: 4})
+	e := newFastBreakerEnv(t, spec.FastBreaker{YellowTurns: 2, RedTurns: 4})
 	id := startFastExecute(t, e)
 	if block := fastToolCall(e); block != nil {
 		t.Fatalf("turn 1 = %+v, want allowed", block)
@@ -607,7 +606,7 @@ func TestFastImplementReportsRespectBaselineCapture(t *testing.T) {
 	output := e.store.StageOutput(id, workflow.StageExecute)
 	old := filepath.Join(output, "implement-old.md")
 	stale := time.Now().Add(-2 * time.Hour)
-	must(t, e.store.FS.WriteTree([]vfs.Entry{{Path: old, Data: []byte("Old report body.\n"), Mode: 0o600, MTime: stale}}))
+	must(t, e.store.FS.WriteTree([]workflow.VFSEntry{{Path: old, Data: []byte("Old report body.\n"), Mode: 0o600, MTime: stale}}))
 	fresh := filepath.Join(output, "implement-fresh.md")
 	must(t, e.store.WriteFile(fresh, []byte("Fresh report body.\n"), 0o600))
 	e.engine.OnUsage(e.ctx, engine.UsageEvent{PromptTokens: 64000})
@@ -626,7 +625,7 @@ func TestFastImplementReportsWithoutBaselineKeepAll(t *testing.T) {
 	output := e.store.StageOutput(id, workflow.StageExecute)
 	old := filepath.Join(output, "implement-old.md")
 	stale := time.Now().Add(-2 * time.Hour)
-	must(t, e.store.FS.WriteTree([]vfs.Entry{{Path: old, Data: []byte("Old report body.\n"), Mode: 0o600, MTime: stale}}))
+	must(t, e.store.FS.WriteTree([]workflow.VFSEntry{{Path: old, Data: []byte("Old report body.\n"), Mode: 0o600, MTime: stale}}))
 	e.engine.OnUsage(e.ctx, engine.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	if !strings.Contains(report, "Old report body.") {
@@ -1089,7 +1088,7 @@ func TestFastBreakerHistoryRecordsTrips(t *testing.T) {
 }
 
 func TestFastBreakerAutoTuneFixesThresholdsAtRunStart(t *testing.T) {
-	e := newFastBreakerEnv(t, modelconfig.FastBreaker{AutoTune: true})
+	e := newFastBreakerEnv(t, spec.FastBreaker{AutoTune: true})
 	id := startFastExecuteWith(t, e, func() {
 		writeFastHistory(t, e, fastHistorySamples(10, 40000, 20))
 	})
@@ -1129,7 +1128,7 @@ func TestFastBreakerAutoTuneFixesThresholdsAtRunStart(t *testing.T) {
 }
 
 func TestFastBreakerAutoTuneOffLeavesDefaults(t *testing.T) {
-	e := newFastBreakerEnv(t, modelconfig.FastBreaker{})
+	e := newFastBreakerEnv(t, spec.FastBreaker{})
 	id := startFastExecuteWith(t, e, func() {
 		writeFastHistory(t, e, fastHistorySamples(10, 40000, 20))
 	})

@@ -3,20 +3,19 @@ package portstest
 import (
 	"context"
 	"encoding/json"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 )
 
 func TestFakeImplementsHost(t *testing.T) {
-	var host ports.Host = New(t.TempDir(), t.TempDir())
-	host.Notify(ports.LevelInfo, "ready")
+	var host specpkg.Host = New(t.TempDir(), t.TempDir())
+	host.Notify(specpkg.LevelInfo, "ready")
 	host.SetStatus("workflow", "workflow run-abc123: Research")
 	host.SetWidget("workflow-workers", []string{"line 1"})
 	host.SetWidget("workflow-workers", nil)
 	host.AppendEntry("workflow-worker-receipt", map[string]string{"runId": "run-abc123"})
-	host.SendUserMessage("hello", ports.SendOpts{ExpandTemplates: true})
+	host.SendUserMessage("hello", specpkg.SendOpts{ExpandTemplates: true})
 	host.SetActive([]string{"read", "workflow_handoff"})
 
 	f := host.(*Fake)
@@ -36,7 +35,7 @@ func TestFakeImplementsHost(t *testing.T) {
 	if entries := host.CustomEntries("workflow-worker-receipt"); len(entries) != 1 {
 		t.Fatalf("expected 1 receipt entry, got %d", len(entries))
 	}
-	if !host.SetModel(ports.ModelRef{Provider: "zai", ID: "glm-5.4"}) {
+	if !host.SetModel(specpkg.ModelRef{Provider: "zai", ID: "glm-5.4"}) {
 		t.Fatal("expected SetModel to succeed")
 	}
 	if cur := host.Current(); cur == nil || cur.Key() != "zai/glm-5.4" {
@@ -50,8 +49,8 @@ func TestFakeNewSessionAppliesSpec(t *testing.T) {
 	host.AppendEntry("stale-note", map[string]int{"n": 0})
 	var setupSession string
 	var seenInSetup []string
-	spec := ports.NewSessionSpec{
-		Entries: []ports.Entry{
+	spec := specpkg.NewSessionSpec{
+		Entries: []specpkg.Entry{
 			{Type: "custom-note", Data: json.RawMessage(`{"n":1}`)},
 			{Type: "custom-note", Data: json.RawMessage(`{"n":2}`)},
 		},
@@ -62,7 +61,7 @@ func TestFakeNewSessionAppliesSpec(t *testing.T) {
 			}
 			return nil
 		},
-		Send: &ports.SendSpec{Text: "hello there", Opts: ports.SendOpts{DeliverAs: "steer"}},
+		Send: &specpkg.SendSpec{Text: "hello there", Opts: specpkg.SendOpts{DeliverAs: "steer"}},
 	}
 	cancelled, err := host.NewSession(ctx, spec)
 	if err != nil || cancelled {
@@ -77,18 +76,18 @@ func TestFakeNewSessionAppliesSpec(t *testing.T) {
 	if got := host.CustomEntries("stale-note"); got != nil {
 		t.Fatalf("a new session must start without the old entries: %s", got)
 	}
-	if len(host.Messages) != 1 || host.Messages[0] != (SentMessage{Text: "hello there", Opts: ports.SendOpts{DeliverAs: "steer"}}) {
+	if len(host.Messages) != 1 || host.Messages[0] != (SentMessage{Text: "hello there", Opts: specpkg.SendOpts{DeliverAs: "steer"}}) {
 		t.Fatalf("messages = %+v", host.Messages)
 	}
 
 	before := host.SessionID()
-	host.NewSessionFn = func(_ context.Context, got ports.NewSessionSpec) (bool, error) {
+	host.NewSessionFn = func(_ context.Context, got specpkg.NewSessionSpec) (bool, error) {
 		if len(got.Entries) != 0 || got.Setup != nil || got.Send != nil {
 			t.Fatalf("scripted spec = %+v", got)
 		}
 		return true, nil
 	}
-	cancelled, err = host.NewSession(ctx, ports.NewSessionSpec{})
+	cancelled, err = host.NewSession(ctx, specpkg.NewSessionSpec{})
 	if err != nil || !cancelled {
 		t.Fatalf("scripted NewSession = %v, %v", cancelled, err)
 	}

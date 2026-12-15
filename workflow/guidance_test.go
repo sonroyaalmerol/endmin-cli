@@ -11,8 +11,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 func decideBare(t *testing.T, host *Host, call acp.ToolCallUpdate) agent.Decision {
@@ -68,7 +68,7 @@ func TestPolicyGuidanceForInactiveWorkspaceTool(t *testing.T) {
 	if !strings.Contains(decision.Reason, ErrInactiveTool.Error()) || !strings.Contains(decision.Reason, ". In Execute use: read. ") {
 		t.Fatalf("inactive edit_file reason = %q", decision.Reason)
 	}
-	if !strings.Contains(decision.Reason, "Next: "+endminworkflow.NextExecuteWrites) {
+	if !strings.Contains(decision.Reason, "Next: "+workflow.NextExecuteWrites) {
 		t.Fatalf("inactive edit_file reason = %q", decision.Reason)
 	}
 }
@@ -145,7 +145,7 @@ func TestBridgeToolsDropKnowledgeSearchWithoutAMap(t *testing.T) {
 	if slices.Contains(names(), endmin.ToolWorkflowKnowledgeSearch) {
 		t.Fatalf("tools/list advertises knowledge search without a map: %v", names())
 	}
-	store, err := endminworkflow.Open(f.host.opts.AgentDir)
+	store, err := workflow.Open(f.host.opts.AgentDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func quote(value string) string {
 func TestInactiveToolGuidanceNamesDiscoverWorkerWhenActive(t *testing.T) {
 	f := newFixture(t, nil)
 	f.host.setEntries(stageEntries(endmin.StageResearch))
-	f.host.SetActive([]string{llm.ReadToolName, endminworkflow.ToolDiscoverWorker})
+	f.host.SetActive([]string{llm.ReadToolName, workflow.ToolDiscoverWorker})
 	result, err := callBridgeTool(t, f.host, endmin.ToolWorkflowKnowledgeSearch, map[string]any{"query": "scheduler", "path": "knowledge/index.md"})
 	if err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func TestInactiveToolGuidanceNamesDiscoverWorkerWhenActive(t *testing.T) {
 	if !strings.Contains(result.Text, ". In Research use: discover_worker, read. ") {
 		t.Fatalf("inactive text %q does not list discover_worker", result.Text)
 	}
-	if !strings.Contains(result.Text, "Next: "+endminworkflow.NextDiscover) {
+	if !strings.Contains(result.Text, "Next: "+workflow.NextDiscover) {
 		t.Fatalf("inactive text %q lacks the discover next step", result.Text)
 	}
 }
@@ -189,7 +189,7 @@ func TestResearchOutsideRecursiveToolsRefused(t *testing.T) {
 	}
 	f := newFixture(t, nil)
 	f.host.setEntries(stageEntries(endmin.StageResearch))
-	f.host.SetActive([]string{llm.ReadToolName, llm.ListToolName, llm.GlobFilesToolName, llm.GrepSearchToolName, endminworkflow.ToolDiscoverWorker})
+	f.host.SetActive([]string{llm.ReadToolName, llm.ListToolName, llm.GlobFilesToolName, llm.GrepSearchToolName, workflow.ToolDiscoverWorker})
 	for _, tc := range []struct {
 		tool string
 		args map[string]any

@@ -17,14 +17,12 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const forbiddenBinary = "p" + "i"
@@ -46,7 +44,7 @@ const (
 	mockKey      = "mock-key"
 	reviewDiff   = "diff --git a/retry.go b/retry.go\n--- a/retry.go\n+++ b/retry.go\n@@ -4 +4 @@\n-old\n+new\n"
 	startPrompt  = "Refactor the scheduler to inject a clock and add deterministic tests."
-	contractsDir = "../assets/workflows/endmin"
+	contractsDir = "../workflow/workflows/endmin"
 )
 
 type selectCall struct {
@@ -86,12 +84,12 @@ func newBareEnv(t *testing.T) *env {
 	return newEnvWith(t, endmintest.TestPrefs(), false)
 }
 
-func newEnvWithModels(t *testing.T, models modelconfig.Config) *env {
+func newEnvWithModels(t *testing.T, models spec.ModelConfig) *env {
 	t.Helper()
 	return newEnvWith(t, models, true)
 }
 
-func newEnvWith(t *testing.T, models modelconfig.Config, contracts bool) *env {
+func newEnvWith(t *testing.T, models spec.ModelConfig, contracts bool) *env {
 	t.Helper()
 	t.Setenv("PATH", writeAgyStub(t)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	agentDir := t.TempDir()
@@ -109,9 +107,9 @@ func newEnvWith(t *testing.T, models modelconfig.Config, contracts bool) *env {
 	}
 	e.startLLMServer()
 	e.fake = portstest.New(agentDir, project)
-	e.fake.SetCurrentModel(&ports.Current{Provider: "zai", ID: "glm-5.4"})
-	e.fake.FindFn = func(provider, id string) (ports.ModelRef, bool) {
-		return ports.ModelRef{Provider: provider, ID: id}, true
+	e.fake.SetCurrentModel(&spec.Current{Provider: "zai", ID: "glm-5.4"})
+	e.fake.FindFn = func(provider, id string) (spec.ModelRef, bool) {
+		return spec.ModelRef{Provider: provider, ID: id}, true
 	}
 	e.fake.AvailableFn = listModels(testPiInventory()...)
 	e.fake.APIKeyFn = func(context.Context, string) (string, error) { return mockKey, nil }
@@ -127,8 +125,8 @@ func newEnvWith(t *testing.T, models modelconfig.Config, contracts bool) *env {
 	return e
 }
 
-func testPiInventory() []ports.ModelRef {
-	return []ports.ModelRef{
+func testPiInventory() []spec.ModelRef {
+	return []spec.ModelRef{
 		{Provider: "zai", ID: "glm-5.3-flash"},
 		{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"},
 		{Provider: "opencode-go", ID: "mimo-v2.6-flash"},
@@ -180,13 +178,13 @@ func (e *env) exec(call workertest.Call) (worker.Result, error) {
 	return workertest.OK(""), nil
 }
 
-func (e *env) withLLM(models modelconfig.Config) modelconfig.Config {
+func (e *env) withLLM(models spec.ModelConfig) spec.ModelConfig {
 	if models.Providers == nil {
-		models.Providers = map[string]modelconfig.Provider{}
+		models.Providers = map[string]spec.Provider{}
 	}
 	for _, provider := range []string{"zai", "ollama-cloud", "opencode-go", "anthropic", "custom"} {
 		if _, ok := models.Providers[provider]; !ok {
-			models.Providers[provider] = modelconfig.Provider{Tools: modelconfig.BoolPtr(true)}
+			models.Providers[provider] = spec.Provider{Tools: spec.BoolPtr(true)}
 		}
 	}
 	for name, provider := range models.Providers {
@@ -194,7 +192,7 @@ func (e *env) withLLM(models modelconfig.Config) modelconfig.Config {
 			provider.BaseURL = e.llmURL
 			models.Providers[name] = provider
 		}
-		e.t.Setenv(modelconfig.APIKeyEnvName(name), mockKey)
+		e.t.Setenv(spec.APIKeyEnvName(name), mockKey)
 	}
 	return models
 }
@@ -345,7 +343,7 @@ func (e *env) readState(id string) workflow.State {
 	return st
 }
 
-func (e *env) marker() ports.Marker {
+func (e *env) marker() spec.Marker {
 	e.t.Helper()
 	marker, ok := workflow.StageMarker(e.fake)
 	if !ok {
@@ -399,7 +397,7 @@ func (e *env) settleAborted() {
 func (e *env) repairMessage() string {
 	e.t.Helper()
 	marker := e.marker()
-	schema, ok := pipeline.Lookup(pipeline.StageID(workflow.Stages[marker.Stage].Name))
+	schema, ok := spec.LookupSchema(spec.StageID(workflow.Stages[marker.Stage].Name))
 	if !ok {
 		e.t.Fatalf("no pipeline schema for stage %d", marker.Stage)
 	}
@@ -448,7 +446,7 @@ func (e *env) handoff(markdown, outcome string) engine.ToolResult {
 
 func handoffMarkdown(t *testing.T, stage int, body string) string {
 	t.Helper()
-	schema, ok := pipeline.Lookup(pipeline.StageID(workflow.Stages[stage].Name))
+	schema, ok := spec.LookupSchema(spec.StageID(workflow.Stages[stage].Name))
 	if !ok {
 		t.Fatalf("no pipeline schema for stage %d", stage)
 	}
@@ -529,10 +527,10 @@ func (e *env) readFile(path string) string {
 	return string(data)
 }
 
-func listModels(refs ...ports.ModelRef) func(context.Context) ([]ports.Model, error) {
-	models := make([]ports.Model, 0, len(refs))
+func listModels(refs ...spec.ModelRef) func(context.Context) ([]spec.Model, error) {
+	models := make([]spec.Model, 0, len(refs))
 	for _, ref := range refs {
-		models = append(models, ports.Model{Provider: ref.Provider, ID: ref.ID})
+		models = append(models, spec.Model{Provider: ref.Provider, ID: ref.ID})
 	}
-	return func(context.Context) ([]ports.Model, error) { return models, nil }
+	return func(context.Context) ([]spec.Model, error) { return models, nil }
 }

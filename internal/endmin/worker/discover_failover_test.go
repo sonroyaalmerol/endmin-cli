@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestDiscoverWorkerMaxTurnsAdvice(t *testing.T) {
@@ -20,7 +20,7 @@ func TestDiscoverWorkerMaxTurnsAdvice(t *testing.T) {
 	write(t, filepath.Join(e.repo, "retry.go"), "package retry\n")
 	commitAll(t, e.repo)
 	cfg := endmintest.TestPrefs()
-	cfg.Roles[role.Scout] = []string{"zai/glm-5.3-flash"}
+	cfg.Roles[spec.Scout] = []string{"zai/glm-5.3-flash"}
 	e.discover = worker.NewDiscoverWorker(e.deps(cfg))
 	e.llmScript = func(int, map[string]any) string {
 		return endmintest.LLMToolCall("call_read", "scout_read", `{"path":"retry.go","line":1,"limit":5}`)
@@ -35,7 +35,7 @@ func TestDiscoverWorkerMaxTurnsAdvice(t *testing.T) {
 func TestDiscoverWorkerSkipsUnrunnableModels(t *testing.T) {
 	e := newEnv(t)
 	cfg := endmintest.TestPrefs()
-	cfg.Roles[role.Scout] = []string{"nowhere/missing-model", "zai/glm-5.3-flash"}
+	cfg.Roles[spec.Scout] = []string{"nowhere/missing-model", "zai/glm-5.3-flash"}
 	e.discover = worker.NewDiscoverWorker(e.deps(cfg))
 	e.runner.Reset()
 
@@ -57,7 +57,7 @@ func TestDiscoverWorkerFailsOverOnQuotaText(t *testing.T) {
 	e := newEnv(t)
 	e.stagedRun(true)
 	cfg := endmintest.TestPrefs()
-	cfg.Roles[role.Reviewer] = []string{"antigravity/gemini-4-hydrogen-low", "zai/glm-5.4"}
+	cfg.Roles[spec.Reviewer] = []string{"antigravity/gemini-4-hydrogen-low", "zai/glm-5.4"}
 	e.discover = worker.NewDiscoverWorker(e.deps(cfg))
 	e.set(func() { e.failedReview = true })
 
@@ -75,7 +75,7 @@ func TestDiscoverWorkerFailsOverOnQuotaText(t *testing.T) {
 func TestDiscoverWorkerStopsOnUnclassifiedFailure(t *testing.T) {
 	e := newEnv(t)
 	cfg := endmintest.TestPrefs()
-	cfg.Roles[role.Scout] = []string{"zai/glm-5.3-flash", "ollama-cloud/mimo-v2.6-flash"}
+	cfg.Roles[spec.Scout] = []string{"zai/glm-5.3-flash", "ollama-cloud/mimo-v2.6-flash"}
 	e.discover = worker.NewDiscoverWorker(e.deps(cfg))
 	e.set(func() { e.llmStatus = http.StatusTeapot })
 
@@ -92,7 +92,7 @@ func TestDiscoverWorkerStopsOnUnclassifiedFailure(t *testing.T) {
 func TestDiscoverWorkerExhaustedChain(t *testing.T) {
 	e := newEnv(t)
 	cfg := endmintest.TestPrefs()
-	cfg.Roles[role.Scout] = []string{"nowhere/one", "nowhere/two"}
+	cfg.Roles[spec.Scout] = []string{"nowhere/one", "nowhere/two"}
 	e.discover = worker.NewDiscoverWorker(e.deps(cfg))
 
 	blocked, err := e.discover.Execute(context.Background(), worker.DiscoverParams{Prompt: "Map the retry code"}, nil)

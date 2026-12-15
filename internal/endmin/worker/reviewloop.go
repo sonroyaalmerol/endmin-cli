@@ -1,9 +1,8 @@
 package worker
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"sync"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 )
 
 const ReviewChangeLimit = 2
@@ -17,8 +16,8 @@ func NewReviewLoop() *ReviewLoop {
 	return &ReviewLoop{changes: map[string]int{}}
 }
 
-func (l *ReviewLoop) Record(runID string, outcome pipeline.Outcome) int {
-	if l == nil || runID == "" || outcome != pipeline.OutcomeChanges {
+func (l *ReviewLoop) Record(runID string, outcome spec.Outcome) int {
+	if l == nil || runID == "" || outcome != spec.OutcomeChanges {
 		return l.Changes(runID)
 	}
 	l.mu.Lock()

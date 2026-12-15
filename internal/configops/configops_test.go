@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func newService(t *testing.T) *configops.Service {
@@ -61,10 +61,10 @@ func TestSetChainPreservesOtherKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("model config: %v", err)
 	}
-	if got := cfg.Chain(role.Primary); len(got) != 2 || got[0] != "zai/a" || got[1] != "zai/b" {
+	if got := cfg.Chain(spec.Primary); len(got) != 2 || got[0] != "zai/a" || got[1] != "zai/b" {
 		t.Fatalf("primary chain = %v", got)
 	}
-	if got := cfg.Chain(role.Reviewer); len(got) != 1 || got[0] != "zai/r" {
+	if got := cfg.Chain(spec.Reviewer); len(got) != 1 || got[0] != "zai/r" {
 		t.Fatalf("reviewer chain = %v", got)
 	}
 }
@@ -79,8 +79,8 @@ func TestSetChainStripsLegacyStagePool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Chains: %v", err)
 	}
-	if len(slots) != len(role.All) {
-		t.Fatalf("slots = %d, want %d", len(slots), len(role.All))
+	if len(slots) != len(spec.AllRoles) {
+		t.Fatalf("slots = %d, want %d", len(slots), len(spec.AllRoles))
 	}
 	if err := s.SetChain("reviewer", []string{"zai/r"}); err != nil {
 		t.Fatalf("SetChain: %v", err)
@@ -150,10 +150,10 @@ func TestChainsOrderAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Chains: %v", err)
 	}
-	if len(slots) != len(role.All) {
-		t.Fatalf("slots = %d, want %d", len(slots), len(role.All))
+	if len(slots) != len(spec.AllRoles) {
+		t.Fatalf("slots = %d, want %d", len(slots), len(spec.AllRoles))
 	}
-	for i, want := range role.All {
+	for i, want := range spec.AllRoles {
 		if slots[i].Name != want.String() {
 			t.Fatalf("slot %d = %+v, want role %s", i, slots[i], want)
 		}

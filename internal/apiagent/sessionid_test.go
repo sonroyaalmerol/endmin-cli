@@ -8,12 +8,12 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/apiagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 func TestSessionIDsAreUniqueAcrossAgents(t *testing.T) {
-	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (mcp.Result, error) {
-		return mcp.Result{Text: "ok"}, nil
+	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
+		return llm.MCPResult{Text: "ok"}, nil
 	}}
 	first := newRuntime(t, apiagent.Options{Client: &fakeCompleter{}}, handler)
 	second := newRuntime(t, apiagent.Options{Client: &fakeCompleter{}}, handler)

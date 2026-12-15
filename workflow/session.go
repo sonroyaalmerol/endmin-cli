@@ -15,7 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 type stageData struct {
@@ -184,7 +184,7 @@ func stageTitle(stage int, live bool) string {
 func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, list []string, slot string) (string, *agent.Session, *hostRuntime, error) {
 	var started *agent.Session
 	var runtime *hostRuntime
-	chosen, err := failover.Walk(ctx, failover.WalkOptions{
+	chosen, err := llm.FailoverWalk(ctx, llm.FailoverWalkOptions{
 		Slot:     slot,
 		List:     list,
 		Runnable: h.opts.Runnable,
@@ -192,12 +192,12 @@ func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, lis
 		Try: func(model string) error {
 			hr, wire, err := h.runtimeForModel(ctx, model)
 			if err != nil {
-				return failover.With(failover.StartFailed, err)
+				return llm.FailoverWith(llm.FailoverStartFailed, err)
 			}
 			options.Model = wire
 			session, err := hr.newSession(ctx, options)
 			if err != nil {
-				return failover.With(failover.StartFailed, err)
+				return llm.FailoverWith(llm.FailoverStartFailed, err)
 			}
 			if err := h.confirmModel(ctx, hr, session, wire); err != nil {
 				h.closeSession(ctx, session)
@@ -223,10 +223,10 @@ func (h *Host) confirmModel(ctx context.Context, hr *hostRuntime, session *agent
 		return nil
 	}
 	if len(models.AvailableModels) > 0 && !available(models, model) {
-		return failover.With(failover.Rejected, fmt.Errorf("model %q is not offered by the runtime", model))
+		return llm.FailoverWith(llm.FailoverRejected, fmt.Errorf("model %q is not offered by the runtime", model))
 	}
 	if err := session.SetModel(ctx, model); err != nil {
-		return failover.With(failover.Rejected, err)
+		return llm.FailoverWith(llm.FailoverRejected, err)
 	}
 	return nil
 }

@@ -1,6 +1,6 @@
 package worker
 
-import "github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+import "github.com/sonroyaalmerol/endmin-cli/internal/llm"
 
 var ImplementerBuiltins = []string{llm.ReadFileToolName, llm.ListToolName, llm.GlobFilesToolName, llm.GrepSearchToolName, llm.EditFileToolName, llm.WriteToolName, llm.BashToolName}
 

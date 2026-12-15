@@ -9,7 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
-	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func TestTurnReplacesFailedSession(t *testing.T) {
@@ -48,11 +48,11 @@ func TestTurnReplacesFailedSession(t *testing.T) {
 	if current.ID() == failed.ID() {
 		t.Fatal("host kept prompting the failed session")
 	}
-	marker, ok := endminworkflow.StageMarker(f.host)
+	marker, ok := workflow.StageMarker(f.host)
 	if !ok {
 		t.Fatal("no stage marker")
 	}
-	store, err := endminworkflow.Open(f.host.opts.AgentDir)
+	store, err := workflow.Open(f.host.opts.AgentDir)
 	if err != nil {
 		t.Fatal(err)
 	}

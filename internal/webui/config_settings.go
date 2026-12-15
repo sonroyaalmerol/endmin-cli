@@ -16,9 +16,8 @@ import (
 
 	"github.com/a-h/templ"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -59,7 +58,7 @@ func (s *Server) liveDefaults() liveDefaults {
 	if store == nil {
 		return out
 	}
-	if chain := s.modelConfig().Chain(role.Primary); len(chain) > 0 {
+	if chain := s.modelConfig().Chain(spec.Primary); len(chain) > 0 {
 		out.Model = chain[0]
 	}
 	if value, err := store.String("default.effort"); err != nil {
@@ -460,7 +459,7 @@ func (s *Server) configSecretNames() ([]string, error) {
 	names := []string{settings.SecretBrave}
 	seen := map[string]bool{settings.SecretBrave: true}
 	if s.opts.Tenant != nil {
-		builtins := modelconfig.BuiltinProviders()
+		builtins := spec.BuiltinProviders()
 		providers := make([]string, 0, len(builtins))
 		for provider := range builtins {
 			providers = append(providers, provider)

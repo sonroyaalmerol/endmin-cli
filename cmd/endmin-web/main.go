@@ -22,11 +22,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyinstall"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/saas"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
@@ -305,7 +305,7 @@ func run(args []string) (err error) {
 		return err
 	}
 	defaultModel := ""
-	if primary := modelCfg.Chain(role.Primary); len(primary) > 0 {
+	if primary := modelCfg.Chain(spec.Primary); len(primary) > 0 {
 		defaultModel = primary[0]
 	}
 	defaultEffort, err := store.String("default.effort")
@@ -340,7 +340,7 @@ func run(args []string) (err error) {
 		CancelGrace:       cancelGrace,
 		MaxRuns:           maxRuns,
 		Settings:          store,
-		ProviderModels:    inventory.NewProviderLister(),
+		ProviderModels:    llm.NewProviderLister(),
 		AgyModels:         c.AgyCatalog(),
 		Restart: func() error {
 			select {

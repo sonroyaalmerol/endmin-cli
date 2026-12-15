@@ -17,8 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // secretSource is a static llm.SecretSource keyed by the "provider/<name>"
@@ -136,7 +135,7 @@ func (g *gate) wait() {
 func lookupFound(string) (string, error) { return "/usr/local/bin/agent", nil }
 
 // modelKeys renders model records as their canonical keys.
-func modelKeys(models []ports.Model) []string {
+func modelKeys(models []specpkg.Model) []string {
 	out := make([]string, 0, len(models))
 	for _, model := range models {
 		out = append(out, model.Key())
@@ -145,8 +144,8 @@ func modelKeys(models []ports.Model) []string {
 }
 
 func TestRegistryResolveAndWireModel(t *testing.T) {
-	cfg := modelconfig.Config{Providers: map[string]modelconfig.Provider{
-		"acpagent": {Kind: modelconfig.ProviderKindACP, Command: "agent-bin", Models: []string{"fast"}},
+	cfg := specpkg.ModelConfig{Providers: map[string]specpkg.Provider{
+		"acpagent": {Kind: specpkg.ProviderKindACP, Command: "agent-bin", Models: []string{"fast"}},
 	}}
 	registry := backend.NewRegistry(backend.Deps{Config: cfg, LookPath: lookupFound})
 
@@ -221,7 +220,7 @@ func TestRegistryResolveAndWireModel(t *testing.T) {
 			if b.Name() != tc.wantBackend || b.Kind() != tc.wantKind {
 				t.Fatalf("Resolve(%q) backend = %s/%s, want %s/%s", tc.key, b.Name(), b.Kind(), tc.wantBackend, tc.wantKind)
 			}
-			want := ports.ModelRef{Provider: tc.wantProvider, ID: tc.wantID}
+			want := specpkg.ModelRef{Provider: tc.wantProvider, ID: tc.wantID}
 			if ref != want {
 				t.Fatalf("Resolve(%q) ref = %+v, want %+v", tc.key, ref, want)
 			}
@@ -250,12 +249,12 @@ func TestRegistryResolveAndWireModel(t *testing.T) {
 }
 
 func TestPolicyGating(t *testing.T) {
-	cfg := modelconfig.Config{Providers: map[string]modelconfig.Provider{
-		"acpagent": {Kind: modelconfig.ProviderKindACP, Command: "agent-bin", Models: []string{"fast"}},
+	cfg := specpkg.ModelConfig{Providers: map[string]specpkg.Provider{
+		"acpagent": {Kind: specpkg.ProviderKindACP, Command: "agent-bin", Models: []string{"fast"}},
 		"openai":   {Models: []string{"gpt-x"}},
 	}}
-	agyCatalog := func(context.Context) ([]ports.Model, error) {
-		return []ports.Model{{ID: "agy-1"}}, nil
+	agyCatalog := func(context.Context) ([]specpkg.Model, error) {
+		return []specpkg.Model{{ID: "agy-1"}}, nil
 	}
 
 	tests := []struct {
@@ -344,9 +343,9 @@ func TestPolicyGating(t *testing.T) {
 func TestRegistryModelsParallelAndRunnable(t *testing.T) {
 	const parallelBackends = 2 // one api catalog and one agy catalog
 	catalogs := newGate(parallelBackends)
-	cfg := modelconfig.Config{Providers: map[string]modelconfig.Provider{
+	cfg := specpkg.ModelConfig{Providers: map[string]specpkg.Provider{
 		"zai":      {Models: []string{"glm-4"}},
-		"acpagent": {Kind: modelconfig.ProviderKindACP, Command: "agent-bin", Models: []string{"fast", "slow"}},
+		"acpagent": {Kind: specpkg.ProviderKindACP, Command: "agent-bin", Models: []string{"fast", "slow"}},
 	}}
 	registry := backend.NewRegistry(backend.Deps{
 		Config: cfg,
@@ -354,16 +353,16 @@ func TestRegistryModelsParallelAndRunnable(t *testing.T) {
 			"provider/zai": "zai-key",
 		},
 		LookPath: lookupFound,
-		APICatalog: func(_ context.Context, name string, _ modelconfig.Provider) ([]ports.Model, error) {
+		APICatalog: func(_ context.Context, name string, _ specpkg.Provider) ([]specpkg.Model, error) {
 			if name != "zai" {
 				return nil, nil
 			}
 			catalogs.wait()
-			return []ports.Model{{ID: "glm-4", Name: "GLM 4"}}, nil
+			return []specpkg.Model{{ID: "glm-4", Name: "GLM 4"}}, nil
 		},
-		AgyCatalog: func(context.Context) ([]ports.Model, error) {
+		AgyCatalog: func(context.Context) ([]specpkg.Model, error) {
 			catalogs.wait()
-			return []ports.Model{{ID: "agy-1", Name: "Agy 1"}, {ID: "agy-2", Name: "Agy 2"}}, nil
+			return []specpkg.Model{{ID: "agy-1", Name: "Agy 1"}, {ID: "agy-2", Name: "Agy 2"}}, nil
 		},
 	})
 	ctx := context.Background()
@@ -409,7 +408,7 @@ func TestRegistryModelsParallelAndRunnable(t *testing.T) {
 	missing := backend.NewRegistry(backend.Deps{
 		Config:   cfg,
 		LookPath: func(string) (string, error) { return "", errors.New("not found") },
-		AgyCatalog: func(context.Context) ([]ports.Model, error) {
+		AgyCatalog: func(context.Context) ([]specpkg.Model, error) {
 			return nil, nil
 		},
 	})
@@ -422,11 +421,11 @@ func TestRegistryModelsParallelAndRunnable(t *testing.T) {
 }
 
 func TestPrepareRuntimeAndExecuteWorker(t *testing.T) {
-	cfg := modelconfig.Config{
+	cfg := specpkg.ModelConfig{
 		MaxTokens: map[string]int{"zai/model-x": 256},
-		Providers: map[string]modelconfig.Provider{
+		Providers: map[string]specpkg.Provider{
 			"zai":      {Models: []string{"model-x"}},
-			"acpagent": {Kind: modelconfig.ProviderKindACP, Command: "agent-bin", Args: []string{"--acp"}, Env: []string{"AGENT_TOKEN=1"}, Models: []string{"fast"}},
+			"acpagent": {Kind: specpkg.ProviderKindACP, Command: "agent-bin", Args: []string{"--acp"}, Env: []string{"AGENT_TOKEN=1"}, Models: []string{"fast"}},
 		},
 	}
 	secrets := secretSource{"provider/zai": "zai-key"}

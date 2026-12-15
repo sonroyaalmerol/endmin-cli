@@ -1,0 +1,262 @@
+package spec
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+)
+
+const (
+	LevelInfo    = "info"
+	LevelWarning = "warning"
+	LevelError   = "error"
+)
+
+type ModelRef struct {
+	Provider string `json:"provider"`
+	ID       string `json:"id"`
+}
+
+func (m ModelRef) Key() string {
+	if m.Provider == "" {
+		return m.ID
+	}
+	return m.Provider + "/" + m.ID
+}
+
+type Model struct {
+	Provider     string `json:"provider"`
+	ID           string `json:"id"`
+	Name         string `json:"name,omitempty"`
+	ProviderName string `json:"providerName,omitempty"`
+}
+
+func (m Model) Ref() ModelRef {
+	return ModelRef{Provider: m.Provider, ID: m.ID}
+}
+
+func (m Model) Key() string {
+	return m.Ref().Key()
+}
+
+func Keys(models []Model) []string {
+	out := make([]string, 0, len(models))
+	for _, m := range models {
+		out = append(out, m.Key())
+	}
+	return out
+}
+
+type Current struct {
+	Provider string `json:"provider"`
+	ID       string `json:"id"`
+	Thinking string `json:"thinking,omitempty"`
+}
+
+func (c Current) Ref() ModelRef {
+	return ModelRef{Provider: c.Provider, ID: c.ID}
+}
+
+func (c Current) Key() string {
+	return c.Ref().Key()
+}
+
+type Marker struct {
+	ID      string   `json:"id"`
+	Stage   int      `json:"stage"`
+	Primary *Current `json:"primary,omitempty"`
+}
+
+type SendOpts struct {
+	ExpandTemplates bool   `json:"expandPromptTemplates,omitempty"`
+	DeliverAs       string `json:"deliverAs,omitempty"`
+}
+
+type Entry struct {
+	Type string          `json:"type"`
+	Data json.RawMessage `json:"data"`
+}
+
+type SendSpec struct {
+	Text string   `json:"text"`
+	Opts SendOpts `json:"opts"`
+}
+
+type NewSessionSpec struct {
+	Entries  []Entry
+	Setup    func(sessionID string) error
+	Send     *SendSpec
+	ResumeID string
+}
+
+type Message struct {
+	Role      string `json:"role"`
+	Content   string `json:"content"`
+	Timestamp int64  `json:"timestamp"`
+}
+
+type CompleteRequest struct {
+	Model          ModelRef        `json:"model"`
+	SystemPrompt   string          `json:"systemPrompt"`
+	Messages       []Message       `json:"messages"`
+	MaxTokens      int             `json:"maxTokens,omitempty"`
+	Reasoning      string          `json:"reasoning,omitempty"`
+	CacheRetention string          `json:"cacheRetention,omitempty"`
+	SessionID      string          `json:"sessionId,omitempty"`
+	ResponseFormat *ResponseFormat `json:"responseFormat,omitempty"`
+	Tools          []ToolSpec      `json:"tools,omitempty"`
+	ToolChoice     *ToolChoice     `json:"toolChoice,omitempty"`
+}
+
+type ResponseFormat struct {
+	Type   string          `json:"type"`
+	Name   string          `json:"name,omitempty"`
+	Schema json.RawMessage `json:"schema,omitempty"`
+	Strict bool            `json:"strict,omitempty"`
+}
+
+type ToolSpec struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Parameters  json.RawMessage `json:"parameters,omitempty"`
+}
+
+type ToolChoice struct {
+	Type string `json:"type"`
+	Name string `json:"name,omitempty"`
+}
+
+type ToolCall struct {
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments,omitempty"`
+}
+
+type ContentBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
+}
+
+type CompleteResponse struct {
+	StopReason   string          `json:"stopReason"`
+	ErrorMessage string          `json:"errorMessage,omitempty"`
+	Content      []ContentBlock  `json:"content,omitempty"`
+	ToolCalls    []ToolCall      `json:"toolCalls,omitempty"`
+	Usage        json.RawMessage `json:"usage,omitempty"`
+}
+
+type UI interface {
+	Notify(level, msg string)
+	SetStatus(key, text string)
+	SetWidget(key string, lines []string)
+	Select(ctx context.Context, title string, options []string) (string, bool)
+	Editor(ctx context.Context, title, content string)
+	HasUI() bool
+}
+
+type Session interface {
+	SessionID() string
+	Cwd() string
+	IsIdle() bool
+	WaitForIdle(ctx context.Context) error
+	CustomEntries(customType string) []json.RawMessage
+	LastAssistantStop() string
+	AppendEntry(customType string, data any)
+	SendUserMessage(text string, opts SendOpts)
+	NewSession(ctx context.Context, spec NewSessionSpec) (cancelled bool, err error)
+}
+
+type Models interface {
+	Current() *Current
+	Find(provider, id string) (ModelRef, bool)
+	SetModel(model ModelRef) bool
+	SetThinking(level string)
+	APIKey(ctx context.Context, provider string) (string, error)
+	Available(ctx context.Context) ([]Model, error)
+	Complete(ctx context.Context, req CompleteRequest) (CompleteResponse, error)
+}
+
+// ModelInfo is the published accounting of one model. The cost fields are USD
+// per one million tokens; cache writes are usually dearer than a cache read and
+// cheaper than a fresh prompt, so they carry their own rate.
+type ModelInfo struct {
+	CostIn        float64 `json:"costIn"`
+	CostOut       float64 `json:"costOut"`
+	CacheRead     float64 `json:"cacheRead"`
+	CacheWrite    float64 `json:"cacheWrite"`
+	ContextWindow int     `json:"contextWindow"`
+	MaxTokens     int     `json:"maxTokens"`
+}
+
+// EstimateCost returns the USD cost of one completion. prompt is the total
+// prompt size — the same number llm.Usage.PromptTokens reports — so the cached
+// share is subtracted before the uncached remainder is billed at CostIn. A
+// CacheWrite of zero falls back to the CostIn rate because the provider did
+// not publish a distinct price for writing the cache.
+func (m ModelInfo) EstimateCost(prompt, completion, cacheRead, cacheWrite int64) float64 {
+	prompt = max(prompt, 0)
+	completion = max(completion, 0)
+	cacheRead = min(max(cacheRead, 0), prompt)
+	cacheWrite = min(max(cacheWrite, 0), prompt-cacheRead)
+	uncached := max(prompt-cacheRead-cacheWrite, 0)
+	writeRate := m.CacheWrite
+	if writeRate <= 0 {
+		writeRate = m.CostIn
+	}
+	const perMillion = 1_000_000.0
+	return (float64(uncached)*m.CostIn +
+		float64(cacheRead)*m.CacheRead +
+		float64(cacheWrite)*writeRate +
+		float64(completion)*m.CostOut) / perMillion
+}
+
+type ModelInfoer interface {
+	Info(provider, id string) (ModelInfo, bool)
+}
+
+type ClassifierQuestion struct {
+	Type         string `json:"type"`
+	Instructions string `json:"instructions"`
+	Criteria     any    `json:"criteria"`
+}
+
+type ClassifyRequest struct {
+	Model     ModelRef                      `json:"model"`
+	State     map[string]any                `json:"state"`
+	Questions map[string]ClassifierQuestion `json:"questions"`
+}
+
+type ClassifierAnswer struct {
+	Type          string             `json:"type"`
+	Choice        string             `json:"choice,omitempty"`
+	Probabilities map[string]float64 `json:"probabilities,omitempty"`
+	Confidence    float64            `json:"confidence,omitempty"`
+	Probability   float64            `json:"probability,omitempty"`
+	Score         float64            `json:"score,omitempty"`
+}
+
+type ClassifyResult struct {
+	Answers      map[string]ClassifierAnswer `json:"answers"`
+	StopReason   string                      `json:"stopReason"`
+	ErrorMessage string                      `json:"errorMessage,omitempty"`
+}
+
+type Tools interface {
+	All() []string
+	Active() []string
+	SetActive(names []string)
+}
+
+type Env interface {
+	AgentDir() string
+	Now() time.Time
+	NewID() string
+}
+
+type Host interface {
+	UI
+	Session
+	Models
+	Tools
+	Env
+}

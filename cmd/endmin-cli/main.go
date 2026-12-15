@@ -20,10 +20,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/session"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/tui"
 	"github.com/sonroyaalmerol/endmin-cli/rpc"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
@@ -161,13 +160,13 @@ func openTUILog(agentDir string) (*os.File, error) {
 // acpProvider turns --acp-command and --acp-arg into one ephemeral acp provider.
 // The command is split like a shell word list; the repeatable --acp-arg values
 // follow the arguments written in the command itself.
-func acpProvider(command string, args []string) (modelconfig.Provider, error) {
+func acpProvider(command string, args []string) (spec.Provider, error) {
 	fields := strings.Fields(command)
 	if len(fields) == 0 {
-		return modelconfig.Provider{}, errors.New("--acp-command is required when registering an acp provider")
+		return spec.Provider{}, errors.New("--acp-command is required when registering an acp provider")
 	}
-	return modelconfig.Provider{
-		Kind:    modelconfig.ProviderKindACP,
+	return spec.Provider{
+		Kind:    spec.ProviderKindACP,
 		Command: fields[0],
 		Args:    append(slices.Clone(fields[1:]), args...),
 	}, nil
@@ -286,7 +285,7 @@ func runServe(args []string) (err error) {
 		core.WithAgentDir(agentDirPath),
 		core.WithAgyPath(agyPath),
 	}
-	flagModel := modelconfig.NormalizeModelKey(*modelFlag)
+	flagModel := spec.NormalizeModelKey(*modelFlag)
 	if acpTarget != "" {
 		option, err := acpOption(acpTarget, acpArgs)
 		if err != nil {
@@ -346,7 +345,7 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 		return err
 	}
 	model := ""
-	if primary := cfg.Chain(role.Primary); len(primary) > 0 {
+	if primary := cfg.Chain(spec.Primary); len(primary) > 0 {
 		model = primary[0]
 	}
 	effort, err := store.String("default.effort")

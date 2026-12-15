@@ -9,10 +9,8 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/apiagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // apiRuntimeKey is the runtime key shared by every HTTP API provider. One
@@ -32,12 +30,12 @@ var (
 	// process. The lister owns its own TTL (10m for successes, 1m for errors) and
 	// request timeout, so sharing it keeps repeated catalog calls cheap.
 	sharedListerOnce sync.Once
-	sharedLister     *inventory.ProviderLister
+	sharedLister     *llm.ProviderLister
 )
 
 // providerLister returns the process-wide live listing cache.
-func providerLister() *inventory.ProviderLister {
-	sharedListerOnce.Do(func() { sharedLister = inventory.NewProviderLister() })
+func providerLister() *llm.ProviderLister {
+	sharedListerOnce.Do(func() { sharedLister = llm.NewProviderLister() })
 	return sharedLister
 }
 
@@ -47,8 +45,8 @@ func providerLister() *inventory.ProviderLister {
 // single completion.
 type apiBackend struct {
 	name     string
-	provider modelconfig.Provider
-	cfg      modelconfig.Config
+	provider spec.Provider
+	cfg      spec.ModelConfig
 	policy   Policy
 	agentDir string
 	secrets  llm.SecretSource
@@ -56,7 +54,7 @@ type apiBackend struct {
 	// catalogFunc, when set, replaces built-in model discovery. It receives the
 	// provider name and its merged provider definition so callers can inject a
 	// catalog without this package importing one.
-	catalogFunc func(context.Context, string, modelconfig.Provider) ([]ports.Model, error)
+	catalogFunc func(context.Context, string, spec.Provider) ([]spec.Model, error)
 }
 
 // apiBackend is a Backend; the assertion keeps the interface contract checked at
@@ -68,13 +66,13 @@ var _ Backend = (*apiBackend)(nil)
 // listing are used.
 func newAPIBackend(
 	name string,
-	provider modelconfig.Provider,
-	cfg modelconfig.Config,
+	provider spec.Provider,
+	cfg spec.ModelConfig,
 	policy Policy,
 	agentDir string,
 	secrets llm.SecretSource,
 	doer llm.Doer,
-	catalogFunc func(context.Context, string, modelconfig.Provider) ([]ports.Model, error),
+	catalogFunc func(context.Context, string, spec.Provider) ([]spec.Model, error),
 ) *apiBackend {
 	return &apiBackend{
 		name:        name,
@@ -135,7 +133,7 @@ func (b *apiBackend) allowed() (bool, string) {
 // argument wins over the directory the backend was built with, so a run can
 // point at its own key files, and a non-nil secrets source wins over the one the
 // backend was built with.
-func (b *apiBackend) keys(cfg modelconfig.Config, agentDir string, secrets llm.SecretSource) llm.KeyResolver {
+func (b *apiBackend) keys(cfg spec.ModelConfig, agentDir string, secrets llm.SecretSource) llm.KeyResolver {
 	dir := strings.TrimSpace(agentDir)
 	if dir == "" {
 		dir = b.agentDir
@@ -164,7 +162,7 @@ func (b *apiBackend) baseURL() string {
 	if base := strings.TrimSpace(b.provider.BaseURL); base != "" {
 		return base
 	}
-	if merged, ok := modelconfig.LookupProvider(b.cfg.Providers, b.name); ok {
+	if merged, ok := spec.LookupProvider(b.cfg.Providers, b.name); ok {
 		return strings.TrimSpace(merged.BaseURL)
 	}
 	return ""
@@ -173,7 +171,7 @@ func (b *apiBackend) baseURL() string {
 // Models lists this provider's models. A catalog function wins, then the models
 // declared on the provider, then the live provider listing, which falls back to
 // whatever the config declares when the network cannot answer.
-func (b *apiBackend) Models(ctx context.Context) ([]ports.Model, error) {
+func (b *apiBackend) Models(ctx context.Context) ([]spec.Model, error) {
 	if ok, _ := b.allowed(); !ok {
 		return nil, nil
 	}
@@ -197,7 +195,7 @@ func (b *apiBackend) Models(ctx context.Context) ([]ports.Model, error) {
 // every provider at once keeps one cache and one request per provider; the
 // result is filtered down to this backend. A provider with neither a base URL
 // nor an API key is skipped without touching the network.
-func (b *apiBackend) liveModels(ctx context.Context) []ports.Model {
+func (b *apiBackend) liveModels(ctx context.Context) []spec.Model {
 	if b.baseURL() == "" {
 		return nil
 	}
@@ -225,24 +223,24 @@ func (b *apiBackend) configuredModelIDs() []string {
 
 // declaredModels turns bare model ids into model records, dropping blanks,
 // patterns and duplicates while preserving order.
-func declaredModels(ids []string) []ports.Model {
-	out := make([]ports.Model, 0, len(ids))
+func declaredModels(ids []string) []spec.Model {
+	out := make([]spec.Model, 0, len(ids))
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		trimmed := strings.TrimSpace(id)
-		if trimmed == "" || modelconfig.IsPattern(trimmed) || seen[trimmed] {
+		if trimmed == "" || spec.IsPattern(trimmed) || seen[trimmed] {
 			continue
 		}
 		seen[trimmed] = true
-		out = append(out, ports.Model{ID: trimmed})
+		out = append(out, spec.Model{ID: trimmed})
 	}
 	return out
 }
 
 // stamp makes every model record belong to this provider, naming it when the
 // source left the name empty.
-func (b *apiBackend) stamp(models []ports.Model) []ports.Model {
-	out := make([]ports.Model, 0, len(models))
+func (b *apiBackend) stamp(models []spec.Model) []spec.Model {
+	out := make([]spec.Model, 0, len(models))
 	seen := make(map[string]bool, len(models))
 	for _, model := range models {
 		id := strings.TrimSpace(model.ID)
@@ -256,7 +254,7 @@ func (b *apiBackend) stamp(models []ports.Model) []ports.Model {
 			model.Name = id
 		}
 		if strings.TrimSpace(model.ProviderName) == "" {
-			model.ProviderName = inventory.ProviderLabel(b.name)
+			model.ProviderName = llm.ProviderLabel(b.name)
 		}
 		out = append(out, model)
 	}
@@ -269,17 +267,17 @@ func (b *apiBackend) Runnable(ctx context.Context, modelID string) (bool, string
 	if ok, why := b.allowed(); !ok {
 		return false, why
 	}
-	if modelconfig.IsPattern(modelID) {
+	if spec.IsPattern(modelID) {
 		return false, "model " + modelID + " is a pattern, not a model"
 	}
 	if b.baseURL() == "" {
-		return false, fmt.Sprintf("no base URL (Settings → Providers → %s)", inventory.ProviderLabel(b.name))
+		return false, fmt.Sprintf("no base URL (Settings → Providers → %s)", llm.ProviderLabel(b.name))
 	}
 	if _, err := b.keys(b.cfg, b.agentDir, nil).APIKey(ctx, b.name); err != nil {
 		if errors.Is(err, llm.ErrNoKey) {
-			return false, fmt.Sprintf("no API key (Settings → Providers → %s)", inventory.ProviderLabel(b.name))
+			return false, fmt.Sprintf("no API key (Settings → Providers → %s)", llm.ProviderLabel(b.name))
 		}
-		return false, fmt.Sprintf("API key unavailable (Settings → Providers → %s): %v", inventory.ProviderLabel(b.name), err)
+		return false, fmt.Sprintf("API key unavailable (Settings → Providers → %s): %v", llm.ProviderLabel(b.name), err)
 	}
 	return true, ""
 }
@@ -320,7 +318,7 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 // as canonical provider/model keys. Providers of another kind, excluded
 // providers and patterns are skipped so the starter never advertises a model
 // this run may not use.
-func (b *apiBackend) apiModels(cfg modelconfig.Config) []string {
+func (b *apiBackend) apiModels(cfg spec.ModelConfig) []string {
 	names := make([]string, 0, len(cfg.Providers)+1)
 	for name := range cfg.Providers {
 		names = append(names, name)
@@ -332,11 +330,11 @@ func (b *apiBackend) apiModels(cfg modelconfig.Config) []string {
 	seen := make(map[string]bool, len(names))
 	var out []string
 	for _, name := range names {
-		provider, ok := modelconfig.LookupProvider(cfg.Providers, name)
+		provider, ok := spec.LookupProvider(cfg.Providers, name)
 		if name == b.name {
 			provider, ok = b.provider, true
 		}
-		if !ok || provider.TransportKind() != modelconfig.ProviderKindAPI {
+		if !ok || provider.TransportKind() != spec.ProviderKindAPI {
 			continue
 		}
 		if ok, _ := b.policy.IsAllowed(name, KindAPI); !ok {
@@ -347,7 +345,7 @@ func (b *apiBackend) apiModels(cfg modelconfig.Config) []string {
 		}
 		for _, id := range provider.Models {
 			key := name + "/" + strings.TrimSpace(id)
-			if strings.TrimSpace(id) == "" || modelconfig.IsPattern(key) || seen[key] {
+			if strings.TrimSpace(id) == "" || spec.IsPattern(key) || seen[key] {
 				continue
 			}
 			seen[key] = true

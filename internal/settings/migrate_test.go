@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type envMap map[string]string
@@ -358,7 +358,7 @@ func TestMigrateLegacyDefaultModelPrependsPrimary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := cfg.Chain(role.Primary); strings.Join(got, ",") != "foo/bar,a/b" {
+	if got := cfg.Chain(spec.Primary); strings.Join(got, ",") != "foo/bar,a/b" {
 		t.Fatalf("primary = %v", got)
 	}
 	if got, err := store.String("default.model"); err != nil || got != "" {
@@ -375,7 +375,7 @@ func TestMigrateLegacyDefaultModelPrependsPrimary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := after.Chain(role.Primary); strings.Join(got, ",") != "foo/bar,a/b" {
+	if got := after.Chain(spec.Primary); strings.Join(got, ",") != "foo/bar,a/b" {
 		t.Fatalf("primary after the second migration = %v", got)
 	}
 }
@@ -395,7 +395,7 @@ func TestMigrateLegacyDefaultModelKeepsExistingEntry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := cfg.Chain(role.Primary); strings.Join(got, ",") != "foo/bar,a/b" {
+	if got := cfg.Chain(spec.Primary); strings.Join(got, ",") != "foo/bar,a/b" {
 		t.Fatalf("primary = %v", got)
 	}
 }
@@ -416,7 +416,7 @@ func TestMigrateLegacyDefaultModelWithoutAValueIsANoop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := cfg.Chain(role.Primary); strings.Join(got, ",") != "a/b" {
+	if got := cfg.Chain(spec.Primary); strings.Join(got, ",") != "a/b" {
 		t.Fatalf("primary = %v", got)
 	}
 }

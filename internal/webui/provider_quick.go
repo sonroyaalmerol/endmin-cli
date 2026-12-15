@@ -15,10 +15,9 @@ import (
 
 	"github.com/a-h/templ"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
@@ -180,7 +179,7 @@ func (s *Server) handleProviderTest(w http.ResponseWriter, r *http.Request) {
 	if s.opts.Tenant != nil && s.opts.Tenant.Egress != nil {
 		if err := s.opts.Tenant.Egress.CheckURL(r.Context(), baseURL, nil); err != nil {
 			message := "the base URL points to a private or internal address; ask the operator to allow it"
-			if guardErr := s.tenantProviderEgress(r.Context(), map[string]modelconfig.Provider{name: {BaseURL: baseURL}}); guardErr != nil {
+			if guardErr := s.tenantProviderEgress(r.Context(), map[string]spec.Provider{name: {BaseURL: baseURL}}); guardErr != nil {
 				message = guardErr.Error()
 			}
 			s.render(w, r, http.StatusOK, views.ConfigQuickResult(views.ConfigQuickOutcome{Message: message}))
@@ -288,7 +287,7 @@ func quickConnectedMessage(count int) string {
 }
 
 func modelIDs(body []byte) []string {
-	return inventory.ParseModelIDs(body, quickModelLimit)
+	return llm.ParseModelIDs(body, quickModelLimit)
 }
 
 func quickModelOptions(models, suggest []string) []primitives.SelectOption {
@@ -347,9 +346,9 @@ func (s *Server) handleProviderQuickSave(w http.ResponseWriter, r *http.Request)
 		s.renderQuickError(w, r, preset.ID, r.PostForm, err.Error())
 		return
 	}
-	cfg := modelconfig.Config{}
+	cfg := spec.ModelConfig{}
 	if !blankModelDoc(doc) {
-		parsed, err := modelconfig.Parse(doc, nil)
+		parsed, err := spec.ParseModelConfig(doc, nil)
 		if err != nil {
 			s.renderQuickError(w, r, preset.ID, r.PostForm, quickInvalidDocNotice)
 			return
@@ -368,7 +367,7 @@ func (s *Server) handleProviderQuickSave(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	if makeDefault && model != "" {
-		if err := applyQuickPrimary(top, cfg.Chain(role.Primary), name+"/"+model); err != nil {
+		if err := applyQuickPrimary(top, cfg.Chain(spec.Primary), name+"/"+model); err != nil {
 			s.renderQuickError(w, r, preset.ID, r.PostForm, err.Error())
 			return
 		}

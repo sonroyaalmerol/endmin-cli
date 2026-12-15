@@ -9,8 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/web"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 const (
@@ -18,7 +17,7 @@ const (
 	TodoToolName    = "todo"
 )
 
-var PassthroughToolNames = []string{AskUserToolName, web.FetchToolName, TodoToolName, web.WebSearchToolName}
+var PassthroughToolNames = []string{AskUserToolName, llm.WebFetchToolName, TodoToolName, llm.WebSearchToolName}
 
 type askUserArgs struct {
 	Question string   `json:"question"`
@@ -36,15 +35,15 @@ type todoArgs struct {
 
 func passthroughKind(name string) string {
 	switch name {
-	case web.WebSearchToolName:
+	case llm.WebSearchToolName:
 		return acp.ToolKindSearch
-	case web.FetchToolName:
+	case llm.WebFetchToolName:
 		return acp.ToolKindFetch
 	}
 	return acp.ToolKindThink
 }
 
-func newPassthrough(h *Host, client *web.Client) map[string]llm.Tool {
+func newPassthrough(h *Host, client *llm.WebClient) map[string]llm.Tool {
 	tools := make(map[string]llm.Tool, len(PassthroughToolNames))
 	for _, tool := range client.Tools() {
 		tools[tool.Name] = tool

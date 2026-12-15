@@ -8,10 +8,10 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func implementStatusHandler(e *env) {
@@ -27,7 +27,7 @@ func TestImplementWorkerSkipsUnrunnableModels(t *testing.T) {
 	e := newEnv(t)
 	prepareImplementRun(e, "run-skip2")
 	cfg := endmintest.TestPrefs()
-	cfg.Roles[role.Implementer] = []string{"nowhere/missing-model", "zai/glm-5.4"}
+	cfg.Roles[spec.Implementer] = []string{"nowhere/missing-model", "zai/glm-5.4"}
 	e.impl = worker.NewImplementWorker(e.deps(cfg))
 	implementStatusHandler(e)
 
@@ -46,7 +46,7 @@ func TestImplementWorkerStopsOnUnclassifiedFailure(t *testing.T) {
 	e := newEnv(t)
 	prepareImplementRun(e, "run-stop1")
 	cfg := endmintest.TestPrefs()
-	cfg.Roles[role.Implementer] = []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
+	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
 	e.impl = worker.NewImplementWorker(e.deps(cfg))
 	implementStatusHandler(e)
 	e.set(func() { e.llmStatus = http.StatusTeapot })
@@ -64,7 +64,7 @@ func TestImplementWorkerFailsOverOnQuotaText(t *testing.T) {
 	e := newEnv(t)
 	prepareImplementRun(e, "run-quota1")
 	cfg := endmintest.TestPrefs()
-	cfg.Roles[role.Implementer] = []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4"}
+	cfg.Roles[spec.Implementer] = []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4"}
 	e.impl = worker.NewImplementWorker(e.deps(cfg))
 	implementStatusHandler(e)
 	e.set(func() { e.agyFailure = &worker.Result{Code: 1, Stderr: "429 rate limit exceeded"} })
@@ -83,15 +83,15 @@ func TestImplementWorkerFailsOverOnQuotaText(t *testing.T) {
 func TestImplementWorkerWalkIsExhausted(t *testing.T) {
 	e := newEnv(t)
 	cfg := endmintest.TestPrefs()
-	cfg.Roles[role.Implementer] = []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
+	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
 	impl := worker.NewImplementWorker(e.deps(cfg))
 	tried := 0
 	var notes []string
-	_, err := worker.WalkImplementer(impl, context.Background(), failover.NewLedger(nil), &notes, func(string) error {
+	_, err := worker.WalkImplementer(impl, context.Background(), llm.NewFailoverLedger(nil), &notes, func(string) error {
 		tried++
-		return failover.With(failover.Provider, errors.New("boom"))
+		return llm.FailoverWith(llm.FailoverProvider, errors.New("boom"))
 	})
-	var exhausted *failover.ExhaustedError
+	var exhausted *llm.FailoverExhaustedError
 	if !errors.As(err, &exhausted) || exhausted.Slot != "implementer" || len(exhausted.Attempts) != 2 || tried != 2 {
 		t.Fatalf("err = %v tried = %d notes = %q", err, tried, notes)
 	}

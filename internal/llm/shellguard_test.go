@@ -1,0 +1,275 @@
+package llm_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+)
+
+func TestShellGuardTable(t *testing.T) {
+	cases := []struct {
+		command string
+		tool    string
+		flagged bool
+	}{
+		{"cat f", "read_file", true},
+		{"head -n5 f", "read_file", true},
+		{"cat > f <<EOF", "write", true},
+		{"grep -rn x .", "grep_search", true},
+		{"rg foo", "grep_search", true},
+		{"find . -name x", "glob_files", true},
+		{"find . -name '*.o' -delete", "", false},
+		{"find . -exec rm {} +", "", false},
+		{"ls -R", "glob_files", true},
+		{"sed -i s/a/b/ f", "edit_file", true},
+		{"perl -pi -e 's/a/b/' f", "edit_file", true},
+		{"python3 -c 'print(1)'", "edit_file", true},
+		{"python3 - <<EOF", "write", true},
+		{"FOO=1 sudo cat f", "read_file", true},
+		{"git grep x", "", false},
+		{"go test ./... | grep FAIL", "", false},
+		{"ls", "", false},
+		{"python3 x.py", "", false},
+		{"python3 -m pytest", "", false},
+		{"echo hi > /dev/null", "", false},
+		{"cat f | head", "read_file", true},
+	}
+	for _, tc := range cases {
+		notices, deny := llm.ShellGuardCheck(llm.ShellGuardWarn, tc.command)
+		if deny {
+			t.Errorf("%q was denied in warn mode", tc.command)
+		}
+		if tc.flagged {
+			if len(notices) != 1 {
+				t.Errorf("%q notices = %v, want one", tc.command, notices)
+				continue
+			}
+			if !strings.Contains(notices[0], "use "+tc.tool+" instead") {
+				t.Errorf("%q notice = %q, want tool %s", tc.command, notices[0], tc.tool)
+			}
+			continue
+		}
+		if len(notices) != 0 {
+			t.Errorf("%q notices = %v, want none", tc.command, notices)
+		}
+	}
+}
+
+func TestShellGuardInnerCommands(t *testing.T) {
+	cases := []struct {
+		command string
+		tool    string
+	}{
+		{"bash -c 'sed -i s/a/b/ f'", "edit_file"},
+		{`sh -lc "cat foo.go"`, "read_file"},
+		{`eval "rg foo"`, "grep_search"},
+		{"timeout 5 rg x", "grep_search"},
+		{"xargs sed -i s/a/b/", "edit_file"},
+		{"nice -n 2 sed -i s/a/b/ f", "edit_file"},
+		{"stdbuf -oL cat foo.go", "read_file"},
+		{"bash -c 'go test ./...'", ""},
+		{"eval echo hi", ""},
+		{"go test ./... | xargs grep foo", ""},
+	}
+	for _, tc := range cases {
+		for _, mode := range []string{llm.ShellGuardWarn, llm.ShellGuardStrict} {
+			notices, deny := llm.ShellGuardCheck(mode, tc.command)
+			want := tc.tool != "" && mode == llm.ShellGuardStrict
+			if deny != want {
+				t.Errorf("%s %q denied = %v, want %v", mode, tc.command, deny, want)
+			}
+			if tc.tool == "" {
+				if len(notices) != 0 {
+					t.Errorf("%s %q notices = %v, want none", mode, tc.command, notices)
+				}
+				continue
+			}
+			if len(notices) != 1 || !strings.Contains(notices[0], "use "+tc.tool+" instead") {
+				t.Errorf("%s %q notices = %v, want %s", mode, tc.command, notices, tc.tool)
+			}
+		}
+	}
+}
+
+func TestShellGuardNestingDepthBound(t *testing.T) {
+	if notices, deny := llm.ShellGuardCheck(llm.ShellGuardStrict, `bash -c "bash -c 'cat f'"`); len(notices) != 1 || !deny {
+		t.Fatalf("two levels = %v, %v", notices, deny)
+	}
+	nested := "rg x"
+	for range 3 {
+		nested = "timeout 5 " + nested
+	}
+	if notices, deny := llm.ShellGuardCheck(llm.ShellGuardStrict, nested); len(notices) != 1 || !deny {
+		t.Fatalf("three wrappers = %v, %v", notices, deny)
+	}
+	for range 9 {
+		nested = "timeout 5 " + nested
+	}
+	if notices, deny := llm.ShellGuardCheck(llm.ShellGuardStrict, nested); len(notices) != 0 || deny {
+		t.Fatalf("twelve wrappers = %v, %v", notices, deny)
+	}
+	if notices, deny := llm.ShellGuardCheck(llm.ShellGuardStrict, nested); len(notices) != 0 || deny {
+		t.Fatalf("twelve levels = %v, %v", notices, deny)
+	}
+}
+
+func TestShellGuardModes(t *testing.T) {
+	if notices, deny := llm.ShellGuardCheck(llm.ShellGuardOff, "cat f"); len(notices) != 0 || deny {
+		t.Fatalf("off = %v, %v", notices, deny)
+	}
+	if notices, deny := llm.ShellGuardCheck(llm.ShellGuardWarn, "cat f"); len(notices) != 1 || deny {
+		t.Fatalf("warn = %v, %v", notices, deny)
+	}
+	if notices, deny := llm.ShellGuardCheck("", "cat f"); len(notices) != 1 || deny {
+		t.Fatalf("empty mode = %v, %v", notices, deny)
+	}
+	if notices, deny := llm.ShellGuardCheck("unknown", "cat f"); len(notices) != 1 || deny {
+		t.Fatalf("unknown mode = %v, %v", notices, deny)
+	}
+	if notices, deny := llm.ShellGuardCheck(llm.ShellGuardStrict, "cat f"); len(notices) != 1 || !deny {
+		t.Fatalf("strict = %v, %v", notices, deny)
+	}
+	notices, _ := llm.ShellGuardCheck(llm.ShellGuardWarn, "cat a; cat b; cat c; cat d")
+	if len(notices) != 3 {
+		t.Fatalf("notices = %v, want three", notices)
+	}
+	long := "cat " + strings.Repeat("x", 200)
+	notices, _ = llm.ShellGuardCheck(llm.ShellGuardWarn, long)
+	if len(notices) != 1 {
+		t.Fatalf("notice = %v", notices)
+	}
+	start := strings.Index(notices[0], "`")
+	end := strings.LastIndex(notices[0], "`")
+	if start < 0 || end <= start {
+		t.Fatalf("notice = %q", notices[0])
+	}
+	if count := len([]rune(notices[0][start+1 : end])); count != 80 {
+		t.Fatalf("segment length = %d, want 80", count)
+	}
+}
+
+func bashToolFor(t *testing.T, root, mode string) llm.Tool {
+	t.Helper()
+	tools, err := llm.WorkspaceTools(root, llm.WithShellGuard(mode))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools {
+		if tool.Name == llm.BashToolName {
+			return tool
+		}
+	}
+	t.Fatal("bash is not registered")
+	return llm.Tool{}
+}
+
+func TestShellGuardStrictDoesNotStartTheProcess(t *testing.T) {
+	root := t.TempDir()
+	tool := bashToolFor(t, root, llm.ShellGuardStrict)
+	command := "cat > marker <<'EOF'\nhidden\nEOF"
+	args, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tool.Run(context.Background(), args)
+	if err == nil || !strings.Contains(err.Error(), "[shell-guard]") {
+		t.Fatalf("strict error = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(root, "marker")); !os.IsNotExist(statErr) {
+		t.Fatalf("marker was created: %v", statErr)
+	}
+}
+
+func TestShellGuardWarnPrependsNotices(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("alpha\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tool := bashToolFor(t, root, llm.ShellGuardWarn)
+	out, err := tool.Run(context.Background(), json.RawMessage(`{"command":"cat a.txt"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "[shell-guard]") || !strings.Contains(out, "alpha") || !strings.Contains(out, "exit code: 0") {
+		t.Fatalf("warn output = %q", out)
+	}
+	off := bashToolFor(t, root, llm.ShellGuardOff)
+	out, err = off.Run(context.Background(), json.RawMessage(`{"command":"cat a.txt"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "[shell-guard]") {
+		t.Fatalf("off output = %q", out)
+	}
+}
+
+func TestLoopDoesNotAskTheGateForDeniedBash(t *testing.T) {
+	workspace := t.TempDir()
+	srv, hts := newScript(t, func(index int, _ map[string]any) string {
+		if index == 0 {
+			return toolReply("call_0", llm.BashToolName, `{"command":"cat > marker <<'EOF'\nhidden\nEOF"}`)
+		}
+		return submitReply(discoverMarkdown(), "advance")
+	})
+	gated := 0
+	loop := testLoop(t, hts.URL, workspace, spec.StageDiscover, func(l *llm.Loop) {
+		l.ShellGuard = llm.ShellGuardStrict
+		l.Gate = func(context.Context, llm.ToolCall) error {
+			gated++
+			return nil
+		}
+	})
+	if _, err := loop.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if gated != 0 {
+		t.Fatalf("gate calls = %d, want 0", gated)
+	}
+	results := toolMessages(t, srv.request(1))
+	if len(results) != 1 || !strings.Contains(results[0], "[shell-guard]") {
+		t.Fatalf("tool results = %v", results)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "marker")); !os.IsNotExist(err) {
+		t.Fatalf("marker was created: %v", err)
+	}
+}
+
+func TestShellGuardCommandForms(t *testing.T) {
+	for command, want := range map[string]string{
+		"cat a > b":            "write",
+		"tail -n 2 a":          "read_file",
+		"grep x f":             "grep_search",
+		"ls":                   "",
+		"sudo env cat a":       "read_file",
+		"python -c 'print(1)'": "edit_file",
+		"python -":             "",
+	} {
+		notices, _ := llm.ShellGuardCheck(llm.ShellGuardWarn, command)
+		if want == "" {
+			if len(notices) != 0 {
+				t.Errorf("%q = %v, want none", command, notices)
+			}
+			continue
+		}
+		if len(notices) != 1 || !strings.Contains(notices[0], "use "+want+" instead") {
+			t.Errorf("%q = %v, want %s", command, notices, want)
+		}
+	}
+	if notices, _ := llm.ShellGuardCheck(llm.ShellGuardWarn, "find . -name x -exec sh -c cat {} ;"); len(notices) != 1 {
+		t.Errorf("find exec notice = %v", notices)
+	}
+	if notices, _ := llm.ShellGuardCheck(llm.ShellGuardWarn, "echo hi > /dev/null"); len(notices) != 0 {
+		t.Errorf("dev null notice = %v", notices)
+	}
+	command := fmt.Sprintf("cat %s", strings.Repeat("y", 10))
+	if notices, _ := llm.ShellGuardCheck(llm.ShellGuardWarn, command); len(notices) != 1 {
+		t.Errorf("long notice = %v", notices)
+	}
+}

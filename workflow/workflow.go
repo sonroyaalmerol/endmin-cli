@@ -22,9 +22,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/web"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 const (
@@ -110,8 +108,8 @@ type Options struct {
 	ModelConfig  func() (endmin.ModelConfig, error)
 	Secrets      llm.SecretSource
 	Skills       endmin.SkillSource
-	Web          *web.Client
-	Runnable     failover.Runnable
+	Web          *llm.WebClient
+	Runnable     llm.FailoverRunnable
 	// Registry is the single provider registry every model is resolved through.
 	// It is handed to the engine (and through it to workers) so api, antigravity
 	// and acp models behave identically above the transport.
@@ -200,7 +198,7 @@ type Host struct {
 	ui    *uiWaiters
 	perms *permSeen
 
-	ledger *failover.Ledger
+	ledger *llm.FailoverLedger
 	resume *resumeState
 
 	passthrough map[string]llm.Tool
@@ -302,7 +300,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 		tools:        &toolState{},
 		ui:           &uiWaiters{wait: map[string]chan uiAnswer{}},
 		perms:        &permSeen{callIDs: map[string]struct{}{}},
-		ledger:       failover.NewLedger(nil),
+		ledger:       llm.NewFailoverLedger(nil),
 		now:          time.Now,
 	}
 	if rt != nil {
@@ -317,7 +315,7 @@ func New(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error) {
 	}
 	client := opts.Web
 	if client == nil {
-		client = web.New()
+		client = llm.NewWebClient()
 	}
 	host.passthrough = newPassthrough(host, client)
 	if host.systemPrompt == "" {
@@ -720,7 +718,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 		if !turnFailoverReady(ctx, session, promptErr, reason, failure) {
 			break
 		}
-		kind := failover.ClassifyText(failure)
+		kind := llm.FailoverClassifyText(failure)
 		current := session.Model()
 		h.ledger.Mark(current, kind, 0)
 		active := h.activeRuntime()
@@ -739,7 +737,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 			prompt = continuationPrompt
 		}
 		if !h.serves(active, next) {
-			session, err = h.switchSession(ctx, next, failover.Label(kind))
+			session, err = h.switchSession(ctx, next, llm.FailoverLabel(kind))
 			if err != nil {
 				h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
 				break
@@ -751,7 +749,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 				prompt = strings.Join(parts, "\n\n")
 			}
 		} else {
-			h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s)", stageTitle(stage, live), current, next, failover.Label(kind)))
+			h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s)", stageTitle(stage, live), current, next, llm.FailoverLabel(kind)))
 			if err := h.setTurnModel(ctx, session, next); err != nil {
 				h.Notify(LevelWarning, fmt.Sprintf("%s: %s", next, err))
 				break
@@ -791,7 +789,7 @@ func turnFailoverReady(ctx context.Context, session *agent.Session, promptErr er
 	if session.State() == agent.StateFailed {
 		return false
 	}
-	return failover.ClassifyText(failure) != failover.None
+	return llm.FailoverClassifyText(failure) != llm.FailoverNone
 }
 
 func (h *Host) setTurnModel(ctx context.Context, session *agent.Session, model string) error {

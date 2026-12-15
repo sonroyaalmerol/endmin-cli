@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -388,20 +388,20 @@ func (s *Store) ModelConfigDoc() ([]byte, error) {
 	return doc, nil
 }
 
-func (s *Store) ModelConfig() (modelconfig.Config, error) {
+func (s *Store) ModelConfig() (spec.ModelConfig, error) {
 	doc, err := s.ModelConfigDoc()
 	if err != nil {
-		return modelconfig.Config{}, err
+		return spec.ModelConfig{}, err
 	}
-	cfg, err := modelconfig.Parse(doc, nil)
+	cfg, err := spec.ParseModelConfig(doc, nil)
 	if err != nil {
-		return modelconfig.Config{}, fmt.Errorf("settings: model config: %w", err)
+		return spec.ModelConfig{}, fmt.Errorf("settings: model config: %w", err)
 	}
 	return cfg, nil
 }
 
 func (s *Store) SetModelConfig(raw []byte) error {
-	if _, err := modelconfig.Parse(raw, nil); err != nil {
+	if _, err := spec.ParseModelConfig(raw, nil); err != nil {
 		return fmt.Errorf("settings: model config: %w", err)
 	}
 	if err := s.db.Update(func(tx *base.Tx) error {

@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"io/fs"
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/knowledge"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 const (
@@ -34,7 +32,7 @@ type KnowledgeFailedData struct {
 }
 
 type Indexer interface {
-	Index(ctx context.Context, runID, cwd string, docs []knowledge.Doc) (knowledge.Stats, error)
+	Index(ctx context.Context, runID, cwd string, docs []workflow.KnowledgeDoc) (workflow.KnowledgeStats, error)
 }
 
 type workflowKnowledgeParams struct {
@@ -83,11 +81,11 @@ func (e *Engine) runCwd(id string) (string, error) {
 	return strings.TrimSpace(string(data)), nil
 }
 
-func (e *Engine) knowledgeDocs(id string) ([]knowledge.Doc, error) {
-	var docs []knowledge.Doc
+func (e *Engine) knowledgeDocs(id string) ([]workflow.KnowledgeDoc, error) {
+	var docs []workflow.KnowledgeDoc
 	task, err := e.store.ReadFile(filepath.Join(e.store.RunDir(id), "task.md"))
 	if err == nil && strings.TrimSpace(string(task)) != "" {
-		docs = append(docs, knowledge.Doc{Stage: "task", File: "task.md", Markdown: string(task)})
+		docs = append(docs, workflow.KnowledgeDoc{Stage: "task", File: "task.md", Markdown: string(task)})
 	}
 	docs, err = e.appendEvidenceDocs(id, docs)
 	if err != nil {
@@ -115,7 +113,7 @@ func (e *Engine) knowledgeDocs(id string) ([]knowledge.Doc, error) {
 		if err != nil {
 			return nil, err
 		}
-		docs = append(docs, knowledge.Doc{
+		docs = append(docs, workflow.KnowledgeDoc{
 			Stage:    stage.Name,
 			File:     stage.Folder + "/output/" + name,
 			Markdown: string(data),
@@ -124,7 +122,7 @@ func (e *Engine) knowledgeDocs(id string) ([]knowledge.Doc, error) {
 	return docs, nil
 }
 
-func (e *Engine) appendEvidenceDocs(id string, docs []knowledge.Doc) ([]knowledge.Doc, error) {
+func (e *Engine) appendEvidenceDocs(id string, docs []workflow.KnowledgeDoc) ([]workflow.KnowledgeDoc, error) {
 	dir := e.evidenceDir(id)
 	entries, err := e.store.ReadDir(dir)
 	if err != nil {
@@ -146,7 +144,7 @@ func (e *Engine) appendEvidenceDocs(id string, docs []knowledge.Doc) ([]knowledg
 		if err != nil {
 			return nil, err
 		}
-		docs = append(docs, knowledge.Doc{Stage: knowledgeEvidenceStage, File: evidenceDirRel + "/" + name, Markdown: string(data)})
+		docs = append(docs, workflow.KnowledgeDoc{Stage: knowledgeEvidenceStage, File: evidenceDirRel + "/" + name, Markdown: string(data)})
 	}
 	return docs, nil
 }
@@ -163,11 +161,11 @@ func (e *Engine) workflowKnowledgeSearch(ctx context.Context, raw json.RawMessag
 	if !ok {
 		return ToolResult{}, errors.New(ErrNoActiveStage)
 	}
-	scope := knowledge.ScopeRun
-	switch knowledge.Scope(strings.TrimSpace(params.Scope)) {
-	case "", knowledge.ScopeRun:
-	case knowledge.ScopeProject:
-		scope = knowledge.ScopeProject
+	scope := workflow.KnowledgeScopeRun
+	switch workflow.KnowledgeScope(strings.TrimSpace(params.Scope)) {
+	case "", workflow.KnowledgeScopeRun:
+	case workflow.KnowledgeScopeProject:
+		scope = workflow.KnowledgeScopeProject
 	default:
 		return ToolResult{}, errors.New(ErrKnowledgeScope)
 	}
@@ -175,7 +173,7 @@ func (e *Engine) workflowKnowledgeSearch(ctx context.Context, raw json.RawMessag
 	if err != nil {
 		return ToolResult{}, err
 	}
-	hits, err := knowledge.Search(ctx, e.store.DB(), params.Query, scope, marker.ID, cwd, params.K)
+	hits, err := workflow.KnowledgeSearch(ctx, e.store.DB(), params.Query, scope, marker.ID, cwd, params.K)
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -190,7 +188,7 @@ func (e *Engine) workflowKnowledgeSearch(ctx context.Context, raw json.RawMessag
 		} else {
 			lines = append(lines, fmt.Sprintf("run=%s snippet only score=%.3f file=%s heading=%s", hit.Run, hit.Score, hit.File, hit.Heading))
 		}
-		lines = append(lines, knowledge.Snippet(hit.Text, knowledgeSnippetMax), "")
+		lines = append(lines, workflow.KnowledgeSnippet(hit.Text, knowledgeSnippetMax), "")
 	}
 	return ToolResult{Text: strings.Join(lines, "\n")}, nil
 }

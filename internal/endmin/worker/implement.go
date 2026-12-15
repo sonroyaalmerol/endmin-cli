@@ -10,16 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -76,8 +70,8 @@ func RunImplementer(ctx context.Context, runner Runner, cfg Config, client *llm.
 	}
 	b, ref, err := reg.Resolve(in.Key)
 	if err != nil {
-		if reg.Policy().DisableAntigravity && modelconfig.IsAntigravity(in.Key) {
-			return ImplementResult{}, agycatalog.ErrAntigravityDisabled
+		if reg.Policy().DisableAntigravity && spec.IsAntigravity(in.Key) {
+			return ImplementResult{}, spec.ErrAntigravityDisabled
 		}
 		return ImplementResult{}, err
 	}
@@ -93,7 +87,7 @@ func RunImplementer(ctx context.Context, runner Runner, cfg Config, client *llm.
 
 // runACPImplementer drives one unattended ACP worker turn through the backend,
 // so acp models reach implementer parity with agy and api ones.
-func runACPImplementer(ctx context.Context, b backend.Backend, ref ports.ModelRef, in ImplementInput) (ImplementResult, error) {
+func runACPImplementer(ctx context.Context, b backend.Backend, ref spec.ModelRef, in ImplementInput) (ImplementResult, error) {
 	res, err := b.ExecuteWorker(ctx, backend.WorkerRequest{
 		Model:    ref.ID,
 		Prompt:   in.Prompt,
@@ -124,12 +118,12 @@ func runACPImplementer(ctx context.Context, b backend.Backend, ref ports.ModelRe
 	return out, nil
 }
 
-func modelRef(key string) (ports.ModelRef, error) {
+func modelRef(key string) (spec.ModelRef, error) {
 	provider, id, ok := strings.Cut(key, "/")
 	if !ok || provider == "" || id == "" {
-		return ports.ModelRef{}, fmt.Errorf("%w: %q", llm.ErrInvalidRequest, key)
+		return spec.ModelRef{}, fmt.Errorf("%w: %q", llm.ErrInvalidRequest, key)
 	}
-	return ports.ModelRef{Provider: provider, ID: id}, nil
+	return spec.ModelRef{Provider: provider, ID: id}, nil
 }
 
 func runImplementerWithRetries(ctx context.Context, runner Runner, cfg Config, client *llm.Client, in ImplementInput) (ImplementResult, error) {
@@ -194,9 +188,9 @@ func runAntigravityImplementer(ctx context.Context, runner Runner, id, prompt, c
 	} else {
 		onLine = col.line
 	}
-	schema, ok := pipeline.Lookup(pipeline.StageImplement)
+	schema, ok := spec.LookupSchema(spec.StageImplement)
 	if !ok {
-		return ImplementResult{}, pipeline.ErrUnknownStage
+		return ImplementResult{}, spec.ErrUnknownStage
 	}
 	args := func(prompt string) []string {
 		return []string{
@@ -207,7 +201,7 @@ func runAntigravityImplementer(ctx context.Context, runner Runner, id, prompt, c
 			"--print", prompt,
 		}
 	}
-	output, result, err := RunAgyHandoff(ctx, runner, args, prompt, pipeline.StageImplement, schema, RunOpts{Cwd: cwd, Timeout: implementerAgyTimeout, MaxBuffer: implementerMaxBuffer}, onLine)
+	output, result, err := RunAgyHandoff(ctx, runner, args, prompt, spec.StageImplement, schema, RunOpts{Cwd: cwd, Timeout: implementerAgyTimeout, MaxBuffer: implementerMaxBuffer}, onLine)
 	if err != nil {
 		return ImplementResult{}, err
 	}
@@ -228,7 +222,7 @@ func runAntigravityImplementer(ctx context.Context, runner Runner, id, prompt, c
 	return out, nil
 }
 
-func runLLMImplementer(ctx context.Context, client *llm.Client, ref ports.ModelRef, prompt, cwd string, feed *Feed, mount *llm.Mount, guard string, env []string) (ImplementResult, error) {
+func runLLMImplementer(ctx context.Context, client *llm.Client, ref spec.ModelRef, prompt, cwd string, feed *Feed, mount *llm.Mount, guard string, env []string) (ImplementResult, error) {
 	if client == nil {
 		return ImplementResult{}, llm.ErrNoClient
 	}
@@ -236,7 +230,7 @@ func runLLMImplementer(ctx context.Context, client *llm.Client, ref ports.ModelR
 	loop := &llm.Loop{
 		Client:       client,
 		Model:        ref,
-		Stage:        pipeline.StageImplement,
+		Stage:        spec.StageImplement,
 		SystemPrompt: ImplementerSystemPrompt,
 		Prompt:       prompt,
 		Workspace:    cwd,
@@ -275,29 +269,29 @@ func tailRunes(text string, n int) string {
 type ImplementWorker struct {
 	deps   Deps
 	mu     sync.Mutex
-	ledger *failover.Ledger
+	ledger *llm.FailoverLedger
 }
 
 func NewImplementWorker(deps Deps) *ImplementWorker {
-	return &ImplementWorker{deps: deps.withDefaults(), ledger: failover.NewLedger(nil)}
+	return &ImplementWorker{deps: deps.withDefaults(), ledger: llm.NewFailoverLedger(nil)}
 }
 
 func (w *ImplementWorker) ClearSkipped() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.ledger = failover.NewLedger(nil)
+	w.ledger = llm.NewFailoverLedger(nil)
 }
 
-func (w *ImplementWorker) failoverLedger() *failover.Ledger {
+func (w *ImplementWorker) failoverLedger() *llm.FailoverLedger {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.ledger
 }
 
-func (w *ImplementWorker) walk(ctx context.Context, ledger *failover.Ledger, notes *[]string, try func(string) error) (string, error) {
-	return failover.Walk(ctx, failover.WalkOptions{
-		Slot:     string(role.Implementer),
-		List:     w.deps.Config.Models.Chain(role.Implementer),
+func (w *ImplementWorker) walk(ctx context.Context, ledger *llm.FailoverLedger, notes *[]string, try func(string) error) (string, error) {
+	return llm.FailoverWalk(ctx, llm.FailoverWalkOptions{
+		Slot:     string(spec.Implementer),
+		List:     w.deps.Config.Models.Chain(spec.Implementer),
 		Runnable: w.deps.runnable(ctx),
 		Ledger:   ledger,
 		Try:      try,
@@ -351,7 +345,7 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 	prompt := ImplementerPrompt(string(taskBytes), plan, params.Prompt)
 	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
 	skillSel, _ := w.deps.selectSkills(brief, cwd)
-	prompt += skillText(skillSel, skills.AccessRead)
+	prompt += skillText(skillSel, spec.SkillAccessRead)
 	var (
 		model      string
 		notes      []string
@@ -389,15 +383,15 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 		if result.Killed || result.Edits != 0 {
 			return errImplementerStop
 		}
-		kind := failover.ClassifyText(result.Error)
-		if kind == failover.None && implementerQuotaRe.MatchString(result.Error) {
-			kind = failover.RateLimit
-			if failover.QuotaFailure(result.Error) {
-				kind = failover.Quota
+		kind := llm.FailoverClassifyText(result.Error)
+		if kind == llm.FailoverNone && implementerQuotaRe.MatchString(result.Error) {
+			kind = llm.FailoverRateLimit
+			if llm.FailoverQuotaFailure(result.Error) {
+				kind = llm.FailoverQuota
 			}
 		}
-		if kind != failover.None {
-			return failover.With(kind, errImplementerStop)
+		if kind != llm.FailoverNone {
+			return llm.FailoverWith(kind, errImplementerStop)
 		}
 		return errImplementerStop
 	}
@@ -463,13 +457,13 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 		details["notes"] = notes
 	}
 	report := TruncateHead(result.Text, SummaryLimit).Content
-	artifact, err := WriteWorkerArtifact(store, filepath.Join(run, "04_execute", "output"), string(role.Implementer.Spec().Stage), fmt.Sprintf(ImplementArtifactFmt, model, report, changed))
+	artifact, err := WriteWorkerArtifact(store, filepath.Join(run, "04_execute", "output"), string(spec.Implementer.Spec().Stage), fmt.Sprintf(ImplementArtifactFmt, model, report, changed))
 	if err != nil {
 		return ToolResult{}, err
 	}
 	host.AppendEntry(workflow.WorkerReceiptType, map[string]any{
 		"runId":    params.RunID,
-		"stage":    string(role.Implementer.Spec().Stage),
+		"stage":    string(spec.Implementer.Spec().Stage),
 		"artifact": artifact,
 		"model":    model,
 	})

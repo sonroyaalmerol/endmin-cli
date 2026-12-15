@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	acppkg "github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const envSentinel = "ENDMIN_TEST_ENV_SENTINEL"
@@ -171,7 +171,7 @@ func TestWithEnvScrubsTheDriverStarter(t *testing.T) {
 		return nil, nil, nil, errors.New("starter stopped")
 	}
 	c := newEnvCore(t, WithEnv(MinimalEnv()), WithStarter(starter), WithModel("acp/default"),
-		WithProvider("acp", modelconfig.Provider{Kind: modelconfig.ProviderKindACP, Command: "/bin/true"}))
+		WithProvider("acp", spec.Provider{Kind: spec.ProviderKindACP, Command: "/bin/true"}))
 	_, err := c.StartRun(context.Background(), Task{Text: "hello", Cwd: t.TempDir()})
 	if err == nil {
 		t.Fatal("StartRun succeeded with a failing starter")

@@ -8,8 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -61,7 +60,7 @@ func TestModelDocFromFormBuildsStructuredDoc(t *testing.T) {
 	if err != nil {
 		t.Fatalf("modelDocFromForm: %v", err)
 	}
-	cfg, err := modelconfig.Parse(doc, nil)
+	cfg, err := spec.ParseModelConfig(doc, nil)
 	if err != nil {
 		t.Fatalf("modelconfig.Parse: %v\n%s", err, doc)
 	}
@@ -167,7 +166,7 @@ func TestModelDocFromFormExcludeStillValidated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("modelDocFromForm: %v", err)
 	}
-	if _, err := modelconfig.Parse(doc, nil); err == nil {
+	if _, err := spec.ParseModelConfig(doc, nil); err == nil {
 		t.Fatalf("invalid exclude provider accepted: %s", doc)
 	}
 }
@@ -294,7 +293,7 @@ func TestConfigModelsStructuredSavePersists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelConfig: %v", err)
 	}
-	if got := cfg.Chain(role.Primary); !slices.Equal(got, []string{"zai/glm-5"}) {
+	if got := cfg.Chain(spec.Primary); !slices.Equal(got, []string{"zai/glm-5"}) {
 		t.Fatalf("primary = %v", got)
 	}
 	proxy, ok := cfg.Providers["proxy"]
@@ -568,7 +567,7 @@ func TestConfigModelsTenantRejectsACPProvider(t *testing.T) {
 	if !ok {
 		t.Fatalf("operator acp provider missing: %+v", cfg.Providers)
 	}
-	if provider.TransportKind() != modelconfig.ProviderKindACP || provider.Command != "my-agent" {
+	if provider.TransportKind() != spec.ProviderKindACP || provider.Command != "my-agent" {
 		t.Fatalf("operator acp provider = %+v, want kind acp with command my-agent", provider)
 	}
 }

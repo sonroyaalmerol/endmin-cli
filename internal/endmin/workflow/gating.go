@@ -11,8 +11,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 var (
@@ -24,7 +23,7 @@ type EntryReader interface {
 	CustomEntries(customType string) []json.RawMessage
 }
 
-func (s Store) StageReadProblem(cwd string, marker ports.Marker, input string) string {
+func (s Store) StageReadProblem(cwd string, marker spec.Marker, input string) string {
 	raw := strings.TrimPrefix(input, "@")
 	candidate := ResolveInput(cwd, raw)
 	if s.virtual(candidate) {
@@ -52,7 +51,7 @@ func (s Store) StageReadProblem(cwd string, marker ports.Marker, input string) s
 	return ErrReadStageBlocked
 }
 
-func (s Store) StageListProblem(cwd string, marker ports.Marker, tool, input string) string {
+func (s Store) StageListProblem(cwd string, marker spec.Marker, tool, input string) string {
 	target := input
 	if target == "" {
 		target = cwd
@@ -82,7 +81,7 @@ func (s Store) StageListProblem(cwd string, marker ports.Marker, tool, input str
 	return ""
 }
 
-func (s Store) VirtualReadProblem(cwd string, marker ports.Marker, path string) string {
+func (s Store) VirtualReadProblem(cwd string, marker spec.Marker, path string) string {
 	if err := s.ready(); err != nil {
 		return err.Error()
 	}
@@ -94,7 +93,7 @@ func (s Store) VirtualReadProblem(cwd string, marker ports.Marker, path string) 
 	return s.virtualReadProblem(marker, candidate)
 }
 
-func (s Store) missingText(marker ports.Marker, candidate string) string {
+func (s Store) missingText(marker spec.Marker, candidate string) string {
 	project, ok := s.projectRoot(marker.ID)
 	if !ok {
 		return ErrReadNotExist
@@ -118,7 +117,7 @@ func (s Store) virtual(candidate string) bool {
 	return s.FS != nil && s.FS.Contains(candidate)
 }
 
-func (s Store) virtualReadProblem(marker ports.Marker, candidate string) string {
+func (s Store) virtualReadProblem(marker spec.Marker, candidate string) string {
 	key, ok := s.virtualRel(candidate)
 	if !ok {
 		return ErrReadNotExist
@@ -140,7 +139,7 @@ func (s Store) virtualReadProblem(marker ports.Marker, candidate string) string 
 	return ErrReadStageBlocked
 }
 
-func (s Store) virtualListProblem(marker ports.Marker, candidate string) string {
+func (s Store) virtualListProblem(marker spec.Marker, candidate string) string {
 	key, ok := s.virtualRel(candidate)
 	if !ok {
 		return ErrReadNotExist
@@ -291,12 +290,12 @@ func trimDirPrefix(path, dir string) (string, bool) {
 	return rel, true
 }
 
-func StageMarker(sess EntryReader) (ports.Marker, bool) {
+func StageMarker(sess EntryReader) (spec.Marker, bool) {
 	entries := sess.CustomEntries(MarkerType)
 	type rawMarker struct {
-		ID      *string        `json:"id"`
-		Stage   *int           `json:"stage"`
-		Primary *ports.Current `json:"primary"`
+		ID      *string       `json:"id"`
+		Stage   *int          `json:"stage"`
+		Primary *spec.Current `json:"primary"`
 	}
 	for _, entrie := range slices.Backward(entries) {
 		var m rawMarker
@@ -304,14 +303,14 @@ func StageMarker(sess EntryReader) (ports.Marker, bool) {
 			continue
 		}
 		if m.ID != nil && ValidRunID(*m.ID) && m.Stage != nil && ValidStage(*m.Stage) {
-			return ports.Marker{
+			return spec.Marker{
 				ID:      *m.ID,
 				Stage:   *m.Stage,
 				Primary: m.Primary,
 			}, true
 		}
 	}
-	return ports.Marker{}, false
+	return spec.Marker{}, false
 }
 
 func HasWorkerReceipt(sess EntryReader, id, stage string) bool {
@@ -326,7 +325,7 @@ func (s Store) ResearchInputs(sess EntryReader, id string) []string {
 	output := s.StageOutput(id, StageResearch)
 	seen := make(map[string]bool)
 	out := []string{}
-	for _, p := range workerArtifacts(sess, id, string(pipeline.StageDiscover)) {
+	for _, p := range workerArtifacts(sess, id, string(spec.StageDiscover)) {
 		file := filepath.Base(p)
 		if !scoutFilePattern.MatchString(file) || p != filepath.Join(output, file) || seen[p] {
 			continue

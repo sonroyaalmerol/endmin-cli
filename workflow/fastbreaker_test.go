@@ -7,7 +7,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func TestObserveUsageFeedsFastExecuteTokens(t *testing.T) {
@@ -19,12 +19,12 @@ func TestObserveUsageFeedsFastExecuteTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	host.setEntries([]endmin.Entry{{Type: endmin.MarkerType, Data: raw}})
-	store, err := endminworkflow.Open(host.opts.AgentDir)
+	store, err := workflow.Open(host.opts.AgentDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.SaveState(marker.ID, endminworkflow.State{SessionID: host.SessionID(), Stage: endmin.StageExecute, Fast: true}); err != nil {
+	if err := store.SaveState(marker.ID, workflow.State{SessionID: host.SessionID(), Stage: endmin.StageExecute, Fast: true}); err != nil {
 		t.Fatal(err)
 	}
 	host.observe(agent.Event{Type: agent.EventUsage, SessionID: host.SessionID(), Data: acp.UsageUpdate{Size: 128000, Meta: &acp.UsageMeta{PromptTokens: 7, CompletionTokens: 5}}})

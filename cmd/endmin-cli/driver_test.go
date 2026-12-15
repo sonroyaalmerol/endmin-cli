@@ -2,11 +2,10 @@ package main
 
 import (
 	"flag"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 )
 
 // serveFlags is the flag set --driver plumbing used to live on, minus the paths
@@ -41,7 +40,7 @@ func TestModelFlagIsNormalized(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse %v: %v", tc.args, err)
 			}
-			if got := modelconfig.NormalizeModelKey(*model); got != tc.want {
+			if got := spec.NormalizeModelKey(*model); got != tc.want {
 				t.Fatalf("NormalizeModelKey(%q) = %q, want %q", *model, got, tc.want)
 			}
 		})
@@ -72,8 +71,8 @@ func TestACPProviderSplitsTheCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acpProvider: %v", err)
 	}
-	if provider.Kind != modelconfig.ProviderKindACP {
-		t.Fatalf("kind = %q, want %q", provider.Kind, modelconfig.ProviderKindACP)
+	if provider.Kind != spec.ProviderKindACP {
+		t.Fatalf("kind = %q, want %q", provider.Kind, spec.ProviderKindACP)
 	}
 	if provider.Command != "other-agent" {
 		t.Fatalf("command = %q, want other-agent", provider.Command)

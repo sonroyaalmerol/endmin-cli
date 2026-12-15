@@ -15,11 +15,8 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type chatServer struct {
@@ -83,10 +80,10 @@ func chatReply(content string, toolCall bool) string {
 
 func workerConfig(url string) endmin.ModelConfig {
 	return endmin.ModelConfig{
-		Providers: map[string]modelconfig.Provider{
-			"test": {BaseURL: url, Tools: modelconfig.BoolPtr(true), JSONSchema: modelconfig.BoolPtr(true)},
+		Providers: map[string]spec.Provider{
+			"test": {BaseURL: url, Tools: spec.BoolPtr(true), JSONSchema: spec.BoolPtr(true)},
 		},
-		Roles: map[role.Role][]string{role.Reviewer: {"test/judge-model"}},
+		Roles: map[spec.Role][]string{spec.Reviewer: {"test/judge-model"}},
 	}
 }
 
@@ -114,8 +111,8 @@ func TestHostCompleteRoundTrip(t *testing.T) {
 		SystemPrompt: "be brief",
 		Messages:     []endmin.Message{{Role: "user", Content: "hello"}},
 		MaxTokens:    256,
-		Tools:        []ports.ToolSpec{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
-		ToolChoice:   &ports.ToolChoice{Type: "function", Name: "read"},
+		Tools:        []spec.ToolSpec{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
+		ToolChoice:   &spec.ToolChoice{Type: "function", Name: "read"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -209,15 +206,15 @@ func TestJudgeUsesAConfiguredWorkerModel(t *testing.T) {
 		opts.Models = workerConfig(srv.URL)
 	})
 	judge := endmin.NewJudge(fx.host.opts.Models, fx.host)
-	verdict, reason, err := judge.Judge(context.Background(), "Refactor the scheduler", pipeline.Output{
-		Stage:    pipeline.StageDesign,
-		Outcome:  pipeline.OutcomeAdvance,
+	verdict, reason, err := judge.Judge(context.Background(), "Refactor the scheduler", spec.StageOutput{
+		Stage:    spec.StageDesign,
+		Outcome:  spec.OutcomeAdvance,
 		Markdown: "## Decision\nUse approach B.\n",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if verdict != pipeline.VerdictRevise || reason != "cite the failing tests" {
+	if verdict != spec.VerdictRevise || reason != "cite the failing tests" {
 		t.Fatalf("verdict = %q %q, want a real classifier verdict", verdict, reason)
 	}
 	if server.count() != 1 {

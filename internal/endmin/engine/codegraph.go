@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/codegraph"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 const (
@@ -40,7 +40,7 @@ const (
 	ErrCodeImpact   = "code_impact needs files, symbols or diff=true."
 	ErrCodeDiff     = "Could not read the pending diff from the run working directory."
 	ErrCodeMissing  = "No declaration matches that symbol."
-	codeMaxDepth    = codegraph.MaxDepth
+	codeMaxDepth    = workflow.MaxGraphDepth
 	codeDefaultHits = 20
 	codeDiffTimeout = 10 * time.Second
 	codeDiffBuffer  = 2 << 20
@@ -68,11 +68,11 @@ type codeImpactParams struct {
 	Diff    bool     `json:"diff,omitempty"`
 }
 
-func (e *Engine) codeGraphOptions() codegraph.Options {
-	return codegraph.Options{Precise: e.cfg.Models.EvidenceConfig().Precise, Env: e.cfg.Env}
+func (e *Engine) codeGraphOptions() workflow.CodeGraphOptions {
+	return workflow.CodeGraphOptions{Precise: e.cfg.Models.EvidenceConfig().Precise, Env: e.cfg.Env}
 }
 
-func (e *Engine) codeGraph(ctx context.Context) (*codegraph.Graph, error) {
+func (e *Engine) codeGraph(ctx context.Context) (*workflow.CodeGraph, error) {
 	marker, ok := e.liveMarker()
 	if !ok {
 		return nil, errors.New(ErrCodeNoStage)
@@ -84,7 +84,7 @@ func (e *Engine) codeGraph(ctx context.Context) (*codegraph.Graph, error) {
 	if strings.TrimSpace(cwd) == "" {
 		return nil, errors.New(ErrCodeNoStage)
 	}
-	return codegraph.Build(ctx, cwd, e.codeGraphOptions())
+	return workflow.BuildCodeGraph(ctx, cwd, e.codeGraphOptions())
 }
 
 func (e *Engine) getSymbols(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
@@ -124,11 +124,11 @@ func (e *Engine) codeSymbols(ctx context.Context, raw json.RawMessage) (ToolResu
 		return ToolResult{}, err
 	}
 	decls := graph.Symbols(query, limit)
-	text := codegraph.FormatDecls(decls)
+	text := workflow.FormatDecls(decls)
 	if len(decls) == 0 {
-		return ToolResult{Text: ErrCodeMissing + "\n\n" + codegraph.FormatSummary(graph)}, nil
+		return ToolResult{Text: ErrCodeMissing + "\n\n" + workflow.FormatSummary(graph)}, nil
 	}
-	return ToolResult{Text: llm.ClipToolText(text + "\n\n" + codegraph.FormatSummary(graph))}, nil
+	return ToolResult{Text: llm.ClipToolText(text + "\n\n" + workflow.FormatSummary(graph))}, nil
 }
 
 func (e *Engine) codeDefinition(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
@@ -146,12 +146,12 @@ func (e *Engine) codeDefinition(ctx context.Context, raw json.RawMessage) (ToolR
 	}
 	decl, err := graph.Definition(symbol)
 	if err != nil {
-		if errors.Is(err, codegraph.ErrNoMatch) || errors.Is(err, codegraph.ErrAmbiguous) {
-			return ToolResult{Text: err.Error() + "\n\n" + codegraph.FormatSummary(graph)}, nil
+		if errors.Is(err, workflow.ErrNoCodeMatch) || errors.Is(err, workflow.ErrAmbiguous) {
+			return ToolResult{Text: err.Error() + "\n\n" + workflow.FormatSummary(graph)}, nil
 		}
 		return ToolResult{}, err
 	}
-	return ToolResult{Text: llm.ClipToolText(codegraph.FormatDecl(decl) + "\n\n" + codegraph.FormatSummary(graph))}, nil
+	return ToolResult{Text: llm.ClipToolText(workflow.FormatDecl(decl) + "\n\n" + workflow.FormatSummary(graph))}, nil
 }
 
 func (e *Engine) codeCallers(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
@@ -182,15 +182,15 @@ func (e *Engine) codeWalk(ctx context.Context, raw json.RawMessage, callers bool
 	if err != nil {
 		return ToolResult{}, err
 	}
-	var decls []codegraph.Decl
+	var decls []workflow.Decl
 	if callers {
 		decls, err = graph.Callers(symbol, depth)
 	} else {
 		decls, err = graph.Callees(symbol, depth)
 	}
 	if err != nil {
-		if errors.Is(err, codegraph.ErrNoMatch) {
-			return ToolResult{Text: err.Error() + "\n\n" + codegraph.FormatSummary(graph)}, nil
+		if errors.Is(err, workflow.ErrNoCodeMatch) {
+			return ToolResult{Text: err.Error() + "\n\n" + workflow.FormatSummary(graph)}, nil
 		}
 		return ToolResult{}, err
 	}
@@ -199,9 +199,9 @@ func (e *Engine) codeWalk(ctx context.Context, raw json.RawMessage, callers bool
 		label = "callees"
 	}
 	if len(decls) == 0 {
-		return ToolResult{Text: "No " + label + " at depth " + strconv.Itoa(depth) + ".\n\n" + codegraph.FormatSummary(graph)}, nil
+		return ToolResult{Text: "No " + label + " at depth " + strconv.Itoa(depth) + ".\n\n" + workflow.FormatSummary(graph)}, nil
 	}
-	return ToolResult{Text: llm.ClipToolText(codegraph.FormatDecls(decls) + "\n\n" + codegraph.FormatSummary(graph))}, nil
+	return ToolResult{Text: llm.ClipToolText(workflow.FormatDecls(decls) + "\n\n" + workflow.FormatSummary(graph))}, nil
 }
 
 func (e *Engine) codeImpact(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
@@ -213,7 +213,7 @@ func (e *Engine) codeImpact(ctx context.Context, raw json.RawMessage) (ToolResul
 	if err != nil {
 		return ToolResult{}, err
 	}
-	var result codegraph.ImpactResult
+	var result workflow.ImpactResult
 	switch {
 	case params.Diff:
 		if graph.Root == "" {
@@ -229,7 +229,7 @@ func (e *Engine) codeImpact(ctx context.Context, raw json.RawMessage) (ToolResul
 	default:
 		return ToolResult{}, errors.New(ErrCodeImpact)
 	}
-	return ToolResult{Text: llm.ClipToolText(codegraph.FormatImpact(result) + "\n\n" + codegraph.FormatSummary(graph))}, nil
+	return ToolResult{Text: llm.ClipToolText(workflow.FormatImpact(result) + "\n\n" + workflow.FormatSummary(graph))}, nil
 }
 
 func (e *Engine) pendingDiff(ctx context.Context, cwd string) (string, error) {

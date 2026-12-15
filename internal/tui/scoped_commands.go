@@ -7,8 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/configops"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -32,25 +31,25 @@ const (
 )
 
 // scopedLabel is the task-oriented label shown for one scoped pool.
-func scopedLabel(r role.Role) string {
+func scopedLabel(r spec.Role) string {
 	switch r {
-	case role.Primary:
+	case spec.Primary:
 		return "Primary (main thread)"
-	case role.Scout:
+	case spec.Scout:
 		return "Scout (research)"
-	case role.Implementer:
+	case spec.Implementer:
 		return "Implementer (write code)"
-	case role.Reviewer:
+	case spec.Reviewer:
 		return "Reviewer (review a change)"
-	case role.Compactor:
+	case spec.Compactor:
 		return "Compactor (summarize long runs)"
-	case role.Classifier:
+	case spec.Classifier:
 		return "Classifier (scope check)"
 	}
 	return r.String()
 }
 
-func slotByRole(slots []configops.Slot, r role.Role) (configops.Slot, bool) {
+func slotByRole(slots []configops.Slot, r spec.Role) (configops.Slot, bool) {
 	for _, slot := range slots {
 		if slot.Name == r.String() {
 			return slot, true
@@ -61,40 +60,40 @@ func slotByRole(slots []configops.Slot, r role.Role) (configops.Slot, bool) {
 
 // scopedInherits reports the pool a role falls back to when its own chain is
 // empty: classifier cascades through reviewer to primary, the rest to primary.
-func scopedInherits(r role.Role) (role.Role, bool) {
+func scopedInherits(r spec.Role) (spec.Role, bool) {
 	switch r {
-	case role.Primary:
+	case spec.Primary:
 		return "", false
-	case role.Classifier:
-		return role.Reviewer, true
+	case spec.Classifier:
+		return spec.Reviewer, true
 	default:
-		return role.Primary, true
+		return spec.Primary, true
 	}
 }
 
-func scopedEffective(r role.Role, slots []configops.Slot, session string) string {
+func scopedEffective(r spec.Role, slots []configops.Slot, session string) string {
 	if slot, ok := slotByRole(slots, r); ok && len(slot.List) > 0 {
 		return strings.Join(slot.List, " → ")
 	}
 	switch r {
-	case role.Primary:
+	case spec.Primary:
 		model := session
 		if model == "" {
 			model = "none"
 		}
 		return "falls back to the session model (" + model + ")"
-	case role.Classifier:
-		if slot, ok := slotByRole(slots, role.Reviewer); ok && len(slot.List) > 0 {
+	case spec.Classifier:
+		if slot, ok := slotByRole(slots, spec.Reviewer); ok && len(slot.List) > 0 {
 			return "inherits reviewer: " + strings.Join(slot.List, " → ")
 		}
 	}
-	if slot, ok := slotByRole(slots, role.Primary); ok && len(slot.List) > 0 {
+	if slot, ok := slotByRole(slots, spec.Primary); ok && len(slot.List) > 0 {
 		return "inherits primary: " + strings.Join(slot.List, " → ")
 	}
 	return "inherits primary (unset)"
 }
 
-func scopedHintFor(r role.Role) string {
+func scopedHintFor(r spec.Role) string {
 	if parent, ok := scopedInherits(r); ok {
 		return "Falls back to the " + parent.String() + " pool when empty."
 	}
@@ -145,7 +144,7 @@ func (a *ui) scopedModelsCommand(arg string) tea.Cmd {
 func (a *ui) openScopedList(slots []configops.Slot, cursor string) {
 	a.scopedName = ""
 	a.chooseKeepID(dialogScoped, scopedTitle, scopedItems(slots, a.model), true, func(item selectorItem) tea.Cmd {
-		r, ok := role.Parse(item.ID)
+		r, ok := spec.ParseRole(item.ID)
 		if !ok {
 			return nil
 		}
@@ -188,8 +187,8 @@ func (a *ui) returnToScopedList(cursor string) tea.Cmd {
 }
 
 func scopedItems(slots []configops.Slot, session string) []selectorItem {
-	items := make([]selectorItem, 0, len(role.All))
-	for _, r := range role.All {
+	items := make([]selectorItem, 0, len(spec.AllRoles))
+	for _, r := range spec.AllRoles {
 		items = append(items, selectorItem{
 			ID:     r.String(),
 			Label:  scopedLabel(r),
@@ -203,16 +202,16 @@ func scopedItems(slots []configops.Slot, session string) []selectorItem {
 }
 
 // scopedSlotRole reports the pool whose menu is currently open.
-func (a *ui) scopedSlotRole() (role.Role, bool) {
+func (a *ui) scopedSlotRole() (spec.Role, bool) {
 	if a.scopedName == "" {
 		return "", false
 	}
-	return role.Parse(a.scopedName)
+	return spec.ParseRole(a.scopedName)
 }
 
 // scopedMenuItems lists the actions available for one pool. The pool menu is
 // rebuilt whenever the models or the pool change.
-func (a *ui) scopedMenuItems(r role.Role) []selectorItem {
+func (a *ui) scopedMenuItems(r spec.Role) []selectorItem {
 	return []selectorItem{
 		{ID: scopedAdd, Label: "add model", Doc: "append a model to " + r.String()},
 		{ID: scopedRemove, Label: "remove model"},
@@ -223,7 +222,7 @@ func (a *ui) scopedMenuItems(r role.Role) []selectorItem {
 	}
 }
 
-func (a *ui) openScopedMenu(r role.Role) tea.Cmd {
+func (a *ui) openScopedMenu(r spec.Role) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -247,7 +246,7 @@ func (a *ui) openScopedMenu(r role.Role) tea.Cmd {
 	return nil
 }
 
-func (a *ui) scopedAction(r role.Role, action string) tea.Cmd {
+func (a *ui) scopedAction(r spec.Role, action string) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -277,11 +276,11 @@ func (a *ui) scopedAction(r role.Role, action string) tea.Cmd {
 
 // scopedCandidates lists the models a pool may hold. Only antigravity pools
 // may carry antigravity models, matching modelconfig.Validate.
-func (a *ui) scopedCandidates(r role.Role) []modelRow {
+func (a *ui) scopedCandidates(r spec.Role) []modelRow {
 	rows := a.modelRows()
 	out := make([]modelRow, 0, len(rows))
 	for _, row := range rows {
-		if modelconfig.IsAntigravity(row.ID) != r.Spec().Antigravity {
+		if spec.IsAntigravity(row.ID) != r.Spec().Antigravity {
 			continue
 		}
 		out = append(out, row)
@@ -304,21 +303,21 @@ func scopedAddItems(rows []modelRow) []selectorItem {
 	return items
 }
 
-func scopedKeyError(r role.Role) string {
+func scopedKeyError(r spec.Role) string {
 	if r.Spec().Antigravity {
 		return "model must be " + scopedKeyFormat + " and served by antigravity"
 	}
 	return "model must be " + scopedKeyFormat + " and must not be an antigravity model"
 }
 
-func (a *ui) chooseScopedAdd(r role.Role, slot configops.Slot) tea.Cmd {
+func (a *ui) chooseScopedAdd(r spec.Role, slot configops.Slot) tea.Cmd {
 	a.scopedName = r.String()
 	items := scopedAddItems(a.scopedCandidates(r))
 	a.chooseKeepID(dialogScopedAdd, "Add to "+scopedLabel(r), items, true, func(item selectorItem) tea.Cmd {
 		if item.ID == scopedCustom {
 			a.ask("model "+scopedKeyFormat, false, "", func(value string) tea.Cmd {
 				value = strings.TrimSpace(value)
-				if !validScopedKey(value) || modelconfig.IsAntigravity(value) != r.Spec().Antigravity {
+				if !validScopedKey(value) || spec.IsAntigravity(value) != r.Spec().Antigravity {
 					return func() tea.Msg {
 						return configResultMsg{level: "error", text: scopedKeyError(r), next: func() tea.Cmd {
 							return a.openScopedMenu(r)
@@ -334,7 +333,7 @@ func (a *ui) chooseScopedAdd(r role.Role, slot configops.Slot) tea.Cmd {
 	return nil
 }
 
-func (a *ui) chooseScopedEntry(r role.Role, slot configops.Slot, action string) tea.Cmd {
+func (a *ui) chooseScopedEntry(r spec.Role, slot configops.Slot, action string) tea.Cmd {
 	if len(slot.List) == 0 {
 		a.notice("info", scopedLabel(r)+" has no models")
 		return a.commitCmd()
@@ -376,7 +375,7 @@ func (a *ui) chooseScopedEntry(r role.Role, slot configops.Slot, action string) 
 	return nil
 }
 
-func (a *ui) setChainList(r role.Role, list []string) tea.Cmd {
+func (a *ui) setChainList(r spec.Role, list []string) tea.Cmd {
 	svc := a.opts.Config
 	if svc == nil {
 		return a.configUnavailable()
@@ -390,7 +389,7 @@ func (a *ui) setChainList(r role.Role, list []string) tea.Cmd {
 
 // scopedSaved reports the write and reopens the pool menu so the user can keep
 // editing the same chain.
-func (a *ui) scopedSaved(text string, r role.Role) tea.Cmd {
+func (a *ui) scopedSaved(text string, r spec.Role) tea.Cmd {
 	return func() tea.Msg {
 		return configResultMsg{level: "success", text: text, next: func() tea.Cmd {
 			return a.openScopedMenu(r)

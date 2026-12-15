@@ -3,11 +3,10 @@ package workflow
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 )
 
 func TestPresetBehavior(t *testing.T) {
@@ -162,7 +161,7 @@ func TestGuardrails_FastProblem(t *testing.T) {
 }
 
 func TestGuardrails_BindStageWorker(t *testing.T) {
-	execMarker := ports.Marker{ID: "run-abc123", Stage: 3}
+	execMarker := spec.Marker{ID: "run-abc123", Stage: 3}
 	explore := WorkerParams{Prompt: "Where is BindTask defined?", RunID: new("run-abc123")}
 	if blk := BindStageWorker(execMarker, &explore); blk != nil {
 		t.Fatalf("expected nil block for Execute exploration, got %+v", blk)
@@ -194,7 +193,7 @@ func TestGuardrails_BindStageWorker(t *testing.T) {
 		t.Fatalf("expected empty reviewPaths array to block in Execute, got %+v", blk)
 	}
 
-	resMarker := ports.Marker{ID: "run-abc123", Stage: 0}
+	resMarker := spec.Marker{ID: "run-abc123", Stage: 0}
 	bound := WorkerParams{Prompt: "Check PrepareQueue cleanup"}
 	if blk := BindStageWorker(resMarker, &bound); blk != nil {
 		t.Fatalf("expected Research discovery bind to succeed, got %+v", blk)
@@ -223,7 +222,7 @@ func TestGuardrails_BindStageWorker(t *testing.T) {
 		t.Fatalf("expected review stage block in Research, got %+v", blk)
 	}
 
-	if blk := BindStageWorker(ports.Marker{ID: "run-abc123", Stage: 1}, &WorkerParams{Prompt: "Check source"}); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
+	if blk := BindStageWorker(spec.Marker{ID: "run-abc123", Stage: 1}, &WorkerParams{Prompt: "Check source"}); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
 		t.Fatalf("expected Design stage block, got %+v", blk)
 	}
 }
@@ -543,7 +542,7 @@ func TestStatusAndNudgeTexts(t *testing.T) {
 }
 
 func TestBindStageWorkerKeepsAnExplicitModelThroughResearch(t *testing.T) {
-	resMarker := ports.Marker{ID: "run-abc123", Stage: 0}
+	resMarker := spec.Marker{ID: "run-abc123", Stage: 0}
 	for _, model := range []string{"zai/glm-5.3-flash", "gemini-4-hydrogen-low"} {
 		bound := WorkerParams{Prompt: "Check source", Model: new(model)}
 		if blk := BindStageWorker(resMarker, &bound); blk != nil {

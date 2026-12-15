@@ -5,13 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"io/fs"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 type workflowReadParams struct {

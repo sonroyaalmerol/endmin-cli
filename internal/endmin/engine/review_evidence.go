@@ -3,10 +3,8 @@ package engine
 import (
 	"context"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/checks"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/codegraph"
 )
 
 const (
@@ -31,7 +29,7 @@ func (e *Engine) reviewEvidenceFor(ctx context.Context, runID string) string {
 	cwd = strings.TrimSpace(cwd)
 	var lines []string
 	if diff, err := e.pendingDiff(ctx, cwd); err == nil && strings.TrimSpace(diff) != "" {
-		if graph, err := codegraph.Build(ctx, cwd, e.codeGraphOptions()); err == nil {
+		if graph, err := workflow.BuildCodeGraph(ctx, cwd, e.codeGraphOptions()); err == nil {
 			impact := graph.DiffImpact(diff)
 			lines = appendEvidenceDecls(lines, "Impacted declarations", impact.Decls, reviewEvidenceDeclCap)
 			lines = appendEvidenceDecls(lines, "Reached tests", impact.Tests, reviewEvidenceTestCap)
@@ -51,7 +49,7 @@ func (e *Engine) reviewEvidenceFor(ctx context.Context, runID string) string {
 	return clipText(strings.Join(lines, "\n"), reviewEvidenceCap)
 }
 
-func appendEvidenceDecls(lines []string, title string, decls []codegraph.Decl, limit int) []string {
+func appendEvidenceDecls(lines []string, title string, decls []workflow.Decl, limit int) []string {
 	if len(decls) == 0 {
 		return lines
 	}
@@ -66,7 +64,7 @@ func appendEvidenceDecls(lines []string, title string, decls []codegraph.Decl, l
 	return lines
 }
 
-func appendCoverageDecls(lines []string, decls []checks.CoverageDecl) []string {
+func appendCoverageDecls(lines []string, decls []workflow.CoverageDecl) []string {
 	lines = append(lines, "Uncovered changed declarations:")
 	for i, decl := range decls {
 		if i >= reviewEvidenceDeclCap {

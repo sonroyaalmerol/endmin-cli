@@ -6,8 +6,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // testSecrets answers every API key lookup, so an api provider is runnable
@@ -18,16 +17,16 @@ func (testSecrets) Secret(string) (string, bool, error) { return "test-key", tru
 
 // uniformConfig declares one provider per kind so the registry has an api, an
 // antigravity and an acp backend to answer for.
-func uniformConfig() modelconfig.Config {
-	return modelconfig.Config{
-		Providers: map[string]modelconfig.Provider{
+func uniformConfig() spec.ModelConfig {
+	return spec.ModelConfig{
+		Providers: map[string]spec.Provider{
 			"api-prov": {
-				Kind:    modelconfig.ProviderKindAPI,
+				Kind:    spec.ProviderKindAPI,
 				BaseURL: "https://api.example.test/v1",
 				Models:  []string{"api-model"},
 			},
 			"claude-acp": {
-				Kind:    modelconfig.ProviderKindACP,
+				Kind:    spec.ProviderKindACP,
 				Command: "claude-acp",
 				Models:  []string{"sonnet"},
 			},
@@ -40,8 +39,8 @@ func uniformConfig() modelconfig.Config {
 // primary pool is enough, and a pool with none reports *ErrPrimaryModel.
 func TestPreflightPrimaryUniformAcrossBackends(t *testing.T) {
 	cfg := uniformConfig()
-	cfg.Roles = map[role.Role][]string{
-		role.Primary: {"api-prov/api-model", "antigravity/gemini-4-neon-high", "claude-acp/sonnet"},
+	cfg.Roles = map[spec.Role][]string{
+		spec.Primary: {"api-prov/api-model", "antigravity/gemini-4-neon-high", "claude-acp/sonnet"},
 	}
 	registry := backend.NewRegistry(backend.Deps{
 		Config:  cfg,
@@ -59,7 +58,7 @@ func TestPreflightPrimaryUniformAcrossBackends(t *testing.T) {
 	// A primary pool whose only model resolves to an unknown provider has
 	// nothing runnable.
 	broken := cfg
-	broken.Roles = map[role.Role][]string{role.Primary: {"nobody/no-such-model"}}
+	broken.Roles = map[spec.Role][]string{spec.Primary: {"nobody/no-such-model"}}
 	err := preflightPrimaryWithRegistry(t.Context(), broken, "", runnable)
 	var primaryErr *ErrPrimaryModel
 	if !errors.As(err, &primaryErr) {
@@ -84,8 +83,8 @@ func TestPreflightPrimaryUniformAcrossBackends(t *testing.T) {
 // Core only is an ordinary model: it resolves, it is listed, and WithoutACP
 // refuses it.
 func TestWithProviderRegistersACPBackend(t *testing.T) {
-	acpProvider := modelconfig.Provider{
-		Kind:    modelconfig.ProviderKindACP,
+	acpProvider := spec.Provider{
+		Kind:    spec.ProviderKindACP,
 		Command: "claude-acp",
 		Models:  []string{"sonnet"},
 	}
@@ -98,7 +97,7 @@ func TestWithProviderRegistersACPBackend(t *testing.T) {
 	}
 	defer func() { _ = core.Close(t.Context()) }()
 
-	b, ref, err := core.Registry(modelconfig.Config{}).Resolve("claude-acp/sonnet")
+	b, ref, err := core.Registry(spec.ModelConfig{}).Resolve("claude-acp/sonnet")
 	if err != nil {
 		t.Fatalf("resolve claude-acp/sonnet: %v", err)
 	}
@@ -127,7 +126,7 @@ func TestWithProviderRegistersACPBackend(t *testing.T) {
 	}
 	defer func() { _ = blocked.Close(t.Context()) }()
 
-	if _, _, err := blocked.Registry(modelconfig.Config{}).Resolve("claude-acp/sonnet"); err == nil {
+	if _, _, err := blocked.Registry(spec.ModelConfig{}).Resolve("claude-acp/sonnet"); err == nil {
 		t.Fatal("resolve with WithoutACP: got no error, want refusal")
 	}
 	blockedModels, err := blocked.Models(t.Context())

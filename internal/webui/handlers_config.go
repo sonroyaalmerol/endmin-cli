@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -57,7 +57,7 @@ func readRouting(agentDir string) (string, bool) {
 	if agentDir == "" {
 		return "", false
 	}
-	data, err := os.ReadFile(filepath.Join(agentDir, modelconfig.FileName))
+	data, err := os.ReadFile(filepath.Join(agentDir, specpkg.ModelConfigFileName))
 	if err != nil {
 		return "", false
 	}

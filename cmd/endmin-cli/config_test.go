@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func configRun(t *testing.T, stdin string, args ...string) (string, error) {
@@ -212,7 +212,7 @@ func TestConfigImportMigratesLegacyFiles(t *testing.T) {
 	t.Setenv("ENDMIN_SKILLS", "")
 	t.Setenv("BRAVE_API_KEY", "")
 	agentDir := t.TempDir()
-	if err := os.WriteFile(modelconfig.Path(agentDir), []byte(`{"driver":"acp"}`), 0o600); err != nil {
+	if err := os.WriteFile(spec.ModelConfigPath(agentDir), []byte(`{"driver":"acp"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	keysDir := filepath.Join(agentDir, "keys")

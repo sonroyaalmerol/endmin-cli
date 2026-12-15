@@ -9,7 +9,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 const (
@@ -38,9 +38,9 @@ func resumeFixture(t *testing.T, log *eventLog, prepare func(*acptest.Host), mut
 	})
 }
 
-func resumeStore(t *testing.T, f *hostFixture) endminworkflow.Store {
+func resumeStore(t *testing.T, f *hostFixture) workflow.Store {
 	t.Helper()
-	store, err := endminworkflow.Open(f.host.opts.AgentDir)
+	store, err := workflow.Open(f.host.opts.AgentDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func resumeStore(t *testing.T, f *hostFixture) endminworkflow.Store {
 	return store
 }
 
-func seedResumeRun(t *testing.T, store endminworkflow.Store, state endminworkflow.State) {
+func seedResumeRun(t *testing.T, store workflow.Store, state workflow.State) {
 	t.Helper()
 	if state.Outcome != "" {
 		runDir := store.RunDir(resumeRun)
@@ -72,9 +72,9 @@ func knownResumeHost(fakeHost *acptest.Host) {
 	fakeHost.SetScript(acptest.Script{Delay: 5 * time.Millisecond, KnownSessions: []string{resumeSession}})
 }
 
-func waitState(t *testing.T, store endminworkflow.Store, check func(endminworkflow.State) bool) endminworkflow.State {
+func waitState(t *testing.T, store workflow.Store, check func(workflow.State) bool) workflow.State {
 	t.Helper()
-	var got endminworkflow.State
+	var got workflow.State
 	acptest.WaitFor(t, 10*time.Second, func() bool {
 		state, err := store.ReadState(resumeRun)
 		if err != nil {
@@ -92,7 +92,7 @@ func TestResumeSameSessionIdle(t *testing.T) {
 		opts.Resume = &Resume{SessionID: resumeSession, Entries: stageEntries(endmin.StageResearch)}
 	})
 	store := resumeStore(t, f)
-	seedResumeRun(t, store, endminworkflow.State{SessionID: resumeSession, Stage: endmin.StageResearch, Attempt: 1})
+	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: endmin.StageResearch, Attempt: 1})
 	if got := f.host.SessionID(); got != resumeSession {
 		t.Fatalf("session = %q, want %q", got, resumeSession)
 	}
@@ -121,7 +121,7 @@ func TestResumeInterruptedSameSession(t *testing.T) {
 		opts.Resume = &Resume{SessionID: resumeSession, Entries: stageEntries(endmin.StageResearch), Interrupted: true}
 	})
 	store := resumeStore(t, f)
-	seedResumeRun(t, store, endminworkflow.State{SessionID: resumeSession, Stage: endmin.StageResearch, Attempt: 1})
+	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: endmin.StageResearch, Attempt: 1})
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
 	}
@@ -154,13 +154,13 @@ func TestResumeDisabledRestartsStage(t *testing.T) {
 		t.Fatal("the host must not reattach when resume is unavailable")
 	}
 	store := resumeStore(t, f)
-	seedResumeRun(t, store, endminworkflow.State{SessionID: resumeSession, Stage: endmin.StageResearch})
+	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: endmin.StageResearch})
 	notices := log.count(EventUINotify)
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
 	}
 	acptest.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) > 0 }, "the kickoff prompt")
-	state := waitState(t, store, func(state endminworkflow.State) bool {
+	state := waitState(t, store, func(state workflow.State) bool {
 		return state.SessionID == f.host.SessionID() && state.Attempt == 1
 	})
 	if state.Stage != endmin.StageResearch {
@@ -179,7 +179,7 @@ func TestResumeCompletedRun(t *testing.T) {
 		opts.Resume = &Resume{SessionID: resumeSession, Entries: stageEntries(endmin.StageResearch)}
 	})
 	store := resumeStore(t, f)
-	seedResumeRun(t, store, endminworkflow.State{SessionID: resumeSession, Stage: endmin.StageResearch, Attempt: 1, Completed: true})
+	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: endmin.StageResearch, Attempt: 1, Completed: true})
 	base := log.count(EventUIStatus)
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
@@ -198,11 +198,11 @@ func TestResumeSavedOutcomeAdvances(t *testing.T) {
 		opts.Resume = &Resume{SessionID: resumeSession, Entries: stageEntries(endmin.StageResearch)}
 	})
 	store := resumeStore(t, f)
-	seedResumeRun(t, store, endminworkflow.State{SessionID: resumeSession, Stage: endmin.StageResearch, Attempt: 1, Outcome: endminworkflow.OutcomeAdvance})
+	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: endmin.StageResearch, Attempt: 1, Outcome: workflow.OutcomeAdvance})
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
 	}
-	state := waitState(t, store, func(state endminworkflow.State) bool { return state.Stage == endmin.StageDesign })
+	state := waitState(t, store, func(state workflow.State) bool { return state.Stage == endmin.StageDesign })
 	if state.Outcome != "" {
 		t.Fatalf("outcome after advancing = %q, want empty", state.Outcome)
 	}
@@ -224,11 +224,11 @@ func TestResumeSavedOutcomeRebinds(t *testing.T) {
 		t.Fatal("the host must not reattach when resume is unavailable")
 	}
 	store := resumeStore(t, f)
-	seedResumeRun(t, store, endminworkflow.State{SessionID: resumeSession, Stage: endmin.StageResearch, Attempt: 1, Outcome: endminworkflow.OutcomeAdvance})
+	seedResumeRun(t, store, workflow.State{SessionID: resumeSession, Stage: endmin.StageResearch, Attempt: 1, Outcome: workflow.OutcomeAdvance})
 	if err := f.host.Resume(); err != nil {
 		t.Fatal(err)
 	}
-	state := waitState(t, store, func(state endminworkflow.State) bool { return state.Stage == endmin.StageDesign })
+	state := waitState(t, store, func(state workflow.State) bool { return state.Stage == endmin.StageDesign })
 	if state.SessionID != f.host.SessionID() {
 		t.Fatalf("state session = %q, want %q", state.SessionID, f.host.SessionID())
 	}

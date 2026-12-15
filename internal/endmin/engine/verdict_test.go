@@ -9,21 +9,21 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type fakeClassifier struct {
 	mu      sync.Mutex
-	verdict pipeline.Verdict
+	verdict spec.Verdict
 	reason  string
 	calls   int
 	tasks   []string
-	outputs []pipeline.Output
+	outputs []spec.StageOutput
 }
 
-func (f *fakeClassifier) Judge(_ context.Context, task string, o pipeline.Output) (pipeline.Verdict, string, error) {
+func (f *fakeClassifier) Judge(_ context.Context, task string, o spec.StageOutput) (spec.Verdict, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -32,7 +32,7 @@ func (f *fakeClassifier) Judge(_ context.Context, task string, o pipeline.Output
 	return f.verdict, f.reason, nil
 }
 
-func (f *fakeClassifier) set(verdict pipeline.Verdict, reason string) {
+func (f *fakeClassifier) set(verdict spec.Verdict, reason string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.verdict = verdict
@@ -77,11 +77,11 @@ func (e *env) classifyWith(classifier engine.ScopeJudge, sink *eventSink) {
 
 func TestVerdictReviseReopensTheStageWithTheReason(t *testing.T) {
 	e := newEnv(t)
-	classifier := &fakeClassifier{verdict: pipeline.VerdictRevise, reason: "cite the failing tests"}
+	classifier := &fakeClassifier{verdict: spec.VerdictRevise, reason: "cite the failing tests"}
 	sink := &eventSink{}
 	e.classifyWith(classifier, sink)
 	id := e.startResearch(startPrompt)
-	for round := 1; round <= pipeline.ReviseCap; round++ {
+	for round := 1; round <= spec.ReviseCap; round++ {
 		e.advanceWithReceipt("advance")
 		e.nextAuto()
 		st := e.readState(id)
@@ -99,21 +99,21 @@ func TestVerdictReviseReopensTheStageWithTheReason(t *testing.T) {
 	e.advanceWithReceipt("advance")
 	e.nextAuto()
 	if st := e.readState(id); st.Stage != workflow.StageDesign {
-		t.Fatalf("after %d revisions the outcome route must advance: %+v", pipeline.ReviseCap, st)
+		t.Fatalf("after %d revisions the outcome route must advance: %+v", spec.ReviseCap, st)
 	}
-	if classifier.count() != pipeline.ReviseCap+1 {
-		t.Fatalf("judge calls = %d, want %d", classifier.count(), pipeline.ReviseCap+1)
+	if classifier.count() != spec.ReviseCap+1 {
+		t.Fatalf("judge calls = %d, want %d", classifier.count(), spec.ReviseCap+1)
 	}
 	verdicts := sink.verdicts()
-	if len(verdicts) != pipeline.ReviseCap+1 {
+	if len(verdicts) != spec.ReviseCap+1 {
 		t.Fatalf("verdict events = %+v", verdicts)
 	}
 	for i, verdict := range verdicts {
-		if verdict.Stage != "research" || verdict.Verdict != string(pipeline.VerdictRevise) || verdict.Reason != classifier.reason {
+		if verdict.Stage != "research" || verdict.Verdict != string(spec.VerdictRevise) || verdict.Reason != classifier.reason {
 			t.Fatalf("verdict event %d = %+v", i, verdict)
 		}
 	}
-	if out := classifier.outputs[0]; out.Stage != pipeline.StageResearch || out.Outcome != pipeline.OutcomeAdvance || !strings.Contains(out.Markdown, "# Handoff research") {
+	if out := classifier.outputs[0]; out.Stage != spec.StageResearch || out.Outcome != spec.OutcomeAdvance || !strings.Contains(out.Markdown, "# Handoff research") {
 		t.Fatalf("judge saw %+v, want the accepted research output", out)
 	}
 	if !strings.Contains(classifier.tasks[0], startPrompt) {
@@ -123,11 +123,11 @@ func TestVerdictReviseReopensTheStageWithTheReason(t *testing.T) {
 
 func TestVerdictRecoverReturnsToResearch(t *testing.T) {
 	e := newEnv(t)
-	classifier := &fakeClassifier{verdict: pipeline.VerdictAccept, reason: "fits"}
+	classifier := &fakeClassifier{verdict: spec.VerdictAccept, reason: "fits"}
 	e.classifyWith(classifier, nil)
 	id := e.startResearch(startPrompt)
 	e.advanceTo(workflow.StageDesign)
-	classifier.set(pipeline.VerdictRecover, "the audit premise is wrong")
+	classifier.set(spec.VerdictRecover, "the audit premise is wrong")
 	e.advanceWithReceipt("advance")
 	e.nextAuto()
 	e.expectNotify("info", "Design was blocked. Starting recovery pass 1 in Research.")
@@ -139,7 +139,7 @@ func TestVerdictRecoverReturnsToResearch(t *testing.T) {
 
 func TestVerdictHaltStopsTheWorkflow(t *testing.T) {
 	e := newEnv(t)
-	classifier := &fakeClassifier{verdict: pipeline.VerdictHalt, reason: "the task contradicts itself"}
+	classifier := &fakeClassifier{verdict: spec.VerdictHalt, reason: "the task contradicts itself"}
 	sink := &eventSink{}
 	e.classifyWith(classifier, sink)
 	id := e.startResearch(startPrompt)
@@ -152,14 +152,14 @@ func TestVerdictHaltStopsTheWorkflow(t *testing.T) {
 		t.Fatalf("state after halt = %+v", st)
 	}
 	verdicts := sink.verdicts()
-	if len(verdicts) != 1 || verdicts[0].Verdict != string(pipeline.VerdictHalt) || verdicts[0].Reason != classifier.reason {
+	if len(verdicts) != 1 || verdicts[0].Verdict != string(spec.VerdictHalt) || verdicts[0].Reason != classifier.reason {
 		t.Fatalf("verdict events = %+v", verdicts)
 	}
 }
 
 func TestOperatorJumpSkipsTheJudge(t *testing.T) {
 	e := newEnv(t)
-	classifier := &fakeClassifier{verdict: pipeline.VerdictHalt, reason: "must not be consulted"}
+	classifier := &fakeClassifier{verdict: spec.VerdictHalt, reason: "must not be consulted"}
 	e.classifyWith(classifier, nil)
 	id := e.startResearch(startPrompt)
 	res, err := e.execute("workflow_control", `{"action":"jump","stage":"plan","brief":"Findings: use approach B"}`)
@@ -179,7 +179,7 @@ func TestOperatorJumpSkipsTheJudge(t *testing.T) {
 
 func TestBlockedOutcomeSkipsTheJudge(t *testing.T) {
 	e := newEnv(t)
-	classifier := &fakeClassifier{verdict: pipeline.VerdictHalt, reason: "must not be consulted"}
+	classifier := &fakeClassifier{verdict: spec.VerdictHalt, reason: "must not be consulted"}
 	e.classifyWith(classifier, nil)
 	id := e.startResearch(startPrompt)
 	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))

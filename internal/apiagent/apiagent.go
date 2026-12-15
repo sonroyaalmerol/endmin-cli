@@ -18,9 +18,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/mcp"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 const (
@@ -115,7 +113,7 @@ type session struct {
 	history   []llm.Message
 	model     string
 	fallbacks []string
-	ledger    *failover.Ledger
+	ledger    *llm.FailoverLedger
 	mode      string
 	effort    string
 	running   bool
@@ -138,13 +136,13 @@ type session struct {
 type toolBinding struct {
 	name   string
 	server string
-	conn   *mcp.Conn
+	conn   *llm.MCPConn
 }
 
 type serverConnection struct {
 	name   string
-	conn   *mcp.Conn
-	tools  []mcp.Tool
+	conn   *llm.MCPConn
+	tools  []llm.MCPTool
 	closer func() error
 	once   sync.Once
 	err    error
@@ -321,7 +319,7 @@ func (a *agent) newSession(ctx context.Context, params json.RawMessage) (any, *a
 		tools:   make(map[string]toolBinding),
 		conn:    a.conn,
 		logger:  a.log,
-		ledger:  failover.NewLedger(nil),
+		ledger:  llm.NewFailoverLedger(nil),
 	}
 	if p.Meta != nil && p.Meta.Antigravity != nil && p.Meta.Antigravity.SystemPrompt != nil {
 		s.systemPrompt = p.Meta.Antigravity.SystemPrompt.Append
@@ -628,7 +626,7 @@ func (a *agent) dial(ctx context.Context, server acp.McpServer, cwd string, root
 	if err != nil {
 		return nil, fmt.Errorf("mcp server %s: %w", server.Name, err)
 	}
-	conn := mcp.NewConn(ctx, r, w, mcp.ServerInfo{Name: agentName, Version: agentVersion})
+	conn := llm.NewMCPConn(ctx, r, w, llm.MCPServerInfo{Name: agentName, Version: agentVersion})
 	conn.SetRoots(roots)
 	startCtx, cancel := context.WithTimeout(ctx, mcpTimeout)
 	defer cancel()
@@ -1115,7 +1113,7 @@ func (s *session) pullSteering(ctx context.Context) []string {
 }
 
 func (s *session) completeWithFailover(ctx context.Context, opts Options, messages []llm.Message, tools []llm.ToolSpec, effort, model string, size int64) (llm.ChatResponse, string, error) {
-	attempts := make([]failover.Attempt, 0, 1)
+	attempts := make([]llm.FailoverAttempt, 0, 1)
 	compacted := false
 	for {
 		provider, id, ok := splitModel(model)
@@ -1141,13 +1139,13 @@ func (s *session) completeWithFailover(ctx context.Context, opts Options, messag
 		if ctx.Err() != nil {
 			return llm.ChatResponse{}, model, err
 		}
-		kind := failover.Classify(err)
-		if kind == failover.None {
+		kind := llm.FailoverClassify(err)
+		if kind == llm.FailoverNone {
 			return llm.ChatResponse{}, model, err
 		}
 		// A context-overflow rejection is our own prompt's fault, not the
 		// model's: compact once and retry the same model before benching it.
-		if kind == failover.RequestRejected && !compacted && failover.IsContextOverflow(err) {
+		if kind == llm.FailoverRequestRejected && !compacted && llm.FailoverIsContextOverflow(err) {
 			compacted = true
 			messages = s.compactHistory(size)
 			continue
@@ -1157,15 +1155,15 @@ func (s *session) completeWithFailover(ctx context.Context, opts Options, messag
 		if partial {
 			return llm.ChatResponse{}, model, err
 		}
-		reason := failover.Label(kind)
+		reason := llm.FailoverLabel(kind)
 		if reason == "" {
 			reason = err.Error()
 		}
 		s.ledger.Mark(model, kind, retryAfterHint(err))
-		attempts = append(attempts, failover.Attempt{Model: model, Reason: reason})
+		attempts = append(attempts, llm.FailoverAttempt{Model: model, Reason: reason})
 		next, ok := s.nextFallback()
 		if !ok {
-			return llm.ChatResponse{}, model, &failover.ExhaustedError{Slot: "model", Attempts: attempts}
+			return llm.ChatResponse{}, model, &llm.FailoverExhaustedError{Slot: "model", Attempts: attempts}
 		}
 		s.switchModel(model, next, reason)
 		model = next

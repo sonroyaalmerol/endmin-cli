@@ -2,13 +2,12 @@ package apiagent
 
 import (
 	"encoding/json"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
 )
 
 // compactionTools is the tool list the framing charge is derived from. The spec

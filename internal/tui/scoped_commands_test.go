@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func TestEffortAliasOpensTheSelector(t *testing.T) {
@@ -91,8 +91,8 @@ func TestScopedModelsListsAllRolePools(t *testing.T) {
 		t.Fatalf("selector = %#v", sel)
 	}
 	got := itemIDs(sel.Visible())
-	want := make([]string, 0, len(role.All))
-	for _, r := range role.All {
+	want := make([]string, 0, len(spec.AllRoles))
+	for _, r := range spec.AllRoles {
 		want = append(want, r.String())
 	}
 	if !slices.Equal(got, want) {

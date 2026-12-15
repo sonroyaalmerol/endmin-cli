@@ -20,9 +20,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 )
 
@@ -73,7 +73,7 @@ type TenantSpec struct {
 	Env              []string
 	Logger           *slog.Logger
 	Restart          func() error
-	ProviderModels   *inventory.ProviderLister
+	ProviderModels   *llm.ProviderLister
 }
 
 type Tenant struct {
@@ -113,7 +113,7 @@ type Manager struct {
 	log  *slog.Logger
 	ctx  context.Context
 
-	providerModels *inventory.ProviderLister
+	providerModels *llm.ProviderLister
 
 	mu      sync.Mutex
 	tenants map[string]*entry
@@ -173,7 +173,7 @@ func Open(ctx context.Context, opts Options) (*Manager, error) {
 		opts:           opts,
 		log:            log,
 		ctx:            ctx,
-		providerModels: inventory.NewProviderLister(),
+		providerModels: llm.NewProviderLister(),
 		tenants:        make(map[string]*entry),
 	}, nil
 }
@@ -433,7 +433,7 @@ func antigravityHome(spec TenantSpec) string {
 }
 
 func tenantAgyModels(c *core.Core, spec TenantSpec, available bool) interface {
-	Models(context.Context) ([]ports.Model, error)
+	Models(context.Context) ([]specpkg.Model, error)
 } {
 	if spec.Antigravity == AntigravityOff || c == nil || !available {
 		return nil

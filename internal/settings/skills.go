@@ -1,9 +1,8 @@
 package settings
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"os"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
 )
 
 func (s *Store) SkillRoots() []string {
@@ -25,7 +24,7 @@ func (s *Store) SkillRoots() []string {
 	if s != nil {
 		agentDir = s.agentDir
 	}
-	return skills.Roots(agentDir, home, cwd)
+	return spec.SkillRoots(agentDir, home, cwd)
 }
 
 func (s *Store) SkillAllowlist() []string {

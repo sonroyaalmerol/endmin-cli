@@ -3,19 +3,16 @@ package workflow
 import (
 	"io/fs"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/assets"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/vfs"
 )
 
 const contractsRoot = "workflows/endmin"
 
 func assetFS() fs.FS {
-	return assets.Files()
+	return AssetFiles()
 }
 
 func (s Store) seed() error {
-	var entries []vfs.Entry
+	var entries []VFSEntry
 	err := fs.WalkDir(assetFS(), contractsRoot+"/workers", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -31,7 +28,7 @@ func (s Store) seed() error {
 		if readErr != nil {
 			return readErr
 		}
-		entries = append(entries, vfs.Entry{Path: rel, Data: data, Mode: 0o644})
+		entries = append(entries, VFSEntry{Path: rel, Data: data, Mode: 0o644})
 		return nil
 	})
 	if err != nil || len(entries) == 0 {

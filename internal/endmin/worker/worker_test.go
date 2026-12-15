@@ -15,15 +15,12 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports/portstest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker/workertest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 var stampRe = regexp.MustCompile(`^\d\d:\d\d:\d\d$`)
@@ -288,7 +285,7 @@ func TestRunScoutLoopsInProcess(t *testing.T) {
 	runner := worker.ExecRunner{}
 	result, output, err := worker.RunScout(context.Background(), runner, worker.Config{}, worker.ScoutParams{
 		Client: client,
-		Model:  ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
+		Model:  spec.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
 		Task:   "task",
 		Cwd:    repo,
 		Diff:   reviewDiff,
@@ -312,7 +309,7 @@ func TestRunScoutLoopsInProcess(t *testing.T) {
 	}
 	review, reviewOutput, err := worker.RunScout(context.Background(), runner, worker.Config{}, worker.ScoutParams{
 		Client: client,
-		Model:  ports.ModelRef{Provider: "zai", ID: "glm-5.4"},
+		Model:  spec.ModelRef{Provider: "zai", ID: "glm-5.4"},
 		Task:   "review task",
 		Cwd:    repo,
 		Review: true,
@@ -336,7 +333,7 @@ func TestRunImplementerShellGuardMode(t *testing.T) {
 		}
 		return endmintest.LLMSubmit("## Changes\nNone.\n\n## Checks\nnone\n", "done")
 	}
-	strict := worker.Config{Models: modelconfig.Config{ShellGuard: &modelconfig.ShellGuard{Mode: modelconfig.GateStrict}}}
+	strict := worker.Config{Models: spec.ModelConfig{ShellGuard: &spec.ShellGuard{Mode: spec.GateStrict}}}
 	e.llmScript = script
 	result, err := worker.RunImplementer(context.Background(), e.runner, strict, e.client(), worker.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo})
 	must(t, err)
@@ -418,7 +415,7 @@ func TestRunImplementerLoopsInProcess(t *testing.T) {
 		return workertest.OK(`{"event":"result","result":{"status":"SUCCESS","response":"no headings at all"}}`), nil
 	}
 	_, err = worker.RunImplementer(context.Background(), runner, worker.Config{}, nil, worker.ImplementInput{Key: "antigravity/gemini-4-carbon-medium", Prompt: "prompt", Cwd: repo})
-	if !errors.Is(err, pipeline.ErrInvalidOutput) {
+	if !errors.Is(err, spec.ErrInvalidOutput) {
 		t.Fatalf("invalid handoff err = %v, want ErrInvalidOutput", err)
 	}
 	if count := countNamedCalls(runner.Calls(), "agy"); count != 3 {
@@ -543,7 +540,7 @@ func TestImplementWorkerFailsOverInChainOrder(t *testing.T) {
 	e := newEnv(t)
 	prepareImplementRun(e, "run-skip1")
 	cfg := endmintest.TestPrefs()
-	cfg.Roles[role.Implementer] = []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
+	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
 	e.impl = worker.NewImplementWorker(e.deps(cfg))
 	ctx := context.Background()
 	e.set(func() { e.llmStatus = http.StatusUnauthorized })
@@ -572,9 +569,9 @@ func TestImplementWorkerFailsOverInChainOrder(t *testing.T) {
 func TestWorkerInventoryExcludesProviders(t *testing.T) {
 	e := newEnv(t)
 	cfg := endmintest.TestPrefs()
-	cfg.Roles[role.Scout] = append(slices.Clone(cfg.Roles[role.Scout]), "cloudflare-workers-ai/@cf/cloudflare/clef-flash")
-	cfg.Providers = map[string]modelconfig.Provider{"cloudflare-workers-ai": {Tools: modelconfig.BoolPtr(true)}}
-	cfg.ExcludeProviders = []string{"cloudflare-workers-ai", modelconfig.DriverProvider}
+	cfg.Roles[spec.Scout] = append(slices.Clone(cfg.Roles[spec.Scout]), "cloudflare-workers-ai/@cf/cloudflare/clef-flash")
+	cfg.Providers = map[string]spec.Provider{"cloudflare-workers-ai": {Tools: spec.BoolPtr(true)}}
+	cfg.ExcludeProviders = []string{"cloudflare-workers-ai", spec.DriverProvider}
 	inv := worker.Inventory(e.deps(cfg), context.Background())
 	for _, key := range inv.WorkerKeys() {
 		if strings.HasPrefix(key, "cloudflare-workers-ai/") {
@@ -589,7 +586,7 @@ func TestWorkerInventoryExcludesProviders(t *testing.T) {
 func TestWorkerInventoryNeedsProvidersAndKeys(t *testing.T) {
 	newEnv(t)
 	cfg := endmintest.TestPrefs()
-	cfg.Providers = map[string]modelconfig.Provider{"zai": {Tools: modelconfig.BoolPtr(true)}}
+	cfg.Providers = map[string]spec.Provider{"zai": {Tools: spec.BoolPtr(true)}}
 	keys, err := worker.WorkerModels(context.Background(), cfg, t.TempDir(), nil)
 	if err != nil || len(keys) == 0 {
 		t.Fatalf("configured providers with keys yield no models")
@@ -602,15 +599,15 @@ func TestWorkerInventoryNeedsProvidersAndKeys(t *testing.T) {
 
 func TestWorkerModelsSkipConfiguredGlobs(t *testing.T) {
 	t.Setenv("TEST_WORKER_MODELS_KEY", "key")
-	cfg := modelconfig.Config{
-		Roles: map[role.Role][]string{role.Scout: {"zai/*", "*/*", "zai/glm-5.4"}},
-		Providers: map[string]modelconfig.Provider{
-			"zai": {BaseURL: "http://127.0.0.1:1", APIKeyEnv: "TEST_WORKER_MODELS_KEY", Tools: modelconfig.BoolPtr(true)},
+	cfg := spec.ModelConfig{
+		Roles: map[spec.Role][]string{spec.Scout: {"zai/*", "*/*", "zai/glm-5.4"}},
+		Providers: map[string]spec.Provider{
+			"zai": {BaseURL: "http://127.0.0.1:1", APIKeyEnv: "TEST_WORKER_MODELS_KEY", Tools: spec.BoolPtr(true)},
 		},
 	}
 	models, err := worker.WorkerModels(context.Background(), cfg, t.TempDir(), nil)
 	must(t, err)
-	if want := []ports.Model{{Provider: "zai", ID: "glm-5.4"}}; !slices.Equal(models, want) {
+	if want := []spec.Model{{Provider: "zai", ID: "glm-5.4"}}; !slices.Equal(models, want) {
 		t.Fatalf("models = %+v, want %+v", models, want)
 	}
 }
@@ -769,7 +766,7 @@ func TestRunScoutMaxTurnsAdvice(t *testing.T) {
 	}
 	result, output, err := worker.RunScout(context.Background(), worker.ExecRunner{}, worker.Config{}, worker.ScoutParams{
 		Client:  e.client(),
-		Model:   ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
+		Model:   spec.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
 		Task:    "task",
 		Cwd:     repo,
 		MaxTurn: 2,
@@ -791,7 +788,7 @@ func TestImplementWorkerMaxTurnsAdvice(t *testing.T) {
 	commitAll(t, e.repo)
 	prepareImplementRun(e, runID)
 	cfg := endmintest.TestPrefs()
-	cfg.Roles[role.Implementer] = []string{"zai/glm-5.4"}
+	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4"}
 	e.impl = worker.NewImplementWorker(e.deps(cfg))
 	e.llmScript = func(int, map[string]any) string {
 		return endmintest.LLMToolCall("call_read", "read_file", `{"path":"retry.go"}`)
@@ -817,7 +814,7 @@ func TestWorkersNeverExecPi(t *testing.T) {
 	}
 	if _, _, err := worker.RunScout(context.Background(), e.runner, worker.Config{}, worker.ScoutParams{
 		Client: e.client(),
-		Model:  ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
+		Model:  spec.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
 		Task:   "task",
 		Cwd:    repo,
 	}); err != nil {
@@ -843,7 +840,7 @@ func TestRunScoutWithoutGit(t *testing.T) {
 	}
 	result, output, err := worker.RunScout(context.Background(), e.runner, worker.Config{}, worker.ScoutParams{
 		Client: e.client(),
-		Model:  ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
+		Model:  spec.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
 		Task:   "list the files",
 		Cwd:    dir,
 	})

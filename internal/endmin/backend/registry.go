@@ -11,10 +11,8 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // Deps is everything every backend in a registry may need. One struct covers
@@ -23,7 +21,7 @@ import (
 type Deps struct {
 	// Config is the model configuration the run resolved. It drives the
 	// provider list, model declarations, exclusions and per-model limits.
-	Config modelconfig.Config
+	Config spec.ModelConfig
 	// Policy decides which providers may be used at all. It is applied here and
 	// again by every backend, so no code path can bypass it.
 	Policy Policy
@@ -48,10 +46,10 @@ type Deps struct {
 	LookPath func(string) (string, error)
 	// AgyCatalog replaces agy model discovery for antigravity providers. It
 	// receives the context of the listing call.
-	AgyCatalog func(context.Context) ([]ports.Model, error)
+	AgyCatalog func(context.Context) ([]spec.Model, error)
 	// APICatalog replaces model discovery for API providers. It receives the
 	// provider name and its merged definition.
-	APICatalog func(context.Context, string, modelconfig.Provider) ([]ports.Model, error)
+	APICatalog func(context.Context, string, spec.Provider) ([]spec.Model, error)
 }
 
 // Registry is the run's provider table: the one place that knows which
@@ -60,7 +58,7 @@ type Deps struct {
 // without ever asking which transport it speaks. A registry is immutable once
 // built, so it is safe to resolve and list from several worker goroutines.
 type Registry struct {
-	cfg    modelconfig.Config
+	cfg    spec.ModelConfig
 	policy Policy
 	logger *slog.Logger
 
@@ -88,20 +86,20 @@ func NewRegistry(deps Deps) *Registry {
 	names := providerNames(deps.Config)
 	backends := make([]Backend, 0, len(names))
 	for _, name := range names {
-		provider, ok := modelconfig.LookupProvider(deps.Config.Providers, name)
+		provider, ok := spec.LookupProvider(deps.Config.Providers, name)
 		if !ok {
 			continue
 		}
 		var b Backend
 		switch provider.TransportKind() {
-		case modelconfig.ProviderKindAPI:
+		case spec.ProviderKindAPI:
 			b = newAPIBackend(name, provider, deps.Config, deps.Policy, deps.AgentDir, deps.Secrets, deps.Doer, deps.APICatalog)
-		case modelconfig.ProviderKindAntigravity:
+		case spec.ProviderKindAntigravity:
 			agy := newAntigravityBackend(name, provider, deps.Config, deps.Policy, deps.AgyPath, deps.Runner)
 			agy.lookPath = lookPath
 			agy.catalogFunc = deps.AgyCatalog
 			b = agy
-		case modelconfig.ProviderKindACP:
+		case spec.ProviderKindACP:
 			acpBackend := newACPBackend(name, provider, deps.Config, deps.Policy, deps.Starter)
 			acpBackend.lookPath = lookPath
 			acpBackend.logger = deps.Logger
@@ -120,8 +118,8 @@ func NewRegistry(deps Deps) *Registry {
 // providerNames is the sorted union of the built-in provider names and the
 // providers the configuration declares, so a config that only overrides one
 // field still yields a backend for every built-in provider.
-func providerNames(cfg modelconfig.Config) []string {
-	builtin := modelconfig.BuiltinProviders()
+func providerNames(cfg spec.ModelConfig) []string {
+	builtin := spec.BuiltinProviders()
 	names := make([]string, 0, len(builtin)+len(cfg.Providers))
 	seen := make(map[string]bool, len(builtin)+len(cfg.Providers))
 	for name := range builtin {
@@ -150,9 +148,9 @@ func (r *Registry) Policy() Policy {
 }
 
 // Config is the model configuration every backend was built with.
-func (r *Registry) Config() modelconfig.Config {
+func (r *Registry) Config() spec.ModelConfig {
 	if r == nil {
-		return modelconfig.Config{}
+		return spec.ModelConfig{}
 	}
 	return r.cfg
 }
@@ -179,27 +177,27 @@ func (r *Registry) Backends() []Backend {
 // Resolve maps a model key to the backend that serves it and its canonical
 // provider/id parts. Bare ids are addressed the way a user means them, as
 // Antigravity models, so a caller never has to guess the provider.
-func (r *Registry) Resolve(modelKey string) (Backend, ports.ModelRef, error) {
-	key := modelconfig.NormalizeModelKey(modelKey)
+func (r *Registry) Resolve(modelKey string) (Backend, spec.ModelRef, error) {
+	key := spec.NormalizeModelKey(modelKey)
 	provider, id, ok := strings.Cut(key, "/")
 	if !ok || provider == "" || id == "" {
-		return nil, ports.ModelRef{}, fmt.Errorf("backend: %q is not a model: expected provider/id with both parts non-empty", modelKey)
+		return nil, spec.ModelRef{}, fmt.Errorf("backend: %q is not a model: expected provider/id with both parts non-empty", modelKey)
 	}
 	b, known := r.Backend(provider)
 	if !known {
-		return nil, ports.ModelRef{}, fmt.Errorf("backend: unknown model provider %q in %q", provider, modelKey)
+		return nil, spec.ModelRef{}, fmt.Errorf("backend: unknown model provider %q in %q", provider, modelKey)
 	}
 	if ok, why := r.policy.IsAllowed(provider, b.Kind()); !ok {
-		return nil, ports.ModelRef{}, fmt.Errorf("backend: cannot use %s: %s", key, why)
+		return nil, spec.ModelRef{}, fmt.Errorf("backend: cannot use %s: %s", key, why)
 	}
-	return b, ports.ModelRef{Provider: provider, ID: id}, nil
+	return b, spec.ModelRef{Provider: provider, ID: id}, nil
 }
 
 // Models lists every model the run may use, asking all allowed backends at once
 // so one slow agent cannot serialize the catalog. Individual failures are logged
 // and skipped: a run with one broken provider still sees the others. The result
 // is deduplicated by model key and sorted so callers get a stable list.
-func (r *Registry) Models(ctx context.Context) ([]ports.Model, error) {
+func (r *Registry) Models(ctx context.Context) ([]spec.Model, error) {
 	if r == nil {
 		return nil, nil
 	}
@@ -209,7 +207,7 @@ func (r *Registry) Models(ctx context.Context) ([]ports.Model, error) {
 			allowed = append(allowed, b)
 		}
 	}
-	results := make([][]ports.Model, len(allowed))
+	results := make([][]spec.Model, len(allowed))
 	errs := make([]error, len(allowed))
 	var wg sync.WaitGroup
 	wg.Add(len(allowed))
@@ -230,7 +228,7 @@ func (r *Registry) Models(ctx context.Context) ([]ports.Model, error) {
 	wg.Wait()
 
 	seen := make(map[string]bool)
-	out := make([]ports.Model, 0, len(allowed))
+	out := make([]spec.Model, 0, len(allowed))
 	for _, models := range results {
 		for _, model := range models {
 			key := model.Key()
@@ -247,22 +245,22 @@ func (r *Registry) Models(ctx context.Context) ([]ports.Model, error) {
 		}
 		return nil, nil
 	}
-	slices.SortFunc(out, func(a, b ports.Model) int { return strings.Compare(a.Key(), b.Key()) })
+	slices.SortFunc(out, func(a, b spec.Model) int { return strings.Compare(a.Key(), b.Key()) })
 	return out, nil
 }
 
 // Runnable returns a failover predicate for the whole run. Every model key is
 // normalized, resolved and gated by the same policy, so failover walks across
 // api, antigravity and acp models identically.
-func (r *Registry) Runnable(ctx context.Context) failover.Runnable {
+func (r *Registry) Runnable(ctx context.Context) llm.FailoverRunnable {
 	if r == nil {
 		return func(model string) (bool, string) {
 			return false, "no model backends are configured"
 		}
 	}
 	return func(model string) (bool, string) {
-		key := modelconfig.NormalizeModelKey(model)
-		if modelconfig.IsPattern(key) {
+		key := spec.NormalizeModelKey(model)
+		if spec.IsPattern(key) {
 			return false, "model " + key + " is a pattern, not a model"
 		}
 		b, ref, err := r.Resolve(key)

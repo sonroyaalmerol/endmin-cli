@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -14,9 +15,6 @@ import (
 	"sync"
 	"time"
 	"unicode"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 )
 
 type Update func(text string)
@@ -75,7 +73,7 @@ func (ws *Widgets) Lines() []string {
 	return out
 }
 
-func (ws *Widgets) Render(ui ports.UI) {
+func (ws *Widgets) Render(ui spec.UI) {
 	if ui == nil || !ui.HasUI() {
 		return
 	}
@@ -90,7 +88,7 @@ func (ws *Widgets) Render(ui ports.UI) {
 type Feed struct {
 	emitMu     sync.Mutex
 	mu         sync.Mutex
-	ui         ports.UI
+	ui         spec.UI
 	widgets    *Widgets
 	onUpdate   Update
 	id         string
@@ -111,12 +109,12 @@ func LogDirectory(agentDir string) string {
 	return filepath.Join(agentDir, "workflow-logs")
 }
 
-func StandaloneLogPath(agentDir string, now time.Time, r role.Role) string {
+func StandaloneLogPath(agentDir string, now time.Time, r spec.Role) string {
 	stamp := strings.NewReplacer(":", "-", ".", "-").Replace(now.UTC().Format(ISOFormat))
 	return filepath.Join(LogDirectory(agentDir), fmt.Sprintf("%s-%s.log", stamp, r))
 }
 
-func CreateFeed(ui ports.UI, widgets *Widgets, label, logPath string, onUpdate Update) *Feed {
+func CreateFeed(ui spec.UI, widgets *Widgets, label, logPath string, onUpdate Update) *Feed {
 	if widgets == nil {
 		widgets = NewWidgets()
 	}
@@ -516,13 +514,13 @@ func randomID() string {
 	return string(b[:])
 }
 
-func BrowseLogs(ctx context.Context, host ports.Host, agentDir string) error {
+func BrowseLogs(ctx context.Context, host spec.Host, agentDir string) error {
 	logs, err := RecentLogs(agentDir, defaultLogLimit)
 	if err != nil {
 		return err
 	}
 	if len(logs) == 0 {
-		host.Notify(ports.LevelInfo, NoWorkerLogs)
+		host.Notify(spec.LevelInfo, NoWorkerLogs)
 		return nil
 	}
 	labels := make([]string, 0, len(logs))

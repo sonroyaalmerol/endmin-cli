@@ -1,11 +1,11 @@
 package engine
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
-func (e *Engine) refusal(marker ports.Marker, tool, problem string) string {
+func (e *Engine) refusal(marker spec.Marker, tool, problem string) string {
 	if !workflow.IsRefusal(problem) {
 		return problem
 	}
@@ -13,7 +13,7 @@ func (e *Engine) refusal(marker ports.Marker, tool, problem string) string {
 	return workflow.RefusalText(problem, workflow.StageName(marker.Stage), allowed, workflow.NextStep(tool, marker.Stage, allowed))
 }
 
-func (e *Engine) runRefusal(marker ports.Marker, problem string) string {
+func (e *Engine) runRefusal(marker spec.Marker, problem string) string {
 	if !workflow.IsRefusal(problem) {
 		return problem
 	}
@@ -21,6 +21,6 @@ func (e *Engine) runRefusal(marker ports.Marker, problem string) string {
 	return workflow.RefusalText(problem, workflow.StageName(marker.Stage), allowed, workflow.NextRunFiles(marker.ID))
 }
 
-func (e *Engine) preExecuteBlock(marker ports.Marker, tool string) *workflow.Block {
+func (e *Engine) preExecuteBlock(marker spec.Marker, tool string) *workflow.Block {
 	return &workflow.Block{Block: true, Reason: e.refusal(marker, tool, workflow.ErrPreExecuteToolBlocked)}
 }

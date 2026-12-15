@@ -5,11 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 )
 
 type NotifyCall struct {
@@ -34,7 +33,7 @@ type EditorCall struct {
 
 type SentMessage struct {
 	Text string
-	Opts ports.SendOpts
+	Opts specpkg.SendOpts
 }
 
 type Fake struct {
@@ -45,7 +44,7 @@ type Fake struct {
 	cwd          string
 	idle         bool
 	hasUI        bool
-	model        *ports.Current
+	model        *specpkg.Current
 	lastStop     string
 	allTools     []string
 	activeTools  []string
@@ -55,22 +54,22 @@ type Fake struct {
 	Statuses       []StatusCall
 	Widgets        []WidgetCall
 	Editors        []EditorCall
-	Entries        []ports.Entry
+	Entries        []specpkg.Entry
 	Messages       []SentMessage
-	SetModels      []ports.ModelRef
+	SetModels      []specpkg.ModelRef
 	ThinkingLevels []string
 	ActiveToolsLog [][]string
 
 	SelectFn     func(ctx context.Context, title string, options []string) (string, bool)
 	EditorFn     func(ctx context.Context, title, content string)
-	CompleteFn   func(ctx context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error)
-	ClassifyFn   func(ctx context.Context, req ports.ClassifyRequest) (ports.ClassifyResult, error)
-	FindFn       func(provider, id string) (ports.ModelRef, bool)
-	InfoFn       func(provider, id string) (ports.ModelInfo, bool)
-	SetModelFn   func(model ports.ModelRef) bool
-	AvailableFn  func(ctx context.Context) ([]ports.Model, error)
+	CompleteFn   func(ctx context.Context, req specpkg.CompleteRequest) (specpkg.CompleteResponse, error)
+	ClassifyFn   func(ctx context.Context, req specpkg.ClassifyRequest) (specpkg.ClassifyResult, error)
+	FindFn       func(provider, id string) (specpkg.ModelRef, bool)
+	InfoFn       func(provider, id string) (specpkg.ModelInfo, bool)
+	SetModelFn   func(model specpkg.ModelRef) bool
+	AvailableFn  func(ctx context.Context) ([]specpkg.Model, error)
 	APIKeyFn     func(ctx context.Context, provider string) (string, error)
-	NewSessionFn func(ctx context.Context, spec ports.NewSessionSpec) (bool, error)
+	NewSessionFn func(ctx context.Context, spec specpkg.NewSessionSpec) (bool, error)
 	WaitIdleFn   func(ctx context.Context) error
 	NowFn        func() time.Time
 	NewIDFn      func() string
@@ -118,7 +117,7 @@ func (f *Fake) SetHasUI(hasUI bool) {
 	f.hasUI = hasUI
 }
 
-func (f *Fake) SetCurrentModel(cur *ports.Current) {
+func (f *Fake) SetCurrentModel(cur *specpkg.Current) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if cur == nil {
@@ -248,16 +247,16 @@ func (f *Fake) AppendEntry(customType string, data any) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.Entries = append(f.Entries, ports.Entry{Type: customType, Data: raw})
+	f.Entries = append(f.Entries, specpkg.Entry{Type: customType, Data: raw})
 }
 
-func (f *Fake) SendUserMessage(text string, opts ports.SendOpts) {
+func (f *Fake) SendUserMessage(text string, opts specpkg.SendOpts) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Messages = append(f.Messages, SentMessage{Text: text, Opts: opts})
 }
 
-func (f *Fake) NewSession(ctx context.Context, spec ports.NewSessionSpec) (bool, error) {
+func (f *Fake) NewSession(ctx context.Context, spec specpkg.NewSessionSpec) (bool, error) {
 	f.mu.Lock()
 	fn := f.NewSessionFn
 	f.mu.Unlock()
@@ -280,7 +279,7 @@ func (f *Fake) NewSession(ctx context.Context, spec ports.NewSessionSpec) (bool,
 	return false, nil
 }
 
-func (f *Fake) Current() *ports.Current {
+func (f *Fake) Current() *specpkg.Current {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.model == nil {
@@ -290,27 +289,27 @@ func (f *Fake) Current() *ports.Current {
 	return &cp
 }
 
-func (f *Fake) Find(provider, id string) (ports.ModelRef, bool) {
+func (f *Fake) Find(provider, id string) (specpkg.ModelRef, bool) {
 	f.mu.Lock()
 	fn := f.FindFn
 	f.mu.Unlock()
 	if fn != nil {
 		return fn(provider, id)
 	}
-	return ports.ModelRef{Provider: provider, ID: id}, true
+	return specpkg.ModelRef{Provider: provider, ID: id}, true
 }
 
-func (f *Fake) Info(provider, id string) (ports.ModelInfo, bool) {
+func (f *Fake) Info(provider, id string) (specpkg.ModelInfo, bool) {
 	f.mu.Lock()
 	fn := f.InfoFn
 	f.mu.Unlock()
 	if fn != nil {
 		return fn(provider, id)
 	}
-	return ports.ModelInfo{}, false
+	return specpkg.ModelInfo{}, false
 }
 
-func (f *Fake) SetModel(model ports.ModelRef) bool {
+func (f *Fake) SetModel(model specpkg.ModelRef) bool {
 	f.mu.Lock()
 	fn := f.SetModelFn
 	fail := f.setModelFail
@@ -323,7 +322,7 @@ func (f *Fake) SetModel(model ports.ModelRef) bool {
 			if f.model != nil {
 				thinking = f.model.Thinking
 			}
-			f.model = &ports.Current{Provider: model.Provider, ID: model.ID, Thinking: thinking}
+			f.model = &specpkg.Current{Provider: model.Provider, ID: model.ID, Thinking: thinking}
 			f.SetModels = append(f.SetModels, model)
 			f.mu.Unlock()
 		}
@@ -338,7 +337,7 @@ func (f *Fake) SetModel(model ports.ModelRef) bool {
 	if f.model != nil {
 		thinking = f.model.Thinking
 	}
-	f.model = &ports.Current{Provider: model.Provider, ID: model.ID, Thinking: thinking}
+	f.model = &specpkg.Current{Provider: model.Provider, ID: model.ID, Thinking: thinking}
 	f.SetModels = append(f.SetModels, model)
 	return true
 }
@@ -362,7 +361,7 @@ func (f *Fake) APIKey(ctx context.Context, provider string) (string, error) {
 	return "", nil
 }
 
-func (f *Fake) Available(ctx context.Context) ([]ports.Model, error) {
+func (f *Fake) Available(ctx context.Context) ([]specpkg.Model, error) {
 	f.mu.Lock()
 	fn := f.AvailableFn
 	f.mu.Unlock()
@@ -372,24 +371,24 @@ func (f *Fake) Available(ctx context.Context) ([]ports.Model, error) {
 	return nil, nil
 }
 
-func (f *Fake) Complete(ctx context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error) {
+func (f *Fake) Complete(ctx context.Context, req specpkg.CompleteRequest) (specpkg.CompleteResponse, error) {
 	f.mu.Lock()
 	fn := f.CompleteFn
 	f.mu.Unlock()
 	if fn != nil {
 		return fn(ctx, req)
 	}
-	return ports.CompleteResponse{}, fmt.Errorf("complete not scripted")
+	return specpkg.CompleteResponse{}, fmt.Errorf("complete not scripted")
 }
 
-func (f *Fake) Classify(ctx context.Context, req ports.ClassifyRequest) (ports.ClassifyResult, error) {
+func (f *Fake) Classify(ctx context.Context, req specpkg.ClassifyRequest) (specpkg.ClassifyResult, error) {
 	f.mu.Lock()
 	fn := f.ClassifyFn
 	f.mu.Unlock()
 	if fn != nil {
 		return fn(ctx, req)
 	}
-	return ports.ClassifyResult{}, fmt.Errorf("classify not scripted")
+	return specpkg.ClassifyResult{}, fmt.Errorf("classify not scripted")
 }
 
 func (f *Fake) All() []string {

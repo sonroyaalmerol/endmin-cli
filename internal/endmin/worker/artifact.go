@@ -2,10 +2,9 @@ package worker
 
 import (
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"io/fs"
 	"path/filepath"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func WriteWorkerArtifact(store workflow.Store, output, name, content string) (string, error) {

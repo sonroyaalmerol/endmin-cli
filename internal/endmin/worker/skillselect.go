@@ -2,22 +2,20 @@ package worker
 
 import (
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
 )
 
-func (d Deps) selectSkills(prompt, cwd string) (skills.Selection, []string) {
+func (d Deps) selectSkills(prompt, cwd string) (spec.SkillSelection, []string) {
 	cfg := d.Config.Models
-	if cfg.SkillsConfig().Mode == modelconfig.SkillsOff {
-		return skills.Selection{Source: skills.SourceOff}, nil
+	if cfg.SkillsConfig().Mode == spec.SkillsOff {
+		return spec.SkillSelection{Source: spec.SkillSourceOff}, nil
 	}
 	roots := d.skillRoots(cwd)
-	all := skills.Discover(roots)
-	return skills.Select(prompt, all, cfg.SkillsConfig()), roots
+	all := spec.SkillDiscover(roots)
+	return spec.SkillSelect(prompt, all, cfg.SkillsConfig()), roots
 }
 
 func (d Deps) skillRoots(cwd string) []string {
@@ -28,7 +26,7 @@ func (d Deps) skillRoots(cwd string) []string {
 	if h, err := os.UserHomeDir(); err == nil {
 		home = h
 	}
-	return skills.Roots(d.Store.AgentDir, home, repoRoot(cwd))
+	return spec.SkillRoots(d.Store.AgentDir, home, repoRoot(cwd))
 }
 
 func repoRoot(cwd string) string {
@@ -46,17 +44,17 @@ func repoRoot(cwd string) string {
 	return cwd
 }
 
-func skillText(sel skills.Selection, access skills.Access) string {
+func skillText(sel spec.SkillSelection, access spec.SkillAccess) string {
 	if len(sel.Skills) == 0 {
 		return ""
 	}
 	if sel.Full {
-		return SkillBlockPrefix + skills.BlockIndex(sel.Skills, access)
+		return SkillBlockPrefix + spec.SkillBlockIndex(sel.Skills, access)
 	}
-	return SkillBlockPrefix + skills.Block(sel.Skills, access)
+	return SkillBlockPrefix + spec.SkillBlock(sel.Skills, access)
 }
 
-func skillNote(sel skills.Selection) string {
+func skillNote(sel spec.SkillSelection) string {
 	if len(sel.Skills) == 0 {
 		return ""
 	}

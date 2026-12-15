@@ -9,8 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -35,7 +34,7 @@ func (e modelFormError) Error() string {
 }
 
 func newModelForm() views.ConfigModelForm {
-	defaults := modelconfig.Config{}.FastBreakerConfig()
+	defaults := spec.ModelConfig{}.FastBreakerConfig()
 	form := views.ConfigModelForm{
 		ProviderTemplate: views.ConfigProviderRow{Token: views.ConfigModelRowPlaceholder},
 		Builtins:         views.ConfigModelBuiltins(),
@@ -46,9 +45,9 @@ func newModelForm() views.ConfigModelForm {
 			RedTurns:     strconv.Itoa(defaults.RedTurns),
 			SpendBudget:  strconv.FormatInt(defaults.SpendBudget, 10),
 		},
-		Roles: make([]views.ConfigRoleChain, 0, len(role.All)),
+		Roles: make([]views.ConfigRoleChain, 0, len(spec.AllRoles)),
 	}
-	for _, r := range role.All {
+	for _, r := range spec.AllRoles {
 		form.Roles = append(form.Roles, views.ConfigRoleChain{Name: r.String()})
 	}
 	return form
@@ -57,13 +56,13 @@ func newModelForm() views.ConfigModelForm {
 func modelFormFromDoc(doc []byte) views.ConfigModelForm {
 	form := newModelForm()
 	form.RawDoc = prettyJSON(doc)
-	cfg, err := modelconfig.Parse(doc, nil)
+	cfg, err := spec.ParseModelConfig(doc, nil)
 	if err != nil {
 		form.RawMode = true
 		form.Error = err.Error()
 		return form
 	}
-	for i, r := range role.All {
+	for i, r := range spec.AllRoles {
 		form.Roles[i].Chain = slices.Clone(cfg.Chain(r))
 	}
 	providerNames := make([]string, 0, len(cfg.Providers)+len(cfg.ExcludeProviders))
@@ -116,7 +115,7 @@ func modelFormFromDoc(doc []byte) views.ConfigModelForm {
 
 func modelFormFromValues(form url.Values) views.ConfigModelForm {
 	out := newModelForm()
-	for i, r := range role.All {
+	for i, r := range spec.AllRoles {
 		out.Roles[i].Chain = formList(form, modelFormRolePrefix+r.String())
 	}
 	out.Providers = formProviderRows(form)
@@ -151,7 +150,7 @@ func modelFormFromValues(form url.Values) views.ConfigModelForm {
 }
 
 func (s *Server) tenantModelDoc(ctx context.Context, doc []byte) ([]byte, error) {
-	cfg, err := modelconfig.Parse(doc, nil)
+	cfg, err := spec.ParseModelConfig(doc, nil)
 	if err != nil {
 		return nil, modelFormError{detail: err.Error()}
 	}
@@ -162,9 +161,9 @@ func (s *Server) tenantModelDoc(ctx context.Context, doc []byte) ([]byte, error)
 		return nil, err
 	}
 	if s.opts.Tenant.AntigravityOff {
-		for _, r := range role.All {
+		for _, r := range spec.AllRoles {
 			for _, key := range cfg.Chain(r) {
-				if modelconfig.IsAntigravity(key) {
+				if spec.IsAntigravity(key) {
 					return nil, modelFormError{field: "roles." + r.String(), detail: "antigravity models are not available on this server"}
 				}
 			}
@@ -189,7 +188,7 @@ func (s *Server) tenantModelDoc(ctx context.Context, doc []byte) ([]byte, error)
 // tenantModelProviders rejects providers a tenant account must never configure.
 // ACP providers describe a local command to spawn, so they are only available
 // to the operator running the server itself.
-func (s *Server) tenantModelProviders(providers map[string]modelconfig.Provider) error {
+func (s *Server) tenantModelProviders(providers map[string]spec.Provider) error {
 	if s.opts.Tenant == nil {
 		return nil
 	}
@@ -199,14 +198,14 @@ func (s *Server) tenantModelProviders(providers map[string]modelconfig.Provider)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if providers[name].TransportKind() == modelconfig.ProviderKindACP {
+		if providers[name].TransportKind() == spec.ProviderKindACP {
 			return modelFormError{field: "providers." + name, detail: "acp providers are disabled in multi-tenant mode"}
 		}
 	}
 	return nil
 }
 
-func (s *Server) tenantProviderEgress(ctx context.Context, providers map[string]modelconfig.Provider) error {
+func (s *Server) tenantProviderEgress(ctx context.Context, providers map[string]spec.Provider) error {
 	if s.opts.Tenant == nil || s.opts.Tenant.Egress == nil {
 		return nil
 	}
@@ -233,7 +232,7 @@ func modelDocFromForm(base []byte, form url.Values) ([]byte, error) {
 		return nil, err
 	}
 	if !blankModelDoc(base) {
-		if _, err := modelconfig.Parse(base, nil); err != nil {
+		if _, err := spec.ParseModelConfig(base, nil); err != nil {
 			return nil, modelFormError{detail: "the stored model config is invalid; repair it in the raw JSON editor first"}
 		}
 	}
@@ -281,7 +280,7 @@ func applyModelForm(doc map[string]json.RawMessage, form views.ConfigModelForm) 
 	if err := setModelValue(doc, "excludeProviders", checkedProviders(form.Exclude)); err != nil {
 		return err
 	}
-	providers := map[string]modelconfig.Provider{}
+	providers := map[string]spec.Provider{}
 	for _, row := range form.Providers {
 		name := strings.TrimSpace(row.Name)
 		if name == "" {
@@ -290,11 +289,11 @@ func applyModelForm(doc map[string]json.RawMessage, form views.ConfigModelForm) 
 			}
 			continue
 		}
-		providers[name] = modelconfig.Provider{
+		providers[name] = spec.Provider{
 			BaseURL:    strings.TrimSpace(row.BaseURL),
 			APIKeyEnv:  strings.TrimSpace(row.APIKeyEnv),
-			JSONSchema: modelconfig.BoolPtr(row.JSONSchema),
-			Tools:      modelconfig.BoolPtr(row.Tools),
+			JSONSchema: spec.BoolPtr(row.JSONSchema),
+			Tools:      spec.BoolPtr(row.Tools),
 		}
 	}
 	if err := setModelValue(doc, "providers", providers); err != nil {
@@ -320,7 +319,7 @@ func applyModelForm(doc map[string]json.RawMessage, form views.ConfigModelForm) 
 	if err := applyModelEvidence(doc, form); err != nil {
 		return err
 	}
-	if err := setModelValue(doc, "shellGuard", modelconfig.ShellGuard{Mode: strings.TrimSpace(form.ShellGuardMode)}); err != nil {
+	if err := setModelValue(doc, "shellGuard", spec.ShellGuard{Mode: strings.TrimSpace(form.ShellGuardMode)}); err != nil {
 		return err
 	}
 	if err := applyModelFastBreaker(doc, form); err != nil {
@@ -333,7 +332,7 @@ func applyModelForm(doc map[string]json.RawMessage, form views.ConfigModelForm) 
 }
 
 func applyModelSkills(doc map[string]json.RawMessage, form views.ConfigModelForm) error {
-	skills := modelconfig.Skills{Mode: strings.TrimSpace(form.SkillsMode)}
+	skills := spec.SkillsConfig{Mode: strings.TrimSpace(form.SkillsMode)}
 	if raw := strings.TrimSpace(form.SkillsMax); raw != "" {
 		value, err := strconv.Atoi(raw)
 		if err != nil {
@@ -345,7 +344,7 @@ func applyModelSkills(doc map[string]json.RawMessage, form views.ConfigModelForm
 }
 
 func applyModelEvidence(doc map[string]json.RawMessage, form views.ConfigModelForm) error {
-	evidence := modelconfig.Evidence{
+	evidence := spec.EvidenceConfig{
 		Gate:     strings.TrimSpace(form.EvidenceGate),
 		Coverage: form.EvidenceCoverage,
 		Precise:  form.EvidencePrecise,
@@ -375,7 +374,7 @@ func applyModelEvidence(doc map[string]json.RawMessage, form views.ConfigModelFo
 }
 
 func applyModelFastBreaker(doc map[string]json.RawMessage, form views.ConfigModelForm) error {
-	fast := modelconfig.FastBreaker{
+	fast := spec.FastBreaker{
 		Mode:     strings.TrimSpace(form.FastMode),
 		RedStage: strings.TrimSpace(form.FastRedStage),
 		AutoTune: form.FastAutoTune,
@@ -525,7 +524,7 @@ func formLimitRows(form url.Values, prefix string) []views.ConfigLimitRow {
 	return out
 }
 
-func providerRows(providers map[string]modelconfig.Provider) []views.ConfigProviderRow {
+func providerRows(providers map[string]spec.Provider) []views.ConfigProviderRow {
 	names := make([]string, 0, len(providers))
 	for name := range providers {
 		names = append(names, name)

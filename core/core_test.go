@@ -16,7 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/acptest"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/workflow"
 )
 
@@ -374,7 +374,7 @@ func TestWithoutAntigravityGatesTheRegistry(t *testing.T) {
 		t.Fatalf("core.New with antigravity off: %v", err)
 	}
 	t.Cleanup(func() { _ = c.Close(context.Background()) })
-	reg := c.Registry(modelconfig.Config{})
+	reg := c.Registry(spec.ModelConfig{})
 	if !reg.Policy().DisableAntigravity {
 		t.Fatal("registry policy does not disable antigravity")
 	}
@@ -392,8 +392,8 @@ func TestWithoutAntigravityGatesTheRegistry(t *testing.T) {
 		t.Fatalf("core.New with acp off: %v", err)
 	}
 	t.Cleanup(func() { _ = off.Close(context.Background()) })
-	acpReg := off.Registry(modelconfig.Config{Providers: map[string]modelconfig.Provider{
-		"my-agent": {Kind: modelconfig.ProviderKindACP, Command: "/usr/local/bin/agent"},
+	acpReg := off.Registry(spec.ModelConfig{Providers: map[string]spec.Provider{
+		"my-agent": {Kind: spec.ProviderKindACP, Command: "/usr/local/bin/agent"},
 	}})
 	if !acpReg.Policy().DisableACP {
 		t.Fatal("registry policy does not disable acp")
@@ -414,7 +414,7 @@ func TestWithoutAntigravityFiltersAntigravityModels(t *testing.T) {
 		core.WithAgentDir(t.TempDir()),
 		core.WithLogger(slog.New(slog.DiscardHandler)),
 		core.WithoutAntigravity(),
-		core.WithProvider("zai", modelconfig.Provider{Models: []string{"glm-5"}}),
+		core.WithProvider("zai", spec.Provider{Models: []string{"glm-5"}}),
 	)
 	if err != nil {
 		t.Fatalf("core.New: %v", err)

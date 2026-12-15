@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -91,7 +91,7 @@ func (h *Host) UnpinModel() {
 // primaryList is the model pool for the main thread: the configured primary
 // chain with the pinned model, when any, in front.
 func (h *Host) primaryList() []string {
-	models := h.normalizeModels(h.opts.Models.Chain(role.Primary))
+	models := h.normalizeModels(h.opts.Models.Chain(spec.Primary))
 	pin, ok := h.normalizeModel(h.sess.pinModel())
 	if !ok {
 		return models

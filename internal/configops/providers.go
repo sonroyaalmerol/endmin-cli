@@ -9,10 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // ProviderStatus is one row of the provider list: every provider is a model
@@ -56,7 +55,7 @@ func (s *Service) Providers() ([]ProviderStatus, error) {
 		return nil, err
 	}
 	names := map[string]bool{}
-	for name := range modelconfig.BuiltinProviders() {
+	for name := range spec.BuiltinProviders() {
 		names[name] = true
 	}
 	for name := range cfg.Providers {
@@ -69,10 +68,10 @@ func (s *Service) Providers() ([]ProviderStatus, error) {
 	slices.Sort(ordered)
 	out := make([]ProviderStatus, 0, len(ordered))
 	for _, name := range ordered {
-		provider, _ := modelconfig.LookupProvider(cfg.Providers, name)
+		provider, _ := spec.LookupProvider(cfg.Providers, name)
 		status := ProviderStatus{
 			Name:    name,
-			Label:   inventory.ProviderLabel(name),
+			Label:   llm.ProviderLabel(name),
 			Kind:    provider.TransportKind(),
 			Command: provider.Command,
 			Args:    slices.Clone(provider.Args),
@@ -81,10 +80,10 @@ func (s *Service) Providers() ([]ProviderStatus, error) {
 		if status.Label == "" {
 			status.Label = name
 		}
-		if status.Kind == modelconfig.ProviderKindAPI {
+		if status.Kind == spec.ProviderKindAPI {
 			status.EnvVar = provider.APIKeyEnv
 			if status.EnvVar == "" {
-				status.EnvVar = modelconfig.APIKeyEnvName(name)
+				status.EnvVar = spec.APIKeyEnvName(name)
 			}
 			status.Source = s.providerSource(name, status.EnvVar)
 		} else {
@@ -119,9 +118,9 @@ func (s *Service) providerSource(name, envVar string) string {
 // subprocess instead of over an HTTP API. It returns the command the provider
 // would run and the source, which is empty when the binary or command is
 // missing from PATH.
-func (s *Service) providerRuntimeSource(provider modelconfig.Provider) (command, source string) {
+func (s *Service) providerRuntimeSource(provider spec.Provider) (command, source string) {
 	command = strings.TrimSpace(provider.Command)
-	if command == "" && provider.TransportKind() == modelconfig.ProviderKindAntigravity {
+	if command == "" && provider.TransportKind() == spec.ProviderKindAntigravity {
 		command = defaultAntigravityCommand
 	}
 	if command == "" {
@@ -130,7 +129,7 @@ func (s *Service) providerRuntimeSource(provider modelconfig.Provider) (command,
 	if !s.commandAvailable(command) {
 		return command, ""
 	}
-	if provider.TransportKind() == modelconfig.ProviderKindAntigravity {
+	if provider.TransportKind() == spec.ProviderKindAntigravity {
 		return command, sourceBinary
 	}
 	return command, sourceCommand
@@ -187,11 +186,11 @@ func (s *Service) SaveACPProvider(name, command string, args, env, models []stri
 	if err := s.requireStore(); err != nil {
 		return err
 	}
-	if err := modelconfig.CheckProviderName(name); err != nil {
+	if err := spec.CheckProviderName(name); err != nil {
 		return fmt.Errorf("configops: provider %q: %w", name, err)
 	}
-	provider := modelconfig.Provider{
-		Kind:    modelconfig.ProviderKindACP,
+	provider := spec.Provider{
+		Kind:    spec.ProviderKindACP,
 		Command: strings.TrimSpace(command),
 		Args:    cleanList(args),
 		Env:     cleanList(env),
@@ -258,7 +257,7 @@ func decodeProviders(raw json.RawMessage) (map[string]json.RawMessage, error) {
 // saveProvider persists a single provider definition. untouched providers keep
 // their stored JSON, and the whole document is re-validated before it is saved
 // so a bad provider can never be written to disk.
-func (s *Service) saveProvider(name string, provider modelconfig.Provider) error {
+func (s *Service) saveProvider(name string, provider spec.Provider) error {
 	top, err := s.providerDoc()
 	if err != nil {
 		return err
@@ -308,7 +307,7 @@ func (s *Service) knownProvider(name string) bool {
 	if err != nil {
 		return false
 	}
-	if _, ok := modelconfig.LookupProvider(cfg.Providers, name); ok {
+	if _, ok := spec.LookupProvider(cfg.Providers, name); ok {
 		return true
 	}
 	return false

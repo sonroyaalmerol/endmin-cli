@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/codegraph"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 const (
@@ -52,11 +52,11 @@ func codeTools(cwd string, env []string) []llm.Tool {
 				if strings.TrimSpace(parsed.Query) == "" {
 					return "", errors.New(ErrCodeSymbolsQuery)
 				}
-				graph, err := codegraph.Build(ctx, cwd, codegraph.Options{Env: env})
+				graph, err := workflow.BuildCodeGraph(ctx, cwd, workflow.CodeGraphOptions{Env: env})
 				if err != nil {
 					return "", err
 				}
-				return codegraph.FormatDecls(graph.Symbols(parsed.Query, parsed.Limit)), nil
+				return workflow.FormatDecls(graph.Symbols(parsed.Query, parsed.Limit)), nil
 			},
 		},
 		{
@@ -73,7 +73,7 @@ func codeTools(cwd string, env []string) []llm.Tool {
 				if strings.TrimSpace(parsed.Symbol) == "" {
 					return "", errors.New(ErrCodeSymbolsQuery)
 				}
-				graph, err := codegraph.Build(ctx, cwd, codegraph.Options{Env: env})
+				graph, err := workflow.BuildCodeGraph(ctx, cwd, workflow.CodeGraphOptions{Env: env})
 				if err != nil {
 					return "", err
 				}
@@ -81,7 +81,7 @@ func codeTools(cwd string, env []string) []llm.Tool {
 				if err != nil {
 					return "", err
 				}
-				return codegraph.FormatDecl(decl), nil
+				return workflow.FormatDecl(decl), nil
 			},
 		},
 		{
@@ -115,11 +115,11 @@ func codeTools(cwd string, env []string) []llm.Tool {
 				if len(parsed.Files) == 0 && len(parsed.Symbols) == 0 {
 					return "", errors.New(ErrCodeImpactTarget)
 				}
-				graph, err := codegraph.Build(ctx, cwd, codegraph.Options{Env: env})
+				graph, err := workflow.BuildCodeGraph(ctx, cwd, workflow.CodeGraphOptions{Env: env})
 				if err != nil {
 					return "", err
 				}
-				return codegraph.FormatImpact(graph.Impact(parsed.Files, parsed.Symbols)), nil
+				return workflow.FormatImpact(graph.Impact(parsed.Files, parsed.Symbols)), nil
 			},
 		},
 	}
@@ -131,19 +131,19 @@ func getSymbolsTool(cwd string, env []string) llm.Tool {
 		Description: GetSymbolsDesc,
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
-			return GetSymbols(ctx, cwd, codegraph.Options{Env: env}, args)
+			return GetSymbols(ctx, cwd, workflow.CodeGraphOptions{Env: env}, args)
 		},
 	}
 }
 
-func GetSymbols(ctx context.Context, cwd string, opts codegraph.Options, args json.RawMessage) (string, error) {
+func GetSymbols(ctx context.Context, cwd string, opts workflow.CodeGraphOptions, args json.RawMessage) (string, error) {
 	var parsed getSymbolsArgs
 	if err := llm.DecodeArgs(args, &parsed); err != nil {
 		return "", err
 	}
 	for _, kind := range parsed.Kinds {
 		switch kind {
-		case codegraph.KindFunc, codegraph.KindMethod, codegraph.KindType:
+		case workflow.DeclFunc, workflow.DeclMethod, workflow.DeclType:
 		default:
 			return "", fmt.Errorf("%s: %s", ErrGetSymbolsKinds, kind)
 		}
@@ -190,7 +190,7 @@ func GetSymbols(ctx context.Context, cwd string, opts codegraph.Options, args js
 	if err != nil {
 		return "", err
 	}
-	graph, err := codegraph.Build(ctx, root, opts)
+	graph, err := workflow.BuildCodeGraph(ctx, root, opts)
 	if err != nil {
 		return "", err
 	}
@@ -199,26 +199,26 @@ func GetSymbols(ctx context.Context, cwd string, opts codegraph.Options, args js
 		limit = getSymbolsDefaultLimit
 	}
 	limit = min(limit, getSymbolsMaxLimit)
-	var groups []codegraph.OutlineGroup
+	var groups []workflow.OutlineGroup
 	if info.IsDir() {
 		files := graph.OutlineFiles(rel)
-		groups = make([]codegraph.OutlineGroup, 0, len(files))
+		groups = make([]workflow.OutlineGroup, 0, len(files))
 		for _, file := range files {
 			decls := graph.FileDecls(file)
 			if len(decls) == 0 {
 				continue
 			}
-			groups = append(groups, codegraph.OutlineGroup{File: file, Decls: decls})
+			groups = append(groups, workflow.OutlineGroup{File: file, Decls: decls})
 		}
 	} else {
 		decls := graph.FileDecls(rel)
 		if len(decls) == 0 {
 			return "", fmt.Errorf("%s: %s", ErrGetSymbolsFile, rel)
 		}
-		groups = []codegraph.OutlineGroup{{File: rel, Decls: decls}}
+		groups = []workflow.OutlineGroup{{File: rel, Decls: decls}}
 	}
 	kept, shown, total := filterOutline(groups, parsed.Query, parsed.Kinds, limit)
-	return codegraph.FormatOutline(kept, shown, total), nil
+	return workflow.FormatOutline(kept, shown, total), nil
 }
 
 func hiddenOutlinePath(rel string) bool {
@@ -233,17 +233,17 @@ func hiddenOutlinePath(rel string) bool {
 	return false
 }
 
-func filterOutline(groups []codegraph.OutlineGroup, query string, kinds []string, limit int) ([]codegraph.OutlineGroup, int, int) {
+func filterOutline(groups []workflow.OutlineGroup, query string, kinds []string, limit int) ([]workflow.OutlineGroup, int, int) {
 	needle := strings.ToLower(strings.TrimSpace(query))
 	wanted := make(map[string]bool, len(kinds))
 	for _, kind := range kinds {
 		wanted[kind] = true
 	}
-	kept := make([]codegraph.OutlineGroup, 0, len(groups))
+	kept := make([]workflow.OutlineGroup, 0, len(groups))
 	shown := 0
 	total := 0
 	for _, group := range groups {
-		decls := make([]codegraph.Decl, 0, len(group.Decls))
+		decls := make([]workflow.Decl, 0, len(group.Decls))
 		for _, decl := range group.Decls {
 			if len(wanted) > 0 && !wanted[decl.Kind] {
 				continue
@@ -259,7 +259,7 @@ func filterOutline(groups []codegraph.OutlineGroup, query string, kinds []string
 			shown++
 		}
 		if len(decls) > 0 {
-			kept = append(kept, codegraph.OutlineGroup{File: group.File, Decls: decls})
+			kept = append(kept, workflow.OutlineGroup{File: group.File, Decls: decls})
 		}
 	}
 	return kept, shown, total
@@ -291,14 +291,14 @@ func codeWalk(ctx context.Context, cwd string, env []string, args json.RawMessag
 	if depth <= 0 {
 		depth = 1
 	}
-	if depth > codegraph.MaxDepth {
-		depth = codegraph.MaxDepth
+	if depth > workflow.MaxGraphDepth {
+		depth = workflow.MaxGraphDepth
 	}
-	graph, err := codegraph.Build(ctx, cwd, codegraph.Options{Env: env})
+	graph, err := workflow.BuildCodeGraph(ctx, cwd, workflow.CodeGraphOptions{Env: env})
 	if err != nil {
 		return "", err
 	}
-	var decls []codegraph.Decl
+	var decls []workflow.Decl
 	if callers {
 		decls, err = graph.Callers(parsed.Symbol, depth)
 	} else {
@@ -314,5 +314,5 @@ func codeWalk(ctx context.Context, cwd string, env []string, args json.RawMessag
 	if len(decls) == 0 {
 		return "No " + label + " at depth " + strconv.Itoa(depth) + ".", nil
 	}
-	return codegraph.FormatDecls(decls), nil
+	return workflow.FormatDecls(decls), nil
 }

@@ -11,10 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
@@ -37,24 +35,24 @@ type assignmentState struct {
 
 type assignmentCatalog struct {
 	entries  []views.AssignmentModel
-	check    func(string, role.Role) (bool, string)
-	listings []inventory.ProviderListing
+	check    func(string, specpkg.Role) (bool, string)
+	listings []llm.ProviderListing
 }
 
-func (c assignmentCatalog) runnable(key string, r role.Role) (bool, string) {
+func (c assignmentCatalog) runnable(key string, r specpkg.Role) (bool, string) {
 	if c.check == nil {
 		return false, "no model inventory is available"
 	}
 	return c.check(key, r)
 }
 
-func (s *Server) modelConfig() modelconfig.Config {
+func (s *Server) modelConfig() specpkg.ModelConfig {
 	if s.opts.Settings == nil {
-		return modelconfig.Config{}
+		return specpkg.ModelConfig{}
 	}
 	cfg, err := s.opts.Settings.ModelConfig()
 	if err != nil {
-		return modelconfig.Config{}
+		return specpkg.ModelConfig{}
 	}
 	return cfg
 }
@@ -68,30 +66,30 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 	if s.opts.Settings != nil {
 		resolver.Secrets = s.opts.Settings
 	}
-	api := inventory.APIRunnable(ctx, cfg, resolver)
+	api := llm.APIRunnable(ctx, cfg, resolver)
 	var agyIDs map[string]bool
 	var agyErr error
-	check := func(key string, r role.Role) (bool, string) {
+	check := func(key string, r specpkg.Role) (bool, string) {
 		key = strings.TrimSpace(key)
 		switch {
 		case key == "":
 			return false, "empty model key"
-		case modelconfig.IsPattern(key):
+		case specpkg.IsPattern(key):
 			return false, "a pattern is not a model"
-		case modelconfig.IsAntigravity(key) && !r.Spec().Antigravity:
+		case specpkg.IsAntigravity(key) && !r.Spec().Antigravity:
 			return false, "antigravity models are not allowed for " + r.String()
-		case modelconfig.IsAntigravity(key):
+		case specpkg.IsAntigravity(key):
 			if s.opts.AgyModels == nil {
 				return false, "antigravity models need the agy CLI, which is not available here"
 			}
 			if agyErr != nil {
-				if r == role.Primary {
+				if r == specpkg.Primary {
 					return false, "the agy CLI could not list its models: " + agyErr.Error()
 				}
 				return true, assignmentAgyRuntimeReason
 			}
 			if agyIDs != nil {
-				if agyIDs[modelconfig.AntigravityID(key)] {
+				if agyIDs[specpkg.AntigravityID(key)] {
 					return true, ""
 				}
 				return false, "the agy CLI does not list this model"
@@ -122,12 +120,12 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 			agyIDs = make(map[string]bool, len(models))
 			for _, model := range models {
 				agyIDs[model.ID] = true
-				add(modelconfig.AntigravityKey(model.ID))
+				add(specpkg.AntigravityKey(model.ID))
 			}
 		}
 	}
 	for _, model := range s.cachedModels(ctx) {
-		key := modelconfig.NormalizeModelKey(model.ID)
+		key := specpkg.NormalizeModelKey(model.ID)
 		if key == "" || !strings.Contains(key, "/") {
 			continue
 		}
@@ -136,7 +134,7 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 		}
 		add(key)
 	}
-	var listings []inventory.ProviderListing
+	var listings []llm.ProviderListing
 	if s.opts.ProviderModels != nil {
 		listings = s.opts.ProviderModels.Models(ctx, s.providerTestDoer(), cfg, resolver)
 		for _, listing := range listings {
@@ -145,7 +143,7 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 			}
 		}
 	}
-	for _, r := range role.All {
+	for _, r := range specpkg.AllRoles {
 		for _, key := range cfg.Chain(r) {
 			add(key)
 		}
@@ -154,7 +152,7 @@ func (s *Server) assignmentCatalog(ctx context.Context) assignmentCatalog {
 	entries := make([]views.AssignmentModel, 0, len(keys))
 	for _, key := range keys {
 		provider, id, _ := strings.Cut(key, "/")
-		label := inventory.ProviderLabel(provider)
+		label := llm.ProviderLabel(provider)
 		name := strings.TrimSpace(names[key])
 		if name == "" {
 			name = id
@@ -174,7 +172,7 @@ func (s *Server) configAssignments(r *http.Request) views.AssignmentsCard {
 	if s.opts.Settings != nil {
 		if cfg, err := s.opts.Settings.ModelConfig(); err == nil {
 			for _, spec := range views.AssignmentSlotSpecs() {
-				lists[spec.Name] = cfg.Chain(role.Role(spec.Name))
+				lists[spec.Name] = cfg.Chain(specpkg.Role(spec.Name))
 			}
 		}
 	}
@@ -188,7 +186,7 @@ func (s *Server) assignmentsCard(r *http.Request, lists map[string][]string, sta
 		list := lists[spec.Name]
 		rows := make([]views.AssignmentsRow, 0, len(list))
 		for i, key := range list {
-			ok, reason := cat.runnable(key, role.Role(spec.Name))
+			ok, reason := cat.runnable(key, specpkg.Role(spec.Name))
 			rows = append(rows, views.AssignmentsRow{
 				Position: i + 1,
 				Key:      key,
@@ -203,10 +201,10 @@ func (s *Server) assignmentsCard(r *http.Request, lists map[string][]string, sta
 	return card
 }
 
-func assignmentListings(listings []inventory.ProviderListing) []views.ProviderListingNote {
+func assignmentListings(listings []llm.ProviderListing) []views.ProviderListingNote {
 	out := make([]views.ProviderListingNote, 0, len(listings))
 	for _, listing := range listings {
-		label := inventory.ProviderLabel(listing.Provider)
+		label := llm.ProviderLabel(listing.Provider)
 		if label == "" {
 			label = listing.Provider
 		}
@@ -429,7 +427,7 @@ func (s *Server) validateAssignments(lists map[string][]string, cat assignmentCa
 		runnable := false
 		reason := ""
 		for _, key := range list {
-			ok, why := cat.runnable(key, role.Role(spec.Name))
+			ok, why := cat.runnable(key, specpkg.Role(spec.Name))
 			if ok {
 				runnable = true
 				break
@@ -447,7 +445,7 @@ func (s *Server) validateAssignments(lists map[string][]string, cat assignmentCa
 
 func assignmentGroupLabel(key string) string {
 	provider, _, _ := strings.Cut(key, "/")
-	label := inventory.ProviderLabel(provider)
+	label := llm.ProviderLabel(provider)
 	if label == "" {
 		label = provider
 	}
@@ -500,7 +498,7 @@ func (s *Server) handleConfigAssignmentOptions(w http.ResponseWriter, r *http.Re
 		if current[entry.Key] {
 			continue
 		}
-		if runnable, _ := cat.runnable(entry.Key, role.Role(spec.Name)); !runnable {
+		if runnable, _ := cat.runnable(entry.Key, specpkg.Role(spec.Name)); !runnable {
 			continue
 		}
 		if query != "" && !strings.Contains(strings.ToLower(entry.Key), query) && !strings.Contains(strings.ToLower(entry.Label), query) {
@@ -514,7 +512,7 @@ func (s *Server) handleConfigAssignmentOptions(w http.ResponseWriter, r *http.Re
 		groups = append(groups, group)
 	}
 	sort.Strings(groups)
-	if first := inventory.ProviderLabel(modelconfig.DriverProvider); first != "" {
+	if first := llm.ProviderLabel(specpkg.DriverProvider); first != "" {
 		if index := slices.Index(groups, first); index > 0 {
 			groups = append([]string{first}, append(groups[:index], groups[index+1:]...)...)
 		}
@@ -533,7 +531,7 @@ func (s *Server) handleConfigAssignmentOptions(w http.ResponseWriter, r *http.Re
 		}
 		limit := min(len(entries), assignmentOptionsPerGroup, remaining)
 		for _, entry := range entries[:limit] {
-			_, reason := cat.runnable(entry.Key, role.Role(spec.Name))
+			_, reason := cat.runnable(entry.Key, specpkg.Role(spec.Name))
 			options = append(options, primitives.ComboboxOption{Value: entry.Key, Label: entry.Key, Meta: assignmentOptionMeta(entry, reason), Group: group})
 		}
 		hidden += len(entries) - limit

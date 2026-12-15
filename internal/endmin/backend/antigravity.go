@@ -12,19 +12,17 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
 	// antigravityRuntimeKey is the runtime key shared by every antigravity
 	// provider. One agy CLI subprocess serves every Antigravity model, so
 	// switching models is a session change, not a runtime change.
-	antigravityRuntimeKey = modelconfig.ProviderAntigravity
+	antigravityRuntimeKey = specpkg.ProviderAntigravity
 
 	// antigravityProviderName labels the Antigravity runtime in user-facing text.
-	antigravityProviderName = agycatalog.AgyProviderName
+	antigravityProviderName = specpkg.AgyProviderName
 
 	// defaultAgyCommand is the executable used when neither the backend nor the
 	// provider names one.
@@ -48,8 +46,8 @@ const (
 // agent profile and runs unattended workers as agy print subprocesses.
 type antigravityBackend struct {
 	name     string
-	provider modelconfig.Provider
-	cfg      modelconfig.Config
+	provider specpkg.Provider
+	cfg      specpkg.ModelConfig
 	policy   Policy
 	agyPath  string
 	runner   CommandRunner
@@ -57,12 +55,12 @@ type antigravityBackend struct {
 	// can answer without touching the machine.
 	lookPath func(string) (string, error)
 	// catalogFunc, when set, replaces agy model discovery.
-	catalogFunc func(context.Context) ([]ports.Model, error)
+	catalogFunc func(context.Context) ([]specpkg.Model, error)
 
 	// catalog lazily builds the cached agy model listing. It is only used when
 	// catalogFunc is nil.
 	catalogOnce sync.Once
-	catalog     *agycatalog.AgyCatalog
+	catalog     *specpkg.AgyCatalog
 }
 
 var _ Backend = (*antigravityBackend)(nil)
@@ -71,8 +69,8 @@ var _ Backend = (*antigravityBackend)(nil)
 // and agyPath may be empty, in which case a real agy subprocess is used.
 func newAntigravityBackend(
 	name string,
-	provider modelconfig.Provider,
-	cfg modelconfig.Config,
+	provider specpkg.Provider,
+	cfg specpkg.ModelConfig,
 	policy Policy,
 	agyPath string,
 	runner CommandRunner,
@@ -139,7 +137,7 @@ func (b *antigravityBackend) lookup() (string, error) {
 // Models lists this provider's Antigravity models. A catalog function wins, then
 // the cached agy listing, which caches successes for ten minutes and errors for
 // thirty seconds. Every returned model belongs to this provider.
-func (b *antigravityBackend) Models(ctx context.Context) ([]ports.Model, error) {
+func (b *antigravityBackend) Models(ctx context.Context) ([]specpkg.Model, error) {
 	if ok, _ := b.allowed(); !ok {
 		return nil, nil
 	}
@@ -150,7 +148,7 @@ func (b *antigravityBackend) Models(ctx context.Context) ([]ports.Model, error) 
 		}
 		return b.stamp(models), nil
 	}
-	b.catalogOnce.Do(func() { b.catalog = agycatalog.NewAgyCatalog(agyCatalogRunner{backend: b}) })
+	b.catalogOnce.Do(func() { b.catalog = specpkg.NewAgyCatalog(agyCatalogRunner{backend: b}) })
 	models, err := b.catalog.Models(ctx)
 	if err != nil {
 		return nil, err
@@ -160,12 +158,12 @@ func (b *antigravityBackend) Models(ctx context.Context) ([]ports.Model, error) 
 
 // stamp makes every model record belong to this provider, naming it when the
 // source left the name empty.
-func (b *antigravityBackend) stamp(models []ports.Model) []ports.Model {
-	out := make([]ports.Model, 0, len(models))
+func (b *antigravityBackend) stamp(models []specpkg.Model) []specpkg.Model {
+	out := make([]specpkg.Model, 0, len(models))
 	seen := make(map[string]bool, len(models))
 	for _, model := range models {
 		id := strings.TrimSpace(model.ID)
-		if id == "" || modelconfig.IsPattern(id) || seen[id] {
+		if id == "" || specpkg.IsPattern(id) || seen[id] {
 			continue
 		}
 		seen[id] = true
@@ -188,7 +186,7 @@ func (b *antigravityBackend) Runnable(_ context.Context, modelID string) (bool, 
 	if ok, why := b.allowed(); !ok {
 		return false, why
 	}
-	if modelconfig.IsPattern(modelID) {
+	if specpkg.IsPattern(modelID) {
 		return false, "model " + modelID + " is a pattern, not a model"
 	}
 	if _, err := b.lookup(); err != nil {
@@ -332,13 +330,13 @@ type agyCatalogRunner struct {
 
 // RunCommand runs agy models through the backend's runner so a configured agy
 // path and an injected test runner both apply to discovery.
-func (r agyCatalogRunner) RunCommand(ctx context.Context, _ string, args []string) (agycatalog.CommandOutput, error) {
+func (r agyCatalogRunner) RunCommand(ctx context.Context, _ string, args []string) (specpkg.CommandOutput, error) {
 	runner := r.backend.runner
 	if runner == nil {
 		runner = agyExecRunner{}
 	}
 	stdout, stderr, err := runner.Run(ctx, r.backend.command(), args, "", "")
-	out := agycatalog.CommandOutput{Stdout: stdout, Stderr: stderr}
+	out := specpkg.CommandOutput{Stdout: stdout, Stderr: stderr}
 	if code, ok := exitCode(err); ok {
 		out.Code = code
 	}

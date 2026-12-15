@@ -2,10 +2,9 @@ package engine
 
 import (
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"io/fs"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 type storeFiles struct {

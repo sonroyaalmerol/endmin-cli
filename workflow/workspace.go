@@ -13,8 +13,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyagent"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 const (
@@ -131,8 +131,8 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 	stage, label := h.stageInfo()
 	allowed := h.ActiveTools()
 	reason := fmt.Sprintf("%s: %s", llm.ErrPathEscape.Error(), path)
-	next := endminworkflow.NextStep(name, stage, allowed)
-	return workspaceSet{}, endminworkflow.Guidance(llm.ErrPathEscape, label, reason, allowed, next)
+	next := workflow.NextStep(name, stage, allowed)
+	return workspaceSet{}, workflow.Guidance(llm.ErrPathEscape, label, reason, allowed, next)
 }
 
 var outsideReadTools = []string{llm.ReadToolName, llm.ReadFileToolName, llm.ListToolName}
@@ -146,7 +146,7 @@ func (h *Host) outsideAllowed(name, resolved string) bool {
 
 func (h *Host) outsideReadable(resolved string) bool {
 	stage, _ := h.stageInfo()
-	if stage != endminworkflow.StageResearch {
+	if stage != workflow.StageResearch {
 		return false
 	}
 	if h.agentRoot != "" && basepkg.Within(h.agentRoot, resolved) {

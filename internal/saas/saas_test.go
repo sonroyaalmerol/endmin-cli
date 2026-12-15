@@ -17,9 +17,9 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/accounts"
 	"github.com/sonroyaalmerol/endmin-cli/internal/agyoauth"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/oidcauth"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const envSentinel = "ENDMIN_SAAS_ENV_SENTINEL"
@@ -284,7 +284,7 @@ func TestAntigravityOffDisablesTheBackend(t *testing.T) {
 	}
 	entry.inflight.Add(-1)
 	defer m.Evict(user.ID)
-	policy := entry.tenant.Core.Registry(modelconfig.Config{}).Policy()
+	policy := entry.tenant.Core.Registry(specpkg.ModelConfig{}).Policy()
 	if !policy.DisableAntigravity {
 		t.Fatal("antigravity is not disabled for an off-mode tenant")
 	}
@@ -294,7 +294,7 @@ func TestAntigravityOffDisablesTheBackend(t *testing.T) {
 	if entry.tenant.Spec.Antigravity != AntigravityOff {
 		t.Fatalf("mode = %q", entry.tenant.Spec.Antigravity)
 	}
-	if _, _, err := entry.tenant.Core.Registry(modelconfig.Config{}).Resolve("antigravity/some-model"); err == nil {
+	if _, _, err := entry.tenant.Core.Registry(specpkg.ModelConfig{}).Resolve("antigravity/some-model"); err == nil {
 		t.Fatal("an off-mode tenant still resolves antigravity models")
 	}
 }
@@ -311,8 +311,8 @@ func TestEveryTenantDisablesACP(t *testing.T) {
 			}
 			entry.inflight.Add(-1)
 			defer m.Evict(user.ID)
-			cfg := modelconfig.Config{Providers: map[string]modelconfig.Provider{
-				"tenant-agent": {Kind: modelconfig.ProviderKindACP, Command: "/bin/sh"},
+			cfg := specpkg.ModelConfig{Providers: map[string]specpkg.Provider{
+				"tenant-agent": {Kind: specpkg.ProviderKindACP, Command: "/bin/sh"},
 			}}
 			registry := entry.tenant.Core.Registry(cfg)
 			if !registry.Policy().DisableACP {
@@ -1029,7 +1029,7 @@ func TestTenantRegistryTreatsEveryKindAsAModel(t *testing.T) {
 	}
 	entry.inflight.Add(-1)
 	defer m.Evict(user.ID)
-	cfg := modelconfig.Config{Providers: map[string]modelconfig.Provider{
+	cfg := specpkg.ModelConfig{Providers: map[string]specpkg.Provider{
 		"local-api": {BaseURL: "https://api.example.test/v1", APIKeyEnv: "LOCAL_API_KEY"},
 	}}
 	registry := entry.tenant.Core.Registry(cfg)
@@ -1037,7 +1037,7 @@ func TestTenantRegistryTreatsEveryKindAsAModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if apiBackend.Kind() != modelconfig.ProviderKindAPI {
+	if apiBackend.Kind() != specpkg.ProviderKindAPI {
 		t.Fatalf("kind = %q, want api", apiBackend.Kind())
 	}
 	if ref.Provider != "local-api" || ref.ID != "some-model" {
@@ -1047,15 +1047,15 @@ func TestTenantRegistryTreatsEveryKindAsAModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if antigravityBackend.Kind() != modelconfig.ProviderKindAntigravity {
+	if antigravityBackend.Kind() != specpkg.ProviderKindAntigravity {
 		t.Fatalf("kind = %q, want antigravity", antigravityBackend.Kind())
 	}
-	if ref.Provider != modelconfig.ProviderAntigravity || ref.ID != "some-model" {
+	if ref.Provider != specpkg.ProviderAntigravity || ref.ID != "some-model" {
 		t.Fatalf("ref = %+v", ref)
 	}
 	if _, ref, err := registry.Resolve("some-model"); err != nil {
 		t.Fatalf("Resolve bare id: %v", err)
-	} else if ref.Provider != modelconfig.ProviderAntigravity {
+	} else if ref.Provider != specpkg.ProviderAntigravity {
 		t.Fatalf("bare id provider = %q, want antigravity", ref.Provider)
 	}
 }

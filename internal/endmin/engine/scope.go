@@ -8,9 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -35,9 +34,9 @@ type scopeTurnState struct {
 	drifts   int
 }
 
-func (e *Engine) scopeTurnBlock(ctx context.Context, marker ports.Marker, ev ToolCallEvent) *workflow.Block {
+func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev ToolCallEvent) *workflow.Block {
 	cfg := e.cfg.Models.ScopeConfig()
-	if e.cfg.ScopeTurn == nil || cfg.Mode == modelconfig.ScopeOff || fastBreakerAllowed(ev.ToolName) {
+	if e.cfg.ScopeTurn == nil || cfg.Mode == spec.ScopeOff || fastBreakerAllowed(ev.ToolName) {
 		return nil
 	}
 	calls, due := e.recordScopeCall(marker, ev, cfg.EveryTurns)
@@ -61,18 +60,18 @@ func (e *Engine) scopeTurnBlock(ctx context.Context, marker ports.Marker, ev Too
 		reason = "the agent left the stage work"
 	}
 	steer := fmt.Sprintf(workflow.ErrScopeDriftFmt, label, reason)
-	e.host.Notify(ports.LevelWarning, fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, reason))
+	e.host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, reason))
 	if !e.recordScopeDrift(marker, cfg.Mode) {
-		e.host.SendUserMessage(steer, ports.SendOpts{DeliverAs: DeliverAsSteer})
+		e.host.SendUserMessage(steer, spec.SendOpts{DeliverAs: DeliverAsSteer})
 		return nil
 	}
 	if err := e.reviseStage(marker, reason); err != nil {
-		e.host.Notify(ports.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
 	}
 	return &workflow.Block{Block: true, Reason: steer}
 }
 
-func (e *Engine) recordScopeCall(marker ports.Marker, ev ToolCallEvent, every int) (string, bool) {
+func (e *Engine) recordScopeCall(marker spec.Marker, ev ToolCallEvent, every int) (string, bool) {
 	entry := scopeCallEntry(ev)
 	e.scopeMu.Lock()
 	defer e.scopeMu.Unlock()
@@ -108,9 +107,9 @@ func (e *Engine) recordScopeCall(marker ports.Marker, ev ToolCallEvent, every in
 	return strings.Join(st.calls, "\n"), true
 }
 
-func (e *Engine) scopeTurnUsage(marker ports.Marker) {
+func (e *Engine) scopeTurnUsage(marker spec.Marker) {
 	cfg := e.cfg.Models.ScopeConfig()
-	if e.cfg.ScopeTurn == nil || cfg.Mode == modelconfig.ScopeOff {
+	if e.cfg.ScopeTurn == nil || cfg.Mode == spec.ScopeOff {
 		return
 	}
 	e.scopeMu.Lock()
@@ -134,25 +133,25 @@ func (st *scopeTurnState) advanceTurn(every int) {
 	st.due = true
 }
 
-func (e *Engine) resetScopeDrift(marker ports.Marker) {
+func (e *Engine) resetScopeDrift(marker spec.Marker) {
 	e.scopeMu.Lock()
 	defer e.scopeMu.Unlock()
 	e.scopeState(marker).drifts = 0
 }
 
-func (e *Engine) recordScopeDrift(marker ports.Marker, mode string) bool {
+func (e *Engine) recordScopeDrift(marker spec.Marker, mode string) bool {
 	e.scopeMu.Lock()
 	defer e.scopeMu.Unlock()
 	st := e.scopeState(marker)
 	st.drifts++
-	if mode != modelconfig.ScopeEnforce || st.drifts < scopeDriftLimit {
+	if mode != spec.ScopeEnforce || st.drifts < scopeDriftLimit {
 		return false
 	}
 	st.drifts = 0
 	return true
 }
 
-func (e *Engine) scopeState(marker ports.Marker) *scopeTurnState {
+func (e *Engine) scopeState(marker spec.Marker) *scopeTurnState {
 	if e.scopeTurns == nil {
 		e.scopeTurns = map[string]*scopeTurnState{}
 	}

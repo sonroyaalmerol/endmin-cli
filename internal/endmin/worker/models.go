@@ -6,32 +6,29 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
-func WorkerModels(ctx context.Context, cfg modelconfig.Config, agentDir string, secrets llm.SecretSource) ([]ports.Model, error) {
+func WorkerModels(ctx context.Context, cfg spec.ModelConfig, agentDir string, secrets llm.SecretSource) ([]spec.Model, error) {
 	return workerModelsFor(ctx, cfg, newRegistry(cfg, agentDir, secrets))
 }
 
-func newRegistry(cfg modelconfig.Config, agentDir string, secrets llm.SecretSource) *backend.Registry {
+func newRegistry(cfg spec.ModelConfig, agentDir string, secrets llm.SecretSource) *backend.Registry {
 	return backend.NewRegistry(backend.Deps{Config: cfg, AgentDir: agentDir, Secrets: secrets})
 }
 
-func workerModelsFor(ctx context.Context, cfg modelconfig.Config, reg *backend.Registry) ([]ports.Model, error) {
+func workerModelsFor(ctx context.Context, cfg spec.ModelConfig, reg *backend.Registry) ([]spec.Model, error) {
 	runnable := reg.Runnable(ctx)
 	var keys []string
-	for _, r := range role.All {
+	for _, r := range spec.AllRoles {
 		keys = append(keys, cfg.Chain(r)...)
 	}
 	seen := make(map[string]bool, len(keys))
-	models := make([]ports.Model, 0, len(keys))
+	models := make([]spec.Model, 0, len(keys))
 	for _, key := range keys {
 		provider, id, paired := strings.Cut(key, "/")
-		if !paired || provider == "" || id == "" || seen[key] || modelconfig.IsPattern(key) {
+		if !paired || provider == "" || id == "" || seen[key] || spec.IsPattern(key) {
 			continue
 		}
 		if ok, _ := runnable(key); !ok {
@@ -42,10 +39,10 @@ func workerModelsFor(ctx context.Context, cfg modelconfig.Config, reg *backend.R
 			continue
 		}
 		seen[key] = true
-		models = append(models, ports.Model{Provider: provider, ID: id})
+		models = append(models, spec.Model{Provider: provider, ID: id})
 	}
 	if len(models) == 0 {
-		return nil, errors.New(ErrNoWorkerModels + inventory.WorkerHint)
+		return nil, errors.New(ErrNoWorkerModels + llm.InventoryWorkerHint)
 	}
 	return models, nil
 }

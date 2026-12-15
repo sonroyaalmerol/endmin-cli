@@ -4,7 +4,7 @@ import (
 	"io/fs"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/assets"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func codingType() Type {
@@ -12,7 +12,7 @@ func codingType() Type {
 		Name:  TypeCoding,
 		Title: "Coding",
 		SystemPrompt: func() (string, error) {
-			data, err := fs.ReadFile(assets.Files(), SystemPromptAsset)
+			data, err := fs.ReadFile(workflow.AssetFiles(), SystemPromptAsset)
 			if err != nil {
 				return "", err
 			}

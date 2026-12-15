@@ -14,9 +14,7 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/knowledge"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/vfs"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -29,7 +27,7 @@ var recoveryNoteRe = regexp.MustCompile(`^recovery-\d+\.md$`)
 
 type Store struct {
 	AgentDir string
-	FS       *vfs.FS
+	FS       *VFS
 
 	db      *base.DB
 	dbPath  string
@@ -58,7 +56,7 @@ func Open(agentDir string) (Store, error) {
 	if err != nil {
 		return Store{}, err
 	}
-	fsys, err := vfs.New(db, filepath.Join(abs, "workflows", "workflow"), assetFS(), knowledge.NewOverlay(db))
+	fsys, err := NewVFS(db, filepath.Join(abs, "workflows", "workflow"), assetFS(), NewKnowledgeOverlay(db))
 	if err != nil {
 		return Store{}, errors.Join(err, releaseDB(dbPath))
 	}
@@ -119,7 +117,7 @@ func (s Store) WriteFile(path string, data []byte, perm fs.FileMode) error {
 		return err
 	}
 	if !s.FS.Contains(path) {
-		return vfs.ErrOutside
+		return ErrVFSOutside
 	}
 	return s.FS.WriteFile(path, data, perm)
 }
@@ -129,7 +127,7 @@ func (s Store) AppendFile(path string, data []byte, perm fs.FileMode) error {
 		return err
 	}
 	if !s.FS.Contains(path) {
-		return vfs.ErrOutside
+		return ErrVFSOutside
 	}
 	return s.FS.AppendFile(path, data, perm)
 }
@@ -139,7 +137,7 @@ func (s Store) CreateExclusive(path string, data []byte, perm fs.FileMode) error
 		return err
 	}
 	if !s.FS.Contains(path) {
-		return vfs.ErrOutside
+		return ErrVFSOutside
 	}
 	return s.FS.CreateExclusive(path, data, perm)
 }
@@ -149,7 +147,7 @@ func (s Store) Remove(path string) error {
 		return err
 	}
 	if !s.FS.Contains(path) {
-		return vfs.ErrOutside
+		return ErrVFSOutside
 	}
 	return s.FS.Remove(path)
 }
@@ -169,7 +167,7 @@ func (s Store) ReadDir(path string) ([]fs.DirEntry, error) {
 		return nil, err
 	}
 	if !s.FS.Contains(path) {
-		return nil, vfs.ErrOutside
+		return nil, ErrVFSOutside
 	}
 	return s.FS.ReadDir(path)
 }
@@ -187,7 +185,7 @@ func (s Store) ready() error {
 		if s.openErr != nil {
 			return s.openErr
 		}
-		return vfs.ErrNoStore
+		return ErrVFSNoStore
 	}
 	return nil
 }
@@ -350,7 +348,7 @@ func (s Store) UpdateState(id string, patch func(*State)) (_ State, err error) {
 	return cur, nil
 }
 
-func (s Store) AssertActive(marker ports.Marker, sessionID string) (State, error) {
+func (s Store) AssertActive(marker spec.Marker, sessionID string) (State, error) {
 	saved, err := s.ReadState(marker.ID)
 	if err != nil {
 		return State{}, err

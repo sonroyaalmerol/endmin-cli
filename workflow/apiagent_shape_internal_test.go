@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 func TestBridgeCallRecognizesAPIAgentToolUpdates(t *testing.T) {

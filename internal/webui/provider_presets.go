@@ -4,10 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"net/url"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 )
 
 type providerPreset struct {
@@ -25,16 +24,16 @@ type providerPreset struct {
 }
 
 var providerPresetTable = []providerPreset{
-	{ID: "openai", Label: "OpenAI", Name: modelconfig.ProviderOpenAI, Builtin: true, KeyURL: "https://platform.openai.com/api-keys", Suggest: []string{"gpt-5", "gpt-4.1", "gpt-4o"}},
+	{ID: "openai", Label: "OpenAI", Name: spec.ProviderOpenAI, Builtin: true, KeyURL: "https://platform.openai.com/api-keys", Suggest: []string{"gpt-5", "gpt-4.1", "gpt-4o"}},
 	{ID: "anthropic", Label: "Anthropic", Name: "anthropic", BaseURL: "https://api.anthropic.com/v1/", KeyURL: "https://console.anthropic.com/settings/keys", Tools: true, Suggest: []string{"claude-sonnet-4-5", "claude-sonnet-4", "claude-3-7-sonnet"}},
 	{ID: "gemini", Label: "Google Gemini", Name: "gemini", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai/", KeyURL: "https://aistudio.google.com/apikey", Tools: true, Suggest: []string{"gemini-2.5-pro", "gemini-2.5-flash"}},
-	{ID: "openrouter", Label: "OpenRouter", Name: modelconfig.ProviderOpenRouter, Builtin: true, KeyURL: "https://openrouter.ai/keys", Suggest: []string{"claude-sonnet-4.5", "gpt-5"}},
-	{ID: "deepseek", Label: "DeepSeek", Name: modelconfig.ProviderDeepSeek, Builtin: true, KeyURL: "https://platform.deepseek.com/api_keys", Suggest: []string{"deepseek-chat"}},
+	{ID: "openrouter", Label: "OpenRouter", Name: spec.ProviderOpenRouter, Builtin: true, KeyURL: "https://openrouter.ai/keys", Suggest: []string{"claude-sonnet-4.5", "gpt-5"}},
+	{ID: "deepseek", Label: "DeepSeek", Name: spec.ProviderDeepSeek, Builtin: true, KeyURL: "https://platform.deepseek.com/api_keys", Suggest: []string{"deepseek-chat"}},
 	{ID: "groq", Label: "Groq", Name: "groq", BaseURL: "https://api.groq.com/openai/v1", KeyURL: "https://console.groq.com/keys", Tools: true, Suggest: []string{"llama-3.3-70b", "llama-3.1-8b"}},
 	{ID: "mistral", Label: "Mistral", Name: "mistral", BaseURL: "https://api.mistral.ai/v1", KeyURL: "https://console.mistral.ai/api-keys/", Tools: true, Suggest: []string{"mistral-large-latest", "mistral-small-latest"}},
-	{ID: modelconfig.ProviderZAI, Label: "Z.ai", Name: modelconfig.ProviderZAI, Builtin: true, KeyURL: "https://z.ai/manage-apikey/apikey-list", Suggest: []string{"glm-5", "glm-4.6"}},
-	{ID: modelconfig.ProviderOllamaCloud, Label: "Ollama Cloud", Name: modelconfig.ProviderOllamaCloud, Builtin: true, KeyURL: "https://ollama.com/settings/keys", Suggest: []string{"kimi-k2", "deepseek-v3"}},
-	{ID: modelconfig.ProviderOpenCodeGo, Label: "OpenCode Go", Name: modelconfig.ProviderOpenCodeGo, Builtin: true, Suggest: []string{"glm-5"}},
+	{ID: spec.ProviderZAI, Label: "Z.ai", Name: spec.ProviderZAI, Builtin: true, KeyURL: "https://z.ai/manage-apikey/apikey-list", Suggest: []string{"glm-5", "glm-4.6"}},
+	{ID: spec.ProviderOllamaCloud, Label: "Ollama Cloud", Name: spec.ProviderOllamaCloud, Builtin: true, KeyURL: "https://ollama.com/settings/keys", Suggest: []string{"kimi-k2", "deepseek-v3"}},
+	{ID: spec.ProviderOpenCodeGo, Label: "OpenCode Go", Name: spec.ProviderOpenCodeGo, Builtin: true, Suggest: []string{"glm-5"}},
 	{ID: "ollama-local", Label: "Ollama (this machine)", Name: "ollama", BaseURL: "http://localhost:11434/v1", OperatorOnly: true, Suggest: []string{"llama3.3", "qwen3"}},
 	{ID: "custom", Label: "Other (OpenAI-compatible)", Name: "", Custom: true},
 }
@@ -54,14 +53,14 @@ func (s *Server) presetBaseURL(preset providerPreset) string {
 	}
 	if s.opts.Settings != nil {
 		if cfg, err := s.opts.Settings.ModelConfig(); err == nil {
-			if provider, ok := modelconfig.LookupProvider(cfg.Providers, preset.Name); ok {
+			if provider, ok := spec.LookupProvider(cfg.Providers, preset.Name); ok {
 				if baseURL := strings.TrimSpace(provider.BaseURL); baseURL != "" {
 					return strings.TrimRight(baseURL, "/")
 				}
 			}
 		}
 	}
-	if provider, ok := modelconfig.LookupProvider(nil, preset.Name); ok {
+	if provider, ok := spec.LookupProvider(nil, preset.Name); ok {
 		if baseURL := strings.TrimSpace(provider.BaseURL); baseURL != "" {
 			return strings.TrimRight(baseURL, "/")
 		}
@@ -107,7 +106,7 @@ func (s *Server) resolvePreset(form url.Values) (string, string, providerPreset,
 	}
 	if preset.Custom {
 		name := strings.TrimSpace(form.Get("name"))
-		if err := modelconfig.CheckProviderName(name); err != nil {
+		if err := spec.CheckProviderName(name); err != nil {
 			return "", "", preset, fmt.Errorf("Provider name: %w", err)
 		}
 		baseURL := strings.TrimSpace(form.Get("baseURL"))

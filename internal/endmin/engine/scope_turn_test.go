@@ -10,9 +10,9 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/endmintest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/engine"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type scopeTurnCall struct {
@@ -63,7 +63,7 @@ func (f *fakeScopeTurn) setDrift(drift bool) {
 func (e *env) scopeTurnEnv(turn engine.ScopeTurn, mode string, every int) {
 	e.t.Helper()
 	models := e.withLLM(endmintest.TestPrefs())
-	models.Scope = &modelconfig.Scope{Mode: mode, EveryTurns: every}
+	models.Scope = &spec.ScopeConfig{Mode: mode, EveryTurns: every}
 	e.engine = engine.New(e.fake, e.runner, llm.DefaultDoer(), engine.Config{
 		AgentDir:  e.agentDir,
 		Models:    models,
@@ -98,7 +98,7 @@ func (e *env) scopeCheck(n int) *workflow.Block {
 func TestScopeTurnIsSkippedWhenOff(t *testing.T) {
 	e := newEnv(t)
 	turn := &fakeScopeTurn{drift: true, reason: "edits project source"}
-	e.scopeTurnEnv(turn, modelconfig.ScopeOff, 1)
+	e.scopeTurnEnv(turn, spec.ScopeOff, 1)
 	e.startResearch(startPrompt)
 	before := len(e.messages())
 	for i := range 8 {
@@ -118,7 +118,7 @@ func TestScopeTurnIsSkippedWhenOff(t *testing.T) {
 func TestScopeTurnCountsDuplicateCallsOnce(t *testing.T) {
 	e := newEnv(t)
 	turn := &fakeScopeTurn{}
-	e.scopeTurnEnv(turn, modelconfig.ScopeWarn, 1)
+	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
 	e.startResearch(startPrompt)
 	e.scopeCall("./a")
 	e.scopeCall("./a")
@@ -147,7 +147,7 @@ func TestScopeTurnCountsDuplicateCallsOnce(t *testing.T) {
 func TestScopeTurnCountsCallsWithDistinctIDs(t *testing.T) {
 	e := newEnv(t)
 	turn := &fakeScopeTurn{}
-	e.scopeTurnEnv(turn, modelconfig.ScopeWarn, 1)
+	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
 	e.startResearch(startPrompt)
 	e.scopeCallID("./a", "x1")
 	e.scopeCallID("./a", "x2")
@@ -164,7 +164,7 @@ func TestScopeTurnCountsCallsWithDistinctIDs(t *testing.T) {
 func TestScopeTurnCountsCallsWithTheSameIDOnce(t *testing.T) {
 	e := newEnv(t)
 	turn := &fakeScopeTurn{}
-	e.scopeTurnEnv(turn, modelconfig.ScopeWarn, 1)
+	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
 	e.startResearch(startPrompt)
 	e.scopeCallID("./a", "x1")
 	e.scopeCallID("./a", "x1")
@@ -181,7 +181,7 @@ func TestScopeTurnCountsCallsWithTheSameIDOnce(t *testing.T) {
 func TestScopeTurnCountsCallsWithoutIDsOnce(t *testing.T) {
 	e := newEnv(t)
 	turn := &fakeScopeTurn{}
-	e.scopeTurnEnv(turn, modelconfig.ScopeWarn, 1)
+	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
 	e.startResearch(startPrompt)
 	e.scopeCall("./a")
 	e.scopeCall("./a")
@@ -198,7 +198,7 @@ func TestScopeTurnCountsCallsWithoutIDsOnce(t *testing.T) {
 func TestScopeTurnCountsToolUsingTurns(t *testing.T) {
 	e := newEnv(t)
 	turn := &fakeScopeTurn{}
-	e.scopeTurnEnv(turn, modelconfig.ScopeWarn, 2)
+	e.scopeTurnEnv(turn, spec.ScopeWarn, 2)
 	e.startResearch(startPrompt)
 	e.scopeUsage()
 	e.scopeUsage()
@@ -237,7 +237,7 @@ func TestScopeTurnCountsToolUsingTurns(t *testing.T) {
 func TestScopeTurnFallsBackToToolCalls(t *testing.T) {
 	e := newEnv(t)
 	turn := &fakeScopeTurn{}
-	e.scopeTurnEnv(turn, modelconfig.ScopeWarn, 1)
+	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
 	e.startResearch(startPrompt)
 	for i := range 3 {
 		e.scopeCall(fmt.Sprintf("./p%d", i))
@@ -254,7 +254,7 @@ func TestScopeTurnFallsBackToToolCalls(t *testing.T) {
 func TestScopeTurnWarnsAndSteersOnDrift(t *testing.T) {
 	e := newEnv(t)
 	turn := &fakeScopeTurn{drift: true, reason: "edits the project source in Design"}
-	e.scopeTurnEnv(turn, modelconfig.ScopeWarn, 1)
+	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
 	id := e.startResearch(startPrompt)
 	if block := e.scopeCheck(1); block != nil {
 		t.Fatalf("warn mode must not block a call: %+v", block)
@@ -279,7 +279,7 @@ func TestScopeTurnWarnsAndSteersOnDrift(t *testing.T) {
 func TestScopeTurnEnforcesAfterTwoConsecutiveDrifts(t *testing.T) {
 	e := newEnv(t)
 	turn := &fakeScopeTurn{drift: true, reason: "rewrites the plan in Execute"}
-	e.scopeTurnEnv(turn, modelconfig.ScopeEnforce, 1)
+	e.scopeTurnEnv(turn, spec.ScopeEnforce, 1)
 	id := e.startResearch(startPrompt)
 	label := workflow.Stages[workflow.StageResearch].Label
 	if block := e.scopeCheck(1); block != nil {
@@ -308,7 +308,7 @@ func TestScopeTurnEnforcesAfterTwoConsecutiveDrifts(t *testing.T) {
 func TestScopeTurnResetsDriftOnInScopeVerdict(t *testing.T) {
 	e := newEnv(t)
 	turn := &fakeScopeTurn{drift: true, reason: "advances the stage early"}
-	e.scopeTurnEnv(turn, modelconfig.ScopeEnforce, 1)
+	e.scopeTurnEnv(turn, spec.ScopeEnforce, 1)
 	id := e.startResearch(startPrompt)
 	if block := e.scopeCheck(1); block != nil {
 		t.Fatalf("the first drift must steer: %+v", block)
@@ -338,7 +338,7 @@ func TestScopeTurnResetsDriftOnInScopeVerdict(t *testing.T) {
 func TestScopeTurnErrorsLeaveTheAgentAlone(t *testing.T) {
 	e := newEnv(t)
 	turn := &fakeScopeTurn{err: context.DeadlineExceeded}
-	e.scopeTurnEnv(turn, modelconfig.ScopeWarn, 1)
+	e.scopeTurnEnv(turn, spec.ScopeWarn, 1)
 	e.startResearch(startPrompt)
 	before := len(e.messages())
 	if block := e.scopeCheck(1); block != nil {

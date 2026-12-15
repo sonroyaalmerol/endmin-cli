@@ -8,11 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/worker"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // backendRunner adapts the worker's test runner to the narrow command runner
@@ -27,7 +25,7 @@ func (r backendRunner) Run(ctx context.Context, name string, args []string, cwd 
 
 // noAntigravityDeps wires the run registry with a policy that refuses every
 // antigravity provider, the way core.WithoutAntigravity() does for a real run.
-func noAntigravityDeps(e *env, models modelconfig.Config) worker.Deps {
+func noAntigravityDeps(e *env, models spec.ModelConfig) worker.Deps {
 	deps := e.deps(models)
 	deps.Registry = backend.NewRegistry(backend.Deps{
 		Config: deps.Config.Models,
@@ -39,8 +37,8 @@ func noAntigravityDeps(e *env, models modelconfig.Config) worker.Deps {
 
 func TestNoAntigravitySkipsTheAgyInventory(t *testing.T) {
 	e := newEnv(t)
-	cfg := modelconfig.Config{Roles: map[role.Role][]string{
-		role.Reviewer: {"antigravity/gemini-x"},
+	cfg := spec.ModelConfig{Roles: map[spec.Role][]string{
+		spec.Reviewer: {"antigravity/gemini-x"},
 	}}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
@@ -63,8 +61,8 @@ func TestNoAntigravitySkipsTheAgyInventory(t *testing.T) {
 
 func TestNoAntigravityRoutesToTheUserProvider(t *testing.T) {
 	e := newEnv(t)
-	cfg := modelconfig.Config{Roles: map[role.Role][]string{
-		role.Reviewer: {"antigravity/gemini-x", "zai/glm-5.3-flash"},
+	cfg := spec.ModelConfig{Roles: map[spec.Role][]string{
+		spec.Reviewer: {"antigravity/gemini-x", "zai/glm-5.3-flash"},
 	}}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
@@ -100,7 +98,7 @@ func TestNoAntigravityRefusesTheAgyImplementer(t *testing.T) {
 		Prompt: "prompt",
 		Cwd:    e.repo,
 	})
-	if !errors.Is(err, agycatalog.ErrAntigravityDisabled) {
+	if !errors.Is(err, spec.ErrAntigravityDisabled) {
 		t.Fatalf("RunImplementer error = %v, want antigravity disabled", err)
 	}
 	if calls := e.runner.Calls(); len(calls) != 0 {

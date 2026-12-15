@@ -12,17 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/agycatalog"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/backend"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/failover"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/inventory"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/pipeline"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/ports"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/skills"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -38,7 +31,7 @@ const (
 var errStageAttempt = errors.New("worker stage attempt failed")
 
 type Config struct {
-	Models   modelconfig.Config
+	Models   spec.ModelConfig
 	Secrets  llm.SecretSource
 	Skills   SkillSource
 	Env      []string
@@ -46,9 +39,9 @@ type Config struct {
 }
 
 type Deps struct {
-	Host     ports.Host
+	Host     spec.Host
 	Runner   Runner
-	Agy      *agycatalog.AgyCatalog
+	Agy      *spec.AgyCatalog
 	Doer     llm.Doer
 	Store    workflow.Store
 	Config   Config
@@ -76,21 +69,21 @@ type DiscoverParams struct {
 type DiscoverWorker struct {
 	deps     Deps
 	mu       sync.Mutex
-	awaiting map[role.Role]bool
-	ledger   *failover.Ledger
+	awaiting map[spec.Role]bool
+	ledger   *llm.FailoverLedger
 }
 
 func NewDiscoverWorker(deps Deps) *DiscoverWorker {
-	return &DiscoverWorker{deps: deps.withDefaults(), awaiting: map[role.Role]bool{}, ledger: failover.NewLedger(nil)}
+	return &DiscoverWorker{deps: deps.withDefaults(), awaiting: map[spec.Role]bool{}, ledger: llm.NewFailoverLedger(nil)}
 }
 
 func (w *DiscoverWorker) ClearSkipped() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.ledger = failover.NewLedger(nil)
+	w.ledger = llm.NewFailoverLedger(nil)
 }
 
-func (w *DiscoverWorker) failoverLedger() *failover.Ledger {
+func (w *DiscoverWorker) failoverLedger() *llm.FailoverLedger {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.ledger
@@ -127,25 +120,25 @@ func (d Deps) client() *llm.Client {
 	return llm.NewClient(d.Config.Models, llm.KeyResolver{Providers: d.Config.Models.Providers, AgentDir: d.Store.AgentDir, Secrets: d.Config.Secrets}, d.Doer)
 }
 
-func NewAgyCatalog(runner Runner) *agycatalog.AgyCatalog {
-	return agycatalog.NewAgyCatalog(CommandRunner(runner))
+func NewAgyCatalog(runner Runner) *spec.AgyCatalog {
+	return spec.NewAgyCatalog(CommandRunner(runner))
 }
 
 const commandMaxBuffer = 1 << 20
 
-func CommandRunner(runner Runner) agycatalog.CommandRunner {
+func CommandRunner(runner Runner) spec.CommandRunner {
 	if runner == nil {
 		return nil
 	}
-	return agycatalog.CommandFunc(func(ctx context.Context, name string, args []string) (agycatalog.CommandOutput, error) {
-		result, err := runner.Run(ctx, name, args, RunOpts{Timeout: agycatalog.AgyModelsTimeout, MaxBuffer: commandMaxBuffer}, nil)
+	return spec.CommandFunc(func(ctx context.Context, name string, args []string) (spec.CommandOutput, error) {
+		result, err := runner.Run(ctx, name, args, RunOpts{Timeout: spec.AgyModelsTimeout, MaxBuffer: commandMaxBuffer}, nil)
 		if err != nil {
-			return agycatalog.CommandOutput{}, err
+			return spec.CommandOutput{}, err
 		}
 		if result.Killed {
-			return agycatalog.CommandOutput{}, fmt.Errorf("%s %s: timed out", name, strings.Join(args, " "))
+			return spec.CommandOutput{}, fmt.Errorf("%s %s: timed out", name, strings.Join(args, " "))
 		}
-		return agycatalog.CommandOutput{Stdout: result.Stdout, Stderr: result.Stderr, Code: result.Code}, nil
+		return spec.CommandOutput{Stdout: result.Stdout, Stderr: result.Stderr, Code: result.Code}, nil
 	})
 }
 
@@ -168,41 +161,41 @@ func (d Deps) registry() *backend.Registry {
 	})
 }
 
-func (d Deps) inventory(ctx context.Context) inventory.Set {
+func (d Deps) inventory(ctx context.Context) llm.ModelSet {
 	workerModels, workerErr := WorkerModels(ctx, d.Config.Models, d.Store.AgentDir, d.Config.Secrets)
-	var agy []ports.Model
+	var agy []spec.Model
 	var agyErr error
 	if d.registry().Policy().DisableAntigravity {
-		agyErr = agycatalog.ErrAntigravityDisabled
+		agyErr = spec.ErrAntigravityDisabled
 	} else {
 		agy, agyErr = d.Agy.Models(ctx)
 	}
-	workerModels = slices.DeleteFunc(workerModels, func(model ports.Model) bool {
+	workerModels = slices.DeleteFunc(workerModels, func(model spec.Model) bool {
 		return d.Config.Models.Excluded(model.Provider)
 	})
-	if d.registry().Policy().DisableAntigravity || d.Config.Models.Excluded(modelconfig.DriverProvider) {
+	if d.registry().Policy().DisableAntigravity || d.Config.Models.Excluded(spec.DriverProvider) {
 		agy = nil
 	}
-	return inventory.NewSet(workerModels, workerErr, agy, agyErr)
+	return llm.NewModelSet(workerModels, workerErr, agy, agyErr)
 }
 
-func (d Deps) runnable(ctx context.Context) failover.Runnable {
+func (d Deps) runnable(ctx context.Context) llm.FailoverRunnable {
 	return d.registry().Runnable(ctx)
 }
 
 func (w *DiscoverWorker) ClearAwaiting() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.awaiting = map[role.Role]bool{}
+	w.awaiting = map[spec.Role]bool{}
 }
 
-func (w *DiscoverWorker) isAwaiting(r role.Role) bool {
+func (w *DiscoverWorker) isAwaiting(r spec.Role) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.awaiting[r]
 }
 
-func (w *DiscoverWorker) addAwaiting(r role.Role) {
+func (w *DiscoverWorker) addAwaiting(r spec.Role) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.awaiting[r] = true
@@ -235,7 +228,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 	runID := params.RunID
 	reviewPaths := params.ReviewPaths
 
-	if (stage == string(role.Reviewer.Spec().Stage) && runID == "") || (runID != "" && (stage == "" || !workflow.ValidRunID(runID))) {
+	if (stage == string(spec.Reviewer.Spec().Stage) && runID == "") || (runID != "" && (stage == "" || !workflow.ValidRunID(runID))) {
 		return ToolResult{}, errText(ErrDiscoverRunID)
 	}
 	cfg := w.deps.Config.Models
@@ -249,11 +242,11 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		requested = model.Key()
 	}
 	research := researchModel(cfg, requested)
-	workerRole := role.Reviewer
-	if stage == string(role.Scout.Spec().Stage) || stage == "" && (requested != "" && research || requested == "" && len(reviewPaths) == 0) {
-		workerRole = role.Scout
+	workerRole := spec.Reviewer
+	if stage == string(spec.Scout.Spec().Stage) || stage == "" && (requested != "" && research || requested == "" && len(reviewPaths) == 0) {
+		workerRole = spec.Scout
 	}
-	if stage != "" && requested != "" && (workerRole == role.Scout) != research {
+	if stage != "" && requested != "" && (workerRole == spec.Scout) != research {
 		return ToolResult{}, errText(DiscoverModelChoiceText(cfg))
 	}
 	if w.isAwaiting(workerRole) {
@@ -299,7 +292,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			if string(cwdNote) != cwd {
 				return ToolResult{}, errText(ErrRunDifferentDir)
 			}
-			if stage == string(role.Reviewer.Spec().Stage) {
+			if stage == string(spec.Reviewer.Spec().Stage) {
 				note := filepath.Join(run, unmanagedNote, "output", "change.md")
 				if managed {
 					note = store.ArtifactPath(runID, workflow.StageExecute)
@@ -324,21 +317,21 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		committedOnly bool
 		feed          *Feed
 		result        Result
-		handoff       *pipeline.Output
+		handoff       *spec.StageOutput
 	)
 	buildTask := func() (string, error) {
-		skillAccess := skills.AccessRead
-		if workerRole == role.Scout || useReviewer {
-			skillAccess = skills.AccessScoutTool
+		skillAccess := spec.SkillAccessRead
+		if workerRole == spec.Scout || useReviewer {
+			skillAccess = spec.SkillAccessScoutTool
 		}
 		built := base + skillText(skillSel, skillAccess)
-		if workerRole == role.Reviewer {
+		if workerRole == spec.Reviewer {
 			built = AppendReviewEvidence(built, params.Evidence)
 		}
 		switch {
 		case committedOnly:
 			built += CommittedOnlyNote
-		case stage == string(role.Reviewer.Spec().Stage) || (workerRole == role.Reviewer && len(reviewPaths) > 0):
+		case stage == string(spec.Reviewer.Spec().Stage) || (workerRole == spec.Reviewer && len(reviewPaths) > 0):
 			if diff == "" {
 				var err error
 				diff, err = ReviewDiff(ctx, w.deps.Runner, cwd, reviewPaths)
@@ -354,12 +347,12 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		reg := w.deps.registry()
 		b, ref, resolveErr := reg.Resolve(candidate)
 		selected = candidate
-		modelID = modelconfig.AntigravityID(candidate)
-		useReviewer = workerRole == role.Reviewer && resolveErr == nil && b.Kind() == backend.KindAPI
+		modelID = spec.AntigravityID(candidate)
+		useReviewer = workerRole == spec.Reviewer && resolveErr == nil && b.Kind() == backend.KindAPI
 		committedOnly = useReviewer && stage == "" && len(reviewPaths) == 0
 		workerName = WorkerAntigravity
 		switch {
-		case workerRole == role.Scout:
+		case workerRole == spec.Scout:
 			workerName = WorkerDiscovery
 		case useReviewer:
 			workerName = ReviewerWorkerName(candidate)
@@ -369,7 +362,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			return err
 		}
 		workerLabel := LabelReviewer
-		if workerRole == role.Scout {
+		if workerRole == spec.Scout {
 			workerLabel = LabelScout
 		}
 		feed = CreateFeed(host, w.deps.Widgets, workerLabel+" "+modelID, StandaloneLogPath(store.AgentDir, time.Now(), workerRole), onUpdate)
@@ -380,20 +373,20 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			feed.Add(note)
 		}
 		handoff = nil
-		if workerRole == role.Scout || useReviewer {
+		if workerRole == spec.Scout || useReviewer {
 			ref, refErr := modelRef(candidate)
 			if refErr != nil {
 				feed.Finish(feedSummary(refErr, result))
 				return refErr
 			}
-			var scoutOutput *pipeline.Output
+			var scoutOutput *spec.StageOutput
 			result, scoutOutput, err = RunScout(ctx, w.deps.Runner, w.deps.Config, ScoutParams{
 				Client: w.deps.client(),
 				Model:  ref,
 				Task:   task,
 				Cwd:    cwd,
 				Diff:   diff,
-				Review: workerRole == role.Reviewer,
+				Review: workerRole == spec.Reviewer,
 				Feed:   feed,
 				Mount:  w.deps.mount(runID),
 			})
@@ -402,7 +395,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			disabled := reg.Policy().DisableAntigravity
 			if resolveErr != nil {
 				feed.Finish(FeedFailed)
-				return failover.With(failover.Unavailable, resolveErr)
+				return llm.FailoverWith(llm.FailoverUnavailable, resolveErr)
 			}
 			if b.Kind() == backend.KindACP {
 				workerResult, workerErr := b.ExecuteWorker(ctx, backend.WorkerRequest{
@@ -422,20 +415,20 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 					return err
 				}
 				if result.Code != 0 && !result.Killed {
-					if kind := failover.ClassifyText(firstNonEmpty(strings.TrimSpace(result.Stderr), strings.TrimSpace(result.Stdout))); kind != failover.None {
-						return failover.With(kind, errStageAttempt)
+					if kind := llm.FailoverClassifyText(firstNonEmpty(strings.TrimSpace(result.Stderr), strings.TrimSpace(result.Stdout))); kind != llm.FailoverNone {
+						return llm.FailoverWith(kind, errStageAttempt)
 					}
 				}
 				return nil
 			}
 			if disabled {
 				feed.Finish(FeedFailed)
-				return failover.With(failover.Unavailable, agycatalog.ErrAntigravityDisabled)
+				return llm.FailoverWith(llm.FailoverUnavailable, spec.ErrAntigravityDisabled)
 			}
-			schema, ok := pipeline.Lookup(pipeline.StageReview)
+			schema, ok := spec.LookupSchema(spec.StageReview)
 			if !ok {
 				feed.Finish(FeedFailed)
-				return failover.With(failover.Unavailable, errText(ErrAgyNoResult))
+				return llm.FailoverWith(llm.FailoverUnavailable, errText(ErrAgyNoResult))
 			}
 			args := func(prompt string) []string {
 				return []string{
@@ -447,8 +440,8 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 					"--print", prompt + AgyPromptSuffix,
 				}
 			}
-			var output pipeline.Output
-			output, result, err = RunAgyHandoff(ctx, w.deps.Runner, args, task, pipeline.StageReview, schema, RunOpts{Cwd: cwd, Timeout: reviewTimeout, MaxBuffer: reviewMaxBuffer}, JSONLines(NewAgyParser().Parse, feed))
+			var output spec.StageOutput
+			output, result, err = RunAgyHandoff(ctx, w.deps.Runner, args, task, spec.StageReview, schema, RunOpts{Cwd: cwd, Timeout: reviewTimeout, MaxBuffer: reviewMaxBuffer}, JSONLines(NewAgyParser().Parse, feed))
 			if err == nil && result.Code == 0 && !result.Killed {
 				handoff = &output
 			}
@@ -459,13 +452,13 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			return err
 		}
 		if result.Code != 0 && !result.Killed && handoff == nil {
-			if kind := failover.ClassifyText(firstNonEmpty(strings.TrimSpace(result.Stderr), strings.TrimSpace(result.Stdout))); kind != failover.None {
-				return failover.With(kind, errStageAttempt)
+			if kind := llm.FailoverClassifyText(firstNonEmpty(strings.TrimSpace(result.Stderr), strings.TrimSpace(result.Stdout))); kind != llm.FailoverNone {
+				return llm.FailoverWith(kind, errStageAttempt)
 			}
 		}
 		return nil
 	}
-	walked, walkErr := failover.Walk(ctx, failover.WalkOptions{
+	walked, walkErr := llm.FailoverWalk(ctx, llm.FailoverWalkOptions{
 		Slot:     string(workerRole),
 		List:     chain,
 		Runnable: w.deps.runnable(ctx),
@@ -482,7 +475,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			}
 			return ToolResult{}, ctxErr
 		}
-		var exhausted *failover.ExhaustedError
+		var exhausted *llm.FailoverExhaustedError
 		if !errors.As(walkErr, &exhausted) {
 			return ToolResult{}, walkErr
 		}
@@ -498,7 +491,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		}, nil
 	}
 	selected = walked
-	modelID = modelconfig.AntigravityID(selected)
+	modelID = spec.AntigravityID(selected)
 
 	stdout := strings.TrimSpace(result.Stdout)
 	stderr := strings.TrimSpace(result.Stderr)
@@ -509,7 +502,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		code = 0
 	}
 	reviewStop := false
-	if workerRole == role.Reviewer && stage == string(role.Reviewer.Spec().Stage) && handoff != nil {
+	if workerRole == spec.Reviewer && stage == string(spec.Reviewer.Spec().Stage) && handoff != nil {
 		reviewStop = w.deps.Loop.Record(runID, handoff.Outcome) > ReviewChangeLimit
 	}
 
@@ -587,7 +580,7 @@ func firstNonEmpty(values ...string) string {
 type saveStagedOpts struct {
 	runID      string
 	stage      string
-	workerRole role.Role
+	workerRole spec.Role
 	managed    bool
 	run        string
 	cwd        string
@@ -597,7 +590,7 @@ type saveStagedOpts struct {
 	suffix     string
 }
 
-func (w *DiscoverWorker) saveStagedResult(host ports.Host, store workflow.Store, opts saveStagedOpts) (ToolResult, error) {
+func (w *DiscoverWorker) saveStagedResult(host spec.Host, store workflow.Store, opts saveStagedOpts) (ToolResult, error) {
 	run := opts.run
 	if run == "" {
 		_, root, err := store.CreateRun(workflow.CreateRunOpts{Cwd: opts.cwd})
@@ -607,15 +600,15 @@ func (w *DiscoverWorker) saveStagedResult(host ports.Host, store workflow.Store,
 		run = root
 	}
 	folder := StageFolderReview
-	name := string(role.Reviewer.Spec().Stage)
-	if opts.workerRole == role.Scout {
+	name := string(spec.Reviewer.Spec().Stage)
+	if opts.workerRole == spec.Scout {
 		folder = StageFolderDiscover
 		name = findingsName
 	}
 	if opts.managed {
-		if opts.workerRole == role.Scout {
+		if opts.workerRole == spec.Scout {
 			folder = workflow.Stages[workflow.StageResearch].Folder
-			name = role.Scout.String()
+			name = spec.Scout.String()
 		} else {
 			folder = workflow.Stages[workflow.StageExecute].Folder
 		}

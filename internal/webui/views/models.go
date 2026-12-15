@@ -15,8 +15,7 @@ import (
 
 	"github.com/a-h/templ"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/modelconfig"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/role"
+	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
 )
 
@@ -1146,12 +1145,12 @@ type AssignmentSlotSpec struct {
 // task pools that fall back to primary when they carry no chain of their own.
 func AssignmentSlotSpecs() []AssignmentSlotSpec {
 	return []AssignmentSlotSpec{
-		{Name: role.Primary.String(), Label: "Primary", Hint: "Runs the main thread; scoped pools without their own list inherit it."},
-		{Name: role.Scout.String(), Label: "Scout (research)", Hint: "Investigates the repo during research scouting."},
-		{Name: role.Implementer.String(), Label: "Implementer", Hint: "Writes the code for an implementation task."},
-		{Name: role.Reviewer.String(), Label: "Reviewer", Hint: "Reviews a change before it lands."},
-		{Name: role.Compactor.String(), Label: "Compactor", Hint: "Summarizes long runs when the context fills up."},
-		{Name: role.Classifier.String(), Label: "Classifier (scope check)", Hint: "Judges whether a turn stays inside the stage contract."},
+		{Name: specpkg.Primary.String(), Label: "Primary", Hint: "Runs the main thread; scoped pools without their own list inherit it."},
+		{Name: specpkg.Scout.String(), Label: "Scout (research)", Hint: "Investigates the repo during research scouting."},
+		{Name: specpkg.Implementer.String(), Label: "Implementer", Hint: "Writes the code for an implementation task."},
+		{Name: specpkg.Reviewer.String(), Label: "Reviewer", Hint: "Reviews a change before it lands."},
+		{Name: specpkg.Compactor.String(), Label: "Compactor", Hint: "Summarizes long runs when the context fills up."},
+		{Name: specpkg.Classifier.String(), Label: "Classifier (scope check)", Hint: "Judges whether a turn stays inside the stage contract."},
 	}
 }
 
@@ -1191,7 +1190,7 @@ func ConfigModelTextareaAttrs(writable bool) templ.Attributes {
 }
 
 func ConfigModelBuiltins() []ConfigProviderRef {
-	builtins := modelconfig.BuiltinProviders()
+	builtins := specpkg.BuiltinProviders()
 	names := make([]string, 0, len(builtins))
 	for name := range builtins {
 		names = append(names, name)
