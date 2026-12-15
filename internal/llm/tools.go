@@ -628,6 +628,9 @@ type goCheckArgs struct {
 	Run       string   `json:"run,omitempty"`
 	Race      bool     `json:"race,omitempty"`
 	TimeoutMS int      `json:"timeoutMs,omitempty"`
+	// Action stands in for kind: git_inspect names its mode action, and
+	// models carry that name over.
+	Action string `json:"action,omitempty"`
 }
 
 // goCheckTool runs go build, vet or test and reports only what failed, so a
@@ -662,6 +665,9 @@ func goCheckTool(w workspace) Tool {
 }
 
 func goCheckArgv(args goCheckArgs) ([]string, error) {
+	if args.Kind == "" {
+		args.Kind = args.Action
+	}
 	packages := args.Packages
 	if len(packages) == 0 {
 		packages = []string{"./..."}

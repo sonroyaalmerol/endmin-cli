@@ -801,3 +801,14 @@ func TestGoCheckReportFlagsARunPatternThatMatchedNothing(t *testing.T) {
 		t.Fatalf("report when one package ran a test = %q, want a plain pass", some)
 	}
 }
+
+func TestGoCheckTakesActionLikeGitInspect(t *testing.T) {
+	var args goCheckArgs
+	if err := DecodeArgs(json.RawMessage(`{"action":"vet"}`), &args); err != nil {
+		t.Fatalf("go_check with action = %v; want it accepted as kind, the name git_inspect uses", err)
+	}
+	argv, err := goCheckArgv(args)
+	if err != nil || strings.Join(argv, " ") != "go vet ./..." {
+		t.Fatalf("go_check action vet = %v, %v; want go vet ./...", argv, err)
+	}
+}
