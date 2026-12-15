@@ -1,6 +1,6 @@
 //go:build windows
 
-package coding
+package execrun
 
 import (
 	"golang.org/x/sys/windows"

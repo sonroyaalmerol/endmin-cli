@@ -1,6 +1,6 @@
 //go:build linux
 
-package coding
+package execrun
 
 import (
 	"syscall"

@@ -1,15 +1,17 @@
-package coding
+// Package execrun starts local processes for workflows: it streams their
+// output line by line, keeps a bounded tail of each stream, stops a command
+// that goes quiet or overruns its deadline, and kills its whole process tree.
+package execrun
 
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"io"
 	"os"
 	"os/exec"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -21,11 +23,13 @@ const (
 	forceKillDelay  = 3 * time.Second
 )
 
-type ExecRunner struct {
+// Runner runs commands as local processes. Env, when set, replaces the
+// environment the processes inherit; RunOpts.Env adds to it.
+type Runner struct {
 	Env []string
 }
 
-func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts RunOpts, onLine func(string)) (Result, error) {
+func (r Runner) Run(ctx context.Context, name string, args []string, opts adapter.RunOpts, onLine func(string)) (adapter.Result, error) {
 	if onLine == nil {
 		onLine = func(string) {}
 	}
@@ -51,14 +55,14 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return Result{Stderr: err.Error(), Code: 1}, nil
+		return adapter.Result{Stderr: err.Error(), Code: 1}, nil
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		return Result{Stderr: err.Error(), Code: 1}, nil
+		return adapter.Result{Stderr: err.Error(), Code: 1}, nil
 	}
 	if err := cmd.Start(); err != nil {
-		return Result{Stderr: err.Error(), Code: 1}, nil
+		return adapter.Result{Stderr: err.Error(), Code: 1}, nil
 	}
 	tree := attachTree(cmd.Process)
 
@@ -113,7 +117,7 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 	close(reaped)
 	treeErr := errors.Join(signalErr, tree.Close())
 
-	res := Result{
+	res := adapter.Result{
 		Stdout:    state.stdoutText(),
 		Stderr:    state.stderrText(),
 		Killed:    state.killed || runCtx.Err() != nil,
@@ -259,51 +263,6 @@ func pumpTail(rd io.Reader, state *streamState) {
 		}
 		if err != nil {
 			break
-		}
-	}
-}
-
-type agyCollector struct {
-	seen      bool
-	final     map[string]any
-	edits     int
-	malformed bool
-}
-
-func (c *agyCollector) line(line string) {
-	c.seen = true
-	if !strings.HasPrefix(line, "{") {
-		return
-	}
-	var event map[string]any
-	if err := json.Unmarshal([]byte(line), &event); err != nil {
-		c.malformed = true
-		return
-	}
-	if event["event"] == "result" {
-		c.final, _ = event["result"].(map[string]any)
-	}
-	step, _ := event["step_update"].(map[string]any)
-	if step != nil && step["step_type"] == "tool" && step["state"] == "DONE" && implementerEditRe.MatchString(str(step["tool_name"])) {
-		c.edits++
-	}
-}
-
-func (c *agyCollector) fromStdout(stdout string) {
-	if c.seen {
-		return
-	}
-	for line := range strings.SplitSeq(stdout, "\n") {
-		c.line(line)
-	}
-}
-
-func teeLines(fns ...func(string)) func(string) {
-	return func(line string) {
-		for _, fn := range fns {
-			if fn != nil {
-				fn(line)
-			}
 		}
 	}
 }

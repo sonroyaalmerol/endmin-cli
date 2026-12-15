@@ -1,6 +1,6 @@
 //go:build windows
 
-package coding
+package execrun
 
 import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"

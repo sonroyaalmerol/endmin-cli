@@ -108,3 +108,32 @@ func DescribedToolSets(desc Description) (known, active []string) {
 	}
 	return known, active
 }
+
+// nativeToolNames maps the names agents give their built-in tools to one
+// name per kind: read, write, edit and bash.
+var nativeToolNames = map[string]string{
+	"read_file":                  "read",
+	"view_file":                  "read",
+	"read":                       "read",
+	"write_file":                 "write",
+	"write_to_file":              "write",
+	"create_file":                "write",
+	"replace":                    "edit",
+	"edit_file":                  "edit",
+	"replace_file_content":       "edit",
+	"multi_replace_file_content": "edit",
+	"edit":                       "edit",
+	"run_shell_command":          "bash",
+	"run_command":                "bash",
+	"shell":                      "bash",
+}
+
+// NativeToolName is the kind of an agent's built-in tool, such as bash for
+// run_shell_command, or name itself when it is not a known alias. Workflows
+// use it to allow or refuse a kind of tool whatever the agent calls it.
+func NativeToolName(name string) string {
+	if kind, ok := nativeToolNames[name]; ok {
+		return kind
+	}
+	return name
+}

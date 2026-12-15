@@ -1,5 +1,5 @@
 //go:build !linux && !windows
 
-package coding
+package execrun
 
 func waitExited(int) {}

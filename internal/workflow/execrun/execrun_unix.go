@@ -1,6 +1,6 @@
 //go:build unix
 
-package coding
+package execrun
 
 import (
 	"errors"
