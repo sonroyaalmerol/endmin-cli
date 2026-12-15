@@ -74,7 +74,10 @@ func (e *Engine) workflowHandoffRead(raw json.RawMessage) (ToolResult, error) {
 	}
 	stage := -1
 	if name := strings.ToLower(strings.TrimSpace(params.Stage)); name != "" {
-		if stage = slices.Index(workflow.StageNames, name); stage < 0 {
+		// A stage's folder name, such as 01_research, is accepted too:
+		// models copy it from the store paths they have seen.
+		stage = slices.IndexFunc(workflow.Stages[:], func(spec workflow.StageSpec) bool { return spec.Name == name || spec.Folder == name })
+		if stage < 0 {
 			return ToolResult{}, fmt.Errorf(ErrUnknownHandoffStageFmt, params.Stage)
 		}
 	} else {
