@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -171,5 +172,89 @@ func TestCtrlOResetsPerBlockToggles(t *testing.T) {
 		if tool.Expanded() {
 			t.Fatalf("tool %q stayed expanded", tool.Tool().Title)
 		}
+	}
+}
+
+// clippedToolCall reports a single-line body that cannot fit a narrow width, so
+// the block is only expandable because it is clipped horizontally.
+func clippedToolCall(id, title string) core.Event {
+	return core.Event{Type: eventToolCall, Data: acp.ToolCallUpdate{
+		ToolCallID: id,
+		Title:      title,
+		Kind:       acp.ToolKindExecute,
+		Status:     acp.ToolStatusCompleted,
+		Content: []acp.ToolCallContent{{
+			Type:    "content",
+			Content: &acp.ContentBlock{Type: "text", Text: strings.Repeat("clipped body ", 12)},
+		}},
+	}}
+}
+
+// longArgsToolCall reports arguments too wide for a narrow terminal with no body
+// at all, which is the second way a block hides content.
+func longArgsToolCall(id, title string) core.Event {
+	return core.Event{Type: eventToolCall, Data: acp.ToolCallUpdate{
+		ToolCallID: id,
+		Title:      title,
+		Kind:       acp.ToolKindExecute,
+		Status:     acp.ToolStatusCompleted,
+		RawInput:   json.RawMessage(`{"command":"` + strings.Repeat("echo long-argument ", 8) + `"}`),
+	}}
+}
+
+func TestCtrlOExpandsHorizontallyClippedTools(t *testing.T) {
+	for name, ev := range map[string]core.Event{
+		"clipped body": clippedToolCall("call-1", "clipped tool"),
+		"long args":    longArgsToolCall("call-2", "args tool"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _, _ := newTestApp(t)
+			m = startTestRun(t, m)
+			m = step(t, m, eventMsg{ev: ev})
+			resizeApp(m, goldenSize{W: 60, H: 40})
+			collapsed := stripped(m.tr.RenderAll(m.width))
+			if !strings.Contains(collapsed, "ctrl+o") {
+				t.Fatalf("render = %q, want an expand hint", collapsed)
+			}
+			rows := common.VisualRows(collapsed, m.width)
+			m = step(t, m, ctrlKey('o'))
+			expanded := stripped(m.tr.RenderAll(m.width))
+			if strings.Contains(expanded, "ctrl+o") {
+				t.Fatalf("render = %q, want the expanded body", expanded)
+			}
+			if common.VisualRows(expanded, m.width) <= rows {
+				t.Fatal("ctrl+o did not grow the transcript")
+			}
+			for _, tool := range toolItems(t, m) {
+				if !tool.Expanded() {
+					t.Fatalf("tool %q stayed collapsed", tool.Tool().Title)
+				}
+			}
+		})
+	}
+}
+
+func TestClickExpandsHorizontallyClippedTool(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m = startTestRun(t, m)
+	m = step(t, m, eventMsg{ev: clippedToolCall("call-1", "clipped tool")})
+	resizeApp(m, goldenSize{W: 60, H: 40})
+	m.tr.Settle()
+	_, spans, _ := m.tr.RenderView(m.width, 0, 0)
+	if len(spans) < 2 {
+		t.Fatalf("spans = %#v", spans)
+	}
+	last := spans[len(spans)-1]
+	m = clickCell(t, m, 3, last.Start-m.viewportTop())
+	tools := toolItems(t, m)
+	if len(tools) != 1 {
+		t.Fatalf("tools = %d", len(tools))
+	}
+	if !tools[0].Expanded() {
+		t.Fatal("the click did not expand the clipped block")
+	}
+	m = clickCell(t, m, 3, last.Start-m.viewportTop())
+	if tools[0].Expanded() {
+		t.Fatal("the second click did not collapse the block")
 	}
 }

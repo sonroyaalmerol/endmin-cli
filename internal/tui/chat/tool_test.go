@@ -236,6 +236,125 @@ func TestToolItemPanelFitsWidth(t *testing.T) {
 	}
 }
 
+func TestToolItemClippedPreviewOffersTheExpandHint(t *testing.T) {
+	c := New(testCommon())
+	block := ContentBlock{Type: "text", Text: strings.Repeat("y", 90) + "\n" + strings.Repeat("z", 90)}
+	c.ApplyTool(ToolCall{
+		ToolCallID: "1",
+		Title:      "read",
+		Status:     acp.ToolStatusCompleted,
+		Content:    []ToolContent{{Type: "content", Content: &block}},
+	}, time.Time{})
+	collapsed := plain(c.Render(40))
+	if !strings.Contains(collapsed, "… (click or ctrl+o)") {
+		t.Fatalf("collapsed = %q", collapsed)
+	}
+	if strings.Contains(collapsed, "more lines") {
+		t.Fatalf("clipped preview reported hidden lines: %q", collapsed)
+	}
+	item := c.Items()[0].(*ToolItem)
+	if !item.Toggle() {
+		t.Fatal("a clipped preview is not toggleable")
+	}
+	expanded := plain(c.Render(40))
+	if strings.Contains(expanded, "ctrl+o") {
+		t.Fatalf("expanded kept the hint: %q", expanded)
+	}
+	if strings.Count(expanded, strings.Repeat("y", 20)) < 2 {
+		t.Fatalf("expanded did not wrap the long line: %q", expanded)
+	}
+	for i, line := range strings.Split(c.Render(40), "\n") {
+		if got := ansi.StringWidth(line); got > 40 {
+			t.Fatalf("line %d width %d", i, got)
+		}
+	}
+}
+
+func TestToolItemClippedArgsOfferTheExpandHint(t *testing.T) {
+	c := New(testCommon())
+	args := json.RawMessage(`{"command":"` + strings.Repeat("echo long-argument ", 8) + `"}`)
+	c.ApplyTool(ToolCall{ToolCallID: "1", Title: "run", Status: acp.ToolStatusCompleted, RawInput: args}, time.Time{})
+	collapsed := plain(c.Render(40))
+	if !strings.Contains(collapsed, "… (click or ctrl+o)") {
+		t.Fatalf("collapsed = %q", collapsed)
+	}
+	item := c.Items()[0].(*ToolItem)
+	if !item.Toggle() {
+		t.Fatal("long args are not toggleable")
+	}
+	expanded := plain(c.Render(40))
+	if strings.Contains(expanded, "ctrl+o") {
+		t.Fatalf("expanded kept the hint: %q", expanded)
+	}
+	if strings.Count(expanded, "echo long-argument") < 3 {
+		t.Fatalf("expanded did not wrap the args: %q", expanded)
+	}
+	for i, line := range strings.Split(c.Render(40), "\n") {
+		if got := ansi.StringWidth(line); got > 40 {
+			t.Fatalf("line %d width %d", i, got)
+		}
+	}
+	if !item.Toggle() {
+		t.Fatal("an expanded block cannot collapse")
+	}
+	if again := plain(c.Render(40)); !strings.Contains(again, "… (click or ctrl+o)") {
+		t.Fatalf("collapse lost the hint: %q", again)
+	}
+}
+
+func TestToolItemShortBlockHasNoHint(t *testing.T) {
+	c := New(testCommon())
+	c.ApplyTool(ToolCall{
+		ToolCallID: "1",
+		Title:      "read",
+		Status:     acp.ToolStatusCompleted,
+		RawInput:   json.RawMessage(`{"path":"README.md"}`),
+		RawOutput:  json.RawMessage(`{"output":"short body"}`),
+	}, time.Time{})
+	got := plain(c.Render(80))
+	if strings.Contains(got, "ctrl+o") {
+		t.Fatalf("short tool offered the hint: %q", got)
+	}
+	item := c.Items()[0].(*ToolItem)
+	if item.Toggle() {
+		t.Fatal("a fully visible tool is toggleable")
+	}
+}
+
+func TestToolItemExpandedClippedBlockCollapsesAfterWidening(t *testing.T) {
+	c := New(testCommon())
+	// Two wrapped lines preview fully at the wide width, so the block stops
+	// overflowing once the terminal grows: collapsing must still be allowed.
+	lines := make([]string, 0, 2)
+	for i := 0; i < 2; i++ {
+		lines = append(lines, strings.Repeat("w", 90))
+	}
+	block := ContentBlock{Type: "text", Text: strings.Join(lines, "\n")}
+	c.ApplyTool(ToolCall{
+		ToolCallID: "1",
+		Title:      "read",
+		Status:     acp.ToolStatusCompleted,
+		Content:    []ToolContent{{Type: "content", Content: &block}},
+	}, time.Time{})
+	if !strings.Contains(plain(c.Render(40)), "ctrl+o") {
+		t.Fatalf("narrow render = %q", plain(c.Render(40)))
+	}
+	item := c.Items()[0].(*ToolItem)
+	if !item.Toggle() {
+		t.Fatal("a clipped preview is not toggleable")
+	}
+	wide := plain(c.Render(200))
+	if strings.Contains(wide, "ctrl+o") {
+		t.Fatalf("wide expanded render kept the hint: %q", wide)
+	}
+	if !item.Toggle() {
+		t.Fatal("an expanded block cannot collapse after widening")
+	}
+	if got := plain(c.Render(200)); strings.Contains(got, "ctrl+o") {
+		t.Fatalf("wide collapsed render kept the hint: %q", got)
+	}
+}
+
 func TestToolItemUsesThePanelBackground(t *testing.T) {
 	st := styles.New()
 	commonStyles := &common.Common{Styles: &st}

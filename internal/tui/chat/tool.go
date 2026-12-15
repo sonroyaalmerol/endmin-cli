@@ -351,8 +351,32 @@ func (i *ToolItem) Toggle() bool {
 	return true
 }
 
+// overflow reports how the collapsed preview hides content at the given width.
+// remaining counts body lines past the preview window while clipped flags text
+// that is truncated horizontally, either in the args line or in a preview line.
+func (i *ToolItem) overflow(width int) (remaining int, clipped bool) {
+	body := max(common.WidthOr(width)-styles.Indent, 1)
+	if args := ToolArgsLine(i.call.RawInput); args != "" && ansi.StringWidth(args) > body {
+		clipped = true
+	}
+	content := ToolBody(i.call)
+	if content == "" {
+		return remaining, clipped
+	}
+	rawLines := strings.Split(strings.TrimRight(content, "\n"), "\n")
+	remaining = max(len(rawLines)-toolPreviewLines, 0)
+	for _, line := range rawLines[:min(len(rawLines), toolPreviewLines)] {
+		if ansi.StringWidth(line) > body {
+			clipped = true
+			break
+		}
+	}
+	return remaining, clipped
+}
+
 func (i *ToolItem) toggleable() bool {
-	return len(strings.Split(strings.TrimRight(ToolBody(i.call), "\n"), "\n")) > toolPreviewLines
+	remaining, clipped := i.overflow(i.cache.width)
+	return i.expanded || remaining > 0 || clipped
 }
 
 func (i *ToolItem) CanFinalize() bool {
@@ -391,8 +415,15 @@ func (i *ToolItem) Render(width int) string {
 		}
 		lines := []string{common.Fit(header, w)}
 		body := max(w-styles.Indent, 1)
+		remaining, clipped := i.overflow(w)
 		if args := ToolArgsLine(i.call.RawInput); args != "" {
-			lines = append(lines, common.Indent(st.Tool.Args.Render(common.Fit(args, body)), styles.Indent))
+			if i.expanded {
+				for _, line := range strings.Split(ansi.Wrap(args, body, ""), "\n") {
+					lines = append(lines, common.Indent(st.Tool.Args.Render(common.Fit(line, body)), styles.Indent))
+				}
+			} else {
+				lines = append(lines, common.Indent(st.Tool.Args.Render(common.Fit(args, body)), styles.Indent))
+			}
 		}
 		if content := ToolBody(i.call); content != "" {
 			bodyStyle := st.Tool.Preview
@@ -401,26 +432,41 @@ func (i *ToolItem) Render(width int) string {
 			}
 			text := strings.TrimRight(content, "\n")
 			var bodyLines []string
-			remaining := 0
 			if i.expanded {
 				bodyLines = strings.Split(ansi.Wrap(text, body, ""), "\n")
 			} else {
 				bodyLines = strings.Split(text, "\n")
 				if len(bodyLines) > toolPreviewLines {
-					remaining = len(bodyLines) - toolPreviewLines
 					bodyLines = bodyLines[:toolPreviewLines]
 				}
 			}
 			for _, line := range bodyLines {
 				lines = append(lines, common.Indent(bodyStyle.Render(common.Fit(line, body)), styles.Indent))
 			}
-			if remaining > 0 {
-				hint := fmt.Sprintf("… %d more lines", remaining)
-				lines = append(lines, common.Indent(st.Base.Dim.Render(common.Fit(common.FirstFit(body, hint+" (click or ctrl+o)", hint), body)), styles.Indent))
-			}
 		}
+		lines = append(lines, i.hintLines(remaining, clipped, body)...)
 		return strings.Join(lines, "\n")
 	})
+}
+
+// hintLines renders the collapsed hint that tells the user a block can expand,
+// either because more lines are hidden or because the preview is clipped.
+func (i *ToolItem) hintLines(remaining int, clipped bool, body int) []string {
+	if i.expanded {
+		return nil
+	}
+	if remaining > 0 {
+		hint := fmt.Sprintf("… %d more lines", remaining)
+		return []string{i.dimHint(common.FirstFit(body, hint+" (click or ctrl+o)", hint), body)}
+	}
+	if clipped {
+		return []string{i.dimHint(common.FirstFit(body, "… (click or ctrl+o)", "… ctrl+o", "…"), body)}
+	}
+	return nil
+}
+
+func (i *ToolItem) dimHint(text string, body int) string {
+	return common.Indent(i.common.Styles.Base.Dim.Render(common.Fit(text, body)), styles.Indent)
 }
 
 func (i *ToolItem) Panel() lipgloss.Style {
