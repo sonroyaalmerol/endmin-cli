@@ -577,6 +577,8 @@ type uiRequestData struct {
 	Title     string   `json:"title"`
 	Options   []string `json:"options"`
 	Content   string   `json:"content"`
+	// Other says the user may type an answer instead of picking an option.
+	Other bool `json:"other,omitempty"`
 }
 
 type checkStartedData struct {

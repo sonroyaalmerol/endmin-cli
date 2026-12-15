@@ -101,7 +101,7 @@ func newPassthrough(h *Host, client *llm.WebClient) map[string]llm.Tool {
 func askUserTool(h *Host) llm.Tool {
 	return llm.Tool{
 		Name:        AskUserToolName,
-		Description: "Ask the operator a question and wait for the answer. With options the operator picks one; without options the answer is free text.",
+		Description: "Ask the operator one question and wait for the answer. With options the operator picks one or types their own answer, so give 2 to 6 short, distinct options with the recommended one first; without options the answer is free text. Ask only when a decision is genuinely the operator's to make and the request, the repository and sensible defaults do not settle it: never to ask permission to continue or to confirm a plan you can carry out. Write the question so it stands on its own.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["question"],"properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			if err := ctx.Err(); err != nil {
@@ -125,7 +125,7 @@ func askUserTool(h *Host) llm.Tool {
 				kind = "select"
 				options := append([]string(nil), input.Options...)
 				answer, ok = h.requestUI(ctx, kind, func(id string) uiRequest {
-					return uiRequest{RequestID: id, Kind: kind, Title: question, Options: options}
+					return uiRequest{RequestID: id, Kind: kind, Title: question, Options: options, Other: true}
 				})
 			} else {
 				answer, ok = h.requestUI(ctx, kind, func(id string) uiRequest {

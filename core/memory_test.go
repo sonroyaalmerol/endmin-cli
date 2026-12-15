@@ -68,7 +68,7 @@ func TestMemoryInjectionLandsInTheSystemPrompt(t *testing.T) {
 		t.Fatalf("system prompt lost the curated repo instructions:\n%s", prompt)
 	}
 	// The operator prompt stays first so its prefix does not move.
-	if !strings.HasPrefix(prompt, strings.TrimSpace(f.host.systemPrompt)) {
+	if !strings.HasPrefix(prompt, strings.TrimSpace(f.host.driver.systemPrompt())) {
 		t.Fatal("the memory block must follow the base prompt, not precede it")
 	}
 }

@@ -266,7 +266,7 @@ func (h *Host) maybeConsolidateMemory() {
 	h.consolidating = true
 	h.memMu.Unlock()
 	var consolidator memory.Consolidator
-	if provider, ok := h.driver.(memoryConsolidatorProvider); ok {
+	if provider, ok := h.driver.current().(memoryConsolidatorProvider); ok {
 		consolidator = provider.MemoryConsolidator()
 	}
 	store, ctx := h.mem, h.driverCtx

@@ -659,6 +659,15 @@ func (t *toolState) enabled() []string {
 	return append([]string(nil), t.active...)
 }
 
+// setSets replaces both the known and the enabled tools, as a workflow type
+// switch does.
+func (t *toolState) setSets(known, active []string) {
+	t.mu.Lock()
+	t.known = append([]string(nil), known...)
+	t.active = append([]string(nil), active...)
+	t.mu.Unlock()
+}
+
 func (t *toolState) setEnabled(names []string) {
 	t.mu.Lock()
 	t.active = append([]string(nil), names...)

@@ -22,7 +22,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
@@ -61,6 +60,7 @@ var commandNames = map[string]bool{
 	coding.CmdWorkflowPause:    true,
 	coding.CmdWorkflowContinue: true,
 	coding.CmdWorkflowOverride: true,
+	CmdSwitchWorkflow:          true,
 }
 
 type BridgeCommand struct {
@@ -159,6 +159,10 @@ type HostState struct {
 }
 
 type queueItem struct {
+	// route is a typed prompt to check against the other workflow types
+	// before it is delivered as deliverAs.
+	route      bool
+	deliverAs  string
 	command    string
 	args       string
 	text       string
@@ -179,15 +183,20 @@ type Host struct {
 	runtimes     map[string]*hostRuntime
 	runtimeOrder []string
 
-	driver       Driver
-	opts         Options
-	log          *slog.Logger
-	workflowType string
+	// driver is the workflow type the session runs; switchWorkflow can
+	// replace the type underneath it.
+	driver *flowDriver
+	// router picks the workflow type that fits a prompt; nil means the
+	// classifier models. declinedTypes are the types the user turned down,
+	// touched only on the queue loop.
+	router        workflowRouter
+	declinedTypes map[string]bool
+	opts          Options
+	log           *slog.Logger
 
-	addDirs      []string
-	systemPrompt string
-	workspaces   []workspaceSet
-	agentRoot    string
+	addDirs    []string
+	workspaces []workspaceSet
+	agentRoot  string
 
 	driverCtx    context.Context
 	driverCancel context.CancelFunc
@@ -298,21 +307,21 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		opts.BridgeCommand.Args = []string{BridgeSubcommand}
 	}
 	host := &Host{
-		runtimes:     make(map[string]*hostRuntime, 2),
-		opts:         opts,
-		log:          opts.Logger,
-		workflowType: wt.Name,
-		addDirs:      base.NormalizeDirs(append(append([]string{}, opts.AddDirs...), opts.AgentDir)),
-		systemPrompt: opts.SystemPrompt,
-		agentRoot:    base.ResolveLenient(agentDir),
-		driverDone:   make(chan struct{}),
-		queue:        &runQueue{wake: make(chan struct{}, 1), steered: make(chan struct{}, 1), idle: closedChannel(), steerMode: steerMode, followMode: followMode},
-		sess:         &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort, pin: opts.Pin},
-		tools:        &toolState{},
-		ui:           &uiWaiters{wait: map[string]chan uiAnswer{}},
-		perms:        &permSeen{callIDs: map[string]struct{}{}},
-		ledger:       llm.NewFailoverLedger(nil),
-		now:          time.Now,
+		runtimes:      make(map[string]*hostRuntime, 2),
+		opts:          opts,
+		log:           opts.Logger,
+		driver:        &flowDriver{},
+		declinedTypes: map[string]bool{},
+		addDirs:       base.NormalizeDirs(append(append([]string{}, opts.AddDirs...), opts.AgentDir)),
+		agentRoot:     base.ResolveLenient(agentDir),
+		driverDone:    make(chan struct{}),
+		queue:         &runQueue{wake: make(chan struct{}, 1), steered: make(chan struct{}, 1), idle: closedChannel(), steerMode: steerMode, followMode: followMode},
+		sess:          &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort, pin: opts.Pin},
+		tools:         &toolState{},
+		ui:            &uiWaiters{wait: map[string]chan uiAnswer{}},
+		perms:         &permSeen{callIDs: map[string]struct{}{}},
+		ledger:        llm.NewFailoverLedger(nil),
+		now:           time.Now,
 	}
 	if rt != nil {
 		host.runtimes[primaryRuntimeKey] = &hostRuntime{profile: opts.AgentProfile, rt: rt}
@@ -332,33 +341,15 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		client = llm.NewWebClient()
 	}
 	host.passthrough = newPassthrough(host, client)
-	if host.systemPrompt == "" {
-		host.systemPrompt = wt.Prompt
-	}
-	desc := wt.Describe(opts.Models)
-	host.tools.known, host.tools.active = coding.ToolSets(desc)
 	host.bridge, err = newBridge(ctx, host)
 	if err != nil {
 		return nil, err
 	}
-	host.driver, err = wt.New(adapter.Deps{
-		Host:     host,
-		Runner:   opts.Runner,
-		Doer:     opts.Doer,
-		AgentDir: opts.AgentDir,
-		Models:   opts.Models,
-		Secrets:  opts.Secrets,
-		Skills:   opts.Skills,
-		Env:      opts.Env,
-		Registry: opts.Registry,
-		Memory:   host.memoryStore(),
-		Events: func(kind string, data any) {
-			host.emit(EventType(kind), host.SessionID(), data)
-		},
-	})
+	driver, err := host.newDriver(wt)
 	if err != nil {
 		return nil, errors.Join(err, host.bridge.close(ctx))
 	}
+	host.useType(wt, driver)
 	if err := host.checkToolCollision(); err != nil {
 		return nil, errors.Join(err, host.bridge.close(ctx), host.driver.Close())
 	}
@@ -448,6 +439,17 @@ func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
+	if h.shouldRoute(text) {
+		h.enqueue(queueItem{route: true, text: text, deliverAs: deliverAs})
+		return nil
+	}
+	h.deliverInput(ctx, text, deliverAs)
+	return nil
+}
+
+// deliverInput hands a typed prompt to the workflow type and queues what it
+// asks for.
+func (h *Host) deliverInput(ctx context.Context, text, deliverAs string) {
 	res := h.driver.OnInput(ctx, coding.InputEvent{Text: text, Source: "rpc"})
 	switch res.Action {
 	case coding.InputHandled:
@@ -464,7 +466,6 @@ func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
 	default:
 		h.sendInput(text, coding.SendOpts{DeliverAs: deliverAs}, true)
 	}
-	return nil
 }
 
 func kindForDeliverAs(deliverAs string) string {
@@ -582,12 +583,12 @@ func (h *Host) State() HostState {
 	state.SteeringMode = string(steerMode)
 	state.FollowUpMode = string(followMode)
 	state.Pending = h.queue.snapshot()
-	state.WorkflowType = h.workflowType
+	state.WorkflowType = h.driver.typeName()
 	return state
 }
 
 func (h *Host) WorkflowType() string {
-	return h.workflowType
+	return h.driver.typeName()
 }
 
 func (h *Host) spawn(fn func()) bool {
@@ -724,6 +725,10 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 	if item.resume {
 		return h.resumeRun(ctx)
 	}
+	if item.route {
+		h.routeInput(ctx, item.text, item.deliverAs)
+		return nil
+	}
 	if item.user {
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: item.text, Kind: itemKind(item)})
 		h.emitQueue()
@@ -733,6 +738,9 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 			item.command = name
 			item.args = args
 		}
+	}
+	if item.command == CmdSwitchWorkflow {
+		return h.switchWorkflowCommand(ctx, item.args)
 	}
 	if item.command != "" {
 		before := h.SessionID()
@@ -1058,7 +1066,7 @@ func (h *Host) Resume() error {
 
 func (h *Host) Snapshot() Snapshot {
 	snapshot := h.sess.snapshot()
-	snapshot.WorkflowType = h.workflowType
+	snapshot.WorkflowType = h.driver.typeName()
 	return snapshot
 }
 
@@ -1249,6 +1257,8 @@ type uiRequest struct {
 	Title     string   `json:"title"`
 	Options   []string `json:"options,omitempty"`
 	Content   string   `json:"content,omitempty"`
+	// Other lets the user type an answer instead of picking an option.
+	Other bool `json:"other,omitempty"`
 }
 
 func (h *Host) Notify(level, message string) {

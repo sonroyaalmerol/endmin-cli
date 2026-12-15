@@ -1,0 +1,136 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
+)
+
+// flowDriver is the workflow type a session is running. The host holds this
+// one value for the whole session and calls it like any Driver, while
+// switchWorkflow can replace the type underneath it between turns.
+type flowDriver struct {
+	mu     sync.RWMutex
+	name   string
+	prompt string
+	driver Driver
+}
+
+// current is the driver of the type running now.
+func (f *flowDriver) current() Driver {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.driver
+}
+
+// typeName is the name of the type running now, such as "coding".
+func (f *flowDriver) typeName() string {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.name
+}
+
+// systemPrompt is the routing prompt new agent sessions start with.
+func (f *flowDriver) systemPrompt() string {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.prompt
+}
+
+// swap makes driver the running type and returns the one it replaced.
+func (f *flowDriver) swap(name, prompt string, driver Driver) Driver {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	old := f.driver
+	f.name, f.prompt, f.driver = name, prompt, driver
+	return old
+}
+
+func (f *flowDriver) OnToolCall(ctx context.Context, ev adapter.ToolCallEvent) (*adapter.Block, map[string]any) {
+	return f.current().OnToolCall(ctx, ev)
+}
+
+func (f *flowDriver) OnUsage(ctx context.Context, ev adapter.UsageEvent) {
+	f.current().OnUsage(ctx, ev)
+}
+
+func (f *flowDriver) OnAgentSettled(ctx context.Context, ev adapter.SettledEvent) {
+	f.current().OnAgentSettled(ctx, ev)
+}
+
+func (f *flowDriver) OnInput(ctx context.Context, ev adapter.InputEvent) adapter.InputResult {
+	return f.current().OnInput(ctx, ev)
+}
+
+func (f *flowDriver) OnResume(ctx context.Context, ev adapter.ResumeEvent) bool {
+	return f.current().OnResume(ctx, ev)
+}
+
+func (f *flowDriver) OnSessionStart(ctx context.Context) {
+	f.current().OnSessionStart(ctx)
+}
+
+func (f *flowDriver) OnSessionReplaced(ctx context.Context, previous string) {
+	f.current().OnSessionReplaced(ctx, previous)
+}
+
+func (f *flowDriver) ContainsVirtual(path string) bool {
+	return f.current().ContainsVirtual(path)
+}
+
+func (f *flowDriver) ReadVirtual(path string) ([]byte, error) {
+	return f.current().ReadVirtual(path)
+}
+
+func (f *flowDriver) Describe() adapter.Description {
+	return f.current().Describe()
+}
+
+func (f *flowDriver) Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate adapter.Update) (adapter.ToolResult, error) {
+	return f.current().Execute(ctx, tool, callID, params, onUpdate)
+}
+
+func (f *flowDriver) RunCommand(ctx context.Context, name, args string) error {
+	return f.current().RunCommand(ctx, name, args)
+}
+
+func (f *flowDriver) Close() error {
+	return f.current().Close()
+}
+
+var _ Driver = (*flowDriver)(nil)
+
+// newDriver builds a session driver of type wt over this host.
+func (h *Host) newDriver(wt Type) (Driver, error) {
+	return wt.New(adapter.Deps{
+		Host:     h,
+		Runner:   h.opts.Runner,
+		Doer:     h.opts.Doer,
+		AgentDir: h.opts.AgentDir,
+		Models:   h.opts.Models,
+		Secrets:  h.opts.Secrets,
+		Skills:   h.opts.Skills,
+		Env:      h.opts.Env,
+		Registry: h.opts.Registry,
+		Memory:   h.memoryStore(),
+		Events: func(kind string, data any) {
+			h.emit(EventType(kind), h.SessionID(), data)
+		},
+	})
+}
+
+// useType makes driver, of type wt, the one the session runs: its routing
+// prompt starts new agent sessions and its tools are the ones offered. It
+// returns the driver it replaced, nil the first time.
+func (h *Host) useType(wt Type, driver Driver) Driver {
+	prompt := h.opts.SystemPrompt
+	if prompt == "" {
+		prompt = wt.Prompt
+	}
+	known, active := coding.ToolSets(wt.Describe(h.opts.Models))
+	h.tools.setSets(known, active)
+	return h.driver.swap(wt.Name, prompt, driver)
+}

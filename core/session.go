@@ -87,7 +87,7 @@ func (h *Host) NewSession(ctx context.Context, spec coding.NewSessionSpec) (bool
 		Cwd:          h.opts.Cwd,
 		AddDirs:      slices.Clone(h.addDirs),
 		McpServers:   []acp.McpServer{h.bridge.server()},
-		SystemPrompt: h.withMemory(h.systemPrompt, nil),
+		SystemPrompt: h.withMemory(h.driver.systemPrompt(), nil),
 		Mode:         modeForStage(stage, live),
 		Effort:       h.sess.desiredEffort(),
 	}

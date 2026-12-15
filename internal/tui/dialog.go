@@ -269,6 +269,13 @@ func (a *ui) selectedDialog(closed Dialog, action ActionSelect) tea.Cmd {
 		if !ok {
 			return nil
 		}
+		if action.Value == otherAnswerID {
+			// The same request, now answered in the editor.
+			request.Kind = "editor"
+			request.Content = ""
+			a.showUIRequest(request)
+			return nil
+		}
 		return a.respondUI(request, action.Value, true)
 	case id == dialogModel:
 		a.removeDialog(id)
@@ -605,8 +612,23 @@ func (a *ui) showUIRequest(request uiRequestData) {
 		p.Value = a.ed.value
 		a.overlay.Push(p)
 	default:
-		a.overlay.Push(NewSelector(&a.st, id, request.Title, DialogItemsFromStrings(request.Options), false))
+		a.overlay.Push(newQuestion(&a.st, id, request))
 	}
+}
+
+// newQuestion shows a select request the way a question reads: the question
+// above numbered answers, and a last entry to type an answer when the asker
+// accepts one.
+func newQuestion(st *Styles, id string, request uiRequestData) *Selector {
+	items := DialogItemsFromStrings(request.Options)
+	if request.Other {
+		items = append(items, DialogItem{ID: otherAnswerID, Label: otherAnswerLabel})
+	}
+	s := NewSelector(st, id, questionTitle, items, false)
+	s.SetBody(request.Title)
+	s.SetNumbered(true)
+	s.SetHint(QuestionHint)
+	return s
 }
 
 func (a *ui) currentUI(id string) (uiRequestData, bool) {
@@ -951,8 +973,14 @@ func (p *Prompt) Render(width int) string {
 }
 
 const (
-	SelectorHint    = "↑↓ navigate · enter select · esc cancel"
-	selectorMaxRows = 10
+	SelectorHint = "↑↓ navigate · enter select · esc cancel"
+	// QuestionHint is the footer of a question the agent or the host asks.
+	QuestionHint = "↑↓ navigate · 1-9 or enter select · esc dismiss"
+	// otherAnswerID is the option that lets the user type an answer instead.
+	otherAnswerID    = "\x00other"
+	otherAnswerLabel = "Type your own answer…"
+	questionTitle    = "Question"
+	selectorMaxRows  = 10
 )
 
 type Selector struct {
@@ -969,12 +997,26 @@ type Selector struct {
 	empty    string
 	status   string
 	maxRows  int
+	// body is text shown wrapped above the options, such as a question.
+	body string
+	// numbered shows options as 1., 2., … and lets the digit keys pick them.
+	numbered bool
 }
 
 func NewSelector(st *Styles, id, title string, items []DialogItem, filter bool) *Selector {
 	s := &Selector{st: st, id: id, title: title, items: items, filter: filter, hint: SelectorHint, maxRows: selectorMaxRows}
 	s.Refilter()
 	return s
+}
+
+// SetBody shows text wrapped above the options.
+func (s *Selector) SetBody(body string) {
+	s.body = body
+}
+
+// SetNumbered numbers the options and lets keys 1 to 9 pick one directly.
+func (s *Selector) SetNumbered(numbered bool) {
+	s.numbered = numbered
 }
 
 func (s *Selector) ID() string {
@@ -1130,6 +1172,11 @@ func (s *Selector) update(msg tea.KeyPressMsg) (*DialogItem, bool, bool) {
 		s.Refilter()
 		return nil, false, true
 	}
+	if index, ok := s.digit(msg.Text); ok {
+		s.cursor = index
+		item := s.visible[index]
+		return &item, false, true
+	}
 	if s.filter && msg.Text != "" {
 		s.query += msg.Text
 		s.cursor = 0
@@ -1137,6 +1184,15 @@ func (s *Selector) update(msg tea.KeyPressMsg) (*DialogItem, bool, bool) {
 		return nil, false, true
 	}
 	return nil, false, false
+}
+
+// digit is the option a number key picks in a numbered selector.
+func (s *Selector) digit(text string) (int, bool) {
+	if !s.numbered || s.filter || len(text) != 1 || text[0] < '1' || text[0] > '9' {
+		return 0, false
+	}
+	index := int(text[0] - '1')
+	return index, index < len(s.visible)
 }
 
 func (s *Selector) move(delta int) {
@@ -1206,6 +1262,9 @@ func (s *Selector) Render(width int) string {
 			labelWidth = limit
 		}
 		lines := make([]string, 0, maxRows+8)
+		if s.body != "" {
+			lines = append(lines, FitBlock(st.Dialog.Text.Bold(true).Width(inner).Render(s.body), inner), "")
+		}
 		if s.subtitle != "" {
 			lines = append(lines, Fit(st.Dialog.Dim.Render(s.subtitle), inner))
 		}
@@ -1227,7 +1286,11 @@ func (s *Selector) Render(width int) string {
 		}
 		end := min(start+maxRows, len(s.visible))
 		for i := start; i < end; i++ {
-			lines = append(lines, renderSelectorItem(s.visible[i], i == s.cursor, labelWidth, reserveCurrent, inner, st))
+			item := s.visible[i]
+			if s.numbered {
+				item.Label = fmt.Sprintf("%d. %s", i+1, item.Label)
+			}
+			lines = append(lines, renderSelectorItem(item, i == s.cursor, labelWidth, reserveCurrent, inner, st))
 		}
 		if len(s.visible) == 0 && s.empty != "" {
 			lines = append(lines, Fit(st.Dialog.Dim.Render(s.empty), inner))

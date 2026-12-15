@@ -367,6 +367,60 @@ func TestUIRequests(t *testing.T) {
 	}
 }
 
+// TestQuestionsReadLikeClaudeCode covers how a question the agent asks is
+// shown: numbered answers a digit picks, and an entry to type an own answer.
+func TestQuestionsReadLikeClaudeCode(t *testing.T) {
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
+
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventUIRequest, Data: map[string]any{
+		"requestId": "q-1",
+		"kind":      "select",
+		"title":     "Which database should the service use?",
+		"options":   []string{"Postgres", "SQLite"},
+		"other":     true,
+	}}})
+	view := stripped(m.View().Content)
+	for _, want := range []string{"Which database should the service use?", "1. Postgres", "2. SQLite", "3. " + otherAnswerLabel} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("view lacks %q:\n%s", want, view)
+		}
+	}
+	m = step(t, m, typeKey('2', "2"))
+	calls := run.recordedUI()
+	if len(calls) != 1 || calls[0].id != "q-1" || calls[0].value != "SQLite" || !calls[0].ok {
+		t.Fatalf("ui calls = %#v, want SQLite picked by its number", calls)
+	}
+
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventUIRequest, Data: map[string]any{
+		"requestId": "q-2",
+		"kind":      "select",
+		"title":     "Which database should the service use?",
+		"options":   []string{"Postgres", "SQLite"},
+		"other":     true,
+	}}})
+	m = step(t, m, typeKey('3', "3"))
+	if calls := run.recordedUI(); len(calls) != 1 {
+		t.Fatalf("choosing to type an answer must not answer yet: %#v", calls)
+	}
+	m.ed.setValue("DuckDB, embedded")
+	m = step(t, m, enterKey())
+	calls = run.recordedUI()
+	if len(calls) != 2 || calls[1].id != "q-2" || calls[1].value != "DuckDB, embedded" || !calls[1].ok {
+		t.Fatalf("ui calls = %#v, want the typed answer", calls)
+	}
+
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventUIRequest, Data: map[string]any{
+		"requestId": "q-3",
+		"kind":      "select",
+		"title":     "Switch workflows?",
+		"options":   []string{"Switch", "Stay"},
+	}}})
+	if view := stripped(m.View().Content); strings.Contains(view, otherAnswerLabel) {
+		t.Fatalf("a question without other must not offer a typed answer:\n%s", view)
+	}
+}
+
 func TestEscapeAbortsBusyRun(t *testing.T) {
 	m, _, run := newTestApp(t)
 	m = startTestRun(t, m)
@@ -448,7 +502,12 @@ func TestCommandsAndFileCompletion(t *testing.T) {
 	}
 
 	m.ed.reset()
-	names := core.Commands()
+	var names []string
+	for _, name := range core.Commands() {
+		if strings.HasPrefix(name, "workflow") {
+			names = append(names, name)
+		}
+	}
 	m = step(t, m, typeKey('/', "/"))
 	for _, char := range "workflow" {
 		m = step(t, m, typeKey(char, string(char)))

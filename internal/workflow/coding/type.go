@@ -41,11 +41,12 @@ var Contracts = sync.OnceValue(func() fs.FS {
 // Execute over a Git repository, run by the Engine.
 func Type() adapter.Type {
 	return adapter.Type{
-		Name:      Name,
-		Title:     "Coding",
-		Prompt:    prompt,
-		Contracts: Contracts(),
-		Describe:  Describe,
+		Name:        Name,
+		Title:       "Coding",
+		Description: "Changes to software in a Git repository: features, bug fixes, refactors, tests, and reviews or audits of code.",
+		Prompt:      prompt,
+		Contracts:   Contracts(),
+		Describe:    Describe,
 		New: func(deps adapter.Deps) (adapter.Driver, error) {
 			judge := llm.NewScopeChecker(deps.Models, deps.Host)
 			return New(deps.Host, deps.Runner, deps.Doer, Config{
