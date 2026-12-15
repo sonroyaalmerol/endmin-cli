@@ -90,7 +90,7 @@ func TestFrameBudgetCollapsesQueued(t *testing.T) {
 
 func TestDialogFrameFitsAtGoldenSizes(t *testing.T) {
 	m, _, _ := newTestApp(t)
-	sel := NewSelector(&m.ui.st, "budget", "Models", selectorItemsFromStrings([]string{"alpha", "beta"}), false)
+	sel := NewSelector(&m.ui.st, "budget", "Models", DialogItemsFromStrings([]string{"alpha", "beta"}), false)
 	for _, size := range goldenSizes {
 		m.resize(size.W)
 		m.height = size.H

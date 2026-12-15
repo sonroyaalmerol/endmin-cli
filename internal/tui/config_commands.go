@@ -38,11 +38,11 @@ func (a *ui) openSettingsList(query, key string) tea.Cmd {
 		a.notice("error", "settings: "+err.Error())
 		return a.commitCmd()
 	}
-	items := make([]selectorItem, 0, len(entries))
+	items := make([]DialogItem, 0, len(entries))
 	for _, entry := range entries {
 		items = append(items, settingItem(entry))
 	}
-	a.chooseKeepID(dialogSettings, settingsTitle, items, true, func(item selectorItem) tea.Cmd {
+	a.chooseKeepID(dialogSettings, settingsTitle, items, true, func(item DialogItem) tea.Cmd {
 		return a.pickSetting(item.ID, a.currentQuery())
 	})
 	sel := a.selectorByID(dialogSettings)
@@ -245,7 +245,7 @@ func (a *ui) settingEntry(key string) (settings.Entry, bool) {
 	return settings.Entry{}, false
 }
 
-func settingItem(entry settings.Entry) selectorItem {
+func settingItem(entry settings.Entry) DialogItem {
 	value := entry.Value
 	if value == "" {
 		value = entry.Default
@@ -267,7 +267,7 @@ func settingItem(entry settings.Entry) selectorItem {
 	if entry.Default != "" {
 		doc += " (default " + entry.Default + ")"
 	}
-	return selectorItem{
+	return DialogItem{
 		ID:     entry.Key,
 		Label:  entry.Key,
 		Value:  value,

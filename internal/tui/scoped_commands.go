@@ -114,7 +114,7 @@ func (a *ui) scopedSlots() []settings.ConfigSlot {
 }
 
 // scopedListItems renders one row per canonical scope with its effective chain.
-func (a *ui) scopedListItems() []selectorItem {
+func (a *ui) scopedListItems() []DialogItem {
 	return scopedItems(a.scopedSlots(), a.model)
 }
 
@@ -124,7 +124,7 @@ func (a *ui) scopedModelsCommand(arg string) tea.Cmd {
 		return a.configUnavailable()
 	}
 	if strings.TrimSpace(arg) == scopedResetAll {
-		a.choose("Reset all scoped models", selectorItemsFromStrings([]string{"yes", "no"}), false, func(item selectorItem) tea.Cmd {
+		a.choose("Reset all scoped models", DialogItemsFromStrings([]string{"yes", "no"}), false, func(item DialogItem) tea.Cmd {
 			if item.ID != "yes" {
 				return nil
 			}
@@ -143,7 +143,7 @@ func (a *ui) scopedModelsCommand(arg string) tea.Cmd {
 
 func (a *ui) openScopedList(slots []settings.ConfigSlot, cursor string) {
 	a.scopedName = ""
-	a.chooseKeepID(dialogScoped, scopedTitle, scopedItems(slots, a.model), true, func(item selectorItem) tea.Cmd {
+	a.chooseKeepID(dialogScoped, scopedTitle, scopedItems(slots, a.model), true, func(item DialogItem) tea.Cmd {
 		r, ok := spec.ParseRole(item.ID)
 		if !ok {
 			return nil
@@ -186,10 +186,10 @@ func (a *ui) returnToScopedList(cursor string) tea.Cmd {
 	return nil
 }
 
-func scopedItems(slots []settings.ConfigSlot, session string) []selectorItem {
-	items := make([]selectorItem, 0, len(spec.AllRoles))
+func scopedItems(slots []settings.ConfigSlot, session string) []DialogItem {
+	items := make([]DialogItem, 0, len(spec.AllRoles))
 	for _, r := range spec.AllRoles {
-		items = append(items, selectorItem{
+		items = append(items, DialogItem{
 			ID:     r.String(),
 			Label:  scopedLabel(r),
 			Tag:    "[" + r.String() + "]",
@@ -211,8 +211,8 @@ func (a *ui) scopedSlotRole() (spec.Role, bool) {
 
 // scopedMenuItems lists the actions available for one pool. The pool menu is
 // rebuilt whenever the models or the pool change.
-func (a *ui) scopedMenuItems(r spec.Role) []selectorItem {
-	return []selectorItem{
+func (a *ui) scopedMenuItems(r spec.Role) []DialogItem {
+	return []DialogItem{
 		{ID: scopedAdd, Label: "add model", Doc: "append a model to " + r.String()},
 		{ID: scopedRemove, Label: "remove model"},
 		{ID: scopedUp, Label: "move up"},
@@ -234,7 +234,7 @@ func (a *ui) openScopedMenu(r spec.Role) tea.Cmd {
 	}
 	a.scopedName = r.String()
 	items := a.scopedMenuItems(r)
-	a.chooseKeepID(dialogScopedSlot, scopedLabel(r), items, false, func(item selectorItem) tea.Cmd {
+	a.chooseKeepID(dialogScopedSlot, scopedLabel(r), items, false, func(item DialogItem) tea.Cmd {
 		return a.scopedAction(r, item.ID)
 	})
 	sel := a.selectorByID(dialogScopedSlot)
@@ -288,10 +288,10 @@ func (a *ui) scopedCandidates(r spec.Role) []modelRow {
 	return out
 }
 
-func scopedAddItems(rows []modelRow) []selectorItem {
-	items := make([]selectorItem, 0, len(rows)+1)
+func scopedAddItems(rows []modelRow) []DialogItem {
+	items := make([]DialogItem, 0, len(rows)+1)
 	for _, row := range rows {
-		items = append(items, selectorItem{
+		items = append(items, DialogItem{
 			ID:     row.ID,
 			Label:  modelLabel(row),
 			Tag:    modelTag(row),
@@ -299,7 +299,7 @@ func scopedAddItems(rows []modelRow) []selectorItem {
 			Search: row.ID + " " + row.Name + " " + row.Description,
 		})
 	}
-	items = append(items, selectorItem{ID: scopedCustom, Label: "custom…", Doc: "type a provider/id"})
+	items = append(items, DialogItem{ID: scopedCustom, Label: "custom…", Doc: "type a provider/id"})
 	return items
 }
 
@@ -313,7 +313,7 @@ func scopedKeyError(r spec.Role) string {
 func (a *ui) chooseScopedAdd(r spec.Role, slot settings.ConfigSlot) tea.Cmd {
 	a.scopedName = r.String()
 	items := scopedAddItems(a.scopedCandidates(r))
-	a.chooseKeepID(dialogScopedAdd, "Add to "+scopedLabel(r), items, true, func(item selectorItem) tea.Cmd {
+	a.chooseKeepID(dialogScopedAdd, "Add to "+scopedLabel(r), items, true, func(item DialogItem) tea.Cmd {
 		if item.ID == scopedCustom {
 			a.ask("model "+scopedKeyFormat, false, "", func(value string) tea.Cmd {
 				value = strings.TrimSpace(value)
@@ -345,12 +345,12 @@ func (a *ui) chooseScopedEntry(r spec.Role, slot settings.ConfigSlot, action str
 	case scopedDown:
 		title = "Move down"
 	}
-	items := make([]selectorItem, 0, len(slot.List))
+	items := make([]DialogItem, 0, len(slot.List))
 	for i, id := range slot.List {
-		items = append(items, selectorItem{ID: strconv.Itoa(i), Label: id})
+		items = append(items, DialogItem{ID: strconv.Itoa(i), Label: id})
 	}
 	a.scopedName = r.String()
-	a.choose(title, items, false, func(item selectorItem) tea.Cmd {
+	a.choose(title, items, false, func(item DialogItem) tea.Cmd {
 		index, err := strconv.Atoi(item.ID)
 		if err != nil || index < 0 || index >= len(slot.List) {
 			return nil

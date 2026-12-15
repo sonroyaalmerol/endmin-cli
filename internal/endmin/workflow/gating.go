@@ -33,7 +33,7 @@ func (s Store) StageReadProblem(cwd string, marker spec.Marker, input string) st
 	if err != nil {
 		return s.missingText(marker, candidate)
 	}
-	if ValidStage(marker.Stage) && resolved == canonicalPath(s.ContractPath(marker.Stage)) {
+	if ValidStage(marker.Stage) && resolved == base.ResolveLenient(s.ContractPath(marker.Stage)) {
 		return ""
 	}
 	if s.isRunFile(marker.ID, resolved) {
@@ -74,7 +74,7 @@ func (s Store) StageListProblem(cwd string, marker spec.Marker, tool, input stri
 		if project, ok := s.projectRoot(marker.ID); ok && withinDir(project, resolved) {
 			return ErrListResearchBlocked
 		}
-		if withinDir(canonicalPath(s.Workspace()), resolved) {
+		if withinDir(base.ResolveLenient(s.Workspace()), resolved) {
 			return ErrListResearchBlocked
 		}
 	}
@@ -98,7 +98,7 @@ func (s Store) missingText(marker spec.Marker, candidate string) string {
 	if !ok {
 		return ErrReadNotExist
 	}
-	resolved := canonicalPath(candidate)
+	resolved := base.ResolveLenient(candidate)
 	if resolved == project {
 		resolved = filepath.Join(project, ".")
 	}
@@ -191,7 +191,7 @@ func (s Store) isRunKey(id, key string) bool {
 }
 
 func (s Store) isRunFile(id, resolved string) bool {
-	root := canonicalPath(s.RunDir(id))
+	root := base.ResolveLenient(s.RunDir(id))
 	rel, ok := trimDirPrefix(resolved, root)
 	if !ok {
 		return false
@@ -223,7 +223,7 @@ func (s Store) external(id, resolved string) bool {
 	if withinDir(resolved, project) {
 		return false
 	}
-	if withinDir(resolved, canonicalPath(s.Workspace())) {
+	if withinDir(resolved, base.ResolveLenient(s.Workspace())) {
 		return false
 	}
 	return true
@@ -266,10 +266,6 @@ func ResolveInput(cwd, raw string) string {
 		return filepath.Clean(raw)
 	}
 	return filepath.Join(cwd, raw)
-}
-
-func canonicalPath(p string) string {
-	return base.ResolveLenient(p)
 }
 
 // trimDirPrefix returns path relative to dir and reports whether path is a

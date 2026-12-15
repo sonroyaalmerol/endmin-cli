@@ -103,7 +103,7 @@ func (c *completer) update(value string, cursor int) bool {
 	if strings.ContainsAny(query, "\n\t") {
 		return false
 	}
-	items := rankMatches(query, c.files, maxCompletions)
+	items := RankMatches(query, c.files, maxCompletions)
 	if len(items) == 0 {
 		return false
 	}
@@ -122,7 +122,7 @@ func rankCommandItems(query string, commands []compItem) []compItem {
 	for _, command := range commands {
 		names = append(names, command.name)
 	}
-	matched := rankMatches(query, names, 0)
+	matched := RankMatches(query, names, 0)
 	exact := "/" + query
 	ordered := make([]string, 0, len(matched))
 	for _, name := range matched {

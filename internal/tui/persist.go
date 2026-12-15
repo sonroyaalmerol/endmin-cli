@@ -543,13 +543,13 @@ func (a *ui) openResumeSelector(all bool) {
 		a.notice("info", "no sessions")
 		return
 	}
-	items := make([]selectorItem, 0, len(infos))
+	items := make([]DialogItem, 0, len(infos))
 	for _, info := range infos {
 		label := sessionLabel(info)
 		if info.InUse {
 			label += inUseSuffix
 		}
-		items = append(items, selectorItem{ID: info.Path, Label: label})
+		items = append(items, DialogItem{ID: info.Path, Label: label})
 	}
 	title := "Resume session"
 	if all {

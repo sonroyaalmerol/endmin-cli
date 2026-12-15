@@ -56,7 +56,7 @@ func Open(agentDir string) (Store, error) {
 	if err != nil {
 		return Store{}, err
 	}
-	fsys, err := NewVFS(db, filepath.Join(abs, "workflows", "workflow"), assetFS(), NewKnowledgeOverlay(db))
+	fsys, err := NewVFS(db, filepath.Join(abs, "workflows", "workflow"), AssetFiles(), NewKnowledgeOverlay(db))
 	if err != nil {
 		return Store{}, errors.Join(err, releaseDB(dbPath))
 	}

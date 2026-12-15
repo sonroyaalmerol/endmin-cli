@@ -52,7 +52,7 @@ func (db *DB) installFile(tmp string) error {
 	}
 	old := db.path + "." + strconv.Itoa(os.Getpid()) + "." + strconv.FormatInt(time.Now().UnixNano(), 36) + ".old"
 	if _, err := os.Lstat(db.path); err == nil {
-		if err := replaceFile(db.path, old); err != nil {
+		if err := ReplaceFile(db.path, old); err != nil {
 			return err
 		}
 		defer func() {
@@ -61,7 +61,7 @@ func (db *DB) installFile(tmp string) error {
 			}
 		}()
 	}
-	return replaceFile(tmp, db.path)
+	return ReplaceFile(tmp, db.path)
 }
 
 // sweepStale removes ".old" files left behind by a crash between rotation and

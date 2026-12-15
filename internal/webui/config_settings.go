@@ -547,7 +547,7 @@ func (s *Server) antigravityCard(r *http.Request, errText string) views.ConfigAn
 	if home == "" {
 		return card
 	}
-	info, err := os.Stat(antigravityTokenPath(home))
+	info, err := os.Stat(settings.AgyTokenPath(home))
 	if err != nil || info.IsDir() {
 		return card
 	}
@@ -589,7 +589,7 @@ func (s *Server) handleAntigravityToken(w http.ResponseWriter, r *http.Request) 
 		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "The token exceeds the 64 KiB limit.", "")
 		return
 	}
-	path := antigravityTokenPath(home)
+	path := settings.AgyTokenPath(home)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "Could not prepare the token folder: "+err.Error(), "")
 		return
@@ -615,7 +615,7 @@ func (s *Server) handleAntigravityTokenDelete(w http.ResponseWriter, r *http.Req
 		s.fail(w, r, http.StatusForbidden, "Config writes are not allowed for this client")
 		return
 	}
-	if err := os.Remove(antigravityTokenPath(home)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(settings.AgyTokenPath(home)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "Could not remove the token: "+err.Error(), "")
 		return
 	}

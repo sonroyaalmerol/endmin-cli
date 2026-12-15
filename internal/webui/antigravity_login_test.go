@@ -60,7 +60,7 @@ func TestAntigravityLoginRedirectsWithState(t *testing.T) {
 
 func TestAntigravityCardSignedInOffersReSignInForm(t *testing.T) {
 	s := newAntigravityLoginServer(t, staticAntigravitySource(t))
-	path := antigravityTokenPath(s.opts.Tenant.AntigravityHome)
+	path := settings.AgyTokenPath(s.opts.Tenant.AntigravityHome)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestAntigravityCardSignedInOffersReSignInForm(t *testing.T) {
 
 func TestAntigravityCardHidesSignInAgainWhenUnavailable(t *testing.T) {
 	s := newAntigravityLoginServer(t, nil)
-	path := antigravityTokenPath(s.opts.Tenant.AntigravityHome)
+	path := settings.AgyTokenPath(s.opts.Tenant.AntigravityHome)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestAntigravityLoginCompleteRejectsWrongState(t *testing.T) {
 	if s.agyPending == nil {
 		t.Fatal("the pending login was cleared on a state mismatch")
 	}
-	if _, err := os.Stat(antigravityTokenPath(s.opts.Tenant.AntigravityHome)); !os.IsNotExist(err) {
+	if _, err := os.Stat(settings.AgyTokenPath(s.opts.Tenant.AntigravityHome)); !os.IsNotExist(err) {
 		t.Fatalf("a rejected code wrote a token file: %v", err)
 	}
 }
@@ -154,7 +154,7 @@ func TestAntigravityLoginCompleteRejectsExpiredPending(t *testing.T) {
 	if s.agyPending != nil {
 		t.Fatal("the expired pending login was kept")
 	}
-	if _, err := os.Stat(antigravityTokenPath(s.opts.Tenant.AntigravityHome)); !os.IsNotExist(err) {
+	if _, err := os.Stat(settings.AgyTokenPath(s.opts.Tenant.AntigravityHome)); !os.IsNotExist(err) {
 		t.Fatalf("an expired login wrote a token file: %v", err)
 	}
 }
@@ -198,7 +198,7 @@ func TestAntigravityLoginCompleteSuccess(t *testing.T) {
 	if s.agyPending != nil {
 		t.Fatal("the pending login was not cleared after success")
 	}
-	path := antigravityTokenPath(s.opts.Tenant.AntigravityHome)
+	path := settings.AgyTokenPath(s.opts.Tenant.AntigravityHome)
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("stat token: %v", err)

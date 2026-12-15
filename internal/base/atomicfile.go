@@ -32,7 +32,7 @@ func WriteFileAtomic(path string, data []byte, perm fs.FileMode) (err error) {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	if err = replaceFile(tmp, path); err != nil {
+	if err = ReplaceFile(tmp, path); err != nil {
 		return err
 	}
 	tmp = ""

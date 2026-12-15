@@ -7,13 +7,9 @@ import (
 
 const contractsRoot = "workflows/endmin"
 
-func assetFS() fs.FS {
-	return AssetFiles()
-}
-
 func (s Store) seed() error {
 	var entries []VFSEntry
-	err := fs.WalkDir(assetFS(), contractsRoot+"/workers", func(path string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(AssetFiles(), contractsRoot+"/workers", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -24,7 +20,7 @@ func (s Store) seed() error {
 		if _, statErr := s.FS.Stat(rel); statErr == nil {
 			return nil
 		}
-		data, readErr := fs.ReadFile(assetFS(), path)
+		data, readErr := fs.ReadFile(AssetFiles(), path)
 		if readErr != nil {
 			return readErr
 		}

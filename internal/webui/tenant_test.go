@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -617,8 +618,8 @@ func TestTenantContainmentHelper(t *testing.T) {
 			if err != nil {
 				t.Fatalf("resolveExistingPath: %v", err)
 			}
-			if got := withinRoot(root, resolved); got != tc.want {
-				t.Fatalf("withinRoot(%q) = %v, want %v", tc.path, got, tc.want)
+			if got := base.Within(root, resolved); got != tc.want {
+				t.Fatalf("base.Within(%q) = %v, want %v", tc.path, got, tc.want)
 			}
 		})
 	}
@@ -634,7 +635,7 @@ func TestTenantContainmentHelper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveExistingPath link: %v", err)
 	}
-	if withinRoot(root, resolved) {
+	if base.Within(root, resolved) {
 		t.Fatalf("symlink escape resolved to %q and is considered inside", resolved)
 	}
 }

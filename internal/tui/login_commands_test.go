@@ -131,13 +131,13 @@ func TestLoginMethodChooserOnlyWhenAgyAvailable(t *testing.T) {
 	}
 }
 
-func findItem(items []selectorItem, id string) (selectorItem, bool) {
+func findItem(items []DialogItem, id string) (DialogItem, bool) {
 	for _, item := range items {
 		if item.ID == id {
 			return item, true
 		}
 	}
-	return selectorItem{}, false
+	return DialogItem{}, false
 }
 
 func TestAgyLoginFlow(t *testing.T) {

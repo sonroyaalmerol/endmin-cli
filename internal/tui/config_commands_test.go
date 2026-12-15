@@ -217,7 +217,7 @@ func TestSettingItemTagsAndDoc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]selectorItem{}
+	seen := map[string]DialogItem{}
 	for _, entry := range entries {
 		seen[entry.Key] = settingItem(entry)
 	}

@@ -19,6 +19,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (
@@ -602,7 +604,7 @@ func (m *AgyInstallManager) installBinary(ctx context.Context, src, dest string)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := replaceBinary(name, dest); err != nil {
+	if err := base.ReplaceFile(name, dest); err != nil {
 		return err
 	}
 	installed = true

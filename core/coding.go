@@ -5,6 +5,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 func codingType() Type {
@@ -20,7 +21,7 @@ func codingType() Type {
 		},
 		Describe: endmin.Describe,
 		New: func(host *Host, opts Options) (Driver, error) {
-			judge := endmin.NewJudge(opts.Models, host)
+			judge := llm.NewScopeChecker(opts.Models, host)
 			return endmin.New(host, opts.Runner, opts.Doer, endmin.Config{
 				AgentDir:  opts.AgentDir,
 				Models:    opts.Models,

@@ -169,12 +169,12 @@ func (a *ui) primaryModel() string {
 	return ""
 }
 
-func (a *ui) modelSelectorItems() []selectorItem {
+func (a *ui) modelSelectorItems() []DialogItem {
 	rows := a.modelRows()
 	saved := strings.TrimSpace(a.primaryModel())
-	items := make([]selectorItem, 0, len(rows)+1)
+	items := make([]DialogItem, 0, len(rows)+1)
 	if len(rows) > 0 {
-		items = append(items, selectorItem{
+		items = append(items, DialogItem{
 			ID:      autoModelID,
 			Label:   autoModelLabel,
 			Doc:     autoModelDoc,
@@ -183,7 +183,7 @@ func (a *ui) modelSelectorItems() []selectorItem {
 		})
 	}
 	for _, row := range rows {
-		item := selectorItem{
+		item := DialogItem{
 			ID:      row.ID,
 			Label:   modelLabel(row),
 			Tag:     modelTag(row),

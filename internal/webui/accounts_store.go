@@ -73,7 +73,7 @@ func OpenAccountStore(path string) (*AccountStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("accounts: open %s: %w", path, err)
 	}
-	if err := restrictFilePerm(path, filePerm); err != nil {
+	if err := base.RestrictFilePerm(path, filePerm); err != nil {
 		return nil, errors.Join(fmt.Errorf("accounts: restrict %s: %w", path, err), closeDB(db))
 	}
 	return &AccountStore{db: db, now: time.Now}, nil

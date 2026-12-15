@@ -14,8 +14,8 @@ func chmodFile(f *os.File, perm os.FileMode) error {
 	return f.Chmod(perm)
 }
 
-// replaceFile atomically installs tmp at path.
-func replaceFile(tmp, path string) error {
+// ReplaceFile atomically installs tmp at path.
+func ReplaceFile(tmp, path string) error {
 	return os.Rename(tmp, path)
 }
 

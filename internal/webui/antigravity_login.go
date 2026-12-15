@@ -45,7 +45,7 @@ func (s *Server) antigravityLoginAvailable() bool {
 }
 
 func (s *Server) antigravityIdentity(home string) string {
-	file, err := os.Open(antigravityTokenPath(home))
+	file, err := os.Open(settings.AgyTokenPath(home))
 	if err != nil {
 		return ""
 	}
@@ -187,7 +187,7 @@ func (s *Server) handleAntigravityLoginComplete(w http.ResponseWriter, r *http.R
 		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "Could not save the sign-in.", "")
 		return
 	}
-	path := antigravityTokenPath(home)
+	path := settings.AgyTokenPath(home)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		s.log.Warn("antigravity google sign-in failed", "kind", "folder")
 		s.renderAntigravityCard(w, r, http.StatusUnprocessableEntity, "Could not prepare the token folder: "+err.Error(), "")

@@ -20,10 +20,8 @@ const (
 	permissionID   = "permission:"
 )
 
-type selectorItem = DialogItem
-
 type pickState struct {
-	onPick func(selectorItem) tea.Cmd
+	onPick func(DialogItem) tea.Cmd
 	keep   bool
 	keys   func(tea.KeyPressMsg) (tea.Cmd, bool)
 }
@@ -55,10 +53,6 @@ type configResultMsg struct {
 	next  func() tea.Cmd
 }
 
-func selectorItemsFromStrings(values []string) []selectorItem {
-	return DialogItemsFromStrings(values)
-}
-
 func (a *ui) topSelector() *Selector {
 	sel, _ := a.overlay.Top().(*Selector)
 	return sel
@@ -82,19 +76,19 @@ func (a *ui) promptPending() bool {
 	return false
 }
 
-func (a *ui) choose(title string, items []selectorItem, filter bool, onPick func(selectorItem) tea.Cmd) {
+func (a *ui) choose(title string, items []DialogItem, filter bool, onPick func(DialogItem) tea.Cmd) {
 	a.chooseDialog(dialogChoose, title, items, filter, false, onPick)
 }
 
-func (a *ui) chooseKeep(title string, items []selectorItem, filter bool, onPick func(selectorItem) tea.Cmd) {
+func (a *ui) chooseKeep(title string, items []DialogItem, filter bool, onPick func(DialogItem) tea.Cmd) {
 	a.chooseDialog(dialogChoose, title, items, filter, true, onPick)
 }
 
-func (a *ui) chooseKeepID(id, title string, items []selectorItem, filter bool, onPick func(selectorItem) tea.Cmd) {
+func (a *ui) chooseKeepID(id, title string, items []DialogItem, filter bool, onPick func(DialogItem) tea.Cmd) {
 	a.chooseDialog(id, title, items, filter, true, onPick)
 }
 
-func (a *ui) chooseDialog(id, title string, items []selectorItem, filter, keep bool, onPick func(selectorItem) tea.Cmd) {
+func (a *ui) chooseDialog(id, title string, items []DialogItem, filter, keep bool, onPick func(DialogItem) tea.Cmd) {
 	if a.promptPending() {
 		a.notice("warning", "finish the pending prompt first")
 		return
@@ -471,7 +465,7 @@ func (a *ui) effortChoices() []string {
 }
 
 func (a *ui) openEffortSelector() {
-	items := selectorItemsFromStrings(a.effortChoices())
+	items := DialogItemsFromStrings(a.effortChoices())
 	sel := NewSelector(&a.st, dialogEffort, "Thinking", items, false)
 	a.overlay.Push(sel)
 	sel.SetCursorID(a.effort)
@@ -521,9 +515,9 @@ func (a *ui) queuePermission(prompt permissionPromptData) {
 }
 
 func (a *ui) showPermission(prompt permissionPromptData) {
-	items := make([]selectorItem, 0, len(prompt.Options))
+	items := make([]DialogItem, 0, len(prompt.Options))
 	for _, option := range prompt.Options {
-		items = append(items, selectorItem{ID: option.OptionID, Label: option.Name, Detail: option.Kind})
+		items = append(items, DialogItem{ID: option.OptionID, Label: option.Name, Detail: option.Kind})
 	}
 	a.permPrompt = &prompt
 	a.overlay.Push(NewSelector(&a.st, permissionID+prompt.RequestID, ToolTitle(prompt.ToolCall), items, false))
@@ -603,7 +597,7 @@ func (a *ui) showUIRequest(request uiRequestData) {
 		p.Value = a.ed.value
 		a.overlay.Push(p)
 	default:
-		a.overlay.Push(NewSelector(&a.st, id, request.Title, selectorItemsFromStrings(request.Options), false))
+		a.overlay.Push(NewSelector(&a.st, id, request.Title, DialogItemsFromStrings(request.Options), false))
 	}
 }
 

@@ -31,11 +31,11 @@ func syncDir(string) error {
 	return nil
 }
 
-// replaceFile installs tmp at path, replacing an existing file. MoveFileEx with
+// ReplaceFile installs tmp at path, replacing an existing file. MoveFileEx with
 // MOVEFILE_REPLACE_EXISTING is the Windows equivalent of rename(2); the write
 // through flag flushes the change to disk before returning. Transient sharing
 // violations (antivirus, search indexer) are retried with a short backoff.
-func replaceFile(tmp, path string) error {
+func ReplaceFile(tmp, path string) error {
 	src, err := windows.UTF16PtrFromString(tmp)
 	if err != nil {
 		return err

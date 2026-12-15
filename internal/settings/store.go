@@ -100,7 +100,7 @@ func Open(agentDir string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("settings: open %s: %w", path, err)
 	}
-	if err := restrictFilePerm(path, filePerm); err != nil {
+	if err := base.RestrictFilePerm(path, filePerm); err != nil {
 		return nil, errors.Join(fmt.Errorf("settings: restrict %s: %w", path, err), closeStore(db))
 	}
 	return &Store{db: db, agentDir: agentDir}, nil

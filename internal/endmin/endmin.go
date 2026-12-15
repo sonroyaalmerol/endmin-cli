@@ -46,7 +46,3 @@ var (
 	MCPServe    = llm.MCPServe
 	StageMarker = workflow.StageMarker
 )
-
-func NewJudge(cfg ModelConfig, models spec.Models) *llm.ScopeChecker {
-	return llm.NewScopeChecker(cfg, models)
-}

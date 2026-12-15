@@ -28,7 +28,7 @@ func newDialogApp(t *testing.T) (Model, *fakeConfig) {
 func TestDialogChooseAskChain(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	var got []string
-	m.ui.choose("Pick", selectorItemsFromStrings([]string{"alpha", "beta"}), false, func(item selectorItem) tea.Cmd {
+	m.ui.choose("Pick", DialogItemsFromStrings([]string{"alpha", "beta"}), false, func(item DialogItem) tea.Cmd {
 		m.ui.ask("Value", false, "", func(value string) tea.Cmd {
 			got = append(got, item.ID+"="+value)
 			return nil
@@ -55,7 +55,7 @@ func TestDialogChooseAskChain(t *testing.T) {
 func TestDialogEscRestoresDraft(t *testing.T) {
 	m, cfg := newDialogApp(t)
 	picked := false
-	m.ui.choose("Pick", selectorItemsFromStrings([]string{"alpha"}), false, func(selectorItem) tea.Cmd {
+	m.ui.choose("Pick", DialogItemsFromStrings([]string{"alpha"}), false, func(DialogItem) tea.Cmd {
 		picked = true
 		return nil
 	})
@@ -108,9 +108,9 @@ func TestAskMaskRendersBullets(t *testing.T) {
 
 func TestDialogWaitsForPendingPrompt(t *testing.T) {
 	m, _ := newDialogApp(t)
-	sel := NewSelector(&m.ui.st, permissionID+"perm-1", "Permission", selectorItemsFromStrings([]string{"allow"}), false)
+	sel := NewSelector(&m.ui.st, permissionID+"perm-1", "Permission", DialogItemsFromStrings([]string{"allow"}), false)
 	m.ui.overlay.Push(sel)
-	m.ui.choose("Settings", selectorItemsFromStrings([]string{"driver"}), false, func(selectorItem) tea.Cmd {
+	m.ui.choose("Settings", DialogItemsFromStrings([]string{"driver"}), false, func(DialogItem) tea.Cmd {
 		return nil
 	})
 	if m.ui.overlay.Top() != sel || m.ui.overlay.Len() != 1 {
@@ -167,9 +167,9 @@ func TestAskSecretKillBufferCleared(t *testing.T) {
 func TestKeepDialogStaysOpen(t *testing.T) {
 	m, _ := newDialogApp(t)
 	picks := 0
-	m.ui.chooseKeep("Pick", selectorItemsFromStrings([]string{"alpha", "beta"}), false, func(item selectorItem) tea.Cmd {
+	m.ui.chooseKeep("Pick", DialogItemsFromStrings([]string{"alpha", "beta"}), false, func(item DialogItem) tea.Cmd {
 		picks++
-		m.ui.topSelector().SetItemsKeep([]selectorItem{{ID: item.ID, Label: item.ID + "!"}})
+		m.ui.topSelector().SetItemsKeep([]DialogItem{{ID: item.ID, Label: item.ID + "!"}})
 		return nil
 	})
 	m = step(t, m, enterKey())
@@ -187,7 +187,7 @@ func TestKeepDialogStaysOpen(t *testing.T) {
 
 func TestNonKeepDialogCloses(t *testing.T) {
 	m, _ := newDialogApp(t)
-	m.ui.choose("Pick", selectorItemsFromStrings([]string{"alpha"}), false, func(selectorItem) tea.Cmd {
+	m.ui.choose("Pick", DialogItemsFromStrings([]string{"alpha"}), false, func(DialogItem) tea.Cmd {
 		return nil
 	})
 	m = step(t, m, enterKey())
@@ -209,7 +209,7 @@ func testPermissionPrompt() permissionPromptData {
 func TestPermissionCloseKeepsUnderlyingDialog(t *testing.T) {
 	m, _, run := newTestApp(t)
 	m = startTestRun(t, m)
-	under := NewSelector(&m.ui.st, dialogChoose, "Under", selectorItemsFromStrings([]string{"keep"}), false)
+	under := NewSelector(&m.ui.st, dialogChoose, "Under", DialogItemsFromStrings([]string{"keep"}), false)
 	m.ui.overlay.Push(under)
 	m.ui.showPermission(testPermissionPrompt())
 	m = step(t, m, escKey())
@@ -235,7 +235,7 @@ func TestPermissionSelectionClearsPrompt(t *testing.T) {
 	if m.ui.overlay.Len() != 0 {
 		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
 	}
-	under := NewSelector(&m.ui.st, dialogChoose, "Under", selectorItemsFromStrings([]string{"keep"}), false)
+	under := NewSelector(&m.ui.st, dialogChoose, "Under", DialogItemsFromStrings([]string{"keep"}), false)
 	m.ui.overlay.Push(under)
 	m.ui.resolvePermission("perm-1")
 	if m.ui.overlay.Len() != 1 || m.ui.overlay.Top() != under {

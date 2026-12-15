@@ -69,10 +69,6 @@ func resolveExistingPath(path string) (string, error) {
 	}
 }
 
-func withinRoot(root, path string) bool {
-	return base.Within(root, path)
-}
-
 func (s *Server) tenantPath(raw string) string {
 	value := strings.TrimSpace(raw)
 	switch {
@@ -85,7 +81,7 @@ func (s *Server) tenantPath(raw string) string {
 		value = filepath.Join(s.tenantRoot, value)
 	}
 	resolved, err := resolveExistingPath(value)
-	if err != nil || !withinRoot(s.tenantRoot, resolved) {
+	if err != nil || !base.Within(s.tenantRoot, resolved) {
 		return s.tenantRoot
 	}
 	return resolved
@@ -109,7 +105,7 @@ func (s *Server) tenantDir(raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !withinRoot(s.tenantRoot, resolved) {
+	if !base.Within(s.tenantRoot, resolved) {
 		return "", errTenantOutsideRoot
 	}
 	info, err := os.Stat(resolved)
@@ -141,10 +137,6 @@ func (s *Server) antigravityHome() string {
 		return ""
 	}
 	return strings.TrimSpace(s.opts.Tenant.AntigravityHome)
-}
-
-func antigravityTokenPath(home string) string {
-	return filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
 }
 
 func tenantPathLabel(root, path string) string {

@@ -113,11 +113,11 @@ func (a *ui) loginCommand(arg string) tea.Cmd {
 		return a.commitCmd()
 	}
 	if svc.AgyLoginAvailable() {
-		items := []selectorItem{
+		items := []DialogItem{
 			{ID: loginAccount, Label: "Sign in with an account (antigravity)"},
 			{ID: loginAPIKey, Label: "Use an API key"},
 		}
-		a.choose("Login", items, false, func(item selectorItem) tea.Cmd {
+		a.choose("Login", items, false, func(item DialogItem) tea.Cmd {
 			if item.ID == loginAccount {
 				return a.agyLogin()
 			}
@@ -131,12 +131,12 @@ func (a *ui) loginCommand(arg string) tea.Cmd {
 }
 
 func (a *ui) openLoginProviders(statuses []settings.ProviderStatus) {
-	items := make([]selectorItem, 0, len(statuses)+1)
+	items := make([]DialogItem, 0, len(statuses)+1)
 	for _, status := range statuses {
 		if status.Name == agyProvider {
 			continue
 		}
-		items = append(items, selectorItem{
+		items = append(items, DialogItem{
 			ID:     status.Name,
 			Label:  providerLabel(status),
 			Tag:    "[" + status.Name + "]",
@@ -145,14 +145,14 @@ func (a *ui) openLoginProviders(statuses []settings.ProviderStatus) {
 			Search: status.Name + " " + status.Label + " " + status.EnvVar,
 		})
 	}
-	items = append(items, selectorItem{
+	items = append(items, DialogItem{
 		ID:    agyProvider,
 		Label: agyProvider,
 		Tag:   "[" + agyProvider + "]",
 		Value: "paste a token",
 		Doc:   "sign in with the antigravity token",
 	})
-	a.choose("Login", items, true, func(item selectorItem) tea.Cmd {
+	a.choose("Login", items, true, func(item DialogItem) tea.Cmd {
 		return a.loginProvider(item.ID)
 	})
 	sel := a.topSelector()
@@ -245,18 +245,18 @@ func (a *ui) logoutCommand(arg string) tea.Cmd {
 		a.notice("error", "providers: "+err.Error())
 		return a.commitCmd()
 	}
-	items := make([]selectorItem, 0, len(stored)+1)
+	items := make([]DialogItem, 0, len(stored)+1)
 	for _, name := range stored {
-		items = append(items, selectorItem{ID: name, Label: name})
+		items = append(items, DialogItem{ID: name, Label: name})
 	}
 	if svc.AgyIdentity() != "" || svc.AgyConnected() {
-		items = append(items, selectorItem{ID: agyProvider, Label: agyProvider})
+		items = append(items, DialogItem{ID: agyProvider, Label: agyProvider})
 	}
 	if len(items) == 0 {
 		a.notice("info", "nothing to log out")
 		return a.commitCmd()
 	}
-	a.choose("Logout", items, false, func(item selectorItem) tea.Cmd {
+	a.choose("Logout", items, false, func(item DialogItem) tea.Cmd {
 		return a.logoutProvider(item.ID)
 	})
 	return nil

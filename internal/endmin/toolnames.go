@@ -41,7 +41,7 @@ func ownTool(name string) (string, bool) {
 	return "", false
 }
 
-func canonicalToolName(name string) string {
+func CanonicalToolName(name string) string {
 	if tool, ok := ownTool(name); ok {
 		return tool
 	}
@@ -53,8 +53,4 @@ func canonicalToolName(name string) string {
 
 func ExposedToolNames() []string {
 	return slices.Clone(exposedToolNames)
-}
-
-func CanonicalToolName(name string) string {
-	return canonicalToolName(name)
 }

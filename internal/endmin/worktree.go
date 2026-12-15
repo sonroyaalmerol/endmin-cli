@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (
@@ -41,10 +42,6 @@ func discoveryRoot(ctx context.Context, runner Runner, cwd string) string {
 	return filepath.Clean(filepath.FromSlash(root))
 }
 
-func skipDir(part string) bool {
-	return base.SkipPathPart(part)
-}
-
 func walkSources(ctx context.Context, root string, fn func(rel string) error) error {
 	matcher := base.NewIgnoreMatcher(root)
 	visited := 0
@@ -71,7 +68,7 @@ func walkSources(ctx context.Context, root string, fn func(rel string) error) er
 		}
 		rel = filepath.ToSlash(rel)
 		if entry.IsDir() {
-			if skipDir(entry.Name()) || matcher.Ignored(rel, true) {
+			if base.SkipPathPart(entry.Name()) || matcher.Ignored(rel, true) {
 				return fs.SkipDir
 			}
 			return nil
@@ -79,7 +76,7 @@ func walkSources(ctx context.Context, root string, fn func(rel string) error) er
 		if entry.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
-		if skipDir(entry.Name()) || matcher.Ignored(rel, false) {
+		if base.SkipPathPart(entry.Name()) || matcher.Ignored(rel, false) {
 			return nil
 		}
 		if !SourcePath(rel) {

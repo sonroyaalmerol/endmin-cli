@@ -210,10 +210,6 @@ func (w *DiscoverWorker) BrowseLogs(ctx context.Context) error {
 	return BrowseLogs(ctx, w.deps.Host, w.deps.Store.AgentDir)
 }
 
-func errText(text string) error {
-	return errors.New(text)
-}
-
 func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onUpdate Update) (ToolResult, error) {
 	host := w.deps.Host
 	store := w.deps.Store
@@ -223,7 +219,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 	reviewPaths := params.ReviewPaths
 
 	if (stage == string(spec.Reviewer.Spec().Stage) && runID == "") || (runID != "" && (stage == "" || !workflow.ValidRunID(runID))) {
-		return ToolResult{}, errText(ErrDiscoverRunID)
+		return ToolResult{}, errors.New(ErrDiscoverRunID)
 	}
 	cfg := w.deps.Config.Models
 	inv := w.deps.inventory(ctx)
@@ -241,10 +237,10 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		workerRole = spec.Scout
 	}
 	if stage != "" && requested != "" && (workerRole == spec.Scout) != research {
-		return ToolResult{}, errText(DiscoverModelChoiceText(cfg))
+		return ToolResult{}, errors.New(DiscoverModelChoiceText(cfg))
 	}
 	if w.isAwaiting(workerRole) {
-		return ToolResult{}, errText(ErrWaitForUser)
+		return ToolResult{}, errors.New(ErrWaitForUser)
 	}
 
 	chain := cfg.Chain(workerRole)
@@ -284,7 +280,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 				return ToolResult{}, err
 			}
 			if string(cwdNote) != cwd {
-				return ToolResult{}, errText(ErrRunDifferentDir)
+				return ToolResult{}, errors.New(ErrRunDifferentDir)
 			}
 			if stage == string(spec.Reviewer.Spec().Stage) {
 				note := filepath.Join(run, unmanagedNote, "output", "change.md")
@@ -422,7 +418,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			schema, ok := spec.LookupSchema(spec.StageReview)
 			if !ok {
 				feed.Finish(FeedFailed)
-				return llm.FailoverWith(llm.FailoverUnavailable, errText(ErrAgyNoResult))
+				return llm.FailoverWith(llm.FailoverUnavailable, errors.New(ErrAgyNoResult))
 			}
 			args := func(prompt string) []string {
 				return []string{

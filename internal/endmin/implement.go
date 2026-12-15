@@ -320,7 +320,7 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 	store := w.deps.Store
 	runner := w.deps.Runner
 	if params.RunID == "" {
-		return ToolResult{}, errText(ErrImplementerStage)
+		return ToolResult{}, errors.New(ErrImplementerStage)
 	}
 	if w.deps.Loop != nil && w.deps.Loop.Exhausted(params.RunID) {
 		return ToolResult{Text: ReviewLoopStopText, IsError: true}, nil
@@ -332,7 +332,7 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 	}
 	cwd := host.Cwd()
 	if strings.TrimSpace(string(cwdNote)) != cwd {
-		return ToolResult{}, errText(ErrRunDifferentDir2)
+		return ToolResult{}, errors.New(ErrRunDifferentDir2)
 	}
 	taskBytes, err := store.ReadFile(filepath.Join(run, "task.md"))
 	if err != nil {

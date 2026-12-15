@@ -75,7 +75,7 @@ func TestSelectorCtrlSWithoutConfig(t *testing.T) {
 }
 
 // itemIDs lists the ids of the selector rows in display order.
-func itemIDs(items []selectorItem) []string {
+func itemIDs(items []DialogItem) []string {
 	ids := make([]string, 0, len(items))
 	for _, item := range items {
 		ids = append(ids, item.ID)

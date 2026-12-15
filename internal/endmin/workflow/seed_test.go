@@ -12,14 +12,14 @@ func embeddedContracts(t *testing.T) map[string][]byte {
 	t.Helper()
 	root := contractsRoot + "/workers"
 	out := make(map[string][]byte)
-	err := fs.WalkDir(assetFS(), root, func(path string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(AssetFiles(), root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.IsDir() {
 			return nil
 		}
-		data, readErr := fs.ReadFile(assetFS(), path)
+		data, readErr := fs.ReadFile(AssetFiles(), path)
 		if readErr != nil {
 			return readErr
 		}
