@@ -261,7 +261,7 @@ func runServe(args []string) (err error) {
 	}
 	acpTarget := strings.TrimSpace(*acpCommand)
 	if acpTarget == "" {
-		agyPath, err = ensureAgy(ctx, agentDirPath, store, logger)
+		agyPath, err = settings.EnsureAgy(ctx, agentDirPath, store, logger)
 		if err != nil {
 			return err
 		}
@@ -375,48 +375,6 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 		AgentDir: agentDir,
 		Config:   service,
 	}, os.Stdin, os.Stdout)
-}
-
-// ensureAgy runs the agy lifecycle for a serving process: it installs agy with the
-// official installer when it is missing and updates it when the interval elapsed.
-// It returns the resolved binary path, or an empty string when nothing was
-// resolved, so the caller can still start with the host default.
-func ensureAgy(ctx context.Context, agentDir string, store *settings.Store, logger *slog.Logger) (string, error) {
-	agyPath, err := store.String("agy.path")
-	if err != nil {
-		return "", err
-	}
-	autoInstall, err := store.Bool("agy.auto_install")
-	if err != nil {
-		return "", err
-	}
-	autoUpdate, err := store.Bool("agy.auto_update")
-	if err != nil {
-		return "", err
-	}
-	updateInterval, err := store.Duration("agy.update_interval")
-	if err != nil {
-		return "", err
-	}
-	retryInterval, err := store.Duration("agy.retry_interval")
-	if err != nil {
-		return "", err
-	}
-	installBaseURL, err := store.String("agy.install_base_url")
-	if err != nil {
-		return "", err
-	}
-	result := settings.NewAgyInstallManager().Ensure(ctx, settings.AgyInstallConfig{
-		AgentDir:       agentDir,
-		AgyPath:        agyPath,
-		AutoInstall:    autoInstall,
-		AutoUpdate:     autoUpdate,
-		UpdateInterval: updateInterval,
-		RetryInterval:  retryInterval,
-		InstallBaseURL: installBaseURL,
-		Logger:         logger,
-	})
-	return result.AgyPath, nil
 }
 
 func openSettings(agentDir string, flags *flag.FlagSet, logOut io.Writer) (*settings.Store, error) {

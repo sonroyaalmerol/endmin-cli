@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -21,19 +20,6 @@ import (
 )
 
 const bridgeDirPattern = "endmin-cli-bridge-"
-
-// bridgeNetwork reports the network to dial for a bridge endpoint. Windows uses
-// loopback TCP with a host:port endpoint; Unix hosts use a filesystem socket
-// unless the endpoint already looks like a host:port pair.
-func bridgeNetwork(addr string) string {
-	if runtime.GOOS == "windows" {
-		return "tcp"
-	}
-	if _, _, err := net.SplitHostPort(addr); err == nil {
-		return "tcp"
-	}
-	return "unix"
-}
 
 // closeListener releases the listener and, on Unix, the private directory that
 // held the socket inode. Loopback TCP bridges have no directory of their own.
@@ -229,7 +215,7 @@ func RunBridge(ctx context.Context, socketPath, token string, stdin io.Reader, s
 		return ErrNilContext
 	}
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, bridgeNetwork(socketPath), socketPath)
+	conn, err := dialer.DialContext(ctx, base.BridgeNetwork(socketPath), socketPath)
 	if err != nil {
 		return err
 	}

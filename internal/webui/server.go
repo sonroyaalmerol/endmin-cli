@@ -107,9 +107,9 @@ func New(c *corepkg.Core, o Options) *Server {
 	s.routes()
 	var h http.Handler = s.mux
 	h = http.NewCrossOriginProtection().Handler(h)
-	h = s.withSecurity(h)
-	h = s.withBodyLimit(h)
-	h = s.withLogging(h)
+	h = withSecurity(h)
+	h = withBodyLimit(h, maxRequestBody)
+	h = withLogging(h, s.log)
 	s.handler = h
 	return s
 }
@@ -183,73 +183,6 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /runs/{id}/effort", s.handleEffort)
 	s.mux.HandleFunc("POST /runs/{id}/permissions/{req}", s.handlePermission)
 	s.mux.HandleFunc("POST /runs/{id}/ui/{req}", s.handleUI)
-}
-
-func (s *Server) withSecurity(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("X-Frame-Options", "DENY")
-		next.ServeHTTP(w, r)
-	})
-}
-
-func (s *Server) withBodyLimit(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func (s *Server) withLogging(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		recorder := &statusRecorder{ResponseWriter: w}
-		next.ServeHTTP(recorder, r)
-		s.log.Info("request",
-			"method", r.Method,
-			"path", r.URL.Path,
-			"status", recorder.statusCode(),
-			"bytes", recorder.bytes,
-			"duration", time.Since(start),
-		)
-	})
-}
-
-type statusRecorder struct {
-	http.ResponseWriter
-	status int
-	bytes  int
-}
-
-func (w *statusRecorder) WriteHeader(code int) {
-	if w.status == 0 {
-		w.status = code
-	}
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *statusRecorder) Write(data []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	n, err := w.ResponseWriter.Write(data)
-	w.bytes += n
-	return n, err
-}
-
-func (w *statusRecorder) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
-}
-
-func (w *statusRecorder) statusCode() int {
-	if w.status == 0 {
-		return http.StatusOK
-	}
-	return w.status
 }
 
 func (s *Server) renderToast(w http.ResponseWriter, r *http.Request, message, level string) {

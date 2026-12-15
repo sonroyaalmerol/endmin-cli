@@ -1,11 +1,12 @@
 package settings_test
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 func newTestService(t *testing.T) *settings.ConfigService {

@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"net"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 type BridgeResult struct {
@@ -32,7 +33,7 @@ func CallBridge(ctx context.Context, socketPath, token, tool string, args map[st
 		return BridgeResult{}, errors.New("acptest: nil context")
 	}
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(ctx, bridgeNetwork(socketPath), socketPath)
+	conn, err := dialer.DialContext(ctx, base.BridgeNetwork(socketPath), socketPath)
 	if err != nil {
 		return BridgeResult{}, fmt.Errorf("dial bridge: %w", err)
 	}

@@ -7,15 +7,13 @@ import (
 )
 
 type ThinkingItem struct {
-	chatBase
-	revealState
-	text     string
+	streamItem
 	hidden   bool
 	override *bool
 }
 
 func NewThinkingItem(c *Common, md *Markdown, model string) *ThinkingItem {
-	return &ThinkingItem{chatBase: newBase(c, md, model)}
+	return &ThinkingItem{streamItem: streamItem{chatBase: newBase(c, md, model)}}
 }
 
 func (i *ThinkingItem) GroupRole() GroupRole {
@@ -24,22 +22,6 @@ func (i *ThinkingItem) GroupRole() GroupRole {
 
 func (i *ThinkingItem) Kind() string {
 	return "thinking"
-}
-
-func (i *ThinkingItem) Text() string {
-	return i.text
-}
-
-func (i *ThinkingItem) Shown() int {
-	return i.shown
-}
-
-func (i *ThinkingItem) SetShown(shown int) {
-	if i.shown == shown {
-		return
-	}
-	i.shown = shown
-	i.Bump()
 }
 
 func (i *ThinkingItem) SetHidden(hidden bool) {
@@ -66,19 +48,8 @@ func (i *ThinkingItem) Toggle() bool {
 	return true
 }
 
-func (i *ThinkingItem) Append(text string) {
-	if text == "" {
-		return
-	}
-	i.text += text
-	i.Bump()
-}
-
 func (i *ThinkingItem) Restore(text string) *ThinkingItem {
-	i.text = text
-	i.shown = len(text)
-	i.final = true
-	i.Bump()
+	i.restore(text)
 	return i
 }
 
@@ -87,27 +58,11 @@ func (i *ThinkingItem) Render(width int) string {
 	if i.hidden {
 		return style.Render("Thinking…")
 	}
-	text := i.visible(i.text)
+	text := i.visible()
 	if strings.TrimSpace(text) == "" {
 		return ""
 	}
 	return i.render(width, func(w int) string {
 		return style.Render(ansi.Wrap(strings.TrimRight(text, "\n"), max(w, 1), ""))
 	})
-}
-
-func (i *ThinkingItem) RevealAll() {
-	if i.complete(i.text) {
-		i.Bump()
-	}
-}
-
-func (i *ThinkingItem) RevealTick() {
-	if i.advance(i.text) {
-		i.Bump()
-	}
-}
-
-func (i *ThinkingItem) Revealed() bool {
-	return i.revealed(i.text)
 }

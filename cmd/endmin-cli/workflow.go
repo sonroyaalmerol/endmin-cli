@@ -177,7 +177,7 @@ func runEntries(store workflow.Store, id string, knowledge bool) ([]workflow.VFS
 	if !knowledge {
 		return entries, nil
 	}
-	synth, err := walkVirtual(store.FS, "runs/"+id+"/knowledge")
+	synth, err := store.FS.Walk("runs/" + id + "/knowledge")
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return entries, nil
@@ -196,51 +196,6 @@ func runEntries(store workflow.Store, id string, knowledge bool) ([]workflow.VFS
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	return entries, nil
-}
-
-func walkVirtual(fsys *workflow.VFS, root string) ([]workflow.VFSEntry, error) {
-	info, err := fsys.Stat(root)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		data, err := fsys.ReadFile(root)
-		if err != nil {
-			return nil, err
-		}
-		return []workflow.VFSEntry{{Path: root, Data: data, Mode: info.Mode().Perm(), MTime: info.ModTime()}}, nil
-	}
-	var out []workflow.VFSEntry
-	var walk func(string) error
-	walk = func(dir string) error {
-		entries, err := fsys.ReadDir(dir)
-		if err != nil {
-			return err
-		}
-		for _, entry := range entries {
-			child := path.Join(dir, entry.Name())
-			info, err := entry.Info()
-			if err != nil {
-				return err
-			}
-			if info.IsDir() {
-				if err := walk(child); err != nil {
-					return err
-				}
-				continue
-			}
-			data, err := fsys.ReadFile(child)
-			if err != nil {
-				return err
-			}
-			out = append(out, workflow.VFSEntry{Path: child, Data: data, Mode: info.Mode().Perm(), MTime: info.ModTime()})
-		}
-		return nil
-	}
-	if err := walk(root); err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 func writeExport(target string, data []byte, mode fs.FileMode) (err error) {

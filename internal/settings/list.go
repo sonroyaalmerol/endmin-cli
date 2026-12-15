@@ -5,12 +5,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 func (s *SessionStore) List(cwd string, all bool) ([]SessionInfo, error) {

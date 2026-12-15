@@ -11,8 +11,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
-const maxFrontBody = 1 << 20
-
 type SaaSAuthenticator interface {
 	Authenticate(http.ResponseWriter, *http.Request) (User, bool)
 	LoginHandler(http.ResponseWriter, *http.Request)
@@ -59,9 +57,9 @@ func NewSaaSFront(opts SaaSFrontOptions) *SaaSFront {
 	}
 	f.routes()
 	var h http.Handler = f.mux
-	h = f.withSecurity(h)
-	h = f.withBodyLimit(h)
-	h = f.withLogging(h)
+	h = withSecurity(h)
+	h = withBodyLimit(h, maxRequestBody)
+	h = withLogging(h, f.log)
 	f.handler = h
 	return f
 }
@@ -88,73 +86,6 @@ func (f *SaaSFront) routes() {
 	f.mux.HandleFunc("GET /admin/users", f.handleUsers)
 	f.mux.Handle("POST /admin/users/{id}/{action}", cop.Handler(http.HandlerFunc(f.handleUserAction)))
 	f.mux.HandleFunc("/", f.handleTenant)
-}
-
-func (f *SaaSFront) withSecurity(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("X-Frame-Options", "DENY")
-		next.ServeHTTP(w, r)
-	})
-}
-
-func (f *SaaSFront) withBodyLimit(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, maxFrontBody)
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func (f *SaaSFront) withLogging(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		recorder := &saasStatusRecorder{ResponseWriter: w}
-		next.ServeHTTP(recorder, r)
-		f.log.Info("request",
-			"method", r.Method,
-			"path", r.URL.Path,
-			"status", recorder.statusCode(),
-			"bytes", recorder.bytes,
-			"duration", time.Since(start),
-		)
-	})
-}
-
-type saasStatusRecorder struct {
-	http.ResponseWriter
-	status int
-	bytes  int
-}
-
-func (w *saasStatusRecorder) WriteHeader(code int) {
-	if w.status == 0 {
-		w.status = code
-	}
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *saasStatusRecorder) Write(data []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	written, err := w.ResponseWriter.Write(data)
-	w.bytes += written
-	return written, err
-}
-
-func (w *saasStatusRecorder) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
-}
-
-func (w *saasStatusRecorder) statusCode() int {
-	if w.status == 0 {
-		return http.StatusOK
-	}
-	return w.status
 }
 
 func (f *SaaSFront) page(title, active string, user User, signedIn bool) views.Page {

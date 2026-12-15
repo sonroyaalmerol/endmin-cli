@@ -64,23 +64,11 @@ type DiscoverWorker struct {
 	deps     Deps
 	mu       sync.Mutex
 	awaiting map[spec.Role]bool
-	ledger   *llm.FailoverLedger
+	skipLedger
 }
 
 func NewDiscoverWorker(deps Deps) *DiscoverWorker {
-	return &DiscoverWorker{deps: deps.withDefaults(), awaiting: map[spec.Role]bool{}, ledger: llm.NewFailoverLedger(nil)}
-}
-
-func (w *DiscoverWorker) ClearSkipped() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.ledger = llm.NewFailoverLedger(nil)
-}
-
-func (w *DiscoverWorker) failoverLedger() *llm.FailoverLedger {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.ledger
+	return &DiscoverWorker{deps: deps.withDefaults(), awaiting: map[spec.Role]bool{}, skipLedger: newSkipLedger()}
 }
 
 func (d Deps) withDefaults() Deps {

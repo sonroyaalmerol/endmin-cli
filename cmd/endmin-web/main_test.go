@@ -2,13 +2,14 @@ package main
 
 import (
 	"context"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 func newStore(t *testing.T) *settings.Store {
@@ -47,7 +48,7 @@ func TestEnsureAgyBypassesLifecycleWhenConfigured(t *testing.T) {
 	if err := store.Set("agy.path", "  /opt/agy  "); err != nil {
 		t.Fatalf("set agy.path: %v", err)
 	}
-	agyPath, err := ensureAgy(context.Background(), t.TempDir(), store, logger)
+	agyPath, err := settings.EnsureAgy(context.Background(), t.TempDir(), store, logger)
 	if err != nil {
 		t.Fatalf("ensureAgy: %v", err)
 	}
@@ -67,7 +68,7 @@ func TestEnsureAgySkipsWhenLifecycleDisabled(t *testing.T) {
 	// With both lifecycle steps disabled ensureAgy must not install or update
 	// anything, so it never touches the network and never records state.
 	agentDir := t.TempDir()
-	agyPath, err := ensureAgy(context.Background(), agentDir, store, logger)
+	agyPath, err := settings.EnsureAgy(context.Background(), agentDir, store, logger)
 	if err != nil {
 		t.Fatalf("ensureAgy: %v", err)
 	}

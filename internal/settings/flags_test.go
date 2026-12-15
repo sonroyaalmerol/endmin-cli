@@ -2,9 +2,10 @@ package settings_test
 
 import (
 	"flag"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 type repeatableFlag []string

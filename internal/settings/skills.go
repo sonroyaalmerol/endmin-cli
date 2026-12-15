@@ -1,8 +1,9 @@
 package settings
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"os"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func (s *Store) SkillRoots() []string {

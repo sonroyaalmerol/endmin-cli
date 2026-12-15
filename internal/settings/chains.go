@@ -3,8 +3,9 @@ package settings
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // Slot is one scoped model pool the worker tools choose from.

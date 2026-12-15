@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (

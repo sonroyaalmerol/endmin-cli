@@ -148,10 +148,10 @@ func indexGeneric(ctx context.Context, root string, prev map[string]genericFile)
 	return out, parsed
 }
 
-// splitCRLFLines splits text into lines and drops the carriage return Windows
+// SplitLines splits text into lines and drops the carriage return Windows
 // line endings leave in front of every newline. Declaration patterns are
 // anchored and a trailing `\r` would hide the end of the line from them.
-func splitCRLFLines(text string) []string {
+func SplitLines(text string) []string {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
 		lines[i] = strings.TrimSuffix(line, "\r")
@@ -165,7 +165,7 @@ func indexRegexFile(rel string, data []byte) []Decl {
 		dir = ""
 	}
 	var decls []Decl
-	for i, line := range splitCRLFLines(string(data)) {
+	for i, line := range SplitLines(string(data)) {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "//") || strings.HasPrefix(line, "#") {
 			continue

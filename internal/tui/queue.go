@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"strings"
-
 	tea "charm.land/bubbletea/v2"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 )
@@ -34,20 +32,13 @@ func queueFromPending(items []pendingInput) core.Queue {
 	return queue
 }
 
-func queueTexts(q core.Queue) string {
-	texts := make([]string, 0, len(q.Steering)+len(q.FollowUp))
-	texts = append(texts, q.Steering...)
-	texts = append(texts, q.FollowUp...)
-	return strings.Join(texts, "\n\n")
-}
-
 func (a *ui) applyQueue(q core.Queue) {
 	a.pending = pendingFromQueue(q)
 }
 
 func (a *ui) restoreQueue(q core.Queue) {
 	a.pending = nil
-	text := queueTexts(q)
+	text := q.Text()
 	if text == "" {
 		return
 	}

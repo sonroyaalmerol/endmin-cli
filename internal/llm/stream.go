@@ -271,7 +271,10 @@ func (s *streamState) response() ChatResponse {
 // mergeUsage folds one usage object into the accumulated map, keeping any
 // field the new chunk omits and ignoring nulls, so a later partial usage chunk
 // cannot erase the counts an earlier one reported.
-func (s *streamState) mergeUsage(raw json.RawMessage) {
+// accumulateUsage folds one raw usage object into usage, allocating it on first use.
+// message_delta repeats the prompt counts as nulls or zeros; skipping those is
+// what keeps the merge cumulative.
+func accumulateUsage(usage *map[string]json.RawMessage, raw json.RawMessage) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return
@@ -280,10 +283,10 @@ func (s *streamState) mergeUsage(raw json.RawMessage) {
 	if err := json.Unmarshal(trimmed, &fields); err != nil {
 		return
 	}
-	if s.usage == nil {
-		s.usage = make(map[string]json.RawMessage, len(fields))
+	if *usage == nil {
+		*usage = make(map[string]json.RawMessage, len(fields))
 	}
-	mergeUsageFields(s.usage, fields)
+	mergeUsageFields(*usage, fields)
 }
 
 // mergeUsageFields folds one decoded usage object into an accumulated map.
@@ -342,7 +345,7 @@ func (s *streamState) apply(payload []byte, onDelta func(Delta)) error {
 	if chunk.Error != nil {
 		return streamChunkError(chunk.Error)
 	}
-	s.mergeUsage(chunk.Usage)
+	accumulateUsage(&s.usage, chunk.Usage)
 	if len(chunk.Choices) == 0 {
 		return nil
 	}

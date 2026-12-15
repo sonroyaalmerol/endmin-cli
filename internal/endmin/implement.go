@@ -267,25 +267,33 @@ func tailRunes(text string, n int) string {
 }
 
 type ImplementWorker struct {
-	deps   Deps
+	deps Deps
+	skipLedger
+}
+
+// skipLedger holds a worker's failover ledger, which ClearSkipped resets so a
+// new stage retries models an earlier stage skipped.
+type skipLedger struct {
 	mu     sync.Mutex
 	ledger *llm.FailoverLedger
 }
 
+func newSkipLedger() skipLedger { return skipLedger{ledger: llm.NewFailoverLedger(nil)} }
+
+func (l *skipLedger) ClearSkipped() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ledger = llm.NewFailoverLedger(nil)
+}
+
+func (l *skipLedger) failoverLedger() *llm.FailoverLedger {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ledger
+}
+
 func NewImplementWorker(deps Deps) *ImplementWorker {
-	return &ImplementWorker{deps: deps.withDefaults(), ledger: llm.NewFailoverLedger(nil)}
-}
-
-func (w *ImplementWorker) ClearSkipped() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.ledger = llm.NewFailoverLedger(nil)
-}
-
-func (w *ImplementWorker) failoverLedger() *llm.FailoverLedger {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.ledger
+	return &ImplementWorker{deps: deps.withDefaults(), skipLedger: newSkipLedger()}
 }
 
 func (w *ImplementWorker) walk(ctx context.Context, ledger *llm.FailoverLedger, notes *[]string, try func(string) error) (string, error) {

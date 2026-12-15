@@ -391,23 +391,6 @@ func (s *anthropicStreamState) call(index int) *anthropicStreamBlock {
 	return block
 }
 
-func (s *anthropicStreamState) mergeUsage(raw json.RawMessage) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(trimmed, &fields); err != nil {
-		return
-	}
-	if s.usage == nil {
-		s.usage = make(map[string]json.RawMessage, len(fields))
-	}
-	// message_delta repeats the prompt counts as nulls or zeros; skipping the
-	// nulls and the repeated zeros is what makes the merge cumulative.
-	mergeUsageFields(s.usage, fields)
-}
-
 func (s *anthropicStreamState) response() ChatResponse {
 	out := ChatResponse{Content: string(s.content), Reasoning: string(s.reasoning), FinishReason: anthropicStopReason(s.finish)}
 	if len(s.usage) > 0 {
@@ -453,7 +436,7 @@ func (s *anthropicStreamState) apply(payload []byte, onDelta func(Delta)) error 
 	case "message_start":
 		s.started = true
 		if event.Message != nil {
-			s.mergeUsage(event.Message.Usage)
+			accumulateUsage(&s.usage, event.Message.Usage)
 			if event.Message.StopReason != "" {
 				s.finish = event.Message.StopReason
 			}
@@ -503,7 +486,7 @@ func (s *anthropicStreamState) apply(payload []byte, onDelta func(Delta)) error 
 		if event.Delta != nil && event.Delta.StopReason != "" {
 			s.finish = event.Delta.StopReason
 		}
-		s.mergeUsage(event.Usage)
+		accumulateUsage(&s.usage, event.Usage)
 	case "message_stop":
 		s.started = true
 		s.stopped = true

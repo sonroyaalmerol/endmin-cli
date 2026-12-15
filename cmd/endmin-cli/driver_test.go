@@ -2,10 +2,11 @@ package main
 
 import (
 	"flag"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 // serveFlags is the flag set --driver plumbing used to live on, minus the paths

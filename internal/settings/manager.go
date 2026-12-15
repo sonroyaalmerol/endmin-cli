@@ -12,7 +12,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -24,6 +23,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (
@@ -842,4 +843,46 @@ func (m *AgyInstallManager) coolingDown(cfg AgyInstallConfig, state updateState)
 // statePath is where the manager keeps its state inside the agent dir.
 func statePath(agentDir string) string {
 	return filepath.Join(agentDir, AgyInstallStateFile)
+}
+
+// EnsureAgy runs the agy lifecycle for a serving process: it installs agy with the
+// official installer when it is missing and updates it when the interval elapsed.
+// It returns the resolved binary path, or an empty string when nothing was
+// resolved, so the caller can still start with the host default.
+func EnsureAgy(ctx context.Context, agentDir string, store *Store, logger *slog.Logger) (string, error) {
+	agyPath, err := store.String("agy.path")
+	if err != nil {
+		return "", err
+	}
+	autoInstall, err := store.Bool("agy.auto_install")
+	if err != nil {
+		return "", err
+	}
+	autoUpdate, err := store.Bool("agy.auto_update")
+	if err != nil {
+		return "", err
+	}
+	updateInterval, err := store.Duration("agy.update_interval")
+	if err != nil {
+		return "", err
+	}
+	retryInterval, err := store.Duration("agy.retry_interval")
+	if err != nil {
+		return "", err
+	}
+	installBaseURL, err := store.String("agy.install_base_url")
+	if err != nil {
+		return "", err
+	}
+	result := NewAgyInstallManager().Ensure(ctx, AgyInstallConfig{
+		AgentDir:       agentDir,
+		AgyPath:        agyPath,
+		AutoInstall:    autoInstall,
+		AutoUpdate:     autoUpdate,
+		UpdateInterval: updateInterval,
+		RetryInterval:  retryInterval,
+		InstallBaseURL: installBaseURL,
+		Logger:         logger,
+	})
+	return result.AgyPath, nil
 }

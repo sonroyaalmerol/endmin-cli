@@ -5,53 +5,72 @@ import (
 	"unicode/utf8"
 )
 
-type revealState struct {
+// streamItem is the streamed text both assistant and thinking items reveal a
+// few runes per tick.
+type streamItem struct {
+	chatBase
+	text  string
 	shown int
 }
 
-func (r *revealState) complete(text string) bool {
-	if r.shown == len(text) {
-		return false
+func (s *streamItem) Text() string { return s.text }
+func (s *streamItem) Shown() int   { return s.shown }
+
+func (s *streamItem) SetShown(shown int) {
+	if s.shown == shown {
+		return
 	}
-	r.shown = len(text)
-	return true
+	s.shown = shown
+	s.Bump()
 }
 
-func (r *revealState) advance(text string) bool {
-	if r.shown >= len(text) {
-		return false
+func (s *streamItem) Append(text string) {
+	if text == "" {
+		return
 	}
-	remaining := utf8.RuneCountInString(text[r.shown:])
+	s.text += text
+	s.Bump()
+}
+
+// restore fills the item with finished text that needs no reveal.
+func (s *streamItem) restore(text string) {
+	s.text = text
+	s.shown = len(text)
+	s.final = true
+	s.Bump()
+}
+
+func (s *streamItem) RevealAll() {
+	if s.shown != len(s.text) {
+		s.shown = len(s.text)
+		s.Bump()
+	}
+}
+
+func (s *streamItem) RevealTick() {
+	if s.shown >= len(s.text) {
+		return
+	}
+	remaining := utf8.RuneCountInString(s.text[s.shown:])
 	step := max(minRevealRunes, remaining/revealDivisor)
-	for i := 0; i < step && r.shown < len(text); i++ {
-		_, size := utf8.DecodeRuneInString(text[r.shown:])
-		if size <= 0 {
-			size = 1
-		}
-		r.shown += size
+	for i := 0; i < step && s.shown < len(s.text); i++ {
+		_, size := utf8.DecodeRuneInString(s.text[s.shown:])
+		s.shown += max(size, 1)
 	}
-	return true
+	s.Bump()
 }
 
-func (r *revealState) visible(text string) string {
-	if r.shown < len(text) {
-		return text[:r.shown]
-	}
-	return text
-}
+func (s *streamItem) Revealed() bool { return s.shown >= len(s.text) }
 
-func (r *revealState) revealed(text string) bool {
-	return r.shown >= len(text)
-}
+// visible is the revealed prefix of the text.
+func (s *streamItem) visible() string { return s.text[:min(s.shown, len(s.text))] }
 
 type AssistantItem struct {
-	chatBase
-	revealState
-	text string
+	streamItem
 }
 
 func NewAssistantItem(c *Common, md *Markdown, model string) *AssistantItem {
-	return &AssistantItem{chatBase: newBase(c, md, model)}
+	return &AssistantItem{streamItem{chatBase: newBase(c, md, model)}}
 }
 
 func (i *AssistantItem) GroupRole() GroupRole {
@@ -62,40 +81,13 @@ func (i *AssistantItem) Kind() string {
 	return "assistant"
 }
 
-func (i *AssistantItem) Text() string {
-	return i.text
-}
-
-func (i *AssistantItem) Shown() int {
-	return i.shown
-}
-
-func (i *AssistantItem) SetShown(shown int) {
-	if i.shown == shown {
-		return
-	}
-	i.shown = shown
-	i.Bump()
-}
-
-func (i *AssistantItem) Append(text string) {
-	if text == "" {
-		return
-	}
-	i.text += text
-	i.Bump()
-}
-
 func (i *AssistantItem) Restore(text string) *AssistantItem {
-	i.text = text
-	i.shown = len(text)
-	i.final = true
-	i.Bump()
+	i.restore(text)
 	return i
 }
 
 func (i *AssistantItem) Render(width int) string {
-	text := i.visible(i.text)
+	text := i.visible()
 	if text == "" {
 		return ""
 	}
@@ -105,22 +97,6 @@ func (i *AssistantItem) Render(width int) string {
 		}
 		return i.md.Render(text, w)
 	})
-}
-
-func (i *AssistantItem) RevealAll() {
-	if i.complete(i.text) {
-		i.Bump()
-	}
-}
-
-func (i *AssistantItem) RevealTick() {
-	if i.advance(i.text) {
-		i.Bump()
-	}
-}
-
-func (i *AssistantItem) Revealed() bool {
-	return i.revealed(i.text)
 }
 
 func liveTail(text string) string {

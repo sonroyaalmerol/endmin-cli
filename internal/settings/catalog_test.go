@@ -2,13 +2,14 @@ package settings_test
 
 import (
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 func newCatalogService(t *testing.T, baseURL, envName string) *settings.ConfigService {

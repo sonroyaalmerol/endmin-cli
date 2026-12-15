@@ -377,13 +377,6 @@ func (s StatusView) EffortLabel() string {
 	return fallback(s.Effort, "—")
 }
 
-func QueueRestoreText(q core.Queue) string {
-	texts := make([]string, 0, len(q.Steering)+len(q.FollowUp))
-	texts = append(texts, q.Steering...)
-	texts = append(texts, q.FollowUp...)
-	return strings.Join(texts, "\n\n")
-}
-
 func (s StatusView) TotalTokensLabel() string {
 	sum := s.Usage.Prompt + s.Usage.Completion
 	if sum <= 0 {

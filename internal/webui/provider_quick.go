@@ -31,18 +31,6 @@ const (
 	quickInvalidDocNotice = "Your model configuration has an error; repair it in Advanced model configuration."
 )
 
-func (s *Server) quickGate(w http.ResponseWriter, r *http.Request) bool {
-	if s.opts.Settings == nil {
-		s.fail(w, r, http.StatusNotFound, "Settings are not available")
-		return false
-	}
-	if !s.remoteConfigWritable(r) {
-		s.fail(w, r, http.StatusForbidden, "Config writes are not allowed for this client")
-		return false
-	}
-	return true
-}
-
 func (s *Server) configQuickProvider(r *http.Request) views.ConfigQuickCard {
 	return s.quickCard(r, "", nil, "")
 }
@@ -118,7 +106,7 @@ func (s *Server) quickFieldsFor(ctx context.Context, form url.Values) views.Conf
 }
 
 func (s *Server) handleProviderQuickFields(w http.ResponseWriter, r *http.Request) {
-	if !s.quickGate(w, r) {
+	if !s.configWriteGate(w, r) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
@@ -159,7 +147,7 @@ func (s *Server) providerTestKey(name string, form url.Values) (string, error) {
 }
 
 func (s *Server) handleProviderTest(w http.ResponseWriter, r *http.Request) {
-	if !s.quickGate(w, r) {
+	if !s.configWriteGate(w, r) {
 		return
 	}
 	if !s.providerTestMu.TryLock() {
@@ -315,7 +303,7 @@ func quickSuggestedModel(models, suggest []string) string {
 }
 
 func (s *Server) handleProviderQuickSave(w http.ResponseWriter, r *http.Request) {
-	if !s.quickGate(w, r) {
+	if !s.configWriteGate(w, r) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {

@@ -1,9 +1,10 @@
 package settings
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"os"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 func EnvFunc(store *Store, base func(string) string) func(string) string {

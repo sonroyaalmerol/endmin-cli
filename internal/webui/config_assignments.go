@@ -213,7 +213,9 @@ func assignmentListings(listings []llm.ProviderListing) []views.ProviderListingN
 	return out
 }
 
-func (s *Server) assignmentGate(w http.ResponseWriter, r *http.Request) bool {
+// configWriteGate reports whether the request may change the stored config,
+// answering the client itself when it may not.
+func (s *Server) configWriteGate(w http.ResponseWriter, r *http.Request) bool {
 	if s.opts.Settings == nil {
 		s.fail(w, r, http.StatusNotFound, "Settings are not available")
 		return false
@@ -275,7 +277,7 @@ func assignmentLists(form url.Values) (map[string][]string, error) {
 }
 
 func (s *Server) handleConfigAssignmentsEdit(w http.ResponseWriter, r *http.Request) {
-	if !s.assignmentGate(w, r) {
+	if !s.configWriteGate(w, r) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
@@ -350,7 +352,7 @@ func validAssignmentKey(key string) bool {
 }
 
 func (s *Server) handleConfigAssignments(w http.ResponseWriter, r *http.Request) {
-	if !s.assignmentGate(w, r) {
+	if !s.configWriteGate(w, r) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
@@ -472,7 +474,7 @@ func assignmentOptionMeta(entry views.AssignmentModel, reason string) string {
 }
 
 func (s *Server) handleConfigAssignmentOptions(w http.ResponseWriter, r *http.Request) {
-	if !s.assignmentGate(w, r) {
+	if !s.configWriteGate(w, r) {
 		return
 	}
 	slot := strings.TrimSpace(r.URL.Query().Get("slot"))

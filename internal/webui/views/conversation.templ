@@ -154,7 +154,7 @@ templ QueueGroup(label string, texts []string) {
 }
 
 templ QueueRestoredOOB(q core.Queue, seq uint64) {
-	<div id="queue-restored-signal" hx-swap-oob="outerHTML" data-seq={ strconv.FormatUint(seq, 10) } data-text={ QueueRestoreText(q) } hidden></div>
+	<div id="queue-restored-signal" hx-swap-oob="outerHTML" data-seq={ strconv.FormatUint(seq, 10) } data-text={ q.Text() } hidden></div>
 }
 
 templ ThreadFilterChips() {

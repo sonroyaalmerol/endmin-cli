@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"io"
 	"io/fs"
 	"maps"
@@ -13,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (
@@ -595,4 +596,51 @@ func (d *dirFile) ReadDir(n int) ([]fs.DirEntry, error) {
 	entries := d.entries[d.off:end]
 	d.off = end
 	return entries, nil
+}
+
+// Walk returns every file under root (or root itself when it is a file) with
+// its contents and metadata.
+func (fsys *VFS) Walk(root string) ([]VFSEntry, error) {
+	info, err := fsys.Stat(root)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		data, err := fsys.ReadFile(root)
+		if err != nil {
+			return nil, err
+		}
+		return []VFSEntry{{Path: root, Data: data, Mode: info.Mode().Perm(), MTime: info.ModTime()}}, nil
+	}
+	var out []VFSEntry
+	var walk func(string) error
+	walk = func(dir string) error {
+		entries, err := fsys.ReadDir(dir)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			child := path.Join(dir, entry.Name())
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if info.IsDir() {
+				if err := walk(child); err != nil {
+					return err
+				}
+				continue
+			}
+			data, err := fsys.ReadFile(child)
+			if err != nil {
+				return err
+			}
+			out = append(out, VFSEntry{Path: child, Data: data, Mode: info.Mode().Perm(), MTime: info.ModTime()})
+		}
+		return nil
+	}
+	if err := walk(root); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
