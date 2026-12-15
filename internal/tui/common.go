@@ -236,7 +236,7 @@ func (m *Markdown) Render(text string, width int) string {
 		renderer = built
 		m.cache[width] = renderer
 	}
-	out, err := renderer.Render(text)
+	out, err := renderer.Render(strings.ReplaceAll(text, "\t", strings.Repeat(" ", diffTabWidth)))
 	if err != nil {
 		return strings.TrimRight(text, "\n")
 	}

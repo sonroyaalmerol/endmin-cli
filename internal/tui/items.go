@@ -1,13 +1,15 @@
 package tui
 
 import (
-	"charm.land/lipgloss/v2"
 	"encoding/json"
 	"fmt"
-	"github.com/charmbracelet/x/ansi"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"unicode/utf8"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type GroupRole int
@@ -200,11 +202,39 @@ func (i *AssistantItem) Render(width int) string {
 		return ""
 	}
 	return i.render(width, func(w int) string {
+		inner := max(w-markerCols, 1)
+		body := i.md.Render(text, inner)
 		if !i.final && len(text) > liveRenderBytes {
-			return i.md.Render(liveTail(text), w)
+			body = i.md.Render(liveTail(text), inner)
 		}
-		return i.md.Render(text, w)
+		return hang(i.common.Styles.Base.Text.Render(assistantMarker), body)
 	})
+}
+
+const (
+	assistantMarker = "●"
+	thinkingMarker  = "✻"
+	markerCols      = 2
+)
+
+// hang puts marker in front of the first non-blank line and indents the rest
+// under it, so a block reads as one unit beside its marker.
+func hang(marker, block string) string {
+	lines := strings.Split(block, "\n")
+	first := slices.IndexFunc(lines, func(line string) bool { return strings.TrimSpace(ansi.Strip(line)) != "" })
+	if first < 0 {
+		return block
+	}
+	lines = lines[first:]
+	pad := strings.Repeat(" ", markerCols)
+	for n, line := range lines {
+		if n == 0 {
+			lines[n] = marker + " " + line
+		} else if line != "" {
+			lines[n] = pad + line
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func liveTail(text string) string {
@@ -294,7 +324,7 @@ func (i *ThinkingItem) Render(width int) string {
 		return ""
 	}
 	return i.render(width, func(w int) string {
-		return style.Render(ansi.Wrap(strings.TrimRight(text, "\n"), max(w, 1), ""))
+		return hang(i.common.Styles.Base.Dim.Render(thinkingMarker), style.Render(ansi.Wrap(strings.TrimRight(text, "\n"), max(w-markerCols, 1), "")))
 	})
 }
 

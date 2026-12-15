@@ -10,7 +10,7 @@ require (
 	charm.land/glamour/v2 v2.1.0
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/a-h/templ v0.3.1118
-	github.com/andybalholm/brotli v1.3.0
+	github.com/alecthomas/chroma/v2 v2.14.0
 	github.com/charmbracelet/x/ansi v0.12.0
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/mattn/go-isatty v0.0.24
@@ -21,7 +21,7 @@ require (
 
 require (
 	github.com/a-h/parse v0.0.42 // indirect
-	github.com/alecthomas/chroma/v2 v2.14.0 // indirect
+	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect
 	github.com/aymerick/douceur v0.2.0 // indirect
 	github.com/bits-and-blooms/bitset v1.24.6 // indirect

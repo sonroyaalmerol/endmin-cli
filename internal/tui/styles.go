@@ -39,16 +39,26 @@ const (
 	HexMDLink            = HexBlue
 	HexMDLinkURL         = HexMuted
 	HexMDCode            = HexViolet
-	HexMDCodeBlock       = HexGreen
+	HexMDCodeBlock       = HexText
 	HexMDCodeBlockBorder = HexMuted
 	HexMDQuote           = HexMuted
 	HexMDQuoteBorder     = HexMuted
 	HexMDHr              = HexMuted
 	HexMDListBullet      = HexViolet
 
-	HexDiffAdded   = HexGreen
-	HexDiffRemoved = HexRed
-	HexDiffContext = HexMuted
+	HexDiffAdded     = HexGreen
+	HexDiffRemoved   = HexRed
+	HexDiffContext   = HexMuted
+	HexDiffAddedBg   = "#1f3a2a"
+	HexDiffRemovedBg = "#45262a"
+
+	// Syntax colors shared by markdown code blocks and diff rows.
+	HexCodeKeyword = HexViolet
+	HexCodeType    = "#5fbfb0"
+	HexCodeFunc    = HexBlue
+	HexCodeString  = HexGreen
+	HexCodeNumber  = HexYellow
+	HexCodeComment = HexDim
 )
 
 type BaseStyles struct {
@@ -132,9 +142,12 @@ type MarkdownStyles struct {
 }
 
 type DiffStyles struct {
-	Added   lipgloss.Style
-	Removed lipgloss.Style
-	Context lipgloss.Style
+	Added     lipgloss.Style
+	Removed   lipgloss.Style
+	Context   lipgloss.Style
+	AddedBg   lipgloss.Style
+	RemovedBg lipgloss.Style
+	LineNo    lipgloss.Style
 }
 
 type Styles struct {
@@ -248,7 +261,10 @@ func NewStyles() Styles {
 		Diff: DiffStyles{
 			Added:   fg(HexDiffAdded),
 			Removed: fg(HexDiffRemoved),
-			Context: fg(HexDiffContext),
+			Context:   fg(HexDiffContext),
+			AddedBg:   bg(HexDiffAddedBg),
+			RemovedBg: bg(HexDiffRemovedBg),
+			LineNo:    fg(HexDim),
 		},
 	}
 }
@@ -306,17 +322,15 @@ func (s Styles) MarkdownConfig() ansi.StyleConfig {
 		LinkText: ansi.StylePrimitive{Color: colorPtr(HexMDLink)},
 		Code: ansi.StyleBlock{
 			StylePrimitive: ansi.StylePrimitive{
-				Color:  colorPtr(HexMDCode),
-				Prefix: " ",
-				Suffix: " ",
+				Color: colorPtr(HexMDCode),
 			},
 		},
 		CodeBlock: ansi.StyleCodeBlock{
 			StyleBlock: ansi.StyleBlock{
 				StylePrimitive: ansi.StylePrimitive{Color: colorPtr(HexMDCodeBlock)},
-				Margin:         uintPtr(2),
+				Margin:         uintPtr(0),
 			},
-			Chroma: chromaStyle(HexMDCodeBlock),
+			Chroma: chromaStyle(),
 		},
 		BlockQuote: ansi.StyleBlock{
 			Indent:      uintPtr(1),
@@ -331,15 +345,34 @@ func (s Styles) MarkdownConfig() ansi.StyleConfig {
 	}
 }
 
-func chromaStyle(hex string) *ansi.Chroma {
+// chromaStyle maps code tokens onto the shared syntax palette, the same one
+// diff rows use, so code reads alike in prose and in edits.
+func chromaStyle() *ansi.Chroma {
+	color := func(hex string) ansi.StylePrimitive { return ansi.StylePrimitive{Color: strPtr(hex)} }
+	italic := true
 	return &ansi.Chroma{
-		Text:        ansi.StylePrimitive{Color: strPtr(hex)},
-		Name:        ansi.StylePrimitive{Color: strPtr(hex)},
-		Literal:     ansi.StylePrimitive{Color: strPtr(hex)},
-		Comment:     ansi.StylePrimitive{Color: strPtr(HexDim)},
-		Keyword:     ansi.StylePrimitive{Color: strPtr(HexAccent)},
-		Operator:    ansi.StylePrimitive{Color: strPtr(HexText)},
-		Punctuation: ansi.StylePrimitive{Color: strPtr(HexMuted)},
+		Text:                color(HexText),
+		Comment:             ansi.StylePrimitive{Color: strPtr(HexCodeComment), Italic: &italic},
+		CommentPreproc:      color(HexCodeKeyword),
+		Keyword:             color(HexCodeKeyword),
+		KeywordReserved:     color(HexCodeKeyword),
+		KeywordNamespace:    color(HexCodeKeyword),
+		KeywordType:         color(HexCodeType),
+		Operator:            color(HexMuted),
+		Punctuation:         color(HexMuted),
+		Name:                color(HexText),
+		NameBuiltin:         color(HexCodeType),
+		NameClass:           color(HexCodeType),
+		NameConstant:        color(HexCodeNumber),
+		NameFunction:        color(HexCodeFunc),
+		NameTag:             color(HexCodeKeyword),
+		NameAttribute:       color(HexCodeFunc),
+		Literal:             color(HexCodeString),
+		LiteralNumber:       color(HexCodeNumber),
+		LiteralString:       color(HexCodeString),
+		LiteralStringEscape: color(HexCodeNumber),
+		GenericInserted:     color(HexDiffAdded),
+		GenericDeleted:      color(HexDiffRemoved),
 	}
 }
 

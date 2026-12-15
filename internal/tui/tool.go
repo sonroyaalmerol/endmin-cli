@@ -3,11 +3,17 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/alecthomas/chroma/v2"
+	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -348,32 +354,124 @@ func (i *ToolItem) Toggle() bool {
 	return true
 }
 
-// overflow reports how the collapsed preview hides content at the given width.
-// remaining counts body lines past the preview window while clipped flags text
-// that is truncated horizontally, either in the args line or in a preview line.
-func (i *ToolItem) overflow(width int) (remaining int, clipped bool) {
-	body := max(WidthOr(width)-IndentCols, 1)
-	if args := ToolArgsLine(i.call.RawInput); args != "" && ansi.StringWidth(args) > body {
-		clipped = true
-	}
-	content := ToolBody(i.call)
-	if content == "" {
-		return remaining, clipped
-	}
-	rawLines := strings.Split(strings.TrimRight(content, "\n"), "\n")
-	remaining = max(len(rawLines)-toolPreviewLines, 0)
-	for _, line := range rawLines[:min(len(rawLines), toolPreviewLines)] {
-		if ansi.StringWidth(line) > body {
-			clipped = true
-			break
-		}
-	}
-	return remaining, clipped
-}
-
 func (i *ToolItem) toggleable() bool {
 	remaining, clipped := i.overflow(i.cache.width)
 	return i.expanded || remaining > 0 || clipped
+}
+
+// overflow reports how the collapsed block hides content at the given width:
+// remaining counts body rows past the preview window and clipped flags a
+// header or row truncated horizontally.
+func (i *ToolItem) overflow(width int) (remaining int, clipped bool) {
+	w := WidthOr(width)
+	_, headerClipped := i.header(w)
+	rows, limit, rowsClipped := i.bodyRows(toolBodyWidth(w))
+	return max(len(rows)-limit, 0), headerClipped || rowsClipped
+}
+
+func toolBodyWidth(width int) int {
+	return max(width-ansi.StringWidth(toolConnector), 1)
+}
+
+// header is the block's first line: a status dot, the tool name with its key
+// argument in parentheses, and the duration once it has finished.
+func (i *ToolItem) header(w int) (string, bool) {
+	st := i.common.Styles
+	head := i.icon() + " " + st.Tool.Title.Render(ToolDisplayName(ToolTitle(i.call)))
+	if args := ToolArgsLine(i.call.RawInput); args != "" {
+		head += st.Tool.Args.Render("(" + args + ")")
+	}
+	if i.final && !i.started.IsZero() && i.ended.After(i.started) {
+		head += st.Base.Dim.Render(fmt.Sprintf(" · %.1fs", i.ended.Sub(i.started).Seconds()))
+	}
+	return Fit(head, w), ansi.StringWidth(head) > w
+}
+
+// bodyRows renders the tool output at the body width: a structured diff when
+// the output is one, otherwise plain preview lines. limit is how many rows
+// the collapsed block shows.
+func (i *ToolItem) bodyRows(width int) (rows []string, limit int, clipped bool) {
+	content := strings.TrimRight(ToolBody(i.call), "\n")
+	if content == "" {
+		return nil, 0, false
+	}
+	failed := i.call.Status == acp.ToolStatusFailed
+	if files, ok := parseUnifiedDiff(content); ok && !failed {
+		rows, clipped = i.diffRows(files, width)
+		return rows, diffPreviewRows, clipped
+	}
+	style := i.common.Styles.Tool.Preview
+	if failed {
+		style = i.common.Styles.Base.Error
+	}
+	lines := strings.Split(content, "\n")
+	for n, line := range lines {
+		if n < toolPreviewLines && ansi.StringWidth(line) > width {
+			clipped = true
+		}
+		if i.expanded {
+			for _, part := range strings.Split(ansi.Wrap(line, width, ""), "\n") {
+				rows = append(rows, style.Render(part))
+			}
+			continue
+		}
+		rows = append(rows, style.Render(Fit(line, width)))
+	}
+	return rows, toolPreviewLines, clipped
+}
+
+func (i *ToolItem) Render(width int) string {
+	return i.render(width, func(w int) string {
+		st := i.common.Styles
+		header, headerClipped := i.header(w)
+		lines := []string{header}
+		body := toolBodyWidth(w)
+		pad := strings.Repeat(" ", ansi.StringWidth(toolConnector))
+		if i.expanded && headerClipped {
+			for _, line := range strings.Split(ansi.Wrap(ToolArgsLine(i.call.RawInput), body, ""), "\n") {
+				lines = append(lines, pad+st.Tool.Args.Render(line))
+			}
+		}
+		rows, limit, rowsClipped := i.bodyRows(body)
+		shown := rows
+		if !i.expanded && len(shown) > limit {
+			shown = shown[:limit]
+		}
+		for n, row := range shown {
+			lead := pad
+			if n == 0 {
+				lead = st.Base.Dim.Render(toolConnector)
+			}
+			lines = append(lines, lead+row)
+		}
+		if !i.expanded {
+			hint := ""
+			if remaining := len(rows) - limit; remaining > 0 {
+				more := fmt.Sprintf("… %d more lines", remaining)
+				hint = FirstFit(body, more+" (click or ctrl+o)", more)
+			} else if headerClipped || rowsClipped {
+				hint = FirstFit(body, "… (click or ctrl+o)", "… ctrl+o", "…")
+			}
+			if hint != "" {
+				lines = append(lines, pad+st.Base.Dim.Render(Fit(hint, body)))
+			}
+		}
+		return strings.Join(lines, "\n")
+	})
+}
+
+// icon is the status dot: green once done, red on failure, a spinner while
+// the call runs.
+func (i *ToolItem) icon() string {
+	st := i.common.Styles
+	switch i.call.Status {
+	case acp.ToolStatusCompleted:
+		return st.Base.Success.Render("●")
+	case acp.ToolStatusFailed:
+		return st.Base.Error.Render("●")
+	default:
+		return st.Base.Accent.Render(SpinnerFrame(i.now))
+	}
 }
 
 func (i *ToolItem) CanFinalize() bool {
@@ -403,81 +501,225 @@ func (i *ToolItem) Restore(call ToolCall) *ToolItem {
 	return i
 }
 
-func (i *ToolItem) Render(width int) string {
-	return i.render(width, func(w int) string {
-		st := i.common.Styles
-		header := i.icon() + " " + st.Tool.Title.Render(ToolDisplayName(ToolTitle(i.call)))
-		if i.final && !i.started.IsZero() && i.ended.After(i.started) {
-			header += st.Base.Dim.Render(fmt.Sprintf(" · %.1fs", i.ended.Sub(i.started).Seconds()))
+const (
+	diffPreviewRows = 24
+	diffTabWidth    = 4
+	toolConnector   = "  ⎿  "
+)
+
+// diffLine is one row of a parsed unified diff. kind is ' ', '+' or '-', or
+// '~' for the gap between two hunks.
+type diffLine struct {
+	kind     byte
+	old, new int
+	text     string
+}
+
+type fileDiff struct {
+	path           string
+	created        bool
+	added, removed int
+	lines          []diffLine
+}
+
+var hunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+
+// parseUnifiedDiff reads the unified diffs edit tools and git return. Lines
+// outside a file or hunk (index lines, trailing summaries) are ignored; ok is
+// false when the text holds no hunk at all.
+func parseUnifiedDiff(text string) ([]fileDiff, bool) {
+	var files []fileDiff
+	var current *fileDiff
+	oldLine, newLine, inHunk := 0, 0, false
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			files = append(files, fileDiff{})
+			current, inHunk = &files[len(files)-1], false
+			if idx := strings.LastIndex(line, " b/"); idx > 0 {
+				current.path = line[idx+3:]
+			}
+		case strings.HasPrefix(line, "--- ") && !inHunk:
+			if current == nil || len(current.lines) > 0 {
+				files = append(files, fileDiff{})
+				current = &files[len(files)-1]
+			}
+			current.created = strings.TrimSpace(line[4:]) == "/dev/null"
+		case strings.HasPrefix(line, "+++ ") && current != nil && !inHunk:
+			if path := strings.TrimPrefix(strings.TrimSpace(line[4:]), "b/"); path != "/dev/null" {
+				current.path = path
+			}
+		case current != nil && hunkHeader.MatchString(line):
+			match := hunkHeader.FindStringSubmatch(line)
+			oldLine, _ = strconv.Atoi(match[1])
+			newLine, _ = strconv.Atoi(match[2])
+			if len(current.lines) > 0 {
+				current.lines = append(current.lines, diffLine{kind: '~'})
+			}
+			inHunk = true
+		case inHunk && strings.HasPrefix(line, "+"):
+			current.lines = append(current.lines, diffLine{kind: '+', new: newLine, text: line[1:]})
+			current.added++
+			newLine++
+		case inHunk && strings.HasPrefix(line, "-"):
+			current.lines = append(current.lines, diffLine{kind: '-', old: oldLine, text: line[1:]})
+			current.removed++
+			oldLine++
+		case inHunk && strings.HasPrefix(line, " "):
+			current.lines = append(current.lines, diffLine{kind: ' ', old: oldLine, new: newLine, text: line[1:]})
+			oldLine++
+			newLine++
+		case inHunk && strings.HasPrefix(line, `\`):
+		default:
+			inHunk = false
 		}
-		lines := []string{Fit(header, w)}
-		body := max(w-IndentCols, 1)
-		remaining, clipped := i.overflow(w)
-		if args := ToolArgsLine(i.call.RawInput); args != "" {
-			if i.expanded {
-				for _, line := range strings.Split(ansi.Wrap(args, body, ""), "\n") {
-					lines = append(lines, Indent(st.Tool.Args.Render(Fit(line, body)), IndentCols))
-				}
-			} else {
-				lines = append(lines, Indent(st.Tool.Args.Render(Fit(args, body)), IndentCols))
-			}
+	}
+	files = slices.DeleteFunc(files, func(f fileDiff) bool { return len(f.lines) == 0 })
+	return files, len(files) > 0
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + many
+}
+
+// diffSummary is the one-line account above a file's rows.
+func diffSummary(f fileDiff, path string) string {
+	if f.created {
+		return "Created " + path + " with " + plural(f.added, "line", "lines")
+	}
+	return "Updated " + path + " with " + plural(f.added, "addition", "additions") + " and " + plural(f.removed, "removal", "removals")
+}
+
+// displayPath shortens a diff path to the working directory, then home.
+func (i *ToolItem) displayPath(path string) string {
+	if cwd := i.common.Cwd; cwd != "" {
+		if rel, ok := strings.CutPrefix(path, strings.TrimSuffix(cwd, "/")+"/"); ok {
+			return rel
 		}
-		if content := ToolBody(i.call); content != "" {
-			bodyStyle := st.Tool.Preview
-			if i.call.Status == acp.ToolStatusFailed {
-				bodyStyle = st.Base.Error
-			}
-			text := strings.TrimRight(content, "\n")
-			var bodyLines []string
-			if i.expanded {
-				bodyLines = strings.Split(ansi.Wrap(text, body, ""), "\n")
-			} else {
-				bodyLines = strings.Split(text, "\n")
-				if len(bodyLines) > toolPreviewLines {
-					bodyLines = bodyLines[:toolPreviewLines]
-				}
-			}
-			for _, line := range bodyLines {
-				lines = append(lines, Indent(bodyStyle.Render(Fit(line, body)), IndentCols))
-			}
-		}
-		lines = append(lines, i.hintLines(remaining, clipped, body)...)
-		return strings.Join(lines, "\n")
-	})
-}
-
-// hintLines renders the collapsed hint that tells the user a block can expand,
-// either because more lines are hidden or because the preview is clipped.
-func (i *ToolItem) hintLines(remaining int, clipped bool, body int) []string {
-	if i.expanded {
-		return nil
 	}
-	if remaining > 0 {
-		hint := fmt.Sprintf("… %d more lines", remaining)
-		return []string{i.dimHint(FirstFit(body, hint+" (click or ctrl+o)", hint), body)}
-	}
-	if clipped {
-		return []string{i.dimHint(FirstFit(body, "… (click or ctrl+o)", "… ctrl+o", "…"), body)}
-	}
-	return nil
+	return ShortenHome(path, i.common.Home)
 }
 
-func (i *ToolItem) dimHint(text string, body int) string {
-	return Indent(i.common.Styles.Base.Dim.Render(Fit(text, body)), IndentCols)
-}
-
-func (i *ToolItem) Panel() lipgloss.Style {
-	return i.common.Styles.Tool.Panel
-}
-
-func (i *ToolItem) icon() string {
+// diffRows renders parsed diffs as numbered rows: additions and removals on a
+// tinted background with their sign, context dimmed, hunks separated by ⋮.
+// Collapsed rows are clipped to width; expanded rows wrap under their text.
+func (i *ToolItem) diffRows(files []fileDiff, width int) (rows []string, clipped bool) {
 	st := i.common.Styles
-	switch i.call.Status {
-	case acp.ToolStatusCompleted:
-		return st.Base.Success.Render("✓")
-	case acp.ToolStatusFailed:
-		return st.Base.Error.Render("✗")
-	default:
-		return st.Base.Accent.Render(SpinnerFrame(i.now))
+	for _, f := range files {
+		rows = append(rows, st.Base.Text.Render(Fit(diffSummary(f, i.displayPath(f.path)), width)))
+		numberWidth := 1
+		for _, line := range f.lines {
+			numberWidth = max(numberWidth, len(strconv.Itoa(max(line.old, line.new))))
+		}
+		texts := make([]string, len(f.lines))
+		for n, line := range f.lines {
+			texts[n] = strings.ReplaceAll(line.text, "\t", strings.Repeat(" ", diffTabWidth))
+		}
+		highlighted := highlightLines(f.path, texts)
+		textWidth := max(width-numberWidth-3, 1)
+		for n, line := range f.lines {
+			if line.kind == '~' {
+				rows = append(rows, st.Diff.LineNo.Render(fmt.Sprintf("%*s", numberWidth, "⋮")))
+				continue
+			}
+			number, sign, signStyle, fill := line.new, " ", st.Diff.Context, lipgloss.Style{}
+			switch line.kind {
+			case '+':
+				sign, signStyle, fill = "+", st.Diff.Added, st.Diff.AddedBg
+			case '-':
+				number, sign, signStyle, fill = line.old, "-", st.Diff.Removed, st.Diff.RemovedBg
+			}
+			content := []string{highlighted[n]}
+			if ansi.StringWidth(texts[n]) > textWidth {
+				clipped = true
+			}
+			if i.expanded {
+				content = strings.Split(ansi.Wrap(highlighted[n], textWidth, ""), "\n")
+			}
+			for k, part := range content {
+				lead := st.Diff.LineNo.Render(fmt.Sprintf("%*d", numberWidth, number)) + " " + signStyle.Render(sign) + " "
+				if k > 0 {
+					lead = strings.Repeat(" ", numberWidth+3)
+				}
+				row := lead + part
+				if line.kind == ' ' {
+					rows = append(rows, Fit(row, width))
+				} else {
+					rows = append(rows, FillLine(row, fill, width))
+				}
+			}
+		}
 	}
+	return rows, clipped
+}
+
+// highlightLines syntax-highlights lines as one stream, lexed by the file
+// name, and returns them split back per line. Unknown languages stay plain.
+func highlightLines(path string, lines []string) []string {
+	out := slices.Clone(lines)
+	lexer := lexers.Match(filepath.Base(path))
+	if lexer == nil {
+		return out
+	}
+	tokens, err := chroma.Coalesce(lexer).Tokenise(nil, strings.Join(lines, "\n"))
+	if err != nil {
+		return out
+	}
+	var b strings.Builder
+	row := 0
+	flush := func() {
+		if row < len(out) {
+			out[row] = b.String()
+		}
+		b.Reset()
+		row++
+	}
+	for _, token := range tokens.Tokens() {
+		style, plain := syntaxStyle(token.Type)
+		parts := strings.Split(token.Value, "\n")
+		for k, part := range parts {
+			if k > 0 {
+				flush()
+			}
+			if part == "" {
+				continue
+			}
+			if plain {
+				b.WriteString(part)
+			} else {
+				b.WriteString(style.Render(part))
+			}
+		}
+	}
+	if row < len(out) {
+		flush()
+	}
+	return out
+}
+
+// syntaxStyle maps a token onto the shared syntax palette; plain is true for
+// tokens rendered in the row's default color.
+func syntaxStyle(t chroma.TokenType) (lipgloss.Style, bool) {
+	color := func(hex string) (lipgloss.Style, bool) {
+		return lipgloss.NewStyle().Foreground(lipgloss.Color(hex)), false
+	}
+	switch {
+	case t.InCategory(chroma.Comment):
+		s, _ := color(HexCodeComment)
+		return s.Italic(true), false
+	case t == chroma.KeywordType || t.InSubCategory(chroma.NameBuiltin) || t == chroma.NameClass:
+		return color(HexCodeType)
+	case t.InCategory(chroma.Keyword):
+		return color(HexCodeKeyword)
+	case t.InSubCategory(chroma.NameFunction):
+		return color(HexCodeFunc)
+	case t.InSubCategory(chroma.LiteralString):
+		return color(HexCodeString)
+	case t.InSubCategory(chroma.LiteralNumber) || t == chroma.NameConstant:
+		return color(HexCodeNumber)
+	}
+	return lipgloss.Style{}, true
 }

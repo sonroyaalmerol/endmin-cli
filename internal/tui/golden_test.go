@@ -497,3 +497,26 @@ func TestGoldenJournalFixture(t *testing.T) {
 		})
 	}
 }
+
+func TestGoldenToolDiff(t *testing.T) {
+	diff := "--- /home/tester/project/retry.go\n+++ /home/tester/project/retry.go\n@@ -12,4 +12,5 @@\n \tif ctx.Err() != nil {\n-\t\treturn err\n+\t\t// stop retrying\n+\t\treturn ctx.Err()\n \t}\n@@ -40,2 +41,2 @@\n-\tconst limit = 3\n+\tconst limit = 5\n \treturn nil\nreplaced 1 occurrence(s)"
+	raw, _ := json.Marshal(diff)
+	for _, width := range goldenWidths {
+		t.Run(goldenName("tool-diff", width), func(t *testing.T) {
+			tr := newGoldenTranscript(width)
+			start := fixedNow()
+			tr.apply(goldenToolStart(start, acp.ToolCallUpdate{
+				ToolCallID: "tc-1",
+				Title:      "edit_file",
+				Status:     acp.ToolStatusInProgress,
+				RawInput:   json.RawMessage(`{"path":"retry.go"}`),
+			}))
+			tr.apply(goldenToolUpdate(start.Add(time.Second), acp.ToolCallUpdate{
+				ToolCallID: "tc-1",
+				Status:     acp.ToolStatusCompleted,
+				RawOutput:  raw,
+			}))
+			checkGolden(t, goldenName("tool-diff", width), tr.render())
+		})
+	}
+}

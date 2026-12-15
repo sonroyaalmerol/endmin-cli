@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,10 +16,10 @@ var _ ListItem = (*ToolItem)(nil)
 
 func TestToolDisplayName(t *testing.T) {
 	cases := map[string]string{
-		"Run mcp_workflow_workflow_read": "workflow_read",
-		"mcp_fs_read_file":               "read_file",
-		"Run ls -la":                     "Run ls -la",
-		"Edit foo.go":                    "Edit foo.go",
+		"Run mcp_workflow_workflow_read":            "workflow_read",
+		"mcp_fs_read_file":                          "read_file",
+		"Run ls -la":                                "Run ls -la",
+		"Edit foo.go":                               "Edit foo.go",
 		"Run mcp_workflow_workflow_read /README.md": "workflow_read /README.md",
 	}
 	for input, want := range cases {
@@ -161,8 +162,41 @@ func TestToolItemExpandedClippedBlockCollapsesAfterWidening(t *testing.T) {
 func TestToolItemFailureUsesTheErrorStyle(t *testing.T) {
 	c := NewChat(testCommon())
 	c.ApplyTool(ToolCall{ToolCallID: "1", Title: "read", Status: acp.ToolStatusFailed, RawOutput: json.RawMessage(`{"output":"boom"}`)}, time.Time{})
-	collapsed := plain(c.Render(80))
-	if !strings.Contains(collapsed, "✗ read") {
+	rendered := c.Render(80)
+	if collapsed := plain(rendered); !strings.Contains(collapsed, "● read") || !strings.Contains(collapsed, "⎿  boom") {
 		t.Fatalf("render = %q", collapsed)
+	}
+	if errorDot := testCommon().Styles.Base.Error.Render("●"); !strings.Contains(rendered, errorDot) {
+		t.Fatalf("render = %q, want the dot in the error style", rendered)
+	}
+}
+
+func TestParseUnifiedDiffNumbersHunksAndFiles(t *testing.T) {
+	files, ok := parseUnifiedDiff("diff --git a/a.go b/a.go\nindex 1..2 100644\n--- a/a.go\n+++ b/a.go\n@@ -10,2 +10,2 @@\n ctx\n-old\n+new\n@@ -30 +30,2 @@\n tail\n+more\n\\ No newline at end of file\ndiff --git a/new.go b/new.go\n--- /dev/null\n+++ b/new.go\n@@ -0,0 +1,2 @@\n+package x\n+\nreplaced 1 occurrence(s)")
+	if !ok || len(files) != 2 {
+		t.Fatalf("files = %+v, ok = %v", files, ok)
+	}
+	a := files[0]
+	if a.path != "a.go" || a.added != 2 || a.removed != 1 || a.created {
+		t.Fatalf("a.go = %+v", a)
+	}
+	want := []diffLine{{' ', 10, 10, "ctx"}, {'-', 11, 0, "old"}, {'+', 0, 11, "new"}, {kind: '~'}, {' ', 30, 30, "tail"}, {'+', 0, 31, "more"}}
+	if !slices.Equal(a.lines, want) {
+		t.Fatalf("a.go lines = %+v", a.lines)
+	}
+	if created := files[1]; created.path != "new.go" || !created.created || created.added != 2 {
+		t.Fatalf("new.go = %+v", created)
+	}
+	if _, ok := parseUnifiedDiff("--- FAIL: TestX\nexit code: 1"); ok {
+		t.Fatal("test output was taken for a diff")
+	}
+}
+
+func TestFailedToolOutputIsNeverRenderedAsADiff(t *testing.T) {
+	c := NewChat(testCommon())
+	raw, _ := json.Marshal("--- a.go\n+++ a.go\n@@ -1 +1 @@\n-x\n+y")
+	c.ApplyTool(ToolCall{ToolCallID: "1", Title: "edit_file", Status: acp.ToolStatusFailed, RawOutput: raw}, time.Time{})
+	if text := plain(c.Render(80)); strings.Contains(text, "Updated") || !strings.Contains(text, "@@ -1 +1 @@") {
+		t.Fatalf("render = %q", text)
 	}
 }
