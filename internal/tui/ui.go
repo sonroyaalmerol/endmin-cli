@@ -70,9 +70,12 @@ type runState struct {
 	ctx       context.Context
 	gen       int
 	listening bool
+	// turns counts turns by their events, for the journal and labels only;
+	// whether the run is working is for the run to say, see working.
 	turns     int
 	startPend bool
-	activeRun bool
+	// idlePolls counts how often in a row the run was found idle.
+	idlePolls int
 	// transitioning keeps the loading indicator alive across the gap between
 	// two workflow turns, and transitionLabel names the stage it waits for.
 	transitioning   bool
@@ -315,7 +318,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ui.syncWork()
 		m.ui.saveCheckpoint()
 		m.ui.showJournalErr()
-		return m, tea.Batch(m.ui.rearm(), m.ui.flushPending())
+		return m, tea.Batch(m.ui.rearm(), m.ui.flushPending(), m.ui.pollStatus(), m.ui.ensureAnim())
 	case runClosedMsg:
 		if m.ui.sub == msg.sub {
 			m.ui.listening = false
@@ -323,7 +326,6 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.ui.run = nil
 			m.ui.turns = 0
 			m.ui.startPend = false
-			m.ui.activeRun = false
 			m.ui.clearTransition()
 			m.ui.pending = nil
 			m.ui.syncWork()
@@ -335,7 +337,6 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.ui.startPend = false
 		m.ui.turns = 0
-		m.ui.activeRun = false
 		m.ui.clearTransition()
 		m.ui.syncWork()
 		m.ui.notice("error", msg.err.Error())
@@ -385,11 +386,17 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Nothing changes but the clock: the redraw is what shows the cold
 		// cache in the footer.
 		return m, nil
+	case statusPollMsg:
+		if msg.gen != m.ui.gen {
+			return m, nil
+		}
+		return m, m.ui.statusPolled()
 	case animTickMsg:
 		if !m.ui.animArmed || msg.gen != m.ui.animGen {
 			return m, nil
 		}
 		m.ui.animArmed = false
+		m.ui.tr.SetQuiet(m.ui.quiet())
 		m.ui.tr.Tick()
 		m.ui.tr.Advance(m.ui.currentTime())
 		cmds := make([]tea.Cmd, 0, 2)

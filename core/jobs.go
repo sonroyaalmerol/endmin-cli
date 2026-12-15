@@ -151,9 +151,11 @@ func (b *bridgeHandler) startJob(ctx context.Context, name string, params json.R
 	}
 	job := &bridgeJob{id: host.NewID(), tool: name, cancel: cancel, done: make(chan struct{})}
 	job.setSink(progress)
+	host.vitals.sign()
 	host.jobs.add(job)
 	started := host.spawn(func() {
 		defer close(job.done)
+		defer host.vitals.sign()
 		defer cancel()
 		defer stop()
 		result, err := host.driver.Execute(jobCtx, name, job.id, params, job.progress)

@@ -20,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 func TestSourcePath(t *testing.T) {
@@ -231,7 +232,7 @@ func TestRunImplementerShellGuardMode(t *testing.T) {
 	}
 	strict := coding.WorkerConfig{Models: spec.ModelConfig{ShellGuard: &spec.ShellGuard{Mode: spec.GateStrict}}}
 	e.llmScript = script
-	result, err := coding.RunImplementer(context.Background(), e.runner, strict, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo})
+	result, err := coding.RunImplementer(context.Background(), e.runner, strict, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo, Feed: quietFeed("zai/glm-5.4")})
 	workerMust(t, err)
 	if !result.OK {
 		t.Fatalf("result = %+v", result)
@@ -241,7 +242,7 @@ func TestRunImplementerShellGuardMode(t *testing.T) {
 	}
 	e.resetLLM()
 	e.llmScript = script
-	if _, err := coding.RunImplementer(context.Background(), e.runner, coding.WorkerConfig{}, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo}); err != nil {
+	if _, err := coding.RunImplementer(context.Background(), e.runner, coding.WorkerConfig{}, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo, Feed: quietFeed("zai/glm-5.4")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); err != nil {
@@ -258,7 +259,7 @@ func TestRunImplementerLoopsInProcess(t *testing.T) {
 		}
 		return testkit.LLMSubmit("## Changes\nWrote a.go.\n\n## Checks\ngo build ./...\n", "done")
 	}
-	feed := coding.CreateFeed(nil, coding.NewWidgets(), "Implementer x", filepath.Join(t.TempDir(), "implement-1.log"), nil)
+	feed := worker.NewMonitor(nil, t.TempDir()).Start(spec.Implementer, "zai/glm-5.4", nil)
 	result, err := coding.RunImplementer(context.Background(), e.runner, coding.WorkerConfig{}, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo, Feed: feed})
 	feed.Finish("done")
 	workerMust(t, err)
@@ -271,7 +272,7 @@ func TestRunImplementerLoopsInProcess(t *testing.T) {
 		t.Fatalf("a.go = %q", data)
 	}
 	e.resetLLM()
-	if _, err := coding.RunImplementer(context.Background(), e.runner, coding.WorkerConfig{}, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo}); err != nil {
+	if _, err := coding.RunImplementer(context.Background(), e.runner, coding.WorkerConfig{}, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo, Feed: quietFeed("zai/glm-5.4")}); err != nil {
 		t.Fatal(err)
 	}
 	if models := e.llmModels(); len(models) == 0 || slices.ContainsFunc(models, func(model string) bool { return model != "glm-5.4" }) {
@@ -285,7 +286,7 @@ func TestRunImplementerLoopsInProcess(t *testing.T) {
 	}
 
 	e.set(func() { e.llmStatus = http.StatusUnauthorized })
-	_, err = coding.RunImplementer(context.Background(), e.runner, coding.WorkerConfig{}, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo})
+	_, err = coding.RunImplementer(context.Background(), e.runner, coding.WorkerConfig{}, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo, Feed: quietFeed("zai/glm-5.4")})
 	if !errors.Is(err, llm.ErrAuth) {
 		t.Fatalf("auth err = %v, want ErrAuth", err)
 	}
@@ -295,7 +296,7 @@ func TestRunImplementerLoopsInProcess(t *testing.T) {
 	runner.Handler = func(Call) (coding.Result, error) {
 		return OK(`{"event":"result","result":{"status":"SUCCESS","response":"## Changes\nDone.\n\n## Checks\nnone\n\nOUTCOME: done"}}`), nil
 	}
-	input := coding.ImplementInput{Key: "antigravity/gemini-4-carbon-medium", Prompt: "prompt", Cwd: repo}
+	input := coding.ImplementInput{Key: "antigravity/gemini-4-carbon-medium", Prompt: "prompt", Cwd: repo, Feed: quietFeed("antigravity/gemini-4-carbon-medium")}
 	agy, err := coding.RunImplementer(context.Background(), runner, coding.WorkerConfig{AgentLoop: agentLoop(runner)}, e.client(), input)
 	workerMust(t, err)
 	if !agy.OK || agy.Text != "## Changes\nDone.\n\n## Checks\nnone" {
@@ -304,7 +305,7 @@ func TestRunImplementerLoopsInProcess(t *testing.T) {
 	// Without a way to restrict the agent's process there is no worker: it
 	// must not run with tools of its own.
 	runner.Reset()
-	if _, err := coding.RunImplementer(context.Background(), runner, coding.WorkerConfig{}, e.client(), input); !errors.Is(err, coding.ErrNoAgentLoop) || len(runner.Calls()) != 0 {
+	if _, err := coding.RunImplementer(context.Background(), runner, coding.WorkerConfig{}, e.client(), input); !errors.Is(err, worker.ErrNoAgentLoop) || len(runner.Calls()) != 0 {
 		t.Fatalf("err = %v after %d commands, want ErrNoAgentLoop and none", err, len(runner.Calls()))
 	}
 }
@@ -478,10 +479,10 @@ func TestExecRunnerEnv(t *testing.T) {
 	if inherited.Code != 0 {
 		t.Fatalf("inherited env = %+v", inherited)
 	}
-	if label := coding.LogLabel("/agent/workflows/endmin/runs/run-abc123/04_execute/output/review-1.log", []byte("# Reviewer x\n# started\n"), time.Date(2026, 12, 6, 15, 4, 5, 0, time.UTC)); label != "3:04:05 PM ● running Reviewer x — run-abc123/04_execute/output/review-1.log" {
+	if label := worker.LogLabel("/agent/workflows/endmin/runs/run-abc123/04_execute/output/review-1.log", []byte("# Reviewer x\n# started\n"), time.Date(2026, 12, 6, 15, 4, 5, 0, time.UTC)); label != "3:04:05 PM ● running Reviewer x — run-abc123/04_execute/output/review-1.log" {
 		t.Fatalf("label = %q", label)
 	}
-	if label := coding.LogLabel("/agent/workflows/endmin/logs/x-scout.log", []byte("# Scout y\n# finished\n"), time.Time{}); label != "12:00:00 AM Scout y — x-scout.log" {
+	if label := worker.LogLabel("/agent/workflows/endmin/logs/x-scout.log", []byte("# Scout y\n# finished\n"), time.Time{}); label != "12:00:00 AM Scout y — x-scout.log" {
 		t.Fatalf("label = %q", label)
 	}
 }
@@ -555,10 +556,11 @@ func TestWorkersNeverExecPi(t *testing.T) {
 		Model:  spec.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
 		Task:   "task",
 		Cwd:    repo,
+		Feed:   quietFeed("zai/glm-5.3-flash"),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := coding.RunImplementer(context.Background(), e.runner, coding.WorkerConfig{}, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo}); err != nil {
+	if _, err := coding.RunImplementer(context.Background(), e.runner, coding.WorkerConfig{}, e.client(), coding.ImplementInput{Key: "zai/glm-5.4", Prompt: "prompt", Cwd: repo, Feed: quietFeed("zai/glm-5.4")}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -766,6 +768,7 @@ func TestNoAntigravityRefusesTheAgyImplementer(t *testing.T) {
 		Key:    "antigravity/gemini-x",
 		Prompt: "prompt",
 		Cwd:    e.repo,
+		Feed:   quietFeed("antigravity/gemini-x"),
 	})
 	if !errors.Is(err, spec.ErrAntigravityDisabled) {
 		t.Fatalf("RunImplementer error = %v, want antigravity disabled", err)
@@ -931,36 +934,5 @@ func TestBlockedOutcomeSkipsTheJudge(t *testing.T) {
 	}
 	if classifier.count() != 0 {
 		t.Fatalf("a blocked outcome routes itself: %d calls", classifier.count())
-	}
-}
-
-type workerSinkUI struct {
-	*testkit.FakePorts
-	got []coding.WorkerActivity
-}
-
-func (u *workerSinkUI) WorkerActivity(activity coding.WorkerActivity) {
-	u.got = append(u.got, activity)
-}
-
-func TestFeedStreamsTaggedStepsAndAFailedFinish(t *testing.T) {
-	dir := t.TempDir()
-	ui := &workerSinkUI{FakePorts: testkit.NewFakePorts(dir, dir)}
-	feed := coding.CreateFeed(ui, coding.NewWidgets(), "Scout x", filepath.Join(dir, "scout.log"), nil)
-	huge := strings.Repeat("line of output\n", 4000)
-	feed.Event(llm.LoopEvent{Kind: llm.LoopToolResult, ID: "1", Text: huge})
-	feed.Finish("failed: out of turns")
-	if len(ui.got) != 2 {
-		t.Fatalf("activity = %+v", ui.got)
-	}
-	step, done := ui.got[0], ui.got[1]
-	if step.Worker == "" || step.Worker != done.Worker || step.Label != "Scout x" {
-		t.Fatalf("steps of one run must share its id and label: %+v / %+v", step, done)
-	}
-	if len(step.Text) >= len(huge) || !strings.HasSuffix(step.Text, "line of output\n"+coding.Ellipsis) {
-		t.Fatalf("oversized text must be cut on a line boundary, got %d bytes ending %q", len(step.Text), step.Text[len(step.Text)-20:])
-	}
-	if !done.Done || !done.Failed || done.Summary != "failed: out of turns" {
-		t.Fatalf("done = %+v", done)
 	}
 }

@@ -12,9 +12,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/delegate"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 // WorkerName is the tool the primary model hands tasks to a technician with.
@@ -43,10 +43,10 @@ var networkNotes string
 var kubernetesNotes string
 
 // technicians are the workers, one for each platform a survey can find.
-var technicians = delegate.Team{
+var technicians = worker.Team{
 	General: spec.Technician,
 	Prompt:  workerPrompt,
-	Specialists: []delegate.Specialist{
+	Specialists: []worker.Specialist{
 		{Kind: string(remote.PlatformLinux), Role: spec.LinuxTechnician, Notes: linuxNotes},
 		{Kind: string(remote.PlatformWindows), Role: spec.WindowsTechnician, Notes: windowsNotes},
 		{Kind: string(remote.PlatformNetwork), Role: spec.NetworkTechnician, Notes: networkNotes},
@@ -56,14 +56,15 @@ var technicians = delegate.Team{
 
 // workerTool hands a task to the technician for its targets. tools makes the
 // tools of one worker from its own copy of kit.
-func workerTool(deps adapter.Deps, kit opstools.Kit, tools func(opstools.Kit) []toolkit.Tool) toolkit.Tool {
+func workerTool(deps adapter.Deps, monitor *worker.Monitor, kit opstools.Kit, tools func(opstools.Kit) []toolkit.Tool) toolkit.Tool {
 	workspace := os.TempDir()
 	if deps.Host != nil && deps.Host.Cwd() != "" {
 		workspace = deps.Host.Cwd()
 	}
-	base := delegate.Config{
+	base := worker.Config{
 		Client:    llm.NewClient(deps.Models, llm.KeyResolver{Providers: deps.Models.Providers, AgentDir: deps.AgentDir, Secrets: deps.Secrets}, deps.Doer, deps.ToModel),
 		AgentLoop: deps.AgentLoop,
+		Monitor:   monitor,
 		Ledger:    llm.NewFailoverLedger(nil),
 		Stage:     spec.StageOperate,
 		Workspace: workspace,
@@ -98,6 +99,9 @@ func workerTool(deps adapter.Deps, kit opstools.Kit, tools func(opstools.Kit) []
 				return toolkit.Fail("give the worker a task"), nil
 			}
 			own := kit.Again()
+			if update != nil {
+				update("checking what the targets are")
+			}
 			survey, err := own.Survey(ctx, args.Systems)
 			switch {
 			case ctx.Err() != nil:
@@ -111,19 +115,19 @@ func workerTool(deps adapter.Deps, kit opstools.Kit, tools func(opstools.Kit) []
 			}
 			cfg := base
 			cfg.Role, cfg.SystemPrompt = technicians.For(kinds...)
-			cfg.Models = delegate.Chain(deps.Models, cfg.Role)
+			cfg.Models = worker.Chain(deps.Models, cfg.Role)
 			if len(cfg.Models) == 0 {
 				return toolkit.Fail("no model is configured for the %s role; do this task yourself with the read-only tools and change_plan", cfg.Role), nil
 			}
 			cfg.Tools = tools(own)
-			output, model, err := delegate.Run(ctx, cfg, survey.Introduction+"\n"+args.Task, update)
+			output, model, err := worker.Run(ctx, cfg, survey.Introduction+"\n"+args.Task, update)
 			switch {
 			case err != nil && ctx.Err() != nil:
 				return adapter.ToolResult{}, ctx.Err()
 			case err != nil:
 				return toolkit.Fail("The worker could not finish: %v", err), nil
 			}
-			return delegate.Report(model, output), nil
+			return worker.Report(model, output), nil
 		},
 	}
 }

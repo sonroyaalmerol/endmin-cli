@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 )
@@ -31,6 +32,14 @@ type Options struct {
 	Blocked map[string]string
 	// Redact cleans every result before the model sees it; nil keeps it.
 	Redact func(string) string
+	// Commands are the slash commands the workflow offers.
+	Commands []Command
+}
+
+// Command is a slash command and the code that runs it.
+type Command struct {
+	Spec adapter.CommandSpec
+	Run  func(ctx context.Context, args string) error
 }
 
 // Driver is an adapter.Driver that offers a fixed set of tools and has no
@@ -72,7 +81,11 @@ func Describe(tools []Tool) adapter.Description {
 }
 
 func (d *Driver) Describe() adapter.Description {
-	return Describe(d.tools)
+	description := Describe(d.tools)
+	for _, command := range d.options.Commands {
+		description.Commands = append(description.Commands, command.Spec)
+	}
+	return description
 }
 
 func (d *Driver) Execute(ctx context.Context, name, _ string, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error) {
@@ -85,6 +98,11 @@ func (d *Driver) Execute(ctx context.Context, name, _ string, params json.RawMes
 	}
 	redact := d.redact()
 	result, err := tool.Run(ctx, params, func(text string) { update(redact(text)) })
+	if result.IsError && strings.HasPrefix(result.Text, invalidArguments) {
+		// Some agents do not show their model the schema; without it the
+		// model can only guess again.
+		result.Text += "\nThe parameters of " + name + " are: " + string(tool.Spec.Parameters)
+	}
 	result.Text = redact(result.Text)
 	return result, err
 }
@@ -117,12 +135,20 @@ func (d *Driver) ContainsVirtual(string) bool                        { return fa
 func (d *Driver) ReadVirtual(path string) ([]byte, error) {
 	return nil, fmt.Errorf("toolkit: no virtual file %s", path)
 }
-func (d *Driver) RunCommand(_ context.Context, name, _ string) error {
+func (d *Driver) RunCommand(ctx context.Context, name, args string) error {
+	for _, command := range d.options.Commands {
+		if command.Spec.Name == name {
+			return command.Run(ctx, args)
+		}
+	}
 	return fmt.Errorf("toolkit: unknown command /%s", name)
 }
 func (d *Driver) Close() error { return nil }
 
 var _ adapter.Driver = (*Driver)(nil)
+
+// invalidArguments starts every error of Decode.
+const invalidArguments = "invalid arguments"
 
 // Decode reads a tool's parameters strictly: unknown fields are an error the
 // model can correct, instead of a silently ignored argument.
@@ -133,7 +159,7 @@ func Decode(params json.RawMessage, into any) error {
 	dec := json.NewDecoder(bytes.NewReader(params))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(into); err != nil {
-		return fmt.Errorf("invalid arguments: %w", err)
+		return fmt.Errorf(invalidArguments+": %w", err)
 	}
 	return nil
 }

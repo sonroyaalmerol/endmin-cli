@@ -35,10 +35,11 @@ type streamIdleReader struct {
 	timeout time.Duration
 	timer   *time.Timer
 	fired   atomic.Bool
+	alive   func()
 }
 
-func newStreamIdleReader(body io.Reader, timeout time.Duration, cancel context.CancelFunc) *streamIdleReader {
-	reader := &streamIdleReader{body: body, timeout: timeout}
+func newStreamIdleReader(body io.Reader, timeout time.Duration, cancel context.CancelFunc, alive func()) *streamIdleReader {
+	reader := &streamIdleReader{body: body, timeout: timeout, alive: alive}
 	if timeout > 0 && cancel != nil {
 		reader.timer = time.AfterFunc(timeout, func() {
 			reader.fired.Store(true)
@@ -52,6 +53,9 @@ func (r *streamIdleReader) Read(p []byte) (int, error) {
 	n, err := r.body.Read(p)
 	if n > 0 && r.timer != nil {
 		r.timer.Reset(r.timeout)
+	}
+	if n > 0 && r.alive != nil {
+		r.alive()
 	}
 	if err != nil && r.fired.Load() && errors.Is(err, context.Canceled) {
 		return n, ErrStreamIdle
@@ -107,11 +111,12 @@ type wireStreamChunk struct {
 	} `json:"error"`
 }
 
+// Stream asks for an answer in pieces, so that a provider that has gone silent
+// is noticed within the idle timeout and not at the end of the whole deadline.
+// onDelta gets the text as it arrives; without one, a stream that breaks off
+// is asked for again, as nobody has seen its start.
 func (c *Client) Stream(ctx context.Context, req ChatRequest, onDelta func(Delta)) (ChatResponse, error) {
 	req.Messages = gateMessages(ctx, c.Gate, req.Model, req.Messages)
-	if onDelta == nil {
-		onDelta = func(Delta) {}
-	}
 	prepared, err := c.prepare(ctx, req, true)
 	if err != nil {
 		return ChatResponse{}, err
@@ -146,6 +151,9 @@ func (c *Client) streamAttempt(ctx context.Context, prepared preparedRequest, on
 	// after that point a retry would duplicate text on screen.
 	delivered := 0
 	emit := func(delta Delta) {
+		if onDelta == nil {
+			return
+		}
 		delivered++
 		onDelta(delta)
 	}
@@ -177,7 +185,7 @@ func (c *Client) streamAttempt(ctx context.Context, prepared preparedRequest, on
 		emitResponse(response, emit)
 		return response, false, 0, nil
 	}
-	body := newStreamIdleReader(resp.Body, c.idleTimeout(), cancel)
+	body := newStreamIdleReader(resp.Body, c.idleTimeout(), cancel, prepared.alive)
 	defer body.stop()
 	response, readErr := readStreamResponse(prepared.compat, body, emit)
 	if err := closeStreamBody(resp.Body, readErr); err != nil {

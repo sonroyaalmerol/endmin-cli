@@ -35,7 +35,9 @@ type runQueue struct {
 	steerMode  DeliveryMode
 	followMode DeliveryMode
 	claimed    *queueItem
-	midTurn    []string
+	// running is true from next to release: while the driver holds an item.
+	running bool
+	midTurn []string
 }
 
 // signal wakes a listener without blocking; a nil channel has none.
@@ -116,6 +118,7 @@ func (q *runQueue) next() (queueItem, bool) {
 	}
 	claimed := item
 	q.claimed = &claimed
+	q.running = true
 	return item, true
 }
 
@@ -214,6 +217,13 @@ func (q *runQueue) isIdle() bool {
 	return !q.prompting
 }
 
+// busy says whether there is work in hand or waiting.
+func (q *runQueue) busy() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.running || len(q.items) > 0
+}
+
 func (q *runQueue) pending() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -223,6 +233,7 @@ func (q *runQueue) pending() int {
 func (q *runQueue) release() {
 	q.mu.Lock()
 	q.claimed = nil
+	q.running = false
 	if !q.prompting {
 		q.aborted = false
 	}
@@ -706,6 +717,13 @@ func (u *uiWaiters) take(id string) chan uiAnswer {
 	waiter := u.wait[id]
 	delete(u.wait, id)
 	return waiter
+}
+
+// waiting says whether a question is open.
+func (u *uiWaiters) waiting() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return len(u.wait) > 0
 }
 
 func (u *uiWaiters) forget(id string) {

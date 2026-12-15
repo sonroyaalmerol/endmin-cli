@@ -1,9 +1,12 @@
-// Package delegate hands a task to a worker model: a cheaper model that
-// runs its own tool loop over the tools it is given and reports back in a
-// fixed shape. A workflow keeps its expensive primary model for judgement
-// and lets the worker do the bulk of the tool calls. A workflow declares
-// its workers as a Team and starts one with Run, over any toolkit tools.
-package delegate
+// Package worker runs the worker models of any workflow: cheaper models that
+// do a task in a tool loop of their own and report back in a fixed shape, while
+// the expensive primary model keeps to judgement.
+//
+// Run does a task on the first model of a pool that can. RunLoop is the one way
+// to run a worker's loop, in this process or an agent's, for a workflow that
+// handles failures its own way. A Monitor shows every worker live and keeps
+// its log, and a Team says which worker fits which kind of task.
+package worker
 
 import (
 	"context"
@@ -20,7 +23,7 @@ import (
 )
 
 // ErrNoWorker says no worker model is configured.
-var ErrNoWorker = errors.New("delegate: no worker model is configured")
+var ErrNoWorker = errors.New("worker: no worker model is configured")
 
 // Config describes one kind of worker.
 type Config struct {
@@ -36,6 +39,8 @@ type Config struct {
 	Runnable func(ctx context.Context) llm.FailoverRunnable
 	// Ledger remembers failing models; workers of one session share it.
 	Ledger *llm.FailoverLedger
+	// Monitor shows the worker while it works.
+	Monitor *Monitor
 	// SystemPrompt tells the worker how to work.
 	SystemPrompt string
 	// Tools are what the worker may use.
@@ -88,18 +93,22 @@ func Run(ctx context.Context, cfg Config, task string, update adapter.Update) (o
 	if len(cfg.Models) == 0 || cfg.Client == nil {
 		return output, "", ErrNoWorker
 	}
-	if update == nil {
-		update = func(string) {}
+	monitor := cfg.Monitor
+	if monitor == nil {
+		monitor = NewMonitor(nil, "")
 	}
+	var skipped []string
 	options := llm.FailoverWalkOptions{
 		Slot:   cfg.Role.String(),
 		List:   cfg.Models,
 		Ledger: cfg.Ledger,
 		Try: func(key string) (err error) {
-			output, err = runOn(ctx, cfg, key, task, update)
+			feed := monitor.Start(cfg.Role, key, update, skipped...)
+			output, err = RunLoop(ctx, cfg.AgentLoop, feed, loopFor(cfg, key, task))
+			feed.Finish(Outcome(err))
 			return err
 		},
-		OnSkip: func(key, reason string) { update(fmt.Sprintf("%s skipped: %s", key, reason)) },
+		OnSkip: func(key, reason string) { skipped = append(skipped, key+": "+reason) },
 	}
 	if cfg.Runnable != nil {
 		options.Runnable = cfg.Runnable(ctx)
@@ -108,10 +117,9 @@ func Run(ctx context.Context, cfg Config, task string, update adapter.Update) (o
 	return output, model, err
 }
 
-func runOn(ctx context.Context, cfg Config, key, task string, update adapter.Update) (spec.StageOutput, error) {
+func loopFor(cfg Config, key, task string) *llm.Loop {
 	provider, id, _ := strings.Cut(key, "/")
-	update(fmt.Sprintf("%s %s started", cfg.Role, id))
-	loop := &llm.Loop{
+	return &llm.Loop{
 		Client:       cfg.Client,
 		Model:        spec.ModelRef{Provider: provider, ID: id},
 		Stage:        cfg.Stage,
@@ -122,15 +130,32 @@ func runOn(ctx context.Context, cfg Config, key, task string, update adapter.Upd
 		Builtins:     []string{},
 		MaxTurns:     cfg.MaxTurns,
 		Deadline:     cfg.Deadline,
-		OnEvent:      progress(cfg.Role.String()+" "+id, update),
 	}
-	if !spec.IsAntigravity(key) {
+}
+
+// ErrNoAgentLoop says the session has no way to run a worker on an agent model.
+var ErrNoAgentLoop = errors.New("worker: this session cannot run workers on agent models such as agy")
+
+// RunLoop runs a worker's loop on the model feed was started for: in this
+// process for a model with an API, in a process of its own for agy. Either way
+// the worker has the same tools, behind the same gate, and every step goes to
+// feed. The caller finishes the feed, as it may run the loop again.
+func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *llm.Loop) (spec.StageOutput, error) {
+	own := loop.OnEvent
+	loop.OnEvent = func(event llm.LoopEvent) {
+		if own != nil {
+			own(event)
+		}
+		feed.Event(event)
+	}
+	loop.OnAlive = feed.alive
+	if !spec.IsAntigravity(feed.model) {
 		return loop.Run(ctx)
 	}
-	if cfg.AgentLoop == nil {
-		return spec.StageOutput{}, llm.FailoverWith(llm.FailoverUnavailable, errors.New("this session cannot run workers on agent models"))
+	if agents == nil {
+		return spec.StageOutput{}, llm.FailoverWith(llm.FailoverUnavailable, ErrNoAgentLoop)
 	}
-	return cfg.AgentLoop(ctx, key, loop)
+	return agents(ctx, feed.model, loop)
 }
 
 // Report is the worker's submitted report as the primary model reads it.
@@ -159,18 +184,4 @@ func loopTools(tools []toolkit.Tool) []llm.Tool {
 		})
 	}
 	return out
-}
-
-// progress shows each tool the worker calls as one short line.
-func progress(worker string, update adapter.Update) func(llm.LoopEvent) {
-	return func(event llm.LoopEvent) {
-		if event.Kind != llm.LoopToolStart {
-			return
-		}
-		args := strings.Join(strings.Fields(event.Text), " ")
-		if runes := []rune(args); len(runes) > 120 {
-			args = string(runes[:120]) + "…"
-		}
-		update(fmt.Sprintf("%s: %s %s", worker, event.Name, args))
-	}
 }

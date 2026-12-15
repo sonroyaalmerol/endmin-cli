@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 type Config struct {
@@ -95,6 +96,7 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Skills: cfg.Skills, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
 		Agy:      NewAgyCatalog(runner),
 		Loop:     NewReviewLoop(),
+		Monitor:  worker.NewMonitor(host, agentDir),
 		Registry: cfg.Registry,
 		Memory:   cfg.Memory,
 	}
@@ -231,7 +233,7 @@ func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
 		return e.cmdWorkflowContinue(ctx)
 	case CmdWorkflowOverride:
 		return e.cmdWorkflowOverride(args)
-	case CmdWorkflowWorkers:
+	case worker.LogsCommand:
 		return e.discover.BrowseLogs(ctx)
 	}
 	return fmt.Errorf(ErrUnknownCommandFmt, name)
@@ -758,7 +760,7 @@ func commandSpecs() []CommandSpec {
 		{Name: CmdWorkflowPause, Description: workflow.CmdWorkflowPauseDesc},
 		{Name: CmdWorkflowContinue, Description: workflow.CmdWorkflowContinueDesc},
 		{Name: CmdWorkflowOverride, Description: workflow.CmdWorkflowOverrideDesc},
-		{Name: CmdWorkflowWorkers, Description: CmdWorkerLogsDesc},
+		worker.LogsCommandSpec,
 	}
 }
 

@@ -33,7 +33,6 @@ const (
 	CmdWorkflowPause    = "workflow-pause"
 	CmdWorkflowContinue = "workflow-continue"
 	CmdWorkflowOverride = "workflow-override"
-	CmdWorkflowWorkers  = "workflow-workers"
 
 	SourceExtension   = "extension"
 	SourceInteractive = "interactive"
@@ -125,36 +124,7 @@ func (b *textBuffer) String() string {
 var ImplementerBuiltins = []string{llm.ReadFileToolName, llm.ListToolName, llm.GlobFilesToolName, llm.GrepSearchToolName, llm.EditFileToolName, llm.WriteToolName, llm.BashToolName, llm.GitInspectToolName, llm.GoCheckToolName, llm.GoBreakCheckToolName}
 
 const (
-	WidgetKey  = "workflow-workers"
-	FeedDone   = "done"
-	FeedFailed = "failed"
-	FeedKilled = "killed"
-
-	CmdWorkerLogsDesc = "Browse subagent activity logs (scout, implementer, reviewer)"
-	NoWorkerLogs      = "No worker activity logs yet."
-	SelectWorkerLogs  = "Worker activity"
-	RunningLabel      = "● running "
-	LabelSeparator    = " — "
-	LogTimeFormat     = "3:04:05 PM"
-
-	FeedHeaderFmt      = "# %s\n# started %s\n"
-	FeedFinishedFmt    = "# finished %s (%ds): %s\n"
-	FeedFinishedPrefix = "# finished"
-	FeedStatusLabelFmt = "%s · %ds · %d steps"
-	ISOFormat          = "2006-01-02T15:04:05.000Z07:00"
-	StampFormat        = "15:04:05"
-
-	Arrow      = "→ "
-	Cross      = "✗ "
-	Chat       = "💬 "
-	Gear       = "⚙ "
-	Indent     = "   "
-	LogPrefix  = "log: "
-	Ellipsis   = "…"
-	ResultMark = "■ "
-
-	ToolFailedPlainFmt = "%s failed"
-	FinishedText       = "finished"
+	FinishedText = "finished"
 
 	NoMatchingPaths   = "No matching source paths."
 	ErrScoutScope     = "Use a working-tree-relative source scope."
@@ -219,8 +189,6 @@ const (
 	WorkerDiscovery    = "Discovery worker"
 	ReviewerWorkerFmt  = "%s reviewer"
 	WorkerAntigravity  = "Antigravity"
-	LabelScout         = "Scout"
-	LabelReviewer      = "Reviewer"
 	CancelledFmt       = "%s was cancelled."
 	TimedOutFmt        = "%s timed out."
 	ExitedWithCodeFmt  = "%s exited with code %d."
@@ -253,8 +221,6 @@ const (
 	ParamImplementRunIDDesc        = "Filled in automatically in the Execute stage."
 
 	NoImplementationModelFmt    = "No implementation model is available right now (%s). End Execute with outcome blocked and record this; do not edit code yourself."
-	ImplementerFeedLabelFmt     = "Implementer %s"
-	ImplementLogFmt             = "implement-%d.log"
 	ImplementerOverloadRetryFmt = "implementer: %s is overloaded; retrying in %s"
 	ErrImplementerTimedOut      = "Implementation worker timed out."
 	ErrImplementerUnfinished    = "Implementation worker did not finish."

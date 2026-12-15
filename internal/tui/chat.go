@@ -432,6 +432,19 @@ func (c *Chat) Advance(now time.Time) bool {
 	return animating || c.Backlog()
 }
 
+// EndUnfinished ends every block that still looks like it is running.
+func (c *Chat) EndUnfinished(at time.Time) {
+	for _, item := range c.l.Items() {
+		if running, ok := item.(interface{ EndUnfinished(time.Time) }); ok && !item.(Finalizable).Final() {
+			running.EndUnfinished(at)
+		}
+	}
+	c.FinishTurn()
+}
+
+// SetQuiet stops or restarts the spinners of running blocks.
+func (c *Chat) SetQuiet(quiet bool) { c.common.Quiet = quiet }
+
 func (c *Chat) FinishTurn() {
 	for _, item := range c.l.Items() {
 		if revealer, ok := item.(Revealer); ok && !revealer.Revealed() {

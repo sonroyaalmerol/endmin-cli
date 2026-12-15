@@ -125,7 +125,10 @@ type Loop struct {
 	Gate         Gate
 	ShellGuard   string
 	// OnEvent receives each step of the run as it happens, for live display.
-	OnEvent   func(LoopEvent)
+	OnEvent func(LoopEvent)
+	// OnAlive is called while the model answers, between events, so that a
+	// slow answer can be told from none. It must be quick.
+	OnAlive   func()
 	MaxTurns  int
 	MaxTokens int
 	Deadline  time.Duration
@@ -353,7 +356,8 @@ func (l *Loop) call(ctx context.Context, messages []Message, specs []ToolSpec, c
 	if choice == nil {
 		choice = &ToolChoice{Type: "auto"}
 	}
-	return l.Client.Complete(ctx, ChatRequest{
+	return l.Client.Stream(ctx, ChatRequest{
+		Alive:          l.OnAlive,
 		Provider:       l.Model.Provider,
 		Model:          l.Model.ID,
 		Messages:       messages,
@@ -362,7 +366,7 @@ func (l *Loop) call(ctx context.Context, messages []Message, specs []ToolSpec, c
 		MaxTokens:      l.MaxTokens,
 		CacheKey:       cacheKey,
 		CacheRetention: l.cacheRetention(),
-	})
+	}, nil)
 }
 
 // cacheRetention resolves the configured retention, defaulting to the

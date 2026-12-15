@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 	"io/fs"
 	"maps"
 	"os"
@@ -53,13 +54,14 @@ type WorkerConfig struct {
 }
 
 type Deps struct {
-	Host     spec.Host
-	Runner   Runner
-	Agy      *spec.AgyCatalog
-	Doer     llm.Doer
-	Store    workflow.Store
-	Config   WorkerConfig
-	Widgets  *Widgets
+	Host   spec.Host
+	Runner Runner
+	Agy    *spec.AgyCatalog
+	Doer   llm.Doer
+	Store  workflow.Store
+	Config WorkerConfig
+	// Monitor shows the workers; the engine shares one between them.
+	Monitor  *worker.Monitor
 	LLM      *llm.Client
 	Loop     *ReviewLoop
 	Registry *agent.BackendRegistry
@@ -89,8 +91,8 @@ func NewDiscoverWorker(deps Deps) *DiscoverWorker {
 }
 
 func (d Deps) withDefaults() Deps {
-	if d.Widgets == nil {
-		d.Widgets = DefaultWidgets
+	if d.Monitor == nil {
+		d.Monitor = worker.NewMonitor(d.Host, d.Store.AgentDir)
 	}
 	if d.Agy == nil {
 		d.Agy = NewAgyCatalog(d.Runner)
@@ -212,7 +214,7 @@ func lead(key string, keys []string) []string {
 }
 
 func (w *DiscoverWorker) BrowseLogs(ctx context.Context) error {
-	return BrowseLogs(ctx, w.deps.Host, w.deps.Store.AgentDir)
+	return w.deps.Monitor.BrowseLogs(ctx)
 }
 
 func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onUpdate Update) (ToolResult, error) {
@@ -310,7 +312,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		workerName    string
 		useReviewer   bool
 		committedOnly bool
-		feed          *Feed
+		feed          *worker.Feed
 		result        Result
 		handoff       *spec.StageOutput
 	)
@@ -366,18 +368,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 		if err != nil {
 			return err
 		}
-		workerLabel := LabelReviewer
-		if workerRole == spec.Scout {
-			workerLabel = LabelScout
-		}
-		feed = CreateFeed(host, w.deps.Widgets, workerLabel+" "+modelID, StandaloneLogPath(store.AgentDir, time.Now(), workerRole), onUpdate)
-		feed.SetModel(candidate)
-		if note := skillNote(skillSel); note != "" {
-			feed.Add(note)
-		}
-		for _, note := range notes {
-			feed.Add(note)
-		}
+		feed = w.deps.Monitor.Start(workerRole, candidate, onUpdate, append(skillNotes(skillSel), notes...)...)
 		handoff = nil
 		if workerRole == spec.Scout || useReviewer {
 			ref, refErr := modelRef(candidate)
@@ -389,8 +380,6 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			result, scoutOutput, err = RunScout(ctx, w.deps.Runner, w.deps.Config, ScoutParams{
 				Client: w.deps.client(),
 				Model:  ref,
-				Key:    candidate,
-				Kind:   kind,
 				Task:   task,
 				Cwd:    cwd,
 				Diff:   diff,
@@ -401,7 +390,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 			handoff = scoutOutput
 		} else {
 			if resolveErr != nil {
-				feed.Finish(FeedFailed)
+				feed.Finish(worker.Failure(""))
 				return llm.FailoverWith(llm.FailoverUnavailable, resolveErr)
 			}
 			if kind == agent.KindACP {
@@ -429,7 +418,7 @@ func (w *DiscoverWorker) Execute(ctx context.Context, params DiscoverParams, onU
 				}
 				return nil
 			}
-			feed.Finish(FeedFailed)
+			feed.Finish(worker.Failure(""))
 			return llm.FailoverWith(llm.FailoverUnavailable, fmt.Errorf("no reviewer runs on a %s model", kind))
 		}
 		attemptErr = err
@@ -840,17 +829,13 @@ const (
 )
 
 type ScoutParams struct {
-	Client *llm.Client
-	Model  spec.ModelRef
-	// Key and Kind name the model and what runs it, for models that come as an
-	// agent process.
-	Key     string
-	Kind    agent.BackendKind
+	Client  *llm.Client
+	Model   spec.ModelRef
 	Task    string
 	Cwd     string
 	Diff    string
 	Review  bool
-	Feed    *Feed
+	Feed    *worker.Feed
 	Mount   *llm.Mount
 	MaxTurn int
 }
@@ -886,12 +871,11 @@ func RunScout(ctx context.Context, runner Runner, cfg WorkerConfig, params Scout
 		Env:          cfg.Env,
 		MaxTurns:     params.MaxTurn,
 		Deadline:     scoutTimeout,
-		OnEvent:      params.Feed.Event,
 	}
 	if loop.MaxTurns <= 0 {
 		loop.MaxTurns = scoutMaxTurns
 	}
-	output, err := runWorkerLoop(ctx, cfg, params.Kind, params.Key, loop)
+	output, err := worker.RunLoop(ctx, cfg.AgentLoop, params.Feed, loop)
 	if err != nil {
 		result := Result{Code: 1, Stderr: err.Error()}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -1067,4 +1051,31 @@ func citationFileHasLine(cwd, path string, line int) bool {
 		lines++
 	}
 	return line >= 1 && line <= lines
+}
+
+func feedSummary(err error, result Result) string {
+	if err != nil {
+		return worker.Failure(err.Error())
+	}
+	if result.Killed {
+		return worker.Killed
+	}
+	if result.Code != 0 {
+		return worker.Failure(result.Stderr)
+	}
+	return worker.Done
+}
+
+func sliceRunes(text string, start, end int) string {
+	runes := []rune(text)
+	if start >= len(runes) {
+		return ""
+	}
+	if end > len(runes) {
+		end = len(runes)
+	}
+	if start >= end {
+		return ""
+	}
+	return string(runes[start:end])
 }

@@ -20,7 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 func newStyles() Styles {
@@ -80,8 +80,35 @@ func newTestAppWithContext(t *testing.T, ctx context.Context) (Model, *fakeBacke
 	return m, backend, run
 }
 
+// playOnRun keeps the fake run in the state a real one would be in when it
+// sends the event.
+func playOnRun(m Model, msg tea.Msg) {
+	run, ok := m.run.(*fakeRun)
+	if !ok {
+		return
+	}
+	events, _ := msg.(eventsMsg)
+	if single, ok := msg.(eventMsg); ok {
+		events.evs = []core.Event{single.ev}
+	}
+	for _, ev := range events.evs {
+		switch ev.Type {
+		case eventTurnStart:
+			run.setActivity(core.Activity{Busy: true})
+		case eventTransition:
+			value, ok := decode(ev).(transitionData)
+			run.setActivity(core.Activity{Busy: ok && value.Active})
+		case eventTurnEnd, eventError:
+			run.setActivity(core.Activity{})
+		case eventUIRequest:
+			run.setActivity(core.Activity{Busy: true, WaitingForUser: true})
+		}
+	}
+}
+
 func step(t *testing.T, m Model, msg tea.Msg) Model {
 	t.Helper()
+	playOnRun(m, msg)
 	_, cmd := m.Update(msg)
 	return drain(t, m, cmd)
 }
@@ -898,9 +925,16 @@ func TestTransitionClearsOnNonAdvancingExits(t *testing.T) {
 			if !m.working() || !m.transitioning {
 				t.Fatalf("working = %v transitioning = %v, want the gap to load", m.working(), m.transitioning)
 			}
-			m = step(t, m, exit.msg(m))
+			msg := exit.msg(m)
+			if _, failed := msg.(runErrMsg); failed {
+				m.run.(*fakeRun).setActivity(core.Activity{})
+			}
+			m = step(t, m, msg)
 			if m.transitioning || m.transitionLabel != "" {
 				t.Fatalf("transitioning = %v label = %q, want a cleared gap", m.transitioning, m.transitionLabel)
+			}
+			if m.activity().WaitingForUser {
+				return // the rule says so instead of spinning
 			}
 			if m.working() {
 				t.Fatal("the loading indicator kept running after a non-advancing exit")
@@ -1160,6 +1194,7 @@ type fakeRun struct {
 	queue       core.Queue
 	ops         []string
 	state       core.State
+	activity    core.Activity
 	checkpoint  core.Checkpoint
 }
 
@@ -1250,6 +1285,18 @@ func (r *fakeRun) SetEffort(ctx context.Context, effort string) error {
 	defer r.mu.Unlock()
 	r.efforts = append(r.efforts, effort)
 	return nil
+}
+
+func (r *fakeRun) Activity() core.Activity {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.activity
+}
+
+func (r *fakeRun) setActivity(activity core.Activity) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.activity = activity
 }
 
 func (r *fakeRun) State() core.State {
@@ -1636,7 +1683,7 @@ func TestFooterShowsQuotaForThePrimaryAndTheLatestWorkerModel(t *testing.T) {
 	m = startTestRun(t, m)
 	// An agy worker streams no steps; its start announcement alone must
 	// bring its model's quota into the footer.
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventWorkerActivity, Data: coding.WorkerActivity{Worker: "w1", Label: "Scout", Model: "agy/gemini-4-neon", LoopEvent: llm.LoopEvent{Kind: coding.WorkerStarted}}}})
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventWorkerActivity, Data: worker.Activity{Worker: "w1", Label: "Scout", Model: "agy/gemini-4-neon", LoopEvent: llm.LoopEvent{Kind: worker.Started}}}})
 
 	backend.mu.Lock()
 	asked := backend.quotaAsked[len(backend.quotaAsked)-1]
@@ -1671,5 +1718,57 @@ func TestFooterShowsQuotaForThePrimaryAndTheLatestWorkerModel(t *testing.T) {
 	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
 	if warnings() != 2 || !strings.Contains(stripped(m.tr.RenderAll(200)), "(95% used)") {
 		t.Fatalf("transcript = %q, want a second warning past 90%%", stripped(m.tr.RenderAll(200)))
+	}
+}
+
+func TestTheStatusFollowsTheRunWhenEventsAreLost(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	now := time.Unix(1700000000, 0)
+	m.now = func() time.Time { return now }
+	m = startTestRun(t, m)
+	run := m.run.(*fakeRun)
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnStart}})
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventWorkerActivity, Data: worker.Activity{Worker: "w1", Label: "Linux technician x", LoopEvent: llm.LoopEvent{Kind: worker.Started}}}})
+
+	// Silence: the run is busy, but nothing has happened for a while.
+	run.setActivity(core.Activity{Busy: true, Doing: "Linux technician x: waiting for the model", LastSign: now})
+	if rule := stripped(m.rule()); !strings.Contains(rule, "Working…") || strings.Contains(rule, quietFrame) {
+		t.Fatalf("rule = %q", rule)
+	}
+	now = now.Add(45 * time.Second)
+	m.tr.SetQuiet(m.quiet())
+	m.tr.Advance(now)
+	if rule := stripped(m.rule()); !strings.Contains(rule, quietFrame+" Quiet for 45s · Linux technician x: waiting for the model") {
+		t.Fatalf("rule = %q", rule)
+	}
+	if body := stripped(m.tr.Render(80)); !strings.Contains(body, quietFrame+" Linux technician x") {
+		t.Fatalf("the worker's spinner still turns:\n%s", body)
+	}
+
+	// A question is not silence.
+	run.setActivity(core.Activity{Busy: true, WaitingForUser: true, LastSign: now.Add(-time.Hour)})
+	if rule := stripped(m.rule()); !strings.Contains(rule, "Waiting for your answer") {
+		t.Fatalf("rule = %q", rule)
+	}
+	if !m.quiet() {
+		t.Fatal("the spinners turn while the run waits for the user")
+	}
+
+	// The run ends, and the events that say so never arrive.
+	run.setActivity(core.Activity{})
+	if m.working() {
+		t.Fatal("still working after the run went idle")
+	}
+	for range 2 {
+		m.statusPolled()
+	}
+	if body := stripped(m.tr.Render(80)); !strings.Contains(body, "ended without a result") {
+		t.Fatalf("the worker still looks like it is running:\n%s", body)
+	}
+
+	// Work starts again without an event either.
+	run.setActivity(core.Activity{Busy: true, LastSign: now})
+	if !m.working() || m.statusPolled() == nil || !m.animArmed {
+		t.Fatal("the UI did not notice that the run is working")
 	}
 }

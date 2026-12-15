@@ -20,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 const forbiddenBinary = "p" + "i"
@@ -543,7 +544,7 @@ type workerEnv struct {
 	runner   *Runner
 	discover *coding.DiscoverWorker
 	impl     *coding.ImplementWorker
-	widgets  *coding.Widgets
+	monitor  *worker.Monitor
 
 	mu           sync.Mutex
 	failedReview bool
@@ -614,7 +615,7 @@ func workerNewEnv(t *testing.T) *workerEnv {
 	e.fake.AvailableFn = workerListModels(workerTestPiInventory()...)
 	e.runner = &Runner{}
 	e.runner.Handler = e.exec
-	e.widgets = coding.NewWidgets()
+	e.monitor = worker.NewMonitor(e.fake, e.agentDir)
 	shared := e.deps(testkit.TestPrefs())
 	e.discover = coding.NewDiscoverWorker(shared)
 	e.impl = coding.NewImplementWorker(shared)
@@ -653,7 +654,7 @@ func (e *workerEnv) deps(models spec.ModelConfig) coding.Deps {
 		Agy:     catalog,
 		Doer:    llm.DefaultDoer(),
 		Store:   workflow.New(e.agentDir, coding.Contracts()),
-		Widgets: e.widgets,
+		Monitor: e.monitor,
 		Config:  coding.WorkerConfig{Models: models, AgentLoop: agentLoop(e.runner)},
 		Loop:    coding.NewReviewLoop(),
 	}
@@ -918,4 +919,9 @@ func (r *Runner) Reset() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls = nil
+}
+
+// quietFeed is a feed nobody watches.
+func quietFeed(key string) *worker.Feed {
+	return worker.NewMonitor(nil, "").Start(spec.Implementer, key, nil)
 }

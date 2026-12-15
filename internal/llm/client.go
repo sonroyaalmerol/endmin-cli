@@ -153,6 +153,9 @@ type ChatRequest struct {
 	// CacheKey is the stable prefix identifier a provider keys its prompt
 	// cache on. Reusing one per conversation is what makes the cache hit.
 	CacheKey string
+	// Alive, when set, is called for every piece of a streamed answer that
+	// arrives, whatever it holds. It must be quick.
+	Alive func()
 }
 
 type ChatResponse struct {
@@ -196,6 +199,7 @@ type preparedRequest struct {
 	body     []byte
 	compat   providerCompat
 	doer     Doer
+	alive    func()
 }
 
 func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (preparedRequest, error) {
@@ -265,7 +269,7 @@ func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (pre
 	if doer == nil {
 		doer = DefaultDoer()
 	}
-	return preparedRequest{endpoint: endpoint, headers: headers, body: body, compat: compat, doer: doer}, nil
+	return preparedRequest{endpoint: endpoint, headers: headers, body: body, compat: compat, doer: doer, alive: req.Alive}, nil
 }
 
 // joinEndpoint appends an endpoint path to a provider base URL without

@@ -106,6 +106,9 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *llm.Loop) (
 	var watching sync.WaitGroup
 	watching.Go(func() {
 		for event := range events.Events() {
+			if loop.OnAlive != nil {
+				loop.OnAlive()
+			}
 			if tool, native := workerNativeTool(name, event); native {
 				stop(fmt.Errorf("%w: it called %s", ErrAgentWorker, tool))
 			}

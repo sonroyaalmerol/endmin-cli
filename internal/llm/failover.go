@@ -63,6 +63,8 @@ func FailoverClassify(err error) FailoverKind {
 	switch {
 	case errors.Is(err, ErrNoKey):
 		return FailoverNoKey
+	case errors.Is(err, ErrStreamIdle), errors.Is(err, ErrStreamIncomplete):
+		return FailoverProvider
 	case errors.Is(err, ErrAuth):
 		return FailoverAuth
 	}

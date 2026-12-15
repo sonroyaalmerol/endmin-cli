@@ -1,0 +1,68 @@
+package core
+
+import (
+	"testing"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
+)
+
+func TestActivityIsWhatTheQueueHolds(t *testing.T) {
+	h := &Host{queue: newTestQueue(), ui: &uiWaiters{wait: map[string]chan uiAnswer{}}}
+	if h.Activity().Busy {
+		t.Fatal("busy without work")
+	}
+	h.queue.push(queueItem{start: true, text: "task"})
+	if !h.Activity().Busy {
+		t.Fatal("idle with work queued")
+	}
+	h.queue.next()
+	if !h.Activity().Busy {
+		t.Fatal("idle with work in hand")
+	}
+	h.queue.abort() // gives the item back; the driver is still on it
+	if !h.Activity().Busy {
+		t.Fatal("idle before the driver let go")
+	}
+	id := h.ui.add(make(chan uiAnswer, 1))
+	if activity := h.Activity(); !activity.WaitingForUser || activity.Quiet(time.Now().Add(time.Hour)) != 0 {
+		t.Fatalf("with a question open: %+v", activity)
+	}
+	h.ui.forget(id)
+	h.queue.release()
+	if h.Activity().Busy {
+		t.Fatal("busy after the work was done")
+	}
+}
+
+func TestActivityNamesTheStepAWorkerIsOn(t *testing.T) {
+	h := &Host{queue: newTestQueue(), ui: &uiWaiters{wait: map[string]chan uiAnswer{}}}
+	step := func(id string, event llm.LoopEvent, done bool) {
+		h.vitals.worker(worker.Activity{Worker: id, Label: "Scout " + id, Done: done, LoopEvent: event})
+	}
+	step("a", llm.LoopEvent{Kind: worker.Started}, false)
+	if h.Activity().Busy {
+		t.Fatal("a worker without a tool call that runs it makes the session busy")
+	}
+	job := &bridgeJob{id: "j", tool: "discover_worker"}
+	h.jobs.add(job)
+	expect := func(want string) {
+		t.Helper()
+		if activity := h.Activity(); !activity.Busy || activity.Doing != want || activity.LastSign.IsZero() {
+			t.Fatalf("activity = %+v, want %q", activity, want)
+		}
+	}
+	expect("Scout a: waiting for the model")
+	step("a", llm.LoopEvent{Kind: llm.LoopToolStart, Name: "scout_read"}, false)
+	expect("Scout a: scout_read")
+	step("b", llm.LoopEvent{Kind: worker.Started}, false)
+	step("b", llm.LoopEvent{}, true)
+	expect("Scout a: scout_read")
+	step("a", llm.LoopEvent{}, true)
+	expect("discover_worker")
+	h.jobs.remove("j")
+	if h.Activity().Busy {
+		t.Fatal("busy after the tool call ended")
+	}
+}

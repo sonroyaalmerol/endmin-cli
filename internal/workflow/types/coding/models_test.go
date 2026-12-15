@@ -153,7 +153,7 @@ func TestImplementWorkerCustomChain(t *testing.T) {
 	runner.Handler = func(Call) (coding.Result, error) {
 		return coding.Result{Code: 1, Killed: true}, nil
 	}
-	killed, err := coding.RunImplementer(ctx, runner, coding.WorkerConfig{AgentLoop: agentLoop(runner)}, &llm.Client{}, coding.ImplementInput{Key: "antigravity/gemini-x", Prompt: "prompt", Cwd: e.repo})
+	killed, err := coding.RunImplementer(ctx, runner, coding.WorkerConfig{AgentLoop: agentLoop(runner)}, &llm.Client{}, coding.ImplementInput{Key: "antigravity/gemini-x", Prompt: "prompt", Cwd: e.repo, Feed: quietFeed("antigravity/gemini-x")})
 	if !errors.Is(err, context.DeadlineExceeded) || killed.OK {
 		t.Fatalf("a worker that ran out of time: %+v, %v", killed, err)
 	}

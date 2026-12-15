@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -55,8 +57,9 @@ type ImplementInput struct {
 	Prompt string
 	RunID  string
 	Cwd    string
-	Feed   *Feed
-	Mount  *llm.Mount
+	// Feed is where the pass shows what it does.
+	Feed  *worker.Feed
+	Mount *llm.Mount
 	// Memory is the read-only persistent memory a delegated pass may consult. A
 	// nil store gives the pass no memory tool and no memory slice.
 	Memory *memory.Store
@@ -81,7 +84,7 @@ func RunImplementer(ctx context.Context, runner Runner, cfg WorkerConfig, client
 	case agent.KindACP:
 		return runACPImplementer(ctx, b, ref, cfg.ToModel, in)
 	default:
-		return runLoopImplementer(ctx, cfg, client, b.Kind(), ref, in)
+		return runLoopImplementer(ctx, cfg, client, ref, in)
 	}
 }
 
@@ -101,7 +104,7 @@ func runACPImplementer(ctx context.Context, b agent.Backend, ref spec.ModelRef, 
 	}
 	out := ImplementResult{Killed: res.Killed, Text: strings.TrimSpace(res.Text)}
 	if in.Feed != nil && out.Text != "" {
-		in.Feed.Add(clip(out.Text, errorTailRunes))
+		in.Feed.Add(base.Clip(out.Text, errorTailRunes))
 	}
 	if res.Code == 0 && !res.Killed {
 		out.OK = true
@@ -181,23 +184,7 @@ func implementerFailureSummary(failures []implementerFailure) string {
 	return strings.Join(parts, "; ")
 }
 
-// ErrNoAgentLoop says the session has no way to run a worker on an agent model.
-var ErrNoAgentLoop = errors.New("endmin: this session cannot run workers on agent models such as agy")
-
-// runWorkerLoop runs a worker's loop on its model: in this process for a model
-// with an API, in a process of its own for agy. Either way the worker has the
-// same tools, behind the same gate.
-func runWorkerLoop(ctx context.Context, cfg WorkerConfig, kind agent.BackendKind, key string, loop *llm.Loop) (spec.StageOutput, error) {
-	if kind != agent.KindAntigravity {
-		return loop.Run(ctx)
-	}
-	if cfg.AgentLoop == nil {
-		return spec.StageOutput{}, ErrNoAgentLoop
-	}
-	return cfg.AgentLoop(ctx, key, loop)
-}
-
-func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Client, kind agent.BackendKind, ref spec.ModelRef, in ImplementInput) (ImplementResult, error) {
+func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Client, ref spec.ModelRef, in ImplementInput) (ImplementResult, error) {
 	if client == nil {
 		return ImplementResult{}, llm.ErrNoClient
 	}
@@ -222,10 +209,9 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 			if event.Kind == llm.LoopToolStart && (event.Name == llm.WriteToolName || event.Name == llm.EditToolName || event.Name == llm.EditFileToolName) {
 				edits++
 			}
-			in.Feed.Event(event)
 		},
 	}
-	output, err := runWorkerLoop(ctx, cfg, kind, in.Key, loop)
+	output, err := worker.RunLoop(ctx, cfg.AgentLoop, in.Feed, loop)
 	if err != nil {
 		return ImplementResult{Edits: edits, Error: err.Error()}, err
 	}
@@ -337,26 +323,12 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 		model      string
 		notes      []string
 		failures   []implementerFailure
-		feed       *Feed
+		feed       *worker.Feed
 		result     ImplementResult
 		lastRunErr error
-		lastLog    int64
 	)
 	try := func(candidate string) error {
-		stamp := time.Now().UnixMilli()
-		if stamp <= lastLog {
-			stamp = lastLog + 1
-		}
-		lastLog = stamp
-		logPath := filepath.Join(LogDirectory(w.deps.Store.AgentDir), fmt.Sprintf(ImplementLogFmt, stamp))
-		feed = CreateFeed(host, w.deps.Widgets, fmt.Sprintf(ImplementerFeedLabelFmt, candidate), logPath, onUpdate)
-		feed.SetModel(candidate)
-		if note := skillNote(skillSel); note != "" {
-			feed.Add(note)
-		}
-		for _, note := range notes {
-			feed.Add(note)
-		}
+		feed = w.deps.Monitor.Start(spec.Implementer, candidate, onUpdate, append(skillNotes(skillSel), notes...)...)
 		model = candidate
 		result, lastRunErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory})
 		feed.Finish(implementFeedSummary(result, lastRunErr))
@@ -482,4 +454,17 @@ func ImplementerPrompt(task, plan, instructions string) string {
 		implementerPromptReport,
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+func implementFeedSummary(result ImplementResult, runErr error) string {
+	if runErr != nil {
+		return worker.Outcome(runErr)
+	}
+	if result.Killed {
+		return worker.Killed
+	}
+	if !result.OK {
+		return worker.Failure(result.Error)
+	}
+	return worker.Done
 }

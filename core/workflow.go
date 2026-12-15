@@ -26,6 +26,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 const (
@@ -67,6 +68,7 @@ var commandNames = map[string]bool{
 	coding.CmdWorkflowOverride: true,
 	CmdSwitchWorkflow:          true,
 	CmdSecrets:                 true,
+	worker.LogsCommand:         true,
 }
 
 type BridgeCommand struct {
@@ -227,7 +229,9 @@ type Host struct {
 	sess  *sessionState
 	tools *toolState
 	ui    *uiWaiters
-	perms *permSeen
+	// vitals are the signs of life of models, tools and workers.
+	vitals vitals
+	perms  *permSeen
 
 	ledger *llm.FailoverLedger
 	resume *resumeState
@@ -754,6 +758,7 @@ func (h *Host) drive(ctx context.Context) {
 				return
 			}
 		}
+		h.vitals.sign()
 		err := h.run(ctx, item)
 		h.queue.release()
 		if err != nil {
@@ -1333,7 +1338,8 @@ func (h *Host) SetWidget(key string, lines []string) {
 }
 
 // WorkerActivity streams one live step of a worker run to the UI.
-func (h *Host) WorkerActivity(activity coding.WorkerActivity) {
+func (h *Host) WorkerActivity(activity worker.Activity) {
+	h.vitals.worker(activity)
 	h.emit(EventWorkerActivity, h.SessionID(), activity)
 }
 
@@ -1371,6 +1377,7 @@ func (h *Host) requestUI(ctx context.Context, kind string, build func(id string)
 	defer timer.Stop()
 	select {
 	case answer := <-waiter:
+		h.vitals.sign()
 		h.forgetUI(id)
 		return answer, true
 	case <-timer.C:

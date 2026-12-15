@@ -19,10 +19,12 @@ import (
 const maxRecordEvents = 10000
 
 type record struct {
-	run   *core.Run
-	runID string
-	task  core.Task
-	src   <-chan core.Event
+	// shownActivity is the status line the page was last told about by follow.
+	shownActivity string
+	run           *core.Run
+	runID         string
+	task          core.Task
+	src           <-chan core.Event
 
 	mu              sync.Mutex
 	started         time.Time
@@ -93,10 +95,40 @@ func (r *record) consume() {
 		r.finish()
 		return
 	}
-	for ev := range r.src {
-		r.apply(ev)
+	// Events can get lost, so the page also follows what the run itself says.
+	poll := time.NewTicker(statusPollEvery)
+	defer poll.Stop()
+	for {
+		select {
+		case ev, ok := <-r.src:
+			if !ok {
+				r.finish()
+				return
+			}
+			r.apply(ev)
+		case <-poll.C:
+			r.follow()
+		}
 	}
-	r.finish()
+}
+
+const statusPollEvery = time.Second
+
+// quietAfter is how long a run may go without a sign of life before the page
+// says so.
+const quietAfter = 20 * time.Second
+
+// follow updates the page when what the run is doing changed without an event.
+func (r *record) follow() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	label := r.statusLocked().Activity
+	if label == r.shownActivity {
+		return
+	}
+	r.shownActivity = label
+	r.seq++
+	r.notifyLocked()
 }
 
 func (r *record) finish() {
@@ -940,6 +972,27 @@ func (r *record) activityLocked(status string) (string, string) {
 		}
 		return "Completed in " + duration, "completed"
 	}
+	// What the run says comes before what the items on the page look like.
+	if status == core.StatusIdle {
+		return "Idle — send a follow-up", "idle"
+	}
+	if r.run != nil {
+		activity := r.run.State().Activity
+		if activity.WaitingForUser {
+			return "Waiting for you", "waiting"
+		}
+		if quiet := activity.Quiet(time.Now()); quiet >= quietAfter {
+			doing := activity.Doing
+			if doing == "" {
+				doing = "waiting for the model"
+			}
+			// In steps, so that the page is not sent again every second.
+			return "Quiet for over " + views.FormatDuration(quiet.Truncate(quietAfter)) + " · " + doing, "quiet"
+		}
+		if activity.Doing != "" {
+			return activity.Doing, "tool"
+		}
+	}
 	if r.thoughtItem != nil {
 		return "Thinking…", "thinking"
 	}
@@ -961,9 +1014,6 @@ func (r *record) activityLocked(status string) (string, string) {
 	}
 	if len(r.permissions)+len(r.uiRequests) > 0 {
 		return "Waiting for you", "waiting"
-	}
-	if status == core.StatusIdle {
-		return "Idle — send a follow-up", "idle"
 	}
 	return "Working…", "working"
 }

@@ -14,16 +14,17 @@ const module = "github.com/sonroyaalmerol/endmin-cli/"
 // layers lists, for the packages others build on, what they must not import.
 // A prefix covers everything below it.
 var layers = map[string][]string{
-	"internal/base":           {"internal/", "agent", "core", "acp"},
-	"internal/spec":           {"internal/", "agent", "core", "acp"},
-	"internal/modelio":        {"internal/", "agent", "core", "acp"},
-	"internal/secrets":        {"internal/workflow", "internal/command", "agent", "core"},
-	"internal/command":        {"internal/workflow", "agent", "core"},
-	"internal/llm":            {"internal/workflow", "agent", "core"},
-	"agent":                   {"internal/workflow", "core"},
-	"internal/workflow":       {"core", "internal/tui", "internal/webui"},
-	"internal/workflow/tools": {"internal/workflow/types"},
-	"core":                    {"internal/tui", "internal/webui"},
+	"internal/base":            {"internal/", "agent", "core", "acp"},
+	"internal/spec":            {"internal/", "agent", "core", "acp"},
+	"internal/modelio":         {"internal/", "agent", "core", "acp"},
+	"internal/secrets":         {"internal/workflow", "internal/command", "agent", "core"},
+	"internal/command":         {"internal/workflow", "agent", "core"},
+	"internal/llm":             {"internal/workflow", "agent", "core"},
+	"agent":                    {"internal/workflow", "core"},
+	"internal/workflow":        {"core", "internal/tui", "internal/webui"},
+	"internal/workflow/tools":  {"internal/workflow/types"},
+	"internal/workflow/worker": {"internal/workflow/types"},
+	"core":                     {"internal/tui", "internal/webui"},
 }
 
 func TestPackagesAreDescribedAndPointOneWay(t *testing.T) {

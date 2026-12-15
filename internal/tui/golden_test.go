@@ -17,7 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 var updateGolden = flag.Bool("update", false, "rewrite golden files")
@@ -440,7 +440,6 @@ func busyApp(t *testing.T, size goldenSize) Model {
 	m.relayout()
 	m.now = func() time.Time { return fixedNow() }
 	m.startPend = true
-	m.activeRun = true
 	m.workStart = fixedNow().Add(-3 * time.Second)
 	m.run = newFakeRun()
 	applyEvent(m.tr, messageChunk("Streaming the answer while the frame stays pinned to the bottom."))
@@ -525,7 +524,7 @@ func TestGoldenToolDiff(t *testing.T) {
 }
 
 func TestGoldenWorker(t *testing.T) {
-	steps := []coding.WorkerActivity{
+	steps := []worker.Activity{
 		{LoopEvent: llm.LoopEvent{Kind: llm.LoopThinking, Text: "Find where the retry loop checks the context."}},
 		{LoopEvent: llm.LoopEvent{Kind: llm.LoopToolStart, ID: "1", Name: "scout_read", Text: `{"path":"retry.go"}`}},
 		{LoopEvent: llm.LoopEvent{Kind: llm.LoopToolResult, ID: "1", Text: "package retry\n\nfunc Do(ctx context.Context) error {\n\treturn nil\n}"}},
@@ -540,7 +539,7 @@ func TestGoldenWorker(t *testing.T) {
 				at := fixedNow()
 				events := slices.Clone(steps)
 				if done {
-					events = append(events, coding.WorkerActivity{Done: true, Summary: "failed: out of turns", LoopEvent: llm.LoopEvent{Failed: true}})
+					events = append(events, worker.Activity{Done: true, Summary: "failed: out of turns", LoopEvent: llm.LoopEvent{Failed: true}})
 				}
 				for _, step := range events {
 					step.Worker, step.Label = "scout-1", "Scout glm-5.3"

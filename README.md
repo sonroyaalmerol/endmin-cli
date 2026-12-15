@@ -67,7 +67,7 @@ Every flag overrides its setting for one process only; the settings database sta
   - `tools/toolkit` — turns a list of tools into a `Driver`, blocks agent tool kinds such as `bash` under any alias, and compacts command output; also the `secret_request` tool.
   - `tools/opstools` — read-only tools over `command/remote`: `ops_targets`, `ops_manual`, `ops_exec`, `kubectl_read`, `http_check`, `net_check`.
   - `tools/changeplan` — `change_plan`, the one path for changes: approval, step-by-step apply with checks, rollback, risk gate and audit log.
-  - `tools/delegate` — hands a task to a worker model running its own tool loop over any toolkit tools, with failover down the worker chain.
+  - `worker` — everything about worker models, for any workflow: model pools with inheritance and failover, teams of specialists, the one function that runs a worker's loop (in process or through agy), the live view of every worker in the UI, and its log under `<agentDir>/workflow-logs`, which `/workflow-workers` opens.
   - the package itself is the runtime of staged runs: run store, virtual file system, checks and code graph.
 - `internal/command` — running programs:
   - `execrun` — processes on this machine.

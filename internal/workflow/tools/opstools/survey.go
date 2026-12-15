@@ -1,6 +1,7 @@
 package opstools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,9 +36,21 @@ type Cluster struct {
 	Target  string `json:"target"`
 }
 
+// UnmarshalJSON also takes a plain string as the context, which is how models
+// tend to name a cluster.
+func (c *Cluster) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '"' {
+		return json.Unmarshal(data, &c.Context)
+	}
+	type plain Cluster
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	return dec.Decode((*plain)(c))
+}
+
 // SystemsProperties is the JSON schema of Systems' fields.
 const SystemsProperties = `"targets":{"type":"array","items":{"type":"string"},"description":"The hosts the task is about: \"local\" for this machine, or ssh hosts, as an alias from ~/.ssh/config or user@host. Leave it out when the task is only about a cluster."},` +
-	`"clusters":{"type":"array","description":"The Kubernetes clusters the task is about.","items":{"type":"object","additionalProperties":false,"properties":{` +
+	`"clusters":{"type":"array","description":"The Kubernetes clusters the task is about, each a kubeconfig context, or an object when kubectl runs on another host.","items":{"type":["object","string"],"additionalProperties":false,"properties":{` +
 	`"context":{"type":"string","description":"kubeconfig context; default the current one"},` +
 	`"target":{"type":"string","description":"The host kubectl runs on; default local"}}}}`
 

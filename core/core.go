@@ -69,6 +69,7 @@ type State struct {
 	RunID    string    `json:"runId"`
 	Status   string    `json:"status"`
 	Workflow HostState `json:"workflow"`
+	Activity Activity  `json:"activity"`
 }
 
 type Core struct {
@@ -160,16 +161,19 @@ func (c *Core) quotaGroups(ctx context.Context, provider string, source agent.Qu
 }
 
 type Run struct {
-	id         string
-	core       *Core
-	host       *Host
-	runtimes   []*agent.Runtime
-	runtimeSub []*agent.Subscription
-	bus        *base.Bus[Event]
-	sub        *Subscription
-	stop       context.CancelFunc
-	model      string
-	effort     string
+	// runtimeSigns are the signs of life of the primary model's runtimes,
+	// which can start before the host is there.
+	runtimeSigns vitals
+	id           string
+	core         *Core
+	host         *Host
+	runtimes     []*agent.Runtime
+	runtimeSub   []*agent.Subscription
+	bus          *base.Bus[Event]
+	sub          *Subscription
+	stop         context.CancelFunc
+	model        string
+	effort       string
 
 	wg sync.WaitGroup
 
@@ -950,6 +954,7 @@ func validateOption(ctx context.Context, name, value string) error {
 
 func (r *Run) State() State {
 	workflowState := r.host.State()
+	activity := r.Activity()
 	r.mu.Lock()
 	closed, failed := r.closed, r.failed
 	r.mu.Unlock()
@@ -959,10 +964,10 @@ func (r *Run) State() State {
 		status = StatusClosed
 	case failed:
 		status = StatusFailed
-	case workflowState.Idle:
+	case !activity.Busy:
 		status = StatusIdle
 	}
-	return State{RunID: r.id, Status: status, Workflow: workflowState}
+	return State{RunID: r.id, Status: status, Workflow: workflowState, Activity: activity}
 }
 
 func (r *Run) Close(ctx context.Context) error {
@@ -1042,6 +1047,7 @@ func (r *Run) forwardFrom(ctx context.Context, sub *agent.Subscription) {
 			if !ok {
 				return
 			}
+			r.runtimeSigns.sign()
 			r.publishEvent(event.Type, event.SessionID, event.Time, event.Data)
 		case <-ctx.Done():
 			return

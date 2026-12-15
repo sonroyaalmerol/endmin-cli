@@ -202,12 +202,6 @@ func (a *ui) handleEvent(ev core.Event) {
 		a.exitArmed = false
 	}
 	switch ev.Type {
-	case eventMessageChunk, eventThoughtChunk, eventToolCall, eventToolCallUpdate, eventPlan, eventWorkerActivity:
-		if a.run != nil {
-			a.activeRun = true
-		}
-	}
-	switch ev.Type {
 	case eventWorkerActivity:
 		if value, ok := data.(workerActivityData); ok && value.Model != "" {
 			a.workerModel = value.Model
@@ -238,11 +232,9 @@ func (a *ui) handleEvent(ev core.Event) {
 		}
 		a.startPend = false
 		if a.turns == 0 {
-			a.activeRun = false
 			a.endTurn()
 		}
 	case eventError:
-		a.activeRun = false
 		a.clearTransition()
 	case eventModelUpdate:
 		if value, ok := data.(modelUpdateData); ok && value.Model != "" {
@@ -285,7 +277,6 @@ func (a *ui) handleEvent(ev core.Event) {
 		if value, ok := data.(uiRequestData); ok {
 			a.queueUI(value)
 		}
-		a.activeRun = false
 		a.clearTransition()
 	case eventTransition:
 		value, ok := data.(transitionData)

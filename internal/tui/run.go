@@ -14,7 +14,56 @@ import (
 )
 
 func (a *ui) working() bool {
-	return a.startPend || a.turns > 0 || a.activeRun || a.transitioning
+	return a.startPend || a.activity().Busy
+}
+
+// activity asks the run what it is doing. The answer is not kept: whatever the
+// UI remembers about the run can be out of date, the run cannot.
+func (a *ui) activity() core.Activity {
+	if a.run == nil {
+		return core.Activity{}
+	}
+	return a.run.Activity()
+}
+
+// quietAfter is how long a run may go without a sign of life before the UI
+// stops showing it as working.
+const quietAfter = 20 * time.Second
+
+// quiet says the run is not getting anywhere right now: it waits for the user
+// or shows no sign of life.
+func (a *ui) quiet() bool {
+	activity := a.activity()
+	return activity.WaitingForUser || activity.Quiet(a.currentTime()) >= quietAfter
+}
+
+const statusPollEvery = time.Second
+
+type statusPollMsg struct{ gen int }
+
+// pollStatus looks at the run every second, whatever events arrive, so the UI
+// follows it even when one that mattered was lost.
+func (a *ui) pollStatus() tea.Cmd {
+	gen := a.gen
+	return tea.Tick(statusPollEvery, func(time.Time) tea.Msg { return statusPollMsg{gen: gen} })
+}
+
+// statusPolled brings the UI in line with the run. A run that is idle twice in
+// a row has nothing left to report, so what still looks unfinished is ended.
+func (a *ui) statusPolled() tea.Cmd {
+	if a.run == nil {
+		return nil
+	}
+	a.syncWork()
+	if a.working() {
+		a.idlePolls = 0
+	} else if a.idlePolls++; a.idlePolls == 2 {
+		a.turns = 0
+		a.clearTransition()
+		a.tr.EndUnfinished(a.currentTime())
+		a.endTurn()
+	}
+	return tea.Batch(a.commitCmd(), a.ensureAnim(), a.pollStatus())
 }
 
 // clearTransition closes the stage handover gap so the loading indicator stops
@@ -129,7 +178,6 @@ func (a *ui) startTask(task core.Task) tea.Cmd {
 		return a.commitCmd()
 	}
 	a.startPend = true
-	a.activeRun = true
 	a.syncWork()
 	ctx := a.ctx
 	gen := a.gen
@@ -385,6 +433,7 @@ type Runner interface {
 	Unpin(ctx context.Context) error
 	SetEffort(ctx context.Context, effort string) error
 	State() core.State
+	Activity() core.Activity
 	Checkpoint() core.Checkpoint
 	Close(ctx context.Context) error
 }

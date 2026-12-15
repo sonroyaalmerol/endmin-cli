@@ -1,4 +1,4 @@
-package delegate_test
+package worker_test
 
 import (
 	"context"
@@ -15,8 +15,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/delegate"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 type keys struct{}
@@ -84,7 +84,7 @@ func TestTheWorkerDoesTheTaskWithItsToolsAndFailsOver(t *testing.T) {
 			return toolkit.Fail("web-1 refused: read the manual first"), nil
 		},
 	}
-	cfg := delegate.Config{
+	cfg := worker.Config{
 		Role:         spec.Technician,
 		Client:       client,
 		Models:       []string{"test/busy", "test/worker"},
@@ -95,11 +95,11 @@ func TestTheWorkerDoesTheTaskWithItsToolsAndFailsOver(t *testing.T) {
 		MaxTurns:     5,
 	}
 	var updates []string
-	output, model, err := delegate.Run(t.Context(), cfg, "Is web-1 up?", func(text string) { updates = append(updates, text) })
+	output, model, err := worker.Run(t.Context(), cfg, "Is web-1 up?", func(text string) { updates = append(updates, text) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := delegate.Report(model, output)
+	result := worker.Report(model, output)
 	if result.IsError || !strings.Contains(result.Text, "test/worker finished with outcome done") || !strings.Contains(result.Text, "web-1 is up 3 days") {
 		t.Fatalf("result:\n%s", result.Text)
 	}
@@ -112,14 +112,14 @@ func TestTheWorkerDoesTheTaskWithItsToolsAndFailsOver(t *testing.T) {
 	if (*models)[0] != "busy" || (*models)[len(*models)-1] != "worker" {
 		t.Fatalf("models asked: %v, want busy first and then the next worker", *models)
 	}
-	if !strings.Contains(strings.Join(updates, "\n"), "technician worker: uptime") {
+	if !strings.Contains(strings.Join(updates, "\n"), "→ uptime {") {
 		t.Fatalf("updates = %q", updates)
 	}
 }
 
 func TestAnAgyWorkerRunsInTheHostsAgentLoop(t *testing.T) {
 	var ran string
-	cfg := delegate.Config{
+	cfg := worker.Config{
 		Role: spec.Technician, Models: []string{"antigravity/gemini-x"}, Client: &llm.Client{}, Stage: spec.StageOperate,
 		Tools: []toolkit.Tool{{Spec: adapter.ToolSpec{Name: "uptime"}}},
 		AgentLoop: func(_ context.Context, model string, loop *llm.Loop) (spec.StageOutput, error) {
@@ -127,11 +127,11 @@ func TestAnAgyWorkerRunsInTheHostsAgentLoop(t *testing.T) {
 			return spec.StageOutput{Outcome: spec.OutcomeDone}, nil
 		},
 	}
-	if _, model, err := delegate.Run(t.Context(), cfg, "task", nil); err != nil || model != "antigravity/gemini-x" || ran != "antigravity/gemini-x uptime" {
+	if _, model, err := worker.Run(t.Context(), cfg, "task", nil); err != nil || model != "antigravity/gemini-x" || ran != "antigravity/gemini-x uptime" {
 		t.Fatalf("model = %q, ran = %q, err = %v", model, ran, err)
 	}
 	cfg.AgentLoop = nil
-	if _, _, err := delegate.Run(t.Context(), cfg, "task", nil); err == nil {
+	if _, _, err := worker.Run(t.Context(), cfg, "task", nil); err == nil {
 		t.Fatal("an agy worker ran without the host's agent loop")
 	}
 }
@@ -149,7 +149,7 @@ func TestAPoolFallsBackToTheOneItInherits(t *testing.T) {
 		"past what cannot be a worker": {map[spec.Role][]string{spec.LinuxTechnician: {"custom/agent", "broken", "openai/*"}, spec.Technician: {api}}, []string{api}},
 	} {
 		models := spec.ModelConfig{Roles: tc.roles, Providers: map[string]spec.Provider{"custom": {Kind: spec.ProviderKindACP}}}
-		if got := delegate.Chain(models, spec.LinuxTechnician); !slices.Equal(got, tc.want) {
+		if got := worker.Chain(models, spec.LinuxTechnician); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
 	}

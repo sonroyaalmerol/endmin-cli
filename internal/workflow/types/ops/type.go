@@ -12,6 +12,7 @@
 package ops
 
 import (
+	"context"
 	_ "embed"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/changeplan"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 // Name identifies the ops workflow in settings and run state.
@@ -50,7 +52,7 @@ func Type() adapter.Type {
 		Description: "Operating live systems: inspecting and changing servers, containers, Kubernetes clusters, networks and cloud services over ssh, kubectl and similar tools.",
 		Prompt:      prompt,
 		Describe: func(models spec.ModelConfig) adapter.Description {
-			return toolkit.Describe(build(nil, adapter.Deps{Models: models}))
+			return toolkit.Describe(build(nil, adapter.Deps{Models: models}, nil))
 		},
 		Tools: allToolNames(),
 		New:   New,
@@ -70,14 +72,18 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 	if deps.AgentDir != "" {
 		executor.ControlDir = filepath.Join(deps.AgentDir, "ssh")
 	}
-	options := toolkit.Options{Blocked: blocked}
+	monitor := worker.NewMonitor(deps.Host, deps.AgentDir)
+	options := toolkit.Options{Blocked: blocked, Commands: []toolkit.Command{{
+		Spec: worker.LogsCommandSpec,
+		Run:  func(ctx context.Context, _ string) error { return monitor.BrowseLogs(ctx) },
+	}}}
 	if deps.Host != nil {
 		executor.Approver = deps.Host
 	}
 	if deps.Vault != nil {
 		options.Redact = deps.Vault.Redact
 	}
-	return toolkit.NewDriver(build(executor, deps), options)
+	return toolkit.NewDriver(build(executor, deps, monitor), options)
 }
 
 // build puts the primary model's tools together. With a worker model it keeps
@@ -85,7 +91,7 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 // The workers get every read tool and a change_plan that refuses extremely
 // risky plans. Where some platform has no worker, the primary model has the
 // read tools as well.
-func build(executor *remote.Executor, deps adapter.Deps) []toolkit.Tool {
+func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor) []toolkit.Tool {
 	sshConfig := ""
 	if home, err := os.UserHomeDir(); err == nil {
 		sshConfig = filepath.Join(home, ".ssh", "config")
@@ -104,7 +110,7 @@ func build(executor *remote.Executor, deps adapter.Deps) []toolkit.Tool {
 	if some {
 		gated := plans
 		gated.Gate = changeplan.WorkerGate
-		worker := workerTool(deps, kit, func(own opstools.Kit) []toolkit.Tool {
+		handOver := workerTool(deps, monitor, kit, func(own opstools.Kit) []toolkit.Tool {
 			return append(own.Tools(), changeplan.Tool(gated), secrets)
 		})
 		if all {
@@ -112,7 +118,7 @@ func build(executor *remote.Executor, deps adapter.Deps) []toolkit.Tool {
 				return tool.Spec.Name != opstools.TargetsName && tool.Spec.Name != opstools.ManualName
 			})
 		}
-		tools = slices.Insert(tools, 0, worker)
+		tools = slices.Insert(tools, 0, handOver)
 	}
 	return append(tools, changeplan.Tool(plans), secrets)
 }
@@ -120,5 +126,5 @@ func build(executor *remote.Executor, deps adapter.Deps) []toolkit.Tool {
 // allToolNames are every tool an ops session may offer, with or without a
 // worker, for the host to serve.
 func allToolNames() []string {
-	return append(toolkit.Names(build(nil, adapter.Deps{})), WorkerName)
+	return append(toolkit.Names(build(nil, adapter.Deps{}, nil)), WorkerName)
 }

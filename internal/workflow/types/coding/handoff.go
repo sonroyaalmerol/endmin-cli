@@ -9,6 +9,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"io/fs"
+	"math/rand/v2"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -428,4 +429,18 @@ func WriteWorkerArtifact(store workflow.Store, output, name, content string) (st
 		}
 	}
 	return path, nil
+}
+
+func randomID() string {
+	const hex = "0123456789abcdef"
+	var b [36]byte
+	for i := range b {
+		b[i] = hex[rand.IntN(16)]
+	}
+	b[14] = '4'
+	b[19] = hex[8+rand.IntN(4)]
+	for _, i := range []int{8, 13, 18, 23} {
+		b[i] = '-'
+	}
+	return string(b[:])
 }

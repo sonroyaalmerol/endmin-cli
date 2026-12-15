@@ -233,7 +233,7 @@ func ActivityState(kind string) RunState {
 		return runStates[StateFailed]
 	case StateCompleted:
 		return runStates[StateCompleted]
-	case StateWaiting:
+	case StateWaiting, "quiet":
 		return runStates[StateWaiting]
 	case StateIdle:
 		return runStates[StateIdle]

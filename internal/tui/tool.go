@@ -470,8 +470,16 @@ func (i *ToolItem) icon() string {
 	case acp.ToolStatusFailed:
 		return st.Base.Error.Render("●")
 	default:
-		return st.Base.Accent.Render(SpinnerFrame(i.now))
+		return st.Base.Accent.Render(i.common.spinner(i.now))
 	}
+}
+
+// EndUnfinished marks a call whose result never arrived as failed.
+func (i *ToolItem) EndUnfinished(at time.Time) {
+	i.call.Status = acp.ToolStatusFailed
+	i.ended = at
+	i.SetFinal(true)
+	i.Bump()
 }
 
 func (i *ToolItem) CanFinalize() bool {
@@ -802,6 +810,12 @@ func rawArgs(text string) json.RawMessage {
 	return json.RawMessage(text)
 }
 
+// EndUnfinished ends a worker that never said how it ended.
+func (i *WorkerItem) EndUnfinished(at time.Time) {
+	i.inner.EndUnfinished(at)
+	i.Apply(workerActivityData{Done: true, Failed: true, Summary: "ended without a result"}, at)
+}
+
 func (i *WorkerItem) CanFinalize() bool {
 	return i.done
 }
@@ -833,7 +847,7 @@ func (i *WorkerItem) Toggle() bool {
 func (i *WorkerItem) Render(width int) string {
 	return i.render(width, func(w int) string {
 		st := i.common.Styles
-		icon := st.Base.Accent.Render(SpinnerFrame(i.now))
+		icon := st.Base.Accent.Render(i.common.spinner(i.now))
 		if i.done {
 			icon = st.Base.Success.Render("●")
 			if i.failed {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
 var Inventory = (Deps).inventory
@@ -134,10 +135,10 @@ func TestFastAttributorEditAndQuietWindowsMix(t *testing.T) {
 func TestFeedSummaryClipsLongDetail(t *testing.T) {
 	long := fmt.Sprintf("%0400d", 0)
 	got := feedSummary(errors.New(long), Result{})
-	if got == FeedFailed+": "+long {
+	if got == "failed"+": "+long {
 		t.Fatalf("detail was not clipped: %d chars", len(got))
 	}
-	if len([]rune(got)) > len(FeedFailed)+2+clipWidth {
+	if len([]rune(got)) > 200 {
 		t.Fatalf("clipped summary = %d runes", len([]rune(got)))
 	}
 }
@@ -149,13 +150,13 @@ func TestImplementFeedSummary(t *testing.T) {
 		err    error
 		want   string
 	}{
-		{name: "done", result: ImplementResult{OK: true}, want: FeedDone},
-		{name: "failed with error", err: errors.New("worker crashed"), want: FeedFailed + ": worker crashed"},
-		{name: "cancelled", err: context.Canceled, want: FeedKilled},
-		{name: "timed out", err: context.DeadlineExceeded, want: FeedKilled},
-		{name: "killed", result: ImplementResult{Killed: true}, want: FeedKilled},
-		{name: "not ok", result: ImplementResult{Error: "overloaded"}, want: FeedFailed + ": overloaded"},
-		{name: "not ok without error", result: ImplementResult{}, want: FeedFailed},
+		{name: "done", result: ImplementResult{OK: true}, want: worker.Done},
+		{name: "failed with error", err: errors.New("worker crashed"), want: "failed" + ": worker crashed"},
+		{name: "cancelled", err: context.Canceled, want: worker.Killed},
+		{name: "timed out", err: context.DeadlineExceeded, want: worker.Killed},
+		{name: "killed", result: ImplementResult{Killed: true}, want: worker.Killed},
+		{name: "not ok", result: ImplementResult{Error: "overloaded"}, want: "failed" + ": overloaded"},
+		{name: "not ok without error", result: ImplementResult{}, want: "failed"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

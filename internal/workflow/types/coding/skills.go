@@ -229,6 +229,14 @@ func skillText(sel spec.SkillSelection, access spec.SkillAccess) string {
 	return SkillBlockPrefix + spec.SkillBlock(sel.Skills, access)
 }
 
+// skillNotes is skillNote as the first lines of a worker's log.
+func skillNotes(sel spec.SkillSelection) []string {
+	if note := skillNote(sel); note != "" {
+		return []string{note}
+	}
+	return nil
+}
+
 func skillNote(sel spec.SkillSelection) string {
 	if len(sel.Skills) == 0 {
 		return ""

@@ -15,6 +15,20 @@ type Common struct {
 	Styles *Styles
 	Cwd    string
 	Home   string
+	// Quiet stops the spinners: the run shows no sign of life.
+	Quiet bool
+}
+
+// quietFrame stands where the spinner is while nothing happens.
+const quietFrame = "◌"
+
+// spinner is the spinner's frame at now, or a still mark while the run is
+// quiet.
+func (c *Common) spinner(now time.Time) string {
+	if c.Quiet {
+		return quietFrame
+	}
+	return SpinnerFrame(now)
 }
 
 func WrapRows(text string, width int) []string {

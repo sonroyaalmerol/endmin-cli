@@ -477,13 +477,11 @@ func (a *ui) rule() string {
 	labels := make([]string, 0, 4)
 	if a.working() {
 		now := a.currentTime()
+		activity := a.activity()
 		frame = SpinnerFrame(now)
-		elapsed := int(now.Sub(a.workStart) / time.Second)
-		if elapsed < 0 {
-			elapsed = 0
-		}
-		// A transition keeps the spinner alive between two turns: name the stage
-		// the workflow waits for until the next turn takes the label over.
+		elapsed := max(int(now.Sub(a.workStart)/time.Second), 0)
+		// A transition is the gap between two turns: name the stage the
+		// workflow waits for until the next turn takes the label over.
 		status := "Working…"
 		if a.transitioning && a.turns == 0 {
 			status = "Transitioning…"
@@ -492,7 +490,20 @@ func (a *ui) rule() string {
 			}
 		}
 		status = fmt.Sprintf("%s %ds", status, elapsed)
+		// The spinner turns only while there are signs of life.
+		switch quiet := activity.Quiet(now); {
+		case activity.WaitingForUser:
+			frame, status = quietFrame, fmt.Sprintf("Waiting for your answer %ds", elapsed)
+		case quiet >= quietAfter:
+			frame, status = quietFrame, fmt.Sprintf("Quiet for %ds", int(quiet/time.Second))
+			if activity.Doing == "" {
+				activity.Doing = "waiting for the model"
+			}
+		}
 		if a.run != nil {
+			if activity.Doing != "" {
+				labels = append(labels, status+" · "+activity.Doing+" · esc to interrupt", status+" · "+activity.Doing)
+			}
 			labels = append(labels, status+" · esc to interrupt")
 		}
 		labels = append(labels, status, fmt.Sprintf("%ds", elapsed))
