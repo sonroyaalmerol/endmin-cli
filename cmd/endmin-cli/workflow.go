@@ -13,7 +13,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
 const workflowUsage = `workflow commands:
@@ -22,7 +22,7 @@ const workflowUsage = `workflow commands:
   endmin-cli workflow cat [--agent-dir <path>] <vpath>
 
 The store lives in the agent directory (--agent-dir, ENDMIN_DIR or ~/.endmin-cli).
-A vpath is an absolute path under <agent-dir>/workflows/endmin or a workspace-relative key.
+A vpath is an absolute path under <agent-dir>/workflows/workflow or a workspace-relative key.
 export writes the stored run files byte-for-byte with their modes and refuses to overwrite.`
 
 func runWorkflow(args []string) error {
@@ -59,7 +59,13 @@ func openWorkflowStore(value string) (workflow.Store, error) {
 	if err != nil {
 		return workflow.Store{}, err
 	}
-	return workflow.Open(dir)
+	// The store is shared by every workflow type; inspect it with the
+	// contracts of the default one.
+	wt, err := core.LookupType(core.DefaultType)
+	if err != nil {
+		return workflow.Store{}, err
+	}
+	return workflow.Open(dir, wt.Contracts)
 }
 
 func runWorkflowExport(args []string) (err error) {

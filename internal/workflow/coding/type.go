@@ -1,0 +1,65 @@
+package coding
+
+import (
+	"embed"
+	"io/fs"
+	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+)
+
+// Name identifies the coding workflow in settings and run state.
+const Name = "coding"
+
+// prompt is the routing system prompt of every coding session.
+//
+//go:embed prompt.md
+var prompt string
+
+// workers holds the briefs of the coding workflow's worker sessions.
+//
+//go:embed workers
+var workers embed.FS
+
+// Contracts is the coding workflow's contract tree: the four stage contracts
+// and its worker briefs, laid out as the run store serves them.
+var Contracts = sync.OnceValue(func() fs.FS {
+	briefs, err := fs.Sub(workers, "workers")
+	if err != nil {
+		panic(err) // the embedded folder is always there
+	}
+	tree, err := workflow.ContractFS(workflow.Stages[:], briefs)
+	if err != nil {
+		panic(err) // reading embedded files cannot fail
+	}
+	return tree
+})
+
+// Type is the coding workflow as the host sees it: Research, Design, Plan and
+// Execute over a Git repository, run by the Engine.
+func Type() adapter.Type {
+	return adapter.Type{
+		Name:      Name,
+		Title:     "Coding",
+		Prompt:    prompt,
+		Contracts: Contracts(),
+		Describe:  Describe,
+		New: func(deps adapter.Deps) (adapter.Driver, error) {
+			judge := llm.NewScopeChecker(deps.Models, deps.Host)
+			return New(deps.Host, deps.Runner, deps.Doer, Config{
+				AgentDir:  deps.AgentDir,
+				Models:    deps.Models,
+				Secrets:   deps.Secrets,
+				Skills:    deps.Skills,
+				Env:       deps.Env,
+				Registry:  deps.Registry,
+				Scope:     judge,
+				ScopeTurn: judge,
+				Memory:    deps.Memory,
+				Events:    deps.Events,
+			}), nil
+		},
+	}
+}

@@ -6,8 +6,8 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -78,7 +78,7 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 		}
 	}
 	if p.host.driver != nil {
-		block, _ := p.host.driver.OnToolCall(ctx, endmin.ToolCallEvent{ID: call.ToolCallID, ToolName: name, Input: input})
+		block, _ := p.host.driver.OnToolCall(ctx, coding.ToolCallEvent{ID: call.ToolCallID, ToolName: name, Input: input})
 		if block != nil && block.Block {
 			return rejectDecision(block.Reason)
 		}
@@ -108,7 +108,7 @@ func (p *StagePolicy) bareBridgeCheck(ctx context.Context, tool string, input ma
 		}
 	}
 	if host.driver != nil {
-		block, _ := host.driver.OnToolCall(ctx, endmin.ToolCallEvent{ID: call.ToolCallID, ToolName: canonical, Input: input})
+		block, _ := host.driver.OnToolCall(ctx, coding.ToolCallEvent{ID: call.ToolCallID, ToolName: canonical, Input: input})
 		if block != nil && block.Block {
 			return rejectDecision(block.Reason), false
 		}
@@ -123,9 +123,9 @@ func (p *StagePolicy) bareBridgeCheck(ctx context.Context, tool string, input ma
 func (p *StagePolicy) memoryStageReason(call acp.ToolCallUpdate) string {
 	name, _ := canonicalCall(call)
 	switch name {
-	case endmin.ToolMemoryRead:
+	case coding.ToolMemoryRead:
 		return ""
-	case endmin.ToolMemoryWrite:
+	case coding.ToolMemoryWrite:
 	default:
 		return ""
 	}
@@ -133,8 +133,8 @@ func (p *StagePolicy) memoryStageReason(call acp.ToolCallUpdate) string {
 	if stage < 0 {
 		return ""
 	}
-	if stage != endmin.StageExecute {
-		return fmt.Sprintf("%s: %s runs only in the Execute stage", ErrPolicyReject.Error(), endmin.ToolMemoryWrite)
+	if stage != coding.StageExecute {
+		return fmt.Sprintf("%s: %s runs only in the Execute stage", ErrPolicyReject.Error(), coding.ToolMemoryWrite)
 	}
 	return ""
 }
@@ -290,7 +290,7 @@ func bridgeToolName(value string) (string, bool) {
 	if name == "" {
 		return "", false
 	}
-	if slices.Contains(endmin.ExposedToolNames(), name) {
+	if slices.Contains(coding.ExposedToolNames(), name) {
 		return name, true
 	}
 	lower := strings.ToLower(name)
@@ -358,7 +358,7 @@ func canonicalCall(call acp.ToolCallUpdate) (string, map[string]any) {
 	}
 	name := ""
 	if call.Name != "" {
-		name = endmin.CanonicalToolName(call.Name)
+		name = coding.CanonicalToolName(call.Name)
 	}
 	if name == "" {
 		name = kindTool(call.Kind)
@@ -466,7 +466,8 @@ func (h *Host) pathAllowed(tool, path string) bool {
 
 const maxGuardNotices = 3
 
-const governancePrefix = "The %s call was blocked by the Endmin workflow: %s. Continue the current stage within its rules."
+// governancePrefix tells the model which tool the workflow type blocked and why.
+const governancePrefix = "The %s call was blocked by the %s workflow: %s. Continue the current stage within its rules."
 
 func (h *Host) watch(sub *agent.Subscription) {
 	for {
@@ -491,7 +492,7 @@ func (h *Host) observe(event agent.Event) {
 		if !ok || usage.Meta == nil {
 			return
 		}
-		h.driver.OnUsage(h.driverCtx, endmin.UsageEvent{PromptTokens: usage.Meta.PromptTokens, CompletionTokens: usage.Meta.CompletionTokens, ContextWindow: usage.Size})
+		h.driver.OnUsage(h.driverCtx, coding.UsageEvent{PromptTokens: usage.Meta.PromptTokens, CompletionTokens: usage.Meta.CompletionTokens, ContextWindow: usage.Size})
 		return
 	}
 	var call acp.ToolCallUpdate
@@ -562,7 +563,7 @@ func (h *Host) failFallback(sessionID string, profile *agent.AgyProfile, tool st
 }
 
 func (h *Host) blockNotice(sessionID, tool, reason string) {
-	notice := fmt.Sprintf(governancePrefix, tool, reason)
+	notice := fmt.Sprintf(governancePrefix, tool, h.workflowType, reason)
 	if over := h.queue.guardBlocked(notice); over {
 		h.emitError(sessionID, fmt.Sprintf("workflow: tool guard stopped re-prompting after %d blocked calls", maxGuardNotices))
 	}

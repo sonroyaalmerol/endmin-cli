@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 const (
@@ -19,31 +19,31 @@ const (
 	continuationPrompt = "The previous model failed mid-turn. Inspect the workspace for partial changes, then continue the stage."
 )
 
-func (h *Host) Current() *endmin.Current {
+func (h *Host) Current() *coding.Current {
 	model, effort := h.sess.settings()
-	current := endmin.Current{Provider: endmin.DriverProvider, ID: model, Thinking: effort}
+	current := coding.Current{Provider: coding.DriverProvider, ID: model, Thinking: effort}
 	return &current
 }
 
-func (h *Host) Find(provider, id string) (endmin.ModelRef, bool) {
+func (h *Host) Find(provider, id string) (coding.ModelRef, bool) {
 	if id == "" {
-		return endmin.ModelRef{}, false
+		return coding.ModelRef{}, false
 	}
-	if provider == endmin.DriverProvider {
-		return endmin.ModelRef{Provider: provider, ID: id}, true
+	if provider == coding.DriverProvider {
+		return coding.ModelRef{Provider: provider, ID: id}, true
 	}
 	if _, ok := h.opts.Models.Provider(provider); !ok {
-		return endmin.ModelRef{}, false
+		return coding.ModelRef{}, false
 	}
-	return endmin.ModelRef{Provider: provider, ID: id}, true
+	return coding.ModelRef{Provider: provider, ID: id}, true
 }
 
-func (h *Host) SetModel(model endmin.ModelRef) bool {
+func (h *Host) SetModel(model coding.ModelRef) bool {
 	if model.ID == "" {
 		return false
 	}
 	key := model.ID
-	if model.Provider != "" && model.Provider != endmin.DriverProvider {
+	if model.Provider != "" && model.Provider != coding.DriverProvider {
 		key = model.Key()
 	}
 	id, ok := h.normalizeModel(key)
@@ -81,7 +81,7 @@ func (h *Host) PinModel(id string) bool {
 		return false
 	}
 	h.sess.setPin(id)
-	return h.SetModel(endmin.ModelRef{Provider: endmin.DriverProvider, ID: id})
+	return h.SetModel(coding.ModelRef{Provider: coding.DriverProvider, ID: id})
 }
 
 func (h *Host) UnpinModel() {
@@ -211,15 +211,15 @@ func (h *Host) client() *llm.Client {
 }
 
 func (h *Host) APIKey(ctx context.Context, provider string) (string, error) {
-	if provider == "" || provider == endmin.DriverProvider {
+	if provider == "" || provider == coding.DriverProvider {
 		return "", ErrUnsupported
 	}
 	return h.keys().APIKey(ctx, provider)
 }
 
-func (h *Host) Complete(ctx context.Context, req endmin.CompleteRequest) (endmin.CompleteResponse, error) {
-	if req.Model.Provider == endmin.DriverProvider {
-		return endmin.CompleteResponse{}, ErrUnsupported
+func (h *Host) Complete(ctx context.Context, req coding.CompleteRequest) (coding.CompleteResponse, error) {
+	if req.Model.Provider == coding.DriverProvider {
+		return coding.CompleteResponse{}, ErrUnsupported
 	}
 	chat := llm.ChatRequest{
 		Provider:  req.Model.Provider,
@@ -253,24 +253,24 @@ func (h *Host) Complete(ctx context.Context, req endmin.CompleteRequest) (endmin
 	}
 	response, err := h.client().Complete(ctx, chat)
 	if err != nil {
-		return endmin.CompleteResponse{}, err
+		return coding.CompleteResponse{}, err
 	}
 	return completionResponse(response), nil
 }
 
-func completionResponse(response llm.ChatResponse) endmin.CompleteResponse {
-	out := endmin.CompleteResponse{StopReason: completionStopReason(response), Usage: response.Usage}
+func completionResponse(response llm.ChatResponse) coding.CompleteResponse {
+	out := coding.CompleteResponse{StopReason: completionStopReason(response), Usage: response.Usage}
 	if response.Content != "" {
-		out.Content = []endmin.ContentBlock{{Type: "text", Text: response.Content}}
+		out.Content = []coding.ContentBlock{{Type: "text", Text: response.Content}}
 	}
 	for _, call := range response.ToolCalls {
-		out.ToolCalls = append(out.ToolCalls, endmin.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments})
+		out.ToolCalls = append(out.ToolCalls, coding.ToolCall{ID: call.ID, Name: call.Name, Arguments: call.Arguments})
 	}
 	if response.FinishReason == "content_filter" {
-		out.StopReason = endmin.StopReasonError
+		out.StopReason = coding.StopReasonError
 		out.ErrorMessage = "the provider filtered the completion"
 	}
-	if out.StopReason == endmin.StopReasonError && out.ErrorMessage == "" {
+	if out.StopReason == coding.StopReasonError && out.ErrorMessage == "" {
 		out.ErrorMessage = "the provider returned no content"
 	}
 	return out
@@ -280,17 +280,17 @@ func completionStopReason(response llm.ChatResponse) string {
 	switch response.FinishReason {
 	case "":
 		if response.Content == "" && len(response.ToolCalls) == 0 {
-			return endmin.StopReasonError
+			return coding.StopReasonError
 		}
 		return "stop"
 	case "content_filter":
-		return endmin.StopReasonError
+		return coding.StopReasonError
 	default:
 		return response.FinishReason
 	}
 }
 
-func (h *Host) Available(ctx context.Context) ([]endmin.Model, error) {
+func (h *Host) Available(ctx context.Context) ([]coding.Model, error) {
 	if h.opts.Runtimes != nil {
 		// The registry answers for every backend that has a catalog. An empty
 		// answer (or an error) is not authoritative: a runtime that was started
@@ -309,10 +309,10 @@ func (h *Host) Available(ctx context.Context) ([]endmin.Model, error) {
 	if models == nil {
 		return nil, nil
 	}
-	out := make([]endmin.Model, 0, len(models.AvailableModels))
+	out := make([]coding.Model, 0, len(models.AvailableModels))
 	for _, model := range models.AvailableModels {
-		out = append(out, endmin.Model{
-			Provider:     endmin.DriverProvider,
+		out = append(out, coding.Model{
+			Provider:     coding.DriverProvider,
 			ID:           model.ModelID,
 			Name:         model.Name,
 			ProviderName: h.opts.ProviderName,
@@ -337,13 +337,13 @@ func (h *Host) refreshModel() bool {
 	return false
 }
 
-type Runner = endmin.Runner
+type Runner = coding.Runner
 
 func ExecRunner(env []string) Runner {
-	return endmin.ExecRunner{Env: env}
+	return coding.ExecRunner{Env: env}
 }
 
-type Doer = endmin.Doer
+type Doer = coding.Doer
 
 type HostModel struct {
 	ID   string
@@ -358,7 +358,7 @@ func (h *Host) AvailableModels(ctx context.Context) ([]HostModel, error) {
 	out := make([]HostModel, 0, len(available))
 	for _, model := range available {
 		id := model.ID
-		if model.Provider != "" && model.Provider != endmin.DriverProvider {
+		if model.Provider != "" && model.Provider != coding.DriverProvider {
 			id = model.Key()
 		}
 		out = append(out, HostModel{ID: id, Name: model.Name})
@@ -367,7 +367,7 @@ func (h *Host) AvailableModels(ctx context.Context) ([]HostModel, error) {
 }
 
 func (h *Host) SetModelID(model string) bool {
-	return h.SetModel(endmin.ModelRef{Provider: endmin.DriverProvider, ID: model})
+	return h.SetModel(coding.ModelRef{Provider: coding.DriverProvider, ID: model})
 }
 
 func (h *Host) SetEffortLevel(level string) {

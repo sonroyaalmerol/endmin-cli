@@ -17,10 +17,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 func newStyles() Styles {
@@ -1542,7 +1542,7 @@ func TestFooterShowsQuotaForThePrimaryAndTheLatestWorkerModel(t *testing.T) {
 	m = startTestRun(t, m)
 	// An agy worker streams no steps; its start announcement alone must
 	// bring its model's quota into the footer.
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventWorkerActivity, Data: endmin.WorkerActivity{Worker: "w1", Label: "Scout", Model: "agy/gemini-4-neon", LoopEvent: llm.LoopEvent{Kind: endmin.WorkerStarted}}}})
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventWorkerActivity, Data: coding.WorkerActivity{Worker: "w1", Label: "Scout", Model: "agy/gemini-4-neon", LoopEvent: llm.LoopEvent{Kind: coding.WorkerStarted}}}})
 
 	backend.mu.Lock()
 	asked := backend.quotaAsked[len(backend.quotaAsked)-1]

@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 func TestAgyToolSchemasAreReadableButNotWritable(t *testing.T) {
@@ -24,7 +24,7 @@ func TestAgyToolSchemasAreReadableButNotWritable(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Execute is the stage that edits, so it is where a write must still fail.
-	host.setEntries(stageEntries(endmin.StageExecute))
+	host.setEntries(stageEntries(coding.StageExecute))
 	host.SetActive([]string{llm.ReadToolName, llm.EditToolName})
 
 	result, err := callBridgeTool(t, host, llm.ReadFileToolName, map[string]any{"path": schema})

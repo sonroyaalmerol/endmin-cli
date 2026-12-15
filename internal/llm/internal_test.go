@@ -15,8 +15,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 )
 
 func TestEditFileDiffLineCountChanges(t *testing.T) {

@@ -13,10 +13,10 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 func TestBridgeCallDetection(t *testing.T) {
@@ -51,7 +51,7 @@ func TestBridgeCallDetection(t *testing.T) {
 func TestStagePolicyBridgeCallsAreAllowed(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	host.setEntries(stageEntries(endmin.StageResearch))
+	host.setEntries(stageEntries(coding.StageResearch))
 	host.SetActive([]string{"read"})
 	for _, call := range []acp.ToolCallUpdate{
 		{Name: "mcp__workflow__workflow_handoff", Kind: acp.ToolKindOther},
@@ -75,7 +75,7 @@ func TestStagePolicyBridgeCallsAreAllowed(t *testing.T) {
 func TestStagePolicyDesignAllowsReadOnlyWorkspaceTools(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	host.setEntries(stageEntries(endmin.StageDesign))
+	host.setEntries(stageEntries(coding.StageDesign))
 	host.SetActive([]string{"read", "read_file", "grep_search", "glob_files", "ls", "edit", "write"})
 	if err := os.WriteFile(filepath.Join(host.Cwd(), "main.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestStagePolicyDesignAllowsReadOnlyWorkspaceTools(t *testing.T) {
 func TestStagePolicyUnknownTools(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	_, baseActive := endmin.ToolSets(endmin.Describe(endmin.ModelConfig{}))
+	_, baseActive := coding.ToolSets(coding.Describe(coding.ModelConfig{}))
 	host.SetActive(baseActive)
 	cases := []struct {
 		name  string
@@ -124,9 +124,9 @@ func TestStagePolicyUnknownTools(t *testing.T) {
 		tool  string
 		want  agent.Verdict
 	}{
-		{"research unknown", endmin.StageResearch, true, acp.ToolKindOther, "custom_tool", agent.VerdictReject},
-		{"plan unknown", endmin.StagePlan, true, acp.ToolKindOther, "custom_tool", agent.VerdictReject},
-		{"execute unknown", endmin.StageExecute, true, acp.ToolKindOther, "custom_tool", agent.VerdictDefer},
+		{"research unknown", coding.StageResearch, true, acp.ToolKindOther, "custom_tool", agent.VerdictReject},
+		{"plan unknown", coding.StagePlan, true, acp.ToolKindOther, "custom_tool", agent.VerdictReject},
+		{"execute unknown", coding.StageExecute, true, acp.ToolKindOther, "custom_tool", agent.VerdictDefer},
 		{"no marker unknown", 0, false, acp.ToolKindOther, "custom_tool", agent.VerdictDefer},
 	}
 	for _, tc := range cases {
@@ -154,7 +154,7 @@ func TestStagePolicyUnknownTools(t *testing.T) {
 func TestGuardTimingAndScope(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	host.setEntries(stageEntries(endmin.StageResearch))
+	host.setEntries(stageEntries(coding.StageResearch))
 	session := host.SessionID()
 
 	edit := acp.ToolCallUpdate{ToolCallID: "call-edit", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress}
@@ -222,7 +222,7 @@ func TestGuardRecovery(t *testing.T) {
 		t.Fatalf("governance notices = %d, want %d", len(notices), maxGuardNotices)
 	}
 	for _, notice := range notices {
-		if !strings.Contains(notice, "blocked by the Endmin workflow") {
+		if !strings.Contains(notice, "blocked by the coding workflow") {
 			t.Fatalf("notice = %q", notice)
 		}
 	}
@@ -319,7 +319,7 @@ func TestStagePolicyAgentProfileTools(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var events eventLog
 			f := newProfileFixture(t, &events)
-			f.host.setEntries(stageEntries(endmin.StageResearch))
+			f.host.setEntries(stageEntries(coding.StageResearch))
 			decision := (&StagePolicy{host: f.host, profile: f.host.opts.AgentProfile}).check(context.Background(), tc.call, nil, nil)
 			if decision.Verdict != tc.want {
 				t.Fatalf("verdict = %d (%s), want %d", decision.Verdict, decision.Reason, tc.want)
@@ -395,26 +395,26 @@ func TestStagePolicyBareBridgeChecks(t *testing.T) {
 		return decision
 	}
 	edit := acp.ToolCallUpdate{ToolCallID: "call-bare-edit", Name: llm.EditFileToolName, RawInput: []byte(`{"path":"main.go","old":"a","new":"b"}`)}
-	decision := decide(t, endmin.StageResearch, nil, edit)
+	decision := decide(t, coding.StageResearch, nil, edit)
 	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, ErrPolicyReject.Error()) || !strings.Contains(decision.Reason, acp.ToolKindEdit) {
 		t.Fatalf("bare edit_file in research = %d (%s), want a stage rejection", decision.Verdict, decision.Reason)
 	}
 	edit.ToolCallID = "call-prefixed-edit"
 	edit.Name = "mcp__workflow__edit_file"
-	if decision := decide(t, endmin.StageResearch, nil, edit); decision.Verdict != agent.VerdictAllow {
+	if decision := decide(t, coding.StageResearch, nil, edit); decision.Verdict != agent.VerdictAllow {
 		t.Fatalf("prefixed edit_file = %d (%s), want allow", decision.Verdict, decision.Reason)
 	}
 	outside := acp.ToolCallUpdate{ToolCallID: "call-outside-read", Name: llm.ReadFileToolName, RawInput: []byte(`{"path":"/etc/passwd","offset":1,"limit":5}`)}
-	decision = decide(t, endmin.StageExecute, nil, outside)
+	decision = decide(t, coding.StageExecute, nil, outside)
 	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, agent.ErrPathDenied.Error()) {
 		t.Fatalf("bare read_file outside = %d (%s), want a path rejection", decision.Verdict, decision.Reason)
 	}
 	inside := acp.ToolCallUpdate{ToolCallID: "call-inside-read", Name: llm.ReadFileToolName, RawInput: []byte(`{"path":"main.go","offset":1,"limit":5}`)}
-	if decision := decide(t, endmin.StageExecute, nil, inside); decision.Verdict != agent.VerdictAllow {
+	if decision := decide(t, coding.StageExecute, nil, inside); decision.Verdict != agent.VerdictAllow {
 		t.Fatalf("bare read_file inside = %d (%s), want allow", decision.Verdict, decision.Reason)
 	}
 	inactive := acp.ToolCallUpdate{ToolCallID: "call-inactive-edit", Name: llm.EditFileToolName, RawInput: []byte(`{"path":"main.go","old":"a","new":"b"}`)}
-	decision = decide(t, endmin.StageExecute, []string{llm.ReadToolName}, inactive)
+	decision = decide(t, coding.StageExecute, []string{llm.ReadToolName}, inactive)
 	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, ErrInactiveTool.Error()) {
 		t.Fatalf("bare edit_file with an inactive tool = %d (%s), want an inactive rejection", decision.Verdict, decision.Reason)
 	}
@@ -423,21 +423,21 @@ func TestStagePolicyBareBridgeChecks(t *testing.T) {
 func TestStagePolicyBareEditFileHonorsEngineBlock(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	marker := endmin.Marker{ID: "run-AbCdEf", Stage: endmin.StageExecute}
+	marker := coding.Marker{ID: "run-AbCdEf", Stage: coding.StageExecute}
 	raw, err := json.Marshal(marker)
 	if err != nil {
 		t.Fatal(err)
 	}
-	host.setEntries([]endmin.Entry{{Type: endmin.MarkerType, Data: raw}})
-	store, err := workflow.Open(host.opts.AgentDir)
+	host.setEntries([]coding.Entry{{Type: coding.MarkerType, Data: raw}})
+	store, err := workflow.Open(host.opts.AgentDir, coding.Contracts())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.SaveState(marker.ID, workflow.State{SessionID: host.SessionID(), Stage: endmin.StageExecute}); err != nil {
+	if err := store.SaveState(marker.ID, workflow.State{SessionID: host.SessionID(), Stage: coding.StageExecute}); err != nil {
 		t.Fatal(err)
 	}
-	block, _ := host.driver.OnToolCall(context.Background(), endmin.ToolCallEvent{ToolName: llm.EditToolName, Input: map[string]any{"path": "main.go"}})
+	block, _ := host.driver.OnToolCall(context.Background(), coding.ToolCallEvent{ToolName: llm.EditToolName, Input: map[string]any{"path": "main.go"}})
 	if block == nil || !block.Block || !strings.Contains(block.Reason, workflow.ErrExecuteDirectWrite) {
 		t.Fatalf("engine edit = %+v, want the direct-write block", block)
 	}

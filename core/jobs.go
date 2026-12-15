@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 	"strings"
 	"sync"
 	"time"
@@ -125,22 +125,22 @@ func (h *Host) cancelJobs() {
 	h.jobs.cancelAll()
 }
 
-func waitTool() endmin.MCPTool {
-	return endmin.MCPTool{Name: WaitToolName, Description: waitToolDescription, InputSchema: json.RawMessage(waitToolSchema)}
+func waitTool() coding.MCPTool {
+	return coding.MCPTool{Name: WaitToolName, Description: waitToolDescription, InputSchema: json.RawMessage(waitToolSchema)}
 }
 
-func (b *bridgeHandler) busy(name string) (endmin.MCPResult, bool) {
+func (b *bridgeHandler) busy(name string) (coding.MCPResult, bool) {
 	if name == WaitToolName {
-		return endmin.MCPResult{}, false
+		return coding.MCPResult{}, false
 	}
 	job := b.host.jobs.pending()
 	if job == nil {
-		return endmin.MCPResult{}, false
+		return coding.MCPResult{}, false
 	}
-	return endmin.MCPResult{IsError: true, Text: fmt.Sprintf(jobBusyFmt, job.tool, job.id, WaitToolName, job.id)}, true
+	return coding.MCPResult{IsError: true, Text: fmt.Sprintf(jobBusyFmt, job.tool, job.id, WaitToolName, job.id)}, true
 }
 
-func (b *bridgeHandler) startJob(ctx context.Context, name string, params json.RawMessage, progress func(string)) (endmin.MCPResult, error) {
+func (b *bridgeHandler) startJob(ctx context.Context, name string, params json.RawMessage, progress func(string)) (coding.MCPResult, error) {
 	host := b.host
 	jobCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := func() bool { return false }
@@ -161,28 +161,28 @@ func (b *bridgeHandler) startJob(ctx context.Context, name string, params json.R
 		host.jobs.remove(job.id)
 		stop()
 		cancel()
-		return endmin.MCPResult{}, context.Canceled
+		return coding.MCPResult{}, context.Canceled
 	}
 	return b.await(ctx, job)
 }
 
-func (b *bridgeHandler) wait(ctx context.Context, args json.RawMessage, progress func(string)) (endmin.MCPResult, error) {
+func (b *bridgeHandler) wait(ctx context.Context, args json.RawMessage, progress func(string)) (coding.MCPResult, error) {
 	var p struct {
 		Job string `json:"job"`
 	}
 	if err := json.Unmarshal(args, &p); err != nil {
-		return endmin.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+		return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
 	id := strings.TrimSpace(p.Job)
 	job := b.host.jobs.get(id)
 	if job == nil {
-		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf(jobUnknownFmt, id)}, nil
+		return coding.MCPResult{IsError: true, Text: fmt.Sprintf(jobUnknownFmt, id)}, nil
 	}
 	job.setSink(progress)
 	return b.await(ctx, job)
 }
 
-func (b *bridgeHandler) await(ctx context.Context, job *bridgeJob) (endmin.MCPResult, error) {
+func (b *bridgeHandler) await(ctx context.Context, job *bridgeJob) (coding.MCPResult, error) {
 	budget := b.host.callBudgetValue()
 	max := b.host.maxJobWaitsValue()
 	timer := time.NewTimer(budget)
@@ -196,7 +196,7 @@ func (b *bridgeHandler) await(ctx context.Context, job *bridgeJob) (endmin.MCPRe
 			job.setSink(nil)
 			b.host.jobs.remove(job.id)
 			job.cancel()
-			return endmin.MCPResult{}, ctx.Err()
+			return coding.MCPResult{}, ctx.Err()
 		case <-b.host.queue.steered:
 			// Agents such as agy never pull steering themselves; while they
 			// wait on a job, this call is the only way to reach them. A job
@@ -213,7 +213,7 @@ func (b *bridgeHandler) await(ctx context.Context, job *bridgeJob) (endmin.MCPRe
 				continue
 			}
 			job.setSink(nil)
-			return endmin.MCPResult{Text: fmt.Sprintf(jobSteeredFmt, job.tool, job.id, strings.Join(texts, "\n\n"), WaitToolName, job.id)}, nil
+			return coding.MCPResult{Text: fmt.Sprintf(jobSteeredFmt, job.tool, job.id, strings.Join(texts, "\n\n"), WaitToolName, job.id)}, nil
 		case <-timer.C:
 			job.setSink(nil)
 			job.waits++
@@ -227,32 +227,32 @@ func (b *bridgeHandler) await(ctx context.Context, job *bridgeJob) (endmin.MCPRe
 				case <-ctx.Done():
 				case <-waitTimer.C:
 				}
-				return endmin.MCPResult{IsError: true, Text: fmt.Sprintf(jobAbandonedFmt, job.tool, max, budget)}, nil
+				return coding.MCPResult{IsError: true, Text: fmt.Sprintf(jobAbandonedFmt, job.tool, max, budget)}, nil
 			}
-			return endmin.MCPResult{Text: fmt.Sprintf(jobPendingFmt, job.tool, job.id, budget, job.waits, max, WaitToolName, job.id)}, nil
+			return coding.MCPResult{Text: fmt.Sprintf(jobPendingFmt, job.tool, job.id, budget, job.waits, max, WaitToolName, job.id)}, nil
 		}
 	}
 }
 
 // withSteering appends queued steer messages to a bridge result, so an agent
 // that never pulls steering still sees them at its next tool call.
-func (b *bridgeHandler) withSteering(result endmin.MCPResult) endmin.MCPResult {
+func (b *bridgeHandler) withSteering(result coding.MCPResult) coding.MCPResult {
 	if texts := b.host.takeSteering(b.host.SessionID()); len(texts) > 0 {
 		result.Text += fmt.Sprintf(steeringNoteFmt, strings.Join(texts, "\n\n"))
 	}
 	return result
 }
 
-func (b *bridgeHandler) deliver(ctx context.Context, out jobOutcome) (endmin.MCPResult, error) {
+func (b *bridgeHandler) deliver(ctx context.Context, out jobOutcome) (coding.MCPResult, error) {
 	if out.err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return endmin.MCPResult{}, ctxErr
+			return coding.MCPResult{}, ctxErr
 		}
-		return endmin.MCPResult{IsError: true, Text: out.err.Error()}, nil
+		return coding.MCPResult{IsError: true, Text: out.err.Error()}, nil
 	}
 	if out.terminate {
 		b.host.queue.setTerminate()
 		b.host.spawn(b.host.cancelTurn)
 	}
-	return endmin.MCPResult{Text: out.text, IsError: out.isError}, nil
+	return coding.MCPResult{Text: out.text, IsError: out.isError}, nil
 }

@@ -19,11 +19,11 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 func (h *Host) governanceNotices() []string {
@@ -78,9 +78,9 @@ func TestRuntimeAgentDirMatchesDefault(t *testing.T) {
 	if c.opts.agentDir != want {
 		t.Fatalf("core agent dir = %q, want %q", c.opts.agentDir, want)
 	}
-	runtimeStore := workflow.New(c.opts.agentDir)
+	runtimeStore := workflow.New(c.opts.agentDir, coding.Contracts())
 	t.Cleanup(func() { _ = runtimeStore.Close() })
-	commandStore := workflow.New(want)
+	commandStore := workflow.New(want, coding.Contracts())
 	t.Cleanup(func() { _ = commandStore.Close() })
 	if runtimeStore.AgentDir != commandStore.AgentDir {
 		t.Fatalf("runtime store dir = %q, command store dir = %q", runtimeStore.AgentDir, commandStore.AgentDir)
@@ -93,9 +93,9 @@ type recordingRunner struct {
 	names []string
 }
 
-func (r *recordingRunner) Run(_ context.Context, name string, _ []string, _ endmin.RunOpts, _ func(string)) (endmin.Result, error) {
+func (r *recordingRunner) Run(_ context.Context, name string, _ []string, _ coding.RunOpts, _ func(string)) (coding.Result, error) {
 	r.names = append(r.names, name)
-	return endmin.Result{Stdout: name}, nil
+	return coding.Result{Stdout: name}, nil
 }
 
 func TestRunnerWrapsTheConfiguredAgyPath(t *testing.T) {
@@ -115,7 +115,7 @@ func TestRunnerWrapsTheConfiguredAgyPath(t *testing.T) {
 	if wrapped.agyPath != fakeAgy {
 		t.Fatalf("agyPath = %q, want the trimmed configured path", wrapped.agyPath)
 	}
-	result, err := runner.Run(context.Background(), "agy", []string{"models"}, endmin.RunOpts{}, nil)
+	result, err := runner.Run(context.Background(), "agy", []string{"models"}, coding.RunOpts{}, nil)
 	if err != nil {
 		t.Fatalf("Run(agy): %v", err)
 	}
@@ -132,7 +132,7 @@ func TestRunnerKeepsTheInjectedRunner(t *testing.T) {
 	if runner := c.runner(); runner != injected {
 		t.Fatalf("runner = %T, want the injected runner unwrapped", runner)
 	}
-	if _, err := c.runner().Run(context.Background(), "agy", nil, endmin.RunOpts{}, nil); err != nil {
+	if _, err := c.runner().Run(context.Background(), "agy", nil, coding.RunOpts{}, nil); err != nil {
 		t.Fatalf("Run(agy): %v", err)
 	}
 	if want := []string{"agy"}; !slices.Equal(injected.names, want) {
@@ -382,7 +382,7 @@ func TestWorkerRunnerUsesTenantHome(t *testing.T) {
 	if runner == nil {
 		t.Fatal("runner is nil with an explicit home")
 	}
-	result, err := runner.Run(context.Background(), "sh", []string{"-c", `printf '%s' "$HOME"`}, endmin.RunOpts{}, nil)
+	result, err := runner.Run(context.Background(), "sh", []string{"-c", `printf '%s' "$HOME"`}, coding.RunOpts{}, nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}

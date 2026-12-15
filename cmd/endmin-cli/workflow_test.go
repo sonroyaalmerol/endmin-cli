@@ -10,7 +10,8 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 type treeFile struct {
@@ -37,7 +38,7 @@ func storeFixture(t *testing.T) (string, string, map[string]string) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	store, err := workflow.Open(agentDir)
+	store, err := workflow.Open(agentDir, coding.Contracts())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func readTree(t *testing.T, root string) map[string]treeFile {
 
 func TestWorkflowExportMatchesStoredTree(t *testing.T) {
 	agentDir, workspace, files := storeFixture(t)
-	store, err := workflow.Open(agentDir)
+	store, err := workflow.Open(agentDir, coding.Contracts())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +153,7 @@ func TestWorkflowExportSingleRunAndOverwriteRefusal(t *testing.T) {
 
 func TestWorkflowLsAndCat(t *testing.T) {
 	agentDir, workspace, files := storeFixture(t)
-	store, err := workflow.Open(agentDir)
+	store, err := workflow.Open(agentDir, coding.Contracts())
 	if err != nil {
 		t.Fatal(err)
 	}

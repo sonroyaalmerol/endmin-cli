@@ -13,7 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 const workflowSeedTask = "inspect the workflow store\n\nsecond line"
@@ -24,7 +25,7 @@ func stripPathBreaks(body string) string {
 
 func seedWorkflowRun(t *testing.T, dir string) string {
 	t.Helper()
-	store, err := workflow.Open(dir)
+	store, err := workflow.Open(dir, coding.Contracts())
 	if err != nil {
 		t.Fatalf("workflow.Open: %v", err)
 	}

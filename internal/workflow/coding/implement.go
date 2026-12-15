@@ -1,0 +1,513 @@
+package coding
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	SummaryLimit          = 6144
+	implementerAgyTimeout = 2410 * time.Second
+	implementerTimeout    = 40 * time.Minute
+	implementerMaxBuffer  = 64 * 1024 * 1024
+	errorTailRunes        = 1500
+)
+
+var (
+	implementerQuotaRe         = regexp.MustCompile(`(?i)\b(?:402|429|quota|rate[- ]limit|insufficient balance|resource[_ -]exhausted)\b`)
+	implementerOverloadRe      = regexp.MustCompile(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded\b|\boverload\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b`)
+	implementerEditRe          = regexp.MustCompile(`(?i)write|edit|replace|create_file|patch`)
+	implementerOverloadBackoff = []time.Duration{2 * time.Second, 5 * time.Second}
+	errImplementerStop         = errors.New("implementer: stop")
+)
+
+type ImplementParams struct {
+	Prompt string `json:"prompt"`
+	RunID  string `json:"runId,omitempty"`
+}
+
+// RefineParams configure the refinement pass that reviews the complete change.
+type RefineParams struct {
+	Focus string `json:"focus,omitempty"`
+	RunID string `json:"runId,omitempty"`
+}
+
+type ImplementResult struct {
+	OK     bool
+	Killed bool
+	Edits  int
+	Text   string
+	Error  string
+}
+
+type ImplementInput struct {
+	Key    string
+	Prompt string
+	RunID  string
+	Cwd    string
+	Feed   *Feed
+	Mount  *llm.Mount
+	// Memory is the read-only persistent memory a delegated pass may consult. A
+	// nil store gives the pass no memory tool and no memory slice.
+	Memory *memory.Store
+}
+
+func RunImplementer(ctx context.Context, runner Runner, cfg WorkerConfig, client *llm.Client, in ImplementInput) (ImplementResult, error) {
+	reg := cfg.Registry
+	if reg == nil {
+		reg = agent.NewBackendRegistry(agent.BackendDeps{
+			Config:  cfg.Models,
+			Secrets: cfg.Secrets,
+		})
+	}
+	b, ref, err := reg.Resolve(in.Key)
+	if err != nil {
+		if reg.Policy().DisableAntigravity && spec.IsAntigravity(in.Key) {
+			return ImplementResult{}, spec.ErrAntigravityDisabled
+		}
+		return ImplementResult{}, err
+	}
+	switch b.Kind() {
+	case agent.KindAntigravity:
+		return runAntigravityImplementer(ctx, runner, ref.ID, in.Prompt, in.Cwd, in.Feed)
+	case agent.KindACP:
+		return runACPImplementer(ctx, b, ref, in)
+	default:
+		return runLLMImplementer(ctx, client, ref, in, cfg.Models.ShellGuardConfig().Mode, cfg.Env)
+	}
+}
+
+// runACPImplementer drives one unattended ACP worker turn through the backend,
+// so acp models reach implementer parity with agy and api ones.
+func runACPImplementer(ctx context.Context, b agent.Backend, ref spec.ModelRef, in ImplementInput) (ImplementResult, error) {
+	res, err := b.ExecuteWorker(ctx, agent.WorkerRequest{
+		Model:    ref.ID,
+		Prompt:   in.Prompt,
+		RunID:    in.RunID,
+		Cwd:      in.Cwd,
+		ReadOnly: false,
+	})
+	if err != nil {
+		return ImplementResult{}, err
+	}
+	out := ImplementResult{Killed: res.Killed, Text: strings.TrimSpace(res.Text)}
+	if in.Feed != nil && out.Text != "" {
+		in.Feed.Add(clip(out.Text, errorTailRunes))
+	}
+	if res.Code == 0 && !res.Killed {
+		out.OK = true
+		return out, nil
+	}
+	out.Error = strings.TrimSpace(res.Stderr)
+	if out.Error == "" {
+		if res.Killed {
+			out.Error = ErrImplementerTimedOut
+		} else {
+			out.Error = ErrImplementerUnfinished
+		}
+	}
+	out.Error = tailRunes(out.Error, errorTailRunes)
+	return out, nil
+}
+
+func modelRef(key string) (spec.ModelRef, error) {
+	provider, id, ok := strings.Cut(key, "/")
+	if !ok || provider == "" || id == "" {
+		return spec.ModelRef{}, fmt.Errorf("%w: %q", llm.ErrInvalidRequest, key)
+	}
+	return spec.ModelRef{Provider: provider, ID: id}, nil
+}
+
+func runImplementerWithRetries(ctx context.Context, runner Runner, cfg WorkerConfig, client *llm.Client, in ImplementInput) (ImplementResult, error) {
+	result, err := RunImplementer(ctx, runner, cfg, client, in)
+	for retry := range 2 {
+		if err != nil || result.OK || result.Killed || result.Edits != 0 || ctx.Err() != nil || implementerQuotaRe.MatchString(result.Error) || !implementerOverloadRe.MatchString(result.Error) {
+			break
+		}
+		var delay time.Duration
+		if retry < len(implementerOverloadBackoff) {
+			delay = implementerOverloadBackoff[retry]
+		}
+		if in.Feed != nil {
+			in.Feed.Add(fmt.Sprintf(ImplementerOverloadRetryFmt, in.Key, delay))
+		}
+		if !waitImplementerRetry(ctx, delay) {
+			break
+		}
+		result, err = RunImplementer(ctx, runner, cfg, client, in)
+	}
+	return result, err
+}
+
+func waitImplementerRetry(ctx context.Context, delay time.Duration) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if delay <= 0 {
+		return true
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+type implementerFailure struct {
+	model string
+	err   string
+}
+
+func implementerFailureSummary(failures []implementerFailure) string {
+	if len(failures) == 1 {
+		return failures[0].err
+	}
+	parts := make([]string, 0, len(failures))
+	for _, failure := range failures {
+		parts = append(parts, fmt.Sprintf("%s: %s", failure.model, failure.err))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func runAntigravityImplementer(ctx context.Context, runner Runner, id, prompt, cwd string, feed *Feed) (ImplementResult, error) {
+	col := &agyCollector{}
+	var onLine func(string)
+	if feed != nil {
+		onLine = teeLines(col.line, JSONLines(NewAgyParser().Parse, feed))
+	} else {
+		onLine = col.line
+	}
+	schema, ok := spec.LookupSchema(spec.StageImplement)
+	if !ok {
+		return ImplementResult{}, spec.ErrUnknownStage
+	}
+	args := func(prompt string) []string {
+		return []string{
+			"--model", id,
+			"--dangerously-skip-permissions",
+			"--output-format", "stream-json",
+			"--print-timeout", "2400s",
+			"--print", prompt,
+		}
+	}
+	output, result, err := RunAgyHandoff(ctx, runner, args, prompt, spec.StageImplement, schema, RunOpts{Cwd: cwd, Timeout: implementerAgyTimeout, MaxBuffer: implementerMaxBuffer}, onLine)
+	if err != nil {
+		return ImplementResult{}, err
+	}
+	out := ImplementResult{Killed: result.Killed, Edits: col.edits, Text: output.Markdown}
+	if result.Code == 0 && !result.Killed {
+		out.OK = true
+		return out, nil
+	}
+	out.Error = strings.TrimSpace(result.Stderr)
+	if out.Error == "" {
+		if result.Killed {
+			out.Error = ErrImplementerTimedOut
+		} else {
+			out.Error = ErrImplementerUnfinished
+		}
+	}
+	out.Error = tailRunes(out.Error, errorTailRunes)
+	return out, nil
+}
+
+func runLLMImplementer(ctx context.Context, client *llm.Client, ref spec.ModelRef, in ImplementInput, guard string, env []string) (ImplementResult, error) {
+	if client == nil {
+		return ImplementResult{}, llm.ErrNoClient
+	}
+	edits := 0
+	tools := implementerTools(in.Cwd, in.Memory, env)
+	loop := &llm.Loop{
+		Client:       client,
+		Model:        ref,
+		Stage:        spec.StageImplement,
+		SystemPrompt: ImplementerSystemPrompt,
+		Prompt:       in.Prompt,
+		Workspace:    in.Cwd,
+		Mount:        in.Mount,
+		Tools:        tools,
+		Builtins:     ImplementerBuiltins,
+		Gate:         llm.AllowAll,
+		Env:          env,
+		ShellGuard:   guard,
+		MaxTurns:     llm.DefaultMaxTurns,
+		Deadline:     implementerTimeout,
+		OnEvent: func(event llm.LoopEvent) {
+			if event.Kind == llm.LoopToolStart && (event.Name == llm.WriteToolName || event.Name == llm.EditToolName || event.Name == llm.EditFileToolName) {
+				edits++
+			}
+			in.Feed.Event(event)
+		},
+	}
+	output, err := loop.Run(ctx)
+	if err != nil {
+		return ImplementResult{Edits: edits, Error: err.Error()}, err
+	}
+	return ImplementResult{OK: true, Edits: edits, Text: strings.TrimSpace(output.Markdown)}, nil
+}
+
+func tailRunes(text string, n int) string {
+	runes := []rune(text)
+	if len(runes) <= n {
+		return text
+	}
+	return string(runes[len(runes)-n:])
+}
+
+type ImplementWorker struct {
+	deps Deps
+	skipLedger
+}
+
+// skipLedger holds a worker's failover ledger, which ClearSkipped resets so a
+// new stage retries models an earlier stage skipped.
+type skipLedger struct {
+	mu     sync.Mutex
+	ledger *llm.FailoverLedger
+}
+
+func newSkipLedger() skipLedger { return skipLedger{ledger: llm.NewFailoverLedger(nil)} }
+
+func (l *skipLedger) ClearSkipped() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ledger = llm.NewFailoverLedger(nil)
+}
+
+func (l *skipLedger) failoverLedger() *llm.FailoverLedger {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ledger
+}
+
+func NewImplementWorker(deps Deps) *ImplementWorker {
+	return &ImplementWorker{deps: deps.withDefaults(), skipLedger: newSkipLedger()}
+}
+
+func (w *ImplementWorker) walk(ctx context.Context, ledger *llm.FailoverLedger, notes *[]string, try func(string) error) (string, error) {
+	return llm.FailoverWalk(ctx, llm.FailoverWalkOptions{
+		Slot:     string(spec.Implementer),
+		List:     w.deps.Config.Models.Chain(spec.Implementer),
+		Runnable: w.deps.runnable(ctx),
+		Ledger:   ledger,
+		Try:      try,
+		OnSkip: func(model, reason string) {
+			*notes = append(*notes, fmt.Sprintf("%s: %s", model, reason))
+		},
+	})
+}
+
+func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, onUpdate Update) (ToolResult, error) {
+	return w.execute(ctx, params, ImplementNextHint, onUpdate)
+}
+
+// Refine runs one implementation pass whose instructions are the review of the
+// complete body of work, so cleanup never needs an open-ended implement loop.
+func (w *ImplementWorker) Refine(ctx context.Context, params RefineParams, onUpdate Update) (ToolResult, error) {
+	prompt := RefineInstructions
+	if focus := strings.TrimSpace(params.Focus); focus != "" {
+		prompt += fmt.Sprintf(RefineFocusFmt, focus)
+	}
+	return w.execute(ctx, ImplementParams{Prompt: prompt, RunID: params.RunID}, RefineNextHint, onUpdate)
+}
+
+func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, next string, onUpdate Update) (ToolResult, error) {
+	host := w.deps.Host
+	store := w.deps.Store
+	runner := w.deps.Runner
+	if params.RunID == "" {
+		return ToolResult{}, errors.New(ErrImplementerStage)
+	}
+	if w.deps.Loop != nil && w.deps.Loop.Exhausted(params.RunID) {
+		return ToolResult{Text: ReviewLoopStopText, IsError: true}, nil
+	}
+	run := store.RunDir(params.RunID)
+	cwdNote, err := store.ReadFile(filepath.Join(run, "cwd.txt"))
+	if err != nil {
+		return ToolResult{}, err
+	}
+	cwd := host.Cwd()
+	if strings.TrimSpace(string(cwdNote)) != cwd {
+		return ToolResult{}, errors.New(ErrRunDifferentDir2)
+	}
+	taskBytes, err := store.ReadFile(filepath.Join(run, "task.md"))
+	if err != nil {
+		return ToolResult{}, err
+	}
+	plan := NoPlanFile
+	if planBytes, err := store.ReadFile(filepath.Join(run, "03_plan", "output", "plan.md")); err == nil {
+		plan = string(planBytes)
+	}
+	prompt := ImplementerPrompt(string(taskBytes), plan, params.Prompt)
+	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
+	skillSel, _ := w.deps.selectSkills(brief, cwd)
+	prompt += skillText(skillSel, spec.SkillAccessRead)
+	// The implementer gets the read-only memory slice for the paths the step
+	// names, so a durable rule reaches the pass that writes the code.
+	if block := workerMemoryBlock(w.deps.Memory, handoffPaths(brief)); block != "" {
+		prompt += "\n\n" + block
+	}
+	var (
+		model      string
+		notes      []string
+		failures   []implementerFailure
+		feed       *Feed
+		result     ImplementResult
+		lastRunErr error
+		lastLog    int64
+	)
+	try := func(candidate string) error {
+		stamp := time.Now().UnixMilli()
+		if stamp <= lastLog {
+			stamp = lastLog + 1
+		}
+		lastLog = stamp
+		logPath := filepath.Join(LogDirectory(w.deps.Store.AgentDir), fmt.Sprintf(ImplementLogFmt, stamp))
+		feed = CreateFeed(host, w.deps.Widgets, fmt.Sprintf(ImplementerFeedLabelFmt, candidate), logPath, onUpdate)
+		feed.SetModel(candidate)
+		if note := skillNote(skillSel); note != "" {
+			feed.Add(note)
+		}
+		for _, note := range notes {
+			feed.Add(note)
+		}
+		model = candidate
+		result, lastRunErr = runImplementerWithRetries(ctx, runner, w.deps.Config, w.deps.client(), ImplementInput{Key: candidate, RunID: params.RunID, Prompt: prompt, Cwd: cwd, Feed: feed, Mount: w.deps.mount(params.RunID), Memory: w.deps.Memory})
+		feed.Finish(implementFeedSummary(result, lastRunErr))
+		if lastRunErr != nil {
+			failures = append(failures, implementerFailure{model: candidate, err: lastRunErr.Error()})
+			return lastRunErr
+		}
+		if result.OK {
+			return nil
+		}
+		failures = append(failures, implementerFailure{model: candidate, err: result.Error})
+		if result.Killed || result.Edits != 0 {
+			return errImplementerStop
+		}
+		kind := llm.FailoverClassifyText(result.Error)
+		if kind == llm.FailoverNone && implementerQuotaRe.MatchString(result.Error) {
+			kind = llm.FailoverRateLimit
+			if llm.FailoverQuotaFailure(result.Error) {
+				kind = llm.FailoverQuota
+			}
+		}
+		if kind != llm.FailoverNone {
+			return llm.FailoverWith(kind, errImplementerStop)
+		}
+		return errImplementerStop
+	}
+	ledger := w.failoverLedger()
+	walked, walkErr := w.walk(ctx, ledger, &notes, try)
+	if walked != "" {
+		model = walked
+	}
+	if walkErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if lastRunErr != nil {
+				return ToolResult{}, lastRunErr
+			}
+			return ToolResult{}, ctxErr
+		}
+		if lastRunErr != nil && errors.Is(lastRunErr, llm.ErrMaxTurns) {
+			details := map[string]any{"model": model}
+			if len(notes) > 0 {
+				details["notes"] = notes
+			}
+			return ToolResult{Text: fmt.Sprintf(MaxTurnsAdviceFmt, llm.DefaultMaxTurns), Details: details, IsError: true}, nil
+		}
+		if lastRunErr != nil && errors.Is(walkErr, lastRunErr) {
+			return ToolResult{}, lastRunErr
+		}
+	}
+	status, err := runner.Run(ctx, "git", []string{"status", "--short"}, RunOpts{Cwd: cwd, Timeout: 5 * time.Second, MaxBuffer: 64 * 1024}, nil)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	changed := strings.TrimSpace(status.Stdout)
+	if changed == "" {
+		changed = NoWorkingTreeChanges
+	}
+	if walkErr != nil {
+		if len(failures) == 0 {
+			details := map[string]any{}
+			if len(notes) > 0 {
+				details["notes"] = notes
+			}
+			return ToolResult{
+				Text:    fmt.Sprintf(NoImplementationModelFmt, strings.Join(notes, "; ")),
+				Details: details,
+				IsError: true,
+			}, nil
+		}
+		next := ""
+		if ledger.Dead(model) {
+			next = ProviderSkippedNote
+		}
+		details := map[string]any{"model": model, "edits": result.Edits}
+		if len(notes) > 0 {
+			details["notes"] = notes
+		}
+		return ToolResult{
+			Text:    fmt.Sprintf(ImplementerFailedFmt, model, implementerFailureSummary(failures), next, feed.Path(), changed),
+			Details: details,
+			IsError: true,
+		}, nil
+	}
+	details := map[string]any{"model": model, "edits": result.Edits}
+	if len(notes) > 0 {
+		details["notes"] = notes
+	}
+	report := TruncateHead(result.Text, SummaryLimit).Content
+	artifact, err := WriteWorkerArtifact(store, filepath.Join(run, "04_execute", "output"), string(spec.Implementer.Spec().Stage), fmt.Sprintf(ImplementArtifactFmt, model, report, changed))
+	if err != nil {
+		return ToolResult{}, err
+	}
+	host.AppendEntry(workflow.WorkerReceiptType, map[string]any{
+		"runId":    params.RunID,
+		"stage":    string(spec.Implementer.Spec().Stage),
+		"artifact": artifact,
+		"model":    model,
+	})
+	return ToolResult{
+		Text:    fmt.Sprintf(ImplementationDoneFmt, model, result.Edits, artifact, feed.Path(), report, changed, next),
+		Details: details,
+	}, nil
+}
+
+const (
+	implementerPromptRole            = "You are the implementation worker for an autonomous coding workflow. An orchestrator reviews your result."
+	implementerPromptRules           = "Implement only the scope assigned in the Orchestrator instructions for this pass: edit files, then run the checks that scope names and fix failures you caused. The attached plan is context only: leave unassigned plan steps untouched. Follow the repository's conventions. Do not commit, push, or switch branches unless the task says so. Do not touch unrelated files or revert changes you did not make. Bash already runs in the workspace root, so never prefix a command with cd. Run go build, vet, test and gofmt with go_check (kind fmt lists unformatted files), which reports only failures and takes race: true for the race detector, never through bash with -v or piped into head or tail. Do not read a file again after edit_file: the diff it returns is the change. " + TestUsefulnessRule + " " + TestWritingRule
+	implementerPromptTaskFmt         = "Task:\n%s"
+	implementerPromptPlanFmt         = "Plan (context only; implement only the step or fix assigned in Orchestrator instructions below):\n%s"
+	implementerPromptInstructionsFmt = "Orchestrator instructions (these take precedence for this pass):\n%s"
+	implementerPromptDirect          = "Make the changes directly: do not write a plan document, ask for approval, or start subagents, background tasks, or timers."
+	implementerPromptReport          = "Finish with a terse bullet report (at most 200 words): files changed, checks run with results, the break each new test was shown to fail against, deviations from the plan and why, and anything unfinished or uncertain. Do not claim checks you did not run."
+)
+
+func ImplementerPrompt(task, plan, instructions string) string {
+	parts := []string{
+		implementerPromptRole,
+		implementerPromptRules,
+		fmt.Sprintf(implementerPromptTaskFmt, strings.TrimSpace(task)),
+		fmt.Sprintf(implementerPromptPlanFmt, strings.TrimSpace(plan)),
+		fmt.Sprintf(implementerPromptInstructionsFmt, strings.TrimSpace(instructions)),
+		implementerPromptDirect,
+		implementerPromptReport,
+	}
+	return strings.Join(parts, "\n\n")
+}

@@ -8,9 +8,9 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 	"log/slog"
 	"maps"
 	"path/filepath"
@@ -184,43 +184,43 @@ func todoTool(h *Host) llm.Tool {
 	}
 }
 
-func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args json.RawMessage) (endmin.MCPResult, error) {
+func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args json.RawMessage) (coding.MCPResult, error) {
 	host := b.host
 	if host.toolKnown(name) && !host.toolActive(name) {
-		return endmin.MCPResult{IsError: true, Text: host.inactiveTool(name)}, nil
+		return coding.MCPResult{IsError: true, Text: host.inactiveTool(name)}, nil
 	}
 	kind := passthroughKind(name)
 	if host.stageForbids(kind) {
-		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), kind)}, nil
+		return coding.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), kind)}, nil
 	}
 	input, err := decodeInput(args)
 	if err != nil {
-		return endmin.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+		return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
-	block, rewritten := host.driver.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: name, Input: input})
+	block, rewritten := host.driver.OnToolCall(ctx, coding.ToolCallEvent{ToolName: name, Input: input})
 	if block != nil && block.Block {
-		return endmin.MCPResult{IsError: true, Text: block.Reason}, nil
+		return coding.MCPResult{IsError: true, Text: block.Reason}, nil
 	}
 	params := args
 	if rewritten != nil {
 		encoded, err := json.Marshal(rewritten)
 		if err != nil {
-			return endmin.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+			return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 		}
 		params = encoded
 	}
 	tool, ok := host.passthrough[name]
 	if !ok {
-		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
+		return coding.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
 	}
 	text, err := tool.Run(ctx, params)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return endmin.MCPResult{}, ctxErr
+			return coding.MCPResult{}, ctxErr
 		}
-		return endmin.MCPResult{IsError: true, Text: err.Error()}, nil
+		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
-	return endmin.MCPResult{Text: text}, nil
+	return coding.MCPResult{Text: text}, nil
 }
 
 const (
@@ -245,7 +245,7 @@ func workspaceCallable(name string) bool {
 }
 
 func BridgeToolNames() []string {
-	names := append(endmin.ExposedToolNames(), WorkspaceToolNames...)
+	names := append(coding.ExposedToolNames(), WorkspaceToolNames...)
 	names = append(names, PassthroughToolNames...)
 	names = append(names, WaitToolName)
 	slices.Sort(names)
@@ -429,53 +429,53 @@ func workspaceCanonical(name string) string {
 	return name
 }
 
-func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args json.RawMessage) (endmin.MCPResult, error) {
+func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args json.RawMessage) (coding.MCPResult, error) {
 	host := b.host
 	if !host.toolActive(workspaceCanonical(name)) {
-		return endmin.MCPResult{IsError: true, Text: host.inactiveTool(name)}, nil
+		return coding.MCPResult{IsError: true, Text: host.inactiveTool(name)}, nil
 	}
 	kind := workspaceKind(name)
 	if host.stageForbids(kind) {
-		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), kind)}, nil
+		return coding.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), kind)}, nil
 	}
 	input, err := decodeInput(args)
 	if err != nil {
-		return endmin.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+		return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
-	block, rewritten := host.driver.OnToolCall(ctx, endmin.ToolCallEvent{ToolName: workspaceCanonical(name), Input: input})
+	block, rewritten := host.driver.OnToolCall(ctx, coding.ToolCallEvent{ToolName: workspaceCanonical(name), Input: input})
 	if block != nil && block.Block {
-		return endmin.MCPResult{IsError: true, Text: block.Reason}, nil
+		return coding.MCPResult{IsError: true, Text: block.Reason}, nil
 	}
 	if rewritten != nil {
 		input = rewritten
 	}
 	base, ok := host.cwdWorkspace()
 	if !ok {
-		return endmin.MCPResult{IsError: true, Text: llm.ErrNoWorkspace.Error()}, nil
+		return coding.MCPResult{IsError: true, Text: llm.ErrNoWorkspace.Error()}, nil
 	}
 	set, err := host.workspaceFor(name, input)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return endmin.MCPResult{}, ctxErr
+			return coding.MCPResult{}, ctxErr
 		}
-		return endmin.MCPResult{IsError: true, Text: err.Error()}, nil
+		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
 	tool, ok := set.index[name]
 	if !ok {
-		return endmin.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
+		return coding.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
 	}
 	params, err := json.Marshal(workspaceParams(input, base.root))
 	if err != nil {
-		return endmin.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
+		return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
 	text, err := tool.Run(ctx, params)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return endmin.MCPResult{}, ctxErr
+			return coding.MCPResult{}, ctxErr
 		}
-		return endmin.MCPResult{IsError: true, Text: err.Error()}, nil
+		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
-	return endmin.MCPResult{Text: text}, nil
+	return coding.MCPResult{Text: text}, nil
 }
 
 func (h *Host) checkToolCollision() error {

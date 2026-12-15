@@ -9,9 +9,9 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 // memoryFixture is a host whose agent directory already holds curated memory,
@@ -47,7 +47,7 @@ func memoryFixture(t *testing.T) *hostFixture {
 // API backend pins at history[0].
 func TestMemoryInjectionLandsInTheSystemPrompt(t *testing.T) {
 	f := memoryFixture(t)
-	if _, err := f.host.NewSession(t.Context(), endmin.NewSessionSpec{Entries: stageEntries(endmin.StageExecute)}); err != nil {
+	if _, err := f.host.NewSession(t.Context(), coding.NewSessionSpec{Entries: stageEntries(coding.StageExecute)}); err != nil {
 		t.Fatal(err)
 	}
 	sessions := f.fake.NewSessions()
@@ -82,14 +82,14 @@ func TestMemoryToolsRespectTheStageMatrix(t *testing.T) {
 		write  agent.Verdict
 		reason string
 	}{
-		{stage: endmin.StageResearch, write: agent.VerdictReject},
-		{stage: endmin.StageDesign, write: agent.VerdictReject},
-		{stage: endmin.StagePlan, write: agent.VerdictReject},
-		{stage: endmin.StageExecute, write: agent.VerdictAllow},
+		{stage: coding.StageResearch, write: agent.VerdictReject},
+		{stage: coding.StageDesign, write: agent.VerdictReject},
+		{stage: coding.StagePlan, write: agent.VerdictReject},
+		{stage: coding.StageExecute, write: agent.VerdictAllow},
 	}
 	for _, tc := range cases {
 		f.host.setEntries(stageEntries(tc.stage))
-		f.host.SetActive([]string{endmin.ToolMemoryRead, endmin.ToolMemoryWrite})
+		f.host.SetActive([]string{coding.ToolMemoryRead, coding.ToolMemoryWrite})
 		decide := func(name string) agent.Decision {
 			t.Helper()
 			decision, err := f.host.policy().Decide(context.Background(), agent.PermissionRequest{
@@ -106,15 +106,15 @@ func TestMemoryToolsRespectTheStageMatrix(t *testing.T) {
 			}
 			return decision
 		}
-		if decision := decide(endmin.ToolMemoryRead); decision.Verdict != agent.VerdictAllow {
+		if decision := decide(coding.ToolMemoryRead); decision.Verdict != agent.VerdictAllow {
 			t.Fatalf("stage %d memory_read = %d (%s), want allow", tc.stage, decision.Verdict, decision.Reason)
 		}
-		decision := decide(endmin.ToolMemoryWrite)
+		decision := decide(coding.ToolMemoryWrite)
 		if decision.Verdict == agent.VerdictReject && !strings.Contains(decision.Reason, ErrPolicyReject.Error()) {
 			t.Fatalf("stage %d memory_write reason = %q, want the policy rejection", tc.stage, decision.Reason)
 		}
 		switch tc.stage {
-		case endmin.StageExecute:
+		case coding.StageExecute:
 			if decision.Verdict == agent.VerdictReject {
 				t.Fatalf("execute memory_write = %d (%s), want it permitted", decision.Verdict, decision.Reason)
 			}
@@ -131,11 +131,11 @@ func TestMemoryToolsRespectTheStageMatrix(t *testing.T) {
 // following call does not repeat it.
 func TestBridgeMemoryReminderFiresOnce(t *testing.T) {
 	f := memoryFixture(t)
-	f.host.setEntries(stageEntries(endmin.StageExecute))
-	f.host.SetActive([]string{"read_file", endmin.ToolMemoryRead})
+	f.host.setEntries(stageEntries(coding.StageExecute))
+	f.host.SetActive([]string{"read_file", coding.ToolMemoryRead})
 	// A session must exist and have been given the block for a reminder to be
 	// meaningful, so prime the tracking through the injection path.
-	if _, err := f.host.NewSession(t.Context(), endmin.NewSessionSpec{Entries: stageEntries(endmin.StageExecute)}); err != nil {
+	if _, err := f.host.NewSession(t.Context(), coding.NewSessionSpec{Entries: stageEntries(coding.StageExecute)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(f.host.Cwd(), "main_test.go"), []byte("package main\n"), 0o600); err != nil {
@@ -162,7 +162,7 @@ func TestBridgeMemoryReminderFiresOnce(t *testing.T) {
 // session gets a fresh block instead of the old one it may have lost.
 func TestSwitchPromptReinjectsMemory(t *testing.T) {
 	f := memoryFixture(t)
-	if _, err := f.host.NewSession(t.Context(), endmin.NewSessionSpec{Entries: stageEntries(endmin.StageExecute)}); err != nil {
+	if _, err := f.host.NewSession(t.Context(), coding.NewSessionSpec{Entries: stageEntries(coding.StageExecute)}); err != nil {
 		t.Fatal(err)
 	}
 	prompt := f.host.switchPrompt("original operator prompt")

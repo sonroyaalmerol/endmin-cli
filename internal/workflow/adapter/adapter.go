@@ -1,0 +1,88 @@
+// Package adapter is the contract between the host and a workflow type.
+//
+// The host (package core) runs sessions, permissions and the model runtime;
+// a workflow type decides what a session works through: its stages, tools and
+// routing prompt. A type plugs in by returning a Type whose New builds a
+// Driver, and the host only ever talks to that Driver. The coding workflow in
+// internal/workflow/coding is one such type; another workflow lives in its own
+// package beside it and reuses the stage packages under internal/workflow/stages.
+package adapter
+
+import (
+	"context"
+	"encoding/json"
+	"io/fs"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+)
+
+// Type is one workflow type the host can run.
+type Type struct {
+	// Name is the identifier settings and run state store, such as "coding".
+	Name string
+	// Title is how the type is shown to people.
+	Title string
+	// Prompt is the routing system prompt every session of this type starts with.
+	Prompt string
+	// Contracts is the tree the run store serves to the type's sessions; build
+	// it with workflow.ContractFS.
+	Contracts fs.FS
+	// Describe lists the tools and commands the type offers, without a session.
+	Describe func(spec.ModelConfig) Description
+	// New builds the driver for one session.
+	New func(Deps) (Driver, error)
+}
+
+// Deps is what the host hands a workflow type when a session starts.
+type Deps struct {
+	// Host is the session the driver works through: its UI, model, tools and
+	// environment.
+	Host     spec.Host
+	Runner   Runner
+	Doer     llm.Doer
+	AgentDir string
+	Models   spec.ModelConfig
+	Secrets  llm.SecretSource
+	Skills   SkillSource
+	Env      []string
+	Registry *agent.BackendRegistry
+	// Memory is the persistent user and repo memory; nil when it could not be
+	// opened.
+	Memory *memory.Store
+	// Events forwards a driver event to the host's clients.
+	Events func(kind string, data any)
+}
+
+// Driver runs one session of a workflow type. The host calls it on every
+// session event and routes the type's tools and commands to it.
+type Driver interface {
+	OnToolCall(ctx context.Context, ev ToolCallEvent) (*Block, map[string]any)
+	OnUsage(ctx context.Context, ev UsageEvent)
+	OnAgentSettled(ctx context.Context, ev SettledEvent)
+	OnInput(ctx context.Context, ev InputEvent) InputResult
+	OnResume(ctx context.Context, ev ResumeEvent) bool
+	OnSessionStart(ctx context.Context)
+	OnSessionReplaced(ctx context.Context, previous string)
+	ContainsVirtual(path string) bool
+	ReadVirtual(path string) ([]byte, error)
+	Describe() Description
+	Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate Update) (ToolResult, error)
+	RunCommand(ctx context.Context, name, args string) error
+	Close() error
+}
+
+// Block stops a tool call, with the reason the model is told.
+type Block = workflow.Block
+
+// SkillSource is where the host keeps the skills a session may read.
+type SkillSource interface {
+	SkillRoots() []string
+	SkillAllowlist() []string
+}
+
+// Update reports progress text while a tool runs.
+type Update func(text string)

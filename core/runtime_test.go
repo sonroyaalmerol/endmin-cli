@@ -17,29 +17,29 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 const failoverRunID = "run-abcdef"
 
-func primaryModelConfig(primary []string) func() (endmin.ModelConfig, error) {
-	return func() (endmin.ModelConfig, error) {
-		return endmin.ModelConfig{
+func primaryModelConfig(primary []string) func() (coding.ModelConfig, error) {
+	return func() (coding.ModelConfig, error) {
+		return coding.ModelConfig{
 			Roles: map[spec.Role][]string{spec.Primary: primary},
 		}, nil
 	}
 }
 
-func stageSpec(t *testing.T, stage int) endmin.NewSessionSpec {
+func stageSpec(t *testing.T, stage int) coding.NewSessionSpec {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{"id": failoverRunID, "stage": stage})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return endmin.NewSessionSpec{Entries: []endmin.Entry{{Type: endmin.MarkerType, Data: data}}}
+	return coding.NewSessionSpec{Entries: []coding.Entry{{Type: coding.MarkerType, Data: data}}}
 }
 
 func expectModel(t *testing.T, host *Host, want, what string) {
@@ -59,7 +59,7 @@ func TestNewSessionWalksPastARejectedStart(t *testing.T) {
 		})
 	})
 	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond, RejectModels: []string{"antigravity/gemini-4-ghost"}})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
 		t.Fatal(err)
 	}
 	expectModel(t, f.host, "antigravity/gemini-4-neon-low", "research")
@@ -76,7 +76,7 @@ func TestNewSessionExhaustsThePrimaryList(t *testing.T) {
 		})
 	})
 	f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond, NewSessionErr: "session start failed", NewSessionFail: 2})
-	_, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch))
+	_, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageResearch))
 	if err == nil {
 		t.Fatal("NewSession succeeded on an exhausted list")
 	}
@@ -109,10 +109,10 @@ func TestTurnFailoverRepromptsOnTheNextModel(t *testing.T) {
 			once.Do(func() { f.fake.SetScript(testkit.Script{Delay: 5 * time.Millisecond}) })
 		},
 	})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
 		t.Fatal(err)
 	}
-	f.host.SendUserMessage("continue the research", endmin.SendOpts{})
+	f.host.SendUserMessage("continue the research", coding.SendOpts{})
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 2 && f.host.IsIdle() }, "the failed prompt and the retry")
 	prompts := testkit.PromptTexts(f.fake.Prompts())
 	if prompts[1] != "continue the research" {
@@ -140,10 +140,10 @@ func TestTurnFailoverStopsWhenTheListIsExhausted(t *testing.T) {
 		Delay:         5 * time.Millisecond,
 		MessageChunks: []string{"resource_exhausted: quota exceeded"},
 	})
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
 		t.Fatal(err)
 	}
-	f.host.SendUserMessage("continue the research", endmin.SendOpts{})
+	f.host.SendUserMessage("continue the research", coding.SendOpts{})
 	testkit.WaitFor(t, 10*time.Second, func() bool { return len(f.fake.Prompts()) >= 2 && f.host.IsIdle() }, "the retry")
 	testkit.WaitFor(t, 5*time.Second, func() bool {
 		for _, notice := range log.notices() {
@@ -157,7 +157,7 @@ func TestTurnFailoverStopsWhenTheListIsExhausted(t *testing.T) {
 	if got := len(f.fake.Prompts()); got != 2 {
 		t.Fatalf("prompts = %d, want one retry only", got)
 	}
-	if got := f.host.LastAssistantStop(); got != endmin.StopReasonError {
+	if got := f.host.LastAssistantStop(); got != coding.StopReasonError {
 		t.Fatalf("last stop = %q, want the final error", got)
 	}
 }
@@ -170,12 +170,12 @@ func TestUnpinRestoresThePrimaryList(t *testing.T) {
 	if !f.host.PinModel("antigravity/gemini-4-carbon") {
 		t.Fatal("PinModel failed")
 	}
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageResearch)); err != nil {
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageResearch)); err != nil {
 		t.Fatal(err)
 	}
 	expectModel(t, f.host, "antigravity/gemini-4-carbon", "pinned stage")
 	f.host.UnpinModel()
-	if _, err := f.host.NewSession(t.Context(), stageSpec(t, endmin.StageDesign)); err != nil {
+	if _, err := f.host.NewSession(t.Context(), stageSpec(t, coding.StageDesign)); err != nil {
 		t.Fatal(err)
 	}
 	expectModel(t, f.host, "antigravity/gemini-4-neon-high", "unpinned stage")
@@ -363,8 +363,8 @@ func chatReply(content string, toolCall bool) string {
 	return `{"choices":[{"message":{"role":"assistant","content":` + string(encoded) + `,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a.go\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"total_tokens":7}}`
 }
 
-func workerConfig(url string) endmin.ModelConfig {
-	return endmin.ModelConfig{
+func workerConfig(url string) coding.ModelConfig {
+	return coding.ModelConfig{
 		Providers: map[string]spec.Provider{
 			"test": {BaseURL: url, Tools: spec.BoolPtr(true), JSONSchema: spec.BoolPtr(true)},
 		},
@@ -388,13 +388,13 @@ func TestHostCompleteRoundTrip(t *testing.T) {
 	if key != "env-secret" {
 		t.Fatalf("key = %q", key)
 	}
-	if _, err := fx.host.APIKey(context.Background(), endmin.DriverProvider); !errors.Is(err, ErrUnsupported) {
+	if _, err := fx.host.APIKey(context.Background(), coding.DriverProvider); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("driver key err = %v, want ErrUnsupported", err)
 	}
-	response, err := fx.host.Complete(context.Background(), endmin.CompleteRequest{
-		Model:        endmin.ModelRef{Provider: "test", ID: "worker-model"},
+	response, err := fx.host.Complete(context.Background(), coding.CompleteRequest{
+		Model:        coding.ModelRef{Provider: "test", ID: "worker-model"},
 		SystemPrompt: "be brief",
-		Messages:     []endmin.Message{{Role: "user", Content: "hello"}},
+		Messages:     []coding.Message{{Role: "user", Content: "hello"}},
 		MaxTokens:    256,
 		Tools:        []spec.ToolSpec{{Name: "read", Parameters: json.RawMessage(`{"type":"object"}`)}},
 		ToolChoice:   &spec.ToolChoice{Type: "function", Name: "read"},
@@ -429,7 +429,7 @@ func TestHostCompleteRoundTrip(t *testing.T) {
 	if choice["type"] != "function" {
 		t.Fatalf("tool_choice = %v", request["tool_choice"])
 	}
-	if _, err := fx.host.Complete(context.Background(), endmin.CompleteRequest{Model: endmin.ModelRef{Provider: endmin.DriverProvider, ID: "x"}}); !errors.Is(err, ErrUnsupported) {
+	if _, err := fx.host.Complete(context.Background(), coding.CompleteRequest{Model: coding.ModelRef{Provider: coding.DriverProvider, ID: "x"}}); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("driver completion err = %v, want ErrUnsupported", err)
 	}
 }
@@ -443,11 +443,11 @@ func TestHostCompleteMapsAnEmptyReplyToAnError(t *testing.T) {
 		opts.AgentDir = t.TempDir()
 		opts.Models = workerConfig(srv.URL)
 	})
-	response, err := fx.host.Complete(context.Background(), endmin.CompleteRequest{Model: endmin.ModelRef{Provider: "test", ID: "worker-model"}})
+	response, err := fx.host.Complete(context.Background(), coding.CompleteRequest{Model: coding.ModelRef{Provider: "test", ID: "worker-model"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.StopReason != endmin.StopReasonError || response.ErrorMessage == "" {
+	if response.StopReason != coding.StopReasonError || response.ErrorMessage == "" {
 		t.Fatalf("response = %+v", response)
 	}
 }
@@ -526,7 +526,7 @@ func TestHostUsesTheInjectedModelConfigAndSecrets(t *testing.T) {
 	cfg := workerConfig(srv.URL)
 	fx := newFixture(t, func(opts *Options) {
 		opts.AgentDir = t.TempDir()
-		opts.ModelConfig = func() (endmin.ModelConfig, error) {
+		opts.ModelConfig = func() (coding.ModelConfig, error) {
 			return cfg, nil
 		}
 		opts.Secrets = stubSecrets{"provider/test": "db-secret"}

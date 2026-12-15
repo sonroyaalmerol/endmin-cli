@@ -15,11 +15,11 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 type widgetLog struct {
@@ -277,7 +277,7 @@ func TestBridgeToolSurface(t *testing.T) {
 			t.Fatalf("bridge tools %v lack the workspace tool %q", want, name)
 		}
 	}
-	for _, name := range endmin.ExposedToolNames() {
+	for _, name := range coding.ExposedToolNames() {
 		if !slices.Contains(want, name) {
 			t.Fatalf("bridge tools %v lack the engine tool %q", want, name)
 		}
@@ -297,7 +297,7 @@ func TestBridgeToolSurface(t *testing.T) {
 	if got := names(); !slices.Equal(got, wantList) {
 		t.Fatalf("tools/list = %v, want %v", got, wantList)
 	}
-	f.host.setEntries(stageEntries(endmin.StageResearch))
+	f.host.setEntries(stageEntries(coding.StageResearch))
 	f.host.SetActive([]string{llm.ReadToolName})
 	if got := names(); !slices.Equal(got, wantList) {
 		t.Fatalf("tools/list in a strict stage = %v, want %v", got, wantList)
@@ -379,7 +379,7 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 func TestWorkspaceBridgeStageGating(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	host.setEntries(stageEntries(endmin.StageResearch))
+	host.setEntries(stageEntries(coding.StageResearch))
 	call := func(tool string, args map[string]any) (string, bool) {
 		t.Helper()
 		result, err := callBridgeTool(t, host, tool, args)
@@ -397,7 +397,7 @@ func TestWorkspaceBridgeStageGating(t *testing.T) {
 	if text, isErr := call(llm.BashToolName, map[string]any{"command": "true"}); !isErr || !strings.Contains(text, ErrPolicyReject.Error()) {
 		t.Fatalf("bash in research = %q (error %v)", text, isErr)
 	}
-	host.setEntries(stageEntries(endmin.StageExecute))
+	host.setEntries(stageEntries(coding.StageExecute))
 	if text, isErr := call(llm.BashToolName, map[string]any{"command": "printf bridge"}); isErr || !strings.Contains(text, "bridge") {
 		t.Fatalf("bash in execute = %q (error %v)", text, isErr)
 	}

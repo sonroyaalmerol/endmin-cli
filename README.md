@@ -59,8 +59,10 @@ Every flag overrides its setting for one process only; the settings database sta
 - `acp` — ACP transport, types, client handlers and process hosting.
 - `agent` — per-session runtimes and backends (`acp`, `agy`, in-process `api`): prompt lifecycle, event bus, permission policy chain, file access confinement.
 - `core` — public embeddable API and workflow host: runs, events, steering, follow-ups, permissions, stage policy, the JSON-RPC stdio server.
-- `internal/endmin` — the workflow engine: tools, commands, stage transitions, the output judge, and the discovery, implementation and refine workers.
-- `internal/endmin/workflow` — run store, virtual file system, stage contracts and prompts, checks and code graph.
+- `internal/workflow` — the runtime every workflow type shares: run store, virtual file system, checks and code graph.
+- `internal/workflow/adapter` — the contract between the host and a workflow type: `Type`, `Deps` and the `Driver` the host talks to.
+- `internal/workflow/stages/*` — reusable stages (`research`, `design`, `plan`, `execute`), each with its name, handoff file and contract.
+- `internal/workflow/coding` — the coding workflow: Research → Design → Plan → Execute over a Git repository. Its engine owns the tools, commands, stage transitions, the output judge, the discovery, implementation and refine workers, the worker briefs and the routing prompt.
 - `internal/memory` — persistent user and repo memory: curated instructions and rules, an auto-learned topic index, the run journal and its consolidator, and the compaction-surviving renderer.
 - `internal/spec` — stage graph, schemas, model config and ports. Standard library only.
 - `internal/llm` — in-process OpenAI-compatible and Anthropic clients, worker tools, failover and the MCP server.
@@ -69,7 +71,9 @@ Every flag overrides its setting for one process only; the settings database sta
 - `internal/tui`, `internal/webui` — the terminal and web frontends.
 - `cmd/endmin-cli`, `cmd/endmin-web` — the two binaries.
 
-`internal/spec` is a stdlib-only leaf. `acp` depends only on `internal/base`; `agent` never imports the engine, and only `core` imports `internal/endmin`.
+`internal/spec` is a stdlib-only leaf. `acp` depends only on `internal/base`; `agent` never imports a workflow type, and only `core` imports `internal/workflow/coding`, through the one registry line in `core/core.go`.
+
+**Adding a workflow type.** A new type, such as a sysadmin or R&D workflow, is a package under `internal/workflow` whose `Type()` returns an `adapter.Type`: a name, a routing prompt, a contract tree built with `workflow.ContractFS` from the stages it reuses and its own worker briefs, and a `New` that builds its `adapter.Driver`. Add it to `builtinTypes` in `core/core.go`, and it is selectable with the `default.workflow` setting or a task's `workflowType`. The run store and run state still assume the four standard stages, in that order; a type with a different sequence needs those generalised first.
 
 ## Providers & Configuration
 
@@ -106,7 +110,7 @@ An API key resolves in this order: the provider's `apiKeyEnv`, then `<PROVIDER>_
 
 Every output is capped at 16 KiB, must be valid UTF-8, and must not be a tool transcript in place of prose. A `fast` research handoff skips Design and Plan and runs Execute under a circuit breaker on context pressure, tool turns and spend.
 
-- **Virtual workflow store.** Run files and stage contracts are keys in an embedded store, not files on disk: `workflow.Open(<agentDir>)` opens `<agentDir>/workflow-store.db` and serves it as a standard-library `vfs.FS` rooted at `<agentDir>/workflows/workflow`. The contracts come read-only from `internal/endmin/workflow`. `workflow-locks` and `workflow-logs` stay on disk.
+- **Virtual workflow store.** Run files and stage contracts are keys in an embedded store, not files on disk: `workflow.Open(<agentDir>, contracts)` opens `<agentDir>/workflow-store.db` and serves it as a standard-library `vfs.FS` rooted at `<agentDir>/workflows/workflow`. The contracts come read-only from the workflow type: its stage packages and worker briefs. `workflow-locks` and `workflow-logs` stay on disk.
 - **Governance.** Prompts originate only in the engine. The permission chain is `StagePolicy` → extension policies → `WithPolicy` → frontend `RespondPermission`; a frontend that does not answer in time is treated as a reject and cancellation always wins. `StagePolicy` rejects tools inactive in the stage, rejects writes, deletes, moves and command execution outside Execute, and rejects paths outside the working directory plus additional directories. Inbound `steer` text is queued in FIFO order and delivered between tool rounds when the active agent supports mid-turn steering, otherwise when the turn settles; `follow_up` is delivered after all pending work; the `queue.steeringMode` and `queue.followUpMode` settings choose one-at-a-time or all-at-once delivery; `abort` sends ACP `session/cancel`, returns queued user messages to the frontend, resolves pending permissions as cancelled and kills the process once the cancel grace expires.
 - **Verification and memory.** `workflow_check` runs only detected project checks — `go.mod`, `package.json` scripts, `Cargo.toml` and `Makefile`/`Taskfile.yml` targets — or the array in `<cwd>/.endmin/checks.json`; it never accepts free-form commands. Outside Execute it runs in a detached worktree at HEAD, and in Execute it executes in the working tree and diffs against a cached baseline (`new`, `pre-existing`, `fixed`, `flaky`).
 - **Persistent memory.** Curated instructions and path-scoped rules, an auto-learned topic index and a journal of finished runs live in `<agentDir>/memory.db` — one file, never inside the project — and are injected as a `<persistent-memory>` block in the session system prompt, so compaction cannot drop them. `memory_read` works in every stage and every worker; `memory_write` is Execute-only and writes outside the repository. When three runs have finished and an hour has passed, or the journal outgrew its cap, a background pass folds the journal into topics without touching curated memory.

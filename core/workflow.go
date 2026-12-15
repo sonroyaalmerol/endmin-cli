@@ -19,10 +19,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 const (
@@ -33,8 +34,6 @@ const (
 	BridgeServerURL  = "workflow"
 	BridgeSocketArg  = "--socket"
 	BridgeSubcommand = "mcp-bridge"
-
-	SystemPromptAsset = "prompts/endmin.md"
 
 	ProviderName = "Antigravity"
 )
@@ -56,12 +55,12 @@ var (
 )
 
 var commandNames = map[string]bool{
-	endmin.CmdWorkflow:         true,
-	endmin.CmdWorkflowBegin:    true,
-	endmin.CmdWorkflowNext:     true,
-	endmin.CmdWorkflowPause:    true,
-	endmin.CmdWorkflowContinue: true,
-	endmin.CmdWorkflowOverride: true,
+	coding.CmdWorkflow:         true,
+	coding.CmdWorkflowBegin:    true,
+	coding.CmdWorkflowNext:     true,
+	coding.CmdWorkflowPause:    true,
+	coding.CmdWorkflowContinue: true,
+	coding.CmdWorkflowOverride: true,
 }
 
 type BridgeCommand struct {
@@ -100,13 +99,13 @@ type Options struct {
 	Logger       *slog.Logger
 	Events       EventSink
 	Policies     []agent.PermissionPolicy
-	Runner       endmin.Runner
-	Doer         endmin.Doer
+	Runner       coding.Runner
+	Doer         coding.Doer
 	Env          []string
-	Models       endmin.ModelConfig
-	ModelConfig  func() (endmin.ModelConfig, error)
+	Models       coding.ModelConfig
+	ModelConfig  func() (coding.ModelConfig, error)
 	Secrets      llm.SecretSource
-	Skills       endmin.SkillSource
+	Skills       coding.SkillSource
 	Web          *llm.WebClient
 	Runnable     llm.FailoverRunnable
 	// Memory overrides the persistent memory store opened by the host. Tests and
@@ -124,13 +123,13 @@ type Options struct {
 
 type HostResume struct {
 	SessionID   string
-	Entries     []endmin.Entry
+	Entries     []coding.Entry
 	Interrupted bool
 }
 
 type Snapshot struct {
 	SessionID    string
-	Entries      []endmin.Entry
+	Entries      []coding.Entry
 	Stage        int
 	Live         bool
 	Model        string
@@ -230,7 +229,7 @@ type Host struct {
 }
 
 var (
-	_ endmin.Host            = (*Host)(nil)
+	_ coding.Host            = (*Host)(nil)
 	_ agent.PermissionPolicy = (*StagePolicy)(nil)
 )
 
@@ -283,8 +282,8 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 			return nil, err
 		}
 		opts.Models = models
-	} else if reflect.DeepEqual(opts.Models, endmin.ModelConfig{}) {
-		models, err := endmin.Load(opts.AgentDir, nil)
+	} else if reflect.DeepEqual(opts.Models, coding.ModelConfig{}) {
+		models, err := coding.Load(opts.AgentDir, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -334,20 +333,29 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	}
 	host.passthrough = newPassthrough(host, client)
 	if host.systemPrompt == "" {
-		prompt, err := wt.SystemPrompt()
-		if err != nil {
-			host.log.Warn("workflow: system prompt", "error", err)
-		} else {
-			host.systemPrompt = prompt
-		}
+		host.systemPrompt = wt.Prompt
 	}
 	desc := wt.Describe(opts.Models)
-	host.tools.known, host.tools.active = endmin.ToolSets(desc)
+	host.tools.known, host.tools.active = coding.ToolSets(desc)
 	host.bridge, err = newBridge(ctx, host)
 	if err != nil {
 		return nil, err
 	}
-	host.driver, err = wt.New(host, opts)
+	host.driver, err = wt.New(adapter.Deps{
+		Host:     host,
+		Runner:   opts.Runner,
+		Doer:     opts.Doer,
+		AgentDir: opts.AgentDir,
+		Models:   opts.Models,
+		Secrets:  opts.Secrets,
+		Skills:   opts.Skills,
+		Env:      opts.Env,
+		Registry: opts.Registry,
+		Memory:   host.memoryStore(),
+		Events: func(kind string, data any) {
+			host.emit(EventType(kind), host.SessionID(), data)
+		},
+	})
 	if err != nil {
 		return nil, errors.Join(err, host.bridge.close(ctx))
 	}
@@ -358,7 +366,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		host.attach(rt, opts.AgentProfile)
 	}
 	host.driverCtx, host.driverCancel = context.WithCancel(ctx)
-	spec := endmin.NewSessionSpec{}
+	spec := coding.NewSessionSpec{}
 	if opts.Resume != nil {
 		spec.Entries = opts.Resume.Entries
 		spec.ResumeID = opts.Resume.SessionID
@@ -420,7 +428,7 @@ func (h *Host) ReadFile(path string) ([]byte, error) {
 	return h.driver.ReadVirtual(path)
 }
 
-func (h *Host) describe() endmin.Description {
+func (h *Host) describe() coding.Description {
 	return h.driver.Describe()
 }
 
@@ -429,7 +437,7 @@ func (h *Host) Start(task string) error {
 	if text == "" {
 		return ErrEmptyTask
 	}
-	h.enqueue(queueItem{command: endmin.CmdWorkflow, args: text})
+	h.enqueue(queueItem{command: coding.CmdWorkflow, args: text})
 	return nil
 }
 
@@ -440,27 +448,27 @@ func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	res := h.driver.OnInput(ctx, endmin.InputEvent{Text: text, Source: "rpc"})
+	res := h.driver.OnInput(ctx, coding.InputEvent{Text: text, Source: "rpc"})
 	switch res.Action {
-	case endmin.InputHandled:
+	case coding.InputHandled:
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
 		if res.SendAfter != nil {
 			h.sendInput(res.SendAfter.Text, res.SendAfter.Opts, false)
 		}
-	case endmin.InputTransform:
-		opts := endmin.SendOpts{DeliverAs: deliverAs}
+	case coding.InputTransform:
+		opts := coding.SendOpts{DeliverAs: deliverAs}
 		if res.SendAfter != nil {
 			opts = res.SendAfter.Opts
 		}
 		h.sendInput(res.Text, opts, true)
 	default:
-		h.sendInput(text, endmin.SendOpts{DeliverAs: deliverAs}, true)
+		h.sendInput(text, coding.SendOpts{DeliverAs: deliverAs}, true)
 	}
 	return nil
 }
 
 func kindForDeliverAs(deliverAs string) string {
-	if deliverAs == endmin.DeliverAsSteer {
+	if deliverAs == coding.DeliverAsSteer {
 		return "steer"
 	}
 	if deliverAs == "followUp" {
@@ -479,9 +487,9 @@ func itemKind(item queueItem) string {
 	return "prompt"
 }
 
-func (h *Host) sendInput(text string, opts endmin.SendOpts, user bool) {
+func (h *Host) sendInput(text string, opts coding.SendOpts, user bool) {
 	h.queue.recordSent(text)
-	item := queueItem{text: text, steer: opts.DeliverAs == endmin.DeliverAsSteer, user: user, followUp: user && opts.DeliverAs != endmin.DeliverAsSteer}
+	item := queueItem{text: text, steer: opts.DeliverAs == coding.DeliverAsSteer, user: user, followUp: user && opts.DeliverAs != coding.DeliverAsSteer}
 	if !user {
 		h.enqueue(item)
 		return
@@ -763,7 +771,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	if h.queue.takeAborted() {
 		h.endPrompt()
 		if ctx.Err() == nil {
-			h.driver.OnAgentSettled(ctx, endmin.SettledEvent{Aborted: true})
+			h.driver.OnAgentSettled(ctx, coding.SettledEvent{Aborted: true})
 		}
 		return nil
 	}
@@ -827,7 +835,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	h.endPrompt()
 	h.enqueueNotice(ctx)
 	if ctx.Err() == nil && !h.hasPendingPrompt() {
-		h.driver.OnAgentSettled(ctx, endmin.SettledEvent{Aborted: aborted})
+		h.driver.OnAgentSettled(ctx, coding.SettledEvent{Aborted: aborted})
 	}
 	h.maybeConsolidateMemory()
 	return nil
@@ -844,7 +852,7 @@ func turnFailoverReady(ctx context.Context, session *agent.Session, promptErr er
 	if ctx.Err() != nil {
 		return false
 	}
-	if promptErr == nil && reason != endmin.StopReasonError {
+	if promptErr == nil && reason != coding.StopReasonError {
 		return false
 	}
 	if session.State() == agent.StateFailed {
@@ -882,7 +890,7 @@ func (h *Host) switchSession(ctx context.Context, next, reason string) (*agent.S
 	h.Notify(LevelWarning, fmt.Sprintf("%s: switching %s → %s (%s; moving to the %s driver)", stageTitle(stage, live), from, next, reason, hr.label()))
 	h.sess.setForceFirst(next)
 	previous := current.ID()
-	if _, err := h.NewSession(ctx, endmin.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
+	if _, err := h.NewSession(ctx, coding.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
 		return nil, err
 	}
 	h.sessionReplaced(ctx, previous)
@@ -910,7 +918,7 @@ func (h *Host) switchPrompt(original string) string {
 func (h *Host) replaceFailedSession(ctx context.Context) (*agent.Session, error) {
 	previous := h.SessionID()
 	h.emitError(previous, "previous session ended after cancel timeout; continuing in a new session")
-	if _, err := h.NewSession(ctx, endmin.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
+	if _, err := h.NewSession(ctx, coding.NewSessionSpec{Entries: h.sess.entriesCopy()}); err != nil {
 		return nil, fmt.Errorf("session ended after cancel timeout; start a new run: %w", err)
 	}
 	h.sessionReplaced(ctx, previous)
@@ -941,27 +949,27 @@ func (h *Host) cancelActive() error {
 func mapStop(stop acp.StopReason, err error, message string, terminate, violation bool) string {
 	switch {
 	case err != nil:
-		return endmin.StopReasonError
+		return coding.StopReasonError
 	case violation:
-		return endmin.StopReasonError
+		return coding.StopReasonError
 	case message != "":
-		return endmin.StopReasonError
+		return coding.StopReasonError
 	}
 	switch stop {
 	case acp.StopCancelled:
 		if terminate {
 			return "stop"
 		}
-		return endmin.StopReasonAborted
+		return coding.StopReasonAborted
 	case acp.StopMaxTokens, acp.StopMaxTurnRequests:
 		return "length"
 	case acp.StopRefusal:
-		return endmin.StopReasonError
+		return coding.StopReasonError
 	}
 	return "stop"
 }
 
-func (h *Host) setEntries(entries []endmin.Entry) (int, bool) {
+func (h *Host) setEntries(entries []coding.Entry) (int, bool) {
 	stage, live := stageOf(entries)
 	h.sess.store(entries, stage, live)
 	h.emit(EventStageUpdate, h.SessionID(), map[string]any{"stage": stage, "name": stageLabel(stage, live), "live": live})
@@ -1038,9 +1046,9 @@ const (
 	EventQueueUpdate     EventType = "queue_update"
 	EventQueueRestored   EventType = "queue_restored"
 	EventUserMessage     EventType = "user_message"
-	EventOutputRejected  EventType = endmin.EventOutputRejected
-	EventOutputAccepted  EventType = endmin.EventOutputAccepted
-	EventVerdict         EventType = endmin.EventVerdict
+	EventOutputRejected  EventType = coding.EventOutputRejected
+	EventOutputAccepted  EventType = coding.EventOutputAccepted
+	EventVerdict         EventType = coding.EventVerdict
 )
 
 func (h *Host) Resume() error {
@@ -1062,10 +1070,10 @@ func (h *Host) resumeRun(ctx context.Context) error {
 		h.Notify(LevelWarning, "could not reattach the agent session; continuing in a new one")
 	}
 	before := h.SessionID()
-	cont := h.driver.OnResume(ctx, endmin.ResumeEvent{Reattached: h.resume.reattached, Interrupted: h.resume.interrupted})
+	cont := h.driver.OnResume(ctx, coding.ResumeEvent{Reattached: h.resume.reattached, Interrupted: h.resume.interrupted})
 	if cont {
-		if _, ok := endmin.StageMarker(h); ok {
-			h.SendUserMessage(continuationPrompt, endmin.SendOpts{})
+		if _, ok := coding.StageMarker(h); ok {
+			h.SendUserMessage(continuationPrompt, coding.SendOpts{})
 		} else {
 			h.Notify(LevelInfo, "previous turn was interrupted; send a message to continue")
 		}
@@ -1127,18 +1135,18 @@ func fromResume(resume *Resume) *HostResume {
 	}
 }
 
-func toEntries(entries []Entry) []endmin.Entry {
+func toEntries(entries []Entry) []coding.Entry {
 	if entries == nil {
 		return nil
 	}
-	out := make([]endmin.Entry, 0, len(entries))
+	out := make([]coding.Entry, 0, len(entries))
 	for _, entry := range entries {
-		out = append(out, endmin.Entry{Type: entry.Type, Data: entry.Data})
+		out = append(out, coding.Entry{Type: entry.Type, Data: entry.Data})
 	}
 	return out
 }
 
-func fromEntries(entries []endmin.Entry) []Entry {
+func fromEntries(entries []coding.Entry) []Entry {
 	if entries == nil {
 		return nil
 	}
@@ -1149,13 +1157,13 @@ func fromEntries(entries []endmin.Entry) []Entry {
 	return out
 }
 
-func markerRunID(entries []endmin.Entry) string {
+func markerRunID(entries []coding.Entry) string {
 	type rawMarker struct {
 		ID    *string `json:"id"`
 		Stage *int    `json:"stage"`
 	}
 	for _, entry := range slices.Backward(entries) {
-		if entry.Type != endmin.MarkerType {
+		if entry.Type != coding.MarkerType {
 			continue
 		}
 		var marker rawMarker
@@ -1256,7 +1264,7 @@ func (h *Host) SetWidget(key string, lines []string) {
 }
 
 // WorkerActivity streams one live step of a worker run to the UI.
-func (h *Host) WorkerActivity(activity endmin.WorkerActivity) {
+func (h *Host) WorkerActivity(activity coding.WorkerActivity) {
 	h.emit(EventWorkerActivity, h.SessionID(), activity)
 }
 

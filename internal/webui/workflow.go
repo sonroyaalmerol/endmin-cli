@@ -6,8 +6,9 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"io"
 	"io/fs"
 	"mime"
@@ -31,7 +32,13 @@ func openWorkflowStore(agentDir string) (workflow.Store, error) {
 	if dir == "" {
 		return workflow.Store{}, errWorkflowNoAgentDir
 	}
-	return workflow.Open(dir)
+	// The store is shared by every workflow type; inspect it with the
+	// contracts of the default one.
+	wt, err := core.LookupType(core.DefaultType)
+	if err != nil {
+		return workflow.Store{}, err
+	}
+	return workflow.Open(dir, wt.Contracts)
 }
 
 func workflowStoreMessage(err error) string {

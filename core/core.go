@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -19,11 +18,11 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 const (
@@ -431,7 +430,7 @@ func (c *Core) runner() Runner {
 	// mutating the process PATH.
 	if agyPath := strings.TrimSpace(c.opts.agyPath); agyPath != "" {
 		if base == nil {
-			base = endmin.ExecRunner{}
+			base = coding.ExecRunner{}
 		}
 		return agyPathRunner{base: base, agyPath: agyPath}
 	}
@@ -445,7 +444,7 @@ type agyPathRunner struct {
 	agyPath string
 }
 
-func (r agyPathRunner) Run(ctx context.Context, name string, args []string, opts endmin.RunOpts, onLine func(string)) (endmin.Result, error) {
+func (r agyPathRunner) Run(ctx context.Context, name string, args []string, opts coding.RunOpts, onLine func(string)) (coding.Result, error) {
 	if name == "agy" {
 		name = r.agyPath
 	}
@@ -459,9 +458,9 @@ func (c *Core) AgyCatalog() *spec.AgyCatalog {
 	c.agyCatalogOnce.Do(func() {
 		runner := c.runner()
 		if runner == nil {
-			runner = endmin.ExecRunner{}
+			runner = coding.ExecRunner{}
 		}
-		c.agyCatalog = endmin.NewAgyCatalog(runner)
+		c.agyCatalog = coding.NewAgyCatalog(runner)
 	})
 	return c.agyCatalog
 }
@@ -1282,38 +1281,24 @@ func WithDoer(doer Doer) Option {
 	return func(o *options) { o.doer = doer }
 }
 
-type Driver interface {
-	OnToolCall(ctx context.Context, ev endmin.ToolCallEvent) (*endmin.Block, map[string]any)
-	OnUsage(ctx context.Context, ev endmin.UsageEvent)
-	OnAgentSettled(ctx context.Context, ev endmin.SettledEvent)
-	OnInput(ctx context.Context, ev endmin.InputEvent) endmin.InputResult
-	OnResume(ctx context.Context, ev endmin.ResumeEvent) bool
-	OnSessionStart(ctx context.Context)
-	OnSessionReplaced(ctx context.Context, previous string)
-	ContainsVirtual(path string) bool
-	ReadVirtual(path string) ([]byte, error)
-	Describe() endmin.Description
-	Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate endmin.Update) (endmin.ToolResult, error)
-	RunCommand(ctx context.Context, name, args string) error
-	Close() error
-}
+// Driver is the workflow type running a session; see adapter.Driver.
+type Driver = adapter.Driver
 
-type Type struct {
-	Name         string
-	Title        string
-	SystemPrompt func() (string, error)
-	Describe     func(endmin.ModelConfig) endmin.Description
-	New          func(*Host, Options) (Driver, error)
-}
+// Type is a workflow type the host can run; see adapter.Type.
+type Type = adapter.Type
 
 const (
-	TypeCoding  = "coding"
+	TypeCoding  = coding.Name
 	DefaultType = TypeCoding
 )
 
 var ErrUnknownType = errors.New("workflow: unknown workflow type")
 
-var builtinTypes = []Type{codingType()}
+// builtinTypes lists every workflow type the host can run. A new workflow
+// type is a package under internal/workflow that returns an adapter.Type;
+// adding it here makes it selectable with the default.workflow setting or a
+// task's workflowType.
+var builtinTypes = []Type{coding.Type()}
 
 func NormalizeType(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))
@@ -1337,40 +1322,6 @@ func Types() []Type {
 	return slices.Clone(builtinTypes)
 }
 
-var _ Driver = (*endmin.Engine)(nil)
-
-func codingType() Type {
-	return Type{
-		Name:  TypeCoding,
-		Title: "Coding",
-		SystemPrompt: func() (string, error) {
-			data, err := fs.ReadFile(workflow.AssetFiles(), SystemPromptAsset)
-			if err != nil {
-				return "", err
-			}
-			return string(data), nil
-		},
-		Describe: endmin.Describe,
-		New: func(host *Host, opts Options) (Driver, error) {
-			judge := llm.NewScopeChecker(opts.Models, host)
-			return endmin.New(host, opts.Runner, opts.Doer, endmin.Config{
-				AgentDir:  opts.AgentDir,
-				Models:    opts.Models,
-				Secrets:   opts.Secrets,
-				Skills:    opts.Skills,
-				Env:       opts.Env,
-				Registry:  opts.Registry,
-				Scope:     judge,
-				ScopeTurn: judge,
-				Memory:    host.memoryStore(),
-				Events: func(kind string, data any) {
-					host.emit(EventType(kind), host.SessionID(), data)
-				},
-			}), nil
-		},
-	}
-}
-
 const (
 	ModeDefault     = "default"
 	ModePlan        = "plan"
@@ -1381,14 +1332,14 @@ func modeForStage(stage int, live bool) string {
 	if !live {
 		return ModeDefault
 	}
-	if stage < endmin.StageExecute {
+	if stage < coding.StageExecute {
 		return ModePlan
 	}
 	return ModeDefault
 }
 
-func stageOf(entries []endmin.Entry) (int, bool) {
-	marker, ok := endmin.StageMarker(entrySet(entries))
+func stageOf(entries []coding.Entry) (int, bool) {
+	marker, ok := coding.StageMarker(entrySet(entries))
 	if !ok {
 		return 0, false
 	}
@@ -1400,19 +1351,19 @@ func stageLabel(stage int, live bool) string {
 		return ""
 	}
 	switch stage {
-	case endmin.StageResearch:
+	case coding.StageResearch:
 		return "research"
-	case endmin.StageDesign:
+	case coding.StageDesign:
 		return "design"
-	case endmin.StagePlan:
+	case coding.StagePlan:
 		return "plan"
-	case endmin.StageExecute:
+	case coding.StageExecute:
 		return "execute"
 	}
 	return ""
 }
 
-type entrySet []endmin.Entry
+type entrySet []coding.Entry
 
 func (e entrySet) CustomEntries(customType string) []json.RawMessage {
 	var out []json.RawMessage

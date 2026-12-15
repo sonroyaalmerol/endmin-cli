@@ -1,0 +1,942 @@
+package coding
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+)
+
+type Config struct {
+	AgentDir  string
+	Models    spec.ModelConfig
+	Secrets   llm.SecretSource
+	Skills    SkillSource
+	Events    func(kind string, data any)
+	Scope     ScopeJudge
+	ScopeTurn ScopeTurn
+	// Memory is the persistent user and repo memory store, opened by the host
+	// under the agent directory. A nil store degrades every memory tool to a
+	// clean error instead of failing the session.
+	Memory   *memory.Store
+	Env      []string
+	Registry *agent.BackendRegistry
+}
+
+type ScopeJudge interface {
+	Judge(ctx context.Context, task string, o spec.StageOutput) (spec.Verdict, string, error)
+}
+
+type ScopeTurn interface {
+	Turn(ctx context.Context, stage, contract, summary string) (bool, string, error)
+}
+
+type queuedTask struct {
+	Task      string
+	SessionID string
+	Stage     int
+	Context   *string
+}
+
+type Engine struct {
+	host     spec.Host
+	runner   Runner
+	cfg      Config
+	agentDir string
+	store    workflow.Store
+	discover *DiscoverWorker
+	impl     *ImplementWorker
+	ledger   *llm.FailoverLedger
+
+	mu             sync.Mutex
+	fastWindowMu   sync.Mutex
+	scopeMu        sync.Mutex
+	queued         *queuedTask
+	handoffReady   string
+	handoffRejects map[string]int
+	baseTools      []string
+	adhoc          map[string]struct{}
+	baselines      map[string]workflow.CheckReport
+	scopeTurns     map[string]*scopeTurnState
+}
+
+func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
+	agentDir := cfg.AgentDir
+	if agentDir == "" && host != nil {
+		agentDir = host.AgentDir()
+	}
+	if runner == nil {
+		runner = ExecRunner{}
+	}
+	if doer == nil {
+		doer = llm.DefaultDoer()
+	}
+	deps := Deps{
+		Host:     host,
+		Runner:   runner,
+		Doer:     doer,
+		Store:    workflow.New(agentDir, Contracts()),
+		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, Skills: cfg.Skills, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
+		Agy:      NewAgyCatalog(runner),
+		Loop:     NewReviewLoop(),
+		Registry: cfg.Registry,
+		Memory:   cfg.Memory,
+	}
+	return &Engine{
+		host:           host,
+		runner:         runner,
+		cfg:            cfg,
+		agentDir:       agentDir,
+		store:          deps.Store,
+		discover:       NewDiscoverWorker(deps),
+		impl:           NewImplementWorker(deps),
+		ledger:         llm.NewFailoverLedger(nil),
+		handoffRejects: map[string]int{},
+		baselines:      map[string]workflow.CheckReport{},
+	}
+}
+
+func Describe(models spec.ModelConfig) Description {
+	return Description{Tools: toolSpecs(models), Commands: commandSpecs()}
+}
+
+func (e *Engine) Describe() Description {
+	desc := Describe(e.cfg.Models)
+	marker, live := e.liveMarker()
+	if !live {
+		return desc
+	}
+	schema, ok := spec.LookupSchema(stageID(marker.Stage))
+	if !ok {
+		return desc
+	}
+	desc.Tools = slices.Clone(desc.Tools)
+	for i, spec := range desc.Tools {
+		if spec.Name != ToolWorkflowHandoff {
+			continue
+		}
+		desc.Tools[i].Parameters = handoffSchema(schema.OutcomeEnum())
+	}
+	return desc
+}
+
+func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate Update) (ToolResult, error) {
+	switch tool {
+	case ToolWorkflowStart:
+		return e.workflowStart(ctx, params)
+	case ToolWorkflowControl:
+		return e.workflowControl(ctx, params)
+	case ToolWorkflowHandoff:
+		return e.workflowHandoff(ctx, params)
+	case ToolWorkflowRead:
+		return e.workflowRead(params)
+	case ToolWorkflowHandoffRead:
+		return e.workflowHandoffRead(params)
+	case ToolWorkflowLs:
+		return e.workflowLs(params)
+	case ToolWorkflowGrep:
+		return e.workflowGrep(ctx, params)
+	case ToolWorkflowCheck:
+		return e.workflowCheck(ctx, params)
+	case ToolWorkflowEvidence:
+		return e.workflowEvidence(ctx, params)
+	case ToolMemoryRead:
+		return e.memoryRead(params)
+	case ToolMemoryWrite:
+		return e.memoryWrite(ctx, params)
+	case ToolGetSymbols:
+		return e.getSymbols(ctx, params)
+	case ToolCodeSymbols:
+		return e.codeSymbols(ctx, params)
+	case ToolCodeDefinition:
+		return e.codeDefinition(ctx, params)
+	case ToolCodeCallers:
+		return e.codeCallers(ctx, params)
+	case ToolCodeCallees:
+		return e.codeCallees(ctx, params)
+	case ToolCodeImpact:
+		return e.codeImpact(ctx, params)
+	case ToolDiscoverWorkerName:
+		var p DiscoverParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return ToolResult{}, err
+		}
+		if reviewWorkerCall(p) {
+			p.Evidence = e.reviewEvidenceFor(ctx, p.RunID)
+		}
+		res, err := e.discover.Execute(ctx, p, onUpdate)
+		if err != nil || res.IsError {
+			e.recordScoutFailure(p.RunID)
+		}
+		return res, err
+	case ToolImplementWorkerName:
+		var p ImplementParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return ToolResult{}, err
+		}
+		if p.RunID == "" {
+			if marker, live := e.liveMarker(); live {
+				p.RunID = marker.ID
+			}
+		}
+		res, err := e.impl.Execute(ctx, p, onUpdate)
+		if calls, ok := e.recordImplementResult(p.RunID, err != nil || res.IsError); ok && err == nil {
+			res.Text += fmt.Sprintf(workflow.ImplementBudgetFmt, calls, workflow.MaxImplementCalls)
+		}
+		return res, err
+	case ToolRefineWorkerName:
+		var p RefineParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return ToolResult{}, err
+		}
+		if p.RunID == "" {
+			if marker, live := e.liveMarker(); live {
+				p.RunID = marker.ID
+			}
+		}
+		res, err := e.impl.Refine(ctx, p, onUpdate)
+		e.recordImplementResult(p.RunID, err != nil || res.IsError)
+		return res, err
+	}
+	return ToolResult{}, fmt.Errorf(ErrUnknownToolFmt, tool)
+}
+
+func (e *Engine) RunCommand(ctx context.Context, name, args string) error {
+	switch name {
+	case CmdWorkflow:
+		return e.cmdWorkflow(ctx, args)
+	case CmdWorkflowBegin:
+		return e.cmdWorkflowBegin(ctx, args)
+	case CmdWorkflowNext:
+		return e.cmdWorkflowNext(ctx, args)
+	case CmdWorkflowPause:
+		return e.cmdWorkflowPause()
+	case CmdWorkflowContinue:
+		return e.cmdWorkflowContinue(ctx)
+	case CmdWorkflowOverride:
+		return e.cmdWorkflowOverride(args)
+	case CmdWorkflowWorkers:
+		return e.discover.BrowseLogs(ctx)
+	}
+	return fmt.Errorf(ErrUnknownCommandFmt, name)
+}
+
+func reviewWorkerCall(p DiscoverParams) bool {
+	if p.Stage == string(spec.Reviewer.Spec().Stage) || len(p.ReviewPaths) > 0 {
+		return true
+	}
+	return p.Stage == "" && spec.IsAntigravity(p.Model)
+}
+
+func (e *Engine) inGit(ctx context.Context, cwd string) bool {
+	result, err := e.runner.Run(ctx, "git", []string{"rev-parse", "--verify", "HEAD"}, RunOpts{Cwd: cwd, Timeout: gitProbeTimeout, MaxBuffer: gitProbeBuffer}, nil)
+	return err == nil && result.Code == 0
+}
+
+func (e *Engine) queuedFor(sessionID string) *queuedTask {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.queued == nil || e.queued.SessionID != sessionID {
+		return nil
+	}
+	task := *e.queued
+	return &task
+}
+
+func (e *Engine) hasQueued() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.queued != nil
+}
+
+func (e *Engine) setQueued(task *queuedTask) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.queued = task
+}
+
+func (e *Engine) clearQueued() {
+	e.setQueued(nil)
+}
+
+func (e *Engine) takeHandoffReady(sessionID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.handoffReady != sessionID {
+		return false
+	}
+	e.handoffReady = ""
+	return true
+}
+
+func (e *Engine) setHandoffReady(sessionID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.handoffReady = sessionID
+}
+
+type (
+	Host             = spec.Host
+	ModelRef         = spec.ModelRef
+	Marker           = spec.Marker
+	Model            = spec.Model
+	Current          = spec.Current
+	SendOpts         = spec.SendOpts
+	Entry            = spec.Entry
+	NewSessionSpec   = spec.NewSessionSpec
+	Message          = spec.Message
+	CompleteRequest  = spec.CompleteRequest
+	CompleteResponse = spec.CompleteResponse
+	ContentBlock     = spec.ContentBlock
+	ToolCall         = spec.ToolCall
+	Block            = workflow.Block
+	Doer             = llm.Doer
+	ModelConfig      = spec.ModelConfig
+	MCPHandler       = llm.MCPHandler
+	MCPTool          = llm.MCPTool
+	MCPResult        = llm.MCPResult
+	MCPServerInfo    = llm.MCPServerInfo
+)
+
+const (
+	MarkerType        = workflow.MarkerType
+	WorkerReceiptType = workflow.WorkerReceiptType
+
+	StageResearch  = workflow.StageResearch
+	StageDesign    = workflow.StageDesign
+	StagePlan      = workflow.StagePlan
+	StageExecute   = workflow.StageExecute
+	DriverProvider = spec.DriverProvider
+)
+
+var (
+	DefaultDoer = llm.DefaultDoer
+	Load        = spec.LoadModelConfig
+	MCPServe    = llm.MCPServe
+	StageMarker = workflow.StageMarker
+)
+
+func (e *Engine) OnResume(ctx context.Context, ev ResumeEvent) bool {
+	e.resetRuntimeState()
+	e.syncSession()
+	marker, ok := workflow.StageMarker(e.host)
+	if !ok {
+		return ev.Interrupted
+	}
+	saved, err := e.store.ReadState(marker.ID)
+	if err != nil {
+		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyResumeReadFmt, err))
+		return false
+	}
+	if !workflow.ValidStage(saved.Stage) {
+		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyResumeReadFmt, fmt.Sprintf("invalid stage %d", saved.Stage)))
+		return false
+	}
+	if saved.Completed || saved.Cancelled || saved.Escalated {
+		switch {
+		case saved.Completed:
+			e.host.SetStatus(workflow.StatusKey, workflow.StatusComplete(marker.ID))
+		case saved.Cancelled:
+			e.host.SetStatus(workflow.StatusKey, workflow.StatusClosed(marker.ID))
+		default:
+			e.host.SetStatus(workflow.StatusKey, workflow.StatusEscalated(marker.ID))
+		}
+		return false
+	}
+	m2 := marker
+	m2.Stage = saved.Stage
+	same := ev.Reattached && saved.SessionID == e.host.SessionID()
+	if !same && saved.Outcome == "" {
+		e.host.Notify(spec.LevelInfo, fmt.Sprintf(NotifyResumeRestartFmt, workflow.Stages[m2.Stage].Label, m2.ID))
+		if _, err := e.startStage(ctx, m2, carryState(saved)); err != nil {
+			e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCouldNotStartFmt, err))
+		}
+		return false
+	}
+	if !same && saved.Outcome != "" {
+		if err := e.rebindSession(m2.ID); err != nil {
+			e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+			return false
+		}
+		if marker.Stage != saved.Stage {
+			e.host.AppendEntry(workflow.MarkerType, m2)
+		}
+		if saved.Paused {
+			e.host.SetStatus(workflow.StatusKey, workflow.StatusPausedAfter(m2.ID, m2.Stage))
+			return false
+		}
+		e.transition(ctx, m2, true)
+		return false
+	}
+	if same && saved.Outcome != "" && !saved.Paused {
+		e.transition(ctx, m2, true)
+		return false
+	}
+	return ev.Interrupted
+}
+
+func (e *Engine) rebindSession(id string) error {
+	release, err := e.store.AcquireAdvanceLock(id)
+	if err != nil {
+		return err
+	}
+	_, updateErr := e.store.UpdateState(id, func(st *workflow.State) {
+		st.SessionID = e.host.SessionID()
+	})
+	return errors.Join(updateErr, release())
+}
+
+func carryState(saved workflow.State) workflow.State {
+	return workflow.State{
+		Paused:           saved.Paused,
+		Recoveries:       saved.Recoveries,
+		Fast:             saved.Fast,
+		FastYellowTokens: saved.FastYellowTokens,
+		FastRedTokens:    saved.FastRedTokens,
+		FastYellowTurns:  saved.FastYellowTurns,
+		FastRedTurns:     saved.FastRedTurns,
+		FastTuneSamples:  saved.FastTuneSamples,
+		NoFast:           saved.NoFast,
+	}
+}
+
+func (e *Engine) refusal(marker spec.Marker, tool, problem string) string {
+	if !workflow.IsRefusal(problem) {
+		return problem
+	}
+	allowed := workflow.SortedTools(e.host.Active())
+	return workflow.RefusalText(problem, workflow.StageName(marker.Stage), allowed, workflow.NextStep(tool, marker.Stage, allowed))
+}
+
+func (e *Engine) runRefusal(marker spec.Marker, problem string) string {
+	if !workflow.IsRefusal(problem) {
+		return problem
+	}
+	allowed := workflow.SortedTools(e.host.Active())
+	return workflow.RefusalText(problem, workflow.StageName(marker.Stage), allowed, workflow.NextRunFiles(marker.ID))
+}
+
+func (e *Engine) preExecuteBlock(marker spec.Marker, tool string) *workflow.Block {
+	return &workflow.Block{Block: true, Reason: e.refusal(marker, tool, workflow.ErrPreExecuteToolBlocked)}
+}
+
+var (
+	NativeTools       = []string{"read", "edit", "write", "bash", "ls", "grep", "find", "read_file", "glob_files", "grep_search", llm.GitInspectToolName, llm.GoCheckToolName}
+	ResearchWebTools  = []string{"web_enable", "web_search", "fetch_content", "get_search_content", "source_check", "ollama_web_search", "ollama_web_fetch"}
+	ResearchListTools = []string{"grep", "find", "ls", "glob_files", "grep_search"}
+)
+
+func ToolSets(desc Description) (all, active []string) {
+	all = slices.Clone(NativeTools)
+	active = slices.Clone(NativeTools)
+	for _, spec := range desc.Tools {
+		if !slices.Contains(all, spec.Name) {
+			all = append(all, spec.Name)
+		}
+		if spec.DefaultActive == nil || *spec.DefaultActive {
+			if !slices.Contains(active, spec.Name) {
+				active = append(active, spec.Name)
+			}
+		}
+	}
+	for _, name := range ResearchWebTools {
+		if !slices.Contains(all, name) {
+			all = append(all, name)
+		}
+	}
+	for _, name := range ResearchListTools {
+		if !slices.Contains(all, name) {
+			all = append(all, name)
+		}
+	}
+	return all, active
+}
+
+func StageTools(stage int) []string {
+	switch stage {
+	case workflow.StageResearch:
+		wanted := []string{"read", "read_file", ToolMemoryRead, ToolDiscoverWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
+		wanted = append(wanted, ResearchListTools...)
+		wanted = append(wanted, ResearchWebTools...)
+		return wanted
+	case workflow.StageDesign, workflow.StagePlan:
+		wanted := []string{"read", "read_file", ToolMemoryRead, llm.GitInspectToolName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
+		wanted = append(wanted, ResearchListTools...)
+		return wanted
+	case workflow.StageExecute:
+		// memory_write is Execute-only: earlier stages must not curate memory, so
+		// research and planning can never rewrite a durable lesson by accident.
+		return []string{"bash", ToolMemoryRead, ToolMemoryWrite, llm.GitInspectToolName, llm.GoCheckToolName, "read", "read_file", "glob_files", "grep_search", "ls", "grep", "find", ToolImplementWorkerName, ToolRefineWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
+	}
+	return nil
+}
+
+var exposedToolNames = []string{ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolRefineWorkerName}
+
+var ownToolNames = []string{ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
+
+var nativeToolNames = map[string]string{
+	"read_file":                  "read",
+	"view_file":                  "read",
+	"read":                       "read",
+	"write_file":                 "write",
+	"write_to_file":              "write",
+	"create_file":                "write",
+	"replace":                    "edit",
+	"edit_file":                  "edit",
+	"replace_file_content":       "edit",
+	"multi_replace_file_content": "edit",
+	"edit":                       "edit",
+	"run_shell_command":          "bash",
+	"run_command":                "bash",
+	"shell":                      "bash",
+}
+
+func ownTool(name string) (string, bool) {
+	if slices.Contains(exposedToolNames, name) {
+		return name, true
+	}
+	if !strings.HasPrefix(name, "mcp") && !strings.Contains(name, "endmin") {
+		return "", false
+	}
+	for _, tool := range ownToolNames {
+		if strings.HasSuffix(name, "_"+tool) {
+			return tool, true
+		}
+	}
+	return "", false
+}
+
+func CanonicalToolName(name string) string {
+	if tool, ok := ownTool(name); ok {
+		return tool
+	}
+	if tool, ok := nativeToolNames[name]; ok {
+		return tool
+	}
+	return name
+}
+
+func ExposedToolNames() []string {
+	return slices.Clone(exposedToolNames)
+}
+
+var defaultHandoffOutcomes = []string{"advance", "fast", "done", "blocked"}
+
+var handoffOutcomePhrases = map[string]string{
+	"advance": "continue to the next stage",
+	"fast":    "Research only: the change is small and concrete; skip Design and Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks",
+	"done":    "the run is complete (Research for audit-only tasks, or Execute after review)",
+	"blocked": "the approach cannot work; record the evidence so a recovery pass can find another safe approach",
+}
+
+func handoffOutcomeDesc(enum []string) string {
+	parts := make([]string, 0, len(enum))
+	for _, outcome := range enum {
+		phrase, ok := handoffOutcomePhrases[outcome]
+		if !ok {
+			continue
+		}
+		parts = append(parts, outcome+": "+phrase+".")
+	}
+	if len(parts) == 0 {
+		return ParamHandoffOutcomeDesc
+	}
+	return strings.Join(parts, " ")
+}
+
+const (
+	ParamStartStageDesc     = "Entry stage; defaults to research. Use execute for small, concrete changes when context holds the plan."
+	ParamStartContextDesc   = "Required after research: findings, decisions, or plan the entry stage builds on."
+	ParamControlStageDesc   = "Target stage for jump."
+	ParamControlBriefDesc   = "For jump: when skipping ahead, everything the target stage relies on; when going back, what to change or redo."
+	ParamHandoffOutcomeDesc = "advance: continue to the next stage. fast: Research only: the change is small and concrete; skip Design and Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach."
+	ExecutionSequential     = "sequential"
+)
+
+const (
+	schemaWorkflowStart       = `{"type":"object","required":["task"],"properties":{"task":{"type":"string","minLength":1,"maxLength":%d},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"context":{"type":"string","maxLength":%d,"description":%s}}}`
+	schemaWorkflowControl     = `{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["jump","pause","resume","stop"]},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"brief":{"type":"string","maxLength":%d,"description":%s}}}`
+	schemaWorkflowHandoff     = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":%s,"description":%s}}}`
+	schemaDiscoverWorker      = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":8000,"description":%s},"model":{"type":"string","minLength":1,"maxLength":200,"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s}},"additionalProperties":false}`
+	schemaImplementWorker     = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":16384,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
+	schemaRefineWorker        = `{"type":"object","properties":{"focus":{"type":"string","maxLength":4000,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
+	schemaWorkflowHandoffRead = `{"type":"object","additionalProperties":false,"properties":{"stage":{"type":"string","enum":["research","design","plan","execute"]},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
+	schemaWorkflowRead        = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`
+	schemaWorkflowLs          = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1}}}`
+	schemaWorkflowGrep        = `{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string","minLength":1},"path":{"type":"string"}}}`
+	schemaCodeSymbols         = `{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string","minLength":1,"maxLength":200},"limit":{"type":"integer","minimum":1,"maximum":100}}}`
+	schemaGetSymbols          = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`
+	schemaCodeSymbol          = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"body":{"type":"boolean"}}}`
+	schemaCodeGraph           = `{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string","minLength":1,"maxLength":300},"depth":{"type":"integer","minimum":1,"maximum":5}}}`
+	schemaCodeImpact          = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"symbols":{"type":"array","items":{"type":"string","minLength":1},"maxItems":50},"diff":{"type":"boolean"}}}`
+	schemaWorkflowCheck       = `{"type":"object","additionalProperties":false,"properties":{"checks":{"type":"array","items":{"type":"string","minLength":1,"maxLength":80},"maxItems":16},"scope":{"type":"string","enum":["impacted","all"]},"coverage":{"type":"boolean"}}}`
+	schemaWorkflowEvidence    = `{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","minLength":1,"maxLength":80}}}`
+)
+
+func jsonString(text string) string {
+	raw, err := json.Marshal(text)
+	if err != nil {
+		return `""`
+	}
+	return string(raw)
+}
+
+func schema(format string, args ...any) json.RawMessage {
+	quoted := make([]any, len(args))
+	for i, arg := range args {
+		switch value := arg.(type) {
+		case string:
+			quoted[i] = jsonString(value)
+		default:
+			quoted[i] = value
+		}
+	}
+	return json.RawMessage(fmt.Sprintf(format, quoted...))
+}
+
+func inactive() *bool {
+	value := false
+	return &value
+}
+
+func toolSpecs(models spec.ModelConfig) []ToolSpec {
+	return []ToolSpec{
+		{
+			Name:        ToolWorkflowStart,
+			Label:       workflow.ToolWorkflowStartLabel,
+			Description: workflow.ToolWorkflowStartDesc,
+			Parameters: schema(schemaWorkflowStart,
+				workflow.HandoffBytes, ParamStartStageDesc,
+				workflow.HandoffBytes, ParamStartContextDesc,
+			),
+		},
+		{
+			Name:          ToolWorkflowControl,
+			Label:         workflow.ToolWorkflowControlLabel,
+			Description:   workflow.ToolWorkflowControlDesc,
+			DefaultActive: inactive(),
+			Parameters: schema(schemaWorkflowControl,
+				ParamControlStageDesc, workflow.HandoffBytes, ParamControlBriefDesc,
+			),
+		},
+		{
+			Name:          ToolWorkflowHandoff,
+			Label:         workflow.ToolWorkflowHandoffLabel,
+			Description:   workflow.ToolWorkflowHandoffDesc,
+			DefaultActive: inactive(),
+			Parameters:    handoffSchema(defaultHandoffOutcomes),
+		},
+		{
+			Name:             ToolDiscoverWorkerName,
+			Label:            ToolDiscoverWorkerLabel,
+			Description:      DiscoverWorkerDescription(models),
+			PromptSnippet:    ToolDiscoverWorkerSnippet,
+			PromptGuidelines: []string{ToolDiscoverWorkerGuidelines, ToolDiscoverWorkerGuideline2},
+			Parameters: schema(schemaDiscoverWorker,
+				ParamDiscoverPromptDesc, DiscoverModelParamDesc(models), ParamDiscoverStageDesc,
+				ParamDiscoverRunIDDesc, ParamDiscoverReviewPathsDesc,
+			),
+			ExecutionMode: ExecutionSequential,
+		},
+		{
+			Name:          ToolImplementWorkerName,
+			Label:         ToolImplementWorkerLabel,
+			Description:   ToolImplementWorkerDescription,
+			PromptSnippet: ToolImplementWorkerSnippet,
+			DefaultActive: inactive(),
+			Parameters:    schema(schemaImplementWorker, ParamImplementPromptDesc, ParamImplementRunIDDesc),
+		},
+		{
+			Name:          ToolRefineWorkerName,
+			Label:         ToolRefineWorkerLabel,
+			Description:   ToolRefineWorkerDescription,
+			PromptSnippet: ToolRefineWorkerSnippet,
+			DefaultActive: inactive(),
+			Parameters:    schema(schemaRefineWorker, ParamRefineFocusDesc, ParamImplementRunIDDesc),
+		},
+		{
+			Name:          ToolWorkflowRead,
+			Label:         ToolWorkflowReadLabel,
+			Description:   ToolWorkflowReadDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaWorkflowRead),
+		},
+		{
+			Name:          ToolWorkflowHandoffRead,
+			Label:         ToolWorkflowHandoffReadLabel,
+			Description:   ToolWorkflowHandoffReadDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaWorkflowHandoffRead),
+		},
+		{
+			Name:          ToolWorkflowLs,
+			Label:         ToolWorkflowLsLabel,
+			Description:   ToolWorkflowLsDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaWorkflowLs),
+		},
+		{
+			Name:          ToolWorkflowGrep,
+			Label:         ToolWorkflowGrepLabel,
+			Description:   ToolWorkflowGrepDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaWorkflowGrep),
+		},
+		{
+			Name:          ToolWorkflowCheck,
+			Label:         ToolWorkflowCheckLabel,
+			Description:   ToolWorkflowCheckDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaWorkflowCheck),
+		},
+		{
+			Name:          ToolWorkflowEvidence,
+			Label:         ToolWorkflowEvidenceLabel,
+			Description:   ToolWorkflowEvidenceDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaWorkflowEvidence),
+		},
+		{
+			Name:        ToolMemoryRead,
+			Label:       ToolMemoryReadLabel,
+			Description: ToolMemoryReadDesc,
+			Parameters:  json.RawMessage(schemaMemoryRead),
+		},
+		{
+			Name:        ToolMemoryWrite,
+			Label:       ToolMemoryWriteLabel,
+			Description: ToolMemoryWriteDesc,
+			Parameters:  json.RawMessage(schemaMemoryWrite),
+		},
+		{
+			Name:          ToolGetSymbols,
+			Label:         ToolGetSymbolsLabel,
+			Description:   ToolGetSymbolsDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaGetSymbols),
+		},
+		{
+			Name:          ToolCodeSymbols,
+			Label:         ToolCodeSymbolsLabel,
+			Description:   ToolCodeSymbolsDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaCodeSymbols),
+		},
+		{
+			Name:          ToolCodeDefinition,
+			Label:         ToolCodeDefinitionLabel,
+			Description:   ToolCodeDefinitionDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaCodeSymbol),
+		},
+		{
+			Name:          ToolCodeCallers,
+			Label:         ToolCodeCallersLabel,
+			Description:   ToolCodeCallersDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaCodeGraph),
+		},
+		{
+			Name:          ToolCodeCallees,
+			Label:         ToolCodeCalleesLabel,
+			Description:   ToolCodeCalleesDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaCodeGraph),
+		},
+		{
+			Name:          ToolCodeImpact,
+			Label:         ToolCodeImpactLabel,
+			Description:   ToolCodeImpactDesc,
+			DefaultActive: inactive(),
+			Parameters:    json.RawMessage(schemaCodeImpact),
+		},
+	}
+}
+
+func commandSpecs() []CommandSpec {
+	return []CommandSpec{
+		{Name: CmdWorkflow, Description: workflow.CmdWorkflowDesc},
+		{Name: CmdWorkflowBegin, Description: workflow.CmdWorkflowBeginDesc},
+		{Name: CmdWorkflowNext, Description: workflow.CmdWorkflowNextDesc},
+		{Name: CmdWorkflowPause, Description: workflow.CmdWorkflowPauseDesc},
+		{Name: CmdWorkflowContinue, Description: workflow.CmdWorkflowContinueDesc},
+		{Name: CmdWorkflowOverride, Description: workflow.CmdWorkflowOverrideDesc},
+		{Name: CmdWorkflowWorkers, Description: CmdWorkerLogsDesc},
+	}
+}
+
+const (
+	scopeCalls       = 40
+	scopeCallChars   = 200
+	scopeDriftLimit  = 2
+	scopeTurnTimeout = 60 * time.Second
+	scopeFallback    = 4
+	scopeCallIDs     = 32
+)
+
+type scopeTurnState struct {
+	stage    int
+	calls    []string
+	ids      []string
+	last     string
+	turns    int
+	pending  int
+	fallback int
+	seen     bool
+	due      bool
+	drifts   int
+}
+
+func (e *Engine) scopeTurnBlock(ctx context.Context, marker spec.Marker, ev ToolCallEvent) *workflow.Block {
+	cfg := e.cfg.Models.ScopeConfig()
+	if e.cfg.ScopeTurn == nil || cfg.Mode == spec.ScopeOff || fastBreakerAllowed(ev.ToolName) {
+		return nil
+	}
+	calls, due := e.recordScopeCall(marker, ev, cfg.EveryTurns)
+	if !due {
+		return nil
+	}
+	contract, err := e.store.ReadFile(e.store.ContractPath(marker.Stage))
+	if err != nil || strings.TrimSpace(string(contract)) == "" {
+		return nil
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, scopeTurnTimeout)
+	defer cancel()
+	label := workflow.Stages[marker.Stage].Label
+	inScope, reason, err := e.cfg.ScopeTurn.Turn(checkCtx, workflow.Stages[marker.Stage].Name, string(contract), calls)
+	if err != nil || inScope {
+		e.resetScopeDrift(marker)
+		return nil
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "the agent left the stage work"
+	}
+	steer := fmt.Sprintf(workflow.ErrScopeDriftFmt, label, reason)
+	e.host.Notify(spec.LevelWarning, fmt.Sprintf(workflow.NotifyScopeDriftFmt, label, reason))
+	if !e.recordScopeDrift(marker, cfg.Mode) {
+		e.host.SendUserMessage(steer, spec.SendOpts{DeliverAs: DeliverAsSteer})
+		return nil
+	}
+	if err := e.reviseStage(marker, reason); err != nil {
+		e.host.Notify(spec.LevelWarning, fmt.Sprintf(NotifyCannotAdvanceFmt, err))
+	}
+	return &workflow.Block{Block: true, Reason: steer}
+}
+
+func (e *Engine) recordScopeCall(marker spec.Marker, ev ToolCallEvent, every int) (string, bool) {
+	entry := scopeCallEntry(ev)
+	e.scopeMu.Lock()
+	defer e.scopeMu.Unlock()
+	st := e.scopeState(marker)
+	if ev.ID != "" {
+		if slices.Contains(st.ids, ev.ID) {
+			return "", false
+		}
+		st.ids = append(st.ids, ev.ID)
+		if len(st.ids) > scopeCallIDs {
+			st.ids = append([]string(nil), st.ids[len(st.ids)-scopeCallIDs:]...)
+		}
+	} else if entry == st.last {
+		return "", false
+	}
+	st.last = entry
+	st.calls = append(st.calls, entry)
+	if len(st.calls) > scopeCalls {
+		st.calls = append([]string(nil), st.calls[len(st.calls)-scopeCalls:]...)
+	}
+	st.pending++
+	if !st.seen {
+		st.fallback++
+		if st.fallback >= scopeFallback {
+			st.fallback = 0
+			st.advanceTurn(every)
+		}
+	}
+	if !st.due {
+		return "", false
+	}
+	st.due = false
+	return strings.Join(st.calls, "\n"), true
+}
+
+func (e *Engine) scopeTurnUsage(marker spec.Marker) {
+	cfg := e.cfg.Models.ScopeConfig()
+	if e.cfg.ScopeTurn == nil || cfg.Mode == spec.ScopeOff {
+		return
+	}
+	e.scopeMu.Lock()
+	defer e.scopeMu.Unlock()
+	st := e.scopeState(marker)
+	st.seen = true
+	st.fallback = 0
+	if st.pending == 0 {
+		return
+	}
+	st.pending = 0
+	st.advanceTurn(cfg.EveryTurns)
+}
+
+func (st *scopeTurnState) advanceTurn(every int) {
+	st.turns++
+	if st.turns < max(every, 1) {
+		return
+	}
+	st.turns = 0
+	st.due = true
+}
+
+func (e *Engine) resetScopeDrift(marker spec.Marker) {
+	e.scopeMu.Lock()
+	defer e.scopeMu.Unlock()
+	e.scopeState(marker).drifts = 0
+}
+
+func (e *Engine) recordScopeDrift(marker spec.Marker, mode string) bool {
+	e.scopeMu.Lock()
+	defer e.scopeMu.Unlock()
+	st := e.scopeState(marker)
+	st.drifts++
+	if mode != spec.ScopeEnforce || st.drifts < scopeDriftLimit {
+		return false
+	}
+	st.drifts = 0
+	return true
+}
+
+func (e *Engine) scopeState(marker spec.Marker) *scopeTurnState {
+	if e.scopeTurns == nil {
+		e.scopeTurns = map[string]*scopeTurnState{}
+	}
+	st := e.scopeTurns[marker.ID]
+	if st == nil || st.stage != marker.Stage {
+		st = &scopeTurnState{stage: marker.Stage}
+		e.scopeTurns[marker.ID] = st
+	}
+	return st
+}
+
+func scopeCallEntry(ev ToolCallEvent) string {
+	line := ev.ToolName
+	if len(ev.Input) > 0 {
+		if data, err := json.Marshal(ev.Input); err == nil {
+			line += " " + string(data)
+		}
+	}
+	runes := []rune(line)
+	if len(runes) <= scopeCallChars {
+		return line
+	}
+	return string(runes[:scopeCallChars])
+}

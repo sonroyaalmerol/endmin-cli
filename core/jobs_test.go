@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 func slowJob(h *Host, id string, release <-chan struct{}) *bridgeJob {
@@ -178,7 +178,7 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 		}
 		results <- res.Text
 	}()
-	f.host.sendInput("use the v2 API instead", endmin.SendOpts{DeliverAs: endmin.DeliverAsSteer}, true)
+	f.host.sendInput("use the v2 API instead", coding.SendOpts{DeliverAs: coding.DeliverAsSteer}, true)
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	select {
@@ -193,7 +193,7 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 		t.Fatal("the job must keep running after the agent is told about the message")
 	}
 
-	f.host.sendInput("also add a test", endmin.SendOpts{DeliverAs: endmin.DeliverAsSteer}, true)
+	f.host.sendInput("also add a test", coding.SendOpts{DeliverAs: coding.DeliverAsSteer}, true)
 	close(release)
 	<-job.done
 	done, err := handler.Call(context.Background(), WaitToolName, json.RawMessage(`{"job":"job-steer"}`), nil)

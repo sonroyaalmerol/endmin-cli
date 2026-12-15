@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 type runQueue struct {
@@ -420,7 +420,7 @@ type sessionState struct {
 
 	current *agent.Session
 	runtime *hostRuntime
-	entries []endmin.Entry
+	entries []coding.Entry
 	stage   int
 	live    bool
 	mode    string
@@ -483,19 +483,19 @@ func (s *sessionState) currentSession() (*agent.Session, error) {
 	return s.current, nil
 }
 
-func (s *sessionState) entriesCopy() []endmin.Entry {
+func (s *sessionState) entriesCopy() []coding.Entry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.entries)
 }
 
-func (s *sessionState) appendEntry(entry endmin.Entry) {
+func (s *sessionState) appendEntry(entry coding.Entry) {
 	s.mu.Lock()
 	s.entries = append(s.entries, entry)
 	s.mu.Unlock()
 }
 
-func (s *sessionState) store(entries []endmin.Entry, stage int, live bool) {
+func (s *sessionState) store(entries []coding.Entry, stage int, live bool) {
 	s.mu.Lock()
 	s.entries = slices.Clone(entries)
 	s.stage = stage
@@ -626,7 +626,7 @@ func (s *sessionState) updateModel(id string) (string, bool) {
 func (s *sessionState) strict() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.live && s.stage < endmin.StageExecute
+	return s.live && s.stage < coding.StageExecute
 }
 
 func (s *sessionState) forbids(kind string) bool {
@@ -634,7 +634,7 @@ func (s *sessionState) forbids(kind string) bool {
 	live := s.live
 	stage := s.stage
 	s.mu.Unlock()
-	if !live || stage >= endmin.StageExecute {
+	if !live || stage >= coding.StageExecute {
 		return false
 	}
 	return writeKind(kind)
