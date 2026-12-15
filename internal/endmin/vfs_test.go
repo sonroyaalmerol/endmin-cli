@@ -1,13 +1,16 @@
 package endmin_test
 
 import (
+	"context"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"time"
 )
 
 func TestVirtualFilesServeTheKickoffPaths(t *testing.T) {
@@ -108,5 +111,74 @@ func TestVirtualFilesServeTheKickoffPaths(t *testing.T) {
 	blk, _ := e.engine.OnToolCall(e.ctx, endmin.ToolCallEvent{ToolName: "write", Input: map[string]any{"path": taskPath}})
 	if blk == nil || !blk.Block || blk.Reason != workflow.ErrNativeVirtual {
 		t.Fatalf("native write(run file) = %+v, want %q", blk, workflow.ErrNativeVirtual)
+	}
+}
+
+func TestStoreKeepsEveryRunFileOffDisk(t *testing.T) {
+	e := newBareEnv(t)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	e.handoff("# Blocked evidence", "blocked")
+	e.nextAuto()
+	e.beginStage()
+
+	res, err := e.execute("workflow_control", `{"action":"jump","stage":"execute","brief":"Findings: use approach B"}`)
+	must(t, err)
+	if !res.Terminate {
+		t.Fatalf("jump = %+v, want a terminating success", res)
+	}
+	e.nextAuto()
+	e.beginStage()
+
+	if _, err := os.Stat(filepath.Join(e.agentDir, "workflows", "workflow")); !os.IsNotExist(err) {
+		t.Fatalf("the virtual workspace must not exist on disk: %v", err)
+	}
+	info, err := os.Stat(filepath.Join(e.agentDir, "workflow-store.db"))
+	if err != nil || info.Size() == 0 {
+		t.Fatalf("store database = %+v, %v", info, err)
+	}
+
+	for _, path := range []string{
+		filepath.Join(e.store.RunDir(id), "task.md"),
+		filepath.Join(e.store.RunDir(id), "cwd.txt"),
+		filepath.Join(e.store.RunDir(id), "recovery-1.md"),
+		e.store.ArtifactPath(id, workflow.StageResearch),
+		e.store.ArtifactPath(id, workflow.StagePlan),
+		e.store.ArtifactPath(id, workflow.StageExecute),
+		e.store.ContractPath(workflow.StageExecute),
+		filepath.Join(e.store.Workspace(), "workers", "review.md"),
+	} {
+		if _, err := e.store.Stat(path); err != nil {
+			t.Fatalf("virtual file %s: %v", path, err)
+		}
+	}
+	if got := e.readFile(e.store.ArtifactPath(id, workflow.StagePlan)); got != "Findings: use approach B\n" {
+		t.Fatalf("plan seed = %q", got)
+	}
+}
+
+func TestExecRunnerKillsAfterStdioClosed(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not found")
+	}
+	started := time.Now()
+	res, err := endmin.ExecRunner{}.Run(context.Background(), "sh", []string{"-c", "exec >&- 2>&-; sleep 5"}, endmin.RunOpts{Timeout: 200 * time.Millisecond}, nil)
+	workerMust(t, err)
+	if !res.Killed || res.Code == 0 {
+		t.Fatalf("result = %+v, want killed with nonzero code", res)
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("kill took %s", elapsed)
+	}
+}
+
+func TestExecRunnerStdin(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not found")
+	}
+	res, err := endmin.ExecRunner{}.Run(context.Background(), "sh", []string{"-c", "cat"}, endmin.RunOpts{Stdin: strings.NewReader("hello\n"), Timeout: 5 * time.Second}, nil)
+	workerMust(t, err)
+	if res.Code != 0 || res.Stdout != "hello\n" {
+		t.Fatalf("result = %+v", res)
 	}
 }

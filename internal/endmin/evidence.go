@@ -7,16 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io/fs"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 const (
@@ -683,4 +683,395 @@ func normalizeEvidenceID(id string) string {
 		return trimmed
 	}
 	return fmt.Sprintf("%03d", number)
+}
+
+const (
+	HandoffLimit        = 4096
+	reviewDiffMaxBuffer = 48 * 1024
+	reviewMaxPaths      = 16
+)
+
+func AppendReviewEvidence(task, evidence string) string {
+	evidence = strings.TrimSpace(evidence)
+	if evidence == "" {
+		return task
+	}
+	if len(evidence) > ReviewEvidenceCap {
+		evidence = evidence[:ReviewEvidenceCap] + "\n[truncated]"
+	}
+	return task + fmt.Sprintf(ReviewEvidenceFmt, evidence)
+}
+
+func ReviewDiff(ctx context.Context, runner Runner, cwd string, paths []string) (string, error) {
+	if len(paths) == 0 || len(paths) > reviewMaxPaths || slices.ContainsFunc(paths, func(path string) bool { return !SourcePath(path) }) {
+		return "", errors.New(ErrReviewPaths)
+	}
+	opts := RunOpts{Cwd: cwd, Timeout: 5 * time.Second, MaxBuffer: reviewDiffMaxBuffer}
+	root, err := runner.Run(ctx, "git", []string{"rev-parse", "--show-toplevel"}, opts, nil)
+	if err != nil {
+		return "", err
+	}
+	if root.Code != 0 || strings.TrimSpace(root.Stdout) == "" {
+		return "", errors.New(ErrReviewWorktree)
+	}
+	opts.Cwd = strings.TrimSpace(root.Stdout)
+	untracked, err := runner.Run(ctx, "git", append([]string{"--literal-pathspecs", "ls-files", "--others", "-z", "--"}, paths...), opts, nil)
+	if err != nil {
+		return "", err
+	}
+	if untracked.Code != 0 || untracked.Stdout != "" {
+		return "", errors.New(ErrReviewUntracked)
+	}
+	diff, err := runner.Run(ctx, "git", append([]string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "HEAD", "--"}, paths...), opts, nil)
+	if err != nil {
+		return "", err
+	}
+	if diff.Code != 0 || diff.Truncated || strings.TrimSpace(diff.Stdout) == "" {
+		return "", errors.New(ErrReviewDiff)
+	}
+	return diff.Stdout, nil
+}
+
+func ReadChangeNote(store workflow.Store, path string) (string, error) {
+	data, err := store.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if len(data) == 0 || len(data) > HandoffLimit {
+		return "", errors.New(ErrHandoffNoteSize)
+	}
+	return string(data), nil
+}
+
+const (
+	reviewEvidenceCap     = 4 << 10
+	reviewEvidenceDeclCap = 12
+	reviewEvidenceTestCap = 8
+)
+
+func (e *Engine) reviewEvidenceFor(ctx context.Context, runID string) string {
+	if runID == "" {
+		if marker, ok := e.liveMarker(); ok {
+			runID = marker.ID
+		}
+	}
+	if runID == "" {
+		return ""
+	}
+	cwd, err := e.runCwd(runID)
+	if err != nil || strings.TrimSpace(cwd) == "" {
+		return ""
+	}
+	cwd = strings.TrimSpace(cwd)
+	var lines []string
+	if diff, err := e.pendingDiff(ctx, cwd); err == nil && strings.TrimSpace(diff) != "" {
+		if graph, err := workflow.BuildCodeGraph(ctx, cwd, e.codeGraphOptions()); err == nil {
+			impact := graph.DiffImpact(diff)
+			lines = appendEvidenceDecls(lines, "Impacted declarations", impact.Decls, reviewEvidenceDeclCap)
+			lines = appendEvidenceDecls(lines, "Reached tests", impact.Tests, reviewEvidenceTestCap)
+		}
+	}
+	if record, ok := e.latestCheckRecord(runID); ok {
+		if record.Delta != nil {
+			lines = append(lines, "Check delta: "+record.Delta.Summary())
+		}
+		if record.Coverage != nil && len(record.Coverage.UncoveredDecls) > 0 {
+			lines = appendCoverageDecls(lines, record.Coverage.UncoveredDecls)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return clipText(strings.Join(lines, "\n"), reviewEvidenceCap)
+}
+
+func appendEvidenceDecls(lines []string, title string, decls []workflow.Decl, limit int) []string {
+	if len(decls) == 0 {
+		return lines
+	}
+	lines = append(lines, title+":")
+	for i, decl := range decls {
+		if i >= limit {
+			lines = append(lines, fmt.Sprintf("- and %d more", len(decls)-limit))
+			break
+		}
+		lines = append(lines, fmt.Sprintf("- %s:%d %s", decl.File, decl.Line, decl.ID))
+	}
+	return lines
+}
+
+func appendCoverageDecls(lines []string, decls []workflow.CoverageDecl) []string {
+	lines = append(lines, "Uncovered changed declarations:")
+	for i, decl := range decls {
+		if i >= reviewEvidenceDeclCap {
+			lines = append(lines, fmt.Sprintf("- and %d more", len(decls)-reviewEvidenceDeclCap))
+			break
+		}
+		lines = append(lines, fmt.Sprintf("- %s:%d %s", decl.File, decl.Line, decl.ID))
+	}
+	return lines
+}
+
+const ReviewChangeLimit = 2
+
+type ReviewLoop struct {
+	mu      sync.Mutex
+	changes map[string]int
+}
+
+func NewReviewLoop() *ReviewLoop {
+	return &ReviewLoop{changes: map[string]int{}}
+}
+
+func (l *ReviewLoop) Record(runID string, outcome spec.Outcome) int {
+	if l == nil || runID == "" || outcome != spec.OutcomeChanges {
+		return l.Changes(runID)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.changes == nil {
+		l.changes = map[string]int{}
+	}
+	l.changes[runID]++
+	return l.changes[runID]
+}
+
+func (l *ReviewLoop) Changes(runID string) int {
+	if l == nil {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.changes[runID]
+}
+
+func (l *ReviewLoop) Exhausted(runID string) bool {
+	return l.Changes(runID) > ReviewChangeLimit
+}
+
+func (l *ReviewLoop) Reset(runID string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.changes, runID)
+}
+
+const (
+	ViolationEvidence = spec.ViolationCode("evidence")
+
+	ErrEvidenceStale      = "no full workflow_check run matches the current workspace; run workflow_check scope=all"
+	ErrEvidencePartial    = "the latest workflow_check scope=all run did not cover every detected check; run workflow_check scope=all"
+	ErrEvidenceDeviations = "new failures not addressed in Deviations"
+	ErrEvidenceOverride   = "the detected checks could not be read; fix .endmin/checks.json"
+	evidenceGateSkip      = "not a Git repository; the evidence gate was skipped"
+	evidenceGateNoChecks  = "no checks detected; the evidence gate was skipped"
+	deviationsHeading     = "Deviations"
+)
+
+func (e *Engine) evidenceGateEnabled() bool {
+	cfg := e.cfg.Models.EvidenceConfig()
+	return cfg.Enabled != nil && *cfg.Enabled && cfg.Gate != spec.GateOff
+}
+
+func (e *Engine) evidenceGateMode() string {
+	return e.cfg.Models.EvidenceConfig().Gate
+}
+
+func (e *Engine) evidenceGate(ctx context.Context, marker spec.Marker, markdown string) ([]spec.Violation, error) {
+	cwd, err := e.runCwd(marker.ID)
+	if err != nil || strings.TrimSpace(cwd) == "" {
+		return nil, nil
+	}
+	cwd = strings.TrimSpace(cwd)
+	if !e.inGit(ctx, cwd) {
+		e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Reasons: []string{evidenceGateSkip}})
+		return nil, nil
+	}
+	detected, err := workflow.DetectChecks(cwd)
+	if err != nil {
+		reason := ErrEvidenceOverride + ": " + err.Error()
+		e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Reasons: []string{reason}})
+		if e.evidenceGateMode() == spec.GateStrict {
+			return []spec.Violation{{Code: ViolationEvidence, Detail: reason}}, nil
+		}
+		return nil, nil
+	}
+	if len(detected) == 0 {
+		e.emit(EventEvidence, EvidenceReportData{Stage: stageName(marker.Stage), Reasons: []string{evidenceGateNoChecks}})
+		return nil, nil
+	}
+	tree, _ := e.treeState(ctx, cwd)
+	records := e.checkRecords(marker.ID, tree)
+	wanted := workflow.CheckNames(detected)
+	record, ok := pickCheckRecord(records, wanted)
+	if !ok {
+		return []spec.Violation{{Code: ViolationEvidence, Detail: evidenceGapDetail(records, wanted)}}, nil
+	}
+	if record.Delta == nil || len(record.Delta.New) == 0 {
+		return nil, nil
+	}
+	body := sectionBody(markdown, deviationsHeading)
+	var missing []string
+	for _, failure := range record.Delta.New {
+		if failureMentioned(body, failure) {
+			continue
+		}
+		missing = append(missing, workflow.DescribeFailure(failure))
+	}
+	if len(missing) == 0 {
+		return nil, nil
+	}
+	return []spec.Violation{{Code: ViolationEvidence, Detail: ErrEvidenceDeviations + ": " + strings.Join(missing, ", ")}}, nil
+}
+
+func pickCheckRecord(records []evidenceRecord, wanted []string) (evidenceRecord, bool) {
+	for _, record := range slices.Backward(records) {
+		if coversChecks(record.Checks, wanted) {
+			return record, true
+		}
+	}
+	return evidenceRecord{}, false
+}
+
+func evidenceGapDetail(records []evidenceRecord, wanted []string) string {
+	if len(records) == 0 {
+		return ErrEvidenceStale
+	}
+	missing := missingChecks(records[len(records)-1].Checks, wanted)
+	if len(missing) == 0 {
+		return ErrEvidenceStale
+	}
+	return ErrEvidencePartial + " (missing: " + strings.Join(missing, ", ") + ")"
+}
+
+func coversChecks(have, wanted []string) bool {
+	if len(have) == 0 {
+		return false
+	}
+	seen := make(map[string]bool, len(have))
+	for _, name := range have {
+		seen[name] = true
+	}
+	for _, name := range wanted {
+		if !seen[name] {
+			return false
+		}
+	}
+	return true
+}
+
+func missingChecks(have, wanted []string) []string {
+	seen := make(map[string]bool, len(have))
+	for _, name := range have {
+		seen[name] = true
+	}
+	missing := make([]string, 0, len(wanted))
+	for _, name := range wanted {
+		if !seen[name] {
+			missing = append(missing, name)
+		}
+	}
+	return missing
+}
+
+func (e *Engine) checkRecords(runID, tree string) []evidenceRecord {
+	dir := e.evidenceDir(runID)
+	entries, err := e.store.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []evidenceRecord
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, "-"+evidenceKindCheck+".json") {
+			continue
+		}
+		data, err := e.store.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		var record evidenceRecord
+		if err := json.Unmarshal(data, &record); err != nil {
+			continue
+		}
+		if record.Kind != evidenceKindCheck || record.Scope != scopeAll || record.Tree != tree {
+			continue
+		}
+		out = append(out, record)
+	}
+	slices.SortStableFunc(out, func(a, b evidenceRecord) int { return evidenceSeqOf(a.ID) - evidenceSeqOf(b.ID) })
+	return out
+}
+
+func (e *Engine) latestCheckRecord(runID string) (evidenceRecord, bool) {
+	dir := e.evidenceDir(runID)
+	entries, err := e.store.ReadDir(dir)
+	if err != nil {
+		return evidenceRecord{}, false
+	}
+	var best evidenceRecord
+	bestSeq := -1
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, "-"+evidenceKindCheck+".json") {
+			continue
+		}
+		data, err := e.store.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		var record evidenceRecord
+		if err := json.Unmarshal(data, &record); err != nil {
+			continue
+		}
+		if record.Kind != evidenceKindCheck {
+			continue
+		}
+		seq := evidenceSeqOf(record.ID)
+		if seq > bestSeq {
+			best = record
+			bestSeq = seq
+		}
+	}
+	return best, bestSeq >= 0
+}
+
+func failureMentioned(body string, failure workflow.CheckFailure) bool {
+	switch {
+	case failure.Name != "":
+		return strings.Contains(body, failure.Name)
+	case failure.File != "":
+		return strings.Contains(body, failure.File)
+	default:
+		return strings.Contains(body, failure.Msg)
+	}
+}
+
+func sectionBody(markdown, heading string) string {
+	var body []string
+	current := false
+	inFence := false
+	for line := range strings.SplitSeq(markdown, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			inFence = !inFence
+			if current {
+				body = append(body, line)
+			}
+			continue
+		}
+		if !inFence && strings.HasPrefix(trimmed, "## ") {
+			if current {
+				break
+			}
+			current = strings.EqualFold(strings.TrimSpace(trimmed[3:]), heading)
+			continue
+		}
+		if current {
+			body = append(body, line)
+		}
+	}
+	return strings.Join(body, "\n")
 }

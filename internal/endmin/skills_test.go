@@ -2,15 +2,14 @@ package endmin_test
 
 import (
 	"context"
-	"path/filepath"
-	"slices"
-	"strings"
-	"testing"
-
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
 )
 
 const skillBodySentinel = "ENDMIN-SKILL-BODY-SENTINEL-4f19"

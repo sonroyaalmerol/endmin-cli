@@ -4,6 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,14 +17,9 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 var stampRe = regexp.MustCompile(`^\d\d:\d\d:\d\d$`)
@@ -848,5 +849,460 @@ func TestRunScoutWithoutGit(t *testing.T) {
 	}
 	if !strings.Contains(result.Stdout, "main.go") {
 		t.Fatalf("result = %q", result.Stdout)
+	}
+}
+
+func TestDiscoverWorkerMaxTurnsAdvice(t *testing.T) {
+	e := workerNewEnv(t)
+	e.repo = workerInitRepo(t)
+	e.fake.SetCwd(e.repo)
+	write(t, filepath.Join(e.repo, "retry.go"), "package retry\n")
+	commitAll(t, e.repo)
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Scout] = []string{"zai/glm-5.3-flash"}
+	e.discover = endmin.NewDiscoverWorker(e.deps(cfg))
+	e.llmScript = func(int, map[string]any) string {
+		return testkit.LLMToolCall("call_read", "scout_read", `{"path":"retry.go","line":1,"limit":5}`)
+	}
+	scout, err := e.discover.Execute(context.Background(), endmin.DiscoverParams{Prompt: "Map the retry code"}, nil)
+	workerMust(t, err)
+	if !scout.IsError || !strings.Contains(scout.Text, "narrow the scope") {
+		t.Fatalf("scout = %+v", scout)
+	}
+}
+
+func TestDiscoverWorkerSkipsUnrunnableModels(t *testing.T) {
+	e := workerNewEnv(t)
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Scout] = []string{"nowhere/missing-model", "zai/glm-5.3-flash"}
+	e.discover = endmin.NewDiscoverWorker(e.deps(cfg))
+	e.runner.Reset()
+
+	scout, err := e.discover.Execute(context.Background(), endmin.DiscoverParams{Prompt: "Map the retry code"}, nil)
+	workerMust(t, err)
+	if scout.IsError || scout.Details["model"] != "zai/glm-5.3-flash" {
+		t.Fatalf("scout = %+v", scout)
+	}
+	notes, _ := scout.Details["notes"].([]string)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "nowhere/missing-model: ") {
+		t.Fatalf("notes = %q", notes)
+	}
+	if models := e.llmModels(); !slices.Equal(models, []string{"glm-5.3-flash"}) {
+		t.Fatalf("models = %q, want only the runnable chain head", models)
+	}
+}
+
+func TestDiscoverWorkerFailsOverOnQuotaText(t *testing.T) {
+	e := workerNewEnv(t)
+	e.stagedRun(true)
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Reviewer] = []string{"antigravity/gemini-4-hydrogen-low", "zai/glm-5.4"}
+	e.discover = endmin.NewDiscoverWorker(e.deps(cfg))
+	e.set(func() { e.failedReview = true })
+
+	review, err := e.discover.Execute(context.Background(), reviewParams("retry.go"), nil)
+	workerMust(t, err)
+	if review.IsError || review.Details["model"] != "zai/glm-5.4" {
+		t.Fatalf("review = %+v", review)
+	}
+	notes, _ := review.Details["notes"].([]string)
+	if !slices.Equal(notes, []string{"antigravity/gemini-4-hydrogen-low: quota exhausted"}) {
+		t.Fatalf("notes = %q", notes)
+	}
+}
+
+func TestDiscoverWorkerStopsOnUnclassifiedFailure(t *testing.T) {
+	e := workerNewEnv(t)
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Scout] = []string{"zai/glm-5.3-flash", "ollama-cloud/mimo-v2.6-flash"}
+	e.discover = endmin.NewDiscoverWorker(e.deps(cfg))
+	e.set(func() { e.llmStatus = http.StatusTeapot })
+
+	stopped, err := e.discover.Execute(context.Background(), endmin.DiscoverParams{Prompt: "Map the retry code"}, nil)
+	workerMust(t, err)
+	if !stopped.IsError || !strings.Contains(stopped.Text, "refused") {
+		t.Fatalf("stopped = %+v", stopped)
+	}
+	if models := e.llmModels(); len(models) != 1 {
+		t.Fatalf("models = %q, want only the first model tried", models)
+	}
+}
+
+func TestDiscoverWorkerExhaustedChain(t *testing.T) {
+	e := workerNewEnv(t)
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Scout] = []string{"nowhere/one", "nowhere/two"}
+	e.discover = endmin.NewDiscoverWorker(e.deps(cfg))
+
+	blocked, err := e.discover.Execute(context.Background(), endmin.DiscoverParams{Prompt: "Map the retry code"}, nil)
+	workerMust(t, err)
+	if !blocked.IsError || !strings.HasPrefix(blocked.Text, "No scout model is available right now (nowhere/one: ") {
+		t.Fatalf("blocked = %+v", blocked)
+	}
+	notes, _ := blocked.Details["notes"].([]string)
+	if len(notes) != 2 {
+		t.Fatalf("notes = %q", notes)
+	}
+	if models := e.llmModels(); len(models) != 0 {
+		t.Fatalf("models = %q, want no request", models)
+	}
+	_, err = e.discover.Execute(context.Background(), endmin.DiscoverParams{Prompt: "Map again"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "Wait for the user") {
+		t.Fatalf("second call err = %v, want the wait note", err)
+	}
+}
+
+func implementStatusHandler(e *workerEnv) {
+	e.runner.Handler = func(call Call) (endmin.Result, error) {
+		if len(call.Args) > 0 && call.Args[0] == "status" {
+			return OK(""), nil
+		}
+		return e.exec(call)
+	}
+}
+
+func TestImplementWorkerSkipsUnrunnableModels(t *testing.T) {
+	e := workerNewEnv(t)
+	prepareImplementRun(e, "run-skip2")
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Implementer] = []string{"nowhere/missing-model", "zai/glm-5.4"}
+	e.impl = endmin.NewImplementWorker(e.deps(cfg))
+	implementStatusHandler(e)
+
+	done, err := e.impl.Execute(context.Background(), endmin.ImplementParams{Prompt: "Step 1", RunID: "run-skip2"}, nil)
+	workerMust(t, err)
+	if done.IsError || done.Details["model"] != "zai/glm-5.4" {
+		t.Fatalf("done = %+v", done)
+	}
+	notes, _ := done.Details["notes"].([]string)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "nowhere/missing-model: ") {
+		t.Fatalf("notes = %q", notes)
+	}
+}
+
+func TestImplementWorkerStopsOnUnclassifiedFailure(t *testing.T) {
+	e := workerNewEnv(t)
+	prepareImplementRun(e, "run-stop1")
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
+	e.impl = endmin.NewImplementWorker(e.deps(cfg))
+	implementStatusHandler(e)
+	e.set(func() { e.llmStatus = http.StatusTeapot })
+
+	_, err := e.impl.Execute(context.Background(), endmin.ImplementParams{Prompt: "Step 1", RunID: "run-stop1"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("err = %v", err)
+	}
+	if models := e.llmModels(); len(models) != 1 {
+		t.Fatalf("models = %v, want only the first model tried", models)
+	}
+}
+
+func TestImplementWorkerFailsOverOnQuotaText(t *testing.T) {
+	e := workerNewEnv(t)
+	prepareImplementRun(e, "run-quota1")
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Implementer] = []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4"}
+	e.impl = endmin.NewImplementWorker(e.deps(cfg))
+	implementStatusHandler(e)
+	e.set(func() { e.agyFailure = &endmin.Result{Code: 1, Stderr: "429 rate limit exceeded"} })
+
+	done, err := e.impl.Execute(context.Background(), endmin.ImplementParams{Prompt: "Step 1", RunID: "run-quota1"}, nil)
+	workerMust(t, err)
+	if done.IsError || done.Details["model"] != "zai/glm-5.4" {
+		t.Fatalf("done = %+v", done)
+	}
+	notes, _ := done.Details["notes"].([]string)
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "antigravity/gemini-4-carbon-medium: rate limited") {
+		t.Fatalf("notes = %q", notes)
+	}
+}
+
+func TestImplementWorkerWalkIsExhausted(t *testing.T) {
+	e := workerNewEnv(t)
+	cfg := testkit.TestPrefs()
+	cfg.Roles[spec.Implementer] = []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
+	impl := endmin.NewImplementWorker(e.deps(cfg))
+	tried := 0
+	var notes []string
+	_, err := endmin.WalkImplementer(impl, context.Background(), llm.NewFailoverLedger(nil), &notes, func(string) error {
+		tried++
+		return llm.FailoverWith(llm.FailoverProvider, errors.New("boom"))
+	})
+	var exhausted *llm.FailoverExhaustedError
+	if !errors.As(err, &exhausted) || exhausted.Slot != "implementer" || len(exhausted.Attempts) != 2 || tried != 2 {
+		t.Fatalf("err = %v tried = %d notes = %q", err, tried, notes)
+	}
+}
+
+// backendRunner adapts the worker's test runner to the narrow command runner
+// the backend registry asks for, so agy discovery and worker execution stay
+// deterministic without an agy binary on the machine.
+type backendRunner struct{ runner endmin.Runner }
+
+func (r backendRunner) Run(ctx context.Context, name string, args []string, cwd string, stdin string) (string, string, error) {
+	result, err := r.runner.Run(ctx, name, args, endmin.RunOpts{Cwd: cwd, Timeout: time.Minute, MaxBuffer: 1 << 20}, nil)
+	return result.Stdout, result.Stderr, err
+}
+
+// noAntigravityDeps wires the run registry with a policy that refuses every
+// antigravity provider, the way core.WithoutAntigravity() does for a real run.
+func noAntigravityDeps(e *workerEnv, models spec.ModelConfig) endmin.Deps {
+	deps := e.deps(models)
+	deps.Registry = agent.NewBackendRegistry(agent.BackendDeps{
+		Config: deps.Config.Models,
+		Policy: agent.BackendPolicy{DisableAntigravity: true},
+		Runner: backendRunner{runner: e.runner},
+	})
+	return deps
+}
+
+func TestNoAntigravitySkipsTheAgyInventory(t *testing.T) {
+	e := workerNewEnv(t)
+	cfg := spec.ModelConfig{Roles: map[spec.Role][]string{
+		spec.Reviewer: {"antigravity/gemini-x"},
+	}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	discover := endmin.NewDiscoverWorker(noAntigravityDeps(e, cfg))
+	e.runner.Reset()
+	_, err := discover.Execute(context.Background(), endmin.DiscoverParams{
+		Prompt:      "Review the change",
+		Stage:       "review",
+		RunID:       runID,
+		ReviewPaths: []string{"retry.go"},
+	}, nil)
+	if err == nil {
+		t.Fatal("review with only an antigravity model succeeded")
+	}
+	if names := e.runner.Names(); slices.Contains(names, "agy") {
+		t.Fatalf("agy ran with antigravity disabled: %v", names)
+	}
+}
+
+func TestNoAntigravityRoutesToTheUserProvider(t *testing.T) {
+	e := workerNewEnv(t)
+	cfg := spec.ModelConfig{Roles: map[spec.Role][]string{
+		spec.Reviewer: {"antigravity/gemini-x", "zai/glm-5.3-flash"},
+	}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	discover := endmin.NewDiscoverWorker(noAntigravityDeps(e, cfg))
+	e.runner.Reset()
+	write(t, filepath.Join(e.repo, "retry.go"), "package retry\n")
+	result, err := discover.Execute(context.Background(), endmin.DiscoverParams{
+		Prompt:      "Review the change",
+		ReviewPaths: []string{"retry.go"},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got := result.Details["model"]; got != "zai/glm-5.3-flash" {
+		t.Fatalf("selected model = %v, want the user provider", got)
+	}
+	if names := e.runner.Names(); slices.Contains(names, "agy") {
+		t.Fatalf("agy ran with antigravity disabled: %v", names)
+	}
+}
+
+func TestNoAntigravityRefusesTheAgyImplementer(t *testing.T) {
+	e := workerNewEnv(t)
+	e.runner.Reset()
+	_, err := endmin.RunImplementer(context.Background(), e.runner, endmin.WorkerConfig{
+		Registry: agent.NewBackendRegistry(agent.BackendDeps{
+			Policy: agent.BackendPolicy{DisableAntigravity: true},
+			Runner: backendRunner{runner: e.runner},
+		}),
+	}, nil, endmin.ImplementInput{
+		Key:    "antigravity/gemini-x",
+		Prompt: "prompt",
+		Cwd:    e.repo,
+	})
+	if !errors.Is(err, spec.ErrAntigravityDisabled) {
+		t.Fatalf("RunImplementer error = %v, want antigravity disabled", err)
+	}
+	if calls := e.runner.Calls(); len(calls) != 0 {
+		t.Fatalf("runner calls = %+v, want none", calls)
+	}
+}
+
+type fakeClassifier struct {
+	mu      sync.Mutex
+	verdict spec.Verdict
+	reason  string
+	calls   int
+	tasks   []string
+	outputs []spec.StageOutput
+}
+
+func (f *fakeClassifier) Judge(_ context.Context, task string, o spec.StageOutput) (spec.Verdict, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	f.tasks = append(f.tasks, task)
+	f.outputs = append(f.outputs, o)
+	return f.verdict, f.reason, nil
+}
+
+func (f *fakeClassifier) set(verdict spec.Verdict, reason string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.verdict = verdict
+	f.reason = reason
+}
+
+func (f *fakeClassifier) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+type eventSink struct {
+	mu     sync.Mutex
+	events []endmin.VerdictData
+	kinds  []string
+}
+
+func (s *eventSink) record(kind string, data any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.kinds = append(s.kinds, kind)
+	if verdict, ok := data.(endmin.VerdictData); ok {
+		s.events = append(s.events, verdict)
+	}
+}
+
+func (s *eventSink) verdicts() []endmin.VerdictData {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]endmin.VerdictData(nil), s.events...)
+}
+
+func (e *env) classifyWith(classifier endmin.ScopeJudge, sink *eventSink) {
+	e.t.Helper()
+	cfg := endmin.Config{AgentDir: e.agentDir, Models: e.withLLM(testkit.TestPrefs()), Scope: classifier}
+	if sink != nil {
+		cfg.Events = sink.record
+	}
+	e.engine = endmin.New(e.fake, e.runner, llm.DefaultDoer(), cfg)
+}
+
+func TestVerdictReviseReopensTheStageWithTheReason(t *testing.T) {
+	e := newEnv(t)
+	classifier := &fakeClassifier{verdict: spec.VerdictRevise, reason: "cite the failing tests"}
+	sink := &eventSink{}
+	e.classifyWith(classifier, sink)
+	id := e.startResearch(startPrompt)
+	for round := 1; round <= spec.ReviseCap; round++ {
+		e.advanceWithReceipt("advance")
+		e.nextAuto()
+		st := e.readState(id)
+		if st.Stage != workflow.StageResearch || st.Outcome != "" || st.Revises != round {
+			t.Fatalf("round %d: state = %+v, want the stage re-opened with %d revisions", round, st, round)
+		}
+		want := fmt.Sprintf(workflow.ReviseHeadFmt, workflow.Stages[workflow.StageResearch].Label, classifier.reason)
+		if last := e.lastMessage(); !strings.HasPrefix(last.Text, want) || !strings.Contains(last.Text, e.repairMessage()) {
+			t.Fatalf("round %d: revision message = %q, want %q plus the repair text", round, last.Text, want)
+		}
+		if got := e.readFile(e.store.RunDir(id) + "/overrides.md"); !strings.Contains(got, fmt.Sprintf(workflow.ReviseNoteFmt, "Research", classifier.reason)) {
+			t.Fatalf("round %d: overrides.md = %q", round, got)
+		}
+	}
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	if st := e.readState(id); st.Stage != workflow.StageDesign {
+		t.Fatalf("after %d revisions the outcome route must advance: %+v", spec.ReviseCap, st)
+	}
+	if classifier.count() != spec.ReviseCap+1 {
+		t.Fatalf("judge calls = %d, want %d", classifier.count(), spec.ReviseCap+1)
+	}
+	verdicts := sink.verdicts()
+	if len(verdicts) != spec.ReviseCap+1 {
+		t.Fatalf("verdict events = %+v", verdicts)
+	}
+	for i, verdict := range verdicts {
+		if verdict.Stage != "research" || verdict.Verdict != string(spec.VerdictRevise) || verdict.Reason != classifier.reason {
+			t.Fatalf("verdict event %d = %+v", i, verdict)
+		}
+	}
+	if out := classifier.outputs[0]; out.Stage != spec.StageResearch || out.Outcome != spec.OutcomeAdvance || !strings.Contains(out.Markdown, "# Handoff research") {
+		t.Fatalf("judge saw %+v, want the accepted research output", out)
+	}
+	if !strings.Contains(classifier.tasks[0], startPrompt) {
+		t.Fatalf("judge task = %q, want the run task", classifier.tasks[0])
+	}
+}
+
+func TestVerdictRecoverReturnsToResearch(t *testing.T) {
+	e := newEnv(t)
+	classifier := &fakeClassifier{verdict: spec.VerdictAccept, reason: "fits"}
+	e.classifyWith(classifier, nil)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageDesign)
+	classifier.set(spec.VerdictRecover, "the audit premise is wrong")
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	e.expectNotify("info", "Design was blocked. Starting recovery pass 1 in Research.")
+	st := e.readState(id)
+	if st.Stage != workflow.StageResearch || st.Recoveries != 1 || st.Outcome != "" {
+		t.Fatalf("state after recovery = %+v", st)
+	}
+}
+
+func TestVerdictHaltStopsTheWorkflow(t *testing.T) {
+	e := newEnv(t)
+	classifier := &fakeClassifier{verdict: spec.VerdictHalt, reason: "the task contradicts itself"}
+	sink := &eventSink{}
+	e.classifyWith(classifier, sink)
+	id := e.startResearch(startPrompt)
+	e.advanceWithReceipt("advance")
+	e.nextAuto()
+	e.expectNotify("warning", fmt.Sprintf(workflow.NotifyVerdictHaltFmt, classifier.reason))
+	e.expectStatus("Endmin " + id + ": complete")
+	st := e.readState(id)
+	if !st.Completed || st.Escalated {
+		t.Fatalf("state after halt = %+v", st)
+	}
+	verdicts := sink.verdicts()
+	if len(verdicts) != 1 || verdicts[0].Verdict != string(spec.VerdictHalt) || verdicts[0].Reason != classifier.reason {
+		t.Fatalf("verdict events = %+v", verdicts)
+	}
+}
+
+func TestOperatorJumpSkipsTheJudge(t *testing.T) {
+	e := newEnv(t)
+	classifier := &fakeClassifier{verdict: spec.VerdictHalt, reason: "must not be consulted"}
+	e.classifyWith(classifier, nil)
+	id := e.startResearch(startPrompt)
+	res, err := e.execute("workflow_control", `{"action":"jump","stage":"plan","brief":"Findings: use approach B"}`)
+	must(t, err)
+	if !res.Terminate {
+		t.Fatalf("jump = %+v", res)
+	}
+	e.nextAuto()
+	e.expectNotify("info", "Switching to Plan as requested.")
+	if st := e.readState(id); st.Stage != workflow.StagePlan {
+		t.Fatalf("state after the jump = %+v", st)
+	}
+	if classifier.count() != 0 {
+		t.Fatalf("an operator jump must skip the judge: %d calls", classifier.count())
+	}
+}
+
+func TestBlockedOutcomeSkipsTheJudge(t *testing.T) {
+	e := newEnv(t)
+	classifier := &fakeClassifier{verdict: spec.VerdictHalt, reason: "must not be consulted"}
+	e.classifyWith(classifier, nil)
+	id := e.startResearch(startPrompt)
+	e.receipt(id, "discover", e.store.ArtifactPath(id, 0))
+	e.handoff("# Blocked evidence", "blocked")
+	e.nextAuto()
+	if st := e.readState(id); st.Recoveries != 1 {
+		t.Fatalf("state after the blocked outcome = %+v", st)
+	}
+	if classifier.count() != 0 {
+		t.Fatalf("a blocked outcome routes itself: %d calls", classifier.count())
 	}
 }
