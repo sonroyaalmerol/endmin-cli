@@ -38,13 +38,13 @@ func DeclSource(root string, decl Decl) (string, error) {
 		return "", errors.New("codegraph: the declaration's lines are not in its file; the file may have changed, read it with read_file")
 	}
 	end = min(end, len(lines))
-	var out strings.Builder
+	out := make([]string, 0, min(end-start+1, MaxDeclSourceLines+1))
 	for line := start; line <= end; line++ {
 		if line-start == MaxDeclSourceLines {
-			fmt.Fprintf(&out, "[%d more lines omitted; read them with read_file offset %d]\n", end-line+1, line)
+			out = append(out, fmt.Sprintf("[%d more lines omitted; read them with read_file offset %d]", end-line+1, line))
 			break
 		}
-		fmt.Fprintf(&out, "%6d\t%s\n", line, strings.TrimSuffix(lines[line-1], "\r"))
+		out = append(out, fmt.Sprintf("%6d\t%s", line, strings.TrimSuffix(lines[line-1], "\r")))
 	}
-	return out.String(), nil
+	return strings.Join(out, "\n") + "\n", nil
 }
