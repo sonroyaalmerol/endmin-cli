@@ -44,7 +44,7 @@ func (e *Engine) workflowRead(raw json.RawMessage) (ToolResult, error) {
 	if !ok {
 		return ToolResult{}, errors.New(ErrNoActiveStage)
 	}
-	cwd := e.host.Cwd()
+	cwd := e.store.Workspace()
 	if problem := e.store.VirtualReadProblem(cwd, marker, params.Path); problem != "" {
 		return ToolResult{}, errors.New(e.runRefusal(marker, problem))
 	}
@@ -165,7 +165,7 @@ func (e *Engine) workflowGrep(ctx context.Context, raw json.RawMessage) (ToolRes
 	if e.store.FS == nil {
 		return ToolResult{}, errors.New(workflow.ErrReadNotExist)
 	}
-	cwd := e.host.Cwd()
+	cwd := e.store.Workspace()
 	target := strings.TrimSpace(params.Path)
 	if target == "" {
 		target = e.store.Workspace()
@@ -260,7 +260,9 @@ func (e *Engine) virtualListKey(tool, input string) (string, error) {
 	if e.store.FS == nil {
 		return "", errors.New(workflow.ErrReadNotExist)
 	}
-	cwd := e.host.Cwd()
+	// The workflow_* tools reach only the store, so a relative path names a
+	// store file; against the project it could never exist.
+	cwd := e.store.Workspace()
 	target := input
 	if strings.TrimSpace(target) == "" {
 		target = e.store.Workspace()
