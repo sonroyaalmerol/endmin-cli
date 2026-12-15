@@ -149,6 +149,8 @@ const (
 	NextDiscover        = `call discover_worker {"task":"<what you need>"}`
 	NextResearchOutside = "use read/ls on paths outside the workspace or the web tools; note in your handoff that source discovery was unavailable"
 	NextResearchHandoff = "read the research handoff with workflow_handoff_read stage research"
+	NextNoRun           = "no workflow run is open; work with the tools listed, or start a run with workflow_start for staged work"
+	NextUseAllowed      = "work with the tools listed"
 	NextExecuteWrites   = "writes happen in Execute; record the intended change in your handoff"
 	NextRunFilesFmt     = "read this run's files with workflow_read runs/%s/01_research/output/"
 

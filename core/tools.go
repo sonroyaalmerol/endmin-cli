@@ -320,16 +320,27 @@ func (h *Host) cwdWorkspace() (workspaceSet, bool) {
 	return workspaceSet{}, false
 }
 
-// agySchemaRead serves a read of agy's MCP tool schemas, in any stage: agy
-// keeps them under the agent directory and has the model read one before it
-// calls the tool, so refusing the read leaves the model guessing arguments.
-// Only read tools get here; the schemas stay out of reach of edits and writes.
-func (h *Host) agySchemaRead(name, resolved string) (workspaceSet, bool) {
+// agyRead serves a read of what agy keeps for the model under the agent
+// directory, in any stage: its MCP tool schemas, which it has the model read
+// before a call, and the output of this session's tool calls, which it puts
+// in a file when it is long. Refusing those reads leaves the model guessing
+// arguments or blind to a result. Only read tools get here, and the files
+// hold only what the gate already let through.
+func (h *Host) agyRead(name, resolved string) (workspaceSet, bool) {
 	if h.agentRoot == "" || workspaceCanonical(name) != llm.ReadToolName {
 		return workspaceSet{}, false
 	}
-	root := basepkg.ResolveLenient(agent.AgyToolSchemaDir(h.agentRoot))
-	if !basepkg.Within(root, resolved) {
+	dirs := []string{agent.AgyToolSchemaDir(h.agentRoot)}
+	if id := h.SessionID(); id != "" {
+		dirs = append(dirs, agent.AgyStepDir(h.agentRoot, id))
+	}
+	root := ""
+	for _, dir := range dirs {
+		if dir = basepkg.ResolveLenient(dir); basepkg.Within(dir, resolved) {
+			root = dir
+		}
+	}
+	if root == "" {
 		return workspaceSet{}, false
 	}
 	tools, err := llm.WorkspaceTools(root)
@@ -361,8 +372,8 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 		return workspaceSet{}, fmt.Errorf("%w: %s", llm.ErrPathEscape, path)
 	}
 	resolved := basepkg.ResolveLenient(absolute)
-	if schemas, ok := h.agySchemaRead(name, resolved); ok {
-		return schemas, nil
+	if agyFiles, ok := h.agyRead(name, resolved); ok {
+		return agyFiles, nil
 	}
 	if h.agentRoot != "" && basepkg.Within(h.agentRoot, resolved) {
 		return workspaceSet{}, fmt.Errorf("%w: %s; use workflow_read", ErrAgentDirPath, path)
@@ -392,8 +403,9 @@ func (h *Host) outsideAllowed(name, resolved string) bool {
 }
 
 func (h *Host) outsideReadable(resolved string) bool {
-	stage, _ := h.stageInfo()
-	if stage != workflow.StageResearch {
+	// Before a run the model may look around, as in Research; later stages
+	// work from what Research found.
+	if stage, _ := h.stageInfo(); stage > workflow.StageResearch {
 		return false
 	}
 	if h.agentRoot != "" && basepkg.Within(h.agentRoot, resolved) {

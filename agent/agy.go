@@ -201,6 +201,12 @@ func AgyToolSchemaDir(agentDir string) string {
 	return filepath.Join(agentDir, "agy", "gemini", "antigravity-cli", "mcp")
 }
 
+// AgyStepDir is where agy keeps the output of a session's tool calls when it
+// is too long to show the model whole, and points the model at the file.
+func AgyStepDir(agentDir, sessionID string) string {
+	return filepath.Join(agentDir, "agy", "gemini", "antigravity-cli", "brain", sessionID, ".system_generated")
+}
+
 func linkAppData(link, target string) ([]string, error) {
 	info, err := os.Lstat(link)
 	switch {

@@ -440,9 +440,18 @@ func IsRefusal(reason string) bool {
 	})
 }
 
+// toolWorkflowStart opens a run.
+const toolWorkflowStart = "workflow_start"
+
 func NextStep(tool string, stage int, allowed []string) string {
 	if slices.Contains(mutatingTools, tool) {
 		return NextExecuteWrites
+	}
+	switch {
+	case stage < StageResearch && slices.Contains(allowed, toolWorkflowStart):
+		return NextNoRun
+	case stage < StageResearch:
+		return NextUseAllowed
 	}
 	switch stage {
 	case StageResearch:

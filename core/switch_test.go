@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -140,6 +141,10 @@ func TestSwitchWorkflowCommandStartsASessionOfTheNamedType(t *testing.T) {
 	f := newFixture(t, nil)
 	before := len(f.fake.NewSessions())
 
+	// What was said in the coding workflow goes along.
+	f.host.said.asked("check my k8s cluster for issues")
+	f.host.said.said("comet is crash-looping because of a stale ip rule")
+	f.host.said.answered()
 	if err := f.host.Input(t.Context(), "/switch-workflow ops", DeliverAsFollowUp); err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +164,12 @@ func TestSwitchWorkflowCommandStartsASessionOfTheNamedType(t *testing.T) {
 	if meta == nil || meta.Antigravity == nil || meta.Antigravity.SystemPrompt == nil ||
 		!strings.HasPrefix(meta.Antigravity.SystemPrompt.Append, opsPrompt) {
 		t.Fatalf("the new session does not start with the ops prompt: %+v", meta)
+	}
+	prompt := meta.Antigravity.SystemPrompt.Append
+	for _, want := range []string{"in the Coding workflow", "User: check my k8s cluster for issues", "Assistant: comet is crash-looping because of a stale ip rule"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("the new session was not told what was said, missing %q:\n%s", want, prompt)
+		}
 	}
 }
 
@@ -395,5 +406,20 @@ func TestTheWorkflowSettingOffersEveryType(t *testing.T) {
 		if err := store.Set("default.workflow", typ.Name); err != nil {
 			t.Errorf("default.workflow = %s: %v", typ.Name, err)
 		}
+	}
+}
+
+// The carried conversation is read with every turn of the new session, so it
+// stays small however long the old one was.
+func TestTheCarriedConversationStaysSmall(t *testing.T) {
+	var c conversation
+	for i := range 20 {
+		c.asked(fmt.Sprintf("request %d %s", i, strings.Repeat("r", 5000)))
+		c.said(strings.Repeat("a", 9000))
+		c.answered()
+	}
+	text := c.render()
+	if len(text) > conversationBudget || strings.Contains(text, "request 15 ") || !strings.Contains(text, "request 19 ") {
+		t.Fatalf("carried %d bytes, want the latest exchanges within %d", len(text), conversationBudget)
 	}
 }

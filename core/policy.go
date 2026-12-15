@@ -487,6 +487,12 @@ func (h *Host) observe(event agent.Event) {
 	if event.SessionID != "" && event.SessionID != h.SessionID() {
 		return
 	}
+	if event.Type == agent.EventMessageChunk {
+		if chunk, ok := event.Data.(agent.TextChunk); ok && chunk.Content.Type == "text" {
+			h.said.said(chunk.Content.Text)
+		}
+		return
+	}
 	if event.Type == agent.EventUsage {
 		usage, ok := event.Data.(acp.UsageUpdate)
 		if !ok || usage.Meta == nil {

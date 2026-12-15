@@ -176,16 +176,3 @@ func TestSwitchPromptReinjectsMemory(t *testing.T) {
 		t.Fatalf("switch prompt dropped the original prompt:\n%s", prompt)
 	}
 }
-
-// TestMemoryKickoffLinePointsAtTheIndex keeps the kickoff concise: a stage
-// kickoff names the rules but never re-injects the whole block.
-func TestMemoryKickoffLinePointsAtTheIndex(t *testing.T) {
-	f := memoryFixture(t)
-	line := f.host.memoryKickoffLine()
-	if line == "" || !strings.Contains(line, "memory_read") {
-		t.Fatalf("kickoff line = %q, want a memory_read pointer", line)
-	}
-	if strings.Contains(line, memoryReminderOpen) || memory.HasBlock(line) {
-		t.Fatalf("kickoff line must stay a pointer, got %q", line)
-	}
-}

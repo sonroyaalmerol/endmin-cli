@@ -364,9 +364,13 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 	if text, isErr := call(llm.ListToolName, map[string]any{"path": "."}); isErr || !strings.Contains(text, "main.go") {
 		t.Fatalf("ls = %q (error %v)", text, isErr)
 	}
+	// Before a run the model may look outside the workspace, as in Research;
+	// once a run is past Research it works from what Research found.
+	host.setEntries(stageEntries(coding.StagePlan))
 	if text, isErr := call(llm.ReadFileToolName, map[string]any{"path": "../outside.txt"}); !isErr || !strings.Contains(text, llm.ErrPathEscape.Error()) {
 		t.Fatalf("read escaping the workspace = %q (error %v)", text, isErr)
 	}
+	host.setEntries(nil)
 	storePath := filepath.Join(host.opts.AgentDir, "workflow-store.db")
 	if text, isErr := call(llm.ReadFileToolName, map[string]any{"path": storePath}); !isErr || !strings.Contains(text, ErrAgentDirPath.Error()) || !strings.Contains(text, "workflow_read") {
 		t.Fatalf("read inside the agent dir = %q (error %v)", text, isErr)

@@ -22,13 +22,13 @@ var (
 )
 
 const (
-	switchedFmt       = "Switched to the %s workflow. A new session started with its tools and instructions."
+	switchedFmt       = "Switched to the %s workflow. A new session started with its tools and instructions, and with what was said so far."
 	autoSwitchedFmt   = "Using the %s workflow: %s\n/" + CmdSwitchWorkflow + " %s to go back."
 	alreadyFmt        = "Already in the %s workflow."
 	onlyTypeFmt       = "The %s workflow is the only one available."
 	foreignCommandFmt = "/%s is not a command of the %s workflow; use /%s to change workflows"
 	pickTypeTitle     = "Switch to which workflow?"
-	suggestTitleFmt   = "This request fits the %s workflow better: %s\nSwitch from the %s workflow? A new session starts there, without this conversation."
+	suggestTitleFmt   = "This request fits the %s workflow better: %s\nSwitch from the %s workflow? A new session starts there and is told what was said here."
 	suggestSwitchFmt  = "Switch to %s"
 	suggestStayFmt    = "Stay in %s"
 	confirmTitleFmt   = "%s is still working. Stop it and switch to %s?"
@@ -121,6 +121,11 @@ func (h *Host) switchWorkflow(ctx context.Context, name string, endRun bool) err
 	if err != nil {
 		return err
 	}
+	carried := ""
+	if said := h.said.render(); said != "" {
+		carried = fmt.Sprintf(carriedFmt, titleOf(previous), said)
+	}
+	before := h.carried.Swap(&carried)
 	old := h.useType(wt, driver)
 	// Frontends drop the old type's stage and status on this event, so it
 	// goes out before the new session reports its own.
@@ -129,6 +134,7 @@ func (h *Host) switchWorkflow(ctx context.Context, name string, endRun bool) err
 		h.log.Warn("workflow: stop the agent before switching", "error", err)
 	}
 	if _, err := h.NewSession(ctx, coding.NewSessionSpec{}); err != nil {
+		h.carried.Store(before)
 		failed := h.useType(oldType, old)
 		h.emitWorkflow()
 		_, backErr := h.NewSession(ctx, coding.NewSessionSpec{})

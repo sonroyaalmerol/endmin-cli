@@ -932,3 +932,13 @@ func TestSelfGraph(t *testing.T) {
 		t.Fatalf("%s has no callers", scout.ID)
 	}
 }
+
+// Outside a run the hint must not point at a tool that only works in one.
+func TestNextStepOutsideARunNamesNoRunTool(t *testing.T) {
+	if got := NextStep("workflow_ls", -1, []string{"bash", "workflow_start"}); got != NextNoRun {
+		t.Fatalf("NextStep = %q, want %q", got, NextNoRun)
+	}
+	if got := NextStep("workflow_ls", -1, []string{"bash"}); got != NextUseAllowed {
+		t.Fatalf("NextStep = %q, want %q", got, NextUseAllowed)
+	}
+}

@@ -259,6 +259,10 @@ type Host struct {
 	// lastRequest is what the user last asked for, to carry into another
 	// workflow type.
 	lastRequest atomic.Pointer[string]
+	// said is the conversation so far, and carried what of it the current
+	// session started with after a workflow switch.
+	said        conversation
+	carried     atomic.Pointer[string]
 	callBudget  time.Duration
 	maxJobWaits int
 	now         func() time.Time
@@ -836,6 +840,8 @@ func (h *Host) turn(ctx context.Context, text string) error {
 	stage, live := h.sess.stageInfo()
 	list := h.primaryList()
 	original := text
+	h.said.asked(original)
+	defer h.said.answered()
 	h.beginPrompt(session)
 	if h.queue.takeAborted() {
 		h.endPrompt()

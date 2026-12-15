@@ -12,10 +12,9 @@ import (
 
 // Persistent memory injection.
 //
-// Memory is injected in four places because no single one survives every
+// Memory is injected in three places because no single one survives every
 // backend: the session system prompt (pinned at history[0] on the API backend),
-// a fresh block on every model or driver switch, a pointer line in each stage
-// kickoff, and a one-shot <memory-reminder> on a tool result. The reminder is
+// a fresh block on every model or driver switch, and a one-shot <memory-reminder> on a tool result. The reminder is
 // what covers a compaction the agent performed silently: ACP cannot rewind a
 // model's context, so the next tool result carries the block again.
 
@@ -29,10 +28,6 @@ const (
 	// memoryRulesFmt is the one-shot form for rules that became relevant because
 	// this tool call touched matching paths.
 	memoryRulesFmt = "Rules for the paths this call touched:\n%s"
-	// memoryKickoffFmt is the concise stage-kickoff pointer. The full block lives
-	// in the system prompt, so a kickoff only points at it: duplicating 24 KiB per
-	// stage would crowd out the handoff.
-	memoryKickoffFmt = "Persistent memory already lists %d rules for this repository (%s); read a topic with memory_read before working in its area."
 )
 
 // memoryTrack is the per-session injection state. It records what the model has
@@ -285,20 +280,4 @@ func (h *Host) maybeConsolidateMemory() {
 		h.consolidating = false
 		h.memMu.Unlock()
 	}
-}
-
-// memoryKickoffLine is the concise stage-kickoff pointer to persistent memory.
-func (h *Host) memoryKickoffLine() string {
-	rules := h.memoryRules()
-	if len(rules) == 0 {
-		return ""
-	}
-	names := make([]string, 0, 4)
-	for _, rule := range rules {
-		if len(names) == 4 {
-			break
-		}
-		names = append(names, rule.rule.Name)
-	}
-	return fmt.Sprintf(memoryKickoffFmt, len(rules), strings.Join(names, ", "))
 }
