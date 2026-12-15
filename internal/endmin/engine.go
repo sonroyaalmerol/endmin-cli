@@ -479,7 +479,7 @@ func (e *Engine) preExecuteBlock(marker spec.Marker, tool string) *workflow.Bloc
 }
 
 var (
-	NativeTools       = []string{"read", "edit", "write", "bash", "ls", "grep", "find", "read_file", "glob_files", "grep_search"}
+	NativeTools       = []string{"read", "edit", "write", "bash", "ls", "grep", "find", "read_file", "glob_files", "grep_search", llm.GitInspectToolName, llm.GoCheckToolName}
 	ResearchWebTools  = []string{"web_enable", "web_search", "fetch_content", "get_search_content", "source_check", "ollama_web_search", "ollama_web_fetch"}
 	ResearchListTools = []string{"grep", "find", "ls", "glob_files", "grep_search"}
 )
