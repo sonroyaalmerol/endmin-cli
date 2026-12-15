@@ -42,9 +42,13 @@ type promptCache struct {
 	active bool
 	usedAt time.Time
 	model  string
-	// ttl is how long the entry outlives usedAt under the retention the
-	// request asked for (llm.CacheTTL).
+	// ttl is how long the entry outlives usedAt: the retention the request
+	// asked for (llm.CacheTTL), raised to what the learner has seen it last.
 	ttl time.Duration
+	// generation is the compaction generation the entry was written at. A
+	// request at a later one sent a changed prefix, so its miss says nothing
+	// about the cache lifetime.
+	generation int
 	// timer fires the idle compaction when the entry expires.
 	timer *time.Timer
 }
@@ -84,15 +88,29 @@ func coldTarget(size int64) int64 {
 // cache. sentAt is when the request was sent: the provider refreshes the entry
 // when it reads the prompt, so the send time is the conservative start of the
 // TTL. It also arms the idle compaction for that expiry.
-func (s *session) recordCacheUse(sentAt time.Time, model, retention string, assumed bool, usage llm.Usage, size int64, now time.Time) time.Time {
+//
+// A request that follows an idle gap teaches learner how long the model's
+// cache lives: a read proves the entry outlived the gap, and a miss on an
+// unchanged prefix proves it did not. A provider that caches without reporting
+// it shows neither, so it is not learned from.
+func (s *session) recordCacheUse(sentAt time.Time, model, retention string, assumed bool, usage llm.Usage, size int64, now time.Time, learner *CacheLearner) time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if assumed || usage.CacheReadTokens > 0 || usage.CacheWriteTokens > 0 {
+	floor := llm.CacheTTL(retention)
+	hit := usage.CacheReadTokens > 0
+	if s.cache.active && !assumed && s.cache.model == model && !s.cache.usedAt.IsZero() && (hit || s.cache.generation == s.compactionGen) {
+		learner.Observe(model, floor, sentAt.Sub(s.cache.usedAt), hit)
+	}
+	if assumed || hit || usage.CacheWriteTokens > 0 {
 		s.cache.active = true
 	}
 	s.cache.usedAt = sentAt
 	s.cache.model = model
-	s.cache.ttl = llm.CacheTTL(retention)
+	s.cache.generation = s.compactionGen
+	s.cache.ttl = floor
+	if !assumed {
+		s.cache.ttl = learner.TTL(model, floor)
+	}
 	if !s.cache.active {
 		return time.Time{}
 	}

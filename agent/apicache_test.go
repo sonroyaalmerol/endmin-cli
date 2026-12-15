@@ -49,6 +49,9 @@ type cacheSetup struct {
 	window    int
 	retention string
 	assume    bool
+	learner   *agent.CacheLearner
+	// usageFor, when set, gives the usage of the nth request instead of usage.
+	usageFor func(n int) string
 }
 
 // coldCacheSession runs a first prompt of toolTurns tool calls, each returning
@@ -59,14 +62,18 @@ func coldCacheSession(t *testing.T, setup cacheSetup) (*fakeCompleter, *agent.Se
 	t.Cleanup(restore)
 	clock := &fakeClock{now: time.Unix(1_000_000, 0)}
 	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		usage := setup.usage
+		if setup.usageFor != nil {
+			usage = setup.usageFor(n)
+		}
 		if n <= toolTurns {
 			return llm.ChatResponse{
 				ToolCalls:    []llm.ToolCall{{ID: fmt.Sprintf("call-%d", n), Name: "read", Arguments: `{"path":"a.go"}`}},
 				FinishReason: "tool_calls",
-				Usage:        json.RawMessage(setup.usage),
+				Usage:        json.RawMessage(usage),
 			}, nil
 		}
-		return llm.ChatResponse{Content: "done", FinishReason: "stop", Usage: json.RawMessage(setup.usage)}, nil
+		return llm.ChatResponse{Content: "done", FinishReason: "stop", Usage: json.RawMessage(usage)}, nil
 	}}
 	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
 		return llm.MCPResult{Text: strings.Repeat("x", 8000)}, nil
@@ -76,6 +83,7 @@ func coldCacheSession(t *testing.T, setup cacheSetup) (*fakeCompleter, *agent.Se
 		Now:            clock.Now,
 		CacheRetention: func(string) string { return setup.retention },
 		AssumeCache:    func(string) bool { return setup.assume },
+		CacheLearner:   setup.learner,
 	}
 	if setup.window > 0 {
 		opts.ContextWindow = func(string) int { return setup.window }

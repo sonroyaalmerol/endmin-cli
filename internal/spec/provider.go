@@ -138,10 +138,7 @@ func BuiltinProviders() map[string]Provider {
 		builtinProviders.byName = map[string]Provider{
 			ProviderAntigravity: {Kind: ProviderKindAntigravity, Command: antigravityCommand},
 			ProviderZAI:         {BaseURL: "https://api.z.ai/api/paas/v4", APIKeyEnv: "ZAI_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
-			// Ollama keeps a loaded model's KV cache for a matching prefix but its
-			// OpenAI-compatible usage has no cached-token field, so the cache is
-			// assumed rather than observed.
-			ProviderOllamaCloud: {BaseURL: "https://ollama.com/v1", APIKeyEnv: "OLLAMA_CLOUD_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true), PromptCache: BoolPtr(true)},
+			ProviderOllamaCloud: {BaseURL: "https://ollama.com/v1", APIKeyEnv: "OLLAMA_CLOUD_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
 			ProviderOpenCodeGo:  {BaseURL: "https://opencode.ai/inference/go/v1", APIKeyEnv: "OPENCODE_GO_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
 			ProviderOpenAI:      {BaseURL: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true), JSONSchema: BoolPtr(true)},
 			ProviderDeepSeek:    {BaseURL: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},

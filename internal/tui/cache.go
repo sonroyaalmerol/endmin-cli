@@ -9,10 +9,13 @@ import (
 // The provider's prompt cache goes cold while the session sits idle, when no
 // event arrives to say so. The agent reports when the cache entry expires, so
 // the footer schedules one wake-up for that moment and shows the cache as cold
-// from then on: the next prompt will pay to write the whole context again.
+// from then on: the next prompt will likely pay to write the whole context
+// again.
 
-// cacheColdLabel is the footer marker for an expired prompt cache.
-const cacheColdLabel = "cache cold"
+// cacheColdLabel is the footer marker for an expired prompt cache. Most
+// providers keep the cache for a best-effort time, so the expiry is an
+// estimate: the entry can be evicted sooner or outlive it.
+const cacheColdLabel = "cache likely cold"
 
 // cacheExpiredMsg wakes the UI when the prompt cache expires so the footer
 // redraws without waiting for the next event.

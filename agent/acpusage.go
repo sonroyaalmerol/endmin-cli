@@ -34,8 +34,12 @@ func usageCacheState(usage acp.UsageUpdate) (CacheState, bool) {
 // requests, so the host cannot see the cache directly: the response tells it
 // whether the turn read or wrote the cache, and the end of the turn is close to
 // the agent's last request, so the entry is taken to expire one short TTL after
-// the turn ends. Gemini does not publish an implicit-cache lifetime, and the
-// short TTL is the conservative guess. Once a turn has used the cache, every
+// the turn ends. Gemini keeps its implicit cache for a best-effort time of up
+// to 24 hours and evicts most entries sooner, and agy's backend sets its own
+// TTL that it does not expose, so the short TTL is the conservative guess.
+// It is not learned like an API model's: the usage sums every request of the
+// turn, and the later ones read what the first wrote, so a read does not show
+// that the cache outlived the idle gap. Once a turn has used the cache, every
 // later turn reports an expiry.
 func (s *Session) turnCacheState(result acp.PromptResult, endedAt time.Time) (CacheState, bool) {
 	report := result.Usage

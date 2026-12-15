@@ -311,6 +311,7 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 		ContextWindow:  cfg.ContextWindowFor,
 		CacheRetention: cfg.CacheRetentionFor,
 		AssumeCache:    cfg.AssumesPromptCache,
+		CacheLearner:   CacheLearnerFor(b.agentDir),
 	})
 	return RuntimeSpec{
 		Key:          apiRuntimeKey,

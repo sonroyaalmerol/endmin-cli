@@ -24,19 +24,17 @@ func TestCacheRetentionForResolvesTheProvider(t *testing.T) {
 	}
 }
 
-func TestOllamaCloudAssumesAPromptCache(t *testing.T) {
+func TestPromptCacheIsAssumedOnlyWhenConfigured(t *testing.T) {
 	var cfg spec.ModelConfig
-	if !cfg.AssumesPromptCache(spec.ProviderOllamaCloud + "/glm-4.6") {
-		t.Fatal("the builtin ollama-cloud provider does not assume a prompt cache")
+	// Ollama Cloud reports cached tokens, so it is observed, not assumed.
+	if cfg.AssumesPromptCache(spec.ProviderOllamaCloud + "/glm-4.6") {
+		t.Fatal("the builtin ollama-cloud provider assumes a prompt cache it reports")
 	}
-	if cfg.AssumesPromptCache("openai/gpt-5") {
-		t.Fatal("openai reports its cache and must not assume one")
-	}
-	off := spec.ModelConfig{Providers: map[string]spec.Provider{
-		spec.ProviderOllamaCloud: {PromptCache: spec.BoolPtr(false)},
+	on := spec.ModelConfig{Providers: map[string]spec.Provider{
+		spec.ProviderOllamaCloud: {PromptCache: spec.BoolPtr(true)},
 	}}
-	if off.AssumesPromptCache(spec.ProviderOllamaCloud + "/glm-4.6") {
-		t.Fatal("an explicit promptCache false did not override the builtin")
+	if !on.AssumesPromptCache(spec.ProviderOllamaCloud + "/glm-4.6") {
+		t.Fatal("an explicit promptCache true was ignored")
 	}
 }
 

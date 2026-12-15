@@ -81,9 +81,14 @@ type APIOptions struct {
 	// model's provider. Nil means the short retention for every model.
 	CacheRetention func(model string) string
 	// AssumeCache reports whether a model's provider caches prompt prefixes
-	// without reporting cached tokens, such as Ollama Cloud.
+	// without reporting cached tokens (spec.Provider.PromptCache).
 	AssumeCache func(model string) bool
 	Dial        func(ctx context.Context, server acp.McpServer, cwd string) (io.ReadCloser, io.WriteCloser, func() error, error)
+
+	// CacheLearner raises each model's cache TTL above the configured one from
+	// the idle gaps its requests were seen to survive. Nil keeps the
+	// configured TTL.
+	CacheLearner *CacheLearner
 }
 
 type Completer interface {
@@ -1069,7 +1074,7 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 			return s.stopReason(err)
 		}
 		cacheUsage, _ := llm.ParseUsage(response.Usage)
-		expiresAt := s.recordCacheUse(sentAt, used, opts.retention(used), opts.assumeCache(used), cacheUsage, contextSize(opts.ContextWindow, used), opts.now())
+		expiresAt := s.recordCacheUse(sentAt, used, opts.retention(used), opts.assumeCache(used), cacheUsage, contextSize(opts.ContextWindow, used), opts.now(), opts.CacheLearner)
 		if usage, ok := parseUsage(response.Usage, messages, tools); ok {
 			s.recordPromptTokens(usage.Meta.PromptTokens)
 			usage.Size = size
