@@ -277,7 +277,9 @@ const (
 	ImplementReviewPrompt = "Review this complete body of work. Identify missed opportunities for simplicity, and apply them. Reuse code that makes sense to be shared. Remove code that is now dead. Find leftovers from previous attempts. Find shortcuts you took, and do them properly."
 	// RefineInstructions brief the refinement pass: the review above, applied by
 	// the implementation model in one bounded pass over the whole change.
-	RefineInstructions = ImplementReviewPrompt + " Inspect the complete change with git diff HEAD and git status, including new files. Stay within the files this run touched, keep behaviour unchanged, then run the plan's checks. If nothing needs changing, make no edits and say so."
+	// TestUsefulnessRule is how workers judge whether a test earns its place.
+	TestUsefulnessRule = "Add a test only when it guards behaviour that can actually break: branching logic, edge cases, error, security and limit paths, concurrency, or a contract other code relies on. Do not test what is clearly deterministic with few factors, such as constants, getters, plain formatting, field wiring, or paths another test already exercises. A test is useless when removing it loses no coverage and no distinct assertion; delete such tests instead of keeping them."
+	RefineInstructions = ImplementReviewPrompt + " Inspect the complete change with git diff HEAD and git status, including new files. Stay within the files this run touched, keep behaviour unchanged, then run the plan's checks. " + TestUsefulnessRule + " Apply that to the tests this run added or changed and delete the clearly useless ones. If nothing needs changing, make no edits and say so."
 	RefineFocusFmt     = "\n\nFocus:\n%s"
 
 	SkillBlockPrefix = "\n\n"
