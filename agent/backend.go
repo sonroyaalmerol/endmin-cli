@@ -737,6 +737,7 @@ const (
 	EventPermissionResolved EventType = "permission_resolved"
 	EventError              EventType = "error"
 	EventSessionUpdate      EventType = "session_update"
+	EventCompaction         EventType = "compaction"
 )
 
 type Event struct {

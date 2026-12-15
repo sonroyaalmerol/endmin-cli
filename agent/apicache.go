@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -221,12 +222,17 @@ func (s *session) maskColdLocked(size int64) (int64, int) {
 	return before - after, s.compactionGen
 }
 
-// announceColdCompaction logs a cold-cache compaction, outside the lock.
+// announceColdCompaction reports a cold-cache compaction, outside the lock.
+// Masking can drop a memory reminder that rode on a tool result, so the client
+// hears about it like any other compaction and re-injects memory.
 func (s *session) announceColdCompaction(saved int64, generation int) {
 	if saved <= 0 {
 		return
 	}
+	if err := s.emit(compactionUpdate{SessionUpdate: acp.UpdateCompaction, CompactionUpdate: acp.CompactionUpdate{Generation: uint64(generation)}}); err != nil && s.logger != nil {
+		s.logger.Debug("apiagent: session update", "error", err)
+	}
 	if s.logger != nil {
-		s.logger.Debug("apiagent: compacted stale tool output on a cold prompt cache", "session", s.id, "tokens", saved, "generation", generation)
+		s.logger.Debug("apiagent: compacted stale tool output on a cold prompt cache", "session", s.id, "tokens", saved)
 	}
 }

@@ -503,6 +503,8 @@ func updateKindName(value []byte) string {
 		return UpdateSessionInfo
 	case UpdateConfigOption:
 		return UpdateConfigOption
+	case UpdateCompaction:
+		return UpdateCompaction
 	}
 	return string(value)
 }
@@ -650,6 +652,13 @@ type SessionInfoUpdate struct {
 	Title string `json:"title,omitempty"`
 }
 
+// CompactionUpdate reports that the agent compacted its conversation history.
+// Generation is monotonic per session, so a client can tell whether the prompt
+// it injected before is still in the model's context.
+type CompactionUpdate struct {
+	Generation uint64 `json:"generation"`
+}
+
 type ConfigOptionUpdate struct {
 	ConfigOptions []ConfigOption `json:"configOptions"`
 }
@@ -666,6 +675,7 @@ const (
 	UpdateUsage             = "usage_update"
 	UpdateSessionInfo       = "session_info_update"
 	UpdateConfigOption      = "config_option_update"
+	UpdateCompaction        = "compaction_update"
 )
 
 func (u SessionUpdate) AgentMessageChunk() (MessageChunk, bool) {
@@ -706,6 +716,10 @@ func (u SessionUpdate) Usage() (UsageUpdate, bool) {
 
 func (u SessionUpdate) Info() (SessionInfoUpdate, bool) {
 	return decodeWhen[SessionInfoUpdate](u, UpdateSessionInfo)
+}
+
+func (u SessionUpdate) Compaction() (CompactionUpdate, bool) {
+	return decodeWhen[CompactionUpdate](u, UpdateCompaction)
 }
 
 func (u SessionUpdate) Config() (ConfigOptionUpdate, bool) {

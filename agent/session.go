@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
@@ -75,6 +76,10 @@ type Session struct {
 	turnDone     chan struct{}
 	dead         chan struct{}
 	deadOnce     sync.Once
+
+	// compaction counts the history compactions the agent reported over ACP.
+	// It lives here, not in the subprocess, so a host can ask any Session.
+	compaction atomic.Uint64
 
 	// cacheSeen is set once a turn reported prompt-cache reads or writes.
 	cacheSeen bool
@@ -252,6 +257,14 @@ func (s *Session) LastStopReason() acp.StopReason {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.lastStop
+}
+
+// CompactionGen is the number of history compactions this session's agent has
+// performed. A zero value means the backend cannot report compactions (agy and
+// ACP backends do not expose their history), so callers treat 0 as unknown and
+// fall back to prompt, kickoff and tool-result reminders.
+func (s *Session) CompactionGen() uint64 {
+	return s.compaction.Load()
 }
 
 func (s *Session) ErrorMessage() string {
@@ -685,6 +698,17 @@ func (s *Session) applyUpdate(update acp.SessionUpdate) {
 		}
 		s.setConfigs(options.ConfigOptions)
 		s.emitRaw(update)
+	case acp.UpdateCompaction:
+		compaction, ok := update.Compaction()
+		if !ok {
+			s.emitRaw(update)
+			return
+		}
+		// Compaction drops everything the agent decided to drop, which may include
+		// an injected memory block. Bumping the counter is what lets the host
+		// re-prepend current memory on the next prompt or tool call.
+		s.compaction.Store(compaction.Generation)
+		s.rt.emit(Event{Type: EventCompaction, SessionID: s.id, Data: compaction})
 	default:
 		s.emitRaw(update)
 	}

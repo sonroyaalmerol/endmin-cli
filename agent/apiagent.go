@@ -196,6 +196,11 @@ type configOptionUpdate struct {
 	ConfigOptions []acp.ConfigOption `json:"configOptions"`
 }
 
+type compactionUpdate struct {
+	SessionUpdate string `json:"sessionUpdate"`
+	acp.CompactionUpdate
+}
+
 type sessionUpdateEnvelope struct {
 	SessionID string `json:"sessionId"`
 	Update    any    `json:"update"`
@@ -803,7 +808,6 @@ func (s *session) recordPromptTokens(tokens int64) {
 // dropped together so a tool message is never orphaned.
 func (s *session) compactHistory(size int64) []llm.Message {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	framing := toolSchemaBytes(s.toolList) / 4
 	target := max(size/2-framing, 1)
 	compacted := compactToolOutput(s.history, recentTurnStart(s.history))
@@ -811,14 +815,26 @@ func (s *session) compactHistory(size int64) []llm.Message {
 		compacted = dropOldTurns(compacted, target)
 	}
 	compacted = clipOversizedTurns(compacted, target)
-	if !slices.EqualFunc(compacted, s.history, sameMessage) {
+	changed := !slices.EqualFunc(compacted, s.history, sameMessage)
+	if changed {
 		// The generation tells the client that the prompt it injected may be
 		// gone. It stays out of the cache key: see cacheKey.
 		s.compactionGen++
 	}
+	generation := s.compactionGen
 	s.history = compacted
 	s.lastPromptTokens = estimatePromptTokens(s.history) + framing
-	return slices.Clone(s.history)
+	out := slices.Clone(s.history)
+	s.mu.Unlock()
+	if changed {
+		// Tell the client, outside the lock, that the prompt it injected may be
+		// gone. ACP cannot rewind a model's context, so the host re-injects the
+		// persistent memory on the next prompt or tool result instead.
+		if err := s.emit(compactionUpdate{SessionUpdate: acp.UpdateCompaction, CompactionUpdate: acp.CompactionUpdate{Generation: uint64(generation)}}); err != nil && s.logger != nil {
+			s.logger.Debug("apiagent: session update", "error", err)
+		}
+	}
+	return out
 }
 
 // recentTurnStart returns the index where the verbatim window starts: the

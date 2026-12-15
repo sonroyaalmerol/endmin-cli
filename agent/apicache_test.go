@@ -150,6 +150,11 @@ func TestColdPromptCacheMasksJustEnoughStaleOutput(t *testing.T) {
 			t.Fatalf("masked results = %v, want %v", masked, want)
 		}
 	}
+	// The masked results may have carried a memory reminder, so the client has
+	// to hear about it the way it hears about any compaction.
+	if got := session.CompactionGen(); got != 1 {
+		t.Fatalf("CompactionGen = %d, want 1 after masking on a cold cache", got)
+	}
 }
 
 func TestColdPromptCacheUnderTheTargetKeepsTheHistory(t *testing.T) {
@@ -169,6 +174,9 @@ func TestWarmPromptCacheKeepsTheHistory(t *testing.T) {
 	prompt(t, session)
 	if got := countMasked(maskedResults(comp)); got != 0 {
 		t.Fatalf("a request inside the cache TTL masked %d results and lost the cache hit", got)
+	}
+	if got := session.CompactionGen(); got != 0 {
+		t.Fatalf("CompactionGen = %d, want 0 on a warm cache", got)
 	}
 }
 
@@ -229,10 +237,21 @@ func TestIdleSessionCompactsWhenTheCacheExpires(t *testing.T) {
 	if got := fire(); got == 0 {
 		t.Fatal("no cold-cache timer was armed after a cached turn")
 	}
+	// The compaction reaches the host as an ACP notification, asynchronously.
+	deadline := time.Now().Add(2 * time.Second)
+	for session.CompactionGen() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := session.CompactionGen(); got != 1 {
+		t.Fatalf("CompactionGen = %d, want the idle compaction reported at expiry", got)
+	}
 	// The clock has not moved, so the next request does not see a cold cache
 	// itself: the history it sends was already trimmed by the timer.
 	prompt(t, session)
 	if got := countMasked(maskedResults(comp)); got != 2 {
 		t.Fatalf("masked %d results, want the 2 the expiry timer trimmed", got)
+	}
+	if got := session.CompactionGen(); got != 1 {
+		t.Fatalf("CompactionGen = %d, want no second compaction", got)
 	}
 }

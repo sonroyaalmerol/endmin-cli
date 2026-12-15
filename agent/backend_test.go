@@ -1391,6 +1391,66 @@ func TestPromptCompactsProactivelyAtTheWatermark(t *testing.T) {
 	}
 }
 
+// TestCompactionKeepsThePinnedPromptAndBumpsTheGeneration guards the two things
+// the host re-injects memory on: the system prompt stays pinned at history[0]
+// across a compaction, and the session reports the compaction generation so a
+// client can tell the prompt it injected may be gone. Turn 2 reports a prompt
+// count past the watermark, so turn 3 is the turn that actually compacts.
+func TestCompactionKeepsThePinnedPromptAndBumpsTheGeneration(t *testing.T) {
+	pinned := "standing instructions: follow the rules"
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		switch n {
+		case 1:
+			return llm.ChatResponse{
+				ToolCalls:    []llm.ToolCall{{ID: "call-1", Name: "read", Arguments: `{"path":"a.go"}`}},
+				FinishReason: "tool_calls",
+			}, nil
+		case 2:
+			return llm.ChatResponse{
+				ToolCalls:    []llm.ToolCall{{ID: "call-2", Name: "read", Arguments: `{"path":"b.go"}`}},
+				FinishReason: "tool_calls",
+				Usage:        json.RawMessage(`{"prompt_tokens":1000,"completion_tokens":5}`),
+			}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	handler := &fakeMCP{tools: testTools(), hook: func(context.Context, string, json.RawMessage) (llm.MCPResult, error) {
+		return llm.MCPResult{Text: strings.Repeat("x", 4000)}, nil
+	}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp, ContextWindow: func(string) int { return 400 }}, handler)
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{
+		Cwd:          t.TempDir(),
+		SystemPrompt: pinned,
+		McpServers:   []acp.McpServer{{Name: "workflow", Command: "bridge"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := session.CompactionGen(); got != 0 {
+		t.Fatalf("CompactionGen before any compaction = %d, want 0", got)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go")}); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	requests := comp.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("requests = %d, want 3 (two tool turns, one compacted turn)", len(requests))
+	}
+	if got := session.CompactionGen(); got < 1 {
+		t.Fatalf("CompactionGen = %d, want the compacted generation", got)
+	}
+	sameCacheKey(t, requests)
+	for _, request := range requests {
+		if len(request.Messages) == 0 {
+			t.Fatalf("request has no messages: %+v", request)
+		}
+		first := request.Messages[0]
+		if first.Role != "system" || !strings.Contains(first.Content, pinned) {
+			t.Fatalf("history[0] = %+v, want the pinned system prompt kept", first)
+		}
+	}
+}
+
 func TestSetModelRejectsUnlistedModels(t *testing.T) {
 	comp := &fakeCompleter{}
 	_, session, _ := failoverSession(t, comp, []string{"openai/gpt-5"}, nil)
