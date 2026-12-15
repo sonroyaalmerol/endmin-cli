@@ -1,0 +1,60 @@
+package core
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+)
+
+func TestAgyToolSchemasAreReadableButNotWritable(t *testing.T) {
+	f := newFixture(t, nil)
+	host := f.host
+	dir := filepath.Join(agent.AgyToolSchemaDir(host.opts.AgentDir), "workflow")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	schema := filepath.Join(dir, "go_check.json")
+	const body = `{"name":"go_check","parameters":{"required":["kind"]}}`
+	if err := os.WriteFile(schema, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Execute is the stage that edits, so it is where a write must still fail.
+	host.setEntries(stageEntries(endmin.StageExecute))
+	host.SetActive([]string{llm.ReadToolName, llm.EditToolName})
+
+	result, err := callBridgeTool(t, host, llm.ReadFileToolName, map[string]any{"path": schema})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError || !strings.Contains(result.Text, `"required":["kind"]`) {
+		t.Fatalf("read_file on an agy tool schema = %q (error %v), want the schema so the model need not guess arguments", result.Text, result.IsError)
+	}
+	result, err = callBridgeTool(t, host, llm.EditFileToolName, map[string]any{"path": schema, "old": "kind", "new": "action"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError {
+		t.Fatalf("edit_file on an agy tool schema succeeded: %q, want it refused", result.Text)
+	}
+	data, err := os.ReadFile(schema)
+	if err != nil || string(data) != body {
+		t.Fatalf("schema after the refused edit = %q, %v; want it unchanged", data, err)
+	}
+	// Other files under the agent directory stay unreadable.
+	other := filepath.Join(host.opts.AgentDir, "settings.db")
+	if err := os.WriteFile(other, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result, err = callBridgeTool(t, host, llm.ReadFileToolName, map[string]any{"path": other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError || strings.Contains(result.Text, "secret") {
+		t.Fatalf("read_file on another agent-dir file = %q (error %v), want it refused", result.Text, result.IsError)
+	}
+}

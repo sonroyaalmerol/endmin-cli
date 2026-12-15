@@ -318,6 +318,29 @@ func (h *Host) cwdWorkspace() (workspaceSet, bool) {
 	return workspaceSet{}, false
 }
 
+// agySchemaRead serves a read of agy's MCP tool schemas, in any stage: agy
+// keeps them under the agent directory and has the model read one before it
+// calls the tool, so refusing the read leaves the model guessing arguments.
+// Only read tools get here; the schemas stay out of reach of edits and writes.
+func (h *Host) agySchemaRead(name, resolved string) (workspaceSet, bool) {
+	if h.agentRoot == "" || workspaceCanonical(name) != llm.ReadToolName {
+		return workspaceSet{}, false
+	}
+	root := basepkg.ResolveLenient(agent.AgyToolSchemaDir(h.agentRoot))
+	if !basepkg.Within(root, resolved) {
+		return workspaceSet{}, false
+	}
+	tools, err := llm.WorkspaceTools(root)
+	if err != nil {
+		return workspaceSet{}, false
+	}
+	set := workspaceSet{root: root, tools: tools, index: make(map[string]llm.Tool, len(tools))}
+	for _, tool := range tools {
+		set.index[tool.Name] = tool
+	}
+	return set, true
+}
+
 func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, error) {
 	set, ok := h.cwdWorkspace()
 	if !ok {
@@ -336,6 +359,9 @@ func (h *Host) workspaceFor(name string, input map[string]any) (workspaceSet, er
 		return workspaceSet{}, fmt.Errorf("%w: %s", llm.ErrPathEscape, path)
 	}
 	resolved := basepkg.ResolveLenient(absolute)
+	if schemas, ok := h.agySchemaRead(name, resolved); ok {
+		return schemas, nil
+	}
 	if h.agentRoot != "" && basepkg.Within(h.agentRoot, resolved) {
 		return workspaceSet{}, fmt.Errorf("%w: %s; use workflow_read", ErrAgentDirPath, path)
 	}

@@ -193,6 +193,13 @@ func InstallAgyAgent(agentDir, home string, spec AgyAgentSpec, runID string) (pr
 	return profile, nil
 }
 
+// AgyToolSchemaDir is where agy keeps the full schema of each MCP tool it was
+// given, one JSON file per tool under a directory named for the server. The
+// model reads a tool's schema there before it first calls the tool.
+func AgyToolSchemaDir(agentDir string) string {
+	return filepath.Join(agentDir, "agy", "gemini", "antigravity-cli", "mcp")
+}
+
 func linkAppData(link, target string) ([]string, error) {
 	info, err := os.Lstat(link)
 	switch {
