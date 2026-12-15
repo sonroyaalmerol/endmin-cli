@@ -20,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/ops"
 )
 
 type widgetLog struct {
@@ -293,7 +294,10 @@ func TestBridgeToolSurface(t *testing.T) {
 		}
 		return out
 	}
-	wantList := slices.Clone(want)
+	// A coding session lists the coding tools, not those of other types.
+	wantList := slices.DeleteFunc(slices.Clone(want), func(name string) bool {
+		return slices.Contains(ops.Type().Tools, name) && !slices.Contains(coding.ExposedToolNames(), name)
+	})
 	if got := names(); !slices.Equal(got, wantList) {
 		t.Fatalf("tools/list = %v, want %v", got, wantList)
 	}

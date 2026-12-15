@@ -1,0 +1,456 @@
+// Package changeplan is the one way a workflow changes live systems: the
+// model proposes a plan of steps, each with the command that makes the
+// change, a command that checks it worked and, where one exists, a command
+// that undoes it; the user sees the whole plan and then approves each step
+// before it runs, or the rest of the plan at once; and the harness,
+// not the model, runs it step by step, checks each step, stops at the
+// first failure and offers to roll back what it did. Every command and
+// its result go to an audit log. The model cannot skip a check or carry on
+// past a failure, so applying a plan is deterministic.
+package changeplan
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/readonly"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/toolkit"
+)
+
+// Name is the tool's name.
+const Name = "change_plan"
+
+const (
+	maxSteps    = 25
+	stepTimeout = 10 * time.Minute
+
+	optionStepByStep = "Approve each step as it comes"
+	optionApply      = "Apply every step"
+	optionReject     = "Don't apply it"
+	optionRunStep    = "Run this step"
+	optionRunRest    = "Run this and the remaining steps"
+	optionStop       = "Stop here"
+	optionRollback   = "Roll back"
+	optionLeave      = "Leave things as they are"
+)
+
+// Approval is how often the user is asked while a plan applies.
+type Approval int
+
+const (
+	// ApproveEachStep, the default, shows the plan and then asks before
+	// every step; the user can approve the remaining steps at any point.
+	ApproveEachStep Approval = iota
+	// ApprovePlan asks once, for the whole plan.
+	ApprovePlan
+)
+
+// Approver asks the user to choose; the host's UI is one.
+type Approver interface {
+	HasUI() bool
+	Select(ctx context.Context, title string, options []string) (string, bool)
+}
+
+// Deps are what applying a plan needs.
+type Deps struct {
+	Exec     *remote.Executor
+	Approver Approver
+	// AuditDir receives one JSON-lines log per day; empty disables it.
+	AuditDir string
+	Now      func() time.Time
+	// Consulted, when set, says whether the manual of a program was read
+	// on a target; a plan that runs a program whose manual was not read
+	// there is refused before the user sees it.
+	Consulted func(target remote.Target, dialect remote.Dialect, program string) bool
+	// Gate, when set, may refuse a plan before the user sees it, such as
+	// WorkerGate for plans a worker model proposes.
+	Gate func(Plan) error
+	// Approval is how often the user is asked; ApproveEachStep by default.
+	Approval Approval
+}
+
+// Step is one change.
+type Step struct {
+	Target   string `json:"target"`
+	Why      string `json:"why"`
+	Run      string `json:"run"`
+	Check    string `json:"check"`
+	Rollback string `json:"rollback"`
+}
+
+// Plan is what the model proposes.
+type Plan struct {
+	Title string `json:"title"`
+	Steps []Step `json:"steps"`
+}
+
+// Tool is the change_plan tool.
+func Tool(deps Deps) toolkit.Tool {
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	a := &applier{deps: deps}
+	return toolkit.Tool{
+		Spec: adapter.ToolSpec{
+			Name:  Name,
+			Label: "Apply a change plan",
+			Description: "Make changes: propose every step at once. The user sees the whole plan and approves each step before it runs; the harness runs each step's run " +
+				"command and its check, stops at the first that fails, and offers to run the rollbacks of the steps done, newest first. " +
+				"A check must exit 0 only when the change worked, such as systemctl is-active nginx. Write commands in each target's dialect; " +
+				"use sudo and {{secret:NAME}} as in ops_exec. Assess first: never propose a step you have not checked is needed.",
+			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["title","steps"],"properties":{` +
+				`"title":{"type":"string","description":"What the plan achieves, in one line"},` +
+				`"steps":{"type":"array","minItems":1,"maxItems":25,"items":{"type":"object","additionalProperties":false,"required":["why","run","check"],"properties":{` +
+				`"target":{"type":"string","description":"local, or an ssh host; default local"},` +
+				`"why":{"type":"string","description":"Why this step, in a few words"},` +
+				`"run":{"type":"string","description":"The command that makes the change"},` +
+				`"check":{"type":"string","description":"A read-only command that exits 0 only if the change worked"},` +
+				`"rollback":{"type":"string","description":"The command that undoes the step; omit only when nothing can"}}}}}}`),
+		},
+		Run: func(ctx context.Context, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error) {
+			var plan Plan
+			if err := toolkit.Decode(params, &plan); err != nil {
+				return toolkit.Fail("%v", err), nil
+			}
+			if update == nil {
+				update = func(string) {}
+			}
+			return a.apply(ctx, plan, update)
+		},
+	}
+}
+
+type applier struct {
+	deps     Deps
+	mu       sync.Mutex // one plan at a time
+	auditErr error      // the first audit write that failed in this plan
+}
+
+// outcome is what happened to one step.
+type outcome struct {
+	step     int
+	ran      bool
+	ok       bool
+	phase    string // run or check, where it failed
+	result   remote.Result
+	err      error
+	rollback string // how its rollback went, if it was rolled back
+}
+
+func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (adapter.ToolResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.auditErr = nil
+	targets, err := a.validate(ctx, plan)
+	if err != nil {
+		return toolkit.Fail("The plan was not shown to the user: %v", err), nil
+	}
+	if a.deps.Approver == nil || !a.deps.Approver.HasUI() {
+		return toolkit.Fail("Applying a plan needs a person to approve it, and this session has none."), nil
+	}
+	options := []string{optionStepByStep, optionApply, optionReject}
+	if a.deps.Approval == ApprovePlan {
+		options = []string{optionApply, optionReject}
+	}
+	choice, ok := a.deps.Approver.Select(ctx, describe(plan, targets), options)
+	if !ok || choice == optionReject {
+		a.audit(plan, -1, "rejected", "", remote.Result{}, nil)
+		return toolkit.Text("The user did not approve the plan; nothing was changed. Ask what they want different."), nil
+	}
+	a.audit(plan, -1, "approved", "", remote.Result{}, nil)
+	askEach := choice == optionStepByStep
+
+	var done []outcome
+	stoppedAt := -1
+	for i, step := range plan.Steps {
+		if askEach {
+			choice, ok := a.deps.Approver.Select(ctx, describeStep(plan, i, targets[i]), []string{optionRunStep, optionRunRest, optionStop})
+			if !ok || choice == optionStop {
+				a.audit(plan, i, "stopped", "", remote.Result{}, nil)
+				stoppedAt = i
+				break
+			}
+			askEach = choice == optionRunStep
+		}
+		update(fmt.Sprintf("step %d of %d: %s", i+1, len(plan.Steps), step.Why))
+		o := a.runStep(ctx, plan, i, targets[i])
+		done = append(done, o)
+		if !o.ok {
+			break
+		}
+	}
+	failed := outcome{ok: true}
+	if len(done) > 0 {
+		failed = done[len(done)-1]
+	}
+	note := ""
+	switch {
+	case stoppedAt >= 0:
+		note = fmt.Sprintf("The user stopped the plan before step %d; the steps after it did not run and nothing was rolled back.", stoppedAt+1)
+	case failed.ok:
+	case ctx.Err() != nil:
+		note = "Stopped: the session was cancelled; nothing was rolled back."
+	default:
+		note = a.offerRollback(ctx, plan, targets, done)
+	}
+	if a.auditErr != nil {
+		note = strings.TrimSpace(note + "\nThe audit log could not be written: " + a.auditErr.Error())
+	}
+	return adapter.ToolResult{Text: report(plan, done, note), IsError: !failed.ok}, nil
+}
+
+// validate checks the plan's shape and profiles its targets, so a plan
+// with an unreachable target never reaches the user.
+func (a *applier) validate(ctx context.Context, plan Plan) ([]remote.Target, error) {
+	if strings.TrimSpace(plan.Title) == "" {
+		return nil, errors.New("give the plan a title")
+	}
+	if len(plan.Steps) == 0 || len(plan.Steps) > maxSteps {
+		return nil, fmt.Errorf("a plan has 1 to %d steps", maxSteps)
+	}
+	if a.deps.Gate != nil {
+		if err := a.deps.Gate(plan); err != nil {
+			return nil, err
+		}
+	}
+	var unread []string
+	targets := make([]remote.Target, len(plan.Steps))
+	for i, step := range plan.Steps {
+		if strings.TrimSpace(step.Run) == "" || strings.TrimSpace(step.Check) == "" {
+			return nil, fmt.Errorf("step %d needs both run and check", i+1)
+		}
+		target, err := remote.ParseTarget(step.Target)
+		if err != nil {
+			return nil, fmt.Errorf("step %d: %w", i+1, err)
+		}
+		profile, err := a.deps.Exec.Profile(ctx, target)
+		if err != nil {
+			return nil, fmt.Errorf("step %d: %w", i+1, err)
+		}
+		targets[i] = target
+		if a.deps.Consulted == nil {
+			continue
+		}
+		for _, command := range []string{step.Run, step.Check, step.Rollback} {
+			for _, program := range readonly.Programs(command, profile.Dialect == remote.PowerShell) {
+				entry := program + " on " + target.String()
+				if !a.deps.Consulted(target, profile.Dialect, program) && !slices.Contains(unread, entry) {
+					unread = append(unread, entry)
+				}
+			}
+		}
+	}
+	if len(unread) > 0 {
+		return nil, fmt.Errorf("read the manual of %s with ops_manual first, and check every flag the plan uses against it", strings.Join(unread, ", "))
+	}
+	return targets, nil
+}
+
+func (a *applier) runStep(ctx context.Context, plan Plan, i int, target remote.Target) outcome {
+	step := plan.Steps[i]
+	o := outcome{step: i, ran: true}
+	for _, phase := range []struct{ name, command string }{{"run", step.Run}, {"check", step.Check}} {
+		result, err := a.deps.Exec.Run(ctx, target, phase.command, stepTimeout)
+		a.audit(plan, i, phase.name, phase.command, result, err)
+		o.phase, o.result, o.err = phase.name, result, err
+		if err != nil || !result.OK() {
+			return o
+		}
+	}
+	o.ok = true
+	return o
+}
+
+// offerRollback asks whether to undo the steps that ran, newest first, and
+// does so; it returns what to tell the model.
+func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote.Target, done []outcome) string {
+	var undoable []int
+	for i := len(done) - 1; i >= 0; i-- {
+		if strings.TrimSpace(plan.Steps[done[i].step].Rollback) != "" {
+			undoable = append(undoable, i)
+		}
+	}
+	if len(undoable) == 0 {
+		return "No step that ran has a rollback; nothing was undone."
+	}
+	failed := done[len(done)-1]
+	commands := ""
+	for _, i := range undoable {
+		commands += fmt.Sprintf("\n   step %d: %s", done[i].step+1, oneLine(plan.Steps[done[i].step].Rollback))
+	}
+	question := fmt.Sprintf("Step %d (%s) failed its %s: %s\nRoll back the %d step(s) that ran, newest first?%s",
+		failed.step+1, plan.Steps[failed.step].Why, failed.phase, firstLine(failed), len(undoable), commands)
+	choice, ok := a.deps.Approver.Select(ctx, question, []string{optionRollback, optionLeave})
+	if !ok || choice != optionRollback {
+		a.audit(plan, failed.step, "rollback-declined", "", remote.Result{}, nil)
+		return "The user chose not to roll back; the steps that ran are still in place."
+	}
+	for _, i := range undoable {
+		step := plan.Steps[done[i].step]
+		result, err := a.deps.Exec.Run(ctx, targets[done[i].step], step.Rollback, stepTimeout)
+		a.audit(plan, done[i].step, "rollback", step.Rollback, result, err)
+		switch {
+		case err != nil:
+			done[i].rollback = "rollback failed: " + err.Error()
+		case !result.OK():
+			done[i].rollback = fmt.Sprintf("rollback failed, exit %d: %s", result.Code, lastLines(result, 3))
+		default:
+			done[i].rollback = "rolled back"
+		}
+	}
+	return "Rolled back at the user's request."
+}
+
+// describe is the plan as the user approves it.
+func describe(plan Plan, targets []remote.Target) string {
+	var b toolkit.Buffer
+	b.Addf("Apply this plan? %s\n", plan.Title)
+	for i, step := range plan.Steps {
+		b.Addf("\n%d. %s, on %s\n   run:      %s\n   check:    %s\n", i+1, step.Why, targets[i], oneLine(step.Run), oneLine(step.Check))
+		if strings.TrimSpace(step.Rollback) == "" {
+			b.Add("   rollback: none\n")
+		} else {
+			b.Addf("   rollback: %s\n", oneLine(step.Rollback))
+		}
+	}
+	return b.String()
+}
+
+// describeStep is one step as the user approves it.
+func describeStep(plan Plan, i int, target remote.Target) string {
+	step := plan.Steps[i]
+	rollback := "none"
+	if strings.TrimSpace(step.Rollback) != "" {
+		rollback = oneLine(step.Rollback)
+	}
+	return fmt.Sprintf("Run step %d of %d of %q? %s, on %s\n\n   run:      %s\n   check:    %s\n   rollback: %s",
+		i+1, len(plan.Steps), plan.Title, step.Why, target, oneLine(step.Run), oneLine(step.Check), rollback)
+}
+
+// report is what the model reads: one line per step, and the output of the
+// command that failed.
+func report(plan Plan, done []outcome, note string) string {
+	var b toolkit.Buffer
+	applied := 0
+	for _, o := range done {
+		if o.ok {
+			applied++
+		}
+	}
+	b.Addf("Applied %d of %d steps of %q.\n", applied, len(plan.Steps), plan.Title)
+	for _, o := range done {
+		status := "ok"
+		if !o.ok {
+			status = "FAILED at " + o.phase
+		}
+		if o.rollback != "" {
+			status += ", " + o.rollback
+		}
+		b.Addf("%d. %s: %s\n", o.step+1, plan.Steps[o.step].Why, status)
+	}
+	for i := len(done); i < len(plan.Steps); i++ {
+		b.Addf("%d. %s: not run\n", i+1, plan.Steps[i].Why)
+	}
+	if n := len(done); n > 0 && !done[n-1].ok {
+		last := done[n-1]
+		if last.err != nil {
+			b.Addf("\nThe %s command could not run: %v\n", last.phase, last.err)
+		} else {
+			b.Addf("\nThe %s command exited %d:\n%s\n", last.phase, last.result.Code, toolkit.Compact(strings.TrimSpace(last.result.Stdout+"\n"+last.result.Stderr), 40))
+		}
+	}
+	if note != "" {
+		b.Add("\n" + note)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// auditRecord is one line of the audit log. Commands hold placeholders and
+// output is redacted, so the log has no secret values.
+type auditRecord struct {
+	Time    time.Time `json:"time"`
+	Plan    string    `json:"plan"`
+	Step    int       `json:"step,omitempty"`
+	Phase   string    `json:"phase"`
+	Target  string    `json:"target,omitempty"`
+	Command string    `json:"command,omitempty"`
+	Code    *int      `json:"code,omitempty"`
+	Error   string    `json:"error,omitempty"`
+	Output  string    `json:"output,omitempty"`
+}
+
+func (a *applier) audit(plan Plan, step int, phase, command string, result remote.Result, err error) {
+	if a.deps.AuditDir == "" {
+		return
+	}
+	record := auditRecord{Time: a.deps.Now().UTC(), Plan: plan.Title, Phase: phase, Command: command}
+	if step >= 0 {
+		record.Step = step + 1
+		// validate parsed every target before anything ran.
+		if target, err := remote.ParseTarget(plan.Steps[step].Target); err == nil {
+			record.Target = target.String()
+		}
+	}
+	if command != "" {
+		code := result.Code
+		record.Code = &code
+		record.Output = toolkit.Compact(strings.TrimSpace(result.Stdout+"\n"+result.Stderr), 60)
+	}
+	if err != nil {
+		record.Error = err.Error()
+	}
+	if err := appendRecord(a.deps.AuditDir, record); err != nil && a.auditErr == nil {
+		a.auditErr = err
+	}
+}
+
+// appendRecord adds record to the day's audit log.
+func appendRecord(dir string, record auditRecord) error {
+	line, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, record.Time.Format("2006-01-02")+".jsonl")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.Write(append(line, '\n'))
+	return errors.Join(writeErr, file.Close())
+}
+
+func oneLine(command string) string {
+	return strings.Join(strings.Fields(command), " ")
+}
+
+func firstLine(o outcome) string {
+	if o.err != nil {
+		return o.err.Error()
+	}
+	return fmt.Sprintf("exit %d, %s", o.result.Code, lastLines(o.result, 1))
+}
+
+func lastLines(result remote.Result, n int) string {
+	text := strings.TrimSpace(result.Stderr)
+	if text == "" {
+		text = strings.TrimSpace(result.Stdout)
+	}
+	if text == "" {
+		return "no output"
+	}
+	lines := strings.Split(text, "\n")
+	return strings.Join(lines[max(len(lines)-n, 0):], " / ")
+}

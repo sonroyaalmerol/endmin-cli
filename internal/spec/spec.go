@@ -79,6 +79,9 @@ const (
 	StageImplement StageID = "implement"
 	StageReview    StageID = "review"
 	StageBrief     StageID = "brief"
+	// StageOperate is a worker's report on live systems it inspected or
+	// changed.
+	StageOperate StageID = "operate"
 )
 
 type Outcome string

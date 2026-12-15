@@ -509,14 +509,14 @@ func TestStartRunDoesNotPinTheSettingsModel(t *testing.T) {
 	}
 }
 
-func TestTypesReturnsCodingOnly(t *testing.T) {
+func TestTypesListsEveryBuiltinType(t *testing.T) {
 	types := Types()
 	names := make([]string, 0, len(types))
 	for _, typ := range types {
 		names = append(names, typ.Name)
 	}
-	if !reflect.DeepEqual(names, []string{"coding"}) {
-		t.Fatalf("Types() = %v, want [coding]", names)
+	if !reflect.DeepEqual(names, []string{"coding", "ops"}) {
+		t.Fatalf("Types() = %v, want [coding ops]", names)
 	}
 }
 

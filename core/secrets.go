@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/remote"
 	"os"
 	"regexp"
 	"slices"
@@ -35,7 +36,7 @@ var (
 
 // SecretPlaceholder is how a model and every tool result refer to a secret.
 func SecretPlaceholder(name string) string {
-	return "{{secret:" + name + "}}"
+	return remote.Placeholder(name)
 }
 
 // secretVault is the session's adapter.Vault. Values never leave host memory

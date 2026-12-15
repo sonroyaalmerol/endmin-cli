@@ -12,6 +12,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/coding"
 )
 
 const opsPrompt = "You run the ops workflow."
@@ -57,20 +58,20 @@ func (d *opsDriver) snapshot() ([]string, int) {
 	return append([]string(nil), d.inputs...), d.started
 }
 
-// withOpsType registers an "ops" workflow type for one test and returns the
-// driver the host builds for it.
+// withOpsType replaces the ops workflow type with a fake for one test and
+// returns the driver the host builds for it.
 func withOpsType(t *testing.T) *opsDriver {
 	t.Helper()
 	driver := &opsDriver{}
 	saved := builtinTypes
-	builtinTypes = append(append([]Type(nil), saved...), Type{
+	builtinTypes = []Type{coding.Type(), {
 		Name:        "ops",
 		Title:       "Ops",
 		Description: "Operating servers and services.",
 		Prompt:      opsPrompt,
 		Describe:    func(spec.ModelConfig) adapter.Description { return adapter.Description{} },
 		New:         func(adapter.Deps) (adapter.Driver, error) { return driver, nil },
-	})
+	}}
 	t.Cleanup(func() { builtinTypes = saved })
 	return driver
 }
@@ -217,6 +218,9 @@ func TestRoutingStaysAndDoesNotAskAgainWhenTheUserDeclines(t *testing.T) {
 }
 
 func TestRoutingNeedsAnotherWorkflowType(t *testing.T) {
+	saved := builtinTypes
+	builtinTypes = []Type{coding.Type()}
+	t.Cleanup(func() { builtinTypes = saved })
 	f := newFixture(t, func(opts *Options) { opts.HasUI = true })
 	router := &fakeRouter{pick: "ops"}
 	f.host.router = router

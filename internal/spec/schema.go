@@ -271,6 +271,13 @@ var defaultSchemas = Schemas{
 		Headings: []string{"Changes", "Checks"},
 		Outcomes: []Outcome{OutcomeDone, OutcomeBlocked},
 	},
+	StageOperate: {
+		Name:     "operate",
+		File:     "operate.md",
+		MaxBytes: DefaultOutputMaxBytes,
+		Headings: []string{"Findings", "Changes", "Next"},
+		Outcomes: []Outcome{OutcomeDone, OutcomeBlocked},
+	},
 	StageBrief: {
 		Name:     "brief",
 		File:     "brief.md",

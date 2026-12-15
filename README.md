@@ -63,6 +63,14 @@ Every flag overrides its setting for one process only; the settings database sta
 - `internal/workflow/adapter` — the contract between the host and a workflow type: `Type`, `Deps` and the `Driver` the host talks to.
 - `internal/workflow/stages/*` — reusable stages (`research`, `design`, `plan`, `execute`), each with its name, handoff file and contract.
 - `internal/workflow/coding` — the coding workflow: Research → Design → Plan → Execute over a Git repository. Its engine owns the tools, commands, stage transitions, the output judge, the discovery, implementation and refine workers, the worker briefs and the routing prompt.
+- `internal/workflow/ops` — the ops workflow: operating live systems, this machine or hosts over ssh. It has no stages and only puts the reusable pieces below together.
+- `internal/workflow/toolkit` — turns a list of tools into a `Driver`, blocks agent tool kinds such as `bash` under any alias, and compacts command output; also the `secret_request` tool.
+- `internal/workflow/remote` — runs commands on a target, local or over ssh: profiles each target's OS, login shell, dialect (POSIX sh or PowerShell), sudo mode and installed tools; binds secrets on standard input; handles ssh passwords through an askpass helper and sudo passwords through the vault.
+- `internal/workflow/readonly` — the strict read-only check for sh and PowerShell command lines, and the list of programs a command runs.
+- `internal/workflow/opstools` — read-only tools over `remote`: `ops_targets`, `ops_manual`, `ops_exec`, `kubectl_read`, `http_check`, `net_check`.
+- `internal/workflow/changeplan` — `change_plan`, the one path for changes: approval, step-by-step apply with checks, rollback, risk gate and audit log.
+- `internal/workflow/delegate` — hands a task to a worker model running its own tool loop over any toolkit tools, with failover down the worker chain.
+- `internal/workflow/execrun` — the local process runner every workflow uses.
 - `internal/memory` — persistent user and repo memory: curated instructions and rules, an auto-learned topic index, the run journal and its consolidator, and the compaction-surviving renderer.
 - `internal/spec` — stage graph, schemas, model config and ports. Standard library only.
 - `internal/llm` — in-process OpenAI-compatible and Anthropic clients, worker tools, failover and the MCP server.
@@ -71,7 +79,7 @@ Every flag overrides its setting for one process only; the settings database sta
 - `internal/tui`, `internal/webui` — the terminal and web frontends.
 - `cmd/endmin-cli`, `cmd/endmin-web` — the two binaries.
 
-`internal/spec` is a stdlib-only leaf. `acp` depends only on `internal/base`; `agent` never imports a workflow type, and only `core` imports `internal/workflow/coding`, through the one registry line in `core/core.go`.
+`internal/spec` is a stdlib-only leaf. `acp` depends only on `internal/base`; `agent` never imports a workflow type, and only `core` imports the workflow types, through the one registry line in `core/core.go`. The ops building blocks import neither workflow type, so any type can offer them.
 
 **Adding a workflow type.** A new type, such as a sysadmin or R&D workflow, is a package under `internal/workflow` whose `Type()` returns an `adapter.Type`: a name, a routing prompt, a contract tree built with `workflow.ContractFS` from the stages it reuses and its own worker briefs, and a `New` that builds its `adapter.Driver`. Add it to `builtinTypes` in `core/core.go`, and it is selectable with the `default.workflow` setting, a task's `workflowType`, or `/switch-workflow <type>` in a session (with no type it lists them). Give it a one-sentence `Description`: when a session has more than one type, the classifier model reads it on each typed request outside a run and, when another type clearly fits better, asks the user whether to switch, never offering again a type the user turned down in that session. Switching starts a fresh agent session with the new type's prompt and tools, and is refused while a run or worker is active. The run store and run state still assume the four standard stages, in that order; a type with a different sequence needs those generalised first.
 
@@ -93,6 +101,16 @@ Built-in base URLs: `openai` → `https://api.openai.com/v1`, `zai` → `https:/
 
 An API key resolves in this order: the provider's `apiKeyEnv`, then `<PROVIDER>_API_KEY` (upper-cased, non-alphanumerics replaced with `_`), then `<agentDir>/keys/<provider>`, which must be a regular file with mode 0600.
 
+## Ops Workflow
+
+`/switch-workflow ops`, or the classifier's suggestion, starts an ops session. The model works on targets: `local`, or an ssh destination such as an alias from `~/.ssh/config` or `user@host`.
+
+- **Targets tell the model what it is writing for.** The first time a target is used, the harness probes the shell ssh starts (bash, zsh, fish, cmd, PowerShell…) and then reports the OS, release, user, sudo mode and installed admin tools. Commands then run in POSIX sh on every Unix-like host, whatever the login shell, and in Windows PowerShell on every Windows host, whether the login shell is cmd or PowerShell.
+- **Manuals before flags.** `ops_manual` reads `man`, `--help`, `git help`, `Get-Help` or `/?` on the target itself, optionally only the lines about one flag. `change_plan` refuses a step that runs a program whose manual was not read on its target in the session, and `ops_exec` points at the manual when a program rejects a flag.
+- **Reads are vetted, changes are approved.** `ops_exec` runs only what the read-only check accepts, in the target's dialect: no writes, redirections to files, command substitution, background jobs, never-ending followers or reads of secret values. Every change goes through `change_plan`: each step has a run command, a check that exits 0 only when it worked, and a rollback where one exists. The user sees the whole plan, then approves each step before it runs, or the rest of the plan at once; the harness runs each step and its check, stops at the first failure, and offers the rollbacks newest first. Every command and result is appended to `<agentDir>/ops-logs/<date>.jsonl`. The agent's own `bash`, `write` and `edit` tools are refused.
+- **The worker does the work.** When the `implementer` role has an API model, the primary model gets only `ops_worker`, `ops_targets`, `ops_manual`, `change_plan` and `secret_request`, and hands tasks to the worker, which has every read tool and its own `change_plan`. The worker's plans still need the user's approval, and it cannot propose extremely risky ones (deleting data, disks or volumes, rebooting, cutting network or login access, destroying cloud or cluster resources): those come back to the primary model with the worker's evidence. Without a worker model the primary model gets the read tools itself.
+- **Secrets never reach the model.** `secret_request` asks the user in a masked dialog; the model writes `{{secret:NAME}}`, the value is bound as a shell variable on the script's standard input, never in arguments, and every tool result has it replaced by the placeholder again. Values live in memory for the session only; `ENDMIN_SECRET_<NAME>` supplies one without a UI. When an ssh host refuses keys and the agent, the user is asked for the password once and `endmin-cli` serves it to ssh as its askpass program; when sudo needs a password, it is asked for once and fed to `sudo -S`. Connections to a host are shared for five minutes under `<agentDir>/ssh`.
+
 ## Workflow Pipeline & Governance
 
 `internal/spec` holds the kernel: a stage is an input string and one schema-validated output. Verdicts are a closed set — `accept`, `revise`, `recover`, `halt`. `revise` repeats a stage and is capped at 2 revisions, `recover` restarts research, and `halt` ends the run.
@@ -107,6 +125,7 @@ An API key resolves in this order: the provider's `apiKeyEnv`, then `<PROVIDER>_
 | `implement` | `04_execute/output/report.md` | Changes, Checks | done, blocked |
 | `review` | `04_execute/output/review.md` | Verdict, Findings | approve, changes, blocked |
 | `brief` | `00_brief/output/brief.md` | none | advance |
+| `operate` | ops worker report | Findings, Changes, Next | done, blocked |
 
 Every output is capped at 16 KiB, must be valid UTF-8, and must not be a tool transcript in place of prose. A `fast` research handoff skips Design and Plan and runs Execute under a circuit breaker on context pressure, tool turns and spend.
 
@@ -138,7 +157,7 @@ Every output is capped at 16 KiB, must be valid UTF-8, and must not be a tool tr
 | `close_run` | `runId` | `{runId}` |
 | `shutdown` | – | `{status}` |
 
-`workflowType` on `start_run` is optional. `coding` is currently the only workflow type; an empty value uses the `default.workflow` setting, or `coding` when resuming a legacy run.
+`workflowType` on `start_run` is optional. Runs are a coding workflow feature; an empty value uses the `default.workflow` setting, or `coding` when resuming a legacy run.
 
 The settings commands `get_config`, `set_config`, `unset_config`, `set_secret`, `delete_secret`, `get_model_config` and `set_model_config` work the same way. `prompt` is rejected with `success:false` because there is no raw-prompt path. Malformed JSON yields a `parse` error response without an id and the server keeps serving; EOF on stdin closes all runs and exits.
 

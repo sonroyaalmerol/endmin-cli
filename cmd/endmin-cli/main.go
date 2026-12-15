@@ -20,6 +20,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	tuipkg "github.com/sonroyaalmerol/endmin-cli/internal/tui"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/remote"
 )
 
 var version = "dev"
@@ -40,6 +41,14 @@ func (s *stringList) Set(value string) error {
 }
 
 func main() {
+	// ssh runs this program as its askpass helper with only the prompt as
+	// an argument; the environment the ssh executor set says so.
+	if _, ok := os.LookupEnv(remote.AskpassEnv); ok && os.Getenv("SSH_ASKPASS_REQUIRE") == "force" {
+		if err := remote.RunAskpass(os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(os.Args[1:]); err != nil {
 		if _, writeErr := fmt.Fprintln(os.Stderr, err); writeErr != nil {
 			os.Exit(2)
