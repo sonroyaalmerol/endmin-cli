@@ -4,9 +4,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/patterns"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
 )
 
 templ HistoryPageView(h HistoryPage) {
@@ -26,7 +24,7 @@ templ HistoryPageView(h HistoryPage) {
 					hx-trigger="change, submit"
 				>
 					<div class="w-52 min-w-0">
-						@primitives.Select(primitives.SelectProps{
+						@ui.Select(ui.SelectProps{
 							Name:       "status",
 							Options:    StatusFilterOptions(h.Filter),
 							Class:      "control h-8",
@@ -36,7 +34,7 @@ templ HistoryPageView(h HistoryPage) {
 					<button type="submit" class="btn btn-secondary">Filter</button>
 				</form>
 			</div>
-			@primitives.Alert(primitives.AlertInfo, h.Banner)
+			@ui.Alert(ui.AlertInfo, h.Banner)
 			<div class="grid min-w-0 grid-cols-2 gap-gutter-md xl:grid-cols-4">
 				for _, metric := range h.Metrics {
 					<div class="min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-gutter-lg">
@@ -63,7 +61,7 @@ templ HistoryPageView(h HistoryPage) {
 }
 
 templ HistoryTable(h HistoryPage) {
-	@patterns.DataTable("history-table", false, []patterns.TableColumn{
+	@ui.DataTable("history-table", false, []ui.TableColumn{
 		{Key: "id", Label: "Run ID"},
 		{Key: "directive", Label: "Directive"},
 		{Key: "tokens", Label: "Tokens"},
@@ -73,7 +71,7 @@ templ HistoryTable(h HistoryPage) {
 		if len(h.Runs) == 0 {
 			<tr>
 				<td colspan="5" class="px-gutter-lg py-gutter-xl">
-					@primitives.EmptyState("history", "No runs recorded", "No runs match this filter.")
+					@ui.EmptyState("history", "No runs recorded", "No runs match this filter.")
 
 				</td>
 			</tr>
@@ -99,10 +97,10 @@ templ HistoryTable(h HistoryPage) {
 	}
 }
 
-func StatusFilterOptions(current string) []primitives.SelectOption {
-	out := []primitives.SelectOption{{Value: "", Label: "All statuses", Selected: current == ""}}
+func StatusFilterOptions(current string) []ui.SelectOption {
+	out := []ui.SelectOption{{Value: "", Label: "All statuses", Selected: current == ""}}
 	for _, status := range StatusOptions() {
-		out = append(out, primitives.SelectOption{Value: status, Label: strings.ToUpper(status), Selected: current == status})
+		out = append(out, ui.SelectOption{Value: status, Label: strings.ToUpper(status), Selected: current == status})
 	}
 	return out
 }

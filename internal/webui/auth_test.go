@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 	"maps"
 	"math/big"
 	"net/http"
@@ -19,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 )
 
 const (

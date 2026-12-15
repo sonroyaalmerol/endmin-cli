@@ -3,8 +3,7 @@ package views
 import (
 	"net/url"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
 )
 
 templ PermissionCardView(it StreamItem, runID string, live bool) {
@@ -22,11 +21,11 @@ templ PermissionCardView(it StreamItem, runID string, live bool) {
 					}
 				</span>
 				if it.Permission.Resolved {
-					@primitives.Badge(primitives.BadgeProps{Label: PermissionOutcomeLabel(*it.Permission), Variant: PermissionOutcomeVariant(*it.Permission)})
+					@ui.Badge(ui.BadgeProps{Label: PermissionOutcomeLabel(*it.Permission), Variant: PermissionOutcomeVariant(*it.Permission)})
 				} else if !live {
-					@primitives.Badge(primitives.BadgeProps{Label: "EXPIRED", Variant: primitives.BadgeStatus})
+					@ui.Badge(ui.BadgeProps{Label: "EXPIRED", Variant: ui.BadgeStatus})
 				} else {
-					@primitives.Badge(primitives.BadgeProps{Label: "PENDING", Variant: primitives.BadgeNumeric})
+					@ui.Badge(ui.BadgeProps{Label: "PENDING", Variant: ui.BadgeNumeric})
 				}
 				<span class="ml-auto shrink-0 font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
 			</div>
@@ -46,7 +45,7 @@ templ PermissionCardView(it StreamItem, runID string, live bool) {
 					hx-swap="outerHTML"
 				>
 					for _, option := range it.Permission.Options {
-						@primitives.Button(primitives.ButtonProps{
+						@ui.Button(ui.ButtonProps{
 							Label:      option.Name,
 							Type:       "submit",
 							Variant:    OptionVariant(option.Kind),
@@ -76,16 +75,16 @@ templ UIRequestCardView(it StreamItem, runID string, live bool) {
 				</span>
 				if it.UI.Resolved {
 					if it.UI.Expired {
-						@primitives.Badge(primitives.BadgeProps{Label: "EXPIRED", Variant: primitives.BadgeStatus})
+						@ui.Badge(ui.BadgeProps{Label: "EXPIRED", Variant: ui.BadgeStatus})
 					} else if it.UI.Cancelled {
-						@primitives.Badge(primitives.BadgeProps{Label: "CANCELLED", Variant: primitives.BadgeError})
+						@ui.Badge(ui.BadgeProps{Label: "CANCELLED", Variant: ui.BadgeError})
 					} else {
-						@primitives.Badge(primitives.BadgeProps{Label: "ANSWERED", Variant: primitives.BadgeSuccess})
+						@ui.Badge(ui.BadgeProps{Label: "ANSWERED", Variant: ui.BadgeSuccess})
 					}
 				} else if !live {
-					@primitives.Badge(primitives.BadgeProps{Label: "EXPIRED", Variant: primitives.BadgeStatus})
+					@ui.Badge(ui.BadgeProps{Label: "EXPIRED", Variant: ui.BadgeStatus})
 				} else {
-					@primitives.Badge(primitives.BadgeProps{Label: "PENDING", Variant: primitives.BadgeNumeric})
+					@ui.Badge(ui.BadgeProps{Label: "PENDING", Variant: ui.BadgeNumeric})
 				}
 				<span class="ml-auto shrink-0 font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
 			</div>
@@ -103,18 +102,18 @@ templ UIRequestCardView(it StreamItem, runID string, live bool) {
 						hx-swap="outerHTML"
 					>
 						for _, option := range it.UI.Options {
-							@primitives.Button(primitives.ButtonProps{
+							@ui.Button(ui.ButtonProps{
 								Label:      option,
 								Type:       "submit",
-								Variant:    primitives.ButtonSecondary,
+								Variant:    ui.ButtonSecondary,
 								Class:      "!px-gutter-md !py-gutter-xs",
 								Attributes: templ.Attributes{"name": "value", "value": option},
 							})
 						}
-						@primitives.Button(primitives.ButtonProps{
+						@ui.Button(ui.ButtonProps{
 							Label:      "Cancel",
 							Type:       "submit",
-							Variant:    primitives.ButtonSecondary,
+							Variant:    ui.ButtonSecondary,
 							Class:      "!px-gutter-md !py-gutter-xs",
 							Attributes: templ.Attributes{"name": "ok", "value": "false"},
 						})
@@ -126,16 +125,16 @@ templ UIRequestCardView(it StreamItem, runID string, live bool) {
 						hx-target={ "#item-" + it.ID }
 						hx-swap="outerHTML"
 					>
-						@primitives.Textarea(primitives.TextareaProps{Name: "value", Rows: 4, Value: it.UI.Content})
+						@ui.Textarea(ui.TextareaProps{Name: "value", Rows: 4, Value: it.UI.Content})
 						<div class="flex items-center justify-end gap-gutter-sm">
-							@primitives.Button(primitives.ButtonProps{
+							@ui.Button(ui.ButtonProps{
 								Label:      "Cancel",
 								Type:       "submit",
-								Variant:    primitives.ButtonSecondary,
+								Variant:    ui.ButtonSecondary,
 								Class:      "!px-gutter-md !py-gutter-xs",
 								Attributes: templ.Attributes{"name": "ok", "value": "false"},
 							})
-							@primitives.Button(primitives.ButtonProps{Label: "Send", Type: "submit", Variant: primitives.ButtonPrimary, Class: "!px-gutter-md !py-gutter-xs"})
+							@ui.Button(ui.ButtonProps{Label: "Send", Type: "submit", Variant: ui.ButtonPrimary, Class: "!px-gutter-md !py-gutter-xs"})
 						</div>
 					</form>
 				}
@@ -190,11 +189,11 @@ templ ToolInspector(tool ToolView) {
 }
 
 templ ToolStatusBadge(status string) {
-	@primitives.Badge(primitives.BadgeProps{Label: strings.ToUpper(fallback(status, "pending")), Variant: ToolStatusBadgeVariant(status)})
+	@ui.Badge(ui.BadgeProps{Label: strings.ToUpper(fallback(status, "pending")), Variant: ToolStatusBadgeVariant(status)})
 }
 
 templ RunStateBadge(state RunState) {
-	@primitives.Badge(primitives.BadgeProps{Label: state.Label, Variant: state.Badge})
+	@ui.Badge(ui.BadgeProps{Label: state.Label, Variant: state.Badge})
 }
 
 templ Toast(message string, level string) {

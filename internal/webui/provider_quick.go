@@ -18,7 +18,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -60,9 +60,9 @@ func (s *Server) quickCard(r *http.Request, selectedID string, form url.Values, 
 			preset = candidate
 		}
 	}
-	options := make([]primitives.SelectOption, 0, len(presets))
+	options := make([]ui.SelectOption, 0, len(presets))
 	for _, candidate := range presets {
-		options = append(options, primitives.SelectOption{Value: candidate.ID, Label: candidate.Label, Selected: candidate.ID == preset.ID})
+		options = append(options, ui.SelectOption{Value: candidate.ID, Label: candidate.Label, Selected: candidate.ID == preset.ID})
 	}
 	card.Presets = options
 	fields := s.quickFields(preset)
@@ -237,7 +237,7 @@ func (s *Server) providerChatProbe(ctx context.Context, doer *http.Client, prese
 		return views.ConfigQuickOutcome{Message: fmt.Sprintf("HTTP %d", status)}
 	}
 	model := preset.Suggest[0]
-	return views.ConfigQuickOutcome{OK: true, Message: "Connected · chat check passed", Models: []primitives.SelectOption{{Value: model, Label: model, Selected: true}}, Default: true}
+	return views.ConfigQuickOutcome{OK: true, Message: "Connected · chat check passed", Models: []ui.SelectOption{{Value: model, Label: model, Selected: true}}, Default: true}
 }
 
 func providerRequest(ctx context.Context, doer *http.Client, method, target, key string, body []byte) (status int, data []byte, err error) {
@@ -290,11 +290,11 @@ func modelIDs(body []byte) []string {
 	return llm.ParseModelIDs(body, quickModelLimit)
 }
 
-func quickModelOptions(models, suggest []string) []primitives.SelectOption {
+func quickModelOptions(models, suggest []string) []ui.SelectOption {
 	selected := quickSuggestedModel(models, suggest)
-	out := make([]primitives.SelectOption, 0, len(models))
+	out := make([]ui.SelectOption, 0, len(models))
 	for _, id := range models {
-		out = append(out, primitives.SelectOption{Value: id, Label: id, Selected: id == selected})
+		out = append(out, ui.SelectOption{Value: id, Label: id, Selected: id == selected})
 	}
 	return out
 }

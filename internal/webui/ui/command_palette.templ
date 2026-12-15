@@ -1,0 +1,66 @@
+package ui
+
+type CommandItem struct {
+	Label      string
+	Category   string
+	Shortcut   string
+	Icon       string
+	Attributes templ.Attributes
+}
+templ CommandPalette(searchURL string, initialItems []CommandItem) {
+	<dialog
+		id="command-palette-dialog"
+		data-component-type="command-palette"
+		aria-label="Command palette"
+		class="rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border-2 border-endfield-volt p-0 max-w-xl w-full backdrop:bg-dark-surface-dim/80 m-auto overflow-hidden"
+	>
+		<div class="flex items-center gap-gutter-sm px-gutter-lg py-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest">
+			<span class="material-symbols-outlined text-headline-sm ef-accent-on" aria-hidden="true">terminal</span>
+			<input
+				type="search"
+				name="q"
+				placeholder="Type a command or jump to component..."
+				hx-get={ searchURL }
+				hx-trigger="keyup changed delay:150ms"
+				hx-target="#command-palette-results"
+				class="flex-1 bg-transparent border-0 focus:ring-0 font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant"
+			/>
+			<kbd class="px-gutter-xs py-0.5 rounded-xs bg-dark-surface-container-high text-dark-on-surface font-mono text-label-sm">ESC</kbd>
+		</div>
+		<div id="command-palette-results" class="max-h-72 overflow-y-auto divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+			@CommandPaletteResults(initialItems)
+		</div>
+	</dialog>
+}
+
+templ CommandPaletteResults(items []CommandItem) {
+	if len(items) == 0 {
+		<div class="px-gutter-lg py-gutter-xl text-center font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+			No matching commands found.
+		</div>
+	} else {
+		for _, item := range items {
+			<button
+				type="button"
+				data-ui-close-modal="true"
+				class="w-full px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container text-left transition-colors duration-state-change"
+				{ item.Attributes... }
+			>
+				<div class="flex items-center gap-gutter-md">
+					if item.Icon != "" {
+						<span class="material-symbols-outlined text-headline-sm ef-accent-on" aria-hidden="true">{ item.Icon }</span>
+					}
+					<div class="flex flex-col">
+						<span class="font-headline text-headline-sm text-light-on-surface dark:text-dark-on-surface">{ item.Label }</span>
+						if item.Category != "" {
+							<span class="font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">{ item.Category }</span>
+						}
+					</div>
+				</div>
+				if item.Shortcut != "" {
+					<kbd class="px-gutter-xs py-0.5 rounded-xs bg-light-surface-container-highest dark:bg-dark-surface-container-highest font-mono text-label-sm">{ item.Shortcut }</kbd>
+				}
+			</button>
+		}
+	}
+}

@@ -4,8 +4,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
 )
 
 templ WorkspacePage(p Page, w Workspace) {
@@ -165,7 +164,7 @@ templ ComposerBox(c Composer) {
 					</div>
 					<div id="composer-dirs" data-dirs-panel hidden class="mt-gutter-sm min-w-0">
 						<div class="flex min-w-0 flex-col gap-gutter-xs rounded-xs border border-light-outline-variant bg-light-surface-container-lowest p-gutter-sm dark:border-dark-outline-variant dark:bg-dark-surface-container-lowest">
-							@primitives.Textarea(primitives.TextareaProps{
+							@ui.Textarea(ui.TextareaProps{
 								Name:  "add_dirs",
 								Rows:  2,
 								Value: c.AddDirs,
@@ -304,30 +303,30 @@ func composerSelectAttrs(c Composer, field string) templ.Attributes {
 	return attrs
 }
 
-func ModelSelectOptions(c Composer) []primitives.SelectOption {
+func ModelSelectOptions(c Composer) []ui.SelectOption {
 	if len(c.Models) == 0 {
-		return []primitives.SelectOption{{Value: c.Model, Label: fallback(c.Model, "default model"), Selected: true}}
+		return []ui.SelectOption{{Value: c.Model, Label: fallback(c.Model, "default model"), Selected: true}}
 	}
-	out := make([]primitives.SelectOption, 0, len(c.Models))
+	out := make([]ui.SelectOption, 0, len(c.Models))
 	for _, model := range c.Models {
-		out = append(out, primitives.SelectOption{Value: model.ID, Label: fallback(model.Name, model.ID), Selected: model.ID == c.Model})
+		out = append(out, ui.SelectOption{Value: model.ID, Label: fallback(model.Name, model.ID), Selected: model.ID == c.Model})
 	}
 	return out
 }
 
-func ModeSelectOptions(c Composer) []primitives.SelectOption {
+func ModeSelectOptions(c Composer) []ui.SelectOption {
 	mode := c.Mode
 	if mode == "" {
 		mode = "steer"
 	}
-	return []primitives.SelectOption{
+	return []ui.SelectOption{
 		{Value: "steer", Label: "Steer", Selected: mode == "steer"},
 		{Value: "followUp", Label: "Follow up", Selected: mode == "followUp"},
 	}
 }
 
-func EffortSelectOptions(c Composer) []primitives.SelectOption {
-	return []primitives.SelectOption{
+func EffortSelectOptions(c Composer) []ui.SelectOption {
+	return []ui.SelectOption{
 		{Value: "", Label: "Default effort", Selected: c.Effort == ""},
 		{Value: "low", Label: "Low", Selected: c.Effort == "low"},
 		{Value: "medium", Label: "Medium", Selected: c.Effort == "medium"},

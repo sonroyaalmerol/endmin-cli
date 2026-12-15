@@ -2,6 +2,7 @@ package webui
 
 import (
 	"encoding/json"
+
 	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 

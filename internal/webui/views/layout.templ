@@ -2,12 +2,11 @@ package views
 
 import (
 	"strconv"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/layouts"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
 )
 
 templ Layout(p Page) {
-	@layouts.Base(layouts.Props{
+	@ui.Base(ui.Props{
 		Title:        p.Title,
 		Repo:         p.Repo,
 		AssetVersion: p.AssetVersion,
@@ -17,7 +16,7 @@ templ Layout(p Page) {
 		SignedIn:     p.Tenant,
 		Scripts:      p.Scripts,
 		Styles:       p.Styles,
-		Nav: []layouts.NavLink{
+		Nav: []ui.NavLink{
 			{Label: "IDE", Href: "/workspace", Current: p.Active == "workspace"},
 			{Label: "Run History", Href: "/history", Current: p.Active == "history"},
 			{Label: "Flows", Href: "/flows", Current: p.Active == "flows"},

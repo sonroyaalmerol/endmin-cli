@@ -8,9 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"slices"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const sessionTokenBytes = 32

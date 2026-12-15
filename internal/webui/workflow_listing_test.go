@@ -1,9 +1,10 @@
 package webui
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"path/filepath"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 func TestWorkflowRunFilesListsKnowledgeWithoutContent(t *testing.T) {

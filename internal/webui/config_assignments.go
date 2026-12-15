@@ -13,7 +13,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 )
 
@@ -517,9 +517,9 @@ func (s *Server) handleConfigAssignmentOptions(w http.ResponseWriter, r *http.Re
 			groups = append([]string{first}, append(groups[:index], groups[index+1:]...)...)
 		}
 	}
-	options := make([]primitives.ComboboxOption, 0, 64)
+	options := make([]ui.ComboboxOption, 0, 64)
 	if typed != "" && !known[typed] && validAssignmentKey(typed) {
-		options = append(options, primitives.ComboboxOption{Value: typed, Label: typed, Meta: "Use \"" + typed + "\"", Group: assignmentCustomGroup})
+		options = append(options, ui.ComboboxOption{Value: typed, Label: typed, Meta: "Use \"" + typed + "\"", Group: assignmentCustomGroup})
 	}
 	remaining := assignmentOptionsTotal - len(options)
 	hidden := 0
@@ -532,16 +532,16 @@ func (s *Server) handleConfigAssignmentOptions(w http.ResponseWriter, r *http.Re
 		limit := min(len(entries), assignmentOptionsPerGroup, remaining)
 		for _, entry := range entries[:limit] {
 			_, reason := cat.runnable(entry.Key, specpkg.Role(spec.Name))
-			options = append(options, primitives.ComboboxOption{Value: entry.Key, Label: entry.Key, Meta: assignmentOptionMeta(entry, reason), Group: group})
+			options = append(options, ui.ComboboxOption{Value: entry.Key, Label: entry.Key, Meta: assignmentOptionMeta(entry, reason), Group: group})
 		}
 		hidden += len(entries) - limit
 		remaining -= limit
 	}
 	if hidden > 0 {
-		options = append(options, primitives.ComboboxOption{Label: strconv.Itoa(hidden) + " more, keep typing to narrow", Disabled: true})
+		options = append(options, ui.ComboboxOption{Label: strconv.Itoa(hidden) + " more, keep typing to narrow", Disabled: true})
 	}
 	if len(options) == 0 {
-		options = append(options, primitives.ComboboxOption{Label: "No runnable models match", Disabled: true})
+		options = append(options, ui.ComboboxOption{Label: "No runnable models match", Disabled: true})
 	}
-	s.renderAt(w, r, http.StatusOK, primitives.ComboboxOptions(options))
+	s.renderAt(w, r, http.StatusOK, ui.ComboboxOptions(options))
 }

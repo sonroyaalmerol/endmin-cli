@@ -1,0 +1,211 @@
+package ui
+
+type InputProps struct {
+	ID          string
+	Name        string
+	Label       string
+	HelperText  string
+	Type        string
+	Value       string
+	Placeholder string
+	LeadingIcon string
+	Error       string
+	Disabled    bool
+	Attributes  templ.Attributes
+}
+
+templ Input(p InputProps) {
+	<div class="flex flex-col gap-gutter-xs" data-component-type="input-field">
+		if p.Label != "" {
+			<label
+				if p.ID != "" {
+					for={ p.ID }
+				}
+				class={
+					"font-mono text-label-sm uppercase tracking-wider",
+					templ.KV("text-light-error dark:text-dark-error", p.Error != ""),
+					templ.KV("text-light-on-surface-variant dark:text-dark-on-surface-variant", p.Error == ""),
+				}
+			>
+				{ p.Label }
+			</label>
+		}
+		<div class="relative flex items-center">
+			if p.LeadingIcon != "" {
+				<span class="material-symbols-outlined absolute left-gutter-md text-light-on-surface-variant dark:text-dark-on-surface-variant text-headline-sm pointer-events-none" aria-hidden="true">
+					{ p.LeadingIcon }
+				</span>
+			}
+			<input
+				if p.ID != "" {
+					id={ p.ID }
+				}
+				if p.Name != "" {
+					name={ p.Name }
+				}
+				type={ coalesce(p.Type, "text") }
+				value={ p.Value }
+				if p.Placeholder != "" {
+					placeholder={ p.Placeholder }
+				}
+				disabled?={ p.Disabled }
+				if p.Error != "" {
+					aria-invalid="true"
+				}
+				class={
+					"w-full rounded-xs py-gutter-sm font-mono text-mono-md focus:ring-0",
+					templ.KV("pl-section pr-gutter-md", p.LeadingIcon != ""),
+					templ.KV("pl-gutter-md pr-section", p.Type == "password" && p.LeadingIcon == ""),
+					templ.KV("px-gutter-md", p.LeadingIcon == "" && p.Type != "password"),
+					templ.KV("bg-light-surface-container-highest dark:bg-dark-surface-container-highest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-not-allowed", p.Disabled),
+					templ.KV("bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-2 border-light-error dark:border-dark-error text-light-on-surface dark:text-dark-on-surface focus:border-light-error", !p.Disabled && p.Error != ""),
+					templ.KV("bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface focus:border-endfield-volt", !p.Disabled && p.Error == ""),
+				}
+				{ p.Attributes... }
+			/>
+			if p.Type == "password" && p.ID != "" {
+				<button
+					type="button"
+					data-ui-password-toggle={ p.ID }
+					aria-label="Toggle visibility"
+					class="absolute right-gutter-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:ef-accent-on"
+				>
+					<span class="material-symbols-outlined text-headline-sm" aria-hidden="true">visibility</span>
+				</button>
+			}
+		</div>
+		if p.Error != "" {
+			<span class="font-body text-body-sm text-light-error dark:text-dark-error">{ p.Error }</span>
+		} else if p.HelperText != "" {
+			<span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ p.HelperText }</span>
+		}
+	</div>
+}
+
+type DateRangeProps struct {
+	Label     string
+	StartName string
+	EndName   string
+	StartVal  string
+	EndVal    string
+}
+
+templ DateRange(p DateRangeProps) {
+	<div class="flex flex-col gap-gutter-xs" data-component-type="date-range">
+		if p.Label != "" {
+			<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ p.Label }</span>
+		}
+		<div class="grid grid-cols-2 gap-gutter-xs">
+			<input type="date" name={ coalesce(p.StartName, "start_date") } value={ p.StartVal } class="w-full rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm py-gutter-sm font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-endfield-volt focus:ring-0"/>
+			<input type="date" name={ coalesce(p.EndName, "end_date") } value={ p.EndVal } class="w-full rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm py-gutter-sm font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-endfield-volt focus:ring-0"/>
+		</div>
+	</div>
+}
+
+templ Fieldset(legend, description string) {
+	<fieldset class="rounded-xs border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+		<legend class="px-gutter-sm font-mono text-label-sm uppercase tracking-wider text-light-primary dark:text-dark-primary">{ legend }</legend>
+		if description != "" {
+			<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant -mt-gutter-xs">{ description }</p>
+		}
+		{ children... }
+	</fieldset>
+}
+
+type SelectOption struct {
+	Value    string
+	Label    string
+	Selected bool
+}
+
+type SelectProps struct {
+	ID         string
+	Name       string
+	Label      string
+	Options    []SelectOption
+	Class      string
+	Attributes templ.Attributes
+}
+
+templ Select(p SelectProps) {
+	<label class="flex flex-col gap-gutter-xs" data-component-type="select">
+		if p.Label != "" {
+			<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ p.Label }</span>
+		}
+		<select
+			if p.ID != "" {
+				id={ p.ID }
+			}
+			if p.Name != "" {
+				name={ p.Name }
+			}
+			class={
+				"w-full rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface focus:border-endfield-volt focus:ring-0",
+				p.Class,
+			}
+			{ p.Attributes... }
+		>
+			for _, opt := range p.Options {
+				<option value={ opt.Value } selected?={ opt.Selected }>{ opt.Label }</option>
+			}
+		</select>
+	</label>
+}
+
+type TextareaProps struct {
+	ID         string
+	Name       string
+	Label      string
+	Value      string
+	Rows       int
+	Attributes templ.Attributes
+}
+
+templ Textarea(p TextareaProps) {
+	<label class="flex flex-col gap-gutter-xs" data-component-type="textarea">
+		if p.Label != "" {
+			<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ p.Label }</span>
+		}
+		<textarea
+			if p.ID != "" {
+				id={ p.ID }
+			}
+			if p.Name != "" {
+				name={ p.Name }
+			}
+			rows={ intToStr(p.Rows, 3) }
+			class="w-full rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface focus:border-endfield-volt focus:ring-0"
+			{ p.Attributes... }
+		>{ p.Value }</textarea>
+	</label>
+}
+
+type SearchbarProps struct {
+	Label       string
+	Name        string
+	Placeholder string
+	ActionLabel string
+	Attributes  templ.Attributes
+}
+
+templ Searchbar(p SearchbarProps) {
+	<div class="flex flex-col gap-gutter-xs">
+		if p.Label != "" {
+			<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ p.Label }</span>
+		}
+		<form role="search" data-component-type="searchbar" class="flex items-stretch gap-gutter-xs" { p.Attributes... }>
+			<div class="relative flex-1 flex items-center">
+				<span class="material-symbols-outlined absolute left-gutter-md text-light-on-surface-variant dark:text-dark-on-surface-variant text-headline-sm pointer-events-none" aria-hidden="true">search</span>
+				<input
+					type="search"
+					name={ coalesce(p.Name, "q") }
+					placeholder={ coalesce(p.Placeholder, "Search...") }
+					class="w-full rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant pl-section pr-gutter-md py-gutter-sm font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:border-endfield-volt focus:ring-0"
+				/>
+			</div>
+			<button type="submit" class="px-gutter-md rounded-xs bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container font-label text-label-lg uppercase">
+				{ coalesce(p.ActionLabel, "Find") }
+			</button>
+		</form>
+	</div>
+}

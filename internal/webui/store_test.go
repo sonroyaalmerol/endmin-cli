@@ -1,9 +1,10 @@
 package webui
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/core"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 func addClosedRecord(t *testing.T, s *store, id string) *record {

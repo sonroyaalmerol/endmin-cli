@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
 )
 
 func permissionOptionKind(p PermissionCard) string {
@@ -40,31 +40,31 @@ func PermissionOutcomeLabel(p PermissionCard) string {
 	}
 }
 
-func PermissionOutcomeVariant(p PermissionCard) primitives.BadgeVariant {
+func PermissionOutcomeVariant(p PermissionCard) ui.BadgeVariant {
 	if p.Cancelled || p.Expired {
-		return primitives.BadgeStatus
+		return ui.BadgeStatus
 	}
 	kind := permissionOptionKind(p)
 	switch {
 	case strings.HasPrefix(kind, "allow"):
-		return primitives.BadgeSuccess
+		return ui.BadgeSuccess
 	case strings.HasPrefix(kind, "reject"):
-		return primitives.BadgeError
+		return ui.BadgeError
 	default:
-		return primitives.BadgeStatus
+		return ui.BadgeStatus
 	}
 }
 
-func ToolStatusBadgeVariant(status string) primitives.BadgeVariant {
+func ToolStatusBadgeVariant(status string) ui.BadgeVariant {
 	switch status {
 	case "failed":
-		return primitives.BadgeError
+		return ui.BadgeError
 	case "in_progress", "pending":
-		return primitives.BadgeNumeric
+		return ui.BadgeNumeric
 	case "completed":
-		return primitives.BadgeSuccess
+		return ui.BadgeSuccess
 	default:
-		return primitives.BadgeStatus
+		return ui.BadgeStatus
 	}
 }
 
@@ -90,14 +90,14 @@ func FileStatusClass(class string) string {
 	}
 }
 
-func OptionVariant(kind string) primitives.ButtonVariant {
+func OptionVariant(kind string) ui.ButtonVariant {
 	switch {
 	case strings.HasPrefix(kind, "allow"):
-		return primitives.ButtonPrimary
+		return ui.ButtonPrimary
 	case strings.HasPrefix(kind, "reject"):
-		return primitives.ButtonDanger
+		return ui.ButtonDanger
 	default:
-		return primitives.ButtonSecondary
+		return ui.ButtonSecondary
 	}
 }
 

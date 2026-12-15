@@ -4,9 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 )
 
 func TestCreateAndReadSession(t *testing.T) {

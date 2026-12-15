@@ -6,10 +6,11 @@ package views
 
 //lint:file-ignore SA4006 This context is only used if a nested component is present.
 
-import "github.com/a-h/templ"
-import templruntime "github.com/a-h/templ/runtime"
-
-import "github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+import (
+	"github.com/a-h/templ"
+	templruntime "github.com/a-h/templ/runtime"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
+)
 
 func ConfigSettingField(entry ConfigEntry, errText string, models []ModelOption) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
@@ -123,12 +124,12 @@ func ConfigSettingField(entry ConfigEntry, errText string, models []ModelOption)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = primitives.Badge(primitives.BadgeProps{Label: fallback(entry.Source, "default"), Variant: primitives.BadgeStatus}).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Badge(ui.BadgeProps{Label: fallback(entry.Source, "default"), Variant: ui.BadgeStatus}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if entry.Apply == "restart" {
-			templ_7745c5c3_Err = primitives.Badge(primitives.BadgeProps{Label: "restart required", Variant: primitives.BadgeNumeric}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Badge(ui.BadgeProps{Label: "restart required", Variant: ui.BadgeNumeric}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -199,7 +200,7 @@ func ConfigSettingField(entry ConfigEntry, errText string, models []ModelOption)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Save", Type: "submit", Variant: primitives.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Save", Type: "submit", Variant: ui.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -363,12 +364,12 @@ func configSettingControl(entry ConfigEntry, models []ModelOption) templ.Compone
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Switch(ConfigSettingControlSwitch(entry)).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Switch(ConfigSettingControlSwitch(entry)).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else if entry.Kind == "enum" {
-			templ_7745c5c3_Err = primitives.Select(primitives.SelectProps{ID: ConfigInputID(entry.Key), Name: "value", Options: ConfigEnumOptions(entry), Attributes: ConfigSelectAttrs(entry)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Select(ui.SelectProps{ID: ConfigInputID(entry.Key), Name: "value", Options: ConfigEnumOptions(entry), Attributes: ConfigSelectAttrs(entry)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -400,7 +401,7 @@ func configSettingControl(entry ConfigEntry, models []ModelOption) templ.Compone
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Add item", Icon: "add", Variant: primitives.ButtonSecondary, Attributes: templ.Attributes{"data-ui-list-add": "true"}}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Add item", Icon: "add", Variant: ui.ButtonSecondary, Attributes: templ.Attributes{"data-ui-list-add": "true"}}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -414,12 +415,12 @@ func configSettingControl(entry ConfigEntry, models []ModelOption) templ.Compone
 				return templ_7745c5c3_Err
 			}
 		} else if entry.Key == "default.effort" {
-			templ_7745c5c3_Err = primitives.Select(primitives.SelectProps{ID: ConfigInputID(entry.Key), Name: "value", Options: ConfigEffortOptions(entry.Value), Attributes: ConfigSelectAttrs(entry)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Select(ui.SelectProps{ID: ConfigInputID(entry.Key), Name: "value", Options: ConfigEffortOptions(entry.Value), Attributes: ConfigSelectAttrs(entry)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: ConfigInputID(entry.Key), Name: "value", Type: ConfigInputType(entry), Value: entry.Value, Placeholder: ConfigInputPlaceholder(entry), Disabled: !entry.Writable, Attributes: ConfigInputAttrs(entry)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: ConfigInputID(entry.Key), Name: "value", Type: ConfigInputType(entry), Value: entry.Value, Placeholder: ConfigInputPlaceholder(entry), Disabled: !entry.Writable, Attributes: ConfigInputAttrs(entry)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -649,7 +650,7 @@ func ConfigRestartBanner(restart ConfigRestart, oob bool) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Restart now", Type: "submit", Variant: primitives.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Restart now", Type: "submit", Variant: ui.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -816,12 +817,12 @@ func ConfigSecretRow(secret ConfigSecret) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		if secret.Set {
-			templ_7745c5c3_Err = primitives.Badge(primitives.BadgeProps{Label: fallback(secret.Hint, "set"), Variant: primitives.BadgeSuccess}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Badge(ui.BadgeProps{Label: fallback(secret.Hint, "set"), Variant: ui.BadgeSuccess}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = primitives.Badge(primitives.BadgeProps{Label: "not set", Variant: primitives.BadgeStatus}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Badge(ui.BadgeProps{Label: "not set", Variant: ui.BadgeStatus}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -861,7 +862,7 @@ func ConfigSecretRow(secret ConfigSecret) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: "secret-value-" + ConfigKeyID(secret.Name), Name: "value", Label: "new value", Type: "password", Placeholder: "paste the key", Error: secret.Error}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: "secret-value-" + ConfigKeyID(secret.Name), Name: "value", Label: "new value", Type: "password", Placeholder: "paste the key", Error: secret.Error}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -869,7 +870,7 @@ func ConfigSecretRow(secret ConfigSecret) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Save", Type: "submit", Variant: primitives.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Save", Type: "submit", Variant: ui.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -921,7 +922,7 @@ func ConfigSecretRow(secret ConfigSecret) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Delete", Type: "submit", Variant: primitives.ButtonDanger}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Delete", Type: "submit", Variant: ui.ButtonDanger}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -966,12 +967,12 @@ func ConfigAntigravityCard(card ConfigAntigravity) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		if card.SignedIn {
-			templ_7745c5c3_Err = primitives.Badge(primitives.BadgeProps{Label: "signed in", Variant: primitives.BadgeSuccess}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Badge(ui.BadgeProps{Label: "signed in", Variant: ui.BadgeSuccess}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = primitives.Badge(primitives.BadgeProps{Label: "not signed in", Variant: primitives.BadgeStatus}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Badge(ui.BadgeProps{Label: "not signed in", Variant: ui.BadgeStatus}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1037,7 +1038,7 @@ func ConfigAntigravityCard(card ConfigAntigravity) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: "antigravity-code", Name: "code", Label: "Paste the code shown after signing in", Type: "text", Attributes: templ.Attributes{"autocomplete": "off", "spellcheck": "false"}}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: "antigravity-code", Name: "code", Label: "Paste the code shown after signing in", Type: "text", Attributes: templ.Attributes{"autocomplete": "off", "spellcheck": "false"}}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1045,7 +1046,7 @@ func ConfigAntigravityCard(card ConfigAntigravity) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Connect", Type: "submit", Variant: primitives.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Connect", Type: "submit", Variant: ui.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1073,7 +1074,7 @@ func ConfigAntigravityCard(card ConfigAntigravity) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Disconnect", Type: "submit", Variant: primitives.ButtonDanger}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Disconnect", Type: "submit", Variant: ui.ButtonDanger}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1091,7 +1092,7 @@ func ConfigAntigravityCard(card ConfigAntigravity) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: "antigravity-code-again", Name: "code", Label: "Paste the new code shown after signing in", Type: "text", Attributes: templ.Attributes{"autocomplete": "off", "spellcheck": "false"}}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: "antigravity-code-again", Name: "code", Label: "Paste the new code shown after signing in", Type: "text", Attributes: templ.Attributes{"autocomplete": "off", "spellcheck": "false"}}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1099,7 +1100,7 @@ func ConfigAntigravityCard(card ConfigAntigravity) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Connect", Type: "submit", Variant: primitives.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Connect", Type: "submit", Variant: ui.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1145,7 +1146,7 @@ func ConfigAntigravityCard(card ConfigAntigravity) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Textarea(primitives.TextareaProps{ID: "antigravity-token", Name: "token", Label: "antigravity-oauth-token", Rows: 4}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Textarea(ui.TextareaProps{ID: "antigravity-token", Name: "token", Label: "antigravity-oauth-token", Rows: 4}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1153,7 +1154,7 @@ func ConfigAntigravityCard(card ConfigAntigravity) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Save", Type: "submit", Variant: primitives.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Save", Type: "submit", Variant: ui.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1230,7 +1231,7 @@ func ConfigModelSection(form ConfigModelForm) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		if form.RawMode {
-			templ_7745c5c3_Err = primitives.Alert(primitives.AlertError, "The stored model config is invalid, so the structured editor is disabled. Fix the JSON below and save to repair it.").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Alert(ui.AlertError, "The stored model config is invalid, so the structured editor is disabled. Fix the JSON below and save to repair it.").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1266,7 +1267,7 @@ func ConfigModelSection(form ConfigModelForm) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			if form.Writable {
-				templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Save Model Config", Type: "submit", Variant: primitives.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Save Model Config", Type: "submit", Variant: ui.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1322,12 +1323,12 @@ func ConfigModelSection(form ConfigModelForm) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			if form.Error != "" {
-				templ_7745c5c3_Err = primitives.Alert(primitives.AlertError, form.Error).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Alert(ui.AlertError, form.Error).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			} else if form.Saved {
-				templ_7745c5c3_Err = primitives.Alert(primitives.AlertSuccess, "Saved. The models cache refreshes on the next request.").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Alert(ui.AlertSuccess, "Saved. The models cache refreshes on the next request.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1361,7 +1362,7 @@ func ConfigModelSection(form ConfigModelForm) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			if form.Writable {
-				templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Save Model Config", Type: "submit", Variant: primitives.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Save Model Config", Type: "submit", Variant: ui.ButtonPrimary}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1414,7 +1415,7 @@ func configModelRawEditor(form ConfigModelForm) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		if form.Writable {
-			templ_7745c5c3_Err = primitives.Textarea(primitives.TextareaProps{ID: "model-doc-raw", Name: "doc", Label: "model config JSON", Value: form.RawDoc, Rows: 20, Attributes: ConfigModelTextareaAttrs(true)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Textarea(ui.TextareaProps{ID: "model-doc-raw", Name: "doc", Label: "model config JSON", Value: form.RawDoc, Rows: 20, Attributes: ConfigModelTextareaAttrs(true)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1758,7 +1759,7 @@ func configModelStringEditor(name string, items []string, placeholder string, wr
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Add", Icon: "add", Variant: primitives.ButtonSecondary, AriaLabel: "Add " + placeholder, Attributes: templ.Attributes{"data-ui-list-add": "true"}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Add", Icon: "add", Variant: ui.ButtonSecondary, AriaLabel: "Add " + placeholder, Attributes: templ.Attributes{"data-ui-list-add": "true"}}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1852,7 +1853,7 @@ func configModelRouting(form ConfigModelForm) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			for _, toggle := range form.Exclude {
-				templ_7745c5c3_Err = primitives.Checkbox(primitives.CheckboxProps{Name: "exclude", Label: toggle.Name, Checked: toggle.Excluded, Attributes: ConfigModelValueAttrs(toggle.Name, form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Checkbox(ui.CheckboxProps{Name: "exclude", Label: toggle.Name, Checked: toggle.Excluded, Attributes: ConfigModelValueAttrs(toggle.Name, form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1915,11 +1916,11 @@ func configModelProviderRow(row ConfigProviderRow, writable bool, hideAPIKeyEnv 
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: "provider-" + row.Token + "-name", Name: "provider." + row.Token + ".name", Label: "Name", Value: row.Name, Placeholder: "my-provider", Disabled: !writable}).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: "provider-" + row.Token + "-name", Name: "provider." + row.Token + ".name", Label: "Name", Value: row.Name, Placeholder: "my-provider", Disabled: !writable}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: "provider-" + row.Token + "-base-url", Name: "provider." + row.Token + ".baseURL", Label: "Base URL", Value: row.BaseURL, Placeholder: "https://api.example.com/v1", Disabled: !writable}).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: "provider-" + row.Token + "-base-url", Name: "provider." + row.Token + ".baseURL", Label: "Base URL", Value: row.BaseURL, Placeholder: "https://api.example.com/v1", Disabled: !writable}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1955,7 +1956,7 @@ func configModelProviderRow(row ConfigProviderRow, writable bool, hideAPIKeyEnv 
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: "provider-" + row.Token + "-api-key-env", Name: "provider." + row.Token + ".apiKeyEnv", Label: "API key env", Value: row.APIKeyEnv, Placeholder: "EXAMPLE_API_KEY", Disabled: !writable}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: "provider-" + row.Token + "-api-key-env", Name: "provider." + row.Token + ".apiKeyEnv", Label: "API key env", Value: row.APIKeyEnv, Placeholder: "EXAMPLE_API_KEY", Disabled: !writable}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1964,11 +1965,11 @@ func configModelProviderRow(row ConfigProviderRow, writable bool, hideAPIKeyEnv 
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = primitives.Checkbox(primitives.CheckboxProps{Name: "provider." + row.Token + ".jsonSchema", Label: "JSON schema", Checked: row.JSONSchema, Attributes: ConfigModelValueAttrs("true", writable)}).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Checkbox(ui.CheckboxProps{Name: "provider." + row.Token + ".jsonSchema", Label: "JSON schema", Checked: row.JSONSchema, Attributes: ConfigModelValueAttrs("true", writable)}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = primitives.Checkbox(primitives.CheckboxProps{Name: "provider." + row.Token + ".tools", Label: "Tools", Checked: row.Tools, Attributes: ConfigModelValueAttrs("true", writable)}).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Checkbox(ui.CheckboxProps{Name: "provider." + row.Token + ".tools", Label: "Tools", Checked: row.Tools, Attributes: ConfigModelValueAttrs("true", writable)}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -2052,7 +2053,7 @@ func configModelProviders(form ConfigModelForm) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Add provider", Icon: "add", Variant: primitives.ButtonSecondary, Attributes: templ.Attributes{"data-ui-list-add": "true"}}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Add provider", Icon: "add", Variant: ui.ButtonSecondary, Attributes: templ.Attributes{"data-ui-list-add": "true"}}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -2317,7 +2318,7 @@ func configModelLimitEditor(prefix string, rows []ConfigLimitRow, writable bool)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Add row", Icon: "add", Variant: primitives.ButtonSecondary, Attributes: templ.Attributes{"data-ui-list-add": "true"}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Add row", Icon: "add", Variant: ui.ButtonSecondary, Attributes: templ.Attributes{"data-ui-list-add": "true"}}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2442,11 +2443,11 @@ func configModelBehavior(form ConfigModelForm) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Select(primitives.SelectProps{ID: "model-skills-mode", Name: "skills.mode", Label: "Skills mode", Options: ConfigSkillsModeOptions(form.SkillsMode), Attributes: ConfigModelSelectAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Select(ui.SelectProps{ID: "model-skills-mode", Name: "skills.mode", Label: "Skills mode", Options: ConfigSkillsModeOptions(form.SkillsMode), Attributes: ConfigModelSelectAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: "model-skills-max", Name: "skills.max", Label: "Skills max", Type: "number", Value: form.SkillsMax, Placeholder: "5", Disabled: !form.Writable, Attributes: templ.Attributes{"min": "1", "max": "10", "step": "1"}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: "model-skills-max", Name: "skills.max", Label: "Skills max", Type: "number", Value: form.SkillsMax, Placeholder: "5", Disabled: !form.Writable, Attributes: templ.Attributes{"min": "1", "max": "10", "step": "1"}}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2454,19 +2455,19 @@ func configModelBehavior(form ConfigModelForm) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Select(primitives.SelectProps{ID: "model-evidence-enabled", Name: "evidence.enabled", Label: "Evidence", Options: ConfigTriStateOptions(form.EvidenceEnabled, "default (on)"), Attributes: ConfigModelSelectAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Select(ui.SelectProps{ID: "model-evidence-enabled", Name: "evidence.enabled", Label: "Evidence", Options: ConfigTriStateOptions(form.EvidenceEnabled, "default (on)"), Attributes: ConfigModelSelectAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Select(primitives.SelectProps{ID: "model-evidence-gate", Name: "evidence.gate", Label: "Evidence gate", Options: ConfigGateOptions(form.EvidenceGate, "default (warn)"), Attributes: ConfigModelSelectAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Select(ui.SelectProps{ID: "model-evidence-gate", Name: "evidence.gate", Label: "Evidence gate", Options: ConfigGateOptions(form.EvidenceGate, "default (warn)"), Attributes: ConfigModelSelectAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: "model-evidence-max-check", Name: "evidence.maxCheckMs", Label: "Max check (ms)", Type: "number", Value: form.EvidenceMaxCheck, Placeholder: "0", Disabled: !form.Writable, Attributes: templ.Attributes{"min": "0", "step": "1"}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: "model-evidence-max-check", Name: "evidence.maxCheckMs", Label: "Max check (ms)", Type: "number", Value: form.EvidenceMaxCheck, Placeholder: "0", Disabled: !form.Writable, Attributes: templ.Attributes{"min": "0", "step": "1"}}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Select(primitives.SelectProps{ID: "model-evidence-pre-execute", Name: "evidence.preExecuteChecks", Label: "Pre-execute checks", Options: ConfigTriStateOptions(form.EvidencePreExec, "default (on)"), Attributes: ConfigModelSelectAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Select(ui.SelectProps{ID: "model-evidence-pre-execute", Name: "evidence.preExecuteChecks", Label: "Pre-execute checks", Options: ConfigTriStateOptions(form.EvidencePreExec, "default (on)"), Attributes: ConfigModelSelectAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2474,11 +2475,11 @@ func configModelBehavior(form ConfigModelForm) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Checkbox(primitives.CheckboxProps{Name: "evidence.coverage", Label: "Evidence coverage", Checked: form.EvidenceCoverage, Attributes: ConfigModelValueAttrs("true", form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Checkbox(ui.CheckboxProps{Name: "evidence.coverage", Label: "Evidence coverage", Checked: form.EvidenceCoverage, Attributes: ConfigModelValueAttrs("true", form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Checkbox(primitives.CheckboxProps{Name: "evidence.precise", Label: "Precise evidence", Checked: form.EvidencePrecise, Attributes: ConfigModelValueAttrs("true", form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Checkbox(ui.CheckboxProps{Name: "evidence.precise", Label: "Precise evidence", Checked: form.EvidencePrecise, Attributes: ConfigModelValueAttrs("true", form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2486,15 +2487,15 @@ func configModelBehavior(form ConfigModelForm) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Select(primitives.SelectProps{ID: "model-shell-guard", Name: "shellGuard.mode", Label: "Shell guard", Options: ConfigGateOptions(form.ShellGuardMode, "default (warn)"), Attributes: ConfigModelSelectAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Select(ui.SelectProps{ID: "model-shell-guard", Name: "shellGuard.mode", Label: "Shell guard", Options: ConfigGateOptions(form.ShellGuardMode, "default (warn)"), Attributes: ConfigModelSelectAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Select(primitives.SelectProps{ID: "model-fast-mode", Name: "fastBreaker.mode", Label: "Fast breaker mode", Options: ConfigFastModeOptions(form.FastMode), Attributes: ConfigModelSelectAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Select(ui.SelectProps{ID: "model-fast-mode", Name: "fastBreaker.mode", Label: "Fast breaker mode", Options: ConfigFastModeOptions(form.FastMode), Attributes: ConfigModelSelectAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Select(primitives.SelectProps{ID: "model-fast-red-stage", Name: "fastBreaker.redStage", Label: "Fast breaker red stage", Options: ConfigFastStageOptions(form.FastRedStage), Attributes: ConfigModelSelectAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Select(ui.SelectProps{ID: "model-fast-red-stage", Name: "fastBreaker.redStage", Label: "Fast breaker red stage", Options: ConfigFastStageOptions(form.FastRedStage), Attributes: ConfigModelSelectAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2502,7 +2503,7 @@ func configModelBehavior(form ConfigModelForm) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Checkbox(primitives.CheckboxProps{Name: "fastBreaker.autoTune", Label: "Auto-tune thresholds", Checked: form.FastAutoTune, Attributes: ConfigModelValueAttrs("true", form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Checkbox(ui.CheckboxProps{Name: "fastBreaker.autoTune", Label: "Auto-tune thresholds", Checked: form.FastAutoTune, Attributes: ConfigModelValueAttrs("true", form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2510,23 +2511,23 @@ func configModelBehavior(form ConfigModelForm) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: "model-fast-yellow-tokens", Name: "fastBreaker.yellowTokens", Label: "Yellow tokens", Type: "number", Value: form.FastYellowTokens, Placeholder: form.FastDefaults.YellowTokens, Disabled: !form.Writable, Attributes: templ.Attributes{"min": "0", "step": "1"}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: "model-fast-yellow-tokens", Name: "fastBreaker.yellowTokens", Label: "Yellow tokens", Type: "number", Value: form.FastYellowTokens, Placeholder: form.FastDefaults.YellowTokens, Disabled: !form.Writable, Attributes: templ.Attributes{"min": "0", "step": "1"}}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: "model-fast-red-tokens", Name: "fastBreaker.redTokens", Label: "Red tokens", Type: "number", Value: form.FastRedTokens, Placeholder: form.FastDefaults.RedTokens, Disabled: !form.Writable, Attributes: templ.Attributes{"min": "0", "step": "1"}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: "model-fast-red-tokens", Name: "fastBreaker.redTokens", Label: "Red tokens", Type: "number", Value: form.FastRedTokens, Placeholder: form.FastDefaults.RedTokens, Disabled: !form.Writable, Attributes: templ.Attributes{"min": "0", "step": "1"}}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: "model-fast-yellow-turns", Name: "fastBreaker.yellowTurns", Label: "Yellow turns", Type: "number", Value: form.FastYellowTurns, Placeholder: form.FastDefaults.YellowTurns, Disabled: !form.Writable, Attributes: templ.Attributes{"min": "0", "step": "1"}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: "model-fast-yellow-turns", Name: "fastBreaker.yellowTurns", Label: "Yellow turns", Type: "number", Value: form.FastYellowTurns, Placeholder: form.FastDefaults.YellowTurns, Disabled: !form.Writable, Attributes: templ.Attributes{"min": "0", "step": "1"}}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: "model-fast-red-turns", Name: "fastBreaker.redTurns", Label: "Red turns", Type: "number", Value: form.FastRedTurns, Placeholder: form.FastDefaults.RedTurns, Disabled: !form.Writable, Attributes: templ.Attributes{"min": "0", "step": "1"}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: "model-fast-red-turns", Name: "fastBreaker.redTurns", Label: "Red turns", Type: "number", Value: form.FastRedTurns, Placeholder: form.FastDefaults.RedTurns, Disabled: !form.Writable, Attributes: templ.Attributes{"min": "0", "step": "1"}}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: "model-fast-spend-budget", Name: "fastBreaker.spendBudget", Label: "Spend budget", Type: "number", Value: form.FastSpendBudget, Placeholder: form.FastDefaults.SpendBudget, Disabled: !form.Writable, Attributes: templ.Attributes{"min": "0", "step": "1"}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: "model-fast-spend-budget", Name: "fastBreaker.spendBudget", Label: "Spend budget", Type: "number", Value: form.FastSpendBudget, Placeholder: form.FastDefaults.SpendBudget, Disabled: !form.Writable, Attributes: templ.Attributes{"min": "0", "step": "1"}}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2573,7 +2574,7 @@ func configModelAdvanced(form ConfigModelForm) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = primitives.Textarea(primitives.TextareaProps{ID: "model-presets", Name: "presets", Label: "presets JSON", Value: form.PresetsJSON, Rows: 8, Attributes: ConfigModelTextareaAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Textarea(ui.TextareaProps{ID: "model-presets", Name: "presets", Label: "presets JSON", Value: form.PresetsJSON, Rows: 8, Attributes: ConfigModelTextareaAttrs(form.Writable)}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2663,12 +2664,12 @@ func ConfigPageView(c ConfigPage) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			if c.SettingsOn {
-				templ_7745c5c3_Err = primitives.Alert(primitives.AlertInfo, "Settings live in "+c.AgentDir+"/settings.db. Values marked restart required apply on the next start; everything else applies to the next run.").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Alert(ui.AlertInfo, "Settings live in "+c.AgentDir+"/settings.db. Values marked restart required apply on the next start; everything else applies to the next run.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			} else {
-				templ_7745c5c3_Err = primitives.Alert(primitives.AlertInfo, "Read-only view of the running core. Configuration comes from flags, environment and "+c.AgentDir+".").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Alert(ui.AlertInfo, "Read-only view of the running core. Configuration comes from flags, environment and "+c.AgentDir+".").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -2726,15 +2727,15 @@ func ConfigPageView(c ConfigPage) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = primitives.Input(primitives.InputProps{Label: "Primary Driver", Value: fallback(c.Driver, "unknown"), Disabled: true}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Input(ui.InputProps{Label: "Primary Driver", Value: fallback(c.Driver, "unknown"), Disabled: true}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = primitives.Input(primitives.InputProps{Label: "Default Model", Value: fallback(c.DefaultModel, "driver default"), Disabled: true}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Input(ui.InputProps{Label: "Default Model", Value: fallback(c.DefaultModel, "driver default"), Disabled: true}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = primitives.Input(primitives.InputProps{Label: "Default Effort", Value: fallback(c.DefaultEffort, "driver default"), Disabled: true}).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Input(ui.InputProps{Label: "Default Effort", Value: fallback(c.DefaultEffort, "driver default"), Disabled: true}).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -2748,7 +2749,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			if len(c.Models) == 0 {
-				templ_7745c5c3_Err = primitives.EmptyState("smart_toy", "No models reported", "The driver did not report any models.").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.EmptyState("smart_toy", "No models reported", "The driver did not report any models.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -3008,7 +3009,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Badge(primitives.BadgeProps{Label: "ON", Variant: primitives.BadgeSuccess}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Badge(ui.BadgeProps{Label: "ON", Variant: ui.BadgeSuccess}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -3067,7 +3068,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Abort All Runs", Type: "submit", Variant: primitives.ButtonDanger}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Abort All Runs", Type: "submit", Variant: ui.ButtonDanger}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -3075,7 +3076,7 @@ func ConfigPageView(c ConfigPage) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Close Finished Runs", Type: "submit", Variant: primitives.ButtonSecondary}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Close Finished Runs", Type: "submit", Variant: ui.ButtonSecondary}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

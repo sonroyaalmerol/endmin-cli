@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"net/url"
 	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 type providerPreset struct {

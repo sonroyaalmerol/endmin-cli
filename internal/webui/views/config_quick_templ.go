@@ -6,10 +6,11 @@ package views
 
 //lint:file-ignore SA4006 This context is only used if a nested component is present.
 
-import "github.com/a-h/templ"
-import templruntime "github.com/a-h/templ/runtime"
-
-import "github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+import (
+	"github.com/a-h/templ"
+	templruntime "github.com/a-h/templ/runtime"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
+)
 
 func ConfigQuickProvider(card ConfigQuickCard) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
@@ -33,13 +34,13 @@ func ConfigQuickProvider(card ConfigQuickCard) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		if card.DriverHint != "" {
-			templ_7745c5c3_Err = primitives.Alert(primitives.AlertWarning, card.DriverHint).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Alert(ui.AlertWarning, card.DriverHint).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
 		if card.Error != "" {
-			templ_7745c5c3_Err = primitives.Alert(primitives.AlertError, card.Error).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Alert(ui.AlertError, card.Error).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -49,7 +50,7 @@ func ConfigQuickProvider(card ConfigQuickCard) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Select(primitives.SelectProps{ID: "quick-provider-preset", Name: "preset", Label: "Provider", Options: card.Presets, Attributes: templ.Attributes{"hx-get": "/config/providers/quick", "hx-target": "#quick-provider-fields", "hx-swap": "innerHTML", "hx-trigger": "change"}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Select(ui.SelectProps{ID: "quick-provider-preset", Name: "preset", Label: "Provider", Options: card.Presets, Attributes: templ.Attributes{"hx-get": "/config/providers/quick", "hx-target": "#quick-provider-fields", "hx-swap": "innerHTML", "hx-trigger": "change"}}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -73,11 +74,11 @@ func ConfigQuickProvider(card ConfigQuickCard) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Test connection", Type: "submit", Variant: primitives.ButtonSecondary, Attributes: templ.Attributes{"hx-post": "/config/providers/test", "hx-target": "#quick-provider-result", "hx-swap": "innerHTML"}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Test connection", Type: "submit", Variant: ui.ButtonSecondary, Attributes: templ.Attributes{"hx-post": "/config/providers/test", "hx-target": "#quick-provider-result", "hx-swap": "innerHTML"}}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Button(primitives.ButtonProps{Label: "Save", Type: "button", Variant: primitives.ButtonPrimary, Attributes: templ.Attributes{"hx-post": "/config/providers/quick", "hx-target": "#quick-provider", "hx-swap": "outerHTML"}}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Button(ui.ButtonProps{Label: "Save", Type: "button", Variant: ui.ButtonPrimary, Attributes: templ.Attributes{"hx-post": "/config/providers/quick", "hx-target": "#quick-provider", "hx-swap": "outerHTML"}}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -159,7 +160,7 @@ func ConfigQuickFields(fields ConfigQuickFieldSet) templ.Component {
 			return templ_7745c5c3_Err
 		}
 		if fields.Error != "" {
-			templ_7745c5c3_Err = primitives.Alert(primitives.AlertError, fields.Error).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Alert(ui.AlertError, fields.Error).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -168,7 +169,7 @@ func ConfigQuickFields(fields ConfigQuickFieldSet) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: fields.Key.ID, Name: fields.Key.Name, Label: fields.Key.Label, Type: "password", Placeholder: fields.Key.Placeholder, HelperText: fields.Key.Hint, Attributes: templ.Attributes{"autocomplete": "off", "spellcheck": "false"}}).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: fields.Key.ID, Name: fields.Key.Name, Label: fields.Key.Label, Type: "password", Placeholder: fields.Key.Placeholder, HelperText: fields.Key.Hint, Attributes: templ.Attributes{"autocomplete": "off", "spellcheck": "false"}}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -213,11 +214,11 @@ func ConfigQuickFields(fields ConfigQuickFieldSet) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: fields.Name.ID, Name: fields.Name.Name, Label: fields.Name.Label, Value: fields.Name.Value, Placeholder: fields.Name.Placeholder, HelperText: fields.Name.Hint}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: fields.Name.ID, Name: fields.Name.Name, Label: fields.Name.Label, Value: fields.Name.Value, Placeholder: fields.Name.Placeholder, HelperText: fields.Name.Hint}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Input(primitives.InputProps{ID: fields.BaseURL.ID, Name: fields.BaseURL.Name, Label: fields.BaseURL.Label, Value: fields.BaseURL.Value, Placeholder: fields.BaseURL.Placeholder, HelperText: fields.BaseURL.Hint}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Input(ui.InputProps{ID: fields.BaseURL.ID, Name: fields.BaseURL.Name, Label: fields.BaseURL.Label, Value: fields.BaseURL.Value, Placeholder: fields.BaseURL.Placeholder, HelperText: fields.BaseURL.Hint}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -253,23 +254,23 @@ func ConfigQuickResult(result ConfigQuickOutcome) templ.Component {
 		ctx = templ.ClearChildren(ctx)
 		if result.Message != "" {
 			if result.OK {
-				templ_7745c5c3_Err = primitives.Alert(primitives.AlertSuccess, result.Message).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Alert(ui.AlertSuccess, result.Message).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			} else {
-				templ_7745c5c3_Err = primitives.Alert(primitives.AlertError, result.Message).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ui.Alert(ui.AlertError, result.Message).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
 		}
 		if result.OK && len(result.Models) > 0 {
-			templ_7745c5c3_Err = primitives.Select(primitives.SelectProps{ID: "quick-provider-model", Name: "model", Label: "Default model", Options: result.Models}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Select(ui.SelectProps{ID: "quick-provider-model", Name: "model", Label: "Default model", Options: result.Models}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = primitives.Checkbox(primitives.CheckboxProps{Name: "default", Label: "Make this my default model", Checked: result.Default}).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = ui.Checkbox(ui.CheckboxProps{Name: "default", Label: "Make this my default model", Checked: result.Default}).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

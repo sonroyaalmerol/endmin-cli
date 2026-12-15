@@ -1,10 +1,11 @@
 package webui
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"log/slog"
 	"slices"
 	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const defaultMaxRuns = 200

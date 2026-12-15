@@ -3,9 +3,7 @@ package views
 import (
 	"net/url"
 	"strconv"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/patterns"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
 )
 
 templ FlowListPageView(f FlowListPage) {
@@ -18,8 +16,8 @@ templ FlowListPageView(f FlowListPage) {
 				</div>
 				<a href="/history" class="btn btn-secondary">Run history</a>
 			</div>
-			@primitives.Alert(primitives.AlertInfo, f.Banner)
-			@patterns.DataTable("flow-table", false, []patterns.TableColumn{
+			@ui.Alert(ui.AlertInfo, f.Banner)
+			@ui.DataTable("flow-table", false, []ui.TableColumn{
 				{Key: "id", Label: "Run ID"},
 				{Key: "directive", Label: "Directive"},
 				{Key: "model", Label: "Model"},
@@ -29,7 +27,7 @@ templ FlowListPageView(f FlowListPage) {
 				if len(f.Runs) == 0 {
 					<tr>
 						<td colspan="5" class="px-gutter-lg py-gutter-xl">
-							@primitives.EmptyState("summarize", "No flows recorded", "Start a run to see its decision flow.")
+							@ui.EmptyState("summarize", "No flows recorded", "Start a run to see its decision flow.")
 						</td>
 					</tr>
 				} else {

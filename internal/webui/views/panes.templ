@@ -3,13 +3,12 @@ package views
 import (
 	"net/url"
 	"strconv"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
 )
 
 templ ReviewPanel(p Panes) {
 	if len(p.Diffs) == 0 {
-		@primitives.EmptyState("description", "No edits reported", "This run has not changed any files yet.")
+		@ui.EmptyState("description", "No edits reported", "This run has not changed any files yet.")
 	} else {
 		<div class="flex min-w-0 flex-col gap-gutter-lg">
 			for _, diff := range p.Diffs {
@@ -29,7 +28,7 @@ templ ReviewPanel(p Panes) {
 
 templ TerminalPanel(p Panes) {
 	if len(p.Terminals) == 0 {
-		@primitives.EmptyState("terminal", "No commands yet", "This run has not executed any commands.")
+		@ui.EmptyState("terminal", "No commands yet", "This run has not executed any commands.")
 	} else {
 		<div class="flex flex-col gap-gutter-md font-mono text-mono-sm">
 			for _, tool := range p.Terminals {
@@ -46,7 +45,7 @@ templ TerminalPanel(p Panes) {
 
 templ ChecksPanel(p Panes) {
 	if len(p.Checks) == 0 {
-		@primitives.EmptyState("science", "No checks yet", "This run has not reported any checks.")
+		@ui.EmptyState("science", "No checks yet", "This run has not reported any checks.")
 	} else {
 		<div class="flex flex-col gap-gutter-sm">
 			for _, check := range p.Checks {
@@ -54,12 +53,12 @@ templ ChecksPanel(p Panes) {
 					<div class="flex flex-wrap items-center gap-gutter-sm">
 						<span class="font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">{ fallback(check.Stage, "CHECK") }</span>
 						if check.Finished {
-							@primitives.Badge(primitives.BadgeProps{Label: strconv.Itoa(check.Passed) + " pass", Variant: primitives.BadgeSuccess})
+							@ui.Badge(ui.BadgeProps{Label: strconv.Itoa(check.Passed) + " pass", Variant: ui.BadgeSuccess})
 							if check.Failed > 0 {
-								@primitives.Badge(primitives.BadgeProps{Label: strconv.Itoa(check.Failed) + " fail", Variant: primitives.BadgeError})
+								@ui.Badge(ui.BadgeProps{Label: strconv.Itoa(check.Failed) + " fail", Variant: ui.BadgeError})
 							}
 						} else {
-							@primitives.Badge(primitives.BadgeProps{Label: "RUNNING", Variant: primitives.BadgeStatus})
+							@ui.Badge(ui.BadgeProps{Label: "RUNNING", Variant: ui.BadgeStatus})
 						}
 					</div>
 					if len(check.Checks) > 0 {
@@ -76,7 +75,7 @@ templ ChecksPanel(p Panes) {
 }
 
 templ InspectEmpty() {
-	@primitives.EmptyState("build", "Nothing inspected", "Open a tool step or a modified file to inspect it here.")
+	@ui.EmptyState("build", "Nothing inspected", "Open a tool step or a modified file to inspect it here.")
 }
 
 templ PanesOOB(p Panes, runID string) {

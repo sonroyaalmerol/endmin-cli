@@ -1,0 +1,82 @@
+package ui
+
+type DrawerProps struct {
+	ID    string
+	Title string
+	Meta  string
+	Side  string
+}
+
+templ Drawer(p DrawerProps) {
+	<div id={ p.ID } data-component-type="drawer" class="fixed inset-0 z-50 flex">
+		<div data-ui-close-drawer="true" class="fixed inset-0 bg-dark-surface-dim/75"></div>
+		<aside
+			role="dialog"
+			aria-modal="true"
+			class={
+				"relative z-10 w-full max-w-md h-full bg-light-surface-container-low dark:bg-dark-surface-container-low border-endfield-volt flex flex-col shadow-2xl",
+				templ.KV("ml-auto border-l-2 drawer-panel-right", p.Side != "left"),
+				templ.KV("mr-auto border-r-2 drawer-panel-left", p.Side == "left"),
+			}
+		>
+			<header class="px-gutter-lg py-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-md">
+				<div class="flex flex-col">
+					<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">{ p.Title }</h2>
+					if p.Meta != "" {
+						<span class="font-mono text-label-sm uppercase text-light-tertiary dark:text-dark-tertiary">{ p.Meta }</span>
+					}
+				</div>
+				<button type="button" data-ui-close-drawer="true" aria-label="Close panel" class="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:ef-accent-on">
+					<span class="material-symbols-outlined text-headline-sm" aria-hidden="true">close</span>
+				</button>
+			</header>
+			<div class="flex-1 overflow-y-auto p-gutter-lg flex flex-col gap-gutter-md">
+				{ children... }
+			</div>
+		</aside>
+	</div>
+}
+templ DrawerOOB(p DrawerProps) {
+	<div hx-swap-oob="innerHTML:#drawer-root">
+		@Drawer(p) {
+			{ children... }
+		}
+	</div>
+}
+
+type SidebarItem struct {
+	Label   string
+	Icon    string
+	Href    string
+	Badge   string
+	Current bool
+}
+
+templ Sidebar(id string, items []SidebarItem) {
+	<aside id={ id } class="hidden lg:flex w-60 shrink-0 flex-col border-r border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low p-gutter-md gap-gutter-xs">
+		<span class="px-gutter-sm py-gutter-xs font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">Navigation</span>
+		for _, item := range items {
+			<a
+				href={ templ.SafeURL(item.Href) }
+				if item.Current {
+					aria-current="page"
+				}
+				class={
+					"flex items-center justify-between gap-gutter-sm px-gutter-md py-gutter-sm rounded-xs font-label text-label-lg uppercase tracking-wider transition-colors duration-state-change",
+					templ.KV("bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border-l-2 border-endfield-volt", item.Current),
+					templ.KV("text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface", !item.Current),
+				}
+			>
+				<span class="flex items-center gap-gutter-sm">
+					if item.Icon != "" {
+						<span class="material-symbols-outlined text-headline-sm" aria-hidden="true">{ item.Icon }</span>
+					}
+					<span>{ item.Label }</span>
+				</span>
+				if item.Badge != "" {
+					<span class="px-1.5 py-0.5 rounded-xs bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container font-mono text-label-sm">{ item.Badge }</span>
+				}
+			</a>
+		}
+	</aside>
+}

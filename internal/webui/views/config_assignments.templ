@@ -2,8 +2,7 @@ package views
 
 import (
 	"strconv"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
 )
 
 templ AssignmentCard(c AssignmentsCard) {
@@ -21,15 +20,15 @@ templ AssignmentCard(c AssignmentsCard) {
 			</div>
 			<div class="flex flex-wrap items-center gap-gutter-sm">
 				if c.Dirty {
-					@primitives.Badge(primitives.BadgeProps{Label: "Unsaved changes", Variant: primitives.BadgeNumeric})
+					@ui.Badge(ui.BadgeProps{Label: "Unsaved changes", Variant: ui.BadgeNumeric})
 				}
 				if c.Saved {
-					@primitives.Badge(primitives.BadgeProps{Label: "Saved", Variant: primitives.BadgeStatus})
+					@ui.Badge(ui.BadgeProps{Label: "Saved", Variant: ui.BadgeStatus})
 				}
 			</div>
 		</div>
 		if c.Error != "" {
-			@primitives.Alert(primitives.AlertError, c.Error)
+			@ui.Alert(ui.AlertError, c.Error)
 		}
 		if len(c.Listings) > 0 {
 			<div class="flex min-w-0 flex-wrap items-center gap-gutter-sm">
@@ -50,7 +49,7 @@ templ AssignmentCard(c AssignmentsCard) {
 		<div class="flex flex-wrap items-center justify-between gap-gutter-sm">
 			<span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Provider models run through the API driver and need an API key in Settings. Antigravity models run through the agy CLI.</span>
 			if c.Writable {
-				@primitives.Button(primitives.ButtonProps{Label: "Save assignments", Type: "submit", Variant: primitives.ButtonPrimary})
+				@ui.Button(ui.ButtonProps{Label: "Save assignments", Type: "submit", Variant: ui.ButtonPrimary})
 			} else {
 				<span class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Read-only for this client.</span>
 			}
@@ -81,7 +80,7 @@ templ AssignmentSlot(slot AssignmentsSlot, writable bool) {
 		if writable {
 			<div class="flex min-w-0 flex-wrap items-center gap-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant pt-gutter-sm">
 				<div class="min-w-0 flex-1">
-					@primitives.Combobox(primitives.ComboboxProps{
+					@ui.Combobox(ui.ComboboxProps{
 						ID:          "assignment-pick-" + slot.Name,
 						InputName:   "add." + slot.Name,
 						Free:        true,
@@ -115,12 +114,12 @@ templ AssignmentRow(row AssignmentsRow, slot string, writable bool) {
 		<span class="w-6 shrink-0 font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ AssignmentPosition(row.Position) }</span>
 		<span class="min-w-0 flex-1 break-all font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ row.Key }</span>
 		if row.Runnable && row.Reason != "" {
-			@primitives.Badge(primitives.BadgeProps{Label: "run time", Variant: primitives.BadgeStatus})
+			@ui.Badge(ui.BadgeProps{Label: "run time", Variant: ui.BadgeStatus})
 			<span class="min-w-0 basis-full break-words font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ row.Reason }</span>
 		} else if row.Runnable {
-			@primitives.Badge(primitives.BadgeProps{Label: "ok", Variant: primitives.BadgeStatus})
+			@ui.Badge(ui.BadgeProps{Label: "ok", Variant: ui.BadgeStatus})
 		} else {
-			@primitives.Badge(primitives.BadgeProps{Label: "not runnable", Variant: primitives.BadgeNumeric})
+			@ui.Badge(ui.BadgeProps{Label: "not runnable", Variant: ui.BadgeNumeric})
 			<span class="min-w-0 basis-full break-words font-body text-body-sm text-light-error dark:text-dark-error">{ row.Reason }</span>
 		}
 		if writable {

@@ -2,7 +2,6 @@ package webui
 
 import (
 	"context"
-	"github.com/sonroyaalmerol/endmin-cli/core"
 	"io"
 	"net"
 	"net/http"
@@ -10,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/core"
 )
 
 func addOpenRecord(t *testing.T, s *Server, id string) {

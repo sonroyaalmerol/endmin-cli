@@ -16,7 +16,7 @@ import (
 	"github.com/a-h/templ"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
 )
 
 type Page struct {
@@ -183,7 +183,7 @@ type RunState struct {
 	Label     string
 	DotClass  string
 	TextClass string
-	Badge     primitives.BadgeVariant
+	Badge     ui.BadgeVariant
 	Pulse     bool
 }
 
@@ -193,7 +193,7 @@ var runStates = map[string]RunState{
 		Label:     "RUNNING",
 		DotClass:  "bg-endfield-volt",
 		TextClass: "ef-accent-on",
-		Badge:     primitives.BadgeNumeric,
+		Badge:     ui.BadgeNumeric,
 		Pulse:     true,
 	},
 	StateWaiting: {
@@ -201,7 +201,7 @@ var runStates = map[string]RunState{
 		Label:     "WAITING",
 		DotClass:  "bg-warning",
 		TextClass: "ef-warning-on",
-		Badge:     primitives.BadgeStatus,
+		Badge:     ui.BadgeStatus,
 		Pulse:     true,
 	},
 	StateIdle: {
@@ -209,21 +209,21 @@ var runStates = map[string]RunState{
 		Label:     "IDLE",
 		DotClass:  "bg-light-outline dark:bg-dark-outline",
 		TextClass: "text-light-on-surface-variant dark:text-dark-on-surface-variant",
-		Badge:     primitives.BadgeStatus,
+		Badge:     ui.BadgeStatus,
 	},
 	StateCompleted: {
 		Key:       StateCompleted,
 		Label:     "COMPLETED",
 		DotClass:  "bg-success",
 		TextClass: "text-success",
-		Badge:     primitives.BadgeSuccess,
+		Badge:     ui.BadgeSuccess,
 	},
 	StateFailed: {
 		Key:       StateFailed,
 		Label:     "FAILED",
 		DotClass:  "bg-light-error dark:bg-dark-error",
 		TextClass: "text-light-error dark:text-dark-error",
-		Badge:     primitives.BadgeError,
+		Badge:     ui.BadgeError,
 	},
 }
 
@@ -979,7 +979,7 @@ type ConfigAntigravity struct {
 
 type ConfigQuickCard struct {
 	Writable   bool
-	Presets    []primitives.SelectOption
+	Presets    []ui.SelectOption
 	Fields     ConfigQuickFieldSet
 	Result     ConfigQuickOutcome
 	DriverHint string
@@ -1011,7 +1011,7 @@ type ConfigQuickField struct {
 type ConfigQuickOutcome struct {
 	OK      bool
 	Message string
-	Models  []primitives.SelectOption
+	Models  []ui.SelectOption
 	Default bool
 }
 
@@ -1219,38 +1219,38 @@ func ConfigModelValueAttrs(value string, writable bool) templ.Attributes {
 	return attrs
 }
 
-func ConfigTextOptions(current, emptyLabel string, values [][2]string) []primitives.SelectOption {
-	options := []primitives.SelectOption{{Value: "", Label: emptyLabel, Selected: current == ""}}
+func ConfigTextOptions(current, emptyLabel string, values [][2]string) []ui.SelectOption {
+	options := []ui.SelectOption{{Value: "", Label: emptyLabel, Selected: current == ""}}
 	known := false
 	for _, pair := range values {
 		if pair[0] == current {
 			known = true
 		}
-		options = append(options, primitives.SelectOption{Value: pair[0], Label: pair[1], Selected: pair[0] == current})
+		options = append(options, ui.SelectOption{Value: pair[0], Label: pair[1], Selected: pair[0] == current})
 	}
 	if current != "" && !known {
-		options = append(options, primitives.SelectOption{Value: current, Label: current + " (stored)", Selected: true})
+		options = append(options, ui.SelectOption{Value: current, Label: current + " (stored)", Selected: true})
 	}
 	return options
 }
 
-func ConfigSkillsModeOptions(current string) []primitives.SelectOption {
+func ConfigSkillsModeOptions(current string) []ui.SelectOption {
 	return ConfigTextOptions(current, "default (auto)", [][2]string{{"auto", "Auto"}, {"lexical", "Lexical"}, {"off", "Off"}})
 }
 
-func ConfigGateOptions(current, emptyLabel string) []primitives.SelectOption {
+func ConfigGateOptions(current, emptyLabel string) []ui.SelectOption {
 	return ConfigTextOptions(current, emptyLabel, [][2]string{{"strict", "Strict"}, {"warn", "Warn"}, {"off", "Off"}})
 }
 
-func ConfigTriStateOptions(current, emptyLabel string) []primitives.SelectOption {
+func ConfigTriStateOptions(current, emptyLabel string) []ui.SelectOption {
 	return ConfigTextOptions(current, emptyLabel, [][2]string{{"true", "Enabled"}, {"false", "Disabled"}})
 }
 
-func ConfigFastModeOptions(current string) []primitives.SelectOption {
+func ConfigFastModeOptions(current string) []ui.SelectOption {
 	return ConfigTextOptions(current, "default (enforce)", [][2]string{{"enforce", "Enforce"}, {"warn", "Warn"}, {"off", "Off"}})
 }
 
-func ConfigFastStageOptions(current string) []primitives.SelectOption {
+func ConfigFastStageOptions(current string) []ui.SelectOption {
 	return ConfigTextOptions(current, "default (design)", [][2]string{{"design", "Design"}, {"plan", "Plan"}})
 }
 
@@ -1312,8 +1312,8 @@ func ConfigFormTrigger(entry ConfigEntry) string {
 	return "submit"
 }
 
-func ConfigSettingControlSwitch(entry ConfigEntry) primitives.SwitchProps {
-	return primitives.SwitchProps{Title: "", Description: ConfigSwitchDescription(entry), Checked: ConfigBoolValue(entry), Attributes: ConfigSwitchAttrs(entry)}
+func ConfigSettingControlSwitch(entry ConfigEntry) ui.SwitchProps {
+	return ui.SwitchProps{Title: "", Description: ConfigSwitchDescription(entry), Checked: ConfigBoolValue(entry), Attributes: ConfigSwitchAttrs(entry)}
 }
 
 func ConfigShowSave(entry ConfigEntry) bool {
@@ -1332,25 +1332,25 @@ func ConfigDefaultText(entry ConfigEntry) string {
 	return "default: " + value
 }
 
-func ConfigEnumOptions(entry ConfigEntry) []primitives.SelectOption {
-	options := make([]primitives.SelectOption, 0, len(entry.Enum))
+func ConfigEnumOptions(entry ConfigEntry) []ui.SelectOption {
+	options := make([]ui.SelectOption, 0, len(entry.Enum))
 	for _, value := range entry.Enum {
-		options = append(options, primitives.SelectOption{Value: value, Label: value, Selected: value == entry.Value})
+		options = append(options, ui.SelectOption{Value: value, Label: value, Selected: value == entry.Value})
 	}
 	return options
 }
 
-func ConfigEffortOptions(current string) []primitives.SelectOption {
-	options := []primitives.SelectOption{{Value: "", Label: "Driver default", Selected: current == ""}}
+func ConfigEffortOptions(current string) []ui.SelectOption {
+	options := []ui.SelectOption{{Value: "", Label: "Driver default", Selected: current == ""}}
 	known := false
 	for _, level := range []string{"low", "medium", "high"} {
 		if level == current {
 			known = true
 		}
-		options = append(options, primitives.SelectOption{Value: level, Label: strings.ToUpper(level[:1]) + level[1:], Selected: current == level})
+		options = append(options, ui.SelectOption{Value: level, Label: strings.ToUpper(level[:1]) + level[1:], Selected: current == level})
 	}
 	if current != "" && !known {
-		options = append(options, primitives.SelectOption{Value: current, Label: current + " (stored)", Selected: true})
+		options = append(options, ui.SelectOption{Value: current, Label: current + " (stored)", Selected: true})
 	}
 	return options
 }

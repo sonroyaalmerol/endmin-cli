@@ -4,8 +4,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
 )
 
 templ StreamItemView(it StreamItem, runID string, live bool) {
@@ -33,7 +32,7 @@ templ StreamBody(it StreamItem, runID string, live bool) {
 				<div class="max-w-[85%] min-w-0 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-high dark:bg-dark-surface-container-high px-gutter-md py-gutter-sm">
 					<div class="mb-gutter-xs flex flex-wrap items-center justify-end gap-gutter-sm font-mono text-label-sm uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
 						if it.Mode != "" {
-							@primitives.Badge(primitives.BadgeProps{Label: it.Mode, Variant: primitives.BadgeStatus})
+							@ui.Badge(ui.BadgeProps{Label: it.Mode, Variant: ui.BadgeStatus})
 						}
 						<span>{ Clock(it.Time) }</span>
 					</div>
@@ -285,12 +284,12 @@ templ CheckRow(it StreamItem) {
 				<span class="min-w-0 flex-1 truncate font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">{ "Checks · " + fallback(it.Check.Stage, "run") }</span>
 				if it.Check.Finished {
 					if it.Check.Failed > 0 {
-						@primitives.Badge(primitives.BadgeProps{Label: strconv.Itoa(it.Check.Failed) + " failed", Variant: primitives.BadgeError})
+						@ui.Badge(ui.BadgeProps{Label: strconv.Itoa(it.Check.Failed) + " failed", Variant: ui.BadgeError})
 					} else {
-						@primitives.Badge(primitives.BadgeProps{Label: strconv.Itoa(it.Check.Passed) + " passed", Variant: primitives.BadgeSuccess})
+						@ui.Badge(ui.BadgeProps{Label: strconv.Itoa(it.Check.Passed) + " passed", Variant: ui.BadgeSuccess})
 					}
 				} else {
-					@primitives.Badge(primitives.BadgeProps{Label: "RUNNING", Variant: primitives.BadgeStatus})
+					@ui.Badge(ui.BadgeProps{Label: "RUNNING", Variant: ui.BadgeStatus})
 				}
 				<span class="shrink-0 font-mono text-label-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">{ Clock(it.Time) }</span>
 				if len(it.Check.Checks) > 0 {

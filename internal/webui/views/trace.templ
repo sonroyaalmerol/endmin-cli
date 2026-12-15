@@ -3,8 +3,7 @@ package views
 import (
 	"net/url"
 	"strconv"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui/primitives"
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui/ui"
 )
 
 templ TraceEmpty() {
@@ -15,7 +14,7 @@ templ TraceEmpty() {
 			<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">No trace selected</h2>
 		</div>
 		<div class="p-gutter-lg">
-			@primitives.EmptyState("manage_search", "No trace selected", "Select a run to inspect its trace.")
+			@ui.EmptyState("manage_search", "No trace selected", "Select a run to inspect its trace.")
 
 		</div>
 	</div>
@@ -60,10 +59,10 @@ templ TracePane(t TracePage) {
 		</div>
 		<div class="flex min-w-0 flex-col gap-gutter-sm p-gutter-md">
 			if t.Truncated > 0 {
-				@primitives.Alert(primitives.AlertInfo, strconv.Itoa(t.Truncated)+" earlier events are not retained (in-memory cap).")
+				@ui.Alert(ui.AlertInfo, strconv.Itoa(t.Truncated)+" earlier events are not retained (in-memory cap).")
 			}
 			if len(t.Events) == 0 {
-				@primitives.EmptyState("manage_search", "No events", "No events recorded for this filter.")
+				@ui.EmptyState("manage_search", "No events", "No events recorded for this filter.")
 
 			} else {
 				for _, event := range t.Events {

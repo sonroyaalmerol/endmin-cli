@@ -2,12 +2,13 @@ package webui
 
 import (
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin/workflow"
 )
 
 var maxFlowNodes = 5000

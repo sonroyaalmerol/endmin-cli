@@ -1,0 +1,44 @@
+package ui
+
+type ChipVariant string
+
+const (
+	ChipAction   ChipVariant = "action"
+	ChipInput    ChipVariant = "input"
+	ChipWithIcon ChipVariant = "with-icon"
+)
+
+type ChipProps struct {
+	Label      string
+	Variant    ChipVariant
+	Icon       string
+	Attributes templ.Attributes
+}
+
+templ Chip(p ChipProps) {
+	if p.Variant == ChipInput {
+		<span data-component-type="chip" data-component-variant="input" class="inline-flex items-center gap-gutter-xs pl-gutter-md pr-gutter-xs py-gutter-xs rounded-xs bg-light-surface-container-high dark:bg-dark-surface-container-high border border-endfield-volt font-mono text-label-sm uppercase text-light-on-surface dark:text-dark-on-surface">
+			<span>{ p.Label }</span>
+			<button type="button" aria-label="Remove filter" class="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:ef-accent-on" { p.Attributes... }>
+				<span class="material-symbols-outlined text-body-md" aria-hidden="true">close</span>
+			</button>
+		</span>
+	} else {
+		<button
+			type="button"
+			data-component-type="chip"
+			data-component-variant={ string(p.Variant) }
+			class={
+				"inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-xs font-mono text-label-sm uppercase",
+				templ.KV("bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container", p.Variant == ChipWithIcon),
+				templ.KV("bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt text-light-on-surface dark:text-dark-on-surface", p.Variant != ChipWithIcon),
+			}
+			{ p.Attributes... }
+		>
+			if p.Icon != "" {
+				<span class="material-symbols-outlined text-body-md" aria-hidden="true">{ p.Icon }</span>
+			}
+			<span>{ p.Label }</span>
+		</button>
+	}
+}

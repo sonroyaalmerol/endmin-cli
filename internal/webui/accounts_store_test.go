@@ -2,12 +2,13 @@ package webui_test
 
 import (
 	"errors"
-	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/webui"
 )
 
 type clock struct{ now time.Time }

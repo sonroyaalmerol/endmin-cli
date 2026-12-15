@@ -1,0 +1,122 @@
+package ui
+
+import (
+	"fmt"
+	"strconv"
+)
+
+type TableColumn struct {
+	Key        string
+	Label      string
+	Sortable   bool
+	SortDir    string
+	SortURL    string
+	TargetID   string
+}
+
+templ DataTable(id string, selectable bool, cols []TableColumn) {
+	<div id={ id } data-component-type="table" data-responsive-table class="w-full min-w-0 rounded-xs border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low">
+		<table class="w-full border-collapse text-left tabular-nums">
+			<thead>
+				<tr class="border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container">
+					if selectable {
+						<th scope="col" class="w-10 px-gutter-md py-gutter-sm">
+							<input type="checkbox" data-ui-select-all="true" aria-label="Select all rows" class="w-4 h-4 rounded-xs bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border-light-outline-variant dark:border-dark-outline-variant ef-accent-on focus:ring-endfield-volt"/>
+						</th>
+					}
+					for _, col := range cols {
+						<th scope="col" class="px-gutter-lg py-gutter-sm font-mono text-label-sm uppercase text-light-on-surface-variant dark:text-dark-on-surface-variant">
+							if col.Sortable && col.SortURL != "" {
+								<button
+									type="button"
+									hx-get={ col.SortURL }
+									hx-target={ "#" + coalesce(col.TargetID, id) }
+									hx-swap="outerHTML"
+									class="inline-flex items-center gap-gutter-xs hover:ef-accent-on uppercase"
+								>
+									<span>{ col.Label }</span>
+									if col.SortDir == "asc" {
+										<span class="material-symbols-outlined text-body-md ef-accent-on" aria-hidden="true">arrow_upward</span>
+									} else if col.SortDir == "desc" {
+										<span class="material-symbols-outlined text-body-md ef-accent-on" aria-hidden="true">arrow_downward</span>
+									} else {
+										<span class="material-symbols-outlined text-body-md opacity-50" aria-hidden="true">unfold_more</span>
+									}
+								</button>
+							} else {
+								{ col.Label }
+							}
+						</th>
+					}
+				</tr>
+			</thead>
+			<tbody class="divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+				{ children... }
+			</tbody>
+		</table>
+	</div>
+}
+
+type PaginationProps struct {
+	Page       int
+	TotalPages int
+	BaseURL    string
+	TargetID   string
+}
+
+templ Pagination(p PaginationProps) {
+	<nav aria-label="Pagination" data-component-type="pagination" class="flex items-center justify-between gap-gutter-md pt-gutter-sm font-mono text-label-sm">
+		<span class="text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+			{ fmt.Sprintf("PAGE %d OF %d", p.Page, p.TotalPages) }
+		</span>
+		<div class="inline-flex items-center gap-gutter-xs">
+			<button
+				type="button"
+				disabled?={ p.Page <= 1 }
+				if p.Page > 1 {
+					hx-get={ fmt.Sprintf("%s?page=%d", p.BaseURL, p.Page-1) }
+					hx-target={ "#" + p.TargetID }
+					hx-swap="outerHTML"
+				}
+				class={
+					"px-gutter-md py-gutter-xs rounded-xs border uppercase",
+					templ.KV("bg-light-surface-container-highest dark:bg-dark-surface-container-highest border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-not-allowed", p.Page <= 1),
+					templ.KV("bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt", p.Page > 1),
+				}
+			>
+				Prev
+			</button>
+			for i := 1; i <= p.TotalPages; i++ {
+				<button
+					type="button"
+					hx-get={ fmt.Sprintf("%s?page=%d", p.BaseURL, i) }
+					hx-target={ "#" + p.TargetID }
+					hx-swap="outerHTML"
+					class={
+						"px-gutter-sm py-gutter-xs rounded-xs border tabular-nums",
+						templ.KV("bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container border-endfield-volt", i == p.Page),
+						templ.KV("bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt", i != p.Page),
+					}
+				>
+					{ strconv.Itoa(i) }
+				</button>
+			}
+			<button
+				type="button"
+				disabled?={ p.Page >= p.TotalPages }
+				if p.Page < p.TotalPages {
+					hx-get={ fmt.Sprintf("%s?page=%d", p.BaseURL, p.Page+1) }
+					hx-target={ "#" + p.TargetID }
+					hx-swap="outerHTML"
+				}
+				class={
+					"px-gutter-md py-gutter-xs rounded-xs border uppercase",
+					templ.KV("bg-light-surface-container-highest dark:bg-dark-surface-container-highest border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-not-allowed", p.Page >= p.TotalPages),
+					templ.KV("bg-light-surface-container dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant hover:border-endfield-volt", p.Page < p.TotalPages),
+				}
+			>
+				Next
+			</button>
+		</div>
+	</nav>
+}
