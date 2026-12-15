@@ -574,7 +574,6 @@ func (a *ui) footerState() footerState {
 		model:    a.model,
 		primary:  a.primary,
 		effort:   a.effort,
-		driver:   a.driver,
 		usage:    usage,
 		statuses: a.statuses,
 	}

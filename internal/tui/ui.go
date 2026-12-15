@@ -29,7 +29,6 @@ type Options struct {
 	Model    string
 	Pin      string
 	Effort   string
-	Driver   string
 	Prompt   string
 	Version  string
 	Files    func(ctx context.Context, cwd string) ([]string, error)
@@ -93,7 +92,6 @@ type modelState struct {
 	modelsErr     error
 	sessionModels map[string]string
 	activeSession string
-	driver        string
 	effort        string
 	scopedName    string
 }
@@ -211,16 +209,12 @@ func New(ctx context.Context, opts Options) Model {
 		a.branchFn = defaultBranch
 	}
 	a.branch = a.branchFn(a.opts.Cwd)
-	a.driver = a.opts.Driver
-	if a.driver == "" {
-		a.driver = a.settingValue("driver")
-	}
 	a.mouse = a.settingValue("tui.mouse") != "off"
 	a.common = &Common{Styles: &a.st, Cwd: a.opts.Cwd, Home: a.opts.Home}
 	a.md = NewMarkdown(a.st)
 	a.tr = NewChat(a.common)
 	a.tr.SetOptions(a.expandTools, a.hideThink)
-	a.tr.SetModelContext(a.model, a.primary, a.driver)
+	a.tr.SetModelContext(a.model, a.primary)
 	a.ed = newEditor(a.width, a.st)
 	a.comp = newCompleter(commandList())
 	a.listenHook = func(sub *core.Subscription) tea.Cmd {

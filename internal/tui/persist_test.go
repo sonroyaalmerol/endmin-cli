@@ -824,9 +824,9 @@ func TestIntegrationContinueReattachesTheSession(t *testing.T) {
 
 func TestSavedBlockModelRoundTrip(t *testing.T) {
 	tr := newTestTranscript()
-	block := NewAssistantItem(tr.ctx.common, tr.ctx.md, "gemini-4-neon-high").Restore("answer")
+	block := NewAssistantItem(tr.ctx.common, tr.ctx.md, "antigravity/gemini-4-neon-high").Restore("answer")
 	saved := savedFromItem(block)
-	if restored := tr.restoreItem(saved); itemModel(restored) != "gemini-4-neon-high" {
+	if restored := tr.restoreItem(saved); itemModel(restored) != "antigravity/gemini-4-neon-high" {
 		t.Fatalf("restored model = %q", itemModel(restored))
 	}
 	raw, err := json.Marshal(saved)
@@ -837,7 +837,7 @@ func TestSavedBlockModelRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if decoded.Model != "gemini-4-neon-high" {
+	if decoded.Model != "antigravity/gemini-4-neon-high" {
 		t.Fatalf("saved model = %q", decoded.Model)
 	}
 	legacy := tr.restoreItem(savedBlock{Kind: kindAssistant, Text: "legacy"})

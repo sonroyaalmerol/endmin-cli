@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
 func FormatTokens(n int) string {
@@ -40,15 +38,12 @@ func ShortenHome(path, home string) string {
 	return path
 }
 
-func ProviderModelLabel(model, driver string) string {
+func ProviderModelLabel(model string) string {
 	if model == "" {
 		return "no model"
 	}
 	if index := strings.Index(model, "/"); index > 0 {
 		return "(" + model[:index] + ") " + model[index+1:]
-	}
-	if driver == agyDriverName || spec.IsAntigravity(model) {
-		return "(" + spec.DriverProvider + ") " + model
 	}
 	return model
 }

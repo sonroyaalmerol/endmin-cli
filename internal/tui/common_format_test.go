@@ -48,13 +48,13 @@ func TestShortenHome(t *testing.T) {
 }
 
 func TestProviderModelLabel(t *testing.T) {
-	if got := ProviderModelLabel("deepseek/deepseek-chat", ""); got != "(deepseek) deepseek-chat" {
+	if got := ProviderModelLabel("deepseek/deepseek-chat"); got != "(deepseek) deepseek-chat" {
 		t.Fatalf("label = %q", got)
 	}
-	if got := ProviderModelLabel("gemini-4-neon-medium", "agy"); got != "(antigravity) gemini-4-neon-medium" {
+	if got := ProviderModelLabel("antigravity/gemini-4-neon-medium"); got != "(antigravity) gemini-4-neon-medium" {
 		t.Fatalf("label = %q", got)
 	}
-	if got := ProviderModelLabel("", ""); got != "no model" {
+	if got := ProviderModelLabel(""); got != "no model" {
 		t.Fatalf("label = %q", got)
 	}
 }

@@ -58,7 +58,6 @@ templ FlowPageView(f FlowPage) {
 					<div class="flex flex-wrap items-center gap-gutter-sm font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
 						@RunStateBadge(f.State)
 						<span id="flow-duration" class="normal-case tabular-nums" { DurationAttrs(f.StartedAt, f.EndedAt)... }>{ f.Duration }</span>
-						<span class="normal-case">{ f.Driver }</span>
 						<span class="normal-case">{ f.Model }</span>
 					</div>
 				</div>

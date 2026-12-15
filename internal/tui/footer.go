@@ -17,7 +17,6 @@ type footerState struct {
 	model      string
 	primary    string
 	effort     string
-	driver     string
 	usage      *usageData
 	statuses   map[string]string
 	hideStatus bool
@@ -95,7 +94,7 @@ func (f footerState) statsLine(compact bool, width int, st Styles) string {
 }
 
 func (f footerState) modelLabel() string {
-	return ProviderModelLabel(f.model, f.driver)
+	return ProviderModelLabel(f.model)
 }
 
 func (f footerState) statsLeft(st Styles) string {

@@ -129,7 +129,7 @@ func TestPushNoteKeepsRenderedText(t *testing.T) {
 
 func TestBannerCarriesStageModel(t *testing.T) {
 	c := NewChat(testCommon())
-	c.SetModelContext("gemini-4-neon-high", "gemini-4-neon-medium", "agy")
+	c.SetModelContext("antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-medium")
 	c.PushBanner("research")
 	if view := c.Render(120); !strings.Contains(view, "── Stage: research · (antigravity) gemini-4-neon-high ") {
 		t.Fatalf("view = %q", view)
@@ -138,7 +138,7 @@ func TestBannerCarriesStageModel(t *testing.T) {
 
 func TestBannerDropsTheLabelForThePrimaryModel(t *testing.T) {
 	c := NewChat(testCommon())
-	c.SetModelContext("gemini-4-neon-medium", "gemini-4-neon-medium", "agy")
+	c.SetModelContext("antigravity/gemini-4-neon-medium", "antigravity/gemini-4-neon-medium")
 	c.PushBanner("research")
 	view := plain(c.Render(120))
 	if strings.Contains(view, "·") {
@@ -148,12 +148,12 @@ func TestBannerDropsTheLabelForThePrimaryModel(t *testing.T) {
 
 func TestBannerReactsToModelContextChanges(t *testing.T) {
 	c := NewChat(testCommon())
-	c.SetModelContext("gemini-4-neon-high", "gemini-4-neon-medium", "agy")
+	c.SetModelContext("antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-medium")
 	c.PushBanner("research")
 	if !strings.Contains(c.Render(120), "(antigravity)") {
 		t.Fatal("the banner lost the provider")
 	}
-	c.SetModelContext("gemini-4-neon-high", "", "")
+	c.SetModelContext("antigravity/gemini-4-neon-high", "")
 	if strings.Contains(c.Render(120), "(antigravity)") {
 		t.Fatal("the banner kept the provider after the context reset")
 	}
@@ -244,9 +244,9 @@ func chatRowsOf(text string) int {
 
 func TestPushAssistantCarriesTheCurrentModel(t *testing.T) {
 	c := NewChat(testCommon())
-	c.SetModelContext("gemini-4-neon-high", "", "agy")
+	c.SetModelContext("antigravity/gemini-4-neon-high", "")
 	c.PushAssistant("the handoff")
-	if got := c.Items()[0].(*AssistantItem).Model(); got != "gemini-4-neon-high" {
+	if got := c.Items()[0].(*AssistantItem).Model(); got != "antigravity/gemini-4-neon-high" {
 		t.Fatalf("model = %q", got)
 	}
 }
@@ -269,7 +269,7 @@ func TestCommitReadyStopsAtAnUnfinishedItem(t *testing.T) {
 
 func TestLabelOnlyForNonPrimaryModels(t *testing.T) {
 	c := NewChat(testCommon())
-	c.SetModelContext("agent-high", "primary-model", "")
+	c.SetModelContext("agent-high", "primary-model")
 	c.PushUser("question")
 	c.Append(newStub("agent-high", RoleMember, "answer"))
 	view := plain(c.Render(120))
@@ -280,7 +280,7 @@ func TestLabelOnlyForNonPrimaryModels(t *testing.T) {
 
 func TestLabelNotRepeatedAcrossCommits(t *testing.T) {
 	c := NewChat(testCommon())
-	c.SetModelContext("agent-high", "primary-model", "")
+	c.SetModelContext("agent-high", "primary-model")
 	c.Append(newStub("agent-high", RoleMember, "first part"))
 	items := c.Settle()
 	first := c.RenderSettled(120)
@@ -300,7 +300,7 @@ func TestLabelNotRepeatedAcrossCommits(t *testing.T) {
 
 func TestLabelRepeatsAfterResetItems(t *testing.T) {
 	c := NewChat(testCommon())
-	c.SetModelContext("agent-high", "primary-model", "")
+	c.SetModelContext("agent-high", "primary-model")
 	c.Append(newStub("agent-high", RoleMember, "before"))
 	c.PushBanner("research")
 	c.Append(newStub("agent-high", RoleMember, "after"))
@@ -311,7 +311,7 @@ func TestLabelRepeatsAfterResetItems(t *testing.T) {
 
 func TestLabelSkippedWithoutPrimaryModel(t *testing.T) {
 	c := NewChat(testCommon())
-	c.SetModelContext("agent-high", "", "")
+	c.SetModelContext("agent-high", "")
 	c.Append(newStub("agent-high", RoleMember, "answer"))
 	if strings.Contains(plain(c.Render(120)), "◆") {
 		t.Fatal("an unknown primary model labelled the group")
@@ -379,7 +379,7 @@ func TestRenderLiveClipsToTheBudget(t *testing.T) {
 
 func TestClearResetsTheLabelState(t *testing.T) {
 	c := NewChat(testCommon())
-	c.SetModelContext("agent-high", "primary-model", "")
+	c.SetModelContext("agent-high", "primary-model")
 	c.Append(newStub("agent-high", RoleMember, "answer"))
 	c.Settle()
 	c.RenderSettled(120)

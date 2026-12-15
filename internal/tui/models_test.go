@@ -28,7 +28,7 @@ func TestMergeModelsOrderAndDedupe(t *testing.T) {
 		{ID: "zai/glm", Provider: "zai"},
 		{ID: "openai/gpt", Provider: "openai"},
 	}
-	rows := mergeModels(backend, catalog, "zai/missing", "api")
+	rows := mergeModels(backend, catalog, "zai/missing")
 	want := []string{"zai/next", "openai/gpt", "zai/glm", "zai/missing"}
 	if ids := modelIDsOf(rows); !slices.Equal(ids, want) {
 		t.Fatalf("ids = %v, want %v", ids, want)
@@ -48,7 +48,7 @@ func TestMergeModelsOrderAndDedupe(t *testing.T) {
 
 func TestMergeModelsPinPresentIsNotDuplicated(t *testing.T) {
 	backend := []core.Model{{ID: "zai/next", Name: "Next"}}
-	rows := mergeModels(backend, nil, "zai/next", "api")
+	rows := mergeModels(backend, nil, "zai/next")
 	if len(rows) != 1 {
 		t.Fatalf("rows = %#v", rows)
 	}
@@ -57,13 +57,8 @@ func TestMergeModelsPinPresentIsNotDuplicated(t *testing.T) {
 	}
 }
 
-func TestMergeModelsDropsBareIDsForAPIDriver(t *testing.T) {
-	rows := mergeModels([]core.Model{{ID: "gemini", Name: "Gemini"}}, nil, "", "api")
-	if len(rows) != 0 {
-		t.Fatalf("rows = %#v", rows)
-	}
-	rows = mergeModels([]core.Model{{ID: "gemini", Name: "Gemini"}}, nil, "", "agy")
-	if len(rows) != 1 || rows[0].ID != "gemini" {
+func TestMergeModelsDropsBareIDs(t *testing.T) {
+	if rows := mergeModels([]core.Model{{ID: "gemini", Name: "Gemini"}}, nil, ""); len(rows) != 0 {
 		t.Fatalf("rows = %#v", rows)
 	}
 }

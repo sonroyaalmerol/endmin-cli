@@ -259,7 +259,7 @@ func TestGoldenBanner(t *testing.T) {
 	for _, width := range goldenWidths {
 		t.Run(goldenName("banner", width), func(t *testing.T) {
 			tr := newGoldenTranscript(width)
-			tr.setModelContext("test/one", "test/one", "")
+			tr.setModelContext("test/one", "test/one")
 			tr.pushBanner("research")
 			checkGolden(t, goldenName("banner", width), tr.render())
 		})
@@ -270,7 +270,7 @@ func TestGoldenBannerModel(t *testing.T) {
 	for _, width := range goldenWidths {
 		t.Run(goldenName("banner-model", width), func(t *testing.T) {
 			tr := newGoldenTranscript(width)
-			tr.setModelContext("gemini-4-neon-high", "gemini-4-neon-medium", agyDriverName)
+			tr.setModelContext("antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-medium")
 			tr.pushBanner("research")
 			checkGolden(t, goldenName("banner-model", width), tr.render())
 		})
@@ -281,7 +281,7 @@ func TestGoldenModelLabelAcrossCommit(t *testing.T) {
 	for _, width := range goldenWidths {
 		t.Run(goldenName("model-label", width), func(t *testing.T) {
 			tr := newGoldenTranscript(width)
-			tr.setModelContext("gemini-4-neon-high", "gemini-4-neon-medium", agyDriverName)
+			tr.setModelContext("antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-medium")
 			tr.apply(thoughtChunk("THINK-ALPHA reasoning about the repository layout in detail."))
 			tr.revealAll()
 			tr.apply(messageChunk("The stage answer arrives here."))
@@ -343,7 +343,6 @@ func TestGoldenFooterAPI(t *testing.T) {
 				branch:  "main",
 				model:   "deepseek/deepseek-chat",
 				effort:  "medium",
-				driver:  "api",
 				usage:   &usageData{Used: 42000, Size: 128000, Meta: &usageMetaData{PromptTokens: 12345, CompletionTokens: 6789}},
 				primary: "deepseek/deepseek-chat",
 			}
@@ -359,9 +358,8 @@ func TestGoldenFooterAgy(t *testing.T) {
 				cwd:     "/home/tester/project",
 				home:    "/home/tester",
 				branch:  "main",
-				model:   "gemini-4-neon-medium",
-				driver:  agyDriverName,
-				primary: "gemini-4-neon-medium",
+				model:   "antigravity/gemini-4-neon-medium",
+				primary: "antigravity/gemini-4-neon-medium",
 			}
 			checkGolden(t, goldenName("footer-agy", width), footer.render(testLayout(width, 40), newStyles()))
 		})
@@ -375,9 +373,8 @@ func TestGoldenFooterStage(t *testing.T) {
 				cwd:     "/home/tester/project",
 				home:    "/home/tester",
 				branch:  "main",
-				model:   "gemini-4-neon-high",
-				driver:  agyDriverName,
-				primary: "gemini-4-neon-medium",
+				model:   "antigravity/gemini-4-neon-high",
+				primary: "antigravity/gemini-4-neon-medium",
 				effort:  "high",
 				usage:   &usageData{Used: 100, Size: 1000},
 			}

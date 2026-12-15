@@ -38,7 +38,7 @@ func spacingItems(t *testing.T) map[string]ListItem {
 	}, true, time.Unix(0, 0))
 	notice := NewNoticeItem(c, md, "warning", text, "")
 	rendered := NewNoticeItem(c, md, "", "plain", text)
-	banner := NewBannerItem(c, md, "── Stage: "+text, "", "", "")
+	banner := NewBannerItem(c, md, "── Stage: "+text, "", "")
 	plan := NewPlanItem(c, md, "")
 	plan.SetEntries([]PlanEntry{{Content: text, Status: "in_progress"}})
 	return map[string]ListItem{
@@ -157,7 +157,7 @@ func TestChatGapIsConfigurable(t *testing.T) {
 
 func TestLabelFitsTheContentWidth(t *testing.T) {
 	c := NewChat(testCommon())
-	c.SetModelContext("a-very-long-model-name-that-never-fits-in-a-narrow-terminal", "primary", "api")
+	c.SetModelContext("a-very-long-model-name-that-never-fits-in-a-narrow-terminal", "primary")
 	c.Append(newStub("a-very-long-model-name-that-never-fits-in-a-narrow-terminal", RoleMember, "answer"))
 	assertFits(t, "label", c.Render(20), 20)
 }

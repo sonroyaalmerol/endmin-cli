@@ -36,7 +36,6 @@ type cachedBlock struct {
 type rowView struct {
 	width   int
 	primary string
-	driver  string
 	gap     int
 	gen     uint64
 	rows    []string
@@ -50,7 +49,6 @@ type Chat struct {
 	md           *Markdown
 	current      string
 	primary      string
-	driver       string
 	expand       bool
 	hideThink    bool
 	now          time.Time
@@ -90,14 +88,13 @@ func (c *Chat) SetOptions(expandTools, hideThinking bool) {
 	}
 }
 
-func (c *Chat) SetModelContext(current, primary, driver string) {
+func (c *Chat) SetModelContext(current, primary string) {
 	c.current = current
 	c.primary = primary
-	c.driver = driver
 	items := c.l.Items()
 	for _, item := range slices.Backward(items) {
 		if banner, ok := item.(*BannerItem); ok {
-			banner.SetModelContext(current, primary, driver)
+			banner.SetModelContext(current, primary)
 			break
 		}
 	}
@@ -265,7 +262,7 @@ func (c *Chat) PushBanner(name string) {
 		return
 	}
 	c.finalizeOthers(nil)
-	c.l.Append(NewBannerItem(c.common, c.md, "── Stage: "+name, c.current, c.primary, c.driver))
+	c.l.Append(NewBannerItem(c.common, c.md, "── Stage: "+name, c.current, c.primary))
 }
 
 func (c *Chat) PushAssistant(text string) {
@@ -527,7 +524,7 @@ func (c *Chat) RenderView(width, top, height int) (string, []Span, int) {
 
 func (c *Chat) rowSpans(width int) ([]string, []Span, int) {
 	gen := c.transcriptGen()
-	if c.view.valid && c.view.width == width && c.view.primary == c.primary && c.view.driver == c.driver && c.view.gap == c.gap && c.view.gen == gen {
+	if c.view.valid && c.view.width == width && c.view.primary == c.primary && c.view.gap == c.gap && c.view.gen == gen {
 		return c.view.rows, c.view.spans, len(c.view.rows)
 	}
 	inner := ContentWidth(width)
@@ -559,7 +556,7 @@ func (c *Chat) rowSpans(width int) ([]string, []Span, int) {
 			delete(c.blocks, item)
 		}
 	}
-	c.view = rowView{width: width, primary: c.primary, driver: c.driver, gap: c.gap, gen: gen, rows: rows, spans: spans, valid: true}
+	c.view = rowView{width: width, primary: c.primary, gap: c.gap, gen: gen, rows: rows, spans: spans, valid: true}
 	return rows, spans, len(rows)
 }
 
@@ -666,7 +663,7 @@ func (c *Chat) labelFor(item ListItem, state labelState) (string, labelState) {
 	broken := !state.has || state.role == RoleReset || state.model != model
 	label := ""
 	if broken && c.primary != "" && model != c.primary {
-		label = c.common.Styles.Base.Dim.Render("◆ " + ProviderModelLabel(model, c.driver))
+		label = c.common.Styles.Base.Dim.Render("◆ " + ProviderModelLabel(model))
 	}
 	state.model = model
 	state.role = role

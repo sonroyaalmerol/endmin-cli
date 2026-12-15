@@ -90,7 +90,6 @@ type StatusView struct {
 	AggRunning       int
 	AggWaiting       int
 	Status           string
-	Driver           string
 	Stage            int
 	StageName        string
 	Mode             string
@@ -836,7 +835,6 @@ func FirstLine(value string) string {
 type RunSummary struct {
 	ID        string
 	Task      string
-	Driver    string
 	Model     string
 	Tokens    string
 	State     RunState
@@ -867,7 +865,6 @@ type FlowPage struct {
 	Page
 	RunID        string
 	Task         string
-	Driver       string
 	Model        string
 	Duration     string
 	State        RunState
@@ -898,7 +895,6 @@ type TraceEvent struct {
 type TracePage struct {
 	RunID     string
 	Task      string
-	Driver    string
 	Model     string
 	State     RunState
 	Duration  string
@@ -913,7 +909,6 @@ type TracePage struct {
 
 type ConfigPage struct {
 	Page
-	Driver         string
 	AgentDir       string
 	DefaultModel   string
 	DefaultEffort  string

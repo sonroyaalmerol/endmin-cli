@@ -34,7 +34,6 @@ func (s *Server) flowListPage(ctx context.Context) views.FlowListPage {
 		page.Runs = append(page.Runs, views.RunSummary{
 			ID:        rec.runID,
 			Task:      rec.taskText(),
-			Driver:    st.Driver,
 			Model:     st.ModelLabel(),
 			Tokens:    st.TotalTokensLabel(),
 			State:     st.State(),
@@ -62,7 +61,6 @@ func (s *Server) handleFlowPage(w http.ResponseWriter, r *http.Request) {
 		Page:         page,
 		RunID:        rec.runID,
 		Task:         rec.taskText(),
-		Driver:       st.Driver,
 		Model:        st.ModelLabel(),
 		State:        st.State(),
 		Duration:     st.DurationLabel(),

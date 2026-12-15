@@ -24,7 +24,6 @@ type record struct {
 	src   <-chan core.Event
 
 	mu              sync.Mutex
-	driver          string
 	started         time.Time
 	ended           bool
 	endedAt         time.Time
@@ -70,16 +69,11 @@ type record struct {
 }
 
 func newRecord(events <-chan core.Event, run *core.Run, runID string, task core.Task, started time.Time) *record {
-	driver := ""
-	if run != nil {
-		driver = run.State().Driver
-	}
 	return &record{
 		run:           run,
 		runID:         runID,
 		task:          task,
 		src:           events,
-		driver:        driver,
 		started:       started,
 		tools:         map[string]*item{},
 		permissions:   map[string]*item{},
@@ -848,7 +842,6 @@ func (r *record) restoredSince(seq uint64) (core.Queue, uint64) {
 func (r *record) statusLocked() statusView {
 	status := statusView{
 		RunID:            r.runID,
-		Driver:           r.driver,
 		Stage:            r.stage,
 		StageName:        r.stageName,
 		Mode:             r.mode,
@@ -887,9 +880,6 @@ func (r *record) statusLocked() statusView {
 	if r.run != nil {
 		state := r.run.State()
 		status.Status = state.Status
-		if state.Driver != "" {
-			status.Driver = state.Driver
-		}
 		if state.Workflow.Stage != 0 {
 			status.Stage = state.Workflow.Stage
 		}

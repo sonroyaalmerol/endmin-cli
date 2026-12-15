@@ -1191,13 +1191,13 @@ func TestContentClipsLiveRegionToHeight(t *testing.T) {
 }
 
 func TestUserModelSwitchUpdatesPrimary(t *testing.T) {
-	m := New(t.Context(), Options{Model: "gemini-4-neon-medium", Driver: agyDriverName})
-	m.applyActiveModel("sess-a", "gemini-4-neon-medium")
-	m.applyModel("gemini-4-neon-high")
-	if m.primary != "gemini-4-neon-high" {
+	m := New(t.Context(), Options{Model: "antigravity/gemini-4-neon-medium"})
+	m.applyActiveModel("sess-a", "antigravity/gemini-4-neon-medium")
+	m.applyModel("antigravity/gemini-4-neon-high")
+	if m.primary != "antigravity/gemini-4-neon-high" {
 		t.Fatalf("primary = %q, want the switched model", m.primary)
 	}
-	if got := m.modelFor("sess-a"); got != "gemini-4-neon-high" {
+	if got := m.modelFor("sess-a"); got != "antigravity/gemini-4-neon-high" {
 		t.Fatalf("active session model = %q, want the switched model", got)
 	}
 	m.handleEvent(messageChunk("after the switch"))
@@ -1209,14 +1209,14 @@ func TestUserModelSwitchUpdatesPrimary(t *testing.T) {
 }
 
 func TestStageBannerShowsTheAnnouncedModel(t *testing.T) {
-	m := New(t.Context(), Options{Model: "gemini-4-carbon", Driver: agyDriverName})
-	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-a", Data: modelUpdateData{Model: "gemini-4-neon-low"}})
+	m := New(t.Context(), Options{Model: "antigravity/gemini-4-carbon"})
+	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-a", Data: modelUpdateData{Model: "antigravity/gemini-4-neon-low"}})
 	m.handleEvent(core.Event{Type: eventStageUpdate, SessionID: "sess-a", Data: stageUpdateData{Name: "research"}})
 	text := stripped(m.ui.tr.Render(m.width))
 	if !strings.Contains(text, "── Stage: research · (antigravity) gemini-4-neon-low ") {
 		t.Fatalf("banner = %q", text)
 	}
-	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-a", Data: modelUpdateData{Model: "gemini-4-neon-high"}})
+	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-a", Data: modelUpdateData{Model: "antigravity/gemini-4-neon-high"}})
 	text = stripped(m.ui.tr.Render(m.width))
 	if !strings.Contains(text, "── Stage: research · (antigravity) gemini-4-neon-high ") {
 		t.Fatalf("banner after failover = %q", text)
@@ -1225,18 +1225,18 @@ func TestStageBannerShowsTheAnnouncedModel(t *testing.T) {
 
 func TestModelUpdateTracksSessionsAndPrimaryFallback(t *testing.T) {
 	m := New(t.Context(), Options{})
-	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-a", Data: modelUpdateData{Model: "gemini-4-neon-medium"}})
-	if m.model != "gemini-4-neon-medium" || m.primary != "gemini-4-neon-medium" {
+	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-a", Data: modelUpdateData{Model: "antigravity/gemini-4-neon-medium"}})
+	if m.model != "antigravity/gemini-4-neon-medium" || m.primary != "antigravity/gemini-4-neon-medium" {
 		t.Fatalf("model = %q primary = %q", m.model, m.primary)
 	}
-	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-b", Data: modelUpdateData{Model: "gemini-4-neon-high"}})
-	if m.primary != "gemini-4-neon-medium" {
+	m.handleEvent(core.Event{Type: eventModelUpdate, SessionID: "sess-b", Data: modelUpdateData{Model: "antigravity/gemini-4-neon-high"}})
+	if m.primary != "antigravity/gemini-4-neon-medium" {
 		t.Fatalf("primary = %q, want the fallback model", m.primary)
 	}
-	if got := m.modelFor("sess-a"); got != "gemini-4-neon-medium" {
+	if got := m.modelFor("sess-a"); got != "antigravity/gemini-4-neon-medium" {
 		t.Fatalf("session model = %q", got)
 	}
-	if got := m.modelFor("sess-b"); got != "gemini-4-neon-high" {
+	if got := m.modelFor("sess-b"); got != "antigravity/gemini-4-neon-high" {
 		t.Fatalf("session model = %q", got)
 	}
 }

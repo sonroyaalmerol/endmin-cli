@@ -67,7 +67,6 @@ func (s *Server) historyPage(ctx context.Context, status string, trace *views.Tr
 		page.Runs = append(page.Runs, views.RunSummary{
 			ID:        rec.runID,
 			Task:      rec.taskText(),
-			Driver:    st.Driver,
 			Model:     st.ModelLabel(),
 			Tokens:    st.TotalTokensLabel(),
 			State:     st.State(),
@@ -137,7 +136,6 @@ func (s *Server) tracePage(rec *record, filter string) *views.TracePage {
 	page := &views.TracePage{
 		RunID:     rec.runID,
 		Task:      rec.taskText(),
-		Driver:    st.Driver,
 		Model:     st.Model,
 		State:     st.State(),
 		Duration:  st.DurationLabel(),

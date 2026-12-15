@@ -53,11 +53,7 @@ type Model struct {
 }
 
 type State struct {
-	RunID string `json:"runId"`
-	// Driver is deprecated and always empty: every provider is just a model now,
-	// so a run no longer has one transport. It stays in the payload until the
-	// remaining UI readers stop asking for it.
-	Driver   string    `json:"driver,omitempty"`
+	RunID    string    `json:"runId"`
 	Status   string    `json:"status"`
 	Workflow HostState `json:"workflow"`
 }

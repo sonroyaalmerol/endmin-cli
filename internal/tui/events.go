@@ -183,7 +183,7 @@ func (a *ui) events(evs []core.Event) tea.Cmd {
 
 func (a *ui) handleEvent(ev core.Event) {
 	data := decode(ev)
-	a.tr.SetModelContext(a.modelFor(ev.SessionID), a.primary, a.driver)
+	a.tr.SetModelContext(a.modelFor(ev.SessionID), a.primary)
 	if applyEvent(a.tr, ev) {
 		a.exitArmed = false
 	}
@@ -314,7 +314,7 @@ func (a *ui) applyActiveModel(sessionID, model string) {
 	if a.primary == "" && !a.working() {
 		a.primary = model
 	}
-	a.tr.SetModelContext(a.modelFor(sessionID), a.primary, a.driver)
+	a.tr.SetModelContext(a.modelFor(sessionID), a.primary)
 }
 
 func (a *ui) setPrimary(model string) {
@@ -323,7 +323,7 @@ func (a *ui) setPrimary(model string) {
 	if a.activeSession != "" {
 		a.sessionModels[a.activeSession] = model
 	}
-	a.tr.SetModelContext(model, a.primary, a.driver)
+	a.tr.SetModelContext(model, a.primary)
 }
 
 type eventMsg struct {

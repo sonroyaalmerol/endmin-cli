@@ -70,10 +70,9 @@ func (t *testChat) setOptions(opts renderOpts) {
 	t.Chat.SetNow(opts.now)
 }
 
-func (t *testChat) setModelContext(current, primary, driver string) {
-	t.Chat.SetModelContext(current, primary, driver)
+func (t *testChat) setModelContext(current, primary string) {
+	t.Chat.SetModelContext(current, primary)
 	t.ctx.primary = primary
-	t.ctx.driver = driver
 }
 
 func (t *testChat) apply(ev core.Event) bool {
@@ -783,7 +782,7 @@ func checkWrapped(t *testing.T, rendered, source string, width int) {
 
 func TestTranscriptLabelsNonPrimaryModelGroup(t *testing.T) {
 	tr := newTestTranscript()
-	tr.setModelContext("gemini-4-neon-high", "gemini-4-neon-medium", agyDriverName)
+	tr.setModelContext("antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-medium")
 	tr.apply(thoughtChunk("private thought"))
 	tr.apply(messageChunk("shared answer"))
 	tr.revealAll()
@@ -795,7 +794,7 @@ func TestTranscriptLabelsNonPrimaryModelGroup(t *testing.T) {
 
 func TestTranscriptPrimaryModelHasNoLabel(t *testing.T) {
 	tr := newTestTranscript()
-	tr.setModelContext("gemini-4-neon-medium", "gemini-4-neon-medium", agyDriverName)
+	tr.setModelContext("antigravity/gemini-4-neon-medium", "antigravity/gemini-4-neon-medium")
 	tr.apply(thoughtChunk("private thought"))
 	tr.apply(messageChunk("shared answer"))
 	tr.revealAll()
@@ -806,7 +805,7 @@ func TestTranscriptPrimaryModelHasNoLabel(t *testing.T) {
 
 func TestTranscriptUnknownPrimaryHasNoLabel(t *testing.T) {
 	tr := newTestTranscript()
-	tr.setModelContext("gemini-4-neon-high", "", agyDriverName)
+	tr.setModelContext("antigravity/gemini-4-neon-high", "")
 	tr.apply(messageChunk("answer"))
 	tr.revealAll()
 	if text := stripped(tr.render()); strings.Contains(text, "◆") {
@@ -816,7 +815,7 @@ func TestTranscriptUnknownPrimaryHasNoLabel(t *testing.T) {
 
 func TestTranscriptGroupSplitAcrossCommitsLabelsOnce(t *testing.T) {
 	tr := newTestTranscript()
-	tr.setModelContext("gemini-4-neon-high", "gemini-4-neon-medium", agyDriverName)
+	tr.setModelContext("antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-medium")
 	tr.apply(thoughtChunk("first part"))
 	tr.apply(messageChunk("second part"))
 	tr.revealAll()
@@ -840,7 +839,7 @@ func TestTranscriptGroupSplitAcrossCommitsLabelsOnce(t *testing.T) {
 
 func TestTranscriptLabelRepeatsAfterUserMessage(t *testing.T) {
 	tr := newTestTranscript()
-	tr.setModelContext("gemini-4-neon-high", "gemini-4-neon-medium", agyDriverName)
+	tr.setModelContext("antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-medium")
 	tr.apply(messageChunk("first answer"))
 	tr.revealAll()
 	tr.pushUser("next question")
@@ -860,7 +859,7 @@ func TestTranscriptLabelRepeatsAfterUserMessage(t *testing.T) {
 
 func TestTranscriptBannerCarriesStageModel(t *testing.T) {
 	tr := newTestTranscript()
-	tr.setModelContext("gemini-4-neon-high", "gemini-4-neon-medium", agyDriverName)
+	tr.setModelContext("antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-medium")
 	tr.apply(core.Event{Type: eventStageUpdate, Data: stageUpdateData{Name: "research"}})
 	text := stripped(tr.render())
 	if !strings.Contains(text, "── Stage: research · (antigravity) gemini-4-neon-high ") {
@@ -870,7 +869,7 @@ func TestTranscriptBannerCarriesStageModel(t *testing.T) {
 
 func TestTranscriptBannerStartsLabelGroup(t *testing.T) {
 	tr := newTestTranscript()
-	tr.setModelContext("gemini-4-neon-high", "gemini-4-neon-medium", agyDriverName)
+	tr.setModelContext("antigravity/gemini-4-neon-high", "antigravity/gemini-4-neon-medium")
 	tr.apply(messageChunk("before"))
 	tr.apply(core.Event{Type: eventStageUpdate, Data: stageUpdateData{Name: "research"}})
 	tr.apply(messageChunk("after"))

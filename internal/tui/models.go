@@ -17,7 +17,6 @@ import (
 
 const (
 	modelsTimeout      = 15 * time.Second
-	agyDriverName      = "agy"
 	modelSelectorHint  = "Enter to select · Ctrl+S to set as default · Esc to cancel"
 	modelSelectorTitle = "Model"
 	autoModelID        = "auto"
@@ -41,7 +40,7 @@ func splitModelID(id string) (string, string, bool) {
 	return provider, rest, true
 }
 
-func mergeModels(backend []core.Model, catalog []settings.ConfigModel, pin, driver string) []modelRow {
+func mergeModels(backend []core.Model, catalog []settings.ConfigModel, pin string) []modelRow {
 	rows := make([]modelRow, 0, len(backend)+len(catalog)+1)
 	seen := make(map[string]bool, len(backend)+len(catalog)+1)
 	add := func(id, name, description, provider string) {
@@ -55,8 +54,6 @@ func mergeModels(backend []core.Model, catalog []settings.ConfigModel, pin, driv
 			if provider == "" {
 				provider = prefix
 			}
-		case driver == agyDriverName:
-			provider = ""
 		default:
 			return
 		}
@@ -83,8 +80,6 @@ func mergeModels(backend []core.Model, catalog []settings.ConfigModel, pin, driv
 	if pin != "" && !seen[pin] {
 		if provider, _, paired := splitModelID(pin); paired {
 			rows = append(rows, modelRow{ID: pin, Provider: provider, Unavailable: true})
-		} else if driver == agyDriverName {
-			rows = append(rows, modelRow{ID: pin, Unavailable: true})
 		}
 	}
 	return rows
@@ -236,7 +231,6 @@ func (a *ui) loadModels() tea.Cmd {
 	if pin == "" {
 		pin = a.model
 	}
-	driver := a.settingValue("driver")
 	ctx := a.ctx
 	return func() tea.Msg {
 		loadCtx, cancel := context.WithTimeout(ctx, modelsTimeout)
@@ -263,7 +257,7 @@ func (a *ui) loadModels() tea.Cmd {
 			}
 		}()
 		wg.Wait()
-		rows := mergeModels(backendModels, catalog, pin, driver)
+		rows := mergeModels(backendModels, catalog, pin)
 		joined := errors.Join(backendErr, catalogErr)
 		if len(rows) > 0 {
 			joined = nil

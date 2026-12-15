@@ -359,7 +359,7 @@ func (a *ui) resumeFrom(path string) tea.Cmd {
 			a.primary = a.pinned
 		}
 	}
-	a.tr.SetModelContext(a.model, a.primary, a.driver)
+	a.tr.SetModelContext(a.model, a.primary)
 	if checkpoint.Effort != "" {
 		a.effort = checkpoint.Effort
 	}
@@ -459,7 +459,6 @@ type restoreContext struct {
 	common  *Common
 	md      *Markdown
 	primary string
-	driver  string
 }
 
 func (ctx restoreContext) items(blocks []savedBlock) []ListItem {
@@ -475,7 +474,7 @@ func (ctx restoreContext) item(saved savedBlock) ListItem {
 	case kindUser:
 		return NewUserItem(ctx.common, ctx.md, saved.Text)
 	case kindBanner:
-		return NewBannerItem(ctx.common, ctx.md, saved.Text, saved.Model, ctx.primary, ctx.driver)
+		return NewBannerItem(ctx.common, ctx.md, saved.Text, saved.Model, ctx.primary)
 	case kindAssistant:
 		return NewAssistantItem(ctx.common, ctx.md, saved.Model).Restore(saved.Text)
 	case kindThinking:
@@ -490,13 +489,13 @@ func (ctx restoreContext) item(saved savedBlock) ListItem {
 		return NewPlanItem(ctx.common, ctx.md, saved.Model).Restore(saved.Plan)
 	}
 	if strings.HasPrefix(saved.Text, "── Stage: ") {
-		return NewBannerItem(ctx.common, ctx.md, saved.Text, saved.Model, ctx.primary, ctx.driver)
+		return NewBannerItem(ctx.common, ctx.md, saved.Text, saved.Model, ctx.primary)
 	}
 	return NewNoticeItem(ctx.common, ctx.md, saved.Level, saved.Text, "")
 }
 
 func (a *ui) restoreContext() restoreContext {
-	return restoreContext{common: a.common, md: a.md, primary: a.primary, driver: a.driver}
+	return restoreContext{common: a.common, md: a.md, primary: a.primary}
 }
 
 func (a *ui) restoreItems(blocks []savedBlock) []ListItem {

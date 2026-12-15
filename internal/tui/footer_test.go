@@ -57,7 +57,7 @@ func TestFooterUsage(t *testing.T) {
 
 func TestFooterAntigravityProvider(t *testing.T) {
 	st := newStyles()
-	footer := footerState{cwd: "/tmp/project", home: "/tmp", model: "gemini-4-neon-medium", driver: agyDriverName}
+	footer := footerState{cwd: "/tmp/project", home: "/tmp", model: "antigravity/gemini-4-neon-medium"}
 	if plain := stripped(footer.statsLine(false, 120, st)); !strings.Contains(plain, "(antigravity) gemini-4-neon-medium") {
 		t.Fatalf("stats line = %q, want the antigravity provider", plain)
 	}
@@ -65,7 +65,7 @@ func TestFooterAntigravityProvider(t *testing.T) {
 	if plain := stripped(prefixed.statsLine(false, 120, st)); !strings.Contains(plain, "(antigravity) gemini-4-neon-medium") {
 		t.Fatalf("stats line = %q, want the antigravity provider", plain)
 	}
-	bare := footerState{model: "gemini-4-neon-medium", driver: "api"}
+	bare := footerState{model: "gemini-4-neon-medium"}
 	if plain := stripped(bare.statsLine(false, 120, st)); strings.Contains(plain, "antigravity") {
 		t.Fatalf("stats line = %q, want no provider prefix", plain)
 	}
@@ -111,12 +111,12 @@ func TestFooterKeepsModelWhenStatsOverflow(t *testing.T) {
 
 func TestFooterMarksStageModel(t *testing.T) {
 	st := newStyles()
-	footer := footerState{model: "gemini-4-neon-high", primary: "gemini-4-neon-medium", driver: agyDriverName}
+	footer := footerState{model: "antigravity/gemini-4-neon-high", primary: "antigravity/gemini-4-neon-medium"}
 	plain := stripped(footer.statsLine(false, 120, st))
 	if !strings.Contains(plain, "stage (antigravity) gemini-4-neon-high") {
 		t.Fatalf("stats line = %q, want the stage marker", plain)
 	}
-	same := footerState{model: "gemini-4-neon-medium", primary: "gemini-4-neon-medium", driver: agyDriverName}
+	same := footerState{model: "antigravity/gemini-4-neon-medium", primary: "antigravity/gemini-4-neon-medium"}
 	if plain := stripped(same.statsLine(false, 120, st)); strings.Contains(plain, "stage ") {
 		t.Fatalf("primary stats line = %q, want no stage marker", plain)
 	}
@@ -124,7 +124,7 @@ func TestFooterMarksStageModel(t *testing.T) {
 
 func TestFooterClipsStageMarker(t *testing.T) {
 	st := newStyles()
-	footer := footerState{model: "gemini-4-neon-high", primary: "gemini-4-neon-medium", driver: agyDriverName}
+	footer := footerState{model: "antigravity/gemini-4-neon-high", primary: "antigravity/gemini-4-neon-medium"}
 	plain := stripped(footer.statsLine(false, 20, st))
 	if width := VisualRows(plain, 20); width != 1 {
 		t.Fatalf("stats line rows = %d, want 1", width)

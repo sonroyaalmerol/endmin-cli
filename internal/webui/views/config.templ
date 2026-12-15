@@ -726,12 +726,11 @@ templ ConfigPageView(c ConfigPage) {
 			<section class="grid min-w-0 grid-cols-1 gap-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xl md:grid-cols-[240px_minmax(0,1fr)] md:gap-gutter-xl">
 				<div class="flex flex-col gap-gutter-xs">
 					<h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Model Routing</h2>
-					<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Driver, available models and the workflow routing file used by the core.</p>
+					<p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Available models and the workflow routing file used by the core.</p>
 				</div>
 				<div class="flex min-w-0 flex-col gap-gutter-md">
 					if !c.SettingsOn {
 						<div class="grid min-w-0 grid-cols-1 gap-gutter-md sm:grid-cols-2">
-							@ui.Input(ui.InputProps{Label: "Primary Driver", Value: fallback(c.Driver, "unknown"), Disabled: true})
 							@ui.Input(ui.InputProps{Label: "Default Model", Value: fallback(c.DefaultModel, "driver default"), Disabled: true})
 							@ui.Input(ui.InputProps{Label: "Default Effort", Value: fallback(c.DefaultEffort, "driver default"), Disabled: true})
 						</div>
