@@ -2,8 +2,6 @@ package tui
 
 import (
 	"charm.land/bubbles/v2/key"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
 )
 
 type GlobalKeys struct {
@@ -52,7 +50,7 @@ type CompleterKeys struct {
 }
 
 type DialogKeys struct {
-	dialog.KeyMap
+	DialogKeyMap
 	Tab            key.Binding
 	Space          key.Binding
 	Reset          key.Binding
@@ -118,7 +116,7 @@ func newKeyMap() KeyMap {
 			Dismiss:  key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "dismiss")),
 		},
 		Dialog: DialogKeys{
-			KeyMap:         dialog.DefaultKeyMap(),
+			DialogKeyMap:   DefaultDialogKeyMap(),
 			Tab:            key.NewBinding(key.WithKeys("tab")),
 			Space:          key.NewBinding(key.WithKeys("space")),
 			Reset:          key.NewBinding(key.WithKeys("ctrl+r")),

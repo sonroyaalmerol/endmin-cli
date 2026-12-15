@@ -1,9 +1,7 @@
 package tui
 
-import "github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
-
-func askTop(m Model) *dialog.Ask {
-	ask, _ := m.ui.overlay.Top().(*dialog.Ask)
+func askTop(m Model) *Ask {
+	ask, _ := m.ui.overlay.Top().(*Ask)
 	return ask
 }
 

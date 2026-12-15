@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 func typeKey(code rune, text string) tea.KeyPressMsg {
@@ -40,7 +38,7 @@ func TestEditorViewUsesGutter(t *testing.T) {
 		check := func(name, view string) {
 			assertFits(t, fmt.Sprintf("editor-%s-%d", name, width), view, width)
 			for i, line := range strings.Split(view, "\n") {
-				if !strings.HasPrefix(line, strings.Repeat(" ", styles.Gutter)) {
+				if !strings.HasPrefix(line, strings.Repeat(" ", Gutter)) {
 					t.Fatalf("editor %s width %d line %d = %q, want the gutter prefix", name, width, i+1, line)
 				}
 			}

@@ -7,7 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
 )
 
 var _ Config = (*fakeConfig)(nil)
@@ -109,7 +108,7 @@ func TestAskMaskRendersBullets(t *testing.T) {
 
 func TestDialogWaitsForPendingPrompt(t *testing.T) {
 	m, _ := newDialogApp(t)
-	sel := dialog.NewSelector(&m.ui.st, permissionID+"perm-1", "Permission", selectorItemsFromStrings([]string{"allow"}), false)
+	sel := NewSelector(&m.ui.st, permissionID+"perm-1", "Permission", selectorItemsFromStrings([]string{"allow"}), false)
 	m.ui.overlay.Push(sel)
 	m.ui.choose("Settings", selectorItemsFromStrings([]string{"driver"}), false, func(selectorItem) tea.Cmd {
 		return nil
@@ -210,7 +209,7 @@ func testPermissionPrompt() permissionPromptData {
 func TestPermissionCloseKeepsUnderlyingDialog(t *testing.T) {
 	m, _, run := newTestApp(t)
 	m = startTestRun(t, m)
-	under := dialog.NewSelector(&m.ui.st, dialogChoose, "Under", selectorItemsFromStrings([]string{"keep"}), false)
+	under := NewSelector(&m.ui.st, dialogChoose, "Under", selectorItemsFromStrings([]string{"keep"}), false)
 	m.ui.overlay.Push(under)
 	m.ui.showPermission(testPermissionPrompt())
 	m = step(t, m, escKey())
@@ -236,7 +235,7 @@ func TestPermissionSelectionClearsPrompt(t *testing.T) {
 	if m.ui.overlay.Len() != 0 {
 		t.Fatalf("dialogs = %d", m.ui.overlay.Len())
 	}
-	under := dialog.NewSelector(&m.ui.st, dialogChoose, "Under", selectorItemsFromStrings([]string{"keep"}), false)
+	under := NewSelector(&m.ui.st, dialogChoose, "Under", selectorItemsFromStrings([]string{"keep"}), false)
 	m.ui.overlay.Push(under)
 	m.ui.resolvePermission("perm-1")
 	if m.ui.overlay.Len() != 1 || m.ui.overlay.Top() != under {

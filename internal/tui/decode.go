@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 )
 
 const (
@@ -66,9 +65,9 @@ type userMessageData struct {
 	Kind string `json:"kind"`
 }
 
-type contentBlockData = chat.ContentBlock
+type contentBlockData = ContentBlock
 
-type toolCallData = chat.ToolCall
+type toolCallData = ToolCall
 
 type textChunkData struct {
 	Content contentBlockData `json:"content"`
@@ -110,7 +109,7 @@ type usageData struct {
 	Meta *usageMetaData `json:"_meta"`
 }
 
-type planEntryData = chat.PlanEntry
+type planEntryData = PlanEntry
 
 type planData struct {
 	Entries []planEntryData `json:"entries"`

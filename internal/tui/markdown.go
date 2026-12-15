@@ -1,0 +1,40 @@
+package tui
+
+import (
+	"strings"
+
+	"charm.land/glamour/v2"
+)
+
+type Markdown struct {
+	styles Styles
+	cache  map[int]*glamour.TermRenderer
+}
+
+func NewMarkdown(st Styles) *Markdown {
+	return &Markdown{styles: st, cache: map[int]*glamour.TermRenderer{}}
+}
+
+func (m *Markdown) Render(text string, width int) string {
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	width = WidthOr(width)
+	if width < 8 {
+		return strings.TrimRight(text, "\n")
+	}
+	renderer := m.cache[width]
+	if renderer == nil {
+		built, err := glamour.NewTermRenderer(glamour.WithStyles(m.styles.MarkdownConfig()), glamour.WithWordWrap(width))
+		if err != nil {
+			return strings.TrimRight(text, "\n")
+		}
+		renderer = built
+		m.cache[width] = renderer
+	}
+	out, err := renderer.Render(text)
+	if err != nil {
+		return strings.TrimRight(text, "\n")
+	}
+	return strings.TrimRight(out, "\n")
+}

@@ -1,9 +1,10 @@
 package tui
 
 import (
-	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 func TestLoginSecretNeverLeaks(t *testing.T) {

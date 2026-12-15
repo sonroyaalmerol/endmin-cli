@@ -10,7 +10,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
 )
 
 const (
@@ -187,7 +186,7 @@ func (a *ui) submitSetting(entry settings.Entry, value, query, key string) tea.C
 
 func (a *ui) reopenSettingsAsk(entry settings.Entry, value, query, key, message string) tea.Cmd {
 	cmd := a.settingsAsk(entry, query)
-	if ask, ok := a.overlay.Top().(*dialog.Ask); ok {
+	if ask, ok := a.overlay.Top().(*Ask); ok {
 		a.ed.setValue(value)
 		ask.SetErr(message)
 	}

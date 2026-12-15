@@ -13,13 +13,10 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
-func newStyles() styles.Styles {
-	return styles.New()
+func newStyles() Styles {
+	return NewStyles()
 }
 
 func enterKey() tea.KeyPressMsg {
@@ -983,7 +980,7 @@ func TestWorkingRuleShowsElapsed(t *testing.T) {
 	if !strings.HasPrefix(got, "── ") {
 		t.Fatalf("rule = %q, want the rule prefix", got)
 	}
-	if rows := common.VisualRows(m.rule(), m.width); rows != 1 {
+	if rows := VisualRows(m.rule(), m.width); rows != 1 {
 		t.Fatalf("rule rows = %d, want 1", rows)
 	}
 	m.startPend = false
@@ -1077,10 +1074,10 @@ func TestTransitionRuleFallsBackOnNarrowWidths(t *testing.T) {
 	m = step(t, m, transitionEvent(true, "Design"))
 	m = step(t, m, eventMsg{ev: core.Event{Type: eventTurnEnd}})
 	m.now = func() time.Time { return base.Add(5 * time.Second) }
-	m.resize(styles.MinWidth)
-	m.lay = testLayout(styles.MinWidth, 20)
+	m.resize(MinWidth)
+	m.lay = testLayout(MinWidth, 20)
 	got := m.rule()
-	if rows := common.VisualRows(got, styles.MinWidth); rows != 1 {
+	if rows := VisualRows(got, MinWidth); rows != 1 {
 		t.Fatalf("rule rows = %d, want 1", rows)
 	}
 	if text := stripped(got); !strings.Contains(text, "5s") {
@@ -1142,10 +1139,10 @@ func TestContentRowsEqualBusyAndIdle(t *testing.T) {
 	m, _, _ := newTestApp(t)
 	m.resize(120)
 	m.height = 40
-	idle := common.VisualRows(m.content(), m.width)
+	idle := VisualRows(m.content(), m.width)
 	m.startPend = true
 	m.syncWork()
-	busy := common.VisualRows(m.content(), m.width)
+	busy := VisualRows(m.content(), m.width)
 	if idle != busy {
 		t.Fatalf("busy rows = %d, idle rows = %d, want the same", busy, idle)
 	}
@@ -1165,11 +1162,11 @@ func TestContentClipsLiveRegionToHeight(t *testing.T) {
 			m.relayout()
 			applyEvent(m.ui.tr, messageChunk(strings.Repeat("a long line of live assistant text that keeps streaming\n", 200)))
 			m.ui.tr.RevealAll()
-			if rows := common.VisualRows(m.content(), size.w); rows > size.h {
+			if rows := VisualRows(m.content(), size.w); rows > size.h {
 				t.Fatalf("content rows = %d, want at most %d", rows, size.h)
 			}
 			view := m.view()
-			if rows := common.VisualRows(view, size.w); rows != size.h {
+			if rows := VisualRows(view, size.w); rows != size.h {
 				t.Fatalf("view rows = %d, want %d", rows, size.h)
 			}
 			lines := strings.Split(view, "\n")
@@ -1182,7 +1179,7 @@ func TestContentClipsLiveRegionToHeight(t *testing.T) {
 			}
 			m.ui.tr.Clear()
 			shrunk := m.view()
-			if rows := common.VisualRows(shrunk, size.w); rows != size.h {
+			if rows := VisualRows(shrunk, size.w); rows != size.h {
 				t.Fatalf("shrunk view rows = %d, want %d", rows, size.h)
 			}
 			shrinkLines := strings.Split(shrunk, "\n")
@@ -1244,7 +1241,7 @@ func TestModelUpdateTracksSessionsAndPrimaryFallback(t *testing.T) {
 	}
 }
 
-func firstShown(t *testing.T, tr interface{ Items() []list.Item }) int {
+func firstShown(t *testing.T, tr interface{ Items() []ListItem }) int {
 	t.Helper()
 	for _, item := range tr.Items() {
 		shower, ok := item.(interface{ Shown() int })

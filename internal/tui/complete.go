@@ -7,9 +7,6 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 const maxCompletions = 5
@@ -176,12 +173,12 @@ func (c *completer) accept(value string) (string, int, bool) {
 	return updated, position, true
 }
 
-func (c *completer) view(lay common.Layout, st styles.Styles, maxRows int) string {
+func (c *completer) view(lay Layout, st Styles, maxRows int) string {
 	if !c.active() {
 		return ""
 	}
 	content := lay.Content()
-	rows := min(maxCompletions, styles.CompleterMaxRows, max(maxRows, 1))
+	rows := min(maxCompletions, CompleterMaxRows, max(maxRows, 1))
 	start := 0
 	if c.cursor >= rows {
 		start = c.cursor - rows + 1
@@ -197,7 +194,7 @@ func (c *completer) view(lay common.Layout, st styles.Styles, maxRows int) strin
 	if nameWidth > content/2 {
 		nameWidth = content / 2
 	}
-	gap := strings.Repeat(" ", styles.ColumnGap)
+	gap := strings.Repeat(" ", ColumnGap)
 	lines := make([]string, 0, end-start+1)
 	for i := start; i < end; i++ {
 		item := c.items[i]
@@ -206,7 +203,7 @@ func (c *completer) view(lay common.Layout, st styles.Styles, maxRows int) strin
 			name += strings.Repeat(" ", pad)
 		}
 		desc := item.desc
-		if desc != "" && lay.Compact && content-nameWidth-styles.ColumnGap-2 < 12 {
+		if desc != "" && lay.Compact && content-nameWidth-ColumnGap-2 < 12 {
 			desc = ""
 		}
 		row := "  " + st.Dialog.Text.Render(name)
@@ -221,15 +218,15 @@ func (c *completer) view(lay common.Layout, st styles.Styles, maxRows int) strin
 			}
 		}
 		if i == c.cursor {
-			row = st.Dialog.Selected.Width(content).Render(common.Fit(row, content))
+			row = st.Dialog.Selected.Width(content).Render(Fit(row, content))
 		} else {
-			row = common.Fit(row, content)
+			row = Fit(row, content)
 		}
-		lines = append(lines, common.Indent(row, styles.Gutter))
+		lines = append(lines, Indent(row, Gutter))
 	}
 	if len(c.items) > rows {
 		count := st.Dialog.Dim.Render(fmt.Sprintf("(%d/%d)", c.cursor+1, len(c.items)))
-		lines = append(lines, common.Indent(common.Fit(count, content), styles.Gutter))
+		lines = append(lines, Indent(Fit(count, content), Gutter))
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, lines...)
 }

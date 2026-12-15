@@ -9,7 +9,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 type commandDef struct {
@@ -89,7 +88,7 @@ type blockRow struct {
 	accent bool
 }
 
-func renderInfoBlock(st styles.Styles, title string, rows []blockRow) (string, string) {
+func renderInfoBlock(st Styles, title string, rows []blockRow) (string, string) {
 	width := 0
 	for _, row := range rows {
 		width = max(width, lipgloss.Width(row.label))
@@ -120,8 +119,8 @@ func renderInfoBlock(st styles.Styles, title string, rows []blockRow) (string, s
 			plainLine = "  " + plainLine
 		}
 		if row.value != "" {
-			line += strings.Repeat(" ", styles.ColumnGap) + st.Base.Dim.Render(row.value)
-			plainLine += strings.Repeat(" ", styles.ColumnGap) + row.value
+			line += strings.Repeat(" ", ColumnGap) + st.Base.Dim.Render(row.value)
+			plainLine += strings.Repeat(" ", ColumnGap) + row.value
 		}
 		styled = append(styled, line)
 		plain = append(plain, strings.TrimRight(plainLine, " "))

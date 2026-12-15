@@ -13,7 +13,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 )
 
 const sentinelText = "sentinel-marker"
@@ -825,7 +824,7 @@ func TestIntegrationContinueReattachesTheSession(t *testing.T) {
 
 func TestSavedBlockModelRoundTrip(t *testing.T) {
 	tr := newTestTranscript()
-	block := chat.NewAssistantItem(tr.ctx.common, tr.ctx.md, "gemini-4-neon-high").Restore("answer")
+	block := NewAssistantItem(tr.ctx.common, tr.ctx.md, "gemini-4-neon-high").Restore("answer")
 	saved := savedFromItem(block)
 	if restored := tr.restoreItem(saved); itemModel(restored) != "gemini-4-neon-high" {
 		t.Fatalf("restored model = %q", itemModel(restored))

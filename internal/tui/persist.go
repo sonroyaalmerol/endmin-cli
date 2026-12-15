@@ -15,10 +15,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
 )
 
 const (
@@ -67,42 +63,42 @@ type itemModelAccessor interface {
 }
 
 type itemToolAccessor interface {
-	Tool() chat.ToolCall
+	Tool() ToolCall
 }
 
 type itemPlanAccessor interface {
-	Plan() []chat.PlanEntry
+	Plan() []PlanEntry
 }
 
-func itemKind(item list.Item) string {
+func itemKind(item ListItem) string {
 	if accessor, ok := item.(itemKindAccessor); ok {
 		return accessor.Kind()
 	}
 	return ""
 }
 
-func itemText(item list.Item) string {
+func itemText(item ListItem) string {
 	if accessor, ok := item.(itemTextAccessor); ok {
 		return accessor.Text()
 	}
 	return ""
 }
 
-func itemLevel(item list.Item) string {
+func itemLevel(item ListItem) string {
 	if accessor, ok := item.(itemLevelAccessor); ok {
 		return accessor.Level()
 	}
 	return ""
 }
 
-func itemModel(item list.Item) string {
+func itemModel(item ListItem) string {
 	if accessor, ok := item.(itemModelAccessor); ok {
 		return accessor.Model()
 	}
 	return ""
 }
 
-func savedFromItem(item list.Item) savedBlock {
+func savedFromItem(item ListItem) savedBlock {
 	saved := savedBlock{Text: itemText(item), Level: itemLevel(item), Model: itemModel(item)}
 	switch itemKind(item) {
 	case kindUser:
@@ -130,7 +126,7 @@ func savedFromItem(item list.Item) savedBlock {
 	return saved
 }
 
-func (a *ui) persistBlocks(items []list.Item) {
+func (a *ui) persistBlocks(items []ListItem) {
 	j := a.journal
 	if j == nil {
 		return
@@ -242,7 +238,7 @@ func (a *ui) closeJournal(clean bool) {
 	a.lastCP = nil
 }
 
-func (a *ui) settleTranscript() []list.Item {
+func (a *ui) settleTranscript() []ListItem {
 	items := a.tr.SettleAll()
 	if len(items) == 0 {
 		return nil
@@ -250,7 +246,7 @@ func (a *ui) settleTranscript() []list.Item {
 	if last := lastAssistantText(items); last != "" {
 		a.lastAssistant = last
 	}
-	persisted := make([]list.Item, 0, len(items))
+	persisted := make([]ListItem, 0, len(items))
 	for _, item := range items {
 		if itemKind(item) == kindHeader {
 			continue
@@ -460,50 +456,50 @@ func (a *ui) restoreTranscript(blocks []savedBlock, path string) {
 }
 
 type restoreContext struct {
-	common  *common.Common
-	md      *common.Markdown
+	common  *Common
+	md      *Markdown
 	primary string
 	driver  string
 }
 
-func (ctx restoreContext) items(blocks []savedBlock) []list.Item {
-	items := make([]list.Item, 0, len(blocks))
+func (ctx restoreContext) items(blocks []savedBlock) []ListItem {
+	items := make([]ListItem, 0, len(blocks))
 	for _, saved := range blocks {
 		items = append(items, ctx.item(saved))
 	}
 	return items
 }
 
-func (ctx restoreContext) item(saved savedBlock) list.Item {
+func (ctx restoreContext) item(saved savedBlock) ListItem {
 	switch saved.Kind {
 	case kindUser:
-		return chat.NewUserItem(ctx.common, ctx.md, saved.Text)
+		return NewUserItem(ctx.common, ctx.md, saved.Text)
 	case kindBanner:
-		return chat.NewBannerItem(ctx.common, ctx.md, saved.Text, saved.Model, ctx.primary, ctx.driver)
+		return NewBannerItem(ctx.common, ctx.md, saved.Text, saved.Model, ctx.primary, ctx.driver)
 	case kindAssistant:
-		return chat.NewAssistantItem(ctx.common, ctx.md, saved.Model).Restore(saved.Text)
+		return NewAssistantItem(ctx.common, ctx.md, saved.Model).Restore(saved.Text)
 	case kindThinking:
-		return chat.NewThinkingItem(ctx.common, ctx.md, saved.Model).Restore(saved.Text)
+		return NewThinkingItem(ctx.common, ctx.md, saved.Model).Restore(saved.Text)
 	case kindTool:
-		call := chat.ToolCall{}
+		call := ToolCall{}
 		if saved.Tool != nil {
 			call = *saved.Tool
 		}
-		return chat.NewToolItem(ctx.common, ctx.md, saved.Model, chat.ToolCall{}, false, time.Time{}).Restore(call)
+		return NewToolItem(ctx.common, ctx.md, saved.Model, ToolCall{}, false, time.Time{}).Restore(call)
 	case kindPlan:
-		return chat.NewPlanItem(ctx.common, ctx.md, saved.Model).Restore(saved.Plan)
+		return NewPlanItem(ctx.common, ctx.md, saved.Model).Restore(saved.Plan)
 	}
 	if strings.HasPrefix(saved.Text, "── Stage: ") {
-		return chat.NewBannerItem(ctx.common, ctx.md, saved.Text, saved.Model, ctx.primary, ctx.driver)
+		return NewBannerItem(ctx.common, ctx.md, saved.Text, saved.Model, ctx.primary, ctx.driver)
 	}
-	return chat.NewNoticeItem(ctx.common, ctx.md, saved.Level, saved.Text, "")
+	return NewNoticeItem(ctx.common, ctx.md, saved.Level, saved.Text, "")
 }
 
 func (a *ui) restoreContext() restoreContext {
 	return restoreContext{common: a.common, md: a.md, primary: a.primary, driver: a.driver}
 }
 
-func (a *ui) restoreItems(blocks []savedBlock) []list.Item {
+func (a *ui) restoreItems(blocks []savedBlock) []ListItem {
 	return a.restoreContext().items(blocks)
 }
 
@@ -560,7 +556,7 @@ func (a *ui) openResumeSelector(all bool) {
 	if all {
 		title = "Resume session (all directories)"
 	}
-	sel := dialog.NewSelector(&a.st, dialogResume, title, items, true)
+	sel := NewSelector(&a.st, dialogResume, title, items, true)
 	sel.SetHint("↑↓ navigate • enter select • tab scope • esc cancel")
 	a.overlay.Clear()
 	a.overlay.Push(sel)

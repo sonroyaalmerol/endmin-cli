@@ -9,8 +9,6 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 const (
@@ -33,21 +31,21 @@ type editor struct {
 	mask    bool
 }
 
-func newEditor(width int, st styles.Styles) editor {
+func newEditor(width int, st Styles) editor {
 	model := textarea.New()
 	model.Placeholder = editorPlaceholder
 	model.ShowLineNumbers = false
 	model.Prompt = ""
 	model.DynamicHeight = true
 	model.MinHeight = 1
-	model.MaxHeight = styles.EditorMaxRows
+	model.MaxHeight = EditorMaxRows
 	model.SetStyles(textareaStyles(st))
 	e := editor{ta: model, hindex: -1, width: width}
-	e.setSize(width, styles.EditorMaxRows)
+	e.setSize(width, EditorMaxRows)
 	return e
 }
 
-func textareaStyles(st styles.Styles) textarea.Styles {
+func textareaStyles(st Styles) textarea.Styles {
 	out := textarea.DefaultDarkStyles()
 	base := lipgloss.NewStyle()
 	out.Focused.Base = base
@@ -61,7 +59,7 @@ func textareaStyles(st styles.Styles) textarea.Styles {
 	out.Focused.Prompt = st.Editor.Accent
 	out.Blurred.Prompt = st.Editor.Dim
 	out.Cursor = textarea.CursorStyle{
-		Color: lipgloss.Color(styles.HexText),
+		Color: lipgloss.Color(HexText),
 		Shape: tea.CursorBar,
 		Blink: true,
 	}
@@ -73,8 +71,8 @@ func (e *editor) setSize(width, maxRows int) {
 		width = 4
 	}
 	e.width = width
-	e.ta.SetWidth(width - styles.Gutter - styles.EditorPromptWidth)
-	e.ta.MaxHeight = min(max(maxRows, 1), styles.EditorMaxRows)
+	e.ta.SetWidth(width - Gutter - EditorPromptWidth)
+	e.ta.MaxHeight = min(max(maxRows, 1), EditorMaxRows)
 }
 
 func (e *editor) setPlaceholder(text string) {
@@ -229,7 +227,7 @@ func (e *editor) nextHistory() bool {
 	return true
 }
 
-func (e *editor) view(st styles.Styles, effort string) string {
+func (e *editor) view(st Styles, effort string) string {
 	if e.mask {
 		return e.indent(e.maskedText())
 	}
@@ -237,7 +235,7 @@ func (e *editor) view(st styles.Styles, effort string) string {
 }
 
 func (e *editor) indent(text string) string {
-	pad := strings.Repeat(" ", styles.Gutter)
+	pad := strings.Repeat(" ", Gutter)
 	lines := strings.Split(text, "\n")
 	for i := range lines {
 		lines[i] = pad + lines[i]

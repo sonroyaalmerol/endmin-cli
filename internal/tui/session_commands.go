@@ -9,8 +9,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
 )
 
 const nameUsage = "usage: /name <title>"
@@ -79,7 +77,7 @@ func (a *ui) copyCommand() tea.Cmd {
 	return tea.Batch(tea.SetClipboard(text), a.commitCmd())
 }
 
-func lastAssistantText(items []list.Item) string {
+func lastAssistantText(items []ListItem) string {
 	text := ""
 	for _, item := range items {
 		if itemKind(item) != kindAssistant {

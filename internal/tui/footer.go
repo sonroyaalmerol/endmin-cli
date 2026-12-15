@@ -7,9 +7,6 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 type footerState struct {
@@ -26,7 +23,7 @@ type footerState struct {
 	hideStatus bool
 }
 
-func (f footerState) render(lay common.Layout, st styles.Styles) string {
+func (f footerState) render(lay Layout, st Styles) string {
 	content := lay.Content()
 	lines := make([]string, 0, 3)
 	if lay.Short {
@@ -43,13 +40,13 @@ func (f footerState) render(lay common.Layout, st styles.Styles) string {
 		}
 	}
 	for i := range lines {
-		lines[i] = common.Indent(common.Fit(lines[i], content), styles.Gutter)
+		lines[i] = Indent(Fit(lines[i], content), Gutter)
 	}
 	return strings.Join(lines, "\n")
 }
 
-func (f footerState) cwdLine(compact bool, width int, st styles.Styles) string {
-	short := common.ShortenHome(f.cwd, f.home)
+func (f footerState) cwdLine(compact bool, width int, st Styles) string {
+	short := ShortenHome(f.cwd, f.home)
 	withBranch := short
 	if f.branch != "" {
 		withBranch += " (" + f.branch + ")"
@@ -59,13 +56,13 @@ func (f footerState) cwdLine(compact bool, width int, st styles.Styles) string {
 		full += " • " + f.stage
 	}
 	if compact {
-		return st.Footer.Cwd.Render(common.FirstFit(width, full, withBranch, short, filepath.Base(f.cwd)))
+		return st.Footer.Cwd.Render(FirstFit(width, full, withBranch, short, filepath.Base(f.cwd)))
 	}
-	return st.Footer.Cwd.Render(common.Fit(full, width))
+	return st.Footer.Cwd.Render(Fit(full, width))
 }
 
-func (f footerState) shortLine(width int, st styles.Styles) string {
-	left := st.Footer.Cwd.Render(common.ShortenHome(f.cwd, f.home))
+func (f footerState) shortLine(width int, st Styles) string {
+	left := st.Footer.Cwd.Render(ShortenHome(f.cwd, f.home))
 	right := f.modelLabel()
 	text, style := f.context(st)
 	if text != "" {
@@ -75,10 +72,10 @@ func (f footerState) shortLine(width int, st styles.Styles) string {
 			right += " " + style.Render(text)
 		}
 	}
-	return common.Columns(left, right, width)
+	return Columns(left, right, width)
 }
 
-func (f footerState) statsLine(compact bool, width int, st styles.Styles) string {
+func (f footerState) statsLine(compact bool, width int, st Styles) string {
 	left := f.statsLeft(st)
 	right := f.modelLabel()
 	if !compact && f.primary != "" && f.model != "" && f.model != f.primary {
@@ -92,23 +89,23 @@ func (f footerState) statsLine(compact bool, width int, st styles.Styles) string
 		}
 	}
 	if right == "" {
-		return common.Fit(left, width)
+		return Fit(left, width)
 	}
-	return common.Columns(left, st.Footer.Stats.Render(right), width)
+	return Columns(left, st.Footer.Stats.Render(right), width)
 }
 
 func (f footerState) modelLabel() string {
-	return common.ProviderModelLabel(f.model, f.driver)
+	return ProviderModelLabel(f.model, f.driver)
 }
 
-func (f footerState) statsLeft(st styles.Styles) string {
+func (f footerState) statsLeft(st Styles) string {
 	parts := make([]string, 0, 2)
 	if f.usage != nil && f.usage.Meta != nil {
 		if f.usage.Meta.PromptTokens > 0 {
-			parts = append(parts, "↑"+common.FormatTokens(int(f.usage.Meta.PromptTokens)))
+			parts = append(parts, "↑"+FormatTokens(int(f.usage.Meta.PromptTokens)))
 		}
 		if f.usage.Meta.CompletionTokens > 0 {
-			parts = append(parts, "↓"+common.FormatTokens(int(f.usage.Meta.CompletionTokens)))
+			parts = append(parts, "↓"+FormatTokens(int(f.usage.Meta.CompletionTokens)))
 		}
 	}
 	left := st.Footer.Stats.Render(strings.Join(parts, " "))
@@ -120,12 +117,12 @@ func (f footerState) statsLeft(st styles.Styles) string {
 	return left + " " + context
 }
 
-func (f footerState) context(st styles.Styles) (string, lipgloss.Style) {
+func (f footerState) context(st Styles) (string, lipgloss.Style) {
 	if f.usage == nil || f.usage.Size <= 0 {
 		return "0%", st.Footer.Stats
 	}
 	percent := f.usage.Used * 100 / f.usage.Size
-	text := fmt.Sprintf("%d%%/%s", percent, common.FormatTokens(int(f.usage.Size)))
+	text := fmt.Sprintf("%d%%/%s", percent, FormatTokens(int(f.usage.Size)))
 	switch {
 	case f.usage.Used*100 > 90*f.usage.Size:
 		return text, st.Footer.Error
@@ -136,7 +133,7 @@ func (f footerState) context(st styles.Styles) (string, lipgloss.Style) {
 	}
 }
 
-func (f footerState) statusLine(width int, st styles.Styles) string {
+func (f footerState) statusLine(width int, st Styles) string {
 	if len(f.statuses) == 0 {
 		return ""
 	}
@@ -156,5 +153,5 @@ func (f footerState) statusLine(width int, st styles.Styles) string {
 	if len(texts) == 0 {
 		return ""
 	}
-	return common.Fit(st.Footer.Status.Render(strings.Join(texts, " ")), width)
+	return Fit(st.Footer.Status.Render(strings.Join(texts, " ")), width)
 }

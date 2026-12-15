@@ -2,11 +2,12 @@ package tui
 
 import (
 	"context"
-	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 )
 
 func TestDefaultFilesWalkFallback(t *testing.T) {

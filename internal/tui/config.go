@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 

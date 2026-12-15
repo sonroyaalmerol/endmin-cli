@@ -7,8 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
 )
 
 const (
@@ -22,7 +20,7 @@ const (
 	permissionID   = "permission:"
 )
 
-type selectorItem = dialog.Item
+type selectorItem = DialogItem
 
 type pickState struct {
 	onPick func(selectorItem) tea.Cmd
@@ -58,16 +56,16 @@ type configResultMsg struct {
 }
 
 func selectorItemsFromStrings(values []string) []selectorItem {
-	return dialog.ItemsFromStrings(values)
+	return DialogItemsFromStrings(values)
 }
 
-func (a *ui) topSelector() *dialog.Selector {
-	sel, _ := a.overlay.Top().(*dialog.Selector)
+func (a *ui) topSelector() *Selector {
+	sel, _ := a.overlay.Top().(*Selector)
 	return sel
 }
 
-func (a *ui) selectorByID(id string) *dialog.Selector {
-	sel, _ := a.overlay.Get(id).(*dialog.Selector)
+func (a *ui) selectorByID(id string) *Selector {
+	sel, _ := a.overlay.Get(id).(*Selector)
 	return sel
 }
 
@@ -103,7 +101,7 @@ func (a *ui) chooseDialog(id, title string, items []selectorItem, filter, keep b
 	}
 	a.overlay.Clear()
 	a.pick = pickState{onPick: onPick, keep: keep}
-	a.overlay.Push(dialog.NewSelector(&a.st, id, title, items, filter))
+	a.overlay.Push(NewSelector(&a.st, id, title, items, filter))
 }
 
 func (a *ui) ask(prompt string, secret bool, initial string, onSubmit func(string) tea.Cmd) {
@@ -118,7 +116,7 @@ func (a *ui) openAsk(state askState, initial string) tea.Cmd {
 	a.overlay.Clear()
 	a.pick = pickState{}
 	a.askSpec = askHooks{draft: a.ed.value(), onSubmit: state.onSubmit, onCancel: state.onCancel}
-	d := dialog.NewAsk(&a.st, dialogAsk, state.prompt, state.secret)
+	d := NewAsk(&a.st, dialogAsk, state.prompt, state.secret)
 	d.Doc = state.doc
 	d.Hint = state.hint
 	d.Validate = state.validate
@@ -161,9 +159,9 @@ func (a *ui) restoreAfterAsk(draft string) {
 	a.comp.close()
 }
 
-func (a *ui) dialogKey(top dialog.Dialog, msg tea.KeyPressMsg) tea.Cmd {
+func (a *ui) dialogKey(top Dialog, msg tea.KeyPressMsg) tea.Cmd {
 	km := a.keys
-	if sel, ok := top.(*dialog.Selector); ok {
+	if sel, ok := top.(*Selector); ok {
 		if key.Matches(msg, km.Dialog.Save) && (sel.ID() == dialogModel || sel.ID() == dialogEffort) {
 			return a.saveSelectorDefault()
 		}
@@ -198,7 +196,7 @@ func (a *ui) dialogKey(top dialog.Dialog, msg tea.KeyPressMsg) tea.Cmd {
 		return a.applyDialogAction(top, a.overlay.HandleMsg(msg))
 	}
 	action := top.HandleMsg(msg)
-	if _, ok := action.(dialog.ActionNone); ok {
+	if _, ok := action.(ActionNone); ok {
 		if key.Matches(msg, km.Dialog.Select, km.Dialog.Cancel) {
 			return nil
 		}
@@ -209,21 +207,21 @@ func (a *ui) dialogKey(top dialog.Dialog, msg tea.KeyPressMsg) tea.Cmd {
 	return a.applyDialogAction(top, action)
 }
 
-func (a *ui) applyDialogAction(closed dialog.Dialog, action dialog.Action) tea.Cmd {
+func (a *ui) applyDialogAction(closed Dialog, action DialogAction) tea.Cmd {
 	switch value := action.(type) {
-	case dialog.ActionClose:
+	case ActionClose:
 		return a.closedDialog(closed)
-	case dialog.ActionSelect:
+	case ActionSelect:
 		return a.selectedDialog(closed, value)
-	case dialog.ActionAnswer:
+	case ActionAnswer:
 		return a.answeredDialog(value)
-	case dialog.ActionCmd:
+	case ActionCmd:
 		return value.Cmd
 	}
 	return nil
 }
 
-func (a *ui) closedDialog(closed dialog.Dialog) tea.Cmd {
+func (a *ui) closedDialog(closed Dialog) tea.Cmd {
 	id := closed.ID()
 	switch {
 	case strings.HasPrefix(id, permissionID):
@@ -253,7 +251,7 @@ func (a *ui) closedDialog(closed dialog.Dialog) tea.Cmd {
 	}
 }
 
-func (a *ui) selectedDialog(closed dialog.Dialog, action dialog.ActionSelect) tea.Cmd {
+func (a *ui) selectedDialog(closed Dialog, action ActionSelect) tea.Cmd {
 	id := closed.ID()
 	switch {
 	case strings.HasPrefix(id, permissionID):
@@ -288,7 +286,7 @@ func (a *ui) selectedDialog(closed dialog.Dialog, action dialog.ActionSelect) te
 	case id == dialogResume:
 		a.removeDialog(id)
 		a.pick = pickState{}
-		sel, _ := closed.(*dialog.Selector)
+		sel, _ := closed.(*Selector)
 		item, ok := sel.Selected()
 		if !ok {
 			return nil
@@ -303,13 +301,13 @@ func (a *ui) selectedDialog(closed dialog.Dialog, action dialog.ActionSelect) te
 		}
 		return cmd
 	}
-	sel, ok := closed.(*dialog.Selector)
+	sel, ok := closed.(*Selector)
 	if !ok {
 		return nil
 	}
 	item, has := sel.Selected()
 	if !has {
-		item = dialog.Item{ID: action.Value}
+		item = DialogItem{ID: action.Value}
 	}
 	onPick := a.pick.onPick
 	keep := a.pick.keep
@@ -323,7 +321,7 @@ func (a *ui) selectedDialog(closed dialog.Dialog, action dialog.ActionSelect) te
 	return onPick(item)
 }
 
-func (a *ui) answeredDialog(action dialog.ActionAnswer) tea.Cmd {
+func (a *ui) answeredDialog(action ActionAnswer) tea.Cmd {
 	switch action.ID {
 	case dialogAsk:
 		if action.Cancel {
@@ -443,7 +441,7 @@ func promoteModel(list []string, id string) []string {
 }
 
 func (a *ui) openModelSelector() {
-	sel := dialog.NewSelector(&a.st, dialogModel, modelSelectorTitle, a.modelSelectorItems(), true)
+	sel := NewSelector(&a.st, dialogModel, modelSelectorTitle, a.modelSelectorItems(), true)
 	a.overlay.Push(sel)
 	sel.SetHint(modelSelectorHint)
 	sel.SetEmpty(a.modelSelectorEmpty())
@@ -474,7 +472,7 @@ func (a *ui) effortChoices() []string {
 
 func (a *ui) openEffortSelector() {
 	items := selectorItemsFromStrings(a.effortChoices())
-	sel := dialog.NewSelector(&a.st, dialogEffort, "Thinking", items, false)
+	sel := NewSelector(&a.st, dialogEffort, "Thinking", items, false)
 	a.overlay.Push(sel)
 	sel.SetCursorID(a.effort)
 }
@@ -528,7 +526,7 @@ func (a *ui) showPermission(prompt permissionPromptData) {
 		items = append(items, selectorItem{ID: option.OptionID, Label: option.Name, Detail: option.Kind})
 	}
 	a.permPrompt = &prompt
-	a.overlay.Push(dialog.NewSelector(&a.st, permissionID+prompt.RequestID, chat.ToolTitle(prompt.ToolCall), items, false))
+	a.overlay.Push(NewSelector(&a.st, permissionID+prompt.RequestID, ToolTitle(prompt.ToolCall), items, false))
 }
 
 func (a *ui) rejectPermission(id string) tea.Cmd {
@@ -601,11 +599,11 @@ func (a *ui) showUIRequest(request uiRequestData) {
 		a.uiDraft = a.ed.value()
 		a.ed.setValue(request.Content)
 		a.refreshCompletion()
-		p := dialog.NewPrompt(&a.st, id, request.Title)
+		p := NewPrompt(&a.st, id, request.Title)
 		p.Value = a.ed.value
 		a.overlay.Push(p)
 	default:
-		a.overlay.Push(dialog.NewSelector(&a.st, id, request.Title, selectorItemsFromStrings(request.Options), false))
+		a.overlay.Push(NewSelector(&a.st, id, request.Title, selectorItemsFromStrings(request.Options), false))
 	}
 }
 

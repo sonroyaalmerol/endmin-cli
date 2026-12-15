@@ -9,8 +9,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 )
 
 func bodyToolCall(id, title string) core.Event {
@@ -34,11 +32,11 @@ func clickCell(t *testing.T, m Model, x, y int) Model {
 	return step(t, m, tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
 }
 
-func toolItems(t *testing.T, m Model) []*chat.ToolItem {
+func toolItems(t *testing.T, m Model) []*ToolItem {
 	t.Helper()
-	out := make([]*chat.ToolItem, 0, 2)
+	out := make([]*ToolItem, 0, 2)
 	for _, item := range m.tr.Items() {
-		if tool, ok := item.(*chat.ToolItem); ok {
+		if tool, ok := item.(*ToolItem); ok {
 			out = append(out, tool)
 		}
 	}
@@ -51,7 +49,7 @@ func TestCtrlOExpandsSettledTools(t *testing.T) {
 	m = step(t, m, eventMsg{ev: bodyToolCall("call-1", "first tool")})
 	m = step(t, m, eventMsg{ev: bodyToolCall("call-2", "second tool")})
 	resizeApp(m, goldenSize{W: 100, H: 40})
-	collapsed := common.VisualRows(stripped(m.tr.RenderAll(m.width)), m.width)
+	collapsed := VisualRows(stripped(m.tr.RenderAll(m.width)), m.width)
 	if !strings.Contains(stripped(m.tr.RenderAll(m.width)), "more lines") {
 		t.Fatalf("render = %q", stripped(m.tr.RenderAll(m.width)))
 	}
@@ -60,7 +58,7 @@ func TestCtrlOExpandsSettledTools(t *testing.T) {
 	if strings.Contains(expanded, "more lines") {
 		t.Fatalf("render = %q, want the expanded bodies", expanded)
 	}
-	if common.VisualRows(expanded, m.width) <= collapsed {
+	if VisualRows(expanded, m.width) <= collapsed {
 		t.Fatal("ctrl+o did not grow the transcript")
 	}
 	for _, tool := range toolItems(t, m) {
@@ -216,13 +214,13 @@ func TestCtrlOExpandsHorizontallyClippedTools(t *testing.T) {
 			if !strings.Contains(collapsed, "ctrl+o") {
 				t.Fatalf("render = %q, want an expand hint", collapsed)
 			}
-			rows := common.VisualRows(collapsed, m.width)
+			rows := VisualRows(collapsed, m.width)
 			m = step(t, m, ctrlKey('o'))
 			expanded := stripped(m.tr.RenderAll(m.width))
 			if strings.Contains(expanded, "ctrl+o") {
 				t.Fatalf("render = %q, want the expanded body", expanded)
 			}
-			if common.VisualRows(expanded, m.width) <= rows {
+			if VisualRows(expanded, m.width) <= rows {
 				t.Fatal("ctrl+o did not grow the transcript")
 			}
 			for _, tool := range toolItems(t, m) {

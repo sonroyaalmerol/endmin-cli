@@ -13,10 +13,6 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 const (
@@ -119,23 +115,23 @@ type sessionState struct {
 
 type ui struct {
 	opts   Options
-	st     styles.Styles
+	st     Styles
 	keys   KeyMap
 	width  int
 	height int
-	lay    common.Layout
+	lay    Layout
 	level  int
 	viewH  int
 	top    int
 	total  int
 	follow bool
 
-	tr          *chat.Chat
-	common      *common.Common
-	md          *common.Markdown
+	tr          *Chat
+	common      *Common
+	md          *Markdown
 	ed          editor
 	comp        *completer
-	overlay     dialog.Overlay
+	overlay     Overlay
 	pick        pickState
 	askSpec     askHooks
 	permPrompt  *permissionPromptData
@@ -174,12 +170,12 @@ type ui struct {
 func New(ctx context.Context, opts Options) Model {
 	a := &ui{
 		opts:          opts,
-		st:            styles.New(),
+		st:            NewStyles(),
 		keys:          DefaultKeyMap(),
-		width:         styles.DefaultWidth,
-		height:        styles.DefaultHeight,
+		width:         DefaultWidth,
+		height:        DefaultHeight,
 		follow:        true,
-		lay:           common.NewLayout(styles.DefaultWidth, styles.DefaultHeight),
+		lay:           NewLayout(DefaultWidth, DefaultHeight),
 		model:         opts.Model,
 		primary:       opts.Model,
 		effort:        opts.Effort,
@@ -220,9 +216,9 @@ func New(ctx context.Context, opts Options) Model {
 		a.driver = a.settingValue("driver")
 	}
 	a.mouse = a.settingValue("tui.mouse") != "off"
-	a.common = &common.Common{Styles: &a.st, Cwd: a.opts.Cwd, Home: a.opts.Home}
-	a.md = common.NewMarkdown(a.st)
-	a.tr = chat.New(a.common)
+	a.common = &Common{Styles: &a.st, Cwd: a.opts.Cwd, Home: a.opts.Home}
+	a.md = NewMarkdown(a.st)
+	a.tr = NewChat(a.common)
 	a.tr.SetOptions(a.expandTools, a.hideThink)
 	a.tr.SetModelContext(a.model, a.primary, a.driver)
 	a.ed = newEditor(a.width, a.st)
@@ -241,8 +237,8 @@ func Run(ctx context.Context, opts Options, in io.Reader, out io.Writer) error {
 	final, err := program.Run()
 	if done, ok := final.(Model); ok {
 		done.shutdown()
-		width := common.WidthOr(done.width)
-		if text := common.FitBlock(done.tr.RenderAll(width), width); text != "" {
+		width := WidthOr(done.width)
+		if text := FitBlock(done.tr.RenderAll(width), width); text != "" {
 			if _, writeErr := io.WriteString(out, text+"\n"); writeErr != nil {
 				err = writeErr
 			}
@@ -283,7 +279,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.ui.resize(msg.Width)
 		m.ui.height = msg.Height
-		m.ui.lay = common.NewLayout(msg.Width, msg.Height)
+		m.ui.lay = NewLayout(msg.Width, msg.Height)
 		m.ui.clearSelection()
 		return m, nil
 	case tea.KeyPressMsg:

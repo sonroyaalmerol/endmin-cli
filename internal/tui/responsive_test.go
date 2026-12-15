@@ -7,9 +7,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 func resizeApp(m Model, size goldenSize) {
@@ -91,13 +88,13 @@ func TestWorkingRuleFitsTheLayout(t *testing.T) {
 
 func TestRuleFitsAtMinimumWidth(t *testing.T) {
 	m, _, _ := newTestApp(t)
-	m.resize(styles.MinWidth)
+	m.resize(MinWidth)
 	m.lay = testLayout(20, 20)
 	m.now = func() time.Time { return time.Unix(1700000000, 0) }
 	m.startPend = true
 	m.workStart = m.now().Add(-59 * time.Second)
-	assertFits(t, "rule-min", m.rule(), styles.MinWidth)
-	assertFits(t, "plain-rule-min", m.plainRule(), styles.MinWidth)
+	assertFits(t, "rule-min", m.rule(), MinWidth)
+	assertFits(t, "plain-rule-min", m.plainRule(), MinWidth)
 }
 
 func TestQueuedViewFitsTheLayout(t *testing.T) {
@@ -134,18 +131,18 @@ func TestCompleterFitsTheLayout(t *testing.T) {
 	c := newCompleter(commandList())
 	c.update("/", 1)
 	for _, size := range goldenSizes {
-		out := c.view(testLayout(size.W, size.H), newStyles(), styles.CompleterMaxRows)
+		out := c.view(testLayout(size.W, size.H), newStyles(), CompleterMaxRows)
 		assertFits(t, "completer", out, size.W)
 	}
 }
 
 func TestHeaderHintsCollapseAtFortyColumns(t *testing.T) {
-	full := common.Hints(120, " · ", "esc interrupt", "ctrl+c clear/exit", "/ commands", "@ files", "ctrl+l model", "shift+tab effort", "ctrl+o tools")
+	full := Hints(120, " · ", "esc interrupt", "ctrl+c clear/exit", "/ commands", "@ files", "ctrl+l model", "shift+tab effort", "ctrl+o tools")
 	if !strings.Contains(full, "ctrl+o tools") {
 		t.Fatalf("wide hints = %q", full)
 	}
-	narrow := common.Hints(40, " · ", "esc interrupt", "ctrl+c clear/exit", "/ commands", "@ files", "ctrl+l model", "shift+tab effort", "ctrl+o tools")
-	if got := common.VisualRows(narrow, 40); got != 1 {
+	narrow := Hints(40, " · ", "esc interrupt", "ctrl+c clear/exit", "/ commands", "@ files", "ctrl+l model", "shift+tab effort", "ctrl+o tools")
+	if got := VisualRows(narrow, 40); got != 1 {
 		t.Fatalf("narrow hints rows = %d", got)
 	}
 	if strings.Contains(narrow, "ctrl+o tools") {

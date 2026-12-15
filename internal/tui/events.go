@@ -7,10 +7,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
 )
 
-func applyEvent(c *chat.Chat, ev core.Event) bool {
+func applyEvent(c *Chat, ev core.Event) bool {
 	data := decode(ev)
 	switch ev.Type {
 	case eventMessageChunk:
@@ -124,7 +123,7 @@ func agentNotice(label string, value agentFallbackData) string {
 
 func policyNotice(value policyViolationData) string {
 	text := "policy violation"
-	if title := chat.ToolTitle(value.ToolCall); title != "" {
+	if title := ToolTitle(value.ToolCall); title != "" {
 		text += ": " + title
 	}
 	if value.Reason != "" {

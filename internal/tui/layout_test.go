@@ -2,8 +2,6 @@ package tui
 
 import (
 	"testing"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
 )
 
 func TestVisualRows(t *testing.T) {
@@ -26,7 +24,7 @@ func TestVisualRows(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := common.VisualRows(tc.text, tc.width); got != tc.want {
+			if got := VisualRows(tc.text, tc.width); got != tc.want {
 				t.Fatalf("common.VisualRows(%q, %d) = %d, want %d", tc.text, tc.width, got, tc.want)
 			}
 		})

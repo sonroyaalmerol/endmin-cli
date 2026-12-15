@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
 )
 
 func budgetApp(t *testing.T, size goldenSize) Model {
@@ -32,7 +30,7 @@ func assertFrameBudget(t *testing.T, m Model, size goldenSize) {
 	m.relayout()
 	content := m.View().Content
 	assertFits(t, "frame", content, size.W)
-	if rows := common.VisualRows(content, size.W); rows > size.H {
+	if rows := VisualRows(content, size.W); rows > size.H {
 		t.Fatalf("frame rows = %d, want <= %d", rows, size.H)
 	}
 	if !strings.Contains(stripped(content), "Streaming the answer") {
@@ -65,7 +63,7 @@ func TestFrameBudgetShrinksEditorWhenShort(t *testing.T) {
 	m.height = 8
 	m.relayout()
 	content := m.View().Content
-	if rows := common.VisualRows(content, 40); rows > 8 {
+	if rows := VisualRows(content, 40); rows > 8 {
 		t.Fatalf("short frame rows = %d, want <= 8", rows)
 	}
 	assertFits(t, "short-frame", content, 40)
@@ -92,7 +90,7 @@ func TestFrameBudgetCollapsesQueued(t *testing.T) {
 
 func TestDialogFrameFitsAtGoldenSizes(t *testing.T) {
 	m, _, _ := newTestApp(t)
-	sel := dialog.NewSelector(&m.ui.st, "budget", "Models", selectorItemsFromStrings([]string{"alpha", "beta"}), false)
+	sel := NewSelector(&m.ui.st, "budget", "Models", selectorItemsFromStrings([]string{"alpha", "beta"}), false)
 	for _, size := range goldenSizes {
 		m.resize(size.W)
 		m.height = size.H

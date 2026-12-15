@@ -19,7 +19,7 @@ import (
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui"
+	tuipkg "github.com/sonroyaalmerol/endmin-cli/internal/tui"
 )
 
 var version = "dev"
@@ -360,8 +360,8 @@ func runTUI(ctx context.Context, c *core.Core, store *settings.Store, agentDir, 
 	}
 	secret := strings.TrimSpace(os.Getenv("ENDMIN_ANTIGRAVITY_CLIENT_SECRET"))
 	service := settings.NewConfigService(store, agentDir, home, settings.NewAgySource(clientID, secret, agyPath))
-	return tui.Run(ctx, tui.Options{
-		Backend:  tui.CoreBackend(c),
+	return tuipkg.Run(ctx, tuipkg.Options{
+		Backend:  tuipkg.CoreBackend(c),
 		Cwd:      cwd,
 		AddDirs:  addDirs,
 		Model:    model,

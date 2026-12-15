@@ -13,11 +13,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/chat"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 func stripped(s string) string {
@@ -47,22 +42,22 @@ type renderOpts struct {
 }
 
 type testChat struct {
-	*chat.Chat
+	*Chat
 	width int
 	ctx   restoreContext
 }
 
-func newTestCommon() *common.Common {
+func newTestCommon() *Common {
 	st := newStyles()
-	return &common.Common{Styles: &st}
+	return &Common{Styles: &st}
 }
 
 func newTestTranscript() *testChat {
 	shared := newTestCommon()
 	return &testChat{
-		Chat:  chat.New(shared),
+		Chat:  NewChat(shared),
 		width: 80,
-		ctx:   restoreContext{common: shared, md: common.NewMarkdown(*shared.Styles)},
+		ctx:   restoreContext{common: shared, md: NewMarkdown(*shared.Styles)},
 	}
 }
 
@@ -89,7 +84,7 @@ func (t *testChat) render() string {
 	return t.Chat.Render(t.width)
 }
 
-func (t *testChat) commit() (string, []list.Item, bool) {
+func (t *testChat) commit() (string, []ListItem, bool) {
 	items := t.Chat.Settle()
 	if items == nil {
 		return "", nil, false
@@ -102,7 +97,7 @@ func (t *testChat) commitPrefix() (string, bool) {
 	return text, ok && text != ""
 }
 
-func (t *testChat) commitAll() (string, []list.Item, bool) {
+func (t *testChat) commitAll() (string, []ListItem, bool) {
 	items := t.Chat.SettleAll()
 	if items == nil {
 		return "", nil, false
@@ -122,7 +117,7 @@ func (t *testChat) pushBanner(name string) {
 	t.Chat.PushBanner(name)
 }
 
-func (t *testChat) restoreItem(saved savedBlock) list.Item {
+func (t *testChat) restoreItem(saved savedBlock) ListItem {
 	return t.ctx.item(saved)
 }
 
@@ -150,7 +145,7 @@ func (t *testChat) len() int {
 	return t.Chat.Len()
 }
 
-func (t *testChat) items() []list.Item {
+func (t *testChat) items() []ListItem {
 	return t.Chat.Items()
 }
 
@@ -580,9 +575,9 @@ func TestTranscriptToolPanelLinesFitWidth(t *testing.T) {
 
 func TestTranscriptToolPanelNeutralBackground(t *testing.T) {
 	st := newStyles()
-	panelPrefix, _ := common.BgCodes(st.Tool.Panel)
-	successPrefix, _ := common.BgCodes(lipgloss.NewStyle().Background(lipgloss.Color(styles.HexToolSuccessBg)))
-	errorPrefix, _ := common.BgCodes(lipgloss.NewStyle().Background(lipgloss.Color(styles.HexToolErrorBg)))
+	panelPrefix, _ := BgCodes(st.Tool.Panel)
+	successPrefix, _ := BgCodes(lipgloss.NewStyle().Background(lipgloss.Color(HexToolSuccessBg)))
+	errorPrefix, _ := BgCodes(lipgloss.NewStyle().Background(lipgloss.Color(HexToolErrorBg)))
 	for _, status := range []string{acp.ToolStatusPending, acp.ToolStatusCompleted, acp.ToolStatusFailed} {
 		tr := newTestTranscript()
 		tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "1", Title: "Run mcp_fs_read_file", Status: status, RawOutput: json.RawMessage(`{"output":"body"}`)}))
@@ -602,7 +597,7 @@ func TestTranscriptRunningToolShowsSpinner(t *testing.T) {
 	tr.setOptions(renderOpts{now: now})
 	tr.apply(toolEvent(acp.ToolCallUpdate{ToolCallID: "1", Title: "Run mcp_workflow_workflow_read", Status: acp.ToolStatusInProgress, RawInput: json.RawMessage(`{"path":"README.md"}`)}))
 	got := stripped(tr.render())
-	if !strings.Contains(got, anim.Frame(now)+" workflow_read") {
+	if !strings.Contains(got, SpinnerFrame(now)+" workflow_read") {
 		t.Fatalf("render = %q", got)
 	}
 	if !strings.Contains(got, "README.md") {
@@ -885,24 +880,24 @@ func TestTranscriptBannerStartsLabelGroup(t *testing.T) {
 	}
 }
 
-func itemFinal(item list.Item) bool {
-	final, ok := item.(chat.Finalizable)
+func itemFinal(item ListItem) bool {
+	final, ok := item.(Finalizable)
 	return ok && final.Final()
 }
 
-func setFinal(item list.Item, value bool) {
-	if final, ok := item.(chat.Finalizable); ok {
+func setFinal(item ListItem, value bool) {
+	if final, ok := item.(Finalizable); ok {
 		final.SetFinal(value)
 	}
 }
 
-func setShown(item list.Item, shown int) {
+func setShown(item ListItem, shown int) {
 	if shower, ok := item.(interface{ SetShown(int) }); ok {
 		shower.SetShown(shown)
 	}
 }
 
-func toolID(item list.Item) string {
+func toolID(item ListItem) string {
 	if accessor, ok := item.(itemToolAccessor); ok {
 		return accessor.Tool().ToolCallID
 	}

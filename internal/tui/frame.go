@@ -10,27 +10,21 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/anim"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/common"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/dialog"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/list"
-	"github.com/sonroyaalmerol/endmin-cli/internal/tui/styles"
 )
 
 func (a *ui) header() string {
 	lay := a.lay
 	content := lay.Content()
 	lines := []string{
-		a.st.Base.Accent.Render(common.Fit("endmin "+a.headerVersion(), content)),
-		a.st.Base.Dim.Render(common.Hints(content, " · ", "esc interrupt", "ctrl+c clear/exit", "/ commands", "@ files", "ctrl+l model", "shift+tab effort", "ctrl+o tools")),
+		a.st.Base.Accent.Render(Fit("endmin "+a.headerVersion(), content)),
+		a.st.Base.Dim.Render(Hints(content, " · ", "esc interrupt", "ctrl+c clear/exit", "/ commands", "@ files", "ctrl+l model", "shift+tab effort", "ctrl+o tools")),
 	}
 	if a.opts.Config != nil {
 		line := "settings " + filepath.Join(a.opts.AgentDir, "settings.db")
 		if a.opts.AgentDir == "" {
 			line = "settings"
 		}
-		lines = append(lines, a.st.Base.Dim.Render(common.Fit(line, content)))
+		lines = append(lines, a.st.Base.Dim.Render(Fit(line, content)))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -43,19 +37,19 @@ func (a *ui) headerVersion() string {
 }
 
 func (a *ui) relayout() {
-	a.lay = common.NewLayout(a.width, a.height)
+	a.lay = NewLayout(a.width, a.height)
 	a.tr.SetHeader(a.header())
 	level := 0
 	for level < maxChromeLevel {
-		if a.height-rowsOf(a.chrome(level), a.width)-1 >= styles.LiveMinRows {
+		if a.height-rowsOf(a.chrome(level), a.width)-1 >= LiveMinRows {
 			break
 		}
 		level++
 	}
 	a.level = level
 	chromeRows := rowsOf(a.chrome(level), a.width)
-	a.viewH = max(styles.LiveMinRows, a.height-chromeRows-1)
-	editorRows := styles.EditorMaxRows
+	a.viewH = max(LiveMinRows, a.height-chromeRows-1)
+	editorRows := EditorMaxRows
 	if level >= 3 {
 		editorRows = 1
 	}
@@ -79,7 +73,7 @@ func (a *ui) resize(width int) {
 		return
 	}
 	a.width = width
-	a.lay = common.NewLayout(width, a.height)
+	a.lay = NewLayout(width, a.height)
 }
 
 func (a *ui) commitCmd() tea.Cmd {
@@ -90,7 +84,7 @@ func (a *ui) commitCmd() tea.Cmd {
 	if last := lastAssistantText(items); last != "" {
 		a.lastAssistant = last
 	}
-	persisted := make([]list.Item, 0, len(items))
+	persisted := make([]ListItem, 0, len(items))
 	for _, item := range items {
 		if itemKind(item) == kindHeader {
 			continue
@@ -107,7 +101,7 @@ func (a *ui) commitCmd() tea.Cmd {
 
 func (a *ui) view() string {
 	rows, _, _ := a.tr.RenderView(a.width, a.viewportTop(), a.viewH)
-	lines := common.WrapRows(rows, a.width)
+	lines := WrapRows(rows, a.width)
 	for len(lines) < a.viewH {
 		lines = append(lines, "")
 	}
@@ -368,7 +362,7 @@ const (
 
 func (a *ui) chrome(level int) []string {
 	parts := make([]string, 0, 10)
-	if widget := common.FitBlock(a.widgetView(), a.width); widget != "" {
+	if widget := FitBlock(a.widgetView(), a.width); widget != "" {
 		parts = append(parts, widget)
 	}
 	queued := ""
@@ -377,23 +371,23 @@ func (a *ui) chrome(level int) []string {
 	} else {
 		queued = a.queuedView()
 	}
-	if queued = common.FitBlock(queued, a.width); queued != "" {
+	if queued = FitBlock(queued, a.width); queued != "" {
 		parts = append(parts, queued)
 	}
 	top := a.overlay.Top()
 	if top != nil {
-		parts = append(parts, common.FitBlock(top.Render(a.width), a.width))
-		if _, ok := top.(*dialog.Selector); !ok {
-			if list := common.FitBlock(a.completerView(level), a.width); list != "" {
+		parts = append(parts, FitBlock(top.Render(a.width), a.width))
+		if _, ok := top.(*Selector); !ok {
+			if list := FitBlock(a.completerView(level), a.width); list != "" {
 				parts = append(parts, list)
 			}
-			parts = append(parts, a.rule(), common.FitBlock(a.ed.view(a.st, a.effort), a.width), a.plainRule())
+			parts = append(parts, a.rule(), FitBlock(a.ed.view(a.st, a.effort), a.width), a.plainRule())
 		}
 	} else {
-		if list := common.FitBlock(a.completerView(level), a.width); list != "" {
+		if list := FitBlock(a.completerView(level), a.width); list != "" {
 			parts = append(parts, list)
 		}
-		parts = append(parts, a.rule(), common.FitBlock(a.ed.view(a.st, a.effort), a.width), a.plainRule())
+		parts = append(parts, a.rule(), FitBlock(a.ed.view(a.st, a.effort), a.width), a.plainRule())
 	}
 	lay := a.lay
 	if level >= maxChromeLevel {
@@ -401,7 +395,7 @@ func (a *ui) chrome(level int) []string {
 	}
 	footer := a.footerState()
 	footer.hideStatus = level >= maxChromeLevel
-	parts = append(parts, common.FitBlock(footer.render(lay, a.st), a.width))
+	parts = append(parts, FitBlock(footer.render(lay, a.st), a.width))
 	return parts
 }
 
@@ -409,7 +403,7 @@ func (a *ui) completerView(level int) string {
 	if level >= 2 || !a.comp.active() {
 		return ""
 	}
-	rows := styles.CompleterMaxRows
+	rows := CompleterMaxRows
 	if level == 1 {
 		rows = 1
 	}
@@ -456,7 +450,7 @@ func (a *ui) queuedSummary() string {
 	if followUp > 0 {
 		line += fmt.Sprintf(" · %d follow-up", followUp)
 	}
-	return common.Indent(a.st.Base.Dim.Render(common.Fit(line, a.lay.Content())), styles.Gutter)
+	return Indent(a.st.Base.Dim.Render(Fit(line, a.lay.Content())), Gutter)
 }
 
 func rowsOf(parts []string, width int) int {
@@ -465,7 +459,7 @@ func rowsOf(parts []string, width int) int {
 		if part == "" {
 			continue
 		}
-		rows += common.VisualRows(part, width)
+		rows += VisualRows(part, width)
 	}
 	return rows
 }
@@ -479,7 +473,7 @@ func (a *ui) rule() string {
 	labels := make([]string, 0, 4)
 	if a.working() {
 		now := a.currentTime()
-		frame = anim.Frame(now)
+		frame = SpinnerFrame(now)
 		elapsed := int(now.Sub(a.workStart) / time.Second)
 		if elapsed < 0 {
 			elapsed = 0
@@ -542,11 +536,11 @@ func (a *ui) queuedView() string {
 		if item.kind == pendingFollow {
 			label = "Follow-up"
 		}
-		line := a.st.Base.Dim.Render(common.Fit("↳ "+label+": "+item.text, content))
-		lines = append(lines, common.Indent(line, styles.Gutter))
+		line := a.st.Base.Dim.Render(Fit("↳ "+label+": "+item.text, content))
+		lines = append(lines, Indent(line, Gutter))
 	}
 	if more > 0 {
-		lines = append(lines, common.Indent(a.st.Base.Dim.Render(fmt.Sprintf("↳ +%d more", more)), styles.Gutter))
+		lines = append(lines, Indent(a.st.Base.Dim.Render(fmt.Sprintf("↳ +%d more", more)), Gutter))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -564,7 +558,7 @@ func (a *ui) widgetView() string {
 	lines := make([]string, 0, len(keys))
 	for _, key := range keys {
 		for _, line := range a.widgets[key] {
-			lines = append(lines, common.Indent(a.st.Base.Dim.Render(common.Fit(line, content)), styles.Gutter))
+			lines = append(lines, Indent(a.st.Base.Dim.Render(Fit(line, content)), Gutter))
 		}
 	}
 	return strings.Join(lines, "\n")
