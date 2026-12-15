@@ -88,6 +88,9 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 		executor.ControlDir = filepath.Join(deps.AgentDir, "ssh")
 	}
 	options := toolkit.Options{Blocked: blocked}
+	if deps.Host != nil {
+		executor.Approver = deps.Host
+	}
 	if deps.Vault != nil {
 		options.Redact = deps.Vault.Redact
 	}

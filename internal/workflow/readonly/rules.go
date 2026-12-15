@@ -476,7 +476,11 @@ var rules = map[string]rule{
 	"mdadm": require("--detail", "-D", "--examine", "-E", "--query", "-Q"), "zpool": subcommands([]string{"status", "list", "iostat", "get", "history"}, nil, nil),
 	"zfs": subcommands([]string{"list", "get"}, nil, nil), "pvs": anyArgs, "vgs": anyArgs, "lvs": anyArgs, "pvdisplay": anyArgs, "vgdisplay": anyArgs, "lvdisplay": anyArgs,
 	// The network.
-	"ss": anyArgs, "netstat": anyArgs, "ip": ipRule, "ping": require("-c"), "traceroute": anyArgs, "tracepath": anyArgs, "mtr": require("--report", "-r"),
+	// FreeBSD, OPNsense and pfSense.
+	"sockstat": anyArgs, "kldstat": anyArgs, "freebsd-version": anyArgs, "opnsense-version": anyArgs, "ifconfig": ifconfigRule, "pfctl": pfctlRule, "sysrc": sysrcRule,
+	"arp": onlyFlags("-a", "-n", "-an"), "ndp": onlyFlags("-a", "-n", "-an"), "service": serviceRule, "configctl": serviceRule,
+	"pkg": subcommands([]string{"info", "version", "query", "search", "stats", "which"}, nil, nil),
+	"ss":  anyArgs, "netstat": anyArgs, "ip": ipRule, "ping": require("-c"), "traceroute": anyArgs, "tracepath": anyArgs, "mtr": require("--report", "-r"),
 	"dig": anyArgs, "nslookup": anyArgs, "host": anyArgs, "getent": anyArgs, "whois": anyArgs, "curl": curlRule, "ethtool": refuse("-s", "--change", "-K", "--features", "--offload", "-A", "--pause", "-C", "--coalesce", "-G", "--set-ring", "-L", "--set-channels", "-E", "--change-eeprom", "-f", "--flash", "-r", "--negotiate", "-p", "--identify", "-t", "--test", "--reset", "-W", "--set-dump"),
 	"iptables": iptablesRule, "ip6tables": iptablesRule, "nft": subcommands([]string{"list"}, []string{"-f", "--file"}, nil), "ufw": subcommands([]string{"status", "show", "app"}, nil, nil),
 	"openssl": all(refuse("-out", "-keyout"), subcommands([]string{"x509", "s_client", "version", "verify", "ciphers", "crl", "asn1parse"}, nil, nil)),
@@ -494,4 +498,75 @@ var rules = map[string]rule{
 		"remote": subcommands([]string{"show", "get-url"}, nil, nil),
 	}),
 	"aws": all(cloudSecrets, cloudRule("describe", "list", "get")), "gcloud": all(cloudSecrets, cloudRule("list", "describe")), "az": all(cloudSecrets, cloudRule("list", "show")),
+}
+
+func onlyFlags(allowed ...string) rule {
+	return func(args []string) error {
+		for _, arg := range args {
+			if !slices.Contains(allowed, arg) {
+				return fmt.Errorf("%q could change the system; only %s are allowed", arg, strings.Join(allowed, " "))
+			}
+		}
+		return nil
+	}
+}
+
+// ifconfig shows an interface when given only its name; anything after the
+// name configures it.
+func ifconfigRule(args []string) error {
+	names := 0
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			if !slices.Contains([]string{"-a", "-l", "-m", "-v", "-s", "-g"}, arg) {
+				return fmt.Errorf("%s is not allowed here", arg)
+			}
+			continue
+		}
+		names++
+	}
+	if names > 1 {
+		return fmt.Errorf("more than an interface name would configure it")
+	}
+	return nil
+}
+
+// pfctl reads only with -s; every other action loads, flushes or kills.
+func pfctlRule(args []string) error {
+	shows := false
+	for i := 0; i < len(args); i++ {
+		switch arg := args[i]; {
+		case arg == "-s" || arg == "-a" || arg == "-i":
+			shows = shows || arg == "-s"
+			i++
+		case strings.HasPrefix(arg, "-s"):
+			shows = true
+		case slices.Contains([]string{"-v", "-vv", "-q", "-n", "-r"}, arg):
+		default:
+			return fmt.Errorf("%s could change the firewall; only pfctl -s is read-only", arg)
+		}
+	}
+	if !shows {
+		return fmt.Errorf("only pfctl -s is read-only")
+	}
+	return nil
+}
+
+func sysrcRule(args []string) error {
+	for _, arg := range args {
+		if strings.Contains(arg, "=") || strings.HasPrefix(arg, "-x") {
+			return fmt.Errorf("%s would change rc.conf", arg)
+		}
+	}
+	return nil
+}
+
+// serviceRule allows service NAME status and lists of services.
+func serviceRule(args []string) error {
+	if len(args) == 1 && slices.Contains([]string{"-e", "-l", "--status-all"}, args[0]) {
+		return nil
+	}
+	if len(args) == 2 && slices.Contains([]string{"status", "onestatus"}, args[1]) && !strings.HasPrefix(args[0], "-") {
+		return nil
+	}
+	return fmt.Errorf("only NAME status is read-only")
 }

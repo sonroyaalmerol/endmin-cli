@@ -42,6 +42,9 @@ func TestReadOnlyCommandsPass(t *testing.T) {
 		"helm list -n web",
 		"terraform plan -no-color",
 		"echo done # a comment",
+		"ifconfig vtnet0 && pfctl -s rules && pfctl -sn",
+		"configctl unbound status; service sshd onestatus; pkg info | head",
+		"sysrc sshd_enable",
 	} {
 		if err := readonly.Check(command); err != nil {
 			t.Errorf("Check(%q) = %v, want read-only", command, err)
@@ -92,6 +95,14 @@ func TestCommandsThatChangeOrEscapeAreRefused(t *testing.T) {
 		"git tag v1.0",
 		"git remote add origin x",
 		"git push",
+		"ifconfig vtnet0 down",
+		"pfctl -d",
+		"pfctl -F all",
+		"pfctl -s rules -f /etc/pf.conf",
+		"configctl filter reload",
+		"service sshd restart",
+		"pkg upgrade",
+		"sysrc sshd_enable=NO",
 		"hostname newname",
 		"date 010100002030",
 		"nc -l 8080",

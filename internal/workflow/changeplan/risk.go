@@ -24,6 +24,7 @@ var riskRules = []riskRule{
 	{regexp.MustCompile(`(?i)\bhelm\s+(uninstall|delete)\b`), "uninstalls a release"},
 	{regexp.MustCompile(`(?i)\bterraform\s+(destroy|apply\b.*-destroy|state\s+(rm|mv|push))\b`), "destroys infrastructure or rewrites Terraform state"},
 	{regexp.MustCompile(`(?i)\b(iptables|ip6tables)\s+(-F|--flush|-X|-P\s+\w+\s+DROP)|\bnft\s+flush\b|\bufw\s+(enable|reset|default\s+deny)|\bfirewall-cmd\b.*--(panic-on|set-default-zone)|Set-NetFirewallProfile|netsh\s+advfirewall\s+(reset|set)`), "can cut off network access"},
+	{regexp.MustCompile(`(?i)\bknown_hosts\b|StrictHostKeyChecking|\bssh-keygen\s+-R\b|\bssh-keyscan\b`), "bypasses the host key check, which the harness asks the user about itself"},
 	{regexp.MustCompile(`(?i)\b(sshd_config|authorized_keys)\b|\bsystemctl\s+(stop|disable|mask)\s+(ssh|sshd)\b|\bpasswd\b|\b(userdel|deluser|usermod\s+-L)\b|Remove-LocalUser|Disable-LocalUser`), "changes how people log in"},
 	{regexp.MustCompile(`(?i)\bchmod\s+(-R\s+)?[0-7]*\s+/(\s|$)|\bchown\s+-R\s+\S+\s+/(\s|$)|\bchmod\s+-R\b.*\s/(etc|usr|var|bin|lib)\b`), "changes permissions across the system"},
 	{regexp.MustCompile(`(?i)\b(docker|podman)\s+(system\s+prune|volume\s+(rm|prune))\b|\bzfs\s+destroy\b|\bzpool\s+(destroy|labelclear)\b|\blvremove\b|\bvgremove\b|\bpvremove\b`), "deletes volumes or pools"},

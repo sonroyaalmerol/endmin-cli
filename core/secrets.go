@@ -95,6 +95,12 @@ func (v *secretVault) Value(name string) (string, bool) {
 	return value, ok
 }
 
+func (v *secretVault) Forget(name string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	delete(v.values, name)
+}
+
 // Redact replaces the longest values first, so a secret that contains
 // another one is not left half visible.
 func (v *secretVault) Redact(text string) string {

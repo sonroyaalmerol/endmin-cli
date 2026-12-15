@@ -1,0 +1,268 @@
+package remote_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/execrun"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/remote"
+)
+
+// chooser answers each question with the option that starts with pick.
+type chooser struct {
+	pick      string
+	questions []string
+	first     []string
+}
+
+func (c *chooser) HasUI() bool { return true }
+
+func (c *chooser) Select(_ context.Context, title string, options []string) (string, bool) {
+	c.questions = append(c.questions, title)
+	c.first = append(c.first, options[0])
+	for _, option := range options {
+		if strings.HasPrefix(option, c.pick) {
+			return option, true
+		}
+	}
+	return "", false
+}
+
+// configRunner runs real processes, with ssh reading the test's own config.
+type configRunner struct{ config string }
+
+func (r configRunner) Run(ctx context.Context, name string, args []string, opts adapter.RunOpts, onLine func(string)) (adapter.Result, error) {
+	if name == "ssh" {
+		args = append([]string{"-F", r.config}, args...)
+	}
+	return execrun.Runner{}.Run(ctx, name, args, opts, onLine)
+}
+
+// sshServer is a real sshd on a free port whose host key can be replaced.
+type sshServer struct {
+	t          *testing.T
+	sshd, dir  string
+	port       int
+	knownHosts string
+	config     string
+	stop       func()
+}
+
+func startSSHServer(t *testing.T) *sshServer {
+	t.Helper()
+	sshd, err := exec.LookPath("sshd")
+	if err != nil {
+		t.Skip("no sshd to test against")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &sshServer{t: t, sshd: sshd, dir: t.TempDir(), port: listener.Addr().(*net.TCPAddr).Port}
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.knownHosts, s.config = filepath.Join(s.dir, "known_hosts"), filepath.Join(s.dir, "ssh_config")
+	s.keygen("client")
+	s.write("ssh_config", fmt.Sprintf("Host router\n HostName 127.0.0.1\n Port %d\n User %s\n IdentityFile %s\n IdentitiesOnly yes\n IdentityAgent none\n UserKnownHostsFile %s\n GlobalKnownHostsFile /dev/null\n",
+		s.port, me.Username, filepath.Join(s.dir, "client"), s.knownHosts))
+	s.write("sshd_config", fmt.Sprintf("Port %d\nListenAddress 127.0.0.1\nHostKey %s\nAuthorizedKeysFile %s\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nPidFile none\n",
+		s.port, filepath.Join(s.dir, "host"), filepath.Join(s.dir, "client.pub")))
+	s.restart()
+	t.Cleanup(func() { s.stop() })
+	return s
+}
+
+func (s *sshServer) write(name, text string) {
+	s.t.Helper()
+	if err := os.WriteFile(filepath.Join(s.dir, name), []byte(text), 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func (s *sshServer) keygen(name string) {
+	s.t.Helper()
+	path := filepath.Join(s.dir, name)
+	for _, old := range []string{path, path + ".pub"} {
+		if err := os.Remove(old); err != nil && !errors.Is(err, os.ErrNotExist) {
+			s.t.Fatal(err)
+		}
+	}
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", path).CombinedOutput(); err != nil {
+		s.t.Fatalf("ssh-keygen: %v %s", err, out)
+	}
+}
+
+// restart runs sshd with a new host key, as a reinstalled machine would.
+func (s *sshServer) restart() {
+	s.t.Helper()
+	if s.stop != nil {
+		s.stop()
+	}
+	s.keygen("host")
+	cmd := exec.Command(s.sshd, "-D", "-e", "-f", filepath.Join(s.dir, "sshd_config"))
+	if err := cmd.Start(); err != nil {
+		s.t.Fatal(err)
+	}
+	s.stop = func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}
+	testkit.WaitFor(s.t, 10*time.Second, func() bool {
+		conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", s.port))
+		return err == nil && conn.Close() == nil
+	}, "sshd to listen")
+}
+
+func (s *sshServer) fingerprint() string {
+	s.t.Helper()
+	out, err := exec.Command("ssh-keygen", "-lf", filepath.Join(s.dir, "host.pub")).Output()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return strings.Fields(string(out))[1]
+}
+
+func (s *sshServer) saved() string {
+	s.t.Helper()
+	data, err := os.ReadFile(s.knownHosts)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.t.Fatal(err)
+	}
+	return string(data)
+}
+
+// run connects as a new session would and runs one command.
+func (s *sshServer) run(approver remote.Approver) (remote.Result, error) {
+	// A control folder too deep for a socket must not stop ssh.
+	deep := filepath.Join(s.dir, strings.Repeat("deep/", 20))
+	executor := &remote.Executor{Runner: configRunner{s.config}, Vault: newVault(nil), Approver: approver, ControlDir: deep}
+	return executor.Run(s.t.Context(), remote.Target{Host: "router"}, "echo it works", 0)
+}
+
+func TestHostKeysAreSettledWithTheUser(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	server := startSSHServer(t)
+	other := "unrelated.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID+z6tuEMQSWJ7Ha8wVxaBWjniEyV/F9AFkSdYt2B0uK"
+	server.write("known_hosts", other) // no newline at the end, as hand-edited files often have
+
+	// Nobody to ask: refused, with the fingerprint, and nothing saved.
+	var failure remote.HostKeyError
+	if _, err := server.run(nil); !errors.As(err, &failure) || failure.Changed || !strings.Contains(err.Error(), server.fingerprint()) {
+		t.Fatalf("headless first connection: %v", err)
+	}
+	// First contact, approved.
+	first := &chooser{pick: "Trust this key"}
+	result, err := server.run(first)
+	if err != nil || strings.TrimSpace(result.Stdout) != "it works" {
+		t.Fatalf("first connection: %+v, %v", result, err)
+	}
+	if len(first.questions) != 1 || !strings.Contains(first.questions[0], server.fingerprint()) {
+		t.Fatalf("questions = %q, want one with %s", first.questions, server.fingerprint())
+	}
+	// Known now: no question.
+	again := &chooser{}
+	if _, err := server.run(again); err != nil || len(again.questions) != 0 {
+		t.Fatalf("second connection asked %q, err %v", again.questions, err)
+	}
+
+	// The host is reinstalled.
+	old := server.fingerprint()
+	server.restart()
+	before := server.saved()
+	declined := &chooser{pick: "Don't connect"}
+	if _, err := server.run(declined); !errors.As(err, &failure) || !failure.Changed || !failure.Declined {
+		t.Fatalf("declined key: %v", err)
+	}
+	if server.saved() != before {
+		t.Fatal("declining changed known_hosts")
+	}
+	question := declined.questions[0]
+	if !strings.Contains(question, "saved: ED25519 "+old) || !strings.Contains(question, "now:   ED25519 "+server.fingerprint()) || declined.first[0] != "Don't connect" {
+		t.Fatalf("question does not compare the keys, or does not offer refusing first:\n%s\n%q", question, declined.first)
+	}
+	result, err = server.run(&chooser{pick: "I expected this"})
+	if err != nil || strings.TrimSpace(result.Stdout) != "it works" {
+		t.Fatalf("approved new key: %+v, %v", result, err)
+	}
+	if saved := server.saved(); strings.Count(saved, "ssh-ed25519") != 2 || !strings.Contains(saved, other+"\n") {
+		t.Fatalf("known_hosts should hold the other host and the new key only:\n%s", saved)
+	}
+}
+
+func TestAWrongPasswordIsAskedForAgain(t *testing.T) {
+	h := linuxHost()
+	h.refuse, h.password = 1, "right-pass"
+	vault := &retypingVault{fakeVault: newVault(nil), answers: []string{"wrong-pass", "right-pass"}}
+	executor := &remote.Executor{Runner: h, Vault: vault, Askpass: []string{"/usr/bin/endmin-cli"}}
+	if _, err := executor.Run(t.Context(), web1(t), "uptime", 0); err != nil {
+		t.Fatal(err)
+	}
+	if len(vault.purposes) != 2 || !strings.HasPrefix(vault.purposes[1], "that was not accepted") {
+		t.Fatalf("asked %q", vault.purposes)
+	}
+
+	h = linuxHost()
+	h.refuse, h.password = 1, "right-pass"
+	vault = &retypingVault{fakeVault: newVault(nil), answers: []string{"bad-1", "bad-2", "bad-3", "right-pass"}}
+	executor = &remote.Executor{Runner: h, Vault: vault, Askpass: []string{"/usr/bin/endmin-cli"}}
+	if _, err := executor.Run(t.Context(), web1(t), "uptime", 0); err == nil || len(vault.purposes) != 3 || len(vault.values) != 0 {
+		t.Fatalf("after three wrong passwords: err %v, asked %d, kept %v", err, len(vault.purposes), vault.values)
+	}
+	if _, err := executor.Run(t.Context(), web1(t), "uptime", 0); err != nil {
+		t.Fatalf("a later try must ask afresh: %v", err)
+	}
+}
+
+// retypingVault gives a new answer each time it has to ask.
+type retypingVault struct {
+	*fakeVault
+	answers  []string
+	purposes []string
+}
+
+func (v *retypingVault) Ask(_ context.Context, name, purpose string) error {
+	if _, ok := v.values[name]; ok {
+		return nil
+	}
+	if len(v.answers) == 0 {
+		return errors.New("not given")
+	}
+	v.purposes = append(v.purposes, purpose)
+	v.values[name], v.answers = v.answers[0], v.answers[1:]
+	return nil
+}
+
+func TestAWrongSudoPasswordNeverReachesTheCommand(t *testing.T) {
+	h := linuxHost()
+	h.facts = strings.Replace(linuxFacts, "sudo=passwordless", "sudo=password", 1)
+	h.command = adapter.Result{Code: 1, Stderr: "sudo: 1 incorrect password attempt"}
+	vault := &retypingVault{fakeVault: newVault(nil), answers: []string{"bad-1", "bad-2", "bad-3"}}
+	executor := &remote.Executor{Runner: h, Vault: vault}
+	if _, err := executor.Run(t.Context(), web1(t), "touch /tmp/x && sudo systemctl restart nginx", 0); err == nil {
+		t.Fatal("a command ran with a sudo password that was refused")
+	}
+	if len(vault.purposes) != 3 || len(vault.values) != 0 {
+		t.Fatalf("asked %q and kept %v, want three questions and nothing kept", vault.purposes, vault.values)
+	}
+	for _, c := range h.commands() {
+		if strings.Contains(c.stdin, "touch /tmp/x") {
+			t.Fatal("the command ran before the sudo password was checked")
+		}
+	}
+}

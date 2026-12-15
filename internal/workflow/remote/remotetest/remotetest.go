@@ -146,6 +146,12 @@ func (v *Vault) Value(name string) (string, bool) {
 	return value, ok
 }
 
+func (v *Vault) Forget(name string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	delete(v.values, name)
+}
+
 func (v *Vault) Redact(text string) string {
 	v.mu.Lock()
 	defer v.mu.Unlock()

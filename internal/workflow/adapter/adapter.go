@@ -79,6 +79,9 @@ type Vault interface {
 	Ask(ctx context.Context, name, purpose string) error
 	// Value is the secret's value, for a tool to bind into a process.
 	Value(name string) (string, bool)
+	// Forget drops a value that turned out to be wrong, so the next Ask
+	// prompts again.
+	Forget(name string)
 	// Redact replaces every held value in text with its placeholder.
 	Redact(text string) string
 }

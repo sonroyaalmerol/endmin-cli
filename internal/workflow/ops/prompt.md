@@ -24,3 +24,7 @@ When ops_worker is not available, do the work yourself with the read-only tools,
 ## Reporting
 
 After the work, tell the user in a few lines what was wrong, what changed and what was checked.
+
+## When a host cannot be reached
+
+The harness itself asks the user about unknown or changed host keys and about passwords. If a target still fails, report the error as it is and stop: do not scan keys, edit known_hosts, turn off host key checking, or retry with other users or options.

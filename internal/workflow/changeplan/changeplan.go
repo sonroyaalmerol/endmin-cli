@@ -57,10 +57,7 @@ const (
 )
 
 // Approver asks the user to choose; the host's UI is one.
-type Approver interface {
-	HasUI() bool
-	Select(ctx context.Context, title string, options []string) (string, bool)
-}
+type Approver = remote.Approver
 
 // Deps are what applying a plan needs.
 type Deps struct {

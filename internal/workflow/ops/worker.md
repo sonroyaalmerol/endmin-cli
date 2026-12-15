@@ -30,3 +30,7 @@ Submit it with these sections, short and factual, citing the commands and output
 - **Next**: what remains, including any risky plan you did not apply, written out in full with its evidence.
 
 Finish with outcome done when the task is complete, or blocked when it needs the primary model or the user.
+
+## When a host cannot be reached
+
+The harness itself asks the user about unknown or changed host keys and about passwords. If a target still fails, report the error as it is and stop: do not scan keys, edit known_hosts, turn off host key checking, or retry with other users or options.

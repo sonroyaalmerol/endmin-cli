@@ -73,7 +73,9 @@ func (k *kit) manual() toolkit.Tool {
 			}
 			text := strings.TrimSpace(result.Stdout)
 			if result.Code != 0 || text == "" {
-				return toolkit.Fail("%sno manual or help text found for %s on %s", intro, args.Command, target), nil
+				// Asking again cannot help, so this counts as looked up.
+				k.consult(target, profile.Dialect, words[0])
+				return toolkit.Text(fmt.Sprintf("%s%s has no manual or help text on %s. Use only forms you can confirm another way, such as web_search for this OS and version.", intro, args.Command, target)), nil
 			}
 			k.consult(target, profile.Dialect, words[0])
 			return toolkit.Text(intro + excerpt(text, args.Topic)), nil
@@ -112,7 +114,6 @@ show() { out=$("$@" 2>&1); code=$?; case "$out" in "") return 1;; esac
 	}
 	script += `show ` + quoted + ` --help
 show ` + quoted + ` -h
-show ` + quoted + ` help
 exit 1`
 	return script
 }

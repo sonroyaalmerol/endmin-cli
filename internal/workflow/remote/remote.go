@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -38,6 +39,7 @@ const (
 	MaxTimeout = 30 * time.Minute
 
 	maxOutputBytes = 4 << 20
+	passwordTries  = 3
 )
 
 var (
@@ -98,6 +100,9 @@ type Executor struct {
 	Vault  adapter.Vault
 	// Askpass is the program ssh runs to read a password; see RunAskpass.
 	Askpass []string
+	// Approver decides whether to trust a host key ssh does not; without one
+	// such a host is refused.
+	Approver Approver
 	// ControlDir keeps the shared ssh connections; empty disables sharing.
 	ControlDir string
 
@@ -109,7 +114,8 @@ type Executor struct {
 type targetState struct {
 	mu          sync.Mutex // held while the target is probed
 	profile     *Profile
-	sshPassword bool // ssh refused keys and the vault holds a password
+	sshPassword bool        // ssh refused keys and the vault holds a password
+	sudoChecked atomic.Bool // sudo accepted the password in the vault
 }
 
 // Run runs command on target in the target's dialect, POSIX sh or
@@ -225,12 +231,11 @@ func (e *Executor) sudoPrelude(ctx context.Context, target Target, profile Profi
 	case SudoNone:
 		return "", fmt.Errorf("remote: %s has no sudo for %s; connect as a user who has it, or as root", target, profile.User)
 	case SudoPassword:
-		name := sudoSecret(target)
-		if err := e.Vault.Ask(ctx, name, "the sudo password of "+profile.User+" on "+target.String()); err != nil {
+		password, err := e.sudoPassword(ctx, target, profile)
+		if err != nil {
 			return "", err
 		}
-		value, _ := e.Vault.Value(name)
-		return "ENDMIN_SUDO=" + shellQuote(value) + "\nsudo() { printf '%s\\n' \"$ENDMIN_SUDO\" | command sudo -S -p '' \"$@\"; }", nil
+		return sudoFunction(password), nil
 	default:
 		return `sudo() { command sudo -n "$@"; }`, nil
 	}
@@ -245,22 +250,85 @@ func (e *Executor) runScript(ctx context.Context, target Target, dialect Dialect
 	return e.exchange(ctx, target, strings.Join(interpreter, " "), script, timeout)
 }
 
-// exchange runs remoteCommand over ssh, and when the host refuses keys and
-// the agent, asks the user for a password once and tries again with it.
+// exchange runs remoteCommand over ssh and settles what ssh would have asked
+// a person at a terminal: whether to trust the host's key, and, when the host
+// refuses keys and the agent, the password. Nothing ran on the host until ssh
+// has logged in, so trying again is safe.
 func (e *Executor) exchange(ctx context.Context, target Target, remoteCommand, stdin string, timeout time.Duration) (Result, error) {
-	name, args, env := e.sshCommand(target, remoteCommand)
-	result, err := e.send(ctx, name, args, env, stdin, timeout)
-	if err != nil || !sshAuthFailed(result) || e.usesPassword(target) || len(e.Askpass) == 0 {
+	attempt := func() (Result, error) {
+		name, args, env := e.sshCommand(target, remoteCommand)
+		return e.send(ctx, name, args, env, stdin, timeout)
+	}
+	result, err := attempt()
+	if err == nil && hostKeyFailed(result) {
+		if err := e.approveHostKey(ctx, target, result); err != nil {
+			return result, err
+		}
+		result, err = attempt()
+	}
+	if err != nil || !sshAuthFailed(result) || len(e.Askpass) == 0 {
 		return result, err
 	}
-	if err := e.Vault.Ask(ctx, sshSecret(target), "the ssh password or key passphrase for "+target.Host); err != nil {
-		return result, err
+	purpose := "the ssh password or key passphrase for " + target.Host
+	for try := range passwordTries {
+		if try > 0 || e.usesPassword(target) {
+			e.Vault.Forget(sshSecret(target))
+			purpose = "that was not accepted; " + strings.TrimPrefix(purpose, "that was not accepted; ")
+		}
+		if err := e.Vault.Ask(ctx, sshSecret(target), purpose); err != nil {
+			return result, fmt.Errorf("remote: %s refused the keys ssh offered, and no password was given (%w). Nothing was run; tell the user instead of retrying", target, err)
+		}
+		e.setPassword(target, true)
+		if result, err = attempt(); err != nil || !sshAuthFailed(result) {
+			return result, err
+		}
 	}
+	e.Vault.Forget(sshSecret(target))
+	e.setPassword(target, false)
+	return result, fmt.Errorf("remote: %s refused the keys ssh offered and %d passwords. Nothing was run; tell the user instead of retrying", target, passwordTries)
+}
+
+func (e *Executor) setPassword(target Target, uses bool) {
 	e.mu.Lock()
-	e.state0(target).sshPassword = true
-	e.mu.Unlock()
-	name, args, env = e.sshCommand(target, remoteCommand)
-	return e.send(ctx, name, args, env, stdin, timeout)
+	defer e.mu.Unlock()
+	e.state0(target).sshPassword = uses
+}
+
+// sudoPassword asks for the sudo password on target and checks it before any
+// command depends on it: a command that ran halfway before sudo refused could
+// not simply be run again.
+func (e *Executor) sudoPassword(ctx context.Context, target Target, profile Profile) (string, error) {
+	name := sudoSecret(target)
+	state := e.state(target)
+	purpose := "the sudo password of " + profile.User + " on " + target.String()
+	for try := range passwordTries {
+		ask := purpose
+		if try > 0 {
+			ask = "that was not accepted; " + purpose
+		}
+		if err := e.Vault.Ask(ctx, name, ask); err != nil {
+			return "", err
+		}
+		value, _ := e.Vault.Value(name)
+		if state.sudoChecked.Load() {
+			return value, nil
+		}
+		check := profile.Dialect.script(nil, sudoFunction(value), "sudo -v")
+		result, err := e.runScript(ctx, target, profile.Dialect, check, probeTimeout)
+		if err != nil {
+			return "", err
+		}
+		if result.OK() {
+			state.sudoChecked.Store(true)
+			return value, nil
+		}
+		e.Vault.Forget(name)
+	}
+	return "", fmt.Errorf("remote: sudo on %s did not accept the password %d times. Nothing was run; tell the user instead of retrying", target, passwordTries)
+}
+
+func sudoFunction(password string) string {
+	return "ENDMIN_SUDO=" + shellQuote(password) + "\nsudo() { printf '%s\\n' \"$ENDMIN_SUDO\" | command sudo -S -p '' \"$@\"; }"
 }
 
 // send starts one process with stdin as its input.
@@ -286,20 +354,44 @@ func (e *Executor) send(ctx context.Context, name string, args, env []string, st
 // for a password.
 func (e *Executor) sshCommand(target Target, remoteCommand string) (string, []string, []string) {
 	args := []string{"-T", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2"}
-	if e.ControlDir != "" {
-		if err := os.MkdirAll(e.ControlDir, 0o700); err == nil {
-			args = append(args, "-o", "ControlMaster=auto", "-o", "ControlPath="+filepath.Join(e.ControlDir, "%C"), "-o", "ControlPersist=300")
-		}
+	if dir := controlDir(e.ControlDir); dir != "" {
+		args = append(args, "-o", "ControlMaster=auto", "-o", "ControlPath="+filepath.Join(dir, "%C"), "-o", "ControlPersist=300")
 	}
 	var env []string
 	password, held := e.Vault.Value(sshSecret(target))
 	if held && e.usesPassword(target) {
-		args = append(args, "-o", "BatchMode=no", "-o", "NumberOfPasswordPrompts=1")
+		args = append(args, "-o", "BatchMode=no", "-o", "NumberOfPasswordPrompts=1",
+			// The password must never be the answer to a host key question.
+			"-o", "StrictHostKeyChecking=yes")
 		env = []string{"SSH_ASKPASS=" + e.Askpass[0], "SSH_ASKPASS_REQUIRE=force", "DISPLAY=endmin", AskpassEnv + "=" + password}
 	} else {
 		args = append(args, "-o", "BatchMode=yes")
 	}
 	return "ssh", append(args, "--", target.Host, remoteCommand), env
+}
+
+// controlDir is the folder for shared ssh connections: dir, the user's
+// runtime folder when dir is too deep for a socket path, or none. Sharing
+// only saves time, so ssh must never fail over where its socket lives.
+func controlDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	candidates := []string{dir}
+	if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); runtimeDir != "" {
+		candidates = append(candidates, filepath.Join(runtimeDir, "endmin-ssh"))
+	}
+	for _, candidate := range candidates {
+		// ssh appends a 40 character hash and, while connecting, a 17
+		// character suffix; macOS allows 104 bytes in all.
+		if len(candidate)+1+40+17 >= 104 {
+			continue
+		}
+		if err := os.MkdirAll(candidate, 0o700); err == nil {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // sshAuthFailed says ssh could not log in with what it had.

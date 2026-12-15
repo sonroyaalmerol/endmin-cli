@@ -94,6 +94,8 @@ func (d Dialect) script(bound []binding, prelude, command string) string {
 	}
 	var script toolkit.Buffer
 	script.Add("export LC_ALL=C TERM=dumb NO_COLOR=1 PAGER=cat SYSTEMD_PAGER=cat GIT_PAGER=cat\n")
+	// A non-login shell often lacks the directories admin tools live in.
+	script.Add("PATH=\"$PATH:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin\"; export PATH\n")
 	for _, b := range bound {
 		script.Add(b.variable + "=" + shellQuote(b.value) + "\n")
 	}

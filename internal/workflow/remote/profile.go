@@ -76,6 +76,7 @@ var probedTools = []string{
 	"systemctl", "journalctl", "service", "docker", "podman", "kubectl", "helm", "crictl", "k3s",
 	"nginx", "apachectl", "haproxy", "caddy", "psql", "mysql", "redis-cli", "git", "curl", "wget",
 	"ss", "netstat", "ip", "iptables", "nft", "ufw", "firewall-cmd", "apt", "dnf", "yum", "apk", "pacman", "zypper",
+	"pfctl", "sockstat", "ifconfig", "sysrc", "pkg", "configctl", "pluginctl",
 	"terraform", "ansible", "aws", "gcloud", "az", "zfs", "lvm", "mdadm", "jq",
 }
 
@@ -94,7 +95,7 @@ const shellProbe = `echo ` + probeMarker + `%OS%:$SHELL`
 var shFacts = `echo "os=$(uname -s | tr 'A-Z' 'a-z')"
 echo "arch=$(uname -m)"
 echo "user=$(id -un 2>/dev/null || whoami)"
-if [ -r /etc/os-release ]; then . /etc/os-release; echo "release=$PRETTY_NAME"; elif command -v sw_vers >/dev/null 2>&1; then echo "release=macOS $(sw_vers -productVersion)"; else echo "release=$(uname -sr)"; fi
+if command -v opnsense-version >/dev/null 2>&1; then echo "release=$(opnsense-version) on $(uname -sr)"; elif [ -r /etc/os-release ]; then . /etc/os-release; echo "release=$PRETTY_NAME"; elif command -v sw_vers >/dev/null 2>&1; then echo "release=macOS $(sw_vers -productVersion)"; else echo "release=$(uname -sr)"; fi
 if [ "$(id -u)" = 0 ]; then echo sudo=root; elif ! command -v sudo >/dev/null 2>&1; then echo sudo=none; elif sudo -n true 2>/dev/null; then echo sudo=passwordless; elif sudo -n -l >/dev/null 2>&1 || sudo -n true 2>&1 | grep -qi password; then echo sudo=password; else echo sudo=none; fi
 printf 'tools='; for t in ` + strings.Join(probedTools, " ") + `; do command -v "$t" >/dev/null 2>&1 && printf '%s ' "$t"; done; echo`
 
@@ -135,7 +136,7 @@ func (e *Executor) probe(ctx context.Context, target Target) (Profile, error) {
 			return Profile{}, err
 		}
 		if result.Code == 255 {
-			return Profile{}, fmt.Errorf("remote: cannot reach %s: %s", target, strings.TrimSpace(result.Stderr))
+			return Profile{}, fmt.Errorf("remote: cannot reach %s: %s", target, lastLine(result.Stderr))
 		}
 		shell, dialect, known := parseShellProbe(result.Stdout)
 		profile.LoginShell = shell

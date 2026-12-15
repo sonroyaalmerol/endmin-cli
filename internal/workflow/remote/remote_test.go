@@ -130,6 +130,8 @@ func (v *fakeVault) Value(name string) (string, bool) {
 	return value, ok
 }
 
+func (v *fakeVault) Forget(name string) { delete(v.values, name) }
+
 func (v *fakeVault) Redact(text string) string {
 	for name, value := range v.values {
 		text = strings.ReplaceAll(text, value, "{{secret:"+name+"}}")
