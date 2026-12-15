@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/endmin"
 )
 
 func slowJob(h *Host, id string, release <-chan struct{}) *bridgeJob {
@@ -148,5 +150,57 @@ func TestBridgeJobsCancelledAtTurnEnd(t *testing.T) {
 	}
 	if f.host.jobs.pending() != nil {
 		t.Fatal("jobs remain after the turn ended")
+	}
+}
+
+// Agents such as agy never pull steering, so a message typed while a worker
+// runs must reach them through the bridge call they are blocked on.
+func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
+	f := newFixture(t, nil)
+	stopDriver(t, f.host)
+	f.host.callBudget = time.Minute
+	handler := &bridgeHandler{host: f.host}
+	session, err := f.host.sess.currentSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.host.queue.beginPrompt(session)
+	defer f.host.queue.endPrompt()
+	release := make(chan struct{})
+	job := slowJob(f.host, "job-steer", release)
+
+	results := make(chan string, 1)
+	go func() {
+		res, err := handler.await(context.Background(), job)
+		if err != nil {
+			results <- err.Error()
+			return
+		}
+		results <- res.Text
+	}()
+	f.host.sendInput("use the v2 API instead", endmin.SendOpts{DeliverAs: endmin.DeliverAsSteer}, true)
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case text := <-results:
+		if !strings.Contains(text, "use the v2 API instead") || !strings.Contains(text, `{"job":"job-steer"}`) {
+			t.Fatalf("early result = %q, want the message and how to keep waiting", text)
+		}
+	case <-timer.C:
+		t.Fatal("the waiting call did not wake for the steer message")
+	}
+	if f.host.jobs.get("job-steer") == nil {
+		t.Fatal("the job must keep running after the agent is told about the message")
+	}
+
+	f.host.sendInput("also add a test", endmin.SendOpts{DeliverAs: endmin.DeliverAsSteer}, true)
+	close(release)
+	<-job.done
+	done, err := handler.Call(context.Background(), WaitToolName, json.RawMessage(`{"job":"job-steer"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(done.Text, "implemented") || !strings.Contains(done.Text, "also add a test") {
+		t.Fatalf("wait result = %q, want the job result with the queued message appended", done.Text)
 	}
 }

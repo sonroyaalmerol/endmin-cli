@@ -170,6 +170,14 @@ func (b *bridgeHandler) Tools() []endmin.MCPTool {
 }
 
 func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (endmin.MCPResult, error) {
+	result, err := b.call(ctx, name, args, progress)
+	if err != nil {
+		return result, err
+	}
+	return b.withSteering(result), nil
+}
+
+func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (endmin.MCPResult, error) {
 	if res, busy := b.busy(name); busy {
 		return res, nil
 	}

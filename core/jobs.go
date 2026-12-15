@@ -21,6 +21,8 @@ const (
 	jobAbandonedFmt     = "%s exceeded the wait limit (%d waits of %s) and was cancelled. Edits it made remain in the working tree; inspect them with read-only tools before dispatching again with a narrower prompt."
 	jobBusyFmt          = "%s is still running as job %s. Call %s with {\"job\":%q} first."
 	jobUnknownFmt       = "no running job %q; it already finished or was cancelled"
+	jobSteeredFmt       = "The user sent a message while %s keeps running in the background as job %s:\n\n%s\n\nAnswer it briefly, then call %s with {\"job\":%q} to keep waiting. Ending your turn cancels the job, so only do that if the user asked to stop."
+	steeringNoteFmt     = "\n\n[The user sent a message while you were working. Address it before continuing.]\n%s"
 )
 
 type jobOutcome struct {
@@ -185,32 +187,60 @@ func (b *bridgeHandler) await(ctx context.Context, job *bridgeJob) (endmin.MCPRe
 	max := b.host.maxJobWaitsValue()
 	timer := time.NewTimer(budget)
 	defer timer.Stop()
-	select {
-	case <-job.done:
-		b.host.jobs.remove(job.id)
-		return b.deliver(ctx, job.out)
-	case <-ctx.Done():
-		job.setSink(nil)
-		b.host.jobs.remove(job.id)
-		job.cancel()
-		return endmin.MCPResult{}, ctx.Err()
-	case <-timer.C:
-		job.setSink(nil)
-		job.waits++
-		if job.waits >= max {
+	for {
+		select {
+		case <-job.done:
+			b.host.jobs.remove(job.id)
+			return b.deliver(ctx, job.out)
+		case <-ctx.Done():
+			job.setSink(nil)
 			b.host.jobs.remove(job.id)
 			job.cancel()
-			waitTimer := time.NewTimer(jobAbandonWait)
-			defer waitTimer.Stop()
+			return endmin.MCPResult{}, ctx.Err()
+		case <-b.host.queue.steered:
+			// Agents such as agy never pull steering themselves; while they
+			// wait on a job, this call is the only way to reach them. A job
+			// that already finished delivers its result instead, and Call
+			// appends the message to it.
 			select {
 			case <-job.done:
-			case <-ctx.Done():
-			case <-waitTimer.C:
+				b.host.jobs.remove(job.id)
+				return b.deliver(ctx, job.out)
+			default:
 			}
-			return endmin.MCPResult{IsError: true, Text: fmt.Sprintf(jobAbandonedFmt, job.tool, max, budget)}, nil
+			texts := b.host.takeSteering(b.host.SessionID())
+			if len(texts) == 0 {
+				continue
+			}
+			job.setSink(nil)
+			return endmin.MCPResult{Text: fmt.Sprintf(jobSteeredFmt, job.tool, job.id, strings.Join(texts, "\n\n"), WaitToolName, job.id)}, nil
+		case <-timer.C:
+			job.setSink(nil)
+			job.waits++
+			if job.waits >= max {
+				b.host.jobs.remove(job.id)
+				job.cancel()
+				waitTimer := time.NewTimer(jobAbandonWait)
+				defer waitTimer.Stop()
+				select {
+				case <-job.done:
+				case <-ctx.Done():
+				case <-waitTimer.C:
+				}
+				return endmin.MCPResult{IsError: true, Text: fmt.Sprintf(jobAbandonedFmt, job.tool, max, budget)}, nil
+			}
+			return endmin.MCPResult{Text: fmt.Sprintf(jobPendingFmt, job.tool, job.id, budget, job.waits, max, WaitToolName, job.id)}, nil
 		}
-		return endmin.MCPResult{Text: fmt.Sprintf(jobPendingFmt, job.tool, job.id, budget, job.waits, max, WaitToolName, job.id)}, nil
 	}
+}
+
+// withSteering appends queued steer messages to a bridge result, so an agent
+// that never pulls steering still sees them at its next tool call.
+func (b *bridgeHandler) withSteering(result endmin.MCPResult) endmin.MCPResult {
+	if texts := b.host.takeSteering(b.host.SessionID()); len(texts) > 0 {
+		result.Text += fmt.Sprintf(steeringNoteFmt, strings.Join(texts, "\n\n"))
+	}
+	return result
 }
 
 func (b *bridgeHandler) deliver(ctx context.Context, out jobOutcome) (endmin.MCPResult, error) {

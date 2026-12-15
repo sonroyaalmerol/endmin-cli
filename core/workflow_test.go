@@ -741,7 +741,7 @@ func TestResumeSavedOutcomeRebinds(t *testing.T) {
 }
 
 func newTestQueue() *runQueue {
-	return &runQueue{wake: make(chan struct{}, 1)}
+	return &runQueue{wake: make(chan struct{}, 1), steered: make(chan struct{}, 1)}
 }
 
 func TestQueueNextMergesInAllMode(t *testing.T) {

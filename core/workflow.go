@@ -293,7 +293,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		systemPrompt: opts.SystemPrompt,
 		agentRoot:    base.ResolveLenient(agentDir),
 		driverDone:   make(chan struct{}),
-		queue:        &runQueue{wake: make(chan struct{}, 1), idle: closedChannel(), steerMode: steerMode, followMode: followMode},
+		queue:        &runQueue{wake: make(chan struct{}, 1), steered: make(chan struct{}, 1), idle: closedChannel(), steerMode: steerMode, followMode: followMode},
 		sess:         &sessionState{mode: ModeDefault, model: opts.Model, effort: opts.Effort, pin: opts.Pin},
 		tools:        &toolState{},
 		ui:           &uiWaiters{wait: map[string]chan uiAnswer{}},

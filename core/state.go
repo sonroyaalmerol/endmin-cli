@@ -14,8 +14,11 @@ import (
 type runQueue struct {
 	mu sync.Mutex
 
-	items      []queueItem
-	wake       chan struct{}
+	items []queueItem
+	wake  chan struct{}
+	// steered signals a user steer message, so a bridge call waiting on a
+	// job can hand it to an agent that cannot pull steering itself.
+	steered    chan struct{}
 	prompting  bool
 	idle       chan struct{}
 	closed     bool
@@ -33,6 +36,14 @@ type runQueue struct {
 	followMode DeliveryMode
 	claimed    *queueItem
 	midTurn    []string
+}
+
+// signal wakes a listener without blocking; a nil channel has none.
+func signal(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
 }
 
 func itemClass(item queueItem) int {
@@ -68,9 +79,9 @@ func (q *runQueue) push(item queueItem) bool {
 	copy(q.items[index+1:], q.items[index:])
 	q.items[index] = item
 	q.mu.Unlock()
-	select {
-	case q.wake <- struct{}{}:
-	default:
+	signal(q.wake)
+	if item.user && item.steer {
+		signal(q.steered)
 	}
 	return item.user
 }
