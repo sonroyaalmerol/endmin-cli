@@ -310,6 +310,7 @@ func (b *apiBackend) PrepareRuntime(ctx context.Context, env RuntimeEnv) (Runtim
 		Logger:         env.Logger,
 		ContextWindow:  cfg.ContextWindowFor,
 		CacheRetention: cfg.CacheRetentionFor,
+		CacheTTL:       cfg.CacheTTLFor,
 		AssumeCache:    cfg.AssumesPromptCache,
 		CacheLearner:   CacheLearnerFor(b.agentDir),
 	})

@@ -64,6 +64,17 @@ func (o APIOptions) retention(model string) string {
 	return spec.CacheRetentionShort
 }
 
+// cacheFloor is how long a model's cache is known to stay warm: the lifetime
+// its provider is configured for, or else the one its retention implies.
+func (o APIOptions) cacheFloor(model string) time.Duration {
+	if o.CacheTTL != nil {
+		if ttl := o.CacheTTL(model); ttl > 0 {
+			return ttl
+		}
+	}
+	return llm.CacheTTL(o.retention(model))
+}
+
 // assumeCache reports whether a model's provider caches without reporting it.
 func (o APIOptions) assumeCache(model string) bool {
 	return o.AssumeCache != nil && o.AssumeCache(model)
@@ -93,10 +104,9 @@ func coldTarget(size int64) int64 {
 // cache lives: a read proves the entry outlived the gap, and a miss on an
 // unchanged prefix proves it did not. A provider that caches without reporting
 // it shows neither, so it is not learned from.
-func (s *session) recordCacheUse(sentAt time.Time, model, retention string, assumed bool, usage llm.Usage, size int64, now time.Time, learner *CacheLearner) time.Time {
+func (s *session) recordCacheUse(sentAt time.Time, model string, floor time.Duration, assumed bool, usage llm.Usage, size int64, now time.Time, learner *CacheLearner) time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	floor := llm.CacheTTL(retention)
 	hit := usage.CacheReadTokens > 0
 	if s.cache.active && !assumed && s.cache.model == model && !s.cache.usedAt.IsZero() && (hit || s.cache.generation == s.compactionGen) {
 		// A failed save keeps the observation for this process; the next one

@@ -513,6 +513,24 @@ func (c ModelConfig) CacheRetentionFor(model string) string {
 	return CacheRetentionShort
 }
 
+// CacheTTLFor reports the idle prompt-cache lifetime configured on a model's
+// provider, or zero when none is, so the retention decides.
+func (c ModelConfig) CacheTTLFor(model string) time.Duration {
+	name, _, ok := strings.Cut(NormalizeModelKey(model), "/")
+	if !ok {
+		return 0
+	}
+	provider, found := c.Provider(name)
+	if !found || provider.CacheTTL == "" {
+		return 0
+	}
+	ttl, err := time.ParseDuration(provider.CacheTTL)
+	if err != nil || ttl <= 0 {
+		return 0
+	}
+	return ttl
+}
+
 // AssumesPromptCache reports whether a model's provider is declared to cache
 // prompt prefixes without reporting cached tokens in its usage.
 func (c ModelConfig) AssumesPromptCache(model string) bool {

@@ -48,8 +48,10 @@ type cacheSetup struct {
 	usage     string
 	window    int
 	retention string
-	assume    bool
-	learner   *agent.CacheLearner
+	// ttl, when set, is the idle cache lifetime the provider is configured for.
+	ttl     time.Duration
+	assume  bool
+	learner *agent.CacheLearner
 	// usageFor, when set, gives the usage of the nth request instead of usage.
 	usageFor func(n int) string
 }
@@ -87,6 +89,9 @@ func coldCacheSession(t *testing.T, setup cacheSetup) (*fakeCompleter, *agent.Se
 	}
 	if setup.window > 0 {
 		opts.ContextWindow = func(string) int { return setup.window }
+	}
+	if setup.ttl > 0 {
+		opts.CacheTTL = func(string) time.Duration { return setup.ttl }
 	}
 	rt := apiagentNewRuntime(t, opts, handler)
 	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
@@ -181,6 +186,20 @@ func TestLongRetentionKeepsTheCacheWarmForAnHour(t *testing.T) {
 	prompt(t, session)
 	if got := countMasked(maskedResults(comp)); got == 0 {
 		t.Fatal("a long-retention cache past its hour was treated as warm")
+	}
+}
+
+func TestConfiguredCacheTTLKeepsAShortRetentionWarmForItsLifetime(t *testing.T) {
+	comp, session, clock, _ := coldCacheSession(t, cacheSetup{usage: cachedUsage, window: tightWindow, ttl: 30 * time.Minute})
+	clock.advance(20 * time.Minute)
+	prompt(t, session)
+	if got := countMasked(maskedResults(comp)); got != 0 {
+		t.Fatalf("a cache configured to live 30 minutes was treated as cold after 20 idle: %d masked", got)
+	}
+	clock.advance(31 * time.Minute)
+	prompt(t, session)
+	if got := countMasked(maskedResults(comp)); got == 0 {
+		t.Fatal("a cache configured to live 30 minutes was treated as warm after 31 idle")
 	}
 }
 

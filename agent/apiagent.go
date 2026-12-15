@@ -80,6 +80,10 @@ type APIOptions struct {
 	// CacheRetention reports the prompt-cache retention configured for a
 	// model's provider. Nil means the short retention for every model.
 	CacheRetention func(model string) string
+	// CacheTTL reports the idle prompt-cache lifetime configured for a
+	// model's provider (spec.Provider.CacheTTL). Zero, or nil, leaves it to
+	// the retention.
+	CacheTTL func(model string) time.Duration
 	// AssumeCache reports whether a model's provider caches prompt prefixes
 	// without reporting cached tokens (spec.Provider.PromptCache).
 	AssumeCache func(model string) bool
@@ -1074,7 +1078,7 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 			return s.stopReason(err)
 		}
 		cacheUsage, _ := llm.ParseUsage(response.Usage)
-		expiresAt := s.recordCacheUse(sentAt, used, opts.retention(used), opts.assumeCache(used), cacheUsage, contextSize(opts.ContextWindow, used), opts.now(), opts.CacheLearner)
+		expiresAt := s.recordCacheUse(sentAt, used, opts.cacheFloor(used), opts.assumeCache(used), cacheUsage, contextSize(opts.ContextWindow, used), opts.now(), opts.CacheLearner)
 		if usage, ok := parseUsage(response.Usage, messages, tools); ok {
 			s.recordPromptTokens(usage.Meta.PromptTokens)
 			usage.Size = size

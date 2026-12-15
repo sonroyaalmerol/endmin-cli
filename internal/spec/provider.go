@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -74,6 +75,11 @@ type Provider struct {
 	// entry, or 24 hours where the provider offers it, at a higher write price)
 	// or "none" to send no cache hints.
 	CacheRetention string `json:"cacheRetention,omitempty"`
+	// CacheTTL is how long the provider keeps an idle prompt cache, as a Go
+	// duration such as "30m", when it outlives what the retention implies.
+	// Sessions treat the cache as warm for at least this long and learn longer
+	// lifetimes from use. Empty means the retention decides.
+	CacheTTL string `json:"cacheTTL,omitempty"`
 	// PromptCache says the provider reuses cached prompt prefixes even though
 	// its usage reports no cached tokens, so a session treats its cache as
 	// live from the first request. Nil inherits the builtin default.
@@ -138,7 +144,7 @@ func BuiltinProviders() map[string]Provider {
 		builtinProviders.byName = map[string]Provider{
 			ProviderAntigravity: {Kind: ProviderKindAntigravity, Command: antigravityCommand},
 			ProviderZAI:         {BaseURL: "https://api.z.ai/api/paas/v4", APIKeyEnv: "ZAI_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
-			ProviderOllamaCloud: {BaseURL: "https://ollama.com/v1", APIKeyEnv: "OLLAMA_CLOUD_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
+			ProviderOllamaCloud: {BaseURL: "https://ollama.com/v1", APIKeyEnv: "OLLAMA_CLOUD_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true), CacheTTL: "30m"},
 			ProviderOpenCodeGo:  {BaseURL: "https://opencode.ai/inference/go/v1", APIKeyEnv: "OPENCODE_GO_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
 			ProviderOpenAI:      {BaseURL: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true), JSONSchema: BoolPtr(true)},
 			ProviderDeepSeek:    {BaseURL: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
@@ -190,6 +196,9 @@ func LookupProvider(providers map[string]Provider, name string) (Provider, bool)
 	}
 	if configured.CacheRetention != "" {
 		merged.CacheRetention = configured.CacheRetention
+	}
+	if configured.CacheTTL != "" {
+		merged.CacheTTL = configured.CacheTTL
 	}
 	if configured.PromptCache != nil {
 		merged.PromptCache = configured.PromptCache
@@ -347,6 +356,11 @@ func checkProvider(name string, provider Provider) error {
 	case "", CacheRetentionShort, CacheRetentionLong, CacheRetentionNone:
 	default:
 		return fmt.Errorf("cacheRetention: %q is not %q, %q or %q", provider.CacheRetention, CacheRetentionShort, CacheRetentionLong, CacheRetentionNone)
+	}
+	if provider.CacheTTL != "" {
+		if ttl, err := time.ParseDuration(provider.CacheTTL); err != nil || ttl <= 0 {
+			return fmt.Errorf("cacheTTL: %q is not a positive duration such as 30m", provider.CacheTTL)
+		}
 	}
 	// A provider declares one transport; fields that only make sense for
 	// another transport are rejected so a typo cannot silently select it.
