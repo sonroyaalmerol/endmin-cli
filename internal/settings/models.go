@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -33,6 +34,11 @@ func (c catalogKeys) APIKey(ctx context.Context, provider string) (string, error
 		return key, nil
 	}
 	if c.secrets != nil {
+		if renewer, ok := c.secrets.(llm.Renewer); ok {
+			if err := renewer.Renew(ctx, provider); err != nil {
+				return "", err
+			}
+		}
 		value, ok, secretErr := c.secrets.Secret(ProviderSecretName(provider))
 		if secretErr != nil {
 			return "", secretErr
@@ -481,6 +487,18 @@ var defs = []Def{
 		Default:        "24h",
 		Apply:          ApplyRestart,
 		RemoteWritable: false,
+	},
+	{
+		Key:   CloudflareClientSetting,
+		Doc:   "Client ID of an OAuth client of your Cloudflare account, for signing in with the browser. Its redirect URL has to be " + cloudflare.CallbackURL + ", and its token authentication none.",
+		Kind:  KindString,
+		Apply: ApplyLive,
+	},
+	{
+		Key:   CloudflareScopesSetting,
+		Doc:   "Scopes to ask for with that client, when it allows others than: " + strings.Join(cloudflare.Scopes, " ") + ".",
+		Kind:  KindString,
+		Apply: ApplyLive,
 	},
 	{
 		Key:            "agy.retry_interval",

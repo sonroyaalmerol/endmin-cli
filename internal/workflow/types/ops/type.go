@@ -27,6 +27,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/changeplan"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/cloudflares"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/gitops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memories"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools"
@@ -55,7 +56,7 @@ func Type() adapter.Type {
 	return adapter.Type{
 		Name:        Name,
 		Title:       "Ops",
-		Description: "Operating live systems: inspecting and changing servers, containers, Kubernetes clusters, networks and cloud services over ssh, kubectl and similar tools, including changing their desired state in Git: GitOps repositories, Kubernetes manifests, Helm values and kustomizations that Argo CD or Flux apply.",
+		Description: "Operating live systems: inspecting and changing servers, containers, Kubernetes clusters, networks and cloud services over ssh, kubectl, the Cloudflare API and similar tools, including changing their desired state in Git: GitOps repositories, Kubernetes manifests, Helm values and kustomizations that Argo CD or Flux apply.",
 		Prompt:      prompt,
 		Describe: func(models spec.ModelConfig) adapter.Description {
 			return toolkit.Describe(build(nil, adapter.Deps{Models: models}, nil, nil))
@@ -177,9 +178,10 @@ func newParts(executor *remote.Executor, deps adapter.Deps, done *journal) parts
 	if home, err := os.UserHomeDir(); err == nil {
 		sshConfig = filepath.Join(home, ".ssh", "config")
 	}
-	kit := opstools.New(opstools.Deps{Exec: executor, SSHConfig: sshConfig, Cache: filepath.Join(checkoutRoot(deps.AgentDir), ".charts")})
+	account := cloudflares.New(deps)
+	kit := opstools.New(opstools.Deps{Exec: executor, SSHConfig: sshConfig, Systems: map[string]string{cloudflares.Target: cloudflares.Introduction}, Cache: filepath.Join(checkoutRoot(deps.AgentDir), ".charts")})
 	keeper := backups.NewKeeper(backups.Deps{Exec: executor, Vault: deps.Vault, Approver: approver(deps), Repository: setting(deps, backups.Setting), Default: backups.DefaultRepository(deps.AgentDir), Setting: deps.Setting})
-	plans := changeplan.Deps{Exec: executor, Consulted: kit.Consulted, Keeper: keeper}
+	plans := changeplan.Deps{Exec: executor, Consulted: kit.Consulted, Keeper: keeper, Systems: map[string]changeplan.System{cloudflares.Target: account}}
 	if done != nil {
 		plans.Applied, done.targets = done.applied, kit.Targets
 	}
@@ -191,7 +193,7 @@ func newParts(executor *remote.Executor, deps adapter.Deps, done *journal) parts
 	}
 	return parts{
 		kit: kit, plans: plans, store: backups.Tool(keeper), secrets: toolkit.SecretRequest(deps.Vault), makes: toolkit.SecretGenerate(deps.Vault),
-		repos: gitops.Tools(gitops.Deps{Root: checkoutRoot(deps.AgentDir), Approver: approver(deps)}),
+		repos: append(gitops.Tools(gitops.Deps{Root: checkoutRoot(deps.AgentDir), Approver: approver(deps)}), account.Tool()),
 	}
 }
 

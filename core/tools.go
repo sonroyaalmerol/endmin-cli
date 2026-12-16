@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 )
 
 func (h *Host) All() []string {
@@ -60,7 +61,7 @@ func (h *Host) inactiveTool(name string) string {
 }
 
 const (
-	AskUserToolName = "ask_user"
+	AskUserToolName = workflow.AskUserTool
 	TodoToolName    = "todo"
 )
 
@@ -121,6 +122,13 @@ func askUserTool(h *Host) llm.Tool {
 			if !h.HasUI() {
 				return "", errors.New("ask_user: no operator UI is available; proceed on your own judgement")
 			}
+			run, stage, budget := h.questionScope()
+			if earlier, ok := h.asked.before(run, question); ok {
+				return fmt.Sprintf(askedBeforeFmt, earlier), nil
+			}
+			if budget > 0 && h.asked.count(run, stage) >= budget {
+				return fmt.Sprintf(askedEnoughFmt, budget), nil
+			}
 			if h.Away() {
 				return h.leftToModel(), nil
 			}
@@ -145,6 +153,10 @@ func askUserTool(h *Host) llm.Tool {
 					choice += "\nThe choices: " + strings.Join(input.Options, "; ")
 				}
 				h.listener.hear(choice + "\nThe user answered: " + answer.value)
+				h.asked.answered(run, stage, question, answer.value)
+				if stage == workflow.StageDesign {
+					return answer.value + recordDecision, nil
+				}
 				return answer.value, nil
 			}
 			if err := ctx.Err(); err != nil {
@@ -153,6 +165,66 @@ func askUserTool(h *Host) llm.Tool {
 			return "", errors.New("ask_user: no answer from the operator")
 		},
 	}
+}
+
+const (
+	askedBeforeFmt = "The user answered this earlier in this run: %s\nGo on with that answer; do not ask it again."
+	askedEnoughFmt = "This stage has asked the user its %d questions, all it may. Decide the rest yourself: take the option you would recommend, and record it as decided by you, with why."
+	recordDecision = "\n\n(Record this under ## Decisions.)"
+)
+
+// questions are what the user was asked in each run, so that a revision or
+// recovery of a stage does not ask them again.
+type questions struct {
+	mu      sync.Mutex
+	answers map[string]map[string]string // by run and question
+	asked   map[string]int               // by run and stage
+}
+
+func questionKey(question string) string {
+	return strings.ToLower(strings.Join(strings.Fields(strings.Trim(question, " ?.!")), " "))
+}
+
+func (q *questions) before(run, question string) (string, bool) {
+	if run == "" {
+		return "", false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	answer, ok := q.answers[run][questionKey(question)]
+	return answer, ok
+}
+
+func (q *questions) count(run string, stage int) int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.asked[fmt.Sprint(run, "/", stage)]
+}
+
+func (q *questions) answered(run string, stage int, question, answer string) {
+	if run == "" {
+		return
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.answers == nil {
+		q.answers, q.asked = map[string]map[string]string{}, map[string]int{}
+	}
+	if q.answers[run] == nil {
+		q.answers[run] = map[string]string{}
+	}
+	q.answers[run][questionKey(question)] = answer
+	q.asked[fmt.Sprint(run, "/", stage)]++
+}
+
+// questionScope is the run and stage a question is asked in, and how many
+// questions that stage may ask.
+func (h *Host) questionScope() (run string, stage, budget int) {
+	marker, ok := workflow.StageMarker(h)
+	if !ok {
+		return "", -1, 0
+	}
+	return marker.ID, marker.Stage, workflow.QuestionBudget(marker.Stage)
 }
 
 func todoTool(h *Host) llm.Tool {

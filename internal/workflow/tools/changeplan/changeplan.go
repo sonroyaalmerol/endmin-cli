@@ -80,8 +80,25 @@ type Deps struct {
 	Approval Approval
 	// Keeper backs up the files of each step before it runs; nil keeps none.
 	Keeper *backups.Keeper
+	// Systems are what steps can name as their target besides hosts.
+	Systems map[string]System
 	// Applied hears the report of each plan the user approved.
 	Applied func(report string)
+}
+
+// System is something that steps change with requests of its own instead of
+// commands, such as the API of a cloud.
+type System interface {
+	// Check says what is wrong with a step before anyone sees the plan.
+	Check(ctx context.Context, step Step) error
+	// Risk says how risky a request is, and why.
+	Risk(request string) (risk.Level, string)
+	// Run sends a request. ran is what the step's run returned, for a check
+	// or rollback that needs something of it, such as a new ID.
+	Run(ctx context.Context, request, ran string) (remote.Result, error)
+	// Before is what a request is about to change, for the audit log; empty
+	// when there is nothing yet.
+	Before(ctx context.Context, request string) string
 }
 
 // Step is one change.
@@ -97,7 +114,12 @@ type Step struct {
 type Plan struct {
 	Title string `json:"title"`
 	Steps []Step `json:"steps"`
+
+	systems map[string]System
 }
+
+// system is what step i changes when that is no host.
+func (p Plan) system(i int) System { return p.systems[strings.TrimSpace(p.Steps[i].Target)] }
 
 // Tool is the change_plan tool.
 func Tool(deps Deps) toolkit.Tool {
@@ -112,11 +134,11 @@ func Tool(deps Deps) toolkit.Tool {
 			Description: "Make changes: propose every step at once. The user sees the whole plan and approves each step before it runs; the harness runs each step's run " +
 				"command and its check, stops at the first that fails, and offers to run the rollbacks of the steps done, newest first. " +
 				"A check must exit 0 only when the change worked, such as systemctl is-active nginx. Write commands in each target's dialect; " +
-				"use sudo and {{secret:NAME}} as in ops_exec. Assess first: never propose a step you have not checked is needed.",
+				"use sudo and {{secret:NAME}} as in ops_exec. With target cloudflare they are requests, as the cloudflare tool says. Assess first: never propose a step you have not checked is needed.",
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["title","steps"],"properties":{` +
 				`"title":{"type":"string","description":"What the plan achieves, in one line"},` +
 				`"steps":{"type":"array","minItems":1,"maxItems":25,"items":{"type":"object","additionalProperties":false,"required":["why","run","check"],"properties":{` +
-				`"target":{"type":"string","description":"local, or an ssh host; default local"},` +
+				`"target":{"type":"string","description":"local, an ssh host, or cloudflare for its API; default local"},` +
 				`"why":{"type":"string","description":"Why this step, in a few words"},` +
 				`"run":{"type":"string","description":"The command that makes the change"},` +
 				`"check":{"type":"string","description":"A read-only command that exits 0 only if the change worked"},` +
@@ -127,6 +149,7 @@ func Tool(deps Deps) toolkit.Tool {
 			if err := toolkit.Decode(params, &plan); err != nil {
 				return toolkit.Fail("%v", err), nil
 			}
+			plan.systems = deps.Systems
 			if update == nil {
 				update = func(string) {}
 			}
@@ -150,6 +173,7 @@ type outcome struct {
 	result   remote.Result
 	err      error
 	rollback string // how its rollback went, if it was rolled back
+	output   string // what its run returned
 	kept     backups.Kept
 }
 
@@ -264,6 +288,13 @@ func (a *applier) validate(ctx context.Context, plan Plan) ([]remote.Target, err
 		if err != nil {
 			return nil, fmt.Errorf("step %d: %w", i+1, err)
 		}
+		if system := plan.system(i); system != nil {
+			if err := system.Check(ctx, step); err != nil {
+				return nil, fmt.Errorf("step %d: %w", i+1, err)
+			}
+			targets[i] = target
+			continue
+		}
 		profile, err := a.deps.Exec.Profile(ctx, target)
 		if err != nil {
 			return nil, fmt.Errorf("step %d: %w", i+1, err)
@@ -290,7 +321,7 @@ func (a *applier) validate(ctx context.Context, plan Plan) ([]remote.Target, err
 // keep backs up what step i is about to change. When that fails, the user
 // decides whether the step runs without it.
 func (a *applier) keep(ctx, asking context.Context, plan Plan, i int, target remote.Target) (backups.Kept, risk.Verdict) {
-	if a.deps.Keeper == nil {
+	if a.deps.Keeper == nil || plan.system(i) != nil {
 		return backups.Kept{}, risk.Approved
 	}
 	step := plan.Steps[i]
@@ -317,9 +348,15 @@ func (a *applier) keep(ctx, asking context.Context, plan Plan, i int, target rem
 func (a *applier) runStep(ctx context.Context, plan Plan, i int, target remote.Target) outcome {
 	step := plan.Steps[i]
 	o := outcome{step: i, ran: true}
+	if system := plan.system(i); system != nil {
+		a.audit(plan, i, "before", step.Run, remote.Result{Stdout: system.Before(ctx, step.Run)}, nil)
+	}
 	for _, phase := range []struct{ name, command string }{{"run", step.Run}, {"check", step.Check}} {
-		result, err := a.deps.Exec.Run(ctx, target, phase.command, stepTimeout)
+		result, err := a.run(ctx, plan, i, target, phase.command, o.output)
 		a.audit(plan, i, phase.name, phase.command, result, err)
+		if phase.name == "run" {
+			o.output = result.Stdout
+		}
 		o.phase, o.result, o.err = phase.name, result, err
 		if err != nil || !result.OK() {
 			return o
@@ -327,6 +364,16 @@ func (a *applier) runStep(ctx context.Context, plan Plan, i int, target remote.T
 	}
 	o.ok = true
 	return o
+}
+
+// run runs a command or request of step i on what the step changes.
+func (a *applier) run(ctx context.Context, plan Plan, i int, target remote.Target, command, ran string) (remote.Result, error) {
+	if system := plan.system(i); system != nil {
+		ctx, cancel := context.WithTimeout(ctx, stepTimeout)
+		defer cancel()
+		return system.Run(ctx, command, ran)
+	}
+	return a.deps.Exec.Run(ctx, target, command, stepTimeout)
 }
 
 // offerRollback asks whether to undo the steps that ran, newest first, and
@@ -368,7 +415,7 @@ func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote
 			}
 			continue
 		}
-		result, err := a.deps.Exec.Run(ctx, targets[done[i].step], step.Rollback, stepTimeout)
+		result, err := a.run(ctx, plan, done[i].step, targets[done[i].step], step.Rollback, done[i].output)
 		a.audit(plan, done[i].step, "rollback", step.Rollback, result, err)
 		switch {
 		case err != nil:

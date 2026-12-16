@@ -13,12 +13,22 @@ import (
 // as every step changes a live system.
 func Level(plan Plan) risk.Level {
 	level := risk.High
-	for _, step := range plan.Steps {
+	for i, step := range plan.Steps {
 		for _, command := range []string{step.Run, step.Rollback} {
-			level = max(level, assess(command).Level)
+			level = max(level, plan.assess(i, command).Level)
 		}
 	}
 	return level
+}
+
+// assess says how risky a command or request of step i is.
+func (p Plan) assess(i int, command string) shell.Assessment {
+	system := p.system(i)
+	if system == nil || strings.TrimSpace(command) == "" {
+		return assess(command)
+	}
+	level, reason := system.Risk(command)
+	return shell.Assessment{Level: level, Findings: []shell.Finding{{Level: level, Command: command, Reason: reason}}}
 }
 
 // assess reads a command in both dialects, since the plan does not say which
@@ -40,7 +50,7 @@ func Risks(plan Plan) []string {
 	var risks []string
 	for i, step := range plan.Steps {
 		for _, command := range []string{step.Run, step.Rollback} {
-			for _, found := range assess(command).Findings {
+			for _, found := range plan.assess(i, command).Findings {
 				line := fmt.Sprintf("step %d %s", i+1, found.Reason)
 				if found.Level == risk.Extreme && !slices.Contains(risks, line) {
 					risks = append(risks, line)

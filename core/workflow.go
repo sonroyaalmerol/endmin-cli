@@ -221,6 +221,7 @@ type uiAnswer struct {
 }
 
 type Host struct {
+	asked        questions
 	runtimesMu   sync.Mutex
 	runtimes     map[string]*hostRuntime
 	runtimeOrder []string

@@ -247,7 +247,7 @@ var defaultSchemas = Schemas{
 		Name:     "design",
 		File:     "design.md",
 		MaxBytes: DefaultOutputMaxBytes,
-		Headings: []string{"Approach", "Alternatives", "Risks", "Acceptance criteria"},
+		Headings: []string{"Approach", "Decisions", "Alternatives", "Risks", "Acceptance criteria"},
 		Outcomes: []Outcome{OutcomeAdvance, OutcomeBlocked},
 	},
 	StagePlan: {

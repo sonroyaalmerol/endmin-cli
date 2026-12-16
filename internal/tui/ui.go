@@ -447,6 +447,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case browserMsg:
 		m.ui.browserFailed(msg)
 		return m, nil
+	case cameBackMsg:
+		return m, m.ui.cameBack(msg)
 	case configResultMsg:
 		if msg.text != "" {
 			m.ui.notice(msg.level, msg.text)

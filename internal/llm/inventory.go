@@ -374,6 +374,7 @@ var providerLabels = map[string]string{
 	spec.ProviderOpenRouter:  "OpenRouter",
 	spec.ProviderDeepSeek:    "DeepSeek",
 	spec.ProviderMoonshot:    "Moonshot",
+	spec.ProviderCloudflare:  "Cloudflare",
 	"anthropic":              "Anthropic",
 	"gemini":                 "Google Gemini",
 }

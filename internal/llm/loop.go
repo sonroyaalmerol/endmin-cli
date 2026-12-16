@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
@@ -983,6 +984,16 @@ func (l *ProviderLister) fetch(ctx context.Context, doer Doer, base, key string)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), l.Timeout)
 	defer cancel()
 	target := strings.TrimRight(base, "/")
+	if list, ok := cloudflare.ListURL(target); ok {
+		models, status, err := fetchModelList(ctx, doer, list, key)
+		switch {
+		case err != nil:
+			return nil, listingErrorText(err)
+		case status < 200 || status > 299:
+			return nil, httpStatusText(status)
+		}
+		return models, ""
+	}
 	models, status, err := fetchModelList(ctx, doer, target+"/models", key)
 	switch {
 	case err != nil:
@@ -1066,6 +1077,11 @@ func ParseModelIDs(body []byte, limit int) []string {
 	}
 	if json.Unmarshal(body, &payload) != nil {
 		return nil
+	}
+	for _, name := range cloudflare.TextModels(body) {
+		payload.Data = append(payload.Data, struct {
+			ID string `json:"id"`
+		}{name})
 	}
 	seen := make(map[string]bool, len(payload.Data)+len(payload.Models))
 	out := make([]string, 0, len(payload.Data)+len(payload.Models))

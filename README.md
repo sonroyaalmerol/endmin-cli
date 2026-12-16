@@ -38,6 +38,7 @@ endmin-cli
 **2. Give it a model.** Type `/login` and pick one:
 
 - Sign in with your Google account to use the models of Antigravity's `agy`. If `agy` is missing, endmin installs it, or you can run `/update-agy`.
+- Sign in to Cloudflare to use the models of Workers AI and, if you like, let ops work on your account. The token page opens with the permissions filled in; you create the token and paste it. With an OAuth client of your own account in the `cloudflare.client_id` setting, you sign in in the browser instead.
 - Store an API key for OpenAI, Z.ai, Ollama Cloud, OpenCode, DeepSeek, OpenRouter or another provider.
 
 One is enough. `/model` changes the model you talk to, `/effort` how hard it thinks.
@@ -87,6 +88,8 @@ Other commands worth knowing:
 
 Small requests are answered directly. Larger ones go through research, design, plan and execute, each in a fresh session, and the result is reviewed and tested before you get it. You can type at any point to steer.
 
+In design, you are asked about the choices that shape the result and that nothing in the project settles: one question at a time, with a recommended answer first. It asks at most eight, never what it can find out by reading, and never the same thing twice in a task. Your answers go into the design, and those that hold beyond the task into memory. With `/afk`, the model takes its own recommendation.
+
 Drop files on the terminal or paste them with ctrl+v. Images are shown to the model. Other files and very long pastes are attached by reference, so they don't fill the context, and temporary copies are deleted when the session ends.
 
 For web frontends, the agent is told which components your project already has, builds a component library before pages when there is none, and has to look at its work in a real browser.
@@ -101,6 +104,7 @@ Ask about a server, a network device or a Kubernetes cluster and endmin works on
 - GitOps repositories are changed through a commit. You see the diff first, then choose whether to sync right away.
 - It looks up current image tags and chart versions, with release notes, before it suggests an upgrade.
 - It reads the manual on the target before it uses a flag.
+- Signed in to Cloudflare, it works on your account too: DNS, tunnels, Workers, rules and the rest of its API. Every call it makes is checked against Cloudflare's own description of the API before you see it, and changes go through the same approved plans, with a check for each step. A new token or secret that Cloudflare returns is kept from the model.
 - Before each step of a plan runs, it backs up the files that step changes, also root's, and offers to put them back if the plan fails. Backups go to `~/.endmin-cli/backups` unless the `backup.repository` setting names another folder or `sftp:host:/folder`. They stay small on their own: every backup of the last week stays, then one a day for a month, and the first backup of each set of files, the state before any change, stays until the size limit (2 GiB by default) needs its room. Settings `backup.keep_all`, `backup.keep_daily` and `backup.max_mb` change that. The format is restic's, without a password, so `restic --insecure-no-password` can read them in an emergency; restic itself is not needed.
 - Every command a model runs is read in full, including what runs inside `bash -c`, `$(...)` or a pipe into `sh`, and judged by its riskiest part. Changes outside the project, to live systems, or that cannot be read beforehand wait for your approval. Besides yes and no, you can answer "find a safer way": the command doesn't run, and the model goes on to look for a less risky way to the same goal instead of stopping.
 

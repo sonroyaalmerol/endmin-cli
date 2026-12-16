@@ -985,6 +985,12 @@ type SecretSource interface {
 	Secret(name string) (string, bool, error)
 }
 
+// Renewer is a SecretSource with keys that end, such as those of a sign-in.
+// Renew renews the key of a provider when it is about to.
+type Renewer interface {
+	Renew(ctx context.Context, provider string) error
+}
+
 type KeyResolver struct {
 	Providers map[string]spec.Provider
 	AgentDir  string
@@ -1004,6 +1010,11 @@ func (r KeyResolver) APIKey(ctx context.Context, provider string) (string, error
 		return "", fmt.Errorf("%w: %w", ErrUnknownProvider, err)
 	}
 	if r.Secrets != nil {
+		if renewer, ok := r.Secrets.(Renewer); ok {
+			if err := renewer.Renew(ctx, name); err != nil {
+				return "", fmt.Errorf("llm: the key of %s: %w", name, err)
+			}
+		}
 		return r.secretKey(name)
 	}
 	env := r.Env

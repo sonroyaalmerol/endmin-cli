@@ -252,6 +252,23 @@ func (v *Keeper) store(name, value string) error {
 	return nil
 }
 
+// Keep holds a credential that a system has just made, for later steps to
+// use, and returns its placeholder. ok is false for a value that cannot be
+// held.
+func (v *Keeper) Keep(name, value string) (placeholder string, ok bool) {
+	v.mu.Lock()
+	if known := v.byValue[value]; known != nil {
+		defer v.mu.Unlock()
+		return Placeholder(known.name), true
+	}
+	name = v.freeName(scan.Identifier(name))
+	v.mu.Unlock()
+	if err := v.store(name, value); err != nil {
+		return "", false
+	}
+	return Placeholder(name), true
+}
+
 func (v *Keeper) Value(name string) (string, bool) {
 	v.mu.RLock()
 	defer v.mu.RUnlock()

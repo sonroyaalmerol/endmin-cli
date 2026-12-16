@@ -1573,18 +1573,22 @@ func (fakeLogin) Name() string             { return "antigravity" }
 func (fakeLogin) Label() string            { return "Example account" }
 func (fakeLogin) Explain(err error) string { return err.Error() }
 
-func (l fakeLogin) Start() (string, error) {
+func (fakeLogin) Todo() (string, bool) {
+	return "Sign in there, then paste the code it shows.", false
+}
+
+func (l fakeLogin) Start(context.Context) (string, error) {
 	l.f.mu.Lock()
 	defer l.f.mu.Unlock()
 	l.f.record("agystart")
 	return l.f.agyURL, nil
 }
 
-func (l fakeLogin) Complete(_ context.Context, code string) (string, error) {
+func (l fakeLogin) Complete(_ context.Context, code string) (settings.SignedIn, error) {
 	l.f.mu.Lock()
 	defer l.f.mu.Unlock()
 	l.f.record("agycomplete " + code)
-	return l.f.agyEmail, nil
+	return settings.SignedIn{Account: l.f.agyEmail}, nil
 }
 
 func (f *fakeConfig) AgySaveToken(raw string) error {

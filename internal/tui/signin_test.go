@@ -6,7 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/sonroyaalmerol/endmin-cli/internal/desktop"
+	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
 const longLink = "https://accounts.example.test/o/oauth2/auth?client_id=1234567890-abcdefghijklmnop.apps.example.test&code_challenge=aVeryLongChallengeThatDoesNotFit&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fexample.test%2Fcallback&scope=openid+email&state=xyz"
@@ -67,4 +70,71 @@ func TestWithoutABrowserTheDialogSaysWhatToDo(t *testing.T) {
 			t.Errorf("%v: dialog = %+v", err, ask)
 		}
 	}
+}
+
+// returning is a sign-in whose page comes back by itself, to one of two
+// accounts.
+type returning struct {
+	came   chan string
+	picked *string
+}
+
+func (returning) Name() string                               { return "example" }
+func (returning) Label() string                              { return "Example" }
+func (returning) Todo() (string, bool)                       { return "Sign in there.", false }
+func (returning) Explain(err error) string                   { return err.Error() }
+func (returning) Start(context.Context) (string, error)      { return longLink, nil }
+func (r returning) Wait(ctx context.Context) (string, error) { return <-r.came, ctx.Err() }
+func (r returning) Complete(_ context.Context, code string) (settings.SignedIn, error) {
+	pick := func(name string) settings.AccountChoice {
+		return settings.AccountChoice{Label: name, Pick: func(context.Context) (string, error) {
+			*r.picked = code + " " + name
+			return name, nil
+		}}
+	}
+	return settings.SignedIn{Choices: []settings.AccountChoice{pick("Me"), pick("Work")}}, nil
+}
+
+func TestAPageThatComesBackFinishesTheSignIn(t *testing.T) {
+	m, _ := newDialogApp(t)
+	picked := ""
+	login := returning{came: make(chan string, 1), picked: &picked}
+	if cmd := m.ui.signIn(login); cmd == nil || askTop(m) == nil {
+		t.Fatal("no dialog")
+	}
+	if cmd := m.ui.cameBack(cameBackMsg{link: "https://other.test", code: "x"}); cmd != nil || askTop(m) == nil {
+		t.Fatal("another sign-in finished this one")
+	}
+	m = step(t, m, cameBackMsg{link: longLink, code: "the-code"})
+	sel := m.ui.topSelector()
+	if sel == nil || askTop(m) != nil {
+		t.Fatal("the accounts are not offered")
+	}
+	m = step(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if picked != "the-code Work" {
+		t.Fatalf("picked %q", picked)
+	}
+}
+
+func TestOneProviderWithSeveralWaysIsListedOnce(t *testing.T) {
+	ways := []settings.OAuthLogin{fakeLogin{}, named{"cloudflare-models"}, named{"cloudflare-ops"}}
+	items := signInItems(ways)
+	if len(items) != 2 || items[1].ID != "cloudflare" || items[1].Label != "Sign in: Cloudflare" {
+		t.Fatalf("items = %+v", items)
+	}
+	if got := signInWays(ways, "cloudflare"); len(got) != 2 {
+		t.Fatalf("%d ways", len(got))
+	}
+}
+
+type named struct{ name string }
+
+func (n named) Name() string                        { return n.name }
+func (n named) Label() string                       { return n.name }
+func (named) Todo() (string, bool)                  { return "", true }
+func (named) Explain(err error) string              { return err.Error() }
+func (named) Start(context.Context) (string, error) { return longLink, nil }
+func (named) Complete(context.Context, string) (settings.SignedIn, error) {
+	return settings.SignedIn{}, nil
 }

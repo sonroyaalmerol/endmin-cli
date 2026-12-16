@@ -281,6 +281,10 @@ func (s *Store) SetSecret(name, value string) error {
 		return fmt.Errorf("settings: secret %s must not be empty", name)
 	}
 	if err := s.db.Update(func(tx *base.Tx) error {
+		// A key set by hand takes the place of a sign-in.
+		if err := tx.Delete(nsSecrets, grantName(name)); err != nil {
+			return err
+		}
 		return tx.Put(nsSecrets, name, []byte(value))
 	}); err != nil {
 		return fmt.Errorf("settings: write secret %s: %w", name, err)
@@ -293,6 +297,9 @@ func (s *Store) DeleteSecret(name string) error {
 		return err
 	}
 	if err := s.db.Update(func(tx *base.Tx) error {
+		if err := tx.Delete(nsSecrets, grantName(name)); err != nil {
+			return err
+		}
 		return tx.Delete(nsSecrets, name)
 	}); err != nil {
 		return fmt.Errorf("settings: delete secret %s: %w", name, err)

@@ -505,3 +505,47 @@ func TestOpsDoesNotOfferToolsItRefuses(t *testing.T) {
 		}
 	}
 }
+
+// Design asks what shapes it, at most its budget, and never twice.
+func TestDesignAsksEachQuestionOnceAndNotTooMany(t *testing.T) {
+	log := &uiLog{}
+	f := newFixture(t, func(opts *Options) {
+		opts.HasUI = true
+		opts.UITimeout = 2 * time.Second
+		opts.Events = log.sink
+	})
+	log.host = f.host
+	f.host.setEntries(stageEntries(coding.StageDesign))
+	ask := func(question string) string {
+		t.Helper()
+		result, err := callBridgeTool(t, f.host, AskUserToolName, map[string]any{"question": question, "options": []string{"A (recommended)", "B"}})
+		if err != nil || result.IsError {
+			t.Fatalf("%q: %v %s", question, err, result.Text)
+		}
+		return result.Text
+	}
+	if got := ask("Which store keeps the sessions?"); got != "B"+recordDecision {
+		t.Fatalf("answer = %q", got)
+	}
+	if got := ask("  which store keeps the sessions "); !strings.Contains(got, "earlier in this run: B") {
+		t.Fatalf("asked again: %q", got)
+	}
+	budget := workflow.QuestionBudget(coding.StageDesign)
+	for i := 1; i < budget; i++ {
+		ask(fmt.Sprintf("Question %d?", i))
+	}
+	if got := ask("One more?"); !strings.Contains(got, "Decide the rest yourself") {
+		t.Fatalf("the budget was exceeded: %q", got)
+	}
+	if n := len(log.entries(t)); n != budget {
+		t.Fatalf("the user was asked %d times, want %d", n, budget)
+	}
+	// Another stage of the run has its own, and keeps what was answered.
+	f.host.setEntries(stageEntries(coding.StagePlan))
+	if got := ask("Question 1?"); !strings.Contains(got, "earlier in this run") {
+		t.Fatalf("plan asked again: %q", got)
+	}
+	if got := ask("Something new?"); got != "B" {
+		t.Fatalf("plan: %q", got)
+	}
+}

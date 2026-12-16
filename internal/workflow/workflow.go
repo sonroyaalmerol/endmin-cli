@@ -428,6 +428,23 @@ func Guidance(sentinel error, stage, reason string, allowed []string, next strin
 	return &guidanceError{sentinel: sentinel, text: render(reason, stage, allowed, next)}
 }
 
+// AskUserTool is the tool that asks the user a question.
+const AskUserTool = "ask_user"
+
+// designQuestions is how many questions the Design stage may ask the user in
+// one pass: enough for the choices that shape a design, too few to make the
+// user decide what the model can.
+const designQuestions = 8
+
+// QuestionBudget is how many questions a stage may ask the user in one pass;
+// 0 is no limit.
+func QuestionBudget(stage int) int {
+	if stage == StageDesign {
+		return designQuestions
+	}
+	return 0
+}
+
 func RefusalText(reason, stage string, allowed []string, next string) string {
 	return render(reason, stage, allowed, next)
 }

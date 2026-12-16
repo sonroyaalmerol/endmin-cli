@@ -25,6 +25,7 @@ var layers = map[string][]string{
 	"internal/programs":        {"internal/", "agent", "core"},
 	"internal/desktop":         {"internal/workflow", "internal/command", "agent", "core"},
 	"internal/risk":            {"internal/", "agent", "core"},
+	"internal/cloudflare":      {"internal/workflow", "internal/command", "internal/settings", "internal/llm", "agent", "core"},
 	"internal/rfc":             {"internal/workflow", "internal/command", "agent", "core"},
 	"internal/housekeep":       {"internal/workflow", "internal/command", "internal/settings", "agent", "core"},
 	"internal/snapshots":       {"internal/workflow", "internal/command", "internal/settings", "agent", "core"},

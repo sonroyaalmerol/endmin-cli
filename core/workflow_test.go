@@ -37,6 +37,9 @@ Parser tests and call sites were read.
 None.
 ## Approach
 Rewrite the parser incrementally.
+
+## Decisions
+None open; the task settles them.
 ## Alternatives
 Leave the parser unchanged.
 ## Risks

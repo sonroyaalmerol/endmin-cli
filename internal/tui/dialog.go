@@ -34,6 +34,7 @@ type askState struct {
 	doc      string
 	hint     string
 	link     string // a web page to open, with keys to copy and open it
+	todo     string // what to do there
 	onSubmit func(string) tea.Cmd
 	onCancel func() tea.Cmd
 	validate func(string) error
@@ -116,6 +117,7 @@ func (a *ui) openAsk(state askState, initial string) tea.Cmd {
 	d := NewAsk(&a.st, dialogAsk, state.prompt, state.secret)
 	d.Doc = state.doc
 	d.Hint = state.hint
+	d.Todo = state.todo
 	d.Link, d.OpenLink, d.CopyLink = state.link, a.openLink, a.copyLink
 	d.Validate = state.validate
 	d.Value = a.ed.value
@@ -975,7 +977,7 @@ type Ask struct {
 	Validate func(string) error
 	Value    func() string
 	// Link is a web page the answer comes from, with what its keys do.
-	Link               string
+	Link, Todo         string
 	OpenLink, CopyLink func(link string) tea.Cmd
 	err                string
 	text               pager

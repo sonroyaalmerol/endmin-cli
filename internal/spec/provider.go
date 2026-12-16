@@ -46,6 +46,7 @@ const (
 	ProviderDeepSeek    = "deepseek"
 	ProviderOpenRouter  = "openrouter"
 	ProviderMoonshot    = "moonshot"
+	ProviderCloudflare  = "cloudflare"
 
 	apiKeySuffix = "_API_KEY"
 
@@ -149,6 +150,8 @@ func BuiltinProviders() map[string]Provider {
 			ProviderOpenAI:      {BaseURL: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true), JSONSchema: BoolPtr(true)},
 			ProviderDeepSeek:    {BaseURL: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
 			ProviderOpenRouter:  {BaseURL: "https://openrouter.ai/api/v1", APIKeyEnv: "OPENROUTER_API_KEY", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
+			// Its address has the account in it, which signing in finds out.
+			ProviderCloudflare: {APIKeyEnv: "CLOUDFLARE_API_TOKEN", API: DialectOpenAICompletions, Tools: BoolPtr(true)},
 		}
 	})
 	return maps.Clone(builtinProviders.byName)

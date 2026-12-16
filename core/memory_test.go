@@ -1,8 +1,10 @@
 package core
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,6 +87,15 @@ func TestNoStageTurnsMemoryOrBorrowedToolsOff(t *testing.T) {
 		for _, tool := range []string{coding.ToolMemoryRead, coding.ToolMemoryWrite, rfcs.Name, ops.TaskName} {
 			if !f.host.toolActive(tool) {
 				t.Errorf("stage %d refuses %s", stage, tool)
+			}
+		}
+		for _, tool := range []string{guidance.ReadSkillName, AskUserToolName} {
+			if !slices.Contains(f.host.ActiveTools(), tool) {
+				t.Errorf("stage %d does not list %s", stage, tool)
+			}
+			result, err := (&bridgeHandler{host: f.host}).Call(t.Context(), tool, []byte(`{"name":"nothing-here","question":"q"}`), nil)
+			if err != nil || strings.Contains(result.Text, "not active") || strings.Contains(result.Text, ErrPolicyReject.Error()) {
+				t.Errorf("stage %d refuses %s: %v %s", stage, tool, err, result.Text)
 			}
 		}
 		if stage == coding.StageResearch && f.host.toolActive(coding.ToolImplementWorkerName) {

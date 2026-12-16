@@ -460,11 +460,7 @@ func (a *ui) loginCommand(arg string) tea.Cmd {
 		return a.commitCmd()
 	}
 	if logins := svc.OAuthLogins(); len(logins) > 0 {
-		items := make([]DialogItem, 0, len(logins)+1)
-		for _, login := range logins {
-			items = append(items, DialogItem{ID: login.Name(), Label: "Sign in: " + login.Label()})
-		}
-		items = append(items, DialogItem{ID: loginAPIKey, Label: "Use an API key"})
+		items := append(signInItems(logins), DialogItem{ID: loginAPIKey, Label: "Use an API key"})
 		a.choose("Login", items, false, func(item DialogItem) tea.Cmd {
 			if item.ID != loginAPIKey {
 				return a.loginProvider(item.ID)
@@ -515,10 +511,8 @@ func (a *ui) loginProvider(name string) tea.Cmd {
 	if svc == nil {
 		return a.configUnavailable()
 	}
-	for _, login := range svc.OAuthLogins() {
-		if login.Name() == name {
-			return a.signIn(login)
-		}
+	if ways := signInWays(svc.OAuthLogins(), name); len(ways) > 0 {
+		return a.signInTo(ways)
 	}
 	if name == agyProvider {
 		return a.agyToken()

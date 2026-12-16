@@ -38,6 +38,8 @@ error to retry.
   `refine_worker` is capped, and after it reports nothing left to change, finish Execute.
 - When a result contains "Next stage instructions", follow them now, in this
   conversation: they are the kickoff of the stage that just opened.
+- `read_skill` and `ask_user` work in every stage, Research included. When a skill in your
+  prompt fits the work of the stage, read it before you start that work.
 - End the stage with `workflow_handoff`: `markdown` is the handoff document the contract
   asks for and `outcome` depends on the stage: Research allows `advance`, `fast`,
   `done` (audit-only), or `blocked`; Design and Plan allow `advance` or `blocked`;

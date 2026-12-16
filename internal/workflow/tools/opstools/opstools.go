@@ -8,6 +8,8 @@ package opstools
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +27,9 @@ type Deps struct {
 	SSHConfig string
 	// Cache is where charts are kept between calls.
 	Cache string
+	// Systems are targets that are no hosts, such as the API of a cloud, each
+	// with what a model has to know to work on it.
+	Systems map[string]string
 }
 
 // Kit is one session's set of ops tools. They share what they learn: which
@@ -76,6 +81,9 @@ type manuals struct {
 // profile's summary as an introduction the first time the session uses it,
 // so the model learns the target's shell exactly once.
 func (k *kit) target(ctx context.Context, name string) (remote.Target, remote.Profile, string, error) {
+	if about, ok := k.deps.Systems[strings.TrimSpace(name)]; ok {
+		return remote.Target{}, remote.Profile{}, "", fmt.Errorf("this tool works on hosts. %s", about)
+	}
 	target, err := remote.ParseTarget(name)
 	if err != nil {
 		return remote.Target{}, remote.Profile{}, "", err

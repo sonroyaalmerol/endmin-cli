@@ -533,9 +533,13 @@ var (
 	ResearchListTools = []string{"grep", "find", "ls", "glob_files", "grep_search"}
 )
 
+// EveryStage are tools no stage turns off: the user's skills, and asking the
+// user.
+var EveryStage = []string{guidance.ReadSkillName, workflow.AskUserTool}
+
 func ToolSets(desc Description) (all, active []string) {
-	all = slices.Clone(NativeTools)
-	active = slices.Clone(NativeTools)
+	all = slices.Concat(NativeTools, EveryStage)
+	active = slices.Concat(NativeTools, EveryStage)
 	for _, spec := range desc.Tools {
 		if !slices.Contains(all, spec.Name) {
 			all = append(all, spec.Name)
@@ -560,6 +564,13 @@ func ToolSets(desc Description) (all, active []string) {
 }
 
 func StageTools(stage int) []string {
+	if tools := stageTools(stage); tools != nil {
+		return append(tools, EveryStage...)
+	}
+	return nil
+}
+
+func stageTools(stage int) []string {
 	switch stage {
 	case workflow.StageResearch:
 		wanted := []string{"read", "read_file", ToolMemoryRead, ToolMemoryWrite, ToolDiscoverWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}

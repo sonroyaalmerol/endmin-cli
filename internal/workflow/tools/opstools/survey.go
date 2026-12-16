@@ -49,7 +49,7 @@ func (c *Cluster) UnmarshalJSON(data []byte) error {
 }
 
 // SystemsProperties is the JSON schema of Systems' fields.
-const SystemsProperties = `"targets":{"type":"array","items":{"type":"string"},"description":"The hosts the task is about: \"local\" for this machine, or ssh hosts, as an alias from ~/.ssh/config or user@host. Leave it out when the task is only about a cluster."},` +
+const SystemsProperties = `"targets":{"type":"array","items":{"type":"string"},"description":"The hosts the task is about: \"local\" for this machine, or ssh hosts, as an alias from ~/.ssh/config or user@host, and \"cloudflare\" for the user's Cloudflare account. Leave it out when the task is only about a cluster."},` +
 	`"clusters":{"type":"array","description":"The Kubernetes clusters the task is about, each a kubeconfig context, or an object when kubectl runs on another host.","items":{"type":["object","string"],"additionalProperties":false,"properties":{` +
 	`"context":{"type":"string","description":"kubeconfig context; default the current one"},` +
 	`"target":{"type":"string","description":"The host kubectl runs on; default local"}}}}`
@@ -74,6 +74,10 @@ func (k Kit) Survey(ctx context.Context, systems Systems) (Survey, error) {
 	var survey Survey
 	var b base.TextBuffer
 	for _, name := range systems.Targets {
+		if about, ok := k.deps.Systems[strings.TrimSpace(name)]; ok {
+			b.Add(about + "\n")
+			continue
+		}
 		_, profile, introduction, err := k.target(ctx, name)
 		if err != nil {
 			return Survey{}, err
