@@ -77,14 +77,25 @@ func (j *bridgeJob) setSink(sink func(string)) {
 
 // jobTable holds the running jobs, oldest first.
 type jobTable struct {
-	mu   sync.Mutex
-	jobs []*bridgeJob
+	mu     sync.Mutex
+	jobs   []*bridgeJob
+	issued map[string]bool // every ID given out, also of jobs that ended
+}
+
+func (t *jobTable) wasIssued(id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.issued[id]
 }
 
 func (t *jobTable) add(job *bridgeJob) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.jobs = append(t.jobs, job)
+	if t.issued == nil {
+		t.issued = map[string]bool{}
+	}
+	t.issued[job.id] = true
 }
 
 func (t *jobTable) get(id string) *bridgeJob {

@@ -178,6 +178,7 @@ type Run struct {
 	host         *Host
 	runtimes     []*agent.Runtime
 	runtimeSub   []*agent.Subscription
+	waits        *waitFold
 	bus          *base.Bus[Event]
 	sub          *Subscription
 	stop         context.CancelFunc
@@ -387,6 +388,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		return nil, cleanup(err)
 	}
 	run.host = host
+	run.waits = newWaitFold(host.jobs.wasIssued)
 	// The run now exists: from here on runtimes attach as they start, and the
 	// ones already started while workflow.New was opening its first session are
 	// attached now.
@@ -1090,6 +1092,9 @@ func (r *Run) forwardFrom(ctx context.Context, sub *agent.Subscription) {
 				return
 			}
 			r.runtimeSigns.sign()
+			if event, ok = r.waits.fold(event); !ok {
+				continue
+			}
 			r.publishEvent(event.Type, event.SessionID, event.Time, event.Data)
 		case <-ctx.Done():
 			return
