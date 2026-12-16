@@ -100,7 +100,8 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		sshConfig = filepath.Join(home, ".ssh", "config")
 	}
 	kit := opstools.New(opstools.Deps{Exec: executor, SSHConfig: sshConfig, Cache: filepath.Join(checkoutRoot(deps.AgentDir), ".charts")})
-	plans := changeplan.Deps{Exec: executor, Consulted: kit.Consulted}
+	keeper := backups.NewKeeper(backups.Deps{Exec: executor, Vault: deps.Vault, Approver: approver(deps), Repository: setting(deps, backups.Setting), Default: backupsDefault(deps.AgentDir)})
+	plans := changeplan.Deps{Exec: executor, Consulted: kit.Consulted, Keeper: keeper}
 	if deps.AgentDir != "" {
 		plans.AuditDir = filepath.Join(deps.AgentDir, "ops-logs")
 	}
@@ -108,7 +109,7 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		plans.Approver = deps.Host
 	}
 	secrets := toolkit.SecretRequest(deps.Vault)
-	store := backups.Tool(backups.Deps{Exec: executor, Vault: deps.Vault, Approver: approver(deps), Repository: setting(deps, backups.Setting), Default: backupsDefault(deps.AgentDir)})
+	store := backups.Tool(keeper)
 	repos := gitops.Tools(gitops.Deps{Root: checkoutRoot(deps.AgentDir), Approver: approver(deps)})
 	tools := append(kit.Tools(), repos...)
 	some, all := technicians.Staffed(deps.Models)

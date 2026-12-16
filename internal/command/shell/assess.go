@@ -17,6 +17,8 @@ type Finding struct {
 	Command string
 	// Reason completes the sentence "It ...".
 	Reason string
+	// path is the file it is about, if it is about one.
+	path Word
 }
 
 // Assessment is how much is at stake in a script. Its level is the highest of
@@ -64,7 +66,7 @@ var wreckage = regexp.MustCompile(`(?i)\b(del|rd|rmdir|erase)\b.*/s\b|\bformat\s
 func (a *Assessment) add(level risk.Level, command, reason string) {
 	a.Level = max(a.Level, level)
 	if !slices.ContainsFunc(a.Findings, func(f Finding) bool { return f.Command == command && f.Reason == reason }) {
-		a.Findings = append(a.Findings, Finding{level, command, reason})
+		a.Findings = append(a.Findings, Finding{Level: level, Command: command, Reason: reason})
 	}
 }
 

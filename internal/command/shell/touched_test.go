@@ -1,0 +1,44 @@
+package shell_test
+
+import (
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/command/shell"
+)
+
+func TestChangesNameWhatAScriptWouldAlter(t *testing.T) {
+	root := t.TempDir()
+	for command, want := range map[string][]shell.Change{
+		"cat /etc/nginx/nginx.conf":                         nil,
+		"echo x > /etc/motd":                                {{Path: "/etc/motd"}},
+		"sudo sed -i 's/a/b/' /etc/ssh/sshd_config":         {{Path: "/etc/ssh/sshd_config", Elevated: true}},
+		"sudo rm -rf /var/www/old && sudo mv /tmp/n /srv/x": {{Path: "/var/www/old", Elevated: true}, {Path: "/tmp/n", Elevated: true}, {Path: "/srv/x", Elevated: true}},
+		"find /var/log/app -name '*.gz' -delete":            {{Path: "/var/log/app"}},
+		"bash -c 'echo 1 | sudo tee /proc/sys/x'":           {{Path: "/proc/sys/x", Elevated: true}},
+		"echo hi > /dev/null; systemctl restart nginx":      nil,
+		"cd /etc && sudo cp new.conf app.conf":              {{Path: filepath.ToSlash(filepath.Join(root, "app.conf")), Elevated: true}, {Path: "/etc/app.conf", Elevated: true}},
+		"touch notes.txt":                                   {{Path: filepath.ToSlash(filepath.Join(root, "notes.txt"))}},
+	} {
+		got, unknown, err := shell.Changes(shell.Sh, command, shell.Where{Root: root})
+		if err != nil || len(unknown) > 0 || !slices.Equal(got, want) {
+			t.Errorf("%q changes %v (unknown %v, %v), want %v", command, got, unknown, err, want)
+		}
+	}
+	if _, unknown, _ := shell.Changes(shell.Sh, "rm -rf \"$DIR\"", shell.Where{}); len(unknown) != 1 {
+		t.Errorf("a path only known while the script runs was not reported: %v", unknown)
+	}
+	if _, unknown, _ := shell.Changes(shell.Sh, "rm notes.txt", shell.Where{}); len(unknown) != 1 {
+		t.Errorf("a relative path on another host was not reported: %v", unknown)
+	}
+}
+
+func BenchmarkChanges(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, _, err := shell.Changes(shell.Sh, "sudo sed -i 's/a/b/' /etc/nginx/nginx.conf && sudo systemctl reload nginx", shell.Where{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

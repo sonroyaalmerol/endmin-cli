@@ -14,14 +14,14 @@ func (c Call) fileChanges(at *folders) []Finding {
 	write := func(words ...Word) {
 		for _, word := range words {
 			if level, reason := writing(at, word); level > risk.Low {
-				out = append(out, Finding{Level: level, Reason: reason})
+				out = append(out, Finding{Level: level, Reason: reason, path: word})
 			}
 		}
 	}
 	remove := func(folder bool, words ...Word) {
 		for _, word := range words {
 			level, reason := removing(at, word, folder)
-			out = append(out, Finding{Level: level, Reason: reason})
+			out = append(out, Finding{Level: level, Reason: reason, path: word})
 		}
 	}
 	files := c.files()

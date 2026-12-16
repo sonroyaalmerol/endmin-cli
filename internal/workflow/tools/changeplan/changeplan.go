@@ -26,6 +26,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
@@ -77,6 +78,8 @@ type Deps struct {
 	Gate func(Plan) error
 	// Approval is how often the user is asked; ApproveEachStep by default.
 	Approval Approval
+	// Keeper backs up the files of each step before it runs; nil keeps none.
+	Keeper *backups.Keeper
 }
 
 // Step is one change.
@@ -145,6 +148,7 @@ type outcome struct {
 	result   remote.Result
 	err      error
 	rollback string // how its rollback went, if it was rolled back
+	kept     backups.Kept
 }
 
 func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (adapter.ToolResult, error) {
@@ -188,7 +192,13 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 			askEach = choice == optionRunStep
 		}
 		update(fmt.Sprintf("step %d of %d: %s", i+1, len(plan.Steps), step.Why))
+		kept, keep := a.keep(ctx, asking, plan, i, targets[i])
+		if !keep {
+			stoppedAt = i
+			break
+		}
 		o := a.runStep(ctx, plan, i, targets[i])
+		o.kept = kept
 		done = append(done, o)
 		if !o.ok {
 			break
@@ -261,6 +271,34 @@ func (a *applier) validate(ctx context.Context, plan Plan) ([]remote.Target, err
 	return targets, nil
 }
 
+// keep backs up what step i is about to change. When that fails, the user
+// decides whether the step runs without it.
+func (a *applier) keep(ctx, asking context.Context, plan Plan, i int, target remote.Target) (backups.Kept, bool) {
+	if a.deps.Keeper == nil {
+		return backups.Kept{}, true
+	}
+	step := plan.Steps[i]
+	profile, err := a.deps.Exec.Profile(ctx, target)
+	kept := backups.Kept{Target: target}
+	if err == nil {
+		kept, err = a.deps.Keeper.Keep(ctx, target, profile.Dialect, step.Run, fmt.Sprintf("%s, step %d", plan.Title, i+1))
+	}
+	if err == nil {
+		if kept.Something() || len(kept.Unknown) > 0 {
+			a.audit(plan, i, "kept", kept.String(), remote.Result{}, nil)
+		}
+		return kept, true
+	}
+	a.audit(plan, i, "kept", "", remote.Result{}, err)
+	question := fmt.Sprintf("The files that step %d (%s) changes could not be backed up first: %v\nRun it anyway, without a way back?", i+1, step.Why, err)
+	choice, ok := a.deps.Approver.Select(asking, question, []string{optionRunStep, optionStop})
+	if !ok || choice != optionRunStep {
+		a.audit(plan, i, "stopped", "", remote.Result{}, nil)
+		return kept, false
+	}
+	return kept, true
+}
+
 func (a *applier) runStep(ctx context.Context, plan Plan, i int, target remote.Target) outcome {
 	step := plan.Steps[i]
 	o := outcome{step: i, ran: true}
@@ -281,17 +319,21 @@ func (a *applier) runStep(ctx context.Context, plan Plan, i int, target remote.T
 func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote.Target, done []outcome) string {
 	var undoable []int
 	for i := len(done) - 1; i >= 0; i-- {
-		if strings.TrimSpace(plan.Steps[done[i].step].Rollback) != "" {
+		if strings.TrimSpace(plan.Steps[done[i].step].Rollback) != "" || done[i].kept.Something() {
 			undoable = append(undoable, i)
 		}
 	}
 	if len(undoable) == 0 {
-		return "No step that ran has a rollback; nothing was undone."
+		return "No step that ran has a rollback or a backup; nothing was undone."
 	}
 	failed := done[len(done)-1]
 	commands := ""
 	for _, i := range undoable {
-		commands += fmt.Sprintf("\n   step %d: %s", done[i].step+1, oneLine(plan.Steps[done[i].step].Rollback))
+		how := oneLine(plan.Steps[done[i].step].Rollback)
+		if how == "" {
+			how = "put back the files as they were: " + done[i].kept.String()
+		}
+		commands += fmt.Sprintf("\n   step %d: %s", done[i].step+1, how)
 	}
 	question := fmt.Sprintf("Step %d (%s) failed its %s: %s\nRoll back the %d step(s) that ran, newest first?%s",
 		failed.step+1, plan.Steps[failed.step].Why, failed.phase, firstLine(failed), len(undoable), commands)
@@ -302,6 +344,15 @@ func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote
 	}
 	for _, i := range undoable {
 		step := plan.Steps[done[i].step]
+		if strings.TrimSpace(step.Rollback) == "" {
+			err := a.deps.Keeper.Restore(ctx, done[i].kept)
+			a.audit(plan, done[i].step, "rollback", "restore "+done[i].kept.String(), remote.Result{}, err)
+			done[i].rollback = "files put back from the backup"
+			if err != nil {
+				done[i].rollback = "putting the files back failed: " + err.Error()
+			}
+			continue
+		}
 		result, err := a.deps.Exec.Run(ctx, targets[done[i].step], step.Rollback, stepTimeout)
 		a.audit(plan, done[i].step, "rollback", step.Rollback, result, err)
 		switch {
@@ -360,6 +411,9 @@ func report(plan Plan, done []outcome, note string) string {
 		}
 		if o.rollback != "" {
 			status += ", " + o.rollback
+		}
+		if kept := o.kept.String(); kept != "" {
+			status += " (" + kept + ")"
 		}
 		b.Addf("%d. %s: %s\n", o.step+1, plan.Steps[o.step].Why, status)
 	}

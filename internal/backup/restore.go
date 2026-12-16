@@ -94,7 +94,7 @@ func (rs *restorer) walk(ctx context.Context, tree ID, at string, dry bool) erro
 		if !rs.wanted(inside) {
 			continue
 		}
-		target := rs.opts.Target + inside
+		target := path.Join(rs.opts.Target, inside)
 		if dry {
 			if node.Type != nodeDir {
 				if _, err := rs.dst.Lstat(target); err == nil {

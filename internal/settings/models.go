@@ -516,7 +516,7 @@ var defs = []Def{
 	},
 	{
 		Key:            "backup.repository",
-		Doc:            "Where the backup tool of ops keeps backups unless a call names another place: a folder on this machine, or sftp:HOST:/folder on an ssh host. Empty means backups/ in the endmin-cli folder. restic can read and write these repositories as well.",
+		Doc:            "Where ops keeps the files it backs up before it changes them: a folder on this machine, or sftp:HOST:/folder on an ssh host. Empty means backups/ in the endmin-cli folder. restic reads them with --insecure-no-password.",
 		Kind:           KindString,
 		Apply:          ApplyLive,
 		RemoteWritable: true,

@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote/remotetest"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/changeplan"
 )
 
@@ -266,5 +267,42 @@ func TestAOneStepPlanAsksOnce(t *testing.T) {
 	result := run(t, changeplan.Deps{Exec: remotetest.Executor(host, remotetest.NewVault(nil)), Approver: ui}, plan)
 	if len(ui.questions) != 1 || !strings.Contains(result.Text, "Applied 1 of 1") {
 		t.Fatalf("asked %d times; result:\n%s", len(ui.questions), result.Text)
+	}
+}
+
+func TestAFailedStepGetsItsFilesBackFromTheBackup(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "app.conf")
+	if err := os.WriteFile(conf, []byte("port=80\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host := &remotetest.Host{Respond: func(script string) adapter.Result {
+		switch {
+		case strings.Contains(script, "sed -i"):
+			// The step does what it says; its check then fails.
+			if err := os.WriteFile(conf, []byte("port=oops\n"), 0o600); err != nil {
+				t.Error(err)
+			}
+		case strings.Contains(script, "grep -q"):
+			return adapter.Result{Code: 1, Stderr: "the port is wrong"}
+		}
+		return adapter.Result{Stdout: "ok"}
+	}}
+	vault := remotetest.NewVault(nil)
+	exec := remotetest.Executor(host, vault)
+	ui := &approver{choices: []string{apply, rollback}}
+	keeper := backups.NewKeeper(backups.Deps{Exec: exec, Vault: vault, Approver: ui, Default: filepath.Join(t.TempDir(), "backups")})
+	plan := changeplan.Plan{Title: "Move the app to port 81", Steps: []changeplan.Step{
+		{Why: "set the port", Run: "sed -i s/80/81/ " + conf, Check: "grep -q 81 " + conf},
+	}}
+	result := run(t, changeplan.Deps{Exec: exec, Approver: ui, Keeper: keeper}, plan)
+	if !result.IsError || !strings.Contains(result.Text, "files put back from the backup") || !strings.Contains(result.Text, "keeps "+conf) {
+		t.Fatalf("result = %s", result.Text)
+	}
+	if !strings.Contains(ui.questions[1], "put back the files as they were") {
+		t.Fatalf("the rollback question = %s", ui.questions[1])
+	}
+	if got, err := os.ReadFile(conf); err != nil || string(got) != "port=80\n" {
+		t.Fatalf("app.conf = %q, %v; want it as it was before the step", got, err)
 	}
 }

@@ -100,7 +100,7 @@ Ask about a server, a network device or a Kubernetes cluster and endmin works on
 - GitOps repositories are changed through a commit. You see the diff first, then choose whether to sync right away.
 - It looks up current image tags and chart versions, with release notes, before it suggests an upgrade.
 - It reads the manual on the target before it uses a flag.
-- It backs up files of this machine or any ssh host, and restores them anywhere. Backups go to `~/.endmin-cli/backups` unless the `backup.repository` setting names another folder or `sftp:host:/folder`. They are restic repositories, so restic can read and add to them, and the other way round. You type the repository's password; the model never sees it.
+- Before each step of a plan runs, it backs up the files that step changes, also root's, and offers to put them back if the plan fails. Backups go to `~/.endmin-cli/backups` unless the `backup.repository` setting names another folder or `sftp:host:/folder`. They are restic repositories without a password, which `restic --insecure-no-password` reads.
 - Every command a model runs is read in full, including what runs inside `bash -c`, `$(...)` or a pipe into `sh`, and judged by its riskiest part. Changes outside the project, to live systems, or that cannot be read beforehand wait for your approval.
 
 ## Secrets

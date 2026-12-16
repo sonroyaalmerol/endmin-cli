@@ -21,6 +21,8 @@ type Options struct {
 	// Excludes are patterns of path.Match, for a name or a whole path.
 	Excludes []string
 	Tags     []string
+	// MaxBytes leaves out files once this much was read; zero is no limit.
+	MaxBytes uint64
 	// Progress hears now and then how far the backup is.
 	Progress func(string)
 }
@@ -322,6 +324,10 @@ func (a *archiver) save(ctx context.Context, full, name string, previous *Node) 
 			return Node{}, false, nil
 		}
 	case nodeFile:
+		if a.opts.MaxBytes > 0 && a.summary.TotalBytes+node.Size > a.opts.MaxBytes {
+			a.skip(full, fmt.Errorf("left out, as the backup would be larger than %s", Size(a.opts.MaxBytes)))
+			return Node{}, false, nil
+		}
 		a.summary.TotalFiles++
 		a.summary.TotalBytes += node.Size
 		if a.unchanged(node, previous) {

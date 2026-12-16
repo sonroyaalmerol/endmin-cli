@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/backup"
+	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
 )
@@ -43,82 +46,128 @@ func (a *approver) Select(ctx context.Context, _ string, options []string) (stri
 	return a.answer, true
 }
 
-func call(t *testing.T, deps backups.Deps, args map[string]any) (string, bool) {
+func call(t *testing.T, keeper *backups.Keeper, args map[string]any) (string, bool) {
 	t.Helper()
 	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := backups.Tool(deps).Run(t.Context(), raw, nil)
+	result, err := backups.Tool(keeper).Run(t.Context(), raw, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return result.Text, result.IsError
 }
 
-func TestTheToolBacksUpAndRestoresWithTheUsersConsent(t *testing.T) {
+func TestTheHarnessKeepsFilesWithoutAPasswordAndPutsThemBack(t *testing.T) {
+	src := t.TempDir()
+	conf := filepath.Join(src, "app.conf")
+	if err := os.WriteFile(conf, []byte("port=80\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keys := &vault{values: map[string]string{}}
+	asker := &approver{}
+	repoDir := filepath.Join(t.TempDir(), "backups")
+	keeper := backups.NewKeeper(backups.Deps{Vault: keys, Approver: asker, Default: repoDir})
+
+	command := "sed -i s/80/81/ " + conf + " && echo x > " + filepath.Join(src, "new.txt")
+	kept, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, command, "test")
+	if err != nil || kept.Snapshot == "" || len(kept.Paths) != 1 || len(kept.Absent) != 1 {
+		t.Fatalf("kept %+v, %v", kept, err)
+	}
+	if len(keys.asked) > 0 || len(asker.levels) > 0 {
+		t.Fatalf("keeping files asked the user: %v %v", keys.asked, asker.levels)
+	}
+	if err := os.WriteFile(conf, []byte("port=81\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "new.txt"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := keeper.Restore(t.Context(), kept); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(conf); err != nil || string(got) != "port=80\n" {
+		t.Fatalf("app.conf after the restore = %q, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(src, "new.txt")); !os.IsNotExist(err) {
+		t.Fatalf("the file the command made is still there: %v", err)
+	}
+	if nothing, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "systemctl restart nginx", "test"); err != nil || nothing.Something() {
+		t.Fatalf("a command that changes no file kept %+v, %v", nothing, err)
+	}
+	if text, failed := call(t, keeper, map[string]any{"action": "snapshots"}); failed || !strings.Contains(text, kept.Snapshot[:8]) {
+		t.Fatalf("snapshots = %q", text)
+	}
+	out, err := exec.LookPath("restic")
+	if binary := os.Getenv("RESTIC"); binary != "" {
+		out, err = binary, nil
+	}
+	if err == nil {
+		cmd := exec.Command(out, "--no-cache", "--insecure-no-password", "-r", repoDir, "check")
+		if text, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("restic --insecure-no-password cannot read the repository: %v\n%s", err, text)
+		}
+	}
+}
+
+func TestTheToolRestoresWithTheUsersConsent(t *testing.T) {
 	src := t.TempDir()
 	if err := os.WriteFile(filepath.Join(src, "app.conf"), []byte("port=80\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	keys := &vault{typed: "s3cret", values: map[string]string{}}
 	asker := &approver{}
-	deps := backups.Deps{Vault: keys, Approver: asker, Default: filepath.Join(t.TempDir(), "backups")}
-
-	if text, failed := call(t, deps, map[string]any{"action": "snapshots"}); !failed || !strings.Contains(text, "init makes one") {
-		t.Fatalf("snapshots before init = %q", text)
-	}
-	if text, failed := call(t, deps, map[string]any{"action": "init"}); failed {
-		t.Fatal(text)
-	}
-	if text, failed := call(t, deps, map[string]any{"action": "backup", "paths": []string{src}}); failed || !strings.Contains(text, "1 files") {
+	keeper := backups.NewKeeper(backups.Deps{Approver: asker, Default: filepath.Join(t.TempDir(), "backups")})
+	if text, failed := call(t, keeper, map[string]any{"action": "backup", "paths": []string{src}}); failed || !strings.Contains(text, "1 files") {
 		t.Fatalf("backup = %q", text)
 	}
-	if text, _ := call(t, deps, map[string]any{"action": "ls", "path": src}); !strings.Contains(text, "app.conf") {
+	if text, _ := call(t, keeper, map[string]any{"action": "ls", "path": src}); !strings.Contains(text, "app.conf") {
 		t.Fatalf("ls = %q", text)
 	}
 	into := t.TempDir()
-	if text, failed := call(t, deps, map[string]any{"action": "restore", "into": into}); failed {
+	if text, failed := call(t, keeper, map[string]any{"action": "restore", "into": into}); failed {
 		t.Fatal(text)
 	}
-	if text, failed := call(t, deps, map[string]any{"action": "restore", "into": into, "overwrite": true}); failed {
-		t.Fatal(text)
-	}
-	got, err := os.ReadFile(filepath.Join(into, src, "app.conf"))
-	if err != nil || string(got) != "port=80\n" {
+	if got, err := os.ReadFile(filepath.Join(into, src, "app.conf")); err != nil || string(got) != "port=80\n" {
 		t.Fatalf("restored %q, %v", got, err)
 	}
-	want := []risk.Level{risk.Medium, risk.Medium, risk.High, risk.Extreme}
-	if len(asker.levels) != len(want) {
-		t.Fatalf("asked %v, want %v", asker.levels, want)
+	if err := os.WriteFile(filepath.Join(src, "app.conf"), []byte("broken\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	for i := range want {
-		if asker.levels[i] != want[i] {
-			t.Fatalf("asked at %v, want %v", asker.levels, want)
-		}
+	if text, failed := call(t, keeper, map[string]any{"action": "restore"}); failed {
+		t.Fatal(text)
 	}
-
+	if got, err := os.ReadFile(filepath.Join(src, "app.conf")); err != nil || string(got) != "port=80\n" {
+		t.Fatalf("put back %q, %v", got, err)
+	}
+	if len(asker.levels) != 2 || asker.levels[0] != risk.High || asker.levels[1] != risk.High {
+		t.Fatalf("asked at %v, want high twice, and only for restores", asker.levels)
+	}
 	asker.answer = "No"
-	if text, failed := call(t, deps, map[string]any{"action": "backup", "paths": []string{src}}); !failed || !strings.Contains(text, "did not approve") {
-		t.Fatalf("a refused backup = %q", text)
-	}
-	keys.values = map[string]string{}
-	keys.typed = "wrong"
-	if text, failed := call(t, deps, map[string]any{"action": "snapshots"}); !failed || !strings.Contains(text, "wrong 3 times") || len(keys.asked) < 3 {
-		t.Fatalf("a wrong password = %q", text)
+	if text, failed := call(t, keeper, map[string]any{"action": "restore"}); !failed || !strings.Contains(text, "did not approve") {
+		t.Fatalf("a refused restore = %q", text)
 	}
 }
 
-func TestTheConfiguredRepositoryWinsOverTheDefault(t *testing.T) {
-	configured := filepath.Join(t.TempDir(), "elsewhere")
-	deps := backups.Deps{Vault: &vault{typed: "x", values: map[string]string{}}, Approver: &approver{}, Default: filepath.Join(t.TempDir(), "default"), Repository: func() string { return configured }}
-	if text, failed := call(t, deps, map[string]any{"action": "init"}); failed || !strings.Contains(text, configured) {
-		t.Fatalf("init = %q", text)
-	}
-	if _, err := os.Stat(filepath.Join(configured, "config")); err != nil {
+func TestARepositoryWithAPasswordIsOpenedWithTheOneTheUserTypes(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "theirs")
+	repo, err := backup.Init(t.Context(), &backup.Local{}, filepath.ToSlash(dir), "s3cret")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if text, failed := call(t, deps, map[string]any{"action": "init", "repository": "relative/folder"}); !failed || !strings.Contains(text, "absolute") {
+	if err := repo.Close(); err != nil {
+		t.Fatal(err)
+	}
+	keys := &vault{typed: "wrong", values: map[string]string{}}
+	keeper := backups.NewKeeper(backups.Deps{Vault: keys, Approver: &approver{}, Default: filepath.Join(t.TempDir(), "x"), Repository: func() string { return dir }})
+	if text, failed := call(t, keeper, map[string]any{"action": "snapshots"}); !failed || !strings.Contains(text, "wrong 3 times") {
+		t.Fatalf("a wrong password = %q", text)
+	}
+	keys.typed = "s3cret"
+	if text, failed := call(t, keeper, map[string]any{"action": "snapshots"}); failed || text != "No snapshots." {
+		t.Fatalf("the right password = %q", text)
+	}
+	if text, failed := call(t, keeper, map[string]any{"action": "snapshots", "repository": "relative/folder"}); !failed || !strings.Contains(text, "absolute") {
 		t.Fatalf("a relative repository = %q", text)
 	}
 }
