@@ -404,7 +404,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		host.runtimes[primaryRuntimeKey] = &hostRuntime{profile: opts.AgentProfile, rt: rt}
 		host.runtimeOrder = append(host.runtimeOrder, primaryRuntimeKey)
 	}
-	host.workspaces = newWorkspaceSets(host.log, opts.Cwd, opts.AgentDir, opts.AddDirs, opts.Models.ShellGuardConfig().Mode, host.outsideReadable)
+	host.workspaces = newWorkspaceSets(host.log, opts.Cwd, opts.AgentDir, opts.AddDirs, opts.Models.ShellGuardConfig().Mode, host.outsideReadable, llm.AskShell(host))
 	if err := host.openMemory(); err != nil {
 		return nil, err
 	}

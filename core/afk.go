@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"maps"
 	"slices"
@@ -382,6 +383,9 @@ func (h *Host) allowsTool(ctx context.Context, call acp.ToolCallUpdate) bool {
 	level := risk.Medium
 	if call.Kind == acp.ToolKindDelete {
 		level = risk.High
+	}
+	if command := shellCommandOf(call); command != "" {
+		level = max(level, shell.Assess(shell.Sh, command, shell.Where{Root: h.Cwd()}).Level)
 	}
 	answer, ok := h.Select(risk.With(ctx, level), title, []string{allow, refuse})
 	return ok && answer == allow

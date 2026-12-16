@@ -140,6 +140,8 @@ type Loop struct {
 	Env          []string
 	Gate         Gate
 	ShellGuard   string
+	// ShellApproval decides about commands of high risk; nil refuses them.
+	ShellApproval ShellApproval
 	// OnEvent receives each step of the run as it happens, for live display.
 	OnEvent func(LoopEvent)
 	// OnAlive is called while the model answers, between events, so that a
@@ -184,6 +186,7 @@ func (l *Loop) prepare() (spec.Schema, map[string]Tool, []ToolSpec, error) {
 	}
 	workspace = workspace.withMount(l.Mount)
 	workspace.guard = l.ShellGuard
+	workspace.approve = l.ShellApproval
 	workspace.env = l.Env
 	tools, err := l.assemble(workspace)
 	if err != nil {

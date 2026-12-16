@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/readonly"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
 
@@ -93,10 +93,7 @@ func checkCommand(dialect remote.Dialect, command string) error {
 
 // checkReadOnly applies the read-only rules of the target's dialect.
 func checkReadOnly(dialect remote.Dialect, command string) error {
-	if dialect == remote.PowerShell {
-		return readonly.CheckPowerShell(command)
-	}
-	return readonly.Check(command)
+	return shell.ReadOnly(shell.Dialect(dialect), command)
 }
 
 // format is a command's result as the model reads it: the exit status, then

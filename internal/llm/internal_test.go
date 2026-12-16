@@ -766,7 +766,7 @@ func TestShellGuardRedirectsOnlyExpressibleDevCommands(t *testing.T) {
 		"go build ./... && go vet": "",
 		"git commit -m x":          "",
 	} {
-		notices := shellGuardNotices(command)
+		notices, _ := ShellGuardCheck(ShellGuardWarn, command)
 		got := ""
 		if len(notices) > 0 {
 			got = notices[0]

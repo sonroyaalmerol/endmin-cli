@@ -23,8 +23,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/readonly"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
+	"github.com/sonroyaalmerol/endmin-cli/internal/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 )
@@ -166,11 +166,7 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 	if len(plan.Steps) == 1 {
 		options[0] = optionApplyOne
 	}
-	level := risk.High
-	if len(Risks(plan)) > 0 {
-		level = risk.Extreme
-	}
-	asking := risk.With(ctx, level)
+	asking := risk.With(ctx, Level(plan))
 	choice, ok := a.deps.Approver.Select(asking, describe(plan, targets), options)
 	if !ok || choice == optionReject {
 		a.audit(plan, -1, "rejected", "", remote.Result{}, nil)
@@ -251,7 +247,7 @@ func (a *applier) validate(ctx context.Context, plan Plan) ([]remote.Target, err
 			continue
 		}
 		for _, command := range []string{step.Run, step.Check, step.Rollback} {
-			for _, program := range readonly.Programs(command, profile.Dialect == remote.PowerShell) {
+			for _, program := range shell.Programs(shell.Dialect(profile.Dialect), command) {
 				entry := program + " on " + target.String()
 				if !a.deps.Consulted(target, profile.Dialect, program) && !slices.Contains(unread, entry) {
 					unread = append(unread, entry)

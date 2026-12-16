@@ -2,7 +2,8 @@
 //
 //   - execrun starts processes on this machine
 //   - remote runs shell commands on a target, this machine or an ssh host
-//   - readonly judges whether a command line only reads
+//   - shell reads command lines into the programs they run, and judges
+//     whether they only read and how risky they are
 package command
 
 import (

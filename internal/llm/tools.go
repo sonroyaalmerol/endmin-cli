@@ -60,9 +60,19 @@ type workspace struct {
 	guard string
 	env   []string
 	allow func(string) bool
+	// approve decides about commands of high risk; nil refuses them.
+	approve ShellApproval
 }
 
 type WorkspaceOption func(*workspace)
+
+// WithShellApproval has a person approve commands of high risk and above; a
+// workspace without it refuses them.
+func WithShellApproval(approve ShellApproval) WorkspaceOption {
+	return func(w *workspace) {
+		w.approve = approve
+	}
+}
 
 func WithShellGuard(mode string) WorkspaceOption {
 	return func(w *workspace) {
@@ -431,8 +441,8 @@ func bashTool(w workspace) Tool {
 			if strings.TrimSpace(parsed.Command) == "" {
 				return "", errors.New("the command is empty")
 			}
-			if segment, discards := discardingGit(parsed.Command); discards {
-				return "", fmt.Errorf(discardRefusal, segment)
+			if err := w.allowShell(ctx, parsed.Command); err != nil {
+				return "", err
 			}
 			notices, deny := ShellGuardCheck(w.guard, parsed.Command)
 			if deny {

@@ -1,8 +1,8 @@
-package readonly
+package shell
 
 import (
+	"errors"
 	"fmt"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -11,91 +11,103 @@ import (
 // rule checks the arguments of one command; nil means they only read.
 type rule func(args []string) error
 
-func checkSegment(words []string) error {
-	words = skipAssignments(words)
-	words, err := unwrap(words)
+// propose is what a model can do instead, where it has a tool for changes.
+const propose = "; propose it as a step of change_plan instead"
+
+var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// steers matches variables that make programs run or load other code.
+var steers = regexp.MustCompile(`^(PATH|IFS|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PROMPT_COMMAND|LD_\w+|DYLD_\w+|\w*PAGER|\w*EDITOR|VISUAL|BROWSER|GIT_\w+|PYTHON\w+|PERL5\w+|PERLLIB|RUBYOPT|RUBYLIB|NODE_OPTIONS|JAVA_TOOL_OPTIONS|LESSOPEN|LESSCLOSE|KUBECONFIG|DOCKER_HOST|PSMODULEPATH|CURL_HOME|OPENSSL_CONF|GCONV_PATH)$`)
+
+// ReadOnly returns nil when a script only reads, or an error saying what is
+// not allowed and how to proceed. It is strict: refusing a harmless command
+// costs one retry, accepting a harmful one could cost a system.
+func ReadOnly(dialect Dialect, command string) error {
+	script, err := Parse(dialect, command)
 	if err != nil {
 		return err
 	}
-	if len(words) == 0 {
-		return nil
+	return script.readOnly()
+}
+
+func (s *Script) readOnly() error {
+	for _, n := range s.notes {
+		switch n.kind {
+		case noteLoop:
+			return fmt.Errorf("%q may never end; a for loop over a list is fine", n.text)
+		case noteFunction, noteFork:
+			return errors.New("functions are not allowed; write the commands out")
+		case noteMethod:
+			return fmt.Errorf("%q calls into the system, and nobody can say what it does; use a cmdlet that reads", n.text)
+		case noteHidden:
+			return fmt.Errorf("%q runs a script that cannot be read", n.text)
+		}
 	}
-	name := path.Base(words[0])
-	check, ok := rules[name]
-	if !ok {
-		return fmt.Errorf("%s is not a command known to be read-only; propose it as a step of change_plan instead", name)
+	if i := slices.IndexFunc(s.assigned, steers.MatchString); i >= 0 {
+		return fmt.Errorf("setting %s can make programs run other code", s.assigned[i])
 	}
-	if err := check(words[1:]); err != nil {
-		return fmt.Errorf("%s: %w", name, err)
+	for _, call := range s.Calls {
+		if err := call.readOnly(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
-
-func skipAssignments(words []string) []string {
-	for len(words) > 0 && assignment.MatchString(words[0]) {
-		words = words[1:]
+func (c Call) readOnly() error {
+	if c.Background {
+		return errors.New("running a command in the background with & is not allowed")
 	}
-	return words
-}
-
-// unwrap removes the prefixes that only change how a command runs: sudo
-// (the harness supplies the password), timeout and nice.
-func unwrap(words []string) ([]string, error) {
-	for len(words) > 0 {
-		switch path.Base(words[0]) {
-		case "sudo":
-			rest, err := sudoArgs(words[1:])
-			if err != nil {
-				return nil, err
-			}
-			words = rest
-		case "timeout":
-			words = skipFlags(words[1:], "-s", "--signal", "-k", "--kill-after")
-			if len(words) > 0 {
-				words = words[1:] // the duration
-			}
-		case "nice", "ionice":
-			words = skipFlags(words[1:], "-n", "--adjustment", "-c", "--class")
-		default:
-			return words, nil
+	for _, r := range c.Redirects {
+		if r.Write && r.Text != "/dev/null" && r.Text != "$null" {
+			return fmt.Errorf("writing output to %q is not allowed; only /dev/null may be a redirection target", r.Text)
 		}
 	}
-	return words, nil
+	switch {
+	case c.Name == "":
+		return nil
+	case c.Open:
+		return fmt.Errorf("which program %q runs is only known while it runs; write its name out", c.Text)
+	case c.Path != "" && !slices.Contains(systemPaths, c.Path) && c.Dialect != PowerShell:
+		return fmt.Errorf("%s%s is not a program of the system", c.Path, c.Name)
+	case c.Dialect == PowerShell:
+		return readsPowerShell(c)
+	}
+	return readsProgram(c)
 }
 
-func sudoArgs(args []string) ([]string, error) {
-	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-		switch flag := args[0]; flag {
-		case "-n", "--non-interactive", "-H", "--set-home", "-E", "--preserve-env":
-			args = args[1:]
-		case "-u", "--user", "-g", "--group":
-			if len(args) < 2 {
-				return nil, fmt.Errorf("sudo %s needs a value", flag)
-			}
-			args = args[2:]
-		default:
-			return nil, fmt.Errorf("sudo %s is not allowed; use plain sudo <command>", flag)
-		}
+var systemPaths = []string{"/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/local/bin/", "/usr/local/sbin/", "/opt/homebrew/bin/", "/snap/bin/"}
+
+func readsProgram(c Call) error {
+	if free[c.Name] {
+		return nil
 	}
-	return args, nil
+	check, ok := rules[c.Name]
+	if !ok {
+		return fmt.Errorf("%s is not a command known to be read-only%s", c.Name, propose)
+	}
+	if i := slices.IndexFunc(c.Args, func(w Word) bool { return w.flag }); i >= 0 {
+		return fmt.Errorf("%s: %s could become any option while the command runs; write it out, or put it in double quotes after some text", c.Name, c.Args[i].Text)
+	}
+	if err := check(c.words()); err != nil {
+		return fmt.Errorf("%s: %w", c.Name, err)
+	}
+	return nil
 }
 
-// skipFlags drops leading flags, and the value of those in withValue.
-func skipFlags(args []string, withValue ...string) []string {
-	for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "--" {
-		if slices.Contains(withValue, args[0]) && len(args) > 1 {
-			args = args[2:]
-			continue
-		}
-		args = args[1:]
+// free are the commands that only read whatever their arguments.
+var free = func() map[string]bool {
+	out := map[string]bool{}
+	for _, name := range strings.Fields(`
+		cat head ls stat wc grep egrep fgrep cut tr column jq nl tac rev fold strings diff cmp comm base64 od hexdump md5sum sha1sum sha256sum sha512sum
+		realpath readlink basename dirname du df echo printf true false which test [ lsattr getfacl uptime uname id whoami groups ps pgrep pidof free vmstat
+		iostat mpstat sar nproc lscpu lsmem lspci lsusb lsblk blkid findmnt last lastlog who w lsof numastat pvs vgs lvs pvdisplay vgdisplay lvdisplay
+		sockstat kldstat freebsd-version opnsense-version netstat traceroute tracepath dig nslookup host getent whois cd pushd popd seq expr cksum b2sum arch
+		getconf locale tty sum lsns lslocks pstree zcat zgrep bzcat xzcat wait export readonly local exit return break continue : pwd type sha224sum sha384sum`) {
+		out[name] = true
 	}
-	if len(args) > 0 && args[0] == "--" {
-		args = args[1:]
-	}
-	return args
-}
+	return out
+}()
 
 // positionals are the arguments that are not flags or flag values.
 func positionals(args []string, withValue ...string) []string {
@@ -117,7 +129,7 @@ func positionals(args []string, withValue ...string) []string {
 }
 
 // anyArgs is the rule of commands that only read whatever their arguments.
-func anyArgs(args []string) error { return nil }
+func anyArgs([]string) error { return nil }
 
 // firstPositional is the index of the first argument that is not a flag or a
 // flag's value, or -1.
@@ -162,6 +174,26 @@ func refuse(flags ...string) rule {
 	}
 }
 
+// refuseExact is refuse for programs whose options are never bundled.
+func refuseExact(flags ...string) rule {
+	return func(args []string) error {
+		for _, arg := range args {
+			if name, _, _ := strings.Cut(arg, "="); slices.Contains(flags, name) {
+				return fmt.Errorf("%s is not allowed here", arg)
+			}
+		}
+		return nil
+	}
+}
+
+// xxd writes a file when it is given a second name.
+func xxdRule(args []string) error {
+	if len(positionals(args, "-c", "-g", "-l", "-o", "-s", "-n", "-cols", "-len", "-seek")) > 1 {
+		return errors.New("a second file argument would be written; give xxd at most one input")
+	}
+	return nil
+}
+
 func flagsOnly(args []string) error {
 	for _, arg := range args {
 		if !strings.HasPrefix(arg, "-") {
@@ -173,7 +205,7 @@ func flagsOnly(args []string) error {
 
 func noArgs(args []string) error {
 	if len(args) > 0 {
-		return fmt.Errorf("arguments would change the system; run it without any")
+		return errors.New("arguments would change the system; run it without any")
 	}
 	return nil
 }
@@ -234,7 +266,7 @@ func sedRule(args []string) error {
 		case arg == "-n" || arg == "-E" || arg == "-r" || arg == "--quiet" || arg == "--silent":
 		case arg == "-e" || arg == "--expression":
 			if i+1 >= len(args) || script != "" {
-				return fmt.Errorf("give sed exactly one print script")
+				return errors.New("give sed exactly one print script")
 			}
 			i++
 			script = args[i]
@@ -253,7 +285,10 @@ func sedRule(args []string) error {
 // awk programs may not run commands or write files.
 func awkRule(args []string) error {
 	for _, arg := range args {
-		for _, bad := range []string{"system", "getline", ">", "|", "close("} {
+		if slices.ContainsFunc([]string{"-f", "--file", "-i", "--include", "-l", "--load", "-E", "--exec", "-o", "--pretty-print", "-d", "--dump-variables", "-p", "--profile"}, func(flag string) bool { return strings.HasPrefix(arg, flag) && !strings.HasPrefix(arg, "--f") }) || strings.HasPrefix(arg, "--file") {
+			return fmt.Errorf("%s reads or writes more than the program; give awk only its text", arg)
+		}
+		for _, bad := range []string{"system", "getline", "@", ">", "|", "close("} {
 			if strings.Contains(arg, bad) {
 				return fmt.Errorf("awk programs may not use %q", bad)
 			}
@@ -264,7 +299,7 @@ func awkRule(args []string) error {
 
 func uniqRule(args []string) error {
 	if len(positionals(args, "-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars")) > 1 {
-		return fmt.Errorf("a second file argument would be written; give uniq at most one input")
+		return errors.New("a second file argument would be written; give uniq at most one input")
 	}
 	return nil
 }
@@ -278,28 +313,74 @@ func dateRule(args []string) error {
 	return nil
 }
 
-var curlWriteFlags = []string{"-X", "--request", "-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "-F", "--form", "--form-string", "-T", "--upload-file", "-o", "--output", "-O", "--remote-name", "--remote-name-all", "-K", "--config", "-c", "--cookie-jar", "--create-dirs"}
+// curlValues are the short options of curl that take a value, which may
+// follow without a space and after other short options.
+const curlValues = "AbcCdDeEFhHKmoPQrTtuUwxXyYz"
+
+// curlSends are options of curl that send data, write files or read more
+// options.
+var curlSends = []string{"-d", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--data-ascii", "--json", "-F", "--form", "--form-string", "-T", "--upload-file", "-O", "--remote-name", "--remote-name-all", "-K", "--config", "-c", "--cookie-jar", "--create-dirs", "-D", "--dump-header", "--trace", "--trace-ascii", "--stderr", "--etag-save", "--hsts", "--alt-svc", "--libcurl", "-Q", "--quote", "-J", "--remote-header-name", "--output-dir"}
+
+// curlOption is one option of curl with its value.
+type curlOption struct{ name, value string }
+
+// curlOptions takes bundled options such as -sSXPOST apart.
+func curlOptions(args []string) []curlOption {
+	var out []curlOption
+	next := func(i *int) string {
+		*i++
+		if *i < len(args) {
+			return args[*i]
+		}
+		return ""
+	}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if strings.HasPrefix(arg, "--") {
+			option := curlOption{name: arg}
+			if slices.Contains([]string{"--request", "--output"}, arg) {
+				option.value = next(&i)
+			}
+			out = append(out, option)
+			continue
+		}
+		if len(arg) < 2 || arg[0] != '-' {
+			continue
+		}
+		for j := 1; j < len(arg); j++ {
+			option := curlOption{name: "-" + arg[j:j+1]}
+			if strings.IndexByte(curlValues, arg[j]) >= 0 {
+				if option.value = arg[j+1:]; option.value == "" {
+					option.value = next(&i)
+				}
+				j = len(arg)
+			}
+			out = append(out, option)
+		}
+	}
+	return out
+}
 
 // curl may only fetch: methods other than GET and HEAD, request bodies and
 // files it would write are refused.
 func curlRule(args []string) error {
-	for i, arg := range args {
-		name, value, hasValue := strings.Cut(arg, "=")
-		if (name == "-X" || name == "--request") && i+1 < len(args) || hasValue && (name == "-X" || name == "--request") {
-			method := value
-			if !hasValue {
-				method = args[i+1]
+	for _, option := range curlOptions(args) {
+		name, value := option.name, option.value
+		switch name {
+		case "-X", "--request":
+			if m := strings.ToUpper(value); m != "GET" && m != "HEAD" {
+				return fmt.Errorf("-X %s would change something%s", value, propose)
 			}
-			if m := strings.ToUpper(method); m == "GET" || m == "HEAD" {
+			continue
+		case "-o", "--output":
+			if value == "/dev/null" || value == "-" {
 				continue
 			}
-			return fmt.Errorf("-X %s would change something; propose it as a step of change_plan", method)
+			return fmt.Errorf("%s writes a file%s", name, propose)
 		}
-		if (name == "-o" || name == "--output") && (value == "/dev/null" || !hasValue && i+1 < len(args) && args[i+1] == "/dev/null") {
-			continue // discarding the body only reads
-		}
-		if slices.Contains(curlWriteFlags, name) {
-			return fmt.Errorf("%s sends data or writes a file; propose it as a step of change_plan", name)
+		// curl takes any beginning of a long option that is not ambiguous.
+		if slices.Contains(curlSends, name) || len(name) > 4 && strings.HasPrefix(name, "--") && slices.ContainsFunc(curlSends, func(flag string) bool { return strings.HasPrefix(flag, name) && name != "--trace-time" }) {
+			return fmt.Errorf("%s sends data or writes a file%s", name, propose)
 		}
 	}
 	return nil
@@ -320,6 +401,9 @@ func kubectlSecrets(args []string) error {
 			}
 		}
 	}
+	if slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "--raw") || arg == "dump" }) {
+		return errors.New("--raw and dump print Secret data as well; name the kind of object")
+	}
 	if !reading {
 		return nil
 	}
@@ -337,7 +421,7 @@ func kubectlSecrets(args []string) error {
 		}
 		for _, secret := range secretOutputs {
 			if strings.HasPrefix(format, secret) {
-				return fmt.Errorf("printing Secret data would send the values to the model; use kubectl describe secret, which shows the keys only")
+				return errors.New("printing Secret data would send the values to the model; use kubectl describe secret, which shows the keys only")
 			}
 		}
 	}
@@ -349,7 +433,7 @@ func cloudSecrets(args []string) error {
 	joined := " " + strings.Join(args, " ") + " "
 	for _, bad := range []string{" get-secret-value ", " --with-decryption ", " keyvault secret show ", " secrets versions access "} {
 		if strings.Contains(joined, bad) {
-			return fmt.Errorf("this would send a secret value to the model; read it from the console instead")
+			return errors.New("this would send a secret value to the model; read it from the console instead")
 		}
 	}
 	return nil
@@ -413,7 +497,7 @@ var (
 // releaseSecrets refuses the parts of helm get that print the Secrets a
 // release contains.
 func releaseSecrets([]string) error {
-	return fmt.Errorf("this prints the release's Secret data; read the live objects with kubectl, or use helm get values, notes or metadata")
+	return errors.New("this prints the release's Secret data; read the live objects with kubectl, or use helm get values, notes or metadata")
 }
 
 func kubectlRule(args []string) error {
@@ -453,7 +537,7 @@ func dockerFollow(args []string) error {
 	}
 	for i, arg := range args {
 		if arg == "stats" && !slices.Contains(args[i:], "--no-stream") {
-			return fmt.Errorf("add --no-stream so docker stats ends on its own")
+			return errors.New("add --no-stream so docker stats ends on its own")
 		}
 	}
 	return nil
@@ -463,47 +547,44 @@ var systemdStatus = subcommands([]string{"status", "show", "list", "list-units",
 
 var rules = map[string]rule{
 	// Files and text.
-	"cat": anyArgs, "head": anyArgs, "tail": refuse("-f", "-F", "--follow", "--retry"), "ls": anyArgs, "stat": anyArgs, "file": anyArgs,
-	"wc": anyArgs, "grep": anyArgs, "egrep": anyArgs, "fgrep": anyArgs, "rg": refuse("--pre"), "cut": anyArgs, "tr": anyArgs, "column": anyArgs,
-	"jq": anyArgs, "yq": refuse("-i", "--inplace"), "sort": refuse("-o", "--output"), "uniq": uniqRule, "sed": sedRule,
-	"awk": awkRule, "gawk": awkRule, "mawk": awkRule, "nl": anyArgs, "tac": anyArgs, "rev": anyArgs, "fold": anyArgs, "strings": anyArgs,
-	"diff": anyArgs, "cmp": anyArgs, "comm": anyArgs, "base64": anyArgs, "xxd": anyArgs, "od": anyArgs, "hexdump": anyArgs,
-	"md5sum": anyArgs, "sha1sum": anyArgs, "sha256sum": anyArgs, "sha512sum": anyArgs, "realpath": anyArgs, "readlink": anyArgs,
-	"basename": anyArgs, "dirname": anyArgs, "tree": refuse("-o"), "du": anyArgs, "df": anyArgs, "find": refuse("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"),
-	"echo": anyArgs, "printf": anyArgs, "true": anyArgs, "false": anyArgs, "which": anyArgs, "test": anyArgs, "[": anyArgs,
-	"lsattr": anyArgs, "getfacl": anyArgs,
+	"tail": refuse("-f", "-F", "--follow", "--retry"),
+	"rg":   refuse("--pre", "--hostname-bin"), "file": refuse("-C", "--compile"), "xxd": xxdRule,
+	"yq": refuse("-i", "--inplace", "-s", "--split-exp", "--split-exp-file"), "sort": refuse("-o", "--output", "--compress-program"), "uniq": uniqRule, "sed": sedRule,
+	"awk": awkRule, "gawk": awkRule, "mawk": awkRule,
+
+	"tree": refuse("-o", "--output"), "find": refuse("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"),
+
 	// The system.
-	"uptime": anyArgs, "uname": anyArgs, "hostname": all(flagsOnly, refuse("-F", "--file", "-b", "--boot")), "id": anyArgs, "whoami": anyArgs, "groups": anyArgs, "date": dateRule,
-	"ps": anyArgs, "pgrep": anyArgs, "pidof": anyArgs, "free": anyArgs, "vmstat": anyArgs, "iostat": anyArgs, "mpstat": anyArgs, "sar": anyArgs,
-	"nproc": anyArgs, "lscpu": anyArgs, "lsmem": anyArgs, "lspci": anyArgs, "lsusb": anyArgs, "lsblk": anyArgs, "blkid": anyArgs, "findmnt": anyArgs,
+	"hostname": all(flagsOnly, refuse("-F", "--file", "-b", "--boot")), "date": dateRule,
+
 	"mount": noArgs, "top": require("-b", "--batch"), "dmesg": refuse("-c", "-C", "--clear", "-D", "-E", "-n", "--console-off", "--console-on", "--console-level", "-w", "--follow", "-W", "--follow-new"),
-	"last": anyArgs, "lastlog": anyArgs, "who": anyArgs, "w": anyArgs, "lsof": anyArgs, "numastat": anyArgs, "ulimit": flagsOnly,
-	"journalctl": refuse("-f", "--follow", "--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush", "--sync", "--relinquish-var", "--smart-relinquish-var", "--setup-keys", "--update-catalog"),
+	"ulimit":     flagsOnly,
+	"journalctl": refuse("-f", "--follow", "--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush", "--sync", "--relinquish-var", "--smart-relinquish-var", "--setup-keys", "--update-catalog", "--cursor-file"),
 	"systemctl":  systemdStatus, "timedatectl": subcommands([]string{"status", "show", "list-timezones", "timesync-status", "show-timesync"}, nil, nil),
 	"hostnamectl": subcommands([]string{"status", "show"}, nil, nil), "localectl": subcommands([]string{"status", "list-locales", "list-keymaps"}, nil, nil),
 	"loginctl":   subcommands([]string{"list-sessions", "list-users", "list-seats", "show-session", "show-user", "session-status", "user-status"}, nil, nil),
 	"networkctl": subcommands([]string{"list", "status", "lldp", "label"}, nil, nil), "resolvectl": subcommands([]string{"status", "query", "statistics", "dns", "domain"}, nil, nil),
 	"sysctl": sysctlRule, "smartctl": refuse("-s", "--smart", "-o", "--offlineauto", "-S", "--saveauto", "-t", "--test", "-X", "--abort", "--set"),
 	"mdadm": require("--detail", "-D", "--examine", "-E", "--query", "-Q"), "zpool": subcommands([]string{"status", "list", "iostat", "get", "history"}, nil, nil),
-	"zfs": subcommands([]string{"list", "get"}, nil, nil), "pvs": anyArgs, "vgs": anyArgs, "lvs": anyArgs, "pvdisplay": anyArgs, "vgdisplay": anyArgs, "lvdisplay": anyArgs,
+	"zfs": subcommands([]string{"list", "get"}, nil, nil),
 	// The network.
 	// FreeBSD, OPNsense and pfSense.
-	"sockstat": anyArgs, "kldstat": anyArgs, "freebsd-version": anyArgs, "opnsense-version": anyArgs, "ifconfig": ifconfigRule, "pfctl": pfctlRule, "sysrc": sysrcRule,
+	"ifconfig": ifconfigRule, "pfctl": pfctlRule, "sysrc": sysrcRule,
 	"arp": onlyFlags("-a", "-n", "-an"), "ndp": onlyFlags("-a", "-n", "-an"), "service": serviceRule, "configctl": serviceRule,
 	"pkg": subcommands([]string{"info", "version", "query", "search", "stats", "which"}, nil, nil),
-	"ss":  anyArgs, "netstat": anyArgs, "ip": ipRule, "ping": require("-c"), "traceroute": anyArgs, "tracepath": anyArgs, "mtr": require("--report", "-r"),
-	"dig": anyArgs, "nslookup": anyArgs, "host": anyArgs, "getent": anyArgs, "whois": anyArgs, "curl": curlRule, "ethtool": refuse("-s", "--change", "-K", "--features", "--offload", "-A", "--pause", "-C", "--coalesce", "-G", "--set-ring", "-L", "--set-channels", "-E", "--change-eeprom", "-f", "--flash", "-r", "--negotiate", "-p", "--identify", "-t", "--test", "--reset", "-W", "--set-dump"),
+	"ss":  refuse("-K", "--kill", "-D", "--diag", "-E", "--events"), "ip": all(refuseExact("-b", "-batch", "-force"), ipRule), "ping": require("-c"), "mtr": require("--report", "-r"),
+	"curl": curlRule, "ethtool": refuse("-s", "--change", "-K", "--features", "--offload", "-A", "--pause", "-C", "--coalesce", "-G", "--set-ring", "-L", "--set-channels", "-E", "--change-eeprom", "-f", "--flash", "-r", "--negotiate", "-p", "--identify", "-t", "--test", "--reset", "-W", "--set-dump"),
 	"iptables": iptablesRule, "ip6tables": iptablesRule, "nft": subcommands([]string{"list"}, []string{"-f", "--file"}, nil), "ufw": subcommands([]string{"status", "show", "app"}, nil, nil),
 	"openssl": all(refuse("-out", "-keyout"), subcommands([]string{"x509", "s_client", "version", "verify", "ciphers", "crl", "asn1parse"}, nil, nil)),
 	"nc":      all(require("-z"), refuse("-e", "-c", "--exec", "--sh-exec", "-l", "--listen")),
 	// Services.
-	"nginx": require("-t", "-T", "-v", "-V"), "apachectl": require("-t", "-S", "-M", "configtest", "-v", "-V"), "apache2ctl": require("-t", "-S", "-M", "configtest", "-v", "-V"),
-	"haproxy": require("-c", "-v", "-vv"), "caddy": subcommands([]string{"validate", "version", "list-modules", "fmt"}, nil, nil), "certbot": subcommands([]string{"certificates"}, nil, nil),
+	"nginx": all(require("-t", "-T", "-v", "-V"), refuse("-s", "-g")), "apachectl": all(require("-t", "-S", "-M", "configtest", "-v", "-V"), refuse("-k")), "apache2ctl": all(require("-t", "-S", "-M", "configtest", "-v", "-V"), refuse("-k")),
+	"haproxy": require("-c", "-v", "-vv"), "caddy": all(refuse("--overwrite", "-w"), subcommands([]string{"validate", "version", "list-modules", "fmt"}, nil, nil)), "certbot": subcommands([]string{"certificates"}, nil, nil),
 	"docker": all(dockerFollow, dockerRule), "podman": all(dockerFollow, dockerRule),
 	"crictl":  all(refuse("-f", "--follow"), subcommands([]string{"ps", "pods", "images", "inspect", "inspecti", "inspectp", "logs", "stats", "statsp", "info", "version", "img"}, nil, nil)),
-	"kubectl": kubectlRule, "helm": subcommands([]string{"list", "ls", "status", "history", "show", "version", "env", "search", "template", "lint"}, helmValueFlags, map[string]rule{
+	"kubectl": kubectlRule, "helm": all(refuse("--output-dir", "--post-renderer"), subcommands([]string{"list", "ls", "status", "history", "show", "version", "env", "search", "template", "lint"}, helmValueFlags, map[string]rule{
 		"get": subcommands([]string{"values", "notes", "metadata"}, helmValueFlags, map[string]rule{"all": releaseSecrets, "manifest": releaseSecrets, "hooks": releaseSecrets}),
-	}),
+	})),
 	"argocd": all(refuse("-f", "--follow", "--refresh", "--hard-refresh"), subcommands([]string{"version"}, argocdValueFlags, map[string]rule{
 		"app":     subcommands([]string{"list", "get", "diff", "history", "logs", "resources"}, argocdValueFlags, nil),
 		"appset":  subcommands([]string{"list", "get"}, argocdValueFlags, nil),
@@ -513,11 +594,11 @@ var rules = map[string]rule{
 	})),
 	"flux":      all(refuse("-w", "--watch", "-f", "--follow"), subcommands([]string{"get", "events", "logs", "stats", "tree", "trace", "check", "version", "diff"}, kubectlValueFlags, nil)),
 	"terraform": subcommands([]string{"version", "show", "output", "providers", "validate", "graph"}, nil, map[string]rule{"state": subcommands([]string{"list", "show"}, nil, nil), "plan": refuse("-out", "-destroy", "-replace")}),
-	"git": subcommands([]string{"status", "log", "diff", "show", "describe", "rev-parse", "ls-files", "ls-remote", "blame", "shortlog"}, []string{"-C", "-c"}, map[string]rule{
+	"git": all(refuseExact("-c", "--config-env", "--exec-path", "--output", "--ext-diff", "--upload-pack", "--exec", "--edit-description", "--paginate", "-O", "--open-files-in-pager"), subcommands([]string{"grep", "rev-list", "cat-file", "name-rev", "merge-base", "for-each-ref", "ls-tree", "status", "log", "diff", "show", "describe", "rev-parse", "ls-files", "ls-remote", "blame", "shortlog"}, []string{"-C", "-c"}, map[string]rule{
 		// With a name these would create a branch, a tag or a remote.
 		"branch": flagsOnly, "tag": flagsOnly,
 		"remote": subcommands([]string{"show", "get-url"}, nil, nil),
-	}),
+	})),
 	"aws": all(cloudSecrets, cloudRule("describe", "list", "get")), "gcloud": all(cloudSecrets, cloudRule("list", "describe")), "az": all(cloudSecrets, cloudRule("list", "show")),
 }
 
@@ -546,7 +627,7 @@ func ifconfigRule(args []string) error {
 		names++
 	}
 	if names > 1 {
-		return fmt.Errorf("more than an interface name would configure it")
+		return errors.New("more than an interface name would configure it")
 	}
 	return nil
 }
@@ -567,7 +648,7 @@ func pfctlRule(args []string) error {
 		}
 	}
 	if !shows {
-		return fmt.Errorf("only pfctl -s is read-only")
+		return errors.New("only pfctl -s is read-only")
 	}
 	return nil
 }
@@ -589,5 +670,5 @@ func serviceRule(args []string) error {
 	if len(args) == 2 && slices.Contains([]string{"status", "onestatus"}, args[1]) && !strings.HasPrefix(args[0], "-") {
 		return nil
 	}
-	return fmt.Errorf("only NAME status is read-only")
+	return errors.New("only NAME status is read-only")
 }

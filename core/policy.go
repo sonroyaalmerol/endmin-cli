@@ -6,6 +6,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/command/shell"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"path/filepath"
@@ -89,6 +90,11 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 	}
 	if readOnlyKind(call.Kind) {
 		return agent.Decision{Verdict: agent.VerdictAllow}
+	}
+	if command := shellCommandOf(call); command != "" {
+		if discards := shell.Assess(shell.Sh, command, shell.Where{Root: p.host.Cwd()}).Discards; discards != "" {
+			return rejectDecision("`" + discards + "` discards uncommitted changes, which may be the user's own work: refused. Undo your own edits, and leave changes you did not make alone.")
+		}
 	}
 	return agent.Decision{Verdict: agent.VerdictDefer}
 }
@@ -378,6 +384,23 @@ func canonicalCall(call acp.ToolCallUpdate) (string, map[string]any) {
 		}
 	}
 	return name, input
+}
+
+// shellCommandOf is the command line of an agent's own shell tool.
+func shellCommandOf(call acp.ToolCallUpdate) string {
+	if call.Kind != acp.ToolKindExecute {
+		return ""
+	}
+	input, err := decodeInput(call.RawInput)
+	if err != nil {
+		return ""
+	}
+	for _, key := range []string{"command", "cmd", "CommandLine", "commandLine", "script"} {
+		if command, ok := input[key].(string); ok && strings.TrimSpace(command) != "" {
+			return command
+		}
+	}
+	return ""
 }
 
 var inputPathKeys = []string{"path", "file_path", "filePath", "absolutePath", "absolute_path", "TargetFile", "targetFile"}

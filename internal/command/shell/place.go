@@ -1,0 +1,208 @@
+package shell
+
+import (
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+)
+
+// Where is the machine and folder a script runs in.
+type Where struct {
+	// Root is the project on this machine, whose files the user can get back
+	// with /undo. Without one, as on another machine, no place is safe.
+	Root string
+}
+
+// place says what is at stake at a path, from nothing to everything.
+type place int
+
+const (
+	nowhere   place = iota // /dev/null and the terminal
+	temporary              // a file in a temporary folder
+	project                // a file in the project
+	outside                // any other file
+	unknown                // known only while the script runs
+	whole                  // a home, the whole project, a folder of the system
+	device                 // a disk or another device
+)
+
+// maxFolders bounds how many folders a script may be in at once.
+const maxFolders = 8
+
+// folders are those a script may be in at some point. A path is judged from
+// each of them, since a cd may fail or end with its subshell.
+type folders struct {
+	where Where
+	at    []string
+	lost  bool // set after a cd to who knows where
+}
+
+func newFolders(where Where, script *Script) *folders {
+	f := &folders{where: where}
+	if where.Root != "" {
+		f.where.Root = base.ResolveLenient(filepath.Clean(where.Root))
+		f.at = []string{f.where.Root}
+	}
+	for _, call := range script.Calls {
+		switch call.Name {
+		case "cd", "pushd", "set-location", "push-location":
+			f.move(call)
+		}
+	}
+	return f
+}
+
+func (f *folders) move(call Call) {
+	if f.where.Root == "" {
+		return
+	}
+	i, ok := firstArgument(call.Args)
+	if !ok || call.Args[i].Open || call.Args[i].Text == "-" || len(f.at) >= maxFolders {
+		f.lost = true
+		return
+	}
+	for _, from := range slices.Clone(f.at) {
+		to, ok := f.resolve(from, call.Args[i].Text)
+		if !ok {
+			f.lost = true
+			return
+		}
+		if !slices.Contains(f.at, to) {
+			f.at = append(f.at, to)
+		}
+	}
+}
+
+var drive = regexp.MustCompile(`^[A-Za-z]:`)
+
+// resolve returns the path a name means from a folder; false for one that
+// begins with a variable or a home other than the user's.
+func (f *folders) resolve(from, name string) (string, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	slashed := name
+	if runtime.GOOS == "windows" || drive.MatchString(name) {
+		slashed = strings.ReplaceAll(name, `\`, "/")
+	}
+	for _, variable := range []string{"~", "$HOME", "$home", "$env:USERPROFILE", "$Home"} {
+		if rest, ok := strings.CutPrefix(slashed, variable); ok && home != "" && (rest == "" || rest[0] == '/') {
+			return filepath.Join(home, rest), true
+		}
+	}
+	for _, variable := range []string{"$TMPDIR", "$env:TEMP", "$env:TMP", "$env:temp"} {
+		if rest, ok := strings.CutPrefix(slashed, variable); ok && strings.HasPrefix(rest, "/") {
+			return filepath.Join(os.TempDir(), rest), true
+		}
+	}
+	if rest, ok := strings.CutPrefix(slashed, "$PWD"); ok && (rest == "" || rest[0] == '/') {
+		return filepath.Join(from, rest), true
+	}
+	switch {
+	case strings.HasPrefix(slashed, "$") || strings.HasPrefix(slashed, "~"):
+		return "", false
+	case strings.HasPrefix(slashed, "/") || drive.MatchString(slashed):
+		return filepath.Clean(filepath.FromSlash(slashed)), true
+	}
+	return filepath.Join(from, filepath.FromSlash(slashed)), true
+}
+
+// of is the most that any meaning of a word puts at stake.
+func (f *folders) of(word Word) place {
+	name := word.Text
+	switch {
+	case name == "/dev/null" || name == "/dev/stdout" || name == "/dev/stderr" || name == "/dev/tty" || strings.HasPrefix(name, "/dev/fd/") || strings.EqualFold(name, "$null") || strings.EqualFold(name, "nul"):
+		return nowhere
+	case strings.HasPrefix(name, "/dev/shm/"):
+		return temporary
+	case strings.HasPrefix(name, "/dev/") || strings.HasPrefix(name, `\\.\`):
+		return device
+	case word.Open:
+		return unknown
+	}
+	if f.where.Root == "" {
+		return far(path.Clean(strings.ReplaceAll(name, `\`, "/")))
+	}
+	if f.lost && !filepath.IsAbs(name) && !strings.ContainsAny(name[:min(1, len(name))], "~$") {
+		return unknown
+	}
+	most := nowhere
+	for _, from := range f.at {
+		full, ok := f.resolve(from, name)
+		if !ok {
+			return unknown
+		}
+		most = max(most, f.near(full))
+	}
+	return most
+}
+
+// near judges a path of this machine.
+func (f *folders) near(full string) place {
+	// A link in the project may lead anywhere.
+	full = base.ResolveLenient(full)
+	if rest, ok := inside(f.where.Root, full); ok {
+		if first, _, _ := strings.Cut(rest, "/"); rest == "" || rest == "*" || rest == ".*" || first == ".git" {
+			return whole
+		}
+		return project
+	}
+	if _, above := inside(full, f.where.Root); above {
+		return whole
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if rest, ok := inside(base.ResolveLenient(home), full); ok {
+			if rest == "" || rest == "*" || rest == ".*" {
+				return whole
+			}
+			return outside
+		}
+	}
+	for _, folder := range []string{os.TempDir(), "/tmp", "/var/tmp"} {
+		if rest, ok := inside(base.ResolveLenient(folder), full); ok && rest != "" && rest[0] != '*' {
+			return temporary
+		}
+	}
+	return far(filepath.ToSlash(full))
+}
+
+// inside is the rest of a path below a folder.
+func inside(folder, full string) (string, bool) {
+	if !base.Within(folder, full) {
+		return "", false
+	}
+	rest, err := filepath.Rel(folder, full)
+	if err != nil {
+		return "", false
+	}
+	if rest == "." {
+		rest = ""
+	}
+	return filepath.ToSlash(rest), true
+}
+
+// far judges a path by its name alone.
+func far(name string) place {
+	if rest, ok := strings.CutPrefix(name, "/tmp/"); ok && rest[0] != '*' {
+		return temporary
+	}
+	name = drive.ReplaceAllString(name, "")
+	parts := strings.FieldsFunc(name, func(r rune) bool { return r == '/' })
+	for len(parts) > 0 && strings.HasPrefix(parts[len(parts)-1], "*") {
+		parts = parts[:len(parts)-1]
+	}
+	switch {
+	case len(parts) == 0 || parts[0] == ".." || name == "." || len(parts) == 1 && (name[0] == '/' || strings.ContainsAny(parts[0][:1], "~$")):
+		return whole
+	case len(parts) == 2 && slices.Contains([]string{"home", "Users", "usr", "var"}, parts[0]):
+		return whole
+	}
+	return outside
+}

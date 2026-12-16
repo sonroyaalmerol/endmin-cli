@@ -208,21 +208,22 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 	tools = append(tools, design.New(studio).Tool())
 	own := &frontend.Look{}
 	loop := &llm.Loop{
-		Client:       client,
-		Model:        ref,
-		Stage:        spec.StageImplement,
-		SystemPrompt: ImplementerSystemPrompt,
-		Prompt:       in.Prompt,
-		Workspace:    in.Cwd,
-		Mount:        in.Mount,
-		Tools:        tools,
-		Builtins:     ImplementerBuiltins,
-		Gate:         llm.AllowAll,
-		Watch:        cfg.Watch,
-		Env:          cfg.Env,
-		ShellGuard:   cfg.Models.ShellGuardConfig().Mode,
-		MaxTurns:     llm.DefaultMaxTurns,
-		Deadline:     implementerTimeout,
+		Client:        client,
+		Model:         ref,
+		Stage:         spec.StageImplement,
+		SystemPrompt:  ImplementerSystemPrompt,
+		Prompt:        in.Prompt,
+		Workspace:     in.Cwd,
+		Mount:         in.Mount,
+		Tools:         tools,
+		Builtins:      ImplementerBuiltins,
+		Gate:          llm.AllowAll,
+		Watch:         cfg.Watch,
+		Env:           cfg.Env,
+		ShellGuard:    cfg.Models.ShellGuardConfig().Mode,
+		ShellApproval: shellApproval(cfg.Ask),
+		MaxTurns:      llm.DefaultMaxTurns,
+		Deadline:      implementerTimeout,
 		OnEvent: func(event llm.LoopEvent) {
 			if event.Kind == llm.LoopToolStart && (event.Name == llm.WriteToolName || event.Name == llm.EditToolName || event.Name == llm.EditFileToolName) {
 				edits++
@@ -248,6 +249,13 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 		return ImplementResult{Edits: edits, Error: err.Error()}, err
 	}
 	return ImplementResult{OK: true, Edits: edits, Text: strings.TrimSpace(output.Markdown)}, nil
+}
+
+func shellApproval(ask llm.Asker) llm.ShellApproval {
+	if ask == nil {
+		return nil
+	}
+	return llm.AskShell(ask)
 }
 
 func tailRunes(text string, n int) string {

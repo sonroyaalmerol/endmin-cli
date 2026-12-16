@@ -1,10 +1,10 @@
-package readonly_test
+package shell_test
 
 import (
 	"slices"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/internal/command/readonly"
+	"github.com/sonroyaalmerol/endmin-cli/internal/command/shell"
 )
 
 func TestReadOnlyCommandsPass(t *testing.T) {
@@ -49,9 +49,16 @@ func TestReadOnlyCommandsPass(t *testing.T) {
 		"ifconfig vtnet0 && pfctl -s rules && pfctl -sn",
 		"configctl unbound status; service sshd onestatus; pkg info | head",
 		"sysrc sshd_enable",
+		// What substitutions, subshells and groups run is read like the rest.
+		"ls $(whoami)",
+		"ls `whoami`",
+		"cat <(ls)",
+		"(cd /tmp && ls)",
+		"{ ls; }",
+		"for f in a b; do wc -l $f; done",
 	} {
-		if err := readonly.Check(command); err != nil {
-			t.Errorf("Check(%q) = %v, want read-only", command, err)
+		if err := shell.ReadOnly(shell.Sh, command); err != nil {
+			t.Errorf("%q = %v, want read-only", command, err)
 		}
 	}
 }
@@ -67,12 +74,6 @@ func TestCommandsThatChangeOrEscapeAreRefused(t *testing.T) {
 		"echo hi > /etc/motd",
 		"echo hi >> notes.txt",
 		"cat a | tee b",
-		"ls $(whoami)",
-		"ls `whoami`",
-		"cat <(ls)",
-		"cat <<EOF",
-		"(cd /tmp && ls)",
-		"{ ls; }",
 		"sleep 100 &",
 		"tail -f /var/log/syslog",
 		"tail -fn 50 app.log",
@@ -126,9 +127,26 @@ func TestCommandsThatChangeOrEscapeAreRefused(t *testing.T) {
 		"env",
 		"top",
 		"ping 10.0.0.1",
+		"ls $(rm -rf x)",
+		"cat <(curl -X POST https://x)",
+		"(cd /tmp && rm a)",
+		"bash -c 'ls; rm x'",
+		"echo 'rm x' | sh",
+		"while true; do ls; done",
+		"f() { ls; }; f",
+		"$CMD --version",
+		"X=rm; $X a",
+		"PATH=. ls",
+		"ls -la > out.txt",
+		"curl -sSXPOST https://x",
+		"git -c core.pager=x log",
+		"find . -exec rm {} +",
+		"xargs rm",
+		"cat list | xargs rm",
+		"ls \u202e",
 	} {
-		if err := readonly.Check(command); err == nil {
-			t.Errorf("Check(%q) = nil, want it refused", command)
+		if err := shell.ReadOnly(shell.Sh, command); err == nil {
+			t.Errorf("%q = nil, want it refused", command)
 		}
 	}
 }
@@ -149,9 +167,11 @@ func TestReadOnlyPowerShellPasses(t *testing.T) {
 		"Get-ChildItem C:\\temp 2>$null",
 		"$env:COMPUTERNAME",
 		"ping -n 3 10.0.0.1",
+		"$x = Get-Date; $x.ToString('o')",
+		"Get-Service | Where-Object { $_.Status -eq 'Running' }",
 	} {
-		if err := readonly.CheckPowerShell(command); err != nil {
-			t.Errorf("CheckPowerShell(%q) = %v, want read-only", command, err)
+		if err := shell.ReadOnly(shell.PowerShell, command); err != nil {
+			t.Errorf("PowerShell %q = %v, want read-only", command, err)
 		}
 	}
 }
@@ -174,7 +194,11 @@ func TestPowerShellThatChangesOrEscapesIsRefused(t *testing.T) {
 		"Get-Process > out.txt",
 		"Get-Content app.log -Wait",
 		"Get-Credential",
-		"$x = 1",
+		"$x.Delete()",
+		"[IO.File]::Delete('a')",
+		"Get-Date \"$(Stop-Computer)\"",
+		"rm x",
+		"Get-Process; }",
 		"Invoke-WebRequest https://x -Method Post -Body a",
 		"Invoke-WebRequest https://x -OutFile C:\\a",
 		"sc.exe stop w3svc",
@@ -187,24 +211,24 @@ func TestPowerShellThatChangesOrEscapesIsRefused(t *testing.T) {
 		"kubectl delete pod x",
 		"ping 10.0.0.1",
 	} {
-		if err := readonly.CheckPowerShell(command); err == nil {
-			t.Errorf("CheckPowerShell(%q) = nil, want it refused", command)
+		if err := shell.ReadOnly(shell.PowerShell, command); err == nil {
+			t.Errorf("PowerShell %q = nil, want it refused", command)
 		}
 	}
 }
 
 func TestProgramsListsWhatACommandRuns(t *testing.T) {
 	for _, tc := range []struct {
-		command    string
-		powershell bool
-		want       []string
+		command string
+		dialect shell.Dialect
+		want    []string
 	}{
-		{"sudo systemctl restart nginx && curl -fsS localhost | jq .status", false, []string{"systemctl", "curl", "jq"}},
-		{"LC_ALL=C timeout 5 /usr/sbin/ss -tlnp; echo done", false, []string{"ss"}},
-		{"cat <<EOF > /etc/x\nfoo\nEOF\nnginx -t", false, []string{"cat", "nginx"}},
-		{"Restart-Service W3SVC; sc.exe query w3svc | findstr STATE", true, []string{"restart-service", "sc", "findstr"}},
+		{"sudo systemctl restart nginx && curl -fsS localhost | jq .status", shell.Sh, []string{"systemctl", "curl", "jq"}},
+		{"LC_ALL=C timeout 5 /usr/sbin/ss -tlnp; echo done", shell.Sh, []string{"ss"}},
+		{"cat <<EOF > /etc/x\nfoo\nEOF\nnginx -t", shell.Sh, []string{"cat", "nginx"}},
+		{"Restart-Service W3SVC; sc.exe query w3svc | findstr STATE", shell.PowerShell, []string{"restart-service", "sc", "findstr"}},
 	} {
-		if got := readonly.Programs(tc.command, tc.powershell); !slices.Equal(got, tc.want) {
+		if got := shell.Programs(tc.dialect, tc.command); !slices.Equal(got, tc.want) {
 			t.Errorf("Programs(%q) = %v, want %v", tc.command, got, tc.want)
 		}
 	}

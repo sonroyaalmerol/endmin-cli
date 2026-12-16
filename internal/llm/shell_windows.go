@@ -3,6 +3,7 @@
 package llm
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/command/shell"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,4 +62,15 @@ func shellExecFlag(binary string) []string {
 	default:
 		return []string{"-c"}
 	}
+}
+
+// shellDialect is the language of the shell the bash tool runs.
+func shellDialect() shell.Dialect {
+	switch name := strings.ToLower(strings.TrimSuffix(filepath.Base(shellCommand("")[0]), ".exe")); name {
+	case "pwsh", "powershell":
+		return shell.PowerShell
+	case "cmd":
+		return shell.Cmd
+	}
+	return shell.Sh
 }

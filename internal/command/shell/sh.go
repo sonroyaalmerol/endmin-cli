@@ -1,225 +1,400 @@
-// Package readonly decides whether a shell command line only reads.
-//
-// It is deliberately strict: a command passes only when every part of it is
-// something the package understands and knows to be read-only. Anything it
-// cannot read with certainty, such as command substitution, subshells,
-// background jobs or output redirection to a file, is refused with a reason
-// the model can act on. Refusing a harmless command costs one retry;
-// accepting a harmful one could cost a system.
-package readonly
+package shell
 
 import (
-	"errors"
 	"fmt"
+	"slices"
 	"strings"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
 )
 
-// Check returns nil when command only reads, or an error saying what is not
-// allowed and how to proceed.
-func Check(command string) error {
-	segments, err := parse(command)
+// maxBraces is how many words {a,b} may stand for.
+const maxBraces = 64
+
+// givenVariables are set by the system to what their names say. One of them
+// cannot turn into an option, unless the script sets it itself.
+var givenVariables = []string{"HOME", "USER", "LOGNAME", "PWD", "OLDPWD", "TMPDIR", "HOSTNAME", "SHELL", "PATH", "LANG", "UID", "EUID", "PPID", "RANDOM", "SECONDS", "?", "$", "!", "#"}
+
+// shReader walks the tree of a shell script.
+type shReader struct {
+	script *Script
+	source string
+	in     context
+	// values are variables set once, to plain text, before anything else.
+	values map[string]string
+	set    map[string]int
+	err    error
+}
+
+func (s *Script) parseSh(command string, in context) error {
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
 	if err != nil {
-		return err
+		return fmt.Errorf("the shell could not read this: %w", err)
 	}
-	if len(segments) == 0 {
-		return errors.New("the command is empty")
-	}
-	for _, words := range segments {
-		if err := checkSegment(words); err != nil {
-			return err
+	r := &shReader{script: s, source: command, in: in, values: map[string]string{}, set: map[string]int{}}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch n := node.(type) {
+		case *syntax.Assign:
+			if n.Name != nil {
+				r.assign(n.Name.Value)
+			}
+		case *syntax.WordIter:
+			r.assign(n.Name.Value)
+			r.assign(n.Name.Value)
+		case *syntax.ParamExp:
+			if n.Exp != nil && n.Param != nil && strings.HasSuffix(n.Exp.Op.String(), "=") {
+				r.assign(n.Param.Value)
+			}
+		case *syntax.CallExpr:
+			r.builtinAssigns(n)
 		}
+		return true
+	})
+	for _, stmt := range file.Stmts {
+		r.value(stmt)
+		r.stmt(stmt, in)
+	}
+	return r.err
+}
+
+func (r *shReader) assign(name string) {
+	r.set[name]++
+	r.script.assigned = append(r.script.assigned, name)
+}
+
+// builtinAssigns notes the variables that read and the like set.
+func (r *shReader) builtinAssigns(call *syntax.CallExpr) {
+	if len(call.Args) == 0 {
+		return
+	}
+	switch call.Args[0].Lit() {
+	case "read", "mapfile", "readarray", "printf", "getopts", "unset", "eval", "source", ".", "command", "builtin":
+		for _, arg := range call.Args[1:] {
+			if name := arg.Lit(); syntax.ValidName(name) {
+				r.assign(name)
+				r.assign(name)
+			}
+		}
+	}
+}
+
+// value remembers a variable that the script sets on a line of its own.
+func (r *shReader) value(stmt *syntax.Stmt) {
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) > 0 || stmt.Background {
+		return
+	}
+	for _, assign := range call.Assigns {
+		if assign.Append || assign.Index != nil || assign.Array != nil || r.set[assign.Name.Value] != 1 {
+			continue
+		}
+		if assign.Value == nil {
+			r.values[assign.Name.Value] = ""
+			continue
+		}
+		if word := r.word(assign.Value); !word.Open && !strings.HasPrefix(word.Text, "~") {
+			r.values[assign.Name.Value] = word.Text
+		}
+	}
+}
+
+func (r *shReader) text(node syntax.Node) string {
+	from, to := int(node.Pos().Offset()), int(node.End().Offset())
+	if from < 0 || to > len(r.source) || from > to {
+		return ""
+	}
+	return r.source[from:to]
+}
+
+// stmt reads one statement. in says what feeds it.
+func (r *shReader) stmt(stmt *syntax.Stmt, in context) {
+	if r.err != nil {
+		return
+	}
+	call := Call{Text: r.text(stmt), Background: stmt.Background || stmt.Coprocess, Elevated: in.elevated, Piped: in.piped, Feeds: in.feeds, Dialect: Sh}
+	for _, redirect := range stmt.Redirs {
+		r.redirect(redirect, &call)
+	}
+	switch cmd := stmt.Cmd.(type) {
+	case nil:
+		r.add(call)
+	case *syntax.CallExpr:
+		words := r.words(cmd.Args)
+		r.nested(cmd, in)
+		if len(words) > 0 || len(call.Redirects) > 0 {
+			r.command(call, words, in)
+		}
+	case *syntax.DeclClause:
+		// export and its kind only set variables, which are noted above.
+		r.nested(cmd, in)
+		r.command(call, []Word{{Text: cmd.Variant.Value}}, in)
+	case *syntax.BinaryCmd:
+		if len(call.Redirects) > 0 || call.Background {
+			r.add(call)
+		}
+		if cmd.Op != syntax.Pipe && cmd.Op != syntax.PipeAll {
+			r.stmt(cmd.X, in)
+			r.stmt(cmd.Y, in)
+			return
+		}
+		first := len(r.script.Calls)
+		r.stmt(cmd.X, in)
+		next := in
+		next.piped, next.feeds = true, slices.Clone(in.feeds)
+		for _, fed := range r.script.Calls[first:] {
+			next.feeds = append(next.feeds, fed.Name)
+		}
+		last := len(r.script.Calls) - 1
+		said, known := "", false
+		if last >= first {
+			said, known = r.script.Calls[last].says()
+		}
+		before := len(r.script.Calls)
+		r.stmt(cmd.Y, next)
+		if known && before < len(r.script.Calls) && interpreter(r.script.Calls[before]) {
+			r.script.Calls[before].Input = said
+			r.fail(r.script.readInput(&r.script.Calls[before], in))
+		}
+	default:
+		if len(call.Redirects) > 0 || call.Background {
+			r.add(call)
+		}
+		switch c := cmd.(type) {
+		case *syntax.WhileClause:
+			r.script.note(noteLoop, call.Text)
+		case *syntax.ForClause:
+			if _, counted := c.Loop.(*syntax.WordIter); !counted {
+				r.script.note(noteLoop, call.Text)
+			}
+		case *syntax.FuncDecl:
+			r.script.note(noteFunction, call.Text)
+			if r.forks(c) {
+				r.script.note(noteFork, call.Text)
+			}
+		}
+		r.nested(cmd, in)
+	}
+}
+
+// forks says whether a function starts itself in the background or in a pipe,
+// which fills the machine with processes.
+func (r *shReader) forks(decl *syntax.FuncDecl) bool {
+	if decl.Name == nil {
+		return false
+	}
+	calls, parallel := false, false
+	syntax.Walk(decl.Body, func(node syntax.Node) bool {
+		switch n := node.(type) {
+		case *syntax.CallExpr:
+			calls = calls || len(n.Args) > 0 && r.text(n.Args[0]) == decl.Name.Value
+		case *syntax.Stmt:
+			parallel = parallel || n.Background
+		case *syntax.BinaryCmd:
+			parallel = parallel || n.Op == syntax.Pipe
+		}
+		return true
+	})
+	return calls && parallel
+}
+
+// nested reads the statements inside of a node, such as those of a loop or of
+// a substitution.
+func (r *shReader) nested(node syntax.Node, in context) {
+	syntax.Walk(node, func(child syntax.Node) bool {
+		switch n := child.(type) {
+		case *syntax.Stmt:
+			r.stmt(n, in)
+			return false
+		case *syntax.CmdSubst, *syntax.ProcSubst:
+			inner := context{depth: in.depth, elevated: in.elevated}
+			for _, stmt := range substituted(n) {
+				r.stmt(stmt, inner)
+			}
+			return false
+		}
+		return true
+	})
+}
+
+func substituted(node syntax.Node) []*syntax.Stmt {
+	switch n := node.(type) {
+	case *syntax.CmdSubst:
+		return n.Stmts
+	case *syntax.ProcSubst:
+		return n.Stmts
 	}
 	return nil
 }
 
-// parse splits a command line into simple commands at |, ||, && and ; and
-// returns each command's words with quotes removed. Only constructs it can
-// read with certainty are accepted.
-func parse(command string) ([][]string, error) {
-	var (
-		segments [][]string
-		words    []string
-		word     []rune
-		inWord   bool
-	)
-	endWord := func() {
-		if inWord {
-			words = append(words, string(word))
-			word = word[:0]
-			inWord = false
-		}
+func (r *shReader) redirect(redirect *syntax.Redirect, call *Call) {
+	inner := context{depth: r.in.depth, elevated: r.in.elevated}
+	if redirect.Word != nil {
+		r.nested(redirect.Word, inner)
 	}
-	endSegment := func() error {
-		endWord()
-		if len(words) == 0 {
-			return errors.New("a separator has no command on one side")
+	switch redirect.Op {
+	case syntax.Hdoc, syntax.DashHdoc:
+		call.Given = true
+		if redirect.Hdoc != nil {
+			r.nested(redirect.Hdoc, inner)
+			if body := r.word(redirect.Hdoc); !body.Open || quoted(redirect.Word) {
+				call.Input = body.Text
+			}
 		}
-		segments = append(segments, words)
-		words = nil
-		return nil
+		return
+	case syntax.WordHdoc:
+		call.Given = true
+		if word := r.word(redirect.Word); !word.Open {
+			call.Input = word.Text
+		}
+		return
+	case syntax.DplIn, syntax.DplOut:
+		word := r.word(redirect.Word)
+		if digits := strings.TrimSuffix(word.Text, "-"); !word.Open && strings.Trim(digits, "0123456789") == "" {
+			return
+		}
+		call.Redirects = append(call.Redirects, Redirect{Word: word, Write: redirect.Op == syntax.DplOut})
+		return
 	}
-	runes := []rune(command)
-	for i := 0; i < len(runes); i++ {
-		c := runes[i]
-		switch {
-		case c == '\\':
-			if i+1 < len(runes) {
-				i++
-				if runes[i] != '\n' {
-					word = append(word, runes[i])
-					inWord = true
-				}
+	call.Redirects = append(call.Redirects, Redirect{Word: r.word(redirect.Word), Write: redirect.Op != syntax.RdrIn})
+}
+
+// quoted says whether the delimiter of a here-document is, so that the shell
+// leaves its text alone.
+func quoted(word *syntax.Word) bool {
+	return word != nil && word.Lit() == ""
+}
+
+// command adds what words run.
+func (r *shReader) command(call Call, words []Word, in context) {
+	if r.err == nil {
+		r.fail(r.script.run(call, words, in))
+	}
+}
+
+func (r *shReader) add(call Call) { r.fail(r.script.add(call)) }
+
+func (r *shReader) fail(err error) {
+	if r.err == nil {
+		r.err = err
+	}
+}
+
+func (r *shReader) words(args []*syntax.Word) []Word {
+	var out []Word
+	for _, arg := range args {
+		syntax.SplitBraces(arg)
+		var expanded []*syntax.Word
+		for word, err := range expand.BracesSeq(&expand.Config{}, arg) {
+			if err != nil || len(expanded) == maxBraces {
+				expanded = nil
+				break
 			}
-		case c == '\'':
-			end := indexFrom(runes, i+1, '\'')
-			if end < 0 {
-				return nil, errors.New("a single quote is not closed")
+			expanded = append(expanded, word)
+		}
+		if expanded == nil {
+			out = append(out, Word{Text: r.text(arg), Open: true, flag: true})
+			continue
+		}
+		for _, word := range expanded {
+			w, fields := r.word(word), []string(nil)
+			if name := plainVariable(word); name != "" && !w.Open {
+				// Without quotes the shell splits a value into words.
+				fields = strings.Fields(w.Text)
 			}
-			word = append(word, runes[i+1:end]...)
-			inWord = true
-			i = end
-		case c == '"':
-			end, err := doubleQuoted(runes, i+1)
-			if err != nil {
-				return nil, err
-			}
-			word = append(word, []rune(unescapeDouble(string(runes[i+1:end])))...)
-			inWord = true
-			i = end
-		case c == '`':
-			return nil, errors.New("command substitution with backticks is not allowed; run the inner command on its own")
-		case c == '$':
-			if i+1 < len(runes) && runes[i+1] == '(' {
-				return nil, errors.New("command substitution $( ) is not allowed; run the inner command on its own")
-			}
-			word = append(word, c)
-			inWord = true
-		case c == ' ' || c == '\t':
-			endWord()
-		case c == '#' && !inWord:
-			for i < len(runes) && runes[i] != '\n' {
-				i++
-			}
-			i--
-		case c == '\n' || c == ';':
-			endWord()
-			if len(words) > 0 {
-				if err := endSegment(); err != nil {
-					return nil, err
-				}
-			}
-		case c == '|':
-			if i+1 < len(runes) && runes[i+1] == '|' {
-				i++
-			}
-			if err := endSegment(); err != nil {
-				return nil, err
-			}
-		case c == '&':
-			if i+1 < len(runes) && runes[i+1] == '&' {
-				i++
-				if err := endSegment(); err != nil {
-					return nil, err
+			if len(fields) > 1 {
+				for _, field := range fields {
+					out = append(out, Word{Text: field})
 				}
 				continue
 			}
-			if i+1 < len(runes) && runes[i+1] == '>' {
-				next, err := redirect(runes, i+2, true)
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// plainVariable is the name of the variable that is all of a word.
+func plainVariable(word *syntax.Word) string {
+	if len(word.Parts) != 1 {
+		return ""
+	}
+	if param, ok := word.Parts[0].(*syntax.ParamExp); ok && param.Param != nil {
+		return param.Param.Value
+	}
+	return ""
+}
+
+func (r *shReader) word(word *syntax.Word) Word {
+	var out Word
+	r.parts(word.Parts, false, &out)
+	return out
+}
+
+func (r *shReader) parts(parts []syntax.WordPart, quotes bool, out *Word) {
+	for _, part := range parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			out.Text += unescape(p.Value, quotes)
+		case *syntax.SglQuoted:
+			text := p.Value
+			if p.Dollar {
+				decoded, err := expand.Literal(&expand.Config{Env: expand.ListEnviron()}, &syntax.Word{Parts: []syntax.WordPart{p}})
 				if err != nil {
-					return nil, err
+					r.open(p, quotes, out)
+					continue
 				}
-				i = next
-				continue
+				text = decoded
 			}
-			return nil, errors.New("running a command in the background with & is not allowed")
-		case c == '>':
-			// A digit just before > is the descriptor (2>/dev/null), not a word.
-			if inWord && (string(word) == "1" || string(word) == "2") {
-				word = word[:0]
-				inWord = false
-			}
-			next, err := redirect(runes, i+1, false)
-			if err != nil {
-				return nil, err
-			}
-			i = next
-		case c == '<':
-			if i+1 < len(runes) && (runes[i+1] == '<' || runes[i+1] == '(') {
-				return nil, errors.New("heredocs and process substitution are not allowed")
-			}
-			endWord()
-			// Reading a file into a command only reads; the file name
-			// becomes an ordinary word.
-		case c == '(' || c == ')':
-			return nil, errors.New("subshells and grouping with ( ) are not allowed; run the commands one after another")
-		case (c == '{' || c == '}') && !inWord:
-			return nil, errors.New("command groups with { } are not allowed; run the commands one after another")
+			out.Text += text
+		case *syntax.DblQuoted:
+			r.parts(p.Parts, true, out)
+		case *syntax.ParamExp:
+			r.param(p, quotes, out)
 		default:
-			word = append(word, c)
-			inWord = true
+			r.open(part, quotes, out)
 		}
 	}
-	endWord()
-	if len(words) > 0 {
-		segments = append(segments, words)
-	}
-	return segments, nil
 }
 
-// redirect reads an output redirection target starting at i and returns the
-// index of its last rune. Only discarding output or joining stderr to stdout
-// is allowed.
-func redirect(runes []rune, i int, both bool) (int, error) {
-	if i < len(runes) && runes[i] == '>' {
+func (r *shReader) param(param *syntax.ParamExp, quotes bool, out *Word) {
+	plain := param.Param != nil && !param.Excl && !param.Length && !param.Width && param.Index == nil && param.Slice == nil && param.Repl == nil && param.Names == 0 && param.Exp == nil
+	if !plain {
+		r.open(param, quotes, out)
+		return
+	}
+	name := param.Param.Value
+	if value, known := r.values[name]; known {
+		out.Text += value
+		return
+	}
+	if r.set[name] == 0 && slices.Contains(givenVariables, name) {
+		out.Text += "$" + name
+		return
+	}
+	r.open(param, quotes, out)
+}
+
+func (r *shReader) open(node syntax.Node, quotes bool, out *Word) {
+	out.Open = true
+	out.flag = out.flag || !quotes || out.Text == ""
+	out.Text += r.text(node)
+}
+
+func unescape(text string, quotes bool) string {
+	if !strings.Contains(text, `\`) {
+		return text
+	}
+	out := make([]byte, 0, len(text))
+	for i := 0; i < len(text); i++ {
+		if text[i] != '\\' || i+1 == len(text) || quotes && !strings.ContainsRune("$`\"\\\n", rune(text[i+1])) {
+			out = append(out, text[i])
+			continue
+		}
 		i++
-	}
-	if !both && i < len(runes) && runes[i] == '&' {
-		if i+1 < len(runes) && (runes[i+1] == '1' || runes[i+1] == '2') {
-			return i + 1, nil
-		}
-		return 0, errors.New("only 2>&1 and >&2 may redirect to a descriptor")
-	}
-	for i < len(runes) && (runes[i] == ' ' || runes[i] == '\t') {
-		i++
-	}
-	start := i
-	for i < len(runes) && !strings.ContainsRune(" \t\n;|&", runes[i]) {
-		i++
-	}
-	if target := string(runes[start:i]); target != "/dev/null" {
-		return 0, fmt.Errorf("writing output to %q is not allowed; only /dev/null may be a redirection target", target)
-	}
-	return i - 1, nil
-}
-
-func doubleQuoted(runes []rune, i int) (int, error) {
-	for ; i < len(runes); i++ {
-		switch runes[i] {
-		case '\\':
-			i++
-		case '`':
-			return 0, errors.New("command substitution with backticks is not allowed; run the inner command on its own")
-		case '$':
-			if i+1 < len(runes) && runes[i+1] == '(' {
-				return 0, errors.New("command substitution $( ) is not allowed; run the inner command on its own")
-			}
-		case '"':
-			return i, nil
+		if text[i] != '\n' {
+			out = append(out, text[i])
 		}
 	}
-	return 0, errors.New("a double quote is not closed")
-}
-
-func unescapeDouble(text string) string {
-	replacer := strings.NewReplacer(`\"`, `"`, `\\`, `\`, `\$`, `$`, "\\`", "`")
-	return replacer.Replace(text)
-}
-
-func indexFrom(runes []rune, i int, target rune) int {
-	for ; i < len(runes); i++ {
-		if runes[i] == target {
-			return i
-		}
-	}
-	return -1
+	return string(out)
 }

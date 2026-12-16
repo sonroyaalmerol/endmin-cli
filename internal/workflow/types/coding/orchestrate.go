@@ -54,6 +54,8 @@ type WorkerConfig struct {
 	Browser  *browser.Browser
 	Env      []string
 	Registry *agent.BackendRegistry
+	// Ask puts a command of high risk to the user; nil refuses those.
+	Ask llm.Asker
 	// Look notes the UI files the implementer changes, for the review.
 	Look *frontend.Look
 	// Memory is readable persistent memory. The zero value is fine: a worker
