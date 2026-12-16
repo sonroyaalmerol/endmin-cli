@@ -2,9 +2,13 @@ package core_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
 	"strings"
@@ -592,5 +596,30 @@ func TestQueueCommands(t *testing.T) {
 	shutdown := h.wait(5*time.Second, "the shutdown response", response("shutdown"))
 	if success, _ := shutdown["success"].(bool); !success {
 		t.Fatalf("shutdown = %v", shutdown)
+	}
+}
+
+func TestRPCMessagesCarryImages(t *testing.T) {
+	starter := testkit.NewACPHost()
+	h := newHarnessWithStarter(t, starter)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 3, 3))); err != nil {
+		t.Fatal(err)
+	}
+	data := base64.StdEncoding.EncodeToString(buf.Bytes())
+	bad := h.request(map[string]any{"id": "0", "type": "start_run", "message": "look", "cwd": testkit.GitRepo(t), "workflowType": "ops",
+		"images": []map[string]string{{"mediaType": "image/png", "data": "bm90IGFuIGltYWdl"}}}, "start_run")
+	if success, _ := bad["success"].(bool); success {
+		t.Fatalf("a broken image was taken: %v", bad)
+	}
+	h.send(map[string]any{"id": "1", "type": "start_run", "message": "what is on screen?", "cwd": testkit.GitRepo(t), "workflowType": "ops",
+		"images": []map[string]string{{"mediaType": "image/png", "data": data}}})
+	if start := h.wait(10*time.Second, "the start_run response", response("start_run")); start["success"] != true {
+		t.Fatalf("start_run = %v", start)
+	}
+	testkit.WaitFor(t, 10*time.Second, func() bool { return starter.Fake() != nil && len(starter.Fake().Prompts()) > 0 }, "the first prompt")
+	blocks := starter.Fake().Prompts()[0].Prompt
+	if len(blocks) != 2 || blocks[1].Type != "image" || blocks[1].Data != data {
+		t.Fatalf("prompt blocks = %+v", blocks)
 	}
 }

@@ -32,6 +32,7 @@ type jobOutcome struct {
 	isError   bool
 	terminate bool
 	err       error
+	images    []llm.Image
 }
 
 type bridgeJob struct {
@@ -164,7 +165,7 @@ func (b *bridgeHandler) startJob(ctx context.Context, name string, params json.R
 		source := llm.CallSource(name, params)
 		result.Text = host.toModel.ToModel(jobCtx, modelio.Input{Source: source, Text: result.Text})
 		err = host.toModel.Err(jobCtx, source, err)
-		job.out = jobOutcome{text: result.Text, isError: result.IsError, terminate: result.Terminate, err: err}
+		job.out = jobOutcome{text: result.Text, isError: result.IsError, terminate: result.Terminate, err: err, images: result.Images}
 	})
 	if !started {
 		host.jobs.remove(job.id)
@@ -263,5 +264,5 @@ func (b *bridgeHandler) deliver(ctx context.Context, out jobOutcome) (coding.MCP
 		b.host.queue.setTerminate()
 		b.host.spawn(b.host.cancelTurn)
 	}
-	return coding.MCPResult{Text: out.text, IsError: out.isError}, nil
+	return coding.MCPResult{Text: out.text, IsError: out.isError, Images: out.images}, nil
 }

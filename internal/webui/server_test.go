@@ -2,10 +2,14 @@ package webui
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
 	"net"
@@ -1469,4 +1473,40 @@ func demoExecCall(id, command, output string) acp.ToolCall {
 		RawInput:   rawInput,
 		RawOutput:  rawOutput,
 	}
+}
+
+func TestTheComposerSendsImages(t *testing.T) {
+	env := newLiveEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
+	id := env.startRun(liveTaskText)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 3, 3))); err != nil {
+		t.Fatal(err)
+	}
+	url64 := "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+	bad := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"look"}, "image": {"https://example.com/x.png"}}))
+	_ = bad.Body.Close()
+	if bad.StatusCode != http.StatusBadRequest {
+		t.Fatalf("a URL that is no image = %d", bad.StatusCode)
+	}
+	resp := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"what is this?"}, "image": {url64}, "mode": {core.DeliverAsFollowUp}}))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("input status = %d", resp.StatusCode)
+	}
+	testkit.WaitFor(t, 10*time.Second, func() bool {
+		for _, p := range env.starter.Fake().Prompts() {
+			if len(p.Prompt) == 2 && p.Prompt[1].Type == "image" {
+				return true
+			}
+		}
+		return false
+	}, "the image in a prompt")
+	testkit.WaitFor(t, 10*time.Second, func() bool {
+		for _, it := range mustSnapshot(t, env.record(id)) {
+			if it.Kind == "images" && it.Meta == "user" && len(it.Images) == 1 && strings.HasPrefix(it.Images[0], "data:image/png;base64,") {
+				return true
+			}
+		}
+		return false
+	}, "the image on the page")
 }

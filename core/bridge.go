@@ -216,6 +216,9 @@ func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMess
 	if err != nil {
 		return result, err
 	}
+	if len(result.Images) > 0 {
+		b.host.emit(EventToolImages, b.host.SessionID(), toolImages(name, result.Images))
+	}
 	if memory := b.host.memoryReminder(b.host.agentSession(), name, args); memory != "" {
 		result.Text += "\n\n" + memory
 	}

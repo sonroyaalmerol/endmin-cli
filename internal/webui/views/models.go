@@ -531,6 +531,8 @@ type StreamItem struct {
 	Permission *PermissionCard
 	UI         *UIRequestCard
 	Check      *CheckView
+	// Images are data: URLs, shown as pictures.
+	Images []string
 }
 
 type FileLink struct {

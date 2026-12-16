@@ -39,6 +39,15 @@ templ StreamBody(it StreamItem, runID string, live bool) {
 					<div class="break-words whitespace-pre-wrap text-right font-body text-body-md text-light-on-surface dark:text-dark-on-surface">{ it.Text }</div>
 				</div>
 			</div>
+		case "images":
+			<div class={ "flex min-w-0 flex-wrap gap-gutter-sm", templ.KV("justify-end", it.Meta == "user") }>
+				for _, src := range it.Images {
+					<img src={ templ.SafeURL(src) } alt={ ImageAlt(it) } class="max-h-64 max-w-full rounded-xs border border-light-outline-variant object-contain dark:border-dark-outline-variant"/>
+				}
+				if it.Meta != "user" {
+					<span class="w-full font-mono text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">{ it.Meta }</span>
+				}
+			</div>
 		case "assistant":
 			<div class="min-w-0">
 				<div class="mb-gutter-xs flex flex-wrap items-center gap-gutter-sm font-mono text-label-sm uppercase tracking-wider">

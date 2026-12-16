@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/command"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -57,6 +58,8 @@ type ToolResult struct {
 	Details   map[string]any `json:"details,omitempty"`
 	IsError   bool           `json:"isError,omitempty"`
 	Terminate bool           `json:"terminate,omitempty"`
+	// Images go with Text to a model that can see them.
+	Images []llm.Image `json:"-"`
 }
 
 // ResumeEvent says a saved session was opened again.

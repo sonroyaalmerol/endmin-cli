@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/a-h/templ"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 	"io/fs"
@@ -78,7 +80,13 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "Invalid form")
 		return
 	}
+	images, err := formImages(r)
+	if err != nil {
+		s.fail(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
 	task := core.Task{
+		Images:  images,
 		Text:    strings.TrimSpace(r.FormValue("text")),
 		Cwd:     strings.TrimSpace(r.FormValue("cwd")),
 		AddDirs: parseAddDirs(r.FormValue("add_dirs")),
@@ -124,6 +132,32 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, location, http.StatusSeeOther)
 }
 
+// maxFormImages bounds the images one message may carry.
+const maxFormImages = 8
+
+// formImages are the images of a composer form: data: URLs in its "image"
+// fields, made ready for a model.
+func formImages(r *http.Request) ([]llm.Image, error) {
+	values := r.Form["image"]
+	if len(values) > maxFormImages {
+		return nil, fmt.Errorf("a message takes at most %d images", maxFormImages)
+	}
+	out := make([]llm.Image, 0, len(values))
+	for i, value := range values {
+		head, data, ok := strings.Cut(value, ",")
+		kind, isBase64 := strings.CutSuffix(strings.TrimPrefix(head, "data:"), ";base64")
+		if !ok || !isBase64 || !strings.HasPrefix(head, "data:image/") {
+			return nil, fmt.Errorf("image %d is not a data: URL", i+1)
+		}
+		img, err := llm.DecodeImage(kind, data)
+		if err != nil {
+			return nil, fmt.Errorf("image %d: %w", i+1, err)
+		}
+		out = append(out, img)
+	}
+	return out, nil
+}
+
 func parseAddDirs(value string) []string {
 	var out []string
 	for line := range strings.SplitSeq(value, "\n") {
@@ -148,17 +182,21 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	text := strings.TrimSpace(r.FormValue("text"))
-	if text == "" {
+	images, err := formImages(r)
+	if err != nil {
+		s.fail(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	if text == "" && len(images) == 0 {
 		s.fail(w, r, http.StatusBadRequest, "Directive text is required")
 		return
 	}
 	mode := parseDeliveryMode(r.FormValue("mode"))
 	ctx := context.WithoutCancel(r.Context())
-	var err error
 	if mode == core.DeliverAsFollowUp {
-		err = run.FollowUp(ctx, text)
+		err = run.FollowUpWith(ctx, text, images)
 	} else {
-		err = run.Steer(ctx, text)
+		err = run.SteerWith(ctx, text, images)
 	}
 	if err != nil {
 		s.fail(w, r, statusFor(err), err.Error())

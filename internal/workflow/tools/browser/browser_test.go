@@ -81,7 +81,8 @@ func TestTheBrowserReadsAndUsesAPage(t *testing.T) {
 	if console := run(map[string]any{"action": "console"}); !strings.Contains(console, "clicked 1") {
 		t.Fatalf("console = %s", console)
 	}
-	if shot := run(map[string]any{"action": "screenshot"}); !strings.Contains(shot, ".png") {
-		t.Fatalf("screenshot = %s", shot)
+	shot, images, err := tool.Call(t.Context(), json.RawMessage(`{"action":"screenshot"}`))
+	if err != nil || !strings.Contains(shot, ".png") || len(images) != 1 || images[0].MediaType != "image/png" {
+		t.Fatalf("screenshot = %q, %d images, %v", shot, len(images), err)
 	}
 }

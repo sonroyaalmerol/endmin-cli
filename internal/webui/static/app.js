@@ -507,6 +507,83 @@
     if (event.target.matches && event.target.matches("[data-composer-input]")) grow(event.target);
   });
 
+  // Images for the next message: pasted, dropped or picked, scaled down here
+  // so that the upload stays small, and sent as data: URLs in "image" fields.
+  const maxImageSide = 1568;
+  const imageTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+  const scaleImage = async (file) => {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, maxImageSide / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    return file.type === "image/jpeg" ? canvas.toDataURL("image/jpeg", 0.85) : canvas.toDataURL("image/png");
+  };
+  const addImages = async (form, files) => {
+    const box = form && form.querySelector("[data-composer-images]");
+    if (!box) return;
+    for (const file of files) {
+      if (!imageTypes.includes(file.type)) continue;
+      let url;
+      try {
+        url = await scaleImage(file);
+      } catch (err) {
+        continue;
+      }
+      const chip = document.createElement("div");
+      chip.style.position = "relative";
+      const img = document.createElement("img");
+      img.src = url;
+      img.alt = file.name || "pasted image";
+      img.style.height = "4rem";
+      img.style.borderRadius = "4px";
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", "Remove the image");
+      remove.className = "composer-chip";
+      remove.style.position = "absolute";
+      remove.style.top = "0";
+      remove.style.right = "0";
+      remove.addEventListener("click", () => {
+        chip.remove();
+        box.hidden = !box.children.length;
+      });
+      const field = document.createElement("input");
+      field.type = "hidden";
+      field.name = "image";
+      field.value = url;
+      chip.append(img, remove, field);
+      box.append(chip);
+      box.hidden = false;
+    }
+  };
+  document.addEventListener("paste", (event) => {
+    const input = event.target.closest && event.target.closest("[data-composer-input]");
+    if (!input || !event.clipboardData) return;
+    const files = [...event.clipboardData.files].filter((f) => imageTypes.includes(f.type));
+    if (!files.length) return;
+    event.preventDefault();
+    addImages(input.closest("form"), files);
+  });
+  document.addEventListener("dragover", (event) => {
+    if (event.target.closest && event.target.closest(".composer-box")) event.preventDefault();
+  });
+  document.addEventListener("drop", (event) => {
+    const form = event.target.closest && event.target.closest(".composer-box");
+    if (!form || !event.dataTransfer || !event.dataTransfer.files.length) return;
+    event.preventDefault();
+    addImages(form, event.dataTransfer.files);
+  });
+  document.addEventListener("change", (event) => {
+    if (!event.target.matches || !event.target.matches("[data-image-input]")) return;
+    addImages(event.target.closest("form"), event.target.files);
+    event.target.value = "";
+  });
+
+
   document.addEventListener("htmx:beforeRequest", (event) => {
     const elt = event.detail && event.detail.elt;
     if (elt && elt.closest && elt.closest("[data-dir-mkdir]")) dirFocusAfterSwap = "name";

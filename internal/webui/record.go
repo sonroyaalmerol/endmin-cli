@@ -210,6 +210,10 @@ func (r *record) apply(ev core.Event) {
 		r.queue = normalizeQueue(value)
 	case userMessageData:
 		r.addUserLocked(at, value.Text, value.Kind)
+	case core.UserImagesData:
+		r.addImagesLocked(at, "user", value.Images)
+	case core.ToolImagesData:
+		r.addImagesLocked(at, "from "+value.Tool, value.Images)
 	case textChunkData:
 		if ev.Type == eventThoughtChunk {
 			r.appendChunk(kindThought, at, ev.SessionID, value.Content.Text)
@@ -755,6 +759,24 @@ func (r *record) addUserLocked(at time.Time, text, mode string) {
 	it.Updated = r.seq
 }
 
+// addImagesLocked shows images: the user's, or those a tool showed the
+// model, named by from.
+func (r *record) addImagesLocked(at time.Time, from string, images []core.ImageData) {
+	if len(images) == 0 {
+		return
+	}
+	r.resetChunks()
+	it := r.newItem(kindImages, "")
+	it.Meta = from
+	it.Time = at
+	it.Updated = r.seq
+	for _, img := range images {
+		if strings.HasPrefix(img.MediaType, "image/") {
+			it.Images = append(it.Images, "data:"+img.MediaType+";base64,"+img.Data)
+		}
+	}
+}
+
 func (r *record) resolvePermission(reqID, option string) (itemView, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1182,6 +1204,8 @@ const (
 	eventQueueUpdate        = "queue_update"
 	eventQueueRestored      = "queue_restored"
 	eventUserMessage        = "user_message"
+	eventUserImages         = "user_images"
+	eventToolImages         = "tool_images"
 	eventMessageChunk       = "message_chunk"
 	eventThoughtChunk       = "thought_chunk"
 	eventToolCall           = "tool_call"
@@ -1465,6 +1489,10 @@ func decodeEvent(ev core.Event) any {
 		return decodeInto[queueData](raw, fallback)
 	case eventUserMessage:
 		return decodeInto[userMessageData](raw, fallback)
+	case eventUserImages:
+		return decodeInto[core.UserImagesData](raw, fallback)
+	case eventToolImages:
+		return decodeInto[core.ToolImagesData](raw, fallback)
 	case eventMessageChunk, eventThoughtChunk:
 		return decodeInto[textChunkData](raw, fallback)
 	case eventToolCall, eventToolCallUpdate:
@@ -1538,6 +1566,7 @@ type itemKind string
 
 const (
 	kindUser       itemKind = "user"
+	kindImages     itemKind = "images"
 	kindAssistant  itemKind = "assistant"
 	kindThought    itemKind = "thought"
 	kindTool       itemKind = "tool"
@@ -1578,6 +1607,8 @@ type item struct {
 	Permission *permissionView
 	UI         *uiRequestView
 	Check      *checkView
+	// Images are data: URLs.
+	Images []string
 }
 
 func (it *item) view() itemView {
@@ -1601,6 +1632,7 @@ func (it *item) viewWith(streaming bool) itemView {
 		Meta:      it.Meta,
 		Lines:     append([]string(nil), it.Lines...),
 		Plan:      append([]views.PlanEntry(nil), it.Plan...),
+		Images:    it.Images,
 	}
 	if it.Tool != nil {
 		tool := *it.Tool

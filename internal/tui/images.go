@@ -18,6 +18,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
@@ -229,6 +230,24 @@ func (a *ui) keepSent(text string, attached []attachment) {
 		a.sent = map[string][]attachment{}
 	}
 	a.sent[text] = attached
+}
+
+// toolAttachments are the images a tool showed the model, to show the user.
+func (a *ui) toolAttachments(data core.ToolImagesData) []attachment {
+	var out []attachment
+	for _, sent := range data.Images {
+		img, err := llm.DecodeImage(sent.MediaType, sent.Data)
+		if err != nil {
+			continue
+		}
+		a.imageSeq++
+		t := attachment{n: a.imageSeq, img: img, name: "from " + data.Tool}
+		if cfg, _, err := image.DecodeConfig(bytes.NewReader(img.Data)); err == nil {
+			t.w, t.h = cfg.Width, cfg.Height
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 // takeAttachments are the images whose markers text still holds; the rest

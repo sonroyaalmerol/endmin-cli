@@ -85,8 +85,8 @@ func (b *Browser) Tool() llm.Tool {
 			Description: "Use a headless web browser. open loads a URL (http or https, such as the app you are building on localhost) and returns the page " +
 				"as an accessibility snapshot, in which each element you can act on has a ref such as e12. click, fill, select and press act on a ref and " +
 				"return only what changed on the page; snapshot returns the whole page, or with ref only that element's part. wait waits for text to " +
-				"appear. console returns the page's console messages and errors, screenshot saves a PNG and returns its path, back goes back, close " +
-				"closes the browser. Prefer snapshots to screenshots.",
+				"appear. console returns the page's console messages and errors, screenshot shows you the visible page as an image and saves it, back goes back, close " +
+				"closes the browser. Prefer snapshots: a screenshot costs far more, so take one only for what a snapshot cannot tell, such as layout or color.",
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{` +
 				`"action":{"type":"string","enum":["open","snapshot","click","fill","select","press","wait","back","console","screenshot","close"]},` +
 				`"url":{"type":"string","description":"open: the URL"},` +
@@ -97,25 +97,36 @@ func (b *Browser) Tool() llm.Tool {
 				`"submit":{"type":"boolean","description":"fill: press Enter after typing"}}}`),
 		},
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
-			var args struct {
-				Action, URL, Ref, Text, Key string
-				Values                      []string
-				Submit                      bool
-			}
-			if err := llm.DecodeArgs(raw, &args); err != nil {
-				return "", err
-			}
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			if args.Action == "close" {
-				return "The browser is closed.", b.stop()
-			}
-			if err := b.start(ctx); err != nil {
-				return "", err
-			}
-			return b.act(ctx, args.Action, args.URL, args.Ref, args.Text, args.Key, args.Values, args.Submit)
+			text, _, err := b.run(ctx, raw)
+			return text, err
 		},
+		RunImages: b.run,
 	}
+}
+
+// run runs one action; a screenshot comes back as an image too.
+func (b *Browser) run(ctx context.Context, raw json.RawMessage) (string, []llm.Image, error) {
+	var args struct {
+		Action, URL, Ref, Text, Key string
+		Values                      []string
+		Submit                      bool
+	}
+	if err := llm.DecodeArgs(raw, &args); err != nil {
+		return "", nil, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if args.Action == "close" {
+		return "The browser is closed.", nil, b.stop()
+	}
+	if err := b.start(ctx); err != nil {
+		return "", nil, err
+	}
+	if args.Action == "screenshot" {
+		return b.screenshot()
+	}
+	text, err := b.act(ctx, args.Action, args.URL, args.Ref, args.Text, args.Key, args.Values, args.Submit)
+	return text, nil, err
 }
 
 // Close stops the browser and the driver.
@@ -266,8 +277,6 @@ func (b *Browser) act(ctx context.Context, action, address, ref, text, key strin
 			return "No console messages.", nil
 		}
 		return strings.Join(lines, "\n"), nil
-	case "screenshot":
-		return b.screenshot()
 	default:
 		return "", fmt.Errorf("browser: unknown action %q", action)
 	}
@@ -375,15 +384,23 @@ func clip(tree string) string {
 	return tree[:cut] + "\n[the rest is cut; snapshot a ref for one part of the page]"
 }
 
-func (b *Browser) screenshot() (string, error) {
+// screenshot is the visible page as an image for a model that can see, kept
+// as a file too. The viewport, not the whole page: a tall page would come
+// back too small to read.
+func (b *Browser) screenshot() (string, []llm.Image, error) {
 	dir := filepath.Join(b.deps.Dir, "screenshots")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	b.shots++
 	path := filepath.Join(dir, fmt.Sprintf("%s-%d.png", time.Now().UTC().Format("20060102T150405"), b.shots))
-	if _, err := b.page.Screenshot(playwright.PageScreenshotOptions{Path: playwright.String(path), FullPage: playwright.Bool(true)}); err != nil {
-		return "", fmt.Errorf("browser: screenshot: %w", err)
+	data, err := b.page.Screenshot(playwright.PageScreenshotOptions{Path: playwright.String(path)})
+	if err != nil {
+		return "", nil, fmt.Errorf("browser: screenshot: %w", err)
 	}
-	return "Saved the screenshot at " + path, nil
+	img, err := llm.PrepareImage(data)
+	if err != nil {
+		return "Saved the screenshot at " + path, nil, nil
+	}
+	return "The screenshot, saved at " + path + ":", []llm.Image{img}, nil
 }

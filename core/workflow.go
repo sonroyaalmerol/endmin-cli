@@ -836,6 +836,7 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 			shown = item.shown
 		}
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: shown, Kind: itemKind(item)})
+		h.emitUserImages(item.images)
 		h.emitQueue()
 	}
 	if item.command == "" {
@@ -1169,13 +1170,17 @@ const (
 	EventUIStatus        EventType = "ui_status"
 	EventUIWidget        EventType = "ui_widget"
 	EventWorkerActivity  EventType = "worker_activity"
-	EventUIRequest       EventType = "ui_request"
-	EventQueueUpdate     EventType = "queue_update"
-	EventQueueRestored   EventType = "queue_restored"
-	EventUserMessage     EventType = "user_message"
-	EventOutputRejected  EventType = coding.EventOutputRejected
-	EventOutputAccepted  EventType = coding.EventOutputAccepted
-	EventVerdict         EventType = coding.EventVerdict
+	// EventToolImages carries the images a tool showed the model.
+	EventToolImages EventType = "tool_images"
+	// EventUserImages carries the images of the user's last message.
+	EventUserImages     EventType = "user_images"
+	EventUIRequest      EventType = "ui_request"
+	EventQueueUpdate    EventType = "queue_update"
+	EventQueueRestored  EventType = "queue_restored"
+	EventUserMessage    EventType = "user_message"
+	EventOutputRejected EventType = coding.EventOutputRejected
+	EventOutputAccepted EventType = coding.EventOutputAccepted
+	EventVerdict        EventType = coding.EventVerdict
 )
 
 func (h *Host) Resume() error {

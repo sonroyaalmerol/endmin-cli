@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"io"
 	"strings"
@@ -239,6 +240,21 @@ type command struct {
 	Name         string          `json:"name,omitempty"`
 	Value        string          `json:"value,omitempty"`
 	OK           *bool           `json:"ok,omitempty"`
+	// Images go with the text of start_run, steer and follow_up.
+	Images []ImageData `json:"images,omitempty"`
+}
+
+// images are the command's images made ready for a model.
+func (c command) images() ([]llm.Image, error) {
+	out := make([]llm.Image, 0, len(c.Images))
+	for i, sent := range c.Images {
+		img, err := llm.DecodeImage(sent.MediaType, sent.Data)
+		if err != nil {
+			return nil, fmt.Errorf("image %d: %w", i+1, err)
+		}
+		out = append(out, img)
+	}
+	return out, nil
 }
 
 func (c command) text() string {
@@ -519,7 +535,12 @@ func (s *RPCServer) handle(cmd command) {
 
 func (s *RPCServer) startRun(cmd command) {
 	text := strings.TrimSpace(cmd.text())
-	if text == "" {
+	images, err := cmd.images()
+	if err != nil {
+		s.respondError(cmd, err)
+		return
+	}
+	if text == "" && len(images) == 0 {
 		s.respondError(cmd, ErrEmptyTask)
 		return
 	}
@@ -538,6 +559,7 @@ func (s *RPCServer) startRun(cmd command) {
 		Effort:       cmd.Effort,
 		WorkflowType: cmd.WorkflowType,
 		Interactive:  cmd.Interactive,
+		Images:       images,
 	})
 	if err != nil {
 		s.respondError(cmd, err)
@@ -590,13 +612,17 @@ func (s *RPCServer) abort(cmd command) {
 func (s *RPCServer) input(cmd command, steer bool) {
 	s.withRunTimeout(cmd, abortTimeout, func(ctx context.Context, run *Run) error {
 		text := strings.TrimSpace(cmd.text())
-		if text == "" {
+		images, err := cmd.images()
+		if err != nil {
+			return err
+		}
+		if text == "" && len(images) == 0 {
 			return ErrRPCEmptyMessage
 		}
 		if steer {
-			return run.Steer(ctx, text)
+			return run.SteerWith(ctx, text, images)
 		}
-		return run.FollowUp(ctx, text)
+		return run.FollowUpWith(ctx, text, images)
 	})
 }
 

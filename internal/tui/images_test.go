@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
@@ -95,4 +96,14 @@ func testImage(t *testing.T) llm.Image {
 		t.Fatal(err)
 	}
 	return llm.Image{MediaType: "image/png", Data: buf.Bytes()}
+}
+
+func TestImagesAToolShowedTheModelShowToo(t *testing.T) {
+	m, _, _ := newTestApp(t)
+	m = startTestRun(t, m)
+	img := testImage(t)
+	m = step(t, m, eventMsg{ev: core.Event{Type: eventToolImages, Data: core.ToolImagesData{Tool: "browser", Images: []core.ImageData{{MediaType: img.MediaType, Data: img.Base64()}}}}})
+	if text := ansi.Strip(m.tr.Render(100)); !strings.Contains(text, "from browser, 2×2 PNG") {
+		t.Fatalf("the transcript does not show the tool's image:\n%s", text)
+	}
 }

@@ -71,6 +71,7 @@ func (h *Host) typeHasCommand(name string) bool {
 // without answers the message directly.
 func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) error {
 	h.lastRequest.Store(&text)
+	h.emitUserImages(images)
 	// The first session started before anyone could be asked; it has said
 	// nothing yet, so starting again costs nothing.
 	if h.settleTrust(ctx) {

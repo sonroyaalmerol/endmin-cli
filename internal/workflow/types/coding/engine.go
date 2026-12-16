@@ -168,14 +168,14 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 	case ToolWorkflowEvidence:
 		return e.workflowEvidence(ctx, params)
 	case browser.Name:
-		text, err := e.browser.Tool().Run(ctx, params)
+		text, images, err := e.browser.Tool().Call(ctx, params)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ToolResult{}, ctx.Err()
 			}
 			return ToolResult{Text: err.Error(), IsError: true}, nil
 		}
-		return ToolResult{Text: text}, nil
+		return ToolResult{Text: text, Images: images}, nil
 	case ToolMemoryRead:
 		return e.memoryRead(params)
 	case ToolMemoryWrite:

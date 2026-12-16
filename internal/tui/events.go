@@ -203,6 +203,9 @@ func (a *ui) handleEvent(ev core.Event) {
 	if applyEvent(a.tr, ev) {
 		a.exitArmed = false
 	}
+	if value, ok := data.(core.ToolImagesData); ok && ev.Type == eventToolImages {
+		a.imageCmds = append(a.imageCmds, a.showImages(a.toolAttachments(value)))
+	}
 	if value, ok := data.(userMessageData); ok && ev.Type == eventUserMessage {
 		if attached, ok := a.sent[value.Text]; ok {
 			delete(a.sent, value.Text)
@@ -399,6 +402,7 @@ const (
 	eventToolCall           = "tool_call"
 	eventToolCallUpdate     = "tool_call_update"
 	eventWorkerActivity     = "worker_activity"
+	eventToolImages         = "tool_images"
 	eventPlan               = "plan"
 	eventModeUpdate         = "mode_update"
 	eventUsage              = "usage"
@@ -656,6 +660,8 @@ func decode(ev core.Event) any {
 		return decodeInto[queueData](raw, fallback)
 	case eventUserMessage:
 		return decodeInto[userMessageData](raw, fallback)
+	case eventToolImages:
+		return decodeInto[core.ToolImagesData](raw, fallback)
 	case eventMessageChunk, eventThoughtChunk:
 		return decodeInto[textChunkData](raw, fallback)
 	case eventToolCall, eventToolCallUpdate:

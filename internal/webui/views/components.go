@@ -546,3 +546,11 @@ func HumanizeLabel(value string) string {
 func HumanizeEventType(value string) string {
 	return HumanizeLabel(strings.TrimSpace(value))
 }
+
+// ImageAlt says whose image it is, for those who cannot see it.
+func ImageAlt(it StreamItem) string {
+	if it.Meta == "user" {
+		return "An image you sent"
+	}
+	return "An image the model was shown, " + it.Meta
+}

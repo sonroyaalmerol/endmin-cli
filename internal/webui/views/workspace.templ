@@ -143,6 +143,7 @@ templ ComposerBox(c Composer) {
 			if c.RunID == "" {
 				<form class="composer-box" hx-post="/runs" hx-disabled-elt="find button[type='submit']">
 					@ComposerInput(c, false)
+					@ComposerImages()
 					<input type="hidden" name="cwd" value={ c.Cwd } data-cwd-input/>
 					if c.Error != "" {
 						<p class="mt-1 text-body-sm text-light-error dark:text-dark-error" role="alert">{ c.Error }</p>
@@ -158,6 +159,7 @@ templ ComposerBox(c Composer) {
 							<span class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">create_new_folder</span>
 							Directories
 						</button>
+						@ComposerImageButton()
 						<div class="ml-auto flex shrink-0 items-center gap-gutter-sm">
 							@ComposerSendButton(false)
 						</div>
@@ -191,6 +193,7 @@ templ ComposerBox(c Composer) {
 					hx-disabled-elt="find button[type='submit']"
 				>
 					@ComposerInput(c, !c.Live)
+					@ComposerImages()
 					<div class="mt-1 flex min-w-0 flex-wrap items-center gap-gutter-sm">
 						<select name="mode" data-composer-mode class="composer-select" aria-label="Delivery mode" disabled?={ !c.Live }>
 							for _, option := range ModeSelectOptions(c) {
@@ -225,6 +228,7 @@ templ ComposerBox(c Composer) {
 							<span class="material-symbols-outlined text-body-md" aria-hidden="true">cancel</span>
 							Close
 						</button>
+						@ComposerImageButton()
 						<div class="ml-auto flex shrink-0 items-center gap-gutter-sm">
 							@ComposerSendButton(!c.Live)
 						</div>
@@ -248,6 +252,20 @@ templ ComposerInput(c Composer, disabled bool) {
 			disabled
 		}
 	></textarea>
+}
+
+// ComposerImages holds the images that go with the message: a thumbnail and
+// a hidden field for each, which app.js adds on paste, drop or pick.
+templ ComposerImages() {
+	<div data-composer-images class="mt-1 flex min-w-0 flex-wrap gap-gutter-sm" hidden></div>
+}
+
+templ ComposerImageButton() {
+	<label class="composer-chip cursor-pointer" title="Attach images; pasting or dropping them works too">
+		<span class="material-symbols-outlined shrink-0 text-body-md" aria-hidden="true">image</span>
+		Image
+		<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden data-image-input/>
+	</label>
 }
 
 templ ComposerSendButton(disabled bool) {
