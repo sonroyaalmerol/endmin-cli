@@ -23,6 +23,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/changeplan"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/gitops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
@@ -49,7 +50,7 @@ func Type() adapter.Type {
 	return adapter.Type{
 		Name:        Name,
 		Title:       "Ops",
-		Description: "Operating live systems: inspecting and changing servers, containers, Kubernetes clusters, networks and cloud services over ssh, kubectl and similar tools.",
+		Description: "Operating live systems: inspecting and changing servers, containers, Kubernetes clusters, networks and cloud services over ssh, kubectl and similar tools, including changing their desired state in Git: GitOps repositories, Kubernetes manifests, Helm values and kustomizations that Argo CD or Flux apply.",
 		Prompt:      prompt,
 		Describe: func(models spec.ModelConfig) adapter.Description {
 			return toolkit.Describe(build(nil, adapter.Deps{Models: models}, nil))
@@ -105,13 +106,14 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		plans.Approver = deps.Host
 	}
 	secrets := toolkit.SecretRequest(deps.Vault)
-	tools := kit.Tools()
+	repos := gitops.Tools(gitops.Deps{Root: checkoutRoot(deps.AgentDir), Approver: approver(deps)})
+	tools := append(kit.Tools(), repos...)
 	some, all := technicians.Staffed(deps.Models)
 	if some {
 		gated := plans
 		gated.Gate = changeplan.WorkerGate
 		handOver := workerTool(deps, monitor, kit, func(own opstools.Kit) []toolkit.Tool {
-			return append(own.Tools(), changeplan.Tool(gated), secrets)
+			return append(append(own.Tools(), repos...), changeplan.Tool(gated), secrets)
 		})
 		if all {
 			tools = slices.DeleteFunc(tools, func(tool toolkit.Tool) bool {
@@ -121,6 +123,24 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		tools = slices.Insert(tools, 0, handOver)
 	}
 	return append(tools, changeplan.Tool(plans), secrets)
+}
+
+// checkoutRoot is where GitOps checkouts are kept: under the agent
+// directory, so a later session fetches instead of cloning again.
+func checkoutRoot(agentDir string) string {
+	if agentDir == "" {
+		return filepath.Join(os.TempDir(), "endmin-ops-checkouts")
+	}
+	return filepath.Join(agentDir, "ops-checkouts")
+}
+
+// approver is who is asked before a push; nobody when the session has no
+// host.
+func approver(deps adapter.Deps) remote.Approver {
+	if deps.Host == nil {
+		return nil
+	}
+	return deps.Host
 }
 
 // allToolNames are every tool an ops session may offer, with or without a

@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/gitops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 )
 
@@ -42,7 +43,8 @@ func TestThePrimaryModelDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 		t.Fatalf("with a worker for one platform only, the primary model gets %v", partly)
 	}
 	alone := names(typ.Describe(spec.ModelConfig{}))
-	if want := []string{"ops_targets", "ops_manual", "ops_exec", "kubectl_read", "http_check", "net_check", "change_plan", "secret_request"}; !slices.Equal(alone, want) {
+	want := append([]string{"ops_targets", "ops_manual", "ops_exec", "kubectl_read", "http_check", "net_check"}, gitops.Names()...)
+	if want = append(want, "change_plan", "secret_request"); !slices.Equal(alone, want) {
 		t.Fatalf("without a worker the primary model gets %v, want %v", alone, want)
 	}
 	for _, name := range append(primary, alone...) {

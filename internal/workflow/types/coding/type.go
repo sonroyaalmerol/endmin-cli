@@ -43,7 +43,7 @@ func Type() adapter.Type {
 	return adapter.Type{
 		Name:        Name,
 		Title:       "Coding",
-		Description: "Changes to software in a Git repository: features, bug fixes, refactors, tests, and reviews or audits of code.",
+		Description: "Changes to software in a Git repository: features, bug fixes, refactors, tests, and reviews or audits of code. Not the configuration of live systems kept in Git, such as GitOps manifests and Helm values: that is ops.",
 		Prompt:      prompt,
 		Contracts:   Contracts(),
 		Describe:    Describe,
