@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
 	"maps"
 	"os"
@@ -15,7 +14,6 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
-	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossaries"
 )
 
 func (e *Engine) presetFor(cur *specpkg.Current) specpkg.Preset {
@@ -108,8 +106,8 @@ func (e *Engine) resetRuntimeState() {
 }
 
 func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Block, map[string]any) {
-	marker, live := e.liveMarker()
-	if !live {
+	marker, gated := e.gatedMarker()
+	if !gated {
 		return e.adhocGate(ev), nil
 	}
 	if reason := e.nativeVirtual(ev); reason != "" {
@@ -121,93 +119,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 	if block := e.scopeTurnBlock(ctx, marker, ev); block != nil {
 		return block, nil
 	}
-	switch ev.ToolName {
-	case ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep,
-		ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite,
-		ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact:
-		return nil, nil
-	}
-	if ev.ToolName == glossaries.Name {
-		if marker.Stage != workflow.StageExecute && glossaries.Changes(ev.Input) {
-			return &workflow.Block{Block: true, Reason: "terms change in the Execute stage: preview works here, so plan the change and make it there"}, nil
-		}
-		return nil, nil
-	}
-	// Looking at pages and drawing changes nothing in the project.
-	if ev.ToolName == browser.Name || ev.ToolName == design.Name && !writesDesign(ev.Input) {
-		return nil, nil
-	}
-	switch ev.ToolName {
-	case ToolDiscoverWorkerName:
-		block, input := bindStageWorker(marker, ev.Input)
-		if block != nil || marker.Stage != workflow.StageResearch {
-			return block, input
-		}
-		if reason := e.reserveScoutCall(marker.ID); reason != "" {
-			return &workflow.Block{Block: true, Reason: reason}, nil
-		}
-		return nil, input
-	case ToolImplementWorkerName, ToolRefineWorkerName:
-		if marker.Stage != workflow.StageExecute {
-			return &workflow.Block{Block: true, Reason: workflow.ErrImplementWorkerStage}, nil
-		}
-		reserve := e.reserveImplementCall
-		if ev.ToolName == ToolRefineWorkerName {
-			reserve = e.reserveRefineCall
-		}
-		if reason := reserve(marker.ID); reason != "" {
-			return &workflow.Block{Block: true, Reason: reason}, nil
-		}
-		input := cloneInput(ev.Input)
-		input["runId"] = marker.ID
-		return nil, input
-	}
-	if marker.Stage == workflow.StageExecute && (ev.ToolName == "edit" || ev.ToolName == "write") {
-		target := ""
-		if path, ok := ev.Input["path"].(string); ok {
-			target = workflow.ResolveInput(e.host.Cwd(), strings.TrimPrefix(path, "@"))
-		}
-		if strings.HasPrefix(target, e.store.RunDir(marker.ID)+"/") {
-			return nil, nil
-		}
-		return &workflow.Block{Block: true, Reason: workflow.ErrExecuteDirectWrite}, nil
-	}
-	if marker.Stage == workflow.StageExecute || ev.ToolName == ToolWorkflowHandoff || ev.ToolName == ToolWorkflowControl {
-		return nil, nil
-	}
-	if slices.Contains(ResearchListTools, ev.ToolName) {
-		path := ""
-		if value, present := ev.Input["path"]; present {
-			text, ok := value.(string)
-			if !ok {
-				return e.preExecuteBlock(marker, ev.ToolName), nil
-			}
-			path = text
-		}
-		if marker.Stage == workflow.StageResearch {
-			if reason := e.store.StageListProblem(e.host.Cwd(), marker, ev.ToolName, path); reason != "" {
-				return &workflow.Block{Block: true, Reason: e.refusal(marker, ev.ToolName, reason)}, nil
-			}
-			return nil, nil
-		}
-		cwd := e.host.Cwd()
-		if reason := e.store.StageReadProblem(cwd, marker, path); reason != "" {
-			return &workflow.Block{Block: true, Reason: e.refusal(marker, ev.ToolName, reason)}, nil
-		}
-		return nil, nil
-	}
-	if marker.Stage == workflow.StageResearch && slices.Contains(ResearchWebTools, ev.ToolName) {
-		return nil, nil
-	}
-	if ev.ToolName == "read" {
-		if path, ok := ev.Input["path"].(string); ok {
-			if reason := e.store.StageReadProblem(e.host.Cwd(), marker, path); reason != "" {
-				return &workflow.Block{Block: true, Reason: e.refusal(marker, ev.ToolName, reason)}, nil
-			}
-			return nil, nil
-		}
-	}
-	return e.preExecuteBlock(marker, ev.ToolName), nil
+	return e.decide(ctx, marker, ev)
 }
 
 func writesDesign(input map[string]any) bool {
@@ -495,6 +407,17 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 	e.repairMissingHandoff(ctx, host, marker, saved)
 }
 
+// gatedMarker is the stage whose rules a call follows: that of the session's
+// run until the run is over, also when another session took it over.
+func (e *Engine) gatedMarker() (specpkg.Marker, bool) {
+	marker, ok := workflow.StageMarker(e.host)
+	if !ok {
+		return marker, false
+	}
+	saved, err := e.store.ReadState(marker.ID)
+	return marker, err == nil && !saved.Completed
+}
+
 func (e *Engine) liveMarker() (specpkg.Marker, bool) {
 	host := e.host
 	marker, ok := workflow.StageMarker(host)
@@ -569,10 +492,8 @@ func (e *Engine) activateStage(marker specpkg.Marker) {
 		}
 		wanted = uniqueTools(append(slices.DeleteFunc(slices.Clone(base), func(name string) bool { return name == ToolWorkflowStart }), wanted...))
 	}
-	wanted = append(wanted, codeTools...)
-	wanted = append(wanted, ToolWorkflowCheck, ToolWorkflowEvidence)
 	available := host.All()
-	next := uniqueTools(append(wanted, ToolWorkflowHandoff, ToolWorkflowControl))
+	next := uniqueTools(wanted)
 	next = slices.DeleteFunc(next, func(name string) bool { return !slices.Contains(available, name) })
 	if !toolsEqual(next, active) {
 		host.SetActive(next)

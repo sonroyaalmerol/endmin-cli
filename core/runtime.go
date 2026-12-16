@@ -806,27 +806,6 @@ func (h *Host) defaultRuntime(ctx context.Context) (*hostRuntime, error) {
 	return h.startRuntime(ctx, hr, "")
 }
 
-// sessionRuntime is the runtime an initial session opens on. A host created with
-// a manager resolves the model when it has one and starts the manager's default
-// runtime when it does not, so opening the first session never depends on a
-// runtime the host was constructed with.
-func (h *Host) sessionRuntime(ctx context.Context, modelKey string) (*hostRuntime, error) {
-	if h.opts.Runtimes != nil {
-		return h.prepareRuntime(ctx, modelKey)
-	}
-	if hr := h.primaryRuntime(); hr != nil {
-		return hr, nil
-	}
-	return nil, fmt.Errorf("%w: no runtime is configured for this run", ErrNoRuntime)
-}
-
-// prepareRuntime starts the runtime a model key needs, for the paths that then
-// open a new session on it.
-func (h *Host) prepareRuntime(ctx context.Context, modelKey string) (*hostRuntime, error) {
-	hr, _, err := h.runtimeForModel(ctx, modelKey)
-	return hr, err
-}
-
 func (h *Host) activeRuntime() *hostRuntime {
 	if hr := h.sess.runtimeOf(); hr != nil && hr.runtime() != nil {
 		return hr

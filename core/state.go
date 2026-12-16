@@ -680,23 +680,6 @@ func (s *sessionState) updateModel(id string) (string, bool) {
 	return previous, previous != id
 }
 
-func (s *sessionState) strict() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.live && s.stage < coding.StageExecute
-}
-
-func (s *sessionState) forbids(kind string) bool {
-	s.mu.Lock()
-	live := s.live
-	stage := s.stage
-	s.mu.Unlock()
-	if !live || stage >= coding.StageExecute {
-		return false
-	}
-	return writeKind(kind)
-}
-
 type toolState struct {
 	mu sync.Mutex
 

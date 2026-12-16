@@ -138,3 +138,11 @@ func (named) Start(context.Context) (string, error) { return longLink, nil }
 func (named) Complete(context.Context, string) (settings.SignedIn, error) {
 	return settings.SignedIn{}, nil
 }
+
+func TestAQuotaPoolIsNamedOnce(t *testing.T) {
+	for group, want := range map[string]string{"ollama-cloud/ollama-cloud": "Ollama Cloud", "antigravity/Gemini Models": "Antigravity Gemini Models", "zai": "Z.ai"} {
+		if got := quotaPool(group); got != want {
+			t.Errorf("%s: %q", group, got)
+		}
+	}
+}

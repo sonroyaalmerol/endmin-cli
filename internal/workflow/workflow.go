@@ -431,6 +431,9 @@ func Guidance(sentinel error, stage, reason string, allowed []string, next strin
 // AskUserTool is the tool that asks the user a question.
 const AskUserTool = "ask_user"
 
+// TodoTool is the tool that keeps the list of steps the user sees.
+const TodoTool = "todo"
+
 // designQuestions is how many questions the Design stage may ask the user in
 // one pass: enough for the choices that shape a design, too few to make the
 // user decide what the model can.

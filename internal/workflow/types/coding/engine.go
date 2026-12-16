@@ -533,12 +533,8 @@ var (
 	ResearchListTools = []string{"grep", "find", "ls", "glob_files", "grep_search"}
 )
 
-// EveryStage are tools no stage turns off: the user's skills, and asking the
-// user.
-var EveryStage = []string{guidance.ReadSkillName, workflow.AskUserTool}
-
 func ToolSets(desc Description) (all, active []string) {
-	all = slices.Concat(NativeTools, EveryStage)
+	all = slices.Concat(NativeTools, stageAccess.Tools())
 	active = slices.Concat(NativeTools, EveryStage)
 	for _, spec := range desc.Tools {
 		if !slices.Contains(all, spec.Name) {
@@ -561,30 +557,6 @@ func ToolSets(desc Description) (all, active []string) {
 		}
 	}
 	return all, active
-}
-
-func StageTools(stage int) []string {
-	if tools := stageTools(stage); tools != nil {
-		return append(tools, EveryStage...)
-	}
-	return nil
-}
-
-func stageTools(stage int) []string {
-	switch stage {
-	case workflow.StageResearch:
-		wanted := []string{"read", "read_file", ToolMemoryRead, ToolMemoryWrite, ToolDiscoverWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
-		wanted = append(wanted, ResearchListTools...)
-		wanted = append(wanted, ResearchWebTools...)
-		return append(wanted, browser.Name, glossaries.Name)
-	case workflow.StageDesign, workflow.StagePlan:
-		wanted := []string{"read", "read_file", ToolMemoryRead, ToolMemoryWrite, llm.GitInspectToolName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
-		wanted = append(wanted, ResearchListTools...)
-		return append(wanted, browser.Name, design.Name, glossaries.Name)
-	case workflow.StageExecute:
-		return []string{"bash", ToolMemoryRead, ToolMemoryWrite, llm.GitInspectToolName, llm.GoCheckToolName, "read", "read_file", "glob_files", "grep_search", "ls", "grep", "find", ToolImplementWorkerName, ToolRefineWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, browser.Name, design.Name, glossaries.Name}
-	}
-	return nil
 }
 
 var exposedToolNames = []string{browser.Name, design.Name, glossaries.Name, ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolRefineWorkerName}

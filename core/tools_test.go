@@ -253,7 +253,8 @@ func TestWebToolsRunWhenActive(t *testing.T) {
 	}
 }
 
-func TestPassthroughHonoursEngineBlock(t *testing.T) {
+// Asking the user works in every stage, Research included.
+func TestPassthroughToolsPassTheStageGate(t *testing.T) {
 	f, _ := newWebFixture(t)
 	gate := holdResearchPrompt(t, f.fake)
 	if err := f.host.Start("Refactor the scheduler to inject a clock."); err != nil {
@@ -265,8 +266,8 @@ func TestPassthroughHonoursEngineBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.IsError || !strings.Contains(result.Text, workflow.ErrPreExecuteToolBlocked) {
-		t.Fatalf("blocked ask_user = %q (error %v)", result.Text, result.IsError)
+	if strings.Contains(result.Text, workflow.ErrPreExecuteToolBlocked) || !strings.Contains(result.Text, "no operator UI") {
+		t.Fatalf("ask_user in research = %q (error %v)", result.Text, result.IsError)
 	}
 }
 
@@ -396,7 +397,7 @@ func TestWorkspaceBridgeTools(t *testing.T) {
 func TestWorkspaceBridgeStageGating(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	host.setEntries(stageEntries(coding.StageResearch))
+	inRun(t, host, coding.StageResearch)
 	call := func(tool string, args map[string]any) (string, bool) {
 		t.Helper()
 		result, err := callBridgeTool(t, host, tool, args)
@@ -405,20 +406,21 @@ func TestWorkspaceBridgeStageGating(t *testing.T) {
 		}
 		return result.Text, result.IsError
 	}
-	if text, isErr := call(llm.WriteToolName, map[string]any{"path": "main.go", "content": "x"}); !isErr || !strings.Contains(text, ErrPolicyReject.Error()) {
+	if text, isErr := call(llm.WriteToolName, map[string]any{"path": "main.go", "content": "x"}); !isErr || !strings.Contains(text, workflow.ErrPreExecuteToolBlocked) {
 		t.Fatalf("write in research = %q (error %v)", text, isErr)
 	}
-	if text, isErr := call(llm.EditFileToolName, map[string]any{"path": "main.go", "old": "a", "new": "b"}); !isErr || !strings.Contains(text, ErrPolicyReject.Error()) {
+	if text, isErr := call(llm.EditFileToolName, map[string]any{"path": "main.go", "old": "a", "new": "b"}); !isErr || !strings.Contains(text, workflow.ErrPreExecuteToolBlocked) {
 		t.Fatalf("edit in research = %q (error %v)", text, isErr)
 	}
-	if text, isErr := call(llm.BashToolName, map[string]any{"command": "true"}); !isErr || !strings.Contains(text, ErrPolicyReject.Error()) {
+	if text, isErr := call(llm.BashToolName, map[string]any{"command": "true"}); !isErr || !strings.Contains(text, workflow.ErrPreExecuteToolBlocked) {
 		t.Fatalf("bash in research = %q (error %v)", text, isErr)
 	}
-	host.setEntries(stageEntries(coding.StageExecute))
+	inRun(t, host, coding.StageExecute)
 	if text, isErr := call(llm.BashToolName, map[string]any{"command": "printf bridge"}); isErr || !strings.Contains(text, "bridge") {
 		t.Fatalf("bash in execute = %q (error %v)", text, isErr)
 	}
-	if text, isErr := call(llm.WriteToolName, map[string]any{"path": "main.go", "content": "x"}); isErr {
+	// The primary model writes the run's notes; workers write the code.
+	if text, isErr := call(llm.WriteToolName, map[string]any{"path": "main.go", "content": "x"}); !isErr || !strings.Contains(text, workflow.ErrExecuteDirectWrite) {
 		t.Fatalf("write in execute = %q (error %v)", text, isErr)
 	}
 }

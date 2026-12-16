@@ -62,15 +62,8 @@ func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolv
 			return rejectDecision(fmt.Sprintf("%s: native tool %s", agent.ErrAgyAgentFallback.Error(), tool))
 		}
 	}
-	if p.host.toolKnown(name) {
-		if !p.host.toolActive(name) {
-			return rejectDecision(p.host.inactiveTool(name))
-		}
-	} else if p.host.strictStage() {
+	if p.host.toolKnown(name) && !p.host.toolActive(name) {
 		return rejectDecision(p.host.inactiveTool(name))
-	}
-	if p.host.stageForbids(call.Kind) {
-		return rejectDecision(fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), call.Kind))
 	}
 	if len(denied) > 0 {
 		return rejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), denied[0]))
@@ -102,10 +95,6 @@ func (p *StagePolicy) bareBridgeCheck(ctx context.Context, tool string, input ma
 	canonical := workspaceCanonical(tool)
 	if !host.toolActive(canonical) {
 		return rejectDecision(host.inactiveTool(tool)), false
-	}
-	kind := workspaceKind(tool)
-	if host.stageForbids(kind) {
-		return rejectDecision(fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), kind)), false
 	}
 	if len(denied) > 0 {
 		return rejectDecision(fmt.Sprintf("%s: %s", agent.ErrPathDenied.Error(), denied[0])), false
@@ -413,22 +402,6 @@ func readOnlyKind(kind string) bool {
 		return true
 	}
 	return false
-}
-
-func writeKind(kind string) bool {
-	switch kind {
-	case acp.ToolKindEdit, acp.ToolKindDelete, acp.ToolKindMove, acp.ToolKindExecute:
-		return true
-	}
-	return false
-}
-
-func (h *Host) strictStage() bool {
-	return h.sess.strict()
-}
-
-func (h *Host) stageForbids(kind string) bool {
-	return h.sess.forbids(kind)
 }
 
 func rootedLikeUnix(path string) bool {

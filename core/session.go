@@ -113,19 +113,11 @@ func (h *Host) NewSession(ctx context.Context, spec coding.NewSessionSpec) (bool
 	var hr *hostRuntime
 	var err error
 	switch {
-	case spec.ResumeID != "":
-		options.ResumeID = spec.ResumeID
-		options.Model = h.sess.desiredModel()
-		if hr, err = h.sessionRuntime(ctx, options.Model); err == nil {
-			session, err = hr.newSession(ctx, options)
-		}
-	case len(list) > 0:
+	case len(list) > 0 && spec.ResumeID == "":
 		chosen, session, hr, err = h.startStage(ctx, options, list, stageTitle(stage, live))
 	default:
-		options.Model = h.sess.desiredModel()
-		if hr, err = h.sessionRuntime(ctx, options.Model); err == nil {
-			session, err = hr.newSession(ctx, options)
-		}
+		options.ResumeID = spec.ResumeID
+		hr, session, err = h.openSession(ctx, options, h.sess.desiredModel())
 	}
 	if err != nil {
 		return false, err
@@ -224,6 +216,18 @@ func (h *Host) startStage(ctx context.Context, options agent.SessionOptions, lis
 		return "", nil, nil, err
 	}
 	return chosen, started, runtime, nil
+}
+
+// openSession opens a session, or resumes one, on the model with the key
+// model: the runtime gets the model by its own name, not by endmin's.
+func (h *Host) openSession(ctx context.Context, options agent.SessionOptions, model string) (*hostRuntime, *agent.Session, error) {
+	hr, wire, err := h.runtimeForModel(ctx, model)
+	if err != nil {
+		return nil, nil, err
+	}
+	options.Model = wire
+	session, err := hr.newSession(ctx, options)
+	return hr, session, err
 }
 
 func (h *Host) confirmModel(ctx context.Context, hr *hostRuntime, session *agent.Session, model string) error {

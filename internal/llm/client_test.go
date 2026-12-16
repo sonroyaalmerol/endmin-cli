@@ -26,6 +26,7 @@ type recorded struct {
 	Method string
 	Path   string
 	Auth   string
+	Header http.Header
 	Body   map[string]any
 }
 
@@ -56,6 +57,7 @@ func newServer(t *testing.T) (*server, *httptest.Server) {
 			Method: r.Method,
 			Path:   r.URL.Path,
 			Auth:   r.Header.Get("Authorization"),
+			Header: r.Header.Clone(),
 			Body:   parsed,
 		})
 		index := len(srv.calls) - 1
@@ -1467,5 +1469,33 @@ func TestStreamValidatesLikeComplete(t *testing.T) {
 	}
 	if _, err := client.Stream(context.Background(), llm.ChatRequest{Provider: "nope", Model: "m"}, nil); !errors.Is(err, llm.ErrUnknownProvider) {
 		t.Fatalf("unknown provider err = %v", err)
+	}
+}
+
+// OpenCode Go routes by conversation, and refuses a request that does not say
+// which it is part of.
+func TestOpenCodeGoIsToldTheConversation(t *testing.T) {
+	srv, hts := newServer(t)
+	client := compatClient(hts.URL, spec.ProviderOpenCodeGo, nil)
+	turn := func(messages ...llm.Message) string {
+		t.Helper()
+		if _, err := client.Complete(t.Context(), llm.ChatRequest{Provider: spec.ProviderOpenCodeGo, Model: "deepseek", Messages: messages}); err != nil {
+			t.Fatal(err)
+		}
+		return srv.call(len(srv.calls) - 1).Header.Get("x-opencode-session")
+	}
+	system, task := llm.Message{Role: "system", Content: "be brief"}, llm.Message{Role: "user", Content: "fix it"}
+	first := turn(system, task)
+	if first == "" || turn(system, task, llm.Message{Role: "assistant", Content: "done"}, llm.Message{Role: "user", Content: "thanks"}) != first {
+		t.Fatalf("the conversation changed its name: %q", first)
+	}
+	if turn(system, llm.Message{Role: "user", Content: "something else"}) == first {
+		t.Fatal("two conversations have one name")
+	}
+	if _, err := client.Complete(t.Context(), llm.ChatRequest{Provider: spec.ProviderOpenCodeGo, Model: "deepseek", CacheKey: "session-1", Messages: []llm.Message{task}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.call(len(srv.calls) - 1).Header.Get("x-opencode-session"); got != "session-1" {
+		t.Fatalf("header = %q", got)
 	}
 }

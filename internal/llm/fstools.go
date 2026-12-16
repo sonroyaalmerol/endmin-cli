@@ -707,6 +707,19 @@ type readFileArgs struct {
 	Path   string `json:"path"`
 	Offset int    `json:"offset,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
+	// StartLine and EndLine are how other agents' tools ask for lines.
+	StartLine int `json:"start_line,omitempty"`
+	EndLine   int `json:"end_line,omitempty"`
+}
+
+// lines takes a range of lines as an offset and a limit.
+func (a *readFileArgs) lines() {
+	if a.Offset == 0 && a.StartLine > 0 {
+		a.Offset = a.StartLine
+	}
+	if a.Limit == 0 && a.EndLine > 0 {
+		a.Limit = a.EndLine - max(a.Offset, 1) + 1
+	}
 }
 
 func readFileTool(w workspace) Tool {
@@ -765,6 +778,7 @@ func readTextTool(w workspace) Tool {
 			if err := DecodeArgs(args, &parsed); err != nil {
 				return "", err
 			}
+			parsed.lines()
 			if parsed.Offset < 1 {
 				parsed.Offset = 1
 			}

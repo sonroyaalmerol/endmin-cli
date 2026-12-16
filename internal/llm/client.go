@@ -3,6 +3,8 @@ package llm
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -274,12 +276,29 @@ func (c *Client) prepare(ctx context.Context, req ChatRequest, stream bool) (pre
 		}
 		headers.Set("Authorization", "Bearer "+key)
 	}
+	if compat.sessionHeader != "" {
+		headers.Set(compat.sessionHeader, conversationKey(req))
+	}
 	headers.Set("Content-Type", ContentTypeJSON)
 	doer := c.Doer
 	if doer == nil {
 		doer = DefaultDoer()
 	}
 	return preparedRequest{endpoint: endpoint, headers: headers, body: body, compat: compat, doer: doer, alive: req.Alive}, nil
+}
+
+// conversationKey names the conversation of a request: its cache key, or what
+// it starts with, which stays the same from turn to turn.
+func conversationKey(req ChatRequest) string {
+	if req.CacheKey != "" {
+		return req.CacheKey
+	}
+	var start []byte
+	for _, message := range req.Messages[:min(len(req.Messages), 2)] {
+		start = append(append(append(append(start, message.Role...), 0), message.Content...), 0)
+	}
+	sum := sha256.Sum256(start)
+	return "endmin-" + hex.EncodeToString(sum[:16])
 }
 
 // joinEndpoint appends an endpoint path to a provider base URL without
@@ -834,6 +853,9 @@ type providerCompat struct {
 	supportsReasoningEffort bool
 	useMaxCompletionTokens  bool
 	openRouter              bool
+	// sessionHeader names the header that carries the conversation, for
+	// providers that route by it.
+	sessionHeader string
 }
 
 // isAnthropic reports whether the resolved profile speaks Anthropic's native
@@ -869,6 +891,8 @@ func resolveCompat(providerName string, provider spec.Provider, model string) pr
 		compat.supportsCacheControl = isAnthropicModel(model)
 		compat.supportsAutomaticCache = compat.supportsCacheControl
 		compat.supportsReasoningEffort = true
+	case name == spec.ProviderOpenCodeGo || host == "opencode.ai":
+		compat.sessionHeader = "x-opencode-session"
 	case name == spec.ProviderOpenAI || host == "api.openai.com":
 		compat.supportsPromptCacheKey = true
 		compat.supportsPromptCacheRetention = true

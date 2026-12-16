@@ -219,13 +219,15 @@ func TestStagePolicyMatrix(t *testing.T) {
 		active []string
 		want   agent.Verdict
 	}{
-		{"research read", coding.StageResearch, acp.ToolKindRead, "main.go", nil, agent.VerdictAllow},
-		{"research search", coding.StageResearch, acp.ToolKindSearch, "", nil, agent.VerdictAllow},
+		// Research reads the project through the scout.
+		{"research read", coding.StageResearch, acp.ToolKindRead, "main.go", nil, agent.VerdictReject},
+		{"research search", coding.StageResearch, acp.ToolKindSearch, "", nil, agent.VerdictReject},
 		{"research edit", coding.StageResearch, acp.ToolKindEdit, "main.go", nil, agent.VerdictReject},
 		{"design execute", coding.StageDesign, acp.ToolKindExecute, "", nil, agent.VerdictReject},
 		{"plan delete", coding.StagePlan, acp.ToolKindDelete, "main.go", nil, agent.VerdictReject},
 		{"execute execute", coding.StageExecute, acp.ToolKindExecute, "", nil, agent.VerdictDefer},
-		{"execute edit", coding.StageExecute, acp.ToolKindEdit, "main.go", nil, agent.VerdictDefer},
+		// The primary model orchestrates: workers write the code.
+		{"execute edit", coding.StageExecute, acp.ToolKindEdit, "main.go", nil, agent.VerdictReject},
 		{"execute read", coding.StageExecute, acp.ToolKindRead, "main.go", nil, agent.VerdictAllow},
 		{"outside read", coding.StageExecute, acp.ToolKindRead, "/etc/passwd", nil, agent.VerdictReject},
 		{"outside write", coding.StageExecute, acp.ToolKindEdit, "/tmp/escape.txt", nil, agent.VerdictReject},
@@ -235,7 +237,7 @@ func TestStagePolicyMatrix(t *testing.T) {
 	inside := baseActive
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			host.setEntries(stageEntries(tc.stage))
+			inRun(t, host, tc.stage)
 			if tc.active != nil {
 				host.SetActive(tc.active)
 			} else {
@@ -261,6 +263,19 @@ func TestStagePolicyMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+// inRun puts the session in a stage of a run that is under way.
+func inRun(t *testing.T, h *Host, stage int) {
+	t.Helper()
+	store := workflow.New(h.opts.AgentDir, coding.Contracts())
+	if err := store.SaveState("run-AbCdEf", workflow.State{Stage: stage, SessionID: h.SessionID()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteFile(filepath.Join(store.RunDir("run-AbCdEf"), "cwd.txt"), []byte(h.Cwd()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.setEntries(stageEntries(stage))
 }
 
 func stageEntries(stage int) []coding.Entry {
@@ -1542,5 +1557,21 @@ func TestRuntimePoolStartsBackendsLazily(t *testing.T) {
 	}
 	if got := mgr.started("acp:claude"); got != 1 {
 		t.Fatalf("acp:claude backend started %d times, want 1", got)
+	}
+}
+
+// A session that is resumed gets its model by the agent's own name, as a new
+// one does: agy knows gemini-x, not antigravity/gemini-x.
+func TestAResumedSessionGetsTheModelByTheAgentsName(t *testing.T) {
+	mgr := newStaticRuntimeManager(t, poolDefaultKey, "antigravity")
+	mgr.hosts["antigravity"].SetScript(testkit.Script{KnownSessions: []string{"session-old"}})
+	host := newPoolHost(t, mgr)
+	host.sess.setModel("antigravity/gemini-x")
+	if _, err := host.NewSession(t.Context(), coding.NewSessionSpec{ResumeID: "session-old"}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := host.sess.currentSession()
+	if err != nil || session.ID() != "session-old" || session.Model() != "gemini-x" {
+		t.Fatalf("session %v on %q, %v", session.ID(), session.Model(), err)
 	}
 }

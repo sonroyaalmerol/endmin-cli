@@ -1737,7 +1737,7 @@ func TestFooterShowsQuotaForThePrimaryAndTheLatestWorkerModel(t *testing.T) {
 	}
 
 	warnings := func() int {
-		return strings.Count(stripped(m.tr.RenderAll(200)), "Approaching the weekly usage limit for test plan")
+		return strings.Count(stripped(m.tr.RenderAll(200)), "Approaching the weekly usage limit for Test plan")
 	}
 	if warnings() != 1 {
 		t.Fatalf("transcript = %q, want one warning for the weekly limit past 75%%", stripped(m.tr.RenderAll(200)))

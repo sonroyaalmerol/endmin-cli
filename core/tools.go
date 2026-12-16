@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
@@ -62,7 +61,7 @@ func (h *Host) inactiveTool(name string) string {
 
 const (
 	AskUserToolName = workflow.AskUserTool
-	TodoToolName    = "todo"
+	TodoToolName    = workflow.TodoTool
 )
 
 var PassthroughToolNames = []string{AskUserToolName, llm.WebFetchToolName, TodoToolName, llm.WebSearchToolName, guidance.ReadSkillName}
@@ -79,16 +78,6 @@ type todoItem struct {
 
 type todoArgs struct {
 	Items []todoItem `json:"items"`
-}
-
-func passthroughKind(name string) string {
-	switch name {
-	case llm.WebSearchToolName:
-		return acp.ToolKindSearch
-	case llm.WebFetchToolName:
-		return acp.ToolKindFetch
-	}
-	return acp.ToolKindThink
 }
 
 func newPassthrough(h *Host, client *llm.WebClient) map[string]llm.Tool {
@@ -272,10 +261,6 @@ func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args j
 	host := b.host
 	if host.toolKnown(name) && !host.toolActive(name) {
 		return coding.MCPResult{IsError: true, Text: host.inactiveTool(name)}, nil
-	}
-	kind := passthroughKind(name)
-	if host.stageForbids(kind) {
-		return coding.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), kind)}, nil
 	}
 	input, err := decodeInput(args)
 	if err != nil {
@@ -560,18 +545,6 @@ func workspaceParams(input map[string]any, root string) map[string]any {
 	return params
 }
 
-func workspaceKind(name string) string {
-	switch name {
-	case llm.EditFileToolName, llm.WriteToolName:
-		return acp.ToolKindEdit
-	case llm.BashToolName:
-		return acp.ToolKindExecute
-	case llm.GrepSearchToolName:
-		return acp.ToolKindSearch
-	}
-	return acp.ToolKindRead
-}
-
 func workspaceCanonical(name string) string {
 	switch name {
 	case llm.ListToolName, llm.ReadFileToolName, llm.GlobFilesToolName, llm.GrepSearchToolName:
@@ -586,10 +559,6 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 	host := b.host
 	if !host.toolActive(workspaceCanonical(name)) {
 		return coding.MCPResult{IsError: true, Text: host.inactiveTool(name)}, nil
-	}
-	kind := workspaceKind(name)
-	if host.stageForbids(kind) {
-		return coding.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrPolicyReject.Error(), kind)}, nil
 	}
 	input, err := decodeInput(args)
 	if err != nil {

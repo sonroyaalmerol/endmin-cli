@@ -75,7 +75,7 @@ func TestStagePolicyBridgeCallsAreAllowed(t *testing.T) {
 func TestStagePolicyDesignAllowsReadOnlyWorkspaceTools(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	host.setEntries(stageEntries(coding.StageDesign))
+	inRun(t, host, coding.StageDesign)
 	host.SetActive([]string{"read", "read_file", "grep_search", "glob_files", "ls", "edit", "write"})
 	if err := os.WriteFile(filepath.Join(host.Cwd(), "main.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ func TestStagePolicyDesignAllowsReadOnlyWorkspaceTools(t *testing.T) {
 		{Name: "write", Kind: acp.ToolKindEdit, Locations: []acp.ToolCallLocation{{Path: "main.go"}}},
 	} {
 		decision := decide(call)
-		if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, ErrPolicyReject.Error()) {
+		if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, workflow.ErrPreExecuteToolBlocked) {
 			t.Fatalf("design %s = %d (%s), want a stage rejection", call.Name, decision.Verdict, decision.Reason)
 		}
 	}
@@ -132,7 +132,7 @@ func TestStagePolicyUnknownTools(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.live {
-				host.setEntries(stageEntries(tc.stage))
+				inRun(t, host, tc.stage)
 			} else {
 				host.setEntries(nil)
 			}
@@ -154,7 +154,7 @@ func TestStagePolicyUnknownTools(t *testing.T) {
 func TestGuardTimingAndScope(t *testing.T) {
 	f := newFixture(t, nil)
 	host := f.host
-	host.setEntries(stageEntries(coding.StageResearch))
+	inRun(t, host, coding.StageResearch)
 	session := host.SessionID()
 
 	edit := acp.ToolCallUpdate{ToolCallID: "call-edit", Kind: acp.ToolKindEdit, Status: acp.ToolStatusInProgress}
@@ -319,7 +319,7 @@ func TestStagePolicyAgentProfileTools(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var events eventLog
 			f := newProfileFixture(t, &events)
-			f.host.setEntries(stageEntries(coding.StageResearch))
+			inRun(t, f.host, coding.StageResearch)
 			decision := (&StagePolicy{host: f.host, profile: f.host.opts.AgentProfile}).check(context.Background(), tc.call, nil, nil)
 			if decision.Verdict != tc.want {
 				t.Fatalf("verdict = %d (%s), want %d", decision.Verdict, decision.Reason, tc.want)
@@ -381,7 +381,7 @@ func TestStagePolicyBareBridgeChecks(t *testing.T) {
 	decide := func(t *testing.T, stage int, active []string, call acp.ToolCallUpdate) agent.Decision {
 		t.Helper()
 		f := newFixture(t, nil)
-		f.host.setEntries(stageEntries(stage))
+		inRun(t, f.host, stage)
 		if active != nil {
 			f.host.SetActive(active)
 		}
@@ -396,7 +396,7 @@ func TestStagePolicyBareBridgeChecks(t *testing.T) {
 	}
 	edit := acp.ToolCallUpdate{ToolCallID: "call-bare-edit", Name: llm.EditFileToolName, RawInput: []byte(`{"path":"main.go","old":"a","new":"b"}`)}
 	decision := decide(t, coding.StageResearch, nil, edit)
-	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, ErrPolicyReject.Error()) || !strings.Contains(decision.Reason, acp.ToolKindEdit) {
+	if decision.Verdict != agent.VerdictReject || !strings.Contains(decision.Reason, workflow.ErrPreExecuteToolBlocked) {
 		t.Fatalf("bare edit_file in research = %d (%s), want a stage rejection", decision.Verdict, decision.Reason)
 	}
 	edit.ToolCallID = "call-prefixed-edit"

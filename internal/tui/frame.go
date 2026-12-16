@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 )
 
 func (a *ui) header() string {
@@ -1027,7 +1028,7 @@ func quotaWarning(quota core.Quota, bucket agent.QuotaBucket, used int, now time
 	if short, ok := quotaWindowLabels[window]; ok && short != "wk" && short != "mo" {
 		window = short
 	}
-	pool := strings.Replace(quota.Group, "/", " ", 1)
+	pool := quotaPool(quota.Group)
 	text := fmt.Sprintf("Approaching the %s usage limit for %s (%d%% used)", window, pool, used)
 	if used >= 100 {
 		text = fmt.Sprintf("%s usage limit reached for %s", strings.ToUpper(window[:1])+window[1:], pool)
@@ -1036,6 +1037,17 @@ func quotaWarning(quota core.Quota, bucket agent.QuotaBucket, used int, now time
 		text += " · resets " + quotaResetTime(bucket.Reset, now)
 	}
 	return text
+}
+
+// quotaPool names a group of quota, provider/pool, for people: Antigravity
+// Gemini Models, or Ollama Cloud where the pool is the provider itself.
+func quotaPool(group string) string {
+	provider, pool, _ := strings.Cut(group, "/")
+	label := llm.ProviderLabel(provider)
+	if pool == "" || strings.EqualFold(pool, provider) || strings.EqualFold(pool, label) {
+		return label
+	}
+	return label + " " + pool
 }
 
 // quotaResetTime names a reset in local time: the clock time today, the

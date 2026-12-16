@@ -864,7 +864,8 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, workflow.ErrNativeVirtual)
 	expectBlock("read", map[string]any{"path": filepath.Join(e.agentDir, "auth.json")}, workflow.ErrReadNotExist)
 	expectBlock("read", map[string]any{"path": 5}, workflow.ErrPreExecuteToolBlocked)
-	expectBlock("read", map[string]any{}, workflow.ErrPreExecuteToolBlocked)
+	// A read without a path is about the project.
+	expectPass("read", map[string]any{})
 	expectBlock("web_search", map[string]any{"query": "go 1.26 release notes"}, workflow.ErrPreExecuteToolBlocked)
 	expectPass("grep", map[string]any{"path": outsideDir})
 	expectBlock("grep_search", map[string]any{"path": e.store.Workspace()}, workflow.ErrReadStageBlocked)
@@ -1654,4 +1655,30 @@ func TestGuardrails_AutoStartWithoutGit(t *testing.T) {
 		t.Fatalf("OnInput = %+v", res)
 	}
 	e.expectNotify("info", "Opening a fresh Endmin Research session.")
+}
+
+// What a stage offers, its gate lets through: in Design, skills, questions,
+// steps, Git and searches of the whole project.
+func TestWhatAStageOffersItsGateAllows(t *testing.T) {
+	e := newEnv(t)
+	e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageDesign)
+	for _, call := range []struct {
+		tool  string
+		input map[string]any
+	}{
+		{"read_skill", map[string]any{"name": "golang-performance"}},
+		{workflow.AskUserTool, map[string]any{"question": "which?"}},
+		{workflow.TodoTool, map[string]any{"items": []any{}}},
+		{"git_inspect", map[string]any{"action": "status"}},
+		{"read", map[string]any{"pattern": "stableHash"}},
+		{"grep_search", map[string]any{"pattern": "stableHash"}},
+	} {
+		if !slices.Contains(coding.StageTools(workflow.StageDesign), call.tool) && call.tool != "read" {
+			t.Errorf("Design does not offer %s", call.tool)
+		}
+		if block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: call.tool, Input: call.input}); block != nil {
+			t.Errorf("Design refuses %s: %s", call.tool, block.Reason)
+		}
+	}
 }

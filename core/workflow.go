@@ -1095,7 +1095,7 @@ func (h *Host) switchSession(ctx context.Context, next, reason string) (*agent.S
 	}
 	stage, live := h.sess.stageInfo()
 	from := current.Model()
-	hr, err := h.prepareRuntime(ctx, next)
+	hr, _, err := h.runtimeForModel(ctx, next)
 	if err != nil {
 		return nil, err
 	}
