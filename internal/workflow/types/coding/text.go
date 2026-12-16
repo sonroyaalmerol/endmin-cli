@@ -225,6 +225,7 @@ const (
 	ProviderSkippedNote         = " Its provider is skipped for later passes, so calling again uses the next model in the chain."
 	NoWorkingTreeChanges        = "(no working-tree changes)"
 	ImplementerFailedFmt        = "%s did not finish: %s%s Activity log: %s\n\nWorking tree:\n%s"
+	LentDoneFmt                 = "Done by %s (%d edits); activity log: %s\n\n%s\n\nWorking tree:\n%s%s\n\nThe change is in the project and not committed; /undo takes it back."
 	ImplementArtifactFmt        = "Model: %s\n\n%s\n\nWorking tree:\n%s\n"
 	ImplementationDoneFmt       = "Implementation by %s (%d edits). Report: %s; activity log: %s\n\n%s\n\nWorking tree:\n%s\n\nVerify before finishing: inspect the diff and run the plan's checks.%s"
 	ImplementNextHint           = " Once every plan step is in and verified, call refine_worker once to review the complete body of work."

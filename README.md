@@ -48,7 +48,7 @@ One is enough. `/model` changes the model you talk to, `/effort` how hard it thi
 
 > nginx on web-1 returns 502 since the last reboot. Find out why.
 
-endmin works out whether that is coding or ops. `/switch-workflow` changes it by hand.
+endmin works out whether that is coding or ops. `/switch-workflow` changes it by hand, and the new workflow is told about the project and what the old one did: the run, its plan and report, the systems worked on and the plans applied. You also don't have to switch for a single task of the other kind: while coding, "reset the test data in the staging database" goes to an ops worker, and while deploying, "add a health check to the Dockerfile" goes to a coding worker, each with what the session knows.
 
 `/changes` shows what a model changed for your last message, `/undo` takes it back and `/redo` brings it back again. It works in any folder, with or without Git (`/git-init` turns a plain folder into a repository with everything recorded so far as commits, each with its real time), and also offers to take back commits the model made. Files you edited since are left alone. The snapshots are in endmin's own folder, so nothing is added to your Git history or stash.
 

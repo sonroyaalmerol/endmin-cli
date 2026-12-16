@@ -1370,7 +1370,7 @@ var ErrUnknownType = errors.New("workflow: unknown workflow type")
 // type is a package under internal/workflow that returns an adapter.Type;
 // adding it here makes it selectable with the default.workflow setting or a
 // task's workflowType.
-var builtinTypes = []Type{coding.Type(), ops.Type()}
+var builtinTypes = crossed([]Type{coding.Type(), ops.Type()})
 
 func NormalizeType(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))

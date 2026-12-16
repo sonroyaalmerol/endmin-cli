@@ -80,6 +80,8 @@ type Deps struct {
 	Approval Approval
 	// Keeper backs up the files of each step before it runs; nil keeps none.
 	Keeper *backups.Keeper
+	// Applied hears the report of each plan the user approved.
+	Applied func(report string)
 }
 
 // Step is one change.
@@ -221,7 +223,11 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 	if a.auditErr != nil {
 		note = strings.TrimSpace(note + "\nThe audit log could not be written: " + a.auditErr.Error())
 	}
-	return adapter.ToolResult{Text: report(plan, done, note), IsError: !failed.ok}, nil
+	text := report(plan, done, note)
+	if a.deps.Applied != nil {
+		a.deps.Applied(text)
+	}
+	return adapter.ToolResult{Text: text, IsError: !failed.ok}, nil
 }
 
 // validate checks the plan's shape and profiles its targets, so a plan

@@ -294,9 +294,18 @@ func TestBridgeToolSurface(t *testing.T) {
 		}
 		return out
 	}
-	// A coding session lists the coding tools, not those of other types.
+	// A coding session lists the coding tools and those it borrows, not
+	// the rest of other types'.
+	codingType, err := LookupType("coding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opsType, err := LookupType("ops")
+	if err != nil {
+		t.Fatal(err)
+	}
 	wantList := slices.DeleteFunc(slices.Clone(want), func(name string) bool {
-		return slices.Contains(ops.Type().Tools, name) && !slices.Contains(coding.ExposedToolNames(), name)
+		return slices.Contains(opsType.Tools, name) && !slices.Contains(codingType.Tools, name)
 	})
 	if got := names(); !slices.Equal(got, wantList) {
 		t.Fatalf("tools/list = %v, want %v", got, wantList)

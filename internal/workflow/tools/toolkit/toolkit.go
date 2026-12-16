@@ -19,10 +19,7 @@ import (
 
 // Tool is one tool a workflow offers: its schema for the model and the code
 // that runs it.
-type Tool struct {
-	Spec adapter.ToolSpec
-	Run  func(ctx context.Context, params json.RawMessage, update adapter.Update) (adapter.ToolResult, error)
-}
+type Tool = adapter.Tool
 
 // Options shape a Driver beyond its tools.
 type Options struct {
@@ -34,6 +31,9 @@ type Options struct {
 	Redact func(string) string
 	// Commands are the slash commands the workflow offers.
 	Commands []Command
+	// Handover says what the next workflow needs to know of this one's work;
+	// nil says nothing.
+	Handover func() string
 }
 
 // Command is a slash command and the code that runs it.
@@ -144,6 +144,14 @@ func (d *Driver) RunCommand(ctx context.Context, name, args string) error {
 	return fmt.Errorf("toolkit: unknown command /%s", name)
 }
 func (d *Driver) Close() error { return nil }
+
+// Handover implements adapter.Handover.
+func (d *Driver) Handover(context.Context) string {
+	if d.options.Handover == nil {
+		return ""
+	}
+	return d.options.Handover()
+}
 
 var _ adapter.Driver = (*Driver)(nil)
 

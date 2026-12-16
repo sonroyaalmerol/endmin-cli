@@ -48,6 +48,29 @@ type Type struct {
 	ToolSets func(Description) (known, active []string)
 	// New builds the driver for one session.
 	New func(Deps) (Driver, error)
+	// Lends is the work this type does for sessions of the others; nil lends
+	// none. Crossing between workflows is normal: the host gives every type
+	// what the others lend.
+	Lends *Lending
+}
+
+// Lending is a tool a workflow type lends to the others, so that a session
+// does a piece of another's work without leaving its own.
+type Lending struct {
+	// Tool builds the tool for a session of another type. It takes its work as
+	// {"task": "..."}; the host adds what the session knows to the task.
+	Tool func(Deps) Tool
+	// Prompt tells the borrowing model when to use it.
+	Prompt string
+	// Purpose says, in a sentence for the router, what work the borrowing
+	// type can now do without a switch.
+	Purpose string
+}
+
+// Tool is a tool with the code that runs it.
+type Tool struct {
+	Spec ToolSpec
+	Run  func(ctx context.Context, params json.RawMessage, update Update) (ToolResult, error)
 }
 
 // Deps is what the host hands a workflow type when a session starts.
@@ -106,6 +129,12 @@ type Driver interface {
 	Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate Update) (ToolResult, error)
 	RunCommand(ctx context.Context, name, args string) error
 	Close() error
+}
+
+// Handover is a driver that can say what the next workflow of the session
+// needs to know of its work, when the user moves on to another one.
+type Handover interface {
+	Handover(ctx context.Context) string
 }
 
 // Block stops a tool call, with the reason the model is told.

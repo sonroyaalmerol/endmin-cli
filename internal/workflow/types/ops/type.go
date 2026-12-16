@@ -17,7 +17,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/execrun"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -54,15 +57,32 @@ func Type() adapter.Type {
 		Description: "Operating live systems: inspecting and changing servers, containers, Kubernetes clusters, networks and cloud services over ssh, kubectl and similar tools, including changing their desired state in Git: GitOps repositories, Kubernetes manifests, Helm values and kustomizations that Argo CD or Flux apply.",
 		Prompt:      prompt,
 		Describe: func(models spec.ModelConfig) adapter.Description {
-			return toolkit.Describe(build(nil, adapter.Deps{Models: models}, nil))
+			return toolkit.Describe(build(nil, adapter.Deps{Models: models}, nil, nil))
 		},
 		Tools: allToolNames(),
 		New:   New,
+		Lends: Lending(),
 	}
 }
 
 // New builds the driver of one ops session.
 func New(deps adapter.Deps) (adapter.Driver, error) {
+	executor := newExecutor(deps)
+	monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name)
+	options := toolkit.Options{Blocked: blocked, Commands: []toolkit.Command{{
+		Spec: worker.LogsCommandSpec,
+		Run:  func(ctx context.Context, _ string) error { return monitor.BrowseLogs(ctx) },
+	}}}
+	if deps.Vault != nil {
+		options.Redact = deps.Vault.Redact
+	}
+	done := &journal{}
+	options.Handover = done.text
+	return toolkit.NewDriver(build(executor, deps, monitor, done), options)
+}
+
+// newExecutor runs commands on the targets of a session.
+func newExecutor(deps adapter.Deps) *remote.Executor {
 	runner := deps.Runner
 	if runner == nil {
 		runner = execrun.Runner{Env: deps.Env}
@@ -74,18 +94,48 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 	if deps.AgentDir != "" {
 		executor.ControlDir = filepath.Join(deps.AgentDir, "ssh")
 	}
-	monitor := worker.NewMonitor(deps.Host, deps.AgentDir).Guided(deps.Guide, Name)
-	options := toolkit.Options{Blocked: blocked, Commands: []toolkit.Command{{
-		Spec: worker.LogsCommandSpec,
-		Run:  func(ctx context.Context, _ string) error { return monitor.BrowseLogs(ctx) },
-	}}}
 	if deps.Host != nil {
 		executor.Approver = deps.Host
 	}
-	if deps.Vault != nil {
-		options.Redact = deps.Vault.Redact
+	return executor
+}
+
+// journal keeps what a session did to systems, for the next workflow.
+type journal struct {
+	mu      sync.Mutex
+	plans   []string
+	targets func() []string
+}
+
+// keptPlans and planText bound what the journal keeps.
+const (
+	keptPlans = 6
+	planText  = 800
+)
+
+func (j *journal) applied(report string) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if len(j.plans) == keptPlans {
+		j.plans = j.plans[1:]
 	}
-	return toolkit.NewDriver(build(executor, deps, monitor), options)
+	j.plans = append(j.plans, base.Clip(report, planText))
+}
+
+func (j *journal) text() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var b base.TextBuffer
+	if j.targets != nil {
+		if targets := j.targets(); len(targets) > 0 {
+			slices.Sort(targets)
+			b.Addf("Systems worked on: %s.\n", strings.Join(targets, ", "))
+		}
+	}
+	for _, plan := range j.plans {
+		b.Addf("Change plan:\n%s\n", plan)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // build puts the primary model's tools together. With a worker model it keeps
@@ -94,31 +144,12 @@ func New(deps adapter.Deps) (adapter.Driver, error) {
 // The workers get every read tool and a change_plan that refuses extremely
 // risky plans. Where some platform has no worker, the primary model has the
 // read tools as well.
-func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor) []toolkit.Tool {
-	sshConfig := ""
-	if home, err := os.UserHomeDir(); err == nil {
-		sshConfig = filepath.Join(home, ".ssh", "config")
-	}
-	kit := opstools.New(opstools.Deps{Exec: executor, SSHConfig: sshConfig, Cache: filepath.Join(checkoutRoot(deps.AgentDir), ".charts")})
-	keeper := backups.NewKeeper(backups.Deps{Exec: executor, Vault: deps.Vault, Approver: approver(deps), Repository: setting(deps, backups.Setting), Default: backups.DefaultRepository(deps.AgentDir), Setting: deps.Setting})
-	plans := changeplan.Deps{Exec: executor, Consulted: kit.Consulted, Keeper: keeper}
-	if deps.AgentDir != "" {
-		plans.AuditDir = filepath.Join(deps.AgentDir, "ops-logs")
-	}
-	if deps.Host != nil {
-		plans.Approver = deps.Host
-	}
-	secrets := toolkit.SecretRequest(deps.Vault)
-	store := backups.Tool(keeper)
-	repos := gitops.Tools(gitops.Deps{Root: checkoutRoot(deps.AgentDir), Approver: approver(deps)})
-	tools := append(kit.Tools(), repos...)
+func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor, done *journal) []toolkit.Tool {
+	p := newParts(executor, deps, done)
+	tools := append(p.kit.Tools(), p.repos...)
 	some, all := technicians.Staffed(deps.Models)
 	if some {
-		gated := plans
-		gated.Gate = changeplan.WorkerGate
-		handOver := workerTool(deps, monitor, kit, func(own opstools.Kit) []toolkit.Tool {
-			return append(append(own.Tools(), repos...), changeplan.Tool(gated), store, secrets)
-		})
+		handOver := workerTool(deps, monitor, p.kit, p.technician)
 		if all {
 			tools = slices.DeleteFunc(tools, func(tool toolkit.Tool) bool {
 				return !slices.Contains([]string{opstools.TargetsName, opstools.ManualName, opstools.WaitName}, tool.Spec.Name)
@@ -126,7 +157,47 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		}
 		tools = slices.Insert(tools, 0, handOver)
 	}
-	return append(tools, changeplan.Tool(plans), store, secrets)
+	return append(tools, changeplan.Tool(p.plans), p.store, p.secrets)
+}
+
+// parts are the tools of ops, put together once for a session.
+type parts struct {
+	kit     opstools.Kit
+	plans   changeplan.Deps
+	repos   []toolkit.Tool
+	store   toolkit.Tool
+	secrets toolkit.Tool
+}
+
+func newParts(executor *remote.Executor, deps adapter.Deps, done *journal) parts {
+	sshConfig := ""
+	if home, err := os.UserHomeDir(); err == nil {
+		sshConfig = filepath.Join(home, ".ssh", "config")
+	}
+	kit := opstools.New(opstools.Deps{Exec: executor, SSHConfig: sshConfig, Cache: filepath.Join(checkoutRoot(deps.AgentDir), ".charts")})
+	keeper := backups.NewKeeper(backups.Deps{Exec: executor, Vault: deps.Vault, Approver: approver(deps), Repository: setting(deps, backups.Setting), Default: backups.DefaultRepository(deps.AgentDir), Setting: deps.Setting})
+	plans := changeplan.Deps{Exec: executor, Consulted: kit.Consulted, Keeper: keeper}
+	if done != nil {
+		plans.Applied, done.targets = done.applied, kit.Targets
+	}
+	if deps.AgentDir != "" {
+		plans.AuditDir = filepath.Join(deps.AgentDir, "ops-logs")
+	}
+	if deps.Host != nil {
+		plans.Approver = deps.Host
+	}
+	return parts{
+		kit: kit, plans: plans, store: backups.Tool(keeper), secrets: toolkit.SecretRequest(deps.Vault),
+		repos: gitops.Tools(gitops.Deps{Root: checkoutRoot(deps.AgentDir), Approver: approver(deps)}),
+	}
+}
+
+// technician are the tools of a worker: every read tool, and a change_plan
+// that refuses extremely risky plans.
+func (p parts) technician(own opstools.Kit) []toolkit.Tool {
+	gated := p.plans
+	gated.Gate = changeplan.WorkerGate
+	return append(append(own.Tools(), p.repos...), changeplan.Tool(gated), p.store, p.secrets)
 }
 
 // setting reads a setting when the session has them.
@@ -160,5 +231,5 @@ func approver(deps adapter.Deps) remote.Approver {
 // allToolNames are every tool an ops session may offer, with or without a
 // worker, for the host to serve.
 func allToolNames() []string {
-	return append(toolkit.Names(build(nil, adapter.Deps{}, nil)), WorkerName)
+	return append(toolkit.Names(build(nil, adapter.Deps{}, nil, nil)), WorkerName)
 }

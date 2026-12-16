@@ -141,6 +141,9 @@ func (h *Host) switchWorkflow(ctx context.Context, name string, endRun bool) err
 	if said := h.said.render(); said != "" {
 		carried = fmt.Sprintf(carriedFmt, titleOf(previous), said)
 	}
+	if handover := h.handover(ctx); handover != "" {
+		carried += fmt.Sprintf(handoverFmt, titleOf(previous), handover)
+	}
 	before := h.carried.Swap(&carried)
 	old := h.useType(wt, driver)
 	// Frontends drop the old type's stage and status on this event, so it

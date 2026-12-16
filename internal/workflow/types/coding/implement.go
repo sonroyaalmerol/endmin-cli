@@ -326,7 +326,6 @@ func (w *ImplementWorker) Refine(ctx context.Context, params RefineParams, onUpd
 func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, next string, onUpdate Update) (ToolResult, error) {
 	host := w.deps.Host
 	store := w.deps.Store
-	runner := w.deps.Runner
 	if params.RunID == "" {
 		return ToolResult{}, errors.New(ErrImplementerStage)
 	}
@@ -358,10 +357,29 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 		prompt += "\n\n" + advice
 	}
 	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
+	return w.pass(ctx, passInput{runID: params.RunID, run: run, cwd: cwd, prompt: prompt, brief: brief, next: next}, onUpdate)
+}
+
+// passInput is one implementation pass: of a run, or lent to another
+// workflow, which has none.
+type passInput struct {
+	runID, run, cwd string
+	prompt, brief   string
+	next            string
+}
+
+func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate Update) (ToolResult, error) {
+	host, store, runner := w.deps.Host, w.deps.Store, w.deps.Runner
+	params := struct{ RunID string }{in.runID}
+	prompt, cwd, run, next := in.prompt, in.cwd, in.run, in.next
 	// The implementer gets the read-only memory slice for the paths the step
 	// names, so a durable rule reaches the pass that writes the code.
-	if block := workerMemoryBlock(w.deps.Memory, handoffPaths(brief)); block != "" {
+	if block := workerMemoryBlock(w.deps.Memory, handoffPaths(in.brief)); block != "" {
 		prompt += "\n\n" + block
+	}
+	rulesID := params.RunID
+	if rulesID == "" {
+		rulesID = "lent-" + host.NewID()
 	}
 	var (
 		model      string
@@ -371,7 +389,7 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 		result     ImplementResult
 		lastRunErr error
 	)
-	pass := w.deps.rules.begin(ctx, params.RunID, cwd)
+	pass := w.deps.rules.begin(ctx, rulesID, cwd)
 	try := func(candidate string) error {
 		feed = w.deps.Monitor.Start(spec.Implementer, candidate, onUpdate, notes...)
 		model = candidate
@@ -466,6 +484,12 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 		details["notes"] = notes
 	}
 	report := TruncateHead(result.Text, SummaryLimit).Content
+	if run == "" {
+		return ToolResult{
+			Text:    fmt.Sprintf(LentDoneFmt, model, result.Edits, feed.Path(), report, changed, openRules(rulesOpenFmt, pass.Findings(ctx))),
+			Details: details,
+		}, nil
+	}
 	artifact, err := WriteWorkerArtifact(store, filepath.Join(run, "04_execute", "output"), string(spec.Implementer.Spec().Stage), fmt.Sprintf(ImplementArtifactFmt, model, report, changed))
 	if err != nil {
 		return ToolResult{}, err

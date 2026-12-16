@@ -37,6 +37,17 @@ func New(deps Deps) Kit {
 }
 
 // Again is the kit for another model of the session. What was learned about
+// Targets are those the session was introduced to, in no order.
+func (k Kit) Targets() []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	names := make([]string, 0, len(k.introduced))
+	for name := range k.introduced {
+		names = append(names, name)
+	}
+	return names
+}
+
 // manuals carries over; which targets a model was introduced to does not.
 func (k Kit) Again() Kit {
 	return Kit{&kit{deps: k.deps, introduced: map[string]bool{}, consulted: k.consulted}}
