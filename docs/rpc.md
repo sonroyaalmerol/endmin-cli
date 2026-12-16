@@ -23,7 +23,7 @@
 
 `workflowType` on `start_run` is optional. `interactive: true` says the client answers `ui_request` events with `ui_response`; without it every question, change approval and secret prompt is refused at once, and the first message never changes workflow. Runs are a coding workflow feature; an empty value uses the `default.workflow` setting, or `coding` when resuming a legacy run.
 
-A `ui_resolved` event with the `requestId` takes a `ui_request` back that needs no answer any more. `away` on `start_run` starts the session with `/afk` on: `on`, or the risk the model may agree to (`low`, `medium`, `high`, `extreme`).
+A `ui_resolved` event with the `requestId` takes a `ui_request` back that needs no answer any more. A `ui_request` with `sensitive: true` shows a secret, such as a password the harness made: show it, and keep nothing of it once it is answered. `away` on `start_run` starts the session with `/afk` on: `on`, or the risk the model may agree to (`low`, `medium`, `high`, `extreme`).
 
 The settings commands `get_config`, `set_config`, `unset_config`, `set_secret`, `delete_secret`, `get_model_config` and `set_model_config` work the same way. `prompt` is rejected with `success:false` because there is no raw-prompt path. Malformed JSON yields a `parse` error response without an id and the server keeps serving; EOF on stdin closes all runs and exits.
 

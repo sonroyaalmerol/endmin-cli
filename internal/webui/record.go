@@ -672,6 +672,7 @@ func (r *record) applyUIRequestLocked(at time.Time, value uiRequestData) {
 		Content:   value.Content,
 		Options:   append([]string(nil), value.Options...),
 		Other:     value.Other,
+		Sensitive: value.Sensitive,
 	}
 	it.Time = at
 	it.Updated = r.seq
@@ -814,6 +815,9 @@ func (r *record) resolveUI(reqID, value string, ok bool) (itemView, bool) {
 	if it.UI.Kind == uiKindSecret {
 		// The host's vault holds the secret; the page must not.
 		it.UI.Value = ""
+	}
+	if it.UI.Sensitive {
+		it.UI.Title, it.UI.Content = sensitiveDone, ""
 	}
 	it.UI.Expired = false
 	delete(r.uiRequests, reqID)
@@ -1433,7 +1437,11 @@ type uiRequestData struct {
 	Options   []string `json:"options"`
 	Content   string   `json:"content"`
 	Other     bool     `json:"other"`
+	Sensitive bool     `json:"sensitive"`
 }
+
+// sensitiveDone is what an answered question that showed a secret leaves.
+const sensitiveDone = "A question about a secret, answered."
 
 // uiKindSecret is a request for a value that is never shown or kept here.
 const uiKindSecret = "secret"

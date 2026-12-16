@@ -485,7 +485,9 @@ type UIRequestCard struct {
 	Content   string
 	Options   []string
 	// Other lets the operator type an answer instead of picking an option.
-	Other     bool
+	Other bool
+	// Sensitive shows a secret, which is blanked once it is answered.
+	Sensitive bool
 	Resolved  bool
 	Cancelled bool
 	Expired   bool

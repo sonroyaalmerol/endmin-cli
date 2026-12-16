@@ -157,7 +157,7 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		}
 		tools = slices.Insert(tools, 0, handOver)
 	}
-	return append(tools, changeplan.Tool(p.plans), p.store, p.secrets)
+	return append(tools, changeplan.Tool(p.plans), p.store, p.secrets, p.makes)
 }
 
 // parts are the tools of ops, put together once for a session.
@@ -167,6 +167,7 @@ type parts struct {
 	repos   []toolkit.Tool
 	store   toolkit.Tool
 	secrets toolkit.Tool
+	makes   toolkit.Tool
 }
 
 func newParts(executor *remote.Executor, deps adapter.Deps, done *journal) parts {
@@ -187,7 +188,7 @@ func newParts(executor *remote.Executor, deps adapter.Deps, done *journal) parts
 		plans.Approver = deps.Host
 	}
 	return parts{
-		kit: kit, plans: plans, store: backups.Tool(keeper), secrets: toolkit.SecretRequest(deps.Vault),
+		kit: kit, plans: plans, store: backups.Tool(keeper), secrets: toolkit.SecretRequest(deps.Vault), makes: toolkit.SecretGenerate(deps.Vault),
 		repos: gitops.Tools(gitops.Deps{Root: checkoutRoot(deps.AgentDir), Approver: approver(deps)}),
 	}
 }
@@ -197,7 +198,7 @@ func newParts(executor *remote.Executor, deps adapter.Deps, done *journal) parts
 func (p parts) technician(own opstools.Kit) []toolkit.Tool {
 	gated := p.plans
 	gated.Gate = changeplan.WorkerGate
-	return append(append(own.Tools(), p.repos...), changeplan.Tool(gated), p.store, p.secrets)
+	return append(append(own.Tools(), p.repos...), changeplan.Tool(gated), p.store, p.secrets, p.makes)
 }
 
 // setting reads a setting when the session has them.

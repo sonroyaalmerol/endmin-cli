@@ -1454,6 +1454,9 @@ type uiRequest struct {
 	Content   string   `json:"content,omitempty"`
 	// Other lets the user type an answer instead of picking an option.
 	Other bool `json:"other,omitempty"`
+	// Sensitive is set for a question that shows a secret: a frontend shows
+	// it, and keeps nothing of it once it is answered.
+	Sensitive bool `json:"sensitive,omitempty"`
 }
 
 func (h *Host) Notify(level, message string) {
@@ -1483,7 +1486,7 @@ func (h *Host) Select(ctx context.Context, title string, options []string) (stri
 		return "", false
 	}
 	answer, ok := h.requestUI(ctx, "select", func(id string) uiRequest {
-		return uiRequest{RequestID: id, Kind: "select", Title: title, Options: append([]string(nil), options...)}
+		return uiRequest{RequestID: id, Kind: "select", Title: title, Options: append([]string(nil), options...), Sensitive: ctx.Value(aboutSecret{}) != nil}
 	})
 	if !ok {
 		return "", false
