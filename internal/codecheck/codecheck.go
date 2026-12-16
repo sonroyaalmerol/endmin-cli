@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/merge"
 )
 
 // Rules are what a model is told before it writes code.
@@ -169,10 +170,10 @@ func Check(path, before, after string) []Finding {
 	}
 	kind := families[strings.ToLower(filepath.Ext(path))]
 	old, now := scan(before, kind), scan(after, kind)
-	hunks := diff(before, after)
+	hunks := merge.Lines(before, after)
 	c := &check{path: path, ext: strings.ToLower(filepath.Ext(path)), test: testFile.MatchString(filepath.ToSlash(path)), old: old, now: now, before: before, added: make([]bool, len(now))}
 	for _, h := range hunks {
-		for i := h.to; i < h.toEnd; i++ {
+		for i := h.To; i < h.ToEnd; i++ {
 			c.added[i] = true
 		}
 	}

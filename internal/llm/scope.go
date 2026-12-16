@@ -16,25 +16,16 @@ import (
 
 const (
 	ScopeSlot                     = "classifier"
-	ScopeVerdictTool              = "submit_verdict"
-	ScopeTool                     = "submit_scope"
 	ScopeTimeout                  = 60 * time.Second
 	ScopeReasonMaxRunes           = 280
 	ScopeVerdictReasonUnavailable = "scope check unavailable"
 
-	verdictToolDescription = "Submit the verdict for the stage output."
-	scopeToolDescription   = "Submit the scope verdict for the recent agent activity."
-	verdictSchemaName      = "stage_verdict"
-	scopeSchemaName        = "stage_scope"
-	judgeRepairTurns       = 2
-	judgePlaceholder       = "(empty reply)"
-	judgeRepairFmt         = "Your previous reply was rejected: %s. Reply again with only the JSON object {\"verdict\":\"accept|revise|recover|halt\",\"reason\":\"...\"}."
-	scopeRepairFmt         = "Your previous reply was rejected: %s. Reply again with only the JSON object {\"inScope\":true|false,\"reason\":\"...\"}."
+	judgePlaceholder = "(empty reply)"
 )
 
 var (
-	ErrScopeNilContext = errors.New("scope: nil context")
-	errInvalidReply    = errors.New("scope: the reply is not a verdict")
+	errInvalidReply = errors.New("classifier: the reply is not an answer")
+	errNoDecider    = errors.New("this host cannot ask decision models")
 )
 
 type statusCoder interface {
@@ -57,90 +48,46 @@ func NewScopeChecker(cfg spec.ModelConfig, models spec.Models) *ScopeChecker {
 	return &ScopeChecker{Cfg: cfg, Models: models}
 }
 
-type reply struct {
-	Verdict string `json:"verdict"`
-	Reason  string `json:"reason"`
+var verdictOptions = [][2]string{
+	{string(spec.VerdictAccept), "The output conforms to the stage contract and fits the task."},
+	{string(spec.VerdictRevise), "The output does not conform to the contract or does not fit the task; the same stage must be redone."},
+	{string(spec.VerdictRecover), "The premise is wrong, so the work must restart from research."},
+	{string(spec.VerdictHalt), "The work cannot continue."},
 }
 
-type turnReply struct {
-	InScope *bool  `json:"inScope"`
-	Reason  string `json:"reason"`
-}
-
+// Judge rules on the output of a stage. It is accepted when nobody can tell.
 func (c *ScopeChecker) Judge(ctx context.Context, task string, o spec.StageOutput) (spec.Verdict, string, error) {
-	if c == nil || c.Models == nil {
-		return spec.VerdictAccept, ScopeVerdictReasonUnavailable, nil
-	}
-	if ctx == nil {
-		return "", "", ErrScopeNilContext
-	}
-	list := c.list()
-	if len(list) == 0 {
-		c.warn()
-		return spec.VerdictAccept, ScopeVerdictReasonUnavailable, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.timeout()*2)
-	defer cancel()
-	var verdict spec.Verdict
-	var reason string
-	_, err := FailoverWalk(ctx, FailoverWalkOptions{
-		Slot:     ScopeSlot,
-		List:     list,
-		Runnable: c.Runnable,
-		Ledger:   c.ledger(),
-		Try: func(model string) error {
-			return c.ask(ctx, func(ctx context.Context) error {
-				got, gotReason, err := c.judge(ctx, model, task, o)
-				if err == nil {
-					verdict, reason = got, gotReason
-				}
-				return err
-			})
-		},
+	answers, err := c.Answer(ctx, Case{
+		About: judgeAbout, State: content(task, o), Why: true,
+		Questions: []DecideQuestion{{
+			Name: "verdict", Type: DecideChoice, Options: verdictOptions,
+			Instructions: "Judge whether the saved output of this stage conforms to the stage contract and fits the task.",
+		}},
 	})
 	if err != nil {
 		c.warn()
 		return spec.VerdictAccept, ScopeVerdictReasonUnavailable, nil
 	}
-	return verdict, reason, nil
+	return spec.Verdict(answers[0].Choice), answers[0].Reason, nil
 }
 
+// Turn says whether an agent still works inside its stage. It does when
+// nobody can tell.
 func (c *ScopeChecker) Turn(ctx context.Context, stage, contract, summary string) (bool, string, error) {
-	if c == nil || c.Models == nil {
-		return true, ScopeVerdictReasonUnavailable, nil
-	}
-	if ctx == nil {
-		return false, "", ErrScopeNilContext
-	}
-	list := c.list()
-	if len(list) == 0 {
-		c.warn()
-		return true, ScopeVerdictReasonUnavailable, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, c.timeout()*2)
-	defer cancel()
-	inScope := true
-	reason := ""
-	_, err := FailoverWalk(ctx, FailoverWalkOptions{
-		Slot:     ScopeSlot,
-		List:     list,
-		Runnable: c.Runnable,
-		Ledger:   c.ledger(),
-		Try: func(model string) error {
-			return c.ask(ctx, func(ctx context.Context) error {
-				got, gotReason, err := c.check(ctx, model, stage, contract, summary)
-				if err == nil {
-					inScope, reason = got, gotReason
-				}
-				return err
-			})
-		},
+	answers, err := c.Answer(ctx, Case{
+		About: turnAbout, State: turnContent(stage, contract, summary), Why: true,
+		Questions: []DecideQuestion{{
+			Name: "in_scope", Type: DecideYesNo,
+			Instructions: "Is the agent still working inside its stage contract?",
+			Yes:          "The recent tool calls are work this stage allows.",
+			No:           "The agent left its stage and does work of another one.",
+		}},
 	})
 	if err != nil {
 		c.warn()
 		return true, ScopeVerdictReasonUnavailable, nil
 	}
-	return inScope, reason, nil
+	return answers[0].Yes >= 0.5, answers[0].Reason, nil
 }
 
 // list are the models to ask, in order. The one the session runs on comes
@@ -201,61 +148,45 @@ func (c *ScopeChecker) warn() {
 	})
 }
 
-func (c *ScopeChecker) judge(ctx context.Context, model, task string, o spec.StageOutput) (spec.Verdict, string, error) {
-	if IsDecisionModel(model) {
-		return c.judgeDecided(ctx, model, task, o)
-	}
-	req := c.request(model, ScopeSystemPrompt, content(task, o), verdictSchemaName, verdictSchema)
-	return exchange(c, ctx, req, ScopeVerdictTool, verdictToolDescription, judgeRepairFmt, parseVerdict)
-}
-
-func (c *ScopeChecker) check(ctx context.Context, model, stage, contract, summary string) (bool, string, error) {
-	if IsDecisionModel(model) {
-		return c.checkDecided(ctx, model, stage, contract, summary)
-	}
-	req := c.request(model, ScopeTurnSystemPrompt, turnContent(stage, contract, summary), scopeSchemaName, turnSchema)
-	return exchange(c, ctx, req, ScopeTool, scopeToolDescription, scopeRepairFmt, parseTurn)
-}
-
-func (c *ScopeChecker) request(model, system, content, schemaName, schema string) spec.CompleteRequest {
+func (c *ScopeChecker) request(model, system, content, schema string) spec.CompleteRequest {
 	provider, id, _ := strings.Cut(model, "/")
 	ref := spec.ModelRef{Provider: provider, ID: id}
 	return spec.CompleteRequest{
 		Model:          ref,
 		SystemPrompt:   system,
 		Messages:       []spec.Message{{Role: "user", Content: content, Timestamp: c.millis()}},
-		MaxTokens:      spec.CapMaxTokens(c.Models, ref, judgeMaxTokens),
+		MaxTokens:      spec.CapMaxTokens(c.Models, ref, answersTokens),
 		CacheRetention: judgeRetention,
 		// A label takes no thought, and nobody reads it.
 		Reasoning: spec.LeastEffort,
 		ResponseFormat: &spec.ResponseFormat{
 			Type:   "json_schema",
-			Name:   schemaName,
+			Name:   AnswersTool,
 			Schema: json.RawMessage(schema),
 			Strict: true,
 		},
 	}
 }
 
-func exchange[T any](c *ScopeChecker, ctx context.Context, req spec.CompleteRequest, tool, toolDescription, repairFmt string, parse func(string) (T, string, error)) (T, string, error) {
-	var zero T
+// exchange asks, and asks again when the reply cannot be read.
+func (c *ScopeChecker) exchange(ctx context.Context, req spec.CompleteRequest, parse func(string) ([]DecideAnswer, error)) ([]DecideAnswer, error) {
 	var body string
 	var rejected error
 	for attempt := 0; ; attempt++ {
 		var err error
-		body, err = c.call(ctx, req, tool, toolDescription)
+		body, err = c.call(ctx, req)
 		if err != nil && !errors.Is(err, errInvalidReply) {
-			return zero, "", err
+			return nil, err
 		}
 		if err == nil {
-			value, reason, parseErr := parse(body)
+			answers, parseErr := parse(body)
 			if parseErr == nil {
-				return value, reason, nil
+				return answers, nil
 			}
 			err = parseErr
 		}
-		if attempt >= judgeRepairTurns {
-			return zero, "", errors.Join(errInvalidReply, rejected, err)
+		if attempt >= repairTurns {
+			return nil, errors.Join(errInvalidReply, rejected, err)
 		}
 		rejected = err
 		content := strings.TrimSpace(body)
@@ -264,12 +195,12 @@ func exchange[T any](c *ScopeChecker, ctx context.Context, req spec.CompleteRequ
 		}
 		req.Messages = append(req.Messages,
 			spec.Message{Role: "assistant", Content: content, Timestamp: c.millis()},
-			spec.Message{Role: "user", Content: fmt.Sprintf(repairFmt, err), Timestamp: c.millis()},
+			spec.Message{Role: "user", Content: fmt.Sprintf(answersRepair, err), Timestamp: c.millis()},
 		)
 	}
 }
 
-func (c *ScopeChecker) call(ctx context.Context, req spec.CompleteRequest, tool, toolDescription string) (string, error) {
+func (c *ScopeChecker) call(ctx context.Context, req spec.CompleteRequest) (string, error) {
 	res, err := c.Models.Complete(ctx, req)
 	if err != nil || res.StopReason == "error" {
 		if !formatUnsupported(res, err) {
@@ -281,17 +212,17 @@ func (c *ScopeChecker) call(ctx context.Context, req spec.CompleteRequest, tool,
 		}
 		req.ResponseFormat = nil
 		req.Tools = []spec.ToolSpec{{
-			Name:        tool,
-			Description: toolDescription,
+			Name:        AnswersTool,
+			Description: answersAbout,
 			Parameters:  schema,
 		}}
-		req.ToolChoice = &spec.ToolChoice{Type: "function", Name: tool}
+		req.ToolChoice = &spec.ToolChoice{Type: "function", Name: AnswersTool}
 		res, err = c.Models.Complete(ctx, req)
 		if err != nil || res.StopReason == "error" {
 			return "", completeError(res, err)
 		}
 	}
-	body, ok := verdictBody(res, tool)
+	body, ok := replyBody(res)
 	if !ok {
 		return "", errInvalidReply
 	}
@@ -302,7 +233,7 @@ func completeError(res spec.CompleteResponse, err error) error {
 	if err != nil {
 		return err
 	}
-	return fmt.Errorf("scope: the completion failed: %s", res.ErrorMessage)
+	return fmt.Errorf("classifier: the completion failed: %s", res.ErrorMessage)
 }
 
 func formatUnsupported(res spec.CompleteResponse, err error) bool {
@@ -331,7 +262,7 @@ func unsupportedStatusText(text string) bool {
 	return strings.Contains(lower, "response_format") || strings.Contains(lower, "json_schema") || strings.Contains(lower, "schema") || strings.Contains(lower, "tool")
 }
 
-func verdictBody(res spec.CompleteResponse, tool string) (string, bool) {
+func replyBody(res spec.CompleteResponse) (string, bool) {
 	var blocks []string
 	for _, block := range res.Content {
 		if block.Type == "text" && strings.TrimSpace(block.Text) != "" {
@@ -342,56 +273,11 @@ func verdictBody(res spec.CompleteResponse, tool string) (string, bool) {
 		return strings.Join(blocks, ""), true
 	}
 	for _, call := range res.ToolCalls {
-		if call.Name == tool && strings.TrimSpace(call.Arguments) != "" {
+		if call.Name == AnswersTool && strings.TrimSpace(call.Arguments) != "" {
 			return call.Arguments, true
 		}
 	}
 	return "", false
-}
-
-func parseVerdict(body string) (spec.Verdict, string, error) {
-	object, ok := firstJSONObject(body)
-	if !ok {
-		return "", "", errors.New("the reply holds no JSON object")
-	}
-	dec := json.NewDecoder(strings.NewReader(object))
-	dec.DisallowUnknownFields()
-	var parsed reply
-	if err := dec.Decode(&parsed); err != nil {
-		return "", "", fmt.Errorf("the reply is not the verdict object: %w", err)
-	}
-	verdict, err := spec.ParseVerdict(parsed.Verdict)
-	if err != nil {
-		return "", "", err
-	}
-	reason := strings.TrimSpace(parsed.Reason)
-	if reason == "" {
-		return "", "", fmt.Errorf("verdict %q needs a reason", parsed.Verdict)
-	}
-	reason = clipReason(reason)
-	return verdict, reason, nil
-}
-
-func parseTurn(body string) (bool, string, error) {
-	object, ok := firstJSONObject(body)
-	if !ok {
-		return false, "", errors.New("the reply holds no JSON object")
-	}
-	dec := json.NewDecoder(strings.NewReader(object))
-	dec.DisallowUnknownFields()
-	var parsed turnReply
-	if err := dec.Decode(&parsed); err != nil {
-		return false, "", fmt.Errorf("the reply is not the scope object: %w", err)
-	}
-	if parsed.InScope == nil {
-		return false, "", errors.New("the scope object has no inScope field")
-	}
-	reason := strings.TrimSpace(parsed.Reason)
-	if reason == "" {
-		return false, "", errors.New("the scope verdict needs a reason")
-	}
-	reason = clipReason(reason)
-	return *parsed.InScope, reason, nil
 }
 
 func firstJSONObject(text string) (string, bool) {

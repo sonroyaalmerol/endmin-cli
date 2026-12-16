@@ -1,0 +1,237 @@
+package glossary
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// project writes a module and returns its root.
+func project(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := files["go.mod"]; !ok {
+		files["go.mod"] = "module example.test/app\n\ngo 1.26\n"
+	}
+	for name, text := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func read(t *testing.T, root, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func wantIn(t *testing.T, where, text string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(text, w) {
+			t.Errorf("%s lacks %q:\n%s", where, w, text)
+		}
+	}
+}
+
+var streams = map[string]string{
+	"jobs/jobs.go": `// Package jobs runs a job stream.
+package jobs
+
+import "io"
+
+const DEFAULT_JOB_STREAM = "job_stream"
+
+// JobStream is one job stream. See parseJobStream.
+type JobStream struct {
+	ID        string ` + "`json:\"job_stream_id\"`" + `
+	jobStream int    // aligned
+	n         int
+}
+
+type JobStreams []*JobStream
+
+type holder struct{ *JobStream }
+
+// Opener opens a job stream.
+type Opener interface{ OpenJobStream() (*JobStream, error) }
+
+func (j *JobStream) OpenJobStream() (*JobStream, error) { return j, nil }
+
+func (j *JobStream) Read(p []byte) (int, error) { return 0, io.EOF }
+
+func parseJobStream(h holder) *JobStream {
+	switch jobStream := any(h.JobStream).(type) {
+	case *JobStream:
+		return jobStream
+	}
+	return nil
+}
+
+type JobStreaming struct{}
+`,
+	"jobs/jobs_windows.go": "package jobs\n\nfunc winJobStream(j *JobStream) {}\n",
+	"jobs/jobs_tagged.go":  "//go:build special\n\npackage jobs\n\nvar specialJobStream JobStream\n",
+	"jobs/jobs_test.go":    "package jobs_test\n\nimport (\n\t\"testing\"\n\n\t\"example.test/app/jobs\"\n)\n\nfunc TestJobStream(t *testing.T) {\n\tvar o jobs.Opener = &jobs.JobStream{ID: \"a\"}\n\t_ = o\n}\n",
+	"README.md":            "A job stream holds jobs. `JobStream` is in job-stream/x, and Job Streams end.\n",
+}
+
+func TestARenameFollowsTheTypes(t *testing.T) {
+	root := project(t, maps.Clone(streams))
+	g := &Glossary{}
+	term, err := g.Define(Term{Canonical: "job stream"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Rename(term, "work stream"); err != nil {
+		t.Fatal(err)
+	}
+	all := func(_ context.Context, lines []Text) ([]int, error) { return make([]int, len(lines)), nil }
+	plan, err := Make(t.Context(), Request{Root: root, Swaps: []Swap{NewSwap("job stream", "work stream")}, ChooseText: all, Registry: g})
+	if err != nil || len(plan.Conflicts) > 0 {
+		t.Fatalf("%v, conflicts %q", err, plan.Conflicts)
+	}
+	if read(t, root, "jobs/jobs.go") != streams["jobs/jobs.go"] {
+		t.Fatal("a plan wrote something")
+	}
+	if err := plan.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	code := read(t, root, "jobs/jobs.go")
+	wantIn(t, "jobs.go", code,
+		"// Package jobs runs a work stream.", `const DEFAULT_WORK_STREAM = "job_stream"`, "// WorkStream is one work stream. See parseWorkStream.",
+		"`json:\"job_stream_id\"`", "\tworkStream int    // aligned\n\tn          int\n", "type WorkStreams []*WorkStream", "type holder struct{ *WorkStream }",
+		"OpenWorkStream() (*WorkStream, error)", "switch workStream := any(h.WorkStream).(type)", "return workStream", "type JobStreaming struct{}")
+	wantIn(t, "windows", read(t, root, "jobs/jobs_windows.go"), "func winWorkStream(j *WorkStream) {}")
+	wantIn(t, "tagged", read(t, root, "jobs/jobs_tagged.go"), "var specialWorkStream WorkStream")
+	wantIn(t, "test", read(t, root, "jobs/jobs_test.go"), "func TestWorkStream(", "&jobs.WorkStream{ID:")
+	wantIn(t, "README", read(t, root, "README.md"), "A work stream holds jobs. `WorkStream` is in job-stream/x, and Work Streams end.")
+	wantIn(t, "glossary", read(t, root, File), `canonical = "work stream"`, `aliases = ["job stream"]`, `id = "job-stream"`)
+	if !slices.ContainsFunc(plan.Review, func(r string) bool { return strings.Contains(r, `"job_stream"`) }) ||
+		!slices.ContainsFunc(plan.Review, func(r string) bool { return strings.Contains(r, "job_stream_id") }) {
+		t.Errorf("strings and tags are not listed: %q", plan.Review)
+	}
+}
+
+func TestWhatTheCodeDoesNotOwnStays(t *testing.T) {
+	root := project(t, map[string]string{"a.go": `package a
+
+import (
+	"bytes"
+	"io"
+	"sync"
+)
+
+type ReadCloser struct {
+	sync.Mutex
+	buf bytes.Buffer
+}
+
+func (r *ReadCloser) Read(p []byte) (int, error) { return r.buf.Read(p) }
+
+func (r *ReadCloser) readAll() ([]byte, error) { return io.ReadAll(r) }
+
+var _ io.Reader = (*ReadCloser)(nil)
+`, "gen.go": "// Code generated by x. DO NOT EDIT.\n\npackage a\n\nfunc gen() { (&ReadCloser{}).readOnce() }\n",
+		"b.go": "package a\n\nfunc (r *ReadCloser) readOnce() { _, _ = r.readAll() }\n"})
+	plan, err := Make(t.Context(), Request{Root: root, Swaps: []Swap{NewSwap("read", "fetch")}})
+	if err != nil || len(plan.Conflicts) > 0 {
+		t.Fatalf("%v, conflicts %q", err, plan.Conflicts)
+	}
+	if plan.Names["method readAll"] != "fetchAll" || len(plan.Names) != 1 {
+		t.Errorf("names = %q", plan.Names)
+	}
+	for key, why := range map[string]string{"method Read": whyInterface, "type ReadCloser in .": whyGenerated, "method readOnce": whyGenerated, "outside ReadAll": whyOutside} {
+		if plan.Kept[key] != why {
+			t.Errorf("%s is kept because %q, want %q", key, plan.Kept[key], why)
+		}
+	}
+}
+
+func TestConflictsAreFoundBeforeAnythingIsWritten(t *testing.T) {
+	for name, c := range map[string]struct{ code, want string }{
+		"taken":     {"package a\n\ntype Job struct{}\n\ntype Task struct{}\n", "redeclared"},
+		"shadowed":  {"package a\n\nvar task = 1\n\nfunc f(job int) int { return task + job }\n", "another"},
+		"same name": {"package a\n\nfunc f(task int) int {\n\t{\n\t\tjob := 2\n\t\t_ = job\n\t\treturn task\n\t}\n}\n", "another"},
+	} {
+		root := project(t, map[string]string{"a.go": c.code})
+		plan, err := Make(t.Context(), Request{Root: root, Swaps: []Swap{NewSwap("job", "task")}})
+		if err != nil || len(plan.Conflicts) == 0 || !strings.Contains(strings.Join(plan.Conflicts, "\n"), c.want) {
+			t.Errorf("%s: %v, conflicts %q", name, err, plan.Conflicts)
+		}
+		if err := plan.Apply(); err == nil || read(t, root, "a.go") != c.code {
+			t.Errorf("%s: it was written", name)
+		}
+	}
+}
+
+func TestChoicesAndScopesHold(t *testing.T) {
+	root := project(t, map[string]string{
+		"a/a.go": "package a\n\n// Run is a run of a job.\ntype Run struct{}\n\n// RunAll does it now; run it once.\nfunc RunAll(r Run) {}\n",
+		"b/b.go": "package b\n\nimport \"example.test/app/a\"\n\ntype Run struct{ a.Run }\n",
+	})
+	plan, err := Make(t.Context(), Request{
+		Root: root, Swaps: []Swap{NewSwap("run", "execution")}, Scope: []string{"a"},
+		Choose: func(_ context.Context, names []Name) ([]int, error) {
+			out := make([]int, len(names))
+			for i, n := range names {
+				if n.Kind == "func" {
+					out[i] = Keep
+				}
+			}
+			return out, nil
+		},
+		ChooseText: func(_ context.Context, lines []Text) ([]int, error) {
+			out := make([]int, len(lines))
+			for i, line := range lines {
+				if strings.Contains(line.Source, "now") {
+					out[i] = Keep
+				}
+			}
+			return out, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Run means two types here, one of them out of scope.
+	if len(plan.Conflicts) > 0 {
+		t.Fatalf("conflicts %q", plan.Conflicts)
+	}
+	if err := plan.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	wantIn(t, "a", read(t, root, "a/a.go"), "// Execution is an execution of a job.\ntype Execution struct{}", "// RunAll does it now; run it once.\nfunc RunAll(r Execution)")
+	wantIn(t, "b", read(t, root, "b/b.go"), "type Run struct{ a.Execution }")
+}
+
+func TestAPlanThatIsOldIsNotApplied(t *testing.T) {
+	root := project(t, map[string]string{"a.go": "package a\n\ntype Job struct{}\n", "b.go": "package a\n\nvar _ Job\n"})
+	plan, err := Make(t.Context(), Request{Root: root, Swaps: []Swap{NewSwap("job", "task")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "b.go"), []byte("package a\n\nvar x Job\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.Apply(); !errors.Is(err, ErrMoved) || !strings.Contains(read(t, root, "a.go"), "type Job") {
+		t.Fatalf("err = %v", err)
+	}
+}

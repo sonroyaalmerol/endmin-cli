@@ -15,6 +15,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	specpkg "github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossaries"
 )
 
 func (e *Engine) presetFor(cur *specpkg.Current) specpkg.Preset {
@@ -124,6 +125,12 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 	case ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep,
 		ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite,
 		ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact:
+		return nil, nil
+	}
+	if ev.ToolName == glossaries.Name {
+		if marker.Stage != workflow.StageExecute && glossaries.Changes(ev.Input) {
+			return &workflow.Block{Block: true, Reason: "terms change in the Execute stage: preview works here, so plan the change and make it there"}, nil
+		}
 		return nil, nil
 	}
 	// Looking at pages and drawing changes nothing in the project.

@@ -75,6 +75,12 @@ for a new UI or a redesign, build the theme and the whole component library befo
 and judge the result yourself in `browser` screenshots, at a desktop and a phone width, fixing
 what looks wrong, before you say it is done. Code that compiles says nothing about its looks.
 
+## Changing what something is called
+
+When a concept gets another name, or several names become one, call `glossary` once instead of searching
+and editing: it changes every use in code, comments and documents, checked before it writes. In a run it
+changes things in Execute; before that, use its preview in the plan. Do not have a worker do this by hand.
+
 ## Persistent memory
 
 - What outlives a session is in the `<persistent-memory>` block of this prompt: rules of the user

@@ -1,20 +1,27 @@
-package codecheck
+// Package merge compares texts, and carries an edit that was made on an older
+// version of a file over to the one there is now.
+package merge
 
 import "strings"
 
-// hunk is a run of lines that changed: from..fromEnd became to..toEnd.
-type hunk struct{ from, fromEnd, to, toEnd int }
+// Hunk is a run of lines or words that changed: From..FromEnd became To..ToEnd.
+type Hunk struct{ From, FromEnd, To, ToEnd int }
 
 // maxDiff bounds the work of a diff; past it, everything between the first and
 // the last difference counts as changed.
 const maxDiff = 2000
 
-// diff compares two files by lines, with the algorithm of Myers.
-func diff(before, after string) []hunk {
+// Lines compares two files by lines.
+func Lines(before, after string) []Hunk {
 	a, b := strings.Split(before, "\n"), strings.Split(after, "\n")
 	if before == "" {
 		a = nil
 	}
+	return Diff(a, b)
+}
+
+// Diff compares two sequences, with the algorithm of Myers.
+func Diff(a, b []string) []Hunk {
 	start := 0
 	for start < len(a) && start < len(b) && a[start] == b[start] {
 		start++
@@ -29,13 +36,13 @@ func diff(before, after string) []hunk {
 	}
 	keep := common(x, y)
 	if keep == nil {
-		return []hunk{{start, endA, start, endB}}
+		return []Hunk{{start, endA, start, endB}}
 	}
-	var hunks []hunk
+	var hunks []Hunk
 	i, j := 0, 0
 	for _, match := range append(keep, [2]int{len(x), len(y)}) {
 		if match[0] > i || match[1] > j {
-			hunks = append(hunks, hunk{start + i, start + match[0], start + j, start + match[1]})
+			hunks = append(hunks, Hunk{start + i, start + match[0], start + j, start + match[1]})
 		}
 		i, j = match[0]+1, match[1]+1
 	}

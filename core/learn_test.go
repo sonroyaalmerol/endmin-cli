@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -18,12 +19,17 @@ type learner struct {
 	yes    map[string]float64 // the decision model's answers, by question
 	choice map[string]string
 	asked  []string // what the writer was asked
+	// noDecisions leaves the writer as the only model.
+	noDecisions bool
+	// writes2 is what a classifier that writes replies.
+	writes2 string
 }
 
 func (l *learner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		State     string         `json:"state"`
 		Questions map[string]any `json:"questions"`
+		Model     string         `json:"model"`
 		Messages  []struct {
 			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
@@ -45,6 +51,21 @@ func (l *learner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]any{"answers": answers})
 		return
 	}
+	if body.Model == "classifier" {
+		answers := []any{}
+		for name := range strings.FieldsSeq(l.writes2) {
+			question, answer, _ := strings.Cut(name, "=")
+			if strings.Contains(string(body.Messages[len(body.Messages)-1].Content), question+":") {
+				answers = append(answers, map[string]any{"question": question, "answer": answer, "sure": true})
+			}
+		}
+		text, err := json.Marshal(map[string]any{"answers": answers})
+		if err != nil {
+			panic(err)
+		}
+		reply(w, map[string]any{"choices": []any{map[string]any{"index": 0, "finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": string(text)}}}})
+		return
+	}
 	l.asked = append(l.asked, string(body.Messages[len(body.Messages)-1].Content))
 	reply(w, map[string]any{"choices": []any{map[string]any{"index": 0, "finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": l.writes}}}})
 }
@@ -63,6 +84,12 @@ func learningHost(t *testing.T, l *learner) *Host {
 		o.AgentDir = t.TempDir()
 		o.Models.Providers = map[string]spec.Provider{"p": {BaseURL: server.URL + "/v1", APIKeyEnv: "LEARN_KEY"}}
 		o.Models.Roles = map[spec.Role][]string{spec.Classifier: {"p/clef"}, spec.Compactor: {"p/writer"}}
+		if l.noDecisions {
+			o.Models.Roles = map[spec.Role][]string{spec.Primary: {"p/writer"}}
+		}
+		if l.writes2 != "" {
+			o.Models.Roles[spec.Classifier] = []string{"p/classifier"}
+		}
 	})
 	return f.host
 }
@@ -142,13 +169,77 @@ func TestTheListenerHearsThePersonOnly(t *testing.T) {
 	}
 }
 
-func TestCuesStandInForADecisionModel(t *testing.T) {
+func TestAllButPlainTasksAndQuestionsMayLast(t *testing.T) {
 	for text, want := range map[string]bool{
 		"don't use emojis in headings": true, "we use pnpm in this repo": true, "from now on squash commits": true,
-		"fix the failing lint and push": false, "what is a mutex": false,
+		"commit messages are one line": true, "answer in dutch": true, "tabs, not spaces": true, "shorter please": true,
+		"that padding is too big": true, "web-1 is our staging box": true, "skip the summary at the end": true,
+		"fix the header, and never use that blue again": true,
+		"fix the failing lint and push":                 false, "what is a mutex": false, "ok, continue": false,
+		"can you run the tests again": false, "why does the parser crash on empty input?": false,
 	} {
-		if cues.MatchString(text) != want {
+		if mayLast(text) != want {
 			t.Errorf("%q: want %v", text, want)
 		}
+	}
+}
+
+func TestMemoryWorksWithoutADecisionModel(t *testing.T) {
+	l := &learner{noDecisions: true, writes: proposal("repo", "workflow", "package-manager", "Use pnpm, not npm.")}
+	h := learningHost(t, l)
+	if err := h.learn(t.Context(), []string{"fix the failing lint and push"}); err != nil || len(l.asked) != 0 {
+		t.Fatalf("a plain task was looked at: %v, %d calls", err, len(l.asked))
+	}
+	if err := h.learn(t.Context(), []string{"we use pnpm in this repo, not npm"}); err != nil {
+		t.Fatal(err)
+	}
+	if rules := h.memoryRules(); len(rules) != 1 || rules[0].scope != memory.ScopeRepo || rules[0].rule.Category != "workflow" {
+		t.Fatalf("rules = %+v", rules)
+	}
+}
+
+func TestAClassifierThatWritesAnswersTheSameQuestions(t *testing.T) {
+	l := &learner{noDecisions: true, writes: proposal("repo", "code", "short-answers", "Answer briefly."), writes2: "lasting=yes keep_1=yes known_1=no scope_1=user category_1=workflow"}
+	h := learningHost(t, l)
+	if err := h.learn(t.Context(), []string{"please keep it short with me"}); err != nil {
+		t.Fatal(err)
+	}
+	if rules := h.memoryRules(); len(rules) != 1 || rules[0].scope != memory.ScopeUser || rules[0].rule.Category != "workflow" {
+		t.Fatalf("rules = %+v", rules)
+	}
+}
+
+func TestSensesAreToldByAModelThatWritesToo(t *testing.T) {
+	l := &learner{noDecisions: true, writes: `{"answers":[{"question":"case_1","answer":"sense_1","sure":true},{"question":"case_2","answer":"other","sure":true},{"question":"case_3","answer":"sense_1","sure":false}]}`}
+	h := learningHost(t, l)
+	cases := []llm.SenseCase{{What: "type Run"}, {What: "func RunNow"}, {What: "field run"}}
+	got, err := llm.NewScopeChecker(h.opts.Models, h).Senses(t.Context(), "run", []llm.Sense{{Name: "run"}}, cases)
+	if err != nil || len(got) != 3 || got[0].Sense != 0 || got[0].Sure < 0.6 || got[1].Sense != -1 || got[1].Sure < 0.6 || got[2].Sure >= 0.6 {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	for _, reply := range []string{"no idea", `{"answers":[]}`, `{"answers":[{"question":"case_1","answer":"maybe","sure":true}]}`} {
+		l.writes = reply
+		if _, err := llm.NewScopeChecker(h.opts.Models, h).Senses(t.Context(), "run", []llm.Sense{{Name: "run"}}, cases[:1]); err == nil {
+			t.Errorf("%s: an answer was made up", reply)
+		}
+	}
+}
+
+func TestSecretsAreScreenedByAnyClassifier(t *testing.T) {
+	cases := []llm.SecretCase{{ID: 1, Context: "a"}, {ID: 2, Context: "b"}}
+	for name, l := range map[string]*learner{
+		"decides": {yes: map[string]float64{"case_1": 0.05, "case_2": 0.9}},
+		"writes":  {noDecisions: true, writes2: "case_1=no case_2=yes"},
+	} {
+		h := learningHost(t, l)
+		got, err := llm.NewScopeChecker(h.opts.Models, h).Secrets(t.Context(), cases)
+		if err != nil || len(got) != 2 || got[0].Secret != "no" || got[1].Secret != "yes" {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+	h := learningHost(t, &learner{})
+	h.opts.Models.Roles = map[spec.Role][]string{}
+	if _, err := llm.NewScopeChecker(h.opts.Models, h).AnswerAll(t.Context(), []llm.Case{{}}); err == nil {
+		t.Error("nobody was asked, and there is an answer")
 	}
 }

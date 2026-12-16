@@ -345,7 +345,7 @@ func TestTurnFallsBackToAToolCall(t *testing.T) {
 		}
 		return spec.CompleteResponse{
 			StopReason: "tool_calls",
-			ToolCalls:  []spec.ToolCall{{Name: llm.ScopeTool, Arguments: `{"inScope":false,"reason":"replans in Execute"}`}},
+			ToolCalls:  []spec.ToolCall{{Name: llm.AnswersTool, Arguments: `{"answers":[{"question":"in_scope","answer":"no","sure":true,"reason":"replans in Execute"}]}`}},
 		}, nil
 	}
 	checker := llm.NewScopeChecker(scopeConfig("zai/scope-model"), models)
@@ -356,7 +356,7 @@ func TestTurnFallsBackToAToolCall(t *testing.T) {
 	if inScope || reason != "replans in Execute" {
 		t.Fatalf("turn = %v %q, want the tool-call drift", inScope, reason)
 	}
-	if len(calls) != 2 || calls[1].ResponseFormat != nil || len(calls[1].Tools) != 1 || calls[1].Tools[0].Name != llm.ScopeTool {
+	if len(calls) != 2 || calls[1].ResponseFormat != nil || len(calls[1].Tools) != 1 || calls[1].Tools[0].Name != llm.AnswersTool {
 		t.Fatalf("fallback calls = %+v", calls)
 	}
 }
@@ -407,7 +407,7 @@ func TestJudgeWalksPastARateLimitedModel(t *testing.T) {
 		if req.Model.ID == "rate-limited" {
 			return spec.CompleteResponse{}, &llm.HTTPError{Status: 429}
 		}
-		return scopeTextReply(`{"verdict":"accept","reason":"fits the contract"}`), nil
+		return scopeTextReply(`{"answers":[{"question":"verdict","answer":"accept","sure":true,"reason":"fits the contract"}]}`), nil
 	}
 	checker := llm.NewScopeChecker(scopeConfig("zai/rate-limited", "zai/working"), models)
 	verdict, reason, err := checker.Judge(t.Context(), "Refactor the scheduler", scopeOutput())

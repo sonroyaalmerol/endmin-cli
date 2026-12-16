@@ -104,6 +104,10 @@ Ask about a server, a network device or a Kubernetes cluster and endmin works on
 - Before each step of a plan runs, it backs up the files that step changes, also root's, and offers to put them back if the plan fails. Backups go to `~/.endmin-cli/backups` unless the `backup.repository` setting names another folder or `sftp:host:/folder`. They stay small on their own: every backup of the last week stays, then one a day for a month, and the first backup of each set of files, the state before any change, stays until the size limit (2 GiB by default) needs its room. Settings `backup.keep_all`, `backup.keep_daily` and `backup.max_mb` change that. The format is restic's, without a password, so `restic --insecure-no-password` can read them in an emergency; restic itself is not needed.
 - Every command a model runs is read in full, including what runs inside `bash -c`, `$(...)` or a pipe into `sh`, and judged by its riskiest part. Changes outside the project, to live systems, or that cannot be read beforehand wait for your approval. Besides yes and no, you can answer "find a safer way": the command doesn't run, and the model goes on to look for a less risky way to the same goal instead of stopping.
 
+## Names
+
+Ask to rename a concept and it changes everywhere at once: types, functions, variables, comments and docs, in every spelling (`JobStream`, `job_stream`, `JOB_STREAM`). In Go, endmin follows the types and checks that the result compiles before it writes a single file. Changes in other languages are shown to you first. Strings, JSON fields and SQL are listed for you to look at and never changed. Terms can also be merged, split or retired, and are kept in `glossary.toml` in your project, so later sessions use the right ones. `/undo` takes a rename back.
+
 ## RFCs
 
 Both workflows can read any RFC from the RFC Editor's own copies instead of quoting one from memory. The tool does the reading: it takes out the page breaks, finds the sections from the table of contents, and returns just the section asked for with the errata reported against it. It lists the MUST and SHOULD sentences of a section, gives an ABNF rule with every rule it uses, finds the paragraphs that mention something, and says when an RFC was replaced and by which. The index and errata are downloaded once a day and each RFC once, to `~/.endmin-cli/rfc`.
@@ -112,7 +116,7 @@ Both workflows can read any RFC from the RFC Editor's own copies instead of quot
 
 What you say that should last is kept for later sessions: how you want things done, what you changed or rejected in something it made, decisions, and facts about your systems. You don't have to ask for it, and you are told each time. Plain tasks and questions leave nothing behind.
 
-Each memory is a sentence or two, filed under this project or every project, and under code, design, ways of working, systems or decisions. Saying something again adds nothing, and changing your mind replaces what was there. `/memory` shows it all and removes what you don't want, and `/settings` has `memory.learn` to turn it off. It is kept in `~/.endmin-cli`, never in your repository. A decision model such as Clef as the classifier makes it noticeably more accurate.
+Each memory is a sentence or two, filed under this project or every project, and under code, design, ways of working, systems or decisions. Saying something again adds nothing, and changing your mind replaces what was there. `/memory` shows it all and removes what you don't want, and `/settings` has `memory.learn` to turn it off. It is kept in `~/.endmin-cli`, never in your repository. A decision model such as Clef as the classifier makes it noticeably more accurate, but any model will do.
 
 ## Secrets
 

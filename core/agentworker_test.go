@@ -169,7 +169,7 @@ func TestThePrimaryModelClassifiesWhenNothingElseCan(t *testing.T) {
 	var asked string
 	f = newWorkerFixture(t, testkit.Script{PromptHook: func(ctx context.Context, p acp.PromptParams) {
 		asked = p.Prompt[0].Text
-		f.call(ctx, t, llm.SubmitToolName, map[string]any{"markdown": `{"workflow":"ops","confident":true,"reason":"It is about a server."}`, "outcome": "advance"})
+		f.call(ctx, t, llm.SubmitToolName, map[string]any{"markdown": `{"answers":[{"question":"workflow","answer":"ops","sure":true,"reason":"It is about a server."}]}`, "outcome": "advance"})
 	}})
 	f.host.opts.Models.Roles = nil
 	f.host.sess.setModel("antigravity/gemini-x")
@@ -181,7 +181,7 @@ func TestThePrimaryModelClassifiesWhenNothingElseCan(t *testing.T) {
 	if later := "now have a look at the disk usage on web-1 as well please"; !f.host.canRoute(later) || f.host.shouldRoute(later) {
 		t.Fatal("a later prompt waits for a slow classifier")
 	}
-	if !strings.Contains(asked, "restart nginx") || !strings.Contains(asked, `"workflow"`) {
+	if !strings.Contains(asked, "restart nginx") || !strings.Contains(asked, "workflow: Which workflow type") {
 		t.Fatalf("asked:\n%s", asked)
 	}
 }

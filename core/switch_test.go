@@ -251,7 +251,7 @@ func classifierServer(t *testing.T, pick string) string {
 	t.Helper()
 	reply, err := json.Marshal(map[string]any{"choices": []any{map[string]any{
 		"finish_reason": "stop",
-		"message":       map[string]any{"role": "assistant", "content": `{"workflow":"` + pick + `","confident":true,"reason":"it logs in to a server"}`},
+		"message":       map[string]any{"role": "assistant", "content": `{"answers":[{"question":"workflow","answer":"` + pick + `","sure":true,"reason":"it logs in to a server"}]}`},
 	}}})
 	if err != nil {
 		t.Fatal(err)
@@ -284,6 +284,10 @@ func startRouted(t *testing.T, mutate func(*Task)) (*Run, *testkit.ACPHost) {
 		t.Fatal(err)
 	}
 	if err := store.SetModelConfig(config); err != nil {
+		t.Fatal(err)
+	}
+	// It would start an agent of its own, and these tests look at the last one.
+	if err := store.Set(LearnSetting, "false"); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SetSecret(settings.ProviderSecretName("router"), "test-key"); err != nil {

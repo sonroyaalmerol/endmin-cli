@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"os"
 	"path/filepath"
@@ -154,7 +155,7 @@ func (e *Engine) codeDefinition(ctx context.Context, raw json.RawMessage) (ToolR
 	decl, err := graph.Definition(symbol)
 	if err != nil {
 		if errors.Is(err, workflow.ErrNoCodeMatch) || errors.Is(err, workflow.ErrAmbiguous) {
-			return ToolResult{Text: err.Error() + "\n\n" + workflow.FormatSummary(graph)}, nil
+			return ToolResult{Text: err.Error() + seen.From(ctx).Hint(symbol) + "\n\n" + workflow.FormatSummary(graph)}, nil
 		}
 		return ToolResult{}, err
 	}
@@ -205,7 +206,7 @@ func (e *Engine) codeWalk(ctx context.Context, raw json.RawMessage, callers bool
 	}
 	if err != nil {
 		if errors.Is(err, workflow.ErrNoCodeMatch) {
-			return ToolResult{Text: err.Error() + "\n\n" + workflow.FormatSummary(graph)}, nil
+			return ToolResult{Text: err.Error() + seen.From(ctx).Hint(symbol) + "\n\n" + workflow.FormatSummary(graph)}, nil
 		}
 		return ToolResult{}, err
 	}

@@ -25,6 +25,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
+	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	endminworkflow "github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
@@ -285,6 +286,8 @@ type Host struct {
 	// recalling is set while /memory is open.
 	recalling atomic.Bool
 	listener  listener
+	// files is what the session's model saw of the files.
+	files atomic.Pointer[seen.Ledger]
 	// guide is the user's guidance for every model of the session.
 	guide *guidance.Guide
 	// agyCache, cwdOnce and cwdResolved keep paths that tool calls check

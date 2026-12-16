@@ -538,6 +538,7 @@ func (r *Runtime) readFile(req acp.ReadTextFileParams) (acp.ReadTextFileResult, 
 	if len(data) > 0 {
 		content = unsafe.String(unsafe.SliceData(data), len(data))
 	}
+	session.files.Note(path, content)
 	if req.Line != nil || req.Limit != nil {
 		content = sliceLines(content, req.Line, req.Limit)
 	}
@@ -626,6 +627,14 @@ func (r *Runtime) writeTextFile(ctx context.Context, req acp.WriteTextFileParams
 	if !ok || !acp.IsAllowKind(option.Kind) {
 		return fmt.Errorf("%w: %s", ErrPermissionDenied, path)
 	}
+	if current, err := os.ReadFile(path); err == nil {
+		merged, err := session.files.Write(path, req.Path, string(current), req.Content)
+		if err != nil {
+			return err
+		}
+		req.Content = merged.Text
+	}
+	session.files.Note(path, req.Content)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

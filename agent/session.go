@@ -14,7 +14,9 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -61,6 +63,8 @@ type Session struct {
 	id      string
 	cwd     string
 	addDirs []string
+	// files is what the agent saw of them through this program.
+	files *seen.Ledger
 
 	mu           sync.Mutex
 	state        State
@@ -148,6 +152,7 @@ func (r *Runtime) registerSession(ctx context.Context, cwd string, opts SessionO
 		mode:    currentMode(result.Modes),
 		model:   currentModel(result.Models),
 		dead:    make(chan struct{}),
+		files:   seen.New(glossary.Names{Root: cwd}),
 	}
 	r.mu.Lock()
 	if r.closed {

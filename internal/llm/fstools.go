@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/codecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/merge"
+	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"io"
 	"io/fs"
 	"os"
@@ -93,6 +95,15 @@ func editFileTool(w workspace) Tool {
 				return "", errors.New("the old and new strings are identical")
 			}
 			offsets := matchOffsets(content, old)
+			if len(offsets) == 0 && !parsed.ReplaceAll && parsed.ExpectedCount <= 1 {
+				result, err := seen.From(ctx).Edit(resolved, parsed.Path, content, old, replacement)
+				if err == nil {
+					return writeEdit(ctx, resolved, parsed.Path, content, result.Text, crlf, info.Mode().Perm(), nil, result.Note)
+				}
+				if !errors.Is(err, seen.ErrUnknown) {
+					return "", err
+				}
+			}
 			if parsed.ExpectedCount > 0 && len(offsets) != parsed.ExpectedCount {
 				return "", fmt.Errorf("expected %d occurrence(s) of the old string in %s, found %d", parsed.ExpectedCount, parsed.Path, len(offsets))
 			}
@@ -100,7 +111,7 @@ func editFileTool(w workspace) Tool {
 				if lineNo, line, ok := closestLine(content, old); ok {
 					return "", fmt.Errorf("the old string does not occur in %s\nclosest line %d: %s", parsed.Path, lineNo, line)
 				}
-				return "", fmt.Errorf("the old string does not occur in %s", parsed.Path)
+				return "", fmt.Errorf("the old string does not occur in %s%s", parsed.Path, seen.From(ctx).Hint(old))
 			}
 			if len(offsets) > 1 && !parsed.ReplaceAll {
 				numbers := make([]string, 0, min(len(offsets), 10))
@@ -114,17 +125,28 @@ func editFileTool(w workspace) Tool {
 				selected = offsets[:1]
 			}
 			updated, changes := applyEdits(content, old, replacement, selected)
-			diff := formatUnifiedDiff(parsed.Path, content, updated, changes)
-			out := updated
-			if crlf {
-				out = strings.ReplaceAll(updated, "\n", "\r\n")
-			}
-			if err := os.WriteFile(resolved, []byte(out), info.Mode().Perm()); err != nil {
-				return "", err
-			}
-			return diff + fmt.Sprintf("\nreplaced %d occurrence(s)", len(selected)) + codecheck.Note(parsed.Path, content, updated), nil
+			return writeEdit(ctx, resolved, parsed.Path, content, updated, crlf, info.Mode().Perm(), changes, fmt.Sprintf("\nreplaced %d occurrence(s)", len(selected)))
 		},
 	}
+}
+
+// writeEdit writes an edited file, and returns the diff with a note. Without
+// changes it finds them itself.
+func writeEdit(ctx context.Context, path, shown, content, updated string, crlf bool, mode fs.FileMode, changes []editChange, note string) (string, error) {
+	if changes == nil {
+		for _, h := range merge.Lines(content, updated) {
+			changes = append(changes, editChange{h.From, h.FromEnd - 1, h.To, h.ToEnd - 1})
+		}
+	}
+	out := updated
+	if crlf {
+		out = strings.ReplaceAll(updated, "\n", "\r\n")
+	}
+	if err := os.WriteFile(path, []byte(out), mode); err != nil {
+		return "", err
+	}
+	seen.From(ctx).Note(path, updated)
+	return formatUnifiedDiff(shown, content, updated, changes) + note + codecheck.Note(shown, content, updated) + seen.From(ctx).Check(content, updated), nil
 }
 
 // hasCRLF reports whether the file uses Windows line endings. A file counts as
@@ -656,6 +678,9 @@ func grepSearchTool(w workspace) Tool {
 				limitHit = "yes"
 			}
 			footer := fmt.Sprintf("[%d matches in %d files | limit hit: %s | skipped %d large, %d binary | ignored %d]", collector.matches, collector.files, limitHit, collector.large, collector.binary, stats.ignored)
+			if collector.matches == 0 {
+				footer += seen.From(ctx).Hint(parsed.Pattern)
+			}
 			if len(collector.out) == 0 {
 				return footer, nil
 			}
@@ -795,6 +820,7 @@ func readTextTool(w workspace) Tool {
 			if closeErr != nil {
 				return "", closeErr
 			}
+			seen.From(ctx).NoteFile(resolved)
 			return text, nil
 		},
 	}

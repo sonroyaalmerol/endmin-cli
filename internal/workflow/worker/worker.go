@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -154,6 +155,7 @@ func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *ll
 		loop.SystemPrompt += guide.Text(guidance.Audience{Workflow: feed.monitor.workflow, Role: feed.role})
 		loop.Tools = append(loop.Tools, guide.Tool())
 	}
+	loop.SystemPrompt += glossary.Prompt(loop.Workspace)
 	if note := feed.monitor.overNote(feed.role); note != "" {
 		loop.Prompt += "\n\n" + note
 	}

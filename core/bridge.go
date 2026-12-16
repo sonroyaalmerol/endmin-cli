@@ -19,6 +19,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/acp"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"time"
 )
 
@@ -234,6 +235,9 @@ func (b *bridgeHandler) Tools() []coding.MCPTool {
 }
 
 func (b *bridgeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (coding.MCPResult, error) {
+	if ledger := b.host.files.Load(); ledger != nil {
+		ctx = seen.With(ctx, ledger)
+	}
 	result, err := b.call(ctx, name, args, progress)
 	if err != nil {
 		return result, err

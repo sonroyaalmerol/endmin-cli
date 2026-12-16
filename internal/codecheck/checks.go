@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/merge"
 )
 
 // near is how close to a real change a formatter may have moved lines.
@@ -15,17 +16,17 @@ const near = 3
 
 // reformatted finds changes of nothing but white space. Those beside a real
 // change follow from it, and what gofmt demands is nobody's choice.
-func (c *check) reformatted(hunks []hunk, after string) {
+func (c *check) reformatted(hunks []merge.Hunk, after string) {
 	only := make([]bool, len(hunks))
 	for i, h := range hunks {
-		was := squeeze(c.old[h.from:h.fromEnd])
-		only[i] = was != "" && was == squeeze(c.now[h.to:h.toEnd])
+		was := squeeze(c.old[h.From:h.FromEnd])
+		only[i] = was != "" && was == squeeze(c.now[h.To:h.ToEnd])
 	}
 	for i := 1; i < len(hunks); i++ {
-		only[i] = only[i] && (only[i-1] || hunks[i].to-hunks[i-1].toEnd > near)
+		only[i] = only[i] && (only[i-1] || hunks[i].To-hunks[i-1].ToEnd > near)
 	}
 	for i := len(hunks) - 2; i >= 0; i-- {
-		only[i] = only[i] && (only[i+1] || hunks[i+1].to-hunks[i].toEnd > near)
+		only[i] = only[i] && (only[i+1] || hunks[i+1].To-hunks[i].ToEnd > near)
 	}
 	if c.ext == ".go" && slices.Contains(only, true) {
 		if formatted, err := format.Source([]byte(after)); err == nil && string(formatted) == after {
@@ -34,7 +35,7 @@ func (c *check) reformatted(hunks []hunk, after string) {
 	}
 	for i, h := range hunks {
 		if only[i] {
-			c.report(h.to, RuleDiff, "%d line(s) changed only in white space; put them back as they were, unless the project's own formatter did this", h.toEnd-h.to)
+			c.report(h.To, RuleDiff, "%d line(s) changed only in white space; put them back as they were, unless the project's own formatter did this", h.ToEnd-h.To)
 		}
 	}
 }

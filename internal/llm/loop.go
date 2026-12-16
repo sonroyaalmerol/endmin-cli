@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"io"
 	"net"
@@ -168,11 +170,15 @@ type Loop struct {
 	PromptByteBudget int
 
 	emitting sync.Mutex
+
+	// ledger is what this model saw of the files.
+	ledger *seen.Ledger
 }
 
 // prepare builds the tools of the loop, each behind the gate, and the one that
 // submits the report.
 func (l *Loop) prepare() (spec.Schema, map[string]Tool, []ToolSpec, error) {
+	l.ledger = seen.New(glossary.Names{Root: l.Workspace})
 	if l.Client == nil {
 		return spec.Schema{}, nil, nil, ErrNoClient
 	}
@@ -414,6 +420,7 @@ func runCacheKey() string {
 }
 
 func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.Schema, call ToolCall, repairs *int) (spec.StageOutput, bool, string, []Image, error) {
+	ctx = seen.With(ctx, l.ledger)
 	if call.Name == SubmitToolName {
 		output, done, text, err := l.submit(schema, call, repairs)
 		return output, done, text, nil, err

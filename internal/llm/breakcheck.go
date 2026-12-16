@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 )
 
 const GoBreakCheckToolName = "go_break_check"
@@ -65,6 +66,13 @@ func goBreakCheckTool(w workspace) Tool {
 				return "", err
 			}
 			broken, err := applyBreak(original, args.Old, args.New, args.Path)
+			if errors.Is(err, errNoBreak) {
+				if result, stale := seen.From(ctx).Edit(resolved, args.Path, strings.ReplaceAll(string(original), "\r\n", "\n"), args.Old, args.New); stale == nil {
+					broken, err = []byte(result.Text), nil
+				} else if !errors.Is(stale, seen.ErrUnknown) {
+					err = stale
+				}
+			}
 			if err != nil {
 				return "", err
 			}
@@ -107,6 +115,8 @@ func goBreakCheckTool(w workspace) Tool {
 	}
 }
 
+var errNoBreak = errors.New("the old string does not occur")
+
 // applyBreak replaces the single occurrence of old in data, matching on the
 // LF form as edit_file does and keeping a CRLF file CRLF.
 func applyBreak(data []byte, old, replacement, path string) ([]byte, error) {
@@ -117,7 +127,7 @@ func applyBreak(data []byte, old, replacement, path string) ([]byte, error) {
 	switch count := strings.Count(content, old); count {
 	case 1:
 	case 0:
-		return nil, fmt.Errorf("the old string does not occur in %s", path)
+		return nil, fmt.Errorf("%w in %s", errNoBreak, path)
 	default:
 		return nil, fmt.Errorf("the old string occurs %d times in %s; add context so it names one place", count, path)
 	}

@@ -483,7 +483,7 @@ func TestJudgeUsesAConfiguredWorkerModel(t *testing.T) {
 		if !ok || format["type"] != "json_schema" {
 			t.Errorf("response_format = %v, want strict json schema", request["response_format"])
 		}
-		return `{"choices":[{"message":{"role":"assistant","content":"{\"verdict\":\"revise\",\"reason\":\"cite the failing tests\"}"},"finish_reason":"stop"}]}`
+		return `{"choices":[{"message":{"role":"assistant","content":"{\"answers\":[{\"question\":\"verdict\",\"answer\":\"revise\",\"sure\":true,\"reason\":\"cite the failing tests\"}]}"},"finish_reason":"stop"}]}`
 	})
 	t.Setenv("TEST_API_KEY", "env-secret")
 	fx := newFixture(t, func(opts *Options) {

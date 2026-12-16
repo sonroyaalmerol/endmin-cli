@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 )
 
 // Persistent memory injection.
@@ -44,6 +46,8 @@ type memoryTrack struct {
 // resetMemory clears the tracking, which a new session does so a fresh agent
 // receives the block again.
 func (h *Host) resetMemory() {
+	// A new session has seen none of the files.
+	h.files.Store(seen.New(glossary.Names{Root: h.opts.Cwd}))
 	if h.mem == nil {
 		return
 	}
@@ -71,6 +75,7 @@ func (h *Host) memoryBlock(paths []string, mode string) string {
 // withMemory appends the block to a base prompt. The base text stays first so
 // the operator-visible prompt prefix does not move.
 func (h *Host) withMemory(base string, paths []string) string {
+	base += glossary.Prompt(h.opts.Cwd)
 	block := h.memoryBlock(paths, memory.ModeMain)
 	switch {
 	case block == "":

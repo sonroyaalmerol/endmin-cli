@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/merge"
 )
 
 // rulesOf are the rules that a change breaks, in order.
@@ -82,8 +84,8 @@ func TestOnlyChangedLinesCount(t *testing.T) {
 
 func TestDiffOfLargeChanges(t *testing.T) {
 	before, after := strings.Repeat("a\n", 3000), strings.Repeat("b\n", 3000)
-	hunks := diff(before, after)
-	if len(hunks) != 1 || hunks[0] != (hunk{0, 3000, 0, 3000}) {
+	hunks := merge.Lines(before, after)
+	if len(hunks) != 1 || hunks[0] != (merge.Hunk{FromEnd: 3000, ToEnd: 3000}) {
 		t.Fatalf("hunks = %v, want one over everything", hunks)
 	}
 }

@@ -92,9 +92,17 @@ var learnSchema = json.RawMessage(`{"type":"object","additionalProperties":false
 	`"remember":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["scope","category","name","content"],"properties":{"scope":{"type":"string","enum":["user","repo"]},"category":{"type":"string","enum":["` + strings.Join(categoryNames(), `","`) + `"]},"name":{"type":"string"},"content":{"type":"string"}}}},` +
 	`"forget":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["scope","name"],"properties":{"scope":{"type":"string","enum":["user","repo"]},"name":{"type":"string"}}}}}}`)
 
-// cues are how people say something is meant to last. They stand in for a
-// decision model where there is none, so that not every message costs a call.
-var cues = regexp.MustCompile(`(?i)\b(always|never|from now on|in (the )?future|going forward|every time|by default|prefer|remember|don'?t (ever|want|like|use|add|write|touch|do)|do not (ever|want|use|add|write|touch)|stop \w+ing|make sure|should(n'?t| not)? (always|never|only)|i (want|like|hate|expect)|we (use|don'?t|never|always)|instead of)\b`)
+var (
+	// cues are how people say that something is meant to last, also within a
+	// task.
+	cues = regexp.MustCompile(`(?i)\b(always|never|from now on|in (the )?future|going forward|every time|by default|prefer|remember|don'?t|do not|stop \w+ing|make sure|should(n'?t)?|must(n'?t)?|i (want|like|hate|expect|need)|we (use|never|always)|instead|rather|too \w+|looks?|feels?|better|like (this|that|before))\b`)
+	// passing is a question, or a task that says nothing beside it.
+	passing = regexp.MustCompile(`(?is)^\W*((ok(ay)?|yes|yeah|now|then|and|also|please|can you|could you|let'?s)\b\W*)*((what|why|how|when|where|who|which|is|are|does|do|did|can|could|will|was|were)\b|(add|apply|build|bump|change|check|clean|continue|create|debug|delete|deploy|do it|explain|find|finish|fix|go (on|ahead)|implement|install|investigate|list|look|make|merge|move|open|proceed|push|read|redo|refactor|release|remove|rename|restart|retry|revert|review|run|search|show|ssh|start|stop|tell|test|try|undo|update|upgrade|write)\b)`)
+)
+
+// mayLast is the rule that finds what may be worth remembering: all but plain
+// questions and tasks. It finds too much, which the models strike out.
+func mayLast(text string) bool { return cues.MatchString(text) || !passing.MatchString(text) }
 
 // listener keeps what the user said in the turn.
 type listener struct {
@@ -158,15 +166,29 @@ func (h *Host) learnFromTurn() {
 func (h *Host) learn(ctx context.Context, heard []string) error {
 	classifier := llm.NewScopeChecker(h.opts.Models, h)
 	before := h.said.render()
-	var lasting []string
+	var texts, lasting []string
 	for _, text := range heard {
 		text = h.toModel.ToModel(ctx, modelio.Input{Source: "your message", Text: text})
-		keep, err := classifier.Lasting(ctx, before, text)
-		if err != nil {
-			keep = cues.MatchString(text)
+		texts = append(texts, text)
+	}
+	// Without a classifier, the model that writes it down strikes out alone.
+	stands, err := llm.Screen(texts, mayLast, func(found []string) ([]bool, error) {
+		struck := make([]bool, len(found))
+		for i, text := range found {
+			keep, err := classifier.Lasting(ctx, before, text)
+			if err != nil {
+				return nil, err
+			}
+			struck[i] = !keep
 		}
-		if keep {
-			lasting = append(lasting, text)
+		return struck, nil
+	})
+	if err != nil && !errors.Is(err, llm.ErrNoClassifier) {
+		h.log.Warn("memory: the classifier could not check what the user said", "error", err)
+	}
+	for i, ok := range stands {
+		if ok {
+			lasting = append(lasting, texts[i])
 		}
 	}
 	if len(lasting) == 0 {
@@ -202,7 +224,7 @@ func (h *Host) judge(ctx context.Context, classifier *llm.ScopeChecker, before, 
 	}
 	rulings, err := classifier.JudgeMemories(ctx, llm.MemoryCase{Project: h.Cwd(), Before: before, Said: said, Known: known, Categories: categories, Proposed: texts})
 	if err != nil {
-		if !errors.Is(err, llm.ErrNoDecisionModel) {
+		if !errors.Is(err, llm.ErrNoClassifier) {
 			h.log.Warn("memory: the decision model could not check what to remember", "error", err)
 		}
 		return
@@ -257,7 +279,13 @@ func (h *Host) askWhatToKeep(ctx context.Context, before string, lasting []strin
 	var plan learnPlan
 	reply, err := h.writeJSON(ctx, learnSystem, text.String(), learnSchema, func(body string) error {
 		plan = learnPlan{}
-		return json.Unmarshal([]byte(body), &plan)
+		if err := json.Unmarshal([]byte(body), &plan); err != nil {
+			return err
+		}
+		if plan.Remember == nil {
+			return errors.New("the reply does not say what to remember")
+		}
+		return nil
 	})
 	if err != nil {
 		return learnPlan{}, fmt.Errorf("%w (reply %q)", err, base.Clip(reply, 200))

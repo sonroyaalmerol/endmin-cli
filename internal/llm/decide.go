@@ -49,6 +49,8 @@ type DecideAnswer struct {
 	Probabilities map[string]float64
 	Confidence    float64
 	Yes           float64
+	// Reason says why, when that was asked.
+	Reason string
 }
 
 // Decider is a host that can ask decision models.

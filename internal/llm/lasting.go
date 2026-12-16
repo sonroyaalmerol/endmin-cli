@@ -2,21 +2,17 @@ package llm
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
-
-// ErrNoDecisionModel says the classifier role holds no decision model.
-var ErrNoDecisionModel = errors.New("no decision model is configured for the classifier")
 
 // lastingSure is the probability from which a message is worth a closer look.
 // With Clef, plain tasks and questions score below 0.1, and preferences, rules
 // and adjustments above 0.4.
 const lastingSure = 0.2
 
-// Lasting asks the classifier's decision model whether a message of the user
+// Lasting asks the classifier whether a message of the user
 // says something that should outlive the task at hand. before is what was said
 // before it, as an adjustment means nothing on its own.
 func (c *ScopeChecker) Lasting(ctx context.Context, before, message string) (bool, error) {
@@ -24,19 +20,23 @@ func (c *ScopeChecker) Lasting(ctx context.Context, before, message string) (boo
 	if before != "" {
 		state = "The conversation before:\n\n" + before + "\n\n" + state
 	}
-	answers, err := c.decideAny(ctx, state, DecideQuestion{
+	if !c.Cheap() {
+		// It is asked about every message.
+		return false, ErrNoClassifier
+	}
+	answers, err := c.Answer(ctx, Case{State: state, Questions: []DecideQuestion{{
 		Name: "lasting", Type: DecideYesNo,
 		Instructions: "Does the user's message, beside any task it gives, show something the assistant should still know and follow in later sessions?",
 		Yes:          "It states or shows a preference or taste, such as by adjusting or rejecting how something was made; or a standing rule, a correction of how the assistant works, a decision that binds later work, or a fact about the user's systems or setup.",
 		No:           "It only asks a question, gives a task or reports a bug, pastes output or an error, or answers about the task at hand.",
-	})
+	}}})
 	if err != nil {
 		return false, err
 	}
 	return answers[0].Yes >= lastingSure, nil
 }
 
-// MemoryRuling is what the decision model says of a proposed memory.
+// MemoryRuling is what the classifier says of a proposed memory.
 type MemoryRuling struct {
 	// Keep and Known are the probabilities that it is worth keeping, and that
 	// the existing memories say it already.
@@ -57,7 +57,7 @@ type MemoryCase struct {
 	Proposed   []string
 }
 
-// JudgeMemories has the decision model check what another model wants to
+// JudgeMemories has the classifier check what another model wants to
 // remember: whether it is worth it and new, and where it belongs.
 func (c *ScopeChecker) JudgeMemories(ctx context.Context, m MemoryCase) ([]MemoryRuling, error) {
 	var state base.TextBuffer
@@ -100,7 +100,7 @@ func (c *ScopeChecker) JudgeMemories(ctx context.Context, m MemoryCase) ([]Memor
 			Instructions: fmt.Sprintf("What is note %d about?", n),
 		})
 	}
-	answers, err := c.decideAny(ctx, state.String(), questions...)
+	answers, err := c.Answer(ctx, Case{State: state.String(), Questions: questions})
 	if err != nil {
 		return nil, err
 	}
@@ -110,25 +110,4 @@ func (c *ScopeChecker) JudgeMemories(ctx context.Context, m MemoryCase) ([]Memor
 		out[i] = MemoryRuling{Keep: a[0].Yes, Known: a[1].Yes, User: a[2].Choice == "user", Category: a[3].Choice}
 	}
 	return out, nil
-}
-
-// decideAny asks the first decision model of the classifier that answers.
-func (c *ScopeChecker) decideAny(ctx context.Context, state string, questions ...DecideQuestion) ([]DecideAnswer, error) {
-	err := ErrNoDecisionModel
-	for _, model := range c.list() {
-		if !IsDecisionModel(model) {
-			continue
-		}
-		var answers []DecideAnswer
-		if answers, err = c.decideWithin(ctx, model, state, questions); err == nil {
-			return answers, nil
-		}
-	}
-	return nil, err
-}
-
-func (c *ScopeChecker) decideWithin(ctx context.Context, model, state string, questions []DecideQuestion) ([]DecideAnswer, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout())
-	defer cancel()
-	return c.decide(ctx, model, state, questions...)
 }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/codecheck"
+	"github.com/sonroyaalmerol/endmin-cli/internal/seen"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
 
@@ -305,10 +306,17 @@ func writeTool(w workspace) Tool {
 			if err := os.MkdirAll(filepath.Dir(resolved), 0o755); err != nil {
 				return "", err
 			}
-			if err := os.WriteFile(resolved, []byte(parsed.Content), 0o644); err != nil {
+			ledger := seen.From(ctx)
+			result, err := ledger.Write(resolved, parsed.Path, string(before), parsed.Content)
+			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("wrote %s (%d bytes)", parsed.Path, len(parsed.Content)) + codecheck.Note(parsed.Path, string(before), parsed.Content), nil
+			content, note := result.Text, result.Note
+			if err := os.WriteFile(resolved, []byte(content), 0o644); err != nil {
+				return "", err
+			}
+			ledger.Note(resolved, content)
+			return fmt.Sprintf("wrote %s (%d bytes)", parsed.Path, len(content)) + note + codecheck.Note(parsed.Path, string(before), content) + ledger.Check(string(before), content), nil
 		},
 	}
 }
@@ -494,7 +502,6 @@ func bashReport(result base.RunResult) string {
 }
 
 const (
-	judgeMaxTokens   = 300
 	judgeTaskChars   = 2000
 	judgeOutputChars = 6000
 	judgeRetention   = "short"
@@ -506,22 +513,12 @@ const (
 	promptEllipsis  = "\n...\n"
 )
 
-const ScopeSystemPrompt = `You judge whether the saved output of one stage of a staged engineering workflow conforms to the stage contract and fits the task. Do not rewrite the output.
-The stage contract names what the stage must produce; the recorded outcome says how the stage ended.
-Reply with exactly one verdict from this closed set:
-accept: the output conforms to the stage contract and fits the task; the stage's recorded outcome decides what happens next.
-revise: the output does not conform to the stage contract or does not fit the task; the same stage must be redone and the reason states what to fix.
-recover: the premise is wrong, so the work must restart from research; the reason states why.
-halt: the work cannot continue; the reason states the blocker.
-Reply JSON only: {"verdict":"accept|revise|recover|halt","reason":"<at most 280 characters>"}`
+const judgeAbout = `You judge whether the saved output of one stage of a staged engineering workflow conforms to the stage contract and fits the task. Do not rewrite the output.
+The stage contract names what the stage must produce; the recorded outcome says how the stage ended and decides what happens after an output that is accepted.
+The reason of a revision states what to fix, that of a recovery why the premise is wrong, and that of a halt what blocks the work.`
 
-const ScopeTurnSystemPrompt = `You judge whether the agent of one stage of a staged engineering workflow is still working inside its stage contract. The contract names the work this stage allows and the artifact it saves; the activity summary lists the agent's recent tool calls.
-Drift is work that belongs to another stage: Research, Design or Plan editing project source files, or Execute redesigning or replanning instead of carrying out the plan. Reading, searching, listing and read-only checks are never drift.
-Reply JSON only: {"inScope":true|false,"reason":"<at most 280 characters>"}. Use inScope false only for drift, and then the reason names the work the agent left.`
-
-const verdictSchema = `{"type":"object","additionalProperties":false,"required":["verdict","reason"],"properties":{"verdict":{"type":"string","enum":["accept","revise","recover","halt"]},"reason":{"type":"string","minLength":1,"maxLength":280}}}`
-
-const turnSchema = `{"type":"object","additionalProperties":false,"required":["inScope","reason"],"properties":{"inScope":{"type":"boolean"},"reason":{"type":"string","minLength":1,"maxLength":280}}}`
+const turnAbout = `You judge whether the agent of one stage of a staged engineering workflow is still working inside its stage contract. The contract names the work this stage allows and the artifact it saves; the activity summary lists the agent's recent tool calls.
+Drift is work that belongs to another stage: Research, Design or Plan editing project source files, or Execute redesigning or replanning instead of carrying out the plan. Reading, searching, listing and read-only checks are never drift. The reason of a drift names the work the agent left.`
 
 func content(task string, o spec.StageOutput) string {
 	parts := []string{

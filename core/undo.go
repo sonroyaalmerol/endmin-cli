@@ -14,6 +14,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/snapshots"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossaries"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -133,7 +134,7 @@ func (h *Host) watchChanges(ctx context.Context, tool string, args json.RawMessa
 			return func() {}
 		}
 		file = named.Path
-	case "", llm.BashToolName, llm.GoCheckToolName, coding.ToolWorkflowCheck:
+	case "", glossaries.Name, llm.BashToolName, llm.GoCheckToolName, coding.ToolWorkflowCheck:
 	default:
 		return func() {}
 	}

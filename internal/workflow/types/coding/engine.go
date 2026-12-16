@@ -14,16 +14,19 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/glossary"
 	"github.com/sonroyaalmerol/endmin-cli/internal/guidance"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossaries"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memories"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
@@ -165,6 +168,14 @@ func projectRoot(host spec.Host) string {
 func browserDir(agentDir string) string { return filepath.Join(agentDir, "playwright") }
 
 // ScreenshotDir is where the browser tool saves what it showed the model.
+// asker is the user, when there is one to ask.
+func (e *Engine) asker() risk.Asker {
+	if !e.host.HasUI() {
+		return nil
+	}
+	return e.host
+}
+
 func ScreenshotDir(agentDir string) string { return browser.ScreenshotDir(browserDir(agentDir)) }
 
 func Describe(models spec.ModelConfig) Description {
@@ -215,6 +226,8 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		return result, err
 	case ToolWorkflowEvidence:
 		return e.workflowEvidence(ctx, params)
+	case glossaries.Name:
+		return glossaries.Run(ctx, glossaries.Deps{Root: glossary.Root(projectRoot(e.host)), Env: e.cfg.Env, Judge: llm.NewScopeChecker(e.cfg.Models, e.host), Asker: e.asker()}, params, onUpdate)
 	case design.Name:
 		text, images, err := e.studio.Tool().Call(ctx, params)
 		if err != nil {
@@ -552,20 +565,20 @@ func StageTools(stage int) []string {
 		wanted := []string{"read", "read_file", ToolMemoryRead, ToolMemoryWrite, ToolDiscoverWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
 		wanted = append(wanted, ResearchListTools...)
 		wanted = append(wanted, ResearchWebTools...)
-		return append(wanted, browser.Name)
+		return append(wanted, browser.Name, glossaries.Name)
 	case workflow.StageDesign, workflow.StagePlan:
 		wanted := []string{"read", "read_file", ToolMemoryRead, ToolMemoryWrite, llm.GitInspectToolName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
 		wanted = append(wanted, ResearchListTools...)
-		return append(wanted, browser.Name, design.Name)
+		return append(wanted, browser.Name, design.Name, glossaries.Name)
 	case workflow.StageExecute:
-		return []string{"bash", ToolMemoryRead, ToolMemoryWrite, llm.GitInspectToolName, llm.GoCheckToolName, "read", "read_file", "glob_files", "grep_search", "ls", "grep", "find", ToolImplementWorkerName, ToolRefineWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, browser.Name, design.Name}
+		return []string{"bash", ToolMemoryRead, ToolMemoryWrite, llm.GitInspectToolName, llm.GoCheckToolName, "read", "read_file", "glob_files", "grep_search", "ls", "grep", "find", ToolImplementWorkerName, ToolRefineWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, browser.Name, design.Name, glossaries.Name}
 	}
 	return nil
 }
 
-var exposedToolNames = []string{browser.Name, design.Name, ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolRefineWorkerName}
+var exposedToolNames = []string{browser.Name, design.Name, glossaries.Name, ToolWorkflowStart, ToolWorkflowControl, ToolWorkflowHandoff, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolWorkflowCheck, ToolWorkflowEvidence, ToolMemoryRead, ToolMemoryWrite, ToolGetSymbols, ToolCodeSymbols, ToolCodeDefinition, ToolCodeCallers, ToolCodeCallees, ToolCodeImpact, ToolDiscoverWorkerName, ToolImplementWorkerName, ToolRefineWorkerName}
 
-var ownToolNames = []string{browser.Name, design.Name, ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
+var ownToolNames = []string{browser.Name, design.Name, glossaries.Name, ToolMemoryRead, ToolMemoryWrite, ToolImplementWorkerName, ToolRefineWorkerName, "workflow_handoff", "workflow_control", "workflow_read", ToolWorkflowHandoffRead, "workflow_ls", "workflow_grep", "workflow_check", "workflow_evidence", "get_symbols", "code_symbols", "code_definition", "code_callers", "code_callees", "code_impact", ToolDiscoverWorkerName, "workflow_start"}
 
 func ownTool(name string) (string, bool) {
 	if slices.Contains(exposedToolNames, name) {
@@ -798,6 +811,7 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 			DefaultActive: inactive(),
 			Parameters:    json.RawMessage(schemaWorkflowEvidence),
 		},
+		glossaries.Spec(),
 		{
 			Name:          ToolMemoryRead,
 			ExecutionMode: adapter.ExecutionParallel,
