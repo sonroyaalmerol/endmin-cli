@@ -21,6 +21,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
@@ -125,7 +126,26 @@ func (c *Core) tidy(ctx context.Context, now time.Time) (housekeep.Freed, error)
 	snapshotsErr := snapshots.Tidy(ctx, dir, c.env(), now, keepLogs, keepHistory)
 	unused, unusedErr := c.removeUnusedSessions(ctx)
 	freed.Removed += unused
-	return freed, errors.Join(err, sessionsErr, runsErr, snapshotsErr, unusedErr)
+	backupsErr := c.tidyBackups(ctx, now)
+	return freed, errors.Join(err, sessionsErr, runsErr, snapshotsErr, unusedErr, backupsErr)
+}
+
+// tidyBackups keeps the backups of ops within their limits, also when no
+// change was made for a while.
+func (c *Core) tidyBackups(ctx context.Context, now time.Time) error {
+	name := c.setting(backups.Setting)
+	if name == "" {
+		name = backups.DefaultRepository(c.opts.agentDir)
+	}
+	setting := c.setting
+	if c.opts.settings == nil {
+		setting = nil
+	}
+	done, err := backups.TidyLocal(ctx, name, backups.PolicyFrom(setting), now)
+	if done.Forgotten+done.Packs+done.Repacked > 0 {
+		c.opts.logger.Info("tidy backups", "result", done.String())
+	}
+	return err
 }
 
 func tidyRuns(agentDir string, now time.Time, keep time.Duration) (removed int, err error) {

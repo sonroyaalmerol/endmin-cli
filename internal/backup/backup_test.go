@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -139,17 +140,29 @@ func TestABackupComesBackAsItWas(t *testing.T) {
 // restic is the real program, when it is there, to show that both read what
 // the other writes.
 func restic(t *testing.T) func(args ...string) string {
+	run := resticOrSkip(t)
+	if run == nil {
+		t.Skip("restic is not installed; set RESTIC to its path")
+	}
+	return run
+}
+
+// resticOrSkip is nil without restic.
+func resticOrSkip(t *testing.T) func(args ...string) string {
 	binary := os.Getenv("RESTIC")
 	if binary == "" {
 		var err error
 		if binary, err = exec.LookPath("restic"); err != nil {
-			t.Skip("restic is not installed; set RESTIC to its path")
+			return nil
 		}
 	}
 	return func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command(binary, append([]string{"--no-cache", "--quiet"}, args...)...)
-		cmd.Env = append(os.Environ(), "RESTIC_PASSWORD="+password)
+		cmd.Env = os.Environ()
+		if !slices.Contains(args, "--insecure-no-password") {
+			cmd.Env = append(cmd.Env, "RESTIC_PASSWORD="+password)
+		}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("restic %s: %v\n%s", strings.Join(args, " "), err, out)

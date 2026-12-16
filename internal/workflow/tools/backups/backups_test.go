@@ -171,3 +171,22 @@ func TestARepositoryWithAPasswordIsOpenedWithTheOneTheUserTypes(t *testing.T) {
 		t.Fatalf("a relative repository = %q", text)
 	}
 }
+
+func TestKeepingFilesNeverLetsTheBackupsGrowWithoutEnd(t *testing.T) {
+	src := t.TempDir()
+	conf := filepath.Join(src, "app.conf")
+	settings := map[string]string{backups.SettingKeepAll: "0s", backups.SettingKeepDaily: "0s"}
+	keeper := backups.NewKeeper(backups.Deps{Default: filepath.Join(t.TempDir(), "backups"), Setting: func(key string) string { return settings[key] }})
+	for i := range 5 {
+		if err := os.WriteFile(conf, []byte(strings.Repeat("x", i+1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := keeper.Keep(t.Context(), remote.Target{}, remote.Sh, "echo y > "+conf, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text, failed := call(t, keeper, map[string]any{"action": "snapshots"})
+	if failed || strings.Count(text, "\n")+1 != 2 {
+		t.Fatalf("snapshots after five changes = %q; want the first and the newest", text)
+	}
+}

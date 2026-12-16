@@ -100,7 +100,7 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		sshConfig = filepath.Join(home, ".ssh", "config")
 	}
 	kit := opstools.New(opstools.Deps{Exec: executor, SSHConfig: sshConfig, Cache: filepath.Join(checkoutRoot(deps.AgentDir), ".charts")})
-	keeper := backups.NewKeeper(backups.Deps{Exec: executor, Vault: deps.Vault, Approver: approver(deps), Repository: setting(deps, backups.Setting), Default: backupsDefault(deps.AgentDir)})
+	keeper := backups.NewKeeper(backups.Deps{Exec: executor, Vault: deps.Vault, Approver: approver(deps), Repository: setting(deps, backups.Setting), Default: backups.DefaultRepository(deps.AgentDir), Setting: deps.Setting})
 	plans := changeplan.Deps{Exec: executor, Consulted: kit.Consulted, Keeper: keeper}
 	if deps.AgentDir != "" {
 		plans.AuditDir = filepath.Join(deps.AgentDir, "ops-logs")
@@ -137,17 +137,6 @@ func setting(deps adapter.Deps, key string) func() string {
 		}
 		return deps.Setting(key)
 	}
-}
-
-// backupsDefault is where backups go unless the user says otherwise.
-func backupsDefault(agentDir string) string {
-	if agentDir == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, ".endmin-cli", "backups")
-		}
-		return filepath.Join(os.TempDir(), "endmin-backups")
-	}
-	return filepath.Join(agentDir, "backups")
 }
 
 // checkoutRoot is where GitOps checkouts are kept: under the agent

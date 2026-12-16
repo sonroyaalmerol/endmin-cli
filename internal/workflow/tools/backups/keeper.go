@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/pkg/sftp"
 
@@ -40,6 +42,74 @@ type Deps struct {
 	Repository func() string
 	// Default is the repository when none is set.
 	Default string
+	// Setting reads the settings of retention; nil uses the defaults.
+	Setting func(key string) string
+}
+
+// The settings of retention, and their defaults.
+const (
+	SettingKeepAll   = "backup.keep_all"
+	SettingKeepDaily = "backup.keep_daily"
+	SettingMaxMB     = "backup.max_mb"
+
+	defaultKeepAll   = 7 * 24 * time.Hour
+	defaultKeepDaily = 30 * 24 * time.Hour
+	defaultMaxMB     = 2048
+)
+
+// PolicyFrom reads the policy from settings; nil, empty or bad values are the
+// defaults.
+func PolicyFrom(setting func(string) string) backup.Policy {
+	policy := backup.Policy{KeepAll: defaultKeepAll, KeepDaily: defaultKeepDaily, MaxBytes: defaultMaxMB << 20}
+	if setting == nil {
+		return policy
+	}
+	if d, err := time.ParseDuration(setting(SettingKeepAll)); err == nil && d >= 0 {
+		policy.KeepAll = d
+	}
+	if d, err := time.ParseDuration(setting(SettingKeepDaily)); err == nil && d >= 0 {
+		policy.KeepDaily = d
+	}
+	if mb, err := strconv.ParseUint(setting(SettingMaxMB), 10, 32); err == nil {
+		policy.MaxBytes = mb << 20
+	}
+	return policy
+}
+
+// DefaultRepository is where backups go unless the setting names a place.
+func DefaultRepository(agentDir string) string {
+	if agentDir == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, ".endmin-cli", "backups")
+		}
+		return filepath.Join(os.TempDir(), "endmin-backups")
+	}
+	return filepath.Join(agentDir, "backups")
+}
+
+// TidyLocal tidies the repository name names when it is a folder here that
+// exists and has no password; others are left for when they are used.
+func TidyLocal(ctx context.Context, name string, policy backup.Policy, now time.Time) (backup.Tidied, error) {
+	if sftpForm.MatchString(name) || !filepath.IsAbs(name) {
+		return backup.Tidied{}, nil
+	}
+	fsys := &backup.Local{}
+	root := filepath.ToSlash(name)
+	if exists, err := backup.Exists(fsys, root); err != nil || !exists {
+		return backup.Tidied{}, err
+	}
+	repo, err := backup.Open(ctx, fsys, root, "")
+	if errors.Is(err, backup.ErrPassword) {
+		return backup.Tidied{}, nil
+	}
+	if err != nil {
+		return backup.Tidied{}, err
+	}
+	done, err := repo.Tidy(ctx, policy, now)
+	if errors.Is(err, backup.ErrBusy) {
+		err = nil
+	}
+	return done, errors.Join(err, repo.Close())
 }
 
 // Keeper keeps files before the harness changes them, in a repository of its
@@ -280,6 +350,10 @@ func (k *Keeper) Keep(ctx context.Context, target remote.Target, dialect remote.
 		return kept, err
 	}
 	kept.Snapshot, kept.Skipped = result.Snapshot.ID.String(), result.Skipped
+	// Every backup may let an older one go; the repository never only grows.
+	if _, err := repo.Tidy(ctx, PolicyFrom(k.deps.Setting), time.Now()); err != nil && !errors.Is(err, backup.ErrBusy) {
+		kept.Skipped = append(kept.Skipped, "tidying the backups: "+err.Error())
+	}
 	return kept, nil
 }
 

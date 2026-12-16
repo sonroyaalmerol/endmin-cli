@@ -135,6 +135,28 @@ func (r *Repository) saveBlob(ctx context.Context, kind BlobType, plain []byte) 
 	return id, true, nil
 }
 
+// addSealed puts a blob that is sealed already into a pack.
+func (r *Repository) addSealed(ctx context.Context, blob indexBlob, sealed []byte) error {
+	r.mu.Lock()
+	p := r.packing[blob.Type]
+	if p == nil {
+		p = &packer{data: r.spare[blob.Type][:0]}
+		r.packing[blob.Type] = p
+	}
+	blob.Offset = uint32(len(p.data))
+	p.data = append(p.data, sealed...)
+	p.blobs = append(p.blobs, blob)
+	full := len(p.data) >= targetPackSize
+	if full {
+		r.packing[blob.Type] = nil
+	}
+	r.mu.Unlock()
+	if full {
+		return r.writePack(ctx, blob.Type, p)
+	}
+	return nil
+}
+
 // writePack writes the blobs, then the encrypted header and its length.
 func (r *Repository) writePack(ctx context.Context, kind BlobType, p *packer) error {
 	header := make([]byte, 0, len(p.blobs)*(1+4+4+len(ID{})))
@@ -174,6 +196,22 @@ func (r *Repository) writePack(ctx context.Context, kind BlobType, p *packer) er
 // flush writes the packs that are not full yet, and an index of all packs
 // written since the last.
 func (r *Repository) flush(ctx context.Context) error {
+	if err := r.flushPacks(ctx); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	written := r.written
+	r.written = nil
+	r.mu.Unlock()
+	if len(written) == 0 {
+		return nil
+	}
+	_, err := r.saveJSON(ctx, indexDir, indexFile{Packs: written})
+	return err
+}
+
+// flushPacks writes the packs that are not full yet.
+func (r *Repository) flushPacks(ctx context.Context) error {
 	r.mu.Lock()
 	pending := r.packing
 	r.packing = [2]*packer{}
@@ -185,15 +223,7 @@ func (r *Repository) flush(ctx context.Context) error {
 			}
 		}
 	}
-	r.mu.Lock()
-	written := r.written
-	r.written = nil
-	r.mu.Unlock()
-	if len(written) == 0 {
-		return nil
-	}
-	_, err := r.saveJSON(ctx, indexDir, indexFile{Packs: written})
-	return err
+	return nil
 }
 
 type indexFile struct {
