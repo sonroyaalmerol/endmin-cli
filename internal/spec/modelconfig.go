@@ -570,6 +570,8 @@ func (c ModelConfig) Validate() error {
 			case err != nil:
 			case IsAntigravity(key) && !r.Spec().Antigravity:
 				err = fmt.Errorf("antigravity models are not allowed for %s", r)
+			case IsDecisionModel(key) && r != Classifier:
+				err = fmt.Errorf("a decision model writes no text, so it can only be the classifier, not the %s", r)
 			case seen[key]:
 				err = errors.New("duplicate entry")
 			}
@@ -778,7 +780,7 @@ var roleSpecs = []RoleSpec{
 	{Role: NetworkTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Label: "Network technician", Hint: "Does ops work on firewalls and routers."},
 	{Role: KubernetesTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Label: "Kubernetes technician", Hint: "Does ops work on clusters, plain or run with Helm, Argo CD or Flux."},
 	{Role: Compactor, Replaceable: true, Inherits: Primary, Label: "Compactor", Hint: "Summarizes long runs when the context fills up."},
-	{Role: Classifier, Replaceable: true, Inherits: Reviewer, Label: "Classifier", Hint: "Picks the workflow for a request and checks that a turn stays in scope."},
+	{Role: Classifier, Replaceable: true, Inherits: Reviewer, Label: "Classifier", Hint: "Picks the workflow for a request, checks that a turn stays in scope, and screens strings that look like secrets. Decision models such as ollama-cloud/clef fit it best."},
 	{Role: Vision, Replaceable: true, Label: "Vision", Hint: "Describes images, with what the conversation needs from each, for models that cannot see them."},
 }
 
@@ -1004,4 +1006,15 @@ func agyTail(stderr string) string {
 		last = string(runes[:agyDiagnostic])
 	}
 	return ": " + last
+}
+
+// decisionModels answer questions with probabilities and write no text,
+// such as Clef. A name may carry a tag, as clef:cloud.
+var decisionModels = []string{"clef", "clef-flash", "nimble", "tev", "tev1"}
+
+// IsDecisionModel says whether a model, named provider/id, only decides.
+func IsDecisionModel(key string) bool {
+	_, id, _ := strings.Cut(key, "/")
+	name, _, _ := strings.Cut(id, ":")
+	return slices.Contains(decisionModels, strings.ToLower(name))
 }

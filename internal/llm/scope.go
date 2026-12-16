@@ -202,11 +202,17 @@ func (c *ScopeChecker) warn() {
 }
 
 func (c *ScopeChecker) judge(ctx context.Context, model, task string, o spec.StageOutput) (spec.Verdict, string, error) {
+	if IsDecisionModel(model) {
+		return c.judgeDecided(ctx, model, task, o)
+	}
 	req := c.request(model, ScopeSystemPrompt, content(task, o), verdictSchemaName, verdictSchema)
 	return exchange(c, ctx, req, ScopeVerdictTool, verdictToolDescription, judgeRepairFmt, parseVerdict)
 }
 
 func (c *ScopeChecker) check(ctx context.Context, model, stage, contract, summary string) (bool, string, error) {
+	if IsDecisionModel(model) {
+		return c.checkDecided(ctx, model, stage, contract, summary)
+	}
 	req := c.request(model, ScopeTurnSystemPrompt, turnContent(stage, contract, summary), scopeSchemaName, turnSchema)
 	return exchange(c, ctx, req, ScopeTool, scopeToolDescription, scopeRepairFmt, parseTurn)
 }

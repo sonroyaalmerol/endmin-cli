@@ -361,6 +361,10 @@ func (v *Keeper) screen(ctx context.Context, source, text string, ask bool) stri
 	if text == "" {
 		return text
 	}
+	// The classifier's own question hides what it must and asks nothing.
+	if ctx.Value(classifying{}) != nil {
+		ask = false
+	}
 	key := v.textKey(source, text)
 	v.mu.RLock()
 	_, clean := v.clean[key]
@@ -491,14 +495,20 @@ func (v *Keeper) settle(ctx context.Context, source, text string, findings []sca
 		}
 		if entry.decided == nil {
 			entry.decided = make(chan struct{})
-			mine = append(mine, question{entry: entry, kind: findings[i].Kind, line: lineAround(text, findings[i])})
+			mine = append(mine, question{entry: entry, kind: findings[i].Kind, line: lineAround(text, findings[i]), guessed: findings[i].Guessed, finding: findings[i]})
 		}
 		if !slices.Contains(waits, entry.decided) {
 			waits = append(waits, entry.decided)
 		}
 	}
 	v.mu.Unlock()
-	if len(mine) > 0 && !v.operator.Go(func(ctx context.Context) { v.askAbout(ctx, source, mine) }) {
+	// The window redacts, which takes mu.
+	for i := range mine {
+		if mine[i].guessed {
+			mine[i].window = v.window(text, mine[i].finding)
+		}
+	}
+	if len(mine) > 0 && !v.operator.Go(func(ctx context.Context) { v.askAbout(ctx, source, v.filter(ctx, source, mine)) }) {
 		return
 	}
 	for _, wait := range waits {
@@ -515,6 +525,11 @@ type question struct {
 	entry *secretEntry
 	kind  string
 	line  string
+	// guessed and window are for the classifier: whether only its name made
+	// the string a suspect, and the text around it with it masked.
+	guessed bool
+	window  string
+	finding scan.Finding
 }
 
 // askAbout shows the questions, a few strings at a time. Closing a question
@@ -561,6 +576,12 @@ func (q question) describe() string {
 }
 
 func (v *Keeper) decide(answer verdict, questions ...question) {
+	v.decideFor(answer, true, questions...)
+}
+
+// decideFor settles questions; remember keeps a "no" for later sessions,
+// which only the user's own answer does.
+func (v *Keeper) decideFor(answer verdict, remember bool, questions ...question) {
 	v.mu.Lock()
 	for _, q := range questions {
 		if q.entry.verdict == undecided {
@@ -570,7 +591,7 @@ func (v *Keeper) decide(answer verdict, questions ...question) {
 	}
 	v.changed()
 	v.mu.Unlock()
-	if answer == notSecret {
+	if answer == notSecret && remember {
 		values := make([]string, 0, len(questions))
 		for _, q := range questions {
 			values = append(values, q.entry.value)

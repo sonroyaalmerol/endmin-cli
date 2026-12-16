@@ -105,7 +105,7 @@ Ask about a server, a network device or a Kubernetes cluster and endmin works on
 
 ## Secrets
 
-Passwords, tokens and keys are replaced with placeholders before a model reads anything. If a string only looks like a secret, endmin asks you. When a password is needed, you type it into a masked prompt and the model never sees it.
+Passwords, tokens and keys are replaced with placeholders before a model reads anything. A string that only looks like a secret because of its name, such as `password: …`, goes to the classifier model first. It sees the lines around the string with the string masked, never the string itself, and lets through what is plainly no secret: references, placeholders, settings, hashes. Whatever it calls a secret, or isn't sure about, you're asked about. Keys in a known format are always hidden and asked about. Decision models such as Clef on Ollama Cloud (`ollama-cloud/clef`) suit the classifier role best: they also pick the workflow, check that a stage stays in scope and judge stage outputs. When a password is needed, you type it into a masked prompt and the model never sees it.
 
 One limit: a random string with nothing nearby to say what it is may not be recognized.
 

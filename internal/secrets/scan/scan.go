@@ -28,6 +28,9 @@ type Finding struct {
 	// Name is a short identifier for it: "github_token", or the name it was
 	// assigned to, such as "db_password".
 	Name string
+	// Guessed is set when only the name it was assigned to makes it look
+	// like a secret, not a format of its own.
+	Guessed bool
 }
 
 // rule is a format that is recognisable by itself. The value is group 1.
@@ -99,6 +102,9 @@ var plainWords = map[string]bool{
 	"basic": true, "unset": true, "empty": true, "unknown": true, "missing": true, "invalid": true, "prompt": true, "plain": true, "text": true,
 }
 
+// assignedKind starts the kind of a value that is a suspect for its name.
+const assignedKind = "value of "
+
 // Scan returns the suspected secrets in text, in order and without overlaps.
 // source says where the text came from; a file name in it tells code, where
 // unquoted words are identifiers, from configuration.
@@ -107,7 +113,7 @@ func Scan(source, text string) []Finding {
 	add := func(start, end int, kind, name string) {
 		// The placeholder of a secret already hidden reads like secret:name.
 		if start >= 0 && end > start && !strings.HasSuffix(text[:start], "{{secret:") {
-			found = append(found, Finding{Value: text[start:end], Start: start, End: end, Kind: kind, Name: name})
+			found = append(found, Finding{Value: text[start:end], Start: start, End: end, Kind: kind, Name: name, Guessed: strings.HasPrefix(kind, assignedKind)})
 		}
 	}
 	match := func(r *rule, from, to int) {
@@ -143,25 +149,25 @@ func Scan(source, text string) []Finding {
 				start, end = m[6], m[7]
 			}
 			if name := line[m[2]:m[3]]; plausible(name, line[start:end], true, code) {
-				add(from+start, from+end, "value of "+name, Identifier(name))
+				add(from+start, from+end, assignedKind+name, Identifier(name))
 			}
 		}
 		if !code {
 			for _, m := range inline.FindAllStringSubmatchIndex(line, -1) {
 				start, end := m[4], m[4]+len(strings.TrimRight(line[m[4]:m[5]], ".:"))
 				if name := line[m[2]:m[3]]; mixed(line[start:end]) && plausible(name, line[start:end], false, false) {
-					add(from+start, from+end, "value of "+name, Identifier(name))
+					add(from+start, from+end, assignedKind+name, Identifier(name))
 				}
 			}
 			if m := bare.FindStringSubmatchIndex(line); m != nil {
 				if name := line[m[2]:m[3]]; plausible(name, line[m[4]:m[5]], false, false) {
-					add(from+m[4], from+m[5], "value of "+name, Identifier(name))
+					add(from+m[4], from+m[5], assignedKind+name, Identifier(name))
 				}
 			}
 		}
 		for _, m := range tag.FindAllStringSubmatchIndex(line, -1) {
 			if name := line[m[2]:m[3]]; plausible(name, line[m[4]:m[5]], true, false) {
-				add(from+m[4], from+m[5], "value of "+name, Identifier(name))
+				add(from+m[4], from+m[5], assignedKind+name, Identifier(name))
 			}
 		}
 	}

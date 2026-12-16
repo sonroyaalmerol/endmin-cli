@@ -53,20 +53,19 @@ func (e *Engine) MemoryConsolidator() memory.Consolidator {
 	if e == nil || e.host == nil {
 		return nil
 	}
-	chain := e.cfg.Models.Chain(spec.Compactor)
-	if len(chain) == 0 {
-		chain = e.cfg.Models.Chain(spec.Classifier)
-	}
-	if len(chain) == 0 {
-		chain = e.cfg.Models.Chain(spec.Reviewer)
-	}
-	models := make([]string, 0, len(chain))
-	for _, key := range chain {
-		if strings.TrimSpace(key) == "" || spec.IsAntigravity(key) || spec.IsPattern(key) {
-			// A driver model cannot be called through the provider client.
-			continue
+	var models []string
+	for _, role := range []spec.Role{spec.Compactor, spec.Classifier, spec.Reviewer} {
+		for _, key := range e.cfg.Models.Chain(role) {
+			// A driver model cannot be called through the provider client, and
+			// a decision model writes no text.
+			if strings.TrimSpace(key) == "" || spec.IsAntigravity(key) || spec.IsPattern(key) || spec.IsDecisionModel(key) {
+				continue
+			}
+			models = append(models, key)
 		}
-		models = append(models, key)
+		if len(models) > 0 {
+			break
+		}
 	}
 	if len(models) == 0 {
 		return nil

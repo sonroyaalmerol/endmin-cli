@@ -72,7 +72,14 @@ func (c *ScopeChecker) Route(ctx context.Context, task, current string, choices 
 		Try: func(model string) error {
 			req := c.request(model, RouteSystemPrompt, content, routeSchemaName, schema)
 			return c.ask(ctx, func(ctx context.Context) error {
-				got, gotReason, err := exchange(c, ctx, req, routeTool, routeToolDescription, routeRepairFmt, parseRoute(names))
+				var got routePick
+				var gotReason string
+				var err error
+				if IsDecisionModel(model) {
+					got, gotReason, err = c.routeDecided(ctx, model, task, current, choices)
+				} else {
+					got, gotReason, err = exchange(c, ctx, req, routeTool, routeToolDescription, routeRepairFmt, parseRoute(names))
+				}
 				if err == nil && got.confident {
 					pick, reason = got.name, gotReason
 				}

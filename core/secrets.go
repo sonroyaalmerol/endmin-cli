@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
@@ -44,6 +45,24 @@ func (o operator) AskSecret(ctx context.Context, title string) (string, bool) {
 		return uiRequest{RequestID: id, Kind: "secret", Title: title}
 	})
 	return answer.value, ok && answer.ok
+}
+
+// ClassifySecrets has the classifier model rule out flagged strings that are
+// plainly no secret. It sees what is around them, never the strings.
+func (o operator) ClassifySecrets(ctx context.Context, cases []secrets.Case) ([]secrets.Ruling, error) {
+	asked := make([]llm.SecretCase, len(cases))
+	for i, c := range cases {
+		asked[i] = llm.SecretCase{ID: c.ID, Kind: c.Kind, Source: c.Source, Looks: c.Looks, Context: c.Context}
+	}
+	answers, err := llm.NewScopeChecker(o.opts.Models, o.Host).Secrets(ctx, asked)
+	if err != nil {
+		return nil, err
+	}
+	rulings := make([]secrets.Ruling, len(answers))
+	for i, a := range answers {
+		rulings[i] = secrets.Ruling{ID: a.ID, Secret: a.Secret, Reason: a.Reason}
+	}
+	return rulings, nil
 }
 
 func (o operator) Go(fn func(ctx context.Context)) bool {

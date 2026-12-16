@@ -218,6 +218,9 @@ func (h *Host) APIKey(ctx context.Context, provider string) (string, error) {
 }
 
 func (h *Host) Complete(ctx context.Context, req coding.CompleteRequest) (coding.CompleteResponse, error) {
+	if key := req.Model.Key(); llm.IsDecisionModel(key) {
+		return coding.CompleteResponse{}, fmt.Errorf("%s is a decision model: it answers the classifier's questions, and cannot write text; give its role a model that can", key)
+	}
 	if key, ok := h.agentModel(req.Model); ok {
 		return h.completeWithAgent(ctx, key, req)
 	}
@@ -257,6 +260,14 @@ func (h *Host) Complete(ctx context.Context, req coding.CompleteRequest) (coding
 	}
 	return completionResponse(response), nil
 }
+
+// Decide asks a decision model, such as Clef, which answers with
+// probabilities instead of text.
+func (h *Host) Decide(ctx context.Context, req llm.DecideRequest) ([]llm.DecideAnswer, error) {
+	return h.client().Decide(ctx, req)
+}
+
+var _ llm.Decider = (*Host)(nil)
 
 func completionResponse(response llm.ChatResponse) coding.CompleteResponse {
 	out := coding.CompleteResponse{StopReason: completionStopReason(response), Usage: response.Usage}
