@@ -50,7 +50,7 @@ One is enough. `/model` changes the model you talk to, `/effort` how hard it thi
 
 endmin works out whether that is coding or ops. `/switch-workflow` changes it by hand.
 
-`/changes` shows what a model changed for your last message, `/undo` takes it back and `/redo` brings it back again. It works in any folder, with or without Git, and also offers to take back commits the model made. Files you edited since are left alone. The snapshots are in endmin's own folder, so nothing is added to your Git history or stash.
+`/changes` shows what a model changed for your last message, `/undo` takes it back and `/redo` brings it back again. It works in any folder, with or without Git (`/git-init` turns a plain folder into a repository with everything recorded so far as commits, each with its real time), and also offers to take back commits the model made. Files you edited since are left alone. The snapshots are in endmin's own folder, so nothing is added to your Git history or stash.
 
 Leaving your desk? `/afk` has the model answer the questions you would have been asked, at once, even in the middle of something. It stays within a risk limit: `low`, `medium`, `high` (the default) or `extreme`, set with the `afk.risk` setting or for one absence with `/afk medium`. Anything riskier is declined and left for you, and passwords and other secrets are never asked of a model. `/afk` again when you are back shows what was decided.
 

@@ -130,6 +130,9 @@ func (r *Repo) begin(ctx context.Context) (part windowPart, err error) {
 	if part.before, err = r.take(ctx); err != nil {
 		return part, err
 	}
+	if err := r.others(part.before); err != nil {
+		return part, err
+	}
 	part.head, err = r.head(ctx)
 	return part, err
 }
@@ -172,11 +175,14 @@ func (w *Workspace) BeginFile(ctx context.Context, path string) (window *Window,
 		return nil, err
 	}
 	defer base.JoinErr(&err, unlock)
-	tree, err := repo.touch(ctx, name)
+	before, err := repo.touch(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	return &Window{workspace: w, name: name, parts: []windowPart{{repo: repo, before: state{tree: tree}}}}, nil
+	if err := repo.others(before); err != nil {
+		return nil, err
+	}
+	return &Window{workspace: w, name: name, parts: []windowPart{{repo: repo, before: before}}}, nil
 }
 
 // End closes the window and records what changed as edit, if anything did.
@@ -204,7 +210,7 @@ func (p windowPart) end(ctx context.Context, name string, edit Edit) (err error)
 		if err != nil {
 			return err
 		}
-		return p.repo.record(ctx, p.before.tree, after, edit)
+		return p.repo.record(ctx, p.before.tree, after.tree, edit)
 	}
 	after, err := p.repo.take(ctx)
 	if err != nil {

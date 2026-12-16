@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
@@ -27,6 +28,7 @@ const (
 	dirName   = "snapshots"
 	filesName = "files.git"
 	headName  = "head.git"
+	sinceName = "since"
 
 	// maxScanned keeps build products and media that nobody ignored out of
 	// the snapshots. A file a tool names is recorded up to maxNamed.
@@ -176,6 +178,8 @@ type state struct {
 	skipped map[string]string
 	// nested are the directories within that are repositories of their own.
 	nested []string
+	// newest is when the latest of the files that changed was written.
+	newest time.Time
 }
 
 // take records the files as they are now; callers hold the lock.
@@ -186,7 +190,7 @@ func (r *Repo) take(ctx context.Context) (state, error) {
 		if err != nil {
 			return now, err
 		}
-		if err := r.update(ctx, known, maxNamed, nil); err != nil {
+		if err := r.update(ctx, known, maxNamed, &now); err != nil {
 			return now, err
 		}
 		now.tree, err = r.tree(ctx)
@@ -278,6 +282,9 @@ func (r *Repo) update(ctx context.Context, list []byte, limit int64, now *state)
 		info, err := os.Lstat(r.path(base.View(name)))
 		switch {
 		case err != nil: // gone
+			if now != nil {
+				now.newest = latest(now.newest, time.Now())
+			}
 		case info.IsDir():
 			if now != nil {
 				now.nested = append(now.nested, strings.TrimSuffix(string(name), "/"))
@@ -291,6 +298,9 @@ func (r *Repo) update(ctx context.Context, list []byte, limit int64, now *state)
 			}
 			continue
 		}
+		if err == nil && now != nil {
+			now.newest = latest(now.newest, info.ModTime())
+		}
 		kept = append(append(kept, name...), 0)
 	}
 	if len(kept) == 0 {
@@ -301,11 +311,53 @@ func (r *Repo) update(ctx context.Context, list []byte, limit int64, now *state)
 }
 
 // touch records one file, whether or not it is ignored.
-func (r *Repo) touch(ctx context.Context, name string) (string, error) {
-	if err := r.update(ctx, append([]byte(name), 0), maxNamed, nil); err != nil {
-		return "", err
+func (r *Repo) touch(ctx context.Context, name string) (state, error) {
+	var now state
+	changed, err := r.git(ctx, nil, "ls-files", "-z", "--others", "--modified", "--deleted", "--", ":(literal)"+name)
+	if err != nil {
+		return now, err
 	}
-	return r.tree(ctx)
+	if len(changed) > 0 {
+		now.skipped = map[string]string{}
+		if err := r.update(ctx, append([]byte(name), 0), maxNamed, &now); err != nil {
+			return now, err
+		}
+	}
+	now.tree, err = r.tree(ctx)
+	return now, err
+}
+
+func latest(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
+// others notes that files changed while no tool ran, and when: the history of
+// a project that becomes a repository has a place for that. Callers hold the
+// lock.
+func (r *Repo) others(now state) error {
+	if now.newest.IsZero() {
+		return nil
+	}
+	at := latest(r.since(), now.newest)
+	if present := time.Now(); at.After(present) {
+		at = present
+	}
+	return os.WriteFile(filepath.Join(r.dir, sinceName), []byte(at.Format(time.RFC3339Nano)), 0o600)
+}
+
+func (r *Repo) since() time.Time {
+	data, err := os.ReadFile(filepath.Join(r.dir, sinceName))
+	if err != nil {
+		return time.Time{}
+	}
+	at, err := time.Parse(time.RFC3339Nano, string(data))
+	if err != nil {
+		return time.Time{}
+	}
+	return at
 }
 
 func text(out []byte) string { return strings.TrimSpace(string(out)) }

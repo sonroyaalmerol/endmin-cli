@@ -14,8 +14,9 @@ import (
 )
 
 // Tidy forgets the edits of every project that are older than keep, with what
-// only they need, and projects that are gone. 0 keeps all.
-func Tidy(ctx context.Context, agentDir string, env []string, now time.Time, keep time.Duration) error {
+// only they need, and projects that are gone. 0 keeps all. For a directory
+// without Git the edits are the only history there is, which keepPlain is for.
+func Tidy(ctx context.Context, agentDir string, env []string, now time.Time, keep, keepPlain time.Duration) error {
 	if keep <= 0 {
 		return nil
 	}
@@ -32,13 +33,14 @@ func Tidy(ctx context.Context, agentDir string, env []string, now time.Time, kee
 			return errors.Join(append(errs, ctx.Err())...)
 		}
 		if entry.IsDir() {
-			errs = append(errs, tidyProject(ctx, filepath.Join(Dir(agentDir), entry.Name()), cleanEnv(env), now.Add(-keep)))
+			errs = append(errs, tidyProject(ctx, filepath.Join(Dir(agentDir), entry.Name()), cleanEnv(env), now, keep, keepPlain))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func tidyProject(ctx context.Context, dir string, env []string, before time.Time) (err error) {
+func tidyProject(ctx context.Context, dir string, env []string, now time.Time, keep, keepPlain time.Duration) (err error) {
+	before := now.Add(-keep)
 	repo := filepath.Join(dir, filesName)
 	root, err := os.ReadFile(filepath.Join(repo, "ready"))
 	if err != nil {
@@ -62,6 +64,12 @@ func tidyProject(ctx context.Context, dir string, env []string, before time.Time
 	}
 	defer base.JoinErr(&err, unlock)
 	r := &Repo{project: user, dir: repo}
+	if _, err := os.Stat(filepath.Join(user.root, ".git")); errors.Is(err, fs.ErrNotExist) {
+		if keepPlain <= 0 {
+			return nil
+		}
+		before = now.Add(-max(keep, keepPlain))
+	}
 	var refs base.TextBuffer
 	for _, prefix := range []string{editsRef, undoneRef} {
 		edits, err := r.list(ctx, prefix)

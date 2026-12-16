@@ -31,6 +31,8 @@ const (
 	changesDesc         = "show the file changes made for your last message"
 	awaySlash           = "/" + core.CmdAway
 	awayDesc            = "leave: the model answers for you until you run it again"
+	gitInitSlash        = "/" + core.CmdGitInit
+	gitInitDesc         = "make this folder a Git repository, with the history recorded so far"
 	opsWorkflow         = "ops"
 )
 

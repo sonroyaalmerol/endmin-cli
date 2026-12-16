@@ -567,7 +567,7 @@ var defs = []Def{
 	},
 	{
 		Key:            "storage.keep_history",
-		Doc:            "How long saved sessions and workflow runs are kept after their last change, 0s for ever. Sessions are compressed after a week.",
+		Doc:            "How long saved sessions, workflow runs and the history of folders without Git are kept after their last change, 0s for ever. Sessions are compressed after a week.",
 		Kind:           KindDuration,
 		Default:        "0s",
 		Apply:          ApplyLive,

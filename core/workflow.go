@@ -74,6 +74,7 @@ var commandNames = map[string]bool{
 	CmdRedo:                    true,
 	CmdChanges:                 true,
 	CmdAway:                    true,
+	CmdGitInit:                 true,
 	worker.LogsCommand:         true,
 }
 
@@ -536,6 +537,11 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 	if name, args, ok := parseCommand(text); ok && name == CmdAway {
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
 		h.requestAway(args)
+		return nil
+	}
+	if name, _, ok := parseCommand(text); ok && name == CmdGitInit {
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
+		h.requestGitInit()
 		return nil
 	}
 	if name, _, ok := parseCommand(text); ok && (name == CmdUndo || name == CmdRedo || name == CmdChanges) {

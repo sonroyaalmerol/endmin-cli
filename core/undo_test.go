@@ -81,8 +81,14 @@ type undoFixture struct {
 
 func newUndoFixture(t *testing.T) *undoFixture {
 	t.Helper()
+	return newUndoFixtureIn(t, testkit.GitRepo(t))
+}
+
+func newUndoFixtureIn(t *testing.T, cwd string) *undoFixture {
+	t.Helper()
 	desk := &changeDesk{yes: true}
 	f := &undoFixture{t: t, desk: desk, prompts: make(chan string, 8), hostFixture: newFixture(t, func(opts *Options) {
+		opts.Cwd = cwd
 		opts.HasUI = true
 		opts.TypeChosen = true
 		opts.UITimeout = 10 * time.Second

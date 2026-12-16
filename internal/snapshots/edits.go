@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -30,6 +32,8 @@ type Edit struct {
 	Request string    `json:"request"`
 	Text    string    `json:"text,omitempty"`
 	At      time.Time `json:"at"`
+	// Since is when the user last changed something before it, if they did.
+	Since time.Time `json:"since,omitzero"`
 	// Uncovered are files that changed too but are too large to record.
 	Uncovered []string  `json:"uncovered,omitempty"`
 	Head      *headMove `json:"head,omitempty"`
@@ -55,6 +59,7 @@ func (r *Repo) record(ctx context.Context, before, after string, edit Edit) erro
 	if before == after && edit.Head == nil && len(edit.Uncovered) == 0 {
 		return nil
 	}
+	edit.Since = r.since()
 	var refs base.TextBuffer
 	name := fmt.Sprintf("%s%020d", editsRef, edit.At.UnixNano())
 	last, err := r.list(ctx, editsRef, "--count=1", "--sort=-refname")
@@ -68,6 +73,7 @@ func (r *Repo) record(ctx context.Context, before, after string, edit Edit) erro
 		}
 		if text(at) == before {
 			name, before = last[0].ref, last[0].before
+			edit.Since = last[0].Since
 			edit.Head = last[0].Head.then(edit.Head)
 			edit.Uncovered = union(last[0].Uncovered, edit.Uncovered)
 		}
@@ -92,8 +98,13 @@ func (r *Repo) record(ctx context.Context, before, after string, edit Edit) erro
 		refs.Addf("delete %s\n", old.ref)
 	}
 	refs.Addf("update %s %s\n", name, text(commit))
-	_, err = r.git(ctx, []byte(refs.String()), "update-ref", "--stdin")
-	return err
+	if _, err = r.git(ctx, []byte(refs.String()), "update-ref", "--stdin"); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(r.dir, sinceName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func union(a, b []string) []string {
@@ -178,7 +189,11 @@ func (r *Repo) plan(ctx context.Context, edits []Edit, redo bool) (*part, error)
 			plan.move = edit.Head.then(plan.move)
 		}
 	}
-	if _, err := r.take(ctx); err != nil {
+	found, err := r.take(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.others(found); err != nil {
 		return nil, err
 	}
 	// A file that is ignored may be there again without take telling.
@@ -189,7 +204,6 @@ func (r *Repo) plan(ctx context.Context, edits []Edit, redo bool) (*part, error)
 	if err := r.update(ctx, paths, maxNamed, nil); err != nil {
 		return nil, err
 	}
-	var err error
 	if plan.now, err = r.tree(ctx); err != nil {
 		return nil, err
 	}

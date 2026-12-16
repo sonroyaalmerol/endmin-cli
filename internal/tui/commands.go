@@ -50,6 +50,7 @@ var hotkeyCommandRows = [][2]string{
 	{undoSlash + ", " + redoSlash, "undo file changes, or bring them back"},
 	{changesSlash, changesDesc},
 	{awaySlash, awayDesc},
+	{gitInitSlash, gitInitDesc},
 	{"/<skill>", "run a skill"},
 	{"/model", "choose the model"},
 	{"/thinking, /effort", "choose the effort"},
@@ -174,6 +175,8 @@ func commandList() []compItem {
 			item.desc = undoDesc
 		case redoSlash:
 			item.desc = redoDesc
+		case gitInitSlash:
+			item.desc = gitInitDesc
 		case awaySlash:
 			item.desc = awayDesc
 		case changesSlash:

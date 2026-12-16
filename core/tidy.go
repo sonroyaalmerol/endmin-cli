@@ -122,7 +122,7 @@ func (c *Core) tidy(ctx context.Context, now time.Time) (housekeep.Freed, error)
 	freed.Add(tidied)
 	runs, runsErr := tidyRuns(dir, now, keepHistory)
 	freed.Removed += runs
-	snapshotsErr := snapshots.Tidy(ctx, dir, c.env(), now, keepLogs)
+	snapshotsErr := snapshots.Tidy(ctx, dir, c.env(), now, keepLogs, keepHistory)
 	unused, unusedErr := c.removeUnusedSessions(ctx)
 	freed.Removed += unused
 	return freed, errors.Join(err, sessionsErr, runsErr, snapshotsErr, unusedErr)

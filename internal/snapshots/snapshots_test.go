@@ -647,13 +647,13 @@ func TestTidyForgetsOldEditsAndGoneProjects(t *testing.T) {
 	f := newFixture(t)
 	f.turn("1", func() { f.write("a.txt", "model\n") })
 	now, day := time.Now(), 24*time.Hour
-	if err := snapshots.Tidy(t.Context(), f.agent, nil, now, 30*day); err != nil {
+	if err := snapshots.Tidy(t.Context(), f.agent, nil, now, 30*day, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.work.Undo(t.Context()); err != nil {
 		t.Fatalf("a recent edit is gone: %v", err)
 	}
-	if err := snapshots.Tidy(t.Context(), f.agent, nil, now.Add(31*day), 30*day); err != nil {
+	if err := snapshots.Tidy(t.Context(), f.agent, nil, now.Add(31*day), 30*day, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.work.Undo(t.Context()); !errors.Is(err, snapshots.ErrNothing) {
@@ -662,7 +662,7 @@ func TestTidyForgetsOldEditsAndGoneProjects(t *testing.T) {
 	if err := os.RemoveAll(f.root); err != nil {
 		t.Fatal(err)
 	}
-	if err := snapshots.Tidy(t.Context(), f.agent, nil, now.Add(62*day), 30*day); err != nil {
+	if err := snapshots.Tidy(t.Context(), f.agent, nil, now.Add(62*day), 30*day, 0); err != nil {
 		t.Fatal(err)
 	}
 	if entries, err := os.ReadDir(snapshots.Dir(f.agent)); err != nil || len(entries) != 0 {
@@ -681,5 +681,134 @@ func BenchmarkWatchEdit(b *testing.B) {
 	f := newFixture(b)
 	for b.Loop() {
 		f.edit("1", "a.txt", func() {})
+	}
+}
+
+func plainFixture(t *testing.T) *fixture {
+	t.Helper()
+	testkit.RequireGit(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = Ada L\n\temail = ada@example.com\n[init]\n\tdefaultBranch = trunk\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return &fixture{t: t, agent: t.TempDir(), root: t.TempDir()}
+}
+
+func (f *fixture) writeAt(name, text string, at time.Time) {
+	f.t.Helper()
+	f.write(name, text)
+	if err := os.Chtimes(filepath.Join(f.root, filepath.FromSlash(name)), at, at); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestADirectoryBecomesARepositoryWithItsHistory(t *testing.T) {
+	f := plainFixture(t)
+	now := time.Now().Truncate(time.Second)
+	at := func(hours int) time.Time { return now.Add(time.Duration(hours) * time.Hour) }
+	f.writeAt("a.txt", "one\n", at(-50))
+	f.writeAt("crlf.txt", "one\r\n", at(-60))
+	f.writeAt("key.pem", "secret", at(-60))
+	f.write("node_modules/x.js", "dependency")
+	f.open()
+	turn := func(hours int, request, name, text string) {
+		window, err := f.work.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.write(name, text)
+		if err := window.End(t.Context(), snapshots.Edit{Request: request, Text: request, At: at(hours)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn(-48, "Add a greeting\nand be nice", "a.txt", "hello\n")
+	turn(-47, "/workflow-next", "b.txt", "b\n")
+	f.writeAt("a.txt", "hello, by hand\n", at(-30))
+	turn(-29, "Add c", "c.txt", "c\n")
+	turn(-28, "a mistake", "c.txt", "oops\n")
+	f.undo()
+	f.writeAt("last.txt", "last\n", at(-1))
+
+	history, err := f.work.History(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	if err := history.Inspect(t.Context(), func(path string, data []byte) { seen[path+"="+string(data)]++ }); err != nil {
+		t.Fatal(err)
+	}
+	if seen["a.txt=one\n"] != 1 || seen["a.txt=hello\n"] != 1 || seen["key.pem=secret"] != 1 || seen["c.txt=oops\n"] != 0 {
+		t.Fatalf("inspected %v", seen)
+	}
+	files := f.files()
+	made, err := f.work.Adopt(t.Context(), history, []string{"key.pem"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"Ada L ada@example.com " + at(-50).Format(time.RFC3339) + " Initial files",
+		"Ada L ada@example.com " + at(-48).Format(time.RFC3339) + " Add a greeting",
+		"Ada L ada@example.com " + at(-47).Format(time.RFC3339) + " Change files",
+		"Ada L ada@example.com " + at(-30).Format(time.RFC3339) + " Change files by hand",
+		"Ada L ada@example.com " + at(-29).Format(time.RFC3339) + " Add c",
+	}
+	log := strings.Split(git(t, f.root, "log", "--reverse", "--format=%an %ae %aI %s"), "\n")
+	if len(log) != 7 || !slices.Equal(log[:5], want) || log[5] != "Ada L ada@example.com "+at(-1).Format(time.RFC3339)+" Change files by hand" || !strings.HasSuffix(log[6], "Ignore what does not belong in the repository") || len(made) != 7 {
+		t.Fatalf("log:\n%s\nwant:\n%s", strings.Join(log, "\n"), strings.Join(want, "\n"))
+	}
+	if git(t, f.root, "log", "--format=%cI", "-1", "--skip=5") != at(-48).Format(time.RFC3339) || git(t, f.root, "symbolic-ref", "HEAD") != "refs/heads/trunk" {
+		t.Fatal("the commit date or the branch is wrong")
+	}
+	files[".gitignore"] = "node_modules/\n/key.pem\n"
+	f.want(files)
+	if f.staged() != "" {
+		t.Fatalf("status = %q", f.staged())
+	}
+	if all := git(t, f.root, "log", "--all", "--name-only", "--format="); strings.Contains(all, "key.pem") || strings.Contains(all, "node_modules") {
+		t.Fatalf("history has %s", all)
+	}
+	git(t, f.root, "fsck", "--strict")
+	if refs := git(t, f.root, "for-each-ref", "--format=%(refname)"); refs != "refs/heads/trunk" {
+		t.Fatalf("refs = %s", refs)
+	}
+	// Undo goes on as before, with commits now.
+	f.turn("later", func() { f.write("a.txt", "model\n"); git(t, f.root, "commit", "-qam", "by the model") })
+	if plan := f.undo(); len(plan.Commits) != 1 || f.files()["a.txt"] != "hello, by hand\n" {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if _, err := f.work.History(t.Context()); !errors.Is(err, snapshots.ErrRepository) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAdoptLeavesTheDirectoryAsItWasWhenItFails(t *testing.T) {
+	f := plainFixture(t)
+	f.write("a.txt", "one\n")
+	f.write(".gitignore", "*.log")
+	f.open()
+	before := f.files()
+	history, err := f.work.History(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(os.Getenv("HOME"), ".gitconfig")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.work.Adopt(t.Context(), history, []string{"a.txt"}); !errors.Is(err, snapshots.ErrNoIdentity) {
+		t.Fatalf("err = %v", err)
+	}
+	// A template that cannot be read fails git init itself.
+	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".gitconfig"), []byte("[user]\n\tname = A\n\temail = a@example.com\n[init]\n\tdefaultBranch = \"not a branch..\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.work.Adopt(t.Context(), history, []string{"a.txt"}); err == nil {
+		t.Fatal("it did not fail")
+	}
+	f.want(before)
+	if _, err := os.Stat(filepath.Join(f.root, ".git")); err == nil {
+		t.Fatal("a .git was left")
 	}
 }
