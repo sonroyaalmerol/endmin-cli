@@ -1,6 +1,10 @@
 package base
 
-import "unsafe"
+import (
+	jsonv1 "encoding/json"
+	jsonv2 "encoding/json/v2"
+	"unsafe"
+)
 
 // Own is data as a string without copying it. The caller gives data up: it
 // must not be written again, as the string would change with it. Use it to
@@ -11,4 +15,14 @@ func Own(data []byte) string {
 		return ""
 	}
 	return unsafe.String(unsafe.SliceData(data), len(data))
+}
+
+// v1 are encoding/json's own options, made once: json.Unmarshal makes them
+// again on every call.
+var v1 = jsonv1.DefaultOptionsV1()
+
+// Unmarshal decodes data into v exactly as encoding/json.Unmarshal does,
+// without remaking its options. For decoding on hot paths.
+func Unmarshal(data []byte, v any) error {
+	return jsonv2.Unmarshal(data, v, v1)
 }

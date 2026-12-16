@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"os"
 	"path/filepath"
@@ -115,7 +116,7 @@ func CallSource(name string, args json.RawMessage) string {
 		Pattern string `json:"pattern"`
 		Target  string `json:"target"`
 	}
-	if err := json.Unmarshal(args, &about); err != nil {
+	if err := base.Unmarshal(args, &about); err != nil {
 		return name
 	}
 	for _, detail := range []string{about.Path, about.Command, about.URL, about.Pattern, about.Query} {

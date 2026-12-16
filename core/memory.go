@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"slices"
 	"strings"
 
@@ -172,7 +173,7 @@ func (h *Host) unseenRules(rules []scopedRule, paths []string) []scopedRule {
 	if len(rules) == 0 {
 		return nil
 	}
-	matched := make([]scopedRule, 0, len(rules))
+	var matched []scopedRule
 	for _, rule := range rules {
 		if len(rule.rule.Globs) == 0 {
 			// An unconditional rule is already in the injected block.
@@ -188,7 +189,7 @@ func (h *Host) unseenRules(rules []scopedRule, paths []string) []scopedRule {
 	}
 	out := matched[:0]
 	for _, rule := range matched {
-		if h.track.seen[rule.key()] {
+		if h.track.seen[rule.scope+"\x00"+rule.rule.Name] {
 			continue
 		}
 		out = append(out, rule)
@@ -216,6 +217,26 @@ func (h *Host) markSeen(rules []scopedRule) {
 func memoryPaths(toolName string, args json.RawMessage) []string {
 	if len(args) == 0 {
 		return nil
+	}
+	// Most arguments fit this shape, which decodes without a map.
+	var shaped struct {
+		Path        string   `json:"path"`
+		File        string   `json:"file"`
+		Files       []string `json:"files"`
+		Paths       []string `json:"paths"`
+		ReviewPaths []string `json:"reviewPaths"`
+		Symbol      string   `json:"symbol"`
+	}
+	if base.Unmarshal(args, &shaped) == nil {
+		var out []string
+		for _, list := range [][]string{{shaped.Path}, {shaped.File}, shaped.Files, shaped.Paths, shaped.ReviewPaths, {shaped.Symbol}} {
+			for _, one := range list {
+				if one != "" {
+					out = append(out, one)
+				}
+			}
+		}
+		return out
 	}
 	var raw map[string]any
 	if err := json.Unmarshal(args, &raw); err != nil {

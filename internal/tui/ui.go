@@ -87,6 +87,9 @@ type runState struct {
 	// attachments wait for the next message; imageSeq numbers them, sent
 	// keeps those of sent messages until the message shows, and imageCmds
 	// are what drawing them sends the terminal.
+	// ruleText is plainRule drawn for ruleWidth.
+	ruleText    string
+	ruleWidth   int
 	attachments []attachment
 	imageSeq    int
 	sent        map[string][]attachment

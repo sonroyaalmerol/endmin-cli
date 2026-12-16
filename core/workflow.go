@@ -1127,7 +1127,7 @@ func decodeInput(raw json.RawMessage) (map[string]any, error) {
 		return map[string]any{}, nil
 	}
 	var input map[string]any
-	if err := json.Unmarshal(trimmed, &input); err != nil {
+	if err := base.Unmarshal(trimmed, &input); err != nil {
 		return nil, err
 	}
 	if input == nil {

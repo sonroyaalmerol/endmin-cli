@@ -769,16 +769,19 @@ func readTextTool(w workspace) Tool {
 			if err != nil {
 				return "", err
 			}
-			info, err := os.Stat(resolved)
-			if err != nil {
-				return "", err
-			}
-			if info.IsDir() {
-				return "", fmt.Errorf("%s is a directory; use %s", parsed.Path, ListToolName)
-			}
+			// Opened first and asked through its descriptor: the path is
+			// handed to the kernel once.
 			file, err := os.Open(resolved)
 			if err != nil {
 				return "", err
+			}
+			info, err := file.Stat()
+			if err != nil || info.IsDir() {
+				closeErr := file.Close()
+				if err == nil {
+					err = fmt.Errorf("%s is a directory; use %s", parsed.Path, ListToolName)
+				}
+				return "", errors.Join(err, closeErr)
 			}
 			text, readErr := readFileContent(file, info.Size(), parsed)
 			closeErr := file.Close()

@@ -372,7 +372,7 @@ func (s *streamState) apply(payload []byte, onDelta func(Delta)) error {
 	clear(choices)
 	s.chunk = wireStreamChunk{Choices: choices[:0]}
 	chunk := &s.chunk
-	if err := json.Unmarshal(payload, chunk); err != nil {
+	if err := base.Unmarshal(payload, chunk); err != nil {
 		return fmt.Errorf("llm: decode the response: %w", err)
 	}
 	if chunk.Error != nil {

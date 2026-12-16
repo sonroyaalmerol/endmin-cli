@@ -9,6 +9,8 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 )
 
 const (
@@ -234,13 +236,21 @@ func (e *editor) view(st Styles, effort string) string {
 	return e.indent(e.ta.View())
 }
 
+// indent puts the gutter in front of every line, in one pass.
 func (e *editor) indent(text string) string {
-	pad := strings.Repeat(" ", Gutter)
-	lines := strings.Split(text, "\n")
-	for i := range lines {
-		lines[i] = pad + lines[i]
+	out := make([]byte, 0, len(text)+(strings.Count(text, "\n")+1)*Gutter)
+	for rest := text; ; {
+		line, more, found := strings.Cut(rest, "\n")
+		for range Gutter {
+			out = append(out, ' ')
+		}
+		out = append(out, line...)
+		if !found {
+			return base.Own(out)
+		}
+		out = append(out, '\n')
+		rest = more
 	}
-	return strings.Join(lines, "\n")
 }
 
 func (e *editor) maskedText() string {

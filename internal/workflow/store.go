@@ -367,7 +367,7 @@ func (s Store) ReadState(id string) (State, error) {
 		return State{}, err
 	}
 	var st State
-	if err := json.Unmarshal(data, &st); err != nil {
+	if err := base.Unmarshal(data, &st); err != nil {
 		return State{}, err
 	}
 	if file != nil {

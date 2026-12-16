@@ -485,8 +485,12 @@ func rowsOf(parts []string, width int) int {
 	return rows
 }
 
+// plainRule is the same for a width, so it is drawn once per width.
 func (a *ui) plainRule() string {
-	return a.st.Rule.Dim.Render(strings.Repeat("─", max(a.width, 1)))
+	if a.ruleWidth != a.width || a.ruleText == "" {
+		a.ruleText, a.ruleWidth = a.st.Rule.Dim.Render(strings.Repeat("─", max(a.width, 1))), a.width
+	}
+	return a.ruleText
 }
 
 func (a *ui) rule() string {
