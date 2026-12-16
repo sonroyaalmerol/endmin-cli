@@ -189,6 +189,8 @@ func (a *ui) events(evs []core.Event) tea.Cmd {
 	if tick := a.ensureAnim(); tick != nil {
 		cmds = append(cmds, tick)
 	}
+	cmds = append(cmds, a.imageCmds...)
+	a.imageCmds = nil
 	if wake := a.cacheWakeCmd(); wake != nil {
 		cmds = append(cmds, wake)
 	}
@@ -200,6 +202,12 @@ func (a *ui) handleEvent(ev core.Event) {
 	a.tr.SetModelContext(a.modelFor(ev.SessionID), a.primary)
 	if applyEvent(a.tr, ev) {
 		a.exitArmed = false
+	}
+	if value, ok := data.(userMessageData); ok && ev.Type == eventUserMessage {
+		if attached, ok := a.sent[value.Text]; ok {
+			delete(a.sent, value.Text)
+			a.imageCmds = append(a.imageCmds, a.showImages(attached))
+		}
 	}
 	switch ev.Type {
 	case eventWorkerActivity:

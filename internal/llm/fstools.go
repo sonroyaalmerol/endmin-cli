@@ -681,6 +681,48 @@ type readFileArgs struct {
 }
 
 func readFileTool(w workspace) Tool {
+	tool := readTextTool(w)
+	text := tool.Run
+	tool.Description += " An image file (PNG, JPEG, GIF or WebP) is shown to you as the image."
+	tool.RunImages = func(ctx context.Context, args json.RawMessage) (string, []Image, error) {
+		var parsed readFileArgs
+		if err := DecodeArgs(args, &parsed); err != nil || !IsImageFile(parsed.Path) {
+			out, err := text(ctx, args)
+			return out, nil, err
+		}
+		img, err := readImage(w, parsed.Path)
+		if err != nil {
+			return "", nil, err
+		}
+		return fmt.Sprintf("The image %s (%s, %d KB):", parsed.Path, img.MediaType, len(img.Data)>>10), []Image{img}, nil
+	}
+	tool.Run = func(ctx context.Context, args json.RawMessage) (string, error) {
+		var parsed readFileArgs
+		if err := DecodeArgs(args, &parsed); err == nil && IsImageFile(parsed.Path) {
+			return "", fmt.Errorf("%s is an image, which this caller cannot show you", parsed.Path)
+		}
+		return text(ctx, args)
+	}
+	return tool
+}
+
+// readImage reads an image file of the workspace, or of its mount.
+func readImage(w workspace, path string) (Image, error) {
+	if key, fsys, ok := w.mountKey(path); ok {
+		data, err := fs.ReadFile(fsys, key)
+		if err != nil {
+			return Image{}, err
+		}
+		return PrepareImage(data)
+	}
+	resolved, err := w.resolve(path, true)
+	if err != nil {
+		return Image{}, err
+	}
+	return ReadImage(resolved)
+}
+
+func readTextTool(w workspace) Tool {
 	return Tool{
 		Name:        ReadFileToolName,
 		Description: "Read a file inside the workspace with line numbers. Prefer this over cat, head, tail, sed -n and python for reading files. Streams any offset, clips each line at 2000 bytes, caps output at 48 KiB and ends with a lines and bytes footer.",

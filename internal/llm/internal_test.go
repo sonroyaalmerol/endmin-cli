@@ -852,3 +852,23 @@ func TestGoCheckFmtTurnsPackagePatternsIntoDirectories(t *testing.T) {
 		t.Fatal("go_check fmt with race was accepted")
 	}
 }
+
+func TestAnthropicImagesGoInTheirBlocks(t *testing.T) {
+	img := Image{MediaType: "image/png", Data: []byte("png")}
+	req, err := anthropicRequestFrom(ChatRequest{Model: "m", Messages: []Message{
+		{Role: "user", Content: "look", Images: []Image{img}},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "a", Name: "read_file", Arguments: "{}"}}},
+		{Role: "tool", ToolCallID: "a", Content: "the image:", Images: []Image{img}},
+	}}, providerCompat{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(req.Messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := string(raw)
+	if strings.Count(wire, `"type":"image"`) != 2 || !strings.Contains(wire, `"media_type":"image/png"`) || !strings.Contains(wire, `"type":"tool_result"`) {
+		t.Fatalf("anthropic messages = %s", wire)
+	}
+}

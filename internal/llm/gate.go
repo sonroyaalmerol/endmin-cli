@@ -31,6 +31,19 @@ func Gated(gate *modelio.Gate, root string, tool Tool) Tool {
 		text, err := run(ctx, args)
 		return gate.ToModel(ctx, modelio.Input{Source: source, Text: text}), gate.Err(ctx, source, err)
 	}
+	// Every way of running the tool passes the gate. Images cannot be
+	// screened; their text can.
+	if runImages := tool.RunImages; runImages != nil {
+		tool.RunImages = func(ctx context.Context, args json.RawMessage) (string, []Image, error) {
+			source := CallSource(tool.Name, args)
+			args, err := RestoreArgs(gate, root, tool.Name, args)
+			if err != nil {
+				return "", nil, err
+			}
+			text, images, err := runImages(ctx, args)
+			return gate.ToModel(ctx, modelio.Input{Source: source, Text: text}), images, gate.Err(ctx, source, err)
+		}
+	}
 	return tool
 }
 

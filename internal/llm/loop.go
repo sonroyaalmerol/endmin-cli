@@ -69,6 +69,18 @@ var (
 type Tool struct {
 	ToolSpec
 	Run func(ctx context.Context, args json.RawMessage) (string, error)
+	// RunImages, when set, runs the tool for callers that can show the model
+	// images, such as read_file on a picture; Run serves the rest.
+	RunImages func(ctx context.Context, args json.RawMessage) (string, []Image, error)
+}
+
+// Call runs the tool, with the images it returns when it can return some.
+func (t Tool) Call(ctx context.Context, args json.RawMessage) (string, []Image, error) {
+	if t.RunImages != nil {
+		return t.RunImages(ctx, args)
+	}
+	text, err := t.Run(ctx, args)
+	return text, nil, err
 }
 
 type Gate func(ctx context.Context, call ToolCall) error
@@ -260,14 +272,14 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 				})
 				continue
 			}
-			output, done, text, err := l.runCall(ctx, index, schema, call, &repairs)
+			output, done, text, images, err := l.runCall(ctx, index, schema, call, &repairs)
 			if err != nil {
 				return spec.StageOutput{}, err
 			}
 			if done {
 				return output, nil
 			}
-			messages = append(messages, Message{Role: "tool", ToolCallID: call.ID, Content: text})
+			messages = append(messages, Message{Role: "tool", ToolCallID: call.ID, Content: text, Images: images})
 		}
 	}
 	// Out of turns: ask for the submission, feeding each rejection back so a
@@ -284,7 +296,7 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 		for _, call := range forced.ToolCalls {
 			text := toolText(fmt.Errorf("%w: only %s is permitted here", ErrToolNotPermitted, SubmitToolName))
 			if call.Name == SubmitToolName {
-				output, done, reply, err := l.runCall(ctx, index, schema, call, &repairs)
+				output, done, reply, _, err := l.runCall(ctx, index, schema, call, &repairs)
 				if err != nil {
 					return spec.StageOutput{}, err
 				}
@@ -389,45 +401,46 @@ func runCacheKey() string {
 	return key
 }
 
-func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.Schema, call ToolCall, repairs *int) (spec.StageOutput, bool, string, error) {
+func (l *Loop) runCall(ctx context.Context, index map[string]Tool, schema spec.Schema, call ToolCall, repairs *int) (spec.StageOutput, bool, string, []Image, error) {
 	if call.Name == SubmitToolName {
-		return l.submit(schema, call, repairs)
+		output, done, text, err := l.submit(schema, call, repairs)
+		return output, done, text, nil, err
 	}
 	tool, ok := index[call.Name]
 	if !ok {
-		return spec.StageOutput{}, false, toolText(fmt.Errorf("%w: %s", ErrUnknownTool, call.Name)), nil
+		return spec.StageOutput{}, false, toolText(fmt.Errorf("%w: %s", ErrUnknownTool, call.Name)), nil, nil
 	}
 	l.emit(LoopEvent{Kind: LoopToolStart, ID: call.ID, Name: call.Name, Text: call.Arguments})
-	text, err := l.execTool(ctx, tool, call)
+	text, images, err := l.execTool(ctx, tool, call)
 	if err != nil {
 		text = toolText(err)
 	} else {
 		text = ClipToolText(text)
 	}
 	l.emit(LoopEvent{Kind: LoopToolResult, ID: call.ID, Name: call.Name, Text: text, Failed: err != nil})
-	return spec.StageOutput{}, false, text, nil
+	return spec.StageOutput{}, false, text, images, nil
 }
 
 // execTool runs one call past the shell guard and the gate; every refusal
 // comes back as an error the model reads as the tool's result.
-func (l *Loop) execTool(ctx context.Context, tool Tool, call ToolCall) (string, error) {
+func (l *Loop) execTool(ctx context.Context, tool Tool, call ToolCall) (string, []Image, error) {
 	if call.Name == BashToolName {
 		var parsed bashArgs
 		if err := DecodeArgs(json.RawMessage(call.Arguments), &parsed); err == nil && strings.TrimSpace(parsed.Command) != "" {
 			if notices, deny := ShellGuardCheck(l.ShellGuard, parsed.Command); deny {
-				return "", errors.New(strings.Join(notices, "\n"))
+				return "", nil, errors.New(strings.Join(notices, "\n"))
 			}
 		}
 	}
 	if gatedTool(call.Name) {
 		if l.Gate == nil {
-			return "", ErrToolNotPermitted
+			return "", nil, ErrToolNotPermitted
 		}
 		if err := l.Gate(ctx, call); err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
-	return tool.Run(ctx, json.RawMessage(call.Arguments))
+	return tool.Call(ctx, json.RawMessage(call.Arguments))
 }
 
 func (l *Loop) submit(schema spec.Schema, call ToolCall, repairs *int) (spec.StageOutput, bool, string, error) {

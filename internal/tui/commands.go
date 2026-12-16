@@ -79,6 +79,7 @@ func hotkeyRows() [][2]string {
 		km.Global.ToggleThinking,
 		km.Global.Suspend,
 		km.Editor.HistoryPrev,
+		km.Editor.PasteImage,
 		km.Global.ExternalEditor,
 	}
 	rows := make([][2]string, 0, len(bindings)+len(hotkeyCommandRows))

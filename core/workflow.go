@@ -195,6 +195,8 @@ type queueItem struct {
 	// shown is what the user typed, when text is what it became, such as
 	// the prompt of a skill they ran.
 	shown string
+	// images go with text.
+	images []llm.Image
 }
 
 type uiAnswer struct {
@@ -475,19 +477,30 @@ func (h *Host) describe() coding.Description {
 }
 
 func (h *Host) Start(task string) error {
+	return h.StartWith(task, nil)
+}
+
+// StartWith starts the session with a message and the images that go with
+// it.
+func (h *Host) StartWith(task string, images []llm.Image) error {
 	text := strings.TrimSpace(task)
-	if text == "" {
+	if text == "" && len(images) == 0 {
 		return ErrEmptyTask
 	}
-	h.enqueue(queueItem{start: true, text: text})
+	h.enqueue(queueItem{start: true, text: text, images: images})
 	return nil
 }
 
 func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
+	return h.InputWith(ctx, text, nil, deliverAs)
+}
+
+// InputWith is Input with images that go with the text.
+func (h *Host) InputWith(ctx context.Context, text string, images []llm.Image, deliverAs string) error {
 	if ctx == nil {
 		return ErrNilContext
 	}
-	if strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(text) == "" && len(images) == 0 {
 		return nil
 	}
 	// These two open questions of their own and work during a turn, so they do
@@ -505,25 +518,29 @@ func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
 		return nil
 	}
 	if h.shouldRoute(text) {
-		h.enqueue(queueItem{route: true, text: text, deliverAs: deliverAs})
+		h.enqueue(queueItem{route: true, text: text, images: images, deliverAs: deliverAs})
 		return nil
 	}
-	h.deliverInput(ctx, text, deliverAs)
+	h.deliverInputWith(ctx, text, images, deliverAs)
 	return nil
 }
 
 // deliverInput hands a typed prompt to the workflow type and queues what it
 // asks for.
 func (h *Host) deliverInput(ctx context.Context, text, deliverAs string) {
+	h.deliverInputWith(ctx, text, nil, deliverAs)
+}
+
+func (h *Host) deliverInputWith(ctx context.Context, text string, images []llm.Image, deliverAs string) {
 	h.lastRequest.Store(&text)
 	if prompt, ok := h.skillPrompt(text); ok {
 		h.queue.recordSent(prompt)
-		if h.queue.push(queueItem{text: prompt, shown: text, user: true, followUp: deliverAs != coding.DeliverAsSteer, steer: deliverAs == coding.DeliverAsSteer}) {
+		if h.queue.push(queueItem{text: prompt, shown: text, images: images, user: true, followUp: deliverAs != coding.DeliverAsSteer, steer: deliverAs == coding.DeliverAsSteer}) {
 			h.emitQueue()
 		}
 		return
 	}
-	res := h.driver.OnInput(ctx, coding.InputEvent{Text: text, Source: "rpc"})
+	res := h.driver.OnInput(ctx, coding.InputEvent{Text: text, Source: "rpc", HasImages: len(images) > 0})
 	switch res.Action {
 	case coding.InputHandled:
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
@@ -535,9 +552,9 @@ func (h *Host) deliverInput(ctx context.Context, text, deliverAs string) {
 		if res.SendAfter != nil {
 			opts = res.SendAfter.Opts
 		}
-		h.sendInput(res.Text, opts, true)
+		h.sendInputWith(res.Text, images, opts, true)
 	default:
-		h.sendInput(text, coding.SendOpts{DeliverAs: deliverAs}, true)
+		h.sendInputWith(text, images, coding.SendOpts{DeliverAs: deliverAs}, true)
 	}
 }
 
@@ -562,8 +579,12 @@ func itemKind(item queueItem) string {
 }
 
 func (h *Host) sendInput(text string, opts coding.SendOpts, user bool) {
+	h.sendInputWith(text, nil, opts, user)
+}
+
+func (h *Host) sendInputWith(text string, images []llm.Image, opts coding.SendOpts, user bool) {
 	h.queue.recordSent(text)
-	item := queueItem{text: text, steer: opts.DeliverAs == coding.DeliverAsSteer, user: user, followUp: user && opts.DeliverAs != coding.DeliverAsSteer}
+	item := queueItem{text: text, images: images, steer: opts.DeliverAs == coding.DeliverAsSteer, user: user, followUp: user && opts.DeliverAs != coding.DeliverAsSteer}
 	if !user {
 		h.enqueue(item)
 		return
@@ -800,13 +821,13 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 		return h.resumeRun(ctx)
 	}
 	if item.start {
-		return h.startTask(ctx, item.text)
+		return h.startTask(ctx, item.text, item.images)
 	}
 	if item.switchTo != "" {
 		return h.finishSwitch(ctx, item.switchTo, item.text)
 	}
 	if item.route {
-		h.routeInput(ctx, item.text, item.deliverAs)
+		h.routeInput(ctx, item.text, item.images, item.deliverAs)
 		return nil
 	}
 	if item.user {
@@ -826,7 +847,7 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 	if item.command != "" {
 		return h.runCommand(ctx, item.command, item.args)
 	}
-	return h.turn(ctx, item.text)
+	return h.turnWith(ctx, item.text, item.images)
 }
 
 // runCommand runs one of the current workflow type's slash commands.
@@ -843,6 +864,10 @@ func (h *Host) runCommand(ctx context.Context, name, args string) error {
 }
 
 func (h *Host) turn(ctx context.Context, text string) error {
+	return h.turnWith(ctx, text, nil)
+}
+
+func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) error {
 	session, err := h.sess.currentSession()
 	if err != nil {
 		return err
@@ -874,7 +899,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 		}
 		return nil
 	}
-	stop, promptErr := session.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(text)})
+	stop, promptErr := session.Prompt(ctx, h.promptBlocks(ctx, text, images))
 	terminate := h.queue.takeTerminate()
 	violation := h.queue.takeViolation()
 	aborted := h.queue.takeAborted()
@@ -922,7 +947,7 @@ func (h *Host) turn(ctx context.Context, text string) error {
 				break
 			}
 		}
-		stop, promptErr = session.Prompt(ctx, []acp.ContentBlock{acp.TextBlock(prompt)})
+		stop, promptErr = session.Prompt(ctx, h.promptBlocks(ctx, prompt, images))
 		terminate = h.queue.takeTerminate()
 		violation = h.queue.takeViolation()
 		aborted = h.queue.takeAborted() || aborted

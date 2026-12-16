@@ -54,6 +54,8 @@ type Task struct {
 	// shows ui_request events and answers them with RespondUI. Without it
 	// every question, approval and secret prompt is refused at once.
 	Interactive bool `json:"interactive,omitempty"`
+	// Images go with Text, such as a screenshot the user pasted.
+	Images []llm.Image `json:"-"`
 }
 
 type Model struct {
@@ -406,7 +408,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		}
 		return run, nil
 	}
-	if err := host.Start(task.Text); err != nil {
+	if err := host.StartWith(task.Text, task.Images); err != nil {
 		return nil, cleanup(err)
 	}
 	return run, nil
@@ -823,6 +825,16 @@ func (r *Run) Steer(ctx context.Context, text string) error {
 
 func (r *Run) FollowUp(ctx context.Context, text string) error {
 	return r.host.Input(ctx, text, DeliverAsFollowUp)
+}
+
+// SteerWith steers with images that go with the text.
+func (r *Run) SteerWith(ctx context.Context, text string, images []llm.Image) error {
+	return r.host.InputWith(ctx, text, images, DeliverAsSteer)
+}
+
+// FollowUpWith follows up with images that go with the text.
+func (r *Run) FollowUpWith(ctx context.Context, text string, images []llm.Image) error {
+	return r.host.InputWith(ctx, text, images, DeliverAsFollowUp)
 }
 
 func (r *Run) Abort(ctx context.Context) error {

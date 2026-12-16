@@ -5,6 +5,7 @@ import (
 	"context"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 	"io/fs"
 	"os/exec"
@@ -135,29 +136,34 @@ func (a *ui) submit(text string, followUp bool) tea.Cmd {
 	if a.journal == nil && a.run == nil {
 		a.openJournal(text)
 	}
+	attached := a.takeAttachments(text)
+	pictures := images(attached)
 	if a.run == nil {
 		if a.startPend {
-			a.pending = append(a.pending, pendingInput{text: text, kind: pendingFollow})
+			a.pending = append(a.pending, pendingInput{text: text, kind: pendingFollow, images: pictures})
+			a.keepSent(text, attached)
 			return a.commitCmd()
 		}
 		a.tr.PushUser(text)
-		cmds := []tea.Cmd{a.commitCmd()}
+		cmds := []tea.Cmd{a.showImages(attached), a.commitCmd()}
 		a.startPend = true
-		return tea.Batch(append(cmds, a.startRun(text))...)
+		return tea.Batch(append(cmds, a.startRun(text, pictures))...)
 	}
+	a.keepSent(text, attached)
 	if a.working() {
-		next := a.steerCmd(text)
+		next := a.steerCmd(text, pictures)
 		if followUp {
-			next = a.followUpCmd(text)
+			next = a.followUpCmd(text, pictures)
 		}
 		return tea.Batch(a.commitCmd(), next)
 	}
-	return tea.Batch(a.commitCmd(), a.followUpCmd(text))
+	return tea.Batch(a.commitCmd(), a.followUpCmd(text, pictures))
 }
 
-func (a *ui) startRun(text string) tea.Cmd {
+func (a *ui) startRun(text string, pictures []llm.Image) tea.Cmd {
 	return a.startTask(core.Task{
 		Text:    text,
+		Images:  pictures,
 		Cwd:     a.opts.Cwd,
 		AddDirs: append([]string(nil), a.opts.AddDirs...),
 		Model:   a.primary,
@@ -202,35 +208,35 @@ func (a *ui) flushPending() tea.Cmd {
 		if item.kind != pendingFollow {
 			continue
 		}
-		if cmd := a.followUpCmd(item.text); cmd != nil {
+		if cmd := a.followUpCmd(item.text, item.images); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
 	}
 	return tea.Batch(cmds...)
 }
 
-func (a *ui) steerCmd(text string) tea.Cmd {
+func (a *ui) steerCmd(text string, pictures []llm.Image) tea.Cmd {
 	run := a.run
 	if run == nil {
 		return nil
 	}
 	ctx := a.ctx
 	return func() tea.Msg {
-		if err := run.Steer(ctx, text); err != nil {
+		if err := run.SteerWith(ctx, text, pictures); err != nil {
 			return actionErrMsg{op: "steer", err: err}
 		}
 		return nil
 	}
 }
 
-func (a *ui) followUpCmd(text string) tea.Cmd {
+func (a *ui) followUpCmd(text string, pictures []llm.Image) tea.Cmd {
 	run := a.run
 	if run == nil {
 		return nil
 	}
 	ctx := a.ctx
 	return func() tea.Msg {
-		if err := run.FollowUp(ctx, text); err != nil {
+		if err := run.FollowUpWith(ctx, text, pictures); err != nil {
 			return actionErrMsg{op: "follow-up", err: err}
 		}
 		return nil
@@ -425,6 +431,8 @@ type Runner interface {
 	Subscribe() *core.Subscription
 	Steer(ctx context.Context, text string) error
 	FollowUp(ctx context.Context, text string) error
+	SteerWith(ctx context.Context, text string, images []llm.Image) error
+	FollowUpWith(ctx context.Context, text string, images []llm.Image) error
 	ClearQueue(ctx context.Context) (core.Queue, error)
 	Abort(ctx context.Context) error
 	RespondPermission(requestID, optionID string) error

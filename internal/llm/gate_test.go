@@ -71,3 +71,20 @@ func TestAWorkerNeverReceivesASecret(t *testing.T) {
 		}
 	}
 }
+
+// A tool that returns images is run another way; that way passes the gate
+// as well.
+func TestAToolThatReturnsImagesIsGatedToo(t *testing.T) {
+	tool := llm.Tool{
+		ToolSpec: llm.ToolSpec{Name: llm.ReadFileToolName},
+		Run:      func(context.Context, json.RawMessage) (string, error) { return "text " + "s3cret", nil },
+		RunImages: func(context.Context, json.RawMessage) (string, []llm.Image, error) {
+			return "image of " + "s3cret", []llm.Image{{MediaType: "image/png"}}, nil
+		},
+	}
+	gated := llm.Gated(modelio.NewGate(hider{}), t.TempDir(), tool)
+	text, images, err := gated.Call(t.Context(), json.RawMessage(`{"path":"x.png"}`))
+	if err != nil || strings.Contains(text, "s3cret") || len(images) != 1 {
+		t.Fatalf("Call = %q, %d images, %v", text, len(images), err)
+	}
+}

@@ -1195,6 +1195,7 @@ type fakeRun struct {
 	ops         []string
 	state       core.State
 	activity    core.Activity
+	images      []llm.Image
 	checkpoint  core.Checkpoint
 }
 
@@ -1220,6 +1221,20 @@ func (r *fakeRun) FollowUp(ctx context.Context, text string) error {
 	r.follows = append(r.follows, text)
 	r.followErrs = append(r.followErrs, ctx.Err())
 	return nil
+}
+
+func (r *fakeRun) SteerWith(ctx context.Context, text string, images []llm.Image) error {
+	r.mu.Lock()
+	r.images = append(r.images, images...)
+	r.mu.Unlock()
+	return r.Steer(ctx, text)
+}
+
+func (r *fakeRun) FollowUpWith(ctx context.Context, text string, images []llm.Image) error {
+	r.mu.Lock()
+	r.images = append(r.images, images...)
+	r.mu.Unlock()
+	return r.FollowUp(ctx, text)
 }
 
 func (r *fakeRun) ClearQueue(ctx context.Context) (core.Queue, error) {

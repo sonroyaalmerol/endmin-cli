@@ -54,6 +54,22 @@ type anthropicBlock struct {
 	Content      any               `json:"content,omitempty"`
 	IsError      bool              `json:"is_error,omitempty"`
 	CacheControl *wireCacheControl `json:"cache_control,omitempty"`
+	Source       *anthropicSource  `json:"source,omitempty"`
+}
+
+// anthropicSource is the data of an image block.
+type anthropicSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
+func anthropicImages(images []Image) []anthropicBlock {
+	blocks := make([]anthropicBlock, 0, len(images))
+	for _, img := range images {
+		blocks = append(blocks, anthropicBlock{Type: "image", Source: &anthropicSource{Type: "base64", MediaType: img.MediaType, Data: img.Base64()}})
+	}
+	return blocks
 }
 
 type anthropicTool struct {
@@ -112,8 +128,14 @@ func anthropicRequestFrom(req ChatRequest, compat providerCompat, stream bool) (
 				content = "(no output)"
 			}
 			block := anthropicBlock{Type: "tool_result", ToolUseID: message.ToolCallID, Content: content}
+			if len(message.Images) > 0 {
+				block.Content = append([]anthropicBlock{{Type: "text", Text: content}}, anthropicImages(message.Images)...)
+			}
 			out.appendUserBlock(block)
 		default:
+			for _, image := range anthropicImages(message.Images) {
+				out.appendUserBlock(image)
+			}
 			if message.Content == "" {
 				continue
 			}

@@ -130,8 +130,11 @@ type ResponseFormat struct {
 }
 
 type Message struct {
-	Role       string
-	Content    string
+	Role    string
+	Content string
+	// Images are pictures that go with Content; a tool message's are the
+	// tool's result.
+	Images     []Image
 	ToolCalls  []ToolCall
 	ToolCallID string
 	Name       string
@@ -173,8 +176,11 @@ type Delta struct {
 
 type Client struct {
 	Providers map[string]spec.Provider
-	Keys      KeySource
-	Doer      Doer
+	// Vision are the models that describe images, in order, for a model
+	// whose provider refused them.
+	Vision []string
+	Keys   KeySource
+	Doer   Doer
 	// Gate is what every message passes on its way out. Loops on this client
 	// pass their tool results through it too, where the source is known.
 	Gate *modelio.Gate
@@ -187,7 +193,7 @@ type Client struct {
 // NewClient asks for the gate so that no client is built without a thought for
 // it; nil is for clients whose input already passed one.
 func NewClient(cfg spec.ModelConfig, keys KeySource, doer Doer, gate *modelio.Gate) *Client {
-	return &Client{Gate: gate, Providers: cfg.Providers, Keys: keys, Doer: doer}
+	return &Client{Gate: gate, Providers: cfg.Providers, Vision: cfg.Chain(spec.Vision), Keys: keys, Doer: doer}
 }
 
 // preparedRequest is everything one request needs beyond the caller's
@@ -289,7 +295,18 @@ func joinEndpoint(base, path string) (string, error) {
 	return parsed.String(), nil
 }
 
+// Complete asks for an answer in one piece. A model that cannot see images
+// is given descriptions of them instead, also when its provider refuses
+// them only now.
 func (c *Client) Complete(ctx context.Context, req ChatRequest) (ChatResponse, error) {
+	resp, err := c.complete(ctx, c.withSight(ctx, req))
+	if c.refusedImages(req, err) {
+		return c.complete(ctx, c.withSight(ctx, req))
+	}
+	return resp, err
+}
+
+func (c *Client) complete(ctx context.Context, req ChatRequest) (ChatResponse, error) {
 	req.Messages = gateMessages(ctx, c.Gate, req.Model, req.Messages)
 	prepared, err := c.prepare(ctx, req, false)
 	if err != nil {
@@ -492,6 +509,25 @@ type wireContentPart struct {
 	CacheControl *wireCacheControl `json:"cache_control,omitempty"`
 }
 
+// wireImagePart is an image in the OpenAI content-part form.
+type wireImagePart struct {
+	Type     string `json:"type"`
+	ImageURL struct {
+		URL string `json:"url"`
+	} `json:"image_url"`
+}
+
+// imageParts is text and images as content parts, the text first.
+func imageParts(text string, images []Image) []any {
+	parts := []any{wireContentPart{Type: "text", Text: text}}
+	for _, img := range images {
+		part := wireImagePart{Type: "image_url"}
+		part.ImageURL.URL = img.dataURL()
+		parts = append(parts, part)
+	}
+	return parts
+}
+
 type wireCacheControl struct {
 	Type string `json:"type"`
 	TTL  string `json:"ttl,omitempty"`
@@ -626,7 +662,19 @@ func wireRequestFrom(req ChatRequest, compat providerCompat) wireRequest {
 		}
 	}
 	marked := 0
+	// Tool messages cannot carry images in this dialect: the images of a run
+	// of tool results follow it in one user message.
+	var pending []Image
+	flush := func() {
+		if len(pending) > 0 {
+			out.Messages = append(out.Messages, wireMessage{Role: "user", Content: imageParts("The images the tool calls above returned:", pending)})
+			pending = nil
+		}
+	}
 	for i, message := range req.Messages {
+		if message.Role != "tool" {
+			flush()
+		}
 		wire := wireMessage{
 			Role:       message.Role,
 			Content:    message.Content,
@@ -641,7 +689,17 @@ func wireRequestFrom(req ChatRequest, compat providerCompat) wireRequest {
 			})
 		}
 		boundary := marker.enabled && message.Role != "tool" && marked < maxCacheBreakpoints && (i == lastSystem || i == lastUser)
-		if boundary {
+		switch {
+		case len(message.Images) > 0 && message.Role == "tool":
+			pending = append(pending, message.Images...)
+		case len(message.Images) > 0:
+			parts := imageParts(message.Content, message.Images)
+			if boundary {
+				parts[0] = wireContentPart{Type: "text", Text: message.Content, CacheControl: marker.control()}
+				marked++
+			}
+			wire.Content = parts
+		case boundary:
 			wire.Content = []wireContentPart{{
 				Type:         "text",
 				Text:         message.Content,
@@ -651,6 +709,7 @@ func wireRequestFrom(req ChatRequest, compat providerCompat) wireRequest {
 		}
 		out.Messages = append(out.Messages, wire)
 	}
+	flush()
 	for _, tool := range req.Tools {
 		out.Tools = append(out.Tools, wireTool{
 			Type:     "function",

@@ -28,6 +28,7 @@ type EditorKeys struct {
 	Newline       key.Binding
 	Tab           key.Binding
 	Yank          key.Binding
+	PasteImage    key.Binding
 	KillLine      key.Binding
 	KillToStart   key.Binding
 	DeleteWord    key.Binding
@@ -96,6 +97,7 @@ func newKeyMap() KeyMap {
 			Newline:       key.NewBinding(key.WithKeys("ctrl+j", "shift+enter"), key.WithHelp("shift+enter / ctrl+j", "newline")),
 			Tab:           key.NewBinding(key.WithKeys("tab")),
 			Yank:          key.NewBinding(key.WithKeys("ctrl+y")),
+			PasteImage:    key.NewBinding(key.WithKeys("ctrl+v"), key.WithHelp("ctrl+v", "paste an image")),
 			KillLine:      key.NewBinding(key.WithKeys("ctrl+k")),
 			KillToStart:   key.NewBinding(key.WithKeys("ctrl+u")),
 			DeleteWord:    key.NewBinding(key.WithKeys("ctrl+w")),

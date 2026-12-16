@@ -69,7 +69,7 @@ func (h *Host) typeHasCommand(name string) bool {
 // now, so when another workflow type clearly fits better the session switches
 // without asking and says why. A type with a run command starts a run; one
 // without answers the message directly.
-func (h *Host) startTask(ctx context.Context, text string) error {
+func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) error {
 	h.lastRequest.Store(&text)
 	// The first session started before anyone could be asked; it has said
 	// nothing yet, so starting again costs nothing.
@@ -99,7 +99,7 @@ func (h *Host) startTask(ctx context.Context, text string) error {
 		return h.runCommand(ctx, coding.CmdWorkflow, text)
 	}
 	h.queue.recordSent(text)
-	return h.turn(ctx, text)
+	return h.turnWith(ctx, text, images)
 }
 
 // switchWorkflow moves the session to the workflow type named name. It runs
@@ -297,7 +297,7 @@ func (h *Host) route(ctx context.Context, text string) (pick, reason string) {
 // routeInput checks a later prompt against the other workflow types. A
 // switch would drop the conversation so far, so it asks first, and a type the
 // user turned down is not offered again in this session.
-func (h *Host) routeInput(ctx context.Context, text, deliverAs string) {
+func (h *Host) routeInput(ctx context.Context, text string, images []llm.Image, deliverAs string) {
 	current := h.driver.typeName()
 	pick, reason := h.route(ctx, text)
 	if pick != current && !h.declinedTypes[pick] {
@@ -315,7 +315,7 @@ func (h *Host) routeInput(ctx context.Context, text, deliverAs string) {
 			h.declinedTypes[pick] = true
 		}
 	}
-	h.deliverInput(ctx, text, deliverAs)
+	h.deliverInputWith(ctx, text, images, deliverAs)
 }
 
 func (h *Host) workflowRouter() workflowRouter {

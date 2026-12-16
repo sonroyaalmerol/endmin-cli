@@ -62,6 +62,8 @@ type MCPTool struct {
 type MCPResult struct {
 	Text    string
 	IsError bool
+	// Images follow the text, for a client that shows its model images.
+	Images []Image
 }
 
 type MCPServerInfo struct {
@@ -124,8 +126,19 @@ type callParams struct {
 }
 
 type contentBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+}
+
+// resultContent is a result as MCP content: its text, then its images.
+func resultContent(res MCPResult) []contentBlock {
+	content := []contentBlock{{Type: "text", Text: res.Text}}
+	for _, img := range res.Images {
+		content = append(content, contentBlock{Type: "image", Data: img.Base64(), MimeType: img.MediaType})
+	}
+	return content
 }
 
 type callResult struct {
@@ -421,7 +434,7 @@ func (s *server) runCall(call *pendingCall) *response {
 		}
 		return &response{JSONRPC: "2.0", ID: call.id, Result: result}
 	}
-	result, mcpErr := marshal(callResult{Content: []contentBlock{{Type: "text", Text: res.Text}}, IsError: res.IsError})
+	result, mcpErr := marshal(callResult{Content: resultContent(res), IsError: res.IsError})
 	if mcpErr != nil {
 		reply := s.errorReply(call.id, mcpErr)
 		return &reply
@@ -584,16 +597,21 @@ func (c *MCPConn) CallTool(ctx context.Context, name string, args json.RawMessag
 		return MCPResult{}, err
 	}
 	var text []byte
+	var images []Image
 	for _, block := range result.Content {
-		if block.Type != "text" {
-			continue
+		switch block.Type {
+		case "text":
+			if len(text) > 0 {
+				text = append(text, '\n')
+			}
+			text = append(text, block.Text...)
+		case "image":
+			if img, err := DecodeImage(block.MimeType, block.Data); err == nil {
+				images = append(images, img)
+			}
 		}
-		if len(text) > 0 {
-			text = append(text, '\n')
-		}
-		text = append(text, block.Text...)
 	}
-	return MCPResult{Text: string(text), IsError: result.IsError}, nil
+	return MCPResult{Text: string(text), IsError: result.IsError, Images: images}, nil
 }
 
 func (c *MCPConn) Close() error {

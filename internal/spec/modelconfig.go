@@ -733,7 +733,9 @@ const (
 	NetworkTechnician    Role = "technician-network"
 	KubernetesTechnician Role = "technician-kubernetes"
 	Compactor            Role = "compactor"
-	Classifier           Role = "classifier"
+	// Vision describes images for the models that cannot see them.
+	Vision     Role = "vision"
+	Classifier Role = "classifier"
 )
 
 // RoleSpec is everything there is to know about a role. A new role is a new
@@ -766,6 +768,7 @@ var roleSpecs = []RoleSpec{
 	{Role: KubernetesTechnician, Stage: StageOperate, Antigravity: true, Inherits: Technician, Label: "Kubernetes technician", Hint: "Does ops work on clusters, plain or run with Helm, Argo CD or Flux."},
 	{Role: Compactor, Replaceable: true, Inherits: Primary, Label: "Compactor", Hint: "Summarizes long runs when the context fills up."},
 	{Role: Classifier, Replaceable: true, Inherits: Reviewer, Label: "Classifier", Hint: "Checks that a turn stays in scope."},
+	{Role: Vision, Replaceable: true, Label: "Vision", Hint: "Describes images, with what the conversation needs from each, for models that cannot see them."},
 }
 
 // AllRoles are the roles of roleSpecs, in the same order.

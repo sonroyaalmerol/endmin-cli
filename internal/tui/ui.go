@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -56,8 +57,9 @@ const (
 )
 
 type pendingInput struct {
-	text string
-	kind pendingKind
+	text   string
+	kind   pendingKind
+	images []llm.Image
 }
 
 type Model struct {
@@ -82,6 +84,13 @@ type runState struct {
 	transitionLabel string
 	workStart       time.Time
 	pending         []pendingInput
+	// attachments wait for the next message; imageSeq numbers them, sent
+	// keeps those of sent messages until the message shows, and imageCmds
+	// are what drawing them sends the terminal.
+	attachments []attachment
+	imageSeq    int
+	sent        map[string][]attachment
+	imageCmds   []tea.Cmd
 }
 
 type modelState struct {
@@ -391,6 +400,24 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.ui.statusPolled()
+	case clipboardImageMsg:
+		if msg.err != nil {
+			text := "paste an image: " + msg.err.Error()
+			if errors.Is(msg.err, errNoClipboardImage) {
+				text = "The clipboard holds no image; paste text with your terminal's paste key."
+			}
+			m.ui.notice("info", text)
+			return m, m.ui.commitCmd()
+		}
+		m.ui.attach(msg.img, "clipboard")
+		m.ui.refreshCompletion()
+		return m, nil
+	case tea.PasteMsg:
+		if m.ui.overlay.Len() == 0 && m.ui.pastedImages(msg.Content) {
+			m.ui.refreshCompletion()
+			return m, nil
+		}
+		return m, m.ui.forward(msg)
 	case animTickMsg:
 		if !m.ui.animArmed || msg.gen != m.ui.animGen {
 			return m, nil
@@ -605,6 +632,8 @@ func (a *ui) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return a.cycleEffort()
 	case key.Matches(msg, km.Editor.Tab):
 		return nil
+	case key.Matches(msg, km.Editor.PasteImage):
+		return pasteClipboardImage(a.ctx)
 	case key.Matches(msg, km.Global.ExpandTools):
 		a.expandTools = !a.expandTools
 		a.tr.SetOptions(a.expandTools, a.hideThink)

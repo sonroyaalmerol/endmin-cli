@@ -323,7 +323,7 @@ func initialize(params json.RawMessage) (any, *acp.RPCError) {
 	return acp.InitializeResult{
 		ProtocolVersion: acp.ProtocolVersion,
 		AgentCapabilities: acp.AgentCapabilities{
-			PromptCapabilities: acp.PromptCapabilities{EmbeddedContext: true},
+			PromptCapabilities: acp.PromptCapabilities{EmbeddedContext: true, Image: true},
 			Meta:               json.RawMessage(`{"antigravity":{"systemPrompt":{"append":true}}}`),
 		},
 		AgentInfo:   acp.Implementation{Name: agentName, Version: agentVersion},
@@ -430,7 +430,7 @@ func (a *agent) prompt(ctx context.Context, params json.RawMessage) (any, *acp.R
 		return nil, &acp.RPCError{Code: acp.CodeInvalidRequest, Message: err.Error()}
 	}
 	defer s.end()
-	s.appendUser(promptText(p.Prompt))
+	s.appendUser(promptText(p.Prompt), promptImages(p.Prompt))
 	stop, err := s.run(promptCtx, a.opts)
 	if err != nil {
 		return nil, &acp.RPCError{Code: acp.CodeInternalError, Message: err.Error()}
@@ -713,9 +713,9 @@ func (s *session) wasCancelled() bool {
 	return s.cancelled
 }
 
-func (s *session) appendUser(text string) {
+func (s *session) appendUser(text string, images []llm.Image) {
 	s.mu.Lock()
-	s.history = append(s.history, llm.Message{Role: "user", Content: text})
+	s.history = append(s.history, llm.Message{Role: "user", Content: text, Images: images})
 	s.mu.Unlock()
 }
 
@@ -725,9 +725,9 @@ func (s *session) appendAssistant(content string, calls []llm.ToolCall) {
 	s.mu.Unlock()
 }
 
-func (s *session) appendTool(id, text string) {
+func (s *session) appendTool(id, text string, images []llm.Image) {
 	s.mu.Lock()
-	s.history = append(s.history, llm.Message{Role: "tool", ToolCallID: id, Content: text})
+	s.history = append(s.history, llm.Message{Role: "tool", ToolCallID: id, Content: text, Images: images})
 	s.mu.Unlock()
 }
 
@@ -1120,7 +1120,7 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 				s.appendCancelled(calls[i:])
 				return s.stopReason(err)
 			}
-			text := s.callTool(ctx, call)
+			text, images := s.callTool(ctx, call)
 			// The tool at i has not been recorded yet, so it and every later
 			// call are the ones still owed an answer. Calls before i already
 			// ran and keep their real result.
@@ -1128,11 +1128,11 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 				s.appendCancelled(calls[i:])
 				return s.stopReason(err)
 			}
-			s.appendTool(call.ID, text)
+			s.appendTool(call.ID, text, images)
 		}
 		if msgs := s.pullSteering(ctx); len(msgs) > 0 {
 			for _, msg := range msgs {
-				s.appendUser(msg)
+				s.appendUser(msg, nil)
 				if err := s.emit(messageChunk{SessionUpdate: acp.UpdateUserMessageChunk, Content: acp.TextBlock(msg)}); err != nil {
 					s.logger.Debug("apiagent: session update", "error", err)
 				}
@@ -1325,14 +1325,14 @@ func (s *session) stopReason(err error) (acp.StopReason, error) {
 	return "", err
 }
 
-func (s *session) callTool(ctx context.Context, call llm.ToolCall) string {
+func (s *session) callTool(ctx context.Context, call llm.ToolCall) (string, []llm.Image) {
 	args := json.RawMessage(call.Arguments)
 	if len(args) == 0 || !json.Valid(args) || isNullJSON(args) {
 		args = json.RawMessage(`{}`)
 	}
 	binding, ok := s.tool(call.Name)
 	if !ok {
-		return "error: unknown tool " + call.Name
+		return "error: unknown tool " + call.Name, nil
 	}
 	server := binding.server
 	title := "mcp_" + server + "_" + call.Name
@@ -1352,11 +1352,11 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) string {
 	if err != nil {
 		text := "error: " + err.Error()
 		s.emitToolResult(call.ID, title, kind, input, text, true)
-		return text
+		return text, nil
 	}
 	text := llm.ClipToolText(result.Text)
 	s.emitToolResult(call.ID, title, kind, input, text, result.IsError)
-	return text
+	return text, result.Images
 }
 
 func (s *session) tool(name string) (toolBinding, bool) {
@@ -1423,6 +1423,20 @@ func splitModel(value string) (string, string, bool) {
 		return "", "", false
 	}
 	return provider, id, true
+}
+
+// promptImages are the images of a prompt, made ready for the model.
+func promptImages(blocks []acp.ContentBlock) []llm.Image {
+	var out []llm.Image
+	for _, block := range blocks {
+		if block.Type != "image" {
+			continue
+		}
+		if img, err := llm.DecodeImage(block.MimeType, block.Data); err == nil {
+			out = append(out, img)
+		}
+	}
+	return out
 }
 
 func promptText(blocks []acp.ContentBlock) string {

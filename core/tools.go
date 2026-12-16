@@ -215,14 +215,14 @@ func (b *bridgeHandler) callPassthrough(ctx context.Context, name string, args j
 	if !ok {
 		return coding.MCPResult{IsError: true, Text: fmt.Sprintf("%s: %s", ErrUnknownTool.Error(), name)}, nil
 	}
-	text, err := tool.Run(ctx, params)
+	text, images, err := tool.Call(ctx, params)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return coding.MCPResult{}, ctxErr
 		}
 		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
-	return coding.MCPResult{Text: text}, nil
+	return coding.MCPResult{Text: text, Images: images}, nil
 }
 
 const (
@@ -500,14 +500,14 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 	if err != nil {
 		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
-	text, err := tool.Run(ctx, params)
+	text, images, err := tool.Call(ctx, params)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return coding.MCPResult{}, ctxErr
 		}
 		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
-	return coding.MCPResult{Text: text}, nil
+	return coding.MCPResult{Text: text, Images: images}, nil
 }
 
 func (h *Host) checkToolCollision() error {
