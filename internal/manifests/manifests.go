@@ -23,9 +23,7 @@ import (
 
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
-	"helm.sh/helm/v3/pkg/cli/values"
 	"helm.sh/helm/v3/pkg/engine"
-	"helm.sh/helm/v3/pkg/getter"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
@@ -167,7 +165,8 @@ func Kustomize(dir string) ([]byte, error) {
 	return resources.AsYaml()
 }
 
-// Helm renders the chart in dir as helm template does, with the values files
+// Helm renders the chart in dir, a directory or an archive, as helm
+// template does, with the values files
 // given, and checks the values against the chart's schema. Templates that
 // look up the cluster render as if it were empty.
 func Helm(dir, release, namespace string, valueFiles []string) ([]byte, error) {
@@ -178,9 +177,13 @@ func Helm(dir, release, namespace string, valueFiles []string) ([]byte, error) {
 	if missing := missingDependencies(chart); len(missing) > 0 {
 		return nil, fmt.Errorf("the chart's dependencies %s are not in its charts directory; helm dependency build fetches them", strings.Join(missing, ", "))
 	}
-	given, err := (&values.Options{ValueFiles: valueFiles}).MergeValues(getter.Providers{})
-	if err != nil {
-		return nil, err
+	given := map[string]any{}
+	for _, file := range valueFiles {
+		values, err := chartutil.ReadValuesFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Base(file), err)
+		}
+		given = mergeValues(given, values)
 	}
 	if namespace == "" {
 		namespace = "default"
@@ -240,4 +243,19 @@ func Check(objects []Object) []Problem {
 		}
 	}
 	return problems
+}
+
+// mergeValues lays b over a as helm does with values files: maps merge key
+// by key, anything else in b replaces what a has.
+func mergeValues(a, b map[string]any) map[string]any {
+	for k, v := range b {
+		if bm, ok := v.(map[string]any); ok {
+			if am, ok := a[k].(map[string]any); ok {
+				a[k] = mergeValues(am, bm)
+				continue
+			}
+		}
+		a[k] = v
+	}
+	return a
 }

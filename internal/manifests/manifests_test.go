@@ -151,20 +151,20 @@ func TestEvaluateDecidesHowToBuildFromTheFiles(t *testing.T) {
 		{"charts/app", "helm template of charts/app", "ConfigMap/app"},
 		{"charts/app/env/prod.yaml", "helm template of charts/app with values charts/app/env/prod.yaml", "ConfigMap/app"},
 	} {
-		res, err := Evaluate(Request{Root: root, Path: tc.path})
+		res, err := Evaluate(t.Context(), Request{Root: root, Path: tc.path})
 		if err != nil || !strings.HasPrefix(res.How, tc.how) || len(res.Objects) != 1 || res.Objects[0].ID() != tc.id || len(res.Problems) > 0 {
 			t.Fatalf("%s: %+v, %v", tc.path, res, err)
 		}
 	}
-	res, err := Evaluate(Request{Root: root, Path: "charts/app/env/prod.yaml"})
+	res, err := Evaluate(t.Context(), Request{Root: root, Path: "charts/app/env/prod.yaml"})
 	if err != nil || !strings.Contains(fmt.Sprint(res.Objects[0].Object), "replicas:4") {
 		t.Fatalf("the values file was not used: %+v", res.Objects)
 	}
-	res, err = Evaluate(Request{Root: root, Path: "orphan-values.yaml"})
+	res, err = Evaluate(t.Context(), Request{Root: root, Path: "orphan-values.yaml"})
 	if err != nil || !strings.HasPrefix(res.How, "YAML syntax only") || len(res.Objects) != 0 {
 		t.Fatalf("orphan values = %+v, %v", res, err)
 	}
-	if _, err := Evaluate(Request{Root: root, Path: "../outside"}); err == nil {
+	if _, err := Evaluate(t.Context(), Request{Root: root, Path: "../outside"}); err == nil {
 		t.Fatal("a path outside the repository was evaluated")
 	}
 }

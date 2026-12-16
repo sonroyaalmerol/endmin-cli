@@ -1,6 +1,7 @@
 package manifests
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -39,8 +40,8 @@ type Result struct {
 // one, the way its files say: a kustomization with kustomize, a chart with
 // Helm, a values file with the chart it belongs to, and plain manifests as
 // they are. Then it checks what was built.
-func Evaluate(req Request) (Result, error) {
-	plan, err := planFor(req)
+func Evaluate(ctx context.Context, req Request) (Result, error) {
+	plan, err := planFor(ctx, req)
 	if err != nil {
 		return Result{}, err
 	}
@@ -129,7 +130,7 @@ func inside(root, rel string) (string, error) {
 	return path, nil
 }
 
-func planFor(req Request) (plan, error) {
+func planFor(ctx context.Context, req Request) (plan, error) {
 	p := plan{root: req.Root, release: req.Release, namespace: req.Namespace, build: req.Build}
 	for _, v := range req.ValueFiles {
 		file, err := inside(req.Root, v)
@@ -169,7 +170,7 @@ func planFor(req Request) (plan, error) {
 		}
 		p.values = append(values, p.values...)
 		if s.Chart != nil {
-			dir, err := Pull(req.ChartCache, *s.Chart)
+			dir, err := Pull(ctx, req.ChartCache, *s.Chart)
 			if err != nil {
 				return p, err
 			}

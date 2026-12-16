@@ -496,7 +496,7 @@ func (g gitops) chartCache() string {
 // evaluateOne builds and checks one way of building, and dry-runs it when
 // there is a cluster. It reports whether anything was wrong.
 func (g gitops) evaluateOne(ctx context.Context, out *base.TextBuffer, cluster *manifests.Cluster, req manifests.Request, show string, update adapter.Update) (bool, error) {
-	res, err := manifests.Evaluate(req)
+	res, err := manifests.Evaluate(ctx, req)
 	if err != nil {
 		what := res.How
 		if what == "" {
@@ -552,7 +552,11 @@ func writeOutcomes(out *base.TextBuffer, outcomes []manifests.Outcome) bool {
 	for _, o := range outcomes {
 		switch o.Action {
 		case "create":
-			out.Add("- create " + o.ID + "\n")
+			if o.Hook {
+				out.Add("- create " + o.ID + " (a hook: created while syncing, not left running)\n")
+			} else {
+				out.Add("- create " + o.ID + "\n")
+			}
 		case "change":
 			out.Add("- change " + o.ID + ": " + strings.Join(o.Paths, ", ") + "\n")
 		case "refused":

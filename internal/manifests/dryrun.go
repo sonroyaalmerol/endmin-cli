@@ -31,6 +31,9 @@ type Outcome struct {
 	Paths []string
 	// Reason is why the cluster refused it.
 	Reason string
+	// Hook says the object is a Helm or Argo CD hook, which the controller
+	// creates while it syncs and usually deletes after.
+	Hook bool
 	// Unset are fields that would differ which the manifest does not set:
 	// ones the server defaults, or ones the manifest no longer sets.
 	Unset []string
@@ -132,7 +135,8 @@ func (c *Cluster) DryRun(ctx context.Context, namespace string, objects []Object
 		if err := ctx.Err(); err != nil {
 			return outcomes, err
 		}
-		out := Outcome{ID: o.ID()}
+		annotations := o.GetAnnotations()
+		out := Outcome{ID: o.ID(), Hook: annotations["helm.sh/hook"] != "" || annotations["argocd.argoproj.io/hook"] != ""}
 		ns := o.GetNamespace()
 		if ns == "" {
 			ns = namespace
