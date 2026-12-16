@@ -593,13 +593,10 @@ func TestCommandsAndFileCompletion(t *testing.T) {
 }
 
 func TestFooterShowsContextAndModel(t *testing.T) {
-	m, _, _ := newTestApp(t)
+	m, _, run := newTestApp(t)
+	m = startTestRun(t, m)
 	m = step(t, m, eventMsg{ev: core.Event{Type: eventStageUpdate, Data: map[string]any{"stage": 1, "name": "research"}}})
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventUsage, Data: acp.UsageUpdate{
-		Used: 80,
-		Size: 100,
-		Meta: &acp.UsageMeta{PromptTokens: 1200, CompletionTokens: 300},
-	}}})
+	run.setActivity(core.Activity{Usage: core.Usage{Context: 80, Window: 100, Input: 1200, Output: 300}})
 	m = step(t, m, eventMsg{ev: core.Event{Type: eventUIStatus, Data: map[string]any{"key": "b", "text": "second"}}})
 	m = step(t, m, eventMsg{ev: core.Event{Type: eventUIStatus, Data: map[string]any{"key": "a", "text": "first"}}})
 
@@ -614,7 +611,7 @@ func TestFooterShowsContextAndModel(t *testing.T) {
 		t.Fatal("context should use the warning colour")
 	}
 
-	m = step(t, m, eventMsg{ev: core.Event{Type: eventUsage, Data: acp.UsageUpdate{Used: 95, Size: 100}}})
+	run.setActivity(core.Activity{Usage: core.Usage{Context: 95, Window: 100}})
 	if !strings.Contains(m.View().Content, m.st.Base.Error.Render("95%/100")) {
 		t.Fatal("context should use the error colour")
 	}

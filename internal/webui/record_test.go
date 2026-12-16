@@ -518,14 +518,17 @@ func TestDecodePermissionRequestPointer(t *testing.T) {
 	}
 }
 
-func TestDecodeUsage(t *testing.T) {
-	ev := core.Event{Type: eventUsage, Data: acp.UsageUpdate{Used: 100, Size: 1000, Meta: &acp.UsageMeta{PromptTokens: 7, CompletionTokens: 5}}}
-	got, ok := decodeEvent(ev).(usageData)
-	if !ok {
-		t.Fatalf("decodeEvent returned %T, want usageData", decodeEvent(ev))
+func TestTheSessionStatusIsTheUsageThePageShows(t *testing.T) {
+	ev := core.Event{Type: eventSessionStatus, Data: core.Activity{Busy: true, Usage: core.Usage{Context: 100, Window: 1000, Input: 7, Output: 5}}}
+	got, ok := decodeEvent(ev).(core.Activity)
+	if !ok || got.Usage.Context != 100 || got.Usage.Window != 1000 || got.Usage.Input != 7 || got.Usage.Output != 5 {
+		t.Fatalf("decodeEvent = %#v", decodeEvent(ev))
 	}
-	if got.Used != 100 || got.Size != 1000 || got.Meta == nil || got.Meta.PromptTokens != 7 || got.Meta.CompletionTokens != 5 {
-		t.Fatalf("unexpected usage %+v", got)
+	r := newRecord(nil, nil, "run-status", core.Task{Text: "task"}, time.Now())
+	r.apply(ev)
+	r.apply(ev)
+	if r.usage != (usageTotals{Used: 100, Size: 1000, Prompt: 7, Completion: 5}) {
+		t.Fatalf("two status events gave %+v; the page shows the host's numbers, it adds nothing up", r.usage)
 	}
 }
 

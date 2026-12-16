@@ -252,6 +252,8 @@ type Host struct {
 	ui    *uiWaiters
 	// vitals are the signs of life of models, tools and workers.
 	vitals vitals
+	meter  meter
+	status statusSender
 	perms  *permSeen
 
 	ledger *llm.FailoverLedger
@@ -482,6 +484,10 @@ func (h *Host) emit(kind EventType, sessionID string, data any) {
 		return
 	}
 	h.opts.Events(HostEvent{Type: kind, SessionID: sessionID, Time: h.now(), Data: data})
+	// The queue decides whether the session is busy.
+	if kind == EventQueueUpdate {
+		h.statusChanged()
+	}
 }
 
 func (h *Host) emitError(sessionID, message string) {
@@ -755,6 +761,7 @@ func (h *Host) Close(ctx context.Context) error {
 	if !h.queue.close() {
 		return nil
 	}
+	h.stopStatus()
 	h.goMu.Lock()
 	h.goDone = true
 	h.goMu.Unlock()

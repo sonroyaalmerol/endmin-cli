@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 )
 
 type StagePolicy struct {
@@ -513,6 +514,9 @@ func (h *Host) watch(sub *agent.Subscription) {
 func (h *Host) observe(event agent.Event) {
 	if event.SessionID != "" && event.SessionID != h.SessionID() {
 		return
+	}
+	if h.meter.observe(event, time.Now()) {
+		h.statusChanged()
 	}
 	h.notePermission(event)
 	if event.Type == agent.EventMessageChunk {

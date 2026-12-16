@@ -763,6 +763,8 @@ type TurnStart struct {
 type TurnEnd struct {
 	StopReason   acp.StopReason `json:"stopReason"`
 	ErrorMessage string         `json:"errorMessage,omitempty"`
+	// Usage is what the agent says the turn used, when it says so.
+	Usage *acp.PromptUsage `json:"usage,omitempty"`
 }
 
 type TextChunk struct {

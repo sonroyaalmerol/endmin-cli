@@ -25,6 +25,9 @@ type Activity struct {
 	// LastSign is when a model, tool or worker last showed a sign of life.
 	// Timers and redraws do not count.
 	LastSign time.Time `json:"lastSign,omitzero"`
+	// Usage and Cache are the session's model usage and prompt cache.
+	Usage Usage `json:"usage"`
+	Cache Cache `json:"cache"`
 }
 
 // Quiet is how long the run has gone without a sign of life; zero when it is
@@ -91,6 +94,7 @@ func (v *vitals) doing() string {
 func (h *Host) Activity() Activity {
 	job := h.jobs.pending()
 	activity := Activity{Busy: h.queue.busy() || job != nil, LastSign: h.vitals.lastSign()}
+	activity.Usage, activity.Cache = h.meter.status(activity.Busy, time.Now())
 	if !activity.Busy {
 		return activity
 	}

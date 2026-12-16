@@ -39,7 +39,7 @@ func TestFooterKeepsModelWhenStatsOverflow(t *testing.T) {
 	st := newStyles()
 	footer := footerState{
 		model: "deepseek/deepseek-chat",
-		usage: &usageData{Size: 1000, Used: 100, Meta: &usageMetaData{PromptTokens: 123456, CompletionTokens: 987654}},
+		usage: core.Usage{Window: 1000, Context: 100, Input: 123456, Output: 987654},
 	}
 	plain := stripped(footer.statsLine(false, 40, st))
 	if !strings.Contains(plain, "(deepseek) deepseek-chat") {

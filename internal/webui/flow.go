@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/core"
 	"github.com/sonroyaalmerol/endmin-cli/internal/webui/views"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
 	"net/http"
@@ -917,7 +918,7 @@ func (b *flowBuilder) apply(seq uint64, at time.Time, evType string, data any) {
 	}
 	switch evType {
 	case eventThoughtChunk, eventMessageChunk, eventToolCall, eventToolCallUpdate,
-		eventPermissionRequest, eventPermissionResolved, eventUsage, eventUIStatus,
+		eventPermissionRequest, eventPermissionResolved, eventSessionStatus, eventUIStatus,
 		eventModelUpdate, eventEffortUpdate, eventToolsUpdate, eventModeUpdate:
 	default:
 		b.closeStep(seq, at)
@@ -1139,10 +1140,12 @@ func (b *flowBuilder) apply(seq uint64, at time.Time, evType string, data any) {
 			node.Outcome = value.Level
 		}
 		b.activity = value.Message
-	case usageData:
-		b.activity = "Usage " + strconv.FormatInt(value.Used, 10)
-		if value.Size > 0 {
-			b.activity += "/" + strconv.FormatInt(value.Size, 10)
+	case core.Activity:
+		if value.Usage.Context > 0 {
+			b.activity = "Usage " + strconv.FormatInt(value.Usage.Context, 10)
+			if value.Usage.Window > 0 {
+				b.activity += "/" + strconv.FormatInt(value.Usage.Window, 10)
+			}
 		}
 	case statusData:
 		b.activity = flowLabel(value.Key + ": " + value.Text)

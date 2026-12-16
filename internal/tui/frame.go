@@ -512,7 +512,7 @@ func (a *ui) widgetView() string {
 }
 
 func (a *ui) footerState() footerState {
-	usage := a.usage
+	activity := a.activity()
 	return footerState{
 		cwd:      a.opts.Cwd,
 		home:     a.opts.Home,
@@ -522,26 +522,25 @@ func (a *ui) footerState() footerState {
 		model:    a.model,
 		primary:  a.primary,
 		effort:   a.effort,
-		usage:    usage,
-		now:      a.currentTime(),
-		cache:    a.cacheExpiry,
+		usage:    activity.Usage,
+		cold:     activity.Cache.Cold,
 		quota:    a.quota,
 		statuses: a.statuses,
 	}
 }
 
 type footerState struct {
-	cwd        string
-	home       string
-	branch     string
-	stage      string
-	workflow   string
-	model      string
-	primary    string
-	effort     string
-	usage      *usageData
-	now        time.Time
-	cache      time.Time
+	cwd      string
+	home     string
+	branch   string
+	stage    string
+	workflow string
+	model    string
+	primary  string
+	effort   string
+	// usage and cold are the run's, as core keeps them for every frontend.
+	usage      core.Usage
+	cold       bool
 	quota      []core.Quota
 	statuses   map[string]string
 	hideStatus bool
@@ -648,13 +647,16 @@ func (f footerState) modelLabel() string {
 
 func (f footerState) statsLeft(st Styles) string {
 	parts := make([]string, 0, 2)
-	if f.usage != nil && f.usage.Meta != nil {
-		if f.usage.Meta.PromptTokens > 0 {
-			parts = append(parts, "↑"+FormatTokens(int(f.usage.Meta.PromptTokens)))
-		}
-		if f.usage.Meta.CompletionTokens > 0 {
-			parts = append(parts, "↓"+FormatTokens(int(f.usage.Meta.CompletionTokens)))
-		}
+	// An estimate shows as one, until the agent reports real numbers.
+	about := ""
+	if f.usage.Estimated {
+		about = "~"
+	}
+	if f.usage.Input > 0 {
+		parts = append(parts, "↑"+about+FormatTokens(int(f.usage.Input)))
+	}
+	if f.usage.Output > 0 {
+		parts = append(parts, "↓"+about+FormatTokens(int(f.usage.Output)))
 	}
 	left := st.Footer.Stats.Render(strings.Join(parts, " "))
 	text, style := f.context(st)
@@ -662,22 +664,26 @@ func (f footerState) statsLeft(st Styles) string {
 	if len(parts) > 0 {
 		context = left + " " + context
 	}
-	if f.cacheCold() {
+	if f.cold {
 		context += " " + st.Footer.Warning.Render(cacheColdLabel)
 	}
 	return context
 }
 
 func (f footerState) context(st Styles) (string, lipgloss.Style) {
-	if f.usage == nil || f.usage.Size <= 0 {
+	used, size := f.usage.Context, f.usage.Window
+	if size <= 0 {
 		return "0%", st.Footer.Stats
 	}
-	percent := f.usage.Used * 100 / f.usage.Size
-	text := fmt.Sprintf("%d%%/%s", percent, FormatTokens(int(f.usage.Size)))
+	percent := min(used*100/size, 100)
+	text := fmt.Sprintf("%d%%/%s", percent, FormatTokens(int(size)))
+	if f.usage.Estimated {
+		text = "~" + text
+	}
 	switch {
-	case f.usage.Used*100 > 90*f.usage.Size:
+	case used*100 > 90*size:
 		return text, st.Footer.Error
-	case f.usage.Used*100 > 70*f.usage.Size:
+	case used*100 > 70*size:
 		return text, st.Footer.Warning
 	default:
 		return text, st.Footer.Context

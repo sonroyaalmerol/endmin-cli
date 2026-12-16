@@ -237,8 +237,9 @@ func (r *record) apply(ev core.Event) {
 	case errorData:
 		r.errors++
 		r.addNoticeLocked(at, "error", "Agent error", value.Message)
-	case usageData:
-		r.applyUsageLocked(value)
+	case core.Activity:
+		// The host keeps usage once for every frontend.
+		r.usage = usageTotals{Used: value.Usage.Context, Size: value.Usage.Window, Prompt: value.Usage.Input, Completion: value.Usage.Output}
 	case planData:
 		r.applyPlanLocked(at, value)
 	case modeUpdateData:
@@ -412,19 +413,6 @@ func (r *record) applySessionUpdateLocked(at time.Time, value sessionUpdateData)
 			return
 		}
 		r.addNoticeLocked(at, "session", "Session info", data.Title)
-	}
-}
-
-func (r *record) applyUsageLocked(value usageData) {
-	if value.Used > 0 {
-		r.usage.Used = value.Used
-	}
-	if value.Size > 0 {
-		r.usage.Size = value.Size
-	}
-	if value.Meta != nil {
-		r.usage.Prompt += value.Meta.PromptTokens
-		r.usage.Completion += value.Meta.CompletionTokens
 	}
 }
 
@@ -1222,7 +1210,7 @@ const (
 	eventToolCallUpdate     = "tool_call_update"
 	eventPlan               = "plan"
 	eventModeUpdate         = "mode_update"
-	eventUsage              = "usage"
+	eventSessionStatus      = "session_status"
 	eventPermissionRequest  = "permission_request"
 	eventPermissionResolved = "permission_resolved"
 	eventError              = "error"
@@ -1325,17 +1313,6 @@ type permissionResolvedData struct {
 
 type errorData struct {
 	Message string `json:"message"`
-}
-
-type usageMetaData struct {
-	PromptTokens     int64 `json:"promptTokens"`
-	CompletionTokens int64 `json:"completionTokens"`
-}
-
-type usageData struct {
-	Used int64          `json:"used"`
-	Size int64          `json:"size"`
-	Meta *usageMetaData `json:"_meta"`
 }
 
 type planEntryData struct {
@@ -1523,8 +1500,8 @@ func decodeEvent(ev core.Event) any {
 		return decodeInto[permissionResolvedData](raw, fallback)
 	case eventError:
 		return decodeInto[errorData](raw, fallback)
-	case eventUsage:
-		return decodeInto[usageData](raw, fallback)
+	case eventSessionStatus:
+		return decodeInto[core.Activity](raw, fallback)
 	case eventPlan:
 		return decodeInto[planData](raw, fallback)
 	case eventModeUpdate:

@@ -384,7 +384,7 @@ func (s *Session) finish(out promptResult) (acp.StopReason, error) {
 	s.rt.emit(Event{
 		Type:      EventTurnEnd,
 		SessionID: s.id,
-		Data:      TurnEnd{StopReason: stop, ErrorMessage: errorMessage},
+		Data:      TurnEnd{StopReason: stop, ErrorMessage: errorMessage, Usage: out.result.Usage},
 	})
 	return stop, out.err
 }

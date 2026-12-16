@@ -346,7 +346,7 @@ func TestGoldenFooterAPI(t *testing.T) {
 				branch:  "main",
 				model:   "deepseek/deepseek-chat",
 				effort:  "medium",
-				usage:   &usageData{Used: 42000, Size: 128000, Meta: &usageMetaData{PromptTokens: 12345, CompletionTokens: 6789}},
+				usage:   core.Usage{Context: 42000, Window: 128000, Input: 12345, Output: 6789},
 				primary: "deepseek/deepseek-chat",
 			}
 			checkGolden(t, goldenName("footer-api", width), footer.render(testLayout(width, 40), newStyles()))
@@ -379,7 +379,7 @@ func TestGoldenFooterStage(t *testing.T) {
 				model:   "antigravity/gemini-4-neon-high",
 				primary: "antigravity/gemini-4-neon-medium",
 				effort:  "high",
-				usage:   &usageData{Used: 100, Size: 1000},
+				usage:   core.Usage{Context: 100, Window: 1000},
 			}
 			checkGolden(t, goldenName("footer-stage", width), footer.render(testLayout(width, 40), newStyles()))
 		})

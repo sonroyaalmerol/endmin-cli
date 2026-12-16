@@ -196,9 +196,6 @@ func (a *ui) events(evs []core.Event) tea.Cmd {
 	}
 	cmds = append(cmds, a.imageCmds...)
 	a.imageCmds = nil
-	if wake := a.cacheWakeCmd(); wake != nil {
-		cmds = append(cmds, wake)
-	}
 	return tea.Batch(cmds...)
 }
 
@@ -259,15 +256,6 @@ func (a *ui) handleEvent(ev core.Event) {
 	case eventEffortUpdate:
 		if value, ok := data.(effortUpdateData); ok && value.Effort != "" {
 			a.effort = value.Effort
-		}
-	case eventUsage:
-		if value, ok := data.(usageData); ok {
-			usage := value
-			a.usage = &usage
-		}
-	case eventCacheState:
-		if value, ok := data.(cacheStateData); ok && value.ExpiresAt > 0 {
-			a.cacheExpiry = value.expiry()
 		}
 	case eventWorkflowUpdate:
 		if value, ok := data.(workflowUpdateData); ok && value.Name != "" {
@@ -495,17 +483,6 @@ type errorData struct {
 	Message string `json:"message"`
 }
 
-type usageMetaData struct {
-	PromptTokens     int64 `json:"promptTokens"`
-	CompletionTokens int64 `json:"completionTokens"`
-}
-
-type usageData struct {
-	Used int64          `json:"used"`
-	Size int64          `json:"size"`
-	Meta *usageMetaData `json:"_meta"`
-}
-
 type planEntryData = PlanEntry
 
 type planData struct {
@@ -692,10 +669,6 @@ func decode(ev core.Event) any {
 		return decodeInto[permissionResolvedData](raw, fallback)
 	case eventError:
 		return decodeInto[errorData](raw, fallback)
-	case eventUsage:
-		return decodeInto[usageData](raw, fallback)
-	case eventCacheState:
-		return decodeInto[cacheStateData](raw, fallback)
 	case eventPlan:
 		return decodeInto[planData](raw, fallback)
 	case eventModeUpdate:

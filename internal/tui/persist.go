@@ -519,7 +519,6 @@ func (a *ui) resetSession() {
 	a.prompts = nil
 	a.uiActive = nil
 	a.uiDraft = ""
-	a.usage = nil
 	a.stage = ""
 	a.statuses = map[string]string{}
 	a.widgets = map[string][]string{}
