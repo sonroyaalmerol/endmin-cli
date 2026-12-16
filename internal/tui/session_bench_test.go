@@ -49,6 +49,9 @@ func longSession(t testing.TB) {
 // What a token and a frame may cost. The limits are a little above what they
 // do: a change that goes over one copies or renders what it need not.
 func TestDrawingStaysCheap(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector multiplies what memory is used")
+	}
 	for _, limit := range []struct {
 		name   string
 		bench  func(*testing.B)

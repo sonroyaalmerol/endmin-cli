@@ -16,6 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/programs"
 )
 
 // A terminal only pastes text. ctrl+v asks the system for what else may be
@@ -33,7 +34,7 @@ type clipboardMsg struct {
 
 var (
 	errClipboardEmpty = errors.New("the clipboard is empty")
-	errNoClipboard    = errors.New("no clipboard tool: install wl-clipboard or xclip")
+	errNoClipboard    = errors.New("the clipboard cannot be read for files and images without wl-clipboard or xclip")
 )
 
 func readClipboard(ctx context.Context) tea.Cmd {
@@ -157,4 +158,33 @@ func linuxClipboard(run func(name string, args ...string) []byte) ([]byte, strin
 		}
 	}
 	return nil, "", fmt.Errorf("%w of what can be pasted", errClipboardEmpty)
+}
+
+// clipboardToolMsg says an install of a clipboard tool ended.
+type clipboardToolMsg struct{ err error }
+
+// offerClipboardTool offers to install what reads the clipboard here.
+func (a *ui) offerClipboardTool() tea.Cmd {
+	name := "xclip"
+	if os.Getenv("WAYLAND_DISPLAY") != "" {
+		name = "wl-paste"
+	} else if os.Getenv("DISPLAY") == "" {
+		a.notice("info", "paste: there is no desktop here to read a clipboard of; paste with the terminal's own shortcut, or drop the file")
+		return a.commitCmd()
+	}
+	program, _ := programs.Find(name)
+	command, ok := program.Install(programs.Here())
+	if !ok {
+		a.notice("info", "paste: "+errNoClipboard.Error()+"; get it from "+program.Page)
+		return a.commitCmd()
+	}
+	a.choose("Reading files and images from the clipboard takes "+name+". Run this in the terminal?\n\n"+command.String(),
+		[]DialogItem{{ID: "run", Label: "Run it"}, {ID: "no", Label: "Not now"}}, false, func(item DialogItem) tea.Cmd {
+			if item.ID != "run" {
+				return nil
+			}
+			argv := command.Run()
+			return tea.ExecProcess(exec.Command(argv[0], argv[1:]...), func(err error) tea.Msg { return clipboardToolMsg{err: err} })
+		})
+	return nil
 }

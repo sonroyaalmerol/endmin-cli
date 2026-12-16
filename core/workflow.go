@@ -98,6 +98,9 @@ type Options struct {
 	SystemPrompt  string
 	BridgeCommand BridgeCommand
 	HasUI         bool
+	// NoInstalls says the user may not install programs on this machine, as
+	// on a server that others use too.
+	NoInstalls bool
 	// TypeChosen says the caller picked WorkflowType for this session, so the
 	// first message must not move it to another type.
 	TypeChosen bool
@@ -259,6 +262,8 @@ type Host struct {
 	jobs   jobTable
 	// reviewing is set while /secrets is open.
 	reviewing atomic.Bool
+	// programs remembers what the user was asked to install.
+	programs programRequests
 	// attached is what the user attached to messages by reference.
 	attached attachments
 	// instructing is set while /instructions is open.
@@ -417,6 +422,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 	if rt != nil {
 		host.attach(rt, opts.AgentProfile)
 	}
+	ctx = base.WithProgramGetter(ctx, host.getProgram)
 	host.driverCtx, host.driverCancel = context.WithCancel(ctx)
 	spec := coding.NewSessionSpec{}
 	if opts.Resume != nil {

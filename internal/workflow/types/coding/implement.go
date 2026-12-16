@@ -400,7 +400,11 @@ func (w *ImplementWorker) execute(ctx context.Context, params ImplementParams, n
 		return ToolResult{}, err
 	}
 	changed := strings.TrimSpace(status.Stdout)
-	if changed == "" {
+	switch {
+	case status.Code != 0:
+		// Saying there are no changes would be wrong: nobody knows.
+		changed = "unknown, as git status failed: " + tailRunes(strings.TrimSpace(status.Stderr), errorTailRunes)
+	case changed == "":
 		changed = NoWorkingTreeChanges
 	}
 	if walkErr != nil {

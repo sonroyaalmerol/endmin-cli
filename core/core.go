@@ -357,6 +357,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		WorkflowType:  defaults.workflowType,
 		TypeChosen:    task.WorkflowType != "",
 		HasUI:         task.Interactive,
+		NoInstalls:    c.opts.noInstalls,
 		ToModel:       c.opts.toModel,
 	}
 	if c.opts.settings != nil {
@@ -1183,6 +1184,7 @@ type options struct {
 	envSet             bool
 	starter            acp.Starter
 	runner             Runner
+	noInstalls         bool
 	doer               Doer
 }
 
@@ -1266,6 +1268,12 @@ func WithSettings(store *settings.Store) Option {
 
 func WithFileSystem(enabled bool) Option {
 	return func(o *options) { o.fileSystem = enabled }
+}
+
+// WithoutInstalls never offers to install a program that is missing, as its
+// users may not change the machine.
+func WithoutInstalls() Option {
+	return func(o *options) { o.noInstalls = true }
 }
 
 func WithoutScratch() Option {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
@@ -145,7 +146,7 @@ func (b *bridgeHandler) busy(name string) (coding.MCPResult, bool) {
 
 func (b *bridgeHandler) startJob(ctx context.Context, name string, params json.RawMessage, progress func(string)) (coding.MCPResult, error) {
 	host := b.host
-	jobCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	jobCtx, cancel := context.WithCancel(base.WithProgramGetter(context.WithoutCancel(ctx), host.getProgram))
 	stop := func() bool { return false }
 	if host.driverCtx != nil {
 		stop = context.AfterFunc(host.driverCtx, cancel)

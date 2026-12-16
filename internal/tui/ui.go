@@ -400,8 +400,16 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.ui.agyUpdated(msg)
 	case agyPackageMsg:
 		return m, m.ui.updateAgyCommand(true)
+	case clipboardToolMsg:
+		if msg.err != nil {
+			m.ui.notice("error", "install: "+msg.err.Error())
+			return m, m.ui.commitCmd()
+		}
+		return m, readClipboard(m.ui.ctx)
 	case clipboardMsg:
 		switch {
+		case errors.Is(msg.err, errNoClipboard):
+			return m, m.ui.offerClipboardTool()
 		case msg.err != nil:
 			m.ui.notice("info", "paste: "+msg.err.Error())
 			return m, m.ui.commitCmd()

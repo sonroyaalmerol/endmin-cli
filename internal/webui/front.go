@@ -851,6 +851,7 @@ func buildTenant(spec SaaSTenantSpec) (*SaaSTenant, error) {
 		// Tenants never spawn arbitrary agent subprocesses, so acp providers are
 		// refused for catalogs, runtimes and workers alike.
 		core.WithoutACP(),
+		core.WithoutInstalls(),
 	}
 	if spec.Antigravity == SaaSAntigravityOwn || spec.Antigravity == SaaSAntigravityOff {
 		options = append(options, core.WithHome(spec.Home))

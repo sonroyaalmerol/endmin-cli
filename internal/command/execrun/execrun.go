@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	basepkg "github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"github.com/sonroyaalmerol/endmin-cli/internal/command"
 	"io"
 	"os"
@@ -62,6 +63,10 @@ func (r Runner) Run(ctx context.Context, name string, args []string, opts comman
 		return command.Result{Stderr: err.Error(), Code: 1}, nil
 	}
 	if err := cmd.Start(); err != nil {
+		again, err := basepkg.GetProgram(ctx, name, err)
+		if again {
+			return r.Run(basepkg.WithProgramGetter(ctx, nil), name, args, opts, onLine)
+		}
 		return command.Result{Stderr: err.Error(), Code: 1}, nil
 	}
 	tree := attachTree(cmd.Process)

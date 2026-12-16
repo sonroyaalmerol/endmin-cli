@@ -72,6 +72,10 @@ func RunCommand(ctx context.Context, dir string, argv []string, env []string, ti
 	}
 	cmd.WaitDelay = KillGrace
 	if err := cmd.Start(); err != nil {
+		again, err := GetProgram(ctx, argv[0], err)
+		if again {
+			return RunCommand(WithProgramGetter(ctx, nil), dir, argv, env, timeout, capBytes)
+		}
 		return RunResult{}, err
 	}
 	attached, attachErr := AttachProcTree(cmd.Process)
