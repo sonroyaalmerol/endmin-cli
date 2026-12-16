@@ -1,0 +1,42 @@
+# JSON-RPC over stdio
+
+`endmin-cli --rpc` reads and writes JSONL on stdio: one complete JSON object per `\n`-terminated line. stdout carries only protocol records, logs go to stderr, and every command accepts an optional `id` that the response repeats.
+
+| Command | Fields | Data |
+|---|---|---|
+| `start_run` | `text` or `message`, `images?`, `files?`, `cwd?`, `addDirs?`, `model?`, `effort?`, `workflowType?` | `{runId}` |
+| `abort` | `runId` | `{runId}` |
+| `steer` | `runId`, `message`, optional `images` and `files` | `{runId}` |
+| `follow_up` | `runId`, `message`, optional `images` and `files` | `{runId}` |
+| `clear_queue` | `runId` | `{steering, followUp}` |
+| `set_steering_mode` | `runId`, `mode` | `{runId}` |
+| `set_follow_up_mode` | `runId`, `mode` | `{runId}` |
+| `permission_response` | `runId`, `requestId`, `optionId?` | `{runId}` |
+| `ui_response` | `runId`, `id` or `requestId`, `value?`, `ok?` | `{runId}` |
+| `get_state` | `runId?` | one state, or `{runs}` for all |
+| `get_runs` | none | `{runs}` |
+| `set_model` | `runId`, `model` | `{runId}` |
+| `set_effort` | `runId`, `effort` | `{runId}` |
+| `get_models` | none | `{models}` |
+| `close_run` | `runId` | `{runId}` |
+| `shutdown` | none | `{status}` |
+
+`workflowType` on `start_run` is optional. `interactive: true` says the client answers `ui_request` events with `ui_response`; without it every question, change approval and secret prompt is refused at once, and the first message never changes workflow. Runs are a coding workflow feature; an empty value uses the `default.workflow` setting, or `coding` when resuming a legacy run.
+
+The settings commands `get_config`, `set_config`, `unset_config`, `set_secret`, `delete_secret`, `get_model_config` and `set_model_config` work the same way. `prompt` is rejected with `success:false` because there is no raw-prompt path. Malformed JSON yields a `parse` error response without an id and the server keeps serving; EOF on stdin closes all runs and exits.
+
+```json
+{"id":"1","type":"response","command":"start_run","success":true,"data":{"runId":"…"}}
+{"type":"response","command":"parse","success":false,"error":"Failed to parse command: …"}
+{"type":"turn_start","runId":"…","time":"…","data":{…}}
+```
+
+Event records are `core.Event` with `runId` on every one. See `core` and `rpc` for the full list of agent and workflow event types.
+
+`images` is `[{mediaType, data}]` with base64 data. `files` is `[{label, path}]` for files on this machine, or `[{label, name, content}]`; the agent gets a reference and reads what it needs.
+
+## As a Go library
+
+`core.New` owns configuration. `WithModel` sets the default `provider/id` model and `WithProvider` adds a provider for this process only. `WithoutAntigravity` and `WithoutACP` remove those transports; no option selects a transport, because the model's provider decides it. `StartRun` spawns one long-lived primary agent per run, builds the workflow host and merges agent and workflow events into one `Event` stream.
+
+`Run` exposes `Events`/`Subscribe`, `Steer`, `FollowUp`, `Abort`, `RespondPermission`, `RespondUI`, `SetModel`, `SetEffort`, `State` and `Close`. `Core` exposes `StartRun`, `Run`, `Runs`, `Models` and `Close`. `Extension` (with the optional `PolicyExtension`) contributes event hooks and permission policies. There is no method that sends a raw prompt.
