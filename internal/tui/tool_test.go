@@ -16,10 +16,11 @@ var _ ListItem = (*ToolItem)(nil)
 
 func TestToolDisplayName(t *testing.T) {
 	cases := map[string]string{
-		"Run mcp_workflow_workflow_read": "workflow_read",
-		"mcp_fs_read_file":               "read_file",
-		"Run ls -la":                     "Run ls -la",
-		"Edit foo.go":                    "Edit foo.go",
+		"Run mcp_workflow_workflow_read":            "workflow_read",
+		"mcp_fs_read_file":                          "read_file",
+		"Run ls -la":                                "Run ls -la",
+		"Edit foo.go":                               "Edit foo.go",
+		"MCP Tool workflow_read":                    "workflow_read",
 		"Run mcp_workflow_workflow_read /README.md": "workflow_read /README.md",
 	}
 	for input, want := range cases {
@@ -33,6 +34,14 @@ func TestToolArgsLine(t *testing.T) {
 	raw := json.RawMessage(`{"path":"README.md","command":"ls\n-la"}`)
 	if got := ToolArgsLine(raw); got != "README.md" {
 		t.Fatalf("args = %q", got)
+	}
+	for _, wrapped := range []string{
+		`{"Arguments":{"path":"README.md"},"ServerName":"workflow","ToolName":"read_file"}`,
+		`{"Arguments":"{\"path\":\"README.md\"}","ServerName":"workflow","ToolName":"read_file"}`,
+	} {
+		if got := ToolArgsLine(json.RawMessage(wrapped)); got != "README.md" {
+			t.Fatalf("args of %s = %q", wrapped, got)
+		}
 	}
 	raw = json.RawMessage(`{"zeta":"z","alpha":"a\nb"}`)
 	if got := ToolArgsLine(raw); got != "alpha=a b zeta=z" {

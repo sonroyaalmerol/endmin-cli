@@ -30,6 +30,7 @@ type toolNameRule struct {
 
 var toolNameRules = []toolNameRule{
 	{prefix: "Run ", apply: stripRunPrefix},
+	{prefix: "MCP Tool ", apply: func(title string) string { return strings.TrimPrefix(title, "MCP Tool ") }},
 	{prefix: "mcp_", apply: stripMCPServer},
 }
 
@@ -107,7 +108,23 @@ func ToolArgsLine(rawInput any) string {
 	return strings.Join(parts, " ")
 }
 
+// rawInputMap is a tool's arguments. agy wraps those of the harness's tools
+// in the name of the server and the tool, which the title has already.
 func rawInputMap(rawInput any) map[string]any {
+	payload := inputMap(rawInput)
+	if _, wrapped := payload["ToolName"]; !wrapped {
+		return payload
+	}
+	switch inner := payload["Arguments"].(type) {
+	case map[string]any:
+		return inner
+	case string:
+		return decodeArgMap([]byte(inner))
+	}
+	return payload
+}
+
+func inputMap(rawInput any) map[string]any {
 	switch value := rawInput.(type) {
 	case nil:
 		return nil
