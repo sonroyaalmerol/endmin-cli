@@ -515,6 +515,13 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
+		Key:            "backup.repository",
+		Doc:            "Where the backup tool of ops keeps backups unless a call names another place: a folder on this machine, or sftp:HOST:/folder on an ssh host. Empty means backups/ in the endmin-cli folder. restic can read and write these repositories as well.",
+		Kind:           KindString,
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
 		Key:            "afk.risk",
 		Doc:            "The most that a model may agree to for you while you are away with /afk. low: everyday choices. medium: also installs, the project's own checks, new ssh hosts. high: also changes to live systems, pushes and syncs. extreme: also what may lose data or access. Secrets are never asked of a model.",
 		Kind:           KindEnum,

@@ -363,6 +363,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		TypeChosen:    task.WorkflowType != "",
 		HasUI:         task.Interactive,
 		AwayRisk:      c.awayRisk,
+		Setting:       c.setting,
 		NoInstalls:    c.opts.noInstalls,
 		ToModel:       c.opts.toModel,
 	}
@@ -781,6 +782,13 @@ func sessionModels(session *agent.Session) []Model {
 		out = append(out, Model{ID: model.ModelID, Name: model.Name, Description: model.Description})
 	}
 	return out
+}
+
+func (c *Core) setting(key string) string {
+	if c.opts.settings == nil {
+		return ""
+	}
+	return c.settingString(key)
 }
 
 func (c *Core) awayRisk() string {

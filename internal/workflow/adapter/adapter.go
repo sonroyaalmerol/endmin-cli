@@ -61,7 +61,10 @@ type Deps struct {
 	Models   spec.ModelConfig
 	Secrets  llm.SecretSource
 	// Guide is the user's guidance: instructions and skills for every model.
-	Guide    *guidance.Guide
+	Guide *guidance.Guide
+	// Setting reads a setting by its key, at the time it is needed; nil reads
+	// none.
+	Setting  func(key string) string
 	Env      []string
 	Registry *agent.BackendRegistry
 	// Memory is the persistent user and repo memory; nil when it could not be

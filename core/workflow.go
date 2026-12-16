@@ -104,7 +104,9 @@ type Options struct {
 	BridgeCommand BridgeCommand
 	// AwayRisk is the afk.risk setting; nil means its default.
 	AwayRisk func() string
-	HasUI    bool
+	// Setting reads any setting; nil when there are none.
+	Setting func(key string) string
+	HasUI   bool
 	// NoInstalls says the user may not install programs on this machine, as
 	// on a server that others use too.
 	NoInstalls bool

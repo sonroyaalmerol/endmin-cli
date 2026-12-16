@@ -35,7 +35,7 @@ func TestThePrimaryModelDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 	}
 	typ := ops.Type()
 	primary := names(typ.Describe(withWorker))
-	if want := []string{"ops_worker", "ops_targets", "ops_manual", "ops_wait", "change_plan", "secret_request"}; !slices.Equal(primary, want) {
+	if want := []string{"ops_worker", "ops_targets", "ops_manual", "ops_wait", "change_plan", "backup", "secret_request"}; !slices.Equal(primary, want) {
 		t.Fatalf("with a worker the primary model gets %v, want %v", primary, want)
 	}
 	partly := names(typ.Describe(spec.ModelConfig{Roles: map[spec.Role][]string{spec.WindowsTechnician: {"ollama-cloud/deepseek-v4.1-flash"}}}))
@@ -44,7 +44,7 @@ func TestThePrimaryModelDelegatesWhenAWorkerIsConfigured(t *testing.T) {
 	}
 	alone := names(typ.Describe(spec.ModelConfig{}))
 	want := append([]string{"ops_targets", "ops_manual", "ops_exec", "kubectl_read", "http_check", "net_check", "version_check", "ops_wait"}, gitops.Names()...)
-	if want = append(want, "change_plan", "secret_request"); !slices.Equal(alone, want) {
+	if want = append(want, "change_plan", "backup", "secret_request"); !slices.Equal(alone, want) {
 		t.Fatalf("without a worker the primary model gets %v, want %v", alone, want)
 	}
 	for _, name := range append(primary, alone...) {

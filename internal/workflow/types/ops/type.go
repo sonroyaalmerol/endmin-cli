@@ -22,6 +22,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/command/remote"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/changeplan"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/gitops"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools"
@@ -107,6 +108,7 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		plans.Approver = deps.Host
 	}
 	secrets := toolkit.SecretRequest(deps.Vault)
+	store := backups.Tool(backups.Deps{Exec: executor, Vault: deps.Vault, Approver: approver(deps), Repository: setting(deps, backups.Setting), Default: backupsDefault(deps.AgentDir)})
 	repos := gitops.Tools(gitops.Deps{Root: checkoutRoot(deps.AgentDir), Approver: approver(deps)})
 	tools := append(kit.Tools(), repos...)
 	some, all := technicians.Staffed(deps.Models)
@@ -114,7 +116,7 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		gated := plans
 		gated.Gate = changeplan.WorkerGate
 		handOver := workerTool(deps, monitor, kit, func(own opstools.Kit) []toolkit.Tool {
-			return append(append(own.Tools(), repos...), changeplan.Tool(gated), secrets)
+			return append(append(own.Tools(), repos...), changeplan.Tool(gated), store, secrets)
 		})
 		if all {
 			tools = slices.DeleteFunc(tools, func(tool toolkit.Tool) bool {
@@ -123,7 +125,28 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		}
 		tools = slices.Insert(tools, 0, handOver)
 	}
-	return append(tools, changeplan.Tool(plans), secrets)
+	return append(tools, changeplan.Tool(plans), store, secrets)
+}
+
+// setting reads a setting when the session has them.
+func setting(deps adapter.Deps, key string) func() string {
+	return func() string {
+		if deps.Setting == nil {
+			return ""
+		}
+		return deps.Setting(key)
+	}
+}
+
+// backupsDefault is where backups go unless the user says otherwise.
+func backupsDefault(agentDir string) string {
+	if agentDir == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, ".endmin-cli", "backups")
+		}
+		return filepath.Join(os.TempDir(), "endmin-backups")
+	}
+	return filepath.Join(agentDir, "backups")
 }
 
 // checkoutRoot is where GitOps checkouts are kept: under the agent

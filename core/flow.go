@@ -128,6 +128,7 @@ func (h *Host) newDriver(wt Type) (Driver, error) {
 		Models:    h.opts.Models,
 		Secrets:   h.opts.Secrets,
 		Guide:     h.guide,
+		Setting:   h.opts.Setting,
 		Env:       h.opts.Env,
 		Registry:  h.opts.Registry,
 		Memory:    h.memoryStore(),

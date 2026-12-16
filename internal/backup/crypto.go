@@ -1,0 +1,147 @@
+package backup
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	//lint:ignore SA1019 restic authenticates with Poly1305-AES, and a repository must stay readable by it.
+	"golang.org/x/crypto/poly1305"
+	"golang.org/x/crypto/scrypt"
+)
+
+const (
+	ivSize   = aes.BlockSize
+	macSize  = poly1305.TagSize
+	overhead = ivSize + macSize
+	saltSize = 64
+)
+
+// The scrypt parameters of new keys: 64 MiB of memory, a fraction of a
+// second.
+const (
+	scryptN = 1 << 16
+	scryptR = 8
+	scryptP = 1
+)
+
+var errAuth = errors.New("the data does not match its authentication code: a wrong password, or damaged data")
+
+// key is a pair of keys for AES-256 and Poly1305-AES.
+type key struct {
+	MAC     macKey `json:"mac"`
+	Encrypt []byte `json:"encrypt"`
+}
+
+type macKey struct {
+	K []byte `json:"k"`
+	R []byte `json:"r"`
+}
+
+func newKey() (*key, error) {
+	raw := make([]byte, 64)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, err
+	}
+	return keyFrom(raw), nil
+}
+
+// keyFrom splits 64 bytes as restic does: the key of AES, then that of the
+// MAC.
+func keyFrom(raw []byte) *key {
+	return &key{Encrypt: raw[:32], MAC: macKey{K: raw[32:48], R: raw[48:64]}}
+}
+
+func (k *key) valid() bool {
+	return len(k.Encrypt) == 32 && len(k.MAC.K) == 16 && len(k.MAC.R) == 16
+}
+
+func derive(password string, salt []byte, n, r, p int) (*key, error) {
+	raw, err := scrypt.Key([]byte(password), salt, n, r, p, 64)
+	if err != nil {
+		return nil, err
+	}
+	return keyFrom(raw), nil
+}
+
+func (k *key) mac(nonce, data []byte) [16]byte {
+	var one [32]byte
+	block, err := aes.NewCipher(k.MAC.K)
+	if err != nil {
+		panic(err) // the length was checked
+	}
+	block.Encrypt(one[16:], nonce)
+	copy(one[:16], k.MAC.R)
+	var tag [16]byte
+	poly1305.Sum(&tag, data, &one)
+	return tag
+}
+
+// seal appends IV || ciphertext || MAC of plaintext to dst.
+func (k *key) seal(dst, plaintext []byte) ([]byte, error) {
+	start := len(dst)
+	dst = slices.Grow(dst, overhead+len(plaintext))[:start+ivSize+len(plaintext)]
+	nonce := dst[start : start+ivSize]
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(k.Encrypt)
+	if err != nil {
+		return nil, err
+	}
+	out := dst[start+ivSize:]
+	cipher.NewCTR(block, nonce).XORKeyStream(out, plaintext)
+	tag := k.mac(nonce, out)
+	return append(dst, tag[:]...), nil
+}
+
+// openInPlace checks IV || ciphertext || MAC and decrypts it where it is;
+// the plaintext shares sealed's memory.
+func (k *key) openInPlace(sealed []byte) ([]byte, error) {
+	if len(sealed) < overhead {
+		return nil, errors.New("the data is too short to be encrypted")
+	}
+	nonce, data, tag := sealed[:ivSize], sealed[ivSize:len(sealed)-macSize], sealed[len(sealed)-macSize:]
+	want := k.mac(nonce, data)
+	if !hmacEqual(want[:], tag) {
+		return nil, errAuth
+	}
+	block, err := aes.NewCipher(k.Encrypt)
+	if err != nil {
+		return nil, err
+	}
+	cipher.NewCTR(block, nonce).XORKeyStream(data, data)
+	return data, nil
+}
+
+// open checks and decrypts IV || ciphertext || MAC.
+func (k *key) open(sealed []byte) ([]byte, error) {
+	if len(sealed) < overhead {
+		return nil, errors.New("the data is too short to be encrypted")
+	}
+	nonce, data, tag := sealed[:ivSize], sealed[ivSize:len(sealed)-macSize], sealed[len(sealed)-macSize:]
+	want := k.mac(nonce, data)
+	if !hmacEqual(want[:], tag) {
+		return nil, errAuth
+	}
+	block, err := aes.NewCipher(k.Encrypt)
+	if err != nil {
+		return nil, err
+	}
+	plain := make([]byte, len(data))
+	cipher.NewCTR(block, nonce).XORKeyStream(plain, data)
+	return plain, nil
+}
+
+func hmacEqual(a, b []byte) bool {
+	var diff byte
+	for i := range a {
+		diff |= a[i] ^ b[i]
+	}
+	return len(a) == len(b) && diff == 0
+}
+
+func (k *key) marshal() ([]byte, error) { return json.Marshal(k) }
