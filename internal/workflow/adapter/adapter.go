@@ -117,6 +117,10 @@ type AgentLoop func(ctx context.Context, model string, loop *llm.Loop) (spec.Sta
 // session event and routes the type's tools and commands to it.
 type Driver interface {
 	OnToolCall(ctx context.Context, ev ToolCallEvent) (*Block, map[string]any)
+	// Changed is told the files, by their full paths, that a call of the
+	// session's model changed. It returns those that are to go back as they
+	// were, and what to tell the model of it.
+	Changed(ctx context.Context, ev ToolCallEvent, files []string) (back []string, note string)
 	OnUsage(ctx context.Context, ev UsageEvent)
 	OnAgentSettled(ctx context.Context, ev SettledEvent)
 	OnInput(ctx context.Context, ev InputEvent) InputResult

@@ -1,0 +1,122 @@
+package coding
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
+)
+
+// gitStatus answers git status with what changed.
+type gitStatus string
+
+func (s gitStatus) Run(context.Context, string, []string, RunOpts, func(string)) (Result, error) {
+	return Result{Stdout: string(s)}, nil
+}
+
+// striker strikes out the files it is told of.
+type striker struct{ byProducts, planned []string }
+
+func (s striker) ByProducts(_ context.Context, _ string, files []string) ([]bool, error) {
+	return marks(files, s.byProducts), nil
+}
+
+func (s striker) Planned(_ context.Context, _ string, files []string) ([]bool, error) {
+	return marks(files, s.planned), nil
+}
+
+func marks(files, struck []string) []bool {
+	out := make([]bool, len(files))
+	for i, file := range files {
+		out[i] = slices.ContainsFunc(struck, func(s string) bool { return strings.HasSuffix(file, s) })
+	}
+	return out
+}
+
+// inExecute is an engine with a run in Execute.
+func inExecute(t *testing.T, status string, strike Striker) (*Engine, Marker) {
+	t.Helper()
+	agent := t.TempDir()
+	host := testkit.NewFakePorts(agent, t.TempDir())
+	e := New(host, gitStatus(status), nil, Config{AgentDir: agent, Strike: strike})
+	id, _, err := e.store.CreateRun(workflow.CreateRunOpts{Cwd: host.Cwd(), Task: "speed it up"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SaveState(id, workflow.State{Stage: workflow.StageExecute, SessionID: host.SessionID()}); err != nil {
+		t.Fatal(err)
+	}
+	marker := Marker{ID: id, Stage: workflow.StageExecute}
+	raw, err := json.Marshal(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.AppendEntry(MarkerType, json.RawMessage(raw))
+	if err := e.store.WriteFile(e.store.ArtifactPath(id, workflow.StagePlan), []byte("## Steps\n1. Make internal/cache.go O(1).\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return e, marker
+}
+
+// What the model of Execute changes goes back, whatever command it used;
+// what running a check left behind stays when the classifier says so.
+func TestTheModelOfExecuteChangesNothingItself(t *testing.T) {
+	e, _ := inExecute(t, "", striker{byProducts: []string{"cover.out"}})
+	code, cover := filepath.Join(e.host.Cwd(), "cache.go"), filepath.Join(e.host.Cwd(), "cover.out")
+	back, note := e.Changed(t.Context(), ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "go test -cover ./... && sed -i s/a/b/ cache.go"}}, []string{code, cover})
+	if !slices.Equal(back, []string{code}) || !strings.Contains(note, "cache.go") || !strings.Contains(note, "implement_worker") {
+		t.Fatalf("back %q, %q", back, note)
+	}
+	if back, _ := e.Changed(t.Context(), ToolCallEvent{ToolName: "glossary", Input: map[string]any{"action": "rename"}}, []string{code}); back != nil {
+		t.Fatalf("a rename in Execute went back: %q", back)
+	}
+	// Without a classifier, all the rule found goes back.
+	e.cfg.Strike = nil
+	if back, _ := e.Changed(t.Context(), ToolCallEvent{ToolName: "bash"}, []string{code, cover}); len(back) != 2 {
+		t.Fatalf("back %q", back)
+	}
+}
+
+// What the implementer changes beyond the plan is said, and Execute cannot
+// hand off without explaining it.
+func TestChangesOutsideThePlanAreExplained(t *testing.T) {
+	status := " M internal/cache.go\x00?? internal/cache_test.go\x00?? internal/other.go\x00"
+	e, marker := inExecute(t, status, striker{planned: []string{"cache_test.go"}})
+	note := e.checkPlanned(t.Context(), marker.ID)
+	if !strings.Contains(note, "internal/other.go") || strings.Contains(note, "cache_test.go") || strings.Contains(note, "cache.go,") {
+		t.Fatalf("note = %q", note)
+	}
+	if again := e.checkPlanned(t.Context(), marker.ID); again != "" {
+		t.Fatalf("the same file was reported twice: %q", again)
+	}
+	if problem := e.unexplained(marker, "## Changes\nx\n## Deviations\nNone.\n"); !strings.Contains(problem, "internal/other.go") {
+		t.Fatalf("an unexplained change was accepted: %q", problem)
+	}
+	if problem := e.unexplained(marker, "## Deviations\n- internal/other.go: the cache needed a helper.\n## Remaining risks\nnone\n"); problem != "" {
+		t.Fatal(problem)
+	}
+	if problem := e.unexplained(Marker{ID: marker.ID, Stage: workflow.StagePlan}, ""); problem != "" {
+		t.Fatal("another stage is held to Execute's rule")
+	}
+}
+
+// A tool the table does not name may only come from an agent's own tools,
+// and works only in Execute; a run never starts another.
+func TestTheTableNamesEveryToolOfTheWorkflow(t *testing.T) {
+	all, _ := ToolSets(Describe(testkit.TestPrefs()))
+	for _, tool := range all {
+		if !stageAccess.Named(tool) {
+			t.Errorf("%s has no rule", tool)
+		}
+	}
+	for stage := range workflow.Stages {
+		if slices.Contains(StageTools(stage), ToolWorkflowStart) {
+			t.Errorf("stage %d offers to start a run", stage)
+		}
+	}
+}

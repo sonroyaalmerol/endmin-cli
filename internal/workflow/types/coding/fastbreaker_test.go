@@ -3,6 +3,7 @@ package coding_test
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/glossaries"
 	"os"
 	"path/filepath"
 	"slices"
@@ -105,13 +106,13 @@ func TestFastBreakerTrippedHandoffRejectedAndControlJumpAccepted(t *testing.T) {
 	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
 	reason := "context reached 64000 tokens, the 64000-token red limit"
 	expectFastTrip(t, e, id, reason, workflow.StageDesign)
-	for _, tool := range []string{"bash", "workflow_handoff", "mwp_handoff"} {
+	for _, tool := range []string{"bash", "workflow_handoff"} {
 		expectBlock(t, func() *workflow.Block {
 			block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: tool})
 			return block
 		}(), fastStoppedReason(e, id, reason, workflow.StageDesign))
 	}
-	for _, tool := range []string{"workflow_control", "mwp_control"} {
+	for _, tool := range []string{"workflow_control"} {
 		if block, _ := e.engine.OnToolCall(e.ctx, coding.ToolCallEvent{ToolName: tool}); block != nil {
 			t.Fatalf("%s after the trip = %+v, want allowed", tool, block)
 		}
@@ -544,7 +545,7 @@ func TestFastStopReportAttributesEditWindow(t *testing.T) {
 	e := newEnv(t)
 	git := &fastGitState{stash: "base123\n"}
 	id := startFastExecuteWith(t, e, func() { useFastGit(e, git) })
-	fastTool(t, e, "apply_patch", map[string]any{"file_path": "edit.go"})
+	fastTool(t, e, glossaries.Name, map[string]any{"action": "rename", "file_path": "edit.go"})
 	must(t, os.WriteFile(filepath.Join(e.project, "edit.go"), []byte("one\n"), 0o600))
 	git.status = "?? edit.go\x00"
 	git.diffName = "A\x00edit.go\x00"
@@ -599,7 +600,7 @@ func TestFastStopReportFallsBackWithoutWindows(t *testing.T) {
 	must(t, e.store.Remove(filepath.Join(e.store.RunDir(id), "fast-windows.json")))
 	output := e.store.StageOutput(id, workflow.StageExecute)
 	must(t, e.store.WriteFile(filepath.Join(output, "implement.md"), []byte("Touched reported.go with a new helper.\n"), 0o600))
-	fastTool(t, e, "apply_patch", map[string]any{"file_path": "touched.go"})
+	fastTool(t, e, glossaries.Name, map[string]any{"action": "rename", "file_path": "touched.go"})
 	e.engine.OnUsage(e.ctx, coding.UsageEvent{PromptTokens: 64000})
 	report := e.readFile(fastStopPath(e, id))
 	for _, want := range []string{

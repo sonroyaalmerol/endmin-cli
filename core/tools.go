@@ -601,14 +601,17 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 	if err != nil {
 		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
-	defer host.watchChanges(ctx, name, params)()
+	note := ""
+	done := host.watchModel(ctx, name, params, &note)
 	text, images, err := tool.Call(ctx, params)
+	done()
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return coding.MCPResult{}, ctxErr
 		}
-		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
+		return coding.MCPResult{IsError: true, Text: err.Error() + note}, nil
 	}
+	text += note
 	return coding.MCPResult{Text: text, Images: images}, nil
 }
 

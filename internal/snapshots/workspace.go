@@ -233,6 +233,91 @@ func (p windowPart) end(ctx context.Context, name string, edit Edit) (err error)
 	return p.repo.record(ctx, p.before.tree, after.tree, edit)
 }
 
+// PutBack puts the files that changed since the window opened back as they
+// were, except those keep keeps; keep is given every changed file, by its
+// full path. It returns the files it put back.
+func (window *Window) PutBack(ctx context.Context, keep func(path string) bool) ([]string, error) {
+	if window == nil {
+		return nil, nil
+	}
+	window.workspace.mu.Lock()
+	defer window.workspace.mu.Unlock()
+	var put []string
+	var errs []error
+	for _, p := range window.parts {
+		back, err := p.putBack(ctx, keep)
+		put = append(put, back...)
+		errs = append(errs, err)
+	}
+	return put, errors.Join(errs...)
+}
+
+// Changed are the files that changed since the window opened, by their full
+// paths.
+func (window *Window) Changed(ctx context.Context) ([]string, error) {
+	if window == nil {
+		return nil, nil
+	}
+	window.workspace.mu.Lock()
+	defer window.workspace.mu.Unlock()
+	var changed []string
+	var errs []error
+	for _, p := range window.parts {
+		files, err := p.changed(ctx)
+		changed = append(changed, files...)
+		errs = append(errs, err)
+	}
+	return changed, errors.Join(errs...)
+}
+
+func (p windowPart) changed(ctx context.Context) (files []string, err error) {
+	unlock, err := p.repo.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer base.JoinErr(&err, unlock)
+	after, err := p.repo.take(ctx)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := p.repo.diff(ctx, p.before.tree, after.tree)
+	for _, e := range entries {
+		files = append(files, p.repo.path(e.path))
+	}
+	return files, err
+}
+
+func (p windowPart) putBack(ctx context.Context, keep func(path string) bool) (put []string, err error) {
+	unlock, err := p.repo.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer base.JoinErr(&err, unlock)
+	after, err := p.repo.take(ctx)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := p.repo.diff(ctx, p.before.tree, after.tree)
+	if err != nil {
+		return nil, err
+	}
+	var index base.TextBuffer
+	for _, e := range entries {
+		if path := p.repo.path(e.path); !keep(path) {
+			index.Addf("%s %s\t%s\x00", e.from.mode, e.from.id, e.path)
+			put = append(put, path)
+		}
+	}
+	if len(put) == 0 {
+		return nil, nil
+	}
+	end, err := p.repo.combine(ctx, after.tree, index.String())
+	if err != nil {
+		return nil, err
+	}
+	return put, (&part{repo: p.repo, now: after.tree, end: end}).write(ctx, false)
+}
+
 // Plan is what undoing, or redoing, the edits for one request would do.
 type Plan struct {
 	Edit Edit

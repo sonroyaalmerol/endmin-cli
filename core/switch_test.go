@@ -49,9 +49,12 @@ func (d *opsDriver) OnSessionStart(context.Context) {
 	d.started++
 }
 func (d *opsDriver) OnSessionReplaced(context.Context, string) {}
-func (d *opsDriver) ContainsVirtual(string) bool               { return false }
-func (d *opsDriver) ReadVirtual(string) ([]byte, error)        { return nil, nil }
-func (d *opsDriver) Describe() adapter.Description             { return adapter.Description{} }
+func (d *opsDriver) Changed(context.Context, adapter.ToolCallEvent, []string) ([]string, string) {
+	return nil, ""
+}
+func (d *opsDriver) ContainsVirtual(string) bool        { return false }
+func (d *opsDriver) ReadVirtual(string) ([]byte, error) { return nil, nil }
+func (d *opsDriver) Describe() adapter.Description      { return adapter.Description{} }
 func (d *opsDriver) Execute(context.Context, string, string, json.RawMessage, adapter.Update) (adapter.ToolResult, error) {
 	return adapter.ToolResult{}, nil
 }

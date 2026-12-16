@@ -75,6 +75,10 @@ func (f *flowDriver) OnToolCall(ctx context.Context, ev adapter.ToolCallEvent) (
 	return f.current().OnToolCall(ctx, ev)
 }
 
+func (f *flowDriver) Changed(ctx context.Context, ev adapter.ToolCallEvent, files []string) ([]string, string) {
+	return f.current().Changed(ctx, ev, files)
+}
+
 func (f *flowDriver) OnUsage(ctx context.Context, ev adapter.UsageEvent) {
 	f.current().OnUsage(ctx, ev)
 }

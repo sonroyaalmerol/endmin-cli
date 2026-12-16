@@ -16,7 +16,8 @@ import (
 
 // Which tool each stage of a run may use is said here and nowhere else: the
 // tools a stage offers and the check every call of a run passes both come
-// from this table. A tool it does not name works only in Execute.
+// from this table. A tool it does not name, which can only be one an agent has
+// of its own, works only in Execute, where the user approves what it changes.
 
 // gate is what the checks of a call know.
 type gate struct {
@@ -34,20 +35,23 @@ var (
 var EveryStage = []string{guidance.ReadSkillName, workflow.AskUserTool, workflow.TodoTool, workflow.ReadMoreTool}
 
 var stageAccess = access.Must(access.Rule[gate]{In: executing, Changes: access.Always},
+	// A run is under way: another one does not start inside it.
+	access.Rule[gate]{Tools: []string{ToolWorkflowStart}, Elsewhere: workflow.ErrRunUnderWay},
 	// Reading is checked against what the stage may see.
 	access.Rule[gate]{In: access.Every, Tools: []string{"read", "read_file"}, Check: checkRead},
 	access.Rule[gate]{In: research | executing, Tools: []string{ToolDiscoverWorkerName}, Check: checkScout, Elsewhere: workflow.ErrWorkerResearchOnly},
 	access.Rule[gate]{In: access.Every, Tools: ResearchListTools, Check: checkList},
 	access.Rule[gate]{In: research | executing, Tools: ResearchWebTools},
 	access.Rule[gate]{In: access.Every &^ research, Tools: []string{llm.GitInspectToolName}},
-	access.Rule[gate]{In: executing, Tools: []string{ToolImplementWorkerName, ToolRefineWorkerName}, Check: checkImplementer, Elsewhere: workflow.ErrImplementWorkerStage, Changes: access.Always},
+	access.Rule[gate]{In: executing, Tools: []string{ToolImplementWorkerName, ToolRefineWorkerName}, Check: checkImplementer, Elsewhere: workflow.ErrImplementWorkerStage, Changes: access.Always, Leaves: executing},
 	// The primary model only writes the run's own files; workers write code.
-	access.Rule[gate]{In: executing, Tools: []string{"edit", "write"}, Check: checkWrite, Changes: access.Always},
-	access.Rule[gate]{In: executing, Tools: []string{"bash"}, Changes: access.Always},
-	access.Rule[gate]{In: executing, Tools: []string{llm.GoCheckToolName}},
+	access.Rule[gate]{In: executing, Tools: []string{"edit", "write", "apply_patch"}, Check: checkWrite, Changes: access.Always, Leaves: executing},
+	// The model of a stage runs commands and checks; what they change in the
+	// project goes back, as the implementer changes code.
+	access.Rule[gate]{In: executing, Tools: []string{"bash", llm.GoCheckToolName}, Changes: access.Always},
 	// Looking and drawing change nothing in the project; saving does.
-	access.Rule[gate]{In: access.Every, Tools: []string{design.Name}, Check: onlyExecuteChanges(writesDesign, workflow.ErrPreExecuteToolBlocked), Changes: writesDesign},
-	access.Rule[gate]{In: access.Every, Tools: []string{glossaries.Name}, Check: onlyExecuteChanges(glossaries.Changes, "terms change in the Execute stage: preview works here, so plan the change and make it there"), Changes: glossaries.Changes},
+	access.Rule[gate]{In: access.Every, Tools: []string{design.Name}, Check: onlyExecuteChanges(writesDesign, workflow.ErrPreExecuteToolBlocked), Changes: writesDesign, Leaves: executing},
+	access.Rule[gate]{In: access.Every, Tools: []string{glossaries.Name}, Check: onlyExecuteChanges(glossaries.Changes, "terms change in the Execute stage: preview works here, so plan the change and make it there"), Changes: glossaries.Changes, Leaves: executing},
 	access.Rule[gate]{In: access.Every, Tools: append(append([]string{
 		ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, ToolMemoryRead, ToolMemoryWrite, browser.Name,
 	}, codeTools...), append(EveryStage, ToolWorkflowCheck, ToolWorkflowEvidence, ToolWorkflowHandoff, ToolWorkflowControl)...)},
@@ -149,7 +153,11 @@ func checkImplementer(_ context.Context, g gate, call access.Call) (string, map[
 
 func checkWrite(_ context.Context, g gate, call access.Call) (string, map[string]any) {
 	target := ""
-	if text, ok := call.Input["path"].(string); ok {
+	text, ok := call.Input["path"].(string)
+	if !ok {
+		text, ok = call.Input["file_path"].(string)
+	}
+	if ok {
 		target = workflow.ResolveInput(g.e.host.Cwd(), strings.TrimPrefix(text, "@"))
 	}
 	if strings.HasPrefix(target, g.e.store.RunDir(g.marker.ID)+"/") {

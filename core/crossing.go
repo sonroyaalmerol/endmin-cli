@@ -88,6 +88,14 @@ func (g *guestDriver) Describe() adapter.Description {
 	return description
 }
 
+// Changed leaves a borrowed tool's changes to the workflow it comes from.
+func (g *guestDriver) Changed(ctx context.Context, ev adapter.ToolCallEvent, files []string) ([]string, string) {
+	if _, guest := g.guests[ev.ToolName]; guest {
+		return nil, ""
+	}
+	return g.Driver.Changed(ctx, ev, files)
+}
+
 func (g *guestDriver) OnToolCall(ctx context.Context, ev adapter.ToolCallEvent) (*adapter.Block, map[string]any) {
 	if _, guest := g.guests[ev.ToolName]; guest {
 		return nil, nil

@@ -86,7 +86,7 @@ func lowerFirst(text string) string {
 func canonicalToolOp(name string) string {
 	op := strings.ToLower(strings.TrimSpace(name))
 	op = strings.TrimPrefix(op, "mcp_")
-	for _, prefix := range []string{"workflow_", "mwp_"} {
+	for _, prefix := range []string{"workflow_"} {
 		op = strings.TrimPrefix(op, prefix)
 	}
 	return op
@@ -317,7 +317,7 @@ func describeTool(value toolCallData) (string, string) {
 	}
 	pattern := argString(args, toolPatternKeys...)
 	url := argString(args, toolURLKeys...)
-	isWorkflow := strings.EqualFold(server, "workflow") || strings.HasPrefix(raw, "workflow_") || strings.HasPrefix(raw, "mwp_")
+	isWorkflow := strings.EqualFold(server, "workflow") || strings.HasPrefix(raw, "workflow_")
 
 	switch op {
 	case "read", "read_file", "view", "cat", "open":

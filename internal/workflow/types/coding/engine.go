@@ -46,12 +46,21 @@ type Config struct {
 	Events    func(kind string, data any)
 	Scope     ScopeJudge
 	ScopeTurn ScopeTurn
+	// Strike strikes out what a check of the stage found that is plainly
+	// right; nil leaves all it found.
+	Strike Striker
 	// Memory is the persistent user and repo memory store, opened by the host
 	// under the agent directory. A nil store degrades every memory tool to a
 	// clean error instead of failing the session.
 	Memory   *memory.Store
 	Env      []string
 	Registry *agent.BackendRegistry
+}
+
+// Striker strikes out, of what a fixed rule found, what is plainly right.
+type Striker interface {
+	ByProducts(ctx context.Context, command string, files []string) ([]bool, error)
+	Planned(ctx context.Context, plan string, files []string) ([]bool, error)
 }
 
 type ScopeJudge interface {
@@ -287,6 +296,9 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 			}
 		}
 		res, err := e.impl.Execute(ctx, p, onUpdate)
+		if err == nil && p.RunID != "" {
+			res.Text += e.checkPlanned(ctx, p.RunID)
+		}
 		if calls, ok := e.recordImplementResult(p.RunID, err != nil || res.IsError); ok && err == nil {
 			res.Text += fmt.Sprintf(workflow.ImplementBudgetFmt, calls, workflow.MaxImplementCalls)
 		}

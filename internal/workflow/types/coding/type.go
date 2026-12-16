@@ -65,6 +65,7 @@ func Type() adapter.Type {
 				Registry:  deps.Registry,
 				Scope:     judge,
 				ScopeTurn: judge,
+				Strike:    judge,
 				Memory:    deps.Memory,
 				Events:    deps.Events,
 			}), nil

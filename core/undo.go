@@ -124,6 +124,34 @@ func (h *Host) prepareChanges(ctx context.Context) {
 // and what it returns after. Only what happens in between counts as the
 // model's. No name stands for an agent that uses tools of its own.
 func (h *Host) watchChanges(ctx context.Context, tool string, args json.RawMessage) (done func()) {
+	return h.recordChanges(ctx, tool, args, nil)
+}
+
+// watchModel watches a call of the session's model: what it changed and its
+// stage does not let it keep goes back, and note says so.
+func (h *Host) watchModel(ctx context.Context, tool string, args json.RawMessage, note *string) (done func()) {
+	return h.recordChanges(ctx, tool, args, func(window *snapshots.Window) {
+		changed, err := window.Changed(ctx)
+		if err != nil || len(changed) == 0 {
+			return
+		}
+		input, err := decodeInput(args)
+		if err != nil {
+			input = nil
+		}
+		back, said := h.driver.Changed(ctx, coding.ToolCallEvent{ToolName: workspaceCanonical(tool), Input: input}, changed)
+		if len(back) == 0 {
+			return
+		}
+		if _, err := window.PutBack(ctx, func(path string) bool { return !slices.Contains(back, path) }); err != nil {
+			*note += "\n\nWhat your call changed could not be put back: " + err.Error()
+			return
+		}
+		*note += said
+	})
+}
+
+func (h *Host) recordChanges(ctx context.Context, tool string, args json.RawMessage, check func(*snapshots.Window)) (done func()) {
 	file := ""
 	switch tool {
 	case llm.EditFileToolName, llm.EditToolName, llm.WriteToolName:
@@ -164,6 +192,9 @@ func (h *Host) watchChanges(ctx context.Context, tool string, args json.RawMessa
 		h.log.Warn("undo: record the files before a change", "tool", tool, "error", err)
 	}
 	return func() {
+		if check != nil && window != nil {
+			check(window)
+		}
 		edit := snapshots.Edit{Request: h.SessionID(), At: time.Now()}
 		if asked := h.lastRequest.Load(); asked != nil {
 			edit.Request, edit.Text = asked.id, base.Clip(asked.text, 200)

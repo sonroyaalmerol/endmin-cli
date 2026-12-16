@@ -377,7 +377,7 @@ func (e *Engine) fastBreakerBlock(ctx context.Context, marker spec.Marker, tool 
 	}
 	cfg = e.fastBreakerConfig(current)
 	e.recordFastTouched(marker, tool, input)
-	e.fastWindowStep(ctx, marker.ID, fastWindowClass(tool))
+	e.fastWindowStep(ctx, marker.ID, fastWindowClass(tool, input))
 	if fastBreakerControl(tool) {
 		return nil
 	}
@@ -421,7 +421,7 @@ func fastStoppedBlock(st workflow.State, label, reportPath string) *workflow.Blo
 
 func fastBreakerControl(tool string) bool {
 	switch tool {
-	case ToolWorkflowControl, "mwp_control":
+	case ToolWorkflowControl:
 		return true
 	}
 	return false
@@ -429,7 +429,7 @@ func fastBreakerControl(tool string) bool {
 
 func fastBreakerAllowed(tool string) bool {
 	switch tool {
-	case ToolWorkflowHandoff, ToolWorkflowControl, "mwp_handoff", "mwp_control":
+	case ToolWorkflowHandoff, ToolWorkflowControl:
 		return true
 	}
 	return false
@@ -798,22 +798,17 @@ func fastWindowApply(window *fastWindows, snapshot fastSnapshotData, next string
 	window.Open = next
 }
 
-func fastWindowClass(tool string) string {
+func fastWindowClass(tool string, input map[string]any) string {
 	lower := strings.ToLower(tool)
 	switch {
 	case strings.Contains(lower, "implement"):
 		return fastWindowImplement
 	case strings.Contains(lower, "bash") || strings.Contains(lower, "shell") || lower == "exec" || lower == "run_command":
 		return fastWindowShell
-	case fastMutatingTool(tool):
+	case changes(ToolCallEvent{ToolName: tool, Input: input}):
 		return fastWindowEdit
 	}
 	return fastWindowReadonly
-}
-
-func fastMutatingTool(tool string) bool {
-	lower := strings.ToLower(tool)
-	return strings.Contains(lower, "edit") || strings.Contains(lower, "write") || strings.Contains(lower, "patch")
 }
 
 func fastTouchedPaths(cwd string, input map[string]any) []string {
@@ -854,7 +849,7 @@ func fastTouchedPaths(cwd string, input map[string]any) []string {
 }
 
 func (e *Engine) recordFastTouched(marker spec.Marker, tool string, input map[string]any) {
-	if !fastMutatingTool(tool) || len(input) == 0 {
+	if !changes(ToolCallEvent{ToolName: tool, Input: input}) || len(input) == 0 {
 		return
 	}
 	paths := fastTouchedPaths(e.host.Cwd(), input)

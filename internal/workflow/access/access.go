@@ -51,6 +51,9 @@ type Rule[E any] struct {
 	// Changes says whether a call changes something, rather than only looks;
 	// nil for never.
 	Changes func(input map[string]any) bool
+	// Leaves are the stages in which a call that changes something may leave
+	// the files it changed so; in the others the harness puts them back.
+	Leaves Stages
 }
 
 // Always is Changes for tools that change something whatever they are asked.
@@ -141,6 +144,15 @@ func (t *Table[E]) Changes(call Call) bool {
 		rule = t.otherwise
 	}
 	return rule.Changes != nil && rule.Changes(call.Input)
+}
+
+// Leaves says whether a call may leave the files it changed changed.
+func (t *Table[E]) Leaves(call Call) bool {
+	rule, ok := t.rules[call.Tool]
+	if !ok {
+		rule = t.otherwise
+	}
+	return rule.Changes == nil || rule.Leaves.Has(call.Stage)
 }
 
 // Stages are where a tool may be used.

@@ -841,3 +841,35 @@ func TestAdoptLeavesTheDirectoryAsItWasWhenItFails(t *testing.T) {
 		t.Fatal("a .git was left")
 	}
 }
+
+// What a call changed and may not keep goes back as it was: changed, new and
+// removed files alike, and what it may keep stays.
+func TestPutBackTakesBackWhatACallMayNotChange(t *testing.T) {
+	f := newFixture(t)
+	f.write("gone.txt", "gone\n")
+	before := f.files()
+	window, err := f.work.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write("a.txt", "changed by the model\n")
+	f.write("new.txt", "made by the model\n")
+	f.remove("gone.txt")
+	f.write("cover.out", "a by-product\n")
+	f.write("run.log", "ignored\n")
+	keep := filepath.Join(f.root, "cover.out")
+	var asked []string
+	put, err := window.PutBack(t.Context(), func(path string) bool {
+		asked = append(asked, path)
+		return path == keep
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(put) != 3 || len(asked) != 4 {
+		t.Fatalf("put back %q, asked about %q", put, asked)
+	}
+	want := before
+	want["cover.out"], want["run.log"] = "a by-product\n", "ignored\n"
+	f.want(want)
+}

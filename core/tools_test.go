@@ -551,3 +551,28 @@ func TestDesignAsksEachQuestionOnceAndNotTooMany(t *testing.T) {
 		t.Fatalf("plan: %q", got)
 	}
 }
+
+// In Execute the implementer changes the project: what the model's own
+// command changed goes back, whatever the command, and the model is told.
+func TestACommandOfTheModelInExecuteChangesNothing(t *testing.T) {
+	f := newFixture(t, nil)
+	host := f.host
+	file := filepath.Join(host.Cwd(), "main.go")
+	if err := os.WriteFile(file, []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inRun(t, host, coding.StageExecute)
+	result, err := callBridgeTool(t, host, llm.BashToolName, map[string]any{"command": "printf 'package other\\n' > main.go && printf x > new.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result.Text, "were put back") || !strings.Contains(result.Text, "main.go") {
+		t.Fatalf("result = %q", result.Text)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "package main\n" {
+		t.Fatalf("main.go = %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(host.Cwd(), "new.txt")); !os.IsNotExist(err) {
+		t.Fatalf("a new file stayed: %v", err)
+	}
+}

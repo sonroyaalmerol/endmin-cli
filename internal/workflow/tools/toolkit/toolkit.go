@@ -123,7 +123,10 @@ func (d *Driver) redact() func(string) string {
 
 // The driver has no stages, so session events need no handling.
 
-func (d *Driver) OnUsage(context.Context, adapter.UsageEvent)          {}
+func (d *Driver) OnUsage(context.Context, adapter.UsageEvent) {}
+func (d *Driver) Changed(context.Context, adapter.ToolCallEvent, []string) ([]string, string) {
+	return nil, ""
+}
 func (d *Driver) OnAgentSettled(context.Context, adapter.SettledEvent) {}
 func (d *Driver) OnInput(context.Context, adapter.InputEvent) adapter.InputResult {
 	return adapter.InputResult{Action: adapter.InputContinue}

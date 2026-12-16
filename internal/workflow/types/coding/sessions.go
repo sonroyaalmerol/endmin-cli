@@ -1108,6 +1108,9 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 	if problem := workflow.FastProblem(marker.Stage, outcome, saved, e.fastReturnLabel(saved)); problem != "" {
 		return ToolResult{}, errors.New(problem)
 	}
+	if problem := e.unexplained(marker, p.Markdown); problem != "" {
+		return ToolResult{Text: problem, IsError: true}, nil
+	}
 	path, violations, err := e.acceptHandoff(ctx, marker, outcome, p.Markdown)
 	if err != nil {
 		return ToolResult{}, err

@@ -48,6 +48,7 @@ const (
 	ErrImplementWorkerStage  = "The implementation worker runs only in Execute."
 	ErrExecuteDirectWrite    = "In Execute you orchestrate: send code changes to implement_worker with precise instructions, then verify. You may write only the run's notes such as execution.md."
 	ErrPreExecuteToolBlocked = "That tool is not available before Execute"
+	ErrRunUnderWay           = "A run is under way: finish or close it before you start another"
 
 	StatusStageFmt       = "Endmin %s: %s"
 	StatusPausingFmt     = "Endmin %s: %s (pausing)"
