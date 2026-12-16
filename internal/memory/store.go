@@ -103,8 +103,24 @@ func Open(agentDir string, repo RepoIdentity) (*Store, error) {
 		return nil, errors.Join(fmt.Errorf("memory: restrict %s: %w", path, err), db.Close())
 	}
 	store := &Store{db: db, path: path, repo: repo, now: time.Now}
+	if err := store.dropRecentWork(); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
 	store.ver = store.readVersion()
 	return store, nil
+}
+
+// dropRecentWork removes the topic that versions up to 0.5.1 filled with the
+// first lines of run reports.
+func (s *Store) dropRecentWork() error {
+	if strings.TrimSpace(s.repo.ID) == "" {
+		return nil
+	}
+	topic, found, err := s.Topic(ScopeRepo, "recent-work")
+	if err != nil || !found || topic.Kind != TopicObserved || !strings.HasPrefix(topic.Content, "Observations from finished runs:") {
+		return err
+	}
+	return s.DeleteTopic(ScopeRepo, topic.Slug)
 }
 
 // Close releases the store's database handle.

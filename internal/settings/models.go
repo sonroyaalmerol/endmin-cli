@@ -546,6 +546,14 @@ var defs = []Def{
 		RemoteWritable: true,
 	},
 	{
+		Key:            "memory.learn",
+		Doc:            "Remember what you say that should last, such as how you want things done, for later sessions. You are told each time, and /memory shows and removes it.",
+		Kind:           KindBool,
+		Default:        "true",
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
 		Key:            "afk.risk",
 		Doc:            "The most that a model may agree to for you while you are away with /afk. low: everyday choices. medium: also installs, the project's own checks, new ssh hosts. high: also changes to live systems, pushes and syncs. extreme: also what may lose data or access. Secrets are never asked of a model.",
 		Kind:           KindEnum,

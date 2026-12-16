@@ -47,6 +47,7 @@ var hotkeyCommandRows = [][2]string{
 	{switchWorkflowSlash, switchWorkflowDesc},
 	{secretsSlash, secretsDesc},
 	{instructionsSlash, instructionsDesc},
+	{memorySlash, memoryDesc},
 	{undoSlash + ", " + redoSlash, "undo file changes, or bring them back"},
 	{changesSlash, changesDesc},
 	{awaySlash, awayDesc},
@@ -171,6 +172,8 @@ func commandList() []compItem {
 			item.desc = secretsDesc
 		case instructionsSlash:
 			item.desc = instructionsDesc
+		case memorySlash:
+			item.desc = memoryDesc
 		case undoSlash:
 			item.desc = undoDesc
 		case redoSlash:

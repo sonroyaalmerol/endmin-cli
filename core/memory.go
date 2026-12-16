@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -260,13 +261,6 @@ func memoryPaths(toolName string, args json.RawMessage) []string {
 	return out
 }
 
-// memoryConsolidatorProvider is implemented by a driver that can back a
-// background consolidation with a model chain. A driver without it still gets the
-// deterministic fallback, because the store treats a nil Consolidator as "trim".
-type memoryConsolidatorProvider interface {
-	MemoryConsolidator() memory.Consolidator
-}
-
 // maybeConsolidateMemory spawns one background consolidation pass when the
 // repository is due. It is fire-and-forget: the pass runs on its own goroutine,
 // is cancelled with the host, and a failure only logs, because memory must never
@@ -286,10 +280,7 @@ func (h *Host) maybeConsolidateMemory() {
 	}
 	h.consolidating = true
 	h.memMu.Unlock()
-	var consolidator memory.Consolidator
-	if provider, ok := h.driver.current().(memoryConsolidatorProvider); ok {
-		consolidator = provider.MemoryConsolidator()
-	}
+	consolidator := loggedConsolidator{memory.NewModelConsolidator(hostCompleter{h}, h.textModels()), h}
 	store, ctx := h.mem, h.driverCtx
 	spawned := h.spawn(func() {
 		defer func() {
@@ -306,4 +297,19 @@ func (h *Host) maybeConsolidateMemory() {
 		h.consolidating = false
 		h.memMu.Unlock()
 	}
+}
+
+// loggedConsolidator says why a consolidation fell back to the plain one,
+// which the store does without a word.
+type loggedConsolidator struct {
+	memory.Consolidator
+	h *Host
+}
+
+func (c loggedConsolidator) Consolidate(ctx context.Context, req memory.ConsolidateRequest) (memory.ConsolidatePlan, error) {
+	plan, err := c.Consolidator.Consolidate(ctx, req)
+	if err != nil {
+		c.h.log.Warn("memory: no model could sum up the finished runs", "error", err)
+	}
+	return plan, err
 }

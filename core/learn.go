@@ -1,0 +1,383 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+)
+
+// Models rarely write to memory on their own, however they are told to: they
+// have a task to finish. So the harness listens to the user itself. After a
+// turn, the classifier says whether a message holds something for later
+// sessions, and only then is a model asked to write it down, as rules of the
+// user or of the project.
+
+const (
+	// LearnSetting turns the listening off.
+	LearnSetting = "memory.learn"
+
+	heardBytes    = 4 << 10 // of one message
+	heardMessages = 8       // of one turn
+	learnedItems  = 5       // from one turn
+	learnedBytes  = 320     // of one memory
+	learnTokens   = 2000
+	// learnedSure is how sure the decision model has to be of a memory.
+	learnedSure = 0.5
+	// knownSure is how sure it has to be that a memory says nothing new.
+	knownSure = 0.7
+
+	learnedFmt   = "Remembered for %s: %s (/" + CmdMemory + " shows and removes it)"
+	forgottenFmt = "Forgotten for %s: %s"
+)
+
+// learnSystem is what decides between the two scopes; there are no others.
+var learnSystem = `You keep the long-term memory of a coding and operations assistant. From what the user just said, write down what they would otherwise have to say again in a later session.
+
+Keep:
+- how they want things done, and what they do not want
+- their taste, as their adjustments show it: when they change, reject or pick between things that were made, write what they prefer over what. "That padding is too big, make it tighter" shows that they prefer compact layouts
+- a correction of how the assistant works
+- a decision that binds later work, with its reason when they gave one
+- a fact about their systems or setup that the project's files do not tell
+
+Leave out:
+- the task itself, bug reports, and wishes that are over once they are done
+- what the project's code, Git history or documents say
+- general knowledge that any expert has
+- what their words do not show: never go further than one step from them
+- passwords, keys and other secrets
+
+Most messages hold nothing to keep: answer with empty lists then. Few good memories are worth more than many.
+
+Each memory has a scope. Ask: if the user opened an unrelated project tomorrow, should the assistant still act on this?
+- Yes: "user". Their taste, their way of working, their own machines and accounts.
+- No, or it is not clear: "repo". This project's code, conventions, design, servers and releases. What they say about "this", "our" or "the" code or tool is about the project.
+
+Each memory has one category:
+` + categoryList() + `
+Write each memory as one or two short sentences that make sense without the conversation, on one matter only. Its name is two to four lowercase words joined by dashes that say the matter, such as commit-messages.
+When an existing memory is on the same matter, reuse its name and scope and write what holds now, all of it in those one or two sentences. Never write a second memory on a matter. List under "forget" only existing memories the user took back.
+
+Reply with JSON only: {"remember":[{"scope":"user"|"repo","category":"...","name":"...","content":"..."}],"forget":[{"scope":"user"|"repo","name":"..."}]}`
+
+func categoryList() string {
+	out := ""
+	for _, c := range memory.Categories {
+		out += "- \"" + c.Name + "\": " + c.About + "\n"
+	}
+	return out
+}
+
+func categoryNames() []string {
+	out := make([]string, len(memory.Categories))
+	for i, c := range memory.Categories {
+		out[i] = c.Name
+	}
+	return out
+}
+
+var learnSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["remember","forget"],"properties":{` +
+	`"remember":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["scope","category","name","content"],"properties":{"scope":{"type":"string","enum":["user","repo"]},"category":{"type":"string","enum":["` + strings.Join(categoryNames(), `","`) + `"]},"name":{"type":"string"},"content":{"type":"string"}}}},` +
+	`"forget":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["scope","name"],"properties":{"scope":{"type":"string","enum":["user","repo"]},"name":{"type":"string"}}}}}}`)
+
+// cues are how people say something is meant to last. They stand in for a
+// decision model where there is none, so that not every message costs a call.
+var cues = regexp.MustCompile(`(?i)\b(always|never|from now on|in (the )?future|going forward|every time|by default|prefer|remember|don'?t (ever|want|like|use|add|write|touch|do)|do not (ever|want|use|add|write|touch)|stop \w+ing|make sure|should(n'?t| not)? (always|never|only)|i (want|like|hate|expect)|we (use|don'?t|never|always)|instead of)\b`)
+
+// listener keeps what the user said in the turn.
+type listener struct {
+	mu    sync.Mutex
+	heard []string
+	busy  bool
+}
+
+func (l *listener) hear(text string) {
+	text = strings.TrimSpace(text)
+	// A command is for the harness, and a word or two hold no rule.
+	if len(text) < 12 || strings.HasPrefix(text, "/") {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.heard) < heardMessages {
+		l.heard = append(l.heard, clipBytes(text, heardBytes))
+	}
+}
+
+// take returns what was heard, for one caller at a time; none while another
+// works.
+func (l *listener) take() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.busy || len(l.heard) == 0 {
+		return nil
+	}
+	heard := l.heard
+	l.heard, l.busy = nil, true
+	return heard
+}
+
+func (l *listener) done() {
+	l.mu.Lock()
+	l.busy = false
+	l.mu.Unlock()
+}
+
+// learnFromTurn looks, beside the session, for something to remember in what
+// the user said.
+func (h *Host) learnFromTurn() {
+	if h.mem == nil || h.opts.Setting == nil || h.opts.Setting(LearnSetting) != "true" {
+		return
+	}
+	heard := h.listener.take()
+	if heard == nil {
+		return
+	}
+	if !h.spawn(func() {
+		defer h.listener.done()
+		if err := h.learn(h.driverCtx, heard); err != nil && h.driverCtx.Err() == nil {
+			h.log.Warn("memory: learn from what the user said", "error", err)
+		}
+	}) {
+		h.listener.done()
+	}
+}
+
+func (h *Host) learn(ctx context.Context, heard []string) error {
+	classifier := llm.NewScopeChecker(h.opts.Models, h)
+	before := h.said.render()
+	var lasting []string
+	for _, text := range heard {
+		text = h.toModel.ToModel(ctx, modelio.Input{Source: "your message", Text: text})
+		keep, err := classifier.Lasting(ctx, before, text)
+		if err != nil {
+			keep = cues.MatchString(text)
+		}
+		if keep {
+			lasting = append(lasting, text)
+		}
+	}
+	if len(lasting) == 0 {
+		return nil
+	}
+	plan, err := h.askWhatToKeep(ctx, before, lasting)
+	if err != nil {
+		return err
+	}
+	h.judge(ctx, classifier, before, strings.Join(lasting, "\n\n"), &plan)
+	return h.keep(plan)
+}
+
+// judge has the decision model drop what is not worth keeping and set the
+// scope of the rest. Without one, the plan stays as it was written.
+func (h *Host) judge(ctx context.Context, classifier *llm.ScopeChecker, before, said string, plan *learnPlan) {
+	plan.Remember = plan.Remember[:min(len(plan.Remember), learnedItems)]
+	if len(plan.Remember) == 0 {
+		return
+	}
+	texts := make([]string, len(plan.Remember))
+	for i, one := range plan.Remember {
+		texts[i] = one.Content
+	}
+	rules := h.memoryRules()
+	known := make([]string, len(rules))
+	for i, r := range rules {
+		known[i] = oneLine(r.rule.Content)
+	}
+	categories := make([][2]string, len(memory.Categories))
+	for i, c := range memory.Categories {
+		categories[i] = [2]string{c.Name, c.About}
+	}
+	rulings, err := classifier.JudgeMemories(ctx, llm.MemoryCase{Project: h.Cwd(), Before: before, Said: said, Known: known, Categories: categories, Proposed: texts})
+	if err != nil {
+		if !errors.Is(err, llm.ErrNoDecisionModel) {
+			h.log.Warn("memory: the decision model could not check what to remember", "error", err)
+		}
+		return
+	}
+	kept := plan.Remember[:0]
+	for i, one := range plan.Remember {
+		if rulings[i].Keep < learnedSure || rulings[i].Known >= knownSure {
+			continue
+		}
+		one.Category = rulings[i].Category
+		// A memory that changes stays where it is.
+		if !slices.ContainsFunc(rules, func(r scopedRule) bool { return r.scope == one.Scope && r.rule.Name == memory.Slug(one.Name) }) {
+			one.Scope = memory.ScopeRepo
+			if rulings[i].User {
+				one.Scope = memory.ScopeUser
+			}
+		}
+		kept = append(kept, one)
+	}
+	plan.Remember = kept
+}
+
+type learned struct {
+	Scope    string `json:"scope"`
+	Category string `json:"category"`
+	Name     string `json:"name"`
+	Content  string `json:"content"`
+}
+
+type learnPlan struct {
+	Remember []learned `json:"remember"`
+	Forget   []learned `json:"forget"`
+}
+
+func (h *Host) askWhatToKeep(ctx context.Context, before string, lasting []string) (learnPlan, error) {
+	var text base.TextBuffer
+	text.Addf("The project: %s\n\nExisting memories:\n", h.Cwd())
+	rules := h.memoryRules()
+	for _, rule := range rules {
+		text.Addf("%s\n", rule.line())
+	}
+	if len(rules) == 0 {
+		text.Add("(none)\n")
+	}
+	if before != "" {
+		text.Add("\nThe conversation, only to understand what the user means:\n" + before)
+	}
+	text.Add("\nWhat the user just said:\n")
+	for _, one := range lasting {
+		text.Add("<message>\n" + one + "\n</message>\n")
+	}
+	var plan learnPlan
+	reply, err := h.writeJSON(ctx, learnSystem, text.String(), learnSchema, func(body string) error {
+		plan = learnPlan{}
+		return json.Unmarshal([]byte(body), &plan)
+	})
+	if err != nil {
+		return learnPlan{}, fmt.Errorf("%w (reply %q)", err, base.Clip(reply, 200))
+	}
+	return plan, nil
+}
+
+// keep writes a plan to memory and tells the user.
+func (h *Host) keep(plan learnPlan) error {
+	var errs []error
+	for _, one := range plan.Forget {
+		if !slices.ContainsFunc(h.memoryRules(), func(r scopedRule) bool { return r.scope == one.Scope && r.rule.Name == one.Name }) {
+			continue
+		}
+		if err := h.mem.DeleteRule(one.Scope, one.Name); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		h.Notify(LevelInfo, fmt.Sprintf(forgottenFmt, scopeTitle(one.Scope), one.Name))
+	}
+	for _, one := range plan.Remember[:min(len(plan.Remember), learnedItems)] {
+		name, content := memory.Slug(one.Name), clipBytes(oneLine(one.Content), learnedBytes)
+		if name == "" || content == "" || !memory.KnownCategory(one.Category) || one.Scope != memory.ScopeUser && one.Scope != memory.ScopeRepo {
+			continue
+		}
+		rule := memory.Rule{Name: name, Category: one.Category, Content: content}
+		for _, old := range h.memoryRules() {
+			if old.scope == one.Scope && old.rule.Name == name {
+				if oneLine(old.rule.Content) == content {
+					name = ""
+				}
+				// The paths it holds for were set on purpose.
+				rule.Globs = old.rule.Globs
+			}
+		}
+		if name == "" {
+			continue
+		}
+		if err := h.mem.SetRule(one.Scope, rule); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		h.Notify(LevelInfo, fmt.Sprintf(learnedFmt, scopeTitle(one.Scope), content))
+	}
+	return errors.Join(errs...)
+}
+
+func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
+
+func scopeTitle(scope string) string {
+	if scope == memory.ScopeUser {
+		return "every project"
+	}
+	return "this project"
+}
+
+// textModels are the models that can write, cheapest duty first: those of the
+// compactor, then of the classifier, then the session's own. Agents such as
+// agy are among them.
+func (h *Host) textModels() []string {
+	var out []string
+	// Not primaryList, which has agy's models under agy's own names.
+	for _, list := range [][]string{h.opts.Models.Chain(spec.Compactor), h.opts.Models.Chain(spec.Classifier), h.opts.Models.Chain(spec.Primary), {h.Current().ModelKey()}} {
+		for _, model := range list {
+			if model == "" || spec.IsPattern(model) || spec.IsDecisionModel(model) || slices.Contains(out, model) {
+				continue
+			}
+			out = append(out, model)
+		}
+	}
+	return out
+}
+
+// writeJSON has the first model that can answer with the JSON object accept
+// takes. The reply it returns with an error is the last one.
+func (h *Host) writeJSON(ctx context.Context, system, prompt string, schema json.RawMessage, accept func(body string) error) (reply string, err error) {
+	err = errors.New("no model that writes text is configured")
+	for _, model := range h.textModels() {
+		if reply, err = h.completeJSON(ctx, model, system, prompt, schema); err == nil {
+			body := reply
+			if start, end := strings.IndexByte(body, '{'), strings.LastIndexByte(body, '}'); start >= 0 && end > start {
+				body = body[start : end+1]
+			}
+			if err = accept(body); err == nil {
+				return reply, nil
+			}
+		}
+		if ctx.Err() != nil {
+			return reply, ctx.Err()
+		}
+		err = fmt.Errorf("%s: %w", model, err)
+	}
+	return reply, err
+}
+
+func (h *Host) completeJSON(ctx context.Context, model, system, prompt string, schema json.RawMessage) (string, error) {
+	provider, id, _ := strings.Cut(model, "/")
+	ctx, cancel := context.WithTimeout(ctx, awayTimeout)
+	defer cancel()
+	req := coding.CompleteRequest{
+		Model: coding.ModelRef{Provider: provider, ID: id}, SystemPrompt: system,
+		Messages: []spec.Message{{Role: "user", Content: prompt}}, MaxTokens: learnTokens, Reasoning: "low",
+	}
+	if schema != nil {
+		req.ResponseFormat = &spec.ResponseFormat{Type: "json_schema", Name: "answer", Schema: schema, Strict: true}
+	}
+	response, err := h.Complete(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	body := ""
+	for _, block := range response.Content {
+		body += block.Text
+	}
+	return body, nil
+}
+
+// hostCompleter lets a consolidation of memory use the host's models.
+type hostCompleter struct{ h *Host }
+
+func (c hostCompleter) CompleteJSON(ctx context.Context, model, system, user string) (string, error) {
+	return c.h.completeJSON(ctx, model, system, user, nil)
+}

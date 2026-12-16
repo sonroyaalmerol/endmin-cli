@@ -22,13 +22,8 @@ const (
 	// ConsolidateLease debounces two sessions of the same repository: the second
 	// one sees a live lease and skips instead of paying for a duplicate pass.
 	ConsolidateLease = 5 * time.Minute
-	// fallbackSlug is the deterministic topic the fallback pass writes when no
-	// Consolidator is configured or the model reply is unusable.
-	fallbackSlug  = "recent-work"
-	fallbackTitle = "Recent work"
-	// fallbackLines and fallbackLineRunes bound one journal line in the fallback.
-	fallbackLines     = 40
-	fallbackLineRunes = 220
+	// MaxLearnedTopics bounds what is kept of a repository's runs.
+	MaxLearnedTopics = 12
 )
 
 // ConsolidateRequest is the read-only input of one consolidation pass. It never
@@ -47,8 +42,8 @@ type ConsolidatePlan struct {
 }
 
 // Consolidator turns pending observations into topic entries. The orchestrator
-// backs it with the spec.Compactor model chain; a nil Consolidator is valid and
-// selects the deterministic fallback.
+// backs it with the spec.Compactor model chain; without one, the observations stay in the
+// journal.
 type Consolidator interface {
 	Consolidate(ctx context.Context, req ConsolidateRequest) (ConsolidatePlan, error)
 }
@@ -67,12 +62,12 @@ func (s *Store) ConsolidationDue(now time.Time) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if snap.JournalBytes >= ConsolidateJournalCap {
-		return true, nil
-	}
 	meta, _, err := s.ReadMeta()
 	if err != nil {
 		return false, err
+	}
+	if snap.JournalBytes >= ConsolidateJournalCap && !now.Before(meta.LastConsolidatedAt.Add(ConsolidateMinAge)) {
+		return true, nil
 	}
 	return meta.Due(now, ConsolidateMinRuns, ConsolidateMinAge), nil
 }
@@ -156,6 +151,8 @@ func (s *Store) releaseLease(repoID string) error {
 			return nil
 		}
 		current.LeaseUntil = time.Time{}
+		// The runs stay in the journal, and the next try waits its turn.
+		current.LastConsolidatedAt = s.now().UTC()
 		return putMeta(tx, current)
 	})
 }
@@ -182,25 +179,35 @@ func (s *Store) consolidationInput(repoID string) (ConsolidateRequest, error) {
 	return req, err
 }
 
-// plan asks the consolidator for a new topic set and falls back to deterministic
-// trimming when there is none, it fails, or it answers something unusable.
+// plan asks the consolidator for a new set of learned topics. What was written
+// on purpose is not the pass's to change: it neither sees nor replaces it.
 func (s *Store) plan(ctx context.Context, req ConsolidateRequest, c Consolidator, now time.Time) ([]Topic, error) {
 	if c == nil {
-		return fallbackTopics(req, now), nil
+		return nil, errors.New("memory: no model to consolidate with")
 	}
+	written := slices.DeleteFunc(slices.Clone(req.Topics), func(t Topic) bool { return t.Kind == TopicObserved })
+	req.Topics = slices.DeleteFunc(slices.Clone(req.Topics), func(t Topic) bool { return t.Kind != TopicObserved })
 	answer, err := c.Consolidate(ctx, req)
-	if err != nil || len(answer.Topics) == 0 {
-		return fallbackTopics(req, now), nil
+	if err != nil {
+		return nil, err
 	}
 	topics, err := validatePlan(answer.Topics, now)
 	if err != nil {
-		return fallbackTopics(req, now), nil
+		return nil, err
 	}
-	return topics, nil
+	out := written
+	for _, topic := range topics[:min(len(topics), MaxLearnedTopics)] {
+		topic.Kind = TopicObserved
+		if len(out) < MaxTopics && !slices.ContainsFunc(written, func(t Topic) bool { return t.Slug == topic.Slug }) {
+			out = append(out, topic)
+		}
+	}
+	slices.SortFunc(out, func(a, b Topic) int { return strings.Compare(a.Slug, b.Slug) })
+	return out, nil
 }
 
 // validatePlan enforces the stored caps on a model answer. A reply that breaks
-// any of them is rejected wholesale, so the fallback decides instead of half the
+// any of them is rejected wholesale, so that nothing changes instead of half the
 // answer landing in the store.
 func validatePlan(topics []Topic, now time.Time) ([]Topic, error) {
 	if len(topics) > MaxTopics {
@@ -227,95 +234,6 @@ func validatePlan(topics []Topic, now time.Time) ([]Topic, error) {
 	}
 	slices.SortFunc(out, func(a, b Topic) int { return strings.Compare(a.Slug, b.Slug) })
 	return out, nil
-}
-
-// fallbackTopics deterministically folds the journal into one observed topic and
-// trims the topic set to the caps. It never errors: a run must not fail because
-// memory could not be reorganized.
-func fallbackTopics(req ConsolidateRequest, now time.Time) []Topic {
-	topics := slices.Clone(req.Topics)
-	if summary := journalSummary(req.Journal); summary != "" {
-		topics = append(topics, Topic{
-			Slug:      fallbackSlug,
-			Title:     fallbackTitle,
-			Kind:      TopicObserved,
-			Content:   summary,
-			UpdatedAt: now,
-		})
-	}
-	// Newest wins when the topic set outgrows its cap, so the oldest lessons are
-	// the ones that drop.
-	slices.SortStableFunc(topics, func(a, b Topic) int {
-		if !a.UpdatedAt.Equal(b.UpdatedAt) {
-			if a.UpdatedAt.After(b.UpdatedAt) {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.Slug, b.Slug)
-	})
-	if len(topics) > MaxTopics {
-		topics = topics[:MaxTopics]
-	}
-	out := make([]Topic, 0, len(topics))
-	seen := make(map[string]bool, len(topics))
-	for _, topic := range topics {
-		normalized, err := normalizeTopic(topic)
-		if err != nil {
-			continue
-		}
-		if seen[normalized.Slug] {
-			continue
-		}
-		seen[normalized.Slug] = true
-		if normalized.UpdatedAt.IsZero() {
-			normalized.UpdatedAt = now
-		}
-		out = append(out, normalized)
-	}
-	// Keep the index cap satisfied by dropping the oldest entries, which keeps
-	// the rendering bounded no matter how long a repository lives.
-	for len(out) > 1 {
-		if _, err := indexFor(out); err == nil {
-			break
-		}
-		out = out[1:]
-	}
-	slices.SortFunc(out, func(a, b Topic) int { return strings.Compare(a.Slug, b.Slug) })
-	return out
-}
-
-// journalSummary renders the pending observations as the fallback topic body: one
-// clipped line per observation, newest kept, bounded by the journal's own size.
-func journalSummary(entries []Observation) string {
-	if len(entries) == 0 {
-		return ""
-	}
-	start := max(len(entries)-fallbackLines, 0)
-	lines := make([]string, 0, len(entries)-start)
-	for _, entry := range entries {
-		summary := strings.Join(strings.Fields(strings.TrimSpace(entry.Summary)), " ")
-		if summary == "" {
-			continue
-		}
-		line := "- "
-		if entry.Stage != "" {
-			line += entry.Stage + ": "
-		}
-		line += clipRunes(summary, fallbackLineRunes)
-		if entry.RunID != "" {
-			line += " (" + entry.RunID + ")"
-		}
-		if len(entry.Paths) > 0 {
-			line += " [" + strings.Join(entry.Paths, ", ") + "]"
-		}
-		lines = append(lines, line)
-	}
-	if len(lines) == 0 {
-		return ""
-	}
-	body := "Observations from finished runs:\n" + strings.Join(lines, "\n") + "\n"
-	return clipRunes(body, MaxTopicBytes)
 }
 
 // indexFor builds the topic index and enforces its line and byte caps.

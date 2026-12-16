@@ -41,12 +41,17 @@ func (e *Engine) kickoffExtra(cur *specpkg.Current) []string {
 	if line := e.memoryKickoffLine(); line != "" {
 		extra = append(extra, line)
 	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.overNote != "" {
+		extra = append(extra, e.overNote)
+	}
 	return extra
 }
 
 // memoryKickoffLine summarizes the curated rules of both scopes for the kickoff.
 func (e *Engine) memoryKickoffLine() string {
-	store := e.memoryStore()
+	store := e.cfg.Memory
 	if store == nil {
 		return ""
 	}
@@ -1199,7 +1204,14 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 	e.recordMemoryObservation(marker, outcome, p.Markdown)
 	e.emitFastBreakerComplete(marker, saved, outcome)
 	e.setHandoffReady(host.SessionID())
-	return ToolResult{Text: fmt.Sprintf(ReplyHandoffSavedFmt, path, outcome), Terminate: true}, nil
+	note := ""
+	if schema, ok := specpkg.LookupSchema(stageID(marker.Stage)); ok {
+		note = schema.Over(p.Markdown)
+	}
+	e.mu.Lock()
+	e.overNote = note
+	e.mu.Unlock()
+	return ToolResult{Text: strings.TrimSpace(fmt.Sprintf(ReplyHandoffSavedFmt, path, outcome) + "\n" + note), Terminate: true}, nil
 }
 
 // recordMemoryObservation journals a finished stage so the background
@@ -1208,7 +1220,7 @@ func (e *Engine) workflowHandoff(ctx context.Context, raw json.RawMessage) (Tool
 // workflow. An append failure never fails the handoff, because memory is an
 // enhancement and the run's own files are the source of truth.
 func (e *Engine) recordMemoryObservation(marker specpkg.Marker, outcome workflow.Outcome, markdown string) {
-	store := e.memoryStore()
+	store := e.cfg.Memory
 	if store == nil || outcome != workflow.OutcomeDone {
 		return
 	}
@@ -1219,7 +1231,7 @@ func (e *Engine) recordMemoryObservation(marker specpkg.Marker, outcome workflow
 		RunID:   marker.ID,
 		Stage:   stageName(marker.Stage),
 		Summary: handoffSummary(markdown),
-		Paths:   handoffPaths(markdown),
+		Paths:   handoffPaths(e.host.Cwd(), markdown),
 	}
 	if err := store.AppendObservation(obs, true); err != nil {
 		e.host.Notify(specpkg.LevelWarning, fmt.Sprintf(NotifyMemoryJournalFmt, err))

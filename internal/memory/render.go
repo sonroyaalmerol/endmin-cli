@@ -24,7 +24,7 @@ const (
 // blockHeader explains the contract to the model. It is fixed text so the block
 // is deterministic and the header can be accounted for in the budget.
 const blockHeader = "<persistent-memory>\n" +
-	"Persistent memory for this repository. Follow the rules, and call memory_read with a topic slug to load an entry before working on that area. This block is part of the system prompt, so it survives compaction; memory_write only works in the Execute stage.\n"
+	"What is remembered from earlier sessions, of the user and of this repository. Follow the rules; where one and the user's request differ, the request wins. Load a topic of the index with memory_read before working on its area.\n"
 
 // HasBlock reports whether text already carries a rendered block, which is what
 // the prompt and bridge paths use to keep from injecting memory twice.
@@ -119,26 +119,36 @@ func writeRules(body *builder, budget *renderBudget, user, repo []Rule, matchedP
 	if len(hits) == 0 {
 		return
 	}
-	body.write("## Rules\n")
-	for _, h := range hits {
-		if budget.rules <= 0 {
-			break
-		}
-		line := "- [" + h.scope + "] " + h.rule.Name
-		if len(h.rule.Globs) > 0 {
-			line += " (" + strings.Join(h.rule.Globs, ", ") + ")"
-		}
-		content := strings.Join(strings.Fields(strings.TrimSpace(h.rule.Content)), " ")
-		line += ": " + clipRunes(content, max(budget.rules, 64)) + "\n"
-		if len(line) > budget.rules {
-			if budget.rules < 96 {
-				break
+	write := func(category, title string) {
+		first := true
+		for _, h := range hits {
+			if h.rule.Category != category || budget.rules <= 0 {
+				continue
 			}
-			line = clipRunes(line, budget.rules)
+			line := "- [" + h.scope + "] " + h.rule.Name
+			if len(h.rule.Globs) > 0 {
+				line += " (" + strings.Join(h.rule.Globs, ", ") + ")"
+			}
+			line += ": " + strings.Join(strings.Fields(h.rule.Content), " ") + "\n"
+			if len(line) > budget.rules {
+				if budget.rules < 96 {
+					return
+				}
+				line = clipRunes(line, budget.rules-1) + "\n"
+			}
+			if first {
+				body.write("### " + title + "\n")
+				first = false
+			}
+			body.write(line)
+			budget.rules -= len(line)
 		}
-		body.write(line)
-		budget.rules -= len(line)
 	}
+	body.write("## Rules\n")
+	for _, c := range Categories {
+		write(c.Name, c.Title)
+	}
+	write("", "Other")
 	budget.rules = 0
 }
 

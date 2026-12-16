@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 const (
@@ -136,9 +135,7 @@ func parseRoute(names []string) func(string) (routePick, string, error) {
 		if reason == "" {
 			return routePick{}, "", errors.New("the workflow pick needs a reason")
 		}
-		if utf8.RuneCountInString(reason) > ScopeReasonMaxRunes {
-			return routePick{}, "", fmt.Errorf("the reason is longer than %d characters", ScopeReasonMaxRunes)
-		}
+		reason = clipReason(reason)
 		return routePick{name: name, confident: *parsed.Confident}, reason, nil
 	}
 }

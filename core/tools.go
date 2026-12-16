@@ -33,7 +33,8 @@ func (h *Host) SetActive(names []string) {
 }
 
 func (h *Host) toolActive(name string) bool {
-	return h.tools.isEnabled(name)
+	// What a stage turns off are the workflow's own tools.
+	return h.tools.isEnabled(name) || h.driver.borrows(name)
 }
 
 func (h *Host) toolKnown(name string) bool {
@@ -138,6 +139,12 @@ func askUserTool(h *Host) llm.Tool {
 				})
 			}
 			if ok && answer.ok {
+				// What the user picks shows what they prefer.
+				choice := "Asked: " + question
+				if len(input.Options) > 0 {
+					choice += "\nThe choices: " + strings.Join(input.Options, "; ")
+				}
+				h.listener.hear(choice + "\nThe user answered: " + answer.value)
 				return answer.value, nil
 			}
 			if err := ctx.Err(); err != nil {

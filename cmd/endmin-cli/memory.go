@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -299,12 +298,7 @@ func runMemoryConsolidate(args []string, stdout io.Writer) (err error) {
 	defer func() {
 		err = errors.Join(err, store.Close())
 	}()
-	// The operator path has no model chain, so the store's deterministic
-	// cap-trimming fallback folds the journal. memory_write stays the way to
-	// curate what a model should read back.
-	if err := store.Consolidate(context.Background(), "", nil); err != nil {
-		return err
-	}
+	// Summing runs up takes a model, which only a session has.
 	topics, err := store.Topics(memory.ScopeRepo)
 	if err != nil {
 		return err
@@ -313,7 +307,7 @@ func runMemoryConsolidate(args []string, stdout io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "consolidated: %d topics, %d pending runs, journal cleared\n", len(topics), meta.RunsSinceConsolidate)
+	_, err = fmt.Fprintf(stdout, "%d topics, %d finished runs waiting; a session sums them up once there are three, as it has the models to do it\n", len(topics), meta.RunsSinceConsolidate)
 	return err
 }
 

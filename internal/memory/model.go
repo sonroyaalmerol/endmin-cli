@@ -20,14 +20,14 @@ type Completer interface {
 // learned topics and the pending journal, so no model reply can rewrite the
 // curated instructions or rules.
 const (
-	ConsolidateSystem = "You maintain the learned memory of a software repository. Merge the observations into a small set of durable topics, deduplicate, prune what is stale, and keep only lessons that will still matter in a month. Reply with the JSON object {\"topics\":[{\"slug\":\"...\",\"title\":\"...\",\"content\":\"...\"}]} and nothing else. A slug is lowercase words joined by dashes."
+	ConsolidateSystem = "You maintain what is remembered of one project between sessions, from the reports of finished runs. Merge them into a small set of topics, at most twelve, each on one area and named after it. Keep what helps the next session work and is hard to find again: why something is the way it is, what was tried and failed, traps, how to check the work. Leave out what was done, which Git tells, lists of changed files, general knowledge, and what no longer holds. An empty set is a good answer when nothing is worth keeping. Reply with the JSON object {\"topics\":[{\"slug\":\"...\",\"title\":\"...\",\"content\":\"...\"}]} and nothing else. A slug is lowercase words joined by dashes."
 	// ConsolidatePromptBytes bounds the request body one pass sends.
-	ConsolidatePromptBytes = 8 << 10
+	ConsolidatePromptBytes = 48 << 10
 )
 
 // ModelConsolidator is a Consolidator backed by a model chain. It tries each
 // model in order and returns the first usable topic set, so a provider outage
-// degrades to the next model and finally to the deterministic fallback.
+// degrades to the next model.
 type ModelConsolidator struct {
 	Completer Completer
 	Models    []string
@@ -73,7 +73,7 @@ func (c *ModelConsolidator) Consolidate(ctx context.Context, req ConsolidateRequ
 }
 
 // ParseConsolidateReply reads the topics object out of a model reply. A reply
-// without a non-empty topic set is rejected so the store's fallback decides.
+// without a topic set is rejected; an empty one says nothing is worth keeping.
 func ParseConsolidateReply(body string) (ConsolidatePlan, error) {
 	object, ok := firstJSONObject(body)
 	if !ok {
@@ -85,7 +85,7 @@ func ParseConsolidateReply(body string) (ConsolidatePlan, error) {
 	if err := dec.Decode(&plan); err != nil {
 		return ConsolidatePlan{}, fmt.Errorf("memory: the consolidation reply is not a topic set: %w", err)
 	}
-	if len(plan.Topics) == 0 {
+	if plan.Topics == nil {
 		return ConsolidatePlan{}, errors.New("memory: the consolidation reply holds no topics")
 	}
 	return plan, nil

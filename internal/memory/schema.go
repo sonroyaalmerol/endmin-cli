@@ -17,6 +17,7 @@ package memory
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -36,7 +37,7 @@ const (
 	BudgetMain   = 24 << 10
 	BudgetWorker = 8 << 10
 
-	RulesBudget = 4 << 10 // matching rules inside the block
+	RulesBudget = 8 << 10 // matching rules inside the block
 	IndexBudget = 8 << 10 // auto-learned index lines inside the block
 
 	MaxInstructionsBytes = 16 << 10 // 16 KiB instructions per scope
@@ -49,7 +50,7 @@ const (
 	MaxJournalBytes      = 32 << 10 // 32 KiB pending observations per repo
 
 	// MaxRules is the rule count per scope; RuleNameMax bounds a rule name.
-	MaxRules    = 32
+	MaxRules    = 64
 	RuleNameMax = 64
 )
 
@@ -113,9 +114,28 @@ func (m RepoMeta) Leased(now time.Time) bool {
 // empty Globs list means the rule always applies.
 type Rule struct {
 	Name      string    `json:"name"`
+	Category  string    `json:"category,omitempty"` // of Categories; empty for none
 	Globs     []string  `json:"globs,omitempty"`
 	Content   string    `json:"content"`
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+}
+
+// Categories are what a rule can be about, in the order they are shown. The
+// set is fixed, so that memory stays sorted however many models write to it.
+var Categories = []Category{
+	{"code", "Code", "How code is to be written: style, structure, languages, libraries, performance, tests."},
+	{"design", "Design", "What looks and feels right: layout, colour, spacing, type, wording, how an interface behaves."},
+	{"workflow", "Ways of working", "How to work with the user: commits, branches, releases, reviews, reports, how to talk to them, what to ask first."},
+	{"systems", "Systems and setup", "Facts about machines, hosts, clusters, accounts and tools: what runs where and how it is managed."},
+	{"decisions", "Decisions", "What was decided about a product or its architecture and binds later work."},
+}
+
+// Category is a subject a rule belongs to.
+type Category struct{ Name, Title, About string }
+
+// KnownCategory says whether name is one of Categories.
+func KnownCategory(name string) bool {
+	return slices.ContainsFunc(Categories, func(c Category) bool { return c.Name == name })
 }
 
 // Topic is one auto-learned memory entry. Slug is what memory_read resolves.
@@ -160,6 +180,9 @@ func normalizeRule(rule Rule) (Rule, error) {
 	}
 	if len(rule.Content) > MaxRuleContentBytes {
 		return Rule{}, fmt.Errorf("%w: rule %q is larger than %d bytes", ErrTooLarge, rule.Name, MaxRuleContentBytes)
+	}
+	if rule.Category != "" && !KnownCategory(rule.Category) {
+		return Rule{}, fmt.Errorf("%w: %q is no category", ErrInvalid, rule.Category)
 	}
 	globs := make([]string, 0, len(rule.Globs))
 	for _, glob := range rule.Globs {

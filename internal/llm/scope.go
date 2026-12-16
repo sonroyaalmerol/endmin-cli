@@ -368,9 +368,7 @@ func parseVerdict(body string) (spec.Verdict, string, error) {
 	if reason == "" {
 		return "", "", fmt.Errorf("verdict %q needs a reason", parsed.Verdict)
 	}
-	if utf8.RuneCountInString(reason) > ScopeReasonMaxRunes {
-		return "", "", fmt.Errorf("the reason is longer than %d characters", ScopeReasonMaxRunes)
-	}
+	reason = clipReason(reason)
 	return verdict, reason, nil
 }
 
@@ -392,9 +390,7 @@ func parseTurn(body string) (bool, string, error) {
 	if reason == "" {
 		return false, "", errors.New("the scope verdict needs a reason")
 	}
-	if utf8.RuneCountInString(reason) > ScopeReasonMaxRunes {
-		return false, "", fmt.Errorf("the reason is longer than %d characters", ScopeReasonMaxRunes)
-	}
+	reason = clipReason(reason)
 	return *parsed.InScope, reason, nil
 }
 
@@ -423,4 +419,14 @@ func (c *ScopeChecker) millis() int64 {
 		return c.Now().UnixMilli()
 	}
 	return time.Now().UnixMilli()
+}
+
+// clipReason cuts a reason that is longer than it should be. The verdict it
+// comes with counts all the same: asking again would only cost it twice.
+func clipReason(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if utf8.RuneCountInString(reason) <= ScopeReasonMaxRunes {
+		return reason
+	}
+	return string([]rune(reason)[:ScopeReasonMaxRunes-1]) + "…"
 }

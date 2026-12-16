@@ -24,6 +24,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/design"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memories"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 )
 
@@ -74,7 +75,9 @@ type Engine struct {
 	studio *design.Studio
 	// look is whether the primary model has looked at the UI the implementer
 	// changed.
-	look     *frontend.Look
+	look *frontend.Look
+	// overNote is what the next stage is told of a handoff that was too long.
+	overNote string
 	runner   Runner
 	cfg      Config
 	agentDir string
@@ -232,9 +235,9 @@ func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.R
 		e.look.Browsed(string(params))
 		return ToolResult{Text: text, Images: images}, nil
 	case ToolMemoryRead:
-		return e.memoryRead(params)
+		return memories.Read(e.cfg.Memory, params)
 	case ToolMemoryWrite:
-		return e.memoryWrite(ctx, params)
+		return memories.Write(ctx, e.cfg.Memory, params)
 	case ToolGetSymbols:
 		return e.getSymbols(ctx, params)
 	case ToolCodeSymbols:
@@ -546,17 +549,15 @@ func ToolSets(desc Description) (all, active []string) {
 func StageTools(stage int) []string {
 	switch stage {
 	case workflow.StageResearch:
-		wanted := []string{"read", "read_file", ToolMemoryRead, ToolDiscoverWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
+		wanted := []string{"read", "read_file", ToolMemoryRead, ToolMemoryWrite, ToolDiscoverWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
 		wanted = append(wanted, ResearchListTools...)
 		wanted = append(wanted, ResearchWebTools...)
 		return append(wanted, browser.Name)
 	case workflow.StageDesign, workflow.StagePlan:
-		wanted := []string{"read", "read_file", ToolMemoryRead, llm.GitInspectToolName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
+		wanted := []string{"read", "read_file", ToolMemoryRead, ToolMemoryWrite, llm.GitInspectToolName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep}
 		wanted = append(wanted, ResearchListTools...)
 		return append(wanted, browser.Name, design.Name)
 	case workflow.StageExecute:
-		// memory_write is Execute-only: earlier stages must not curate memory, so
-		// research and planning can never rewrite a durable lesson by accident.
 		return []string{"bash", ToolMemoryRead, ToolMemoryWrite, llm.GitInspectToolName, llm.GoCheckToolName, "read", "read_file", "glob_files", "grep_search", "ls", "grep", "find", ToolImplementWorkerName, ToolRefineWorkerName, ToolWorkflowRead, ToolWorkflowHandoffRead, ToolWorkflowLs, ToolWorkflowGrep, browser.Name, design.Name}
 	}
 	return nil
@@ -800,15 +801,15 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 		{
 			Name:          ToolMemoryRead,
 			ExecutionMode: adapter.ExecutionParallel,
-			Label:         ToolMemoryReadLabel,
-			Description:   ToolMemoryReadDesc,
-			Parameters:    json.RawMessage(schemaMemoryRead),
+			Label:         memories.ReadLabel,
+			Description:   memories.ReadDesc,
+			Parameters:    json.RawMessage(memories.ReadSchema),
 		},
 		{
 			Name:        ToolMemoryWrite,
-			Label:       ToolMemoryWriteLabel,
-			Description: ToolMemoryWriteDesc,
-			Parameters:  json.RawMessage(schemaMemoryWrite),
+			Label:       memories.WriteLabel,
+			Description: memories.WriteDesc,
+			Parameters:  json.RawMessage(memories.WriteSchema),
 		},
 		{
 			Name:          ToolGetSymbols,

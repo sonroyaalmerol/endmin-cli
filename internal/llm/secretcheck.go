@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -137,11 +136,9 @@ func parseRulings(ids []int) func(string) ([]SecretRuling, string, error) {
 				return nil, "", errors.New("a ruling names no case that was asked about")
 			case r.Secret != "yes" && r.Secret != "no" && r.Secret != "unsure":
 				return nil, "", fmt.Errorf("%q is not yes, no or unsure", r.Secret)
-			case utf8.RuneCountInString(r.Reason) > ScopeReasonMaxRunes:
-				return nil, "", errors.New("a reason is too long")
 			}
 			seen[*r.ID] = true
-			out = append(out, SecretRuling{ID: *r.ID, Secret: r.Secret, Reason: strings.TrimSpace(r.Reason)})
+			out = append(out, SecretRuling{ID: *r.ID, Secret: r.Secret, Reason: clipReason(r.Reason)})
 		}
 		if len(out) != len(ids) {
 			return nil, "", fmt.Errorf("%d rulings for %d cases", len(out), len(ids))

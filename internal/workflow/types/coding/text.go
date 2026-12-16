@@ -199,7 +199,7 @@ const (
 	ErrReviewWorktree   = "Scoped review needs a Git worktree."
 	ErrReviewUntracked  = "Scoped review cannot include untracked paths. No review was dispatched."
 	ErrReviewDiff       = "Scoped review needs a nonempty tracked diff below 48 KiB. Narrow the review scope."
-	ErrHandoffNoteSize  = "The implementation handoff must contain 1–4096 bytes."
+	ErrHandoffNoteSize  = "The implementation handoff is empty."
 
 	ErrImplementerStage = "implement_worker runs only inside the Execute stage of a workflow."
 	ErrRunDifferentDir2 = "This run belongs to a different working directory."

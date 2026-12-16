@@ -23,6 +23,8 @@ const (
 	secretsDesc         = "review what is hidden from the models and change it"
 	instructionsSlash   = "/" + core.CmdInstructions
 	instructionsDesc    = "edit your standing instructions, or whether this repository's own are followed"
+	memorySlash         = "/" + core.CmdMemory
+	memoryDesc          = "see what the models remember, and remove it"
 	undoSlash           = "/" + core.CmdUndo
 	undoDesc            = "undo the file changes made for your last message"
 	redoSlash           = "/" + core.CmdRedo

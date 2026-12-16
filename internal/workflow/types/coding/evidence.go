@@ -738,7 +738,10 @@ func ReadChangeNote(store workflow.Store, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(data) == 0 || len(data) > HandoffLimit {
+	if len(data) > HandoffLimit {
+		return clipRunes(string(data), HandoffLimit) + "\n[cut short]", nil
+	}
+	if len(data) == 0 {
 		return "", errors.New(ErrHandoffNoteSize)
 	}
 	return string(data), nil

@@ -9,25 +9,26 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memories"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
 func TestMemoryToolsReadAndWriteTheStore(t *testing.T) {
 	e := newEnv(t)
 
-	res, err := e.execute(coding.ToolMemoryWrite, `{"scope":"repo","target":"instructions","payload":"Always run gofmt."}`)
-	must(t, err)
-	if res.IsError || !strings.Contains(res.Text, "instructions") {
-		t.Fatalf("write instructions = %+v", res)
+	must(t, e.memory.SetInstructions(memory.ScopeRepo, "Always run gofmt."))
+	// They are the user's own.
+	if _, err := e.execute(coding.ToolMemoryWrite, `{"scope":"repo","target":"instructions","payload":"anything goes"}`); err == nil || !strings.Contains(err.Error(), memories.ErrInstructions) {
+		t.Fatalf("a model could replace the instructions: %v", err)
 	}
 
-	res, err = e.execute(coding.ToolMemoryRead, `{"scope":"repo","target":"instructions"}`)
+	res, err := e.execute(coding.ToolMemoryRead, `{"scope":"repo","target":"instructions"}`)
 	must(t, err)
 	if res.Text != "Always run gofmt." {
 		t.Fatalf("read instructions = %q", res.Text)
 	}
 
-	res, err = e.execute(coding.ToolMemoryWrite, `{"scope":"repo","target":"rule","payload":{"name":"tests","globs":["**/*_test.go"],"content":"table tests only"}}`)
+	res, err = e.execute(coding.ToolMemoryWrite, `{"scope":"repo","target":"rule","payload":{"name":"tests","category":"code","globs":["**/*_test.go"],"content":"table tests only"}}`)
 	must(t, err)
 	if res.IsError {
 		t.Fatalf("write rule = %+v", res)
@@ -73,13 +74,13 @@ func TestMemoryToolsRejectBadArguments(t *testing.T) {
 		args string
 		want string
 	}{
-		{coding.ToolMemoryRead, `{"scope":"global","target":"index"}`, coding.ErrMemoryScope},
-		{coding.ToolMemoryRead, `{"scope":"repo","target":"everything"}`, coding.ErrMemoryTarget},
-		{coding.ToolMemoryRead, `{"scope":"repo","target":"topic"}`, coding.ErrMemoryTopicSlug},
+		{coding.ToolMemoryRead, `{"scope":"global","target":"index"}`, memories.ErrScope},
+		{coding.ToolMemoryRead, `{"scope":"repo","target":"everything"}`, memories.ErrTarget},
+		{coding.ToolMemoryRead, `{"scope":"repo","target":"topic"}`, memories.ErrTopicSlug},
 		{coding.ToolMemoryRead, `{"scope":"repo","target":"topic","topic":"missing"}`, `no repo topic named "missing"`},
-		{coding.ToolMemoryWrite, `{"scope":"repo","target":"index","payload":"x"}`, coding.ErrMemoryTarget},
-		{coding.ToolMemoryWrite, `{"scope":"repo","target":"topic","op":"append","payload":{"slug":"x"}}`, coding.ErrMemoryOp},
-		{coding.ToolMemoryWrite, `{"scope":"repo","target":"rule","payload":{"name":"x","content":"` + strings.Repeat("a", memory.MaxRuleContentBytes+1) + `"}}`, "larger than"},
+		{coding.ToolMemoryWrite, `{"scope":"repo","target":"index","payload":"x"}`, memories.ErrTarget},
+		{coding.ToolMemoryWrite, `{"scope":"repo","target":"topic","op":"append","payload":{"slug":"x"}}`, memories.ErrOp},
+		{coding.ToolMemoryWrite, `{"scope":"repo","target":"rule","payload":{"name":"x","category":"code","content":"` + strings.Repeat("a", memory.MaxRuleContentBytes+1) + `"}}`, "larger than"},
 	}
 	for _, tc := range cases {
 		res, err := e.execute(tc.tool, tc.args)
@@ -98,18 +99,17 @@ func TestMemoryToolsRejectBadArguments(t *testing.T) {
 	}
 }
 
-// TestMemoryStageToolsKeepWritesInExecute pins the stage matrix the workflow
-// relies on: every stage can read memory, only Execute can write it.
-func TestMemoryStageToolsKeepWritesInExecute(t *testing.T) {
+// TestEveryStageReadsAndWritesMemory: what is worth keeping comes up in any of
+// them.
+func TestEveryStageReadsAndWritesMemory(t *testing.T) {
 	readable := []int{0, 1, 2, 3}
 	for _, stage := range readable {
 		tools := coding.StageTools(stage)
 		if !slices.Contains(tools, coding.ToolMemoryRead) {
 			t.Fatalf("stage %d tools = %v, want memory_read", stage, tools)
 		}
-		writable := slices.Contains(tools, coding.ToolMemoryWrite)
-		if writable != (stage == 3) {
-			t.Fatalf("stage %d memory_write = %v, want it only in Execute", stage, writable)
+		if !slices.Contains(tools, coding.ToolMemoryWrite) {
+			t.Fatalf("stage %d tools = %v, want memory_write", stage, tools)
 		}
 	}
 }
@@ -119,9 +119,9 @@ func TestMemoryStageToolsKeepWritesInExecute(t *testing.T) {
 func TestMemoryToolsNeverWriteIntoTheRepository(t *testing.T) {
 	e := newEnv(t)
 	before := snapshotTree(t, e.project)
-	_, err := e.execute(coding.ToolMemoryWrite, `{"scope":"repo","target":"rule","payload":{"name":"style","content":"small diffs"}}`)
+	_, err := e.execute(coding.ToolMemoryWrite, `{"scope":"repo","target":"rule","payload":{"name":"style","category":"code","content":"small diffs"}}`)
 	must(t, err)
-	_, err = e.execute(coding.ToolMemoryWrite, `{"scope":"user","target":"instructions","payload":"be terse"}`)
+	_, err = e.execute(coding.ToolMemoryWrite, `{"scope":"user","target":"rule","payload":{"name":"terse","category":"workflow","content":"be terse"}}`)
 	must(t, err)
 	if after := snapshotTree(t, e.project); !slices.Equal(before, after) {
 		t.Fatalf("memory writes touched the repository: before %v after %v", before, after)

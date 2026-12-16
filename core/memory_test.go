@@ -1,17 +1,16 @@
 package core
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/endmin-cli/acp"
-	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/memory"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfcs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 )
 
 // memoryFixture is a host whose agent directory already holds curated memory,
@@ -76,55 +75,20 @@ func TestMemoryInjectionLandsInTheSystemPrompt(t *testing.T) {
 	}
 }
 
-// TestMemoryToolsRespectTheStageMatrix pins the policy gate: reading memory is
-// allowed everywhere, writing it only in Execute.
-func TestMemoryToolsRespectTheStageMatrix(t *testing.T) {
+// TestNoStageTurnsMemoryOrBorrowedToolsOff: what is worth keeping, an RFC or a
+// small ops task come up in any stage.
+func TestNoStageTurnsMemoryOrBorrowedToolsOff(t *testing.T) {
 	f := memoryFixture(t)
-	cases := []struct {
-		stage  int
-		write  agent.Verdict
-		reason string
-	}{
-		{stage: coding.StageResearch, write: agent.VerdictReject},
-		{stage: coding.StageDesign, write: agent.VerdictReject},
-		{stage: coding.StagePlan, write: agent.VerdictReject},
-		{stage: coding.StageExecute, write: agent.VerdictAllow},
-	}
-	for _, tc := range cases {
-		f.host.setEntries(stageEntries(tc.stage))
-		f.host.SetActive([]string{coding.ToolMemoryRead, coding.ToolMemoryWrite})
-		decide := func(name string) agent.Decision {
-			t.Helper()
-			decision, err := f.host.policy().Decide(context.Background(), agent.PermissionRequest{
-				SessionID: f.host.SessionID(),
-				Request: acp.PermissionRequest{SessionID: f.host.SessionID(), ToolCall: acp.ToolCallUpdate{
-					ToolCallID: "mem-" + name,
-					Name:       name,
-					Kind:       acp.ToolKindRead,
-					RawInput:   []byte(`{"target":"index"}`),
-				}},
-			})
-			if err != nil {
-				t.Fatal(err)
+	for _, stage := range []int{coding.StageResearch, coding.StageDesign, coding.StagePlan, coding.StageExecute} {
+		f.host.setEntries(stageEntries(stage))
+		f.host.SetActive(coding.StageTools(stage))
+		for _, tool := range []string{coding.ToolMemoryRead, coding.ToolMemoryWrite, rfcs.Name, ops.TaskName} {
+			if !f.host.toolActive(tool) {
+				t.Errorf("stage %d refuses %s", stage, tool)
 			}
-			return decision
 		}
-		if decision := decide(coding.ToolMemoryRead); decision.Verdict != agent.VerdictAllow {
-			t.Fatalf("stage %d memory_read = %d (%s), want allow", tc.stage, decision.Verdict, decision.Reason)
-		}
-		decision := decide(coding.ToolMemoryWrite)
-		if decision.Verdict == agent.VerdictReject && !strings.Contains(decision.Reason, ErrPolicyReject.Error()) {
-			t.Fatalf("stage %d memory_write reason = %q, want the policy rejection", tc.stage, decision.Reason)
-		}
-		switch tc.stage {
-		case coding.StageExecute:
-			if decision.Verdict == agent.VerdictReject {
-				t.Fatalf("execute memory_write = %d (%s), want it permitted", decision.Verdict, decision.Reason)
-			}
-		default:
-			if decision.Verdict != agent.VerdictReject {
-				t.Fatalf("stage %d memory_write = %d, want a rejection", tc.stage, decision.Verdict)
-			}
+		if stage == coding.StageResearch && f.host.toolActive(coding.ToolImplementWorkerName) {
+			t.Error("research may implement")
 		}
 	}
 }

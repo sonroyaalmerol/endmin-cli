@@ -66,7 +66,10 @@ const (
 // request is what the user last asked for.
 type request struct{ id, text string }
 
-func (h *Host) setRequest(text string) { h.lastRequest.Store(&request{id: h.NewID(), text: text}) }
+func (h *Host) setRequest(text string) {
+	h.lastRequest.Store(&request{id: h.NewID(), text: text})
+	h.listener.hear(text)
+}
 
 // changeLog records what models change, for /undo.
 type changeLog struct {

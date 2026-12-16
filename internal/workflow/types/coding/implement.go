@@ -374,7 +374,7 @@ func (w *ImplementWorker) pass(ctx context.Context, in passInput, onUpdate Updat
 	prompt, cwd, run, next := in.prompt, in.cwd, in.run, in.next
 	// The implementer gets the read-only memory slice for the paths the step
 	// names, so a durable rule reaches the pass that writes the code.
-	if block := workerMemoryBlock(w.deps.Memory, handoffPaths(in.brief)); block != "" {
+	if block := workerMemoryBlock(w.deps.Memory, handoffPaths(in.cwd, in.brief)); block != "" {
 		prompt += "\n\n" + block
 	}
 	rulesID := params.RunID

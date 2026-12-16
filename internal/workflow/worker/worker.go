@@ -154,13 +154,44 @@ func RunLoop(ctx context.Context, agents adapter.AgentLoop, feed *Feed, loop *ll
 		loop.SystemPrompt += guide.Text(guidance.Audience{Workflow: feed.monitor.workflow, Role: feed.role})
 		loop.Tools = append(loop.Tools, guide.Tool())
 	}
-	if !spec.IsAntigravity(feed.model) {
+	if note := feed.monitor.overNote(feed.role); note != "" {
+		loop.Prompt += "\n\n" + note
+	}
+	output, err := run(ctx, agents, feed.model, loop)
+	if err == nil {
+		feed.monitor.measure(feed.role, output)
+	}
+	return output, err
+}
+
+func run(ctx context.Context, agents adapter.AgentLoop, model string, loop *llm.Loop) (spec.StageOutput, error) {
+	if !spec.IsAntigravity(model) {
 		return loop.Run(ctx)
 	}
 	if agents == nil {
 		return spec.StageOutput{}, llm.FailoverWith(llm.FailoverUnavailable, ErrNoAgentLoop)
 	}
-	return agents(ctx, feed.model, loop)
+	return agents(ctx, model, loop)
+}
+
+// measure remembers whether a worker's output was too long.
+func (m *Monitor) measure(role spec.Role, output spec.StageOutput) {
+	schema, ok := spec.LookupSchema(output.Stage)
+	if !ok {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.over == nil {
+		m.over = map[spec.Role]string{}
+	}
+	m.over[role] = schema.Over(output.Markdown)
+}
+
+func (m *Monitor) overNote(role spec.Role) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.over[role]
 }
 
 // AgentGuidance is the user's guidance for a worker that runs in an agent

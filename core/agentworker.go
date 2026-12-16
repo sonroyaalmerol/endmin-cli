@@ -145,6 +145,11 @@ func (h *Host) runAgentLoop(ctx context.Context, model string, loop *llm.Loop) (
 		if message := session.ErrorMessage(); message != "" {
 			return spec.StageOutput{}, errors.New(message)
 		}
+		// A question is answered by what the agent says, also when it skips
+		// the tool for handing it in: asking again would only cost it again.
+		if text := strings.TrimSpace(session.LastAssistantText()); loop.Stage == spec.StageBrief && text != "" {
+			return spec.StageOutput{Stage: loop.Stage, Outcome: spec.OutcomeAdvance, Markdown: text}, nil
+		}
 		prompt = agentWorkerNudge
 	}
 	return spec.StageOutput{}, llm.ErrNoSubmission

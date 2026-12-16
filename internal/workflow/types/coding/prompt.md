@@ -77,14 +77,13 @@ what looks wrong, before you say it is done. Code that compiles says nothing abo
 
 ## Persistent memory
 
-- Durable lessons live outside the repository in `<ENDMIN_DIR>/memory.db` and are injected
-  into the system prompt as a `<persistent-memory>` block, so they survive compaction. Treat
-  that block as standing instructions.
-- `memory_read` is available in every stage and to workers: `scope` is `user` or `repo`, and
-  `target` is `index` (the learned topic slugs, the default), `topic` (one entry by slug),
-  `instructions` or `rules`. Read a topic before working in the area it names.
-- `memory_write` exists only in Execute. Use it for a durable rule or topic the next run needs,
-  never for facts already recorded in the run's own files. It never writes into the project.
+- What outlives a session is in the `<persistent-memory>` block of this prompt: rules of the user
+  and of this project, and an index of topics. Follow it like instructions. No block means nothing
+  is stored: do not look for it with `memory_read`. Read a topic with it before working in its area.
+- The harness keeps what the user says that should last by itself. Use `memory_write` for what it
+  cannot hear: something the user asks you to remember, or what you found out the hard way and the
+  next session would have to find out again. Scope `user` is for what holds in every project, `repo`
+  for this one. Never for progress, or what the code or Git says.
 
 ## Steering
 

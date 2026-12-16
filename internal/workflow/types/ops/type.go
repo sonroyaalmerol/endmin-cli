@@ -28,6 +28,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/backups"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/changeplan"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/gitops"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memories"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/opstools"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/toolkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
@@ -157,7 +158,8 @@ func build(executor *remote.Executor, deps adapter.Deps, monitor *worker.Monitor
 		}
 		tools = slices.Insert(tools, 0, handOver)
 	}
-	return append(tools, changeplan.Tool(p.plans), p.store, p.secrets, p.makes)
+	tools = append(tools, changeplan.Tool(p.plans), p.store, p.secrets, p.makes)
+	return append(tools, memories.Tools(deps.Memory)...)
 }
 
 // parts are the tools of ops, put together once for a session.

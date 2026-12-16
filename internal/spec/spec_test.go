@@ -581,7 +581,7 @@ func TestRunUsesCustomSchemas(t *testing.T) {
 		},
 		Graph: MainStageGraph(),
 	}
-	violations, path, err := run.Accept(StageOutput{Stage: StageBrief, Outcome: OutcomeAdvance, Markdown: "too long"})
+	violations, path, err := run.Accept(StageOutput{Stage: StageBrief, Outcome: OutcomeAdvance, Markdown: strings.Repeat("too long", 4)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -763,7 +763,7 @@ func TestValidateReportsEveryViolationCode(t *testing.T) {
 			requireCode(t, got, ViolationUTF8)
 		})
 		t.Run(string(stage)+"/oversize", func(t *testing.T) {
-			got := schema.Validate(StageOutput{Stage: stage, Outcome: outcome, Markdown: markdown + strings.Repeat("x", schema.MaxBytes)})
+			got := schema.Validate(StageOutput{Stage: stage, Outcome: outcome, Markdown: markdown + strings.Repeat("x", 4*schema.MaxBytes)})
 			violation := requireCode(t, got, ViolationOversize)
 			if !strings.Contains(violation.Detail, "limit is 16384") {
 				t.Fatalf("oversize detail = %q", violation.Detail)
@@ -906,5 +906,19 @@ func TestAnEmptyPoolUsesTheOneItInheritsFrom(t *testing.T) {
 	}
 	if got := (&Current{Provider: DriverProvider, ID: "gemini-x"}).ModelKey(); got != DriverProvider+"/gemini-x" {
 		t.Errorf("a bare id = %s", got)
+	}
+}
+
+func TestSomewhatTooLongIsUsedAndMentioned(t *testing.T) {
+	schema := mustSchema(t, StageResearch)
+	long := validMarkdown(schema) + strings.Repeat("x", schema.MaxBytes)
+	if got := schema.Validate(StageOutput{Stage: StageResearch, Outcome: OutcomeAdvance, Markdown: long}); len(got) != 0 {
+		t.Fatalf("finished work was thrown away: %+v", got)
+	}
+	if note := schema.Over(long); !strings.Contains(note, "over its limit of 16384") {
+		t.Fatalf("note = %q", note)
+	}
+	if note := schema.Over("short"); note != "" {
+		t.Fatalf("note = %q", note)
 	}
 }

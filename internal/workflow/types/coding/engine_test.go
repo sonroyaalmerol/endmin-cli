@@ -703,8 +703,12 @@ func TestDiscoverWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	}
 
 	writeRun(t, workflow.New(e.agentDir, coding.Contracts()), filepath.Join(e.agentDir, "workflows", "workflow", "runs", "run-unman1", "02_implement", "output", "change.md"), strings.Repeat("b", 4097))
+	// One that is too long is cut, not refused.
 	_, err = e.discover.Execute(ctx, unmanaged, nil)
-	expectResultError(t, coding.ToolResult{}, err, "The implementation handoff must contain 1–4096 bytes.")
+	workerMust(t, err)
+	if last, _ = e.runner.Last(); !strings.Contains(last.Args[len(last.Args)-1], strings.Repeat("b", 4096)+"\n[cut short]") {
+		t.Fatalf("prompt = %q", last.Args[len(last.Args)-1])
+	}
 
 	e.runner.Reset()
 	discover, err := e.discover.Execute(ctx, coding.DiscoverParams{Prompt: "Map it", Stage: "discover"}, nil)

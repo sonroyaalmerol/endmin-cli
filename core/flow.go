@@ -42,6 +42,13 @@ func (f *flowDriver) tools() []string {
 	return f.typ.Tools
 }
 
+// borrows says whether a tool comes from outside the current workflow, so
+// that no stage of it turns the tool off.
+func (f *flowDriver) borrows(name string) bool {
+	g, ok := f.current().(*guestDriver)
+	return ok && g.borrows(name)
+}
+
 func (f *flowDriver) runsParallel(name string) bool {
 	f.mu.RLock()
 	defer f.mu.RUnlock()

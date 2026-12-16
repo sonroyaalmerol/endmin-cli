@@ -70,6 +70,7 @@ var commandNames = map[string]bool{
 	CmdSwitchWorkflow:          true,
 	CmdSecrets:                 true,
 	CmdInstructions:            true,
+	CmdMemory:                  true,
 	CmdUndo:                    true,
 	CmdRedo:                    true,
 	CmdChanges:                 true,
@@ -281,6 +282,9 @@ type Host struct {
 	attached attachments
 	// instructing is set while /instructions is open.
 	instructing atomic.Bool
+	// recalling is set while /memory is open.
+	recalling atomic.Bool
+	listener  listener
 	// guide is the user's guidance for every model of the session.
 	guide *guidance.Guide
 	// agyCache, cwdOnce and cwdResolved keep paths that tool calls check
@@ -559,13 +563,15 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 	}
 	// These two open questions of their own and work during a turn, so they do
 	// not wait in the queue.
-	if name, args, ok := parseCommand(text); ok && (name == CmdSwitchWorkflow || name == CmdSecrets || name == CmdInstructions) {
+	if name, args, ok := parseCommand(text); ok && (name == CmdSwitchWorkflow || name == CmdSecrets || name == CmdInstructions || name == CmdMemory) {
 		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
 		switch name {
 		case CmdSecrets:
 			h.requestSecrets()
 		case CmdInstructions:
 			h.requestInstructions()
+		case CmdMemory:
+			h.requestMemory()
 		default:
 			h.requestSwitch(args)
 		}
@@ -1038,6 +1044,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 	if promptErr == nil && stop == acp.StopEndTurn && !aborted && !h.hasPendingPrompt() {
 		h.goOnAlone(session.LastAssistantText())
 	}
+	h.learnFromTurn()
 	h.maybeConsolidateMemory()
 	return nil
 }

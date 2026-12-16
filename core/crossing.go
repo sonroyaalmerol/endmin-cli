@@ -77,6 +77,11 @@ type guestDriver struct {
 	from   string
 }
 
+func (g *guestDriver) borrows(tool string) bool {
+	_, ok := g.guests[tool]
+	return ok
+}
+
 func (g *guestDriver) Describe() adapter.Description {
 	description := g.Driver.Describe()
 	description.Tools = append(description.Tools, g.specs...)

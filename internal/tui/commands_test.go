@@ -265,7 +265,7 @@ func TestCompleterKeys(t *testing.T) {
 
 func TestCompleterView(t *testing.T) {
 	c := newCompleter(commandList())
-	c.update("/m", len("/m"))
+	c.update("/mo", len("/mo"))
 	view := stripped(completerView(c, 40))
 	if !strings.Contains(view, "→ /model") {
 		t.Fatalf("view = %q", view)

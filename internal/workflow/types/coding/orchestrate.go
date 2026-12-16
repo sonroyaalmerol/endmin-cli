@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/frontend"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/browser"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/memories"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/worker"
 	"io/fs"
 	"maps"
@@ -864,7 +865,7 @@ func RunScout(ctx context.Context, runner Runner, cfg WorkerConfig, params Scout
 	// A scout reads curated repository memory but never writes it.
 	tools := scoutTools(cwd, evidence, cfg.Env)
 	if cfg.Memory != nil {
-		tools = append(tools, memoryReadTool(cfg.Memory))
+		tools = append(tools, memories.WorkerRead(cfg.Memory))
 	}
 	loop := &llm.Loop{
 		Client:       params.Client,

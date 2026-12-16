@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +41,7 @@ func TestConsolidateWritesTopicsAndClearsJournal(t *testing.T) {
 	if err := store.SetRule(ScopeRepo, Rule{Name: "retry", Globs: []string{"internal/retry/**"}, Content: "retries back off"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetTopic(ScopeRepo, Topic{Slug: "old-topic", Title: "Old", Content: "stale"}); err != nil {
+	if err := store.SetTopic(ScopeRepo, Topic{Slug: "old-topic", Title: "Old", Content: "stale", Kind: TopicObserved}); err != nil {
 		t.Fatal(err)
 	}
 	seedJournal(t, store, 3)
@@ -115,36 +116,35 @@ func TestConsolidateLeavesCuratedMemoryAlone(t *testing.T) {
 	}
 }
 
-func TestConsolidateFallsBackWhenTheModelFails(t *testing.T) {
+func TestAFailedConsolidationChangesNothing(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		client Consolidator
 	}{
-		{name: "nil consolidator"},
+		{name: "no model"},
 		{name: "error", client: &fakeConsolidator{err: errors.New("provider down")}},
-		{name: "empty plan", client: &fakeConsolidator{plan: ConsolidatePlan{}}},
 		{name: "oversized topic", client: &fakeConsolidator{plan: ConsolidatePlan{Topics: []Topic{
 			{Slug: "huge", Content: strings.Repeat("x", MaxTopicBytes+1)},
 		}}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			store, _ := openStore(t)
-			seedJournal(t, store, 2)
-			if err := store.Consolidate(context.Background(), "", tt.client); err != nil {
-				t.Fatalf("consolidate: %v", err)
+			seedJournal(t, store, 3)
+			if err := store.Consolidate(t.Context(), "", tt.client); err == nil {
+				t.Fatal("the failure was not reported")
 			}
-			topics, err := store.Topics(ScopeRepo)
-			if err != nil {
-				t.Fatal(err)
+			if topics, err := store.Topics(ScopeRepo); err != nil || len(topics) != 0 {
+				t.Fatalf("topics = %+v, %v", topics, err)
 			}
-			if len(topics) != 1 || topics[0].Slug != fallbackSlug || topics[0].Kind != TopicObserved {
-				t.Fatalf("topics = %+v, want the deterministic fallback topic", topics)
+			if entries, err := store.Observations(); err != nil || len(entries) != 3 {
+				t.Fatalf("the journal has %d entries, %v", len(entries), err)
 			}
-			if !strings.Contains(topics[0].Content, "fixed the retry loop") {
-				t.Fatalf("fallback topic = %q, want the journal summaries", topics[0].Content)
+			// It is tried again, but not on every turn.
+			if due, err := store.ConsolidationDue(time.Now()); err != nil || due {
+				t.Fatalf("due at once: %v, %v", due, err)
 			}
-			if entries, err := store.Observations(); err != nil || len(entries) != 0 {
-				t.Fatalf("journal = %v, err = %v, want cleared even by the fallback", entries, err)
+			if due, err := store.ConsolidationDue(time.Now().Add(2 * ConsolidateMinAge)); err != nil || !due {
+				t.Fatalf("not due later: %v, %v", due, err)
 			}
 		})
 	}
@@ -192,7 +192,10 @@ func TestConsolidationDue(t *testing.T) {
 	if err := store.SetJournal([]Observation{{Summary: strings.Repeat("y", MaxJournalBytes-64)}}); err != nil {
 		t.Fatal(err)
 	}
-	if due, err = store.ConsolidationDue(now); err != nil || !due {
+	if _, err := store.UpdateMeta(func(meta *RepoMeta) { meta.RunsSinceConsolidate = 0 }); err != nil {
+		t.Fatal(err)
+	}
+	if due, err = store.ConsolidationDue(now.Add(ConsolidateMinAge)); err != nil || !due {
 		t.Fatalf("due = %v, err = %v, want true for an oversized journal", due, err)
 	}
 }
@@ -252,7 +255,7 @@ func TestModelConsolidatorReportsTheLastFailure(t *testing.T) {
 }
 
 func TestParseConsolidateReplyRejectsUnusableReplies(t *testing.T) {
-	for _, body := range []string{"", "no json", `{"topics":[]}`, `{"other":1}`} {
+	for _, body := range []string{"", "no json", `{}`, `{"other":1}`} {
 		if _, err := ParseConsolidateReply(body); err == nil {
 			t.Fatalf("reply %q was accepted", body)
 		}
@@ -269,4 +272,82 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestConsolidateLeavesTopicsWrittenOnPurpose(t *testing.T) {
+	store, _ := openStore(t)
+	if err := store.SetTopic(ScopeRepo, Topic{Slug: "deploys", Content: "Argo CD syncs main"}); err != nil {
+		t.Fatal(err)
+	}
+	seedJournal(t, store, 1)
+	plan := ConsolidatePlan{Topics: []Topic{{Slug: "deploys", Content: "overwritten"}}}
+	for n := range 2 * MaxLearnedTopics {
+		plan.Topics = append(plan.Topics, Topic{Slug: fmt.Sprintf("learned-%d", n), Content: "x"})
+	}
+	if err := store.Consolidate(t.Context(), "", &fakeConsolidator{plan: plan}); err != nil {
+		t.Fatal(err)
+	}
+	if kept, _, err := store.Topic(ScopeRepo, "deploys"); err != nil || kept.Content != "Argo CD syncs main" {
+		t.Fatalf("a topic written on purpose became %q, %v", kept.Content, err)
+	}
+	if topics, err := store.Topics(ScopeRepo); err != nil || len(topics) > MaxLearnedTopics+1 {
+		t.Fatalf("%d topics, %v", len(topics), err)
+	}
+	// Nothing worth keeping is an answer too.
+	if err := store.Consolidate(t.Context(), "", &fakeConsolidator{plan: ConsolidatePlan{Topics: []Topic{}}}); err != nil {
+		t.Fatal(err)
+	}
+	if topics, err := store.Topics(ScopeRepo); err != nil || len(topics) != 1 {
+		t.Fatalf("topics = %+v, %v", topics, err)
+	}
+}
+
+func TestOpeningDropsTheOldDumpOfRunReports(t *testing.T) {
+	dir := t.TempDir()
+	repo := RepoIdentity{ID: "dump00000001"}
+	store, err := Open(dir, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetTopic(ScopeRepo, Topic{Slug: "recent-work", Kind: TopicObserved, Content: "Observations from finished runs:\n- research: - **N+1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if store, err = Open(dir, repo); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if index, err := store.Index(ScopeRepo); err != nil || len(index) != 0 {
+		t.Fatalf("index = %+v, %v", index, err)
+	}
+}
+
+func TestRulesAreShownByCategoryInAFixedOrder(t *testing.T) {
+	store, _ := openStore(t)
+	for _, rule := range []Rule{
+		{Name: "zz", Content: "uncategorised"}, {Name: "deploy", Category: "decisions", Content: "Argo CD only"},
+		{Name: "comments", Category: "code", Content: "few comments"}, {Name: "flat", Category: "design", Content: "flat, no gradients"},
+	} {
+		if err := store.SetRule(ScopeRepo, rule); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SetRule(ScopeUser, Rule{Name: "x", Category: "misc", Content: "y"}); err == nil {
+		t.Fatal("a category was made up")
+	}
+	block, _ := store.RenderFor(nil, ModeMain)
+	at := -1
+	for _, want := range []string{"### Code\n- [repo] comments", "### Design\n- [repo] flat", "### Decisions\n- [repo] deploy", "### Other\n- [repo] zz"} {
+		next := strings.Index(block, want)
+		if next <= at {
+			t.Fatalf("%q is missing or out of order in:\n%s", want, block)
+		}
+		at = next
+	}
 }

@@ -79,6 +79,9 @@ type Monitor struct {
 	// guide and workflow say what guidance every worker gets.
 	guide    *guidance.Guide
 	workflow string
+	// over is what the next worker of a role is told of the last one's
+	// length.
+	over map[spec.Role]string
 }
 
 // NewMonitor shows workers in ui and keeps their logs under agentDir. Without

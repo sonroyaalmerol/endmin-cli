@@ -142,7 +142,7 @@ func TestMemoryCliClearRequiresAScopeAndIsIsolated(t *testing.T) {
 	}
 }
 
-func TestMemoryCliConsolidateFoldsTheJournal(t *testing.T) {
+func TestMemoryCliConsolidateLeavesTheRunsForAModel(t *testing.T) {
 	agentDir := t.TempDir()
 	repo := memoryRepo(t)
 	mem := func(sub string, rest ...string) []string { return memoryArgs(sub, agentDir, repo, rest...) }
@@ -164,14 +164,9 @@ func TestMemoryCliConsolidateFoldsTheJournal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("consolidate: %v", err)
 	}
-	if !strings.Contains(out, "1 topics") || !strings.Contains(out, "0 pending runs") {
+	if !strings.Contains(out, "0 topics, 1 finished runs waiting") {
 		t.Fatalf("consolidate output = %q", out)
 	}
-	show, err := memoryRun(t, "", mem("show", "--scope", "repo")...)
-	if err != nil || !strings.Contains(show, "recent-work") {
-		t.Fatalf("consolidated index = %q (%v)", show, err)
-	}
-	// The journal is cleared, so the learned topic carries the observation now.
 	reopened, err := memory.Open(agentDir, identity)
 	if err != nil {
 		t.Fatal(err)
@@ -181,11 +176,7 @@ func TestMemoryCliConsolidateFoldsTheJournal(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	topic, found, err := reopened.Topic(memory.ScopeRepo, "recent-work")
-	if err != nil || !found || !strings.Contains(topic.Content, "bounded the retry loop") {
-		t.Fatalf("consolidated topic = %+v (found %v, err %v)", topic, found, err)
-	}
-	if entries, err := reopened.Observations(); err != nil || len(entries) != 0 {
+	if entries, err := reopened.Observations(); err != nil || len(entries) != 1 {
 		t.Fatalf("journal after consolidate = %+v (%v)", entries, err)
 	}
 }
