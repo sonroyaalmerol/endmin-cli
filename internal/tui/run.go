@@ -128,6 +128,22 @@ func (a *ui) submit(text string, followUp bool) tea.Cmd {
 	if name, ok := workflowCommand(text); ok && name == switchWorkflowSlash && a.run == nil && !a.startPend {
 		return a.pickWorkflow(strings.ToLower(strings.TrimSpace(strings.TrimPrefix(text, name))))
 	}
+	if name, ok := workflowCommand(text); ok && name == awaySlash && a.run == nil && !a.startPend {
+		next := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(text, name)))
+		if next == "" && a.awayNext == "" {
+			next = "on"
+		}
+		if next == "off" {
+			next = ""
+		}
+		a.awayNext = next
+		if next != "" {
+			a.notice("info", "The session you start next has the model answering for you.")
+		} else {
+			a.notice("info", "Questions come to you in the next session.")
+		}
+		return a.commitCmd()
+	}
 	if name, ok := workflowCommand(text); ok && a.run == nil {
 		hint := "start a task first"
 		if name == undoSlash || name == redoSlash || name == changesSlash {
@@ -175,6 +191,7 @@ func (a *ui) startRun(text string, with core.Attached) tea.Cmd {
 		Effort:  a.effort,
 
 		WorkflowType: a.workflowPick,
+		Away:         a.awayNext,
 	})
 }
 

@@ -120,6 +120,9 @@ func askUserTool(h *Host) llm.Tool {
 			if !h.HasUI() {
 				return "", errors.New("ask_user: no operator UI is available; proceed on your own judgement")
 			}
+			if h.Away() {
+				return h.leftToModel(), nil
+			}
 			kind := "editor"
 			var answer uiAnswer
 			var ok bool

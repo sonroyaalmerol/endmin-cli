@@ -29,6 +29,8 @@ const (
 	redoDesc            = "bring back what /undo undid"
 	changesSlash        = "/" + core.CmdChanges
 	changesDesc         = "show the file changes made for your last message"
+	awaySlash           = "/" + core.CmdAway
+	awayDesc            = "leave: the model answers for you until you run it again"
 	opsWorkflow         = "ops"
 )
 

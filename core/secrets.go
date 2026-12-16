@@ -25,7 +25,7 @@ func (h *Host) requestSecrets() {
 	}
 	if !h.spawn(func() {
 		defer h.reviewing.Store(false)
-		h.vault.Review(h.driverCtx)
+		h.vault.Review(askUser(h.driverCtx))
 	}) {
 		h.reviewing.Store(false)
 	}
@@ -33,6 +33,11 @@ func (h *Host) requestSecrets() {
 
 // operator is the user of a session as its secrets.Keeper sees them.
 type operator struct{ *Host }
+
+// Select asks about what may be a secret, which no model may see.
+func (o operator) Select(ctx context.Context, title string, options []string) (string, bool) {
+	return o.Host.Select(context.WithValue(ctx, aboutSecret{}, true), title, options)
+}
 
 func (o operator) AskSecret(ctx context.Context, title string) (string, bool) {
 	answer, ok := o.requestUI(ctx, "secret", func(id string) uiRequest {

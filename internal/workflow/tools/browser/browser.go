@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"io"
 	"net/url"
 	"os"
@@ -266,7 +267,7 @@ func (b *Browser) install(ctx context.Context) error {
 	if b.deps.Approver == nil || !b.deps.Approver.HasUI() {
 		return errors.New("browser: Playwright and Chromium are not installed, and nobody is there to agree to download them")
 	}
-	answer, ok := b.deps.Approver.Select(ctx, fmt.Sprintf("The browser tool needs Playwright's driver and Chromium's headless shell, about 200 MB, downloaded once into %s and the Playwright cache. Download them?", b.deps.Dir), []string{optionDownload, optionNo})
+	answer, ok := b.deps.Approver.Select(risk.With(ctx, risk.Medium), fmt.Sprintf("The browser tool needs Playwright's driver and Chromium's headless shell, about 200 MB, downloaded once into %s and the Playwright cache. Download them?", b.deps.Dir), []string{optionDownload, optionNo})
 	if !ok || answer != optionDownload {
 		return errors.New("browser: the user did not agree to download Playwright and Chromium; do without the browser")
 	}

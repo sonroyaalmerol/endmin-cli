@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/agent"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"slices"
 	"strconv"
@@ -510,6 +511,15 @@ var defs = []Def{
 		Kind:           KindEnum,
 		Default:        "coding",
 		Enum:           []string{"coding", "ops"},
+		Apply:          ApplyLive,
+		RemoteWritable: true,
+	},
+	{
+		Key:            "afk.risk",
+		Doc:            "The most that a model may agree to for you while you are away with /afk. low: everyday choices. medium: also installs, the project's own checks, new ssh hosts. high: also changes to live systems, pushes and syncs. extreme: also what may lose data or access. Secrets are never asked of a model.",
+		Kind:           KindEnum,
+		Default:        "high",
+		Enum:           risk.Names(),
 		Apply:          ApplyLive,
 		RemoteWritable: true,
 	},

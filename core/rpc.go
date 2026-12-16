@@ -233,6 +233,7 @@ type command struct {
 	Effort       string          `json:"effort,omitempty"`
 	WorkflowType string          `json:"workflowType,omitempty"`
 	Interactive  bool            `json:"interactive,omitempty"`
+	Away         string          `json:"away,omitempty"`
 	Mode         string          `json:"mode,omitempty"`
 	RequestID    string          `json:"requestId,omitempty"`
 	OptionID     string          `json:"optionId,omitempty"`
@@ -562,6 +563,7 @@ func (s *RPCServer) startRun(cmd command) {
 		Effort:       cmd.Effort,
 		WorkflowType: cmd.WorkflowType,
 		Interactive:  cmd.Interactive,
+		Away:         cmd.Away,
 		Images:       images,
 		Files:        cmd.Files,
 	})

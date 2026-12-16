@@ -75,10 +75,6 @@ type changeLog struct {
 
 	// asking is held while a question about changes is on screen.
 	asking sync.Mutex
-
-	mu sync.Mutex
-	// note tells the model at its next turn what the user undid.
-	note string
 }
 
 // recorded is the session's workspace as /undo knows it, opened once.
@@ -169,15 +165,6 @@ func (h *Host) nativeTools() bool {
 	return strings.HasPrefix(h.activeRuntime().runtimeKey(), "acp")
 }
 
-// takeUndoNote is what to tell the model before its next prompt.
-func (h *Host) takeUndoNote() string {
-	h.changes.mu.Lock()
-	defer h.changes.mu.Unlock()
-	note := h.changes.note
-	h.changes.note = ""
-	return note
-}
-
 // requestChange answers /undo, /redo and /changes beside the queue loop, so
 // the question does not hold it up. A second one while it is open is ignored.
 func (h *Host) requestChange(name string) {
@@ -186,7 +173,7 @@ func (h *Host) requestChange(name string) {
 			return
 		}
 		defer h.changes.asking.Unlock()
-		if err := h.answerChange(h.driverCtx, name); err != nil && h.driverCtx.Err() == nil {
+		if err := h.answerChange(askUser(h.driverCtx), name); err != nil && h.driverCtx.Err() == nil {
 			h.emitError(h.SessionID(), err.Error())
 		}
 	})
@@ -306,9 +293,7 @@ func (h *Host) changed(name string, plan *snapshots.Plan, commits bool) {
 		return
 	}
 	h.Notify("success", fmt.Sprintf("%s %s. /%s reverses this.", done, strings.Join(did, " and "), again))
-	h.changes.mu.Lock()
-	h.changes.note += fmt.Sprintf(undoNoteFmt, name, strings.Join(told, ", and "))
-	h.changes.mu.Unlock()
+	h.addNote(fmt.Sprintf(undoNoteFmt, name, strings.Join(told, ", and ")))
 }
 
 func shortened(items []string) []string {

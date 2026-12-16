@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,7 +111,7 @@ func (h *Host) askToInstall(ctx context.Context, program programs.Program, name 
 		} else {
 			title += "\n\nGet it from " + program.Page + ", then go on."
 		}
-		answer, ok := h.Select(ctx, title, options)
+		answer, ok := h.Select(risk.With(ctx, risk.Medium), title, options)
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()

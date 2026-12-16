@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"github.com/sonroyaalmerol/endmin-cli/internal/snapshots"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow"
@@ -364,7 +365,7 @@ func (e *Engine) approveProjectChecks(ctx context.Context, marker spec.Marker, l
 	}
 	approved := true
 	if e.host != nil && e.host.HasUI() {
-		choice, ok := e.host.Select(ctx, "Run project checks from .endmin/checks.json?", []string{approvalRunOption, approvalSkipOption})
+		choice, ok := e.host.Select(risk.With(ctx, risk.Medium), "Run project checks from .endmin/checks.json?", []string{approvalRunOption, approvalSkipOption})
 		approved = ok && choice == approvalRunOption
 	}
 	if !approved {

@@ -73,6 +73,7 @@ var commandNames = map[string]bool{
 	CmdUndo:                    true,
 	CmdRedo:                    true,
 	CmdChanges:                 true,
+	CmdAway:                    true,
 	worker.LogsCommand:         true,
 }
 
@@ -100,7 +101,9 @@ type Options struct {
 	Effort        string
 	SystemPrompt  string
 	BridgeCommand BridgeCommand
-	HasUI         bool
+	// AwayRisk is the afk.risk setting; nil means its default.
+	AwayRisk func() string
+	HasUI    bool
 	// NoInstalls says the user may not install programs on this machine, as
 	// on a server that others use too.
 	NoInstalls bool
@@ -288,6 +291,10 @@ type Host struct {
 	// workflow type.
 	lastRequest atomic.Pointer[request]
 	changes     changeLog
+	away        away
+	// notes are for the model to read before its next prompt.
+	notesMu sync.Mutex
+	notes   string
 	// said is the conversation so far, and carried what of it the current
 	// session started with after a workflow switch.
 	said        conversation
@@ -524,6 +531,11 @@ func (h *Host) InputWith(ctx context.Context, text string, with Attached, delive
 		return ErrNilContext
 	}
 	if strings.TrimSpace(text) == "" && with.empty() {
+		return nil
+	}
+	if name, args, ok := parseCommand(text); ok && name == CmdAway {
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
+		h.requestAway(args)
 		return nil
 	}
 	if name, _, ok := parseCommand(text); ok && (name == CmdUndo || name == CmdRedo || name == CmdChanges) {
@@ -894,6 +906,9 @@ func (h *Host) runCommand(ctx context.Context, name, args string) error {
 		return fmt.Errorf(foreignCommandFmt, name, titleOf(h.driver.typeName()), CmdSwitchWorkflow)
 	}
 	before := h.SessionID()
+	if name == worker.LogsCommand {
+		ctx = askUser(ctx)
+	}
 	err := h.driver.RunCommand(ctx, name, args)
 	if after := h.SessionID(); after != before {
 		h.driver.OnSessionStart(ctx)
@@ -929,7 +944,7 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 	original := text
 	h.said.asked(original)
 	defer h.said.answered()
-	text = h.takeUndoNote() + text
+	text = h.takeNotes() + text
 	if h.nativeTools() {
 		defer h.watchChanges(ctx, "", nil)()
 	} else {
@@ -1004,6 +1019,9 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 	h.enqueueNotice(ctx)
 	if ctx.Err() == nil && !h.hasPendingPrompt() {
 		h.driver.OnAgentSettled(ctx, coding.SettledEvent{Aborted: aborted})
+	}
+	if promptErr == nil && stop == acp.StopEndTurn && !aborted && !h.hasPendingPrompt() {
+		h.goOnAlone(session.LastAssistantText())
 	}
 	h.maybeConsolidateMemory()
 	return nil
@@ -1216,8 +1234,10 @@ const (
 	// EventToolImages carries the images a tool showed the model.
 	EventToolImages EventType = "tool_images"
 	// EventUserImages carries the images of the user's last message.
-	EventUserImages     EventType = "user_images"
-	EventUIRequest      EventType = "ui_request"
+	EventUserImages EventType = "user_images"
+	EventUIRequest  EventType = "ui_request"
+	// EventUIResolved takes back a ui_request that was not answered.
+	EventUIResolved     EventType = "ui_resolved"
 	EventQueueUpdate    EventType = "queue_update"
 	EventQueueRestored  EventType = "queue_restored"
 	EventUserMessage    EventType = "user_message"
@@ -1473,23 +1493,44 @@ func (h *Host) Editor(ctx context.Context, title, content string) {
 }
 
 func (h *Host) requestUI(ctx context.Context, kind string, build func(id string) uiRequest) (uiAnswer, bool) {
+	if h.answersItself(ctx) {
+		return h.answerForUser(ctx, build(""))
+	}
+	var leaves <-chan struct{}
+	if ctx.Value(forUser{}) == nil {
+		leaves = h.begins()
+	}
 	waiter := make(chan uiAnswer, 1)
 	id := h.ui.add(waiter)
 	h.emit(EventUIRequest, h.SessionID(), build(id))
 	timer := time.NewTimer(h.opts.UITimeout)
 	defer timer.Stop()
 	select {
+	case <-leaves:
+		h.dropUI(id)
+		return h.answerForUser(ctx, build(id))
 	case answer := <-waiter:
 		h.vitals.sign()
 		h.forgetUI(id)
 		return answer, true
 	case <-timer.C:
-		h.forgetUI(id)
+		h.dropUI(id)
 		return uiAnswer{}, false
 	case <-ctx.Done():
-		h.forgetUI(id)
+		h.dropUI(id)
 		return uiAnswer{}, false
 	}
+}
+
+// uiResolved says a question needs no answer any more.
+type uiResolved struct {
+	RequestID string `json:"requestId"`
+}
+
+// dropUI takes a question off the screen that nobody answered.
+func (h *Host) dropUI(id string) {
+	h.forgetUI(id)
+	h.emit(EventUIResolved, h.SessionID(), uiResolved{RequestID: id})
 }
 
 func (h *Host) forgetUI(id string) {

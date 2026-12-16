@@ -54,6 +54,9 @@ type Task struct {
 	// shows ui_request events and answers them with RespondUI. Without it
 	// every question, approval and secret prompt is refused at once.
 	Interactive bool `json:"interactive,omitempty"`
+	// Away starts the session with /afk on.
+	// It is "on", or the risk to accept.
+	Away string `json:"away,omitempty"`
 	// Images go with Text, such as a screenshot the user pasted.
 	Images []llm.Image `json:"-"`
 	// Files go with Text by reference; the agent reads what it needs.
@@ -359,6 +362,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		WorkflowType:  defaults.workflowType,
 		TypeChosen:    task.WorkflowType != "",
 		HasUI:         task.Interactive,
+		AwayRisk:      c.awayRisk,
 		NoInstalls:    c.opts.noInstalls,
 		ToModel:       c.opts.toModel,
 	}
@@ -412,6 +416,9 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 			}
 		}
 		return run, nil
+	}
+	if task.Away != "" {
+		host.requestAway(task.Away)
 	}
 	if err := host.StartWith(task.Text, Attached{Images: task.Images, Files: task.Files}); err != nil {
 		return nil, cleanup(err)
@@ -774,6 +781,13 @@ func sessionModels(session *agent.Session) []Model {
 		out = append(out, Model{ID: model.ModelID, Name: model.Name, Description: model.Description})
 	}
 	return out
+}
+
+func (c *Core) awayRisk() string {
+	if c.opts.settings == nil {
+		return ""
+	}
+	return c.settingString("afk.risk")
 }
 
 func (c *Core) Close(ctx context.Context) error {

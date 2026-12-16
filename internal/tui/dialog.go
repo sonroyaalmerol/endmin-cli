@@ -161,6 +161,9 @@ func (a *ui) dialogKey(top Dialog, msg tea.KeyPressMsg) tea.Cmd {
 		if key.Matches(msg, km.Dialog.Save) && (sel.ID() == dialogModel || sel.ID() == dialogEffort) {
 			return a.saveSelectorDefault()
 		}
+		if msg.String() == "a" && fromAgent(sel.ID()) {
+			return a.goAway()
+		}
 		if key.Matches(msg, km.Dialog.Tab) && sel.ID() == dialogResume {
 			a.toggleResumeScope()
 			return nil
@@ -337,6 +340,10 @@ func (a *ui) answeredDialog(action ActionAnswer) tea.Cmd {
 	}
 	if strings.HasPrefix(action.ID, dialogUI+":") {
 		request, ok := a.currentUI(action.ID)
+		if ok && !action.Cancel && strings.TrimSpace(action.Value) == awaySlash {
+			// Still open: the session takes it back itself.
+			return a.goAway()
+		}
 		a.releaseUI()
 		a.removeDialog(action.ID)
 		if !ok {
@@ -538,7 +545,9 @@ func (a *ui) showPermission(prompt permissionPromptData) {
 		items = append(items, DialogItem{ID: option.OptionID, Label: option.Name, Detail: option.Kind})
 	}
 	a.permPrompt = &prompt
-	a.overlay.Push(NewSelector(&a.st, permissionID+prompt.RequestID, ToolTitle(prompt.ToolCall), items, false))
+	sel := NewSelector(&a.st, permissionID+prompt.RequestID, ToolTitle(prompt.ToolCall), items, false)
+	sel.SetHint(awayHint)
+	a.overlay.Push(sel)
 }
 
 func (a *ui) rejectPermission(id string) tea.Cmd {
@@ -603,6 +612,36 @@ func (a *ui) queueUI(request uiRequestData) {
 	a.showNextPrompt()
 }
 
+// dropUI takes a question off the screen that was answered elsewhere.
+func (a *ui) dropUI(requestID string) {
+	a.prompts = slices.DeleteFunc(a.prompts, func(p promptRequest) bool { return p.ui != nil && p.ui.RequestID == requestID })
+	id := dialogUI + ":" + requestID
+	if _, ok := a.currentUI(id); ok {
+		a.releaseUI()
+		a.removeDialog(id)
+	}
+}
+
+// goAway has the model answer the question on screen, and those to come.
+func (a *ui) goAway() tea.Cmd {
+	run, ctx := a.run, a.ctx
+	if run == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if err := run.FollowUp(ctx, awaySlash+" on"); err != nil {
+			return actionErrMsg{op: "afk", err: err}
+		}
+		return nil
+	}
+}
+
+// fromAgent says whether a dialog is a question or a permission prompt of the
+// session rather than one of the program's own.
+func fromAgent(id string) bool {
+	return strings.HasPrefix(id, dialogUI+":") || strings.HasPrefix(id, permissionID)
+}
+
 func (a *ui) showUIRequest(request uiRequestData) {
 	id := dialogUI + ":" + request.RequestID
 	a.uiActive = &request
@@ -644,7 +683,7 @@ func newQuestion(st *Styles, id string, request uiRequestData) *Selector {
 	s := NewSelector(st, id, questionTitle, items, false)
 	s.SetBody(request.Title)
 	s.SetNumbered(true)
-	s.SetHint(QuestionHint)
+	s.SetHint(awayHint)
 	return s
 }
 
@@ -1069,6 +1108,8 @@ const (
 	SelectorHint = "↑↓ navigate · enter select · esc cancel"
 	// QuestionHint is the footer of a question the agent or the host asks.
 	QuestionHint = "↑↓ navigate · 1-9 or enter select · esc dismiss"
+	// awayHint is for questions the model can answer instead.
+	awayHint = "↑↓ navigate · 1-9 or enter select · a away, let the model answer · esc dismiss"
 	// otherAnswerID is the option that lets the user type an answer instead.
 	otherAnswerID    = "\x00other"
 	otherAnswerLabel = "Type your own answer…"

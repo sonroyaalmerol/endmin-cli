@@ -26,7 +26,11 @@ type PolicyViolation struct {
 
 func (p *StagePolicy) Decide(ctx context.Context, req agent.PermissionRequest) (agent.Decision, error) {
 	p.host.markPermission(req.Request.ToolCall.ToolCallID)
-	return p.check(ctx, req.Request.ToolCall, req.Paths, req.Denied), nil
+	decision := p.check(ctx, req.Request.ToolCall, req.Paths, req.Denied)
+	if decision.Verdict == agent.VerdictDefer && p.host.Away() {
+		return p.host.decidePermission(ctx, req), nil
+	}
+	return decision, nil
 }
 
 func (p *StagePolicy) check(ctx context.Context, call acp.ToolCallUpdate, resolved, denied []string) agent.Decision {
@@ -487,6 +491,7 @@ func (h *Host) observe(event agent.Event) {
 	if event.SessionID != "" && event.SessionID != h.SessionID() {
 		return
 	}
+	h.notePermission(event)
 	if event.Type == agent.EventMessageChunk {
 		if chunk, ok := event.Data.(agent.TextChunk); ok && chunk.Content.Type == "text" {
 			h.said.said(chunk.Content.Text)

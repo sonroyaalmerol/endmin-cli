@@ -55,6 +55,7 @@ var (
 	ErrSecretName     = errors.New("secret: a name is a letter followed by up to 63 letters, digits or underscores")
 	ErrSecretNoUI     = errors.New("secret: no interactive client can ask for it; set " + secretEnvPrefix + "<NAME> before starting endmin-cli")
 	ErrSecretNotGiven = errors.New("secret: the user did not enter it")
+	ErrSecretAway     = errors.New("secret: the user is away, and nobody else is ever asked for one. Do not ask for it again: go on with what works without it, and name in your report what it is needed for")
 	ErrSecretShort    = fmt.Errorf("secret: values shorter than %d characters cannot be kept out of tool output", secretMinRunes)
 	ErrSecretNewline  = errors.New("secret: values with line breaks are not supported")
 
@@ -208,7 +209,7 @@ func (v *Keeper) Ask(ctx context.Context, name, purpose string) error {
 	title := fmt.Sprintf(secretTitleFmt, name, strings.TrimSpace(purpose))
 	value, ok := v.operator.AskSecret(ctx, title)
 	if !ok || value == "" {
-		return ErrSecretNotGiven
+		return v.notGiven()
 	}
 	return v.store(name, value)
 }
@@ -219,12 +220,19 @@ func (v *Keeper) askUse(ctx context.Context, entry *secretEntry, purpose string)
 	question := fmt.Sprintf("The agent wants to use the hidden value %s in commands: %s\n\n   %s", entry.name, strings.TrimSpace(purpose), preview(entry.value))
 	answer, ok := v.operator.Select(ctx, question, []string{keepHidden, useSecret})
 	if !ok || answer != useSecret {
-		return ErrSecretNotGiven
+		return v.notGiven()
 	}
 	v.mu.Lock()
 	entry.usable, entry.verdict = true, isSecret
 	v.mu.Unlock()
 	return nil
+}
+
+func (v *Keeper) notGiven() error {
+	if user, ok := v.operator.(interface{ Away() bool }); ok && user.Away() {
+		return ErrSecretAway
+	}
+	return ErrSecretNotGiven
 }
 
 func (v *Keeper) store(name, value string) error {

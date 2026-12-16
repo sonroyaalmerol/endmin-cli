@@ -22,6 +22,8 @@ type changeDesk struct {
 	mu      sync.Mutex
 	host    *Host
 	yes     bool
+	silent  bool // nobody answers
+	dropped []string
 	shown   []string
 	notices []string
 }
@@ -32,8 +34,13 @@ func (d *changeDesk) sink(event HostEvent) {
 	switch data := event.Data.(type) {
 	case uiNotify:
 		d.notices = append(d.notices, data.Message)
+	case uiResolved:
+		d.dropped = append(d.dropped, data.RequestID)
 	case uiRequest:
 		d.shown = append(d.shown, data.Title+"\n"+data.Content)
+		if d.silent {
+			return
+		}
 		answer := ""
 		if data.Kind == "select" {
 			answer = data.Options[len(data.Options)-1]

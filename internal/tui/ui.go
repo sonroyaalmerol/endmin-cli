@@ -149,6 +149,8 @@ type ui struct {
 	prompts    []promptRequest
 	uiActive   *uiRequestData
 	uiDraft    string
+	// awayNext starts the next session with /afk on, or the risk to accept.
+	awayNext   string
 	filesFn    func(ctx context.Context, cwd string) ([]string, error)
 	branchFn   func(cwd string) string
 	listenHook func(sub *core.Subscription) tea.Cmd

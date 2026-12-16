@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,7 +76,11 @@ func (e *Executor) approveHostKey(ctx context.Context, target Target, result Res
 		return failure
 	}
 	question, options, yes := hostKeyQuestion(target, presented[0], saved, failure.Changed)
-	if choice, ok := e.Approver.Select(ctx, question, options); !ok || choice != yes {
+	level := risk.Medium
+	if failure.Changed {
+		level = risk.Extreme
+	}
+	if choice, ok := e.Approver.Select(risk.With(ctx, level), question, options); !ok || choice != yes {
 		failure.Declined = true
 		return failure
 	}

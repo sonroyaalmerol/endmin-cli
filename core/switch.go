@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"slices"
 	"strings"
 
@@ -185,7 +186,7 @@ func (h *Host) requestSwitch(args string) {
 	}
 	started := h.spawn(func() {
 		defer h.switching.Store(false)
-		if err := h.askSwitch(h.driverCtx, strings.ToLower(strings.TrimSpace(args))); err != nil {
+		if err := h.askSwitch(askUser(h.driverCtx), strings.ToLower(strings.TrimSpace(args))); err != nil {
 			h.emitError(h.SessionID(), err.Error())
 		}
 	})
@@ -311,7 +312,7 @@ func (h *Host) routeInput(ctx context.Context, text string, images []llm.Image, 
 	pick, reason := h.route(ctx, text)
 	if pick != current && !h.declinedTypes[pick] {
 		switchTo := fmt.Sprintf(suggestSwitchFmt, titleOf(pick))
-		answer, ok := h.Select(ctx, fmt.Sprintf(suggestTitleFmt, titleOf(pick), reason, titleOf(current)),
+		answer, ok := h.Select(risk.With(ctx, risk.Low), fmt.Sprintf(suggestTitleFmt, titleOf(pick), reason, titleOf(current)),
 			[]string{switchTo, fmt.Sprintf(suggestStayFmt, titleOf(current))})
 		switch {
 		case ok && answer == switchTo:

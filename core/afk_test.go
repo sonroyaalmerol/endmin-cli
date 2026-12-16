@@ -1,0 +1,222 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/acp"
+	"github.com/sonroyaalmerol/endmin-cli/agent"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
+	"github.com/sonroyaalmerol/endmin-cli/internal/secrets"
+	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
+	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
+)
+
+type awayFixture struct {
+	*hostFixture
+	t      *testing.T
+	desk   *changeDesk
+	model  *chatServer
+	answer string
+}
+
+// newAwayFixture is a session whose primary model answers questions with
+// answer. The desk never answers: it stands for an empty chair.
+func newAwayFixture(t *testing.T, limit string) *awayFixture {
+	t.Helper()
+	f := &awayFixture{t: t, desk: &changeDesk{silent: true}, answer: `{"reason":"it is what they asked for","choice":1}`}
+	model, srv := newChatServer(t, func(int, map[string]any) string { return chatReply(f.answer, false) })
+	t.Setenv("TEST_API_KEY", "key")
+	f.model = model
+	f.hostFixture = newFixture(t, func(opts *Options) {
+		opts.HasUI, opts.TypeChosen, opts.UITimeout = true, true, 20*time.Second
+		opts.Events = f.desk.sink
+		opts.Models = workerConfig(srv.URL)
+		opts.Models.Roles = map[spec.Role][]string{spec.Primary: {"test/worker-model"}}
+		opts.AwayRisk = func() string { return limit }
+	})
+	f.desk.host = f.host
+	return f
+}
+
+func (f *awayFixture) asked(index int) string {
+	f.t.Helper()
+	data, err := json.Marshal(f.model.request(index))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestAwayThePrimaryModelAnswersWithinTheRiskLimit(t *testing.T) {
+	f := newAwayFixture(t, "medium")
+	f.host.setRequest("set up the linter")
+	f.host.requestAway("")
+	options := []string{"Install it", "Go on without it"}
+	if answer, ok := f.host.Select(risk.With(t.Context(), risk.Medium), "Install golangci-lint?", options); !ok || answer != "Install it" {
+		t.Fatalf("answer = %q, %v", answer, ok)
+	}
+	if asked := f.asked(0); !strings.Contains(asked, "Install golangci-lint?") || !strings.Contains(asked, "set up the linter") || !strings.Contains(asked, "2. Go on without it") {
+		t.Fatalf("the model was asked %s", asked)
+	}
+	for _, ctx := range []context.Context{risk.With(t.Context(), risk.High), risk.With(t.Context(), risk.Extreme), t.Context()} {
+		if answer, ok := f.host.Select(ctx, "Push to main?", options); ok {
+			t.Fatalf("a riskier question was answered %q", answer)
+		}
+	}
+	if f.model.count() != 1 {
+		t.Fatalf("the model saw %d questions, want 1", f.model.count())
+	}
+	if notes := f.host.takeNotes(); !strings.Contains(notes, "The user went away") || !strings.Contains(notes, "“Push to main?” was declined") {
+		t.Fatalf("notes = %q", notes)
+	}
+	f.host.requestAway("extreme")
+	if _, ok := f.host.Select(risk.With(t.Context(), risk.Extreme), "Push to main?", options); !ok {
+		t.Fatal("the limit for this absence was not used")
+	}
+	f.host.requestAway("off")
+	report := f.desk.last(t, &f.desk.notices, "Welcome back")
+	if !strings.Contains(report, "“Install golangci-lint?”: Install it. it is what they asked for") || !strings.Contains(report, "Push to main?: high risk") {
+		t.Fatalf("report = %s", report)
+	}
+	f.host.requestAway("everything")
+	f.desk.last(t, &f.desk.notices, awayUsage)
+	if f.host.Away() {
+		t.Fatal("an unknown level turned it on")
+	}
+}
+
+func TestAwayNoModelIsAskedAboutSecrets(t *testing.T) {
+	f := newAwayFixture(t, "extreme")
+	f.host.requestAway("on")
+	for range 5 {
+		if err := f.host.vault.Ask(t.Context(), "db_password", "to log in"); !errors.Is(err, secrets.ErrSecretAway) {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if _, ok := (operator{f.host}).Select(t.Context(), "Is this a secret? ghp_…f3k2", []string{"Hide it", "It is not a secret"}); ok {
+		t.Fatal("someone answered whether it is a secret")
+	}
+	if f.model.count() != 0 {
+		t.Fatalf("the model was asked: %s", f.asked(0))
+	}
+	f.host.requestAway("")
+	report := f.desk.last(t, &f.desk.notices, "Welcome back")
+	if strings.Count(report, "db_password") != 1 || !strings.Contains(report, "1 question whether something is a secret") {
+		t.Fatalf("report = %s", report)
+	}
+}
+
+func TestAwayDoesNotAnswerTheSameQuestionForEver(t *testing.T) {
+	f := newAwayFixture(t, "extreme")
+	f.host.requestAway("on")
+	answered := 0
+	for range 10 {
+		if _, ok := f.host.Select(t.Context(), "Try again?", []string{"Yes", "No"}); ok {
+			answered++
+		}
+	}
+	if answered != awaySame || f.model.count() != awaySame {
+		t.Fatalf("answered %d times, asked %d", answered, f.model.count())
+	}
+	f.answer = "I would rather not say"
+	if _, ok := f.host.Select(t.Context(), "Something else?", []string{"Yes", "No"}); ok {
+		t.Fatal("an answer was made up")
+	}
+	// The model asking the user is told to decide, at no cost.
+	before := f.model.count()
+	text, err := askUserTool(f.host).Run(t.Context(), json.RawMessage(`{"question":"Tabs or spaces?","options":["Tabs","Spaces"]}`))
+	if err != nil || !strings.Contains(text, "left this decision to you") || f.model.count() != before {
+		t.Fatalf("ask_user = %q, %v", text, err)
+	}
+}
+
+func TestAwayTakesOverInTheMiddleOfATurn(t *testing.T) {
+	f := newAwayFixture(t, "high")
+	answers := make(chan string, 1)
+	f.fake.SetScript(testkit.Script{PromptHook: func(ctx context.Context, prompt acp.PromptParams) {
+		if strings.Contains(testkit.PromptText(prompt), "work") {
+			answer, _ := f.host.Select(ctx, "Apply the plan?", []string{"Apply it", "Reject it"})
+			answers <- answer
+		}
+	}})
+	if err := f.host.Input(t.Context(), "work", DeliverAsFollowUp); err != nil {
+		t.Fatal(err)
+	}
+	f.desk.last(t, &f.desk.shown, "Apply the plan?")
+	if err := f.host.Input(t.Context(), "/afk", DeliverAsSteer); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case answer := <-answers:
+		if answer != "Apply it" {
+			t.Fatalf("answer = %q", answer)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the question on screen was not taken over")
+	}
+	f.desk.last(t, &f.desk.dropped, "ui-")
+	testkit.WaitFor(t, 10*time.Second, func() bool {
+		for _, prompt := range f.prompts() {
+			if strings.Contains(prompt, "The user went away") {
+				return true
+			}
+		}
+		return false
+	}, "the model to be told at once")
+}
+
+func TestAwayATurnThatEndsWithAQuestionGoesOn(t *testing.T) {
+	f := newAwayFixture(t, "high")
+	f.fake.SetScript(testkit.Script{MessageChunks: []string{"I can also fix the tests. **Shall I?**"}})
+	f.host.requestAway("on")
+	if err := f.host.Input(t.Context(), "look at it", DeliverAsFollowUp); err != nil {
+		t.Fatal(err)
+	}
+	nudges := func() int {
+		n := 0
+		for _, prompt := range f.prompts() {
+			if strings.Contains(prompt, awayNudge) {
+				n++
+			}
+		}
+		return n
+	}
+	testkit.WaitFor(t, 10*time.Second, func() bool { return nudges() == awayNudges && !f.host.queue.busy() }, "the model to be told to go on")
+	if len(f.prompts()) != 1+awayNudges {
+		t.Fatalf("prompts = %q", f.prompts())
+	}
+}
+
+func TestAwayAnswersPermissionPrompts(t *testing.T) {
+	f := newAwayFixture(t, "low")
+	f.host.requestAway("on")
+	request := agent.PermissionRequest{Request: acp.PermissionRequest{ToolCall: acp.ToolCallUpdate{Title: "make", Kind: acp.ToolKindExecute}}}
+	if decision := f.host.decidePermission(t.Context(), request); decision.Verdict != agent.VerdictReject || f.model.count() != 0 {
+		t.Fatalf("decision = %+v", decision)
+	}
+	f.host.requestAway("medium")
+	if decision := f.host.decidePermission(t.Context(), request); decision.Verdict != agent.VerdictAllow {
+		t.Fatalf("decision = %+v", decision)
+	}
+}
+
+func TestEndsWithQuestion(t *testing.T) {
+	for text, want := range map[string]bool{"Done.": false, "Shall I?": true, "**Shall I?**\n": true, "Why? Because.": false, "": false} {
+		if endsWithQuestion(text) != want {
+			t.Errorf("%q: want %v", text, want)
+		}
+	}
+}
+
+func (f *awayFixture) prompts() []string {
+	var out []string
+	for _, prompt := range f.fake.Prompts() {
+		out = append(out, testkit.PromptText(prompt))
+	}
+	return out
+}

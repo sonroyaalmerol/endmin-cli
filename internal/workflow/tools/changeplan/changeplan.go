@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"os"
 	"path/filepath"
 	"slices"
@@ -165,7 +166,12 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 	if len(plan.Steps) == 1 {
 		options[0] = optionApplyOne
 	}
-	choice, ok := a.deps.Approver.Select(ctx, describe(plan, targets), options)
+	level := risk.High
+	if len(Risks(plan)) > 0 {
+		level = risk.Extreme
+	}
+	asking := risk.With(ctx, level)
+	choice, ok := a.deps.Approver.Select(asking, describe(plan, targets), options)
 	if !ok || choice == optionReject {
 		a.audit(plan, -1, "rejected", "", remote.Result{}, nil)
 		return toolkit.Text("The user did not approve the plan; nothing was changed. Ask what they want different."), nil
@@ -177,7 +183,7 @@ func (a *applier) apply(ctx context.Context, plan Plan, update adapter.Update) (
 	stoppedAt := -1
 	for i, step := range plan.Steps {
 		if askEach {
-			choice, ok := a.deps.Approver.Select(ctx, describeStep(plan, i, targets[i]), []string{optionRunStep, optionRunRest, optionStop})
+			choice, ok := a.deps.Approver.Select(asking, describeStep(plan, i, targets[i]), []string{optionRunStep, optionRunRest, optionStop})
 			if !ok || choice == optionStop {
 				a.audit(plan, i, "stopped", "", remote.Result{}, nil)
 				stoppedAt = i
@@ -293,7 +299,7 @@ func (a *applier) offerRollback(ctx context.Context, plan Plan, targets []remote
 	}
 	question := fmt.Sprintf("Step %d (%s) failed its %s: %s\nRoll back the %d step(s) that ran, newest first?%s",
 		failed.step+1, plan.Steps[failed.step].Why, failed.phase, firstLine(failed), len(undoable), commands)
-	choice, ok := a.deps.Approver.Select(ctx, question, []string{optionRollback, optionLeave})
+	choice, ok := a.deps.Approver.Select(risk.With(ctx, risk.High), question, []string{optionRollback, optionLeave})
 	if !ok || choice != optionRollback {
 		a.audit(plan, failed.step, "rollback-declined", "", remote.Result{}, nil)
 		return "The user chose not to roll back; the steps that ran are still in place."

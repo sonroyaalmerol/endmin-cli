@@ -226,6 +226,12 @@ func (r *record) apply(ev core.Event) {
 		r.applyPermissionLocked(at, value)
 	case permissionResolvedData:
 		r.applyPermissionResolvedLocked(at, value)
+	case uiResolvedData:
+		if it := r.uiRequests[value.RequestID]; it != nil && it.UI != nil {
+			it.UI.Expired = true
+			it.Updated = r.seq
+			delete(r.uiRequests, value.RequestID)
+		}
 	case uiRequestData:
 		r.applyUIRequestLocked(at, value)
 	case errorData:
@@ -1229,6 +1235,7 @@ const (
 	eventUIStatus           = "ui_status"
 	eventUIWidget           = "ui_widget"
 	eventUIRequest          = "ui_request"
+	eventUIResolved         = "ui_resolved"
 	eventCheckStarted       = "check_started"
 	eventCheckFinished      = "check_finished"
 	eventVerdict            = "verdict"
@@ -1414,6 +1421,11 @@ type widgetData struct {
 	Lines []string `json:"lines"`
 }
 
+// uiResolvedData takes a question back that nobody answered.
+type uiResolvedData struct {
+	RequestID string `json:"requestId"`
+}
+
 type uiRequestData struct {
 	RequestID string   `json:"requestId"`
 	Kind      string   `json:"kind"`
@@ -1535,6 +1547,8 @@ func decodeEvent(ev core.Event) any {
 		return decodeInto[statusData](raw, fallback)
 	case eventUIWidget:
 		return decodeInto[widgetData](raw, fallback)
+	case eventUIResolved:
+		return decodeInto[uiResolvedData](raw, fallback)
 	case eventUIRequest:
 		return decodeInto[uiRequestData](raw, fallback)
 	case eventCheckStarted:

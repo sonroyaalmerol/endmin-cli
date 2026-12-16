@@ -83,7 +83,7 @@ func (h *Host) primaryGuidance() string {
 // answered for it yet. It says whether the session must start again to
 // follow them. Without someone to ask, they are not used.
 func (h *Host) settleTrust(ctx context.Context) bool {
-	if _, decided := h.guide.Trust(); decided || !h.HasUI() {
+	if _, decided := h.guide.Trust(); decided || !h.HasUI() || h.Away() {
 		return false
 	}
 	brings := h.guide.RepoBrings()
@@ -130,7 +130,7 @@ func (h *Host) requestInstructions() {
 	}
 	if !h.spawn(func() {
 		defer h.instructing.Store(false)
-		if err := h.editInstructions(h.driverCtx); err != nil {
+		if err := h.editInstructions(askUser(h.driverCtx)); err != nil {
 			h.emitError(h.SessionID(), err.Error())
 		}
 	}) {

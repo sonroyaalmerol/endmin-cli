@@ -289,6 +289,10 @@ func (a *ui) handleEvent(ev core.Event) {
 		if value, ok := data.(permissionResolvedData); ok {
 			a.resolvePermission(value.RequestID)
 		}
+	case eventUIResolved:
+		if value, ok := data.(uiResolvedData); ok {
+			a.dropUI(value.RequestID)
+		}
 	case eventUIRequest:
 		if value, ok := data.(uiRequestData); ok {
 			a.queueUI(value)
@@ -428,6 +432,7 @@ const (
 	eventUIStatus           = "ui_status"
 	eventUIWidget           = "ui_widget"
 	eventUIRequest          = "ui_request"
+	eventUIResolved         = "ui_resolved"
 	eventCheckStarted       = "check_started"
 	eventCheckFinished      = "check_finished"
 	eventVerdict            = "verdict"
@@ -584,6 +589,11 @@ type widgetData struct {
 	Lines []string `json:"lines"`
 }
 
+// uiResolvedData takes a question back that nobody answered.
+type uiResolvedData struct {
+	RequestID string `json:"requestId"`
+}
+
 type uiRequestData struct {
 	RequestID string   `json:"requestId"`
 	Kind      string   `json:"kind"`
@@ -718,6 +728,8 @@ func decode(ev core.Event) any {
 		return decodeInto[widgetData](raw, fallback)
 	case eventWorkerActivity:
 		return decodeInto[workerActivityData](raw, fallback)
+	case eventUIResolved:
+		return decodeInto[uiResolvedData](raw, fallback)
 	case eventUIRequest:
 		return decodeInto[uiRequestData](raw, fallback)
 	case eventCheckStarted:

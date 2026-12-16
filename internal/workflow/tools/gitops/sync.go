@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"strings"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -105,7 +106,7 @@ func (g gitops) offerSync(ctx context.Context, cluster controller, kube, commit 
 	if g.deps.Approver == nil || !g.deps.Approver.HasUI() {
 		return "Nobody is there to ask for a sync, so the controller applies it when it next looks at Git:" + list.String() + next
 	}
-	answer, ok := g.deps.Approver.Select(ctx, title, []string{optionSync, optionDontSync})
+	answer, ok := g.deps.Approver.Select(risk.With(ctx, risk.High), title, []string{optionSync, optionDontSync})
 	if !ok || answer != optionSync {
 		return "The user chose to let it sync by itself, so do not sync it another way:" + list.String() + next
 	}

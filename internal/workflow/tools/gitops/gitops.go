@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sonroyaalmerol/endmin-cli/internal/risk"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -695,7 +696,16 @@ func (g gitops) push(ctx context.Context, dir, message, branch string) (adapter.
 	}
 	title := fmt.Sprintf("Commit and push this change to %s on %s?\n\n%s\n\n%s\n\n%s",
 		branch, origin, message, stat, head(strings.Split(diff, "\n")))
-	answer, ok := g.deps.Approver.Select(ctx, title, []string{optionPush, optionDontPush})
+	gone, fail, err := step("git diff", "git", "diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D")
+	if fail != nil || err != nil {
+		return deref(fail), push{}, err
+	}
+	level := risk.High
+	if strings.TrimSpace(gone) != "" {
+		// What a controller no longer finds in Git, it may delete.
+		level = risk.Extreme
+	}
+	answer, ok := g.deps.Approver.Select(risk.With(ctx, level), title, []string{optionPush, optionDontPush})
 	if !ok || answer != optionPush {
 		if ctx.Err() != nil {
 			return adapter.ToolResult{}, push{}, ctx.Err()
