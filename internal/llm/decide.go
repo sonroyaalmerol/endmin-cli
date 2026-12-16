@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/cloudflare"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 )
@@ -110,6 +112,13 @@ func (c *Client) Decide(ctx context.Context, req DecideRequest) ([]DecideAnswer,
 	if err != nil {
 		return nil, err
 	}
+	model := req.Model
+	// Cloudflare runs it as any other of its models, and wraps the answer.
+	account := cloudflare.AccountOf(provider.BaseURL)
+	if account != "" {
+		endpoint = cloudflare.Site + "/accounts/" + account + "/ai/run/" + req.Model
+		model = req.Model[strings.LastIndexByte(req.Model, '/')+1:]
+	}
 	gate := func(text string) string {
 		return c.Gate.ToModel(ctx, modelio.Input{Source: "a question to " + req.Model, Text: text})
 	}
@@ -124,7 +133,7 @@ func (c *Client) Decide(ctx context.Context, req DecideRequest) ([]DecideAnswer,
 		}
 		questions[q.Name] = wire
 	}
-	body, err := json.Marshal(map[string]any{"model": req.Model, "state": gate(req.State), "questions": questions})
+	body, err := json.Marshal(map[string]any{"model": model, "state": gate(req.State), "questions": questions})
 	if err != nil {
 		return nil, err
 	}
@@ -154,9 +163,15 @@ func (c *Client) Decide(ctx context.Context, req DecideRequest) ([]DecideAnswer,
 	}
 	var parsed struct {
 		Answers map[string]wireDecideAnswer `json:"answers"`
+		Result  struct {
+			Answers map[string]wireDecideAnswer `json:"answers"`
+		} `json:"result"`
 	}
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		return nil, fmt.Errorf("llm: the answer of %s: %w", req.Model, err)
+	}
+	if account != "" {
+		parsed.Answers = parsed.Result.Answers
 	}
 	answers := make([]DecideAnswer, 0, len(req.Questions))
 	for _, q := range req.Questions {

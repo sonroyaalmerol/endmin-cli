@@ -186,7 +186,7 @@ func TestLoadErrors(t *testing.T) {
 
 func TestExcludeProvidersAllowsExcludedRolesAndDecider(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, dir, `{"excludeProviders":["cloudflare-workers-ai","antigravity"],"roles":{"implementer":["cloudflare-workers-ai/@cf/cloudflare/clef-flash","antigravity/gemini-x"]},"router":{"enabled":true,"decider":"cloudflare-workers-ai/@cf/cloudflare/clef-flash","deciderMode":"classify"}}`)
+	writeFile(t, dir, `{"excludeProviders":["cloudflare-workers-ai","antigravity"],"roles":{"implementer":["cloudflare-workers-ai/@cf/meta/llama-3.3-70b","antigravity/gemini-x"]},"router":{"enabled":true,"decider":"cloudflare-workers-ai/@cf/cloudflare/clef-flash","deciderMode":"classify"}}`)
 	cfg, err := spec.LoadModelConfig(dir, nil)
 	if err != nil {
 		t.Fatalf("Load err = %v", err)

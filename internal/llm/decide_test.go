@@ -57,7 +57,7 @@ func TestADecisionModelIsAskedAtItsOwnEndpoint(t *testing.T) {
 }
 
 func TestDecisionModelsAreForTheClassifierOnly(t *testing.T) {
-	for key, want := range map[string]bool{"ollama-cloud/clef": true, "ollama/clef:cloud": true, "ollama/clef-flash:9b": true, "ollama-cloud/deepseek-v4.1-flash": false} {
+	for key, want := range map[string]bool{"ollama-cloud/clef": true, "ollama/clef:cloud": true, "ollama/clef-flash:9b": true, "ollama-cloud/deepseek-v4.1-flash": false, "cloudflare/@cf/cloudflare/clef-2": true, "cloudflare/@cf/meta/llama-3.3-70b": false} {
 		if llm.IsDecisionModel(key) != want {
 			t.Errorf("IsDecisionModel(%q) = %v", key, !want)
 		}

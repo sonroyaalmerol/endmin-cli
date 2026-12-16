@@ -1010,11 +1010,13 @@ func agyTail(stderr string) string {
 
 // decisionModels answer questions with probabilities and write no text,
 // such as Clef. A name may carry a tag, as clef:cloud.
-var decisionModels = []string{"clef", "clef-flash", "nimble", "tev", "tev1"}
+var decisionModels = []string{"clef", "clef-2", "clef-flash", "nimble", "tev", "tev1"}
 
 // IsDecisionModel says whether a model, named provider/id, only decides.
 func IsDecisionModel(key string) bool {
 	_, id, _ := strings.Cut(key, "/")
 	name, _, _ := strings.Cut(id, ":")
+	// Cloudflare's names have their author in them: @cf/cloudflare/clef.
+	name = name[strings.LastIndexByte(name, '/')+1:]
 	return slices.Contains(decisionModels, strings.ToLower(name))
 }
