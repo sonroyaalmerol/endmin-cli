@@ -69,17 +69,19 @@ func (c command) git(ctx context.Context, args ...string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// project is the user's repository, which is only ever read.
+// project is a directory to snapshot: the working tree of a repository of the
+// user, or one without Git, which has no common.
 type project struct {
-	root   string // of the working tree
-	common string // its .git, shared by all its worktrees
+	root   string
+	gitDir string
+	common string // gitDir, or what it shares with other worktrees
 	format string // of object names, such as sha1
 	env    []string
 }
 
 func find(ctx context.Context, dir string, env []string) (project, error) {
 	env = cleanEnv(env)
-	out, err := command{dir: dir, env: env}.git(ctx, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--show-object-format")
+	out, err := command{dir: dir, env: env}.git(ctx, "rev-parse", "--path-format=absolute", "--show-toplevel", "--absolute-git-dir", "--git-common-dir", "--show-object-format")
 	if err != nil {
 		if ctx.Err() != nil {
 			return project{}, ctx.Err()
@@ -87,10 +89,11 @@ func find(ctx context.Context, dir string, env []string) (project, error) {
 		return project{}, fmt.Errorf("%w: %w", ErrNoRepository, err)
 	}
 	lines := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
-	if len(lines) != 3 || lines[0] == "" {
+	if len(lines) != 4 || lines[0] == "" {
 		return project{}, ErrNoRepository
 	}
-	return project{root: filepath.FromSlash(strings.TrimSpace(lines[0])), common: filepath.FromSlash(strings.TrimSpace(lines[1])), format: strings.TrimSpace(lines[2]), env: env}, nil
+	path := func(i int) string { return filepath.FromSlash(strings.TrimSpace(lines[i])) }
+	return project{root: path(0), gitDir: path(1), common: path(2), format: strings.TrimSpace(lines[3]), env: env}, nil
 }
 
 // create makes a bare repository at dir, unless it is there, that finds the
@@ -118,6 +121,9 @@ func (p project) create(ctx context.Context, dir string, config string) error {
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "info"), 0o700); err != nil {
 		return err
+	}
+	if p.common == "" {
+		return os.WriteFile(filepath.Join(dir, "ready"), []byte(p.root+"\n"), 0o600)
 	}
 	alternates := filepath.ToSlash(filepath.Join(p.common, "objects")) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "objects", "info", "alternates"), []byte(alternates), 0o600); err != nil {

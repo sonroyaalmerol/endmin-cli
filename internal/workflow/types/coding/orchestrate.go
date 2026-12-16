@@ -47,6 +47,8 @@ type WorkerConfig struct {
 	ToModel *modelio.Gate
 	// AgentLoop runs workers on models that come as an agent process.
 	AgentLoop adapter.AgentLoop
+	// Watch records what the implementer changes; see adapter.Deps.
+	Watch func(ctx context.Context, tool string, args json.RawMessage) (done func())
 	// Browser is the session's web browser, which the implementer may use;
 	// nil gives it none.
 	Browser  *browser.Browser

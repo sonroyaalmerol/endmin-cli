@@ -34,6 +34,8 @@ type Config struct {
 	ToModel *modelio.Gate
 	// AgentLoop runs workers on models that come as an agent process.
 	AgentLoop adapter.AgentLoop
+	// Watch records what workers change; see adapter.Deps.
+	Watch func(ctx context.Context, tool string, args json.RawMessage) (done func())
 	// Guide is the user's guidance, which every worker gets.
 	Guide     *guidance.Guide
 	Events    func(kind string, data any)
@@ -114,7 +116,7 @@ func New(host spec.Host, runner Runner, doer llm.Doer, cfg Config) *Engine {
 		Runner:   runner,
 		Doer:     doer,
 		Store:    workflow.New(agentDir, Contracts()),
-		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Browser: web, Look: look, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
+		Config:   WorkerConfig{Models: cfg.Models, Secrets: cfg.Secrets, ToModel: cfg.ToModel, AgentLoop: cfg.AgentLoop, Watch: cfg.Watch, Browser: web, Look: look, Env: cfg.Env, Registry: cfg.Registry, Memory: cfg.Memory},
 		Agy:      NewAgyCatalog(runner),
 		Loop:     NewReviewLoop(),
 		Monitor:  worker.NewMonitor(host, agentDir).Guided(cfg.Guide, Name),

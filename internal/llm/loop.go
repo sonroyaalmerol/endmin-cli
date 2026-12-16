@@ -145,6 +145,9 @@ type Loop struct {
 	// OnAlive is called while the model answers, between events, so that a
 	// slow answer can be told from none. It must be quick.
 	OnAlive func()
+	// Watch is told of a call that may change files before it runs; what it
+	// returns is called after.
+	Watch func(ctx context.Context, tool string, args json.RawMessage) (done func())
 	// Review may send a valid submission back, with an error the model reads
 	// and acts on. It must accept in the end.
 	Review    func(spec.StageOutput) error
@@ -444,6 +447,9 @@ func (l *Loop) execTool(ctx context.Context, tool Tool, call ToolCall) (string, 
 		}
 		if err := l.Gate(ctx, call); err != nil {
 			return "", nil, err
+		}
+		if l.Watch != nil {
+			defer l.Watch(ctx, call.Name, json.RawMessage(call.Arguments))()
 		}
 	}
 	return tool.Call(ctx, json.RawMessage(call.Arguments))

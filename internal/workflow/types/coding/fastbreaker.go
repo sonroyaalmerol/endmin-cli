@@ -484,7 +484,7 @@ func (e *Engine) sideEnv(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return repo.SideEnv(ctx, "baseline")
+	return repo.SideEnv("baseline")
 }
 
 func (e *Engine) fastGit(ctx context.Context, cwd string, args ...string) (string, error) {

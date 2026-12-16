@@ -74,6 +74,10 @@ type Deps struct {
 	// ToModel is what everything the type hands a model directly, such as a
 	// worker's prompt, has to pass. Tool results pass it on their way out.
 	ToModel *modelio.Gate
+	// Watch records what a tool changes in the project, for the user to undo.
+	// It is called before a worker's tool that may change files runs, with no
+	// name for an agent that has tools of its own, and what it returns after.
+	Watch func(ctx context.Context, tool string, args json.RawMessage) (done func())
 	// AgentLoop runs a loop on a model that comes as an agent process.
 	AgentLoop AgentLoop
 }

@@ -1,6 +1,7 @@
 package snapshots_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -22,7 +23,8 @@ type fixture struct {
 	t     testing.TB
 	agent string
 	root  string
-	repo  *snapshots.Repo
+	dirs  []string // added to the session
+	work  *snapshots.Workspace
 	turns int
 }
 
@@ -56,11 +58,11 @@ func newFixture(t testing.TB) *fixture {
 
 func (f *fixture) open() {
 	f.t.Helper()
-	repo, err := snapshots.Open(f.t.Context(), f.agent, filepath.Join(f.root), nil)
+	work, err := snapshots.OpenWorkspace(f.t.Context(), f.agent, append([]string{f.root}, f.dirs...), nil)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.repo = repo
+	f.work = work
 }
 
 func (f *fixture) write(name, text string) {
@@ -150,37 +152,56 @@ func (f *fixture) dotGit() string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-// turn records what change does as an edit for request.
+// turn records what change does as a tool call for request.
 func (f *fixture) turn(request string, change func()) {
 	f.t.Helper()
-	before := f.take()
-	change()
-	f.turns++
-	recorded, err := f.repo.Record(f.t.Context(), before, f.take(), snapshots.Edit{Request: request, Text: "do " + request, At: time.Now().Add(time.Duration(f.turns) * time.Millisecond)})
-	if err != nil || !recorded {
-		f.t.Fatalf("record = %v, %v", recorded, err)
-	}
-}
-
-func (f *fixture) take() string {
-	f.t.Helper()
-	tree, err := f.repo.Take(f.t.Context())
+	window, err := f.work.Begin(f.t.Context())
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return tree
+	change()
+	f.end(window, request)
+}
+
+// edit is turn for a tool that names the file it changes.
+func (f *fixture) edit(request, path string, change func()) {
+	f.t.Helper()
+	window, err := f.work.BeginFile(f.t.Context(), path)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	change()
+	f.end(window, request)
+}
+
+func (f *fixture) end(window *snapshots.Window, request string) {
+	f.t.Helper()
+	f.turns++
+	if err := window.End(f.t.Context(), snapshots.Edit{Request: request, Text: "do " + request, At: time.Now().Add(time.Duration(f.turns) * time.Millisecond)}); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 func (f *fixture) undo() snapshots.Plan {
 	f.t.Helper()
-	plan, err := f.repo.Undo(f.t.Context())
+	return f.apply(f.work.Undo)
+}
+
+func (f *fixture) redo() snapshots.Plan {
+	f.t.Helper()
+	return f.apply(f.work.Redo)
+}
+
+func (f *fixture) apply(plan func(context.Context) (snapshots.Plan, error)) snapshots.Plan {
+	f.t.Helper()
+	made, err := plan(f.t.Context())
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if err := f.repo.Apply(f.t.Context(), plan); err != nil {
+	if err := f.work.Apply(f.t.Context(), made, true); err != nil {
 		f.t.Fatal(err)
 	}
-	return plan
+	return made
 }
 
 func (f *fixture) want(files map[string]string) {
@@ -232,16 +253,10 @@ func TestUndoAndRedoPutBackEveryKindOfChange(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(f.root, ".gitignore")); err != nil || runtime.GOOS != "windows" && info.Mode()&0o111 != 0 {
 		t.Errorf("mode = %v, %v", info.Mode(), err)
 	}
-	if _, err := f.repo.Undo(t.Context()); !errors.Is(err, snapshots.ErrNothing) {
+	if _, err := f.work.Undo(t.Context()); !errors.Is(err, snapshots.ErrNothing) {
 		t.Fatalf("a second undo = %v", err)
 	}
-	redo, err := f.repo.Redo(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.repo.Apply(t.Context(), redo); err != nil {
-		t.Fatal(err)
-	}
+	f.redo()
 	f.want(after)
 	f.undo()
 	f.want(before)
@@ -256,7 +271,7 @@ func TestUndoTakesBackAWholeRequestAndThenTheOneBefore(t *testing.T) {
 	middle := f.files()
 	f.turn("2", func() { f.write("a.txt", "second\n"); f.write("x.txt", "x\n") })
 	f.turn("2", func() { f.write("a.txt", "third\n") })
-	if _, diff, err := f.repo.Diff(t.Context()); err != nil || !strings.Contains(diff, "-first\n+third") || !strings.Contains(diff, "x.txt") {
+	if _, diff, err := f.work.Diff(t.Context()); err != nil || !strings.Contains(diff, "-first\n+third") || !strings.Contains(diff, "x.txt") {
 		t.Fatalf("diff = %s, %v", diff, err)
 	}
 	f.open() // as after a restart
@@ -300,12 +315,12 @@ func TestUndoLeavesAFileTheUserChangedBetweenTurns(t *testing.T) {
 func TestApplyDoesNothingWhenAFileChangedMeanwhile(t *testing.T) {
 	f := newFixture(t)
 	f.turn("1", func() { f.write("a.txt", "model\n"); f.write("dir/b.txt", "model\n") })
-	plan, err := f.repo.Undo(t.Context())
+	plan, err := f.work.Undo(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.write("a.txt", "typed while the question was on screen\n")
-	if err := f.repo.Apply(t.Context(), plan); err == nil {
+	if err := f.work.Apply(t.Context(), plan, false); err == nil {
 		t.Fatal("it overwrote the user's change")
 	}
 	if files := f.files(); files["a.txt"] != "typed while the question was on screen\n" || files["dir/b.txt"] != "model\n" {
@@ -316,31 +331,233 @@ func TestApplyDoesNothingWhenAFileChangedMeanwhile(t *testing.T) {
 	}
 }
 
-func TestSnapshotsSkipIgnoredNestedAndHugeFiles(t *testing.T) {
+func TestUndoCoversWhatMattersOfTheIgnoredFiles(t *testing.T) {
 	f := newFixture(t)
-	if err := os.WriteFile(filepath.Join(f.root, ".git", "info", "exclude"), []byte("private/\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.root, ".git", "info", "exclude"), []byte("private/\n.env\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	f.write(".env", "KEY=mine\n")
+	f.write("private/note", "mine")
 	f.write("forced.log", "tracked although ignored\n")
 	git(t, f.root, "add", "-f", "forced.log")
-	before := f.take()
-	f.write("x.log", "ignored")
-	f.write("private/key", "ignored")
-	f.write("huge.bin", strings.Repeat("x", 21<<20))
+	before := f.files()
+	f.turn("1", func() {
+		f.write(".env", "KEY=model\n")
+		f.write("forced.log", "model\n")
+		f.write("build.log", "comes and goes")
+		f.write("private/cache", "in an ignored directory")
+	})
+	f.edit("1", "private/note", func() { f.write("private/note", "model") })
+	plan := f.undo()
+	before["build.log"], before["private/cache"] = "comes and goes", "in an ignored directory"
+	f.want(before)
+	if len(plan.Changes) != 3 {
+		t.Fatalf("changes = %+v", plan.Changes)
+	}
+}
+
+func TestUndoSaysWhichFilesWereTooLarge(t *testing.T) {
+	f := newFixture(t)
+	huge := strings.Repeat("x", 51<<20)
+	f.write("same.bin", huge)
+	f.turn("1", func() { f.write("huge.bin", huge); f.write("a.txt", "model\n") })
+	plan := f.undo()
+	if !slices.Equal(plan.Uncovered, []string{"huge.bin"}) || f.files()["a.txt"] != "one\n" {
+		t.Fatalf("uncovered = %v", plan.Uncovered)
+	}
+	// A tool that names the file has it recorded all the same.
+	f.edit("2", "huge.bin", func() { f.write("huge.bin", "small") })
+	f.undo()
+	if f.files()["huge.bin"] != huge {
+		t.Fatal("the large file was not put back")
+	}
+}
+
+func TestOnlyWhatHappensDuringATaskIsTheModels(t *testing.T) {
+	f := newFixture(t)
+	f.edit("1", "a.txt", func() {
+		f.write("a.txt", "model\n")
+		f.write("mine.txt", "the user, at the same moment\n")
+	})
+	f.write("dir/b.txt", "the user, between two calls\n")
+	f.turn("1", func() { f.write("c.txt", "model\n") })
+	f.write("a.txt", "model\n") // saved again, unchanged
+	plan := f.undo()
+	if len(plan.Changes) != 2 || len(plan.Kept) != 0 {
+		t.Fatalf("plan = %+v", plan)
+	}
+	f.want(map[string]string{"a.txt": "one\n", "dir/b.txt": "the user, between two calls\n", "mine.txt": "the user, at the same moment\n", ".gitignore": "*.log\n"})
+}
+
+func TestUndoCoversRepositoriesWithinAndAddedDirectories(t *testing.T) {
+	f := newFixture(t)
 	nested := filepath.Join(f.root, "nested")
-	if err := os.Mkdir(nested, 0o755); err != nil {
+	f.write("nested/n.txt", "n\n")
+	git(t, nested, "init", "-q")
+	git(t, nested, "add", "-A")
+	git(t, nested, "commit", "-qm", "nested")
+	added := t.TempDir()
+	f.dirs = []string{added, filepath.Join(f.root, "dir")}
+	other := filepath.Join(added, "o.txt")
+	if err := os.WriteFile(other, []byte("o\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	git(t, nested, "init", "-q")
-	git(t, nested, "commit", "-q", "--allow-empty", "-m", "x")
-	if after := f.take(); after != before {
-		changes, err := f.repo.Changes(t.Context(), before, after)
-		t.Fatalf("changes = %+v, %v", changes, err)
+	f.open()
+	before := f.files()
+	f.edit("1", filepath.Join(nested, "n.txt"), func() { f.write("nested/n.txt", "model\n") })
+	f.turn("1", func() {
+		f.write("a.txt", "model\n")
+		f.write("nested/deep/new.txt", "model\n")
+		if err := os.WriteFile(other, []byte("model\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	_, diff, err := f.work.Diff(t.Context())
+	if err != nil || !strings.Contains(diff, "+++ b/nested/deep/new.txt") || !strings.Contains(diff, "+++ b/a.txt") {
+		t.Fatalf("diff = %s, %v", diff, err)
 	}
-	f.write("forced.log", "changed\n")
-	changes, err := f.repo.Changes(t.Context(), before, f.take())
-	if err != nil || len(changes) != 1 || changes[0] != (snapshots.Change{Path: "forced.log", Status: 'M', Added: 1, Removed: 1}) {
-		t.Fatalf("changes = %+v, %v", changes, err)
+	plan := f.undo()
+	f.want(before)
+	if data, err := os.ReadFile(other); err != nil || string(data) != "o\n" {
+		t.Fatalf("the added directory has %q, %v", data, err)
+	}
+	var paths []string
+	for _, change := range plan.Changes {
+		paths = append(paths, change.Path)
+	}
+	slices.Sort(paths)
+	if len(paths) != 4 || !slices.Contains(paths, "nested/n.txt") || !slices.ContainsFunc(paths, filepath.IsAbs) {
+		t.Fatalf("paths = %v", paths)
+	}
+	f.redo()
+	if f.files()["nested/deep/new.txt"] != "model\n" {
+		t.Fatal("redo left the repository within out")
+	}
+}
+
+func TestUndoWithoutGit(t *testing.T) {
+	testkit.RequireGit(t)
+	f := &fixture{t: t, agent: t.TempDir(), root: t.TempDir()}
+	f.write("a.txt", "one\n")
+	f.write("node_modules/x/index.js", "dependency")
+	f.open()
+	before := f.files()
+	f.turn("1", func() {
+		f.write("a.txt", "model\n")
+		f.write("b/new.txt", "model\n")
+		f.write("node_modules/x/index.js", "updated")
+	})
+	f.undo()
+	before["node_modules/x/index.js"] = "updated"
+	f.want(before)
+	if _, err := os.Stat(filepath.Join(f.root, ".git")); err == nil {
+		t.Fatal("it made a repository in the project")
+	}
+	// The project gets a repository; what was recorded before goes on.
+	f.turn("2", func() { f.write("a.txt", "second\n") })
+	git(t, f.root, "init", "-q")
+	f.open()
+	f.undo()
+	if f.files()["a.txt"] != "one\n" {
+		t.Fatalf("a.txt = %q", f.files()["a.txt"])
+	}
+}
+
+func TestTheHomeDirectoryIsRecordedOnlyWhereAToolWrites(t *testing.T) {
+	testkit.RequireGit(t)
+	f := &fixture{t: t, agent: t.TempDir(), root: t.TempDir()}
+	t.Setenv("HOME", filepath.Join(f.root, "user"))
+	t.Setenv("USERPROFILE", filepath.Join(f.root, "user"))
+	f.write("user/secret", "never read")
+	f.write("user/a.txt", "one\n")
+	f.open()
+	f.turn("1", func() { f.write("user/secret", "changed by a command") })
+	if _, err := f.work.Undo(t.Context()); !errors.Is(err, snapshots.ErrNothing) {
+		t.Fatalf("the home directory was scanned: %v", err)
+	}
+	f.edit("1", "user/a.txt", func() { f.write("user/a.txt", "model\n") })
+	f.undo()
+	if f.files()["user/a.txt"] != "one\n" {
+		t.Fatalf("files = %v", f.files())
+	}
+}
+
+// staged lists the staged changes and those that are not.
+func (f *fixture) staged() string {
+	return git(f.t, f.root, "status", "--porcelain")
+}
+
+func TestUndoTakesBackCommits(t *testing.T) {
+	f := newFixture(t)
+	f.write("staged.txt", "staged by the user\n")
+	git(t, f.root, "add", "staged.txt")
+	f.write("dir/b.txt", "not staged\n")
+	before, head, status := f.files(), git(t, f.root, "rev-parse", "HEAD"), f.staged()
+	f.edit("1", "a.txt", func() { f.write("a.txt", "model\n") })
+	f.turn("1", func() { git(t, f.root, "commit", "-qam", "first by the model") })
+	f.turn("1", func() {
+		f.write("new.txt", "model\n")
+		git(t, f.root, "add", "-A")
+		git(t, f.root, "commit", "-qm", "second by the model")
+	})
+	after, tip := f.files(), git(t, f.root, "rev-parse", "HEAD")
+	plan := f.undo()
+	if len(plan.Commits) != 2 || !strings.HasSuffix(plan.Commits[0], "second by the model") || len(plan.Notes) != 0 {
+		t.Fatalf("commits = %q, notes = %q", plan.Commits, plan.Notes)
+	}
+	f.want(before)
+	if git(t, f.root, "rev-parse", "HEAD") != head || f.staged() != status {
+		t.Fatalf("HEAD = %s, status:\n%s\nwant:\n%s", git(t, f.root, "rev-parse", "HEAD"), f.staged(), status)
+	}
+	git(t, f.root, "fsck", "--strict")
+	f.redo()
+	f.want(after)
+	if git(t, f.root, "rev-parse", "HEAD") != tip || f.staged() != "" {
+		t.Fatalf("after redo: status %q", f.staged())
+	}
+}
+
+func TestUndoTakesBackTheFirstCommitOfARepository(t *testing.T) {
+	testkit.RequireGit(t)
+	f := &fixture{t: t, agent: t.TempDir(), root: t.TempDir()}
+	git(t, f.root, "init", "-q")
+	f.write("a.txt", "one\n")
+	f.open()
+	f.turn("1", func() { git(t, f.root, "add", "-A"); git(t, f.root, "commit", "-qm", "init") })
+	f.undo()
+	if f.staged() != "?? a.txt" {
+		t.Fatalf("status = %q", f.staged())
+	}
+	f.redo()
+	if f.staged() != "" || git(t, f.root, "log", "--format=%s") != "init" {
+		t.Fatalf("status = %q", f.staged())
+	}
+}
+
+func TestUndoLeavesCommitsItCannotTakeBack(t *testing.T) {
+	for name, after := range map[string]func(t *testing.T, root string){
+		"pushed already":       func(t *testing.T, root string) { git(t, root, "update-ref", "refs/remotes/origin/main", "HEAD") },
+		"the branch moved on":  func(t *testing.T, root string) { git(t, root, "commit", "-q", "--allow-empty", "-m", "the user's") },
+		"the branch moved on ": func(t *testing.T, root string) { git(t, root, "checkout", "-q", "-b", "other") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.turn("1", func() { f.write("a.txt", "model\n"); git(t, f.root, "commit", "-qam", "by the model") })
+			after(t, f.root)
+			tip := git(t, f.root, "rev-parse", "HEAD")
+			plan := f.undo()
+			if len(plan.Commits) != 0 || len(plan.Notes) != 1 || !strings.Contains(plan.Notes[0], strings.TrimSpace(name)) {
+				t.Fatalf("commits = %q, notes = %q", plan.Commits, plan.Notes)
+			}
+			if f.files()["a.txt"] != "one\n" || git(t, f.root, "rev-parse", "HEAD") != tip {
+				t.Fatal("the files stayed, or the commits did not")
+			}
+		})
+	}
+	f := newFixture(t)
+	f.turn("1", func() { git(t, f.root, "checkout", "-q", "-b", "other"); f.write("a.txt", "model\n") })
+	if plan := f.undo(); len(plan.Notes) != 1 || !strings.Contains(plan.Notes[0], "switched branches") {
+		t.Fatalf("notes = %q", plan.Notes)
 	}
 }
 
@@ -398,7 +615,11 @@ func TestWithHeadNeedsACommit(t *testing.T) {
 func TestSideEnvKeepsNewObjectsOutOfTheProject(t *testing.T) {
 	f := newFixture(t)
 	f.write("a.txt", "changed\n")
-	env, err := f.repo.SideEnv(t.Context(), "test")
+	repo, err := snapshots.Open(t.Context(), f.agent, f.root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := repo.SideEnv("test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,13 +650,13 @@ func TestTidyForgetsOldEditsAndGoneProjects(t *testing.T) {
 	if err := snapshots.Tidy(t.Context(), f.agent, nil, now, 30*day); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.repo.Undo(t.Context()); err != nil {
+	if _, err := f.work.Undo(t.Context()); err != nil {
 		t.Fatalf("a recent edit is gone: %v", err)
 	}
 	if err := snapshots.Tidy(t.Context(), f.agent, nil, now.Add(31*day), 30*day); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.repo.Undo(t.Context()); !errors.Is(err, snapshots.ErrNothing) {
+	if _, err := f.work.Undo(t.Context()); !errors.Is(err, snapshots.ErrNothing) {
 		t.Fatalf("an old edit is there: %v", err)
 	}
 	if err := os.RemoveAll(f.root); err != nil {
@@ -449,10 +670,16 @@ func TestTidyForgetsOldEditsAndGoneProjects(t *testing.T) {
 	}
 }
 
-func BenchmarkTakeUnchanged(b *testing.B) {
+func BenchmarkWatchCommand(b *testing.B) {
 	f := newFixture(b)
-	f.take()
 	for b.Loop() {
-		f.take()
+		f.turn("1", func() {})
+	}
+}
+
+func BenchmarkWatchEdit(b *testing.B) {
+	f := newFixture(b)
+	for b.Loop() {
+		f.edit("1", "a.txt", func() {})
 	}
 }

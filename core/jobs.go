@@ -184,7 +184,9 @@ func (b *bridgeHandler) startJob(ctx context.Context, name string, params json.R
 		defer host.vitals.sign()
 		defer cancel()
 		defer stop()
+		watched := host.watchChanges(jobCtx, name, params)
 		result, err := host.driver.Execute(jobCtx, name, job.id, params, job.progress)
+		watched()
 		// Screened here, where a question to the user can take its time: the
 		// agent's call waits on the job and is told it is still running.
 		source := llm.CallSource(name, params)

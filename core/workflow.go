@@ -930,10 +930,10 @@ func (h *Host) turnWith(ctx context.Context, text string, images []llm.Image) er
 	h.said.asked(original)
 	defer h.said.answered()
 	text = h.takeUndoNote() + text
-	h.beginChanges(ctx)
-	defer h.finishChanges(ctx)
 	if h.nativeTools() {
-		h.beforeChange(ctx)
+		defer h.watchChanges(ctx, "", nil)()
+	} else {
+		h.prepareChanges(ctx)
 	}
 	h.beginPrompt(session)
 	if h.queue.takeAborted() {

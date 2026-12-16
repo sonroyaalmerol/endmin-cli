@@ -134,6 +134,7 @@ func (h *Host) newDriver(wt Type) (Driver, error) {
 		Vault:     h.vault,
 		ToModel:   h.toModel,
 		AgentLoop: h.runAgentLoop,
+		Watch:     h.watchChanges,
 		Events: func(kind string, data any) {
 			h.emit(EventType(kind), h.SessionID(), data)
 		},

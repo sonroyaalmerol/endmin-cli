@@ -23,13 +23,16 @@ const (
 // ErrNothing says there is no edit to undo, or to redo.
 var ErrNothing = errors.New("snapshots: nothing to undo")
 
-// Edit is what one turn of a model changed.
+// Edit is what one tool call of a model changed, or several in a row.
 type Edit struct {
-	// Request tells the user's message the turn worked on from others, and
+	// Request tells the user's message the model worked on from others, and
 	// Text is that message.
 	Request string    `json:"request"`
 	Text    string    `json:"text,omitempty"`
 	At      time.Time `json:"at"`
+	// Uncovered are files that changed too but are too large to record.
+	Uncovered []string  `json:"uncovered,omitempty"`
+	Head      *headMove `json:"head,omitempty"`
 
 	ref           string
 	before, after string
@@ -45,45 +48,64 @@ type Change struct {
 	Binary  bool
 }
 
-// Record keeps the snapshots before and after a turn as an edit, unless they
-// are the same. What was undone before can no longer be redone.
-func (r *Repo) Record(ctx context.Context, before, after string, edit Edit) (recorded bool, err error) {
-	if before == after {
-		return false, nil
+// record keeps the snapshots before and after a tool call as an edit. It joins
+// the edit before when nothing else changed between the two. What was undone
+// can no longer be redone. Callers hold the lock.
+func (r *Repo) record(ctx context.Context, before, after string, edit Edit) error {
+	if before == after && edit.Head == nil && len(edit.Uncovered) == 0 {
+		return nil
+	}
+	var refs base.TextBuffer
+	name := fmt.Sprintf("%s%020d", editsRef, edit.At.UnixNano())
+	last, err := r.list(ctx, editsRef, "--count=1", "--sort=-refname")
+	if err != nil {
+		return err
+	}
+	if len(last) == 1 && last[0].Request == edit.Request {
+		at, err := r.git(ctx, nil, "rev-parse", "--verify", last[0].after)
+		if err != nil {
+			return err
+		}
+		if text(at) == before {
+			name, before = last[0].ref, last[0].before
+			edit.Head = last[0].Head.then(edit.Head)
+			edit.Uncovered = union(last[0].Uncovered, edit.Uncovered)
+		}
 	}
 	note, err := json.Marshal(edit)
 	if err != nil {
-		return false, err
+		return err
 	}
-	unlock, err := r.lock()
-	if err != nil {
-		return false, err
-	}
-	defer base.JoinErr(&err, unlock)
 	parent, err := r.git(ctx, nil, "commit-tree", before, "-m", "before")
 	if err != nil {
-		return false, err
+		return err
 	}
 	commit, err := r.git(ctx, note, "commit-tree", after, "-p", text(parent), "-F", "-")
 	if err != nil {
-		return false, err
+		return err
 	}
 	undone, err := r.list(ctx, undoneRef)
 	if err != nil {
-		return false, err
+		return err
 	}
-	var refs base.TextBuffer
 	for _, old := range undone {
 		refs.Addf("delete %s\n", old.ref)
 	}
-	refs.Addf("create %s%020d %s\n", editsRef, edit.At.UnixNano(), text(commit))
+	refs.Addf("update %s %s\n", name, text(commit))
 	_, err = r.git(ctx, []byte(refs.String()), "update-ref", "--stdin")
-	return err == nil, err
+	return err
+}
+
+func union(a, b []string) []string {
+	out := append(slices.Clone(a), b...)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // list are the edits under prefix, oldest first.
-func (r *Repo) list(ctx context.Context, prefix string) ([]Edit, error) {
-	out, err := r.git(ctx, nil, "for-each-ref", "--sort=refname", "--format=%(refname)%00%(tree)%00%(parent)%00%(contents)%00%00", prefix)
+func (r *Repo) list(ctx context.Context, prefix string, options ...string) ([]Edit, error) {
+	args := append([]string{"for-each-ref", "--sort=refname"}, options...)
+	out, err := r.git(ctx, nil, append(args, "--format=%(refname)%00%(tree)%00%(parent)%00%(contents)%00%00", prefix)...)
 	if err != nil {
 		return nil, err
 	}
@@ -103,25 +125,19 @@ func (r *Repo) list(ctx context.Context, prefix string) ([]Edit, error) {
 	return edits, nil
 }
 
-// Plan is what undoing, or redoing, the edits of one request would do.
-type Plan struct {
-	Edit Edit
-	// Changes are the files it puts back, and Kept those it leaves alone
-	// because they changed since.
-	Changes []Change
-	Kept    []string
-
+// part is what a plan does in one repository.
+type part struct {
+	repo     *Repo
 	redo     bool
 	edits    []Edit
 	now, end string
+	changes  []Change
+	kept     []string
+
+	move    *headMove
+	commits []string
+	why     string // the commits stay
 }
-
-// Undo plans to take back the changes of the latest request that made some.
-// Nothing happens until Apply.
-func (r *Repo) Undo(ctx context.Context) (Plan, error) { return r.plan(ctx, false) }
-
-// Redo plans to bring back what was undone last.
-func (r *Repo) Redo(ctx context.Context) (Plan, error) { return r.plan(ctx, true) }
 
 // version is the content of a file in a snapshot; mode 000000 is no file.
 type version struct{ mode, id string }
@@ -131,35 +147,10 @@ type diffEntry struct {
 	from, to version
 }
 
-func (r *Repo) plan(ctx context.Context, redo bool) (plan Plan, err error) {
-	unlock, err := r.lock()
-	if err != nil {
-		return Plan{}, err
-	}
-	defer base.JoinErr(&err, unlock)
-	prefix := editsRef
-	if redo {
-		prefix = undoneRef
-	}
-	edits, err := r.list(ctx, prefix)
-	if err != nil {
-		return Plan{}, err
-	}
-	if len(edits) == 0 {
-		return Plan{}, ErrNothing
-	}
-	// The latest edit is undone first, the one undone last is redone first.
-	if !redo {
-		slices.Reverse(edits)
-	}
-	end := slices.IndexFunc(edits, func(e Edit) bool { return e.Request != edits[0].Request })
-	if end > 0 {
-		edits = edits[:end]
-	}
-	plan = Plan{Edit: edits[0], redo: redo, edits: edits}
-	if plan.now, err = r.take(ctx); err != nil {
-		return Plan{}, err
-	}
+// plan works out how to undo edits, the latest first, or redo them, the
+// earliest first. Callers hold the lock.
+func (r *Repo) plan(ctx context.Context, edits []Edit, redo bool) (*part, error) {
+	plan := &part{repo: r, redo: redo, edits: edits}
 	// Each file goes back step by step for as long as it is what the step
 	// left; once it is not, someone else changed it and it stays as it is.
 	first, target := map[string]version{}, map[string]version{}
@@ -171,7 +162,7 @@ func (r *Repo) plan(ctx context.Context, redo bool) (plan Plan, err error) {
 		}
 		entries, err := r.diff(ctx, from, to)
 		if err != nil {
-			return Plan{}, err
+			return nil, err
 		}
 		for _, entry := range entries {
 			if at, ok := target[entry.path]; !ok {
@@ -181,31 +172,54 @@ func (r *Repo) plan(ctx context.Context, redo bool) (plan Plan, err error) {
 			}
 			target[entry.path] = entry.to
 		}
+		if redo {
+			plan.move = plan.move.then(edit.Head)
+		} else {
+			plan.move = edit.Head.then(plan.move)
+		}
 	}
-	now, err := r.versions(ctx, plan.now, first)
+	if _, err := r.take(ctx); err != nil {
+		return nil, err
+	}
+	// A file that is ignored may be there again without take telling.
+	var paths []byte
+	for path := range first {
+		paths = append(append(paths, path...), 0)
+	}
+	if err := r.update(ctx, paths, maxNamed, nil); err != nil {
+		return nil, err
+	}
+	var err error
+	if plan.now, err = r.tree(ctx); err != nil {
+		return nil, err
+	}
+	versions, err := r.versions(ctx, plan.now, first)
 	if err != nil {
-		return Plan{}, err
+		return nil, err
 	}
 	var index base.TextBuffer
 	for path, want := range first {
-		if now[path] != want {
+		if versions[path] != want {
 			kept[path] = true
 		}
-		if to := target[path]; !kept[path] && to != now[path] {
+		if to := target[path]; !kept[path] && to != versions[path] {
 			index.Addf("%s %s\t%s\x00", to.mode, to.id, path)
 		}
 	}
 	for path := range kept {
-		plan.Kept = append(plan.Kept, path)
+		plan.kept = append(plan.kept, path)
 	}
-	slices.Sort(plan.Kept)
+	slices.Sort(plan.kept)
 	plan.end = plan.now
 	if files := index.String(); files != "" {
 		if plan.end, err = r.combine(ctx, plan.now, files); err != nil {
-			return Plan{}, err
+			return nil, err
 		}
 	}
-	plan.Changes, err = r.changes(ctx, plan.now, plan.end)
+	if plan.move != nil {
+		plan.commits, plan.why = r.commits(ctx, plan.move, redo)
+	}
+	plan.changes, err = r.changes(ctx, plan.now, plan.end)
 	return plan, err
 }
 
@@ -224,34 +238,32 @@ func (r *Repo) combine(ctx context.Context, tree, files string) (string, error) 
 	return text(out), err
 }
 
-// Apply carries out a plan, all of it or nothing: it fails when a file it
-// would change was changed since the plan was made.
-func (r *Repo) Apply(ctx context.Context, plan Plan) (err error) {
-	unlock, err := r.lock()
-	if err != nil {
-		return err
+// write puts the files of the plan in place, or only checks that it can. It
+// changes nothing when a file changed since the plan was made.
+func (p *part) write(ctx context.Context, check bool) error {
+	if p.end == p.now {
+		return nil
 	}
-	defer base.JoinErr(&err, unlock)
-	if plan.end != plan.now {
-		if _, err := r.git(ctx, nil, "read-tree", "-m", "-u", plan.now, plan.end); err != nil {
-			return err
-		}
+	args := []string{"read-tree", "-m", "-u", p.now, p.end}
+	if check {
+		args = slices.Insert(args, 1, "--dry-run")
 	}
-	from, to := editsRef, undoneRef
-	if plan.redo {
-		from, to = to, from
-	}
-	var refs base.TextBuffer
-	for _, edit := range plan.edits {
-		refs.Addf("create %s%s %s\ndelete %s\n", to, strings.TrimPrefix(edit.ref, from), edit.ref, edit.ref)
-	}
-	_, err = r.git(ctx, []byte(refs.String()), "update-ref", "--stdin")
+	_, err := p.repo.git(ctx, nil, args...)
 	return err
 }
 
-// Changes are the files that differ from snapshot before to after.
-func (r *Repo) Changes(ctx context.Context, before, after string) ([]Change, error) {
-	return r.changes(ctx, before, after)
+// done notes that the edits were undone, or redone.
+func (p *part) done(ctx context.Context) error {
+	from, to := editsRef, undoneRef
+	if p.redo {
+		from, to = to, from
+	}
+	var refs base.TextBuffer
+	for _, edit := range p.edits {
+		refs.Addf("create %s%s %s\ndelete %s\n", to, strings.TrimPrefix(edit.ref, from), edit.ref, edit.ref)
+	}
+	_, err := p.repo.git(ctx, []byte(refs.String()), "update-ref", "--stdin")
+	return err
 }
 
 func (r *Repo) changes(ctx context.Context, before, after string) ([]Change, error) {
@@ -352,19 +364,4 @@ func (r *Repo) versions(ctx context.Context, tree string, wanted map[string]vers
 		}
 	}
 	return found, nil
-}
-
-// Diff is the text of what the latest request changed, as git diff shows it.
-func (r *Repo) Diff(ctx context.Context) (edit Edit, diff string, err error) {
-	edits, err := r.list(ctx, editsRef)
-	if err != nil {
-		return Edit{}, "", err
-	}
-	if len(edits) == 0 {
-		return Edit{}, "", ErrNothing
-	}
-	last := edits[len(edits)-1]
-	first := slices.IndexFunc(edits, func(e Edit) bool { return e.Request == last.Request })
-	out, err := r.git(ctx, nil, "diff-tree", "-r", "-p", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", edits[first].before, last.after)
-	return last, string(out), err
 }

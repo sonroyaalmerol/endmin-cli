@@ -172,7 +172,7 @@ func TestUndoPutsBackWhatTheModelChangedAndTellsIt(t *testing.T) {
 	if !strings.Contains(question, "change   a.txt  +1 −1") || !strings.Contains(question, "delete   b.txt") {
 		t.Fatalf("question = %s", question)
 	}
-	f.desk.last(t, &f.desk.notices, "Undid the changes to 2 files")
+	f.desk.last(t, &f.desk.notices, "Undid the changes to 2 files. /redo")
 	if f.read("a.txt") != "mine\n" || f.read("b.txt") != "(none)" {
 		t.Fatalf("a = %q, b = %q", f.read("a.txt"), f.read("b.txt"))
 	}
@@ -195,7 +195,7 @@ func TestUndoPutsBackWhatTheModelChangedAndTellsIt(t *testing.T) {
 func TestUndoWaitsForTheTurnAndSaysWhenThereIsNothing(t *testing.T) {
 	f := newUndoFixture(t)
 	f.command(CmdUndo)
-	f.desk.last(t, &f.desk.notices, nothingUndo)
+	f.desk.last(t, &f.desk.notices, undoWords.nothing)
 	f.turn("work", func(call func(tool, args string)) {
 		f.command(CmdUndo)
 		f.desk.last(t, &f.desk.notices, "waits until the files are at rest")
@@ -205,7 +205,10 @@ func TestUndoWaitsForTheTurnAndSaysWhenThereIsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.command(CmdUndo)
-	f.desk.last(t, &f.desk.notices, "Every file changed since")
+	if question := f.desk.last(t, &f.desk.shown, "None of it can be put back"); !strings.Contains(question, "Left alone, as they changed since:\n  a.txt") {
+		t.Fatalf("question = %s", question)
+	}
+	f.desk.last(t, &f.desk.notices, "Skipped. /undo goes one message further")
 	if f.read("a.txt") != "the user's\n" {
 		t.Fatal("the user's change is gone")
 	}

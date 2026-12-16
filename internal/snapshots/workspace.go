@@ -1,0 +1,421 @@
+package snapshots
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
+)
+
+// maxRepos bounds the repositories within others that are looked into.
+const maxRepos = 64
+
+// Workspace is what a session works on: its directory and those added to it,
+// each with the repositories inside. It is safe for use by several goroutines.
+type Workspace struct {
+	agentDir string
+	env      []string
+
+	mu    sync.Mutex
+	top   string
+	repos []*Repo
+	found map[string]bool // directories that were looked at
+}
+
+// OpenWorkspace opens dirs, of which the first is the session's own.
+func OpenWorkspace(ctx context.Context, agentDir string, dirs []string, env []string) (*Workspace, error) {
+	w := &Workspace{agentDir: agentDir, env: env, found: map[string]bool{}}
+	for _, dir := range dirs {
+		dir = base.ResolveLenient(dir)
+		if base.Within(base.ResolveLenient(agentDir), dir) {
+			continue
+		}
+		if w.top == "" {
+			w.top = dir
+		}
+		repo, err := Open(ctx, agentDir, dir, env)
+		if errors.Is(err, ErrNoRepository) && !w.has(dir) {
+			repo, err = openPlain(ctx, agentDir, dir, env)
+		}
+		if err != nil {
+			if errors.Is(err, ErrNoRepository) {
+				continue
+			}
+			return nil, err
+		}
+		w.add(repo)
+	}
+	return w, nil
+}
+
+// has says whether dir is in a directory that is open already.
+func (w *Workspace) has(dir string) bool {
+	return slices.ContainsFunc(w.repos, func(r *Repo) bool { return base.Within(r.project.root, dir) })
+}
+
+func (w *Workspace) add(repo *Repo) {
+	if !w.found[repo.project.root] {
+		w.found[repo.project.root] = true
+		w.repos = append(w.repos, repo)
+	}
+}
+
+// enter opens the repository at dir, inside one that is open.
+func (w *Workspace) enter(ctx context.Context, dir string) (*Repo, error) {
+	if w.found[dir] || len(w.repos) >= maxRepos {
+		return nil, nil
+	}
+	repo, err := Open(ctx, w.agentDir, dir, w.env)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil || !base.Within(dir, repo.project.root) {
+		w.found[dir] = true // not a repository after all
+		return nil, nil
+	}
+	w.add(repo)
+	return repo, nil
+}
+
+// Window records what changes while a tool runs.
+type Window struct {
+	workspace *Workspace
+	parts     []windowPart
+	name      string // of the only file to look at, if the tool names one
+}
+
+type windowPart struct {
+	repo   *Repo
+	before state
+	head   head
+}
+
+// Begin opens a window on every file.
+func (w *Workspace) Begin(ctx context.Context) (*Window, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	window := &Window{workspace: w}
+	var errs []error
+	// Taking a repository may find more inside.
+	for i := 0; i < len(w.repos); i++ {
+		part, err := w.repos[i].begin(ctx)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, nested := range part.before.nested {
+			if _, err := w.enter(ctx, part.repo.path(nested)); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		window.parts = append(window.parts, part)
+	}
+	return window, errors.Join(errs...)
+}
+
+func (r *Repo) begin(ctx context.Context) (part windowPart, err error) {
+	unlock, err := r.lock()
+	if err != nil {
+		return part, err
+	}
+	defer base.JoinErr(&err, unlock)
+	part.repo = r
+	if part.before, err = r.take(ctx); err != nil {
+		return part, err
+	}
+	part.head, err = r.head(ctx)
+	return part, err
+}
+
+// BeginFile opens a window on one file, which is far cheaper and leaves out
+// what others change meanwhile. It returns nil for a file outside the
+// workspace.
+func (w *Workspace) BeginFile(ctx context.Context, path string) (window *Window, err error) {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(w.top, path)
+	}
+	// The file itself may be a link, which is what is recorded.
+	path = filepath.Join(base.ResolveLenient(filepath.Dir(path)), filepath.Base(path))
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.has(path) {
+		return nil, nil
+	}
+	for dir := filepath.Dir(path); w.has(dir) && !w.found[dir]; dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			if _, err := w.enter(ctx, dir); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
+	var repo *Repo
+	for _, r := range w.repos {
+		if base.Within(r.project.root, path) && (repo == nil || len(r.project.root) > len(repo.project.root)) {
+			repo = r
+		}
+	}
+	name, err := filepath.Rel(repo.project.root, path)
+	if err != nil || name == ".git" || strings.HasPrefix(name, ".git"+string(filepath.Separator)) {
+		return nil, err
+	}
+	name = filepath.ToSlash(name)
+	unlock, err := repo.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer base.JoinErr(&err, unlock)
+	tree, err := repo.touch(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return &Window{workspace: w, name: name, parts: []windowPart{{repo: repo, before: state{tree: tree}}}}, nil
+}
+
+// End closes the window and records what changed as edit, if anything did.
+func (window *Window) End(ctx context.Context, edit Edit) error {
+	if window == nil {
+		return nil
+	}
+	window.workspace.mu.Lock()
+	defer window.workspace.mu.Unlock()
+	var errs []error
+	for _, part := range window.parts {
+		errs = append(errs, part.end(ctx, window.name, edit))
+	}
+	return errors.Join(errs...)
+}
+
+func (p windowPart) end(ctx context.Context, name string, edit Edit) (err error) {
+	unlock, err := p.repo.lock()
+	if err != nil {
+		return err
+	}
+	defer base.JoinErr(&err, unlock)
+	if name != "" {
+		after, err := p.repo.touch(ctx, name)
+		if err != nil {
+			return err
+		}
+		return p.repo.record(ctx, p.before.tree, after, edit)
+	}
+	after, err := p.repo.take(ctx)
+	if err != nil {
+		return err
+	}
+	for file, was := range p.before.skipped {
+		if after.skipped[file] != was {
+			edit.Uncovered = append(edit.Uncovered, file)
+		}
+	}
+	for file := range after.skipped {
+		if _, known := p.before.skipped[file]; !known {
+			edit.Uncovered = append(edit.Uncovered, file)
+		}
+	}
+	slices.Sort(edit.Uncovered)
+	if edit.Head, err = p.repo.moved(ctx, p.head); err != nil {
+		return err
+	}
+	return p.repo.record(ctx, p.before.tree, after.tree, edit)
+}
+
+// Plan is what undoing, or redoing, the edits for one request would do.
+type Plan struct {
+	Edit Edit
+	// Changes are the files it puts back, Kept those it leaves alone because
+	// they changed since, and Uncovered those too large to be recorded.
+	Changes   []Change
+	Kept      []string
+	Uncovered []string
+	// Commits are those it can take back as well, or put back, and Notes say
+	// what stays of what was done to the repositories.
+	Commits []string
+	Notes   []string
+
+	parts []*part
+}
+
+// Undo plans to take back the changes for the latest request that made some.
+// Nothing happens until Apply.
+func (w *Workspace) Undo(ctx context.Context) (Plan, error) { return w.plan(ctx, false) }
+
+// Redo plans to bring back what was undone last.
+func (w *Workspace) Redo(ctx context.Context) (Plan, error) { return w.plan(ctx, true) }
+
+// latest are the edits for the request of the latest edit under prefix, by
+// repository, each oldest first.
+func (w *Workspace) latest(ctx context.Context, prefix string) (last Edit, edits map[*Repo][]Edit, err error) {
+	all := map[*Repo][]Edit{}
+	var errs []error
+	for _, repo := range w.repos {
+		list, err := repo.list(ctx, prefix)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		all[repo] = list
+		for _, edit := range list {
+			// The latest is undone first, the one undone last redone first.
+			if last.ref == "" || edit.At.After(last.At) == (prefix == editsRef) {
+				last = edit
+			}
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return Edit{}, nil, err
+	}
+	if last.ref == "" {
+		return Edit{}, nil, ErrNothing
+	}
+	for repo, list := range all {
+		list = slices.DeleteFunc(list, func(e Edit) bool { return e.Request != last.Request })
+		if len(list) == 0 {
+			delete(all, repo)
+			continue
+		}
+		all[repo] = list
+	}
+	return last, all, nil
+}
+
+func (w *Workspace) plan(ctx context.Context, redo bool) (Plan, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	prefix := editsRef
+	if redo {
+		prefix = undoneRef
+	}
+	last, edits, err := w.latest(ctx, prefix)
+	if err != nil {
+		return Plan{}, err
+	}
+	plan := Plan{Edit: last}
+	for _, repo := range w.repos {
+		list, ok := edits[repo]
+		if !ok {
+			continue
+		}
+		if !redo {
+			slices.Reverse(list)
+		}
+		part, err := repo.planLocked(ctx, list, redo)
+		if err != nil {
+			return Plan{}, err
+		}
+		plan.parts = append(plan.parts, part)
+		for _, change := range part.changes {
+			change.Path = w.show(repo, change.Path)
+			plan.Changes = append(plan.Changes, change)
+		}
+		for _, name := range part.kept {
+			plan.Kept = append(plan.Kept, w.show(repo, name))
+		}
+		for _, edit := range list {
+			for _, name := range edit.Uncovered {
+				plan.Uncovered = append(plan.Uncovered, w.show(repo, name))
+			}
+		}
+		plan.Commits = append(plan.Commits, part.commits...)
+		if part.why != "" {
+			plan.Notes = append(plan.Notes, part.why)
+		}
+	}
+	slices.Sort(plan.Uncovered)
+	plan.Uncovered = slices.Compact(plan.Uncovered)
+	return plan, nil
+}
+
+func (r *Repo) planLocked(ctx context.Context, edits []Edit, redo bool) (p *part, err error) {
+	unlock, err := r.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer base.JoinErr(&err, unlock)
+	return r.plan(ctx, edits, redo)
+}
+
+// show is a file of repo as the user knows it.
+func (w *Workspace) show(repo *Repo, name string) string {
+	path := repo.path(name)
+	if rel, err := filepath.Rel(w.top, path); err == nil && base.Within(w.top, path) {
+		return filepath.ToSlash(rel)
+	}
+	return path
+}
+
+// Apply carries out a plan, with its commits if those are wanted. It checks
+// every file first and does nothing when one changed since the plan was made.
+func (w *Workspace) Apply(ctx context.Context, plan Plan, commits bool) (err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, part := range plan.parts {
+		unlock, err := part.repo.lock()
+		if err != nil {
+			return err
+		}
+		defer base.JoinErr(&err, unlock)
+	}
+	for _, check := range []bool{true, false} {
+		for _, part := range plan.parts {
+			if err := part.write(ctx, check); err != nil {
+				return err
+			}
+		}
+	}
+	var errs []error
+	for _, part := range plan.parts {
+		if commits && len(part.commits) > 0 {
+			errs = append(errs, part.repo.moveBack(ctx, part.move, part.redo))
+		}
+		errs = append(errs, part.done(ctx))
+	}
+	return errors.Join(errs...)
+}
+
+// Diff is the text of what was changed for the latest request, as git diff
+// shows it.
+func (w *Workspace) Diff(ctx context.Context) (Edit, string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	last, edits, err := w.latest(ctx, editsRef)
+	if err != nil {
+		return Edit{}, "", err
+	}
+	type piece struct {
+		at   time.Time
+		text string
+	}
+	var pieces []piece
+	for repo, list := range edits {
+		prefix := w.show(repo, "")
+		if prefix != "" && prefix != "." {
+			prefix = strings.TrimSuffix(prefix, "/") + "/"
+		} else {
+			prefix = ""
+		}
+		// Edits that follow on each other are one already; between others
+		// the user changed something.
+		for _, edit := range list {
+			out, err := repo.git(ctx, nil, "diff-tree", "-r", "-p", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames",
+				"--src-prefix=a/"+prefix, "--dst-prefix=b/"+prefix, edit.before, edit.after)
+			if err != nil {
+				return Edit{}, "", err
+			}
+			pieces = append(pieces, piece{edit.At, string(out)})
+		}
+	}
+	slices.SortStableFunc(pieces, func(a, b piece) int { return cmp.Compare(a.at.UnixNano(), b.at.UnixNano()) })
+	var diff base.TextBuffer
+	for _, p := range pieces {
+		diff.Add(p.text)
+	}
+	return last, diff.String(), nil
+}

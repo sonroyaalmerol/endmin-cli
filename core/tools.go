@@ -544,14 +544,12 @@ func (b *bridgeHandler) callWorkspace(ctx context.Context, name string, args jso
 			return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 		}
 	}
-	if mayChangeFiles(name) {
-		host.beforeChange(ctx)
-	}
 	// Placeholders in what it writes become values again here.
 	params, err = llm.RestoreArgs(host.toModel, set.root, name, params)
 	if err != nil {
 		return coding.MCPResult{IsError: true, Text: err.Error()}, nil
 	}
+	defer host.watchChanges(ctx, name, params)()
 	text, images, err := tool.Call(ctx, params)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {

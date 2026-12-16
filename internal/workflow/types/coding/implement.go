@@ -84,6 +84,9 @@ func RunImplementer(ctx context.Context, runner Runner, cfg WorkerConfig, client
 	}
 	switch b.Kind() {
 	case agent.KindACP:
+		if cfg.Watch != nil {
+			defer cfg.Watch(ctx, "", nil)()
+		}
 		return runACPImplementer(ctx, b, ref, cfg.ToModel, in)
 	default:
 		return runLoopImplementer(ctx, cfg, client, ref, in)
@@ -207,6 +210,7 @@ func runLoopImplementer(ctx context.Context, cfg WorkerConfig, client *llm.Clien
 		Tools:        tools,
 		Builtins:     ImplementerBuiltins,
 		Gate:         llm.AllowAll,
+		Watch:        cfg.Watch,
 		Env:          cfg.Env,
 		ShellGuard:   cfg.Models.ShellGuardConfig().Mode,
 		MaxTurns:     llm.DefaultMaxTurns,

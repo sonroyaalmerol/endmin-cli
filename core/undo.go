@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -22,21 +23,38 @@ const (
 	CmdChanges = "changes"
 )
 
+// changeWords are what /undo and /redo say.
+type changeWords struct {
+	title, files, commits, both, empty, nothing string
+}
+
+var (
+	undoWords = changeWords{
+		title:   "Undo what was changed for “%s” (%s)?",
+		files:   "Undo the changes to the files",
+		commits: "Take back the commits, and keep the files as they are",
+		both:    "Undo the changes to the files and the commits",
+		empty:   "None of it can be put back safely.",
+		nothing: "There are no changes to undo in this project.",
+	}
+	redoWords = changeWords{
+		title:   "Bring back what was undone for “%s” (%s)?",
+		files:   "Bring back the changes to the files",
+		commits: "Bring back the commits",
+		both:    "Bring back the changes to the files and the commits",
+		empty:   "None of it can be brought back safely.",
+		nothing: "There is nothing to bring back: nothing was undone, or a model changed files since.",
+	}
+)
+
 const (
-	undoTitleFmt    = "Undo what was changed for “%s” (%s)?\n\n%s"
-	redoTitleFmt    = "Bring back what was undone for “%s” (%s)?\n\n%s"
-	undoYes         = "Undo these changes"
-	redoYes         = "Bring them back"
-	changesNo       = "Leave the files as they are"
-	keptFmt         = "\n\nLeft alone, as they changed since:\n%s"
-	allKeptFmt      = "Every file changed since, so there is nothing to put back safely:\n%s"
-	nothingUndo     = "There are no changes to undo in this project."
-	nothingRedo     = "There is nothing to bring back: nothing was undone, or files were changed since."
-	nothingChanges  = "No changes by a model are recorded in this project."
-	noRepositoryFmt = "/%s needs the project to be in a Git repository."
-	undoBusyFmt     = "/%s waits until the files are at rest: stop the turn first, or let it finish."
-	undoChangedFmt  = "A file changed while the question was open, so nothing was done. Run /%s again. (%w)"
-	undoNoteFmt     = "[The user ran /%s, which %s these files: %s. Read them again before you rely on what you know of them, and do not repeat undone work unless asked.]\n\n"
+	changesNo      = "Leave everything as it is"
+	changesSkip    = "Skip it, so that the next time goes one message further"
+	nothingChanges = "No changes by a model are recorded in this project."
+	notRecordedFmt = "/%s: the project's files could not be recorded; the log says why"
+	undoBusyFmt    = "/%s waits until the files are at rest: stop the turn first, or let it finish."
+	undoChangedFmt = "a file changed while the question was open, so nothing was done; run /%s again (%w)"
+	undoNoteFmt    = "[The user ran /%s, which %s. Read the files again before you rely on what you know of them, and do not repeat undone work unless asked.]\n\n"
 
 	shownChanges   = 12
 	requestClip    = 60
@@ -49,119 +67,99 @@ type request struct{ id, text string }
 
 func (h *Host) setRequest(text string) { h.lastRequest.Store(&request{id: h.NewID(), text: text}) }
 
-// changeLog records what each turn changes in the project, for /undo. A turn
-// starts without waiting for the snapshot; the first call that may change a
-// file does.
+// changeLog records what models change, for /undo.
 type changeLog struct {
-	mu   sync.Mutex
-	turn *turnChanges
+	open      sync.Once
+	workspace *snapshots.Workspace // nil when it cannot be recorded
+	prepare   sync.Once
 
-	// asking is set while a question about changes is on screen.
+	// asking is held while a question about changes is on screen.
 	asking sync.Mutex
+
+	mu sync.Mutex
 	// note tells the model at its next turn what the user undid.
 	note string
 }
 
-type turnChanges struct {
-	edit   snapshots.Edit
-	ready  chan struct{}
-	repo   *snapshots.Repo // nil when the project cannot be recorded
-	before string
-	used   bool
+// recorded is the session's workspace as /undo knows it, opened once.
+func (h *Host) recorded(ctx context.Context) *snapshots.Workspace {
+	h.changes.open.Do(func() {
+		dirs := append([]string{h.opts.Cwd}, h.opts.AddDirs...)
+		workspace, err := snapshots.OpenWorkspace(context.WithoutCancel(ctx), h.opts.AgentDir, dirs, h.opts.Env)
+		if err != nil {
+			h.log.Warn("undo: open the snapshots", "error", err)
+			return
+		}
+		h.changes.workspace = workspace
+	})
+	return h.changes.workspace
 }
 
-func mayChangeFiles(tool string) bool {
-	switch tool {
-	case llm.EditFileToolName, llm.WriteToolName, llm.BashToolName, llm.GoCheckToolName,
-		coding.ToolImplementWorkerName, coding.ToolRefineWorkerName, coding.ToolWorkflowCheck:
-		return true
-	}
-	return false
-}
-
-// beginChanges starts the snapshot a turn is compared with.
-func (h *Host) beginChanges(ctx context.Context) {
+// prepareChanges takes the first snapshot of the session, which reads every
+// file, beside its first turn. The first change waits for it.
+func (h *Host) prepareChanges(ctx context.Context) {
 	// A workflow without file tools, such as ops, changes no project.
 	if !h.toolKnown(llm.EditToolName) {
 		return
 	}
-	turn := &turnChanges{edit: snapshots.Edit{Request: h.SessionID(), At: time.Now()}, ready: make(chan struct{})}
-	if asked := h.lastRequest.Load(); asked != nil {
-		turn.edit.Request, turn.edit.Text = asked.id, base.Clip(asked.text, 200)
-	}
-	if !h.spawn(func() {
-		defer close(turn.ready)
-		repo, err := snapshots.Open(ctx, h.opts.AgentDir, h.opts.Cwd, h.opts.Env)
-		if err == nil {
-			turn.before, err = repo.Take(ctx)
-		}
-		if err != nil {
-			if !errors.Is(err, snapshots.ErrNoRepository) && ctx.Err() == nil {
-				h.log.Warn("undo: record the project", "error", err)
+	h.changes.prepare.Do(func() {
+		h.spawn(func() {
+			if workspace := h.recorded(ctx); workspace != nil {
+				if _, err := workspace.Begin(ctx); err != nil && ctx.Err() == nil {
+					h.log.Warn("undo: record the project", "error", err)
+				}
 			}
-			return
-		}
-		turn.repo = repo
-	}) {
-		return
-	}
-	h.changes.mu.Lock()
-	h.changes.turn = turn
-	h.changes.mu.Unlock()
+		})
+	})
 }
 
-// beforeChange waits until the files as they were are recorded.
-func (h *Host) beforeChange(ctx context.Context) {
-	h.changes.mu.Lock()
-	turn := h.changes.turn
-	if turn != nil {
-		turn.used = true
+// watchChanges records what a tool changes: it is called before the tool runs
+// and what it returns after. Only what happens in between counts as the
+// model's. No name stands for an agent that uses tools of its own.
+func (h *Host) watchChanges(ctx context.Context, tool string, args json.RawMessage) (done func()) {
+	file := ""
+	switch tool {
+	case llm.EditFileToolName, llm.EditToolName, llm.WriteToolName:
+		var named struct {
+			Path string `json:"path"`
+		}
+		if err := base.Unmarshal(args, &named); err != nil || strings.TrimSpace(named.Path) == "" {
+			return func() {}
+		}
+		file = named.Path
+	case "", llm.BashToolName, llm.GoCheckToolName, coding.ToolWorkflowCheck:
+	default:
+		return func() {}
 	}
-	h.changes.mu.Unlock()
-	if turn == nil {
-		return
-	}
-	notice := time.NewTimer(snapshotNotice)
+	notice := time.AfterFunc(snapshotNotice, func() {
+		h.Notify(LevelInfo, "Recording the project's files for /"+CmdUndo+"; only the first time takes this long.")
+	})
 	defer notice.Stop()
-	for {
-		select {
-		case <-turn.ready:
-			return
-		case <-notice.C:
-			h.Notify(LevelInfo, "Recording the project's files for /"+CmdUndo+"; only the first time takes this long.")
-		case <-ctx.Done():
-			return
+	workspace := h.recorded(ctx)
+	if workspace == nil {
+		return func() {}
+	}
+	var window *snapshots.Window
+	var err error
+	if file != "" {
+		window, err = workspace.BeginFile(ctx, file)
+	} else {
+		window, err = workspace.Begin(ctx)
+	}
+	if err != nil && ctx.Err() == nil {
+		h.log.Warn("undo: record the files before a change", "tool", tool, "error", err)
+	}
+	return func() {
+		edit := snapshots.Edit{Request: h.SessionID(), At: time.Now()}
+		if asked := h.lastRequest.Load(); asked != nil {
+			edit.Request, edit.Text = asked.id, base.Clip(asked.text, 200)
 		}
-	}
-}
-
-// finishChanges records what the turn changed, if it may have.
-func (h *Host) finishChanges(ctx context.Context) {
-	h.changes.mu.Lock()
-	turn := h.changes.turn
-	h.changes.turn = nil
-	used := turn != nil && turn.used
-	h.changes.mu.Unlock()
-	if !used {
-		return
-	}
-	// A turn that was cancelled changed files as well.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
-	defer cancel()
-	select {
-	case <-turn.ready:
-	case <-ctx.Done():
-		return
-	}
-	if turn.repo == nil {
-		return
-	}
-	after, err := turn.repo.Take(ctx)
-	if err == nil {
-		_, err = turn.repo.Record(ctx, turn.before, after, turn.edit)
-	}
-	if err != nil {
-		h.log.Warn("undo: record the changes of a turn", "error", err)
+		// A call that was cancelled changed files as well.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+		defer cancel()
+		if err := window.End(ctx, edit); err != nil {
+			h.log.Warn("undo: record a change", "tool", tool, "error", err)
+		}
 	}
 }
 
@@ -188,23 +186,19 @@ func (h *Host) requestChange(name string) {
 			return
 		}
 		defer h.changes.asking.Unlock()
-		err := h.answerChange(h.driverCtx, name)
-		switch {
-		case errors.Is(err, snapshots.ErrNoRepository):
-			h.Notify(LevelWarning, fmt.Sprintf(noRepositoryFmt, name))
-		case err != nil && h.driverCtx.Err() == nil:
+		if err := h.answerChange(h.driverCtx, name); err != nil && h.driverCtx.Err() == nil {
 			h.emitError(h.SessionID(), err.Error())
 		}
 	})
 }
 
 func (h *Host) answerChange(ctx context.Context, name string) error {
-	repo, err := snapshots.Open(ctx, h.opts.AgentDir, h.opts.Cwd, h.opts.Env)
-	if err != nil {
-		return err
+	workspace := h.recorded(ctx)
+	if workspace == nil {
+		return fmt.Errorf(notRecordedFmt, name)
 	}
 	if name == CmdChanges {
-		edit, diff, err := repo.Diff(ctx)
+		edit, diff, err := workspace.Diff(ctx)
 		if errors.Is(err, snapshots.ErrNothing) {
 			h.Notify(LevelInfo, nothingChanges)
 			return nil
@@ -219,75 +213,117 @@ func (h *Host) answerChange(ctx context.Context, name string) error {
 		h.Notify(LevelWarning, fmt.Sprintf(undoBusyFmt, name))
 		return nil
 	}
-	plan, err := h.askChange(ctx, repo, name)
+	plan, commits, err := h.askChange(ctx, workspace, name)
 	if err != nil || plan == nil {
 		return err
 	}
 	// Between turns, so that no model works on the files meanwhile.
 	h.enqueue(queueItem{do: func(ctx context.Context) error {
-		if err := repo.Apply(ctx, *plan); err != nil {
+		if err := workspace.Apply(ctx, *plan, commits); err != nil {
 			return fmt.Errorf(undoChangedFmt, name, err)
 		}
-		h.changed(name, plan)
+		h.changed(name, plan, commits)
 		return nil
 	}})
 	return nil
 }
 
 // askChange plans the undo or redo and has the user agree to it; nil when
-// there is nothing to do or they do not.
-func (h *Host) askChange(ctx context.Context, repo *snapshots.Repo, name string) (*snapshots.Plan, error) {
-	planned, titleFmt, yes, nothing := repo.Undo, undoTitleFmt, undoYes, nothingUndo
+// there is nothing to do or they do not. commits says whether to move those.
+func (h *Host) askChange(ctx context.Context, workspace *snapshots.Workspace, name string) (plan *snapshots.Plan, commits bool, err error) {
+	planned, words := workspace.Undo, undoWords
 	if name == CmdRedo {
-		planned, titleFmt, yes, nothing = repo.Redo, redoTitleFmt, redoYes, nothingRedo
+		planned, words = workspace.Redo, redoWords
 	}
-	plan, err := planned(ctx)
+	made, err := planned(ctx)
 	if errors.Is(err, snapshots.ErrNothing) {
-		h.Notify(LevelInfo, nothing)
-		return nil, nil
+		h.Notify(LevelInfo, words.nothing)
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if len(plan.Changes) == 0 && len(plan.Kept) > 0 {
-		h.Notify(LevelWarning, fmt.Sprintf(allKeptFmt, listed(plan.Kept)))
-		return nil, nil
+	files, moves := len(made.Changes) > 0, len(made.Commits) > 0
+	if !h.HasUI() {
+		return &made, false, nil
 	}
-	if !h.HasUI() || len(plan.Changes) == 0 {
-		return &plan, nil
+	var about []string
+	options := []string{words.files, changesNo}
+	switch {
+	case files && moves:
+		options = []string{words.both, words.files, changesNo}
+	case moves:
+		options = []string{words.commits, changesNo}
+	case !files:
+		// It stands in the way of what came before it.
+		options = []string{changesSkip, changesNo}
+		about = append(about, words.empty)
 	}
-	lines := describeChanges(plan.Changes)
-	title := fmt.Sprintf(titleFmt, requestName(plan.Edit), ago(time.Since(plan.Edit.At)), listed(lines))
-	if len(plan.Kept) > 0 {
-		title += fmt.Sprintf(keptFmt, listed(plan.Kept))
+	if files {
+		about = append(about, listed(describeChanges(made.Changes)))
 	}
-	answer, ok := h.Select(ctx, title, []string{yes, changesNo})
-	if !ok || answer != yes {
-		return nil, nil
+	if moves {
+		about = append(about, "Commits by the model:\n"+listed(indented(made.Commits)))
 	}
-	return &plan, nil
+	if len(made.Kept) > 0 {
+		about = append(about, "Left alone, as they changed since:\n"+listed(indented(made.Kept)))
+	}
+	if len(made.Uncovered) > 0 {
+		about = append(about, "Changed as well, but too large to be recorded, so they stay:\n"+listed(indented(made.Uncovered)))
+	}
+	for _, note := range made.Notes {
+		about = append(about, "Note: "+note+".")
+	}
+	title := fmt.Sprintf(words.title, requestName(made.Edit), ago(time.Since(made.Edit.At))) + "\n\n" + strings.Join(about, "\n\n")
+	answer, ok := h.Select(ctx, title, options)
+	if !ok || answer == changesNo || !slices.Contains(options, answer) {
+		return nil, false, nil
+	}
+	return &made, answer == words.both || answer == words.commits, nil
 }
 
 // changed tells the user, and at its next turn the model, what was done.
-func (h *Host) changed(name string, plan *snapshots.Plan) {
+func (h *Host) changed(name string, plan *snapshots.Plan, commits bool) {
 	paths := make([]string, len(plan.Changes))
 	for i, change := range plan.Changes {
 		paths[i] = change.Path
 	}
-	done, again, what := "Undid the changes to", CmdRedo, "put back"
+	done, again, what := "Undid", CmdRedo, "put back these files"
 	if name == CmdRedo {
-		done, again, what = "Brought back the changes to", CmdUndo, "changed again"
+		done, again, what = "Brought back", CmdUndo, "changed these files again"
 	}
-	h.Notify("success", fmt.Sprintf("%s %s. /%s reverses this.", done, countFiles(len(paths)), again))
-	if len(paths) == 0 {
+	var did, told []string
+	if len(paths) > 0 {
+		did = append(did, "the changes to "+count(len(paths), "file"))
+		told = append(told, what+": "+strings.Join(shortened(paths), ", "))
+	}
+	if commits {
+		did = append(did, count(len(plan.Commits), "commit"))
+		told = append(told, done+" these commits: "+strings.Join(shortened(plan.Commits), "; "))
+	}
+	if len(did) == 0 {
+		h.Notify(LevelInfo, "Skipped. /"+name+" goes one message further now.")
 		return
 	}
-	if len(paths) > shownChanges {
-		paths = append(slices.Clone(paths[:shownChanges]), fmt.Sprintf("and %d more", len(paths)-shownChanges))
-	}
+	h.Notify("success", fmt.Sprintf("%s %s. /%s reverses this.", done, strings.Join(did, " and "), again))
 	h.changes.mu.Lock()
-	h.changes.note += fmt.Sprintf(undoNoteFmt, name, what, strings.Join(paths, ", "))
+	h.changes.note += fmt.Sprintf(undoNoteFmt, name, strings.Join(told, ", and "))
 	h.changes.mu.Unlock()
+}
+
+func shortened(items []string) []string {
+	if len(items) <= shownChanges {
+		return items
+	}
+	return append(slices.Clone(items[:shownChanges]), fmt.Sprintf("and %d more", len(items)-shownChanges))
+}
+
+func indented(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		out[i] = "  " + line
+	}
+	return out
 }
 
 func requestName(edit snapshots.Edit) string {
@@ -322,11 +358,11 @@ func listed(lines []string) string {
 	return fmt.Sprintf("%s\n  … and %d more", strings.Join(lines[:shownChanges], "\n"), len(lines)-shownChanges)
 }
 
-func countFiles(n int) string {
+func count(n int, what string) string {
 	if n == 1 {
-		return "1 file"
+		return "1 " + what
 	}
-	return fmt.Sprintf("%d files", n)
+	return fmt.Sprintf("%d %ss", n, what)
 }
 
 func ago(d time.Duration) string {
