@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -15,11 +16,12 @@ import (
 // the others (adapter.Lending), and every handing over carries what the
 // session knows: the project, and what its workflow did (adapter.Handover).
 
-// crossed gives every type the tools the others lend.
-func crossed(types []Type) []Type {
+// crossed gives every type the tools the others lend, and the shared ones
+// that belong to no workflow.
+func crossed(types []Type, shared ...adapter.Lending) []Type {
 	out := make([]Type, len(types))
 	for i, t := range types {
-		var lent []adapter.Lending
+		lent := slices.Clone(shared)
 		for _, other := range types {
 			if other.Name != t.Name && other.Lends != nil {
 				lent = append(lent, *other.Lends)

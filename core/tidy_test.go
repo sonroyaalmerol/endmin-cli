@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/rfc"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfcs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -74,5 +76,36 @@ func TestTidyAsksAgyToDeleteOnlyUnusedSessions(t *testing.T) {
 	}
 	if err := c.tidyWhenDue(t.Context(), now.Add(25*time.Hour)); err != nil || len(runner.calls) != 2 {
 		t.Fatalf("did not tidy the next day: %q, %v", runner.calls, err)
+	}
+}
+
+func TestTidyRemovesRFCsNoOneReadsForAMonth(t *testing.T) {
+	dir := t.TempDir()
+	c, err := New(WithAgentDir(dir), WithHome(t.TempDir()), WithRunner(&agyRecorder{}), WithLogger(slog.New(slog.DiscardHandler)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := rfc.TextDir(rfcs.Dir(dir))
+	if err := os.MkdirAll(texts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for name, at := range map[string]time.Time{"rfc2616.txt": now.Add(-31 * 24 * time.Hour), "rfc9110.txt": now.Add(-time.Hour)} {
+		path := filepath.Join(texts, name)
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.tidy(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(texts, "rfc2616.txt")); err == nil {
+		t.Error("an RFC no one read for a month stayed")
+	}
+	if _, err := os.Stat(filepath.Join(texts, "rfc9110.txt")); err != nil {
+		t.Errorf("an RFC read an hour ago went: %v", err)
 	}
 }

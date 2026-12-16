@@ -13,6 +13,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/spec"
 	"github.com/sonroyaalmerol/endmin-cli/internal/testkit"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
+	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/tools/rfcs"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/ops"
 )
@@ -34,8 +35,13 @@ func TestEveryWorkflowBorrowsWhatTheOthersLend(t *testing.T) {
 		for _, tool := range typ.Describe(spec.ModelConfig{}).Tools {
 			names = append(names, tool.Name)
 		}
-		if !slices.Contains(names, borrowed) || !slices.Contains(typ.Tools, borrowed) {
-			t.Errorf("%s offers %v, without %s", name, names, borrowed)
+		for _, want := range []string{borrowed, rfcs.Name} {
+			if !slices.Contains(names, want) || !slices.Contains(typ.Tools, want) {
+				t.Errorf("%s offers %v, without %s", name, names, want)
+			}
+		}
+		if !strings.Contains(typ.Prompt, "rfc tool") {
+			t.Errorf("the %s model is not told about the rfc tool", name)
 		}
 		if !strings.Contains(typ.Prompt, borrowed) || !strings.Contains(typ.Description, "from here too") {
 			t.Errorf("the %s model and the router are not told about %s", name, borrowed)

@@ -1,0 +1,629 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rfc-index xmlns="https://www.rfc-editor.org/rfc-index" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://www.rfc-editor.org/rfc-index https://www.rfc-editor.org/rfc-index.xsd">
+  
+  <bcp-entry>
+    <doc-id>BCP14</doc-id>
+    <is-also>
+      <doc-id>RFC2119</doc-id>
+      <doc-id>RFC8174</doc-id>
+    </is-also>
+  </bcp-entry>
+  <rfc-not-issued-entry>
+    <doc-id>RFC14</doc-id>
+  </rfc-not-issued-entry>
+  <rfc-entry>
+    <doc-id>RFC2119</doc-id>
+    <title>Key words for use in RFCs to Indicate Requirement Levels</title>
+    <author>
+      <name>S. Bradner</name>
+    </author>
+    <date>
+      <month>March</month>
+      <year>1997</year>
+    </date>
+    <format>
+      <file-format>TXT</file-format>
+      <file-format>HTML</file-format>
+    </format>
+    <page-count>3</page-count>
+    <keywords>
+      <kw>Standards</kw>
+      <kw>Track</kw>
+      <kw>Documents</kw>
+    </keywords>
+    <abstract>
+      <p>In many standards track documents several words are used to signify the requirements in the specification.  These words are often capitalized.  This document defines these words as they should be interpreted in IETF documents.  This document specifies an Internet Best Current Practices for the Internet Community, and requests discussion and suggestions for improvements.</p>
+    </abstract>
+    <draft>draft-bradner-key-words-02</draft>
+    <is-also>
+      <doc-id>BCP14</doc-id>
+    </is-also>
+    <updated-by>
+      <doc-id>RFC8174</doc-id>
+    </updated-by>
+    <current-status>BEST CURRENT PRACTICE</current-status>
+    <publication-status>BEST CURRENT PRACTICE</publication-status>
+    <stream>IETF</stream>
+    <wg_acronym>NON WORKING GROUP</wg_acronym>
+    <errata-url>https://www.rfc-editor.org/errata/rfc2119</errata-url>
+    <doi>10.17487/RFC2119</doi>
+  </rfc-entry>
+  <rfc-entry>
+    <doc-id>RFC2616</doc-id>
+    <title>Hypertext Transfer Protocol -- HTTP/1.1</title>
+    <author>
+      <name>R. Fielding</name>
+    </author>
+    <author>
+      <name>J. Gettys</name>
+    </author>
+    <author>
+      <name>J. Mogul</name>
+    </author>
+    <author>
+      <name>H. Frystyk</name>
+    </author>
+    <author>
+      <name>L. Masinter</name>
+    </author>
+    <author>
+      <name>P. Leach</name>
+    </author>
+    <author>
+      <name>T. Berners-Lee</name>
+    </author>
+    <date>
+      <month>June</month>
+      <year>1999</year>
+    </date>
+    <format>
+      <file-format>TXT</file-format>
+      <file-format>PS</file-format>
+      <file-format>PDF</file-format>
+      <file-format>HTML</file-format>
+    </format>
+    <page-count>176</page-count>
+    <keywords>
+      <kw>HTTP</kw>
+      <kw>Hypertext Transfer Protocol</kw>
+      <kw>World Wide Web</kw>
+      <kw>WWW</kw>
+      <kw>hypermedia</kw>
+    </keywords>
+    <abstract>
+      <p>HTTP has been in use by the World-Wide Web global information initiative since 1990.  This specification defines the protocol referred to as "HTTP/1.1", and is an update to RFC 2068. [STANDARDS-TRACK]</p>
+    </abstract>
+    <draft>draft-ietf-http-v11-spec-rev-06</draft>
+    <obsoletes>
+      <doc-id>RFC2068</doc-id>
+    </obsoletes>
+    <obsoleted-by>
+      <doc-id>RFC7230</doc-id>
+      <doc-id>RFC7231</doc-id>
+      <doc-id>RFC7232</doc-id>
+      <doc-id>RFC7233</doc-id>
+      <doc-id>RFC7234</doc-id>
+      <doc-id>RFC7235</doc-id>
+    </obsoleted-by>
+    <updated-by>
+      <doc-id>RFC2817</doc-id>
+      <doc-id>RFC5785</doc-id>
+      <doc-id>RFC6266</doc-id>
+      <doc-id>RFC6585</doc-id>
+    </updated-by>
+    <current-status>DRAFT STANDARD</current-status>
+    <publication-status>DRAFT STANDARD</publication-status>
+    <stream>IETF</stream>
+    <area>app</area>
+    <wg_acronym>http</wg_acronym>
+    <errata-url>https://www.rfc-editor.org/errata/rfc2616</errata-url>
+    <doi>10.17487/RFC2616</doi>
+  </rfc-entry>
+  <rfc-entry>
+    <doc-id>RFC4627</doc-id>
+    <title>The application/json Media Type for JavaScript Object Notation (JSON)</title>
+    <author>
+      <name>D. Crockford</name>
+    </author>
+    <date>
+      <month>July</month>
+      <year>2006</year>
+    </date>
+    <format>
+      <file-format>TXT</file-format>
+      <file-format>HTML</file-format>
+    </format>
+    <page-count>10</page-count>
+    <keywords>
+      <kw>data interchange format</kw>
+      <kw>ECMAScript Programming Language Standard</kw>
+    </keywords>
+    <abstract>
+      <p>JavaScript Object Notation (JSON) is a lightweight, text-based, language-independent data interchange format.  It was derived from the ECMAScript Programming Language Standard.  JSON defines a small set of formatting rules for the portable representation of structured data.  This memo provides information for the Internet community.</p>
+    </abstract>
+    <draft>draft-crockford-jsonorg-json-04</draft>
+    <obsoleted-by>
+      <doc-id>RFC7159</doc-id>
+    </obsoleted-by>
+    <current-status>INFORMATIONAL</current-status>
+    <publication-status>INFORMATIONAL</publication-status>
+    <stream>IETF</stream>
+    <wg_acronym>NON WORKING GROUP</wg_acronym>
+    <errata-url>https://www.rfc-editor.org/errata/rfc4627</errata-url>
+    <doi>10.17487/RFC4627</doi>
+  </rfc-entry>
+  <rfc-entry>
+    <doc-id>RFC7158</doc-id>
+    <title>The JavaScript Object Notation (JSON) Data Interchange Format</title>
+    <author>
+      <name>T. Bray</name>
+      <title>Editor</title>
+    </author>
+    <date>
+      <month>March</month>
+      <year>2014</year>
+    </date>
+    <format>
+      <file-format>TXT</file-format>
+      <file-format>HTML</file-format>
+    </format>
+    <page-count>16</page-count>
+    <abstract>
+      <p>JavaScript Object Notation (JSON) is a lightweight, text-based, language-independent data interchange format. It was derived from the ECMAScript Programming Language Standard. JSON defines a small set of formatting rules for the portable representation of structured data.</p>
+      <p>This document removes inconsistencies with other specifications of JSON, repairs specification errors, and offers experience-based interoperability guidance.</p>
+    </abstract>
+    <draft>draft-ietf-json-rfc4627bis-10</draft>
+    <obsoleted-by>
+      <doc-id>RFC7159</doc-id>
+    </obsoleted-by>
+    <current-status>PROPOSED STANDARD</current-status>
+    <publication-status>PROPOSED STANDARD</publication-status>
+    <stream>IETF</stream>
+    <area>app</area>
+    <wg_acronym>json</wg_acronym>
+    <doi>10.17487/RFC7158</doi>
+  </rfc-entry>
+  <rfc-entry>
+    <doc-id>RFC7159</doc-id>
+    <title>The JavaScript Object Notation (JSON) Data Interchange Format</title>
+    <author>
+      <name>T. Bray</name>
+      <title>Editor</title>
+    </author>
+    <date>
+      <month>March</month>
+      <year>2014</year>
+    </date>
+    <format>
+      <file-format>TXT</file-format>
+      <file-format>HTML</file-format>
+    </format>
+    <page-count>16</page-count>
+    <abstract>
+      <p>JavaScript Object Notation (JSON) is a lightweight, text-based, language-independent data interchange format. It was derived from the ECMAScript Programming Language Standard. JSON defines a small set of formatting rules for the portable representation of structured data.</p>
+      <p>This document removes inconsistencies with other specifications of JSON, repairs specification errors, and offers experience-based interoperability guidance.</p>
+    </abstract>
+    <obsoletes>
+      <doc-id>RFC4627</doc-id>
+      <doc-id>RFC7158</doc-id>
+    </obsoletes>
+    <obsoleted-by>
+      <doc-id>RFC8259</doc-id>
+    </obsoleted-by>
+    <current-status>PROPOSED STANDARD</current-status>
+    <publication-status>PROPOSED STANDARD</publication-status>
+    <stream>IETF</stream>
+    <area>app</area>
+    <wg_acronym>json</wg_acronym>
+    <errata-url>https://www.rfc-editor.org/errata/rfc7159</errata-url>
+    <doi>10.17487/RFC7159</doi>
+  </rfc-entry>
+  <rfc-entry>
+    <doc-id>RFC7234</doc-id>
+    <title>Hypertext Transfer Protocol (HTTP/1.1): Caching</title>
+    <author>
+      <name>R. Fielding</name>
+      <title>Editor</title>
+    </author>
+    <author>
+      <name>M. Nottingham</name>
+      <title>Editor</title>
+    </author>
+    <author>
+      <name>J. Reschke</name>
+      <title>Editor</title>
+    </author>
+    <date>
+      <month>June</month>
+      <year>2014</year>
+    </date>
+    <format>
+      <file-format>TXT</file-format>
+      <file-format>HTML</file-format>
+    </format>
+    <page-count>43</page-count>
+    <keywords>
+      <kw>HTTP caching</kw>
+      <kw>HyperText Transfer Protocol</kw>
+      <kw>HTTP</kw>
+    </keywords>
+    <abstract>
+      <p>The Hypertext Transfer Protocol (HTTP) is a stateless \%application- level protocol for distributed, collaborative, hypertext information systems.  This document defines HTTP caches and the associated header fields that control cache behavior or indicate cacheable response messages.</p>
+    </abstract>
+    <draft>draft-ietf-httpbis-p6-cache-26</draft>
+    <obsoletes>
+      <doc-id>RFC2616</doc-id>
+    </obsoletes>
+    <obsoleted-by>
+      <doc-id>RFC9111</doc-id>
+    </obsoleted-by>
+    <current-status>PROPOSED STANDARD</current-status>
+    <publication-status>PROPOSED STANDARD</publication-status>
+    <stream>IETF</stream>
+    <area>wit</area>
+    <wg_acronym>httpbis</wg_acronym>
+    <errata-url>https://www.rfc-editor.org/errata/rfc7234</errata-url>
+    <doi>10.17487/RFC7234</doi>
+  </rfc-entry>
+  <rfc-entry>
+    <doc-id>RFC8174</doc-id>
+    <title>Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words</title>
+    <author>
+      <name>B. Leiba</name>
+    </author>
+    <date>
+      <month>May</month>
+      <year>2017</year>
+    </date>
+    <format>
+      <file-format>TXT</file-format>
+      <file-format>HTML</file-format>
+    </format>
+    <page-count>4</page-count>
+    <abstract>
+      <p>RFC 2119 specifies common key words that may be used in protocol specifications.  This document aims to reduce the ambiguity by clarifying that only UPPERCASE usage of the key words have the defined special meanings.</p>
+    </abstract>
+    <draft>draft-leiba-rfc2119-update-02</draft>
+    <is-also>
+      <doc-id>BCP14</doc-id>
+    </is-also>
+    <updates>
+      <doc-id>RFC2119</doc-id>
+    </updates>
+    <current-status>BEST CURRENT PRACTICE</current-status>
+    <publication-status>BEST CURRENT PRACTICE</publication-status>
+    <stream>IETF</stream>
+    <wg_acronym>NON WORKING GROUP</wg_acronym>
+    <errata-url>https://www.rfc-editor.org/errata/rfc8174</errata-url>
+    <doi>10.17487/RFC8174</doi>
+  </rfc-entry>
+  <rfc-entry>
+    <doc-id>RFC8259</doc-id>
+    <title>The JavaScript Object Notation (JSON) Data Interchange Format</title>
+    <author>
+      <name>T. Bray</name>
+      <title>Editor</title>
+    </author>
+    <date>
+      <month>December</month>
+      <year>2017</year>
+    </date>
+    <format>
+      <file-format>TXT</file-format>
+      <file-format>HTML</file-format>
+    </format>
+    <page-count>16</page-count>
+    <abstract>
+      <p>JavaScript Object Notation (JSON) is a lightweight, text-based, language-independent data interchange format. It was derived from the ECMAScript Programming Language Standard. JSON defines a small set of formatting rules for the portable representation of structured data.</p>
+      <p>This document removes inconsistencies with other specifications of JSON, repairs specification errors, and offers experience-based interoperability guidance.</p>
+    </abstract>
+    <draft>draft-ietf-jsonbis-rfc7159bis-04</draft>
+    <is-also>
+      <doc-id>STD90</doc-id>
+    </is-also>
+    <obsoletes>
+      <doc-id>RFC7159</doc-id>
+    </obsoletes>
+    <current-status>INTERNET STANDARD</current-status>
+    <publication-status>INTERNET STANDARD</publication-status>
+    <stream>IETF</stream>
+    <area>art</area>
+    <wg_acronym>jsonbis</wg_acronym>
+    <errata-url>https://www.rfc-editor.org/errata/rfc8259</errata-url>
+    <doi>10.17487/RFC8259</doi>
+  </rfc-entry>
+  <rfc-entry>
+    <doc-id>RFC9110</doc-id>
+    <title>HTTP Semantics</title>
+    <author>
+      <name>R. Fielding</name>
+      <title>Editor</title>
+    </author>
+    <author>
+      <name>M. Nottingham</name>
+      <title>Editor</title>
+    </author>
+    <author>
+      <name>J. Reschke</name>
+      <title>Editor</title>
+    </author>
+    <date>
+      <month>June</month>
+      <year>2022</year>
+    </date>
+    <format>
+      <file-format>HTML</file-format>
+      <file-format>TXT</file-format>
+      <file-format>PDF</file-format>
+      <file-format>XML</file-format>
+    </format>
+    <page-count>194</page-count>
+    <keywords>
+      <kw>Hypertext Transfer Protocol</kw>
+      <kw>HTTP</kw>
+      <kw>HTTP semantics</kw>
+      <kw>HTTP content</kw>
+      <kw>HTTP method</kw>
+      <kw>HTTP status code</kw>
+    </keywords>
+    <abstract>
+      <p>The Hypertext Transfer Protocol (HTTP) is a stateless application-level protocol for distributed, collaborative, hypertext information systems. This document describes the overall architecture of HTTP, establishes common terminology, and defines aspects of the protocol that are shared by all versions. In this definition are core protocol elements, extensibility mechanisms, and the "http" and "https" Uniform Resource Identifier (URI) schemes.</p>
+      <p>This document updates RFC 3864 and obsoletes RFCs 2818, 7231, 7232, 7233, 7235, 7538, 7615, 7694, and portions of 7230.</p>
+    </abstract>
+    <draft>draft-ietf-httpbis-semantics-19</draft>
+    <is-also>
+      <doc-id>STD97</doc-id>
+    </is-also>
+    <obsoletes>
+      <doc-id>RFC2818</doc-id>
+      <doc-id>RFC7230</doc-id>
+      <doc-id>RFC7231</doc-id>
+      <doc-id>RFC7232</doc-id>
+      <doc-id>RFC7233</doc-id>
+      <doc-id>RFC7235</doc-id>
+      <doc-id>RFC7538</doc-id>
+      <doc-id>RFC7615</doc-id>
+      <doc-id>RFC7694</doc-id>
+    </obsoletes>
+    <updates>
+      <doc-id>RFC3864</doc-id>
+    </updates>
+    <current-status>INTERNET STANDARD</current-status>
+    <publication-status>INTERNET STANDARD</publication-status>
+    <stream>IETF</stream>
+    <area>wit</area>
+    <wg_acronym>httpbis</wg_acronym>
+    <errata-url>https://www.rfc-editor.org/errata/rfc9110</errata-url>
+    <doi>10.17487/RFC9110</doi>
+  </rfc-entry>
+  <rfc-entry>
+    <doc-id>RFC9111</doc-id>
+    <title>HTTP Caching</title>
+    <author>
+      <name>R. Fielding</name>
+      <title>Editor</title>
+    </author>
+    <author>
+      <name>M. Nottingham</name>
+      <title>Editor</title>
+    </author>
+    <author>
+      <name>J. Reschke</name>
+      <title>Editor</title>
+    </author>
+    <date>
+      <month>June</month>
+      <year>2022</year>
+    </date>
+    <format>
+      <file-format>HTML</file-format>
+      <file-format>TXT</file-format>
+      <file-format>PDF</file-format>
+      <file-format>XML</file-format>
+    </format>
+    <page-count>35</page-count>
+    <keywords>
+      <kw>Hypertext Transfer Protocol</kw>
+      <kw>HTTP</kw>
+      <kw>HTTP Caching</kw>
+    </keywords>
+    <abstract>
+      <p>The Hypertext Transfer Protocol (HTTP) is a stateless application-level protocol for distributed, collaborative, hypertext information systems. This document defines HTTP caches and the associated header fields that control cache behavior or indicate cacheable response messages.</p>
+      <p>This document obsoletes RFC 7234.</p>
+    </abstract>
+    <draft>draft-ietf-httpbis-cache-19</draft>
+    <is-also>
+      <doc-id>STD98</doc-id>
+    </is-also>
+    <obsoletes>
+      <doc-id>RFC7234</doc-id>
+    </obsoletes>
+    <current-status>INTERNET STANDARD</current-status>
+    <publication-status>INTERNET STANDARD</publication-status>
+    <stream>IETF</stream>
+    <area>wit</area>
+    <wg_acronym>httpbis</wg_acronym>
+    <errata-url>https://www.rfc-editor.org/errata/rfc9111</errata-url>
+    <doi>10.17487/RFC9111</doi>
+  </rfc-entry>
+  <rfc-entry>
+    <doc-id>RFC9112</doc-id>
+    <title>HTTP/1.1</title>
+    <author>
+      <name>R. Fielding</name>
+      <title>Editor</title>
+    </author>
+    <author>
+      <name>M. Nottingham</name>
+      <title>Editor</title>
+    </author>
+    <author>
+      <name>J. Reschke</name>
+      <title>Editor</title>
+    </author>
+    <date>
+      <month>June</month>
+      <year>2022</year>
+    </date>
+    <format>
+      <file-format>HTML</file-format>
+      <file-format>TXT</file-format>
+      <file-format>PDF</file-format>
+      <file-format>XML</file-format>
+    </format>
+    <page-count>46</page-count>
+    <keywords>
+      <kw>Hypertext Transfer Protocol</kw>
+      <kw>HTTP</kw>
+      <kw>HTTP message format</kw>
+    </keywords>
+    <abstract>
+      <p>The Hypertext Transfer Protocol (HTTP) is a stateless application-level protocol for distributed, collaborative, hypertext information systems. This document specifies the HTTP/1.1 message syntax, message parsing, connection management, and related security concerns.</p>
+      <p>This document obsoletes portions of RFC 7230.</p>
+    </abstract>
+    <draft>draft-ietf-httpbis-messaging-19</draft>
+    <is-also>
+      <doc-id>STD99</doc-id>
+    </is-also>
+    <obsoletes>
+      <doc-id>RFC7230</doc-id>
+    </obsoletes>
+    <updated-by>
+      <doc-id>RFC9931</doc-id>
+    </updated-by>
+    <current-status>INTERNET STANDARD</current-status>
+    <publication-status>INTERNET STANDARD</publication-status>
+    <stream>IETF</stream>
+    <area>wit</area>
+    <wg_acronym>httpbis</wg_acronym>
+    <errata-url>https://www.rfc-editor.org/errata/rfc9112</errata-url>
+    <doi>10.17487/RFC9112</doi>
+  </rfc-entry>
+  <rfc-entry>
+    <doc-id>RFC9113</doc-id>
+    <title>HTTP/2</title>
+    <author>
+      <name>M. Thomson</name>
+      <title>Editor</title>
+    </author>
+    <author>
+      <name>C. Benfield</name>
+      <title>Editor</title>
+    </author>
+    <date>
+      <month>June</month>
+      <year>2022</year>
+    </date>
+    <format>
+      <file-format>HTML</file-format>
+      <file-format>TXT</file-format>
+      <file-format>PDF</file-format>
+      <file-format>XML</file-format>
+    </format>
+    <page-count>78</page-count>
+    <keywords>
+      <kw>HTTP</kw>
+      <kw>SPDY</kw>
+      <kw>Web</kw>
+    </keywords>
+    <abstract>
+      <p>This specification describes an optimized expression of the semantics of the Hypertext Transfer Protocol (HTTP), referred to as HTTP version 2 (HTTP/2). HTTP/2 enables a more efficient use of network resources and a reduced latency by introducing field compression and allowing multiple concurrent exchanges on the same connection.</p>
+      <p>This document obsoletes RFCs 7540 and 8740.</p>
+    </abstract>
+    <draft>draft-ietf-httpbis-http2bis-07</draft>
+    <obsoletes>
+      <doc-id>RFC7540</doc-id>
+      <doc-id>RFC8740</doc-id>
+    </obsoletes>
+    <current-status>PROPOSED STANDARD</current-status>
+    <publication-status>PROPOSED STANDARD</publication-status>
+    <stream>IETF</stream>
+    <area>wit</area>
+    <wg_acronym>httpbis</wg_acronym>
+    <errata-url>https://www.rfc-editor.org/errata/rfc9113</errata-url>
+    <doi>10.17487/RFC9113</doi>
+  </rfc-entry>
+  <rfc-entry>
+    <doc-id>RFC9114</doc-id>
+    <title>HTTP/3</title>
+    <author>
+      <name>M. Bishop</name>
+      <title>Editor</title>
+    </author>
+    <date>
+      <month>June</month>
+      <year>2022</year>
+    </date>
+    <format>
+      <file-format>HTML</file-format>
+      <file-format>TXT</file-format>
+      <file-format>PDF</file-format>
+      <file-format>XML</file-format>
+    </format>
+    <page-count>57</page-count>
+    <keywords>
+      <kw>Transport</kw>
+      <kw>QUIC</kw>
+      <kw>HTTP/2</kw>
+      <kw>HPACK</kw>
+      <kw>QPACK</kw>
+      <kw>Web</kw>
+    </keywords>
+    <abstract>
+      <p>The QUIC transport protocol has several features that are desirable in a transport for HTTP, such as stream multiplexing, per-stream flow control, and low-latency connection establishment.  This document describes a mapping of HTTP semantics over QUIC.  This document also identifies HTTP/2 features that are subsumed by QUIC and describes how HTTP/2 extensions can be ported to HTTP/3.</p>
+    </abstract>
+    <draft>draft-ietf-quic-http-34</draft>
+    <current-status>PROPOSED STANDARD</current-status>
+    <publication-status>PROPOSED STANDARD</publication-status>
+    <stream>IETF</stream>
+    <area>wit</area>
+    <wg_acronym>quic</wg_acronym>
+    <errata-url>https://www.rfc-editor.org/errata/rfc9114</errata-url>
+    <doi>10.17487/RFC9114</doi>
+  </rfc-entry>
+  <rfc-entry>
+    <doc-id>RFC9213</doc-id>
+    <title>Targeted HTTP Cache Control</title>
+    <author>
+      <name>S. Ludin</name>
+    </author>
+    <author>
+      <name>M. Nottingham</name>
+    </author>
+    <author>
+      <name>Y. Wu</name>
+    </author>
+    <date>
+      <month>June</month>
+      <year>2022</year>
+    </date>
+    <format>
+      <file-format>HTML</file-format>
+      <file-format>TXT</file-format>
+      <file-format>PDF</file-format>
+      <file-format>XML</file-format>
+    </format>
+    <page-count>8</page-count>
+    <keywords>
+      <kw>CDN</kw>
+      <kw>Content Delivery Network</kw>
+      <kw>Caching</kw>
+    </keywords>
+    <abstract>
+      <p>This specification defines a convention for HTTP response header fields that allow cache directives to be targeted at specific caches or classes of caches.  It also defines one such header field, the CDN-Cache-Control response header field, which is targeted at content delivery network (CDN) caches.</p>
+    </abstract>
+    <draft>draft-ietf-httpbis-targeted-cache-control-04</draft>
+    <current-status>PROPOSED STANDARD</current-status>
+    <publication-status>PROPOSED STANDARD</publication-status>
+    <stream>IETF</stream>
+    <area>wit</area>
+    <wg_acronym>httpbis</wg_acronym>
+    <doi>10.17487/RFC9213</doi>
+  </rfc-entry>
+  <std-entry>
+    <doc-id>STD90</doc-id>
+    <is-also>
+      <doc-id>RFC8259</doc-id>
+    </is-also>
+  </std-entry>
+</rfc-index>
