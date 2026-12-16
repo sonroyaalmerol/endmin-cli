@@ -164,5 +164,5 @@ func (v *Vault) Redact(text string) string {
 
 // Executor is an executor over host and vault.
 func Executor(host *Host, vault *Vault) *remote.Executor {
-	return &remote.Executor{Runner: host, Vault: vault, Askpass: []string{"/usr/bin/endmin-cli"}}
+	return &remote.Executor{Runner: host, Vault: vault, Askpass: []string{"/usr/bin/endmin-cli"}, LocalOS: "linux"}
 }

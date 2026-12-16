@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -110,7 +111,7 @@ func TestMemoryCliWritesOneFileOutsideTheRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat memory.db: %v", err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("memory.db mode = %v, want 0600", info.Mode().Perm())
 	}
 }

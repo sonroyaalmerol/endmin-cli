@@ -110,6 +110,8 @@ type Executor struct {
 	Approver Approver
 	// ControlDir keeps the shared ssh connections; empty disables sharing.
 	ControlDir string
+	// LocalOS is the system of this machine; empty for what it is.
+	LocalOS string
 
 	mu      sync.Mutex
 	targets map[string]*targetState

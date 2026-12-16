@@ -152,7 +152,7 @@ func (s *sshServer) run(approver remote.Approver) (remote.Result, error) {
 	// A control folder too deep for a socket must not stop ssh.
 	deep := filepath.Join(s.dir, strings.Repeat("deep/", 20))
 	executor := &remote.Executor{Runner: configRunner{s.config}, Vault: newVault(nil), Approver: approver, ControlDir: deep}
-	return executor.Run(s.t.Context(), remote.Target{Host: "router"}, "echo it works", 0)
+	return executor.Run(s.t.Context(), remote.Target{Host: "router"}, "echo 'it works'", 0)
 }
 
 func TestHostKeysAreSettledWithTheUser(t *testing.T) {

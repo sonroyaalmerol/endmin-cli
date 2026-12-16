@@ -1,6 +1,7 @@
 package core
 
 import (
+	"github.com/sonroyaalmerol/endmin-cli/internal/base"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -47,7 +48,7 @@ func TestAttachmentsGoByReferenceAndAreCleanedUp(t *testing.T) {
 		t.Fatalf("the paste's file: %v, %v", info, err)
 	}
 	for _, path := range []string{match[1], own} {
-		if !f.host.outsideReadable(path) {
+		if !f.host.outsideReadable(base.ResolveLenient(path)) {
 			t.Fatalf("%s cannot be read", path)
 		}
 	}

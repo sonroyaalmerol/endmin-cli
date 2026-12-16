@@ -70,7 +70,7 @@ func TestResolveRepoIDSharedByWorktreesAndSubdirs(t *testing.T) {
 	if fromWorktree.ID != root.ID {
 		t.Fatalf("worktree id = %q, want %q", fromWorktree.ID, root.ID)
 	}
-	if fromWorktree.CanonicalRoot != filepath.Clean(worktree) {
+	if fromWorktree.CanonicalRoot != resolveLinks(worktree) {
 		t.Fatalf("worktree root = %q, want %q", fromWorktree.CanonicalRoot, worktree)
 	}
 }
@@ -114,7 +114,7 @@ func TestResolveRepoIDNonGitIsDeterministic(t *testing.T) {
 // than 2.31, which rejects --path-format and prints a path relative to the work
 // tree instead of an absolute common directory.
 func TestResolveRepoIDRelativeGitFallback(t *testing.T) {
-	repo := t.TempDir()
+	repo := resolveLinks(t.TempDir())
 	sub := filepath.Join(repo, "sub")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)

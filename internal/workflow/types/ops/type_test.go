@@ -138,7 +138,7 @@ func TestTheTechnicianFitsTheSystemsOfTheTask(t *testing.T) {
 		notes  []string
 		prompt string
 	}{
-		"a server":             {&remotetest.Host{}, `"targets":["local","web-1"]`, spec.LinuxTechnician, []string{"## Linux"}, "Target web-1: Ubuntu"},
+		"a server":             {&remotetest.Host{}, `"targets":["web-2","web-1"]`, spec.LinuxTechnician, []string{"## Linux"}, "Target web-1: Ubuntu"},
 		"a firewall":           {network, `"targets":["root@fw"]`, spec.NetworkTechnician, []string{"## Firewalls"}, "a network appliance"},
 		"a cluster":            {clusterHost(), `"clusters":[{}]`, spec.KubernetesTechnician, []string{"## Kubernetes"}, "Cluster prod (kubectl context on local): Kubernetes v1.34.1+k3s1. Installed: Argo CD"},
 		"a server and cluster": {clusterHost(), `"targets":["web-1"],"clusters":[{"context":"staging"}]`, spec.Technician, []string{"## Linux", "## Kubernetes"}, "Cluster staging"},
@@ -189,7 +189,7 @@ func TestNoTechnicianStartsOnWhatCannotBeSurveyed(t *testing.T) {
 	for params, want := range map[string]string{
 		`{"task":"look"}`: "name the targets or clusters",
 		`{"task":"look","clusters":[{"context":"prdo"}]}`: `no kubeconfig context "prdo"; it has: prod, staging`,
-		`{"task":"look","targets":["local"]}`:             "no model is configured for the technician-linux role",
+		`{"task":"look","targets":["web-1"]}`:             "no model is configured for the technician-linux role",
 	} {
 		result, err := driver.Execute(t.Context(), ops.WorkerName, "", json.RawMessage(params), nil)
 		if err != nil || !result.IsError || !strings.Contains(result.Text, want) {

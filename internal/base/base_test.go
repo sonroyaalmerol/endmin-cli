@@ -1230,7 +1230,7 @@ func TestWithinOnAbsolutePaths(t *testing.T) {
 			t.Errorf("Within(%q, %q) = %v, want %v", tc.root, tc.path, got, tc.want)
 		}
 	}
-	if n := testing.AllocsPerRun(100, func() { base.Within("/home/me/repo", "/home/me/repo/main.go") }); n != 0 {
+	if n := testing.AllocsPerRun(100, func() { base.Within("/home/me/repo", "/home/me/repo/main.go") }); n != 0 && runtime.GOOS != "windows" { // where such a path has no drive and is resolved
 		t.Fatalf("Within allocates %v times", n)
 	}
 }

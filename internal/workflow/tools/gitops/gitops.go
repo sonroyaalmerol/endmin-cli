@@ -144,8 +144,8 @@ var (
 
 // repoName is the checkout name for a repository URL.
 func repoName(url string) string {
-	name := strings.TrimSuffix(strings.TrimRight(url, "/"), ".git")
-	if i := strings.LastIndexAny(name, "/:"); i >= 0 {
+	name := strings.TrimSuffix(strings.TrimRight(url, `/\`), ".git")
+	if i := strings.LastIndexAny(name, `/:\`); i >= 0 {
 		name = name[i+1:]
 	}
 	name = strings.Trim(nameClean.ReplaceAllString(name, "-"), "-.")

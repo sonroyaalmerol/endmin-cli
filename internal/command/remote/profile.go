@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"github.com/sonroyaalmerol/endmin-cli/internal/base"
@@ -155,9 +156,10 @@ func (e *Executor) probe(ctx context.Context, target Target) (Profile, error) {
 	profile := Profile{Target: target.String()}
 	candidates := []Dialect{Sh, PowerShell}
 	if target.Host == "" {
-		profile.LoginShell = localLoginShell()
+		goos := cmp.Or(e.LocalOS, runtime.GOOS)
+		profile.LoginShell = localLoginShell(goos)
 		candidates = []Dialect{Sh}
-		if runtime.GOOS == "windows" {
+		if goos == "windows" {
 			candidates = []Dialect{PowerShell}
 		}
 	} else {
@@ -255,8 +257,8 @@ func parseFacts(profile *Profile, stdout string) bool {
 	return seen
 }
 
-func localLoginShell() string {
-	if runtime.GOOS == "windows" {
+func localLoginShell(goos string) string {
+	if goos == "windows" {
 		return "powershell"
 	}
 	if shell := os.Getenv("SHELL"); shell != "" {
