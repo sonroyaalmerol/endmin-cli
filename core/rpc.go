@@ -242,6 +242,9 @@ type command struct {
 	OK           *bool           `json:"ok,omitempty"`
 	// Images go with the text of start_run, steer and follow_up.
 	Images []ImageData `json:"images,omitempty"`
+	// Files go with it by reference: a path on this machine, or a name and
+	// the content.
+	Files []Attachment `json:"files,omitempty"`
 }
 
 // images are the command's images made ready for a model.
@@ -540,7 +543,7 @@ func (s *RPCServer) startRun(cmd command) {
 		s.respondError(cmd, err)
 		return
 	}
-	if text == "" && len(images) == 0 {
+	if text == "" && len(images)+len(cmd.Files) == 0 {
 		s.respondError(cmd, ErrEmptyTask)
 		return
 	}
@@ -560,6 +563,7 @@ func (s *RPCServer) startRun(cmd command) {
 		WorkflowType: cmd.WorkflowType,
 		Interactive:  cmd.Interactive,
 		Images:       images,
+		Files:        cmd.Files,
 	})
 	if err != nil {
 		s.respondError(cmd, err)
@@ -616,13 +620,14 @@ func (s *RPCServer) input(cmd command, steer bool) {
 		if err != nil {
 			return err
 		}
-		if text == "" && len(images) == 0 {
+		with := Attached{Images: images, Files: cmd.Files}
+		if text == "" && with.empty() {
 			return ErrRPCEmptyMessage
 		}
 		if steer {
-			return run.SteerWith(ctx, text, images)
+			return run.SteerWith(ctx, text, with)
 		}
-		return run.FollowUpWith(ctx, text, images)
+		return run.FollowUpWith(ctx, text, with)
 	})
 }
 

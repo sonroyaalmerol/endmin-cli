@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -73,42 +74,46 @@ func compactANSI(text string) string {
 // like nothing: plain ones, and those under a style that shows nothing on a
 // space, such as a foreground color or bold.
 func trimInvisible(out []byte) []byte {
+	from := lastLine(out)
 	for {
-		line := out[lastLine(out):]
-		trimmed := strings.TrimRight(string(line), " ")
-		if len(trimmed) < len(line) {
-			out = out[:len(out)-(len(line)-len(trimmed))]
-			continue
+		for len(out) > from && out[len(out)-1] == ' ' {
+			out = out[:len(out)-1]
 		}
-		if !strings.HasSuffix(trimmed, "\x1b[m") {
+		body, styled := bytes.CutSuffix(out[from:], []byte("\x1b[m"))
+		if !styled || len(body) == 0 || body[len(body)-1] != ' ' && body[len(body)-1] != 'm' {
 			return out
 		}
-		body := trimmed[:len(trimmed)-len("\x1b[m")]
-		start := strings.LastIndex(body, "\x1b[")
+		start := bytes.LastIndex(body, []byte("\x1b["))
 		if start < 0 {
 			return out
 		}
-		end := strings.IndexByte(body[start:], 'm')
-		if end < 0 || strings.Trim(body[start+end+1:], " ") != "" || !invisibleOnSpace(body[start+2:start+end]) {
+		end := start + bytes.IndexByte(body[start:], 'm')
+		if end < start || !invisibleOnSpace(base.View(body[start+2:end])) {
 			return out
 		}
-		out = out[:lastLine(out)+start]
+		text := bytes.TrimRight(body[end+1:], " ")
+		if len(text) == len(body)-end-1 && len(text) > 0 {
+			return out
+		}
+		if len(text) > 0 {
+			return append(out[:from+end+1+len(text)], "\x1b[m"...)
+		}
+		out = out[:from+start]
 	}
 }
 
 func lastLine(out []byte) int {
-	for i := len(out) - 1; i >= 0; i-- {
-		if out[i] == '\n' {
-			return i + 1
-		}
-	}
-	return 0
+	return bytes.LastIndexByte(out, '\n') + 1
 }
 
 // invisibleOnSpace says whether an SGR style shows nothing on a space: it sets
 // only a foreground color, bold, faint or italic.
 func invisibleOnSpace(params string) bool {
-	parts := strings.Split(params, ";")
+	var list [8]string
+	parts := list[:0]
+	for part := range strings.SplitSeq(params, ";") {
+		parts = append(parts, part)
+	}
 	for i := 0; i < len(parts); i++ {
 		switch parts[i] {
 		case "1", "2", "3", "22", "23", "39":

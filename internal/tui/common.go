@@ -233,6 +233,9 @@ func RankMatches(query string, candidates []string, limit int) []string {
 type Markdown struct {
 	styles Styles
 	cache  map[int]*glamour.TermRenderer
+	// gaps are the blank rows between blocks of two kinds, plus one; zero
+	// is not measured yet.
+	gaps [blockKinds][blockKinds]uint8
 }
 
 func NewMarkdown(st Styles) *Markdown {

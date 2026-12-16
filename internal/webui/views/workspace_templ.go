@@ -907,8 +907,8 @@ func ComposerInput(c Composer, disabled bool) templ.Component {
 	})
 }
 
-// ComposerImages holds the images that go with the message: a thumbnail and
-// a hidden field for each, which app.js adds on paste, drop or pick.
+// ComposerImages holds what goes with the message: a chip and hidden fields
+// for each image or file, which app.js adds on paste, drop or pick.
 func ComposerImages() templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
@@ -951,7 +951,7 @@ func ComposerImageButton() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 80, "<label class=\"composer-chip cursor-pointer\" title=\"Attach images; pasting or dropping them works too\"><span class=\"material-symbols-outlined shrink-0 text-body-md\" aria-hidden=\"true\">image</span> Image <input type=\"file\" accept=\"image/png,image/jpeg,image/gif,image/webp\" multiple hidden data-image-input></label>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 80, "<label class=\"composer-chip cursor-pointer\" title=\"Attach images or files; pasting or dropping them works too\"><span class=\"material-symbols-outlined shrink-0 text-body-md\" aria-hidden=\"true\">attach_file</span> Attach <input type=\"file\" multiple hidden data-image-input></label>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

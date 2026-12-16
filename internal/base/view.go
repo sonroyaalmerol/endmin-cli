@@ -26,3 +26,7 @@ var v1 = jsonv1.DefaultOptionsV1()
 func Unmarshal(data []byte, v any) error {
 	return jsonv2.Unmarshal(data, v, v1)
 }
+
+// View is data as a string without copying it, for a look at it that ends
+// before data is written again.
+func View(data []byte) string { return Own(data) }

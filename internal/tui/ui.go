@@ -12,7 +12,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sonroyaalmerol/endmin-cli/core"
-	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/settings"
 )
 
@@ -44,22 +43,15 @@ type Options struct {
 
 type pendingKind int
 
-// cell is a screen cell coordinate inside the transcript: row is the display
-// row and col is the display-width column.
-type cell struct {
-	row int
-	col int
-}
-
 const (
 	pendingSteer pendingKind = iota
 	pendingFollow
 )
 
 type pendingInput struct {
-	text   string
-	kind   pendingKind
-	images []llm.Image
+	text string
+	kind pendingKind
+	with core.Attached
 }
 
 type Model struct {
@@ -84,14 +76,20 @@ type runState struct {
 	transitionLabel string
 	workStart       time.Time
 	pending         []pendingInput
-	// attachments wait for the next message; imageSeq numbers them, sent
-	// keeps those of sent messages until the message shows, and imageCmds
-	// are what drawing them sends the terminal.
+	// sel is the text being selected with the mouse.
+	sel selection
+	// dialogRows is the most rows a dialog may take; noLimit for any.
+	dialogRows int
 	// ruleText is plainRule drawn for ruleWidth.
-	ruleText    string
-	ruleWidth   int
+	ruleText  string
+	ruleWidth int
+	// attachments wait for the next message; attachSeq numbers them, sent
+	// keeps those of sent messages until the message shows, attached the last
+	// ones that were sent, and imageCmds are what drawing them sends the
+	// terminal.
 	attachments []attachment
-	imageSeq    int
+	attachSeq   int
+	attached    []attachment
 	sent        map[string][]attachment
 	imageCmds   []tea.Cmd
 }
@@ -180,11 +178,6 @@ type ui struct {
 	quitting     bool
 	mouse        bool
 	startupPin   bool
-
-	selAnchor cell
-	selEnd    cell
-	selecting bool
-	dragged   bool
 
 	runState
 	modelState
@@ -403,21 +396,23 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.ui.statusPolled()
-	case clipboardImageMsg:
-		if msg.err != nil {
-			text := "paste an image: " + msg.err.Error()
-			if errors.Is(msg.err, errNoClipboardImage) {
-				text = "The clipboard holds no image; paste text with your terminal's paste key."
-			}
-			m.ui.notice("info", text)
+	case clipboardMsg:
+		switch {
+		case msg.err != nil:
+			m.ui.notice("info", "paste: "+msg.err.Error())
 			return m, m.ui.commitCmd()
+		case m.ui.overlay.Len() > 0:
+			return m, m.ui.forward(tea.PasteMsg{Content: msg.text})
+		case len(msg.img.Data) > 0:
+			m.ui.attachImage(msg.img, "clipboard", "")
+			m.ui.refreshCompletion()
+		default:
+			m.ui.paste(msg.text)
 		}
-		m.ui.attach(msg.img, "clipboard")
-		m.ui.refreshCompletion()
 		return m, nil
 	case tea.PasteMsg:
-		if m.ui.overlay.Len() == 0 && m.ui.pastedImages(msg.Content) {
-			m.ui.refreshCompletion()
+		if m.ui.overlay.Len() == 0 {
+			m.ui.paste(msg.Content)
 			return m, nil
 		}
 		return m, m.ui.forward(msg)
@@ -636,7 +631,7 @@ func (a *ui) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(msg, km.Editor.Tab):
 		return nil
 	case key.Matches(msg, km.Editor.PasteImage):
-		return pasteClipboardImage(a.ctx)
+		return readClipboard(a.ctx)
 	case key.Matches(msg, km.Global.ExpandTools):
 		a.expandTools = !a.expandTools
 		a.tr.SetOptions(a.expandTools, a.hideThink)
@@ -656,13 +651,17 @@ func (a *ui) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 	}
+	if key.Matches(msg, DefaultDialogKeyMap().Backspace) && a.deleteMarker() {
+		a.refreshCompletion()
+		return nil
+	}
 	cmd := a.ed.update(msg)
 	a.refreshCompletion()
 	return cmd
 }
 
 func (a *ui) escape() tea.Cmd {
-	if a.selecting || a.dragged {
+	if a.sel.active() {
 		a.clearSelection()
 		return nil
 	}

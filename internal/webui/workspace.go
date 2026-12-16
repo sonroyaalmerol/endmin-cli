@@ -2,6 +2,7 @@ package webui
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -80,13 +81,14 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, "Invalid form")
 		return
 	}
-	images, err := formImages(r)
+	with, err := formAttached(r)
 	if err != nil {
 		s.fail(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
 	task := core.Task{
-		Images:  images,
+		Images:  with.Images,
+		Files:   with.Files,
 		Text:    strings.TrimSpace(r.FormValue("text")),
 		Cwd:     strings.TrimSpace(r.FormValue("cwd")),
 		AddDirs: parseAddDirs(r.FormValue("add_dirs")),
@@ -132,8 +134,34 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, location, http.StatusSeeOther)
 }
 
-// maxFormImages bounds the images one message may carry.
-const maxFormImages = 8
+// maxFormImages and maxFormFiles bound what one message may carry.
+const (
+	maxFormImages = 8
+	maxFormFiles  = 20
+)
+
+// formAttached is what goes with a composer form. Files come with their
+// content, never as a path: the browser's machine may not be this one, and a
+// path would let a form read files here.
+func formAttached(r *http.Request) (core.Attached, error) {
+	images, err := formImages(r)
+	if err != nil {
+		return core.Attached{}, err
+	}
+	with := core.Attached{Images: images}
+	names, labels, contents := r.Form["file_name"], r.Form["file_label"], r.Form["file_data"]
+	if len(names) != len(contents) || len(names) != len(labels) || len(names) > maxFormFiles {
+		return core.Attached{}, fmt.Errorf("a message takes at most %d files, each with its name and content", maxFormFiles)
+	}
+	for i, name := range names {
+		content, err := base64.StdEncoding.DecodeString(contents[i])
+		if err != nil {
+			return core.Attached{}, fmt.Errorf("file %d: %w", i+1, err)
+		}
+		with.Files = append(with.Files, core.Attachment{Label: labels[i], Name: name, Content: base.Own(content)})
+	}
+	return with, nil
+}
 
 // formImages are the images of a composer form: data: URLs in its "image"
 // fields, made ready for a model.
@@ -182,21 +210,21 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	text := strings.TrimSpace(r.FormValue("text"))
-	images, err := formImages(r)
+	with, err := formAttached(r)
 	if err != nil {
 		s.fail(w, r, http.StatusBadRequest, err.Error())
 		return
 	}
-	if text == "" && len(images) == 0 {
+	if text == "" && len(with.Images)+len(with.Files) == 0 {
 		s.fail(w, r, http.StatusBadRequest, "Directive text is required")
 		return
 	}
 	mode := parseDeliveryMode(r.FormValue("mode"))
 	ctx := context.WithoutCancel(r.Context())
 	if mode == core.DeliverAsFollowUp {
-		err = run.FollowUpWith(ctx, text, images)
+		err = run.FollowUpWith(ctx, text, with)
 	} else {
-		err = run.SteerWith(ctx, text, images)
+		err = run.SteerWith(ctx, text, with)
 	}
 	if err != nil {
 		s.fail(w, r, statusFor(err), err.Error())

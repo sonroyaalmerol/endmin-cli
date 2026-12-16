@@ -434,6 +434,10 @@ func (h *Host) outsideAllowed(name, resolved string) bool {
 }
 
 func (h *Host) outsideReadable(resolved string) bool {
+	// What the user attached is there to be read, in any stage.
+	if h.attached.readable(resolved) {
+		return true
+	}
 	// Before a run the model may look around, as in Research; later stages
 	// work from what Research found.
 	if stage, _ := h.stageInfo(); stage > workflow.StageResearch {

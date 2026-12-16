@@ -413,6 +413,7 @@ func TestGoldenModelSelector(t *testing.T) {
 			m.now = func() time.Time { return fixedNow() }
 			m.models = []core.Model{{ID: "test/one", Name: "One"}, {ID: "test/two", Name: "Two"}}
 			m.openModelSelector()
+			m.relayout()
 			checkGolden(t, goldenSizeName("model-selector", size), m.content())
 		})
 	}
@@ -427,6 +428,7 @@ func TestGoldenAskDialog(t *testing.T) {
 			m.relayout()
 			m.now = func() time.Time { return fixedNow() }
 			m.ask("Branch name", false, "feature/refactor", func(string) tea.Cmd { return nil })
+			m.relayout()
 			checkGolden(t, goldenSizeName("ask-dialog", size), m.content())
 		})
 	}

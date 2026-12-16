@@ -209,12 +209,12 @@ func (a *ui) handleEvent(ev core.Event) {
 		a.exitArmed = false
 	}
 	if value, ok := data.(core.ToolImagesData); ok && ev.Type == eventToolImages {
-		a.imageCmds = append(a.imageCmds, a.showImages(a.toolAttachments(value)))
+		a.imageCmds = append(a.imageCmds, a.showAttached(a.toolAttachments(value)))
 	}
 	if value, ok := data.(userMessageData); ok && ev.Type == eventUserMessage {
-		if attached, ok := a.sent[value.Text]; ok {
+		if list, ok := a.sent[value.Text]; ok {
 			delete(a.sent, value.Text)
-			a.imageCmds = append(a.imageCmds, a.showImages(attached))
+			a.imageCmds = append(a.imageCmds, a.showAttached(list))
 		}
 	}
 	switch ev.Type {

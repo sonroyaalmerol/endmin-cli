@@ -798,11 +798,16 @@ func (o *Overlay) HandleMsg(msg tea.Msg) DialogAction {
 }
 
 func (o *Overlay) Render(width int) string {
+	return o.RenderIn(width, noLimit)
+}
+
+// RenderIn is the top dialog in at most height rows; noLimit for any.
+func (o *Overlay) RenderIn(width, height int) string {
 	top := o.Top()
 	if top == nil {
 		return ""
 	}
-	return FitBlock(top.Render(width), WidthOr(width))
+	return FitBlock(renderDialog(top, width, height), WidthOr(width))
 }
 
 func (o *Overlay) At(index int) Dialog {
@@ -824,23 +829,28 @@ type DialogItem struct {
 }
 
 type DialogKeyMap struct {
-	Up        key.Binding
-	Down      key.Binding
-	PageUp    key.Binding
-	PageDown  key.Binding
-	Select    key.Binding
-	Cancel    key.Binding
-	Backspace key.Binding
+	Up       key.Binding
+	Down     key.Binding
+	PageUp   key.Binding
+	PageDown key.Binding
+	// ScrollUp and ScrollDown move a long question by a line.
+	ScrollUp   key.Binding
+	ScrollDown key.Binding
+	Select     key.Binding
+	Cancel     key.Binding
+	Backspace  key.Binding
 }
 
 var dialogDefaultKeys = DialogKeyMap{
-	Up:        key.NewBinding(key.WithKeys("up", "ctrl+p"), key.WithHelp("up", "up")),
-	Down:      key.NewBinding(key.WithKeys("down", "ctrl+n"), key.WithHelp("down", "down")),
-	PageUp:    key.NewBinding(key.WithKeys("pgup")),
-	PageDown:  key.NewBinding(key.WithKeys("pgdown")),
-	Select:    key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "select")),
-	Cancel:    key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
-	Backspace: key.NewBinding(key.WithKeys("backspace")),
+	Up:         key.NewBinding(key.WithKeys("up", "ctrl+p"), key.WithHelp("up", "up")),
+	Down:       key.NewBinding(key.WithKeys("down", "ctrl+n"), key.WithHelp("down", "down")),
+	PageUp:     key.NewBinding(key.WithKeys("pgup")),
+	PageDown:   key.NewBinding(key.WithKeys("pgdown")),
+	ScrollUp:   key.NewBinding(key.WithKeys("shift+up")),
+	ScrollDown: key.NewBinding(key.WithKeys("shift+down")),
+	Select:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "select")),
+	Cancel:     key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
+	Backspace:  key.NewBinding(key.WithKeys("backspace")),
 }
 
 func DefaultDialogKeyMap() DialogKeyMap {
@@ -848,35 +858,63 @@ func DefaultDialogKeyMap() DialogKeyMap {
 }
 
 type DialogChrome struct {
-	Title     string
-	Help      string
-	WrapTitle bool
+	Title string
+	Help  string
 }
 
-func DialogFrame(st *Styles, width int, c DialogChrome, body func(inner int) string) string {
+// dialogBody lays out what is between a dialog's title and its hint, in at
+// most height rows; noLimit for any. more is what of the title did not fit on
+// its line, for the body to show first.
+type dialogBody func(inner, height int, more []string) []string
+
+// DialogFrame lays a dialog out in at most height rows: its title on one
+// line, its body, and its hint, which goes first when there is no room.
+func DialogFrame(st *Styles, width, height int, c DialogChrome, body dialogBody) string {
 	total := min(WidthOr(width), DialogMaxWidth)
 	inner := InnerWidth(total, st.Dialog.View)
-	lines := make([]string, 0, 4)
-	for _, line := range strings.Split(c.Title, "\n") {
-		if line == "" {
-			continue
+	var title []string
+	for _, line := range strings.Split(shownText(c.Title), "\n") {
+		if strings.TrimSpace(line) != "" {
+			title = append(title, WrapRows(line, inner)...)
 		}
-		if c.WrapTitle {
-			for _, row := range WrapRows(line, inner) {
-				lines = append(lines, st.Dialog.Title.Bold(true).Render(row))
-			}
-			continue
+	}
+	lines := make([]string, 0, 8)
+	var more []string
+	if len(title) > 0 {
+		lines = append(lines, Fit(st.Dialog.Title.Bold(true).Render(title[0]), inner))
+		more = title[1:]
+	}
+	help := collapseHints(inner, c.Help)
+	left := noLimit
+	if height > noLimit {
+		height = max(height-st.Dialog.View.GetVerticalFrameSize(), 1)
+		left = height - len(lines)
+		if help != "" && left > 2 {
+			left--
+		} else {
+			help = ""
 		}
-		lines = append(lines, Fit(st.Dialog.Title.Bold(true).Render(line), inner))
+		left = max(left, 1)
 	}
-	if text := body(inner); text != "" {
-		lines = append(lines, text)
-	}
-	if help := collapseHints(inner, c.Help); help != "" {
+	lines = append(lines, body(inner, left, more)...)
+	if help != "" {
 		lines = append(lines, Fit(st.Dialog.Dim.Render(help), inner))
+	}
+	if height > noLimit && len(lines) > height {
+		// Only a dialog of a row or two is still too tall: what it asks is
+		// less use than the answers.
+		lines = lines[len(lines)-height:]
 	}
 	out := st.Dialog.View.Render(strings.Join(lines, "\n"))
 	return FitBlock(out, width)
+}
+
+// splitRows is block as rows; none when it is empty.
+func splitRows(block string) []string {
+	if block == "" {
+		return nil
+	}
+	return strings.Split(block, "\n")
 }
 
 func collapseHints(width int, text string) string {
@@ -896,6 +934,7 @@ type Ask struct {
 	Validate func(string) error
 	Value    func() string
 	err      string
+	text     pager
 }
 
 func NewAsk(st *Styles, id, prompt string, secret bool) *Ask {
@@ -916,7 +955,7 @@ func (a *Ask) SetErr(message string) {
 
 func (a *Ask) HandleMsg(msg tea.Msg) DialogAction {
 	press, ok := msg.(tea.KeyPressMsg)
-	if !ok {
+	if !ok || a.text.key(press) {
 		return ActionNone{}
 	}
 	km := DefaultDialogKeyMap()
@@ -940,17 +979,45 @@ func (a *Ask) HandleMsg(msg tea.Msg) DialogAction {
 	return ActionNone{}
 }
 
-func (a *Ask) Render(width int) string {
-	return DialogFrame(a.st, width, DialogChrome{Title: a.Prompt, Help: a.Hint}, func(inner int) string {
-		lines := make([]string, 0, 2)
+func (a *Ask) Render(width int) string { return a.RenderIn(width, noLimit) }
+
+func (a *Ask) Scroll(rows int) bool { return a.text.scroll(rows) }
+
+func (a *Ask) RenderIn(width, height int) string {
+	st := a.st
+	return DialogFrame(st, width, height, DialogChrome{Title: a.Prompt, Help: a.Hint}, func(inner, height int, more []string) []string {
+		text := titleRows(st, more)
 		if a.Doc != "" {
-			lines = append(lines, FitBlock(a.st.Base.Dim.Width(inner).Render(a.Doc), inner))
+			text = append(text, splitRows(FitBlock(st.Base.Dim.Width(inner).Render(shownText(a.Doc)), inner))...)
 		}
+		var problem []string
 		if a.err != "" {
-			lines = append(lines, Fit(a.st.Base.Error.Render(a.err), inner))
+			problem = append(problem, Fit(st.Base.Error.Render(a.err), inner))
 		}
-		return strings.Join(lines, "\n")
+		return append(a.text.window(text, roomFor(height, len(problem)), noteIn(st, inner)), problem...)
 	})
+}
+
+// titleRows are the rows of a title after its first, as the body shows them.
+func titleRows(st *Styles, more []string) []string {
+	rows := make([]string, 0, len(more)+4)
+	for _, row := range more {
+		rows = append(rows, st.Dialog.Title.Bold(true).Render(row))
+	}
+	return rows
+}
+
+// roomFor is the rows of height left beside taken others; at least one, and
+// noLimit stays noLimit.
+func roomFor(height, taken int) int {
+	if height <= noLimit {
+		return noLimit
+	}
+	return max(height-taken, 1)
+}
+
+func noteIn(st *Styles, inner int) func(string) string {
+	return func(note string) string { return Fit(st.Dialog.Dim.Render(note), inner) }
 }
 
 type Prompt struct {
@@ -958,6 +1025,7 @@ type Prompt struct {
 	id    string
 	Title string
 	Value func() string
+	text  pager
 }
 
 func NewPrompt(st *Styles, id, title string) *Prompt {
@@ -970,7 +1038,7 @@ func (p *Prompt) ID() string {
 
 func (p *Prompt) HandleMsg(msg tea.Msg) DialogAction {
 	press, ok := msg.(tea.KeyPressMsg)
-	if !ok {
+	if !ok || p.text.key(press) {
 		return ActionNone{}
 	}
 	km := DefaultDialogKeyMap()
@@ -987,9 +1055,13 @@ func (p *Prompt) HandleMsg(msg tea.Msg) DialogAction {
 	return ActionNone{}
 }
 
-func (p *Prompt) Render(width int) string {
-	return DialogFrame(p.st, width, DialogChrome{Title: p.Title, WrapTitle: true}, func(int) string {
-		return ""
+func (p *Prompt) Render(width int) string { return p.RenderIn(width, noLimit) }
+
+func (p *Prompt) Scroll(rows int) bool { return p.text.scroll(rows) }
+
+func (p *Prompt) RenderIn(width, height int) string {
+	return DialogFrame(p.st, width, height, DialogChrome{Title: p.Title}, func(inner, height int, more []string) []string {
+		return p.text.window(titleRows(p.st, more), height, noteIn(p.st, inner))
 	})
 }
 
@@ -1020,10 +1092,15 @@ type Selector struct {
 	empty    string
 	status   string
 	maxRows  int
-	// body is text shown wrapped above the options, such as a question.
-	body string
+	// body is text shown wrapped above the options, such as a question;
+	// wrapped is its rows at wrappedIn columns.
+	body      string
+	wrapped   []string
+	wrappedIn int
 	// numbered shows options as 1., 2., … and lets the digit keys pick them.
 	numbered bool
+	// text scrolls the body when it is longer than there is room for.
+	text pager
 }
 
 func NewSelector(st *Styles, id, title string, items []DialogItem, filter bool) *Selector {
@@ -1034,7 +1111,7 @@ func NewSelector(st *Styles, id, title string, items []DialogItem, filter bool) 
 
 // SetBody shows text wrapped above the options.
 func (s *Selector) SetBody(body string) {
-	s.body = body
+	s.body, s.wrapped, s.text = body, nil, pager{}
 }
 
 // SetNumbered numbers the options and lets keys 1 to 9 pick one directly.
@@ -1162,7 +1239,15 @@ func (s *Selector) HandleMsg(msg tea.Msg) DialogAction {
 	return ActionNone{}
 }
 
+// Scroll moves the question by rows; see scroller.
+func (s *Selector) Scroll(rows int) bool { return s.text.scroll(rows) }
+
 func (s *Selector) update(msg tea.KeyPressMsg) (*DialogItem, bool, bool) {
+	// A question too long to show whole has the page keys; a list has them
+	// otherwise.
+	if s.text.key(msg) {
+		return nil, false, true
+	}
 	km := DefaultDialogKeyMap()
 	switch {
 	case key.Matches(msg, km.Up):
@@ -1265,32 +1350,19 @@ func rankSelectorItems(query string, items []DialogItem) []DialogItem {
 	return out
 }
 
-func (s *Selector) Render(width int) string {
+func (s *Selector) Render(width int) string { return s.RenderIn(width, noLimit) }
+
+// RenderIn lays the selector out in at most height rows. The options come
+// first, then the question, which scrolls in what is left; the subtitle,
+// count, details and status go when there is no room for them.
+func (s *Selector) RenderIn(width, height int) string {
 	st := s.st
-	return DialogFrame(st, width, DialogChrome{Title: s.title, Help: s.hint}, func(inner int) string {
-		maxRows := s.maxRows
-		if maxRows <= 0 {
-			maxRows = selectorMaxRows
-		}
-		reserveCurrent := false
-		labelWidth := 0
-		for _, item := range s.visible {
-			if item.Current {
-				reserveCurrent = true
-			}
-			labelWidth = max(labelWidth, lipgloss.Width(item.Label))
-		}
-		limit := max(inner*2/5, 1)
-		if labelWidth > limit {
-			labelWidth = limit
-		}
-		lines := make([]string, 0, maxRows+8)
+	return DialogFrame(st, width, height, DialogChrome{Title: s.title, Help: s.hint}, func(inner, height int, more []string) []string {
+		text := titleRows(st, more)
 		if s.body != "" {
-			lines = append(lines, FitBlock(st.Dialog.Text.Bold(true).Width(inner).Render(s.body), inner), "")
+			text = append(text, s.bodyRows(inner)...)
 		}
-		if s.subtitle != "" {
-			lines = append(lines, Fit(st.Dialog.Dim.Render(s.subtitle), inner))
-		}
+		var search []string
 		if s.filter {
 			field := st.Dialog.Accent.Render("> ")
 			if s.query == "" {
@@ -1298,37 +1370,138 @@ func (s *Selector) Render(width int) string {
 			} else {
 				field += st.Dialog.Text.Render(s.query)
 			}
-			lines = append(lines, Fit(field, inner))
+			search = append(search, Fit(field, inner))
 		}
-		start := 0
-		if s.cursor >= maxRows {
-			start = s.cursor - maxRows + 1
+		blocks := s.blocks(inner)
+		want := 0
+		for _, block := range blocks {
+			want += len(block)
 		}
-		if start > len(s.visible)-maxRows {
-			start = max(len(s.visible)-maxRows, 0)
-		}
-		end := min(start+maxRows, len(s.visible))
-		for i := start; i < end; i++ {
-			item := s.visible[i]
-			if s.numbered {
-				item.Label = fmt.Sprintf("%d. %s", i+1, item.Label)
+		want = max(want, 1)
+
+		room := func(rows int) int { return height - len(search) - rows }
+		limited := height > noLimit
+		options := noLimit
+		if limited {
+			// The question keeps a few rows however many options there are.
+			keep := min(len(text), minScrollRows)
+			if want <= fewOptionRows {
+				keep = min(keep, room(want))
 			}
-			lines = append(lines, renderSelectorItem(item, i == s.cursor, labelWidth, reserveCurrent, inner, st))
+			keep = max(min(keep, room(1)), 0)
+			options = min(want, max(room(keep), 1))
 		}
+		list := around(blocks, s.cursorIn(blocks), options)
 		if len(s.visible) == 0 && s.empty != "" {
-			lines = append(lines, Fit(st.Dialog.Dim.Render(s.empty), inner))
+			list = []string{Fit(st.Dialog.Dim.Render(s.empty), inner)}
 		}
-		if len(s.visible) > 0 && (len(s.visible) > maxRows || s.filter) {
-			lines = append(lines, Fit(st.Dialog.Dim.Render(fmt.Sprintf("(%d/%d)", s.cursor+1, len(s.visible))), inner))
+		left := noLimit
+		if limited {
+			left = max(room(len(list)), 0)
 		}
-		if item, ok := s.Selected(); ok && item.Doc != "" {
-			lines = append(lines, FitBlock(st.Dialog.Dim.Width(inner).Render(item.Doc), inner))
+		// extra is a part that is shown only when all of it fits beside the
+		// question.
+		extra := func(rows []string) []string {
+			if limited {
+				if left < len(rows)+len(text) {
+					return nil
+				}
+				left -= len(rows)
+			}
+			return rows
+		}
+		var subtitle, gap, count, doc, status []string
+		if s.subtitle != "" {
+			subtitle = extra([]string{Fit(st.Dialog.Dim.Render(s.subtitle), inner)})
+		}
+		if len(s.visible) > 0 && (len(list) < want || len(s.visible) > s.rows() || s.filter) {
+			count = extra([]string{Fit(st.Dialog.Dim.Render(fmt.Sprintf("(%d/%d)", s.cursor+1, len(s.visible))), inner)})
+		}
+		if s.body != "" {
+			gap = extra([]string{""})
 		}
 		if s.status != "" {
-			lines = append(lines, Fit(st.Dialog.Dim.Render(s.status), inner))
+			status = extra([]string{Fit(st.Dialog.Dim.Render(s.status), inner)})
 		}
-		return strings.Join(lines, "\n")
+		if item, ok := s.Selected(); ok && item.Doc != "" {
+			doc = extra(splitRows(FitBlock(st.Dialog.Dim.Width(inner).Render(item.Doc), inner)))
+		}
+		if limited && left == 0 {
+			text = nil
+		}
+		out := s.text.window(text, left, noteIn(st, inner))
+		for _, part := range [][]string{gap, subtitle, search, list, count, doc, status} {
+			out = append(out, part...)
+		}
+		return out
 	})
+}
+
+// bodyRows are the question's rows: its first paragraph, which asks, stands
+// out from what follows, such as a diff.
+func (s *Selector) bodyRows(inner int) []string {
+	if s.wrapped != nil && s.wrappedIn == inner {
+		return s.wrapped
+	}
+	st := s.st
+	ask, rest, more := strings.Cut(strings.Trim(shownText(s.body), "\n"), "\n\n")
+	rows := splitRows(FitBlock(st.Dialog.Text.Bold(true).Width(inner).Render(ask), inner))
+	if more {
+		rows = append(rows, "")
+		for _, row := range WrapRows(strings.Trim(rest, "\n"), inner) {
+			rows = append(rows, st.Dialog.Text.Render(row))
+		}
+	}
+	s.wrapped, s.wrappedIn = rows, inner
+	return rows
+}
+
+func (s *Selector) rows() int {
+	if s.maxRows <= 0 {
+		return selectorMaxRows
+	}
+	return s.maxRows
+}
+
+// span is the range of visible items a list shows around the cursor.
+func (s *Selector) span() (int, int) {
+	start := 0
+	if s.cursor >= s.rows() {
+		start = s.cursor - s.rows() + 1
+	}
+	if start > len(s.visible)-s.rows() {
+		start = max(len(s.visible)-s.rows(), 0)
+	}
+	return start, min(start+s.rows(), len(s.visible))
+}
+
+// cursorIn is the cursor's place among blocks.
+func (s *Selector) cursorIn(blocks [][]string) int {
+	start, _ := s.span()
+	return min(max(s.cursor-start, 0), max(len(blocks)-1, 0))
+}
+
+// blocks are the rows of each item the list shows.
+func (s *Selector) blocks(inner int) [][]string {
+	reserveCurrent := false
+	labelWidth := 0
+	for _, item := range s.visible {
+		reserveCurrent = reserveCurrent || item.Current
+		labelWidth = max(labelWidth, lipgloss.Width(item.Label))
+	}
+	labelWidth = min(labelWidth, max(inner*2/5, 1))
+	start, end := s.span()
+	blocks := make([][]string, 0, end-start)
+	for i := start; i < end; i++ {
+		item := s.visible[i]
+		if s.numbered {
+			item.Label = fmt.Sprintf("%d. %s", i+1, item.Label)
+			blocks = append(blocks, itemRows(item, i == s.cursor, inner, s.st))
+			continue
+		}
+		blocks = append(blocks, []string{renderSelectorItem(item, i == s.cursor, labelWidth, reserveCurrent, inner, s.st)})
+	}
+	return blocks
 }
 
 func renderSelectorItem(item DialogItem, selected bool, labelWidth int, reserveCurrent bool, width int, st *Styles) string {

@@ -56,6 +56,8 @@ type Task struct {
 	Interactive bool `json:"interactive,omitempty"`
 	// Images go with Text, such as a screenshot the user pasted.
 	Images []llm.Image `json:"-"`
+	// Files go with Text by reference; the agent reads what it needs.
+	Files []Attachment `json:"-"`
 }
 
 type Model struct {
@@ -408,7 +410,7 @@ func (c *Core) StartRun(ctx context.Context, task Task) (*Run, error) {
 		}
 		return run, nil
 	}
-	if err := host.StartWith(task.Text, task.Images); err != nil {
+	if err := host.StartWith(task.Text, Attached{Images: task.Images, Files: task.Files}); err != nil {
 		return nil, cleanup(err)
 	}
 	return run, nil
@@ -827,14 +829,14 @@ func (r *Run) FollowUp(ctx context.Context, text string) error {
 	return r.host.Input(ctx, text, DeliverAsFollowUp)
 }
 
-// SteerWith steers with images that go with the text.
-func (r *Run) SteerWith(ctx context.Context, text string, images []llm.Image) error {
-	return r.host.InputWith(ctx, text, images, DeliverAsSteer)
+// SteerWith steers with what is attached to the text.
+func (r *Run) SteerWith(ctx context.Context, text string, with Attached) error {
+	return r.host.InputWith(ctx, text, with, DeliverAsSteer)
 }
 
-// FollowUpWith follows up with images that go with the text.
-func (r *Run) FollowUpWith(ctx context.Context, text string, images []llm.Image) error {
-	return r.host.InputWith(ctx, text, images, DeliverAsFollowUp)
+// FollowUpWith follows up with what is attached to the text.
+func (r *Run) FollowUpWith(ctx context.Context, text string, with Attached) error {
+	return r.host.InputWith(ctx, text, with, DeliverAsFollowUp)
 }
 
 func (r *Run) Abort(ctx context.Context) error {

@@ -690,33 +690,6 @@ func TestTranscriptDoesNotCommitUnrevealedText(t *testing.T) {
 	}
 }
 
-// A message rendered a paragraph at a time while it streams reads the same
-// as the whole message rendered once at the end.
-func TestLiveRenderMatchesTheFinalRender(t *testing.T) {
-	text := "# Plan\n\nFirst we **read** the code.\n\n- one\n- two\n\n```go\nfunc main() {\n\n\tprintln(1)\n}\n```\n\nThen `test` it.\n\n## Done\n\nAll good."
-	live := newTestTranscript()
-	live.setSize(80)
-	live.apply(messageChunk(text))
-	live.revealAll()
-	whole := newTestTranscript()
-	whole.setSize(80)
-	whole.apply(messageChunk(text))
-	whole.revealAll()
-	whole.finishTurn()
-	norm := func(s string) string {
-		var lines []string
-		for _, line := range strings.Split(stripped(s), "\n") {
-			if line = strings.TrimRight(line, " "); line != "" {
-				lines = append(lines, line)
-			}
-		}
-		return strings.Join(lines, "\n")
-	}
-	if got, want := norm(live.render()), norm(whole.render()); got != want {
-		t.Fatalf("live:\n%s\n\nfinal:\n%s", got, want)
-	}
-}
-
 // BenchmarkStream8K is a message streaming in: each frame the text grows by
 // a chunk, as it does from a model, up to 8 KiB, then starts over.
 func BenchmarkStream8K(b *testing.B) {

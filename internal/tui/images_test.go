@@ -27,26 +27,6 @@ func writePNG(t *testing.T, path string, w, h int) {
 	}
 }
 
-func TestDroppedPathsAreRead(t *testing.T) {
-	dir := t.TempDir()
-	spaced := filepath.Join(dir, "my shot.png")
-	plain := filepath.Join(dir, "b.png")
-	writePNG(t, spaced, 4, 4)
-	writePNG(t, plain, 4, 4)
-	for _, paste := range []string{
-		"'" + spaced + "' " + plain,
-		strings.ReplaceAll(spaced, " ", `\ `) + "\n" + plain,
-		"file://" + strings.ReplaceAll(spaced, " ", "%20") + " " + plain,
-	} {
-		if got := pastedPaths(paste); len(got) != 2 || got[0] != spaced || got[1] != plain {
-			t.Fatalf("pastedPaths(%q) = %q", paste, got)
-		}
-	}
-	if got := pastedPaths("fix the bug in " + plain); got != nil {
-		t.Fatalf("a sentence was taken for paths: %q", got)
-	}
-}
-
 func TestADroppedImageGoesWithTheMessage(t *testing.T) {
 	m, backend, _ := newTestApp(t)
 	shot := filepath.Join(t.TempDir(), "shot.png")

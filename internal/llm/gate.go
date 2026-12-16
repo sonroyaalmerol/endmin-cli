@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unsafe"
 )
 
 // ErrPlaceholderInShell says a command held a placeholder no one fills in.
@@ -56,11 +55,11 @@ func RestoreArgs(gate *modelio.Gate, root, name string, args json.RawMessage) (j
 	}
 	// The placeholder has no character JSON escapes, so its absence shows in
 	// the raw arguments.
-	if !strings.Contains(bytesView(args), "{{secret:") {
+	if !strings.Contains(base.View(args), "{{secret:") {
 		return args, nil
 	}
 	if name == BashToolName {
-		if _, err := gate.FromModel(bytesView(args), ""); err != nil {
+		if _, err := gate.FromModel(base.View(args), ""); err != nil {
 			return nil, ErrPlaceholderInShell
 		}
 		return args, nil
@@ -84,7 +83,7 @@ func RestoreArgs(gate *modelio.Gate, root, name string, args json.RawMessage) (j
 	}
 	current := ""
 	if data, err := os.ReadFile(path); err == nil {
-		current = bytesView(data)
+		current = base.View(data)
 	}
 	for _, field := range fields {
 		text, ok := values[field].(string)
@@ -98,12 +97,6 @@ func RestoreArgs(gate *modelio.Gate, root, name string, args json.RawMessage) (j
 		values[field] = restored
 	}
 	return json.Marshal(values)
-}
-
-// bytesView is data as a string, without copying; data must not change while
-// it is in use.
-func bytesView(data []byte) string {
-	return unsafe.String(unsafe.SliceData(data), len(data))
 }
 
 // CallSource names a tool call for the user: "read_file config/.env".

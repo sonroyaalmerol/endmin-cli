@@ -259,6 +259,8 @@ type Host struct {
 	jobs   jobTable
 	// reviewing is set while /secrets is open.
 	reviewing atomic.Bool
+	// attached is what the user attached to messages by reference.
+	attached attachments
 	// instructing is set while /instructions is open.
 	instructing atomic.Bool
 	// guide is the user's guidance for every model of the session.
@@ -388,6 +390,7 @@ func NewHost(ctx context.Context, rt *agent.Runtime, opts Options) (*Host, error
 		return nil, err
 	}
 	host.guide = newGuide(host)
+	host.sweepPasted()
 	if opts.AgentProfile != nil {
 		if _, ok := host.cwdWorkspace(); !ok {
 			return nil, ErrNoWorkspace
@@ -482,30 +485,33 @@ func (h *Host) describe() coding.Description {
 }
 
 func (h *Host) Start(task string) error {
-	return h.StartWith(task, nil)
+	return h.StartWith(task, Attached{})
 }
 
-// StartWith starts the session with a message and the images that go with
-// it.
-func (h *Host) StartWith(task string, images []llm.Image) error {
+// StartWith starts the session with a message and what is attached to it.
+func (h *Host) StartWith(task string, with Attached) error {
 	text := strings.TrimSpace(task)
-	if text == "" && len(images) == 0 {
+	if text == "" && with.empty() {
 		return ErrEmptyTask
 	}
-	h.enqueue(queueItem{start: true, text: text, images: images})
+	text, err := h.refer(text, with.Files)
+	if err != nil {
+		return err
+	}
+	h.enqueue(queueItem{start: true, text: text, images: with.Images})
 	return nil
 }
 
 func (h *Host) Input(ctx context.Context, text, deliverAs string) error {
-	return h.InputWith(ctx, text, nil, deliverAs)
+	return h.InputWith(ctx, text, Attached{}, deliverAs)
 }
 
-// InputWith is Input with images that go with the text.
-func (h *Host) InputWith(ctx context.Context, text string, images []llm.Image, deliverAs string) error {
+// InputWith is Input with what is attached to the message.
+func (h *Host) InputWith(ctx context.Context, text string, with Attached, deliverAs string) error {
 	if ctx == nil {
 		return ErrNilContext
 	}
-	if strings.TrimSpace(text) == "" && len(images) == 0 {
+	if strings.TrimSpace(text) == "" && with.empty() {
 		return nil
 	}
 	// These two open questions of their own and work during a turn, so they do
@@ -521,6 +527,11 @@ func (h *Host) InputWith(ctx context.Context, text string, images []llm.Image, d
 			h.requestSwitch(args)
 		}
 		return nil
+	}
+	images := with.Images
+	text, err := h.refer(text, with.Files)
+	if err != nil {
+		return err
 	}
 	if h.shouldRoute(text) {
 		h.enqueue(queueItem{route: true, text: text, images: images, deliverAs: deliverAs})
@@ -548,7 +559,7 @@ func (h *Host) deliverInputWith(ctx context.Context, text string, images []llm.I
 	res := h.driver.OnInput(ctx, coding.InputEvent{Text: text, Source: "rpc", HasImages: len(images) > 0})
 	switch res.Action {
 	case coding.InputHandled:
-		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: kindForDeliverAs(deliverAs)})
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: h.attached.asTyped(text), Kind: kindForDeliverAs(deliverAs)})
 		if res.SendAfter != nil {
 			h.sendInput(res.SendAfter.Text, res.SendAfter.Opts, false)
 		}
@@ -600,15 +611,15 @@ func (h *Host) sendInputWith(text string, images []llm.Image, opts coding.SendOp
 }
 
 func (h *Host) emitQueue() {
-	h.emit(EventQueueUpdate, h.SessionID(), h.queue.snapshot())
+	h.emit(EventQueueUpdate, h.SessionID(), h.Queue())
 }
 
 func (h *Host) Queue() Queue {
-	return h.queue.snapshot()
+	return h.attached.queue(h.queue.snapshot())
 }
 
 func (h *Host) ClearQueue() Queue {
-	removed := h.queue.clearUser()
+	removed := h.attached.queue(h.queue.clearUser())
 	h.emitQueue()
 	return removed
 }
@@ -640,7 +651,7 @@ func (h *Host) takeSteering(sessionID string) []string {
 		h.queue.recordSent(text)
 	}
 	for _, text := range texts {
-		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: text, Kind: "steer"})
+		h.emit(EventUserMessage, h.SessionID(), UserMessageData{Text: h.attached.asTyped(text), Kind: "steer"})
 	}
 	h.emitQueue()
 	return texts
@@ -743,7 +754,8 @@ func (h *Host) Close(ctx context.Context) error {
 	case <-wgTimer.C:
 		err = errors.Join(err, context.DeadlineExceeded)
 	}
-	err = errors.Join(err, h.closeRuntimes(ctx))
+	// The agent is gone, so nothing can read what was attached any more.
+	err = errors.Join(err, h.closeRuntimes(ctx), h.attached.close())
 	if h.mem != nil && h.memOwned {
 		err = errors.Join(err, h.mem.Close())
 	}
@@ -836,7 +848,7 @@ func (h *Host) run(ctx context.Context, item queueItem) error {
 		return nil
 	}
 	if item.user {
-		shown := item.text
+		shown := h.attached.asTyped(item.text)
 		if item.shown != "" {
 			shown = item.shown
 		}

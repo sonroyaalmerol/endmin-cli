@@ -507,7 +507,7 @@
     if (event.target.matches && event.target.matches("[data-composer-input]")) grow(event.target);
   });
 
-  // Images for the next message: pasted, dropped or picked, scaled down here
+  // Images and files for the next message: pasted, dropped or picked. Images are scaled down here
   // so that the upload stays small, and sent as data: URLs in "image" fields.
   const maxImageSide = 1568;
   const imageTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -521,52 +521,113 @@
     bitmap.close();
     return file.type === "image/jpeg" ? canvas.toDataURL("image/jpeg", 0.85) : canvas.toDataURL("image/png");
   };
-  const addImages = async (form, files) => {
-    const box = form && form.querySelector("[data-composer-images]");
-    if (!box) return;
-    for (const file of files) {
-      if (!imageTypes.includes(file.type)) continue;
-      let url;
-      try {
-        url = await scaleImage(file);
-      } catch (err) {
-        continue;
-      }
-      const chip = document.createElement("div");
-      chip.style.position = "relative";
-      const img = document.createElement("img");
-      img.src = url;
-      img.alt = file.name || "pasted image";
-      img.style.height = "4rem";
-      img.style.borderRadius = "4px";
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.textContent = "×";
-      remove.setAttribute("aria-label", "Remove the image");
-      remove.className = "composer-chip";
+  // addChip shows something that goes with the message, with the hidden
+  // fields that send it and a button that takes it out again.
+  const addChip = (box, shown, fields, onRemove) => {
+    const chip = document.createElement("div");
+    chip.style.position = "relative";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", "Remove the attachment");
+    remove.className = "composer-chip";
+    if (shown.tagName === "IMG") {
       remove.style.position = "absolute";
       remove.style.top = "0";
       remove.style.right = "0";
-      remove.addEventListener("click", () => {
-        chip.remove();
-        box.hidden = !box.children.length;
-      });
+    } else {
+      chip.className = "composer-chip min-w-0";
+    }
+    remove.addEventListener("click", () => {
+      chip.remove();
+      box.hidden = !box.children.length;
+      if (onRemove) onRemove();
+    });
+    chip.append(shown, remove);
+    for (const [name, value] of Object.entries(fields)) {
       const field = document.createElement("input");
       field.type = "hidden";
-      field.name = "image";
-      field.value = url;
-      chip.append(img, remove, field);
-      box.append(chip);
-      box.hidden = false;
+      field.name = name;
+      field.value = value;
+      chip.append(field);
+    }
+    box.append(chip);
+    box.hidden = false;
+  };
+  const addImage = async (box, file) => {
+    const url = await scaleImage(file);
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = file.name || "pasted image";
+    img.style.height = "4rem";
+    img.style.borderRadius = "4px";
+    addChip(box, img, { image: url });
+  };
+  // Other files and long pastes go as references: a marker stands for each
+  // in the text, the agent gets a temporary copy to read from.
+  const maxFileBytes = 5 * 1024 * 1024;
+  const longPaste = (text) => text.length > 4000 || text.split("\n").length > 60;
+  let fileSeq = 0;
+  const toBase64 = (blob) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  const addFile = async (form, box, blob, name, markerOf, about) => {
+    const label = document.createElement("span");
+    label.className = "max-w-[20rem] truncate";
+    if (blob.size > maxFileBytes) {
+      label.textContent = `${name} is larger than 5 MB and was not attached`;
+      addChip(box, label, {});
+      return;
+    }
+    fileSeq += 1;
+    const marker = markerOf(fileSeq);
+    const input = form.querySelector("[data-composer-input]");
+    const data = await toBase64(blob);
+    label.textContent = about;
+    label.title = about;
+    input.setRangeText(marker, input.selectionStart, input.selectionEnd, "end");
+    addChip(box, label, { file_label: marker, file_name: name, file_data: data }, () => {
+      input.value = input.value.replace(marker, "");
+      grow(input);
+    });
+    grow(input);
+  };
+  const addFiles = async (form, files) => {
+    const box = form && form.querySelector("[data-composer-images]");
+    if (!box) return;
+    for (const file of files) {
+      try {
+        if (imageTypes.includes(file.type)) {
+          await addImage(box, file);
+        } else {
+          const name = file.name.replace(/[\[\]\n]/g, " ");
+          await addFile(form, box, file, name, (n) => `[File #${n}: ${name}]`, `${name} · ${Math.max(1, Math.round(file.size / 1024))} KB`);
+        }
+      } catch (err) {
+        continue;
+      }
     }
   };
   document.addEventListener("paste", (event) => {
     const input = event.target.closest && event.target.closest("[data-composer-input]");
     if (!input || !event.clipboardData) return;
-    const files = [...event.clipboardData.files].filter((f) => imageTypes.includes(f.type));
-    if (!files.length) return;
-    event.preventDefault();
-    addImages(input.closest("form"), files);
+    const form = input.closest("form");
+    const files = [...event.clipboardData.files];
+    const text = event.clipboardData.getData("text/plain");
+    if (files.length) {
+      event.preventDefault();
+      addFiles(form, files);
+    } else if (longPaste(text)) {
+      event.preventDefault();
+      const lines = text.replace(/\n+$/, "").split("\n").length;
+      const size = lines > 1 ? `${lines} lines` : `${text.length} characters`;
+      const start = text.trim().slice(0, 40).replace(/\s+/g, " ");
+      addFile(form, form.querySelector("[data-composer-images]"), new Blob([text]), "pasted.txt", (n) => `[Pasted text #${n}: ${size}]`, `Pasted text · ${size} · “${start}…”`);
+    }
   });
   document.addEventListener("dragover", (event) => {
     if (event.target.closest && event.target.closest(".composer-box")) event.preventDefault();
@@ -575,11 +636,11 @@
     const form = event.target.closest && event.target.closest(".composer-box");
     if (!form || !event.dataTransfer || !event.dataTransfer.files.length) return;
     event.preventDefault();
-    addImages(form, event.dataTransfer.files);
+    addFiles(form, event.dataTransfer.files);
   });
   document.addEventListener("change", (event) => {
     if (!event.target.matches || !event.target.matches("[data-image-input]")) return;
-    addImages(event.target.closest("form"), event.target.files);
+    addFiles(event.target.closest("form"), event.target.files);
     event.target.value = "";
   });
 

@@ -41,9 +41,24 @@ func (a *ui) headerVersion() string {
 	return a.opts.Version
 }
 
+// editorRowsFor is the most rows the input may take on a terminal of height
+// rows: a third, so that what it answers stays in view. It scrolls beyond.
+func editorRowsFor(height int) int {
+	if height <= 0 {
+		return EditorMaxRows
+	}
+	return min(max(height/3, 1), EditorMaxRows)
+}
+
 func (a *ui) relayout() {
 	a.lay = NewLayout(a.width, a.height)
 	a.tr.SetHeader(a.header())
+	// The chrome gives up what it can spare before a dialog has to shrink.
+	// The input is sized before anything is measured and from the terminal
+	// alone: sized after, from what was measured, each redraw would undo the
+	// one before and the screen would flicker.
+	a.ed.layout(a.width, editorRowsFor(a.height))
+	a.dialogRows = noLimit
 	level := 0
 	for level < maxChromeLevel {
 		if a.height-rowsOf(a.chrome(level), a.width)-1 >= LiveMinRows {
@@ -54,11 +69,17 @@ func (a *ui) relayout() {
 	a.level = level
 	chromeRows := rowsOf(a.chrome(level), a.width)
 	a.viewH = max(LiveMinRows, a.height-chromeRows-1)
-	editorRows := EditorMaxRows
-	if level >= 3 {
-		editorRows = 1
+	if over := chromeRows + 1 + a.viewH - a.height; a.height > 0 && over > 0 {
+		// Still too tall. A dialog takes the transcript's last rows, then
+		// shrinks to what is left; without one the transcript gives way.
+		a.viewH = max(a.viewH-over, 0)
+		if top := a.overlay.Top(); top != nil {
+			own := rowsOf([]string{renderDialog(top, a.width, noLimit)}, a.width)
+			a.dialogRows = max(a.height-1-(chromeRows-own), 1)
+			chromeRows = rowsOf(a.chrome(level), a.width)
+			a.viewH = max(a.height-chromeRows-1, 0)
+		}
 	}
-	a.ed.setSize(a.width, editorRows)
 	_, _, total := a.tr.RenderView(a.width, 0, 0)
 	a.total = total
 	maxTop := max(total-a.viewH, 0)
@@ -108,9 +129,9 @@ func (a *ui) commitCmd() tea.Cmd {
 // view is the whole screen, written once into one buffer: the rows of the
 // transcript in view, then the chrome.
 func (a *ui) view() string {
-	lines := a.tr.ViewRows(a.width, a.viewportTop(), a.viewH)
-	if a.selecting && a.dragged {
-		lines = a.highlightSelection(lines, a.viewportTop())
+	lines := a.sel.view(a.viewH)
+	if lines == nil {
+		lines = a.tr.ViewRows(a.width, a.viewportTop(), a.viewH)
 	}
 	chrome := a.chrome(a.level)
 	size := a.viewH + len(chrome) + 1
@@ -129,12 +150,30 @@ func (a *ui) view() string {
 			out = append(out, lines[i]...)
 		}
 	}
-	out = append(out, '\n')
+	if a.viewH > 0 {
+		out = append(out, '\n')
+	}
 	for _, part := range chrome {
 		out = append(out, '\n')
 		out = append(out, part...)
 	}
-	return base.Own(out)
+	return lastRows(base.Own(out), a.height)
+}
+
+// lastRows is the last height rows of a screen that is too tall for its
+// terminal, which would cut off the end: the input, or a question's answers.
+func lastRows(screen string, height int) string {
+	if height <= 0 {
+		return screen
+	}
+	at := len(screen)
+	for range height {
+		at = strings.LastIndexByte(screen[:at], '\n')
+		if at < 0 {
+			return screen
+		}
+	}
+	return screen[at+1:]
 }
 
 func (a *ui) content() string {
@@ -166,167 +205,6 @@ func (a *ui) toggleRow(row int) tea.Cmd {
 	return nil
 }
 
-func (a *ui) clearSelection() {
-	a.selAnchor = cell{}
-	a.selEnd = cell{}
-	a.selecting = false
-	a.dragged = false
-}
-
-func (a *ui) mousePress(mouse tea.Mouse) tea.Cmd {
-	if mouse.Button != tea.MouseLeft || a.overlay.Top() != nil {
-		return nil
-	}
-	if mouse.Y < 0 || mouse.Y >= a.viewH {
-		return nil
-	}
-	at := cell{row: a.viewportTop() + mouse.Y, col: clamp(mouse.X, 0, max(a.width-1, 0))}
-	a.selAnchor = at
-	a.selEnd = at
-	a.selecting = true
-	a.dragged = false
-	return nil
-}
-
-func (a *ui) mouseMotion(mouse tea.Mouse) tea.Cmd {
-	if !a.selecting {
-		return nil
-	}
-	y := clamp(mouse.Y, 0, max(a.viewH-1, 0))
-	x := clamp(mouse.X, 0, max(a.width-1, 0))
-	a.selEnd = cell{row: a.viewportTop() + y, col: x}
-	if a.selEnd != a.selAnchor {
-		a.dragged = true
-	}
-	return nil
-}
-
-func (a *ui) mouseRelease(mouse tea.Mouse) tea.Cmd {
-	if !a.selecting {
-		return nil
-	}
-	wasDragged := a.dragged
-	anchor := a.selAnchor
-	end := a.selEnd
-	a.clearSelection()
-	if !wasDragged {
-		return a.toggleRow(anchor.row)
-	}
-	return a.copySelection(anchor, end)
-}
-
-func (a *ui) copySelection(anchor, end cell) tea.Cmd {
-	start, stop := anchor, end
-	if stop.row < start.row || (stop.row == start.row && stop.col < start.col) {
-		start, stop = stop, start
-	}
-	_, _, total := a.tr.RenderView(a.width, 0, 0)
-	if total == 0 {
-		return nil
-	}
-	start.row = clamp(start.row, 0, total-1)
-	stop.row = clamp(stop.row, 0, total-1)
-	start.col = max(start.col, 0)
-	stop.col = max(stop.col, 0)
-	if start.row > stop.row {
-		return nil
-	}
-	raw, _, _ := a.tr.RenderView(a.width, start.row, stop.row-start.row+1)
-	if raw == "" {
-		return nil
-	}
-	rows := strings.Split(raw, "\n")
-	lines := make([]string, 0, len(rows))
-	for offset, row := range rows {
-		from, to := 0, max(a.width-1, 0)
-		switch {
-		case start.row == stop.row:
-			from, to = start.col, stop.col
-		case offset == 0:
-			from, to = start.col, max(a.width-1, 0)
-		case offset == len(rows)-1:
-			from, to = 0, stop.col
-		}
-		lines = append(lines, strings.TrimRight(sliceColumns(ansi.Strip(row), from, to), " "))
-	}
-	text := strings.TrimRight(strings.Join(lines, "\n"), "\n")
-	if text == "" {
-		return nil
-	}
-	return tea.SetClipboard(text)
-}
-
-// sliceColumns returns the display-width column span [from, to] of text.
-func sliceColumns(text string, from, to int) string {
-	if to < from || to < 0 {
-		return ""
-	}
-	from = max(from, 0)
-	out := make([]rune, 0, len(text))
-	col := 0
-	for _, r := range text {
-		width := ansi.StringWidth(string(r))
-		next := col + width
-		if next > from && col <= to {
-			out = append(out, r)
-		}
-		col = next
-		if col > to {
-			break
-		}
-	}
-	return string(out)
-}
-
-var selectionStyle = lipgloss.NewStyle().Reverse(true)
-
-// highlightSelection reverses the selected column span on each visible row.
-func (a *ui) highlightSelection(lines []string, top int) []string {
-	start, stop := a.selAnchor, a.selEnd
-	if stop.row < start.row || (stop.row == start.row && stop.col < start.col) {
-		start, stop = stop, start
-	}
-	out := make([]string, len(lines))
-	copy(out, lines)
-	for i := range out {
-		row := top + i
-		if row < start.row || row > stop.row {
-			continue
-		}
-		from, to := 0, max(a.width-1, 0)
-		switch {
-		case start.row == stop.row:
-			from, to = start.col, stop.col
-		case row == start.row:
-			from, to = start.col, max(a.width-1, 0)
-		case row == stop.row:
-			from, to = 0, stop.col
-		}
-		out[i] = highlightSpan(out[i], from, to)
-	}
-	return out
-}
-
-func highlightSpan(line string, from, to int) string {
-	width := ansi.StringWidth(line)
-	if width == 0 {
-		return line
-	}
-	from = clamp(from, 0, width-1)
-	to = clamp(to, 0, width-1)
-	if to < from {
-		return line
-	}
-	left := ansi.Cut(line, 0, from)
-	mid := ansi.Cut(line, from, to+1)
-	right := ansi.Cut(line, to+1, width)
-	if mid == "" {
-		return line
-	}
-	rendered := selectionStyle.Render(mid)
-	return left + rendered + right
-}
-
 func (a *ui) trimTranscript() {
 	if len(a.committed) > savedBlockLimit {
 		a.committed = append([]string(nil), a.committed[len(a.committed)-savedBlockLimit:]...)
@@ -340,7 +218,6 @@ func (a *ui) trimTranscript() {
 	if dropped == 0 {
 		return
 	}
-	a.clearSelection()
 	if measure {
 		_, _, newTotal := a.tr.RenderView(a.width, 0, 0)
 		a.top = max(a.top-(oldTotal-newTotal), 0)
@@ -356,6 +233,28 @@ func clamp(value, low, high int) int {
 }
 
 func (a *ui) wheel(mouse tea.Mouse) tea.Cmd {
+	if a.sel.active() {
+		switch mouse.Button {
+		case tea.MouseWheelUp:
+			a.sel.scroll(-mouseScrollRows, a.viewH)
+		case tea.MouseWheelDown:
+			a.sel.scroll(mouseScrollRows, a.viewH)
+		}
+		return nil
+	}
+	// Over a question too long to show, the wheel scrolls the question.
+	if long, ok := a.overlay.Top().(scroller); ok {
+		switch mouse.Button {
+		case tea.MouseWheelUp:
+			if long.Scroll(-mouseScrollRows) {
+				return nil
+			}
+		case tea.MouseWheelDown:
+			if long.Scroll(mouseScrollRows) {
+				return nil
+			}
+		}
+	}
 	switch mouse.Button {
 	case tea.MouseWheelUp:
 		a.scrollBy(-mouseScrollRows)
@@ -384,8 +283,11 @@ const (
 
 func (a *ui) chrome(level int) []string {
 	parts := make([]string, 0, 10)
-	if widget := FitBlock(a.widgetView(), a.width); widget != "" {
-		parts = append(parts, widget)
+	// A question comes before what the workers are doing when both do not fit.
+	if a.overlay.Top() == nil || level < maxChromeLevel {
+		if widget := FitBlock(a.widgetView(), a.width); widget != "" {
+			parts = append(parts, widget)
+		}
 	}
 	queued := ""
 	if level >= maxChromeLevel {
@@ -393,23 +295,31 @@ func (a *ui) chrome(level int) []string {
 	} else {
 		queued = a.queuedView()
 	}
+	if level >= maxChromeLevel && a.overlay.Top() != nil {
+		queued = ""
+	}
 	if queued = FitBlock(queued, a.width); queued != "" {
 		parts = append(parts, queued)
 	}
 	top := a.overlay.Top()
 	if top != nil {
-		parts = append(parts, FitBlock(top.Render(a.width), a.width))
+		parts = append(parts, FitBlock(renderDialog(top, a.width, a.dialogRows), a.width))
 		if _, ok := top.(*Selector); !ok {
 			if list := FitBlock(a.completerView(level), a.width); list != "" {
 				parts = append(parts, list)
 			}
-			parts = append(parts, a.rule(), FitBlock(a.ed.view(a.st, a.effort), a.width), a.plainRule())
+			parts = append(parts, a.rule(), FitBlock(a.ed.view(), a.width), a.plainRule())
 		}
 	} else {
 		if list := FitBlock(a.completerView(level), a.width); list != "" {
 			parts = append(parts, list)
 		}
-		parts = append(parts, a.rule(), FitBlock(a.ed.view(a.st, a.effort), a.width), a.plainRule())
+		if level < maxChromeLevel {
+			if what := a.attachmentView(); what != "" {
+				parts = append(parts, what)
+			}
+		}
+		parts = append(parts, a.rule(), FitBlock(a.ed.view(), a.width), a.plainRule())
 	}
 	lay := a.lay
 	if level >= maxChromeLevel {

@@ -66,7 +66,7 @@ func TestAgySeesAnImageItIsSent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.StartWith("What single color fills the attached image? Answer with one word and use no tools.", []llm.Image{img}); err != nil {
+	if err := h.StartWith("What single color fills the attached image? Answer with one word and use no tools.", Attached{Images: []llm.Image{img}}); err != nil {
 		t.Fatal(err)
 	}
 	testkit.WaitFor(t, 3*time.Minute, func() bool { return strings.Contains(h.said.render(), "Assistant:") && h.queue.isIdle() }, "agy's answer")

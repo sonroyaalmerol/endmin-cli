@@ -97,7 +97,7 @@ func newKeyMap() KeyMap {
 			Newline:       key.NewBinding(key.WithKeys("ctrl+j", "shift+enter"), key.WithHelp("shift+enter / ctrl+j", "newline")),
 			Tab:           key.NewBinding(key.WithKeys("tab")),
 			Yank:          key.NewBinding(key.WithKeys("ctrl+y")),
-			PasteImage:    key.NewBinding(key.WithKeys("ctrl+v"), key.WithHelp("ctrl+v", "paste an image")),
+			PasteImage:    key.NewBinding(key.WithKeys("ctrl+v"), key.WithHelp("ctrl+v", "paste files, an image or text")),
 			KillLine:      key.NewBinding(key.WithKeys("ctrl+k")),
 			KillToStart:   key.NewBinding(key.WithKeys("ctrl+u")),
 			DeleteWord:    key.NewBinding(key.WithKeys("ctrl+w")),

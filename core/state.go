@@ -265,6 +265,8 @@ func (q *runQueue) clearUser() Queue {
 	return queueFromItems(removed)
 }
 
+// takeSteer takes the steering that can reach the agent within its turn, as
+// text. A message with images waits for a prompt, which can carry them.
 func (q *runQueue) takeSteer(sessionID string) []string {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -279,7 +281,7 @@ func (q *runQueue) takeSteer(sessionID string) []string {
 		return nil
 	}
 	head := q.items[index]
-	if !head.user || !head.steer || isCommandText(head.text) {
+	if !head.user || !head.steer || len(head.images) > 0 || isCommandText(head.text) {
 		return nil
 	}
 	count := 1
@@ -287,7 +289,7 @@ func (q *runQueue) takeSteer(sessionID string) []string {
 		count = 0
 		for index+count < len(q.items) {
 			item := q.items[index+count]
-			if !item.user || !item.steer || isCommandText(item.text) {
+			if !item.user || !item.steer || len(item.images) > 0 || isCommandText(item.text) {
 				break
 			}
 			count++

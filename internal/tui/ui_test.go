@@ -1196,6 +1196,7 @@ type fakeRun struct {
 	state       core.State
 	activity    core.Activity
 	images      []llm.Image
+	files       []core.Attachment
 	checkpoint  core.Checkpoint
 }
 
@@ -1223,16 +1224,18 @@ func (r *fakeRun) FollowUp(ctx context.Context, text string) error {
 	return nil
 }
 
-func (r *fakeRun) SteerWith(ctx context.Context, text string, images []llm.Image) error {
+func (r *fakeRun) SteerWith(ctx context.Context, text string, with core.Attached) error {
 	r.mu.Lock()
-	r.images = append(r.images, images...)
+	r.images = append(r.images, with.Images...)
+	r.files = append(r.files, with.Files...)
 	r.mu.Unlock()
 	return r.Steer(ctx, text)
 }
 
-func (r *fakeRun) FollowUpWith(ctx context.Context, text string, images []llm.Image) error {
+func (r *fakeRun) FollowUpWith(ctx context.Context, text string, with core.Attached) error {
 	r.mu.Lock()
-	r.images = append(r.images, images...)
+	r.images = append(r.images, with.Images...)
+	r.files = append(r.files, with.Files...)
 	r.mu.Unlock()
 	return r.FollowUp(ctx, text)
 }

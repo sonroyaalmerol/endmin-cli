@@ -1510,3 +1510,25 @@ func TestTheComposerSendsImages(t *testing.T) {
 		return false
 	}, "the image on the page")
 }
+
+func TestTheComposerSendsFilesByReference(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	env := newLiveEnv(t, testkit.Script{Delay: 5 * time.Millisecond})
+	id := env.startRun(liveTaskText)
+	data := base64.StdEncoding.EncodeToString([]byte("col\nsecretly long"))
+	resp := env.do(env.form(http.MethodPost, "/runs/"+url.PathEscape(id)+"/input", url.Values{"text": {"check [File #1: a.csv]"},
+		"file_label": {"[File #1: a.csv]"}, "file_name": {"../../a.csv"}, "file_data": {data}, "mode": {core.DeliverAsFollowUp}}))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("input status = %d", resp.StatusCode)
+	}
+	testkit.WaitFor(t, 10*time.Second, func() bool {
+		for _, p := range env.starter.Fake().Prompts() {
+			text := p.Prompt[0].Text
+			if strings.HasPrefix(text, "check [File #1: a.csv]") && strings.Contains(text, "-a.csv (") && !strings.Contains(text, "secretly long") {
+				return true
+			}
+		}
+		return false
+	}, "the reference in a prompt")
+}

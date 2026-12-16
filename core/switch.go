@@ -96,7 +96,9 @@ func (h *Host) startTask(ctx context.Context, text string, images []llm.Image) e
 			}
 		}
 	}
-	if h.typeHasCommand(coding.CmdWorkflow) {
+	// A run starts from text alone; a message with images is answered as one,
+	// and the model starts a run itself when it takes one.
+	if h.typeHasCommand(coding.CmdWorkflow) && len(images) == 0 {
 		return h.runCommand(ctx, coding.CmdWorkflow, text)
 	}
 	h.queue.recordSent(text)

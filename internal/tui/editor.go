@@ -31,6 +31,9 @@ type editor struct {
 	kill    string
 	width   int
 	mask    bool
+	// drawn is the input as the last layout drew it, with its gutter. Every
+	// update ends in a layout, so it is never older than what it shows.
+	drawn string
 }
 
 func newEditor(width int, st Styles) editor {
@@ -73,8 +76,30 @@ func (e *editor) setSize(width, maxRows int) {
 		width = 4
 	}
 	e.width = width
-	e.ta.SetWidth(width - Gutter - EditorPromptWidth)
+	// The limit first: setting the width works the height out from it.
 	e.ta.MaxHeight = min(max(maxRows, 1), EditorMaxRows)
+	e.ta.SetWidth(width - Gutter - EditorPromptWidth)
+}
+
+// layout sizes the input and draws it. The textarea learns which rows there
+// are to scroll to only by drawing them, so text that was just pasted takes a
+// second look: without it the first frame would show the wrong end of it.
+func (e *editor) layout(width, maxRows int) {
+	e.setSize(width, maxRows)
+	text := e.draw()
+	offset := e.ta.ScrollYOffset()
+	e.setSize(width, maxRows)
+	if e.ta.ScrollYOffset() != offset {
+		text = e.draw()
+	}
+	e.drawn = e.indent(text)
+}
+
+func (e *editor) draw() string {
+	if e.mask {
+		return e.maskedText()
+	}
+	return e.ta.View()
 }
 
 func (e *editor) setPlaceholder(text string) {
@@ -90,11 +115,13 @@ func (e *editor) value() string {
 }
 
 func (e *editor) setValue(value string) {
+	e.drawn = ""
 	e.ta.SetValue(value)
 	e.ta.MoveToEnd()
 }
 
 func (e *editor) setValueAt(value string, offset int) {
+	e.drawn = ""
 	e.ta.SetValue(value)
 	e.ta.MoveToBegin()
 	if offset < 0 {
@@ -112,7 +139,15 @@ func (e *editor) setValueAt(value string, offset int) {
 	e.hindex = -1
 }
 
+// insert puts text in at the cursor.
+func (e *editor) insert(text string) {
+	e.drawn = ""
+	e.ta.InsertString(text)
+	e.hindex = -1
+}
+
 func (e *editor) reset() {
+	e.drawn = ""
 	e.ta.Reset()
 	e.hindex = -1
 	e.draft = ""
@@ -123,6 +158,7 @@ func (e *editor) empty() bool {
 }
 
 func (e *editor) update(msg tea.KeyPressMsg) tea.Cmd {
+	e.drawn = ""
 	km := DefaultKeyMap().Editor
 	if key.Matches(msg, km.Newline) {
 		e.ta.InsertString("\n")
@@ -229,11 +265,11 @@ func (e *editor) nextHistory() bool {
 	return true
 }
 
-func (e *editor) view(st Styles, effort string) string {
-	if e.mask {
-		return e.indent(e.maskedText())
+func (e *editor) view() string {
+	if e.drawn == "" {
+		return e.indent(e.draw())
 	}
-	return e.indent(e.ta.View())
+	return e.drawn
 }
 
 // indent puts the gutter in front of every line, in one pass.
