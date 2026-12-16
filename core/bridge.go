@@ -143,6 +143,28 @@ func (b *bridge) close(ctx context.Context) error {
 
 type bridgeHandler struct {
 	host *Host
+	// deciding keeps the workflow's decisions on calls one at a time.
+	deciding sync.Mutex
+}
+
+func (b *bridgeHandler) Parallel(name string) bool {
+	if name == WaitToolName {
+		return true
+	}
+	if workspaceCallable(name) {
+		set, ok := b.host.cwdWorkspace()
+		return ok && set.index[name].Parallel
+	}
+	if tool, ok := b.host.passthrough[name]; ok {
+		return tool.Parallel
+	}
+	return b.host.driver.runsParallel(name)
+}
+
+func (b *bridgeHandler) decide(ctx context.Context, name string, input map[string]any) (*coding.Block, map[string]any) {
+	b.deciding.Lock()
+	defer b.deciding.Unlock()
+	return b.host.driver.OnToolCall(ctx, coding.ToolCallEvent{ToolName: name, Input: input})
 }
 
 // toolHandler is the bridge's side of every tool call: the tools behind the
@@ -159,6 +181,8 @@ type gatedTools struct {
 	// still waiting for the user then has to do without the answer.
 	patience func() time.Duration
 }
+
+func (g *gatedTools) Parallel(name string) bool { return llm.RunsParallel(g.MCPHandler, name) }
 
 func (g *gatedTools) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (llm.MCPResult, error) {
 	source := llm.CallSource(name, args)
@@ -246,7 +270,7 @@ func (b *bridgeHandler) call(ctx context.Context, name string, args json.RawMess
 	if err != nil {
 		return coding.MCPResult{IsError: true, Text: "invalid arguments: " + err.Error()}, nil
 	}
-	block, rewritten := b.host.driver.OnToolCall(ctx, coding.ToolCallEvent{ToolName: name, Input: input})
+	block, rewritten := b.decide(ctx, name, input)
 	if block != nil && block.Block {
 		return coding.MCPResult{IsError: true, Text: block.Reason}, nil
 	}

@@ -39,8 +39,9 @@ type waitArgs struct {
 func (k *kit) wait() toolkit.Tool {
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
-			Name:  WaitName,
-			Label: "Wait",
+			Name:          WaitName,
+			ExecutionMode: adapter.ExecutionParallel,
+			Label:         "Wait",
 			Description: "Wait, in one of three ways. Never wait with sleep, a loop or a slow command in another tool. " +
 				"(1) Kubernetes object: give context, kind and name, and until ready (default) or deleted. The cluster reports each change, so it returns the moment it is so, " +
 				"and early when it cannot get there. ready means rolled out for workloads, complete for Jobs, bound for claims, Synced and Healthy for an Argo CD Application, " +

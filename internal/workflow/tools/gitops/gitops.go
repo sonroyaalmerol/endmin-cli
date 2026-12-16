@@ -265,12 +265,17 @@ func (g gitops) files() []toolkit.Tool {
 				continue
 			}
 			from := names.from
+			mode := ""
+			if tool.Parallel {
+				mode = adapter.ExecutionParallel
+			}
 			out = append(out, toolkit.Tool{
 				Spec: adapter.ToolSpec{
-					Name:        names.to,
-					Label:       "GitOps " + strings.ReplaceAll(from, "_", " "),
-					Description: tool.Description + " Works in the GitOps checkouts: paths start with a checkout's name. Changes stay local until gitops_publish.",
-					Parameters:  tool.Parameters,
+					Name:          names.to,
+					Label:         "GitOps " + strings.ReplaceAll(from, "_", " "),
+					Description:   tool.Description + " Works in the GitOps checkouts: paths start with a checkout's name. Changes stay local until gitops_publish.",
+					Parameters:    tool.Parameters,
+					ExecutionMode: mode,
 				},
 				Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 					root, err := g.root()
@@ -327,10 +332,11 @@ func (g gitops) git() toolkit.Tool {
 		strings.TrimPrefix(properties, "{") + "}"
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
-			Name:        GitName,
-			Label:       "Inspect a GitOps checkout",
-			Description: description + " checkout names the checkout; paths are relative to it.",
-			Parameters:  json.RawMessage(parameters),
+			Name:          GitName,
+			ExecutionMode: adapter.ExecutionParallel,
+			Label:         "Inspect a GitOps checkout",
+			Description:   description + " checkout names the checkout; paths are relative to it.",
+			Parameters:    json.RawMessage(parameters),
 		},
 		Run: func(ctx context.Context, params json.RawMessage, _ adapter.Update) (adapter.ToolResult, error) {
 			var args map[string]json.RawMessage

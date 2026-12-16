@@ -74,6 +74,12 @@ type Description struct {
 	Commands []CommandSpec `json:"commands"`
 }
 
+// How calls to a tool run: one that only reads may overlap with others like it.
+const (
+	ExecutionParallel   = "parallel"
+	ExecutionSequential = "sequential"
+)
+
 type ToolSpec struct {
 	Name             string          `json:"name"`
 	Label            string          `json:"label"`

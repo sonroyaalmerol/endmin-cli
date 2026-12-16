@@ -348,3 +348,23 @@ func TestTargetsAndQuoting(t *testing.T) {
 		t.Fatalf("PowerShell.Command = %s", got)
 	}
 }
+
+func TestCommandsAtTheSameTimeAskForSudoOnce(t *testing.T) {
+	h := linuxHost()
+	h.facts = strings.Replace(linuxFacts, "sudo=passwordless", "sudo=password", 1)
+	vault := newVault(nil)
+	vault.typed["sudo_password_deploy_web_1"] = "sudo-pass-9"
+	executor := newExecutor(h, vault)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if _, err := executor.Run(t.Context(), web1(t), "sudo systemctl is-active nginx", 0); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if len(vault.asked) != 1 {
+		t.Fatalf("asked %v, want one question", vault.asked)
+	}
+}

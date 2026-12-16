@@ -893,9 +893,16 @@ func RunScout(ctx context.Context, runner Runner, cfg WorkerConfig, params Scout
 }
 
 func scoutTools(cwd string, evidence map[string]bool, env []string) []llm.Tool {
+	var citing sync.Mutex
+	cite := func(text string) {
+		citing.Lock()
+		defer citing.Unlock()
+		collectEvidence(text, evidence)
+	}
 	tools := []llm.Tool{
 		{
 			Name:        scoutFilesTool,
+			Parallel:    true,
 			Description: ScoutFilesDesc,
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -910,6 +917,7 @@ func scoutTools(cwd string, evidence map[string]bool, env []string) []llm.Tool {
 		},
 		{
 			Name:        scoutSearchTool,
+			Parallel:    true,
 			Description: ScoutSearchDesc,
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"path":{"type":"string"}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -921,12 +929,13 @@ func scoutTools(cwd string, evidence map[string]bool, env []string) []llm.Tool {
 					return "", err
 				}
 				text, err := ScoutSearch(ctx, cwd, parsed.Query, parsed.Path)
-				collectEvidence(text, evidence)
+				cite(text)
 				return text, err
 			},
 		},
 		{
 			Name:        scoutReadTool,
+			Parallel:    true,
 			Description: ScoutReadDesc,
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"line":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -939,7 +948,7 @@ func scoutTools(cwd string, evidence map[string]bool, env []string) []llm.Tool {
 					return "", err
 				}
 				text, err := ScoutRead(ctx, cwd, parsed.Path, parsed.Line, parsed.Limit)
-				collectEvidence(text, evidence)
+				cite(text)
 				return text, err
 			},
 		},

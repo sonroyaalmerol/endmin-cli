@@ -33,8 +33,9 @@ var badUsage = regexp.MustCompile(`(?i)unknown (option|flag|command|shorthand)|u
 func (k *kit) manual() toolkit.Tool {
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
-			Name:  ManualName,
-			Label: "Read a command's manual",
+			Name:          ManualName,
+			ExecutionMode: adapter.ExecutionParallel,
+			Label:         "Read a command's manual",
 			Description: "Read the manual of a command as installed on a target: man, --help or git help on Unix-like hosts, Get-Help or /? on Windows. " +
 				"Versions differ between hosts, so look up every flag and subcommand you are not certain of on that target before using it; " +
 				"change_plan refuses steps whose programs were not looked up on their target. Give topic to get only the lines about a flag or word.",

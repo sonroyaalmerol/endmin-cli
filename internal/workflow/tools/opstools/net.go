@@ -21,8 +21,9 @@ var hostPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
 func (k *kit) netCheck() toolkit.Tool {
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
-			Name:  NetCheckName,
-			Label: "Check a network path",
+			Name:          NetCheckName,
+			ExecutionMode: adapter.ExecutionParallel,
+			Label:         "Check a network path",
 			Description: "From a target, resolve a host name and test whether a TCP port accepts connections; " +
 				"with tls, also show the certificate's subject, issuer and expiry. One line per fact.",
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["host","port"],"properties":{` + targetProperty + `,` +

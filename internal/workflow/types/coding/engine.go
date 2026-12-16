@@ -582,7 +582,6 @@ const (
 	ParamControlStageDesc   = "Target stage for jump."
 	ParamControlBriefDesc   = "For jump: when skipping ahead, everything the target stage relies on; when going back, what to change or redo."
 	ParamHandoffOutcomeDesc = "advance: continue to the next stage. fast: Research only: the change is small and concrete; skip Design and Plan and go straight to Execute. Include a ## Plan with files, exact changes and checks. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach."
-	ExecutionSequential     = "sequential"
 )
 
 const (
@@ -686,7 +685,7 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 				ParamDiscoverPromptDesc, DiscoverModelParamDesc(models), ParamDiscoverStageDesc,
 				ParamDiscoverRunIDDesc, ParamDiscoverReviewPathsDesc,
 			),
-			ExecutionMode: ExecutionSequential,
+			ExecutionMode: adapter.ExecutionSequential,
 		},
 		{
 			Name:          ToolImplementWorkerName,
@@ -706,6 +705,7 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 		},
 		{
 			Name:          ToolWorkflowRead,
+			ExecutionMode: adapter.ExecutionParallel,
 			Label:         ToolWorkflowReadLabel,
 			Description:   ToolWorkflowReadDesc,
 			DefaultActive: inactive(),
@@ -713,6 +713,7 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 		},
 		{
 			Name:          ToolWorkflowHandoffRead,
+			ExecutionMode: adapter.ExecutionParallel,
 			Label:         ToolWorkflowHandoffReadLabel,
 			Description:   ToolWorkflowHandoffReadDesc,
 			DefaultActive: inactive(),
@@ -720,6 +721,7 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 		},
 		{
 			Name:          ToolWorkflowLs,
+			ExecutionMode: adapter.ExecutionParallel,
 			Label:         ToolWorkflowLsLabel,
 			Description:   ToolWorkflowLsDesc,
 			DefaultActive: inactive(),
@@ -727,6 +729,7 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 		},
 		{
 			Name:          ToolWorkflowGrep,
+			ExecutionMode: adapter.ExecutionParallel,
 			Label:         ToolWorkflowGrepLabel,
 			Description:   ToolWorkflowGrepDesc,
 			DefaultActive: inactive(),
@@ -747,10 +750,11 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 			Parameters:    json.RawMessage(schemaWorkflowEvidence),
 		},
 		{
-			Name:        ToolMemoryRead,
-			Label:       ToolMemoryReadLabel,
-			Description: ToolMemoryReadDesc,
-			Parameters:  json.RawMessage(schemaMemoryRead),
+			Name:          ToolMemoryRead,
+			ExecutionMode: adapter.ExecutionParallel,
+			Label:         ToolMemoryReadLabel,
+			Description:   ToolMemoryReadDesc,
+			Parameters:    json.RawMessage(schemaMemoryRead),
 		},
 		{
 			Name:        ToolMemoryWrite,
@@ -760,6 +764,7 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 		},
 		{
 			Name:          ToolGetSymbols,
+			ExecutionMode: adapter.ExecutionParallel,
 			Label:         ToolGetSymbolsLabel,
 			Description:   ToolGetSymbolsDesc,
 			DefaultActive: inactive(),
@@ -767,6 +772,7 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 		},
 		{
 			Name:          ToolCodeSymbols,
+			ExecutionMode: adapter.ExecutionParallel,
 			Label:         ToolCodeSymbolsLabel,
 			Description:   ToolCodeSymbolsDesc,
 			DefaultActive: inactive(),
@@ -774,6 +780,7 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 		},
 		{
 			Name:          ToolCodeDefinition,
+			ExecutionMode: adapter.ExecutionParallel,
 			Label:         ToolCodeDefinitionLabel,
 			Description:   ToolCodeDefinitionDesc,
 			DefaultActive: inactive(),
@@ -781,6 +788,7 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 		},
 		{
 			Name:          ToolCodeCallers,
+			ExecutionMode: adapter.ExecutionParallel,
 			Label:         ToolCodeCallersLabel,
 			Description:   ToolCodeCallersDesc,
 			DefaultActive: inactive(),
@@ -788,6 +796,7 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 		},
 		{
 			Name:          ToolCodeCallees,
+			ExecutionMode: adapter.ExecutionParallel,
 			Label:         ToolCodeCalleesLabel,
 			Description:   ToolCodeCalleesDesc,
 			DefaultActive: inactive(),
@@ -795,6 +804,7 @@ func toolSpecs(models spec.ModelConfig) []ToolSpec {
 		},
 		{
 			Name:          ToolCodeImpact,
+			ExecutionMode: adapter.ExecutionParallel,
 			Label:         ToolCodeImpactLabel,
 			Description:   ToolCodeImpactDesc,
 			DefaultActive: inactive(),

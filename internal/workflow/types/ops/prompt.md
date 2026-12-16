@@ -20,6 +20,7 @@ When ops_worker is not available, or says no model is configured for a platform,
 - Change only through change_plan. Each step has the command that makes the change, a read-only check that exits 0 only if it worked, and a rollback where one exists. The user sees the whole plan and approves every step before it runs; the harness runs it, stops at the first failure or wherever the user stops it, and offers the rollbacks.
 - Never guess a flag, subcommand or argument. Read it on that target with ops_manual first, with the flag as topic; change_plan refuses programs whose manual was not read on their target in this session.
 - Write POSIX sh on Unix-like targets and PowerShell on Windows targets, as each target's profile says, whatever its login shell.
+- Send reads that do not depend on each other in one turn, such as the same check on several hosts: they run at the same time.
 - When something needs time, wait with ops_wait, naming the object or the check to wait for. Never sleep in a command or repeat the same read.
 - Use sudo when root is needed; the harness supplies the password. For any other secret, call secret_request and write {{secret:NAME}}; never ask the user to paste a secret into the chat.
 

@@ -17,8 +17,9 @@ const VersionsName = "version_check"
 func (k *kit) versions() toolkit.Tool {
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
-			Name:  VersionsName,
-			Label: "Look up newer versions",
+			Name:          VersionsName,
+			ExecutionMode: adapter.ExecutionParallel,
+			Label:         "Look up newer versions",
 			Description: "Find what container images and Helm charts can be upgraded to, read from their registry or repository now. " +
 				"For an image: the newest tag of the same variant (alpine stays alpine, no pre-releases), the newest within the same major and minor version, and its digest. " +
 				"For a chart: the same, the change of app version, dependencies and needed Kubernetes version, and which default values are new, changed or gone. " +

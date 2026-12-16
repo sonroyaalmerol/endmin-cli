@@ -186,6 +186,7 @@ func loopTools(tools []toolkit.Tool, update adapter.Update) []llm.Tool {
 	for _, tool := range tools {
 		out = append(out, llm.Tool{
 			ToolSpec: llm.ToolSpec{Name: tool.Spec.Name, Description: tool.Spec.Description, Parameters: tool.Spec.Parameters},
+			Parallel: tool.Spec.ExecutionMode == adapter.ExecutionParallel,
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				result, err := tool.Run(ctx, args, update)
 				if err != nil {

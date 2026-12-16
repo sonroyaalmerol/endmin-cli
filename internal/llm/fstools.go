@@ -325,6 +325,7 @@ type globFilesArgs struct {
 func globFilesTool(w workspace) Tool {
 	return Tool{
 		Name:        GlobFilesToolName,
+		Parallel:    true,
 		Description: "Find files inside the workspace by path glob, sorted lexically. Prefer this over find, fd, tree and ls -R. Uses .gitignore rules unless includeIgnored is set; there is no global excludes file and matching is case-sensitive.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"path":{"type":"string"},"includeIgnored":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":1000}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -557,6 +558,7 @@ func splitSearchLines(data []byte) []string {
 func grepSearchTool(w workspace) Tool {
 	return Tool{
 		Name:        GrepSearchToolName,
+		Parallel:    true,
 		Description: "Search workspace files with a regular expression or literal string and return path:line:text matches with optional context. Prefer this over grep, egrep, rg, ag and ack. Files over 1 MiB and binary files are skipped; .gitignore rules apply unless includeIgnored is set.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["pattern"],"properties":{"pattern":{"type":"string"},"literal":{"type":"boolean"},"path":{"type":"string"},"include":{"type":"array","items":{"type":"string"}},"exclude":{"type":"array","items":{"type":"string"}},"ignoreCase":{"type":"boolean"},"context":{"type":"integer","minimum":0,"maximum":5},"limit":{"type":"integer","minimum":1,"maximum":500},"includeIgnored":{"type":"boolean"}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -726,6 +728,7 @@ func readImage(w workspace, path string) (Image, error) {
 func readTextTool(w workspace) Tool {
 	return Tool{
 		Name:        ReadFileToolName,
+		Parallel:    true,
 		Description: "Read a file inside the workspace with line numbers. Prefer this over cat, head, tail, sed -n and python for reading files. Streams any offset, clips each line at 2000 bytes, caps output at 48 KiB and ends with a lines and bytes footer.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":5000}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {

@@ -331,6 +331,8 @@ func (g *Guide) Tool() llm.Tool {
 				`"name":{"type":"string","description":"The skill's name"},` +
 				`"path":{"type":"string","description":"A file of the skill's folder, relative to it; default SKILL.md"}}}`),
 		},
+		Parallel: true,
+
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 			var in struct{ Name, Path string }
 			if err := llm.DecodeArgs(args, &in); err != nil {

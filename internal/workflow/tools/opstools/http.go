@@ -27,8 +27,9 @@ var headerName = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 func (k *kit) httpCheck() toolkit.Tool {
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
-			Name:  HTTPCheckName,
-			Label: "Check an HTTP endpoint",
+			Name:          HTTPCheckName,
+			ExecutionMode: adapter.ExecutionParallel,
+			Label:         "Check an HTTP endpoint",
 			Description: "Request a URL from a target with curl and report the status, time, address and TLS result in one line, " +
 				"and optionally the start of the body. Only GET and HEAD. Header values may hold {{secret:NAME}}.",
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["url"],"properties":{` + targetProperty + `,` +

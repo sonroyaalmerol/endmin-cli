@@ -550,3 +550,97 @@ func TestPromptUsageUpdateCarriesContextWindow(t *testing.T) {
 		t.Fatalf("usage sizes for an unknown window = %v, want %d", got, defaultContextWindow)
 	}
 }
+
+func toolResults(request llm.ChatRequest) []string {
+	var out []string
+	for _, message := range request.Messages {
+		if message.Role == "tool" {
+			out = append(out, message.Content)
+		}
+	}
+	return out
+}
+
+// TestReadsOfOneTurnOverlap has every read wait for the other, and cancels
+// nothing: the results still come back in the order of the calls.
+func TestReadsOfOneTurnOverlap(t *testing.T) {
+	calls := []llm.ToolCall{{ID: "1", Name: "read", Arguments: `{"path":"a"}`}, {ID: "2", Name: "read", Arguments: `{"path":"b"}`}}
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n == 1 {
+			return llm.ChatResponse{ToolCalls: calls, FinishReason: "tool_calls"}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	met := make(chan struct{})
+	handler := &readers{fakeMCP{tools: testTools(), hook: func(ctx context.Context, _ string, args json.RawMessage) (llm.MCPResult, error) {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		select {
+		case met <- struct{}{}:
+		case <-met:
+		case <-ctx.Done():
+			return llm.MCPResult{}, errors.New("the reads did not overlap")
+		}
+		return llm.MCPResult{Text: string(args)}, nil
+	}}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, handler)
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("read both")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := toolResults(comp.Requests()[1]); !slices.Equal(got, []string{`{"path":"a"}`, `{"path":"b"}`}) {
+		t.Fatalf("results = %q", got)
+	}
+}
+
+type readers struct{ fakeMCP }
+
+func (*readers) Parallel(string) bool { return true }
+
+func TestCancelKeepsTheReadThatFinished(t *testing.T) {
+	comp := &fakeCompleter{hook: func(_ context.Context, _ llm.ChatRequest, n int) (llm.ChatResponse, error) {
+		if n == 1 {
+			return llm.ChatResponse{ToolCalls: []llm.ToolCall{{ID: "1", Name: "read", Arguments: `{"path":"fast"}`}, {ID: "2", Name: "read", Arguments: `{"path":"slow"}`}}, FinishReason: "tool_calls"}, nil
+		}
+		return llm.ChatResponse{Content: "done", FinishReason: "stop"}, nil
+	}}
+	handler := &readers{fakeMCP{tools: testTools(), hook: func(ctx context.Context, _ string, args json.RawMessage) (llm.MCPResult, error) {
+		if strings.Contains(string(args), "fast") {
+			return llm.MCPResult{Text: "fast result"}, nil
+		}
+		<-ctx.Done()
+		return llm.MCPResult{}, ctx.Err()
+	}}}
+	rt := apiagentNewRuntime(t, agent.APIOptions{Client: comp}, handler)
+	sub := rt.Subscribe()
+	defer sub.Unsubscribe()
+	session, err := rt.NewSession(t.Context(), agent.SessionOptions{Cwd: t.TempDir(), McpServers: []acp.McpServer{{Name: "workflow", Command: "bridge"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var watching sync.WaitGroup
+	watching.Go(func() {
+		for event := range sub.Events() {
+			if call, ok := event.Data.(acp.ToolCallUpdate); ok && call.Status == acp.ToolStatusCompleted {
+				if err := session.Cancel(t.Context()); err != nil {
+					t.Error(err)
+				}
+				return
+			}
+		}
+	})
+	stop, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("read both")})
+	if err != nil || stop != acp.StopCancelled {
+		t.Fatalf("stop = %q, %v", stop, err)
+	}
+	watching.Wait()
+	if _, err := session.Prompt(t.Context(), []acp.ContentBlock{acp.TextBlock("go on")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := toolResults(comp.Requests()[1]); !slices.Equal(got, []string{"fast result", "cancelled"}) {
+		t.Fatalf("results = %q", got)
+	}
+}

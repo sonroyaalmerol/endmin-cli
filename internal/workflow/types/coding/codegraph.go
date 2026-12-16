@@ -285,6 +285,7 @@ func workerCodeTools(cwd string, env []string) []llm.Tool {
 		getSymbolsTool(cwd, env),
 		{
 			Name:        CodeSymbolsTool,
+			Parallel:    true,
 			Description: CodeSymbolsDesc,
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":100}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -307,6 +308,7 @@ func workerCodeTools(cwd string, env []string) []llm.Tool {
 		},
 		{
 			Name:        CodeDefinitionTool,
+			Parallel:    true,
 			Description: CodeDefinitionDesc,
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"},"body":{"type":"boolean"}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -340,6 +342,7 @@ func workerCodeTools(cwd string, env []string) []llm.Tool {
 		},
 		{
 			Name:        CodeCallersTool,
+			Parallel:    true,
 			Description: CodeCallersDesc,
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"},"depth":{"type":"integer","minimum":1,"maximum":5}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -348,6 +351,7 @@ func workerCodeTools(cwd string, env []string) []llm.Tool {
 		},
 		{
 			Name:        CodeCalleesTool,
+			Parallel:    true,
 			Description: CodeCalleesDesc,
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["symbol"],"properties":{"symbol":{"type":"string"},"depth":{"type":"integer","minimum":1,"maximum":5}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -356,6 +360,7 @@ func workerCodeTools(cwd string, env []string) []llm.Tool {
 		},
 		{
 			Name:        CodeImpactTool,
+			Parallel:    true,
 			Description: CodeImpactDesc,
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string"}},"symbols":{"type":"array","items":{"type":"string"}}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -382,6 +387,7 @@ func workerCodeTools(cwd string, env []string) []llm.Tool {
 func getSymbolsTool(cwd string, env []string) llm.Tool {
 	return llm.Tool{
 		Name:        GetSymbolsTool,
+		Parallel:    true,
 		Description: GetSymbolsDesc,
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","minLength":1},"query":{"type":"string"},"kinds":{"type":"array","items":{"type":"string","enum":["func","method","type"]}},"limit":{"type":"integer","minimum":1,"maximum":500}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {

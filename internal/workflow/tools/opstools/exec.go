@@ -17,8 +17,9 @@ const ExecName = "ops_exec"
 func (k *kit) exec() toolkit.Tool {
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
-			Name:  ExecName,
-			Label: "Run a read-only command",
+			Name:          ExecName,
+			ExecutionMode: adapter.ExecutionParallel,
+			Label:         "Run a read-only command",
 			Description: "Run a read-only command on a target and get its exit status and compacted output. " +
 				"Write it in the target's dialect: POSIX sh on Unix-like hosts whatever the login shell, PowerShell on Windows; " +
 				"the first call on a target reports which. A strict check refuses anything that could change the system, " +

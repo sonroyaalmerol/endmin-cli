@@ -35,8 +35,9 @@ type kubectlArgs struct {
 func (k *kit) kubectl() toolkit.Tool {
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
-			Name:  KubectlName,
-			Label: "Read Kubernetes state",
+			Name:          KubectlName,
+			ExecutionMode: adapter.ExecutionParallel,
+			Label:         "Read Kubernetes state",
 			Description: "Read Kubernetes state with kubectl on a target, from structured arguments, so no command quoting is needed. " +
 				"JSON output has managedFields and last-applied annotations removed. Secret values cannot be read; describe a Secret to see its keys.",
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["verb"],"properties":{` + targetProperty + `,` +

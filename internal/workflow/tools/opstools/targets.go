@@ -19,8 +19,9 @@ const TargetsName = "ops_targets"
 func (k *kit) targets() toolkit.Tool {
 	return toolkit.Tool{
 		Spec: adapter.ToolSpec{
-			Name:  TargetsName,
-			Label: "List targets",
+			Name:          TargetsName,
+			ExecutionMode: adapter.ExecutionParallel,
+			Label:         "List targets",
 			Description: "List the ssh hosts in the ssh config and the Kubernetes contexts on this machine. " +
 				"With probe, connect to those targets and report each one's OS, shell dialect, sudo and installed tools.",
 			Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +

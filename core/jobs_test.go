@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
 )
 
@@ -202,5 +203,27 @@ func TestBridgeJobWaitDeliversSteeringToAnAgentThatCannotPullIt(t *testing.T) {
 	}
 	if !strings.HasPrefix(done.Text, "implemented") || !strings.Contains(done.Text, "also add a test") {
 		t.Fatalf("wait result = %q, want the job result with the queued message appended", done.Text)
+	}
+}
+
+func TestReadsMayJoinARunningReadButNotAChange(t *testing.T) {
+	f := newFixture(t, nil)
+	handler := &bridgeHandler{host: f.host}
+	if !handler.Parallel(llm.ReadFileToolName) || handler.Parallel(llm.BashToolName) || handler.Parallel(llm.EditFileToolName) || handler.Parallel(AskUserToolName) || !handler.Parallel(WaitToolName) {
+		t.Fatal("only tools that read may overlap")
+	}
+	release := make(chan struct{})
+	defer close(release)
+	job := slowJob(f.host, "reading", release)
+	job.parallel = true
+	if _, busy := handler.busy(llm.ReadFileToolName); busy {
+		t.Fatal("a read had to wait for another read")
+	}
+	if _, busy := handler.busy(llm.BashToolName); !busy {
+		t.Fatal("bash ran beside a read")
+	}
+	slowJob(f.host, "changing", release)
+	if _, busy := handler.busy(llm.ReadFileToolName); !busy {
+		t.Fatal("a read ran beside a change")
 	}
 }

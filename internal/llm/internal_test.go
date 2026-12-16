@@ -322,7 +322,7 @@ func TestEnqueueRefusesCallsOnceStopped(t *testing.T) {
 	if call.ctx == nil || call.ctx.Err() == nil {
 		t.Fatal("a call enqueued after Serve stopped must be cancelled")
 	}
-	if len(s.calls) != 0 || len(s.queue) != 0 || s.running {
+	if len(s.calls) != 0 || len(s.queue) != 0 || s.running != 0 {
 		t.Fatalf("calls = %d queue = %d running = %v, want nothing scheduled", len(s.calls), len(s.queue), s.running)
 	}
 }

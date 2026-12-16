@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/adapter"
@@ -16,6 +17,8 @@ type flowDriver struct {
 	typ    Type
 	prompt string
 	driver Driver
+	// parallel are the bridge tools of the type whose calls may overlap.
+	parallel []string
 }
 
 // current is the driver of the type running now.
@@ -39,6 +42,12 @@ func (f *flowDriver) tools() []string {
 	return f.typ.Tools
 }
 
+func (f *flowDriver) runsParallel(name string) bool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return slices.Contains(f.parallel, name)
+}
+
 // systemPrompt is the routing prompt new agent sessions start with.
 func (f *flowDriver) systemPrompt() string {
 	f.mu.RLock()
@@ -47,11 +56,11 @@ func (f *flowDriver) systemPrompt() string {
 }
 
 // swap makes driver the running type and returns the one it replaced.
-func (f *flowDriver) swap(typ Type, prompt string, driver Driver) Driver {
+func (f *flowDriver) swap(typ Type, prompt string, driver Driver, parallel []string) Driver {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	old := f.driver
-	f.typ, f.prompt, f.driver = typ, prompt, driver
+	f.typ, f.prompt, f.driver, f.parallel = typ, prompt, driver, parallel
 	return old
 }
 
@@ -143,7 +152,14 @@ func (h *Host) useType(wt Type, driver Driver) Driver {
 	if sets == nil {
 		sets = adapter.DescribedToolSets
 	}
-	known, active := sets(wt.Describe(h.opts.Models))
+	description := wt.Describe(h.opts.Models)
+	known, active := sets(description)
 	h.tools.setSets(known, active)
-	return h.driver.swap(wt, prompt, driver)
+	var parallel []string
+	for _, tool := range description.Tools {
+		if tool.ExecutionMode == adapter.ExecutionParallel {
+			parallel = append(parallel, tool.Name)
+		}
+	}
+	return h.driver.swap(wt, prompt, driver, parallel)
 }

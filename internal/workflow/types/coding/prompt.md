@@ -110,7 +110,7 @@ what looks wrong, before you say it is done. Code that compiles says nothing abo
 - Do not restate the task, narrate upcoming steps, or recap tool results the user can see.
 - Locate before reading: search or list symbols first, then read only the line ranges you
   need. Do not re-read unchanged files.
-- Issue independent tool calls together in one turn.
+- Send every read you already know you need in one turn: reads, searches and lookups sent together run at the same time. One per turn is only right when a call needs the result of the one before. Changes always run alone, in the order you send them.
 - Brief workers with what they need and nothing else: the step, its constraints, file
   paths and line references, not pasted file contents or diffs.
 - Keep handoffs and final replies to terse bullets: results, evidence by path and line,

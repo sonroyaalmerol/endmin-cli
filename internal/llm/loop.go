@@ -72,6 +72,8 @@ type Tool struct {
 	// RunImages, when set, runs the tool for callers that can show the model
 	// images, such as read_file on a picture; Run serves the rest.
 	RunImages func(ctx context.Context, args json.RawMessage) (string, []Image, error)
+	// Parallel is for a tool that only reads: its calls may overlap.
+	Parallel bool
 }
 
 // Call runs the tool, with the images it returns when it can return some.
@@ -109,6 +111,8 @@ type LoopEvent struct {
 
 func (l *Loop) emit(event LoopEvent) {
 	if l.OnEvent != nil {
+		l.emitting.Lock()
+		defer l.emitting.Unlock()
 		l.OnEvent(event)
 	}
 }
@@ -157,6 +161,8 @@ type Loop struct {
 	// loop compacts the older turns before the next request, so a long tool
 	// heavy stage cannot overflow the model's context window.
 	PromptByteBudget int
+
+	emitting sync.Mutex
 }
 
 // prepare builds the tools of the loop, each behind the gate, and the one that
@@ -266,26 +272,32 @@ func (l *Loop) Run(ctx context.Context) (spec.StageOutput, error) {
 			response = forced
 			messages = append(messages, assistantMessage(response))
 		}
-		// A forced submission is a directive, not a hint: a model that answers
-		// with another tool instead must not get that tool executed.
-		forced := isForcedSubmit(response.ToolCalls)
-		for _, call := range response.ToolCalls {
-			if forced && call.Name != SubmitToolName {
-				messages = append(messages, Message{
-					Role:       "tool",
-					ToolCallID: call.ID,
-					Content:    toolText(fmt.Errorf("%w: only %s is permitted here", ErrToolNotPermitted, SubmitToolName)),
-				})
-				continue
+		calls := response.ToolCalls
+		from := len(messages)
+		messages = slices.Grow(messages, len(calls))[:from+len(calls)]
+		results := messages[from:]
+		var (
+			output spec.StageOutput
+			done   bool
+			failed error
+		)
+		RunCalls(len(calls), func(i int) bool { return index[calls[i].Name].Parallel }, func(i int) bool {
+			result := Message{Role: "tool", ToolCallID: calls[i].ID}
+			// Only a submission, which runs alone, ends the run.
+			report, accepted, text, images, err := l.runCall(ctx, index, schema, calls[i], &repairs)
+			if accepted || err != nil {
+				output, done, failed = report, accepted, err
+				return false
 			}
-			output, done, text, images, err := l.runCall(ctx, index, schema, call, &repairs)
-			if err != nil {
-				return spec.StageOutput{}, err
-			}
-			if done {
-				return output, nil
-			}
-			messages = append(messages, Message{Role: "tool", ToolCallID: call.ID, Content: text, Images: images})
+			result.Content, result.Images = text, images
+			results[i] = result
+			return true
+		})
+		if failed != nil {
+			return spec.StageOutput{}, failed
+		}
+		if done {
+			return output, nil
 		}
 	}
 	// Out of turns: ask for the submission, feeding each rejection back so a
@@ -329,18 +341,6 @@ func wrapUpNotice(left int) Message {
 // forcedSubmitChoice is the tool_choice that forces the submission tool.
 func forcedSubmitChoice() *ToolChoice {
 	return &ToolChoice{Type: "function", Name: SubmitToolName}
-}
-
-// isForcedSubmit reports whether the call list came back from a forced
-// submission request, which is the only shape normalizeCalls can see after the
-// caller passed forcedSubmitChoice.
-func isForcedSubmit(calls []ToolCall) bool {
-	for _, call := range calls {
-		if call.Name != SubmitToolName {
-			return false
-		}
-	}
-	return len(calls) > 0
 }
 
 func submitNudge() Message {

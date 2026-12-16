@@ -209,6 +209,7 @@ type listArgs struct {
 func listTool(w workspace) Tool {
 	return Tool{
 		Name:        ListToolName,
+		Parallel:    true,
 		Description: "List a directory inside the workspace. Directories carry a trailing slash.",
 		Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"}}}`),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -559,6 +560,7 @@ func gitInspectTool(w workspace) Tool {
 			Description: "Inspect the repository with git, read-only. status: short status with branch. diff: working tree changes (staged for the index, ref to compare against a commit, stat for a summary). log: one line per commit, newest first (limit, default 20). show: one commit (ref, default HEAD), as a stat summary unless paths narrow it. paths restricts any action to those files or directories.",
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["status","diff","log","show"]},"ref":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"staged":{"type":"boolean"},"stat":{"type":"boolean"},"limit":{"type":"integer","minimum":1}}}`),
 		},
+		Parallel: true,
 		Run: func(ctx context.Context, raw json.RawMessage) (string, error) {
 			var args gitInspectArgs
 			if err := DecodeArgs(raw, &args); err != nil {

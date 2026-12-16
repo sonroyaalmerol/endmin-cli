@@ -57,6 +57,11 @@ type MCPTool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"inputSchema"`
+	Annotations MCPAnnotations  `json:"annotations,omitzero"`
+}
+
+type MCPAnnotations struct {
+	ReadOnly bool `json:"readOnlyHint,omitempty"`
 }
 
 type MCPResult struct {
@@ -88,7 +93,7 @@ type message struct {
 type response struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
-	Result  json.RawMessage `json:"result,omitempty"`
+	Result  any             `json:"result,omitempty"`
 	Error   *MCPError       `json:"error,omitempty"`
 }
 
@@ -174,6 +179,7 @@ type pendingCall struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	cancelled atomic.Bool
+	parallel  bool
 }
 
 type server struct {
@@ -185,7 +191,8 @@ type server struct {
 
 	queueMu sync.Mutex
 	queue   []*pendingCall
-	running bool
+	running int
+	alone   bool // the running call may not overlap
 	stopped bool
 	calls   map[string]*pendingCall
 	wg      sync.WaitGroup
@@ -349,6 +356,7 @@ func (s *server) toolsList() (json.RawMessage, *MCPError) {
 		if len(bytes.TrimSpace(tool.InputSchema)) == 0 {
 			tool.InputSchema = json.RawMessage(`{"type":"object"}`)
 		}
+		tool.Annotations.ReadOnly = RunsParallel(s.handler, tool.Name)
 		tools = append(tools, tool)
 	}
 	return marshal(toolsListResult{Tools: tools})
@@ -376,6 +384,7 @@ func newCall(id, params json.RawMessage) (*pendingCall, *MCPError) {
 
 func (s *server) enqueue(call *pendingCall) {
 	call.ctx, call.cancel = context.WithCancel(s.ctx)
+	call.parallel = RunsParallel(s.handler, call.name)
 	key := idKey(call.id)
 	s.queueMu.Lock()
 	if s.stopped {
@@ -385,32 +394,30 @@ func (s *server) enqueue(call *pendingCall) {
 	}
 	s.calls[key] = call
 	s.queue = append(s.queue, call)
-	if !s.running {
-		s.running = true
-		s.wg.Add(1)
-		go s.drain()
-	}
+	s.startLocked()
 	s.queueMu.Unlock()
 }
 
-func (s *server) drain() {
-	defer s.wg.Done()
-	for {
-		s.queueMu.Lock()
-		if len(s.queue) == 0 {
-			s.running = false
-			s.queueMu.Unlock()
+// startLocked starts the queued calls whose turn it is, in order: a call that
+// may not overlap waits for those before it and holds back those after it.
+func (s *server) startLocked() {
+	for len(s.queue) > 0 && !s.alone && s.running < maxParallelCalls {
+		call := s.queue[0]
+		if !call.parallel && s.running > 0 {
 			return
 		}
-		call := s.queue[0]
 		s.queue[0] = nil
 		s.queue = s.queue[1:]
-		if len(s.queue) == 0 {
-			s.queue = nil
-		}
-		s.queueMu.Unlock()
-		s.finish(call, s.runCall(call))
+		s.running++
+		s.alone = !call.parallel
+		s.wg.Add(1)
+		go s.serve(call)
 	}
+}
+
+func (s *server) serve(call *pendingCall) {
+	defer s.wg.Done()
+	s.finish(call, s.runCall(call))
 }
 
 func (s *server) runCall(call *pendingCall) *response {
@@ -427,25 +434,18 @@ func (s *server) runCall(call *pendingCall) *response {
 		if call.cancelled.Load() {
 			return s.cancelledReply(call.id)
 		}
-		result, mcpErr := marshal(callResult{Content: []contentBlock{{Type: "text", Text: err.Error()}}, IsError: true})
-		if mcpErr != nil {
-			reply := s.errorReply(call.id, mcpErr)
-			return &reply
-		}
-		return &response{JSONRPC: "2.0", ID: call.id, Result: result}
+		res = MCPResult{Text: err.Error(), IsError: true}
 	}
-	result, mcpErr := marshal(callResult{Content: resultContent(res), IsError: res.IsError})
-	if mcpErr != nil {
-		reply := s.errorReply(call.id, mcpErr)
-		return &reply
-	}
-	return &response{JSONRPC: "2.0", ID: call.id, Result: result}
+	return &response{JSONRPC: "2.0", ID: call.id, Result: &callResult{Content: resultContent(res), IsError: res.IsError}}
 }
 
 func (s *server) finish(call *pendingCall, reply *response) {
 	s.send(reply)
 	s.queueMu.Lock()
 	delete(s.calls, idKey(call.id))
+	s.running--
+	s.alone = false
+	s.startLocked()
 	s.queueMu.Unlock()
 	call.cancel()
 }
@@ -596,22 +596,23 @@ func (c *MCPConn) CallTool(ctx context.Context, name string, args json.RawMessag
 	if err := c.request(ctx, MCPMethodToolsCall, params, &result); err != nil {
 		return MCPResult{}, err
 	}
-	var text []byte
+	var text string
 	var images []Image
 	for _, block := range result.Content {
 		switch block.Type {
 		case "text":
-			if len(text) > 0 {
-				text = append(text, '\n')
+			if text == "" {
+				text = block.Text
+			} else {
+				text += "\n" + block.Text
 			}
-			text = append(text, block.Text...)
 		case "image":
 			if img, err := DecodeImage(block.MimeType, block.Data); err == nil {
 				images = append(images, img)
 			}
 		}
 	}
-	return MCPResult{Text: string(text), IsError: result.IsError, Images: images}, nil
+	return MCPResult{Text: text, IsError: result.IsError, Images: images}, nil
 }
 
 func (c *MCPConn) Close() error {

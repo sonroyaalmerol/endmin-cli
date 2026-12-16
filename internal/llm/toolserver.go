@@ -20,8 +20,8 @@ type ToolServer struct {
 	index  map[string]Tool
 	specs  []ToolSpec
 
-	// calling keeps the tools to one call at a time, as a loop does.
-	calling sync.Mutex
+	// calling is held for reading by calls that may overlap.
+	calling sync.RWMutex
 
 	mu      sync.Mutex
 	repairs int
@@ -47,9 +47,16 @@ func (s *ToolServer) Tools() []MCPTool {
 	return tools
 }
 
+func (s *ToolServer) Parallel(name string) bool { return s.index[name].Parallel }
+
 func (s *ToolServer) Call(ctx context.Context, name string, args json.RawMessage, _ func(string)) (MCPResult, error) {
-	s.calling.Lock()
-	defer s.calling.Unlock()
+	if s.Parallel(name) {
+		s.calling.RLock()
+		defer s.calling.RUnlock()
+	} else {
+		s.calling.Lock()
+		defer s.calling.Unlock()
+	}
 	s.mu.Lock()
 	finished := s.output != nil || s.failure != nil
 	repairs := s.repairs
@@ -132,6 +139,10 @@ func (w *WaitingTools) Tools() []MCPTool {
 		Description: "Wait for a tool call that is still running and return its result. Pass the job id from the notice.",
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["job"],"properties":{"job":{"type":"string"}}}`),
 	})
+}
+
+func (w *WaitingTools) Parallel(name string) bool {
+	return name == w.wait || RunsParallel(w.MCPHandler, name)
 }
 
 func (w *WaitingTools) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (MCPResult, error) {

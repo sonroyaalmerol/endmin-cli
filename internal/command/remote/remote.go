@@ -122,6 +122,7 @@ type targetState struct {
 	mu          sync.Mutex // held while the target is probed
 	profile     *Profile
 	sshPassword bool        // ssh refused keys and the vault holds a password
+	sudoMu      sync.Mutex  // held while the sudo password is settled
 	sudoChecked atomic.Bool // sudo accepted the password in the vault
 }
 
@@ -311,6 +312,8 @@ func (e *Executor) setPassword(target Target, uses bool) {
 func (e *Executor) sudoPassword(ctx context.Context, target Target, profile Profile) (string, error) {
 	name := sudoSecret(target)
 	state := e.state(target)
+	state.sudoMu.Lock()
+	defer state.sudoMu.Unlock()
 	purpose := "the sudo password of " + profile.User + " on " + target.String()
 	for try := range passwordTries {
 		ask := purpose

@@ -271,8 +271,9 @@ type streamState struct {
 	calls     []ToolCall
 	// args are the calls' arguments, built in place: they come in many
 	// small deltas, and adding each to a string would copy all before it.
-	args   [][]byte
-	finish string
+	args       [][]byte
+	renumbered bool // the provider reuses call indexes
+	finish     string
 	// usage merges every usage chunk cumulatively: a provider may send the
 	// prompt counts early and the completion counts in the final chunk.
 	usage     map[string]json.RawMessage
@@ -447,15 +448,33 @@ func (s *streamState) mergeCalls(deltas []wireToolCallDelta) {
 			s.calls = append(s.calls, ToolCall{})
 			s.args = append(s.args, nil)
 		}
-		call := &s.calls[delta.Index]
+		at := s.slot(delta)
+		call := &s.calls[at]
 		if delta.ID != "" {
 			call.ID = delta.ID
 		}
 		if delta.Function.Name != "" {
 			call.Name = delta.Function.Name
 		}
-		s.args[delta.Index] = append(s.args[delta.Index], delta.Function.Arguments...)
+		s.args[at] = append(s.args[at], delta.Function.Arguments...)
 	}
+}
+
+// slot is where delta's call is kept. Some providers number every parallel
+// call 0, so a new id and name under a used index start a call of their own.
+func (s *streamState) slot(delta wireToolCallDelta) int {
+	at := delta.Index
+	if s.renumbered {
+		at = len(s.calls) - 1
+	}
+	call := &s.calls[at]
+	if delta.ID == "" || delta.Function.Name == "" || call.Name == "" || call.ID == "" || call.ID == delta.ID {
+		return at
+	}
+	s.renumbered = true
+	s.calls = append(s.calls, ToolCall{})
+	s.args = append(s.args, nil)
+	return len(s.calls) - 1
 }
 
 // named returns the accumulated calls that carry a name, dropping the

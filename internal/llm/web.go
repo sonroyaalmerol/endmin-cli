@@ -131,6 +131,7 @@ func (c *WebClient) Tools() []Tool {
 	return []Tool{
 		{
 			Name:        WebSearchToolName,
+			Parallel:    true,
 			Description: "Search the web and return numbered titles, URLs and snippets. Uses Brave when BRAVE_API_KEY is set, otherwise keyless DuckDuckGo HTML.",
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["query"],"properties":{"query":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":10}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
@@ -146,6 +147,7 @@ func (c *WebClient) Tools() []Tool {
 		},
 		{
 			Name:        WebFetchToolName,
+			Parallel:    true,
 			Description: "Fetch an http or https URL and return it as text. HTML is reduced to readable text.",
 			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"required":["url"],"properties":{"url":{"type":"string"}}}`),
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {

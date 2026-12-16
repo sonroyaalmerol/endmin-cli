@@ -157,6 +157,8 @@ type toolBinding struct {
 	name   string
 	server string
 	conn   *llm.MCPConn
+	// parallel is for a tool its server says only reads.
+	parallel bool
 }
 
 type serverConnection struct {
@@ -373,7 +375,7 @@ func (a *agent) newSession(ctx context.Context, params json.RawMessage) (any, *a
 			if _, exists := s.tools[tool.Name]; exists {
 				continue
 			}
-			s.tools[tool.Name] = toolBinding{name: tool.Name, server: server.name, conn: server.conn}
+			s.tools[tool.Name] = toolBinding{name: tool.Name, server: server.name, conn: server.conn, parallel: tool.Annotations.ReadOnly}
 			s.toolList = append(s.toolList, llm.ToolSpec{
 				Name:        tool.Name,
 				Description: tool.Description,
@@ -723,20 +725,6 @@ func (s *session) appendAssistant(content string, calls []llm.ToolCall) {
 	s.mu.Lock()
 	s.history = append(s.history, llm.Message{Role: "assistant", Content: content, ToolCalls: slices.Clone(calls)})
 	s.mu.Unlock()
-}
-
-func (s *session) appendTool(id, text string, images []llm.Image) {
-	s.mu.Lock()
-	s.history = append(s.history, llm.Message{Role: "tool", ToolCallID: id, Content: text, Images: images})
-	s.mu.Unlock()
-}
-
-func (s *session) appendCancelled(calls []llm.ToolCall) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, call := range calls {
-		s.history = append(s.history, llm.Message{Role: "tool", ToolCallID: call.ID, Content: "cancelled"})
-	}
 }
 
 func (s *session) setMode(mode string) {
@@ -1115,20 +1103,9 @@ func (s *session) run(ctx context.Context, opts APIOptions) (acp.StopReason, err
 			}
 			return acp.StopEndTurn, nil
 		}
-		for i, call := range calls {
-			if err := ctx.Err(); err != nil {
-				s.appendCancelled(calls[i:])
-				return s.stopReason(err)
-			}
-			text, images := s.callTool(ctx, call)
-			// The tool at i has not been recorded yet, so it and every later
-			// call are the ones still owed an answer. Calls before i already
-			// ran and keep their real result.
-			if err := ctx.Err(); err != nil {
-				s.appendCancelled(calls[i:])
-				return s.stopReason(err)
-			}
-			s.appendTool(call.ID, text, images)
+		s.callTools(ctx, calls)
+		if err := ctx.Err(); err != nil {
+			return s.stopReason(err)
 		}
 		if msgs := s.pullSteering(ctx); len(msgs) > 0 {
 			for _, msg := range msgs {
@@ -1325,14 +1302,42 @@ func (s *session) stopReason(err error) (acp.StopReason, error) {
 	return "", err
 }
 
-func (s *session) callTool(ctx context.Context, call llm.ToolCall) (string, []llm.Image) {
+// callTools runs the calls of one turn, those that only read together, and
+// records an answer to each: a call that a cancellation cut off is cancelled.
+func (s *session) callTools(ctx context.Context, calls []llm.ToolCall) {
+	results := make([]llm.Message, len(calls))
+	for i := range calls {
+		results[i] = llm.Message{Role: "tool", ToolCallID: calls[i].ID, Content: "cancelled"}
+	}
+	parallel := func(i int) bool {
+		binding, ok := s.tool(calls[i].Name)
+		return ok && binding.parallel
+	}
+	llm.RunCalls(len(calls), parallel, func(i int) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		text, images, answered := s.callTool(ctx, calls[i])
+		if !answered {
+			return false
+		}
+		results[i].Content, results[i].Images = text, images
+		return true
+	})
+	s.mu.Lock()
+	s.history = append(s.history, results...)
+	s.mu.Unlock()
+}
+
+// callTool runs one call; answered is false when a cancellation cut it off.
+func (s *session) callTool(ctx context.Context, call llm.ToolCall) (text string, images []llm.Image, answered bool) {
 	args := json.RawMessage(call.Arguments)
 	if len(args) == 0 || !json.Valid(args) || isNullJSON(args) {
 		args = json.RawMessage(`{}`)
 	}
 	binding, ok := s.tool(call.Name)
 	if !ok {
-		return "error: unknown tool " + call.Name, nil
+		return "error: unknown tool " + call.Name, nil, true
 	}
 	server := binding.server
 	title := "mcp_" + server + "_" + call.Name
@@ -1350,13 +1355,13 @@ func (s *session) callTool(ctx context.Context, call llm.ToolCall) (string, []ll
 	}
 	result, err := binding.conn.CallTool(ctx, call.Name, args)
 	if err != nil {
-		text := "error: " + err.Error()
+		text = "error: " + err.Error()
 		s.emitToolResult(call.ID, title, kind, input, text, true)
-		return text, nil
+		return text, nil, ctx.Err() == nil
 	}
-	text := llm.ClipToolText(result.Text)
+	text = llm.ClipToolText(result.Text)
 	s.emitToolResult(call.ID, title, kind, input, text, result.IsError)
-	return text, result.Images
+	return text, result.Images, true
 }
 
 func (s *session) tool(name string) (toolBinding, bool) {

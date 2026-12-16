@@ -387,6 +387,7 @@ func clipRunes(text string, limit int) string {
 func memoryReadTool(store *memory.Store) llm.Tool {
 	return llm.Tool{
 		Name:        ToolMemoryRead,
+		Parallel:    true,
 		Description: ToolMemoryReadDesc,
 		Parameters:  json.RawMessage(schemaMemoryRead),
 		Run: func(ctx context.Context, args json.RawMessage) (string, error) {

@@ -8,6 +8,7 @@ import (
 	"github.com/sonroyaalmerol/endmin-cli/internal/llm"
 	"github.com/sonroyaalmerol/endmin-cli/internal/modelio"
 	"github.com/sonroyaalmerol/endmin-cli/internal/workflow/types/coding"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +21,9 @@ const (
 	jobAbandonWait      = 10 * time.Second
 	waitToolDescription = "Keep waiting for a bridge tool call that is still running in the background, such as implement_worker or discover_worker, and return its result once it finishes. Pass the job id from the pending notice."
 	waitToolSchema      = `{"type":"object","additionalProperties":false,"required":["job"],"properties":{"job":{"type":"string","description":"The job id from the still-running notice."}}}`
-	jobPendingFmt       = "%s is still running in the background as job %s after %s (wait %d of %d). Call %s with {\"job\":%q} to keep waiting for its result. Other tools are unavailable until it finishes."
+	jobPendingFmt       = "%s is still running in the background as job %s after %s (wait %d of %d). Call %s with {\"job\":%q} to keep waiting for its result. %s"
+	jobBlocksAll        = "Other tools are unavailable until it finishes."
+	jobBlocksChanges    = "Until it finishes, only tools that read are available."
 	jobAbandonedFmt     = "%s exceeded the wait limit (%d waits of %s) and was cancelled. Edits it made remain in the working tree; inspect them with read-only tools before dispatching again with a narrower prompt."
 	jobBusyFmt          = "%s is still running as job %s. Call %s with {\"job\":%q} first."
 	jobUnknownFmt       = "no running job %q; it already finished or was cancelled"
@@ -37,15 +40,24 @@ type jobOutcome struct {
 }
 
 type bridgeJob struct {
-	id     string
-	tool   string
-	cancel context.CancelFunc
-	done   chan struct{}
-	out    jobOutcome
+	id   string
+	tool string
+	// parallel is for a job that calls that only read may overlap.
+	parallel bool
+	cancel   context.CancelFunc
+	done     chan struct{}
+	out      jobOutcome
 
 	sinkMu sync.Mutex
 	sink   func(string)
 	waits  int
+}
+
+func (j *bridgeJob) blocks() string {
+	if j.parallel {
+		return jobBlocksChanges
+	}
+	return jobBlocksAll
 }
 
 func (j *bridgeJob) progress(message string) {
@@ -63,48 +75,60 @@ func (j *bridgeJob) setSink(sink func(string)) {
 	j.sinkMu.Unlock()
 }
 
+// jobTable holds the running jobs, oldest first.
 type jobTable struct {
 	mu   sync.Mutex
-	jobs map[string]*bridgeJob
+	jobs []*bridgeJob
 }
 
 func (t *jobTable) add(job *bridgeJob) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.jobs == nil {
-		t.jobs = map[string]*bridgeJob{}
-	}
-	t.jobs[job.id] = job
+	t.jobs = append(t.jobs, job)
 }
 
 func (t *jobTable) get(id string) *bridgeJob {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.jobs[id]
+	for _, job := range t.jobs {
+		if job.id == id {
+			return job
+		}
+	}
+	return nil
 }
 
 func (t *jobTable) remove(id string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	delete(t.jobs, id)
+	t.jobs = slices.DeleteFunc(t.jobs, func(job *bridgeJob) bool { return job.id == id })
 }
 
 func (t *jobTable) pending() *bridgeJob {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if len(t.jobs) == 0 {
+		return nil
+	}
+	return t.jobs[0]
+}
+
+// blocking is a running job that a call, parallel or not, has to wait for.
+func (t *jobTable) blocking(parallel bool) *bridgeJob {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	for _, job := range t.jobs {
-		return job
+		if !parallel || !job.parallel {
+			return job
+		}
 	}
 	return nil
 }
 
 func (t *jobTable) cancelAll() {
 	t.mu.Lock()
-	jobs := make([]*bridgeJob, 0, len(t.jobs))
-	for id, job := range t.jobs {
-		jobs = append(jobs, job)
-		delete(t.jobs, id)
-	}
+	jobs := t.jobs
+	t.jobs = nil
 	t.mu.Unlock()
 	for _, job := range jobs {
 		job.cancel()
@@ -137,7 +161,7 @@ func (b *bridgeHandler) busy(name string) (coding.MCPResult, bool) {
 	if name == WaitToolName {
 		return coding.MCPResult{}, false
 	}
-	job := b.host.jobs.pending()
+	job := b.host.jobs.blocking(b.Parallel(name))
 	if job == nil {
 		return coding.MCPResult{}, false
 	}
@@ -151,7 +175,7 @@ func (b *bridgeHandler) startJob(ctx context.Context, name string, params json.R
 	if host.driverCtx != nil {
 		stop = context.AfterFunc(host.driverCtx, cancel)
 	}
-	job := &bridgeJob{id: host.NewID(), tool: name, cancel: cancel, done: make(chan struct{})}
+	job := &bridgeJob{id: host.NewID(), tool: name, parallel: b.Parallel(name), cancel: cancel, done: make(chan struct{})}
 	job.setSink(progress)
 	host.vitals.sign()
 	host.jobs.add(job)
@@ -240,7 +264,7 @@ func (b *bridgeHandler) await(ctx context.Context, job *bridgeJob) (coding.MCPRe
 				}
 				return coding.MCPResult{IsError: true, Text: fmt.Sprintf(jobAbandonedFmt, job.tool, max, budget)}, nil
 			}
-			return coding.MCPResult{Text: fmt.Sprintf(jobPendingFmt, job.tool, job.id, budget, job.waits, max, WaitToolName, job.id)}, nil
+			return coding.MCPResult{Text: fmt.Sprintf(jobPendingFmt, job.tool, job.id, budget, job.waits, max, WaitToolName, job.id, job.blocks())}, nil
 		}
 	}
 }
